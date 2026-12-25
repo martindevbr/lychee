@@ -43,7 +43,7 @@ fn run_wasm(bytes []byte, args []str) !int {
 	base := paths.temp_name("lychee")
 	write_wasm(bytes, "${base}.wasm")?
 	line := ["node", "--stack-size=3900", "${base}.js"]
-	for a in args { append(line, a) }
+	append(line, args...)
 	r := run(line, RunOptions{shared: true}) catch e { fail "${e}; a WebAssembly program runs in node" }
 	delete_file("${base}.wasm") catch e { }
 	delete_file("${base}.js") catch e { }

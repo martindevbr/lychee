@@ -136,10 +136,7 @@ fn ck_match(c Ck, u U, arms []UArm, has_else bool, els []US, pos int) tree.TS {
 	if has_else {
 		eb = ck_block(c, els)
 	} else {
-		missing := []
-		for v in vnames {
-			if !contains(seen, written(v)) { append(missing, v) }
-		}
+		missing := filter(vnames, v => !contains(seen, written(v)))
 		if en != "" && len(missing) > 0 { error(c, pos, "E024", "match does not cover: ${join(missing, ", ")}", "add an arm for each, or a final `else { }` arm") }
 	}
 	return tree.TS{k: tree.TsMatch(e, out, has_else, eb, tmp), pos: pos}

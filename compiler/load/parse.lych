@@ -38,7 +38,7 @@ fn parse_again(ide Ide, name str, src str, trusted bool) syntax.Parsed {
 		} else {
 			lexed := []
 			r = syntax.parse_tokens(syntax.fx_lex(src, name, lexed), name, true)
-			for d in r.diags { append(lexed, d) }
+			append(lexed, r.diags...)
 			r.diags = lexed
 			syntax.slips(src, r.diags)
 		}

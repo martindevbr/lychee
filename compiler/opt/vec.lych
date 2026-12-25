@@ -515,8 +515,8 @@ fn ov_enter(l OvLoop) {
 	twice := len(l.reds) > 0 && all(parts, ops => ir.only_looks(ops)) && (len(parts) == 1 || !any(l.red_ops, o => o.op == ir.VP_COUNT))
 	for r in 0..max(len(l.reds), 1) {
 		args := [i, l.end]
-		for p in places { append(args, p) }
-		for s in l.scalars { append(args, s) }
+		append(args, places...)
+		append(args, l.scalars...)
 		out := -1
 		if r < len(l.reds) {
 			append(args, ir.reg(l.reds[r]))

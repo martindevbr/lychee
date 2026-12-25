@@ -4,8 +4,7 @@ import "../syntax"
 import "../tree"
 
 fn ck_list(c Ck, us []U) []tree.TE {
-	out := []
-	for u in us { append(out, ck_expr(c, u)) }
+	out := map(us, u => ck_expr(c, u))
 	return out
 }
 
@@ -118,7 +117,7 @@ fn kind(c Ck, u U, fok bool, discard bool, expect int) tree.TE {
 				return call_value(c, callee, vals, pos, fok)
 			}
 			all := [recv]
-			for a in args { append(all, a) }
+			append(all, args...)
 			c.m.via_method = true
 			return call_u(c, name, all, pos, fok, expect)
 		}
@@ -404,8 +403,7 @@ fn ident(c Ck, name str, pos int, expect int) tree.TE {
 			return te_at(tree.TeInt(0), tree.TY_ERR, pos)
 		}
 		if len(v.tys) == 0 { return te_at(tree.TeEnum(v.tag, []), tree.tt_named(c.tt, v.en), pos) }
-		shape := []
-		for t in v.tys { append(shape, show(c, t)) }
+		shape := map(v.tys, t => show(c, t))
 		error(c, pos, "E013", "variant '${name}' carries ${len(v.tys)} value(s)", "write `${name}(${join(shape, ", ")})` with values of those types")
 		return te_at(tree.TeInt(0), tree.TY_ERR, pos)
 	}
@@ -422,7 +420,7 @@ fn ident(c Ck, name str, pos int, expect int) tree.TE {
 		}
 	}
 	names := visible_names(c)
-	for k in seen_names(c, keys(c.consts)) { append(names, k) }
+	append(names, seen_names(c, keys(c.consts))...)
 	fix := missing_package(c, name)
 	if fix != "" {
 		// A package of the program that this file does not import.

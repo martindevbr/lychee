@@ -282,7 +282,7 @@ fn unchanged(c Ranges, x int, t int, b int, k int) bool {
 	if t == b { return true }
 	c.search += 1
 	work := []
-	for p in c.preds[b] { append(work, p) }
+	append(work, c.preds[b]...)
 	while len(work) > 0 {
 		q := work[len(work) - 1]
 		remove(work, len(work) - 1)
@@ -293,7 +293,7 @@ fn unchanged(c Ranges, x int, t int, b int, k int) bool {
 		if writes(c, x, q) { return false }
 		if q == t { continue }
 		if q == 0 { return false }
-		for p in c.preds[q] { append(work, p) }
+		append(work, c.preds[q]...)
 	}
 	return true
 }
@@ -312,7 +312,7 @@ fn steady(c Ranges, x int, t int, tk int, b int, k int) bool {
 	if t == b && tk < k { return true }
 	c.search += 1
 	work := []
-	for p in c.preds[b] { append(work, p) }
+	append(work, c.preds[b]...)
 	while len(work) > 0 {
 		q := work[len(work) - 1]
 		remove(work, len(work) - 1)
@@ -321,7 +321,7 @@ fn steady(c Ranges, x int, t int, tk int, b int, k int) bool {
 		if c.budget == 0 || q == 0 { return false }
 		c.budget -= 1
 		if writes(c, x, q) { return false }
-		for p in c.preds[q] { append(work, p) }
+		append(work, c.preds[q]...)
 	}
 	return true
 }

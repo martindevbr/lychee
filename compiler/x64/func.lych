@@ -269,10 +269,7 @@ fn xe_stub(e Emit, s native.Stub) {
 	native.bind(a, s.entry)
 	if s.kind == native.XT_RELEASE {
 		if s.place != 0 { native.note_line(a, s.place) }
-		regs := []
-		for r in back.caller_order() {
-			if (s.saved >> r) & 1 != 0 { append(regs, r) }
-		}
+		regs := filter(back.caller_order(), r => (s.saved >> r) & 1 != 0)
 		for r in regs { xm_push(a, r) }
 		mov(a, back.RA_RCX, s.reg)
 		odd := len(regs) % 2

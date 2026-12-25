@@ -99,7 +99,7 @@ fn by_enter(l ByLoop, n int) {
 		_first_turns(l, w)
 		back.x = w.loop
 	}
-	for x in l.early { append(w.insts, x) }
+	append(w.insts, l.early...)
 	for x in l.never { by_unless(w, x.sub, x.a, x.b) }
 	for k, r in l.seconds { append(w.insts, ir.Inst{op: ir.IR_BIN, sub: ir.IB_SUB, d: l.ahead[k], a: ir.reg(r), b: i}) }
 	low := by_put(w, ir.IB_ADD, i, l.first_c)
@@ -140,8 +140,8 @@ fn by_enter(l ByLoop, n int) {
 	to := -1
 	for r, ops in parts {
 		args := [i, end]
-		for p in places { append(args, p) }
-		for s in scalars { append(args, s) }
+		append(args, places...)
+		append(args, scalars...)
 		out := -1
 		if r < len(l.reds) {
 			out = l.reds[r]

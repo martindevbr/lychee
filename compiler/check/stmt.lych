@@ -10,8 +10,7 @@ fn ck_block(c Ck, body []US) []tree.TS {
 }
 
 fn block_noscope(c Ck, body []US) []tree.TS {
-	out := []
-	for s in body { append(out, ck_stmt(c, s)) }
+	out := map(body, s => ck_stmt(c, s))
 	return out
 }
 
@@ -148,7 +147,7 @@ fn ck_stmt(c Ck, s US) tree.TS {
 				bslot := declare(c, "", held, pos)
 				vslot := declare(c, name, inner, pos)
 				body := [tree.TS{k: tree.TsLet(name, te_at(tree.TeField(te_at(tree.TeLocal(bslot), held, pos), "v", 0), inner, pos), vslot), pos: pos}]
-				for x in block_noscope(c, a) { append(body, x) }
+				append(body, block_noscope(c, a)...)
 				pop(c)
 				return tree.TS{k: tree.TsIfLet(name, bslot, e, body, ck_block(c, b)), pos: pos}
 			}
@@ -299,7 +298,7 @@ fn for_each(c Ck, idx str, var_name str, u U, body []US, pos int) tree.TS {
 		get := U{k: UCall("#recv", [U{k: UIdent("#ch"), pos: pos}]), pos: pos}
 		first := US{k: UsLet(var_name, none, U{k: UCatch(get, "#e", [US{k: UsBreak, pos: pos}]), pos: pos}), pos: pos}
 		inner := [first]
-		for st in body { append(inner, st) }
+		append(inner, body...)
 		lp := US{k: UsWhile(U{k: UBool(true), pos: pos}, inner), pos: pos}
 		bind := US{k: UsLet("#ch", none, u), pos: pos}
 		return ck_stmt(c, US{k: UsIf(U{k: UBool(true), pos: pos}, [bind, lp], []), pos: pos})
@@ -346,7 +345,7 @@ fn for_each(c Ck, idx str, var_name str, u U, body []US, pos int) tree.TS {
 		pop(c)
 		if has_first {
 			all := [first]
-			for st in b { append(all, st) }
+			append(all, b...)
 			b = all
 		}
 		return tree.TS{k: tree.TsForEach("", var_name, keys_call, slots, b), pos: pos}
@@ -414,10 +413,7 @@ fn diverges(c Ck, body []tree.TS) bool {
 // True when a statement of the body, or a `catch` or `or break` in an expression of it, ends the
 // loop around the body.
 fn has_break(body []tree.TS) bool {
-	for s in body {
-		if breaks(s) { return true }
-	}
-	return false
+	return any(body, s => breaks(s))
 }
 
 fn breaks(s tree.TS) bool {

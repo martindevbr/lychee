@@ -309,8 +309,7 @@ fn expr_text(pr Pr, e Expr) {
 			} else {
 				w(pr, c.name)
 				if len(c.targs) > 0 {
-					ts := []
-					for a in c.targs { append(ts, type_text(a)) }
+					ts := map(c.targs, a => type_text(a))
 					w(pr, "[${join(ts, ", ")}]")
 				}
 				w(pr, "(")
@@ -339,8 +338,7 @@ fn expr_text(pr Pr, e Expr) {
 		ExStruct(name, fields, lay, targs) {
 			w(pr, name)
 			if len(targs) > 0 {
-				ts := []
-				for a in targs { append(ts, type_text(a)) }
+				ts := map(targs, a => type_text(a))
 				w(pr, "[${join(ts, ", ")}]")
 			}
 			push(pr.buf, "{")

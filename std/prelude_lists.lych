@@ -36,7 +36,7 @@ fn __mk_unset(n int) []byte {
 	if b == 0 { return make([]byte, n) }
 	__st(__free_lists + c * 8, __ld(__free_after(b)))
 	__st(b, 1 | (c << 56))
-	__live = __live + 1
+	__live += 1
 	__st(b + 8, n)
 	__st(b + 16, n)
 	__st(b + 24, b + 32)
@@ -207,7 +207,7 @@ fn __digits(v int) int {
 	n := 1
 	if v < 0 { n = 2 } else { v = 0 - v }
 	while v <= -10 {
-		v = v / 10
+		v /= 10
 		n += 1
 	}
 	return n

@@ -275,10 +275,7 @@ fn _answer(q _Asked, v int) bool {
 // Whether element v answers q and all of `before` as wanted.
 fn _suits(q _Asked, before []_Asked, v int) bool {
 	if _answer(q, v) != q.yes { return false }
-	for p in before {
-		if _answer(p, v) != p.yes { return false }
-	}
-	return true
+	return all(before, p => _answer(p, v) == p.yes)
 }
 
 // The place for the next question of this turn: one of a turn before is used again.

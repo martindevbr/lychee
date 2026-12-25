@@ -133,12 +133,12 @@ fn lookup_var(c Ck, name str, pos int) tree.TE {
 // The names of every variable visible here, for "did you mean" hints.
 fn visible_names(c Ck) []str {
 	names := []
-	for n in c.scopes.names { append(names, n) }
+	append(names, c.scopes.names...)
 	if c.env >= 0 {
 		k := len(c.outer) - 1
 		while k >= 0 {
 			f := c.outer[k]
-			for n in f.scopes.names { append(names, n) }
+			append(names, f.scopes.names...)
 			if f.env < 0 { break }
 			k -= 1
 		}
@@ -150,10 +150,7 @@ fn visible_names(c Ck) []str {
 fn is_self_name(c Ck, name str) bool {
 	if c.self_name == name { return true }
 	if c.env < 0 { return false }
-	for f in c.outer {
-		if f.self_name == name { return true }
-	}
-	return false
+	return any(c.outer, f => f.self_name == name)
 }
 
 // ---- generic types ----
@@ -177,10 +174,7 @@ fn direct(c Ck, r tree.TE) tree.TE {
 
 // True when the block assigns to the variable name, as written.
 fn assigns(b syntax.Block, name str) bool {
-	for s in b.stmts {
-		if stmt_assigns(s, name) { return true }
-	}
-	return false
+	return any(b.stmts, s => stmt_assigns(s, name))
 }
 
 fn is_name(e syntax.Expr, name str) bool {
@@ -207,10 +201,7 @@ fn stmt_assigns(s syntax.Stmt, name str) bool {
 		StForRange(n, lo, hi, body) { return assigns(body, name) }
 		StForEach(i, n, coll, body) { return assigns(body, name) }
 		StMatch(subject, arms, tail) {
-			for a in arms {
-				if assigns(a.body, name) { return true }
-			}
-			return false
+			return any(arms, a => assigns(a.body, name))
 		}
 		else { return false }
 	}

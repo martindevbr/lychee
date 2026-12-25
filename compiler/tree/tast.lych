@@ -143,16 +143,14 @@ fn tt_show(tt Types, t int) str {
 	k := tt.kind[t]
 	if k == TYK_BASE || k == TYK_NAMED || k == TYK_VAR { return tt.name[t] }
 	if k == TYK_GEN {
-		gs := []
-		for p in tt.params[t] { append(gs, tt_show(tt, p)) }
+		gs := map(tt.params[t], p => tt_show(tt, p))
 		return "${tt.name[t]}[${join(gs, ", ")}]"
 	}
 	if k == TYK_LIST { return "[]${tt_show(tt, tt.a[t])}" }
 	if k == TYK_OPT { return "?${tt_show(tt, tt.a[t])}" }
 	if k == TYK_MAP { return "map[${tt_show(tt, tt.a[t])}]${tt_show(tt, tt.b[t])}" }
 	if k == TYK_CHAN { return "chan ${tt_show(tt, tt.a[t])}" }
-	ps := []
-	for p in tt.params[t] { append(ps, tt_show(tt, p)) }
+	ps := map(tt.params[t], p => tt_show(tt, p))
 	s := "fn(${join(ps, ", ")})"
 	if tt.fallible[t] { s = "${s} !" }
 	if tt.a[t] != TY_VOID {
@@ -404,8 +402,7 @@ fn quote(s str) str {
 }
 
 fn te_list_text(d Dump, es []TE) str {
-	parts := []
-	for e in es { append(parts, te_text(d, e)) }
+	parts := map(es, e => te_text(d, e))
 	return join(parts, " ")
 }
 
@@ -545,8 +542,7 @@ fn dump_func(tt Types, f TFunc) str {
 	if f.is_test { head = "test ${quote(f.test_name)} as ${f.name}" }
 	if f.fallible { head = "${head} !" }
 	if f.ret != TY_VOID { head = "${head} ${tt_show(tt, f.ret)}" }
-	st := []
-	for t in f.slot_types { append(st, tt_show(tt, t)) }
+	st := map(f.slot_types, t => tt_show(tt, t))
 	append(d.lines, "${head}  slots[${join(st, ", ")}] assigned${f.assigned}")
 	ts_block(d, f.body, "")
 	return "${join(d.lines, "\n")}\n"

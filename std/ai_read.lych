@@ -226,7 +226,7 @@ fn __ai_chunk(r AiReader, j Json, whole bool) !str {
 		}
 		r.refusal += __ai_str(d, "refusal")
 		push(r.thoughts, __ai_str(d, "reasoning_content"))
-		for t in __ai_list(d, "reasoning_details") { append(r.details, t) }
+		append(r.details, __ai_list(d, "reasoning_details")...)
 		for call in __ai_list(d, "tool_calls") { __ai_call_piece(r, call)? }
 		stop := __ai_str(choice, "finish_reason")
 		if stop != "" {
@@ -242,7 +242,7 @@ fn __ai_chunk(r AiReader, j Json, whole bool) !str {
 
 fn __ai_first(p AiPart, rest []AiPart) []AiPart {
 	out := [p]
-	for x in rest { append(out, x) }
+	append(out, rest...)
 	return out
 }
 

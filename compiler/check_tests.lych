@@ -36,8 +36,7 @@ fn ckt_text(r load.Loaded) str {
 
 // With `only`, the functions of the library stay unread as in `lychee check`.
 fn ckt_text_as(r load.Loaded, only bool) str {
-	lines := make([]str, 0)
-	for d in r.diags { append(lines, syntax.diag_text(d)) }
+	lines := map(r.diags, d => syntax.diag_text(d))
 	if len(lines) == 0 {
 		r.prog.errors_only = only
 		for d in check.check(r.prog).diags { append(lines, syntax.diag_text(d)) }
@@ -214,13 +213,26 @@ test "erroneous programs give the recorded diagnostics" {
 	failed := 0
 	kept := make(map[str]load.Parse)
 	for k, src in srcs {
-		got := ckt_text_as(load.load_source_kept("t.lych", src, load.CHECK, "std", "", kept), true)
+		got := ckt_text_as(load.load_source_kept("t.lych", src, load.CHECK, "", "", kept), true)
 		if got != want[k] {
 			println("case ${k}:\n${src}--- want\n${want[k]}\n--- got\n${got}")
 			failed += 1
 		}
 	}
 	assert failed == 0
+}
+
+test "a list of the library that [] made one of ints does not go out by its address" {
+	dir := make_temp_dir()?
+	copy_dir("std", "${dir}/std")?
+	source := (made str) => "fn ends() str {\n\tbuf := ${made}\n\tappend(buf, 2)\n\treturn __as_str(buf)\n}\n"
+	check := (made str) => {
+		write_file("${dir}/std/deque.lych", source(made)) catch e { return e }
+		return ckt_text(load.load_source("t.lych", "import \"std/deque\"\nfn main() { println(ends()) }\n", load.CHECK, "${dir}/std"))
+	}
+	assert contains(check("[]"), "std/deque:2:2 E018 'buf' is used by its address, and `[]` made it a list of ints")
+	assert !contains(check("make([]byte, 0)"), "E0")
+	delete_tree(dir)?
 }
 
 // Packages of the fixture project tests/pkgproj, whose cache is tests/pkgproj/cache. The

@@ -150,10 +150,7 @@ fn loops_on(f ir.Func, p Paths) ?Loops {
 	// Loops by their first block: the blocks from which it can be reached again.
 	loops := []
 	for h in 0..n {
-		latches := []
-		for p in preds[h] {
-			if dominates(idom, h, p) { append(latches, p) }
-		}
+		latches := filter(preds[h], p => dominates(idom, h, p))
 		if len(latches) == 0 { continue }
 		inside := make([]bool, n)
 		inside[h] = true
@@ -165,7 +162,7 @@ fn loops_on(f ir.Func, p Paths) ?Loops {
 			if inside[b] { continue }
 			inside[b] = true
 			size += 1
-			for p in preds[b] { append(work, p) }
+			append(work, preds[b]...)
 		}
 		append(loops, Loop{head: h, latches: latches, inside: inside, size: size})
 	}
@@ -174,10 +171,7 @@ fn loops_on(f ir.Func, p Paths) ?Loops {
 }
 
 fn dominates_all(idom []int, b int, xs []int) bool {
-	for x in xs {
-		if !dominates(idom, b, x) { return false }
-	}
-	return true
+	return all(xs, x => dominates(idom, b, x))
 }
 
 fn hoist_loop(f ir.Func, l Loop, preds [][]int, idom []int, ndef []int, buf []bool, lists Lists) bool {
@@ -239,7 +233,7 @@ fn hoist_loop(f ir.Func, l Loop, preds [][]int, idom []int, ndef []int, buf []bo
 	insts := f.blocks[before].insts
 	last := insts[len(insts) - 1]
 	remove(insts, len(insts) - 1)
-	for i in moved { append(insts, i) }
+	append(insts, moved...)
 	append(insts, last)
 	return true
 }

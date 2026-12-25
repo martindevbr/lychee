@@ -79,8 +79,7 @@ fn program(c Ck, prog Program) CheckOut {
 	for s in prog.structs {
 		c.file = s.file
 		if !syntax.type_like(s.name) { error(c, s.pos, "E014", "struct name '${s.name}' must start with an uppercase letter", "capitalize the name") }
-		ftys := []
-		for t in s.ftys { append(ftys, type(c, t)) }
+		ftys := map(s.ftys, t => type(c, t))
 		twice := false
 		if len(s.tparams) == 0 {
 			twice = has(c.gstructs, s.name)
@@ -105,8 +104,7 @@ fn program(c Ck, prog Program) CheckOut {
 		if !syntax.type_like(e.name) { error(c, e.pos, "E014", "enum name '${e.name}' must start with an uppercase letter", "capitalize the name") }
 		vtys := []
 		for tys in e.vtys {
-			ids := []
-			for t in tys { append(ids, type(c, t)) }
+			ids := map(tys, t => type(c, t))
 			append(vtys, ids)
 		}
 		dup := has(c.structs, e.name) || has(c.gstructs, e.name)
@@ -288,10 +286,10 @@ fn program(c Ck, prog Program) CheckOut {
 		if f.is_ext { bodies[i] = ck_body(c, prog, f, f.name, fptys[i], frets[i], {}, {}, 0, "") }
 		if tf := bodies[i] { append(out.funcs, tf) }
 	}
-	for f in insts { append(out.funcs, f) }
-	for f in c.new_funcs { append(out.funcs, f) }
-	for s in c.new_structs { append(out.structs, s) }
-	for e in c.new_enums { append(out.enums, e) }
+	append(out.funcs, insts...)
+	append(out.funcs, c.new_funcs...)
+	append(out.structs, c.new_structs...)
+	append(out.enums, c.new_enums...)
 	if len(c.diags) == 0 { beside(c, out) }
 	return CheckOut{prog: out, diags: c.diags, by: c}
 }
@@ -324,10 +322,7 @@ fn read_body(c Ck, f PFunc) {
 }
 
 fn has_return(b syntax.Block) bool {
-	for s in b.stmts {
-		if stmt_has_return(s) { return true }
-	}
-	return false
+	return any(b.stmts, s => stmt_has_return(s))
 }
 
 fn stmt_has_return(s syntax.Stmt) bool {
@@ -345,10 +340,7 @@ fn stmt_has_return(s syntax.Stmt) bool {
 		StForRange(n, lo, hi, body) { return has_return(body) }
 		StForEach(i, n, coll, body) { return has_return(body) }
 		StMatch(subject, arms, tail) {
-			for a in arms {
-				if has_return(a.body) { return true }
-			}
-			return false
+			return any(arms, a => has_return(a.body))
 		}
 		else { return false }
 	}

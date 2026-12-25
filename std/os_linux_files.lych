@@ -443,7 +443,7 @@ fn __os_memory_now() []int {
 			if starts_with(l, "MemAvailable:") { free = parse_int(trim(l[13..find(l, "kB")])) or 0 }
 		}
 	}
-	free = free * 1024
+	free *= 1024
 	for pair in [["/sys/fs/cgroup/memory.max", "/sys/fs/cgroup/memory.current"], ["/sys/fs/cgroup/memory/memory.limit_in_bytes", "/sys/fs/cgroup/memory/memory.usage_in_bytes"]] {
 		most := __first_number(pair[0])
 		if most > 0 { free = min(free, max(most - __first_number(pair[1]), 0)) }

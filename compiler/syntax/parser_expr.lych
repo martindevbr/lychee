@@ -154,7 +154,7 @@ fn postfix(p Parser) !Expr {
 				}
 				c := px_args(p, name)?
 				args := [recv]
-				for a in c.args { append(args, a) }
+				append(args, c.args...)
 				c.args = args
 				// The receiver becomes the first item, on the line of '('.
 				if !p.plain { lay_first(c.lay) }
@@ -227,7 +227,7 @@ fn postfix(p Parser) !Expr {
 			next(p)
 			c := px_args(p, "")?
 			args := [e]
-			for a in c.args { append(args, a) }
+			append(args, c.args...)
 			c.args = args
 			if !p.plain { lay_first(c.lay) }
 			c.method = true

@@ -89,7 +89,7 @@ fn spawn_many(c Ck, f tree.TE, vals []tree.TE, pos int) tree.TE {
 	c.sigs[name] = Sig{pnames: ["v"], ptys: [st], ret: tree.TY_VOID, fallible: fallible, ext: false, tparams: []}
 	append(c.new_funcs, tree.TFunc{name: name, params: ["v"], ptys: [st], ret: tree.TY_VOID, fallible: fallible, body: [tree.TS{k: tree.TsExpr(call), pos: pos}], file: c.file, pos: pos, is_test: false, test_name: "", is_ext: false, dll: "", sym: name, nslots: 1, slot_types: [st], assigned: []})
 	all := [f]
-	for v in vals { append(all, v) }
+	append(all, vals...)
 	idx := []
 	for k in 0..len(fields) { append(idx, k) }
 	kind := 5
