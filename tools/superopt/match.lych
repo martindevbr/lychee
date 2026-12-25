@@ -1,0 +1,91 @@
+// Whether a rule is about a sequence.
+
+import "../../compiler/ir"
+import "../../compiler/opt"
+import "prove.lych"
+import "seq.lych"
+
+// What is known of a node, from the facts about the inputs.
+fn node_fact(s Seq, k int) int {
+	n := s.nodes[k]
+	if n.op == N_INPUT { return n.fact }
+	if n.op == N_CONST { return fact_of(n.x, n.x) }
+	if n.op == ir.IB_SET { return F_BOOL }
+	if n.op >= N_UN || n.b < 0 { return F_ANY }
+	x := node_fact(s, n.a)
+	y := node_fact(s, n.b)
+	if n.op == ir.IB_AND {
+		if x == F_ANY || x == F_FIXED { return y }
+		if y == F_ANY || y == F_FIXED { return x }
+		return min(x, y)
+	}
+	by := s.nodes[n.b].op == N_CONST && s.nodes[n.b].x > 0 && s.nodes[n.b].x < 64
+	if n.op == ir.IB_SHR && by {
+		most := opt.shr(-1, s.nodes[n.b].x)
+		return fact_of(0, most)
+	}
+	if n.op == ir.IB_SAR && by { return x }
+	if (n.op == ir.IB_OR || n.op == ir.IB_XOR) && x != F_ANY && y != F_ANY && x != F_U48 && y != F_U48 { return max(x, y) }
+	if n.op == ir.IB_MULH && x != F_ANY && y != F_ANY { return F_NAT }
+	return F_ANY
+}
+
+fn _fits(fact int, wanted int) bool {
+	if wanted == F_ANY || wanted == F_FIXED { return true }
+	return fact != F_ANY && fact != F_FIXED && fact <= wanted
+}
+
+// Tries to lay node p of the pattern over node n of s; `bound` has the node for each input.
+fn _lay(r Seq, p int, s Seq, n int, bound map[int]int, over []int) bool {
+	x := r.nodes[p]
+	y := s.nodes[n]
+	if x.op == N_INPUT {
+		if x.fact == F_FIXED && y.op != N_CONST { return false }
+		if m := bound[x.x] {
+			if y.op == N_CONST { return s.nodes[m].op == N_CONST && s.nodes[m].x == y.x }
+			return m == n
+		}
+		if y.op == N_CONST {
+			if x.fact != F_FIXED { return false }
+		} else if !_fits(node_fact(s, n), x.fact) { return false }
+		bound[x.x] = n
+		return true
+	}
+	if x.op != y.op || x.x != y.x { return false }
+	if x.op == N_CONST { return true }
+	// What the rule takes away must not be needed by others.
+	if y.shared && !x.shared { return false }
+	over[p] = n
+	saved := make(map[int]int)
+	for k, v in bound { saved[k] = v }
+	if _lay(r, x.a, s, y.a, bound, over) && (x.b < 0 || _lay(r, x.b, s, y.b, bound, over)) { return true }
+	if !commutes(x.op) { return false }
+	for k in keys(bound) { delete(bound, k) }
+	for k, v in saved { bound[k] = v }
+	return _lay(r, x.a, s, y.b, bound, over) && _lay(r, x.b, s, y.a, bound, over)
+}
+
+// Whether the rule makes node n of s cheaper.
+fn matches(r Rule, s Seq, n int) bool {
+	if r.from.asked && !(s.asked && n == len(s.nodes) - 1) { return false }
+	bound := make(map[int]int)
+	if !_lay(r.from, len(r.from.nodes) - 1, s, n, bound, make([]int, len(r.from.nodes))) { return false }
+	if len(r.when) == 0 { return true }
+	inputs := make([]int, len(facts(r.from)))
+	for k, v in bound { inputs[k] = s.nodes[v].x }
+	for w in r.when {
+		out := make([]int, len(w.nodes))
+		seq_run(w, inputs, [], out)
+		if out[len(out) - 1] == 0 { return false }
+	}
+	return true
+}
+
+// Whether a rule changes anything of the sequence that is not there anyway.
+fn covered(rules []Rule, s Seq) bool {
+	for n, x in s.nodes {
+		if x.shared || x.op == N_CONST || x.op == N_INPUT { continue }
+		if any(rules, r => matches(r, s, n)) { return true }
+	}
+	return false
+}

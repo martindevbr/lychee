@@ -2,14 +2,6 @@
 
 import "../ir"
 
-// h + off < l, exactly.
-fn sum_below(h int, off int, l int) bool {
-	s := wrapping_add(h, off)
-	if off > 0 && s < h { return false }
-	if off < 0 && s > h { return true }
-	return s < l
-}
-
 // True when x + off < len for the value x has at instruction k of block b. The register
 // `length` is written once, and that write comes before every place looked at, so it means
 // the same value in all of them.
@@ -25,6 +17,7 @@ fn less(c Ranges, x int, off int, length int, b int, k int, fuel int) bool {
 		return false
 	}
 	if x == ir.reg(length) { return off < 0 }
+	if at != 0 && _less_sum(c, x, off, c.blocks[db].insts[(at & 4294967295) - 1], b, k, fuel) { return true }
 	if ir.is_reg(x) {
 		for n, v in c.held_v {
 			if v == ir.num(x) && off <= c.held_off[n] { return true }
@@ -87,6 +80,14 @@ fn less(c Ranges, x int, off int, length int, b int, k int, fuel int) bool {
 		t = c.idom[t]
 	}
 	return false
+}
+
+// The part of `less` for a length that instruction i makes as y + n, as that of `make([]int, n + 1)`: below it is
+// what is below y when n is taken away. Not while less_shrinks counts on something being below the length itself.
+fn _less_sum(c Ranges, x int, off int, i ir.Inst, b int, k int, fuel int) bool {
+	if len(c.held_v) > 0 || i.op != ir.IR_BIN || i.sub != ir.IB_ADDO || !ir.is_reg(i.a) || ir.is_reg(i.b) || !fits32(i.b) { return false }
+	y := ir.num(i.a)
+	return c.def_from[y + 1] == c.def_from[y] + 1 && less(c, x, wrapping_sub(off, i.b), y, b, k, fuel - 1)
 }
 
 // The same for a register v with several writes: some take a constant away from it, and what each of
@@ -229,10 +230,23 @@ fn pow2_div(i ir.Inst) bool {
 	return i.op == ir.IR_BIN && (i.sub == ir.IB_DIV || i.sub == ir.IB_REM) && !ir.is_reg(i.b) && i.b >= 2 && i.b & (i.b - 1) == 0
 }
 
+// Any other division by a constant: never below 0, it needs no rounding toward zero (strength.lych). Such a one
+// has NEVER_BELOW in its field x.
+fn _nat_div(i ir.Inst) bool {
+	return i.op == ir.IR_BIN && (i.sub == ir.IB_DIV || i.sub == ir.IB_REM) && !ir.is_reg(i.b) && i.b > 2
+}
+
+const NEVER_BELOW = 1
+
+// A mask of the lowest bits.
+fn _low_mask(i ir.Inst) bool {
+	return i.op == ir.IR_BIN && i.sub == ir.IB_AND && !ir.is_reg(i.b) && i.b > 0 && i.b & wrapping_add(i.b, 1) == 0
+}
+
 fn has_checks(f ir.Func) bool {
 	for b in f.blocks {
 		for i in b.insts {
-			if pow2_div(i) || i.op == ir.IR_TRAP || checked(i) { return true }
+			if pow2_div(i) || _nat_div(i) || i.op == ir.IR_TRAP || checked(i) { return true }
 		}
 	}
 	return false
@@ -257,6 +271,7 @@ fn find_ranges(f ir.Func, p Paths) bool {
 	shifts := []
 	inside := []
 	jumps := []
+	idle := []
 	kept := []
 	for b, blk in f.blocks {
 		for k, i in blk.insts {
@@ -275,6 +290,12 @@ fn find_ranges(f ir.Func, p Paths) bool {
 				if c.def_from[n + 1] == c.def_from[n] + 1 && op_at(c, i.a, b, k).lo >= 0 && less(c, i.a, 0, n, b, k, 8) { append(inside, (b << 32) | k) }
 			} else if pow2_div(i) {
 				if op_at(c, i.a, b, k).lo >= 0 { append(shifts, i) }
+			} else if _nat_div(i) {
+				if op_at(c, i.a, b, k).lo >= 0 { i.x = NEVER_BELOW }
+			} else if _low_mask(i) {
+				// The operand has no other bits.
+				x := op_at(c, i.a, b, k)
+				if x.lo >= 0 && x.hi <= i.b { append(idle, i) }
 			} else if checked(i) {
 				x := op_at(c, i.a, b, k)
 				y := op_at(c, i.b, b, k)
@@ -287,6 +308,7 @@ fn find_ranges(f ir.Func, p Paths) bool {
 		i.sub = ir.unchecked(i.sub)
 		i.x = 0
 	}
+	for i in idle { to_mov(i, i.a) }
 	for i in shifts {
 		if i.sub == ir.IB_DIV {
 			i.sub = ir.IB_SHR
@@ -310,25 +332,5 @@ fn find_ranges(f ir.Func, p Paths) bool {
 		cleanup(f)
 		p.known = false
 	}
-	return len(plain) > 0 || len(shifts) > 0 || len(inside) > 0 || len(jumps) > 0
-}
-
-// What a signed comparison of a value of range r with a constant gives: 1, 0, or -1 when the
-// range does not settle it.
-fn settled(cc int, r Range, c int) int {
-	yes := false
-	no := false
-	if cc == ir.CC_EQ || cc == ir.CC_NE {
-		yes = r.lo == r.hi && r.lo == c
-		no = r.hi < c || c < r.lo
-	} else if cc == ir.CC_LT || cc == ir.CC_GE {
-		yes = r.hi < c
-		no = r.lo >= c
-	} else {
-		yes = r.hi <= c
-		no = r.lo > c
-	}
-	if !yes && !no { return -1 }
-	if yes != (cc == ir.CC_NE || cc == ir.CC_GE || cc == ir.CC_GT) { return 1 }
-	return 0
+	return len(plain) > 0 || len(idle) > 0 || len(shifts) > 0 || len(inside) > 0 || len(jumps) > 0
 }

@@ -1,0 +1,275 @@
+// A short sequence of the intermediate form on its own: a tree of operations over inputs of which only a range is
+// known. What the search makes cheaper, and what the prover is asked about.
+
+import "../../compiler/ir"
+import "../../compiler/opt"
+
+// The operations of a node beside those of ir.IR_BIN (IB_), which keep their numbers.
+const N_INPUT = 100
+const N_CONST = 101
+// In the cheaper form: node x of the first form, which stays because something else reads it.
+const N_KEPT = 102
+// + IU_
+const N_UN = 110
+
+// What is known of an input.
+const F_ANY = 0
+const F_BOOL = 1
+const F_BYTE = 2
+const F_U31 = 3
+const F_U48 = 4
+// 0 to 2^63 - 1
+const F_NAT = 5
+// a constant of which the rule says nothing but its conditions; written with a capital letter
+const F_FIXED = 6
+
+struct Node {
+	op int
+	// the nodes before this one that it reads, or -1
+	a int
+	b int
+	// the condition of IB_SET, the constant, or the number of the input
+	x int
+	// what is known of an input
+	fact int
+	// something else reads it too, so it stays whatever is made of the sequence
+	shared bool
+}
+
+struct Seq {
+	// each after those it reads; the last is the result
+	nodes []Node
+	// The result is only what a branch or a trap asks, so its IB_SET costs no more than a comparison.
+	asked bool
+}
+
+fn fact_of(lo int, hi int) int {
+	if lo < 0 { return F_ANY }
+	if hi <= 1 { return F_BOOL }
+	if hi <= 255 { return F_BYTE }
+	if hi <= 2147483647 { return F_U31 }
+	if hi <= 1 << 48 { return F_U48 }
+	return F_NAT
+}
+
+// The largest value of an input with that fact that is not negative.
+fn fact_most(fact int) int {
+	return [opt.MAX, 1, 255, 2147483647, 1 << 48, opt.MAX, opt.MAX][fact]
+}
+
+fn commutes(op int) bool {
+	return contains([ir.IB_ADD, ir.IB_MUL, ir.IB_AND, ir.IB_OR, ir.IB_XOR, ir.IB_ADDO, ir.IB_MULO, ir.IB_MIN, ir.IB_MAX, ir.IB_MULH], op)
+}
+
+// Which operations the search and the prover know.
+fn known_op(op int) bool {
+	return op <= ir.IB_MAX && op != ir.IB_ROL32 || op == ir.IB_SET || op == N_UN + ir.IU_NEG || op == N_UN + ir.IU_NOT || op == N_UN + ir.IU_SEXT32
+}
+
+// The cost of an operation in tenths of a simple one, on x86-64; `by` says that the right side is a constant.
+fn op_cost(op int, by bool) int {
+	if op >= N_UN { return 10 }
+	if op >= N_INPUT { return 0 }
+	if op == ir.IB_ADD || op == ir.IB_SUB || op == ir.IB_AND || op == ir.IB_OR || op == ir.IB_XOR { return 10 }
+	if op == ir.IB_SHL || op == ir.IB_SHR || op == ir.IB_SAR {
+		if by { return 10 }
+		return 25
+	}
+	if op == ir.IB_ADDO || op == ir.IB_SUBO { return 15 }
+	if op == ir.IB_MIN || op == ir.IB_MAX || op == ir.IB_SET { return 20 }
+	if op == ir.IB_MUL { return 30 }
+	if op == ir.IB_MULO { return 35 }
+	if op == ir.IB_MULH { return 45 }
+	return 200
+}
+
+fn node_cost(s Seq, k int) int {
+	n := s.nodes[k]
+	if n.op == N_CONST {
+		// One that no instruction holds has to be loaded.
+		if opt.fits32(n.x) { return 0 }
+		return 5
+	}
+	if s.asked && k == len(s.nodes) - 1 { return 10 }
+	return op_cost(n.op, n.b >= 0 && s.nodes[n.b].op == N_CONST)
+}
+
+// What would be saved if the result were there for nothing.
+fn seq_cost(s Seq) int {
+	c := 0
+	for k, n in s.nodes {
+		if n.shared { continue }
+		// A constant that only something shared reads stays with it.
+		if n.op == N_CONST && len(s.nodes) > 1 && !any(s.nodes, m => !m.shared && m.op != N_CONST && m.op != N_INPUT && (m.a == k || m.b == k)) { continue }
+		// The low half of a register takes no constant.
+		if n.op == N_CONST && n.x == 4294967295 && !any(s.nodes, m => m.b == k && m.op != ir.IB_AND) { continue }
+		c += node_cost(s, k)
+	}
+	// Without a condition at its end the branch compares with 0.
+	if s.asked && s.nodes[len(s.nodes) - 1].op != ir.IB_SET { c += 10 }
+	return c
+}
+
+fn op_name(n Node) str {
+	if n.op >= N_UN { return ir.un_name(n.op - N_UN) }
+	if n.op == ir.IB_SET { return lower(ir.cc_name(n.x)) }
+	return ir.bin_name(ir.Inst{op: ir.IR_BIN, sub: n.op, d: 0, a: 0, b: 0})[..]
+}
+
+fn plain_name(n Node) str {
+	return split(op_name(n), "(")[0]
+}
+
+const FACTS = "any bool byte u31 u48 nat"
+
+fn _text(s Seq, k int, seen []int) str {
+	n := s.nodes[k]
+	if n.op == N_INPUT {
+		if n.fact == F_FIXED { return chr(byte('A' + n.x)) }
+		name := chr(byte('a' + n.x))
+		if contains(seen, n.x) || n.fact == F_ANY { return name }
+		append(seen, n.x)
+		return "${name}:${split(FACTS, " ")[n.fact]}"
+	}
+	if n.op == N_CONST { return str(n.x) }
+	if n.op == N_KEPT { return "%${n.x}" }
+	mark := ""
+	if n.shared { mark = "*" }
+	if n.b < 0 { return "(${plain_name(n)}${mark} ${_text(s, n.a, seen)})" }
+	left := _text(s, n.a, seen)
+	return "(${plain_name(n)}${mark} ${left} ${_text(s, n.b, seen)})"
+}
+
+// `(add (shl a:byte 3) b)`. A star marks what something else reads too, a ? before all a result that is only asked.
+fn seq_text(s Seq) str {
+	ask := ""
+	if s.asked { ask = "?" }
+	return ask + _text(s, len(s.nodes) - 1, [])
+}
+
+fn _word(text str, at []int) str {
+	i := at[0]
+	while i < len(text) && text[i] == ' ' { i += 1 }
+	from := i
+	if i < len(text) && (text[i] == '(' || text[i] == ')') { i += 1 } else {
+		while i < len(text) && text[i] != ' ' && text[i] != '(' && text[i] != ')' { i += 1 }
+	}
+	at[0] = i
+	return text[from..i]
+}
+
+fn add_node(s Seq, n Node) int {
+	append(s.nodes, n)
+	return len(s.nodes) - 1
+}
+
+fn _parse(s Seq, text str, at []int) !int {
+	w := _word(text, at)
+	if w != "(" {
+		if w == "" { fail "a sequence ends early: ${text}" }
+		if w[0] == '-' || is_digit(w[0]) { return add_node(s, Node{op: N_CONST, a: -1, b: -1, x: parse_int(w)?}) }
+		if w[0] == '%' { return add_node(s, Node{op: N_KEPT, a: -1, b: -1, x: parse_int(w[1..])?}) }
+		fixed := w[0] < 'a'
+		number := int(lower(w)[0]) - 'a'
+		if number < 0 || number > 7 { fail "no input: ${w}" }
+		for k, n in s.nodes {
+			if n.op == N_INPUT && n.x == number { return k }
+		}
+		fact := F_ANY
+		if fixed { fact = F_FIXED }
+		if len(w) > 2 {
+			for k, f in split(FACTS, " ") {
+				if f == w[2..] { fact = k }
+			}
+		}
+		return add_node(s, Node{op: N_INPUT, a: -1, b: -1, x: number, fact: fact})
+	}
+	name := _word(text, at)
+	n := Node{op: -1, a: -1, b: -1}
+	if ends_with(name, "*") {
+		n.shared = true
+		name = name[..len(name) - 1]
+	}
+	for cc in 0..10 {
+		if lower(ir.cc_name(cc)) == name {
+			n.op = ir.IB_SET
+			n.x = cc
+		}
+	}
+	for op in 0..ir.IB_MAX + 1 {
+		if n.op < 0 && plain_name(Node{op: op}) == name { n.op = op }
+	}
+	for op in 0..7 {
+		if n.op < 0 && ir.un_name(op) == name { n.op = N_UN + op }
+	}
+	if n.op < 0 { fail "no operation: ${name}" }
+	n.a = _parse(s, text, at)?
+	if n.op < N_UN { n.b = _parse(s, text, at)? }
+	if _word(text, at) != ")" { fail "a bracket is missing: ${text}" }
+	return add_node(s, n)
+}
+
+fn seq_parse(text str) !Seq {
+	s := Seq{asked: starts_with(text, "?")}
+	at := [0]
+	if s.asked { at[0] = 1 }
+	_parse(s, text, at)?
+	return s
+}
+
+// ---- what it computes ----
+
+// The value of every node for these inputs, into `out`; the number of the node that stops the program, or -1.
+// `kept` has the values of the first form where s is the second one. A node that is shared does not stop anything
+// here: where it does, the program does not come to the end of the sequence in either form.
+fn seq_run(s Seq, inputs []int, kept []int, out []int) int {
+	stop := -1
+	for k, n in s.nodes {
+		v := 0
+		if n.op == N_INPUT { v = inputs[n.x] } else if n.op == N_CONST { v = n.x } else if n.op == N_KEPT { v = kept[n.x] } else {
+			a := out[n.a]
+			b := 0
+			if n.b >= 0 { b = out[n.b] }
+			v = op_run(n.op, n.x, a, b)
+			if stop < 0 && !n.shared && op_stops(n.op, a, b) { stop = k }
+		}
+		out[k] = v
+	}
+	return stop
+}
+
+fn op_stops(op int, a int, b int) bool {
+	if op == ir.IB_ADDO {
+		r := wrapping_add(a, b)
+		return (a ^ r) & (b ^ r) < 0
+	}
+	if op == ir.IB_SUBO { return (a ^ b) & (a ^ wrapping_sub(a, b)) < 0 }
+	if op == ir.IB_MULO { return opt.mul_over(a, b) }
+	return false
+}
+
+fn op_run(op int, cc int, a int, b int) int {
+	if op == ir.IB_ADD || op == ir.IB_ADDO { return wrapping_add(a, b) }
+	if op == ir.IB_SUB || op == ir.IB_SUBO { return wrapping_sub(a, b) }
+	if op == ir.IB_MUL || op == ir.IB_MULO { return wrapping_mul(a, b) }
+	if op == ir.IB_AND { return a & b }
+	if op == ir.IB_OR { return a | b }
+	if op == ir.IB_XOR { return a ^ b }
+	if op == ir.IB_SHL { return a << (b & 63) }
+	if op == ir.IB_SAR { return a >> (b & 63) }
+	if op == ir.IB_SHR { return opt.shr(a, b & 63) }
+	if op == ir.IB_MIN { return min(a, b) }
+	if op == ir.IB_MAX { return max(a, b) }
+	if op == ir.IB_MULH { return opt.mulh(a, b) }
+	if op == ir.IB_SET {
+		if ir.eval(cc, a, b) { return 1 }
+		return 0
+	}
+	if op == N_UN + ir.IU_NEG { return wrapping_sub(0, a) }
+	if op == N_UN + ir.IU_NOT { return a ^ 1 }
+	if op == N_UN + ir.IU_SEXT32 { return (a << 32) >> 32 }
+	// The divisor is never 0 or -1 here.
+	if b == 0 || b == -1 { return 0 }
+	if op == ir.IB_DIV { return a / b }
+	return a % b
+}

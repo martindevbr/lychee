@@ -25,6 +25,8 @@ fn _run(src str, checking bool) !int {
 
 test "programs run, with and without the checks" {
 	programs := [
+		// A shift by one of a number below 0, without its sign.
+		"fn main() {\n\tx := len(args()) - 5\n\tif (x >> 1) & 9223372036854775807 == 9223372036854775806 { exit(22) }\n}",
 		"fn main() { exit(len(args()) * 10 + len(args()[1])) }",
 		// Threads and channels.
 		"fn work(c chan int) { for i in 0..100 { send(c, i) } }\nfn main() ! {\n\tc := make(chan int)\n\tfor _ in 0..3 { spawn(work, c) }\n\tn := 0\n\tfor _ in 0..300 { n += recv(c)? }\n\tif n == 14850 { exit(22) }\n}",

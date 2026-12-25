@@ -1,0 +1,93 @@
+// Asks whether two forms of a sequence are the same for all values: SAT gives values where they differ, UNSAT a
+// proof, which is checked again.
+
+import "../../compiler/ir"
+import "bits.lych"
+import "proof_check.lych"
+import "sat.lych"
+import "seq.lych"
+
+struct Rule {
+	from Seq
+	to Seq
+	// conditions on its constants, sequences that give 1
+	when []Seq
+}
+
+const PROVEN = 0
+const WRONG = 1
+const UNKNOWN = 2
+
+struct Verdict {
+	answer int
+	// the size of the proof
+	vars int
+	clauses int
+	steps int
+	literals int
+	// inputs for which the forms differ
+	against []int
+}
+
+const MOST_CONFLICTS = 60000
+
+fn rule_text(r Rule) str {
+	t := "${seq_text(r.from)} -> ${seq_text(r.to)}"
+	if len(r.when) > 0 { t += " when " + join(map(r.when, w => seq_text(w)), " and ") }
+	return t
+}
+
+fn rule_parse(text str) !Rule {
+	parts := split(text, " -> ")
+	if len(parts) != 2 { fail "no rule: ${text}" }
+	ends := split(parts[1], " when ")
+	r := Rule{from: seq_parse(parts[0])?, to: seq_parse(ends[0])?, when: []}
+	r.to.asked = r.from.asked
+	if len(ends) > 1 {
+		for w in split(ends[1], " and ") { append(r.when, seq_parse(w)?) }
+	}
+	return r
+}
+
+// The facts of the inputs, by number.
+fn facts(s Seq) []int {
+	out := make([]int, 0)
+	for n in s.nodes {
+		if n.op != N_INPUT { continue }
+		while len(out) <= n.x { append(out, F_ANY) }
+		out[n.x] = n.fact
+	}
+	return out
+}
+
+fn prove(r Rule, most int) Verdict {
+	b := bits()
+	inputs := map(facts(r.from), f => input_word(b, f))
+	for w in r.when {
+		x := spell(b, w, inputs, [])
+		must(b, [x.words[len(x.words) - 1][0]])
+	}
+	from := spell(b, r.from, inputs, [])
+	differ(b, from, spell(b, r.to, inputs, from.words))
+	got := solve(b.s, most)
+	v := Verdict{answer: UNKNOWN, vars: len(b.s.level), clauses: len(b.clauses), steps: b.s.conflicts, literals: len(b.s.trace) - b.s.conflicts}
+	if got == SAT {
+		v.answer = WRONG
+		for w in inputs {
+			x := 0
+			for k, l in w {
+				if b.s.value[l] == 1 { x = x | (1 << k) }
+			}
+			append(v.against, x)
+		}
+	} else if got == UNSAT {
+		if !refuted(v.vars, b.clauses, b.s.trace) { fail_check(r) }
+		v.answer = PROVEN
+	}
+	return v
+}
+
+fn fail_check(r Rule) {
+	eprintln("the check of the proof failed: ${rule_text(r)}")
+	exit(3)
+}
