@@ -84,6 +84,7 @@ fn __wire_get_size(r __WireIn) !int {
 		c := int(data[i])
 		i += 1
 		if shift == 63 && c > 1 { break }
+		if c == 0 && shift > 0 { fail "wire: a number that is longer than it has to be" }
 		v = v | (c & 127) << shift
 		if c < 128 {
 			r.at = i
@@ -161,6 +162,7 @@ fn __wire_dec_map[V](r __WireIn) !map[str]V {
 		k := __wire_get_str(r)?
 		out[k] = __wire_dec[V](r)?
 	}
+	if len(out) != n { fail "wire: a map with a key twice" }
 	r.depth -= 1
 	return out
 }
@@ -173,6 +175,7 @@ fn __wire_dec_imap[V](r __WireIn) !map[int]V {
 		k := __wire_get_int(r)?
 		out[k] = __wire_dec[V](r)?
 	}
+	if len(out) != n { fail "wire: a map with a key twice" }
 	r.depth -= 1
 	return out
 }

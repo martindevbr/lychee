@@ -1,7 +1,8 @@
 // Part of std/wire: a program that offers functions to others over the network, with threads.
 //
 // Each connection has a thread that reads. A function that captures nothing runs on one of several workers, or on a
-// thread of its own when it has a stream; one that captures values cannot leave the thread that made it, and runs there,
+// thread of its own when it has a stream. When it was quick the last time the thread that reads runs it itself, since
+// waking another one takes longer than most functions. One that captures values cannot leave the thread that made it, and runs there,
 // one call at a time: what it captures is safe to change.
 
 import "std/ws"
@@ -12,6 +13,8 @@ import "std/wire_line"
 const __WIRE_WORKERS = 32
 const __WIRE_STREAMS = 256
 const __WIRE_WAITING = 64
+// Milliseconds that a function may take to be called quick.
+const __WIRE_QUICK = 2
 
 struct __WireHost {
 	shape str
@@ -34,6 +37,8 @@ struct __WireJob {
 	until int
 	args str
 	more ?__WireMore
+	// takes the number of the function when it was quick
+	took ?chan int
 }
 
 // A call with streams, for the thread that reads: what the caller has room for, the channels of its values, and a
@@ -129,9 +134,10 @@ fn __wire_talk[T](ws Ws, h __WireHost) ! {
 	open := make(map[int]__WireMore)
 	// Copied with each call, so without the request.
 	out := Ws{req: Request{}, link: ws.link}
+	quick := __WireQuick{is: make([]bool, len(h.fns)), took: make(chan int)}
 	while true {
 		m := ws_read(ws) catch e { break }
-		__wire_message[T](h, out, open, m) catch e {
+		__wire_message[T](h, out, open, quick, m) catch e {
 			ws_close(ws, 1002, e)
 			break
 		}
@@ -139,19 +145,22 @@ fn __wire_talk[T](ws Ws, h __WireHost) ! {
 	for id, s in open { __wire_drop(s) }
 }
 
+// The functions that were quick the last time, and what the workers say about it.
+struct __WireQuick { is []bool  took chan int }
+
 // The caller has gone, or wants no more of it.
 fn __wire_drop(s __WireMore) {
 	close(s.room)
 	for slot, raw in s.raws { close(raw) }
 }
 
-fn __wire_message[T](h __WireHost, ws Ws, open map[int]__WireMore, m str) ! {
+fn __wire_message[T](h __WireHost, ws Ws, open map[int]__WireMore, quick __WireQuick, m str) ! {
 	r := __WireIn{data: m, at: 1}
 	if len(m) == 0 { fail "an empty message" }
 	kind := int(m[0])
 	id := __wire_get_size(r)?
 	if kind == __WIRE_CALL {
-		__wire_begin[T](h, ws, open, id, r)?
+		__wire_begin[T](h, ws, open, quick, id, r)?
 		return
 	}
 	// A message for a call that has just ended is nothing wrong.
@@ -180,7 +189,7 @@ fn __wire_message[T](h __WireHost, ws Ws, open map[int]__WireMore, m str) ! {
 	send(raw, m[r.at..])
 }
 
-fn __wire_begin[T](h __WireHost, ws Ws, open map[int]__WireMore, id int, r __WireIn) ! {
+fn __wire_begin[T](h __WireHost, ws Ws, open map[int]__WireMore, quick __WireQuick, id int, r __WireIn) ! {
 	i := __wire_get_size(r)?
 	limit := __wire_get_size(r)?
 	if i < 0 || i >= len(h.fns) || h.fns[i].f == 0 {
@@ -210,15 +219,27 @@ fn __wire_begin[T](h __WireHost, ws Ws, open map[int]__WireMore, id int, r __Wir
 		open[id] = s
 		job.more = s
 	}
+	if job.more == none && __wire_alone(f.f) { job.took = quick.took }
 	if !__wire_alone(f.f) {
 		send(h.own, job)
 	} else if job.more != none {
 		spawn((j __WireJob) => __wire_work[T](j), job)
+	} else if __wire_is_quick(quick, i) {
+		quick.is[i] = false
+		__wire_work[T](job)
 	} else if e := error_of(recv(h.idle, 0)) {
 		if x := error_of(recv(h.spare, 0)) { send(h.pool, job) } else { spawn((h2 __WireHost, j __WireJob) => __wire_worker[T](h2, j), h, job) }
 	} else {
 		send(h.pool, job)
 	}
+}
+
+fn __wire_is_quick(q __WireQuick, i int) bool {
+	while true {
+		k := recv(q.took, 0) or break
+		q.is[k] = true
+	}
+	return q.is[i]
 }
 
 // ---- running a function ----
@@ -234,6 +255,7 @@ fn __wire_worker[T](h __WireHost, job __WireJob) {
 fn __wire_work[T](job __WireJob) {
 	if job.until > 0 && time_ms() > job.until { return }
 	c := __WireCall{args: __WireIn{data: job.args}, out: __wire_head(__WIRE_DONE, job.id), id: job.id, say: s => __wire_out(job.ws, s)?, room: wait => __wire_room(job, wait)?, left: {}, more: job.more}
+	from := time_ms()
 	answer := attempt(() => {
 		__wire_run[T](job.i, job.f, c) catch e { return __wire_failed(job.id, e) }
 		if len(c.out) > WIRE_MAX { return __wire_failed(job.id, "wire: an answer of ${len(c.out)} bytes: ${WIRE_MAX} at most; give it in pieces") }
@@ -241,6 +263,9 @@ fn __wire_work[T](job __WireJob) {
 	}) catch e {
 		__eprint("wire: function ${job.i + 1} of the interface: ${e}\n")
 		__wire_failed(job.id, "wire: the function stopped with a runtime error")
+	}
+	if took := job.took {
+		if time_ms() - from <= __WIRE_QUICK { send(took, job.i) }
 	}
 	__wire_out(job.ws, answer) catch e { }
 	if s := job.more { close(s.over) }

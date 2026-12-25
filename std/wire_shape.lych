@@ -88,7 +88,10 @@ fn __wire_need(p __WireScan, w str) ! {
 fn __wire_name(p __WireScan) !str {
 	from := p.at
 	while p.at < len(p.text) && (is_letter(p.text[p.at]) || is_digit(p.text[p.at]) || p.text[p.at] == '_') { p.at += 1 }
-	if p.at == from || is_digit(p.text[from]) { fail "expected a name: ${__wire_near(p)}" }
+	if p.at == from || is_digit(p.text[from]) {
+		p.at = from
+		fail "expected a name: ${__wire_near(p)}"
+	}
 	return p.text[from..p.at]
 }
 
@@ -290,16 +293,16 @@ fn __wire_func(f __WireFit, w __WireTy, r __WireTy, place str) {
 	back := __wire_flip(f)
 	for i in 0..min(n, m) { __wire_fit(back, r.of[i], w.of[i], "${place}, parameter ${i + 1}") }
 	beside := "keep `${place}` as it was and add a function with another name"
-	if m > n { __wire_bad(f, place, "it takes ${n} values, and its callers give ${m}", beside) }
+	if m > n { __wire_bad(f, place, "it takes ${n} of the ${m} values that it is called with", beside) }
 	for i in m..max(n, m) {
-		if w.of[i].k != __WIRE_OPT { __wire_bad(f, "${place}, parameter ${i + 1}", "callers with ${m} values do not give it", "make it `?${__wire_text(w.of[i])}`, which is none for them, or ${beside}") }
+		if w.of[i].k != __WIRE_OPT { __wire_bad(f, "${place}, parameter ${i + 1}", "programs with the other version do not give this value", "make it `?${__wire_text(w.of[i])}`, which is none for them, or ${beside}") }
 	}
 	a := w.of[n]
 	b := r.of[m]
 	if a.k == __WIRE_NOTHING && b.k == __WIRE_NOTHING { return }
 	if b.k == __WIRE_NOTHING { return }
 	if a.k == __WIRE_NOTHING {
-		__wire_bad(f, place, "it gives nothing, and its callers read `${__wire_text(b)}`", beside)
+		__wire_bad(f, place, "it gives nothing where `${__wire_text(b)}` is read", beside)
 		return
 	}
 	__wire_fit(f, a, b, "${place}, result")
@@ -385,6 +388,7 @@ fn __wire_size(b __WireBytes) !int {
 		b.at += 1
 		if shift == 63 && c > 1 { fail "a number that is too large" }
 		v = v | (c & 127) << shift
+		if c == 0 && shift > 0 { fail "a number that is longer than it has to be" }
 		if c < 128 { return v }
 		shift += 7
 		if shift > 63 { fail "a number that is too large" }

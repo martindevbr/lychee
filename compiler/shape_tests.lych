@@ -1,0 +1,356 @@
+// Tests of compiler/shape: the types of std/wire as a text, whether two versions fit, and values turned from one
+// into the other.   lychee test compiler/shape_tests.lych
+
+import "std/math"
+import "shape"
+
+fn fits(old str, now str) []str {
+	return map(shape.shape_fits(shape.shape_parse(now) or none_(), shape.shape_parse(old) or none_(), true), m => "${m.place}: ${m.fix}")
+}
+
+fn none_() shape.Shape { return shape.Shape{root: "", defs: {}} }
+
+test "a text of types is read and refused" {
+	s := shape.shape_parse("struct A{f fn(str, fn([]B, int) !, chan ?C) !map[int]B;g ?fn() !}\nstruct B{}\nenum C{X;Y(int, map[str][]C)}")?
+	assert s.root == "A" && len(s.defs) == 3
+	assert map(s.defs["A"].tys, t => shape.shape_text(t[0])) == ["fn(str, fn([]B, int) !, chan ?C) !map[int]B", "?fn() !"]
+	bad := {
+		"": "no types",
+		"struct A{x B}": "B is not described",
+		"struct A{x int;x int}": "x is there twice",
+		"struct A{}\nstruct A{}": "A is there twice",
+		"struct A{x int": "expected '}': ''",
+		"struct A{x int} ": "expected the end of the line: ' '",
+		"class A{}": "expected struct or enum: 'class A{}'",
+		"struct 1{}": "expected a name: '1{}'",
+		"enum E{X()}": "expected a name: ')}'",
+		"struct A{x fn(int}": "expected ')': '}'",
+		"struct A{x ${repeat("[]", 40)}int}": "types too deep inside each other",
+	}
+	for text, why in bad { assert error_of(shape.shape_parse(text)) == why }
+	assert starts_with(error_of(shape.shape_parse(repeat("x", 300000))) or "", "a text of types with 300000 bytes")
+}
+
+const OLD = "struct Api{get fn(int) !Row;put fn(Row) !;all fn(fn(Row) !, chan Row) !}
+struct Row{id int;kind Kind;more ?str}
+enum Kind{A;B(int)}"
+
+// OLD with the text at a place replaced, as the newer program.
+fn changed(from str, to str) []str {
+	assert contains(OLD, from)
+	return fits(OLD, replace(OLD, from, to))
+}
+
+test "what a newer program may change" {
+	assert fits(OLD, OLD) == []
+	// A new function, another order, a new optional field in what goes both ways, a type with another name.
+	assert changed("Api{", "Api{new fn() !int;") == []
+	assert changed("id int;kind Kind", "kind Kind;id int") == []
+	assert changed("more ?str", "more ?str;less ?int") == []
+	assert replace(join(fits(OLD, replace(OLD, "Row", "Line")), ""), "x", "") == ""
+	assert changed("fn(Row) !;", "fn(Row, ?int) !;") == []
+	// A field that has to be there, in what old programs send.
+	assert changed("more ?str", "more ?str;n int") == ["Row.n: make it `n ?int`: it is none from them"]
+	assert changed("id int;", "") == ["Row.id: keep the field `id int`, beside a new one if its name or meaning changed"]
+	assert changed("get fn(int) !Row;", "") == ["Api.get: keep `get fn(int) !Row`"]
+	assert changed("get fn(int)", "get fn(int, str)") == ["Api.get, parameter 2: make it `?str`, which is none for them, or keep `Api.get` as it was and add a function with another name"]
+	assert changed("more ?str", "more str") == ["Row.more: make it `?str` again"]
+	assert changed("id int", "id str") == ["Row.id: keep `int`, and give the new values in a field of another name"]
+	assert starts_with(join(changed("B(int)", "B(int);C"), ""), "Kind.C: leave Kind as it was")
+	assert len(changed("A;", "")) == 1
+}
+
+test "a field that only goes one way" {
+	old := "struct Api{get fn(int) !Got;put fn(Put) !}\nstruct Got{a int}\nstruct Put{a int}"
+	assert fits(old, replace(old, "Got{a int}", "Got{a int;b int}")) == []
+	assert fits(old, replace(old, "Put{a int}", "Put{b ?str}")) == []
+	assert fits(old, replace(old, "Put{a int}", "Put{a float}")) == []
+	assert len(fits(old, replace(old, "Got{a int}", "Got{a float}"))) == 1
+	assert len(fits(old, replace(old, "Put{a int}", "Put{a int;b int}"))) == 1
+	assert len(fits(old, replace(old, "Got{a int}", "Got{b int}"))) == 1
+}
+
+test "a variant that takes what it does not know" {
+	old := "struct Api{get fn() !E}\nenum E{A;Unknown}"
+	assert fits(old, replace(old, "A;", "A;B(int);")) == []
+	w := shape.shape_parse("struct Api{get fn() !E}\nenum E{A;B(int);Unknown}")?
+	r := shape.shape_parse(old)?
+	assert turned(w, r, "\x01\x05")? == "\x01"
+}
+
+fn turned(w shape.Shape, r shape.Shape, data str) !str {
+	out := make([]byte, 0)
+	b := shape.Bytes{data: data}
+	n := len(w.defs[w.root].tys[0][0].of) - 1
+	m := len(r.defs[r.root].tys[0][0].of) - 1
+	shape.shape_turn(w, w.defs[w.root].tys[0][0].of[n], r, r.defs[r.root].tys[0][0].of[m], b, out, 0)?
+	if b.at != len(data) { fail "not all of it" }
+	return str(out)
+}
+
+// ---- random types, changed at random ----
+
+struct Gen { defs []shape.Def  names []str }
+
+fn random_type(g Gen, depth int) shape.Ty {
+	k := random(12)
+	if k == 0 { return shape.Ty{k: shape.FLOAT} }
+	if k == 1 { return shape.Ty{k: shape.BOOL} }
+	if k == 2 { return shape.Ty{k: shape.BYTE} }
+	if k == 3 { return shape.Ty{k: shape.STR} }
+	if k < 8 && depth < 4 { return shape.Ty{k: [shape.LIST, shape.OPT, shape.MAP, shape.IMAP][k - 4], of: [random_type(g, depth + 1)]} }
+	if k > 8 && depth < 4 && len(g.names) < 12 {
+		n := "T${len(g.names)}"
+		append(g.names, n)
+		d := shape.Def{en: k == 11, names: [], tys: [], at: {}}
+		append(g.defs, d)
+		for i in 0..random(5) + int(d.en) {
+			ts := make([]shape.Ty, 0)
+			count := 1
+			if d.en { count = random(3) }
+			for j in 0..count { append(ts, random_type(g, depth + 1)) }
+			add(d, "f${i}", ts)
+		}
+		return shape.Ty{k: shape.NAMED, name: n}
+	}
+	return shape.Ty{k: shape.INT}
+}
+
+fn add(d shape.Def, n str, ts []shape.Ty) {
+	d.at[n] = len(d.names)
+	append(d.names, n)
+	append(d.tys, ts)
+}
+
+fn as_text(g Gen, t shape.Ty) str {
+	out := "struct Api{get fn() !${shape.shape_text(t)}}"
+	for i, d in g.defs {
+		parts := []
+		for k, n in d.names {
+			if !d.en { append(parts, "${n} ${shape.shape_text(d.tys[k][0])}") } else if len(d.tys[k]) == 0 { append(parts, n) } else { append(parts, "${n}(${join(map(d.tys[k], u => shape.shape_text(u)), ", ")})") }
+		}
+		word := "struct"
+		if d.en { word = "enum" }
+		out += "\n${word} ${g.names[i]}{${join(parts, ";")}}"
+	}
+	return out
+}
+
+// Another version: fields and variants in another order, some gone, some new, some types wider or different.
+fn change(g Gen) Gen {
+	out := Gen{defs: [], names: g.names}
+	for d in g.defs {
+		e := shape.Def{en: d.en, names: [], tys: [], at: {}}
+		order := []
+		for i in 0..len(d.names) { append(order, i) }
+		for i in 0..random(2) * len(order) { swap(order, random(len(order)), random(len(order))) }
+		for i in order {
+			ts := d.tys[i]
+			k := random(30)
+			if k == 0 { continue }
+			if k == 1 && len(ts) > 0 { ts = [shape.Ty{k: shape.OPT, of: [ts[0]]}] }
+			if k == 2 && len(ts) == 1 && ts[0].k == shape.INT { ts = [shape.Ty{k: shape.FLOAT}] }
+			if k == 3 && len(ts) == 1 && ts[0].k == shape.BYTE { ts = [shape.Ty{k: shape.INT}] }
+			if k == 4 && len(ts) == 1 { ts = [shape.Ty{k: shape.STR}] }
+			add(e, d.names[i], ts)
+		}
+		if random(4) == 0 {
+			t := shape.Ty{k: shape.INT}
+			if random(3) > 0 { t = shape.Ty{k: shape.OPT, of: [t]} }
+			add(e, "new", [t])
+		}
+		if d.en && len(e.names) == 0 { add(e, "f0", []) }
+		append(out.defs, e)
+	}
+	return out
+}
+
+// ---- values, written by a second implementation ----
+
+enum Val { VInt(int) VFloat(float) VBool(bool) VByte(int) VStr(str) VNone VSome(Val) VList([]Val) VPairs([]str, []Val) VRow([]Val) VCase(int, []Val) }
+
+fn random_value(s shape.Shape, t shape.Ty) Val {
+	k := t.k
+	if k == shape.INT { return VInt(random(1 << random(60)) * (random(2) * 2 - 1)) }
+	if k == shape.FLOAT { return VFloat(random_float()) }
+	if k == shape.BOOL { return VBool(random(2) == 0) }
+	if k == shape.BYTE { return VByte(random(256)) }
+	if k == shape.STR { return VStr(repeat("x", random(200) / (random(10) + 1))) }
+	if k == shape.OPT {
+		if random(3) == 0 { return VNone }
+		return VSome(random_value(s, t.of[0]))
+	}
+	if k == shape.NAMED {
+		d := s.defs[t.name]
+		if !d.en { return VRow(map(d.tys, u => random_value(s, u[0]))) }
+		i := random(len(d.names))
+		return VCase(i, map(d.tys[i], u => random_value(s, u)))
+	}
+	vs := make([]Val, 0)
+	for i in 0..random(4) { append(vs, random_value(s, t.of[0])) }
+	if k == shape.LIST { return VList(vs) }
+	keys := make([]str, 0)
+	for i in 0..len(vs) { append(keys, chr(65 + i)) }
+	return VPairs(keys, vs)
+}
+
+fn number(out []byte, v int) {
+	while v > 127 || v < 0 {
+		append(out, byte(v % 128 + 128))
+		v = v / 128
+	}
+	append(out, byte(v))
+}
+
+fn write(s shape.Shape, t shape.Ty, v Val, out []byte) {
+	match v {
+		VInt(n) { if n < 0 { number(out, -n * 2 - 1) } else { number(out, n * 2) } }
+		VFloat(x) {
+			z := float_bits(x)
+			for i in 0..8 { append(out, byte(z >> (i * 8) & 255)) }
+		}
+		VBool(b) { append(out, byte(int(b))) }
+		VByte(b) { append(out, byte(b)) }
+		VStr(x) {
+			number(out, len(x))
+			push(out, x)
+		}
+		VNone { append(out, 0) }
+		VSome(x) {
+			append(out, 1)
+			write(s, t.of[0], x, out)
+		}
+		VList(xs) {
+			number(out, len(xs))
+			for x in xs { write(s, t.of[0], x, out) }
+		}
+		VPairs(ks, xs) {
+			number(out, len(xs))
+			for i, x in xs {
+				if t.k == shape.IMAP { number(out, int(ks[i][0]) * 2) } else { push(out, "\x01${ks[i]}") }
+				write(s, t.of[0], x, out)
+			}
+		}
+		VRow(xs) {
+			for i, x in xs { write(s, s.defs[t.name].tys[i][0], x, out) }
+			if len(xs) == 0 { append(out, 0) }
+		}
+		VCase(i, xs) {
+			number(out, i)
+			for k, x in xs { write(s, s.defs[t.name].tys[i][k], x, out) }
+		}
+	}
+}
+
+// What the reader should have of a value, field by field.
+fn seen(w shape.Shape, a shape.Ty, r shape.Shape, b shape.Ty, v Val) Val {
+	if b.k == shape.OPT {
+		match v {
+			VNone { return VNone }
+			VSome(x) { return VSome(seen(w, a.of[0], r, b.of[0], x)) }
+			else { return VSome(seen(w, a, r, b.of[0], v)) }
+		}
+	}
+	match v {
+		VInt(n) { if b.k == shape.FLOAT { return VFloat(float(n)) } }
+		VByte(n) {
+			if b.k == shape.FLOAT { return VFloat(float(n)) }
+			if b.k == shape.INT { return VInt(n) }
+		}
+		VList(xs) { return VList(map(xs, x => seen(w, a.of[0], r, b.of[0], x))) }
+		VPairs(ks, xs) { return VPairs(ks, map(xs, x => seen(w, a.of[0], r, b.of[0], x))) }
+		VRow(xs) {
+			d := w.defs[a.name]
+			e := r.defs[b.name]
+			out := make([]Val, 0)
+			for j, n in e.names {
+				if has(d.at, n) { append(out, seen(w, d.tys[d.at[n]][0], r, e.tys[j][0], xs[d.at[n]])) } else { append(out, VNone) }
+			}
+			return VRow(out)
+		}
+		VCase(i, xs) {
+			d := w.defs[a.name]
+			e := r.defs[b.name]
+			j := e.at[d.names[i]]
+			out := make([]Val, 0)
+			for k, x in xs { append(out, seen(w, d.tys[i][k], r, e.tys[j][k], x)) }
+			return VCase(j, out)
+		}
+		else { }
+	}
+	return v
+}
+
+test "random versions: what fits is turned as it should be" {
+	count := parse_int(env("WIRE_ROUNDS") or "3000")?
+	good := 0
+	bad := 0
+	for round in 0..count {
+		g := Gen{defs: [], names: []}
+		t := random_type(g, 0)
+		w := shape.shape_parse(as_text(g, t))?
+		text := as_text(change(g), t)
+		r := shape.shape_parse(text)?
+		if len(shape.shape_fits(w, r, true)) > 0 {
+			bad += 1
+			continue
+		}
+		good += 1
+		for k in 0..5 {
+			v := random_value(w, t)
+			data := make([]byte, 0)
+			write(w, t, v, data)
+			want := make([]byte, 0)
+			write(r, t, seen(w, t, r, t, v), want)
+			got := turned(w, r, str(data)) catch e { fail "${as_text(g, t)}\n-> ${text}\n${v}: ${e}" }
+			if got != str(want) { fail "${as_text(g, t)}\n-> ${text}\n${v}" }
+			// Damaged bytes: an error or a value, and nothing worse.
+			if len(data) > 0 {
+				data[random(len(data))] = byte(random(256))
+				turned(w, r, str(data)) or ""
+				turned(w, r, str(data[..random(len(data))])) or ""
+			}
+		}
+	}
+	assert good > count / 4 && bad > count / 20
+}
+
+test "random texts of types do no harm" {
+	for round in 0..20000 {
+		text := bytes(OLD)
+		for k in 0..random(4) + 1 {
+			i := random(len(text))
+			if random(2) == 0 { text[i] = byte(random(128)) } else { text = append_two(text[..i], text[random(len(text))..]) }
+			if len(text) == 0 { text = [65] }
+		}
+		s := shape.shape_parse(str(text)) or continue
+		shape.shape_fits(s, shape.shape_parse(OLD)?, true)
+		d := s.defs[s.root]
+		if !d.en && len(d.tys) > 0 && d.tys[0][0].k == shape.FUNC { turned(s, s, "\x01\x01\x01\x01\x01\x01") or "" }
+	}
+}
+
+fn append_two(a []byte, b []byte) []byte {
+	out := a[..]
+	append(out, b...)
+	return out
+}
+
+test "types that contain themselves end with the bytes" {
+	s := shape.shape_parse("struct Api{f fn() !A}\nstruct A{a A;b A}")?
+	assert error_of(turned(s, s, "\x01\x01")) == "values too deep inside each other"
+	t := shape.shape_parse("struct Api{f fn() !A}\nstruct A{a []A}")?
+	assert error_of(turned(t, t, repeat("\x01", 1000))) == "values too deep inside each other"
+}
+
+test "messages in words" {
+	s := shape.shape_parse("struct Api{open fn(str, []byte) !Row;tail fn(fn(int) !) !}\nstruct Row{a ?float;b map[int]E}\nenum E{X;Y(bool, byte)}")?
+	w := shape.Watch{s: s, calls: {}}
+	assert shape.message_text(w, "\x01\x05\x00\x64\x02ab\x03xyz")? == "call 5 open(\"ab\", [3 bytes]) within 100 ms"
+	assert shape.message_text(w, "\x06\x05\x00\x02\x02\x00\x04\x01\x01\x09")? == "done 5 open: Row{a: none, b: {1: X, 2: Y(true, 9)}}"
+	assert shape.message_text(w, "\x07\x05\x02no")? == "failed 5 open: no"
+	assert shape.message_text(w, "\x01\x06\x01\x00")? == "call 6 tail(fn(int) !)"
+	assert shape.message_text(w, "\x02\x06\x00\x03")? == "item 6 tail, parameter 1: -2"
+	assert shape.message_text(w, "\x04\x06")? == "cancel 6 tail"
+	assert error_of(shape.message_text(w, "\x06\x07")) == "a message for call 7, which is not known"
+}

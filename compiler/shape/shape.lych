@@ -84,7 +84,10 @@ fn _need(p Scan, w str) ! {
 fn _name(p Scan) !str {
 	from := p.at
 	while p.at < len(p.text) && (is_letter(p.text[p.at]) || is_digit(p.text[p.at]) || p.text[p.at] == '_') { p.at += 1 }
-	if p.at == from || is_digit(p.text[from]) { fail "expected a name: ${_near(p)}" }
+	if p.at == from || is_digit(p.text[from]) {
+		p.at = from
+		fail "expected a name: ${_near(p)}"
+	}
 	return p.text[from..p.at]
 }
 

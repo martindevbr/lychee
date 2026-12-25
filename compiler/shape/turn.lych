@@ -19,6 +19,7 @@ fn _size(b Bytes) !int {
 		b.at += 1
 		if shift == 63 && c > 1 { fail "a number that is too large" }
 		v = v | (c & 127) << shift
+		if c == 0 && shift > 0 { fail "a number that is longer than it has to be" }
 		if c < 128 { return v }
 		shift += 7
 		if shift > 63 { fail "a number that is too large" }

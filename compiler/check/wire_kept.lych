@@ -138,7 +138,7 @@ fn _kept(c Ck, n str, text str, record str, f int) ! {
 		m := b.misfit
 		who := "programs of release ${b.release.name} that call"
 		if !b.callers { who = "programs of release ${b.release.name} that offer" }
-		why := replace(replace(m.why, "programs with the other version", "they"), "callers", "they")
+		why := replace(m.why, "programs with the other version", "they")
 		msg := "${who} ${written(n)} do not fit any more: ${m.place}: ${why}"
 		if has(said, m.place) { continue }
 		said[m.place] = true
@@ -170,4 +170,15 @@ fn _kept_place(c Ck, f int, n str, place str) int {
 		}
 	}
 	return tree.pos(from, 1)
+}
+
+// Whether struct n is an interface: all of its fields are functions that can fail.
+fn wire_is(c Ck, n str) bool {
+	i := c.structs[n] or return false
+	return len(c.s_ftys[i]) > 0 && all(c.s_ftys[i], t => _is_offered(c, t))
+}
+
+fn _is_offered(c Ck, t int) bool {
+	f := _wire_field(c, t)
+	return tree.tt_is_fn(c.tt, f) && c.tt.fallible[f]
 }
