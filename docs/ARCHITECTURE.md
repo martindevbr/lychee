@@ -52,6 +52,7 @@ The directories of `compiler/` are packages ([REFERENCE.md](REFERENCE.md#directo
 | `arm64_sim`, `chip_sim` | the simulators. They use no other package, so an error of an encoder is not repeated in them |
 | `interp` | runs the optimized form, and checks memory |
 | `server` | what answers questions about a program: the language server, `mcp`, `doc`, `summary` |
+| `probe` | the program that `lychee probe` runs: values from types, which functions have effects, which undo each other; `values.txt` and `run.txt` are parts of that program |
 | `commands` | the words after `lychee`, and the way of a program through all this |
 
 In `compiler/` itself stand the programs (`lyc`, the compiler; `stage1`, `playground`, `arm_run`) and the tests, with what only they use (`check_cases`, `opt_make`).

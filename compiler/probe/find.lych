@@ -152,13 +152,16 @@ fn needs(prog check.Program, f check.PFunc) []int {
 	return []
 }
 
-// The comment above a function.
-fn comment(prog check.Program, f check.PFunc) str {
-	line := tree.pos_line(f.pos)
-	for it in prog.parses[f.file].unit.items {
-		if prog.parses[f.file].ids.lines[it.id] == line { return join(it.lead, " ") }
+// The comment above a line of a text: a program that is compiled is parsed without its comments.
+fn comment(lines []str, line int) str {
+	out := []
+	at := line - 2
+	while at >= 0 && at < len(lines) && starts_with(lines[at], "//") {
+		append(out, trim(lines[at][2..]))
+		at -= 1
 	}
-	return ""
+	reverse(out)
+	return join(out, " ")
 }
 
 // Whether a comment says that some arguments stop the program.

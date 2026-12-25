@@ -31,6 +31,10 @@ struct Subject {
 
 // What the rounds before have learnt: the functions with effects, and by subject the effect and the constants.
 struct Known {
+	// leave the generic functions out
+	simple bool
+	// the lines of the files probed
+	lines map[str][]str
 	barred map[str]bool
 	built map[str]bool
 	effects map[str]str
@@ -66,9 +70,14 @@ fn plan(prog check.Program, files []str, only str, library bool, known Known) Pl
 	mine := filter(m.fns, x => contains(files, prog.files[x.f.file]))
 	for x in mine {
 		if only != "" && x.name != only { continue }
-		s := subject(prog, m, x)
+		s := subject(prog, m, x, known)
 		s.wrapper = "__pb_call_${len(p.subjects)}"
 		text := call_of(m, x, s)
+		if known.simple && len(x.f.tparams) > 0 {
+			s.skip = "generic, and not for every type"
+			append(p.subjects, s)
+			continue
+		}
 		if text == "" { s.skip = "no values for its parameters (${join(filter(map(x.params, t => lacks(m, t)), l => l != ""), "; ")})" } else { push(calls, text) }
 		append(p.subjects, s)
 	}
@@ -102,7 +111,7 @@ fn takes_struct(f check.PFunc) bool {
 	return len(f.ptys) > 0 && is_void(f.ret) && named_type(f.ptys[0]) != "" && !contains(["int", "float", "byte", "bool", "str"], named_type(f.ptys[0]))
 }
 
-fn subject(prog check.Program, m Maker, x Fn) Subject {
+fn subject(prog check.Program, m Maker, x Fn, known Known) Subject {
 	file := prog.files[x.f.file]
 	refuses := x.f.fallible
 	match x.ret {
@@ -115,7 +124,7 @@ fn subject(prog check.Program, m Maker, x Fn) Subject {
 		texts: len(shown) > 0 && all(shown, t => t == "str" || t == "[]byte" || t == "bool"),
 		sums: !refuses && len(shown) > 0 && all(shown, t => t == "int") && type_of(m, x.ret, false) == "int",
 		ints: any(shown, t => t == "int" || t == "float"),
-		warned: warns(comment(prog, x.f)), needs: map(needs(prog, x.f), n => "${file}:${n}"), fixed: len(shown) == 0, consts: Consts{},
+		warned: warns(comment(known.lines[file] or [], tree.pos_line(x.f.pos))), needs: map(needs(prog, x.f), n => "${file}:${n}"), fixed: len(shown) == 0, consts: Consts{},
 	}
 }
 
@@ -206,7 +215,8 @@ fn source(p Plan) str {
 	push(out, "\treturn PbJob{name: \"\", run: t => { }}\n}\n")
 	push(out, "fn __entry() {\n\t__os_guard(true)\n\t__pb_quiet()\n")
 	push(out, "\tms := parse_int(__os_env(\"LYCHEE_PROBE_MS\") or \"\") or 1000\n\tseed := parse_int(__os_env(\"LYCHEE_PROBE_SEED\") or \"\") or 1\n\tplain := __os_env(\"LYCHEE_PROBE_PLAIN\") != none\n\tk := parse_int(__os_env(\"LYCHEE_PROBE_FROM\") or \"\") or 0\n\tuntil := __os_ticks() + ms\n\tif ms < 0 {\n\t\t__pb_hit(0)\n\t\t__pb_turn(0)\n\t}\n\tleft := parse_int(__os_env(\"LYCHEE_PROBE_LEFT\") or \"\") or 1\n")
-	push(out, "\twhile k < ${len(p.subjects)} {\n\t\tj := __pb_job(k)\n\t\tif j.name != \"\" {\n\t\t\t__pb_say(\"\\x1e\${k}\\x1fstart\")\n\t\t\t__pb_probe(k, j, max(20, (until - __os_ticks()) / max(left, 1)), seed, plain)\n\t\t\tleft -= 1\n\t\t\tif __pb_full() {\n\t\t\t\t__pb_say(\"\\x1e\${k}\\x1ffull\")\n\t\t\t\t__os_exit(0)\n\t\t\t}\n\t\t}\n\t\tk += 1\n\t}\n\t__os_exit(0)\n}\n")
+	push(out, "\tall := make([]PbState, 0)\n\twhile k < ${len(p.subjects)} {\n\t\tj := __pb_job(k)\n\t\tif j.name != \"\" {\n\t\t\t__pb_say(\"\\x1e\${k}\\x1fstart\")\n\t\t\ts := __pb_state(k, j, seed, plain)\n\t\t\tappend(all, s)\n\t\t\t__pb_probe(s, max(20, (until - __os_ticks()) / max(left, 1)), true)\n\t\t\tleft -= 1\n\t\t\tif __pb_full() {\n\t\t\t\t__pb_say(\"\\x1e\${k}\\x1ffull\")\n\t\t\t\t__os_exit(0)\n\t\t\t}\n\t\t}\n\t\tk += 1\n\t}\n\t__pb_rest(all, until)\n\t__os_exit(0)\n}\n")
+	push(out, embed("values.txt"))
 	push(out, embed("run.txt"))
 	return str(out)
 }

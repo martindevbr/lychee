@@ -1364,6 +1364,7 @@ Packages are kept in a cache: `%LOCALAPPDATA%\lychee\pkg` on Windows, `~/.lychee
 lychee run file.lych a -b   compile and run with these arguments; a `--` right after the file is dropped
 lychee profile file.lych    run it and say which lines take the time
 lychee test file.lych       run the test blocks; prints failures and a summary line
+lychee probe file.lych      look for inputs that stop a function, without a test
 lychee check file.lych      errors only
 lychee fmt [path...]        put files, or the .lych files of directories, in the canonical layout; the current
                             directory without a path, `-` for standard input to standard output
@@ -1402,6 +1403,27 @@ profile of log.lych: ran 0.23 s, of the processor 0.22 s in the program and 0.00
 - Only the time of the processor counts, in all threads: a program that waits for the network or the disk shows in the first line, where "ran" is much more than the rest. The lines are those of the optimized program, so a line may get a part of its neighbour's time.
 - On Linux the counters of the kernel take the samples, and nothing is added to the program. Where the system forbids them (`kernel.perf_event_paranoid` above 2, most containers) a timer inside the program does it, some 250 times a second; with `LYCHEE_PERF=0` too. On Windows a thread inside the program does it, without the rights of an administrator. The report says which one it was. The counters start anew in each thread, so threads that end within a millisecond are not in their samples; the timer sees them.
 - It works for programs on Windows and on Linux with x86-64, each on its own system. Programs that yours starts are left out, unless they are the same file.
+
+`lychee probe file.lych [function]` looks for inputs that stop a function, with nothing to write for it. It makes values from the types of the parameters, keeps those that reach a new statement, tries what the function compares with, and prints the smallest input as a test to paste:
+
+```
+shop.lych:12 average: division by zero
+
+test "average: division by zero" {
+	average([])
+}
+
+9 probed with 48210 inputs in 10.4 s, 1 stops
+2 more that look like the caller's mistake: --all shows them
+left out, files: load, save
+```
+
+- A stop is a runtime error (index, overflow, division by zero, a missing key, a failed `assert`, memory) or a loop that does not end. Two functions that undo each other by name and type, such as `url_text` and `url_parse` or `hex_encode` and `hex_decode`, are tried as a pair: `decode(encode(x)) == x`.
+- The asserts that a function starts with say what it needs: an input against them is no stop. An `assert` further down says what must hold.
+- A wrong index handed to `fn nth(xs []int, i int) int`, or an input that no function of the program hands on, is the caller's mistake: those are only counted. Without knowing what a function is meant for this is a guess, and `--all` shows them with the reason.
+- Functions that reach files, the network, other programs, threads or standard input are left out and named. Nothing of them runs. The clock stands still, and what the functions print is dropped.
+- `--for 30` gives all functions together 30 seconds in place of 10, `--seed 2` tries others. `std/csv` in place of a file probes a module. The exit code is 1 when something stops.
+- It finds what stops, not what is wrong: a sum that is one too small is no stop. No stops found is not a proof.
 
 Errors come one per line as `file:line:col CODE message | fix: what to change`. Apply the fix text and run again.
 

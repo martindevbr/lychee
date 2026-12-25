@@ -1,0 +1,69 @@
+// Tests of the command probe. Run from the repository root:
+//   lychee test compiler/probe_tests.lych
+//
+// The program of the tests starts itself with words of its own, and is then `lychee probe`.
+
+import "std/fs"
+import "commands"
+
+test "the command itself, in a program of its own" {
+	if len(args()) > 0 { exit(commands.lyc_start()) }
+}
+
+// What `lychee probe` prints for a program, and its exit code.
+fn _probe(src str, more ...str) !RunResult {
+	file := "${exe_path()}-probe.lych"
+	write_file(file, src)?
+	words := [exe_path(), "probe", file, "--for", "2"]
+	append(words, more...)
+	got := run(words, RunOptions{timeout: 60000})?
+	delete_file(file)?
+	got.out = replace(got.out, file, "FILE")
+	return got
+}
+
+test "a stop is the smallest input as a test, with its line" {
+	got := _probe("fn average(xs []int) int { return sum(xs) / len(xs) }\n\nfn initials(s str) str {\n\tout := \"\"\n\tfor w in split(s, \" \") { out += chr(w[0]) }\n\treturn out\n}\n")?
+	assert got.code == 1
+	assert contains(got.out, "FILE:1 average: division by zero\n\ntest \"average: division by zero\" {\n\taverage([])\n}\n")
+	assert contains(got.out, "FILE:5 initials: index out of bounds\n\ntest \"initials: index out of bounds\" {\n\tinitials(\"\")\n}\n")
+}
+
+test "values that the function compares with are tried, and loops without an end told" {
+	got := _probe("fn magic(s str) int {\n\tif starts_with(s, \"v=\") {\n\t\tn := parse_int(s[2..]) or 0\n\t\tif n == 4711 { return 10 / (n - 4711) }\n\t}\n\treturn 0\n}\n\nfn spin(n int) int {\n\twhile n != 10 { n += 2 }\n\treturn n\n}\n")?
+	assert contains(got.out, "magic(\"v=4711\")")
+	assert contains(got.out, "spin: does not end")
+}
+
+test "structs, enums and optionals get values too" {
+	got := _probe("enum Kind {\n\tPlain\n\tTagged(str, ?int)\n}\n\nstruct Item {\n\tkind Kind\n\tparts []str\n}\n\nfn head(x Item) str {\n\tmatch x.kind {\n\t\tPlain { return \"\" }\n\t\tTagged(s, n) {\n\t\t\tif n != none { return x.parts[0] }\n\t\t\treturn s\n\t\t}\n\t}\n}\n")?
+	assert contains(got.out, "head: index out of bounds")
+	assert contains(got.out, "Tagged(\"\", 0)")
+}
+
+test "two functions that should undo each other" {
+	got := _probe("fn esc_encode(s str) str { return replace(s, \" \", \"+\") }\n\nfn esc_decode(s str) str { return replace(s, \"+\", \" \") }\n")?
+	assert got.code == 1
+	assert contains(got.out, "assert esc_decode(esc_encode(\"+\")) == \"+\"")
+}
+
+test "the caller's mistakes are counted and not shown" {
+	src := "fn nth(xs []int, i int) int { return xs[i] }\n\nfn part(n int) int {\n\tassert n > 0\n\treturn 100 / n\n}\n\nfn first(xs []int) int { return xs[0] }\n\nfn careful(xs []int) int {\n\tif len(xs) == 0 { return 0 }\n\treturn first(xs)\n}\n"
+	got := _probe(src)?
+	assert got.code == 0
+	assert contains(got.out, ", 0 stops\n2 more that look like the caller's mistake")
+	got = _probe(src, "--all")?
+	assert contains(got.out, "first([])")
+}
+
+test "functions with effects are left out and reach nothing" {
+	file := "${exe_path()}-reached"
+	got := _probe("import \"std/fs\"\n\nfn save(s str) { write_file(${"\"" + replace(file, "\\", "/") + "\""}, s) catch e { } }\n\nfn twice(n int) int { return n + n }\n")?
+	assert contains(got.out, "left out, files: save")
+	assert !file_exists(file)
+}
+
+test "a generic function that does not take every type" {
+	got := _probe("import \"std/db\"\n\nfn all_of[T](d Db, sql str) ![]T { return db_select_as[T](d, sql)? }\n\nfn first(xs []str) str { return xs[0] }\n")?
+	assert contains(got.out, "first([])")
+}
