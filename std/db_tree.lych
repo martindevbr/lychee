@@ -164,7 +164,8 @@ const __DB_RUN = 8
 fn __db_put_leaf(db Db, n DbNode, k, v str) int {
 	o := 0
 	vv := v
-	if 8 + len(k) + len(v) > __DB_MAX_KEY {
+	// A value of up to 8 bytes takes no more room in the leaf than the place of its first page would.
+	if len(v) > 8 && 8 + len(k) + len(v) > __DB_MAX_KEY {
 		o = __db_ovf_write(db, v)
 		vv = ""
 	}

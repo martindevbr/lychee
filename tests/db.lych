@@ -114,6 +114,31 @@ test "keys with any bytes and long keys" {
 	cleanup(path)
 }
 
+// A key of 992 bytes and more leaves no room for a value under the limit of a cell, not even an empty one.
+test "the longest keys with short values" {
+	path := tmp_db("long")
+	db := db_open(path)?
+	sizes := [0, 1, 7, 8, 9]
+	for turn in 0..2 {
+		db_begin(db)
+		for k in 990..1000 {
+			for n, size in sizes { db_put(db, "${n}${repeat("k", k - 1)}", repeat("v", (size + turn) % 10))? }
+		}
+		db_commit(db)?
+		for k in 990..1000 {
+			for n, size in sizes {
+				assert (db_get(db, "${n}${repeat("k", k - 1)}") or "none") == repeat("v", (size + turn) % 10)
+			}
+		}
+		assert db_check(db) == []
+	}
+	for k in 990..1000 { db_delete(db, "0${repeat("k", k - 1)}")? }
+	assert len(db_scan(db, "", "", 0)) == 40
+	assert db_check(db) == []
+	db_close(db)
+	cleanup(path)
+}
+
 test "scans and prefixes in key order" {
 	path := tmp_db("scan")
 	db := db_open(path)?
