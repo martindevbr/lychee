@@ -37,7 +37,7 @@ r = http_post(url, "application/json", json_encode(NewIssue{title: "Crash", labe
 | enum | `"Variant"`, `{"Variant": value}`, `{"Variant": [a, b]}` |
 | `Json` | itself, for parts whose shape is not known |
 
-Reading skips keys the struct does not have and fails on a missing field whose type is not optional, on a value of the wrong kind, on an int outside 64 bits and on text after the value. The message names the field path: `field "items[2].price": expected float, found string`, `field "user.login": missing`, `json: expected ',' or '}' at position 41`. Generic types work (`json_decode[Page[User]](t)`), and so do recursive ones. Types that JSON cannot hold (functions, channels) are a compile error that names the field.
+Reading skips keys the struct does not have and fails on a missing field whose type is not optional, on a value of the wrong kind, on an int outside 64 bits and on text after the value. The message names the field path: `field "items[2].price": expected float, found string`, `field "user.login": missing, expected str`, `json: expected ',' or '}' at position 41`. Generic types work (`json_decode[Page[User]](t)`), and so do recursive ones. Types that JSON cannot hold (functions, channels) are a compile error that names the field.
 
 **JSON without declared types.** `Dyn` holds any JSON value. A field, an item and a key are read as in a struct, a list and a map, and the value is checked where it is used:
 
