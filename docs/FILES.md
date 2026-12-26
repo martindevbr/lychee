@@ -15,9 +15,9 @@ One line per file, from the first comment of each. [ARCHITECTURE.md](ARCHITECTUR
 | android/pack | 100 | The archive of an app: a zip whose plain files begin at round addresses, so that Android can use them where they are |
 | android/peer | 580 | Servers whose certificate a person has accepted, in an app with `app allow peers` (std/peer): what one shows, a request to it, and its page in full screen |
 | android/pick | 380 | What `<input type=file>` opens in an app: the choice of files that the phone has, and its camera |
-| android/save | 490 | Files that a page gives to the user, in an app with `app allow downloads`: <a download> with a data: or blob: address, and what its server sends as a file |
+| android/save | 580 | Files that a page gives to the user, in an app with `app allow downloads`: <a download> with a data: or blob: address, and what its server sends as a file |
 | android/shell | 370 | The shell of an app: one screen with the browser view of the system, which gets its page from the APK itself |
-| android/sign | 190 | The signature of an app, APK Signature Scheme v2 (Android 7) and v3 (Android 9), and the key for it |
+| android/sign | 200 | The signature of an app, APK Signature Scheme v2 (Android 7) and v3 (Android 9), and the key for it |
 | android/table | 300 | The two binary forms that Android keeps its descriptions in: a table of texts, AndroidManifest.xml, and resources.arsc, which gives other values at night or ... |
 | android/upload | 210 | The key for Google Play and the signature that it makes on a bundle: that of a JAR file |
 | android_tests | 270 | Tests of the apps for Android that the compiler writes, by reading them again without Android. lychee test compiler/android_tests.lych ... |

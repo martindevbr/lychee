@@ -127,6 +127,27 @@ fn saved(t Trial, link str, name str, size int) {
 	}
 }
 
+// Puts a file of `before` bytes there, and lets a link give its file in the place of it.
+fn replaced(t Trial, link str, name str, before int) {
+	adb(["shell", "head -c ${before} /dev/zero > /sdcard/Download/${name}"])
+	sleep(2000)
+	tap(t, [link])
+	sleep(2000)
+	for node in nodes() {
+		if contains(node, "text=\"${name}\"") && !contains(node, "EditText") {
+			press(node)
+			break
+		}
+	}
+	tap(t, ["SAVE", "Save"])
+	picture(t, "replace-${name}")
+	tap(t, ["OK"])
+	sleep(5000)
+	picture(t, "replaced-${name}")
+}
+
+fn size_of(name str) str { return trim(adb(["shell", "stat", "-c", "%s", "/sdcard/Download/${name}"])) }
+
 // Starts an app, or brings it to the front, and what `am` says. The launcher of a slow emulator sometimes comes back over it.
 fn open(id str) str {
 	seen := ""

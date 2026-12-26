@@ -92,7 +92,10 @@ fn read_signer(text str) !Signer {
 		if !contains(str(certs[0]), str(rsa_public(k))) { fail "its key does not belong to its certificate" }
 		return Signer{cert: certs[0], rsa: k}
 	}
-	key := pem_private_key(text)?
+	key := pem_private_key(text) catch e {
+		if contains(e, "RSA") { fail "its RSA key has fewer than 2048 bits, or is not whole" }
+		fail e
+	}
 	if key.curve != "P-256" { fail "it needs a P-256 or an RSA key" }
 	parsed := x509_parse(certs[0]) catch e { fail "its certificate cannot be read" }
 	if !contains(str(certs[0]), str(ecdsa_public("P-256", key.key)?)) { fail "its key does not belong to its certificate" }

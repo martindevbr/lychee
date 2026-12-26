@@ -102,6 +102,7 @@ fn saving_class(home str, peers bool) str {
 	}
 	secure := ""
 	kept := ""
+	guests := ""
 	if peers {
 		secure = "if-eqz v5 :plain
 	check-cast v0 Ljavax/net/ssl/HttpsURLConnection;
@@ -110,6 +111,11 @@ fn saving_class(home str, peers bool) str {
 	invoke-virtual v0 v1 Ljavax/net/ssl/HttpsURLConnection;->setSSLSocketFactory(Ljavax/net/ssl/SSLSocketFactory;)V
 	invoke-virtual v0 v5 Ljavax/net/ssl/HttpsURLConnection;->setHostnameVerifier(Ljavax/net/ssl/HostnameVerifier;)V
 	:plain
+	"
+		guests = "iget-object v1 v0 Llychee/app/Main;->guest:Landroid/webkit/WebView;
+	invoke-virtual v2 v1 Ljava/lang/Object;->equals(Ljava/lang/Object;)Z
+	move-result v1
+	if-nez v1 :here
 	"
 		kept = "iget-object v1 p0 Llychee/app/Save;->main:Llychee/app/Main;
 	iget-object v2 v1 Llychee/app/Main;->place:Ljava/lang/String;
@@ -130,7 +136,11 @@ fn saving_class(home str, peers bool) str {
 # the place and the print of the server, of the time when the file was asked for
 .field place Ljava/lang/String;
 .field print Ljava/lang/String;
+# the cookies of that time
+.field cookie Ljava/lang/String;
 .field to Landroid/net/Uri;
+# not null when the file that the user chose was empty before
+.field empty Ljava/lang/String;
 .field out Ljava/io/OutputStream;
 # how many bytes of a blob are written, as a number in text
 .field at Ljava/lang/Integer;
@@ -156,6 +166,11 @@ fn saving_class(home str, peers bool) str {
 	iget-object v2 p0 Llychee/app/Save;->view:Landroid/webkit/WebView;
 	invoke-direct v0 v1 v2 Llychee/app/Save;-><init>(Llychee/app/Main;Landroid/webkit/WebView;)V
 	iput-object p1 v0 Llychee/app/Save;->url:Ljava/lang/String;
+	invoke-static Landroid/webkit/CookieManager;->getInstance()Landroid/webkit/CookieManager;
+	move-result-object v1
+	invoke-virtual v1 p1 Landroid/webkit/CookieManager;->getCookie(Ljava/lang/String;)Ljava/lang/String;
+	move-result-object v1
+	iput-object v1 v0 Llychee/app/Save;->cookie:Ljava/lang/String;
 	${kept}# The type without what may stand behind it, as in text/csv;charset=utf-8.
 	const-string v1 */*
 	if-eqz p4 :typed
@@ -228,6 +243,7 @@ fn saving_class(home str, peers bool) str {
 # The user has chosen the place.
 .method virtual into(Landroid/net/Uri;)V 4
 	iput-object p1 p0 Llychee/app/Save;->to:Landroid/net/Uri;
+	invoke-virtual p0 Llychee/app/Save;->look()V
 	invoke-virtual p0 Llychee/app/Save;->made()Z
 	move-result v0
 	if-nez v0 :blob
@@ -238,30 +254,82 @@ fn saving_class(home str, peers bool) str {
 	invoke-static v0 Ljava/lang/Integer;->valueOf(I)Ljava/lang/Integer;
 	move-result-object v0
 	iput-object v0 p0 Llychee/app/Save;->at:Ljava/lang/Integer;
-	:open
-	invoke-virtual p0 Llychee/app/Save;->file()Ljava/io/OutputStream;
-	move-result-object v0
-	iput-object v0 p0 Llychee/app/Save;->out:Ljava/io/OutputStream;
 	invoke-virtual p0 Llychee/app/Save;->next()V
-	:opened
+	return-void
+
+# Whether the file is empty: a new one is, and one that the user replaces must not go when this fails.
+.method virtual look()V 8
+	:try
+	iget-object v0 p0 Llychee/app/Save;->main:Llychee/app/Main;
+	invoke-virtual v0 Landroid/content/Context;->getContentResolver()Landroid/content/ContentResolver;
+	move-result-object v0
+	iget-object v1 p0 Llychee/app/Save;->to:Landroid/net/Uri;
+	const/4 v2 1
+	new-array v2 v2 [Ljava/lang/String;
+	const/4 v3 0
+	const-string v4 _size
+	aput-object v4 v2 v3
+	const/4 v3 0
+	const/4 v4 0
+	const/4 v5 0
+	invoke-virtual/range v0 6 Landroid/content/ContentResolver;->query(Landroid/net/Uri;[Ljava/lang/String;Ljava/lang/String;[Ljava/lang/String;Ljava/lang/String;)Landroid/database/Cursor;
+	move-result-object v0
+	if-eqz v0 :tried
+	invoke-interface v0 Landroid/database/Cursor;->moveToFirst()Z
+	move-result v1
+	if-eqz v1 :shut
+	const/4 v1 0
+	invoke-interface v0 v1 Landroid/database/Cursor;->getString(I)Ljava/lang/String;
+	move-result-object v1
+	const-string v2 0
+	invoke-virtual v2 v1 Ljava/lang/String;->equals(Ljava/lang/Object;)Z
+	move-result v2
+	if-eqz v2 :shut
+	iput-object v1 p0 Llychee/app/Save;->empty:Ljava/lang/String;
+	:shut
+	invoke-interface v0 Landroid/database/Cursor;->close()V
+	:tried
 	return-void
 	:failed
 	move-exception v0
-	invoke-virtual p0 v0 Llychee/app/Save;->failed(Ljava/lang/Exception;)V
 	return-void
-	.catch Ljava/lang/Exception; :open :opened :failed
+	.catch Ljava/lang/Exception; :try :tried :failed
 
+# Whether the page that gave the file is not shown any more: that is the way to stop what a server goes on sending.
+.method virtual left()Z 4
+	iget-object v0 p0 Llychee/app/Save;->main:Llychee/app/Main;
+	iget-object v2 p0 Llychee/app/Save;->view:Landroid/webkit/WebView;
+	iget-object v1 v0 Llychee/app/Main;->web:Landroid/webkit/WebView;
+	invoke-virtual v2 v1 Ljava/lang/Object;->equals(Ljava/lang/Object;)Z
+	move-result v1
+	if-nez v1 :here
+	${guests}const/4 v0 1
+	return v0
+	:here
+	const/4 v0 0
+	return v0
+
+# Opened only when there is something to write; \"wt\" cuts what the file had, which \"w\" need not do.
 .method virtual file()Ljava/io/OutputStream; 4
 	iget-object v0 p0 Llychee/app/Save;->main:Llychee/app/Main;
 	invoke-virtual v0 Landroid/content/Context;->getContentResolver()Landroid/content/ContentResolver;
 	move-result-object v0
 	iget-object v1 p0 Llychee/app/Save;->to:Landroid/net/Uri;
-	invoke-virtual v0 v1 Landroid/content/ContentResolver;->openOutputStream(Landroid/net/Uri;)Ljava/io/OutputStream;
+	const-string v2 wt
+	invoke-virtual v0 v1 v2 Landroid/content/ContentResolver;->openOutputStream(Landroid/net/Uri;Ljava/lang/String;)Ljava/io/OutputStream;
 	move-result-object v0
+	iput-object v0 p0 Llychee/app/Save;->out:Ljava/io/OutputStream;
 	return-object v0
 
 # Asks the page for the next piece of a blob, in base64; \"\" behind the end, and when the page has thrown it away.
 .method virtual next()V 6
+	invoke-virtual p0 Llychee/app/Save;->left()Z
+	move-result v0
+	if-eqz v0 :there
+	const-string v0 its page is closed
+	invoke-virtual p0 v0 Llychee/app/Save;->ended(Ljava/lang/String;)V
+	return-void
+	:there
 	const-string v0 (function(a){try{var x=new XMLHttpRequest();x.open('GET','
 	iget-object v1 p0 Llychee/app/Save;->url:Ljava/lang/String;
 	const-string v2 [^A-Za-z0-9:/._-]
@@ -302,6 +370,10 @@ fn saving_class(home str, peers bool) str {
 	throw v0
 	:write
 	iget-object v4 p0 Llychee/app/Save;->out:Ljava/io/OutputStream;
+	if-nez v4 :open
+	invoke-virtual p0 Llychee/app/Save;->file()Ljava/io/OutputStream;
+	move-result-object v4
+	:open
 	invoke-virtual v4 v1 Ljava/io/OutputStream;->write([B)V
 	add-int v3 v3 v2
 	invoke-static v3 Ljava/lang/Integer;->valueOf(I)Ljava/lang/Integer;
@@ -329,13 +401,28 @@ fn saving_class(home str, peers bool) str {
 	invoke-virtual p0 v0 Llychee/app/Save;->ended(Ljava/lang/String;)V
 	return-void
 
-# Runs in the thread of the screen: says how it went, and takes away what is not whole.
+.method virtual shut()V 3
+	iget-object v0 p0 Llychee/app/Save;->out:Ljava/io/OutputStream;
+	if-eqz v0 :shut
+	:try
+	invoke-virtual v0 Ljava/io/OutputStream;->close()V
+	:shut
+	return-void
+	:failed
+	move-exception v0
+	return-void
+	.catch Ljava/lang/Exception; :try :shut :failed
+
+# Runs in the thread of the screen: says how it went, and takes away what is not whole and was not there before.
 .method virtual ended(Ljava/lang/String;)V 7
 	iget-object v0 p0 Llychee/app/Save;->main:Llychee/app/Main;
 	iget-object v1 p0 Llychee/app/Save;->name:Ljava/lang/String;
 	invoke-virtual p1 Ljava/lang/String;->length()I
 	move-result v2
 	if-eqz v2 :good
+	invoke-virtual p0 Llychee/app/Save;->shut()V
+	iget-object v2 p0 Llychee/app/Save;->empty:Ljava/lang/String;
+	if-eqz v2 :gone
 	invoke-virtual v0 Landroid/content/Context;->getContentResolver()Landroid/content/ContentResolver;
 	move-result-object v2
 	iget-object v3 p0 Llychee/app/Save;->to:Landroid/net/Uri;
@@ -419,10 +506,7 @@ fn saving_class(home str, peers bool) str {
 	invoke-virtual v0 v1 Ljava/net/URLConnection;->setReadTimeout(I)V
 	const/4 v1 0
 	invoke-virtual v0 v1 Ljava/net/HttpURLConnection;->setInstanceFollowRedirects(Z)V
-	invoke-static Landroid/webkit/CookieManager;->getInstance()Landroid/webkit/CookieManager;
-	move-result-object v1
-	invoke-virtual v1 v6 Landroid/webkit/CookieManager;->getCookie(Ljava/lang/String;)Ljava/lang/String;
-	move-result-object v1
+	iget-object v1 p0 Llychee/app/Save;->cookie:Ljava/lang/String;
 	if-eqz v1 :cookies
 	const-string v2 Cookie
 	invoke-virtual v0 v2 v1 Ljava/net/URLConnection;->setRequestProperty(Ljava/lang/String;Ljava/lang/String;)V
@@ -443,7 +527,14 @@ fn saving_class(home str, peers bool) str {
 	move-result v5
 	if-lt v5 v4 :end
 	invoke-virtual v2 v3 v4 v5 Ljava/io/OutputStream;->write([BII)V
-	goto :more
+	invoke-virtual p0 Llychee/app/Save;->left()Z
+	move-result v7
+	if-eqz v7 :more
+	invoke-virtual v0 Ljava/net/HttpURLConnection;->disconnect()V
+	new-instance v0 Ljava/io/IOException;
+	const-string v1 its page is closed
+	invoke-direct v0 v1 Ljava/io/IOException;-><init>(Ljava/lang/String;)V
+	throw v0
 	:end
 	invoke-virtual v2 Ljava/io/OutputStream;->close()V
 	invoke-virtual v0 Ljava/net/HttpURLConnection;->disconnect()V

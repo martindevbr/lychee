@@ -9,6 +9,8 @@ const PAGE = "<!DOCTYPE html><meta name=viewport content='width=device-width'><t
 <h1>The page of the server</h1><p><button onclick='location = \"/second\"'>Second page</button> <button onclick='location.reload()'>Reload</button></p>
 <p><button onclick='alert(prompt(\"lychee:peer\", \"look;9;5000;https%3A%2F%2F10.0.2.2%3A8443;\"))'>Try the app</button></p>
 <p><a href=/big>Large file</a> <a id=made download=made.bin>Made file</a></p>
+<p><a href=/refused>Refused file</a> <a href=/endless>Endless file</a></p>
+<link rel=preconnect href=https://10.0.2.2:8446>
 <img src=/near.svg onload='say(\"near good\")' onerror='say(\"near bad\")'>
 <img src=/away><img src=https://www.google.com/favicon.ico onload='say(\"outside good\")' onerror='say(\"outside refused\")'>
 <script>
@@ -80,11 +82,30 @@ fn handle(req Request) !Response {
 		if !contains(req.headers["cookie"] or "", "kept=yes") { return Response{status: 403, type: "text/plain", body: "no cookie"} }
 		return Response{status: 200, type: "application/octet-stream", headers: {"Content-Disposition": "attachment; filename=\"large.bin\""}, body: repeat("0123456789abcdef", 1 << 20)}
 	}
+	if req.path == "/refused" {
+		// The view hears of a file, and the app that comes for it a refusal.
+		if !contains(req.headers["user-agent"] or "", "Mozilla") { return Response{status: 500, type: "text/plain", body: "not now"} }
+		return Response{status: 200, type: "application/octet-stream", headers: {"Content-Disposition": "attachment; filename=\"refused.bin\""}, body: "x"}
+	}
+	if req.path == "/endless" {
+		c := make(chan str, 1)
+		spawn(endless, c)
+		r := http_pieces("application/octet-stream", c)
+		r.headers = {"Content-Disposition": "attachment; filename=\"endless.bin\""}
+		return r
+	}
 	if req.path == "/cached" { return Response{status: 200, type: "text/plain", headers: {"Cache-Control": "max-age=86400"}, body: args()[2]} }
 	if req.path == "/away" { return Response{status: 302, type: "text/plain", headers: {"Location": "https://10.0.2.2:8444/caught"}, body: ""} }
 	if req.path == "/twin" { return Response{status: 302, type: "text/plain", headers: {"Location": "https://10.0.2.2:8445/moved"}, body: ""} }
 	if req.path == "/ws" { return ws_accept(req, greet, "you") }
 	return Response{status: 404, type: "text/plain", body: "nothing here"}
+}
+
+fn endless(c chan str) {
+	while true {
+		send(c, repeat("x", 65536))
+		sleep(100)
+	}
 }
 
 fn hear(port int) {
@@ -111,7 +132,7 @@ fn main() ! {
 	port := parse_int(args()[1])?
 	if port == 8443 {
 		for p in [3478, 4433] { spawn(hear, p) }
-		spawn(hear_tcp, 3478)
+		for p in [3478, 8446] { spawn(hear_tcp, p) }
 	}
 	http_serve(port, handle)?
 }
