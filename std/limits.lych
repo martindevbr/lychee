@@ -32,8 +32,8 @@ global __lim_why str
 global __lim_said int
 // The subject that refused.
 global __lim_by int
-// Memory for whoever ends the program: how much the first thread has printed that is not written yet, where that
-// is, and the message with its length. 0 without a limit of time.
+// Words for the thread that ends the program: how much the first one has printed that is not written yet, where that
+// is, and after how many milliseconds. 0 without a limit of time.
 global __lim_clock int
 global __lim_end int
 
@@ -455,13 +455,19 @@ fn __lim_start() {
 			__os_most_memory(n)
 			continue
 		}
-		text := __lim_over_text()
-		__lim_clock = __chunk(32)
-		__st(__lim_clock + 16, __buf(__addr(text)))
-		__st(__lim_clock + 24, len(text))
+		__lim_clock = __chunk(24)
+		__st(__lim_clock + 16, n)
 		__lim_end = __os_ticks() + n
-		__os_most_time(__lim_clock, n)
+		spawn(__lim_watch, __lim_clock)
 	}
+}
+
+// On a thread of its own. p is __lim_clock of the first one.
+fn __lim_watch(p int) {
+	__os_sleep(__ld(p + 16))
+	if __get_shared(p) > 0 { __os_write(1, __ld(p + 8), __ld(p)) }
+	__eprint(__lim_over_text())
+	__os_exit(124)
 }
 
 // After each change of what this thread has printed and not written.

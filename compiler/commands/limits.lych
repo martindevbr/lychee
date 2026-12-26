@@ -21,7 +21,7 @@ fn limit_bounds(prog check.Program, typed tree.TProg, limits []load.Limit, mode 
 	bad := powers.excess(f, limits, tests)
 	if len(bad) > 0 || mode & 3 == load.CHECK { return Bounds{diags: bad} }
 	for l in limits {
-		if load.is_amount(l) && mode & (load.WASM + load.CHIP + load.LIB) != 0 { print_err("lychee: `${l.kind} ${l.targets[0]}` has no effect on this system or in a library\n") }
+		if load.is_amount(l) && (mode & (load.WASM + load.CHIP + load.LIB) != 0 || (l.kind == "memory" && mode & load.MAC != 0)) { print_err("lychee: `${l.kind} ${l.targets[0]}` has no effect on this system or in a library\n") }
 	}
 	if mode & (load.WASM + load.CHIP) != 0 { return Bounds{diags: powers.unseen(f, limits, tests)} }
 	return Bounds{diags: [], again: powers.any_power(f) || any(limits, l => load.is_amount(l))}
@@ -38,7 +38,7 @@ fn bind_limits(prog check.Program, typed tree.TProg, limits []load.Limit, mode i
 	texts := {"__lim_out_text": "out of memory, MB asked for: "}
 	for kind in ["time", "memory"] {
 		// The smallest one holds, whoever says it.
-		own := filter(limits, l => l.kind == kind && mode & 3 != load.TEST)
+		own := filter(limits, l => l.kind == kind && mode & 3 != load.TEST && !(kind == "memory" && mode & load.MAC != 0))
 		if len(own) == 0 { continue }
 		sort_by(own, l => load.amount(kind, l.targets[0]) or 0)
 		what := "`allow ${kind} ${own[0].targets[0]}` in lychee.mod"

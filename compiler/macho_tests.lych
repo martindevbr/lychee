@@ -1,0 +1,137 @@
+// Tests of the files for macOS (compiler/arm64/macho.lych), on every system. From the repository root:
+//   lychee test compiler/macho_tests.lych
+// That they run is what .github/workflows/macos.yml shows, on a Mac.
+
+import "std/fs"
+import "std/hash"
+import "arm64"
+import "check"
+import "load"
+import "lower"
+import "tree"
+
+fn built() ![]byte {
+	r := load.load("tests/ir/calls.lych", load.BUILD + load.LINUX + load.ARM + load.MAC, "std")
+	assert len(r.diags) == 0
+	cx := lower.new(check.check(r.prog).prog)
+	return arm64.mo_file(arm64.generate(arm64.prepare(cx, lower.program(cx)), false).out)
+}
+
+// The number of n bytes at a place, the lowest byte first, or the highest.
+fn low(b []byte, at int, n int) int {
+	v := 0
+	for k in 0..n { v = v | (int(b[at + k]) << (8 * k)) }
+	return v
+}
+
+fn high(b []byte, at int, n int) int {
+	v := 0
+	for k in 0..n { v = v * 256 + int(b[at + k]) }
+	return v
+}
+
+test "the parts of the file, and its signature" {
+	b := built()?
+	assert low(b, 0, 4) == 0xFEEDFACF
+	assert low(b, 4, 4) == 0x0100000C
+	at := 32
+	seen := make([]int, 0)
+	end := 0
+	signed := 0
+	for _ in 0..low(b, 16, 4) {
+		kind := low(b, at, 4)
+		append(seen, kind)
+		if kind == 0x19 {
+			// Segments follow each other, in the file and in memory, and begin at pages.
+			assert low(b, at + 40, 8) == end || low(b, at + 48, 8) == 0
+			assert low(b, at + 24, 8) % 16384 == 0
+			end = low(b, at + 40, 8) + low(b, at + 48, 8)
+		}
+		if kind == 0x1D { signed = low(b, at + 8, 4) }
+		at += low(b, at + 4, 4)
+	}
+	assert at == 32 + low(b, 20, 4) && at <= 4096
+	assert end == len(b)
+	// LC_MAIN, LC_LOAD_DYLIB, LC_BUILD_VERSION
+	for kind in [0x80000028, 0xC, 0x32] { assert contains(seen, kind) }
+	assert high(b, signed, 4) == 0xFADE0CC0
+	d := signed + high(b, signed + 16, 4)
+	assert high(b, d, 4) == 0xFADE0C02
+	assert high(b, d + 32, 4) == signed
+	hashes := d + high(b, d + 16, 4)
+	pages := high(b, d + 28, 4)
+	assert pages == (signed + 4095) / 4096
+	for k in 0..pages { assert sha256(b[k * 4096..min(signed, (k + 1) * 4096)]) == b[hashes + k * 32..hashes + k * 32 + 32] }
+	assert built()? == b
+}
+
+test "an int of C on the stack of macOS is told apart from one of 64 bits, or refused" {
+	eight := make([]int, 8, tree.TY_INT)
+	for good in [[], [tree.TY_INT], [tree.TY_I32, tree.TY_I32], [tree.TY_PTR, tree.TY_INT], [tree.TY_I32, tree.TY_PTR], [tree.TY_I32, tree.TY_I32, tree.TY_INT]] {
+		assert !arm64.ac_unclear(append(eight[..], good...))
+	}
+	for bad in [[tree.TY_INT, tree.TY_INT], [tree.TY_INT, tree.TY_PTR], [tree.TY_I32, tree.TY_INT]] { assert arm64.ac_unclear(append(eight[..], bad...)) }
+	assert !arm64.ac_unclear(append(eight[..], make([]int, 8, tree.TY_FLOAT)...))
+	assert arm64.ac_unclear(append(append(eight[..], make([]int, 9, tree.TY_F32)...), tree.TY_INT))
+}
+
+// The place that dyld finds for a name in the table of a library, or -1.
+fn _found(b []byte, name str) int {
+	at := 0
+	rest := name
+	while true {
+		size := int(b[at])
+		if rest == "" {
+			if size == 0 { return -1 }
+			v := 0
+			shift := 0
+			p := at + 2
+			while true {
+				v = v | (int(b[p]) & 127) << shift
+				if b[p] < 128 { return v }
+				shift += 7
+				p += 1
+			}
+		}
+		p := at + 1 + size
+		to := -1
+		n := int(b[p])
+		p += 1
+		for _ in 0..n {
+			edge := ""
+			while b[p] != 0 {
+				edge = "${edge}${chr(int(b[p]))}"
+				p += 1
+			}
+			p += 1
+			v := 0
+			shift := 0
+			while true {
+				v = v | (int(b[p]) & 127) << shift
+				p += 1
+				if b[p - 1] < 128 { break }
+				shift += 7
+			}
+			if starts_with(rest, edge) && to < 0 {
+				to = v
+				rest = rest[len(edge)..]
+			}
+		}
+		if to < 0 { return -1 }
+		at = to
+	}
+	return -1
+}
+
+test "the table of a library has each name at its place" {
+	places := {}
+	for k in 0..300 { places["_f${k}"] = 4096 + k * 520 }
+	places["_f"] = 77
+	places["_other"] = 5
+	names := keys(places)
+	sort_strs(names)
+	b := arm64.mo_trie(names, places)
+	for n in names { assert _found(b, n) == places[n] }
+	assert _found(b, "_") == -1 && _found(b, "_f3000") == -1 && _found(b, "_o") == -1
+	assert _found(arm64.mo_trie(["_one"], {"_one": 300}), "_one") == 300
+}

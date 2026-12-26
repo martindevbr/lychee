@@ -525,6 +525,7 @@ fn call(c Ck, name str, args []tree.TE, pos int, fok bool) tree.TE {
 	for k, a in args {
 		pt := sig.ptys[k]
 		if pt == tree.TY_F32 { pt = tree.TY_FLOAT }
+		if pt == tree.TY_I32 { pt = tree.TY_INT }
 		a = lit_to_float(c, a, pt)
 		if a.ty != pt { ck_want(c, a, pt, "argument '${sig.pnames[k]}' of ${shown}") }
 		if tree.tt_is_fn(tt, pt) { goes_alone(c, name, k, a) }

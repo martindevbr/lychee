@@ -499,31 +499,3 @@ fn __os_most_memory(n int) {
 	limit := [n, n]
 	__syscall(302, 0, 2, __buf(__addr(limit)), 0, 0, 0)
 }
-
-global __time_over int
-
-// Ends the program after so many milliseconds: SIGALRM, which the kernel gives to the first thread. p is __lim_clock.
-fn __os_most_time(p int, ms int) {
-	__time_over = p
-	act := __chunk(32)
-	__st(act, __ld(__addr(__os_on_time)))
-	// SA_RESTORER | SA_ONSTACK | SA_RESTART
-	__st(act + 8, 469762048)
-	__st(act + 16, __ld(__addr(__sigreturn)))
-	__st(act + 24, 0)
-	__syscall(13, 14, act, 0, 8, 0, 0)
-	every := __chunk(32)
-	__st(every + 16, ms / 1000)
-	__st(every + 24, ms % 1000 * 1000)
-	// setitimer(ITIMER_REAL), which programs that this one forks do not have
-	__syscall(38, 0, every, 0, 0, 0, 0)
-}
-
-fn __os_on_time(unused int, uc int) {
-	p := __time_over
-	if p != 0 {
-		if __ld(p) > 0 { __write_all(1, __ld(p + 8), __ld(p)) }
-		__write_all(2, __ld(p + 16), __ld(p + 24))
-	}
-	__os_exit(124)
-}

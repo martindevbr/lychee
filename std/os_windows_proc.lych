@@ -304,9 +304,6 @@ fn __os_nanos() int {
 
 // ---- limits of the program itself (std/limits.lych) ----
 
-extern "kernel32.dll" "CreateThread" fn __time_thread(attr int, stack int, start fn(int) int, param int, flags int, id int) int
-extern "kernel32.dll" "WriteFile" fn __time_write(h int, p int, n int, done int, over int) int
-
 // A job for this program and all that it starts, as in __os_run: JOB_OBJECT_LIMIT_JOB_MEMORY.
 fn __os_most_memory(n int) {
 	job := __create_job(0, 0)
@@ -315,22 +312,4 @@ fn __os_most_memory(n int) {
 	info[15] = n
 	__job_limit(job, 9, info, 144)
 	__job_assign(job, -1)
-}
-
-// Ends the program after so many milliseconds. p is __lim_clock.
-fn __os_most_time(p int, ms int) {
-	at := __chunk(48)
-	__st(at, p)
-	__st(at + 8, ms)
-	__time_thread(0, 0, __os_on_time, at, 0, 0)
-}
-
-// On a thread without globals and without a heap.
-fn __os_on_time(at int) int {
-	__sleep(__ld(at + 8))
-	p := __ld(at)
-	if __ld(p) > 0 { __time_write(GetStdHandle(-11), __ld(p + 8), __ld(p), at + 16, 0) }
-	__time_write(GetStdHandle(-12), __ld(p + 16), __ld(p + 24), at + 16, 0)
-	ExitProcess(124)
-	return 0
 }

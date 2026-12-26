@@ -170,7 +170,7 @@ fn front(path str, job LycJob, clock Clock) ?lower.Cx {
 			}
 			if h := job.last { append(h.checked, cx) }
 			// Only now is it known that the program needs the C library.
-			if len(diags) == 0 && mode & load.LINUX != 0 && mode & load.CLIB == 0 && cx.outside { return front(path, again(job, load.CLIB), clock) }
+			if len(diags) == 0 && mode & load.LINUX != 0 && mode & (load.CLIB + load.MAC) == 0 && cx.outside { return front(path, again(job, load.CLIB), clock) }
 			cx.clib = mode & load.CLIB != 0
 			if mode & load.LIB != 0 {
 				cx.library = library_of(r.prog, path, job.library)
@@ -202,6 +202,12 @@ fn compile(path str, job LycJob) ?[]byte {
 		if job.mode & load.ARM != 0 {
 			g := arm64.generate(arm64.prepare(cx, funcs), false)
 			step(clock, "opt, alloc and emit")
+			if job.mode & load.MAC != 0 {
+				made := arm64.mo_file(g.out)
+				step(clock, "file")
+				report_time(clock)
+				return made
+			}
 			return arm64.build(g.out)
 		}
 		p := back.optimize(cx, funcs, linux)
@@ -271,7 +277,9 @@ fn form(what str, path str, mode int) bool {
 			if mode & load.ARM != 0 {
 				p := arm64.prepare(cx, funcs)
 				if what == "map" {
-					print(text(arm64.generate(p, false), arm64.build))
+					build := arm64.build
+					if mode & load.MAC != 0 { build = arm64.mo_file }
+					print(text(arm64.generate(p, false), build))
 					return true
 				}
 				listing := []
@@ -312,6 +320,7 @@ struct Args {
 	android bool
 	chip bool
 	arm bool
+	mac bool
 	// that chip is the ESP32-S3
 	s3 bool
 	json bool
@@ -326,7 +335,7 @@ struct Args {
 // arguments in build, check and test, so there --target may stand behind the file too.
 fn lyc_args() Args {
 	all := args()
-	o := Args{linux: os_name() == "linux", arm: load.on_arm()}
+	o := Args{linux: os_name() != "windows", arm: load.on_arm(), mac: load.on_mac()}
 	// `--json` may stand before or after the command, and before `--target`.
 	k := 1
 	if len(all) > 0 && all[0] == "--json" { k += 1 }
@@ -348,11 +357,12 @@ fn lyc_args() Args {
 			remove(all, k + 1)
 		}
 		remove(all, k)
-		if value != "windows" && value != "linux" && value != "linux-arm64" && value != "wasm" && value != "android" && value != "esp32c3" && value != "esp32s3" {
-			error("unknown target '${value}'; use `--target windows`, `--target linux`, `--target linux-arm64`, `--target wasm`, `--target android`, `--target esp32c3` or `--target esp32s3`")
+		if value != "windows" && value != "linux" && value != "linux-arm64" && value != "macos-arm64" && value != "wasm" && value != "android" && value != "esp32c3" && value != "esp32s3" {
+			error("unknown target '${value}'; use `--target windows`, `--target linux`, `--target linux-arm64`, `--target macos-arm64`, `--target wasm`, `--target android`, `--target esp32c3` or `--target esp32s3`")
 			exit(1)
 		}
-		o.arm = value == "linux-arm64"
+		o.mac = value == "macos-arm64"
+		o.arm = value == "linux-arm64" || o.mac
 		o.linux = value == "linux" || o.arm
 		o.android = value == "android"
 		o.wasm = value == "wasm" || o.android
@@ -380,6 +390,7 @@ fn lyc_args() Args {
 fn lyc_job(o Args, mode int) LycJob {
 	if o.linux { mode += load.LINUX }
 	if o.arm { mode += load.ARM }
+	if o.mac { mode += load.MAC }
 	if o.wasm { mode += load.WASM }
 	if o.chip { mode += load.CHIP }
 	if o.s3 { mode += load.S3 }
@@ -404,7 +415,7 @@ fn build(o Args) int {
 		if len(o.rest) < 2 || !can_library(o) { return 1 }
 		remove(o.rest, 0)
 		mode += load.LIB
-		if o.linux { mode += load.CLIB }
+		if o.linux && !o.mac { mode += load.CLIB }
 	}
 	if o.rest[0] == "--record" {
 		if len(o.rest) < 2 || !rc_recordable(o) { return 1 }

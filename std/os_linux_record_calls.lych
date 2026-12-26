@@ -3,10 +3,10 @@
 // ---- calls ----
 
 // Calls that only concern this process, and give the program nothing that differs: mmap, mprotect, munmap,
-// rt_sigaction, madvise, setitimer, sigaltstack. The limit of its addresses (302 for 9) goes with them: it says how large
+// rt_sigaction, madvise, sigaltstack. The limit of its addresses (302 for 9) goes with them: it says how large
 // blocks of memory are, and those of the interpreter are others.
 fn __rec_own(n int) bool {
-	return n == 9 || n == 10 || n == 11 || n == 13 || n == 28 || n == 38 || n == 131
+	return n == 9 || n == 10 || n == 11 || n == 13 || n == 28 || n == 131
 }
 
 // Calls that may wait for something: read, write, open, poll, pread, pwrite, nanosleep, connect, accept,

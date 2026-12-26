@@ -1,4 +1,4 @@
-// `lychee build --lib`: a .dll or .so, with a header for C and a module for Python beside it.
+// `lychee build --lib`: a .dll, .so or .dylib, with a header for C and a module for Python beside it.
 
 import "std/fs"
 import "../check"
@@ -11,7 +11,7 @@ const _MARK = "Written by lychee build --lib"
 // Whether there are libraries for the system.
 fn can_library(o Args) bool {
 	if !o.wasm && !o.chip { return true }
-	error("--lib makes libraries for `--target windows`, `--target linux` and `--target linux-arm64`; for a page, `lychee spec js` has functions that JavaScript calls")
+	error("--lib makes libraries for `--target windows`, `--target linux`, `--target linux-arm64` and `--target macos-arm64`; for a page, `lychee spec js` has functions that JavaScript calls")
 	return false
 }
 
@@ -19,6 +19,7 @@ fn can_library(o Args) bool {
 fn library_name(path str, o Args) str {
 	name := "${_stem(path)}.dll"
 	if o.linux { name = "lib${_stem(path)}.so" }
+	if o.mac { name = "lib${_stem(path)}.dylib" }
 	return _folder(path) + name
 }
 
@@ -51,7 +52,7 @@ fn library_of(prog check.Program, path str, out str) lower.Library {
 	for x in load.exported(prog, []) {
 		g := lower.Given{name: x.name, tys: [], ret: tree.TY_INT, bad: 0}
 		for k in x.kinds {
-			if k == load.X_FLOAT { append(g.tys, tree.TY_FLOAT) } else { append(g.tys, tree.TY_INT) }
+			if k == load.X_FLOAT { append(g.tys, tree.TY_FLOAT) } else if k == load.X_BOOL { append(g.tys, tree.TY_BOOL) } else { append(g.tys, tree.TY_INT) }
 			if load.words(k) == 2 { append(g.tys, tree.TY_INT) }
 		}
 		if load.is_list(x.ret) { append(g.tys, tree.TY_INT) }

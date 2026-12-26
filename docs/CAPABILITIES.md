@@ -88,13 +88,13 @@ allow time 60s
 allow memory 500MB
 ```
 
-`ms`, `s`, `m`, `h` and `KB`, `MB`, `GB` (1024 KB) are the units. These two are for the whole program, never for a package, and alone they refuse nothing else. When the time is over the program is ended, with what it runs from its first thread; what that thread has printed is written first. The exit code is 124:
+`ms`, `s`, `m`, `h` and `KB`, `MB`, `GB` (1024 KB) are the units. These two are for the whole program, never for a package, and alone they refuse nothing else. When the time is over the program is ended, with what its first thread runs (a program that another thread runs may go on); what the first thread has printed is written before. The exit code is 124:
 
 ```
 lychee: the program was ended, its time is over: `allow time 60s` in lychee.mod
 ```
 
-When memory is used up, the program ends as it does when the machine has no more, with exit code 4 and `` out of memory (`allow memory 500MB` in lychee.mod), MB asked for: 0000064 ``. On Windows the limit is for the program and all that it starts together, on Linux for each process, where the stack of each thread counts with 8 MB. Tests, libraries, WebAssembly and chips have neither limit; a build for these says so.
+When memory is used up, the program ends as it does when the machine has no more, with exit code 4 and `` out of memory (`allow memory 500MB` in lychee.mod), MB asked for: 0000064 ``. On Windows the limit is for the program and all that it starts together, on Linux for each process, where the stack of each thread counts with 8 MB. Tests, libraries, WebAssembly and chips have neither limit, macOS none of memory; a build for these says so.
 
 ## `lychee run --only`: limits for one run
 
