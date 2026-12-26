@@ -135,7 +135,8 @@ fn __rx_put(out []int, k int, start int, end int) {
 //
 // All this only from where the short way of std/regex_quick has given up; `slots` gets the groups of the
 // matches before that.
-fn __rx_search(re Regex, text str, all bool, slots ?[]int) []int {
+fn __rx_search(pattern Regex, text str, all bool, slots ?[]int) []int {
+	re := __rx_mine(pattern)
 	out := make([]int, 0)
 	quick := __rx_quick(re, text)
 	p := __rx_spans(re, quick, text, all, out, slots)
@@ -268,7 +269,8 @@ fn __rx_search(re Regex, text str, all bool, slots ?[]int) []int {
 
 // True when the pattern matches somewhere: __rx_search without the places, which stops at
 // the first thread that reaches the end of the program.
-fn __rx_test(re Regex, text str) bool {
+fn __rx_test(pattern Regex, text str) bool {
+	re := __rx_mine(pattern)
 	quick := __rx_quick(re, text)
 	found := make([]int, 0)
 	p := __rx_spans(re, quick, text, false, found, none)

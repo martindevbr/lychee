@@ -1,0 +1,67 @@
+// What a thread that only waits takes of the memory of the machine, and that it still has all of its stack and heap.
+import "std/fs"
+import "std/proc"
+
+const WAITING = "import \"std/proc\"
+fn idle(c chan int) { recv(c) or 0 }
+fn main() ! {
+	if len(args()) == 1 {
+		c := make(chan int)
+		for i in 0..parse_int(args()[0])? { spawn(idle, c) }
+		sleep(20000)
+	}
+	used := []
+	for n in [0, 40] {
+		p := proc_start([exe_path(), str(n)], RunOptions{})?
+		sleep(600)
+		append(used, proc_use(p).memory / 1024)
+		proc_stop(p, 0)
+	}
+	println((used[1] - used[0]) / 40)
+}
+"
+
+test "a thread that waits takes less than 40 KB" {
+	dir := make_temp_dir()?
+	write_file("${dir}/w.lych", WAITING)?
+	made := "${dir}/w.exe"
+	name := "target/release/lychee"
+	if os_name() == "windows" { name = "target/release/lychee.exe" }
+	built := run([name, "build", "${dir}/w.lych", "-o", made])?
+	assert built.err == "" && built.code == 0
+	each := parse_int(trim(run([made])?.out))?
+	assert each > 0 && each < 40
+	delete_tree(dir)?
+}
+
+struct Leaf {
+	at int
+	name str
+}
+
+fn deep(n int) int {
+	if n == 0 { return 0 }
+	return deep(n - 1) + 1
+}
+
+// Small blocks first, which come from the short page, freed and taken again; then more of each size, and a deep call.
+fn busy(out chan int) {
+	sum := 0
+	for round in 0..50 {
+		xs := []
+		for i in 0..round * 7 { append(xs, Leaf{at: i, name: "leaf ${i} of ${round}"}) }
+		for i, x in xs {
+			assert x.at == i && x.name == "leaf ${i} of ${round}"
+			sum += 1
+		}
+		text := repeat("ab", round * 100)
+		assert len(text) == round * 200 && ends_with(text + "c", "c")
+	}
+	send(out, sum + deep(3000))
+}
+
+test "a thread that began small grows" {
+	out := make(chan int, 16)
+	for i in 0..16 { spawn(busy, out) }
+	for i in 0..16 { assert (recv(out) or 0) == 3000 + 7 * 1225 }
+}

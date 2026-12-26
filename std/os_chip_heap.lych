@@ -260,6 +260,7 @@ fn __stack_full() {
 	if __grec != 0 {
 		__heap_least = 0 // a list may be about to grow, see __heap_grow
 		__gerr = "trap: stack overflow"
+		if __has_events() { __event_over() }
 		__unwind(__grec)
 	}
 	// Writes to the end of the stack, which the processor watches: the usual report.

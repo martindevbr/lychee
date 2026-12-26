@@ -8,6 +8,14 @@ struct __BigParts {
 	rem []int
 }
 
+// a / b. For numbers of middle size the remainder is not shifted back, which costs as much as a row of the division.
+fn __big_quom(a []int, b []int) []int {
+	n := len(b)
+	if n < 2 || n >= __BIG_BZ || len(a) == 2 || __big_cmpm(a, b) < 0 { return __big_divm(a, b).quo }
+	s := 30 - __big_width(b[n - 1])
+	return __big_knuthq(__big_shlm(a, s), __big_shlm(b, s))
+}
+
 // a / b and a % b. b is not 0.
 fn __big_divm(a []int, b []int) __BigParts {
 	n := len(b)
@@ -81,6 +89,12 @@ fn __big_div1(a []int, d int) __BigParts {
 // The division of the schools, one limb of the quotient after the other. The top bit of b is
 // set, b has 2 limbs or more, u is not below b. The remainder takes the place of u.
 fn __big_knuth(u []int, b []int) __BigParts {
+	quo := __big_knuthq(u, b)
+	__big_trim(u)
+	return __BigParts{quo: quo, rem: u}
+}
+
+fn __big_knuthq(u []int, b []int) []int {
 	n := len(b)
 	append(u, 0)
 	m := len(u) - n
@@ -121,8 +135,7 @@ fn __big_knuth(u []int, b []int) __BigParts {
 		j -= 1
 	}
 	__big_trim(quo)
-	__big_trim(u)
-	return __BigParts{quo: quo, rem: u}
+	return quo
 }
 
 // Burnikel and Ziegler: a of up to 2n limbs by b of n, for a below b * 2^(30n), as two

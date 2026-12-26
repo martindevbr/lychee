@@ -62,7 +62,7 @@ Besides the traps of every program there are `out of memory`, `stack overflow`, 
 |---|---|---|---|
 | `examples/hello.lych` | 11,840 | 456 | 192 |
 | `examples/chip/blink.lych` | 10,512 | 48 | 64 |
-| `examples/chip/button.lych` | 11,548 | 360 | 128 |
+| `examples/chip/button.lych`, handlers for a pin and a time | 15,644 | 2,072 | 288 |
 | `examples/chip/thermostat.lych`, floats and text | 29,848 | 1,096 | 336 |
 | `examples/chip/console.lych`, a map and parsing | 40,108 | 1,368 | 400 |
 
@@ -110,14 +110,15 @@ Everything about the board comes from the reference manual and from memory of ho
 - **A full stack.** On the ESP32-S3 writing below the RAM does nothing and is no error, and the C3 may be the same. So a trigger of the processor watches the last 128 bytes of the stack, set up as the libraries of the maker do it, and the simulator loses writes below the RAM.
 - **Values that refer to each other** are found by a search in one go, when as much again is in use as after the last one, an eighth of the memory at least, and earlier where the search would need the rest: up to 1,280 bytes for each 2 KB with objects, and its lists. With too little memory or less than 1,536 bytes of stack the program goes on without it. A program with such types catches the errors of the search, so the 1,024 bytes of the next point are kept for it too.
 - **A full stack never ends a change of the heap half done.** Before the heap hands out memory it asks for 512 bytes of stack, and before a value is freed with what it leads to for 896; with less it reports the full stack and changes nothing. Lists and maps inside others wait to be freed while less than 704 are left. After `attempt` has caught a full stack, searches for rings go on, unless it ended in the middle of another function of the runtime.
+- **Interrupts for pins.** `on_pin` and `on_button` of std/chip turn on one interrupt: number 1 of the C3, number 23 (level 3) of the S3. Its code (`edge` in `compiler/riscv/stubs.lych`, the same for both chips) takes about 50 instructions, uses neither stack nor heap, and writes the pins, their levels and the time into a block of 1,088 bytes, 32 entries. The handlers run later, in the thread of the program, where it waits (`__event_due` in `std/chip.lych`). A program that uses none of this has no byte of it: its interrupts stay off. `compiler/events_tests.lych` runs 2,000 interrupts through a computation on both simulated chips and compares the results.
 - **The report of a trap** has its stack at the end of the memory, since that of the program may be full. A program that catches traps (`attempt`) goes on afterwards, so its heap ends 1,024 bytes earlier. The text of the error is made there, without a search for rings, which could need more; both simulators stop a program whose report goes below its 1,024 bytes, and `LYCHEE_SIM=report` tells how many it took. For other programs the heap has everything.
 - **Interrupts and sleep.** There are none: `sleep` and `read_line` wait by asking again.
 
-`lychee` never opens a serial port and does not write flash memories; that takes a tool such as `esptool`.
+No program of `lychee flash` was ever written into a C3 either; see [below](#onto-the-board).
 
 ### How it is tested
 
-`compiler/chip_sim/riscv.lych` runs an image: the processor with exact exceptions (odd addresses, no memory there, writing to flash, unknown instructions), the RAM, the flash at its two addresses, and the serial port, timer, pins and random numbers as far as the library uses them. It does about 100 million instructions a second. `LYCHEE_SIM=report` prints how many a run took and how much RAM, `LYCHEE_SIM=pins` every change of a pin with its time; `LYCHEE_SIM=1000000` stops the program after that many (`"1000000 report"` does both).
+`compiler/chip_sim/riscv.lych` runs an image: the processor with exact exceptions (odd addresses, no memory there, writing to flash, unknown instructions), the RAM, the flash at its two addresses, and the serial port, timer, pins and random numbers as far as the library uses them. `LYCHEE_SIM="9=0@100"` puts pin 9 to 0 V from 100 ms on, and interrupts for the edges of pins come between any two instructions. It does about 100 million instructions a second. `LYCHEE_SIM=report` prints how many a run took and how much RAM, `LYCHEE_SIM=pins` every change of a pin with its time; `LYCHEE_SIM=1000000` stops the program after that many (`"1000000 report"` does both).
 
 - `compiler/rv_tests.lych`: 45 encodings known from elsewhere, the decoder against others, the two against each other on 60,000 random instructions, arithmetic at the edges, exceptions, traces, a full heap, the pins, the ELF file.
 - `compiler/chip_stack_tests.lych`: the stack that the heap asks for before it changes anything is still enough with 128 bytes less.
@@ -126,7 +127,7 @@ Everything about the board comes from the reference manual and from memory of ho
 
 ### What is missing
 
-Radio (Wi-Fi and Bluetooth need the closed libraries of the maker and their system), interrupts, sleep modes, setting the clock, the other devices as library functions (ADC, PWM: only through registers), threads, floats of 32 bits, lists with elements smaller than 8 bytes other than `byte` and `bool`, and other chips.
+Radio (Wi-Fi and Bluetooth need the closed libraries of the maker and their system), sleep modes, setting the clock, the other devices as library functions (ADC, PWM: only through registers), threads, floats of 32 bits, lists with elements smaller than 8 bytes other than `byte` and `bool`, and other chips.
 
 ## Programs for the ESP32-S3
 
@@ -134,13 +135,31 @@ Radio (Wi-Fi and Bluetooth need the closed libraries of the maker and their syst
 lychee run --target esp32s3 examples/chip/rainbow.lych                       in the simulator
 lychee build --target esp32s3 examples/chip/rainbow.lych -o rainbow.bin      the flash memory from address 0
 lychee build --target esp32s3 examples/chip/rainbow.lych -o rainbow.ram      a file for the boot code, which loads it into RAM
-esptool --port COM4 write-flash 0x0 rainbow.bin                              onto the board
+lychee flash --target esp32s3 examples/chip/rainbow.lych --monitor           onto the board, and show what it prints
 esptool --port COM4 --no-stub load-ram rainbow.ram                           once, without touching the flash memory
 ```
 
 The language, the library, `std/chip` and what is left out are those of the C3, with pins 0 to 21 and 33 to 48 (`pin_out` refuses 26 to 32, which belong to the flash memory; on boards with eight-wire PSRAM 33 to 37 are taken too). A name that ends in `.elf` gives a file for debuggers and disassemblers. Output goes to the USB port of the chip when a computer is there, and to UART0 (115200 baud) otherwise; when both are connected, UART0 gets what it has room for. Input comes from both. When a program ends it sends the byte 4 and its exit code, which terminals do not show.
 
 `examples/chip/cardputer` has a program for a whole device, the M5Stack Cardputer ADV: a calculator with formulas, names, functions and curves, with its own screen, keyboard and letters. `formula.lych` in it knows nothing of the device and is tested on any computer. That the picture and the keys work was confirmed by the owner of the device in general; its command `keys` shows the whole keyboard for a check of each one.
+
+### Onto the board
+
+```
+lychee flash --target esp32s3 main.lych          builds, writes, checks, starts it
+lychee flash main.lych --monitor                 for the chip that is there, and shows what it prints
+lychee flash                                     only says which chip there is
+lychee flash --save old.bin                      a copy of the whole flash memory; lychee flash old.bin writes it back
+lychee monitor --for 10                          what the chip prints, for 10 seconds
+```
+
+No other tool is needed. The port is the one with a chip or with a converter that such boards have; with several, `--port COM3` says which. A chip that is not the one of `--target` is refused, and so is one that is locked (secure boot, encrypted flash memory). A program that `lychee` did not make stays until `--replace` is given.
+
+The memory is compared and written in pieces of 64 KB: the chip reckons the MD5 of each, those that differ are sent packed (deflate), and the MD5 is asked again. What the program does not cover is not erased. A piece that was disturbed is sent again, four times at most. All of it is done by the boot code in the ROM of the chip; nothing is loaded into its RAM.
+
+`monitor` shows text as it comes, with the lines and calls that a trap prints itself, and sends each line that is typed. It ends with Ctrl+C, after `--for` seconds, or with the program, whose exit code it takes over. When the board is unplugged it waits for it.
+
+If no chip answers, hold the button BOOT (G0) while plugging the board in: then the boot code waits for a program. A port without the lines DTR and RTS cannot reset the chip, so press RESET after writing. `compiler/flash` has the protocol, with a false chip (`false_chip.lych`) that loses bytes and gives wrong answers for the tests.
 
 ### What it costs there
 
@@ -185,11 +204,10 @@ Facts tried on two ESP32-S3, a board with a serial converter and a Cardputer ADV
 
 ### What is missing there
 
-Radio, interrupts, sleep modes, 240 MHz, faster reading of the flash memory, floats of 32 bits, and:
+Radio, sleep modes, 240 MHz, faster reading of the flash memory, floats of 32 bits, and:
 
 - **The second core.** It waits in reset. It needs a stack and a start of its own (its address goes into `SYSTEM_CORE_1_CONTROL_1`, then its clock and reset), and then `spawn` could use it: the reference counts, the heap and the channels must become safe for two cores (`s32c1i` exchanges a word in one step), where the chip layer has plain loads and stores today. Two threads and no scheduler would be a first step.
 - **The PSRAM** (8 MB on many boards). The controller must be told the timing of the memory, in the way of its kind (four or eight wires), and the pages of the cache mapped behind those of the flash memory. Then it could be a second part of the heap for large blocks. It is slower than the RAM, and pins 33 to 37 are gone with eight wires.
-- **`lychee flash`.** The protocol of the boot code is documented and small: `rom_serial.py` needs about 100 lines for loading into RAM. Writing the flash memory uses three more commands. What `lychee` lacks is access to serial ports on Windows and Linux, with the lines DTR and RTS that reset the board.
 
 The target is a board like the ESP32-S3: two 240 MHz cores, about 512 KB of internal RAM of which a large part is taken by the radio stack, and 4 to 16 MB of flash that the CPU can execute directly.
 

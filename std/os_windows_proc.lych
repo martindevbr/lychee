@@ -288,3 +288,16 @@ fn __os_proc_stop(p []int, ms int) {
 	__job_end(job, -9)
 	if ours { __os_proc_wait(p, 5000) } else { __close_handle(job) }
 }
+
+// Nanoseconds on the same clock, for short stretches: read before and after each loop on several threads.
+global __nano int
+fn __os_nanos() int {
+	if __nano == 0 {
+		__nano = __cyc_quiet(16)
+		__perf_freq(__nano + 8)
+	}
+	__perf_count(__nano)
+	freq := __ld(__nano + 8)
+	if freq == 10000000 { return __ld(__nano) * 100 }
+	return __ld(__nano) / freq * 1000000000 + __ld(__nano) % freq * 1000000000 / freq
+}

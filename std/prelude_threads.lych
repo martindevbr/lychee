@@ -194,6 +194,17 @@ fn __fn_alone(f int) {
 	if f != 0 && __ld(f - 8) >> 32 != 0 { __trap("a function literal that captures values cannot go to another thread; pass the values as the argument", "") }
 }
 
+// Bytes of heap that a new thread finds behind its globals. For one that only waits they are enough, and it asks
+// the system for nothing.
+fn __seed() int {
+	// With the globals of most programs a block of 2 KB.
+	if __pages() { return max(2032 - __gsize(), 1024) }
+	return 0
+}
+
+// The globals of a new thread and its first heap. Everything that starts one with __os_thread takes this.
+fn __thread_block() int { return __salloc(__gsize() + __seed()) }
+
 fn __spawn(f int, arg int, kind int, d str, defs str) int {
 	if __fx != 0 { __outside() }
 	__threads = 1
@@ -205,7 +216,7 @@ fn __spawn(f int, arg int, kind int, d str, defs str) int {
 	__st(t, f)
 	__st(t + 8, kind)
 	if kind & 1 != 0 { __st(t + 16, __pack_node(arg, __buf(__addr(d)), __buf(__addr(defs)))) }
-	__st(t + 24, __salloc(__gsize()))
+	__st(t + 24, __thread_block())
 	__st(t + 32, __types)
 	__st(t + 40, __memcheck & 1)
 	__st(t + 48, __tty)
@@ -333,6 +344,10 @@ fn __thread_entry(t int) {
 	__me = t
 	__threads = 1
 	if __ld(t + 8) & 8 != 0 { __hsize = 65536 }
+	if __pages() {
+		__hp = __ld(t + 24) + __gsize()
+		__hend = __hp + __seed()
+	}
 	__os_guard(false)
 	__thread_run(t)
 	if __called_back() { __thread_again(t) }
@@ -399,7 +414,7 @@ fn __thread_run(t int) {
 	p := __chunks
 	while p != 0 {
 		next := __ld(p)
-		__os_unpages(p, __ld(p + 8))
+		__os_unpages(p + 32 - __ld(p + 8), __ld(p + 8))
 		p = next
 	}
 	__large_end()

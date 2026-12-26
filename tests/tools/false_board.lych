@@ -1,0 +1,80 @@
+// A false ESP32-S3 behind a pseudo terminal, on Linux, for the whole way of `lychee flash` and `lychee monitor`:
+//
+//     lychee run tests/tools/false_board.lych [path to lychee]
+//
+// The terminal has no lines for a reset, so the chip waits in its boot code from the start, as one whose button
+// was held, and starts its program by itself once nothing has come for a while after the writing.
+import "../../compiler/flash"
+import "../../tools/kit.lych"
+import "checks.lych"
+import "std/fs"
+import "std/host"
+
+const HELLO = "hello from the chip\nhalf \x04 of it\ntrap: index out of bounds at main.lych:3\n  at main (main.lych:3)\n\x04\x02"
+
+// Whether nothing comes for 5 ms (poll, POLLIN).
+fn idle(fd int) bool {
+	b := make([]byte, 64)
+	mem_put64(b, 0, fd | 1 << 32)
+	return host_call(7, [0, 1, 5, 0, 0, 0], b, 1) == 0
+}
+
+// Plays the chip for ever: into the boot code first, and out of it once its flash memory was written and nobody
+// speaks any more.
+fn board(fd int) {
+	c := flash.false_chip(9, false)
+	w := flash.false_wire(c)
+	// The program of somebody else.
+	c.flash[0] = 0xE9
+	c.hello = HELLO
+	mem := make([]byte, 4096)
+	last := time_ms()
+	w.lines(false, true) catch e { }
+	w.lines(true, false) catch e { }
+	while true {
+		// A wire of its own kind: nobody hears at a wrong speed here.
+		c.port = c.speed
+		if !idle(fd) {
+			k := host_call(0, [fd, 0, 4096, 0, 0, 0], mem, 2)
+			if k > 0 {
+				last = time_ms()
+				w.say(mem[..k]) catch e { }
+			} else {
+				sleep(5)
+			}
+		} else if len(c.erased) > 0 && time_ms() - last > 700 {
+			c.erased = []
+			w.lines(false, true) catch e { }
+			w.lines(false, false) catch e { }
+		}
+		out := bytes(w.hear(1) or "")
+		if len(out) > 0 { host_call(1, [fd, 0, len(out), 0, 0, 0], out, 2) }
+	}
+}
+
+fn main() ! {
+	c := Checks{}
+	lychee := tested(first(args()))?
+	dir := make_temp_dir()?
+	main := "${dir}/main.lych"
+	write_file(main, "fn main() { println(\"hi\") }\n")?
+	mem := bytes("/dev/ptmx\0")
+	fd := host_call(2, [0, 0x102, 0, 0, 0, 0], mem, 1)
+	n := make([]byte, 64)
+	host_call(16, [fd, 0x40045431, 0, 0, 0, 0], n, 4)
+	host_call(16, [fd, 0x80045430, 0, 0, 0, 0], n, 4)
+	port := "/dev/pts/${mem_get32(n, 0)}"
+	spawn(board, fd)
+
+	r := run_for(30, [lychee, "flash", "--target", "esp32c3", main, "--port", port], RunOptions{})?
+	expect(c, "a program for another chip", r.code == 1 && contains(r.err, "the program is for the ESP32-C3, and this is an ESP32-S3: nothing was written"), "${r.code} ${r.out}${r.err}")
+	r = run_for(30, [lychee, "flash", main, "--port", port], RunOptions{})?
+	expect(c, "the program of somebody else", r.code == 1 && contains(r.err, "did not make: nothing was written"), "${r.code} ${r.out}${r.err}")
+	r = run_for(60, [lychee, "flash", "--save", "${dir}/old.bin", "--port", port], RunOptions{})?
+	old := read_file("${dir}/old.bin") or ""
+	expect(c, "a copy of the flash memory", r.code == 0 && len(old) == 1 << 20 && old[..2] == "\xe9\xff", "${r.code} ${r.out}${r.err}")
+	r = run_for(30, [lychee, "flash", main, "--port", port, "--replace", "--monitor"], RunOptions{})?
+	expect(c, "written, and its output shown", r.code == 2 && contains(r.out, "ESP32-S3 f4:12:fa:01:02:03, 1 MB of flash memory\n") && contains(r.out, "written and checked: ") && ends_with(r.out, HELLO[..len(HELLO) - 2]) && contains(r.err, "the program ended with code 2"), "${r.code} ${r.out}${r.err}")
+	delete_tree(dir)?
+	finish(c, "false board")
+}

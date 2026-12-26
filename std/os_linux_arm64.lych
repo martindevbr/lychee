@@ -70,6 +70,22 @@ fn __arm_fault_text(what str, sp int, pc int) str {
 	return "trap: ${what} in ${name}\n${text}"
 }
 
+// In a program with C libraries, for a fault inside of one: where on the stack the nearest return address to a call of the program is, or 0. For
+// a fault in the program itself, x30 or the frame says it.
+fn __arm_from_c(sp int, pc int) int {
+	off := pc - __code_start()
+	if __in_code(pc) || (off >= 0 && off < __tr_word(__trace_table() + 16)) { return 0 }
+	at := make([]int, 5)
+	for k in 0..4096 {
+		w := __ld(sp + k * 8)
+		if __in_code(w) && __tr_look(__trace_table(), w - __code_start(), false, at, 0) && at[3] != 0 { return sp + k * 8 }
+	}
+	return 0
+}
+
+// What the kernel calls in a program with C libraries: machine code that finds the globals and goes on as below.
+fn __c_signal() { __os_fault(0, 0, 0) }
+
 // ---- files ----
 
 // The kernel is built for pages of 4, 16 or 64 KB, and says so.
@@ -93,6 +109,11 @@ fn __arm_told(kind int) int {
 		at += 16
 	}
 	return 0
+}
+
+// The clock of the vDSO is only used on x86-64 so far.
+fn __arm_vdso_find() int {
+	return 1
 }
 
 // ---- the processor ----

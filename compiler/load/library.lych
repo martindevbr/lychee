@@ -1,0 +1,153 @@
+// The functions that a library made by `lychee build --lib` gives to programs in other languages.
+//
+// Every public function of the file that is given: no word in the language says so, since a name with `_` in front
+// says the opposite already. Files that it imports give nothing, so a file of its own says what a library offers.
+
+import "../check"
+import "../syntax"
+import "../tree"
+
+// What can go in and out, by its number in Exported.
+const X_NOTHING = 0
+const X_INT = 1
+const X_FLOAT = 2
+const X_BOOL = 3
+const X_STR = 4
+// ?str, NULL for none
+const X_OPT_STR = 5
+const X_BYTES = 6
+
+struct Exported {
+	name str
+	// its name inside the compiler
+	inner str
+	params []str
+	kinds []int
+	ret int
+	fallible bool
+}
+
+// Names of C, and of what every program for Linux has: a library that gives one of them would take its place.
+const _TAKEN = "auto break case char const continue default do double else enum extern float for goto if inline int long register restrict return short signed sizeof static struct switch typedef union unsigned void volatile while
+bool true false class new delete this template namespace try catch throw public private protected virtual operator using friend export
+malloc calloc realloc free abort exit atexit read write open close dup pipe fork wait kill sleep usleep time clock signal raise select poll send recv connect bind listen accept socket stat remove rename
+printf puts putchar getchar scanf memcpy memmove memset memcmp memchr strlen strcmp strcpy strcat strchr strstr strdup strtok index rindex abs labs div rand srand random sin cos tan exp log pow sqrt floor ceil round
+environ stdin stdout stderr errno getenv setenv system main"
+
+fn taken(n str) bool { return contains(split(replace(_TAKEN, "\n", " "), " "), n) }
+
+fn _kind(t syntax.Type) int {
+	if t == syntax.TyVoid { return X_NOTHING }
+	if t == syntax.TyName("int") { return X_INT }
+	if t == syntax.TyName("float") { return X_FLOAT }
+	if t == syntax.TyName("bool") { return X_BOOL }
+	if t == syntax.TyName("str") { return X_STR }
+	if t == syntax.TyOpt(syntax.TyName("str")) { return X_OPT_STR }
+	if t == syntax.TyList(syntax.TyName("byte")) { return X_BYTES }
+	return -1
+}
+
+// The functions of the main file, which is the first that is not of the library of Lychee; what is wrong with one
+// goes to diags.
+fn exported(prog check.Program, diags []syntax.Diag) []Exported {
+	main := 0
+	while main < len(prog.trusted) && prog.trusted[main] { main += 1 }
+	out := []
+	for f in prog.funcs {
+		if f.file != main || f.is_test || f.is_ext { continue }
+		name := check.written(f.name)
+		if starts_with(name, "_") || name == "main" { continue }
+		bad := (code str, msg str, fix str) => append(diags, syntax.Diag{file: prog.files[f.file], line: tree.pos_line(f.pos), col: tree.pos_col(f.pos), code: code, msg: msg, fix: fix})
+		private := "call it `_${name}` when it is not for other programs, or move it to a file that this one imports"
+		if taken(name) {
+			bad("E015", "a library cannot give a function '${name}': C has that name", "give it another name, or ${private}")
+			continue
+		}
+		if len(f.tparams) > 0 {
+			bad("E014", "a library cannot give the generic function '${name}'", private)
+			continue
+		}
+		x := Exported{name: name, inner: f.name, params: f.params, kinds: [], ret: _kind(f.ret), fallible: f.fallible}
+		fine := x.ret >= 0
+		for t in f.ptys {
+			k := _kind(t)
+			if k <= X_NOTHING { fine = false }
+			append(x.kinds, k)
+		}
+		if !fine {
+			bad("E014", "'${name}' has a type that other languages cannot give or take", "a library takes and gives int, float, bool, str, ?str and []byte, others for example as JSON in a str; or ${private}")
+			continue
+		}
+		append(out, x)
+	}
+	if len(out) == 0 && len(diags) == 0 { append(diags, syntax.Diag{file: prog.files[main], line: 1, col: 1, code: "E040", msg: "this file has no public function for a library to give", fix: "write one: `fn twice(x int) int { return x * 2 }`; names that start with `_` stay inside"}) }
+	return out
+}
+
+// How many words of C a value takes as an argument.
+fn words(kind int) int {
+	if kind == X_BYTES { return 2 }
+	return 1
+}
+
+// The source of what calls them with the words of std/os_lib.lych. It sees each function under its own name.
+fn _calls(all []Exported) str {
+	s := []
+	for k, x in all {
+		at := 64
+		args := []
+		for i, kind in x.kinds {
+			word := "__ld(__at + ${at})"
+			quoted := "\"${x.params[i]}\""
+			if kind == X_INT { append(args, word) }
+			if kind == X_FLOAT { append(args, "__as_float(${word})") }
+			if kind == X_BOOL { append(args, "${word} & 255 != 0") }
+			if kind == X_STR { append(args, "__lib_text(${word}, ${quoted})?") }
+			if kind == X_OPT_STR { append(args, "__lib_text_or(${word})") }
+			if kind == X_BYTES { append(args, "__lib_bytes(${word}, __ld(__at + ${at + 8}), ${quoted})?") }
+			at += 8 * words(kind)
+		}
+		call := "${x.name}(${join(args, ", ")})"
+		if x.fallible { call = call + "?" }
+		if x.ret == X_INT { call = "__st(__at, ${call})" }
+		if x.ret == X_FLOAT { call = "__st(__at, __float_bits(${call}))" }
+		if x.ret == X_BOOL { call = "__st(__at, int(${call}))" }
+		if x.ret == X_STR { call = "__st(__at, __lib_give(${call})?)" }
+		if x.ret == X_OPT_STR { call = "__st(__at, __lib_give_or(${call})?)" }
+		if x.ret == X_BYTES { call = "__st(__at, __lib_give_bytes(${call}, __ld(__at + ${at})))" }
+		push(s, "fn __lib_call_${k + 1}(__at int) ! {\n\t${call}\n}\n")
+	}
+	push(s, "fn __lib_call(__k int, __at int) ! {\n")
+	_choose(s, 1, len(all) + 1, "\t")
+	push(s, "}\n")
+	return str(s)
+}
+
+// Asks for the number of the function by halves.
+fn _choose(s []byte, lo int, hi int, tabs str) {
+	if hi - lo == 1 {
+		push(s, "${tabs}__lib_call_${lo}(__at)?\n")
+		return
+	}
+	mid := (lo + hi) / 2
+	push(s, "${tabs}if __k < ${mid} {\n")
+	_choose(s, lo, mid, tabs + "\t")
+	push(s, "${tabs}} else {\n")
+	_choose(s, mid, hi, tabs + "\t")
+	push(s, "${tabs}}\n")
+}
+
+// Adds the calls and the entry of a library to the program. Nothing runs that entry: it names what the machine code
+// calls, so that the passes over the whole program see it.
+fn _library_rest(l Loader) Loaded {
+	prog := l.prog
+	all := exported(prog, l.diags)
+	if len(l.diags) > 0 || !ld_add(l, "<library>", _calls(all), true, "") { return Loaded{prog: prog, diags: l.diags} }
+	names := {}
+	for x in all { names[x.name] = [x.inner] }
+	append(prog.scopes, check.Scope{user: true, names: names, aliases: {}, links: []})
+	fault := ""
+	if l.target.name == "linux" { fault = "\t__lib_fault(0, 0, 0)\n" }
+	ld_add(l, "<entry>", "fn __entry() {\n\t__lib_enter(0)\n\t__lib_leave(0)\n\t__lib_free(0)\n${fault}}\n${cleanups(prog)}", true, "")
+	return Loaded{prog: prog, diags: l.diags}
+}

@@ -132,6 +132,17 @@ fn xs_report(report int, calm bool, cause int, epc int) riscv.Stub {
 	return s
 }
 
+// Level 3 comes here on an edge at a pin. xsr a2, excsave3 changes the register with the address of the block;
+// rfi 3 goes back.
+fn edges() riscv.Stub {
+	s := riscv.new(0)
+	riscv.raw(s, 0x61D320)
+	riscv.edge(s, [2, 3, 4, 5, 6, 7], true)
+	riscv.raw(s, 0x61D320)
+	riscv.raw(s, 0x003310)
+	return s
+}
+
 // The short helpers, called with the object in a8; they change a0, a8 and a9 only. Objects are
 // at and above the globals; below are 0 and the constants, which are not counted.
 fn retain() riscv.Stub {
@@ -229,6 +240,17 @@ fn function(name str) riscv.Stub {
 	}
 	if name == "__sp" { xs_mov(s, 2, 1) }
 	if name == "__pc" { xs_mov(s, 2, A0) }
+	if name == "__irq_on" {
+		sr_set(s, XA_EXCSAVE3, 2)
+		riscv.ru_li(s, 3, 1 << 23)
+		sr_set(s, XA_INTENABLE, 3)
+		riscv.raw(s, XA_RSYNC)
+	}
+	if name == "__irq_off" {
+		riscv.ru_li(s, 3, 0)
+		sr_set(s, XA_INTENABLE, 3)
+		riscv.raw(s, XA_RSYNC)
+	}
 	if name == "__cycles" { sr_get(s, 2, XA_CCOUNT) }
 	places := ["__heap_lo", "__heap_hi", "__code_start", "__trace_table", "__messages"]
 	for k, n in places {

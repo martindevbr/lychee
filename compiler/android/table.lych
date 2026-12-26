@@ -1,5 +1,5 @@
 // The two binary forms that Android keeps its descriptions in: a table of texts, AndroidManifest.xml,
-// and resources.arsc with the one resource there is, the picture of the app.
+// and resources.arsc, which gives other values at night or on a newer Android.
 
 // One attribute of the manifest: the number that Android knows its name by (0 for `package`,
 // which has none), and a value.
@@ -25,7 +25,7 @@ const YES_NO = 0x12
 
 // The names, as android.R.attr has them.
 fn attr_id(name str) int {
-	ids := {"theme": 0x01010000, "label": 0x01010001, "icon": 0x01010002, "name": 0x01010003, "exported": 0x01010010, "configChanges": 0x0101001F, "minSdkVersion": 0x0101020C, "versionCode": 0x0101021B, "versionName": 0x0101021C, "windowSoftInputMode": 0x0101022B, "targetSdkVersion": 0x01010270, "allowBackup": 0x01010280, "supportsRtl": 0x010103AF, "usesCleartextTraffic": 0x010104EC, "enableOnBackInvokedCallback": 0x0101066C}
+	ids := {"theme": 0x01010000, "windowBackground": 0x01010054, "drawable": 0x01010199, "insetLeft": 0x010101B7, "insetRight": 0x010101B8, "insetTop": 0x010101B9, "insetBottom": 0x010101BA, "windowSplashScreenBackground": 0x0101062C, "label": 0x01010001, "icon": 0x01010002, "name": 0x01010003, "exported": 0x01010010, "configChanges": 0x0101001F, "minSdkVersion": 0x0101020C, "versionCode": 0x0101021B, "versionName": 0x0101021C, "windowSoftInputMode": 0x0101022B, "targetSdkVersion": 0x01010270, "allowBackup": 0x01010280, "supportsRtl": 0x010103AF, "usesCleartextTraffic": 0x010104EC, "enableOnBackInvokedCallback": 0x0101066C}
 	return ids[name]
 }
 
@@ -174,50 +174,124 @@ fn ordered(ids map[str]int) []str {
 
 // ---- the table of resources ----
 
-// The number of the only resource, as the manifest names it: package 7F, kind 1, entry 0.
-const ICON = 0x7F010000
+// What a resource is on phones of one sort: at night, with a density, from a version of Android on
+// (0 for all). It is a value like that of an attribute, or a style: a parent with attributes over it.
+struct Variant {
+	night bool
+	density int
+	version int
+	value Attr
+	parent int
+	over []Attr
+}
 
-// A table that knows one picture, which lies at `path` and is meant for `density` points to the inch.
-fn resources(id str, path str, density int) []byte {
+struct Resource {
+	name str
+	variants []Variant
+}
+
+struct Kind {
+	name str
+	all []Resource
+}
+
+const COLOR = 0x1C
+const FRACTION = 0x06
+
+// How others name a resource: package 7F, the kind from 1 on, the entry from 0 on.
+fn resource(kind int, entry int) int {
+	return 0x7F000000 | (kind << 16) | entry
+}
+
+fn config(v Variant) []byte {
+	out := []
+	le(out, 64, 4)
+	zeros(out, 10)
+	le(out, v.density, 2)
+	zeros(out, 8)
+	le(out, v.version, 2)
+	zeros(out, 3)
+	// the bits for the night
+	if v.night { append(out, 0x20) } else { append(out, 0) }
+	zeros(out, 34)
+	return out
+}
+
+// Its bytes in the table. Texts go to the table of all texts.
+fn value(a Attr, texts Names) []byte {
+	out := []
+	le(out, 8 | (a.kind << 24), 4)
+	if a.kind == TEXT { le(out, place(texts, a.text), 4) } else { le(out, a.value, 4) }
+	return out
+}
+
+// The bytes of resources.arsc.
+fn resources(id str, kinds []Kind) []byte {
 	head := []
 	le(head, 0x7F, 4)
-	name := []
-	for i in 0..127 {
+	for i in 0..128 {
 		c := 0
-		if i < len(id) { c = int(id[i]) }
-		le(name, c, 2)
+		if i < min(len(id), 127) { c = int(id[i]) }
+		le(head, c, 2)
 	}
-	le(name, 0, 2)
-	append(head, name...)
-	kinds := pool(["mipmap"])
-	for v in [288, 1, 288 + len(kinds), 1, 0] { le(head, v, 4) }
-	body := kinds[..]
-	append(body, pool(["icon"])...)
-
-	spec := []
-	le(spec, 1, 4)
-	le(spec, 1, 4)
-	// It differs with the density.
-	changes := []
-	le(changes, 0x0100, 4)
-	append(body, chunk(0x0202, spec, changes)...)
-
-	config := []
-	le(config, 64, 4)
-	zeros(config, 10)
-	le(config, density, 2)
-	zeros(config, 48)
-	kind := []
-	for v in [1, 1, 20 + 64 + 4] { le(kind, v, 4) }
-	append(kind, config...)
-	entry := []
-	// its place in the list, then 8 bytes about the entry and 8 about its value, text 0 of the first table
-	for v in [0, 8, 0, 8 | (TEXT << 24), 0] { le(entry, v, 4) }
-	append(body, chunk(0x0201, kind, entry)...)
-
+	names := Names{places: {}}
+	texts := Names{places: {}}
+	parts := []
+	for k, kind in kinds {
+		variants := make([][]byte, 0)
+		flags := []
+		for r in kind.all {
+			place(names, r.name)
+			f := 0
+			for v in r.variants {
+				if v.night { f = f | 0x0200 }
+				if v.density > 0 { f = f | 0x0100 }
+				if v.version > 0 { f = f | 0x0400 }
+				c := config(v)
+				if !contains(variants, c) { append(variants, c) }
+			}
+			le(flags, f, 4)
+		}
+		top := []
+		for v in [k + 1, len(kind.all)] { le(top, v, 4) }
+		append(parts, chunk(0x0202, top, flags)...)
+		for c in variants {
+			places := []
+			body := []
+			for r in kind.all {
+				found := filter(r.variants, v => config(v) == c)
+				if len(found) == 0 {
+					le(places, NOTHING, 4)
+					continue
+				}
+				v := found[0]
+				le(places, len(body), 4)
+				if v.parent == 0 {
+					le(body, 8, 4)
+					le(body, place(names, r.name), 4)
+					append(body, value(v.value, texts)...)
+				} else {
+					for x in [16 | (1 << 16), place(names, r.name), v.parent, len(v.over)] { le(body, x, 4) }
+					for a in v.over {
+						le(body, a.id, 4)
+						append(body, value(a, texts)...)
+					}
+				}
+			}
+			top := []
+			for v in [k + 1, len(kind.all), 20 + 64 + len(places)] { le(top, v, 4) }
+			append(top, c...)
+			append(places, body...)
+			append(parts, chunk(0x0201, top, places)...)
+		}
+	}
+	body := pool(map(kinds, k => k.name))
+	for v in [288, len(kinds), 288 + len(body), len(names.texts), 0] { le(head, v, 4) }
+	append(body, pool(names.texts)...)
+	append(body, parts...)
 	top := []
 	le(top, 1, 4)
-	all := pool([path])
+	all := pool(texts.texts)
 	append(all, chunk(0x0200, head, body)...)
 	return chunk(0x0002, top, all)
 }

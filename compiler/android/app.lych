@@ -12,8 +12,10 @@ struct App {
 	version str
 	// the page may ask other servers
 	internet bool
-	// 0xRRGGBB, behind the page and the bars of the system
+	// 0xRRGGBB, behind the page and the bars of the system: by day, and at night, or -1 when the
+	// page has no other colours for the night
 	color int
+	night int
 	// files of lychee.mod's directory, "" for none
 	icon str
 	files str
@@ -22,7 +24,7 @@ struct App {
 // Reads the lines `app KEY VALUE` of lychee.mod, without their first word. The defaults come
 // from the name of the program and the version of the project.
 fn settings(program str, version str, lines_ []str) !App {
-	a := App{id: "lychee.app.${simple(program)}", label: program, version: version, color: 0xFFFFFF}
+	a := App{id: "lychee.app.${simple(program)}", label: program, version: version, color: 0xFFFFFF, night: -1}
 	if version == "" { a.version = "1" }
 	for line in lines_ {
 		w := split(line, " ")
@@ -38,7 +40,10 @@ fn settings(program str, version str, lines_ []str) !App {
 		} else if w[0] == "files" {
 			a.files = value
 		} else if w[0] == "color" {
-			a.color = color(value)?
+			parts := split(value, " ")
+			a.color = color(parts[0])?
+			if len(parts) == 2 { a.night = color(parts[1])? }
+			if len(parts) > 2 { fail "`app color` takes one colour, or two: for the day and for the night" }
 		} else if w[0] == "allow" && value == "internet" {
 			a.internet = true
 		} else {
@@ -94,12 +99,54 @@ fn manifest(a App) !Tag {
 	first := Tag{name: "intent-filter", inside: [Tag{name: "action", attrs: [text_attr("name", "android.intent.action.MAIN")]}, Tag{name: "category", attrs: [text_attr("name", "android.intent.category.LAUNCHER")]}]}
 	// The page stays when the screen turns, changes its size or gets a keyboard: 0x40001FF0 are all of these.
 	screen := Tag{name: "activity", attrs: [text_attr("name", "lychee.app.Main"), yes("exported", true), attr("configChanges", FLAGS, 0x40001FF0), attr("windowSoftInputMode", FLAGS, 0x10)], inside: [first]}
-	// DeviceDefault.Light.NoActionBar
-	app := Tag{name: "application", attrs: [attr("theme", REFERENCE, 0x0103012C), text_attr("label", a.label), attr("icon", REFERENCE, ICON), yes("allowBackup", false), yes("supportsRtl", true), yes("usesCleartextTraffic", false), yes("enableOnBackInvokedCallback", false)], inside: [screen]}
+	app := Tag{name: "application", attrs: [attr("theme", REFERENCE, resource(KIND_STYLE, 0)), text_attr("label", a.label), attr("icon", REFERENCE, resource(KIND_ICON, 0)), yes("allowBackup", false), yes("supportsRtl", true), yes("usesCleartextTraffic", false), yes("enableOnBackInvokedCallback", false)], inside: [screen]}
 	inside := [Tag{name: "uses-sdk", attrs: [attr("minSdkVersion", NUMBER, 24), attr("targetSdkVersion", NUMBER, 36)]}]
 	if a.internet { append(inside, Tag{name: "uses-permission", attrs: [text_attr("name", "android.permission.INTERNET")]}) }
 	append(inside, app)
 	return Tag{name: "manifest", attrs: [Attr{name: "package", kind: TEXT, text: a.id}, attr("versionCode", NUMBER, version_code(a.version)?), text_attr("versionName", a.version)], inside: inside}
+}
+
+// The resources in the order of the numbers in shell.lych.
+fn looks(a App) []Kind {
+	ground := attr("windowBackground", REFERENCE, resource(KIND_COLOR, 0))
+	// Android 12 and later show the picture of the app on this colour while it starts.
+	first := attr("windowSplashScreenBackground", REFERENCE, resource(KIND_COLOR, 0))
+	// DeviceDefault.Light.NoActionBar and DeviceDefault.NoActionBar. The page learns from the second
+	// that it is night (prefers-color-scheme).
+	style := [Variant{parent: 0x0103012C, over: [ground, first]}]
+	colors := [Variant{value: Attr{kind: COLOR, value: 0xFF000000 | a.color}}]
+	signs := [Variant{value: Attr{kind: NUMBER, value: signs_on(a.color)}}]
+	if a.night >= 0 {
+		append(style, Variant{night: true, parent: 0x01030129, over: [ground, first]})
+		append(colors, Variant{night: true, value: Attr{kind: COLOR, value: 0xFF000000 | a.night}})
+		append(signs, Variant{night: true, value: Attr{kind: NUMBER, value: signs_on(a.night)}})
+	}
+	// Since Android 8 a launcher cuts the picture to its own shape, from two layers.
+	icon := [Variant{density: 640, value: file("res/icon.png")}, Variant{version: 26, value: file("res/icon.xml")}]
+	picture := [Variant{density: 640, value: file("res/icon.png")}]
+	return [Kind{name: "mipmap", all: [Resource{name: "icon", variants: icon}, Resource{name: "picture", variants: picture}]},
+		Kind{name: "color", all: [Resource{name: "page", variants: colors}, Resource{name: "icon", variants: [colors[0]]}]},
+		Kind{name: "integer", all: [Resource{name: "signs", variants: signs}]},
+		Kind{name: "style", all: [Resource{name: "app", variants: style}]}]
+}
+
+fn file(path str) Attr {
+	return Attr{kind: TEXT, text: path}
+}
+
+fn signs_on(color int) int {
+	if is_light(color) { return DARK_SIGNS }
+	return 0
+}
+
+// The two layers: the colour of the day, and the picture on the two thirds that every launcher shows.
+fn layers() Tag {
+	// a sixth, as a fraction of 23 bits
+	sixth := (1398101 << 8) | 0x30
+	sides := map(["insetLeft", "insetRight", "insetTop", "insetBottom"], n => attr(n, FRACTION, sixth))
+	append(sides, attr("drawable", REFERENCE, resource(KIND_ICON, 1)))
+	back := Tag{name: "background", attrs: [attr("drawable", REFERENCE, resource(KIND_COLOR, 1))]}
+	return Tag{name: "adaptive-icon", inside: [back, Tag{name: "foreground", inside: [Tag{name: "inset", attrs: sides}]}]}
 }
 
 // ---- the page ----
@@ -115,15 +162,39 @@ fn page(a App, script str, evals bool) str {
 	other := ""
 	if a.internet { other = " https:" }
 	policy := "default-src 'self'${other}; script-src ${scripts}; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:${other}; worker-src 'self' blob:; object-src 'none'; base-uri 'none'"
+	scheme := ""
+	if a.night >= 0 { scheme = "\n<meta name=\"color-scheme\" content=\"light dark\">" }
 	return "<!doctype html>
 <meta charset=\"utf-8\">
-<meta name=\"viewport\" content=\"width=device-width, initial-scale=1\">
+<meta name=\"viewport\" content=\"width=device-width, initial-scale=1\">${scheme}
 <meta http-equiv=\"Content-Security-Policy\" content=\"${policy}\">
 <title>${escaped(a.label)}</title>
 <style>body { font: 16px/1.5 system-ui, sans-serif; margin: 1rem; } #output { white-space: pre-wrap; }</style>
 <div id=\"app\"></div>
 <div id=\"output\"></div>
 <script src=\"${escaped(script)}\"></script>
+"
+}
+
+// What a phone shows whose browser view is too old, in the language of the phone. It has to work in the
+// oldest one, so its script is JavaScript of 2009.
+fn old_page(a App) str {
+	links := "<p><a href='https://play.google.com/store/apps/details?id=com.google.android.webview'>Android System WebView</a></p><p><a href='https://play.google.com/store/apps/details?id=com.android.chrome'>Google Chrome</a></p>"
+	return "<!doctype html>
+<meta charset='utf-8'><meta name='viewport' content='width=device-width, initial-scale=1'>
+<title>${escaped(a.label)}</title>
+<style>body { font: 18px/1.5 sans-serif; margin: 24px; color: #222; background: #fff; } a { color: #06c; }</style>
+<h2>${escaped(a.label)}</h2>
+<p id='text'>This app needs a newer browser component than this phone has. Please update these two apps in the Play Store, then open this one again:</p>
+${links}
+<script>
+var words = {
+  pt: 'Este aplicativo precisa de um componente de navegador mais novo do que o deste celular. Atualize estes dois aplicativos na Play Store e abra este de novo:',
+  es: 'Esta aplicación necesita un componente de navegador más nuevo que el de este teléfono. Actualice estas dos aplicaciones en Play Store y vuelva a abrir esta:'
+}, own = words[(navigator.language || '').slice(0, 2)];
+if (own) document.getElementById('text').textContent = own;
+console.log('lychee: the browser view of this phone is too old');
+</script>
 "
 }
 
@@ -217,10 +288,12 @@ fn picture() str {
 fn apk(a App, files map[str]str, icon str, s Signer) ![]byte {
 	image := icon
 	if image == "" { image = picture() }
-	entries := [Entry{name: "AndroidManifest.xml", data: str(xml(manifest(a)?))}, Entry{name: "classes.dex", data: str(dex(shell(Shell{color: a.color, types: types(keys(files))})))}]
+	entries := [Entry{name: "AndroidManifest.xml", data: str(xml(manifest(a)?))}, Entry{name: "classes.dex", data: str(dex(shell(types(keys(files)))))}]
 	// Android 11 wants this one as it is, at a round address.
-	append(entries, Entry{name: "resources.arsc", data: str(resources(a.id, "res/icon.png", 640)), round: 4})
+	append(entries, Entry{name: "resources.arsc", data: str(resources(a.id, looks(a))), round: 4})
 	append(entries, Entry{name: "res/icon.png", data: image, round: 4})
+	append(entries, Entry{name: "res/icon.xml", data: str(xml(layers()))})
+	append(entries, Entry{name: "assets/page/${OLD_PAGE}", data: old_page(a)})
 	names := keys(files)
 	sort_strs(names)
 	for n in names { append(entries, Entry{name: "assets/page/${n}", data: files[n]}) }

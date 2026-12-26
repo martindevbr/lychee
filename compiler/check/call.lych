@@ -237,6 +237,7 @@ fn call(c Ck, name str, args []tree.TE, pos int, fok bool) tree.TE {
 			if a.ty == tree.TY_VOID { fix = nothing_fix(a) }
 			error(c, pos, "E012", "len needs a str, list or map, got ${show(c, a.ty)}", fix)
 		}
+		if n := pieces_count(c, a) { return n }
 		return te_at(tree.TeLen(a), tree.TY_INT, pos)
 	}
 	if name == "append" && n > 2 {
@@ -488,6 +489,7 @@ fn call(c Ck, name str, args []tree.TE, pos int, fok bool) tree.TE {
 	if !trusted(c) && form == "" && starts_with(name, "__") { error(c, pos, "E050", "'${name}' is reserved for the standard library", "") }
 	ret := sig.ret
 	if ret == tree.TY_I32 { ret = tree.TY_INT }
+	if ret == tree.TY_F32 { ret = tree.TY_FLOAT }
 	if sig.fallible && !fok { error(c, pos, "E020", "the error of '${shown}' is not handled", "add `?` to pass it up, `or default` for a fallback value, or `catch e { ... }`: `${shown}(...)?`") }
 	if n != len(sig.ptys) {
 		ps := []
@@ -498,6 +500,7 @@ fn call(c Ck, name str, args []tree.TE, pos int, fok bool) tree.TE {
 	out := []
 	for k, a in args {
 		pt := sig.ptys[k]
+		if pt == tree.TY_F32 { pt = tree.TY_FLOAT }
 		a = lit_to_float(c, a, pt)
 		if a.ty != pt { ck_want(c, a, pt, "argument '${sig.pnames[k]}' of ${shown}") }
 		if tree.tt_is_fn(tt, pt) { goes_alone(c, name, k, a) }

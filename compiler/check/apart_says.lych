@@ -1,0 +1,93 @@
+// What apart.lych knows of the library by name, and how it says why a loop cannot run on several threads.
+
+// Read their arguments. The result is new; what hangs on it may hang on the arguments too.
+const _READS = "
+query_get html_escape url_decode url_encode query_parse query_text url_parse url_text
+same_text hmac_sha256 hmac_sha384 hmac_sha512 hkdf_extract hkdf_expand password_check
+sha256 sha256_hex sha384 sha512 fnv1a hex_encode hex_decode base64_encode base64_decode base64url_encode base64url_decode
+json_parse json_text json_quote json_get json_encode json_decode form_decode csv_parse csv_text
+template_render template_render_list escape_attr escape_js safe_url
+__rx_mine regex_compile regex_match regex_find regex_find_all regex_replace regex_split
+gzip gunzip gunzip_max zlib_compress zlib_decompress deflate inflate
+read_file file_exists file_size file_time is_dir list_dir full_path current_dir
+time_ms unix_time unix_ms sleep env args os_name cpus
+zone_fixed zone_offset zone_date zone_unix zone_times
+dec_parse dec_text dec_fmt dec_group dec_round dec_add dec_sub dec_mul dec_div dec_neg dec_abs dec_pow dec_sign dec_cmp dec_less
+dec_sum dec_float dec_of_units dec_units dec_split
+wrapping_add wrapping_sub wrapping_mul parse_float parse_int floor ceil round fmt repeat pad_left pad_right
+bytes chr find find_from starts_with ends_with split join lines is_digit is_digits is_letter is_space trim replace lower upper
+float_bits float_from_bits is_nan is_inf exp expm1 ln log2 log10 pow hypot cbrt
+gcd lcm mod ipow isqrt mul_mod pow_mod inv_mod is_prime choose sin cos tan atan atan2 asin acos sinh cosh tanh
+__as_float __astr __bstr __btoa __cat3 __cat7 __clip __concat
+__eq __f2i __filled __float_bits __ftoa __has_text __i2f __itoa 
+__json_schema __list_has __map_has __map_keys __map_new __map_of
+__mk __par_room __show __sqrt __strcmp __streq __subslice __subslicer __substr __subbytes __subtext __take_bytes __take_str __texts
+__trap __wadd __wmul __wsub __rotl32 __ld __ldb __addr __id __tid __wide __ints
+__found_int __found_float __found_as_float __found_bool __found_byte
+__piece __piece_at __piece_count __piece_end __piece_step __line __line_end
+__par_word __par_count __par_size __par_blocks __par_place __par_code __attempt_failed
+dot sum mean
+"
+
+// Change their first argument, which takes in the others. A result is that argument or what hung on it.
+const _CHANGES = "
+__append1 __append8 __append_all __appendr __put1 __put8 __putm __putr __pushs push
+__del1 __del8 __delr __remove __remove1 __remove8 __remover __pop1 __pop8 __popr pop
+__map_set __map_del __json_put_json __json_value __json_dec __json_enc sort_ints sort_strs sort_by __sort_by __msort __sort_lists
+"
+
+// Give what hangs on their first argument.
+const _TAKES = "__map_get __map_slot"
+
+fn _by(a Apart, i int) str {
+	n := a.out.funcs[i].name
+	if starts_with(n, "__") { return "" }
+	how := ""
+	if known := a.of[i] { how = known.how }
+	return "calls ${plain(_base(n))}, which ${how}"
+}
+
+// What a function of the library does, for those that a program is likely to call in a turn.
+fn _does(n str) str {
+	if contains(["print", "println", "eprintln"], n) || starts_with(n, "__print") || starts_with(n, "__eprint") { return "prints" }
+	if starts_with(n, "random") || n == "shuffle" { return "draws random numbers, which each thread has in an order of its own" }
+	if starts_with(n, "__chan") || starts_with(n, "__sel") { return "waits for a channel or sends to one" }
+	if starts_with(n, "__spawn") || n == "__wait" { return "starts or awaits a thread" }
+	return ""
+}
+
+// The same for the functions of the system, or none.
+fn _seen(n str) ?str {
+	does := _does(n)
+	if does != "" { return does }
+	for w in ["write", "send", "delete", "rename", "mkdir", "accept"] {
+		if contains(lower(n), w) { return "writes or sends something" }
+	}
+	return none
+}
+
+fn _through(a Apart, i int, why str) str {
+	base := _base(a.out.funcs[i].name)
+	does := _does(base)
+	if does != "" { return does }
+	n := plain(base)
+	if starts_with(n, "__") { return why }
+	if a.out.trusted[a.out.funcs[i].file] { return "calls ${n}, which changes something outside of the program or of the turn" }
+	return "calls ${n}, which ${why}"
+}
+
+fn _reason(name str) str {
+	n := plain(_base(name))
+	does := _does(n)
+	if does != "" { return does }
+	if starts_with(n, "__") { return "works on memory that all threads share" }
+	return "calls ${n}, which is not Lychee"
+}
+
+fn _fix(name str) str {
+	if name == "print" || name == "println" || name == "eprintln" || starts_with(name, "__print") || starts_with(name, "__eprint") { return "the lines would come in any order: collect them, `lines[i] = text`, and print after the loop" }
+	if starts_with(name, "__chan") || starts_with(name, "__sel") || starts_with(name, "__spawn") || name == "__wait" { return "leave the results at `out[i]` and send them after the loop" }
+	if starts_with(name, "random") { return "draw the numbers before the loop, or work them out of `i` in the turn" }
+	if starts_with(name, "write_") || starts_with(name, "append_file") { return "leave the content at `out[i]` and write the files after the loop" }
+	return "do that before or after the loop, and give the turns what they need as values"
+}

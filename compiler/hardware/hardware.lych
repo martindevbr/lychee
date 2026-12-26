@@ -37,6 +37,14 @@ fn look_at(cx lower.Cx, mode int) Report {
 	}
 	never_out(h)
 	for a in f.amounts { much(h, a) }
+	for e in f.edges {
+		if contains(["rising", "falling", "change"], e.word) { continue }
+		fix := "write \"change\" for both edges, \"falling\" for a button to ground"
+		if contains(["down", "low", "press", "pressed", "negedge"], lower(e.word)) || starts_with(lower(e.word), "fall") { fix = "write \"falling\"" }
+		if contains(["up", "high", "release", "released", "posedge"], lower(e.word)) || starts_with(lower(e.word), "ris") { fix = "write \"rising\"" }
+		wrong(h, e.at, "on_pin knows no edge \"${e.word}\"", fix)
+	}
+	for at in f.deaf { append(h.out.warnings, "${place(h, at)}: warning: this loop never waits, so no handler of on_pin, on_button, every or after runs; put sleep(1) into it, or wait_events() in its place") }
 	h.out.pins = pins_line(h)
 	return h.out
 }

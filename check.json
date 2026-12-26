@@ -67,7 +67,7 @@
  ],
  "copies": {
   "tests/tools/interpreter.sh": "f285d86a93d3623426b4cce66aa47e63c2e3aed92d5b7d4a518d71abaeda5e09",
-  ".github/workflows/ci.yml": "eac877ed886e219d1fed2e98a46375858a17fb3255314b5ff093306f15cb2b7a"
+  ".github/workflows/ci.yml": "e120a4594c8246f0c6e051f5679131065fd41aae3f9bde5a100921eb48eae77b"
  },
  "blocked": [
   "os error 225",
@@ -464,6 +464,7 @@
   {"name": "interp-plain:{name}", "mem": 450, "list": ["sh", "-c", "sed -n 's/^for t in \\(.*\\); do$/\\1/p' tests/tools/interpreter.sh | tr ' ' '\\n'"], "on": ["linux"], "env": ["LYCHEE_INTERP=1"], "secs": 900, "must": ["passed, 0 failed"], "never": ["leaked"], "touch": ["tests/{file}.lych^", "compiler/interp/*"], "cmd": ["{lychee}", "test", "tests/{file}.lych"]},
   {"name": "interp:{name}", "mem": 1450, "each": ["tests/*.lych", "compiler/ir_tests.lych", "compiler/lsp_tests.lych", "compiler/interp_tests.lych"], "on": ["linux"], "env": ["LYCHEE_INTERP=check"], "secs": 1800, "must": ["passed, 0 failed"], "touch": ["{file}^", "compiler/interp/*"], "cmd": ["{lychee}", "test", "{file}"]},
   {"name": "memory_check", "mem": 250, "on": ["linux"], "touch": ["tests/tools/memory_c*", "compiler/interp/*", "std/prelude*"], "cmd": ["{seed}", "run", "tests/tools/memory_check.lych", "{lychee}"]},
+  {"name": "false_board", "mem": 250, "on": ["linux"], "secs": 120, "touch": ["tests/tools/false_board.lych", "compiler/flash/*", "compiler/commands/flash.lych", "compiler/commands/monitor.lych", "std/serial*"], "cmd": ["{lychee}", "run", "tests/tools/false_board.lych", "{lychee}"]},
   {"name": "fuzz_parsers:{name}", "mem": 400, "list": ["{seed}", "run", "tests/tools/fuzz_parsers.lych", "--list"], "on": ["linux"], "touch": ["tests/tools/fuzz_parsers.lych", "std/{file}*", "tests/fuzz/*"], "cmd": ["{seed}", "run", "tests/tools/fuzz_parsers.lych", "--seed", "12", "--cases", "80", "--only", "{file}", "{lychee}"]},
   {"name": "tls_rules-check", "mem": 250, "on": ["linux"], "touch": ["tests/tools/tls_rules.py", "std/tls*", "std/x509*", "std/crypto*"], "cmd": ["{python}", "tests/tools/tls_rules.py", "--check", "{lychee}"]},
   {"name": "fuzz_tls", "mem": 200, "on": ["linux"], "touch": ["tests/tools/fuzz_tls.py", "std/tls*", "std/x509*", "std/crypto*"], "cmd": ["{python}", "tests/tools/fuzz_tls.py", "--seed", "12", "--cases", "60", "{lychee}"]},
@@ -477,11 +478,13 @@
   {"name": "wasm-library", "mem": 200, "on": ["linux"], "env": ["LYC={tree}/{lychee}"], "touch": ["tests/tools/wasm.py", "compiler/wasm/*", "std/os_wasm*"], "cmd": ["{python}", "tests/tools/wasm.py", "--library"]},
   {"name": "bootstrap", "mem": 500, "must": ["all passed"], "touch": ["tests/tools/bootstrap.py", "compiler/*", "std/prelude*", "tools/build.lych"], "cmd": ["{python}", "tests/tools/bootstrap.py", "--no-wsl"]},
   {"name": "windows:{name}", "mem": 150, "each": ["tests/windows/*.lych"], "on": ["windows"], "must": ["passed, 0 failed"], "never": ["leaked"], "touch": ["{file}^"], "cmd": ["{lychee}", "test", "{file}"]},
+  {"name": "linux:{name}", "mem": 150, "each": ["tests/linux/*.lych"], "on": ["linux"], "must": ["passed, 0 failed"], "never": ["leaked"], "touch": ["{file}^"], "cmd": ["{lychee}", "test", "{file}"]},
   {"name": "random_start", "mem": 800, "touch": ["tests/tools/random_*.lych", "std/prelude*"], "cmd": ["{seed}", "run", "tests/tools/random_start.lych", "{lychee}"]},
   {"name": "test_dies", "mem": 150, "touch": ["tests/tools/test_dies.lych", "compiler/commands/test*", "std/prelude_trace*"], "cmd": ["{seed}", "run", "tests/tools/test_dies.lych", "{lychee}"]},
   {"name": "json_python", "on": ["linux"], "env": ["PYTHONIOENCODING=utf-8"], "cmd": ["{python}", "tests/tools/json_python.py", "1", "20000", "{lychee}"]},
   {"name": "open_types_pairs", "on": ["linux"], "cmd": ["{python}", "tests/tools/open_types_pairs.py", "0", "300", "{lychee}"]},
   {"name": "regex_letters", "mem": 100, "env": ["PYTHONIOENCODING=utf-8"], "touch": ["{linux}tests/tools/regex_letters.py", "{linux}std/regex*"], "cmd": ["{python}", "tests/tools/regex_letters.py", "--patterns", "3000", "{lychee}"]},
+  {"name": "library", "mem": 150, "touch": ["tests/tools/library.lych", "tests/tools/heads/library*.lych", "compiler/x64/*", "compiler/native/*", "compiler/load/library.lych", "compiler/commands/library.lych", "std/os_*lib.lych"], "cmd": ["{seed}", "run", "tests/tools/library.lych", "{lychee}"]},
   {"name": "callback_registers", "mem": 100, "on": ["windows"], "touch": ["tests/tools/callback_registers.lych", "tests/tools/heads/callback_registers.*", "compiler/x64/*", "std/os_windows*"], "cmd": ["{seed}", "run", "tests/tools/callback_registers.lych", "{lychee}"]},
   {"name": "callbacks", "mem": 150, "on": ["windows"], "touch": ["tests/tools/callbacks.lych", "tests/tools/heads/callbacks.lych", "compiler/x64/*", "std/os_windows*"], "cmd": ["{seed}", "run", "tests/tools/callbacks.lych", "{lychee}"]},
   {"name": "wire_pairs", "mem": 300, "env": ["PYTHONIOENCODING=utf-8"], "must": ["\n0 failed"], "touch": ["tests/tools/wire_pairs.lych", "tools/gen_wire.lych", "tests/wire/*", "examples/wire/*", "examples/chip/wire.lych", "examples/browser/wire.lych", "docs/WIRE.md", "std/wire*", "compiler/shape/*", "compiler/check/wire*", "compiler/chip_sim/*"], "cmd": ["{lychee}", "run", "tests/tools/wire_pairs.lych", "{lychee}"]},

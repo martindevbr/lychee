@@ -37,7 +37,7 @@ test "the archive holds the files, and the same input gives the same bytes" {
 	apk := made([])?
 	assert made([])? == apk
 	z := zip_from(str(apk))?
-	assert map(z.entries, e => e.name) == ["AndroidManifest.xml", "classes.dex", "resources.arsc", "res/icon.png", "assets/page/a/b.svg", "assets/page/index.html"]
+	assert map(z.entries, e => e.name) == ["AndroidManifest.xml", "classes.dex", "resources.arsc", "res/icon.png", "res/icon.xml", "assets/page/lychee-old.html", "assets/page/a/b.svg", "assets/page/index.html"]
 	assert zip_read(z, "assets/page/index.html")? == "<p>x</p>"
 	// What is not pressed lies at round addresses.
 	for text in ["\x02\x00\x0C\x00", "\x89PNG", "<p>x</p>", "<svg/>"] {
@@ -123,6 +123,6 @@ test "keys and hidden files stay out of the app" {
 test "the sums of the bytecode file" {
 	assert android.sha1(bytes("abc"))[..4] == map([0xA9, 0x99, 0x3E, 0x36], x => byte(x))
 	assert android.adler32(bytes("Wikipedia")) == 0x11E60398
-	d := android.dex(android.shell(android.Shell{color: 0, types: []}))
+	d := android.dex(android.shell([]))
 	assert android.adler32(d[12..]) == word(d, 8) && word(d, 32) == len(d)
 }

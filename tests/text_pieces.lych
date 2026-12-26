@@ -1,0 +1,152 @@
+// Pieces of texts: loops over split and lines, which make no list, short texts in small blocks, and ends of long
+// texts, which share the bytes of the text they were cut from.
+//   lychee test tests/text_pieces.lych
+
+import "std/fs"
+import "std/time"
+
+const TEXTS = ["", " ", "a", "a b", " a  b ", "one skip two", "a,b, c ,d", "abcdefg abcdefgh abcdefghi", "x\ny\r\n\r\nz\r", "\n", "ab\n", "\r\n",
+	"abcdefgh ijklmnopq rstuvwxyz0123456789abcdefghijklmnop q"]
+
+test "a loop over split and lines visits what the lists have" {
+	for s in TEXTS {
+		for sep in ["", " ", ",", ", ", "a", "\n", "xyz", "h i"] {
+			xs := split(s, sep)
+			got := []
+			for i, w in split(s, sep) {
+				if w == "skip" { continue }
+				append(got, "${i}:${w}")
+			}
+			want := []
+			for i, w in xs {
+				if w != "skip" { append(want, "${i}:${w}") }
+			}
+			assert got == want
+			assert len(split(s, sep)) == len(xs)
+			for i, x in xs { assert split(s, sep)[i] == x }
+		}
+		ys := lines(s)
+		got := []
+		for l in lines(s) { append(got, l) }
+		assert got == ys
+	}
+}
+
+test "a place that split does not have stops the program" {
+	for i in [-1, 2] {
+		e := error_of(attempt(() => split("a b", " ")[i])) or "none"
+		assert starts_with(e, "trap: index out of bounds at tests")
+	}
+}
+
+test "the text may change during the loop, and turns may be left out" {
+	s := "a b c"
+	got := ""
+	for w in split(s, " ") {
+		s = "other ${w}"
+		got += w
+	}
+	assert got == "abc" && s == "other c"
+	got = ""
+	for i, w in split("a b c d e", " ") {
+		got += w
+		if i == 1 { i += 1 }
+		if w == "e" { break }
+	}
+	assert got == "abde"
+}
+
+test "texts of up to 7 bytes" {
+	all := "abcdefghi"
+	seen := make(map[str]int)
+	kept := []
+	for n in 0..10 {
+		t := all[..n]
+		assert t == all[..n] && len(t) == n && "${t}|" == "${str(bytes(t))}|"
+		seen[t] = n
+		append(kept, t, upper(t), str(n * 1111111))
+	}
+	assert seen["abcdefg"] == 7 && seen[""] == 0 && len(seen) == 10
+	assert kept[21] == "abcdefg" && kept[22] == "ABCDEFG" && kept[23] == "7777777"
+	assert kept[27] == all && kept[29] == "9999999"
+	assert "-123456"[1..] == "123456" && str(-123456) == "-123456" && str(-1234567) == "-1234567"
+}
+
+fn long(n int) str {
+	parts := []
+	for i in 0..n { append(parts, "line ${i}\n") }
+	return join(parts, "")
+}
+
+test "a text taken apart from the front" {
+	before := live_objects()
+	_apart()
+	assert live_objects() == before
+}
+
+fn _apart() {
+	text := long(3000)
+	kept := []
+	rest := text
+	k := 0
+	while rest != "" {
+		i := find(rest, "\n")
+		assert rest[..i] == "line ${k}"
+		rest = rest[i + 1..]
+		if k % 100 == 0 { append(kept, rest) }
+		k += 1
+	}
+	assert k == 3000
+	// The ends live on without the text.
+	text = ""
+	from := len(long(3000))
+	for i, r in kept {
+		n := len(long(i * 100 + 1))
+		assert r == long(3000)[n..] && len(r) == from - n
+	}
+}
+
+test "the end of a long text is a text like any other" {
+	text := long(200)
+	for skip in 0..7 {
+		end := text[skip..]
+		assert len(end) == len(text) - skip && end[0] == text[skip]
+		assert "x"[..1] + end == "x${end}" && str(bytes(end)) == end
+		m := {end: skip}
+		assert m[str(bytes(text)[skip..])] == skip
+		assert end < text + "z" || end > text
+		assert end[1..][1..] == text[skip + 2..] && end[..5] == text[skip..skip + 5]
+		assert split(end, "\n")[199] == "line 199" && upper(end) == upper(text)[skip..]
+		c := make(chan str, 1)
+		send(c, end)
+		assert (recv(c) or "") == end
+		spawn(_back, end, c)
+		assert (recv(c) or "") == end
+	}
+}
+
+fn _back(s str, c chan str) { send(c, s) }
+
+test "ends made by the turns of a loop" {
+	texts := map(make([]int, 300), _ => long(100))
+	size := len(texts[0])
+	out := make([]str, 300)
+	parallel for i, t in texts {
+		n := 0
+		for k in 0..20000 { n = (n * 31 + k) % 1009 }
+		end := t[i % 50..]
+		out[i] = end[n - n..]
+	}
+	for i, e in out { assert len(e) == size - i % 50 && e == texts[i][i % 50..] }
+}
+
+test "a path that is the end of a longer text" {
+	name := "text_pieces_${unix_ms()}.txt"
+	here := current_dir()?
+	pad := repeat("./", (257 - len("${here}/target/${name}")) / 2)
+	long_path := "${repeat("#", 60)}${here}/${pad}target/${name}"
+	path := long_path[60..]
+	write_file(path, "here")?
+	assert read_file("target/${name}")? == "here"
+	delete_file("target/${name}")?
+}

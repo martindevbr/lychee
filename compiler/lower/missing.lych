@@ -44,7 +44,7 @@ fn missing(cx Cx, t load.Target) []syntax.Diag {
 	}
 	for i, f in prog.funcs {
 		if !cx.live[i] { continue }
-		if f.is_ext && ends_with(lower(f.dll), ".dll") { append(diags, syntax.Diag{file: prog.files[f.file], line: tree.pos_line(f.pos), col: tree.pos_col(f.pos), code: "E051", msg: "extern function '${check.plain(f.name)}' of ${f.dll} cannot be used in a program for ${t.system}", fix: "use the standard library instead, or build with `--target windows`"}) }
+		if f.is_ext && (ends_with(lower(f.dll), ".dll") || ends_with(f.dll, ".so") || contains(f.dll, ".so.")) { append(diags, syntax.Diag{file: prog.files[f.file], line: tree.pos_line(f.pos), col: tree.pos_col(f.pos), code: "E051", msg: "extern function '${check.plain(f.name)}' of ${f.dll} cannot be used in a program for ${t.system}", fix: "use the standard library instead, or build with `--target windows`"}) }
 	}
 	for lack in t.lacks {
 		// Library functions that lead to one of lack.funcs through the library alone.

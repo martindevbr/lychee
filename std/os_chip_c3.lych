@@ -80,6 +80,16 @@ fn __board_simple() int { return 128 }
 // Bit in GPIO_FUNC_IN_SEL that takes a signal from a pin.
 fn __board_input() int { return 64 }
 
+// Edges at the pins go to interrupt 1 of the processor, whose code stands behind that for exceptions.
+fn __board_edges() {
+	__reg_set(0x600C2040, 1)
+	// it holds until it is answered; the lowest priority that counts
+	__reg_set(0x600C2108, __reg_get(0x600C2108) & (2 ^ 0xFFFFFFFF))
+	__reg_set(0x600C2118, 1)
+	__reg_set(0x600C2194, 1)
+	__reg_set(0x600C2104, 2)
+}
+
 // ---- the SPI controller ----
 
 // Its clock on, and all its registers as after a start.

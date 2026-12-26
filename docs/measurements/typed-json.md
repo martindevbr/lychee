@@ -32,6 +32,19 @@ After 0.18, beside Go 1.27 `encoding/json` and Rust's serde_json 1.0.154, one co
 | 200,000 whole numbers and 200,000 floats | 1,792, 1,941 | 1,310, 677 | 46 ms, 24 ms |
 | a tree of 131,071 nested structs | 1,883, 438 | 1,427, 467 | 53 ms, 24 ms |
 
-In time, the best of the same runs, Lychee reads all of these faster than Go (orders 22 ms) and writes the orders, the long texts and the tree faster, but the short texts (9 ms) and the numbers (39 ms before floats were written in one piece, a third less work since) more slowly.
+On 25 December 2026, after 0.44, on Windows, one core, best of nine rounds, in milliseconds, with serde_json 1:
+
+| | 0.44 read, write | now read, write | serde_json read, write |
+|---|---|---|---|
+| 50,000 short texts with three escapes each | 4.4 to 4.8, 2.8 to 3.0 | the same, 1.0 | 4.4, 1.4 |
+| 50,000 short texts without | 0.8, 0.8 | the same, 0.6 | 3.0, 1.0 |
+| 200,000 whole numbers | 2.0, 1.6 | the same | 2.7, 1.6 |
+| 200,000 floats | 3.0, 4.6 | the same | 3.1, 4.4 |
+| 3,000 texts of 1,800 letters | 1.2, 1.4 | the same | 2.5, 3.0 |
+| a tree of 131,071 nested structs | 19 to 36, 2.2 | 11 to 14, 2.0 | 14 to 17, 5.7 |
+
+The tree was a matter of memory and not of JSON: what was freed through many small lists came back in a mixed order, and each new object was a miss of the cache.
+
+Of the older table: in time, the best of the same runs, Lychee reads all of these faster than Go (orders 22 ms) and writes the orders, the long texts and the tree faster, but the short texts (9 ms) and the numbers (39 ms before floats were written in one piece, a third less work since) more slowly.
 
 In tokens, an API client that fetches issues with nested users, labels and an optional milestone ([api.lych](../tokens/api.lych)) is 338 tokens against 422 with the `Json` tree ([api-0.10.lych](../tokens/api-0.10.lych)), but Python with plain dicts ([api.py](https://github.com/martindevbr/lychee-comparisons/blob/main/docs/tokens/api.py)) is 227: Python declares no types and checks nothing, while the Lychee program fails with `field "user.login": missing` when the API does not match. The blog backend with forms and rows as structs is 643 tokens against 621 with maps. The choices behind the API are in [docs/RESEARCH.md](../RESEARCH.md).

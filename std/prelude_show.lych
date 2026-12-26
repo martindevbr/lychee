@@ -60,13 +60,14 @@ fn __show(v int, d str, i int, defs str) str {
 		return "[${join(parts, ", ")}]"
 	}
 	if c == '{' {
-		__map_compact(v)
-		keys := __ld(v + 8)
-		vals := __ld(v + 16)
+		m := __map_whole(v)
+		keys := __ld(m + 8)
+		vals := __ld(m + 16)
 		for k in 0..__ld(v) {
 			key := __show(__ld(keys + k * 8), d, i + 1, defs)
 			parts = append(parts, "${key}: ${__show(__ld(vals + k * 8), d, i + 2, defs)}")
 		}
+		__map_whole_end(v, m)
 		return "{${join(parts, ", ")}}"
 	}
 	p := __desc_at(d, i) + 1
@@ -143,15 +144,19 @@ fn __eq(a int, b int, d str, i int, defs str) bool {
 	if c == '{' {
 		n := __ld(a)
 		if n != __ld(b) { return false }
-		__map_compact(a)
-		keys := __ld(a + 8)
-		vals := __ld(a + 16)
+		m := __map_whole(a)
+		keys := __ld(m + 8)
+		vals := __ld(m + 16)
+		same := true
 		for k in 0..n {
 			p := __map_slot(b, __ld(keys + k * 8))
-			if p == 0 { return false }
-			if !__eq(__ld(vals + k * 8), __ld(p), d, i + 2, defs) { return false }
+			if p == 0 || !__eq(__ld(vals + k * 8), __ld(p), d, i + 2, defs) {
+				same = false
+				break
+			}
 		}
-		return true
+		__map_whole_end(a, m)
+		return same
 	}
 	p := __desc_at(d, i)
 	idx := 0

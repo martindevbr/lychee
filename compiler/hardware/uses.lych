@@ -46,7 +46,13 @@ struct Found {
 	open bool
 	// a pin is chosen while the program runs
 	chosen bool
+	// the word given to on_pin
+	edges []Edge
+	// loops without an end in a program with handlers, in which it never waits
+	deaf []Place
 }
+
+struct Edge { word str  at Place }
 
 struct Walk {
 	cx lower.Cx
@@ -65,7 +71,7 @@ struct Walk {
 	left int
 }
 
-const NAMES_OF_PINS = ["pin_out", "pin_in", "pin_set", "pin_get", "rgb_led", "pin_allow", "chip_board", "i2c_open", "i2c_write", "i2c_read", "i2c_ask", "spi_open", "bus_pin", "reg_write", "__mk"]
+const NAMES_OF_PINS = ["pin_out", "pin_in", "pin_set", "pin_get", "rgb_led", "pin_allow", "chip_board", "i2c_open", "i2c_write", "i2c_read", "i2c_ask", "spi_open", "bus_pin", "reg_write", "on_pin", "on_button", "__mk"]
 
 fn look(cx lower.Cx) Found {
 	n := len(cx.prog.funcs)
@@ -87,16 +93,8 @@ fn look(cx lower.Cx) Found {
 	for name in NAMES_OF_PINS {
 		if k := cx.index[name] { w.near[k] = cx.prog.trusted[cx.prog.funcs[k].file] }
 	}
-	again := true
-	while again {
-		again = false
-		for i in 0..n {
-			if !w.near[i] && any(calls[i], k => w.near[k]) {
-				w.near[i] = true
-				again = true
-			}
-		}
-	}
+	reach(calls, w.near)
+	if has(cx.index, "__event_add") && cx.live[cx.index["__event_add"]] { deaf_loops(w, calls) }
 	if main := cx.index["main"] { enter(w, main, []) }
 	if w.left <= 0 { w.found.open = true }
 	return w.found
@@ -470,7 +468,14 @@ fn call(w Walk, fr Frame, name str, args []Val, pos int) Val {
 		}
 	}
 	if name == "pin_out" || name == "bus_pin" { pins(w, args, ["out"]) }
-	if name == "pin_in" { pins(w, args, ["in"]) }
+	if name == "on_pin" {
+		pins(w, args, ["get"])
+		match args[1] {
+			Word(s) { append(f.edges, Edge{word: s, at: Place{file: fr.file, pos: pos}}) }
+			else { }
+		}
+	}
+	if name == "pin_in" || name == "on_button" { pins(w, args, ["in"]) }
 	if name == "pin_set" { pins(w, args, ["set"]) }
 	if name == "pin_get" { pins(w, args, ["get"]) }
 	if name == "rgb_led" { pins(w, args, ["light"]) }

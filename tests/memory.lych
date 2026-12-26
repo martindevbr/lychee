@@ -441,3 +441,32 @@ test "chains through lists, maps, optionals and enums need no stack when they ar
 	}
 	assert live_objects() == before
 }
+
+struct Branch { n int  kids []Branch  names map[str]str }
+
+fn grown(d int) Branch {
+	if d == 0 { return Branch{n: 1, names: {"leaf": "l${d}"}} }
+	return Branch{n: d, kids: [grown(d - 1), grown(d - 1)], names: {}}
+}
+
+fn sum_of(b Branch) int {
+	n := b.n + len(b.names)
+	for k in b.kids { n += sum_of(k) }
+	return n
+}
+
+// Structs with lists of structs: freed through many lists, one inside the other, in a heap of over 4 MB.
+test "a tree through lists is freed and its memory used again" {
+	before := live_objects()
+	want := sum_of(grown(12))
+	for round in 0..3 {
+		t := grown(12)
+		held := t.kids[round % 2].kids[1]
+		part := sum_of(held)
+		t = Branch{}
+		// The blocks of what is gone are used by these, and what is held stays as it is.
+		other := grown(11)
+		assert sum_of(held) == part && 2 * sum_of(other) + 12 == want
+	}
+	assert live_objects() == before
+}

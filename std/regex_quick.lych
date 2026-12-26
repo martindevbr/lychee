@@ -35,7 +35,30 @@ struct RxQuick {
 
 struct RxSpare { f fn(int, int) int }
 
+// In turns of a `parallel for` all threads may search with one pattern, but not with one working memory: each has
+// the pattern again, with its own. Internal.
+struct RxOwn {
+	of Regex
+	own Regex
+}
+
+global __rx_owns ?[]RxOwn
+
+fn __rx_mine(re Regex) Regex {
+	if __par_in == 0 { return re }
+	owns := __rx_owns or []
+	for o in owns {
+		if __addr(o.of) == __addr(re) || __addr(o.own) == __addr(re) { return o.own }
+	}
+	own := Regex{pattern: re.pattern, ops: re.ops, xs: re.xs, ys: re.ys, classes: re.classes, ranges: re.ranges, groups: re.groups, first: re.first, anchored: re.anchored, only: re.only, need: re.need, lead: re.lead}
+	if len(owns) == 8 { remove(owns, 0) }
+	append(owns, RxOwn{of: re, own: own})
+	__rx_owns = owns
+	return own
+}
+
 fn __cleanup_regex() {
+	__rx_owns = none
 	__rx_known = none
 }
 

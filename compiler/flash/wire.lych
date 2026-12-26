@@ -1,0 +1,109 @@
+// What stands between this computer and the chip: a few functions, so that a serial port and the false chip of
+// the tests look the same, and the frames that the boot code of the chips speaks in (SLIP).
+
+import "std/serial"
+
+struct Wire {
+	// COM3, for messages.
+	name str
+	// The USB port of the chip itself, without a converter in between: other resets, and no speed.
+	usb bool
+	say fn([]byte) !
+	// What comes within so many ms, "" for nothing.
+	hear fn(int) !str
+	// The lines DTR and RTS. A port without them fails.
+	lines fn(bool, bool) !
+	speed fn(int) !
+	// Forgets what came and was not heard.
+	clear fn() !
+	rest fn(int)
+	clock fn() int
+}
+
+const END = 0xC0
+const ESC = 0xDB
+
+// The USB id of the port that is a part of the chips.
+const CHIP_USB = "303a:1001"
+
+fn wire(p Serial, usb bool) Wire {
+	return Wire{
+		name: p.name, usb: usb,
+		say: (data []byte) => serial_write(p, data)?,
+		hear: (ms int) => {
+			if !serial_wait(p, ms)? { return "" }
+			return serial_read_some(p)?
+		},
+		lines: (dtr bool, rts bool) => serial_lines(p, dtr, rts)?,
+		speed: (n int) => serial_speed(p, n)?,
+		clear: () => serial_clear(p)?,
+		rest: (ms int) => sleep(ms),
+		clock: () => time_ms(),
+	}
+}
+
+fn framed(data []byte) []byte {
+	out := [byte(END)]
+	for b in data {
+		if int(b) == END {
+			append(out, byte(ESC))
+			append(out, byte(0xDC))
+		} else if int(b) == ESC {
+			append(out, byte(ESC))
+			append(out, byte(0xDD))
+		} else {
+			append(out, b)
+		}
+	}
+	append(out, byte(END))
+	return out
+}
+
+// Takes frames out of what comes. The bytes between frames are what the chip prints at its start.
+struct Frames {
+	buf []byte
+	// The last of what was outside of frames.
+	text []byte
+}
+
+// The next whole frame that ok takes, or none before more has come. A lost byte may be the mark at an end, so what
+// is no good is not thrown away with its last mark, which may begin the next.
+fn next_frame(f Frames, ok fn([]byte) bool) ?[]byte {
+	while true {
+		a := 0
+		while a < len(f.buf) && int(f.buf[a]) != END { a += 1 }
+		for i in 0..a { append(f.text, f.buf[i]) }
+		if len(f.text) > 8192 { f.text = f.text[len(f.text) - 4096..] }
+		z := a + 1
+		while z < len(f.buf) && int(f.buf[z]) != END { z += 1 }
+		if z >= len(f.buf) {
+			f.buf = f.buf[a..]
+			return none
+		}
+		body := _unframed(f.buf[a + 1..z])
+		if len(body) > 0 && ok(body) {
+			f.buf = f.buf[z + 1..]
+			return body
+		}
+		for i in a + 1..z { append(f.text, f.buf[i]) }
+		f.buf = f.buf[z..]
+	}
+	return none
+}
+
+// What a frame holds, [] when it is damaged.
+fn _unframed(data []byte) []byte {
+	out := []
+	i := 0
+	while i < len(data) {
+		b := data[i]
+		if int(b) == ESC {
+			i += 1
+			if i == len(data) { return [] }
+			if int(data[i]) == 0xDC { b = byte(END) } else if int(data[i]) != 0xDD { return [] }
+		}
+		append(out, b)
+		i += 1
+	}
+	return out
+}

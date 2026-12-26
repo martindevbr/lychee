@@ -1,0 +1,161 @@
+// Tests of what a turn of `parallel for` may do (check/parallel_body.lych, check/apart.lych):
+//   lychee test compiler/parallel_tests.lych
+
+import "check"
+import "load"
+import "syntax"
+
+const HEAD = "import \"std/fs\"\nimport \"std/regex\"\nimport \"std/heap\"\n
+struct Acc {\n\tn int\n\txs []int\n\tnext ?Acc\n}\n
+enum Part {\n\tOne([]int)\n\tNone\n}\n
+fn add(a Acc, v int) { a.n += v }\n
+fn note(a Acc, v int) { add(a, v) }\n
+fn same(a Acc) Acc { return a }\n
+fn first(a Acc, b Acc) Acc {\n\tif a.n > 0 { return a }\n\treturn b\n}\n
+fn keep(into Acc, a Acc) { into.next = a }\n
+fn made(v int) Acc { return Acc{n: v} }\n
+fn deep(a Acc, k int) {\n\tif k == 0 { a.xs = [] } else { deep(a, k - 1) }\n}\n
+fn shown(xs []int) { println(xs) }\n
+fn put(xs []int, i int) { xs[i] = 1 }\n
+fn apply(f fn(int) int, x int) int { return f(x) }\n
+fn total(xs []int) int {\n\tt := 0\n\tfor x in xs { t += x }\n\treturn t\n}\n"
+
+// Ends the program with the loop whose check is not over after 20 seconds.
+fn _watch(loop str, over chan bool) {
+	recv(over, 20000) catch e {
+		if e != "timeout" { return }
+		eprintln("the check has no end after 20 seconds: ${loop}")
+		exit(3)
+	}
+}
+
+// What the checker says of a program with `turn` as the body of a loop, "" when it is content.
+fn said(turn str) str {
+	return said_of("parallel for i, x in xs {\n\t\t${turn}\n\t}")
+}
+
+fn said_of(loop str) str {
+	src := "${HEAD}fn main() ! {\n\txs := [1, 2, 3]\n\tout := make([]int, 3)\n\tgrid := make([]float, 30)\n\ttexts := make([]str, 3)\n\ta := Acc{}\n\taccs := [a, a, a]\n\tm := {\"a\": 1}\n\tpart := One(xs)\n\tlast := 0\n\tw := 10\n\t${loop}\n\tprintln(\"\${xs} \${out} \${grid} \${texts} \${a.n} \${len(accs)} \${m} \${last} \${w}\")\n\tmatch part {\n\t\tOne(l) { println(l) }\n\t\tNone { }\n\t}\n}\n"
+	r := load.load_source("t.lych", src, load.CHECK, "std")
+	if len(r.diags) > 0 { return syntax.diag_text(r.diags[0]) }
+	// As in a build, so that nothing depends on `lychee check` alone.
+	r.prog.errors_only = false
+	over := make(chan bool)
+	t := spawn(_watch, loop, over)
+	out := check.check(r.prog)
+	send(over, true)
+	wait(t)
+	if len(out.diags) == 0 { return "" }
+	return syntax.diag_text(out.diags[0])
+}
+
+fn right(turns []str) {
+	bad := 0
+	for t in turns {
+		got := said(t)
+		if got == "" { continue }
+		println("refused: ${t}\n  ${got}")
+		bad += 1
+	}
+	assert bad == 0
+}
+
+fn wrong(what str, turns []str) {
+	bad := 0
+	for t in turns {
+		got := said(t)
+		if contains(got, "E019") && contains(got, what) { continue }
+		println("not refused with '${what}': ${t}\n  ${got}")
+		bad += 1
+	}
+	assert bad == 0
+}
+
+test "what turns may do" {
+	right([
+		"out[i] = x", "out[i] += x", "last += x", "last = max(last, x)", "last = min(x, last)", "last -= x",
+		"for j in 0..w { grid[i * w + j] = float(x) }", "grid[i * 10 + x] = 1.0", "for j in 0..w { grid[j + w * i] += float(x) }",
+		"mine := Acc{n: x}\nnote(mine, 1)\nout[i] = mine.n", "mine := xs[..]\nappend(mine, x)\nsort(mine, (p, q) => p < q)\nout[i] = mine[0]",
+		"b := made(x)\nkeep(b, a)\nout[i] = b.n", "b := made(x)\nadd(first(b, made(2)), 3)\nout[i] = b.n",
+		"texts[i] = \"\${xs} \${a.n} \${m}\"", "out[i] = m[\"a\"] + len(keys(m)) + total(xs)", "out[i] = apply(v => v + xs[0], x)",
+		"mine := {\"k\": [x]}\nappend(mine[\"k\"], 1)\nmine[\"z\"] = [1]\nout[i] = len(mine)",
+		"if x == 2 { continue }\nout[i] = x", "for j in 0..3 { if j == x { break } }", "if x > 5 { fail \"large\" }",
+		"texts[i] = read_file(\"a\")?", "texts[i] = str(regex_match(regex_compile(\"a\")?, \"b\"))",
+		"h := Heap[int, int]{}\nheap_push(h, x, x)\nout[i] = heap_pop(h)", "o := made(1)\ndeep(o, 3)\nout[i] = o.n",
+	])
+}
+
+test "nothing that all turns see is changed" {
+	wrong("'a'", [
+		"a.n += x", "a.n = x", "add(a, x)", "note(a, x)", "b := a\nb.n = 1", "b := same(a)\nb.n = 1", "same(a).n = 1",
+		"b := first(made(1), a)\nb.n = 2", "a.xs[0] = 1", "append(a.xs, 1)", "b := a.xs\nb[0] = 1", "put(a.xs, x)", "deep(a, 5)",
+		"b := made(1)\nkeep(b, a)\nif c := b.next { c.n = 1 }", "b := [made(1)]\nappend(b, a)\nb[0].n = 1",
+		"b := {\"k\": made(1)}\nb[\"z\"] = a\nb[\"k\"].n = 1", "out[i] = apply(v => { a.n = v\nreturn v }, x)",
+		"keep(a, made(1))", "a.next = none", "b := made(1)\nc := b\nkeep(c, a)\nd := b.next or made(2)\nd.n = 1", "sort(a.xs, (p, q) => p < q)",
+	])
+	wrong("'accs'", ["accs[i].n = 1", "for b in accs { b.n = 1 }", "b := accs[0]\nadd(b, 1)", "ys := accs[..]\nys[0].n = 1", "pop(accs)", "swap(accs, 0, 1)", "ys := filter(accs, b => b.n > 0)\nys[0].n = 1"])
+	wrong("'m'", ["m[\"k\"] = x", "delete(m, \"a\")", "n := m\nn[\"k\"] = 1"])
+	wrong("'part'", ["match part {\nOne(l) { l[0] = 1 }\nNone { }\n}"])
+	wrong("'xs'", ["append(xs, 1)", "put(xs, 0)", "reverse(xs)", "ys := [xs]\nys[0][0] = 1"])
+}
+
+test "the turns write to elements of their own" {
+	wrong("another turn could write", ["out[x] = 1", "out[0] = 1", "out[i + 1] = 1", "grid[i * x + 1] = 1.0", "grid[i + w] = 1.0", "i := 0\nout[i] = 1", "k := i\nout[k] = 1"])
+	wrong("a turn cannot change 'i'", ["i = 0\nout[i] = 1", "i += 1\nout[i] = 1"])
+	wrong("that another turn writes to", ["out[i] = out[0]", "out[i] = 1\nlast += out[x]", "grid[i * w + 1] = grid[i * 10 + 1]"])
+	wrong("", ["ys := out\nys[0] = 1\nout[i] = 2", "put(out, 0)\nout[i] = 1", "append(out, 1)\nout[i] = 1", "texts[i] = \"a\"\ntexts[i] += \"b\""])
+	assert contains(said_of("parallel for x in xs { out[x] = 1 }"), "nothing here says which element")
+	assert contains(said_of("parallel for i in 0..3 { xs = [i] }"), "cannot assign to 'xs'")
+}
+
+test "sums, ways out and what a turn does outside" {
+	wrong("cannot assign to 'last'", ["last = x", "last = last * 2 + 1", "last = max(x, 3)"])
+	wrong("cannot read 'last'", ["last += x\nout[i] = last", "last += last"])
+	wrong("", ["last += x\nlast = min(last, x)"])
+	wrong("cannot leave", ["break", "return", "if x == 1 { return }"])
+	wrong("prints", ["println(x)", "eprintln(x)"])
+	wrong("write_file", ["write_file(\"a\", \"b\")?"])
+	wrong("any function", ["f := (v int) => add(a, v)\nf(x)"])
+	wrong("random", ["out[i] = random(3)"])
+	wrong("thread", ["spawn(shown, xs)"])
+	assert contains(said_of("f := one_of(xs)\n\tparallel for i in 0..3 { out[i] = f(i) }"), "E0")
+}
+
+// Mistakes that a list kept by hand had, and what went around the check of function values.
+test "functions that are not what their name or place says" {
+	reassigned := "fn pick(f fn(int) int, a Acc, x int) int {\n\tf = v => {\n\t\ta.n += 1\n\t\treturn v\n\t}\n\treturn f(x)\n}\n"
+	assert contains(whole("${reassigned}fn main() {\n\ta := Acc{}\n\tparallel for i in 0..9 { pick(v => v, a, i) }\n}\n"), "any function")
+	given := "fn run(f fn(int) int, a Acc) int { return pick(f, a, 1) }\n${reassigned}"
+	assert contains(whole("${given}fn main() {\n\ta := Acc{}\n\tparallel for i in 0..9 { run(v => v, a) }\n}\n"), "any function")
+	// dec_round gives back what it got when there is nothing to round.
+	assert contains(whole("import \"std/decimal\"\nfn main() ! {\n\td := dec_parse(\"1.50\")?\n\tparallel for i in 0..9 {\n\t\tx := dec_round(d, 9, HalfUp)\n\t\tx.places += 1\n\t}\n}\n"), "changes 'd'")
+	assert contains(whole("fn min(a int, b int) int { return a + b }\nfn main() {\n\tt := 5\n\tparallel for i in 0..9 { t = min(t, 1) }\n\tprintln(t)\n}\n"), "cannot assign to 't'")
+	assert contains(whole("fn main() {\n\tmin := (a int, b int) => a + b\n\tt := 5\n\tparallel for i in 0..9 { t = min(t, 1) }\n\tprintln(t)\n}\n"), "cannot assign to 't'")
+	assert contains(whole("import \"std/http\"\nfn answer(c int) {\n\tparallel for i in 0..9 { http_json(c, 200, \"\") }\n}\nfn main() { }\n"), "E019")
+}
+
+fn whole(src str) str {
+	r := load.load_source("t.lych", "struct Acc { n int }\n${src}", load.CHECK, "std")
+	if len(r.diags) > 0 { return syntax.diag_text(r.diags[0]) }
+	r.prog.errors_only = false
+	out := check.check(r.prog)
+	if len(out.diags) == 0 { return "" }
+	return syntax.diag_text(out.diags[0])
+}
+
+// Every function that the check of parallel loops knows by name is looked at down to its raw memory: does it change
+// what it gets, give it back or write anything? A change of the library that breaks such a promise fails here.
+test "the library does what the lists for parallel loops say" {
+	modules := ["compress", "crypto", "crypto_password", "csv", "decimal", "encoding", "fs", "hash", "http", "json", "linalg", "math", "regex", "stats", "template", "time", "url"]
+	src := join(map(modules, m => "import \"std/${m}\"\n"), "")
+	src += "struct P { n int }\nfn main() ! {\n\txs := [3, 1]\n\tsort_by(xs, x => -x)\n\tprintln(pop(xs), sum(xs), mean([1.0])?, dot([1.0], [2.0]), xs)\n"
+	src += "\tprintln(json_encode(P{n: 1}), json_decode[P](\"{}\")?.n, form_decode[P](\"n=1\")?.n, template_render(\"a\", P{n: 1})?)\n}\n"
+	r := load.load_source("t.lych", src, load.CHECK | load.ALL, "std")
+	assert map(r.diags, d => syntax.diag_text(d)) == []
+	c := check.new(r.prog)
+	out := check.program(c, r.prog)
+	assert map(out.diags, d => syntax.diag_text(d)) == []
+	// Numbers that take part in working out an address, and one that is only looked at and given back. The compiler has a pop of its own.
+	fine := ["__del1: changes i", "__remove1: changes i", "__par_place: gives back j", "pop: not seen"]
+	assert join(filter(check.parallel_facts(c, out.prog), f => !contains(fine, f)), "\n") == ""
+}

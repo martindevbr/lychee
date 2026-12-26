@@ -1,0 +1,60 @@
+// A C library called from Lychee: SQLite, which Windows has as winsqlite3.dll and most Linux systems as
+// libsqlite3.so.0. Each declaration names both, and the program is the same.
+//
+//     lychee run examples/sqlite.lych
+
+extern "winsqlite3.dll|libsqlite3.so.0" "sqlite3_open" fn db_open_at(path ptr, out ptr) i32
+extern "winsqlite3.dll|libsqlite3.so.0" "sqlite3_close" fn db_done(db int) i32
+extern "winsqlite3.dll|libsqlite3.so.0" "sqlite3_errmsg" fn error_of(db int) int
+extern "winsqlite3.dll|libsqlite3.so.0" "sqlite3_prepare_v2" fn prepare(db int, sql ptr, n int, out ptr, rest int) i32
+extern "winsqlite3.dll|libsqlite3.so.0" "sqlite3_bind_text" fn bind_text(s int, k int, v ptr, n int, free int) i32
+extern "winsqlite3.dll|libsqlite3.so.0" "sqlite3_bind_double" fn bind_float(s int, k int, v float) i32
+extern "winsqlite3.dll|libsqlite3.so.0" "sqlite3_step" fn step(s int) i32
+extern "winsqlite3.dll|libsqlite3.so.0" "sqlite3_finalize" fn finish(s int) i32
+extern "winsqlite3.dll|libsqlite3.so.0" "sqlite3_column_text" fn text_of(s int, k int) int
+extern "winsqlite3.dll|libsqlite3.so.0" "sqlite3_column_bytes" fn size_of(s int, k int) i32
+extern "winsqlite3.dll|libsqlite3.so.0" "sqlite3_column_double" fn float_of(s int, k int) float
+extern "msvcrt.dll|libc.so.6" "memcpy" fn copy_from(to ptr, from int, n int) int
+extern "msvcrt.dll|libc.so.6" "strlen" fn length(p int) int
+
+const ROW = 100
+// SQLite copies the text before the call returns.
+const COPY = -1
+
+// The n bytes at an address of C, as a text.
+fn text_at(p int, n int) str {
+	b := make([]byte, n)
+	copy_from(b, p, n)
+	return str(b)
+}
+
+fn why(db int) str { return text_at(error_of(db), length(error_of(db))) }
+
+// Prepares a statement.
+fn statement(db int, sql str) !int {
+	s := [0]
+	if prepare(db, sql, len(sql), s, 0) != 0 { fail text_at(error_of(db), length(error_of(db))) }
+	return s[0]
+}
+
+fn main() ! {
+	out := [0]
+	// C reads a text up to a zero, which every text of Lychee has behind it.
+	if db_open_at(":memory:", out) != 0 { fail "cannot open the database" }
+	db := out[0]
+	s := statement(db, "create table fruit (name text, price real)")?
+	step(s)
+	finish(s)
+	prices := {"lychee": 4.5, "maçã": 1.25, "pitaya": 9.75}
+	for name, price in prices {
+		s = statement(db, "insert into fruit values (?, ?)")?
+		bind_text(s, 1, name, len(name), COPY)
+		bind_float(s, 2, price)
+		step(s)
+		finish(s)
+	}
+	s = statement(db, "select name, price * 2 from fruit where price > 2 order by price")?
+	while step(s) == ROW { println("${text_at(text_of(s, 0), size_of(s, 0))}: ${float_of(s, 1)}") }
+	finish(s)
+	db_done(db)
+}
