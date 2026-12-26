@@ -1,0 +1,47 @@
+# An app for Android
+
+A program for a page ([std/ui](modules/ui.md) or [std/js](modules/js.md)) becomes an app:
+
+```
+lychee build --target android notes.lych       writes notes.apk, signed, ready to install
+adb install notes.apk                          puts it on a phone that is connected for debugging
+```
+
+Nothing else is needed: no Android SDK and no Java. A small app is about 45 KB. It needs Android 7 (2016), with a System WebView of version 85 or later, which phones get as an update.
+
+An app shows the page of the program in the browser view of the system. The page is as in [std/ui](modules/ui.md#the-page): `mount("#app", ...)` fills it, and what `println` prints stands below. The button and the gesture for back go back in the page first (`set_place`), then leave the app.
+
+## What the app is called and may do
+
+Lines of `lychee.mod`, in the directory of the program or above it. Each may be left out, but choose the `id` before others get the app, because it can never change:
+
+```
+version 1.2.3                     must grow with each version that users get
+app id br.com.example.notes       the name by which Android knows it; without it lychee.app.notes
+app name My notes                 what stands below the picture
+app icon icon.png                 a PNG, 192 by 192; without it a lychee
+app color #fff4e0                 behind the page and the bars of the system; without it white
+app files page                    a directory that goes into the app; index.html in it is the page
+app allow internet                may ask other servers; without this line an app has no permission at all
+```
+
+- **Files.** Only the directory that `app files` names goes into the app, with all below it. Names that begin with a dot, and `.key`, `.pem`, `.p12`, `.pfx`, `.jks`, `.keystore` and `.ppk`, stay out, and so does every file with a private key in it as PEM text, whatever its name, and the key of the app itself; the build says which. A link may lead to a file of the same directory, not out of it. Everybody who has an app can read all that is in it: put no passwords there.
+- **A page of your own** needs `<div id="app"></div><script src="notes.js"></script>` and a line `<meta name="viewport" content="width=device-width, initial-scale=1">`. The page that Lychee writes in its place has a strict Content-Security-Policy. With `std/js` that allows `new Function`.
+- **Other places.** `request("GET", "data.json", ...)` reads a file of the app. A server elsewhere needs `app allow internet`, https, and an answer that allows other origins (`Access-Control-Allow-Origin: https://app.lychee.invalid`). A link to another site opens in the browser.
+- **What it keeps.** `localStorage` stays when the app is closed and updated, and goes when it is removed. It is not part of the backup of the phone.
+
+## The key
+
+Android takes an update only when it is signed with the key of the version before. The first build makes one key for all apps of a user, says so, and keeps it in `%LOCALAPPDATA%\lychee\android.key` on Windows and in `~/.lychee/android.key` elsewhere. **Keep a copy of this file in a safe place, and out of every repository: without it nobody can update your apps, and with it anybody can.** A key that is there is never replaced: when it cannot be read, the build stops. `LYCHEE_ANDROID_KEY` names another file, for a build machine or a trial. The file holds a certificate and a P-256 key as PEM text, so other tools read it, and a pair from elsewhere works too.
+
+The same program with the same key gives the same bytes. The signature is that of scheme v2 and v3.
+
+## Getting it to people
+
+- **To try it out:** `adb install notes.apk`, with USB debugging turned on in the phone. This way stays open for every app.
+- **From a site of yours, or by message:** Since 30 September 2026 certified phones in Brazil, Indonesia, Singapore and Thailand ask that the maker of an app is [registered with Google](https://developer.android.com/developer-verification); more countries follow in 2027. An app of an unregistered maker installs there only with `adb`, or after a longer way through the settings with a day of waiting. No signature changes that: who gives apps to others registers, and names the `id` of the app and its key there. (As of 25 December 2026; read the page before you plan.)
+- **Google Play** takes new apps only as bundles (`.aab`), which Lychee does not write yet.
+
+## What is not there yet
+
+The camera, files of the phone, notifications, and `<input type=file>`. Programs run as WebAssembly, in the browser view. `run` and `test` do not take `--target android`: use `--target wasm`, which is the same program.

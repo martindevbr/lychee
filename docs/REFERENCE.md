@@ -1059,7 +1059,7 @@ Building long text: collect into `buf := make([]byte, 0)` with `push`, finish wi
 
 ```
 read_file(path str) !str      write_file(path str, data str) !
-file_exists(path str) bool    delete_file(path str) !
+file_exists(path str) bool    also true for one that cannot be read    delete_file(path str) !
 is_dir(path str) bool         false for a link to a directory     delete_dir(path str) !   an empty one
 make_dir(path str) !bool      with those above it; true when it made this one, false when it was there, also as a link
 copy_file(from str, to str) !      over one that is there, with the permissions of the old one when it is new
@@ -1074,6 +1074,9 @@ current_dir() !str            where the program was started; path_join(current_d
 chmod(path str, mode int) !   permission bits, 493 is rwxr-xr-x; on Windows only the owner's write bit (128) counts
 file_size(path str) !int      in bytes     file_time(path str) !int    of the last change, in ms since 1970
 replace_file(path str, data str) !     readers find the old contents or the new, never a part
+create_file(path str, data str) !bool  makes a file for this user alone, whole or not at all; false when something was there, which stays: for
+                              keys and all that must be made once, also with several programs at once
+path_kind(path str) str       "file", "dir", "link", "other" (a pipe, a device), "" for nothing       file_mode(path str) !int    as in chmod
 lock_file(path str, ms int) !int      for this program alone; fails when another has it for longer than ms     unlock_file(lock int)
 last_error() str              why the call that just failed did, in the system's words: "Permission denied (os error 13)"
 print_err(text str)           to standard error, as it is, without a line break

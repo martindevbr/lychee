@@ -232,7 +232,7 @@ fn lw_expr(l Lower, e tree.TE) int {
 		TeClosure(name, envname, vals) {
 			// The environment: the address of the code, then the captured values.
 			if l.cx.page && len(vals) > 0 && len(vals) < 5 && all(vals, v => tree.local(v) >= 0 && l.cx.counts[v.ty] == COUNTED) {
-				args := [l.cx.tids[envname], fn_addr(l, name, false)]
+				args := [l.cx.tids[envname], fn_addr(l, name, false, 0)]
 				for v in vals { append(args, ir.reg(tree.local(v))) }
 				return makes(l, "__wasm_env${len(vals)}", args)
 			}

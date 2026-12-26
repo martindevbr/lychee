@@ -282,10 +282,10 @@ fn __http_part_open(l HttpLoad, cn ?HttpServerConn) bool {
 		append(name, "0123456789abcdef"[b & 15])
 	}
 	path := "${__HTTP_TEMP}/${__os_pid()}-${str(name)}.part"
-	h := __os_create(path)
+	h := __os_create(path, 420)
 	if h == -1 {
 		__os_mkdir_private(__HTTP_TEMP)
-		h = __os_create(path)
+		h = __os_create(path, 420)
 	}
 	if h == -1 {
 		__eprint("http_serve: cannot create ${path} for an upload\n")
