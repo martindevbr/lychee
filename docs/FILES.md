@@ -71,7 +71,7 @@ One line per file, from the first comment of each. [ARCHITECTURE.md](ARCHITECTUR
 | check/generic | 550 | Checks function literals and calls of generic functions, variants and structs |
 | check/hints | 210 | What to write in place of a slip that the checker finds: lists joined with `+`, a byte compared with a text, one list n times, `match` on a number, and a ... |
 | check/json | 580 | Calls with type arguments written, and the JSON and database conversions made for each type |
-| check/key_types | 240 | Which types can be the key of a map, and the functions of the library that are written for each form of a key |
+| check/key_types | 250 | Which types can be the key of a map, and the functions of the library that are written for each form of a key |
 | check/keyed | 510 | Maps whose keys are structs, enums, bools or bytes: their operations become calls of the functions that key_types.lych writes for each form of a key |
 | check/keys | 30 | Checks the key that sort_by orders by |
 | check/map_literal | 100 | Map literals: the types of their keys and values, and the literals whose values have several types, which are JSON values |
