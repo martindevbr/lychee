@@ -110,7 +110,7 @@ test "four turns of a short loop at a time" {
 	f := _summing()
 	opt.strides(f, opt.Paths{})
 	turn := len(f.blocks[2].insts) - 2
-	assert opt.unroll(f)
+	assert opt.unroll(f, false)
 	// In front: is the list long enough, are four turns left, the turns, and is something left.
 	long := filter(f.blocks, b => len(b.insts) > 2 * turn)
 	assert len(long) == 1 && len(long[0].insts) == 4 * turn + 2
@@ -124,14 +124,14 @@ test "four turns of a short loop at a time" {
 	for i in g.blocks[2].insts {
 		if i.d == 10 { i.b = ot_reg(3) }
 	}
-	assert opt.unroll(g)
+	assert opt.unroll(g, false)
 	assert any(g.blocks, b => len(filter(b.insts, i => i.d == 3 && i.op == ir.IR_BIN && i.b == 1)) == 4)
 	// A product that waits for the one before, a call, another step and an end that moves.
 	for bad in [ot_bin(ir.IB_MUL, 9, ot_reg(9), ot_reg(6)), ot_call(10, []), ot_bin(ir.IB_ADD, 3, ot_reg(3), 1), ot_bin(ir.IB_ADD, 2, ot_reg(2), -1)] {
 		h := _summing()
 		opt.strides(h, opt.Paths{})
 		h.blocks[2].insts[2] = bad
-		assert !opt.unroll(h)
+		assert !opt.unroll(h, false)
 	}
 	// The counter counts before it is an index.
 	c := _summing()
@@ -143,7 +143,7 @@ test "four turns of a short loop at a time" {
 	remove(body, at)
 	c.blocks[2].insts = [step]
 	append(c.blocks[2].insts, body...)
-	assert opt.unroll(c)
+	assert opt.unroll(c, false)
 	late := filter(c.blocks, b => len(b.insts) > 2 * turn)[0]
 	assert map(filter(late.insts, i => i.op == ir.IR_LOAD && i.b == ot_reg(3)), i => i.y) == [8, 16, 24, 32]
 	// An address that would not fit into the instruction.
@@ -152,8 +152,41 @@ test "four turns of a short loop at a time" {
 	for i in k.blocks[2].insts {
 		if i.op == ir.IR_LOAD && i.b == ot_reg(3) { i.y = 2147483640 }
 	}
-	assert opt.unroll(k)
+	assert opt.unroll(k, false)
 	assert !any(k.blocks, b => any(b.insts, i => i.op == ir.IR_LOAD && i.y > 2147483647))
+}
+
+// The loop that adds up the ints at v0, which steps by v1 after the load or before it, for v3 = 0 to v2.
+fn _pacing(late bool, more ir.Inst) ir.Func {
+	turn := [ir.Inst{op: ir.IR_LOAD, sub: ir.IS_Q8, d: 6, a: ot_reg(0), b: 0, x: 0}, ot_bin(ir.IB_ADD, 0, ot_reg(0), ot_reg(1)), ot_bin(ir.IB_ADDO, 5, ot_reg(5), ot_reg(6)), more, ot_bin(ir.IB_ADD, 3, ot_reg(3), 1), ot_jmp(2)]
+	if late { swap(turn, 0, 1) }
+	f := ot_func([0, 1, 2], 8, [[ot_mov(3, 0), ot_mov(5, 0), ot_jmp(2)], turn, [ot_br(ir.CC_LT, ot_reg(3), ot_reg(2), 1, 3)], [ot_ret(ot_reg(5))]])
+	f.blocks[1].depth = 1
+	f.blocks[2].depth = 1
+	return f
+}
+
+test "an address that steps by a register steps once in four turns" {
+	other := ot_bin(ir.IB_XOR, 7, ot_reg(5), ot_reg(3))
+	for late in [false, true] {
+		f := _pacing(late, other)
+		assert opt.unroll(f, true)
+		long := filter(f.blocks, b => len(filter(b.insts, i => i.op == ir.IR_LOAD)) == 4)[0].insts
+		loads := filter(long, i => i.op == ir.IR_LOAD)
+		three := filter(loads, i => i.b != 0 && i.b != ot_reg(1))
+		assert len(three) == 1 && three[0].x == 1
+		if late { assert map(loads, i => i.x) == [1, 2, 1, 4] } else { assert map(loads[1..], i => i.x) == [1, 2, 1] && loads[0].b == 0 }
+		assert len(filter(long, i => i.d == 0)) == 1
+	}
+	// A target without such addresses, one that is a number too, and a step that changes.
+	for bad in [ot_bin(ir.IB_XOR, 7, ot_reg(5), ot_reg(0)), ot_bin(ir.IB_XOR, 1, ot_reg(5), ot_reg(3))] {
+		f := _pacing(false, bad)
+		assert opt.unroll(f, true)
+		assert any(f.blocks, b => len(filter(b.insts, i => i.d == 0)) == 4)
+	}
+	f := _pacing(false, other)
+	assert opt.unroll(f, false)
+	assert any(f.blocks, b => len(filter(b.insts, i => i.d == 0)) == 4)
 }
 
 // What unroll makes of the loop, when the block before it ends with this branch: to the loop on `on`, else past it.
@@ -165,7 +198,7 @@ fn _entered(cc, a, b int, on bool, step int) bool {
 	append(before, ot_bin(ir.IB_ADD, 90, ot_reg(3), step))
 	if on { append(before, ir.Inst{op: ir.IR_BR, sub: cc, d: -1, a: a, b: b, x: 1, y: 3}) } else { append(before, ir.Inst{op: ir.IR_BR, sub: cc, d: -1, a: a, b: b, x: 3, y: 1}) }
 	f.nv = 100
-	return opt.unroll(f)
+	return opt.unroll(f, false)
 }
 
 test "a loop with fewer than 8 turns left stays as it is" {

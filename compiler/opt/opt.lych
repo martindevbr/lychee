@@ -45,6 +45,8 @@ struct Opts {
 	strides bool
 	// four turns of a short loop at a time
 	unroll bool
+	// in them, addresses that step by a register: for a target that adds twice and four times a register in a load
+	scaled bool
 	// loops of a few turns that are always as many are written out
 	turns bool
 	// smaller, larger and counted values without a jump
@@ -78,7 +80,7 @@ struct Opts {
 }
 
 fn op_all(on bool) Opts {
-	return Opts{consts: on, copies: on, dce: on, rc: on, inline: on, strength: on, divide: on, addr: on, peep: on, early: on, ranges: on, reuse: on, thread: on, guards: on, states: on, strides: on, unroll: on, turns: on, select: on, sums: on, vectors: false, check: Check{on: on}, bytes: false, floats: false, ints: 0, large: large, objects: on, renew: on, shapes: Shapes{news: [], types: [], first: 0, bits: [], copies: false, tables: {}}, sum_run: -1, fma: -1, rounds: 4, limit: INLINE_LIMIT}
+	return Opts{consts: on, copies: on, dce: on, rc: on, inline: on, strength: on, divide: on, addr: on, peep: on, early: on, ranges: on, reuse: on, thread: on, guards: on, states: on, strides: on, unroll: on, scaled: false, turns: on, select: on, sums: on, vectors: false, check: Check{on: on}, bytes: false, floats: false, ints: 0, large: large, objects: on, renew: on, shapes: Shapes{news: [], types: [], first: 0, bits: [], copies: false, tables: {}}, sum_run: -1, fma: -1, rounds: 4, limit: INLINE_LIMIT}
 }
 
 // The passes to run for a value of LYCHEE_OPT: "0" turns every pass off, otherwise it is a
@@ -224,7 +226,7 @@ fn _loop_forms(f ir.Func, n int, o Opts, first int, changed bool) {
 		changed = true
 		paths.known = false
 	}
-	if o.unroll && unroll(f) {
+	if o.unroll && unroll(f, o.scaled) {
 		changed = true
 		paths.known = false
 	}

@@ -286,11 +286,11 @@ One line per file, from the first comment of each. [ARCHITECTURE.md](ARCHITECTUR
 | opt/sums | 110 | Pass: sums of lists, many numbers at a time |
 | opt/thread | 160 | Pass: ways into a test that settle it go straight on to where it leads |
 | opt/turns | 300 | Pass: a loop with a few turns, always as many, becomes its turns, one after the other |
-| opt/unroll | 190 | Pass: four turns of a short loop at a time |
+| opt/unroll | 230 | Pass: four turns of a short loop at a time |
 | opt/values | 510 | Which values a register may hold at a place: what its writes allow, narrowed by the tests on the way |
 | opt/vec | 590 | Pass: loops over lists, two or four turns at a time |
 | opt_bytes_tests | 110 | Tests of the pass for loops over bytes (opt/bytes.lych), on instructions written by hand like those of opt_tests.lych: which loops it takes, and what stands ... |
-| opt_loops_tests | 180 | Tests of the passes that change the shape of loops: opt/states.lych, opt/strides.lych and opt/unroll.lych |
+| opt_loops_tests | 210 | Tests of the passes that change the shape of loops: opt/states.lych, opt/strides.lych and opt/unroll.lych |
 | opt_make | 60 | Instructions and functions of the intermediate form in short, for the tests opt_*_tests.lych |
 | opt_ranges_tests | 200 | Tests of the pass that takes checks away because of what is known of the numbers (opt/ranges.lych, opt/values.lych), on instructions written by hand: which ... |
 | opt_tests | 480 | Tests of the passes over the intermediate form and of the register allocator, one at a time on instructions written by hand |
