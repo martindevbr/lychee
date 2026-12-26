@@ -222,6 +222,11 @@ fn _close(s Server, uri str) {
 	if d := _document(s, uri) {
 		_changed(s, d)
 		s.docs = filter(s.docs, o => o.uri != uri)
+		left := []
+		for o in s.docs {
+			if a := o.check { append(left, a) }
+		}
+		let_go(s.parses, left)
 		_notify("textDocument/publishDiagnostics", obj(["uri", syntax.quote(uri), "diagnostics", "[]"]))
 	}
 }
