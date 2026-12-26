@@ -1130,6 +1130,7 @@ is_dir(path str) bool         false for a link to a directory     delete_dir(pat
 make_dir(path str) !bool      with those above it; true when it made this one, false when it was there, also as a link
 copy_file(from str, to str) !      over one that is there, with the permissions of the old one when it is new
 copy_dir(from str, to str) !       all that is in it, into a directory that is made when missing; links stay links
+files_below(dir str) ![]str        the files in it and below, sorted, as paths from it with `/`; links to directories are not followed
 delete_tree(path str) !       a directory with all that is in it; links in it go, what they lead to stays; no error when
                               there is none; refuses a root, "", `.`, `..` and a link
 make_temp_dir() !str          a new directory for this user alone, in TMPDIR or /tmp, on Windows in TEMP

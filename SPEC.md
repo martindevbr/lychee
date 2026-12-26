@@ -234,7 +234,7 @@ path_join("a", "b/c.txt")  path_parent(p)  path_name(p)  path_ext(p)    // a/b/c
 path_normalize("a/./b/../c")                          // a/c, on the text alone; full_path(p)? asks the disk
 ```
 
-Paths are written with `/` on every system. A name from outside: `path_name(x)`, refused when it is `""` or `".."`. For all files below a directory, call yourself again where `is_dir(path)`.
+Paths are written with `/` on every system. A name from outside: `path_name(x)`, refused when it is `""` or `".."`. `files_below(dir)?` lists all files, also those deeper: sorted paths from dir, `"sub/b.txt"`.
 
 ### std/csv
 

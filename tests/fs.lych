@@ -231,6 +231,27 @@ test "links to directories" {
 	assert !is_dir(d)
 }
 
+test "all files below a directory" {
+	d := make_temp_dir()?
+	for name in ["b.txt", "a/z", "a/deep/er/x", "a-b", "Ü/ç"] {
+		make_dir(path_parent("${d}/t/${name}"))?
+		write_file("${d}/t/${name}", name)?
+	}
+	make_dir("${d}/t/empty")?
+	all := ["a-b", "a/deep/er/x", "a/z", "b.txt", "Ü/ç"]
+	assert files_below("${d}/t")? == all && files_below("${d}/t/")? == all && files_below("${d}/t/empty")? == []
+	// Back up to where we are, and out to another place.
+	if link("${d}/t", "${d}/t/a/loop", true) && link("${d}/t/a", "${d}/up", true) {
+		assert files_below("${d}/t")? == all
+		assert files_below("${d}/up")? == ["deep/er/x", "z"]
+	}
+	if link("${d}/t/b.txt", "${d}/t/file-link", false) && link("${d}/gone", "${d}/t/broken", false) {
+		assert files_below("${d}/t")? == ["a-b", "a/deep/er/x", "a/z", "b.txt", "file-link", "Ü/ç"]
+	}
+	for wrong in ["${d}/none", "${d}/t/b.txt", ""] { assert error_of(files_below(wrong)) != none }
+	delete_tree(d)?
+}
+
 test "links to files" {
 	d := make_temp_dir()?
 	write_file("${d}/real", "safe")?
