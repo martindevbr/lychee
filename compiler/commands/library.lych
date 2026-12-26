@@ -124,8 +124,8 @@ fn _header(name str, gives []load.Exported) str {
 
    Texts are UTF-8 and end with a zero. A list is an address and a length; as a result, the length goes
    to *size, unless that is NULL. What you pass stays yours. The library copies it, but not a []int or a
-   []float: the function works in your memory, and what it changes there you see. What you get as an
-   address is yours too: give it back with ${name}_free(), a struct or a list of them with its texts at once.
+   []float: the function works in your memory, and what it changes there you see. Two such arrays may
+   overlap: each step then reads what the steps before it wrote. What you get as an address is yours too: give it back with ${name}_free(), a struct or a list of them with its texts at once.
    After an error a function returns 0, NULL, false or not a number, and ${name}_error() says what it was.
    Every function may be called on any thread. */
 
