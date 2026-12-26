@@ -12,7 +12,7 @@ One line per file, from the first comment of each. [ARCHITECTURE.md](ARCHITECTUR
 | android/shell | 250 | The shell of an app: one screen with the browser view of the system, which gets its page from the APK itself |
 | android/sign | 160 | The signature of an app, APK Signature Scheme v2 (Android 7) and v3 (Android 9), and the key for it |
 | android/table | 300 | The two binary forms that Android keeps its descriptions in: a table of texts, AndroidManifest.xml, and resources.arsc, which gives other values at night or ... |
-| android_tests | 170 | Tests of the apps for Android that the compiler writes, by reading them again without Android. lychee test compiler/android_tests.lych ... |
+| android_tests | 180 | Tests of the apps for Android that the compiler writes, by reading them again without Android. lychee test compiler/android_tests.lych ... |
 | arm64/arm64 | 320 | Intermediate form to ARM64 machine code, for Linux |
 | arm64/asm | 420 | Encoding of ARM64 (AArch64) instructions, 4 bytes each, and the registers of that processor for the allocator |
 | arm64/chacha | 180 | ARM64 machine code for ChaCha20 with vectors, and for Poly1305 with numbers of 64 bits |

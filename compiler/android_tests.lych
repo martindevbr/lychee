@@ -90,11 +90,13 @@ test "the settings of lychee.mod" {
 	m := load.parse_manifest("name x\nversion 1.2.3\napp id br.com.x.notes\napp name My  notes\napp allow internet\napp color #102030\n")?
 	assert load.parse_manifest(load.write_manifest(m))? == m
 	a := android.settings("notes", m.version, m.app)?
-	assert a.id == "br.com.x.notes" && a.label == "My notes" && a.internet && a.color == 0x102030
+	assert a.id == "br.com.x.notes" && a.label == "My notes" && a.internet && a.color == 0x102030 && a.night == -1
+	both := android.settings("x", "", ["color #ffffff #101010"])?
+	assert both.color == 0xFFFFFF && both.night == 0x101010
 	assert android.version_code("1.2.3")? == 1002003 && android.version_code("0")? == 1
 	plain := android.settings("My app-2", "", [])?
 	assert plain.id == "lychee.app.my_app_2" && !plain.internet
-	for bad in ["id notes", "id br.2x", "color red", "allow camera", "nmae x"] {
+	for bad in ["id notes", "id br.2x", "color red", "color #fff #000 #111", "allow camera", "nmae x"] {
 		assert starts_with(error_of(android.settings("x", "", [bad])) or "", "`app ")
 	}
 	for v in ["1.2.3.4", "1.1000", "beta", "1.-2"] { assert error_of(android.version_code(v)) != "" }

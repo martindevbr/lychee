@@ -5,9 +5,13 @@
 // the user.
 
 import "std/fs"
+import "std/json"
+import "std/time"
 
 const ID = "org.lychee.trial"
 const SOURCE = "tests/android/app.lych"
+// what the page for old browser views writes into the log
+const OLD = "lychee: the browser view of this phone is too old"
 
 struct Trial { failed int  out str }
 
@@ -48,10 +52,10 @@ fn picture(t Trial, name str) {
 	adb(["pull", "/data/local/tmp/s.png", path_join(t.out, "${name}.png")])
 }
 
-fn build(lychee str, key str, out str) ! {
-	r := run([lychee, "build", "--target", "android", SOURCE, "-o", out], RunOptions{env: {"LYCHEE_ANDROID_KEY": key}})?
+fn build(lychee str, key str, source str, out str) ! {
+	r := run([lychee, "build", "--target", "android", source, "-o", out], RunOptions{env: {"LYCHEE_ANDROID_KEY": key}})?
 	print(r.out + r.err)
-	if r.code != 0 { fail "cannot build ${SOURCE}" }
+	if r.code != 0 { fail "cannot build ${source}" }
 }
 
 fn main() ! {
@@ -61,8 +65,8 @@ fn main() ! {
 	make_dir(t.out)?
 	app := path_join(t.out, "trial.apk")
 	other := path_join(t.out, "other.apk")
-	build(lychee, env("LYCHEE_ANDROID_KEY") or "", app)?
-	build(lychee, path_join(t.out, "other.key"), other)?
+	build(lychee, env("LYCHEE_ANDROID_KEY") or "", SOURCE, app)?
+	build(lychee, path_join(t.out, "other.key"), SOURCE, other)?
 
 	adb(["uninstall", ID])
 	adb(["logcat", "-c"])
@@ -70,6 +74,20 @@ fn main() ! {
 	check(t, "it installs", contains(seen, "Success"), seen)
 	seen = adb(["shell", "am", "start", "-W", "-n", "${ID}/lychee.app.Main"])
 	check(t, "it starts", contains(seen, "Status: ok"), seen)
+	// Lychee's WebAssembly is newer than the browser view of the older images: there a page has to say so.
+	for _ in 0..90 {
+		if contains(log(), "TRIAL kept") || contains(log(), OLD) { break }
+		sleep(1000)
+	}
+	if contains(log(), OLD) {
+		check(t, "Android ${version()} has an old browser view, and the app says so", !contains(log(), "TRIAL"), "it began all the same")
+		sleep(3000)
+		picture(t, "1-old")
+		packages(t, app, other)
+		finish(t)?
+		return
+	}
+	check(t, "Android ${version()} has a browser view that is new enough", true, "")
 	said(t, "kept []")
 	said(t, "packed file 200 packed")
 	said(t, "absent file 404")
@@ -117,16 +135,78 @@ fn main() ! {
 	top := filter(lines(seen), l => contains(l, "ResumedActivity"))
 	check(t, "back on the first page leaves", len(top) > 0 && !contains(join(top, " "), ID), join(top, " / "))
 
-	seen = adb(["install", "-r", other])
-	check(t, "another key cannot take its place", contains(seen, "INSTALL_FAILED_UPDATE_INCOMPATIBLE"), seen)
-	seen = adb(["install", "-r", app])
-	check(t, "the same key can", contains(seen, "Success"), seen)
+	packages(t, app, other)
 	adb(["logcat", "-c"])
 	adb(["shell", "am", "start", "-W", "-n", "${ID}/lychee.app.Main"])
 	said(t, "kept [yes]")
+	expenses(t, lychee)?
+	finish(t)?
+}
+
+fn version() str {
+	return trim(adb(["shell", "getprop", "ro.build.version.sdk"]))
+}
+
+fn packages(t Trial, app str, other str) {
+	seen := adb(["install", "-r", other])
+	check(t, "another key cannot take its place", contains(seen, "INSTALL_FAILED_UPDATE_INCOMPATIBLE"), seen)
+	seen = adb(["install", "-r", app])
+	check(t, "the same key can", contains(seen, "Success"), seen)
 	seen = adb(["shell", "dumpsys", "package", ID])
 	check(t, "no permission", !contains(seen, "android.permission.INTERNET"), "it has one")
 	check(t, "version", contains(seen, "versionName=1.2.3") && contains(seen, "versionCode=1002003"), "another one")
+}
+
+// The example examples/android with a month of expenses in it, by day and at night.
+fn expenses(t Trial, lychee str) ! {
+	dir := path_join(t.out, "expenses")
+	copy_dir("examples/android", dir)?
+	today := date_from_unix(unix_time())
+	rows := []
+	for i, r in [["Rent", "120000", "1", "24"], ["Groceries", "15470", "0", "21"], ["Bakery", "5230", "0", "17"], ["Internet", "9900", "1", "15"], ["A present", "12000", "5", "12"], ["Fuel", "6400", "2", "10"], ["Lunch", "2850", "0", "7"], ["Groceries", "23110", "0", "5"], ["Pharmacy", "4575", "3", "3"], ["Cinema", "8990", "4", "2"], ["Dinner", "18940", "0", "1"], ["", "3200", "2", "1"]] {
+		day := date_iso(date_add_days(today, -(parse_int(r[3])?)))[..10]
+		append(rows, "{\"id\":${i + 1},\"day\":\"${day}\",\"cents\":${r[1]},\"what\":\"${r[0]}\",\"kind\":${r[2]}}")
+	}
+	data := "{\"next\":50,\"kind\":0,\"all\":[${join(rows, ",")}]}"
+	write_file("${dir}/page/month.js", "if (!localStorage.getItem('expenses')) localStorage.setItem('expenses', ${json_quote(data)})")?
+	page := read_file("${dir}/page/index.html")?
+	write_file("${dir}/page/index.html", replace(page, "<script src=\"expenses.js\">", "<script src=\"month.js\"></script><script src=\"expenses.js\">"))?
+	app := path_join(t.out, "expenses.apk")
+	build(lychee, env("LYCHEE_ANDROID_KEY") or "", "${dir}/expenses.lych", app)?
+	id := "org.lychee.expenses"
+	adb(["uninstall", id])
+	seen := adb(["install", app])
+	check(t, "the example installs", contains(seen, "Success"), seen)
+	adb(["shell", "am", "start", "-W", "-n", "${id}/lychee.app.Main"])
+	sleep(8000)
+	picture(t, "4-expenses")
+	size := split(trim(split(adb(["shell", "wm", "size"]), ":")[1]), "x")
+	density := parse_int(trim(split(adb(["shell", "wm", "density"]), ":")[1]))?
+	// The field for the amount, over the lowest line of the page.
+	adb(["shell", "input", "tap", str((parse_int(size[0])?) / 4), str((parse_int(trim(size[1]))?) - 118 * density / 160)])
+	sleep(2000)
+	adb(["shell", "input", "text", "12.50"])
+	sleep(1000)
+	picture(t, "5-typing")
+	adb(["shell", "input", "keyevent", "ENTER"])
+	sleep(2000)
+	adb(["shell", "input", "keyevent", "BACK"])
+	sleep(2000)
+	picture(t, "6-added")
+	adb(["shell", "cmd", "locale", "set-app-locales", id, "--locales", "pt-BR"])
+	adb(["shell", "cmd", "uimode", "night", "yes"])
+	adb(["shell", "am", "force-stop", id])
+	adb(["shell", "am", "start", "-W", "-n", "${id}/lychee.app.Main"])
+	sleep(6000)
+	picture(t, "7-night")
+	adb(["shell", "input", "keyevent", "HOME"])
+	adb(["shell", "input", "swipe", "500", "1900", "500", "400"])
+	sleep(3000)
+	picture(t, "8-icon")
+	adb(["shell", "cmd", "uimode", "night", "no"])
+}
+
+fn finish(t Trial) ! {
 	all := log()
 	check(t, "no error of the system", !contains(all, "VerifyError") && !contains(all, "FATAL EXCEPTION"), "see log.txt")
 	write_file(path_join(t.out, "log.txt"), all)?
