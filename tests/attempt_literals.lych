@@ -196,3 +196,63 @@ test "loops in literals in loops" {
 		for i, s in out { assert s == "" || s == "${18 + 3 * i}${ns[i % 30]}" }
 	}
 }
+
+fn _parts(xs []int, off int) int {
+	t := 0
+	u := 1.0
+	parallel for i, x in xs {
+		t += at(xs, i + off)
+		u += float(x)
+		if x == 77 { break }
+	}
+	return t + int(u)
+}
+
+// Two literals in calls that end well, before and after errors that are caught, with lists made in between that would take
+// the place of anything let go too often.
+fn _calls(ns []str) int {
+	caught := 0
+	for r in 0..40 {
+		x := attempt(() => {
+			q := 0
+			for i in 0..r { q += both(k => len(ns[k]), k => len(ns) + k, i % 3) }
+			ws := names()
+			q += deep(k => len(ws[k]) + len(ns), r)
+			q += both(k => len(ws[k]) + at([1, 2], r % 3), k => len(ns) + k, 1)
+			return q + len(names())
+		}) or -1
+		y := attempt(() => {
+			xs := make([]int, 5000 + r, 1)
+			return both(k => k, k => len(ns), 1) + _parts(xs, r % 2)
+		}) or -2
+		if x == -1 { caught += 1 }
+		if y == -2 { caught += 1 }
+	}
+	return caught
+}
+
+test "two literals in a call that ends well, then an error" {
+	ns := names()
+	assert _calls(ns) == 33
+	before := live_objects()
+	assert _calls(ns) == 33
+	one := live_objects() - before
+	before = live_objects()
+	assert _calls(ns) == 33
+	assert live_objects() - before == one && ns == names()
+}
+
+test "a loop in parallel that fails lets go of what it made once" {
+	xs := make([]int, 5000, 1)
+	assert (attempt(() => _parts(xs, 1)) or -1) == -1
+	before := live_objects()
+	for _ in 0..20 { assert (attempt(() => _parts(xs, 1)) or -1) == -1 }
+	assert live_objects() == before
+	// Lists of every small size take the places that were let go.
+	for _ in 0..5 {
+		assert (attempt(() => _parts(xs, 1)) or -1) == -1
+		rows := make([][]int, 0)
+		for i in 0..3000 { append(rows, make([]int, i % 5, i)) }
+		for i, r in rows { assert len(r) == i % 5 && (len(r) == 0 || r[0] == i) }
+	}
+}
