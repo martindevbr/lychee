@@ -1,0 +1,248 @@
+// The shopping list of examples/shopping on a phone or an emulator that `adb` sees, with its server on this computer:
+// signing in, a start without a network, turning, the keys, and a second app on the same list.
+//   lychee run tests/tools/android_shopping.lych LYCHEE OUT        LYCHEE is the compiler to try; pictures go to OUT
+//
+// It needs LYCHEE_ANDROID_KEY, as tests/tools/android.lych does.
+
+import "../../compiler/android"
+import "../../tools/kit.lych"
+import "std/fs"
+import "std/http"
+import "std/time"
+import "std/zip"
+import "phone.lych"
+
+const ID = "br.com.example.shopping"
+const PASSWORD = "correct-horse"
+// this computer, as the emulator sees it
+const HERE = "http://10.0.2.2:8080"
+
+fn main() ! {
+	if env("LYCHEE_ANDROID_KEY") == none { fail "set LYCHEE_ANDROID_KEY to a file for the trial" }
+	lychee := full_path(args()[0])?
+	t := Trial{out: args()[1]}
+	make_dir(t.out)?
+	dir := path_join(t.out, "shopping")
+	copy_dir("examples/shopping", dir)?
+	built([lychee, "build", "--target", "wasm", "${dir}/page/page.lych", "-o", "${dir}/page/page.wasm"])?
+	built([lychee, "build", "${dir}/server.lych", "-o", "${dir}/server.exe"])?
+	why := ""
+	s := begin([full_path("${dir}/server.exe")?], RunOptions{dir: dir, output: path_join(t.out, "server.txt")})?
+	answers(t)
+	use(t, lychee, dir) catch e { why = e }
+	proc_stop(s, 5000)
+	if why == "" {
+		d := begin([lychee, "dev", "server.lych"], RunOptions{dir: dir, output: path_join(t.out, "dev.txt")})?
+		answers(t)
+		develop(t, dir) catch e { why = e }
+		proc_stop(d, 5000)
+	}
+	write_file(path_join(t.out, "shopping.txt"), log())?
+	for name in ["server.txt", "dev.txt"] { print(read_file(path_join(t.out, name)) or "") }
+	if why != "" { fail why }
+	if t.failed > 0 { fail "${t.failed} failed" }
+}
+
+fn built(line []str) ! {
+	r := run_for(120, line, RunOptions{})?
+	if r.code != 0 { fail r.err }
+}
+
+fn answers(t Trial) {
+	for _ in 0..90 {
+		if (http_get("http://127.0.0.1:8080/") catch e { Response{} }).status == 200 { return }
+		sleep(1000)
+	}
+	check(t, "the server answers", false, "it does not")
+}
+
+// The app as people get it, but with a server that has no certificate.
+fn real(t Trial, lychee str, dir str) !str {
+	first := path_join(t.out, "https.apk")
+	build(lychee, env("LYCHEE_ANDROID_KEY") or "", "${dir}/page/page.lych", first)?
+	parts := path_join(t.out, "parts")
+	unzip(first, parts)?
+	files := {}
+	for path in files_below("${parts}/assets/page", "")? { files[path_name(path)] = read_file(path)? }
+	a := android.settings("page", "1.0.0", ["id ${ID}", "name Shopping", "color #f5f6f4 #141715", "server https://a.b"])?
+	a.server = HERE
+	out := path_join(t.out, "shopping.apk")
+	write_file(out, str(android.apk(a, files, "", android.read_signer(read_file(env("LYCHEE_ANDROID_KEY") or "")?)?)?))?
+	return out
+}
+
+fn key(name str) {
+	adb(["shell", "input", "keyevent", name])
+	sleep(1500)
+}
+
+fn typed(text str) {
+	adb(["shell", "input", "text", text])
+	sleep(1000)
+}
+
+fn sees(t Trial, what str, text str) { waits(t, what, text, () => contains(screen(), text)) }
+
+// An entry of the list, and not what stands in the field.
+fn listed(t Trial, what str, text str) {
+	waits(t, what, text, () => any(nodes(), n => contains(n, "text=\"${text}\"") && !contains(n, "EditText")))
+}
+
+// The entries in the order of the screen.
+fn entries() []str {
+	out := []
+	for n in nodes() {
+		if contains(n, "android.widget.CheckBox") { append(out, split(split(n, " text=\"")[1], "\"")[0]) }
+	}
+	return out
+}
+
+fn waits(t Trial, what str, text str, there fn() bool) {
+	// After some failures the rest only shows more of the same.
+	tries := 25
+	if t.failed > 3 { tries = 1 }
+	for _ in 0..tries {
+		if there() {
+			check(t, what, true, "")
+			return
+		}
+		sleep(1000)
+	}
+	check(t, what, false, "no ${text}")
+	picture(t, "failed-${t.failed}")
+}
+
+fn sign(t Trial, new bool) {
+	sees(t, "the form to sign in", "I am new here")
+	if new { tap(t, ["I am new here"]) }
+	field(t, 0)
+	typed("Ann")
+	field(t, 1)
+	typed(PASSWORD)
+	picture(t, if_new(new, "20-sign-in", "28-dev-sign-in"))
+	key("ENTER")
+}
+
+fn if_new(new bool, a str, b str) str {
+	if new { return a }
+	return b
+}
+
+fn use(t Trial, lychee str, dir str) ! {
+	app := real(t, lychee, dir)?
+	adb(["shell", "settings", "put", "secure", "show_ime_with_hard_keyboard", "1"])
+	adb(["shell", "settings", "put", "system", "accelerometer_rotation", "0"])
+	// The offer of the system to keep passwords would cover the app.
+	adb(["shell", "settings", "put", "secure", "autofill_service", "null"])
+	adb(["logcat", "-c"])
+	adb(["uninstall", ID])
+	seen := adb(["install", app])
+	if !contains(seen, "Success") { fail "the shopping list does not install: ${seen}" }
+	open(ID)
+	sign(t, true)
+	sees(t, "a new account is signed in", "New household")
+	picture(t, "21-welcome")
+	tap(t, ["Start a list"])
+	sees(t, "an empty list", "Nothing to buy.")
+	field(t, 0)
+	typed("Milk")
+	picture(t, "22-keyboard")
+	key("ENTER")
+	listed(t, "the first entry", "Milk")
+	typed("Bread")
+	key("ENTER")
+	listed(t, "the second, without a tap in between", "Bread")
+	key("BACK")
+	check(t, "back closes the keyboard and not the app", front(ID), "it left")
+	tap(t, ["Milk"])
+	sees(t, "one is done", "Remove what is done (1)")
+	picture(t, "23-list")
+
+	adb(["shell", "cmd", "connectivity", "airplane-mode", "enable"])
+	sees(t, "it says that there is no network", "Offline")
+	tap(t, ["Remove what is done (1)"])
+	sees(t, "what cannot wait is refused", "nothing was changed")
+	tap(t, ["Close"])
+	// Three changes that wait, and a new start with them.
+	for text in ["Butter", "Apples"] {
+		field(t, 0)
+		typed(text)
+		key("ENTER")
+	}
+	key("BACK")
+	tap(t, ["Bread"])
+	sees(t, "three changes wait", "Waiting: 3")
+	picture(t, "24-offline")
+	key("HOME")
+	adb(["shell", "am", "force-stop", ID])
+	open(ID)
+	listed(t, "started anew without a network, it has the list", "Bread")
+	sees(t, "and the three changes", "Waiting: 3")
+	tap(t, ["Waiting: 3"])
+	picture(t, "25-offline-start")
+	adb(["shell", "cmd", "connectivity", "airplane-mode", "disable"])
+	for _ in 0..60 {
+		now := screen()
+		if !contains(now, "Waiting") && !contains(now, "Offline") { break }
+		sleep(1000)
+	}
+	sees(t, "the network is back: the tick arrived", "Remove what is done (2)")
+	rows := entries()
+	check(t, "and the two others once and in their order", rows == ["Milk", "Bread", "Butter", "Apples"], str(rows))
+	picture(t, "27-online")
+	field(t, 0)
+	typed("Eggs")
+	key("ENTER")
+	listed(t, "still signed in, it adds", "Eggs")
+
+	pid := adb(["shell", "pidof", ID])
+	typed("half")
+	adb(["shell", "settings", "put", "system", "user_rotation", "1"])
+	sleep(4000)
+	picture(t, "26-turned")
+	check(t, "turned, it has what was typed", contains(screen(), "half") && adb(["shell", "pidof", ID]) == pid, "it is gone")
+	adb(["shell", "settings", "put", "system", "user_rotation", "0"])
+	sleep(3000)
+	key("ENTER")
+	listed(t, "and adds it", "half")
+	key("BACK")
+	key("BACK")
+	check(t, "back on the list leaves", !front(ID), "it is still there")
+}
+
+// The app of `lychee dev`, which has the database of the server from now on. That answers under the name localhost alone,
+// so the first app does without a server.
+fn develop(t Trial, dir str) ! {
+	for _ in 0..30 {
+		if file_exists("${dir}/dev.apk") { break }
+		sleep(1000)
+	}
+	adb(["reverse", "tcp:8080", "tcp:8080"])
+	adb(["uninstall", "${ID}.dev"])
+	seen := adb(["install", "${dir}/dev.apk"])
+	check(t, "the app of `lychee dev` installs beside it", contains(seen, "Success"), seen)
+	open("${ID}.dev")
+	sign(t, false)
+	listed(t, "it has the same list", "Eggs")
+	field(t, 0)
+	typed("Tea")
+	key("ENTER")
+	listed(t, "and adds to it", "Tea")
+	key("BACK")
+	picture(t, "29-dev")
+	adb(["shell", "cmd", "uimode", "night", "yes"])
+	sleep(3000)
+	picture(t, "30-night")
+	adb(["shell", "cmd", "uimode", "night", "no"])
+	sleep(2000)
+	tap(t, ["Ann"])
+	picture(t, "31-menu")
+	tap(t, ["Sign out"])
+	sees(t, "signed out", "I am new here")
+	key("HOME")
+	adb(["shell", "am", "force-stop", "${ID}.dev"])
+	open("${ID}.dev")
+	sees(t, "and it stays so", "I am new here")
+	all := log()
+	check(t, "no error of the system", !crashed(all, ID), "see shopping.txt")
+}

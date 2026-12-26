@@ -2,6 +2,7 @@
 
 import "std/compress"
 import "std/fs"
+import "std/json"
 import "../paths"
 
 // What an app is called and may do. Everything but `label` has a value that works.
@@ -12,6 +13,8 @@ struct App {
 	version str
 	// the page may ask other servers
 	internet bool
+	// it may show notifications
+	notes bool
 	// where its own server is, as https://name or https://name:port; "" for a page that is all there is
 	server str
 	// 0xRRGGBB, behind the page and the bars of the system: by day, and at night, or -1 when the
@@ -48,11 +51,13 @@ fn settings(program str, version str, lines_ []str) !App {
 			if len(parts) > 2 { fail "`app color` takes one colour, or two: for the day and for the night" }
 		} else if w[0] == "allow" && value == "internet" {
 			a.internet = true
+		} else if w[0] == "allow" && value == "notifications" {
+			a.notes = true
 		} else if w[0] == "server" {
 			a.server = origin(value)?
 			a.internet = true
 		} else {
-			fail "`app ${line}` is not known; there are `app id`, `app name`, `app icon`, `app files`, `app color`, `app server` and `app allow internet`"
+			fail "`app ${line}` is not known; there are `app id`, `app name`, `app icon`, `app files`, `app color`, `app server`, `app allow internet` and `app allow notifications`"
 		}
 	}
 	version_code(a.version)?
@@ -125,9 +130,16 @@ fn manifest(a App) !Tag {
 	first := Tag{name: "intent-filter", inside: [Tag{name: "action", attrs: [text_attr("name", "android.intent.action.MAIN")]}, Tag{name: "category", attrs: [text_attr("name", "android.intent.category.LAUNCHER")]}]}
 	// The page stays when the screen turns, changes its size or gets a keyboard: 0x40001FF0 are all of these.
 	screen := Tag{name: "activity", attrs: [text_attr("name", "lychee.app.Main"), yes("exported", true), attr("configChanges", FLAGS, 0x40001FF0), attr("windowSoftInputMode", FLAGS, 0x10)], inside: [first]}
-	app := Tag{name: "application", attrs: [attr("theme", REFERENCE, resource(KIND_STYLE, 0)), text_attr("label", a.label), attr("icon", REFERENCE, resource(KIND_ICON, 0)), yes("allowBackup", false), yes("supportsRtl", true), yes("usesCleartextTraffic", starts_with(a.server, "http://")), yes("enableOnBackInvokedCallback", false)], inside: [screen]}
+	// The camera gets one file at a time from here (pick.lych); nobody else can ask.
+	photos := Tag{name: "provider", attrs: [text_attr("name", "lychee.app.Photos"), text_attr("authorities", "${a.id}.photos"), yes("exported", false), yes("grantUriPermissions", true)]}
+	app := Tag{name: "application", attrs: [attr("theme", REFERENCE, resource(KIND_STYLE, 0)), text_attr("label", a.label), attr("icon", REFERENCE, resource(KIND_ICON, 0)), yes("allowBackup", false), yes("supportsRtl", true), yes("usesCleartextTraffic", starts_with(a.server, "http://")), yes("enableOnBackInvokedCallback", false)], inside: [screen, photos]}
 	inside := [Tag{name: "uses-sdk", attrs: [attr("minSdkVersion", NUMBER, 24), attr("targetSdkVersion", NUMBER, 36)]}]
 	if a.internet { append(inside, Tag{name: "uses-permission", attrs: [text_attr("name", "android.permission.INTERNET")]}) }
+	if a.notes {
+		for name in ["POST_NOTIFICATIONS", "RECEIVE_BOOT_COMPLETED"] { append(inside, Tag{name: "uses-permission", attrs: [text_attr("name", "android.permission.${name}")]}) }
+		started := Tag{name: "intent-filter", inside: [Tag{name: "action", attrs: [text_attr("name", "android.intent.action.BOOT_COMPLETED")]}]}
+		append(app.inside, Tag{name: "receiver", attrs: [text_attr("name", "lychee.app.Bell"), yes("exported", false)], inside: [started]})
+	}
 	append(inside, app)
 	return Tag{name: "manifest", attrs: [Attr{name: "package", kind: TEXT, text: a.id}, attr("versionCode", NUMBER, version_code(a.version)?), text_attr("versionName", a.version)], inside: inside}
 }
@@ -230,17 +242,17 @@ struct Packed {
 	left []str
 }
 
-// All files below a directory by their path in it. Hidden files and keys stay out, the key `mine`
-// wherever it lies. Links lead only to other files of the directory.
-fn collect(dir str, mine str, out Packed) ! {
-	_collect(_full(dir)?, "", _full(mine) or "", out)?
+// All files below a directory by their path in it. Hidden files and keys stay out, the keys `mine`
+// wherever they lie. Links lead only to other files of the directory.
+fn collect(dir str, mine []str, out Packed) ! {
+	_collect(_full(dir)?, "", map(mine, m => _full(m) or "?"), out)?
 }
 
 fn _full(path str) !str {
 	return replace(full_path(path)?, "\\", "/")
 }
 
-fn _collect(root str, prefix str, mine str, out Packed) ! {
+fn _collect(root str, prefix str, mine []str, out Packed) ! {
 	for name in list_dir("${root}/${prefix}")? {
 		at := prefix + name
 		path := "${root}/${at}"
@@ -254,7 +266,7 @@ fn _collect(root str, prefix str, mine str, out Packed) ! {
 			kind = path_kind(full)
 		}
 		// What a link leads to may be hidden too.
-		if _secret(at) || _secret(full[min(len(root), len(full))..]) || (full != "" && full == mine) {
+		if _secret(at) || _secret(full[min(len(root), len(full))..]) || contains(mine, full) {
 			append(out.left, at)
 		} else if kind == "dir" {
 			_collect(root, "${at}/", mine, out)?
@@ -345,18 +357,23 @@ fn picture() str {
 
 // ---- all together ----
 
+// The names of the files of the page. Two entries with one name would make an APK that no phone reads.
+fn packed(files map[str]str) []str {
+	names := filter(keys(files), n => n != OLD_PAGE)
+	sort_strs(names)
+	return names
+}
+
 // The bytes of the signed app. `files` are those of the page, `icon` is a PNG or "".
 fn apk(a App, files map[str]str, icon str, s Signer) ![]byte {
 	image := icon
 	if image == "" { image = picture() }
-	entries := [Entry{name: "AndroidManifest.xml", data: str(xml(manifest(a)?))}, Entry{name: "classes.dex", data: str(dex(shell(types(keys(files)), a.server)))}]
+	entries := [Entry{name: "AndroidManifest.xml", data: str(xml(manifest(a)?))}, Entry{name: "classes.dex", data: str(dex(shell(types(keys(files)), a.server, a.notes)))}]
 	// Android 11 wants this one as it is, at a round address.
 	append(entries, Entry{name: "resources.arsc", data: str(resources(a.id, looks(a))), round: 4})
 	append(entries, Entry{name: "res/icon.png", data: image, round: 4})
 	append(entries, Entry{name: "res/icon.xml", data: str(xml(layers()))})
 	append(entries, Entry{name: "assets/page/${OLD_PAGE}", data: old_page(a)})
-	names := keys(files)
-	sort_strs(names)
-	for n in names { append(entries, Entry{name: "assets/page/${n}", data: files[n]}) }
+	for n in packed(files) { append(entries, Entry{name: "assets/page/${n}", data: files[n]}) }
 	return sign(archive(entries), s)
 }

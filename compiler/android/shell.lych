@@ -4,9 +4,12 @@
 // (RFC 2606), and https makes it a page of its own with storage, as file:// would not.
 const HOME = "https://app.lychee.invalid"
 
+// The end of the name of the browser view in an app that can notify; std/notify looks for it.
+const CAN_NOTIFY = "LycheeNotify"
+
 // The page that a browser view shows which is too old for WebAssembly as Lychee writes it.
 const OLD_PAGE = "lychee-old.html"
-const OLDEST = 85
+const OLDEST = 97
 
 // The resources that the shell reads: the colour behind the page and the bars of the system, and
 // whether the signs on the bars are dark, as View.setSystemUiVisibility wants it.
@@ -28,8 +31,20 @@ fn is_light(color int) bool {
 
 // The text of the classes, for packed files with these endings and types. The page stands at `home`, the scheme, the
 // name and the port of a server, with nothing behind; "" for an app without one. Then the APK answers for its own files
-// at exactly that place, and the server for all others.
-fn shell(types [][]str, server str) str {
+// at exactly that place, and the server for all others. With `notes` it can show
+// notifications, and says so to std/notify at the end of the name of the browser view.
+fn shell(types [][]str, server str, notes bool) str {
+	asks := ""
+	rings := ""
+	again := ""
+	called := ""
+	if notes {
+		asks = asking()
+		rings = bell()
+		// Those that the system forgot, because the user had stopped the app.
+		again = "new-instance v1 Llychee/app/Bell;\ninvoke-direct v1 Llychee/app/Bell;-><init>()V\ninvoke-virtual v1 p0 Llychee/app/Bell;->all(Landroid/content/Context;)V\n"
+		called = "invoke-virtual v2 Landroid/webkit/WebSettings;->getUserAgentString()Ljava/lang/String;\nmove-result-object v3\nconst-string v4 /${CAN_NOTIFY}\ninvoke-virtual v3 v4 Ljava/lang/String;->concat(Ljava/lang/String;)Ljava/lang/String;\nmove-result-object v3\ninvoke-virtual v2 v3 Landroid/webkit/WebSettings;->setUserAgentString(Ljava/lang/String;)V\n"
+	}
 	home := HOME
 	absent := "new-instance v0 Landroid/webkit/WebResourceResponse;
 	const-string v1 text/plain
@@ -67,6 +82,9 @@ fn shell(types [][]str, server str) str {
 .class Llychee/app/Main; Landroid/app/Activity;
 .field web Landroid/webkit/WebView;
 .field frame Landroid/widget/FrameLayout;
+# who waits for files, and the name of the picture that the camera is asked for
+.field asked Landroid/webkit/ValueCallback;
+.field photo Ljava/lang/String;
 
 .method direct <init>()V 1
 	invoke-direct p0 Landroid/app/Activity;-><init>()V
@@ -89,8 +107,8 @@ fn shell(types [][]str, server str) str {
 	new-instance v1 Llychee/app/Page;
 	invoke-direct v1 Llychee/app/Page;-><init>()V
 	invoke-virtual v0 v1 Landroid/webkit/WebView;->setWebViewClient(Landroid/webkit/WebViewClient;)V
-	new-instance v1 Landroid/webkit/WebChromeClient;
-	invoke-direct v1 Landroid/webkit/WebChromeClient;-><init>()V
+	new-instance v1 Llychee/app/Chrome;
+	invoke-direct v1 p0 Llychee/app/Chrome;-><init>(Llychee/app/Main;)V
 	invoke-virtual v0 v1 Landroid/webkit/WebView;->setWebChromeClient(Landroid/webkit/WebChromeClient;)V
 	new-instance v1 Landroid/widget/FrameLayout;
 	invoke-direct v1 p0 Landroid/widget/FrameLayout;-><init>(Landroid/content/Context;)V
@@ -99,11 +117,11 @@ fn shell(types [][]str, server str) str {
 	invoke-virtual v1 v0 Landroid/view/ViewGroup;->addView(Landroid/view/View;)V
 	invoke-virtual p0 v1 Landroid/app/Activity;->setContentView(Landroid/view/View;)V
 	invoke-virtual p0 Llychee/app/Main;->paint()V
-	# The version stands in the name by which the view calls itself: ... Chrome/85.0.4183.81 Mobile ...
+	${again}# The version stands in the name by which the view calls itself: ... Chrome/85.0.4183.81 Mobile ...
 	const-string v1 ${home}/
 	invoke-virtual v0 Landroid/webkit/WebView;->getSettings()Landroid/webkit/WebSettings;
 	move-result-object v2
-	invoke-virtual v2 Landroid/webkit/WebSettings;->getUserAgentString()Ljava/lang/String;
+	${called}invoke-virtual v2 Landroid/webkit/WebSettings;->getUserAgentString()Ljava/lang/String;
 	move-result-object v2
 	const-string v3 ^.*Chrome/
 	const-string v4
@@ -170,12 +188,21 @@ fn shell(types [][]str, server str) str {
 	invoke-super p0 Landroid/app/Activity;->onBackPressed()V
 	return-void
 
+# Who signs in and leaves at once is still signed in later: the view itself writes cookies only now and then.
+.method virtual onPause()V 2
+	invoke-static Landroid/webkit/CookieManager;->getInstance()Landroid/webkit/CookieManager;
+	move-result-object v0
+	invoke-virtual v0 Landroid/webkit/CookieManager;->flush()V
+	invoke-super p0 Landroid/app/Activity;->onPause()V
+	return-void
+
 .method virtual onDestroy()V 2
 	iget-object v0 p0 Llychee/app/Main;->web:Landroid/webkit/WebView;
 	invoke-virtual v0 Landroid/webkit/WebView;->destroy()V
 	invoke-super p0 Landroid/app/Activity;->onDestroy()V
 	return-void
 
+${picking()}${asks}${picking_classes(home, notes)}${rings}
 .class Llychee/app/Page; Landroid/webkit/WebViewClient;
 
 .method direct <init>()V 1
