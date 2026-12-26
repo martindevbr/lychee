@@ -512,7 +512,7 @@ One line per file, from the first comment of each. [ARCHITECTURE.md](ARCHITECTUR
 | os_linux_files | 350 | Operating system layer for Linux: files |
 | os_linux_lib | 140 | Libraries made of Lychee, for Linux: threads of the host, faults, the environment |
 | os_linux_net | 580 | Operating system layer for Linux: sockets, for std/http and its client |
-| os_linux_proc | 570 | Operating system layer for Linux: programs that std/proc starts, watches and ends |
+| os_linux_proc | 580 | Operating system layer for Linux: programs that std/proc starts, watches and ends |
 | os_linux_profile | 70 | Operating system layer for Linux: the clock of `lychee profile` where the counters of the kernel are forbidden, and its file (std/profile.lych) |
 | os_linux_record | 490 | Operating system layer for Linux: what a program built with --record adds to itself |
 | os_linux_record_calls | 260 | Part of os_linux_record: which system calls of a recorded program are written down, and how, and its environment |
@@ -525,7 +525,7 @@ One line per file, from the first comment of each. [ARCHITECTURE.md](ARCHITECTUR
 | os_windows_files | 530 | Operating system layer for Windows: files |
 | os_windows_lib | 60 | Libraries made of Lychee, for Windows: threads of the host, faults, memory for results |
 | os_windows_net | 460 | Operating system layer for Windows: sockets, for std/http and its client |
-| os_windows_proc | 360 | Operating system layer for Windows: programs that std/proc starts, watches and ends |
+| os_windows_proc | 370 | Operating system layer for Windows: programs that std/proc starts, watches and ends |
 | os_windows_profile | 150 | Operating system layer for Windows: the clock of `lychee profile` and its file (std/profile.lych) |
 | os_windows_run | 590 | Operating system layer for Windows: running other programs, and threads that only compute |
 | passkey | 200 | Part of std/oauth: passkeys (WebAuthn Level 2): signing in with the lock of a phone or computer |
@@ -558,7 +558,7 @@ One line per file, from the first comment of each. [ARCHITECTURE.md](ARCHITECTUR
 | prelude_parallel | 590 | Core library: `parallel for`, a loop whose turns run on all processors at the same time |
 | prelude_show | 230 | Core library: text form and equality of any value, guided by type descriptors |
 | prelude_sort | 550 | Core library: map, filter, fold and sorting |
-| prelude_system | 360 | Core library: arguments, input, time, random numbers, environment and other programs |
+| prelude_system | 370 | Core library: arguments, input, time, random numbers, environment and other programs |
 | prelude_text | 510 | Core library: functions over texts, and small ones over numbers and lists |
 | prelude_threads | 470 | Core library: threads, spawn and wait, and the memory that threads share |
 | prelude_trace | 420 | Core library: recover points and stack traces |

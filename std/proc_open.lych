@@ -29,7 +29,7 @@ const __PROC_LINE = 1048576
 // Starts a program as proc_start does, with its input and outputs as channels: what it writes comes in
 // pieces as soon as it is there, whole letters only, or in lines with RunOptions{lines: true}. With joined
 // its errors come in c.out as well, and c.err has nothing. Takes dir, env, without,
-// memory, joined and lines.
+// memory, joined, lines and leaves; with that the outputs close when nothing has come for a moment after the end.
 fn proc_open(cmd []str, o RunOptions) !ProcOpen {
 	if o.output != "" { fail "proc_open gives the output as a channel: use proc_start for a file" }
 	if o.detached { fail "proc_open gives a program that ends with this one: use proc_start with a file for the output" }
@@ -51,7 +51,7 @@ fn proc_open(cmd []str, o RunOptions) !ProcOpen {
 // escape sequences that a terminal knows; c.err has nothing. close(c.input) closes the window. Takes dir, env, without, memory
 // and detached: with that, what has left the terminal stays when it closes.
 fn pty_open(cmd []str, cols int, rows int, o RunOptions) !ProcOpen {
-	if o.output != "" || o.joined || o.lines { fail "pty_open takes no output, joined or lines: a terminal has one output, in pieces" }
+	if o.output != "" || o.joined || o.lines || o.leaves { fail "pty_open takes no output, joined, lines or leaves: a terminal has one output, in pieces" }
 	__pty_fits("pty_open", cols, rows)?
 	__proc_reap()
 	__proc_check("pty_open", cmd, o)?
@@ -134,18 +134,20 @@ fn __proc_channels(p Proc, near []int, o RunOptions, term int) ProcOpen {
 		__st(r + 24, term + 1)
 		p.state[__PROC_TERM] = 1
 	}
+	// Then others may hold the outputs open after the end. On Windows a terminal ends for them too.
+	stays := p.state[5] != 0 && (term == 0 || os_name() == "linux")
 	__park = 1
 	__proc_hold(r)
 	spawn(__proc_carry_in, near[0], c.input, gone, r, p.state)
 	__proc_run()
 	__proc_hold(r)
-	spawn(__proc_carry_out, near[1], c.out, o.lines, r, term != 0 && p.state[5] == 1)
+	spawn(__proc_carry_out, near[1], c.out, o.lines, r, stays)
 	__proc_run()
 	if o.joined {
 		close(c.err)
 	} else {
 		__proc_hold(r)
-		spawn(__proc_carry_out, near[2], c.err, o.lines, r, false)
+		spawn(__proc_carry_out, near[2], c.err, o.lines, r, stays)
 		__proc_run()
 	}
 	__proc_hold(r)
@@ -314,6 +316,7 @@ fn __proc_done(r int, p []int) {
 	if __ld(r + 48) == 0 {
 		__os_proc_end(p)
 		__st(r + 56, p[7])
+		__st(r + 96, p[5])
 		__st(r + 48, 1)
 	}
 	__proc_copy(r, p)
@@ -388,12 +391,12 @@ fn __proc_carry_out(pipe int, out chan str, lines bool, r int, stays bool) {
 	__proc_ended()
 }
 
-// False when nothing comes any more from a terminal whose program has ended while others may stay: these can hold
-// it open.
+// False when nothing has come for a moment from a program that has ended while others may stay: these can hold
+// its outputs open.
 fn __proc_more(pipe int, r int, stays bool) bool {
 	if !stays { return true }
 	while !__os_pipe_ready(pipe, 100) {
-		if __ld(r + 48) == 1 { return __os_pipe_ready(pipe, 0) }
+		if __ld(r + 48) == 1 { return __os_pipe_ready(pipe, 300) }
 	}
 	return true
 }

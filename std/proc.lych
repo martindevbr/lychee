@@ -25,9 +25,10 @@ struct ProcUse {
 }
 
 // Starts a program with exactly these arguments, and no shell. Of RunOptions it takes dir, env,
-// output, memory, joined and detached. Without output its outputs are those of this program; its input is
+// output, memory, joined, leaves and detached. Without output its outputs are those of this program; its input is
 // empty. It ends with this program, however that comes, unless it is detached.
 fn proc_start(cmd []str, o RunOptions) !Proc {
+	if o.leaves && o.detached { fail "proc_start takes detached, or leaves for what goes on only as long as this program" }
 	if o.lines { fail "proc_start leaves the output alone: use proc_open for its lines" }
 	__proc_check("proc_start", cmd, o)?
 	return __proc_begin(cmd, o, [])
@@ -57,7 +58,7 @@ fn __proc_begin(cmd []str, o RunOptions, far []int) !Proc {
 // The exit code, or none while it runs after ms milliseconds: 0 only asks, -1 waits for as long as it
 // takes. The code is minus the number of the signal that ended it, on both systems -9 after
 // proc_stop, and -1 when another program started it. What it has left running is ended with it,
-// unless it is detached.
+// unless it is detached, or was started with leaves.
 fn proc_wait(p Proc, ms int) ?int {
 	s := p.state
 	r := __proc_enter(s)

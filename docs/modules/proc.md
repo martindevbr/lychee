@@ -9,7 +9,7 @@ pty_size(p Proc, cols int, rows int) !             another size for that termina
 struct Proc { id int, born int, state []int }      JSON takes it
 struct ProcUse { memory int, peak int, cpu_ms int }
 
-proc_start(cmd []str, RunOptions{...}) !Proc       takes dir, env, without, output, memory, joined, detached; no shell
+proc_start(cmd []str, RunOptions{...}) !Proc       takes dir, env, without, output, memory, joined, leaves, detached; no shell
 proc_wait(p, ms int) ?int                          its exit code, none while it runs; 0 only asks, -1 waits without a limit
 proc_use(p) ProcUse                                of it and all it started, in bytes and ms; also after its end
 proc_stop(p, ms int)                               ends it and all it started; with ms it is asked first and has that long
@@ -27,7 +27,7 @@ if code == none {
 }
 ```
 
-- **It ends with this program**, with all that it started, however this program ends: `exit`, an error, Ctrl+C, or killed from outside. So does what it left running when it ended by itself: `proc_wait` returns after that. `RunOptions{detached: true}` is for what has to stay: it survives this program and the terminal, and without `output` what it prints goes nowhere. One started by a program that is itself under `proc_start` still belongs to that one: whoever stops the outer program stops all.
+- **It ends with this program**, with all that it started, however this program ends: `exit`, an error, Ctrl+C, or killed from outside. So does what it left running when it ended by itself: `proc_wait` returns after that. `RunOptions{detached: true}` is for what has to stay: it survives this program and the terminal, and without `output` what it prints goes nowhere. `RunOptions{leaves: true}` is in between, for a build that starts a server for the next build: the program ends with this one, and so does what it left running, but not earlier; `proc_stop` after its end still ends that. One started by a program that is itself under `proc_start` still belongs to that one: whoever stops the outer program stops all.
 - **Input and output.** Its input is empty. Without `output` it writes where this program writes. The file of `output` is made anew each time, and gets both outputs. `dir` is for the program: the paths of `output` and of the program itself are meant from the directory of this one. It gets the standard handles and no other, whatever this program has open.
 - **The exit code** is a signed number of 32 bits, on Linux minus the signal when one ended it, and -9 on both systems after `proc_stop`.
 - **Asked to end** means SIGTERM on Linux and Ctrl+Break on Windows, to the program and its group: `stopping()` sees both. On Windows only programs of one console can ask each other, so a detached one is ended at once there.
@@ -54,7 +54,7 @@ for s in c.out { println(s) }          // until the program has ended
 code := proc_wait(c.proc, -1)
 ```
 
-`select(c.out, other, ms)` waits for a program and anything else at once. Of the options it takes `dir`, `env`, `without`, `memory` and these two:
+`select(c.out, other, ms)` waits for a program and anything else at once. Of the options it takes `dir`, `env`, `without`, `memory`, `leaves` and these two:
 
 - `lines: true` gives a line per message, without its line break. A line above 1 MB comes in parts.
 - `joined: true` sends its errors to `c.out` too, in the order in which it writes them; `c.err` then gives nothing. `run` and `proc_start` take `joined` as well.
@@ -62,7 +62,7 @@ code := proc_wait(c.proc, -1)
 Without `lines` a message is what the program has written so far, up to 64 KB. It never ends inside a UTF-8 letter, so each can be shown or sent on; bytes that are no UTF-8 come as they are.
 
 - **Nothing waits for ever.** `send` never waits, whether the program reads or not, and writing everything before reading anything is fine. What was sent to a program that has ended is dropped. When 256 pieces (16,384 lines) of output wait to be received, the program has to wait, as with any pipe; not while `proc_wait` waits for its end, which then takes everything in. The errors may wait in any number: receive them, or join them, when a program writes many.
-- **The channels close with the program.** What it has left running ends then too, and does not hold them open. A program that itself runs on does so too when nobody has the channels any more: its input ends, its output is dropped.
+- **The channels close with the program.** What it has left running ends then too, and does not hold them open; with `leaves` it goes on, and they close once nothing has come for 0.3 seconds after the end. A program that itself runs on does so too when nobody has the channels any more: its input ends, its output is dropped.
 - **Threads.** The channels may go to other threads: one reads, another writes, a third waits for the end or stops the program.
 - **Windows.** No console window opens in a program without a console. The arguments for `.cmd` and `.bat` files are written so that `cmd.exe` changes nothing in them.
 - Everything in the first list above holds here too: the program ends with this one, however that ends.

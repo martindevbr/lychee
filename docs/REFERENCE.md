@@ -272,6 +272,7 @@ struct RunOptions {                       every field may be left out
 	output str                            a file for both outputs, in place of collecting them
 	memory int                            the most bytes of memory; 0 for no limit
 	detached bool                         only for proc_start and pty_open of std/proc
+	leaves bool                           only for proc_start and proc_open: what it leaves running goes on until this program ends
 	joined bool                           its errors come where its output goes, in order
 	lines bool                            only for proc_open of std/proc: a line per message
 }

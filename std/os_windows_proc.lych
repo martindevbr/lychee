@@ -7,7 +7,7 @@
 //
 // The state of a program, []int: +0 its id and +1 when it started, +2 who started it (when this
 // process started), +3 the number in the name of the job, +4 the handle of the process, +5 1
-// for a detached one, +6 1 once it has ended, +7 its exit code, +8 the most memory in bytes, +9
+// for a detached one, 2 when what it leaves may go on (0 again when there is nothing), +6 1 once it has ended, +7 its exit code, +8 the most memory in bytes, +9
 // the processor time in milliseconds, +10 the handle of the job.
 
 extern "kernel32.dll" "OpenJobObjectW" fn __open_job(access int, inherit int, name ptr) int
@@ -157,6 +157,8 @@ fn __os_proc_start(argv []str, env []str, o RunOptions, far []int) []int {
 	if o.detached {
 		__dup_handle(-1, job, pi[0], [0], 0, 0, 2)
 		p[5] = 1
+	} else if o.leaves {
+		p[5] = 2
 	}
 	p[0] = pi[2] & 0xFFFFFFFF
 	p[1] = __born_of(pi[0])
@@ -241,8 +243,16 @@ fn __os_pipe_close(h int) {
 	if h != 0 { __close_handle(h) }
 }
 
-// Whether a pipe has something to read, or has ended, within ms milliseconds. Here each ends with its terminal.
-fn __os_pipe_ready(h int, ms int) bool { return true }
+// Whether a pipe has something to read, or has ended, within ms milliseconds.
+fn __os_pipe_ready(h int, ms int) bool {
+	end := __os_ticks() + ms
+	there := [0]
+	while __peek_pipe(h, 0, 0, 0, there, 0) != 0 && there[0] == 0 {
+		if __os_ticks() >= end { return false }
+		__os_sleep(10)
+	}
+	return true
+}
 
 // Whether this program has started it, and the handles are its own.
 fn __proc_ours(p []int) bool {
@@ -280,14 +290,16 @@ fn __os_proc_end(p []int) {
 	code := [0]
 	__exit_code(p[4], code)
 	p[7] = code[0] << 32 >> 32
+	if p[5] == 2 && len(__job_ids(p[10])) == 0 { p[5] = 0 }
 	if p[5] == 0 { __job_end(p[10], -9) }
 	__os_proc_use(p)
 }
 
-// Gives back what the state holds of the system, after the end.
+// Gives back what the state holds of the system, after the end. The job of what may go on stays open, since that
+// ends with its last handle.
 fn __os_proc_let(p []int) {
 	__close_handle(p[4])
-	__close_handle(p[10])
+	if p[5] != 2 { __close_handle(p[10]) }
 }
 
 // The bytes of memory that it and what it started use now; brings +8 and +9 up to date.
@@ -318,7 +330,7 @@ fn __os_proc_use(p []int) int {
 // Asks a program to end, as Ctrl+Break does. Only programs of one console can ask each other: without one
 // this program joins that of the other for a moment. False when it cannot be asked.
 fn __proc_ask(p []int, ours bool) bool {
-	if __console_page() != 0 { return ours && p[5] == 0 && __console_event(1, p[0]) != 0 }
+	if __console_page() != 0 { return ours && p[5] != 1 && __console_event(1, p[0]) != 0 }
 	if __console_join(p[0]) == 0 { return false }
 	asked := __console_event(1, p[0]) != 0
 	__console_leave()
@@ -331,10 +343,10 @@ fn __os_proc_ask(p []int) bool { return __proc_ask(p, true) }
 // Ends one of this program and all that it started.
 fn __os_proc_kill(p []int) { __job_end(p[10], -9) }
 
-// Ends one that another program started, and all that it started. With ms above 0 it is first asked to end
+// Ends one that another program started, or what one with leaves has left running, and all that it started. With ms above 0 it is first asked to end
 // and has that long to do so.
 fn __os_proc_stop(p []int, ms int) {
-	if p[6] == 1 { return }
+	if p[6] == 1 && p[5] != 2 { return }
 	// JOB_OBJECT_TERMINATE | JOB_OBJECT_QUERY
 	job := __open_job(12, 0, __wide_text(__job_name(p)))
 	if job == 0 { return }
