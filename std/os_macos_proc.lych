@@ -40,6 +40,9 @@ global __mac_sid_born int
 // The terminal of the program that this thread starts next, or that a keeper keeps, as the number of its device, or 0.
 // Not its name: the memory that this has when a program is started is not there in the keeper.
 global __mac_tty int
+// Whether the kept program still had this terminal when its end began. One that has been killed does not say it any more,
+// but has the terminal until it has ended.
+global __mac_tty_held bool
 
 // In a keeper whose program has ended and left others running: nobody says when these end, so it looks once a second.
 global __mac_left bool
@@ -340,20 +343,22 @@ fn __mac_os_proc_left(p []int) bool {
 // Ends what a keeper has below it. Not for ever: what is about to end may be seen for a while.
 fn __mac_keep_end(me, id int, ended []int) {
 	end := __os_ticks() + 5000
+	if !__mac_tty_held && ended[0] == 0 && __mac_tty != 0 {
+		// PROC_PIDTBSDINFO: the terminal of its session is at 108.
+		at := __mac_own()
+		__mac_tty_held = __c_pidinfo(id, 3, 0, at, 136) == 136 && __mac_ld4(at + 108) == __mac_tty
+	}
 	while __keep_reap(id, ended) && __os_ticks() < end {
 		__proc_kill_tree(me)
-		if ended[0] == 0 && __mac_tty != 0 { __mac_tty_drop(id) }
+		if ended[0] == 0 && __mac_tty_held { __mac_tty_drop() }
 		__os_sleep(2)
 	}
 }
 
-// Throws away what the terminal of program id still has for its screen: the end of a program may wait until somebody has
-// read that. Not when the program has given it up, for then its number may be that of another window.
-fn __mac_tty_drop(id int) {
+// Throws away what the terminal of the kept program still has for its screen: the end of a program may wait until somebody
+// has read that.
+fn __mac_tty_drop() {
 	at := __mac_own()
-	// PROC_PIDTBSDINFO: the flags, of which 4 says that it is ending, and the terminal of its session at 108. Of one that is
-	// ending the system may say nothing; its number is still its own, for nobody but this keeper asks for its end.
-	if __c_pidinfo(id, 3, 0, at, 136) == 136 && __mac_ld4(at) & 4 == 0 && __mac_ld4(at + 108) != __mac_tty { return }
 	number := str(__mac_tty & 0xFFFFFF)
 	while len(number) < 3 { number = "0${number}" }
 	name := "/dev/ttys${number}\0"
