@@ -405,7 +405,7 @@ One line per file, from the first comment of each. [ARCHITECTURE.md](ARCHITECTUR
 | fourier | 270 | The Fourier transform, convolution and spectra |
 | fourier_run | 490 | Part of std/fourier: the transform itself, on addresses |
 | fourier_signal | 130 | Part of std/fourier: windows, power spectra and filters |
-| fs | 230 | File access |
+| fs | 250 | File access |
 | fs_path | 110 | Part of std/fs: paths as text |
 | fs_tree | 150 | Part of std/fs: copies of files and directories, directories with all that is in them, and temporary ones |
 | hash | 140 | Hash functions |
@@ -471,7 +471,7 @@ One line per file, from the first comment of each. [ARCHITECTURE.md](ARCHITECTUR
 | os_chip_c3 | 180 | The ESP32-C3: its serial ports, pins and exceptions, for os_chip.lych and std/chip |
 | os_chip_float | 320 | Floats of 64 bits without hardware (IEEE 754, to the nearest, ties to even), with the results of x86-64 |
 | os_chip_heap | 470 | The heap of a chip: a fixed piece of memory, blocks in steps of 16 bytes, neighbours joined when it is full |
-| os_chip_lacks | 80 | What a chip without an operating system does not have, for std modules that name it: files and sockets |
+| os_chip_lacks | 90 | What a chip without an operating system does not have, for std modules that name it: files and sockets |
 | os_chip_math | 170 | Arithmetic that a 32-bit chip lacks: division of 64-bit numbers and checked products |
 | os_chip_s3 | 300 | The ESP32-S3: its serial ports, pins and exceptions, for os_chip.lych and std/chip |
 | os_chip_text | 150 | Text functions of the prelude for a chip of 32 bits, which reads words only at multiples of four |
@@ -480,7 +480,7 @@ One line per file, from the first comment of each. [ARCHITECTURE.md](ARCHITECTUR
 | os_linux | 500 | Operating system layer for Linux x86-64 |
 | os_linux_arm64 | 190 | Operating system layer for Linux on ARM64: what differs from x86-64 |
 | os_linux_clib | 310 | Programs for Linux that call C libraries: the loader is found, the libraries are opened, threads are made as C makes them |
-| os_linux_files | 510 | Operating system layer for Linux: files |
+| os_linux_files | 520 | Operating system layer for Linux: files |
 | os_linux_lib | 140 | Libraries made of Lychee, for Linux: threads of the host, faults, the environment |
 | os_linux_net | 580 | Operating system layer for Linux: sockets, for std/http and its client |
 | os_linux_proc | 510 | Operating system layer for Linux: programs that std/proc starts, watches and ends |
@@ -488,13 +488,13 @@ One line per file, from the first comment of each. [ARCHITECTURE.md](ARCHITECTUR
 | os_linux_record | 490 | Operating system layer for Linux: what a program built with --record adds to itself |
 | os_linux_record_calls | 260 | Part of os_linux_record: which system calls of a recorded program are written down, and how, and its environment |
 | os_linux_run | 400 | Operating system layer for Linux: running other programs |
-| os_wasm | 580 | Operating system layer for WebAssembly, over WASI preview 1: the process, memory, clocks and what WebAssembly lacks. std/os_windows.lych and ... |
+| os_wasm | 590 | Operating system layer for WebAssembly, over WASI preview 1: the process, memory, clocks and what WebAssembly lacks. std/os_windows.lych and ... |
 | os_wasm_files | 500 | Operating system layer for WebAssembly: files, for std/fs and std/db |
 | os_wasm_threads | 220 | Threads and channels for WebAssembly, for programs that call spawn: each thread is an instance of the module |
 | os_windows | 590 | Operating system layer for Windows |
 | os_windows_files | 570 | Operating system layer for Windows: files |
 | os_windows_lib | 60 | Libraries made of Lychee, for Windows: threads of the host, faults, memory for results |
-| os_windows_net | 450 | Operating system layer for Windows: sockets, for std/http and its client |
+| os_windows_net | 460 | Operating system layer for Windows: sockets, for std/http and its client |
 | os_windows_proc | 300 | Operating system layer for Windows: programs that std/proc starts, watches and ends |
 | os_windows_profile | 150 | Operating system layer for Windows: the clock of `lychee profile` and its file (std/profile.lych) |
 | os_windows_run | 560 | Operating system layer for Windows: running other programs, and threads that only compute |
@@ -598,7 +598,7 @@ One line per file, from the first comment of each. [ARCHITECTURE.md](ARCHITECTUR
 | ws | 330 | WebSockets (RFC 6455): the server side on top of http_serve, and a client for ws:// and wss:// |
 | ws_held | 120 | Part of std/ws: how much memory the connections hold whose other side is a stranger. std/wire keeps the count, and refuses what goes beyond it |
 | ws_receive | 400 | Part of std/ws: input, frames and their checks |
-| ws_send | 490 | Part of std/ws: output of a connection, and rooms |
+| ws_send | 510 | Part of std/ws: output of a connection, and rooms |
 | x509 | 340 | X.509 certificates: DER parsing, signature checks and chain validation for https on Linux (std/tls), and the PEM files of servers (std/tls13) |
 | x509_pem | 120 | Part of std/x509: PEM files, certificates and private keys |
 | x509_request | 80 | Part of std/x509: writing keys as PEM, and requests for a certificate (PKCS #10) |

@@ -493,6 +493,10 @@ fn __os_send_nb(s int, p int, n int) int {
 	}
 }
 
+// How many bytes the other side has confirmed, for std/ws. Here a socket has room again after a third of its buffer,
+// so nobody needs to ask.
+fn __os_arrived(s int) int { return 0 }
+
 // An epoll instance. Sockets are watched for reading (EPOLLIN | EPOLLRDHUP), and for
 // writing while __os_poll_out is on.
 fn __os_poll_new() int {
