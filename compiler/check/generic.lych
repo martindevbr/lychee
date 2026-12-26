@@ -133,6 +133,8 @@ fn lambda(c Ck, names []str, types []?syntax.Type, full bool, ret_t syntax.Type,
 // A call: function literals and the variants of generic enums take their type from the
 // parameter, so they are checked after the other arguments.
 fn call_u(c Ck, name str, us []U, pos int, fok bool, expect int) tree.TE {
+	// The length for `parallel for`, also where the program has a function or a variable called `len`.
+	if name == "#len" { return te_at(tree.TeLen(ck_expr(c, us[0])), tree.TY_INT, pos) }
 	if starts_with(name, "#par_") { return turn_call(c, "__${name[1..]}", us, pos) }
 	if e := ui_html(c, name, us, pos) { return e }
 	if e := ui_when(c, name, us, pos, expect) { return e }
