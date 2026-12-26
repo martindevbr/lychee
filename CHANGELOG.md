@@ -42,7 +42,7 @@ Repaired:
 
 - After `attempt` has caught an error, function literals written in a call and what only they captured are freed; a failed `parallel for` leaves nothing of its own behind.
 - `heap_push` and `heap_pop` were refused inside `parallel for`.
-- `std/regex`: patterns that are too long or too deep are an error.
+- `std/regex`: patterns that are too long or too deep, or whose parts are repeated too often, are an error at once instead of taking seconds. A pattern has at most 100 groups.
 - On Windows, `sleep` and `RunOptions.timeout` ended early when they were longer than 49 days.
 - The HTTP client never sends a POST or PATCH a second time by itself, unless it has an `Idempotency-Key`. It uses a kept connection again only when nothing is left on it, and refuses a `Content-Length` that does not fit the body.
 - `replace_file` keeps who may read the file. On Windows, paths longer than 260 letters and names that end in a dot or a space work.
