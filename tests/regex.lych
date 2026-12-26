@@ -465,6 +465,11 @@ test "skipping to where a match can start" {
 test "nesting and program size limits" {
 	deep := repeat("(", 300) + "a" + repeat(")", 300)
 	assert starts_with(compile_error(deep), "regex: groups nested too deeply at position 200")
+	// alternatives are no depth, and a pattern has a length
+	ways := re(repeat("a|", 20000) + "b")
+	assert fm(ways, "xb").start == 1 && fm(re("x(?:|a|ab|b|abc)(c|$)"), "xabc").groups == ["c"]
+	assert compile_error(repeat("|", 60000)) == "regex: pattern too large (more than 100000 instructions) at position 0"
+	assert compile_error(repeat("|", 90000)) == "regex: pattern too long (limit 65536 bytes) at position 65536"
 	ok := repeat("(", 100) + "a" + repeat(")", 100)
 	assert regex_match(re(ok), "a")
 	assert starts_with(compile_error("((a{1000}){1000}){1000}"), "regex: pattern too large")
