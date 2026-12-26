@@ -320,9 +320,10 @@ Client, http and https:
 r := http_get(url)?                          // r.status r.body r.type r.headers (lower-case names)
 r = http_post(url, "application/json", body)?
 r = http_fetch("PUT", url, headers, body)?   // headers map[str]str
+r = http_try(5, "GET", url, headers, body)?  // up to 5 times
 ```
 
-Any status is a result, not an error. Redirects are followed and connections reused. `http_timeout(ms)` sets the limit for each wait (default 30 s). `s := http_stream("POST", url, headers, body)?` gives the body as it comes: `while p := http_piece(s)? { }`, or `http_event(s)?` with `.name .data` for server-sent events; `http_stop(s)` cuts it off.
+Any status is a result, not an error. `http_try` repeats after network errors, 429 and 5xx, with growing pauses or those of `Retry-After` (60 s at most), and gives the last answer or error; a POST without an `Idempotency-Key` header only when it surely did nothing. `http_timeout(ms)` sets the limit for each wait (default 30 s). `s := http_stream("POST", url, headers, body)?` gives the body as it comes: `while p := http_piece(s)? { }`, or `http_event(s)?` with `.name .data` for server-sent events; `http_stop(s)` cuts it off.
 
 Parallel server with keep-alive, one worker per processor:
 

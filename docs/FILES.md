@@ -465,6 +465,7 @@ One line per file, from the first comment of each. [ARCHITECTURE.md](ARCHITECTUR
 | http_serve | 470 | Part of std/http: http_serve, its workers and the event loop |
 | http_stream | 220 | Part of std/http: answers that the client reads piece by piece, and server-sent events |
 | http_tls | 190 | Part of std/http: https for http_serve, and the redirect to it |
+| http_try | 110 | Part of std/http: a request that is sent again after an error that may pass (http_try) |
 | http_typed | 50 | Part of std/http: requests as values of a declared type, and errors that carry their status |
 | http_upload | 390 | Part of std/http: large uploads that go to files |
 | jobs | 330 | Work for later, kept in a table of std/db until it is done |
@@ -616,7 +617,7 @@ One line per file, from the first comment of each. [ARCHITECTURE.md](ARCHITECTUR
 | template_html | 360 | Part of std/template: the place of a value in the HTML, and how it is escaped there |
 | time | 210 | Dates and time zones, proleptic Gregorian calendar |
 | time_dates | 80 | Part of std/time: sums, differences and weeks of dates |
-| time_text | 280 | Part of std/time: ISO 8601, RFC 2822, and dates in a form of your own |
+| time_text | 320 | Part of std/time: ISO 8601, RFC 2822, and dates in a form of your own |
 | time_zone | 100 | Part of std/time: time zones, and the calendar of a zone |
 | time_zone_data | 320 | Part of std/time: where the data of a time zone comes from |
 | tls12 | 250 | Part of std/tls on Linux: the client for servers that know no TLS 1.3, by TLS 1.2 (RFC 5246) |

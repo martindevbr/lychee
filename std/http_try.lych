@@ -1,0 +1,114 @@
+// Part of std/http: a request that is sent again after an error that may pass (http_try).
+import "std/http_client"
+import "std/x509"
+
+// The longest pause that a server may ask for with Retry-After. For a longer one its answer goes to the program.
+const __HTTP_LONGEST = 60000
+
+// http_fetch, sent up to `tries` times: after an error of the network, 429, 500, 502, 503 or 504. It waits half a second,
+// then about twice as long each time, up to 20 s, or as long as Retry-After says. When a server asks for more than a
+// minute it does not wait. What came last is the result: the answer, whatever its status, or the error.
+//
+// What must not happen twice, a POST or PATCH, is sent again only when the connection could not be opened, or after a 429
+// or 503 with Retry-After, with which the server says that it did nothing. With a header Idempotency-Key, by which the
+// server knows a request that it already had, it is repeated like all others.
+fn http_try(tries int, method str, url str, headers map[str]str, body str) !Response {
+	method = upper(method)
+	n := 1
+	while true {
+		hs := make(map[str]str)
+		for k, v in headers { hs[lower(k)] = v }
+		// What is wrong with the request itself stays wrong.
+		__hc_check(method, hs)?
+		t := __hc_parse(url)?
+		once := !contains(["GET", "HEAD", "PUT", "DELETE", "OPTIONS", "TRACE"], method)
+		if once && !has(hs, "idempotency-key") {
+			__hc_alone(t) catch e {
+				if n >= tries || !__http_passes(e) { fail e }
+				__http_pause(n, -1)
+				n += 1
+				continue
+			}
+			hs["connection"] = "close"
+		}
+		// Is gone when a redirect made a GET of it: then the server has done what was asked.
+		if once && !has(hs, "content-length") { hs["content-length"] = str(len(body)) }
+		r := __hc_fetched(method, url, hs, body) catch e {
+			// The key does not follow a redirect to another server.
+			if n >= tries || !__http_passes(e) || (once && !has(hs, "idempotency-key")) { fail e }
+			__http_pause(n, -1)
+			n += 1
+			continue
+		}
+		asked := __http_told(r.headers)
+		again := contains([429, 500, 502, 503, 504], r.status)
+		if once && !has(hs, "idempotency-key") {
+			again = (r.status == 429 || r.status == 503) && asked >= 0 && has(hs, "content-length")
+		}
+		if !again || n >= tries || asked > __HTTP_LONGEST { return r }
+		__http_pause(n, asked)
+		n += 1
+	}
+	fail "unreachable"
+}
+
+// Like __hc_fetch, with the headers of the caller, which show afterwards what a redirect took away.
+fn __hc_fetched(method str, url str, hs map[str]str, body str) !Response {
+	c := __hc_follow(method, url, hs, body)?
+	return __hc_whole(c, hs, c.net.host)
+}
+
+// Opens a connection that no request has used, for the next one to this place. On a kept one, which the server may just
+// be closing, nobody could tell whether the request arrived, and __hc_start would send it again.
+fn __hc_alone(t HttpTarget) ! {
+	key := "${t.secure} ${t.host} ${t.port}"
+	c := __hc_connect(t, key)?
+	pool := __hc_pool()
+	i := 0
+	while i < len(pool) {
+		if pool[i].key == key {
+			__hc_close(pool[i])
+			remove(pool, i)
+		} else {
+			i += 1
+		}
+	}
+	__hc_park(c)
+}
+
+// False for the errors that come again each time.
+fn __http_passes(e str) bool {
+	return !contains(e, "certificate") && !starts_with(e, "too many redirects") && !starts_with(e, "bad ")
+}
+
+// Waits before the next try: as long as the server asked, in milliseconds, or, with -1, longer each time. The part left to
+// chance keeps programs that were sent away together from coming back together.
+fn __http_pause(n int, asked int) {
+	if asked >= 0 {
+		sleep(asked + random(250))
+		return
+	}
+	most := min(500 << min(n - 1, 6), 20000)
+	sleep(most / 2 + random(most / 2 + 1))
+}
+
+// Retry-After in milliseconds: seconds, or a date, compared with the clock of the server when it tells that. -1 without.
+fn __http_told(headers map[str]str) int {
+	text := trim(headers["retry-after"] or "")
+	if text == "" { return -1 }
+	if is_digits(text) { return min(parse_int(text) or 1000000, 1000000) * 1000 }
+	at := __http_date(text) or -1
+	if at < 0 { return -1 }
+	now := __http_date(headers["date"] or "") or unix_time()
+	return min(max(at - now, 0), 1000000) * 1000
+}
+
+// Seconds since 1970 of a date of HTTP: Sun, 06 Nov 1994 08:49:37 GMT.
+fn __http_date(s str) ?int {
+	w := split(s, " ")
+	if len(w) != 6 || w[5] != "GMT" || len(w[1]) != 2 || len(w[2]) != 3 || len(w[3]) != 4 || len(w[4]) != 8 { return none }
+	at := find("JanFebMarAprMayJunJulAugSepOctNovDec", w[2])
+	if at < 0 || at % 3 != 0 { return none }
+	digits := bytes("${w[3]}${str(at / 3 + 101)[1..]}${w[1]}${replace(w[4], ":", "")}Z")
+	return __der_time(digits, DerItem{tag: 0x18, at: 0, end: len(digits)}) catch e { return none }
+}
