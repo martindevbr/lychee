@@ -65,3 +65,17 @@ test "a text that grew ends with a zero byte, as the system wants names" {
 		delete_file("target/texts-test-${repeat("n", round)}-tmp")?
 	}
 }
+
+test "starts_with and ends_with see a difference at every place" {
+	long := "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrs"
+	for n in 0..41 {
+		for from in 0..4 {
+			piece := long[from..from + n]
+			assert starts_with(long[from..], piece) && ends_with(long[..from + n], piece)
+			for at in 0..n {
+				other := "${piece[..at]}#${piece[at + 1..]}"
+				assert !starts_with(long[from..], other) && !ends_with(long[..from + n], other)
+			}
+		}
+	}
+}

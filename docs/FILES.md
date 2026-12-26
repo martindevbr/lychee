@@ -64,7 +64,7 @@ One line per file, from the first comment of each. [ARCHITECTURE.md](ARCHITECTUR
 | check/apart | 590 | Whether the turns of a `parallel for` may run at the same time: nothing that one turn changes may be seen by another. parallel_body.lych has looked at the ... |
 | check/apart_facts | 90 | Whether the lists of apart_says.lych tell the truth about the library: what they say of a function is worked out here from its body, down to the raw memory |
 | check/apart_flow | 150 | Where the values of a function come from, for apart.lych |
-| check/apart_says | 90 | What apart.lych knows of the library by name, and how it says why a loop cannot run on several threads |
+| check/apart_says | 100 | What apart.lych knows of the library by name, and how it says why a loop cannot run on several threads |
 | check/app_functions | 120 | `app_functions[Desk](db, user)` of std/app: the struct whose functions are those of the program with the same names |
 | check/assign | 230 | Checks assignments and the forms that change a value in place |
 | check/beside | 260 | Which sites may answer several requests at the same time: `web_serve` of std/web |
@@ -72,6 +72,7 @@ One line per file, from the first comment of each. [ARCHITECTURE.md](ARCHITECTUR
 | check/callbacks | 60 | Functions of a program that the system calls: what may be given to an `extern` function |
 | check/check | 500 | Name resolution and type checking |
 | check/consts | 160 | Checks the constants of a program: literals, and lists of literals and of other constants |
+| check/cuts | 270 | `p := split(s, sep)` without the texts of the pieces, where a function only asks for len(p) and p[i] |
 | check/defer | 80 | `defer` and `errdefer` |
 | check/dyn | 420 | Dyn of std/json, a JSON value without a declared type: its fields, and what it becomes where another type is needed |
 | check/expr | 480 | Checks expressions: names, literals, indexing, error handling |
@@ -107,7 +108,7 @@ One line per file, from the first comment of each. [ARCHITECTURE.md](ARCHITECTUR
 | check/sift | 60 | `xs = filter(xs, f)`: the elements that stay move together in the list that is there, when nobody else holds it |
 | check/slices | 50 | `s[a..b] == t` and `contains(xs, s[a..b])` without making a text of the slice: the library compares the bytes where they are (__slice_is and __slice_in in ... |
 | check/state | 420 | What the checker works on: the program before checking, the state of the checker, and errors |
-| check/stmt | 490 | Checks statements: blocks, conditions and loops, and which of them end a function |
+| check/stmt | 500 | Checks statements: blocks, conditions and loops, and which of them end a function |
 | check/threads | 290 | Checks what goes to other threads: `spawn`, channels, and the functions that the library runs on threads of its own |
 | check/tree | 370 | The parser's tree to the untyped tree that the checker reads |
 | check/types | 590 | Types as written to types of the table, and generic types: substitution, instances, unification |
@@ -163,7 +164,7 @@ One line per file, from the first comment of each. [ARCHITECTURE.md](ARCHITECTUR
 | dev/files | 90 | The site of a program with std/ui that has no server of its own: the files beside it |
 | dev/front | 300 | The front of `lychee dev`: it has the ports that the program asks for, for as long as `lychee dev` runs, and passes each request on to the program, which ... |
 | dev/watch | 100 | What `lychee dev` watches: the files of the program, and below its directory those that a page is made of |
-| doors_tests | 260 | Tests that `lychee can` knows every way out of the library (compiler/powers/doors.lych): a function of std/ that calls the system, another language or an ... |
+| doors_tests | 280 | Tests that `lychee can` knows every way out of the library (compiler/powers/doors.lych): a function of std/ that calls the system, another language or an ... |
 | events_tests | 310 | Handlers for pins and times on the simulated chips: on_pin, on_button, every, after (std/chip.lych), and the machine code of their interrupt ... |
 | flash/false_chip | 240 | A false chip for tests: the boot code of an ESP32 as far as `lychee flash` uses it, with a flash memory, the lines of a board, a clock that only it moves ... |
 | flash/ports | 40 | Which of the serial ports of this machine has a chip behind it |
@@ -270,11 +271,11 @@ One line per file, from the first comment of each. [ARCHITECTURE.md](ARCHITECTUR
 | opt/sums | 110 | Pass: sums of lists, many numbers at a time |
 | opt/thread | 160 | Pass: ways into a test that settle it go straight on to where it leads |
 | opt/turns | 300 | Pass: a loop with a few turns, always as many, becomes its turns, one after the other |
-| opt/unroll | 160 | Pass: four turns of a short loop at a time |
+| opt/unroll | 190 | Pass: four turns of a short loop at a time |
 | opt/values | 510 | Which values a register may hold at a place: what its writes allow, narrowed by the tests on the way |
 | opt/vec | 590 | Pass: loops over lists, two or four turns at a time |
 | opt_bytes_tests | 110 | Tests of the pass for loops over bytes (opt/bytes.lych), on instructions written by hand like those of opt_tests.lych: which loops it takes, and what stands ... |
-| opt_loops_tests | 160 | Tests of the passes that change the shape of loops: opt/states.lych, opt/strides.lych and opt/unroll.lych |
+| opt_loops_tests | 180 | Tests of the passes that change the shape of loops: opt/states.lych, opt/strides.lych and opt/unroll.lych |
 | opt_make | 60 | Instructions and functions of the intermediate form in short, for the tests opt_*_tests.lych |
 | opt_ranges_tests | 200 | Tests of the pass that takes checks away because of what is known of the numbers (opt/ranges.lych, opt/values.lych), on instructions written by hand: which ... |
 | opt_tests | 460 | Tests of the passes over the intermediate form and of the register allocator, one at a time on instructions written by hand |
@@ -286,11 +287,11 @@ One line per file, from the first comment of each. [ARCHITECTURE.md](ARCHITECTUR
 | powers/all | 230 | The program and each of its packages, looked at together |
 | powers/copies | 190 | The limits of packages while the program runs |
 | powers/doors | 120 | Where a program reaches what is outside of it: the functions of the library that read a file, open a connection, start a program and so on, with the ... |
-| powers/look | 470 | What a program can reach, found by following its calls backwards from the doors of doors.lych |
+| powers/look | 480 | What a program can reach, found by following its calls backwards from the doors of doors.lych |
 | powers/report | 190 | What a program can do, in lines for lychee.mod, and what of it goes beyond the limits there |
 | powers/since | 50 | What a program and its packages can do that an earlier version of it could not |
 | powers/targets | 170 | The targets of powers in words, and whether the limits of lychee.mod cover them |
-| powers_tests | 410 | Tests of `lychee can` and of the limits in lychee.mod: what a program is said to do, what the compiler refuses, and what is refused while it runs |
+| powers_tests | 430 | Tests of `lychee can` and of the limits in lychee.mod: what a program is said to do, what the compiler refuses, and what is refused while it runs |
 | prepared_tests | 170 | Tests of the library as data (load/prepared.lych): what the compiler makes with it is what it makes from the source, for each target, and the data is there ... |
 | proof/aims | 230 | What a loop compares and changes, and the inputs that are aimed at that (inputs.lych): every number that turns begin with against every element that ... |
 | proof/cover | 180 | What a comparison has shown: which way each condition of the loop went in turns that the vectors made, and which of them needs more inputs, made for it by ... |
@@ -502,7 +503,7 @@ One line per file, from the first comment of each. [ARCHITECTURE.md](ARCHITECTUR
 | json_rows | 200 | Part of std/json: rows of a database read straight into structs |
 | json_text | 410 | Part of std/json: texts and whole numbers of JSON, eight bytes at a time |
 | json_typed | 590 | Part of std/json: json_decode, json_encode and form_decode for any type |
-| limits | 490 | The limits of a program (`allow` in its lychee.mod) while it runs |
+| limits | 510 | The limits of a program (`allow` in its lychee.mod) while it runs |
 | linalg | 250 | Vectors and matrices of floats |
 | linalg_deflate | 210 | Part of std/linalg: finds eigenvalues at the end of a Hessenberg matrix before the shifted QR steps have isolated them (aggressive early deflation, Braman, ... |
 | linalg_divide | 220 | Part of std/linalg: eigenvalues and vectors of a large symmetric tridiagonal matrix by divide and conquer (Cuppen; Gu and Eisenstat 1995; dstedc of LAPACK) |
@@ -544,7 +545,7 @@ One line per file, from the first comment of each. [ARCHITECTURE.md](ARCHITECTUR
 | os_chip_math | 170 | Arithmetic that a 32-bit chip lacks: division of 64-bit numbers and checked products |
 | os_chip_parallel | 250 | `parallel for` on the two processors of the ESP32-S3; std/prelude_parallel.lych has the rest |
 | os_chip_s3 | 310 | The ESP32-S3: its serial ports, pins and exceptions, for os_chip.lych and std/chip |
-| os_chip_text | 150 | Text functions of the prelude for a chip of 32 bits, which reads words only at multiples of four |
+| os_chip_text | 160 | Text functions of the prelude for a chip of 32 bits, which reads words only at multiples of four |
 | os_chip_threads | 570 | Threads on the two processors of the ESP32-S3 |
 | os_chip_trap | 210 | The report of errors on a chip: the message, the line and the calls, sent to the serial port |
 | os_lib | 390 | Libraries made of Lychee (`lychee build --lib`): what stands between the program that loads one and its functions |
@@ -570,8 +571,8 @@ One line per file, from the first comment of each. [ARCHITECTURE.md](ARCHITECTUR
 | os_wasm_files | 540 | Operating system layer for WebAssembly: files, for std/fs and std/db |
 | os_wasm_threads | 220 | Threads and channels for WebAssembly, for programs that call spawn: each thread is an instance of the module |
 | os_windows | 600 | Operating system layer for Windows |
-| os_windows_dirs | 190 | Operating system layer for Windows: what a path is, whole directories, processes and memory |
-| os_windows_files | 610 | Operating system layer for Windows: files |
+| os_windows_dirs | 290 | Operating system layer for Windows: what a path is, whole directories, processes and memory |
+| os_windows_files | 510 | Operating system layer for Windows: files |
 | os_windows_lib | 60 | Libraries made of Lychee, for Windows: threads of the host, faults, memory for results |
 | os_windows_net | 460 | Operating system layer for Windows: sockets, for std/http and its client |
 | os_windows_proc | 380 | Operating system layer for Windows: programs that std/proc starts, watches and ends |
@@ -585,11 +586,12 @@ One line per file, from the first comment of each. [ARCHITECTURE.md](ARCHITECTUR
 | postgres_pool | 300 | Part of std/postgres: the pool of connections that threads share, and transactions |
 | postgres_values | 190 | Part of std/postgres: values between the text of PostgreSQL and that of programs |
 | postgres_wire | 470 | Part of std/postgres: messages of the protocol (version 3.0), queries and their answers |
-| prelude | 420 | Lychee runtime and core library |
+| prelude | 410 | Lychee runtime and core library |
 | prelude_berths | 160 | Core library: system threads that wait for the next `spawn` |
 | prelude_c | 240 | Core library: values of `extern struct` in the memory of a C library, and what `out` parameters bring back |
 | prelude_channels | 350 | Core library: channels, and select over several of them |
 | prelude_copies | 320 | Core library: copies of values between threads |
+| prelude_cuts | 120 | Core library: the pieces of a text that a program only looks at (compiler/check/cuts.lych): `p := split(s, sep)` as the list of where the pieces end. step ... |
 | prelude_cycles | 420 | Core library: values that refer to each other: the state of the search for them, and when it runs |
 | prelude_cycles_groups | 360 | Core library: steps 3 to 5 of the search for values that only refer to each other (its beginning is in std/prelude_cycles_search.lych): their groups, the ... |
 | prelude_cycles_objects | 320 | Core library: what a search for cycles may know of the objects of the heap (std/prelude_cycles.lych says when there is one): how it goes through them, what ... |
@@ -604,7 +606,7 @@ One line per file, from the first comment of each. [ARCHITECTURE.md](ARCHITECTUR
 | prelude_large | 220 | Core library: large blocks of the heap, which grow in place |
 | prelude_lists | 570 | Core library: what the compiler calls for lists and texts: make, join, slice, grow, append, remove |
 | prelude_longer | 110 | Core library: `out += x` on texts, where the longer text goes into the memory of the old one (compiler/lower/onto.lych) |
-| prelude_maps | 530 | Core library: maps, an insertion-ordered hash table |
+| prelude_maps | 520 | Core library: maps, an insertion-ordered hash table |
 | prelude_order | 140 | Core library: `sort(xs, (a, b) => a.k < b.k)`, which the compiler sees to be a sort by a key (compiler/check/order.lych): the keys side by side are sorted ... |
 | prelude_parallel | 580 | Core library: `parallel for`, a loop whose turns run on all processors at the same time |
 | prelude_show | 230 | Core library: text form and equality of any value, guided by type descriptors |

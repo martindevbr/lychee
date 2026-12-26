@@ -80,7 +80,7 @@ fn _machinery(file str) bool {
 }
 
 // Whether others open the path in a field: 0 to read it, 1 to write it, else -1.
-fn _opened(c _Copies, struct_name str, field str) int {
+fn _opened(c _Copies, struct_name, field str) int {
 	for d in (c.fields["${struct_name}.${field}"] or []) {
 		if d.kind == READ { return 0 }
 		if d.kind == WRITE { return 1 }
@@ -89,7 +89,7 @@ fn _opened(c _Copies, struct_name str, field str) int {
 }
 
 // The value for a field, looked at when others open what it names.
-fn _given(c _Copies, struct_name str, field str, x tree.TE, w int) tree.TE {
+fn _given(c _Copies, struct_name, field str, x tree.TE, w int) tree.TE {
 	new := _expression(c, x, w)
 	kind := _opened(c, struct_name, field)
 	if kind < 0 || x.k == tree.TeStr("") { return new }

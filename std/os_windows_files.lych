@@ -240,7 +240,7 @@ fn __os_full(path str) str {
 // FILE_NAME_OPENED does not look up each part again.
 fn __os_handle_path(h int) str { return __path_of(h, 8) }
 
-fn __path_of(h int, flags int) str {
+fn __path_of(h, flags int) str {
 	buf := make([]byte, 65536)
 	n := __final_path(h, buf, 32768, flags)
 	if n <= 0 || n >= 32768 { return "" }
@@ -350,41 +350,6 @@ fn __rights(path str) []byte {
 	return out
 }
 
-// Where replace_file writes: the file that a path leads to through all links. Or behind `why` the reason that it
-// cannot.
-fn __os_target(path str, why []str) str {
-	h := __open_there(__wide_name(path), 0, 33554432)
-	if h == -1 {
-		if __os_kind(path) == 3 { append(why, "it is a link to something that is missing") }
-		return path
-	}
-	// FILE_TYPE_DISK
-	kind := GetFileType(h)
-	__close_handle(h)
-	if kind != 1 { append(why, "it is ${{2: "a device", 3: "a pipe"}[kind] or "something else"}, no file") } else if __os_dir_there(path) { append(why, "it is a directory, no file") }
-	p := __os_full(path)
-	if p == "" {
-		if __os_kind(path) == 3 { append(why, "it is a link, and what it leads to is not there now") }
-		p = path
-	}
-	if len(why) > 0 { return p }
-	// DELETE: the new file gets the same permissions, so without this right it could not be removed either when the
-	// system refuses. ERROR_ACCESS_DENIED is also the answer while another save takes the place.
-	end := __os_ticks() + 2000
-	while true {
-		h = __create_file(__wide_name(p), 0x10000, 7, 0, 3, 128, 0)
-		if h != -1 {
-			__close_handle(h)
-			return p
-		}
-		if __last_err() != 5 { return p }
-		if __os_ticks() >= end { break }
-		__os_sleep(5)
-	}
-	append(why, "its permissions do not let this user delete it")
-	return p
-}
-
 // Reads up to n bytes at offset off. Returns the count, less at the end of the file.
 fn __os_pread(h, p, n, off int) int {
 	done := 0
@@ -428,68 +393,6 @@ fn __os_truncate(h, size int) bool {
 	info := __scratch()
 	__st(info, size)
 	return __set_file_info(h, 6, info, 8) != 0
-}
-
-// ---- files of uploads, used by std/http ----
-
-extern "kernel32.dll" "MoveFileExW" fn __move_file(from, to ptr, flags int) i32
-extern "kernel32.dll" "GetCurrentProcessId" fn __process_id() i32
-extern "kernel32.dll" "OpenProcess" fn __open_process(access, inherit, id int) int
-
-// Creates a file that does not exist yet, for writing. Returns its handle, or -1. Its permissions
-// are those of its directory.
-fn __os_create(path str, mode int) int {
-	return __create_file(__wide_name(path), 0x40000000, 0, 0, 1, 128, 0)
-}
-
-// Gives a file another name, replacing a file that has it. 0 when done, -1 when it failed, -2
-// when the two places are on different disks (here the system copies the file itself).
-fn __os_rename(from, to str) int {
-	// MOVEFILE_REPLACE_EXISTING | MOVEFILE_COPY_ALLOWED
-	if __move_file(__wide_name(from), __wide_name(to), 3) != 0 { return 0 }
-	return -1
-}
-
-// The same for a file beside the other, on the disk when it returns.
-fn __os_swap(from, to str) int {
-	// MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH. ReplaceFile takes several steps, and between two of
-	// them there is no file of this name.
-	if __move_file(__wide_name(from), __wide_name(to), 9) != 0 { return 0 }
-	// That is refused while somebody has the old one open. If they let it be deleted, FileRenameInfoEx does it, on
-	// disks that have it: FILE_RENAME_FLAG_REPLACE_IF_EXISTS | FILE_RENAME_FLAG_POSIX_SEMANTICS.
-	why := __last_err()
-	full := __os_full(to)
-	name := __wide_name(full)
-	// DELETE | SYNCHRONIZE; FILE_FLAG_WRITE_THROUGH
-	h := __create_file(__wide_name(from), 0x110000, 7, 0, 3, 0x80000000, 0)
-	done := false
-	if h != -1 && full == "" { __close_handle(h) } else if h != -1 {
-		info := make([]byte, 20 + len(name))
-		p := __buf(__addr(info))
-		__st(p, 3)
-		// The bytes of the name without its end, then the name.
-		__st(p + 16, len(name) - 2)
-		__copy(p + 20, __buf(__addr(name)), len(name))
-		done = __set_file_info(h, 22, p, len(info)) != 0
-		__close_handle(h)
-	}
-	if done { return 0 }
-	__set_last_err(why)
-	return -1
-}
-
-// Gives a file a name that nobody has yet: 0 when done, 1 when something has it, -1 when it failed.
-fn __os_place(from, to str) int {
-	// MOVEFILE_WRITE_THROUGH, and not that it may replace
-	if __move_file(__wide_name(from), __wide_name(to), 8) != 0 { return 0 }
-	// ERROR_FILE_EXISTS, ERROR_ALREADY_EXISTS
-	if __last_err() == 80 || __last_err() == 183 { return 1 }
-	return -1
-}
-
-// A directory for this program only (see __os_private).
-fn __os_mkdir_private(path str) bool {
-	return __create_dir(__wide_name(path), 0) != 0
 }
 
 // ---- time zones, used by std/time ----

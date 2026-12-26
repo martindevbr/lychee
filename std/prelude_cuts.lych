@@ -1,0 +1,116 @@
+// Core library: the pieces of a text that a program only looks at (compiler/check/cuts.lych): `p := split(s, sep)` as the
+// list of where the pieces end. step is the length of sep, or 1 if that is empty.
+
+fn __cuts(s, sep str) int {
+	n := len(s)
+	// Four fit into the smallest block of a list, and eleven into one of 128 bytes.
+	want := 3
+	if n > 24 { want = 11 }
+	list := __mk(want, 8, "", 0)
+	room := __ld(list + 8)
+	to := __ld(list + 16)
+	k := 0
+	if len(sep) == 1 {
+		p := __buf(__addr(s))
+		c := int(sep[0])
+		pat := c * 72340172838076673
+		whole := n & -8
+		i := 0
+		while i < n {
+			hit := 0
+			if i < whole {
+				hit = __zeros(__ld(p + i) ^ pat)
+			} else {
+				hit = __zeros(__tail(p + whole, n - whole) ^ pat) & ((1 << ((n - whole) * 8)) - 1)
+			}
+			while hit != 0 {
+				// With room for the last piece too.
+				if k + 1 >= room {
+					__st(list, k)
+					__grow(list, 8, 2 * room)
+					room = __ld(list + 8)
+					to = __ld(list + 16)
+				}
+				__st(to + k * 8, i + __first_byte(hit))
+				k += 1
+				hit = hit & (hit - 1)
+			}
+			i += 8
+		}
+	} else {
+		at := 0
+		while true {
+			end := __piece_end(s, sep, at)
+			if end >= n { break }
+			if k + 1 >= room {
+				__st(list, k)
+				__grow(list, 8, 2 * room)
+				room = __ld(list + 8)
+				to = __ld(list + 16)
+			}
+			__st(to + k * 8, end)
+			k += 1
+			at = end + len(sep)
+		}
+	}
+	__st(to + k * 8, n)
+	__st(list, k + 1)
+	return list
+}
+
+// Where piece i begins, and that there is one.
+fn __cut_from(ends []int, step, i int, where str) int {
+	if i < 0 || i >= len(ends) { __trap("index out of bounds", where) }
+	if i == 0 { return 0 }
+	return ends[i - 1] + step
+}
+
+fn __cut_text(s str, ends []int, step, i int, where str) str {
+	at := __cut_from(ends, step, i, where)
+	return __piece(s, at, ends[i])
+}
+
+fn __cut_len(s str, ends []int, step, i int, where str) int {
+	at := __cut_from(ends, step, i, where)
+	return ends[i] - at
+}
+
+fn __cut_is(t, s str, ends []int, step, i int, where str) bool {
+	at := __cut_from(ends, step, i, where)
+	return __slice_is(t, s, at, ends[i], where)
+}
+
+// The piece from lo to hi, at `there` in the program.
+fn __cut_part(s str, ends []int, step, i int, where str, lo, hi int, there str) str {
+	at := __cut_from(ends, step, i, where)
+	n := ends[i] - at
+	if hi == 9223372036854775807 { hi = n }
+	if lo < 0 || hi > n || lo > hi { __trap("slice out of range", there) }
+	return __substr(s, at + lo, at + hi, there)
+}
+
+// What is not a plain number of up to 18 digits is left to the function for a text, with its errors.
+fn __cut_int(s str, ends []int, step, i int, where str) !int {
+	at := __cut_from(ends, step, i, where)
+	end := ends[i]
+	k := at
+	neg := k < end && s[k] == '-'
+	if neg { k += 1 }
+	if k == end || end - k > 18 { return parse_int(__piece(s, at, end))? }
+	v := 0
+	while k < end {
+		c := int(s[k]) - 48
+		if c < 0 || c > 9 { return parse_int(__piece(s, at, end))? }
+		v = v * 10 + c
+		k += 1
+	}
+	if neg { return -v }
+	return v
+}
+
+fn __cut_float(s str, ends []int, step, i int, where str) !float {
+	at := __cut_from(ends, step, i, where)
+	return __float_scan(s, at, ends[i], false) catch e {
+		fail "not a number: '${__piece(s, at, ends[i])}'"
+	}
+}

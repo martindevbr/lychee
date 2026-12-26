@@ -142,6 +142,8 @@ test "or that leaves, where the place wants a type" {
 	// the default behind all decides what each before it has to be
 	d := read("{\"title\": 5, \"name\": \"n\", \"list\": [1], \"null\": null}")
 	assert (d.title or d.name or "") == "n" && (d.nope or d.title or "x") == "x" && (d.name or d.title or 0) == 5 && (d.name or d.list or []) == [read("1")]
+	asked := (text str) => (d.nope or json_decode[Dyn](text) or "z")
+	assert asked("bad") == "z" && asked("5") == "z" && asked("\"y\"") == "y" && (d.name or json_decode[Dyn]("bad") or "z") == "n"
 	// without a type wanted, whatever is there
 	t := d.title or return
 	assert t == 5

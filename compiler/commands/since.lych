@@ -13,7 +13,7 @@ fn _git(dir str, words []str, vars map[str]str) !str {
 
 // The program as it is now against that of a commit: 0 when it can do nothing more, 1 when it can, 2 when that
 // cannot be told.
-fn can_since(o Args, path str, commit str) int {
+fn can_since(o Args, path, commit str) int {
 	g := since(o, path, commit) catch e {
 		error(e)
 		return 2
@@ -31,7 +31,7 @@ fn _kind_at(line str) int {
 	return 2
 }
 
-fn since(o Args, path str, commit str) !powers.Grown {
+fn since(o Args, path, commit str) !powers.Grown {
 	now := can_found(o, path) or fail "the program has errors"
 	at := paths.dir(replace(path, "\\", "/"))
 	if at == "" { at = "." }
@@ -53,7 +53,7 @@ fn since(o Args, path str, commit str) !powers.Grown {
 
 // What the program could do at a commit, whose files are written into a directory; the repository and its index stay
 // as they are. None when it had no such file.
-fn _at_commit(o Args, top str, id str, dir str, file str) !?powers.Found {
+fn _at_commit(o Args, top, id, dir, file str) !?powers.Found {
 	vars := {"GIT_INDEX_FILE": "${replace(full_path(dir)?, "\\", "/")}/index"}
 	tree := "${replace(full_path(dir)?, "\\", "/")}/tree"
 	_git(top, ["read-tree", id], vars)?
