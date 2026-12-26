@@ -244,6 +244,7 @@ struct _Swap {
 }
 
 // Puts p[i] in the place of w in the body of `for i, w in p`, if no use of w needs its text.
+// The nodes of p[i] then stand in several places at once: a pass that comes later must not change them in place.
 fn _read_there(w _Cuts, body []tree.TS, slot int, it tree.TE) bool {
 	if tree.assigns(body, slot) { return false }
 	t := _Swap{slot: slot, to: it}
