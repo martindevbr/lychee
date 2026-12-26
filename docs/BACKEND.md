@@ -147,6 +147,8 @@ An instance is also specialized on the function arguments that are known where i
 
 `sort(xs, before)` is checked as before and compiled as an instance of the prelude's generic merge sort `__msort`, specialized on `before`. `sort_by` merges the keys together with the element words in raw buffers, so its inner loop reads memory in order; `__wide(xs)`, folded to a constant by the lowering, tells a list of bytes from a list of words.
 
+When the function only compares the same fields of its two arguments, as in `(a, b) => a.k < b.k` or with a second key for equal ones, `compiler/check/order.lych` finds the key, and `std/prelude_order.lych` sorts by it: the keys side by side go through the radix sorts of `sort_by`. Reading fields has no effect that anybody could see, so the result is the same; with a nan among the keys, for fewer than 24 elements and on chips (the piles need 16 KB) the function is asked as before.
+
 A list of constants is a static object too (`lower.LS_LIST`, a `[]byte` is a text) where nothing can change it or keep it: indexed, measured, walked by a `for`, or in a local, a parameter or an argument that is used in no other way. `compiler/lower/tables.lych` finds those places before a function is lowered; every other use makes a new list, as the language says. 3 million calls of `contains(WORDS, x)` with a `const` of six texts take 16 ms in place of 82.
 
 The static objects a function mentions are entered in a table. They get a place in the data section only when the emitter meets an instruction that uses them, so literals of functions that were inlined everywhere and dropped cost nothing.
