@@ -287,3 +287,38 @@ test "the directory of the program" {
 	// The interpreter for WebAssembly has none but ".".
 	if os_name() != "wasm" { assert is_dir(d) && len(d) > 1 }
 }
+
+test "a file that is made once" {
+	d := make_temp_dir()?
+	p := "${d}/key"
+	assert path_kind(p) == "" && !file_exists(p)
+	assert create_file(p, "first")? && !create_file(p, "second")?
+	assert read_file(p)? == "first" && path_kind(p) == "file" && path_kind(d) == "dir"
+	assert !create_file(d, "x")?
+	assert contains(error_of(create_file("${d}/no/key", "x")) or "", "cannot create")
+	assert contains(error_of(create_file("", "x")) or "", "without a name")
+	assert list_dir(d)? == ["key"]
+	if os_name() == "linux" { assert file_mode(p)? == 384 }
+	assert error_of(file_mode("${d}/none")) != ""
+	delete_tree(d)?
+}
+
+fn make_once(p str, n int, done chan int) {
+	made := create_file(p, "from ${n}") or false
+	if made { send(done, n) } else { send(done, -1) }
+}
+
+test "of several that make a file one does, and the others find it whole" {
+	if os_name() == "wasm" { return }
+	d := make_temp_dir()?
+	for round in 0..20 {
+		done := make(chan int, 4)
+		for n in 0..4 { spawn(make_once, "${d}/${round}", n, done) }
+		got := []
+		for _ in 0..4 { append(got, recv(done)?) }
+		won := filter(got, n => n >= 0)
+		assert len(won) == 1 && read_file("${d}/${round}")? == "from ${won[0]}"
+	}
+	assert len(list_dir(d)?) == 20
+	delete_tree(d)?
+}

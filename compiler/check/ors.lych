@@ -142,6 +142,7 @@ fn is_condition(u U) bool {
 // `e or dflt`, with e checked.
 fn or_one(c Ck, e tree.TE, dflt U, pos int) tree.TE {
 	tt := c.tt
+	if is_dyn(c, e.ty) { dflt = dyn_or(c, e, dflt) }
 	t := e.ty
 	match dflt.k {
 		ULeave(st) { return or_leave(c, e, st, pos) }
@@ -176,6 +177,8 @@ fn or_one(c Ck, e tree.TE, dflt U, pos int) tree.TE {
 		}
 		return te_at(tree.TeOr(e, d, true), t, pos)
 	}
+	// The first of two optionals that has a value is an optional too.
+	if tree.tt_is_opt(tt, t) && d.ty == t { return te_at(tree.TeOr(e, d, false), t, pos) }
 	if tree.tt_is_opt(tt, t) {
 		d = lit_to_float(c, d, tt.a[t])
 		ck_want(c, d, tt.a[t], "default value")

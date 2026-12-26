@@ -130,7 +130,19 @@ Packages: `lychee add github.com/user/repo@v1.2.0` pins one in `lychee.mod` and 
 
 ### std/json
 
-`json_encode(v)` gives compact text of any value. `json_decode[Library](text)?`, also `json_decode[[]Book](text)?` or `json_decode[map[str]int](text)?`, reads text into declared types and checks it: a missing or null field fails unless its type is `?T`, a wrong type fails, also a fraction for an int, and unknown keys are skipped. This is all that known JSON needs; do not take it apart by hand. For JSON of unknown shape:
+`json_encode(v)` gives compact text of any value. `json_decode[Library](text)?`, also `json_decode[[]Book](text)?` or `json_decode[map[str]int](text)?`, reads text into declared types and checks it: a missing or null field fails unless its type is `?T`, a wrong type fails, also a fraction for an int, and unknown keys are skipped. This is all that known JSON needs; do not take it apart by hand.
+
+`Dyn` is JSON without declared types, checked where a value is used:
+
+```
+d := json_decode[Dyn](text)?             // also reply_as[Dyn](r)? of std/ui, json_decode[[]Dyn](text)?
+for r in d.rows { println(r.name, r["some key"]) }
+greet(d.name)   d.age + 1   if d.on { }  // read as what the place needs; int(d.x), str(d.x), float(d.x) say it
+d.size or 10    if v := d.note { }       // a field that may be missing or null; else a missing one stops the program
+send({"id": 5, "tags": ["a"], "deep": {"on": true}})     // fn send(body Dyn); json_encode(d) gives the text
+```
+
+As an enum, to walk through any JSON:
 
 ```
 enum Json { JNull, JBool(bool), JNum(float), JStr(str), JList([]Json), JObj(map[str]Json) }

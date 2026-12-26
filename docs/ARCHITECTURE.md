@@ -55,6 +55,7 @@ The directories of `compiler/` are packages ([REFERENCE.md](REFERENCE.md#directo
 | `interp` | runs the optimized form, and checks memory |
 | `server` | what answers questions about a program: the language server, `mcp`, `doc`, `summary` |
 | `ask` | `context` and `edit`: definitions found, changed and renamed by name, over all files of a directory |
+| `android` | an app around a page: its bytecode, manifest, table of resources, archive and signature. It knows nothing of the compiler |
 | `flash` | the boot code of the ESP32 chips over a serial port: `wire` its frames, `rom` who the chip is and its registers, `write` the flash memory, `ports` where the board is, `false_chip` for tests |
 | `commands` | the words after `lychee`, and the way of a program through all this |
 
@@ -78,7 +79,7 @@ In `compiler/` itself stand the programs (`lyc`, the compiler; `stage1`, `playgr
 1. **At most 600 lines in a file of `compiler/` and `std/`**, which is 4,000 to 7,000 tokens. That is one reading of a file by an agent at a price that is small beside the rest of a task, and it is still room for a whole responsibility. `lychee run tools/repo_map.lych --check` fails above it.
 2. Split by responsibility, never at a line count: a file is right when its first line can say what it is for without "and also". A function that only one part uses stays in that part.
 3. The first comment line says what the file is for. [FILES.md](FILES.md) is made of those lines: run `lychee run tools/repo_map.lych` after adding, removing or renaming a file, or an item of `docs/todo/`.
-4. A new file of `std/` goes into the lists in `compiler/load/std_files.lych` and in `compiler/load/load.lych` (`load.std_modules`, `load.std_hidden`, `load.ld_base`); a file of a system layer into `compiler/load/target.lych`. One that uses raw memory also goes into `RAW` of `tests/std_rules.lych` and into [SECURITY-REVIEW.md](SECURITY-REVIEW.md).
+4. A new file of `std/` goes into the lists in `compiler/load/std_files.lych` and in `compiler/load/std_names.lych` (`load.std_modules`, `load.std_hidden`, `load.ld_base`); a file of a system layer into `compiler/load/target.lych`. One that uses raw memory also goes into `RAW` of `tests/std_rules.lych` and into [SECURITY-REVIEW.md](SECURITY-REVIEW.md).
 5. In `compiler/`, a name that starts with `_` is private to its package. Leave the underscore out of what another package needs. A new package gets its place in `LAYERS` of `compiler/layers_tests.lych` and a line in the table above.
 6. A document is about one subject. When a section is read for other reasons than the rest, it is a file of its own, and the document keeps a link: `MODULES.md`, `MEASUREMENTS.md`, `RESEARCH.md` and `TODO.md` are lists of such files.
 

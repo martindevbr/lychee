@@ -130,6 +130,7 @@ fn kind(c Ck, u U, fok bool, discard bool, expect int) tree.TE {
 			if to.ty == tree.TY_EMPTY && open_fails(c, to) { return ck_bad(pos) }
 			t := to.ty
 			if t == tree.TY_ERR { return ck_bad(pos) }
+			if is_dyn(c, t) { return dyn_index(c, to, ti, pos) }
 			if tree.tt_is_map(tt, t) {
 				ck_want(c, ti, tt.a[t], "map key")
 				return te_call("__map_get", [to, ti, ck_here(c, pos)], tt.b[t], pos)
@@ -148,6 +149,7 @@ fn kind(c Ck, u U, fok bool, discard bool, expect int) tree.TE {
 		}
 		URange(obj, lo, hi) {
 			to := ck_expr(c, obj)
+			if is_dyn(c, to.ty) { dyn_each(c, to, false) }
 			tl := ck_expr(c, lo)
 			ck_want(c, tl, tree.TY_INT, "range start")
 			th := te_int(syntax.INT_MAX, pos)
@@ -206,6 +208,7 @@ fn kind(c Ck, u U, fok bool, discard bool, expect int) tree.TE {
 			want_elem := -1
 			if expect >= 0 && tree.tt_is_opt(tt, expect) && tree.tt_is_list(tt, tt.a[expect]) { expect = tt.a[expect] }
 			if expect >= 0 && tree.tt_is_list(tt, expect) { want_elem = tt.a[expect] }
+			if is_dyn(c, expect) { want_elem = expect }
 			// A list that starts with a function literal or with `[[]]`, or with `[]` and has a `[[]]` further on, takes
 			// its element type from the first element that has a type of its own.
 			first := -1
@@ -232,7 +235,7 @@ fn kind(c Ck, u U, fok bool, discard bool, expect int) tree.TE {
 				e := pre
 				if first != i { e = ck_expr(c, item) }
 				c.expect = -1
-				if i == 0 && want_elem >= 0 && (tree.tt_is_opt(tt, want_elem) || (tree.tt_is_list(tt, want_elem) && hollow(item))) {
+				if i == 0 && want_elem >= 0 && (tree.tt_is_opt(tt, want_elem) || is_dyn(c, want_elem) || (tree.tt_is_list(tt, want_elem) && hollow(item))) {
 					// A list of optionals may start with a plain value or with none, one of lists with an empty one.
 					elem = want_elem
 					e = lit_to_float(c, e, elem)
@@ -270,6 +273,10 @@ fn kind(c Ck, u U, fok bool, discard bool, expect int) tree.TE {
 			if op == "-" && e.ty == tree.TY_FLOAT { return te_at(tree.TeUnary(op, e), tree.TY_FLOAT, pos) }
 			t := tree.TY_BOOL
 			what := "operand of '!'"
+			if op == "-" && is_dyn(c, e.ty) {
+				error(c, pos, "E012", "nothing says whether this JSON value is an int or a float", "write `-int(x)` or `-float(x)`")
+				return ck_bad(pos)
+			}
 			if op == "-" {
 				t = tree.TY_INT
 				what = "operand of '-'"

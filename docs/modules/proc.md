@@ -75,6 +75,7 @@ What such programs need besides, in `std/fs`:
 file_size(path) !int                  bytes, without reading it
 file_time(path) !int                  the last change, in milliseconds since 1970; also of a directory
 replace_file(path, data) !            readers find the old contents or the new, never a part, also after a crash
+create_file(path, data) !bool         makes it once, for this user alone: false when something is there; of several at once one gets true
 lock_file(path, ms int) !int          for this program alone; waits for at most ms, then fails: "x is locked by another program"
 unlock_file(lock)                     the end of the program does it too
 ```

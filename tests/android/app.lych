@@ -1,0 +1,46 @@
+// The app that tests/tools/android.lych puts on an emulator. It says in the log what it sees.
+//   lychee build --target android tests/android/app.lych
+import "std/ui"
+
+struct State { presses int  seen str  height int }
+
+fn say(text str) {
+	js_call("console.log", ["TRIAL ${text}"])
+}
+
+fn view(s State) Html {
+	return html("<link rel='stylesheet' href='look.css'><h1>Trial of an app</h1><p>Pressed ${s.presses}, at ${place_now()}</p>
+		<button style='width: 100%; height: 60vh; font-size: 2rem' onclick=${() => press(s)}>Press me</button>
+		<p><input id='box'> <a id='away' href='https://example.com/'>elsewhere</a></p>")
+}
+
+fn press(s State) {
+	s.presses += 1
+	set_place("/page/${s.presses}")
+	say("pressed ${s.presses}")
+	if s.presses == 2 { js_call("box.focus", []) }
+	if s.presses == 3 { js_call("away.click", []) }
+}
+
+fn main() {
+	s := State{}
+	mount("#app", () => view(s))
+	println("printed below the page")
+	kept := js_call("localStorage.getItem", ["kept"])
+	say("kept [${kept}]")
+	js_call("localStorage.setItem", ["kept", "yes"])
+	request("GET", "data.txt", "", r => say("packed file ${r.status} ${r.body}"))
+	request("GET", "absent.txt", "", r => say("absent file ${r.status}"))
+	request("GET", ".hidden", "", r => say("hidden file ${r.status}"))
+	request("GET", "https://example.com/", "", r => say("outside ${r.status}"))
+	every(200, () => {
+		// The keyboard makes the page smaller, so that nothing lies under it.
+		height := parse_int(js_call("window.innerHeight", [])) or 0
+		if height * 10 < s.height * 8 { say("less room") }
+		s.height = height
+		if place_now() != s.seen {
+			s.seen = place_now()
+			say("place [${s.seen}]")
+		}
+	})
+}

@@ -94,7 +94,7 @@ fn zip_extract(z Zip, dir str) ! {
 		// What is there goes first, so that a link is replaced and not followed.
 		if __fx != 0 { __outside() }
 		__os_delete(path)
-		h := __os_create(path)
+		h := __os_create(path, 420)
 		if h == -1 { fail "cannot create ${path}" }
 		__zip_unpack(z, e, piece => __os_put(h, __buf(__addr(piece)), len(piece)) == len(piece)) catch x {
 			__os_close(h)

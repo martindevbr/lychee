@@ -258,7 +258,7 @@ test "values that live at the same time never share a home" {
 
 test "floats that a loop only reads make room for what it computes" {
 	// Twenty numbers from before the loop, each read once in a turn, added up through v20 and v21.
-	before := []ir.Inst{}
+	before := make([]ir.Inst, 0)
 	for k in 0..20 { append(before, ot_mov(k, 4607182418800017408 + k)) }
 	append(before, ot_mov(20, 0))
 	append(before, ot_jmp(1))
