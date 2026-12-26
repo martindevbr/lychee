@@ -1,5 +1,5 @@
-// Part of std/postgres: MD5 (RFC 1321), which only old servers ask for. It protects nothing: do
-// not use it for anything else.
+// Part of std/postgres: MD5 (RFC 1321), which only old servers ask for, and the boot code of chips
+// (host_md5 of std/host). It protects nothing: do not use it for anything else.
 
 fn __pg_md5(data []byte) str {
 	mask := 0xFFFFFFFF
@@ -63,6 +63,11 @@ fn __pg_md5(data []byte) str {
 fn __pg_md5_sine(i int) int {
 	t := "d76aa478e8c7b756242070dbc1bdceeef57c0faf4787c62aa8304613fd469501698098d88b44f7afffff5bb1895cd7be6b901122fd987193a679438e49b40821f61e2562c040b340265e5a51e9b6c7aad62f105d02441453d8a1e681e7d3fbc821e1cde6c33707d6f4d50d87455a14eda9e3e905fcefa3f8676f02d98d2a4c8afffa39428771f6816d9d6122fde5380ca4beea444bdecfa9f6bb4b60bebfbc70289b7ec6eaa127fad4ef308504881d05d9d4d039e6db99e51fa27cf8c4ac5665f4292244432aff97ab9423a7fc93a039655b59c38f0ccc92ffeff47d85845dd16fa87e4ffe2ce6e0a30143144e0811a1f7537e82bd3af2352ad7d2bbeb86d391"
 	v := 0
-	for j in 0..8 { v = v * 16 + __json_hex(t[i * 8 + j]) }
+	for j in 0..8 {
+		c := int(t[i * 8 + j])
+		// '0' to '9' and 'a' to 'f'
+		if c > 57 { c -= 39 }
+		v = v * 16 + c - 48
+	}
 	return v
 }

@@ -165,10 +165,11 @@ fn _who(r Rom) ! {
 	r.id = -1
 	flags := 0
 	count := 0
-	if a := ask(r, _SECURITY, [], 20, 1000) {
-		r.id = get_u32_le(a.data, 12)
-		flags = get_u32_le(a.data, 0)
-		count = int(a.data[4])
+	known := ask(r, _SECURITY, [], 20, 1000) catch e { Answer{data: []} }
+	if len(known.data) > 0 {
+		r.id = get_u32_le(known.data, 12)
+		flags = get_u32_le(known.data, 0)
+		count = int(known.data[4])
 	} else {
 		// Older ones do not know the question, but have a word of their own in the ROM.
 		word := read_reg(r, 0x40001000)?
