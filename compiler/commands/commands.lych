@@ -46,7 +46,7 @@ fn usage() str {
   upgrade [--force]           replace this lychee with the latest release
 options, right after the command:
   --json                      diagnostics as JSON lines
-  --target windows|linux|linux-arm64|wasm|esp32c3|esp32s3  the system; default: this one"
+  --target windows|linux|linux-arm64|wasm|android|esp32c3|esp32s3  the system; default: this one"
 }
 
 // ---- where things are ----
@@ -354,6 +354,8 @@ struct Args {
 	cmd str
 	linux bool
 	wasm bool
+	// that module goes into an app for Android
+	android bool
 	chip bool
 	arm bool
 	// that chip is the ESP32-S3
@@ -390,13 +392,14 @@ fn lyc_args() Args {
 			remove(all, k + 1)
 		}
 		remove(all, k)
-		if value != "windows" && value != "linux" && value != "linux-arm64" && value != "wasm" && value != "esp32c3" && value != "esp32s3" {
-			error("unknown target '${value}'; use `--target windows`, `--target linux`, `--target linux-arm64`, `--target wasm`, `--target esp32c3` or `--target esp32s3`")
+		if value != "windows" && value != "linux" && value != "linux-arm64" && value != "wasm" && value != "android" && value != "esp32c3" && value != "esp32s3" {
+			error("unknown target '${value}'; use `--target windows`, `--target linux`, `--target linux-arm64`, `--target wasm`, `--target android`, `--target esp32c3` or `--target esp32s3`")
 			exit(1)
 		}
 		o.arm = value == "linux-arm64"
 		o.linux = value == "linux" || o.arm
-		o.wasm = value == "wasm"
+		o.android = value == "android"
+		o.wasm = value == "wasm" || o.android
 		o.chip = starts_with(value, "esp32")
 		o.s3 = value == "esp32s3"
 	}
@@ -434,7 +437,7 @@ fn out_name(path str, o Args) str {
 	dot := len(name) - 1
 	while dot > 0 && name[dot] != '.' { dot -= 1 }
 	if dot > 0 { name = name[..dot] }
-	if o.wasm { name = "${name}.wasm" } else if o.chip { name = "${name}.bin" } else if !o.linux { name = "${name}.exe" }
+	if o.android { name = "${name}.apk" } else if o.wasm { name = "${name}.wasm" } else if o.chip { name = "${name}.bin" } else if !o.linux { name = "${name}.exe" }
 	return path[..at] + name
 }
 
@@ -457,6 +460,7 @@ fn build(o Args) int {
 	job := lyc_job(o, mode)
 	job.last = Held{}
 	if bytes := compile(path, job) {
+		if o.android { return build_android(path, bytes, out) }
 		if o.wasm {
 			write_wasm(bytes, out) catch e {
 				error(e)
@@ -580,6 +584,10 @@ fn lyc_main(o Args) int {
 	if o.cmd == "dev" { return dev_command(o) }
 	if o.rest[0] == "--record" && (o.cmd == "run" || o.cmd == "test") { return rc_run(o) }
 	path := o.rest[0]
+	if o.android && (o.cmd == "run" || o.cmd == "test") {
+		error("an app runs on a phone: `lychee build --target android ${path}` writes it; `lychee ${o.cmd} --target wasm ${path}` runs the same program here")
+		return 1
+	}
 	if o.cmd == "summary" { return summary(o, path) }
 	if o.cmd == "build" { return build(o) }
 	if o.cmd == "run" {

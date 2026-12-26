@@ -1,0 +1,97 @@
+// The archive of an app: a zip whose plain files begin at round addresses, so that Android can use them where they are.
+//
+// Every date in it is the same one, so equal programs give equal files.
+
+import "std/compress"
+
+struct Entry {
+	name str
+	data str
+	// 0 to press it, else how round its place must be: 4 bytes, or 16384 for a native library
+	round int
+}
+
+struct Archive {
+	files []byte
+	list []byte
+	count int
+}
+
+fn crc_table() []int {
+	out := make([]int, 256)
+	for i in 0..256 {
+		c := i
+		for k in 0..8 {
+			if c & 1 == 1 { c = (c >> 1) ^ 0xEDB88320 } else { c = c >> 1 }
+		}
+		out[i] = c
+	}
+	return out
+}
+
+fn crc32(table []int, data str) int {
+	c := 0xFFFFFFFF
+	for b in bytes(data) { c = table[(c ^ int(b)) & 255] ^ (c >> 8) }
+	return c ^ 0xFFFFFFFF
+}
+
+fn archive(entries []Entry) Archive {
+	a := Archive{}
+	table := crc_table()
+	for e in entries {
+		data := e.data
+		method := 0
+		if e.round == 0 {
+			pressed := deflate(e.data)
+			if len(pressed) < len(e.data) {
+				data = pressed
+				method = 8
+			}
+		}
+		at := len(a.files)
+		extra := []
+		if e.round > 0 {
+			// The field that says how round the place is, with zeros up to there.
+			start := at + 30 + len(e.name) + 6
+			gap := (e.round - start % e.round) % e.round
+			le(extra, 0xD935, 2)
+			le(extra, 2 + gap, 2)
+			le(extra, e.round, 2)
+			zeros(extra, gap)
+		}
+		// Version 2.0, names in UTF-8, 1 January 1981.
+		common := []
+		for v in [20, 0x800, method, 0, 0x221] { le(common, v, 2) }
+		for v in [crc32(table, e.data), len(data), len(e.data)] { le(common, v, 4) }
+		le(common, len(e.name), 2)
+
+		push(a.files, "PK\x03\x04")
+		append(a.files, common...)
+		le(a.files, len(extra), 2)
+		push(a.files, e.name)
+		append(a.files, extra...)
+		push(a.files, data)
+
+		push(a.list, "PK\x01\x02")
+		le(a.list, 20, 2)
+		append(a.list, common...)
+		zeros(a.list, 12)
+		le(a.list, at, 4)
+		push(a.list, e.name)
+		a.count += 1
+	}
+	return a
+}
+
+// The end of the archive, for a list that begins at `at`.
+fn ending(a Archive, at int) []byte {
+	out := []
+	push(out, "PK\x05\x06")
+	le(out, 0, 4)
+	le(out, a.count, 2)
+	le(out, a.count, 2)
+	le(out, len(a.list), 4)
+	le(out, at, 4)
+	le(out, 0, 2)
+	return out
+}

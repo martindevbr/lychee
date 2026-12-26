@@ -1,0 +1,117 @@
+// Puts an app on a phone or an emulator that `adb` sees, uses it, and reads in its log what happened.
+//   lychee run tests/tools/android.lych LYCHEE OUT        LYCHEE is the compiler to try; pictures and the log go to OUT
+//
+// It needs adb in the path, and LYCHEE_ANDROID_KEY, so that no key is made in the directory of
+// the user.
+
+import "std/fs"
+
+const ID = "org.lychee.trial"
+const SOURCE = "tests/android/app.lych"
+
+struct Trial { failed int  out str }
+
+fn adb(words []str) str {
+	line := ["adb"]
+	append(line, words...)
+	r := run(line, RunOptions{timeout: 120000}) or return ""
+	return r.out + r.err
+}
+
+fn check(t Trial, what str, ok bool, seen str) {
+	if ok {
+		println("ok      ${what}")
+		return
+	}
+	println("FAILED  ${what}: ${seen}")
+	t.failed += 1
+}
+
+fn log() str {
+	return adb(["logcat", "-d", "-v", "brief"])
+}
+
+// Waits up to 60 seconds for a line of the app.
+fn said(t Trial, text str) {
+	for i in 0..60 {
+		if contains(log(), "TRIAL ${text}") {
+			check(t, text, true, "")
+			return
+		}
+		sleep(1000)
+	}
+	check(t, text, false, join(filter(lines(log()), l => contains(l, "TRIAL ")), " / "))
+}
+
+fn picture(t Trial, name str) {
+	adb(["shell", "screencap", "-p", "/data/local/tmp/s.png"])
+	adb(["pull", "/data/local/tmp/s.png", path_join(t.out, "${name}.png")])
+}
+
+fn build(lychee str, key str, out str) ! {
+	r := run([lychee, "build", "--target", "android", SOURCE, "-o", out], RunOptions{env: {"LYCHEE_ANDROID_KEY": key}})?
+	print(r.out + r.err)
+	if r.code != 0 { fail "cannot build ${SOURCE}" }
+}
+
+fn main() ! {
+	if env("LYCHEE_ANDROID_KEY") == none { fail "set LYCHEE_ANDROID_KEY to a file for the trial" }
+	lychee := args()[0]
+	t := Trial{out: args()[1]}
+	make_dir(t.out)?
+	app := path_join(t.out, "trial.apk")
+	other := path_join(t.out, "other.apk")
+	build(lychee, env("LYCHEE_ANDROID_KEY") or "", app)?
+	build(lychee, path_join(t.out, "other.key"), other)?
+
+	adb(["uninstall", ID])
+	adb(["logcat", "-c"])
+	seen := adb(["install", app])
+	check(t, "it installs", contains(seen, "Success"), seen)
+	seen = adb(["shell", "am", "start", "-W", "-n", "${ID}/lychee.app.Main"])
+	check(t, "it starts", contains(seen, "Status: ok"), seen)
+	said(t, "kept []")
+	said(t, "packed file 200 packed")
+	said(t, "absent file 404")
+	said(t, "hidden file 404")
+	said(t, "outside 0")
+	picture(t, "1-start")
+
+	size := split(trim(split(adb(["shell", "wm", "size"]), ":")[1]), "x")
+	x := (parse_int(size[0])?) / 2
+	y := (parse_int(trim(size[1]))?) / 2
+	adb(["shell", "input", "tap", str(x), str(y)])
+	said(t, "pressed 1")
+	said(t, "place [/page/1]")
+	picture(t, "2-pressed")
+	adb(["logcat", "-c"])
+	adb(["shell", "input", "keyevent", "BACK"])
+	said(t, "place []")
+	adb(["shell", "settings", "put", "system", "accelerometer_rotation", "0"])
+	adb(["shell", "settings", "put", "system", "user_rotation", "1"])
+	sleep(3000)
+	picture(t, "3-turned")
+	check(t, "it stays when the screen turns", !contains(log(), "TRIAL kept"), "it began again")
+	adb(["shell", "settings", "put", "system", "user_rotation", "0"])
+	sleep(2000)
+	adb(["shell", "input", "keyevent", "BACK"])
+	sleep(2000)
+	seen = adb(["shell", "dumpsys", "activity", "activities"])
+	top := filter(lines(seen), l => contains(l, "ResumedActivity"))
+	check(t, "back on the first page leaves", len(top) > 0 && !contains(join(top, " "), ID), join(top, " / "))
+
+	seen = adb(["install", "-r", other])
+	check(t, "another key cannot take its place", contains(seen, "INSTALL_FAILED_UPDATE_INCOMPATIBLE"), seen)
+	seen = adb(["install", "-r", app])
+	check(t, "the same key can", contains(seen, "Success"), seen)
+	adb(["logcat", "-c"])
+	adb(["shell", "am", "start", "-W", "-n", "${ID}/lychee.app.Main"])
+	said(t, "kept [yes]")
+	seen = adb(["shell", "dumpsys", "package", ID])
+	check(t, "no permission", !contains(seen, "android.permission.INTERNET"), "it has one")
+	check(t, "version", contains(seen, "versionName=1.2.3") && contains(seen, "versionCode=1002003"), "another one")
+	all := log()
+	check(t, "no error of the system", !contains(all, "VerifyError") && !contains(all, "FATAL EXCEPTION"), "see log.txt")
+	write_file(path_join(t.out, "log.txt"), all)?
+	if t.failed > 0 { fail "${t.failed} failed" }
+}

@@ -1,0 +1,98 @@
+// `build --target android`: the page of a program as an app for a phone, signed with the key of its maker.
+
+import "std/fs"
+import "../android"
+import "../load"
+import "../paths"
+
+// Where the key is: $LYCHEE_ANDROID_KEY, else in the directory that Lychee has in the user's own.
+fn key_file() str {
+	named := env("LYCHEE_ANDROID_KEY") or ""
+	if named != "" { return named }
+	if os_name() == "windows" {
+		if p := env("LOCALAPPDATA") { return paths.px_join(paths.px_join(p, "lychee"), "android.key") }
+	}
+	return paths.px_join(paths.px_join(env("HOME") or (env("USERPROFILE") or "."), ".lychee"), "android.key")
+}
+
+struct Held_key {
+	signer android.Signer
+	// where it was written just now, "" when it was there before
+	made str
+}
+
+// The key of this user, made at the first use. A file that is there is never written.
+fn app_key() !Held_key {
+	path := key_file()
+	if file_exists(path) {
+		text := read_file(path) catch e { fail "cannot read the key ${path}: ${last_error()}" }
+		return Held_key{signer: android.read_signer(text) catch e { fail "the key ${path} cannot be used: ${e}" }}
+	}
+	s := android.new_signer()?
+	paths.make_dirs(paths.dir(path)) catch e { fail "cannot make the directory of the key ${path}: ${e}" }
+	// Empty first, and only its owner's, before there is something to read. On Windows the
+	// directory of the user is his alone already.
+	write_file(path, "") catch e { fail "cannot write the key ${path}: ${last_error()}" }
+	if os_name() != "windows" { chmod(path, 384)? }
+	write_file(path, android.signer_text(s)?) catch e { fail "cannot write the key ${path}: ${last_error()}" }
+	return Held_key{signer: s, made: path}
+}
+
+// Puts the module into an app. Returns the exit code.
+fn build_android(path str, module []byte, out str) int {
+	report := []
+	bytes := app(path, module, report) catch e {
+		error(e)
+		return 1
+	}
+	write_file(out, str(bytes)) catch e {
+		error("cannot write ${out}: ${last_error()}")
+		return 1
+	}
+	println("${replace(out, "\\", "/")} (${len(bytes)} bytes)")
+	for line in report { println("  ${line}") }
+	return 0
+}
+
+fn app(path str, module []byte, report []str) ![]byte {
+	name := paths.px_base(path)
+	if ends_with(name, ".lych") { name = name[..len(name) - 5] }
+	root := load.find_root(paths.dir(path))
+	version := ""
+	lines_ := []
+	if root != "" {
+		p := load.load_project(root)?
+		version = p.manifest.version
+		lines_ = p.manifest.app
+	}
+	a := android.settings(name, version, lines_) catch e { fail "lychee.mod: ${e}" }
+	taken := android.Packed{files: {}}
+	if a.files != "" {
+		dir := paths.px_join(root, a.files)
+		if !is_dir(dir) { fail "lychee.mod: `app files ${a.files}` is not a directory" }
+		android.collect(dir, "", taken) catch e { fail "cannot read the files of ${dir}: ${e}" }
+		append(report, "${len(taken.files)} files of ${a.files}")
+		if len(taken.left) > 0 { append(report, "left out: ${join(taken.left, ", ")}") }
+	}
+	taken.files["${name}.js"] = loader_text(module)
+	taken.files["${name}.wasm"] = str(module)
+	if !has(taken.files, "index.html") {
+		taken.files["index.html"] = android.page(a, "${name}.js", contains(str(module), "\x06lychee\x03run"))
+	}
+	icon := ""
+	if a.icon != "" {
+		icon = read_file(paths.px_join(root, a.icon)) catch e { fail "cannot read the icon ${a.icon}: ${last_error()}" }
+		if !android.is_png(icon) { fail "the icon ${a.icon} is not a PNG" }
+	}
+	k := app_key()?
+	bytes := android.apk(a, taken.files, icon, k.signer)?
+	append(report, "${a.id}, version ${a.version}, ${may(a)}")
+	if !any(lines_, l => starts_with(l, "id ")) { append(report, "give it a name of its own before others get it: `app id br.com.example.${name}` in lychee.mod; it can never change") }
+	if k.made != "" { append(report, "made your key ${replace(k.made, "\\", "/")}: keep a copy, because without it nobody can update the app") }
+	return bytes
+}
+
+fn may(a android.App) str {
+	if a.internet { return "may use the internet" }
+	return "no permissions"
+}

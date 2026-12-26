@@ -1,0 +1,516 @@
+// A small assembler for Android's bytecode: classes written as lines of text to the bytes of a classes.dex.
+//
+// Only what the shell of an app needs (shell.lych). The lines look like those that other tools
+// for this bytecode show, so they can be compared with what `dexdump -d` prints:
+//   .class NAME SUPERCLASS          types as the format writes them, Landroid/app/Activity;
+//   .field NAME TYPE
+//   .method direct|virtual NAME(TYPES)TYPE REGISTERS       public; `direct` for a constructor
+//   :label      .catch TYPE :from :to :handler             one for each method, after its code
+
+// The tables of the file. In the first pass over the text they fill, in the second they are
+// sorted and a name stands for its place.
+struct Dex {
+	filling bool
+	strings map[str]int
+	types map[str]int
+	protos map[str]int
+	fields map[str]int
+	methods map[str]int
+}
+
+struct Method {
+	key str
+	direct bool
+	registers int
+	// how many registers the parameters take, `this` included, and the most that a call gives
+	ins int
+	outs int
+	code []int
+	labels map[str]int
+	tried []str
+}
+
+struct Class {
+	name str
+	parent str
+	fields []str
+	methods []Method
+}
+
+// Appends the lowest n bytes of v, the lowest first.
+fn le(out []byte, v int, n int) {
+	for i in 0..n { append(out, byte((v >> (i * 8)) & 255)) }
+}
+
+// Writes n bytes of v over those at `at`.
+fn put_le(out []byte, at int, v int, n int) {
+	for i in 0..n { out[at + i] = byte((v >> (i * 8)) & 255) }
+}
+
+// Appends the 4 bytes of v, the highest first.
+fn be(out []byte, v int) {
+	for i in 0..4 { append(out, byte((v >> (24 - i * 8)) & 255)) }
+}
+
+// Small numbers as bytes.
+fn raw(xs []int) []byte {
+	return map(xs, x => byte(x))
+}
+
+fn zeros(out []byte, n int) {
+	for i in 0..n { append(out, 0) }
+}
+
+fn pad_to(out []byte, n int) {
+	while len(out) % n != 0 { append(out, 0) }
+}
+
+// A number in groups of 7 bits, the lowest first.
+fn uleb(out []byte, v int) {
+	while v > 127 {
+		append(out, byte((v & 127) | 128))
+		v = v >> 7
+	}
+	append(out, byte(v))
+}
+
+// The types in a row of them, "ILjava/lang/String;[B".
+fn type_list(text str) []str {
+	out := []
+	at := 0
+	while at < len(text) {
+		end := at
+		while text[end] == '[' { end += 1 }
+		if text[end] == 'L' { end = find_from(text, ";", end) }
+		append(out, text[at..end + 1])
+		at = end + 1
+	}
+	return out
+}
+
+fn params(proto str) []str {
+	return type_list(proto[1..find(proto, ")")])
+}
+
+fn result(proto str) str {
+	return proto[find(proto, ")") + 1..]
+}
+
+fn string_at(d Dex, s str) int {
+	if d.filling { d.strings[s] = 0 }
+	return d.strings[s]
+}
+
+fn type_at(d Dex, t str) int {
+	string_at(d, t)
+	if d.filling { d.types[t] = 0 }
+	return d.types[t]
+}
+
+// A signature with every class as L, the way the format wants it a second time.
+fn shorty(proto str) str {
+	out := ""
+	for t in type_list("${result(proto)}${join(params(proto), "")}") {
+		if starts_with(t, "[") { out += "L" } else { out += t[..1] }
+	}
+	return out
+}
+
+fn proto_at(d Dex, p str) int {
+	string_at(d, shorty(p))
+	type_at(d, result(p))
+	for t in params(p) { type_at(d, t) }
+	if d.filling { d.protos[p] = 0 }
+	return d.protos[p]
+}
+
+// The parts of "Lx/Y;->name(I)V" or "Lx/Y;->name:I".
+struct Member {
+	owner str
+	name str
+	sort str
+}
+
+fn member(key str) Member {
+	at := find(key, "->")
+	rest := key[at + 2..]
+	cut := find(rest, "(")
+	if cut < 0 {
+		cut = find(rest, ":")
+		return Member{owner: key[..at], name: rest[..cut], sort: rest[cut + 1..]}
+	}
+	return Member{owner: key[..at], name: rest[..cut], sort: rest[cut..]}
+}
+
+fn field_at(d Dex, key str) int {
+	m := member(key)
+	type_at(d, m.owner)
+	string_at(d, m.name)
+	type_at(d, m.sort)
+	if d.filling { d.fields[key] = 0 }
+	return d.fields[key]
+}
+
+fn method_at(d Dex, key str) int {
+	m := member(key)
+	type_at(d, m.owner)
+	string_at(d, m.name)
+	proto_at(d, m.sort)
+	if d.filling { d.methods[key] = 0 }
+	return d.methods[key]
+}
+
+// Whether a comes before b in the table of signatures: by the result, then by the parameters.
+fn proto_less(a str, b str) bool {
+	if result(a) != result(b) { return result(a) < result(b) }
+	x := params(a)
+	y := params(b)
+	for i in 0..min(len(x), len(y)) {
+		if x[i] != y[i] { return x[i] < y[i] }
+	}
+	return len(x) < len(y)
+}
+
+fn member_less(a str, b str) bool {
+	x := member(a)
+	y := member(b)
+	if x.owner != y.owner { return x.owner < y.owner }
+	if x.name != y.name { return x.name < y.name }
+	if starts_with(x.sort, "(") { return proto_less(x.sort, y.sort) }
+	return x.sort < y.sort
+}
+
+fn numbered(m map[str]int, less fn(str, str) bool) map[str]int {
+	names := keys(m)
+	sort(names, less)
+	out := {}
+	for i, n in names { out[n] = i }
+	return out
+}
+
+// ---- code ----
+
+fn register(m Method, word str) int {
+	n := parse_int(word[1..]) or -1
+	if starts_with(word, "p") { n += m.registers - m.ins }
+	assert n >= 0 && n < m.registers
+	return n
+}
+
+// How far a label is from the instruction at `from`, in the units of 16 bits that code counts in.
+fn jump(d Dex, m Method, label str, from int) int {
+	if d.filling { return 0 }
+	return (m.labels[label] - from) & 0xFFFF
+}
+
+const CALLS = ["invoke-virtual", "invoke-super", "invoke-direct", "invoke-static", "invoke-interface"]
+
+// One instruction, at the end of the code of m.
+fn assemble(d Dex, m Method, line str) {
+	w := split(line, " ")
+	op := w[0]
+	c := m.code
+	at := len(c)
+	if op == "return-void" {
+		append(c, 0x0E)
+	} else if op == "const/4" {
+		append(c, 0x12 | (register(m, w[1]) << 8) | ((parse_int(w[2]) or 0) << 12))
+	} else if op == "const" {
+		v := parse_int(w[2]) or 0
+		append(c, [0x14 | (register(m, w[1]) << 8), v & 0xFFFF, (v >> 16) & 0xFFFF]...)
+	} else if op == "const-string" {
+		append(c, [0x1A | (register(m, w[1]) << 8), string_at(d, join(w[2..], " "))]...)
+	} else if op == "new-instance" {
+		append(c, [0x22 | (register(m, w[1]) << 8), type_at(d, w[2])]...)
+	} else if op == "new-array" {
+		append(c, [0x23 | (register(m, w[1]) << 8) | (register(m, w[2]) << 12), type_at(d, w[3])]...)
+	} else if op == "iget-object" || op == "iput-object" {
+		code := 0x54
+		if op == "iput-object" { code = 0x5B }
+		append(c, [code | (register(m, w[1]) << 8) | (register(m, w[2]) << 12), field_at(d, w[3])]...)
+	} else if op == "goto" {
+		append(c, [0x29, jump(d, m, w[1], at)]...)
+	} else if op == "if-eqz" {
+		append(c, [0x38 | (register(m, w[1]) << 8), jump(d, m, w[2], at)]...)
+	} else if op == "if-nez" {
+		append(c, [0x39 | (register(m, w[1]) << 8), jump(d, m, w[2], at)]...)
+	} else if op == "move-object" {
+		append(c, 0x07 | (register(m, w[1]) << 8) | (register(m, w[2]) << 12))
+	} else if op == "invoke-direct/range" {
+		// the first register, how many, the method
+		n := parse_int(w[2]) or 0
+		m.outs = max(m.outs, n)
+		append(c, [0x76 | (n << 8), method_at(d, w[3]), register(m, w[1])]...)
+	} else if contains(CALLS, op) {
+		regs := map(w[1..len(w) - 1], r => register(m, r))
+		n := len(regs)
+		m.outs = max(m.outs, n)
+		while len(regs) < 5 { append(regs, 0) }
+		kind := 0
+		while CALLS[kind] != op { kind += 1 }
+		append(c, [(0x6E + kind) | (regs[4] << 8) | (n << 12), method_at(d, w[len(w) - 1]), regs[0] | (regs[1] << 4) | (regs[2] << 8) | (regs[3] << 12)]...)
+	} else {
+		codes := {"move-result": 0x0A, "move-result-object": 0x0C, "move-exception": 0x0D, "return": 0x0F, "return-object": 0x11}
+		append(c, codes[op] | (register(m, w[1]) << 8))
+	}
+}
+
+// Reads the text once. `before` is what the pass before gave, whose labels are known.
+fn read(d Dex, text str, before []Class) []Class {
+	out := []
+	for raw in split(text, "\n") {
+		line := trim(raw)
+		if line == "" || starts_with(line, "#") { continue }
+		w := split(line, " ")
+		if w[0] == ".class" {
+			type_at(d, w[1])
+			type_at(d, w[2])
+			append(out, Class{name: w[1], parent: w[2]})
+			continue
+		}
+		cls := out[len(out) - 1]
+		if w[0] == ".field" {
+			key := "${cls.name}->${w[1]}:${w[2]}"
+			field_at(d, key)
+			append(cls.fields, key)
+			continue
+		}
+		if w[0] == ".method" {
+			key := "${cls.name}->${w[2]}"
+			method_at(d, key)
+			m := Method{key: key, direct: w[1] == "direct", registers: parse_int(w[3]) or 0, ins: 1 + len(params(member(key).sort))}
+			if len(before) > 0 { m.labels = before[len(out) - 1].methods[len(cls.methods)].labels }
+			append(cls.methods, m)
+			continue
+		}
+		m := cls.methods[len(cls.methods) - 1]
+		if w[0] == ".catch" {
+			type_at(d, w[1])
+			m.tried = w[1..]
+		} else if starts_with(line, ":") {
+			m.labels[line] = len(m.code)
+		} else {
+			assemble(d, m, line)
+		}
+	}
+	return out
+}
+
+// ---- the file ----
+
+struct Section {
+	kind int
+	count int
+	at int
+}
+
+fn code_item(d Dex, m Method) []byte {
+	out := []
+	le(out, m.registers, 2)
+	le(out, m.ins, 2)
+	le(out, m.outs, 2)
+	le(out, min(len(m.tried), 1), 2)
+	le(out, 0, 4)
+	le(out, len(m.code), 4)
+	for v in m.code { le(out, v, 2) }
+	if len(m.tried) > 0 {
+		pad_to(out, 4)
+		from := m.labels[m.tried[1]]
+		le(out, from, 4)
+		le(out, m.labels[m.tried[2]] - from, 2)
+		// One list of handlers, at byte 1 of the lists: one type and its place.
+		le(out, 1, 2)
+		append(out, raw([1, 1])...)
+		uleb(out, type_at(d, m.tried[0]))
+		uleb(out, m.labels[m.tried[3]])
+	}
+	pad_to(out, 4)
+	return out
+}
+
+fn members(d Dex, out []byte, keys_ []str, places map[str]int, code map[str]int) {
+	last := 0
+	for k in keys_ {
+		uleb(out, places[k] - last)
+		last = places[k]
+		if has(code, k) {
+			// public, and `constructor`
+			if member(k).name == "<init>" { uleb(out, 0x10001) } else { uleb(out, 1) }
+			uleb(out, code[k])
+		} else {
+			uleb(out, 1)
+		}
+	}
+}
+
+// The bytes of a classes.dex, version 035, which every Android reads. The texts are ASCII.
+fn dex(text str) []byte {
+	d := Dex{filling: true}
+	first := read(d, text, [])
+	d.filling = false
+	d.strings = numbered(d.strings, (a, b) => a < b)
+	d.types = numbered(d.types, (a, b) => a < b)
+	d.protos = numbered(d.protos, proto_less)
+	d.fields = numbered(d.fields, member_less)
+	d.methods = numbered(d.methods, member_less)
+	classes := read(d, text, first)
+
+	parts := []
+	out := make([]byte, 0x70)
+	append(parts, Section{kind: 0, count: 1})
+	strings_at := len(out)
+	append(parts, Section{kind: 1, count: len(d.strings), at: strings_at})
+	for s in keys(d.strings) { le(out, 0, 4) }
+	append(parts, Section{kind: 2, count: len(d.types), at: len(out)})
+	for t in keys(d.types) { le(out, d.strings[t], 4) }
+	protos_at := len(out)
+	append(parts, Section{kind: 3, count: len(d.protos), at: protos_at})
+	for p in keys(d.protos) {
+		le(out, d.strings[shorty(p)], 4)
+		le(out, d.types[result(p)], 4)
+		le(out, 0, 4)
+	}
+	if len(d.fields) > 0 { append(parts, Section{kind: 4, count: len(d.fields), at: len(out)}) }
+	for f in keys(d.fields) {
+		m := member(f)
+		le(out, d.types[m.owner], 2)
+		le(out, d.types[m.sort], 2)
+		le(out, d.strings[m.name], 4)
+	}
+	append(parts, Section{kind: 5, count: len(d.methods), at: len(out)})
+	for f in keys(d.methods) {
+		m := member(f)
+		le(out, d.types[m.owner], 2)
+		le(out, d.protos[m.sort], 2)
+		le(out, d.strings[m.name], 4)
+	}
+	classes_at := len(out)
+	append(parts, Section{kind: 6, count: len(classes), at: classes_at})
+	for c in classes {
+		for v in [d.types[c.name], 1, d.types[c.parent], 0, 0xFFFFFFFF, 0, 0, 0] { le(out, v, 4) }
+	}
+	data_at := len(out)
+
+	codes := {}
+	append(parts, Section{kind: 0x2001, count: 0, at: len(out)})
+	for c in classes {
+		for m in c.methods {
+			codes[m.key] = len(out)
+			append(out, code_item(d, m)...)
+		}
+	}
+	parts[len(parts) - 1].count = len(codes)
+	lists := make(map[str]int)
+	for p in keys(d.protos) {
+		given := params(p)
+		if len(given) == 0 { continue }
+		row := join(given, "")
+		if !has(lists, row) {
+			pad_to(out, 4)
+			lists[row] = len(out)
+			le(out, len(given), 4)
+			for t in given { le(out, d.types[t], 2) }
+		}
+		put_le(out, protos_at + d.protos[p] * 12 + 8, lists[row], 4)
+	}
+	if len(lists) > 0 { append(parts, Section{kind: 0x1001, count: len(lists), at: min_of(map(keys(lists), k => lists[k]))}) }
+	append(parts, Section{kind: 0x2002, count: len(d.strings), at: len(out)})
+	for s, i in d.strings {
+		put_le(out, strings_at + i * 4, len(out), 4)
+		uleb(out, len(s))
+		push(out, s)
+		append(out, 0)
+	}
+	append(parts, Section{kind: 0x2000, count: len(classes), at: len(out)})
+	for i, c in classes {
+		put_le(out, classes_at + i * 32 + 24, len(out), 4)
+		direct := map(filter(c.methods, m => m.direct), m => m.key)
+		virtual := map(filter(c.methods, m => !m.direct), m => m.key)
+		sort(direct, member_less)
+		sort(virtual, member_less)
+		sort(c.fields, member_less)
+		for n in [0, len(c.fields), len(direct), len(virtual)] { uleb(out, n) }
+		members(d, out, c.fields, d.fields, {})
+		members(d, out, direct, d.methods, codes)
+		members(d, out, virtual, d.methods, codes)
+	}
+	pad_to(out, 4)
+	map_at := len(out)
+	append(parts, Section{kind: 0x1000, count: 1, at: map_at})
+	le(out, len(parts), 4)
+	for p in parts {
+		le(out, p.kind, 4)
+		le(out, p.count, 4)
+		le(out, p.at, 4)
+	}
+
+	head := []
+	push(head, "dex\n035\x00")
+	zeros(head, 24)
+	for v in [len(out), 0x70, 0x12345678, 0, 0, map_at] { le(head, v, 4) }
+	for kind in 1..7 {
+		found := filter(parts, p => p.kind == kind)
+		if len(found) == 0 { le(head, 0, 8) } else {
+			le(head, found[0].count, 4)
+			le(head, found[0].at, 4)
+		}
+	}
+	le(head, len(out) - data_at, 4)
+	le(head, data_at, 4)
+	for i, b in head { out[i] = b }
+	for i, b in sha1(out[32..]) { out[12 + i] = b }
+	put_le(out, 8, adler32(out[12..]), 4)
+	return out
+}
+
+fn adler32(data []byte) int {
+	a := 1
+	b := 0
+	for x in data {
+		a = (a + x) % 65521
+		b = (b + a) % 65521
+	}
+	return (b << 16) | a
+}
+
+// SHA-1, which the format wants as a name for the file. It protects nothing; the signature of
+// the APK does, with SHA-256.
+fn sha1(data []byte) []byte {
+	m := data[..]
+	append(m, 128)
+	while len(m) % 64 != 56 { append(m, 0) }
+	for i in 0..8 { append(m, byte(((len(data) * 8) >> (56 - i * 8)) & 255)) }
+	h := [0x67452301, 0xEFCDAB89, 0x98BADCFE, 0x10325476, 0xC3D2E1F0]
+	w := make([]int, 80)
+	at := 0
+	while at < len(m) {
+		for i in 0..16 { w[i] = (m[at + i * 4] << 24) | (m[at + i * 4 + 1] << 16) | (m[at + i * 4 + 2] << 8) | m[at + i * 4 + 3] }
+		for i in 16..80 { w[i] = turned(w[i - 3] ^ w[i - 8] ^ w[i - 14] ^ w[i - 16], 1) }
+		v := h[..]
+		for i in 0..80 {
+			f := (v[1] & v[2]) | ((v[1] ^ 0xFFFFFFFF) & v[3])
+			k := 0x5A827999
+			if i >= 60 {
+				f = v[1] ^ v[2] ^ v[3]
+				k = 0xCA62C1D6
+			} else if i >= 40 {
+				f = (v[1] & v[2]) | (v[1] & v[3]) | (v[2] & v[3])
+				k = 0x8F1BBCDC
+			} else if i >= 20 {
+				f = v[1] ^ v[2] ^ v[3]
+				k = 0x6ED9EBA1
+			}
+			t := (turned(v[0], 5) + f + v[4] + k + w[i]) & 0xFFFFFFFF
+			v = [t, v[0], turned(v[1], 30), v[2], v[3]]
+		}
+		for i in 0..5 { h[i] = (h[i] + v[i]) & 0xFFFFFFFF }
+		at += 64
+	}
+	out := []
+	for x in h { be(out, x) }
+	return out
+}
+
+fn turned(x int, n int) int {
+	return ((x << n) | (x >> (32 - n))) & 0xFFFFFFFF
+}

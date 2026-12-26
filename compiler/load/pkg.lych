@@ -28,6 +28,8 @@ struct Manifest {
 	// the oldest compiler that builds the project
 	lychee str
 	requires []Require
+	// the lines about an app for a phone, without their first word
+	app []str
 }
 
 struct Locked {
@@ -57,12 +59,14 @@ fn parse_manifest(text str) !Manifest {
 			m.version = w[1]
 		} else if len(w) == 2 && w[0] == "lychee" {
 			m.lychee = w[1]
+		} else if len(w) > 1 && w[0] == "app" {
+			append(m.app, join(w[1..], " "))
 		} else if len(w) == 3 && w[0] == "require" {
 			append(m.requires, Require{path: w[1], version: w[2]})
 		} else if len(w) == 5 && w[0] == "require" && w[3] == "from" {
 			append(m.requires, Require{path: w[1], version: w[2], from: w[4]})
 		} else {
-			fail "line ${n + 1}: expected `name x`, `version x`, `lychee x` or `require path version [from source]`"
+			fail "line ${n + 1}: expected `name x`, `version x`, `lychee x`, `app key value` or `require path version [from source]`"
 		}
 	}
 	return m
@@ -74,6 +78,7 @@ fn write_manifest(m Manifest) str {
 	for word, value in head {
 		if value != "" { s += "${word} ${value}\n" }
 	}
+	for a in m.app { s += "app ${a}\n" }
 	for r in m.requires {
 		s = "${s}require ${r.path} ${r.version}"
 		if r.from != "" { s = "${s} from ${r.from}" }
