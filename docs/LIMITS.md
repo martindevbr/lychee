@@ -12,7 +12,7 @@ What can be tried on this page is tried on every change by [check_docs.lych](../
 ## Language
 
 - **One value per return and per assignment.** No `a, b = b, a` and no `fn f() (int, int)`. A `for` range goes up by one, and there is no `~`: write `x ^ -1`. On ten math problems this and the like make the Lychee solutions 9% longer than Python's ([docs/problems](problems)).
-- **Two number types**, `int` and `float`, of 64 bits, and `byte`. Big integers, fractions and decimals are in std/big and std/decimal, as functions: operators work on int and float only, and `${x}` shows the fields of a `Big`, not its digits.
+- **Two number types**, `int` and `float`, of 64 bits, and `byte`. Big integers, fractions and decimals are in std/big and std/decimal; operators work on int, float and `Decimal` only.
 - **Function literals copy what they capture.** A captured variable cannot be assigned inside the literal or after it (keep changing state in a struct field or a list). A literal that captures allocates one object each time it is created. A literal cannot call itself.
 - **Generic bodies are checked per use.** The body of a generic function is checked for each set of types it is called with, so a function that is never called is checked only in its signature, and an error can appear when a new type is used. There are no interfaces or declared constraints. Each instance is a copy of the code.
 - **A map literal evaluates its keys before its values.** `{f(): g(), h(): k()}` calls f, h, g, k. It shows only when they have effects on each other; everything else goes from left to right.

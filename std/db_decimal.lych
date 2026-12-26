@@ -1,0 +1,243 @@
+// Part of std/db: the order of values in a program that uses std/decimal, where 9.5 comes before 12.50 and both before
+// any text. The compiler takes f__exact for f there (compiler/check/call.lych). The file of a database is the same as
+// that of other programs: an index has whole numbers by value and all others as text, so a search between two values
+// reads those that look like numbers from the index and compares them.
+
+// The key of a number, -12.50 or 1.5e-7, whose byte order is the order of numbers: behind the 1 of all numbers 1 for a
+// negative one, 2 for zero, 3 for a positive one; how many digits stand before the point; the digits; an end below them.
+// None for a text that is not a number, 007 among them: that is a name.
+fn __db_number(v str) ?str {
+	n := len(v)
+	i := 0
+	if n > 0 && v[0] == '-' { i = 1 }
+	neg := i == 1
+	start := i
+	while i < n && is_digit(v[i]) { i += 1 }
+	if i == start || (v[start] == '0' && i > start + 1) { return none }
+	digits := v[start..i]
+	whole := i - start
+	if i < n && v[i] == '.' {
+		from := i + 1
+		i = from
+		while i < n && is_digit(v[i]) { i += 1 }
+		if i == from { return none }
+		digits += v[from..i]
+	}
+	if i < n {
+		if v[i] != 'e' || n - i > 7 { return none }
+		whole += parse_int(v[i + 1..]) or return none
+	}
+	from := 0
+	while from < len(digits) && digits[from] == '0' { from += 1 }
+	to := len(digits)
+	while to > from && digits[to - 1] == '0' { to -= 1 }
+	if from == to { return "\x01\x02" }
+	digits = digits[from..to]
+	whole -= from
+	if !neg { return "\x01\x03${__db_be64(whole + (1 << 40))}${digits}\x00" }
+	buf := bytes("\x01\x01${__db_be64((1 << 40) - whole)}")
+	for c in digits { append(buf, byte(255 - c)) }
+	append(buf, 255)
+	return str(buf)
+}
+
+// `cut` is as in __db_enc, and with the one of an index it is the key there.
+fn __db_enc__exact(v str, cut int) str {
+	if cut == __DB_IDX_TEXT { return __db_enc(v, cut) }
+	return __db_number(v) or __db_enc(v, cut)
+}
+
+fn __db_vcmp__exact(a str, b str) int {
+	if __db_is_int(a) && __db_is_int(b) { return __db_vcmp(a, b) }
+	if __db_number(a) == none && __db_number(b) == none { return __strcmp(a, b) }
+	return __strcmp(__db_enc__exact(a, 1 << 40), __db_enc__exact(b, 1 << 40))
+}
+
+// The whole part of a number, one further away from zero, or none when there is no number or it is long.
+fn __db_beside(v ?str) ?int {
+	s := v or return none
+	first := split(s, ".")[0]
+	if __db_number(s) == none || len(first) > 17 || contains(s, "e") { return none }
+	n := parse_int(first) or 0
+	if s[0] == '-' { return n - 1 }
+	return n + 1
+}
+
+// A search in an index between two values: whole numbers lie there by value, and the others are looked through.
+fn __db_walk_rows__exact(db Db, p int, lo str, hi str, rev bool, s DbScan, depth int) bool {
+	q := s.q
+	if s.index && __db_one_number(q) { return __db_walk_equal(db, s, rev) }
+	if !s.index || q.eq != none || q.prefix != none || (q.min == none && q.max == none) { return __db_walk_rows(db, p, lo, hi, rev, s, depth) }
+	pre := "i${q.table}\x00${q.where}\x00"
+	if m := q.min {
+		if __db_number(m) == none { return __db_walk_rows(db, p, lo, hi, rev, s, depth) }
+	}
+	from := "${pre}\x01"
+	to := "${pre}\x02"
+	if n := __db_beside(q.min) { from += __db_be64((n - 2) ^ (1 << 63)) }
+	if n := __db_beside(q.max) { to = "${pre}\x01${__db_be64((n + 2) ^ (1 << 63))}" }
+	if __db_among(db, s, from, to, len(pre)) { return true }
+	numbers := true
+	if m := q.max { numbers = __db_number(m) != none }
+	if numbers && q.max != none { return __db_among(db, s, "${pre}\x02-", "${pre}\x02:", len(pre)) }
+	return __db_among(db, s, "${pre}\x02", __db_after(pre), len(pre))
+}
+
+// Tests the entries of an index with lo <= key < hi, whose values begin at `at`. True when the scan has enough rows.
+fn __db_among(db Db, s DbScan, lo str, hi str, at int) bool {
+	while true {
+		items := __db_range(db, lo, hi, false, 1000)
+		for it in items {
+			k := it.key
+			if len(k) < at + 9 { __db_die(db, "damaged row key") }
+			// Behind a text stand 0 and 1; one that was cut is no number that fits here, so its row says more.
+			v := ""
+			if k[at] == 1 { v = str(__db_unbe64(k, at + 1) ^ (1 << 63)) } else if len(k) < at + 400 { v = k[at + 1..max(len(k) - 10, at + 1)] }
+			if v != "" && !__db_match_value__exact(s.q, v) && !contains(v, "\x00") { continue }
+			if __db_scan_entry(db, s, __db_unbe64(k, len(k) - 8)) { return true }
+		}
+		if len(items) < 1000 { return false }
+		lo = items[999].key + "\x00"
+	}
+	return false
+}
+
+fn __db_match_value__exact(q Query, v str) bool {
+	if __db_one_number(q) && (__db_number(v) != __db_number(q.min or "") || contains(v, "e")) { return false }
+	if lo := q.min {
+		if __db_vcmp__exact(v, lo) < 0 { return false }
+	}
+	if hi := q.max {
+		if __db_vcmp__exact(v, hi) > 0 { return false }
+	}
+	if e := q.eq {
+		if v != e { return false }
+	}
+	return starts_with(v, q.prefix or "")
+}
+
+// Sums are exact too. `names` has the sum of each group behind its name.
+fn __db_group_add__exact(g DbGroups, name str, v str) {
+	i := g.at[name] or -1
+	if i < 0 {
+		i = len(g.counts)
+		g.at[name] = i
+		append(g.names, name)
+		append(g.names, "0")
+		append(g.counts, 0)
+	}
+	g.counts[i] += 1
+	if v != "" { g.names[2 * i + 1] = __decimal_plus(g.names[2 * i + 1], v) }
+}
+
+fn __db_group_rows__exact(g DbGroups) []map[str]str {
+	if g.field == "" && len(g.names) == 0 {
+		__db_group_add__exact(g, "", "")
+		g.counts[0] = 0
+	}
+	out := []
+	for i, n in g.counts {
+		row := {"count": str(n)}
+		if g.field != "" { row[g.field] = g.names[2 * i] }
+		if g.sum != "" { row["sum"] = g.names[2 * i + 1] }
+		append(out, row)
+	}
+	return out
+}
+
+// ---- one amount, however it is written ----
+
+// `eq: price` with a Decimal (compiler/check/natural.lych): from this number to it.
+fn __db_equal(q Query, price str) Query {
+	q.min = price
+	q.max = price
+	return q
+}
+
+// Whether a query asks for one number. A row that writes it with an exponent, which no Decimal is written as, is another.
+fn __db_one_number(q Query) bool { return q.min != none && q.min == q.max && __db_number(q.min or "") != none && !contains(q.min or "", "e") }
+
+// 100.00 as 100. A number with an exponent stays itself.
+fn __db_same(v str) str {
+	if v == "" || contains(v, "e") || (!contains(v, ".") && v[0] != '-') || __db_number(v) == none { return v }
+	return __decimal_plus("0", v)
+}
+
+// The rows with this number in an index, in the order of their ids. A whole number lies there as one, and behind the
+// texts with a point all that have more zeros.
+fn __db_walk_equal(db Db, s DbScan, rev bool) bool {
+	pre := "i${s.q.table}\x00${s.q.where}\x00"
+	e := __db_same(s.q.min or "")
+	key := "${pre}${__db_enc_val(e)}"
+	parts := [key, __db_after(key)]
+	if contains(e, ".") { append(parts, "${pre}\x02${e}0", "${pre}\x02${e}1") } else { append(parts, "${pre}\x02${e}.0", "${pre}\x02${e}.1") }
+	if e == "0" { append(parts, "${pre}\x02-0", "${pre}\x02-0.1") }
+	ids := []
+	for k in 0..len(parts) / 2 {
+		lo := parts[2 * k]
+		while true {
+			items := __db_range(db, lo, parts[2 * k + 1], false, 1000)
+			for it in items { append(ids, __db_unbe64(it.key, len(it.key) - 8)) }
+			if len(items) < 1000 { break }
+			lo = items[999].key + "\x00"
+		}
+	}
+	sort_ints(ids)
+	if rev { reverse(ids) }
+	return any(ids, id => __db_scan_entry(db, s, id))
+}
+
+// db_select_as for rows with a Decimal in them: group and join go by the number where the struct has one in that field.
+fn __db_select_amounts[T](db Db, q Query) ![]T {
+	named := q.group != "" && __row_own_field[T](q.group)
+	on := q.on
+	to := q.to
+	if on == "" { on = "id" }
+	if to == "" { to = "id" }
+	joined := q.join != "" && (__row_own_field[T](on) || __row_own_field[T]("${q.join}_${to}"))
+	if !named && !joined { return db_select_as[T](db, q)? }
+	db = __db_in(db)
+	rows := __db_wide_amounts(db, q, named, joined)
+	__db_out(db)
+	out := make([]T, 0)
+	for r in rows { append(out, __db_struct[T](r)?) }
+	return out
+}
+
+fn __db_wide_amounts(db Db, q Query, named bool, joined bool) []map[str]str {
+	rows := []
+	if q.join == "" {
+		rows = __db_select(db, Query{table: q.table, where: q.where, eq: q.eq, min: q.min, max: q.max, prefix: q.prefix, also: q.also})
+	} else {
+		j := __db_join(db, q)
+		if joined {
+			j.all = true
+			j.found = {}
+			j.other.desc = false
+			for r in __db_select(db, j.other) {
+				v := __db_same(r[j.to] or "")
+				if !has(j.found, v) { j.found[v] = [] }
+				append(j.found[v], r)
+			}
+		}
+		for r in __db_select(db, j.base) {
+			was := r[j.on] or ""
+			if joined { r[j.on] = __db_same(was) }
+			from := len(rows)
+			__db_join_row(db, j, r, rows)
+			for i in from..len(rows) { rows[i][j.on] = was }
+		}
+	}
+	order := q.order
+	if q.group != "" || q.sum != "" {
+		if order == "" { order = q.group }
+		g := __db_groups(q)
+		for r in rows {
+			name := r[q.group] or ""
+			if named { name = __db_same(name) }
+			__db_group_add__exact(g, name, r[q.sum] or "")
+		}
+		rows = __db_group_rows__exact(g)
+	}
+	return __db_ordered(rows, order, q.desc, q.offset, q.limit)
+}

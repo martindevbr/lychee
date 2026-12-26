@@ -245,6 +245,7 @@ fn widen(c Ck, pats []int, args []tree.TE, more map[str]int, tps []str, b map[st
 	tt := c.tt
 	for n in tps {
 		if !has(b, n) { continue }
+		if b[n] == tree.TY_INT || b[n] == tree.TY_FLOAT { b[n] = number_among(c, pats, args, tps, n) or b[n] }
 		wide := as_floats(tt, b[n])
 		seen := has(more, n) && more[n] == wide
 		fits := true

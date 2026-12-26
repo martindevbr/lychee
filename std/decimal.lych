@@ -5,16 +5,18 @@
 //	tax := dec_round(dec_mul(total, dec("0.175")), 2, HalfUp)
 //	println(dec_fmt(dec_add(total, tax), 2))               70.15
 //
-// A Decimal is a number, not a text: 1.50 and 1.5 are the same, `==` says so, and the places to
-// show are given to dec_fmt. Sums and products are exact, whatever their length. A division
-// must say how many places it keeps and how it rounds.
+// A Decimal is a number, not a text: 1.50 and 1.5 are the same, `==` says so, str() gives "1.5", and the places
+// to show are given to dec_fmt. It can be a field of what goes into a database, JSON, CSV or to another program.
+// Sums and products are exact, whatever their length. A division must say how many places it keeps and how it rounds.
 
-import "std/big"
+import "std/decimal_long"
 
-// The number is units / 10^places, with as few places as it needs: 1.50 is 15 and 1.
+// The number is units / 10^places, with as few places as it needs: 1.50 is 15 and 1. From 18 digits on `more` has
+// them (std/decimal_long), and units only the sign, 1 or -1.
 struct Decimal {
-	units Big
+	units int
 	places int
+	more ?[]int
 }
 
 // What to do with digits that are dropped. HalfUp takes the nearest, and 5 away from zero:
@@ -35,13 +37,18 @@ enum Rounding {
 // outside cannot ask for gigabytes.
 const __DEC_LONGEST = 10000
 
+// The first number that does not fit in units.
+const __DEC_SMALL = 1000000000000000000
+// Not a number of units: __decimal_up.
+const __DEC_NONE = 0x8000000000000000
+
 // A Decimal from its text, an int or a float: dec("0.10"), dec(3), dec(0.1). A float gives the
 // number that it prints as. Anything else stops the program; dec_parse returns the error, for
 // text from outside.
 fn dec[T](x T) Decimal {
 	return __decimal_read(str(x)) catch e {
 		__trap(e, "std/decimal")
-		return Decimal{units: Big{}, places: 0}
+		return Decimal{}
 	}
 }
 
@@ -50,9 +57,115 @@ fn dec_parse(s str) !Decimal {
 	return __decimal_read(s)?
 }
 
+// Reads what a person has typed: also "12,50", "1.234,56", "1,234.56" and "1 234,5". The last point or comma is the
+// one of the decimals. Fails for "1.234" and "1,234", which are a thousand to one reader and one to another.
+fn dec_typed(s str) !Decimal {
+	return __decimal_typed(s, "")?
+}
+
+// With mark, "." or ",", such a text has its meaning: it is the sign before the decimals.
+fn __decimal_typed(s str, mark str) !Decimal {
+	s = trim(replace(replace(s, "\xc2\xa0", " "), "\xe2\x80\xaf", " "))
+	at := len(s) - 1
+	while at >= 0 && s[at] != '.' && s[at] != ',' { at -= 1 }
+	whole := s
+	part := ""
+	if at >= 0 {
+		whole = s[..at]
+		part = s[at + 1..]
+		if part == "" { fail __decimal_bad(s) }
+	}
+	spaced := contains(whole, " ")
+	if spaced { whole = __decimal_bare(whole, " ") catch e { fail __decimal_bad(s) } }
+	if at < 0 { return __decimal_read(whole)? }
+	last := s[at..at + 1]
+	other := ","
+	if last == "," { other = "." }
+	if !spaced && contains(whole, last) {
+		// The same sign twice is one of thousands.
+		return __decimal_read(__decimal_bare(s, last)?)?
+	}
+	if contains(whole, other) {
+		if spaced { fail __decimal_bad(s) }
+		return __decimal_read("${__decimal_bare(whole, other)?}.${part}")?
+	}
+	digits := __decimal_digits(whole)
+	if !spaced && last != mark && len(part) == 3 && len(digits) <= 3 && digits != "" && digits[0] != '0' && is_digits(digits + part) {
+		if mark == "" { fail "'${s}' may be a thousand or one: write it as ${whole}${part} or ${whole}${last}${part}0" }
+		return __decimal_read(whole + part)?
+	}
+	return __decimal_read("${whole}.${part}")?
+}
+
+// The text without the marks between its thousands, which have to be in their places.
+fn __decimal_bare(s str, mark str) !str {
+	parts := split(s, mark)
+	for i, p in parts {
+		n := len(__decimal_digits(p))
+		if (i > 0 && len(p) != 3) || n == 0 || n > 3 { fail __decimal_bad(s) }
+	}
+	return join(parts, "")
+}
+
+fn __decimal_digits(s str) str {
+	if starts_with(s, "-") { return s[1..] }
+	return s
+}
+
+fn __decimal_cut(s str) str {
+	if len(s) > 40 { return s[..40] + "..." }
+	return s
+}
+
 fn __decimal_bad(s str) str {
-	if len(s) > 40 { s = s[..40] + "..." }
-	return "not a decimal number: '${s}'"
+	return "not a decimal number: '${__decimal_cut(s)}'"
+}
+
+// What the compiler finds here: the text of a Decimal in str(), in "${x}", in JSON and rows, and the way back.
+fn __show_Decimal(x Decimal) str { return dec_text(x) }
+
+fn __read_Decimal(s str) !Decimal { return __decimal_read(s)? }
+
+fn __typed_Decimal(s str) !Decimal {
+	return dec_typed(s) catch e {
+		if contains(e, "may be a thousand") { e += ", or name the sign before the decimals: `form_decode_with[T](text, \",\")`, `csv_row_with[T](c, \",\")`" }
+		fail e
+	}
+}
+
+fn __plain_Decimal(s str, mark str) !str { return dec_text(__decimal_typed(s, mark)?) }
+
+// And what it makes of numbers and operators: 19.90 where a Decimal is expected is __made_Decimal(1990, 2), an int n
+// __made_Decimal(n, 0), and a literal with too many digits for an int is read as text.
+fn __made_Decimal(units int, places int) Decimal { return dec_of_units(units, places) }
+
+fn __long_Decimal(s str) Decimal { return dec(s) }
+
+fn __add_Decimal(a Decimal, b Decimal) Decimal { return dec_add(a, b) }
+
+fn __sub_Decimal(a Decimal, b Decimal) Decimal { return dec_sub(a, b) }
+
+fn __mul_Decimal(a Decimal, b Decimal) Decimal { return dec_mul(a, b) }
+
+fn __neg_Decimal(x Decimal) Decimal { return dec_neg(x) }
+
+fn __sum_Decimal(xs []Decimal) Decimal { return dec_sum(xs) }
+
+fn __sort_by_Decimal[T](xs []T, key fn(T) Decimal) {
+	keys := map(xs, key)
+	order := []
+	for i in 0..len(xs) { append(order, i) }
+	sort(order, (a, b) => dec_cmp(keys[a], keys[b]) < 0)
+	old := xs[..]
+	for i, k in order { xs[i] = old[k] }
+}
+
+fn __cmp_Decimal(a Decimal, b Decimal) int { return dec_cmp(a, b) }
+
+// For the sums of std/db (std/db_decimal): a and b together, or a when b is no number.
+fn __decimal_plus(a str, b str) str {
+	x := __decimal_read(b) or return a
+	return dec_text(dec_add(dec(a), x))
 }
 
 fn __decimal_read(s str) !Decimal {
@@ -80,70 +193,85 @@ fn __decimal_read(s str) !Decimal {
 		}
 		if !is_digits(s[at..]) { fail __decimal_bad(s) }
 		e := parse_int(s[at..]) or __DEC_LONGEST + 1
-		if e > __DEC_LONGEST { fail "the exponent of '${s[..min(len(s), 40)]}' is too large" }
+		if e > __DEC_LONGEST { fail "the exponent of '${__decimal_cut(s)}' is too large" }
 		if !down { e = -e }
 		places += e
 		at = len(s)
 	}
 	if at < len(s) { fail __decimal_bad(s) }
-	units := big_parse(digits)?
-	if s[0] == '-' { units = big_neg(units) }
+	neg := s[0] == '-'
+	if len(digits) <= 18 && places >= 0 {
+		n := 0
+		for c in digits { n = n * 10 + int(c - 48) }
+		if neg { n = -n }
+		return __decimal_of(n, places)
+	}
+	limbs := __long_read(digits)
 	if places < 0 {
-		units = big_mul(units, __decimal_ten(-places))
+		limbs = __long_shift(limbs, -places)
 		places = 0
 	}
-	return __decimal_of(units, places)
+	return __decimal_long(neg, limbs, places)
 }
 
-// 10^n.
-fn __decimal_ten(n int) Big {
-	if n <= 18 {
-		p := 1
-		for i in 0..n { p *= 10 }
-		return Big{neg: false, limbs: __big_small(p)}
-	}
-	return big_pow(Big{neg: false, limbs: [10]}, n)
+// The longest exponent and number of places that text may have, so that a short text from
+// outside cannot ask for gigabytes.
+const __DEC_LONGEST = 10000
+
+// 10^n, for n up to 18.
+fn __decimal_ten(n int) int {
+	p := 1
+	for i in 0..n { p *= 10 }
+	return p
 }
 
 // units / 10^places without the zeros at its end.
-fn __decimal_of(units Big, places int) Decimal {
-	if places == 0 { return Decimal{units: units, places: 0} }
-	if len(units.limbs) == 0 { return Decimal{units: units, places: 0} }
-	if len(units.limbs) <= 2 {
-		x := __big_low2(units.limbs)
-		if x % 10 != 0 { return Decimal{units: units, places: places} }
-		while places > 0 && x % 10 == 0 {
-			x /= 10
-			places -= 1
-		}
-		return Decimal{units: Big{neg: units.neg, limbs: __big_small(x)}, places: places}
-	}
-	// A number has no more zeros at the end than factors of two. Halves of that are tried.
-	step := min(places, __big_twos(units.limbs))
-	while step > 0 && places > 0 {
-		if step <= places {
-			d := big_divmod(units, __decimal_ten(step))
-			if len(d.rem.limbs) == 0 {
-				units = d.quo
-				places -= step
-				step = min(places, __big_twos(units.limbs))
-				continue
-			}
-		}
-		step /= 2
+fn __decimal_of(units int, places int) Decimal {
+	if units <= -__DEC_SMALL || units >= __DEC_SMALL { return __decimal_long(units < 0, __long_of(units), places) }
+	if units == 0 { return Decimal{} }
+	while places > 0 && units % 10 == 0 {
+		units /= 10
+		places -= 1
 	}
 	return Decimal{units: units, places: places}
 }
 
-// The units of x at `places` places, not fewer than it has.
-fn __decimal_units(x Decimal, places int) Big {
-	if places == x.places { return x.units }
-	return big_mul(x.units, __decimal_ten(places - x.places))
+// The same for a number of any length.
+fn __decimal_long(neg bool, limbs []int, places int) Decimal {
+	zeros := min(__long_zeros(limbs), places)
+	if zeros > 0 {
+		limbs = __long_unshift(limbs, zeros)
+		places -= zeros
+	}
+	if len(limbs) == 0 { return Decimal{} }
+	if len(limbs) > 2 {
+		sign := 1
+		if neg { sign = -1 }
+		return Decimal{units: sign, places: places, more: limbs}
+	}
+	n := __long_int(limbs)
+	if neg { n = -n }
+	return Decimal{units: n, places: places}
 }
 
-// The shortest text: "12.5", "-3", never with an exponent.
+// The units of x at `places` places, not fewer than it has; __DEC_NONE when they are too long for an int.
+fn __decimal_up(x Decimal, places int) int {
+	d := places - x.places
+	if x.more != none || d > 18 { return __DEC_NONE }
+	if d == 0 { return x.units }
+	ten := __decimal_ten(d)
+	if abs(x.units) >= __DEC_SMALL / ten { return __DEC_NONE }
+	return x.units * ten
+}
+
+// The same as limbs, without the sign.
+fn __decimal_limbs(x Decimal, places int) []int {
+	return __long_shift(x.more or __long_of(x.units), places - x.places)
+}
+
+// The shortest text: "12.5", "-3", never with an exponent. str(x) and "${x}" give the same.
 fn dec_text(x Decimal) str {
-	return __decimal_show(x.units, x.places, "", ".")
+	return __decimal_show(x, x.places, "", ".")
 }
 
 // Exactly `places` digits after the point: dec_fmt(dec("2.5"), 2) is "2.50". Digits beyond are
@@ -155,12 +283,14 @@ fn dec_fmt(x Decimal, places int) str {
 // The same with a separator between thousands and another sign for the point:
 // dec_group(x, 2, ".", ",") is "1.234.567,50".
 fn dec_group(x Decimal, places int, thousands str, point str) str {
-	r := dec_round(x, places, HalfEven)
-	return __decimal_show(__decimal_units(r, max(places, 0)), max(places, 0), thousands, point)
+	return __decimal_show(dec_round(x, places, HalfEven), max(places, 0), thousands, point)
 }
 
-fn __decimal_show(units Big, places int, thousands str, point str) str {
-	s := __big_textm(units.limbs)
+// x with `places` digits after the point, not fewer than it has.
+fn __decimal_show(x Decimal, places int, thousands str, point str) str {
+	s := ""
+	if m := x.more { s = __long_text(m) } else { s = str(abs(x.units)) }
+	if places > x.places && x.units != 0 { s += repeat("0", places - x.places) }
 	if len(s) <= places { s = repeat("0", places + 1 - len(s)) + s }
 	whole := s[..len(s) - places]
 	if thousands != "" {
@@ -174,40 +304,66 @@ fn __decimal_show(units Big, places int, thousands str, point str) str {
 		whole = join(parts, thousands)
 	}
 	if places > 0 { whole = whole + point + s[len(s) - places..] }
-	if units.neg { return "-" + whole }
+	if x.units < 0 { return "-" + whole }
 	return whole
 }
 
 // x with at most `places` digits after the point; below 0 it rounds tens, hundreds and so on.
 fn dec_round(x Decimal, places int, how Rounding) Decimal {
 	if x.places <= places { return x }
-	r := __decimal_divide(x.units, __decimal_ten(x.places - places), how)
-	if places < 0 { return Decimal{units: big_mul(r, __decimal_ten(-places)), places: 0} }
-	return __decimal_of(r, places)
+	return __decimal_ratio(x, Decimal{units: 1}, x.places, places, how)
 }
 
-// a / b as a whole number, b above 0.
-fn __decimal_divide(a Big, b Big, how Rounding) Big {
-	d := __big_divm(a.limbs, b.limbs)
-	if len(d.rem) == 0 { return __big_of(a.neg, d.quo) }
-	half := __big_cmpm(__big_shlm(d.rem, 1), b.limbs)
-	up := false
-	match how {
-		HalfUp { up = half >= 0 }
-		HalfEven { up = half > 0 || (half == 0 && len(d.quo) > 0 && d.quo[0] & 1 == 1) }
-		HalfDown { up = half > 0 }
-		RoundUp { up = true }
-		RoundDown { up = false }
-		RoundCeil { up = !a.neg }
-		RoundFloor { up = a.neg }
+// The units of a / (the units of b * 10^down), rounded to a whole number, as one with `places` places.
+fn __decimal_ratio(a Decimal, b Decimal, down int, places int, how Rounding) Decimal {
+	// As a / b * 10^up, where one of both is made longer.
+	up := places - down
+	neg := (a.units < 0) != (b.units < 0)
+	x := __decimal_up(Decimal{units: a.units, more: a.more}, max(up, 0))
+	y := __decimal_up(Decimal{units: b.units, more: b.more}, max(-up, 0))
+	if x != __DEC_NONE && y != __DEC_NONE {
+		x = abs(x)
+		y = abs(y)
+		q := x / y
+		r := x % y
+		if r != 0 && __decimal_rounds(2 * r - y, q % 2 == 1, neg, how) { q += 1 }
+		if neg { q = -q }
+		if places < 0 { return __decimal_long(neg, __long_shift(__long_of(q), -places), 0) }
+		return __decimal_of(q, places)
 	}
-	if up { return __big_of(a.neg, __big_addm(d.quo, [1])) }
-	return __big_of(a.neg, d.quo)
+	b_limbs := __long_shift(b.more or __long_of(b.units), max(-up, 0))
+	d := __long_divide(__long_shift(a.more or __long_of(a.units), max(up, 0)), b_limbs)
+	q := d.quo
+	if len(d.rem) > 0 {
+		half := __long_cmp(__long_times(d.rem, 2, 0), b_limbs)
+		if __decimal_rounds(half, len(q) > 0 && q[0] % 2 == 1, neg, how) { q = __long_add(q, [1]) }
+	}
+	return __decimal_long(neg, __long_shift(q, max(-places, 0)), max(places, 0))
+}
+
+// Whether something dropped makes the number longer: half is above 0 when it is more than a half, 0 when it is one.
+fn __decimal_rounds(half int, odd bool, neg bool, how Rounding) bool {
+	match how {
+		HalfUp { return half >= 0 }
+		HalfEven { return half > 0 || (half == 0 && odd) }
+		HalfDown { return half > 0 }
+		RoundUp { return true }
+		RoundDown { return false }
+		RoundCeil { return !neg }
+		RoundFloor { return neg }
+	}
 }
 
 fn dec_add(a Decimal, b Decimal) Decimal {
 	p := max(a.places, b.places)
-	return __decimal_of(big_add(__decimal_units(a, p), __decimal_units(b, p)), p)
+	x := __decimal_up(a, p)
+	y := __decimal_up(b, p)
+	if x != __DEC_NONE && y != __DEC_NONE { return __decimal_of(x + y, p) }
+	m := __decimal_limbs(a, p)
+	n := __decimal_limbs(b, p)
+	if (a.units < 0) == (b.units < 0) { return __decimal_long(a.units < 0, __long_add(m, n), p) }
+	if __long_cmp(m, n) < 0 { return __decimal_long(b.units < 0, __long_less(n, m), p) }
+	return __decimal_long(a.units < 0, __long_less(m, n), p)
 }
 
 fn dec_sub(a Decimal, b Decimal) Decimal {
@@ -215,45 +371,49 @@ fn dec_sub(a Decimal, b Decimal) Decimal {
 }
 
 fn dec_mul(a Decimal, b Decimal) Decimal {
-	return __decimal_of(big_mul(a.units, b.units), a.places + b.places)
+	p := a.places + b.places
+	if a.units == 0 || b.units == 0 { return Decimal{} }
+	if a.more == none && b.more == none && abs(a.units) <= 9 * __DEC_SMALL / abs(b.units) { return __decimal_of(a.units * b.units, p) }
+	return __decimal_long((a.units < 0) != (b.units < 0), __long_mul(__decimal_limbs(a, a.places), __decimal_limbs(b, b.places)), p)
 }
 
 // a / b with at most `places` digits after the point, rounded once. Stops the program when b
 // is 0.
 fn dec_div(a Decimal, b Decimal, places int, how Rounding) Decimal {
-	if len(b.units.limbs) == 0 { __trap("division by zero", "std/decimal") }
-	// a / b = (a.units / b.units) * 10^(b.places - a.places)
-	up := b.places - a.places + max(places, 0)
-	x := big_mul(__big_of(a.units.neg != b.units.neg, a.units.limbs), __decimal_ten(max(up, 0)))
-	y := big_mul(big_abs(b.units), __decimal_ten(max(-up, 0) + max(-places, 0)))
-	q := __decimal_divide(x, y, how)
-	if places < 0 { return Decimal{units: big_mul(q, __decimal_ten(-places)), places: 0} }
-	return __decimal_of(q, places)
+	if b.units == 0 { __trap("division by zero", "std/decimal") }
+	// a / b = (a.units / b.units) / 10^(a.places - b.places)
+	return __decimal_ratio(a, b, a.places - b.places, places, how)
 }
 
 fn dec_neg(x Decimal) Decimal {
-	return Decimal{units: big_neg(x.units), places: x.places}
+	return Decimal{units: -x.units, places: x.places, more: x.more}
 }
 
 fn dec_abs(x Decimal) Decimal {
-	return Decimal{units: big_abs(x.units), places: x.places}
+	return Decimal{units: abs(x.units), places: x.places, more: x.more}
 }
 
 // x to the power n, exact, for n >= 0.
 fn dec_pow(x Decimal, n int) Decimal {
 	if n < 0 { __trap("dec_pow: the power ${n} is below 0: divide by the result of the one above 0", "std/decimal") }
-	return __decimal_of(big_pow(x.units, n), x.places * n)
+	out := Decimal{units: 1}
+	while n > 0 {
+		if n % 2 == 1 { out = dec_mul(out, x) }
+		n /= 2
+		if n > 0 { x = dec_mul(x, x) }
+	}
+	return out
 }
 
 // -1, 0 or 1: the sign of x.
 fn dec_sign(x Decimal) int {
-	return big_sign(x.units)
+	if x.units < 0 { return -1 }
+	return min(x.units, 1)
 }
 
 // -1 for a < b, 0 for a == b, 1 for a > b.
 fn dec_cmp(a Decimal, b Decimal) int {
-	p := max(a.places, b.places)
-	return big_cmp(__decimal_units(a, p), __decimal_units(b, p))
+	return dec_sign(dec_sub(a, b))
 }
 
 // a < b, for sort(xs, dec_less).
@@ -262,25 +422,29 @@ fn dec_less(a Decimal, b Decimal) bool {
 }
 
 fn dec_sum(xs []Decimal) Decimal {
-	return fold(xs, Decimal{units: Big{}, places: 0}, dec_add)
+	return fold(xs, Decimal{}, dec_add)
 }
 
 // The nearest float.
 fn dec_float(x Decimal) float {
-	return __big_ratio(x.units.neg, x.units.limbs, __decimal_ten(x.places).limbs)
+	return parse_float(dec_text(x)) or 0.0
 }
 
 // n / 10^places: dec_of_units(1250, 2) is 12.5, from an amount in cents.
 fn dec_of_units(n int, places int) Decimal {
-	if places < 0 { return __decimal_of(big_mul(big(n), __decimal_ten(-places)), 0) }
-	return __decimal_of(big(n), places)
+	if places < 0 { return __decimal_long(n < 0, __long_shift(__long_of(n), -places), 0) }
+	return __decimal_of(n, places)
 }
 
 // x * 10^places as an int: dec_units(dec("12.5"), 2)? is 1250. Fails when x has more places,
 // so that no part of an amount is lost, or when the number needs more than 64 bits.
 fn dec_units(x Decimal, places int) !int {
 	if x.places > places { fail "${dec_text(x)} has more than ${places} decimal places" }
-	return big_int(__decimal_units(x, places))?
+	n := __decimal_up(x, places)
+	if n != __DEC_NONE { return n }
+	s := __long_text(__decimal_limbs(x, places))
+	if x.units < 0 { s = "-" + s }
+	return parse_int(s) catch e { fail "${dec_text(x)} has too many digits for an int with ${places} decimal places" }
 }
 
 // x in n parts that add up to x, each with at most `places` places, the first ones larger by
@@ -288,11 +452,10 @@ fn dec_units(x Decimal, places int) !int {
 fn dec_split(x Decimal, n int, places int) []Decimal {
 	if n < 1 { __trap("dec_split in ${n} parts", "std/decimal") }
 	if x.places > places { __trap("dec_split: ${dec_text(x)} has more than ${places} decimal places", "std/decimal") }
-	d := __big_divm(__decimal_units(x, places).limbs, __big_small(n))
-	small := __decimal_of(__big_of(x.units.neg, d.quo), places)
-	large := __decimal_of(__big_of(x.units.neg, __big_addm(d.quo, [1])), places)
-	left := __big_low2(d.rem)
-	if len(d.rem) > 2 { left += d.rem[2] << 60 }
+	d := __long_divide(__decimal_limbs(x, places), __long_of(n))
+	small := __decimal_long(x.units < 0, d.quo, places)
+	large := __decimal_long(x.units < 0, __long_add(d.quo, [1]), places)
+	left := __long_int(d.rem)
 	out := []
 	for i in 0..n {
 		if i < left { append(out, large) } else { append(out, small) }

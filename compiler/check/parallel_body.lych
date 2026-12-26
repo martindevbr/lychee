@@ -241,6 +241,7 @@ fn _assigned(b Body, name str, target U, value U, pos int) U {
 	if b.looks {
 		fix := "what works: `${name} += value`, `${name} = min(${name}, value)`, or one result for each turn, `parallel for i, x in xs { out[i] = work(x) }`, and a plain `for` over `out` after it"
 		if t == tree.TY_STR { fix = "write the parts to a list, `parts[i] = text`, and use `join(parts, \"\")` after the loop" }
+		if is_number(c, t) { fix = "`sum(parallel_map(xs, x => value))` adds up what each turn gives" }
 		if b.inside > 0 || op == "" || !plain {
 			error(c, pos, "E019", "turns that run at the same time cannot assign to '${name}', which all of them share", fix)
 		} else if s := _sum_of(b, name) {
