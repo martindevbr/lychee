@@ -190,6 +190,8 @@ fn _run(dir, src, limits str, words []str) !RunResult {
 	if load.on_mac() { mode += load.MAC }
 	code := commands.compile(path, commands.LycJob{mode: mode, kept: {}}) or fail "it does not compile"
 	exe := "${dir}/main.exe"
+	// macOS refuses a program whose file was written over after it ran.
+	delete_file(exe) catch e { }
 	write_file(exe, str(code))?
 	if os_name() != "windows" { chmod(exe, 448)? }
 	line := [full_path(exe)?]
