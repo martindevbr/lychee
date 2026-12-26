@@ -51,12 +51,12 @@
     // An address that would run code is not put into the page. std/ui.lych has the same rules for html_text.
     function address(n, name, v) {
       const loads = /^(src|srcset|poster)$/.test(name) && !/^(iframe|frame|embed)$/.test(n.localName);
-      // A file that the link gives away: the browser saves it and does not open it.
+      // A file that the link gives away, of a type that is no page if somebody opens it all the same.
       const gives = name === "href" && n.localName === "a" && n.hasAttribute("download");
       const parts = name === "srcset" ? v.split(",") : name === "values" ? v.split(";") : [v];
       return parts.some(s => {
         const scheme = /^[^:/?#]*:/.exec(s);
-        return scheme && !/^(https?|mailto|tel):$/i.test(scheme[0].replace(/[\0- ]/g, "")) && !(loads && /^[\0- ]*(data:image\/|blob:)/.test(s)) && !(gives && s.startsWith("data:"));
+        return scheme && !/^(https?|mailto|tel):$/i.test(scheme[0].replace(/[\0- ]/g, "")) && !(loads && /^[\0- ]*(data:image\/|blob:)/.test(s)) && !(gives && /^data:(text\/(plain|csv)|application\/(json|octet-stream))[;,]/.test(s));
       }) ? "#blocked" : v;
     }
 

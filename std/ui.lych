@@ -173,6 +173,14 @@ fn __ui_gives(tag str) bool {
 	return false
 }
 
+// Whether an address is a file that a link may give away: of a type that is no page if somebody opens it all the same.
+fn __ui_file(v str) bool {
+	for t in ["text/plain", "text/csv", "application/json", "application/octet-stream"] {
+		if starts_with(v, "data:${t},") || starts_with(v, "data:${t};") { return true }
+	}
+	return false
+}
+
 // The attributes of a tag that have values.
 fn __ui_write_tag(out []byte, h Html, tag str, marks []str) {
 	stop := find(tag, " ")
@@ -189,8 +197,7 @@ fn __ui_write_tag(out []byte, h Html, tag str, marks []str) {
 			UiText(v) {
 				text := make([]byte, 0)
 				kind := lower(tag[1..stop])
-				// A file that the link gives away: the browser saves it and does not open it.
-				file := gives && kind == "a" && lower(name) == "href" && starts_with(v, "data:")
+				file := gives && kind == "a" && lower(name) == "href" && __ui_file(v)
 				__tpl_escape(text, when(file, v) or __ui_address(kind, lower(name), v))
 				if lower(name) == "download" { gives = true }
 				if name == "value" { mine = str(text) }
