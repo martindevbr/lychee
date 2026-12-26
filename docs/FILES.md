@@ -215,7 +215,7 @@ One line per file, from the first comment of each. [ARCHITECTURE.md](ARCHITECTUR
 | load/prepare | 390 | Makes the data that prepared.lych reads, when the compiler compiles itself: library.dat beside this file is empty, and `prepare` puts the data in its place |
 | load/prepared | 240 | The standard library as the compiler holds it beside its source: what a file defines, without reading it, and the checked bodies of most functions ... |
 | load/squeeze | 140 | Makes the source of the standard library shorter inside the compiler, about half, and long again when something reads it, which prepared.lych makes rare |
-| load/std_files | 390 | The standard library inside the compiler: each file of std/ as it is when the compiler is built |
+| load/std_files | 400 | The standard library inside the compiler: each file of std/ as it is when the compiler is built |
 | load/std_names | 30 | The names of the standard files: those that every program starts with, and the modules |
 | load/target | 390 | What the compiler knows about each system it builds for, besides the code generator itself. docs/BACKEND.md, "Adding a target", says what a new one must supply |
 | lower/borrow | 450 | Which references need no count of their own |
@@ -627,9 +627,11 @@ One line per file, from the first comment of each. [ARCHITECTURE.md](ARCHITECTUR
 | proc | 130 | Programs that are started without waiting for them: how they are doing, what they use, and an end that reaches all they started |
 | proc_open | 530 | Part of std/proc: programs whose input and outputs are channels |
 | profile | 80 | What `lychee profile` puts into a program besides itself: samples of where it is, written to the file that LYCHEE_PROFILE names |
-| regex | 520 | Regular expressions without backtracking blowup |
+| regex | 580 | Regular expressions without backtracking blowup |
+| regex_back | 260 | Part of std/regex_full: the run that tries one path after the other and goes back |
+| regex_full | 210 | Regular expressions with everything, and with a limit of steps |
 | regex_letters | 200 | Part of std/regex: the letters of a text, one by one, and the sets of them that a class stands for |
-| regex_parse | 430 | Part of std/regex: the pattern to a tree |
+| regex_parse | 440 | Part of std/regex: the pattern to a tree |
 | regex_quick | 230 | Part of std/regex: the short way for patterns and texts that need no more, which is nearly all of them |
 | regex_run | 580 | Part of std/regex: runs a compiled pattern over a text |
 | replay | 30 | What `lychee replay` puts into a program that it repeats to answer a question (compiler/commands/ replay_spots.lych) |
