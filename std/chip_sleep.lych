@@ -71,8 +71,9 @@ fn light_sleep(ms int) {
 	dog := __reg_get(__DOG + 0x48)
 	watchdog(0)
 	took := __slow_took()
-	// What a deep sleep turns off stays so when the program starts anew, and the flash memory loses its power in
-	// every sleep unless somebody says that it does not.
+	// What a deep sleep turned off stays so when the program starts anew: the crystal, and the reset of a bus, too.
+	__turn(__AWAKE, 0, 1 << 13)
+	if __reg_get(__AWAKE + 0x34) & (1 << 19) == 0 { __turn(__AWAKE + 0x34, 0, 1 << 18) }
 	__board_lit()
 	__sleep_out()
 	options := __reg_get(__AWAKE)

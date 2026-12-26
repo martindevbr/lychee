@@ -104,7 +104,7 @@ One line per file, from the first comment of each. [ARCHITECTURE.md](ARCHITECTUR
 | chip_sim/riscv_bus | 120 | What hangs on the pins of the simulated chips, for tests of std/chip: a device with 256 registers on I2C (pins 8 and 9, address 0x50), and an SPI bus that ... |
 | chip_sim/riscv_decode | 220 | Decodes instructions of RV32IMC, for the simulator |
 | chip_sim/riscv_start | 80 | The time of the simulated chip, its watchdogs, and how it starts anew |
-| chip_sim/sleep | 130 | Sleep on both simulated chips: the clock that goes on, deep sleep with what wakes from it, light sleep |
+| chip_sim/sleep | 160 | Sleep on both simulated chips: the clock that goes on, deep sleep with what wakes from it, light sleep |
 | chip_sim/xtensa | 410 | A simulator of the ESP32-S3 for tests without a board: one processor (the instructions of xtensa_decode.lych), its memories, and the devices of riscv.lych |
 | chip_sim/xtensa_decode | 300 | Decodes instructions of Xtensa LX7, for the simulator |
 | chip_stack_tests | 90 | How much stack the heap of a chip asks for before it changes anything (std/os_chip_heap.lych) was measured, and a change of the compiler can make its ... |
@@ -141,7 +141,7 @@ One line per file, from the first comment of each. [ARCHITECTURE.md](ARCHITECTUR
 | dev/files | 80 | The site of a program with std/ui that has no server of its own: the files beside it |
 | dev/front | 300 | The front of `lychee dev`: it has the ports that the program asks for, for as long as `lychee dev` runs, and passes each request on to the program, which ... |
 | dev/watch | 100 | What `lychee dev` watches: the files of the program, and below its directory those that a page is made of |
-| events_tests | 290 | Handlers for pins and times on the simulated chips: on_pin, on_button, every, after (std/chip.lych), and the machine code of their interrupt ... |
+| events_tests | 310 | Handlers for pins and times on the simulated chips: on_pin, on_button, every, after (std/chip.lych), and the machine code of their interrupt ... |
 | flash/false_chip | 240 | A false chip for tests: the boot code of an ESP32 as far as `lychee flash` uses it, with a flash memory, the lines of a board, a clock that only it moves ... |
 | flash/ports | 40 | Which of the serial ports of this machine has a chip behind it |
 | flash/rom | 270 | The boot code in the ROM of the ESP32 chips, over a serial port: into it, who the chip is, its registers |
@@ -469,12 +469,12 @@ One line per file, from the first comment of each. [ARCHITECTURE.md](ARCHITECTUR
 | oauth_fetch | 250 | Part of std/oauth: what is asked of the provider: its addresses, its keys, tokens |
 | oauth_token | 210 | Part of std/oauth: ID tokens (OpenID Connect Core 3.1.3.7, RFC 7515 to 7519) and the keys that sign them |
 | os_chip | 360 | System layer for a chip without an operating system: what the ESP32-C3 and the ESP32-S3 share |
-| os_chip_c3 | 170 | The ESP32-C3: its serial ports, pins and exceptions, for os_chip.lych and std/chip |
+| os_chip_c3 | 180 | The ESP32-C3: its serial ports, pins and exceptions, for os_chip.lych and std/chip |
 | os_chip_float | 320 | Floats of 64 bits without hardware (IEEE 754, to the nearest, ties to even), with the results of x86-64 |
 | os_chip_heap | 470 | The heap of a chip: a fixed piece of memory, blocks in steps of 16 bytes, neighbours joined when it is full |
 | os_chip_lacks | 80 | What a chip without an operating system does not have, for std modules that name it: files and sockets |
 | os_chip_math | 170 | Arithmetic that a 32-bit chip lacks: division of 64-bit numbers and checked products |
-| os_chip_s3 | 280 | The ESP32-S3: its serial ports, pins and exceptions, for os_chip.lych and std/chip |
+| os_chip_s3 | 300 | The ESP32-S3: its serial ports, pins and exceptions, for os_chip.lych and std/chip |
 | os_chip_text | 150 | Text functions of the prelude for a chip of 32 bits, which reads words only at multiples of four |
 | os_chip_trap | 200 | The report of errors on a chip: the message, the line and the calls, sent to the serial port |
 | os_lib | 380 | Libraries made of Lychee (`lychee build --lib`): what stands between the program that loads one and its functions |
@@ -579,7 +579,7 @@ One line per file, from the first comment of each. [ARCHITECTURE.md](ARCHITECTUR
 | tls_windows_shared | 270 | Part of std/tls on Windows: a connection of SChannel that several threads use |
 | ui | 210 | Interactive pages without JavaScript, for programs built with --target wasm |
 | ui_draw | 460 | Part of std/ui: finds what changed between two values of a view and sends it to the page |
-| ui_heap | 190 | Core of a page (std/ui): the search for values that refer to each other, in few bytes |
+| ui_heap | 200 | Core of a page (std/ui): the search for values that refer to each other, in few bytes |
 | ui_none | 10 | Part of std/ui, in place of std/ui_wires: a program that is not built for a browser has views as text (html_text), and stops when it wants a page |
 | ui_short | 60 | Core of a page (std/ui): short forms of functions of the library that are long because they are quick for large data |
 | ui_wires | 30 | Part of std/ui: the way to the JavaScript of the page (std/ui.js), which the loader of a program with std/ui has |

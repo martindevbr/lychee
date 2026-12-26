@@ -10,12 +10,12 @@ fn set_rate(m RvMachine, rate int) {
 	m.rate = rate
 }
 
-// What the registers have when the chip starts: why it did, that the fast oscillator runs, and that sleep takes the power
-// from the flash memory.
+// What the registers have when the chip starts: why it did, and that the fast oscillator runs. Those of the part that stays
+// awake have what the header files of the maker say.
 fn at_start(why int, c3 bool) map[int]int {
-	flash := 0x6000807C
-	if c3 { flash = 0x60008078 }
-	return {0x60008038: why, 0x6000E040: 1 << 24, flash: 5 << 21}
+	d := {0x60008038: why, 0x6000E040: 1 << 24}
+	for w in awake_at_start(c3) { d[w[0]] = w[1] }
+	return d
 }
 
 fn is_c3(m RvMachine) bool { return m.start == RM_IROM + 8 }
