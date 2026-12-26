@@ -49,8 +49,8 @@ SIZES = [
     # 26 December 2026: 2.2 KB for threads that take over the system thread of one that has ended (std/prelude_berths.lych),
     # which makes `spawn` a hundred times cheaper, and 0.6 KB for http_error and texts that grow in place.
     # And 0.5 KB on Windows for paths of more than 247 letters, which every program that opens a file takes.
-    ("examples/server.lych", {"linux": 148000, "windows": 147000}),
-    ("examples/notes.lych", {"linux": 200000, "windows": 198700}),
+    ("examples/server.lych", {"linux": 146432, "windows": 146432}),
+    ("examples/notes.lych", {"linux": 187000, "windows": 187900}),
 ]
 
 BORDER = {

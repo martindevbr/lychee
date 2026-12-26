@@ -60,7 +60,7 @@ fn new(prog tree.TProg) Cx {
 	for i, s in prog.structs { cx.tids[s.name] = FIRST_TID + i }
 	for i, e in prog.enums { cx.tids[e.name] = FIRST_TID + len(prog.structs) + i }
 	stand_ins(cx, "")
-	fields(cx, reachable(cx))
+	fields(cx)
 	live := reachable(cx)
 	find_cycles(cx, live)
 	if cx.cycles { stand_ins(cx, "cyc_") } else { without_cycles(cx, live) }

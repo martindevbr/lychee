@@ -133,3 +133,59 @@ test "a struct from another thread" {
 	wait(t)
 	assert s.text == "t" && s.n == 2 && s.none_of_it == ""
 }
+
+// Asks sets nothing but `n`. So `wide` is always false, what only `count_up` sets is empty, and none of it is reached.
+struct Asks {
+	join str
+	order int
+	also ?str
+	n int
+}
+
+struct Walk {
+	groups ?Sums
+	seen int
+}
+
+struct Sums { at map[str]int }
+
+fn wide(a Asks) bool { return a.join != "" || a.order > 0 || a.also != none }
+
+fn walked(a Asks) int {
+	w := Walk{seen: a.n}
+	if wide(a) { w.groups = Sums{at: {"x": a.n}} }
+	if g := w.groups { w.seen += g.at["x"] }
+	return w.seen
+}
+
+fn noted(log []int, a Asks) Asks {
+	append(log, a.n)
+	return a
+}
+
+test "a function that always says no, and what only the branch behind it sets" {
+	assert walked(Asks{n: 4}) == 4
+	log := []
+	if wide(noted(log, Asks{n: 5})) { append(log, 0) } else { append(log, 1) }
+	while wide(noted(log, Asks{n: 6})) { append(log, 0) }
+	assert log == [5, 1, 6]
+	few := [Asks{n: 1}]
+	assert error_of(attempt(() => wide(few[len(log)]))) != none
+}
+
+// The same with a field that has a value in one place, which only a second branch reaches.
+struct Opens { join str  n int }
+
+struct Kept { found ?str  n int }
+
+fn opened(o Opens) bool { return o.join != "" }
+
+test "a function that says yes once" {
+	out := []
+	for o in [Opens{n: 1}, Opens{n: 2, join: "t"}] {
+		k := Kept{n: o.n}
+		if opened(o) { k.found = o.join }
+		append(out, "${k.n}${k.found or "-"}")
+	}
+	assert out == ["1-", "2t"]
+}
