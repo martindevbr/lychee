@@ -9,7 +9,7 @@
 import "../ir"
 import "../tree"
 
-const WALKS = ["__map_walk", "__map_val", "__map_valr", "__map_val_in"]
+const WALKS = ["__map_walk", "__map_val_in"]
 
 // Where the address of the keys stands in a map, and that of the words of a list.
 const _KEYS = 8
@@ -84,10 +84,6 @@ fn _with_value(l Lower, of tree.TE, slots []int, body []tree.TS) []tree.TS {
 					walked := tree.TE{k: tree.TeLocal(slots[2]), ty: of.ty, pos: e.pos}
 					i := tree.TE{k: tree.TeLocal(slots[0]), ty: tree.TY_INT, pos: e.pos}
 					get := tree.TeCall("__map_val_in", append(args[..], walked, i))
-					s := tree.local(of)
-					if s >= 0 && !tree.assigns(body, s) {
-						if l.cx.counts[e.ty] == PLAIN { get = tree.TeCall("__map_val", [walked, i]) } else if l.cx.counts[e.ty] == COUNTED { get = tree.TeCall("__map_valr", [walked, i]) }
-					}
 					out := [tree.TS{k: tree.TsLet(name, tree.TE{k: get, ty: e.ty, pos: e.pos}, slot), pos: body[0].pos}]
 					append(out, body[1..]...)
 					return out

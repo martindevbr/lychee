@@ -510,16 +510,8 @@ fn __map_walk(of int) int {
 	return m
 }
 
-// The value of entry i, and the same for a reference.
-fn __map_val(m int, i int) int { return __ld(__ld(m + 16) + i * 8) }
-
-fn __map_valr(m int, i int) int {
-	v := __ld(__ld(m + 16) + i * 8)
-	__inc(v)
-	return v
-}
-
-// m[k] in such a loop over `walked`, where k is the key of entry i and m may be another map by now.
+// m[k] in such a loop over `walked`, where k is the key of entry i. m is another map when the program gave the place
+// one, and when the loop holds a copy without the holes of m (__map_whole).
 fn __map_val_in(m int, k int, where str, walked int, i int) int {
 	if m != walked { return __map_get(m, k, where) }
 	v := __ld(__ld(m + 16) + i * 8)

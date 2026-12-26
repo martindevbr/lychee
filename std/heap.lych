@@ -79,8 +79,10 @@ fn __hq_sink[K, T](keys []K, items []T, n int) {
 
 fn heap_push[K, T](h Heap[K, T], key K, item T) {
 	__os_stack()
-	append(h.keys, key)
+	// Without memory for the key, the item stayed behind, and is of no heap.
+	if len(h.items) > len(h.keys) { remove(h.items, len(h.items) - 1) }
 	append(h.items, item)
+	append(h.keys, key)
 	n := len(h.keys) - 1
 	__hq_climb(h.keys, h.items, n, n)
 }

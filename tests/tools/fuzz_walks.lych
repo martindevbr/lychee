@@ -14,20 +14,24 @@ import "std/fs"
 struct Opts { seed ?int  programs ?int  against ?str }
 
 const _HEAD = "struct Cell { x int  y int }
-struct P { ts map[str]str  is map[int][]int  cs map[Cell]str  n int }
+struct P { ts map[str]str  is map[int][]int  cs map[Cell]str  n int  log str }
+fn say(p P, s str) { if len(p.log) < 100000 { p.log += s + \"\\n\" } }
 fn texts(n int) map[str]str {
 	m := make(map[str]str)
 	for i in 0..n { m[\"key number \${i}\"] = \"value \${i}\" }
+	if n % 2 == 1 { delete(m, \"key number 0\") }
 	return m
 }
 fn ints(n int) map[int][]int {
 	m := make(map[int][]int)
 	for i in 0..n { m[i * 3] = [i, i + 1] }
+	if n % 3 == 2 { delete(m, 3) }
 	return m
 }
 fn cells(n int) map[Cell]str {
 	m := make(map[Cell]str)
 	for i in 0..n { m[Cell{x: i, y: i % 3}] = \"cell \${i}\" }
+	if n % 3 == 1 { delete(m, Cell{x: 0, y: 0}) }
 	return m
 }
 fn put_t(m map[str]str, k str, v str) { if len(m) < 200 { m[k] = v } }
@@ -91,7 +95,7 @@ fn _loop(g Gen, ind int, out []str) {
 		append(g.ns, "${k}.x")
 	}
 	if both { if kind == "i" { append(g.ns, "len(${v})") } else { append(g.ts, v) } }
-	if !both && random(3) == 0 { put_line(out, ind + 1, "println(${m}[${k}])") }
+	if !both && random(3) == 0 { put_line(out, ind + 1, "say(p, \"\${${m}[${k}]}\")") }
 	g.deep += 1
 	put_line(out, ind + 1, "p.n += 1")
 	put_line(out, ind + 1, "if p.n > 3000 { break }")
@@ -119,7 +123,7 @@ fn _stmt(g Gen, ind int, out []str) {
 	} else if k < 11 {
 		if g.cuts { put(pick(["cut_${kind}(${m}, ${key})", "delete(${m}, ${key})"])) }
 	} else if k == 11 {
-		if kind == "t" { put("${m}[${key}] = ${value}") } else { put("println(len(${m}))") }
+		if kind == "t" { put("${m}[${key}] = ${value}") } else { put("say(p, \"\${len(${m})}\")") }
 	} else if k == 12 {
 		make := {"t": "texts", "i": "ints", "c": "cells"}
 		put("${m} = ${make[kind]}(${random(12)})")
@@ -138,7 +142,7 @@ fn _stmt(g Gen, ind int, out []str) {
 	} else if k == 17 && len(g.ts) > 2 {
 		put("${g.ts[len(g.ts) - 1]} = ${_text(g)}")
 	} else {
-		put("println(${pick(g.ts)}, ${_num(g)}, has(${m}, ${key}))")
+		put("say(p, str(${pick(g.ts)}) + \" \" + str(${_num(g)}) + \" \" + str(has(${m}, ${key})))")
 	}
 }
 
@@ -151,10 +155,17 @@ fn _program(n int) str {
 		for _ in 0..between(2, 6) { _stmt(g, 1, out) }
 		append(out, "\treturn \"\${all} \${len(t)} \${len(i)} \${len(c)}\"\n}")
 	}
+	for f in 0..n {
+		given := pick(["p.ts", "texts(5)"])
+		append(out, "fn once${f}(k int, kept []str) str {\n\tp := P{ts: texts(k * 4 + 1), is: ints(k * 3), cs: cells(k * 5), n: 0, log: \"\"}\n\tr := f${f}(p, ${given}, kept)\n\treturn \"\${r} \${p} \${len(kept)}\\n\"\n}")
+		// In turns of `parallel for` a loop goes over a copy of a map with holes.
+		append(out, "fn turns${f}(k int) str {\n\touts := make([]str, 2)\n\tparallel for i in 0..2 { outs[i] = once${f}(k, [\"first\"]) }\n\treturn outs[0] + outs[1] + join(parallel_map([k, k], x => once${f}(x, [\"first\"])), \"\")\n}")
+	}
 	append(out, "test \"all\" {\n\tfor k in 0..5 {\n\t\tbefore := live_objects()\n\t\tstops := run_all(k)\n\t\tassert stops > 0 || live_objects() == before\n\t}\n}\nfn run_all(k int) int {\n\tstops := 0\n\tkept := [\"first\"]")
 	for f in 0..n {
-		append(out, "\tp${f} := P{ts: texts(k * 4), is: ints(k * 3), cs: cells(k * 5), n: 0}")
-		append(out, "\tr${f} := attempt(() => f${f}(p${f}, ${pick(["p${f}.ts", "texts(5)"])}, kept)) catch e {\n\t\tstops += 1\n\t\tprintln(lines(e)[0])\n\t\t\"\"\n\t}\n\tprintln(${f}, r${f}, p${f}, len(kept))")
+		for call in ["once${f}(k, kept)", "turns${f}(k)"] {
+			append(out, "\tprintln(${f}, attempt(() => ${call}) catch e {\n\t\tstops += 1\n\t\tlines(e)[0]\n\t})")
+		}
 	}
 	append(out, "\treturn stops\n}")
 	return join(out, "\n") + "\n"
