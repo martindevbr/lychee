@@ -103,8 +103,15 @@ fn _base(e tree.TE) tree.TE {
 	}
 }
 
-// The value of e is only read.
+// The value of e is only read. For an element that nobody can change, `len(names[0])`, that says nothing new of the
+// list: it was read where its index was seen, and counting that twice would hide another use.
 fn _read(w Reads, e tree.TE) {
+	match e.k {
+		TeIndex(_, _) {
+			if _fixed(w.cx, e.ty) { return }
+		}
+		else { }
+	}
 	b := _base(e)
 	s := tree.local(b)
 	if s >= 0 { w.uses[s] -= 1 }
