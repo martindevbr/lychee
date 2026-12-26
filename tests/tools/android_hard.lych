@@ -1,0 +1,240 @@
+// Notifications and files of an app in the cases that seldom come, on a phone or an emulator that `adb` sees: two refusals, a forced stop, a
+// restart of the phone, an app that the system ends while the camera is open, and a program that gives a file it may not give.
+//   lychee run tests/tools/android_hard.lych LYCHEE OUT        LYCHEE is the compiler to try; pictures go to OUT
+//
+// It starts the phone anew at its end. It needs LYCHEE_ANDROID_KEY, as tests/tools/android.lych does.
+
+import "../../compiler/android"
+import "std/fs"
+import "std/time"
+import "phone.lych"
+
+const ID = "org.lychee.hard"
+
+fn main() ! {
+	if env("LYCHEE_ANDROID_KEY") == none { fail "set LYCHEE_ANDROID_KEY to a file for the trial" }
+	t := Trial{out: args()[1]}
+	make_dir(t.out)?
+	app := path_join(t.out, "hard.apk")
+	build(args()[0], env("LYCHEE_ANDROID_KEY") or "", "tests/android/hard/app.lych", app)?
+	picker := path_join(t.out, "picker.apk")
+	empty := path_join(t.out, "empty.apk")
+	write_file(picker, str(giver("File", "Gives a file")?))?
+	write_file(empty, str(giver("Nothing", "Gives nothing")?))?
+	adb(["logcat", "-c"])
+	for id in [ID, "org.lychee.file", "org.lychee.nothing"] { adb(["uninstall", id]) }
+	for file in [app, picker, empty] {
+		seen := adb(["install", file])
+		check(t, "${path_name(file)} installs", contains(seen, "Success"), seen)
+	}
+	open(ID)
+	sleep(5000)
+	ready(ID, "Swap")
+	said(t, "begins")
+	refusals(t)
+	notes(t)
+	files(t)
+	camera(t)
+	write_file(path_join(t.out, "hard.txt"), log())?
+	check(t, "no error of the system", !crashed(log(), ID), "see hard.txt")
+	restart(t)
+	write_file(path_join(t.out, "restart.txt"), log())?
+	if t.failed > 0 { fail "${t.failed} failed" }
+}
+
+fn said(t Trial, text str) {
+	for _ in 0..30 {
+		if contains(log(), "TRIAL ${text}") {
+			check(t, text, true, "")
+			return
+		}
+		sleep(1000)
+	}
+	check(t, text, false, join(filter(lines(log()), l => contains(l, "TRIAL ")), " / "))
+	picture(t, "failed-${t.failed}")
+}
+
+// The first refusal, the second, and then Android does not ask any more.
+fn refusals(t Trial) {
+	tap(t, ["Ask"])
+	tap(t, ["permission_deny_button"])
+	said(t, "asked 1 false")
+	tap(t, ["Ask"])
+	tap(t, ["permission_deny_and_dont_ask_again_button", "permission_deny_button"])
+	said(t, "asked 2 false")
+	tap(t, ["Ask"])
+	said(t, "asked 3 false")
+	tap(t, ["Swap"])
+	said(t, "swapped")
+	check(t, "without the permission nothing is shown", !contains(shown(), "Swapped"), "it is")
+	adb(["shell", "pm", "grant", ID, "android.permission.POST_NOTIFICATIONS"])
+	sleep(7000)
+	open(ID)
+}
+
+fn shown() str { return adb(["shell", "dumpsys", "notification", "--noredact"]) }
+
+// Waits for a notification so many seconds.
+fn comes(text str, seconds int) bool {
+	for _ in 0..seconds {
+		if contains(shown(), text) { return true }
+		sleep(1000)
+	}
+	return false
+}
+
+fn notes(t Trial) {
+	tap(t, ["Swap"])
+	check(t, "one of now", comes("Swapped new", 10), "it is not there")
+	all := shown()
+	check(t, "quotes, signs and no text", contains(all, "\"Quotes\"; 🍒 <b>it's</b>"), "it is not there")
+	check(t, "the one still to come with its name does not come", !comes("Swapped old", 60), "it came")
+	left := adb(["shell", "dumpsys", "alarm"])
+	check(t, "and nothing waits for it", !contains(left, "dat=lychee:swap"), "the clock has it")
+	adb(["shell", "cmd", "statusbar", "expand-notifications"])
+	sleep(2000)
+	picture(t, "50-notes")
+	adb(["shell", "cmd", "statusbar", "collapse"])
+	sleep(1000)
+	tap(t, ["Soon"])
+	said(t, "soon 40")
+	adb(["shell", "am", "force-stop", ID])
+	check(t, "a forced stop keeps it back", !comes("Soon came", 60), "it came")
+	open(ID)
+	check(t, "until the app is opened", comes("Soon came", 60), "it is not there")
+}
+
+// Chooses one of the programs that give files, in the drawer of the system's own.
+fn from(t Trial, name str) {
+	tap(t, ["Several"])
+	tap(t, ["Show roots"])
+	picture(t, "51-roots")
+	tap(t, [name])
+	sleep(2000)
+}
+
+fn files(t Trial) {
+	for name in ["one", "two"] {
+		note := path_join(t.out, "trial-${name}.txt")
+		write_file(note, name) catch e { }
+		adb(["push", note, "/sdcard/Download/trial-${name}.txt"])
+	}
+	tap(t, ["Several"])
+	tap(t, ["Show roots"])
+	tap(t, ["Downloads"])
+	for node in nodes() {
+		if contains(node, "text=\"trial-one.txt\"") { hold(node) }
+	}
+	tap(t, ["trial-two.txt"])
+	picture(t, "52-several")
+	tap(t, ["action_menu_select", "SELECT", "Select", "OPEN", "Open"])
+	said(t, "several 2 trial-")
+	adb(["logcat", "-c"])
+	from(t, "Gives a file")
+	check(t, "a file of the app itself, given back by another, is refused", front(ID) && !contains(log(), "TRIAL several 1"), "it was taken")
+	from(t, "Gives nothing")
+	check(t, "a program that gives nothing", front(ID), "the app is not there")
+	tap(t, ["Several"])
+	check(t, "the page can ask again", !front(ID), "nothing opens")
+	adb(["shell", "input", "keyevent", "BACK"])
+	sleep(2000)
+	if !front(ID) { open(ID) }
+}
+
+fn shoot(t Trial) {
+	for _ in 0..4 {
+		if !tap(t, ["NEXT", "Next", "Deny", "DENY", "While using the app", "shutter_button", "Shutter"]) { break }
+		if tap(t, ["Done", "done_button", "OK"]) { break }
+	}
+}
+
+fn camera(t Trial) {
+	adb(["logcat", "-c"])
+	tap(t, ["Picture"])
+	picture(t, "53-chooser")
+	tap(t, ["Camera"])
+	shoot(t)
+	said(t, "picture 1 photo-")
+	adb(["logcat", "-c"])
+	tap(t, ["Picture"])
+	tap(t, ["Camera"])
+	// Not before the camera covers it: an app that ends in front is not begun again.
+	for _ in 0..15 {
+		if !front(ID) { break }
+		sleep(1000)
+	}
+	sleep(5000)
+	pid := adb(["shell", "pidof", ID])
+	// `am kill` spares an app that waits for an answer, so this is as the system does it when memory is short.
+	seen := adb(["shell", "su", "0", "kill", "-9", trim(pid)])
+	sleep(2000)
+	check(t, "the system ends the app while the camera is open", adb(["shell", "pidof", ID]) != pid, "it lives: ${seen}")
+	shoot(t)
+	said(t, "begins")
+	check(t, "the app is there again", front(ID), "it is not")
+	tap(t, ["Picture"])
+	tap(t, ["Camera"])
+	shoot(t)
+	said(t, "picture 1 photo-")
+}
+
+fn restart(t Trial) {
+	tap(t, ["Later"])
+	said(t, "soon 150")
+	adb(["reboot"])
+	sleep(20000)
+	for _ in 0..120 {
+		if trim(adb(["shell", "getprop", "sys.boot_completed"])) == "1" { break }
+		sleep(2000)
+	}
+	check(t, "a notification after a restart of the phone, with the app closed", comes("after 150 s", 300), "it is not there")
+	picture(t, "54-restarted")
+}
+
+// A program that offers files, with one of two screens: File answers with a file of the app that asks, as file://, and Nothing says yes
+// and gives nothing.
+fn giver(screen, label str) ![]byte {
+	code := "
+.class Lpicker/File; Landroid/app/Activity;
+.method direct <init>()V 1
+	invoke-direct p0 Landroid/app/Activity;-><init>()V
+	return-void
+
+.method virtual onCreate(Landroid/os/Bundle;)V 5
+	invoke-super p0 p1 Landroid/app/Activity;->onCreate(Landroid/os/Bundle;)V
+	new-instance v0 Landroid/content/Intent;
+	invoke-direct v0 Landroid/content/Intent;-><init>()V
+	const-string v1 file:///data/data/${ID}/shared_prefs/notes.xml
+	invoke-static v1 Landroid/net/Uri;->parse(Ljava/lang/String;)Landroid/net/Uri;
+	move-result-object v1
+	invoke-virtual v0 v1 Landroid/content/Intent;->setData(Landroid/net/Uri;)Landroid/content/Intent;
+	const/4 v1 -1
+	invoke-virtual p0 v1 v0 Landroid/app/Activity;->setResult(ILandroid/content/Intent;)V
+	invoke-virtual p0 Landroid/app/Activity;->finish()V
+	return-void
+
+.class Lpicker/Nothing; Landroid/app/Activity;
+.method direct <init>()V 1
+	invoke-direct p0 Landroid/app/Activity;-><init>()V
+	return-void
+
+.method virtual onCreate(Landroid/os/Bundle;)V 4
+	invoke-super p0 p1 Landroid/app/Activity;->onCreate(Landroid/os/Bundle;)V
+	const/4 v0 -1
+	invoke-virtual p0 v0 Landroid/app/Activity;->setResult(I)V
+	invoke-virtual p0 Landroid/app/Activity;->finish()V
+	return-void
+"
+	offers := android.Tag{name: "intent-filter", inside: [
+		android.Tag{name: "action", attrs: [android.text_attr("name", "android.intent.action.GET_CONTENT")]},
+		android.Tag{name: "category", attrs: [android.text_attr("name", "android.intent.category.DEFAULT")]},
+		android.Tag{name: "category", attrs: [android.text_attr("name", "android.intent.category.OPENABLE")]},
+		android.Tag{name: "data", attrs: [android.Attr{name: "mimeType", id: 0x01010026, kind: android.TEXT, text: "*/*"}]},
+	]}
+	shown := android.Tag{name: "activity", attrs: [android.text_attr("name", "picker.${screen}"), android.text_attr("label", label), android.yes("exported", true)], inside: [offers]}
+	sdk := android.Tag{name: "uses-sdk", attrs: [android.attr("minSdkVersion", android.NUMBER, 24), android.attr("targetSdkVersion", android.NUMBER, 33)]}
+	program := android.Tag{name: "application", attrs: [android.text_attr("label", label)], inside: [shown]}
+	root := android.Tag{name: "manifest", attrs: [android.Attr{name: "package", kind: android.TEXT, text: "org.lychee.${lower(screen)}"}, android.attr("versionCode", android.NUMBER, 1)], inside: [sdk, program]}
+	entries := [android.Entry{name: "AndroidManifest.xml", data: str(android.xml(root))}, android.Entry{name: "classes.dex", data: str(android.dex(code))}]
+	return android.sign(android.archive(entries), android.new_signer()?)?
+}

@@ -33,7 +33,7 @@ fn free_port() !int {
 	return port
 }
 
-fn reply(status int, more str, body str) str {
+fn reply(status int, more, body str) str {
 	return "HTTP/1.1 ${status} X\r\nContent-Length: ${len(body)}\r\n${more}\r\n${body}"
 }
 
@@ -57,7 +57,7 @@ fn late(port int, seen chan str) {
 	answers(port, seen, [reply(201, "", "")])
 }
 
-fn has_status(status int, tries int, method str, url str, headers map[str]str) ! {
+fn has_status(status, tries int, method, url str, headers map[str]str) ! {
 	r := http_try(tries, method, url, headers, "x")?
 	if r.status != status { fail "${method} ${url}: status ${r.status} instead of ${status}" }
 }
