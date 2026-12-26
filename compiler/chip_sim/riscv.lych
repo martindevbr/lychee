@@ -74,6 +74,9 @@ struct RvMachine {
 	news []str
 	// when the watchdog bites, or -1
 	dog int
+	// what is wrong with the bus to the voltage regulators: 1 busy for ever, 2 all ones, 3 a new value at each reading,
+	// 4 nothing is written, 5 not to the second register
+	bus_fault int
 	// the cause for which a deep sleep ended: the chip starts anew before the next instruction
 	woken int
 }
@@ -141,7 +144,7 @@ fn device_read(m RvMachine, addr int) int {
 	if addr == 0x6000403C { return pin_levels(m) }
 	if addr == 0x6000E000 {
 		v := m.devices[addr] or 0
-		m.devices[addr] = v & (1 << 25 ^ 0xFFFFFFFF)
+		if m.bus_fault != 1 { m.devices[addr] = v & (1 << 25 ^ 0xFFFFFFFF) }
 		return v
 	}
 	// The SPI controller is always done.

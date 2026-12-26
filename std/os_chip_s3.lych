@@ -131,24 +131,30 @@ fn __board_span(cycles int) int {
 
 fn __board_mhz() int { return 240 }
 
-// Register 4 or 6 of the voltage regulators inside the chip, for the part that sleeps last and for the processor: sets its
-// lowest five bits to v, or with 255 nothing, and returns them, or -1 when nobody answers. The regulators (0x6D) are behind
-// a bus of their own with the controller at 0x6000E000: 24 is for writing, 25 says that it is busy. This does what the functions
-// rom_i2c_writeReg_Mask and rom_i2c_readReg_Mask in the ROM do, which cannot be called: they go through addresses in RAM
-// that the boot code left at 0x3FCEF3D4, where the heap is.
-fn __core_volt(reg int, v int) int {
-	__reg_set(0x6000E048, (__reg_get(0x6000E048) & 0xFFFE000F) | 0x1FF40)
-	was := __volt_bus(reg, 1 << 26)
-	if was < 0 { return -1 }
-	if v == 255 { return was & 31 }
-	__volt_bus(reg, 5 << 24 | ((was & 0xE0) | v) << 16)
-	now := __volt_bus(reg, 1 << 26)
-	if now < 0 { return -1 }
-	return now & 31
+// The voltage regulators inside the chip (0x6D): register 4 is for the part that sleeps last, 6 for the processor, each with the
+// voltage in its lowest five bits. They are behind a bus of their own with the controller at 0x6000E000, where 24 is for
+// writing and 25 says that it is busy. This does what the functions rom_i2c_writeReg_Mask and rom_i2c_readReg_Mask in the ROM
+// do, which cannot be called: they go through addresses in RAM that the boot code left at 0x3FCEF3D4, where the heap is.
+//
+// What a register has, or -1 when nobody answers.
+fn __volt_get(reg int) int { return __volt_bus(reg, 1 << 26) }
+
+// Writes it, and says whether it is there then.
+fn __volt_set(reg int, v int) bool {
+	__volt_bus(reg, 5 << 24 | v << 16)
+	return __volt_get(reg) == v
+}
+
+// The same twice, and a voltage that the chip can run with; else -1.
+fn __volt_sure(reg int) int {
+	v := __volt_get(reg)
+	if v < 0 || __volt_get(reg) != v || v & 31 < 13 || v & 31 == 31 { return -1 }
+	return v
 }
 
 fn __volt_bus(reg int, what int) int {
 	bus := 0x6000E000
+	__reg_set(bus + 0x48, (__reg_get(bus + 0x48) & 0xFFFE000F) | 0x1FF40)
 	__reg_set(bus + 0x44, 0xFFFFBFFF)
 	if !__volt_free() { return -1 }
 	__reg_set(bus, what | reg << 8 | 0x6D)
@@ -163,18 +169,28 @@ fn __volt_free() bool {
 	return false
 }
 
+// What the two had before 240 MHz.
 global __volt_4 int
 global __volt_6 int
+
+// The voltage for 240 MHz, the value that the maker's own start uses. When the regulators do not take it, they get back
+// what was written over, and nothing else is ever written.
+fn __volt_up() bool {
+	__volt_4 = __volt_sure(4)
+	__volt_6 = __volt_sure(6)
+	if __volt_4 < 0 || __volt_6 < 0 { return false }
+	if __volt_set(4, __volt_4 & 0xE0 | 28) {
+		if __volt_set(6, __volt_6 & 0xE0 | 28) { return true }
+		__volt_set(6, __volt_6)
+	}
+	__volt_set(4, __volt_4)
+	return false
+}
 
 fn __board_clock(mhz int) int {
 	if __chip_rate == mhz { return mhz }
 	if mhz == 240 {
-		// This needs more voltage, the value that the maker's own start uses. If it is not taken, the clock stays.
-		__volt_4 = __core_volt(4, 255)
-		__volt_6 = __core_volt(6, 255)
-		if __volt_4 < 0 || __volt_6 < 0 || __core_volt(4, 28) != 28 || __core_volt(6, 28) != 28 {
-			if __volt_4 >= 0 { __core_volt(4, __volt_4) }
-			if __volt_6 >= 0 { __core_volt(6, __volt_6) }
+		if !__volt_up() {
 			if __chip_rate == 0 { return 160 }
 			return __chip_rate
 		}
@@ -183,8 +199,8 @@ fn __board_clock(mhz int) int {
 	}
 	__reg_set(0x600C0010, (__reg_get(0x600C0010) & (3 ^ 0xFFFFFFFF)) | (mhz / 80 - 1))
 	if __chip_rate == 240 {
-		__core_volt(4, __volt_4)
-		__core_volt(6, __volt_6)
+		__volt_set(4, __volt_4)
+		__volt_set(6, __volt_6)
 	}
 	__chip_rate = mhz
 	return mhz
@@ -247,11 +263,16 @@ fn __wake_pin(pin int, high bool) {
 	__reg_set(0x600080E0, 1 << pin)
 }
 
-// What a light sleep needs of the registers that __board_dark changes: no part loses its power, nor the flash memory.
+// Everything that __sleep_deep and __board_dark change goes back to what it is after the power came on: these registers
+// keep it when the program starts anew. Only the power of the flash memory stays on in sleep, which it does not then.
 fn __board_lit() {
-	__turn(0x60008090, 15 << 28, 0)
-	__turn(0x60008088, 1 << 20, 0)
-	__turn(0x6000807C, 1 << 21, 0)
+	__turn(0x60008090, 15 << 28, 1 << 22 | 1 << 20 | 1 << 18 | 1 << 14 | 1 << 12)
+	__turn(0x60008084, 1 << 28, 1 << 31 | 1 << 29)
+	__turn(0x60008088, 3 << 19 | 1 << 4, 1 << 11 | 1 << 8 | 1 << 5 | 1 << 2 | 1)
+	__turn(0x60008094, 0, 1 << 31 | 1 << 29 | 1 << 27 | 1 << 25 | 1 << 23 | 1 << 14 | 1 << 12)
+	__turn(0x60008074, 0, 1 << 28)
+	__turn(0x60008080, 255 << 18 | 15 << 14, 1 << 16)
+	__turn(0x6000807C, 3 << 21, 0)
 }
 
 fn __board_dark(pin bool) {
