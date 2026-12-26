@@ -190,16 +190,16 @@ println(frac_text(frac_add(x, frac(1, 2))))       // 5/6; frac_sub frac_mul frac
 `import "std/decimal"`: exact decimal numbers, for money. 1.5 and 1.50 are the same number, and `==` compares.
 
 ```
-price := dec("19.90")                             // from text, an int or a float; dec_parse(s)? for text from outside
-total := dec_mul(price, dec(3))                   // dec_add dec_sub dec_mul are exact; dec_sum(xs) dec_neg(x) dec_cmp(a, b) < 0 dec_sign(x)
-tax := dec_round(dec_mul(total, dec("0.175")), 2, HalfUp)    // or HalfEven HalfDown RoundUp RoundDown RoundCeil RoundFloor
-dec_div(total, dec(7), 2, HalfUp)                 // places and rounding always given
+price := dec(19.90)                               // from text, an int or a float; dec_parse(s)? for text from outside, dec_typed(s)? for "12,50"
+total := price * 3                                // + - * and comparisons, exact; a literal where a Decimal is expected is one: Item{price: 19.90}
+tax := dec_round(total * 0.175, 2, HalfUp)        // or HalfEven HalfDown RoundUp RoundDown RoundCeil RoundFloor
+dec_div(total, 7, 2, HalfUp)                      // no `/`: places and rounding always given
 dec_split(total, 3, 2)                            // parts that add up: 100 gives 33.34 33.33 33.33
 println(dec_fmt(total, 2), dec_group(total, 2, ".", ","), dec_text(total))     // 59.70 59,70 59.7
 dec_of_units(1250, 2)   dec_units(x, 2)?          // 12.5 from 1250 cents and back
 ```
 
-In JSON structs keep it in a `str` field: `dec(item.price)`, `dec_text(x)`; a JSON number read into a `float` field is exact with `dec(x)` up to 15 digits. In database rows an `int` field of `dec_units(x, 2)?` cents sorts right, text does not.
+`"${x}"` is `59.7`. A `Decimal` field works in JSON (as text), database rows (sorted and summed as a number), forms (`12,50` too), CSV, xlsx, std/wire and `bind`.
 
 ### std/proc
 

@@ -193,3 +193,9 @@ fn __db_join_row(db Db, j DbJoin, r map[str]str, out []map[str]str) {
 		append(out, row)
 	}
 }
+
+// For std/db_decimal, which cannot import std/decimal, or each program with a database would have it: the numbers a and b
+// together. In a program with std/decimal the call goes to its __db_plus__exact.
+fn __db_together(a str, b str) str { return __db_plus(a, b) }
+
+fn __db_plus(a str, b str) str { return a }

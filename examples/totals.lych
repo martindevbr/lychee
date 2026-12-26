@@ -51,11 +51,11 @@ fn totals(orders []Order, key fn(Order) str) ![]Total {
 	by := make(map[str]Total)
 	for o in orders {
 		k := key(o)
-		if !has(by, k) { by[k] = Total{name: k, sum: dec(0)} }
+		if !has(by, k) { by[k] = Total{name: k, sum: 0} }
 		t := by[k]
 		t.orders += 1
 		if !o.paid { t.open_orders += 1 }
-		t.sum = dec_add(t.sum, dec_parse(o.amount)?)
+		t.sum += dec_parse(o.amount)?
 	}
 	return map(keys(by), k => by[k])
 }
@@ -68,7 +68,7 @@ fn table(name str, first str, ts []Total) Sheet {
 
 fn report(orders []Order) !str {
 	customers := totals(orders, o => o.customer)?
-	sort(customers, (a, b) => dec_cmp(a.sum, b.sum) > 0)
+	sort(customers, (a, b) => a.sum > b.sum)
 	months := totals(orders, o => o.date[..7])?
 	sort_by(months, t => t.name)
 	return xlsx_text([table("Customers", "Customer", customers), table("Months", "Month", months)])

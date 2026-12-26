@@ -22,13 +22,34 @@ fn _padded(h Heap[str, Item], k int) int {
 	return _deeper(h, 0, 1)
 }
 
+// Goes d calls deeper without any work, and from there on as _padded. With k below 0 it only comes back.
+fn _down(h Heap[str, Item], d int, k int) int {
+	if d > 0 { return _down(h, d - 1, k) * 3 % 97 + 1 }
+	if k < 0 { return 0 }
+	return _padded(h, k)
+}
+
+// How deep _down can go, less some that leave room for the work. Pushing and popping all the way down a stack of 1 MB,
+// as the chips have it in the tests, takes 100 million instructions each time.
+fn _near_the_end() int {
+	h := _fresh(1)
+	low := 0
+	high := 1000000
+	while high - low > 100 {
+		mid := (low + high) / 2
+		if (attempt(() => _down(h, mid, -1)) catch e { -1 }) != -1 { low = mid } else { high = mid }
+	}
+	return max(0, low - 1000)
+}
+
 test "a stack that ends in a push or a pop" {
 	// In a browser a full stack ends the program.
 	if os_name() == "wasm" { return }
+	near := _near_the_end()
 	for n in [1, 2, 3, 9, 40] {
 		for k in 0..24 {
 			h := _fresh(n)
-			assert (attempt(() => _padded(h, k)) catch e { -1 }) == -1
+			assert (attempt(() => _down(h, near, k)) catch e { -1 }) == -1
 			seen := make([]int, n)
 			for it in h.items {
 				assert it.s == "item number ${it.n}"
