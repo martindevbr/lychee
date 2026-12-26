@@ -100,6 +100,8 @@ struct Held {
 	checked []lower.Cx
 	made []back.Prog
 	code []native.Gen
+	// the program was compiled with limits
+	limited bool
 }
 
 // The same job once more, with something added to its mode.
@@ -115,6 +117,7 @@ fn again(job LycJob, more int) LycJob {
 fn front(path str, job LycJob, clock Clock) ?lower.Cx {
 	mode := job.mode
 	limits := limits_for(path, job) or return none
+	if h := job.last { h.limited = len(limits) > 0 }
 	r := load.load_kept(path, mode, std(), job.kept)
 	if h := job.last { append(h.loaded, r) }
 	step(clock, "load")

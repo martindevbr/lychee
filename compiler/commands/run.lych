@@ -61,13 +61,14 @@ fn kept_name(source str, data str) str {
 	return paths.px_join(paths.temp_dir(), name)
 }
 
-// The source for kept_name of a program that is about to run: "" with limits, for then the content names its file. Under
+// The source for kept_name of a program that was just compiled: "" with limits, for then the content names its file. Under
 // the name of the source, a run of the same program with other limits, or with none, could put its own there just before
 // this one starts.
 fn named_after(path str, job LycJob) str {
-	limits := limits_for(path, job) or []
-	if len(limits) > 0 { return "" }
-	return path
+	if h := job.last {
+		if !h.limited { return path }
+	}
+	return ""
 }
 
 // Makes room for one more kept executable: the oldest go.

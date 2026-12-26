@@ -460,21 +460,22 @@ fn __lim_start() {
 		__st(__lim_clock + 16, n)
 		__lim_end = __os_ticks() + n
 		spawn(__lim_watch, __lim_clock)
+		// Now and not when the time is over: by then there may be no memory for a thread.
+		spawn(__lim_cut, n)
 	}
 }
 
 // On a thread of its own. p is __lim_clock of the first one.
 fn __lim_watch(p int) {
 	__os_sleep(__ld(p + 16))
-	// Who reads what it prints may have stopped: then the writing below never ends.
-	spawn(__lim_cut)
+	// Who reads what it prints may have stopped: then the writing below never ends, but for __lim_cut.
 	__eprint(__lim_over_text())
 	if __get_shared(p) > 0 { __os_write(1, __ld(p + 8), __ld(p)) }
 	__os_exit(124)
 }
 
-fn __lim_cut() {
-	__os_sleep(500)
+fn __lim_cut(ms int) {
+	__os_sleep(ms + 500)
 	__os_exit(124)
 }
 

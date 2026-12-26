@@ -57,15 +57,22 @@ fn _run(dir str, limits str, only str, words []str) !RunResult {
 test "the file of a limited run is its own" {
 	dir := make_temp_dir()?
 	defer { delete_tree(dir) catch e { } }
-	plain := commands.LycJob{mode: load.BUILD, kept: {}}
-	only := commands.LycJob{mode: load.BUILD, kept: {}, only: load.parse_only("read zz")?}
 	file := "${dir}/main.lych"
-	name := fn(job commands.LycJob, data str) str { return commands.kept_name(commands.named_after(file, job), data) }
-	assert name(plain, "a") == name(plain, "b")
-	assert name(only, "a") != name(plain, "a") && name(only, "a") != name(only, "b")
+	write_file(file, "fn main() { println(1) }\n")?
+	// The names for two programs of the same source.
+	names := fn(only str) ![]str {
+		job := commands.LycJob{mode: load.CHECK, kept: {}, last: commands.Held{}}
+		if only != "" { job.only = load.parse_only(only)? }
+		assert commands.check(file, job)
+		return map(["a", "b"], data => commands.kept_name(commands.named_after(file, job), data))
+	}
+	plain := names("")?
+	only := names("read zz")?
+	assert plain[0] == plain[1]
+	assert only[0] != plain[0] && only[0] != only[1]
 	// Those of lychee.mod count too.
 	write_file("${dir}/lychee.mod", "name x\nversion 0.1.0\nallow read zz\n")?
-	assert name(plain, "a") != name(plain, "b")
+	assert names("")? == only
 }
 
 test "a time beyond 32 bits, a full pipe, and last_error before any refusal" {
