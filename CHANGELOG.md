@@ -6,6 +6,8 @@ Each release on GitHub takes its notes from the section of its version here. Bef
 
 New:
 
+- `std/app`: server, page and Android app in one project, with typed calls, accounts, live data and changes that wait for a connection (`app_later`). examples/shopping is a household list in 2,100 tokens, examples/expenses has the money of a group in 1,570.
+- `http_body[T](req)?` reads JSON or a form into a struct, `http_query[T](req)?` the query; what does not fit answers 400 with the name of the field. `fail http_error(404, "...")` answers that status from any function below the handler.
 - On Linux, https, `wss://` and std/net also reach servers that speak only TLS 1.2 (ECDHE with AES-GCM or ChaCha20-Poly1305), and P-384 key exchange works. An incomplete certificate chain names the missing certificate and its address.
 - A key of a map may be a struct of plain fields, an enum without values, a bool or a byte: `seen[Cell{x: 1, y: 2}] = true`.
 - ESP32-S3: `spawn`, channels, `select` and `wait` use both cores. Tried in the simulator only.
