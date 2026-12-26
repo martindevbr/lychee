@@ -174,13 +174,20 @@ fn __app_later_turn(x __AppLater, theirs str) !__AppLater {
 	return __AppLater{f: plan.at[x.f], args: __wire_turn_args(plan, x.f, x.args)?}
 }
 
-// What another page of this browser has done with the changes that this one has too.
+// What another page of this browser has done with the changes that this one has too. When who is signed in is gone as
+// well, somebody has deleted the data of the browser: then they are written again. The server does none of them twice.
 fn __app_later_look(p __AppPage) {
+	lost := false
 	for x in p.later {
 		if !x.kept || x.why != "" { continue }
 		text := __app_js(5, __app_later_key(p, x))
-		if text == "" { p.later = filter(p.later, o => o.page != x.page || o.no != x.no) } else { x.why = (wire_decode[__AppLater](text) or x).why }
+		if text == "" && __app_js(5, "me") == "" {
+			lost = true
+			x.kept = __app_later_keep(p, x) != ""
+			if !x.kept { app_say(__app_word(p.words.little_room, "This device has no room to keep changes: stay connected until they are sent.")) }
+		} else if text == "" { p.later = filter(p.later, o => o.page != x.page || o.no != x.no) } else { x.why = (wire_decode[__AppLater](text) or x).why }
 	}
+	if lost && p.said == "" { app_say(__app_word(p.words.cleared, "The data of this app were deleted on this device. What still waits is kept again.")) }
 }
 
 fn __app_later_refuse(p __AppPage, x __AppLater, why str) {

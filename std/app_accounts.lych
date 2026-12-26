@@ -161,7 +161,7 @@ fn __app_know(c Ctx, user int) {
 
 // Whether the password is right, or a text that says why nobody looked. A wrong one counts for the account and, on a
 // known device, for that.
-fn __app_try_password(w AppWords, c Ctx, name str, a ?__AppAccount, password str) !bool {
+fn __app_try_password(w AppWords, c Ctx, name str, a ?__AppAccount, password str, open bool) !bool {
 	many := __app_word(w.tries, "Too many tries. Wait ten minutes.")
 	device := ""
 	if x := a { device = __app_known(c, x.id) }
@@ -172,14 +172,17 @@ fn __app_try_password(w AppWords, c Ctx, name str, a ?__AppAccount, password str
 		what = "account ${lower(trim(name))}"
 		most = __APP_WRONG
 	}
-	// With the password in it: a new one begins anew, whoever still tries the old one.
+	// With the password in it: a new one begins anew, whoever still tries the old one. An open session and a known device do
+	// not count: nobody can keep the user from changing his password.
 	right := "right"
 	if x := a { right = "right ${x.password}" }
-	if __app_count(c, what, 0) >= most || (a != none && __app_count(c, right, 0) >= __APP_RIGHT) { fail many }
+	if __app_count(c, what, 0) >= most || (a != none && !open && device == "" && __app_count(c, right, 0) >= __APP_RIGHT) { fail many }
 	good := false
 	// A name that does not exist takes as long as a wrong password.
 	if x := a { good = password_check(password, x.password) } else { password_hash("") }
-	if good { __app_count(c, right, 1) } else { __app_count(c, what, 1) }
+	if good {
+		if !open && device == "" { __app_count(c, right, 1) }
+	} else { __app_count(c, what, 1) }
 	return good
 }
 
@@ -204,7 +207,7 @@ fn __app_new_password(db Db, user int, hash str, keep int) ! {
 fn __app_change(db Db, w AppWords, c Ctx) !Response {
 	s := __app_session(db, c) or return web_text(c, 401, "sign in first")
 	a := db_row_as[__AppAccount](db, "app_users", s.user.id)? or return web_text(c, 401, "sign in first")
-	good := __app_try_password(w, c, s.user.name, a, c.form["password"] or "") catch e { return web_text(c, 429, e) }
+	good := __app_try_password(w, c, s.user.name, a, c.form["password"] or "", true) catch e { return web_text(c, 429, e) }
 	if !good { return web_text(c, 403, __app_word(w.wrong, "The name or the password is wrong.")) }
 	hash := __app_hash(w, c.form["fresh"] or "") catch e { return web_text(c, 403, e) }
 	done := db_transaction(db, () => {
@@ -220,7 +223,7 @@ fn __app_change(db Db, w AppWords, c Ctx) !Response {
 fn __app_login(db Db, w AppWords, c Ctx) !Response {
 	name := c.form["name"] or ""
 	a := __app_account(db, name)?
-	good := __app_try_password(w, c, name, a, c.form["password"] or "") catch e { return web_text(c, 429, e) }
+	good := __app_try_password(w, c, name, a, c.form["password"] or "", false) catch e { return web_text(c, 429, e) }
 	if x := a {
 		if good {
 			if r := __app_begin(db, c, x)? { return r }
