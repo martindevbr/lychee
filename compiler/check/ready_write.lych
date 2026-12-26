@@ -49,9 +49,9 @@ struct RwLook {
 fn rw_look(l RwLook, e tree.TE) {
 	n := tree.named(e)
 	if n != "" && !has(l.r.index, n) && has(l.c.sigs, n) && !contains(n, "[") { l.good = false }
-	for x in [n, "__putm", "__onto"] {
-		if x == "__putm" && n != "__putr" { continue }
-		if x == "__onto" && n != "__concat" && n != "__cat3" && n != "__cat7" { continue }
+	names := [n]
+	for x in brings(n) { append(names, x) }
+	for x in names {
 		if has(l.r.index, x) && !has(l.seen, x) {
 			l.seen[x] = true
 			append(l.names, x)
