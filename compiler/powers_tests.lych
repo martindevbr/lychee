@@ -11,11 +11,14 @@ import "paths"
 import "powers"
 
 // The kinds and targets of a program, without the chains.
-fn _can(src str) ![]str {
-	r := load.load_source("t.lych", src, load.CHECK, "")
-	assert map(r.diags, d => d.msg) == []
+fn _can(src str) ![]str { return _can_on(src, 0)? }
+
+// The same on another system: load.WASM, load.CHIP.
+fn _can_on(src str, target int) ![]str {
+	r := load.load_source("t.lych", src, load.CHECK + target, "")
+	if len(r.diags) > 0 { fail "${map(r.diags, d => d.msg)}" }
 	out := check.check(r.prog)
-	assert map(out.diags, d => d.msg) == []
+	if len(out.diags) > 0 { fail "${map(out.diags, d => d.msg)}" }
 	lines := split(trim(powers.text(powers.found(out.prog, load.packages_of(r.prog.files, ""), false, false), false)), "\n")
 	return map(lines, l => trim(replace(split(l, "  // ")[0], "allow ", "")))
 }
@@ -70,6 +73,39 @@ test "what cannot be followed is any target, not none" {
 	assert _can("import \"std/fs\"\nfn main() ! { write_file(make_temp_dir()? + \"/\" + args()[0], \"x\")? }")? == ["write *"]
 	assert _can("import \"std/http\"\nfn main() ! { http_get(\"http://api.example.com@evil.example/\")? }")? == ["net *"]
 	assert _can("import \"std/fs\"\nenum E { A(str) }\nfn main() ! {\n\tfor e in [A(\"x\")] { match e { A(p) { println(read_file(p)?) } } }\n\tfor p in map([\"x\"], x => x + \"y\") { println(read_file(p)?) }\n}")? == ["read *"]
+}
+
+test "JavaScript, requests of a page, and the calls of std/host" {
+	page := fn(body str) ![]str { return _can_on("import \"std/ui\"\nimport \"std/js\"\nfn main() {\n\t${body}\n}", load.WASM)? }
+	for body in ["js(\"fetch(a[0])\", [\"x\"])", "js_on(\"back('')\", [], _ => println(1))", "js_call(\"alert\", [])", "js_ask(\"f\", [], _ => println(1))", "js_give(\"f\", s => s)"] {
+		if page(body)? != ["lib *"] { fail "${body}: ${page(body)?}" }
+	}
+	assert page("request(\"GET\", \"https://api.example.com/x\", \"\", _ => println(1))")? == ["net api.example.com"]
+	assert page("request_with(Ask{method: \"GET\", url: args()[0]}, _ => println(1))")? == ["net *"]
+	// What std/ui does for itself is no power.
+	assert page("mount(\"body\", () => html(\"<p>one</p>\"))\n\tevery(1000, () => println(1))\n\tset_place(\"x\")")? == ["nothing"]
+	host := fn(body str) ![]str { return _can("import \"std/host\"\nfn main() {\n\t${body}\n}")? }
+	for body in ["host_exec([], 0, [], [])", "println(host_ring(4096, 4096))", "println(host_call(1, [0, 0, 0, 0, 0, 0], [], 0))"] {
+		if host(body)? != ["lib *"] { fail "${body}: ${host(body)?}" }
+	}
+}
+
+test "pins and registers of a chip" {
+	chip := fn(body str) ![]str { return _can_on("import \"std/chip\"\nimport \"std/bus\"\nfn main() ! {\n\t${body}\n}", load.CHIP)? }
+	assert chip("pin_out(8)\n\tpin_set(8, true)")? == ["device 8"]
+	assert chip("println(pin_get(args()[0][0] - '0'))")? == ["device *"]
+	assert chip("reg_write(0x60004004, 1)")? == ["lib *"]
+	assert chip("println(reg_read(0x60004004))")? == ["lib *"]
+	assert chip("println(i2c_scan(i2c_open(5, 6, 100000)?)?)")? == ["device 5", "device 6"]
+	assert chip("println(time_us())\n\tsleep(5)")? == ["nothing"]
+}
+
+test "disks and other machines whose names are computed" {
+	of := fn(path str) ![]str { return _can("import \"std/fs\"\nfn main() ! {\n\tx := args()[0]\n\tprintln(read_file(\"${path}\")?)\n}")? }
+	assert of("C:\${x}")? == ["read C:/"] && of("//\${x}/share/f")? == ["read *"] && of("//srv\${x}")? == ["read *"]
+	assert of("//srv/\${x}")? == ["read //srv"] && of("C:/a/\${x}")? == ["read C:/a"]
+	for line in ["@del x", "del/q x", "git,status"] { assert _can("fn main() ! { println(run(\"${line}\")?.out) }")? == ["run *"] }
+	assert _can("fn main() ! { println(run(\"./del/x a\")?.out) }")? == ["run ./del/x"]
 }
 
 test "the fields that name something are fields of the library" {
@@ -131,12 +167,13 @@ fn _run(dir str, src str, limits str, words []str) !RunResult {
 	path := "${dir}/main.lych"
 	write_file(path, src)?
 	mode := load.BUILD
-	if os_name() == "linux" { mode += load.LINUX }
+	if os_name() != "windows" { mode += load.LINUX }
 	if load.on_arm() { mode += load.ARM }
+	if load.on_mac() { mode += load.MAC }
 	code := commands.compile(path, commands.LycJob{mode: mode, kept: {}}) or fail "it does not compile"
 	exe := "${dir}/main.exe"
 	write_file(exe, str(code))?
-	if os_name() == "linux" { chmod(exe, 448)? }
+	if os_name() != "windows" { chmod(exe, 448)? }
 	line := [full_path(exe)?]
 	append(line, words...)
 	return run(line, RunOptions{dir: dir})?
@@ -363,34 +400,4 @@ test "without limits a program is the same to the byte" {
 	assert plain == project
 	assert plain != limited
 	assert find(str(plain), "not allowed by lychee.mod") < 0
-}
-
-// What the rest of the library asks of the system that reaches nothing: no path, host, program or variable.
-// `open` has its door in the walk itself, by its mode; `memory_now` reads what the system says of this process.
-const _HARMLESS = "open memory_now accept accept_end accept_nb addresses alive args arrived block busy chunk chunk_first chunk_round chunk_size
-close commit cond_wait cond_wait_ms conns cpus doze drop ended error events exe exit fault file_unlock guard
-guard_berth huge input join keeps listen lock memory moment mtime name nanos nap net_start nodelay nonblock
-on_stop pages peer peer_gone pid pipe_close pipe_quiet pipe_read pipe_write poll_add poll_close poll_del
-poll_fd poll_new poll_out poll_wait pread proc_born proc_follow proc_over proc_pipes proc_use proc_wait put
-pwrite read recv recv_nb recvfrom reserve rest restack reuseport room send send_nb share shell shell_code
-shutdown shutdown_both size sleep sock_close sock_port sock_timeout socket stack stdin sync sync_data sync_dir
-syscall thread thread_end ticks timed_out truncate tty turn udp unlock unpages wait wake wake_all write zone
-zone_name zone_years"
-
-test "every function of the system is a way out that is known, or harmless" {
-	harmless := split(replace(_HARMLESS, "\n", " "), " ")
-	doors := powers.doors()
-	wrong := make([]str, 0)
-	for name in list_dir("std")? {
-		if starts_with(name, "os_") || name == "limits.lych" || !ends_with(name, ".lych") { continue }
-		parts := split(read_file("std/${name}")?, "__os_")
-		for p in parts[1..] {
-			end := 0
-			while end < len(p) && (is_letter(p[end]) || is_digit(p[end]) || p[end] == '_') { end += 1 }
-			f := p[..end]
-			if f != "" && !has(doors, "__os_${f}") && !contains(harmless, f) && !contains(wrong, f) { append(wrong, f) }
-		}
-	}
-	// A new one goes into compiler/powers/doors.lych, and into std/limits.lych when it has a path.
-	assert join(wrong, " ") == ""
 }

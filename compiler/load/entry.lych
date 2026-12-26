@@ -1,0 +1,58 @@
+// The function with which a program starts: it calls main or the tests, and lets go of what libraries keep.
+
+import "../check"
+import "../syntax"
+import "../tree"
+
+fn escape_source(s str) str {
+	return replace(replace(replace(replace(s, "\\", "\\\\"), "\"", "\\\""), "$", "\\$"), "\n", " ")
+}
+
+// The process entry function as Lychee source, and __cleanups, which lets go of the state
+// that libraries keep between calls; "" with l.diags set on an error.
+fn ld_entry(l Loader, mode int) str {
+	s := entry_main(l, mode)
+	if s == "" { return "" }
+	return s + cleanups(l.prog)
+}
+
+// The function that calls all __cleanup_ functions. That for cycles comes last: the others let go
+// of values.
+fn cleanups(prog check.Program) str {
+	s := "fn __cleanups() {\n"
+	for f in prog.funcs {
+		if starts_with(f.name, "__cleanup_") && f.name != "__cleanup_cycles" { s = "${s}\t${f.name}()\n" }
+	}
+	return "${s}\t__cleanup_cycles()\n}\n"
+}
+
+fn entry_main(l Loader, mode int) str {
+	if mode == TEST {
+		s := "fn __entry() {\n\t__os_guard(true)\n\t__memcheck = 1\n\tfailed := 0\n"
+		for i, name in l.tests { s = "${s}\t__test_${i}() catch e {\n\t\tfailed += 1\n\t\tprintln(\"FAIL ${escape_source(name)}: \${e}\")\n\t}\n" }
+		// Library state kept between calls is let go before counting.
+		s = "${s}\t__cleanups()\n"
+		// Objects still alive after every test has returned were never released, in this
+		// thread or in the threads the tests started.
+		s = "${s}\tleaked := live_objects() + __thread_leaks()\n\tif leaked != 0 && __memcheck & 8 == 0 { println(\"leaked: \${leaked} objects\") }\n"
+		s = "${s}\tprintln(\"tests: \${${len(l.tests)} - failed} passed, \${failed} failed\")\n"
+		return "${s}\tif failed > 0 { exit(1) }\n\texit(0)\n}\n"
+	}
+	// A page (std/ui) stays when main is over, for its events; `exit` ends it.
+	over := "exit(0)"
+	if l.target.js && mode == BUILD && any(l.prog.funcs, f => f.name == "__ui_page") { over = "flush()" }
+	for f in l.prog.funcs {
+		if f.name == "main" {
+			if len(f.params) > 0 || f.ret != syntax.TyVoid {
+				diag(l, l.prog.files[f.file], f.pos, "E040", "main takes no parameters and returns nothing", "write `fn main() { ... }` or `fn main() ! { ... }`")
+				return ""
+			}
+			if f.fallible { return "fn __entry() {\n\t__os_guard(true)\n\tmain() catch e {\n\t\t__eprint(\"error: \${e}\\n\")\n\t\texit(1)\n\t}\n\t${over}\n}\n" }
+			return "fn __entry() {\n\t__os_guard(true)\n\tmain()\n\t${over}\n}\n"
+		}
+	}
+	// A file of functions for other files to import can be checked without a main.
+	if mode == CHECK { return "fn __entry() {\n\texit(0)\n}\n" }
+	diag(l, l.prog.files[l.main_file], tree.pos(1, 1), "E040", "missing `fn main()`", "add `fn main() { ... }`, or use `lychee test` to run only the tests")
+	return ""
+}

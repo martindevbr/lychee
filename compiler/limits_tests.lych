@@ -40,12 +40,13 @@ fn _run(dir str, limits str, only str, words []str) !RunResult {
 	write_file("${dir}/lychee.mod", "name x\nversion 0.1.0\n${limits}")?
 	write_file("${dir}/main.lych", _PROGRAM)?
 	job := commands.LycJob{mode: load.BUILD, kept: {}}
-	if os_name() == "linux" { job.mode += load.LINUX }
+	if os_name() != "windows" { job.mode += load.LINUX }
 	if load.on_arm() { job.mode += load.ARM }
+	if load.on_mac() { job.mode += load.MAC }
 	if only != "" { job.only = load.parse_only(only)? }
 	exe := "${dir}/main.exe"
 	write_file(exe, str(commands.compile("${dir}/main.lych", job) or fail "it does not compile"))?
-	if os_name() == "linux" { chmod(exe, 448)? }
+	if os_name() != "windows" { chmod(exe, 448)? }
 	return run(append([full_path(exe)?], words...), RunOptions{dir: dir, timeout: 30000})?
 }
 
@@ -64,8 +65,9 @@ test "a run ends at its time and at its memory, and says which limit" {
 	// The smaller one holds.
 	r = _run(dir, "${all}allow time 50s\n", "read * run * time 1s", ["start", exe_path(), "${full_path(dir)?}/left"])?
 	assert contains(r.err, "`time 1s` in --only") && r.code == 124
-	r = _run(dir, "${all}allow memory 80MB\n", "", ["fill"])?
-	assert contains(r.err, "out of memory (`allow memory 80MB` in lychee.mod), MB asked for: ") && r.code == 4
+	// macOS has no such limit.
+	if !load.on_mac() { r = _run(dir, "${all}allow memory 80MB\n", "", ["fill"])? }
+	assert load.on_mac() || contains(r.err, "out of memory (`allow memory 80MB` in lychee.mod), MB asked for: ") && r.code == 4
 	// A limit of time or memory alone refuses nothing else, and one that is not reached changes nothing.
 	write_file("${dir}/a", "text")?
 	r = _run(dir, "allow memory 200MB\nallow time 60s\n", "", ["read", "a"])?

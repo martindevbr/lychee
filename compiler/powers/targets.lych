@@ -29,6 +29,9 @@ fn _target(how How, text str) Target {
 				return anything
 			}
 			text = replace(text, "\\", "/")
+			// Another machine whose name is not known, and a disk of Windows, in whatever directory of it.
+			if !whole && starts_with(text, "//") && !contains(text[2..], "/") { return anything }
+			if !whole && len(text) > 1 && text[1] == ':' && !contains(text, "/") { return Target{text: "${text[..2]}/"} }
 			if whole {
 				// An empty path is none.
 				if text == "" { return Target{} }
@@ -61,8 +64,10 @@ fn plain_command(line str) str {
 		if !is_letter(c) && !is_digit(c) && !contains(" ._-/=:,@+", chr(c)) { return "" }
 	}
 	w := split(trim(line), " ")[0]
-	// What the shell does itself.
-	if contains(w, "=") || contains(["", ".", "cd", "del", "erase", "rd", "rmdir", "md", "mkdir", "copy", "move", "ren", "rename", "type", "dir", "start", "call", "echo", "set", "exec", "eval", "source", "export", "mklink", "for", "if"], lower(w)) { return "" }
+	// `@del x` and `git,status`, which cmd.exe takes apart.
+	if starts_with(w, "@") || contains(w, ",") { return "" }
+	// What the shell does itself, also as `del/q`.
+	if contains(w, "=") || contains(["", ".", "cd", "del", "erase", "rd", "rmdir", "md", "mkdir", "copy", "move", "ren", "rename", "type", "dir", "start", "call", "echo", "set", "exec", "eval", "source", "export", "mklink", "for", "if"], lower(split(w, "/")[0])) && !starts_with(w, "/") && !starts_with(w, "./") { return "" }
 	return w
 }
 

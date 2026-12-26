@@ -31,10 +31,12 @@ Without a file, in a project, it takes its `main.lych`, or the only file beside 
 | `serve` | ports that it opens | the number; 0 is a free one |
 | `run` | other programs | the name of the program |
 | `env` | variables of the environment | the name |
-| `lib` | functions of other languages: `extern`, `host_call`, JavaScript | the library |
+| `lib` | functions of other languages: `extern`, `host_call`, JavaScript (`js`, `js_call`), registers and addresses (`reg_write`) | the library, or `*` |
 | `device` | serial ports, I2C, SPI, pins | its name |
 
 `*` as a target means any. It is what you see when the compiler does not know the target, because it comes from an argument, a file or the user: `allow read *  // main > read_file, main.lych:4; also prices.csv`. A path that begins with a known directory, as in `"orders/${name}"`, counts as that directory, although `name` could lead out of it with `..`: only limits, which compare while the program runs, notice that. A line for the shell that does more than start one program is `run *`. The clock and random numbers are only shown with `--all`, and cannot be limited.
+
+In a page, `request` to an address without a host, as in `"/tasks"`, is `net *`; what the text of `raw_html` makes the browser do is not looked at.
 
 What cannot be followed is `*`, never nothing: a value from a channel, a map or a function that the program was given, a list that may have changed since it was written, a struct filled in by `json_decode` when the library opens what one of its fields names.
 
@@ -129,4 +131,4 @@ It keeps honest code to its task, catches the package that suddenly wants more, 
 
 A second wall made by the system, which holds even when all this fails, would be worth it for one case: servers and tools on Linux that start nothing and use no `lib`. Landlock limits files and ports for the whole process with rules very like the lines above, and seccomp could take away starting programs. Neither knows packages or names of hosts. On Windows a job object limits memory and the starting of programs, but neither files nor the network; for those a program needs an AppContainer, which has to be set up from outside. So: Landlock first, for the whole program; job objects only for `run`.
 
-How it is made: `compiler/powers` (`doors` is the table of what reaches the system), `compiler/load/limited.lych` and `std/limits.lych`.
+How it is made: `compiler/powers` (`doors` is the table of what reaches the system; `compiler/doors_tests.lych` fails for a function of the library that calls the system, another language or an address and is neither there nor in a list with a reason), `compiler/load/limited.lych` and `std/limits.lych`.

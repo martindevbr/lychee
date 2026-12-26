@@ -279,3 +279,50 @@ test "a map value changed from its old value" {
 	}
 	assert f[0] == 2277 + 11.5 && len(f) == 9
 }
+
+test "heap: items of one byte, text keys and items, and the same item twice" {
+	before := live_objects()
+	small := Heap[byte, bool]{}
+	names := Heap[str, []str]{}
+	shared := ["shared"]
+	x := 7
+	for i in 0..300 {
+		x = (x * 1103 + 12345) % 65536
+		heap_push(small, byte(x % 256), x % 256 > 99)
+		if i % 3 == 0 { heap_push(names, "key ${x}", shared) } else { heap_push(names, "key ${x}", ["key ${x}"]) }
+	}
+	last := byte(0)
+	name := ""
+	for i in 0..300 {
+		k := heap_key(small)
+		assert k >= last && heap_pop(small) == (k > 99)
+		last = k
+		at := heap_key(names)
+		got := heap_pop(names)
+		assert at >= name && (got[0] == at || got[0] == "shared")
+		name = at
+	}
+	assert heap_len(small) == 0 && heap_len(names) == 0 && shared == ["shared"]
+	assert live_objects() <= before + 12
+}
+
+test "heap: always the smallest, for small ones with pushes and pops in turns" {
+	x := 1
+	for size in 1..12 {
+		h := Heap[int, str]{}
+		left := make([]int, 0)
+		for step in 0..400 {
+			x = (x * 1103515245 + 12345) & 2147483647
+			if len(left) < size && (len(left) == 0 || x >> 8 & 1 == 0) {
+				key := (x >> 9) % 50
+				heap_push(h, key, "item ${key}")
+				append(left, key)
+			} else {
+				sort(left, (a, b) => a < b)
+				assert heap_key(h) == left[0] && heap_pop(h) == "item ${left[0]}"
+				remove(left, 0)
+			}
+			assert heap_len(h) == len(left)
+		}
+	}
+}

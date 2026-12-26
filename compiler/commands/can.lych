@@ -38,11 +38,20 @@ fn can_command(o Args) int {
 
 // What a program can do, or none after reporting its errors.
 fn can_found(o Args, path str) ?powers.Found {
-	r := load.load(path, lyc_job(o, load.CHECK).mode, std())
+	mode := lyc_job(o, load.CHECK).mode
+	r := load.load(path, mode, std())
 	diags := r.diags
 	if len(diags) == 0 {
 		out := check.check(r.prog)
 		diags = out.diags
+		if load.needs_package(path, r.prog, diags) {
+			r = load.load(path, mode + load.PACKAGE, std())
+			diags = r.diags
+			if len(diags) == 0 {
+				out = check.check(r.prog)
+				diags = out.diags
+			}
+		}
 		if len(diags) == 0 { return powers.found(out.prog, load.packages_of(r.prog.files, ""), false, !o.linux) }
 	}
 	lyc_report(diags, o.json)

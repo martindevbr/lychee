@@ -345,6 +345,13 @@ fn of(mode int) Target {
 	return Target{name: "windows", system: "Windows", layer: ["os_windows", "os_windows_files", "os_windows_net", "os_windows_run", "os_windows_proc"], tls: "tls_windows", js: false, dlls: true, lacks: []}
 }
 
+// The file of std/ behind the name of a module, without the extension.
+fn std_file(t Target, key str) str {
+	if contains(["std/tls", "std/bus_wires", "std/serial_wires", "std/ui_wires", "std/app_sides", "std/wire_link"], key) { return stands_for(t, key) }
+	if starts_with(key, "std/") { return key[4..] }
+	return key
+}
+
 // The file of std/ that one of these names stands for: how std/tls, std/bus and std/wire reach what is outside.
 fn stands_for(t Target, key str) str {
 	if key == "std/tls" { return t.tls }

@@ -107,8 +107,6 @@ fn look(prog tree.TProg, bits []int) Look {
 		p := c.work[k]
 		k += 1
 		for s in c.callers[p.at] {
-			// The modules of the library that call the system by themselves have their own doors.
-			if p.kind == LIB && prog.trusted[prog.funcs[s.from].file] { continue }
 			for t in _through(c, p, s) { _add(c, Power{kind: p.kind, how: t.how, target: t.text, packages: p.packages, at: s.from, pos: s.pos, next: p}) }
 		}
 	}

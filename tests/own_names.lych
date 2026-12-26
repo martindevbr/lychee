@@ -1,0 +1,279 @@
+// A program with functions of its own for every name of the library that is there without an import. The code that the
+// compiler itself writes, for loops, texts, lists and maps, must not call one of them: min and max of a program once
+// worked out the turns of its `parallel for`.
+
+import "std/fs"
+import "std/json"
+
+fn wrong(name str) int {
+	println("the program's own ${name} was called")
+	assert name == ""
+	return 0
+}
+
+fn abs(own int) int { return wrong("abs") }
+
+fn all(own int) int { return wrong("all") }
+
+fn any(own int) int { return wrong("any") }
+
+fn args(own int) int { return wrong("args") }
+
+fn attempt(own int) int { return wrong("attempt") }
+
+fn bisect(own int) int { return wrong("bisect") }
+
+fn bytes(own int) int { return wrong("bytes") }
+
+fn ceil(own int) int { return wrong("ceil") }
+
+fn chr(own int) int { return wrong("chr") }
+
+fn cpus(own int) int { return wrong("cpus") }
+
+fn ends_with(own int) int { return wrong("ends_with") }
+
+fn env(own int) int { return wrong("env") }
+
+fn exe_path(own int) int { return wrong("exe_path") }
+
+fn exit(own int) int { return wrong("exit") }
+
+fn filter(own int) int { return wrong("filter") }
+
+fn find(own int) int { return wrong("find") }
+
+fn find_from(own int) int { return wrong("find_from") }
+
+fn find_last(own int) int { return wrong("find_last") }
+
+fn floor(own int) int { return wrong("floor") }
+
+fn flush(own int) int { return wrong("flush") }
+
+fn fmt(own int) int { return wrong("fmt") }
+
+fn fold(own int) int { return wrong("fold") }
+
+fn is_digit(own int) int { return wrong("is_digit") }
+
+fn is_digits(own int) int { return wrong("is_digits") }
+
+fn is_letter(own int) int { return wrong("is_letter") }
+
+fn is_space(own int) int { return wrong("is_space") }
+
+fn join(own int) int { return wrong("join") }
+
+fn kill(own int) int { return wrong("kill") }
+
+fn lines(own int) int { return wrong("lines") }
+
+fn live_objects(own int) int { return wrong("live_objects") }
+
+fn lower(own int) int { return wrong("lower") }
+
+fn map(own int) int { return wrong("map") }
+
+fn max(own int) int { return wrong("max") }
+
+fn max_of(own int) int { return wrong("max_of") }
+
+fn min(own int) int { return wrong("min") }
+
+fn min_of(own int) int { return wrong("min_of") }
+
+fn os_name(own int) int { return wrong("os_name") }
+
+fn pad_left(own int) int { return wrong("pad_left") }
+
+fn pad_right(own int) int { return wrong("pad_right") }
+
+fn parallel_map(own int) int { return wrong("parallel_map") }
+
+fn parse_float(own int) int { return wrong("parse_float") }
+
+fn parse_int(own int) int { return wrong("parse_int") }
+
+fn pop(own int) int { return wrong("pop") }
+
+fn push(own int) int { return wrong("push") }
+
+fn random(own int) int { return wrong("random") }
+
+fn random_float(own int) int { return wrong("random_float") }
+
+fn random_seed(own int) int { return wrong("random_seed") }
+
+fn read_all(own int) int { return wrong("read_all") }
+
+fn read_bytes(own int) int { return wrong("read_bytes") }
+
+fn read_line(own int) int { return wrong("read_line") }
+
+fn repeat(own int) int { return wrong("repeat") }
+
+fn replace(own int) int { return wrong("replace") }
+
+fn reverse(own int) int { return wrong("reverse") }
+
+fn round(own int) int { return wrong("round") }
+
+fn run(own int) int { return wrong("run") }
+
+fn run_input(own int) int { return wrong("run_input") }
+
+fn sleep(own int) int { return wrong("sleep") }
+
+fn sort_by(own int) int { return wrong("sort_by") }
+
+fn sort_ints(own int) int { return wrong("sort_ints") }
+
+fn sort_strs(own int) int { return wrong("sort_strs") }
+
+fn split(own int) int { return wrong("split") }
+
+fn start(own int) int { return wrong("start") }
+
+fn starts_with(own int) int { return wrong("starts_with") }
+
+fn stopping(own int) int { return wrong("stopping") }
+
+fn sum(own int) int { return wrong("sum") }
+
+fn swap(own int) int { return wrong("swap") }
+
+fn time_ms(own int) int { return wrong("time_ms") }
+
+fn trim(own int) int { return wrong("trim") }
+
+fn trim_end(own int) int { return wrong("trim_end") }
+
+fn trim_start(own int) int { return wrong("trim_start") }
+
+fn unix_time(own int) int { return wrong("unix_time") }
+
+fn upper(own int) int { return wrong("upper") }
+
+fn wait_proc(own int) int { return wrong("wait_proc") }
+
+fn wrapping_add(own int) int { return wrong("wrapping_add") }
+
+fn wrapping_mul(own int) int { return wrong("wrapping_mul") }
+
+fn wrapping_sub(own int) int { return wrong("wrapping_sub") }
+
+struct Point {
+	x int
+	name str
+	w ?float
+}
+
+enum Shape {
+	Dot
+	Line(int, str)
+}
+
+fn half(x int) !int {
+	if x % 2 == 1 { fail "odd ${x}" }
+	return x / 2
+}
+
+fn first(xs []int, most int) ?int {
+	parallel for x in xs {
+		if x > most { return x }
+	}
+	return none
+}
+
+test "all names are taken" {
+	own := read_file("tests/own_names.lych")?
+	for f in list_dir("std")? {
+		if len(f) < 7 || f[..7] != "prelude" { continue }
+		text := read_file("std/${f}")?
+		from := 0
+		for at in 0..len(text) {
+			if text[at] != '\n' { continue }
+			line := text[from..at]
+			from = at + 1
+			if len(line) < 4 || line[..3] != "fn " || line[3] == '_' { continue }
+			end := 3
+			while line[end] != '(' && line[end] != '[' { end += 1 }
+			assert contains(own, "\nfn ${line[3..end]}(own int)")
+		}
+	}
+}
+
+test "loops on all processors" {
+	xs := make([]int, 3000, 1)
+	n := len(xs)
+	t := 0
+	parallel for i in 0..n { t += xs[i] }
+	parallel for i in 0..len(xs) { t += xs[i] }
+	parallel for i in 3..3000 { t += i }
+	parallel for x in xs { t += x }
+	parallel for i, x in xs { xs[i] = x + i }
+	assert t == 9000 + 4498497 && xs[2999] == 3000
+	p := 1.0
+	q := 0
+	parallel for i in 0..40 {
+		p *= 1.0
+		if i == 30 { break }
+		q += i
+	}
+	assert p == 1.0 && q == 435
+	assert (first(xs, 1500) or -1) == 1501 && first(xs, 9000) == none
+	grid := make([]str, 60)
+	w := 6
+	parallel for y in 0..10 {
+		for x in 0..w { grid[y * w + x] = "${y}-${x}" }
+	}
+	assert grid[59] == "9-5"
+}
+
+test "variables with functions in them" {
+	min := (a int, b int) => wrong("min")
+	max := (a int, b int) => wrong("max")
+	len := (xs []int) => wrong("len")
+	xs := make([]int, 900, 2)
+	t := 0
+	parallel for i in 0..900 { t += xs[i] }
+	parallel for i, x in xs { xs[i] = x * i }
+	parallel for x in xs {
+		if x == 1000 { break }
+		t += 1
+	}
+	assert t == 2300 && xs[899] == 1798
+}
+
+test "texts, lists, maps and the rest" {
+	s := "héllo, world"
+	t := ""
+	for c in s { t += "${c}" }
+	assert contains(s, "wor") && !contains(s, "x") && s[..1] == "h" && "${1.5} ${true} ${[1, 2]}" == "1.5 true [1, 2]"
+	m := {"b": 2, "a": 1}
+	m["c"] = 3
+	delete(m, "b")
+	assert has(m, "a") && (m["z"] or 7) == 7 && len(keys(m)) == 2
+	ps := [Point{x: 2, name: "b"}, Point{x: 1, name: "a", w: 0.5}]
+	sort(ps, (a, b) => a.x < b.x)
+	assert ps[0].name == "a" && ps[0] != ps[1] && "${ps[0]}" == "Point{x: 1, name: \"a\", w: 0.5}"
+	append(ps, ps[0])
+	remove(ps, 0)
+	assert len(ps[1..]) == 1 && contains([1, 2, 3], 2)
+	n := 0
+	for shape in [Dot, Line(3, "x")] {
+		match shape {
+			Dot { n += 1 }
+			Line(k, name) { n += k + len(name) }
+		}
+	}
+	assert n == 5 && (half(4) or 0) == 2 && (error_of(half(3)) or "") == "odd 3"
+	back := json_decode[Point](json_encode(ps[0]))?
+	assert back == ps[0]
+	ch := make(chan int, 2)
+	worker := spawn((c chan int) => { send(c, 5) }, ch)
+	assert recv(ch)? == 5
+	wait(worker)
+	assert int(2.5) == 2 && str(65) == "65"
+}

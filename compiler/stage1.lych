@@ -24,6 +24,7 @@ fn _build(path str, linux bool) !str {
 	r := load.load(path, mode, "")
 	diags := r.diags
 	if len(diags) == 0 {
+		load.prepare(r.prog, mode, true)
 		out := check.check(r.prog)
 		diags = out.diags
 		if len(diags) == 0 {
