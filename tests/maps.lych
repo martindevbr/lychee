@@ -234,3 +234,20 @@ test "a missing key where a value is expected" {
 	assert contains(error_of(attempt(() => z or n["b"])) or "", "key not found")
 	assert contains(error_of(attempt(() => w or m["b"])) or "", "key not found")
 }
+
+fn _counted(s str) !map[str]int { return {s: parse_int(s)?} }
+
+test "a map literal is the value of a catch block" {
+	short := _counted("x") catch e { {"a": 1} }
+	assert short == {"a": 1}
+	none_of := _counted("x") catch e { {} }
+	assert len(none_of) == 0
+	m := _counted("x") catch e {
+		note := "${e}"
+		{
+			"why" + "": len(note),
+			"b": 2,
+		}
+	}
+	assert m == {"why": m["why"] or 0, "b": 2} && (m["why"] or 0) > 0
+}

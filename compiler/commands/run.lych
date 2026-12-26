@@ -19,9 +19,10 @@ fn make_executable(path str) {
 // Writes the executable of `build`. On Windows it is made beside its place and then put there:
 // nobody finds a half written one, and one that is there already is not opened, for which the
 // system first looks through its contents, which are not wanted any more. Where that cannot be,
-// it is written over.
+// it is written over. On macOS a program that has run is known by its place and its signature, and would not
+// start again after a change in place.
 fn write_program(out str, data str) ! {
-	if os_name() == "windows" {
+	if os_name() != "linux" {
 		new := "${out}.${random(1000000000)}.new"
 		put := true
 		write_file(new, data) catch e { put = false }
@@ -87,7 +88,14 @@ fn run_exe(bytes []byte, args []str, linux bool, vars map[str]str, source str, l
 		return 0
 	}
 	here := os_name() == "windows"
-	if linux && bytes[18] == 183 && !load.on_arm() {
+	mac := bytes[0] == 0xCF
+	if mac != load.on_mac() {
+		target := "linux"
+		if mac { target = "macos-arm64" } else if !linux { target = "windows" }
+		error("a program for ${target} cannot run on this system; use `lychee build --target ${target}` and copy the file")
+		return 1
+	}
+	if linux && !mac && bytes[18] == 183 && !load.on_arm() {
 		error("a program for ARM64 cannot run on this processor; use `lychee build --target linux-arm64` and copy the file")
 		return 1
 	}

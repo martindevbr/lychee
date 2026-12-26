@@ -1,0 +1,188 @@
+// Random functions that get lists of constants and read, change, keep or hand them on, each called twice in a row:
+// the second call must give what the first gave (compiler/lower/tables.lych makes one object of a list that is only
+// read).
+//
+//     lychee run tests/tools/fuzz_constant_lists.lych [--seed N] [--programs N] [--against interp|check|wasm|chip|board|arm]
+//
+// The same programs run with every such list made anew (LYCHEE_OPT=borrow), or in another way.
+import "../../tools/kit.lych"
+import "gen.lych"
+import "ways.lych"
+import "std/args"
+import "std/fs"
+
+struct Opts { seed ?int  programs ?int  against ?str }
+
+struct Gen {
+	k int
+	// names of lists by type: s texts, i ints, r lists of texts
+	of map[str][]str
+	// the functions before this one take lists of these types
+	sigs []str
+	deep int
+}
+
+fn _type(kind str) str { return {"s": "[]str", "i": "[]int", "r": "[][]str"}[kind] }
+
+fn _new(g Gen) str {
+	g.k += 1
+	return "v${g.k}"
+}
+
+fn _word() str { return pick(["\"one\"", "\"three\"", "\"\"", "\"a longer text than that\""]) }
+
+fn _list(kind str) str {
+	if kind == "s" { return "[${join(map([0, 1, 2][..between(1, 3)], _ => _word()), ", ")}]" }
+	if kind == "i" { return "[${join(map([0, 1, 2][..between(1, 3)], _ => str(random(9))), ", ")}]" }
+	return "[${_list("s")}, ${_list("s")}]"
+}
+
+// A list of the type: a local or, sometimes, constants.
+fn _some(g Gen, kind str) str {
+	if kind == "s" && random(5) == 0 { return "${pick(g.of["r"])}[0]" }
+	if random(4) == 0 { return _list(kind) }
+	return pick(g.of[kind])
+}
+
+fn _text(g Gen) str { return pick(["at(${_some(g, "s")}, ${random(3)})", "${pick(g.of["s"])}[0]", "${pick(g.of["r"])}[0][0]", _word()]) }
+
+fn _num(g Gen) str {
+	return pick(["len(${_some(g, "s")})", "len(${pick(g.of["s"])}[0])", "len(${pick(g.of["r"])}[1])", "len(${pick(g.of["r"])}[0][0])", "${pick(g.of["i"])}[0]", "sum(${_some(g, "i")})", "len(${_text(g)})", str(random(9)), "len(join(${_some(g, "s")}, \"-\"))"])
+}
+
+fn _value(g Gen, kind str) str {
+	if kind == "s" { return _text(g) }
+	if kind == "i" { return _num(g) }
+	return _some(g, "s")
+}
+
+fn _block(g Gen, ind int, out []str) {
+	was := {}
+	for kind, names in g.of { was[kind] = names[..] }
+	g.deep += 1
+	for _ in 0..between(1, 3) { _stmt(g, ind, out) }
+	g.deep -= 1
+	for kind, names in was { g.of[kind] = names }
+}
+
+fn _call(g Gen) str {
+	f := random(len(g.sigs))
+	args := []
+	for c in g.sigs[f] { append(args, _some(g, chr(int(c)))) }
+	return "f${f}(${join(args, ", ")})"
+}
+
+fn _stmt(g Gen, ind int, out []str) {
+	put := (s str) => put_line(out, ind, s)
+	kind := pick(["s", "i", "r"])
+	xs := pick(g.of[kind])
+	k := random(20)
+	if k < 3 {
+		put("if len(${xs}) < 9 { append(${xs}, ${_value(g, kind)}) }")
+	} else if k == 3 {
+		put("${xs}[0] = ${_value(g, kind)}")
+	} else if k == 4 {
+		put("${pick(g.of["r"])}[1][0] = ${_text(g)}")
+	} else if k < 7 {
+		v := _new(g)
+		put("${v} := ${_some(g, kind)}")
+		append(g.of[kind], v)
+	} else if k == 7 {
+		put("${xs} = ${_some(g, kind)}")
+	} else if k == 8 {
+		put("p.${kind} = ${_some(g, kind)}")
+	} else if k == 9 {
+		put("p.n += len(p.${kind})")
+	} else if k == 10 && g.deep < 3 {
+		v := _new(g)
+		put("for ${v} in ${_some(g, kind)}[..] {")
+		if kind == "r" { append(g.of["s"], v) } else if kind == "s" { put_line(out, ind + 1, "n += len(${v})") } else { put_line(out, ind + 1, "n += ${v}") }
+		_block(g, ind + 1, out)
+		if kind == "r" { remove(g.of["s"], len(g.of["s"]) - 1) }
+		put("}")
+	} else if k == 11 && g.deep < 3 {
+		put("if ${_num(g)} % 2 == ${random(2)} {")
+		_block(g, ind + 1, out)
+		put("}")
+	} else if k == 12 {
+		put("for c in ${pick(g.of["s"])}[0] { n += int(c) }")
+	} else if k == 13 {
+		v := _new(g)
+		put("for ${v} in ${xs} { n += len(\"\${${v}}\") }")
+	} else if k == 14 && len(g.sigs) > 0 {
+		put("n += ${_call(g)}")
+	} else if k == 15 {
+		put("n += len(map(${_some(g, "s")}, x => x + ${_word()}))")
+	} else if k == 16 {
+		v := _new(g)
+		put("if ${v} := maybe(${_some(g, "s")}, n) { append(${v}, ${_text(g)}) }")
+	} else if k == 17 {
+		v := _new(g)
+		held := _new(g)
+		fresh := {"s": _word(), "i": str(random(9)), "r": _list("s")}
+		put("${held} := ${xs}")
+		put("n += sum(map([1, 2], ${v} => {")
+		put_line(out, ind + 1, "${held}[0] = ${fresh[kind]}")
+		put_line(out, ind + 1, "return ${v}")
+		put("}))")
+	} else if k == 18 {
+		put("sort(${pick(g.of["s"])}, (a, b) => a < b)")
+	} else {
+		put("n = (n * 31 + ${_num(g)}) % 1000003")
+	}
+}
+
+fn _program(n int) str {
+	out := ["struct P { s []str  i []int  r [][]str  n int }
+fn at(xs []str, i int) str { return xs[i % len(xs)] }
+fn maybe(xs []str, n int) ?[]str {
+	if n % 2 == 0 { return none }
+	return xs
+}"]
+	g := Gen{k: 0, of: {}, sigs: [], deep: 0}
+	for f in 0..n {
+		sig := pick(["s", "i", "r", "sr", "si", "ss", "sir"])
+		g.of = {"s": ["p.s"], "i": ["p.i"], "r": ["p.r"]}
+		params := []
+		for k, c in sig {
+			append(params, "a${k} ${_type(chr(int(c)))}")
+			append(g.of[chr(int(c))], "a${k}", "a${k}", "a${k}")
+		}
+		append(out, "fn f${f}(${join(params, ", ")}) int {\n\tp := P{s: [\"own\"], i: [1], r: [[\"x\"], [\"yy\"]], n: 0}\n\tn := 0")
+		for _ in 0..between(2, 8) { _stmt(g, 1, out) }
+		sizes := join(map(params, x => "len(\"\${${split(x, " ")[0]}}\")"), " + ")
+		append(out, "\treturn (n * 7 + p.n * 3 + len(\"\${p}\") + ${sizes}) % 1000003\n}")
+		append(g.sigs, sig)
+	}
+	append(out, "test \"twice\" {")
+	for f, sig in g.sigs {
+		args := []
+		for c in sig { append(args, _list(chr(int(c)))) }
+		call := "f${f}(${join(args, ", ")})"
+		append(out, "\tr${f} := []\n\tfor _ in 0..3 { append(r${f}, ${call}) }\n\tprintln(${f}, r${f}, parallel_map([1, 2], x => ${call}))\n\tassert r${f}[0] == r${f}[1] && r${f}[1] == r${f}[2]")
+	}
+	append(out, "}")
+	return join(out, "\n") + "\n"
+}
+
+fn main() ! {
+	o := args_as[Opts]("fuzz_constant_lists [--seed N] [--programs N] [--against interp|check|wasm|chip|board|arm]")
+	seeded(o.seed)
+	other := Against{way: Native("borrow"), words: "with each list made anew"}
+	if a := o.against { other = against(a)? }
+	dir := make_temp_dir()?
+	path := dir + "/p.lych"
+	count := o.programs or 100
+	told := 0
+	for _ in 0..count {
+		src := _program(12)
+		write_file(path, src)?
+		x := start(ready(Native(""), path, dir + "/a", true)?, [], 60)?
+		b := ready(other.way, path, dir + "/b", true)?
+		y := start(b, [], 600)?
+		if !same(x, y, b.joined) || x.code != 0 { fail "DIFFERENT: program in ${keep_program("fuzz_constant_lists", src)?}: ${difference(x, y)}\n${readable(x.out[max(0, len(x.out) - 300)..] + x.err)}" }
+		told += len(lines(x.out))
+	}
+	delete_tree(dir)?
+	println("${count} programs, ${told} lines: the same ${other.words}, and the same when called again")
+}

@@ -155,8 +155,17 @@ test "a place outside of the row is an error" {
 	watched("a place outside of the row is an error", () => {
 		grid := make([]int, 400 * 10)
 		e := error_of(attempt(() => _beyond(grid))) or "none"
-		assert starts_with(e, "trap: index 10 is outside of the 10 places")
+		assert starts_with(e, "trap: index outside of the places that a turn of `parallel for` has for itself")
+		// Turns with a width below 0 have no places: 9 * 1 + -9 would be one of the list.
+		for w in [0, -1, -9] {
+			e = error_of(attempt(() => _narrow(grid, w, 9))) or "none"
+			assert starts_with(e, "trap: index outside of the places")
+		}
 	})?
+}
+
+fn _narrow(grid []int, w int, j int) {
+	parallel for y in -8..1 { grid[y * w + j] = y }
 }
 
 fn _beyond(grid []int) {
@@ -336,5 +345,28 @@ test "what a turn pushes out of a list stays until no helper can hold on to it" 
 		}
 		// All but what std/regex keeps in this thread.
 		assert live_objects() - before < 20000
+	})?
+}
+
+struct Named {
+	n int
+	name str
+}
+
+test "a loop in a turn reads what all turns see" {
+	watched("a loop in a turn reads what all turns see", () => {
+		xs := [3, 1, 4, 1, 5]
+		all := [Named{n: 1, name: "a"}, Named{n: 2, name: "b"}]
+		out := make([]str, 200)
+		w := len(xs)
+		parallel for i in 0..200 {
+			mine := [Named{name: ""}, Named{name: ""}]
+			u := 0
+			parallel for k in 0..2 { mine[k] = Named{n: all[k].n * i, name: all[1 - k].name + str(i)} }
+			parallel for k in 0..w { u += xs[k] * w + i }
+			mine[0].n += u
+			out[i] = "${mine[0].n}${mine[1].name}"
+		}
+		for i in 0..200 { assert out[i] == "${i + 14 * 5 + 5 * i}a${i}" }
 	})?
 }

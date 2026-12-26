@@ -1,0 +1,105 @@
+// Libraries made of Lychee, for macOS: threads of the host, faults, the environment. As std/os_linux_lib.lych, whose words
+// explain the reasons.
+//
+// Each way in sets x28, the register for globals, and puts back what was there. The key of pthread under which a thread has its
+// globals is that of std/os_macos.lych too.
+
+extern "libSystem.B.dylib" "malloc" fn __c_alloc(n int) int
+extern "libSystem.B.dylib" "free" fn __c_release(p int)
+extern "libSystem.B.dylib" "getenv" fn __c_getenv(name int) int
+extern "libSystem.B.dylib" "sched_yield" fn __lib_pause() i32
+extern "libSystem.B.dylib" "pthread_key_create" fn __c_key(out int, ended int) i32
+extern "libSystem.B.dylib" "pthread_getspecific" fn __lib_mine(key int) int
+extern "libSystem.B.dylib" "pthread_setspecific" fn __lib_keep(key int, v int) i32
+extern "libSystem.B.dylib" "pthread_atfork" fn __c_atfork(before int, parent int, child int) i32
+extern "libSystem.B.dylib" "dladdr" fn __c_file(at int, out int) i32
+extern "libSystem.B.dylib" "dlopen" fn __c_dlopen(name int, how int) int
+extern "libSystem.B.dylib" "_NSGetEnviron" fn __c_environ() int
+
+// The structure for the stack of signal handlers that this library gave the thread, or 0.
+global __lib_stack int
+
+// Placeholders for machine code of the compiler (compiler/arm64/lib.lych).
+fn __lib_gs() int { return 0 }
+fn __lib_gs_set(b int) { }
+fn __lib_ended() { }
+fn __lib_forked() { }
+fn __lib_signal() { }
+fn __lib_chain(f int, sig int, info int, uc int) { }
+
+fn __lib_base(p int) { __st(p, __lib_gs()) }
+
+fn __lib_set(b int) { __lib_gs_set(b) }
+
+// Once in a process, without globals.
+fn __lib_first(s int) {
+	__c_key(s + 8, __ld(__addr(__lib_ended)))
+	__st(__stop_word() + 16, __ld(s + 8))
+	// What stands on the stack of a program: no arguments, and the environment.
+	list := __ld(__c_environ())
+	n := 0
+	while list != 0 && __ld(list + n * 8) != 0 { n += 1 }
+	p := __os_pages((n * 8 + 128 + 16383) & -16384)
+	if n > 0 { __copy(p + 16, list, n * 8) }
+	__st(s + 24, p)
+	// The key has an address in this library, so it stays after dlclose: RTLD_LAZY, RTLD_NOLOAD, RTLD_NODELETE.
+	if __c_file(__code_start(), s + 144) != 0 { __c_dlopen(__ld(s + 144), 0x91) }
+	__c_atfork(0, 0, __ld(__addr(__lib_forked)))
+	// As in __mac_os_guard.
+	act := s + 128
+	__st(act, __ld(__addr(__lib_signal)))
+	__st(act + 8, 0x51 << 32)
+	__c_sigaction(11, act, s + 64)
+	__c_sigaction(10, act, s + 96)
+}
+
+// In the child of a fork of the host there is only the thread that called it.
+fn __lib_child(unused int) {
+	s := __lib_state()
+	if __ld(s) == 1 { __st(s, 0) }
+	p := __ld(s + 16)
+	if p == 0 { return }
+	__st(p, 0)
+	__st(p + __PAR_POOL, 0)
+}
+
+// A stack for the handler, when the thread has none (SS_DISABLE, 4) or a small one.
+fn __lib_guard() {
+	ss := __chunk(48)
+	__c_sigaltstack(0, ss + 24)
+	if __ld(ss + 40) & 4 == 0 && __ld(ss + 32) >= 65536 { return }
+	__st(ss, __chunk(65536))
+	__st(ss + 8, 65536)
+	__st(ss + 16, 0)
+	__c_sigaltstack(ss, 0)
+	__lib_stack = ss
+}
+
+fn __lib_unguard() {
+	if __lib_stack == 0 { return }
+	// The host may have given the thread another one since.
+	__c_sigaltstack(0, __lib_stack + 24)
+	if __ld(__lib_stack + 24) != __ld(__lib_stack) { return }
+	__st(__lib_stack + 16, 4)
+	__c_sigaltstack(__lib_stack, 0)
+}
+
+// SIGSEGV and SIGBUS, for the whole process. One in the code of this library becomes an error of the function; all
+// others are for the handler that was there before, or the system.
+fn __lib_fault(sig int, info int, uc int) {
+	// The end of the 104 bytes about the signal has nothing. The instruction is at 272 of the state of the machine.
+	if __lib_own(__ld(__ld(uc + 48) + 272), info + 96) { __os_fault(sig, info, uc) }
+	old := __lib_state() + 64
+	if sig == 10 { old += 32 }
+	f := __ld(old)
+	if f == 0 || f == 1 {
+		__c_sigaction(sig, old, 0)
+		return
+	}
+	__lib_chain(f, sig, info, uc)
+}
+
+// dyld has opened all that the library needs.
+fn __lib_ready() { }
+
+fn __lib_ending() bool { return false }

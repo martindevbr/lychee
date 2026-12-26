@@ -71,9 +71,9 @@ fn __par_blocks(n int) int {
 	return (n - 1) / __par_size(n) + 1
 }
 
-// The place i * w + j of a list in which each turn i has w places of its own.
+// The place i * w + j of a list in which each turn i has w places of its own. The compiler writes this and the check
+// 0 <= j < w where it is used (LI_PLACE).
 fn __par_place(i int, w int, j int) int {
-	if j < 0 || j >= w { __trap("index ${j} is outside of the ${w} places that a turn of `parallel for` has for itself", "") }
 	return i * w + j
 }
 
@@ -152,13 +152,18 @@ fn __par_last(ended []int) int {
 	return len(ended) - 1
 }
 
+// What the code of a loop calls: min and max may be the program's own there.
 fn __par_least(a int, b int) int {
 	return min(a, b)
 }
 
+fn __par_larger(a int, b int) int {
+	return max(a, b)
+}
+
 // __par_run for a loop that turns can end.
-fn __par_search(n int, f int, words int, code int, worker int, each int, alone int) ! {
-	__par_run(n, f, words, code, worker, each, alone) catch e {
+fn __par_search(n int, f int, words int, code int, worker int, each int, alone int, own int) ! {
+	__par_run(n, f, words, code, worker, each, alone, own) catch e {
 		if e != __par_left() { fail e }
 	}
 }
@@ -169,42 +174,22 @@ fn __par_alone(n int, f int, each int) ! {
 
 // Runs the n turns of a loop. f is the body, an object of `words` words; code and worker are the
 // addresses of the helpers' copies of the body and of __par_worker, 0 where there are none; with `each` the body wants
-// every block by itself; with `alone` the turns may not run at the same time.
-fn __par_run(n int, f int, words int, code int, worker int, each int, alone int) ! {
-	if __grec == 0 {
+// every block by itself; with `alone` the turns may not run at the same time. `own` are the words of f, as bits, with lists that
+// the loop itself made: the frame around it has one reference to each.
+fn __par_run(n int, f int, words int, code int, worker int, each int, alone int, own int) ! {
+	if own == 0 || !__has_tries() || __grec == 0 {
 		__par_do(n, f, words, code, worker, each, alone)?
 		return
 	}
-	// attempt() gives up the frame that has the body, and with it all lists that the body captured.
-	node := __raw(16)
-	__st(node, __par_held)
-	__st(node + 8, f)
-	__par_held = node
+	first := __lit_count()
+	for k in 1..words {
+		if (own >> k) & 1 != 0 { __lit_hold(__ld(f + k * 8)) }
+	}
 	__par_do(n, f, words, code, worker, each, alone) catch e {
-		__par_held = __ld(node)
-		__rawfree(node)
+		__lit_drop(first)
 		fail e
 	}
-	__par_held = __ld(node)
-	__rawfree(node)
-}
-
-// The bodies of the loops that this thread runs under a recover point: +0 the one around it, +8 the body.
-global __par_held int
-
-// Whether the program has a `parallel for`. The compiler puts the answer here.
-fn __has_loops() bool {
-	return true
-}
-
-// Lets go of the bodies of loops that a runtime error ended, down to `node`.
-fn __par_forget(node int) {
-	while __par_held != node {
-		at := __par_held
-		__par_held = __ld(at)
-		__dec(__ld(at + 8))
-		__rawfree(at)
-	}
+	__lit_drop(first)
 }
 
 fn __par_do(n int, f int, words int, code int, worker int, each int, alone int) ! {
@@ -273,7 +258,11 @@ fn __par_do(n int, f int, words int, code int, worker int, each int, alone int) 
 	__sfree(twin - 8)
 	__sfree(l)
 	if failed != 0 {
-		if __ld(failed + 8) != 0 { __par_stop(failed) }
+		if __ld(failed + 8) != 0 {
+			// Nothing comes back from there to let go of it.
+			__dec(__addr(gone))
+			__par_stop(failed)
+		}
 		fail __par_noted_text(failed)
 	}
 	if __par_done > 0 { __par_learn(code, __par_measured(busy, n)) }
