@@ -421,17 +421,6 @@ fn lyc_job(o Args, mode int) LycJob {
 	return LycJob{mode: mode, json: o.json, only: o.only, std_at: o.std_at}
 }
 
-// The name of the executable of a source file: another extension, or none for Linux.
-fn out_name(path str, o Args) str {
-	at := len(paths.dir(path))
-	name := path[at..]
-	dot := len(name) - 1
-	while dot > 0 && name[dot] != '.' { dot -= 1 }
-	if dot > 0 { name = name[..dot] }
-	if o.android { name = "${name}.apk" } else if o.wasm { name = "${name}.wasm" } else if o.chip { name = "${name}.bin" } else if !o.linux { name = "${name}.exe" }
-	return path[..at] + name
-}
-
 fn build(o Args) int {
 	mode := load.BUILD
 	library := o.rest[0] == "--lib"

@@ -50,14 +50,14 @@ One line per file, from the first comment of each. [ARCHITECTURE.md](ARCHITECTUR
 | arm_tests | 540 | Tests of the ARM64 back end and of its simulator |
 | arm_vec_tests | 520 | Tests of vector programs on ARM64: random ones with every operation, over words and over bytes, run by the simulator and compared with a plain reading of ... |
 | ask/answer | 90 | `edit`: a request from its text to the files and the answer, in as few words as say it all |
-| ask/apply | 430 | Applies the steps of a request to the texts of a project, in memory |
+| ask/apply | 440 | Applies the steps of a request to the texts of a project, in memory |
 | ask/context | 380 | `context NAME...`: what a change of these definitions needs, the most useful first, cut at a number of tokens |
 | ask/index | 350 | The files below a directory and the definitions in them, found by their tokens: that works for a program with errors and for files that no program reaches |
 | ask/rename | 130 | `@rename OLD NEW`: every place that the checker connects with a definition, in all programs that have it |
 | ask/request | 120 | The text of a request to change a program: its steps, in order |
 | ask/verify | 180 | Which programs have to be checked after a change, what the checker says about them, and which tests reach the change |
 | ask/write | 110 | Writes the files of an edit so that all of them are changed or none, also when the power fails between two: what is to be written stands in one file first, ... |
-| ask_tests | 150 | Tests of `context` and `edit`, on programs in memory: tests/tools/edit_check.lych tries the command with files and random requests. lychee test ... |
+| ask_tests | 170 | Tests of `context` and `edit`, on programs in memory: tests/tools/edit_check.lych tries the command with files and random requests. lychee test ... |
 | back/back | 320 | From the lowered program to the homes of its registers: what comes before machine code |
 | back/parts | 450 | Which parts of the runtime a program can do without: facts about the whole program, from its calls and its globals |
 | back/regalloc | 500 | Register allocation by linear scan over live ranges |
@@ -137,6 +137,7 @@ One line per file, from the first comment of each. [ARCHITECTURE.md](ARCHITECTUR
 | commands/android | 170 | `build --target android`: the page of a program as an app for a phone, signed with the key of its maker |
 | commands/ask | 80 | The commands `summary`, `context` and `edit`: what a change needs to know, and the change, by name |
 | commands/can | 120 | `lychee can`: what a program can do at all, and what each of its packages can, as lines for lychee.mod |
+| commands/changed | 60 | `lychee test --changed COMMIT [file\|dir...]`: runs the tests that reach what changed since a commit, and names the changed functions that no test reaches |
 | commands/chip | 160 | What `build`, `run` and `test` do with a program for a chip: an image or an ELF file, and the simulator |
 | commands/commands | 600 | The commands: what each word after `lychee` does, their options, and the way of a program through the stages |
 | commands/cover_report | 100 | The report of `lychee test --coverage`: from what test programs noted, the lines that did not run |
@@ -152,18 +153,20 @@ One line per file, from the first comment of each. [ARCHITECTURE.md](ARCHITECTUR
 | commands/profile | 100 | `lychee profile`: builds a program, runs it and says in which lines its time goes, or with --memory which lines make its objects |
 | commands/profile_perf | 200 | The counters of the Linux kernel for `lychee profile`: samples of a program from outside of it |
 | commands/profile_read | 490 | The samples of `lychee profile` (std/profile.lych says how they are written), and the report: the lines of the program's own files that cost most, with all ... |
+| commands/reach | 180 | Which tests reach a changed function, by the names in the sources: for `lychee review` and `lychee test --changed` |
 | commands/record | 140 | `--record` of run, test and build: a program that writes down all that comes from outside (std/os_linux_record.lych). replay.lych repeats it |
 | commands/replay | 560 | `lychee replay`: runs a program again from its recording (interp/repeat.lych), and answers questions about that run |
 | commands/replay_spots | 290 | The statements of a program's own files as places for questions (replay.lych), and the code that is put there: before a statement, or in the body of a loop, ... |
 | commands/replay_why | 130 | `lychee replay RECORDING --why`: the error that a recorded run ended with, or that a server reported or a test failed with, the values of the variables on ... |
-| commands/review | 310 | `lychee review COMMIT [file]`: what somebody who has to approve a change should look at, in at most 40 lines: what the program can reach that it could not ... |
+| commands/review | 350 | `lychee review COMMIT [file]`: what somebody who has to approve a change should look at, in at most 40 lines: what the program can reach that it could not ... |
 | commands/review_diff | 270 | Part of `lychee review`: what a change does to the sources, by their definitions: which are new, altered or gone, and which lines of code are new |
-| commands/review_run | 220 | Part of `lychee review`: the tests that reach a change, what they can do that they could not before, what they say, and the new lines that none of them ran |
-| commands/run | 200 | Part of the commands: the files of programs that were just compiled: written for `build`, and run from a temporary one |
+| commands/review_pick | 230 | Which tests run for a change, for `lychee review` and `lychee test --changed`: first those that are new or altered, then for each changed function the ... |
+| commands/review_run | 180 | Part of `lychee review`: the tests that reach a change, what they can do that they could not before, what they say, and the new lines that none of them ran |
+| commands/run | 210 | Part of the commands: the files of programs that were just compiled: written for `build`, and run from a temporary one |
 | commands/since | 90 | `lychee can --since COMMIT`: what a change lets a program do that it could not do before |
 | commands/size_map | 110 | What the bytes of an executable are: the functions with their size and who calls them first, and the tables |
 | commands/test | 110 | Part of the commands: `test` and `check`, for one file or directory or for several |
-| commands/test_options | 260 | The options of `lychee test`: which tests run, how often, what they cost and which lines they leave out |
+| commands/test_options | 280 | The options of `lychee test`: which tests run, how often, what they cost and which lines they leave out |
 | commands/upgrade | 190 | `upgrade`: replaces the running compiler with the latest GitHub release |
 | commands/usage | 40 | What `lychee` prints when it is called without a command, or with one that it does not know |
 | commands/wasm | 130 | What `build`, `run` and `test` do with a WebAssembly module: it is written with its loader and runs in node |
@@ -318,7 +321,7 @@ One line per file, from the first comment of each. [ARCHITECTURE.md](ARCHITECTUR
 | proved/proved | 100 | Fills opt/known.dat, when the compiler compiles itself: the names of the comparisons of loops (proof) that found nothing wrong |
 | proved_tests | 110 | The comparisons of loops that a compiler knows from its own build (compiler/proved): what a name depends on, and that a name is found when it is there and ... |
 | replay_tests | 290 | Tests of `run --record` and `replay`: programs that are recorded in machine code and repeated by the interpreter, questions about them, and damaged recordings |
-| review_tests | 110 | Tests of `lychee review`: what it says of a change in a small repository, and what it does not run |
+| review_tests | 170 | Tests of `lychee review`: what it says of a change in a small repository, and what it does not run |
 | riscv/alloc | 240 | Machine registers of RISC-V for the values of a function, by linear scan as in back/regalloc.lych |
 | riscv/arith | 490 | Arithmetic and comparisons of 64-bit values with RISC-V instructions of 32 bits |
 | riscv/depth | 80 | The most stack that a program can take, along its calls |
