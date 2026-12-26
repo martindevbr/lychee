@@ -84,8 +84,8 @@ One line per file, from the first comment of each. [ARCHITECTURE.md](ARCHITECTUR
 | check/ops | 340 | Checks `make`, fields, struct literals and operators |
 | check/ors | 220 | Checks `value or default`, `value or return` and `error_of(call)` |
 | check/page | 160 | Pages of std/template |
-| check/parallel | 310 | `parallel for`: from the loop as written to a function for a block of its turns and a call of __par_run (std/prelude_parallel.lych) |
-| check/parallel_body | 440 | The body of a `parallel for` as written: which numbers from outside its turns add to, which elements of lists they own, and errors for what turns that run ... |
+| check/parallel | 340 | `parallel for`: from the loop as written to a function for a block of its turns and a call of __par_run (std/prelude_parallel.lych) |
+| check/parallel_body | 490 | The body of a `parallel for` as written: which numbers from outside its turns add to, which elements of lists they own, and errors for what turns that run ... |
 | check/pieces | 100 | The pieces of split and lines without the list of them, where a program only walks, counts or picks them |
 | check/record | 260 | What a check records for the language server: every local declaration, every checked expression with its type and what its name refers to, and the types of ... |
 | check/schema | 90 | The JSON Schema of a type, for the descriptions of tools and answers in std/ai |
@@ -245,7 +245,7 @@ One line per file, from the first comment of each. [ARCHITECTURE.md](ARCHITECTUR
 | opt_make | 60 | Instructions and functions of the intermediate form in short, for the tests opt_*_tests.lych |
 | opt_tests | 590 | Tests of the passes over the intermediate form and of the register allocator, one at a time on instructions written by hand |
 | opt_vec_tests | 260 | Tests of the passes about vectors, floats and calls that change nothing, on instructions written by hand like those of opt_tests.lych |
-| parallel_tests | 160 | Tests of what a turn of `parallel for` may do (check/parallel_body.lych, check/apart.lych): lychee test compiler/parallel_tests.lych |
+| parallel_tests | 170 | Tests of what a turn of `parallel for` may do (check/parallel_body.lych, check/apart.lych): lychee test compiler/parallel_tests.lych |
 | paths/paths | 170 | Paths, directories and the encoding of text, for the parts of the compiler that read and write files |
 | pkg_tests | 160 | Tests of packages and of the versions that `upgrade` compares |
 | playground | 80 | The compiler of the playground on the website: checks main.lych and writes it as main.wasm |
@@ -542,7 +542,7 @@ One line per file, from the first comment of each. [ARCHITECTURE.md](ARCHITECTUR
 | prelude_large | 220 | Core library: large blocks of the heap, which grow in place |
 | prelude_lists | 580 | Core library: what the compiler calls for lists and texts: make, join, slice, grow, append, remove |
 | prelude_maps | 510 | Core library: maps, an insertion-ordered hash table |
-| prelude_parallel | 520 | Core library: `parallel for`, a loop whose turns run on all processors at the same time |
+| prelude_parallel | 550 | Core library: `parallel for`, a loop whose turns run on all processors at the same time |
 | prelude_show | 230 | Core library: text form and equality of any value, guided by type descriptors |
 | prelude_sort | 550 | Core library: map, filter, fold and sorting |
 | prelude_system | 360 | Core library: arguments, input, time, random numbers, environment and other programs |

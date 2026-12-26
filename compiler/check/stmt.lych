@@ -182,20 +182,7 @@ fn ck_stmt(c Ck, s US) tree.TS {
 		UsParallel(x) { return parallel(c, x, pos) }
 		UsReturn(ue) {
 			if u := ue {
-				// `return f()` with a fallible f passes the error up, like `return f()?`.
-				if c.fallible {
-					match u.k {
-						UCall(n, args) {
-							fname := resolve(c, n)
-							if has(c.sigs, fname) && c.sigs[fname].fallible { u = U{k: UTry(u), pos: pos} }
-						}
-						UGenCall(n, targs, args) {
-							fname := callee(c, n)
-							if has(c.sigs, fname) && c.sigs[fname].fallible { u = U{k: UTry(u), pos: pos} }
-						}
-						else { }
-					}
-				}
+				u = passed_up(c, u)
 				if !c.infer_ret && c.ret != tree.TY_VOID { c.expect = c.ret }
 				e := ck_expr(c, u)
 				if c.infer_ret {
@@ -289,6 +276,19 @@ fn ck_stmt(c Ck, s US) tree.TS {
 		}
 		UsMatch(u, arms, has_else, els) { return ck_match(c, u, arms, has_else, els, pos) }
 	}
+}
+
+// The value of `return f()` with a fallible f: the error goes up, like `return f()?`.
+fn passed_up(c Ck, u U) U {
+	if !c.fallible { return u }
+	name := ""
+	match u.k {
+		UCall(n, _) { name = resolve(c, n) }
+		UGenCall(n, _, _) { name = callee(c, n) }
+		else { }
+	}
+	if has(c.sigs, name) && c.sigs[name].fallible { return U{k: UTry(u), pos: u.pos} }
+	return u
 }
 
 fn for_each(c Ck, idx str, var_name str, u U, body []US, pos int) tree.TS {
