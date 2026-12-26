@@ -1,0 +1,117 @@
+// `app_functions[Desk](db, user)` of std/app: the struct whose functions are those of the program with the same names. Each
+// gets the db and the user before its own values, or the one of the two that it takes. The call becomes a function
+// literal that keeps both, so that they are worked out once:
+//	((db, user) => Desk{find: f => find(db, user, f)?, ...})(db, user)
+import "../syntax"
+import "../tree"
+
+const _DB = "#db"
+const _USER = "#user"
+
+fn app_functions(c Ck, written syntax.Type, t int, us []U, pos int) tree.TE {
+	tt := c.tt
+	args := ck_list(c, us)
+	own := [tree.tt_named(tt, "Db"), tree.tt_named(tt, "AppUser")]
+	if len(args) != 2 || args[0].ty != own[0] || args[1].ty != own[1] {
+		if any(args, a => a.ty == tree.TY_ERR) { return ck_bad(pos) }
+		error(c, pos, "E013", "app_functions takes the database and the user", "write `app_functions[${show(c, t)}](db, user)`")
+		return ck_bad(pos)
+	}
+	name := ""
+	match written {
+		TyName(n) { name = n }
+		else { }
+	}
+	if name == "" || !tree.tt_is_named(tt, t) || !has(c.structs, tt.name[t]) {
+		if t != tree.TY_ERR { error(c, pos, "E012", "app_functions makes a struct of functions, not ${show(c, t)}", "give it the struct that server and page share") }
+		return ck_bad(pos)
+	}
+	at := c.structs[tt.name[t]]
+	names := []
+	vals := []
+	good := true
+	for i, f in c.s_fields[at] {
+		if v := _app_field(c, name, f, c.s_ftys[at][i], own, pos) {
+			append(names, f)
+			append(vals, v)
+		} else {
+			good = false
+		}
+	}
+	if !good { return ck_bad(pos) }
+	made := U{k: UStruct(name, names, vals, []), pos: pos}
+	c.expect = tree.tt_fn(tt, own, t, false)
+	f := ck_expr(c, _app_literal([_DB, _USER], made, pos))
+	return te_at(tree.TeCallValue(f, args), t, pos)
+}
+
+// The field f as a call of the function f of the program; none after an error.
+fn _app_field(c Ck, whole str, f str, ty int, own []int, pos int) ?U {
+	tt := c.tt
+	if !tree.tt_is_fn(tt, ty) {
+		error(c, pos, "E012", "app_functions: ${whole}.${f} is ${show(c, ty)}, not a function", "write the struct by hand: `${whole}{${f}: ...}`")
+		return none
+	}
+	takes := tt.params[ty]
+	// With such a parameter the page would say who asks.
+	left := filter(takes, p => !mentions(tt, p, "AppUser") && !mentions(tt, p, "Db"))
+	if len(left) < len(takes) {
+		less := show(c, tree.tt_fn(tt, left, tt.a[ty], tt.fallible[ty]))
+		error(c, pos, "E012", "with ${whole}.${f} the page would choose the user or the database, which the server gives", "write `${f} ${less}` in ${whole}; the function `${f}` gets `db Db, user AppUser` before its own values")
+		return none
+	}
+	gives := tt.a[ty]
+	mark := " "
+	if tt.fallible[ty] { mark = " !" }
+	if gives != tree.TY_VOID { mark += show(c, gives) + " " } else if tt.fallible[ty] { mark += " " }
+	like := append(["db Db", "user AppUser"], _app_values(c, takes)...)
+	fix := "write `fn ${f}(${join(like, ", ")})${mark}{ ... }`; it may leave out db or user"
+	if var_type(c, f) >= 0 {
+		error(c, pos, "E012", "the variable ${f} hides the function for ${whole}.${f}", "rename the variable")
+		return none
+	}
+	real := resolve(c, f)
+	// One of the library, such as delete_file, was never meant for the page.
+	if !has(c.sigs, real) || c.sigs[real].ext || has(c.m.std_names, real) {
+		error(c, pos, "E011", "${whole}.${f} needs a function '${f}'", fix)
+		return none
+	}
+	s := c.sigs[real]
+	first := len(s.ptys) - len(takes)
+	fits := first >= 0 && first <= 2 && s.ret == gives && (tt.fallible[ty] || !s.fallible)
+	args := []
+	if fits {
+		for p in s.ptys[..first] {
+			fits = fits && contains(own, p)
+			n := _DB
+			if p == own[1] { n = _USER }
+			append(args, U{k: UIdent(n), pos: pos})
+		}
+		fits = fits && s.ptys[first..] == takes
+	}
+	if !fits {
+		error(c, pos, "E012", "the function '${f}' does not fit ${whole}.${f}", fix)
+		return none
+	}
+	params := []
+	for i in 0..len(takes) {
+		append(params, "#${i}")
+		append(args, U{k: UIdent("#${i}"), pos: pos})
+	}
+	call := U{k: UCall(f, args), pos: pos}
+	if s.fallible { call = U{k: UTry(call), pos: pos} }
+	return _app_literal(params, call, pos)
+}
+
+fn _app_literal(params []str, value U, pos int) U {
+	return U{k: ULambda(params, map(params, _ => no_type()), false, syntax.TyVoid, false, true, [US{k: UsExpr(value), pos: pos}]), pos: pos}
+}
+
+// `a Draft, b int`: parameters to show for these types.
+fn _app_values(c Ck, types []int) []str {
+	out := []
+	for i, t in types { append(out, "${chr('a' + i)} ${show(c, t)}") }
+	return out
+}
+
+fn no_type() ?syntax.Type { return none }

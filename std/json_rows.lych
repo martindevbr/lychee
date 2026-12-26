@@ -130,7 +130,7 @@ fn __row_bool(r __Row, k int) bool {
 fn __row_json[T](r __Row, k int, nested bool) !T {
 	w := r.at[k]
 	// __json_decode_loose takes no list out of a text.
-	if w == __ROW_NONE || r.loose { fail "" }
+	if w == __ROW_NONE || (r.loose && nested) { fail "" }
 	// One level of the depth that is allowed is the row.
 	j := JsonReader{text: "null", at: 0, depth: 1, quoted: true}
 	if w >= 0 {

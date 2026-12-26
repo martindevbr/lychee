@@ -73,6 +73,7 @@ fn gen_call(c Ck, name str, ptargs []syntax.Type, us []U, pos int, fok bool, exp
 		if tree.tt_has_err(tt, t) || !json_check(c, t, pos) { return ck_bad(pos) }
 		return te_call(json_fn(c, t, true, pos), args, t, pos)
 	}
+	if name == "app_functions" && len(targs) == 1 && !trusted(c) && has(c.sigs, "__app_own") { return app_functions(c, ptargs[0], targs[0], us, pos) }
 	read := ""
 	if name == "json_decode" && len(targs) == 1 && len(us) == 1 { read = dyn_reader(c, targs[0]) }
 	if read != "" {
@@ -145,7 +146,7 @@ fn gen_call(c Ck, name str, ptargs []syntax.Type, us []U, pos int, fok bool, exp
 }
 
 // Reports a type that cannot be a database row: rows are map[str]str, or structs whose fields
-// are int, float, bool, byte or str, or optionals of these.
+// are int, float, bool, byte, str or an enum without values, or optionals of these.
 fn db_flat(c Ck, t int, pos int) bool {
 	tt := c.tt
 	fix := "store a list or a nested value as text in a str field, for example with json_encode"
@@ -157,8 +158,9 @@ fn db_flat(c Ck, t int, pos int) bool {
 			ft := c.s_ftys[i][k]
 			e := ft
 			if tree.tt_is_opt(tt, ft) { e = tt.a[ft] }
-			if e != tree.TY_INT && e != tree.TY_FLOAT && e != tree.TY_BOOL && e != tree.TY_BYTE && e != tree.TY_STR && e != tree.TY_ERR && text_back(c, e) == "" {
-				error(c, pos, "E012", "database rows hold int, float, bool, byte and str fields, and their optionals: field '${f}' of ${n} is ${show(c, ft)}", fix)
+			if e != tree.TY_INT && e != tree.TY_FLOAT && e != tree.TY_BOOL && e != tree.TY_BYTE && e != tree.TY_STR && e != tree.TY_ERR && text_back(c, e) == "" && !_only_names(c, e) {
+				if tree.tt_is_named(tt, e) && has(c.enums, tt.name[e]) { fix = "a row holds an enum by the name of its variant, so none may have a value; store the value in a field of its own" }
+				error(c, pos, "E012", "database rows hold int, float, bool, byte, str and enums without values, and their optionals: field '${f}' of ${n} is ${show(c, ft)}", fix)
 				return false
 			}
 		}
@@ -166,6 +168,12 @@ fn db_flat(c Ck, t int, pos int) bool {
 	}
 	error(c, pos, "E012", "a database row is a struct or a map[str]str, not ${show(c, t)}", "pass a struct, or a map[str]str such as db_fields([\"name\", value])")
 	return false
+}
+
+// Whether t is an enum of which no variant has a value: a row holds the name of the variant.
+fn _only_names(c Ck, t int) bool {
+	if !tree.tt_is_named(c.tt, t) || !has(c.enums, c.tt.name[t]) { return false }
+	return all(c.e_tys[c.enums[c.tt.name[t]]], tys => len(tys) == 0)
 }
 
 fn db_generic(c Ck, gname str, t int, pos int) str {

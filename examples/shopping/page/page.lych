@@ -41,7 +41,7 @@ fn list(s State, shop Shop, h Home) Html {
 	done := filter(h.items, i => i.done)
 	return html("<form class='bar' onsubmit=${() => add(s, shop)}>
 			<input aria-label='What to buy' placeholder='What to buy' maxlength='200' enterkeyhint='done' bind=${s.text}><button>Add</button></form>
-		${when(len(h.items) > 0, html("<ul class='rows'>${map(h.items, i => row(shop, i))}</ul>")) or html("<p class='card'>Nothing to buy.</p>")}
+		${app_rows(map(h.items, i => row(shop, i)), "Nothing to buy.")}
 		${when(len(done) > 0, html("<button class='quiet' onclick=${() => app_do(() => shop.tidy()?)}>Remove what is done (${len(done)})</button>"))}
 		<p class='soft'>${join(h.people, ", ")}. Others join with the code <b>${h.code}</b>.</p>")
 }
@@ -49,7 +49,7 @@ fn list(s State, shop Shop, h Home) Html {
 fn welcome(s State, shop Shop) Html {
 	return html("<section class='card'><h2>New household</h2><p>Start a list, then invite the others.</p>
 			<button onclick=${() => app_do(() => shop.start()?)}>Start a list</button></section>
-		<form class='card' onsubmit=${() => app_do(() => shop.join(s.code)?)}><h2>Join one</h2>
+		<form class='card' onsubmit=${() => app_do(() => shop.join_home(s.code)?)}><h2>Join one</h2>
 			<label>Code from somebody at home <input autocapitalize='characters' autocomplete='off' required bind=${s.code}></label>
 			<button>Join</button></form>")
 }

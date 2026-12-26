@@ -1,0 +1,39 @@
+// Part of std/db: a database for a test.
+import "std/db"
+import "std/fs"
+
+// What db_for_test has made: the directory is noted here, because a program can assign db.path.
+struct __DbTest {
+	db Db
+	dir str
+	path str
+}
+
+global __db_tests ?[]__DbTest
+
+// A new, empty database with a file of its own, for a test: `lychee test` closes and deletes it when all tests have run,
+// whether they passed or failed. It stays when a runtime error or exit ends the program before that.
+//	test "a note is kept" {
+//		db := db_for_test()?
+//		assert add(db, "milk")? == 1
+//	}
+fn db_for_test() !Db {
+	dir := make_temp_dir()?
+	db := db_open("${dir}/test.db") catch e {
+		delete_tree(dir) catch _ { }
+		fail e
+	}
+	made := __DbTest{db: db, dir: dir, path: db.path}
+	if open := __db_tests { append(open, made) } else { __db_tests = [made] }
+	return db
+}
+
+fn __cleanup_test_db() {
+	for made in (__db_tests or []) {
+		// db_close deletes the log beside the path.
+		made.db.path = made.path
+		db_close(made.db)
+		delete_tree(made.dir) catch _ { }
+	}
+	__db_tests = none
+}

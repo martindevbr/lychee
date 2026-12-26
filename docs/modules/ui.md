@@ -55,7 +55,7 @@ The compiler reads the text: a tag that is not closed, a value in a wrong place 
 - An amount in a `Decimal` place may be typed with a comma or a point, `12,50` or `1.234,56`. Where one sign could be either, as in `1.234`, the `lang` of the page decides. A zero shows the placeholder, if the field has one.
 - HTML that a browser would rearrange is an error with its repair: an `<a>` directly in a `<table>`, a `<div>` in a `<p>`, a `<form>` in a `<form>`, a `<tr>` without its table inside another tag.
 - `autofocus` works each time its element appears.
-- Lines and indents between tags count as one space, as in any page. Tags without content may be written `<div/>`.
+- Lines and indents between tags count as one space, as in any page, also in an `html("...")` inside another one. Tags without content may be written `<div/>`.
 - An `<svg>` stands in the same `html` as its shapes: a `<path>` alone would be an element of HTML.
 
 ## The page

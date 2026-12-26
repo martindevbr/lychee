@@ -392,15 +392,15 @@ fn escape_source(s str) str {
 fn ld_entry(l Loader, mode int) str {
 	s := entry_main(l, mode)
 	if s == "" { return "" }
-	return s + cleanups(l.prog)
+	return s + cleanups(l.prog, mode == TEST)
 }
 
 // The function that calls all __cleanup_ functions. That for cycles comes last: the others let go
-// of values.
-fn cleanups(prog check.Program) str {
+// of values. The __cleanup_test_ functions are only for `lychee test`.
+fn cleanups(prog check.Program, testing bool) str {
 	s := "fn __cleanups() {\n"
 	for f in prog.funcs {
-		if starts_with(f.name, "__cleanup_") && f.name != "__cleanup_cycles" { s = "${s}\t${f.name}()\n" }
+		if starts_with(f.name, "__cleanup_") && f.name != "__cleanup_cycles" && (testing || !starts_with(f.name, "__cleanup_test_")) { s = "${s}\t${f.name}()\n" }
 	}
 	return "${s}\t__cleanup_cycles()\n}\n"
 }
