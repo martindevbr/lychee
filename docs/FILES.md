@@ -394,7 +394,7 @@ One line per file, from the first comment of each. [ARCHITECTURE.md](ARCHITECTUR
 | fourier | 270 | The Fourier transform, convolution and spectra |
 | fourier_run | 490 | Part of std/fourier: the transform itself, on addresses |
 | fourier_signal | 130 | Part of std/fourier: windows, power spectra and filters |
-| fs | 230 | File access |
+| fs | 270 | File access |
 | fs_path | 110 | Part of std/fs: paths as text |
 | fs_tree | 150 | Part of std/fs: copies of files and directories, directories with all that is in them, and temporary ones |
 | hash | 140 | Hash functions |

@@ -298,8 +298,19 @@ test "a file that is made once" {
 	assert contains(error_of(create_file("${d}/no/key", "x")) or "", "cannot create")
 	assert contains(error_of(create_file("", "x")) or "", "without a name")
 	assert list_dir(d)? == ["key"]
+	// A long name: that of the new file beside it is a short one.
+	assert create_file("${d}/${repeat("n", 120)}", "x")?
+	delete_file("${d}/${repeat("n", 120)}")?
 	if os_name() == "linux" { assert file_mode(p)? == 384 }
 	assert error_of(file_mode("${d}/none")) != ""
+	// What a program left that is gone goes with the next one; the file of another name stays.
+	for name in ["again", "other"] {
+		sum := 2166136261
+		for c in bytes(name) { sum = ((sum ^ int(c)) * 16777619) & 0xFFFFFFFF }
+		write_file("${d}/.new-${sum}-2147483000-0", "old")?
+	}
+	assert create_file("${d}/again", "x")?
+	assert len(filter(list_dir(d)?, n => starts_with(n, ".new-"))) == 1
 	delete_tree(d)?
 }
 
