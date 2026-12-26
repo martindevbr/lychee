@@ -33,25 +33,32 @@ fn __os_error() str {
 	return "Unknown error ${__oserr} (os error ${__oserr})"
 }
 
+// The address of the name of a file for the system, which ends a name at a zero byte: with one in it that of an empty
+// name, which no file has, so that nobody gets another file than the one of this name.
+fn __name(path str) int {
+	if find(path, "\0") >= 0 { return __buf(__addr("")) }
+	return __buf(__addr(path))
+}
+
 // True for a directory itself; false for a link to one (lstat).
 fn __os_is_dir(path str) bool {
 	st := __scratch()
-	if __ok(__syscall(6, __buf(__addr(path)), st, 0, 0, 0, 0)) != 0 { return false }
+	if __ok(__syscall(6, __name(path), st, 0, 0, 0, 0)) != 0 { return false }
 	return __st_mode(st) & 61440 == 16384
 }
 
 fn __os_rmdir(path str) bool {
-	return __ok(__syscall(84, __buf(__addr(path)), 0, 0, 0, 0, 0)) == 0
+	return __ok(__syscall(84, __name(path), 0, 0, 0, 0, 0)) == 0
 }
 
 fn __os_chmod(path str, mode int) bool {
-	return __ok(__syscall(90, __buf(__addr(path)), mode, 0, 0, 0, 0)) == 0
+	return __ok(__syscall(90, __name(path), mode, 0, 0, 0, 0)) == 0
 }
 
 // The full path with links and `..` resolved, or "".
 fn __os_full(path str) str {
 	// O_PATH | O_CLOEXEC; the system then tells the name of what the descriptor stands for.
-	fd := __ok(__syscall(2, __buf(__addr(path)), 2621440, 0, 0, 0, 0))
+	fd := __ok(__syscall(2, __name(path), 2621440, 0, 0, 0, 0))
 	if fd < 0 { return "" }
 	link := "/proc/self/fd/${fd}"
 	buf := make([]byte, 4096)
@@ -67,7 +74,7 @@ fn __os_open(path str, mode int) int {
 	flags := 0
 	if mode == 1 { flags = 577 }
 	if mode == 2 { flags = 1089 }
-	fd := __ok(__syscall(2, __buf(__addr(path)), flags, 420, 0, 0, 0))
+	fd := __ok(__syscall(2, __name(path), flags, 420, 0, 0, 0))
 	if fd < 0 { return -1 }
 	if mode == 0 && __is_dir(fd) {
 		__os_close(fd)
@@ -95,13 +102,13 @@ fn __os_mtime(h int) int {
 // directory; [] when there is none.
 fn __os_file_info(path str) []int {
 	st := __scratch()
-	if __ok(__syscall(4, __buf(__addr(path)), st, 0, 0, 0, 0)) != 0 { return [] }
+	if __ok(__syscall(4, __name(path), st, 0, 0, 0, 0)) != 0 { return [] }
 	return [__ld(st + 48), __ld(st + 88) * 1000 + __ld(st + 96) / 1000000]
 }
 
 // Makes a file readable and writable by its owner only (mode 600).
 fn __os_private(path str) {
-	__syscall(90, __buf(__addr(path)), 384, 0, 0, 0, 0)
+	__syscall(90, __name(path), 384, 0, 0, 0, 0)
 }
 
 // Reads up to n bytes. Returns the count, 0 at the end of the file or on failure.
@@ -132,17 +139,17 @@ fn __os_exists(path str) bool {
 }
 
 fn __os_delete(path str) bool {
-	return __ok(__syscall(87, __buf(__addr(path)), 0, 0, 0, 0, 0)) == 0
+	return __ok(__syscall(87, __name(path), 0, 0, 0, 0, 0)) == 0
 }
 
 fn __os_mkdir(path str) bool {
-	return __ok(__syscall(83, __buf(__addr(path)), 493, 0, 0, 0, 0)) == 0
+	return __ok(__syscall(83, __name(path), 493, 0, 0, 0, 0)) == 0
 }
 
 // Names of the entries of a directory in system order, or none when it cannot be listed.
 fn __os_dir(path str) ?[]str {
 	// O_RDONLY | O_DIRECTORY
-	fd := __ok(__syscall(2, __buf(__addr(path)), 65536, 0, 0, 0, 0))
+	fd := __ok(__syscall(2, __name(path), 65536, 0, 0, 0, 0))
 	if fd < 0 { return none }
 	out := __names(fd)
 	__os_close(fd)
@@ -174,7 +181,7 @@ fn __names(fd int) []str {
 // descriptor, or -1.
 fn __os_open_excl(path str) int {
 	// O_RDWR | O_CREAT | O_CLOEXEC
-	fd := __ok(__syscall(2, __buf(__addr(path)), 524354, 420, 0, 0, 0))
+	fd := __ok(__syscall(2, __name(path), 524354, 420, 0, 0, 0))
 	if fd < 0 { return -1 }
 	// LOCK_EX | LOCK_NB
 	if __ok(__syscall(73, fd, 6, 0, 0, 0, 0)) != 0 {
@@ -189,7 +196,7 @@ fn __os_open_excl(path str) int {
 // __os_open_excl only in what it says.
 fn __os_file_lock(path str) int {
 	// O_RDWR | O_CREAT | O_CLOEXEC
-	fd := __ok(__syscall(2, __buf(__addr(path)), 524354, 420, 0, 0, 0))
+	fd := __ok(__syscall(2, __name(path), 524354, 420, 0, 0, 0))
 	if fd < 0 { return -1 }
 	// LOCK_EX | LOCK_NB
 	r := __ok(__syscall(73, fd, 6, 0, 0, 0, 0))
@@ -209,8 +216,8 @@ fn __os_file_unlock(h int) {
 // Gives the file at `to` the permissions of the one at `from`.
 fn __os_same_mode(from str, to str) {
 	st := __scratch()
-	if __syscall(4, __buf(__addr(from)), st, 0, 0, 0, 0) != 0 { return }
-	__syscall(90, __buf(__addr(to)), __st_mode(st) & 4095, 0, 0, 0, 0)
+	if __syscall(4, __name(from), st, 0, 0, 0, 0) != 0 { return }
+	__syscall(90, __name(to), __st_mode(st) & 4095, 0, 0, 0, 0)
 }
 
 // Reads up to n bytes at offset off. Returns the count, less at the end of the file.
@@ -264,13 +271,13 @@ fn __os_truncate(h int, size int) bool {
 // Creates a file that does not exist yet, for writing. Returns its descriptor, or -1.
 fn __os_create(path str) int {
 	// O_WRONLY | O_CREAT | O_EXCL | O_CLOEXEC
-	return __ok(__syscall(2, __buf(__addr(path)), 524481, 420, 0, 0, 0))
+	return __ok(__syscall(2, __name(path), 524481, 420, 0, 0, 0))
 }
 
 // Gives a file another name, replacing a file that has it. 0 when done, -1 when it failed, -2
 // when the two places are on different disks.
 fn __os_rename(from str, to str) int {
-	r := __syscall(82, __buf(__addr(from)), __buf(__addr(to)), 0, 0, 0, 0)
+	r := __syscall(82, __name(from), __name(to), 0, 0, 0, 0)
 	if r == 0 { return 0 }
 	// EXDEV
 	if r == -18 { return -2 }
@@ -279,7 +286,7 @@ fn __os_rename(from str, to str) int {
 
 // A directory that only this user can open (mode 700).
 fn __os_mkdir_private(path str) bool {
-	return __ok(__syscall(83, __buf(__addr(path)), 448, 0, 0, 0, 0)) == 0
+	return __ok(__syscall(83, __name(path), 448, 0, 0, 0, 0)) == 0
 }
 
 // ---- whole directories, used by std/fs_tree ----
@@ -287,7 +294,7 @@ fn __os_mkdir_private(path str) bool {
 // What a path itself is: 0 nothing, 1 a file, 2 a directory, 3 a link, 4 something else.
 fn __os_kind(path str) int {
 	st := __scratch()
-	if __ok(__syscall(6, __buf(__addr(path)), st, 0, 0, 0, 0)) != 0 { return 0 }
+	if __ok(__syscall(6, __name(path), st, 0, 0, 0, 0)) != 0 { return 0 }
 	kind := __st_mode(st) & 61440
 	if kind == 32768 { return 1 }
 	if kind == 16384 { return 2 }
@@ -298,7 +305,7 @@ fn __os_kind(path str) int {
 // True for a directory and for a link to one (stat).
 fn __os_dir_there(path str) bool {
 	st := __scratch()
-	return __syscall(4, __buf(__addr(path)), st, 0, 0, 0, 0) == 0 && __st_mode(st) & 61440 == 16384
+	return __syscall(4, __name(path), st, 0, 0, 0, 0) == 0 && __st_mode(st) & 61440 == 16384
 }
 
 // Opens the file `to`, made when missing, to take the data of the open file h: its descriptor with
@@ -310,7 +317,7 @@ fn __os_copy_into(h int, to str) int {
 	disk := __ld(st)
 	file := __ld(st + 8)
 	// O_WRONLY | O_CREAT | O_CLOEXEC
-	fd := __ok(__syscall(2, __buf(__addr(to)), 524353, __st_mode(st) & 511, 0, 0, 0))
+	fd := __ok(__syscall(2, __name(to), 524353, __st_mode(st) & 511, 0, 0, 0))
 	if fd < 0 { return -1 }
 	__syscall(5, fd, st, 0, 0, 0, 0)
 	if __ld(st) == disk && __ld(st + 8) == file {
@@ -325,17 +332,17 @@ fn __os_copy_into(h int, to str) int {
 fn __os_mkdir_like(from str, to str) bool {
 	st := __scratch()
 	mode := 448
-	if __syscall(4, __buf(__addr(from)), st, 0, 0, 0, 0) == 0 { mode = __st_mode(st) & 511 | 448 }
-	return __ok(__syscall(83, __buf(__addr(to)), mode, 0, 0, 0, 0)) == 0
+	if __syscall(4, __name(from), st, 0, 0, 0, 0) == 0 { mode = __st_mode(st) & 511 | 448 }
+	return __ok(__syscall(83, __name(to), mode, 0, 0, 0, 0)) == 0
 }
 
 // Makes the link `from` again as `to`.
 fn __os_copy_link(from str, to str) bool {
 	buf := make([]byte, 4097)
-	n := __ok(__syscall(89, __buf(__addr(from)), __buf(__addr(buf)), 4096, 0, 0, 0))
+	n := __ok(__syscall(89, __name(from), __buf(__addr(buf)), 4096, 0, 0, 0))
 	if n < 0 { return false }
 	words := str(buf[..n])
-	return __ok(__syscall(88, __buf(__addr(words)), __buf(__addr(to)), 0, 0, 0, 0)) == 0
+	return __ok(__syscall(88, __buf(__addr(words)), __name(to), 0, 0, 0, 0)) == 0
 }
 
 // Removes a directory with all that is in it: "", or the path of what could not be removed.
@@ -348,7 +355,7 @@ fn __os_delete_tree(path str) str {
 // that is open, so nobody can lead this out of the tree with a link put in a place while it runs.
 fn __delete_in(at int, name str, path str) str {
 	// openat with O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC
-	fd := __ok(__syscall(257, at, __buf(__addr(name)), 720896, 0, 0, 0))
+	fd := __ok(__syscall(257, at, __name(name), 720896, 0, 0, 0))
 	if fd < 0 {
 		if __oserr == 2 { return "" }
 		return path
@@ -367,7 +374,7 @@ fn __delete_in(at int, name str, path str) str {
 	__os_close(fd)
 	if left != "" { return left }
 	// AT_REMOVEDIR
-	r := __ok(__syscall(263, at, __buf(__addr(name)), 512, 0, 0, 0))
+	r := __ok(__syscall(263, at, __name(name), 512, 0, 0, 0))
 	if r != 0 && __oserr != 2 { return path }
 	return ""
 }
@@ -454,7 +461,7 @@ fn __os_memory_now() []int {
 // The first number in a file, 0 when it has none at its start or cannot be read.
 fn __first_number(path str) int {
 	// O_RDONLY | O_CLOEXEC
-	fd := __ok(__syscall(2, __buf(__addr(path)), 524288, 0, 0, 0, 0))
+	fd := __ok(__syscall(2, __name(path), 524288, 0, 0, 0, 0))
 	if fd < 0 { return 0 }
 	b := __scratch()
 	n := __syscall(0, fd, b, 64, 0, 0, 0)

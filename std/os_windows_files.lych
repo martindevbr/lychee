@@ -12,15 +12,22 @@ extern "kernel32.dll" "FindFirstFileW" fn __find_first(pattern ptr, data ptr) in
 extern "kernel32.dll" "FindNextFileW" fn __find_next(h int, data ptr) int
 extern "kernel32.dll" "FindClose" fn __find_close(h int) int
 
+// The name of a file for the system, which ends a name at a zero byte: with one in it, a name that no file can have,
+// so that nobody gets another file than the one of this name.
+fn __wide_name(path str) []byte {
+	if find(path, "\0") >= 0 { return __wide_text("<") }
+	return __wide_text(path)
+}
+
 // Opens a file and returns its handle, or -1. Mode 0 reads, 1 creates or truncates
 // for writing, 2 writes at the end and creates the file when missing.
 fn __os_open(path str, mode int) int {
 	// Others may have the file open, as on Linux, and who reads it does not keep another from
 	// putting a new one in its place.
-	if mode == 0 { return __create_file(__wide_text(path), 0x80000000, 7, 0, 3, 128, 0) }
-	if mode == 1 { return __create_file(__wide_text(path), 0x40000000, 3, 0, 2, 128, 0) }
+	if mode == 0 { return __create_file(__wide_name(path), 0x80000000, 7, 0, 3, 128, 0) }
+	if mode == 1 { return __create_file(__wide_name(path), 0x40000000, 3, 0, 2, 128, 0) }
 	// FILE_APPEND_DATA | SYNCHRONIZE: every write goes to the end, wherever that is by then.
-	return __create_file(__wide_text(path), 0x100004, 3, 0, 4, 128, 0)
+	return __create_file(__wide_name(path), 0x100004, 3, 0, 4, 128, 0)
 }
 
 fn __os_size(h int) int {
@@ -42,7 +49,7 @@ fn __os_mtime(h int) int {
 // directory; [] when there is none.
 fn __os_file_info(path str) []int {
 	// FILE_READ_ATTRIBUTES; FILE_FLAG_BACKUP_SEMANTICS opens directories too.
-	h := __create_file(__wide_text(path), 128, 7, 0, 3, 33554432, 0)
+	h := __create_file(__wide_name(path), 128, 7, 0, 3, 33554432, 0)
 	if h == -1 { return [] }
 	t := [0]
 	__file_time(h, 0, 0, t)
@@ -75,18 +82,18 @@ fn __os_close(h int) {
 
 // True when path is a file that can be opened for reading.
 fn __os_exists(path str) bool {
-	h := __create_file(__wide_text(path), 0x80000000, 7, 0, 3, 128, 0)
+	h := __create_file(__wide_name(path), 0x80000000, 7, 0, 3, 128, 0)
 	if h == -1 { return false }
 	__close_handle(h)
 	return true
 }
 
 fn __os_delete(path str) bool {
-	return __delete_file(__wide_text(path)) != 0
+	return __delete_file(__wide_name(path)) != 0
 }
 
 fn __os_mkdir(path str) bool {
-	return __create_dir(__wide_text(path), 0) != 0
+	return __create_dir(__wide_name(path), 0) != 0
 }
 
 // Names of the entries of a directory in system order, or none when it cannot be listed.
@@ -94,7 +101,7 @@ fn __os_dir(path str) ?[]str {
 	// "" is no directory, and "/*" would list the root of the disk.
 	if path == "" { return none }
 	data := make([]byte, 592)
-	h := __find_first(__wide_text("${path}/*"), data)
+	h := __find_first(__wide_name("${path}/*"), data)
 	name := __buf(__addr(data)) + 44
 	if h == -1 { return none }
 	out := []
@@ -132,25 +139,25 @@ fn __os_error() str {
 
 // True for a directory itself; false for a link to one.
 fn __os_is_dir(path str) bool {
-	a := __attributes(__wide_text(path))
+	a := __attributes(__wide_name(path))
 	return a != -1 && a & 1040 == 16
 }
 
 fn __os_rmdir(path str) bool {
-	return __remove_dir(__wide_text(path)) != 0
+	return __remove_dir(__wide_name(path)) != 0
 }
 
 // Of the permission bits, Windows has whether a file may be written: the owner's bit 128.
 fn __os_chmod(path str, mode int) bool {
 	// FILE_ATTRIBUTE_NORMAL or FILE_ATTRIBUTE_READONLY
-	if mode & 128 != 0 { return __set_attributes(__wide_text(path), 128) != 0 }
-	return __set_attributes(__wide_text(path), 1) != 0
+	if mode & 128 != 0 { return __set_attributes(__wide_name(path), 128) != 0 }
+	return __set_attributes(__wide_name(path), 1) != 0
 }
 
 // The full path with links and `..` resolved, or "".
 fn __os_full(path str) str {
 	// FILE_FLAG_BACKUP_SEMANTICS opens directories too.
-	h := __create_file(__wide_text(path), 0, 7, 0, 3, 33554432, 0)
+	h := __create_file(__wide_name(path), 0, 7, 0, 3, 33554432, 0)
 	if h == -1 { return "" }
 	buf := make([]byte, 65536)
 	n := __final_path(h, buf, 32768, 0)
@@ -183,7 +190,7 @@ extern "kernel32.dll" "LockFileEx" fn __lock_file(h int, flags int, reserved int
 // this kind fails while the handle lives. Plain reads of the file still work. Returns the
 // handle, or -1.
 fn __os_open_excl(path str) int {
-	h := __create_file(__wide_text(path), 0xC0000000, 3, 0, 4, 128, 0)
+	h := __create_file(__wide_name(path), 0xC0000000, 3, 0, 4, 128, 0)
 	if h == -1 { return -1 }
 	if __lock_file(h, 3, 0, 1, 0, __overlapped(4611686018427387904)) == 0 {
 		why := __last_err()
@@ -197,7 +204,7 @@ fn __os_open_excl(path str) int {
 // Opens a file, creating it when missing, and locks it for this program: its handle, -1 when
 // it cannot be opened, -2 when somebody else has the lock.
 fn __os_file_lock(path str) int {
-	h := __create_file(__wide_text(path), 0xC0000000, 3, 0, 4, 128, 0)
+	h := __create_file(__wide_name(path), 0xC0000000, 3, 0, 4, 128, 0)
 	if h == -1 { return -1 }
 	if __lock_file(h, 3, 0, 1, 0, __overlapped(4611686018427387904)) != 0 { return h }
 	why := __last_err()
@@ -268,20 +275,20 @@ extern "kernel32.dll" "OpenProcess" fn __open_process(access int, inherit int, i
 
 // Creates a file that does not exist yet, for writing. Returns its handle, or -1.
 fn __os_create(path str) int {
-	return __create_file(__wide_text(path), 0x40000000, 0, 0, 1, 128, 0)
+	return __create_file(__wide_name(path), 0x40000000, 0, 0, 1, 128, 0)
 }
 
 // Gives a file another name, replacing a file that has it. 0 when done, -1 when it failed, -2
 // when the two places are on different disks (here the system copies the file itself).
 fn __os_rename(from str, to str) int {
 	// MOVEFILE_REPLACE_EXISTING | MOVEFILE_COPY_ALLOWED
-	if __move_file(__wide_text(from), __wide_text(to), 3) != 0 { return 0 }
+	if __move_file(__wide_name(from), __wide_name(to), 3) != 0 { return 0 }
 	return -1
 }
 
 // A directory for this program only (see __os_private).
 fn __os_mkdir_private(path str) bool {
-	return __create_dir(__wide_text(path), 0) != 0
+	return __create_dir(__wide_name(path), 0) != 0
 }
 
 // ---- whole directories, used by std/fs_tree ----
@@ -292,7 +299,7 @@ extern "kernel32.dll" "CopyFileExW" fn __copy_file(from ptr, to ptr, progress in
 
 // What a path itself is: 0 nothing, 1 a file, 2 a directory, 3 a link.
 fn __os_kind(path str) int {
-	a := __attributes(__wide_text(path))
+	a := __attributes(__wide_name(path))
 	if a == -1 { return 0 }
 	if a & 1024 != 0 { return 3 }
 	if a & 16 != 0 { return 2 }
@@ -301,14 +308,14 @@ fn __os_kind(path str) int {
 
 // True for a directory and for a link to one.
 fn __os_dir_there(path str) bool {
-	a := __attributes(__wide_text(path))
+	a := __attributes(__wide_name(path))
 	return a != -1 && a & 16 != 0
 }
 
 // Opens the file `to`, made when missing, to take the data of the open file h: its handle with
 // nothing in it, -1 when it cannot be opened, -2 when it is the same file.
 fn __os_copy_into(h int, to str) int {
-	out := __create_file(__wide_text(to), 0x40000000, 3, 0, 4, 128, 0)
+	out := __create_file(__wide_name(to), 0x40000000, 3, 0, 4, 128, 0)
 	if out == -1 { return -1 }
 	a := make([]byte, 52)
 	b := make([]byte, 52)
@@ -329,9 +336,9 @@ fn __os_mkdir_like(from str, to str) bool {
 // Makes the link `from` again as `to`. For a link that is no junction, Windows asks for its mode for
 // developers or for the rights of an administrator.
 fn __os_copy_link(from str, to str) bool {
-	if __attributes(__wide_text(from)) & 16 != 0 { return __create_dir_as(__wide_text(from), __wide_text(to), 0) != 0 }
+	if __attributes(__wide_name(from)) & 16 != 0 { return __create_dir_as(__wide_name(from), __wide_name(to), 0) != 0 }
 	// COPY_FILE_FAIL_IF_EXISTS | COPY_FILE_COPY_SYMLINK
-	return __copy_file(__wide_text(from), __wide_text(to), 0, 0, 0, 2049) != 0
+	return __copy_file(__wide_name(from), __wide_name(to), 0, 0, 0, 2049) != 0
 }
 
 // Removes a directory with all that is in it: "", or the path of what could not be removed.
@@ -339,7 +346,7 @@ fn __os_delete_tree(path str) str {
 	// FILE_LIST_DIRECTORY, shared for reading and writing only: while the handle is open nobody can
 	// move the directory away and put a link in its place. FILE_FLAG_BACKUP_SEMANTICS |
 	// FILE_FLAG_OPEN_REPARSE_POINT
-	h := __create_file(__wide_text(path), 1, 3, 0, 3, 35651584, 0)
+	h := __create_file(__wide_name(path), 1, 3, 0, 3, 35651584, 0)
 	if h == -1 {
 		// ERROR_FILE_NOT_FOUND, ERROR_PATH_NOT_FOUND
 		why := __last_err()
@@ -361,7 +368,7 @@ fn __os_delete_tree(path str) str {
 	if left != "" { return left }
 	// A file that somebody still has open goes when they close it (ERROR_DIR_NOT_EMPTY).
 	end := __os_ticks() + 2000
-	while __remove_dir(__wide_text(path)) == 0 {
+	while __remove_dir(__wide_name(path)) == 0 {
 		if __last_err() != 145 || __os_ticks() >= end { return path }
 		__os_sleep(5)
 	}
@@ -370,14 +377,14 @@ fn __os_delete_tree(path str) str {
 
 // Removes a file or a link, also one that may not be written, as those of git are.
 fn __delete_name(path str) bool {
-	a := __attributes(__wide_text(path))
-	if a != -1 && a & 1040 == 1040 { return __remove_dir(__wide_text(path)) != 0 }
-	if __delete_file(__wide_text(path)) != 0 { return true }
+	a := __attributes(__wide_name(path))
+	if a != -1 && a & 1040 == 1040 { return __remove_dir(__wide_name(path)) != 0 }
+	if __delete_file(__wide_name(path)) != 0 { return true }
 	why := __last_err()
 	if why == 2 || why == 3 { return true }
 	if a == -1 || a & 1 == 0 { return false }
-	__set_attributes(__wide_text(path), 128)
-	return __delete_file(__wide_text(path)) != 0
+	__set_attributes(__wide_name(path), 128)
+	return __delete_file(__wide_name(path)) != 0
 }
 
 fn __os_pid() int {

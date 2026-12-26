@@ -1,5 +1,7 @@
 // std/fs: paths as text, whole directories, copies, links. Run with: lychee test tests/fs.lych
 // Everything happens inside a temporary directory that the test makes.
+import "std/csv"
+import "std/db"
 import "std/fs"
 
 fn windows() bool { return os_name() == "windows" }
@@ -286,4 +288,25 @@ test "the directory of the program" {
 	assert d == full_path(".")?
 	// The interpreter for WebAssembly has none but ".".
 	if os_name() != "wasm" { assert is_dir(d) && len(d) > 1 }
+}
+
+test "a name with a zero byte is no name" {
+	dir := make_temp_dir()?
+	p := path_join(dir, "a.txt")
+	write_file(p, "kept")?
+	bad := p + "\0.png"
+	all := [
+		error_of(read_file(bad)) or "", error_of(file_size(bad)) or "", error_of(file_time(bad)) or "", error_of(lock_file(bad, 0)) or "", error_of(list_dir(dir + "\0x")) or "", error_of(full_path(bad)) or "",
+		error_of(write_file(bad, "x")) or "", error_of(replace_file(bad, "x")) or "", error_of(append_file(bad, "x")) or "", error_of(delete_file(bad)) or "",
+		error_of(move_file(bad, p + "2")) or "", error_of(move_file(p, p + "2\0x")) or "", error_of(copy_file(bad, p + "2")) or "", error_of(copy_file(p, p + "2\0x")) or "",
+		error_of(copy_dir(dir, dir + "2\0x")) or "", error_of(copy_dir(dir + "\0x", dir + "2")) or "", error_of(delete_dir(dir + "\0x")) or "", error_of(delete_tree(dir + "\0x")) or "",
+		error_of(chmod(bad, 0)) or "", error_of(make_dir(dir + "/new\0x")) or "",
+	]
+	for e in all { assert starts_with(e, "the name of a file cannot have a zero byte: ") }
+	assert !file_exists(bad) && !is_dir(dir + "\0x")
+	assert contains(error_of(run([exe_path() + "\0x"])) or "", "zero byte")
+	// Parts of the library that open files by themselves.
+	assert error_of(csv_open(bad)) != none && error_of(db_open(p + ".db\0x")) != none
+	assert list_dir(dir)? == ["a.txt"] && read_file(p)? == "kept"
+	delete_tree(dir)?
 }

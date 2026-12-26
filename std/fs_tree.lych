@@ -10,6 +10,7 @@ import "std/fs_path"
 // it was there already, also as a link to a directory; so of several that ask at once, one gets
 // true.
 fn make_dir(path str) !bool {
+	__name_ok(path)?
 	if __fx != 0 { __outside() }
 	if path != "" {
 		if __os_mkdir(path) { return true }
@@ -41,6 +42,8 @@ fn make_temp_dir() !str {
 // Copies a file, piece by piece, over one that is there. A new file gets the permissions of the
 // old one. Links are followed on both sides. When it fails, `to` may have a part of the data.
 fn copy_file(from str, to str) ! {
+	__name_ok(from)?
+	__name_ok(to)?
 	if __fx != 0 { __outside() }
 	__copy_data(from, to, false)?
 }
@@ -79,6 +82,8 @@ fn __copy_data(from str, to str, whole bool) ! {
 // missing; files of the same names there are replaced, others stay. A link is copied as a link,
 // with the words it has. What is new gets the permissions of the old.
 fn copy_dir(from str, to str) ! {
+	__name_ok(from)?
+	__name_ok(to)?
 	if __fx != 0 { __outside() }
 	// All names first: so a copy into the directory itself ends.
 	names := []
@@ -125,6 +130,7 @@ fn __remove_name(path str) bool {
 // stays. It is no error when there is nothing of that name. A root, "", `.`, `..` and a path
 // that ends in one of them are refused, and so is a link.
 fn delete_tree(path str) ! {
+	__name_ok(path)?
 	if __fx != 0 { __outside() }
 	// With a separator at its end a link would be followed.
 	p := path[..__path_end(path)]

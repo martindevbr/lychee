@@ -5,7 +5,13 @@
 import "std/fs_path"
 import "std/fs_tree"
 
+// The system ends a name at a zero byte, and would take another file than the one that was meant.
+fn __name_ok(path str) ! {
+	if find(path, "\0") >= 0 { fail "the name of a file cannot have a zero byte: ${replace(path, "\0", "\\0")}" }
+}
+
 fn read_file(path str) !str {
+	__name_ok(path)?
 	h := __os_open(path, 0)
 	if h == -1 { fail "cannot open ${path}" }
 	n := __os_size(h)
@@ -30,6 +36,7 @@ fn read_file(path str) !str {
 }
 
 fn write_file(path str, data str) ! {
+	__name_ok(path)?
 	if __fx != 0 { __outside() }
 	h := __os_open(path, 1)
 	if h == -1 { fail "cannot create ${path}" }
@@ -42,6 +49,7 @@ fn write_file(path str, data str) ! {
 // after a crash: into a new file beside it, which then takes its place. It needs the right to make
 // files there. A link stays a link.
 fn replace_file(path str, data str) ! {
+	__name_ok(path)?
 	place := __os_full(path)
 	if place == "" { place = path }
 	new := ""
@@ -87,6 +95,7 @@ fn file_time(path str) !int {
 }
 
 fn __file_info(path str) ![]int {
+	__name_ok(path)?
 	x := __os_file_info(path)
 	if len(x) == 0 { fail "cannot find ${path}: ${__os_error()}" }
 	return x
@@ -97,6 +106,7 @@ fn __file_info(path str) ![]int {
 // waits for at most ms milliseconds. What others do with the file without asking for the
 // lock is not hindered, so give the lock a file of its own.
 fn lock_file(path str, ms int) !int {
+	__name_ok(path)?
 	end := __os_ticks() + ms
 	while true {
 		h := __os_file_lock(path)
@@ -117,12 +127,14 @@ fn file_exists(path str) bool {
 }
 
 fn delete_file(path str) ! {
+	__name_ok(path)?
 	if __fx != 0 { __outside() }
 	if !__os_delete(path) { fail "cannot delete ${path}" }
 }
 
 // Adds data to the end of a file, creating it when missing.
 fn append_file(path str, data str) ! {
+	__name_ok(path)?
 	if __fx != 0 { __outside() }
 	h := __os_open(path, 2)
 	if h == -1 { fail "cannot open ${path}" }
@@ -133,6 +145,8 @@ fn append_file(path str, data str) ! {
 
 // Moves or renames a file, replacing a file that is there.
 fn move_file(from str, to str) ! {
+	__name_ok(from)?
+	__name_ok(to)?
 	if __fx != 0 { __outside() }
 	r := __os_rename(from, to)
 	if r == 0 { return }
@@ -144,6 +158,7 @@ fn move_file(from str, to str) ! {
 
 // Names of the entries of a directory, sorted.
 fn list_dir(path str) ![]str {
+	__name_ok(path)?
 	if out := __os_dir(path) {
 		sort_strs(out)
 		return out
@@ -158,12 +173,14 @@ fn is_dir(path str) bool {
 
 // Removes an empty directory; delete_tree removes one with all that is in it.
 fn delete_dir(path str) ! {
+	__name_ok(path)?
 	if __fx != 0 { __outside() }
 	if !__os_rmdir(path) { fail "cannot delete directory ${path} (is it empty?)" }
 }
 
 // The full path of a file or directory that exists, with links and `..` resolved.
 fn full_path(path str) !str {
+	__name_ok(path)?
 	p := __os_full(path)
 	if p == "" { fail "cannot find ${path}" }
 	return p
@@ -179,6 +196,7 @@ fn current_dir() !str {
 // Sets the permission bits of a file, as in chmod(path, 493) for rwxr-xr-x. Windows has only
 // one of them: without the bit 128, that the owner may write, the file is read-only.
 fn chmod(path str, mode int) ! {
+	__name_ok(path)?
 	if !__os_chmod(path, mode) { fail "cannot change the permissions of ${path}" }
 }
 
