@@ -360,11 +360,14 @@ fn __text_any(n int) int {
 	return b + 8
 }
 
-// A text of the first n bytes of the word w, up to 7. They are written as one whole word, since who reads
-// the text next reads it as one: a load that finds its bytes in two stores has to wait for both.
+// A text of the first n bytes of the word w, up to 7. It takes a block of 32 bytes: the bytes are in the
+// word that tells the room in longer ones, which nobody asks a text for. They are written as one word,
+// since who reads the text next reads it as one, and a load that finds its bytes in two stores waits.
 fn __text7(w int, n int) int {
-	r := __text(n)
-	__st(r + 24, w & ((1 << (n * 8)) - 1))
+	r := __new32(144115188075855873 + __stamp())
+	__st(r, n)
+	__st(r + 8, w & ((1 << (n * 8)) - 1))
+	__st(r + 16, r + 8)
 	return r
 }
 

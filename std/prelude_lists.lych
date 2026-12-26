@@ -46,8 +46,9 @@ fn __mk_unset(n int) []byte {
 
 fn __itoa(n int) str {
 	d := __digits(n)
-	r := __text(d)
-	__digits_put(r + 24 + d, n)
+	r := 0
+	if d < 8 { r = __text7(0, d) } else { r = __text(d) }
+	__digits_put(__ld(r + 16) + d, n)
 	return __take_str(r)
 }
 
