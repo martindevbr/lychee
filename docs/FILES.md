@@ -6,14 +6,15 @@ One line per file, from the first comment of each. [ARCHITECTURE.md](ARCHITECTUR
 
 | `compiler/` | Lines | What it is |
 |---|---|---|
-| arm64/arm64 | 320 | Intermediate form to ARM64 machine code, for Linux |
+| arm64/arm64 | 330 | Intermediate form to ARM64 machine code, for Linux |
 | arm64/asm | 420 | Encoding of ARM64 (AArch64) instructions, 4 bytes each, and the registers of that processor for the allocator |
 | arm64/chacha | 180 | ARM64 machine code for ChaCha20 with vectors, and for Poly1305 with numbers of 64 bits |
-| arm64/clib | 300 | C libraries on ARM64: calls of C functions, the ways in for callbacks, and the start of a program that has the C library |
+| arm64/clib | 310 | C libraries on ARM64: calls of C functions, the ways in for callbacks, and the start of a program that has the C library |
 | arm64/crypto | 440 | ARM64 machine code for std/crypto and std/hash with the instructions for AES, for products of polynomials and for SHA-256 |
 | arm64/emit | 320 | The state of the ARM64 emitter of a function, and where its values are: registers, stack slots, memory |
 | arm64/func | 290 | An ARM64 function as a whole: its frame, the code out of line, calls |
 | arm64/inst | 470 | Instructions of the intermediate form as ARM64 instructions |
+| arm64/lib | 180 | The ways into a library made of Lychee (`lychee build --lib`) on ARM64, as compiler/x64/lib.lych has them |
 | arm64/numbers | 320 | ARM64 machine code for the long numbers of std/crypto: products and sums modulo a prime or an RSA modulus |
 | arm64/stubs | 240 | ARM64 machine code of the primitives that Lychee cannot express, on Linux |
 | arm64/sys | 90 | Linux system calls for ARM64: std/os_linux*.lych name them by their numbers on x86-64, and here those become the ones of ARM64 |
@@ -146,7 +147,7 @@ One line per file, from the first comment of each. [ARCHITECTURE.md](ARCHITECTUR
 | load/parse | 60 | Part of load: the parse of each file, which one command or the language server keeps for the next program |
 | load/pkg | 600 | Packages: libraries kept in git repositories |
 | load/std_files | 320 | The standard library inside the compiler: each file of std/ as it is when the compiler is built |
-| load/target | 310 | What the compiler knows about each system it builds for, besides the code generator itself. docs/BACKEND.md, "Adding a target", says what a new one must supply |
+| load/target | 320 | What the compiler knows about each system it builds for, besides the code generator itself. docs/BACKEND.md, "Adding a target", says what a new one must supply |
 | lower/borrow | 430 | Which references need no count of their own |
 | lower/call | 360 | Lowers calls and intrinsics |
 | lower/cycles | 530 | Which types of a program can form cycles of references, so that only these pay for finding them |

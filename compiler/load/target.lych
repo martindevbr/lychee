@@ -74,7 +74,7 @@ const DEV = 16384
 
 // The files of std/ that a mode adds to those of every program.
 fn added(mode int, t Target) []str {
-	if mode & LIB != 0 { return append(added(mode - LIB, t), ["os_lib", "os_${t.name}_lib"]...) }
+	if mode & LIB != 0 { return append(added(mode - LIB, t), ["os_lib", "os_${replace(t.name, "-arm64", "")}_lib"]...) }
 	if mode & CLIB != 0 { return append(added(mode - CLIB, t), "os_linux_clib") }
 	if mode & PROFILE != 0 { return ["profile", "os_${t.name}_profile"] }
 	if mode & RECORD != 0 { return ["os_${t.name}_record", "os_${t.name}_record_calls"] }
@@ -119,6 +119,11 @@ fn _with_c_on_arm(name str) []str {
 	if name == "os_linux_arm64" {
 		none_of := "\tif e == 0 {\n\t\t// A function without a frame.\n"
 		return ["\t__arm_link = __ld(uc + 424)\n", "\t__arm_link = __ld(uc + 424)\n\t__clib_fault(uc)\n", none_of, "\tfrom := __arm_from_c(sp, pc)\n\tif from != 0 {\n\t\ttext = __trace(from + 8, __ld(from), false)\n\t} else if e == 0 {\n\t\t// A function without a frame.\n"]
+	}
+	if name == "os_linux_lib" {
+		base := "if __ld(__lib_state() + 56) != 0 { __st(p, __lib_gs()) } else { __syscall(158, 0x1004, p, 0, 0, 0, 0) }"
+		set := "if __ld(__lib_state() + 56) != 0 { __lib_gs_set(b) } else { __syscall(158, 0x1001, b, 0, 0, 0, 0) }"
+		return [base, "__st(p, __lib_gs())", set, "__lib_gs_set(b)", "__lib_own(__ld(uc + 168), info + 120) { __os_fault(0, uc) }", "__lib_own(__ld(uc + 440), info + 120) { __os_fault(0, 0, uc) }"]
 	}
 	if name != "os_linux_clib" { return [] }
 	return [
