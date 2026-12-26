@@ -217,7 +217,7 @@ fn dyn_each(c Ck, e tree.TE, pairs bool) {
 }
 
 // `d.name or x`: a value of the type of x, checked, and d.name as an optional of that type.
-fn dyn_or(c Ck, e tree.TE, dflt U) U {
+fn dyn_or(c Ck, e tree.TE, dflt U, node U) U {
 	match dflt.k {
 		ULeave(_) {
 			dyn_into(c, e, tree.tt_opt(c.tt, e.ty))
@@ -235,7 +235,7 @@ fn dyn_or(c Ck, e tree.TE, dflt U) U {
 	}
 	t := d.ty
 	if t == tree.TY_BOOL && is_condition(dflt) {
-		error(c, dflt.pos, "E012", "`or` takes all of the condition after it as its default", "put parentheses around it: `(value or default) == other`")
+		error(c, dflt.pos, "E012", "`or` takes all of the condition after it as its default", or_repair(node, dflt))
 	}
 	if t == tree.TY_EMPTY {
 		t = tree.tt_list(c.tt, e.ty)

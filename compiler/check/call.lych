@@ -454,6 +454,8 @@ fn call(c Ck, name str, args []tree.TE, pos int, fok bool) tree.TE {
 			fix = "a byte is a number already: `int(s[i])`; `import \"std/encoding\"` has `code_points(s)`"
 		} else if contains(["code_points", "from_code_points"], name) {
 			fix = "add `import \"std/encoding\"`"
+		} else if name == "values" || name == "items" || name == "entries" {
+			fix = "go through the map: `for k, v in m { }`; `keys(m)` gives the list of its keys"
 		} else if name == "get" {
 			fix = "read a map with `m[key] or default`"
 		} else if name == "exec" || name == "system" || name == "popen" || name == "subprocess" {
@@ -476,18 +478,7 @@ fn call(c Ck, name str, args []tree.TE, pos int, fok bool) tree.TE {
 		} else if import_fix(c, name, false) != "" {
 			fix = import_fix(c, name, false)
 		} else {
-			cands := []
-			for k in keys(c.sigs) {
-				// So short that much is near it, and `check --fix` would write what changes a list.
-				if k == "pop" && distance(name, k) > 1 { continue }
-				if !starts_with(k, "__") && find(k, "[") < 0 { append(cands, plain(k)) }
-			}
-			s := nearest(name, seen_names(c, cands))
-			if s != "" {
-				fix = "did you mean `${s}`?"
-			} else {
-				fix = "define it with `fn`, or import the module that has it (see `lychee spec`)"
-			}
+			fix = suggestion(c, name)
 		}
 		unknown(c, pos, "E011", "function", name, fix)
 		return ck_bad(pos)

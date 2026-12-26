@@ -65,7 +65,7 @@ One line per file, from the first comment of each. [ARCHITECTURE.md](ARCHITECTUR
 | check/apart_facts | 90 | Whether the lists of apart_says.lych tell the truth about the library: what they say of a function is worked out here from its body, down to the raw memory |
 | check/apart_flow | 130 | Where the values of a function come from, for apart.lych |
 | check/apart_says | 90 | What apart.lych knows of the library by name, and how it says why a loop cannot run on several threads |
-| check/app_functions | 120 | `app_functions[Desk](db, user)` of std/app: the struct whose functions are those of the program with the same names |
+| check/app_functions | 140 | `app_functions[Desk](db, user)` of std/app: the struct whose functions are those of the program with the same names |
 | check/assign | 230 | Checks assignments and the forms that change a value in place |
 | check/beside | 250 | Which sites may answer several requests at the same time: `web_serve` of std/web |
 | check/call | 520 | Checks calls: the builtins, methods of other languages, and plain functions |
@@ -100,11 +100,12 @@ One line per file, from the first comment of each. [ARCHITECTURE.md](ARCHITECTUR
 | check/ready | 470 | Bodies of library functions that were checked when the compiler was built: reads them from the data that ready_write.lych makes. load/prepared.lych says ... |
 | check/ready_write | 540 | Writes the checked bodies of library functions for ready.lych: when the compiler is built, for every function whose check leaves nothing behind but types ... |
 | check/record | 260 | What a check records for the language server: every local declaration, every checked expression with its type and what its name refers to, and the types of ... |
+| check/repairs | 120 | The exact text to write in place of three mistakes: `x or "" != y`, `if n := parse_int(s)`, and a function that an imported module does not have |
 | check/schema | 90 | The JSON Schema of a type, for the descriptions of tools and answers in std/ai |
 | check/scope | 300 | Locals: scopes and slots, what function literals capture, and which values end up inside others |
 | check/shown | 100 | What the program needs to print and compare a value: the descriptor of its type and the layouts of the structs and enums in it, two texts for __show, __eq ... |
 | check/state | 400 | What the checker works on: the program before checking, the state of the checker, and errors |
-| check/stmt | 490 | Checks statements: blocks, conditions and loops, and which of them end a function |
+| check/stmt | 500 | Checks statements: blocks, conditions and loops, and which of them end a function |
 | check/threads | 290 | Checks what goes to other threads: `spawn`, channels, and the functions that the library runs on threads of its own |
 | check/tree | 370 | The parser's tree to the untyped tree that the checker reads |
 | check/types | 590 | Types as written to types of the table, and generic types: substitution, instances, unification |
@@ -446,7 +447,7 @@ One line per file, from the first comment of each. [ARCHITECTURE.md](ARCHITECTUR
 | fourier_signal | 130 | Part of std/fourier: windows, power spectra and filters |
 | fs | 290 | File access |
 | fs_path | 110 | Part of std/fs: paths as text |
-| fs_tree | 150 | Part of std/fs: copies of files and directories, directories with all that is in them, and temporary ones |
+| fs_tree | 170 | Part of std/fs: copies of files and directories, directories with all that is in them, and temporary ones |
 | hash | 140 | Hash functions |
 | heap | 110 | A priority queue: items come out smallest key first |
 | host | 190 | What the interpreter of the compiler needs from the machine: words in a list of bytes, and on Linux the calls of the system with buffers in such a list |

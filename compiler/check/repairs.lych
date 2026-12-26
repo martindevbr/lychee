@@ -1,0 +1,117 @@
+// The exact text to write in place of three mistakes: `x or "" != y`, `if n := parse_int(s)`, and a function that
+// an imported module does not have.
+
+import "../syntax"
+import "../tree"
+
+// ---- or ----
+
+struct _Cut {
+	// the first operand of a condition, and all that follows it
+	first str
+	rest str
+}
+
+fn _cut(u U) !_Cut {
+	match u.k {
+		UBinary(op, a, b) {
+			if is_condition(u) {
+				left := _cut(a)?
+				return _Cut{first: left.first, rest: "${left.rest} ${op} ${_operand(b)?}"}
+			}
+		}
+		else { }
+	}
+	return _Cut{first: _as_text(u)?}
+}
+
+// The `or` node, whose default dflt is a condition, with the parentheses that were meant.
+fn or_repair(node U, dflt U) str {
+	general := "put parentheses around it: `(value or default) == other`"
+	cut := _cut(dflt) catch e { return general }
+	value := ""
+	match node.k {
+		UOr(a, _) { value = _as_text(a) catch e { return general } }
+		else { return general }
+	}
+	text := "(${value} or ${cut.first})${cut.rest}"
+	if len(text) > 100 { return general }
+	return "write `${text}`"
+}
+
+// ---- if n := call ----
+
+// `if n := call(...)` where the call can fail, which is said here. Its error is no missing value.
+fn if_fallible(c Ck, name str, u U, e tree.TE, looping bool, pos int) {
+	call := as_text(u)
+	if call == "" { call = "call(...)" }
+	fname := "this call"
+	match e.k {
+		TeCall(n, _) { fname = "'${plain(n)}'" }
+		else { }
+	}
+	word := "if"
+	if looping { word = "while" }
+	if tree.tt_is_opt(c.tt, e.ty) {
+		error(c, pos, "E020", "the error of ${fname} is not handled", "write `${word} ${name} := ${call}? { }`, which passes the error up")
+		return
+	}
+	out := "return"
+	if looping { out = "break" } else if c.loops > 0 { out = "continue" } else if c.ret != tree.TY_VOID || c.infer_ret { out = "default" }
+	fix := "write `${name} := ${call} or ${out}` before it instead of the `if`, or `${name} := ${call} catch e { ... }` with what the else does"
+	if looping { fix = "write `while true {` and in it first `${name} := ${call} or break`" }
+	error(c, pos, "E020", "`${word} ${name} := ...` tests for none, and ${fname} gives an error instead", fix)
+}
+
+// ---- names ----
+
+// What to write for a function that nobody defines: the closest name that this file defines or imports, or that is always
+// there; for `csv_encode` the functions csv_* of an imported module; and only then a name from elsewhere in the library.
+fn suggestion(c Ck, name str) str {
+	mine := {"": true}
+	if c.file < len(c.parses) {
+		for it in c.parses[c.file].unit.items {
+			match it.k {
+				ItImport(path, _) { mine[path] = true }
+				else { }
+			}
+		}
+	}
+	limit := max(2, len(name) / 3)
+	word := name[..max(find(name, "_"), 0)]
+	if word == "" { word = name }
+	near := []
+	alike := []
+	for k in keys(c.sigs) {
+		// So short that much is near it, and `check --fix` would write what changes a list.
+		if k == "pop" && distance(name, k) > 1 { continue }
+		if starts_with(k, "__") || find(k, "[") >= 0 { continue }
+		n := plain(k)
+		if starts_with(n, word + "_") { append(alike, n) }
+		if distance(name, n) <= limit { append(near, n) }
+	}
+	near = seen_names(c, near)
+	sort_by(near, n => n)
+	sort_by(near, n => distance(name, n))
+	// The module of a name is asked for only here: that reads the library.
+	first := ""
+	for n in near {
+		if first == "" && has(mine, c.m.library(n, false)) { first = n }
+	}
+	if first != "" && distance(name, first) <= 1 { return "did you mean `${first}`?" }
+	sort_strs(alike)
+	family := []
+	from := ""
+	for n in alike {
+		home := c.m.library(n, false)
+		if home == "" || !has(mine, home) || (from != "" && home != from) { continue }
+		from = home
+		append(family, n)
+	}
+	if any(c.diags, d => starts_with(d.fix, "\"${from}\" has ")) && from != "" { return "one of the functions of \"${from}\", which another message lists" }
+	if len(family) > 12 { return "\"${from}\" has ${join(family, " ")}; `lychee doc NAME` shows one" }
+	if len(family) > 0 { return "\"${from}\" has ${join(map(family, n => "`${n}(${join(c.sigs[n].pnames, ", ")})`"), ", ")}" }
+	if first == "" && len(near) > 0 { first = near[0] }
+	if first != "" { return "did you mean `${first}`?" }
+	return "define it with `fn`, or import the module that has it (see `lychee spec`)"
+}

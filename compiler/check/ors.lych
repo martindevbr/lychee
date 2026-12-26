@@ -34,7 +34,7 @@ fn ck_or(c Ck, u U, expect int) tree.TE {
 				j := i - 1 - k
 				d = U{k: UOr(d, after[j]), pos: nodes[j].pos}
 			}
-			return or_one(c, e, d, pos)
+			return or_one(c, e, d, nodes[i])
 		}
 		if i > 0 && (is_lookup(e) || is_fallible_call(c, e)) && is_call(d) {
 			// Where the second one can fail too, only the ones after it can handle that.
@@ -47,10 +47,10 @@ fn ck_or(c Ck, u U, expect int) tree.TE {
 					j := i - 1 - k
 					d = U{k: UOr(d, after[j]), pos: nodes[j].pos}
 				}
-				return or_one(c, e, d, pos)
+				return or_one(c, e, d, nodes[i])
 			}
 		}
-		e = or_one(c, e, d, pos)
+		e = or_one(c, e, d, nodes[i])
 		if i > 0 && c.recording { note(c, nodes[i], e) }
 		i -= 1
 	}
@@ -139,10 +139,11 @@ fn is_condition(u U) bool {
 	}
 }
 
-// `e or dflt`, with e checked.
-fn or_one(c Ck, e tree.TE, dflt U, pos int) tree.TE {
+// `e or dflt`, with e checked; node is the `or` as it is written.
+fn or_one(c Ck, e tree.TE, dflt U, node U) tree.TE {
 	tt := c.tt
-	if is_dyn(c, e.ty) { dflt = dyn_or(c, e, dflt) }
+	pos := node.pos
+	if is_dyn(c, e.ty) { dflt = dyn_or(c, e, dflt, node) }
 	t := e.ty
 	match dflt.k {
 		ULeave(st) { return or_leave(c, e, st, pos) }
@@ -154,7 +155,7 @@ fn or_one(c Ck, e tree.TE, dflt U, pos int) tree.TE {
 	}
 	d := ck_expr(c, dflt)
 	if d.ty == tree.TY_BOOL && t != tree.TY_BOOL && t != tree.TY_ERR && !(tree.tt_is_opt(tt, t) && tt.a[t] == tree.TY_BOOL) && is_condition(dflt) {
-		error(c, pos, "E012", "`or` takes all of the condition after it as its default", "put parentheses around it: `(value or default) == other`")
+		error(c, pos, "E012", "`or` takes all of the condition after it as its default", or_repair(node, dflt))
 		return ck_bad(pos)
 	}
 	match e.k {

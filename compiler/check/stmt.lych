@@ -134,10 +134,15 @@ fn ck_stmt(c Ck, s US) tree.TS {
 			return tree.TS{k: tree.TsIf(cond, then, ck_block(c, b)), pos: pos}
 		}
 		UsIfLet(name, u, a, b) {
+			c.fok = true
 			e := if_found(c, ck_expr(c, u))
 			if is_dyn(c, e.ty) { dyn_into(c, e, tree.tt_opt(tt, e.ty)) }
 			inner := tree.TY_ERR
-			if tree.tt_is_opt(tt, e.ty) {
+			if is_fallible_call(c, e) {
+				if_fallible(c, name, u, e, len(b) == 1 && b[0].pos == pos, pos)
+				inner = e.ty
+				if tree.tt_is_opt(tt, inner) { inner = tt.a[inner] }
+			} else if tree.tt_is_opt(tt, e.ty) {
 				inner = tt.a[e.ty]
 			} else if found_plain(e) {
 				inner = e.ty
