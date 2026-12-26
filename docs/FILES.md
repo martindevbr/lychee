@@ -65,10 +65,10 @@ One line per file, from the first comment of each. [ARCHITECTURE.md](ARCHITECTUR
 | check/apart_facts | 90 | Whether the lists of apart_says.lych tell the truth about the library: what they say of a function is worked out here from its body, down to the raw memory |
 | check/apart_flow | 150 | Where the values of a function come from, for apart.lych |
 | check/apart_says | 100 | What apart.lych knows of the library by name, and how it says why a loop cannot run on several threads |
-| check/app_functions | 120 | `app_functions[Desk](db, user)` of std/app: the struct whose functions are those of the program with the same names |
+| check/app_functions | 140 | `app_functions[Desk](db, user)` of std/app: the struct whose functions are those of the program with the same names |
 | check/assign | 230 | Checks assignments and the forms that change a value in place |
 | check/beside | 260 | Which sites may answer several requests at the same time: `web_serve` of std/web |
-| check/call | 550 | Checks calls: the builtins, methods of other languages, and plain functions |
+| check/call | 540 | Checks calls: the builtins, methods of other languages, and plain functions |
 | check/callbacks | 60 | Functions of a program that the system calls: what may be given to an `extern` function |
 | check/check | 500 | Name resolution and type checking |
 | check/consts | 160 | Checks the constants of a program: literals, and lists of literals and of other constants |
@@ -78,7 +78,8 @@ One line per file, from the first comment of each. [ARCHITECTURE.md](ARCHITECTUR
 | check/expr | 480 | Checks expressions: names, literals, indexing, error handling |
 | check/fields_from | 110 | `Row{...e, mine: true}`: a new struct that takes from e every field it has with the same name and type and that is not written. e runs once and its fields ... |
 | check/foreign | 470 | `extern struct` and `out`: where C has each field, and the functions, written as source text, that copy a struct into the memory of a C library and back |
-| check/generic | 560 | Checks function literals and calls of generic functions, variants and structs |
+| check/generic | 570 | Checks function literals and calls of generic functions, variants and structs |
+| check/gives_nothing | 40 | `db_transaction(db, () => { ... })?` with a function that returns nothing, where a generic function takes a `fn() !T` and gives that T: the function gets a ... |
 | check/hints | 210 | What to write in place of a slip that the checker finds: lists joined with `+`, a byte compared with a text, one list n times, `match` on a number, and a ... |
 | check/json | 600 | Calls with type arguments written, and the JSON and database conversions made for each type |
 | check/key_types | 250 | Which types can be the key of a map, and the functions of the library that are written for each form of a key |
@@ -102,6 +103,7 @@ One line per file, from the first comment of each. [ARCHITECTURE.md](ARCHITECTUR
 | check/ready | 470 | Bodies of library functions that were checked when the compiler was built: reads them from the data that ready_write.lych makes. load/prepared.lych says ... |
 | check/ready_write | 540 | Writes the checked bodies of library functions for ready.lych: when the compiler is built, for every function whose check leaves nothing behind but types ... |
 | check/record | 270 | What a check records for the language server: every local declaration, every checked expression with its type and what its name refers to, and the types of ... |
+| check/repairs | 120 | The exact text to write in place of three mistakes: `x or "" != y`, `if n := parse_int(s)`, and a function that an imported module does not have |
 | check/schema | 90 | The JSON Schema of a type, for the descriptions of tools and answers in std/ai |
 | check/scope | 300 | Locals: scopes and slots, what function literals capture, and which values end up inside others |
 | check/shown | 100 | What the program needs to print and compare a value: the descriptor of its type and the layouts of the structs and enums in it, two texts for __show, __eq ... |
@@ -116,7 +118,7 @@ One line per file, from the first comment of each. [ARCHITECTURE.md](ARCHITECTUR
 | check/values | 470 | Typed nodes, and conversions between types |
 | check/wire | 360 | The functions of std/wire that depend on a type: a value as bytes and back, the functions of an interface called by their number, and the struct through ... |
 | check/wire_kept | 200 | The types of an interface of std/wire as a text, and the versions of it that were released: a file beside the source, `files.wire` for files.lych, which ... |
-| check_cases | 1040 | Erroneous programs for check_tests.lych, each checked as t.lych, and the standard modules checked as user files |
+| check_cases | 1050 | Erroneous programs for check_tests.lych, each checked as t.lych, and the standard modules checked as user files |
 | check_tests | 370 | Tests of the type checker written in Lychee |
 | chip_sim/cores | 160 | The two processors of the simulated ESP32-S3 |
 | chip_sim/riscv | 530 | A simulator of the ESP32-C3 for tests: its processor (RV32IMC), its memories, and the few devices that std/os_chip.lych and std/chip.lych use |
@@ -474,13 +476,13 @@ One line per file, from the first comment of each. [ARCHITECTURE.md](ARCHITECTUR
 | fourier_signal | 130 | Part of std/fourier: windows, power spectra and filters |
 | fs | 330 | File access |
 | fs_path | 110 | Part of std/fs: paths as text |
-| fs_tree | 160 | Part of std/fs: copies of files and directories, directories with all that is in them, and temporary ones |
+| fs_tree | 180 | Part of std/fs: copies of files and directories, directories with all that is in them, and temporary ones |
 | hash | 140 | Hash functions |
 | heap | 110 | A priority queue: items come out smallest key first |
 | host | 190 | What the interpreter of the compiler needs from the machine: words in a list of bytes, and on Linux the calls of the system with buffers in such a list |
 | http | 430 | Minimal blocking HTTP/1.1 server |
 | http_acme | 540 | Part of std/http: certificates asked for and renewed by the server itself, with ACME (RFC 8555) |
-| http_client | 580 | HTTP/1.1 client, loaded by import "std/http" |
+| http_client | 570 | HTTP/1.1 client, loaded by import "std/http" |
 | http_conn | 580 | Part of std/http: one connection of http_serve, from the bytes read to the answer sent |
 | http_dev | 20 | Part of std/http: what is otherwise for a server under `lychee dev`, which here is nothing |
 | http_dev_on | 40 | Part of std/http, for programs that `lychee dev` builds, in the place of std/http_dev: `lychee dev` has the port that the program asks for and passes on ... |
@@ -493,8 +495,10 @@ One line per file, from the first comment of each. [ARCHITECTURE.md](ARCHITECTUR
 | http_serve | 470 | Part of std/http: http_serve, its workers and the event loop |
 | http_stream | 220 | Part of std/http: answers that the client reads piece by piece, and server-sent events |
 | http_tls | 190 | Part of std/http: https for http_serve, and the redirect to it |
+| http_try | 80 | Part of std/http: a request that is sent again after an error that may pass (http_try) |
 | http_typed | 50 | Part of std/http: requests as values of a declared type, and errors that carry their status |
 | http_upload | 390 | Part of std/http: large uploads that go to files |
+| http_url | 80 | Part of std/http: the URL of a request, taken apart |
 | jobs | 330 | Work for later, kept in a table of std/db until it is done |
 | jobs_times | 90 | Part of std/jobs: jobs that come again and again |
 | js | 60 | JavaScript around a program built with --target wasm: a page, or node |
@@ -651,7 +655,7 @@ One line per file, from the first comment of each. [ARCHITECTURE.md](ARCHITECTUR
 | template_html | 360 | Part of std/template: the place of a value in the HTML, and how it is escaped there |
 | time | 210 | Dates and time zones, proleptic Gregorian calendar |
 | time_dates | 80 | Part of std/time: sums, differences and weeks of dates |
-| time_text | 280 | Part of std/time: ISO 8601, RFC 2822, and dates in a form of your own |
+| time_text | 320 | Part of std/time: ISO 8601, RFC 2822, and dates in a form of your own |
 | time_zone | 100 | Part of std/time: time zones, and the calendar of a zone |
 | time_zone_data | 320 | Part of std/time: where the data of a time zone comes from |
 | tls12 | 250 | Part of std/tls on Linux: the client for servers that know no TLS 1.3, by TLS 1.2 (RFC 5246) |

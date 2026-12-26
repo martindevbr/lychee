@@ -294,7 +294,7 @@ fn ws_connect(url str) !Ws {
 	raw := make([]byte, 16)
 	if !__os_random(__buf(__addr(raw)), 16) { __trap("the system gives no random bytes", "std/ws") }
 	key := base64_encode(raw)
-	c := __hc_connect(t, "")?
+	c := __hc_connect(t)?
 	n := c.net
 	__net_begin(n.limit)
 	if !__net_puts(n, "GET ${t.path} HTTP/1.1\r\nHost: ${t.authority}\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Key: ${key}\r\nSec-WebSocket-Version: 13\r\n\r\n") {

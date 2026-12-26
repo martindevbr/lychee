@@ -34,6 +34,9 @@ struct TlsState {
 	out []byte
 }
 
+// Whether bytes have come that nobody has read yet.
+fn __tls_waits(t TlsState) bool { return len(t.enc) > t.epos }
+
 fn __tls_none() TlsState {
 	return TlsState{}
 }

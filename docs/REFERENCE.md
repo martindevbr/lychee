@@ -202,6 +202,7 @@ struct Response { status int, body str, type str, headers map[str]str }
 http_get(url str) !Response
 http_post(url str, content_type str, body str) !Response
 http_fetch(method str, url str, headers map[str]str, body str) !Response
+http_try(tries int, method str, url str, headers map[str]str, body str) !Response    http_fetch, again after an error that may pass
 http_timeout(ms int)                      limit for connecting, for the headers of an answer, and for each wait for data after them
 
 http_stream(method str, url str, headers map[str]str, body str) !HttpStream    .status .type .headers, the body still to come
@@ -221,10 +222,11 @@ r = http_fetch("DELETE", "https://api.example.com/items/7", h, "")?
 
 - Every status is a `Response`. The call fails only when there is no answer: the name cannot be resolved, the connection is refused or breaks, the time limit passes, the answer is not HTTP, or the TLS handshake or the certificate check fails. The message says which, for example `cannot resolve host example.invalid`, `cannot connect to 127.0.0.1:1`, `timed out waiting for example.com`, `TLS with example.com: the certificate has expired or is not valid yet`.
 - `headers` of the response has lower-case names. A header that appears more than once has its values joined with `, `. `type` is the `Content-Type` header, `""` when there is none. The same struct is what an `http_serve` handler returns.
-- `http_fetch` takes the method in any case and header names in any case. The client adds `Host`, `User-Agent: lychee`, `Accept: */*` and `Content-Length` unless the map has them. `http_post` sets `Content-Type`.
+- `http_fetch` takes the method in any case and header names in any case. The client adds `Host`, `User-Agent: lychee`, `Accept: */*` and `Content-Length` unless the map has them. It refuses a `Content-Length` that does not fit the body, and `Transfer-Encoding`. `http_post` sets `Content-Type`.
+- `http_try` repeats after an error of the network, 429, 500, 502, 503 and 504. It waits half a second, then about twice as long each time up to 20 s, partly by chance, or as long as `Retry-After` says, in seconds or as a date; when that is more than 60 s it does not wait and gives the answer. The last answer or error is the result. A POST or PATCH without a header `Idempotency-Key` is repeated only when no connection could be opened, or after 429 or 503 with `Retry-After`. An empty key is none. Errors of the certificate and of the request itself are not repeated.
 - Bodies come with `Content-Length`, chunked transfer encoding, or up to the end of the connection. `HEAD`, 204 and 304 answers have no body. 1xx answers before the real one are skipped.
 - Redirects (301, 302, 303, 307, 308) are followed up to 10 times; then the call fails with `too many redirects`. A 303, and a 301 or 302 answer to a POST, continue as a GET without a body. When the host, the port or the scheme changes, only these headers of the program go along: `Accept` and `Accept-*`, `Cache-Control`, `Pragma`, `Content-Type`, `-Length`, `-Encoding`, `-Language`, `Range`, `User-Agent`. All others (`Authorization`, `Cookie`, `X-Api-Key`, ...) may hold a secret and stay behind; the body goes along with a 307 or 308.
-- Connections are kept open after a response and used again by the next request to the same scheme, host and port; up to 16 stay open. A kept connection that the server closed in the meantime is replaced without an error. Resolved names are kept for a minute.
+- Connections are kept open after a response and used again by the next request to the same scheme, host and port; up to 16 stay open. A kept connection that the server closed in the meantime is replaced without an error. A `POST`, a `PATCH` or another method that must not arrive twice, without a header `Idempotency-Key`, is never sent again by the client itself and takes a new connection each time, also after a redirect. A kept connection with unread bytes is not used again. Resolved names are kept for a minute.
 - The default time limit is 30 seconds. `http_timeout(0)` waits without a limit.
 - `https` checks the server's certificate: on Windows SChannel does it against the system's trusted roots; on Linux the client in std/tls does it against the system's bundle (see [LINUX.md](LINUX.md)).
 - The client asks for gzip and unpacks it, 100 MB at most; `content-encoding` and `content-length` are then gone from `headers`. A request that sets `Accept-Encoding` or `Range` itself gets the bytes as they came.
@@ -1133,6 +1135,8 @@ is_dir(path str) bool         false for a link to a directory     delete_dir(pat
 make_dir(path str) !bool      with those above it; true when it made this one, false when it was there, also as a link
 copy_file(from str, to str) !      over one that is there, with the permissions of the old one when it is new
 copy_dir(from str, to str) !       all that is in it, into a directory that is made when missing; links stay links
+files_below(dir str) ![]str        the files in it and below, sorted, as paths from it with `/`; links to directories are not followed
+                                   on Windows a path with a name that ends in a dot or a space opens only when dir is `\\?\C:\dir`
 delete_tree(path str) !       a directory with all that is in it; links in it go, what they lead to stays; no error when
                               there is none; refuses a root, "", `.`, `..` and a link
 make_temp_dir() !str          a new directory for this user alone, in TMPDIR or /tmp, on Windows in TEMP

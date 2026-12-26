@@ -71,7 +71,7 @@ Codes that begin with `08` mean that the connection failed; then nobody knows wh
 
 ## Transactions
 
-`pg_transaction(db, f)` works like `db_transaction`: `f` uses the same `db`, returns a value (`true` when there is nothing to tell), and everything is undone when it fails, or stops with a runtime error in a handler of `http_serve`. One inside another keeps or loses its own part. When `f` hides the error of a statement and returns, the transaction fails all the same (`25P02`), since PostgreSQL has undone it. `PG_SERIALIZATION` and `PG_DEADLOCK` mean: run it again. `begin` by hand is refused.
+`pg_transaction(db, f)` works like `db_transaction`: `f` uses the same `db`, gives what `f` returns, and everything is undone when it fails, or stops with a runtime error in a handler of `http_serve`. One inside another keeps or loses its own part. When `f` hides the error of a statement and returns, the transaction fails all the same (`25P02`), since PostgreSQL has undone it. `PG_SERIALIZATION` and `PG_DEADLOCK` mean: run it again. `begin` by hand is refused.
 
 ## The pool
 

@@ -67,7 +67,7 @@ fn __oauth_http(method, url str, headers map[str]str, body str) !Response {
 	headers["accept"] = "application/json"
 	// Not packed: a small answer could unpack into a huge one.
 	headers["accept-encoding"] = "identity"
-	__hc_check(method, headers)?
+	__hc_check(method, headers, body)?
 	limit := __http_limit
 	__http_limit = __OAUTH_MS
 	__http_until = time_ms() + __OAUTH_MS
