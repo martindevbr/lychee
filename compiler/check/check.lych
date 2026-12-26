@@ -252,6 +252,9 @@ fn program(c Ck, prog Program) CheckOut {
 	insts := []
 	next := 0
 	lifted := 0
+	// Functions of the library passed over, and whether they are checked after all.
+	left := []
+	deeper := false
 	while true {
 		if next < len(r.todo) {
 			i := r.todo[next]
@@ -262,7 +265,10 @@ fn program(c Ck, prog Program) CheckOut {
 			// again each time, except for its generic functions, whose errors are those of a call.
 			// The entry is made from the program: `check` reports what is wrong there.
 			own := !prog.trusted[f.file] || (!c.recording && prog.files[f.file] == "<entry>")
-			if (c.recording || prog.errors_only) && !all && !own { continue }
+			if (c.recording || prog.errors_only) && !all && !own && !deeper {
+				append(left, i)
+				continue
+			}
 			c.redirect_pos = -1
 			if c.recording { note_func(c, i) }
 			tf := ck_body(c, prog, f, f.name, fptys[i], frets[i], {}, {}, 0, show(c, frets[i]))
@@ -280,6 +286,11 @@ fn program(c Ck, prog Program) CheckOut {
 			tf := ck_body(c, prog, p.tmpl, p.name, p.ptys, p.ret, p.tenv, p.known, p.depth, p.ret_text)
 			append(insts, tf)
 			tree.walk(r, tf.body, (x, s) => { }, reach_expr)
+		} else if len(left) > 0 && len(c.turns) > 0 && len(c.diags) == 0 && !c.recording {
+			// What turns of a `parallel for` call in the library decides whether the loop is right.
+			deeper = true
+			append(r.todo, left...)
+			left = []
 		} else {
 			break
 		}
@@ -294,6 +305,7 @@ fn program(c Ck, prog Program) CheckOut {
 	append(out.structs, c.new_structs...)
 	append(out.enums, c.new_enums...)
 	wire_kept(c, prog)
+	if len(c.diags) == 0 && len(c.turns) > 0 && !c.recording { apart(c, out) }
 	if len(c.diags) == 0 { beside(c, out) }
 	return CheckOut{prog: out, diags: c.diags, by: c}
 }
@@ -343,6 +355,7 @@ fn stmt_has_return(s syntax.Stmt) bool {
 		StWhile(bind, cond, body) { return has_return(body) }
 		StForRange(n, lo, hi, body) { return has_return(body) }
 		StForEach(i, n, coll, body) { return has_return(body) }
+		StParallel(x) { return stmt_has_return(x) }
 		StMatch(subject, arms, tail) {
 			return any(arms, a => has_return(a.body))
 		}

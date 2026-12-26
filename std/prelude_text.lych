@@ -143,6 +143,95 @@ fn split(s str, sep str) []str {
 	return append(out, __substr(s, start, n, ""))
 }
 
+// ---- pieces without a list ----
+// What the compiler calls for `for w in split(s, sep)`, `for l in lines(s)`, `len(split(s, sep))` and
+// `split(s, sep)[i]` (compiler/check/pieces.lych).
+
+// Where the piece of s that starts at `at` ends: at the next sep, or with the text.
+fn __piece_end(s str, sep str, at int) int {
+	n := len(s)
+	if len(sep) != 1 {
+		if len(sep) == 0 { return n }
+		i := find_from(s, sep, at)
+		if i < 0 { return n }
+		return i
+	}
+	return __next_byte(__buf(__addr(s)), at, n, sep[0])
+}
+
+// __find_byte for a place that is likely to be near: the first word is looked at here.
+fn __next_byte(p int, at int, n int, c int) int {
+	if at + 8 <= n && __words_anywhere() {
+		hit := __zeros(__ld(p + at) ^ (c * 72340172838076673))
+		if hit != 0 { return at + __first_byte(hit) }
+		at += 8
+	}
+	return __find_byte(p, at, n, c)
+}
+
+// From the end of a piece to the start of the next one. Without a sep the text is the only piece.
+fn __piece_step(sep str) int {
+	return max(len(sep), 1)
+}
+
+fn __piece(s str, at int, end int) str {
+	if at == 0 && end == len(s) { return s }
+	return __take_str(__part(__buf(__addr(s)), len(s), at, end - at))
+}
+
+fn __piece_count(s str, sep str) int {
+	n := len(s)
+	if len(sep) == 1 { return __count_byte(__buf(__addr(s)), n, sep[0]) + 1 }
+	k := 0
+	at := 0
+	step := __piece_step(sep)
+	while at <= n {
+		at = __piece_end(s, sep, at) + step
+		k += 1
+	}
+	return k
+}
+
+fn __piece_at(s str, sep str, i int, where str) str {
+	at := 0
+	step := __piece_step(sep)
+	while i >= 0 && at <= len(s) {
+		end := __piece_end(s, sep, at)
+		if i == 0 { return __piece(s, at, end) }
+		at = end + step
+		i -= 1
+	}
+	__trap("index out of bounds", where)
+	return ""
+}
+
+fn __line_end(s str, at int) int {
+	return __next_byte(__buf(__addr(s)), at, len(s), 10)
+}
+
+// The line from `at` to `end`, without the \r before its end.
+fn __line(s str, at int, end int) str {
+	if end > at && s[end - 1] == 13 { end -= 1 }
+	return __piece(s, at, end)
+}
+
+// How often the byte c is among the n bytes at p.
+fn __count_byte(p int, n int, c int) int {
+	pat := c * 72340172838076673
+	whole := n & -8
+	k := 0
+	if whole < n {
+		rest := __zeros(__tail(p + whole, n - whole) ^ pat) & ((1 << ((n - whole) * 8)) - 1)
+		k = ((rest >> 7) * 72340172838076673 >> 56) & 255
+	}
+	i := 0
+	while i < whole {
+		k += ((__zeros(__ld(p + i) ^ pat) >> 7) & 72340172838076673) * 72340172838076673 >> 56
+		i += 8
+	}
+	return k
+}
+
 // The bytes of the word x that are zero, as their highest bits: only there adding 127 to the
 // lower seven bits, with the byte itself, leaves that bit clear.
 fn __zeros(x int) int {
@@ -158,19 +247,14 @@ fn __split_byte(out []str, p int, n int, c int) int {
 	// The bytes after the last whole word, and c nowhere behind them.
 	rest := 0
 	if whole < n { rest = __zeros(__tail(p + whole, n - whole) ^ pat) & ((1 << ((n - whole) * 8)) - 1) }
-	i := 0
-	k := ((rest >> 7) * 72340172838076673 >> 56) & 255
-	while i < whole {
-		k += ((__zeros(__ld(p + i) ^ pat) >> 7) & 72340172838076673) * 72340172838076673 >> 56
-		i += 8
-	}
+	k := __count_byte(p, n, c)
 	if k == 0 { return 0 }
 	list := __addr(out)
 	// And the last piece.
 	if k >= __ld(list + 8) { __grow(list, 8, k + 1) }
 	to := __ld(list + 16)
 	start := 0
-	i = 0
+	i := 0
 	while i < n {
 		hit := rest
 		if i < whole { hit = __zeros(__ld(p + i) ^ pat) }

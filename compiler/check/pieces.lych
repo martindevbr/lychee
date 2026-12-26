@@ -1,0 +1,97 @@
+// The pieces of split and lines without the list of them, where a program only walks, counts or picks them.
+//
+// `for w in split(s, sep) { body }` becomes
+// `t := s; by := sep; at := 0; while at <= len(t) { end := __piece_end(t, by, at); w := __piece(t, at, end)
+// at = end + __piece_step(by); body }`: each piece is made when its turn comes and goes with the turn, so a
+// long text needs the memory of one piece. Nobody can tell the difference, since a text never changes.
+
+import "../tree"
+
+// The two or one arguments when e calls the function of the library, not one of the program.
+fn _args(c Ck, e tree.TE, name str) ?[]tree.TE {
+	match e.k {
+		TeCall(n, args) {
+			if n == name && has(c.m.std_names, n) { return args }
+		}
+		else { }
+	}
+	return none
+}
+
+fn _slot(c Ck, ty int) int {
+	s := fresh(c)
+	c.slot_types[s] = ty
+	return s
+}
+
+struct _Out {
+	pos int
+	to []tree.TS
+}
+
+fn _keep(o _Out, slot int, e tree.TE) tree.TE {
+	append(o.to, tree.TS{k: tree.TsLet("", e, slot), pos: o.pos})
+	return te_at(tree.TeLocal(slot), e.ty, o.pos)
+}
+
+fn _int(op str, a tree.TE, b tree.TE) tree.TE {
+	return te_at(tree.TeBinary(op, a, b), tree.TY_INT, a.pos)
+}
+
+// The loop `for idx, name in e { body }`, whose checked parts are given, when e is such a call.
+fn pieces_loop(c Ck, name str, e tree.TE, slots []int, body []tree.TS) ?tree.TS {
+	by_line := false
+	args := _args(c, e, "split") or []
+	if len(args) != 2 {
+		args = _args(c, e, "lines") or []
+		if len(args) != 1 { return none }
+		by_line = true
+	}
+	// Such a body leaves out turns.
+	if tree.assigns(body, slots[0]) { return none }
+	pos := e.pos
+	o := _Out{pos: pos}
+	inner := _Out{pos: pos}
+	text := _keep(o, _slot(c, tree.TY_STR), args[0])
+	at := _slot(c, tree.TY_INT)
+	here := te_at(tree.TeLocal(at), tree.TY_INT, pos)
+	size := te_at(tree.TeLen(text), tree.TY_INT, pos)
+	turn := te_at(tree.TeLocal(slots[0]), tree.TY_INT, pos)
+	more := te_at(tree.TeBool(true), tree.TY_BOOL, pos)
+	if by_line {
+		_keep(o, at, te_int(0, pos))
+		more = te_at(tree.TeBinary("<", here, size), tree.TY_BOOL, pos)
+		end := _keep(inner, _slot(c, tree.TY_INT), te_call("__line_end", [text, here], tree.TY_INT, pos))
+		append(inner.to, tree.TS{k: tree.TsLet(name, te_call("__line", [text, here, end], tree.TY_STR, pos), slots[1]), pos: pos})
+		append(inner.to, tree.TS{k: tree.TsAssign(here, _int("+", end, te_int(1, pos))), pos: pos})
+	} else {
+		sep := _keep(o, _slot(c, tree.TY_STR), args[1])
+		step := _keep(o, _slot(c, tree.TY_INT), te_call("__piece_step", [sep], tree.TY_INT, pos))
+		_keep(o, at, te_int(0, pos))
+		more = te_at(tree.TeBinary("<=", here, size), tree.TY_BOOL, pos)
+		end := _keep(inner, _slot(c, tree.TY_INT), te_call("__piece_end", [text, sep, here], tree.TY_INT, pos))
+		append(inner.to, tree.TS{k: tree.TsLet(name, te_call("__piece", [text, here, end], tree.TY_STR, pos), slots[1]), pos: pos})
+		append(inner.to, tree.TS{k: tree.TsAssign(here, _int("+", end, step)), pos: pos})
+	}
+	if c.slot_names[slots[0]] != "" {
+		_keep(o, slots[0], te_int(-1, pos))
+		append(inner.to, tree.TS{k: tree.TsAssign(turn, _int("+", turn, te_int(1, pos))), pos: pos})
+	}
+	append(inner.to, body...)
+	append(o.to, tree.TS{k: tree.TsWhile(more, inner.to), pos: pos})
+	return tree.TS{k: tree.TsIf(te_at(tree.TeBool(true), tree.TY_BOOL, pos), o.to, []), pos: pos}
+}
+
+// len(split(s, sep)): the pieces are counted.
+fn pieces_count(c Ck, e tree.TE) ?tree.TE {
+	args := _args(c, e, "split") or []
+	if len(args) != 2 { return none }
+	return te_call("__piece_count", args, tree.TY_INT, e.pos)
+}
+
+// split(s, sep)[i]: the one piece is made.
+fn pieces_pick(c Ck, e tree.TE, i tree.TE, pos int) ?tree.TE {
+	args := _args(c, e, "split") or []
+	if len(args) != 2 { return none }
+	return te_call("__piece_at", [args[0], args[1], i, ck_here(c, pos)], tree.TY_STR, pos)
+}

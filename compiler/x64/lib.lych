@@ -86,6 +86,7 @@ fn _export(g native.Gen, name str, a native.Asm) {
 // Machine code of one of the placeholders of std/os_*lib.lych that calls something, or none.
 fn lib_stub(g native.Gen, name str) ?native.Asm {
 	if name == "__lib_ended" { return _from_c(g, g.p.cx.index["__lib_leave"], lower.Given{name: "", tys: [tree.TY_INT], ret: tree.TY_VOID, bad: 0}, 0, -1, 0) }
+	if name == "__lib_forked" { return _from_c(g, g.p.cx.index["__lib_child"], lower.Given{name: "", tys: [], ret: tree.TY_VOID, bad: 0}, 0, -1, 0) }
 	if name != "__lib_signal" { return none }
 	a := native.asm()
 	// The kernel gives the signal, the information and the state of the thread in rdi, rsi and rdx.

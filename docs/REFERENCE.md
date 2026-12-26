@@ -600,6 +600,38 @@ State that several threads need lives in one thread that owns it; the others sen
 
 `spawn`, `wait`, `send`, `recv` and `close` are builtins; a program may still define functions with these names, and its own then win. Other programs are started with `start` and waited for with `wait_proc` (see above).
 
+## Parallel loops
+
+`parallel` before a `for` runs the turns on all processors. The turns read what is around the loop where it is, without a copy, and the loop ends when all of them have.
+
+```
+fn mandelbrot(wide int, high int) []int {
+	out := make([]int, wide * high)
+	total := 0
+	parallel for y in 0..high {
+		for x in 0..wide {
+			n := steps(x, y)
+			out[y * wide + x] = n
+			total += n
+		}
+	}
+	println(total)
+	return out
+}
+```
+
+It goes over a range or a list: `parallel for i in lo..hi`, `parallel for x in xs`, `parallel for i, x in xs`. `parallel_map(xs, f)` gives `[f(xs[0]), f(xs[1]), ...]`.
+
+- **What a turn may change:** its own variables and what it made itself; `out[i]`, where `i` counts the turns; `out[i * w + j]`, where `w` stays the same and `j` lies in `0..w` (another `j` stops the program).
+- **What turns may put together:** `+=`, `-=`, `*=`, `x = min(x, v)`, `x = max(x, v)`, `ok = ok && v`, `ok = ok || v`, for an int, a float or a bool from outside. No turn can read that variable; it is there after the loop.
+- Everything else is a compile error that names the value: assigning to another variable from outside, changing a list, a map or a struct that comes from outside, also in a function that the turn calls; printing, channels, threads, databases, writing files, random numbers. Collect at `out[i]`, and do the rest in a plain loop after it.
+- A turn may call functions by name, and give them function literals. A function value that comes from a variable or a field cannot be followed, and is refused. So is `attempt` inside a turn: put it around the loop, which passes a runtime error on.
+- `continue` ends a turn. `break` and `return` cannot leave the loop. `?` and `fail` can: the loop ends with the error of the first turn, in their order, that fails, and so does a runtime error, with its usual report. All turns before that one are done then; of those after it, some are.
+- **The result does not depend on the machine.** Turns are cut into at most 512 blocks by their number alone, and a sum of floats is added up inside the blocks, then block by block. So it can differ in the last digits from the sum of a plain `for`, but is the same with 1 or 64 processors.
+- Short loops stay on one thread: the loop measures its turns. A loop inside a turn runs on the thread of the turn. So do all of them in WebAssembly and on microcontrollers, with the same results.
+- When the list that a loop writes to is also read under another name, which only shows while the program runs, the loop runs on one thread, in order.
+- Objects that turns leave at `out[i]` are made once more in the memory of the thread that has the loop. Numbers go there directly, so `out` as a list of numbers is the fastest. When a turn replaces an element (`xs[i] = ...`), the old one is freed after the loop, so both take memory until then.
+
 ## Lists are shared objects (0.9)
 
 A list is one object for as long as it lives. `append(xs, v)`, `remove(xs, i)`, `push(buf, s)` and the sort functions change that object, and every variable, field or parameter holding it sees the change, including the caller of a function that received the list. `append(xs, v)` as a statement is the normal form; `xs = append(xs, v)` still works and `ys := append(xs, v)` makes `ys` the same list as `xs`. Use `xs[..]` to get an independent copy.
@@ -1236,7 +1268,7 @@ address := decoded(encoded(window_proc))        // lpfnWndProc
 
 ### Libraries for other languages
 
-`lychee build --lib fruit.lych` writes a library that C, Python and others load: `fruit.dll` on Windows, `libfruit.so` with `--target linux` (x86-64), or the name given with `-o`. Beside it stand `fruit.h` for C and `fruit_ctypes.py`, a module for Python that needs nothing else.
+`lychee build --lib fruit.lych` writes a library that C, Python and others load: `fruit.dll` on Windows, `libfruit.so` with `--target linux` or `--target linux-arm64`, or the name given with `-o`. Beside it stand `fruit.h` for C and `fruit_ctypes.py`, a module for Python that needs nothing else.
 
 ```
 // fruit.lych
@@ -1270,11 +1302,12 @@ fruit_free(s);
 
 - **What is given:** every public function of that file. There is no word for it in the language: a name with `_` in front stays inside already, and so does all that the file imports. `main` and tests are left out. For a program whose public functions are not for others, write a file with those that are, which imports it.
 - **Types:** `int` (`int64_t`), `float` (`double`), `bool`, `str` and `?str` (`char *`, UTF-8 with a zero at the end; NULL is `none`), `[]byte`, `[]int` and `[]float` (an address and a length), structs whose fields are `int`, `float`, `bool`, `str` or `?str` (a struct of C with the same name, by its address), and lists of those structs. Others are an error (E014), and so are generic functions; pass them as JSON. A function cannot have a name that C uses (E015).
-- **Lists of numbers go in without a copy:** the function works in the memory of the caller, who sees what it changes there, so a function can fill or change an array that it is given. After an `append` that needs room the list is the function's own, and changes no longer show. A thread that it starts gets a copy, as always. Memory that cannot be written is fine as long as the function only reads.
+- **Lists of numbers go in without a copy:** the function works in the memory of the caller, who sees what it changes there, so a function can fill or change an array that it is given. After an `append` that needs room the list is the function's own, and changes no longer show. A thread that it starts gets a copy, as always. Memory that cannot be written is fine as long as the function only reads. Two arrays may overlap; a `parallel for` in that call then runs on one thread.
 - **In Python** an `array.array` or NumPy array of 64-bit numbers without gaps goes in like that. Anything else, a list or an array of `float32`, is copied, and changes do not come back. Results are `array.array`, which `numpy.asarray` takes without a copy. A struct becomes a dataclass.
 - **Who frees:** what goes in stays with the caller, and the library copies all but lists of numbers. What comes out as an address belongs to the caller, who gives it back with `fruit_free`, on any thread, a list of structs with its texts at once. The Python module does that itself.
 - **Errors:** after `fail`, a failed check, an overflow or a stack that is full, the function returns 0, NULL, false or not a number, and `fruit_error()` has the text, until the next call on that thread. It is NULL when the call went well, so ask it wherever 0 is a result too. The host goes on. `exit` is such an error as well. Only memory that runs out ends the process. As with [`attempt`](#errors-that-the-program-survives), what a function held when a check failed is not freed before the thread ends; after `fail` it is.
 - **Threads:** any thread of the host may call, several at once. Each has global state and a heap of its own, made at its first call and gone with the thread: about a microsecond for a call, some 100 for the first. A thread that the library starts with `spawn` and that fails writes to standard error, and the next function that ends reports it, whichever thread that is on.
+- **`parallel for`** works as in a program, also from several threads of the host at once. The threads that help stay asleep between calls. In the child of a `fork` new ones are started.
 - **Start and end:** nothing to call. The library stays in memory until the process ends, also after `dlclose` or `FreeLibrary`. What it prints is written when the function ends. `args()` is empty on Linux and has those of the host on Windows.
 - **Callbacks:** the library may call C with functions that C calls back, on any thread. After an error in one C gets 0, and the function of the library reports the error at its end; on a thread that is in no function of the library, it is like the error of a thread that the library started.
 - **A stack that is full** is caught where the library's own code finds it, not inside a C function that the library calls. On Linux that needs the handler for `SIGSEGV` that the library installs at its first call: a host that installs one of its own later (`faulthandler.enable()` in Python) takes its place, and then the process ends. Install it first; the library passes on what is not its own.

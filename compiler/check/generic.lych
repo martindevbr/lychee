@@ -19,10 +19,7 @@ fn lambda(c Ck, names []str, types []?syntax.Type, full bool, ret_t syntax.Type,
 		wr = tt.a[expect]
 		wf = tt.fallible[expect]
 	}
-	untyped := false
-	for t in types {
-		if t == none { untyped = true }
-	}
+	untyped := any(types, t => t == none)
 	arity_ok := true
 	if has_want && len(wps) != len(names) && untyped {
 		arity_ok = false
@@ -136,6 +133,7 @@ fn lambda(c Ck, names []str, types []?syntax.Type, full bool, ret_t syntax.Type,
 // A call: function literals and the variants of generic enums take their type from the
 // parameter, so they are checked after the other arguments.
 fn call_u(c Ck, name str, us []U, pos int, fok bool, expect int) tree.TE {
+	if starts_with(name, "#par_") { return turn_call(c, "__${name[1..]}", us, pos) }
 	if e := ui_html(c, name, us, pos) { return e }
 	us = when_args(c, name, us)
 	tt := c.tt

@@ -1,35 +1,18 @@
-// Counts the presses of a button between pin 9 and ground, without counting its bounces.
+// Counts the presses of a button between pin 9 and ground. Its light blinks as well: both happen while the program waits.
 import "std/chip"
 
 const BUTTON = 9
 const LED = 8
 
-struct Button {
-	pin int
-	down bool
-	changed int
-}
-
-// True once for each press.
-fn pressed(b Button) bool {
-	now := time_ms()
-	down := !pin_get(b.pin)
-	if down == b.down || now - b.changed < 20 { return false }
-	b.down = down
-	b.changed = now
-	return down
-}
+struct Count { presses int }
 
 fn main() {
-	pin_in(BUTTON, true)
+	count := Count{}
 	pin_out(LED)
-	b := Button{pin: BUTTON}
-	count := 0
-	while true {
-		if pressed(b) {
-			count += 1
-			pin_set(LED, count % 2 == 1)
-			println("presses: ${count}")
-		}
-	}
+	on_button(BUTTON, () => {
+		count.presses += 1
+		println("presses: ${count.presses}")
+	})
+	every(500, () => { pin_set(LED, !pin_get(LED)) })
+	wait_events()
 }

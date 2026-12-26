@@ -176,9 +176,13 @@ fn checked_native(vm Vm, kind int, args []int, dst int) {
 		if kind == VN_DROP { _live(vm, th.gb, -1) }
 	} else if kind == VN_TEXT {
 		// One byte more than the text, for the zero after it, and no room beyond that. The bytes
-		// of the text are anything until the caller has written them.
-		p := _make(vm, VK_OBJECT, wrapping_add(a, 25))
+		// of the text are anything until the caller has written them. A text whose end may become another text
+		// (__subtext of the prelude) has the 7 more bytes that this one needs. No other read may reach them.
+		spare := 0
+		if a >= 256 { spare = 7 }
+		p := _make(vm, VK_OBJECT, wrapping_add(a, 25 + spare))
 		if a > 0 { mem_fill(vm.mem, p - BASE + 24, a, 0xDD) }
+		if spare > 0 { mem_fill(vm.shadow.map, p - BASE + 25 + a, spare, VS_SPARE) }
 		put(vm, p, a)
 		put(vm, p + 8, a)
 		put(vm, p + 16, p + 24)
@@ -203,6 +207,21 @@ fn checked_native(vm Vm, kind int, args []int, dst int) {
 		k := vs_find(vm.shadow, vm.mem, a - BASE)
 		if k < 0 || !live(vm.shadow, k) { stop_bad(vm, "the size of ${hex(a)}, where no live block starts", k) }
 		give(th, dst, vs_size(vm.shadow, k))
+	} else if kind == VN_TEXT7 {
+		// __text7 of the prelude: up to 7 bytes in the word before the one with their address. What the word has
+		// behind them and their zero is spare too, and the address behind that can only be read whole.
+		n := args[1]
+		if n < 0 || n > 7 { stop_bad(vm, "a text of ${n} bytes, where only 0 to 7 are right", -1) }
+		p := _make(vm, VK_OBJECT, 24)
+		put(vm, p, n)
+		put(vm, p + 8, a & ((1 << (n * 8)) - 1))
+		put(vm, p + 16, p + 8)
+		if n < 7 { mem_fill(vm.shadow.map, p - BASE + 9 + n, 7 - n, VS_SPARE) }
+		mem_fill(vm.shadow.map, p - BASE + 16, 8, VS_HEAD)
+		give(th, dst, p)
+	} else if kind == VN_TEXT_ROOM {
+		i := word(vm, a + 16) - BASE + word(vm, a)
+		give(th, dst, word(vm, a + 8) + _spare(vm, i + 1))
 	} else if kind == VN_TAIL || kind == VN_TAIL_UP {
 		if vm.secrets.on && any(vm.secrets.args, x => x) { stop_bad(vm, "a secret decides the address or the length of a masked read", -1) }
 		v := _masked(vm, a, args[1])
@@ -233,21 +252,38 @@ fn checked_native(vm Vm, kind int, args []int, dst int) {
 	}
 }
 
+// How many bytes from place i on a long text has to spare: 7 or none.
+fn _spare(vm Vm, i int) int {
+	if i >= 0 && i + 7 <= len(vm.mem) && int(vm.shadow.map[i]) & 127 == VS_SPARE { return 7 }
+	return 0
+}
+
+// Whether a word may be read at place i, no multiple of 8, by __tail: in the last bytes of the end of a long text
+// (__end_of of the prelude), so with 240 bytes of the same text before it. What the text has to spare counts.
+fn _whole(vm Vm, i int) bool {
+	if i < 240 || i + 8 > len(vm.mem) { return false }
+	for k in i - 240..i + 8 {
+		state := int(vm.shadow.map[k]) & 127
+		if state != VS_RW && state != VS_RO && state != VS_SPARE { return false }
+	}
+	return true
+}
+
 // `__tail` of the prelude, and `__tail_up` before it moves them: the n bytes at a, 1 to 7, as a word with zeros above
 // them. A native program reads the whole aligned words that hold them. This looks at the n
 // bytes as at any others, so what lies around them cannot matter, and refuses the rest of
 // those words where it is not of the same block: a header or freed memory. Blocks start at a
 // multiple of 8 and their real size is one (lower.block_size), so a word with one byte of a
-// block has no byte of another.
+// block has no byte of another. Elsewhere see _whole.
 fn _masked(vm Vm, a int, n int) int {
 	if n < 1 || n > 7 { stop_bad(vm, "a masked read of ${n} bytes, where only 1 to 7 are right", -1) }
-	if a % 8 != 0 { stop_bad(vm, "a masked read at ${hex(a)}, which is not a multiple of 8", -1) }
+	if a % 8 != 0 && !_whole(vm, a - BASE) { stop_bad(vm, "a masked read at ${hex(a)}, which is not a multiple of 8", -1) }
 	i := may(vm, a, n, VU_READ_MANY)
 	check_bad(vm)
 	for k in i & -8..(i + n + 7) & -8 {
 		state := VS_FREED
 		if k < len(vm.mem) { state = int(vm.shadow.map[k]) & 127 }
-		if state > VS_RO { stop_bad(vm, "a masked read at ${hex(a)} reaches the memory of another block", -1) }
+		if state > VS_RO && state != VS_SPARE { stop_bad(vm, "a masked read at ${hex(a)} reaches the memory of another block", -1) }
 	}
 	v := 0
 	for k in 0..n { v = v | int(vm.mem[i + k]) << (8 * k) }

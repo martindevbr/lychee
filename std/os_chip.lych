@@ -22,7 +22,38 @@ fn __boot_args() int { return 0 }
 // Stops the processor for good, with a code for a simulator to read.
 fn __halt(code int) { }
 
+// From now on an edge at a pin interrupts the program: a few instructions of the compiler (riscv/stubs.lych) write down
+// what happened in the block, which starts like this: 24 how many were written, 32 how many were taken from it, 40 how many were
+// lost because nobody took them, 64 the last 32, of 32 bytes each: pins 0 to 31 with an edge, the levels of these
+// pins, the same for those from 32 on, and the time.
+fn __irq_on(block int) { }
+// No interrupts until the next __irq_on.
+fn __irq_off() { }
+
 fn __setgb(block int) { }
+
+// ---- handlers for pins and times (std/chip.lych) ----
+
+// Whether the program has any. The compiler puts the answer here.
+fn __has_events() bool {
+	return false
+}
+
+// The function value that runs what is due: 1 when it ran a handler, 0 when nothing was due, -1 when nothing can come.
+global __event_step int
+// A handler runs, and the recover point that it runs under: when an error in it goes there, it runs no more.
+global __event_busy bool
+global __event_rec int
+
+fn __event_turn() int {
+	if __event_step == 0 { return -1 }
+	return __call2(__event_step, 0, 0)
+}
+
+// An error goes to the nearest recover point.
+fn __event_over() {
+	if __grec == __event_rec { __event_busy = false }
+}
 
 // ---- the serial port ----
 // The file of the chip (os_chip_c3.lych, os_chip_s3.lych) has the port itself.
@@ -52,6 +83,7 @@ fn __os_tty() bool { return false }
 fn __os_stdin(p int, n int) int {
 	while true {
 		c := __serial_get()
+		if __has_events() && c < 0 { __event_turn() }
 		if c == 4 { return 0 }
 		if c >= 0 {
 			__stb(p, c)
@@ -67,6 +99,7 @@ fn __chip_next() int {
 	if __chip_ended { return -1 }
 	while true {
 		c := __serial_get()
+		if __has_events() && c < 0 { __event_turn() }
 		if c == 4 {
 			__chip_ended = true
 			return -1
@@ -118,8 +151,26 @@ fn __os_ticks() int {
 	return __timer_ticks() / 16000
 }
 
+fn __os_nanos() int {
+	return __timer_ticks() / 16 * 1000
+}
+
+// Takes the place of __par_run: a chip has one thread for the program.
+fn __chip_par_run(n int, f int, words int, code int, worker int, each int, alone int) ! {
+	__par_alone(n, f, each)?
+}
+
+// The time for __hash_seed.
+fn __os_moment() int {
+	return __os_ticks() ^ (__os_unix_time() << 32)
+}
+
 fn __os_sleep(ms int) {
 	end := __timer_ticks() + ms * 16000
+	if __has_events() {
+		while __timer_ticks() < end { __event_turn() }
+		return
+	}
 	while __timer_ticks() < end { }
 }
 
@@ -231,12 +282,29 @@ fn __chip_sfree(q int) {
 }
 
 fn __os_cond_wait(cv int, lock int) {
+	if __has_events() {
+		while true {
+			ran := __event_turn()
+			if ran > 0 { return }
+			if ran < 0 { break }
+		}
+	}
 	__serial_text("trap: every thread is waiting for another one (deadlock)\n")
 	__stop_chip(2)
 }
 
 fn __os_cond_wait_ms(cv int, lock int, ms int) {
-	if ms > 1000000000000 { __os_cond_wait(cv, lock) }
+	if ms > 1000000000000 {
+		__os_cond_wait(cv, lock)
+		return
+	}
+	if __has_events() {
+		end := __timer_ticks() + ms * 16000
+		while __timer_ticks() < end {
+			if __event_turn() > 0 { return }
+		}
+		return
+	}
 	__os_sleep(ms)
 }
 
