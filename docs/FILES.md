@@ -54,7 +54,7 @@ One line per file, from the first comment of each. [ARCHITECTURE.md](ARCHITECTUR
 | back/regalloc | 500 | Register allocation by linear scan over live ranges |
 | back/regalloc_live | 210 | Which virtual registers are live where: per block as sets of bits, and per register as the ranges of positions between its writes and the reads that need them |
 | back/texts | 200 | Constant texts that end the output of a program are written at once, by one call of the system, so that the buffer and the heap under it are not used |
-| back/twins | 170 | The second copy of the code that the helpers of a `parallel for` run (std/prelude_parallel.lych) |
+| back/twins | 250 | The second copy of the code that the helpers of a `parallel for` run (std/prelude_parallel.lych) |
 | beside_tests | 220 | Tests of the decision which sites may answer several requests at the same time (check/beside.lych): lychee test compiler/beside_tests.lych |
 | check/apart | 590 | Whether the turns of a `parallel for` may run at the same time: nothing that one turn changes may be seen by another. parallel_body.lych has looked at the ... |
 | check/apart_facts | 90 | Whether the lists of apart_says.lych tell the truth about the library: what they say of a function is worked out here from its body, down to the raw memory |
@@ -84,7 +84,7 @@ One line per file, from the first comment of each. [ARCHITECTURE.md](ARCHITECTUR
 | check/ops | 340 | Checks `make`, fields, struct literals and operators |
 | check/ors | 220 | Checks `value or default`, `value or return` and `error_of(call)` |
 | check/page | 160 | Pages of std/template |
-| check/parallel | 350 | `parallel for`: from the loop as written to a function for a block of its turns and a call of __par_run (std/prelude_parallel.lych) |
+| check/parallel | 380 | `parallel for`: from the loop as written to a function for a block of its turns and a call of __par_run (std/prelude_parallel.lych) |
 | check/parallel_body | 480 | The body of a `parallel for` as written: which numbers from outside its turns add to, which elements of lists they own, and errors for what turns that run ... |
 | check/pieces | 100 | The pieces of split and lines without the list of them, where a program only walks, counts or picks them |
 | check/record | 260 | What a check records for the language server: every local declaration, every checked expression with its type and what its name refers to, and the types of ... |
@@ -111,7 +111,7 @@ One line per file, from the first comment of each. [ARCHITECTURE.md](ARCHITECTUR
 | chip_sim/xtensa | 490 | A simulator of the ESP32-S3 for tests without a board: one processor (the instructions of xtensa_decode.lych), its memories, and the devices of riscv.lych |
 | chip_sim/xtensa_decode | 320 | Decodes instructions of Xtensa LX7, for the simulator |
 | chip_stack_tests | 90 | How much stack the heap of a chip asks for before it changes anything (std/os_chip_heap.lych) was measured, and a change of the compiler can make its ... |
-| chip_threads_tests | 430 | Threads on the two processors of the simulated ESP32-S3 (std/os_chip_threads.lych, compiler/xtensa/threads.lych) |
+| chip_threads_tests | 470 | Threads on the two processors of the simulated ESP32-S3 (std/os_chip_threads.lych, compiler/xtensa/threads.lych) |
 | commands/android | 130 | `build --target android`: the page of a program as an app for a phone, signed with the key of its maker |
 | commands/ask | 60 | The commands `context` and `edit`: what a change needs to know, and the change, by name |
 | commands/chip | 160 | What `build`, `run` and `test` do with a program for a chip: an image or an ELF file, and the simulator |
@@ -185,14 +185,14 @@ One line per file, from the first comment of each. [ARCHITECTURE.md](ARCHITECTUR
 | load/std_names | 20 | The names of the standard files: those that every program starts with, and the modules |
 | load/target | 340 | What the compiler knows about each system it builds for, besides the code generator itself. docs/BACKEND.md, "Adding a target", says what a new one must supply |
 | lower/borrow | 440 | Which references need no count of their own |
-| lower/call | 400 | Lowers calls and intrinsics |
+| lower/call | 410 | Lowers calls and intrinsics |
 | lower/cycles | 560 | Which types of a program can form cycles of references, so that only these pay for finding them |
 | lower/emit | 280 | Writes blocks and instructions, and the reference counting of values |
 | lower/expr | 490 | Lowers expressions |
 | lower/facts | 420 | Facts about the program that the lowering needs: reachable functions, what each may change, slots that own their value |
 | lower/fields | 230 | Fields that no program text ever gives another value than the empty one: a read of them is that value |
 | lower/keep | 170 | References that a function may borrow, because something else keeps them alive |
-| lower/lower | 180 | Typed tree to intermediate form |
+| lower/lower | 190 | Typed tree to intermediate form |
 | lower/missing | 90 | What a program reaches that its target does not have: threads, files, a network |
 | lower/onto | 470 | `out += x` for texts: the longer text goes into the memory of the old one when nobody else holds that |
 | lower/state | 340 | What the lowering works on: constants, the state of a function, static objects |
@@ -312,7 +312,7 @@ One line per file, from the first comment of each. [ARCHITECTURE.md](ARCHITECTUR
 | syntax/words | 80 | The words and symbols of the language, for the lexer |
 | tests | 370 | Tests of the Lychee front end written in Lychee |
 | tools_tests | 120 | Tests of the commands fmt and doc and of the options of test |
-| tree/tast | 550 | The typed, lowered program that check/check.lych produces for the code generator |
+| tree/tast | 560 | The typed, lowered program that check/check.lych produces for the code generator |
 | tree/tast_walk | 160 | Walks over the typed tree |
 | wasm/cfg | 340 | The shape of a function's blocks as WebAssembly wants it: from a graph with jumps to nested blocks and loops |
 | wasm/code | 190 | What the generator of WebAssembly knows about the module: shapes of functions, numbers as bytes, static data |
@@ -485,12 +485,12 @@ One line per file, from the first comment of each. [ARCHITECTURE.md](ARCHITECTUR
 | oauth_fetch | 250 | Part of std/oauth: what is asked of the provider: its addresses, its keys, tokens |
 | oauth_token | 210 | Part of std/oauth: ID tokens (OpenID Connect Core 3.1.3.7, RFC 7515 to 7519) and the keys that sign them |
 | os_chip | 480 | System layer for a chip without an operating system: what the ESP32-C3 and the ESP32-S3 share |
-| os_chip_c3 | 180 | The ESP32-C3: its serial ports, pins and exceptions, for os_chip.lych and std/chip |
+| os_chip_c3 | 190 | The ESP32-C3: its serial ports, pins and exceptions, for os_chip.lych and std/chip |
 | os_chip_float | 320 | Floats of 64 bits without hardware (IEEE 754, to the nearest, ties to even), with the results of x86-64 |
 | os_chip_heap | 600 | The heap of a chip: a fixed piece of memory, blocks in steps of 16 bytes, neighbours joined when it is full |
 | os_chip_lacks | 90 | What a chip without an operating system does not have, for std modules that name it: files and sockets |
 | os_chip_math | 170 | Arithmetic that a 32-bit chip lacks: division of 64-bit numbers and checked products |
-| os_chip_parallel | 150 | `parallel for` on the two processors of the ESP32-S3; std/prelude_parallel.lych has the rest |
+| os_chip_parallel | 250 | `parallel for` on the two processors of the ESP32-S3; std/prelude_parallel.lych has the rest |
 | os_chip_s3 | 310 | The ESP32-S3: its serial ports, pins and exceptions, for os_chip.lych and std/chip |
 | os_chip_text | 150 | Text functions of the prelude for a chip of 32 bits, which reads words only at multiples of four |
 | os_chip_threads | 560 | Threads on the two processors of the ESP32-S3 |
@@ -537,19 +537,19 @@ One line per file, from the first comment of each. [ARCHITECTURE.md](ARCHITECTUR
 | prelude_find | 220 | Core library: the place of a text inside another one, from the start and from the end |
 | prelude_floats | 530 | Core library: floats to text and back, exactly |
 | prelude_format | 300 | Core library: rounding, fmt, repeat and padding |
-| prelude_handover | 340 | Core library: what the helpers of a `parallel for` give to the thread that has the loop, and how that thread finds out that it had better run the loop alone |
+| prelude_handover | 350 | Core library: what the helpers of a `parallel for` give to the thread that has the loop, and how that thread finds out that it had better run the loop alone |
 | prelude_heap | 440 | Core library: the heap |
 | prelude_keys | 340 | Core library: maps whose keys are structs, enums, bools or bytes, stored as plain words |
 | prelude_large | 220 | Core library: large blocks of the heap, which grow in place |
 | prelude_lists | 580 | Core library: what the compiler calls for lists and texts: make, join, slice, grow, append, remove |
 | prelude_maps | 510 | Core library: maps, an insertion-ordered hash table |
-| prelude_parallel | 560 | Core library: `parallel for`, a loop whose turns run on all processors at the same time |
+| prelude_parallel | 590 | Core library: `parallel for`, a loop whose turns run on all processors at the same time |
 | prelude_show | 230 | Core library: text form and equality of any value, guided by type descriptors |
 | prelude_sort | 550 | Core library: map, filter, fold and sorting |
 | prelude_system | 360 | Core library: arguments, input, time, random numbers, environment and other programs |
 | prelude_text | 510 | Core library: functions over texts, and small ones over numbers and lists |
 | prelude_threads | 470 | Core library: threads, spawn and wait, and the memory that threads share |
-| prelude_trace | 410 | Core library: recover points and stack traces |
+| prelude_trace | 420 | Core library: recover points and stack traces |
 | proc | 100 | Programs that are started without waiting for them: how they are doing, what they use, and an end that reaches all they started |
 | proc_open | 240 | Part of std/proc: programs whose input and outputs are channels |
 | profile | 80 | What `lychee profile` puts into a program besides itself: samples of where it is, written to the file that LYCHEE_PROFILE names |

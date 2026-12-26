@@ -427,3 +427,48 @@ fn main() {
 }
 ", "true true\n1000 true\ncode 0")?
 }
+
+test "parallel for in a full heap, and handlers wait for the helper" {
+	says_in("import \"std/chip\"
+
+struct State { xs []str  n int  during int }
+
+fn slow(i int) int {
+	x := i
+	for k in 0..60 { x = (x * 1103515 + k) % 1000003 }
+	return x
+}
+
+fn sum_of(n int) int {
+	t := 0
+	parallel for i in 0..n { t += slow(i) }
+	return t
+}
+
+fn use(s State, i int) int {
+	t := 0
+	for k in 0..100 { t += len(s.xs[(i + k) % len(s.xs)]) }
+	if i % 8 == 0 { sleep(1) }
+	return t
+}
+
+fn main() {
+	hold := make([][]byte, 0)
+	while true { append(hold, attempt(() => make([]byte, 4000)) catch e { break }) }
+	while len(hold) > 0 { pop(hold) }
+	println(sum_of(300))
+	s := State{xs: map(make([]int, 50, 7), x => \"a\${x}\")}
+	every(1, () => {
+		s.n += 1
+		s.xs = map(make([]int, 50, s.n), x => \"b\${x % 10}\")
+	})
+	bad := 0
+	for _ in 0..5 {
+		t := 0
+		parallel for i in 0..64 { t += use(s, i) }
+		if t != 64 * 200 { bad += 1 }
+	}
+	println(\"\${bad} \${s.n > 0}\")
+}
+", "145653789\n0 true\ncode 0", 12)?
+}

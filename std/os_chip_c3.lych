@@ -49,6 +49,10 @@ fn __board_ram() int { return 0x3FC80000 }
 // How far the first instruction of a function moves the stack at most (riscv/emit.lych).
 fn __board_frame() int { return 512 }
 
+// One processor: no loop has a helper.
+fn __par_short() bool { return false }
+fn __par_lend() { }
+
 // Where an exception of the processor goes, with its stack at the end of the memory: the cause,
 // the address it is about, and the registers of the place.
 fn __chip_exception(cause int, addr int, sp int, pc int, ra int) {
@@ -176,7 +180,7 @@ fn __board_spi_on() {
 // Its signals: the clock (0), what comes in (1), what goes out (2).
 fn __board_spi_signal(k int) int { return 63 + k }
 
-// Takes the place of __par_run: this chip has one processor.
-fn __chip_par_run(n int, f int, words int, code int, worker int, each int, alone int) ! {
+// Takes the place of __par_do: this chip has one processor.
+fn __chip_par_do(n int, f int, words int, code int, worker int, each int, alone int) ! {
 	__par_alone(n, f, each)?
 }

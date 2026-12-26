@@ -171,6 +171,43 @@ fn __par_alone(n int, f int, each int) ! {
 // addresses of the helpers' copies of the body and of __par_worker, 0 where there are none; with `each` the body wants
 // every block by itself; with `alone` the turns may not run at the same time.
 fn __par_run(n int, f int, words int, code int, worker int, each int, alone int) ! {
+	if __grec == 0 {
+		__par_do(n, f, words, code, worker, each, alone)?
+		return
+	}
+	// attempt() gives up the frame that has the body, and with it all lists that the body captured.
+	node := __raw(16)
+	__st(node, __par_held)
+	__st(node + 8, f)
+	__par_held = node
+	__par_do(n, f, words, code, worker, each, alone) catch e {
+		__par_held = __ld(node)
+		__rawfree(node)
+		fail e
+	}
+	__par_held = __ld(node)
+	__rawfree(node)
+}
+
+// The bodies of the loops that this thread runs under a recover point: +0 the one around it, +8 the body.
+global __par_held int
+
+// Whether the program has a `parallel for`. The compiler puts the answer here.
+fn __has_loops() bool {
+	return true
+}
+
+// Lets go of the bodies of loops that a runtime error ended, down to `node`.
+fn __par_forget(node int) {
+	while __par_held != node {
+		at := __par_held
+		__par_held = __ld(at)
+		__dec(__ld(at + 8))
+		__rawfree(at)
+	}
+}
+
+fn __par_do(n int, f int, words int, code int, worker int, each int, alone int) ! {
 	if n <= 0 { return }
 	size := __par_size(n)
 	blocks := (n - 1) / size + 1

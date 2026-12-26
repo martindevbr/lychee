@@ -44,14 +44,23 @@ fn __has_threads() bool {
 	return false
 }
 
+// Whether it has a `parallel for`, whose helper is a thread too. The compiler puts the answer here.
+fn __has_helper() bool {
+	return false
+}
+
 // The function value that runs what is due: 1 when it ran a handler, 0 when nothing was due, -1 when nothing can come.
 global __event_step int
 // A handler runs, and the recover point that it runs under: when an error in it goes there, it runs no more.
 global __event_busy bool
 global __event_rec int
 
+// In the thread that has a loop, the record of its helper, or 0. Handlers wait until that has ended: they may change what
+// the helper reads.
+global __par_with int
+
 fn __event_turn() int {
-	if __event_step == 0 { return -1 }
+	if __event_step == 0 || (__has_helper() && __par_with != 0) { return -1 }
 	return __call2(__event_step, 0, 0)
 }
 
