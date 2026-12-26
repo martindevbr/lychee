@@ -131,7 +131,7 @@ Each loop that gets a form for vectors is run against the form as written (`proo
 
 - **A name is the start of the SHA-256 of all that a comparison reads** (`proof/form.lych`): both forms of the function and the loops, as bytes. A comparison works on what it reads back from these bytes and on nothing else, so the same name means the same answer. Numbers that only mean something in one program (places, messages, functions, static data) are counted anew in the order in which they come.
 - **A loop without a name there is compared as before**: those of the program, and functions of the library that came out otherwise, for example because something else was copied into them.
-- **A fingerprint of `proof` and `ir`** guards the table like that of the library above: after a change there the compiler gets an empty one, says so, and has it again after the next build.
+- **A fingerprint of `proof` and `ir`** guards the table like that of the library above: after a change there the compiler gets an empty one, says so, and has it again after the next build. `known_from.dat` holds the fingerprint once more, and a table that does not begin with the same one counts as empty when a compiler starts to use it.
 - `LYCHEE_OPT=+proof` compares every loop and does not look at the table.
 
 A build of the compiler compiles the library once more for this, about half a second.

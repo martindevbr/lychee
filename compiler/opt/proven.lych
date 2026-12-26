@@ -42,6 +42,16 @@ const NAME = 16
 // second 8 bytes as ints.
 fn known_data() str { return embed("known.dat") }
 
+// The same fingerprint once more, with another mark, which only a build of the compiler writes: known.dat counts
+// when it has it too, and not when it came from elsewhere or stands for other sources.
+fn known_from() str { return embed("known_from.dat") }
+
+// The names to look in: `data`, or a head without any.
+fn trusted(data str, from str) []byte {
+	if len(from) == NAME && starts_with(data, from[..12]) && len(data) % NAME == 0 { return bytes(data) }
+	return make([]byte, NAME)
+}
+
 // Whether a name is in such data.
 fn is_known(data []byte, name []byte) bool {
 	a := mem_get64(name, 0)
@@ -67,7 +77,7 @@ fn proven(check Check, pass int, old ir.Func, f ir.Func, loops []proof.Subject, 
 	if !check.on { return true }
 	data := proof.form(old, f, loops)
 	name := sha256(data)[..NAME]
-	if len(check.known) == 0 { check.known = bytes(known_data()) }
+	if len(check.known) == 0 { check.known = trusted(known_data(), known_from()) }
 	if !check.says && is_known(check.known, name) {
 		append(check.passed, str(name))
 		return true

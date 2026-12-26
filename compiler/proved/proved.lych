@@ -16,6 +16,7 @@ import "../opt"
 import "../paths"
 
 const MARK = "LYK1"
+const FROM = "LYK0"
 const HEAD = 16
 
 // Before a program is checked: known.dat of a compiler gets a text by which `fill` finds it again.
@@ -29,7 +30,10 @@ fn mark(prog check.Program, mode int) {
 		if ends_with(path, "compiler/lyc.lych") { wanted = true }
 	}
 	if at < 0 || !wanted { return }
-	prog.embeds[paths.px_join(paths.dir(prog.files[at]), "known.dat")] = _head(load.print_of(prog, ["proof", "ir"]))
+	print := load.print_of(prog, ["proof", "ir"])
+	prog.embeds[paths.px_join(paths.dir(prog.files[at]), "known.dat")] = _head(print, MARK)
+	// Another mark, for equal texts are one in a program, and `fill` changes the first.
+	prog.embeds[paths.px_join(paths.dir(prog.files[at]), "known_from.dat")] = _head(print, FROM)
 }
 
 // After the passes: the names of what was compared for this program, and those of the library. `same` as in
@@ -52,10 +56,10 @@ fn fill(p back.Prog, same bool) {
 	}
 }
 
-fn _head(print int) str {
+fn _head(print int, mark str) str {
 	out := make([]byte, HEAD)
 	mem_put64(out, 0, print)
-	for k, c in bytes(MARK) { out[12 + k] = c }
+	for k, c in bytes(mark) { out[12 + k] = c }
 	return str(out)
 }
 

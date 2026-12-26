@@ -93,3 +93,15 @@ test "a name is found when it is in the table, and only then" {
 	}
 	assert !opt.is_known([], bytes(names[0]))
 }
+
+test "a table of other sources, or from nowhere, counts as empty" {
+	name := str(sha256(bytes("comparison"))[..opt.NAME])
+	table := proved.table("fingerprint.LYK1", [name])
+	assert opt.is_known(opt.trusted(table, "fingerprint.LYK0"), bytes(name))
+	for from in ["", "fingerprint", "fingerprins.LYK0"] {
+		assert !opt.is_known(opt.trusted(table, from), bytes(name))
+	}
+	assert !opt.is_known(opt.trusted("", "fingerprint.LYK0"), bytes(name))
+	// Only a build of the compiler fills them.
+	assert read_file("compiler/opt/known.dat")? == "" && read_file("compiler/opt/known_from.dat")? == ""
+}
