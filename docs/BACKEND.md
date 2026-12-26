@@ -880,6 +880,8 @@ A `[]Order` could hold the three words of each order side by side instead of the
 
 **What it could give.** After the smaller header the stages differ from Rust by about 7 ms in the build, 3 in `map` and 7 in `best`, and Lychee is about 8 ms ahead in `filter` and `sort`, an advantage this layout would give up. That leaves about 8 of 75 ms, for structs of plain fields that never change. Not built.
 
+**Functions that call themselves share one budget.** They are copied into themselves four deep, and their first question is asked before the call, until the budget of the program (`RECURSIVE_ALL`) is spent; the others stay three deep. So a function added to a program can change the speed of another one: measure the whole program.
+
 **Functions that call themselves** now start at a multiple of 32 bytes, as functions with loops do. `fib` has the same machine code at every address, and takes 90 ms from offsets 0 and 32 of a cache line and 96 to 102 from most others, so its time used to depend on the size of the code before it.
 
 ## Things to know

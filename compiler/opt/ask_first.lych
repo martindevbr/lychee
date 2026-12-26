@@ -29,16 +29,19 @@ fn _with_args(w _Asked, v int) int {
 	return v
 }
 
-fn ask_first(f ir.Func, me int) bool {
-	if len(f.blocks[0].insts) != 1 { return false }
+// Returns how many instructions it added, at most `room`: 0 when it left f as it was.
+fn ask_first(f ir.Func, me, room int) int {
+	if len(f.blocks[0].insts) != 1 { return 0 }
 	asks := f.blocks[0].insts[0]
-	if asks.op != ir.IR_BR || asks.x == asks.y || !_from_params(f, asks.a) || !_from_params(f, asks.b) { return false }
+	if asks.op != ir.IR_BR || asks.x == asks.y || !_from_params(f, asks.a) || !_from_params(f, asks.b) { return 0 }
 	ends := -1
 	for t in [asks.x, asks.y] {
 		insts := f.blocks[t].insts
 		if len(insts) == 1 && insts[0].op == ir.IR_RET && _from_params(f, insts[0].a) && _from_params(f, insts[0].b) { ends = t }
 	}
-	if ends < 0 { return false }
+	if ends < 0 { return 0 }
+	calls := sum(map(f.blocks, b => len(filter(b.insts, i => i.op == ir.IR_CALL && i.x == me))))
+	if calls * 5 > room { return 0 }
 	answer := f.blocks[ends].insts[0]
 	out := []
 	first := []
@@ -73,7 +76,7 @@ fn ask_first(f ir.Func, me int) bool {
 		append(tails, len(out))
 		append(out, cur)
 	}
-	if len(out) == len(f.blocks) { return false }
+	if len(out) == len(f.blocks) { return 0 }
 	for k in tails {
 		last := op_last(out[k])
 		if last.op == ir.IR_JMP {
@@ -84,5 +87,5 @@ fn ask_first(f ir.Func, me int) bool {
 		}
 	}
 	f.blocks = out
-	return true
+	return calls * 5
 }
