@@ -4,6 +4,8 @@ Programs that are started without waiting for them: how they are doing, what the
 
 ```
 proc_open(cmd []str, RunOptions{...}) !ProcOpen    with its input and outputs as channels: see below
+pty_open(cmd []str, cols int, rows int, RunOptions{...}) !ProcOpen    the same in a terminal of its own
+pty_size(p Proc, cols int, rows int) !             another size for that terminal
 struct Proc { id int, born int, state []int }      JSON takes it
 struct ProcUse { memory int, peak int, cpu_ms int }
 
@@ -66,6 +68,22 @@ Without `lines` a message is what the program has written so far, up to 64 KB. I
 - Everything in the first list above holds here too: the program ends with this one, however that ends.
 
 Three or four threads of the library carry the data for each program.
+
+## Programs in a terminal
+
+A shell, an editor, whatever asks for a password or draws on the screen wants a terminal. `pty_open` gives it one, as the window of a terminal does:
+
+```
+c := pty_open(["cmd"], 120, 30, RunOptions{dir: home})?      // or ["bash", "-l"]
+send(c.input, "dir\r")                 // keys: "\r" is Enter, "\x03" Ctrl+C, "\x1b[A" the arrow up
+for s in c.out { show(s) }             // what the screen gets: text with escape sequences
+pty_size(c.proc, 100, 40)?             // the window has another size
+close(c.input)                         // closes the window: the program is told, and ends as a rule
+```
+
+- `c.out` has the sequences of xterm, in pieces of whole letters; a program for a page gives them to xterm.js. `c.err` gives nothing, since a screen has one output. It takes `dir`, `env` and `memory`; on Linux `TERM` is `xterm-256color` unless `env` says otherwise.
+- `proc_wait`, `proc_use` and `proc_stop` work as above; asked to end means here that its window closes. `pty_size` does nothing once the program has ended.
+- On Windows the system draws the screen anew from what the program does, so the output is not letter by letter what it wrote. That needs Windows 10 of October 2018 or later.
 
 ## Files
 

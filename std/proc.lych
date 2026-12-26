@@ -76,6 +76,12 @@ fn proc_use(p Proc) ProcUse {
 // program is asked first and has that long to end by itself, as `stopping()` sees it.
 fn proc_stop(p Proc, ms int) {
 	if __fx != 0 { __outside() }
+	if ms > 0 && len(p.state) > __PROC_ROUND && __proc_ours(p.state) {
+		// In a terminal: its window closes. Older versions of Windows wait there until the output is read.
+		spawn(__pty_end, p.state[__PROC_WORD], p.state[__PROC_ROUND], false)
+		if proc_wait(p, ms) != none { return }
+		ms = 0
+	}
 	__os_proc_stop(p.state, ms)
 }
 

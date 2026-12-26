@@ -179,6 +179,8 @@ fn __keep(chunks int, larges int, argv []str, files []str, env []str, dir str, m
 			__syscall(33, output, 1, 0, 0, 0, 0)
 			__syscall(33, errors, 2, 0, 0, 0, 0)
 		}
+		// TIOCSCTTY: a terminal becomes its own (__os_pty_open); anything else refuses.
+		__syscall(16, 0, 0x540E, 0, 0, 0, 0)
 		__close_others(3, fault)
 		__child_place(dir, memory, fault)
 		__exec(paths, args, __buf(__addr(envp)), fault)
@@ -301,6 +303,62 @@ fn __os_proc_pipes(joined bool, near []int) []int {
 	for fd in near { __os_close(fd) }
 	for fd in far { __os_close(fd) }
 	return []
+}
+
+// ---- terminals ----
+
+// A terminal, as the other side of a window: into near our ends of its input and output, into hold one more
+// for __os_pty_size. Returns what __os_proc_start gives the program, [] when it cannot be made.
+fn __os_pty_open(cols int, rows int, near []int, hold []int) []int {
+	// O_RDWR | O_NOCTTY | O_CLOEXEC
+	path := "/dev/ptmx"
+	us := __above_two(__ok(__syscall(2, __buf(__addr(path)), 524546, 0, 0, 0, 0)))
+	if us < 0 { return [] }
+	// TIOCSPTLCK, TIOCGPTN
+	word := [0]
+	at := __buf(__addr(word))
+	good := __ok(__syscall(16, us, 0x40045431, at, 0, 0, 0)) == 0 && __ok(__syscall(16, us, 0x80045430, at, 0, 0, 0)) == 0
+	them := -1
+	if good {
+		path = "/dev/pts/${word[0] & 0xFFFFFFFF}"
+		them = __above_two(__ok(__syscall(2, __buf(__addr(path)), 524546, 0, 0, 0, 0)))
+	}
+	if them < 0 {
+		__os_close(us)
+		return []
+	}
+	__os_pty_size(us, cols, rows)
+	append(near, us)
+	append(near, __syscall(72, us, 1030, 3, 0, 0, 0))
+	append(near, -1)
+	append(hold, __syscall(72, us, 1030, 3, 0, 0, 0))
+	return [them, __syscall(72, them, 1030, 3, 0, 0, 0), __syscall(72, them, 1030, 3, 0, 0, 0)]
+}
+
+// TIOCSWINSZ; the program is told by SIGWINCH.
+fn __os_pty_size(fd int, cols int, rows int) {
+	size := [cols << 16 | rows]
+	__syscall(16, fd, 0x5414, __buf(__addr(size)), 0, 0, 0)
+}
+
+fn __os_pty_close(fd int) { __os_close(fd) }
+
+// What closing the window does: SIGHUP for the program that has the terminal and for the one that leads there
+// (TIOCGPGRP, TIOCGSID). False: the terminal is still there.
+fn __os_pty_hang(fd int, now bool) bool {
+	if !now { return false }
+	id := [0]
+	at := __buf(__addr(id))
+	for ask in [0x540F, 0x5429] {
+		if __syscall(16, fd, ask, at, 0, 0, 0) != 0 { continue }
+		n := id[0] & 0xFFFFFFFF
+		if n < 2 { continue }
+		if ask == 0x540F { n = -n }
+		__syscall(62, n, 1, 0, 0, 0, 0)
+		// SIGCONT: a stopped one would not see it.
+		__syscall(62, n, 18, 0, 0, 0, 0)
+	}
+	return false
 }
 
 // ---- pipes ----

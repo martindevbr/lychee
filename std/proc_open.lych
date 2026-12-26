@@ -36,6 +36,73 @@ fn proc_open(cmd []str, o RunOptions) !ProcOpen {
 		for h in near { __os_pipe_close(h) }
 		fail e
 	}
+	return __proc_channels(p, near, o, 0)
+}
+
+// Starts a program in a terminal of its own, `cols` letters wide and `rows` lines high, as a window with a shell
+// does: it sees a screen and a keyboard, so it uses colours, asks for passwords, draws. send(c.input, keys)
+// types: "\r" is Enter, "\x03" Ctrl+C, "\x1b[A" the arrow up. c.out has what the screen gets, with the
+// escape sequences that a terminal knows; c.err has nothing. close(c.input) closes the window. Takes dir, env, memory.
+fn pty_open(cmd []str, cols int, rows int, o RunOptions) !ProcOpen {
+	if o.output != "" || o.detached || o.joined || o.lines { fail "pty_open takes no output, detached, joined or lines: a terminal has one output, in pieces" }
+	__pty_fits("pty_open", cols, rows)?
+	__proc_reap()
+	__proc_check("pty_open", cmd, o)?
+	if os_name() == "linux" && !has(o.env, "TERM") {
+		vars := {"TERM": "xterm-256color"}
+		for k, v in o.env { vars[k] = v }
+		o = RunOptions{dir: o.dir, env: vars, memory: o.memory}
+	}
+	near := []
+	hold := []
+	far := __os_pty_open(cols, rows, near, hold)
+	if len(far) == 0 { fail "cannot make a terminal: ${__os_error()}" }
+	p := __proc_begin(cmd, o, far) catch e {
+		for h in near { __os_pipe_close(h) }
+		__os_pty_close(hold[0])
+		fail e
+	}
+	return __proc_channels(p, near, RunOptions{joined: true}, hold[0])
+}
+
+// Gives the terminal of a program from pty_open another size, and tells the program.
+fn pty_size(p Proc, cols int, rows int) ! {
+	__pty_fits("pty_size", cols, rows)?
+	if len(p.state) <= __PROC_ROUND { fail "pty_size takes a program from pty_open" }
+	if p.state[6] == 1 || !__proc_ours(p.state) { return }
+	w := p.state[__PROC_WORD]
+	__os_lock(w + 16)
+	if __ld(w + 32) == p.state[__PROC_ROUND] && __ld(w + 24) != 0 { __os_pty_size(__ld(w + 24) - 1, cols, rows) }
+	__os_unlock(w + 16)
+}
+
+fn __pty_fits(name str, cols int, rows int) ! {
+	if cols < 1 || rows < 1 || cols > 32767 || rows > 32767 { fail "${name}: a terminal of ${cols} by ${rows}; both are from 1 to 32767" }
+}
+
+// Closes the window of a terminal, or with `over` the terminal, after the program. A word that another one uses by
+// now has another round.
+fn __pty_end(w int, round int, over bool) {
+	if w == 0 { return }
+	__os_lock(w + 16)
+	h := __ld(w + 24) - 1
+	if __ld(w + 32) != round || h < 0 {
+		__os_unlock(w + 16)
+		return
+	}
+	// On Windows both are one step, which waits until the output is read: not under the lock.
+	if over || __os_pty_hang(h, false) {
+		__st(w + 24, 0)
+		__os_unlock(w + 16)
+		__os_pty_close(h)
+		return
+	}
+	__os_pty_hang(h, true)
+	__os_unlock(w + 16)
+}
+
+// The threads of a program that runs, whose ends are in near; term is the handle of its terminal, or 0.
+fn __proc_channels(p Proc, near []int, o RunOptions, term int) ProcOpen {
 	__os_proc_follow(p.state, near)
 	most := __PROC_PIECES
 	if o.lines { most = __PROC_LINES }
@@ -45,18 +112,30 @@ fn proc_open(cmd []str, o RunOptions) !ProcOpen {
 	word := __proc_word()
 	while len(p.state) < __PROC_WORD { append(p.state, 0) }
 	append(p.state, word)
+	round := 0
+	keep := word
+	if term != 0 {
+		round = __ld(word + 32) + 1
+		__st(word + 32, round)
+		// Plus 1: a descriptor may be 0, and 0 says that there is none.
+		__st(word + 24, term + 1)
+		append(p.state, round)
+		keep = 0
+	} else {
+		word = 0
+	}
 	__park = 1
-	spawn(__proc_carry_in, near[0], c.input, gone)
+	spawn(__proc_carry_in, near[0], c.input, gone, word, round)
 	__proc_run()
-	spawn(__proc_carry_out, near[1], c.out, o.lines, word)
+	spawn(__proc_carry_out, near[1], c.out, o.lines, p.state[__PROC_WORD], keep != 0)
 	__proc_run()
 	if o.joined {
 		close(c.err)
 	} else {
-		spawn(__proc_carry_out, near[2], c.err, o.lines, 0)
+		spawn(__proc_carry_out, near[2], c.err, o.lines, 0, false)
 		__proc_run()
 	}
-	spawn(__proc_end, near, gone)
+	spawn(__proc_end, near, gone, word, round)
 	__proc_run()
 	__park = 0
 	return c
@@ -74,6 +153,9 @@ fn __proc_run() {
 // The places of the state of a Proc: a word of shared memory, not 0 while proc_wait waits. Then the
 // output may take any room, or a program that nobody reads would never end.
 const __PROC_WORD = 12
+// Of a program in a terminal: which use of the word it is. The word has a lock at +16, the terminal at +24 and
+// the count of its uses at +32.
+const __PROC_ROUND = 13
 // In the process block: the records of threads that have ended, and words that nobody uses any more. They
 // are kept for the next program, never freed: a copy of a Proc may still name one.
 const __PROC_ENDED = 3200
@@ -85,8 +167,16 @@ fn __proc_word() int {
 	w := __ld(b + __PROC_WORDS)
 	if w != 0 { __st(b + __PROC_WORDS, __ld(w + 8)) }
 	__os_unlock(b)
-	if w == 0 { w = __salloc(16) }
+	if w == 0 { w = __salloc(40) }
 	return w
+}
+
+fn __proc_word_back(word int) {
+	b := __proc_block()
+	__os_lock(b)
+	__st(word + 8, __ld(b + __PROC_WORDS))
+	__st(b + __PROC_WORDS, word)
+	__os_unlock(b)
 }
 
 // Counts one more who waits for the end of p. Returns the word, to take that back, or 0.
@@ -100,7 +190,7 @@ fn __proc_waits_end(word int) {
 	if word != 0 { __xadd(word, -1) }
 }
 
-fn __proc_carry_in(pipe int, input chan str, gone chan int) {
+fn __proc_carry_in(pipe int, input chan str, gone chan int, word int, round int) {
 	__os_pipe_quiet()
 	core := __ld(__addr(input))
 	while true {
@@ -112,11 +202,12 @@ fn __proc_carry_in(pipe int, input chan str, gone chan int) {
 		s := recv(input) catch e { break }
 		if !__os_pipe_write(pipe, s) { break }
 	}
+	__pty_end(word, round, false)
 	__os_pipe_close(pipe)
 	__proc_ended()
 }
 
-fn __proc_carry_out(pipe int, out chan str, lines bool, word int) {
+fn __proc_carry_out(pipe int, out chan str, lines bool, word int, keep bool) {
 	core := __ld(__addr(out))
 	buf := []
 	most := __ld(core + 56)
@@ -138,13 +229,7 @@ fn __proc_carry_out(pipe int, out chan str, lines bool, word int) {
 	if len(buf) > 0 && __ld(core + 16) > 1 { __proc_send(out, str(buf), core, word, most) }
 	__os_pipe_close(pipe)
 	close(out)
-	if word != 0 {
-		b := __proc_block()
-		__os_lock(b)
-		__st(word + 8, __ld(b + __PROC_WORDS))
-		__st(b + __PROC_WORDS, word)
-		__os_unlock(b)
-	}
+	if keep { __proc_word_back(word) }
 	__proc_ended()
 }
 
@@ -208,8 +293,10 @@ fn __proc_whole(buf []byte) int {
 }
 
 // Waits for the end of the program, and tells the thread of its input.
-fn __proc_end(near []int, gone chan int) {
+fn __proc_end(near []int, gone chan int, word int, round int) {
 	__os_proc_over(near)
+	__pty_end(word, round, true)
+	if word != 0 { __proc_word_back(word) }
 	close(gone)
 	__proc_ended()
 }
