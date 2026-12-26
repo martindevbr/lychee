@@ -132,6 +132,8 @@ struct DbScan {
 	rows []map[str]str
 	leaf []byte
 	index bool
+	// The key of the row that an index entry points to.
+	key str
 	// For db_count: the rows that pass are counted, not decoded.
 	count_only bool
 	count int
@@ -141,8 +143,12 @@ struct DbScan {
 
 // An index entry found: tests the row it points to.
 fn __db_scan_entry(db Db, s DbScan, id int) bool {
-	if v := __db_find(db, __db_rkey(s.q.table, id)) { return __db_scan_row(db, s, id, __buf(__addr(v)), len(v)) }
-	return false
+	// The key of the row before, with other bytes for the id: nobody else has that text.
+	if s.key == "" { s.key = __db_rkey(s.q.table, id) }
+	__st(__buf(__addr(s.key)) + len(s.key) - 8, __db_swap(id))
+	// Nothing waits to be written: __db_apply came before the scan.
+	a := __db_spot(db, s.key)
+	return a != 0 && __db_scan_row(db, s, id, a, db.spot_len)
 }
 
 // Tests one row, given as its id and the vn encoded bytes at vb, and keeps it when it
@@ -316,12 +322,12 @@ fn __db_walk_rows(db Db, p int, lo str, hi str, rev bool, s DbScan, depth int) b
 		if kl < s.pre + 8 { __db_die(db, "damaged page ${p}") }
 		id := 0
 		if s.index {
-			for j in 0..8 { id = (id << 8) | __ldb(at + 6 + kl - 8 + j) }
+			id = __db_swap(__ld(at + 6 + kl - 8))
 			if __db_scan_entry(db, s, id) { return true }
 			i += step
 			continue
 		}
-		for j in 0..8 { id = (id << 8) | __ldb(at + 6 + s.pre + j) }
+		id = __db_swap(__ld(at + 6 + s.pre))
 		if vl & 2147483648 != 0 {
 			if at - b + 14 + kl > 4096 { __db_die(db, "damaged page ${p}") }
 			v := __db_ovf_read(db, (__db_r32(at + 6 + kl) << 32) | __db_r32(at + 10 + kl))
@@ -333,22 +339,6 @@ fn __db_walk_rows(db Db, p int, lo str, hi str, rev bool, s DbScan, depth int) b
 		i += step
 	}
 	return false
-}
-
-// In the image of a leaf at b with count cells, the index of the first key >= k.
-fn __db_raw_lower(db Db, b int, count int, k str) int {
-	__db_slots(db, b, 8, count)
-	kb := __buf(__addr(k))
-	lo := 0
-	hi := count
-	while lo < hi {
-		mid := (lo + hi) >> 1
-		at := b + __db_cell(db, b, 8, mid)
-		n := __db_r16(at)
-		if at - b + 6 + n > 4096 { __db_die(db, "damaged page") }
-		if __db_cmp(at + 6, n, kb, len(k)) < 0 { lo = mid + 1 } else { hi = mid }
-	}
-	return lo
 }
 
 // True when every digit-only text could start a whole number: such a prefix test cannot

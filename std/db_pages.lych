@@ -24,9 +24,9 @@ fn __db_r32(b int) int {
 
 // A new string with the n bytes at address p.
 fn __db_str(p int, n int) str {
-	r := make([]byte, n)
-	__move(__buf(__addr(r)), p, n)
-	return __as_str(r)
+	r := __text(n)
+	__move(r + 24, p, n)
+	return __take_str(r)
 }
 
 // Compares the n bytes at a with the m bytes at b, like __strcmp.
@@ -34,16 +34,13 @@ fn __db_cmp(a int, n int, b int, m int) int {
 	k := min(n, m)
 	i := 0
 	while i + 8 <= k {
-		d := __ld(a + i) ^ __ld(b + i)
-		if d != 0 {
-			// The lowest byte that differs comes first.
-			while d & 255 == 0 {
-				d = d >> 8
-				i += 1
-			}
-			return __ldb(a + i) - __ldb(b + i)
-		}
+		if __ld(a + i) != __ld(b + i) { return __db_differ(__ld(a + i), __ld(b + i)) }
 		i += 8
+	}
+	if k >= 8 {
+		// The last word again: what it repeats is the same in both.
+		if __ld(a + k - 8) != __ld(b + k - 8) { return __db_differ(__ld(a + k - 8), __ld(b + k - 8)) }
+		return n - m
 	}
 	while i < k {
 		x := __ldb(a + i)
@@ -54,17 +51,23 @@ fn __db_cmp(a int, n int, b int, m int) int {
 	return n - m
 }
 
+// The order of two words that are not the same by the first byte that differs, the lowest one.
+fn __db_differ(x int, y int) int {
+	d := x ^ y
+	k := __first_byte((((d & 9187201950435737471) + 9187201950435737471) | d) & -9187201950435737472) * 8
+	return ((x >> k) & 255) - ((y >> k) & 255)
+}
+
 // 8 bytes, most significant first, so that byte order is number order for v >= 0.
 fn __db_be64(v int) str {
-	r := make([]byte, 8)
-	for i in 0..8 { r[i] = byte((v >> (56 - i * 8)) & 255) }
-	return __as_str(r)
+	r := __text(8)
+	__st(r + 24, __db_swap(v))
+	return __take_str(r)
 }
 
 fn __db_unbe64(s str, at int) int {
-	v := 0
-	for i in 0..8 { v = (v << 8) | s[at + i] }
-	return v
+	if at < 0 || at + 8 > len(s) { __trap("an id outside of its key", "std/db") }
+	return __db_swap(__ld(__buf(__addr(s)) + at))
 }
 
 // Checksum of n bytes at p, n a multiple of 8, continuing from h.
@@ -115,34 +118,6 @@ fn __db_ins_int(xs []int, i int, v int) {
 		j -= 1
 	}
 	__st(b + i * 8, v)
-}
-
-// Index of the first key >= k.
-fn __db_lower(keys []str, k str) int {
-	lo := 0
-	hi := len(keys)
-	b := __buf(__addr(k))
-	n := len(k)
-	while lo < hi {
-		mid := (lo + hi) >> 1
-		x := keys[mid]
-		if __db_cmp(__buf(__addr(x)), len(x), b, n) < 0 { lo = mid + 1 } else { hi = mid }
-	}
-	return lo
-}
-
-// Index of the first key > k: in a branch, the child that holds k.
-fn __db_upper(keys []str, k str) int {
-	lo := 0
-	hi := len(keys)
-	b := __buf(__addr(k))
-	n := len(k)
-	while lo < hi {
-		mid := (lo + hi) >> 1
-		x := keys[mid]
-		if __db_cmp(__buf(__addr(x)), len(x), b, n) <= 0 { lo = mid + 1 } else { hi = mid }
-	}
-	return lo
 }
 
 // ---- errors ----
@@ -394,8 +369,41 @@ fn __db_encode_meta(db Db, b int) {
 
 // The decoded page if there is one: changed pages are only there.
 fn __db_cached(db Db, p int) ?DbNode {
-	if p < len(db.nodes) { return db.nodes[p] }
+	if p >= len(db.nodes) { return none }
+	if n := db.nodes[p] {
+		if n.image != "" { __db_unpack(db, n) }
+		return n
+	}
 	return none
+}
+
+// Rows added in order fill one leaf after the other and seldom come back to one. Such a leaf becomes the
+// image that the commit writes, at once: that takes a third of the memory, and no way back to every text.
+fn __db_pack(n DbNode) {
+	r := make([]byte, 4096)
+	__db_encode(n, __buf(__addr(r)))
+	n.image = __as_str(r)
+	n.keys = []
+	n.vals = []
+	n.ovf = []
+}
+
+fn __db_unpack(db Db, n DbNode) {
+	d := __db_decode(db, n.page, __buf(__addr(n.image)))
+	n.keys = d.keys
+	n.vals = d.vals
+	n.ovf = d.ovf
+	n.image = ""
+}
+
+// Writes the image of the changed page p at address b. False when the page is not there.
+fn __db_image(db Db, p int, b int) bool {
+	if p >= len(db.nodes) { return false }
+	if n := db.nodes[p] {
+		if n.image != "" { __copy(b, __buf(__addr(n.image)), 4096) } else { __db_encode(n, b) }
+		return true
+	}
+	return false
 }
 
 // Remembers for the request under way that it has read page p.

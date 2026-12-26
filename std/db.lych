@@ -45,6 +45,7 @@ import "std/json"
 import "std/db_share"
 import "std/db_aside"
 import "std/db_holds"
+import "std/db_search"
 import "std/db_request"
 import "std/db_pages"
 import "std/db_tree"
@@ -96,6 +97,9 @@ struct DbNode {
 	// Overflow page: its part of the value.
 	data str
 	dirty bool
+	// The page as it goes to the file, for a leaf that is full and probably done: its lists are empty then,
+	// until __db_cached fills them again. "" for all others.
+	image str
 }
 
 struct Db {
@@ -137,6 +141,8 @@ struct Db {
 	near ?DbNode
 	near_lo str
 	near_hi str
+	// Where in it the last key went.
+	near_at int
 	// Changes of a transaction that has pages in the log: the new value of a key after a byte 1,
 	// "" for a key that goes, and about how many bytes they take (__db_later).
 	over map[str]str
@@ -181,6 +187,12 @@ struct Db {
 	// 1 while requests share a commit: the transaction around theirs.
 	base int
 	marks []int
+	// What __db_spot found: how long the value is, and the value where it is not in a page.
+	spot_len int
+	spot_text str
+	// The names of the fields of the row that was read last. Most rows of a table have the same ones,
+	// and share these texts.
+	names []str
 	// How many frames it may have.
 	most int
 }
@@ -239,7 +251,7 @@ fn db_open(path str) !Db {
 		__os_close(fd)
 		fail "db: cannot open ${path}-wal: ${why}"
 	}
-	db := Db{path: path, fd: fd, wal: wal, nodes: [], dirty: [], snap: [0, 0, 0, 0], fblocks: [], fpage: [], fslot: [], fref: [], idx: {}, pend: [], seqs: {}, over: {}, room: max(__os_memory() / 98304, __DB_DIRTY), slots: [], sums: [], marks: [], slot: make([]byte, 4104), page: make([]byte, 4096), open: true, most: __DB_FRAMES, drops: __db_drops}
+	db := Db{path: path, fd: fd, wal: wal, nodes: [], dirty: [], snap: [0, 0, 0, 0], fblocks: [], fpage: [], fslot: [], fref: [], idx: {}, pend: [], seqs: {}, over: {}, room: max(__os_memory() / 98304, __DB_DIRTY), slots: [], sums: [], marks: [], names: [], slot: make([]byte, 4104), page: make([]byte, 4096), open: true, most: __DB_FRAMES, drops: __db_drops}
 	__db_share_new(db)
 	__db_known(db)
 	__db_take(db)
