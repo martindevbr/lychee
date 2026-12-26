@@ -223,16 +223,68 @@ fn unwind() riscv.Stub {
 	return s
 }
 
+// __core_volt of std/os_chip_s3.lych. The functions in the ROM of the chip have windows of registers: a call moves the
+// numbers by 8, so that a0 to a7 stay and a10 to a15 are its arguments. That needs the bit WOE of PS, and that no other
+// window is in use, which would be saved somewhere.
+fn core_volt() riscv.Stub {
+	s := riscv.new(48)
+	riscv.ru_imm(s, riscv.ADDI, 1, 1, -48)
+	riscv.ru_store(s, 1, 44, A0)
+	for k in 0..4 { riscv.ru_store(s, 1, 24 + 4 * k, 12 + k) }
+	sr_get(s, 7, XA_WINDOWBASE)
+	riscv.ru_li(s, 6, 1)
+	riscv.raw(s, XA_SSL | 7 << 8)
+	riscv.raw(s, XA_SLL | 6 << 12 | 6 << 8)
+	sr_set(s, XA_WINDOWSTART, 6)
+	riscv.raw(s, XA_RSYNC)
+	riscv.ru_li(s, 6, 1 << 18 | 15)
+	sr_set(s, XA_PS, 6)
+	riscv.raw(s, XA_RSYNC)
+	riscv.ru_li(s, 6, 32)
+	riscv.ru_branch(s, riscv.BGEU, 3, 6, 0)
+	// rom_i2c_writeReg_Mask(block, host, register, highest bit, lowest bit, value)
+	volt_args(s)
+	xs_mov(s, 15, 3)
+	riscv.ru_li(s, 8, ROM_I2C_WRITE)
+	riscv.raw(s, callx8(8))
+	riscv.ru_label(s, 0)
+	volt_args(s)
+	riscv.ru_li(s, 8, ROM_I2C_READ)
+	riscv.raw(s, callx8(8))
+	riscv.ru_li(s, 6, 0)
+	sr_set(s, XA_PS, 6)
+	riscv.raw(s, XA_RSYNC)
+	xs_mov(s, 2, 10)
+	for k in 0..4 { riscv.ru_load(s, 12 + k, 1, 24 + 4 * k) }
+	riscv.ru_load(s, A0, 1, 44)
+	riscv.ru_imm(s, riscv.ADDI, 1, 1, 48)
+	ret(s)
+	return s
+}
+
+const ROM_I2C_WRITE = 0x40005D6C
+const ROM_I2C_READ = 0x40005D54
+
+fn volt_args(s riscv.Stub) {
+	riscv.ru_li(s, 10, 0x6D)
+	riscv.ru_li(s, 11, 1)
+	xs_mov(s, 12, 2)
+	riscv.ru_li(s, 13, 4)
+	riscv.ru_li(s, 14, 0)
+}
+
 fn xs_names() []str {
 	names := riscv.names()
 	append(names, "__messages")
 	append(names, "__cycles")
+	append(names, "__core_volt")
 	return names
 }
 
 fn function(name str) riscv.Stub {
 	if name == "__guard" { return guard() }
 	if name == "__unwind" { return unwind() }
+	if name == "__core_volt" { return core_volt() }
 	s := riscv.new(0)
 	if name == "__halt" {
 		halt(s)

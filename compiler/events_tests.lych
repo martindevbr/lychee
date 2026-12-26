@@ -158,3 +158,28 @@ test "the watchdog" {
 }
 ", "", "power\nfed 30\nalmost\nwatchdog\nfed 30\noff\n")?
 }
+
+test "clocks: work takes as long as the clock says, and times stay right" {
+	src := "fn work() int {
+	start := time_us()
+	n := 1
+	for i in 0..20000 { n = (n * 31 + i) & 0xFFFF }
+	if n < 0 { println(\"no\") }
+	return time_us() - start
+}
+
+fn main() {
+	chip_mhz(160)
+	a := work()
+	println(\"\${chip_mhz(80)} \${(work() * 10 + a / 2) / a}\")
+	FAST
+	println(\"\${chip_mhz(160)} \${(work() * 10 + a / 2) / a}\")
+	t := time_ms()
+	sleep(50)
+	println(\"\${time_ms() - t}\")
+}
+"
+	assert output(replace(src, "FAST", ""), "", false)? == "80 20\n160 10\n50\n"
+	fast := "println(\"\${chip_mhz(240)} \${(work() * 10 + a / 2) / a}\")\n\trgb_led(48, 1, 2, 3)"
+	assert output(replace(src, "FAST", fast), "", true)? == "80 20\n240 7\n160 10\n50\n"
+}

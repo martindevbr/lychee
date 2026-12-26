@@ -65,6 +65,10 @@ struct RvMachine {
 	next int
 	// when the chip was started, in ticks, and where; how often anew, and since when that has to be said
 	born int
+	// instructions in a tick of the timer, since the one with this number, which was at this time
+	rate int
+	mark int
+	past int
 	start int
 	starts int
 	news []str
@@ -81,7 +85,7 @@ fn rm_new(image []byte, ram int) RvMachine {
 		}
 		append(words, w)
 	}
-	m := RvMachine{x: make([]int, 32), pc: RM_IROM + 8, ram: make([]int, ram / 4, 0xDEADBEEF), flash: words, code: make([]?RdInst, len(words) * 2), csr: {}, devices: {}, low_sp: 1 << 40, noise: 12345, guard: -1, bus: rb_new(), seen: 0x3FFFFF, next: -1, start: RM_IROM + 8, dog: -1}
+	m := RvMachine{x: make([]int, 32), pc: RM_IROM + 8, ram: make([]int, ram / 4, 0xDEADBEEF), flash: words, code: make([]?RdInst, len(words) * 2), csr: {}, low_sp: 1 << 40, noise: 12345, guard: -1, bus: rb_new(), seen: 0x3FFFFF, next: -1, start: RM_IROM + 8, dog: -1, rate: 10, devices: at_start(1)}
 	return m
 }
 
@@ -137,7 +141,17 @@ fn device_read(m RvMachine, addr int) int {
 }
 
 // Since the first start, and what the timer of the chip has.
-fn time_now(m RvMachine) int { return m.count / 10 + m.extra }
+fn time_now(m RvMachine) int { return m.past + (m.count - m.mark) / m.rate + m.extra }
+
+// Another clock of the processor, which the timer does not notice.
+fn set_rate(m RvMachine, rate int) {
+	m.past += (m.count - m.mark) / m.rate
+	m.mark = m.count
+	m.rate = rate
+}
+
+// What the registers have when the chip starts: why it did, and that the fast oscillator runs.
+fn at_start(why int) map[int]int { return {0x60008038: why, 0x6000E040: 1 << 24} }
 
 fn ticks(m RvMachine) int { return time_now(m) - m.born }
 
@@ -148,8 +162,8 @@ fn start_anew(m RvMachine, why int, what str) {
 	m.starts += 1
 	m.born = time_now(m)
 	m.csr = {}
-	m.devices = {}
-	m.devices[0x60008038] = why
+	m.devices = at_start(why)
+	set_rate(m, 10)
 	for k in 0..len(m.ram) { m.ram[k] = 0xDEADBEEF }
 	for k in 0..len(m.x) { m.x[k] = 0 }
 	m.pc = m.start
@@ -222,6 +236,7 @@ fn device_write(m RvMachine, addr int, v int) {
 }
 
 fn device_set(m RvMachine, addr int, v int) {
+	if addr == 0x600C0008 { set_rate(m, [5, 10, 10, 10][v & 3]) }
 	if addr >= DOG + 0x48 && addr <= DOG + 0x60 {
 		dog_set(m, addr, v)
 		return

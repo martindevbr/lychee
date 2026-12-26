@@ -120,6 +120,49 @@ fn __cycles() int { return 0 }
 
 fn __board_cycles() int { return __cycles() }
 
+// The clock that chip_mhz has set; 0 for the 160 MHz of the start.
+global __chip_rate int
+
+// What cycles of 160 MHz are at the clock of now.
+fn __board_span(cycles int) int {
+	if __chip_rate == 0 { return cycles }
+	return cycles * __chip_rate / 160
+}
+
+fn __board_mhz() int { return 240 }
+
+// Register 4 or 6 of the voltage regulators inside the chip, for the part that sleeps last and for the processor: sets its
+// lowest five bits to v, or with 255 nothing, and returns them. Machine code of the compiler, which calls the functions for it in
+// the ROM of the chip.
+fn __core_volt(reg int, v int) int { return 0 }
+
+global __volt_4 int
+global __volt_6 int
+
+fn __board_clock(mhz int) int {
+	if __chip_rate == mhz { return mhz }
+	if mhz == 240 {
+		// This needs more voltage, the value that the maker's own start uses. If it is not taken, the clock stays.
+		__volt_4 = __core_volt(4, 255)
+		__volt_6 = __core_volt(6, 255)
+		if __core_volt(4, 28) != 28 || __core_volt(6, 28) != 28 {
+			__core_volt(4, __volt_4)
+			__core_volt(6, __volt_6)
+			if __chip_rate == 0 { return 160 }
+			return __chip_rate
+		}
+		end := __timer_ticks() + 800
+		while __timer_ticks() < end { }
+	}
+	__reg_set(0x600C0010, (__reg_get(0x600C0010) & (3 ^ 0xFFFFFFFF)) | (mhz / 80 - 1))
+	if __chip_rate == 240 {
+		__core_volt(4, __volt_4)
+		__core_volt(6, __volt_6)
+	}
+	__chip_rate = mhz
+	return mhz
+}
+
 // ---- the pins ----
 
 fn __board_pins() int { return 49 }

@@ -66,6 +66,7 @@ fn pin_get(pin int) bool {
 fn rgb_led(pin int, red int, green int, blue int) {
 	pin_set(pin, false)
 	pin_out(pin)
+	whole := __board_span(200)
 	colour := (green & 255) << 16 | (red & 255) << 8 | blue & 255
 	on := __GPIO + 8 + (pin >> 5) * 12
 	if __has_events() { __irq_off() }
@@ -74,17 +75,17 @@ fn rgb_led(pin int, red int, green int, blue int) {
 	for bit in [0, 1 << (pin & 31)] {
 		k := 23
 		while k >= 0 {
-			high := 56
-			if (colour >> k) & 1 == 1 { high = 120 }
+			high := __board_span(56)
+			if (colour >> k) & 1 == 1 { high = __board_span(120) }
 			t := __board_cycles()
 			__reg_set(on, bit)
 			while (__board_cycles() - t) & 0xFFFFFFFF < high { }
 			__reg_set(on + 4, bit)
-			while (__board_cycles() - t) & 0xFFFFFFFF < 200 { }
+			while (__board_cycles() - t) & 0xFFFFFFFF < whole { }
 			k -= 1
 		}
 		t := __board_cycles()
-		while (__board_cycles() - t) & 0xFFFFFFFF < 48000 { }
+		while (__board_cycles() - t) & 0xFFFFFFFF < __board_span(48000) { }
 	}
 	if __has_events() && __event_block != 0 { __irq_on(__event_block) }
 }
@@ -92,6 +93,14 @@ fn rgb_led(pin int, red int, green int, blue int) {
 // Microseconds since the start of the chip, for short times; time_ms() has milliseconds.
 fn time_us() int {
 	return __timer_ticks() / 16
+}
+
+// Sets the clock of the processor to 80 or 160 MHz, on the ESP32-S3 also 240, and returns what it is now: less when
+// the chip has no clock for it. It starts with 160 on the ESP32-S3. Less takes less current; times, the serial port and
+// the buses stay as they are.
+fn chip_mhz(mhz int) int {
+	if mhz != 80 && mhz != 160 && mhz != __board_mhz() { __trap("chip_mhz knows 80, 160 and on the ESP32-S3 240, not ${mhz}", "std/chip") }
+	return __board_clock(mhz)
 }
 
 const __DOG = 0x6001F000

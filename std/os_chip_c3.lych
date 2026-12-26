@@ -64,8 +64,23 @@ fn __chip_exception(cause int, addr int, sp int, pc int, ra int) {
 	__trap_in(what, sp, pc, ra, true)
 }
 
-// Cycles at 160 MHz, in steps of ten, from the timer.
+// Cycles at 160 MHz, in steps of ten, from the timer, whatever the clock of the processor is.
 fn __board_cycles() int { return (__timer_ticks() * 10) & 0xFFFFFFFF }
+
+fn __board_span(cycles int) int { return cycles }
+
+fn __board_mhz() int { return 160 }
+
+fn __board_clock(mhz int) int {
+	// The oscillator for it has its power, which the boot code gives: the bits that take it away are 0.
+	if __reg_get(0x60008000) & 0x540 != 0 { return 40 }
+	// A serial port at the clock of the devices, which goes from 40 to 80 MHz, gets the crystal with its 40.
+	port := __reg_get(0x60000078)
+	if (port >> 20) & 3 == 1 { __reg_set(0x60000078, port | (3 << 20)) }
+	__reg_set(0x600C0008, (__reg_get(0x600C0008) & (3 ^ 0xFFFFFFFF)) | (mhz / 80 - 1))
+	__reg_set(0x600C0058, (__reg_get(0x600C0058) & (0xFFF ^ 0xFFFFFFFF)) | (1 << 10))
+	return mhz
+}
 
 // ---- the pins ----
 
