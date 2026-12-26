@@ -192,7 +192,8 @@ fn numbered(m map[str]int, less fn(str, str) bool) map[str]int {
 
 fn register(m Method, word str) int {
 	n := parse_int(word[1..]) or -1
-	if starts_with(word, "p") { n += m.registers - m.ins }
+	// The last registers are the parameters. A v that is one of them means that the method has too few.
+	if starts_with(word, "p") { n += m.registers - m.ins } else { assert n < m.registers - m.ins }
 	assert n >= 0 && n < m.registers
 	return n
 }

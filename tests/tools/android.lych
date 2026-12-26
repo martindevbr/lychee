@@ -44,6 +44,11 @@ fn main() ! {
 	// Lychee's WebAssembly is newer than the browser view of the older images: there a page has to say so.
 	for _ in 0..90 {
 		if contains(log(), "TRIAL kept") || contains(log(), OLD) { break }
+		if contains(log(), "FATAL EXCEPTION") {
+			check(t, "it starts without an error", false, join(filter(lines(log()), l => contains(l, "AndroidRuntime")), "\n"))
+			finish(t)?
+			return
+		}
 		sleep(1000)
 	}
 	if contains(log(), OLD) {
