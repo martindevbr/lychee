@@ -1,0 +1,49 @@
+// The server: accounts, the database, and the functions of shared.lych.   lychee dev server.lych
+
+import "std/app"
+import "std/db"
+import "std/fs"
+import "shared.lych"
+
+struct Row { id int  user int  text str }
+
+fn all(db Db, user AppUser) ![]Note {
+	rows := db_select_as[Row](db, Query{table: "notes", where: "user", eq: str(user.id)})?
+	return map(rows, r => Note{id: r.id, text: r.text})
+}
+
+fn add(db Db, user AppUser, text str) ! {
+	if trim(text) == "" || len(text) > 1000 { fail "Write something, in 1000 letters at most." }
+	db_insert(db, "notes", Row{user: user.id, text: trim(text)})?
+}
+
+// The page is not to be trusted: a note goes only when it is the user's own.
+fn drop(db Db, user AppUser, id int) ! {
+	r := db_row_as[Row](db, "notes", id)? or return
+	if r.user == user.id { db_remove(db, "notes", id)? }
+}
+
+fn notes(db Db, user AppUser) Notes {
+	return Notes{all: () => all(db, user)?, add: text => add(db, user, text)?, drop: id => drop(db, user, id)?}
+}
+
+fn main() ! {
+	db := db_open("app.db")?
+	db_index(db, "notes", "user")?
+	app_serve(App{name: "Notes", db: db}, user => notes(db, user))?
+}
+
+test "everybody has notes of their own" {
+	dir := make_temp_dir()?
+	db := db_open("${dir}/test.db")?
+	ann := notes(db, AppUser{id: 1, name: "Ann"})
+	bob := notes(db, AppUser{id: 2, name: "Bob"})
+	ann.add(" Milk ")?
+	assert bob.all()? == []
+	bob.drop(1)?
+	assert ann.all()? == [Note{id: 1, text: "Milk"}]
+	ann.drop(1)?
+	assert ann.all()? == []
+	db_close(db)
+	delete_tree(dir)?
+}

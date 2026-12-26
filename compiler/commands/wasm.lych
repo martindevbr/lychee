@@ -30,10 +30,19 @@ const PAGE_GOES = "    // ---- a browser ----\n"
 fn loader_text(bytes []byte) str {
 	loader := load.wasm_loader()
 	// The part of std/ui works with what is inside the loader, so it stands there.
-	if contains(str(bytes), "\x06lychee\x02ui") { loader = replace(loader, PAGE_GOES, "${load.wasm_page()}${PAGE_GOES}") }
+	if contains(str(bytes), "\x06lychee\x02ui") { loader = replace(loader, PAGE_GOES, "${page_text(bytes)}${PAGE_GOES}") }
 	if has_threads(bytes) { loader = "${load.wasm_threads()}${loader}" }
 	return loader
 }
+
+// The parts of std/ui and std/app for a loader.
+fn page_text(bytes []byte) str {
+	if is_app(bytes) { return "${load.wasm_page()}${load.wasm_app()}" }
+	return load.wasm_page()
+}
+
+// Whether a module is the page of std/app.
+fn is_app(bytes []byte) bool { return contains(str(bytes), "\x06lychee\x03app") }
 
 // Writes a module and its loader. Fails with the reason.
 fn write_wasm(bytes []byte, out str) ! {
@@ -83,7 +92,7 @@ fn write_page(bytes []byte, out str) !int {
 	}
 	whole := load.wasm_loader()
 	traces := split(split(whole, TRACES)[1], "  // ---- a program ----\n")[0]
-	js := _bare(replace(load.wasm_page_loader(), PAGE_GOES, "${load.wasm_page()}${PAGE_GOES}"))
+	js := _bare(replace(load.wasm_page_loader(), PAGE_GOES, "${page_text(bytes)}${PAGE_GOES}"))
 	for f in [[out, str(lean)], [loader_name(out), js], [trace_name(out), "${_bare(traces)}${_bare(load.wasm_page_trace())}const sections = \"${base64_encode(rest)}\";\n"]] {
 		write_file(f[0], f[1]) catch e { fail "cannot write ${f[0]}: ${last_error()}" }
 	}

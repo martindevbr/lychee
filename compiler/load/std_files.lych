@@ -49,6 +49,14 @@ fn std_source(name str) str {
 	if name == "os_wasm_threads" { return embed("../../std/os_wasm_threads.lych") }
 	if name == "tls_wasm" { return embed("../../std/tls_wasm.lych") }
 	if name == "js" { return embed("../../std/js.lych") }
+	if name == "app" { return embed("../../std/app.lych") }
+	if name == "app_later" { return embed("../../std/app_later.lych") }
+	if name == "app_view" { return embed("../../std/app_view.lych") }
+	if name == "app_page" { return embed("../../std/app_page.lych") }
+	if name == "app_wires" { return embed("../../std/app_wires.lych") }
+	if name == "app_serve" { return embed("../../std/app_serve.lych") }
+	if name == "app_accounts" { return embed("../../std/app_accounts.lych") }
+	if name == "app_files" { return embed("../../std/app_files.lych") }
 	if name == "ui" { return embed("../../std/ui.lych") }
 	if name == "ui_heap" { return embed("../../std/ui_heap.lych") }
 	if name == "ui_short" { return embed("../../std/ui_short.lych") }
@@ -219,6 +227,7 @@ fn std_source(name str) str {
 	if name == "http_acme" { return embed("../../std/http_acme.lych") }
 	if name == "crypto_rsa_sign" { return embed("../../std/crypto_rsa_sign.lych") }
 	if name == "proc" { return embed("../../std/proc.lych") }
+	if name == "http_typed" { return embed("../../std/http_typed.lych") }
 	if name == "http_pieces" { return embed("../../std/http_pieces.lych") }
 	if name == "http_open" { return embed("../../std/http_open.lych") }
 	if name == "proc_open" { return embed("../../std/proc_open.lych") }
@@ -299,7 +308,7 @@ fn module_with(std_dir str, page bool, name str, type bool) str {
 	for n in names {
 		if starts_with(n, "std/tls") || n == "std/host" { continue }
 		// Its `after`, `stop` and `Reply` are common names, and only a page can use them.
-		if starts_with(n, "std/ui") && !page { continue }
+		if (starts_with(n, "std/ui") || n == "std/app_page" || n == "std/app_later" || n == "std/app_view") && !page { continue }
 		src := std_source(n[4..])
 		if std_dir != "" { src = read_file("${std_dir}/${n[4..]}.lych") or src }
 		if !any(marks, m => contains(src, m)) { continue }
@@ -331,6 +340,11 @@ fn wasm_page_trace() str {
 // What it needs besides for a program with threads. It goes before the loader.
 fn wasm_threads() str {
 	return embed("../../std/os_wasm_threads.js")
+}
+
+// The part for a program with std/app, behind that of std/ui.
+fn wasm_app() str {
+	return embed("../../std/app.js")
 }
 
 // The part for a program with std/ui, which goes into the loader.

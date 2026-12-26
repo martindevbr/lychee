@@ -162,9 +162,21 @@ fn main() ! {
 
 Data in memory that handlers share lives in a thread of its own, which they ask through a channel. Closing the channel after `http_serve` ends the loop of that thread, and `main` waits for it with `wait(t)`.
 
+### Requests as structs
+
+```
+struct Note { title str  stars int  done ?bool }
+struct Search { word str  page ?int }
+
+n := http_body[Note](req)?          // JSON, or a form by its content type
+q := http_query[Search](req)?       // ?word=x&page=2
+```
+
+What does not fit answers 400 and names the field: `{"error": "field \"stars\": expected int, found string"}`. JSON follows the rules of `json_decode` (a field that may be missing is a `?T`), forms and queries those of `form_decode` (what is left out is zero). `web_form[T](c)` of std/web answers the same way and takes JSON too. In a server made with `http_accept` they fail with that text, and the answer is yours.
+
 ### An error in a request handler
 
-A handler may fail: an error that leaves it, through `?` or `fail`, answers `500 internal server error` and writes `http_serve: GET /report: the message` to stderr. The visitor never sees the message, because it may name files or data. What the visitor should read is an answer: `return web_text(c, 404, "no such report")`. A function that cannot fail may be written without the `!`.
+A handler may fail: an error that leaves it, through `?` or `fail`, answers `500 internal server error` and writes `http_serve: GET /report: the message` to stderr. The visitor never sees the message, because it may name files or data. What the visitor should read is an answer, `return web_text(c, 404, "no such report")`, or an error with its status, from any function below the handler: `fail http_error(404, "no such report")` answers 404 with `{"error": "no such report"}`, or with the plain text when a browser opens a page. Caught, it is its text; an error made from it, `fail "reading: ${e}"`, is an ordinary one. A function that cannot fail may be written without the `!`.
 
 A runtime error inside a handler of `http_serve` (index, division, overflow, missing key, assert, stack overflow) answers `500 Internal Server Error`, writes the request, the error and the trace to stderr, and the worker goes on with the next request:
 
@@ -1529,12 +1541,12 @@ lychee doc file.lych [name...]        public names of a file with the comments a
 lychee add path@version     download a package and pin it in lychee.mod and lychee.lock
 lychee get                  download the packages lychee.lock pins
 lychee lsp                  language server for editors (LSP on stdin and stdout); setup in editors/README.md
-lychee new site mysite      start a project from a template: site, api, cli or worker
+lychee new site mysite      start a project from a template: app, site, api, cli or worker
 lychee version              print the version
 lychee upgrade              replace this lychee with the latest release
 ```
 
-`lychee new` writes `main.lych` (a working program with tests), `AGENTS.md` (how a coding agent should work on it, in about 150 tokens), `CLAUDE.md` (which points to `AGENTS.md`), `.mcp.json` (which offers `lychee mcp` to a client that reads it) and `.gitignore` into a new or empty directory. The templates: `site` is a page with a form stored in std/db and rendered with std/template; `api` is a JSON API over std/db; `cli` reads arguments and files; `worker` is a pool of threads fed by channels.
+`lychee new` writes `main.lych` (a working program with tests), `AGENTS.md` (how a coding agent should work on it, in about 150 tokens), `CLAUDE.md` (which points to `AGENTS.md`), `.mcp.json` (which offers `lychee mcp` to a client that reads it) and `.gitignore` into a new or empty directory. The templates: `app` is server, page and Android app in one ([std/app](modules/app.md)), in `shared.lych`, `server.lych` and `page/page.lych` in place of `main.lych`; `site` is a page with a form stored in std/db and rendered with std/template; `api` is a JSON API over std/db; `cli` reads arguments and files; `worker` is a pool of threads fed by channels.
 
 `lychee replay` answers questions about a run that was recorded, without a change to the program: the variables that led to its error, the values of an expression each time a line ran, the lines that changed a list. A recording holds what the program read. [RECORDING.md](RECORDING.md) has all of it.
 

@@ -1,0 +1,97 @@
+// One project that is a server, a page and an app for phones. import "std/app"
+//
+//   struct Shop { items fn() ![]Item  add fn(str) ! }                              shared.lych: what the server can do
+//
+//   app_serve(App{name: "Shopping", port: 8080, db: db}, user => shop(db, user))?  server.lych
+//
+//   shop := app_open[Shop]()                                                       page/page.lych
+//   app_live(() => shop.items(), items => { s.items = items })
+//   app_show("Shopping", () => view(s, shop))
+//
+// The functions of the server are called with std/wire's bytes over one WebSocket, each with the user who has
+// signed in. std/app_serve is the side of the server, std/app_page that of the page, std/app.js its browser part.
+
+import "std/wire"
+import "std/app_later"
+import "std/app_page"
+import "std/app_view"
+import "std/app_sides"
+
+// Who has signed in.
+struct AppUser { id int  name str }
+
+// The words that std/app itself says, for a program in another language: in shared.lych, for both sides, as in
+//	fn words() AppWords { return AppWords{lang: "pt-BR", sign_in: "Entrar", name: "Nome"} }
+// then `App{words: words()}` in the server and `app_words(words())` first in the page. What is left out is English.
+struct AppWords {
+	lang str // en
+	name str // Name
+	password str // Password
+	sign_in str // Sign in
+	sign_out str // Sign out
+	create str // Create account
+	new_here str // I am new here
+	known_here str // I have an account
+	close str // Close
+	again str // Try again
+	offline str // Offline
+	waiting str // Waiting
+	not_saved str // Not saved
+	connecting str // No connection. Trying again.
+	no_sign_in str // No connection. Try again later.
+	no_sign_out str // No connection: you are still signed in.
+	unchanged str // No connection: nothing was changed.
+	broke str // The connection broke. Look whether this was saved before you do it again.
+	old str // This app is older than its server. Update the app to go on.
+	old_waits str // What you changed without a connection is kept until then.
+	old_change str // This was changed with an older version of the app. Please do it again.
+	others str // Changes of another user wait on this device. They are sent when that user signs in again.
+	unsent str // Some changes are not sent yet. Try again in a moment.
+	little_room str // This device has no room to keep changes: stay connected until they are sent.
+	no_room str // This device has no room to keep the change: nothing was changed.
+	wrong str // The name or the password is wrong.
+	tries str // Too many tries. Wait ten minutes.
+	accounts str // Too many new accounts from here. Wait an hour.
+	closed str // Ask the owner of this site for an account.
+	name_rule str // Choose a name of 1 to 40 letters.
+	password_rule str // Choose a password of 8 letters or more.
+	password_long str // This password is too long.
+	taken str // This name is taken.
+	large str // This is too large.
+	stopped str // The server could not do this.
+	change str // Change password
+	new_password str // New password
+	changed str // The password is changed.
+	cancel str // Cancel
+}
+
+fn __app_word(own str, english str) str {
+	if own != "" { return own }
+	return english
+}
+
+// How the two sides begin: letters and the version of what follows.
+const __APP_HELLO = "LA\x02"
+// From the page: a call has its number, up to which number answers have come, the function and its arguments; a live
+// one its own number, function and arguments.
+const __APP_CALL = 1
+const __APP_LIVE = 2
+const __APP_PING = 3
+// A change that waited: its page, its number there, the function and its arguments.
+const __APP_LATER = 4
+// A call that was sent before, over a connection that broke.
+const __APP_AGAIN = 5
+// From the server: the answer or the error of a call; a call that may have run and whose answer is gone; what a
+// live one gives now, or its error.
+const __APP_DONE = 6
+const __APP_FAILED = 7
+const __APP_MAYBE = 8
+const __APP_NOW = 9
+const __APP_NOT_NOW = 10
+const __APP_PONG = 11
+// What became of a change that waited.
+const __APP_SAVED = 12
+const __APP_REFUSED = 13
+// Codes of the end of a connection: the session is over; the two sides do not speak the same version.
+const __APP_OVER = 4401
+const __APP_OLD = 4400

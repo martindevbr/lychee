@@ -447,6 +447,15 @@ fn dev_open(d Dev, port int) {
 	d.fronts[port] = l
 	spawn(dev.listen, l, port, "", d.asks)
 	print_err("lychee dev: http://localhost:${port}\n")
+	if len(d.fronts) == 1 && contains(read_file(d.path) or "", "import \"std/app\"") { spawn(dev_phone, d.path, port) }
+}
+
+fn dev_phone(path str, port int) {
+	out := dev_app(path, port) catch e {
+		print_err("lychee dev: no app for a phone: ${e}\n")
+		return
+	}
+	if out != "" { print_err("lychee dev: on a phone: adb install -r ${replace(out, "\\", "/")} && adb reverse tcp:${port} tcp:${port}\n") }
 }
 
 // A site without a program of its own: port 8080, or the next one that is free.
