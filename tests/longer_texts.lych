@@ -1,4 +1,4 @@
-// `out += x` on texts (compiler/lower/onto.lych, __onto in std/prelude_lists.lych): the longer text takes the memory
+// `out += x` on texts (compiler/lower/onto.lych, __onto in std/prelude_longer.lych): the longer text takes the memory
 // of the old one, and whoever else has the old one keeps it as it was.
 
 struct Page {
@@ -274,6 +274,34 @@ test "a call that can fail" {
 		r := twice_tagged(k) catch e { e }
 		if k == 2 { assert r == "two" } else { assert r == "text ${k} long enough1;${k};" }
 		if k == 2 { assert keeps(k) == "text 2 long enough!" } else { assert keeps(k) == "text ${k} long enough${k};${k};" }
+	}
+	assert live_objects() == before
+}
+
+struct Held { s str }
+
+fn ended(s str, held bool) str {
+	was := s
+	s += chr(65)
+	s += ","
+	s += "seven c"
+	if held { return was + s }
+	return s
+}
+
+test "one byte and a short text behind a text of any length" {
+	before := live_objects()
+	for n in 0..70 {
+		s := repeat("0123456789", 7)[..n]
+		out := repeat("0123456789", 7)[..n]
+		field := Held{s: out}
+		for k in 0..40 {
+			out += chr(33 + k)
+			field.s += chr(33 + k)
+			assert out == s + "!\"#$%&'()*+,-./0123456789:;<=>?@ABCDEFGH"[..k + 1] && field.s == out
+		}
+		assert ended(s, false) == s + "A,seven c" && ended(s, true) == s + s + "A,seven c"
+		assert len(s) == n
 	}
 	assert live_objects() == before
 }

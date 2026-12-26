@@ -218,12 +218,12 @@ test "every system has all that the library calls" {
 }
 
 test "standard modules checked as user files may not use what is reserved" {
-	for f in split("csv db encoding fs hash http json math deque linalg solve os_linux os_windows prelude regex template time url ws web compress zip args", " ") {
+	for f in split("csv db encoding fs hash http json math deque heap linalg solve os_linux os_windows prelude regex template time url ws web compress zip args", " ") {
 		text := ckt_check_file("std/${f}.lych")
 		if !contains(text, " E050 ") { println("${f}: ${text}") }
 		assert contains(text, " E050 ")
 	}
-	assert ckt_check_file("std/heap.lych") == "ok"
+	assert ckt_check_file("std/math_int.lych") == "ok"
 }
 
 test "erroneous programs give the recorded diagnostics" {
