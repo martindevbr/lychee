@@ -356,7 +356,8 @@ fn stands_for(t Target, key str) str {
 		return "wire_net"
 	}
 	if key == "std/serial_wires" {
-		if t.chip || t.js || t.name == "macos-arm64" { return "serial_none" }
+		if t.chip || t.js { return "serial_none" }
+		if t.name == "macos-arm64" { return "serial_macos" }
 		if t.dlls { return "serial_windows" }
 		return "serial_linux"
 	}
