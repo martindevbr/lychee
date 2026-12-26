@@ -2,7 +2,7 @@
 
 A small compiled language, statically typed: Go without its ceremony. What is not said here works as in Go, or the compiler says what to write. Files end in `.lych`; `lychee run f.lych a b` compiles and runs, `lychee test f.lych` runs the `test` blocks.
 
-First `lychee start "the task in a few words"`: it prints a tested program close to it, with the signatures it needs. Then write the whole file straight away after that pattern and run it on a sample input. Do not draft or check it in your head: every slip comes back in one line with its `fix:`.
+This page is enough for most programs of one file: files, JSON, arguments, HTTP requests, a database, dates, CSV. Write the whole file and run it early on a sample input: every slip comes back in one line with its `fix:`, all of them in one round.
 
 ```
 import "std/fs"
@@ -28,10 +28,10 @@ fn parse(line str) !Order {
 	fail "bad line: ${line}"
 }
 
-fn main() ! {                                             // an error that leaves main: `error: ...` on stderr, exit code 1
+fn main() ! {                                             // an error leaves main: `error: ...` on stderr, exit code 1
 	lib := load()?
-	for line in lines(read_all()) {                       // all of standard input; args() are the arguments
-		order := parse(line) catch e {                    // or `parse(line) or default`, `or return`, `or continue`
+	for line in lines(read_all()) {                       // all of stdin; args() are the arguments
+		order := parse(line) catch e {                    // or: `or default`, `or none`, `or return`, `or continue`
 			eprintln(e)
 			continue
 		}
@@ -69,6 +69,11 @@ test "parse" {
 - There are no globals but `const`, and one result per function: return a struct. `if` and `match` give no value.
 - `defer close(h)` runs when its block (not the function) ends; `errdefer undo(h)` only on an error.
 - Types: `int float byte bool str []T map[K]V ?T chan T fn(int) str`; generic `fn first[T](xs []T) ?T`, `struct Pair[A, B] { a A  b B }`.
+- A default or an exit follows `or` without braces: `or 0`, `or none`, `or return`, `or continue`, `or fail "no ${x}"`. Several statements need `catch`: `x := f() catch e { eprintln(e); return }`, whose block leaves or ends with a value.
+- `if v := x { }` is only for a `?T`; for a call that may fail `if v := f() or none { }`. Before a comparison use parentheses: `(m["a"] or "") == s`.
+- A variable with its type: `var n ?int = none`, `var xs []Row = []`; `[]` and `{}` alone take their type from the first use.
+- `fail "text"` works only in a function declared with `!`. An error that leaves main prints `error: text` and exits with 1; for another code `work() catch e { eprintln(e); exit(3) }`.
+- Names of variants are global and differ from those of structs: `enum Command { Add(AddArgs), List }`.
 
 ## Core functions
 
@@ -79,16 +84,47 @@ is_digits(s)   is_digit is_letter is_space (c byte)   min max abs sqrt   sum min
 append(xs, v)  append(xs, ys...)  remove(xs, i)  pop(xs)  reverse(xs)  swap(xs, i, j)  sort_ints(xs)  sort_strs(xs)
 sort_by(xs, x => x.key)  sort(xs, (a, b) => a < b)   map(xs, f) filter any all  fold(xs, init, (acc, x) => ...)
 make([]T, n, value)  make(map[K]V)  contains(xs, v)  bisect(sorted, v)   keys(m)  delete(m, k)
-split(s, sep) join(xs, sep) trim lower upper  replace(s, old, new) repeat(s, n) pad_left(s, width) pad_right
+split(s, sep) join(xs, sep) trim lower upper  replace(s, old, new) repeat(s, n) pad_left(s, width) or (s, width, "0") pad_right
 contains starts_with ends_with (s, part)  find(s, part) int, -1 if absent  find_from(s, part, start) find_last   bytes(s) []byte
-time_ms() unix_time() sleep(ms)   run(["git", "log"]) !RunResult   (.code .out .err)
+sleep(ms)
 ```
 
-`std/fs`: `read_file(path)? write_file(path, text)? append_file file_exists delete_file(path)? list_dir(path)? make_dir(path)?`
+## The library in one look
+
+Each line needs `import "std/NAME"`; `?` and `!` say what may be missing or fail.
+
+```
+fs     read_file(path) !str   write_file(path, text) !   replace_file(path, text) ! (never half written)   append_file(path, text) !
+       file_exists is_dir (path) bool   file_size file_time (path) !int (ms)   list_dir(dir) ![]str
+       files_below(dir) ![]str (all, sorted, as "sub/b.txt")   make_dir(path) !bool (with those above; true when new)
+       delete_file(path) !   delete_tree(dir) !   copy_file move_file (from, to) !   make_temp_dir() !str
+       path_join(a, b)  path_parent(p)  path_name(p)  path_ext(p) ".txt"       `/` works in paths on every system
+json   json_encode(v) str   json_decode[Row](text) !Row, also [[]Row], [map[str]int]: checks the types; unknown keys are skipped
+       json_decode[Dyn](text)? for unknown shapes: d.name, d.items[0], for x in d.rows { }, d.size or 10; it encodes back as it was
+args   o := args_as[Opts]("wc FILES... [--out FILE] [--port N] [-v|--verbose]")      struct Opts { files []str  out ?str  port ?int  verbose bool }
+       match args_as[Command]("todo --db FILE add TEXT | todo --db FILE list") { Add(o) { } List(o) { } }     // struct AddArgs { db str  text str }
+       wrong arguments print what is wrong and exit with 2; each command names all its options
+http   http_get(url) !Response   http_fetch(method, url, headers map[str]str, body str) !Response      .status .body .headers["retry-after"]
+       any status is a result; http_try(5, method, url, headers, body) ! repeats after 429, 5xx and lost connections; http_timeout(ms)
+       a server: `lychee spec http`; sites: web
+url    url_encode(s) str   query_parse(query) map[str]str
+db     db := db_open(path)?     tables of structs with `id int` and int, float, bool, str, ?T of these:
+       db_insert(db, "jobs", job) !int (the id, from 1)   db_update(db, "jobs", id, job) !   db_remove(db, "jobs", id) !
+       db_row_as[Job](db, "jobs", id) !?Job   db_select_as[Job](db, Query{table: "jobs", where: "state", eq: "due", order: "at", limit: 9}) ![]Job
+       db_transaction(db, () => { ... }) !      kept as a whole or not at all, also when the process is killed
+time   unix_time() int (s)   unix_ms() int   time_ms() int (only for intervals)   d := date_from_unix(t) (UTC)   date_to_unix(d) int   .year .month .day .hour .minute .second
+       date_format(d, "%Y-%m-%dT%H:%M:%S") str   date_parse(s, "%d/%b/%Y:%H:%M:%S %z") !Date (UTC)   date_parse_iso("2026-01-05") !Date
+       iso_to_unix("2026-12-18T17:43:56Z") !int   date_add_days(d, n) Date
+csv    csv_parse(text) ![][]str   csv_text(rows [][]str) str (with quotes where needed)
+regex  re := regex_compile("^(\\S+) (\\d+)$")?     if m := regex_find(re, s) { m.groups[1] }     regex_replace(re, s, "$1")
+hash   sha256_hex(s) str      encoding   base64_encode(bytes(s)) str   base64_decode(s) ![]byte
+```
+
+Without an import: `run("cmd | more", RunOptions{input: "", timeout: 5000})?` goes through the shell, `run(["git", "log"])?` does not; `.code .out .err`.
 
 ## Modules
 
-`lychee spec http db` tells how to use modules, `lychee doc sort_by` what a function does. There are `json` (also of unknown shape), `fs`, `time`, `csv`, `args`, `regex`, `http`, `web` (sites with sessions and forms), `ws`, `wire` (functions of another program), `ui` (pages without JavaScript), `net`, `db` (a database in one file), `postgres`, `jobs`, `mail`, `ai`, `oauth`, `log`, `template`, `url`, `encoding`, `hash`, `crypto`, `compress`, `zip`, `xlsx`, `math`, `big`, `decimal` (money), `linalg`, `sparse`, `solve`, `special`, `stats`, `fourier`, `heap`, `deque`, `chip`, `bus`, `extern` (C libraries; libraries for C and Python), `threads` (channels, `select`, signals), `proc`, `packages` (several files).
+Only for what is not above: `lychee spec http db` tells the rest of modules, `lychee doc sort_by` what a function does, `lychee start "the task in a few words"` prints a tested program close to it. There are also `web` (sites with sessions and forms), `ws`, `wire` (functions of another program), `ui` (pages without JavaScript), `net`, `postgres`, `jobs`, `mail`, `ai`, `oauth`, `log`, `template`, `crypto`, `compress`, `zip`, `xlsx`, `math`, `big`, `decimal` (money), `linalg`, `sparse`, `solve`, `special`, `stats`, `fourier`, `heap`, `deque`, `chip`, `bus`, `extern` (C libraries; libraries for C and Python), `threads` (channels, `select`, signals), `proc`, `packages` (several files).
 
 ## Modules in detail
 
@@ -242,7 +278,7 @@ Paths are written with `/` on every system. A name from outside: `path_name(x)`,
 
 ### std/args
 
-`import "std/args"`, options of a command-line tool as a struct: `struct Opts { files []str  out ?str  verbose bool }`, `o := args_as[Opts]("wc FILES... [--out FILE] [-v|--verbose]")`. Commands as an enum: `enum Cmd { Add(str) List Done(int) }`, `match args_as[Cmd]("todo add TEXT | todo list | todo done N") {...}`. `--help` prints the usage; wrong arguments print what is wrong and end the program with code 2.
+`import "std/args"`, options of a command-line tool as a struct: `struct Opts { files []str  out ?str  verbose bool }`, `o := args_as[Opts]("wc FILES... [--out FILE] [-v|--verbose]")`. Commands as an enum: `enum Cmd { Add(str) List Done(int) }`, `match args_as[Cmd]("todo add TEXT | todo list | todo done N") {...}`. Options may stand before the command. `--help` prints the usage; wrong arguments print what is wrong and end the program with code 2.
 
 ### std/compress
 

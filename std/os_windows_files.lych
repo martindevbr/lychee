@@ -181,6 +181,9 @@ extern "kernel32.dll" "SetFileAttributesW" fn __set_attributes(path ptr, a int) 
 extern "kernel32.dll" "RemoveDirectoryW" fn __remove_dir(path ptr) int
 extern "kernel32.dll" "GetFinalPathNameByHandleW" fn __final_path(h int, buf ptr, n, flags int) i32
 
+// Whether an error that leaves main is shown with its place: `lychee run` and `lychee test` ask for it.
+fn __os_main_place() bool { return (__os_env("LYCHEE_TRACE") or "") != "" }
+
 fn __os_name() str {
 	return "windows"
 }

@@ -445,9 +445,40 @@ fn __dyn_shown(v Dyn, name str) ?str {
 	return __dyn_show(v, name)
 }
 
-fn __dyn_is(v Dyn, kind int, text str) bool { return v.kind == kind && v.text == text }
+fn __dyn_is(v Dyn, kind int, text str) bool { return v.kind == kind && (v.text == text || kind == __DYN_NUMBER && __dyn_equal(v.text, text)) }
 
-fn __dyn_same(a, b Dyn) bool { return a.kind == b.kind && __dyn_text(a) == __dyn_text(b) }
+// Two numbers as they were written: 1.50 and 1.5 are the same, 1e3 and 1000 too.
+fn __dyn_equal(a, b str) bool {
+	x := parse_float(a) or return false
+	y := parse_float(b) or return false
+	if x != y { return false }
+	// Whole numbers that a float cannot tell apart.
+	m := parse_int(a) or return true
+	n := parse_int(b) or return true
+	return m == n
+}
+
+// Whether two values say the same: numbers by their value, the fields of an object in any order.
+fn __dyn_same(a, b Dyn) bool {
+	if a.kind == __DYN_LIST && b.kind == __DYN_LIST {
+		xs := a.list or []
+		ys := b.list or []
+		if len(xs) != len(ys) { return false }
+		for i, x in xs { if !__dyn_same(x, ys[i]) { return false } }
+		return true
+	}
+	if a.kind == __DYN_OBJECT && b.kind == __DYN_OBJECT {
+		xs := a.fields or {}
+		ys := b.fields or {}
+		if len(xs) != len(ys) { return false }
+		for k, x in xs {
+			y := ys[k] or return false
+			if !__dyn_same(x, y) { return false }
+		}
+		return true
+	}
+	return __dyn_is(a, b.kind, b.text)
+}
 
 fn __dyn_len(v Dyn, name str) int {
 	if v.kind == __DYN_TEXT { return len(v.text) }

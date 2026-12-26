@@ -185,6 +185,7 @@ fn front(path str, job LycJob, clock Clock) ?lower.Cx {
 			if len(diags) == 0 { return cx }
 		}
 	}
+	if len(r.diags) > 0 { diags = server.with_others(r.diags, path, mode, std()) }
 	if job.many { println("errors") }
 	if h := job.heard { append(h.diags, diags...) } else { lyc_report(diags, job.json) }
 	return none

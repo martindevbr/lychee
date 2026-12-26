@@ -6,6 +6,13 @@ fn expr(p Parser) !Expr {
 		t := tok(p)
 		if eat_kw(p, "or") {
 			at := tok(p)
+			if at_sym(p, '{') && statements_next(p) {
+				d := Diag{file: p.file, line: t.line, col: t.col, code: "E001", msg: "a block cannot follow `or`", fix: "write `catch _ { ... }` for a call that may fail"}
+				if !p.recover { fail fail_at(p, d.line, d.col, d.msg, d.fix) }
+				append(p.skipped, d)
+				e = node(p, t, ExCatch(e, "_", block(p)?))
+				continue
+			}
 			if is_kw(p, "break") || is_kw(p, "continue") || is_kw(p, "return") || is_kw(p, "fail") {
 				s := stmt(p)?
 				return node(p, t, ExOr(e, node(p, at, ExLeave(s))))
@@ -22,6 +29,15 @@ fn expr(p Parser) !Expr {
 			return e
 		}
 	}
+}
+
+// Whether the `{` here opens statements and no map.
+fn statements_next(p Parser) bool {
+	i := p.i + 1
+	while p.toks[i].kind == TK_NL || p.toks[i].kind == TK_COMMENT { i += 1 }
+	t := p.toks[i]
+	if t.kind == TK_KW { return t.text != "true" && t.text != "false" && t.text != "none" }
+	return t.kind == TK_IDENT && (is(p.toks[i + 1], "(") || is(p.toks[i + 1], ":=") || is(p.toks[i + 1], "=")) && !contains(["str", "int", "byte", "float"], t.text)
 }
 
 // How strongly the binary operator at a token binds, or -1 when there is none.

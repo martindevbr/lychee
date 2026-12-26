@@ -127,7 +127,7 @@ trap: stack overflow in walk
   at main (tree.lych:30)
 ```
 
-An error that `main() !` does not handle prints `error: message`, then where `main` received it, and exits with code 1. Assertions outside tests stop the program the same way.
+An error that `main() !` does not handle prints `error: message` and exits with code 1. Under `lychee run`, `lychee test` and `lychee dev` the lines below it say where `main` received it; for a built program `LYCHEE_TRACE=1` in the environment adds them (up to 0.48 it always printed them; a program for WebAssembly or a chip still does). Assertions outside tests stop the program the same way.
 
 The trace costs nothing while the program runs. The compiler writes a table into the executable (function code ranges, frame sizes, the line of each call) that only the error path reads; it adds about 4 KB to a hello world.
 
@@ -226,7 +226,7 @@ r = http_fetch("DELETE", "https://api.example.com/items/7", h, "")?
 - `http_try` repeats after an error of the network, 429, 500, 502, 503 and 504. It waits half a second, then about twice as long each time up to 20 s, partly by chance, or as long as `Retry-After` says, in seconds or as a date; when that is more than 60 s it does not wait and gives the answer. The last answer or error is the result. A POST or PATCH without a header `Idempotency-Key` is repeated only when no connection could be opened, or after 429 or 503 with `Retry-After`. An empty key is none. Errors of the certificate and of the request itself are not repeated.
 - Bodies come with `Content-Length`, chunked transfer encoding, or up to the end of the connection. `HEAD`, 204 and 304 answers have no body. 1xx answers before the real one are skipped.
 - Redirects (301, 302, 303, 307, 308) are followed up to 10 times; then the call fails with `too many redirects`. A 303, and a 301 or 302 answer to a POST, continue as a GET without a body. When the host, the port or the scheme changes, only these headers of the program go along: `Accept` and `Accept-*`, `Cache-Control`, `Pragma`, `Content-Type`, `-Length`, `-Encoding`, `-Language`, `Range`, `User-Agent`. All others (`Authorization`, `Cookie`, `X-Api-Key`, ...) may hold a secret and stay behind; the body goes along with a 307 or 308.
-- Connections are kept open after a response and used again by the next request to the same scheme, host and port; up to 16 stay open. A kept connection that the server closed in the meantime is replaced without an error. A `POST`, a `PATCH` or another method that must not arrive twice, without a header `Idempotency-Key`, is never sent again by the client itself and takes a new connection each time, also after a redirect. A kept connection with unread bytes is not used again. Resolved names are kept for a minute.
+- Connections are kept open after a response and used again by the next request to the same scheme, host and port; up to 16 stay open. A kept connection that the server closed in the meantime is replaced without an error. A `POST`, a `PATCH` or another method that must not arrive twice, without a header `Idempotency-Key`, is never sent again by the client itself and takes a new connection each time, also after a redirect; over https that is a new handshake each time. A kept connection with unread bytes is not used again. Resolved names are kept for a minute.
 - The default time limit is 30 seconds. `http_timeout(0)` waits without a limit.
 - `https` checks the server's certificate: on Windows SChannel does it against the system's trusted roots; on Linux the client in std/tls does it against the system's bundle (see [LINUX.md](LINUX.md)).
 - The client asks for gzip and unpacks it, 100 MB at most; `content-encoding` and `content-length` are then gone from `headers`. A request that sets `Accept-Encoding` or `Range` itself gets the bytes as they came.
@@ -757,7 +757,7 @@ sleep(ms int)
 random(n int) int             0 to n-1, not for cryptography
 floor(x) ceil(x) round(x)     float to int
 fmt(x float, decimals int) str
-repeat(s str, n int) str      pad_left(s, width) str      pad_right(s, width) str
+repeat(s str, n int) str      pad_left(s, width) str      pad_right(s, width) str      pad_left(s, width, "0") with another character
 live_objects() int            heap objects alive now
 ```
 
@@ -1097,6 +1097,7 @@ sqrt(x float) float   parse_float(s str) !float
 floor(x float) int   ceil(x float) int   round(x float) int     round: a half goes away from zero
 fmt(x float, decimals int) str      fixed decimals: fmt(3.14159, 2) is "3.14"
 random(n int) int                   0 to n-1, each as likely     random_float() float in [0, 1)     random_seed(n int)
+call or none                        an optional: `if n := parse_int(s) or none { }`; a ?T stays a ?T
 error_of(call) ?str                 the message of the error of a call, or none
 has(m, key) bool   delete(m, key)   keys(m) []K     maps
 bytes(s str) []byte                 mutable copy of a string
@@ -1695,5 +1696,5 @@ Forms of other languages with one obvious meaning are accepted; [the table](#cha
 | `xs + ys` on lists | `for y in ys { append(xs, y) }`, on a copy `xs[..]` when xs has to stay as it is |
 | `make([][]int, n, row)` | `map(make([]int, n), _ => row[..])`: a list for each place, not one n times |
 | `x := 1` twice in one block | second time `x = 2` |
-| ignoring a fallible call | add `?`, `or default`, or `catch e { }` |
+| ignoring a fallible call | add `?`, `or default`, `or none`, or `catch e { }` |
 | `maybe?` on an optional | `maybe or default`, or `if v := maybe { }` |
