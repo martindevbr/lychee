@@ -323,14 +323,15 @@ fn __sys_14(how, new, old, d, e, f int) int {
 	return 0 - r
 }
 
-// Takes away a signal that waits, without waiting for one.
+// Takes away a signal that waits, without waiting for one, and gives its number. info stays as it is.
 fn __sys_128(set, info, ts, d, e, f int) int {
 	at := __mac_own()
 	__st(at, 0)
 	__c_sigpending(at)
 	__st(at, __ld(at) & __ld(set))
 	if __ld(at) == 0 { return -11 }
-	return 0 - __c_sigwait(at, at + 8)
+	if __c_sigwait(at, at + 8) != 0 { return -11 }
+	return __mac_ld4(at + 8)
 }
 
 // A descriptor that can be read when a child has ended, or when SIGUSR2 has come: a pipe, into which the handler writes.

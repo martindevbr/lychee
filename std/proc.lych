@@ -37,7 +37,8 @@ fn proc_start(cmd []str, o RunOptions) !Proc {
 // Runs a program in the place of this one and gives its exit code: with the terminal, the input and the outputs of this
 // program, no shell, and dir, env and without of RunOptions. The two end together: SIGTERM, SIGINT and SIGHUP that this
 // program gets go to that one, whose end is then waited for, and it is ended when this program is killed (not on macOS).
-// What it has started on its own to go on living does so.
+// What it has started on its own to go on living does so. The signals are for the main thread and one program at a time;
+// other threads may call it for the exit code. Ctrl+C is not passed on: the terminal sends it to both.
 fn proc_run(cmd []str, o RunOptions) !int {
 	if o.output != "" || o.memory != 0 || o.joined || o.leaves || o.detached || o.lines {
 		fail "proc_run takes dir, env and without: use run or proc_start for the others"

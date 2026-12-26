@@ -345,8 +345,9 @@ fn __os_run(argv, env []str, o RunOptions, out, err []byte, st []int) int {
 // to stop goes on to that one, except Ctrl+C, which the terminal sends to both. Should this one be killed, the kernel ends
 // that one (PR_SET_PDEATHSIG); macOS has nothing like it. Returns what __os_run does, st[2] is 1 when it cannot start.
 //
-// The signals, with the end of a child, are blocked and then waited for, so nothing has to look again and again. This
-// system thread lasts as long as the wait: the kernel counts by the thread that has forked.
+// The signals are blocked and read from a descriptor, and another one tells the end of the program. SIGCHLD would not do:
+// of two that come together the kernel keeps one, and of two threads here one would wait for ever. This system thread
+// lasts as long as the wait: the kernel counts by the thread that has forked.
 fn __os_run_tied(argv, env []str, o RunOptions, st []int) int {
 	fault := __pipe()
 	if len(fault) == 0 {
@@ -358,8 +359,12 @@ fn __os_run_tied(argv, env []str, o RunOptions, st []int) int {
 	paths := __addresses(files)
 	envp := __env_list(env)
 	me := __os_pid()
-	// SIGHUP, SIGINT, SIGTERM, SIGCHLD
-	set := [1 | 1 << 1 | 1 << 14 | 1 << 16]
+	// Who starts this program may have SIGCHLD ignored, and then no exit code is kept.
+	act := make([]int, 4)
+	was := make([]int, 4)
+	__syscall(13, 17, __buf(__addr(act)), __buf(__addr(was)), 8, 0, 0)
+	// SIGHUP, SIGINT, SIGTERM
+	set := [1 | 1 << 1 | 1 << 14]
 	old := [0]
 	__syscall(14, 0, __buf(__addr(set)), __buf(__addr(old)), 8, 0, 0)
 	pid := __syscall(57, 0, 0, 0, 0, 0, 0)
@@ -367,6 +372,7 @@ fn __os_run_tied(argv, env []str, o RunOptions, st []int) int {
 		__syscall(157, 1, 9, 0, 0, 0, 0)
 		// It may have ended before that.
 		if __syscall(110, 0, 0, 0, 0, 0, 0) != me { __syscall(60, 127, 0, 0, 0, 0, 0) }
+		if was[0] == 1 { __syscall(13, 17, __buf(__addr(was)), 0, 8, 0, 0) }
 		__syscall(14, 2, __buf(__addr(old)), 0, 8, 0, 0)
 		__child_place(o.dir, 0, fault[1])
 		__exec(paths, args, __buf(__addr(envp)), fault[1])
@@ -380,25 +386,38 @@ fn __os_run_tied(argv, env []str, o RunOptions, st []int) int {
 // Waits for the program, and passes the signals of the set on to it.
 fn __tied_wait(pid int, set []int) int {
 	status := make([]int, 1)
-	// struct siginfo: the signal, then who sent it, at +8: the kernel (128) or a program (0 and below)
-	info := make([]int, 16)
-	from := __os_ticks()
+	// signalfd4 with SFD_CLOEXEC | SFD_NONBLOCK, and pidfd_open, which Linux has since 5.3.
+	asked := __syscall(289, -1, __buf(__addr(set)), 8, 526336, 0, 0)
+	over := __syscall(434, pid, 0, 0, 0, 0, 0)
+	// struct pollfd: descriptor, then POLLIN in the upper half. A negative one is passed over.
+	fds := [(over & 0xFFFFFFFF) | 1 << 32, (asked & 0xFFFFFFFF) | 1 << 32]
+	limit := -1
+	if over < 0 || asked < 0 { limit = 50 }
+	// struct signalfd_siginfo: the signal, at +8 who sent it: the kernel (128) or a program (0 and below)
+	info := make([]byte, 128)
+	at := __buf(__addr(info))
+	code := -1
 	while true {
+		// WNOHANG
 		r := __syscall(61, pid, __buf(__addr(status)), 1, 0, 0, 0)
-		if r == pid { return __exit_status(status[0] & 0xFFFFFFFF) }
-		if r < 0 && r != -4 { return -1 }
-		info[1] = 0
-		sig := __syscall(128, __buf(__addr(set)), __buf(__addr(info)), 0, 8, 0, 0)
-		if sig == 1 || sig == 2 || sig == 15 {
-			w := __stop_word()
-			if __ld(w + 8) != 0 { __st(w, 1) }
-			if sig != 2 || info[1] & 0xFFFFFFFF != 128 { __syscall(62, pid, sig, 0, 0, 0, 0) }
-		} else if sig == -11 {
-			// macOS only says what is there already.
-			if __os_ticks() - from < 2000 { __os_sleep(2) } else { __os_sleep(20) }
+		if r == pid { code = __exit_status(status[0] & 0xFFFFFFFF) }
+		if r != 0 && r != -4 { break }
+		__poll(__buf(__addr(fds)), 2, limit)
+		if asked >= 0 && __syscall(0, asked, at, 128, 0, 0, 0) == 128 {
+			sig := __ld(at) & 0xFFFFFFFF
+			__tied_pass(pid, sig, sig == 2 && __ld(at + 8) & 0xFFFFFFFF == 128)
 		}
 	}
-	return -1
+	if over >= 0 { __os_close(over) }
+	if asked >= 0 { __os_close(asked) }
+	return code
+}
+
+// Passes a signal on, which `both` have got already when the terminal sent it.
+fn __tied_pass(pid, sig int, both bool) {
+	w := __stop_word()
+	if __ld(w + 8) != 0 { __st(w, 1) }
+	if !both { __syscall(62, pid, sig, 0, 0, 0, 0) }
 }
 
 // ---- start, wait_proc and kill ----
