@@ -1,0 +1,159 @@
+// The program and each of its packages, looked at together.
+
+import "../check"
+import "../load"
+import "../syntax"
+import "../tree"
+
+struct Found {
+	look Look
+	// the packages: the bit of names[i] is 1 << i
+	names []str
+	// where the program starts
+	roots []int
+	fold bool
+}
+
+// tests: the tests are what runs. packages: per file the path of its package or "" (load.packages_of). fold: as in covers.
+fn found(prog tree.TProg, packages []str, tests bool, fold bool) Found {
+	names := make([]str, 0)
+	bits := make([]int, 0)
+	for p in packages {
+		if p == "" {
+			append(bits, 0)
+			continue
+		}
+		if !contains(names, p) { append(names, p) }
+		for i, n in names {
+			// Those after the 62nd share a bit, and so each other's powers.
+			if n == p { append(bits, 1 << min(i, 61)) }
+		}
+	}
+	while len(bits) < len(prog.files) { append(bits, 0) }
+	return Found{look: look(prog, bits), names: names, roots: _starts(prog, bits, tests), fold: fold}
+}
+
+// The tests, or `main`, or without one every function of the program's own files.
+fn _starts(prog tree.TProg, bits []int, tests bool) []int {
+	entry := make([]int, 0)
+	every := make([]int, 0)
+	for i, f in prog.funcs {
+		if prog.trusted[f.file] || bits[f.file] != 0 { continue }
+		if (!tests && f.name == "main") || (tests && f.is_test) { append(entry, i) }
+		if !f.is_test { append(every, i) }
+	}
+	if len(entry) > 0 || tests { return entry }
+	return every
+}
+
+// The lines of `lychee can`: the program, then each package.
+fn text(f Found, every bool) str {
+	out := lines("", reaches(f.look, f.roots, 0), every)
+	for i, n in f.names { append(out, lines("${n} ", reaches(f.look, f.roots, 1 << min(i, 61)), every)...) }
+	return join(out, "\n") + "\n"
+}
+
+// Whether the program reaches anything at all, also through what the library does for itself.
+fn any_power(f Found) bool {
+	return any(f.roots, r => len(f.look.powers[r]) > 0)
+}
+
+// The errors of a program that does more than its project allows. A test may do what it likes, and its
+// packages what is allowed them.
+fn excess(f Found, limits []load.Limit, tests bool) []syntax.Diag {
+	out := make([]syntax.Diag, 0)
+	if !tests { append(out, beyond("", reaches(f.look, f.roots, 0), limits, f.fold)...) }
+	for i, n in f.names { append(out, beyond(n, reaches(f.look, f.roots, 1 << min(i, 61)), limits, f.fold)...) }
+	return out
+}
+
+// Where a program is for a system on which nothing is compared while it runs, what is not known before is
+// an error.
+fn unseen(f Found, limits []load.Limit, tests bool) []syntax.Diag {
+	out := make([]syntax.Diag, 0)
+	for i, n in append([""], f.names...) {
+		if i == 0 && tests { continue }
+		own := filter(limits, l => l.who == n)
+		bit := 0
+		if i > 0 { bit = 1 << min(i - 1, 61) }
+		for o in reaches(f.look, f.roots, bit) {
+			if len(own) == 0 || o.kind == CLOCK || o.kind == RANDOM || _allowed(own, o.kind, o.target, f.fold) != LATER { continue }
+			word := KINDS[o.kind]
+			append(out, syntax.Diag{file: o.file, line: tree.pos_line(o.pos), col: tree.pos_col(o.pos), code: "E055", msg: "what ${o.chain} reaches is only known when it runs, and this system does not compare it with the limits then", fix: "name it in the program, or in lychee.mod: allow ${trim("${n} ${word}")} *"})
+		}
+	}
+	return out
+}
+
+// ---- a package by itself ----
+
+// What the functions of the files in a directory can do, and `generic` besides.
+fn of_files(prog tree.TProg, dir str, generic []Reach) []Reach {
+	roots := make([]int, 0)
+	for i, f in prog.funcs {
+		// A `main` never runs where others import the file.
+		if !f.is_test && f.name != "main" && starts_with(replace(prog.files[f.file], "\\", "/"), dir + "/") { append(roots, i) }
+	}
+	return append(reaches(look(prog, make([]int, len(prog.files))), roots, 0), generic...)
+}
+
+// The generic functions of the user's files that nobody calls have no typed body: what they name counts,
+// with targets that are not known.
+fn generics(prog check.Program, typed tree.TProg) []Reach {
+	c := look(typed, make([]int, len(typed.files)))
+	made := {}
+	for g in typed.funcs { made[split(g.name, "[")[0]] = true }
+	out := make([]Reach, 0)
+	for f in prog.funcs {
+		if prog.trusted[f.file] || f.is_test || len(f.tparams) == 0 || has(made, f.name) { continue }
+		for w in _words_of(prog.texts[f.file], tree.pos_line(f.pos)) {
+			i := c.index[w] or -1
+			if i < 0 { continue }
+			for p in c.powers[i] {
+				if p.kind == OWN { continue }
+				append(out, Reach{kind: p.kind, target: Target{text: "*"}, chain: "${f.name} > ${w}", file: prog.files[f.file], pos: f.pos})
+			}
+		}
+	}
+	return out
+}
+
+// The names in a function that begins on a line, up to the `}` at the start of one.
+fn _words_of(text str, line int) []str {
+	out := make([]str, 0)
+	for i, s in split(text, "\n") {
+		if i + 1 < line { continue }
+		word := ""
+		for c in s + " " {
+			if is_letter(c) || is_digit(c) || c == '_' { word += chr(c) } else {
+				if word != "" && !contains(out, word) { append(out, word) }
+				word = ""
+			}
+		}
+		if starts_with(s, "}") || (i + 1 == line && ends_with(trim(s), "}")) { break }
+	}
+	return out
+}
+
+// Each target once.
+fn once(all []Reach) []Reach {
+	seen := make(map[str]bool)
+	return filter(all, o => {
+		key := "${o.kind} ${o.target.whole} ${o.target.text}"
+		if has(seen, key) { return false }
+		seen[key] = true
+		return true
+	})
+}
+
+// The lines of `after` with something that `before` does not cover: both as `kind target`, with or without
+// a comment.
+fn more(before []str, after []str) []str {
+	had := map(before, x => load.parse_limit(x) or load.Limit{kind: "nothing"})
+	return filter(after, x => {
+		if starts_with(x, "unknown ") { return !contains(before, x) }
+		l := load.parse_limit(x) or load.Limit{kind: "nothing"}
+		kind := kind_of(l.kind)
+		return any(l.targets, t => _allowed(had, kind, Target{text: t, whole: true}, false) != YES)
+	})
+}

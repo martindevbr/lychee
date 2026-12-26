@@ -99,10 +99,19 @@ struct Held {
 	code []native.Gen
 }
 
+// The same job once more, with something added to its mode.
+fn again(job LycJob, more int) LycJob {
+	kept := job.kept
+	// The library is another one then, so what was read of it for other programs does not fit.
+	if more != load.PACKAGE { kept = {} }
+	return LycJob{mode: job.mode + more, json: job.json, many: job.many, tests: job.tests, kept: kept, last: job.last, lines: job.lines, library: job.library, gave: job.gave, heard: job.heard}
+}
+
 // Loads and checks a program and gathers what the back end needs to know about it. Reports
 // its errors on standard error and returns none when it has any.
 fn front(path str, job LycJob, clock Clock) ?lower.Cx {
 	mode := job.mode
+	limits := limits_for(path, job) or return none
 	r := load.load_kept(path, mode, std(), job.kept)
 	if h := job.last { append(h.loaded, r) }
 	step(clock, "load")
@@ -121,13 +130,20 @@ fn front(path str, job LycJob, clock Clock) ?lower.Cx {
 				return none
 			}
 		}
-		r.prog.errors_only = std() == "" && load.errors_only(r.prog, mode)
+		r.prog.errors_only = std() == "" && len(limits) == 0 && load.errors_only(r.prog, mode)
 		out := check.check(r.prog)
 		if h := job.last { append(h.outs, out) }
 		if h := job.heard { append(h.files, keys(r.prog.embeds)...) }
 		step(clock, "check")
 		diags = out.diags
-		if mode & load.PACKAGE == 0 && load.needs_package(path, r.prog, diags) { return front(path, LycJob{mode: mode + load.PACKAGE, json: job.json, many: job.many, tests: job.tests, kept: job.kept, last: job.last, heard: job.heard, library: job.library, gave: job.gave}, clock) }
+		if mode & load.PACKAGE == 0 && load.needs_package(path, r.prog, diags) { return front(path, again(job, load.PACKAGE), clock) }
+		if len(diags) == 0 {
+			if mode & load.LIMIT != 0 { bind_limits(r.prog, out.prog, limits, mode) } else if len(limits) > 0 {
+				b := bounds(r.prog, out.prog, limits, mode)
+				if b.again { return front(path, again(job, load.LIMIT), clock) }
+				diags = b.diags
+			}
+		}
 		if len(diags) == 0 {
 			if o := job.tests {
 				if o.coverage { cover(r.prog, out.prog) }
@@ -152,7 +168,7 @@ fn front(path str, job LycJob, clock Clock) ?lower.Cx {
 			}
 			if h := job.last { append(h.checked, cx) }
 			// Only now is it known that the program needs the C library.
-			if len(diags) == 0 && mode & load.LINUX != 0 && mode & load.CLIB == 0 && cx.outside { return front(path, LycJob{mode: mode + load.CLIB, json: job.json, many: job.many, tests: job.tests, last: job.last, lines: job.lines}, clock) }
+			if len(diags) == 0 && mode & load.LINUX != 0 && mode & load.CLIB == 0 && cx.outside { return front(path, again(job, load.CLIB), clock) }
 			cx.clib = mode & load.CLIB != 0
 			if mode & load.LIB != 0 {
 				cx.library = library_of(r.prog, path, job.library)
@@ -527,10 +543,11 @@ fn lyc_main(o Args) int {
 	if o.cmd == "fmt" { return fm_command(o.rest, o.json) }
 	if o.cmd == "upgrade" { return up_command(o.rest) }
 	if o.cmd == "wire" { return wire_command(o) }
+	if o.cmd == "can" { return can_command(o) }
 	if o.cmd == "flash" { return flash_command(o) }
 	if o.cmd == "monitor" { return monitor_command(o.rest) }
 	if o.cmd == "new" { return nw_command(o.rest) }
-	if o.cmd == "add" || o.cmd == "get" { return load.command(o.cmd, o.rest) }
+	if o.cmd == "add" || o.cmd == "get" { return load.command(o.cmd, o.rest, package_look()) }
 	if !contains(["build", "run", "dev", "replay", "profile", "test", "check", "summary", "dump", "ir", "opt", "homes", "code", "map"], o.cmd) {
 		print_err("${usage()}\n")
 		if o.cmd == "" || o.cmd == "help" || o.cmd == "--help" { return 0 }

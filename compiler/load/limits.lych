@@ -1,0 +1,121 @@
+// The `allow` lines of lychee.mod: what a program and its packages may reach at most.
+//
+//	allow net api.example.com
+//	allow read config.txt data       // main > load, main.lych:12
+//	allow github.com/user/csv nothing
+
+import "../paths"
+
+struct Limit {
+	// the path of a package, or "" for the program
+	who str
+	// one of LIMIT_KINDS, or "nothing"
+	kind str
+	// "*" alone for any
+	targets []str
+	// as it stands in the file
+	line str
+}
+
+const LIMIT_KINDS = "read write net serve run env lib device"
+
+// A line `allow ...` without its first word. Fails with what is wrong with it.
+fn parse_limit(text str) !Limit {
+	w := _limit_words(text)?
+	l := Limit{line: trim(text), targets: []}
+	if len(w) > 0 && is_package(w[0]) {
+		l.who = w[0]
+		w = w[1..]
+	}
+	if len(w) == 0 { fail "expected `allow kind target`, as in `allow net api.example.com`" }
+	l.kind = w[0]
+	if l.kind == "nothing" && len(w) == 1 { return l }
+	if !contains(split(LIMIT_KINDS, " "), l.kind) { fail "unknown kind '${l.kind}' behind `allow`: write read, write, net, serve, run, env, lib, device or nothing" }
+	for t in w[1..] { append(l.targets, _limit_target(l.kind, t)?) }
+	if len(l.targets) == 0 || contains(l.targets, "*") { l.targets = ["*"] }
+	return l
+}
+
+// The words of a line up to ` //`; quotes keep a name with spaces together.
+fn _limit_words(text str) ![]str {
+	out := make([]str, 0)
+	i := 0
+	while i < len(text) {
+		if text[i] == ' ' || text[i] == '\t' {
+			i += 1
+			continue
+		}
+		if starts_with(text[i..], "//") { break }
+		end := i
+		if text[i] == '"' {
+			end = i + 1
+			while end < len(text) && text[end] != '"' { end += 1 }
+			if end == len(text) { fail "a quote has no end" }
+			append(out, text[i + 1..end])
+			i = end + 1
+			continue
+		}
+		while end < len(text) && text[end] != ' ' && text[end] != '\t' { end += 1 }
+		append(out, text[i..end])
+		i = end
+	}
+	return out
+}
+
+fn _limit_target(kind str, t str) !str {
+	if t == "*" { return t }
+	if kind == "net" {
+		// An address says its host.
+		if contains(t, "://") { t = t[find(t, "://") + 3..] }
+		if contains(t, "/") { t = t[..find(t, "/")] }
+		t = lower(t)
+		inner := t
+		if starts_with(inner, "*.") { inner = inner[2..] }
+		if inner == "" || contains(inner, "*") { fail "'${t}' is no host: write a name such as api.example.com, or *.example.com for all below it" }
+		return t
+	}
+	if kind == "serve" {
+		parse_int(t) catch e { fail "'${t}' is no port: `allow serve 8080`" }
+		return t
+	}
+	if kind == "read" || kind == "write" || kind == "device" {
+		t = replace(t, "\\", "/")
+		for end in ["/**", "/*", "/"] {
+			if len(t) > len(end) && ends_with(t, end) { t = t[..len(t) - len(end)] }
+		}
+		if contains(t, "*") { fail "'${t}' is no path: name a file, or a directory for all that is in it" }
+		if starts_with(t, "~") { fail "'${t}': `~` belongs to the shell; write the whole path, or one from the directory in which the program is started" }
+		return paths.clean_path(t)
+	}
+	if contains(t, "*") { fail "'${t}': a * stands only alone, for any" }
+	return t
+}
+
+// Per file of a program the path of the package from git that it belongs to, or "".
+fn packages_of(files []str, cache str) []str {
+	if cache == "" { cache = cache_dir() }
+	home := replace(cache, "\\", "/")
+	if !ends_with(home, "/") { home += "/" }
+	out := make([]str, 0)
+	for f in files {
+		name := replace(f, "\\", "/")
+		at := find(name, "@")
+		if !starts_with(name, home) || at < 0 { append(out, "") } else { append(out, name[len(home)..at]) }
+	}
+	return out
+}
+
+// The project that a program belongs to when it sets limits, else none: that of the nearest lychee.mod at
+// or above the directory. Fails when that cannot be read, since it may set some.
+fn limits_at(dir str) !?Project {
+	root := find_root(dir)
+	if root == "" { return none }
+	p := load_project(root)?
+	if len(p.manifest.limits) == 0 { return none }
+	for l in p.manifest.limits {
+		if l.who != "" && !any(p.lock, x => x.path == l.who) && !any(p.manifest.requires, x => x.path == l.who) {
+			fail "`allow ${l.line}`: the project has no package '${l.who}'"
+		}
+	}
+	return p
+}

@@ -529,6 +529,21 @@ fn load_source_in(path str, src str, mode int, std_dir str, cache str) Loaded {
 	return load_source_kept(path, src, mode, std_dir, cache, {})
 }
 
+// Loads a file of a package as part of a project, whose lock says which other packages it gets.
+fn load_for(path str, mode int, std_dir str, p Project, cache str, kept map[str]Parse) Loaded {
+	l := start_with(std_dir, mode, none, kept)
+	l.pkg.read = true
+	l.pkg.project = p
+	l.pkg.cache = cache
+	if len(l.diags) > 0 { return Loaded{prog: l.prog, diags: l.diags} }
+	src := ld_read(path) catch e {
+		append(l.prog.files, path)
+		diag(l, path, tree.pos(1, 1), "E002", "cannot read file: ${e}", "")
+		return Loaded{prog: l.prog, diags: l.diags}
+	}
+	return ld_main(l, path, src, mode)
+}
+
 // The same for one of several programs, which share the parses of the library in `kept`.
 fn load_source_kept(path str, src str, mode int, std_dir str, cache str, kept map[str]Parse) Loaded {
 	l := start_with(std_dir, mode, none, kept)

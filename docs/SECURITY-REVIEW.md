@@ -18,6 +18,16 @@ Every check below is a program in this repository that anyone can run again. The
 | RSA | `tests/tools/diff_rsa.py`, `diff_rsa_checks.py`, both also with `--planted` | the machine code on random numbers and edges; whole signatures against `cryptography`, every bit changed, wrong paddings; that damaged code is noticed |
 | RSA, written by a reviewer who had no part in the code | `tests/tools/diff_rsa_edges.py`, `diff_rsa_forged.py`, both also with planted errors or without the new instructions | operands worked back from the results where carries and corrections happen; forgeries for the exponent 3, hostile keys and certificates, keys damaged in memory |
 
+## Limits of programs and packages: `allow` in lychee.mod
+
+What they are for and what goes past them: [CAPABILITIES.md](CAPABILITIES.md#what-this-does-not-protect-from).
+
+- **Two looks.** The compiler refuses what it knows to be too much. Its walk over the calls may miss something (a list that was changed after it was made, a function closed off in `own()` of `compiler/powers/doors.lych`), so in a program with limits every call of the library that takes a path, a host, a port, a program or a variable is compared again while it runs, whatever the compiler thought.
+- **Where.** `compiler/load/limited.lych` replaces those calls in the text of the library by those of `std/limits.lych`. Left out are the system layer, the certificates of the system, `/proc/self`, recording, and the folder for uploads. A test holds every `__os_` function that the library uses against the table; a place that has gone from the text is an error of the build.
+- **Paths** are compared after the system resolved them. What cannot be resolved is refused: a link to nothing, on Windows `\\?\`, streams (`a:b`), devices (`nul`, `com1`), and names that end in a dot or a space and do not exist yet. Within limits links are neither moved nor copied.
+- **Packages** have a copy of each function that they reach the system through, in which their number stands. Nothing is passed along or kept per thread, so no call can lose it.
+- **Known gaps:** a link changed between the look and the use, hard links, the addresses behind a name, the PATH under which a program is found.
+
 ## Raw memory
 
 User code has no pointers and every index is checked. The standard library reaches memory through intrinsics (`__ld`, `__st`, `__copy` and others) that nothing checks in a native program, so a mistake there breaks the promise for everybody.
