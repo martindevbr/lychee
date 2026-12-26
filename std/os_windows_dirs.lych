@@ -192,3 +192,38 @@ fn __leads_to(name str, h int, last bool) bool {
 }
 
 extern "kernel32.dll" "GetFileInformationByHandle" fn __file_id(h int, out ptr) i32
+
+// Where replace_file writes: the file that a path leads to through all links. Or behind `why` the reason that it
+// cannot.
+fn __os_target(path str, why []str) str {
+	h := __open_there(__wide_name(path), 0, 33554432)
+	if h == -1 {
+		if __os_kind(path) == 3 { append(why, "it is a link to something that is missing") }
+		return path
+	}
+	// FILE_TYPE_DISK
+	kind := GetFileType(h)
+	__close_handle(h)
+	if kind != 1 { append(why, "it is ${{2: "a device", 3: "a pipe"}[kind] or "something else"}, no file") } else if __os_dir_there(path) { append(why, "it is a directory, no file") }
+	p := __os_full(path)
+	if p == "" {
+		if __os_kind(path) == 3 { append(why, "it is a link, and what it leads to is not there now") }
+		p = path
+	}
+	if len(why) > 0 { return p }
+	// DELETE: the new file gets the same permissions, so without this right it could not be removed either when the
+	// system refuses. ERROR_ACCESS_DENIED is also the answer while another save takes the place.
+	end := __os_ticks() + 2000
+	while true {
+		h = __create_file(__wide_name(p), 0x10000, 7, 0, 3, 128, 0)
+		if h != -1 {
+			__close_handle(h)
+			return p
+		}
+		if __last_err() != 5 { return p }
+		if __os_ticks() >= end { break }
+		__os_sleep(5)
+	}
+	append(why, "its permissions do not let this user delete it")
+	return p
+}

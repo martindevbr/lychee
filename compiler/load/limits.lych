@@ -56,7 +56,7 @@ const _AMOUNTS = "`allow time 60s` or `allow memory 500MB`"
 fn is_amount(l Limit) bool { return l.kind == "time" || l.kind == "memory" }
 
 // The milliseconds or bytes of `60s` or `500MB`.
-fn amount(kind str, text str) !int {
+fn amount(kind, text str) !int {
 	units := {"ms": 1, "s": 1000, "m": 60000, "h": 3600000}
 	if kind == "memory" { units = {"KB": 1 << 10, "MB": 1 << 20, "GB": 1 << 30} }
 	at := 0
@@ -122,7 +122,7 @@ fn _limit_words(text str, quoted []bool) ![]str {
 	return out
 }
 
-fn _limit_target(kind str, t str) !str {
+fn _limit_target(kind, t str) !str {
 	if t == "*" { return t }
 	if kind == "net" {
 		// An address says its host.
@@ -189,7 +189,7 @@ fn _line_of(root str, l Limit) int {
 }
 
 // A file of the project, from here when it is here or below.
-fn _shown(root str, name str) str {
+fn _shown(root, name str) str {
 	path := paths.clean_path(paths.px_join(root, name))
 	here := paths.clean_path(full_path(".") or ".") + "/"
 	if starts_with(path, here) { return path[len(here)..] }
@@ -198,7 +198,7 @@ fn _shown(root str, name str) str {
 
 // What load_project or limits_at said, at its place: the line that the text names, and in it what stands in
 // quotes.
-fn project_diag(root str, why str) syntax.Diag {
+fn project_diag(root, why str) syntax.Diag {
 	d := syntax.Diag{file: _shown(root, "lychee.mod"), line: 1, col: 1, code: "E002", msg: why, fix: "correct that line"}
 	name := "lychee.mod"
 	if starts_with(why, "lychee.lock: ") {
