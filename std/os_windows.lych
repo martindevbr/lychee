@@ -176,13 +176,14 @@ fn __os_dll_fault(record int, sp int, ctx int, search int) int {
 	advice := ""
 	if code == 3221225477 {
 		kind := __ld(record + 32)
-		what = "access to memory that does not exist, "
+		what = "memory that does not exist"
 		if kind == 1 && __in_image(__ld(record + 40)) {
-			what = "access to a constant of the program, "
+			what = "a constant of the program"
 			advice = "; a text literal cannot be written into: use make([]byte, n)"
 		}
-		if kind == 0 { what = what + "reading" } else if kind == 1 { what = what + "writing" } else { what = what + "running" }
-		what = "${what} at 0x${__hex_text(__ld(record + 40))}"
+		doing := "running"
+		if kind == 0 { doing = "reading" } else if kind == 1 { doing = "writing" }
+		what = "access to ${what}, ${doing} at 0x${__hex_text(__ld(record + 40))}"
 	}
 	name := make([]byte, 1024)
 	n := max(__mapped_name(-1, at, name, 1024), 0)

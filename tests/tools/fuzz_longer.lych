@@ -1,0 +1,212 @@
+// Random programs that make texts longer where they are, with and without the reuse of their memory
+// (compiler/lower/onto.lych).
+//
+//     lychee run tests/tools/fuzz_longer.lych [--seed N] [--programs N] [--against interp|check|wasm|chip|board|arm]
+//
+// Locals, fields, elements, keys and parameters get `+=` and its other forms. The old texts get other names, go
+// into lists, are cut into pieces, joined to themselves, changed by the parts of the statement, and end by
+// `return`, `fail` and the end of a block. The programs run as tests, where freed memory is overwritten and lost
+// objects are counted.
+import "../../tools/kit.lych"
+import "gen.lych"
+import "ways.lych"
+import "std/args"
+import "std/fs"
+
+struct Opts { seed ?int  programs ?int  against ?str }
+
+const _HEAD = "struct P { s str  xs []str  m map[str]str  n int  next ?P }
+fn page(s str, k int) P { return P{s: s, xs: [s, \"x\${k}\", s + \"-\"], m: {\"a\": s, \"key number two\": \"\${k}\"}, n: k} }
+fn plus(out str, s str) str { return \"\${out}\${s}\" }
+fn both(a str, b str) str {
+	if len(a) > 5000 { a = a[..9] }
+	a += b
+	b += \"b\"
+	return a + b
+}
+fn deep(out str, n int, s str) str {
+	if n <= 0 { return out + \".\" }
+	if len(out) > 6000 { return out[..30] }
+	out += \"<\${n}\"
+	out = deep(out, n - 1, s)
+	if n % 2 == 0 { return deep(out, n - 2, out[..1]) }
+	return deep(out, n - 3, s)
+}
+fn held(out str, p P) str {
+	was := out
+	out = out + p.s
+	if len(p.s) + len(was) < 5000 { p.s += was } else { p.s = p.s[..20] }
+	if p.n % 3 == 0 { return was }
+	return out
+}
+fn sure(s str, k int) !str {
+	if k % 5 == 1 { fail \"no \${k}\" }
+	return s + \"?\"
+}
+fn change(p P, k int) str {
+	p.s += \"c\${k}\"
+	p.xs[k % 3] += \"d\"
+	p.m[\"a\"] = \"new\"
+	return \"\${k}\"
+}
+fn tells(s str) str {
+	h := 7
+	for c in s { h = (h * 31 + int(c)) % 1000003 }
+	return \"\${len(s)}:\${h}\"
+}
+"
+
+struct Gen {
+	k int
+	// texts and structs with a name here
+	ss []str
+	ps []str
+	calls int
+	loops int
+}
+
+fn _new(g Gen, p str) str {
+	g.k += 1
+	return "${p}${g.k}"
+}
+
+fn _int(g Gen) str { return pick(["k", "${random(12)}", "len(${pick(g.ss)}) % 7", "${pick(g.ps)}.n", "-${random(999)}"]) }
+
+// A place that holds a text.
+fn _place(g Gen) str {
+	p := pick(g.ps)
+	return pick([pick(g.ss), pick(g.ss), pick(g.ss), "${p}.s", "${p}.xs[${pick(["0", "1", "k % 3"])}]", "${p}.m[\"a\"]", "${p}.m[\"key number two\"]"])
+}
+
+fn _text(g Gen, deep int) str {
+	a := _place(g)
+	if deep > 1 { return a }
+	b := _text(g, deep + 1)
+	return pick([a, a, a, "str(${_int(g)})", "\"${repeat("lit", random(9))}\"", "\"\"", "\",\"", "\"\${${_int(g)}}:\${${b}};\"", "(${a} + ${b})", "${a}[len(${a}) / 2..]", "${a}[..len(${a}) / 3]", "plus(${a}, ${b})", "both(${a}, ${b})", "deep(${a}, ${random(5)}, ${b})", "held(${a}, ${pick(g.ps)})", "change(${pick(g.ps)}, k)", "sure(${a}, ${_int(g)})?", "(sure(${a}, ${_int(g)}) or ${b})", "repeat(${a}[..min(len(${a}), 9)], ${pick(["3", "20"])})", "chr(65 + k)"])
+}
+
+fn _block(g Gen, ind int, out []str) {
+	ss := g.ss[..]
+	ps := g.ps[..]
+	for _ in 0..between(1, 5) { _stmt(g, ind, out) }
+	g.ss = ss
+	g.ps = ps
+}
+
+fn _longer(g Gen, a str) str {
+	t := _text(g, 0)
+	return pick(["${a} += ${t}", "${a} += ${t}", "${a} += ${_text(g, 1)} + ${t} + ${_text(g, 1)}", "${a} = ${a} + ${t}", "${a} = \"\${${a}}\${${_int(g)}}\${${t}}\"", "${a} = ${a} + ${a} + ${t}", "${a} = ${t} + ${a}", "${a} += \"a\" + ${_text(g, 1)} + str(k) + \"b\" + ${_text(g, 1)} + str(${_int(g)}) + ${t} + \"c\" + ${a} + \"d\"",
+		"${a} = plus(${a}, ${t})", "${a} = both(${a}, ${t})", "${a} = both(${t}, ${a})", "${a} = deep(${a}, ${random(6)}, ${t})", "${a} = held(${a}, ${pick(g.ps)})"])
+}
+
+// Texts that double at each turn must not fill the memory.
+fn _cut(put fn(str), a str) { put("if len(${a}) > 3000 { ${a} = ${a}[${pick(["..500", "2700..2990", "len(${a}) - 9..", "len(${a}) - 300.."])}] }") }
+
+fn _stmt(g Gen, ind int, out []str) {
+	put := (s str) => put_line(out, ind, s)
+	a := _place(g)
+	k := random(26)
+	if k < 11 {
+		put(_longer(g, a))
+		_cut(put, a)
+	} else if k < 13 {
+		x := _new(g, "s")
+		put("${x} := ${_text(g, 0)}")
+		append(g.ss, x)
+	} else if k == 13 {
+		put("${a} = ${_text(g, 0)}")
+		_cut(put, a)
+	} else if k == 14 {
+		x := _new(g, "p")
+		put("${x} := ${pick(["page(${_text(g, 1)}, k)", pick(g.ps)])}")
+		append(g.ps, x)
+	} else if k == 15 {
+		put("append(all, ${_text(g, 1)})")
+	} else if k == 16 {
+		put("${pick(g.ps)}.next = page(${a}, ${random(5)})")
+	} else if k == 17 {
+		x := _new(g, "q")
+		put("if ${x} := ${pick(g.ps)}.next {")
+		append(g.ps, x)
+		_block(g, ind + 1, out)
+		pop(g.ps)
+		put("}")
+	} else if k < 20 && ind < 5 {
+		put("if ${pick(["k % 2 == ${random(2)}", "len(${a}) > ${pick(["7", "8", "31", "100"])}", "ends_with(${a}, ${_text(g, 1)})"])} {")
+		_block(g, ind + 1, out)
+		if random(2) == 0 {
+			put("} else {")
+			_block(g, ind + 1, out)
+		}
+		put("}")
+	} else if k < 22 && g.loops < 2 {
+		i := _new(g, "i")
+		put("for ${i} in 0..${pick(["2", "5", "12"])} {")
+		g.loops += 1
+		put_line(out, ind + 1, "if len(all) > 400 { break }")
+		_block(g, ind + 1, out)
+		put_line(out, ind + 1, "${pick(g.ss)} += str(${i})")
+		g.loops -= 1
+		put("}")
+	} else if k == 22 && g.loops < 2 {
+		c := _new(g, "e")
+		put("for ${c} in ${pick(["${pick(g.ps)}.xs", "[${_text(g, 1)}, ${_text(g, 1)}]"])} {")
+		g.loops += 1
+		append(g.ss, c)
+		_block(g, ind + 1, out)
+		pop(g.ss)
+		g.loops -= 1
+		put("}")
+	} else if k == 23 {
+		put(pick(["if k == ${random(6)} { return ${_text(g, 0)} }", "if k == ${random(6)} { return ${pick(g.ss)} + ${_text(g, 1)} }", "if k == ${random(6)} { fail ${a} }"]))
+	} else if k == 24 && g.calls > 0 && g.loops == 0 {
+		x := pick(g.ss)
+		put("${x} += f${g.calls - 1}(${a}, k, ${pick(g.ps)}, all) catch e { ${pick(["e", "\"!\" + e", x])} }")
+		_cut(put, x)
+	} else {
+		put("println(tells(${a}), ${pick(g.ss)}[..min(len(${pick(g.ss)}), 0)], tells(${_text(g, 1)}))")
+	}
+}
+
+fn _program(n int) str {
+	out := [_HEAD]
+	for f in 0..n {
+		g := Gen{k: 1, ss: ["a", "s1", "t1"], ps: ["p", "p1"], calls: f, loops: 0}
+		append(out, "fn f${f}(a str, k int, p P, all []str) !str {")
+		append(out, "\ts1 := ${pick(["a", "\"\"", "\"start\"", "str(k)"])}\n\tt1 := p.s\n\tp1 := page(a, k)")
+		for _ in 0..between(6, 18) { _stmt(g, 1, out) }
+		append(out, "\tprintln(tells(a), tells(s1), tells(t1), tells(p.s), tells(p1.s))")
+		append(out, "\treturn ${pick(["s1", "s1 + t1", "a + \"end\"", "\"\${t1}\${k}\""])}\n}")
+	}
+	append(out, "test \"all\" {\n\tfor k in 0..6 {\n\t\tbefore := live_objects()\n\t\trun_all(k)\n\t\tassert live_objects() == before\n\t}\n}")
+	append(out, "fn run_all(k int) {\n\tall := []\n\tp := page(\"the text of the page \${k}\", k)\n\tq := p.s")
+	for f in 0..n {
+		append(out, "\tr${f} := f${f}(${pick(["q", "p.s", "\"lit\"", "\"made \${k}\""])}, k, p, all) catch e { e }\n\tprintln(tells(r${f}))")
+	}
+	append(out, "\tprintln(q)\n\tfor s in all { println(tells(s)) }\n\tprintln(tells(p.s), tells(p.xs[0]), tells(p.xs[1]), tells(p.xs[2]), tells(p.m[\"a\"]))\n}")
+	return join(out, "\n") + "\n"
+}
+
+fn main() ! {
+	o := args_as[Opts]("fuzz_longer [--seed N] [--programs N] [--against interp|check|wasm|chip|board|arm]")
+	seeded(o.seed)
+	other := Against{way: Native("onto"), words: "with and without texts that grow where they are"}
+	if a := o.against { other = against(a)? }
+	dir := make_temp_dir()?
+	path := dir + "/p.lych"
+	count := o.programs or 100
+	told := 0
+	for _ in 0..count {
+		src := _program(6)
+		write_file(path, src)?
+		x := start(ready(Native(""), path, dir + "/a", true)?, [], 60)?
+		b := ready(other.way, path, dir + "/b", true)?
+		y := start(b, [], 600)?
+		what := ""
+		if !same(x, y, b.joined) { what = "DIFFERENT" } else if x.code != 0 || contains(x.out, "leaked") { what = "BOTH FAIL" }
+		if what != "" { fail "${what}: program in ${keep_program("fuzz_longer", src)?}: ${difference(x, y)}\n${readable(x.out[max(0, len(x.out) - 300)..] + x.err)}" }
+		told += len(lines(x.out))
+	}
+	delete_tree(dir)?
+	println("${count} programs, ${told} lines: the same ${other.words}, nothing lost or used after it was freed")
+}

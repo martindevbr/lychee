@@ -8,6 +8,11 @@ struct LwReach {
 	work []int
 	// the function walked holds a list of constants
 	listed bool
+	// what onto.lych wants to know of it, and the functions used as values
+	grown int
+	handed []int
+	valued map[int]bool
+	longer bool
 }
 
 fn reach_expr(r LwReach, e tree.TE) {
@@ -21,6 +26,12 @@ fn reach_expr(r LwReach, e tree.TE) {
 	}
 	i := r.index[name] or -1
 	if i >= 0 { append(r.work, i) }
+	match e.k {
+		TeCall(_, args) {
+			if r.longer && name == "__map_set" && onto_map(args) != none { append(r.work, r.index["__onto"]) }
+		}
+		else { r.valued[i] = true }
+	}
 	// Lowering calls the second where the list takes the reference over.
 	if name == "__putr" { append(r.work, r.index["__putm"]) }
 }
@@ -28,7 +39,11 @@ fn reach_expr(r LwReach, e tree.TE) {
 // Marks the functions the program can reach from its entry point.
 fn reachable(cx Cx) []bool {
 	live := make([]bool, len(cx.prog.funcs))
-	r := LwReach{index: cx.index, work: []}
+	if len(cx.grown) == 0 {
+		cx.grown = make([]int, len(live))
+		for _ in live { append(cx.handed, []) }
+	}
+	r := LwReach{index: cx.index, work: [], handed: [], valued: cx.valued, longer: cx.longer}
 	for n in tree.lw_roots() {
 		if has(cx.index, n) { append(r.work, cx.index[n]) }
 	}
@@ -45,15 +60,23 @@ fn reachable(cx Cx) []bool {
 		}
 		from := len(r.work)
 		r.listed = false
-		tree.walk(r, cx.prog.funcs[i].body, (c, s) => { }, reach_expr)
+		r.grown = 0
+		r.handed = []
+		tree.walk(r, cx.prog.funcs[i].body, onto_stmt, reach_expr)
 		if here != "" && any(r.work[from..], x => contains(asked, x)) {
 			only_here(here, cx.prog.funcs[i].body)
 			while len(r.work) > from { pop(r.work) }
 			r.listed = false
-			tree.walk(r, cx.prog.funcs[i].body, (c, s) => { }, reach_expr)
+			r.grown = 0
+			r.handed = []
+			r.grown = 0
+			r.handed = []
+			tree.walk(r, cx.prog.funcs[i].body, onto_stmt, reach_expr)
 		}
 		cx.named[i] = r.work[from..]
 		cx.listed[i] = r.listed
+		cx.grown[i] = r.grown
+		cx.handed[i] = r.handed
 	}
 	return live
 }
