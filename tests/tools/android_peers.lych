@@ -179,6 +179,29 @@ fn before(t Trial, app, print str) ! {
 	wrong := 0
 	for i, b in made { if int(b) != i % 251 { wrong += 1 } }
 	check(t, "byte for byte", len(made) == 1300000 && wrong == 0, "${wrong} of ${len(made)} are wrong")
+	for i in 0..12 {
+		adb(["logcat", "-c"])
+		tap(t, ["Second page"])
+		sees(t, "loop ${i} second", "The second page")
+		back()
+		began := time_ms()
+		for n in 0..12 {
+			adb(["shell", "rm", "-f", "/data/local/tmp/ui.xml"])
+			told := adb(["shell", "uiautomator", "dump", "/data/local/tmp/ui.xml"])
+			seen := adb(["shell", "cat", "/data/local/tmp/ui.xml"])
+			good := contains(seen, "The page of the server")
+			println("loop ${i}.${n} ${time_ms() - began} ms good ${good} old ${contains(seen, "The second page")} len ${len(seen)}: ${trim(told)}")
+			if good { break }
+			if n == 5 || n == 11 { println(seen) }
+			if n == 8 {
+				picture(t, "loop-${i}")
+				adb(["shell", "input", "swipe", "500", "1500", "500", "1300"])
+				println("touched")
+			}
+			sleep(1000)
+		}
+		println(join(filter(lines(log()), l => contains(l, "TRIAL guest shown")), "\n"))
+	}
 	tap(t, ["Second page"])
 	sees(t, "its second page", "The second page")
 	back()
