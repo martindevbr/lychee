@@ -145,7 +145,9 @@ fn __db_put_now(db Db, k, v str) {
 	if n.size > 4096 {
 		db.near = none
 		at_end := rightmost && i == len(n.keys) - 1
-		__db_split(db, path, idxs, n, at_end)
+		mid := -1
+		if n.run >= __DB_RUN { mid = i }
+		__db_split(db, path, idxs, n, at_end, mid)
 		if at_end && n.size <= 4096 { __db_pack(n) }
 	} else {
 		db.near = n
@@ -154,6 +156,9 @@ fn __db_put_now(db Db, k, v str) {
 		db.near_at = i
 	}
 }
+
+// So many keys right behind each other are a run: a page that it fills is split where it stands.
+const __DB_RUN = 8
 
 // Puts k = v into the leaf n, and returns its position.
 fn __db_put_leaf(db Db, n DbNode, k, v str) int {
@@ -166,6 +171,8 @@ fn __db_put_leaf(db Db, n DbNode, k, v str) int {
 	// Most keys come in order: then this one goes right behind the last one, or near it.
 	i := db.near_at + 1
 	if i == 0 || i > len(n.keys) || __strcmp(n.keys[i - 1], k) >= 0 || (i < len(n.keys) && __strcmp(n.keys[i], k) < 0) { i = __db_lower(n.keys, k) }
+	if i == n.put + 1 { n.run += 1 } else { n.run = 0 }
+	n.put = i
 	if i < len(n.keys) && n.keys[i] == k {
 		old := n.ovf[i]
 		n.size -= __db_leaf_cell(len(k), len(n.vals[i]), old)
@@ -183,8 +190,9 @@ fn __db_put_leaf(db Db, n DbNode, k, v str) int {
 }
 
 // Splits a page that has grown past its size, and its parents when they grow past theirs.
-// At the right edge of the tree (keys added in order) the left part is kept full.
-fn __db_split(db Db, path []DbNode, idxs []int, n DbNode, at_end bool) {
+// At the right edge of the tree (keys added in order) the left part is kept full. So it is where keys come in
+// order elsewhere: `mid` is the place of the last of them in the leaf, or -1, and the right part begins there.
+fn __db_split(db Db, path []DbNode, idxs []int, n DbNode, at_end bool, mid int) {
 	while n.size > 4096 {
 		right := __db_alloc(db, n.kind)
 		sep := ""
@@ -200,6 +208,10 @@ fn __db_split(db Db, path []DbNode, idxs []int, n DbNode, at_end bool) {
 					m += 1
 				}
 				if m == 0 { m = 1 }
+				if mid > m {
+					m = mid
+					right.run = n.run
+				}
 			}
 			right.keys = n.keys[m..]
 			right.vals = n.vals[m..]
