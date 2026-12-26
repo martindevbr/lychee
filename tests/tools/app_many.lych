@@ -9,6 +9,7 @@ import "std/db"
 import "std/fs"
 import "std/net"
 import "std/proc"
+import "std/zip"
 
 struct Item { id int  home int  text str }
 
@@ -32,7 +33,7 @@ fn together() int {
 	return max(parse_int(args()[2]) or 4, 1)
 }
 
-fn api(db Db, user AppUser) Api {
+fn api(db Db, z ZipWriter, user AppUser) Api {
 	home := user.id / together()
 	return Api{
 		items: () => db_select_as[Item](db, Query{table: "items", where: "home", eq: str(home)})?,
@@ -42,13 +43,16 @@ fn api(db Db, user AppUser) Api {
 			db_insert(db, "items", Item{home: -1, text: "half"})?
 			fail "No, not this."
 		},
-		reach: what => { reach(db, what)? },
+		reach: what => { reach(db, z, what)? },
 		gate: () => { if db_get(db, "gate") == none { fail "The gate is shut." } },
 		leak: () => read_file("C:/secret/place.txt")?,
 	}
 }
 
-fn serve(db Db) { app_serve(App{name: "Many", db: db, port: PORT, dir: "tests"}, user => api(db, user)) catch e { eprintln(e) } }
+fn serve(db Db, dir str) {
+	z := zip_create("${dir}/reached.zip") or return
+	app_serve(App{name: "Many", db: db, port: PORT, dir: "tests"}, user => api(db, z, user)) catch e { eprintln(e) }
+}
 
 // ---- a page, by hand ----
 
@@ -136,7 +140,9 @@ fn listen(c NetConn, out chan Seen) {
 fn beside(db Db) { db_insert(db, "items", Item{home: -1, text: "half"}) catch e { return } }
 
 // What a live question may not do. The program itself makes nothing of an error.
-fn reach(db Db, what str) ! {
+fn reach(db Db, z ZipWriter, what str) ! {
+	if what == "zip" { zip_add(z, "a", "text") catch e { } }
+	if what == "log" { db_close(db_open("${z.path}.db") or return) }
 	if what == "thread" { spawn(beside, db) }
 	if what == "write" { db_insert(db, "items", Item{home: -1, text: "half"}) catch e { 0 } }
 	if what == "file" { write_file("reached", "") catch e { } }
@@ -154,7 +160,7 @@ fn reach(db Db, what str) ! {
 fn change(db Db, user int) { app_set_password(db, user, "a third one") catch e { println(e) } }
 
 // What a page could do that is not ours.
-fn attacks(db Db) ! {
+fn attacks(db Db, dir str) ! {
 	eve := joined("eve", 3)?
 	count := () => len(db_select(db, Query{table: "items", where: "text", eq: "half"}))
 	// The page chooses the function of a live question: one that writes does nothing, and one that fails neither.
@@ -168,11 +174,11 @@ fn attacks(db Db) ! {
 	say(eve.c, [CALL, 2, 0, 4], "")?
 	assert contains(hear(eve.c)?, "The server could not do this.")
 	// Nor does it reach out in another way: a thread would write after all.
-	for what in ["thread", "write", "file", "lock", "rights", "base", "port", "stop", "kill", "exit"] {
+	for what in ["thread", "write", "file", "lock", "rights", "base", "log", "zip", "port", "stop", "kill", "exit"] {
 		say(eve.c, [LIVE, 2, 1, 5, len(what)], what)?
 		assert contains(hear(eve.c)?, "The server could not do this.")
 	}
-	assert !file_exists("reached") && !file_exists("reached-wal")
+	assert !file_exists("${dir}/reached.zip.db-wal") && file_size("${dir}/reached.zip")? == 0 && !file_exists("reached") && !file_exists("reached-wal")
 	// A call of before, of which the server knows nothing: it does not guess, also when a connection broke in between.
 	net_close(open(eve.cookie, "lost")?)
 	sleep(100)
@@ -221,6 +227,15 @@ fn attacks(db Db) ! {
 	for i in 0..61 { stranger = signed("eva", "battery+staple", "", 400 + i)?[0] }
 	own := signed("eva", "battery+staple", eve.cookie, 174)?
 	assert stranger == "429" && own[0] == "200"
+	// The device has a count of its own, since each sign-in is one more session.
+	device := own[1]
+	last := ""
+	for i in 0..60 {
+		r := signed("eva", "battery+staple", device, 500 + i)?
+		last = r[0]
+		if last == "200" { own = r }
+	}
+	assert last == "429"
 	eve = Page{c: open(own[1], "e2")?, cookie: own[1], token: eve.token}
 	// Fifty pages, and no more.
 	pages := []
@@ -322,10 +337,11 @@ fn main() ! {
 	dir := make_temp_dir()?
 	db := db_open("${dir}/many.db")?
 	db_index(db, "items", "home")?
-	spawn(serve, db)
+	db_close(db_open("${dir}/reached.zip.db")?)
+	spawn(serve, db, dir)
 	sleep(300)
 	rules(db)?
-	attacks(db)?
+	attacks(db, dir)?
 	count := 200
 	changes := 50
 	if len(a) > 1 {

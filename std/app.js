@@ -15,7 +15,9 @@
     const kept = "lychee ";
     // Changes that wait for a connection: they stay when all else is forgotten.
     const waits = "lychee later ";
-    const forget = but => { for (const k of Object.keys(localStorage)) if (k.startsWith(kept) && k !== but && !k.startsWith(waits)) localStorage.removeItem(k); };
+    // So does this one: without it somebody has deleted the data of the browser (std/app_later.lych).
+    const store = "lychee here";
+    const forget = but => { for (const k of Object.keys(localStorage)) if (k.startsWith(kept) && k !== but && k !== store && !k.startsWith(waits)) localStorage.removeItem(k); };
     const app_does = {
       1(b) {
         app.to = +letters(b);
