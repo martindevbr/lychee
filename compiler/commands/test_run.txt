@@ -35,6 +35,7 @@ fn __run_test(t __TestRun, name str, f fn() !) {
 	__test_now(t.note, "1" + name)
 	t.name = name
 	t.running = true
+	__test_hurt(f)
 	random_seed(t.seed)
 	start := __seed
 	t0 := __os_ticks()
@@ -91,4 +92,25 @@ fn __run_slowest(t __TestRun) {
 	sort_by(order, i => -t.times[i])
 	if len(order) == 0 { println("slowest: all under 1 ms") }
 	for i in order[..min(5, len(order))] { println("${t.times[i]} ms  ${t.names[i]}") }
+}
+
+// Runs a test with an error at one request for memory after the other. What the functions that end there held is
+// looked for each time, and nobody may use it later (std/os_chip_trap.lych).
+fn __test_hurt(f fn() !) {
+	at := 1
+	while at < 200000 {
+		__lost_in = at
+		broken := __try(__test_hurt_run, f)
+		if __lost_in > 0 && broken == "" {
+			__lost_in = 0
+			return
+		}
+		at += 1 + at / 2
+	}
+	__lost_in = 0
+}
+
+fn __test_hurt_run(f fn() !) int {
+	f() catch e { return 0 }
+	return 1
 }

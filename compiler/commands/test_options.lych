@@ -106,6 +106,9 @@ fn entry(prog check.Program, o Options) ! {
 	// What only a benchmark needs is not compiled into other tests.
 	timed := embed("test_run.txt")
 	if !o.bench { timed = replace(timed, "	if ok { __run_timed(name, f, ms) }\n", "") }
+	if system || env("LYCHEE_LOST") != "check" {
+		timed = split(replace(timed, "	__test_hurt(f)\n", ""), "// Runs a test with an error at one request")[0]
+	}
 	if !system { timed = replace(timed, "	__test_now(t.note, \"\")\n", "") }
 	if !system { timed = replace(timed, "	__test_now(t.note, \"1\" + name)\n", "") }
 	push(src, timed)
