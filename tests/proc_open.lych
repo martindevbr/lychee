@@ -80,6 +80,16 @@ fn child(a []str) ! {
 		start(me(["deaf", str(10 * LONG)]))?
 		println("left one")
 	}
+	// Leaves one that ends soon.
+	if what == "brief" { proc_start(me(["deaf", "50"]), RunOptions{detached: true})? }
+	// Starts many of these, several at a time.
+	if what == "many" {
+		done := make(chan int, 4)
+		for part in 0..4 { spawn(leave_many, n, done) }
+		good := 0
+		for part in 0..4 { good += recv(done, 4 * LONG)? }
+		println("${good} started")
+	}
 	// Starts one that leaves another one, says which, and ends when told.
 	if what == "between" {
 		c := proc_open(me(["parent"]), RunOptions{leaves: true, lines: true})?
@@ -308,6 +318,28 @@ test "what it leaves goes on, until this program ends" {
 	end := time_ms() + 10000
 	while proc_born(left.id) == left.born && time_ms() < end { sleep(10) }
 	assert proc_born(left.id) != left.born
+}
+
+// What has ended holds nothing of this program any more, so there is no limit for how many it starts.
+test "many that leave something running" {
+	n := 20
+	if checked() { n = 2 }
+	r := RunResult{}
+	if os_name() == "linux" { r = run("ulimit -n 60; exec \"${exe_path()}\" many ${n}")? } else { r = run(me(["many", str(n)]))? }
+	assert trim(r.out) == "${4 * n} started" && r.err == ""
+}
+
+fn leave_many(n int, done chan int) {
+	good := 0
+	for i in 0..n {
+		p := proc_start(me(["brief"]), RunOptions{leaves: true}) catch e {
+			eprintln(e)
+			break
+		}
+		if proc_wait(p, LONG) == 0 { good += 1 }
+		sleep(60)
+	}
+	send(done, good)
 }
 
 test "nobody holds the channels any more" {

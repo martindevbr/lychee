@@ -189,6 +189,8 @@ const __PROC_LAST = 3216
 const __PROC_COUNT = 3224
 const __PROC_MADE = 3232
 const __PROC_BLOCKS = 3240
+// The records of programs that have ended and left others running (RunOptions.leaves), which have to stay open.
+const __PROC_LEFT = 3248
 // So many programs have to end before a copy of a Proc no longer finds the exit code.
 const __PROC_KEPT = 1000
 
@@ -332,7 +334,39 @@ fn __proc_leave(r int, p []int) {
 	last := left == 0 && __ld(r + 48) == 1
 	__os_unlock(r + 16)
 	if !last { return }
-	__os_proc_let([0, 0, 0, __ld(r + 80), __ld(r + 88), __ld(r + 96), 0, 0, 0, 0, __ld(r + 104)])
+	if __ld(r + 96) == 2 { __proc_put_left(r) } else { __proc_free(r) }
+}
+
+// What the record owns, as the state that the system layer takes.
+fn __proc_owned(r int) []int { return [0, 0, 0, __ld(r + 80), __ld(r + 88), __ld(r + 96), 0, 0, 0, 0, __ld(r + 104)] }
+
+fn __proc_put_left(r int) {
+	b := __proc_block()
+	__os_lock(b)
+	__st(r + 8, __ld(b + __PROC_LEFT))
+	__st(b + __PROC_LEFT, r)
+	__os_unlock(b)
+}
+
+// Gives back what is held for programs whose leftovers have ended meanwhile. Before each start, so that their number
+// has no limit. The list is taken whole: of two threads that start at once only one has each record.
+fn __proc_look() {
+	b := __proc_block()
+	__os_lock(b)
+	r := __ld(b + __PROC_LEFT)
+	__st(b + __PROC_LEFT, 0)
+	__os_unlock(b)
+	while r != 0 {
+		next := __ld(r + 8)
+		if __os_proc_left(__proc_owned(r)) { __proc_put_left(r) } else { __proc_free(r) }
+		r = next
+	}
+}
+
+// Nobody is in the record any more, and nothing of the program is left.
+fn __proc_free(r int) {
+	__os_proc_let(__proc_owned(r))
+	__st(r + 8, 0)
 	b := __proc_block()
 	__os_lock(b)
 	if __ld(b + __PROC_COUNT) == 0 { __st(b + __PROC_FREE, r) } else { __st(__ld(b + __PROC_LAST) + 8, r) }
