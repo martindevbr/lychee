@@ -202,6 +202,9 @@ fn __seed() int {
 	return 0
 }
 
+// The globals of a new thread and its first heap. Everything that starts one with __os_thread takes this.
+fn __thread_block() int { return __salloc(__gsize() + __seed()) }
+
 fn __spawn(f int, arg int, kind int, d str, defs str) int {
 	if __fx != 0 { __outside() }
 	__threads = 1
@@ -213,7 +216,7 @@ fn __spawn(f int, arg int, kind int, d str, defs str) int {
 	__st(t, f)
 	__st(t + 8, kind)
 	if kind & 1 != 0 { __st(t + 16, __pack_node(arg, __buf(__addr(d)), __buf(__addr(defs)))) }
-	__st(t + 24, __salloc(__gsize() + __seed()))
+	__st(t + 24, __thread_block())
 	__st(t + 32, __types)
 	__st(t + 40, __memcheck & 1)
 	__st(t + 48, __tty)

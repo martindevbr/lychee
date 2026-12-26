@@ -29,6 +29,9 @@ struct Prog {
 	by []int
 	// what known found, per function, or empty while the passes still change every function
 	facts []?Facts
+	// Functions that helpers of a `parallel for` run (twins.lych), and the one among them that frees an object.
+	twins []int
+	free_twin int
 }
 
 const COPY = 0
@@ -53,6 +56,7 @@ fn optimize(cx lower.Cx, lowered []?ir.Func, linux bool) Prog {
 	for i, f in cx.prog.funcs {
 		if is_stub(f.name, linux) { p.funcs[i] = none }
 	}
+	twins(p)
 	entry := cx.index["__entry"]
 	main := cx.index["main"] or -1
 	// A `main` used as a value can be called from anywhere.
@@ -75,6 +79,7 @@ fn optimize(cx lower.Cx, lowered []?ir.Func, linux bool) Prog {
 	if o.check.on && !o.check.says && !contains(off, "threads") && cpus() > 1 { o.check.judges = proof.judges(min(cpus() - 1, 4)) }
 	plain_judge(p)
 	opt.run_noted(p.funcs, o, p.copies)
+	count_twins(p)
 	keep(p, roots, o)
 	// Without globals there is no block of them to set up.
 	if len(roots) > 1 && !uses_globals(p) { p.keep[roots[1]] = false }

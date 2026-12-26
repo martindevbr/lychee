@@ -237,6 +237,7 @@ fn call(c Ck, name str, args []tree.TE, pos int, fok bool) tree.TE {
 			if a.ty == tree.TY_VOID { fix = nothing_fix(a) }
 			error(c, pos, "E012", "len needs a str, list or map, got ${show(c, a.ty)}", fix)
 		}
+		if n := pieces_count(c, a) { return n }
 		return te_at(tree.TeLen(a), tree.TY_INT, pos)
 	}
 	if name == "append" && n > 2 {

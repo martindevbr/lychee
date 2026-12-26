@@ -108,6 +108,8 @@ for v in c { }         // until closed and empty
 cpus()                 // processors
 ```
 
+A loop on all processors, without copies: `parallel for i, x in xs { out[i] = work(x) }`, or `out := parallel_map(xs, x => work(x))`. A turn writes to `out[i]` or `out[i * w + j]`, adds with `total += v`, `best = min(best, v)`, and changes nothing else from outside: the compiler checks it.
+
 Return results through a channel that f gets. A runtime error in a thread ends the program; `attempt(() => work(job)) catch e { ... }` gives it as an error instead, here and anywhere, and the thread goes on.
 
 Child processes, and an orderly end (no import needed):

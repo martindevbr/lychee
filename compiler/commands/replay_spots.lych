@@ -68,6 +68,13 @@ fn _block(s Spots, b syntax.Block, names []str) {
 			StWhile(n, c, body) { _loop(s, spot, [n], [c], body, names) }
 			StForRange(n, lo, hi, body) { _loop(s, spot, [n], [lo, hi], body, names) }
 			StForEach(i, n, e, body) { _loop(s, spot, [i, n], [e], body, names) }
+			StParallel(x) {
+				match x.k {
+					StForRange(n, lo, hi, body) { _loop(s, spot, [n], [lo, hi], body, names) }
+					StForEach(i, n, e, body) { _loop(s, spot, [i, n], [e], body, names) }
+					else { }
+				}
+			}
 			StMatch(e, arms, _) {
 				_expr(s, e, names)
 				for a in arms { _block(s, a.body, _with(names, a.binds)) }

@@ -1,0 +1,127 @@
+// Three jobs with `parallel for` and as plain loops: the Mandelbrot set, the words of 400 files, a product of matrices.
+//   lychee run docs/bench/parallel_for.lych -- <directory for the files>
+// The files are written at the first run. Each time is the best of five.
+
+import "std/fs"
+
+const WIDE = 1600
+const HIGH = 1200
+const FILES = 400
+const ROWS = 1000
+
+fn escape(cx float, cy float) int {
+	x := 0.0
+	y := 0.0
+	n := 0
+	while n < 500 && x * x + y * y <= 4.0 {
+		t := x * x - y * y + cx
+		y = 2.0 * x * y + cy
+		x = t
+		n += 1
+	}
+	return n
+}
+
+fn mandelbrot() int {
+	total := 0
+	parallel for y in 0..HIGH {
+		for x in 0..WIDE { total += escape(float(x) * 3.0 / float(WIDE) - 2.0, float(y) * 2.4 / float(HIGH) - 1.2) }
+	}
+	return total
+}
+
+fn mandelbrot_plain() int {
+	total := 0
+	for y in 0..HIGH {
+		for x in 0..WIDE { total += escape(float(x) * 3.0 / float(WIDE) - 2.0, float(y) * 2.4 / float(HIGH) - 1.2) }
+	}
+	return total
+}
+
+// The most frequent word of a file and how often it is there.
+fn top_word(path str) !str {
+	counts := make(map[str]int)
+	for w in split(read_file(path)?, " ") { counts[w] = (counts[w] or 0) + 1 }
+	best := ""
+	for w, n in counts {
+		b := counts[best] or 0
+		if n > b || (n == b && w < best) { best = w }
+	}
+	return "${best} ${counts[best]}"
+}
+
+fn words(dir str) !int {
+	tops := make([]str, FILES)
+	parallel for i in 0..FILES { tops[i] = top_word("${dir}/${i}.txt")? }
+	return len(join(tops, ","))
+}
+
+fn words_plain(dir str) !int {
+	tops := make([]str, FILES)
+	for i in 0..FILES { tops[i] = top_word("${dir}/${i}.txt")? }
+	return len(join(tops, ","))
+}
+
+fn product(a []float, b []float) []float {
+	n := ROWS
+	out := make([]float, n * n)
+	parallel for i in 0..n {
+		for k in 0..n {
+			v := a[i * n + k]
+			for j in 0..n { out[i * n + j] += v * b[k * n + j] }
+		}
+	}
+	return out
+}
+
+fn product_plain(a []float, b []float) []float {
+	n := ROWS
+	out := make([]float, n * n)
+	for i in 0..n {
+		for k in 0..n {
+			v := a[i * n + k]
+			for j in 0..n { out[i * n + j] += v * b[k * n + j] }
+		}
+	}
+	return out
+}
+
+fn timed(name str, f fn() !int) ! {
+	best := 1 << 60
+	got := 0
+	for _ in 0..5 {
+		t := time_ms()
+		got = f()?
+		best = min(best, time_ms() - t)
+	}
+	println("${pad_right(name, 24)}${pad_left(str(best), 6)} ms  ${got}")
+}
+
+fn main() ! {
+	dir := "target/words"
+	if len(args()) > 0 { dir = args()[0] }
+	if !file_exists("${dir}/${FILES - 1}.txt") {
+		make_dir(dir)?
+		x := 1
+		for i in 0..FILES {
+			ws := make([]str, 40000)
+			for k in 0..len(ws) {
+				x = (x * 1103515245 + 12345) % 2147483648
+				ws[k] = "w${(x >> 8) % (x % 5000 + 1)}"
+			}
+			write_file("${dir}/${i}.txt", join(ws, " "))?
+		}
+	}
+	a := make([]float, ROWS * ROWS)
+	b := make([]float, ROWS * ROWS)
+	for i in 0..len(a) {
+		a[i] = float(i % 7)
+		b[i] = float(i % 11)
+	}
+	timed("mandelbrot, plain", () => mandelbrot_plain())?
+	timed("mandelbrot, parallel", () => mandelbrot())?
+	timed("words, plain", () => words_plain(dir))?
+	timed("words, parallel", () => words(dir))?
+	timed("product, plain", () => int(product_plain(a, b)[12345]))?
+	timed("product, parallel", () => int(product(a, b)[12345]))?
+}
