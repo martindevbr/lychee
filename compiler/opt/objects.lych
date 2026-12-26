@@ -1,0 +1,444 @@
+// Pass: objects that never leave their function live in registers, one for each field.
+
+import "../ir"
+
+// What the pass knows of the program (back.shapes).
+struct Shapes {
+	// __new32, __new48 and __alloc_as; empty where the pass is off
+	news []int
+	// the table of the types (lower.type_table): which words of an object are counted
+	types []int
+	// how many of the first type ids are lists and the like
+	first int
+	// Per function, once it is finished: OB_ bits. OB_WANTS: it is copied into a caller when an object
+	// goes away by that. OB_GIVES: it returns new objects only. From OB_TAKES on a bit for each
+	// parameter that is an object it only looks at.
+	bits []int
+}
+
+const OB_WANTS = 1
+const OB_GIVES = 2
+const OB_TAKES = 4
+
+// Words of an object at most, and new registers in a function.
+const _WORDS = 8
+const _REGISTERS = 400
+
+// Largest size (op_cost) of a function that is copied for the sake of an object, and how much a
+// function may grow by such copies.
+const WANTS_LIMIT = 70
+const WANTS_ROOM = 900
+
+// The registers of a function that hold only objects made in it, in groups that copies connect.
+struct Group {
+	// none is left
+	empty bool
+	// per register: whether it holds such an object, or 0 in place of one
+	on []bool
+	// per register: the next one towards the one that stands for the group
+	up []int
+	// The rest is by that one. What it does lets the objects out, or cannot be followed.
+	bad []bool
+	// how many places make the objects, and whether a register of the group is written more than once
+	makes []int
+	often []bool
+	retained []bool
+	// a field is written after another name for the object may exist
+	late []bool
+	// words that are used
+	words []int
+	// the words that are counted, as bits
+	counted []int
+}
+
+fn _top(g Group, v int) int {
+	while g.up[v] != v { v = g.up[v] }
+	return v
+}
+
+// The size in words and the type id of the object that a call makes, as size << 32 | id; -1 for others.
+fn _made(s Shapes, i ir.Inst) int {
+	if i.op != ir.IR_CALL || i.x < 0 || i.d < 0 || !contains(s.news, i.x) { return -1 }
+	args := i.args or []
+	if i.x == s.news[2] {
+		if ir.is_reg(args[0]) || ir.is_reg(args[1]) { return -1 }
+		return (args[0] / 8) << 32 | args[1]
+	}
+	if ir.is_reg(args[0]) { return -1 }
+	words := 3
+	if i.x == s.news[1] { words = 5 }
+	return words << 32 | ((args[0] >> 32) & 16777215)
+}
+
+// The first word of the masks at place d of the table, or -1 when there are more.
+fn _mask(types []int, d int) int {
+	if types[d] != 1 { return -1 }
+	return types[d + 1]
+}
+
+// The counted words of an object of type id t as bits, or -1 when they are not known. tag is the
+// variant of an enum when it is known, else -1.
+fn _counted(s Shapes, t int, tag int) int {
+	if t < s.first || t >= len(s.types) { return -1 }
+	d := s.types[t]
+	if d <= 0 { return -1 }
+	if s.types[d] == 2 { return _mask(s.types, d + 1) }
+	if s.types[d] != 3 { return -1 }
+	if tag < 0 { return -1 }
+	m := _mask(s.types, s.types[d + 1 + tag])
+	if m < 0 { return -1 }
+	return m << 1
+}
+
+// The word that a load or a store at a fixed place of an object reads or writes, or -1.
+fn _word(i ir.Inst) int {
+	if ir.is_reg(i.b) || i.sub == ir.IS_B1 || i.sub == ir.IS_D4 { return -1 }
+	at := wrapping_add(i.y, wrapping_mul(i.b, i.x))
+	if at < 0 || at % 8 != 0 || at / 8 >= _WORDS { return -1 }
+	return at / 8
+}
+
+fn _refuse(g Group, v int) {
+	if ir.is_reg(v) && g.on[ir.num(v)] { g.bad[_top(g, ir.num(v))] = true }
+}
+
+// Finds the groups. With `calls`, what a function marked in s.bits returns counts as new, and a
+// parameter that it only looks at as harmless.
+fn _groups(f ir.Func, s Shapes, calls bool) Group {
+	g := Group{empty: true, on: [], up: [], bad: [], makes: [], often: [], retained: [], late: [], words: [], counted: []}
+	made := []ir.Inst{}
+	copies := []ir.Inst{}
+	for b in f.blocks {
+		for i in b.insts {
+			if i.op == ir.IR_CALL {
+				if _made(s, i) >= 0 || (calls && i.x >= 0 && i.d >= 0 && s.bits[i.x] & OB_GIVES != 0) { append(made, i) }
+			} else if i.op == ir.IR_MOV {
+				append(copies, i)
+			}
+		}
+	}
+	if len(made) == 0 { return g }
+	n := f.nv
+	g.on = make([]bool, n)
+	for i in made { g.on[i.d] = true }
+	again := true
+	while again {
+		again = false
+		for i in copies {
+			if ir.is_reg(i.a) && g.on[ir.num(i.a)] && !g.on[i.d] {
+				g.on[i.d] = true
+				again = true
+			}
+		}
+	}
+	g.up = make([]int, n)
+	for v in 0..n { g.up[v] = v }
+	for i in copies {
+		if !ir.is_reg(i.a) || !g.on[ir.num(i.a)] { continue }
+		a := _top(g, ir.num(i.a))
+		b := _top(g, i.d)
+		if a != b { g.up[a] = b }
+	}
+	g.bad = make([]bool, n)
+	g.makes = make([]int, n)
+	g.often = make([]bool, n)
+	g.retained = make([]bool, n)
+	g.late = make([]bool, n)
+	g.words = make([]int, n)
+	g.counted = make([]int, n)
+	for v, k in def_counts(f) {
+		if g.on[v] && k > 1 { g.often[_top(g, v)] = true }
+	}
+	for p in f.params { _refuse(g, ir.reg(p)) }
+	_uses(f, s, calls, g)
+	for v in 0..n {
+		if g.on[v] && !g.bad[_top(g, v)] { g.empty = false }
+	}
+	return g
+}
+
+// Looks at each place where a register of a group is written or read.
+fn _uses(f ir.Func, s Shapes, calls bool, g Group) {
+	// per register: 1 + the block that made the object in it, until it is copied
+	young := make([]int, f.nv)
+	for b, blk in f.blocks {
+		for k, i in blk.insts {
+			op := i.op
+			d := i.d
+			if d >= 0 && g.on[d] {
+				t := _top(g, d)
+				m := _made(s, i)
+				if m >= 0 {
+					g.makes[t] += 1
+					tag := _tag(blk, k)
+					c := _counted(s, m & 4294967295, tag)
+					if c < 0 { g.bad[t] = true } else { g.counted[t] = g.counted[t] | c }
+					young[d] = b + 1
+				} else if calls && op == ir.IR_CALL && i.x >= 0 && s.bits[i.x] & OB_GIVES != 0 {
+					g.makes[t] += 1
+				} else if op == ir.IR_MOV && (i.a == 0 || (ir.is_reg(i.a) && g.on[ir.num(i.a)])) {
+				} else {
+					g.bad[t] = true
+				}
+			}
+			if op == ir.IR_CALL && i.y >= 0 { _refuse(g, ir.reg(i.y)) }
+			if op == ir.IR_MOV {
+				if ir.is_reg(i.a) && g.on[ir.num(i.a)] { young[ir.num(i.a)] = 0 }
+				continue
+			}
+			if op == ir.IR_LOAD || op == ir.IR_STORE {
+				_refuse(g, i.b)
+				_refuse(g, i.c)
+				if !ir.is_reg(i.a) || !g.on[ir.num(i.a)] { continue }
+				v := ir.num(i.a)
+				t := _top(g, v)
+				w := _word(i)
+				if w < 0 { g.bad[t] = true }
+				g.words[t] = max(g.words[t], w + 1)
+				if op == ir.IR_STORE && young[v] != b + 1 { g.late[t] = true }
+				continue
+			}
+			if op == ir.IR_RETAIN || op == ir.IR_RELEASE {
+				if op == ir.IR_RETAIN && ir.is_reg(i.a) && g.on[ir.num(i.a)] { g.retained[_top(g, ir.num(i.a))] = true }
+				continue
+			}
+			if (op == ir.IR_BR || op == ir.IR_TRAP || (op == ir.IR_BIN && i.sub == ir.IB_SET)) && i.b == 0 {
+				cc := i.sub
+				if op == ir.IR_BIN { cc = i.x }
+				if cc != ir.CC_EQ && cc != ir.CC_NE { _refuse(g, i.a) }
+				continue
+			}
+			_refuse(g, i.a)
+			_refuse(g, i.b)
+			_refuse(g, i.c)
+			if args := i.args {
+				harmless := 0
+				if calls && op == ir.IR_CALL && i.x >= 0 { harmless = s.bits[i.x] / OB_TAKES }
+				for j, a in args {
+					if j > 60 || (harmless >> j) & 1 == 0 { _refuse(g, a) }
+				}
+			}
+		}
+	}
+}
+
+// The number that is stored in the first word of the object which instruction k of the block makes, or -1.
+fn _tag(b ir.Block, k int) int {
+	p := ir.reg(b.insts[k].d)
+	for j in k + 1..len(b.insts) {
+		i := b.insts[j]
+		if i.op == ir.IR_STORE && i.a == p && _word(i) == 0 {
+			if ir.is_reg(i.c) { return -1 }
+			return i.c
+		}
+		if i.op == ir.IR_CALL || i.d == b.insts[k].d { break }
+	}
+	return -1
+}
+
+// Whether the objects of a group can live in registers. With one place that makes them and one
+// write of each name, all names have the same registers, and a field may be written through any of them.
+// Otherwise each name has registers of its own, which a copy fills: then no field may be written once
+// there can be a second name, and none may be counted.
+fn _fits(g Group, t int) bool {
+	if g.bad[t] || g.words[t] > _WORDS { return false }
+	one := g.makes[t] == 1 && !g.often[t]
+	if g.counted[t] != 0 { return one && !g.retained[t] }
+	return one || !g.late[t]
+}
+
+struct _Taking {
+	f ir.Func
+	g Group
+	// per register: the first one of the fields, or -1
+	first []int
+	// per register: it is written once and shares its fields with the group
+	one []bool
+}
+
+fn _field(x _Taking, v int, word int) int {
+	return x.first[v] + word
+}
+
+// Takes objects apart. True when there was one.
+fn objects(f ir.Func, s Shapes) bool {
+	if len(s.news) == 0 { return false }
+	g := _groups(f, s, false)
+	if g.empty { return false }
+	x := _Taking{f: f, g: g, first: make([]int, f.nv, -1), one: make([]bool, f.nv)}
+	n := f.nv
+	some := false
+	for v in 0..n {
+		if !g.on[v] { continue }
+		t := _top(g, v)
+		if !_fits(g, t) {
+			g.on[v] = false
+			continue
+		}
+		words := _held(g, t)
+		x.one[v] = g.makes[t] == 1 && !g.often[t]
+		owner := v
+		if x.one[v] { owner = t }
+		if x.first[owner] < 0 {
+			if f.nv - n + words > _REGISTERS {
+				// The whole group stays: its other names are left out below.
+				g.bad[t] = true
+				g.on[v] = false
+				continue
+			}
+			x.first[owner] = f.nv
+			f.nv += words
+		}
+		x.first[v] = x.first[owner]
+		some = true
+	}
+	for v in 0..n {
+		if g.on[v] && g.bad[_top(g, v)] { g.on[v] = false }
+	}
+	if !some { return false }
+	for b in f.blocks {
+		if any(b.insts, i => _names(g, i)) { b.insts = _taken(x, b.insts) }
+	}
+	return true
+}
+
+// The words that a group needs registers for: those used, and those that its end releases.
+fn _held(g Group, t int) int {
+	n := g.words[t]
+	while g.counted[t] >> n != 0 { n += 1 }
+	return n
+}
+
+fn _names(g Group, i ir.Inst) bool {
+	return (i.d >= 0 && i.d < len(g.on) && g.on[i.d]) || (ir.is_reg(i.a) && ir.num(i.a) < len(g.on) && g.on[ir.num(i.a)])
+}
+
+fn _is_on(g Group, v int) bool {
+	return ir.is_reg(v) && ir.num(v) < len(g.on) && g.on[ir.num(v)]
+}
+
+// The instructions of a block with the fields in registers. The register of the object itself holds 1,
+// so that comparisons with 0 stay as they are.
+fn _taken(x _Taking, insts []ir.Inst) []ir.Inst {
+	g := x.g
+	out := []ir.Inst{}
+	for k, i in insts {
+		op := i.op
+		if op == ir.IR_CALL && i.d >= 0 && g.on[i.d] {
+			append(out, ir.Inst{op: ir.IR_MOV, d: i.d, a: 1, at: i.at})
+			for w in 0.._held(g, _top(g, i.d)) {
+				if !_filled(x, insts, k, w) { append(out, ir.Inst{op: ir.IR_MOV, d: _field(x, i.d, w), at: i.at}) }
+			}
+			continue
+		}
+		if op == ir.IR_MOV && g.on[i.d] {
+			append(out, i)
+			if x.one[i.d] { continue }
+			for w in 0.._held(g, _top(g, i.d)) {
+				from := 0
+				if ir.is_reg(i.a) { from = ir.reg(_field(x, ir.num(i.a), w)) }
+				append(out, ir.Inst{op: ir.IR_MOV, d: _field(x, i.d, w), a: from, at: i.at})
+			}
+			continue
+		}
+		if !_is_on(g, i.a) {
+			append(out, i)
+			continue
+		}
+		v := ir.num(i.a)
+		if op == ir.IR_LOAD {
+			append(out, ir.Inst{op: ir.IR_MOV, d: i.d, a: ir.reg(_field(x, v, _word(i))), at: i.at})
+		} else if op == ir.IR_STORE {
+			append(out, ir.Inst{op: ir.IR_MOV, d: _field(x, v, _word(i)), a: i.c, at: i.at})
+		} else if op == ir.IR_RELEASE {
+			c := g.counted[_top(g, v)]
+			w := 0
+			while c >> w != 0 {
+				if (c >> w) & 1 == 1 { append(out, ir.Inst{op: ir.IR_RELEASE, sub: 1, d: -1, a: ir.reg(_field(x, v, w)), at: i.at}) }
+				w += 1
+			}
+		} else if op != ir.IR_RETAIN {
+			append(out, i)
+		}
+	}
+	return out
+}
+
+// True when the block writes word w of the object that instruction k makes before anything can read
+// it: then it needs no 0 first.
+fn _filled(x _Taking, insts []ir.Inst, k int, w int) bool {
+	g := x.g
+	t := _top(g, insts[k].d)
+	for j in k + 1..len(insts) {
+		i := insts[j]
+		if !_is_on(g, i.a) || _top(g, ir.num(i.a)) != t { continue }
+		if i.op == ir.IR_STORE && _word(i) == w { return i.a == ir.reg(insts[k].d) || x.one[insts[k].d] }
+		if i.op == ir.IR_LOAD && _word(i) != w { continue }
+		if i.op == ir.IR_STORE || (i.op == ir.IR_MOV && x.one[i.d]) { continue }
+		return false
+	}
+	return false
+}
+
+// ---- copies of functions for the sake of objects ----
+
+// Fills in what callers need to know of function n, which is finished.
+fn _object_bits(f ir.Func, n int, s Shapes, cost int) {
+	if len(s.news) == 0 || cost > WANTS_LIMIT { return }
+	bits := OB_WANTS
+	g := _groups(f, s, true)
+	gives := len(g.on) > 0
+	returns := false
+	looks := make([]bool, f.nv, true)
+	for b in f.blocks {
+		for i in b.insts {
+			if i.op == ir.IR_RET {
+				if i.x == 1 && i.a != 0 {
+					returns = true
+					if gives && !_is_on(g, i.a) { gives = false }
+				}
+			}
+			if !(i.op == ir.IR_LOAD && _word(i) >= 0) && ir.is_reg(i.a) { looks[ir.num(i.a)] = false }
+			if ir.is_reg(i.b) { looks[ir.num(i.b)] = false }
+			if ir.is_reg(i.c) { looks[ir.num(i.c)] = false }
+			if i.d >= 0 { looks[i.d] = false }
+			if args := i.args {
+				for a in args {
+					if ir.is_reg(a) { looks[ir.num(a)] = false }
+				}
+			}
+		}
+	}
+	if gives && returns { bits = bits | OB_GIVES }
+	for k, p in f.params {
+		if k < 32 && looks[p] { bits = bits | (OB_TAKES << k) }
+	}
+	s.bits[n] = bits
+}
+
+// The calls in f that are to be replaced by a copy because an object then stays in f: its result, or an
+// argument. Each as block << 32 | index; empty when there are none.
+fn _wanted_objects(f ir.Func, funcs []?ir.Func, s Shapes) []int {
+	out := []int{}
+	room := WANTS_ROOM
+	if len(s.news) == 0 || !any(f.blocks, b => any(b.insts, i => i.op == ir.IR_CALL && i.x >= 0 && s.bits[i.x] & OB_WANTS != 0)) { return out }
+	g := _groups(f, s, true)
+	if g.empty { return out }
+	for n, b in f.blocks {
+		if b.cold { continue }
+		for j, i in b.insts {
+			if i.op != ir.IR_CALL || i.x < 0 || s.bits[i.x] & OB_WANTS == 0 { continue }
+			good := s.bits[i.x] & OB_GIVES != 0 && i.d >= 0 && g.on[i.d] && !g.bad[_top(g, i.d)]
+			for k, a in (i.args or []) {
+				if k < 32 && s.bits[i.x] & (OB_TAKES << k) != 0 && _is_on(g, a) && !g.bad[_top(g, ir.num(a))] { good = true }
+			}
+			if !good { continue }
+			if callee := funcs[i.x] {
+				room -= op_cost(callee)
+				if room < 0 { return out }
+				append(out, (n << 32) | j)
+			}
+		}
+	}
+	return out
+}

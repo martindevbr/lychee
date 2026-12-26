@@ -59,6 +59,9 @@ struct Opts {
 	floats bool
 	// ints of more than 32 bits stay in registers over a loop (hold)
 	ints bool
+	// objects that stay in their function live in registers
+	objects bool
+	shapes Shapes
 	sum_run int
 	// the function that ir.IB_FMA stands for, or -1
 	fma int
@@ -67,7 +70,7 @@ struct Opts {
 }
 
 fn op_all(on bool) Opts {
-	return Opts{consts: on, copies: on, dce: on, rc: on, inline: on, strength: on, divide: on, addr: on, peep: on, early: on, ranges: on, reuse: on, thread: on, guards: on, states: on, strides: on, unroll: on, select: on, sums: on, vectors: false, check: Check{on: on}, bytes: false, floats: false, ints: false, sum_run: -1, fma: -1, rounds: 3}
+	return Opts{consts: on, copies: on, dce: on, rc: on, inline: on, strength: on, divide: on, addr: on, peep: on, early: on, ranges: on, reuse: on, thread: on, guards: on, states: on, strides: on, unroll: on, select: on, sums: on, vectors: false, check: Check{on: on}, bytes: false, floats: false, ints: false, objects: on, shapes: Shapes{news: [], types: [], first: 0, bits: []}, sum_run: -1, fma: -1, rounds: 3}
 }
 
 // The passes to run for a value of LYCHEE_OPT: "0" turns every pass off, otherwise it is a
@@ -100,6 +103,7 @@ fn opts(text str) Opts {
 		if n == "proof" { o.check.on = false }
 		if n == "+proof" { o.check.says = true }
 		if n == "floats" { o.floats = false }
+		if n == "objects" { o.objects = false }
 	}
 	return o
 }
@@ -140,6 +144,7 @@ fn run_noted(funcs []?ir.Func, o Opts, copies Copies) {
 	if o.fma >= 0 { op_fma(funcs, o.fma) }
 	inlinable := make([]bool, len(funcs))
 	quiet := make([]bool, len(funcs))
+	o.shapes.bits = make([]int, len(funcs))
 	for i in postorder(funcs) {
 		if f := funcs[i] {
 			if o.reuse { mark_quiet(f, quiet) }
@@ -158,6 +163,7 @@ fn run_noted(funcs []?ir.Func, o Opts, copies Copies) {
 			}
 			inlinable[i] = o.inline && !recursive && cost <= INLINE_LIMIT
 			quiet[i] = is_quiet(f)
+			if o.inline && !recursive { _object_bits(f, i, o.shapes, cost) }
 		}
 	}
 	// At the end, since it makes functions longer and copies of them would cost more.
@@ -278,6 +284,14 @@ fn exit_releases(funcs []?ir.Func, entry int, main int) {
 fn optimize(f ir.Func, o Opts, funcs []?ir.Func, inlinable []bool, copies Copies) {
 	cleanup(f)
 	if o.inline && inline(f, funcs, inlinable, copies) { cleanup(f) }
+	if o.inline {
+		for _ in 0..2 {
+			also := _wanted_objects(f, funcs, o.shapes)
+			if len(also) == 0 { break }
+			inline_also(f, funcs, inlinable, also, copies)
+			cleanup(f)
+		}
+	}
 	_simplify_clean(f, o)
 }
 
@@ -287,19 +301,24 @@ fn simplify(f ir.Func, o Opts) {
 	_simplify_clean(f, o)
 }
 
-fn _simplify_clean(f ir.Func, o Opts) {
-	rounds_left := true
+// Copies, constants and what nobody reads, until nothing changes. True when that may not be the end.
+fn _settled(f ir.Func, o Opts) bool {
 	for _ in 0..4 {
 		found := propagated(f, o.consts, o.copies)
-		if !(o.dce && dce(f)) && found == 0 {
-			rounds_left = false
-			break
-		}
+		if !(o.dce && dce(f)) && found == 0 { return false }
 		// Joined blocks show copies to each other.
-		if !cleanup(f) && found < 2 {
-			rounds_left = false
-			break
-		}
+		if !cleanup(f) && found < 2 { return false }
+	}
+	return true
+}
+
+fn _simplify_clean(f ir.Func, o Opts) {
+	rounds_left := _settled(f, o)
+	// An object may have held another.
+	for _ in 0..3 {
+		if o.rc && len(o.shapes.news) > 0 && any(f.blocks, b => any(b.insts, i => _made(o.shapes, i) >= 0)) { rc(f) }
+		if !objects(f, o.shapes) { break }
+		rounds_left = _settled(f, o)
 	}
 	if o.thread && thread(f) {
 		propagate(f, o.consts, o.copies)
