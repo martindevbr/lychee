@@ -218,6 +218,8 @@ fn checked_native(vm Vm, kind int, args []int, dst int) {
 		put(vm, p + 16, p + 8)
 		if n < 7 { mem_fill(vm.shadow.map, p - BASE + 9 + n, 7 - n, VS_SPARE) }
 		mem_fill(vm.shadow.map, p - BASE + 16, 8, VS_HEAD)
+		// Secret bytes in the word stay secret in the text.
+		if vm.secrets.on && len(vm.secrets.args) > 0 && vm.secrets.args[0] { set_secret(vm.shadow, p - BASE + 8, n, true) }
 		give(th, dst, p)
 	} else if kind == VN_TEXT_ROOM {
 		i := word(vm, a + 16) - BASE + word(vm, a)
