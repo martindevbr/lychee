@@ -1,7 +1,7 @@
 // The library for a program with limits: std/limits stands between it and the system.
 
 // The functions of the system layer that std/limits has as __lim_x.
-const _LIMITED = "open dir exists is_dir dir_there kind file_info mode full open_excl create file_lock copy_into chmod delete rmdir delete_tree mkdir mkdir_private mkdir_like copy_link rename place run spawn proc_start env bind error"
+const _LIMITED = "open dir entries target exists is_dir dir_there kind file_info mode full open_excl create file_lock copy_into chmod delete rmdir delete_tree mkdir mkdir_private mkdir_like copy_link rename swap place run spawn proc_start env bind error"
 
 // Files that reach the system for themselves: the layer, the certificates of the system, the memory of the
 // process, and uploads, whose files the program has not seen yet.
@@ -22,7 +22,7 @@ fn limited(name str, src str, dev bool) str {
 	// What was printed so far, for the thread that ends the program when its time is over.
 	if name == "prelude" { heads = ["\t\t__on = 0\n", "\t\t__on = 0\n\t\t__lim_wrote()\n", "\t__on += n\n", "\t__on += n\n\t__lim_wrote()\n"] }
 	if len(heads) > 0 { return _puts(src, heads) }
-	if name == "net_conn" { heads = ["fn __net_open(host str, port int, limit int) !NetConn {\n", "\t__lim_net(host, port)?\n"] }
+	if name == "net_conn" { heads = ["fn __net_open(host str, port, limit int) !NetConn {\n", "\t__lim_net(host, port)?\n"] }
 	// Also for a connection that is still open from before.
 	if name == "http_client" { heads = ["fn __hc_take(t HttpTarget, key str) !HttpConn {\n", "\t__lim_net(t.host, t.port)?\n"] }
 	if name == "net_udp" { heads = ["\tto := filter(__net_resolve(host, port)", ""] }

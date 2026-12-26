@@ -24,7 +24,7 @@ fn _can_on(src str, target int) ![]str {
 }
 
 // What the compiler says about a program in a project with these limits.
-fn _refused(src str, limits str) !str {
+fn _refused(src, limits str) !str {
 	m := load.parse_manifest("name x\n${limits}")?
 	r := load.load_source("t.lych", src, load.CHECK, "")
 	assert map(r.diags, d => d.msg) == []
@@ -51,6 +51,14 @@ test "what a program can do" {
 	assert _can("extern \"libm.so.6\" fn cos(x float) float\nfn main() { println(cos(1.0)) }")?[0] == "lib libm.so.6"
 	// Leaving a directory by `..` is not being in it.
 	assert _can("import \"std/fs\"\nfn main() ! { println(read_file(\"in/\" + args()[0])?, read_file(\"in/../x\")?) }")? == ["read in", "read x"]
+}
+
+test "structs of C, their addresses, and terminals" {
+	point := "extern struct POINT { x, y i32 }\n"
+	assert _can("${point}extern \"user32.dll\" fn GetCursorPos(out p POINT) i32\nfn main() { println(GetCursorPos().p.x) }")? == ["lib user32.dll"]
+	for call in ["struct_put(4096, POINT{x: 1})", "println(struct_at[POINT](4096).x)"] { assert _can("${point}fn main() { ${call} }")? == ["lib *"] }
+	assert _can("import \"std/proc\"\nfn main() ! { proc_stop(pty_open([\"vi\", \"a\"], 80, 25, RunOptions{})?.proc, 0) }")? == ["run vi"]
+	assert _can("import \"std/fs\"\nfn main() ! { println(len(read_dir(\"a\")?)) }")? == ["read a"]
 }
 
 test "what cannot be followed is any target, not none" {
@@ -172,7 +180,7 @@ test "an error in lychee.mod is told at its place" {
 // ---- while it runs ----
 
 // Compiles a program in its project and runs it there.
-fn _run(dir str, src str, limits str, words []str) !RunResult {
+fn _run(dir, src, limits str, words []str) !RunResult {
 	write_file("${dir}/lychee.mod", "name x\nversion 0.1.0\n${limits}")?
 	path := "${dir}/main.lych"
 	write_file(path, src)?
@@ -190,7 +198,7 @@ fn _run(dir str, src str, limits str, words []str) !RunResult {
 }
 
 // A link to a directory: a junction on Windows, which needs no rights.
-fn _link(at str, to str) ! {
+fn _link(at, to str) ! {
 	if os_name() == "windows" {
 		assert run(["cmd", "/c", "mklink", "/J", replace(at, "/", "\\"), replace(to, "/", "\\")])?.code == 0
 	} else { assert run(["ln", "-s", to, at])?.code == 0 }
@@ -225,6 +233,12 @@ fn main() ! {
 	out := \"out\" + args()[0][..0]
 	say(\"put\", put(out + \"/a\"))
 	say(\"replace\", (attempt(() => { replace_file(out + \"/a\", \"y\")?; return 1 }) or 0) == 1)
+	why := []
+	for p in [args()[0], \"//10.255.255.1/\" + args()[0]] { replace_file(p, \"y\") catch e { append(why, e) } }
+	say(\"replace out\", len(why) < 2 || !all(why, e => contains(e, \": not allowed\")) || time_ms() - t > 900)
+	say(\"list\", len(read_dir(\"data\") or []) == 3)
+	say(\"list out\", len(read_dir(args()[7][..5]) or []) > 0)
+	say(\"copy out\", (attempt(() => { copy_dir(args()[7][..5], out + \"/other\")?; return 1 }) or 0) == 1)
 	say(\"put data\", put(args()[0]))
 	say(\"put link\", put(out + \"/link/new\"))
 	say(\"put ..\", put(out + \"/../new\"))
@@ -264,7 +278,7 @@ fn _paths(dir str) ! {
 		if find_last(l, " ") > 0 { got[l[..find_last(l, " ")]] = l[find_last(l, " ") + 1..] }
 	}
 	// Linux goes through the link before `..`, Windows does not.
-	want := {"data/a": "yes", "./data//sub/../a": "yes", "data/sub/b": "yes", "in/a": "yes", "data/../other/s": "no", "data/link/s": "no", "data/link/../data/a": "yes", "other/s": "no", "data2": "no", "${dir}/data/a": "yes", "${dir}/other/s": "no", "parallel": "yes", "copy": "yes", "whoami": "yes", "proc": "yes", "unc": "no", "put": "yes", "replace": "yes", "put data": "no", "put link": "no", "put ..": "no", "move in": "no", "delete": "no", "tree": "no", "temp": "yes", "run": "no"}
+	want := {"data/a": "yes", "./data//sub/../a": "yes", "data/sub/b": "yes", "in/a": "yes", "data/../other/s": "no", "data/link/s": "no", "data/link/../data/a": "yes", "other/s": "no", "data2": "no", "${dir}/data/a": "yes", "${dir}/other/s": "no", "parallel": "yes", "copy": "yes", "whoami": "yes", "proc": "yes", "unc": "no", "put": "yes", "replace": "yes", "replace out": "no", "list": "yes", "list out": "no", "copy out": "no", "put data": "no", "put link": "no", "put ..": "no", "move in": "no", "delete": "no", "tree": "no", "temp": "yes", "run": "no"}
 	if os_name() == "windows" { want["data/link/../data/a"] = "no" }
 	for k, v in want {
 		if (got[k] or "nothing") != v { fail "${k}: ${got[k] or "nothing"}, not ${v}\n${r.err}" }

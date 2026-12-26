@@ -78,7 +78,7 @@ fn look(prog tree.TProg, bits []int) Look {
 	}
 	library := own()
 	for i, f in prog.funcs {
-		if prog.trusted[f.file] && (has(c.doors, f.name) || contains(library, f.name)) { continue }
+		if prog.trusted[f.file] && (has(c.doors, _base_name(f.name)) || contains(library, f.name)) { continue }
 		c.now = i
 		tree.walk(c, f.body, _stmt, _expr)
 	}
@@ -86,8 +86,8 @@ fn look(prog tree.TProg, bits []int) Look {
 		c.now = i
 		if f.is_ext && !prog.trusted[f.file] { _add(c, Power{kind: LIB, how: Name, target: f.dll, at: i, pos: f.pos}) }
 		if prog.trusted[f.file] && contains(library, f.name) { _add(c, Power{kind: OWN, how: Any, target: _DARK, at: i, pos: f.pos}) }
-		if !prog.trusted[f.file] || !has(c.doors, f.name) { continue }
-		for d in c.doors[f.name] {
+		if !prog.trusted[f.file] || !has(c.doors, _base_name(f.name)) { continue }
+		for d in c.doors[_base_name(f.name)] {
 			target := _DARK
 			if d.how != Any { target = _hole(d.arg) }
 			if d.how == Host { target += ":" + _hole(d.arg + 1) }
@@ -98,7 +98,7 @@ fn look(prog tree.TProg, bits []int) Look {
 	// The fields need the locals of their functions, and those are known only now.
 	for i, f in prog.funcs {
 		c.now = i
-		closed := prog.trusted[f.file] && (has(c.doors, f.name) || contains(library, f.name))
+		closed := prog.trusted[f.file] && (has(c.doors, _base_name(f.name)) || contains(library, f.name))
 		if !closed { tree.walk(c, f.body, _field_stmt, _field_expr) }
 	}
 	// First come, first served: so the way that is kept is the shortest.
@@ -112,6 +112,9 @@ fn look(prog tree.TProg, bits []int) Look {
 	}
 	return c
 }
+
+// `struct_at[POINT]` is struct_at, for every type.
+fn _base_name(name str) str { return split(name, "[")[0] }
 
 fn _hole(i int) str { return _HOLE + chr(33 + i) }
 
