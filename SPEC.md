@@ -28,10 +28,10 @@ fn parse(line str) !Order {
 	fail "bad line: ${line}"
 }
 
-fn main() ! {                                             // an error that leaves main: `error: ...` on stderr, exit code 1
+fn main() ! {                                             // an error leaves main: `error: ...` on stderr, exit code 1
 	lib := load()?
 	for line in lines(read_all()) {                       // all of stdin; args() are the arguments
-		order := parse(line) catch e {                    // or `parse(line) or default`, `or none`, `or return`, `or continue`
+		order := parse(line) catch e {                    // or: `or default`, `or none`, `or return`, `or continue`
 			eprintln(e)
 			continue
 		}

@@ -95,7 +95,7 @@ One line per file, from the first comment of each. [ARCHITECTURE.md](ARCHITECTUR
 | check/open | 260 | `x := []` and `x := {}`: a variable whose type comes from the first use that shows it |
 | check/ops | 360 | Checks `make`, fields, struct literals and operators |
 | check/order | 170 | Finds the key in the function that `sort` gets |
-| check/ors | 240 | Checks `value or default`, `value or return` and `error_of(call)` |
+| check/ors | 250 | Checks `value or default`, `value or return` and `error_of(call)` |
 | check/page | 160 | Pages of std/template |
 | check/parallel | 420 | `parallel for`: from the loop as written to a function for a block of its turns and a call of __par_run (std/prelude_parallel.lych) |
 | check/parallel_body | 490 | The body of a `parallel for` as written: which numbers from outside its turns add to, which elements of lists they own, and errors for what turns that run ... |
@@ -103,7 +103,7 @@ One line per file, from the first comment of each. [ARCHITECTURE.md](ARCHITECTUR
 | check/ready | 470 | Bodies of library functions that were checked when the compiler was built: reads them from the data that ready_write.lych makes. load/prepared.lych says ... |
 | check/ready_write | 540 | Writes the checked bodies of library functions for ready.lych: when the compiler is built, for every function whose check leaves nothing behind but types ... |
 | check/record | 270 | What a check records for the language server: every local declaration, every checked expression with its type and what its name refers to, and the types of ... |
-| check/repairs | 120 | The exact text to write in place of three mistakes: `x or "" != y`, `if n := parse_int(s)`, and a function that an imported module does not have |
+| check/repairs | 110 | The exact text to write in place of three mistakes: `x or "" != y`, `if n := parse_int(s)`, and a function that an imported module does not have |
 | check/schema | 90 | The JSON Schema of a type, for the descriptions of tools and answers in std/ai |
 | check/scope | 300 | Locals: scopes and slots, what function literals capture, and which values end up inside others |
 | check/shown | 100 | What the program needs to print and compare a value: the descriptor of its type and the layouts of the structs and enums in it, two texts for __show, __eq ... |
@@ -219,7 +219,7 @@ One line per file, from the first comment of each. [ARCHITECTURE.md](ARCHITECTUR
 | lower/cycles | 570 | Which types of a program can form cycles of references, so that only these pay for finding them |
 | lower/defer | 220 | `defer` and `errdefer`: what runs when a block is left |
 | lower/emit | 310 | Writes blocks and instructions, and the reference counting of values |
-| lower/expr | 480 | Lowers expressions |
+| lower/expr | 510 | Lowers expressions |
 | lower/facts | 440 | Facts about the program that the lowering needs: reachable functions, what each may change, slots that own their value |
 | lower/fields | 230 | Fields that no program text ever gives another value than the empty one: a read of them is that value |
 | lower/keep | 200 | References that a function may borrow, because something else keeps them alive |
