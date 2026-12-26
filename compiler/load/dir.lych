@@ -195,3 +195,16 @@ fn needs_package(path str, prog check.Program, diags []syntax.Diag) bool {
 	}
 	return false
 }
+
+// A directory given to a command: its package with the tests.
+fn dir_main(l Loader, dir str, mode int) Loaded {
+	prog := l.prog
+	shown := replace(dir, "\\", "/")
+	if mode & 3 == BUILD {
+		diag(l, shown, tree.pos(1, 1), "E002", "'${shown}' is a directory", "give the file that has `main`; `check`, `test` and `summary` take a directory")
+		return Loaded{prog: prog, diags: l.diags}
+	}
+	l.main_dir = dir
+	if package(l, dir, true) == -3 { diag(l, shown, tree.pos(1, 1), "E002", "the directory '${shown}' has no files for a package", "a package is the .lych files of a directory without `main`") }
+	return main_rest(l, mode)
+}

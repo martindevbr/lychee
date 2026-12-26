@@ -1,0 +1,171 @@
+// pty_open of std/proc: programs in a terminal of their own.
+
+import "std/fs"
+import "std/json"
+import "std/proc"
+
+const LONG = 60000
+
+// Or macOS.
+fn linux() bool { return os_name() != "windows" }
+
+// The other side: a test starts this program again with these arguments.
+test "child process" {
+	if len(args()) == 0 { return }
+	if args()[0] == "echo" {
+		println("ready")
+		while line := read_line() { println("got <${line}>") }
+	}
+	// Starts one that is not in the terminal, as a program with a window is not.
+	if args()[0] == "leave" {
+		p := proc_start([exe_path(), "sleep"], RunOptions{detached: true})?
+		println("<${json_encode(p)}>")
+		while line := read_line() { }
+	}
+	if args()[0] == "sleep" { sleep(LONG) }
+	if args()[0] == "many" {
+		for i in 0..4000 { println("line ${i} of many") }
+	}
+	flush()
+	exit(5)
+}
+
+fn by_shell(posix str, windows str) []str {
+	if linux() { return ["sh", "-c", posix] }
+	return ["cmd", "/c", windows]
+}
+
+// What comes until `part` is there, or the end.
+fn until(c ProcOpen, part str) str {
+	got := ""
+	while !contains(got, part) { got += recv(c.out, LONG) or return got + "<the end>" }
+	return got
+}
+
+fn rest(c ProcOpen) str {
+	got := ""
+	for s in c.out { got += s }
+	return got
+}
+
+test "a program sees a keyboard and a screen" {
+	c := pty_open([exe_path(), "echo"], 80, 25, RunOptions{})?
+	assert !contains(until(c, "ready"), "<the end>")
+	send(c.input, "olá\r")
+	assert !contains(until(c, "got <olá>"), "<the end>")
+	close(c.input)
+	assert proc_wait(c.proc, LONG) != none
+	assert (recv(c.err) or "closed") == "closed"
+}
+
+test "its size" {
+	c := pty_open(by_shell("stty size; read x; stty size; read x", "mode con & set /p x= & mode con & set /p x= & exit 0"), 91, 31, RunOptions{})?
+	first := until(c, "91")
+	assert contains(first, "91") && contains(first, "31")
+	sleep(300)
+	pty_size(c.proc, 77, 23)?
+	send(c.input, "\r")
+	assert !contains(until(c, "77"), "<the end>")
+	send(c.input, "\r")
+	rest(c)
+	assert (proc_wait(c.proc, LONG) or -1) == 0
+	pty_size(c.proc, 80, 25)?
+}
+
+test "Ctrl+C" {
+	c := pty_open(by_shell("echo on; exec sleep 60", "ping -n 60 127.0.0.1"), 80, 25, RunOptions{})?
+	until(c, either(linux(), "on", "127.0.0.1"))
+	sleep(500)
+	began := time_ms()
+	send(c.input, "\x03")
+	code := proc_wait(c.proc, LONG) or 0
+	assert code != 0 && time_ms() - began < 30000
+	if linux() { assert code == -2 }
+}
+
+fn either(yes bool, a str, b str) str {
+	if yes { return a }
+	return b
+}
+
+test "all of a long output, and the code" {
+	c := pty_open([exe_path(), "many"], 80, 25, RunOptions{})?
+	got := rest(c)
+	assert contains(got, "line 3999 of many") && contains(got, "line 0 of many")
+	if linux() { assert len(filter(split(got, "\r\n"), s => starts_with(s, "line "))) == 4000 }
+	assert (proc_wait(c.proc, LONG) or -1) == 5
+}
+
+test "asked to end, its window closes" {
+	c := pty_open([exe_path(), "echo"], 80, 25, RunOptions{})?
+	until(c, "ready")
+	began := time_ms()
+	proc_stop(c.proc, LONG)
+	assert time_ms() - began < 30000 && proc_wait(c.proc, 0) != none
+	rest(c)
+}
+
+fn runs(p Proc, ms int) bool {
+	end := time_ms() + ms
+	while proc_born(p.id) == p.born {
+		if time_ms() > end { return true }
+		sleep(10)
+	}
+	return false
+}
+
+test "what has left the terminal ends with it, or stays" {
+	for stays in [false, true] {
+		c := pty_open([exe_path(), "leave"], 2000, 25, RunOptions{detached: stays})?
+		text := until(c, "}>")
+		from := find(text, "<{")
+		assert from >= 0
+		left := json_decode[Proc](text[from + 1..find(text, "}>") + 1])?
+		assert runs(left, 0)
+		close(c.input)
+		assert proc_wait(c.proc, LONG) != none
+		rest(c)
+		patience := 5000
+		if stays { patience = 500 }
+		assert runs(left, patience) == stays
+		proc_stop(left, 0)
+		assert !runs(left, 5000)
+	}
+	// Stopped, it takes them along.
+	c := pty_open([exe_path(), "leave"], 2000, 25, RunOptions{detached: true})?
+	text := until(c, "}>")
+	left := json_decode[Proc](text[find(text, "<{") + 1..find(text, "}>") + 1])?
+	proc_stop(c.proc, 0)
+	assert !runs(left, 5000)
+	rest(c)
+}
+
+test "closed before the program has begun" {
+	for stays in [false, true] {
+		for asked in [false, true] {
+			c := pty_open([exe_path(), "sleep"], 80, 25, RunOptions{detached: stays})?
+			began := time_ms()
+			if asked { proc_stop(c.proc, LONG) } else { close(c.input) }
+			assert proc_wait(c.proc, LONG) != none && time_ms() - began < 30000
+			rest(c)
+		}
+	}
+}
+
+test "one after another" {
+	for i in 0..8 {
+		c := pty_open(by_shell("echo nr${i}", "echo nr${i}"), 80, 25, RunOptions{})?
+		assert contains(rest(c), "nr${i}")
+		assert (proc_wait(c.proc, LONG) or -1) == 0
+	}
+}
+
+test "what it refuses" {
+	pty_open(["no such program"], 80, 25, RunOptions{}) catch e { assert contains(e, "no such program") }
+	e := error_of(pty_open([exe_path()], 0, 25, RunOptions{})) or ""
+	assert e == "pty_open: a terminal of 0 by 25; both are from 1 to 32767"
+	assert contains(error_of(pty_open([exe_path()], 80, 25, RunOptions{lines: true})) or "", "one output")
+	p := proc_start(by_shell("exit 3", "exit 3"), RunOptions{})?
+	assert (error_of(pty_size(p, 80, 25)) or "") == "pty_size takes a program from pty_open"
+	proc_wait(p, LONG)
+}

@@ -23,7 +23,7 @@ A program that has run must not be written over in place: macOS remembers its si
 
 ## What differs from Linux
 
-- **What a program leaves behind.** On Linux `proc_stop` and the end of a program end everything that a program has started, however it hides. Here they find it by its parents, its session and a variable `LYCHEE_KEEPERS` in its environment. What makes a session of its own, loses its parent and is a program of macOS itself (such as `/bin/sleep`), whose variables the system hides, goes on.
+- **What a program leaves behind.** On Linux `proc_stop` and the end of a program end everything that a program has started, however it hides. Here they find it by its parents, its session and a variable `LYCHEE_KEEPERS` in its environment. What makes a session of its own, loses its parent and is a program of macOS itself (such as `/bin/sleep`), whose variables the system hides, goes on. That goes for `leaves` too: the end of what a program left running is noticed within a second.
 - **A program killed** with a signal that cannot be caught ends what it had started with `std/proc`, as on Linux. One started with `start` goes on: Linux ends it, and macOS has nothing like that.
 - **The limit of memory** for a program that is run (`RunOptions`) is checked 50 times a second by the program that waits for it, for it and what it started together, and ends it with code -9. What it takes in between is not noticed.
 - **`http_serve` with several workers** takes connections from one shared socket; on Linux each worker has its own.

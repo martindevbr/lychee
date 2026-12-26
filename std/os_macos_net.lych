@@ -139,6 +139,7 @@ fn __mac_os_reuseport(s int) bool { return false }
 // POLLRDHUP, the end of what the other side sends, comes as POLLHUP to whoever asks for POLLIN. So does the end of
 // the other side for one who asks for nothing; Linux tells of that always.
 fn __sys_7(fds int, n int, ms int, d int, e int, f int) int {
+	if __mac_left && (ms < 0 || ms > 1000) { ms = 1000 }
 	quiet := false
 	for i in 0..n {
 		p := fds + i * 8

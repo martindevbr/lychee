@@ -180,8 +180,13 @@ fn __sys_72(fd int, what int, v int, d int, e int, f int) int {
 	return __mac_result(__c_fcntl(fd, what, 0, 0, 0, 0, 0, 0, v))
 }
 
-// Only the question whether a descriptor is a terminal.
+extern "libSystem.B.dylib" "ioctl" fn __c_ioctl(fd int, what int, c int, d int, e int, f int, g int, h int, p int) i32
+
+// For terminals: TIOCSCTTY, TIOCSWINSZ, TIOCGPGRP, TIOCGSID; else only the question whether a descriptor is one.
 fn __sys_16(fd int, what int, c int, d int, e int, f int) int {
+	own := 0
+	if what == 0x540E { own = 0x20007461 } else if what == 0x5414 { own = 0x80087467 } else if what == 0x540F { own = 0x40047477 } else if what == 0x5429 { own = 0x40047463 }
+	if own != 0 { return __mac_result(__c_ioctl(fd, own, 0, 0, 0, 0, 0, 0, c)) }
 	if __c_isatty(fd) == 1 { return 0 }
 	return -25
 }

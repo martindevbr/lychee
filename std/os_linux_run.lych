@@ -39,7 +39,7 @@ fn __addresses(xs []str) []int {
 
 // The environment of this program with the variables of env ("NAME=value") added or replaced.
 fn __env_list(env []str) []int {
-	out := __addresses(env)
+	out := __addresses(filter(env, e => find(e, "=") >= 0))
 	remove(out, len(out) - 1)
 	p := __sp0 + 16 + __ld(__sp0) * 8
 	while __ld(p) != 0 {
@@ -47,7 +47,7 @@ fn __env_list(env []str) []int {
 		name := v[..find(v, "=") + 1]
 		replaced := false
 		for e in env {
-			if name != "" && starts_with(e, name) { replaced = true }
+			if name != "" && (starts_with(e, name) || e == name[..len(name) - 1]) { replaced = true }
 		}
 		if !replaced { append(out, __ld(p)) }
 		p += 8

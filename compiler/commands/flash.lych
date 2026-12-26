@@ -161,7 +161,7 @@ fn image_chip(image []byte) str {
 }
 
 fn _flashed(o Args, c ChipOptions) !int {
-	if (o.linux && os_name() != "linux") || o.wasm || o.arm != load.on_arm() { fail "lychee flash writes to chips: --target esp32s3 or --target esp32c3" }
+	if !o.chip && ((o.linux && windows()) || o.wasm || o.arm != load.on_arm() || o.mac != load.on_mac()) { fail "lychee flash writes to chips: --target esp32s3 or --target esp32c3" }
 	target := ""
 	if o.chip {
 		target = "esp32c3"

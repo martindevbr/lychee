@@ -24,8 +24,16 @@ extern "libSystem.B.dylib" "proc_pidinfo" fn __c_pidinfo(pid int, kind int, arg 
 
 extern "libSystem.B.dylib" "sysctl" fn __c_sysctl_at(name int, count int, out int, size int, new int, n int) i32
 
+extern "libSystem.B.dylib" "posix_openpt" fn __c_openpt(flags int) i32
+extern "libSystem.B.dylib" "grantpt" fn __c_grantpt(fd int) i32
+extern "libSystem.B.dylib" "unlockpt" fn __c_unlockpt(fd int) i32
+extern "libSystem.B.dylib" "ptsname_r" fn __c_ptsname(fd int, out int, n int) i32
+
 // Not 0 in a keeper: 1, and then the program that it keeps.
 global __mac_kept int
+
+// In a keeper whose program has ended and left others running: nobody says when these end, so it looks once a second.
+global __mac_left bool
 
 // The program that this thread started last, until it has ended, and when __mac_measure looked at it.
 global __mac_child int
@@ -248,14 +256,59 @@ fn __mac_proc_tree(root int) [][]int {
 	return out
 }
 
-// Ends what a keeper has below it. Linux counts what lost its parent among the children of the keeper; here only
-// a look at all processes finds that.
+// See __keep_reap in std/os_linux_proc.lych. What the program has left behind is no child of the keeper here, and counts too.
+fn __mac_keep_reap(id int, ended []int) bool {
+	st := make([]int, 1)
+	r := 1
+	while r > 0 {
+		// WNOHANG
+		r = __sys_61(-1, __buf(__addr(st)), 1, 0, 0, 0)
+		if r == id {
+			ended[0] = 1
+			ended[1] = __exit_status(st[0] & 0xFFFFFFFF)
+		}
+	}
+	__mac_left = false
+	if r == 0 { return true }
+	__mac_left = ended[0] == 1 && len(__proc_tree(__c_getpid())) > 1
+	return __mac_left
+}
+
+// Ends what a keeper has below it. Not for ever: what is about to end may be seen for a while.
 fn __mac_keep_end(me int, id int, ended []int) {
 	end := __os_ticks() + 5000
-	while (__keep_reap(id, ended) || len(__proc_tree(me)) > 1) && __os_ticks() < end {
+	while __keep_reap(id, ended) && __os_ticks() < end {
 		__proc_kill_tree(me)
 		__os_sleep(2)
 	}
+}
+
+// ---- terminals ----
+
+// See __os_pty_open in std/os_linux_proc.lych.
+fn __mac_os_pty_open(cols int, rows int, near []int, hold []int) []int {
+	// O_RDWR | O_NOCTTY
+	us := __above_two(__ok(__mac_result(__c_openpt(0x20002))))
+	if us < 0 { return [] }
+	__c_fcntl(us, 2, 0, 0, 0, 0, 0, 0, 1)
+	name := make([]byte, 129)
+	them := -1
+	r := __c_grantpt(us)
+	if r == 0 { r = __c_unlockpt(us) }
+	if r == 0 { r = __c_ptsname(us, __buf(__addr(name)), 128) }
+	// O_RDWR | O_NOCTTY | O_CLOEXEC, by their numbers on Linux
+	if __ok(__mac_result(r)) == 0 { them = __above_two(__ok(__sys_2(__buf(__addr(name)), 524546, 0, 0, 0, 0))) }
+	if them < 0 {
+		__os_close(us)
+		return []
+	}
+	// The size of one that nobody has open is not kept.
+	__os_pty_size(us, cols, rows)
+	append(near, us)
+	append(near, __sys_72(us, 1030, 3, 0, 0, 0))
+	append(near, -1)
+	append(hold, __sys_72(us, 1030, 3, 0, 0, 0))
+	return [them, __sys_72(them, 1030, 3, 0, 0, 0), __sys_72(them, 1030, 3, 0, 0, 0)]
 }
 
 // ---- a limit of memory ----

@@ -264,13 +264,15 @@ A text goes to the shell: `cmd.exe /d /s /c` on Windows, `/bin/sh -c` on Linux, 
 struct RunOptions {                       every field may be left out
 	input str                             its standard input
 	env map[str]str                       variables added to its environment, or replaced
+	without []str                         variables of this program that it does not get
 	shared bool                           it uses this program's input and outputs; nothing is collected
 	timeout int                           milliseconds until it is stopped; 0 for no limit
 	keep int                              bytes of each output that are kept; 0 keeps all
 	dir str                               the directory it runs in; "" is this one
 	output str                            a file for both outputs, in place of collecting them
 	memory int                            the most bytes of memory; 0 for no limit
-	detached bool                         only for proc_start of std/proc
+	detached bool                         only for proc_start and pty_open of std/proc
+	leaves bool                           only for proc_start and proc_open: what it leaves running goes on until this program ends
 	joined bool                           its errors come where its output goes, in order
 	lines bool                            only for proc_open of std/proc: a line per message
 }
@@ -1354,7 +1356,7 @@ fn main() {
 
 - **Fields** are `u8 i8 u16 i16 u32 i32 int bool f32 float`, in the program an `int`, `bool` or `float`. `int` has 64 bits and is also what holds an address; C's `long` has 32 bits on Windows and 64 on Linux. `bool` is the one byte of C's `bool`, also as a result; the `BOOL` of Windows is an `i32`. `[8]u32` is an array, a `[]int` in the program, and `[16]u8` a `[]byte`. `[260]wchar` (UTF-16, as Windows has it) and `[64]char` are a str, up to its zero, or all of it where a text fills the field, like the tag `RIFF`. The name of another `extern struct` stands for all its fields.
 - In the program it is a struct like any other. A number that does not fit into its field, a list or a text too long for it end the call with a trap; a shorter one is filled up with zeros. After a call or a read, arrays have their full length.
-- **As a parameter**, `entry ENTRY` gives C the address of a copy, and after the call the struct has what C left there. `?ENTRY` takes `none` for a null pointer, `[]ENTRY` passes one behind the other. A struct has one address also when it stands in the call twice, by itself and inside of another one, so `IntersectRect(r, r, s)` does what it does in C; the same struct twice in a list is a trap. A struct inside of another one is a new one after the call. C must not keep the address: for what it reads after the call, use memory that the library gave, or a `[]byte` that lives long enough.
+- **As a parameter**, `entry ENTRY` gives C the address of a copy, and after the call the struct has what C left there. `?ENTRY` takes `none` for a null pointer, `[]ENTRY` passes one behind the other. A struct has one address also when it stands in the call twice, by itself and inside of another one, so `IntersectRect(r, r, s)` does what it does in C; the same struct twice in a list is a trap, and so is one that two lists of the call share. A struct inside of another one is a new one after the call. C must not keep the address: for what it reads after the call, use memory that the library gave, or a `[]byte` that lives long enough.
 - **`out n T`**, with a number, `bool`, `float` or an `extern struct`, is not given in the call, but comes back from it: a function with a result, or with several `out`, gives a struct with `result` and the names of the parameters; one with a single `out` and no result gives the value itself. It starts as zero, so where C wants to find a size in it, use a plain parameter.
 - `size_of[ENTRY]()` is the size in bytes, `struct_at[ENTRY](address)` reads one from an address that C gave, `struct_put(address, e)` writes one there. Both believe the address.
 - Not for these: structures packed without gaps, unions and fields of single bits. They stay a `[]byte` with the fields at their places. In a function that also takes a function (below), structures are `ptr` too.
