@@ -74,13 +74,13 @@ One line per file, from the first comment of each. [ARCHITECTURE.md](ARCHITECTUR
 | check/parallel_body | 440 | The body of a `parallel for` as written: which numbers from outside its turns add to, which elements of lists they own, and errors for what turns that run ... |
 | check/record | 260 | What a check records for the language server: every local declaration, every checked expression with its type and what its name refers to, and the types of ... |
 | check/schema | 90 | The JSON Schema of a type, for the descriptions of tools and answers in std/ai |
-| check/scope | 260 | Locals: scopes and slots, what function literals capture, and which values end up inside others |
+| check/scope | 300 | Locals: scopes and slots, what function literals capture, and which values end up inside others |
 | check/shown | 100 | What the program needs to print and compare a value: the descriptor of its type and the layouts of the structs and enums in it, two texts for __show, __eq ... |
 | check/state | 380 | What the checker works on: the program before checking, the state of the checker, and errors |
 | check/stmt | 470 | Checks statements: blocks, conditions and loops, and which of them end a function |
 | check/threads | 290 | Checks what goes to other threads: `spawn`, channels, and the functions that the library runs on threads of its own |
 | check/tree | 370 | The parser's tree to the untyped tree that the checker reads |
-| check/types | 620 | Types as written to types of the table, and generic types: substitution, instances, unification |
+| check/types | 590 | Types as written to types of the table, and generic types: substitution, instances, unification |
 | check/ui | 230 | Calls of std/ui that the checker takes apart: html("..."), and the second value of when() |
 | check/values | 460 | Typed nodes, and conversions between types |
 | check/wire | 330 | The functions of std/wire that depend on a type: a value as bytes and back, the functions of an interface called by their number, and the struct through ... |
@@ -199,7 +199,7 @@ One line per file, from the first comment of each. [ARCHITECTURE.md](ARCHITECTUR
 | opt_make | 60 | Instructions and functions of the intermediate form in short, for the tests opt_*_tests.lych |
 | opt_tests | 570 | Tests of the passes over the intermediate form and of the register allocator, one at a time on instructions written by hand |
 | opt_vec_tests | 260 | Tests of the passes about vectors, floats and calls that change nothing, on instructions written by hand like those of opt_tests.lych |
-| parallel_tests | 110 | Tests of what a turn of `parallel for` may do (check/parallel_body.lych, check/apart.lych): lychee test compiler/parallel_tests.lych |
+| parallel_tests | 120 | Tests of what a turn of `parallel for` may do (check/parallel_body.lych, check/apart.lych): lychee test compiler/parallel_tests.lych |
 | paths/paths | 170 | Paths, directories and the encoding of text, for the parts of the compiler that read and write files |
 | pkg_tests | 160 | Tests of packages and of the versions that `upgrade` compares |
 | playground | 80 | The compiler of the playground on the website: checks main.lych and writes it as main.wasm |
@@ -438,10 +438,10 @@ One line per file, from the first comment of each. [ARCHITECTURE.md](ARCHITECTUR
 | os_wasm | 480 | Operating system layer for WebAssembly, over WASI preview 1: the process, memory, clocks and what WebAssembly lacks. std/os_windows.lych and ... |
 | os_wasm_files | 490 | Operating system layer for WebAssembly: files, for std/fs and std/db |
 | os_wasm_threads | 220 | Threads and channels for WebAssembly, for programs that call spawn: each thread is an instance of the module |
-| os_windows | 610 | Operating system layer for Windows |
+| os_windows | 590 | Operating system layer for Windows |
 | os_windows_files | 540 | Operating system layer for Windows: files |
 | os_windows_net | 450 | Operating system layer for Windows: sockets, for std/http and its client |
-| os_windows_proc | 290 | Operating system layer for Windows: programs that std/proc starts, watches and ends |
+| os_windows_proc | 300 | Operating system layer for Windows: programs that std/proc starts, watches and ends |
 | os_windows_profile | 150 | Operating system layer for Windows: the clock of `lychee profile` and its file (std/profile.lych) |
 | os_windows_run | 530 | Operating system layer for Windows: running other programs |
 | passkey | 200 | Part of std/oauth: passkeys (WebAuthn Level 2): signing in with the lock of a phone or computer |
