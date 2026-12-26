@@ -636,7 +636,7 @@ State that several threads need lives in one thread that owns it; the others sen
 `parallel` before a `for` runs the turns on all processors. The turns read what is around the loop where it is, without a copy, and the loop ends when all of them have.
 
 ```
-fn mandelbrot(wide int, high int) []int {
+fn mandelbrot(wide, high int) []int {
 	out := make([]int, wide * high)
 	total := 0
 	parallel for y in 0..high {
@@ -878,7 +878,7 @@ test "total" {
 | `Name` | struct, names start uppercase | `Name{field: value, ...}`; fields left out are zero, empty or `none`, an enum, a function or a channel must be given, and a struct that has one |
 | `Name` | enum: one of several variants | `Red`, `Circle(1.5)` |
 
-Names in a row may share the type behind the last of them, in the parameters of functions and function literals and in the fields of a struct: `fn area(w, h int, unit str) str`, `(a, b int) => a * b`, `struct Point { x, y int }`. They stand on one line, so a name whose type was forgotten is an error at that name. A function type lists types only: `fn(int, int) int`.
+Names in a row may share the type behind the last of them, in the parameters of functions and function literals and in the fields of a struct: `fn area(w, h int, unit str) str`, `(a, b int) => a * b`, `struct Point { x, y int }`. `lychee fmt` writes the parameters of functions so. They stand on one line, so a name whose type was forgotten is an error at that name. A function type lists types only: `fn(int, int) int`.
 
 A field may be named like a keyword, as fields in the JSON of others are: `struct Rule { for str  in int }`, `Rule{for: "a", in: 1}`, `r.for`. Other names may not.
 
@@ -1039,7 +1039,7 @@ v := f() or g() or 0           // the first that has a value
 **What must happen at the end** stands where it was begun:
 
 ```
-fn copy(from str, to str) !int {
+fn copy(from, to str) !int {
 	h := open(from)?
 	defer close(h)                     // at the end of the block, however it is left
 	tmp := create(to)?
@@ -1340,7 +1340,7 @@ extern struct ENTRY {
 extern "kernel32.dll" {
 	fn GetLocalTime(out now SYSTEMTIME)
 	fn CreatePipe(out read int, out write int, security ptr, size int) i32
-	fn CreateToolhelp32Snapshot(flags int, id int) int
+	fn CreateToolhelp32Snapshot(flags, id int) int
 	fn Process32FirstW(snapshot int, entry ENTRY) i32
 }
 
@@ -1372,7 +1372,7 @@ fn number_at(p int) int {
 	return b[0]
 }
 
-fn by_value(a int, b int) int { return number_at(a) - number_at(b) }
+fn by_value(a, b int) int { return number_at(a) - number_at(b) }
 
 fn main() {
 	xs := [5, 3, 9]
