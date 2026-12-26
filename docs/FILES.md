@@ -250,16 +250,16 @@ One line per file, from the first comment of each. [ARCHITECTURE.md](ARCHITECTUR
 | opt_tests | 590 | Tests of the passes over the intermediate form and of the register allocator, one at a time on instructions written by hand |
 | opt_vec_tests | 260 | Tests of the passes about vectors, floats and calls that change nothing, on instructions written by hand like those of opt_tests.lych |
 | parallel_tests | 170 | Tests of what a turn of `parallel for` may do (check/parallel_body.lych, check/apart.lych): lychee test compiler/parallel_tests.lych |
-| paths/paths | 190 | Paths, directories and the encoding of text, for the parts of the compiler that read and write files |
+| paths/paths | 200 | Paths, directories and the encoding of text, for the parts of the compiler that read and write files |
 | pkg_tests | 190 | Tests of packages and of the versions that `upgrade` compares |
 | playground | 80 | The compiler of the playground on the website: checks main.lych and writes it as main.wasm |
-| powers/all | 160 | The program and each of its packages, looked at together |
-| powers/copies | 140 | The limits of packages while the program runs |
+| powers/all | 220 | The program and each of its packages, looked at together |
+| powers/copies | 190 | The limits of packages while the program runs |
 | powers/doors | 120 | Where a program reaches what is outside of it: the functions of the library that read a file, open a connection, start a program and so on, with the ... |
-| powers/look | 400 | What a program can reach, found by following its calls backwards from the doors of doors.lych |
+| powers/look | 460 | What a program can reach, found by following its calls backwards from the doors of doors.lych |
 | powers/report | 180 | What a program can do, in lines for lychee.mod, and what of it goes beyond the limits there |
 | powers/targets | 160 | The targets of powers in words, and whether the limits of lychee.mod cover them |
-| powers_tests | 330 | Tests of `lychee can` and of the limits in lychee.mod: what a program is said to do, what the compiler refuses, and what is refused while it runs |
+| powers_tests | 400 | Tests of `lychee can` and of the limits in lychee.mod: what a program is said to do, what the compiler refuses, and what is refused while it runs |
 | proof/aims | 230 | What a loop compares and changes, and the inputs that are aimed at that (inputs.lych): every number that turns begin with against every element that ... |
 | proof/cover | 180 | What a comparison has shown: which way each condition of the loop went in turns that the vectors made, and which of them needs more inputs, made for it by ... |
 | proof/facts | 250 | What is known about the registers of a function before a loop, read from its instructions: where each one is written, which blocks every way to the loop ... |
@@ -463,7 +463,7 @@ One line per file, from the first comment of each. [ARCHITECTURE.md](ARCHITECTUR
 | json_rows | 150 | Part of std/json: rows of a database read straight into structs |
 | json_text | 410 | Part of std/json: texts and whole numbers of JSON, eight bytes at a time |
 | json_typed | 590 | Part of std/json: json_decode, json_encode and form_decode for any type |
-| limits | 400 | The limits of a program (`allow` in its lychee.mod) while it runs |
+| limits | 410 | The limits of a program (`allow` in its lychee.mod) while it runs |
 | linalg | 250 | Vectors and matrices of floats |
 | linalg_deflate | 210 | Part of std/linalg: finds eigenvalues at the end of a Hessenberg matrix before the shifted QR steps have isolated them (aggressive early deflation, Braman, ... |
 | linalg_divide | 220 | Part of std/linalg: eigenvalues and vectors of a large symmetric tridiagonal matrix by divide and conquer (Cuppen; Gu and Eisenstat 1995; dstedc of LAPACK) |
