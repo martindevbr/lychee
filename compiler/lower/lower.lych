@@ -59,6 +59,7 @@ fn new(prog tree.TProg) Cx {
 	live := reachable(cx)
 	find_cycles(cx, live)
 	if cx.cycles { stand_ins(cx, "cyc_") } else { without_cycles(cx, live) }
+	if !prog.keyed { without_files(cx, "std/prelude_keys") }
 	summarize(cx)
 	cx.live = reachable(cx)
 	for i, f in prog.funcs {

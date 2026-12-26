@@ -293,6 +293,8 @@ fn program(c Ck, prog Program) CheckOut {
 			deeper = true
 			append(r.todo, left...)
 			left = []
+		} else if !c.recording && !prog.errors_only && len(c.diags) == 0 && key_functions(c) {
+			for n in ["__key_words", "__key_tag"] { reach(r, r.index[n]) }
 		} else {
 			break
 		}
@@ -309,6 +311,7 @@ fn program(c Ck, prog Program) CheckOut {
 	wire_kept(c, prog)
 	if len(c.diags) == 0 && len(c.turns) > 0 && !c.recording { apart(c, out) }
 	if len(c.diags) == 0 { beside(c, out) }
+	if len(c.diags) == 0 && !c.recording { out.keyed = keyed_maps(c, out) }
 	return CheckOut{prog: out, diags: c.diags, by: c}
 }
 

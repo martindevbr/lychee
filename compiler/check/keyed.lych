@@ -1,0 +1,463 @@
+// Maps whose keys are structs, enums, bools or bytes: their operations become calls of the functions that
+// key_types.lych writes for each form of a key.
+//
+// This runs over the checked program, after everything that knows `__map_get` and the others by their names. A key that
+// is written as a struct in the call, `m[Cell{x, y}]`, hands over its fields and is never made. So is a variable that
+// holds a new struct and is only read by its fields and used as a key. `m[k] += v` finds the key once.
+
+import "../tree"
+
+struct Keyed {
+	c Ck
+	f tree.TFunc
+	// per slot of the function: how often it stands anywhere, and how often in a place that only needs its fields
+	uses []int
+	parts []int
+	// per slot: the slots of its fields, where it has been taken apart
+	apart map[int][]int
+	found bool
+}
+
+fn _key_new_slot(k Keyed, ty int) int {
+	append(k.f.slot_types, ty)
+	k.f.nslots = len(k.f.slot_types)
+	return k.f.nslots - 1
+}
+
+// Rewrites all functions. True when the program has such a map.
+fn keyed_maps(c Ck, out tree.TProg) bool {
+	found := false
+	for f in out.funcs {
+		k := Keyed{c: c, f: f, uses: [], parts: [], apart: {}}
+		tree.walk(k, f.body, (x, s) => { }, _key_find)
+		if !k.found { continue }
+		found = true
+		while len(f.slot_types) < f.nslots { append(f.slot_types, tree.TY_INT) }
+		f.slot_types = f.slot_types[..]
+		tree.walk(k, f.body, _key_loop, (x, e) => { })
+		k.uses = make([]int, f.nslots)
+		k.parts = make([]int, f.nslots)
+		tree.walk(k, f.body, (x, s) => { }, _key_count)
+		_key_lets(k, f.body)
+		tree.walk(k, f.body, _key_assigned, (x, e) => { })
+		tree.walk(k, f.body, (x, s) => { }, _key_fields_of)
+		tree.walk(k, f.body, _key_update, (x, e) => { })
+		tree.walk(k, f.body, (x, s) => { }, _key_call)
+	}
+	return found
+}
+
+// The type of the keys when e, the first argument of a call, is such a map; else -1.
+fn _key_of(k Keyed, args []tree.TE) int {
+	tt := k.c.tt
+	if len(args) == 0 || !tree.tt_is_map(tt, args[0].ty) || key_simple(tt.a[args[0].ty]) { return -1 }
+	return tt.a[args[0].ty]
+}
+
+fn _key_is_op(n str) bool {
+	return n == "__map_get" || n == "__map_slot" || n == "__map_has" || n == "__map_set" || n == "__map_del" || n == "__map_keys" || n == "__map_add" || starts_with(n, "__found_")
+}
+
+fn _key_find(k Keyed, e tree.TE) {
+	if tree.tt_is_map(k.c.tt, e.ty) && !key_simple(k.c.tt.a[e.ty]) { k.found = true }
+}
+
+// ---- loops ----
+
+fn _key_data(words tree.TE, at tree.TE, bytes int, pos int) tree.TE {
+	first := te_call("__ld", [te_at(tree.TeBinary("+", te_call("__addr", [words], tree.TY_INT, pos), te_int(16, pos)), tree.TY_INT, pos)], tree.TY_INT, pos)
+	return te_at(tree.TeBinary("+", first, te_at(tree.TeBinary("*", at, te_int(bytes, pos)), tree.TY_INT, pos)), tree.TY_INT, pos)
+}
+
+// `for k in m`: over a copy of the words, with the key made in each turn. Keys with texts are made before.
+fn _key_loop(k Keyed, s tree.TS) {
+	match s.k {
+		TsForEach(_, name, e, slots, body) {
+			match e.k {
+				TeCall(n, args) {
+					t := _key_of(k, args)
+					if n != "__map_keys" || t < 0 { return }
+					form := key_form(k.c, t)
+					if contains(form, "s") { return }
+					w := len(form)
+					words := _key_new_slot(k, tree.tt_list(k.c.tt, tree.TY_INT))
+					at := _key_new_slot(k, tree.TY_INT)
+					end := _key_new_slot(k, tree.TY_INT)
+					list := te_at(tree.TeLocal(words), k.f.slot_types[words], s.pos)
+					from := _key_data(list, te_at(tree.TeLocal(at), tree.TY_INT, s.pos), 8 * w, s.pos)
+					turn := [tree.TS{k: tree.TsLet(name, _key_made(k, t, from, s.pos), slots[1]), pos: s.pos}]
+					append(turn, body...)
+					many := te_at(tree.TeBinary("/", te_at(tree.TeLen(list), tree.TY_INT, s.pos), te_int(w, s.pos)), tree.TY_INT, s.pos)
+					s.k = tree.TsIf(te_at(tree.TeBool(true), tree.TY_BOOL, s.pos), [
+						tree.TS{k: tree.TsLet("", te_call("__key_words", args, list.ty, s.pos), words), pos: s.pos},
+						tree.TS{k: tree.TsForRange("", at, te_int(0, s.pos), many, end, turn), pos: s.pos}], [])
+				}
+				else { }
+			}
+		}
+		else { }
+	}
+}
+
+// The key whose words start at the address `from`: a struct of plain fields as such, so that it may be taken apart.
+fn _key_made(k Keyed, t int, from tree.TE, pos int) tree.TE {
+	c := k.c
+	at := (n int) => te_call("__ld", [te_at(tree.TeBinary("+", from, te_int(n, pos)), tree.TY_INT, pos)], tree.TY_INT, pos)
+	n := c.tt.name[t]
+	if tree.tt_is_named(c.tt, t) && has(c.structs, n) {
+		i := c.structs[n]
+		if all(c.s_ftys[i], ft => !tree.tt_is_named(c.tt, ft)) {
+			idx := []
+			vals := []
+			for j, ft in c.s_ftys[i] {
+				append(idx, j)
+				append(vals, te_at(at(8 * j).k, ft, pos))
+			}
+			return te_at(tree.TeStruct(n, c.s_fields[i], idx, vals), t, pos)
+		}
+	}
+	if !tree.tt_is_named(c.tt, t) { return te_at(at(0).k, t, pos) }
+	return te_call("__key_make_t${t}", [from], t, pos)
+}
+
+// ---- structs that are only keys ----
+
+fn _key_count(k Keyed, e tree.TE) {
+	match e.k {
+		TeLocal(s) { k.uses[s] += 1 }
+		TeField(o, _, _) {
+			s := tree.local(o)
+			if s >= 0 { k.parts[s] += 1 }
+		}
+		TeCall(n, args) {
+			if len(args) < 2 || !_key_is_op(n) || _key_of(k, args) < 0 { return }
+			s := tree.local(args[1])
+			if s >= 0 { k.parts[s] += 1 }
+		}
+		else { }
+	}
+}
+
+// Whether every field of the struct type t is a number, a bool or a text.
+fn _key_flat(k Keyed, t int) bool {
+	c := k.c
+	return tree.tt_is_named(c.tt, t) && has(c.structs, c.tt.name[t]) && all(c.s_ftys[c.structs[c.tt.name[t]]], ft => !tree.tt_counted(c.tt, ft) || ft == tree.TY_STR)
+}
+
+fn _key_insert(body []tree.TS, at int, s tree.TS) {
+	append(body, s)
+	i := len(body) - 1
+	while i > at {
+		body[i] = body[i - 1]
+		i -= 1
+	}
+	body[at] = s
+}
+
+// `c := Cell{x, y}` becomes a variable for each field when nothing needs the object.
+fn _key_lets(k Keyed, body []tree.TS) {
+	i := 0
+	while i < len(body) {
+		s := body[i]
+		match s.k {
+			TsLet(name, e, slot) {
+				match e.k {
+					TeStruct(_, names, idx, vals) {
+						if slot < len(k.f.params) || k.uses[slot] != k.parts[slot] || !_key_flat(k, e.ty) || len(idx) != len(k.c.s_ftys[k.c.structs[k.c.tt.name[e.ty]]]) || has(k.apart, slot) {
+							i += 1
+							continue
+						}
+						own := make([]int, len(idx))
+						remove(body, i)
+						for j, v in vals {
+							own[idx[j]] = _key_new_slot(k, k.c.s_ftys[k.c.structs[k.c.tt.name[e.ty]]][idx[j]])
+							_key_insert(body, i, tree.TS{k: tree.TsLet("${name}.${names[idx[j]]}", v, own[idx[j]]), pos: s.pos})
+							i += 1
+						}
+						k.apart[slot] = own
+						continue
+					}
+					else { }
+				}
+			}
+			TsIf(_, a, b) | TsIfLet(_, _, _, a, b) {
+				_key_lets(k, a)
+				_key_lets(k, b)
+			}
+			TsWhile(_, b) { _key_lets(k, b) }
+			TsForRange(_, _, _, _, _, b) { _key_lets(k, b) }
+			TsForEach(_, _, _, _, b) { _key_lets(k, b) }
+			TsMatch(_, arms, _, els, _) {
+				for a in arms { _key_lets(k, a.body) }
+				_key_lets(k, els)
+			}
+			else { }
+		}
+		i += 1
+	}
+}
+
+fn _key_assigned(k Keyed, s tree.TS) {
+	match s.k {
+		TsAssign(to, _) {
+			match to.k {
+				TeField(o, _, i) {
+					if own := k.apart[tree.local(o)] { append(k.f.assigned, own[i]) }
+				}
+				else { }
+			}
+		}
+		else { }
+	}
+}
+
+// Reads of the fields of what was taken apart, also where the whole is a key.
+fn _key_fields_of(k Keyed, e tree.TE) {
+	match e.k {
+		TeField(o, _, i) {
+			s := tree.local(o)
+			if own := k.apart[s] { e.k = tree.TeLocal(own[i]) }
+		}
+		TeCall(n, args) {
+			if len(args) < 2 || !_key_is_op(n) || _key_of(k, args) < 0 { return }
+			s := tree.local(args[1])
+			own := k.apart[s] or return
+			t := args[1].ty
+			i := k.c.structs[k.c.tt.name[t]]
+			idx := []
+			vals := []
+			for j, slot in own {
+				append(idx, j)
+				append(vals, te_at(tree.TeLocal(slot), k.c.s_ftys[i][j], args[1].pos))
+			}
+			args[1] = te_at(tree.TeStruct(k.c.tt.name[t], k.c.s_fields[i], idx, vals), t, args[1].pos)
+		}
+		else { }
+	}
+}
+
+// ---- the words of a key ----
+
+// Whether evaluating e does nothing but read, so that it may be done twice.
+fn _key_quiet(e tree.TE) bool {
+	match e.k {
+		TeInt(_) | TeBool(_) | TeStr(_) | TeLocal(_) | TeGlobal(_) { return true }
+		TeField(o, _, _) { return _key_quiet(o) }
+		TeEnum(_, xs) { return len(xs) == 0 }
+		else { return false }
+	}
+}
+
+// The words of the key e, or none when it has to be an object: a value that a call gives, for one.
+fn _key_words(k Keyed, e tree.TE) ?[]tree.TE {
+	c := k.c
+	t := e.ty
+	if !tree.tt_is_named(c.tt, t) { return [e] }
+	n := c.tt.name[t]
+	if has(c.enums, n) {
+		match e.k {
+			TeEnum(tag, _) { return [te_int(tag, e.pos)] }
+			else { return [te_call("__key_tag", [e], tree.TY_INT, e.pos)] }
+		}
+	}
+	i := c.structs[n]
+	out := []
+	match e.k {
+		TeStruct(_, _, idx, vals) {
+			if len(idx) != len(c.s_ftys[i]) { return none }
+			order := make([]int, len(idx))
+			sorted := true
+			for j, x in idx {
+				order[x] = j
+				sorted = sorted && x == j
+			}
+			if !sorted && !all(vals, _key_quiet) { return none }
+			for j in order { append(out, (_key_words(k, vals[j]) or return none)...) }
+			return out
+		}
+		else { }
+	}
+	if !_key_quiet(e) { return none }
+	for j, ft in c.s_ftys[i] { append(out, (_key_words(k, te_at(tree.TeField(e, c.s_fields[i][j], j), ft, e.pos)) or return none)...) }
+	return out
+}
+
+// ---- m[k] += v ----
+
+// Whether two places or keys that are only read are the same.
+fn _key_same(a tree.TE, b tree.TE) bool {
+	if a.ty != b.ty { return false }
+	match a.k {
+		TeInt(x) {
+			match b.k {
+				TeInt(y) { return x == y }
+				else { return false }
+			}
+		}
+		TeBool(x) {
+			match b.k {
+				TeBool(y) { return x == y }
+				else { return false }
+			}
+		}
+		TeStr(x) {
+			match b.k {
+				TeStr(y) { return x == y }
+				else { return false }
+			}
+		}
+		TeLocal(x) { return tree.local(b) == x }
+		TeEnum(x, _) {
+			match b.k {
+				TeEnum(y, _) { return x == y }
+				else { return false }
+			}
+		}
+		TeField(o, _, i) {
+			match b.k {
+				TeField(p, _, j) { return i == j && _key_same(o, p) }
+				else { return false }
+			}
+		}
+		TeBinary(op, x, y) {
+			match b.k {
+				TeBinary(oq, v, w) { return op == oq && _key_same(x, v) && _key_same(y, w) }
+				else { return false }
+			}
+		}
+		else { return false }
+	}
+}
+
+// The same for keys, which may be structs written on the spot.
+fn _key_same_key(a tree.TE, b tree.TE) bool {
+	match a.k {
+		TeStruct(_, _, xi, xs) {
+			match b.k {
+				TeStruct(_, _, yi, ys) { return a.ty == b.ty && xi == yi && all_same(xs, ys) }
+				else { return false }
+			}
+		}
+		else { return _key_same(a, b) }
+	}
+}
+
+fn all_same(xs []tree.TE, ys []tree.TE) bool {
+	for i, x in xs {
+		if !_key_same_key(x, ys[i]) { return false }
+	}
+	return true
+}
+
+// Whether the key e may be worked out twice: `Cell{x + 1, y}` of variables.
+fn _key_steady(e tree.TE) bool {
+	match e.k {
+		TeStruct(_, _, _, vals) { return all(vals, _key_steady) }
+		TeBinary(op, a, b) { return op != "?" && _key_steady(a) && _key_steady(b) }
+		else { return _key_quiet(e) }
+	}
+}
+
+// Whether e only computes with what stands in variables, and how often it reads the value under this key: 2 for anything
+// that would have to run twice or in another order.
+fn _key_reads(e tree.TE, m tree.TE, key tree.TE) int {
+	match e.k {
+		TeInt(_) | TeFloat(_) | TeBool(_) | TeLocal(_) { return 0 }
+		TeField(_, _, _) {
+			if _key_quiet(e) { return 0 }
+			return 2
+		}
+		TeUnary(_, x) { return _key_reads(x, m, key) }
+		TeBinary(op, a, b) {
+			if op == "?" { return 2 }
+			return _key_reads(a, m, key) + _key_reads(b, m, key)
+		}
+		TeCall(n, xs) {
+			if n == "__i2f" { return _key_reads(xs[0], m, key) }
+			if n == "__map_get" && _key_same(xs[0], m) && _key_same_key(xs[1], key) { return 1 }
+			return 2
+		}
+		TeMapOr(slot, d) {
+			match slot.k {
+				TeCall(n, xs) {
+					if n == "__map_slot" && _key_same(xs[0], m) && _key_same_key(xs[1], key) && _key_reads(d, m, key) == 0 { return 1 }
+				}
+				else { }
+			}
+			return 2
+		}
+		else { return 2 }
+	}
+}
+
+// e with `value` where it reads the map.
+fn _key_with(e tree.TE, value tree.TE) tree.TE {
+	k := e.k
+	match e.k {
+		TeUnary(op, x) { k = tree.TeUnary(op, _key_with(x, value)) }
+		TeBinary(op, a, b) { k = tree.TeBinary(op, _key_with(a, value), _key_with(b, value)) }
+		TeCall(n, xs) {
+			if n != "__i2f" { return te_at(value.k, e.ty, e.pos) }
+			k = tree.TeCall(n, [_key_with(xs[0], value)])
+		}
+		TeMapOr(_, _) { return te_at(value.k, e.ty, e.pos) }
+		else { return e }
+	}
+	return te_at(k, e.ty, e.pos)
+}
+
+// `m[k] = (m[k] or 0) + v`, which `m[k] += v` is too: finds the key, and puts the new value where the old one is.
+// `__map_add` is `__map_set` for a key that was not found.
+fn _key_update(k Keyed, s tree.TS) {
+	match s.k {
+		TsExpr(e) {
+			match e.k {
+				TeCall(n, args) {
+					if n != "__map_set" || _key_of(k, args) < 0 || !_key_quiet(args[0]) || !_key_steady(args[1]) { return }
+					v := args[2]
+					if tree.tt_counted(k.c.tt, v.ty) || _key_reads(v, args[0], args[1]) != 1 { return }
+					p := _key_new_slot(k, tree.TY_INT)
+					at := te_at(tree.TeLocal(p), tree.TY_INT, e.pos)
+					hit := te_call("__st", [at, _key_with(v, te_call("__ld", [at], v.ty, e.pos))], tree.TY_VOID, e.pos)
+					s.k = tree.TsIf(te_at(tree.TeBool(true), tree.TY_BOOL, s.pos), [
+						tree.TS{k: tree.TsLet("", te_call("__map_slot", [args[0], args[1]], tree.TY_INT, e.pos), p), pos: s.pos},
+						tree.TS{k: tree.TsIf(te_at(tree.TeBinary("!=", at, te_int(0, e.pos)), tree.TY_BOOL, e.pos), [tree.TS{k: tree.TsExpr(hit), pos: s.pos}], [tree.TS{k: tree.TsExpr(te_call("__map_add", args, tree.TY_VOID, e.pos)), pos: s.pos}]), pos: s.pos}], [])
+				}
+				else { }
+			}
+		}
+		else { }
+	}
+}
+
+// ---- the calls ----
+
+fn _key_call(k Keyed, e tree.TE) {
+	match e.k {
+		TeCall(n, args) {
+			t := _key_of(k, args)
+			if t < 0 || !_key_is_op(n) { return }
+			if n == "__map_keys" {
+				e.k = tree.TeCall("__key_list_t${t}", args)
+				return
+			}
+			form := "t${t}"
+			all := [args[0]]
+			if words := _key_words(k, args[1]) {
+				form = key_form(k.c, t)
+				append(all, words...)
+			} else {
+				append(all, args[1])
+			}
+			append(all, args[2..]...)
+			if n == "__map_has" {
+				e.k = tree.TeBinary("!=", te_call("__map_at_${form}", all, tree.TY_INT, e.pos), te_int(0, e.pos))
+				return
+			}
+			op := ""
+			if n == "__map_get" { op = "read" } else if n == "__map_slot" { op = "at" } else if n == "__map_set" || n == "__map_add" { op = "put" } else if n == "__map_del" { op = "cut" } else { op = n[len("__found_")..] }
+			e.k = tree.TeCall("__map_${op}_${form}", all)
+		}
+		else { }
+	}
+}

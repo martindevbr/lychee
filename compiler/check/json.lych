@@ -201,7 +201,10 @@ fn json_bad(c Ck, t int, seen []str) ?JsonBad {
 	tt := c.tt
 	if t == tree.TY_INT || t == tree.TY_FLOAT || t == tree.TY_BOOL || t == tree.TY_BYTE || t == tree.TY_STR || t == tree.TY_ERR { return none }
 	if tree.tt_is_list(tt, t) || tree.tt_is_opt(tt, t) { return json_bad(c, tt.a[t], seen) }
-	if tree.tt_is_map(tt, t) { return json_bad(c, tt.b[t], seen) }
+	if tree.tt_is_map(tt, t) {
+		if !key_simple(tt.a[t]) && tt.a[t] != tree.TY_ERR { return JsonBad{what: show(c, t), inside: len(seen) > 0} }
+		return json_bad(c, tt.b[t], seen)
+	}
 	if tree.tt_is_named(tt, t) {
 		n := tt.name[t]
 		if contains(seen, n) || is_dyn(c, t) { return none }
