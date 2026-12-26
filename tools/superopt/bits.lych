@@ -42,7 +42,7 @@ fn _fresh(b Bits) int {
 	return 2 * new_var(b.s)
 }
 
-fn both(b Bits, x int, y int) int {
+fn both(b Bits, x, y int) int {
 	if x > y { return both(b, y, x) }
 	if x == TRUE || x == y { return y }
 	if x == FALSE || x == y ^ 1 { return FALSE }
@@ -56,11 +56,11 @@ fn both(b Bits, x int, y int) int {
 	return z
 }
 
-fn either(b Bits, x int, y int) int {
+fn either(b Bits, x, y int) int {
 	return both(b, x ^ 1, y ^ 1) ^ 1
 }
 
-fn xor_of(b Bits, x int, y int) int {
+fn xor_of(b Bits, x, y int) int {
 	// The signs come out of the gate.
 	sign := (x & 1) ^ (y & 1)
 	x = x & -2
@@ -84,7 +84,7 @@ fn xor_of(b Bits, x int, y int) int {
 }
 
 // c ? x : y
-fn pick(b Bits, c int, x int, y int) int {
+fn pick(b Bits, c, x, y int) int {
 	if x == y { return x }
 	return either(b, both(b, c, x), both(b, c ^ 1, y))
 }
@@ -106,7 +106,7 @@ fn flipped(x []int) []int {
 }
 
 // x + y + carry, of the same length.
-fn sum_of(b Bits, x []int, y []int, carry int) []int {
+fn sum_of(b Bits, x, y []int, carry int) []int {
 	out := make([]int, len(x))
 	for k in 0..len(x) {
 		half := xor_of(b, x[k], y[k])
@@ -116,7 +116,7 @@ fn sum_of(b Bits, x []int, y []int, carry int) []int {
 	return out
 }
 
-fn minus(b Bits, x []int, y []int) []int {
+fn minus(b Bits, x, y []int) []int {
 	return sum_of(b, x, flipped(y), TRUE)
 }
 
@@ -137,7 +137,7 @@ fn _ones(y []int) int {
 }
 
 // The low len(x) bits of x * y, both of one length, by adding x up wherever y has a bit.
-fn _times(b Bits, x []int, y []int) []int {
+fn _times(b Bits, x, y []int) []int {
 	// The one with fewer bits that may be set does the choosing; a constant like -3 is better as 0 - 3.
 	if _ones(x) < _ones(y) {
 		t := x
@@ -156,7 +156,7 @@ fn _times(b Bits, x []int, y []int) []int {
 	return out
 }
 
-fn _shift(b Bits, x []int, by []int, left bool, fill int) []int {
+fn _shift(b Bits, x, by []int, left bool, fill int) []int {
 	out := x[..]
 	for k in 0..6 {
 		n := 1 << k
@@ -173,19 +173,19 @@ fn _shift(b Bits, x []int, by []int, left bool, fill int) []int {
 	return out
 }
 
-fn same(b Bits, x []int, y []int) int {
+fn same(b Bits, x, y []int) int {
 	out := TRUE
 	for k in 0..len(x) { out = both(b, out, xor_of(b, x[k], y[k]) ^ 1) }
 	return out
 }
 
 // x < y without a sign.
-fn ult_of(b Bits, x []int, y []int) int {
+fn ult_of(b Bits, x, y []int) int {
 	return pop(rising(b, x, y))
 }
 
 // For every k whether the lowest k + 1 bits of x are below those of y.
-fn rising(b Bits, x []int, y []int) []int {
+fn rising(b Bits, x, y []int) []int {
 	out := FALSE
 	all := []
 	for k in 0..len(x) {
@@ -195,7 +195,7 @@ fn rising(b Bits, x []int, y []int) []int {
 	return all
 }
 
-fn less(b Bits, x []int, y []int) int {
+fn less(b Bits, x, y []int) int {
 	x = x[..]
 	y = y[..]
 	x[63] = x[63] ^ 1
@@ -203,7 +203,7 @@ fn less(b Bits, x []int, y []int) int {
 	return ult_of(b, x, y)
 }
 
-fn holds(b Bits, cc int, x []int, y []int) int {
+fn holds(b Bits, cc int, x, y []int) int {
 	if cc == ir.CC_EQ { return same(b, x, y) }
 	if cc == ir.CC_NE { return same(b, x, y) ^ 1 }
 	if cc == ir.CC_LT { return less(b, x, y) }
@@ -224,7 +224,7 @@ fn _one(l int) []int {
 
 // x / y and x % y, rounded toward zero, as the only words that fit: q * y + r is x without leaving 128 bits, r is
 // nearer to 0 than y, and has the sign of x. Of a division by 0, and of the smallest int by -1, nothing is said.
-fn _divided(b Bits, x []int, y []int) [][]int {
+fn _divided(b Bits, x, y []int) [][]int {
 	q := fresh_word(b)
 	r := fresh_word(b)
 	back := sum_of(b, _times(b, wide_word(q, 128), wide_word(y, 128)), wide_word(r, 128), FALSE)
@@ -235,7 +235,7 @@ fn _divided(b Bits, x []int, y []int) [][]int {
 }
 
 // What holds for a remainder r of x by y unless `none_of`.
-fn _remains(b Bits, r []int, x []int, y []int, none_of int) {
+fn _remains(b Bits, r, x, y []int, none_of int) {
 	must(b, [none_of, ult_of(b, size_of(b, r), size_of(b, y))])
 	must(b, [none_of, same(b, r, make([]int, 64, FALSE)), xor_of(b, r[63], x[63]) ^ 1])
 }
@@ -246,7 +246,7 @@ fn size_of(b Bits, w []int) []int {
 
 // x % y without the product that ties it to the quotient: any word that is nearer to 0 than y, no further from it than
 // x, and of the sign of x. What holds for all of these holds for the remainder.
-fn remainder(b Bits, x []int, y []int) []int {
+fn remainder(b Bits, x, y []int) []int {
 	r := fresh_word(b)
 	zero := same(b, y, word_of(0))
 	_remains(b, r, x, y, zero)
@@ -260,7 +260,7 @@ struct Made {
 	stops int
 }
 
-fn made_of(b Bits, op int, cc int, x []int, y []int) Made {
+fn made_of(b Bits, op, cc int, x, y []int) Made {
 	if op == ir.IB_ADD { return Made{word: sum_of(b, x, y, FALSE), stops: FALSE} }
 	if op == ir.IB_SUB { return Made{word: minus(b, x, y), stops: FALSE} }
 	if op == ir.IB_ADDO {
@@ -327,7 +327,7 @@ struct Spelled {
 }
 
 // The words of all nodes of a sequence. That the shared ones do not stop the program is taken for granted.
-fn spell(b Bits, s Seq, inputs [][]int, kept [][]int) Spelled {
+fn spell(b Bits, s Seq, inputs, kept [][]int) Spelled {
 	out := Spelled{stops: FALSE}
 	for n in s.nodes {
 		if n.op == N_INPUT { append(out.words, inputs[n.x]) } else if n.op == N_CONST { append(out.words, word_of(n.x)) } else if n.op == N_KEPT { append(out.words, kept[n.x]) } else {
@@ -342,7 +342,7 @@ fn spell(b Bits, s Seq, inputs [][]int, kept [][]int) Spelled {
 }
 
 // Asserts that the two forms differ for some input: that one stops where the other goes on, or gives another result.
-fn differ(b Bits, x Spelled, y Spelled) {
+fn differ(b Bits, x, y Spelled) {
 	u := x.words[len(x.words) - 1]
 	v := y.words[len(y.words) - 1]
 	other := both(b, x.stops ^ 1, same(b, u, v) ^ 1)

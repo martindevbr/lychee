@@ -24,7 +24,7 @@ fn au_is(name str) bool {
 	return contains(["__mont_mul", "__mod_add", "__mod_sub", "__x25519"], name)
 }
 
-fn au_op(a native.Asm, op int, d int, n int, m int) {
+fn au_op(a native.Asm, op, d, n, m int) {
 	rrr(a, op, d, n, m, 0)
 }
 
@@ -33,7 +33,7 @@ fn au_return(a native.Asm) {
 }
 
 // Loads or stores the registers of a number, two by two, from n + off on.
-fn au_words(a native.Asm, load bool, regs []int, n int, off int) {
+fn au_words(a native.Asm, load bool, regs []int, n, off int) {
 	pair := AP_STORE
 	one := AS_X
 	if load {
@@ -49,7 +49,7 @@ fn au_words(a native.Asm, load bool, regs []int, n int, off int) {
 }
 
 // The first operation of a chain sets the flags without looking at them.
-fn chain(k int, first int, later int) int {
+fn chain(k, first, later int) int {
 	if k == 0 { return first }
 	return later
 }
@@ -57,7 +57,7 @@ fn chain(k int, first int, later int) int {
 // ---- products modulo n (Montgomery) ----
 
 // t += src * by, for t of two words more than src. T is a scratch register.
-fn _row(a native.Asm, t []int, src []int, by int, T int) {
+fn _row(a native.Asm, t, src []int, by, T int) {
 	k := len(src)
 	for j in 0..k {
 		au_op(a, AO_MUL, T, src[j], by)
@@ -74,7 +74,7 @@ fn _row(a native.Asm, t []int, src []int, by int, T int) {
 
 // Writes t - n to o when that is not negative, else t; top is the word above t. d is room for
 // the difference, and may be n.
-fn _cut(a native.Asm, t []int, top int, n []int, d []int) {
+fn _cut(a native.Asm, t []int, top int, n, d []int) {
 	for j, r in t { au_op(a, chain(j, AO_SUBS, AU_SBCS), d[j], r, n[j]) }
 	au_op(a, AU_SBCS, AR_ZR, top, AR_ZR)
 	for j, r in t { csel(a, d[j], r, d[j], AU_LO) }

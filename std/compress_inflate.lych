@@ -47,7 +47,7 @@ const __INF_MAX = 104857600
 const __INF_LIT_BITS = 10
 const __INF_DIST_BITS = 9
 
-fn __inf_new(kind int, max int) Unpacker {
+fn __inf_new(kind, max int) Unpacker {
 	return Unpacker{max: max, kind: kind, sum: __inf_sum0(kind), out: [], lits: make([]int, 1400), dists: make([]int, 700), lens: make([]int, 320)}
 }
 
@@ -78,7 +78,7 @@ fn __inf_take(u Unpacker, n int) int {
 // value of `root` bits, then those of longer codes. kind: 0 plain numbers, 1 literals and
 // lengths, 2 distances. False when the lengths make no code, by the rules of zlib: too many
 // codes, or too few unless there is only one, of one bit.
-fn __inf_table(lens []int, from int, n int, root int, kind int, t []int) bool {
+fn __inf_table(lens []int, from, n, root, kind int, t []int) bool {
 	count := make([]int, 16)
 	for i in 0..n { count[lens[from + i]] += 1 }
 	left := 1
@@ -150,7 +150,7 @@ fn __inf_table(lens []int, from int, n int, root int, kind int, t []int) bool {
 	return true
 }
 
-fn __inf_entry(kind int, symbol int, bits int) int {
+fn __inf_entry(kind, symbol, bits int) int {
 	if kind == 0 || (kind == 1 && symbol < 256) { return bits | (symbol << 16) }
 	if kind == 1 {
 		if symbol == 256 { return bits | (2 << 40) }
@@ -300,7 +300,7 @@ fn __inf_room(u Unpacker, n int) ! {
 }
 
 // Appends n bytes at p to u.out.
-fn __inf_put(u Unpacker, p int, n int) {
+fn __inf_put(u Unpacker, p, n int) {
 	b := __addr(u.out)
 	have := __ld(b)
 	if have + n > __ld(b + 8) { __grow(b, 1, max(have + n, have * 2)) }

@@ -16,7 +16,7 @@ fn __db_cut_end(w int) int {
 }
 
 // Keeps the row with the vn encoded bytes at vb.
-fn __db_keep(f DbFound, id int, vb int, vn int) {
+fn __db_keep(f DbFound, id, vb, vn int) {
 	__json_put_int(f.text, id)
 	b := __addr(f.text)
 	n := __ld(b)
@@ -70,7 +70,7 @@ fn __db_found_field(db Db, f DbFound, i int, name str) str {
 // Sets the places of the fields of a struct in row.text, for the row whose id begins at `from` and
 // whose fields are at w. places has, for the fields of the row before this one, the number of
 // the field in the struct: most rows have the same fields in the same order.
-fn __db_places(db Db, row __Row, fields []str, places []int, from int, w int) {
+fn __db_places(db Db, row __Row, fields []str, places []int, from, w int) {
 	base := w >> 32
 	n := w & 4294967295
 	b := __buf(__addr(row.text)) + base
@@ -100,6 +100,6 @@ fn __db_places(db Db, row __Row, fields []str, places []int, from int, w int) {
 	}
 }
 
-fn __db_named(p int, n int, name str) bool {
+fn __db_named(p, n int, name str) bool {
 	return n == len(name) && __memeq(p, __buf(__addr(name)), n)
 }

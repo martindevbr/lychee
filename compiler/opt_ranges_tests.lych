@@ -8,7 +8,7 @@ import "opt"
 
 // A loop over v0, a list of length v2, with v1 from `first` on, that stops at 0 or below:
 // v1 = v2 + first; while v1 >= 0 { trap if v1 + up >= v2; v1 = v1 + step }
-fn _counting_down(first int, up int, step int) ir.Func {
+fn _counting_down(first, up, step int) ir.Func {
 	head := ir.Inst{op: ir.IR_BR, sub: ir.CC_GE, d: -1, a: ot_reg(1), b: 0, x: 2, y: 3}
 	check := ir.Inst{op: ir.IR_TRAP, sub: ir.CC_UGE, d: -1, a: ot_reg(4), b: ot_reg(2)}
 	return ot_func([0], 9, [[ot_load(2, 0, 0, ir.IS_LEN), ot_bin(ir.IB_ADDO, 1, ot_reg(2), first), ot_jmp(1)], [head], [ot_bin(ir.IB_ADDO, 4, ot_reg(1), up), check, ot_bin(ir.IB_ADDO, 5, ot_reg(1), step), ot_mov(1, ot_reg(5)), ot_jmp(1)], [ot_ret(ot_reg(1))]])
@@ -108,7 +108,7 @@ test "a width is not below 0 behind a check that something from 0 on is below it
 
 // lo = `lo`; hi = `hi` (register or number); while lo `cc` hi { mid = (lo + hi) / `by`; trap if mid >= v5;
 // if mid < v1 { lo = mid + 1 } else { hi = mid } }, where v5 is the length of v0.
-fn _halving(lo int, hi int, cc int, by int) ir.Func {
+fn _halving(lo, hi, cc, by int) ir.Func {
 	index := ir.Inst{op: ir.IR_TRAP, sub: ir.CC_UGE, d: -1, a: ot_reg(7), b: ot_reg(5)}
 	return ot_func([0, 1], 12, [[ot_load(5, 0, 0, ir.IS_LEN), ot_mov(2, lo), ot_mov(3, hi), ot_jmp(4)], [ot_bin(ir.IB_ADDO, 6, ot_reg(2), ot_reg(3)), ot_bin(ir.IB_DIV, 7, ot_reg(6), by), index, ot_br(ir.CC_LT, ot_reg(7), ot_reg(1), 2, 3)], [ot_bin(ir.IB_ADDO, 8, ot_reg(7), 1), ot_mov(2, ot_reg(8)), ot_jmp(4)], [ot_mov(3, ot_reg(7)), ot_jmp(4)], [ot_br(cc, ot_reg(2), ot_reg(3), 1, 5)], [ot_ret(ot_reg(2))]])
 }
@@ -150,7 +150,7 @@ test "a value from before the length was read again comes back by another regist
 }
 
 // v2 = v0 + `more`; v1 = 0; while v1 `cc` v0 { trap if v1 >= v2; v1 = v1 + 1 }: a list made of n + `more` elements.
-fn _filling(more int, cc int) ir.Func {
+fn _filling(more, cc int) ir.Func {
 	check := ir.Inst{op: ir.IR_TRAP, sub: ir.CC_UGE, d: -1, a: ot_reg(1), b: ot_reg(2)}
 	return ot_func([0], 9, [[ot_bin(ir.IB_ADDO, 2, ot_reg(0), more), ot_mov(1, 0), ot_jmp(1)], [ot_br(cc, ot_reg(1), ot_reg(0), 2, 3)], [check, ot_bin(ir.IB_ADDO, 3, ot_reg(1), 1), ot_mov(1, ot_reg(3)), ot_jmp(1)], [ot_ret(ot_reg(1))]])
 }

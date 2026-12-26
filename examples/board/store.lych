@@ -81,13 +81,13 @@ fn open_store(path str) !Db {
 }
 
 // The rows of a table whose field has this number.
-fn rows_of[T](db Db, table str, field str, id int) ![]T {
+fn rows_of[T](db Db, table, field str, id int) ![]T {
 	return db_select_as[T](db, Query{table: table, where: field, eq: str(id)})
 }
 
 // ---- people ----
 
-fn add_user(db Db, name str, password str) !User {
+fn add_user(db Db, name, password str) !User {
 	if len(name) < 2 || len(name) > 30 { fail "A name has 2 to 30 letters." }
 	if len(password) < 8 { fail "A password has 8 letters or more." }
 	if find_user(db, name)? != none { fail "That name is taken." }
@@ -105,7 +105,7 @@ fn find_user(db Db, name str) !?User {
 // Checked when a name is unknown, so that a login takes as long for every name.
 const NO_USER = "\$scrypt\$ln=15,r=8,p=1\$evZDRF9fkzI9CGJWejh+eg\$wxVROgEXFQN8UArkup7qf3eDCjs3u+E4Dtg1ZEw3bTg"
 
-fn check_login(db Db, name str, password str) !User {
+fn check_login(db Db, name, password str) !User {
 	if u := find_user(db, name)? {
 		if password_check(password, u.hash) { return u }
 	} else {
@@ -140,12 +140,12 @@ fn boards_of(db Db, user int) ![]Board {
 	return out
 }
 
-fn is_member(db Db, board int, user int) bool {
+fn is_member(db Db, board, user int) bool {
 	return db_count(db, Query{table: "members", where: "board", eq: str(board), also: Query{where: "user", eq: str(user)}}) > 0
 }
 
 // The board, when it exists and this person is on it.
-fn board_for(db Db, board int, user int) !?Board {
+fn board_for(db Db, board, user int) !?Board {
 	if !is_member(db, board, user) { return none }
 	return db_row_as[Board](db, "boards", board)?
 }
@@ -168,7 +168,7 @@ fn add_member(db Db, board Board, by int, name str) ! {
 	}
 }
 
-fn note(db Db, board int, user int, text str) ! {
+fn note(db Db, board, user int, text str) ! {
 	db_insert(db, "events", Event{board: board, user: user, text: text, at: unix_time()})?
 }
 
@@ -178,7 +178,7 @@ fn last_events(db Db, board int) ![]Event {
 
 // ---- cards ----
 
-fn add_card(db Db, board int, user int, title str) !Card {
+fn add_card(db Db, board, user int, title str) !Card {
 	if title == "" { fail "A card needs a title." }
 	k := Card{board: board, column: "todo", title: title, place: next_place(db, board)?}
 	k.id = db_insert(db, "cards", k)?
@@ -195,7 +195,7 @@ fn cards_in(db Db, board int, column str) ![]Card {
 }
 
 // The card, when this person is on its board.
-fn card_for(db Db, card int, user int) !?Card {
+fn card_for(db Db, card, user int) !?Card {
 	if k := db_row_as[Card](db, "cards", card)? {
 		if is_member(db, k.board, user) { return k }
 	}

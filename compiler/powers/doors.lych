@@ -1,0 +1,121 @@
+// Where a program reaches what is outside of it: the functions of the library that read a file, open a
+// connection, start a program and so on, with the argument that says which one.
+//
+// compiler/doors_tests.lych looks at every function of std/ that calls the system layer, a function of another
+// language, or an address: it has to stand here, or there with a reason. (__os_open is in look.lych: its mode says
+// which kind it is.) The upper ones, such as http_get, stand here because they know more: that a file is written through another one beside it, that their text is an address, and that the certificates they read are no business of the program.
+
+// What a door leads to.
+const READ = 0
+const WRITE = 1
+const NET = 2
+const SERVE = 3
+const RUN = 4
+const ENV = 5
+const LIB = 6
+const DEVICE = 7
+// a look at a path, as file_exists: a program that may read or write there may look
+const LOOK = 8
+// it ends a program: whoever may run any may do that
+const KILL = 9
+// only for `lychee can --all`
+const CLOCK = 10
+const RANDOM = 11
+// what the library does for itself: not shown, but looked at when the program has limits
+const OWN = 12
+
+// The words of the kinds, in lychee.mod and in what `lychee can` prints.
+const KINDS = ["read", "write", "net", "serve", "run", "env", "lib", "device", "read", "run", "clock", "random", ""]
+
+// How an argument names its target.
+enum How {
+	// nothing says which one
+	Any
+	// a path, a number of a port or a name, as it is
+	Name
+	Path
+	// an address, or a host with the port in the next argument
+	Url
+	// smtp://host or dir:path
+	Mail
+	Host
+	// the first of a list, or a line for the shell
+	First
+	Line
+}
+
+struct Door {
+	kind int
+	how How
+	arg int
+	// a target that the function has by itself, else ""
+	fixed str
+}
+
+// A word per kind and way, then the functions; `name:1` says that the second argument names it.
+const _DOORS = "read path: http_tls http_tls:1 copy_dir __os_dir
+look path: __os_exists __os_is_dir __os_dir_there __os_kind __os_file_info __os_mode __os_full __os_copy_link __os_mkdir_like __os_same_mode
+write path: create_file replace_file db_open make_dir copy_dir:1 delete_tree move_file move_file:1 zip_extract:1 web_save:1 http_tls_auto=.certs __os_open_excl __os_create __os_file_lock __os_delete __os_delete_tree __os_mkdir __os_mkdir_private __os_rmdir __os_chmod __os_private __os_rename __os_place __os_copy_into:1 __os_rename:1 __os_place:1 __os_copy_link:1 __os_mkdir_like:1 __os_same_mode:1
+net url: request:1 http_get http_post http_fetch:1 http_stream:1 ws_connect wire_connect pg_open ai_open oauth_setup
+net mail: mail_open
+net host: http_tls_auto=acme-v02.api.letsencrypt.org:443 __net_open net_connect net_connect_tls udp_send:1
+net any: __os_connect __os_sendto __os_resolve __net_resolve
+serve name: http_listen http_serve __http_serve_with http_open:1 __http_bind net_listen udp_open
+serve any: __os_bind
+run line: run run_input start __run_with
+run first: __run_list __run_list_with __run_input_list __start_list proc_start proc_open
+run any: __os_run __os_spawn __os_proc_start
+kill any: __os_kill __os_proc_stop
+env name: __os_env __os_setenv
+lib any: host_call host_exec host_ring __os_syscall __js_run js js_on js_call js_ask js_give reg_read reg_write
+device path: serial_open i2c_open_dev spi_open_dev
+device name: bus_pin pin_out pin_in pin_set pin_get rgb_led on_pin on_button deep_sleep_pin i2c_open i2c_open:1 spi_open spi_open:1 spi_open:2 spi_open:3
+device any: serial_ports
+clock any: __os_unix_ms __os_unix_time
+random any: __os_random __os_noise"
+
+// The fields of structs that name something, by struct: who fills one in reaches it.
+fn fields() map[str][]Door {
+	return {"RunOptions.output": [Door{kind: WRITE, how: Path}], "Response.file": [Door{kind: READ, how: Path}], "Web.files": [Door{kind: READ, how: Path}], "AutoTls.folder": [Door{kind: WRITE, how: Path}], "AutoTls.ca": [Door{kind: NET, how: Url}], "Ai.url": [Door{kind: NET, how: Url}], "Ask.url": [Door{kind: NET, how: Url}], "ZipWriter.path": [Door{kind: WRITE, how: Path}], "Db.path": [Door{kind: WRITE, how: Path}], "Upload.path": [Door{kind: WRITE, how: Path}], "PgConf.host": [Door{kind: NET, how: Host}], "MailConf.host": [Door{kind: NET, how: Host}], "MailConf.dir": [Door{kind: WRITE, how: Path}], "OauthPlaces.token_endpoint": [Door{kind: NET, how: Url}], "OauthPlaces.jwks_uri": [Door{kind: NET, how: Url}], "Oauth.token_url": [Door{kind: NET, how: Url}], "Oauth.user_url": [Door{kind: NET, how: Url}], "Oauth.emails_url": [Door{kind: NET, how: Url}]}
+}
+
+// What the library reaches for itself, whatever the program asks: its settings, the certificates and the time
+// zones of the system, and the folder where std/http keeps an upload until the program has seen it. And what
+// goes where a door above has said already, such as each question to the database of pg_open, or what is read from
+// a serial port that serial_open opened.
+fn own() []str {
+	return ["current_dir", "make_temp_dir", "zone_load", "zone_local", "__net_interface", "__tls_open", "__tls_trusted", "__http_sweep", "__http_drop_temps", "__http_part_open", "__http_file", "__gz_file", "__db_close_files", "__db_back_open", "__zip_abandon", "__web_static", "__ts_reload", "__candidates", "__os_memory_now", "__log_server", "__pg_connect", "__pg_conf", "__mail_conf", "__mail_connect", "__mail_keep", "__ai_request", "__oauth_http", "__port_call", "__port_do", "__port_fact", "__port_list", "__port_open", "__port_read", "__port_write", "__port_close", "__wire_ask", "__line_move", "__pin_bit", "__pin_pad"]
+}
+
+fn _how(word str) How {
+	names := {"any:": Any, "name:": Name, "path:": Path, "url:": Url, "mail:": Mail, "host:": Host, "first:": First, "line:": Line}
+	return names[word] or Any
+}
+
+fn doors() map[str][]Door {
+	out := make(map[str][]Door)
+	for line in split(_DOORS, "\n") {
+		words := split(line, " ")
+		kind := KILL
+		if words[0] == "look" { kind = LOOK } else if words[0] != "kill" { kind = kind_of(words[0]) }
+		for w in words[2..] {
+			own := split(w, "=")
+			if len(own) == 2 { w = own[0] }
+			p := split(w, ":")
+			d := Door{kind: kind, how: _how(words[1])}
+			if len(own) == 2 { d.fixed = own[1] }
+			if len(p) == 2 { d.arg = parse_int(p[1]) or 0 }
+			if !has(out, p[0]) { out[p[0]] = [] }
+			append(out[p[0]], d)
+		}
+	}
+	return out
+}
+
+// The kind with a word, or -1.
+fn kind_of(word str) int {
+	for i, k in KINDS {
+		if k == word { return i }
+	}
+	return -1
+}

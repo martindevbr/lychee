@@ -83,7 +83,7 @@ fn hex(v int) str {
 
 // A block of n zeroed bytes; its address, or 0 when there is no memory. Its header is that of
 // the prelude with a size class of its own.
-fn _new_block(vm Vm, n int, kind int, owner int) int {
+fn _new_block(vm Vm, n, kind, owner int) int {
 	s := vm.shadow
 	n = max(n, 1)
 	if n > MAX_MEM_CHECK { return 0 }
@@ -125,7 +125,7 @@ fn _new_block(vm Vm, n int, kind int, owner int) int {
 }
 
 // Gives the block at p back. What is wrong with that, or "".
-fn _end_block(vm Vm, p int, kind int, by int) str {
+fn _end_block(vm Vm, p, kind, by int) str {
 	s := vm.shadow
 	k := vs_find(s, vm.mem, p - BASE)
 	if k < 0 { return "free of ${hex(p)}, where no block starts" }
@@ -145,7 +145,7 @@ fn end_heap(vm Vm, owner int) {
 	}
 }
 
-fn _make(vm Vm, kind int, n int) int {
+fn _make(vm Vm, kind, n int) int {
 	gb := vm_me(vm).gb
 	// The address of the free lists tells threads apart (std/ws.lych).
 	lists := gb + 8 * vm.free_lists
@@ -158,7 +158,7 @@ fn _make(vm Vm, kind int, n int) int {
 	return p
 }
 
-fn _live(vm Vm, gb int, by int) {
+fn _live(vm Vm, gb, by int) {
 	at := gb + 8 * vm.live_count
 	put(vm, at, word(vm, at) + by)
 }
@@ -277,7 +277,7 @@ fn _whole(vm Vm, i int) bool {
 // those words where it is not of the same block: a header or freed memory. Blocks start at a
 // multiple of 8 and their real size is one (lower.block_size), so a word with one byte of a
 // block has no byte of another. Elsewhere see _whole.
-fn _masked(vm Vm, a int, n int) int {
+fn _masked(vm Vm, a, n int) int {
 	if n < 1 || n > 7 { stop_bad(vm, "a masked read of ${n} bytes, where only 1 to 7 are right", -1) }
 	if a % 8 != 0 && !_whole(vm, a - BASE) { stop_bad(vm, "a masked read at ${hex(a)}, which is not a multiple of 8", -1) }
 	i := may(vm, a, n, VU_READ_MANY)

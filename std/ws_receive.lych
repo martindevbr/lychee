@@ -73,7 +73,7 @@ fn __ws_pump(p WsPump) {
 // Reads one whole message into msg and returns its kind, 1 text or 2 binary. Control frames
 // between and inside messages are answered here. While the connection closes, messages are
 // read and dropped until the close frame of the other side.
-fn __ws_message(ws Ws, core int, rd int, msg []byte) !int {
+fn __ws_message(ws Ws, core, rd int, msg []byte) !int {
 	limit := ws.max
 	if limit <= 0 { limit = __WS_MAX }
 	closing := __ld(rd + 48) != 0
@@ -163,7 +163,7 @@ fn __ws_message(ws Ws, core int, rd int, msg []byte) !int {
 }
 
 // Answers a control frame. Fails after a close frame.
-fn __ws_control(core int, code int, p int, n int) ! {
+fn __ws_control(core, code, p, n int) ! {
 	if code == 10 { return }
 	if code == 9 {
 		// Counted as sent by another thread: a client that only sends pings and never reads the
@@ -193,7 +193,7 @@ fn __ws_control(core int, code int, p int, n int) ! {
 
 // Ends a connection whose other side broke the protocol: a close frame with the code, and no
 // more reading.
-fn __ws_refuse(core int, code int, why str) ! {
+fn __ws_refuse(core, code int, why str) ! {
 	__ws_say_close(core, code, why)
 	__st(__ld(core + 184) + 40, -1)
 	fail "websocket closed (${code} ${why})"
@@ -207,14 +207,14 @@ fn __ws_stop(core int) bool {
 
 // Waits until n unread bytes are in the buffer. first: they begin a message, the only place
 // where ws.timeout applies.
-fn __ws_need(ws Ws, core int, rd int, n int, first bool) ! {
+fn __ws_need(ws Ws, core, rd, n int, first bool) ! {
 	while __ld(rd + 24) - __ld(rd + 16) < n {
 		__ws_fill(ws, core, rd, first && __ld(rd + 24) == __ld(rd + 16))?
 	}
 }
 
 // A larger buffer with the unread bytes at its start.
-fn __ws_buffer(rd int, size int) {
+fn __ws_buffer(rd, size int) {
 	b := __raw(size)
 	n := __ld(rd + 24) - __ld(rd + 16)
 	__copy(b, __ld(rd) + __ld(rd + 16), n)
@@ -228,7 +228,7 @@ fn __ws_buffer(rd int, size int) {
 // Receives at least one byte. While it waits it does the rest of the work of a connection:
 // frames that other threads left waiting, pings, clients that went away, the end of the
 // program. idle: no message has begun.
-fn __ws_fill(ws Ws, core int, rd int, idle bool) ! {
+fn __ws_fill(ws Ws, core, rd int, idle bool) ! {
 	if __ld(rd + 16) == __ld(rd + 24) {
 		__st(rd + 16, 0)
 		__st(rd + 24, 0)
@@ -385,13 +385,13 @@ fn __ws_key(p int) int {
 }
 
 // The mask turned for data that goes on at byte `at` (0 to 3) of its cycle.
-fn __ws_turn(key int, at int) int {
+fn __ws_turn(key, at int) int {
 	low := key & 0xFFFFFFFF
 	k := ((low >> (at * 8)) | (low << (32 - at * 8))) & 0xFFFFFFFF
 	return k | (k << 32)
 }
 
-fn __ws_unmask(p int, n int, key int) {
+fn __ws_unmask(p, n, key int) {
 	i := 0
 	while i + 8 <= n {
 		__st(p + i, __ld(p + i) ^ key)

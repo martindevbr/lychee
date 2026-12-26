@@ -29,7 +29,7 @@ fn new_sheet() Sheet {
 	return Sheet{cells: make(map[int]CellData), readers: make(map[int]map[int]bool), funcs: arities()}
 }
 
-fn place(row int, col int) int { return row * MAX_COL + col }
+fn place(row, col int) int { return row * MAX_COL + col }
 fn place_ref(p int) Ref { return Ref{row: p / MAX_COL, col: p % MAX_COL} }
 fn place_text(p int) str { return ref_text(place_ref(p)) }
 
@@ -52,7 +52,7 @@ struct Box {
 	right int
 }
 
-fn box(a Ref, b Ref) Box { return Box{top: min(a.row, b.row), left: min(a.col, b.col), bottom: max(a.row, b.row), right: max(a.col, b.col)} }
+fn box(a, b Ref) Box { return Box{top: min(a.row, b.row), left: min(a.col, b.col), bottom: max(a.row, b.row), right: max(a.col, b.col)} }
 
 const MAX_AREA = 100000
 
@@ -192,7 +192,7 @@ fn checked(v Value) !Value {
 	}
 }
 
-fn operate(op str, a Value, b Value) !Value {
+fn operate(op str, a, b Value) !Value {
 	if op == "&" { return Text(to_text(a)? + to_text(b)?) }
 	if contains(LEVELS[0], op) { return Truth(holds(op, compare(a, b)?)) }
 	x := to_num(a)?
@@ -283,7 +283,7 @@ fn copy_cell(s Sheet, from int, to Box) ! {
 }
 
 // Rows come in before `at` (by above 0) or go away from there on (by below 0).
-fn change_rows(s Sheet, at int, by int) ! {
+fn change_rows(s Sheet, at, by int) ! {
 	new := make(map[int]str)
 	for p, c in s.cells {
 		row := p / MAX_COL

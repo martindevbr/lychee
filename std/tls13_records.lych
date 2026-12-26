@@ -23,7 +23,7 @@ fn __ts_new() int {
 	return __salloc(2000)
 }
 
-fn __ts_wide(t int, half int) int {
+fn __ts_wide(t, half int) int {
 	if half == __TS_W { return t + 960 }
 	return t + 1472
 }
@@ -59,7 +59,7 @@ fn __ts_nonce12(iv []byte, seq int, aes bool) []byte {
 }
 
 // What the tag of a record of TLS 1.2 also covers: its number, type, version and length in plain.
-fn __ts_aad12(seq int, kind int, n int) []byte {
+fn __ts_aad12(seq, kind, n int) []byte {
 	aad := []
 	__tls_put(aad, seq, 8)
 	append(aad, byte(kind))
@@ -69,13 +69,13 @@ fn __ts_aad12(seq int, kind int, n int) []byte {
 }
 
 // The keys of one half from a traffic secret.
-fn __ts_keys(t int, half int, secret []byte) {
+fn __ts_keys(t, half int, secret []byte) {
 	d := t + half
 	__ts_install(t, half, __tls_label(secret, "key", [], __ts_key_size(__ld(t + 8))), __tls_label(secret, "iv", [], 12))
 	__copy(d + 24, __buf(__addr(secret)), 32)
 }
 
-fn __ts_install(t int, half int, key []byte, iv []byte) {
+fn __ts_install(t, half int, key, iv []byte) {
 	d := t + half
 	__st(d, 0)
 	__copy(d + 8, __buf(__addr(iv)), len(iv))
@@ -87,13 +87,13 @@ fn __ts_install(t int, half int, key []byte, iv []byte) {
 }
 
 // The next keys of one half (RFC 8446, 7.2).
-fn __ts_update(t int, half int) {
+fn __ts_update(t, half int) {
 	__ts_keys(t, half, __tls_label(__ts_bytes(t + half + 24, 32), "traffic upd", [], 32))
 }
 
 // Encrypts or decrypts n bytes at p in place, with the header of the record at aad (13 bytes in TLS
 // 1.2, else 5), and writes the tag to tag.
-fn __ts_crypt(t int, half int, aad int, p int, n int, tag int, seal bool) {
+fn __ts_crypt(t, half, aad, p, n, tag int, seal bool) {
 	d := t + half
 	aes := __ts_aes(__ld(t + 8))
 	size := __ts_key_size(__ld(t + 8))
@@ -128,7 +128,7 @@ fn __ts_crypt(t int, half int, aad int, p int, n int, tag int, seal bool) {
 }
 
 // Writes an encrypted record of a type with the n bytes at p to o. Returns its length.
-fn __ts_seal(t int, o int, kind int, p int, n int) int {
+fn __ts_seal(t, o, kind, p, n int) int {
 	if __ts_old(t) {
 		at := 5
 		if __ts_aes(__ld(t + 8)) { at = 13 }
@@ -154,7 +154,7 @@ fn __ts_seal(t int, o int, kind int, p int, n int) int {
 }
 
 // Ends the reading side with an alert for the client. Returns -1.
-fn __ts_fail(t int, alert int) int {
+fn __ts_fail(t, alert int) int {
 	if __ld(t) < 2 {
 		__st(t, 3)
 		__st(t + 16, alert + 1)
@@ -255,7 +255,7 @@ fn __ts_next(t int) int {
 }
 
 // Opens the record of TLS 1.2 at b with n bytes: its type, with the content as in __ts_next.
-fn __ts_open12(t int, b int, kind int, n int) int {
+fn __ts_open12(t, b, kind, n int) int {
 	if __ldb(b + 2) != 3 { return __ts_fail(t, 70) }
 	at := b + 5
 	if __ts_aes(__ld(t + 8)) { at += 8 }
@@ -277,7 +277,7 @@ fn __ts_open12(t int, b int, kind int, n int) int {
 // The bytes of messages after the handshake, m of them at address at: KeyUpdate, with nothing
 // behind it in its record, and for a client the tickets, which are dropped, since sessions are
 // not resumed there. Returns -1 when it is anything else.
-fn __ts_after(t int, at int, m int) int {
+fn __ts_after(t, at, m int) int {
 	if __ts_old(t) {
 		// A HelloRequest asks for a second handshake: no_renegotiation.
 		if m > 0 && __ldb(at) == 0 { return __ts_fail(t, 100) }
@@ -320,7 +320,7 @@ fn __ts_after(t int, at int, m int) int {
 
 // Takes up to n decrypted bytes to p: their count, 0 when the client has ended the connection,
 // -1 when it failed, -2 when more input is needed. After the handshake.
-fn __ts_take(t int, p int, n int) int {
+fn __ts_take(t, p, n int) int {
 	while true {
 		have := __ld(t + 872)
 		if have > 0 {
@@ -379,7 +379,7 @@ fn __ts_scratch() int {
 }
 
 // Adds n bytes to the output that waits.
-fn __ts_queue(t int, p int, n int) {
+fn __ts_queue(t, p, n int) {
 	if n == 0 { return }
 	b := __ld(t + 880)
 	sent := __ld(t + 896)
@@ -404,7 +404,7 @@ fn __ts_unqueue(t int) {
 
 // Sends the output that waits: 1 when none is left, 0 when the socket is full, -1 when the
 // connection is broken.
-fn __ts_flush(t int, fd int) int {
+fn __ts_flush(t, fd int) int {
 	if __fx != 0 { __outside() }
 	b := __ld(t + 880)
 	if b == 0 { return 1 }
@@ -420,7 +420,7 @@ fn __ts_flush(t int, fd int) int {
 
 // The KeyUpdate that the client asked for, or that is due long before AES-GCM has sealed too
 // much with one key, written to o. Returns its length, 0 when none is due.
-fn __ts_rekey(t int, o int) int {
+fn __ts_rekey(t, o int) int {
 	if __ts_old(t) || (__ld(t + 912) == 0 && __ld(t + __TS_W) < 8388608) { return 0 }
 	__xchg(t + 912, 0)
 	var update []byte = [24, 0, 0, 1, 0]
@@ -432,7 +432,7 @@ fn __ts_rekey(t int, o int) int {
 // Encrypts bytes at p, up to n, and sends them: the count that went out, -1 when the connection
 // is broken, -2 when the socket is full. After -2 the caller must come back with the same
 // bytes, which are encrypted already (as with SSL_write of OpenSSL).
-fn __ts_send(t int, fd int, p int, n int) int {
+fn __ts_send(t, fd, p, n int) int {
 	state := __ld(t)
 	if state == 0 || state == 3 || __ld(t + 24) == 1 { return -1 }
 	// Without new keys a connection of TLS 1.2 ends after 2^32 records.
@@ -477,7 +477,7 @@ fn __ts_send(t int, fd int, p int, n int) int {
 
 // Says the last word, once: the alert of a failure, or close_notify. The caller then shuts the
 // sending side of the socket down.
-fn __ts_close(t int, fd int) {
+fn __ts_close(t, fd int) {
 	if __ld(t + 24) == 0 {
 		__st(t + 24, 1)
 		why := __ld(t + 16) - 1
@@ -499,7 +499,7 @@ fn __ts_close(t int, fd int) {
 // What std/http calls through a function value that http_tls sets, so that programs without
 // https carry none of this: 0 a new block, 1 take, 2 room, 3 send, 4 flush, 5 close, 6 free,
 // 7 look for renewed certificates.
-fn __ts_op(op int, t int, fd int, p int, n int) int {
+fn __ts_op(op, t, fd, p, n int) int {
 	if op == 1 { return __ts_take(t, p, n) }
 	if op == 2 { return __ts_room(t) }
 	if op == 3 { return __ts_send(t, fd, p, n) }
@@ -515,7 +515,7 @@ fn __ts_op(op int, t int, fd int, p int, n int) int {
 
 // Decrypts a record in place: n bytes at p and the tag behind them, with the an bytes at aad that
 // the tag also covers. False when the tag does not match. g is the key of AES-GCM, none for ChaCha20-Poly1305 with key.
-fn __tls_aead_open(g ?GcmKey, key []byte, nonce []byte, aad int, an int, p int, n int) bool {
+fn __tls_aead_open(g ?GcmKey, key, nonce []byte, aad, an, p, n int) bool {
 	mac := make([]byte, 16)
 	if aes := g {
 		if len(aes.hw) > 0 {
@@ -533,7 +533,7 @@ fn __tls_aead_open(g ?GcmKey, key []byte, nonce []byte, aad int, an int, p int, 
 }
 
 // Appends n bytes at p to out.
-fn __ts_add(out []byte, p int, n int) {
+fn __ts_add(out []byte, p, n int) {
 	b := __addr(out)
 	have := __ld(b)
 	if have + n > __ld(b + 8) { __grow(b, 1, (have + n) * 2) }

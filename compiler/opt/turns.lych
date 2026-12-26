@@ -222,7 +222,7 @@ fn _write_out(f ir.Func, l Loops, o Loop, c _Count, ndef []int) {
 }
 
 // Where a jump of a turn to block b leads: into the same turn, to the head of the next one, or out.
-fn _way(o Loop, b int, first int, place []int, size int) int {
+fn _way(o Loop, b, first int, place []int, size int) int {
 	if !o.inside[b] { return b }
 	if b != o.head { return first + place[b] }
 	return first + size
@@ -232,7 +232,7 @@ fn _empty(xs []int) {
 	while len(xs) > 0 { remove(xs, len(xs) - 1) }
 }
 
-fn _put(i ir.Inst, v int, by int) {
+fn _put(i ir.Inst, v, by int) {
 	if i.a == v { i.a = by }
 	if i.b == v { i.b = by }
 	if i.c == v { i.c = by }

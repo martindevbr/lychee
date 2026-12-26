@@ -32,7 +32,7 @@ fn handle(req Request, w Web) !Response {
 
 fn _find() !str { fail http_error(404, "no such note") }
 
-fn _ask(method str, path str, type str, body str) str {
+fn _ask(method, path, type, body str) str {
 	w := Web{key: bytes("0123456789abcdef0123456789abcdef"), no_csrf: ["/"]}
 	g := guest(handle, w, w)
 	r := guest_send(g, Request{method: method, path: path, body: body, headers: {"content-type": type}})

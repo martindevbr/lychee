@@ -108,7 +108,7 @@ fn __i2c_call(b __Wire, addr int, read bool) !bool {
 }
 
 // A device that was cut off in the middle of a byte gets nine clocks to finish it.
-fn __wire_pins(sda int, scl int, hz int) !__Wire {
+fn __wire_pins(sda, scl, hz int) !__Wire {
 	if hz < 1000 || hz > 400000 { fail "I2C: ${hz} clocks a second; 1000 to 400000 are possible" }
 	b := __Wire{sda: sda, scl: scl, half: 80000000 / hz}
 	for pin in [sda, scl] {
@@ -137,7 +137,7 @@ fn __wire_dev(path str) !__Wire {
 
 // Sends bytes, then reads n without letting the bus go; either may be none. False when nobody
 // answers.
-fn __wire_ask(b __Wire, addr int, data []byte, out []byte, n int) !bool {
+fn __wire_ask(b __Wire, addr int, data, out []byte, n int) !bool {
 	if len(data) > 0 || n == 0 {
 		if !__i2c_call(b, addr, false)? {
 			__i2c_stop(b)?
@@ -174,14 +174,14 @@ struct __Line {
 const __SPI = 0x60024000
 
 // Puts a signal of the controller on a pin, as an output.
-fn __spi_pin(pin int, signal int) {
+fn __spi_pin(pin, signal int) {
 	pin_out(pin)
 	// The pin drives because std/chip says so and not the controller.
 	reg_write(__GPIO + 0x554 + pin * 4, signal | __board_simple() << 2)
 }
 
 // Mode 0, up to 80 million clocks a second. There is one bus; opening it again moves it.
-fn __line_pins(sck int, mosi int, miso int, cs int, hz int) !__Line {
+fn __line_pins(sck, mosi, miso, cs, hz int) !__Line {
 	if hz < 10000 || hz > 80000000 { fail "SPI: ${hz} clocks a second; 10000 to 80000000 are possible" }
 	__board_spi_on()
 	if cs >= 0 {
@@ -232,7 +232,7 @@ fn __spi_end() {
 }
 
 // Sends bytes with cs low from the first to the last, and with `both` adds those that came to out.
-fn __line_move(s __Line, data []byte, out []byte, both bool) ! {
+fn __line_move(s __Line, data, out []byte, both bool) ! {
 	if both && s.miso < 0 { fail "SPI: this bus was opened without a pin for what comes in" }
 	if s.cs >= 0 { pin_set(s.cs, false) }
 	p := __buf(__addr(data)) & 0xFFFFFFFF

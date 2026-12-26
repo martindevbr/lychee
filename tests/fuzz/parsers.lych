@@ -184,7 +184,7 @@ fn without_null(j Json) Json {
 	}
 }
 
-enum WKind { WPlain WSized(int, str) WTree([]WKind) }
+enum WKind { WPlain, WSized(int, str), WTree([]WKind) }
 
 struct WRec {
 	id int
@@ -208,7 +208,7 @@ struct WApi {
 // Another version of WApi, whose values have to be turned.
 struct WOld { nums map[int]WOldKind  id float  new ?str  tags []str }
 
-enum WOldKind { WOldPlain Unknown }
+enum WOldKind { WOldPlain, Unknown }
 
 struct WOldApi { get fn(int) !WOld }
 
@@ -700,7 +700,7 @@ Pale
 
 // A row read straight into a struct is what the same row gives as JSON, and nothing is refused
 // that JSON takes.
-fn rows_agree[T](r Rnd, names []str, good []str, loose bool) str {
+fn rows_agree[T](r Rnd, names, good []str, loose bool) str {
 	text := make([]byte, 0)
 	push(text, "before")
 	cells := __row_names[T]()
@@ -1082,7 +1082,7 @@ fn db_files(dir str) ![]str {
 	return [whole, log]
 }
 
-fn put64(b []byte, at int, v int) {
+fn put64(b []byte, at, v int) {
 	__st(__buf(__addr(b)) + at, v)
 }
 
@@ -1299,7 +1299,7 @@ fn t_xlsx(r Rnd) str {
 }
 
 // n in `size` bytes, the highest first.
-fn be(n int, size int) str {
+fn be(n, size int) str {
 	b := make([]byte, 0)
 	for i in 0..size { append(b, byte((n >> (8 * (size - 1 - i))) & 255)) }
 	return str(b)

@@ -6,7 +6,7 @@
 // so until then there is no record. The checksum adds up one of each slot, in any order.
 
 // The checksum of slot k, whose 4104 bytes are at b.
-fn __db_slot_sum(k int, b int) int {
+fn __db_slot_sum(k, b int) int {
 	return __db_sum(__wmul(k * 2 + 1, -7046029254386353131), b, 4104)
 }
 
@@ -22,7 +22,7 @@ fn __db_slot_of(db Db, p int) int {
 }
 
 // Writes the image of page p at address image into its slot. False when the disk refuses.
-fn __db_spill_page(db Db, p int, image int) bool {
+fn __db_spill_page(db Db, p, image int) bool {
 	k := __db_slot_of(db, p)
 	b := __buf(__addr(db.slot))
 	__st(b, p)
@@ -38,7 +38,7 @@ fn __db_spill_page(db Db, p int, image int) bool {
 // in a map, where __db_find sees them. When they take as much memory as the pages may, before a
 // scan and at the commit, they go into the tree in the order of their keys, which reads and
 // writes each page once.
-fn __db_later(db Db, k str, v str) {
+fn __db_later(db Db, k, v str) {
 	db.over[k] = v
 	db.over_size += len(k) + len(v) + 100
 	if db.over_size > db.room * 4096 { __db_apply(db) }

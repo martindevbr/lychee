@@ -21,7 +21,7 @@ fn make_executable(path str) {
 // system first looks through its contents, which are not wanted any more. Where that cannot be,
 // it is written over. On macOS a program that has run is known by its place and its signature, and would not
 // start again after a change in place.
-fn write_program(out str, data str) ! {
+fn write_program(out, data str) ! {
 	if os_name() != "linux" {
 		new := "${out}.${random(1000000000)}.new"
 		put := true
@@ -55,10 +55,20 @@ const RUN_KEPT = 40
 // has the path of its source file `source` in its name, since the firewall asks about a server
 // once for each path; that of `lychee test`, where `source` is "", has the content, so that
 // runs of different tests of one file never meet.
-fn kept_name(source str, data str) str {
+fn kept_name(source, data str) str {
 	name := "lychee-test-${text_hash(data)}.exe"
 	if source != "" { name = "lychee-run-${text_hash(load.ld_key(full_path(source) or source))}.exe" }
 	return paths.px_join(paths.temp_dir(), name)
+}
+
+// The source for kept_name of a program that was just compiled: "" with limits, for then the content names its file. Under
+// the name of the source, a run of the same program with other limits, or with none, could put its own there just before
+// this one starts.
+fn named_after(path str, job LycJob) str {
+	if h := job.last {
+		if !h.limited { return path }
+	}
+	return ""
 }
 
 // Makes room for one more kept executable: the oldest go.
@@ -78,8 +88,8 @@ fn drop_exes() {
 
 // Writes the program to a temporary file, runs it and returns its exit code. A Linux program
 // on Windows runs inside WSL, in the distribution named by LYCHEE_WSL_DISTRO (default:
-// parrot). `vars` are for its environment, and `source` is the source file of
-// `lychee run`, or "". After `limit` milliseconds it is stopped, 0 for never.
+// parrot). `vars` are for its environment, and `source` is what kept_name
+// takes. After `limit` milliseconds it is stopped, 0 for never.
 fn run_exe(bytes []byte, args []str, linux bool, vars map[str]str, source str, limit int) int {
 	// LYCHEE_EXE=file writes the program there instead of running it, for tools that compare.
 	keep := env("LYCHEE_EXE") or ""
@@ -146,4 +156,41 @@ fn run_exe(bytes []byte, args []str, linux bool, vars map[str]str, source str, l
 	if !here && code < 0 { code = 1 }
 	if exe != kept { delete_file(exe) catch e { } }
 	return code
+}
+
+// Runs what compile made, as run_exe does.
+fn run_bytes(o Args, bytes []byte, args []str, vars map[str]str, source str) int {
+	if !o.wasm { return run_exe(bytes, args, o.linux, vars, source, 0) }
+	return run_wasm(bytes, args) catch e {
+		error(e)
+		return 1
+	}
+}
+
+fn run_command(o Args, path str) int {
+	words := program_args(o.rest)
+	if o.chip { return chip(path, lyc_job(o, load.BUILD), "", words) }
+	if interpreted(o) { return interpret(path, lyc_job(o, load.BUILD), words) }
+	job := lyc_job(o, load.BUILD)
+	job.last = Held{}
+	if bytes := compile(path, job) { exit(run_bytes(o, bytes, words, {}, named_after(path, job))) }
+	return 1
+}
+
+// Takes `--only LIMITS` from before the file: false after saying what is wrong.
+fn run_only(o Args) bool {
+	if len(o.rest) < 3 {
+		error("run --only takes limits and a file: lychee run --only \"read . net api.example.com time 5s\" main.lych")
+		return false
+	}
+	o.only = load.parse_only(o.rest[1]) catch e {
+		error("--only: ${e}")
+		return false
+	}
+	o.rest = o.rest[2..]
+	return true
+}
+
+fn shell_quote(s str) str {
+	return "'${replace(s, "'", "'\\''")}'"
 }

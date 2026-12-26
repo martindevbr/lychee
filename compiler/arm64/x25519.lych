@@ -132,19 +132,19 @@ fn _field_square(a native.Asm) {
 	au_return(a)
 }
 
-fn _call(a native.Asm, to int, d int, x int, y int) {
+fn _call(a native.Asm, to, d, x, y int) {
 	rri(a, AO_ADD, 0, AR_SP, au_slot(d))
 	rri(a, AO_ADD, 1, AR_SP, au_slot(x))
 	if y >= 0 { rri(a, AO_ADD, 2, AR_SP, au_slot(y)) }
 	bl(a, to)
 }
 
-fn _mul(a native.Asm, c AuCalls, d int, x int, y int) {
+fn _mul(a native.Asm, c AuCalls, d, x, y int) {
 	_call(a, c.mul, d, x, y)
 }
 
 // d = x^(2^n)
-fn _squares(a native.Asm, c AuCalls, d int, x int, n int) {
+fn _squares(a native.Asm, c AuCalls, d, x, n int) {
 	_call(a, c.square, d, x, -1)
 	if n == 1 { return }
 	again := native.label(a)
@@ -156,7 +156,7 @@ fn _squares(a native.Asm, c AuCalls, d int, x int, n int) {
 }
 
 // d = x + y or x - y.
-fn field_sum(a native.Asm, d int, x int, y int, minus bool) {
+fn field_sum(a native.Asm, d, x, y int, minus bool) {
 	p := [3, 4, 5, 6]
 	q := [7, 8, 9, 10]
 	first := AO_ADDS
@@ -181,7 +181,7 @@ fn field_sum(a native.Asm, d int, x int, y int, minus bool) {
 }
 
 // Swaps two numbers when the flag Z is not set.
-fn _swap(a native.Asm, x int, y int) {
+fn _swap(a native.Asm, x, y int) {
 	p := [3, 4, 5, 6]
 	q := [7, 8, 9, 10]
 	au_words(a, true, p, AR_SP, au_slot(x))
@@ -266,7 +266,7 @@ fn au_x25519(a native.Asm) {
 }
 
 // d = x * 121665 + y
-fn _small_mul(a native.Asm, d int, x int, y int) {
+fn _small_mul(a native.Asm, d, x, y int) {
 	p := [3, 4, 5, 6]
 	r := [11, 12, 13, 14]
 	au_words(a, true, p, AR_SP, au_slot(x))

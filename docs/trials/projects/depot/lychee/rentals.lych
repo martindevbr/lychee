@@ -45,7 +45,7 @@ fn quote_command(s Store, a Args) !str {
 	return price_text(c, parse_wish(s, a.words[2..])?)
 }
 
-fn check_free(s Store, lines []Line, start int, end int, except int) ! {
+fn check_free(s Store, lines []Line, start, end, except int) ! {
 	for l in lines {
 		free := free_units(s, find_item(s, l.code)?, start, end, except)
 		if l.units > free { fail "only ${max(free, 0)} of ${l.code} free" }

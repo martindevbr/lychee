@@ -7,7 +7,7 @@ name: macOS
 # A run of its own, not a job of ci.yml: when GitHub has no Mac to spare, nothing else waits for it.
 on:
   push:
-    branches: ["macos/**", develop, "release/**"]
+    branches: ["macos/**", "!macos/release-**", develop, "release/**"]
 
 concurrency:
   group: macos-programs-${{ github.ref }}
@@ -107,11 +107,11 @@ jobs:
             { otool -l "target/apple/$p"; dyld_info -fixups "target/apple/$p"; codesign -d --verbose=6 "target/apple/$p"; } > "target/apple/$p.txt" 2>&1 || true
           done
           failed=""
-          for f in tests/macos/*.lych; do
+          for f in tests/macos/*.lych tests/linux/extern_struct.lych; do
             sh tests/macos/run.sh 200 target/release/lychee test "$f" > log.txt 2>&1 || failed="$failed $f"
             echo "== $f"; tail -400 log.txt
           done
-          for f in library library_lists; do
+          for f in library library_lists false_board profile_check; do
             sh tests/macos/run.sh 200 target/release/lychee run "tests/tools/$f.lych" target/release/lychee > log.txt 2>&1 || failed="$failed $f"
             echo "== $f"; tail -60 log.txt
           done

@@ -392,7 +392,7 @@ fn _sweep(d Side, runs str) {
 
 // A directory in memory for this run, "" where the system has none that is large enough, or lets no
 // program run from it.
-fn _in_memory(s Sys, id str, top str) str {
+fn _in_memory(s Sys, id, top str) str {
 	if s.name != "linux" { return "" }
 	mount := filter(lines(read_file("/proc/mounts") or ""), l => contains(l, " /dev/shm tmpfs "))
 	if len(mount) != 1 || contains(mount[0], "noexec") { return "" }
@@ -419,7 +419,7 @@ fn _prune(d Side) {
 }
 
 // The whole of one side; the process ends after it.
-fn run_side(s Sys, home str, id str) ! {
+fn run_side(s Sys, home, id str) ! {
 	dir := "${home}/runs/${id}"
 	run := json_decode[Run](read_file("${dir}/run.json")?)?
 	project := json_decode[Project](read_file("${dir}/project.json")?)?

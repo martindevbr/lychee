@@ -21,7 +21,7 @@ struct Sides {
 	other str
 }
 
-fn sides(lyc ?str, other ?str) !Sides {
+fn sides(lyc, other ?str) !Sides {
 	s := Sides{tested: full_path(lyc or "target/release/lychee" + exe())?}
 	if o := other {
 		if o != "recorded" { s.other = full_path(o)? }
@@ -79,7 +79,7 @@ fn record_text(name str) !str {
 	return replace(read_file("tests/recorded/" + name) or fail "there is no tests/recorded/${name}; write it with --record", "\r\n", "\n")
 }
 
-fn write_record(name str, text str) ! {
+fn write_record(name, text str) ! {
 	write_file("tests/recorded/" + name, text)?
 	println("written tests/recorded/" + name)
 }
@@ -103,7 +103,7 @@ fn blocks(text str) map[str]str {
 }
 
 // Prints what differs between two sets of parts and gives their number.
-fn compare_blocks(want map[str]str, now map[str]str, side str) int {
+fn compare_blocks(want, now map[str]str, side str) int {
 	wrong := 0
 	for name, text in now {
 		if (want[name] or "") != text {

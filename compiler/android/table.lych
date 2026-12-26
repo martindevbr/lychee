@@ -29,11 +29,11 @@ fn attr_id(name str) int {
 	return ids[name]
 }
 
-fn text_attr(name str, text str) Attr {
+fn text_attr(name, text str) Attr {
 	return Attr{name: name, id: attr_id(name), kind: TEXT, text: text}
 }
 
-fn attr(name str, kind int, value int) Attr {
+fn attr(name str, kind, value int) Attr {
 	return Attr{name: name, id: attr_id(name), kind: kind, value: value}
 }
 
@@ -44,7 +44,7 @@ fn yes(name str, on bool) Attr {
 }
 
 // A part of these files: its kind, the rest of its head, what follows. The head tells both sizes.
-fn chunk(kind int, head []byte, body []byte) []byte {
+fn chunk(kind int, head, body []byte) []byte {
 	out := []
 	le(out, kind, 2)
 	le(out, 8 + len(head), 2)
@@ -199,7 +199,7 @@ const COLOR = 0x1C
 const FRACTION = 0x06
 
 // How others name a resource: package 7F, the kind from 1 on, the entry from 0 on.
-fn resource(kind int, entry int) int {
+fn resource(kind, entry int) int {
 	return 0x7F000000 | (kind << 16) | entry
 }
 

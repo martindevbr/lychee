@@ -64,6 +64,7 @@ Each part is a file of `docs/todo/`; open only the one you need.
 - 5.7 Memory of parallel loops (P2, S)
 - 5.8 Threads of others that have ended, on a chip (P3, S)
 - 5.9 A slice kept in a `parallel for` is taken for the value itself (P3, S)
+- 5.10 A question to a thread that owns state (P3, S)
 
 ### [6. Language](docs/todo/06-language.md)
 
@@ -81,6 +82,7 @@ Each part is a file of `docs/todo/`; open only the one you need.
 
 - 7.1 Characters beyond ASCII (P3, M)
 - 7.4 Sign-in with a real provider (P2, S)
+- 7.5 Reading JSON by key (P2, S)
 
 ### [8. Database](docs/todo/08-database.md)
 

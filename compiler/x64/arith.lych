@@ -23,7 +23,7 @@ fn alu_ext(op int) int {
 	return 6
 }
 
-fn imul_i(e Emit, d int, s int, c int) {
+fn imul_i(e Emit, d, s, c int) {
 	if small(c) {
 		xm_rr(e.a, 1, 0x6B, d, s)
 		xm_b(e.a, c)
@@ -40,7 +40,7 @@ fn imm(v int) bool {
 
 // `+ - *` that stop the program when the signed result does not fit. The result is computed
 // with instructions that set the overflow flag (no `lea`, no `neg`), then `jo`.
-fn xe_checked(e Emit, op int, place int, d int, x int, y int) {
+fn xe_checked(e Emit, op, place, d, x, y int) {
 	a := e.a
 	commutes := op != ir.IB_SUB
 	if commutes && !ir.is_reg(x) {
@@ -181,7 +181,7 @@ fn bin(e Emit, i ir.Inst) {
 }
 
 // Plain + - * & | ^.
-fn arith(e Emit, op int, d int, x int, y int) {
+fn arith(e Emit, op, d, x, y int) {
 	a := e.a
 	commutes := op != ir.IB_SUB
 	if commutes && !ir.is_reg(x) {
@@ -239,7 +239,7 @@ fn arith(e Emit, op int, d int, x int, y int) {
 }
 
 // d = the low 8, 16 or 32 bits of s, for a mask that says so: one move that clears the rest.
-fn low_part(a native.Asm, d int, s int, mask int) bool {
+fn low_part(a native.Asm, d, s, mask int) bool {
 	if mask == 255 {
 		rr8(a, 0x0FB6, d, s)
 	} else if mask == 65535 {
@@ -279,7 +279,7 @@ fn test_bits(e Emit, i ir.Inst, equal bool) {
 	}
 }
 
-fn divide(e Emit, op int, d int, x int, y int) {
+fn divide(e Emit, op, d, x, y int) {
 	a := e.a
 	// rdx:rax is fixed. Keep the second operand away from both.
 	where(e, y)
@@ -318,7 +318,7 @@ fn _float_code(op int) int {
 	return 0x5E
 }
 
-fn xe_float(e Emit, op int, d int, x int, y int) {
+fn xe_float(e Emit, op, d, x, y int) {
 	a := e.a
 	xa := src_x(e, x, 0)
 	xd := dreg_x(e, d)

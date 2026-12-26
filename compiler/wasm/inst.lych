@@ -12,11 +12,11 @@ fn site(e Emit, place int) {
 }
 
 // Message and place as one number: 20 bits for the message, 22 for the copy, 22 for the place.
-fn trap_key(msg int, place int) int {
+fn trap_key(msg, place int) int {
 	return (msg << 44) | (ir.ir_copy(place) << 22) | ir.place(place)
 }
 
-fn call_trap(e Emit, msg int, place int) {
+fn call_trap(e Emit, msg, place int) {
 	wx_const(e, static(e.g, msg), WT_I64)
 	// The trace has the place, so a page needs no text for each one.
 	at := ir.place(place)
@@ -29,7 +29,7 @@ fn call_trap(e Emit, msg int, place int) {
 }
 
 // Stops the program with a message when the i32 on the stack is not zero.
-fn trap(e Emit, msg int, place int) {
+fn trap(e Emit, msg, place int) {
 	k := e.traps[trap_key(msg, place)] or -1
 	if k >= 0 {
 		// The block that ends before trap k is the last but k of those opened at the start.
@@ -116,7 +116,7 @@ fn checked(e Emit, i ir.Inst) {
 	}
 }
 
-fn checked_mul(e Emit, i ir.Inst, a int, b int) {
+fn checked_mul(e Emit, i ir.Inst, a, b int) {
 	if b == -1 {
 		checked(e, ir.Inst{op: ir.IR_BIN, sub: ir.IB_SUBO, d: i.d, a: 0, b: a, x: i.x})
 		return

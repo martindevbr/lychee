@@ -263,7 +263,7 @@ fn hdrs(pairs []str) map[str]str {
 	return h
 }
 
-fn form_post(base str, path str, cookie str, body str) !Response {
+fn form_post(base, path, cookie, body str) !Response {
 	return http_fetch("POST", base + path, hdrs(["Cookie", cookie, "Content-Type", "application/x-www-form-urlencoded"]), body)
 }
 
@@ -283,7 +283,7 @@ fn visit(base str) !Visit {
 
 // ---- without a server ----
 
-fn req(method str, path str) Request {
+fn req(method, path str) Request {
 	return Request{method: method, path: path, headers: make(map[str]str)}
 }
 

@@ -77,7 +77,7 @@ fn entries(s Sys, home str, mine Entry) []Entry {
 	return out
 }
 
-fn _short(a Entry, b Entry) bool {
+fn _short(a, b Entry) bool {
 	return a.run != b.run && (a.left or 0) <= 120 && (a.left or 0) * 4 < (b.left or 0)
 }
 
@@ -245,7 +245,7 @@ fn quiet_of(home str) Quiet {
 }
 
 // Takes the machine for `who` until then, or keeps it; false when somebody else has it.
-fn take_quiet(home str, who str, until int) bool {
+fn take_quiet(home, who str, until int) bool {
 	got := [false]
 	with_lock(home, () => {
 		q := quiet_of(home)

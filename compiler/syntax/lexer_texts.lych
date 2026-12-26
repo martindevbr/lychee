@@ -1,7 +1,7 @@
 // Lexer of texts and characters: escapes, and the code inside `${ }`.
 
 // The byte an escape stands for.
-fn escape(lx Lexer, c int, line int, col int) !int {
+fn escape(lx Lexer, c, line, col int) !int {
 	if c == 'n' { return 10 }
 	if c == 't' { return 9 }
 	if c == 'r' { return 13 }
@@ -32,7 +32,7 @@ fn _quote_kind(src str, i int) int {
 }
 
 // Goes past the code of a `${`, whose `}` ends it: brackets, texts and characters inside are its own.
-fn skip_code(lx Lexer, line int, col int, code_line int, code_col int, deep int) ! {
+fn skip_code(lx Lexer, line, col, code_line, code_col, deep int) ! {
 	if deep > 200 { fail lex_fail(lx, code_line, code_col, "nested more than 200 levels deep", "move the inner part into a function or a variable") }
 	src := lx.src
 	n := len(src)
@@ -74,7 +74,7 @@ fn skip_code(lx Lexer, line int, col int, code_line int, code_col int, deep int)
 }
 
 // Reads a string body after the opening quote. `${expr}` becomes a code part.
-fn lex_string(lx Lexer, line int, col int) ![]LexPart {
+fn lex_string(lx Lexer, line, col int) ![]LexPart {
 	src := lx.src
 	n := len(src)
 	parts := []

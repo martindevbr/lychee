@@ -101,7 +101,7 @@ fn _may_stride(f ir.Func) bool {
 	return contains(alone, true)
 }
 
-fn _step_loop(f ir.Func, l Loop, before int, ndef []int, uses []int) bool {
+fn _step_loop(f ir.Func, l Loop, before int, ndef, uses []int) bool {
 	s := Stepping{f: f, l: l, ndef: ndef, uses: uses, written: make([]bool, f.nv), ahead: [], made: [], held: 0}
 	read := make([]bool, f.nv)
 	regs := []
@@ -149,7 +149,7 @@ fn _step_reg(s Stepping) int {
 }
 
 // base + v * scale, computed before the loop.
-fn _ahead(s Stepping, base int, v int, scale int) int {
+fn _ahead(s Stepping, base, v, scale int) int {
 	for m in s.made {
 		if m[0] == base && m[1] == v && m[2] == scale { return m[3] }
 	}

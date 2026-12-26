@@ -106,7 +106,7 @@ fn mat(rows [][]float) Mat {
 	return Mat{rows: len(rows), cols: n, data: data}
 }
 
-fn zeros(rows int, cols int) Mat {
+fn zeros(rows, cols int) Mat {
 	if rows < 0 || cols < 0 { __la_stop("zeros: negative size ${rows}x${cols}") }
 	return Mat{rows: rows, cols: cols, data: make([]float, rows * cols)}
 }
@@ -119,12 +119,12 @@ fn eye(n int) Mat {
 }
 
 // The element in row i and column j, both from 0.
-fn get(m Mat, i int, j int) float {
+fn get(m Mat, i, j int) float {
 	if i < 0 || i >= m.rows || j < 0 || j >= m.cols { __la_stop("get: (${i}, ${j}) is outside a ${__la_size(m)} matrix") }
 	return m.data[i * m.cols + j]
 }
 
-fn set(m Mat, i int, j int, v float) {
+fn set(m Mat, i, j int, v float) {
 	if i < 0 || i >= m.rows || j < 0 || j >= m.cols { __la_stop("set: (${i}, ${j}) is outside a ${__la_size(m)} matrix") }
 	m.data[i * m.cols + j] = v
 }
@@ -153,7 +153,7 @@ fn to_rows(m Mat) [][]float {
 // ---- arithmetic
 
 // The sum of x[i] * y[i].
-fn dot(x []float, y []float) float {
+fn dot(x, y []float) float {
 	__la_same(len(x), len(y), "dot")
 	return __la_dot(__la_p(x), __la_p(y), len(x))
 }
@@ -168,7 +168,7 @@ fn __la_max(x []float) float {
 	return __as_float(__la_top(__la_p(x), len(x)))
 }
 
-fn __la_top(p int, n int) int {
+fn __la_top(p, n int) int {
 	big := 0
 	for i in 0..n {
 		v := __ld(p + i * 8) & __LA_ABS
@@ -177,18 +177,18 @@ fn __la_top(p int, n int) int {
 	return big
 }
 
-fn __la_same(x int, y int, who str) {
+fn __la_same(x, y int, who str) {
 	if x != y { __la_stop("${who}: the vectors have ${x} and ${y} numbers; they need the same length") }
 }
 
-fn vec_add(x []float, y []float) []float {
+fn vec_add(x, y []float) []float {
 	__la_same(len(x), len(y), "vec_add")
 	out := make([]float, len(x))
 	for i, v in x { out[i] = v + y[i] }
 	return out
 }
 
-fn vec_sub(x []float, y []float) []float {
+fn vec_sub(x, y []float) []float {
 	__la_same(len(x), len(y), "vec_sub")
 	out := make([]float, len(x))
 	for i, v in x { out[i] = v - y[i] }
@@ -201,18 +201,18 @@ fn vec_scale(x []float, s float) []float {
 	return out
 }
 
-fn __la_pair(a Mat, b Mat, who str) {
+fn __la_pair(a, b Mat, who str) {
 	__la_ok(a, who)
 	__la_ok(b, who)
 	if a.rows != b.rows || a.cols != b.cols { __la_stop("${who}: a is ${__la_size(a)} and b is ${__la_size(b)}; they need the same size") }
 }
 
-fn mat_add(a Mat, b Mat) Mat {
+fn mat_add(a, b Mat) Mat {
 	__la_pair(a, b, "mat_add")
 	return Mat{rows: a.rows, cols: a.cols, data: vec_add(a.data, b.data)}
 }
 
-fn mat_sub(a Mat, b Mat) Mat {
+fn mat_sub(a, b Mat) Mat {
 	__la_pair(a, b, "mat_sub")
 	return Mat{rows: a.rows, cols: a.cols, data: vec_sub(a.data, b.data)}
 }
@@ -229,7 +229,7 @@ fn transpose(m Mat) Mat {
 }
 
 // The matrix product a b.
-fn matmul(a Mat, b Mat) Mat {
+fn matmul(a, b Mat) Mat {
 	__la_ok(a, "matmul")
 	__la_ok(b, "matmul")
 	if a.cols != b.rows { __la_stop("matmul: a is ${__la_size(a)} and b is ${__la_size(b)}; a needs as many columns as b has rows") }

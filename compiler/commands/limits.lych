@@ -1,0 +1,88 @@
+// The limits of a program, from lychee.mod and from `lychee run --only`, in every compilation of a project that
+// sets some.
+
+import "../check"
+import "../load"
+import "../paths"
+import "../powers"
+import "../syntax"
+import "../tree"
+
+// What a program does against the limits of its project; the program itself, to be compiled again with
+// std/limits, when some of them have to be looked at while it runs.
+struct Bounds {
+	diags []syntax.Diag
+	again bool
+}
+
+fn limit_bounds(prog check.Program, typed tree.TProg, limits []load.Limit, mode int) Bounds {
+	tests := mode & 3 == load.TEST
+	f := powers.found(typed, load.packages_of(prog.files, ""), tests, mode & load.LINUX == 0)
+	bad := powers.excess(f, limits, tests)
+	if len(bad) > 0 || mode & 3 == load.CHECK { return Bounds{diags: bad} }
+	for l in limits {
+		if load.is_amount(l) && (mode & (load.WASM + load.CHIP + load.LIB) != 0 || (l.kind == "memory" && mode & load.MAC != 0)) { print_err("lychee: `${l.kind} ${l.targets[0]}` has no effect on this system or in a library\n") }
+	}
+	if mode & (load.WASM + load.CHIP) != 0 { return Bounds{diags: powers.unseen(f, limits, tests)} }
+	return Bounds{diags: [], again: powers.any_power(f) || any(limits, l => load.is_amount(l))}
+}
+
+// Puts the limits into a program that has std/limits.
+fn bind_limits(prog check.Program, typed tree.TProg, limits []load.Limit, mode int) {
+	subjects := make([]str, 0)
+	table := ""
+	for l in limits {
+		if l.who != "" && l.who != load.ONLY && !contains(subjects, l.who) { append(subjects, l.who) }
+	}
+	for i, s in subjects { table += "${min(i, 60) + 1}\tname\t${s}\n" }
+	texts := {"__lim_out_text": "out of memory, MB asked for: "}
+	for kind in ["time", "memory"] {
+		// The smallest one holds, whoever says it.
+		own := filter(limits, l => l.kind == kind && mode & 3 != load.TEST && !(kind == "memory" && mode & load.MAC != 0))
+		if len(own) == 0 { continue }
+		sort_by(own, l => load.amount(kind, l.targets[0]) or 0)
+		what := "`allow ${kind} ${own[0].targets[0]}` in lychee.mod"
+		if own[0].who == load.ONLY { what = "`${kind} ${own[0].targets[0]}` in --only" }
+		table += "0\t${kind}\t${load.amount(kind, own[0].targets[0]) or 0}\n"
+		if kind == "time" { texts["__lim_over_text"] = "lychee: the program was ended, its time is over: ${what}\n" } else { texts["__lim_out_text"] = "out of memory (${what}), MB asked for: " }
+	}
+	for l in limits {
+		if load.is_amount(l) { continue }
+		who := 0
+		if l.who == load.ONLY { who = -1 }
+		for i, s in subjects {
+			if s == l.who { who = min(i, 60) + 1 }
+		}
+		// The tests of a program may do what they like, its packages what is allowed them.
+		if who == 0 && mode & 3 == load.TEST { continue }
+		if l.kind == "nothing" { table += "${who}\tnothing\t*\n" }
+		for t in l.targets { table += "${who}\t${l.kind}\t${t}\n" }
+	}
+	for f in typed.funcs {
+		if f.name == "__lim_table" { constant(f, table) }
+		if has(texts, f.name) { constant(f, texts[f.name]) }
+	}
+	bits := make([]int, len(typed.files))
+	used := false
+	for i, p in load.packages_of(prog.files, "") {
+		for k, s in subjects {
+			if s != p { continue }
+			bits[i] = 1 << (min(k, 60) + 1)
+			used = true
+		}
+	}
+	if used { powers.copies(typed, bits) }
+}
+
+// The limits of the project that a program is in and those of this run, or none after reporting what is wrong
+// with lychee.mod.
+fn limits_for(path str, job LycJob) ?[]load.Limit {
+	place := path
+	if !is_dir(path) { place = paths.dir(path) }
+	p := load.limits_at(place) catch e {
+		lyc_report([load.project_diag(load.find_root(place), e)], job.json)
+		return none
+	}
+	if q := p { return append(q.manifest.limits[..], job.only...) }
+	return job.only
+}

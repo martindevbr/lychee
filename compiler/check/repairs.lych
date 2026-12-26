@@ -6,29 +6,29 @@ import "../tree"
 
 // ---- or ----
 
-struct _Cut {
+struct _Halves {
 	// the first operand of a condition, and all that follows it
 	first str
 	rest str
 }
 
-fn _cut(u U) !_Cut {
+fn _halves(u U) !_Halves {
 	match u.k {
 		UBinary(op, a, b) {
 			if is_condition(u) {
-				left := _cut(a)?
-				return _Cut{first: left.first, rest: "${left.rest} ${op} ${_operand(b)?}"}
+				left := _halves(a)?
+				return _Halves{first: left.first, rest: "${left.rest} ${op} ${_operand(b)?}"}
 			}
 		}
 		else { }
 	}
-	return _Cut{first: _as_text(u)?}
+	return _Halves{first: _as_text(u)?}
 }
 
 // The `or` node, whose default dflt is a condition, with the parentheses that were meant.
-fn or_repair(node U, dflt U) str {
+fn or_repair(node, dflt U) str {
 	general := "put parentheses around it: `(value or default) == other`"
-	cut := _cut(dflt) catch e { return general }
+	cut := _halves(dflt) catch e { return general }
 	value := ""
 	match node.k {
 		UOr(a, _) { value = _as_text(a) catch e { return general } }

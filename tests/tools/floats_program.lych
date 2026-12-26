@@ -23,7 +23,7 @@ fn may(a float) !float {
 }
 "
 
-fn expr(fs []str, ns []str, d int) str {
+fn expr(fs, ns []str, d int) str {
 	k := random(16)
 	if d > 3 || k < 4 { return pick(fs) }
 	if k == 4 { return pick(["0.0", "1.0", "-1.5", "0.1", "1e300", "3.25", "-0.0", "1e-300"]) }
@@ -37,7 +37,7 @@ fn expr(fs []str, ns []str, d int) str {
 	return "many(" + join(map(upto(6), _ => expr(fs, ns, d + 2)), ", ") + ")"
 }
 
-fn stmts(fs []str, ns []str, ind int, depth int, out []str) {
+fn stmts(fs, ns []str, ind, depth int, out []str) {
 	t := repeat("\t", ind)
 	for _ in 0..between(2, 6) {
 		k := random(13)

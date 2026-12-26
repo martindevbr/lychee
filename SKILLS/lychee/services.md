@@ -88,7 +88,7 @@ import "std/url"
 
 struct Rate { currency str  value float }
 
-fn rate(base str, key str) !Rate {
+fn rate(base, key str) !Rate {
 	http_timeout(10000)
 	r := http_fetch("GET", "${base}/rate?c=${url_encode("EUR")}", {"Authorization": "Bearer ${key}"}, "")?
 	if r.status != 200 { fail "rate: status ${r.status}" }    // any status is a result, not an error

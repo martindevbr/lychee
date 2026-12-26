@@ -37,7 +37,7 @@ fn __tls_nonce(iv []byte, seq int) []byte {
 	return n
 }
 
-fn __tls_put(out []byte, v int, n int) {
+fn __tls_put(out []byte, v, n int) {
 	i := n - 1
 	while i >= 0 {
 		append(out, byte((v >> (8 * i)) & 255))
@@ -77,7 +77,7 @@ fn __tls_pair(group int) [][]byte {
 // The secret shared with the owner of the public key, or [] when that is no key: a point that is
 // not on the curve, or an X25519 key that gives zeros (RFC 8446, 4.2.8.2 and 7.4.2). The private
 // key serves once and is erased.
-fn __tls_shared(group int, priv []byte, key []byte) []byte {
+fn __tls_shared(group int, priv, key []byte) []byte {
 	var shared []byte = []
 	if group == 0x001d {
 		shared = x25519(priv, key)
@@ -92,7 +92,7 @@ fn __tls_shared(group int, priv []byte, key []byte) []byte {
 }
 
 // For the client: checks the CertificateVerify signature of a server.
-fn __tls_check_cv(leaf X509Cert, alg int, sig []byte, transcript []byte) bool {
+fn __tls_check_cv(leaf X509Cert, alg int, sig, transcript []byte) bool {
 	content := make([]byte, 0)
 	for i in 0..64 { append(content, 32) }
 	__pushs(content, "TLS 1.3, server CertificateVerify")
@@ -125,7 +125,7 @@ fn __ts_text(s str) int {
 	return t
 }
 
-fn __ts_bytes(p int, n int) []byte {
+fn __ts_bytes(p, n int) []byte {
 	out := make([]byte, n)
 	__copy(__buf(__addr(out)), p, n)
 	return out
@@ -153,7 +153,7 @@ fn __ts_file(path str) str {
 }
 
 // A certificate from the texts of its two files.
-fn __ts_cert(chain str, key str, chain_name str, key_name str) !int {
+fn __ts_cert(chain, key, chain_name, key_name str) !int {
 	ders := pem_certificates(chain)
 	if len(ders) == 0 { fail "no certificate in ${chain_name} (expected -----BEGIN CERTIFICATE-----)" }
 	leaf := x509_parse(ders[0]) catch e { fail "cannot read the certificate in ${chain_name}: ${e}" }
@@ -223,7 +223,7 @@ fn __ts_rsa(at int) RsaKey {
 }
 
 // Adds a site with the files of a certificate chain and its key.
-fn __ts_site(chain_path str, key_path str) ! {
+fn __ts_site(chain_path, key_path str) ! {
 	chain := __ts_file(chain_path)
 	if chain == "" { fail "cannot read ${chain_path}" }
 	key := __ts_file(key_path)
@@ -285,7 +285,7 @@ fn __ts_pick(host str, named []bool) int {
 // ---- without sockets, for tests ----
 
 // Adds a certificate and its key, from two PEM files, as http_tls does.
-fn tls_certificate(cert str, key str) ! {
+fn tls_certificate(cert, key str) ! {
 	__ts_site(cert, key)?
 }
 

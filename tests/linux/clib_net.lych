@@ -6,7 +6,7 @@ import "std/http"
 
 extern "libc.so.6" "__errno_location" fn errno_at() int
 extern "libc.so.6" "close" fn c_close(fd int) i32
-extern "libc.so.6" "memcpy" fn peek(to ptr, from int, n int) int
+extern "libc.so.6" "memcpy" fn peek(to ptr, from, n int) int
 
 fn errno() int {
 	b := [0]
@@ -25,7 +25,7 @@ fn _serve(ports chan int) {
 	http_serve(s, _answer) catch e { println(e) }
 }
 
-fn _ask(port int, k int, results chan int) {
+fn _ask(port, k int, results chan int) {
 	good := 0
 	for i in 0..20 {
 		r := http_get("http://127.0.0.1:${port}/${k}/${i}") catch e {

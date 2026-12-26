@@ -26,7 +26,7 @@ fn ck_expr(c Ck, u U) tree.TE {
 	return e
 }
 
-fn kind(c Ck, u U, fok bool, discard bool, expect int) tree.TE {
+fn kind(c Ck, u U, fok, discard bool, expect int) tree.TE {
 	pos := u.pos
 	tt := c.tt
 	match u.k {
@@ -365,7 +365,7 @@ fn has_fn_field(c Ck, t int, name str) bool {
 	return false
 }
 
-fn try(c Ck, inner U, pos int, expect int) tree.TE {
+fn try(c Ck, inner U, pos, expect int) tree.TE {
 	c.fok = true
 	c.expect = expect
 	e := ck_expr(c, inner)
@@ -397,7 +397,7 @@ fn builtin_literal(name str) str {
 	return ""
 }
 
-fn ident(c Ck, name str, pos int, expect int) tree.TE {
+fn ident(c Ck, name str, pos, expect int) tree.TE {
 	qualified := c.m.qualified
 	c.m.qualified = false
 	if !qualified {

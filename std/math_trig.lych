@@ -4,7 +4,7 @@ const __M_PIO2_HI = 1.57079632679489655800e+00
 const __M_PIO2_LO = 6.12323399573676603587e-17
 
 // sin of x + y for |x| up to pi/4, y being the tail of x. `tail` is false when y is 0.
-fn __m_ksin(x float, y float, tail bool) float {
+fn __m_ksin(x, y float, tail bool) float {
 	z := x * x
 	w := z * z
 	r := 8.33333333332248946124e-03 + z * (-1.98412698298579493134e-04 + z * 2.75573137070700676789e-06) + z * w * (-2.50507602534068634195e-08 + z * 1.58969099521155010221e-10)
@@ -13,7 +13,7 @@ fn __m_ksin(x float, y float, tail bool) float {
 	return x - (z * (0.5 * y - v * r) - y - v * -1.66666666666666324348e-01)
 }
 
-fn __m_kcos(x float, y float) float {
+fn __m_kcos(x, y float) float {
 	z := x * x
 	w := z * z
 	r := z * (4.16666666666666019037e-02 + z * (-1.38888888888741095749e-03 + z * 2.48015872894767294178e-05)) + w * w * (-2.75573143513906633035e-07 + z * (2.08757232129817482790e-09 + z * -1.13596475577881948265e-11))
@@ -23,7 +23,7 @@ fn __m_kcos(x float, y float) float {
 }
 
 // tan of x + y for |x| up to pi/4, or -1/tan when `odd`.
-fn __m_ktan(x float, y float, odd bool) float {
+fn __m_ktan(x, y float, odd bool) float {
 	big := __m_ix(x) >= 1072010280
 	neg := x < 0.0
 	if big {
@@ -63,7 +63,7 @@ fn __m_two_over_pi() []int {
 }
 
 // n bits of the number in p (30 bits in each element, lowest first) from bit `at` up.
-fn __m_bits(p []int, at int, n int) int {
+fn __m_bits(p []int, at, n int) int {
 	r := 0
 	for b in 0..n {
 		q := at + b
@@ -277,7 +277,7 @@ fn atan(x float) float {
 }
 
 // The angle of the point (x, y) in [-pi, pi]. Note the order: y first.
-fn atan2(y float, x float) float {
+fn atan2(y, x float) float {
 	if x != x || y != y { return __m_nan() }
 	if x == 1.0 { return atan(y) }
 	ypos := __float_bits(y) >= 0

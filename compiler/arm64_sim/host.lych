@@ -29,7 +29,7 @@ fn _get(s Sim, p int) int {
 	return mem_get64(s.mem, at)
 }
 
-fn put(s Sim, p int, v int) {
+fn put(s Sim, p, v int) {
 	mem_put64(s.mem, p - s.base, v)
 }
 
@@ -52,7 +52,7 @@ fn place_text(s Sim, p int, text str) {
 
 fn _round(n int) int { return (n + 4095) & -4096 }
 
-fn protect(s Sim, p int, n int, how int) bool {
+fn protect(s Sim, p, n, how int) bool {
 	first := (p - s.low) >> AX_PAGE
 	count := _round(n) >> AX_PAGE
 	if s.host.data > 0 {
@@ -71,7 +71,7 @@ fn protect(s Sim, p int, n int, how int) bool {
 }
 
 // mmap, only of memory without a file. Pieces that came back are used again first.
-fn _map(s Sim, n int, how int) int {
+fn _map(s Sim, n, how int) int {
 	h := s.host
 	n = _round(n)
 	p := 0
@@ -99,7 +99,7 @@ fn _map(s Sim, n int, how int) int {
 	return p
 }
 
-fn _unmap(s Sim, p int, n int) int {
+fn _unmap(s Sim, p, n int) int {
 	if p < s.base || n <= 0 { return -22 }
 	n = _round(n)
 	protect(s, p, n, 0)
@@ -157,7 +157,7 @@ fn _end(s Sim, t Thread) {
 	}
 }
 
-fn _wake(s Sim, p int, n int) int {
+fn _wake(s Sim, p, n int) int {
 	woken := 0
 	for t in s.threads {
 		if woken < n && !t.done && t.waits == AW_FUTEX && t.futex == p {
@@ -187,7 +187,7 @@ fn _futex(s Sim, t Thread, a []int) int {
 }
 
 // The time in a structure of seconds and a part of them, in ms and not less than asked for.
-fn _millis(s Sim, p int, unit int) int {
+fn _millis(s Sim, p, unit int) int {
 	return _get(s, p) * 1000 + (_get(s, p + 8) + unit - 1) / unit
 }
 
@@ -220,7 +220,7 @@ fn _patient(s Sim, t Thread, n int, a []int, write bool) int {
 // ---- structures ----
 
 // What newfstatat and fstat fill in: 144 bytes on x86-64, 128 on ARM64.
-fn _stat(s Sim, to int, r int) int {
+fn _stat(s Sim, to, r int) int {
 	if r != 0 { return r }
 	h := s.host.scratch
 	links := _get(s, h + 16)
@@ -305,7 +305,7 @@ fn _action(s Sim, a []int) int {
 }
 
 // Calls the handler of a signal in thread t: the frame of the kernel on its stack for signals.
-fn deliver(s Sim, t Thread, sig int, address int) bool {
+fn deliver(s Sim, t Thread, sig, address int) bool {
 	to := s.host.handlers[sig] or 0
 	if to < 2 { return false }
 	drain(s, t)

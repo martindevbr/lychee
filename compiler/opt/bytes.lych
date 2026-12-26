@@ -294,7 +294,7 @@ fn by_places(l ByLoop, v int) bool {
 }
 
 // Whether the loop has v = t.
-fn by_moves(l ByLoop, t int, v int) bool {
+fn by_moves(l ByLoop, t, v int) bool {
 	for b, inside in l.inside {
 		if inside && any(l.f.blocks[b].insts, i => i.op == ir.IR_MOV && i.d == v && i.a == ir.reg(t)) { return true }
 	}
@@ -310,7 +310,7 @@ fn by_writes(l ByLoop, v int) int {
 }
 
 // Whether the end of the loop looks at v, or at t, which is v + 1.
-fn by_tested(l ByLoop, v int, t int) bool {
+fn by_tested(l ByLoop, v, t int) bool {
 	for b, inside in l.inside {
 		if !inside { continue }
 		br := op_last(l.f.blocks[b])
@@ -493,7 +493,7 @@ fn by_place_sum(l ByLoop, inv int) {
 // ---- tests ----
 
 // Adds the limit that makes `i + ... cc lim` hold in every lane. False when there is none.
-fn by_below(l ByLoop, cc int, a ByValue, b ByValue) bool {
+fn by_below(l ByLoop, cc int, a, b ByValue) bool {
 	if a.kind != BY_INDEX || b.kind != BY_OUTSIDE { return false }
 	c := a.c
 	if cc == ir.CC_LE || cc == ir.CC_ULE { c -= 1 } else if cc != ir.CC_LT && cc != ir.CC_ULT { return false }

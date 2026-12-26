@@ -54,7 +54,7 @@ fn arg_num(args []Value, i int, missing float) !float {
 	return to_num(args[i])?
 }
 
-fn arg_int(args []Value, i int, missing int) !int {
+fn arg_int(args []Value, i, missing int) !int {
 	x := arg_num(args, i, missing)?
 	if abs(x) > 1e9 { fail NUM }
 	return floor(x)
@@ -223,7 +223,7 @@ fn rounded(x float, places int) float {
 	return float(round(x / p)) * p
 }
 
-fn power(a float, b float) !Value {
+fn power(a, b float) !Value {
 	if a == 0 && b < 0 { fail DIV }
 	x := pow(a, b)
 	if x != x || abs(x) > 1e300 { fail NUM }

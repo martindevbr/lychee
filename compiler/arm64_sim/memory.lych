@@ -127,7 +127,7 @@ fn follow(s Sim, p int) {
 }
 
 // The place of n bytes at address p in mem when they may be used so, or -1 with s.fault set.
-fn place(s Sim, p int, n int, how int) int {
+fn place(s Sim, p, n, how int) int {
 	at := p - s.base
 	if s.follows { follow(s, p) }
 	if at < 0 || at + n > len(s.mem) || int(s.pages[(p - s.low) >> AX_PAGE]) & how == 0 || int(s.pages[(p + n - 1 - s.low) >> AX_PAGE]) & how == 0 {
@@ -137,14 +137,14 @@ fn place(s Sim, p int, n int, how int) int {
 	return at
 }
 
-fn raw_get(s Sim, at int, n int) int {
+fn raw_get(s Sim, at, n int) int {
 	if n == 8 { return mem_get64(s.mem, at) }
 	if n == 1 { return int(s.mem[at]) }
 	if n == 4 { return mem_get32(s.mem, at) }
 	return int(s.mem[at]) | (int(s.mem[at + 1]) << 8)
 }
 
-fn raw_put(s Sim, at int, n int, v int) {
+fn raw_put(s Sim, at, n, v int) {
 	if n == 8 { mem_put64(s.mem, at, v) } else if n == 1 { s.mem[at] = byte(v) } else if n == 4 { mem_put32(s.mem, at, v) } else {
 		s.mem[at] = byte(v)
 		s.mem[at + 1] = byte(v >> 8)
@@ -166,7 +166,7 @@ fn raw_put(s Sim, at int, n int, v int) {
 // Not covered: a load that goes ahead of a later store, and pairs of 16 bytes torn apart.
 
 // Makes a store visible, and remembers what was there.
-fn commit(s Sim, t Thread, at int, n int, v int) {
+fn commit(s Sim, t Thread, at, n, v int) {
 	s.clock += 1
 	word := at & -8
 	k := s.clock % AX_LOG
@@ -203,7 +203,7 @@ fn send_some(s Sim, t Thread) {
 	_send(s, t, k)
 }
 
-fn _store_weak(s Sim, t Thread, at int, n int, v int) {
+fn _store_weak(s Sim, t Thread, at, n, v int) {
 	// Across two words: as two that need no order would only make it weaker than it is.
 	if at & 7 + n > 8 {
 		drain(s, t)
@@ -219,7 +219,7 @@ fn _store_weak(s Sim, t Thread, at int, n int, v int) {
 }
 
 // A load of the register r: from the time `from` on, or later.
-fn _load_weak(s Sim, t Thread, at int, n int, from int, r int) int {
+fn _load_weak(s Sim, t Thread, at, n, from, r int) int {
 	if waits(t, at) || (n > 1 && waits(t, at + n - 1)) { drain(s, t) }
 	word := at & -8
 	t.when[r] = max(t.when[r], from)
@@ -257,14 +257,14 @@ fn _load_weak(s Sim, t Thread, at int, n int, from int, r int) int {
 
 // ---- memory of a thread ----
 
-fn load(s Sim, t Thread, p int, n int, from int, r int) int {
+fn load(s Sim, t Thread, p, n, from, r int) int {
 	at := place(s, p, n, AX_READ)
 	if at < 0 { return 0 }
 	if s.weak { return _load_weak(s, t, at, n, from, r) }
 	return raw_get(s, at, n)
 }
 
-fn store(s Sim, t Thread, p int, n int, v int) {
+fn store(s Sim, t Thread, p, n, v int) {
 	at := place(s, p, n, AX_WRITE)
 	if at < 0 { return }
 	if s.weak { _store_weak(s, t, at, n, v) } else { raw_put(s, at, n, v) }

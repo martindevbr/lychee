@@ -11,7 +11,7 @@ fn __heap_object(k int) int {
 }
 
 // A page of the heap is cut into blocks, a new one or one that was used before.
-fn __cyc_page(page int, used int) int {
+fn __cyc_page(page, used int) int {
 	if __cyclic() {
 		s := __cyc_start()
 		__cyc_again(__PAGE)
@@ -127,13 +127,13 @@ fn __cyc_live(p int) int {
 const __CY_ITEMS = 1
 
 // How many places an object has, and the address of place k; d is what __cyc_live says.
-fn __cyc_many(p int, d int) int {
+fn __cyc_many(p, d int) int {
 	if d > __CY_ITEMS { return __ld(d) }
 	if d == 0 { return 0 }
 	return __cyc_len(p)
 }
 
-fn __cyc_slot(p int, d int, k int) int {
+fn __cyc_slot(p, d, k int) int {
 	if d > __CY_ITEMS { return p + __ld(d + 8 + k * 8) }
 	return __ld(p + 16) + k * 8
 }
@@ -148,14 +148,14 @@ fn __cyc_len(p int) int {
 
 // ---- lists of words ----
 
-fn __cyc_push(a int, v int) {
+fn __cyc_push(a, v int) {
 	n := __ld(a + 8)
 	if n == __ld(a + 16) { __cyc_room(a, n) }
 	__st(__ld(a) + n * 8, v)
 	__st(a + 8, n + 1)
 }
 
-fn __cyc_room(a int, n int) {
+fn __cyc_room(a, n int) {
 	old := __ld(a)
 	if old == 0 || !__pages() || __ldb(old - 1) != __LARGE_CLASS || !__large_more(old, n * 16) {
 		// Here and below a block is forgotten before it is freed: an error in between only loses it.
@@ -205,7 +205,7 @@ fn __cyc_page_part(page int) int {
 }
 
 // The same, made where there are none.
-fn __cyc_page_parts(s int, page int) int {
+fn __cyc_page_parts(s, page int) int {
 	w := __ld(page + 72)
 	if w & 1 == 0 && w != 0 { return w }
 	part := __cyc_part(s, __PAGE >> 2)
@@ -216,7 +216,7 @@ fn __cyc_page_parts(s int, page int) int {
 }
 
 // The entry of an object, or 0 when there is none for its page or its region.
-fn __cyc_entry(s int, p int) int {
+fn __cyc_entry(s, p int) int {
 	if __pages() && __ldb(p - 1) <= __PAGED {
 		part := __cyc_page_part(p & -__PAGE)
 		if part == 0 { return 0 }
@@ -230,7 +230,7 @@ fn __cyc_grain() int {
 	return 5
 }
 
-fn __cyc_far(s int, p int) int {
+fn __cyc_far(s, p int) int {
 	r := (p >> (__cyc_grain() + 7)) + 1
 	at := ((p >> __cyc_grain()) & 127) * 8
 	if __ld(s + __CS_REGION) == r { return __ld(s + __CS_PART) + at }
@@ -251,7 +251,7 @@ fn __cyc_far(s int, p int) int {
 }
 
 // The same, made where there is none.
-fn __cyc_make(s int, p int) int {
+fn __cyc_make(s, p int) int {
 	e := __cyc_entry(s, p)
 	if e != 0 { return e }
 	if __pages() && __ldb(p - 1) <= __PAGED {
@@ -264,7 +264,7 @@ fn __cyc_make(s int, p int) int {
 }
 
 // n bytes for entries, all 0, cut from a block that has room for more.
-fn __cyc_part(s int, n int) int {
+fn __cyc_part(s, n int) int {
 	left := __ld(s + __CS_LEFT)
 	if left < n {
 		left = __cyc_parts()
@@ -282,7 +282,7 @@ fn __cyc_parts() int {
 	return 28672
 }
 
-fn __cyc_region(tab int, mask int, r int, part int) {
+fn __cyc_region(tab, mask, r, part int) {
 	i := (__wmul(r, -7046029254386353131) >> 32) & mask
 	while __ld(tab + i * 16) != 0 { i = (i + 1) & mask }
 	__st(tab + i * 16, r)

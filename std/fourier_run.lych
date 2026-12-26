@@ -44,7 +44,7 @@ struct __FoRoots {
 
 // exp(-2 pi i k / n) for k from 0 to n - 1 into out[0] and out[1]. The angle is brought into
 // the first eighth of the circle first, where sin and cos have all their digits.
-fn __fo_root(k int, n int, less float, out int) {
+fn __fo_root(k, n int, less float, out int) {
 	x := 8 * k
 	a := x
 	if a >= 4 * n { a = 8 * n - a }
@@ -88,7 +88,7 @@ fn __fo_roots(n int) __FoRoots {
 }
 
 // The root for k into p.
-fn __fo_take(far int, close int, bits int, k int, p int) {
+fn __fo_take(far, close, bits, k, p int) {
 	a := far + 16 * (k >> bits)
 	b := close + 16 * (k & ((1 << bits) - 1))
 	ar := __fo_at(a)
@@ -190,7 +190,7 @@ fn __fo_run(plan __FoPlan, xs []float) {
 }
 
 // x (re, im) times the root at w, to p.
-fn __fo_put(p int, re float, im float, w int) {
+fn __fo_put(p int, re, im float, w int) {
 	c := __fo_at(w)
 	s := __fo_at(w + 8)
 	__fo_set(p, re * c - im * s)
@@ -199,7 +199,7 @@ fn __fo_put(p int, re float, im float, w int) {
 
 // Element (i, j, k) of the input is at i + rest * (j + r * k), and (i, k, j) of the output
 // at i + rest * (k + done * j).
-fn __fo_pass2(from int, to int, rest int, done int, roots int) {
+fn __fo_pass2(from, to, rest, done, roots int) {
 	a := rest * 16
 	b := a * done
 	for k in 0..done {
@@ -221,7 +221,7 @@ fn __fo_pass2(from int, to int, rest int, done int, roots int) {
 	}
 }
 
-fn __fo_pass3(from int, to int, rest int, done int, roots int) {
+fn __fo_pass3(from, to, rest, done, roots int) {
 	a := rest * 16
 	b := a * done
 	for k in 0..done {
@@ -256,7 +256,7 @@ fn __fo_pass3(from int, to int, rest int, done int, roots int) {
 // __fo_pass4 in the same order, so the results have the same bits.
 fn __fft4_hw(args int) { }
 
-fn __fo_pass4(from int, to int, rest int, done int, roots int) {
+fn __fo_pass4(from, to, rest, done, roots int) {
 	a := rest * 16
 	b := a * done
 	fast := __cpu() & 32 != 0
@@ -317,7 +317,7 @@ fn __fo_pass4(from int, to int, rest int, done int, roots int) {
 	}
 }
 
-fn __fo_pass5(from int, to int, rest int, done int, roots int) {
+fn __fo_pass5(from, to, rest, done, roots int) {
 	a := rest * 16
 	b := a * done
 	for k in 0..done {
@@ -359,7 +359,7 @@ fn __fo_pass5(from int, to int, rest int, done int, roots int) {
 
 // A pass for any odd r: r * r / 2 products for each group of r. The first r roots are those
 // of r itself.
-fn __fo_pass_any(from int, to int, rest int, done int, r int, roots int) {
+fn __fo_pass_any(from, to, rest, done, r, roots int) {
 	a := rest * 16
 	b := a * done
 	half := (r - 1) / 2
@@ -465,7 +465,7 @@ fn __fo_bluestein(plan __FoPlan) {
 	plan.long = long
 }
 
-fn __fo_convolved(plan __FoPlan, long __FoPlan, xs []float) {
+fn __fo_convolved(plan, long __FoPlan, xs []float) {
 	x := __fo_p(xs)
 	y := __fo_p(plan.work)
 	c := __fo_p(plan.chirp)

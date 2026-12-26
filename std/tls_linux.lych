@@ -103,7 +103,7 @@ fn __tls_keys(t TlsState, secret []byte, write bool) {
 	__tls_install(t, __tls_label(secret, "key", [], __ts_key_size(t.suite)), __tls_label(secret, "iv", [], 12), write)
 }
 
-fn __tls_install(t TlsState, key []byte, iv []byte, write bool) {
+fn __tls_install(t TlsState, key, iv []byte, write bool) {
 	if write {
 		t.wkey = key
 		t.wiv = iv
@@ -132,7 +132,7 @@ fn __tls_abort(t TlsState, sock int) {
 }
 
 // Sends one record of a type, encrypted when keys are set.
-fn __tls_write(t TlsState, sock int, kind int, data []byte) bool {
+fn __tls_write(t TlsState, sock, kind int, data []byte) bool {
 	if len(t.wkey) == 0 {
 		rec := make([]byte, 0)
 		append(rec, byte(kind))
@@ -242,7 +242,7 @@ fn __tls_take(t TlsState, kind []int) ![]byte {
 }
 
 // Encrypts and sends n bytes from address p in records of at most 16384 bytes. False when the connection failed.
-fn __tls_send(t TlsState, sock int, p int, n int) bool {
+fn __tls_send(t TlsState, sock, p, n int) bool {
 	done := 0
 	while done < n {
 		// One AES key protects 2^24.5 records (RFC 8446, section 5.5): a KeyUpdate changes it.
@@ -377,6 +377,6 @@ fn __tls_share(t TlsState) int {
 }
 
 // The operations on it, numbered as in __ts_op.
-fn __tls_common(op int, t int, fd int, p int, n int) int {
+fn __tls_common(op, t, fd, p, n int) int {
 	return __ts_op(op, t, fd, p, n)
 }

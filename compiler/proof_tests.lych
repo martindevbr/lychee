@@ -7,13 +7,13 @@ import "proof"
 
 const A = 97
 
-fn _set(d int, cc int, a int, b int) ir.Inst {
+fn _set(d, cc, a, b int) ir.Inst {
 	i := ot_bin(ir.IB_SET, d, a, b)
 	i.x = cc
 	return i
 }
 
-fn _byte(d int, base int, index int) ir.Inst {
+fn _byte(d, base, index int) ir.Inst {
 	return ir.Inst{op: ir.IR_LOAD, sub: ir.IS_B1, d: d, a: ot_reg(base), b: ot_reg(index), x: 1}
 }
 
@@ -63,7 +63,7 @@ fn _with_vectors(wrong str) ir.Func {
 	return f
 }
 
-fn _verdict(old ir.Func, new ir.Func) str {
+fn _verdict(old, new ir.Func) str {
 	return proof.compare(old, new, [proof.Subject{head: 1, inside: [false, true, false]}])[0]
 }
 

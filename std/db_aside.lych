@@ -45,7 +45,7 @@ fn __db_snapped(db Db, depth int) bool {
 
 // The page p as it was in the state that this thread holds, when it was changed since: from
 // shared memory to address a, and true. Called after the file was read there.
-fn __db_from_aside(db Db, p int, a int) bool {
+fn __db_from_aside(db Db, p, a int) bool {
 	s := db.share
 	// Adding nothing: what was read from the file was read before this.
 	if __xadd(s + __DB_S_ASIDE, 0) != 0 {
@@ -102,7 +102,7 @@ fn __db_publish(db Db, changed []int) {
 	}
 }
 
-fn __db_put_aside(s int, p int, a int) {
+fn __db_put_aside(s, p, a int) {
 	__db_lock(s)
 	e := __ld(s + __DB_S_ROOM)
 	if e == 0 {
@@ -212,7 +212,7 @@ fn __db_sweep(s int) {
 }
 
 // Whether a slot other than `mine` holds a state from number `from` on. The lock is held.
-fn __db_busy(s int, from int, mine int) bool {
+fn __db_busy(s, from, mine int) bool {
 	b := s + __DB_S_SLOTS
 	while b != 0 {
 		for i in 0..__DB_SLOTS {
@@ -226,7 +226,7 @@ fn __db_busy(s int, from int, mine int) bool {
 
 // Waits until no other thread reads, for ms at most, and lets nobody begin until the door opens again.
 // Who still reads after that has lost its state.
-fn __db_empty(db Db, s int, ms int) bool {
+fn __db_empty(db Db, s, ms int) bool {
 	__db_lock(s)
 	__xchg(s + __DB_S_DOOR, 1)
 	mine := 0
@@ -404,7 +404,7 @@ fn __db_shut(db Db) {
 }
 
 // The database is over, not by db_close. The first reason counts.
-fn __db_end_broken(s int, why int) {
+fn __db_end_broken(s, why int) {
 	if __get_shared(s + __DB_S_OPEN) == 0 { return }
 	__cas(s + __DB_S_BROKEN, 0, why)
 	__set_shared(s + __DB_S_OPEN, 0)

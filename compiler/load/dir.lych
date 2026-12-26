@@ -53,7 +53,7 @@ fn dir_there(l Loader, path str) bool {
 
 // Loads a program whose files are all given, by their names, the main one first, with those that
 // `embed` names.
-fn load_given(names []str, texts []str, embeds map[str]str, mode int, std_dir str) Loaded {
+fn load_given(names, texts []str, embeds map[str]str, mode int, std_dir str) Loaded {
 	l := start_with(std_dir, mode, none, {})
 	if len(l.diags) > 0 { return Loaded{prog: l.prog, diags: l.diags} }
 	for n, text in embeds { l.prog.embeds[n] = text }
@@ -131,7 +131,7 @@ fn package(l Loader, dir str, tests bool) int {
 }
 
 // Loads the package that an import names, as ld_import does, and leaves its name in l.named.
-fn import_package(l Loader, dir str, path str, from str, pos int, aliased bool) int {
+fn import_package(l Loader, dir, path, from str, pos int, aliased bool) int {
 	name := syntax.package_name(path)
 	if name == "" {
 		if !aliased {
@@ -194,4 +194,17 @@ fn needs_package(path str, prog check.Program, diags []syntax.Diag) bool {
 		}
 	}
 	return false
+}
+
+// A directory given to a command: its package with the tests.
+fn dir_main(l Loader, dir str, mode int) Loaded {
+	prog := l.prog
+	shown := replace(dir, "\\", "/")
+	if mode & 3 == BUILD {
+		diag(l, shown, tree.pos(1, 1), "E002", "'${shown}' is a directory", "give the file that has `main`; `check`, `test` and `summary` take a directory")
+		return Loaded{prog: prog, diags: l.diags}
+	}
+	l.main_dir = dir
+	if package(l, dir, true) == -3 { diag(l, shown, tree.pos(1, 1), "E002", "the directory '${shown}' has no files for a package", "a package is the .lych files of a directory without `main`") }
+	return main_rest(l, mode)
 }

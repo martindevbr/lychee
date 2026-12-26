@@ -87,7 +87,7 @@ fn __db_spot_in(db Db, v str) int {
 }
 
 // The page of child i of the branch at a, whose slots are checked.
-fn __db_raw_kid(db Db, a int, i int) int {
+fn __db_raw_kid(db Db, a, i int) int {
 	if i == 0 { return __db_r32(a + 8) }
 	at := __db_cell(db, a, 12, i - 1)
 	n := __db_r16(a + at)
@@ -96,7 +96,7 @@ fn __db_raw_kid(db Db, a int, i int) int {
 }
 
 // The children of the branch at a that may hold keys from lo to before hi (hi "" for no end).
-fn __db_raw_kids(db Db, a int, lo str, hi str) []int {
+fn __db_raw_kids(db Db, a int, lo, hi str) []int {
 	count := __db_r16(a + 2)
 	first := __db_raw_upper(db, a, count, lo)
 	last := count
@@ -107,11 +107,11 @@ fn __db_raw_kids(db Db, a int, lo str, hi str) []int {
 }
 
 // Stores k = v. The caller has begun a transaction.
-fn __db_set(db Db, k str, v str) {
+fn __db_set(db Db, k, v str) {
 	if len(db.sums) == 0 { __db_put_now(db, k, v) } else { __db_later(db, k, "\x01${v}") }
 }
 
-fn __db_put_now(db Db, k str, v str) {
+fn __db_put_now(db Db, k, v str) {
 	if near := db.near {
 		// The next key is often in the same leaf. A leaf that would grow past its size needs the
 		// way down to it, below.
@@ -156,7 +156,7 @@ fn __db_put_now(db Db, k str, v str) {
 }
 
 // Puts k = v into the leaf n, and returns its position.
-fn __db_put_leaf(db Db, n DbNode, k str, v str) int {
+fn __db_put_leaf(db Db, n DbNode, k, v str) int {
 	o := 0
 	vv := v
 	if 8 + len(k) + len(v) > __DB_MAX_KEY {
@@ -366,7 +366,7 @@ fn __db_merge(db Db, path []DbNode, idxs []int, n DbNode) {
 // Appends to out the items with lo <= key < hi (hi "" for no end) under page p, in key
 // order or in reverse, until out holds `limit` items (0 for no limit). Returns true when
 // the walk is over: the limit is reached or a key past the range was seen.
-fn __db_walk(db Db, p int, lo str, hi str, rev bool, limit int, out []DbItem, depth int) bool {
+fn __db_walk(db Db, p int, lo, hi str, rev bool, limit int, out []DbItem, depth int) bool {
 	if depth > __DB_DEPTH { __db_die(db, "damaged tree") }
 	if db.track { __db_note(db, p) }
 	if __db_cached(db, p) == none {
@@ -418,7 +418,7 @@ fn __db_walk(db Db, p int, lo str, hi str, rev bool, limit int, out []DbItem, de
 	return false
 }
 
-fn __db_range(db Db, lo str, hi str, rev bool, limit int) []DbItem {
+fn __db_range(db Db, lo, hi str, rev bool, limit int) []DbItem {
 	out := []
 	__db_apply(db)
 	__db_walk(db, db.root, lo, hi, rev, limit, out, 0)

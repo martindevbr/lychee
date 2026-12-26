@@ -15,14 +15,14 @@ import "syntax"
 fn dir() str { return "target/chip-stack-std-${os_name()}" }
 
 // Exactly one place, so that a change of the library is noticed here.
-fn swap(path str, old str, new str) ! {
+fn swap(path, old, new str) ! {
 	text := read_file(path)?
 	if len(split(text, old)) != 2 { fail "${path} has not exactly one ${old}" }
 	write_file(path, replace(text, old, new))?
 }
 
 // A copy of the library with these limits, which prints MIDDLE when a stack ends inside the heap.
-fn library(heap int, freed int, held int, onto int) ! {
+fn library(heap, freed, held, onto int) ! {
 	if is_dir(dir()) { delete_tree(dir())? }
 	make_dir(dir())?
 	for f in list_dir("std")? {

@@ -19,7 +19,7 @@ fn __la_s(p int, v float) {
 }
 
 // The transpose of m rows and n columns at src, written to dst.
-fn __la_flip(m int, n int, src int, ls int, dst int, ld int) {
+fn __la_flip(m, n, src, ls, dst, ld int) {
 	fast := __cpu() & 32 != 0
 	args := [0, ls, 0, ld, 0, 0]
 	// Squares of 16x16, so that few cache lines are in use at a time.
@@ -54,7 +54,7 @@ fn __la_flip(m int, n int, src int, ls int, dst int, ld int) {
 }
 
 // The sum of x[i] * y[i].
-fn __la_dot(x int, y int, n int) float {
+fn __la_dot(x, y, n int) float {
 	if __cpu() & 32 != 0 { return __dot_hw(x, y, n) }
 	s := 0.0
 	for i in 0..n { s += __as_float(__ld(x + i * 8)) * __as_float(__ld(y + i * 8)) }
@@ -62,7 +62,7 @@ fn __la_dot(x int, y int, n int) float {
 }
 
 // y[i] += s * x[i]
-fn __la_axpy(y int, x int, n int, s float) {
+fn __la_axpy(y, x, n int, s float) {
 	if __cpu() & 32 != 0 {
 		__axpy_hw(y, x, n, s)
 		return
@@ -71,7 +71,7 @@ fn __la_axpy(y int, x int, n int, s float) {
 }
 
 // The pair x[i], y[i] becomes c x - s y, s x + c y.
-fn __la_rot(x int, y int, n int, c float, s float) {
+fn __la_rot(x, y, n int, c, s float) {
 	if __cpu() & 32 != 0 {
 		cs := [c, s]
 		__rot_hw(x, y, n, __la_p(cs))
@@ -88,7 +88,7 @@ fn __la_rot(x int, y int, n int, c float, s float) {
 // Steps over rows of 16 numbers, stride bytes apart (below 0 to go up): the first with the
 // second, the second with the third, and so on, count of them, with a and b of each at ab. The
 // pair becomes x - a y, y + b x.
-fn __la_rots(p int, stride int, ab int, count int) {
+fn __la_rots(p, stride, ab, count int) {
 	if __cpu() & 32 != 0 {
 		__rots_hw(p, stride, ab, count)
 		return
@@ -107,7 +107,7 @@ fn __la_rots(p int, stride int, ab int, count int) {
 }
 
 // The first i where |x[i]| is the largest, for numbers without a nan.
-fn __la_amax(x int, n int) int {
+fn __la_amax(x, n int) int {
 	if __cpu() & 32 != 0 { return __amax_hw(x, n) }
 	best := 0
 	big := 0
@@ -122,7 +122,7 @@ fn __la_amax(x int, n int) int {
 }
 
 // y[i] becomes |x[i]| * s where that is larger.
-fn __la_peak(y int, x int, n int, s float) {
+fn __la_peak(y, x, n int, s float) {
 	if __cpu() & 32 != 0 {
 		__peak_hw(y, x, n, s)
 		return
@@ -134,7 +134,7 @@ fn __la_peak(y int, x int, n int, s float) {
 }
 
 // x[i] /= d
-fn __la_over_all(x int, n int, d float) {
+fn __la_over_all(x, n int, d float) {
 	if __cpu() & 32 != 0 {
 		__over_hw(x, n, d)
 		return
@@ -144,7 +144,7 @@ fn __la_over_all(x int, n int, d float) {
 
 // Both products of a matrix of m rows and n columns at a in one pass over it: x += a u and
 // y += a^T v.
-fn __la_both(m int, n int, a int, la int, u int, v int, x int, y int) {
+fn __la_both(m, n, a, la, u, v, x, y int) {
 	i := 0
 	if __cpu() & 32 != 0 {
 		args := [0, la, n, u, y, 0, 0]
@@ -166,15 +166,15 @@ fn __la_both(m int, n int, a int, la int, u int, v int, x int, y int) {
 }
 
 // Machine code (tools/gen_stubs.py) takes the place of these.
-fn __dot_hw(x int, y int, n int) float { return 0.0 }
-fn __axpy_hw(y int, x int, n int, s float) { }
-fn __rot_hw(x int, y int, n int, cs int) { }
-fn __rots_hw(p int, stride int, ab int, count int) { }
-fn __amax_hw(x int, n int) int { return 0 }
-fn __peak_hw(y int, x int, n int, s float) { }
+fn __dot_hw(x, y, n int) float { return 0.0 }
+fn __axpy_hw(y, x, n int, s float) { }
+fn __rot_hw(x, y, n, cs int) { }
+fn __rots_hw(p, stride, ab, count int) { }
+fn __amax_hw(x, n int) int { return 0 }
+fn __peak_hw(y, x, n int, s float) { }
 fn __flip_hw(args int) { }
 fn __both_hw(args int) { }
-fn __over_hw(x int, n int, d float) { }
+fn __over_hw(x, n int, d float) { }
 fn __gemm_hw(args int) { }
 
 // Products of at least this many multiplications go to several threads: below it, starting
@@ -195,7 +195,7 @@ const __LA_JOB = 24
 // nothing, but these get addresses: they read A and B and write their part of C where they are,
 // while this thread, which owns them, works on its own part and then waits. Every number of C
 // comes from the same operations in the same order as on one thread.
-fn __la_mm(neg bool, m int, n int, k int, a int, la int, b int, lb int, c int, lc int) {
+fn __la_mm(neg bool, m, n, k, a, la, b, lb, c, lc int) {
 	if m <= 0 || n <= 0 || k <= 0 { return }
 	work := m * k * n
 	if __cpu() & 32 == 0 || work < 800 {
@@ -370,7 +370,7 @@ fn __la_mm_part(job int) {
 }
 
 // C += E, for m rows and n columns.
-fn __la_add(m int, n int, e int, le int, c int, lc int) {
+fn __la_add(m, n, e, le, c, lc int) {
 	for i in 0..m {
 		for j in 0..n {
 			q := c + i * lc + j * 8
@@ -380,7 +380,7 @@ fn __la_add(m int, n int, e int, le int, c int, lc int) {
 }
 
 // __la_mm for small sizes and for processors without FMA: four rows of B at a time.
-fn __la_mm_plain(neg bool, m int, n int, k int, a int, la int, b int, lb int, c int, lc int) {
+fn __la_mm_plain(neg bool, m, n, k, a, la, b, lb, c, lc int) {
 	s := 1.0
 	if neg { s = -1.0 }
 	pc := 0
@@ -425,7 +425,7 @@ const __LA_LOWER_DIAG = 2
 
 // B becomes the X with T X = B, for the triangle of n rows in t and nb columns of B. Halving the
 // triangle leaves the work to __la_mm.
-fn __la_trsm(kind int, n int, nb int, t int, lt int, b int, lb int) {
+fn __la_trsm(kind, n, nb, t, lt, b, lb int) {
 	if n > 24 {
 		h := n / 2
 		low := b + h * lb

@@ -13,7 +13,7 @@ fn __profile_write(s int) {
 // The end of the stack that sp is in, or as far as a sample looks; sp itself, so that nothing is
 // read, when the stack is not known. A thread that just started still has the globals of the one
 // that started it, and with them the wrong stack.
-fn __profile_top(s int, sp int) int {
+fn __profile_top(s, sp int) int {
 	from := __sp0 - __PROFILE_MAIN
 	top := __sp0
 	if __me != 0 {
@@ -58,7 +58,7 @@ fn __profile_clock(s int) {
 }
 
 // uc is the ucontext, as in __os_fault. While another thread writes its sample, this one is left out.
-fn __profile_tick(unused int, uc int) {
+fn __profile_tick(unused, uc int) {
 	if __proc == 0 { return }
 	s := __ld(__proc + 56)
 	if s == 0 || __cas(s, 0, 1) != 0 { return }

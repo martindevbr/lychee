@@ -84,11 +84,11 @@ fn build(site Site, palette str) ! {
 
 // The compiler of the playground: lychee builds lyc, which builds it for WebAssembly, on a
 // thread of its own. Sends "" or what went wrong.
-fn build_compiler(lychee str, work str, done chan str) {
+fn build_compiler(lychee, work str, done chan str) {
 	send(done, error_of(compile(lychee, work)) or "")
 }
 
-fn compile(lychee str, work str) ! {
+fn compile(lychee, work str) ! {
 	lyc := "${work}/lyc.exe"
 	call([lychee, "build", "compiler/lyc.lych", "-o", lyc], "", 0)?
 	call([lyc, "build", "--target", "wasm", "compiler/playground.lych", "-o", "${work}/compiler.wasm"], "", 0)?

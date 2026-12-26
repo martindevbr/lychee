@@ -47,13 +47,13 @@ fn known_data() str { return embed("known.dat") }
 fn known_from() str { return embed("known_from.dat") }
 
 // The names to look in: `data`, or a head without any.
-fn trusted(data str, from str) []byte {
+fn trusted(data, from str) []byte {
 	if len(from) == NAME && starts_with(data, from[..12]) && len(data) % NAME == 0 { return bytes(data) }
 	return make([]byte, NAME)
 }
 
 // Whether a name is in such data.
-fn is_known(data []byte, name []byte) bool {
+fn is_known(data, name []byte) bool {
 	a := mem_get64(name, 0)
 	b := mem_get64(name, 8)
 	low := 1
@@ -73,7 +73,7 @@ const BYTES = 1
 
 // Whether all loops do in f what they did in `old`. Else f becomes `old` again, and the heads of the wrong ones go
 // to `refused`. With threads the answer is yes, and `unproven` may take it back.
-fn proven(check Check, pass int, old ir.Func, f ir.Func, loops []proof.Subject, refused []int) bool {
+fn proven(check Check, pass int, old, f ir.Func, loops []proof.Subject, refused []int) bool {
 	if !check.on { return true }
 	data := proof.form(old, f, loops)
 	name := sha256(data)[..NAME]
@@ -99,14 +99,14 @@ fn proven(check Check, pass int, old ir.Func, f ir.Func, loops []proof.Subject, 
 	return good
 }
 
-fn go_back(f ir.Func, old ir.Func) {
+fn go_back(f, old ir.Func) {
 	f.blocks = old.blocks
 	f.nv = old.nv
 	f.vecs = old.vecs
 }
 
 // Notes for the tasks that were given since the last time what they were about: function n, which had nv registers.
-fn about(check Check, n int, nv int, changed bool) {
+fn about(check Check, n, nv int, changed bool) {
 	k := len(check.given) - 1
 	while k >= 0 && check.given[k].func < 0 {
 		check.given[k].func = n

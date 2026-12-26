@@ -9,7 +9,7 @@ import "../tree"
 
 // A way in that calls `to`. `fun` is the function that C calls back, or -1; bit 62 of `floats` says that its result is a
 // C float of 32 bits, the others which of its arguments are.
-fn _from_c(g native.Gen, to int, x lower.Given, k int, fun int, floats int) native.Asm {
+fn _from_c(g native.Gen, to int, x lower.Given, k, fun, floats int) native.Asm {
 	a := native.asm()
 	n := len(x.tys)
 	// The words of std/os_lib.lych from the stack pointer up, then x30.
@@ -71,7 +71,7 @@ fn _from_c(g native.Gen, to int, x lower.Given, k int, fun int, floats int) nati
 }
 
 // The way into function f of a library for C that calls it back, on whatever thread.
-fn al_way(g native.Gen, f int, floats int) native.Asm {
+fn al_way(g native.Gen, f, floats int) native.Asm {
 	fun := g.p.cx.prog.funcs[f]
 	return _from_c(g, g.p.cx.index["__lib_enter"], lower.Given{name: "", tys: fun.ptys, ret: fun.ret, bad: 0}, -1, f, floats)
 }
@@ -96,7 +96,7 @@ fn al_is_stub(name str) bool { return contains(["__lib_state", "__lib_types", "_
 
 // The machine code of one of the placeholders of std/os_lib.lych and std/os_linux_lib.lych; `state` is where the words
 // that all threads share are in the zeroed memory, `types` where the table of types is among the constants.
-fn al_stub(g native.Gen, name str, state int, types int) native.Asm {
+fn al_stub(g native.Gen, name str, state, types int) native.Asm {
 	a := native.asm()
 	if name == "__lib_ended" { return _from_c(g, g.p.cx.index["__lib_leave"], lower.Given{name: "", tys: [tree.TY_INT], ret: tree.TY_VOID, bad: 0}, 0, -1, 0) }
 	if name == "__lib_forked" { return _from_c(g, g.p.cx.index["__lib_child"], lower.Given{name: "", tys: [], ret: tree.TY_VOID, bad: 0}, 0, -1, 0) }

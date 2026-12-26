@@ -16,7 +16,7 @@ fn names(db Db) !map[int]str {
 
 fn rooms(db Db) ![]Room { return db_select_as[Room](db, Query{table: "rooms", order: "name"})? }
 
-fn shown(user AppUser, e Entry, rooms map[int]str, names map[int]str) Booking {
+fn shown(user AppUser, e Entry, rooms, names map[int]str) Booking {
 	return Booking{...e, room_name: rooms[e.room] or "?", by: names[e.user] or "?", mine: e.user == user.id}
 }
 

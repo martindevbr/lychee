@@ -244,14 +244,14 @@ fn __sf_gamma_star(a float) float {
 }
 
 // gamma(a) gamma(b) / gamma(a + b), for a and b above 0.
-fn beta(a float, b float) float {
+fn beta(a, b float) float {
 	if !(a > 0.0 && b > 0.0) { return __sf_nan() }
 	if max(a, b) < 12.0 { return gamma(a) / gamma(a + b) * gamma(b) }
 	return exp(betaln(a, b))
 }
 
 // ln(beta(a, b)), which does not underflow.
-fn betaln(a float, b float) float {
+fn betaln(a, b float) float {
 	if !(a > 0.0 && b > 0.0) { return __sf_nan() }
 	if a > b { return betaln(b, a) }
 	if is_inf(b) { return -b }

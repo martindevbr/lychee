@@ -52,6 +52,12 @@ test "child process" {
 		exit(0)
 	}
 	if a[0] == "sleep" { sleep(60000) }
+	// 50 days: 100 ms for who takes only 32 bits.
+	if a[0] == "long" { sleep((1 << 32) + 100) }
+	if a[0] == "short" {
+		sleep(600)
+		exit(0)
+	}
 }
 
 fn clean(s str) str {
@@ -87,6 +93,14 @@ test "input, both outputs and the environment" {
 	r = run([exe_path(), "env", "LYCHEE_TEST_VAR"])?
 	assert clean(r.out) == "none true\n"
 	assert env("LYCHEE_TEST_VAR") == none
+}
+
+test "times of more than 32 bits" {
+	for shared in [false, true] {
+		r := run([exe_path(), "short"], RunOptions{timeout: (1 << 32) + 100, shared: shared})?
+		assert !r.timed_out && r.code == 0
+	}
+	assert run([exe_path(), "long"], RunOptions{timeout: 1000})?.timed_out
 }
 
 test "a time limit and a limit on the output" {

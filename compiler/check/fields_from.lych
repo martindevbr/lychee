@@ -3,7 +3,7 @@
 import "../syntax"
 import "../tree"
 
-fn struct_from(c Ck, name str, names []str, uvals []U, pos int, expect int) tree.TE {
+fn struct_from(c Ck, name str, names []str, uvals []U, pos, expect int) tree.TE {
 	tt := c.tt
 	from := ck_expr(c, uvals[0])
 	if has(c.gstructs, name) {
@@ -69,7 +69,7 @@ fn _read_again(e tree.TE) bool {
 
 // The struct from a value that must run once: one function makes it from that value, another puts in what is written,
 // vals[many..written]. In between stand only objects that nothing else sees.
-fn _in_two(c Ck, from tree.TE, t int, fields []str, idx []int, vals []tree.TE, many int, written int, pos int) tree.TE {
+fn _in_two(c Ck, from tree.TE, t int, fields []str, idx []int, vals []tree.TE, many, written, pos int) tree.TE {
 	tt := c.tt
 	places := append(idx[0..many], idx[written..]...)
 	take := "__take_${tt.name[from.ty]}_${tt.name[t]}_${join(map(places, x => "${x}"), "_")}"

@@ -53,7 +53,7 @@ fn changed_list(l Lists, i ir.Inst) int {
 
 // True when register v holds an object other than the list in register m: it held it before the
 // list was made, or it is a list made elsewhere here.
-fn apart(l Lists, ndef []int, idom []int, v int, m int) bool {
+fn apart(l Lists, ndef, idom []int, v, m int) bool {
 	if v == m || ndef[v] != 1 { return false }
 	if l.of[v] == v || l.at[v] < 0 { return true }
 	b := l.at[v] >> 32
@@ -73,7 +73,7 @@ fn op_preds(f ir.Func) [][]int {
 	return preds
 }
 
-fn dominates(idom []int, a int, b int) bool {
+fn dominates(idom []int, a, b int) bool {
 	while a != b {
 		if idom[b] == b { return false }
 		b = idom[b]
@@ -174,7 +174,7 @@ fn dominates_all(idom []int, b int, xs []int) bool {
 	return all(xs, x => dominates(idom, b, x))
 }
 
-fn hoist_loop(f ir.Func, l Loop, preds [][]int, idom []int, ndef []int, buf []bool, lists Lists) bool {
+fn hoist_loop(f ir.Func, l Loop, preds [][]int, idom, ndef []int, buf []bool, lists Lists) bool {
 	before := -1
 	for p in preds[l.head] {
 		if l.inside[p] { continue }

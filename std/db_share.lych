@@ -134,7 +134,7 @@ fn __db_unlock(s int) {
 // ---- the turn ----
 
 // False when the database is over, and then without the turn.
-fn __db_take_turn(path str, s int, use int) bool {
+fn __db_take_turn(path str, s, use int) bool {
 	if __cas(s + __DB_S_TURN, 0, 1) == 0 { return true }
 	h := __db_held
 	if h != 0 {
@@ -394,7 +394,7 @@ fn __db_in_slowly(db Db, quick bool) {
 }
 
 // Puts a state into a slot, and the slot into __db_quick or into the hold that __db_hold has written.
-fn __db_take_slot(db Db, s int, now int, quick bool) {
+fn __db_take_slot(db Db, s, now int, quick bool) {
 	slot := __db_free_slot(s, db.slot_at)
 	__xchg(slot, now)
 	db.slot_at = slot
@@ -408,7 +408,7 @@ fn __db_take_slot(db Db, s int, now int, quick bool) {
 }
 
 // A slot that nobody uses, taken, the one at `like` when it is free. The lock is held.
-fn __db_free_slot(s int, like int) int {
+fn __db_free_slot(s, like int) int {
 	if __cas(like, 0, 1) == 0 { return like }
 	b := s + __DB_S_SLOTS
 	while true {

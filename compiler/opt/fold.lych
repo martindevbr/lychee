@@ -5,7 +5,7 @@ import "../ir"
 // ---- constant and copy propagation, constant folding ----
 
 // The high 64 bits of the signed 128-bit product.
-fn mulh(a int, b int) int {
+fn mulh(a, b int) int {
 	al := a & 4294967295
 	ah := a >> 32
 	bl := b & 4294967295
@@ -16,13 +16,13 @@ fn mulh(a int, b int) int {
 }
 
 // Logical shift right, by 0 to 63.
-fn shr(x int, k int) int {
+fn shr(x, k int) int {
 	if k == 0 { return x }
 	return (x >> k) & ((-1 << (64 - k)) ^ -1)
 }
 
 // True when the signed product does not fit in 64 bits.
-fn mul_over(a int, b int) bool {
+fn mul_over(a, b int) bool {
 	if a >= -2147483648 && a <= 2147483647 && b >= -2147483648 && b <= 2147483647 { return false }
 	return mulh(a, b) != wrapping_mul(a, b) >> 63
 }
@@ -52,7 +52,7 @@ fn ctz(x int) int {
 // The result of a binary operation on constants, or what looks like a register when it is not
 // computed here: a division by zero, a float operation, a checked operation that overflows
 // (it stays, and stops the program), and a result that happens to look like one.
-fn eval(op int, cc int, x int, y int) int {
+fn eval(op, cc, x, y int) int {
 	r := 0
 	if op == ir.IB_ADD || op == ir.IB_ADDO {
 		r = wrapping_add(x, y)
@@ -236,7 +236,7 @@ fn def_counts(f ir.Func) []int {
 	return n
 }
 
-fn op_add(n []int, v int, by int) {
+fn op_add(n []int, v, by int) {
 	if !ir.is_reg(v) { return }
 	x := ir.num(v)
 	n[x] += by
@@ -323,13 +323,13 @@ fn is_offset(i ir.Inst) bool {
 // became constant. A register written exactly once is known everywhere it is read, because
 // the lowering never reads a register before the write that defines it. A register written
 // several times is followed only inside one block, until it or its source is written again.
-fn propagate(f ir.Func, consts bool, copies bool) bool {
+fn propagate(f ir.Func, consts, copies bool) bool {
 	return propagated(f, consts, copies) > 0
 }
 
 // The same: 0 when nothing changed, 1 when only operands did, which leaves nothing for a second
 // time as long as the blocks stay as they are, else 2.
-fn propagated(f ir.Func, consts bool, copies bool) int {
+fn propagated(f ir.Func, consts, copies bool) int {
 	if !consts && !copies { return 0 }
 	ndef := def_counts(f)
 	missing := ir.reg(f.nv)
