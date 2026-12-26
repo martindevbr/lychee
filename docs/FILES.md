@@ -463,7 +463,7 @@ One line per file, from the first comment of each. [ARCHITECTURE.md](ARCHITECTUR
 | crypto_x25519 | 290 | Part of std/crypto: X25519 |
 | csv | 120 | CSV text as rows of fields, following RFC 4180 |
 | csv_read | 400 | Part of std/csv: rows read one at a time, from a file or from any source of pieces |
-| db | 450 | Embedded database in one file, with a write-ahead log |
+| db | 460 | Embedded database in one file, with a write-ahead log |
 | db_again | 160 | Part of std/db: a database that an error of the system has closed is opened again, for a site that goes on (std/web_many) |
 | db_aside | 420 | Part of std/db: pages as they were for readers of an older state, and the shared block of an open database (std/db_share) |
 | db_check | 150 | Part of std/db: whether a file is sound |
@@ -481,7 +481,7 @@ One line per file, from the first comment of each. [ARCHITECTURE.md](ARCHITECTUR
 | db_spill | 180 | Part of std/db: transactions larger than memory, whose pages go to the log before the commit |
 | db_tables | 560 | Part of std/db: tables, indexes and queries |
 | db_test | 40 | Part of std/db: a database for a test |
-| db_tree | 430 | Part of std/db: the tree of keys: find, set, split, unset, walk |
+| db_tree | 440 | Part of std/db: the tree of keys: find, set, split, unset, walk |
 | decimal | 460 | Exact decimal numbers, for money |
 | decimal_long | 220 | Part of std/decimal: whole numbers of any length, for amounts of more than 18 digits |
 | deque | 70 | A queue with two ends: push and pop at the front and at the back |

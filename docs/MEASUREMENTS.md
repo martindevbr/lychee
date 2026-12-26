@@ -121,7 +121,7 @@ Requests per second of a small HTTP server: Lychee is ahead of a Rust server wri
 
 ![Database](charts/database.svg)
 
-std/db against SQLite: faster on most operations; SQLite called from C is still ahead in tables with an index, by 5 to 20%.
+std/db against SQLite: faster on most operations; SQLite called from C is still ahead in queries through an index, by about a fifth, and level with it where rows go into an indexed table.
 
 
 ## Tried and given up

@@ -198,17 +198,20 @@ fn __db_put_row(db Db, table str, id int, row map[str]str) {
 }
 
 // Entries of indexes come in any order, and each would change another page. They wait, and are
-// written in order, many to a page: when there are __DB_PENDING of them, before anything reads or
-// removes an entry, and at the commit.
+// written in order, many to a page: when there are __DB_PENDING of them or they take
+// __DB_PENDING_BYTES, before anything reads or removes an entry, and at the commit.
 fn __db_pend(db Db, key str) {
 	append(db.pend, key)
-	if len(db.pend) >= __DB_PENDING { __db_flush(db) }
+	// A text has 24 bytes in front, and its place in the list 8.
+	db.pend_size += len(key) + 32
+	if len(db.pend) >= __DB_PENDING || db.pend_size >= __DB_PENDING_BYTES { __db_flush(db) }
 }
 
 fn __db_flush(db Db) {
 	if len(db.pend) > 0 {
 		ks := db.pend
 		db.pend = []
+		db.pend_size = 0
 		sort_strs(ks)
 		for k in ks {
 			__db_set(db, k, "")
