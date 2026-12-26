@@ -240,6 +240,8 @@ fn _counted(s str) !map[str]int { return {s: parse_int(s)?} }
 test "a map literal is the value of a catch block" {
 	short := _counted("x") catch e { {"a": 1} }
 	assert short == {"a": 1}
+	none_of := _counted("x") catch e { {} }
+	assert len(none_of) == 0
 	m := _counted("x") catch e {
 		note := "${e}"
 		{

@@ -32,6 +32,8 @@ fn searches(f ir.Func) bool {
 
 fn _search(f ir.Func, h int, ends ir.Inst, preds [][]int, order []int) bool {
 	b := ends.x
+	// Where a loop before this one was changed, this may lead to a block that is newer than the list.
+	if b >= len(preds) { return false }
 	if b == h || ends.y == b || len(preds[h]) != 2 || len(preds[b]) != 1 { return false }
 	look := f.blocks[b].insts
 	leaves := op_last(f.blocks[b])
