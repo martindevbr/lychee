@@ -468,18 +468,19 @@ One line per file, from the first comment of each. [ARCHITECTURE.md](ARCHITECTUR
 | db_aside | 420 | Part of std/db: pages as they were for readers of an older state, and the shared block of an open database (std/db_share) |
 | db_check | 150 | Part of std/db: whether a file is sound |
 | db_compact | 170 | Part of std/db: giving free pages back, by moving the last pages of the file into them |
-| db_decimal | 250 | Part of std/db: the order of values in a program that uses std/decimal, where 9.5 comes before 12.50 and both before any text |
-| db_found | 130 | Part of std/db: the rows that a query finds, kept as they are stored until it is known which of them are wanted, and read from there into structs |
-| db_group | 200 | Part of std/db: queries with `join`, `group` or `sum` |
+| db_decimal | 260 | Part of std/db: the order of values in a program that uses std/decimal, where 9.5 comes before 12.50 and both before any text |
+| db_found | 140 | Part of std/db: the rows that a query finds, kept as they are stored until it is known which of them are wanted, and read from there into structs |
+| db_group | 210 | Part of std/db: queries with `join`, `group` or `sum` |
 | db_holds | 120 | Part of std/db: the list of what a thread holds of the shared databases, turns and slots, so that a runtime error or the end of the thread can give all of ... |
 | db_log | 410 | Part of std/db: transactions, the write-ahead log and recovery |
 | db_pages | 550 | Part of std/db: bytes, the frame cache, pages and overflow values |
 | db_request | 300 | Part of std/db: the requests of a server that run beside each other on one database |
-| db_rows | 270 | Part of std/db: rows to bytes and back |
+| db_rows | 320 | Part of std/db: rows to bytes and back |
+| db_scan | 300 | Part of std/db: the conditions of a query, prepared once for a whole scan, and what a scan does with a row where it lies: test it, add it up, or keep it ... |
 | db_search | 120 | Part of std/db: finding a key in a page, decoded or as it lies in its image |
 | db_share | 600 | Part of std/db: one database, several threads |
 | db_spill | 180 | Part of std/db: transactions larger than memory, whose pages go to the log before the commit |
-| db_tables | 560 | Part of std/db: tables, indexes and queries |
+| db_tables | 520 | Part of std/db: tables, indexes and queries |
 | db_test | 40 | Part of std/db: a database for a test |
 | db_tree | 440 | Part of std/db: the tree of keys: find, set, split, unset, walk |
 | decimal | 460 | Exact decimal numbers, for money |
@@ -626,7 +627,7 @@ One line per file, from the first comment of each. [ARCHITECTURE.md](ARCHITECTUR
 | prelude_large | 220 | Core library: large blocks of the heap, which grow in place |
 | prelude_lists | 570 | Core library: what the compiler calls for lists and texts: make, join, slice, grow, append, remove |
 | prelude_longer | 110 | Core library: `out += x` on texts, where the longer text goes into the memory of the old one (compiler/lower/onto.lych) |
-| prelude_maps | 520 | Core library: maps, an insertion-ordered hash table |
+| prelude_maps | 540 | Core library: maps, an insertion-ordered hash table |
 | prelude_order | 140 | Core library: `sort(xs, (a, b) => a.k < b.k)`, which the compiler sees to be a sort by a key (compiler/check/order.lych): the keys side by side are sorted ... |
 | prelude_parallel | 580 | Core library: `parallel for`, a loop whose turns run on all processors at the same time |
 | prelude_show | 230 | Core library: text form and equality of any value, guided by type descriptors |

@@ -118,7 +118,7 @@ fn __db_passes_id(c DbCond, id int) bool {
 
 // Whether the value of n bytes at p passes: __db_match_value without a text of its own.
 fn __db_passes(c DbCond, p, n int) bool {
-	if c.eq_n >= 0 && (n != c.eq_n || !__memeq(p, c.eq_at, n)) { return false }
+	if c.eq_n >= 0 && !__db_is_eq(c, p, n) { return false }
 	if c.pre_n >= 0 && (n < c.pre_n || !__memeq(p, c.pre_at, c.pre_n)) { return false }
 	if c.low == 0 && c.high == 0 { return true }
 	if n > 0 && __ldb(p) <= '9' {
@@ -129,6 +129,10 @@ fn __db_passes(c DbCond, p, n int) bool {
 	// Texts come after all whole numbers.
 	if c.high == __DB_WHOLE || (c.low == __DB_TEXT && __db_cmp(p, n, c.low_v, c.low_n) < 0) { return false }
 	return c.high == 0 || __db_cmp(p, n, c.high_v, c.high_n) <= 0
+}
+
+fn __db_is_eq(c DbCond, p, n int) bool {
+	return n == c.eq_n && __memeq(p, c.eq_at, n)
 }
 
 fn __db_in_bounds(c DbCond, v int) bool {
