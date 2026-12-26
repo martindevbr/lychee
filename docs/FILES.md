@@ -284,7 +284,7 @@ One line per file, from the first comment of each. [ARCHITECTURE.md](ARCHITECTUR
 | x64/shrink | 140 | Jumps in their short form: the code of a function as it would be if it had been written with them from the start |
 | x64/vec | 440 | Programs for vectors (ir/vectors.lych) to machine code: with AVX2 four lanes at a time, and with SSE2, which every processor has, two |
 | x64/vec_bytes | 130 | Programs for vectors over bytes (opt/bytes.lych) to machine code: 32 lanes with AVX2, then 16 with SSE2 for what is left, or for all where the processor has ... |
-| x64/x64 | 280 | Intermediate form to x86-64 machine code, the same for Windows and Linux |
+| x64/x64 | 290 | Intermediate form to x86-64 machine code, the same for Windows and Linux |
 | xt_tests | 470 | Tests of the Xtensa back end for the ESP32-S3, and of its simulator |
 | xtensa/emit | 530 | Machine code of one Xtensa function: frame, moves around calls, constants, and jumps of the right size |
 | xtensa/enc | 290 | Encodes instructions of Xtensa LX7, the processor of the ESP32-S3: 3 bytes, or 2 where a short form exists |
@@ -301,12 +301,12 @@ One line per file, from the first comment of each. [ARCHITECTURE.md](ARCHITECTUR
 | ai_send | 230 | Part of std/ai: messages and tools, and the text of a request in both forms |
 | args | 280 | Command-line arguments as a struct or an enum, read by the usage text that --help prints |
 | big | 220 | Whole numbers of any size, and exact fractions |
-| big_div | 270 | Part of std/big: division, square root and greatest common divisor of magnitudes |
+| big_div | 280 | Part of std/big: division, square root and greatest common divisor of magnitudes |
 | big_frac | 170 | Part of std/big: exact fractions |
 | big_mod | 120 | Part of std/big: powers and inverses modulo a number |
 | big_mul | 400 | Part of std/big: sizes, sums and products of magnitudes |
 | big_ntt | 200 | Part of std/big: products of thousands of limbs by number-theoretic transforms |
-| big_text | 130 | Part of std/big: decimal text to magnitudes and back |
+| big_text | 160 | Part of std/big: decimal text to magnitudes and back |
 | bmi270 | 110 | Driver of the motion sensor BMI270 on I2C: identity, clock and temperature; acceleration and rotation once it has its program |
 | bus | 190 | I2C and SPI for sensors and displays: the same driver on a microcontroller, on Linux, and against a recording on any computer |
 | bus_chip | 260 | The wires of std/bus on a microcontroller: I2C at any two pins, SPI by a controller of the chip |
@@ -385,7 +385,7 @@ One line per file, from the first comment of each. [ARCHITECTURE.md](ARCHITECTUR
 | js | 60 | JavaScript around a program built with --target wasm: a page, or node |
 | json | 380 | JSON values, parsing and writing, and typed conversion |
 | json_rows | 150 | Part of std/json: rows of a database read straight into structs |
-| json_text | 340 | Part of std/json: texts and whole numbers of JSON, eight bytes at a time |
+| json_text | 410 | Part of std/json: texts and whole numbers of JSON, eight bytes at a time |
 | json_typed | 590 | Part of std/json: json_decode, json_encode and form_decode for any type |
 | linalg | 250 | Vectors and matrices of floats |
 | linalg_deflate | 210 | Part of std/linalg: finds eigenvalues at the end of a Hessenberg matrix before the shifted QR steps have isolated them (aggressive early deflation, Braman, ... |
@@ -419,7 +419,7 @@ One line per file, from the first comment of each. [ARCHITECTURE.md](ARCHITECTUR
 | oauth | 230 | Sign in with others: any OpenID Connect provider (Google, Microsoft, Keycloak, Auth0 ...), GitHub, and passkeys |
 | oauth_fetch | 250 | Part of std/oauth: what is asked of the provider: its addresses, its keys, tokens |
 | oauth_token | 210 | Part of std/oauth: ID tokens (OpenID Connect Core 3.1.3.7, RFC 7515 to 7519) and the keys that sign them |
-| os_chip | 280 | System layer for a chip without an operating system: what the ESP32-C3 and the ESP32-S3 share |
+| os_chip | 290 | System layer for a chip without an operating system: what the ESP32-C3 and the ESP32-S3 share |
 | os_chip_c3 | 90 | The ESP32-C3: its serial ports, pins and exceptions, for os_chip.lych and std/chip |
 | os_chip_float | 320 | Floats of 64 bits without hardware (IEEE 754, to the nearest, ties to even), with the results of x86-64 |
 | os_chip_heap | 470 | The heap of a chip: a fixed piece of memory, blocks in steps of 16 bytes, neighbours joined when it is full |
@@ -428,7 +428,7 @@ One line per file, from the first comment of each. [ARCHITECTURE.md](ARCHITECTUR
 | os_chip_s3 | 150 | The ESP32-S3: its serial ports, pins and exceptions, for os_chip.lych and std/chip |
 | os_chip_text | 150 | Text functions of the prelude for a chip of 32 bits, which reads words only at multiples of four |
 | os_chip_trap | 200 | The report of errors on a chip: the message, the line and the calls, sent to the serial port |
-| os_linux | 430 | Operating system layer for Linux x86-64 |
+| os_linux | 490 | Operating system layer for Linux x86-64 |
 | os_linux_arm64 | 170 | Operating system layer for Linux on ARM64: what differs from x86-64 |
 | os_linux_files | 490 | Operating system layer for Linux: files |
 | os_linux_net | 580 | Operating system layer for Linux: sockets, for std/http and its client |
@@ -437,10 +437,10 @@ One line per file, from the first comment of each. [ARCHITECTURE.md](ARCHITECTUR
 | os_linux_record | 490 | Operating system layer for Linux: what a program built with --record adds to itself |
 | os_linux_record_calls | 260 | Part of os_linux_record: which system calls of a recorded program are written down, and how, and its environment |
 | os_linux_run | 400 | Operating system layer for Linux: running other programs |
-| os_wasm | 470 | Operating system layer for WebAssembly, over WASI preview 1: the process, memory, clocks and what WebAssembly lacks. std/os_windows.lych and ... |
+| os_wasm | 480 | Operating system layer for WebAssembly, over WASI preview 1: the process, memory, clocks and what WebAssembly lacks. std/os_windows.lych and ... |
 | os_wasm_files | 490 | Operating system layer for WebAssembly: files, for std/fs and std/db |
 | os_wasm_threads | 220 | Threads and channels for WebAssembly, for programs that call spawn: each thread is an instance of the module |
-| os_windows | 590 | Operating system layer for Windows |
+| os_windows | 600 | Operating system layer for Windows |
 | os_windows_files | 540 | Operating system layer for Windows: files |
 | os_windows_net | 450 | Operating system layer for Windows: sockets, for std/http and its client |
 | os_windows_proc | 290 | Operating system layer for Windows: programs that std/proc starts, watches and ends |
@@ -454,7 +454,7 @@ One line per file, from the first comment of each. [ARCHITECTURE.md](ARCHITECTUR
 | postgres_pool | 300 | Part of std/postgres: the pool of connections that threads share, and transactions |
 | postgres_values | 190 | Part of std/postgres: values between the text of PostgreSQL and that of programs |
 | postgres_wire | 470 | Part of std/postgres: messages of the protocol (version 3.0), queries and their answers |
-| prelude | 390 | Lychee runtime and core library |
+| prelude | 400 | Lychee runtime and core library |
 | prelude_channels | 350 | Core library: channels, and select over several of them |
 | prelude_copies | 290 | Core library: copies of values between threads |
 | prelude_cycles | 420 | Core library: values that refer to each other: the state of the search for them, and when it runs |
@@ -533,12 +533,12 @@ One line per file, from the first comment of each. [ARCHITECTURE.md](ARCHITECTUR
 | wire_line | 250 | Part of std/wire: messages as lines of a serial port or a pipe, and the side that offers functions there, in one thread: what a microcontroller needs |
 | wire_net | 20 | Part of std/wire: a connection to a server, outside of a browser |
 | wire_page | 80 | Part of std/wire: a connection to a server from a page, over the WebSocket of the browser (or of node) |
-| wire_serve | 510 | Part of std/wire: a program that offers functions to others over the network, with threads |
+| wire_serve | 530 | Part of std/wire: a program that offers functions to others over the network, with threads |
 | wire_shape | 600 | Part of std/wire: the types of another version of a program, whether they fit, and values turned from one into the other |
 | ws | 330 | WebSockets (RFC 6455): the server side on top of http_serve, and a client for ws:// and wss:// |
 | ws_held | 120 | Part of std/ws: how much memory the connections hold whose other side is a stranger. std/wire keeps the count, and refuses what goes beyond it |
 | ws_receive | 400 | Part of std/ws: input, frames and their checks |
-| ws_send | 480 | Part of std/ws: output of a connection, and rooms |
+| ws_send | 490 | Part of std/ws: output of a connection, and rooms |
 | x509 | 340 | X.509 certificates: DER parsing, signature checks and chain validation for https on Linux (std/tls), and the PEM files of servers (std/tls13) |
 | x509_pem | 120 | Part of std/x509: PEM files, certificates and private keys |
 | x509_request | 80 | Part of std/x509: writing keys as PEM, and requests for a certificate (PKCS #10) |
