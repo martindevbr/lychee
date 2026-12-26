@@ -208,7 +208,7 @@ Facts tried on two ESP32-S3, a board with a serial converter and a Cardputer ADV
 
 `spawn`, channels, `select` and `wait` work as on a PC (`std/os_chip_threads.lych`, `compiler/xtensa/threads.lych`); so far they have run in the simulator only. The main thread stays on core 0 with the handlers of pins and timers, the others run on either core, and a core changes to the next thread every millisecond or when its thread waits. A core without work sleeps until an interrupt.
 
-- **Memory.** A thread has a stack of 8 KB, watched like the main one, and a heap of its own in pages of 4 KB, which all come back when it ends; the smallest thread takes 12 KB. A program with threads is about 18 KB larger. One without them has nothing of this.
+- **Memory.** A thread has a stack of about 12 KB, watched like the main one, and a heap of its own in pages of 4 KB, which all come back when it ends; the smallest thread takes 16 KB, about 12 of them for its stack. A program with threads is about 18 KB larger. One without them has nothing of this.
 - **Handlers** run in the main thread, so `on_pin`, `every` and the like are refused in others. While threads run, a handler may be up to a millisecond late.
 - **`light_sleep`, `deep_sleep` and `chip_mhz`** stop the other core first. An error in a thread ends the program with its trace, as everywhere.
 - **The simulator** gives the two cores turns whose lengths come from a seed: `LYCHEE_SIM="seed=7"` tries another order, and the same seed repeats a fault.

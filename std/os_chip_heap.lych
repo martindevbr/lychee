@@ -114,6 +114,7 @@ fn __heap_more(size int) bool {
 			__hend = low + want
 		}
 		__thr_leave(state)
+		if want > room && __thr_trim() { return __heap_more(size) }
 		return want <= room
 	}
 	end := __hend

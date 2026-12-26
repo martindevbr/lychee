@@ -156,3 +156,6 @@ fn core_stack(r XrMachine, addr int) {
 	if m.heap_end != 0 && sp >= m.heap_end & -4096 { rm_stack(m, sp, addr) }
 	if r.inner != 0 && sp >= r.inner && sp < r.inner + 128 + 1024 * r.core { core_wrong(r, "the change of threads needs more than its stack") }
 }
+
+// Each processor counts its own cycles, and the second one started later.
+fn core_cycles(r XrMachine) int { return time_now(r.m) * r.rate + r.core * 0x9ABCDEF1 }

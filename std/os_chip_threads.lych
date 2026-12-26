@@ -8,7 +8,7 @@
 //   +0 the inner lock  +4 the processor that ends the program, +1  +8 the thread that runs on each processor, or 0
 //   +16 __thr_pick  +20 __thr_tick  +24 the first and +28 the last thread that could run  +32 all threads
 //   +36 1 when processor 1 was started, 2 when it is there  +40 the end of the main thread's heap  +44 the first page that a thread has
-//   +48 free pages between them  +56 the lock for output  +64 free shared blocks by size  +96 the piece they are cut from, +100 its end
+//   +48 free pages between them  +52 the pages of shared blocks  +56 the lock for output  +64 free shared blocks by size  +96 the piece they are cut from, +100 its end
 //   +104 the other processor has stopped  +108 the processor whose report runs, +1  +128 a stack for each processor, 1024 bytes  +2176 the main thread
 //
 // A thread: +0 the next that could run  +4 the next of all  +8 its state  +12 what it waits for  +16 until when  +24 its bytes
@@ -100,7 +100,8 @@ fn __thr_start() {
 // uses memory at 0x3FCEB710 to 0x3FCED710 as its stack, so nothing else may be there yet.
 fn __thr_second() {
 	k := __heap_lo()
-	if k > 0x3FCE0000 { __trap("the program leaves too little memory for threads", "std/chip") }
+	// Then all threads share processor 0. (The simulator can have more memory than a chip.)
+	if k > 0x3FCE0000 && __heap_hi() < 0x3FD00000 { return }
 	__reg_set(k + 36, 1)
 	// The interrupts 0 of both processors are for the other one.
 	__reg_set(0x600C213C, 0)
@@ -144,6 +145,7 @@ fn __thr_pages(bytes int) int {
 	p = __reg_get(k + 44) - bytes
 	if p >= __reg_get(k + 40) { __reg_set(k + 44, p) } else { p = 0 }
 	__thr_leave(state)
+	if p == 0 && __thr_trim() { return __thr_pages(bytes) }
 	return p
 }
 
@@ -389,19 +391,28 @@ fn __thr_alone() {
 	here := __core()
 	was := __cas32(k + 4, 0, here + 1)
 	if was == here + 1 { return }
-	if was != 0 { __thr_halted() }
-	__reg_set(0x600C0034 - 4 * here, 1)
-	end := __timer_read() + 160000
-	while __reg_get(k + 104) == 0 && __timer_read() < end { }
-	// Whoever had it does not go on, and what follows may need it.
-	__reg_set(k, 0)
+	if was != 0 {
+		__thr_halted()
+		__thr_alone()
+		return
+	}
+	if __reg_get(k + 36) == 2 {
+		__reg_set(0x600C0034 - 4 * here, 1)
+		end := __timer_read() + 160000
+		while __reg_get(k + 104) == 0 && __timer_read() < end { }
+	}
+	// Nobody has the inner lock when the other one has stopped where it may. Else, or when the error is in what this one did
+	// with it, whoever has it does not go on, and what follows may need it.
+	if __reg_get(k + 104) == 0 || __reg_get(k) == 75 + here { __reg_set(k, 0) }
 }
 
 // The end of that, for sleep and the clock.
 fn __thr_both() {
 	k := __heap_lo()
-	__reg_set(k + 104, 0)
 	__reg_set(k + 4, 0)
+	// The other one says that it goes on. If that were left to this side, its last word in __thr_halted could come after it,
+	// and the next __thr_alone would wait for nobody.
+	while __reg_get(k + 104) != 0 { }
 	__irq_back(0)
 }
 
@@ -411,7 +422,10 @@ fn __thr_halted() {
 	here := __core()
 	while true {
 		who := __reg_get(k + 4)
-		if who == 0 || who == here + 1 { return }
+		if who == 0 || who == here + 1 {
+			__reg_set(k + 104, 0)
+			return
+		}
 		__reg_set(k + 104, 1)
 	}
 }
@@ -423,7 +437,8 @@ fn __thr_main(what str) {
 
 // ---- shared memory ----
 
-// Blocks of 32 bytes to 2 KB by powers of two, larger ones as pages. A block has its size in front.
+// Blocks of 32 bytes to 1 KB by powers of two, larger ones as pages. A block has its size in front. A page of small ones begins
+// with +0 the next of them, +4 how many of its blocks are in use; __thr_trim gives back those that nobody uses.
 fn __thr_shared(n int) int {
 	size := 32
 	c := 0
@@ -431,10 +446,10 @@ fn __thr_shared(n int) int {
 		size *= 2
 		c += 1
 	}
-	if c > 6 {
+	if c > 5 {
 		size = (n + 16 + 4095) & -4096
 		b := __thr_pages(size)
-		if b == 0 { __no_memory(n) }
+		if b == 0 { __trap_in("out of memory", __sp(), __pc(), 0, false) }
 		__fill(b, size, 0)
 		__st(b, size)
 		return b + 16
@@ -449,12 +464,19 @@ fn __thr_shared(n int) int {
 			b = __reg_get(k + 96)
 			__reg_set(k + 96, b + size)
 		}
+		if b != 0 {
+			page := b & -4096
+			__reg_set(page + 4, __reg_get(page + 4) + 1)
+		}
 		__thr_leave(state)
 		if b != 0 { break }
 		more := __thr_pages(4096)
-		if more == 0 { __no_memory(n) }
+		if more == 0 { __trap_in("out of memory", __sp(), __pc(), 0, false) }
+		__reg_set(more + 4, 0)
 		state = __thr_hold()
-		__reg_set(k + 96, more)
+		__reg_set(more, __reg_get(k + 52))
+		__reg_set(k + 52, more)
+		__reg_set(k + 96, more + 16)
 		__reg_set(k + 100, more + 4096)
 		__thr_leave(state)
 	}
@@ -479,5 +501,44 @@ fn __thr_unshared(q int) {
 	state := __thr_hold()
 	__reg_set(b, __reg_get(slot))
 	__reg_set(slot, b)
+	page := b & -4096
+	__reg_set(page + 4, __reg_get(page + 4) - 1)
 	__thr_leave(state)
+}
+
+// Gives back the pages of shared blocks that nobody uses. Only for when there are no others: it goes through all free blocks.
+// True when there was one.
+fn __thr_trim() bool {
+	k := __heap_lo()
+	found := false
+	while true {
+		state := __thr_hold()
+		prev := k + 52
+		page := __reg_get(prev)
+		while page != 0 && __reg_get(page + 4) != 0 {
+			prev = page
+			page = __reg_get(page)
+		}
+		if page != 0 {
+			__reg_set(prev, __reg_get(page))
+			if __reg_get(k + 100) == page + 4096 {
+				__reg_set(k + 96, 0)
+				__reg_set(k + 100, 0)
+			}
+			for slot in 0..6 {
+				at := k + 64 + 4 * slot
+				b := __reg_get(at)
+				while b != 0 {
+					next := __word_get(b)
+					if b & -4096 == page { __reg_set(at, next) } else { at = b }
+					b = next
+				}
+			}
+		}
+		__thr_leave(state)
+		if page == 0 { return found }
+		__thr_unpages(page, 4096)
+		found = true
+	}
+	return found
 }

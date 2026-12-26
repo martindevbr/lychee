@@ -75,6 +75,8 @@ fn rgb_led(pin int, red int, green int, blue int) {
 	colour := (green & 255) << 16 | (red & 255) << 8 | blue & 255
 	on := __GPIO + 8 + (pin >> 5) * 12
 	if __has_events() { __irq_off() }
+	state := 0
+	if __has_threads() { state = __irq_hold() }
 	// Once without a pulse, so that the code is in the cache when it matters; the light takes
 	// the pause for the start of a new colour.
 	for bit in [0, 1 << (pin & 31)] {
@@ -92,6 +94,7 @@ fn rgb_led(pin int, red int, green int, blue int) {
 		t := __board_cycles()
 		while (__board_cycles() - t) & 0xFFFFFFFF < __board_span(48000) { }
 	}
+	if __has_threads() { __irq_back(state) }
 	if __has_events() && __event_block != 0 { __irq_on(__event_block) }
 }
 

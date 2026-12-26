@@ -332,7 +332,7 @@ fn xr_system(r XrMachine, i XdInst) {
 		if sr == 238 { v = r.vaddr }
 		if sr == 234 {
 			v = m.count
-			if r.both { v = time_now(m) * r.rate }
+			if r.both { v = core_cycles(r) }
 		}
 		if sr == 235 { v = [0xCDCD, 0xABAB][r.core] }
 		m.x[i.d] = v & 0xFFFFFFFF
@@ -346,7 +346,7 @@ fn xr_system(r XrMachine, i XdInst) {
 		if sr == XR_PS { core_level(r, v) }
 		if sr == XR_ALARM {
 			now := m.count
-			if r.both { now = time_now(m) * r.rate }
+			if r.both { now = core_cycles(r) }
 			r.alarm = time_now(m) + ((v - now) & 0xFFFFFFFF) / r.rate
 		}
 		if sr == 228 && v != 0 { m.next = 0 }

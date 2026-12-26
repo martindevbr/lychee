@@ -1,0 +1,37 @@
+// Threads that change places all the time, and a main thread that stops the other processor again and again: one that was
+// let go must not say afterwards that it has stopped. compiler/chip_threads_tests.lych runs it with many seeds.
+import "std/chip"
+fn ping(a chan int, b chan int) {
+	for x in a { send(b, x + 1) }
+	close(b)
+}
+struct P { a chan int  b chan int }
+fn go(p P) { ping(p.a, p.b) }
+fn feed(p P) {
+	for i in 0..3000 { send(p.a, i) }
+	close(p.a)
+}
+fn sum(p P) {
+	n := 0
+	k := 0
+	for x in p.b {
+		n += x
+		k += 1
+	}
+	if n != 4501500 || k != 3000 { println("WRONG ${n} ${k}") }
+}
+fn main() {
+	ts := []
+	for _ in 0..2 {
+		p := P{a: make(chan int), b: make(chan int)}
+		append(ts, spawn(go, p))
+		append(ts, spawn(feed, p))
+		append(ts, spawn(sum, p))
+	}
+	for i in 0..400 {
+		chip_mhz(160)
+		if i % 40 == 39 { sleep(1) }
+	}
+	for t in ts { wait(t) }
+	println("end")
+}

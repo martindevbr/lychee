@@ -246,7 +246,7 @@ fn __os_args() []str {
 fn __os_env(name str) ?str { return none }
 fn __os_exe() str { return "" }
 fn __os_cpus() int {
-	if __has_threads() { return 2 }
+	if __has_threads() && __reg_get(__heap_lo() + 36) == 2 { return 2 }
 	return 1
 }
 fn __os_error() str { return "not available on this chip" }

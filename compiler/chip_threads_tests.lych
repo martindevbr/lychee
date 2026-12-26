@@ -216,7 +216,7 @@ fn main() {
 	says("import \"std/chip\"
 fn away(n int) { every(5, () => { println(\"x\") }) }
 fn main() { wait(spawn(away, 1)) }
-", "trap: a handler is for the main thread only at std/chip\n  at away (std/chip:283)\ncode 2")?
+", "trap: a handler is for the main thread only at std/chip\n  at away (std/chip:286)\ncode 2")?
 }
 
 // The rules of std/os_chip_threads.lych about locks; the simulator watches them in all of these tests.
@@ -228,6 +228,38 @@ test "the simulator finds a lock in the wrong order" {
 	assert contains(twice, "takes the inner lock that it has already")
 	level := output(image("${start}	__irq_back(0)\n	__thr_leave(s)\n}\n", true)?, 1)
 	assert contains(level, "lets the change of threads in while it has the inner lock")
+}
+
+test "the other processor stops again and again, with many seeds" {
+	img := image(read_file("tests/tools/chip_threads_race.lych")?, false)?
+	seeds := parse_int(env("LYCHEE_CHIP_SEEDS") or "") or 12
+	for seed in 1..seeds + 1 {
+		got := output(img, seed)
+		if got != "end\ncode 0" { fail "seed ${seed}: ${got}" }
+	}
+}
+
+test "after many threads the main one gets its memory back" {
+	says("fn chat(c chan str) {
+	for i in 0..40 { send(c, repeat(\"x\", i * 20)) }
+}
+
+fn burst() {
+	c := make(chan str, 200)
+	ts := []
+	for _ in 0..6 { append(ts, spawn(chat, c)) }
+	n := 0
+	for _ in 0..240 { n += len(recv(c) or \"\") }
+	for t in ts { wait(t) }
+	if n != 93600 { println(n) }
+}
+
+fn main() {
+	for _ in 0..5 { burst() }
+	l := make([]int, 36000)
+	println(len(l))
+}
+", "36000\ncode 0")?
 }
 
 test "everything at once, with many seeds" {
