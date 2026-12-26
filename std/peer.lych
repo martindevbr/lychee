@@ -108,6 +108,25 @@ fn peer_find(port, wait int, f fn([]str)) {
 	js_call("prompt", ["lychee:peer", "find;${id};${wait};;;${port}"])
 }
 
+// Listens for what programs in the network of the phone send to everybody by UDP at this port, for `wait` milliseconds, 0 for 4000 and
+// at most a minute. f gets the address of the sender and the text, once for each different text, and at the end "" and "", or why
+// it could not listen. Anybody in the network can send that, and say what is not so.
+fn peer_hear(port, wait int, f fn(str, str)) {
+	if !__peer_can() || port < 1 || port > 65535 {
+		why := "only an app with `app allow peers` can do this"
+		if __peer_can() { why = "not a port: ${port}" }
+		after(0, () => f("", why))
+		return
+	}
+	id := __ui_page().next
+	__peer_give(id, p => {
+		if p.status == 0 { delete(__ui_page().calls, id) }
+		f(p.print, p.body)
+	})
+	if wait <= 0 { wait = 4000 }
+	js_call("prompt", ["lychee:peer", "hear;${id};${min(wait, 60000)};;;${port}"])
+}
+
 fn __peer_can() bool {
 	return js_call("navigator.userAgent.includes", ["/LycheePeers"]) == "true"
 }

@@ -109,7 +109,7 @@ test "the settings of lychee.mod" {
 	assert android.version_code("1.2.3")? == 1002003 && android.version_code("0")? == 1
 	plain := android.settings("My app-2", "", [])?
 	assert plain.id == "lychee.app.my_app_2" && !plain.internet
-	for bad in ["id notes", "id br.2x", "color red", "color #fff #000 #111", "allow camera", "allow peers x", "nmae x"] {
+	for bad in ["id notes", "id br.2x", "color red", "color #fff #000 #111", "allow camera", "text large", "allow peers x", "nmae x"] {
 		assert starts_with(error_of(android.settings("x", "", [bad])) or "", "`app ")
 	}
 	for v in ["1.2.3.4", "1.1000", "beta", "1.-2"] { assert error_of(android.version_code(v)) != "" }
@@ -122,6 +122,9 @@ test "no permission unless lychee.mod asks" {
 	notes := str(android.xml(android.manifest(android.settings("x", "", ["allow notifications"])?)?))
 	assert contains(notes, "android.permission.POST_NOTIFICATIONS") && contains(notes, "lychee.app.Bell") && !contains(notes, "INTERNET")
 	assert !contains(android.shell([], android.App{}), "Bell")
+	// A page over the app has the same letters.
+	size := (a android.App) => len(split(android.shell([], a), "setTextZoom")) - 1
+	assert size(android.settings("x", "", ["text fixed"])?) == 1 && size(android.settings("x", "", ["text fixed", "allow peers"])?) == 2 && size(android.App{}) == 0
 }
 
 test "an app that speaks to accepted servers trusts no authority" {
@@ -132,6 +135,7 @@ test "an app that speaks to accepted servers trusts no authority" {
 	// The page of an accepted server could reach this one too.
 	assert contains(error_of(android.settings("x", "", ["allow peers", "server https://a.b"])) or "", "do not go together")
 	assert contains(str(android.xml(android.manifest(a)?)), "networkSecurityConfig")
+	assert contains(str(android.xml(android.manifest(a)?)), "CHANGE_WIFI_MULTICAST_STATE") && android.dex(android.shell([], a)) != []
 	assert contains(android.shell([], a), "Llychee/app/Guard;")
 	assert starts_with(error_of(android.settings("x", "", ["allow internet", "allow peers"])) or "", "`app allow peers` and")
 	without := android.settings("x", "", [])?

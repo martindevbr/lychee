@@ -14,7 +14,7 @@ fn say(text str) { js_call("console.log", ["TRIAL ${text}"]) }
 
 fn view(s State) Html {
 	return html("<h1>Peers</h1><p><button onclick=${() => ask(s)}>Again</button> <button onclick=${() => open(s, HERE, s.print)}>Open</button>
-		<button onclick=${() => open(s, HERE, WRONG)}>Open wrong</button> <button onclick=${() => mine(s)}>My own back</button>
+		<button onclick=${() => open(s, HERE, WRONG)}>Open wrong</button> <button onclick=${() => mine(s)}>My own back</button> <button onclick=${() => hear()}>Hear</button>
 		<button onclick=${() => accept(s, HERE)}>Accept anew</button> <button onclick=${() => accept(s, OTHER)}>Other port</button></p>")
 }
 
@@ -30,6 +30,11 @@ fn ask(s State) {
 
 fn open(s State, url, print str) {
 	peer_open(url, print, p => say("ended ${short(p)}"))
+}
+
+fn hear() {
+	peer_hear(47491, 15000, (from, text) => say("heard [${from}] ${text}"))
+	say("hears")
 }
 
 // The first time the page of the server gets a key, the second time it ends.

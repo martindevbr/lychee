@@ -254,8 +254,9 @@ fn assemble(d Dex, m Method, line str) {
 		code := 0x46
 		if op == "aput-object" { code = 0x4D }
 		append(c, [code | (register(m, w[1]) << 8), register(m, w[2]) | (register(m, w[3]) << 8)]...)
-	} else if op == "add-int" || op == "and-int" {
+	} else if op == "add-int" || op == "sub-int" || op == "and-int" {
 		code := 0x90
+		if op == "sub-int" { code = 0x91 }
 		if op == "and-int" { code = 0x95 }
 		append(c, [code | (register(m, w[1]) << 8), register(m, w[2]) | (register(m, w[3]) << 8)]...)
 	} else if op == "add-int/lit8" {

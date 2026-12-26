@@ -114,6 +114,8 @@ fn before(t Trial, app, print str) ! {
 	adb(["shell", "settings", "put", "secure", "autofill_service", "null"])
 	adb(["uninstall", ID])
 	adb(["logcat", "-c"])
+	// Larger letters in the whole phone, which `app text fixed` keeps out.
+	adb(["shell", "settings", "put", "system", "font_scale", "1.3"])
 	seen := adb(["install", app])
 	if !contains(seen, "Success") { fail "it does not install: ${seen}" }
 	open(ID)
@@ -129,6 +131,7 @@ fn before(t Trial, app, print str) ! {
 	said(t, "far wrong 0 another certificate")
 	// The browser view has the same rule: this picture has a certificate that the phone trusts.
 	said(t, "far picture true 0")
+	hears(t)
 
 	tap(t, ["Open wrong"])
 	said(t, "ended 0 another certificate")
@@ -148,6 +151,7 @@ fn before(t Trial, app, print str) ! {
 	said(t, "guest far socket refused")
 	check(t, "neither a redirect nor a WebSocket reaches another server", !asked(t, "other", "/caught"), "it does")
 	said(t, "guest rtc ")
+	said(t, "guest letters 1.0")
 	sleep(10000)
 	arrived := filter(lines(read_file(path_join(t.out, "first.txt")) or ""), l => starts_with(l, "UDP") || starts_with(l, "TCP"))
 	said(t, "guest twin ")
@@ -158,6 +162,7 @@ fn before(t Trial, app, print str) ! {
 	// No promise of ours, only what docs/modules/peer.md says about them.
 	println("        what came by WebRTC (3478), WebTransport (4433) and preconnect (8446): ${join(arrived, ", ")}")
 	picture(t, "40-guest")
+	turns(t)
 	tap(t, ["Try the app"])
 	sees(t, "a question of this page to the app is one to the user", "lychee:peer")
 	picture(t, "41-question")
@@ -194,15 +199,9 @@ fn before(t Trial, app, print str) ! {
 	got := cookies(t, "first")
 	check(t, "with its cookie", got[0] == "COOKIES []" && got[len(got) - 1] == "COOKIES [kept=yes]", join(got, " "))
 	said(t, "guest stores [base cache file]")
-	adb(["shell", "rm", "-f", "/sdcard/Download/endless.bin"])
-	tap(t, ["Endless file"])
-	tap(t, ["SAVE", "Save"])
-	sleep(4000)
-	check(t, "a file without an end comes", (parse_int(size_of("endless.bin")) or 0) > 65536, size_of("endless.bin"))
-	back()
-	sleep(3000)
-	check(t, "and ends with its page", contains(size_of("endless.bin"), "No such file"), size_of("endless.bin"))
-	said(t, "ended 0 ")
+	stops(t, "Endless file", "endless.bin", 65536)
+	tap(t, ["Open"])
+	stops(t, "Silent file", "silent.bin", 0)
 	tap(t, ["My own back"])
 	tap(t, ["Open"])
 	sees(t, "its page once more", "The page of the server")
@@ -223,6 +222,66 @@ fn before(t Trial, app, print str) ! {
 	said(t, "place [/add/two]")
 	tap(t, ["Open"])
 	sees(t, "its page again", "The page of the server")
+}
+
+// A file that does not come to its end stops when its page is left.
+fn stops(t Trial, link, name str, least int) {
+	adb(["shell", "rm", "-f", "/sdcard/Download/${name}"])
+	tap(t, [link])
+	tap(t, ["SAVE", "Save"])
+	sleep(4000)
+	check(t, "${name} comes", (parse_int(size_of(name)) or 0) > least, size_of(name))
+	adb(["logcat", "-c"])
+	back()
+	said(t, "ended 0 ")
+	sleep(3000)
+	check(t, "${name} ends with its page", contains(size_of(name), "No such file"), size_of(name))
+}
+
+// Who holds a lock for multicast, as the phone tells it.
+fn locks() str {
+	parts := split(adb(["shell", "dumpsys", "wifi"]), "Multicast Locks held")
+	if len(parts) < 2 { return "dumpsys wifi says nothing of locks" }
+	return parts[1][..min(len(parts[1]), 300)]
+}
+
+// Words sent by UDP from the phone itself: the emulator's network has nobody who calls out to all.
+fn hears(t Trial) {
+	tap(t, ["Hear"])
+	said(t, "hears")
+	check(t, "it holds the lock for what is sent to all", contains(locks(), "lychee.peer"), locks())
+	for word in ["one", "one", "two"] { adb(["shell", "echo -n '{\"${word}\":\"ü; 1\"}' | nc -u -w 1 127.0.0.1 47491"]) }
+	said(t, "heard [127.0.0.1] {\"one\":\"ü; 1\"}")
+	said(t, "heard [127.0.0.1] {\"two\":\"ü; 1\"}")
+	said(t, "heard [] ")
+	check(t, "the same words are given once", len(split(log(), "] {\"one")) == 2, "they come again")
+	check(t, "and lets it go", !contains(locks(), "lychee.peer"), locks())
+}
+
+// The page of a server when the phone turns, with a camera in the screen, and with the keyboard: it stays, and nothing covers it.
+fn turns(t Trial) {
+	asks := len(split(read_file(path_join(t.out, "first.txt")) or "", "REQUEST /\n"))
+	hole := "com.android.internal.display.cutout.emulation.tall"
+	adb(["shell", "cmd", "overlay", "enable", hole])
+	sleep(3000)
+	adb(["shell", "settings", "put", "system", "accelerometer_rotation", "0"])
+	adb(["shell", "settings", "put", "system", "user_rotation", "1"])
+	sleep(4000)
+	picture(t, "43-turned")
+	seen := filter(nodes(), n => contains(n, "class=\"android.webkit.WebView\""))
+	check(t, "beside the camera", len(seen) > 0 && !contains(seen[len(seen) - 1], "bounds=\"[0,"), join(seen, " / "))
+	adb(["shell", "settings", "put", "system", "user_rotation", "0"])
+	adb(["shell", "cmd", "overlay", "disable", hole])
+	sleep(3000)
+	check(t, "the page is not asked for again", len(split(read_file(path_join(t.out, "first.txt")) or "", "REQUEST /\n")) == asks, "it is")
+	adb(["shell", "settings", "put", "secure", "show_ime_with_hard_keyboard", "1"])
+	adb(["logcat", "-c"])
+	field(t, 0)
+	picture(t, "44-keyboard")
+	sizes := filter(lines(log()), l => contains(l, "TRIAL guest size"))
+	check(t, "the keyboard makes the page smaller", len(sizes) > 0, "no other size")
+	println(join(sizes, "\n"))
+	back()
 }
 
 // Opens the page of a server that is new to the app, and it finds nothing.

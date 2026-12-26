@@ -1,0 +1,139 @@
+// Hearing what programs in the network of the phone call out by UDP, for std/peer: most servers that want to be found
+// send a few words to everybody every second or two.
+
+// Different messages that one order hands on; somebody who sends more is not heard.
+const HEARD_MOST = 256
+
+// Methods of lychee.app.Peer.
+fn hearing() str {
+	return "
+# Listens at a port as long as the order says. Many phones drop what is sent to everybody unless an app holds the lock for it.
+.method virtual hear()Ljava/lang/String; 8
+	new-instance v0 Ljava/net/DatagramSocket;
+	const/4 v1 0
+	invoke-direct v0 v1 Ljava/net/DatagramSocket;-><init>(Ljava/net/SocketAddress;)V
+	iget-object v1 p0 Llychee/app/Peer;->main:Llychee/app/Main;
+	invoke-virtual v1 Landroid/content/Context;->getApplicationContext()Landroid/content/Context;
+	move-result-object v1
+	const-string v2 wifi
+	invoke-virtual v1 v2 Landroid/content/Context;->getSystemService(Ljava/lang/String;)Ljava/lang/Object;
+	move-result-object v1
+	check-cast v1 Landroid/net/wifi/WifiManager;
+	const/4 v2 0
+	if-eqz v1 :try
+	const-string v2 lychee.peer
+	invoke-virtual v1 v2 Landroid/net/wifi/WifiManager;->createMulticastLock(Ljava/lang/String;)Landroid/net/wifi/WifiManager$MulticastLock;
+	move-result-object v2
+	const/4 v1 0
+	invoke-virtual v2 v1 Landroid/net/wifi/WifiManager$MulticastLock;->setReferenceCounted(Z)V
+	:try
+	if-eqz v2 :free
+	invoke-virtual v2 Landroid/net/wifi/WifiManager$MulticastLock;->acquire()V
+	:free
+	invoke-virtual p0 v0 Llychee/app/Peer;->hears(Ljava/net/DatagramSocket;)V
+	const-string v1
+	:tried
+	goto :end
+	:failed
+	move-exception v1
+	invoke-virtual v1 Ljava/lang/Object;->toString()Ljava/lang/String;
+	move-result-object v1
+	invoke-static v1 Landroid/net/Uri;->encode(Ljava/lang/String;)Ljava/lang/String;
+	move-result-object v1
+	:end
+	invoke-virtual v0 Ljava/net/DatagramSocket;->close()V
+	if-eqz v2 :say
+	invoke-virtual v2 Landroid/net/wifi/WifiManager$MulticastLock;->release()V
+	:say
+	const-string v0 0;;
+	invoke-virtual v0 v1 Ljava/lang/String;->concat(Ljava/lang/String;)Ljava/lang/String;
+	move-result-object v0
+	return-object v0
+	.catch Ljava/lang/Exception; :try :tried :failed
+
+# How many milliseconds the clock of the phone is at; the number may be negative, and only differences count.
+.method virtual clock()I 3
+	invoke-static Landroid/os/SystemClock;->uptimeMillis()J
+	move-result-wide v0
+	long-to-int v0 v0
+	return v0
+
+.method virtual hears(Ljava/net/DatagramSocket;)V 14
+	invoke-virtual p0 Llychee/app/Peer;->clock()I
+	move-result v0
+	invoke-virtual p0 Llychee/app/Peer;->patience()I
+	move-result v1
+	add-int v0 v0 v1
+	const/4 v1 1
+	invoke-virtual p1 v1 Ljava/net/DatagramSocket;->setReuseAddress(Z)V
+	iget-object v1 p0 Llychee/app/Peer;->parts:[Ljava/lang/String;
+	const/4 v2 5
+	aget-object v1 v1 v2
+	invoke-static v1 Ljava/lang/Integer;->parseInt(Ljava/lang/String;)I
+	move-result v1
+	new-instance v2 Ljava/net/InetSocketAddress;
+	invoke-direct v2 v1 Ljava/net/InetSocketAddress;-><init>(I)V
+	invoke-virtual p1 v2 Ljava/net/DatagramSocket;->bind(Ljava/net/SocketAddress;)V
+	new-instance v1 Ljava/util/HashSet;
+	invoke-direct v1 Ljava/util/HashSet;-><init>()V
+	const v2 8192
+	new-array v2 v2 [B
+	:next
+	invoke-virtual p0 Llychee/app/Peer;->clock()I
+	move-result v3
+	sub-int v3 v0 v3
+	const/4 v4 1
+	if-lt v3 v4 :end
+	invoke-virtual p1 v3 Ljava/net/DatagramSocket;->setSoTimeout(I)V
+	array-length v4 v2
+	new-instance v5 Ljava/net/DatagramPacket;
+	invoke-direct v5 v2 v4 Ljava/net/DatagramPacket;-><init>([BI)V
+	invoke-virtual p1 v5 Ljava/net/DatagramSocket;->receive(Ljava/net/DatagramPacket;)V
+	invoke-virtual v5 Ljava/net/DatagramPacket;->getAddress()Ljava/net/InetAddress;
+	move-result-object v3
+	invoke-virtual v3 Ljava/net/InetAddress;->getHostAddress()Ljava/lang/String;
+	move-result-object v3
+	const-string v4 :
+	invoke-virtual v3 v4 Ljava/lang/String;->contains(Ljava/lang/CharSequence;)Z
+	move-result v4
+	if-nez v4 :next
+	invoke-virtual v1 Ljava/util/HashSet;->size()I
+	move-result v4
+	const v6 ${HEARD_MOST}
+	if-ge v4 v6 :next
+	invoke-virtual v5 Ljava/net/DatagramPacket;->getLength()I
+	move-result v7
+	new-instance v4 Ljava/lang/String;
+	const/4 v6 0
+	const-string v8 UTF-8
+	invoke-direct v4 v2 v6 v7 v8 Ljava/lang/String;-><init>([BIILjava/lang/String;)V
+	invoke-static v4 Landroid/net/Uri;->encode(Ljava/lang/String;)Ljava/lang/String;
+	move-result-object v4
+	const-string v5 ;
+	invoke-virtual v3 v5 Ljava/lang/String;->concat(Ljava/lang/String;)Ljava/lang/String;
+	move-result-object v3
+	invoke-virtual v3 v4 Ljava/lang/String;->concat(Ljava/lang/String;)Ljava/lang/String;
+	move-result-object v3
+	# The same words again say nothing new.
+	invoke-virtual v1 v3 Ljava/util/HashSet;->add(Ljava/lang/Object;)Z
+	move-result v4
+	if-eqz v4 :next
+	const-string v4 200;
+	invoke-virtual v4 v3 Ljava/lang/String;->concat(Ljava/lang/String;)Ljava/lang/String;
+	move-result-object v3
+	new-instance v4 Llychee/app/Peer;
+	iget-object v5 p0 Llychee/app/Peer;->main:Llychee/app/Main;
+	invoke-direct v4 v5 v3 Llychee/app/Peer;-><init>(Llychee/app/Main;Ljava/lang/String;)V
+	iget-object v6 p0 Llychee/app/Peer;->parts:[Ljava/lang/String;
+	iput-object v6 v4 Llychee/app/Peer;->parts:[Ljava/lang/String;
+	iput-object v3 v4 Llychee/app/Peer;->said:Ljava/lang/String;
+	invoke-virtual v5 v4 Landroid/app/Activity;->runOnUiThread(Ljava/lang/Runnable;)V
+	goto :next
+	:end
+	return-void
+	:late
+	move-exception v3
+	return-void
+	.catch Ljava/net/SocketTimeoutException; :next :end :late
+"
+}
