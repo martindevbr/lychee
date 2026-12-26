@@ -22,12 +22,14 @@ app name My notes                 what stands below the picture
 app icon icon.png                 a PNG, 192 by 192; without it a lychee
 app color #fff4e0                 behind the page and the bars of the system; without it white
 app files page                    a directory that goes into the app; index.html in it is the page
+app server https://example.com    the server of a page of std/app
 app allow internet                may ask other servers; without this line an app has no permission at all
 ```
 
 - **Files.** Only the directory that `app files` names goes into the app, with all below it. Names that begin with a dot, and `.key`, `.pem`, `.p12`, `.pfx`, `.jks`, `.keystore` and `.ppk`, stay out, and so does every file with a private key in it as PEM text, whatever its name, and the key of the app itself; the build says which. A link may lead to a file of the same directory, not out of it. Everybody who has an app can read all that is in it: put no passwords there.
 - **A page of your own** needs `<div id="app"></div><script src="notes.js"></script>` and a line `<meta name="viewport" content="width=device-width, initial-scale=1">`. The page that Lychee writes in its place has a strict Content-Security-Policy. With `std/js` that allows `new Function`.
 - **Other places.** `request("GET", "data.json", ...)` reads a file of the app. A server elsewhere needs `app allow internet`, https, and an answer that allows other origins (`Access-Control-Allow-Origin: https://app.lychee.invalid`). A link to another site opens in the browser.
+- **A server of its own** ([std/app](modules/app.md)). With `app server` the page stands at the address of the server: the app answers for the files that it has, and the server for all others, with its cookies. `lychee dev` writes `dev.apk`, the same app for `http://localhost`, to try it on a phone at the cable.
 - **What it keeps.** `localStorage` stays when the app is closed and updated, and goes when it is removed. It is not part of the backup of the phone.
 
 ## The key

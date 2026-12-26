@@ -1,0 +1,15 @@
+// What the server offers to the page. Everybody with an account is in the group, and shares every expense.
+import "std/decimal"
+
+struct Expense { id int  what str  amount Decimal  by str  mine bool }
+
+// What somebody has paid, and what he gets back; less than 0 is what he owes.
+struct Share { name str  paid Decimal  back Decimal }
+
+struct Book { total Decimal  shares []Share  expenses []Expense }
+
+struct Expenses {
+	book fn() !Book
+	add fn(str, str) ! // what for, and the amount as it was typed
+	drop fn(int) !
+}

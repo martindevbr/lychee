@@ -1,0 +1,518 @@
+// Part of std/app: the side of the server: accounts, the files of the page, and the functions for it.
+//
+// The threads of std/http read, sign in and check passwords. The functions of the program run here, in the thread that
+// called app_serve, one after the other, so they may capture whatever they like. Each call is one transaction of the
+// database. After a commit, whoever wrote it, the live questions of all pages are asked again, a few times a second at
+// most, and a page hears of an answer only when it is another than its last one.
+
+import "std/app"
+import "std/app_accounts"
+import "std/app_files"
+import "std/web"
+import "std/wire"
+import "std/ws"
+
+// What app_serve needs to know. Only db has to be there.
+struct App {
+	// stands in the tab and below the picture on a phone
+	name str
+	// 8080 without it
+	port int
+	db ?Db
+	// where the page is: page.wasm, page.js, and if you like look.css, icon.png and index.html; "page" without it
+	dir str
+	// nobody can make an account: only app_add_user does
+	closed bool
+	// what std/app says in another language
+	words AppWords
+	// The settings of std/web; web_setup() without them.
+	web ?Web
+}
+
+// Milliseconds between two rounds of the live questions, and between two looks for commits of other threads.
+const __APP_ROUND = 100
+const __APP_COMMITS = 200
+// The largest message of a page, what its values may take in memory, and what may wait for a slow one.
+const __APP_MOST = 1048576
+const __APP_VALUES = 33554432
+const __APP_BACKLOG = 65536
+// What may wait for all pages together, and how long one may read nothing at all.
+const __APP_WAITING = 67108864
+const __APP_STUCK = 30000
+// The pages that a user may have open, and those of before whose answers are kept.
+const __APP_PAGES_OPEN = 50
+const __APP_PASTS = 60
+// The live questions of one page; answers kept for a page that lost its connection, how large, and for how long.
+const __APP_LIVES = 64
+const __APP_KEPT = 32
+const __APP_KEPT_BYTES = 65536
+const __APP_KEPT_MS = 600000
+
+struct __AppDoor {
+	name str
+	words AppWords
+	dir str
+	closed bool
+	web Web
+	db Db
+	jobs chan __AppJob
+	shape str
+}
+
+// What a connection tells the thread of the functions: its first word, a message, or its end.
+struct __AppJob {
+	seat int
+	kind int
+	ws Ws
+	who __AppSession
+	client str
+	m str
+	done chan int
+}
+
+const __APP_OPEN = 1
+const __APP_SAID = 2
+const __APP_GONE_AWAY = 3
+const __APP_END = 4
+
+// The last change of a page that waited. Those of the newest pages of a user are kept.
+struct __AppChange { id int  user int  key str  last int  made int }
+
+const __APP_PAGES = 1000
+
+// A page that is open.
+struct __AppSeat {
+	ws Ws
+	who __AppSession
+	past __AppPast
+	lives map[int]__AppQuestion
+	// This connection is the first one of the page that the server knows of.
+	first bool
+	// what waits for the page, the least of it so far, and since when it has not become less
+	waits int
+	least int
+	since int
+}
+
+struct __AppQuestion {
+	no int
+	f int
+	args str
+	last ?str
+}
+
+// What a page has asked, over all its connections: the last number, and answers that it may not have got.
+struct __AppPast {
+	last int
+	answers map[int]str
+	seen int
+}
+
+struct __AppHost {
+	db Db
+	words AppWords
+	fns []str
+	seats map[int]__AppSeat
+	pasts map[str]__AppPast
+	// the commits that the last round began with, when that was, and how long its functions took
+	commits int
+	round int
+	took int
+	// the seats that it has still to ask; answers of this round, and the commits that they are from
+	todo []int
+	known map[str]str
+	known_at int
+	// a page did not take what was there for it
+	late bool
+	swept int
+	drained int
+	names []str
+}
+
+// ---- for programs ----
+
+// Offers the functions that `api` gives for a user, the page beside them and accounts for both, on app.port, until
+// Ctrl+C.
+//	app_serve(App{name: "Shopping", db: db}, user => Shop{items: () => items(db, user), add: t => add(db, user, t)})?
+fn app_serve[T](app App, api fn(AppUser) T) ! {
+	db := app.db or fail "app_serve: give it a database: App{db: db_open(\"app.db\")?}"
+	__app_tables(db)?
+	w := app.web or web_setup()?
+	w.files = when(app.dir != "", app.dir) or "page"
+	if w.max_age == 0 { w.max_age = __APP_DAYS * 86400 }
+	if w.csp == "" { w.csp = app_csp() }
+	jobs := make(chan __AppJob, 64)
+	d := __AppDoor{words: app.words, name: when(app.name != "", app.name) or "App", dir: w.files, closed: app.closed, web: w, db: db, jobs: jobs, shape: __app_shape[T]()}
+	failed := make(chan str, 1)
+	spawn(__app_listen, when(app.port > 0, app.port) or 8080, d, failed)
+	h := __AppHost{db: db, words: app.words, commits: __app_commits(db), names: __app_names(d.shape)}
+	while true {
+		job := recv(jobs, __app_pause(h)) catch e {
+			__app_round[T](h, api)
+			continue
+		}
+		if job.kind == __APP_END { break }
+		__app_job[T](h, api, job)
+		__app_round[T](h, api)
+	}
+	why := recv(failed)?
+	if why != "" { fail why }
+}
+
+fn __app_listen(port int, d __AppDoor, failed chan str) {
+	why := ""
+	http_serve(port, __app_door, d) catch e { why = e }
+	send(failed, why)
+	send(d.jobs, __AppJob{kind: __APP_END, ws: __wire_no_ws(), who: __AppSession{}, done: make(chan int)})
+}
+
+// ---- in place of std/app_wires ----
+
+fn __app_in_page() bool { return false }
+
+fn __app_js(kind int, text str) str {
+	__trap("a page needs a browser: build the program with --target wasm", "std/app")
+	return ""
+}
+
+// ---- requests ----
+
+fn __app_door(req Request, d __AppDoor) !Response {
+	if ends_with(lower(__web_unpercent(req.path)), ".lych") { return Response{status: 404, body: "not found"} }
+	c := web(req, d.web)
+	if r := c.stop { return r }
+	if route(c, "GET", "/") && file_exists("${d.dir}/index.html") { return web_html(c, read_file("${d.dir}/index.html")?) }
+	if route(c, "GET", "/") { return web_html(c, app_html(d.name, "", file_exists("${d.dir}/look.css"))) }
+	if route(c, "GET", "/app.css") { return web_done(c, Response{status: 200, type: "text/css; charset=utf-8", body: app_css()}) }
+	if route(c, "GET", "/app.js") { return web_done(c, Response{status: 200, type: "text/javascript; charset=utf-8", body: app_offline(file_exists("${d.dir}/look.css"))}) }
+	if route(c, "GET", "/app.json") { return web_json(c, 200, app_manifest(d.name, file_exists("${d.dir}/icon.png"))) }
+	if route(c, "GET", "/app/me") {
+		who := __app_visit(d.db, c)?
+		return web_text(c, 200, "${c.csrf}\n${who.user.id}\n${who.user.name}")
+	}
+	if route(c, "POST", "/app/login") { return __app_login(d.db, d.words, c)? }
+	if route(c, "POST", "/app/join") {
+		if d.closed { return web_text(c, 403, __app_word(d.words.closed, "Ask the owner of this site for an account.")) }
+		return __app_join(d.db, d.words, c)?
+	}
+	if route(c, "POST", "/app/password") { return __app_change(d.db, d.words, c)? }
+	if route(c, "POST", "/app/logout") { return __app_logout(d.db, c)? }
+	if route(c, "GET", "/app/wire") {
+		who := __app_session(d.db, c) or return web_text(c, 401, "sign in first")
+		return ws_accept(req, __app_talk, __AppTalk{who: who, jobs: d.jobs, shape: d.shape})
+	}
+	return web_text(c, 404, "not found")
+}
+
+struct __AppTalk { who __AppSession  jobs chan __AppJob  shape str }
+
+// The thread of a connection: it reads, and waits until each message has been dealt with.
+fn __app_talk(ws Ws, t __AppTalk) ! {
+	ws.max = 256
+	ws.timeout = 10000
+	r := __WireIn{data: ws_read(ws)?, at: len(__APP_HELLO)}
+	if !starts_with(r.data, __APP_HELLO) {
+		ws_close(ws, __APP_OLD, "another version")
+		return
+	}
+	hash := __wire_get_word(r)?
+	client := __wire_get_str(r)?
+	__wire_done(r)?
+	ws.timeout = 0
+	ws.max = __APP_MOST
+	hello := bytes(__APP_HELLO)
+	__wire_put_word(hello, __wire_hash(t.shape))
+	__wire_put_str(hello, when(hash != __wire_hash(t.shape), t.shape) or "")
+	__wire_put_int(hello, t.who.until)
+	__wire_put_int(hello, t.who.user.id)
+	ws_send_binary(ws, __as_str(hello))?
+	job := __AppJob{seat: __ws_core(ws), kind: __APP_OPEN, ws: Ws{req: Request{}, link: ws.link}, who: t.who, client: client, done: make(chan int)}
+	send(t.jobs, job)
+	recv(job.done)?
+	job.kind = __APP_SAID
+	while true {
+		job.m = ws_read(ws) catch e { break }
+		send(t.jobs, job)
+		recv(job.done)?
+	}
+	job.kind = __APP_GONE_AWAY
+	job.m = ""
+	send(t.jobs, job)
+}
+
+// ---- the functions ----
+
+// The number of the last commit of the database, of any thread.
+fn __app_commits(db Db) int { return __get_shared(db.share + __DB_S_NOW) }
+
+fn __app_job[T](h __AppHost, api fn(AppUser) T, job __AppJob) {
+	if job.kind == __APP_GONE_AWAY {
+		delete(h.seats, job.seat)
+		return
+	}
+	if job.kind == __APP_OPEN {
+		// Only the same user can ask for the answers to calls of before.
+		of := "${job.who.user.id} "
+		key := of + job.client
+		first := !has(h.pasts, key)
+		if first {
+			mine := filter(keys(h.pasts), k => starts_with(k, of))
+			if len(mine) >= __APP_PASTS { delete(h.pasts, mine[0]) }
+			h.pasts[key] = __AppPast{}
+		}
+		s := __AppSeat{ws: job.ws, who: job.who, past: h.pasts[key], first: first}
+		if len(filter(map(keys(h.seats), k => h.seats[k]), o => o.who.user.id == job.who.user.id)) >= __APP_PAGES_OPEN { ws_close(job.ws, 1013, "too many open pages") } else { h.seats[job.seat] = s }
+	} else if s := h.seats[job.seat] {
+		s.past.seen = time_ms()
+		__app_said[T](h, api, job.seat, s, job.m) catch e { __app_dismiss(h, job.seat, 1002, e) }
+	}
+	send(job.done, 1)
+}
+
+fn __app_dismiss(h __AppHost, seat int, code int, why str) {
+	if s := h.seats[seat] { ws_close(s.ws, code, why) }
+	delete(h.seats, seat)
+}
+
+fn __app_said[T](h __AppHost, api fn(AppUser) T, seat int, s __AppSeat, m str) ! {
+	if len(m) == 0 { fail "an empty message" }
+	kind := int(m[0])
+	r := __WireIn{data: m, at: 1}
+	id := __wire_get_size(r)?
+	if kind == __APP_PING {
+		__app_tell(s, __wire_head(__APP_PONG, id))
+		return
+	}
+	if !__app_still(h.db, s.who) {
+		__app_dismiss(h, seat, __APP_OVER, "signed out")
+		return
+	}
+	if kind == __APP_LATER {
+		page := __wire_get_str(r)?
+		if len(page) > 64 || id < 1 { fail "a change without its page" }
+		f := __wire_get_size(r)?
+		out := __app_run[T](h, api, s.who.user, f, m[r.at..], __APP_SAVED, id, page)
+		if __app_commits(h.db) != h.commits { __app_ask_all[T](h, api, s) }
+		__app_tell(s, out)
+		return
+	}
+	more := __wire_get_size(r)?
+	f := __wire_get_size(r)?
+	if kind == __APP_LIVE {
+		if id < 0 || id >= __APP_LIVES { fail "too many live questions" }
+		s.lives[id] = __AppQuestion{no: more, f: f, args: m[r.at..]}
+		__app_ask_one[T](h, api, s, id)
+		return
+	}
+	again := kind == __APP_AGAIN
+	if kind != __APP_CALL && !again { fail "a message of an unknown kind" }
+	past := s.past
+	for n in keys(past.answers) {
+		if n <= more { delete(past.answers, n) }
+	}
+	if again && s.first && past.last < id {
+		// Another run of the server, or one that has forgotten the page, may have done it: only the user can look.
+		past.last = id
+		__app_tell(s, __wire_head(__APP_MAYBE, id))
+		return
+	}
+	if id <= past.last {
+		// It ran already, and the connection broke before the answer was there.
+		if a := past.answers[id] { __app_tell(s, bytes(a)) } else { __app_tell(s, __wire_head(__APP_MAYBE, id)) }
+		return
+	}
+	past.last = id
+	out := __app_run[T](h, api, s.who.user, f, m[r.at..], __APP_DONE, id, "")
+	if len(out) <= __APP_KEPT_BYTES { past.answers[id] = str(out) }
+	while len(past.answers) > __APP_KEPT || sum(map(keys(past.answers), k => len(past.answers[k]))) > 4 * __APP_KEPT_BYTES { delete(past.answers, keys(past.answers)[0]) }
+	// Whoever changed something sees it before he hears that it was done.
+	if __app_commits(h.db) != h.commits { __app_ask_all[T](h, api, s) }
+	__app_tell(s, out)
+}
+
+// Runs function f for a user: the message with its result or its error. A change that waited comes from `page`, and is
+// done once for its number.
+fn __app_run[T](h __AppHost, api fn(AppUser) T, user AppUser, f int, args str, kind int, id int, page str) []byte {
+	why := [""]
+	__app_own_text = none
+	large := __app_word(h.words.large, "This is too large.")
+	c := __WireCall{args: __WireIn{data: args, most: __APP_VALUES, pay: n => __app_pay(n, large)?}, out: __wire_head(kind, id), id: id, say: m => __app_pay(1, large)?, room: wait => 0, left: {}}
+	attempt(() => {
+		mine := api(user)
+		work := fn() !bool {
+			if page != "" && !__app_first(h.db, user, page, id)? { return true }
+			return __app_one[T](mine, f, c)?
+		}
+		if kind != __APP_NOW { db_transaction(h.db, work) catch e { why[0] = e } } else {
+			// The page chooses the function, so also one that writes.
+			__db_only_reads(true)
+			db_snapshot(h.db, work) catch e { why[0] = e }
+		}
+		return true
+	}) catch e {
+		why[0] = e
+		true
+	}
+	__db_only_reads(false)
+	if why[0] != "" && why[0] != (__app_own_text or "") {
+		// Not a word of the program for its user: it may have the path of a file.
+		name := "function ${f}"
+		if f >= 0 && f < len(h.names) { name = h.names[f] }
+		__eprint("app: ${name}: ${why[0]}\n")
+		why[0] = __app_word(h.words.stopped, "The server could not do this.")
+	}
+	if why[0] == "" && page != "" { return __wire_head(kind, id) }
+	if why[0] == "" { return c.out }
+	out := __wire_head(kind + 1, id)
+	__wire_put_str(out, why[0])
+	return out
+}
+
+// The last text that the program itself gave to `fail`: the compiler puts __app_own around those. Errors that come out of
+// the library are for the log, unless the program says them again in its own words.
+global __app_own_text ?str
+
+fn __cleanup_app_serve() { __app_own_text = none }
+
+fn __app_own(text str) str {
+	__app_own_text = text
+	return text
+}
+
+// The names of the functions of an interface, from its types as text: `struct Shop{home fn() !Home;add fn(str) !}`.
+fn __app_names(shape str) []str {
+	first := lines(shape)[0]
+	return map(split(first[find(first, "{") + 1..], ";"), f => split(f, " ")[0])
+}
+
+// Runs function f of the interface, which its caller holds: the table has only the addresses of the functions.
+fn __app_one[T](mine T, f int, c __WireCall) !bool {
+	fns := __wire_table[T](mine)
+	if f < 0 || f >= len(fns) { fail __app_own("There is no such function.") }
+	__wire_run[T](f, fns[f].f, c)?
+	return true
+}
+
+// Whether change `no` of a page is there for the first time; from now on it is not. Part of the transaction of the change.
+fn __app_first(db Db, user AppUser, page str, no int) !bool {
+	key := "${user.id} ${page}"
+	now := unix_time()
+	for old in db_select_as[__AppChange](db, Query{table: "app_changes", where: "key", eq: key})? {
+		if no <= old.last { return false }
+		db_update(db, "app_changes", old.id, {"last": str(no)})?
+		return true
+	}
+	mine := db_select_as[__AppChange](db, Query{table: "app_changes", where: "user", eq: str(user.id)})?
+	if len(mine) >= __APP_PAGES { db_remove(db, "app_changes", mine[0].id)? }
+	db_insert(db, "app_changes", __AppChange{user: user.id, key: key, last: no, made: now})?
+	return true
+}
+
+// The values of a call have room for __APP_VALUES bytes, and there is no more.
+fn __app_pay(n int, why str) ! {
+	if n > 0 { fail __app_own(why) }
+}
+
+fn __app_tell(s __AppSeat, m []byte) { ws_send_binary(s.ws, __as_str(m)) catch e { } }
+
+fn __app_waits(s __AppSeat) int { return __get_shared(__ws_core(s.ws) + 88) }
+
+// Ends the connection of pages that do not read: those where nothing has moved for a while, and the fullest ones when all
+// together wait for too much. A page that is still there connects again and asks anew.
+fn __app_drain(h __AppHost, now int) {
+	h.drained = now
+	total := 0
+	for id in keys(h.seats) {
+		s := h.seats[id]
+		s.waits = __app_waits(s)
+		if s.waits == 0 || s.waits < s.least || s.since == 0 {
+			s.least = s.waits
+			s.since = now
+		}
+		if s.waits > 0 && now - s.since > __APP_STUCK { __app_dismiss(h, id, 1013, "does not read") } else { total += s.waits }
+	}
+	if total <= __APP_WAITING { return }
+	full := keys(h.seats)
+	sort_by(full, id => -h.seats[id].waits)
+	for id in full {
+		if total <= __APP_WAITING / 2 { return }
+		total -= h.seats[id].waits
+		__app_dismiss(h, id, 1013, "does not read")
+	}
+}
+
+// ---- live questions ----
+
+// How long to wait for a message before the next step of a round.
+fn __app_pause(h __AppHost) int {
+	if len(h.todo) > 0 { return 0 }
+	if len(h.seats) == 0 { return 60000 }
+	if h.late || __app_commits(h.db) != h.commits { return max(__app_due(h) - time_ms(), 0) }
+	return __APP_COMMITS
+}
+
+fn __app_due(h __AppHost) int { return h.round + __APP_ROUND + h.took }
+
+// Asks the live questions of all pages again when something was committed: those of one page at each call, so that
+// calls get their turn. The same question of the same user is asked once.
+fn __app_round[T](h __AppHost, api fn(AppUser) T) {
+	now := time_ms()
+	if now - h.drained > 1000 { __app_drain(h, now) }
+	if len(h.todo) == 0 {
+		commits := __app_commits(h.db)
+		if (commits == h.commits && !h.late) || now < __app_due(h) { return }
+		h.commits = commits
+		h.round = now
+		h.took = 0
+		h.late = false
+		h.known = {}
+		h.todo = keys(h.seats)
+		if now - h.swept > 60000 { __app_sweep(h, now) }
+	}
+	if len(h.todo) == 0 { return }
+	seat := pop(h.todo)
+	s := h.seats[seat] or return
+	if !__app_still(h.db, s.who) {
+		__app_dismiss(h, seat, __APP_OVER, "signed out")
+		return
+	}
+	__app_ask_all[T](h, api, s)
+	h.took += time_ms() - now
+}
+
+// Lets go of the answers for pages that have not come back.
+fn __app_sweep(h __AppHost, now int) {
+	h.swept = now
+	for _, s in h.seats { s.past.seen = now }
+	for key in keys(h.pasts) {
+		if now - h.pasts[key].seen > __APP_KEPT_MS { delete(h.pasts, key) }
+	}
+}
+
+fn __app_ask_all[T](h __AppHost, api fn(AppUser) T, s __AppSeat) {
+	for id in keys(s.lives) { __app_ask_one[T](h, api, s, id) }
+}
+
+fn __app_ask_one[T](h __AppHost, api fn(AppUser) T, s __AppSeat, id int) {
+	// A page that takes its time gets the last answer later, and not each one before it.
+	if __app_waits(s) > __APP_BACKLOG {
+		h.late = true
+		return
+	}
+	q := s.lives[id]
+	key := "${s.who.user.id} ${q.f} ${q.args}"
+	commits := __app_commits(h.db)
+	if commits != h.known_at {
+		h.known = {}
+		h.known_at = commits
+	}
+	if !has(h.known, key) { h.known[key] = str(__app_run[T](h, api, s.who.user, q.f, q.args, __APP_NOW, 0, "")) }
+	a := h.known[key]
+	if q.last == a { return }
+	q.last = a
+	m := __wire_head(int(a[0]), id)
+	__wire_put_size(m, q.no)
+	// behind its kind and the 0
+	push(m, a[2..])
+	__app_tell(s, m)
+}

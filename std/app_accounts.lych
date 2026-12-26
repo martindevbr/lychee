@@ -1,0 +1,199 @@
+// Part of std/app: accounts with a name and a password, and the sessions of the devices.
+//
+// The cookie of std/web says which user and which session; the row of that session in the table app_sessions says that
+// it has not ended. So signing out on one device ends that session everywhere, also for a cookie that was copied.
+
+import "std/app"
+import "std/web"
+
+const __APP_DAYS = 90
+// Tries to sign in from one address in ten minutes, and accounts made from one in an hour.
+const __APP_TRIES = 20
+const __APP_NEW = 10
+// Wrong passwords for one account in ten minutes, from everywhere.
+const __APP_WRONG = 30
+// How long a device is known.
+const __APP_KNOWN_DAYS = 730
+
+struct __AppAccount { id int  name str  key str  password str }
+
+struct __AppSession {
+	user AppUser
+	// its row, and a random text that is in the cookie too
+	id int
+	key str
+	until int
+}
+
+struct __AppRow { user int  key str  until int }
+
+fn __app_tables(db Db) ! {
+	db_index(db, "app_users", "key")?
+	db_index(db, "app_sessions", "user")?
+	db_index(db, "app_sessions", "until")?
+	db_index(db, "app_changes", "key")?
+	db_index(db, "app_changes", "user")?
+}
+
+fn __app_account(db Db, name str) !?__AppAccount {
+	for a in db_select_as[__AppAccount](db, Query{table: "app_users", where: "key", eq: lower(trim(name))})? { return a }
+	return none
+}
+
+// Makes an account, for programs that decide themselves who gets one (App.closed). Returns its number.
+fn app_add_user(db Db, name str, password str) !int { return __app_add(db, AppWords{}, name, password)? }
+
+// Everybody who has an account, in the order in which they came.
+fn app_users(db Db) ![]AppUser {
+	return map(db_select_as[__AppAccount](db, Query{table: "app_users"})?, a => AppUser{id: a.id, name: a.name})
+}
+
+fn __app_add(db Db, w AppWords, name str, password str) !int {
+	name = trim(name)
+	if name == "" || len(name) > 80 || any(bytes(name), b => b < 32 || b == 127) || !__is_utf8(name) { fail __app_word(w.name_rule, "Choose a name of 1 to 40 letters.") }
+	hash := __app_hash(w, password)?
+	return db_transaction(db, () => {
+		if __app_account(db, name)? != none { fail __app_word(w.taken, "This name is taken.") }
+		return db_insert(db, "app_users", __AppAccount{name: name, key: lower(name), password: hash})?
+	})?
+}
+
+// Before the database is asked: it takes a tenth of a second, and nobody waits for it.
+fn __app_hash(w AppWords, password str) !str {
+	if len(password) < 8 { fail __app_word(w.password_rule, "Choose a password of 8 letters or more.") }
+	if len(password) > 1000 { fail __app_word(w.password_long, "This password is too long.") }
+	return password_hash(password)
+}
+
+fn __app_session(db Db, c Ctx) ?__AppSession {
+	id := parse_int(c.session["app"] or "") or return none
+	row := (db_row_as[__AppRow](db, "app_sessions", id) or return none) or return none
+	if !same_text(row.key, c.session["key"] or "") || row.until < unix_time() { return none }
+	user := db_row(db, "app_users", row.user) or return none
+	return __AppSession{user: AppUser{id: row.user, name: user["name"] or ""}, id: id, key: row.key, until: row.until}
+}
+
+// The session of whoever opens the page. One that is used does not end: its time begins anew at half of it.
+fn __app_visit(db Db, c Ctx) !__AppSession {
+	s := __app_session(db, c) or return __AppSession{}
+	now := unix_time()
+	if s.until - now < __APP_DAYS * 43200 {
+		s.until = now + __APP_DAYS * 86400
+		db_update(db, "app_sessions", s.id, {"until": str(s.until)})?
+	}
+	return s
+}
+
+// Whether a session goes on, for a connection that is open.
+fn __app_still(db Db, s __AppSession) bool {
+	row := (db_row_as[__AppRow](db, "app_sessions", s.id) or return false) or return false
+	return s.until > unix_time() && row.user == s.user.id && same_text(row.key, s.key) && db_row(db, "app_users", s.user.id) != none
+}
+
+// Begins a session: the answer is what /app/me gives.
+fn __app_begin(db Db, c Ctx, id int, name str) !Response {
+	now := unix_time()
+	for old in db_select(db, Query{table: "app_sessions", where: "until", max: str(now), limit: 100}) { db_remove(db, "app_sessions", parse_int(old["id"])?)? }
+	// Whoever was signed in here before is not any more, in the other pages of this browser neither.
+	if before := __app_session(db, c) { db_remove(db, "app_sessions", before.id)? }
+	key := hex_encode(random_bytes(16))
+	until := now + __APP_DAYS * 86400
+	session := db_insert(db, "app_sessions", __AppRow{user: id, key: key, until: until})?
+	web_login(c, str(id))
+	c.session["app"] = str(session)
+	c.session["key"] = key
+	if __app_known(c, id) == "" { __app_know(c, id) }
+	return web_text(c, 200, "${c.csrf}\n${id}\n${name}")
+}
+
+// Counts for a name of ours, whatever address they come from, in ten minutes; with more = 0 it only looks.
+fn __app_count(c Ctx, what str, more int) int {
+	h := hmac_sha256(c.web.key, bytes("app|${what}"))
+	tag := 0
+	for i in 0..8 { tag = tag << 8 | h[i] }
+	return __http_count(tag, time_ms(), 600000, more)
+}
+
+// Somebody has signed in here before: the device has a cookie that only this server can make. Its tries are counted
+// apart, so whoever guesses at an account from elsewhere locks out nobody who uses it.
+fn __app_known(c Ctx, user int) str {
+	w := split(c.cookies["app_known"] or "", ".")
+	if len(w) != 3 || w[0] != str(user) || !same_text(w[2], __app_seal(c, "${w[0]}.${w[1]}")) { return "" }
+	return w[1]
+}
+
+fn __app_seal(c Ctx, text str) str { return hex_encode(hmac_sha256(c.web.key, bytes("app known|${text}"))) }
+
+fn __app_know(c Ctx, user int) {
+	text := "${user}.${hex_encode(random_bytes(16))}"
+	set_cookie_with(c, Cookie{name: "app_known", value: "${text}.${__app_seal(c, text)}", max_age: __APP_KNOWN_DAYS * 86400})
+}
+
+// Whether the password is right, or a text that says why nobody looked. A wrong one counts for the account and, on a
+// known device, for that.
+fn __app_try_password(w AppWords, c Ctx, name str, a ?__AppAccount, password str) !bool {
+	many := __app_word(w.tries, "Too many tries. Wait ten minutes.")
+	device := ""
+	if x := a { device = __app_known(c, x.id) }
+	what := "device ${device}"
+	most := __APP_TRIES
+	if device == "" {
+		if web_limit(c, "app login", __APP_TRIES, 600) { fail many }
+		what = "account ${lower(trim(name))}"
+		most = __APP_WRONG
+	}
+	if __app_count(c, what, 0) >= most { fail many }
+	good := false
+	// A name that does not exist takes as long as a wrong password.
+	if x := a { good = password_check(password, x.password) } else { password_hash("") }
+	if !good { __app_count(c, what, 1) }
+	return good
+}
+
+// Gives a user another password and ends his sessions, for a program that does it itself, as after a mail.
+fn app_set_password(db Db, user int, password str) ! { __app_set_password(db, AppWords{}, user, password, 0)? }
+
+// `keep` is the session that goes on.
+fn __app_set_password(db Db, w AppWords, user int, password str, keep int) ! {
+	hash := __app_hash(w, password)?
+	db_transaction(db, () => {
+		if db_row(db, "app_users", user) == none { fail "There is no user ${user}." }
+		db_update(db, "app_users", user, {"password": hash})?
+		for s in db_select(db, Query{table: "app_sessions", where: "user", eq: str(user)}) {
+			if s["id"] != str(keep) { db_remove(db, "app_sessions", parse_int(s["id"])?)? }
+		}
+		return true
+	})?
+}
+
+fn __app_change(db Db, w AppWords, c Ctx) !Response {
+	s := __app_session(db, c) or return web_text(c, 401, "sign in first")
+	a := db_row_as[__AppAccount](db, "app_users", s.user.id)?
+	good := __app_try_password(w, c, s.user.name, a, c.form["password"] or "") catch e { return web_text(c, 429, e) }
+	if !good { return web_text(c, 403, __app_word(w.wrong, "The name or the password is wrong.")) }
+	__app_set_password(db, w, s.user.id, c.form["fresh"] or "", s.id) catch e { return web_text(c, 403, e) }
+	return web_text(c, 200, "")
+}
+
+fn __app_login(db Db, w AppWords, c Ctx) !Response {
+	name := c.form["name"] or ""
+	a := __app_account(db, name)?
+	good := __app_try_password(w, c, name, a, c.form["password"] or "") catch e { return web_text(c, 429, e) }
+	if x := a {
+		if good { return __app_begin(db, c, x.id, x.name)? }
+	}
+	return web_text(c, 403, __app_word(w.wrong, "The name or the password is wrong."))
+}
+
+fn __app_join(db Db, w AppWords, c Ctx) !Response {
+	if web_limit(c, "app join", __APP_NEW, 3600) { return web_text(c, 429, __app_word(w.accounts, "Too many new accounts from here. Wait an hour.")) }
+	name := c.form["name"] or ""
+	id := __app_add(db, w, name, c.form["password"] or "") catch e { return web_text(c, 403, e) }
+	return __app_begin(db, c, id, trim(name))?
+}
+
+fn __app_logout(db Db, c Ctx) !Response {
+	if s := __app_session(db, c) { db_remove(db, "app_sessions", s.id)? }
+	web_logout(c)
+	return web_text(c, 200, "")
+}

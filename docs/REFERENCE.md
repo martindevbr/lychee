@@ -1500,12 +1500,12 @@ lychee doc file.lych [name...]        public names of a file with the comments a
 lychee add path@version     download a package and pin it in lychee.mod and lychee.lock
 lychee get                  download the packages lychee.lock pins
 lychee lsp                  language server for editors (LSP on stdin and stdout); setup in editors/README.md
-lychee new site mysite      start a project from a template: site, api, cli or worker
+lychee new site mysite      start a project from a template: app, site, api, cli or worker
 lychee version              print the version
 lychee upgrade              replace this lychee with the latest release
 ```
 
-`lychee new` writes `main.lych` (a working program with tests), `AGENTS.md` (how a coding agent should work on it, in about 150 tokens), `CLAUDE.md` (which points to `AGENTS.md`), `.mcp.json` (which offers `lychee mcp` to a client that reads it) and `.gitignore` into a new or empty directory. The templates: `site` is a page with a form stored in std/db and rendered with std/template; `api` is a JSON API over std/db; `cli` reads arguments and files; `worker` is a pool of threads fed by channels.
+`lychee new` writes `main.lych` (a working program with tests), `AGENTS.md` (how a coding agent should work on it, in about 150 tokens), `CLAUDE.md` (which points to `AGENTS.md`), `.mcp.json` (which offers `lychee mcp` to a client that reads it) and `.gitignore` into a new or empty directory. The templates: `app` is server, page and Android app in one ([std/app](modules/app.md)), in `shared.lych`, `server.lych` and `page/page.lych` in place of `main.lych`; `site` is a page with a form stored in std/db and rendered with std/template; `api` is a JSON API over std/db; `cli` reads arguments and files; `worker` is a pool of threads fed by channels.
 
 `lychee replay` answers questions about a run that was recorded, without a change to the program: the variables that led to its error, the values of an expression each time a line ran, the lines that changed a list. A recording holds what the program read. [RECORDING.md](RECORDING.md) has all of it.
 

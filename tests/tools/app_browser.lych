@@ -1,0 +1,337 @@
+// The shopping list of examples/shopping in a browser without a window, as two people and a third device use it: signing
+// in, changes that reach the others, a start without a network, changes that wait, another user on the same device, a second
+// tap, and servers that are newer than the page.
+//
+//   lychee run tests/tools/app_browser.lych [DIR]      DIR gets pictures from 375 to 1280 points, by day and by night
+
+import "std/db"
+import "std/fs"
+import "std/proc"
+import "browser.lych"
+
+const PORT = "18232"
+const PASSWORD = "correct horse"
+
+fn site(dir str) !ProcOpen {
+	p := proc_open([full_path("${dir}/server.exe")?], RunOptions{lines: true, joined: true, dir: dir, env: {"LYCHEE_HOST": "127.0.0.1"}})?
+	return p
+}
+
+fn built(line []str) ! {
+	all := [exe_lychee(), "build"]
+	append(all, line...)
+	r := run(all)?
+	if r.code != 0 { fail r.err }
+}
+
+fn exe_lychee() str { return env("LYCHEE") or "target/release/lychee.exe" }
+
+fn says(t Tab, text str) ! { tab_until(t, "document.body.innerText.includes(${"\""}${text}${"\""})")? }
+
+fn sign(t Tab, name str, new bool) ! {
+	tab_until(t, "document.querySelector('[name=name]')")?
+	if new { tab_click(t, "I am new")? }
+	tab_type(t, "[name=name]", name)?
+	tab_type(t, "[name=password]", PASSWORD)?
+	tab_key(t, "Enter")?
+	tab_until(t, "document.querySelector('.app-head')")?
+}
+
+fn add(t Tab, text str) ! {
+	tab_type(t, ".bar input", text)?
+	tab_key(t, "Enter")?
+	tab_until(t, "!document.querySelector('.bar input').value")?
+	listed(t, text)?
+}
+
+fn listed(t Tab, text str) ! { tab_until(t, "document.querySelector('.rows')?.innerText.includes('${text}')")? }
+
+fn lines_of(t Tab) !str { return tab_js(t, "document.querySelectorAll('.rows li').length")? }
+
+fn pictures(t Tab, dir str, name str) ! {
+	if dir == "" { return }
+	for w in [375, 768, 816, 1024, 1280] {
+		for dark in [false, true] {
+			tab_size(t, w, 760, dark)?
+			sleep(60)
+			wide := tab_js(t, "document.documentElement.scrollWidth")?
+			assert parse_int(wide)? <= w
+			tab_picture(t, "${dir}/${name}-${w}${dark_name(dark)}.png")?
+		}
+	}
+	tab_size(t, 375, 760, false)?
+}
+
+fn dark_name(dark bool) str {
+	if dark { return "-dark" }
+	return ""
+}
+
+fn main() ! {
+	pics := ""
+	if len(args()) > 0 {
+		pics = args()[0]
+		make_dir(pics)?
+	}
+	if browser_path() == "" {
+		println("no browser found: nothing tested")
+		return
+	}
+	dir := make_temp_dir()?
+	newer(dir, "", "", "", "")?
+	make_dir("${dir}/page")?
+	built(["--target", "wasm", "examples/shopping/page/page.lych", "-o", "${dir}/page/page.wasm"])?
+	b := browser_open("${dir}/profile")?
+	servers := [site(dir)?]
+	why := ""
+	use(b, dir, servers, pics) catch e { why = e }
+	browser_close(b)
+	for s in servers {
+		proc_stop(s.proc, 2000)
+		while true { eprintln("server:", recv(s.out, 50) or break) }
+	}
+	delete_tree(dir) catch e { }
+	if why != "" { fail why }
+	println("two people, three devices, one list: all as it should be")
+}
+
+// Builds the server, with changes of shared.lych and of its own text that the page does not have.
+fn newer(dir str, from str, to str, from2 str, to2 str) ! {
+	make_dir("${dir}/new") catch e { }
+	shared := read_file("examples/shopping/shared.lych")?
+	server := split(read_file("examples/shopping/server.lych")?, "\ntest ")[0]
+	assert contains(shared, from) && contains(server, from2)
+	write_file("${dir}/new/shared.lych", replace(shared, from, to))?
+	write_file("${dir}/new/server.lych", replace(replace(server, from2, to2), "db: db}", "db: db, port: ${PORT}, words: AppWords{wrong: \"Senha errada.\"}}"))?
+	built(["${dir}/new/server.lych", "-o", "${dir}/server.exe"])?
+}
+
+fn use(b Browser, dir str, servers []ProcOpen, pics str) ! {
+	url := "http://127.0.0.1:${PORT}/"
+	sleep(300)
+	ann := tab_open(b, url)?
+	tab_size(ann, 375, 760, false)?
+	tab_until(ann, "document.querySelector('form')")?
+	pictures(ann, pics, "sign-in")?
+	tab_type(ann, "[name=name]", "Ann")?
+	tab_type(ann, "[name=password]", "wrong pass")?
+	tab_key(ann, "Enter")?
+	says(ann, "Senha errada.")?
+	tab_js(ann, "document.querySelectorAll('input').forEach(i => i.value = '')")?
+	sign(ann, "Ann", true)?
+	says(ann, "New household")?
+	pictures(ann, pics, "start")?
+	tab_click(ann, "Start a list")?
+	tab_until(ann, "document.querySelector('.bar')")?
+	for x in ["Milk", "Bread", "Coffee, the dark one from the shop at the corner"] { add(ann, x)? }
+	code := tab_js(ann, "document.querySelector('.soft b').textContent")?
+
+	change_password(ann, pics)?
+
+	// The second one sees what the first one does, and the other way round.
+	bob := tab_open(b, url)?
+	tab_size(bob, 375, 760, false)?
+	sign(bob, "Bob", true)?
+	tab_until(bob, "document.querySelector('form.card input')")?
+	tab_type(bob, "form.card input", "nonsense")?
+	tab_key(bob, "Enter")?
+	says(bob, "No household has this code.")?
+	tab_js(bob, "document.querySelector('form.card input').select()")?
+	tab_type(bob, "form.card input", lower(code))?
+	tab_key(bob, "Enter")?
+	listed(bob, "Bread")?
+	tab_click(bob, "Bread")?
+	tab_until(ann, "document.querySelector('.done')?.textContent === 'Bread'")?
+	// What is typed stays while the list changes, and the page does not move.
+	tab_type(ann, ".bar input", "half a wo")?
+	add(bob, "Tea")?
+	listed(ann, "Tea")?
+	assert tab_js(ann, "document.querySelector('.bar input').value + ' ' + (document.activeElement === document.querySelector('.bar input'))")? == "half a wo true"
+	tab_js(ann, "document.querySelector('.bar input').select()")?
+	pictures(ann, pics, "list")?
+
+	// Two taps are one.
+	tab_type(ann, ".bar input", "Salt")?
+	tab_js(ann, "(() => { const b = document.querySelector('.bar button'); b.click(); b.click(); })()")?
+	listed(bob, "Salt")?
+	sleep(300)
+	assert lines_of(bob)? == "5"
+
+	waits(ann, bob, dir, servers, pics)?
+	devices(ann, bob, dir, servers, pics)?
+	versions(ann, bob, dir, servers, pics)?
+}
+
+fn ended(dir str, servers []ProcOpen) ! {
+	proc_stop(servers[len(servers) - 1].proc, 2000)
+}
+
+fn online(t Tab) ! { tab_until(t, "document.querySelector('.app-net') && !document.querySelector('.app-net').textContent")? }
+
+// What the server has, while it does not run.
+fn in_db(dir str, f fn(Db) !) ! {
+	db := db_open("${dir}/shopping.db")?
+	f(db)?
+	db_close(db)
+}
+
+fn write(t Tab, text str) ! {
+	tab_type(t, ".bar input", text)?
+	tab_key(t, "Enter")?
+}
+
+// The texts of the list as this page shows it.
+fn listing(t Tab) !str { return tab_js(t, "[...document.querySelectorAll('.rows label span')].map(e => e.textContent).join()")? }
+
+fn tick(t Tab, text str) ! { tab_click(t, text)? }
+
+fn waits(ann Tab, bob Tab, dir str, servers []ProcOpen, pics str) ! {
+	// Without a network the list is there, and what is done waits, also when the page is closed.
+	tab_until(ann, "navigator.serviceWorker.controller")?
+	sleep(300)
+	ended(dir, servers)?
+	says(ann, "Offline")?
+	write(ann, "Sugar")?
+	tick(ann, "Milk")?
+	says(ann, "Waiting: 2")?
+	tab_ask(ann, "Page.reload", {})?
+	sleep(300)
+	listed(ann, "Salt")?
+	says(ann, "Waiting: 2")?
+	// Both are shown as they will be, after the new start too.
+	assert listing(ann)? == "Milk,Bread,Coffee, the dark one from the shop at the corner,Tea,Salt,Sugar"
+	assert tab_js(ann, "document.querySelector('.rows .done').textContent")? == "Milk"
+	write(ann, "Flour")?
+	tick(ann, "Tea")?
+	says(ann, "Waiting: 4")?
+	tab_click(ann, "Waiting")?
+	pictures(ann, pics, "waiting")?
+	// What cannot wait is refused at once.
+	tab_click(ann, "Remove what is done")?
+	says(ann, "nothing was changed")?
+	in_db(dir, db => {
+		assert len(db_select(db, Query{table: "items"})) == 5
+		for row in db_select(db, Query{table: "items", where: "text", eq: "Tea"}) { db_remove(db, "items", parse_int(row["id"])?)? }
+	})?
+	append(servers, site(dir)?)
+	// In the order in which they were done, each once; what the server refuses stays until the user has seen it.
+	listed(bob, "Flour")?
+	says(ann, "Not saved: Done: Tea. Somebody has removed this.")?
+	online(ann)?
+	assert listing(bob)? == "Milk,Bread,Coffee, the dark one from the shop at the corner,Salt,Sugar,Flour"
+	assert tab_js(bob, "document.querySelector('.rows .done').textContent")? == "Milk"
+	pictures(ann, pics, "refused")?
+	tab_ask(ann, "Page.reload", {})?
+	sleep(300)
+	says(ann, "Not saved: Done: Tea.")?
+	tab_js(ann, "document.querySelector('.app-say button').click()")?
+	tab_until(ann, "!document.body.innerText.includes('Not saved')")?
+	assert kept(ann, "later ")? == "0"
+}
+
+// How many things with such a name the browser has kept.
+fn kept(t Tab, name str) !str { return tab_js(t, "Object.keys(localStorage).filter(k => k.startsWith('lychee ${name}')).length")? }
+
+fn shown(t Tab, text str) !str { return tab_js(t, "document.body.innerText.includes('${text}')")? }
+
+// The form for another password: a wrong one is said in it, and the right one leads back to the page.
+fn change_password(t Tab, pics str) ! {
+	tab_js(t, "document.querySelector('.app-menu summary').click()")?
+	pictures(t, pics, "menu")?
+	tab_click(t, "Change password")?
+	tab_until(t, "document.querySelector('[name=fresh]')")?
+	assert tab_js(t, "document.querySelector('.app-menu').open")? == "false"
+	tab_type(t, "[name=password]", "wrong pass")?
+	tab_type(t, "[name=fresh]", PASSWORD)?
+	tab_key(t, "Enter")?
+	says(t, "Senha errada.")?
+	pictures(t, pics, "password")?
+	tab_js(t, "document.querySelector('[name=password]').value = ''")?
+	tab_type(t, "[name=password]", PASSWORD)?
+	tab_key(t, "Enter")?
+	says(t, "The password is changed.")?
+	tab_until(t, "document.querySelector('.bar')")?
+}
+
+fn sign_out(t Tab) ! {
+	tab_js(t, "document.querySelector('.app-menu summary').click()")?
+	tab_click(t, "Sign out")?
+	tab_until(t, "document.querySelector('[name=password]')")?
+}
+
+// Another user on the same device: nothing of the first one is shown or sent, and what waits for him waits on.
+fn devices(ann Tab, bob Tab, dir str, servers []ProcOpen, pics str) ! {
+	ended(dir, servers)?
+	says(ann, "Offline")?
+	write(ann, "Secret")?
+	says(ann, "Waiting: 1")?
+	// The session of Ann ends while her phone has no network.
+	in_db(dir, db => {
+		for u in db_select(db, Query{table: "app_users", where: "key", eq: "ann"}) {
+			for row in db_select(db, Query{table: "app_sessions", where: "user", eq: u["id"]}) { db_remove(db, "app_sessions", parse_int(row["id"])?)? }
+		}
+	})?
+	append(servers, site(dir)?)
+	says(ann, "Changes of another user wait on this device.")?
+	assert kept(ann, "")? == "1" && shown(ann, "Secret")? == "false" && shown(ann, "Ann")? == "false"
+	pictures(ann, pics, "others")?
+	sign(ann, "Cid", true)?
+	says(ann, "New household")?
+	assert shown(ann, "Milk")? == "false" && shown(ann, "Secret")? == "false"
+	tab_click(ann, "Start a list")?
+	tab_until(ann, "document.querySelector('.bar')")?
+	add(ann, "Paint")?
+	// A start without a network shows the new user alone.
+	sleep(300)
+	ended(dir, servers)?
+	says(ann, "Offline")?
+	tab_ask(ann, "Page.reload", {})?
+	sleep(300)
+	listed(ann, "Paint")?
+	assert lines_of(ann)? == "1" && shown(ann, "Secret")? == "false" && shown(ann, "Waiting")? == "false"
+	in_db(dir, db => { assert len(db_select(db, Query{table: "items", where: "text", eq: "Secret"})) == 0 })?
+	append(servers, site(dir)?)
+	online(ann)?
+	// In a second page of this browser Cid goes and Ann comes back: the first page follows, and her change is sent.
+	second := tab_beside(ann, "http://127.0.0.1:${PORT}/")?
+	listed(second, "Paint")?
+	sign_out(second)?
+	sign(second, "Ann", false)?
+	listed(second, "Secret")?
+	listed(bob, "Secret")?
+	listed(ann, "Secret")?
+	assert shown(ann, "Paint")? == "false" && shown(ann, "Cid")? == "false" && kept(ann, "later ")? == "0"
+	tab_ask(second, "Page.close", {}) catch e { }
+}
+
+// The page is older than the server.
+fn versions(ann Tab, bob Tab, dir str, servers []ProcOpen, pics str) ! {
+	// The next version has a new field and a new order of the functions: the page of before goes on, what waited too.
+	ended(dir, servers)?
+	says(ann, "Offline")?
+	write(ann, "Rice")?
+	newer(dir, "text str  done bool  by str }", "text str  shop str  done bool  by str }\n", "text: e.text,", "text: e.text, shop: \"Corner\",")?
+	append(servers, site(dir)?)
+	listed(bob, "Rice")?
+	add(ann, "Oil")?
+	// In the one after it a field has another type: the page says so, shows nothing wrong, and keeps what waits.
+	ended(dir, servers)?
+	says(ann, "Offline")?
+	write(ann, "Eggs")?
+	newer(dir, "done bool  by str", "done bool  by int", "by: e.by}", "by: len(e.by)}")?
+	append(servers, site(dir)?)
+	says(ann, "older than its server")?
+	says(ann, "is kept until then")?
+	assert lines_of(ann)? == "0"
+	pictures(ann, pics, "old")?
+	// The new page: what waited was written for other types, and the user hears it.
+	write_file("${dir}/new/page.lych", replace(split(read_file("examples/shopping/page/page.lych")?, "\ntest ")[0], "../shared.lych", "shared.lych"))?
+	page := read_file("${dir}/new/page.lych")?
+	write_file("${dir}/new/page.lych", replace(replace(page, "by: app_user().name", "by: 1"), "\ts := State{}\n", "\ts := State{}\n\tapp_words(AppWords{lang: \"pt-BR\", sign_out: \"Sair\"})\n"))?
+	built(["--target", "wasm", "${dir}/new/page.lych", "-o", "${dir}/page/page.wasm"])?
+	tab_ask(ann, "Page.reload", {"ignoreCache": true})?
+	says(ann, "Not saved: Add Eggs. This was changed with an older version")?
+	listed(ann, "Oil")?
+	// In the words of the program.
+	assert tab_js(ann, "document.documentElement.lang + document.querySelector('.app-menu button').textContent")? == "pt-BRSair"
+}
