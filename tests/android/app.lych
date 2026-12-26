@@ -18,6 +18,10 @@ fn view(s State) Html {
 
 fn chosen(id str) {
 	n := js_call("${id}.files.length", [])
+	if n == "0" {
+		say("${id} nothing")
+		return
+	}
 	name := js_call("${id}.files.0.name", [])
 	size := parse_int(js_call("${id}.files.0.size", [])) or 0
 	js_ask("${id}.files.0.text", [], r => say("${id} ${n} ${name[..min(len(name), 6)]} ${size > 0} ${r.body[..min(len(r.body), 6)] == "chosen"}"))
