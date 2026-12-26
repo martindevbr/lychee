@@ -22,7 +22,7 @@ fn swap(path str, old str, new str) ! {
 }
 
 // A copy of the library with these limits, which prints MIDDLE when a stack ends inside the heap.
-fn library(heap int, freed int, held int) ! {
+fn library(heap int, freed int, held int, onto int) ! {
 	if is_dir(dir()) { delete_tree(dir())? }
 	make_dir(dir())?
 	for f in list_dir("std")? {
@@ -32,6 +32,7 @@ fn library(heap int, freed int, held int) ! {
 	swap(at, "const __HEAP_STACK = 512\n", "const __HEAP_STACK = ${heap}\n")?
 	swap(at, "const __FREE_STACK = 896\n", "const __FREE_STACK = ${freed}\n")?
 	swap(at, "const __HELD_STACK = 704\n", "const __HELD_STACK = ${held}\n")?
+	swap(at, "const __ONTO_DEPTH = 192\n", "const __ONTO_DEPTH = ${onto}\n")?
 	swap(at, "\tb := __heap_take(__class(n) & 255)\n", "\t__middle = 1\n\tb := __heap_take(__class(n) & 255)\n")?
 	swap(at, "\t// It is no longer a free one.\n", "\t__middle = 0\n")?
 	swap(at, "\tb := (p - 8) & 4294967295\n\tc := __ldb(p - 1)\n", "\tb := (p - 8) & 4294967295\n\tc := __ldb(p - 1)\n\t__middle = 1\n")?
@@ -62,13 +63,15 @@ fn output(src str, s3 bool) !str {
 	return str(m.out)
 }
 
+const _LONGER = "tests/tools/chip_longer_near_stack_end.lych"
+
 fn programs() ![]str {
 	nests := read_file("tests/tools/chip_free_near_stack_end.lych")?
-	return [read_file("tests/tools/chip_stack_end_in_heap.lych")?, nests, replace(nests, "405 + i * 7", "412 + i * 9")]
+	return [read_file("tests/tools/chip_stack_end_in_heap.lych")?, nests, replace(nests, "405 + i * 7", "412 + i * 9"), read_file(_LONGER)?]
 }
 
 test "with 128 bytes less of each limit no stack ends inside the heap" {
-	library(384, 768, 576)?
+	library(384, 768, 576, 64)?
 	for src in programs()? {
 		for s3 in [false, true] { assert output(src, s3)? == "fine\n" }
 	}
@@ -76,10 +79,16 @@ test "with 128 bytes less of each limit no stack ends inside the heap" {
 
 // So that the test above cannot pass because it sees nothing.
 test "with limits that are too low a stack does end inside the heap" {
-	library(128, 128, 128)?
+	library(128, 128, 128, 192)?
 	for s3 in [false, true] {
 		seen := 0
 		for src in programs()? { if contains(output(src, s3)?, "MIDDLE") { seen += 1 } }
 		assert seen >= 2
 	}
+}
+
+// __onto and __chip_free ask for the same, the second from further down (__ONTO_DEPTH).
+test "a text that gets longer needs the room down to where the old one is freed" {
+	library(512, 896, 704, 0)?
+	for s3 in [false, true] { assert starts_with(output(read_file(_LONGER)?, s3)?, "BAD") }
 }

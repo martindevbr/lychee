@@ -106,9 +106,9 @@ fn older(leaf_key str, kind str) ! {
 	dir := "/tmp/lychee-tls-${random(1000000000)}"
 	make_certs(dir, leaf_key)?
 	for cipher in ["AES128-GCM-SHA256", "AES256-GCM-SHA384", "CHACHA20-POLY1305"] {
-		for group in ["X25519", "P-256", "P-384"] {
-			// The curve of the certificate has to be in the server's list too.
-			check_with(dir, "1.2 ${leaf_key} ${cipher} ${group}", "-tls1_2 -cipher ECDHE-${kind}-${cipher} -groups ${group}:P-256:P-384")?
+		// The curve of the certificate has to be in the server's list too, and OpenSSL 3.0 refuses one that stands there twice.
+		for group in ["X25519:P-256:P-384", "P-256:P-384", "P-384:P-256"] {
+			check_with(dir, "1.2 ${leaf_key} ${cipher} ${group}", "-tls1_2 -cipher ECDHE-${kind}-${cipher} -groups ${group}")?
 		}
 	}
 	check_with(dir, "1.2 without the extended master secret", "-tls1_2 -no_ems")?
