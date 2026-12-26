@@ -68,7 +68,7 @@ fn open(cookie str, client str) !NetConn {
 	first := net_read_line(c)?
 	if !contains(first, "101") { fail first }
 	while net_read_line(c)? != "" { }
-	say(c, [76, 65, 1, 0, 0, 0, 0, 0, 0, 0, 0, len(client)], client)?
+	say(c, [76, 65, 2, 0, 0, 0, 0, 0, 0, 0, 0, len(client)], client)?
 	hear(c)?
 	return c
 }
@@ -100,6 +100,7 @@ fn when_int(c bool, a int, b int) int {
 
 const CALL = 1
 const LIVE = 2
+const LATER = 4
 
 fn listen(c NetConn, out chan Seen) {
 	while true {
@@ -125,6 +126,14 @@ fn rules(db Db) ! {
 	other := open(bob.cookie, "page1")?
 	say(other, [CALL, 1, 0, 1, 3], "Tea")?
 	assert hear(other)? == "\x06\x01\x04"
+	// A change that waited is done once for its page and number, whatever connection brings it.
+	for from in [bob.c, other] {
+		say(from, [LATER, 1, 2], "p7\x01\x04Rice")?
+		assert hear(from)? == "\x0c\x01"
+	}
+	assert len(db_select(db, Query{table: "items", where: "text", eq: "Rice"})) == 1
+	say(other, [LATER, 2, 2], "p7\x07")?
+	assert starts_with(hear(other)?, "\x0d\x02")
 	// A copy of the cookie is worth nothing once its owner has signed out, on lines that are open neither.
 	assert ask("POST", "/app/logout", ann.cookie, ann.token, "", 1)?[0] == "200"
 	say(c, [CALL, 2, 0, 1, 3], "Tea")?

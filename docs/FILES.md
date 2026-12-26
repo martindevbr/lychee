@@ -345,11 +345,13 @@ One line per file, from the first comment of each. [ARCHITECTURE.md](ARCHITECTUR
 | ai_call | 240 | Part of std/ai: a request sent, waited for within its time, and sent again after errors that pass |
 | ai_read | 400 | Part of std/ai: an answer put together from the pieces in which it comes, in both forms |
 | ai_send | 230 | Part of std/ai: messages and tools, and the text of a request in both forms |
-| app | 40 | One project that is a server, a page and an app for phones |
-| app_accounts | 110 | Part of std/app: accounts with a name and a password, and the sessions of the devices |
+| app | 90 | One project that is a server, a page and an app for phones |
+| app_accounts | 120 | Part of std/app: accounts with a name and a password, and the sessions of the devices |
 | app_files | 130 | Part of std/app: the page around a program, its look, and what makes it start without a network |
-| app_page | 550 | Part of std/app: the side of the page |
-| app_serve | 400 | Part of std/app: the side of the server: accounts, the files of the page, and the functions for it |
+| app_later | 130 | Part of std/app: changes that wait for a connection. app_later writes a change on the device and sends it when it can |
+| app_page | 570 | Part of std/app: the side of the page |
+| app_serve | 440 | Part of std/app: the side of the server: accounts, the files of the page, and the functions for it |
+| app_view | 70 | Part of std/app: what the user sees around the page of a program: the form for signing in, the head, and the words at the bottom |
 | app_wires | 20 | Part of std/app: the way to std/app.js, which the loader of a page with std/app has |
 | args | 280 | Command-line arguments as a struct or an enum, read by the usage text that --help prints |
 | big | 220 | Whole numbers of any size, and exact fractions |

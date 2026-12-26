@@ -23,6 +23,8 @@ struct App {
 	dir str
 	// nobody can make an account: only app_add_user does
 	closed bool
+	// what std/app says in another language
+	words AppWords
 	// The settings of std/web; web_setup() without them.
 	web ?Web
 }
@@ -42,6 +44,7 @@ const __APP_KEPT_MS = 600000
 
 struct __AppDoor {
 	name str
+	words AppWords
 	dir str
 	closed bool
 	web Web
@@ -68,6 +71,11 @@ const __APP_SAID = 2
 const __APP_GONE_AWAY = 3
 const __APP_END = 4
 
+// The last change of a page that waited. Those of the newest pages of a user are kept.
+struct __AppChange { id int  user int  key str  last int  made int }
+
+const __APP_PAGES = 1000
+
 // A page that is open.
 struct __AppSeat {
 	ws Ws
@@ -92,6 +100,7 @@ struct __AppPast {
 
 struct __AppHost {
 	db Db
+	words AppWords
 	fns []str
 	seats map[int]__AppSeat
 	pasts map[str]__AppPast
@@ -121,10 +130,10 @@ fn app_serve[T](app App, api fn(AppUser) T) ! {
 	if w.max_age == 0 { w.max_age = __APP_DAYS * 86400 }
 	if w.csp == "" { w.csp = app_csp() }
 	jobs := make(chan __AppJob, 64)
-	d := __AppDoor{name: when(app.name != "", app.name) or "App", dir: w.files, closed: app.closed, web: w, db: db, jobs: jobs, shape: __app_shape[T](), run: hex_encode(random_bytes(8))}
+	d := __AppDoor{words: app.words, name: when(app.name != "", app.name) or "App", dir: w.files, closed: app.closed, web: w, db: db, jobs: jobs, shape: __app_shape[T](), run: hex_encode(random_bytes(8))}
 	failed := make(chan str, 1)
 	spawn(__app_listen, when(app.port > 0, app.port) or 8080, d, failed)
-	h := __AppHost{db: db, commits: __app_commits(db)}
+	h := __AppHost{db: db, words: app.words, commits: __app_commits(db)}
 	while true {
 		job := recv(jobs, __app_pause(h)) catch e {
 			__app_round[T](h, api)
@@ -169,10 +178,10 @@ fn __app_door(req Request, d __AppDoor) !Response {
 		who := __app_visit(d.db, c)?
 		return web_text(c, 200, "${c.csrf}\n${who.user.id}\n${who.user.name}")
 	}
-	if route(c, "POST", "/app/login") { return __app_login(d.db, c)? }
+	if route(c, "POST", "/app/login") { return __app_login(d.db, d.words, c)? }
 	if route(c, "POST", "/app/join") {
-		if d.closed { return web_text(c, 403, "Ask the owner of this site for an account.") }
-		return __app_join(d.db, c)?
+		if d.closed { return web_text(c, 403, __app_word(d.words.closed, "Ask the owner of this site for an account.")) }
+		return __app_join(d.db, d.words, c)?
 	}
 	if route(c, "POST", "/app/logout") { return __app_logout(d.db, c)? }
 	if route(c, "GET", "/app/wire") {
@@ -203,6 +212,7 @@ fn __app_talk(ws Ws, t __AppTalk) ! {
 	__wire_put_str(hello, when(hash != __wire_hash(t.shape), t.shape) or "")
 	__wire_put_str(hello, t.run)
 	__wire_put_int(hello, t.who.until)
+	__wire_put_int(hello, t.who.user.id)
 	ws_send_binary(ws, __as_str(hello))?
 	job := __AppJob{seat: __ws_core(ws), kind: __APP_OPEN, ws: Ws{req: Request{}, link: ws.link}, who: t.who, client: client, done: make(chan int)}
 	send(t.jobs, job)
@@ -258,6 +268,15 @@ fn __app_said[T](h __AppHost, api fn(AppUser) T, seat int, s __AppSeat, m str) !
 		__app_dismiss(h, seat, __APP_OVER, "signed out")
 		return
 	}
+	if kind == __APP_LATER {
+		page := __wire_get_str(r)?
+		if len(page) > 64 || id < 1 { fail "a change without its page" }
+		f := __wire_get_size(r)?
+		out := __app_run[T](h, api, s.who.user, f, m[r.at..], __APP_SAVED, id, page)
+		if __app_commits(h.db) != h.commits { __app_ask_all[T](h, api, s) }
+		__app_tell(s, out)
+		return
+	}
 	more := __wire_get_size(r)?
 	f := __wire_get_size(r)?
 	if kind == __APP_LIVE {
@@ -277,7 +296,7 @@ fn __app_said[T](h __AppHost, api fn(AppUser) T, seat int, s __AppSeat, m str) !
 		return
 	}
 	past.last = id
-	out := __app_run[T](h, api, s.who.user, f, m[r.at..], __APP_DONE, id)
+	out := __app_run[T](h, api, s.who.user, f, m[r.at..], __APP_DONE, id, "")
 	if len(past.answers) >= __APP_KEPT { delete(past.answers, keys(past.answers)[0]) }
 	if len(out) <= __APP_KEPT_BYTES { past.answers[id] = str(out) }
 	// Whoever changed something sees it before he hears that it was done.
@@ -285,19 +304,25 @@ fn __app_said[T](h __AppHost, api fn(AppUser) T, seat int, s __AppSeat, m str) !
 	__app_tell(s, out)
 }
 
-// Runs function f for a user: the message with its result or its error.
-fn __app_run[T](h __AppHost, api fn(AppUser) T, user AppUser, f int, args str, kind int, id int) []byte {
+// Runs function f for a user: the message with its result or its error. A change that waited comes from `page`, and is
+// done once for its number.
+fn __app_run[T](h __AppHost, api fn(AppUser) T, user AppUser, f int, args str, kind int, id int, page str) []byte {
 	why := [""]
-	c := __WireCall{args: __WireIn{data: args, most: __APP_VALUES, pay: n => __app_pay(n)?}, out: __wire_head(kind, id), id: id, say: m => __app_pay(1)?, room: wait => 0, left: {}}
+	large := __app_word(h.words.large, "This is too large.")
+	c := __WireCall{args: __WireIn{data: args, most: __APP_VALUES, pay: n => __app_pay(n, large)?}, out: __wire_head(kind, id), id: id, say: m => __app_pay(1, large)?, room: wait => 0, left: {}}
 	attempt(() => {
 		mine := api(user)
-		work := fn() !bool { return __app_one[T](mine, f, c)? }
-		if kind == __APP_DONE { db_transaction(h.db, work) catch e { why[0] = e } } else { db_snapshot(h.db, work) catch e { why[0] = e } }
+		work := fn() !bool {
+			if page != "" && !__app_first(h.db, user, page, id)? { return true }
+			return __app_one[T](mine, f, c)?
+		}
+		if kind != __APP_NOW { db_transaction(h.db, work) catch e { why[0] = e } } else { db_snapshot(h.db, work) catch e { why[0] = e } }
 		return true
 	}) catch e {
 		__eprint("app: function ${f + 1} of the interface: ${e}\n")
-		why[0] = "The server stopped this with an error."
+		why[0] = __app_word(h.words.stopped, "The server stopped this with an error.")
 	}
+	if why[0] == "" && page != "" { return __wire_head(kind, id) }
 	if why[0] == "" { return c.out }
 	out := __wire_head(kind + 1, id)
 	__wire_put_str(out, why[0])
@@ -312,9 +337,24 @@ fn __app_one[T](mine T, f int, c __WireCall) !bool {
 	return true
 }
 
+// Whether change `no` of a page is there for the first time; from now on it is not. Part of the transaction of the change.
+fn __app_first(db Db, user AppUser, page str, no int) !bool {
+	key := "${user.id} ${page}"
+	now := unix_time()
+	for old in db_select_as[__AppChange](db, Query{table: "app_changes", where: "key", eq: key})? {
+		if no <= old.last { return false }
+		db_update(db, "app_changes", old.id, {"last": str(no)})?
+		return true
+	}
+	mine := db_select_as[__AppChange](db, Query{table: "app_changes", where: "user", eq: str(user.id)})?
+	if len(mine) >= __APP_PAGES { db_remove(db, "app_changes", mine[0].id)? }
+	db_insert(db, "app_changes", __AppChange{user: user.id, key: key, last: no, made: now})?
+	return true
+}
+
 // The values of a call have room for __APP_VALUES bytes, and there is no more.
-fn __app_pay(n int) ! {
-	if n > 0 { fail "This is too large." }
+fn __app_pay(n int, why str) ! {
+	if n > 0 { fail why }
 }
 
 fn __app_tell(s __AppSeat, m []byte) { ws_send_binary(s.ws, __as_str(m)) catch e { } }
@@ -383,7 +423,7 @@ fn __app_ask_one[T](h __AppHost, api fn(AppUser) T, s __AppSeat, id int) {
 		h.known = {}
 		h.known_at = commits
 	}
-	if !has(h.known, key) { h.known[key] = str(__app_run[T](h, api, s.who.user, q.f, q.args, __APP_NOW, 0)) }
+	if !has(h.known, key) { h.known[key] = str(__app_run[T](h, api, s.who.user, q.f, q.args, __APP_NOW, 0, "")) }
 	a := h.known[key]
 	if q.last == a { return }
 	q.last = a

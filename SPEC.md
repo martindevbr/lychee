@@ -461,7 +461,7 @@ fn main() {                                            // page/page.lych, with s
 }
 ```
 
-In the view `onclick=${() => app_do(() => api.add(s.text)?)}`; `app_then(() => api.add(t)?, () => { s.text = "" })`; `app_ask(() => f()?, got)`. The text of `fail` in a function is shown to the user. Functions run one after another, each in a transaction: slow work goes to a thread that writes its result into the database. Classes that have a look: `bar rows card soft done`, `button.quiet`. Fields may be added to shared.lych, not changed: phones have older apps.
+In the view `onclick=${() => app_do(() => api.add(s.text)?)}`, or `app_later("Add ${s.text}", () => ...)` for a change that waits when there is no connection; `app_then(() => api.add(t)?, () => { s.text = "" })`; `app_ask(() => f()?, got)`. The text of `fail` in a function is shown to the user. Functions run one after another, each in a transaction: slow work goes to a thread that writes its result into the database. Classes that have a look: `bar rows card soft done`, `button.quiet`. Take money as text (`dec_parse`, `dec_text`). Another language: `AppWords`. Fields may be added to shared.lych, not changed: phones have older apps.
 
 ### std/oauth
 
