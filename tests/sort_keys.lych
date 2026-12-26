@@ -64,6 +64,9 @@ fn all_ways(n int, most int, nan bool) {
 	assert ids(ys) == not_seen(xs, (a, b) => len(a.name) < len(b.name))
 	// These look alike and are something else.
 	ys = xs[..]
+	sort(ys, (a, b) => len(a.name) < len(b.name) || (a.name == b.name && a.id > b.id))
+	assert ids(ys) == not_seen(xs, (a, b) => len(a.name) < len(b.name) || (a.name == b.name && a.id > b.id))
+	ys = xs[..]
 	sort(ys, (a, b) => {
 		if a.name != b.name { return a.in.n < b.in.n }
 		return a.id > b.id
