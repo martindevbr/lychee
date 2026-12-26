@@ -2,11 +2,11 @@
 
 import "../tree"
 
-fn te_at(k tree.Tk, ty int, pos int) tree.TE {
+fn te_at(k tree.Tk, ty, pos int) tree.TE {
 	return tree.TE{k: k, ty: ty, pos: pos}
 }
 
-fn te_int(v int, pos int) tree.TE {
+fn te_int(v, pos int) tree.TE {
 	return tree.TE{k: tree.TeInt(v), ty: tree.TY_INT, pos: pos}
 }
 
@@ -14,7 +14,7 @@ fn te_str(s str, pos int) tree.TE {
 	return tree.TE{k: tree.TeStr(s), ty: tree.TY_STR, pos: pos}
 }
 
-fn te_call(name str, args []tree.TE, ty int, pos int) tree.TE {
+fn te_call(name str, args []tree.TE, ty, pos int) tree.TE {
 	return tree.TE{k: tree.TeCall(name, args), ty: ty, pos: pos}
 }
 
@@ -24,7 +24,7 @@ fn te_bad() tree.TE {
 
 // A chain of joins becomes one call of up to seven parts, texts and ints: "${name}: ${n}" is
 // __cat3(4, name, ": ", n), where bit 2 says that part 2 is an int.
-fn te_concat(a tree.TE, b tree.TE, pos int) tree.TE {
+fn te_concat(a, b tree.TE, pos int) tree.TE {
 	parts := _parts(a)
 	if len(parts) > 6 { parts = [a] }
 	append(parts, b)
@@ -85,7 +85,7 @@ fn _int_of(e tree.TE) ?tree.TE {
 }
 
 // One join as its own call: println of several values and the messages of assertions.
-fn te_join(a tree.TE, b tree.TE, pos int) tree.TE {
+fn te_join(a, b tree.TE, pos int) tree.TE {
 	return te_call("__concat", [a, b], tree.TY_STR, pos)
 }
 

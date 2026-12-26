@@ -24,7 +24,7 @@ fn usable() bool {
 }
 
 // Makes a root and a server certificate for localhost in dir, with the given key options.
-fn make_certs(dir str, leaf_key str) ! {
+fn make_certs(dir, leaf_key str) ! {
 	steps := [
 		"mkdir -p ${dir}",
 		"openssl req -x509 -newkey ec -pkeyopt ec_paramgen_curve:P-256 -nodes -keyout ${dir}/ca.key -out ${dir}/ca.pem -days 2 -subj /CN=LycheeTestRoot",
@@ -39,7 +39,7 @@ fn make_certs(dir str, leaf_key str) ! {
 }
 
 // Runs the client copy; the result is its output, "status length" or the error.
-fn fetch(dir str, url str) !RunResult {
+fn fetch(dir, url str) !RunResult {
 	pre := ""
 	if dir != "" { pre = "SSL_CERT_FILE=${dir}/ca.pem " }
 	return run("${pre}\"${exe_path()}\" get ${url}")
@@ -54,7 +54,7 @@ fn free_port() !int {
 	return port
 }
 
-fn serve_and_check(leaf_key str, suite str) ! {
+fn serve_and_check(leaf_key, suite str) ! {
 	dir := "/tmp/lychee-tls-${random(1000000000)}"
 	make_certs(dir, leaf_key)?
 	check_with(dir, "${leaf_key} ${suite}", "-tls1_3 -ciphersuites ${suite}")?
@@ -63,7 +63,7 @@ fn serve_and_check(leaf_key str, suite str) ! {
 
 // A server with these options and the certificate in dir: the client gets its page, and refuses
 // another name and an unknown authority.
-fn check_with(dir str, what str, options str) ! {
+fn check_with(dir, what, options str) ! {
 	port := 0
 	server := 0
 	url := ""
@@ -101,7 +101,7 @@ test "P-384 server key (ECDSA signature), ChaCha20-Poly1305" {
 // ---- TLS 1.2, for servers that know no better ----
 
 // Every cipher with every curve, for one kind of key.
-fn older(leaf_key str, kind str) ! {
+fn older(leaf_key, kind str) ! {
 	if !usable() { return }
 	dir := "/tmp/lychee-tls-${random(1000000000)}"
 	make_certs(dir, leaf_key)?

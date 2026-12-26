@@ -10,7 +10,7 @@ const FLOATS = "xs []float, ys []float, zs []float"
 
 struct Loops { bytes []str  ints []str  floats []str }
 
-fn _add(to []str, kind str, params str, result str, body []str) {
+fn _add(to []str, kind, params, result str, body []str) {
 	append(to, "fn ${kind}${len(to)}(${params}) ${result} {\n${join(map(body, x => "\t" + x), "\n")}\n}")
 }
 
@@ -36,7 +36,7 @@ fn _add_bytes(to []str) {
 	}
 }
 
-fn _each(to []str, kind str, params str, e str, result str, zero str) {
+fn _each(to []str, kind, params, e, result, zero str) {
 	_add(to, kind, params, result, ["for i in 0..len(xs) {", "\tx := xs[i]", "\ty := ys[i]", "\tzs[i] = ${e}", "}", "return ${zero}"])
 }
 
@@ -64,7 +64,7 @@ fn pair_loops() Loops {
 	return l
 }
 
-fn _calls(out []str, funcs []str, base int, args str, bits bool) {
+fn _calls(out, funcs []str, base int, args str, bits bool) {
 	for k, f in funcs {
 		call := "${f[3..find(f, "(")]}(${args})"
 		if bits { call = "bits(${call})" }

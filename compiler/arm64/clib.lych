@@ -26,7 +26,7 @@ fn ac_narrow(a native.Asm, d int) { w(a, _DS | (d << 5) | d) }
 fn ac_widen(a native.Asm, d int) { w(a, _SD | (d << 5) | d) }
 
 // Register r gets the address of a place in the zeroed memory.
-fn ac_zeros(a native.Asm, r int, at int) {
+fn ac_zeros(a native.Asm, r, at int) {
 	native.data_ref(a, len(a.code), native.ZEROS + at)
 	address(a, r)
 }
@@ -37,7 +37,7 @@ fn ac_call(a native.Asm, f int) {
 	w(a, 0x94000000)
 }
 
-fn ac_label_address(a native.Asm, r int, l int) {
+fn ac_label_address(a native.Asm, r, l int) {
 	ref(a, l)
 	w(a, 0x10000000 | r)
 }
@@ -149,7 +149,7 @@ fn am_ways(g native.Gen) {
 
 // As x64.sysv_way: a thread that the program did not start has no globals, and ends it; no recover point beyond the
 // frames of C is in reach.
-fn ac_way(g native.Gen, f int, wide int) native.Asm {
+fn ac_way(g native.Gen, f, wide int) native.Asm {
 	a := native.asm()
 	fun := g.p.cx.prog.funcs[f]
 	n := len(fun.ptys)

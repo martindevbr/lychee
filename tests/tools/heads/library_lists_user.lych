@@ -1,12 +1,12 @@
 // A program that calls the library of tests/tools/library_lists.lych as a program in C would: with addresses.
 
 extern "lists.dll|liblists.so" fn total(xs ptr, n int) float
-extern "lists.dll|liblists.so" "total" fn total_at(xs int, n int) float
+extern "lists.dll|liblists.so" "total" fn total_at(xs, n int) float
 extern "lists.dll|liblists.so" fn scale(xs ptr, n int, k float)
-extern "lists.dll|liblists.so" fn grown(xs ptr, n int, m int, size ptr) int
+extern "lists.dll|liblists.so" fn grown(xs ptr, n, m int, size ptr) int
 extern "lists.dll|liblists.so" fn order(xs ptr, n int)
 extern "lists.dll|liblists.so" fn dot(a ptr, a_n int, b ptr, b_n int) float
-extern "lists.dll|liblists.so" fn beyond(xs ptr, n int, m int) int
+extern "lists.dll|liblists.so" fn beyond(xs ptr, n, m int) int
 extern "lists.dll|liblists.so" fn threads(xs ptr, n int) int
 extern "lists.dll|liblists.so" fn held(xs ptr, n int) int
 extern "lists.dll|liblists.so" fn moved(p ptr, dx float) int
@@ -18,7 +18,7 @@ extern "lists.dll|liblists.so" fn made(n int, size ptr) int
 extern "lists.dll|liblists.so" fn lists_error() int
 extern "lists.dll|liblists.so" fn lists_free(p int)
 extern "msvcrt.dll|libc.so.6" fn strlen(p int) int
-extern "msvcrt.dll|libc.so.6" fn memcpy(to ptr, from int, n int) int
+extern "msvcrt.dll|libc.so.6" fn memcpy(to ptr, from, n int) int
 extern "msvcrt.dll|libc.so.6" "memcpy" fn copy_to(to int, from ptr, n int) int
 extern "msvcrt.dll|libc.so.6" fn malloc(n int) int
 
@@ -35,7 +35,7 @@ fn problem() str {
 	return split(text(p), "\n")[0]
 }
 
-fn ints(p int, n int) []int {
+fn ints(p, n int) []int {
 	out := make([]int, n)
 	if n > 0 { memcpy(out, p, n * 8) }
 	return out
@@ -49,7 +49,7 @@ fn put(s str) int {
 }
 
 // x, y, seen, name, note and n of the struct Point in C.
-fn point(x int, seen int, name int, note int, n int) []int { return [x, 0, seen, name, note, n] }
+fn point(x, seen, name, note, n int) []int { return [x, 0, seen, name, note, n] }
 
 fn show(p int) str {
 	w := ints(p, 6)

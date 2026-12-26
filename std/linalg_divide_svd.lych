@@ -8,7 +8,7 @@
 //
 // The row in the middle is taken out. What is above it and below it are two problems of the same
 // form, and in the basis of their vectors the matrix is diagonal but for that row.
-fn __la_conquer_svd(d []float, e []float, lo int, n int, u Mat, v Mat) ! {
+fn __la_conquer_svd(d, e []float, lo, n int, u, v Mat) ! {
 	if n <= __LA_DIVIDE {
 		__la_small_svd(d, e, lo, n, u, v)?
 		return
@@ -36,7 +36,7 @@ fn __la_conquer_svd(d []float, e []float, lo int, n int, u Mat, v Mat) ! {
 // The matrix with z as row half and d as the diagonal beside it, where d[lo + half] is 0. Its
 // singular values are the roots of 1 + sum(z[i]^2 / (d[i]^2 - x)). Squaring d changes it by no more
 // than a rounding, and from there on nothing cancels.
-fn __la_join_svd(d []float, z []float, lo int, half int, n int, u Mat, v Mat) ! {
+fn __la_join_svd(d, z []float, lo, half, n int, u, v Mat) ! {
 	order := make([]int, n)
 	for i in 0..n { order[i] = i }
 	d[lo + half] = -1.0
@@ -126,7 +126,7 @@ fn __la_join_svd(d []float, z []float, lo int, half int, n int, u Mat, v Mat) ! 
 }
 
 // The same for few rows, by the QR method.
-fn __la_small_svd(d []float, e []float, lo int, n int, u Mat, v Mat) ! {
+fn __la_small_svd(d, e []float, lo, n int, u, v Mat) ! {
 	a := d[lo..lo + n]
 	b := e[lo..lo + n]
 	m := n + 1

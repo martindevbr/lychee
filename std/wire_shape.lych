@@ -218,13 +218,13 @@ struct __WireFit {
 
 // What keeps a caller with the types `caller` from using a program that offers `offer`. new_offer: the
 // program that offers is the newer one, for which the advice is.
-fn __wire_fits(offer __WireShape, caller __WireShape, new_offer bool) []__WireMisfit {
+fn __wire_fits(offer, caller __WireShape, new_offer bool) []__WireMisfit {
 	f := __WireFit{w: offer, r: caller, news: !new_offer, seen: {}, out: []}
 	__wire_fit(f, __WireTy{k: __WIRE_NAMED, name: offer.root}, __WireTy{k: __WIRE_NAMED, name: caller.root}, caller.root)
 	return f.out
 }
 
-fn __wire_bad(f __WireFit, place str, why str, fix str) {
+fn __wire_bad(f __WireFit, place, why, fix str) {
 	for m in f.out {
 		if m.place == place { return }
 	}
@@ -251,7 +251,7 @@ fn __wire_other(f __WireFit) str {
 	return "and give the new values in a field of another name"
 }
 
-fn __wire_fit(f __WireFit, w __WireTy, r __WireTy, place str) {
+fn __wire_fit(f __WireFit, w, r __WireTy, place str) {
 	if w.k == __WIRE_NAMED && r.k == __WIRE_NAMED {
 		__wire_named(f, w, r, place)
 		return
@@ -287,7 +287,7 @@ fn __wire_fit(f __WireFit, w __WireTy, r __WireTy, place str) {
 }
 
 // w is the function as it is offered, r as it is called.
-fn __wire_func(f __WireFit, w __WireTy, r __WireTy, place str) {
+fn __wire_func(f __WireFit, w, r __WireTy, place str) {
 	n := len(w.of) - 1
 	m := len(r.of) - 1
 	back := __wire_flip(f)
@@ -309,7 +309,7 @@ fn __wire_func(f __WireFit, w __WireTy, r __WireTy, place str) {
 	__wire_fit(f, a, b, "${place}, result")
 }
 
-fn __wire_named(f __WireFit, w __WireTy, r __WireTy, place str) {
+fn __wire_named(f __WireFit, w, r __WireTy, place str) {
 	key := "${f.news} ${w.name} ${r.name}"
 	if has(f.seen, key) { return }
 	f.seen[key] = true

@@ -66,12 +66,12 @@ struct RdInst {
 }
 
 // The bits from hi to lo of an instruction.
-fn _bits(w int, hi int, lo int) int {
+fn _bits(w, hi, lo int) int {
 	return (w >> lo) & ((1 << (hi - lo + 1)) - 1)
 }
 
 // A number of n bits with a sign.
-fn _signed(v int, n int) int {
+fn _signed(v, n int) int {
 	return (v << (64 - n)) >> (64 - n)
 }
 
@@ -132,7 +132,7 @@ fn rd_word(w int) RdInst {
 	return i
 }
 
-fn _made(op int, rd int, rs1 int, rs2 int, imm int) RdInst {
+fn _made(op, rd, rs1, rs2, imm int) RdInst {
 	return RdInst{op: op, rd: rd, rs1: rs1, rs2: rs2, imm: imm, size: 2}
 }
 

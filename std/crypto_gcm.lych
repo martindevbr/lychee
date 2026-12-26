@@ -4,8 +4,8 @@
 
 // Placeholders for machine code; see __cpu in the prelude.
 fn __aes_ctr_hw(args int) { }
-fn __ghash_hw(y int, powers int, p int, n int) { }
-fn __gcm_key_hw(key int, rounds int, hw int, wide int) { }
+fn __ghash_hw(y, powers, p, n int) { }
+fn __gcm_key_hw(key, rounds, hw, wide int) { }
 fn __gcm_wide_hw(args int) { }
 
 // ---- AES and GCM ----
@@ -27,7 +27,7 @@ struct GcmKey {
 
 // Writes the round keys in 240 bytes and H to H^4 times x, 16 bytes each, to hw, and the 512
 // bytes of powers for the wide code to wide.
-fn __gcm_expand(key []byte, hw int, wide int) {
+fn __gcm_expand(key []byte, hw, wide int) {
 	__gcm_key_hw(__cr_p(key), len(key) / 4 + 6, hw, wide)
 }
 
@@ -61,7 +61,7 @@ fn __bits_rev(x int) int {
 
 // The low half of the product of x and y as polynomials over one bit. Each factor is cut in
 // four, with three zeros after each bit, where the carries of a multiplication end.
-fn __bits_mul(x int, y int) int {
+fn __bits_mul(x, y int) int {
 	m0 := 0x1111111111111111
 	m1 := 0x2222222222222222
 	m2 := 0x4444444444444444
@@ -81,7 +81,7 @@ fn __bits_mul(x int, y int) int {
 	return (z0 & m0) | (z1 & m1) | (z2 & m2) | (z3 & m3)
 }
 
-fn __shr(x int, n int) int {
+fn __shr(x, n int) int {
 	return (x >> n) & (__wsub(1 << (64 - n), 1))
 }
 
@@ -118,7 +118,7 @@ fn __ghash(g GcmKey, y []int, p int) {
 
 // The next three are for processors without the AES instructions.
 // GHASH over n bytes at p, the last block filled with zeros.
-fn __ghash_padded(g GcmKey, y []int, p int, n int) {
+fn __ghash_padded(g GcmKey, y []int, p, n int) {
 	full := n / 16
 	rest := n - full * 16
 	b := make([]byte, 16)
@@ -128,7 +128,7 @@ fn __ghash_padded(g GcmKey, y []int, p int, n int) {
 }
 
 // Counter mode from the block after j0: XORs n bytes from src into dst.
-fn __gcm_ctr(g GcmKey, j0 []byte, src int, dst int, n int) {
+fn __gcm_ctr(g GcmKey, j0 []byte, src, dst, n int) {
 	ctr := j0[..]
 	ks := make([]byte, 64)
 	cp := __cr_p(ctr)
@@ -156,7 +156,7 @@ fn __gcm_ctr(g GcmKey, j0 []byte, src int, dst int, n int) {
 }
 
 // The tag over aad and the ciphertext at c.
-fn __gcm_tag(g GcmKey, j0 []byte, aad []byte, c int, n int) []byte {
+fn __gcm_tag(g GcmKey, j0, aad []byte, c, n int) []byte {
 	y := make([]int, 2)
 	__ghash_padded(g, y, __cr_p(aad), len(aad))
 	__ghash_padded(g, y, c, n)
@@ -181,7 +181,7 @@ fn __gcm_j0(nonce []byte) []byte {
 	return j0
 }
 
-fn __gcm_seal(g GcmKey, nonce []byte, aad []byte, plain []byte) []byte {
+fn __gcm_seal(g GcmKey, nonce, aad, plain []byte) []byte {
 	n := len(plain)
 	j0 := __gcm_j0(nonce)
 	out := __mk_unset(n + 16)
@@ -197,7 +197,7 @@ fn __gcm_seal(g GcmKey, nonce []byte, aad []byte, plain []byte) []byte {
 	return out
 }
 
-fn __gcm_open(g GcmKey, nonce []byte, aad []byte, sealed []byte) ![]byte {
+fn __gcm_open(g GcmKey, nonce, aad, sealed []byte) ![]byte {
 	if len(sealed) < 16 { fail "message too short" }
 	n := len(sealed) - 16
 	j0 := __gcm_j0(nonce)
@@ -221,7 +221,7 @@ fn __gcm_open(g GcmKey, nonce []byte, aad []byte, sealed []byte) ![]byte {
 // AES-GCM on raw memory with the AES instructions, also for std/tls13: hw and wide are what
 // __gcm_expand wrote. Encrypts or decrypts n bytes from src to dst, which may be the same place,
 // and writes the tag over aad and the ciphertext to tag. The caller compares it when decrypting.
-fn __gcm_raw(hw int, wide int, rounds int, nonce int, aad int, an int, src int, dst int, n int, tag int, seal bool) {
+fn __gcm_raw(hw, wide, rounds, nonce, aad, an, src, dst, n, tag int, seal bool) {
 	room := make([]byte, 64)
 	cp := __cr_p(room)
 	ek := cp + 16
@@ -291,7 +291,7 @@ fn __gcm_raw(hw int, wide int, rounds int, nonce int, aad int, an int, src int, 
 }
 
 // The counter of a block, after the 12 bytes of the nonce at cp.
-fn __gcm_count(cp int, c int) {
+fn __gcm_count(cp, c int) {
 	__stb(cp + 12, (c >> 24) & 255)
 	__stb(cp + 13, (c >> 16) & 255)
 	__stb(cp + 14, (c >> 8) & 255)
@@ -299,11 +299,11 @@ fn __gcm_count(cp int, c int) {
 }
 
 // Encrypts with AES-GCM (a 16- or 32-byte key, a 12-byte nonce): ciphertext, then the tag.
-fn aes_gcm_seal(key []byte, nonce []byte, aad []byte, plain []byte) []byte {
+fn aes_gcm_seal(key, nonce, aad, plain []byte) []byte {
 	return __gcm_seal(__gcm_key(key), nonce, aad, plain)
 }
 
 // Checks the tag and decrypts. Fails when the data or the tag were changed.
-fn aes_gcm_open(key []byte, nonce []byte, aad []byte, sealed []byte) ![]byte {
+fn aes_gcm_open(key, nonce, aad, sealed []byte) ![]byte {
 	return __gcm_open(__gcm_key(key), nonce, aad, sealed)
 }

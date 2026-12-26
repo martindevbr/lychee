@@ -6,7 +6,7 @@
 //   js_on("setInterval(() => back(''), 1000)", [], _ => tick(state))
 //   js_on("fetch(a[0]).then(r => r.text()).then(back)", ["/tasks"], text => show(text))
 
-extern "lychee" "run" fn __js_run(code ptr, size ptr, args ptr, count ptr, entry ptr, handler ptr) i32
+extern "lychee" "run" fn __js_run(code, size, args, count, entry, handler ptr) i32
 extern "lychee" "take" fn __js_take(p ptr)
 
 // The functions given to js_on. They stay for the life of the program.
@@ -23,7 +23,7 @@ fn __js_answer(n int) str {
 }
 
 // JavaScript calls this, with the number of the function and the size of the text.
-fn __js_back(handler int, n int) {
+fn __js_back(handler, n int) {
 	text := __js_answer(n)
 	if fns := __js_fns {
 		f := fns[handler]
@@ -32,7 +32,7 @@ fn __js_back(handler int, n int) {
 	flush()
 }
 
-fn __js_call(code str, args []str, entry int, handler int) str {
+fn __js_call(code str, args []str, entry, handler int) str {
 	// What was printed so far comes out before what the JavaScript code does.
 	flush()
 	list := make([]int, 0)

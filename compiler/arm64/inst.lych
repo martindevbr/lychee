@@ -7,7 +7,7 @@ import "../opt"
 
 // Emits one instruction. pos is its position in the intervals, next the block placed after
 // this one, or -1.
-fn inst(e Emit, i ir.Inst, pos int, next int) {
+fn inst(e Emit, i ir.Inst, pos, next int) {
 	a := e.a
 	op := i.op
 	if op == ir.IR_MOV {
@@ -100,7 +100,7 @@ fn inst(e Emit, i ir.Inst, pos int, next int) {
 	}
 }
 
-fn inst_mov(e Emit, d int, v int) {
+fn inst_mov(e Emit, d, v int) {
 	l := e.al.loc[d]
 	if l < 0 { return }
 	if l < AR_FLOAT {
@@ -239,7 +239,7 @@ fn inst_call(e Emit, i ir.Inst) {
 }
 
 // A result of a call, in register r: stored in its home, or added to the set of writes.
-fn result(e Emit, v int, r int) {
+fn result(e Emit, v, r int) {
 	l := e.al.loc[v]
 	if l >= 0 && l < AR_FLOAT { move_from(e, l, native.XS_REG, r) } else { fin(e, v, r) }
 }
@@ -345,7 +345,7 @@ fn bin(e Emit, i ir.Inst) {
 }
 
 // Plain + - * & | ^ into rd.
-fn arith(e Emit, op int, rd int, x int, y int) {
+fn arith(e Emit, op, rd, x, y int) {
 	a := e.a
 	if op != ir.IB_SUB && !ir.is_reg(x) {
 		t := x
@@ -382,7 +382,7 @@ fn arith(e Emit, op int, rd int, x int, y int) {
 }
 
 // `+ - *` that stop the program when the signed result does not fit.
-fn checked(e Emit, op int, place int, d int, x int, y int) {
+fn checked(e Emit, op, place, d, x, y int) {
 	a := e.a
 	if op != ir.IB_SUB && !ir.is_reg(x) {
 		t := x
@@ -415,7 +415,7 @@ fn checked(e Emit, op int, place int, d int, x int, y int) {
 }
 
 // To the overflow stub of the place when the condition holds.
-fn overflow(e Emit, cond int, place int) {
+fn overflow(e Emit, cond, place int) {
 	far := e.reach == AR_FAR
 	if e.g.ovf_log < 0 {
 		bcond(e.a, cond, far, trap_entry(e, e.g.ovf_msg, place))
@@ -429,7 +429,7 @@ fn overflow(e Emit, cond int, place int) {
 }
 
 // The label of the stub that stops the program with this message and place, as x64.trap_entry.
-fn trap_entry(e Emit, msg int, place int) int {
+fn trap_entry(e Emit, msg, place int) int {
 	both := (msg << 32) | ir.place(place)
 	tail := e.tails[both] or -1
 	if tail < 0 {
@@ -458,7 +458,7 @@ fn float_cmp(e Emit, i ir.Inst) int {
 	return "\x00\x01\x04\x09\x0C\x0A"[i.x]
 }
 
-fn float_branch(e Emit, i ir.Inst, yes int, no int, next int) {
+fn float_branch(e Emit, i ir.Inst, yes, no, next int) {
 	far := e.reach == AR_FAR
 	cond := float_cmp(e, i)
 	if yes == next {

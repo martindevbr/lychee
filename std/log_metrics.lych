@@ -70,7 +70,7 @@ fn __log_table() int {
 }
 
 // The entry of a series, made when it is new; 0 when there are too many. `labels` is JSON.
-fn __log_entry(kind str, name str, labels str) int {
+fn __log_entry(kind, name, labels str) int {
 	given := "${kind}${name}\n${labels}"
 	known := __log_known or {}
 	if has(known, given) { return known[given] }
@@ -265,7 +265,7 @@ global __log_told int
 // is the text of the last one. A handler that keeps nothing gives 0.
 // Every path that keeps some is counted by itself, with a `*` for each part that has a digit or
 // is long, since these are often numbers of something.
-fn __log_left(path int, n int) int {
+fn __log_left(path, n int) int {
 	t := __ld(__proc_block() + 2352)
 	live := __live
 	if live - __log_told > 63 || __log_told - live > 63 {

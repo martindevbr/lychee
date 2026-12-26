@@ -42,11 +42,11 @@ fn why_text(src str) str {
 }
 
 // A site with one more field in its state, more functions, and a handler that also does `does`.
-fn site(field str, more str, does str) str {
+fn site(field, more, does str) str {
 	return "${HEAD}struct App {\n\tweb Web\n\tdb Db\n\t${field}\n}\n${more}\nfn handle(req Request, app App) !Response {\n\tc := web(req, app.web)\n\tif r := c.stop { return r }\n\t${does}\n\treturn web_text(c, 200, \"ok\")\n}\n${SERVE}"
 }
 
-fn expect(what str, src str, want str) {
+fn expect(what, src, want str) {
 	got := why_text(src)
 	if got != want { println("${what}: got `${got}`, expected `${want}`") }
 	assert got == want

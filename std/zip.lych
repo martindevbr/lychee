@@ -12,7 +12,7 @@ import "std/zip_write"
 
 // Unpacks an archive into a directory, which is made when it is missing. Files that are there
 // already are replaced. It may give 1 GB in all; for more, open it with zip_open and set z.max.
-fn unzip(path str, dir str) ! {
+fn unzip(path, dir str) ! {
 	z := zip_open(path)?
 	zip_extract(z, dir) catch e {
 		zip_close(z)
@@ -22,7 +22,7 @@ fn unzip(path str, dir str) ! {
 }
 
 // Packs a directory with everything below it into a new archive. Links are left out.
-fn zip_dir(dir str, path str) ! {
+fn zip_dir(dir, path str) ! {
 	w := zip_create(path)?
 	__zip_tree(w, dir, "", full_path(path)?) catch e {
 		__zip_abandon(w)
@@ -31,7 +31,7 @@ fn zip_dir(dir str, path str) ! {
 	zip_finish(w)?
 }
 
-fn __zip_tree(w ZipWriter, dir str, prefix str, self str) ! {
+fn __zip_tree(w ZipWriter, dir, prefix, self str) ! {
 	names := list_dir(dir)?
 	here := full_path(dir)?
 	if len(names) == 0 && prefix != "" { zip_add(w, prefix, "")? }
@@ -48,7 +48,7 @@ fn __zip_tree(w ZipWriter, dir str, prefix str, self str) ! {
 	}
 }
 
-fn __zip_join(dir str, name str) str {
+fn __zip_join(dir, name str) str {
 	if os_name() == "windows" { return "${dir}\\${name}" }
 	if ends_with(dir, "/") { return dir + name }
 	return "${dir}/${name}"

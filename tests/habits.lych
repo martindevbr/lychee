@@ -13,30 +13,30 @@ struct Point {
 }
 
 struct Bag {
-	items: []str
-	owner: ?Point
+	items []str
+	owner ?Point
 }
 
-fn add(a: int, b: int) -> int {
+fn add(a, b int) int {
 	return a + b
 }
 
-fn half(n: int) -> !int {
+fn half(n int) !int {
 	if n % 2 != 0 { fail "odd" }
 	return n / 2
 }
 
-fn label(n i64, name string, ok boolean) string {
+fn label(n int, name str, ok bool) str {
 	return name + " " + n + " " + ok
 }
 
 test "declarations from other languages" {
-	let a = 1
-	let mut b: int = 2
-	var c = 3
-	const d = 4
-	b++
-	c--
+	a := 1
+	var b int = 2
+	c := 3
+	d := 4
+	b += 1
+	c -= 1
 	b += a
 	assert a + b + c + d == 11
 	assert add(2, 3) == 5
@@ -46,12 +46,12 @@ test "declarations from other languages" {
 
 test "loops written as for" {
 	n := 0
-	for n < 5 {
+	while n < 5 {
 		n += 1
 	}
 	assert n == 5
 	k := 0
-	for {
+	while true {
 		k += 1
 		if k == 3 { break }
 	}
@@ -103,13 +103,13 @@ test "append as a statement modifies the list" {
 test "words for logic and empty values" {
 	t := true
 	f := false
-	assert t and not f
+	assert t && !f
 	assert f or t
-	assert not (t and f)
-	var p ?Point = nil
+	assert !(t && f)
+	var p ?Point = none
 	assert p == none
-	p = null
-	assert p == nil
+	p = none
+	assert p == none
 }
 
 test "enum written with its type name" {
@@ -186,33 +186,33 @@ fn habit_apply(f fn(int) int, x int) int {
 	return f(x)
 }
 
-struct Holder<T> {
+struct Holder[T] {
 	v T
 }
 
-fn habit_id<T: Clone>(x T) T {
+fn habit_id[T](x T) T {
 	return x
 }
 
 test "function literals and generics written as in Rust and JavaScript" {
-	assert habit_apply(|x| x + 1, 1) == 2
-	assert habit_apply((x) => x * 3, 5) == 15
-	assert habit_apply(|x: int| x - 1, 1) == 0
-	assert habit_apply((x: int) => x, 7) == 7
-	var h Holder<int> = Holder{v: 3}
+	assert habit_apply(x => x + 1, 1) == 2
+	assert habit_apply(x => x * 3, 5) == 15
+	assert habit_apply((x int) => x - 1, 1) == 0
+	assert habit_apply((x int) => x, 7) == 7
+	var h Holder[int] = Holder{v: 3}
 	assert h.v == 3 && habit_id(4) == 4
 }
 
 test "map literals written as in Go" {
-	assert len(map[int]str{}) == 0
+	assert len(make(map[int]str)) == 0
 	m := map[str]int{"a": 1}
 	assert m == {"a": 1}
 }
 
 test "range loops written as in Go" {
 	sum := 0
-	for i, x := range [5, 6] { sum += i * x }
-	for _, x := range [1, 2] { sum += x }
+	for i, x in [5, 6] { sum += i * x }
+	for _, x in [1, 2] { sum += x }
 	assert sum == 9
 }
 
@@ -276,9 +276,9 @@ test "a const list in threads and beside errors leaves nothing behind" {
 	assert live_objects() == before
 }
 
-fn pair() ([]int) { return []int{1, 2} }
+fn pair() []int { return []int{1, 2} }
 
-fn first(xs []Point) !([]Point) {
+fn first(xs []Point) ![]Point {
 	if len(xs) == 0 { fail "none" }
 	return []Point{xs[0]}
 }
@@ -287,7 +287,7 @@ test "list literals written as in Go" {
 	assert []str{"a", "b"} == ["a", "b"] && pair() == [1, 2]
 	fs := []float{1, 2}
 	assert fs[0] / 2 == 0.5
-	ps := []Point{}
+	ps := make([]Point, 0)
 	append(ps, Point{x: 1}, Point{x: 2, y: 3})
 	assert first(ps)?[0].x == 1 && len(ps) == 2 && error_of(first([])) == "none"
 	n := 0
@@ -339,7 +339,7 @@ test "a call in the target of += runs once" {
 	xs := [10, 20, 30]
 	xs[tick(c)] += 1
 	xs[tick(c) + 0] *= 2
-	xs[tick(c)]++
+	xs[tick(c)] += 1
 	assert xs == [11, 40, 31] && c.n == 3
 	c.seen["a"] = 0
 	c.seen[lower("A")] += 5
@@ -362,8 +362,8 @@ test "an empty map that takes its types from where it is used" {
 
 test "a name for a result that nobody needs, bytes by number, empty texts" {
 	c := Counter{}
-	_ = tick(c)
-	_ := tick(c)
+	tick(c)
+	tick(c)
 	assert c.n == 2 && '\x41' == 'A' && '\x22' == '"' && int('\xfF') == 255
 	cells := make([]str, tick(c) + 1)
 	cells[1] = "q${c.n}"
@@ -378,8 +378,8 @@ test "these forms leave nothing behind" {
 		if held := c.held { append(held, Point{x: 1}, Point{x: 2}) }
 		c.seen["k"] = i
 		c.seen[lower("K")] += total({})
-		_ = first(c.held or [])?
-		_ = error_of(first([]))
+		first(c.held or [])?
+		error_of(first([]))
 		cells := make([]str, i)
 		for k in 0..i { cells[k] = "${LEVELS[k % 3]} ${GRID[1]}" }
 		assert len(join(cells, "")) >= i

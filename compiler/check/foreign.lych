@@ -112,7 +112,7 @@ fn _c_layout(c Ck, at map[str]PStruct, s PStruct, inside []str) ?CStruct {
 	return out
 }
 
-fn _c_up(n int, align int) int {
+fn _c_up(n, align int) int {
 	return (n + align - 1) / align * align
 }
 
@@ -281,7 +281,7 @@ struct CPlace {
 
 // Copies the structs into memory for C, and after the call back. As in C one struct has one address, also when it
 // stands in two arguments or inside of another one: the outer ones come first, and `seen` has the address of each.
-fn _c_places(c Ck, places []CPlace, before []byte, after []byte) {
+fn _c_places(c Ck, places []CPlace, before, after []byte) {
 	if len(places) == 0 { return }
 	all := len(places) > 1
 	watch := all || places[0].list
@@ -372,7 +372,7 @@ fn c_typed(c Ck, name str, t int, args []tree.TE, pos int) tree.TE {
 	return te_call(_c_copy(c, name, s, t), args, ret, pos)
 }
 
-fn _c_copy(c Ck, kind str, s str, t int) str {
+fn _c_copy(c Ck, kind, s str, t int) str {
 	name := "${kind}[${s}]"
 	if has(c.sigs, name) { return name }
 	src := []
@@ -418,7 +418,7 @@ fn _c_read(f CField, at str) str {
 	return "__c_num(${at}, ${_c_shape(f.c)})"
 }
 
-fn _c_set(f CField, at str, v str, where str) str {
+fn _c_set(f CField, at, v, where str) str {
 	if f.c == "f32" { return "__c_set_single(${at}, ${v})" }
 	if f.c == "float" || f.c == "f64" { return "__c_set_float(${at}, ${v})" }
 	if f.c == "bool" { return "if ${v} { __stb(${at}, 1) } else { __stb(${at}, 0) }" }
@@ -431,7 +431,7 @@ fn _c_size_one(c Ck, f CField) int {
 	return abs(syntax.c_number(f.c))
 }
 
-fn _c_write(c Ck, f CField, at str, where str) str {
+fn _c_write(c Ck, f CField, at, where str) str {
 	v := "v.${f.name}"
 	if f.n == 0 {
 		if f.of != "" { return "\t__c_put[${f.of}](${v}, ${at})\n" }

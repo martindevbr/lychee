@@ -6,7 +6,7 @@ import "../tree"
 // Checks a function literal. Its body becomes a function of its own; what it reads from the
 // functions around it is captured by value into an environment object that is created where
 // the literal stands. A literal that captures nothing is a plain function.
-fn lambda(c Ck, names []str, types []?syntax.Type, full bool, ret_t syntax.Type, fallible bool, expr_body bool, body []US, pos int, expect int) tree.TE {
+fn lambda(c Ck, names []str, types []?syntax.Type, full bool, ret_t syntax.Type, fallible, expr_body bool, body []US, pos, expect int) tree.TE {
 	tt := c.tt
 	// Where a ?fn(...) is expected, the literal is that function.
 	if expect >= 0 && tree.tt_is_opt(tt, expect) { expect = tt.a[expect] }
@@ -365,7 +365,7 @@ fn wrapped(f str, n int) str {
 }
 
 // A generic function used as a value where a function type is expected.
-fn generic_ref(c Ck, gname str, pos int, expect int) tree.TE {
+fn generic_ref(c Ck, gname str, pos, expect int) tree.TE {
 	g := c.gfuncs[gname]
 	gp := c.g_ptys[gname]
 	gr := c.g_ret[gname]
@@ -431,7 +431,7 @@ fn instance(c Ck, gname str, tenv map[str]int, ptys []int, ret int, known []str,
 
 // A variant with values of a generic enum: its type arguments come from the values and the
 // expected type.
-fn generic_variant(c Ck, vname str, us []U, args []tree.TE, deferred []bool, pos int, expect int) tree.TE {
+fn generic_variant(c Ck, vname str, us []U, args []tree.TE, deferred []bool, pos, expect int) tree.TE {
 	v := c.variants[vname]
 	en := v.en
 	tys := v.tys
@@ -487,7 +487,7 @@ fn generic_variant(c Ck, vname str, us []U, args []tree.TE, deferred []bool, pos
 
 // A literal of a generic struct: the type arguments come from the field values and the
 // expected type.
-fn generic_struct_lit(c Ck, name str, names []str, uvals []U, pos int, expect int) tree.TE {
+fn generic_struct_lit(c Ck, name str, names []str, uvals []U, pos, expect int) tree.TE {
 	def := c.gstructs[name]
 	pats := c.gs_ftys[name]
 	tps := def.tparams

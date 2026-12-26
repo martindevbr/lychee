@@ -8,7 +8,7 @@ import "../tree"
 // The function that makes a TplValue of a value of type t: one of std/template for the basic
 // types, an instance of one of its generic functions for lists, maps and optionals, and a
 // function written here for each struct and enum.
-fn page_fn(c Ck, t int, pos int) str {
+fn page_fn(c Ck, t, pos int) str {
 	tt := c.tt
 	if t == tree.TY_FLOAT { return "__tpl_float" }
 	if t == tree.TY_BOOL { return "__tpl_bool" }
@@ -30,7 +30,7 @@ fn page_fn(c Ck, t int, pos int) str {
 	return "__tpl_int"
 }
 
-fn page_generic(c Ck, kind str, arg int, whole int, pos int) str {
+fn page_generic(c Ck, kind str, arg, whole, pos int) str {
 	gname := "__tpl_${kind}"
 	tenv := {}
 	tenv[c.gfuncs[gname].tparams[0]] = arg
@@ -75,7 +75,7 @@ fn page_gen(c Ck, n str) str {
 // A value for a page as one of type t could be, or none where the names in it are not known
 // before the program runs: in maps, enums and Json. With `lists`, lists have an element and
 // optionals a value; with `some`, texts, numbers and bools are something.
-fn _sample(c Ck, t int, lists bool, some bool, within []str) ?Json {
+fn _sample(c Ck, t int, lists, some bool, within []str) ?Json {
 	tt := c.tt
 	if t == tree.TY_STR {
 		if some { return JStr("x") }
@@ -152,7 +152,7 @@ fn page_check(c Ck, name str, args []tree.TE) {
 }
 
 // "template: WHAT at position N", with the line of that place.
-fn _wrong(c Ck, pos int, text str, e str, fix str) {
+fn _wrong(c Ck, pos int, text, e, fix str) {
 	words := split(e, " ")
 	at := min(parse_int(words[len(words) - 1]) or 0, len(text))
 	line := len(split(text[..at], "\n"))

@@ -30,27 +30,27 @@ fn new(frame int) Stub {
 	return Stub{code: [], marks: [], frame: frame}
 }
 
-fn ru_op(s Stub, op int, d int, a int, b int) {
+fn ru_op(s Stub, op, d, a, b int) {
 	append(s.code, Inst{op: op, d: d, a: a, b: b})
 }
 
-fn ru_imm(s Stub, op int, d int, a int, imm int) {
+fn ru_imm(s Stub, op, d, a, imm int) {
 	append(s.code, Inst{op: op, d: d, a: a, imm: imm})
 }
 
-fn ru_store(s Stub, base int, off int, v int) {
+fn ru_store(s Stub, base, off, v int) {
 	append(s.code, Inst{op: SW, a: base, b: v, imm: off})
 }
 
-fn ru_load(s Stub, d int, base int, off int) {
+fn ru_load(s Stub, d, base, off int) {
 	ru_imm(s, LW, d, base, off)
 }
 
-fn ru_li(s Stub, d int, v int) {
+fn ru_li(s Stub, d, v int) {
 	ru_imm(s, LI, d, 0, v)
 }
 
-fn address(s Stub, d int, what int) {
+fn address(s Stub, d, what int) {
 	append(s.marks, Fix{at: len(s.code), kind: RX_IMAGE, to: what, reg: d})
 }
 
@@ -58,7 +58,7 @@ fn ru_label(s Stub, l int) {
 	append(s.code, Inst{op: LABEL, x: l})
 }
 
-fn ru_branch(s Stub, op int, a int, b int, l int) {
+fn ru_branch(s Stub, op, a, b, l int) {
 	append(s.code, Inst{op: op, a: a, b: b, x: l})
 }
 
@@ -81,11 +81,11 @@ fn link(s Stub) {
 }
 
 // csrrw x0, csr, reg and csrrs reg, csr, x0
-fn csr_set(s Stub, csr int, reg int) {
+fn csr_set(s Stub, csr, reg int) {
 	raw(s, (csr << 20) | (reg << 15) | 0x1073)
 }
 
-fn csr_get(s Stub, reg int, csr int) {
+fn csr_get(s Stub, reg, csr int) {
 	raw(s, (csr << 20) | (reg << 7) | 0x2073)
 }
 
@@ -234,9 +234,9 @@ fn edge(s Stub, r []int, two bool) {
 	for k in 1..6 { ru_load(s, r[k], block, 4 * k - 4) }
 }
 
-fn device(s Stub, d int, a int, off int) { ru_imm(s, LWV, d, a, off) }
+fn device(s Stub, d, a, off int) { ru_imm(s, LWV, d, a, off) }
 
-fn to_device(s Stub, a int, off int, v int) { append(s.code, Inst{op: SW, a: a, b: v, imm: off, x: 1}) }
+fn to_device(s Stub, a, off, v int) { append(s.code, Inst{op: SW, a: a, b: v, imm: off, x: 1}) }
 
 fn none_there(s Stub, v int, xtensa bool, l int) {
 	if xtensa { append(s.code, Inst{op: XT_BEQC, a: v, imm: 0, x: l}) } else { ru_branch(s, BEQ, v, 0, l) }
@@ -253,7 +253,7 @@ fn edges() Stub {
 }
 
 // The processor goes to the start of this code on an exception and 4 bytes behind it on interrupt 1.
-fn with_edges(e Code, i Code) Code {
+fn with_edges(e, i Code) Code {
 	out := []
 	word(out, jal(0, 4 + len(i.bytes)))
 	push(out, str(i.bytes))
@@ -302,7 +302,7 @@ fn release(free int) Stub {
 }
 
 // After `jal t0` come the number of the message (2 bytes) and the place (4 bytes).
-fn ru_trap(report int, to_data int) Stub {
+fn ru_trap(report, to_data int) Stub {
 	s := new(0)
 	ru_op(s, MV, 14, 1, 0)
 	address(s, 10, RA_MESSAGES)

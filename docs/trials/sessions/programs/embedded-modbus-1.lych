@@ -32,7 +32,7 @@ fn to_hex(b []byte) str {
 	return s
 }
 
-fn crc(b []byte, start int, stop int) int {
+fn crc(b []byte, start, stop int) int {
 	c := 0xFFFF
 	for i in start..stop {
 		c = c ^ int(b[i])
@@ -49,7 +49,7 @@ fn crc(b []byte, start int, stop int) int {
 
 fn reg16(b []byte, i int) int { return int(b[i]) * 256 + int(b[i + 1]) }
 
-fn err(broadcast bool, func int, code int) ?[]byte {
+fn err(broadcast bool, func, code int) ?[]byte {
 	if broadcast { return none }
 	return [byte(17), byte(func + 128), byte(code)]
 }

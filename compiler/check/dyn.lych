@@ -34,7 +34,7 @@ fn _dyn_call(c Ck, f str, e tree.TE, t int) tree.TE { return _dyn_use(c, f, e, t
 
 // The call f(e, name). For a field, `d.name`, one of f_in(d, "name") where the library has it: that is most of what
 // is done with a Dyn, and one short call in place of two and a release.
-fn _dyn_use(c Ck, f str, e tree.TE, name tree.TE, t int) tree.TE {
+fn _dyn_use(c Ck, f str, e, name tree.TE, t int) tree.TE {
 	match e.k {
 		TeCall(n, args) {
 			if n == "__dyn_get" && !trusted(c) && has(c.sigs, "${f}_in") { return te_call("${f}_in", args, t, e.pos) }
@@ -54,17 +54,17 @@ fn dyn_reader(c Ck, t int) str {
 }
 
 // `d.name`
-fn dyn_get(c Ck, d tree.TE, name tree.TE, pos int) tree.TE { return te_call("__dyn_get", [d, name], d.ty, pos) }
+fn dyn_get(c Ck, d, name tree.TE, pos int) tree.TE { return te_call("__dyn_get", [d, name], d.ty, pos) }
 
 // `d[x]`: an item for an int, a field for a text.
-fn dyn_index(c Ck, d tree.TE, x tree.TE, pos int) tree.TE {
+fn dyn_index(c Ck, d, x tree.TE, pos int) tree.TE {
 	if tree.tt_intlike(x.ty) { return te_call("__dyn_at", [d, x, te_str(_dyn_name(c, d), pos)], d.ty, pos) }
 	ck_want(c, x, tree.TY_STR, "name of a field")
 	return dyn_get(c, d, x, pos)
 }
 
 // `d.name = x` and `d["name"] = x`
-fn dyn_set(c Ck, d tree.TE, name tree.TE, x tree.TE, pos int) tree.TS {
+fn dyn_set(c Ck, d, name, x tree.TE, pos int) tree.TS {
 	ck_want(c, name, tree.TY_STR, "name of a field")
 	x = lit_to_float(c, x, d.ty)
 	ck_want(c, x, d.ty, "assigned value")
@@ -72,7 +72,7 @@ fn dyn_set(c Ck, d tree.TE, name tree.TE, x tree.TE, pos int) tree.TS {
 }
 
 // Whether a value may be a literal of JSON, which needs to know its place: `d.name = {"a": 1, "b": "x"}`.
-fn dyn_literal(c Ck, target U, value U) bool {
+fn dyn_literal(c Ck, target, value U) bool {
 	if !has(c.sigs, "__dyn_get") || trusted(c) { return false }
 	match target.k {
 		UField(_, _) { }
@@ -144,7 +144,7 @@ fn dyn_as(c Ck, us []U, t int) tree.TE {
 	return _dyn_as(c, args[0], args[1], t)
 }
 
-fn _dyn_as(c Ck, e tree.TE, name tree.TE, t int) tree.TE {
+fn _dyn_as(c Ck, e, name tree.TE, t int) tree.TE {
 	tt := c.tt
 	as := (f str) => _dyn_use(c, f, e, name, t)
 	if t == e.ty { return e }
@@ -172,7 +172,7 @@ fn _dyn_as(c Ck, e tree.TE, name tree.TE, t int) tree.TE {
 	return _dyn_generic(c, "__dyn_to", [e, name], t, e.pos)
 }
 
-fn _dyn_generic(c Ck, f str, args []tree.TE, t int, pos int) tree.TE {
+fn _dyn_generic(c Ck, f str, args []tree.TE, t, pos int) tree.TE {
 	return generic_call(c, f, map(args, a => U{k: UDone(a), pos: pos}), args, map(args, _ => false), pos, false, -1, [t])
 }
 
@@ -249,7 +249,7 @@ fn dyn_or(c Ck, e tree.TE, dflt U) U {
 }
 
 // `d.name == x`: false, and no error, when the value is another kind of thing.
-fn dyn_equal(c Ck, op str, l tree.TE, r tree.TE, pos int) tree.TE {
+fn dyn_equal(c Ck, op str, l, r tree.TE, pos int) tree.TE {
 	d := l
 	x := r
 	if !is_dyn(c, d.ty) {
@@ -281,7 +281,7 @@ fn dyn_equal(c Ck, op str, l tree.TE, r tree.TE, pos int) tree.TE {
 }
 
 // The operands of any other operator: the side that is a Dyn becomes what the other is.
-fn dyn_operands(c Ck, op str, l tree.TE, r tree.TE, pos int) bool {
+fn dyn_operands(c Ck, op str, l, r tree.TE, pos int) bool {
 	if op == "&&" || op == "||" { return true }
 	if is_dyn(c, l.ty) && is_dyn(c, r.ty) {
 		error(c, pos, "E012", "nothing says what these two JSON values are", "say it for one of them: `int(a) ${op} b`, `float(a)`, `str(a)`")

@@ -11,7 +11,7 @@
 
 // A 32-bit read or write of a device register: never moved, repeated or left out.
 fn __reg_get(addr int) int { return 0 }
-fn __reg_set(addr int, v int) { }
+fn __reg_set(addr, v int) { }
 // 32 bits of memory at a multiple of 4.
 fn __word_get(addr int) int { return 0 }
 // The first and the last address of the heap.
@@ -76,7 +76,7 @@ fn __serial_text(s str) {
 	__serial_put(__buf(__addr(s)), len(s))
 }
 
-fn __os_write(fd int, p int, n int) {
+fn __os_write(fd, p, n int) {
 	if __has_threads() { __thr_lock(__heap_lo() + 56) }
 	__serial_put(p, n)
 	if __has_threads() { __thr_unlock(__heap_lo() + 56) }
@@ -96,7 +96,7 @@ fn __chip_flush() { }
 fn __os_tty() bool { return false }
 
 // Waits for a byte. The character 4 (Ctrl+D) is the end of the input.
-fn __os_stdin(p int, n int) int {
+fn __os_stdin(p, n int) int {
 	while true {
 		c := __serial_get()
 		ran := 0
@@ -214,7 +214,7 @@ fn __os_sleep(ms int) {
 
 // Writes a constant text to standard output for a program that prints nothing else but at its
 // end (compiler/back/parts.lych): n bytes at p. The rest is for other systems.
-fn __os_say(p int, n int, w int, wn int) {
+fn __os_say(p, n, w, wn int) {
 	__os_write(1, p, n)
 }
 
@@ -265,7 +265,7 @@ fn __chip_hash_seed() int {
 
 // ---- one thread ----
 
-fn __chip_xchg(p int, v int) int {
+fn __chip_xchg(p, v int) int {
 	if __has_threads() {
 		state := __thr_hold()
 		was := __ld(p)
@@ -278,7 +278,7 @@ fn __chip_xchg(p int, v int) int {
 	return old
 }
 
-fn __chip_cas(p int, old int, new int) int {
+fn __chip_cas(p, old, new int) int {
 	if __has_threads() {
 		state := __thr_hold()
 		was := __ld(p)
@@ -291,7 +291,7 @@ fn __chip_cas(p int, old int, new int) int {
 	return v
 }
 
-fn __chip_xadd(p int, v int) int {
+fn __chip_xadd(p, v int) int {
 	if __has_threads() {
 		state := __thr_hold()
 		was := __ld(p)
@@ -318,22 +318,22 @@ fn __os_pages(size int) int {
 	return __raw(size)
 }
 
-fn __os_unpages(p int, size int) { }
+fn __os_unpages(p, size int) { }
 
 // There are no addresses apart from memory: whoever asks for some does without.
 fn __os_reserve(size int) int { return 0 }
 
 fn __os_addresses() int { return 0 }
 
-fn __os_commit(p int, size int) bool { return false }
+fn __os_commit(p, size int) bool { return false }
 
-fn __os_huge(p int, size int) { }
+fn __os_huge(p, size int) { }
 
 fn __os_chunk_first(size int) int { return size }
 
 fn __os_chunk_round(n int) int { return n }
 
-fn __os_drop(p int, size int) bool { return false }
+fn __os_drop(p, size int) bool { return false }
 fn __os_lock(p int) {
 	if __has_threads() { __thr_lock(p) }
 }
@@ -373,7 +373,7 @@ fn __thr_until(end int) int {
 	return end
 }
 
-fn __os_cond_wait(cv int, lock int) {
+fn __os_cond_wait(cv, lock int) {
 	if __has_threads() {
 		__os_cond_until(cv, lock, 0)
 		return
@@ -394,7 +394,7 @@ global __event_none bool
 
 // Who waits looks again after it, so it may come back for a handler too. A handler runs without the lock, and what is waited
 // for may come meanwhile: only a wait that ends by itself may follow without another look.
-fn __os_cond_until(cv int, lock int, end int) {
+fn __os_cond_until(cv, lock, end int) {
 	if __event_none { __event_none = false } else if __has_events() && __event_step != 0 && !__event_busy {
 		__thr_unlock(lock)
 		ran := __event_turn()
@@ -415,7 +415,7 @@ fn __os_turn() {
 	if __has_events() { __event_turn() }
 }
 
-fn __os_cond_wait_ms(cv int, lock int, ms int) {
+fn __os_cond_wait_ms(cv, lock, ms int) {
 	if ms > 1000000000000 {
 		__os_cond_wait(cv, lock)
 		return
@@ -439,28 +439,28 @@ fn __os_cond_wait_ms(cv int, lock int, ms int) {
 fn __os_unix_time() int { return 0 }
 fn __os_unix_ms() int { return 0 }
 fn __os_noise() int { return 0 }
-fn __os_random(p int, n int) bool { return false }
+fn __os_random(p, n int) bool { return false }
 fn __os_pid() int { return 1 }
 fn __os_alive(pid int) bool { return false }
 fn __os_keeps() bool { return false }
 fn __os_rest(s int) bool { return false }
 fn __os_busy(s int) bool { return false }
 fn __os_guard_berth(s int) { }
-fn __os_doze(s int, lock int, ms int) bool { return false }
+fn __os_doze(s, lock, ms int) bool { return false }
 fn __os_thread(t int) bool { return __thr_new(t) }
 fn __os_join(t int) { __thr_join(t) }
 fn __os_ended(t int) bool { return __thr_ended(t) }
 fn __os_thread_end(t int) { __thr_done(t) }
 fn __os_shell(cmd str) []str { return [cmd] }
 fn __os_shell_code(code int) int { return code }
-fn __os_run(argv []str, env []str, o RunOptions, out []byte, err []byte, st []int) int { return -1 }
-fn __os_proc_start(argv []str, env []str, o RunOptions, far []int) []int { return [] }
+fn __os_run(argv, env []str, o RunOptions, out, err []byte, st []int) int { return -1 }
+fn __os_proc_start(argv, env []str, o RunOptions, far []int) []int { return [] }
 fn __os_proc_pipes(joined bool, near []int) []int { return [] }
-fn __os_pty_open(cols int, rows int, near []int, hold []int) []int { return [] }
-fn __os_pty_size(h int, cols int, rows int) { }
+fn __os_pty_open(cols, rows int, near, hold []int) []int { return [] }
+fn __os_pty_size(h, cols, rows int) { }
 fn __os_pty_close(h int) { }
 fn __os_pty_hang(h int, now bool) bool { return true }
-fn __os_pipe_ready(h int, ms int) bool { return true }
+fn __os_pipe_ready(h, ms int) bool { return true }
 fn __os_pipe_read(h int, buf []byte) int { return 0 }
 fn __os_pipe_write(h int, s str) bool { return false }
 fn __os_pipe_quiet() { }
@@ -481,12 +481,12 @@ fn __os_wait(p int) int { return -1 }
 fn __os_kill(p int) { }
 
 // A call of the Linux system by its number, for std/host; -38, "not supported", elsewhere.
-fn __os_syscall(n int, a int, b int, c int, d int, e int, f int) int {
+fn __os_syscall(n, a, b, c, d, e, f int) int {
 	return -38
 }
 
 // Runs f on each of the count jobs, the first at address jobs and each step bytes after the one
 // before. Where there are threads, os_linux and os_windows give each its own.
-fn __os_share(f fn(int), jobs int, step int, count int) {
+fn __os_share(f fn(int), jobs, step, count int) {
 	for i in 0..count { f(jobs + i * step) }
 }

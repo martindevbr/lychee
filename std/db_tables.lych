@@ -76,7 +76,7 @@ fn db_remove(db Db, table str, id int) !bool {
 
 // Keeps an index on a field so that queries testing it read only the matching rows.
 // Does nothing when the index exists; builds it from the rows already there.
-fn db_index(db Db, table str, field str) ! {
+fn db_index(db Db, table, field str) ! {
 	__db_name("table", table)?
 	__db_name("field", field)?
 	db = __db_begin(db)?
@@ -154,7 +154,7 @@ fn __db_scan_entry(db Db, s DbScan, id int) bool {
 // Tests one row, given as its id and the vn encoded bytes at vb, and keeps it when it
 // passes. Other fields than the id are tested before the row is decoded, and an equality
 // test without copying the value. Returns true when the scan has enough rows.
-fn __db_scan_row(db Db, s DbScan, id int, vb int, vn int) bool {
+fn __db_scan_row(db Db, s DbScan, id, vb, vn int) bool {
 	q := s.q
 	if !__db_test(db, q, id, vb, vn) { return false }
 	if a := q.also {
@@ -176,14 +176,14 @@ fn __db_scan_row(db Db, s DbScan, id int, vb int, vn int) bool {
 	return s.want > 0 && len(s.found.ids) >= s.want
 }
 
-fn __db_also(db Db, q Query, id int, vb int, vn int) bool {
+fn __db_also(db Db, q Query, id, vb, vn int) bool {
 	if !__db_test(db, q, id, vb, vn) { return false }
 	if a := q.also { return __db_also(db, a, id, vb, vn) }
 	return true
 }
 
 // Whether a row passes the test of one query.
-fn __db_test(db Db, q Query, id int, vb int, vn int) bool {
+fn __db_test(db Db, q Query, id, vb, vn int) bool {
 	if q.where == "id" { return __db_match_value(q, str(id)) }
 	if q.where != "" {
 		f := __db_field_at(db, vb, vn, q.where)
@@ -236,7 +236,7 @@ fn __db_lead(db Db, q Query) Query {
 
 // The rows with lo <= key < hi under page p, in key order or in reverse. Leaves that are
 // not decoded are read where they lie, from a copy. Returns true when the scan is over.
-fn __db_walk_rows(db Db, p int, lo str, hi str, rev bool, s DbScan, depth int) bool {
+fn __db_walk_rows(db Db, p int, lo, hi str, rev bool, s DbScan, depth int) bool {
 	if depth > __DB_DEPTH { __db_die(db, "damaged tree") }
 	if db.track { __db_note(db, p) }
 	c := DbNode{}

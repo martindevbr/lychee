@@ -73,7 +73,7 @@ fn __sp_plain(a Csr) __SpNear {
 }
 
 // z becomes the solution of l u z = r.
-fn __sp_apply(p __SpNear, r []float, z []float) {
+fn __sp_apply(p __SpNear, r, z []float) {
 	f := p.f
 	n := f.rows
 	for i in 0..n {
@@ -91,7 +91,7 @@ fn __sp_apply(p __SpNear, r []float, z []float) {
 }
 
 // r = b - a x, and its length.
-fn __sp_left(a Csr, b []float, x []float, r []float) float {
+fn __sp_left(a Csr, b, x, r []float) float {
 	__sp_mul(a, x, r)
 	for i, v in b { r[i] = v - r[i] }
 	return norm(r)
@@ -146,7 +146,7 @@ fn cg(a Csr, b []float, rtol float) ![]float {
 }
 
 // y += s x
-fn __sp_add(y []float, x []float, s float) {
+fn __sp_add(y, x []float, s float) {
 	__la_axpy(__la_p(y), __la_p(x), len(x), s)
 }
 

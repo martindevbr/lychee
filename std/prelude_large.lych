@@ -108,7 +108,7 @@ fn __large_again(need int) int {
 }
 
 // Sees to it that the block has memory for `need` bytes; false without the addresses.
-fn __large_room(m int, need int) bool {
+fn __large_room(m, need int) bool {
 	have := __ld(m + 24)
 	if need <= have { return true }
 	more := __large_pages(need)
@@ -119,7 +119,7 @@ fn __large_room(m int, need int) bool {
 }
 
 // Makes room for n bytes in the large block at p without moving it; false when it has to.
-fn __large_more(p int, n int) bool {
+fn __large_more(p, n int) bool {
 	m := p - 64
 	used := __ld(m + 16)
 	have := __ld(m + 24)
@@ -140,7 +140,7 @@ fn __large_size(p int) int {
 // __grow for a list whose elements, of es bytes each, get room for `size` bytes. They stay where
 // they are when the block that they are in, their own or that of the list, is a large one with
 // the addresses.
-fn __large_grow(xs int, es int, size int) {
+fn __large_grow(xs, es, size int) {
 	buf := __ld(xs + 16)
 	block := buf
 	if buf == xs + 24 { block = xs }

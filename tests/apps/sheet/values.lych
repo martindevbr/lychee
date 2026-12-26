@@ -124,7 +124,7 @@ fn kind_rank(v Value) int {
 }
 
 // -1, 0 or 1. Numbers come before texts and texts before truths; case does not count in texts.
-fn compare(a Value, b Value) !int {
+fn compare(a, b Value) !int {
 	a = settled(a, b)?
 	b = settled(b, a)?
 	ra := kind_rank(a)
@@ -138,13 +138,13 @@ fn compare(a Value, b Value) !int {
 	}
 }
 
-fn order[T](a T, b T) int {
+fn order[T](a, b T) int {
 	if a < b { return -1 }
 	return int(a > b)
 }
 
 // An empty cell is 0, "" or FALSE, whatever it is compared with.
-fn settled(v Value, other Value) !Value {
+fn settled(v, other Value) !Value {
 	match v {
 		Bad(e) { fail e }
 		Area(_, _) { fail VALUE }

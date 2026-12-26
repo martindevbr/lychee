@@ -1,18 +1,18 @@
 // Operating system layer for Windows: running other programs, and threads that only compute.
 
-extern "kernel32.dll" "CreatePipe" fn __create_pipe(r ptr, w ptr, sa ptr, size int) int
-extern "kernel32.dll" "SetHandleInformation" fn __set_hinfo(h int, mask int, flags int) int
-extern "kernel32.dll" "CreateProcessW" fn __create_process(app int, cmd int, pa int, ta int, inherit int, flags int, env int, dir int, si ptr, pi ptr) int
+extern "kernel32.dll" "CreatePipe" fn __create_pipe(r, w, sa ptr, size int) int
+extern "kernel32.dll" "SetHandleInformation" fn __set_hinfo(h, mask, flags int) int
+extern "kernel32.dll" "CreateProcessW" fn __create_process(app, cmd, pa, ta, inherit, flags, env, dir int, si, pi ptr) int
 extern "kernel32.dll" "GetSystemDirectoryW" fn __system_dir(buf ptr, n int) i32
-extern "kernel32.dll" "PeekNamedPipe" fn __peek_pipe(h int, buf int, n int, got int, avail ptr, left int) int
-extern "kernel32.dll" "WaitForSingleObject" fn __wait_one(h int, ms int) i32
+extern "kernel32.dll" "PeekNamedPipe" fn __peek_pipe(h, buf, n, got int, avail ptr, left int) int
+extern "kernel32.dll" "WaitForSingleObject" fn __wait_one(h, ms int) i32
 extern "kernel32.dll" "GetExitCodeProcess" fn __exit_code(h int, code ptr) int
 extern "kernel32.dll" "ResumeThread" fn __resume(h int) i32
-extern "kernel32.dll" "CreateJobObjectW" fn __create_job(sa int, name int) int
-extern "kernel32.dll" "AssignProcessToJobObject" fn __job_assign(job int, proc int) int
-extern "kernel32.dll" "TerminateJobObject" fn __job_kill(job int, code int) int
-extern "kernel32.dll" "SetInformationJobObject" fn __job_limit(job int, class int, info ptr, n int) int
-extern "kernel32.dll" "QueryInformationJobObject" fn __job_query(job int, class int, info ptr, n int, got int) int
+extern "kernel32.dll" "CreateJobObjectW" fn __create_job(sa, name int) int
+extern "kernel32.dll" "AssignProcessToJobObject" fn __job_assign(job, proc int) int
+extern "kernel32.dll" "TerminateJobObject" fn __job_kill(job, code int) int
+extern "kernel32.dll" "SetInformationJobObject" fn __job_limit(job, class int, info ptr, n int) int
+extern "kernel32.dll" "QueryInformationJobObject" fn __job_query(job, class int, info ptr, n, got int) int
 extern "kernel32.dll" "GetEnvironmentStringsW" fn __environ() int
 extern "kernel32.dll" "FreeEnvironmentStringsW" fn __environ_free(p int) int
 extern "kernel32.dll" "GetModuleFileNameW" fn __module_name(m int, buf ptr, n int) int
@@ -164,10 +164,10 @@ fn __os_shell_code(code int) int {
 	return code & 0xFFFFFFFF
 }
 
-extern "kernel32.dll" "SetEnvironmentVariableW" fn __set_variable(name ptr, value ptr) i32
+extern "kernel32.dll" "SetEnvironmentVariableW" fn __set_variable(name, value ptr) i32
 
 // Sets a variable of this program's environment, which the programs it starts inherit.
-fn __os_setenv(name str, value str) {
+fn __os_setenv(name, value str) {
 	__set_variable(__wide_text(name), __wide_text(value))
 }
 
@@ -197,10 +197,10 @@ fn __env_block(env []str) []byte {
 	return wide
 }
 
-extern "kernel32.dll" "InitializeProcThreadAttributeList" fn __attrs_new(list int, n int, flags int, size ptr) i32
-extern "kernel32.dll" "UpdateProcThreadAttribute" fn __attrs_set(list ptr, flags int, what int, value ptr, size int, old int, got int) i32
-extern "kernel32.dll" "UpdateProcThreadAttribute" fn __attrs_give(list ptr, flags int, what int, value int, size int, old int, got int) i32
-extern "kernel32.dll" "DuplicateHandle" fn __dup_handle(from int, h int, to int, out ptr, access int, inherit int, how int) i32
+extern "kernel32.dll" "InitializeProcThreadAttributeList" fn __attrs_new(list, n, flags int, size ptr) i32
+extern "kernel32.dll" "UpdateProcThreadAttribute" fn __attrs_set(list ptr, flags, what int, value ptr, size, old, got int) i32
+extern "kernel32.dll" "UpdateProcThreadAttribute" fn __attrs_give(list ptr, flags, what, value, size, old, got int) i32
+extern "kernel32.dll" "DuplicateHandle" fn __dup_handle(from, h, to int, out ptr, access, inherit, how int) i32
 
 // A copy of a standard handle of this program (0 input, 1 output, 2 errors) that another
 // program can have, or a handle of NUL when there is none.
@@ -226,7 +226,7 @@ fn __file_for_child(path str, how int) int {
 // program, whatever other threads start at the same moment. sin 0 gives it all that can be
 // inherited. A job that is not 0 has it from the start, and a terminal (`std/proc`) that is not 0 is all it
 // is given. Fills pi: process, thread, ids.
-fn __start(argv []str, env []str, dir str, sin int, sout int, serr int, flags int, job int, term int, pi []int) bool {
+fn __start(argv, env []str, dir str, sin, sout, serr, flags, job, term int, pi []int) bool {
 	// STARTUPINFOEXW: a list of attributes comes after the 13 words of STARTUPINFOW.
 	si := make([]int, 14)
 	si[0] = 112
@@ -313,7 +313,7 @@ fn __drain(h int, out []byte) int {
 // its outputs when they are collected (see __cut for o.keep). st gets the bytes left out of each
 // output, and 1 when the program cannot be started, 2 when it was stopped at the time limit,
 // 3 when the file for its outputs cannot be made. Returns the exit code, a signed 32-bit number.
-fn __os_run(argv []str, env []str, o RunOptions, out []byte, err []byte, st []int) int {
+fn __os_run(argv, env []str, o RunOptions, out, err []byte, st []int) int {
 	input := o.input
 	ms := o.timeout
 	keep := o.keep
@@ -502,7 +502,7 @@ fn __os_kill(p int) {
 // Ends the processes of a job. They end one after another: waits until none is left
 // (ActiveProcesses of JOBOBJECT_BASIC_ACCOUNTING_INFORMATION), not only the shell, so that what
 // the command started no longer runs when this returns. 5 seconds at most.
-fn __job_end(job int, code int) {
+fn __job_end(job, code int) {
 	info := make([]int, 6)
 	if __job_query(job, 1, info, 48, 0) == 0 || info[5] & 0xFFFFFFFF == 0 { return }
 	// The job counts one out a moment before the process is over: that is waited for as well.
@@ -543,7 +543,7 @@ fn __os_exe() str {
 // before, all at the same time, and waits for them. For std/linalg, whose f only computes, on
 // addresses: these threads have no heap and no globals of their own, which makes them quick to
 // start and leaves out what a program needs for spawn.
-fn __os_share(f fn(int), jobs int, step int, count int) {
+fn __os_share(f fn(int), jobs, step, count int) {
 	// Of each thread: f, its job and its handle.
 	rs := make([]int, count * 3)
 	p := __buf(__addr(rs))
@@ -572,7 +572,7 @@ fn __share_entry(r int) {
 }
 
 extern "kernel32.dll" "GetActiveProcessorCount" fn __cpu_count(group int) i32
-extern "kernel32.dll" "GetProcessAffinityMask" fn __cpu_masks(process int, own int, all int) i32
+extern "kernel32.dll" "GetProcessAffinityMask" fn __cpu_masks(process, own, all int) i32
 
 fn __os_cpus() int {
 	// Where somebody has held the program to some processors, those; the masks do not reach

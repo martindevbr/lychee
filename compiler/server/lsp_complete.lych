@@ -76,7 +76,7 @@ fn std_funcs() []StdFunc {
 
 // ---- items ----
 
-fn _item(label str, kind int, detail str, order str) []str {
+fn _item(label str, kind int, detail, order str) []str {
 	return ["label", syntax.quote(label), "kind", str(kind), "detail", syntax.quote(check.shown(detail)), "sortText", syntax.quote(order + label)]
 }
 
@@ -91,7 +91,7 @@ fn _word_start(s str, n int) int {
 }
 
 // The items for a cursor, each as JSON.
-fn complete(a Check, line0 int, ch int, snippets bool, std_funcs []StdFunc) []str {
+fn complete(a Check, line0, ch int, snippets bool, std_funcs []StdFunc) []str {
 	t := file_text(a, load.MAIN_FILE)
 	col := ls_col(t, line0, ch)
 	at := tree.pos(line0 + 1, col)
@@ -248,7 +248,7 @@ fn _after_dot(a Check, at int, recv str) []str {
 }
 
 // The item of a name that a file exports, by its internal name.
-fn _exported(a Check, w str, n str, out []str) {
+fn _exported(a Check, w, n str, out []str) {
 	t := ls_names(a)
 	if has(t.funcs, n) {
 		append(out, obj(_item(w, 3, func_label(a, t.funcs[n]).text, "0")))
@@ -457,7 +457,7 @@ fn call_at(src str, offset int) ?Call {
 
 // The help on the call around a cursor, as JSON: its label, its parameters and which of them
 // the cursor is at; "null" when there is none.
-fn signature(a Check, line0 int, ch int) str {
+fn signature(a Check, line0, ch int) str {
 	t := file_text(a, load.MAIN_FILE)
 	c := call_at(t.src, offset(t, line0, ch)) or Call{}
 	if c.name == "" { return "null" }

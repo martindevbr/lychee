@@ -57,7 +57,7 @@ struct DerItem {
 	start int
 }
 
-fn __der(b []byte, at int, limit int) !DerItem {
+fn __der(b []byte, at, limit int) !DerItem {
 	if at < 0 || at + 2 > limit { fail "truncated DER" }
 	tag := b[at]
 	if tag & 31 == 31 { fail "bad DER tag" }
@@ -299,7 +299,7 @@ fn __x509_ext(c X509Cert, id str, der []byte, val DerItem) !bool {
 }
 
 // True when issuer's key made the signature of c.
-fn x509_signed_by(c X509Cert, issuer X509Cert) bool {
+fn x509_signed_by(c, issuer X509Cert) bool {
 	a := c.sig_alg
 	hash := "sha256"
 	if ends_with(a, "sha384") { hash = "sha384" }

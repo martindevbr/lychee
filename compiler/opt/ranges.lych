@@ -5,7 +5,7 @@ import "../ir"
 // True when x + off < len for the value x has at instruction k of block b. The register
 // `length` is written once, and that write comes before every place looked at, so it means
 // the same value in all of them.
-fn less(c Ranges, x int, off int, length int, b int, k int, fuel int) bool {
+fn less(c Ranges, x, off, length, b, k, fuel int) bool {
 	// The smallest int passes the test: its absolute value does not fit an int.
 	if off > 4294967296 || (off < -4294967296 && off != MIN) || c.budget == 0 || fuel == 0 { return false }
 	c.budget -= 1
@@ -84,7 +84,7 @@ fn less(c Ranges, x int, off int, length int, b int, k int, fuel int) bool {
 
 // The part of `less` for a length that instruction i makes as y + n, as that of `make([]int, n + 1)`: below it is
 // what is below y when n is taken away. Not while less_shrinks counts on something being below the length itself.
-fn _less_sum(c Ranges, x int, off int, i ir.Inst, b int, k int, fuel int) bool {
+fn _less_sum(c Ranges, x, off int, i ir.Inst, b, k, fuel int) bool {
 	if len(c.held_v) > 0 || i.op != ir.IR_BIN || i.sub != ir.IB_ADDO || !ir.is_reg(i.a) || ir.is_reg(i.b) || !fits32(i.b) { return false }
 	y := ir.num(i.a)
 	return c.def_from[y + 1] == c.def_from[y] + 1 && less(c, x, wrapping_sub(off, i.b), y, b, k, fuel - 1)
@@ -98,7 +98,7 @@ fn _less_sum(c Ranges, x int, off int, i ir.Inst, b int, k int, fuel int) bool {
 // upper end. While that write is looked at, v counts as below the length: the first value that is not
 // would need one before it. Only where the length is never read anew after any of the writes: else a
 // value from before could come back by way of another register, past all that is looked at here.
-fn less_shrinks(c Ranges, v int, off int, length int, b int, k int, fuel int) bool {
+fn less_shrinks(c Ranges, v, off, length, b, k, fuel int) bool {
 	held := true
 	for n in c.def_from[v]..c.def_from[v + 1] {
 		at := c.def_at[n]
@@ -132,7 +132,7 @@ fn less_shrinks(c Ranges, v int, off int, length int, b int, k int, fuel int) bo
 }
 
 // Whether instruction i, at the place `at`, writes v less a constant, without a way to wrap around.
-fn _shrinks(c Ranges, i ir.Inst, at int, v int) bool {
+fn _shrinks(c Ranges, i ir.Inst, at, v int) bool {
 	sa := step_at(c, i, at)
 	sb := sa >> 32
 	sk := (sa & 4294967295) - 1
@@ -147,7 +147,7 @@ fn _shrinks(c Ranges, i ir.Inst, at int, v int) bool {
 }
 
 // The part of `less` that goes through instruction k of block b, which computes x.
-fn less_def(c Ranges, off int, length int, b int, k int, fuel int) bool {
+fn less_def(c Ranges, off, length, b, k, fuel int) bool {
 	i := c.blocks[b].insts[k]
 	if i.op == ir.IR_MOV { return less(c, i.a, off, length, b, k, fuel - 1) }
 	if i.op != ir.IR_BIN { return false }
@@ -186,7 +186,7 @@ fn less_def(c Ranges, off int, length int, b int, k int, fuel int) bool {
 
 // The part of `less` for half of a sum x + y, neither below 0: where the test on the way here says that
 // x < y, half of it is below y, and where it says x <= y, at most y.
-fn less_middle(c Ranges, sum int, off int, length int, b int, k int, fuel int) bool {
+fn less_middle(c Ranges, sum, off, length, b, k, fuel int) bool {
 	if !ir.is_reg(sum) { return false }
 	from := c.def_from[ir.num(sum)]
 	if c.def_from[ir.num(sum) + 1] != from + 1 || c.def_at[from] == 0 { return false }

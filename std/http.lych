@@ -153,7 +153,7 @@ fn __send_all(conn int, data str) {
 }
 
 // Sends a complete response and closes the connection.
-fn http_send(conn int, status int, ctype str, body str) {
+fn http_send(conn, status int, ctype, body str) {
 	reason := "OK"
 	if status == 201 { reason = "Created" }
 	if status == 302 { reason = "Found" }
@@ -205,7 +205,7 @@ fn url_decode(s str) str {
 }
 
 // Value of key in "a=1&b=2" (query string or form body), decoded.
-fn query_get(query str, key str) ?str {
+fn query_get(query, key str) ?str {
 	for pair in split(query, "&") {
 		eq := find(pair, "=")
 		if eq >= 0 && pair[0..eq] == key { return url_decode(pair[eq + 1..]) }
@@ -233,7 +233,7 @@ fn html_escape(s str) str {
 }
 
 // Sends a JSON body and closes the connection.
-fn http_json(conn int, status int, body str) {
+fn http_json(conn, status int, body str) {
 	http_send(conn, status, "application/json", body)
 }
 
@@ -296,7 +296,7 @@ fn __hc_join(t HttpTarget, loc str) str {
 // The table is in shared memory, at +2304 of the process block: a lock, then 8192 rows of 8 places of
 // 3 words: tag, when its time is over, count. A new tag takes a free place of its row, or the
 // one with the lowest count: an attacker with many addresses pushes out small counts first.
-fn __http_count(tag int, now int, span int, more int) int {
+fn __http_count(tag, now, span, more int) int {
 	slot := __proc_block() + 2304
 	if __ld(slot) == 0 {
 		t := __salloc(16 + 8192 * 192)
@@ -365,7 +365,7 @@ const __HTTP_SEATS = 16384
 // Connections above the limit that get a 503 they can read; any more just close.
 const __HTTP_OVER = 256
 
-fn __http_header_ok(headers map[str]str, name str, value str, count int) bool {
+fn __http_header_ok(headers map[str]str, name, value str, count int) bool {
 	if count > __HTTP_MAX_HEADERS { return false }
 	if name == "transfer-encoding" { return false }
 	if name == "content-length" && has(headers, name) && headers[name] != value { return false }
@@ -376,7 +376,7 @@ fn __http_header_ok(headers map[str]str, name str, value str, count int) bool {
 // breaks is sent as one header line per line, each with the same name (how several
 // Set-Cookie headers are sent), and bytes that may not appear in a header name are dropped
 // from it. A text from the request cannot start a header or a body of its own.
-fn __http_put_header(out []byte, name str, value str) {
+fn __http_put_header(out []byte, name, value str) {
 	// The usual case, a clean name and a value of one line, is written without copies.
 	ok := len(name) > 0
 	for c in name {

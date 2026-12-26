@@ -30,12 +30,12 @@ fn push(buf []byte, s str) []byte {
 }
 
 // The smaller of two ints, two floats or two texts.
-fn min[T](a T, b T) T {
+fn min[T](a, b T) T {
 	if a < b { return a }
 	return b
 }
 
-fn max[T](a T, b T) T {
+fn max[T](a, b T) T {
 	if a > b { return a }
 	return b
 }
@@ -47,7 +47,7 @@ fn abs[T](a T) T {
 }
 
 // Exchanges two elements of a list.
-fn swap[T](xs []T, i int, j int) {
+fn swap[T](xs []T, i, j int) {
 	t := xs[i]
 	xs[i] = xs[j]
 	xs[j] = t
@@ -99,7 +99,7 @@ fn bisect[T](xs []T, v T) int {
 
 // Copies n & -16 bytes from p to d in the other case, as __recase8 does, and says how many, plus
 // 1 when one of them is 128 or more. Machine code on x86-64 too.
-fn __case_run(d int, p int, n int, first int) int {
+fn __case_run(d, p, n, first int) int {
 	n = n & -16
 	i := 0
 	wide := 0
@@ -113,18 +113,18 @@ fn __case_run(d int, p int, n int, first int) int {
 	return n
 }
 
-fn starts_with(s str, p str) bool {
+fn starts_with(s, p str) bool {
 	if len(p) > len(s) { return false }
 	return __memeq(__buf(__addr(s)), __buf(__addr(p)), len(p))
 }
 
-fn ends_with(s str, p str) bool {
+fn ends_with(s, p str) bool {
 	d := len(s) - len(p)
 	if d < 0 { return false }
 	return __memeq(__buf(__addr(s)) + d, __buf(__addr(p)), len(p))
 }
 
-fn split(s str, sep str) []str {
+fn split(s, sep str) []str {
 	out := []
 	m := len(sep)
 	if m == 0 { return append(out, s) }
@@ -148,7 +148,7 @@ fn split(s str, sep str) []str {
 // `split(s, sep)[i]` (compiler/check/pieces.lych).
 
 // Where the piece of s that starts at `at` ends: at the next sep, or with the text.
-fn __piece_end(s str, sep str, at int) int {
+fn __piece_end(s, sep str, at int) int {
 	n := len(s)
 	if len(sep) != 1 {
 		if len(sep) == 0 { return n }
@@ -160,7 +160,7 @@ fn __piece_end(s str, sep str, at int) int {
 }
 
 // __find_byte for a place that is likely to be near: the first word is looked at here.
-fn __next_byte(p int, at int, n int, c int) int {
+fn __next_byte(p, at, n, c int) int {
 	if at + 8 <= n && __words_anywhere() {
 		hit := __zeros(__ld(p + at) ^ (c * 72340172838076673))
 		if hit != 0 { return at + __first_byte(hit) }
@@ -174,12 +174,12 @@ fn __piece_step(sep str) int {
 	return max(len(sep), 1)
 }
 
-fn __piece(s str, at int, end int) str {
+fn __piece(s str, at, end int) str {
 	if at == 0 && end == len(s) { return s }
 	return __take_str(__part(__buf(__addr(s)), len(s), at, end - at))
 }
 
-fn __piece_count(s str, sep str) int {
+fn __piece_count(s, sep str) int {
 	n := len(s)
 	if len(sep) == 1 { return __count_byte(__buf(__addr(s)), n, sep[0]) + 1 }
 	k := 0
@@ -192,7 +192,7 @@ fn __piece_count(s str, sep str) int {
 	return k
 }
 
-fn __piece_at(s str, sep str, i int, where str) str {
+fn __piece_at(s, sep str, i int, where str) str {
 	at := 0
 	step := __piece_step(sep)
 	while i >= 0 && at <= len(s) {
@@ -210,13 +210,13 @@ fn __line_end(s str, at int) int {
 }
 
 // The line from `at` to `end`, without the \r before its end.
-fn __line(s str, at int, end int) str {
+fn __line(s str, at, end int) str {
 	if end > at && s[end - 1] == 13 { end -= 1 }
 	return __piece(s, at, end)
 }
 
 // How often the byte c is among the n bytes at p.
-fn __count_byte(p int, n int, c int) int {
+fn __count_byte(p, n, c int) int {
 	pat := c * 72340172838076673
 	whole := n & -8
 	k := 0
@@ -241,7 +241,7 @@ fn __zeros(x int) int {
 // The pieces of the text of n bytes at p that end at the byte c. The answer is where the last
 // piece, which has no such byte after it, starts. A word is searched once for all the places in
 // it, first to count them: the list gets its size at once.
-fn __split_byte(out []str, p int, n int, c int) int {
+fn __split_byte(out []str, p, n, c int) int {
 	pat := c * 72340172838076673
 	whole := n & -8
 	// The bytes after the last whole word, and c nowhere behind them.
@@ -349,7 +349,7 @@ fn trim_end(s str) str {
 	return s[..b]
 }
 
-fn replace(s str, old str, new str) str {
+fn replace(s, old, new str) str {
 	m := len(old)
 	if m == 0 { return s }
 	i := find_from(s, old, 0)
@@ -370,7 +370,7 @@ fn replace(s str, old str, new str) str {
 }
 
 // Appends the n bytes at p, which are not in buf.
-fn __push_bytes(buf []byte, p int, n int) {
+fn __push_bytes(buf []byte, p, n int) {
 	b := __addr(buf)
 	k := __ld(b)
 	if k + n > __ld(b + 8) { __grow(b, 1, (k + n) * 2) }
@@ -418,7 +418,7 @@ fn __recase_long(s str, first int, up bool) str {
 	return __recase_wide(t, up)
 }
 
-fn __recase8(w int, first int) int {
+fn __recase8(w, first int) int {
 	low7 := w & 9187201950435737471
 	hit := (low7 + (128 - first) * 72340172838076673) ^ (low7 + (102 - first) * 72340172838076673)
 	return w ^ ((hit & (w ^ -1) & -9187201950435737472) >> 2) & 2314885530818453536

@@ -41,11 +41,11 @@ fn _reason(code int) str {
 }
 
 // Asks for one command and waits up to ms for its answer, whose data has `want` bytes before the state of the command.
-fn ask(r Rom, op int, data []byte, want int, ms int) !Answer {
+fn ask(r Rom, op int, data []byte, want, ms int) !Answer {
 	return _asked(r, op, data, 0, want, ms)?
 }
 
-fn _asked(r Rom, op int, data []byte, sum int, want int, ms int) !Answer {
+fn _asked(r Rom, op int, data []byte, sum, want, ms int) !Answer {
 	out := [byte(0), byte(op)]
 	put_u16_le(out, len(data))
 	put_u32_le(out, sum)
@@ -73,7 +73,7 @@ fn read_reg(r Rom, addr int) !int {
 	return ask(r, _READ_REG, _words([addr]), 0, 3000)?.value
 }
 
-fn write_reg(r Rom, addr int, value int, mask int) ! {
+fn write_reg(r Rom, addr, value, mask int) ! {
 	ask(r, _WRITE_REG, _words([addr, value, mask, 0]), 0, 3000)?
 }
 
@@ -253,7 +253,7 @@ fn faster(r Rom, speed int) ! {
 }
 
 // n bytes of the flash memory. 64 with each question, so it is slow.
-fn read_flash(r Rom, at int, n int) ![]byte {
+fn read_flash(r Rom, at, n int) ![]byte {
 	out := []
 	while len(out) < n {
 		a := ask(r, _READ_SLOW, _words([at + len(out), 64]), 64, 3000) catch e {

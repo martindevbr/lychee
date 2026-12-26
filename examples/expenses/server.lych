@@ -29,7 +29,7 @@ fn book(db Db, user AppUser) !Book {
 	return b
 }
 
-fn add(db Db, user AppUser, what str, typed str) ! {
+fn add(db Db, user AppUser, what, typed str) ! {
 	if trim(what) == "" || len(what) > 100 { fail "Write what it was for, in 100 letters at most." }
 	amount := dec_parse(replace(trim(typed), ",", ".")) catch e { fail "Write the amount as 12.50." }
 	if dec_sign(amount) <= 0 || dec_cmp(amount, dec(1000000)) > 0 || dec_round(amount, 2, HalfEven) != amount { fail "Write the amount as 12.50." }

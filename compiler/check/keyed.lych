@@ -65,7 +65,7 @@ fn _key_find(k Keyed, e tree.TE) {
 
 // ---- loops ----
 
-fn _key_data(words tree.TE, at tree.TE, bytes int, pos int) tree.TE {
+fn _key_data(words, at tree.TE, bytes, pos int) tree.TE {
 	first := te_call("__ld", [te_at(tree.TeBinary("+", te_call("__addr", [words], tree.TY_INT, pos), te_int(16, pos)), tree.TY_INT, pos)], tree.TY_INT, pos)
 	return te_at(tree.TeBinary("+", first, te_at(tree.TeBinary("*", at, te_int(bytes, pos)), tree.TY_INT, pos)), tree.TY_INT, pos)
 }
@@ -303,7 +303,7 @@ fn _key_words(k Keyed, e tree.TE) ?[]tree.TE {
 // ---- m[k] += v ----
 
 // Whether two places or keys that are only read are the same.
-fn _key_same(a tree.TE, b tree.TE) bool {
+fn _key_same(a, b tree.TE) bool {
 	if a.ty != b.ty { return false }
 	match a.k {
 		TeInt(x) {
@@ -348,7 +348,7 @@ fn _key_same(a tree.TE, b tree.TE) bool {
 }
 
 // The same for keys, which may be structs written on the spot.
-fn _key_same_key(a tree.TE, b tree.TE) bool {
+fn _key_same_key(a, b tree.TE) bool {
 	match a.k {
 		TeStruct(_, _, xi, xs) {
 			match b.k {
@@ -360,7 +360,7 @@ fn _key_same_key(a tree.TE, b tree.TE) bool {
 	}
 }
 
-fn all_same(xs []tree.TE, ys []tree.TE) bool {
+fn all_same(xs, ys []tree.TE) bool {
 	for i, x in xs {
 		if !_key_same_key(x, ys[i]) { return false }
 	}
@@ -378,7 +378,7 @@ fn _key_steady(e tree.TE) bool {
 
 // Whether e only computes with what stands in variables, and how often it reads the value under this key: 2 for anything
 // that would have to run twice or in another order.
-fn _key_reads(e tree.TE, m tree.TE, key tree.TE) int {
+fn _key_reads(e, m, key tree.TE) int {
 	match e.k {
 		TeInt(_) | TeFloat(_) | TeBool(_) | TeLocal(_) { return 0 }
 		TeField(_, _, _) {
@@ -409,7 +409,7 @@ fn _key_reads(e tree.TE, m tree.TE, key tree.TE) int {
 }
 
 // e with `value` where it reads the map.
-fn _key_with(e tree.TE, value tree.TE) tree.TE {
+fn _key_with(e, value tree.TE) tree.TE {
 	k := e.k
 	match e.k {
 		TeUnary(op, x) { k = tree.TeUnary(op, _key_with(x, value)) }

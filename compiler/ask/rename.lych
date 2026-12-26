@@ -67,7 +67,7 @@ fn rename(w Work, s Step) ! {
 	w.cursor = Cursor{file: x.file}
 }
 
-fn _having(p Project, owner str, field str) []Place {
+fn _having(p Project, owner, field str) []Place {
 	return filter(named(p, owner), x => contains(def(p, x).members, field))
 }
 
@@ -113,7 +113,7 @@ fn _marks(p Project, file int, t syntax.Tok, old str) ![]Mark {
 	return out
 }
 
-fn _replace(w Work, marks []Mark, old str, new str) {
+fn _replace(w Work, marks []Mark, old, new str) {
 	for i, s in w.p.files {
 		here := filter(marks, m => m.file == i)
 		if len(here) == 0 { continue }

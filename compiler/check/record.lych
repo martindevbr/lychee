@@ -129,18 +129,18 @@ fn note_leave(c Ck) {
 	remove(r.outer_funcs, last)
 }
 
-fn note_decl(c Ck, name str, slot int, ty int, pos int) {
+fn note_decl(c Ck, name str, slot, ty, pos int) {
 	if c.rec.quiet || name == "" || trusted(c) { return }
 	append(c.rec.decls, Decl{func: c.rec.func, slot: slot, name: name, ty: ty, file: c.file, pos: pos})
 }
 
-fn note_arm(c Ck, pos int, name str, variant str, ty int) {
+fn note_arm(c Ck, pos int, name, variant str, ty int) {
 	if c.rec.quiet || trusted(c) { return }
 	append(c.rec.notes, Note{file: c.file, pos: pos, func: c.rec.func, how: NAME, name: name, ty: ty, to: TO_VARIANT, target: variant})
 }
 
 // The name of a value in a further variant of an arm: the local that the first one declares.
-fn note_bind(c Ck, pos int, name str, ty int, slot int) {
+fn note_bind(c Ck, pos int, name str, ty, slot int) {
 	if c.rec.quiet || trusted(c) { return }
 	append(c.rec.notes, Note{file: c.file, pos: pos, func: c.rec.func, how: NAME, name: name, ty: ty, to: TO_LOCAL, index: slot})
 }

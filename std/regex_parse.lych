@@ -78,7 +78,7 @@ fn __rx_only_letters(pattern str) ! {
 }
 
 // After "\x": two hex digits, or after "\u" a number in braces. p.at is behind the x or u, pos at the backslash.
-fn __rx_number(p RxParse, pos int, e int) !int {
+fn __rx_number(p RxParse, pos, e int) !int {
 	if e == 'x' {
 		if p.at + 2 > len(p.pat) { fail __rx_err(p.at, "\\x needs two hex digits") }
 		h := __rx_hexval(p.pat[p.at])

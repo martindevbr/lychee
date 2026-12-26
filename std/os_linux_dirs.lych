@@ -56,7 +56,7 @@ fn __os_target(path str, why []str) str {
 
 // Gives a new file, open as h and still empty, the owner, the group, the permissions and the access list of the
 // one at `from`. What it cannot give, nobody gets instead: false when more people may read it than before.
-fn __os_same_mode(from str, to str, h int) bool {
+fn __os_same_mode(from, to str, h int) bool {
 	st := __scratch()
 	if __ok(__syscall(4, __name(from), st, 0, 0, 0, 0)) != 0 { return false }
 	mode := __st_mode(st) & 4095
@@ -119,7 +119,7 @@ fn __os_copy_into(h int, to str) int {
 }
 
 // Makes a directory with the permissions of another, and that of its owner to work in it.
-fn __os_mkdir_like(from str, to str) bool {
+fn __os_mkdir_like(from, to str) bool {
 	st := __scratch()
 	mode := 448
 	if __syscall(4, __name(from), st, 0, 0, 0, 0) == 0 { mode = __st_mode(st) & 511 | 448 }
@@ -127,7 +127,7 @@ fn __os_mkdir_like(from str, to str) bool {
 }
 
 // Makes the link `from` again as `to`.
-fn __os_copy_link(from str, to str) bool {
+fn __os_copy_link(from, to str) bool {
 	buf := make([]byte, 4097)
 	n := __ok(__syscall(89, __name(from), __buf(__addr(buf)), 4096, 0, 0, 0))
 	if n < 0 { return false }
@@ -143,7 +143,7 @@ fn __os_delete_tree(path str) str {
 
 // The same for the directory `name` in the open one `at`. Every name is looked up in a directory
 // that is open, so nobody can lead this out of the tree with a link put in a place while it runs.
-fn __delete_in(at int, name str, path str) str {
+fn __delete_in(at int, name, path str) str {
 	// openat with O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC
 	fd := __ok(__syscall(257, at, __name(name), 720896, 0, 0, 0))
 	if fd < 0 {
@@ -273,7 +273,7 @@ fn __first_number(path str) int {
 // Time zones come from files here: std/time_zone_data reads them.
 fn __os_zone(name str) ?[]int { return none }
 fn __os_zone_name() str { return "" }
-fn __os_zone_years(name str, from int, to int) [][]int { return [] }
+fn __os_zone_years(name str, from, to int) [][]int { return [] }
 
 // The kind and the permissions of a file in what fstat gives; the size and the times are at the
 // same places on every processor, this is not (std/os_linux_arm64.lych).

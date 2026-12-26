@@ -28,7 +28,7 @@ extern "msvcrt.dll|libc.so.6" {
 	"memcpy" fn copy_small(to Small, from ptr, n int) int
 
 	"memcpy" fn copy_all(to []Small, from ptr, n int) int
-	"memcpy" fn copy_some(to ?Small, from ?Small, n int) int
+	"memcpy" fn copy_some(to, from ?Small, n int) int
 	"memcpy" fn bytes_of(to ptr, from Mixed, n int) int
 	"memcpy" fn out_two(out to int, from ptr, n int) int
 	"frexp" fn frexp(x float, out e i32) float
@@ -101,12 +101,12 @@ test "floats of 32 bits" {
 extern struct Pair { a Small  b Small }
 
 extern "msvcrt.dll|libc.so.6" {
-	"memcpy" fn move_small(to Small, from Small, n int) int
+	"memcpy" fn move_small(to, from Small, n int) int
 	"memcpy" fn move_part(to Pair, from Small, n int) int
 	"memcpy" fn move_list(to []Small, from Small, n int) int
-	"memcpy" fn move_lists(to []Small, from []Small, n int) int
-	"memset" fn fill_part(to Small, value int, n int, whole Pair) int
-	"memset" fn fill_list(to []Small, value int, n int) int
+	"memcpy" fn move_lists(to, from []Small, n int) int
+	"memset" fn fill_part(to Small, value, n int, whole Pair) int
+	"memset" fn fill_list(to []Small, value, n int) int
 	"memcpy" fn read_tag(out to Tag, from ptr, n int) int
 	"memcpy" fn tag_bytes(to ptr, from Tag, n int) int
 	"labs" fn low_byte(n int) bool

@@ -187,7 +187,7 @@ fn note_edges(m RvMachine) {
 	}
 }
 
-fn device_write(m RvMachine, addr int, v int) {
+fn device_write(m RvMachine, addr, v int) {
 	device_set(m, addr, v)
 	if m.next >= 0 && addr >= 0x60004004 && addr <= 0x60004028 {
 		note_edges(m)
@@ -195,7 +195,7 @@ fn device_write(m RvMachine, addr int, v int) {
 	}
 }
 
-fn device_set(m RvMachine, addr int, v int) {
+fn device_set(m RvMachine, addr, v int) {
 	if addr == 0x600C0008 { set_rate(m, [5, 10, 10, 10][v & 3]) }
 	if addr == 0x60008018 && v >> 31 == 1 {
 		m.devices[addr] = v & 0x7FFFFFFF
@@ -252,7 +252,7 @@ fn rm_word(m RvMachine, addr int) int {
 	return -1
 }
 
-fn rm_exception(m RvMachine, cause int, addr int) {
+fn rm_exception(m RvMachine, cause, addr int) {
 	m.csr[0x341] = m.pc
 	m.csr[0x342] = cause
 	m.csr[0x343] = addr & 0xFFFFFFFF
@@ -355,7 +355,7 @@ fn rm_store(m RvMachine, i RdInst, addr int) {
 
 // A word was written while the stack was at sp. The stack of the report of a trap (riscv.aside) may not reach the heap,
 // whose objects stay in use.
-fn rm_stack(m RvMachine, sp int, addr int) {
+fn rm_stack(m RvMachine, sp, addr int) {
 	if sp < m.low_sp { m.low_sp = sp }
 	if sp < m.heap_lo || m.heap_end == 0 { return }
 	if sp >= m.heap_end {
@@ -384,7 +384,7 @@ fn rm_fetch(m RvMachine) ?RdInst {
 	return i
 }
 
-fn divide(op int, a int, b int) int {
+fn divide(op, a, b int) int {
 	if op == RD_DIVU {
 		if b == 0 { return 0xFFFFFFFF }
 		return a / b
@@ -442,7 +442,7 @@ fn int_of(b bool) int {
 	return 0
 }
 
-fn rm_branch(op int, a int, b int) bool {
+fn rm_branch(op, a, b int) bool {
 	if op == RD_BEQ { return a == b }
 	if op == RD_BNE { return a != b }
 	if op == RD_BLTU { return a < b }

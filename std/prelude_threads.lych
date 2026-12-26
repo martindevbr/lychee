@@ -14,12 +14,12 @@
 
 // Bodies of these primitives are placeholders: the compiler supplies the machine code.
 fn __gsize() int { return 0 }
-fn __xchg(p int, v int) int { return 0 }
-fn __cas(p int, old int, new int) int { return 0 }
-fn __xadd(p int, v int) int { return 0 }
+fn __xchg(p, v int) int { return 0 }
+fn __cas(p, old, new int) int { return 0 }
+fn __xadd(p, v int) int { return 0 }
 fn __pause() { }
 // Used by compiler/opt/sums.lych, with registers of its own for its values.
-fn __sum_run(p int, n int, total int) int { return 0 }
+fn __sum_run(p, n, total int) int { return 0 }
 
 // What the processor has for std/hash, std/crypto and std/linalg: 1 AES and carry-less
 // multiplication, 2 SHA-256, 4 AVX2, 8 the machine code routines are there
@@ -113,7 +113,7 @@ fn __salloc(n int) int {
 }
 
 // A block of class c from the process block at p, whose lock is held.
-fn __stake(p int, c int, size int) int {
+fn __stake(p, c, size int) int {
 	slot := p + 64 + c * 8
 	b := __ld(slot)
 	if b != 0 {
@@ -160,7 +160,7 @@ fn __sfree(q int) {
 }
 
 // Gives back all but `keep` of the blocks of class c that this thread has for itself.
-fn __shelf_clear(c int, keep int) {
+fn __shelf_clear(c, keep int) {
 	at := __shelf + c * 16
 	n := __ld(at + 8) - keep
 	if n <= 0 { return }
@@ -210,7 +210,7 @@ fn __seed() int {
 // The globals of a new thread and its first heap. Everything that starts one with __os_thread takes this.
 fn __thread_block() int { return __salloc(__gsize() + __seed()) }
 
-fn __spawn(f int, arg int, kind int, d str, defs str) int {
+fn __spawn(f, arg, kind int, d, defs str) int {
 	if __fx != 0 { __outside() }
 	__threads = 1
 	park := __park
@@ -470,4 +470,4 @@ fn __thread_leaks() int {
 // the compiler puts its instructions for it in the place of these bodies. An address that __cas
 // published needs neither: what is read through an address is never older than the address.
 fn __get_shared(p int) int { return __ld(p) }
-fn __set_shared(p int, v int) { __st(p, v) }
+fn __set_shared(p, v int) { __st(p, v) }

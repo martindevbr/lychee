@@ -105,7 +105,7 @@ fn big_sign(x Big) int {
 }
 
 // -1 for a < b, 0 for a == b, 1 for a > b.
-fn big_cmp(a Big, b Big) int {
+fn big_cmp(a, b Big) int {
 	if a.neg != b.neg {
 		if a.neg { return -1 }
 		return 1
@@ -115,45 +115,45 @@ fn big_cmp(a Big, b Big) int {
 }
 
 // a < b, for sort(xs, big_less).
-fn big_less(a Big, b Big) bool {
+fn big_less(a, b Big) bool {
 	return big_cmp(a, b) < 0
 }
 
-fn big_add(a Big, b Big) Big {
+fn big_add(a, b Big) Big {
 	if a.neg == b.neg { return __big_of(a.neg, __big_addm(a.limbs, b.limbs)) }
 	if __big_cmpm(a.limbs, b.limbs) >= 0 { return __big_of(a.neg, __big_subm(a.limbs, b.limbs)) }
 	return __big_of(b.neg, __big_subm(b.limbs, a.limbs))
 }
 
-fn big_sub(a Big, b Big) Big {
+fn big_sub(a, b Big) Big {
 	return big_add(a, big_neg(b))
 }
 
-fn big_mul(a Big, b Big) Big {
+fn big_mul(a, b Big) Big {
 	return __big_of(a.neg != b.neg, __big_mulm(a.limbs, b.limbs))
 }
 
 // a / b rounded toward zero, and what is left.
-fn big_divmod(a Big, b Big) BigDivmod {
+fn big_divmod(a, b Big) BigDivmod {
 	if len(b.limbs) == 0 { __trap("division by zero", "std/big") }
 	p := __big_divm(a.limbs, b.limbs)
 	return BigDivmod{quo: __big_of(a.neg != b.neg, p.quo), rem: __big_of(a.neg, p.rem)}
 }
 
 // a / b rounded toward zero, as `/` does on ints.
-fn big_div(a Big, b Big) Big {
+fn big_div(a, b Big) Big {
 	if len(b.limbs) == 0 { __trap("division by zero", "std/big") }
 	return __big_of(a.neg != b.neg, __big_quom(a.limbs, b.limbs))
 }
 
 // The remainder with the sign of a, as `%` gives on ints.
-fn big_rem(a Big, b Big) Big {
+fn big_rem(a, b Big) Big {
 	if len(b.limbs) == 0 { __trap("division by zero", "std/big") }
 	return __big_of(a.neg, __big_divm(a.limbs, b.limbs).rem)
 }
 
 // The remainder with the sign of m, as mod() of std/math: from 0 to m - 1 for m > 0.
-fn big_mod(a Big, m Big) Big {
+fn big_mod(a, m Big) Big {
 	r := big_rem(a, m)
 	if len(r.limbs) > 0 && r.neg != m.neg { return big_add(r, m) }
 	return r
@@ -179,20 +179,20 @@ fn big_pow(x Big, n int) Big {
 }
 
 // (b to the power e) mod m, from 0 to m - 1, for e >= 0 and m > 0.
-fn big_pow_mod(b Big, e Big, m Big) Big {
+fn big_pow_mod(b, e, m Big) Big {
 	if e.neg { __trap("big_pow_mod: the power is below 0", "std/big") }
 	if big_sign(m) < 1 { __trap("big_pow_mod: the modulus must be above 0", "std/big") }
 	return __big_of(false, __big_pow_mod(big_mod(b, m).limbs, e.limbs, m.limbs))
 }
 
 // The x from 0 to m - 1 with a * x mod m == 1, or 0 when there is none, for m > 1.
-fn big_inv_mod(a Big, m Big) Big {
+fn big_inv_mod(a, m Big) Big {
 	if big_sign(m) < 1 { __trap("big_inv_mod: the modulus must be above 0", "std/big") }
 	return __big_inverse(big_mod(a, m), m)
 }
 
 // The greatest common divisor, never below 0. big_gcd(0, 0) is 0.
-fn big_gcd(a Big, b Big) Big {
+fn big_gcd(a, b Big) Big {
 	return __big_of(false, __big_gcdm(a.limbs, b.limbs))
 }
 

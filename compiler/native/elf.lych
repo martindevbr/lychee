@@ -21,7 +21,7 @@ const EL_TINY = 512
 const EL_STUB = 39
 
 // One program header: type, flags, file offset, address, size in the file and in memory, alignment.
-fn segment(h []byte, n int, kind int, flags int, off int, addr int, size int, memory int, align int) {
+fn segment(h []byte, n, kind, flags, off, addr, size, memory, align int) {
 	p := EL_EHDR + n * EL_PHDR
 	put(h, p, kind, 4)
 	put(h, p + 4, flags, 4)
@@ -36,7 +36,7 @@ fn segment(h []byte, n int, kind int, flags int, off int, addr int, size int, me
 // Appends what runs before the program: adds the address of the image to each of the `count`
 // words listed after it, then jumps to the first byte of the code. `at` is the file offset of
 // this stub, which is also its address in the image. It leaves the stack as the kernel made it.
-fn relocate(s []byte, at int, entry int, count int) {
+fn relocate(s []byte, at, entry, count int) {
 	// lea rdi, [rip + image]
 	hex(s, "488D3D")
 	le(s, -(at + 7), 4)
@@ -55,7 +55,7 @@ fn relocate(s []byte, at int, entry int, count int) {
 }
 
 // Where the code starts in the file, and in the image.
-fn text_at(segments int, size int) int {
+fn text_at(segments, size int) int {
 	at := EL_EHDR + segments * EL_PHDR
 	if size > EL_TINY { at = (at + EL_ALIGN - 1) / EL_ALIGN * EL_ALIGN }
 	return at

@@ -19,7 +19,7 @@ fn block_size(c int) int {
 }
 
 // Allocates `words` zeroed words with one reference and a type id.
-fn alloc(l Lower, words int, tid int) int {
+fn alloc(l Lower, words, tid int) int {
 	c := block_class(words * 8)
 	i := ir.Inst{op: ir.IR_CALL, sub: l.at, d: 0, x: 0, y: -1}
 	if c < 4 {
@@ -45,7 +45,7 @@ fn makes(l Lower, f str, args []int) int {
 
 // Evaluates the parts of a new object into its words from `first` on. The object is held, so
 // that an early exit releases it.
-fn fill(l Lower, p int, first int, parts []tree.TE) {
+fn fill(l Lower, p, first int, parts []tree.TE) {
 	mark := hold(l, p)
 	for i, x in parts {
 		v := lw_expr(l, x)
@@ -253,7 +253,7 @@ fn lw_expr(l Lower, e tree.TE) int {
 }
 
 // `when(a, b) or other`, where b is no optional itself: one of the two.
-fn choice(l Lower, inner tree.TE, other tree.TE) ?int {
+fn choice(l Lower, inner, other tree.TE) ?int {
 	match inner.k {
 		TeBinary(op, a, b) {
 			if op != "?" || (tree.tt_is_opt(l.cx.prog.types, b.ty) && !boxes(b)) { return none }
@@ -322,7 +322,7 @@ fn lw_list(l Lower, ty int, items []tree.TE, least int) int {
 }
 
 // `m[k] or default`: `slot` is the call that gives the address of the value.
-fn map_or(l Lower, slot tree.TE, other tree.TE, kind int, pos int) int {
+fn map_or(l Lower, slot, other tree.TE, kind, pos int) int {
 	name := ""
 	args := []
 	match slot.k {
@@ -404,7 +404,7 @@ fn lw_catch(l Lower, inner tree.TE, slot int, body []tree.TS, ty int) int {
 	return ir.reg(r)
 }
 
-fn binary(l Lower, op str, x tree.TE, y tree.TE, pos int) int {
+fn binary(l Lower, op str, x, y tree.TE, pos int) int {
 	cc := lw_cc(op)
 	if op == "&&" || op == "||" {
 		v := lw_expr(l, x)

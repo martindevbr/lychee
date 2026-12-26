@@ -127,7 +127,7 @@ fn __os_private(path str) {
 }
 
 // Reads up to n bytes. Returns the count, 0 at the end of the file or on failure.
-fn __os_read(h int, p int, n int) int {
+fn __os_read(h, p, n int) int {
 	while true {
 		k := __syscall(0, h, p, n, 0, 0, 0)
 		if k == -4 { continue }
@@ -137,7 +137,7 @@ fn __os_read(h int, p int, n int) int {
 }
 
 // Writes n bytes. Returns the count written, or -1.
-fn __os_put(h int, p int, n int) int {
+fn __os_put(h, p, n int) int {
 	return __write_all(h, p, n)
 }
 
@@ -260,7 +260,7 @@ fn __os_file_unlock(h int) {
 }
 
 // Reads up to n bytes at offset off. Returns the count, less at the end of the file.
-fn __os_pread(h int, p int, n int, off int) int {
+fn __os_pread(h, p, n, off int) int {
 	done := 0
 	while done < n {
 		k := __syscall(17, h, p + done, n - done, off + done, 0, 0)
@@ -272,7 +272,7 @@ fn __os_pread(h int, p int, n int, off int) int {
 }
 
 // Writes n bytes at offset off. Returns true when all were written.
-fn __os_pwrite(h int, p int, n int, off int) bool {
+fn __os_pwrite(h, p, n, off int) bool {
 	done := 0
 	while done < n {
 		k := __syscall(18, h, p + done, n - done, off + done, 0, 0)
@@ -301,7 +301,7 @@ fn __os_sync_data(h int) bool {
 }
 
 // Sets the length of the file.
-fn __os_truncate(h int, size int) bool {
+fn __os_truncate(h, size int) bool {
 	return __syscall(77, h, size, 0, 0, 0, 0) == 0
 }
 
@@ -316,7 +316,7 @@ fn __os_create(path str, mode int) int {
 
 // Gives a file another name, replacing a file that has it. 0 when done, -1 when it failed, -2
 // when the two places are on different disks.
-fn __os_rename(from str, to str) int {
+fn __os_rename(from, to str) int {
 	r := __syscall(82, __name(from), __name(to), 0, 0, 0, 0)
 	if r == 0 { return 0 }
 	// EXDEV
@@ -324,12 +324,12 @@ fn __os_rename(from str, to str) int {
 	return __ok(r)
 }
 
-fn __os_swap(from str, to str) int {
+fn __os_swap(from, to str) int {
 	return __os_rename(from, to)
 }
 
 // Gives a file a name that nobody has yet: 0 when done, 1 when something has it, -1 when it failed.
-fn __os_place(from str, to str) int {
+fn __os_place(from, to str) int {
 	// link fails when there is something, and is one step for everybody who looks.
 	r := __syscall(86, __name(from), __name(to), 0, 0, 0, 0)
 	if r == 0 {

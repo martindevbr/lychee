@@ -370,7 +370,7 @@ fn crash_state(path str) !str {
 	return s
 }
 
-fn crash_files(c Crash, main str, log str) ! {
+fn crash_files(c Crash, main, log str) ! {
 	write_file(c.path, main)?
 	write_file("${c.path}-wal", log)?
 }
@@ -541,7 +541,7 @@ test "a file that is no database is left alone, and so is its log" {
 
 // ---- tables ----
 
-fn note(title str, user str, rank str) map[str]str {
+fn note(title, user, rank str) map[str]str {
 	return db_fields(["title", title, "user", user, "rank", rank])
 }
 
@@ -1032,11 +1032,11 @@ fn word(b []byte, at int) int {
 	return v
 }
 
-fn set_word(b []byte, at int, v int) {
+fn set_word(b []byte, at, v int) {
 	for i in 0..8 { b[at + i] = byte((v >> (i * 8)) & 255) }
 }
 
-fn sum_of(h int, b []byte, at int, n int) int {
+fn sum_of(h int, b []byte, at, n int) int {
 	i := at
 	while i < at + n {
 		h = wrapping_mul(h ^ word(b, i), 1099511628211)

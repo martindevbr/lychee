@@ -29,7 +29,7 @@ struct Pair { to chan int  back chan int  n int }
 
 struct Count { a int }
 
-fn mix(i int, rounds int) int {
+fn mix(i, rounds int) int {
 	x := (i + 1) & 0xFFFF
 	for k in 0..rounds { x = (x * 31 + k) & 0xFFFF }
 	return x
@@ -74,7 +74,7 @@ fn deep(n int) int {
 }
 
 // Its frame has room for many numbers that live across the call.
-fn wide(n int, a int, b int, c int) int {
+fn wide(n, a, b, c int) int {
 	if n < 0 { return 0 }
 	d := a * 3 + n
 	e := b * 5 + d
@@ -119,7 +119,7 @@ fn mover(j Job) {
 }
 
 // The sum of what n threads of f answer.
-fn all(f fn(Job), n int, size int) int {
+fn all(f fn(Job), n, size int) int {
 	c := make(chan int, n)
 	ts := []
 	for i in 0..n { append(ts, spawn(f, Job{n: size + i, c: c})) }
@@ -145,7 +145,7 @@ fn factor() int {
 
 fn nothing(n int) { }
 
-fn first_at(n int, at int, how int) !int {
+fn first_at(n, at, how int) !int {
 	parallel for i in 0..n {
 		if mix(i, 40) < 0 { fail "never" }
 		if i == at && how == 0 { return i }

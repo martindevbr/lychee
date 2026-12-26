@@ -79,7 +79,7 @@ fn _site(f native.Frame, off int) int {
 
 // The places in the code of a sample at word `at` of n words, innermost first: where it was, -1
 // for outside of the program, and then the return addresses.
-fn _walk(g native.Gen, b []byte, at int, n int) []int {
+fn _walk(g native.Gen, b []byte, at, n int) []int {
 	pc := mem_get64(b, at + 16)
 	out := [pc]
 	// how many words above the stack pointer the next return address is, or -1 for anywhere
@@ -122,7 +122,7 @@ fn _walk(g native.Gen, b []byte, at int, n int) []int {
 
 // The same where the frame of the innermost function is on its way out: from the first word that
 // is a return address.
-fn _loose(g native.Gen, b []byte, at int, n int, pc int) []int {
+fn _loose(g native.Gen, b []byte, at, n, pc int) []int {
 	for k in 8..n {
 		off := mem_get64(b, at + k * 8) & 0xFFFFFFFF
 		j := _frame_at(g, off)
@@ -174,7 +174,7 @@ fn _calls(g native.Gen, stack []int) []_Call {
 	return out
 }
 
-fn _call(func int, place int) _Call {
+fn _call(func, place int) _Call {
 	at := ir.place(place)
 	return _Call{func: func, file: at >> 20, line: at & 0xFFFFF}
 }
@@ -246,7 +246,7 @@ fn _largest(m map[str]int, n int) []_Sum {
 
 // ---- the report ----
 
-fn _percent(part int, all int) str {
+fn _percent(part, all int) str {
 	tenths := (part * 1000 + all / 2) / max(all, 1)
 	return "${tenths / 10}.${tenths % 10}%"
 }
@@ -394,7 +394,7 @@ fn profile_report(r Report, g native.Gen, b []byte) str {
 	return _text_of(r, g, samples, total, apart, spots, parts)
 }
 
-fn _text_of(r Report, g native.Gen, samples int, total int, apart map[str]int, spots map[str]_Spot, parts map[str]_Part) str {
+fn _text_of(r Report, g native.Gen, samples, total int, apart map[str]int, spots map[str]_Spot, parts map[str]_Part) str {
 	out := []
 	append(out, "")
 	if r.memory {

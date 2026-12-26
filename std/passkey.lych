@@ -47,7 +47,7 @@ struct PasskeyClient {
 
 // The question for the browser, as JSON: to add a passkey to the account `user`, shown on the
 // device as name, or with user "" to sign in. The random part is good once, for ten minutes.
-fn passkey_options(c Ctx, user str, name str) Response {
+fn passkey_options(c Ctx, user, name str) Response {
 	challenge := base64url_encode(random_bytes(32))
 	c.session["passkey"] = "${challenge}.${unix_time()}.${url_encode(user)}"
 	site := json_quote(__passkey_site(c))
@@ -131,7 +131,7 @@ fn __passkey_site(c Ctx) str {
 
 // What the browser says that it did, and for which page. The browser writes the origin itself, so
 // a page of another site cannot pass on what a visitor does there.
-fn __passkey_client(c Ctx, a PasskeyAnswer, kind str, challenge str) ! {
+fn __passkey_client(c Ctx, a PasskeyAnswer, kind, challenge str) ! {
 	text := str(base64url_decode(a.response.clientDataJSON) or [])
 	d := json_decode[PasskeyClient](text) catch e { fail __PASSKEY_BAD }
 	if d.type != kind || !same_text(d.challenge, challenge) { fail "passkey: the answer is not the one to our question" }

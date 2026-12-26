@@ -93,7 +93,7 @@ fn __proc_kill_tree(root int) int {
 
 // Closes every descriptor from `least` on but one. Those that other code of the program opened
 // for itself must not live on in a keeper or in what is started.
-fn __close_others(least int, but int) {
+fn __close_others(least, but int) {
 	for name in (__os_dir("/proc/self/fd") or []) {
 		fd := parse_int(name) or 0
 		if fd >= least && fd != but { __os_close(fd) }
@@ -119,7 +119,7 @@ fn __copy_texts(xs []str) []str {
 // back. Without that a keeper would hold a copy of all that this program changes later, and
 // the memory of this program would count for the one it starts. (The heaps of other threads
 // stay: nothing here knows them.)
-fn __keeper(argv []str, files []str, env []str, dir str, memory int, stays int, fds []int) {
+fn __keeper(argv, files, env []str, dir str, memory, stays int, fds []int) {
 	chunks := __chunks
 	larges := __larges
 	__chunks = 0
@@ -144,7 +144,7 @@ fn __keeper(argv []str, files []str, env []str, dir str, memory int, stays int, 
 }
 
 // Nothing that this one has points into the old heap.
-fn __keep(chunks int, larges int, argv []str, files []str, env []str, dir str, memory int, stays int, sock int, fault int, input int, output int, errors int) {
+fn __keep(chunks, larges int, argv, files, env []str, dir str, memory, stays, sock, fault, input, output, errors int) {
 	while chunks != 0 {
 		next := __ld(chunks)
 		__os_unpages(chunks + 32 - __ld(chunks + 8), __ld(chunks + 8))
@@ -217,14 +217,14 @@ fn __keep_reap(id int, ended []int) bool {
 }
 
 // Ends every process below the keeper, also those that are started meanwhile.
-fn __keep_end(me int, id int, ended []int) {
+fn __keep_end(me, id int, ended []int) {
 	while __keep_reap(id, ended) {
 		__proc_kill_tree(me)
 		__os_sleep(2)
 	}
 }
 
-fn __keep_watch(sock int, id int, me int, stays int) {
+fn __keep_watch(sock, id, me, stays int) {
 	// Signals meant for the program, as at the end of a service, must not end it first. (SIG_IGN)
 	act := [1, 0, 0, 0]
 	for s in [1, 2, 3, 10, 12, 15] { __syscall(13, s, __buf(__addr(act)), 0, 8, 0, 0) }
@@ -316,7 +316,7 @@ fn __os_proc_pipes(joined bool, near []int) []int {
 
 // A terminal, as the other side of a window: into near our ends of its input and output, into hold one more
 // for __os_pty_size. Returns what __os_proc_start gives the program, [] when it cannot be made.
-fn __os_pty_open(cols int, rows int, near []int, hold []int) []int {
+fn __os_pty_open(cols, rows int, near, hold []int) []int {
 	// O_RDWR | O_NOCTTY | O_CLOEXEC
 	path := "/dev/ptmx"
 	us := __above_two(__ok(__syscall(2, __buf(__addr(path)), 524546, 0, 0, 0, 0)))
@@ -343,7 +343,7 @@ fn __os_pty_open(cols int, rows int, near []int, hold []int) []int {
 }
 
 // TIOCSWINSZ; the program is told by SIGWINCH.
-fn __os_pty_size(fd int, cols int, rows int) {
+fn __os_pty_size(fd, cols, rows int) {
 	size := [cols << 16 | rows]
 	__syscall(16, fd, 0x5414, __buf(__addr(size)), 0, 0, 0)
 }
@@ -406,7 +406,7 @@ fn __os_pipe_close(fd int) {
 fn __os_pty_over(p []int) { }
 
 // Whether a pipe has something to read, or has ended, within ms milliseconds.
-fn __os_pipe_ready(h int, ms int) bool {
+fn __os_pipe_ready(h, ms int) bool {
 	fd := [(h & 0xFFFFFFFF) | (1 << 32)]
 	return __poll(__buf(__addr(fd)), 1, ms) != 0
 }
@@ -414,7 +414,7 @@ fn __os_pipe_ready(h int, ms int) bool {
 // Starts a program. Returns its state, [] when it cannot be started, or [0] when the file for its
 // outputs cannot be made, with the reason for __os_error. far has its ends of pipes for its input and
 // outputs (__os_proc_pipes), which are closed here, or nothing.
-fn __os_proc_start(argv []str, env []str, o RunOptions, far []int) []int {
+fn __os_proc_start(argv, env []str, o RunOptions, far []int) []int {
 	piped := len(far) > 0
 	input := -1
 	if piped { input = far[0] } else {

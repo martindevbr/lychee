@@ -37,7 +37,7 @@ fn _joined(e tree.TE) ?[]tree.TE {
 }
 
 // Whether argument i of a join is an int that is written as digits, not one that is not there.
-fn _bit(args []tree.TE, i int, from int) bool {
+fn _bit(args []tree.TE, i, from int) bool {
 	if from == 0 { return false }
 	match args[0].k {
 		TeInt(bits) { return bits >> (i - 1) & 1 != 0 }
@@ -69,7 +69,7 @@ fn _first(e tree.TE) ?tree.TE {
 }
 
 // Whether two expressions without calls read the same place.
-fn _same(a tree.TE, b tree.TE) bool {
+fn _same(a, b tree.TE) bool {
 	match a.k {
 		TeLocal(x) { return tree.local(b) == x }
 		TeInt(x) {
@@ -106,7 +106,7 @@ fn _same(a tree.TE, b tree.TE) bool {
 	}
 }
 
-fn _grows(target tree.TE, e tree.TE) bool {
+fn _grows(target, e tree.TE) bool {
 	if target.ty != tree.TY_STR { return false }
 	first := _first(e) or return false
 	return _same(target, first)
@@ -168,7 +168,7 @@ fn onto_stmt(r LwReach, s tree.TS) {
 }
 
 // A call that gets the text of a local (of `slot`, or of any with -1).
-fn _hand(r LwReach, e tree.TE, slot int, asks int) {
+fn _hand(r LwReach, e tree.TE, slot, asks int) {
 	match e.k {
 		TeCall(name, args) {
 			f := r.index[name] or -1
@@ -255,7 +255,7 @@ fn _wake(cx Cx, f int) {
 	}
 }
 
-fn takes(cx Cx, f int, param int) bool {
+fn takes(cx Cx, f, param int) bool {
 	return param < 62 && cx.takes[f] >> param & 1 != 0
 }
 
@@ -346,7 +346,7 @@ fn _ints(parts []tree.TE) int {
 }
 
 // The longer text, for the reference to `a` and the one of its place, which holds `now`.
-fn _longer(l Lower, o _Onto, now int, a int) int {
+fn _longer(l Lower, o _Onto, now, a int) int {
 	args := [now, a, _ints(o.parts)]
 	append(args, o.vals...)
 	while len(args) < 8 { append(args, 0) }
@@ -359,7 +359,7 @@ fn _longer(l Lower, o _Onto, now int, a int) int {
 }
 
 // `place = place + x`; false when the statement is something else.
-fn onto(l Lower, target tree.TE, e tree.TE) bool {
+fn onto(l Lower, target, e tree.TE) bool {
 	if !l.cx.longer || !_grows(target, e) { return false }
 	first := _first(e) or return false
 	match target.k {
@@ -402,7 +402,7 @@ fn onto(l Lower, target tree.TE, e tree.TE) bool {
 }
 
 // Releases what a statement held from the mark on, but not the text that __onto took over.
-fn _let_go(l Lower, mark int, a int) {
+fn _let_go(l Lower, mark, a int) {
 	for v in l.temps[mark..] {
 		if v != a { release(l, v) }
 	}

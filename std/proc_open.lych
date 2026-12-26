@@ -50,7 +50,7 @@ fn proc_open(cmd []str, o RunOptions) !ProcOpen {
 // types: "\r" is Enter, "\x03" Ctrl+C, "\x1b[A" the arrow up. c.out has what the screen gets, with the
 // escape sequences that a terminal knows; c.err has nothing. close(c.input) closes the window. Takes dir, env, without, memory
 // and detached: with that, what has left the terminal stays when it closes.
-fn pty_open(cmd []str, cols int, rows int, o RunOptions) !ProcOpen {
+fn pty_open(cmd []str, cols, rows int, o RunOptions) !ProcOpen {
 	if o.output != "" || o.joined || o.lines || o.leaves { fail "pty_open takes no output, joined, lines or leaves: a terminal has one output, in pieces" }
 	__pty_fits("pty_open", cols, rows)?
 	__proc_reap()
@@ -73,7 +73,7 @@ fn pty_open(cmd []str, cols int, rows int, o RunOptions) !ProcOpen {
 }
 
 // Gives the terminal of a program from pty_open another size, and tells the program.
-fn pty_size(p Proc, cols int, rows int) ! {
+fn pty_size(p Proc, cols, rows int) ! {
 	__pty_fits("pty_size", cols, rows)?
 	s := p.state
 	if len(s) <= __PROC_TERM || s[__PROC_TERM] != 1 { fail "pty_size takes a program from pty_open" }
@@ -85,7 +85,7 @@ fn pty_size(p Proc, cols int, rows int) ! {
 	__proc_leave(r, s)
 }
 
-fn __pty_fits(name str, cols int, rows int) ! {
+fn __pty_fits(name str, cols, rows int) ! {
 	if cols < 1 || rows < 1 || cols > 32767 || rows > 32767 { fail "${name}: a terminal of ${cols} by ${rows}; both are from 1 to 32767" }
 }
 
@@ -393,7 +393,7 @@ fn __proc_carry_out(pipe int, out chan str, lines bool, r int, stays bool) {
 
 // False when nothing has come for a moment from a program that has ended while others may stay: these can hold
 // its outputs open.
-fn __proc_more(pipe int, r int, stays bool) bool {
+fn __proc_more(pipe, r int, stays bool) bool {
 	if !stays { return true }
 	while !__os_pipe_ready(pipe, 100) {
 		if __ld(r + 48) == 1 { return __os_pipe_ready(pipe, 300) }
@@ -403,7 +403,7 @@ fn __proc_more(pipe int, r int, stays bool) bool {
 
 // Sends a piece, waiting for room for as long as somebody could receive it and nobody waits for the end of
 // the program.
-fn __proc_send(out chan str, s str, core int, r int, most int) {
+fn __proc_send(out chan str, s str, core, r, most int) {
 	if most > 0 {
 		while __ld(core + 16) > 1 && __ld(r) <= 0 && !__chan_room(__addr(out), 200) { }
 		// This is the only thread that sends here, so nobody else sees the limit.
@@ -414,7 +414,7 @@ fn __proc_send(out chan str, s str, core int, r int, most int) {
 }
 
 // Sends the whole lines in buf, and leaves the start of the next one.
-fn __proc_lines(buf []byte, out chan str, core int, r int, most int) {
+fn __proc_lines(buf []byte, out chan str, core, r, most int) {
 	p := __buf(__addr(buf))
 	n := len(buf)
 	from := 0

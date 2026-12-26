@@ -51,7 +51,7 @@ fn ck_poison(c Ck, name str, tparams []str) map[str]int {
 
 // A type as written in the function being checked: type parameters replaced by the arguments
 // of the instance, generic types turned into their instances.
-fn subst(c Ck, t int, pos int) int {
+fn subst(c Ck, t, pos int) int {
 	return subst_with(c, t, c.tenv, pos)
 }
 
@@ -172,7 +172,7 @@ fn instantiate(c Ck, n str, args []int, pos int) int {
 
 // The rules a type argument can break: an optional of a value that is not a reference, a
 // map key that cannot be one.
-fn valid_inst(c Ck, t int, pos int) {
+fn valid_inst(c Ck, t, pos int) {
 	tt := c.tt
 	k := tt.kind[t]
 	if k == tree.TYK_OPT {
@@ -194,7 +194,7 @@ fn valid_inst(c Ck, t int, pos int) {
 }
 
 // Binds type parameters by matching a type as written against the type of a value.
-fn unify(c Ck, pat int, act int, tps []str, b map[str]int) {
+fn unify(c Ck, pat, act int, tps []str, b map[str]int) {
 	tt := c.tt
 	pk := tt.kind[pat]
 	ak := tt.kind[act]
@@ -324,7 +324,7 @@ fn empty_map(args []U) bool {
 
 // A type parameter that is ?T in the type of the place and T by a value: the value goes into the
 // optional, as everywhere.
-fn fill_opts(c Ck, more map[str]int, b map[str]int) {
+fn fill_opts(c Ck, more, b map[str]int) {
 	for n, t in more {
 		if tree.tt_is_opt(c.tt, t) && has(b, n) && (b[n] == c.tt.a[t] || b[n] == tree.TY_NONE) { b[n] = t }
 	}
@@ -432,7 +432,7 @@ fn open_call(c Ck, name str) bool {
 }
 
 // The inner name of `a.name` where a names a file and that has this name, or "".
-fn member_of(c Ck, a str, name str) str {
+fn member_of(c Ck, a, name str) str {
 	g := alias_file(c, a)
 	if g < 0 || g >= len(c.m.exports) { return "" }
 	found := c.m.exports[g][name] or []
@@ -530,7 +530,7 @@ fn expect_arg(c Ck, name str, args []tree.TE, i int) int {
 	return -1
 }
 
-fn valid_type(c Ck, t int, pos int, ext bool) {
+fn valid_type(c Ck, t, pos int, ext bool) {
 	tt := c.tt
 	k := tt.kind[t]
 	if k == tree.TYK_LIST {

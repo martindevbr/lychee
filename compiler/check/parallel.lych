@@ -47,7 +47,7 @@ fn _uses(name str, args []U, pos int) U {
 	return U{k: UCall(name, args), pos: pos}
 }
 
-fn _plus(a U, b U) U {
+fn _plus(a, b U) U {
 	return U{k: UBinary("+", a, b), pos: a.pos}
 }
 
@@ -63,7 +63,7 @@ fn _zero(c Ck, s Sum) U {
 	return U{k: k, pos: s.pos}
 }
 
-fn _join(op str, a U, b U) U {
+fn _join(op str, a, b U) U {
 	if op == "min" || op == "max" { return _uses(op, [a, b], a.pos) }
 	return U{k: UBinary(op, a, b), pos: a.pos}
 }
@@ -284,7 +284,7 @@ fn _env_type(c Ck, name str) int {
 }
 
 // Whether a value of type t can hold, or be, a list of type list.
-fn _may_hold(c Ck, t int, list int, on []int) bool {
+fn _may_hold(c Ck, t, list int, on []int) bool {
 	if t == list { return true }
 	if contains(on, t) { return false }
 	append(on, t)

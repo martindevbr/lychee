@@ -8,13 +8,13 @@ struct Sheet {
 	cols int
 }
 
-fn sum_to(xs []int, from int, n int) int {
+fn sum_to(xs []int, from, n int) int {
 	t := 0
 	for i in from..n { t += xs[i] }
 	return t
 }
 
-fn sum_incl(xs []int, from int, n int, step int) int {
+fn sum_incl(xs []int, from, n, step int) int {
 	t := 0
 	i := from
 	while i <= n {
@@ -24,14 +24,14 @@ fn sum_incl(xs []int, from int, n int, step int) int {
 	return t
 }
 
-fn column(s Sheet, c int, rows int) int {
+fn column(s Sheet, c, rows int) int {
 	t := 0
 	for r in 0..rows { t += s.cells[r * s.cols + c] }
 	return t
 }
 
 // The last row is counted too, by steps.
-fn column_to(cells []int, cols int, c int, last int, step int) int {
+fn column_to(cells []int, cols, c, last, step int) int {
 	t := 0
 	r := 0
 	while r <= last {
@@ -41,7 +41,7 @@ fn column_to(cells []int, cols int, c int, last int, step int) int {
 	return t
 }
 
-fn blur(g [][]int, y int, w int) int {
+fn blur(g [][]int, y, w int) int {
 	t := 0
 	for x in 1..w { t += g[y - 1][x] + g[y + 1][x] + g[y][x - 1] + g[y][x + 1] }
 	return t
@@ -62,7 +62,7 @@ fn swap_rows(g [][]int, other []int, n int) int {
 	return t
 }
 
-fn far(xs []int, big int, from int, n int) int {
+fn far(xs []int, big, from, n int) int {
 	t := 0
 	for i in from..n { t += xs[i * big] }
 	return t
@@ -99,7 +99,7 @@ fn widest(xs []int) []int {
 	return [low, high, odd]
 }
 
-fn most(n int, at int) int {
+fn most(n, at int) int {
 	for i in 0..4 {
 		if i < at { n += 1 }
 	}
@@ -107,7 +107,7 @@ fn most(n int, at int) int {
 }
 
 // y is known to be below len(g) only because of the two checks before.
-fn through(rows [][]int, g [][]int, at int, n int) int {
+fn through(rows, g [][]int, at, n int) int {
 	t := 0
 	y := at & 0xFFFFFFFFFFFF
 	for x in 0..n {
@@ -130,7 +130,7 @@ fn after_step(xs []int, n int) int {
 }
 
 // A product that is no index keeps its check.
-fn scaled(xs []int, by int, n int) int {
+fn scaled(xs []int, by, n int) int {
 	t := 0
 	for i in 0..n { t = xs[i] ^ i * by }
 	return t
@@ -153,7 +153,7 @@ fn count(n int) []int {
 	return xs
 }
 
-fn grid(rows int, cols int) [][]int {
+fn grid(rows, cols int) [][]int {
 	g := make([][]int, 0)
 	for r in 0..rows { append(g, map(count(cols), x => x + 10 * r)) }
 	return g
@@ -293,7 +293,7 @@ test "a loop that ends below its start" {
 }
 
 // One list by two names: what a turn stores is what it reads after that.
-fn ends_after(a []int, b []int) []int {
+fn ends_after(a, b []int) []int {
 	low := 1000
 	high := -1000
 	for i in 0..len(a) {
@@ -395,7 +395,7 @@ fn shrink_and_least(x []float) float {
 	return m
 }
 
-fn unread_sum(xs []int, ys []int) int {
+fn unread_sum(xs, ys []int) int {
 	v := 0
 	for i in 0..len(xs) { v = xs[i] + ys[i] }
 	return len(xs)
@@ -430,7 +430,7 @@ fn raise_all(xs []float) float {
 	return m
 }
 
-fn sums_unread(xs []int, ys []int) int {
+fn sums_unread(xs, ys []int) int {
 	v := 0
 	for i in 0..len(xs) { v = xs[i] + ys[i] }
 	return 0

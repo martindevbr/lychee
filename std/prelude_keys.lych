@@ -48,7 +48,7 @@ fn __key_texts(m int) int {
 }
 
 // A new map of that kind. Keys of one or two words lie in the first block, as in other maps.
-fn __key_map(kind int, valref int) int {
+fn __key_map(kind, valref int) int {
 	w := (kind >> 8) & 255
 	room := 0
 	if w <= 2 { room = 64 }
@@ -73,7 +73,7 @@ fn __key_map(kind int, valref int) int {
 }
 
 // The hash of the words at p, the same that the written functions make.
-fn __key_hash(m int, p int) int {
+fn __key_hash(m, p int) int {
 	s := __ld(m + 80)
 	texts := __key_texts(m)
 	h := __ld(s + 256)
@@ -86,7 +86,7 @@ fn __key_hash(m int, p int) int {
 }
 
 // The place in the table of the key whose words are at p, or that of the zero where the search ended.
-fn __key_find(m int, p int, h int) int {
+fn __key_find(m, p, h int) int {
 	w := __key_width(m)
 	texts := __key_texts(m)
 	mask := __ld(m + 40) - 1
@@ -105,13 +105,13 @@ fn __key_find(m int, p int, h int) int {
 }
 
 // Address of the value stored for the key at p, or 0.
-fn __key_slot(m int, p int) int {
+fn __key_slot(m, p int) int {
 	e := __ld(__ld(m + 24) + __key_find(m, p, __key_hash(m, p)) * 8)
 	if e == 0 { return 0 }
 	return __ld(m + 16) + ((e & 4294967295) - 1) * 8
 }
 
-fn __key_set(m int, p int, v int) {
+fn __key_set(m, p, v int) {
 	at := __key_slot(m, p)
 	if at != 0 {
 		__key_change(m, at, v)
@@ -128,7 +128,7 @@ fn __key_set(m int, p int, v int) {
 }
 
 // Another value for a key that is there.
-fn __key_change(m int, at int, v int) {
+fn __key_change(m, at, v int) {
 	old := __ld(at)
 	if __ld(m + 56) != 0 {
 		__inc(v)
@@ -140,7 +140,7 @@ fn __key_change(m int, at int, v int) {
 }
 
 // What m[k] gives, for the address of the value.
-fn __key_got(m int, at int, where str) int {
+fn __key_got(m, at int, where str) int {
 	if at == 0 { __trap("key not found in map", where) }
 	v := __ld(at)
 	if __ld(m + 56) != 0 { __inc(v) }
@@ -154,7 +154,7 @@ fn __key_tag(e int) int {
 
 // Adds an entry with the value v under a key with the hash h that is not there. Gives the
 // address where the caller puts the words of the key.
-fn __key_room(m int, h int, v int) int {
+fn __key_room(m, h, v int) int {
 	w := __key_width(m)
 	n := __ld(m + 64)
 	room := __ld(m + 32)
@@ -190,7 +190,7 @@ fn __key_room(m int, h int, v int) int {
 }
 
 // Takes out the entry whose value is at `at`; nothing when that is 0.
-fn __key_del(m int, at int) {
+fn __key_del(m, at int) {
 	if at == 0 { return }
 	w := __key_width(m)
 	texts := __key_texts(m)
@@ -214,7 +214,7 @@ fn __key_del(m int, at int) {
 
 // Empties place i of the table: an entry further along the same run moves back into the gap unless
 // its own place lies after it.
-fn __key_unlink(m int, i int) {
+fn __key_unlink(m, i int) {
 	mask := __ld(m + 40) - 1
 	tab := __ld(m + 24)
 	j := i
@@ -233,7 +233,7 @@ fn __key_unlink(m int, i int) {
 }
 
 // Squeezes the holes out of the keys while the map does it to the values: entry e goes to `to`.
-fn __key_move(m int, e int, to int) {
+fn __key_move(m, e, to int) {
 	w := __key_width(m) * 8
 	keys := __ld(m + 8)
 	if e != to { __copy(keys + to * w, keys + e * w, w) }
@@ -300,7 +300,7 @@ fn __key_desc(d int) bool {
 	return c == 64 || c == 98 || c == 121
 }
 
-fn __key_pack(m int, p int) {
+fn __key_pack(m, p int) {
 	texts := __key_texts(m)
 	for k in 0..__key_width(m) {
 		x := __ld(p + k * 8)
@@ -314,7 +314,7 @@ fn __key_pack(m int, p int) {
 }
 
 // Reads what __key_pack wrote into the words at p.
-fn __key_unpack(m int, p int) {
+fn __key_unpack(m, p int) {
 	texts := __key_texts(m)
 	for k in 0..__key_width(m) {
 		x := __un8()
@@ -329,7 +329,7 @@ fn __key_unpack(m int, p int) {
 }
 
 // Puts the key at p and the value into the map, which takes references of its own, and lets go of the texts of the key.
-fn __key_unpacked(m int, p int, v int) {
+fn __key_unpacked(m, p, v int) {
 	__key_set(m, p, v)
 	texts := __key_texts(m)
 	for k in 0..__key_width(m) {

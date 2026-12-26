@@ -3,15 +3,15 @@
 // ---- sockets, used by std/http ----
 
 extern "ws2_32.dll" "WSAStartup" fn __wsa_startup(ver int, data ptr) i32
-extern "ws2_32.dll" "socket" fn __socket(af int, kind int, proto int) int
+extern "ws2_32.dll" "socket" fn __socket(af, kind, proto int) int
 extern "ws2_32.dll" "bind" fn __bind(s int, addr ptr, n int) i32
-extern "ws2_32.dll" "getsockname" fn __getsockname(s int, addr ptr, n ptr) i32
-extern "ws2_32.dll" "listen" fn __listen(s int, backlog int) i32
-extern "ws2_32.dll" "accept" fn __accept(s int, addr int, n int) int
-extern "ws2_32.dll" "getpeername" fn __getpeername(s int, addr ptr, n ptr) i32
-extern "ws2_32.dll" "recv" fn __recv(s int, buf int, n int, flags int) i32
-extern "ws2_32.dll" "send" fn __send(s int, buf int, n int, flags int) i32
-extern "ws2_32.dll" "shutdown" fn __shutdown(s int, how int) i32
+extern "ws2_32.dll" "getsockname" fn __getsockname(s int, addr, n ptr) i32
+extern "ws2_32.dll" "listen" fn __listen(s, backlog int) i32
+extern "ws2_32.dll" "accept" fn __accept(s, addr, n int) int
+extern "ws2_32.dll" "getpeername" fn __getpeername(s int, addr, n ptr) i32
+extern "ws2_32.dll" "recv" fn __recv(s, buf, n, flags int) i32
+extern "ws2_32.dll" "send" fn __send(s, buf, n, flags int) i32
+extern "ws2_32.dll" "shutdown" fn __shutdown(s, how int) i32
 extern "ws2_32.dll" "closesocket" fn __closesocket(s int) i32
 
 // Prepares the network library. Returns false on failure.
@@ -49,7 +49,7 @@ fn __os_accept(s int) int {
 	return __accept(s, 0, 0)
 }
 
-extern "kernel32.dll" "CancelIoEx" fn __cancel_io(h int, ov int) i32
+extern "kernel32.dll" "CancelIoEx" fn __cancel_io(h, ov int) i32
 
 // Ends the waiting in __os_accept of every thread that waits now. The socket stays open: were it closed, the
 // system could give its number to another one before a thread that is about to wait comes to do it.
@@ -68,12 +68,12 @@ fn __os_input(s int) bool {
 }
 
 // Receives up to n bytes. Returns the count, 0 when the peer closed, negative on failure.
-fn __os_recv(s int, p int, n int) int {
+fn __os_recv(s, p, n int) int {
 	return __recv(s, p, n, 0)
 }
 
 // Sends up to n bytes. Returns the count sent, or a negative value.
-fn __os_send(s int, p int, n int) int {
+fn __os_send(s, p, n int) int {
 	return __send(s, p, n, 0)
 }
 
@@ -103,12 +103,12 @@ fn __os_peer(s int) str {
 }
 
 extern "ws2_32.dll" "connect" fn __connect(s int, addr ptr, n int) i32
-extern "ws2_32.dll" "GetAddrInfoW" fn __getaddrinfo(node ptr, service int, hints ptr, res ptr) i32
+extern "ws2_32.dll" "GetAddrInfoW" fn __getaddrinfo(node ptr, service int, hints, res ptr) i32
 extern "ws2_32.dll" "freeaddrinfo" fn __freeaddrinfo(ai int)
-extern "ws2_32.dll" "setsockopt" fn __setsockopt(s int, level int, opt int, val ptr, n int) i32
-extern "ws2_32.dll" "getsockopt" fn __getsockopt(s int, level int, opt int, val ptr, n ptr) i32
-extern "ws2_32.dll" "ioctlsocket" fn __ioctlsocket(s int, cmd int, arg ptr) i32
-extern "ws2_32.dll" "select" fn __select(n int, r int, w ptr, e ptr, t ptr) i32
+extern "ws2_32.dll" "setsockopt" fn __setsockopt(s, level, opt int, val ptr, n int) i32
+extern "ws2_32.dll" "getsockopt" fn __getsockopt(s, level, opt int, val, n ptr) i32
+extern "ws2_32.dll" "ioctlsocket" fn __ioctlsocket(s, cmd int, arg ptr) i32
+extern "ws2_32.dll" "select" fn __select(n, r int, w, e, t ptr) i32
 
 global __net_ready int
 
@@ -239,7 +239,7 @@ fn __connect_here(addr []byte, ms int) int {
 }
 
 // Limits how long one receive or send may wait, in milliseconds; 0 waits for ever.
-fn __os_sock_timeout(s int, ms int) {
+fn __os_sock_timeout(s, ms int) {
 	v := make([]int, 1)
 	v[0] = ms
 	__setsockopt(s, 65535, 4102, v, 4)
@@ -254,7 +254,7 @@ fn __os_timed_out(r int) bool {
 extern "ws2_32.dll" "WSAGetLastError" fn __wsa_err() i32
 
 // Stores the low 32 bits of v at byte offset at of b, little-endian.
-fn __st32(b []byte, at int, v int) {
+fn __st32(b []byte, at, v int) {
 	b[at] = byte(v)
 	b[at + 1] = byte(v >> 8)
 	b[at + 2] = byte(v >> 16)
@@ -272,9 +272,9 @@ fn __os_nodelay(s int) {
 }
 
 extern "ws2_32.dll" "WSAGetLastError" fn __wsa_error() i32
-extern "ws2_32.dll" "WSAPoll" fn __wsa_poll(fds int, n int, ms int) i32
+extern "ws2_32.dll" "WSAPoll" fn __wsa_poll(fds, n, ms int) i32
 
-fn __os_nap(p int, was int, ms int) { sleep(min(ms, 5)) }
+fn __os_nap(p, was, ms int) { sleep(min(ms, 5)) }
 
 // Whether http_serve runs an event loop per worker (see std/http.lych). Not here: on this
 // system a thread per connection served more requests per second than WSAPoll.
@@ -302,8 +302,8 @@ fn __os_block(s int) {
 
 // ---- datagrams, used by std/net ----
 
-extern "ws2_32.dll" "sendto" fn __sendto(s int, buf int, n int, flags int, addr ptr, size int) i32
-extern "ws2_32.dll" "recvfrom" fn __recvfrom(s int, buf int, n int, flags int, addr ptr, size ptr) i32
+extern "ws2_32.dll" "sendto" fn __sendto(s, buf, n, flags int, addr ptr, size int) i32
+extern "ws2_32.dll" "recvfrom" fn __recvfrom(s, buf, n, flags int, addr, size ptr) i32
 
 // A UDP socket for IPv4 that never waits, or -1.
 fn __os_udp() int {
@@ -313,7 +313,7 @@ fn __os_udp() int {
 }
 
 // Sends one datagram to an address. Returns the count, -2 when it would wait, -1 on failure.
-fn __os_sendto(s int, p int, n int, addr []byte) int {
+fn __os_sendto(s, p, n int, addr []byte) int {
 	k := __sendto(s, p, n, 0, addr, len(addr))
 	if k == -1 && __wsa_error() == 10035 { return -2 }
 	return k
@@ -321,7 +321,7 @@ fn __os_sendto(s int, p int, n int, addr []byte) int {
 
 // Receives one datagram, and its sender into the 16 bytes of addr. Returns the count, -2 when
 // none is here, -1 on failure.
-fn __os_recvfrom(s int, p int, n int, addr []byte) int {
+fn __os_recvfrom(s, p, n int, addr []byte) int {
 	size := make([]int, 1)
 	while true {
 		size[0] = 16
@@ -344,19 +344,19 @@ fn __os_accept_nb(s int) int {
 	return -1
 }
 
-fn __os_recv_nb(s int, p int, n int) int {
+fn __os_recv_nb(s, p, n int) int {
 	k := __recv(s, p, n, 0)
 	if k == -1 && __wsa_error() == 10035 { return -2 }
 	return k
 }
 
-fn __os_send_nb(s int, p int, n int) int {
+fn __os_send_nb(s, p, n int) int {
 	k := __send(s, p, n, 0)
 	if k == -1 && __wsa_error() == 10035 { return -2 }
 	return k
 }
 
-extern "ws2_32.dll" "WSAIoctl" fn __wsa_ioctl(s int, code int, input ptr, n int, out ptr, room int, got ptr, over int, done int) i32
+extern "ws2_32.dll" "WSAIoctl" fn __wsa_ioctl(s, code int, input ptr, n int, out ptr, room int, got ptr, over, done int) i32
 
 // How many bytes the other side has confirmed, or 0 where the system does not say (before Windows 10 1703).
 fn __os_arrived(s int) int {
@@ -379,7 +379,7 @@ fn __os_poll_new() int {
 	return p
 }
 
-fn __os_poll_add(p int, fd int) {
+fn __os_poll_add(p, fd int) {
 	n := __ld(p)
 	if 16 + (n + 1) * 16 > __large_size(p) { __trap("http_serve: too many connections for one worker", "") }
 	e := p + 16 + n * 16
@@ -389,7 +389,7 @@ fn __os_poll_add(p int, fd int) {
 	__st(p, n + 1)
 }
 
-fn __os_poll_out(p int, fd int, on bool) {
+fn __os_poll_out(p, fd int, on bool) {
 	for i in 0..__ld(p) {
 		e := p + 16 + i * 16
 		if __ld(e) == fd {
@@ -399,7 +399,7 @@ fn __os_poll_out(p int, fd int, on bool) {
 	}
 }
 
-fn __os_poll_del(p int, fd int) {
+fn __os_poll_del(p, fd int) {
 	n := __ld(p)
 	for i in 0..n {
 		e := p + 16 + i * 16
@@ -413,7 +413,7 @@ fn __os_poll_del(p int, fd int) {
 
 // Waits until some socket is ready. Writes (socket, flags) pairs of words to ev: flags 1
 // readable or closed, 2 writable. Returns the number of pairs.
-fn __os_poll_wait(p int, ev int, max int, ms int) int {
+fn __os_poll_wait(p, ev, max, ms int) int {
 	n := __ld(p)
 	__wsa_poll(p + 16, n, ms)
 	k := 0

@@ -37,7 +37,7 @@ struct Small {
 	down fn(int, int, fn(str) !) !
 }
 
-fn down(n int, size int, out fn(str) !) ! {
+fn down(n, size int, out fn(str) !) ! {
 	for i in 0..n { out(text(size, i))? }
 }
 
@@ -51,7 +51,7 @@ fn both(every int, texts chan str, out fn(str) !) !int {
 	return n
 }
 
-fn text(size int, i int) str { return repeat(chr(97 + i % 26), size) }
+fn text(size, i int) str { return repeat(chr(97 + i % 26), size) }
 
 // The checking mode keeps all that a program gave back.
 fn checked() bool { return env("LYCHEE_INTERP") != none }
@@ -98,7 +98,7 @@ fn calls(w Wire, echo fn(str) !str, down2 fn(int, int, fn(str) !) !, most int) !
 	assert w.limit > 0
 }
 
-fn feed(c chan str, n int, size int) {
+fn feed(c chan str, n, size int) {
 	for i in 0..n { send(c, text(size, i)) }
 	close(c)
 }

@@ -23,7 +23,7 @@ struct Opts { seed ?int  cases ?int  batch ?int  ways ?int }
 const OFF = ["", "avx", "vectors", "bytes", "guards", "guards,ranges", "strides,unroll", "states", "sums", "sums,vectors,states,strides"]
 
 // The loops that got vectors with these passes off, as `lychee opt` shows them.
-fn with_vectors(lychee str, path str, opt str) !int {
+fn with_vectors(lychee, path, opt str) !int {
 	code := run_within(120, [lychee, "opt", path], RunOptions{env: vars({"LYCHEE_OPT": opt})})?.out
 	name := regex_compile("^f\\d+\\(")?
 	return len(filter(split(code, "\nfn "), f => regex_find(name, f) != none && contains(f, "\n    vectors 0:")))

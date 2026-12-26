@@ -35,7 +35,7 @@ fn eigh(a Mat) !Eigh {
 //
 // The reflections of a panel of rows are kept apart: the matrix after some of them is
 // a - sum of v w^T + w v^T, and that sum is subtracted once per panel.
-fn __la_tridiagonal(a int, n int, d []float, e []float) __LaQr {
+fn __la_tridiagonal(a, n int, d, e []float) __LaQr {
 	la := n * 8
 	k := max(n - 2, 0)
 	vs := zeros(k, n)
@@ -101,7 +101,7 @@ fn __la_tridiagonal(a int, n int, d []float, e []float) __LaQr {
 
 // w += a v for the symmetric matrix of n rows of which the part on and above the diagonal is at
 // a: only that part is read, once.
-fn __la_half(n int, a int, la int, v int, w int) {
+fn __la_half(n, a, la, v, w int) {
 	i := 0
 	while i < n {
 		k := min(4, n - i)
@@ -118,7 +118,7 @@ fn __la_half(n int, a int, la int, v int, w int) {
 }
 
 // The implicit QL method for a tridiagonal matrix; the rows of z follow the rotations.
-fn __la_ql(d []float, e []float, z __LaWaves) ! {
+fn __la_ql(d, e []float, z __LaWaves) ! {
 	n := len(d)
 	// Beside the largest number this is nothing. The test with neighbors alone never ends where
 	// those are the noise that zero eigenvalues leave.

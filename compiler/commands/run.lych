@@ -20,7 +20,7 @@ fn make_executable(path str) {
 // nobody finds a half written one, and one that is there already is not opened, for which the
 // system first looks through its contents, which are not wanted any more. Where that cannot be,
 // it is written over.
-fn write_program(out str, data str) ! {
+fn write_program(out, data str) ! {
 	if os_name() == "windows" {
 		new := "${out}.${random(1000000000)}.new"
 		put := true
@@ -54,7 +54,7 @@ const RUN_KEPT = 40
 // has the path of its source file `source` in its name, since the firewall asks about a server
 // once for each path; that of `lychee test`, where `source` is "", has the content, so that
 // runs of different tests of one file never meet.
-fn kept_name(source str, data str) str {
+fn kept_name(source, data str) str {
 	name := "lychee-test-${text_hash(data)}.exe"
 	if source != "" { name = "lychee-run-${text_hash(load.ld_key(full_path(source) or source))}.exe" }
 	return paths.px_join(paths.temp_dir(), name)

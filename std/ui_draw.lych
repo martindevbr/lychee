@@ -97,7 +97,7 @@ fn redraw() {
 	u.drawing = false
 }
 
-fn __ui_make(u UiPage, h Html, up UiNode, part int, next int) UiNode {
+fn __ui_make(u UiPage, h Html, up UiNode, part, next int) UiNode {
 	n := UiNode{id: __ui_id(u), shape: h.shape, key: h.key, parts: make([]UiPart, len(h.parts), UiNone), kids: []}
 	if starts_with(h.shape, "\x02") {
 		__ui_op(u, "R", n.id)
@@ -295,7 +295,7 @@ fn __ui_drop(u UiPage, n UiNode, op str) {
 // ---- what the page calls ----
 
 // Something happened: at part `id % 1024` of node `id / 1024`, or for the call -id. 0 only draws.
-fn __ui_event(id int, n int) {
+fn __ui_event(id, n int) {
 	text := __ui_told(n)
 	u := __ui_page()
 	u.busy = true
@@ -361,7 +361,7 @@ struct Ask {
 }
 
 // Asks a server; f gets the reply. The number is for stop().
-fn request(method str, url str, body str, f fn(Reply)) int {
+fn request(method, url, body str, f fn(Reply)) int {
 	return request_with(Ask{method: method, url: url, body: body}, f)
 }
 

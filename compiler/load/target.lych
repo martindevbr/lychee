@@ -84,7 +84,7 @@ fn added(mode int, t Target) []str {
 
 // The source of a library file as a mode needs it, or "" when a place that it changes is not
 // there any more.
-fn changed(mode int, name str, src str) str {
+fn changed(mode int, name, src str) str {
 	// No chip runs a server, whose questions may not reach outside (__outside). The line stays, for the traces.
 	if mode & 32 != 0 { src = replace(src, "\tif __fx != 0 { __outside() }\n", "\n") }
 	if mode & OBJECTS != 0 { src = counted(name, src) }
@@ -243,7 +243,7 @@ fn entered(mode int, entry str) str {
 // The source of a library file as `lychee profile` needs it: threads sign on and off with the
 // sampler, and on Windows it is stopped before the program ends (std/os_*_profile.lych). "" when
 // a place is not there any more.
-fn sampled(name str, src str) str {
+fn sampled(name, src str) str {
 	puts := []
 	if name == "prelude_threads" {
 		puts = ["\tkind := __ld(t + 8)\n\targ := 0\n", "\t__profile_enter()\n\tkind := __ld(t + 8)\n\targ := 0\n", "\n\t// Nothing of this thread's heap is reachable", "\n\t__profile_leave()\n\t// Nothing of this thread's heap is reachable"]
@@ -255,7 +255,7 @@ fn sampled(name str, src str) str {
 
 // The source of a library file with the objects it makes counted. "" when the heap has no such place any more: `sampled`
 // leaves that as it is, and the loader says it.
-fn counted(name str, src str) str {
+fn counted(name, src str) str {
 	out := replace(src, "\t__live += 1\n", "\t__live += 1\n\t__profile_object()\n")
 	if name == "prelude_heap" && out == src { return "" }
 	return out

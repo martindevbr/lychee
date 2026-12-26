@@ -126,7 +126,7 @@ One line per file, from the first comment of each. [ARCHITECTURE.md](ARCHITECTUR
 | commands/dev | 530 | `lychee dev main.lych`: runs a program and starts it anew when its files change |
 | commands/externs | 40 | Which functions of C libraries a program may call on the system it is built for |
 | commands/flash | 260 | `lychee flash`: builds a program for a chip and writes it into the one on a serial port; `build` and `run` for chips |
-| commands/fmt | 200 | `fmt`: files in the canonical layout, in place, and `fmt --check` for CI |
+| commands/fmt | 220 | `fmt`: files in the canonical layout, in place, and `fmt --check` for CI |
 | commands/library | 170 | `lychee build --lib`: a .dll or .so, with a header for C and a module for Python beside it |
 | commands/library_python | 210 | The module for Python that `lychee build --lib` writes beside a library: ctypes, and nothing to install |
 | commands/monitor | 110 | `lychee monitor`: shows what the program on a chip prints, sends it the lines that are typed, and says how it ended |

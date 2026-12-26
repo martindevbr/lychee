@@ -31,7 +31,7 @@ fn core(s riscv.Stub, reg int) {
 }
 
 // a = the thread that runs here, or 0; k = the block of all threads
-fn running(s riscv.Stub, a int, k int) {
+fn running(s riscv.Stub, a, k int) {
 	riscv.address(s, k, riscv.RA_GLOBALS_END)
 	core(s, a)
 	riscv.ru_imm(s, riscv.SLLI, a, a, 2)
@@ -40,21 +40,21 @@ fn running(s riscv.Stub, a int, k int) {
 }
 
 // a1 = the end of the small stack of this processor; k has the block, t is free.
-fn small_stack(s riscv.Stub, k int, t int) {
+fn small_stack(s riscv.Stub, k, t int) {
 	core(s, t)
 	riscv.ru_imm(s, riscv.SLLI, t, t, 10)
 	riscv.ru_op(s, riscv.ADD, t, t, k)
 	riscv.ru_imm(s, riscv.ADDI, 1, t, TH_STACKS)
 }
 
-fn ps(s riscv.Stub, reg int, v int) {
+fn ps(s riscv.Stub, reg, v int) {
 	riscv.ru_li(s, reg, v)
 	sr_set(s, XA_PS, reg)
 	riscv.raw(s, XA_RSYNC)
 }
 
 // The next tick, and no call of the other processor any more; changes a and b.
-fn answered(s riscv.Stub, a int, b int) {
+fn answered(s riscv.Stub, a, b int) {
 	sr_get(s, a, XA_CCOUNT)
 	riscv.ru_li(s, b, TICK)
 	riscv.ru_op(s, riscv.ADD, a, a, b)
@@ -212,7 +212,7 @@ fn report_free(s riscv.Stub) {
 }
 
 // s32c1i: writes register t when memory has what SCOMPARE1 has; t gets what was there.
-fn swap(t int, base int, off int) int {
+fn swap(t, base, off int) int {
 	return 0x00E002 | base << 8 | t << 4 | off >> 2 << 16
 }
 

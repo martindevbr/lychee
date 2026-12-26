@@ -30,14 +30,14 @@ fn ab_decode(w int, i Inst) {
 }
 
 // Lane k of `size` bytes.
-fn _lane(b []int, k int, size int, signs bool) int {
+fn _lane(b []int, k, size int, signs bool) int {
 	v := 0
 	for j in 0..size { v = v | (b[k * size + j] << (8 * j)) }
 	if signs { return (v << (64 - 8 * size)) >> (64 - 8 * size) }
 	return v
 }
 
-fn _put_lane(b []int, k int, size int, v int) {
+fn _put_lane(b []int, k, size, v int) {
 	for j in 0..size { b[k * size + j] = (v >> (8 * j)) & 255 }
 }
 
@@ -74,7 +74,7 @@ fn ab_run(t Thread, i Inst) {
 	_set(t, i.rd, out)
 }
 
-fn _one_byte(op int, imm int, d int, n int, m int) int {
+fn _one_byte(op, imm, d, n, m int) int {
 	if op == AD_BADD { return n + m }
 	if op == AD_BSUB { return n - m }
 	if op == AD_BCMEQ { return _ones(n == m) }

@@ -138,7 +138,7 @@ fn read_session(text str, row Row) ! {
 	fail "the session has no result: ${text[max(0, len(text) - 300)..]}"
 }
 
-fn is_right(lychee str, dir str, t Task) bool {
+fn is_right(lychee, dir str, t Task) bool {
 	exe := path_join(dir, "judged.exe")
 	b := run_for(120, [lychee, "build", path_join(dir, "main.lych"), "-o", exe], RunOptions{}) or return false
 	if b.code != 0 { return false }
@@ -149,7 +149,7 @@ fn is_right(lychee str, dir str, t Task) bool {
 	return true
 }
 
-fn session(claude str, lychee str, t Task, row Row) ! {
+fn session(claude, lychee str, t Task, row Row) ! {
 	dir := make_temp_dir()?
 	bin := path_join(dir, "bin")
 	work := path_join(dir, "work")

@@ -111,7 +111,7 @@ fn vector(e Emit, i ir.Inst) {
 // ---- instructions ----
 
 // reg = v op rm, with an opcode of the map 0F; in the narrow form v is reg.
-fn xv_rr(r Run, op int, reg int, v int, rm int) {
+fn xv_rr(r Run, op, reg, v, rm int) {
 	a := r.e.a
 	if r.wide {
 		vex(a, true, 1, op, reg, v, -1, rm)
@@ -122,7 +122,7 @@ fn xv_rr(r Run, op int, reg int, v int, rm int) {
 }
 
 // The same with a place in memory.
-fn xv_rm(r Run, op int, reg int, base int, idx int, scale int, disp int) {
+fn xv_rm(r Run, op, reg, base, idx, scale, disp int) {
 	a := r.e.a
 	if r.wide {
 		vex(a, true, 1, op, reg, 0, idx, base)
@@ -133,12 +133,12 @@ fn xv_rm(r Run, op int, reg int, base int, idx int, scale int, disp int) {
 	}
 }
 
-fn xv_copy(r Run, d int, s int) {
+fn xv_copy(r Run, d, s int) {
 	if d != s { xv_rr(r, 0x28, d, 0, s) }
 }
 
 // d = x op y.
-fn xv_op(r Run, op int, d int, x int, y int) {
+fn xv_op(r Run, op, d, x, y int) {
 	if r.wide {
 		xv_rr(r, op, d, x, y)
 	} else if d == y && d != x {
@@ -152,13 +152,13 @@ fn xv_op(r Run, op int, d int, x int, y int) {
 }
 
 // An operation of the map 0F38, which only the wide form has.
-fn op38(r Run, op int, d int, x int, y int) {
+fn op38(r Run, op, d, x, y int) {
 	vex(r.e.a, true, 2, op, d, x, -1, y)
 	xm_b(r.e.a, 192 | ((d & 7) << 3) | (y & 7))
 }
 
 // d = y where the lanes of the mask are ones, else x.
-fn xv_choose(r Run, d int, x int, y int, mask int) {
+fn xv_choose(r Run, d, x, y, mask int) {
 	// vpblendvb: the form for ints. That for floats costs a cycle on the way there and one back.
 	vex(r.e.a, true, 3, 0x4C, d, x, -1, y)
 	xm_b(r.e.a, 192 | ((d & 7) << 3) | (y & 7))
@@ -166,7 +166,7 @@ fn xv_choose(r Run, d int, x int, y int, mask int) {
 }
 
 // d = x shifted by n bits; ext is 6 to the left and 2 to the right.
-fn shift(r Run, ext int, d int, x int, n int) {
+fn shift(r Run, ext, d, x, n int) {
 	a := r.e.a
 	if r.wide {
 		vex(a, true, 1, 0x73, ext, d, -1, x)
@@ -198,7 +198,7 @@ fn spread(r Run, d int) {
 }
 
 // Every lane of d = the word v.
-fn fill(r Run, d int, v int) {
+fn fill(r Run, d, v int) {
 	if v == 0 {
 		xv_op(r, 0xEF, d, d, d)
 		return
@@ -325,12 +325,12 @@ fn _second(r Run) int {
 }
 
 // d = the smaller of d and x in each lane, or the larger.
-fn _join(r Run, op int, d int, x int) {
+fn _join(r Run, op, d, x int) {
 	if op == ir.VP_LEAST { op38(r, 0x37, 0, d, x) } else { op38(r, 0x37, 0, x, d) }
 	xv_choose(r, d, d, x, 0)
 }
 
-fn turn(r Run, o ir.VecOp, d int, out int) {
+fn turn(r Run, o ir.VecOp, d, out int) {
 	a := r.e.a
 	op := o.op
 	x := 0
@@ -394,7 +394,7 @@ fn turn(r Run, o ir.VecOp, d int, out int) {
 }
 
 // Puts what the lanes gathered, in the first words of the frame, together in the word at `to`.
-fn gather(r Run, op int, to int) {
+fn gather(r Run, op, to int) {
 	a := r.e.a
 	if op >= ir.VP_FLEAST {
 		code := 0x0F5D

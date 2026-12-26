@@ -51,12 +51,12 @@ global __par_costs int
 fn __stamp() int { return 0 }
 
 // Called by the body, with the words that __par_block gave it.
-fn __par_word(at int, i int) int {
+fn __par_word(at, i int) int {
 	return __ld(at + i * 8)
 }
 
 // The number of turns from lo up to hi.
-fn __par_count(lo int, hi int) int {
+fn __par_count(lo, hi int) int {
 	if hi <= lo { return 0 }
 	return hi - lo
 }
@@ -72,13 +72,13 @@ fn __par_blocks(n int) int {
 }
 
 // The place i * w + j of a list in which each turn i has w places of its own.
-fn __par_place(i int, w int, j int) int {
+fn __par_place(i, w, j int) int {
 	if j < 0 || j >= w { __trap("index ${j} is outside of the ${w} places that a turn of `parallel for` has for itself", "") }
 	return i * w + j
 }
 
 // Calls the body f for the turns from lo to hi, which are in block k. The error, or 0.
-fn __par_block(f int, lo int, hi int, k int) int {
+fn __par_block(f, lo, hi, k int) int {
 	at := __par_at
 	__st(at, lo)
 	__st(at + 8, hi)
@@ -87,7 +87,7 @@ fn __par_block(f int, lo int, hi int, k int) int {
 }
 
 // The blocks from b to end of n turns.
-fn __par_span(f int, n int, size int, each int, b int, end int) int {
+fn __par_span(f, n, size, each, b, end int) int {
 	if each == 0 { return __par_block(f, b * size, min(end * size, n), b) }
 	for k in b..end {
 		e := __par_block(f, k * size, min(k * size + size, n), k)
@@ -97,7 +97,7 @@ fn __par_span(f int, n int, size int, each int, b int, end int) int {
 }
 
 // All blocks from b on, on this thread.
-fn __par_rest(f int, n int, each int, b int) ! {
+fn __par_rest(f, n, each, b int) ! {
 	if __par_at == 0 { __par_at = __cyc_quiet(32) }
 	size := __par_size(n)
 	e := __par_span(f, n, size, each, b, (n - 1) / size + 1)
@@ -152,25 +152,25 @@ fn __par_last(ended []int) int {
 	return len(ended) - 1
 }
 
-fn __par_least(a int, b int) int {
+fn __par_least(a, b int) int {
 	return min(a, b)
 }
 
 // __par_run for a loop that turns can end.
-fn __par_search(n int, f int, words int, code int, worker int, each int, alone int) ! {
+fn __par_search(n, f, words, code, worker, each, alone int) ! {
 	__par_run(n, f, words, code, worker, each, alone) catch e {
 		if e != __par_left() { fail e }
 	}
 }
 
-fn __par_alone(n int, f int, each int) ! {
+fn __par_alone(n, f, each int) ! {
 	if n > 0 { __par_rest(f, n, each, 0)? }
 }
 
 // Runs the n turns of a loop. f is the body, an object of `words` words; code and worker are the
 // addresses of the helpers' copies of the body and of __par_worker, 0 where there are none; with `each` the body wants
 // every block by itself; with `alone` the turns may not run at the same time.
-fn __par_run(n int, f int, words int, code int, worker int, each int, alone int) ! {
+fn __par_run(n, f, words, code, worker, each, alone int) ! {
 	if __grec == 0 {
 		__par_do(n, f, words, code, worker, each, alone)?
 		return
@@ -207,7 +207,7 @@ fn __par_forget(node int) {
 	}
 }
 
-fn __par_do(n int, f int, words int, code int, worker int, each int, alone int) ! {
+fn __par_do(n, f, words, code, worker, each, alone int) ! {
 	if n <= 0 { return }
 	size := __par_size(n)
 	blocks := (n - 1) / size + 1
@@ -283,7 +283,7 @@ fn __par_do(n int, f int, words int, code int, worker int, each int, alone int) 
 const __WORK_UNKNOWN = 1099511627776
 
 // The first block, to see what it takes. An error in it is the first one of the loop.
-fn __par_first(f int, n int, size int, each int) ! {
+fn __par_first(f, n, size, each int) ! {
 	if __par_at == 0 { __par_at = __cyc_quiet(32) }
 	e := __par_span(f, n, size, each, 0, 1)
 	if e != 0 {
@@ -293,7 +293,7 @@ fn __par_first(f int, n int, size int, each int) ! {
 	}
 }
 
-fn __par_time(cost int, turns int) int {
+fn __par_time(cost, turns int) int {
 	if cost == 0 { return 0 }
 	if turns > 9007199254740992 / cost { return __WORK_UNKNOWN }
 	return cost * turns / 1024
@@ -302,7 +302,7 @@ fn __par_time(cost int, turns int) int {
 // What the thread that has the loop learned: how long it took and which part of the turns it did itself.
 global __par_done int
 
-fn __par_measured(busy int, n int) int {
+fn __par_measured(busy, n int) int {
 	return min(busy, 1 << 50) * 1024 / max(min(__par_done, n), 1)
 }
 
@@ -318,7 +318,7 @@ fn __par_cost(code int) int {
 	return __ld(at + 8)
 }
 
-fn __par_learn(code int, cost int) {
+fn __par_learn(code, cost int) {
 	at := __par_slot(code)
 	__st(at, code)
 	__st(at + 8, cost)
@@ -392,7 +392,7 @@ fn __par_noted(l int) int {
 
 // Leaves the error of a turn at loop l, unless one of an earlier turn is there: +0 the claim, +8 whether it is a
 // runtime error, +16 the length of the text, +24 the text.
-fn __par_note(l int, claim int, trap int, text str) {
+fn __par_note(l, claim, trap int, text str) {
 	// No further blocks: those before this one are all taken, and whoever has them goes on.
 	__xadd(l + 8, __ld(l + 16))
 	n := len(text)
@@ -492,7 +492,7 @@ fn __par_call(want int) {
 
 // What a helper calls through the pool, so that it does not lead to __os_thread itself: this is ordinary code, which
 // makes nothing that outlives it.
-fn __par_more(want int, unused int) int {
+fn __par_more(want, unused int) int {
 	__par_call(want)
 	return 0
 }
@@ -516,7 +516,7 @@ fn __par_start(pool int) int {
 }
 
 // The thread that has loop l waits for the helpers in it.
-fn __par_leave(pool int, l int) {
+fn __par_leave(pool, l int) {
 	__os_lock(pool)
 	at := pool + 16
 	while __ld(at) != l { at = __ld(at) }
@@ -545,7 +545,7 @@ fn __par_find(pool int) int {
 }
 
 // A helper: a thread that takes blocks of the loops of all other threads.
-fn __par_worker(a int, b int) int {
+fn __par_worker(a, b int) int {
 	__par_in = 1
 	pool := __ld(__proc + __PAR_POOL)
 	well := true

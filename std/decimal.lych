@@ -154,12 +154,12 @@ fn dec_fmt(x Decimal, places int) str {
 
 // The same with a separator between thousands and another sign for the point:
 // dec_group(x, 2, ".", ",") is "1.234.567,50".
-fn dec_group(x Decimal, places int, thousands str, point str) str {
+fn dec_group(x Decimal, places int, thousands, point str) str {
 	r := dec_round(x, places, HalfEven)
 	return __decimal_show(__decimal_units(r, max(places, 0)), max(places, 0), thousands, point)
 }
 
-fn __decimal_show(units Big, places int, thousands str, point str) str {
+fn __decimal_show(units Big, places int, thousands, point str) str {
 	s := __big_textm(units.limbs)
 	if len(s) <= places { s = repeat("0", places + 1 - len(s)) + s }
 	whole := s[..len(s) - places]
@@ -187,7 +187,7 @@ fn dec_round(x Decimal, places int, how Rounding) Decimal {
 }
 
 // a / b as a whole number, b above 0.
-fn __decimal_divide(a Big, b Big, how Rounding) Big {
+fn __decimal_divide(a, b Big, how Rounding) Big {
 	d := __big_divm(a.limbs, b.limbs)
 	if len(d.rem) == 0 { return __big_of(a.neg, d.quo) }
 	half := __big_cmpm(__big_shlm(d.rem, 1), b.limbs)
@@ -205,22 +205,22 @@ fn __decimal_divide(a Big, b Big, how Rounding) Big {
 	return __big_of(a.neg, d.quo)
 }
 
-fn dec_add(a Decimal, b Decimal) Decimal {
+fn dec_add(a, b Decimal) Decimal {
 	p := max(a.places, b.places)
 	return __decimal_of(big_add(__decimal_units(a, p), __decimal_units(b, p)), p)
 }
 
-fn dec_sub(a Decimal, b Decimal) Decimal {
+fn dec_sub(a, b Decimal) Decimal {
 	return dec_add(a, dec_neg(b))
 }
 
-fn dec_mul(a Decimal, b Decimal) Decimal {
+fn dec_mul(a, b Decimal) Decimal {
 	return __decimal_of(big_mul(a.units, b.units), a.places + b.places)
 }
 
 // a / b with at most `places` digits after the point, rounded once. Stops the program when b
 // is 0.
-fn dec_div(a Decimal, b Decimal, places int, how Rounding) Decimal {
+fn dec_div(a, b Decimal, places int, how Rounding) Decimal {
 	if len(b.units.limbs) == 0 { __trap("division by zero", "std/decimal") }
 	// a / b = (a.units / b.units) * 10^(b.places - a.places)
 	up := b.places - a.places + max(places, 0)
@@ -251,13 +251,13 @@ fn dec_sign(x Decimal) int {
 }
 
 // -1 for a < b, 0 for a == b, 1 for a > b.
-fn dec_cmp(a Decimal, b Decimal) int {
+fn dec_cmp(a, b Decimal) int {
 	p := max(a.places, b.places)
 	return big_cmp(__decimal_units(a, p), __decimal_units(b, p))
 }
 
 // a < b, for sort(xs, dec_less).
-fn dec_less(a Decimal, b Decimal) bool {
+fn dec_less(a, b Decimal) bool {
 	return dec_cmp(a, b) < 0
 }
 
@@ -271,7 +271,7 @@ fn dec_float(x Decimal) float {
 }
 
 // n / 10^places: dec_of_units(1250, 2) is 12.5, from an amount in cents.
-fn dec_of_units(n int, places int) Decimal {
+fn dec_of_units(n, places int) Decimal {
 	if places < 0 { return __decimal_of(big_mul(big(n), __decimal_ten(-places)), 0) }
 	return __decimal_of(big(n), places)
 }
@@ -285,7 +285,7 @@ fn dec_units(x Decimal, places int) !int {
 
 // x in n parts that add up to x, each with at most `places` places, the first ones larger by
 // one unit when it does not divide: 100 in 3 is 33.34, 33.33 and 33.33.
-fn dec_split(x Decimal, n int, places int) []Decimal {
+fn dec_split(x Decimal, n, places int) []Decimal {
 	if n < 1 { __trap("dec_split in ${n} parts", "std/decimal") }
 	if x.places > places { __trap("dec_split: ${dec_text(x)} has more than ${places} decimal places", "std/decimal") }
 	d := __big_divm(__decimal_units(x, places).limbs, __big_small(n))

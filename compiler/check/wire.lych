@@ -33,7 +33,7 @@ fn _wire_members(c Ck, n str) [][]int {
 	return c.e_tys[c.enums[n]]
 }
 
-fn _wire_check(c Ck, t int, pos int) bool {
+fn _wire_check(c Ck, t, pos int) bool {
 	if tree.tt_has_err(c.tt, t) { return false }
 	bad := _wire_bad(c, t, [])
 	if bad == "" { return true }
@@ -73,7 +73,7 @@ fn _wire_fn(c Ck, t int, dec bool, pos int) str {
 	return "__wire_${way}_int"
 }
 
-fn _wire_generic(c Ck, kind str, arg int, whole int, dec bool, pos int) str {
+fn _wire_generic(c Ck, kind str, arg, whole int, dec bool, pos int) str {
 	way := "enc"
 	if dec { way = "dec" }
 	gname := "__wire_${way}_${kind}"
@@ -160,7 +160,7 @@ fn _wire_field(c Ck, t int) int {
 }
 
 // Whether t is a struct of functions that another program can call. An error says what is in the way.
-fn wire_api(c Ck, t int, pos int) bool {
+fn wire_api(c Ck, t, pos int) bool {
 	tt := c.tt
 	if tree.tt_has_err(tt, t) { return false }
 	n := show(c, t)
@@ -207,7 +207,7 @@ fn wire_api(c Ck, t int, pos int) bool {
 }
 
 // Whether std/app can offer an interface: its functions take values alone, and all of them are there.
-fn _app_api(c Ck, t int, pos int) bool {
+fn _app_api(c Ck, t, pos int) bool {
 	tt := c.tt
 	i := c.structs[tt.name[t]]
 	for k, f in c.s_fields[i] {
@@ -310,7 +310,7 @@ fn _wire_run(c Ck, t int, full str) str {
 
 // __wire_make[T](w): the struct whose functions send what they get over connection w. That of std/app, __app_make,
 // asks in another way, over a link of the type `link` and with functions that begin with `own`.
-fn _wire_make(c Ck, t int, full str, link str, own str) str {
+fn _wire_make(c Ck, t int, full, link, own str) str {
 	tt := c.tt
 	if !_wire_declare(c, full, ["w"], [tree.tt_named(tt, link)], t, false) { return full }
 	i := c.structs[tt.name[t]]
@@ -333,7 +333,7 @@ fn _wire_make(c Ck, t int, full str, link str, own str) str {
 }
 
 // The function literal that calls function k of the other side.
-fn _wire_ask(c Ck, ft int, k int, own str) str {
+fn _wire_ask(c Ck, ft, k int, own str) str {
 	tt := c.tt
 	params := []
 	s := []

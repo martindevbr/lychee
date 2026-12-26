@@ -3,7 +3,7 @@
 // The first k below n & -16 where the byte at p + k is the low one of `pair` and the byte at
 // p + off + k the high one, or n & -16. On x86-64 this is machine code that looks at 16 places at
 // once (x64.xm_stub in compiler/x64/x64.lych).
-fn __pair_run(p int, n int, off int, pair int) int {
+fn __pair_run(p, n, off, pair int) int {
 	first := (pair & 255) * 72340172838076673
 	last := (pair >> 8) * 72340172838076673
 	n = n & -16
@@ -20,7 +20,7 @@ fn __pair_run(p int, n int, off int, pair int) int {
 // The first position from i up to n (not included) where the byte at p is c, or n.
 // Eight bytes are tested at a time: a word with c in every byte is taken off, and a byte
 // that became zero shows in the high bits.
-fn __find_byte(p int, i int, n int, c int) int {
+fn __find_byte(p, i, n, c int) int {
 	if n - i >= 32 {
 		k := i + __pair_run(p + i, n - i, 0, c * 257)
 		if k < i + ((n - i) & -16) { return k }
@@ -59,7 +59,7 @@ fn __first_byte(hit int) int {
 // text be skipped (Horspool), others by their first and last byte; when that wastes more
 // comparisons than the text passed so far, the search goes on with a method that never looks
 // back (Knuth, Morris and Pratt).
-fn find_from(s str, sub str, start int) int {
+fn find_from(s, sub str, start int) int {
 	n := len(s)
 	m := len(sub)
 	i := max(start, 0)
@@ -70,7 +70,7 @@ fn find_from(s str, sub str, start int) int {
 	return __find(p, n, q, m, i)
 }
 
-fn __find(p int, n int, q int, m int, i int) int {
+fn __find(p, n, q, m, i int) int {
 	if m == 1 {
 		i = __find_byte(p, i, n, __ldb(q))
 		if i == n { return -1 }
@@ -83,7 +83,7 @@ fn __find(p int, n int, q int, m int, i int) int {
 // The search for a sub of 2 bytes or more by its first and last byte, eight places at a time: a
 // byte of z is zero where both match. When the places that match without being right cost more
 // than the text passed so far, the method that never looks back goes on.
-fn __find_ends(p int, n int, q int, m int, i int) int {
+fn __find_ends(p, n, q, m, i int) int {
 	stop := n - m + 1
 	pair := __ldb(q) | (__ldb(q + m - 1) << 8)
 	hits := 0
@@ -121,7 +121,7 @@ fn __find_ends(p int, n int, q int, m int, i int) int {
 	return -1
 }
 
-fn __find_long(p int, n int, q int, m int, i int) int {
+fn __find_long(p, n, q, m, i int) int {
 	// For each byte value: how far sub can move when that byte is under its last place.
 	tab := __raw(256)
 	__fill(tab, 256, min(m, 255))
@@ -156,7 +156,7 @@ fn __find_long(p int, n int, q int, m int, i int) int {
 
 // The search that never looks back: `fall` says, for each length of sub matched, the longest
 // shorter match that is still alive when the next byte differs.
-fn __find_kmp(p int, n int, q int, m int, i int) int {
+fn __find_kmp(p, n, q, m, i int) int {
 	fall := __raw(m * 8)
 	k := 0
 	for j in 1..m {
@@ -180,12 +180,12 @@ fn __find_kmp(p int, n int, q int, m int, i int) int {
 	return found
 }
 
-fn find(s str, sub str) int {
+fn find(s, sub str) int {
 	return find_from(s, sub, 0)
 }
 
 // Where the last sub in s starts, or -1.
-fn find_last(s str, sub str) int {
+fn find_last(s, sub str) int {
 	n := len(s)
 	m := len(sub)
 	if m == 0 { return n }

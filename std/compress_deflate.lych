@@ -44,7 +44,7 @@ const __DEF_LOOK = 36
 const __DEF_BLOCK = 16384
 
 // size is how long the data will be, or a large number.
-fn __def_new(kind int, size int) Packer {
+fn __def_new(kind, size int) Packer {
 	// Short data gets short tables: clearing them takes longer than packing.
 	k := 15
 	while k > 8 && 1 << (k - 1) >= size { k -= 1 }
@@ -228,7 +228,7 @@ const __DEF_FOUR = 0x1E3779B97F4A7C15
 const __DEF_BYTE = "\x00\x00\x06\x00\x07\x06\x03\x00\x07\x07\x06\x05\x04\x03\x02\x00\x07\x06\x07\x04\x06\x06\x05\x02\x05\x04\x04\x03\x03\x02\x01\x00\x07\x05\x07\x03\x07\x05\x04\x02\x06\x04\x06\x02\x05\x04\x02\x01\x05\x03\x05\x01\x04\x02\x03\x01\x03\x01\x02\x01\x01\x01\x00\x00"
 
 // How many bytes are the same at two addresses, `most` at most.
-fn __def_same(a int, b int, most int) int {
+fn __def_same(a, b, most int) int {
 	n := 0
 	while n + 8 <= most {
 		x := __ld(a + n) ^ __ld(b + n)
@@ -241,7 +241,7 @@ fn __def_same(a int, b int, most int) int {
 
 // A copy for pos that is longer than `best`, distance << 16 | length, or 0, among the places with
 // the same hash; `step` is how far back the first one is. pos has eight bytes or more.
-fn __def_search(data int, links int, mask int, pos int, step int, most int, best int, look int) int {
+fn __def_search(data, links, mask, pos, step, most, best, look int) int {
 	if best >= most { return 0 }
 	far := 0
 	nice := min(__DEF_NICE, most)
@@ -286,7 +286,7 @@ fn __def_byte(p Packer, b int) {
 }
 
 // Counts the codes of a copy.
-fn __def_copied(p Packer, n int, far int) {
+fn __def_copied(p Packer, n, far int) {
 	p.lits[257 + __DEF_LENGTHS[n - 3]] += 1
 	k := __def_far_code(far - 1)
 	p.dists[k] += 1
@@ -311,7 +311,7 @@ fn __def_room(p Packer, n int) {
 }
 
 // Adds n bits, 30 at most; there is room already.
-fn __def_put(p Packer, v int, n int) {
+fn __def_put(p Packer, v, n int) {
 	p.bits = p.bits | (v << p.nbits)
 	p.nbits += n
 	if p.nbits >= 32 {
@@ -423,7 +423,7 @@ fn __def_plain(p Packer, n int, last bool) {
 }
 
 // The bytes and copies of the block, in the codes of these lengths, and its end.
-fn __def_items(p Packer, lens []int, dlens []int) {
+fn __def_items(p Packer, lens, dlens []int) {
 	codes := make([]int, 288)
 	dcodes := make([]int, 30)
 	__huf_codes(lens, 288, codes)
@@ -493,7 +493,7 @@ struct PackerHead {
 	size int
 }
 
-fn __def_tables(lens []int, dlens []int) PackerHead {
+fn __def_tables(lens, dlens []int) PackerHead {
 	h := PackerHead{nlit: 286, ndist: 30, nclen: 19, lens: make([]int, 19), codes: make([]int, 19)}
 	while h.nlit > 257 && lens[h.nlit - 1] == 0 { h.nlit -= 1 }
 	while h.ndist > 1 && dlens[h.ndist - 1] == 0 { h.ndist -= 1 }

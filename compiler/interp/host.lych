@@ -95,7 +95,7 @@ struct _Call {
 }
 
 // Turns argument k into the place of `size` bytes. False when the program may not use them.
-fn _pointer(vm Vm, c _Call, k int, size int, how int) bool {
+fn _pointer(vm Vm, c _Call, k, size, how int) bool {
 	if size < 0 { return false }
 	i := may(vm, c.a[k], size, how)
 	if i < 0 { return false }
@@ -143,7 +143,7 @@ fn _patient(vm Vm, c _Call, write bool) int {
 	return VH_AGAIN
 }
 
-fn _millis(vm Vm, p int, unit int) int {
+fn _millis(vm Vm, p, unit int) int {
 	return word(vm, p) * 1000 + word(vm, p + 8) / unit
 }
 

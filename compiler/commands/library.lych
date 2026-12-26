@@ -34,7 +34,7 @@ fn _stem(path str) str {
 
 // The name of the library in those of its own two functions, from that of its file: libfruit-1.so is fruit_1. A
 // `lib` at the start is no part of it, unless the source begins with it as well.
-fn _plain_name(out str, path str) str {
+fn _plain_name(out, path str) str {
 	name := _stem(out)
 	if name != _stem(path) && starts_with(name, "lib") && len(name) > 3 { name = name[3..] }
 	b := []
@@ -46,7 +46,7 @@ fn _plain_name(out str, path str) str {
 }
 
 // What the code generator has to know.
-fn library_of(prog check.Program, path str, out str) lower.Library {
+fn library_of(prog check.Program, path, out str) lower.Library {
 	lib := lower.Library{name: _plain_name(out, path), file: out[len(_folder(out))..], gives: []}
 	for x in load.exported(prog, []) {
 		g := lower.Given{name: x.name, tys: [], ret: tree.TY_INT, bad: 0}

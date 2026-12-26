@@ -87,7 +87,7 @@ fn _drop_unread(f ir.Func) {
 }
 
 // True when nothing reads what register v holds after instruction k of a block.
-fn _unread_after(f ir.Func, blk ir.Block, k int, v int) bool {
+fn _unread_after(f ir.Func, blk ir.Block, k, v int) bool {
 	for i in blk.insts[k + 1..] {
 		if reads(i, ir.reg(v)) { return false }
 		if i.d == v || ir.err(i) == v { return true }
@@ -201,7 +201,7 @@ fn _outcome(g Flag, i ir.Inst, s int) int {
 }
 
 // The state on the way from a block that ends with `last` in state s to block `to`.
-fn _along(g Flag, last ir.Inst, s int, to int) int {
+fn _along(g Flag, last ir.Inst, s, to int) int {
 	if s != 0 || last.op != ir.IR_BR || last.x == last.y || !_compares(g, last) { return s }
 	if last.sub > ir.CC_NE { return 0 }
 	if (last.sub == ir.CC_EQ) == (to == last.x) { return _state(g, last.b) }
@@ -241,7 +241,7 @@ fn _find_asked(g Flag) {
 }
 
 // The state at the end of block p, outside of the loop, on the way to block `to`.
-fn _entering(g Flag, preds [][]int, p int, to int) int {
+fn _entering(g Flag, preds [][]int, p, to int) int {
 	for _ in 0.._BACK {
 		insts := g.f.blocks[p].insts
 		k := len(insts) - 1
@@ -259,14 +259,14 @@ fn _entering(g Flag, preds [][]int, p int, to int) int {
 }
 
 // The block and the state that follow, as state * number of blocks + block.
-fn _next(g Flag, last ir.Inst, s int, to int) int {
+fn _next(g Flag, last ir.Inst, s, to int) int {
 	if !g.asked[to] { return to }
 	return _along(g, last, s, to) * len(g.asked) + to
 }
 
 // Splits loop l by the values of register v. Gives how many instructions that adds, or -1 when it
 // did nothing.
-fn _split(f ir.Func, l Loop, preds [][]int, v int, room int) int {
+fn _split(f ir.Func, l Loop, preds [][]int, v, room int) int {
 	n := len(f.blocks)
 	g := Flag{f: f, v: v, inside: l.inside, binary: _binary(f, v), values: [0], asked: make([]bool, n)}
 	_find_asked(g)

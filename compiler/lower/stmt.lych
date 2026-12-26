@@ -24,7 +24,7 @@ fn lw_cc(op str) int {
 }
 
 // Jumps to t when c is true and to e when it is false.
-fn lw_cond(l Lower, c tree.TE, t int, e int) {
+fn lw_cond(l Lower, c tree.TE, t, e int) {
 	match c.k {
 		TeBool(b) {
 			if b { jmp(l, t) } else { jmp(l, e) }
@@ -58,7 +58,7 @@ fn lw_cond(l Lower, c tree.TE, t int, e int) {
 	br(l, ir.CC_NE, v, 0, t, e)
 }
 
-fn loop_push(l Lower, brk int, cont int, break_mark int) {
+fn loop_push(l Lower, brk, cont, break_mark int) {
 	append(l.loops, Loop{brk: brk, cont: cont, break_mark: break_mark, cont_mark: len(l.owned), temps_mark: len(l.temps), defers_mark: len(l.defers)})
 }
 
@@ -209,7 +209,7 @@ fn lw_let(l Lower, e tree.TE, slot int) {
 	if !lent && l.cx.counts[l.slot_types[slot]] != PLAIN { append(l.owned, slot) }
 }
 
-fn assign(l Lower, target tree.TE, e tree.TE, pos int) {
+fn assign(l Lower, target, e tree.TE, pos int) {
 	if onto(l, target, e) { return }
 	counted := l.cx.counts[target.ty] != PLAIN
 	match target.k {
@@ -489,7 +489,7 @@ fn lw_match(l Lower, e tree.TE, arms []tree.TArm, els []tree.TS, tmp int) {
 
 // `if v := m[k] { } else { }` where the values are no references: tests the address of the value
 // that __map_slot gives.
-fn lw_if_found(l Lower, slot int, e tree.TE, a []tree.TS, b []tree.TS) {
+fn lw_if_found(l Lower, slot int, e tree.TE, a, b []tree.TS) {
 	match e.k {
 		TeMapOr(place_of, _) {
 			match place_of.k {

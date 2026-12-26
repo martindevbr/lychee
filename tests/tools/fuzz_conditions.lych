@@ -14,7 +14,7 @@ import "std/fs"
 
 struct Opts { seed ?int  programs ?int  wasm bool }
 
-fn leaf(small []str, names []str) str {
+fn leaf(small, names []str) str {
 	k := between(0, 9 + 1)
 	a := pick(names)
 	if k < 5 || len(small) == 0 { return "${a} ${pick(["==", "!=", "<", ">", "<=", ">="])} ${pick(plus(names, ["0", "1", "2", "3", "9"]))}" }
@@ -22,14 +22,14 @@ fn leaf(small []str, names []str) str {
 	return "${pick(small)}(${pick(names)}, ${pick(names)})"
 }
 
-fn cond(small []str, names []str, d int) str {
+fn cond(small, names []str, d int) str {
 	if d == 0 { return leaf(small, names) }
 	k := between(0, 5 + 1)
 	if k == 0 { return "!(${cond(small, names, d - 1)})" }
 	return "(${cond(small, names, d - 1)} ${pick(["||", "||", "&&"])} ${cond(small, names, between(0, d))})"
 }
 
-fn block(small []str, names []str, already []str, d int, ind int) []str {
+fn block(small, names, already []str, d, ind int) []str {
 	t := repeat("\t", ind)
 	flags := already
 	lines := make([]str, 0)
