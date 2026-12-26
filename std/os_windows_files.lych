@@ -18,7 +18,9 @@ fn __wide_name(path str) []byte {
 	if find(path, "\0") >= 0 { return __wide_text("<") }
 	// A directory may have 247 units. Longer names need the form that the system takes as it is, so what it does
 	// with others, `/`, `..` and paths from the current directory, comes first.
-	if len(path) < 248 || starts_with(path, "\\\\?\\") { return __wide_text(path) }
+	// Behind `\\?\` only `\` parts names, and no name has a `/`.
+	if starts_with(path, "\\\\?\\") { return __wide_text(replace(path, "/", "\\")) }
+	if len(path) < 248 { return __wide_text(path) }
 	// With room in front, for `\\?\UNC` in the place of the first `\` of a share, or `\\?\`.
 	buf := make([]byte, 65560)
 	p := __buf(__addr(buf)) + 16
@@ -196,7 +198,8 @@ fn __os_chmod(path str, mode int) bool {
 	return __set_attributes(__wide_name(path), 1) != 0
 }
 
-// The full path with links and `..` resolved, or "".
+// The full path with links and `..` resolved, or "". With `\\?\` in front when it means another place without that:
+// then the system drops dots and spaces at the end of a name, and `nul` is a device.
 fn __os_full(path str) str {
 	// FILE_FLAG_BACKUP_SEMANTICS opens directories too.
 	h := __create_file(__wide_name(path), 0, 7, 0, 3, 33554432, 0)
@@ -206,8 +209,10 @@ fn __os_full(path str) str {
 	__close_handle(h)
 	if n <= 0 || n >= 32768 { return "" }
 	s := __from_utf16(__buf(__addr(buf)), n)
-	if starts_with(s, "\\\\?\\") && !starts_with(s, "\\\\?\\UNC") { return s[4..] }
-	return s
+	if !starts_with(s, "\\\\?\\") || starts_with(s, "\\\\?\\UNC") { return s }
+	n = __full_name(__wide_text(s[4..]), 32768, __buf(__addr(buf)), 0)
+	if n <= 0 || n >= 32768 || __from_utf16(__buf(__addr(buf)), n) != s[4..] { return s }
+	return s[4..]
 }
 
 // ---- positional file access, used by std/db ----
@@ -324,7 +329,22 @@ fn __os_target(path str, why []str) str {
 	__close_handle(h)
 	if kind != 1 { append(why, "it is ${{2: "a device", 3: "a pipe"}[kind] or "something else"}, no file") } else if __os_dir_there(path) { append(why, "it is a directory, no file") }
 	p := __os_full(path)
-	if p == "" { return path }
+	if p == "" { p = path }
+	if len(why) > 0 { return p }
+	// DELETE: the new file gets the same permissions, so without this right it could not be removed either when the
+	// system refuses. ERROR_ACCESS_DENIED is also the answer while another save takes the place.
+	end := __os_ticks() + 2000
+	while true {
+		h = __create_file(__wide_name(p), 0x10000, 7, 0, 3, 128, 0)
+		if h != -1 {
+			__close_handle(h)
+			return p
+		}
+		if __last_err() != 5 { return p }
+		if __os_ticks() >= end { break }
+		__os_sleep(5)
+	}
+	append(why, "its permissions do not let this user delete it")
 	return p
 }
 
