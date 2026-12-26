@@ -86,6 +86,19 @@ test "a key is read back, and a foreign certificate is refused" {
 	assert error_of(android.read_signer("x")) == "it has no certificate"
 }
 
+test "an RSA key of other tools signs too" {
+	text := android.new_upload()?
+	s := android.read_signer(text)?
+	apk := android.apk(android.settings("x", "", [])?, {"index.html": "<p>x</p>"}, "", s)?
+	assert contains(str(apk), "APK Sig Block 42")
+	data := bytes("some data")
+	mark := piece(piece(piece(android.signed(s, data)?, 0), 0), 4)
+	k := x509_parse(s.cert)?
+	assert contains(str(s.cert), str(android.public_of(s)?)) && len(mark) == 256
+	if key := s.rsa { assert rsa_verify(key.n, key.e, "sha256", sha256(data), mark) }
+	assert error_of(android.read_signer(replace(text, "PRIVATE KEY", "OTHER KEY"))) != ""
+}
+
 test "the settings of lychee.mod" {
 	m := load.parse_manifest("name x\nversion 1.2.3\napp id br.com.x.notes\napp name My  notes\napp allow internet\napp color #102030\n")?
 	assert load.parse_manifest(load.write_manifest(m))? == m

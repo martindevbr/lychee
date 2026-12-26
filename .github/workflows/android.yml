@@ -36,6 +36,11 @@ jobs:
           T="$(ls -d "$ANDROID_HOME"/build-tools/* | sort -V | tail -1)"
           target/release/lychee build --target android tests/android/app.lych -o target/trial.apk
           "$T/apksigner" verify --verbose --print-certs --min-sdk-version 24 target/trial.apk
+          # and with an RSA key, as other tools make them
+          openssl req -x509 -newkey rsa:4096 -nodes -keyout target/rsa.pem -out target/rsa.crt -days 9000 -subj /CN=Other
+          cat target/rsa.crt >> target/rsa.pem
+          LYCHEE_ANDROID_KEY="$PWD/target/rsa.pem" target/release/lychee build --target android tests/android/app.lych -o target/rsa.apk
+          "$T/apksigner" verify --verbose --print-certs --min-sdk-version 24 target/rsa.apk
           "$T/zipalign" -c -v 4 target/trial.apk
           "$T/aapt2" dump badging target/trial.apk
           "$T/aapt2" dump resources target/trial.apk
