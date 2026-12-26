@@ -189,6 +189,11 @@ test "a bundle for Google Play" {
 	assert rsa_verify(u.key.n, u.key.e, "sha256", sha256(bytes(zip_read(z, "META-INF/UPLOAD.SF")?)), block[len(block) - 256..])
 }
 
+test "a file that the build writes itself is in the app once" {
+	b := android.apk(android.settings("x", "1", [])?, {"index.html": "", android.OLD_PAGE: "mine"}, "", signer()?)?
+	assert len(split(str(b), "assets/page/${android.OLD_PAGE}")) == 3
+}
+
 test "the sums of the bytecode file" {
 	assert android.sha1(bytes("abc"))[..4] == map([0xA9, 0x99, 0x3E, 0x36], x => byte(x))
 	assert android.adler32(bytes("Wikipedia")) == 0x11E60398

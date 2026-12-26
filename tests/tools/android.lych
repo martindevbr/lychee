@@ -39,7 +39,7 @@ fn main() ! {
 	adb(["logcat", "-c"])
 	seen := adb(["install", app])
 	check(t, "it installs", contains(seen, "Success"), seen)
-	seen = adb(["shell", "am", "start", "-W", "-n", "${ID}/lychee.app.Main"])
+	seen = open(ID)
 	check(t, "it starts", contains(seen, "Status: ok"), seen)
 	// Lychee's WebAssembly is newer than the browser view of the older images: there a page has to say so.
 	for _ in 0..90 {
@@ -87,7 +87,7 @@ fn main() ! {
 	check(t, "a link to another site leaves the app", contains(log(), "act=android.intent.action.VIEW dat=https://example.com"), "no such start in the log")
 	// On a slow machine the browser comes to the front some time later.
 	adb(["shell", "am", "force-stop", "com.android.chrome"])
-	adb(["shell", "am", "start", "-W", "-n", "${ID}/lychee.app.Main"])
+	open(ID)
 	sleep(2000)
 	adb(["shell", "input", "keyevent", "BACK"])
 	said(t, "place [/page/2]")
@@ -109,7 +109,7 @@ fn main() ! {
 
 	packages(t, app, other)
 	adb(["logcat", "-c"])
-	adb(["shell", "am", "start", "-W", "-n", "${ID}/lychee.app.Main"])
+	open(ID)
 	said(t, "kept [yes]")
 	files(t)
 	// What bundletool made of the bundle, with another key, as Google Play has one.
@@ -118,7 +118,7 @@ fn main() ! {
 		seen = adb(["install", "target/universal.apk"])
 		check(t, "the app out of the bundle installs", contains(seen, "Success"), seen)
 		adb(["logcat", "-c"])
-		adb(["shell", "am", "start", "-W", "-n", "${ID}/lychee.app.Main"])
+		open(ID)
 		said(t, "packed file 200 packed")
 		picture(t, "13-bundle")
 	}

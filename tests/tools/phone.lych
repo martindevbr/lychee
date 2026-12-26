@@ -90,6 +90,17 @@ fn field(t Trial, n int) {
 	check(t, "a field number ${n + 1}", false, "there is none")
 }
 
+// Starts an app, or brings it to the front, and what `am` says. The launcher of a slow emulator sometimes comes back over it.
+fn open(id str) str {
+	seen := ""
+	for _ in 0..3 {
+		seen = adb(["shell", "am", "start", "-W", "-n", "${id}/lychee.app.Main"])
+		sleep(3000)
+		if front(id) { break }
+	}
+	return seen
+}
+
 // Whether the app is the one that is used now.
 fn front(id str) bool {
 	seen := lines(adb(["shell", "dumpsys", "activity", "activities"]))

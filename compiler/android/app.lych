@@ -356,6 +356,13 @@ fn picture() str {
 
 // ---- all together ----
 
+// The names of the files of the page. Two entries with one name would make an APK that no phone reads.
+fn packed(files map[str]str) []str {
+	names := filter(keys(files), n => n != OLD_PAGE)
+	sort_strs(names)
+	return names
+}
+
 // The bytes of the signed app. `files` are those of the page, `icon` is a PNG or "".
 fn apk(a App, files map[str]str, icon str, s Signer) ![]byte {
 	image := icon
@@ -366,8 +373,6 @@ fn apk(a App, files map[str]str, icon str, s Signer) ![]byte {
 	append(entries, Entry{name: "res/icon.png", data: image, round: 4})
 	append(entries, Entry{name: "res/icon.xml", data: str(xml(layers()))})
 	append(entries, Entry{name: "assets/page/${OLD_PAGE}", data: old_page(a)})
-	names := keys(files)
-	sort_strs(names)
-	for n in names { append(entries, Entry{name: "assets/page/${n}", data: files[n]}) }
+	for n in packed(files) { append(entries, Entry{name: "assets/page/${n}", data: files[n]}) }
 	return sign(archive(entries), s)
 }

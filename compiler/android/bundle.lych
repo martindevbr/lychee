@@ -126,9 +126,7 @@ fn aab(a App, files map[str]str, icon str, u Upload) ![]byte {
 		Entry{name: "base/res/icon.xml", data: str(pb_xml(layers()))},
 		Entry{name: "base/assets/page/${OLD_PAGE}", data: old_page(a)},
 	]
-	names := keys(files)
-	sort_strs(names)
-	for n in names { append(entries, Entry{name: "base/assets/page/${n}", data: files[n]}) }
+	for n in packed(files) { append(entries, Entry{name: "base/assets/page/${n}", data: files[n]}) }
 	marks := jar_marks(entries, u)?
 	append(marks, entries...)
 	z := archive(marks)

@@ -81,7 +81,8 @@ jobs:
         run: target/release/lychee run tests/tools/android.lych target/release/lychee target/trial
       # The older images have a browser view that cannot run it
       - name: A server, its page and its app
-        if: matrix.api >= 33
+        if: ${{ !cancelled() && matrix.api >= 33 }}
+        timeout-minutes: 12
         run: target/release/lychee run tests/tools/android_shopping.lych target/release/lychee target/shopping
       - name: What it wrote
         if: always()
