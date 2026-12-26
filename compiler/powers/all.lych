@@ -143,7 +143,7 @@ fn _named(g _Names, i int, chain str, seen map[int]bool, found fn(int, str)) {
 		if l > line { end = min(end, l) }
 	}
 	if !has(g.toks, f.file) { g.toks[f.file] = syntax.px_lex(g.prog.texts[f.file], "").toks }
-	words := _words_of(g.toks[f.file], line, end)
+	words := names_in(g.toks[f.file], line, end)
 	for w in keys(words) {
 		way := "${chain} > ${w}"
 		for d in (g.doors[w] or []) { found(d.kind, way) }
@@ -170,7 +170,7 @@ fn _named(g _Names, i int, chain str, seen map[int]bool, found fn(int, str)) {
 
 // The names in the lines from one to before another, comments left out. Of a text the parts in `${}` count, and all
 // of one with a brace in it, which could be markup with code.
-fn _words_of(toks []syntax.Tok, line int, end int) map[str]bool {
+fn names_in(toks []syntax.Tok, line int, end int) map[str]bool {
 	out := make(map[str]bool)
 	_words(toks, line, end, out)
 	return out

@@ -122,10 +122,10 @@ One line per file, from the first comment of each. [ARCHITECTURE.md](ARCHITECTUR
 | chip_stack_tests | 90 | How much stack the heap of a chip asks for before it changes anything (std/os_chip_heap.lych) was measured, and a change of the compiler can make its ... |
 | chip_threads_tests | 500 | Threads on the two processors of the simulated ESP32-S3 (std/os_chip_threads.lych, compiler/xtensa/threads.lych) |
 | commands/android | 170 | `build --target android`: the page of a program as an app for a phone, signed with the key of its maker |
-| commands/ask | 60 | The commands `context` and `edit`: what a change needs to know, and the change, by name |
+| commands/ask | 80 | The commands `summary`, `context` and `edit`: what a change needs to know, and the change, by name |
 | commands/can | 160 | `lychee can`: what a program can do at all, and what each of its packages can, as lines for lychee.mod |
 | commands/chip | 160 | What `build`, `run` and `test` do with a program for a chip: an image or an ELF file, and the simulator |
-| commands/commands | 610 | The commands: what each word after `lychee` does, their options, and the way of a program through the stages |
+| commands/commands | 590 | The commands: what each word after `lychee` does, their options, and the way of a program through the stages |
 | commands/cover_report | 90 | The report of `lychee test --coverage`: from what test programs noted, the lines that did not run |
 | commands/dev | 530 | `lychee dev main.lych`: runs a program and starts it anew when its files change |
 | commands/externs | 60 | Which functions of C libraries a program may call on the system it is built for |
@@ -142,7 +142,7 @@ One line per file, from the first comment of each. [ARCHITECTURE.md](ARCHITECTUR
 | commands/replay | 560 | `lychee replay`: runs a program again from its recording (interp/repeat.lych), and answers questions about that run |
 | commands/replay_spots | 290 | The statements of a program's own files as places for questions (replay.lych), and the code that is put there: before a statement, or in the body of a loop, ... |
 | commands/replay_why | 130 | `lychee replay RECORDING --why`: the error that a recorded run ended with, or that a server reported or a test failed with, the values of the variables on ... |
-| commands/run | 150 | Part of the commands: the files of programs that were just compiled: written for `build`, and run from a temporary one |
+| commands/run | 160 | Part of the commands: the files of programs that were just compiled: written for `build`, and run from a temporary one |
 | commands/size_map | 110 | What the bytes of an executable are: the functions with their size and who calls them first, and the tables |
 | commands/test | 110 | Part of the commands: `test` and `check`, for one file or directory or for several |
 | commands/test_options | 250 | The options of `lychee test`: which tests run, how often, what they cost and which lines they leave out |
@@ -155,6 +155,7 @@ One line per file, from the first comment of each. [ARCHITECTURE.md](ARCHITECTUR
 | dev/files | 90 | The site of a program with std/ui that has no server of its own: the files beside it |
 | dev/front | 300 | The front of `lychee dev`: it has the ports that the program asks for, for as long as `lychee dev` runs, and passes each request on to the program, which ... |
 | dev/watch | 100 | What `lychee dev` watches: the files of the program, and below its directory those that a page is made of |
+| doors_tests | 190 | Tests that `lychee can` knows every way out of the library (compiler/powers/doors.lych): a function of std/ that calls the system, another language or an ... |
 | events_tests | 310 | Handlers for pins and times on the simulated chips: on_pin, on_button, every, after (std/chip.lych), and the machine code of their interrupt ... |
 | flash/false_chip | 240 | A false chip for tests: the boot code of an ESP32 as far as `lychee flash` uses it, with a flash memory, the lines of a board, a clock that only it moves ... |
 | flash/ports | 40 | Which of the serial ports of this machine has a chip behind it |
@@ -185,11 +186,12 @@ One line per file, from the first comment of each. [ARCHITECTURE.md](ARCHITECTUR
 | ir_tests | 500 | Tests of the back end written in Lychee, from the lowering to the executable files |
 | layers_tests | 50 | Tests that the packages of the compiler are layers: each uses only those before it in the list. lychee test compiler/layers_tests.lych The language allows ... |
 | load/dir | 200 | Directories as packages (docs/PACKAGES.md): which files belong to one, how it is loaded, and when a file given alone is read again with the files beside it |
+| load/entry | 60 | The function with which a program starts: it calls main or the tests, and lets go of what libraries keep |
 | load/fetch | 340 | `lychee add` and `lychee get`: packages from git repositories into the cache, lychee.mod and lychee.lock |
 | load/library | 320 | The functions that a library made by `lychee build --lib` gives to programs in other languages |
 | load/limited | 30 | The library for a program with limits: std/limits stands between it and the system |
 | load/limits | 160 | The `allow` lines of lychee.mod: what a program and its packages may reach at most |
-| load/load | 610 | The loader: it reads the main file, the prelude, the operating system layer and every import, and combines them into one program with the generated entry ... |
+| load/load | 560 | The loader: it reads the main file, the prelude, the operating system layer and every import, and combines them into one program with the generated entry ... |
 | load/names | 330 | The names each file sees: private names, clashes, `import as` |
 | load/parse | 60 | Part of load: the parse of each file, which one command or the language server keeps for the next program |
 | load/pkg | 320 | Packages: libraries kept in git repositories |
@@ -276,7 +278,7 @@ One line per file, from the first comment of each. [ARCHITECTURE.md](ARCHITECTUR
 | powers/doors | 120 | Where a program reaches what is outside of it: the functions of the library that read a file, open a connection, start a program and so on, with the ... |
 | powers/look | 460 | What a program can reach, found by following its calls backwards from the doors of doors.lych |
 | powers/report | 180 | What a program can do, in lines for lychee.mod, and what of it goes beyond the limits there |
-| powers/targets | 160 | The targets of powers in words, and whether the limits of lychee.mod cover them |
+| powers/targets | 170 | The targets of powers in words, and whether the limits of lychee.mod cover them |
 | powers_tests | 400 | Tests of `lychee can` and of the limits in lychee.mod: what a program is said to do, what the compiler refuses, and what is refused while it runs |
 | prepared_tests | 150 | Tests of the library as data (load/prepared.lych): what the compiler makes with it is what it makes from the source, for each target, and the data is there ... |
 | proof/aims | 230 | What a loop compares and changes, and the inputs that are aimed at that (inputs.lych): every number that turns begin with against every element that ... |
@@ -482,7 +484,7 @@ One line per file, from the first comment of each. [ARCHITECTURE.md](ARCHITECTUR
 | json_rows | 150 | Part of std/json: rows of a database read straight into structs |
 | json_text | 410 | Part of std/json: texts and whole numbers of JSON, eight bytes at a time |
 | json_typed | 590 | Part of std/json: json_decode, json_encode and form_decode for any type |
-| limits | 410 | The limits of a program (`allow` in its lychee.mod) while it runs |
+| limits | 420 | The limits of a program (`allow` in its lychee.mod) while it runs |
 | linalg | 250 | Vectors and matrices of floats |
 | linalg_deflate | 210 | Part of std/linalg: finds eigenvalues at the end of a Hessenberg matrix before the shifted QR steps have isolated them (aggressive early deflation, Braman, ... |
 | linalg_divide | 220 | Part of std/linalg: eigenvalues and vectors of a large symmetric tridiagonal matrix by divide and conquer (Cuppen; Gu and Eisenstat 1995; dstedc of LAPACK) |

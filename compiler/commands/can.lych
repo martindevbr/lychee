@@ -28,6 +28,14 @@ fn can_command(o Args) int {
 	if len(diags) == 0 {
 		out := check.check(r.prog)
 		diags = out.diags
+		if load.needs_package(path, r.prog, diags) {
+			r = load.load(path, job.mode + load.PACKAGE, std())
+			diags = r.diags
+			if len(diags) == 0 {
+				out = check.check(r.prog)
+				diags = out.diags
+			}
+		}
 		if len(diags) == 0 {
 			print(powers.text(powers.found(out.prog, load.packages_of(r.prog.files, ""), false, !o.linux), every))
 			return 0

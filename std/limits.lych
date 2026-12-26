@@ -351,7 +351,8 @@ fn __lim_program(argv []str) str {
 		if !is_letter(c) && !is_digit(c) && find(" ._-/=:,@+", chr(c)) < 0 { return line }
 	}
 	name := split(trim(line), " ")[0]
-	if find(name, "=") >= 0 || contains(__LIM_SHELL, lower(name)) { return line }
+	if find(name, "=") >= 0 || find(name, ",") >= 0 || starts_with(name, "@") { return line }
+	if !starts_with(name, "/") && !starts_with(name, "./") && contains(__LIM_SHELL, lower(split(name, "/")[0])) { return line }
 	return name
 }
 

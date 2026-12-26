@@ -147,3 +147,12 @@ fn run_exe(bytes []byte, args []str, linux bool, vars map[str]str, source str, l
 	if exe != kept { delete_file(exe) catch e { } }
 	return code
 }
+
+// Runs what compile made, as run_exe does.
+fn run_bytes(o Args, bytes []byte, args []str, vars map[str]str, source str) int {
+	if !o.wasm { return run_exe(bytes, args, o.linux, vars, source, 0) }
+	return run_wasm(bytes, args) catch e {
+		error(e)
+		return 1
+	}
+}
