@@ -24,6 +24,8 @@ struct Goal {
 	done bool
 	// some of its tests have run, whether they got to it or not
 	tried bool
+	// a file with some of them was stopped, for it took too long
+	cut bool
 	// how many of its lines have not run, and after how many files that was still so
 	dark int
 	stale int
@@ -204,7 +206,7 @@ fn pick(run Run, r Reach, texts map[str]str) Picked {
 				continue
 			}
 			// None takes the time of all others, but for the new and altered ones.
-			most := max((run.end - time_ms()) / 3, 3000)
+			most := max((run.end - time_ms()) * 2 / 3, 3000)
 			if contains(first, p) { most = run.end - time_ms() }
 			needed := more || contains(first, p) || any(goals, g => !g.done && contains(g.asked, p))
 			x := Ran{path: p, fails: [], why: LATE}
@@ -223,6 +225,9 @@ fn pick(run Run, r Reach, texts map[str]str) Picked {
 			}
 			if x.why == LATE {
 				for l in keys(lines) { delete(chosen, "${p} ${l}") }
+				if needed && !more {
+					for g in goals { g.cut = g.cut || (!g.done && contains(g.asked, p)) }
+				}
 				if x.passed + x.failed == 0 { continue }
 			}
 			append(out.ran, x)
@@ -248,8 +253,11 @@ fn pick(run Run, r Reach, texts map[str]str) Picked {
 			if !has(chosen, "${s.file} ${s.line}") && !has(refused, s.file) { left["${s.file} ${s.line}"] = s.file }
 		}
 		// The tests of another one may have run it.
-		if over && !g.tried && g.p.kind == "fn" { g.tried = _shown_by(g.f, g.p, _cover_of(g.f, out.cover, run.top)).tests > 0 }
-		if over && !g.tried && len(g.tests) > 0 && !all(g.tests, x => has(refused, r.spots[x.spot].file)) { append(out.late, g.name) }
+		if g.p.kind == "fn" && (g.cut || (over && !g.tried)) {
+			g.tried = _shown_by(g.f, g.p, _cover_of(g.f, out.cover, run.top)).tests > 0
+			g.cut = g.cut && !g.tried
+		}
+		if (g.cut || (over && !g.tried)) && len(g.tests) > 0 && !all(g.tests, x => has(refused, r.spots[x.spot].file)) { append(out.late, g.name) }
 	}
 	out.more = len(left)
 	names := make(map[str]bool)
