@@ -178,3 +178,42 @@ test "the values and errors of later turns leave nothing in memory" {
 		assert live_objects() == before
 	}
 }
+
+test "in literals whose type is written nowhere" {
+	f := (k int) => {
+		parallel for i in 0..90 { if i >= k { return "l${i}" } }
+		return "-"
+	}
+	assert f(3) == "l3" && f(95) == "-"
+	xs := [4, 70, 200]
+	assert map([1, 5, 500], k => {
+		parallel for i, x in xs {
+			ys := map([x], y => y + i)
+			if x > k { return ys[0] }
+		}
+		return -1
+	}) == [4, 71, -1]
+	g := (k int) => { parallel for i in 0..k { if i > 40 { return } } }
+	g(100)
+}
+
+fn _any_text(n int, at int, text str) !int {
+	parallel for i in 0..n {
+		if slow(i) >= 0 && i == at { fail text }
+		if i == at + 200 { return i }
+	}
+	return -1
+}
+
+test "every text is an error, also an empty one" {
+	for text in ["", "left", "\x00left"] {
+		for at in [0, 500] {
+			said := "none"
+			_any_text(2000, at, text) catch e { said = "error ${e}" }
+			assert said == "error ${text}"
+			// The way out of a loop before it leaves nothing behind for the next error.
+			assert _hit(2000, 30).at == 30
+		}
+	}
+	assert _any_text(2000, 3000, "x")? == -1
+}
