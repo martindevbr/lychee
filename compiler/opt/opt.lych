@@ -61,6 +61,8 @@ struct Opts {
 	ints bool
 	// objects that stay in their function live in registers
 	objects bool
+	// a new object takes the memory of the one whose place it gets
+	renew bool
 	shapes Shapes
 	sum_run int
 	// the function that ir.IB_FMA stands for, or -1
@@ -72,7 +74,7 @@ struct Opts {
 }
 
 fn op_all(on bool) Opts {
-	return Opts{consts: on, copies: on, dce: on, rc: on, inline: on, strength: on, divide: on, addr: on, peep: on, early: on, ranges: on, reuse: on, thread: on, guards: on, states: on, strides: on, unroll: on, select: on, sums: on, vectors: false, check: Check{on: on}, bytes: false, floats: false, ints: false, objects: on, shapes: Shapes{news: [], types: [], first: 0, bits: [], copies: false}, sum_run: -1, fma: -1, rounds: 3, limit: INLINE_LIMIT}
+	return Opts{consts: on, copies: on, dce: on, rc: on, inline: on, strength: on, divide: on, addr: on, peep: on, early: on, ranges: on, reuse: on, thread: on, guards: on, states: on, strides: on, unroll: on, select: on, sums: on, vectors: false, check: Check{on: on}, bytes: false, floats: false, ints: false, objects: on, renew: on, shapes: Shapes{news: [], types: [], first: 0, bits: [], copies: false}, sum_run: -1, fma: -1, rounds: 3, limit: INLINE_LIMIT}
 }
 
 // The passes to run for a value of LYCHEE_OPT: "0" turns every pass off, otherwise it is a
@@ -106,6 +108,7 @@ fn opts(text str) Opts {
 		if n == "+proof" { o.check.says = true }
 		if n == "floats" { o.floats = false }
 		if n == "objects" { o.objects = false }
+		if n == "renew" { o.renew = false }
 	}
 	return o
 }
@@ -184,8 +187,10 @@ fn run_noted(funcs []?ir.Func, o Opts, copies Copies) {
 	if o.sum_run < 0 && !o.vectors && !o.bytes && !o.floats && !o.states && !o.strides && !o.unroll { return }
 	for n, of in funcs {
 		if f := of {
+			renewed := o.renew && renew(f, o.shapes)
+			if renewed { cleanup(f) }
 			if !any(f.blocks, b => b.depth > 0) { continue }
-			_loop_forms(f, n, o, WORDS, o.sum_run >= 0 && !f.plain && sums(f, o.sum_run))
+			_loop_forms(f, n, o, WORDS, (o.sum_run >= 0 && !f.plain && sums(f, o.sum_run)) || renewed)
 		}
 	}
 	unproven(funcs, o)
