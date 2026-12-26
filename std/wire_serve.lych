@@ -273,13 +273,13 @@ fn __wire_begin[T](h __WireHost, ws Ws, open map[int]__WireMore, quick __WireQui
 	__wire_sweep(open)
 	why := __ld(account + 24)
 	if why != 0 {
-		ws_send_binary(ws, __wire_failed(id, __held_why(why)))?
+		__wire_refuse(ws, account, __wire_failed(id, __held_why(why)))?
 		return
 	}
 	i := __wire_get_size(r)?
 	limit := __wire_get_size(r)?
 	if i < 0 || i >= len(h.fns) || h.fns[i].f == 0 {
-		ws_send_binary(ws, __wire_failed(id, "wire: this function is not offered"))?
+		__wire_refuse(ws, account, __wire_failed(id, "wire: this function is not offered"))?
 		return
 	}
 	f := h.fns[i]
@@ -288,11 +288,11 @@ fn __wire_begin[T](h __WireHost, ws Ws, open map[int]__WireMore, quick __WireQui
 	if find(f.ways, "o") >= 0 || find(f.ways, "i") >= 0 {
 		if has(open, id) { fail "a number of a call that is under way" }
 		if len(open) >= __WIRE_STREAMS {
-			ws_send_binary(ws, __wire_failed(id, "wire: more than ${__WIRE_STREAMS} streams at once"))?
+			__wire_refuse(ws, account, __wire_failed(id, "wire: more than ${__WIRE_STREAMS} streams at once"))?
 			return
 		}
 		held := __wire_hold(account, len(r.data) * __WIRE_TWICE + __WIRE_THREAD) catch e {
-			ws_send_binary(ws, __wire_failed(id, e))?
+			__wire_refuse(ws, account, __wire_failed(id, e))?
 			return
 		}
 		job.held = held
@@ -309,7 +309,7 @@ fn __wire_begin[T](h __WireHost, ws Ws, open map[int]__WireMore, quick __WireQui
 		job.more = s
 	} else {
 		job.held = __wire_hold(account, len(r.data) * __WIRE_TWICE + __WIRE_ANY) catch e {
-			ws_send_binary(ws, __wire_failed(id, e))?
+			__wire_refuse(ws, account, __wire_failed(id, e))?
 			return
 		}
 	}
@@ -421,6 +421,18 @@ fn __wire_answer_now(ws Ws, m str) {
 	__ws_put(core, f, false, true)
 	__ws_drop(f)
 	__ws_flush(core)
+}
+
+// The answer to a call that does not begin. It does not wait either while the account has room for it. Without room
+// it does: who asks on and on without reading would fill the memory with refusals.
+fn __wire_refuse(ws Ws, account int, m str) ! {
+	n := __held_block(len(m) + 16)
+	if __held_add(account, n) == 0 {
+		__wire_answer_now(ws, m)
+		__held_put(account, -n)
+	} else {
+		ws_send_binary(ws, m)?
+	}
 }
 
 // ---- a channel from the caller ----
