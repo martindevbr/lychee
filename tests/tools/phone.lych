@@ -26,6 +26,11 @@ fn log() str {
 	return adb(["logcat", "-d", "-v", "brief"])
 }
 
+// Whether the app of this id broke down. Tools of the phone, such as uiautomator, do that at times too.
+fn crashed(all str, id str) bool {
+	return contains(all, "VerifyError") || contains(all, "Process: ${id},") || contains(all, "Process: ${id}.")
+}
+
 fn picture(t Trial, name str) {
 	adb(["shell", "screencap", "-p", "/data/local/tmp/s.png"])
 	adb(["pull", "/data/local/tmp/s.png", path_join(t.out, "${name}.png")])

@@ -231,3 +231,14 @@ test "the server of an app is one place, written one way" {
 	code := android.shell([], android.App{server: "https://a.b", notes: true})
 	assert contains(code, "const-string v2 https://a.b/\n") && !contains(code, "invalid") && !contains(code, "getHost")
 }
+
+test "lychee dev takes the loaders that lychee build wrote for its own" {
+	dir := make_temp_dir()?
+	js := path_join(dir, "page.js")
+	assert commands.dev_ours(js)
+	write_file(js, commands.page_files(bytes("\0asm\x01\0\0\0"), path_join(dir, "page.wasm"))[1][1])?
+	assert commands.dev_ours(js)
+	write_file(js, "(() => {\n\"use strict\";\n")?
+	assert !commands.dev_ours(js)
+	delete_tree(dir)?
+}

@@ -44,7 +44,7 @@ fn main() ! {
 	// Lychee's WebAssembly is newer than the browser view of the older images: there a page has to say so.
 	for _ in 0..90 {
 		if contains(log(), "TRIAL kept") || contains(log(), OLD) { break }
-		if contains(log(), "FATAL EXCEPTION") {
+		if crashed(log(), ID) {
 			check(t, "it starts without an error", false, join(filter(lines(log()), l => contains(l, "AndroidRuntime")), "\n"))
 			finish(t)?
 			return
@@ -187,7 +187,7 @@ fn packages(t Trial, app str, other str) {
 
 fn finish(t Trial) ! {
 	all := log()
-	check(t, "no error of the system", !contains(all, "VerifyError") && !contains(all, "FATAL EXCEPTION"), "see log.txt")
+	check(t, "no error of the system", !crashed(all, ID), "see log.txt")
 	write_file(path_join(t.out, "log.txt"), all)?
 	if t.failed > 0 { fail "${t.failed} failed" }
 }
