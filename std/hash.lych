@@ -92,12 +92,14 @@ fn __sha256_start() []int {
 	return [0x6a09e667, 0xbb67ae85, 0x3c6ef372, 0xa54ff53a, 0x510e527f, 0x9b05688c, 0x1f83d9ab, 0x5be0cd19]
 }
 
-// The SHA-256 digest of the bytes: 32 bytes. Whole blocks are read where they are; only
-// the last one or two, with the padding, are copied.
+// The SHA-256 digest of the bytes: 32 bytes.
 fn sha256(data []byte) []byte {
-	n := len(data)
-	h := __sha256_start()
-	p := __buf(__addr(data))
+	return __sha256_rest(__sha256_start(), __buf(__addr(data)), len(data), 0)
+}
+
+// The digest of what the state h has seen, `before` bytes in whole blocks, and the n bytes at p after it. Whole blocks are
+// read where they are; only the last one or two, with the padding, are copied.
+fn __sha256_rest(h []int, p, n, before int) []byte {
 	full := n / 64
 	__sha256_blocks(h, p, full)
 	// The rest, a 1 bit, zeros, then the bit length in 8 bytes.
@@ -108,14 +110,19 @@ fn sha256(data []byte) []byte {
 	tail[rest] = 128
 	end := 64
 	if rest >= 56 { end = 128 }
-	bitlen := n * 8
-	for i in 0..8 { tail[end - 1 - i] = byte((bitlen >> (8 * i)) & 255) }
+	__st(tp + end - 8, __turned((before + n) * 8))
 	__sha256_blocks(h, tp, end / 64)
 	out := make([]byte, 32)
-	for i, v in h {
-		for j in 0..4 { out[i * 4 + j] = byte((v >> (24 - 8 * j)) & 255) }
-	}
+	op := __buf(__addr(out))
+	for i in 0..4 { __st(op + i * 8, __turned((h[2 * i] << 32) | h[2 * i + 1])) }
 	return out
+}
+
+// The eight bytes of a word in the other order.
+fn __turned(v int) int {
+	v = ((v & 0x00FF00FF00FF00FF) << 8) | ((v >> 8) & 0x00FF00FF00FF00FF)
+	v = ((v & 0x0000FFFF0000FFFF) << 16) | ((v >> 16) & 0x0000FFFF0000FFFF)
+	return (v << 32) | ((v >> 32) & 0xFFFFFFFF)
 }
 
 // The SHA-256 digest of a text as 64 lower-case hex characters.

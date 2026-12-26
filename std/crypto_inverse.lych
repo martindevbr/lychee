@@ -1,0 +1,134 @@
+// Part of std/crypto: 1/x modulo an odd number of 256 bits, in constant time.
+
+// The division steps of Bernstein and Yang (Fast constant-time gcd computation and modular inversion, 2019), with the start
+// at a half and 30 steps at a time as in libsecp256k1. f and g begin as n and x; a step takes the lowest bit of g away, with
+// f added or not and the two exchanged or not, and 590 of them bring g to 0 and f to 1 or -1 for any numbers of 256 bits.
+// d and e follow with d x = f and e x = g modulo n. Every choice is made with masks. Numbers have nine limbs of 30 bits, the
+// lowest first, of which the last one has the sign; so no sum of products comes near 64 bits.
+
+const __INV_LOW = 0x3FFFFFFF
+
+// The nine limbs at p of the four words at x.
+fn __inv_in(p, x int) {
+	for i in 0..9 {
+		at := i * 30
+		w := at >> 6
+		s := at & 63
+		v := __ld(x + w * 8) >> s
+		if s > 34 {
+			// Clear the copies of the sign, then the rest from the next word.
+			v = v & ((1 << (64 - s)) - 1)
+			if w < 3 { v = v | (__ld(x + w * 8 + 8) << (64 - s)) }
+		}
+		__st(p + i * 8, v & __INV_LOW)
+	}
+}
+
+// Writes 1/x mod n to the four words at o, for x below n at an address; low is 1/n modulo 2^64, or more bits of it than 30.
+// With x = 0 it writes 0.
+fn __inv_steps(o, x, n, low int) {
+	room := make([]int, 45)
+	d := __wp(room)
+	e := d + 72
+	f := d + 144
+	g := d + 216
+	p := d + 288
+	__st(e, 1)
+	__inv_in(p, n)
+	__copy(f, p, 72)
+	__inv_in(g, x)
+	zeta := -1
+	for turn in 0..20 {
+		// 30 steps on the lowest bits, and what they do to f and g together: [u v; q r] / 2^30.
+		a := __ld(f)
+		b := __ld(g)
+		u := 1
+		v := 0
+		q := 0
+		r := 1
+		for i in 0..30 {
+			less := zeta >> 63
+			odd := __wsub(0, b & 1)
+			b = __wadd(b, __wsub(a ^ less, less) & odd)
+			q = __wadd(q, __wsub(u ^ less, less) & odd)
+			r = __wadd(r, __wsub(v ^ less, less) & odd)
+			both := less & odd
+			zeta = __wsub(zeta ^ both, 1)
+			a = __wadd(a, b & both)
+			u = __wadd(u, q & both) << 1
+			v = __wadd(v, r & both) << 1
+			b = b >> 1
+		}
+		// d and e by that matrix, with the multiples of n that make the lowest 30 bits 0.
+		x0 := __ld(d)
+		y0 := __ld(e)
+		sd := __ld(d + 64) >> 63
+		se := __ld(e + 64) >> 63
+		md := __wadd(u & sd, v & se)
+		me := __wadd(q & sd, r & se)
+		cd := __wadd(__wmul(u, x0), __wmul(v, y0))
+		ce := __wadd(__wmul(q, x0), __wmul(r, y0))
+		md = __wsub(md, __wadd(__wmul(low, cd), md) & __INV_LOW)
+		me = __wsub(me, __wadd(__wmul(low, ce), me) & __INV_LOW)
+		n0 := __ld(p)
+		cd = __wadd(cd, __wmul(n0, md)) >> 30
+		ce = __wadd(ce, __wmul(n0, me)) >> 30
+		// f and g, whose lowest 30 bits are 0 by themselves.
+		f0 := __ld(f)
+		g0 := __ld(g)
+		cf := __wadd(__wmul(u, f0), __wmul(v, g0)) >> 30
+		cg := __wadd(__wmul(q, f0), __wmul(r, g0)) >> 30
+		at := 8
+		while at < 72 {
+			xi := __ld(d + at)
+			yi := __ld(e + at)
+			ni := __ld(p + at)
+			cd = __wadd(cd, __wadd(__wadd(__wmul(u, xi), __wmul(v, yi)), __wmul(ni, md)))
+			ce = __wadd(ce, __wadd(__wadd(__wmul(q, xi), __wmul(r, yi)), __wmul(ni, me)))
+			__st(d + at - 8, cd & __INV_LOW)
+			__st(e + at - 8, ce & __INV_LOW)
+			cd = cd >> 30
+			ce = ce >> 30
+			at += 8
+		}
+		__st(d + 64, cd)
+		__st(e + 64, ce)
+		at = 8
+		while at < 72 {
+			fi := __ld(f + at)
+			gi := __ld(g + at)
+			cf = __wadd(cf, __wadd(__wmul(u, fi), __wmul(v, gi)))
+			cg = __wadd(cg, __wadd(__wmul(q, fi), __wmul(r, gi)))
+			__st(f + at - 8, cf & __INV_LOW)
+			__st(g + at - 8, cg & __INV_LOW)
+			cf = cf >> 30
+			cg = cg >> 30
+			at += 8
+		}
+		__st(f + 64, cf)
+		__st(g + 64, cg)
+	}
+	// d is between -2n and n: n more when it is negative, the sign of f, and n more again.
+	sign := __ld(f + 64) >> 63
+	for last in [0, 1] {
+		more := __ld(d + 64) >> 63
+		turned := __wsub(0, 1 - last) & sign
+		c := 0
+		for i in 0..9 {
+			v := __wadd(__ld(d + i * 8), __ld(p + i * 8) & more)
+			c = __wadd(c, __wsub(v ^ turned, turned))
+			low30 := c & __INV_LOW
+			c = c >> 30
+			// The last limb keeps the sign.
+			if i == 8 { low30 = low30 | (c << 30) }
+			__st(d + i * 8, low30)
+		}
+	}
+	for w in 0..4 {
+		// 64 bits from bit 64 w on: from three limbs.
+		i := w * 64 / 30
+		s := w * 64 - i * 30
+		__st(o + w * 8, (__ld(d + i * 8) >> s) | (__ld(d + i * 8 + 8) << (30 - s)) | (__ld(d + i * 8 + 16) << (60 - s)))
+	}
+	__fill(d, 360, 0)
+}
