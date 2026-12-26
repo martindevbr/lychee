@@ -96,3 +96,48 @@ fn __mirror_words(a int, n int) {
 		__st(a + j * 8, x)
 	}
 }
+
+// sort_by where the key is a list; the compiler calls it. `kind` says what is in the lists: 0
+// ints, 1 bytes or bools, 2 floats, 3 texts.
+fn __sort_lists[T, E](xs []T, key fn(T) []E, kind int) {
+	n := len(xs)
+	if n < 2 { return }
+	ks := make([][]E, 0)
+	order := []
+	for i, x in xs {
+		append(ks, key(x))
+		append(order, i)
+	}
+	if len(ks) != n || len(xs) != n { __trap("the key function changed the length of the list", "sort_by") }
+	sort(order, (a, b) => __list_before(__addr(ks[a]), __addr(ks[b]), kind))
+	old := xs[..]
+	for i in 0..n { xs[i] = old[order[i]] }
+}
+
+// Whether list a comes before list b: the first element that differs decides, and where there is
+// none, the shorter list comes first.
+fn __list_before(a int, b int, kind int) bool {
+	p := __ld(a + 16)
+	q := __ld(b + 16)
+	for i in 0..min(__ld(a), __ld(b)) {
+		x := 0
+		y := 0
+		if kind == 1 {
+			x = __ldb(p + i)
+			y = __ldb(q + i)
+		} else {
+			x = __ld(p + i * 8)
+			y = __ld(q + i * 8)
+		}
+		if x == y { continue }
+		if kind == 3 {
+			x = __order(x, y, 0)
+			y = 0
+		} else if kind == 2 {
+			x = __float_key(x)
+			y = __float_key(y)
+		}
+		if x != y { return x < y }
+	}
+	return __ld(a) < __ld(b)
+}
