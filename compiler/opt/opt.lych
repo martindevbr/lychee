@@ -235,13 +235,17 @@ fn unproven(funcs []?ir.Func, o Opts) {
 	j := o.check.judges or return
 	o.check.judges = none
 	again := []
-	for w in j.hear() {
-		g := o.check.given[w.n]
+	wrong := j.hear()
+	for n, g in o.check.given {
+		if !contains(wrong, n) { append(o.check.passed, g.name) }
+	}
+	for n in wrong {
+		g := o.check.given[n]
 		f := funcs[g.func] or continue
 		// What came after the first wrong form is made again with it.
 		if contains(again, g.func) { continue }
 		append(again, g.func)
-		go_back(f, w.old)
+		go_back(f, g.old)
 		f.nv = g.nv
 		_loop_forms(f, g.func, o, g.pass, g.changed)
 	}

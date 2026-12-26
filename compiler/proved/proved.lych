@@ -1,0 +1,96 @@
+// Fills opt/known.dat, when the compiler compiles itself: the names of the comparisons of loops
+// (proof) that found nothing wrong. Most programs have the same functions of the library, and
+// after the passes they are the same to the instruction, so their loops were run already when the
+// compiler was built.
+//
+// A name is the SHA-256 of all that a comparison reads (proof/form.lych). What stands in the file is only right
+// for the package that compared: so it carries a fingerprint of its sources, and a compiler with other ones gets the
+// fingerprint alone, as with load/library.dat. Then every loop is compared, which takes longer.
+
+import "std/host"
+import "../back"
+import "../check"
+import "../load"
+import "../lower"
+import "../opt"
+import "../paths"
+
+const MARK = "LYK1"
+const HEAD = 16
+
+// Before a program is checked: known.dat of a compiler gets a text by which `fill` finds it again.
+fn mark(prog check.Program, mode int) {
+	if mode & (load.WASM + load.CHIP) != 0 || mode & 3 == load.CHECK { return }
+	at := -1
+	wanted := false
+	for i, f in prog.files {
+		path := replace(f, "\\", "/")
+		if ends_with(path, "compiler/opt/proven.lych") { at = i }
+		if ends_with(path, "compiler/lyc.lych") { wanted = true }
+	}
+	if at < 0 || !wanted { return }
+	prog.embeds[paths.px_join(paths.dir(prog.files[at]), "known.dat")] = _head(load.print_of(prog, ["proof", "ir"]))
+}
+
+// After the passes: the names of what was compared for this program, and those of the library. `same` as in
+// load.prepare.
+fn fill(p back.Prog, same bool) {
+	st := p.cx.statics
+	for id, text in st.texts {
+		if st.kinds[id] != lower.LS_STR || len(text) != HEAD || !ends_with(text, MARK) { continue }
+		if !same && !starts_with(opt.known_data(), text) {
+			print_err("note: this compiler takes longer for loops, for one with another package proof built it; the next build with it repairs that\n")
+			return
+		}
+		names := p.passed[..]
+		for f in p.cx.prog.files {
+			path := replace(f, "\\", "/")
+			if ends_with(path, "compiler/opt/proven.lych") { append(names, library(paths.px_join(paths.dir(f), "../../std"))...) }
+		}
+		st.texts[id] = table(text, names)
+		return
+	}
+}
+
+fn _head(print int) str {
+	out := make([]byte, HEAD)
+	mem_put64(out, 0, print)
+	for k, c in bytes(MARK) { out[12 + k] = c }
+	return str(out)
+}
+
+// The names in order, each once, behind a head.
+fn table(head str, names []str) str {
+	sorted := map(names, n => [mem_get64(bytes(n), 0), mem_get64(bytes(n), 8)])
+	sort(sorted, (a, b) => a[0] < b[0] || (a[0] == b[0] && a[1] < b[1]))
+	out := bytes(head)
+	last := make([]int, 0)
+	for n in sorted {
+		if n == last { continue }
+		last = n
+		at := len(out)
+		append(out, make([]byte, 16)...)
+		mem_put64(out, at, n[0])
+		mem_put64(out, at + 8, n[1])
+	}
+	return str(out)
+}
+
+// The names for every function of the library in a directory. One target will do: on the others nearly all
+// functions with such loops are the same.
+fn library(std_dir str) []str {
+	lines := []
+	for m in load.std_modules() {
+		// Only for a chip.
+		if m != "std/bmi270" && m != "std/st7789" { append(lines, "import \"${m}\"\n") }
+	}
+	mode := load.BUILD + load.LINUX
+	r := load.load_source("<library>", "${join(lines, "")}\nfn main() {\n}\n", mode, std_dir)
+	if len(r.diags) > 0 { return [] }
+	r.prog.check_all = true
+	out := check.check(r.prog)
+	if len(out.diags) > 0 { return [] }
+	out.prog.whole = true
+	cx := lower.new(out.prog)
+	return back.optimize(cx, lower.program(cx), true).passed
+}

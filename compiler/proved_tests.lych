@@ -1,0 +1,95 @@
+// The comparisons of loops that a compiler knows from its own build (compiler/proved): what a name
+// depends on, and that a name is found when it is there and only then.
+//   lychee test compiler/proved_tests.lych
+
+import "std/hash"
+import "ir"
+import "opt"
+import "proof"
+import "proved"
+
+// for i < n { s += i }, with a call before the loop and a stop in it.
+fn _loop() ir.Func {
+	r := (n int) => ir.reg(n)
+	first := [ir.Inst{op: ir.IR_CALL, sub: 77, d: 0, x: 12, y: -1, args: [r(1), 5]}, ir.Inst{op: ir.IR_STATIC, d: 5, x: 40}, ir.Inst{op: ir.IR_MOV, d: 2, a: 0}, ir.Inst{op: ir.IR_MOV, d: 3, a: 70000}, ir.Inst{op: ir.IR_JMP, d: -1, x: 1}]
+	head := [ir.Inst{op: ir.IR_BR, sub: ir.CC_LT, d: -1, a: r(2), b: r(0), x: 2, y: 3}]
+	body := [ir.Inst{op: ir.IR_TRAP, sub: ir.CC_EQ, d: -1, a: r(3), b: -9, x: 31, y: 900}, ir.Inst{op: ir.IR_BIN, sub: ir.IB_ADDO, d: 3, a: r(3), b: r(2), x: 901}, ir.Inst{op: ir.IR_BIN, sub: ir.IB_ADD, d: 2, a: r(2), b: 1}, ir.Inst{op: ir.IR_JMP, d: -1, x: 1}]
+	last := [ir.Inst{op: ir.IR_RET, d: -1, a: r(3), x: 1}]
+	blocks := map([first, head, body, last], xs => ir.Block{insts: xs})
+	return ir.Func{name: "f", params: [1], blocks: blocks, nv: 6, vecs: [ir.Vec{ops: [ir.VecOp{op: ir.VP_CONST, a: 300, b: 0, c: 0}], bases: 1, scalars: 2, twice: true}]}
+}
+
+fn _form(f ir.Func) []byte {
+	return proof.form(f, _loop(), [proof.Subject{head: 1, inside: [false, true, true, false]}])
+}
+
+test "what a comparison reads comes back from the bytes" {
+	data := _form(_loop())
+	c := proof.read_form(data)
+	assert proof.form(c.old, c.new, c.loops) == data
+	assert c.old.blocks[1] == _loop().blocks[1] && c.old.nv == 6 && c.old.params == [1]
+	assert c.old.blocks[0].insts[0].args == [ir.reg(1), 5] && c.old.blocks[0].insts[3].a == 70000 && c.old.blocks[2].insts[0].b == -9
+	assert c.old.vecs == _loop().vecs && c.loops[0].inside == [false, true, true, false]
+}
+
+test "another function, place or message of the program gives the same bytes" {
+	f := _loop()
+	g := _loop()
+	for h in [f, g] {
+		h.blocks[0].insts[0].x = 99
+		h.blocks[0].insts[0].sub = 5
+		h.blocks[0].insts[1].x = 41
+		h.blocks[2].insts[0].x = 700
+		h.blocks[2].insts[0].y = 5
+		h.blocks[2].insts[1].x = 3
+	}
+	loops := [proof.Subject{head: 1, inside: [false, true, true, false]}]
+	assert proof.form(f, g, loops) == _form(_loop())
+	// Two places that were different stay so.
+	g.blocks[2].insts[1].x = 5
+	assert proof.form(f, g, loops) != _form(_loop())
+}
+
+test "every change that a comparison could see gives other bytes" {
+	plain := _form(_loop())
+	seen := {str(plain): true}
+	change := (what fn(ir.Func)) => {
+		f := _loop()
+		what(f)
+		k := str(_form(f))
+		assert !has(seen, k)
+		seen[k] = true
+	}
+	for b in 0..4 {
+		for k in 0..len(_loop().blocks[b].insts) {
+			change(f => { f.blocks[b].insts[k].op += 30 })
+			change(f => { f.blocks[b].insts[k].d += 1 })
+			change(f => { f.blocks[b].insts[k].a += 1 })
+			change(f => { f.blocks[b].insts[k].b += 1 })
+			change(f => { f.blocks[b].insts[k].c += 1 })
+			if b > 0 { change(f => { f.blocks[b].insts[k].sub += 1 }) }
+		}
+	}
+	change(f => { f.blocks[1].insts[0].x = 3 })
+	change(f => { f.blocks[1].insts[0].y = 2 })
+	change(f => { f.blocks[0].insts[0].args = [ir.reg(1), 6] })
+	change(f => { f.blocks[0].insts[0].y = 4 })
+	change(f => { f.params = [2] })
+	change(f => { f.nv = 7 })
+	change(f => { f.vecs[0].ops[0].a = 301 })
+	change(f => { f.vecs[0].twice = false })
+	change(f => { f.vecs[0].bytes = true })
+	assert str(proof.form(_loop(), _loop(), [proof.Subject{head: 2, inside: [false, true, true, false]}])) != str(plain)
+	assert str(proof.form(_loop(), _loop(), [proof.Subject{head: 1, inside: [false, true, true, true]}])) != str(plain)
+}
+
+test "a name is found when it is in the table, and only then" {
+	names := []
+	for i in 0..200 { append(names, str(sha256(bytes("comparison ${i}"))[..opt.NAME])) }
+	for n in [0, 1, 2, 3, 199] {
+		table := bytes(proved.table("0123456789abcdef", append(names[..n][..], names[..n]...)))
+		assert len(table) == (n + 1) * opt.NAME
+		for i, name in names { assert opt.is_known(table, bytes(name)) == (i < n) }
+	}
+	assert !opt.is_known([], bytes(names[0]))
+}

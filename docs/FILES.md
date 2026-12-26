@@ -17,7 +17,7 @@ One line per file, from the first comment of each. [ARCHITECTURE.md](ARCHITECTUR
 | android/table | 300 | The two binary forms that Android keeps its descriptions in: a table of texts, AndroidManifest.xml, and resources.arsc, which gives other values at night or ... |
 | android/upload | 210 | The key for Google Play and the signature that it makes on a bundle: that of a JAR file |
 | android_tests | 230 | Tests of the apps for Android that the compiler writes, by reading them again without Android. lychee test compiler/android_tests.lych ... |
-| arm64/arm64 | 330 | Intermediate form to ARM64 machine code, for Linux |
+| arm64/arm64 | 340 | Intermediate form to ARM64 machine code, for Linux |
 | arm64/asm | 420 | Encoding of ARM64 (AArch64) instructions, 4 bytes each, and the registers of that processor for the allocator |
 | arm64/chacha | 180 | ARM64 machine code for ChaCha20 with vectors, and for Poly1305 with numbers of 64 bits |
 | arm64/clib | 310 | C libraries on ARM64: calls of C functions, the ways in for callbacks, and the start of a program that has the C library |
@@ -122,7 +122,7 @@ One line per file, from the first comment of each. [ARCHITECTURE.md](ARCHITECTUR
 | commands/android | 170 | `build --target android`: the page of a program as an app for a phone, signed with the key of its maker |
 | commands/ask | 60 | The commands `context` and `edit`: what a change needs to know, and the change, by name |
 | commands/chip | 160 | What `build`, `run` and `test` do with a program for a chip: an image or an ELF file, and the simulator |
-| commands/commands | 580 | The commands: what each word after `lychee` does, their options, and the way of a program through the stages |
+| commands/commands | 590 | The commands: what each word after `lychee` does, their options, and the way of a program through the stages |
 | commands/cover_report | 90 | The report of `lychee test --coverage`: from what test programs noted, the lines that did not run |
 | commands/dev | 530 | `lychee dev main.lych`: runs a program and starts it anew when its files change |
 | commands/externs | 40 | Which functions of C libraries a program may call on the system it is built for |
@@ -188,7 +188,7 @@ One line per file, from the first comment of each. [ARCHITECTURE.md](ARCHITECTUR
 | load/parse | 60 | Part of load: the parse of each file, which one command or the language server keeps for the next program |
 | load/pkg | 570 | Packages: libraries kept in git repositories |
 | load/pkg_hash | 30 | The SHA-256 of the files of a package, which lychee.lock pins |
-| load/prepare | 370 | Makes the data that prepared.lych reads, when the compiler compiles itself: library.dat beside this file is empty, and `prepare` puts the data in its place |
+| load/prepare | 390 | Makes the data that prepared.lych reads, when the compiler compiles itself: library.dat beside this file is empty, and `prepare` puts the data in its place |
 | load/prepared | 200 | The standard library as the compiler holds it beside its source: what a file defines, without reading it, and the checked bodies of most functions ... |
 | load/squeeze | 140 | Makes the source of the standard library shorter inside the compiler, about half, and long again when something reads it, which prepared.lych makes rare |
 | load/std_files | 360 | The standard library inside the compiler: each file of std/ as it is when the compiler is built |
@@ -200,7 +200,7 @@ One line per file, from the first comment of each. [ARCHITECTURE.md](ARCHITECTUR
 | lower/defer | 220 | `defer` and `errdefer`: what runs when a block is left |
 | lower/emit | 290 | Writes blocks and instructions, and the reference counting of values |
 | lower/expr | 490 | Lowers expressions |
-| lower/facts | 420 | Facts about the program that the lowering needs: reachable functions, what each may change, slots that own their value |
+| lower/facts | 430 | Facts about the program that the lowering needs: reachable functions, what each may change, slots that own their value |
 | lower/fields | 230 | Fields that no program text ever gives another value than the empty one: a read of them is that value |
 | lower/keep | 170 | References that a function may borrow, because something else keeps them alive |
 | lower/lower | 190 | Typed tree to intermediate form |
@@ -236,8 +236,8 @@ One line per file, from the first comment of each. [ARCHITECTURE.md](ARCHITECTUR
 | opt/inline | 180 | Pass: inlining |
 | opt/limits | 200 | What the ends of operands say about a result, and a test about its operands |
 | opt/objects | 500 | Pass: objects that never leave their function live in registers, one for each field |
-| opt/opt | 460 | Passes over the intermediate form |
-| opt/proven | 70 | The check of loops that got another form: proof.compare runs both, and a loop that differs is made again without that form |
+| opt/opt | 470 | Passes over the intermediate form |
+| opt/proven | 110 | The check of loops that got another form: proof.compare runs both, and a loop that differs is made again without that form |
 | opt/ranges | 340 | Pass: overflow and bounds checks that the values prove unnecessary |
 | opt/rc | 90 | Pass: reference counts that cancel out |
 | opt/renew | 160 | Pass: a new object that takes the place of an old one uses its memory, when nothing else holds that |
@@ -264,15 +264,18 @@ One line per file, from the first comment of each. [ARCHITECTURE.md](ARCHITECTUR
 | proof/aims | 230 | What a loop compares and changes, and the inputs that are aimed at that (inputs.lych): every number that turns begin with against every element that ... |
 | proof/cover | 180 | What a comparison has shown: which way each condition of the loop went in turns that the vectors made, and which of them needs more inputs, made for it by ... |
 | proof/facts | 250 | What is known about the registers of a function before a loop, read from its instructions: where each one is written, which blocks every way to the loop ... |
+| proof/form | 220 | What a comparison is about as plain bytes: a function before and after a pass, and its loops |
 | proof/inputs | 600 | Made-up registers and memory for a loop, as they could be when the program comes to it (proof.lych) |
 | proof/machine | 380 | A small machine that runs the blocks of a loop in the intermediate form, on made-up registers and memory |
 | proof/numbers | 300 | The numbers of made-up inputs (inputs.lych): ints and floats near what matters, lists and their elements |
 | proof/proof | 290 | Whether a loop and what a pass made of it do the same: both run on a small machine with made-up inputs |
 | proof/smaller | 190 | A loop over a block of 4,096 elements is run with a smaller block: the numbers of both forms that are large become smaller ones in the same way |
 | proof/steer | 420 | Inputs that are made for a way of a condition that seldom comes (cover.lych) |
-| proof/team | 150 | The comparison on threads beside the passes: a pass goes on with what it made, and hears at the end which loops were wrong |
+| proof/team | 130 | The comparison on threads beside the passes: a pass goes on with what it made, and hears at the end which loops were wrong |
 | proof/vectors | 350 | The same machine for a program for vectors (ir/vectors.lych): lane by lane, as its operations are described there, and with nothing of the generators, which ... |
 | proof_tests | 220 | Tests of the check of loops that got another form (proof): it lets a right one pass and finds faults in a wrong one, written by hand here, so that no pass ... |
+| proved/proved | 100 | Fills opt/known.dat, when the compiler compiles itself: the names of the comparisons of loops (proof) that found nothing wrong |
+| proved_tests | 100 | The comparisons of loops that a compiler knows from its own build (compiler/proved): what a name depends on, and that a name is found when it is there and ... |
 | replay_tests | 290 | Tests of `run --record` and `replay`: programs that are recorded in machine code and repeated by the interpreter, questions about them, and damaged recordings |
 | riscv/alloc | 240 | Machine registers of RISC-V for the values of a function, by linear scan as in back/regalloc.lych |
 | riscv/arith | 490 | Arithmetic and comparisons of 64-bit values with RISC-V instructions of 32 bits |
