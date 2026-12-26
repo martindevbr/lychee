@@ -4,26 +4,41 @@ fn __db_name(what str, name str) ! {
 	if name == "" || find(name, "\x00") >= 0 || len(name) > 200 { fail "db: bad ${what} name '${name}'" }
 }
 
-fn __db_varint(buf []byte, v int) {
-	while v >= 128 {
-		append(buf, byte((v & 127) | 128))
-		v = v >> 7
-	}
-	append(buf, byte(v))
-}
-
 // Fields as name length, name, value length, value; the id is not stored in the body.
 fn __db_enc_row(row map[str]str) str {
-	buf := []
+	n := 0
 	for k, v in row {
-		if k != "id" {
-			__db_varint(buf, len(k))
-			push(buf, k)
-			__db_varint(buf, len(v))
-			push(buf, v)
-		}
+		if k != "id" { n += len(k) + len(v) + __db_varint_len(len(k)) + __db_varint_len(len(v)) }
 	}
-	return __as_str(buf)
+	r := __text(n)
+	at := r + 24
+	for k, v in row {
+		if k != "id" { at = __db_put_text(__db_put_text(at, k), v) }
+	}
+	return __take_str(r)
+}
+
+fn __db_varint_len(v int) int {
+	n := 1
+	while v >= 128 {
+		v = v >> 7
+		n += 1
+	}
+	return n
+}
+
+// Writes the length of s and s at the address p, and returns the address behind them.
+fn __db_put_text(p int, s str) int {
+	n := len(s)
+	v := n
+	while v >= 128 {
+		__stb(p, (v & 127) | 128)
+		v = v >> 7
+		p += 1
+	}
+	__stb(p, v)
+	__move(p + 1, __buf(__addr(s)), n)
+	return p + 1 + n
 }
 
 // Reads a length at b + at, in 7-bit groups, low first. Returns (length << 32) | the
@@ -52,10 +67,15 @@ fn __db_dec_row_at(db Db, id int, b int, n int) map[str]str {
 	row := {}
 	row["id"] = str(id)
 	at := 0
+	i := 0
 	while at < n {
 		r := __db_uvar(db, b, at, n)
 		at = r & 4294967295
-		k := __db_str(b + at, r >> 32)
+		if i == len(db.names) { append(db.names, "") }
+		if !__db_named(b + at, r >> 32, db.names[i]) { db.names[i] = __db_str(b + at, r >> 32) }
+		k := db.names[i]
+		// A row with more fields than that is rare, and its names are not worth the room.
+		if i < 63 { i += 1 }
 		at += r >> 32
 		r = __db_uvar(db, b, at, n)
 		at = r & 4294967295
@@ -93,8 +113,8 @@ fn __db_is_int(s str) bool {
 	for j in i..n {
 		if s[j] < '0' || s[j] > '9' { return false }
 	}
-	v := parse_int(s) or 0
-	return str(v) == s
+	// So few digits always fit an int.
+	return n <= 18 || str(parse_int(s) or 0) == s
 }
 
 // Values in the order of queries: whole numbers by value and before any text, then text
@@ -110,6 +130,7 @@ fn __db_enc(v str, cut int) str {
 		n := parse_int(v) or 0
 		return "\x01${__db_be64(n ^ (1 << 63))}"
 	}
+	if len(v) <= cut && find(v, "\x00") < 0 { return "\x02${v}\x00\x01" }
 	buf := make([]byte, 0)
 	append(buf, 2)
 	for c in v {

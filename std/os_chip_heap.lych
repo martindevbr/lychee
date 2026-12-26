@@ -287,6 +287,10 @@ fn __chip_alloc_as(n int, tid int) int {
 	return (b + 8) & 4294967295
 }
 
+fn __chip_alloc_unset(n int, tid int) int {
+	return __alloc_as(n, tid)
+}
+
 // Objects of 32 and 48 bytes, with the header that the compiler made for them.
 fn __chip_new32(head int) int {
 	return __alloc_as(24, (head >> 32) & 0xFFFFFF)

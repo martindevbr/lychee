@@ -43,11 +43,12 @@ Where Lychee stands against other languages, updated at each version. The rows o
 | The same with a server in Lychee | 0.49 ms | | not measured | [how it was taken](measurements/crypto.md) |
 | ChaCha20-Poly1305, messages of 16 KB, Linux | 3,800 MB/s | 2,990 MB/s (OpenSSL) | none in std | 1.27 times faster than OpenSSL 3.5 |
 | AES-128-GCM, the same | 9,240 MB/s | 5,870 MB/s (OpenSSL) | none in std | 1.6 times faster than OpenSSL on this processor, which has VAES |
-| **Database** (std/db against SQLite called from Python) | | | | |
-| 100,000 inserts in one transaction | 0.091 s | 0.29 s | not measured | 3.2 times faster |
-| 100,000 point reads | 0.034 s | 0.29 s | not measured | 8.6 times faster, but Python's cost per call is included |
+| **Database** (std/db against SQLite, called from Python and from C: [Database](measurements/database.md)) | | | | |
+| 100,000 inserts in one transaction | 0.091 s | 0.29 s | not measured | 3.2 times faster than from Python, 1.1 times than from C with the same cache |
+| 100,000 point reads | 0.034 s | 0.29 s | not measured | 8.6 times faster than from Python, 1.6 times than from C |
 | Commits per second, each synced to disk | 2,050 | 2,080 (WAL), 460 (default) | not measured | level with SQLite's WAL mode, [in a file that has grown](measurements/database.md) |
-| Rows with an indexed field, inserted in one transaction | 0.133 s | 0.156 s | not measured | 1.17 times faster |
+| Rows with an indexed field, inserted in one transaction | 0.117 s | 0.156 s | not measured | 1.3 times faster than from Python; SQLite from C takes 0.110 s |
+| 1,000 queries through an index, 100 rows each | 0.040 s | 0.073 s | not measured | 1.8 times faster than from Python; SQLite from C takes 0.034 s |
 | **Reach** | | | | |
 | Systems | Windows, Linux (x86-64, ARM64), WebAssembly, two ESP32 chips | many | many | behind |
 | Language tests | the numbers of each run are in the [CI](https://github.com/martindevbr/lychee/actions) | | | |
@@ -120,7 +121,7 @@ Requests per second of a small HTTP server: Lychee is ahead of a Rust server wri
 
 ![Database](charts/database.svg)
 
-std/db against SQLite driven from Python: faster on most operations, level on commits one by one.
+std/db against SQLite: faster on most operations; SQLite called from C is still ahead in tables with an index, by 5 to 20%.
 
 
 ## Parts

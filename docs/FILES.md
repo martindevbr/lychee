@@ -114,7 +114,7 @@ One line per file, from the first comment of each. [ARCHITECTURE.md](ARCHITECTUR
 | dev/front | 290 | The front of `lychee dev`: it has the ports that the program asks for, for as long as `lychee dev` runs, and passes each request on to the program, which ... |
 | dev/watch | 100 | What `lychee dev` watches: the files of the program, and below its directory those that a page is made of |
 | interp/call | 380 | Part of interp: calls, the functions that the interpreter answers itself, runtime errors and stack traces |
-| interp/check | 250 | Part of interp: the allocator of the checking mode, and how a program that it caught ends |
+| interp/check | 260 | Part of interp: the allocator of the checking mode, and how a program that it caught ends |
 | interp/code | 290 | Part of interp: the optimized form of a function as words that are quick to run |
 | interp/files | 460 | Part of interp: the system that a program sees when it does not meet the real one: that of the playground, and of LYCHEE_INTERP=1 |
 | interp/host | 380 | Part of interp: system calls of the checking mode, which on Linux go to the real system, so that programs with files, sockets and other programs can be ... |
@@ -330,7 +330,7 @@ One line per file, from the first comment of each. [ARCHITECTURE.md](ARCHITECTUR
 | crypto_x25519 | 290 | Part of std/crypto: X25519 |
 | csv | 120 | CSV text as rows of fields, following RFC 4180 |
 | csv_read | 370 | Part of std/csv: rows read one at a time, from a file or from any source of pieces |
-| db | 430 | Embedded database in one file, with a write-ahead log |
+| db | 450 | Embedded database in one file, with a write-ahead log |
 | db_again | 160 | Part of std/db: a database that an error of the system has closed is opened again, for a site that goes on (std/web_many) |
 | db_aside | 400 | Part of std/db: pages as they were for readers of an older state, and the shared block of an open database (std/db_share) |
 | db_check | 150 | Part of std/db: whether a file is sound |
@@ -339,13 +339,14 @@ One line per file, from the first comment of each. [ARCHITECTURE.md](ARCHITECTUR
 | db_group | 200 | Part of std/db: queries with `join`, `group` or `sum` |
 | db_holds | 120 | Part of std/db: the list of what a thread holds of the shared databases, turns and slots, so that a runtime error or the end of the thread can give all of ... |
 | db_log | 410 | Part of std/db: transactions, the write-ahead log and recovery |
-| db_pages | 540 | Part of std/db: bytes, the frame cache, pages and overflow values |
+| db_pages | 550 | Part of std/db: bytes, the frame cache, pages and overflow values |
 | db_request | 300 | Part of std/db: the requests of a server that run beside each other on one database |
-| db_rows | 240 | Part of std/db: rows to bytes and back |
+| db_rows | 260 | Part of std/db: rows to bytes and back |
+| db_search | 120 | Part of std/db: finding a key in a page, decoded or as it lies in its image |
 | db_share | 600 | Part of std/db: one database, several threads |
-| db_spill | 190 | Part of std/db: transactions larger than memory, whose pages go to the log before the commit |
-| db_tables | 570 | Part of std/db: tables, indexes and queries |
-| db_tree | 410 | Part of std/db: the tree of keys: find, set, split, unset, walk |
+| db_spill | 180 | Part of std/db: transactions larger than memory, whose pages go to the log before the commit |
+| db_tables | 560 | Part of std/db: tables, indexes and queries |
+| db_tree | 430 | Part of std/db: the tree of keys: find, set, split, unset, walk |
 | decimal | 300 | Exact decimal numbers, for money |
 | deque | 70 | A queue with two ends: push and pop at the front and at the back |
 | encoding | 200 | Hex and base64 text encodings of bytes |
@@ -416,7 +417,7 @@ One line per file, from the first comment of each. [ARCHITECTURE.md](ARCHITECTUR
 | os_chip | 280 | System layer for a chip without an operating system: what the ESP32-C3 and the ESP32-S3 share |
 | os_chip_c3 | 90 | The ESP32-C3: its serial ports, pins and exceptions, for os_chip.lych and std/chip |
 | os_chip_float | 320 | Floats of 64 bits without hardware (IEEE 754, to the nearest, ties to even), with the results of x86-64 |
-| os_chip_heap | 460 | The heap of a chip: a fixed piece of memory, blocks in steps of 16 bytes, neighbours joined when it is full |
+| os_chip_heap | 470 | The heap of a chip: a fixed piece of memory, blocks in steps of 16 bytes, neighbours joined when it is full |
 | os_chip_lacks | 80 | What a chip without an operating system does not have, for std modules that name it: files and sockets |
 | os_chip_math | 170 | Arithmetic that a 32-bit chip lacks: division of 64-bit numbers and checked products |
 | os_chip_s3 | 150 | The ESP32-S3: its serial ports, pins and exceptions, for os_chip.lych and std/chip |
@@ -452,17 +453,17 @@ One line per file, from the first comment of each. [ARCHITECTURE.md](ARCHITECTUR
 | prelude_channels | 350 | Core library: channels, and select over several of them |
 | prelude_copies | 290 | Core library: copies of values between threads |
 | prelude_cycles | 420 | Core library: values that refer to each other: the state of the search for them, and when it runs |
-| prelude_cycles_groups | 360 | Core library: steps 3 to 5 of the search for values that only refer to each other (its beginning is in std/prelude_cycles_search.lych): their groups, the ... |
+| prelude_cycles_groups | 350 | Core library: steps 3 to 5 of the search for values that only refer to each other (its beginning is in std/prelude_cycles_search.lych): their groups, the ... |
 | prelude_cycles_objects | 320 | Core library: what a search for cycles may know of the objects of the heap (std/prelude_cycles.lych says when there is one): how it goes through them, what ... |
 | prelude_cycles_search | 440 | Core library: the search for values that only refer to each other: its steps, and what is in use |
 | prelude_decimals | 340 | Core library: whole numbers of any length in base 10^9, for the exact text of floats |
 | prelude_find | 220 | Core library: the place of a text inside another one, from the start and from the end |
 | prelude_floats | 530 | Core library: floats to text and back, exactly |
 | prelude_format | 300 | Core library: rounding, fmt, repeat and padding |
-| prelude_heap | 420 | Core library: the heap |
+| prelude_heap | 430 | Core library: the heap |
 | prelude_large | 220 | Core library: large blocks of the heap, which grow in place |
 | prelude_lists | 460 | Core library: what the compiler calls for lists and texts: make, join, slice, grow, append, remove |
-| prelude_maps | 450 | Core library: maps, an insertion-ordered hash table |
+| prelude_maps | 480 | Core library: maps, an insertion-ordered hash table |
 | prelude_show | 210 | Core library: text form and equality of any value, guided by type descriptors |
 | prelude_sort | 550 | Core library: map, filter, fold and sorting |
 | prelude_system | 360 | Core library: arguments, input, time, random numbers, environment and other programs |
