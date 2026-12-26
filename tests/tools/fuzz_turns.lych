@@ -1,4 +1,5 @@
-// Random programs with loops of a few turns, with and without writing them out (compiler/opt/turns.lych).
+// Random programs with loops of a few turns, with and without writing them out (compiler/opt/turns.lych), and loops that
+// look for something, four turns at a time (compiler/opt/search.lych).
 //
 //     lychee run tests/tools/fuzz_turns.lych [--seed N] [--programs N] [--against interp|check|wasm|chip|board|arm]
 //
@@ -117,6 +118,26 @@ fn _loop(g Gen, ind int, out []str) {
 	g.bare = bare
 }
 
+// A loop that looks for something, which gets four turns at a time (compiler/opt/search.lych).
+fn _search(g Gen, ind int, out []str) {
+	put := (s str) => put_line(out, ind, s)
+	i := _new(g, "i")
+	x := _new(g, "x")
+	l := _new(g, "l")
+	put("${l} := ${pick(["xs[(${_value(g, 2)}) & 7..]", "xs", "some((${_value(g, 1)}) & 31, ${between(1, 9)})"])}")
+	asks := pick(["${x} == ${_value(g, 2)}", "${x} > ${_value(g, 2)}", "${x} & 3 == 2", "${x} != ${pick(["3", "0"])}", "${x} == ${i}", "${x} * 3 < ${_value(g, 2)}"])
+	found := pick(["n = ${i}", "n = n % 1000 + ${i} * ${x} % 1009", "return ${i}", "n = ${x} % 1009"])
+	k := random(3)
+	if k == 0 {
+		put("for ${i}, ${x} in ${l} { if ${asks} {\n${found}\nbreak\n} }")
+	} else if k == 1 {
+		put("${i} := ${pick(["0", "0", "1", "3", "9"])}\n${x} := 5")
+		put("while ${i} < len(${l}) {\n${x} = ${l}[${i}]\nif ${asks} { break }\n${i} += 1\n}\nn = (n * 7 + ${i} + ${x}) % 100003")
+	} else {
+		put("for ${i} in 0..min(len(${l}), ${between(0, 30)}) {\n${x} := ${l}[${i}]\nif ${asks} {\n${found}\nbreak\n}\n}")
+	}
+}
+
 fn if_text(yes bool, a str, b str) str {
 	if yes { return a }
 	return b
@@ -150,6 +171,8 @@ fn _stmt(g Gen, ind int, out []str) {
 		put("}")
 	} else if k < 13 && g.deep > 0 {
 		put("if ${_test(g)} { ${pick(["break", if_text(g.bare, "break", "continue"), "return n"])} }")
+	} else if k < 14 {
+		_search(g, ind, out)
 	} else if k < 18 && g.deep < 3 {
 		_loop(g, ind, out)
 	} else {
@@ -158,7 +181,7 @@ fn _stmt(g Gen, ind int, out []str) {
 }
 
 fn _program(n int) str {
-	out := []
+	out := ["fn some(n int, by int) []int {\n\tout := make([]int, n)\n\tfor k in 0..n { out[k] = k * by % 23 }\n\treturn out\n}"]
 	for f in 0..n {
 		g := Gen{k: 0, xs: ["n", "a", "b"], ws: ["n", "a", "b"], ts: ["t"], deep: 0, bare: false}
 		append(out, "fn f${f}(a int, b int, xs []int, flags []bool) int {\n\tn := 1\n\tt := \"t\"")
@@ -177,7 +200,7 @@ fn _program(n int) str {
 fn main() ! {
 	o := args_as[Opts]("fuzz_turns [--seed N] [--programs N] [--against interp|check|wasm|chip|board|arm]")
 	seeded(o.seed)
-	other := Against{way: Native("turns"), words: "with and without loops written out"}
+	other := Against{way: Native("turns,unroll"), words: "with and without loops written out"}
 	if a := o.against { other = against(a)? }
 	dir := make_temp_dir()?
 	path := dir + "/p.lych"

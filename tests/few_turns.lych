@@ -101,3 +101,22 @@ test "checks stay in every turn" {
 	assert sum_first([1, 2, 3, 4, 5]) == 15
 	assert stops([1, 2, 3, 4]) && stops([9223372036854775807, 0, 0, 0, 1])
 }
+
+fn place(xs []int, x int) ?int {
+	for i, y in xs {
+		if y == x { return i }
+	}
+	return none
+}
+
+test "a search finds the first one, wherever it is" {
+	for n in 0..14 {
+		xs := make([]int, n)
+		for i in 0..n { xs[i] = i % 9 + 1 }
+		for x in 0..11 {
+			want := -1
+			if x > 0 && x <= min(n, 9) { want = x - 1 }
+			assert (place(xs, x) or -1) == want
+		}
+	}
+}

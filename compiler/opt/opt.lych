@@ -217,6 +217,10 @@ fn _loop_forms(f ir.Func, n int, o Opts, first int, changed bool) {
 		if made { changed = true }
 	}
 	if o.strides && strides(f, paths) { changed = true }
+	if o.unroll && searches(f) {
+		changed = true
+		paths.known = false
+	}
 	if o.unroll && unroll(f) {
 		changed = true
 		paths.known = false

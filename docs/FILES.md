@@ -231,6 +231,7 @@ One line per file, from the first comment of each. [ARCHITECTURE.md](ARCHITECTUR
 | opt/rc | 90 | Pass: reference counts that cancel out |
 | opt/renew | 160 | Pass: a new object that takes the place of an old one uses its memory, when nothing else holds that |
 | opt/reuse | 360 | Pass: values already at hand |
+| opt/search | 100 | Pass: four turns at a time of a loop that looks for something |
 | opt/select | 230 | Pass: values chosen without a jump |
 | opt/states | 410 | Pass: a copy of a loop for each state of a flag that its turns hand on |
 | opt/strength | 310 | Passes: strength reduction, address folding and local rewrites |
