@@ -15,7 +15,7 @@ say('kept ' + localStorage.kept + ' ' + /kept=yes/.test(document.cookie))
 localStorage.kept = 'yes'
 onkeydown = e => say('key ' + e.key)
 made.href = URL.createObjectURL(new Blob([new Uint8Array(1300000).map((_, i) => i % 251)]))
-say('agent ' + /Lychee/.test(navigator.userAgent))
+say('agent ' + /Lychee/.test(navigator.userAgent) + ' ' + navigator.userAgent.endsWith(' org.lychee.peers/1.0.0'))
 fetch('https://app.lychee.invalid/index.html', {mode: 'no-cors'}).then(r => r.blob()).then(b => say('app ' + b.size), e => say('app 0'))
 const w = new WebSocket('wss://' + location.host + '/ws')
 w.onmessage = e => say('socket ' + e.data)

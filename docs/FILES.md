@@ -13,7 +13,7 @@ One line per file, from the first comment of each. [ARCHITECTURE.md](ARCHITECTUR
 | android/guest | 220 | Whom an app with std/peer (peer.lych) may speak to: the class Guard for its own connections, and Guest for the page of a server |
 | android/notes | 300 | Notifications of an app with `app allow notifications`: at once, or later with the app closed |
 | android/pack | 100 | The archive of an app: a zip whose plain files begin at round addresses, so that Android can use them where they are |
-| android/peer | 530 | Servers whose certificate a person has accepted, in an app with `app allow peers` (std/peer): what one shows, a request to it, and its page in full screen |
+| android/peer | 540 | Servers whose certificate a person has accepted, in an app with `app allow peers` (std/peer): what one shows, a request to it, and its page in full screen |
 | android/pick | 380 | What `<input type=file>` opens in an app: the choice of files that the phone has, and its camera |
 | android/save | 470 | Files that a page gives to the user, in an app with `app allow downloads`: <a download> with a data: or blob: address, and what its server sends as a file |
 | android/shell | 370 | The shell of an app: one screen with the browser view of the system, which gets its page from the APK itself |

@@ -60,9 +60,9 @@ fn peers_fields() str {
 "
 }
 
-fn peers_main(saves bool) str {
+fn peers_main(a App) str {
 	save := ""
-	if saves { save = saving_view("p0") }
+	if a.saves { save = saving_view("p0") }
 	return "
 # Gives the page an answer: the number of the order, and the text.
 .method virtual tell(Ljava/lang/String;Ljava/lang/String;)V 6
@@ -108,6 +108,13 @@ fn peers_main(saves bool) str {
 	invoke-virtual v1 v3 Landroid/webkit/WebSettings;->setAllowFileAccess(Z)V
 	invoke-virtual v1 v3 Landroid/webkit/WebSettings;->setAllowContentAccess(Z)V
 	invoke-virtual v1 v2 Landroid/webkit/WebSettings;->setMixedContentMode(I)V
+	# The server can tell the app from a browser.
+	invoke-virtual v1 Landroid/webkit/WebSettings;->getUserAgentString()Ljava/lang/String;
+	move-result-object v2
+	const-string v3 \x20${a.id}/${a.version}
+	invoke-virtual v2 v3 Ljava/lang/String;->concat(Ljava/lang/String;)Ljava/lang/String;
+	move-result-object v2
+	invoke-virtual v1 v2 Landroid/webkit/WebSettings;->setUserAgentString(Ljava/lang/String;)V
 	new-instance v1 Llychee/app/Guest;
 	invoke-direct v1 p0 Llychee/app/Guest;-><init>(Llychee/app/Main;)V
 	invoke-virtual v0 v1 Landroid/webkit/WebView;->setWebViewClient(Landroid/webkit/WebViewClient;)V
