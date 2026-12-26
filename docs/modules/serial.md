@@ -1,6 +1,6 @@
 # std/serial
 
-Serial ports: boards, sensors, modems and everything behind a USB cable that is one. Windows and Linux. The calls are those of [std/net](net.md). To write a program into an ESP32 and see its output, use `lychee flash` and `lychee monitor` ([EMBEDDED.md](../EMBEDDED.md#onto-the-board)).
+Serial ports: boards, sensors, modems and everything behind a USB cable that is one. Windows, Linux and macOS. The calls are those of [std/net](net.md). To write a program into an ESP32 and see its output, use `lychee flash` and `lychee monitor` ([EMBEDDED.md](../EMBEDDED.md#onto-the-board)).
 
 ```
 import "std/serial"

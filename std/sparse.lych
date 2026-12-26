@@ -33,7 +33,7 @@ fn __sp_size(a Csr) str {
 
 // The matrix with the number data[k] in row row[k] and column col[k]. Numbers for the same place
 // are added, which is what meshes and graphs want.
-fn csr(rows int, cols int, row []int, col []int, data []float) Csr {
+fn csr(rows, cols int, row, col []int, data []float) Csr {
 	n := len(data)
 	if rows < 0 || cols < 0 { __sp_stop("csr: negative size ${rows}x${cols}") }
 	if len(row) != n || len(col) != n { __sp_stop("csr: row, col and data have ${len(row)}, ${len(col)} and ${n} numbers; they need the same length") }
@@ -66,7 +66,7 @@ fn csr(rows int, cols int, row []int, col []int, data []float) Csr {
 }
 
 // The numbers collected by the first of their two places, in the order in which they come.
-fn __sp_flip(rows int, cols int, row []int, col []int, data []float) Csr {
+fn __sp_flip(rows, cols int, row, col []int, data []float) Csr {
 	ptr := make([]int, rows + 1)
 	for i in row { ptr[i + 1] += 1 }
 	for i in 0..rows { ptr[i + 1] += ptr[i] }
@@ -130,7 +130,7 @@ fn spmv(a Csr, x []float) []float {
 	return y
 }
 
-fn __sp_mul(a Csr, x []float, y []float) {
+fn __sp_mul(a Csr, x, y []float) {
 	from := 0
 	for i in 0..a.rows {
 		s := 0.0

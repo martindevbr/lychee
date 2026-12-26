@@ -2,11 +2,11 @@
 
 import "../tree"
 
-fn te_at(k tree.Tk, ty int, pos int) tree.TE {
+fn te_at(k tree.Tk, ty, pos int) tree.TE {
 	return tree.TE{k: k, ty: ty, pos: pos}
 }
 
-fn te_int(v int, pos int) tree.TE {
+fn te_int(v, pos int) tree.TE {
 	return tree.TE{k: tree.TeInt(v), ty: tree.TY_INT, pos: pos}
 }
 
@@ -14,7 +14,7 @@ fn te_str(s str, pos int) tree.TE {
 	return tree.TE{k: tree.TeStr(s), ty: tree.TY_STR, pos: pos}
 }
 
-fn te_call(name str, args []tree.TE, ty int, pos int) tree.TE {
+fn te_call(name str, args []tree.TE, ty, pos int) tree.TE {
 	return tree.TE{k: tree.TeCall(name, args), ty: ty, pos: pos}
 }
 
@@ -24,7 +24,7 @@ fn te_bad() tree.TE {
 
 // A chain of joins becomes one call of up to seven parts, texts and ints: "${name}: ${n}" is
 // __cat3(4, name, ": ", n), where bit 2 says that part 2 is an int.
-fn te_concat(a tree.TE, b tree.TE, pos int) tree.TE {
+fn te_concat(a, b tree.TE, pos int) tree.TE {
 	parts := _parts(a)
 	if len(parts) > 6 { parts = [a] }
 	append(parts, b)
@@ -85,7 +85,7 @@ fn _int_of(e tree.TE) ?tree.TE {
 }
 
 // One join as its own call: println of several values and the messages of assertions.
-fn te_join(a tree.TE, b tree.TE, pos int) tree.TE {
+fn te_join(a, b tree.TE, pos int) tree.TE {
 	return te_call("__concat", [a, b], tree.TY_STR, pos)
 }
 
@@ -106,7 +106,8 @@ fn assignable(c Ck, from tree.TE, to int) bool {
 	f := from.ty
 	tt := c.tt
 	if f == to || f == tree.TY_ERR || to == tree.TY_ERR { return true }
-	if dyn_into(c, from, to) { return true }
+	if dyn_into(c, from, to) && from.ty == to { return true }
+	f = from.ty
 	// An unknown type was already reported; do not pile on.
 	if tree.tt_is_named(tt, to) && !has_type(c, tt.name[to]) { return true }
 	if f == tree.TY_BYTE && to == tree.TY_INT { return true }
@@ -275,7 +276,7 @@ fn boxed(c Ck, e tree.TE, to int) tree.TE {
 // A value adapts to the type expected from it: an int becomes a float, also inside a list
 // literal, and a list of small int literals becomes a list of bytes.
 fn lit_to_float(c Ck, e tree.TE, to int) tree.TE {
-	if e.ty != to && dyn_into(c, e, to) { return e }
+	if e.ty != to && dyn_into(c, e, to) && e.ty == to { return e }
 	if tree.tt_is_opt(c.tt, to) {
 		t := c.tt.a[to]
 		if found := found_in(c, e, t) { return found }

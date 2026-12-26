@@ -67,10 +67,10 @@ fn settle(c Ck, e tree.TE, t int) bool {
 fn empty_pair(pos int) []U { return [U{k: UList([]), pos: pos}, U{k: UList([]), pos: pos}] }
 
 // A list that gets v as an item.
-fn settle_item(c Ck, e tree.TE, v tree.TE) bool { return _shows(v) && settle(c, e, tree.tt_list(c.tt, v.ty)) }
+fn settle_item(c Ck, e, v tree.TE) bool { return _shows(v) && settle(c, e, tree.tt_list(c.tt, v.ty)) }
 
 // A map that gets v under the key k.
-fn settle_pair(c Ck, e tree.TE, k tree.TE, v tree.TE) bool {
+fn settle_pair(c Ck, e, k, v tree.TE) bool {
 	if _shows(k) && !_is_key(c, k) {
 		// The wrong key is the error, and no word about the type that stays unknown.
 		o := open_of(c, e) or return false
@@ -106,7 +106,7 @@ fn open_has(c Ck, name str, args []tree.TE, pos int) ?tree.TE {
 
 // `m[k] or 0`, with a value that is written there, shows the type of m, as in `m[k] = (m[k] or 0) + 1`. The parts that are
 // checked here come back as such.
-fn open_or(c Ck, first U, d U) U {
+fn open_or(c Ck, first, d U) U {
 	match first.k {
 		UIndex(obj, idx) {
 			slot := -1
@@ -137,7 +137,7 @@ fn open_or(c Ck, first U, d U) U {
 fn _is_key(c Ck, k tree.TE) bool { return _shows(k) && key_bad(c, k.ty, []) == "" }
 
 // `m[k] = e` with a fraction, where only `m[k] or 0` said that m holds whole numbers: to drop the fraction is not the repair.
-fn open_whole(c Ck, m tree.TE, e tree.TE) bool {
+fn open_whole(c Ck, m, e tree.TE) bool {
 	if e.ty != tree.TY_FLOAT { return false }
 	slot := te_local(m)
 	for o in c.scopes.opens {
@@ -184,7 +184,7 @@ fn open_lost(c Ck, args []tree.TE, pos int) tree.TE {
 
 // Whether an error on the line of a use or of the declaration is enough. One that is there only because
 // the type is not known becomes `msg`, where the variable begins.
-fn _told(c Ck, o Open, msg str, fix str) bool {
+fn _told(c Ck, o Open, msg, fix str) bool {
 	for d in c.diags {
 		if d.file != c.files[c.file] || (d.line != tree.pos_line(o.pos) && !any(o.loose, x => tree.pos_line(x.pos) == d.line)) { continue }
 		if starts_with(d.msg, "the first use") { return true }

@@ -212,7 +212,7 @@ fn function(g Gen, k int) str {
 	return join(plus(lines, ["\tfor v in [n0, n1, lo, hi, mix, int(last), int(last2), j, st] { append(out, v) }", "\tif f0 { append(out, 1) }", "\tif f1 { append(out, 2) }", "\treturn -1", "}"]), "\n")
 }
 
-fn program(cases int, first int) !str {
+fn program(cases, first int) !str {
 	fs := map(upto(cases), k => function(new_gen(), k))
 	calls := join(map(upto(cases), k => "\tif c.which == ${k} { append(c.out, f${k}(c.a, c.b, c.c, c.p, c.q, c.s, c.k, ${pick([0, 5, 97, 1000])}, c.big, c.m, c.n, c.out)) }"), "\n")
 	return read_file("tests/tools/heads/bytes.lych")? + "\n" + join(fs, "\n\n") + "\n\nfn one(c Call) int {\n" + calls + "\n\treturn 0\n}\n" + "

@@ -8,12 +8,12 @@ extern "libSystem.B.dylib" "malloc" fn __c_alloc(n int) int
 extern "libSystem.B.dylib" "free" fn __c_release(p int)
 extern "libSystem.B.dylib" "getenv" fn __c_getenv(name int) int
 extern "libSystem.B.dylib" "sched_yield" fn __lib_pause() i32
-extern "libSystem.B.dylib" "pthread_key_create" fn __c_key(out int, ended int) i32
+extern "libSystem.B.dylib" "pthread_key_create" fn __c_key(out, ended int) i32
 extern "libSystem.B.dylib" "pthread_getspecific" fn __lib_mine(key int) int
-extern "libSystem.B.dylib" "pthread_setspecific" fn __lib_keep(key int, v int) i32
-extern "libSystem.B.dylib" "pthread_atfork" fn __c_atfork(before int, parent int, child int) i32
-extern "libSystem.B.dylib" "dladdr" fn __c_file(at int, out int) i32
-extern "libSystem.B.dylib" "dlopen" fn __c_dlopen(name int, how int) int
+extern "libSystem.B.dylib" "pthread_setspecific" fn __lib_keep(key, v int) i32
+extern "libSystem.B.dylib" "pthread_atfork" fn __c_atfork(before, parent, child int) i32
+extern "libSystem.B.dylib" "dladdr" fn __c_file(at, out int) i32
+extern "libSystem.B.dylib" "dlopen" fn __c_dlopen(name, how int) int
 extern "libSystem.B.dylib" "_NSGetEnviron" fn __c_environ() int
 
 // The structure for the stack of signal handlers that this library gave the thread, or 0.
@@ -25,7 +25,7 @@ fn __lib_gs_set(b int) { }
 fn __lib_ended() { }
 fn __lib_forked() { }
 fn __lib_signal() { }
-fn __lib_chain(f int, sig int, info int, uc int) { }
+fn __lib_chain(f, sig, info, uc int) { }
 
 fn __lib_base(p int) { __st(p, __lib_gs()) }
 
@@ -86,7 +86,7 @@ fn __lib_unguard() {
 
 // SIGSEGV and SIGBUS, for the whole process. One in the code of this library becomes an error of the function; all
 // others are for the handler that was there before, or the system.
-fn __lib_fault(sig int, info int, uc int) {
+fn __lib_fault(sig, info, uc int) {
 	// The end of the 104 bytes about the signal has nothing. The instruction is at 272 of the state of the machine.
 	if __lib_own(__ld(__ld(uc + 48) + 272), info + 96) { __os_fault(sig, info, uc) }
 	old := __lib_state() + 64

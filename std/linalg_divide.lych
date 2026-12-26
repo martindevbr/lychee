@@ -7,7 +7,7 @@ const __LA_DIVIDE = 64
 
 // Rows lo to hi of the matrix with the diagonal d and e beside it: d becomes the eigenvalues, in
 // any order, and row i of q, which is zero there, the vector of d[i], in columns lo to hi.
-fn __la_conquer(d []float, e []float, lo int, hi int, q Mat) ! {
+fn __la_conquer(d, e []float, lo, hi int, q Mat) ! {
 	n := hi - lo
 	if n <= __LA_DIVIDE {
 		z := __la_waves(eye(n), true)
@@ -47,7 +47,7 @@ fn __la_with(xs []float, x float) []float {
 }
 
 // The eigenvalues and vectors of diag(d) + rho z z^T, for the rows of q as basis.
-fn __la_join(d []float, z []float, rho float, lo int, mid int, hi int, q Mat) ! {
+fn __la_join(d, z []float, rho float, lo, mid, hi int, q Mat) ! {
 	n := hi - lo
 	qp := __la_p(q.data)
 	lq := q.cols * 8
@@ -118,7 +118,7 @@ fn __la_join(d []float, z []float, rho float, lo int, mid int, hi int, q Mat) ! 
 // The eigenvalues of diag(poles) + rho zs zs^T. Row j of gap gets poles[i] minus the one numbered
 // j, and zs becomes the z for which they are the exact ones: with it the vectors come out
 // orthogonal. The new zs has rho in it.
-fn __la_roots(poles []float, zs []float, rho float, gap []float, who str) ![]float {
+fn __la_roots(poles, zs []float, rho float, gap []float, who str) ![]float {
 	k := len(poles)
 	out := make([]float, k)
 	for j in 0..k { out[j] = __la_secular(poles, zs, rho, j, __la_p(gap) + j * k * 8, who)? }
@@ -136,7 +136,7 @@ fn __la_roots(poles []float, zs []float, rho float, gap []float, who str) ![]flo
 
 // new, from column at on, += some columns of turn times the rows of q that they belong to, w
 // columns of them from column from on.
-fn __la_part(turn Mat, first int, count int, keep []int, by []int, q Mat, lo int, from int, w int, new Mat, at int) {
+fn __la_part(turn Mat, first, count int, keep, by []int, q Mat, lo, from, w int, new Mat, at int) {
 	if count == 0 { return }
 	b := make([]float, count * w)
 	for c in 0..count {
@@ -150,7 +150,7 @@ fn __la_part(turn Mat, first int, count int, keep []int, by []int, q Mat, lo int
 // next one. The numbers d[i] - x go to gap; they are exact to their last digits because x is
 // counted from the nearer of the two. The middle way of Li (LAPACK's dlaed4), with halving where
 // that leads outside.
-fn __la_secular(d []float, z []float, rho float, j int, gap int, who str) !float {
+fn __la_secular(d, z []float, rho float, j, gap int, who str) !float {
 	k := len(d)
 	if k == 1 {
 		__la_s(gap, -rho * z[0] * z[0])

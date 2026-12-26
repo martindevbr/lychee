@@ -1,0 +1,202 @@
+// The wires of std/serial on macOS: terminals like /dev/cu.usbmodem1101, by calls of libSystem. Which ports
+// there are, and the USB devices behind them, says IOKit.
+
+import "std/host"
+
+extern "libSystem.B.dylib" "tcgetattr" fn __tty_get(h int, t ptr) i32
+extern "libSystem.B.dylib" "tcsetattr" fn __tty_set(h, when int, t ptr) i32
+extern "libSystem.B.dylib" "cfsetspeed" fn __tty_speed(t ptr, speed int) i32
+extern "libSystem.B.dylib" "tcflush" fn __tty_flush(h, what int) i32
+extern "libSystem.B.dylib" "tcdrain" fn __tty_drain(h int) i32
+// What a variable argument is comes on the stack, and so behind eight others.
+extern "libSystem.B.dylib" "ioctl" fn __tty_do(h, what, c, d, e, f, g, i int, m ptr) i32
+extern "libSystem.B.dylib" "select$DARWIN_EXTSN" fn __tty_select(n int, into, out ptr, bad int, time ptr) i32
+
+extern "/System/Library/Frameworks/IOKit.framework/IOKit" "IOServiceMatching" fn __io_kind(name ptr) int
+extern "/System/Library/Frameworks/IOKit.framework/IOKit" "IOServiceGetMatchingServices" fn __io_all(port, kind int, list ptr) i32
+extern "/System/Library/Frameworks/IOKit.framework/IOKit" "IOIteratorNext" fn __io_next(list i32) i32
+extern "/System/Library/Frameworks/IOKit.framework/IOKit" "IOObjectRelease" fn __io_release(x i32) i32
+extern "/System/Library/Frameworks/IOKit.framework/IOKit" "IORegistryEntrySearchCFProperty" fn __io_fact(x i32, plane ptr, key, a, how int) int
+extern "/System/Library/Frameworks/CoreFoundation.framework/CoreFoundation" "CFStringCreateWithCString" fn __cf_name(a int, text ptr, code int) int
+extern "/System/Library/Frameworks/CoreFoundation.framework/CoreFoundation" "CFStringGetCString" fn __cf_text(s int, out ptr, n, code int) bool
+extern "/System/Library/Frameworks/CoreFoundation.framework/CoreFoundation" "CFNumberGetValue" fn __cf_number(n, kind int, out ptr) bool
+extern "/System/Library/Frameworks/CoreFoundation.framework/CoreFoundation" "CFGetTypeID" fn __cf_kind(x int) int
+extern "/System/Library/Frameworks/CoreFoundation.framework/CoreFoundation" "CFStringGetTypeID" fn __cf_texts() int
+extern "/System/Library/Frameworks/CoreFoundation.framework/CoreFoundation" "CFNumberGetTypeID" fn __cf_numbers() int
+extern "/System/Library/Frameworks/CoreFoundation.framework/CoreFoundation" "CFRelease" fn __cf_release(x int)
+
+// ---- which ports there are ----
+
+// What the system knows of a device under a name, or of what it hangs on: a text, or a number in four hex digits.
+fn __port_fact(x int, name str) str {
+	// kCFStringEncodingUTF8
+	key := __cf_name(0, bytes("${name}\0"), 0x8000100)
+	if key == 0 { return "" }
+	// kIORegistryIterateRecursively | kIORegistryIterateParents
+	v := __io_fact(x, bytes("IOService\0"), key, 0, 3)
+	__cf_release(key)
+	if v == 0 { return "" }
+	b := make([]byte, 1024)
+	out := ""
+	if __cf_kind(v) == __cf_texts() {
+		if __cf_text(v, b, 1024, 0x8000100) {
+			n := 0
+			while n < 1024 && b[n] != 0 { n += 1 }
+			out = trim(str(b[..n]))
+		}
+	} else if __cf_kind(v) == __cf_numbers() {
+		// kCFNumberSInt32Type
+		if __cf_number(v, 3, b) {
+			n := mem_get32(b, 0)
+			for k in [12, 8, 4, 0] { out += "0123456789abcdef"[(n >> k) & 15..((n >> k) & 15) + 1] }
+		}
+	}
+	__cf_release(v)
+	return out
+}
+
+// Rows of name, USB id, description and serial number.
+fn __port_list() [][]str {
+	out := make([][]str, 0)
+	list := make([]byte, 8)
+	// The call takes the description of what it looks for, and gives it back to the system itself.
+	if __io_all(0, __io_kind(bytes("IOSerialBSDClient\0")), list) != 0 { return out }
+	all := mem_get32(list, 0)
+	while true {
+		x := __io_next(all)
+		if x == 0 { break }
+		name := __port_fact(x, "IOCalloutDevice")
+		row := [name, "", "", ""]
+		vendor := __port_fact(x, "idVendor")
+		if vendor != "" {
+			row[1] = "${vendor}:${__port_fact(x, "idProduct")}"
+			row[2] = trim("${__port_fact(x, "USB Vendor Name")} ${__port_fact(x, "USB Product Name")}")
+			row[3] = __port_fact(x, "USB Serial Number")
+		}
+		__io_release(x)
+		if name != "" { append(out, row) }
+	}
+	__io_release(all)
+	return out
+}
+
+// ---- one port ----
+
+// A call on a port with a place in mem.
+fn __port_call(h, what int, mem []byte) bool {
+	return __tty_do(h, what, 0, 0, 0, 0, 0, 0, mem) == 0
+}
+
+// host_call gives the errors by their numbers on Linux.
+fn __port_open(name str) int {
+	path := name
+	if !starts_with(path, "/") { path = "/dev/${path}" }
+	// Opening /dev/tty.NAME waits for a carrier, which boards do not have; /dev/cu.NAME is the same port without.
+	if starts_with(path, "/dev/tty.") { path = "/dev/cu.${path[9..]}" }
+	mem := bytes("${path}\0")
+	// O_RDWR | O_NOCTTY | O_NONBLOCK | O_CLOEXEC
+	h := host_call(2, [0, 0x80902, 0, 0, 0, 0], mem, 1)
+	// ENOENT, ENXIO, ENODEV; EBUSY; EACCES, EPERM
+	if h == -2 || h == -6 || h == -19 { return -1 }
+	if h == -16 { return -2 }
+	if h == -13 || h == -1 { return -3 }
+	if h < 0 { return h - 1000 }
+	// TIOCEXCL: nobody else may open it from now on.
+	__port_call(h, 0x2000740D, make([]byte, 8))
+	return h
+}
+
+fn __port_set(h, speed int, dtr, rts bool) bool {
+	// struct termios, 72 bytes: four words of flags, 20 bytes, the two speeds from 56 on.
+	t := make([]byte, 128)
+	if __tty_get(h, t) != 0 { return false }
+	for at in [0, 8, 24] { mem_put64(t, at, 0) }
+	// CLOCAL | HUPCL | CREAD | CS8
+	mem_put64(t, 16, 0xCB00)
+	// VMIN and VTIME
+	t[48] = 1
+	t[49] = 0
+	__tty_speed(t, speed)
+	if __tty_set(h, 0, t) == 0 { return true }
+	// Many drivers take a speed that is not one of the usual only this way, IOSSIOSPEED.
+	__tty_speed(t, 9600)
+	if __tty_set(h, 0, t) != 0 { return false }
+	other := make([]byte, 8)
+	mem_put64(other, 0, speed)
+	return __port_call(h, 0x80085402, other)
+}
+
+fn __port_lines(h int, dtr, rts bool) bool {
+	m := make([]byte, 8)
+	// TIOCMGET, TIOCMSET
+	if !__port_call(h, 0x4004746A, m) { return false }
+	v := mem_get32(m, 0) & (6 ^ -1)
+	if dtr { v = v | 2 }
+	if rts { v = v | 4 }
+	mem_put32(m, 0, v)
+	return __port_call(h, 0x8004746D, m)
+}
+
+// Waits up to ms until the port has something, or with `out` takes something. (poll does not know every device.)
+fn __port_wait(h int, out bool, ms int) bool {
+	set := make([]byte, h / 64 * 8 + 8)
+	set[h / 8] = byte(1 << (h & 7))
+	time := make([]byte, 16)
+	mem_put64(time, 0, ms / 1000)
+	mem_put32(time, 8, ms % 1000 * 1000)
+	none_set := make([]byte, len(set))
+	if out { return __tty_select(h + 1, none_set, set, 0, time) > 0 }
+	return __tty_select(h + 1, set, none_set, 0, time) > 0
+}
+
+// Adds what comes within ms to out: how many bytes, 0 for none, -1 when the port is gone.
+fn __port_read(h int, out []byte, ms int) int {
+	if !__port_wait(h, false, ms) { return 0 }
+	room := make([]byte, 4096)
+	k := host_call(0, [h, 0, 4096, 0, 0, 0], room, 2)
+	// EAGAIN, EINTR
+	if k == -11 || k == -4 { return 0 }
+	if k <= 0 { return -1 }
+	for i in 0..k { append(out, room[i]) }
+	return k
+}
+
+fn __port_write(h int, data []byte, ms int) int {
+	k := host_call(1, [h, 0, len(data), 0, 0, 0], data, 2)
+	if k == -11 || k == -4 {
+		__port_wait(h, true, ms)
+		return 0
+	}
+	if k < 0 { return -1 }
+	return k
+}
+
+// Waits until all is out, but no longer than a second for the next byte: a device may have stopped taking any.
+fn __port_drain(h int) {
+	m := make([]byte, 8)
+	left := 0
+	since := time_ms()
+	while true {
+		// TIOCOUTQ
+		if !__port_call(h, 0x40047473, m) { return }
+		n := mem_get32(m, 0)
+		if n == 0 { break }
+		if n != left { since = time_ms() } else if time_ms() - since > 1000 { return }
+		left = n
+		sleep(1)
+	}
+	__tty_drain(h)
+}
+
+fn __port_clear(h int) {
+	// TCIFLUSH
+	__tty_flush(h, 1)
+}
+
+// The system turns the lines off itself, both at once. It would throw away what is not out yet.
+fn __port_close(h int, on bool) {
+	__port_drain(h)
+	// TIOCNXCL
+	__port_call(h, 0x2000740E, make([]byte, 8))
+	host_call(3, [h, 0, 0, 0, 0, 0], make([]byte, 8), 0)
+}

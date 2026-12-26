@@ -1,0 +1,194 @@
+// Operating system layer for Windows: what a path is, whole directories, processes and memory.
+
+// ---- whole directories, used by std/fs_tree ----
+
+extern "kernel32.dll" "GetFileInformationByHandle" fn __handle_info(h int, out ptr) int
+extern "kernel32.dll" "CreateDirectoryExW" fn __create_dir_as(like, path ptr, sec int) int
+extern "kernel32.dll" "CopyFileExW" fn __copy_file(from, to ptr, progress, data, cancel, flags int) int
+
+// What a path itself is: 0 nothing, 1 a file, 2 a directory, 3 a link.
+fn __os_kind(path str) int {
+	a := __attributes(__wide_name(path))
+	if a == -1 { return 0 }
+	if a & 1024 == 0 { return __kind_of(a, 0) }
+	data := make([]byte, 592)
+	h := __find_first(__wide_name(path), data)
+	// With a separator at the end of its name.
+	if h == -1 { return 3 }
+	__find_close(h)
+	b := __buf(__addr(data))
+	return __kind_of(__word32(b), __word32(b + 36))
+}
+
+// The kind by the attributes and the tag that comes with FILE_ATTRIBUTE_REPARSE_POINT. Only a tag with the bit of
+// IsReparseTagNameSurrogate stands for another place; files that OneDrive keeps elsewhere have one without it.
+fn __kind_of(a, tag int) int {
+	if a & 1024 != 0 && tag & 0x20000000 != 0 { return 3 }
+	if a & 16 != 0 { return 2 }
+	return 1
+}
+
+// Four bytes as a number without a sign.
+fn __word32(p int) int {
+	return __ldb(p) | __ldb(p + 1) << 8 | __ldb(p + 2) << 16 | __ldb(p + 3) << 24
+}
+
+// True for a directory and for a link to one.
+fn __os_dir_there(path str) bool {
+	a := __attributes(__wide_name(path))
+	return a != -1 && a & 16 != 0
+}
+
+// Opens the file `to`, made when missing, to take the data of the open file h: its handle with
+// nothing in it, -1 when it cannot be opened, -2 when it is the same file.
+fn __os_copy_into(h int, to str) int {
+	out := __create_file(__wide_name(to), 0x40000000, 3, 0, 4, 128, 0)
+	if out == -1 { return -1 }
+	a := make([]byte, 52)
+	b := make([]byte, 52)
+	// The serial number of the disk at 28, that of the file at 44.
+	if __handle_info(h, a) != 0 && __handle_info(out, b) != 0 && str(a)[28..32] == str(b)[28..32] && str(a)[44..] == str(b)[44..] {
+		__close_handle(out)
+		return -2
+	}
+	__os_truncate(out, 0)
+	return out
+}
+
+// Makes a directory with the permissions of another: here those of where it is.
+fn __os_mkdir_like(from, to str) bool {
+	return __os_mkdir(to)
+}
+
+// Makes the link `from` again as `to`. For a link that is no junction, Windows asks for its mode for
+// developers or for the rights of an administrator.
+fn __os_copy_link(from, to str) bool {
+	if __attributes(__wide_name(from)) & 16 != 0 { return __create_dir_as(__wide_name(from), __wide_name(to), 0) != 0 }
+	// COPY_FILE_FAIL_IF_EXISTS | COPY_FILE_COPY_SYMLINK
+	return __copy_file(__wide_name(from), __wide_name(to), 0, 0, 0, 2049) != 0
+}
+
+// The path of an entry. One that ends in a dot or a space needs `\\?\`: without it that is the entry beside it
+// whose name has none.
+fn __entry_of(dir, name str) str {
+	if ends_with(name, ".") || ends_with(name, " ") {
+		full := __os_full(dir)
+		if starts_with(full, "\\\\?\\") { return "${full}\\${name}" }
+		if full != "" && !starts_with(full, "\\\\") { return "\\\\?\\${full}\\${name}" }
+	}
+	return "${dir}/${name}"
+}
+
+// Removes a directory with all that is in it: "", or the path of what could not be removed.
+fn __os_delete_tree(path str) str {
+	// FILE_LIST_DIRECTORY, shared for reading and writing only: while the handle is open nobody can
+	// move the directory away and put a link in its place. FILE_FLAG_BACKUP_SEMANTICS |
+	// FILE_FLAG_OPEN_REPARSE_POINT
+	h := __create_file(__wide_name(path), 1, 3, 0, 3, 35651584, 0)
+	if h == -1 {
+		// ERROR_FILE_NOT_FOUND, ERROR_PATH_NOT_FOUND
+		why := __last_err()
+		if why == 2 || why == 3 { return "" }
+		return path
+	}
+	left := ""
+	if __os_kind(path) != 2 { left = path }
+	if left == "" {
+		for name in (__os_dir(path) or []) {
+			at := __entry_of(path, name)
+			if __os_kind(at) == 2 { left = __os_delete_tree(at) } else if !__delete_name(at) { left = at }
+			if left != "" { break }
+		}
+	}
+	why := __last_err()
+	__close_handle(h)
+	__set_last_err(why)
+	if left != "" { return left }
+	// A file that somebody still has open goes when they close it (ERROR_DIR_NOT_EMPTY).
+	end := __os_ticks() + 2000
+	while __remove_dir(__wide_name(path)) == 0 {
+		if __last_err() != 145 || __os_ticks() >= end { return path }
+		__os_sleep(5)
+	}
+	return ""
+}
+
+// Removes a file or a link, also one that may not be written, as those of git are.
+fn __delete_name(path str) bool {
+	a := __attributes(__wide_name(path))
+	if a != -1 && a & 1040 == 1040 { return __remove_dir(__wide_name(path)) != 0 }
+	if __delete_file(__wide_name(path)) != 0 { return true }
+	why := __last_err()
+	if why == 2 || why == 3 { return true }
+	if a == -1 || a & 1 == 0 { return false }
+	__set_attributes(__wide_name(path), 128)
+	return __delete_file(__wide_name(path)) != 0
+}
+
+fn __os_pid() int {
+	return __process_id() & 0xFFFFFFFF
+}
+
+// Whether a process with this id is running.
+fn __os_alive(pid int) bool {
+	// PROCESS_QUERY_LIMITED_INFORMATION; an ended process may still be known, with a result.
+	h := __open_process(4096, 0, pid)
+	if h == 0 { return false }
+	code := make([]int, 1)
+	__exit_code(h, code)
+	__close_handle(h)
+	return code[0] == 259
+}
+
+// Makes room for n open connections and returns how many the system allows.
+fn __os_room(n int) int {
+	return n
+}
+
+// Connections of a server unless http_max_conns says otherwise. Each one takes a thread here.
+fn __os_conns() int {
+	return 2000
+}
+
+// The names in a directory are on the disk once a file in it is flushed.
+fn __os_sync_dir(path str) { }
+
+extern "kernel32.dll" "GlobalMemoryStatusEx" fn __memory_status(out ptr) i32
+
+// The memory of the machine in bytes; 0 when the system does not say.
+fn __os_memory() int {
+	s := make([]int, 8)
+	s[0] = 64
+	if __memory_status(s) == 0 { return 0 }
+	return s[1]
+}
+
+// The memory of the machine and what programs can still get of it, in bytes.
+fn __os_memory_now() []int {
+	s := make([]int, 8)
+	s[0] = 64
+	if __memory_status(s) == 0 { return [0, 0] }
+	return [s[1], s[2]]
+}
+
+// Whether the name that the system tells of an open file still leads to it. When another program has put a new file
+// in its place since, it may tell where on the disk it keeps the deleted one, `\\?\D:\$Extend\$Deleted\...`. At last
+// any other name counts: some disks give a file another number each time, and some names nobody can open.
+fn __leads_to(name str, h int, last bool) bool {
+	at := 4
+	if starts_with(name, "\\\\?\\UNC\\") { at = max(find_from(name, "\\", 8), 0) + 1 }
+	if starts_with(name[max(find_from(name, "\\", at), 0)..], "\\$Extend\\") { return false }
+	other := __create_file(__wide_text(name), 0, 7, 0, 3, 33554432, 0)
+	if other == -1 || last {
+		if other != -1 { __close_handle(other) }
+		return last
+	}
+	a := make([]byte, 52)
+	b := make([]byte, 52)
+	known := __file_id(h, a) != 0 && __file_id(other, b) != 0
+	__close_handle(other)
+	// The number of the disk, and that of the file on it.
+	return !known || a[28..32] == b[28..32] && a[44..] == b[44..]
+}
+
+extern "kernel32.dll" "GetFileInformationByHandle" fn __file_id(h int, out ptr) i32

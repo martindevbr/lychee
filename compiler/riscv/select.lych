@@ -84,13 +84,13 @@ fn jump(s Sel, l int) {
 }
 
 // d = a op b in a new value.
-fn rs_op(s Sel, op int, a int, b int) int {
+fn rs_op(s Sel, op, a, b int) int {
 	d := temp(s)
 	rs_emit(s, Inst{op: op, d: d, a: a, b: b})
 	return d
 }
 
-fn rs_imm(s Sel, op int, a int, imm int) int {
+fn rs_imm(s Sel, op, a, imm int) int {
 	if imm == 0 && (op == ADDI || op == XORI || op == ORI || op >= SLLI) { return a }
 	if a == 0 && op != XORI && op != ORI && op != ADDI && op != SLTI && op != SLTIU { return 0 }
 	d := temp(s)
@@ -98,11 +98,11 @@ fn rs_imm(s Sel, op int, a int, imm int) int {
 	return d
 }
 
-fn mv(s Sel, d int, a int) {
+fn mv(s Sel, d, a int) {
 	if d != a { rs_emit(s, Inst{op: MV, d: d, a: a}) }
 }
 
-fn rs_branch(s Sel, op int, a int, b int, l int) {
+fn rs_branch(s Sel, op, a, b, l int) {
 	rs_emit(s, Inst{op: op, a: a, b: b, x: l})
 }
 
@@ -174,7 +174,7 @@ fn rs_set(s Sel, d int, p Pair) {
 fn forget(s Sel, r int) { }
 
 // A result of 32 bits kept as cls says (RW_ZERO or RW_SIGN).
-fn set32(s Sel, d int, lo int, cls int) {
+fn set32(s Sel, d, lo, cls int) {
 	hi := 0
 	if cls == RW_SIGN && wide(s, d) { hi = rs_imm(s, SRAI, lo, 31) }
 	rs_set(s, d, Pair{lo: lo, hi: hi})
@@ -242,7 +242,7 @@ fn rs_store(s Sel, i ir.Inst) {
 // ---- calls ----
 
 // The words of an argument that is kept as cls says.
-fn rs_words(s Sel, v int, cls int, out []int) {
+fn rs_words(s Sel, v, cls int, out []int) {
 	if cls == RW_NONE { return }
 	append(out, rs_lo(s, v))
 	if cls == RW_WIDE { append(out, rs_hi(s, v)) }
@@ -250,7 +250,7 @@ fn rs_words(s Sel, v int, cls int, out []int) {
 
 // Calls a function, or the address in reg when to is -1; the result goes to d, the error to
 // err, each -1 for none.
-fn rs_call(s Sel, to int, reg int, args []int, d int, err int, place int) {
+fn rs_call(s Sel, to, reg int, args []int, d, err, place int) {
 	sig := Sig{val: RW_WIDE, err: true}
 	if to >= 0 { sig = s.sigs[to] }
 	words := []
@@ -311,12 +311,12 @@ fn inline_call(s Sel, i ir.Inst) bool {
 }
 
 // A helper of the system layer, by name.
-fn helper(s Sel, name str, args []int, d int, err int) {
+fn helper(s Sel, name str, args []int, d, err int) {
 	rs_call(s, s.p.cx.index[name], 0, args, d, err, 0)
 }
 
 // The label of the code that stops with a message, at the end of the function.
-fn rs_trap(s Sel, msg int, place int) int {
+fn rs_trap(s Sel, msg, place int) int {
 	key := (msg << 32) | place
 	if !has(s.traps, key) {
 		s.traps[key] = rs_label(s)

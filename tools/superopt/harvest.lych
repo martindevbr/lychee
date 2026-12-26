@@ -29,7 +29,7 @@ struct Place {
 
 // The instruction that computes operand v as instruction k of the block reads it, as block << 32 | index, or -1
 // when it cannot be a part of the sequence.
-fn _source(p Place, v int, root int) int {
+fn _source(p Place, v, root int) int {
 	x := ir.num(v)
 	insts := p.f.blocks[p.b].insts
 	k := root - 1
@@ -58,7 +58,7 @@ fn _source(p Place, v int, root int) int {
 }
 
 // Whether nothing happens between a check and the root that a stop would have to come before.
-fn _free_way(p Place, at int, root int) bool {
+fn _free_way(p Place, at, root int) bool {
 	if at >> 32 != p.b { return false }
 	return all(p.f.blocks[p.b].insts[(at & 4294967295) + 1..root], i => ir.pure(i))
 }

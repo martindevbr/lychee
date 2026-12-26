@@ -71,7 +71,7 @@ fn __la_eig(a Mat, vectors bool, who str) !Eig {
 }
 
 // The imaginary part of the eigenvalues of a 2x2 block of a Schur form.
-fn __la_pair_im(p int, ld int) float {
+fn __la_pair_im(p, ld int) float {
 	return sqrt(abs(__la_g(p + 8))) * sqrt(abs(__la_g(p + ld)))
 }
 
@@ -196,7 +196,7 @@ fn __la_balance(m Mat, by []float, order []int) {
 }
 
 // Exchanges rows and columns i and j.
-fn __la_trade(m Mat, order []int, i int, j int) {
+fn __la_trade(m Mat, order []int, i, j int) {
 	if i == j { return }
 	n := m.cols
 	swap(order, i, j)
@@ -276,7 +276,7 @@ fn __la_back(t Mat, values []Complex) Mat {
 }
 
 // The complex number at z[at], z[at + 1] divided by re + i im.
-fn __la_over(z []float, at int, re float, im float) {
+fn __la_over(z []float, at int, re, im float) {
 	if im == 0.0 {
 		z[at] /= re
 		z[at + 1] /= re
@@ -293,7 +293,7 @@ fn __la_over(z []float, at int, re float, im float) {
 }
 
 // z becomes the solution of ((a, b), (c, a) - i im) y = z, for a block with b c < 0.
-fn __la_solve_two(a float, b float, c float, im float, least float, z []float) {
+fn __la_solve_two(a, b, c, im, least float, z []float) {
 	// The determinant (a - i im)^2 - b c. Dividing by s keeps it in range.
 	s := max(abs(a) + abs(im), max(abs(b), abs(c)))
 	p := a / s

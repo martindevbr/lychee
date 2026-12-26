@@ -2,17 +2,17 @@
 
 import "../ir"
 
-fn back(e Emit, to int, from int) bool {
+fn back(e Emit, to, from int) bool {
 	return e.shape.rank[to] <= e.shape.rank[from]
 }
 
 // Whether the jump from a block to another is a branch out of an open block or back to an
 // open loop. Otherwise the other block stands where the jump is.
-fn far(e Emit, to int, from int) bool {
+fn far(e Emit, to, from int) bool {
 	return e.shape.labeled[to] || back(e, to, from)
 }
 
-fn br(e Emit, op int, to int, from int) {
+fn br(e Emit, op, to, from int) {
 	at := e.end_of[to]
 	if back(e, to, from) { at = e.loop_of[to] }
 	assert at >= 0 && at < e.open
@@ -20,7 +20,7 @@ fn br(e Emit, op int, to int, from int) {
 	u(e.out, e.open - 1 - at)
 }
 
-fn goto(e Emit, to int, from int, fall int) {
+fn goto(e Emit, to, from, fall int) {
 	if !far(e, to, from) {
 		tree(e, to, fall)
 	} else if to != fall || back(e, to, from) {
@@ -51,7 +51,7 @@ fn open_for(e Emit, blocks []int) {
 
 // Writes block b and everything it dominates. `fall` is the block that comes right after what
 // is written here, so that a jump to it needs no branch; -1 for none.
-fn tree(e Emit, b int, fall int) {
+fn tree(e Emit, b, fall int) {
 	while true {
 		after := e.shape.after[b]
 		inside := e.shape.inside[b]
@@ -90,7 +90,7 @@ fn tree(e Emit, b int, fall int) {
 	}
 }
 
-fn block(e Emit, b int, fall int) {
+fn block(e Emit, b, fall int) {
 	insts := e.f.blocks[b].insts
 	for n in 0..len(insts) - 1 { inst(e, insts[n]) }
 	i := insts[len(insts) - 1]

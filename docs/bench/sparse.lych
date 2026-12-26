@@ -2,7 +2,7 @@
 // which makes it not symmetric. sparse.py runs it next to SciPy.
 import "std/sparse"
 
-fn grid(n int, deep int, wind float) Csr {
+fn grid(n, deep int, wind float) Csr {
 	row := make([]int, 0)
 	col := make([]int, 0)
 	data := make([]float, 0)
@@ -37,7 +37,7 @@ fn grid(n int, deep int, wind float) Csr {
 	return csr(size, size, row, col, data)
 }
 
-fn bench(name str, what str, rounds int, f fn() float) {
+fn bench(name, what str, rounds int, f fn() float) {
 	best := 1e18
 	keep := 0.0
 	for r in 0..rounds {
@@ -48,7 +48,7 @@ fn bench(name str, what str, rounds int, f fn() float) {
 	println("${name};${what};${fmt(best, 0)};${keep}")
 }
 
-fn off(a Csr, x []float, b []float) float {
+fn off(a Csr, x, b []float) float {
 	return norm(vec_sub(spmv(a, x), b)) / norm(b)
 }
 

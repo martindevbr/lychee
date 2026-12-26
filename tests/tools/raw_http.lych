@@ -11,7 +11,7 @@ struct Answer {
 }
 
 // One request on a connection of its own.
-fn raw_ask(port int, method str, path str, headers map[str]str, body str) !Answer {
+fn raw_ask(port int, method, path str, headers map[str]str, body str) !Answer {
 	c := net_connect("127.0.0.1", port)?
 	net_timeout(c, 10000)?
 	head := "${method} ${path} HTTP/1.1\r\nHost: 127.0.0.1:${port}\r\nConnection: close\r\nContent-Length: ${len(body)}\r\n"
@@ -70,7 +70,7 @@ struct Browser {
 fn cookie_header(b Browser) str { return join(map(keys(b.cookies), k => "${k}=${b.cookies[k]}"), "; ") }
 
 // Asks as a browser does: with its cookies, and on to where it is sent.
-fn browse(b Browser, method str, path str, type str, body str) !str {
+fn browse(b Browser, method, path, type, body str) !str {
 	verb := method
 	to := path
 	data := body
@@ -100,7 +100,7 @@ fn browse(b Browser, method str, path str, type str, body str) !str {
 
 struct Live { conn NetConn  status int  accepted bool }
 
-fn live_open(port int, path str, cookies str) !Live {
+fn live_open(port int, path, cookies str) !Live {
 	c := net_connect("127.0.0.1", port)?
 	net_timeout(c, 15000)?
 	// The key and its answer from RFC 6455.

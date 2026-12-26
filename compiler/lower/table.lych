@@ -6,7 +6,7 @@ import "../tree"
 const IMMORTAL = 0x40000000
 
 // The words of a mask, [n][n words]: bit j of word w is set when field 64 * w + j is counted.
-fn masks(table []int, counts []int, tys []int) {
+fn masks(table, counts, tys []int) {
 	words := [0]
 	for j, t in tys {
 		if len(words) <= j / 64 { append(words, 0) }
@@ -64,7 +64,7 @@ fn _cycle_places(cx Cx, table []int, n int, tys [][]int) {
 	table[FIRST_TID + n] = len(table)
 }
 
-fn _places(cx Cx, table []int, tys []int, from int) {
+fn _places(cx Cx, table, tys []int, from int) {
 	at := len(table)
 	append(table, 0)
 	for i, t in tys {

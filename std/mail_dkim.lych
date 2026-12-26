@@ -12,7 +12,7 @@ struct MailKey {
 	key RsaKey
 }
 
-fn __mail_key(pem str, selector str) !MailKey {
+fn __mail_key(pem, selector str) !MailKey {
 	if __mail_wrong("a@${selector}.example") != "" { fail "selector is the name of the key in the DNS, as in ?dkim=key.pem&selector=mail" }
 	if k := pem_rsa_key(pem)? { return MailKey{selector: selector, key: k} }
 	fail "the key is not an RSA key; make one with: openssl genrsa -out dkim.pem 2048"
@@ -20,7 +20,7 @@ fn __mail_key(pem str, selector str) !MailKey {
 
 // The DKIM-Signature header for a message: head are its header lines, body what follows the
 // empty line. Both are signed in the relaxed form, which survives other spaces and folding.
-fn __mail_sign(k MailKey, domain str, head str, body str, now int) !str {
+fn __mail_sign(k MailKey, domain, head, body str, now int) !str {
 	names := []
 	signed := []
 	lines := split(replace(head, "\r\n ", " "), "\r\n")

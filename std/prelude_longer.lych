@@ -5,7 +5,7 @@
 // one of the place that a was read from and that the result goes to: `now` is what that holds, 0 where the
 // reference to a is all there is. When nobody else has one the bytes go into the room behind a, which every block
 // has up to its size; so a text that grows is copied when it doubles, and has no more room than any other.
-fn __onto(now int, a int, ints int, b int, c int, d int, e int, f int) int {
+fn __onto(now, a, ints, b, c, d, e, f int) int {
 	// Until the end of this neither the text nor its counts are right: a stack that is full must say so before.
 	__os_stack()
 	n := __ld(a)
@@ -55,7 +55,7 @@ fn __onto(now int, a int, ints int, b int, c int, d int, e int, f int) int {
 
 // The same for one text behind a, which most often is short, as in a loop that builds a text piece by piece: the word
 // with its bytes, and with zeros above them, goes right behind a.
-fn __onto1(now int, a int, b int) int {
+fn __onto1(now, a, b int) int {
 	if __words_anywhere() && b != 0 {
 		n := __ld(a)
 		k := __ld(b)
@@ -67,7 +67,7 @@ fn __onto1(now int, a int, b int) int {
 }
 
 // The same for chr(b), without making a text of it.
-fn __onto_chr(now int, a int, b int) int {
+fn __onto_chr(now, a, b int) int {
 	if __words_anywhere() && b >= 0 && b < 256 {
 		n := __ld(a)
 		if n >= 8 && n + 8 <= __ld(a + 8) && __onto_alone(now, a) { return __onto_word(a, n, n + 1, b) }
@@ -79,7 +79,7 @@ fn __onto_chr(now int, a int, b int) int {
 }
 
 // Whether the reference to a and the one of its place are all there are; that of the place is gone then.
-fn __onto_alone(now int, a int) bool {
+fn __onto_alone(now, a int) bool {
 	c := __ld(a - 8) & 4294967295
 	if now == 0 { return c == 1 + __stamp() }
 	if now != a || c != 2 + __stamp() { return false }
@@ -88,7 +88,7 @@ fn __onto_alone(now int, a int) bool {
 }
 
 // The word w behind the n bytes of a, which has m then. Nothing here calls anything, so no full stack comes between.
-fn __onto_word(a int, n int, m int, w int) int {
+fn __onto_word(a, n, m, w int) int {
 	p := __ld(a + 16)
 	end := m & -8
 	if end >= n { __st(p + end, 0) }
@@ -99,7 +99,7 @@ fn __onto_word(a int, n int, m int, w int) int {
 
 // A new text of m bytes for the n of a and more. A large one that has to move gets half more, since the next
 // addresses may be as short.
-fn __onto_new(a int, n int, m int) int {
+fn __onto_new(a, n, m int) int {
 	if m <= __LARGE - 32 || n <= __LARGE - 32 { return __text(m) }
 	r := __mk(m + (m >> 1), 1, "", 0)
 	__st(r, m)
@@ -107,7 +107,7 @@ fn __onto_new(a int, n int, m int) int {
 }
 
 // Room for m bytes in a large text, where it is.
-fn __onto_large(a int, m int) bool {
+fn __onto_large(a, m int) bool {
 	if __ldb(a - 1) != __LARGE_CLASS || __ld(a + 16) != a + 24 || !__large_more(a, m + 25) { return false }
 	__st(a + 8, __large_size(a) - 25)
 	return true

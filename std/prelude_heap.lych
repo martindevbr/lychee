@@ -156,7 +156,7 @@ fn __page_next(c int) int {
 }
 
 // Puts a block, by the address of its header, on the list of its class, 2 to 7, in its page.
-fn __page_give(b int, c int) {
+fn __page_give(b, c int) {
 	page := b & -__PAGE
 	old := __ld(page + c * 8)
 	__st(__free_link(b, c), old)
@@ -165,7 +165,7 @@ fn __page_give(b int, c int) {
 	if old == 0 { __page_wait(page, c) }
 }
 
-fn __page_wait(page int, c int) {
+fn __page_wait(page, c int) {
 	if (__ld(page) >> c) & 1 != 0 { return }
 	slot := __free_lists + 256 + c * 8
 	__waits += 1
@@ -236,7 +236,7 @@ fn __alloc(n int) int {
 	return __alloc_as(n, 0)
 }
 
-fn __alloc_as(n int, tid int) int {
+fn __alloc_as(n, tid int) int {
 	b := __block_zero(n)
 	__st(b, __ld(b) | (tid << 32) | (1 + __stamp()))
 	__live += 1
@@ -244,7 +244,7 @@ fn __alloc_as(n int, tid int) int {
 }
 
 // The same for a caller that fills it: what it holds is unknown.
-fn __alloc_unset(n int, tid int) int {
+fn __alloc_unset(n, tid int) int {
 	b := __block(n) & -2
 	__st(b, __ld(b) | (tid << 32) | (1 + __stamp()))
 	__live += 1
@@ -325,7 +325,7 @@ fn __new48(head int) int {
 }
 
 // The same where the page in use has no free block: from the page that blocks are cut from.
-fn __new_cut(head int, size int) int {
+fn __new_cut(head, size int) int {
 	b := __bump
 	if b + size > __bump_end { return __alloc_as(size - 8, (head >> 32) & 16777215) }
 	__bump = b + size
@@ -380,7 +380,7 @@ fn __text_any(n int) int {
 // A text of the first n bytes of the word w, up to 7. It takes a block of 32 bytes: the bytes are in the
 // word that tells the room in longer ones, which nobody asks a text for. They are written as one word,
 // since who reads the text next reads it as one, and a load that finds its bytes in two stores waits.
-fn __text7(w int, n int) int {
+fn __text7(w, n int) int {
 	r := __new32(144115188075855873 + __stamp())
 	__st(r, n)
 	__st(r + 8, w & ((1 << (n * 8)) - 1))
@@ -408,7 +408,7 @@ fn __raw_unset(n int) int {
 
 // Zeros in n bytes, a multiple of 8. Starting the machine's block fill costs more than many
 // single stores.
-fn __clear(p int, n int) {
+fn __clear(p, n int) {
 	if n > 256 {
 		__fill(p, n, 0)
 		return

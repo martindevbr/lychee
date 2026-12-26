@@ -137,7 +137,7 @@ fn cache_dir() str {
 }
 
 // Where a package at a commit lives in the cache.
-fn pk_dir(cache str, path str, commit str) str {
+fn pk_dir(cache, path, commit str) str {
 	d := cache
 	for p in split("${path}@${commit}", "/") { d = paths.px_join(d, p) }
 	return d
@@ -192,7 +192,7 @@ fn pk_read(path str) !str {
 }
 
 // True when `path` names the package `pkg` or a file in it.
-fn within(path str, pkg str) bool {
+fn within(path, pkg str) bool {
 	return path == pkg || starts_with(path, "${pkg}/")
 }
 
@@ -205,13 +205,13 @@ struct File {
 
 // The file a package import names, after checking that the cached package matches the lock.
 // `verified` lists the packages checked already in this build.
-fn resolve(project ?Project, cache str, path str, verified []str) File {
+fn resolve(project ?Project, cache, path str, verified []str) File {
 	module := pk_module(path)
 	if p := project { return resolve_in(p, cache, path, module, verified) }
 	return File{msg: "package '${path}' needs a lychee.mod in the project's directory", fix: "run `lychee add ${module}@<version>` there"}
 }
 
-fn resolve_in(p Project, cache str, path str, module str, verified []str) File {
+fn resolve_in(p Project, cache, path, module str, verified []str) File {
 	// The packages of the project and the ones they need, which only the lock lists.
 	var req ?Require = none
 	most := 0
@@ -269,7 +269,7 @@ fn resolve_in(p Project, cache str, path str, module str, verified []str) File {
 
 // ---- downloading ----
 
-fn all_in(s str, others str) bool {
+fn all_in(s, others str) bool {
 	for c in s {
 		letter := (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9')
 		if !letter && find(others, chr(c)) < 0 { return false }
@@ -304,7 +304,7 @@ fn numbers(s str) []int {
 
 // Compares versions like v1.10.2 by their numbers: below 0 when a is older, 0 when they are
 // the same.
-fn version_cmp(a str, b str) int {
+fn version_cmp(a, b str) int {
 	x := numbers(a)
 	y := numbers(b)
 	for k in 0..min(len(x), len(y)) {

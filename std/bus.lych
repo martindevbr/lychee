@@ -42,7 +42,7 @@ fn __bus_hex(v int) str {
 // ---- I2C ----
 
 // Opens the bus at two pins of a chip, at hz up to 400000.
-fn i2c_open(sda int, scl int, hz int) !I2c {
+fn i2c_open(sda, scl, hz int) !I2c {
 	return I2c{wire: __wire_pins(sda, scl, hz)?}
 }
 
@@ -90,7 +90,7 @@ fn i2c_write(b I2c, addr int, data []byte) ! {
 }
 
 // Reads n bytes from the device at an address, at least one.
-fn i2c_read(b I2c, addr int, n int) ![]byte {
+fn i2c_read(b I2c, addr, n int) ![]byte {
 	return __i2c_all(b, addr, [], max(n, 1))?
 }
 
@@ -117,7 +117,7 @@ fn i2c_scan(b I2c) ![]int {
 
 // Opens the bus at pins of a chip, at hz up to 80 million, in mode 0: data stands when the
 // clock rises. miso and cs may be -1: nothing comes in, the device is always chosen.
-fn spi_open(sck int, mosi int, miso int, cs int, hz int) !Spi {
+fn spi_open(sck, mosi, miso, cs, hz int) !Spi {
 	return Spi{line: __line_pins(sck, mosi, miso, cs, hz)?}
 }
 

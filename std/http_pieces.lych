@@ -150,7 +150,7 @@ fn __http_hex(n int) str {
 }
 
 // Sends n bytes at p, waiting for the client. False when it has gone, takes nothing for 30 seconds, or the server ends.
-fn __http_write(core int, p int, n int) bool {
+fn __http_write(core, p, n int) bool {
 	fd := __ld(core + 56)
 	t := __ld(core + 216)
 	sent := 0
@@ -251,7 +251,7 @@ fn __http_watch_end(w int) {
 // After a handler that has asked: its watch goes on with an answer in pieces, whose parked block is that of number id;
 // 0 for another answer. What it parked besides is never sent, as after an error. With id -1, `here` is the block of an
 // answer for which there was no thread.
-fn __http_look_over(here int, id int) int {
+fn __http_look_over(here, id int) int {
 	if id == -1 {
 		__http_pieces_drop(here)
 		return 0
@@ -268,7 +268,7 @@ fn __http_look_over(here int, id int) int {
 }
 
 // Takes one answer in pieces of this request out of the list of the parked ones, except number id, or 0.
-fn __http_not_given(here int, id int) int {
+fn __http_not_given(here, id int) int {
 	p := __proc_block()
 	__os_lock(p + 2048)
 	at := p + 2056
@@ -282,7 +282,7 @@ fn __http_not_given(here int, id int) int {
 	return core
 }
 
-fn __http_parked_watch(id int, w int) bool {
+fn __http_parked_watch(id, w int) bool {
 	p := __proc_block()
 	__os_lock(p + 2048)
 	core := __ld(p + 2056)

@@ -120,7 +120,7 @@ fn __sleep_fits(ms int) {
 }
 
 // How many ticks of the slow clock ms milliseconds are.
-fn __slow_ticks(ms int, took int) int { return max(ms * 40960000 / took, 1) }
+fn __slow_ticks(ms, took int) int { return max(ms * 40960000 / took, 1) }
 
 // How long 1024 ticks of the slow clock take, in ticks of the 40 MHz of the crystal.
 fn __slow_took() int {
@@ -150,13 +150,13 @@ fn __sleep_out() {
 }
 
 // Bits of a register: `off` become 0, `on` 1.
-fn __turn(reg int, off int, on int) {
+fn __turn(reg, off, on int) {
 	__reg_set(reg, __reg_get(reg) & (off ^ 0xFFFFFFFF) | on)
 }
 
 // The chip sleeps after `ticks` of the slow clock are set as its alarm, or with 0 none; `by` says who wakes it: 8 the time, 4 or
 // 2 a pin.
-fn __sleep_go(ticks int, by int) {
+fn __sleep_go(ticks, by int) {
 	__reg_set(__AWAKE + 0x4C, 0xFFFFFFFF)
 	__reg_set(__AWAKE + 0x68, 0)
 	__reg_set(__AWAKE + 0x3C, by << 15)

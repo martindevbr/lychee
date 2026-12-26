@@ -37,7 +37,7 @@ fn count(req Request, app App) !Response {
 }
 
 // Sends n requests on one connection and gives how many were answered with 200.
-fn ask(port int, n int, done chan int) {
+fn ask(port, n int, done chan int) {
 	good := part(port, n) catch e {
 		println("a client: ${e}")
 		0
@@ -45,7 +45,7 @@ fn ask(port int, n int, done chan int) {
 	send(done, good)
 }
 
-fn part(port int, n int) !int {
+fn part(port, n int) !int {
 	c := net_connect("127.0.0.1", port)?
 	for i in 0..n {
 		net_write(c, "GET /p${i} HTTP/1.1\r\nHost: x\r\n\r\n")?
@@ -64,7 +64,7 @@ fn part(port int, n int) !int {
 }
 
 // All the requests of one turn; how many were answered.
-fn turn(port int, clients int, n int) int {
+fn turn(port, clients, n int) int {
 	done := make(chan int)
 	for _ in 0..clients { spawn(ask, port, n / clients, done) }
 	good := 0

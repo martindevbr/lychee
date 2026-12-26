@@ -74,7 +74,7 @@ fn __recv_into(sock int, buf []byte, room int) int {
 }
 
 // Appends the bytes from `from` to before `to` of what a connection has received to out.
-fn __net_copy(c NetConn, from int, to int, out []byte) {
+fn __net_copy(c NetConn, from, to int, out []byte) {
 	if from < 0 || to < from || to > len(c.buf) { __trap("bytes outside of the buffer", "std/net") }
 	b := __addr(out)
 	n := __ld(b)
@@ -85,7 +85,7 @@ fn __net_copy(c NetConn, from int, to int, out []byte) {
 
 // Sends n bytes from address p. False when the connection failed or the time was over: then
 // nobody knows how much arrived, and the connection is of no more use.
-fn __send_raw(sock int, p int, n int) bool {
+fn __send_raw(sock, p, n int) bool {
 	sent := 0
 	while sent < n {
 		// In pieces, to look at the time between them. And Windows takes any amount at once, but then nothing more
@@ -161,7 +161,7 @@ fn __net_interface(addr []byte) []byte {
 
 // Opens a plain connection. Calls on it may take limit milliseconds each, 0 for ever, and
 // opening it takes no longer than that for all addresses of the host together.
-fn __net_open(host str, port int, limit int) !NetConn {
+fn __net_open(host str, port, limit int) !NetConn {
 	// The system reads a name up to its first zero byte, and we would check another one.
 	if host == "" || any(bytes(host), c => c <= 32 || c == 127) { fail "bad host name '${host}'" }
 	if port < 1 || port > 65535 { fail "bad port ${port}: ports are 1 to 65535" }
@@ -193,14 +193,14 @@ fn __net_open(host str, port int, limit int) !NetConn {
 }
 
 // The connection of a socket.
-fn __net_of(host str, sock int, limit int) NetConn {
+fn __net_of(host str, sock, limit int) NetConn {
 	__os_sock_timeout(sock, limit)
 	return NetConn{host: host, sock: sock, tls: __tls_none(), limit: limit}
 }
 
 // Turns a plain connection into one with TLS: the certificate must be good for name. alpn is
 // the protocol to name in the handshake, or "". On failure the connection is closed.
-fn __net_secure(c NetConn, name str, alpn str) ! {
+fn __net_secure(c NetConn, name, alpn str) ! {
 	if starts_with(name, "[") && ends_with(name, "]") { name = name[1..len(name) - 1] }
 	if len(c.buf) > c.pos {
 		// Whoever sits between could have put them there, to be taken for words of the server.
@@ -240,7 +240,7 @@ fn __net_more(c NetConn, room int) int {
 }
 
 // Sends n bytes from address p.
-fn __net_put(c NetConn, p int, n int) bool {
+fn __net_put(c NetConn, p, n int) bool {
 	if c.secure { return __tls_send(c.tls, c.sock, p, n) }
 	return __send_raw(c.sock, p, n)
 }

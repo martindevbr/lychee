@@ -80,7 +80,7 @@ fn resolve(c Ck, name str) str {
 }
 
 // How file `from` names file f in messages: the import path it wrote, or the file name.
-fn file_label(c Ck, from int, f int) str {
+fn file_label(c Ck, from, f int) str {
 	if user_scope(c, from) {
 		for l in c.m.fscopes[from].links {
 			if l.file == f || (l.package && same_package(c, l.file, f)) { return l.path }
@@ -91,12 +91,12 @@ fn file_label(c Ck, from int, f int) str {
 	return c.files[f]
 }
 
-fn same_package(c Ck, f int, g int) bool {
+fn same_package(c Ck, f, g int) bool {
 	k := c.m.package_of[f] or -1
 	return k >= 0 && k == (c.m.package_of[g] or -1)
 }
 
-fn exports_has(c Ck, g int, name str, n str) bool {
+fn exports_has(c Ck, g int, name, n str) bool {
 	if g >= len(c.m.exports) || !has(c.m.exports[g], name) { return false }
 	return contains(c.m.exports[g][name], n)
 }
@@ -130,7 +130,7 @@ fn ambiguous(c Ck, name str, cands []str, pos int) {
 	error(c, pos, "E015", "'${name}' is defined in ${join(quoted, " and ")}", "import one of them with a name: `import \"${last}\" as ${a}`, then write `${a}.${name}`")
 }
 
-fn private_error(c Ck, name str, f int, pos int) {
+fn private_error(c Ck, name str, f, pos int) {
 	label := file_label(c, c.file, f)
 	if has(c.m.package_of, f) {
 		error(c, pos, "E052", "'${name}' is private to the package \"${label}\"", "names starting with `_` are seen only in their own package; use a public name of \"${label}\", or rename it there without `_`")
@@ -172,7 +172,7 @@ fn package_import(path str) str {
 }
 
 // Reports an unknown name, with the reason when it is that a program defines it.
-fn unknown(c Ck, pos int, code str, what str, name str, fix str) {
+fn unknown(c Ck, pos int, code, what, name, fix str) {
 	for p in c.m.programs {
 		if any(p.unit.items, it => contains(syntax.defined(it.k), name)) { fix = "'${name}' is in ${paths.px_base(p.file)}, which defines `main` and so is a program, no part of the package; move one of them" }
 	}
@@ -289,7 +289,7 @@ fn tr(c Ck, t syntax.Type, pos int, tps []str) syntax.Type {
 			out := map(ps, p => tr(c, p, pos, tps))
 			return syntax.TyFn(out, tr(c, r, pos, tps), fl)
 		}
-		TyVoid { return t }
+		TyVoid | TyArray(_, _) { return t }
 	}
 }
 
@@ -339,7 +339,7 @@ fn alias_for(path str) str {
 }
 
 // Path of file `to` relative to the directory of file `from`, both as shown in messages.
-fn rel_path(from str, to str) str {
+fn rel_path(from, to str) str {
 	a := split(from, "/")
 	b := split(to, "/")
 	nd := len(a) - 1
@@ -362,7 +362,7 @@ fn has_type(c Ck, n str) bool {
 
 // ---- did you mean ----
 
-fn distance(a str, b str) int {
+fn distance(a, b str) int {
 	prev := []
 	for j in 0..len(b) + 1 { append(prev, j) }
 	for i in 1..len(a) + 1 {

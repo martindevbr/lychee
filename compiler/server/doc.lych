@@ -42,7 +42,7 @@ fn entries(p syntax.Parsed, standard bool) []Entry {
 			ItFn(f) {
 				if !(standard && f.is_extern) { e = Entry{name: f.name, text: function(f)} }
 			}
-			ItStruct(n, tps, ms, _) { e = Entry{name: n, text: do_members("struct ${n}${syntax.tparams_text(tps)} ", ms, true)} }
+			ItStruct(n, tps, ms, _, c) { e = Entry{name: n, text: do_members("${_struct_word(c)} ${n}${syntax.tparams_text(tps)} ", ms, true)} }
 			ItEnum(n, tps, ms, _) { e = Entry{name: n, text: do_members("enum ${n}${syntax.tparams_text(tps)} ", ms, false)} }
 			ItConst(n, x) { e = Entry{name: n, text: "const ${n} = ${sm_const(p, x)}\n"} }
 			else { }

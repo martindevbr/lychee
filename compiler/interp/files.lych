@@ -104,7 +104,7 @@ fn _now(vm Vm) int {
 }
 
 // Reads at most n bytes to address p; at a place of the file, or where it stands with -1.
-fn _read(vm Vm, fd int, p int, n int, place int) int {
+fn _read(vm Vm, fd, p, n, place int) int {
 	if n < 0 { return VE_INVAL }
 	i := may(vm, p, n, VU_WRITE_MANY)
 	if i < 0 { return VE_FAULT }
@@ -127,7 +127,7 @@ fn _read(vm Vm, fd int, p int, n int, place int) int {
 	return k
 }
 
-fn _write(vm Vm, fd int, p int, n int, place int) int {
+fn _write(vm Vm, fd, p, n, place int) int {
 	i := may(vm, p, n, VU_READ_MANY)
 	if i < 0 { return VE_FAULT }
 	o := _fd(vm, fd)
@@ -215,7 +215,7 @@ fn _stat(vm Vm, o Open, p int) int {
 	return 0
 }
 
-fn _list(vm Vm, fd int, p int, n int) int {
+fn _list(vm Vm, fd, p, n int) int {
 	o := _fd(vm, fd)
 	if o.kind != VD_DIR { return VE_NOTDIR }
 	if o.at == 1 { return 0 }
@@ -248,7 +248,7 @@ fn _list(vm Vm, fd int, p int, n int) int {
 	return len(out)
 }
 
-fn _seek(vm Vm, fd int, off int, whence int) int {
+fn _seek(vm Vm, fd, off, whence int) int {
 	o := _fd(vm, fd)
 	if o.kind == VD_CLOSED { return VE_BADF }
 	if o.kind != VD_FILE { return -29 }
@@ -261,14 +261,14 @@ fn _seek(vm Vm, fd int, off int, whence int) int {
 }
 
 // Calls on paths: rename, link, mkdir, rmdir, unlink.
-fn _path_call(vm Vm, n int, a int, b int) int {
+fn _path_call(vm Vm, n, a, b int) int {
 	path := text(vm, a) or "\0"
 	if contains(path, "\0") { return VE_FAULT }
 	return _on_path(vm, n, path, b)
 }
 
 // openat and unlinkat: the path that a name has in the directory of a descriptor.
-fn _name_at(vm Vm, fd int, a int) str {
+fn _name_at(vm Vm, fd, a int) str {
 	name := text(vm, a) or "\0"
 	if fd == -100 || starts_with(name, "/") || contains(name, "\0") { return name }
 	return "${_fd(vm, fd).path}/${name}"
@@ -302,7 +302,7 @@ fn _on_path(vm Vm, n int, path str, b int) int {
 	return 0
 }
 
-fn _flock(vm Vm, fd int, how int) int {
+fn _flock(vm Vm, fd, how int) int {
 	o := _fd(vm, fd)
 	if o.kind != VD_FILE { return VE_BADF }
 	if how & 8 != 0 {
@@ -314,7 +314,7 @@ fn _flock(vm Vm, fd int, how int) int {
 	return 0
 }
 
-fn _futex(vm Vm, p int, op int, v int, limit int) int {
+fn _futex(vm Vm, p, op, v, limit int) int {
 	op = op & 127
 	if op == 1 || op == 10 { return wake(vm, p, v) }
 	if op != 0 && op != 9 { return VE_NOSYS }

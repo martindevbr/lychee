@@ -118,7 +118,7 @@ struct Vm {
 // ---- memory ----
 
 // The place in vm.mem of n bytes at an address, or -1.
-fn vm_place(vm Vm, a int, n int) int {
+fn vm_place(vm Vm, a, n int) int {
 	i := wrapping_sub(a, BASE)
 	if i < 0 || n < 0 || i > len(vm.mem) - n { return -1 }
 	return i
@@ -126,7 +126,7 @@ fn vm_place(vm Vm, a int, n int) int {
 
 // The same when the program may use them this way (VU_). In the checking mode a refusal is
 // kept for the report.
-fn may(vm Vm, a int, n int, how int) int {
+fn may(vm Vm, a, n, how int) int {
 	i := vm_place(vm, a, n)
 	if !vm.check { return i }
 	if n == 0 { return 0 }
@@ -145,7 +145,7 @@ fn word(vm Vm, a int) int {
 	return mem_get64(vm.mem, i)
 }
 
-fn put(vm Vm, a int, v int) bool {
+fn put(vm Vm, a, v int) bool {
 	i := may(vm, a, 8, VU_WRITE)
 	if i < 0 { return false }
 	mem_put64(vm.mem, i, v)
@@ -159,7 +159,7 @@ fn half(vm Vm, a int) int {
 	return mem_get32(vm.mem, i)
 }
 
-fn put_half(vm Vm, a int, v int) bool {
+fn put_half(vm Vm, a, v int) bool {
 	i := may(vm, a, 4, VU_WRITE)
 	if i < 0 { return false }
 	mem_put32(vm.mem, i, v)
@@ -182,7 +182,7 @@ fn text(vm Vm, a int) ?str {
 	return str(vm.mem[a - BASE..k])
 }
 
-fn vm_mark(vm Vm, a int, n int, state int) {
+fn vm_mark(vm Vm, a, n, state int) {
 	if vm.check { vs_mark(vm.shadow, a - BASE, n, state) }
 }
 
@@ -280,7 +280,7 @@ fn vm_map(vm Vm, n int) int {
 	return p
 }
 
-fn unmap(vm Vm, p int, n int) {
+fn unmap(vm Vm, p, n int) {
 	n = (n + 4095) & -4096
 	if p < BASE || p % 4096 != 0 || n <= 4096 || vm_place(vm, p, n) < 0 { return }
 	append(vm.free_at, p)
@@ -312,7 +312,7 @@ fn text_object(vm Vm, s str) int {
 
 // ---- threads ----
 
-fn thread(gb int, ctid int) Thread {
+fn thread(gb, ctid int) Thread {
 	return Thread{frames: [], regs: make([]int, 256), gb: gb, wait: -1, ctid: ctid, secret: []}
 }
 
@@ -326,12 +326,12 @@ fn top(th Thread, field int) int {
 	return th.frames[th.used - VF_SIZE + field]
 }
 
-fn set_top(th Thread, field int, v int) {
+fn set_top(th Thread, field, v int) {
 	th.frames[th.used - VF_SIZE + field] = v
 }
 
 // Sets register d of the innermost frame, unless d is -1 or the thread has none.
-fn give(th Thread, d int, v int) {
+fn give(th Thread, d, v int) {
 	if d >= 0 && th.used > 0 { th.regs[top(th, VF_BASE) + d] = v }
 }
 

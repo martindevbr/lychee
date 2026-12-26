@@ -2,9 +2,9 @@
 
 struct Box { name str  n int }
 
-extern "msvcrt.dll|libc.so.6|libSystem.B.dylib" "qsort" fn c_sort(p ptr, n int, size int, f fn(int, int) int)
+extern "msvcrt.dll|libc.so.6|libSystem.B.dylib" "qsort" fn c_sort(p ptr, n, size int, f fn(int, int) int)
 
-fn add(a int, b int) int { return a + b }
+fn add(a, b int) int { return a + b }
 
 fn half(x float) float { return x / 2.0 }
 
@@ -29,7 +29,7 @@ fn root(x float) !float {
 	return sqrt(x)
 }
 
-fn share(a int, b int) int { return a / b }
+fn share(a, b int) int { return a / b }
 
 fn zero() str { return "a\0b" }
 
@@ -46,9 +46,9 @@ fn sorted(n int, bad bool) int {
 	return len(xs)
 }
 
-fn _same(a int, b int) int { return len("${a}") - len("${a}") }
+fn _same(a, b int) int { return len("${a}") - len("${a}") }
 
-fn _broken(a int, b int) int { return a / (b - b) }
+fn _broken(a, b int) int { return a / (b - b) }
 
 // The recursion calls C, and the stack may be full at that call.
 extern "msvcrt.dll|libc.so.6|libSystem.B.dylib" "abs" fn _abs(x int) i32
@@ -56,7 +56,7 @@ extern "msvcrt.dll|libc.so.6|libSystem.B.dylib" "abs" fn _abs(x int) i32
 fn deep_in_c(n int) int { return deep_in_c(n + _abs(-1)) + 1 }
 
 // C calls the host, and the host this library again.
-extern "msvcrt.dll|libc.so.6|libSystem.B.dylib" "qsort" fn _sort_with(p ptr, n int, size int, f ptr)
+extern "msvcrt.dll|libc.so.6|libSystem.B.dylib" "qsort" fn _sort_with(p ptr, n, size int, f ptr)
 
 fn through(host int) int {
 	_sort_with([2, 1], 2, 8, host)

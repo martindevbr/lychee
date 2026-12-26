@@ -54,7 +54,7 @@ fn __rsa_mont(t []int) []int {
 }
 
 // o = a + b mod n, for a and b below n, and o = a - b mod n.
-fn __rsa_add(o int, a int, b int, m int) {
+fn __rsa_add(o, a, b, m int) {
 	k := __ld(m + 8)
 	c := 0
 	for i in 0..k {
@@ -66,7 +66,7 @@ fn __rsa_add(o int, a int, b int, m int) {
 	__mod_cut(o, c, m)
 }
 
-fn __rsa_sub(o int, a int, b int, m int) {
+fn __rsa_sub(o, a, b, m int) {
 	k := __ld(m + 8)
 	add := 0 - __w_sub(o, a, b, k)
 	c := 0
@@ -98,7 +98,7 @@ fn __rsa_enter(m int, x []int) []int {
 }
 
 // x^d mod p, in and out in Montgomery form, for d of k words. All of its digits are used.
-fn __rsa_pow(m int, x []int, d []int) []int {
+fn __rsa_pow(m int, x, d []int) []int {
 	k := __ld(m + 8)
 	s := k * 8
 	tab := make([]int, 16 * k)
@@ -135,7 +135,7 @@ fn __rsa_leave(m int, x []int) {
 }
 
 // out += a * b, over whole words, for out long enough.
-fn __rsa_muladd(out []int, a []int, b []int) {
+fn __rsa_muladd(out, a, b []int) {
 	op := __wp(out)
 	na := 2 * len(a)
 	nb := 2 * len(b)

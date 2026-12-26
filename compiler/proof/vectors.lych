@@ -312,7 +312,7 @@ fn _give(r Lanes, t []int, start int) {
 }
 
 // One lane of an operation on words.
-fn _word(r Lanes, o ir.VecOp, j int, a int, b int, c int) int {
+fn _word(r Lanes, o ir.VecOp, j, a, b, c int) int {
 	op := o.op
 	if op == ir.VP_CONST { return o.a }
 	if op == ir.VP_SCALAR { return r.args[2 + r.v.bases + o.a] }
@@ -339,7 +339,7 @@ fn _word(r Lanes, o ir.VecOp, j int, a int, b int, c int) int {
 	return 0
 }
 
-fn _gathered(o ir.VecOp, t int, x int) int {
+fn _gathered(o ir.VecOp, t, x int) int {
 	if o.op == ir.VP_LEAST { return min(t, x) }
 	if o.op == ir.VP_MOST { return max(t, x) }
 	if o.op == ir.VP_COUNT { return wrapping_sub(t, x) }

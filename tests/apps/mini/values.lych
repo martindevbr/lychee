@@ -94,7 +94,7 @@ fn to_float(v Val) ?float {
 	}
 }
 
-fn same(a Val, b Val) bool {
+fn same(a, b Val) bool {
 	if x := to_float(a) {
 		if kind(a) != kind(b) { return x == to_float(b) }
 		return a == b
@@ -116,7 +116,7 @@ fn same(a Val, b Val) bool {
 	}
 }
 
-fn before(a Val, b Val) !bool {
+fn before(a, b Val) !bool {
 	match a {
 		S(x) {
 			match b {
@@ -138,7 +138,7 @@ fn before(a Val, b Val) !bool {
 	fail "cannot compare ${kind(a)} and ${kind(b)}"
 }
 
-fn get(v Val, k Val) !Val {
+fn get(v, k Val) !Val {
 	match v {
 		L(xs) { return xs[position(k, len(xs))?] }
 		S(s) {
@@ -170,7 +170,7 @@ fn position(k Val, n int) !int {
 	}
 }
 
-fn set(v Val, k Val, x Val) ! {
+fn set(v, k, x Val) ! {
 	match v {
 		L(xs) { xs[position(k, len(xs))?] = x }
 		M(t) {

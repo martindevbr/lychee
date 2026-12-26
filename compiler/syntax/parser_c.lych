@@ -1,0 +1,185 @@
+// Part of parser: structs, and what only declarations for C have: `extern struct`, `out`, blocks of functions of one library.
+
+// After `struct`, or with `c` after `extern struct`.
+fn struct_item(p Parser, c bool) !Ik {
+	name := ident(p)?
+	tparams := px_tparams(p)?
+	if c && len(tparams) > 0 { fail px_fail(p, "an extern struct has no type parameters", "C knows no generic types; declare one struct for each type") }
+	expect_sym(p, "{")?
+	fields := []
+	tail := []
+	while true {
+		skip_members(p)
+		if at_sym(p, '}') {
+			tail = take_tail(p, len(fields) == 0)
+			next(p)
+			break
+		}
+		lead := take_lead(p, len(fields) == 0)
+		first := len(fields)
+		while true {
+			at := tok(p)
+			f := field_name(p, field_ahead(p))?
+			if !shares(p, "field", at, "")? {
+				append(fields, Member{name: f, types: [], lead: [], trail: ""})
+				break
+			}
+			append(fields, Member{name: f, types: [], shared: true, lead: [], trail: ""})
+			next(p)
+		}
+		eat_at(p, ':')
+		at := tok(p)
+		p.c_names = c
+		t := type(p)?
+		p.c_names = false
+		if c {
+			c_type(p, at, t, false)?
+			if at_sym(p, ':') { fail px_fail(p, "fields of single bits have no place in an extern struct", "one field `u32` for all of them, and `(x.flags >> 3) & 31` for five bits from the third on; or a `[]byte`") }
+		}
+		for f in fields[first..] { f.types = [t] }
+		fields[first].lead = lead
+		fields[len(fields) - 1].trail = take_trail(p)
+	}
+	return ItStruct(name, tparams, fields, tail, c)
+}
+
+// `extern union U {`, `extern packed struct P {`.
+fn no_layout(p Parser) ! {
+	for w in ["union", "packed"] {
+		if is_ident(p, w) { fail px_fail(p, "${{"union": "a union", "packed": "a packed struct"}[w] or w} of C has no declaration here", "make a `[]byte` as long as it is and give it as a `ptr`; `get_u32_le(b, 4)` of std/net_bytes reads the number at offset 4") }
+	}
+}
+
+// The numbers of C, their size in bytes, below zero with a sign, as an `extern struct` and `out` name them.
+fn c_number(n str) int {
+	return {"u8": 1, "byte": 1, "i8": -1, "u16": 2, "i16": -2, "u32": 4, "i32": -4, "int": 8, "i64": 8, "u64": 8, "ptr": 8, "bool": 1, "f32": 4, "float": 8, "f64": 8}[n] or 0
+}
+
+const _C_TYPES = "u8 i8 u16 i16 u32 i32 int bool f32 float, an address is `int`, `[8]u32` is an array, `[260]wchar` and `[64]char` are texts, and the name of another `extern struct` stands for all its fields"
+
+// Names of the headers of Windows, which are no structs.
+fn _windows(n str) str {
+	if contains(["BYTE", "UCHAR"], n) { return "u8" }
+	if contains(["WORD", "USHORT", "WCHAR", "ATOM"], n) { return "u16" }
+	if contains(["DWORD", "UINT", "ULONG", "COLORREF"], n) { return "u32" }
+	if contains(["BOOL", "LONG", "INT", "HRESULT", "NTSTATUS"], n) { return "i32" }
+	if contains(["HANDLE", "HWND", "HMODULE", "HINSTANCE", "HKEY", "HICON", "HDC", "PVOID", "LPVOID", "LPWSTR", "LPCWSTR", "PWSTR", "PCWSTR", "SIZE_T", "ULONG_PTR", "LONG_PTR", "DWORD_PTR", "WPARAM", "LPARAM", "LRESULT", "LONGLONG", "ULONGLONG", "DWORD64"], n) { return "int" }
+	return ""
+}
+
+// Refuses what C has no such type for.
+fn c_type(p Parser, at Tok, t Type, out bool) ! {
+	match t {
+		TyName(n) {
+			known := _windows(n)
+			if known != "" { fail fail_at(p, at.line, at.col, "'${n}' of C is ${known} here", "write `${known}`") }
+			if c_number(n) != 0 || upper(n[..1]) == n[..1] || contains(n, ".") { return }
+			if n == "wchar" || n == "char" { fail fail_at(p, at.line, at.col, "'${n}' stands only in an array", "`[64]${n}` is a text of up to 63; for a single one write `${{"wchar": "u16", "char": "u8"}[n] or n}`") }
+			if n == "long" { fail fail_at(p, at.line, at.col, "'long' has 32 bits on Windows and 64 on Linux", "write `i32`, or `int` for 64 bits") }
+		}
+		TyArray(_, _) {
+			if !out { return }
+			fail fail_at(p, at.line, at.col, "an array cannot be `out`", "make the list first and give it as a `ptr`: `buf := make([]byte, 520)`")
+		}
+		TyList(e) {
+			if !out { fail fail_at(p, at.line, at.col, "a list has no place in an extern struct", "an array has its length: `[16]${type_text(e)}`; for an address write `int`") }
+		}
+		else { }
+	}
+	fail fail_at(p, at.line, at.col, "C has no type '${type_text(t)}'", _C_TYPES)
+}
+
+// `260]wchar`, after the bracket.
+fn c_array(p Parser) !Type {
+	at := tok(p)
+	n := next(p).val
+	expect_sym(p, "]")?
+	inner := type(p)?
+	if n < 1 || n > 16777216 { fail fail_at(p, at.line, at.col, "an array of ${n} elements", "it has from 1 to 16777216") }
+	match inner {
+		TyName(e) {
+			if e == "wchar" || e == "char" { return TyArray(n, inner) }
+		}
+		TyArray(_, _) { fail fail_at(p, at.line, at.col, "an array of arrays", "write one array with all the elements") }
+		else { }
+	}
+	c_type(p, at, inner, false)?
+	return TyArray(n, inner)
+}
+
+// ---- functions of one library ----
+
+fn extern_fn(p Parser, dll str) !Ik {
+	// Optional second string: the exported symbol, when the local name differs.
+	sym := ""
+	if kind(p) == TK_STR { sym = plain_string(p, "a symbol name")? }
+	if !eat_kw(p, "fn") { fail px_fail(p, "expected 'fn' after the DLL name", "extern \"kernel32.dll\" fn Sleep(ms int)") }
+	f := func(p, true, dll, sym)?
+	f.group = p.group
+	return ItFn(f)
+}
+
+fn item_or_part(p Parser) !Ik {
+	g := p.group or return item(p)?
+	p.group_new = false
+	if kind(p) != TK_STR && !is_kw(p, "fn") { fail px_fail(p, "only functions stand in `extern \"${g.dll}\" { }`", "`fn Sleep(ms int)`, or with its name in C before it: `\"Sleep\" fn pause(ms int)`") }
+	return extern_fn(p, g.dll)?
+}
+
+// At `extern "x.dll" {`: goes into it.
+fn group_start(p Parser, lead []str) bool {
+	if p.group != none || !is_kw(p, "extern") || peek_at(p, 1).kind != TK_STR || peek_at(p, 2).sym != '{' { return false }
+	next(p)
+	dll := plain_string(p, "") or return false
+	next(p)
+	p.group = Group{dll: dll, nth: p.groups, lead: lead, trail: take_trail(p)}
+	p.group_new = true
+	p.groups += 1
+	return true
+}
+
+fn group_end(p Parser) bool {
+	g := p.group or return false
+	// Without a function it would print as nothing.
+	if p.group_new { return false }
+	if !at_sym(p, '}') { return false }
+	g.tail = take_tail(p, false)
+	next(p)
+	p.group = none
+	return true
+}
+
+// What a program has in the place of a type of C: a number is an int, an array a list or a text.
+fn from_c(t Type) Type {
+	match t {
+		TyName(n) {
+			if n == "byte" || n == "bool" { return t }
+			if n == "f32" || n == "f64" || n == "float" { return TyName("float") }
+			if c_number(n) != 0 { return TyName("int") }
+			return t
+		}
+		TyArray(_, e) {
+			match e {
+				TyName(n) {
+					if n == "char" || n == "wchar" { return TyName("str") }
+					if n == "u8" { return TyList(TyName("byte")) }
+				}
+				else { }
+			}
+			return TyList(from_c(e))
+		}
+		else { return t }
+	}
+}
+
+// For an `out` parameter: the number of C, or "struct".
+fn out_kind(p Param) str {
+	if !p.out { return "" }
+	match p.ty {
+		TyName(n) {
+			if c_number(n) != 0 { return n }
+		}
+		else { }
+	}
+	return "struct"
+}

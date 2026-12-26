@@ -3,7 +3,7 @@
 import "../tree"
 
 // An empty map from k to v, of the type t: what `make`, `{}` and a field left out give.
-fn map_new(c Ck, k int, v int, t int, pos int) tree.TE {
+fn map_new(c Ck, k, v, t, pos int) tree.TE {
 	kind := 0
 	if k == tree.TY_STR { kind = 1 } else if k != tree.TY_INT && k != tree.TY_ERR && key_bad(c, k, []) == "" { kind = key_kind(c, k) }
 	valref := 0
@@ -44,7 +44,7 @@ fn ck_make(c Ck, t int, un U, pos int) tree.TE {
 	return te_call("__mk", [n, te_int(size, pos), here, te_int(tid, pos)], t, pos)
 }
 
-fn field(c Ck, obj U, name str, pos int, fok bool, discard bool, expect int) tree.TE {
+fn field(c Ck, obj U, name str, pos int, fok, discard bool, expect int) tree.TE {
 	tt := c.tt
 	// `csv.LIMIT` names a name of the file imported as csv; `Enum.Variant` names the variant.
 	match obj.k {
@@ -182,7 +182,7 @@ fn struct_lit_v(c Ck, name str, names []str, uvals []U, pre []tree.TE, checked b
 
 // The zero or empty value of a type, for a field that a literal leaves out; none for an enum. A struct has one when all
 // its fields do. `inside` are the structs around it: one that has itself as a field has no first value.
-fn zero(c Ck, t int, pos int, inside []str) ?tree.TE {
+fn zero(c Ck, t, pos int, inside []str) ?tree.TE {
 	tt := c.tt
 	if t == tree.TY_INT || t == tree.TY_BYTE { return te_at(tree.TeInt(0), t, pos) }
 	if t == tree.TY_FLOAT { return te_at(tree.TeFloat("0"), t, pos) }
@@ -217,7 +217,7 @@ fn _inner(tt tree.Types, t int) int {
 	return t
 }
 
-fn binary(c Ck, op str, l tree.TE, r tree.TE, pos int) tree.TE {
+fn binary(c Ck, op str, l, r tree.TE, pos int) tree.TE {
 	tt := c.tt
 	if l.ty == tree.TY_ERR || r.ty == tree.TY_ERR {
 		t := tree.TY_ERR

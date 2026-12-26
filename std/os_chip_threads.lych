@@ -36,7 +36,7 @@ const __THR_STACK = 8192
 // ---- placeholders for machine code of the compiler (xtensa/threads.lych) ----
 
 // Writes `new` when the word at p is `old`; what was there.
-fn __cas32(p int, old int, new int) int { return old }
+fn __cas32(p, old, new int) int { return old }
 // No tick from now on; the state before, for __irq_back.
 fn __irq_hold() int { return 0 }
 fn __irq_back(state int) { }
@@ -166,7 +166,7 @@ fn __thr_piece(bytes int) int {
 	return p
 }
 
-fn __thr_unpages(p int, bytes int) {
+fn __thr_unpages(p, bytes int) {
 	k := __heap_lo()
 	state := __thr_hold()
 	prev := k + 48
@@ -221,7 +221,7 @@ fn __thr_ready(r int) {
 }
 
 // The next thread for this processor, waiting until there is one. The inner lock is held before and after.
-fn __thr_pick(_a int, _b int) int {
+fn __thr_pick(_a, _b int) int {
 	k := __heap_lo()
 	here := __core()
 	while true {
@@ -269,7 +269,7 @@ fn __thr_pick(_a int, _b int) int {
 }
 
 // At each tick, and when the other processor calls: the turn of the thread is over.
-fn __thr_tick(_a int, _b int) int {
+fn __thr_tick(_a, _b int) int {
 	k := __heap_lo()
 	here := __core()
 	__thr_halted()
@@ -280,7 +280,7 @@ fn __thr_tick(_a int, _b int) int {
 }
 
 // Waits until __os_wake(what), or until a time in ticks of the timer, 0 for none. `lock` is free meanwhile, 0 for none.
-fn __thr_wait(what int, until int, lock int) {
+fn __thr_wait(what, until, lock int) {
 	k := __heap_lo()
 	state := __thr_hold()
 	r := __reg_get(k + 8 + 4 * __core())
@@ -351,7 +351,7 @@ fn __thr_new(t int) bool {
 	return true
 }
 
-fn __thr_entry(t int, _b int) int {
+fn __thr_entry(t, _b int) int {
 	__thread_entry(t)
 	return 0
 }

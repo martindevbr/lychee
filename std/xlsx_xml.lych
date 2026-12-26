@@ -142,7 +142,7 @@ fn __xml_text(x XmlReader) !str {
 }
 
 // A piece with its entities replaced, and line ends as XML has them.
-fn __xml_plain(s str, from int, to int) !str {
+fn __xml_plain(s str, from, to int) !str {
 	i := from
 	while i < to && s[i] != '&' && s[i] != 13 { i += 1 }
 	if i == to { return s[from..to] }
@@ -211,7 +211,7 @@ fn __xml_has(s str, at int, what str) bool {
 	return true
 }
 
-fn __xml_past(s str, what str, from int) !int {
+fn __xml_past(s, what str, from int) !int {
 	i := find_from(s, what, min(from, len(s)))
 	if i < 0 { fail __xml_bad("no ${what} follows", from) }
 	return i + len(what)

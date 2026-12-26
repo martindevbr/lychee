@@ -57,7 +57,7 @@ fn ls_units(s str, n int) int {
 }
 
 // The byte column, counted from 1, of a protocol position.
-fn ls_col(t Text, line0 int, ch int) int {
+fn ls_col(t Text, line0, ch int) int {
 	l := ls_line(t, line0 + 1)
 	units := 0
 	for k in 0..len(l) {
@@ -69,23 +69,23 @@ fn ls_col(t Text, line0 int, ch int) int {
 }
 
 // The byte offset in the file of a protocol position.
-fn offset(t Text, line0 int, ch int) int {
+fn offset(t Text, line0, ch int) int {
 	if line0 >= len(t.starts) { return len(t.src) }
 	return min(t.starts[line0] + ls_col(t, line0, ch) - 1, len(t.src))
 }
 
 // A range of the protocol, as JSON.
-fn range_of(l int, c int, l2 int, c2 int) str {
+fn range_of(l, c, l2, c2 int) str {
 	return "{\"start\":{\"line\":${l},\"character\":${c}},\"end\":{\"line\":${l2},\"character\":${c2}}}"
 }
 
 // The range from a position to another one.
-fn span(t Text, line int, col int, line2 int, col2 int) str {
+fn span(t Text, line, col, line2, col2 int) str {
 	return range_of(max(line, 1) - 1, ls_units(ls_line(t, line), col - 1), max(line2, 1) - 1, ls_units(ls_line(t, line2), col2 - 1))
 }
 
 // The range of a piece of a line.
-fn ls_range(t Text, line int, col int, size int) str {
+fn ls_range(t Text, line, col, size int) str {
 	return span(t, line, col, line, col + size)
 }
 
@@ -94,7 +94,7 @@ fn spot_range(t Text, s Spot) str {
 }
 
 // A change of a file, as JSON.
-fn edit(range str, text str) str {
+fn edit(range, text str) str {
 	return obj(["range", range, "newText", syntax.quote(text)])
 }
 

@@ -62,7 +62,7 @@ fn xl_const(s State, v int) ?int {
 
 // The instruction that makes v, when v is read only once and what it is made of is still the
 // same at instruction n.
-fn made(s State, n int, v int) ?riscv.Inst {
+fn made(s State, n, v int) ?riscv.Inst {
 	if v < 32 || v >= len(s.defs) || s.defs[v] != 1 || s.uses[v] != 1 { return none }
 	k := s.at[v]
 	if k >= n || n - k > 24 { return none }
@@ -82,7 +82,7 @@ fn made(s State, n int, v int) ?riscv.Inst {
 
 // To label x when a op the constant c, a branch of its own or none. False when there is no
 // such instruction.
-fn xl_branch_const(s State, op int, a int, c int, x int) bool {
+fn xl_branch_const(s State, op, a, c, x int) bool {
 	if op == riscv.XT_BLTUC || op == riscv.XT_BGEUC {
 		c = c & 0xFFFFFFFF
 		less := op == riscv.XT_BLTUC
@@ -153,7 +153,7 @@ fn xl_branch(s State, n int, i riscv.Inst) {
 // ---- arithmetic ----
 
 // h + 1 or h - 1 when a comparison without sign holds: what a carry is made of.
-fn xl_carry(s State, n int, op int, d int, h int, t int) bool {
+fn xl_carry(s State, n, op, d, h, t int) bool {
 	if h == 0 { return false }
 	if j := made(s, n, t) {
 		if j.a == 0 || (j.op != riscv.SLTU && j.op != riscv.SLTIU) || j.x != 0 { return false }
@@ -197,7 +197,7 @@ fn xl_add(s State, n int, i riscv.Inst) {
 }
 
 // a & mask. The lowest bits of a value, up to 16, are a field.
-fn xl_and(s State, n int, d int, a int, mask int) {
+fn xl_and(s State, n, d, a, mask int) {
 	mask = mask & 0xFFFFFFFF
 	width := opt.ctz(mask + 1)
 	if mask + 1 == 1 << width && width >= 1 && width <= 16 {

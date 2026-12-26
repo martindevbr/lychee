@@ -8,12 +8,12 @@ import "std/math"
 
 // ---- arithmetic ----
 
-fn _low(v int, size int) int {
+fn _low(v, size int) int {
 	if size == 4 { return v & 0xFFFFFFFF }
 	return v
 }
 
-fn _shifted(v int, shift int, size int) int {
+fn _shifted(v, shift, size int) int {
 	n := shift & 63
 	if n == 0 { return _low(v, size) }
 	kind := shift >> 6
@@ -27,7 +27,7 @@ fn _shifted(v int, shift int, size int) int {
 	return _turn(v, n, size)
 }
 
-fn _turn(v int, n int, size int) int {
+fn _turn(v, n, size int) int {
 	bits := size * 8
 	n = n % bits
 	if n == 0 { return v }
@@ -35,11 +35,11 @@ fn _turn(v int, n int, size int) int {
 	return _low(right | (v << (bits - n)), size)
 }
 
-fn _below(a int, b int) bool {
+fn _below(a, b int) bool {
 	return a ^ (1 << 63) < b ^ (1 << 63)
 }
 
-fn _flags(t Thread, a int, b int, minus bool, size int) int {
+fn _flags(t Thread, a, b int, minus bool, size int) int {
 	if size == 4 {
 		a = (a << 32) >> 32
 		b = (b << 32) >> 32
@@ -81,7 +81,7 @@ fn holds(t Thread, cond int) bool {
 	return r
 }
 
-fn _mulh(a int, b int) int {
+fn _mulh(a, b int) int {
 	al := a & 0xFFFFFFFF
 	ah := a >> 32
 	bl := b & 0xFFFFFFFF
@@ -92,7 +92,7 @@ fn _mulh(a int, b int) int {
 	return wrapping_add(wrapping_mul(ah, bh), wrapping_add(t >> 32, u >> 32))
 }
 
-fn _divide(a int, b int, size int, signed bool) int {
+fn _divide(a, b, size int, signed bool) int {
 	if size == 4 {
 		if signed {
 			a = (a << 32) >> 32
@@ -179,7 +179,7 @@ fn _two(s Sim, t Thread, i Inst) int {
 	return wrapping_sub(0, b)
 }
 
-fn _bit_by_bit(op int, v int, n int) int {
+fn _bit_by_bit(op, v, n int) int {
 	r := 0
 	for k in 0..n {
 		if op == AD_CLZ && (v >> (n - 1 - k)) & 1 == 1 { return k }
@@ -190,7 +190,7 @@ fn _bit_by_bit(op int, v int, n int) int {
 }
 
 // AddWithCarry of the manual: a subtraction adds the other number with its bits turned.
-fn _with_carry(t Thread, a int, b int, how int) int {
+fn _with_carry(t Thread, a, b, how int) int {
 	if how >= 2 { b = b ^ -1 }
 	r := wrapping_add(a, b)
 	over := _below(r, a)
@@ -207,7 +207,7 @@ fn _with_carry(t Thread, a int, b int, how int) int {
 	return r
 }
 
-fn _logic_flags(t Thread, r int, size int) int {
+fn _logic_flags(t Thread, r, size int) int {
 	t.z = r == 0
 	t.n = r < 0
 	if size == 4 { t.n = r & 0x80000000 != 0 }
@@ -329,7 +329,7 @@ fn _nan(v int) bool {
 
 // The result of an operation on two floats; for NaN that of the processor: the first operand
 // that is one, a signaling one before others, and else the positive default.
-fn float2(op int, a int, b int) int {
+fn float2(op, a, b int) int {
 	if _nan(a) || _nan(b) {
 		sa := _nan(a) && a & 0x8000000000000 == 0
 		sb := _nan(b) && b & 0x8000000000000 == 0

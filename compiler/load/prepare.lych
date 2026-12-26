@@ -373,6 +373,8 @@ fn _written_number(w check.Writer, t syntax.Type, written map[str]int) int {
 			for a in args { append(parts, _written_number(w, a, written)) }
 		}
 		TyVoid { }
+		// Only in an `extern struct`, and no function of the library takes one.
+		TyArray(_, _) { assert false }
 	}
 	out := w.out
 	w.out = []

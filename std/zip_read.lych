@@ -129,7 +129,7 @@ fn __zip_unpack(z Zip, e ZipEntry, put fn(str) bool) ! {
 
 // ---- the list ----
 
-fn __zip_bytes(z Zip, at int, n int) !str {
+fn __zip_bytes(z Zip, at, n int) !str {
 	if at < 0 || n < 0 || at > z.size - n { fail "broken archive: it is cut short" }
 	if z.file == -1 { return z.data[at..at + n] }
 	buf := make([]byte, n)
@@ -138,7 +138,7 @@ fn __zip_bytes(z Zip, at int, n int) !str {
 }
 
 // A number of n bytes, lowest first.
-fn __zip_num(s str, at int, n int) int {
+fn __zip_num(s str, at, n int) int {
 	v := 0
 	for i in 0..n { v = v | (s[at + i] << (i * 8)) }
 	return v
@@ -250,7 +250,7 @@ fn __zip_data_at(z Zip, e ZipEntry) !int {
 	return e.at + 30 + n + __zip_num(h, 28, 2)
 }
 
-fn __zip_time(time int, date int) int {
+fn __zip_time(time, date int) int {
 	return date_to_unix(Date{year: 1980 + (date >> 9), month: max((date >> 5) & 15, 1), day: max(date & 31, 1), hour: time >> 11, minute: (time >> 5) & 63, second: (time & 31) * 2})
 }
 

@@ -87,7 +87,7 @@ struct Leaving {
 const BW_FOREVER = 1152921504606846976
 
 // A use of a local by its slot and place. Lines and columns take 48 bits.
-fn bw_key(slot int, pos int) int {
+fn bw_key(slot, pos int) int {
 	return (slot << 48) ^ pos
 }
 
@@ -234,7 +234,7 @@ fn bw_stmt(w Scan, s tree.TS) {
 	}
 }
 
-fn used(w Scan, slot int, pos int) {
+fn used(w Scan, slot, pos int) {
 	key := bw_key(slot, pos)
 	w.seen[key] = (w.seen[key] or 0) + 1
 	if v := w.leaving {

@@ -9,12 +9,12 @@ struct IsoWeek {
 
 // The day at midnight, with its weekday. Values out of range carry over, as in date_to_unix:
 // date_new(2026, 14, 1) is February 1 of 2027.
-fn date_new(year int, month int, day int) Date {
+fn date_new(year, month, day int) Date {
 	return date_from_unix(date_to_unix(Date{year: year, month: month, day: day}))
 }
 
 // 0 for Sunday up to 6 for Saturday, from the date alone.
-fn weekday_of(year int, month int, day int) int {
+fn weekday_of(year, month, day int) int {
 	return __time_mod(__time_days(Date{year: year, month: month, day: day}) + 4, 7)
 }
 
@@ -43,13 +43,13 @@ fn date_add_months(d Date, n int) Date {
 }
 
 // Calendar days from a to b, without looking at the time of day; below 0 when b is earlier.
-fn days_between(a Date, b Date) int {
+fn days_between(a, b Date) int {
 	return __time_days(b) - __time_days(a)
 }
 
 // Whole months from a to b: the largest n for which date_add_months(a, n) is not after b.
 // For b before a, minus those from b to a. An age in years is months_between(birth, day) / 12.
-fn months_between(a Date, b Date) int {
+fn months_between(a, b Date) int {
 	if date_to_unix(b) < date_to_unix(a) { return -months_between(b, a) }
 	n := (b.year - a.year) * 12 + b.month - a.month
 	if date_to_unix(date_add_months(a, n)) > date_to_unix(b) { n -= 1 }
@@ -69,7 +69,7 @@ fn iso_week(d Date) IsoWeek {
 }
 
 // The day of an ISO week; weekday is 0 for Sunday, which ends the week, up to 6 for Saturday.
-fn date_of_week(year int, week int, weekday int) Date {
+fn date_of_week(year, week, weekday int) Date {
 	first := __time_days(Date{year: year, month: 1, day: 4})
 	monday := first - __time_mod(first + 3, 7) + (week - 1) * 7
 	return date_from_unix((monday + __time_mod(weekday - 1, 7)) * 86400)

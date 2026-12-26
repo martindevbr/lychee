@@ -33,29 +33,29 @@ fn aq_is(name str) bool {
 	return contains(["__aes_ctr_hw", "__ghash_hw", "__gcm_key_hw", "__sha256_hw", "__chacha_hw", "__poly_hw", "__poly_wide_hw"], name)
 }
 
-fn aq_v(a native.Asm, op int, d int, n int, m int) {
+fn aq_v(a native.Asm, op, d, n, m int) {
 	w(a, op | (m << 16) | (n << 5) | d)
 }
 
-fn v2(a native.Asm, op int, d int, n int) {
+fn v2(a native.Asm, op, d, n int) {
 	w(a, op | (n << 5) | d)
 }
 
 // 16 bytes at n + off, a multiple of 16.
-fn aq_mem(a native.Asm, load bool, t int, n int, off int) {
+fn aq_mem(a native.Asm, load bool, t, n, off int) {
 	op := 0x3D800000
 	if load { op = 0x3DC00000 }
 	w(a, op | ((off >> 4) << 10) | (n << 5) | t)
 }
 
 // Two times 16 bytes at n + off.
-fn mem2(a native.Asm, load bool, t int, u int, n int, off int) {
+fn mem2(a native.Asm, load bool, t, u, n, off int) {
 	op := 0xAD000000
 	if load { op = 0xAD400000 }
 	w(a, op | (((off >> 4) & 127) << 15) | (u << 10) | (n << 5) | t)
 }
 
-fn post2(a native.Asm, op int, t int, u int, n int) {
+fn post2(a native.Asm, op, t, u, n int) {
 	w(a, op | (u << 10) | (n << 5) | t)
 }
 
@@ -253,7 +253,7 @@ fn _reduce(a native.Asm, d int) {
 }
 
 // d = x * y.
-fn _multiply(a native.Asm, d int, x int, y int) {
+fn _multiply(a native.Asm, d, x, y int) {
 	aq_v(a, AQ_PMULL, 20, x, y)
 	aq_v(a, AQ_PMULL2, 21, x, y)
 	aq_v(a, AQ_EXT8, 5, x, x)
@@ -265,7 +265,7 @@ fn _multiply(a native.Asm, d int, x int, y int) {
 
 // Adds x * h to the product in v20 to v22, or starts it. hh has the sum of the halves of h. One
 // multiplication less (Karatsuba): the middle still lacks the sum of the other two.
-fn _add_product(a native.Asm, x int, h int, hh int, first bool) {
+fn _add_product(a native.Asm, x, h, hh int, first bool) {
 	lo := 28
 	hi := 29
 	mid := 23
@@ -365,7 +365,7 @@ fn _cube_roots() []int {
 }
 
 // Whether y^3 <= p * 2^96, for y below 2^36: with digits of 24 bits.
-fn _cube_fits(y int, p int) bool {
+fn _cube_fits(y, p int) bool {
 	digits := [y & 0xFFFFFF, y >> 24]
 	product := [1, 0, 0, 0, 0]
 	for _ in 0..3 {

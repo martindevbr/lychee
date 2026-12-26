@@ -55,7 +55,7 @@ fn main() ! {
 }
 
 // Builds the server, with changes of shared.lych and of its own text that the page does not have.
-fn newer(dir str, from str, to str, from2 str, to2 str) ! {
+fn newer(dir, from, to, from2, to2 str) ! {
 	make_dir("${dir}/new") catch e { }
 	shared := read_file("examples/shopping/shared.lych")?
 	server := split(read_file("examples/shopping/server.lych")?, "\ntest ")[0]
@@ -146,7 +146,7 @@ fn listing(t Tab) !str { return tab_js(t, "[...document.querySelectorAll('.rows 
 
 fn tick(t Tab, text str) ! { tab_click(t, text)? }
 
-fn waits(ann Tab, bob Tab, dir str, servers []ProcOpen, pics str) ! {
+fn waits(ann, bob Tab, dir str, servers []ProcOpen, pics str) ! {
 	// Without a network the list is there, and what is done waits, also when the page is closed.
 	tab_until(ann, "navigator.serviceWorker.controller")?
 	sleep(300)
@@ -229,7 +229,7 @@ fn sign_out(t Tab) ! {
 }
 
 // Another user on the same device: nothing of the first one is shown or sent, and what waits for him waits on.
-fn devices(ann Tab, bob Tab, dir str, servers []ProcOpen, pics str) ! {
+fn devices(ann, bob Tab, dir str, servers []ProcOpen, pics str) ! {
 	ended(dir, servers)?
 	says(ann, "Offline")?
 	write(ann, "Secret")?
@@ -277,7 +277,7 @@ fn devices(ann Tab, bob Tab, dir str, servers []ProcOpen, pics str) ! {
 }
 
 // Changes of two pages of one browser, with a clock that goes back between them, and a device without room.
-fn order(ann Tab, bob Tab, dir str, servers []ProcOpen) ! {
+fn order(ann, bob Tab, dir str, servers []ProcOpen) ! {
 	ended(dir, servers)?
 	says(ann, "Offline")?
 	write(ann, "A1")?
@@ -348,7 +348,7 @@ fn order(ann Tab, bob Tab, dir str, servers []ProcOpen) ! {
 }
 
 // The page is older than the server.
-fn versions(ann Tab, bob Tab, dir str, servers []ProcOpen, pics str) ! {
+fn versions(ann, bob Tab, dir str, servers []ProcOpen, pics str) ! {
 	// The next version has a new field and a new order of the functions: the page of before goes on, what waited too.
 	ended(dir, servers)?
 	says(ann, "Offline")?

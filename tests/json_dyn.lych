@@ -74,6 +74,99 @@ test "what may be missing" {
 	assert s.data.name == "Ana" && s.count == 41
 }
 
+test "a value of another kind before or" {
+	d := json_decode[Dyn](TEXT)?
+	assert (d.age or "no") == "no" && (d.name or 3) == 3 && (d.size or 7) == 7 && (d.size or 7.0) == 1.75 && (d.age or 1.5) == 41.0
+	assert !(d.name or false) && (d.on or false) && len(d.name or []) == 0 && len(d.tags or {}) == 0 && len(d.rows or []) == 2
+	assert (d.tags[1] or "") == "b" && (d.tags[1] or 0) == 0 && (d or "x") == "x" && (d.name.deep or "x") == "x"
+	// without `or` a value of another kind is there
+	there := 0
+	if v := d.age { there += int(v) }
+	if v := d.nope { there += 100 }
+	assert there == 41 && d.age != none && d.nope == none && d.none == none
+	big := json_decode[Dyn]("{\"a\":9223372036854775807,\"b\":9223372036854775808,\"c\":-9223372036854775809}")?
+	assert (big.a or 1) == 9223372036854775807 && (big.b or 1) == 1 && (big.c or 1) == 1
+	var tags []str = d.tags or ["x"]
+	var rows []str = d.rows or ["x"]
+	assert tags == ["a", "b"] && rows == ["x"]
+	var ids map[str]int = json_decode[Dyn]("{\"m\":{\"a\":1,\"b\":2},\"n\":{\"a\":\"x\"}}")?.m or {"z": 0}
+	assert ids == {"a": 1, "b": 2}
+	n := json_decode[Dyn]("[12345678901234567890, 1e2, null]")?
+	// no cut value for one that no int holds
+	assert (n[0] or 5) == 5 && (n[0] or 0.0) > 1e19 && (n[1] or 5) == 5 && (n[2] or "null") == "null"
+}
+
+fn left(text str) str {
+	d := json_decode[Dyn](text) or return "left"
+	return json_encode(d)
+}
+
+fn left_of(m map[str]Dyn, key str) str {
+	d := m[key] or return "left"
+	return json_encode(d)
+}
+
+fn sized(text str, n int) str { return "${text}:${n}" }
+
+fn title(d Dyn) !str { return sized(d.title or fail "no title", d.size or return "no size") }
+
+fn first_title(d Dyn) str {
+	var s str = d.title or d.name or return "none"
+	var maybe ?int = d.size or return "${s}, no size"
+	return "${s} ${maybe or 0}"
+}
+
+fn told(d ?Dyn) str {
+	if x := d { return json_encode(x) }
+	return "nothing"
+}
+
+fn word(d ?str) str { return d or "nothing" }
+
+test "or that leaves, where the place wants a type" {
+	read := (text str) => json_decode[Dyn](text) or Dyn{}
+	assert title(read("{\"title\": \"a\", \"size\": 2}"))? == "a:2" && error_of(title(read("{\"title\": 5, \"size\": 2}"))) == "no title"
+	assert title(read("{\"title\": \"a\", \"size\": \"2\"}"))? == "no size" && error_of(title(read("5"))) == "no title"
+	assert first_title(read("{\"title\": 5, \"name\": \"n\", \"size\": 3}")) == "n 3" && first_title(read("{\"title\": 5, \"name\": []}")) == "none"
+	assert first_title(read("{\"title\": \"t\", \"size\": 1.5}")) == "t, no size"
+	n := 0
+	for d in (read("[{\"n\": 1}, {\"n\": \"x\"}, {}, {\"n\": 5}, {\"n\": null}]") or []) {
+		var k int = d.n or continue
+		n += k
+	}
+	for d in (read("[1, 2, \"x\", 4]") or []) {
+		var k int = d or break
+		n += k
+	}
+	assert n == 9
+	// the default behind all decides what each before it has to be
+	d := read("{\"title\": 5, \"name\": \"n\", \"list\": [1], \"null\": null}")
+	assert (d.title or d.name or "") == "n" && (d.nope or d.title or "x") == "x" && (d.name or d.title or 0) == 5 && (d.name or d.list or []) == [read("1")]
+	// without a type wanted, whatever is there
+	t := d.title or return
+	assert t == 5
+	m := json_decode[map[str]Dyn]("{\"n\": null, \"k\": 5, \"s\": \"x\"}")?
+	assert told(m["k"]) == "5" && told(m["no"]) == "nothing" && told(m["n"]) == "nothing" && word(m["s"]) == "x" && word(m["no"]) == "nothing"
+	var s str = m["s"] or return
+	assert s == "x"
+	var bad str = m["k"] or json_decode[Dyn]("\"y\"")? or ""
+	assert bad == "y"
+}
+
+test "or behind a call that fails and a key that a map lacks" {
+	assert left("bad") == "left" && left("null") == "null" && left("[1]") == "[1]"
+	assert (json_decode[Dyn]("bad") or "x") == "x" && (json_decode[Dyn]("5") or "x") == "x" && (json_decode[Dyn]("\"a\"") or "x") == "a"
+	assert json_encode(json_decode[Dyn]("bad") or Dyn{}) == "null" && len(json_decode[Dyn]("bad") or []) == 0
+	m := json_decode[map[str]Dyn]("{\"a\": \"b\", \"n\": null, \"k\": 5}")?
+	assert left_of(m, "a") == "\"b\"" && left_of(m, "n") == "null" && left_of(m, "no") == "left"
+	assert (m["a"] or "x") == "b" && (m["no"] or "x") == "x" && (m["k"] or "x") == "x" && (m["no"] or 7) == 7 && ((m["no"] or Dyn{}).a or 1) == 1
+	assert m["no"] == none && m["n"] == none && m["a"] != none
+	n := 0
+	if v := m["k"] { n = v }
+	if v := m["no"] { n = 100 }
+	assert n == 5
+}
+
 test "values for JSON" {
 	n := 5
 	d := json_decode[Dyn]("{}")?

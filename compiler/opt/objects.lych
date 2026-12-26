@@ -92,7 +92,7 @@ fn _mask(types []int, d int) int {
 
 // The counted words of an object of type id t as bits, or -1 when they are not known. tag is the
 // variant of an enum when it is known, else -1.
-fn _counted(s Shapes, t int, tag int) int {
+fn _counted(s Shapes, t, tag int) int {
 	if t < s.first || t >= len(s.types) { return -1 }
 	d := s.types[t]
 	if d <= 0 { return -1 }
@@ -283,7 +283,7 @@ struct _Taking {
 	one []bool
 }
 
-fn _field(x _Taking, v int, word int) int {
+fn _field(x _Taking, v, word int) int {
 	return x.first[v] + word
 }
 
@@ -402,7 +402,7 @@ fn _taken(x _Taking, insts []ir.Inst) []ir.Inst {
 
 // True when the block writes word w of the object that instruction k makes before anything can read
 // it: then it needs no 0 first.
-fn _filled(x _Taking, insts []ir.Inst, k int, w int) bool {
+fn _filled(x _Taking, insts []ir.Inst, k, w int) bool {
 	g := x.g
 	t := _top(g, insts[k].d)
 	for j in k + 1..len(insts) {

@@ -1,28 +1,28 @@
 // Part of std/os_macos.lych: sockets, names of hosts, and waiting for many descriptors with kqueue.
 
-extern "libSystem.B.dylib" "socket" fn __c_socket(family int, kind int, protocol int) i32
-extern "libSystem.B.dylib" "socketpair" fn __c_socketpair(family int, kind int, protocol int, out int) i32
-extern "libSystem.B.dylib" "connect" fn __c_connect(s int, addr int, n int) i32
-extern "libSystem.B.dylib" "accept" fn __c_accept(s int, addr int, n int) i32
-extern "libSystem.B.dylib" "bind" fn __c_bind(s int, addr int, n int) i32
-extern "libSystem.B.dylib" "listen" fn __c_listen(s int, n int) i32
-extern "libSystem.B.dylib" "shutdown" fn __c_shutdown(s int, how int) i32
-extern "libSystem.B.dylib" "getsockname" fn __c_getsockname(s int, addr int, n int) i32
-extern "libSystem.B.dylib" "getpeername" fn __c_getpeername(s int, addr int, n int) i32
-extern "libSystem.B.dylib" "setsockopt" fn __c_setsockopt(s int, level int, name int, p int, n int) i32
-extern "libSystem.B.dylib" "getsockopt" fn __c_getsockopt(s int, level int, name int, p int, n int) i32
-extern "libSystem.B.dylib" "sendto" fn __c_sendto(s int, p int, n int, flags int, addr int, size int) int
-extern "libSystem.B.dylib" "recvfrom" fn __c_recvfrom(s int, p int, n int, flags int, addr int, size int) int
-extern "libSystem.B.dylib" "poll" fn __c_poll(fds int, n int, ms int) i32
+extern "libSystem.B.dylib" "socket" fn __c_socket(family, kind, protocol int) i32
+extern "libSystem.B.dylib" "socketpair" fn __c_socketpair(family, kind, protocol, out int) i32
+extern "libSystem.B.dylib" "connect" fn __c_connect(s, addr, n int) i32
+extern "libSystem.B.dylib" "accept" fn __c_accept(s, addr, n int) i32
+extern "libSystem.B.dylib" "bind" fn __c_bind(s, addr, n int) i32
+extern "libSystem.B.dylib" "listen" fn __c_listen(s, n int) i32
+extern "libSystem.B.dylib" "shutdown" fn __c_shutdown(s, how int) i32
+extern "libSystem.B.dylib" "getsockname" fn __c_getsockname(s, addr, n int) i32
+extern "libSystem.B.dylib" "getpeername" fn __c_getpeername(s, addr, n int) i32
+extern "libSystem.B.dylib" "setsockopt" fn __c_setsockopt(s, level, name, p, n int) i32
+extern "libSystem.B.dylib" "getsockopt" fn __c_getsockopt(s, level, name, p, n int) i32
+extern "libSystem.B.dylib" "sendto" fn __c_sendto(s, p, n, flags, addr, size int) int
+extern "libSystem.B.dylib" "recvfrom" fn __c_recvfrom(s, p, n, flags, addr, size int) int
+extern "libSystem.B.dylib" "poll" fn __c_poll(fds, n, ms int) i32
 extern "libSystem.B.dylib" "kqueue" fn __c_kqueue() i32
-extern "libSystem.B.dylib" "kevent" fn __c_kevent(q int, changes int, n int, out int, most int, ts int) i32
-extern "libSystem.B.dylib" "getaddrinfo" fn __c_getaddrinfo(host int, port int, hints int, out int) i32
+extern "libSystem.B.dylib" "kevent" fn __c_kevent(q, changes, n, out, most, ts int) i32
+extern "libSystem.B.dylib" "getaddrinfo" fn __c_getaddrinfo(host, port, hints, out int) i32
 extern "libSystem.B.dylib" "freeaddrinfo" fn __c_freeaddrinfo(list int)
 
 // ---- addresses ----
 // The first two bytes are the family on Linux, and here the length and the family; that of IPv6 is 10 there and 30 here.
 
-fn __mac_addr_in(p int, n int) int {
+fn __mac_addr_in(p, n int) int {
 	at := __mac_own()
 	__copy(at, p, min(n, 128))
 	family := __ldb(p)
@@ -43,7 +43,7 @@ fn __mac_addr_out(p int) {
 
 // What Linux gives with the flags of the call: SOCK_NONBLOCK, SOCK_CLOEXEC. And a peer that went away is an error,
 // not a signal (SO_NOSIGPIPE, in place of MSG_NOSIGNAL).
-fn __mac_socket(s int, flags int) int {
+fn __mac_socket(s, flags int) int {
 	if s < 0 { return __mac_result(s) }
 	one := __mac_own()
 	__st(one, 1)
@@ -56,9 +56,11 @@ fn __mac_socket(s int, flags int) int {
 	return s
 }
 
-fn __sys_41(family int, kind int, protocol int, d int, e int, f int) int {
+fn __sys_41(family, kind, protocol, d, e, f int) int {
 	if family == 10 { family = 30 }
+	lock := __mac_starting()
 	s := __mac_socket(__c_socket(family, kind & 15, protocol), kind)
+	__os_unlock(lock)
 	if s >= 0 && kind & 15 == 2 {
 		// A datagram may have no more bytes than SO_SNDBUF says, and that is 9216 at first.
 		at := __mac_own()
@@ -69,46 +71,73 @@ fn __sys_41(family int, kind int, protocol int, d int, e int, f int) int {
 }
 
 // SOCK_SEQPACKET does not exist for these. A stream does as well: what the two sides say has a fixed length.
-fn __sys_53(family int, kind int, protocol int, out int, e int, f int) int {
-	r := __c_socketpair(family, 1, protocol, out)
-	if r != 0 { return __mac_result(r) }
-	__mac_socket(__mac_ld4(out), kind)
-	__mac_socket(__mac_ld4(out + 4), kind)
-	return 0
+fn __sys_53(family, kind, protocol, out, e, f int) int {
+	lock := __mac_starting()
+	r := __mac_result(__c_socketpair(family, 1, protocol, out))
+	if r == 0 {
+		__mac_socket(__mac_ld4(out), kind)
+		__mac_socket(__mac_ld4(out + 4), kind)
+	}
+	__os_unlock(lock)
+	return r
 }
 
-fn __sys_42(s int, addr int, n int, d int, e int, f int) int { return __mac_result(__c_connect(s, __mac_addr_in(addr, n), n)) }
-fn __sys_49(s int, addr int, n int, d int, e int, f int) int { return __mac_result(__c_bind(s, __mac_addr_in(addr, n), n)) }
-fn __sys_50(s int, n int, c int, d int, e int, f int) int { return __mac_result(__c_listen(s, n)) }
-fn __sys_48(s int, how int, c int, d int, e int, f int) int { return __mac_result(__c_shutdown(s, how)) }
-fn __sys_43(s int, b int, c int, d int, e int, f int) int { return __mac_socket(__c_accept(s, 0, 0), 0) }
-fn __sys_288(s int, b int, c int, flags int, e int, f int) int { return __mac_socket(__c_accept(s, 0, 0), flags) }
+fn __sys_42(s, addr, n, d, e, f int) int { return __mac_result(__c_connect(s, __mac_addr_in(addr, n), n)) }
+fn __sys_49(s, addr, n, d, e, f int) int { return __mac_result(__c_bind(s, __mac_addr_in(addr, n), n)) }
+fn __sys_50(s, n, c, d, e, f int) int { return __mac_result(__c_listen(s, n)) }
+fn __sys_48(s, how, c, d, e, f int) int { return __mac_result(__c_shutdown(s, how)) }
 
-fn __sys_51(s int, addr int, n int, d int, e int, f int) int {
+// Nobody may wait with the lock of __mac_starting: first for a connection, and then the call is one that does not wait.
+fn __sys_43(s, b, c, d, e, f int) int {
+	while true {
+		fd := [(s & 0xFFFFFFFF) | (1 << 32)]
+		r := __sys_7(__buf(__addr(fd)), 1, -1, 0, 0, 0)
+		if r < 0 { return r }
+		lock := __mac_starting()
+		// F_GETFL, F_SETFL, O_NONBLOCK
+		how := __c_fcntl(s, 3, 0, 0, 0, 0, 0, 0, 0)
+		if how & 4 == 0 { __c_fcntl(s, 4, 0, 0, 0, 0, 0, 0, how | 4) }
+		r = __mac_socket(__c_accept(s, 0, 0), 0)
+		if how & 4 == 0 { __c_fcntl(s, 4, 0, 0, 0, 0, 0, 0, how) }
+		__os_unlock(lock)
+		// Somebody else has taken it (EAGAIN).
+		if r != -11 || how & 4 != 0 { return r }
+	}
+	return -1
+}
+
+fn __sys_288(s, b, c, flags, e, f int) int {
+	lock := __mac_starting()
+	r := __mac_socket(__c_accept(s, 0, 0), flags)
+	__os_unlock(lock)
+	return r
+}
+
+fn __sys_51(s, addr, n, d, e, f int) int {
 	r := __mac_result(__c_getsockname(s, addr, n))
 	if r == 0 { __mac_addr_out(addr) }
 	return r
 }
 
-fn __sys_52(s int, addr int, n int, d int, e int, f int) int {
+fn __sys_52(s, addr, n, d, e, f int) int {
 	r := __mac_result(__c_getpeername(s, addr, n))
 	if r == 0 { __mac_addr_out(addr) }
 	return r
 }
 
-fn __sys_44(s int, p int, n int, flags int, addr int, size int) int {
+fn __sys_44(s, p, n, flags, addr, size int) int {
 	if addr != 0 { addr = __mac_addr_in(addr, size) }
 	return __mac_result(__c_sendto(s, p, __mac_at_once(n), 0, addr, size))
 }
 
-fn __sys_45(s int, p int, n int, flags int, addr int, size int) int {
+fn __sys_45(s, p, n, flags, addr, size int) int {
 	r := __mac_result(__c_recvfrom(s, p, __mac_at_once(n), flags, addr, size))
 	if addr != 0 && r >= 0 { __mac_addr_out(addr) }
 	return r
 }
 
 // SOL_SOCKET, and of it SO_REUSEADDR, SO_ERROR, SO_REUSEPORT, SO_RCVTIMEO and SO_SNDTIMEO. Those of TCP are the same.
-fn __mac_option(level int, name int) int {
+fn __mac_option(level, name int) int {
 	if level != 1 { return name }
 	if name == 2 { return 4 }
 	if name == 4 { return 0x1007 }
@@ -123,11 +152,11 @@ fn __mac_level(level int) int {
 	return level
 }
 
-fn __sys_54(s int, level int, name int, p int, n int, f int) int {
+fn __sys_54(s, level, name, p, n, f int) int {
 	return __mac_result(__c_setsockopt(s, __mac_level(level), __mac_option(level, name), p, n))
 }
 
-fn __sys_55(s int, level int, name int, p int, n int, f int) int {
+fn __sys_55(s, level, name, p, n, f int) int {
 	return __mac_result(__c_getsockopt(s, __mac_level(level), __mac_option(level, name), p, n))
 }
 
@@ -138,7 +167,8 @@ fn __mac_os_reuseport(s int) bool { return false }
 
 // POLLRDHUP, the end of what the other side sends, comes as POLLHUP to whoever asks for POLLIN. So does the end of
 // the other side for one who asks for nothing; Linux tells of that always.
-fn __sys_7(fds int, n int, ms int, d int, e int, f int) int {
+fn __sys_7(fds, n, ms, d, e, f int) int {
+	if __mac_left && (ms < 0 || ms > 1000) { ms = 1000 }
 	quiet := false
 	for i in 0..n {
 		p := fds + i * 8
@@ -173,7 +203,7 @@ fn __sys_7(fds int, n int, ms int, d int, e int, f int) int {
 }
 
 // epoll_ctl: nobody calls what asks for it.
-fn __sys_233(q int, op int, fd int, ev int, e int, f int) int { return -38 }
+fn __sys_233(q, op, fd, ev, e, f int) int { return -38 }
 
 fn __mac_os_poll_new() int {
 	q := __mac_result(__c_kqueue())
@@ -183,7 +213,7 @@ fn __mac_os_poll_new() int {
 
 // struct kevent: the descriptor, EVFILT_READ (-1) or EVFILT_WRITE (-2) with flags behind it, and more that is 0.
 // EV_ADD is 1, EV_DELETE 2.
-fn __mac_watch(q int, fd int, filter int, flags int) {
+fn __mac_watch(q, fd, filter, flags int) {
 	at := __mac_own()
 	__fill(at, 32, 0)
 	__st(at, fd)
@@ -191,22 +221,22 @@ fn __mac_watch(q int, fd int, filter int, flags int) {
 	__c_kevent(q, at, 1, 0, 0, 0)
 }
 
-fn __mac_os_poll_add(p int, fd int) {
+fn __mac_os_poll_add(p, fd int) {
 	__mac_watch(p, fd, -1, 1)
 }
 
-fn __mac_os_poll_out(p int, fd int, on bool) {
+fn __mac_os_poll_out(p, fd int, on bool) {
 	if on { __mac_watch(p, fd, -2, 1) } else { __mac_watch(p, fd, -2, 2) }
 }
 
-fn __mac_os_poll_del(p int, fd int) {
+fn __mac_os_poll_del(p, fd int) {
 	__mac_watch(p, fd, -1, 2)
 	__mac_watch(p, fd, -2, 2)
 }
 
 // The records of the system take twice the room of the pairs that they become, so half as many are asked for,
 // and they are rewritten from the first one on. A socket that can be read and written has two, which become one.
-fn __mac_os_poll_wait(p int, ev int, max int, ms int) int {
+fn __mac_os_poll_wait(p, ev, max, ms int) int {
 	ts := __mac_own()
 	__st(ts, ms / 1000)
 	__st(ts + 8, ms % 1000 * 1000000)
@@ -267,7 +297,7 @@ fn __mac_os_resolve(host str, port int) [][]byte {
 	return out
 }
 
-fn __mac_bytes(p int, n int) []byte {
+fn __mac_bytes(p, n int) []byte {
 	b := make([]byte, n)
 	__copy(__buf(__addr(b)), p, n)
 	return b

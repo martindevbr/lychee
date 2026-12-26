@@ -56,7 +56,7 @@ fn __long_text(a []int) str {
 	return str(out)
 }
 
-fn __long_cmp(a []int, b []int) int {
+fn __long_cmp(a, b []int) int {
 	if len(a) != len(b) { return len(a) - len(b) }
 	i := len(a) - 1
 	while i >= 0 {
@@ -66,7 +66,7 @@ fn __long_cmp(a []int, b []int) int {
 	return 0
 }
 
-fn __long_add(a []int, b []int) []int {
+fn __long_add(a, b []int) []int {
 	out := make([]int, 0, max(len(a), len(b)) + 1)
 	carry := 0
 	for i in 0..max(len(a), len(b)) {
@@ -80,7 +80,7 @@ fn __long_add(a []int, b []int) []int {
 }
 
 // a - b, for a >= b.
-fn __long_less(a []int, b []int) []int {
+fn __long_less(a, b []int) []int {
 	out := make([]int, 0, len(a))
 	borrow := 0
 	for i in 0..len(a) {
@@ -97,7 +97,7 @@ fn __long_less(a []int, b []int) []int {
 }
 
 // a * n + more, for n and more up to a limb.
-fn __long_times(a []int, n int, more int) []int {
+fn __long_times(a []int, n, more int) []int {
 	out := make([]int, 0, len(a) + 1)
 	for x in a {
 		more += x * n
@@ -108,7 +108,7 @@ fn __long_times(a []int, n int, more int) []int {
 	return __long_trim(out)
 }
 
-fn __long_mul(a []int, b []int) []int {
+fn __long_mul(a, b []int) []int {
 	out := make([]int, len(a) + len(b))
 	for i, x in a {
 		carry := 0
@@ -152,7 +152,7 @@ fn __long_unshift(a []int, n int) []int {
 struct __LongRatio { quo []int  rem []int }
 
 // The digits of a / b one limb after another, as on paper, for b above 0 (Knuth, algorithm D).
-fn __long_divide(a []int, b []int) __LongRatio {
+fn __long_divide(a, b []int) __LongRatio {
 	if __long_cmp(a, b) < 0 { return __LongRatio{quo: [], rem: a} }
 	n := len(b)
 	quo := make([]int, len(a) - n + 1)
@@ -199,7 +199,7 @@ fn __long_divide(a []int, b []int) __LongRatio {
 }
 
 // Takes v * q from u, from limb j on. Whether that was more than was there.
-fn __long_take(u []int, v []int, j int, q int) bool {
+fn __long_take(u, v []int, j, q int) bool {
 	borrow := 0
 	for i in 0..len(v) + 1 {
 		x := u[i + j] - borrow

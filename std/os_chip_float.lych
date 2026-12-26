@@ -20,17 +20,17 @@ fn __f_is_nan(a int) bool {
 }
 
 // The result when a or b is not a number: the first that is not, made quiet.
-fn __f_nan(a int, b int) int {
+fn __f_nan(a, b int) int {
 	if __f_is_nan(a) { return a | 0x8000000000000 }
 	return b | 0x8000000000000
 }
 
-fn __f_pack(sign int, exp int, sig int) int {
+fn __f_pack(sign, exp, sig int) int {
 	return sign + (exp << 52) + sig
 }
 
 // a >> n, with the lowest bit set when any bit was lost.
-fn __f_jam(a int, n int) int {
+fn __f_jam(a, n int) int {
 	if n == 0 { return a }
 	if n > 62 {
 		if a != 0 { return 1 }
@@ -41,7 +41,7 @@ fn __f_jam(a int, n int) int {
 	return r
 }
 
-fn __f_round(sign int, exp int, sig int) int {
+fn __f_round(sign, exp, sig int) int {
 	low := sig & 0x3FF
 	if exp < 0 {
 		sig = __f_jam(sig, 0 - exp)
@@ -58,13 +58,13 @@ fn __f_round(sign int, exp int, sig int) int {
 }
 
 // The same for a significand with its highest bit anywhere below 63.
-fn __f_norm_round(sign int, exp int, sig int) int {
+fn __f_norm_round(sign, exp, sig int) int {
 	if sig == 0 { return sign }
 	n := __clz64(sig) - 1
 	return __f_round(sign, exp - n, sig << n)
 }
 
-fn __f_add_same(a int, b int, sign int) int {
+fn __f_add_same(a, b, sign int) int {
 	ea := __f_exp(a)
 	eb := __f_exp(b)
 	x := a & __F_FRAC
@@ -96,7 +96,7 @@ fn __f_add_same(a int, b int, sign int) int {
 	return __f_round(sign, exp, z)
 }
 
-fn __f_add_other(a int, b int, sign int) int {
+fn __f_add_other(a, b, sign int) int {
 	ea := __f_exp(a)
 	eb := __f_exp(b)
 	x := a & __F_FRAC
@@ -132,14 +132,14 @@ fn __f_add_other(a int, b int, sign int) int {
 	return __f_norm_round(sign, ea - 1, (x | hidden) - __f_jam(y, ea - eb))
 }
 
-fn __chip_fadd(a int, b int) int {
+fn __chip_fadd(a, b int) int {
 	if __f_is_nan(a) || __f_is_nan(b) { return __f_nan(a, b) }
 	sign := a & __F_SIGN
 	if a ^ b < 0 { return __f_add_other(a, b, sign) }
 	return __f_add_same(a, b, sign)
 }
 
-fn __chip_fsub(a int, b int) int {
+fn __chip_fsub(a, b int) int {
 	if __f_is_nan(a) || __f_is_nan(b) { return __f_nan(a, b) }
 	sign := a & __F_SIGN
 	b = b ^ __F_SIGN
@@ -156,7 +156,7 @@ fn __f_sub_sig(frac int) int {
 	return frac << (__clz64(frac) - 11)
 }
 
-fn __chip_fmul(a int, b int) int {
+fn __chip_fmul(a, b int) int {
 	if __f_is_nan(a) || __f_is_nan(b) { return __f_nan(a, b) }
 	sign := (a ^ b) & __F_SIGN
 	ea := __f_exp(a)
@@ -190,7 +190,7 @@ fn __chip_fmul(a int, b int) int {
 	return __f_round(sign, exp, z)
 }
 
-fn __chip_fdiv(a int, b int) int {
+fn __chip_fdiv(a, b int) int {
 	if __f_is_nan(a) || __f_is_nan(b) { return __f_nan(a, b) }
 	sign := (a ^ b) & __F_SIGN
 	ea := __f_exp(a)
@@ -274,13 +274,13 @@ fn __chip_fsqrt(a int) int {
 	return __f_round(0, (exp >> 1) + 0x3FE, z)
 }
 
-fn __chip_feq(a int, b int) bool {
+fn __chip_feq(a, b int) bool {
 	if __f_is_nan(a) || __f_is_nan(b) { return false }
 	return a == b || (a | b) << 1 == 0
 }
 
 // a < b
-fn __chip_flt(a int, b int) bool {
+fn __chip_flt(a, b int) bool {
 	if __f_is_nan(a) || __f_is_nan(b) { return false }
 	if a ^ b < 0 { return a < 0 && (a | b) << 1 != 0 }
 	if a < 0 { return a > b }
@@ -288,7 +288,7 @@ fn __chip_flt(a int, b int) bool {
 }
 
 // a <= b
-fn __chip_fle(a int, b int) bool {
+fn __chip_fle(a, b int) bool {
 	if __f_is_nan(a) || __f_is_nan(b) { return false }
 	if a ^ b < 0 { return a < 0 || (a | b) << 1 == 0 }
 	if a < 0 { return a >= b }
@@ -313,6 +313,6 @@ fn __chip_f2i(a int) int {
 
 // The digits of very small and very large floats come the exact way here: the short one of the
 // prelude would take 4 KB of flash.
-fn __chip_float_near(f int, e int, digits []byte) int {
+fn __chip_float_near(f, e int, digits []byte) int {
 	return 0
 }

@@ -11,34 +11,34 @@ fn __os_accept(s int) int { return -1 }
 fn __os_accept_end(s int) { }
 fn __os_input(s int) bool { return false }
 fn __os_peer_gone(fd int) bool { return false }
-fn __os_recv(s int, p int, n int) int { return -1 }
-fn __os_send(s int, p int, n int) int { return -1 }
+fn __os_recv(s, p, n int) int { return -1 }
+fn __os_send(s, p, n int) int { return -1 }
 fn __os_shutdown(s int) { }
 fn __os_shutdown_both(s int) { }
 fn __os_sock_close(s int) { }
 fn __os_resolve(host str, port int) [][]byte { return [] }
 fn __os_connect(addr []byte, timeout_ms int) int { return -1 }
-fn __os_sock_timeout(s int, ms int) { }
+fn __os_sock_timeout(s, ms int) { }
 fn __os_timed_out(r int) bool { return false }
 fn __os_nodelay(s int) { }
-fn __os_nap(p int, was int, ms int) { sleep(min(ms, 5)) }
+fn __os_nap(p, was, ms int) { sleep(min(ms, 5)) }
 fn __os_events() bool { return false }
 fn __os_reuseport(s int) bool { return false }
 fn __os_nonblock(s int) { }
 fn __os_block(s int) { }
 fn __os_udp() int { return -1 }
-fn __os_sendto(s int, p int, n int, addr []byte) int { return -1 }
-fn __os_recvfrom(s int, p int, n int, addr []byte) int { return -1 }
+fn __os_sendto(s, p, n int, addr []byte) int { return -1 }
+fn __os_recvfrom(s, p, n int, addr []byte) int { return -1 }
 fn __os_accept_nb(s int) int { return -1 }
-fn __os_recv_nb(s int, p int, n int) int { return -1 }
-fn __os_send_nb(s int, p int, n int) int { return -1 }
+fn __os_recv_nb(s, p, n int) int { return -1 }
+fn __os_send_nb(s, p, n int) int { return -1 }
 fn __os_arrived(s int) int { return 0 }
 fn __os_poll_new() int { return -1 }
-fn __os_poll_add(p int, fd int) { }
-fn __os_poll_out(p int, fd int, on bool) { }
-fn __os_poll_del(p int, fd int) { }
+fn __os_poll_add(p, fd int) { }
+fn __os_poll_out(p, fd int, on bool) { }
+fn __os_poll_del(p, fd int) { }
 fn __os_poll_close(p int) { }
-fn __os_poll_wait(p int, ev int, max int, ms int) int { return 0 }
+fn __os_poll_wait(p, ev, max, ms int) int { return 0 }
 fn __os_poll_fd(fd int, out bool, ms int) int { return 0 }
 fn __os_room(n int) int { return n }
 fn __os_conns() int { return 0 }
@@ -47,11 +47,13 @@ fn __os_close(h int) { }
 fn __os_create(path str, mode int) int { return -1 }
 fn __os_delete(path str) bool { return false }
 fn __os_dir(path str) ?[]str { return none }
+fn __os_entries(path str, seen []int) ?[]str { return none }
 fn __os_exists(path str) bool { return false }
 fn __os_file_info(path str) []int { return [] }
 fn __os_file_lock(path str) int { return -1 }
 fn __os_file_unlock(h int) { }
-fn __os_same_mode(from str, to str) { }
+fn __os_same_mode(from, to str, h int) bool { return true }
+fn __os_target(path str, why []str) str { return path }
 fn __os_full(path str) str { return "" }
 fn __os_is_dir(path str) bool { return false }
 fn __os_memory() int { return 0 }
@@ -59,27 +61,28 @@ fn __os_mkdir(path str) bool { return false }
 fn __os_mkdir_private(path str) bool { return false }
 fn __os_kind(path str) int { return 0 }
 fn __os_mode(path str) int { return -1 }
-fn __os_place(from str, to str) int { return -1 }
+fn __os_place(from, to str) int { return -1 }
 fn __os_dir_there(path str) bool { return false }
 fn __os_copy_into(h int, to str) int { return -1 }
-fn __os_mkdir_like(from str, to str) bool { return false }
-fn __os_copy_link(from str, to str) bool { return false }
+fn __os_mkdir_like(from, to str) bool { return false }
+fn __os_copy_link(from, to str) bool { return false }
 fn __os_delete_tree(path str) str { return path }
 fn __os_mtime(h int) int { return -1 }
 fn __os_open(path str, mode int) int { return -1 }
 fn __os_open_excl(path str) int { return -1 }
-fn __os_pread(h int, p int, n int, off int) int { return -1 }
+fn __os_pread(h, p, n, off int) int { return -1 }
 fn __os_private(path str) { }
-fn __os_put(h int, p int, n int) int { return -1 }
-fn __os_pwrite(h int, p int, n int, off int) bool { return false }
-fn __os_read(h int, p int, n int) int { return -1 }
-fn __os_rename(from str, to str) int { return -1 }
+fn __os_put(h, p, n int) int { return -1 }
+fn __os_pwrite(h, p, n, off int) bool { return false }
+fn __os_read(h, p, n int) int { return -1 }
+fn __os_rename(from, to str) int { return -1 }
+fn __os_swap(from, to str) int { return -1 }
 fn __os_rmdir(path str) bool { return false }
 fn __os_size(h int) int { return -1 }
 fn __os_sync(h int) bool { return false }
 fn __os_sync_data(h int) bool { return false }
 fn __os_sync_dir(path str) { }
-fn __os_truncate(h int, size int) bool { return false }
+fn __os_truncate(h, size int) bool { return false }
 fn __os_zone(name str) ?[]int { return none }
 fn __os_zone_name() str { return "" }
-fn __os_zone_years(name str, from int, to int) [][]int { return [] }
+fn __os_zone_years(name str, from, to int) [][]int { return [] }

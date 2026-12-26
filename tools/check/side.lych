@@ -204,7 +204,7 @@ fn is_made(d Side, name str) bool {
 	return false
 }
 
-fn log_name(system str, task str) str {
+fn log_name(system, task str) str {
 	safe := make([]byte, 0)
 	for c in task { if is_letter(c) || is_digit(c) || c == '-' || c == '_' { append(safe, c) } else { append(safe, '.') } }
 	return "logs/${system}-${str(safe)}.txt"
@@ -214,7 +214,7 @@ fn cancelled(d Side) bool {
 	return file_exists("${d.dir}/cancel")
 }
 
-fn copy_file(from str, to str) ! {
+fn copy_file(from, to str) ! {
 	data := get_file(from)
 	if data == "" { fail "blocked: ${from} is missing or cannot be read" }
 	if !put_file(to, data, false, 5000) { fail "cannot write ${to}" }

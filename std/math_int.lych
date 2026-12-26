@@ -1,7 +1,7 @@
 // Part of std/math: functions over ints.
 
 // Greatest common divisor of two ints. The result is never negative; gcd(0, 0) is 0.
-fn gcd(a int, b int) int {
+fn gcd(a, b int) int {
 	x := abs(a)
 	y := abs(b)
 	while y != 0 {
@@ -13,13 +13,13 @@ fn gcd(a int, b int) int {
 }
 
 // Least common multiple, never negative; 0 when either is 0.
-fn lcm(a int, b int) int {
+fn lcm(a, b int) int {
 	if a == 0 || b == 0 { return 0 }
 	return abs(a / gcd(a, b) * b)
 }
 
 // The remainder of a / m that takes the sign of m: mod(-7, 3) is 2, where -7 % 3 is -1.
-fn mod(a int, m int) int {
+fn mod(a, m int) int {
 	r := a % m
 	if r != 0 && (r < 0) != (m < 0) { r += m }
 	return r
@@ -27,7 +27,7 @@ fn mod(a int, m int) int {
 
 // base to the power exp in whole numbers. Stops the program on overflow, like `*`.
 // A negative exp gives 0, or 1 and -1 for the bases that allow it.
-fn ipow(base int, exp int) int {
+fn ipow(base, exp int) int {
 	if exp < 0 {
 		if base == 1 { return 1 }
 		if base == -1 { return 1 - 2 * (exp & 1) }
@@ -55,7 +55,7 @@ fn isqrt(n int) int {
 }
 
 // (a * b) mod m without overflow, from 0 to m-1. m must be positive.
-fn mul_mod(a int, b int, m int) int {
+fn mul_mod(a, b, m int) int {
 	a = mod(a, m)
 	b = mod(b, m)
 	if a < 3037000500 && b < 3037000500 { return a * b % m }
@@ -74,7 +74,7 @@ fn mul_mod(a int, b int, m int) int {
 }
 
 // (base to the power exp) mod m, from 0 to m-1, for exp >= 0 and m > 0.
-fn pow_mod(base int, exp int, m int) int {
+fn pow_mod(base, exp, m int) int {
 	r := 1 % m
 	b := mod(base, m)
 	e := exp
@@ -88,7 +88,7 @@ fn pow_mod(base int, exp int, m int) int {
 
 // The x from 0 to m-1 with a * x mod m == 1, or 0 when there is none (a and m share a
 // factor). m must be above 1.
-fn inv_mod(a int, m int) int {
+fn inv_mod(a, m int) int {
 	r0 := m
 	r1 := mod(a, m)
 	t0 := 0
@@ -138,7 +138,7 @@ fn is_prime(n int) bool {
 
 // The number of ways to choose k things out of n. Stops the program when the result
 // does not fit in an int; 0 when k is outside 0..n.
-fn choose(n int, k int) int {
+fn choose(n, k int) int {
 	if k < 0 || k > n { return 0 }
 	k = min(k, n - k)
 	r := 1

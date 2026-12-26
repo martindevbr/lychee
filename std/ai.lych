@@ -95,7 +95,7 @@ struct AiOptions {
 
 // A model: the address to send requests to, its name there, and the key, "" for none. Plain http
 // is only for this machine.
-fn ai_open(url str, name str, key str) !Ai {
+fn ai_open(url, name, key str) !Ai {
 	__ai_address(url)?
 	if name == "" { fail __ai_error("no model is named", "request") }
 	for c in key {
@@ -213,7 +213,7 @@ fn __ai_typed[T](text str, whole bool) !T {
 //
 // Arguments that do not fit never reach f. They fit the type, no more: a path or a number in them
 // was chosen by a model, perhaps because a text that it read told it to.
-fn ai_tool[T](name str, about str, f fn(T) !str) AiTool {
+fn ai_tool[T](name, about str, f fn(T) !str) AiTool {
 	return AiTool{name: name, about: about, schema: __json_schema[T](), read: text => json_encode(json_decode[T](text)?), run: text => {
 		v := json_decode[T](text)?
 		return f(v)?

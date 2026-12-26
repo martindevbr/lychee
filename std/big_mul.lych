@@ -52,7 +52,7 @@ fn __big_len2(a []int) int {
 }
 
 // -1, 0 or 1.
-fn __big_cmpm(a []int, b []int) int {
+fn __big_cmpm(a, b []int) int {
 	if len(a) != len(b) {
 		if len(a) < len(b) { return -1 }
 		return 1
@@ -68,7 +68,7 @@ fn __big_cmpm(a []int, b []int) int {
 	return 0
 }
 
-fn __big_addm(a []int, b []int) []int {
+fn __big_addm(a, b []int) []int {
 	if len(a) < len(b) { return __big_addm(b, a) }
 	n := len(a)
 	m := len(b)
@@ -89,7 +89,7 @@ fn __big_addm(a []int, b []int) []int {
 }
 
 // a - b, for a not below b.
-fn __big_subm(a []int, b []int) []int {
+fn __big_subm(a, b []int) []int {
 	n := len(a)
 	m := len(b)
 	out := make([]int, n)
@@ -109,7 +109,7 @@ fn __big_subm(a []int, b []int) []int {
 }
 
 // a * k + add, for k and add of at most 30 bits.
-fn __big_mul1(a []int, k int, add int) []int {
+fn __big_mul1(a []int, k, add int) []int {
 	n := len(a)
 	out := make([]int, n)
 	c := add
@@ -168,7 +168,7 @@ fn __big_twos(a []int) int {
 }
 
 // Limbs [from, to) of a as a magnitude; what lies beyond a is 0.
-fn __big_part(a []int, from int, to int) []int {
+fn __big_part(a []int, from, to int) []int {
 	to = min(to, len(a))
 	if from >= to { return [] }
 	out := a[from..to]
@@ -178,14 +178,14 @@ fn __big_part(a []int, from int, to int) []int {
 
 // True when transforms (std/big_ntt) win for n limbs by m, n not below m. Their time goes with
 // the length, a power of two; that of Karatsuba, in pieces of m, about with n * sqrt(m).
-fn __big_ntt_wins(n int, m int) bool {
+fn __big_ntt_wins(n, m int) bool {
 	if m < 1024 || n + m > __BIG_NTT_MAX { return false }
 	size := 2048
 	while size < n + m { size *= 2 }
 	return float(size) * 24.6 < float(n) * sqrt(float(m))
 }
 
-fn __big_mulm(a []int, b []int) []int {
+fn __big_mulm(a, b []int) []int {
 	if len(a) < len(b) { return __big_mulm(b, a) }
 	n := len(a)
 	m := len(b)
@@ -248,7 +248,7 @@ fn __big_onto(r []int, at int, p []int, n int) {
 }
 
 // r[ro..] = a[ao..ao + an] * b[bo..bo + n], an + n limbs, by rows of four limbs of a.
-fn __big_plain(r []int, ro int, a []int, ao int, an int, b []int, bo int, n int) {
+fn __big_plain(r []int, ro int, a []int, ao, an int, b []int, bo, n int) {
 	for i in ro..ro + n + an { r[i] = 0 }
 	i := 0
 	while i + 4 <= an {
@@ -286,7 +286,7 @@ fn __big_plain(r []int, ro int, a []int, ao int, an int, b []int, bo int, n int)
 }
 
 // r[k..k + n] += x * b[bo..bo + n]; returns the carry.
-fn __big_row(r []int, k int, x int, b []int, bo int, n int) int {
+fn __big_row(r []int, k, x int, b []int, bo, n int) int {
 	c := 0
 	for j in 0..n {
 		t := __wadd(__wadd(__wmul(x, b[bo + j]), r[k + j]), c)
@@ -297,7 +297,7 @@ fn __big_row(r []int, k int, x int, b []int, bo int, n int) int {
 }
 
 // The square of n limbs: the products of different limbs once, doubled.
-fn __big_plain_sqr(r []int, ro int, a []int, ao int, n int) {
+fn __big_plain_sqr(r []int, ro int, a []int, ao, n int) {
 	for i in ro..ro + 2 * n { r[i] = 0 }
 	for i in 0..n {
 		x := a[ao + i]
@@ -319,7 +319,7 @@ fn __big_plain_sqr(r []int, ro int, a []int, ao int, n int) {
 
 // t[to..to + h] = |x - y| for x of h limbs and y of g, h or one fewer, that start at ao and
 // at ao + h; true when y is larger.
-fn __big_apart(t []int, to int, a []int, ao int, h int, g int) bool {
+fn __big_apart(t []int, to int, a []int, ao, h, g int) bool {
 	c := 0
 	for i in 0..g {
 		d := __wadd(__wsub(a[ao + i], a[ao + h + i]), c)
@@ -344,7 +344,7 @@ fn __big_apart(t []int, to int, a []int, ao int, h int, g int) bool {
 
 // r[ro..ro + 2n] = a[ao..ao + n] * b[bo..bo + n], with scratch room in t from `to` on. sqr
 // says that both are the same number.
-fn __big_kara(r []int, ro int, a []int, ao int, b []int, bo int, n int, t []int, to int, sqr bool) {
+fn __big_kara(r []int, ro int, a []int, ao int, b []int, bo, n int, t []int, to int, sqr bool) {
 	if n < __BIG_KARA {
 		if sqr {
 			__big_plain_sqr(r, ro, a, ao, n)

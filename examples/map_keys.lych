@@ -13,7 +13,7 @@ struct Pair {
 }
 
 // How many cells hang together with the one at x, y.
-fn area(rows []str, x int, y int) int {
+fn area(rows []str, x, y int) int {
 	seen := {Cell{x: x, y: y}: true}
 	todo := keys(seen)
 	while len(todo) > 0 {
@@ -30,7 +30,7 @@ fn area(rows []str, x int, y int) int {
 }
 
 // The ways from one corner of a grid to the other, each computed once.
-fn ways(x int, y int, memo map[Cell]int) int {
+fn ways(x, y int, memo map[Cell]int) int {
 	if x == 0 || y == 0 { return 1 }
 	if n := memo[Cell{x: x, y: y}] { return n }
 	n := ways(x - 1, y, memo) + ways(x, y - 1, memo)
