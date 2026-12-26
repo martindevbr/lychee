@@ -196,6 +196,39 @@ test "a stack that ends in the filter" {
 	}
 }
 
+fn halved(b Box) int {
+	b.items = filter(b.items, x => x.n % 2 == 0)
+	return 0
+}
+
+fn stepped(b Box, k int, a int) int {
+	if k > 0 { return stepped(b, k - 1, a + 1) + k }
+	return halved(b)
+}
+
+// At each depth close to the end of the stack the list is the old one or the new one: the elements move only when
+// there is room for all that moving calls.
+test "a stack that ends anywhere in the filter" {
+	if os_name() == "wasm" { return }
+	for n in [6, 70] {
+		lo := 0
+		hi := 4000000
+		while hi - lo > 1 {
+			m := (lo + hi) / 2
+			b := Box{items: some(n)}
+			if (attempt(() => stepped(b, m, 0)) catch e { -1 }) == -1 { hi = m } else { lo = m }
+		}
+		old := map(some(n), x => x.n)
+		new := filter(old, k => k % 2 == 0)
+		for m in max(lo - 300, 0)..lo + 20 {
+			b := Box{items: some(n)}
+			attempt(() => stepped(b, m, 0)) catch e { -1 }
+			got := map(b.items, x => x.n)
+			assert got == old || got == new
+		}
+	}
+}
+
 test "on all processors" {
 	boxes := []
 	for i in 0..200 { append(boxes, Box{items: some(i % 70)}) }

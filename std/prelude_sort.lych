@@ -254,7 +254,7 @@ fn filter[T](xs []T, keep fn(T) bool) []T {
 fn __filter_own[T](xs []T, keep fn(T) bool, quiet bool) []T {
 	n := len(xs)
 	if !quiet || __ld(__addr(xs) - 8) & 4294967295 != 1 + __stamp() { return filter(xs, keep) }
-	if n > 62 { return __filter_long(xs, keep) }
+	if n > 62 || __ld(__addr(xs) + 8) > 124 { return __filter_long(xs, keep) }
 	bits := 0
 	for i, x in xs {
 		if keep(x) { bits = bits | (1 << i) }
@@ -274,7 +274,20 @@ fn __filter_own[T](xs []T, keep fn(T) bool, quiet bool) []T {
 
 fn __filter_long[T](xs []T, keep fn(T) bool) []T {
 	stays := make([]bool, 0)
-	for x in xs { append(stays, keep(x)) }
+	n := 0
+	for x in xs {
+		y := keep(x)
+		append(stays, y)
+		if y { n += 1 }
+	}
+	// Few elements must not keep the memory of many, which goes with the old list.
+	if n * 4 < __ld(__addr(xs) + 8) {
+		out := make([]T, 0)
+		for i, y in stays {
+			if y { append(out, xs[i]) }
+		}
+		return out
+	}
 	__os_stack()
 	to := 0
 	for i, y in stays {
