@@ -46,7 +46,7 @@ What can be tried on this page is tried on every change by [check_docs.lych](../
 - **Servers listen on IPv4 only**, and refuse request bodies sent with `Transfer-Encoding`.
 - **std/web sessions live in an encrypted cookie** unless a database is given: browsers keep about 4 KB per cookie, and an old cookie works until it ends.
 - **The HTTP client is HTTP/1.1 only**: no HTTP/2, no compression but gzip, no proxies, and no cookies kept between requests. A thread makes one request at a time.
-- **https on Linux needs TLS 1.3, with X25519 or P-256.** Servers that offer only TLS 1.2 fail with a clear error; SChannel on Windows also speaks TLS 1.2. Linux does not fetch missing intermediate certificates, and neither system checks revocation. See [LINUX.md](LINUX.md).
+- **https on Linux needs TLS 1.3, or 1.2 with ECDHE and AES-GCM or ChaCha20-Poly1305.** Servers that offer only CBC ciphers, the RSA key exchange or TLS 1.1 fail with a clear error. Linux does not fetch missing intermediate certificates (the error names the missing one), and neither system checks revocation. See [LINUX.md](LINUX.md).
 - **None of the cryptography has been audited** by an outside party. [SECURITY-REVIEW.md](SECURITY-REVIEW.md) says what the project checked itself.
 - **std/ai, std/mail and std/oauth have never met a real provider.** They were written after the public documents and tested against false servers that also answer wrongly. Try them with yours before you rely on them.
 - **Few protocols.** The library has HTTP, WebSockets and PostgreSQL. std/mail sends mail and does not receive any; std/net gives plain connections over TCP, TLS and UDP to build others on.

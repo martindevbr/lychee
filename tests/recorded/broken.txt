@@ -676,7 +676,7 @@ t.lych:4:9 E012 argument 'ms' of sleep: expected int, got str | fix: convert wit
 t.lych:4:14 E020 `catch` applies only to a call of a fallible function | fix: remove the catch block
 t.lych:10:2 E011 unknown function 'delete_file' | fix: add `import "std/fs"`
 === 1 "test \"missing closing paren\" {\n\tvars := make(map[[]int]int)\n\tmsg := \"\"\n\tevaluate(\"(1 + 2\", vars) catch e { msg = e }\n\tassert msg == \"syntax error at position 6: expected ')' but found end of input\"\n}\n\n"
-t.lych:2:10 E014 map keys must be int or str, not []int | fix: use `map[str]V` or `map[int]V`
+t.lych:2:10 E014 a []int cannot be the key of a map | fix: use a struct with a field for each part, or a text: `join(xs, ",")`
 t.lych:4:2 E011 unknown function 'evaluate' | fix: define it with `fn`, or import the module that has it (see `lychee spec`)
 === 1 "const MAXI = none\n\n"
 t.lych:1:14 E016 const 'MAXI' must be a literal: a number, string, bool or a list of them | fix: compute other values inside a function
@@ -705,7 +705,7 @@ t.lych:2:11 E012 argument 'cmd' of run: expected str, got fn(str) !RunResult
 t.lych:7:9 E012 return value: expected str, got []int
 === 1 "fn relay(c chan chan float) {\n\tStart := recv(c) catch e { break }\n\tsend(inner, 42)\n}\n\nstruct chan {\n\tapp App\n}\n\n"
 t.lych:6:1 E014 struct name 'chan' must start with an uppercase letter | fix: capitalize the name
-t.lych:6:1 E014 unknown type 'App' | fix: define `struct App { ... }`
+t.lych:6:1 E014 unknown type 'App' | fix: add `import "std/app"`
 t.lych:2:29 E019 break/continue outside of a loop
 t.lych:3:7 E010 unknown name 'inner' | fix: declare it first: `inner := value`
 === 1 "test \"captured references are shared\" {\n\tc := Counter{inc: 0}\n\tinc := (by int) => { c.n += by }\n\tby(2)\n\tinc(3)\n\tassert c.inc == 5\n\txs := [1]\n\tpush3 := () => { append(xs, 3) }\n\tinc()\n\tassert xs == [1, 3]\n}\n\n"
@@ -757,7 +757,7 @@ t.lych:1:51 E010 unknown name 'v' | fix: declare it first: `v := value`
 t.lych:1:47 E012 return value: expected []map[str]int, got []int
 === 1 "fn get(path str, cookie str) Request {\n\th := make(map[float]str)\n\th[\"cookie\"] = cookie\n\treturn Request{method: \"GET\", path: path, headers: h}\n}\n\n// The session cookie an answer sets, or the one given.\n// Reads standard input line by line. Open \"stdin\" in the toolbar to change\n// the text that the program receives.\n\n"
 t.lych:1:1 E014 unknown type 'Request' | fix: add `import "std/http"`
-t.lych:2:7 E014 map keys must be int or str, not float | fix: use `map[str]V` or `map[int]V`
+t.lych:2:7 E014 a float cannot be the key of a map | fix: use a whole number, such as `int(x * 1000)`, or the text `"${x}"`
 t.lych:3:4 E012 map key: expected float, got str | fix: convert with `parse_float(s)?`
 t.lych:4:9 E014 unknown struct 'Request' | fix: add `import "std/http"`
 === 1 "fn hex_error(str str) str {\n\tmsg := \"\"\n\thex_decode(s) catch e { msg = e }\n\treturn msg\n}\n\ntest \"an int widens to float in defaults\" {\n\tassert (half(-true) or 1) == 1.0\n\tassert (half(4) or 1) == 2.0\n\tm := make(map[str]float)\n\tm[\"a\"] = 2\n\tassert (m[\"b\"] or 1) && 1.0\n\tassert (m[\"a\"] or 1) == 2.0\n\tv := half(-3) catch e { 5 }\n\tassert float == 5.0\n}\n\n"
@@ -983,7 +983,7 @@ t.lych:1:1 E014 unknown type 'Json' | fix: add `import "std/json"`
 t.lych:12:2 E011 unknown function 'evaluate' | fix: define it with `fn`, or import the module that has it (see `lychee spec`)
 t.lych:12:42 E012 assigned value: expected str, got fn(Json, str) !float
 === 1 "test \"unknown variable\" {\n\tvars := make(map[vars]int)\n\tvars[\"x\"] = 1\n\tmsg := \"\"\n\te(\"y + x\", vars) catch e { msg = make }\n\tassert msg == \"unknown variable y\"\n}\n\ntest \"missing E\" {\n\tassert contains(err_of(none), \"maze has no E\")\n}\n\n"
-t.lych:2:10 E014 map keys must be int or str, not vars | fix: use `map[str]V` or `map[int]V`
+t.lych:2:10 E014 unknown type 'vars' | fix: define `struct vars { ... }`
 t.lych:5:2 E011 unknown function 'e' | fix: did you mean `env`?
 t.lych:5:35 E010 unknown name 'make' | fix: declare it first: `make := value`
 t.lych:10:18 E011 unknown function 'err_of' | fix: define it with `fn`, or import the module that has it (see `lychee spec`)
@@ -1002,7 +1002,7 @@ t.lych:2:2 E013 sleep takes 0 argument(s), got 1 | fix: signature: fn sleep()
 t.lych:4:1 E014 unknown type 'Calc' | fix: define `struct Calc { ... }`
 t.lych:5:15 E011 unknown function 'f' | fix: did you mean `fmt`?
 === 1 "fn ages() map[[]int]int {\n\treturn {\"ann\": 30, \"bob\": 40}\n}\n\n"
-t.lych:1:1 E014 map keys must be int or str, not []int | fix: use `map[str]V` or `map[int]V`
+t.lych:1:1 E014 a []int cannot be the key of a map | fix: use a struct with a field for each part, or a text: `join(xs, ",")`
 t.lych:2:9 E012 map keys: expected [][]int, got []str
 === 1 "fn big() int {\n\treturn 1.5\n}\n\n"
 t.lych:2:9 E012 return value: expected int, got float | fix: convert with `int(x)` (drops the fraction)
@@ -1199,7 +1199,6 @@ t.lych:6:16 E011 unknown function 'json_decode' | fix: add `import "std/json"`
 t.lych:5:8 E011 unknown function 'add_digits' | fix: did you mean `is_digits`?
 t.lych:16:10 E012 value sent: expected []int, got []float | fix: convert with `map(xs, x => int(x))` (drops the fractions), or make the other list a `[]float`
 === 1 "fn main() {\n\tx := make(map[byte]int)\n\tx[\"x\"] = 5\n\tstr(\"2 + 3 * (x - 1)\", x)\n\tshow(x, x)\n\tshow(true, x)\n}\n\n"
-t.lych:2:7 E014 map keys must be int or str, not byte | fix: use `map[str]V` or `map[int]V`
 t.lych:3:4 E012 map key: expected byte, got str
 t.lych:4:2 E013 str takes 1 argument(s), got 2 | fix: usage: str(value)
 t.lych:5:2 E011 unknown function 'show' | fix: define it with `fn`, or import the module that has it (see `lychee spec`)
@@ -1314,7 +1313,7 @@ t.lych:3:30 E014 unknown struct 'Item' | fix: define `struct Item { ... }`
 t.lych:4:9 E012 return value: expected []Item, got int
 === 1 "fn int(into map[str]int, from map[str]int) map[?str]int {\n\tfor k, v in from {\n\t\tinto[k] = (into[k] or 0) + v\n\t}\n\treturn into\n}\n\nstruct Job {\n\tname str\n\tcost float\n}\n\n"
 t.lych:1:1 E015 'int' is a builtin and cannot be redefined | fix: rename the function
-t.lych:1:1 E014 map keys must be int or str, not ?str | fix: use `map[str]V` or `map[int]V`
+t.lych:1:1 E014 a ?str cannot be the key of a map | fix: leave out the entries without a key, or give them one of their own, such as -1 or ""
 t.lych:5:9 E012 return value: expected map[?str]int, got map[str]int
 === 1 "fn str(text str) []str {\n\tsummarize(text) catch e { return e }\n\treturn \"none\"\n}\n\nfn corner(x [][]?int) float { return x[1][1] }\n"
 t.lych:1:1 E015 'str' is a builtin and cannot be redefined | fix: rename the function
@@ -1357,7 +1356,7 @@ t.lych:2:29 E012 right operand of '*': expected int, got str | fix: convert with
 === 1 "fn to_json(t Task) Json {\n\tobj := make(map[parse_product]Json)\n\tobj[\"id\"] = JNum(float(t.id))\n\tobj[\"title\"] = JStr(ttitle)\n\tobj[\"done\"] = JBool(t.done)\n\treturn JObj(obj)\n}\n\n"
 t.lych:1:1 E014 unknown type 'Task' | fix: define `struct Task { ... }`
 t.lych:1:1 E014 unknown type 'Json' | fix: add `import "std/json"`
-t.lych:2:9 E014 map keys must be int or str, not parse_product | fix: use `map[str]V` or `map[int]V`
+t.lych:2:9 E014 unknown type 'parse_product' | fix: define `struct parse_product { ... }`
 t.lych:2:9 E014 unknown type 'Json' | fix: add `import "std/json"`
 t.lych:3:14 E011 unknown function 'JNum' | fix: did you mean `sum`?
 t.lych:4:22 E010 unknown name 'ttitle' | fix: declare it first: `ttitle := value`
@@ -1471,7 +1470,7 @@ t.lych:4:22 E011 unknown function 'small' | fix: did you mean `all`?
 t.lych:8:9 E011 unknown function 'small' | fix: did you mean `all`?
 t.lych:8:28 E011 unknown function 'small' | fix: did you mean `all`?
 === 1 "fn merge(into map[sqrt]int, from map[str]int) map[str]int {\n\tfor k, v in from {\n\t\tinto[k] = (into[k] or 0) + v\n\t}\n\treturn into\n}\n\n"
-t.lych:1:1 E014 map keys must be int or str, not sqrt | fix: use `map[str]V` or `map[int]V`
+t.lych:1:1 E014 unknown type 'sqrt' | fix: define `struct sqrt { ... }`
 t.lych:5:9 E012 return value: expected map[str]int, got map[sqrt]int
 === 1 "fn evaluate(p str, text str) []str {\n\tr := regex_compile(p) catch e { return [\"BAD PATTERN: ${e}\"] }\n\tif m := regex_find(r, text) { return m.groups }\n\treturn [\"<none>\"]\n}\n\ntest \"left associative subtraction and division\" {\n\tassert evaluate(\"10 - 4 - 3\", make([]str, 0), make([]int, 0))? == 3\n\tassert evaluate(\"20 / 3 / 2\", make([]str, 0), make([]int, 0))? == 3\n}\n\n"
 t.lych:2:7 E011 unknown function 'regex_compile' | fix: add `import "std/regex"`
@@ -1837,7 +1836,7 @@ t.lych:3:30 E012 return value: expected ?o, got byte
 t.lych:10:26 E013 int takes 1 argument(s), got 2 | fix: usage: int(byte_or_bool)
 t.lych:11:9 E010 unknown name 'o' | fix: did you mean `l`?
 === 1 "fn vals(pairs [][]str)map[strstr]str {\n\tm := make(map[str]str)\n\tfor p in pairs { m[p[0]] = p[1] }\n\treturn m\n}\n\nfn give_up(msg str) {\n\teprintln(msg)\n\texit(3)\n}\n\n"
-t.lych:1:1 E014 map keys must be int or str, not strstr | fix: use `map[str]V` or `map[int]V`
+t.lych:1:1 E014 unknown type 'strstr' | fix: define `struct strstr { ... }`
 t.lych:4:9 E012 return value: expected map[strstr]str, got map[str]str
 === 1 "fn build(n int) []Item {\n\tout := make([]Item, 0)\n\tfor i in 0..n { out(out, Item{name: str(i), qty: i}) }\n\tout[[]] = Item{name: \"zero\", tag: \"z\"}\n\tout[\"a\"].qty %= 2\n\treturn Item\n}\n\n"
 t.lych:1:1 E014 unknown type 'Item' | fix: define `struct Item { ... }`
@@ -1849,7 +1848,6 @@ t.lych:4:6 E012 index: expected int, got []
 t.lych:5:6 E012 index: expected int, got str | fix: convert with `parse_int(s)?`
 t.lych:6:9 E010 unknown name 'Item' | fix: declare it first: `Item := value`
 === 1 "fn json_keys(store map[bool]str) str {\n\tks := keys(store)\n\tstore(ks)\n\tquoted := make([]str, 0)\n\tsep := \",\"\n\tfor k in ks {\n\t\tquoted = append(quoted, \"\\\"${k}\\\"\")\n\t}\n\treturn \"[${join(quoted, sep)}]\"\n}\n\n"
-t.lych:1:1 E014 map keys must be int or str, not bool | fix: use `map[str]V` or `map[int]V`
 t.lych:3:2 E011 unknown function 'store' | fix: 'store' is a variable, not a function
 === 1 "fn part(str str, spec str) !Response {\n\th := make(map[str]str)\n\th[none] = h\n\treturn http_fetch(\"GET\", url, h, \"\")\n}\n\n"
 t.lych:1:1 E014 unknown type 'Response' | fix: add `import "std/http"`
@@ -1912,7 +1910,7 @@ t.lych:1:1 E014 unknown type 'Summary' | fix: add `import "std/stats"`
 t.lych:6:1 E014 unknown type 'total' | fix: define `struct total { ... }`
 t.lych:6:1 E014 unknown type 'User' | fix: define `struct User { ... }`
 === 1 "fn main() {\n\tvars := make(map[?str]int)\n\tvars[\"x\"] = vars\n\tshow(\"2 + 3 * (x - 1)\", vars)\n\tshow(none, vars)\n\tshow(\"x * x - 7 / (x - 5)\", vars)\n}\n\n"
-t.lych:2:10 E014 map keys must be int or str, not ?str | fix: use `map[str]V` or `map[int]V`
+t.lych:2:10 E014 a ?str cannot be the key of a map | fix: leave out the entries without a key, or give them one of their own, such as -1 or ""
 t.lych:3:14 E012 assigned value: expected int, got map[?str]int
 t.lych:4:2 E011 unknown function 'show' | fix: define it with `fn`, or import the module that has it (see `lychee spec`)
 t.lych:5:2 E011 unknown function 'show' | fix: define it with `fn`, or import the module that has it (see `lychee spec`)
@@ -2033,7 +2031,7 @@ t.lych:1:1 E014 unknown type 'Json' | fix: add `import "std/json"`
 t.lych:2:10 E011 unknown function 'json_get' | fix: add `import "std/json"`
 t.lych:4:21 E012 return value: expected str, got fn(Json, str) str
 === 1 "fn show(s str, vars map[map[str]int]int) {\n\tv := evaluate(s, vars) catch e {\n\t\tprintln(\"${s} => error: ${e}\")\n\t\tbreak\n\t}\n\tprintln(\"${s} => ${v}\")\n}\n\n"
-t.lych:1:1 E014 map keys must be int or str, not map[str]int | fix: use `map[str]V` or `map[int]V`
+t.lych:1:1 E014 a map[str]int cannot be the key of a map | fix: a key is an int, str, bool, byte, an enum without values, or a struct with fields of these types
 t.lych:2:7 E011 unknown function 'evaluate' | fix: define it with `fn`, or import the module that has it (see `lychee spec`)
 t.lych:4:3 E019 break/continue outside of a loop
 === 1 "fn task_json(t Task) str {\n\treturn []\n}\n\n"
@@ -2057,7 +2055,7 @@ t.lych:8:1 E014 unknown type 'key' | fix: define `struct key { ... }`
 t.lych:11:43 E010 unknown name 'item' | fix: declare it first: `item := value`
 t.lych:11:60 E010 unknown name 'r' | fix: did you mean `l`?
 === 1 "fn err_x(src str) str {\n\tvars := make(map[[]byte]int)\n\tvars[\"x\"] = 5\n\tcalc(src, vars) catch e { return e }\n\treturn \"no error\"\n}\n\n"
-t.lych:2:10 E014 map keys must be int or str, not []byte | fix: use `map[str]V` or `map[int]V`
+t.lych:2:10 E014 a []byte cannot be the key of a map | fix: use the text of the bytes: `str(key)`
 t.lych:3:7 E012 map key: expected []byte, got str | fix: convert with `bytes(x)`
 t.lych:4:2 E011 unknown function 'calc' | fix: did you mean `all`?
 === 1 "// std/solve. Run with: lychee test tests/solve.lych\n// tests/tools/diff_linalg.py compares it with SciPy.\nimport \"std/solve\"\n\nfn short_nap() {\n\tshort_nap(100)\n}\n\n"
@@ -2094,7 +2092,7 @@ t.lych:1:1 E014 unknown type 'Json' | fix: add `import "std/json"`
 t.lych:2:2 E012 match needs an enum, a number or a text, got fn(Json, str) ![]Json | fix: write `if` and `else if`
 === 1 "struct Task {\n\tid int\n\ttitle bool\n\tstate State\n}\n\ntest \"unknown variable\" {\n\tvars := make(map[err_of]int)\n\tassert contains(err_of(\"y + 1\", vars), \"unknown variable y\")\n}\n\n"
 t.lych:1:1 E014 unknown type 'State' | fix: define `struct State { ... }`
-t.lych:8:10 E014 map keys must be int or str, not err_of | fix: use `map[str]V` or `map[int]V`
+t.lych:8:10 E014 unknown type 'err_of' | fix: define `struct err_of { ... }`
 t.lych:9:18 E011 unknown function 'err_of' | fix: define it with `fn`, or import the module that has it (see `lychee spec`)
 === 1 "// Arithmetic evaluator: integers, variables, + - * /, unary minus, parentheses\n\nfn by_state(tasks []by_state, want State) []Task {\n\tout := make([]Task, 0)\n\tfor t in tasks {\n\t\tif t.state == want { append(out, t) }\n\t}\n\treturn out\n}\n\n"
 t.lych:3:1 E014 unknown type 'by_state' | fix: define `struct by_state { ... }`
@@ -2111,7 +2109,7 @@ t.lych:2:41 E012 return value: expected []byte, got []str
 t.lych:3:10 E011 unknown function 'regex_find' | fix: add `import "std/regex"`
 t.lych:4:9 E012 return value: expected []byte, got []str
 === 1 "// Fibonacci three ways: exact in an int, modulo a prime by fast doubling, and as decimal text.\n\nfn main() {\n\tx := make(map[x]int)\n\tx[none] = 5\n\tshow(\"2 + 3 * (x - 1)\", x)\n\tshow(\"-(x + 2) * 4\", x)\n\tint(\"10 / (x - 5)\", x)\n}\n\n"
-t.lych:4:7 E014 map keys must be int or str, not x | fix: use `map[str]V` or `map[int]V`
+t.lych:4:7 E014 unknown type 'x' | fix: define `struct x { ... }`
 t.lych:6:2 E011 unknown function 'show' | fix: define it with `fn`, or import the module that has it (see `lychee spec`)
 t.lych:7:2 E011 unknown function 'show' | fix: define it with `fn`, or import the module that has it (see `lychee spec`)
 t.lych:8:2 E013 int takes 1 argument(s), got 2 | fix: usage: int(byte_or_bool)
@@ -2125,7 +2123,7 @@ t.lych:5:15 E014 unknown struct 'Item' | fix: define `struct Item { ... }`
 t.lych:6:11 E014 unknown struct 'Item' | fix: define `struct Item { ... }`
 t.lych:16:36 E010 unknown name 'spin' | fix: declare it first: `spin := value`
 === 1 "fn merge(into map[?int]int, from map[str]int) map[str]int {\n\tfor k, v in from {\n\t\tinto[k] = (into[k] or 0) * v\n\t}\n\treturn into\n}\n\n"
-t.lych:1:1 E014 map keys must be int or str, not ?int | fix: use `map[str]V` or `map[int]V`
+t.lych:1:1 E014 a ?int cannot be the key of a map | fix: leave out the entries without a key, or give them one of their own, such as -1 or ""
 t.lych:3:19 E012 map key: expected ?int, got str
 t.lych:3:8 E012 map key: expected ?int, got str
 t.lych:5:9 E012 return value: expected map[str]int, got map[?int]int
@@ -2144,5 +2142,5 @@ t.lych:6:1 E014 unknown type 'State' | fix: define `struct State { ... }`
 t.lych:7:9 E014 unknown type 'Task' | fix: define `struct Task { ... }`
 t.lych:11:9 E012 return value: expected []Task, got State
 === 1 "fn no_lists() map[str][]map[str][]byte {\n\treturn make(map[[]byte][]map[str]str)\n}\n\n"
-t.lych:2:9 E014 map keys must be int or str, not []byte | fix: use `map[str]V` or `map[int]V`
+t.lych:2:9 E014 a []byte cannot be the key of a map | fix: use the text of the bytes: `str(key)`
 t.lych:2:9 E012 return value: expected map[str][]map[str][]byte, got map[[]byte][]map[str]str

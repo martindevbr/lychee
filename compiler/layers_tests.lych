@@ -30,6 +30,8 @@ test "a package uses only those below it" {
 			seen[name] = true
 			for l in prog.scopes[f].links {
 				to := check.package(prog, l.file)
+				// The page that std/app sends is in the app for a phone too.
+				if ends_with(l.path, "std/app_files") { continue }
 				if to < 0 {
 					append(wrong, "${file} uses ${l.path}, which is in no package")
 				} else if to != own && (order[paths.px_base(prog.packages[to].path)] or 0) >= (order[name] or 0) {

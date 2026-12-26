@@ -221,6 +221,8 @@ fn ck_stmt(c Ck, s US) tree.TS {
 			e := ck_expr(c, u)
 			ck_want(c, e, tree.TY_STR, "error message")
 			if !c.fallible { error(c, pos, "E021", "`fail` needs a fallible function", "mark the return type with '!': `fn f() !int`") }
+			// What a server of std/app may show to its user (std/app_serve).
+			if has(c.sigs, "__app_own") && !trusted(c) { e = te_call("__app_own", [e], tree.TY_STR, pos) }
 			return tree.TS{k: tree.TsFail(e), pos: pos}
 		}
 		UsBreak {

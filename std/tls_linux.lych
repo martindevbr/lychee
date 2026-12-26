@@ -1,22 +1,31 @@
-// TLS 1.3 client for std/net and std/http_client on Linux, written in Lychee (RFC 8446): the
-// state of a connection, records and data. Loaded as std/tls when building for Linux. Key exchange X25519, or P-256 for servers that ask for it; ciphers
-// TLS_CHACHA20_POLY1305_SHA256 and TLS_AES_128_GCM_SHA256; the server's chain is checked against the system's roots
+// TLS client (1.3, and 1.2 for older servers) for std/net and std/http_client on Linux, written in Lychee (RFC 8446): the
+// state of a connection, records and data. Loaded as std/tls when building for Linux. Key exchange X25519, or P-256 and
+// P-384 for servers that ask for it; ciphers ChaCha20-Poly1305 and AES-GCM; the server's chain is checked against the system's roots
 // (/etc/ssl/certs and the other usual places, or the file named by SSL_CERT_FILE), with
-// the host name and the validity dates. The handshake is in std/tls_client.
+// the host name and the validity dates. The handshake is in std/tls_client, all of TLS 1.2 in std/tls12.
 
 import "std/crypto"
 import "std/tls13"
 import "std/x509"
+import "std/tls12"
 import "std/tls_client"
 
 struct TlsState {
 	on bool
 	host str
 	alpn str
-	// 0x1301 (AES-128-GCM) or 0x1303 (ChaCha20-Poly1305).
+	// 0x1301 (AES-128-GCM) or 0x1303 (ChaCha20-Poly1305); from 0xc000 on, one of TLS 1.2.
 	suite int
-	// Of the key exchange: 0x001d (X25519) or 0x0017 (P-256).
+	// Of the key exchange: 0x001d (X25519), 0x0017 (P-256) or 0x0018 (P-384).
 	group int
+	// TLS 1.2. A change_cipher_spec has come; the next record has to be one.
+	old bool
+	ccs bool
+	wants_ccs bool
+	// The server has said that it does not know the name.
+	warned bool
+	// It asked for a certificate of the client, and got none.
+	asked bool
 	wsecret []byte
 	wkey []byte
 	wiv []byte
@@ -87,22 +96,21 @@ fn __cleanup_tls() {
 
 // Installs traffic keys from a secret, for writing or for reading.
 fn __tls_keys(t TlsState, secret []byte, write bool) {
-	klen := 32
-	if t.suite == 0x1301 { klen = 16 }
-	key := __tls_label(secret, "key", [], klen)
-	iv := __tls_label(secret, "iv", [], 12)
+	if write { t.wsecret = secret } else { t.rsecret = secret }
+	__tls_install(t, __tls_label(secret, "key", [], __ts_key_size(t.suite)), __tls_label(secret, "iv", [], 12), write)
+}
+
+fn __tls_install(t TlsState, key []byte, iv []byte, write bool) {
 	if write {
-		t.wsecret = secret
 		t.wkey = key
 		t.wiv = iv
 		t.wseq = 0
-		if t.suite == 0x1301 { t.wg = __gcm_key(key) }
+		if __ts_aes(t.suite) { t.wg = __gcm_key(key) }
 	} else {
-		t.rsecret = secret
 		t.rkey = key
 		t.riv = iv
 		t.rseq = 0
-		if t.suite == 0x1301 { t.rg = __gcm_key(key) }
+		if __ts_aes(t.suite) { t.rg = __gcm_key(key) }
 	}
 }
 
@@ -130,6 +138,7 @@ fn __tls_write(t TlsState, sock int, kind int, data []byte) bool {
 		append(rec, data...)
 		return __send_raw(sock, __buf(__addr(rec)), len(rec))
 	}
+	if t.old { return __tls12_write(t, sock, kind, data) }
 	inner := make([]byte, len(data) + 1)
 	__copy(__buf(__addr(inner)), __buf(__addr(data)), len(data))
 	inner[len(data)] = byte(kind)
@@ -197,11 +206,14 @@ fn __tls_unseal(t TlsState, kind []int) !int {
 	t.epos = at + 5 + n
 	kind[0] = outer
 	kind[1] = at
+	// The version of a record means nothing in TLS 1.3; in 1.2 it is the one agreed on.
+	if t.old && t.enc[at + 2] != 3 { __tls_bad(t, 70, "unexpected record")? }
 	if outer == 20 {
-		// change_cipher_spec, one byte 1, means nothing and may come until the server's Finished.
-		if t.done || n != 1 || t.enc[at + 5] != 1 { __tls_bad(t, 10, "unexpected record")? }
+		// change_cipher_spec, one byte 1, means nothing in TLS 1.3 and may come until the server's Finished.
+		if t.done || (t.old && len(t.rkey) > 0) || n != 1 || t.enc[at + 5] != 1 { __tls_bad(t, 10, "unexpected record")? }
 		return n
 	}
+	if t.old && len(t.rkey) > 0 { return __tls12_unseal(t, kind, at, n) }
 	if (len(t.rkey) == 0) == (outer == 23) { __tls_bad(t, 10, "unexpected record")? }
 	if len(t.rkey) == 0 { return n }
 	nonce := __tls_nonce(t.riv, t.rseq)
@@ -209,7 +221,7 @@ fn __tls_unseal(t TlsState, kind []int) !int {
 	t.alert = 20
 	if n < 16 { fail "message too short" }
 	end := n - 16
-	if !__tls_aead_open(t.rg, t.rkey, nonce, __buf(__addr(t.enc)) + at, end) { fail "message authentication failed" }
+	if !__tls_aead_open(t.rg, t.rkey, nonce, __buf(__addr(t.enc)) + at, 5, __buf(__addr(t.enc)) + at + 5, end) { fail "message authentication failed" }
 	if end > 16385 { __tls_bad(t, 22, "record too long")? }
 	// The real type is the last byte that is not zero padding.
 	while end > 0 && t.enc[at + 4 + end] == 0 { end -= 1 }
@@ -231,7 +243,12 @@ fn __tls_send(t TlsState, sock int, p int, n int) bool {
 	done := 0
 	while done < n {
 		// One AES key protects 2^24.5 records (RFC 8446, section 5.5): a KeyUpdate changes it.
-		if t.wseq >= 1 << 24 && !__tls_rekey(t, sock) { return false }
+		// TLS 1.2 has nothing like it: there a connection ends after 2^32, 64 TB.
+		if t.old {
+			if t.wseq >= 1 << 32 { return false }
+		} else if t.wseq >= 1 << 24 && !__tls_rekey(t, sock) {
+			return false
+		}
 		m := min(n - done, 16384)
 		if !__tls_write(t, sock, 23, __ts_bytes(p + done, m)) { return false }
 		done += m
@@ -258,6 +275,7 @@ fn __tls_recv(t TlsState, sock int, out []byte) int {
 
 fn __tls_data(t TlsState, sock int, out []byte) int {
 	kind := make([]int, 2)
+	quiet := 0
 	while true {
 		t.alert = 0
 		r := __tls_next(t, sock)
@@ -266,6 +284,9 @@ fn __tls_data(t TlsState, sock int, out []byte) int {
 		n := __tls_unseal(t, kind) catch e { return -1 }
 		k := kind[0]
 		t.alert = 10
+		// Records without data, as in __ts_op: not without end.
+		if quiet == 32 && (k != 23 || n == 0) { return -1 }
+		quiet += 1
 		// Nothing comes between the pieces of a handshake message.
 		if k != 22 && len(t.hs) > 0 { return -1 }
 		if k == 23 {
@@ -284,6 +305,11 @@ fn __tls_data(t TlsState, sock int, out []byte) int {
 		}
 		if k == 22 {
 			if len(data) == 0 || len(t.hs) + len(data) > __TLS_MESSAGE { return -1 }
+			if t.old {
+				// A HelloRequest asks for a second handshake: no_renegotiation.
+				if data[0] == 0 { t.alert = 100 }
+				return -1
+			}
 			append(t.hs, data...)
 			while len(t.hs) >= 4 {
 				n := (t.hs[1] << 16) | (t.hs[2] << 8) | t.hs[3]
@@ -327,9 +353,13 @@ fn __tls_share(t TlsState) int {
 	__st(b, 1)
 	__st(b + 8, t.suite)
 	__st(b + 1984, 1)
-	__ts_keys(b, __TS_W, t.wsecret)
+	__ts_install(b, __TS_W, t.wkey, t.wiv)
 	__st(b + __TS_W, t.wseq)
-	__ts_keys(b, __TS_R, t.rsecret)
+	__ts_install(b, __TS_R, t.rkey, t.riv)
+	if !t.old {
+		__copy(b + __TS_W + 24, __cr_p(t.wsecret), 32)
+		__copy(b + __TS_R + 24, __cr_p(t.rsecret), 32)
+	}
 	__st(b + __TS_R, t.rseq)
 	n := len(t.enc) - t.epos
 	size := max(n, 32752)

@@ -228,6 +228,7 @@ fn __cyc_empty(s int, p int, c int) {
 		if buf != p + 24 { __rawfree(buf) }
 	} else {
 		if __ld(p + 48) == 1 { __free_items(__ld(p + 8), __ld(p + 64)) }
+		if __keyed() && __ld(p + 48) > 1 { __key_free(p) }
 		for k in 0..len { __cyc_drop(s, __ld(__ld(p + 16) + k * 8), c) }
 		__map_arrays(p)
 		__map_table(p)

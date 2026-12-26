@@ -148,7 +148,7 @@ fn xr_store(r XrMachine, i XdInst) {
 			_store_bits(m, k + 1, v >> (32 - shift), 0xFFFFFFFF >> (32 - shift))
 		}
 		if addr > m.top { m.top = addr }
-		if r.both { core_stack(r, addr) } else { rm_stack(m, m.x[1], addr) }
+		if r.both || r.inner != 0 { core_stack(r, addr) } else { rm_stack(m, m.x[1], addr) }
 	} else if addr >= RM_DEVICES && addr < RM_DEVICES + 0x100000 && shift == 0 && i.op == XD_S32I {
 		_device_write(m, addr, v)
 	} else {

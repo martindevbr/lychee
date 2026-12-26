@@ -326,9 +326,15 @@ fn __thread_free(t int) {
 // At the end of a thread that has started others.
 fn __threads_left() {
 	__threads_over()
-	for i in 1..__nkids + 1 {
+	while __nkids > 0 {
 		p := __salloc(16)
-		__st(p + 8, __ld(__kids + i * 16 + 16))
+		// On a chip, a call for memory may have found some of them over.
+		if __nkids == 0 {
+			__sfree(p)
+			break
+		}
+		__st(p + 8, __ld(__kids + __nkids * 16 + 16))
+		__nkids = __nkids - 1
 		__thread_orphan(p)
 	}
 }

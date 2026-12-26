@@ -57,13 +57,19 @@ fn __tls_is_retry(m []byte) bool {
 }
 
 // A new key for one key exchange, private and public: X25519 for the group 0x001d, P-256 for
-// 0x0017.
+// 0x0017, P-384 for 0x0018.
 fn __tls_pair(group int) [][]byte {
 	while true {
-		priv := random_bytes(32)
+		curve := "P-256"
+		size := 32
+		if group == 0x0018 {
+			curve = "P-384"
+			size = 48
+		}
+		priv := random_bytes(size)
 		if group == 0x001d { return [priv, x25519_base(priv)] }
-		// Almost every number of 32 bytes is a key.
-		pub := ecdsa_public("P-256", priv) or []
+		// Almost every number of this size is a key.
+		pub := ecdsa_public(curve, priv) or []
 		if len(pub) > 0 { return [priv, pub] }
 	}
 }
@@ -76,6 +82,8 @@ fn __tls_shared(group int, priv []byte, key []byte) []byte {
 	if group == 0x001d {
 		shared = x25519(priv, key)
 		if __cr_same(shared, make([]byte, 32)) { shared = [] }
+	} else if group == 0x0018 {
+		shared = ecdh("P-384", priv, key) or []
 	} else {
 		shared = ecdh("P-256", priv, key) or []
 	}

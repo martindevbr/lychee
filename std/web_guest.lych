@@ -72,6 +72,7 @@ fn guest_send[S](g Guest[S], req Request) Response {
 	}
 	g.at = q.path
 	if q.query != "" { g.at = "${q.path}?${q.query}" }
+	__http_unsaid()
 	r := g.handle(q, g.state) catch e { __http_failed(q, e) }
 	for k, v in r.headers {
 		if lower(k) == "set-cookie" {

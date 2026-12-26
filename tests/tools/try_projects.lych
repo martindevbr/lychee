@@ -1,6 +1,6 @@
 // What a new user does first, against the given compiler.
 //
-//     lychee run tests/tools/try_projects.lych [--lychee PATH] site api cli worker    `lychee new` of
+//     lychee run tests/tools/try_projects.lych [--lychee PATH] app site api cli worker    `lychee new` of
 //                                            each template, which then checks and passes its tests
 //     lychee run tests/tools/try_projects.lych [--lychee PATH] server    examples/api.lych, asked over HTTP
 import "../../tools/kit.lych"
@@ -16,6 +16,7 @@ struct Opts { what []str  lychee ?str }
 fn template(lychee str, name str, dir str) ! {
 	place := "${dir}/new-${name}"
 	steps := [["new", name, place], ["check", "main.lych"], ["test", "main.lych"]]
+	if name == "app" { steps = [steps[0], ["test", "server.lych"], ["test", "page/page.lych"], ["build", "--target", "wasm", "page/page.lych"]] }
 	for k, step in steps {
 		cwd := place
 		if k == 0 { cwd = dir }

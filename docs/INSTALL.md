@@ -59,7 +59,7 @@ lychee spec                        print the language specification
 lychee spec http csv               how to use modules
 lychee mcp                         the compiler as tools for a coding agent
 lychee lsp                         language server for editors
-lychee new api myapi               start a project: site, api, cli or worker
+lychee new api myapi               start a project: app, site, api, cli or worker
 lychee upgrade                     replace lychee with the latest release
 ```
 

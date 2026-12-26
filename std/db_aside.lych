@@ -15,6 +15,23 @@ fn db_snapshot[T](db Db, f fn() !T) !T {
 	return v
 }
 
+// Until it is turned off, every write of any database in this thread fails, however the program comes to it, and so does
+// what would let somebody else write: for
+// std/app, whose live questions ask again and again. It uses the rule of requests (std/db_request), which another
+// server does not have in the thread of app_serve.
+fn __db_only_reads(on bool) {
+	__db_rule = none
+	// With 3 whatever goes outside is a runtime error (__outside): a thread, a message, a file, the network.
+	__fx = 3 * int(on)
+	if on { __db_rule = DbRule{read: __db_may_read, write: __db_no_write} }
+}
+
+fn __db_may_read(db Db) ! { }
+
+fn __db_no_write(db Db) ! {
+	fail "db: this function writes to ${db.path}, and a live question only reads: call it with app_do, app_then, app_ask or app_later"
+}
+
 fn __db_snapped(db Db, depth int) bool {
 	same := db.depth == depth
 	if !same && depth == 0 { db_rollback(db) }

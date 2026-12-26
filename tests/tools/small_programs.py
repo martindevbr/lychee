@@ -46,7 +46,7 @@ SIZES = [
     # 25 December 2026: 0.1 KB for what connections have begun when threads change at rest, and 1.5 KB for the
     # records of threads that nobody waits for and for the requests that have arrived when a server ends. 0.3 KB more on
     # Windows for the stack that runs full again after `attempt` caught it.
-    ("examples/server.lych", {"linux": 142200, "windows": 141312}),
+    ("examples/server.lych", {"linux": 142800, "windows": 141400}),
     ("examples/notes.lych", {"linux": 200000, "windows": 197500}),
 ]
 
