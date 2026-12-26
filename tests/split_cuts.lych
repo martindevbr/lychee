@@ -136,3 +136,129 @@ test "rows, in loops, function literals and with a text that changes" {
 	}
 	assert sum == 6099
 }
+
+// Slices of the list, joined again and by themselves.
+fn rest(s str, a int, b int) str {
+	p := split(s, ", ")
+	return join(p[a..b], ", ")
+}
+fn rest_plain(s str, a int, b int) str { return join(kept(s, ", ")[a..b], ", ") }
+fn tail(s str, a int) str {
+	p := split(s, ", ")
+	head := p[0]
+	return head + ":" + join(p[a..], ", ")
+}
+fn other_sep(s str, a int, b int) str {
+	p := split(s, ", ")
+	return join(p[a..b], "+")
+}
+fn some_of(s str, a int, b int) []str {
+	p := split(s, ", ")
+	return p[a..b]
+}
+fn parents(s str) []str {
+	p := split(s, "/")
+	out := []
+	for i in 0..len(p) { append(out, join(p[..i + 1], "/")) }
+	return out
+}
+
+test "slices of the pieces" {
+	for s in ["", "a", "a, b, , c", ", ", repeat("word, ", 30)] {
+		want := kept(s, ", ")
+		for a in 0..len(want) + 1 {
+			for b in a..len(want) + 1 {
+				assert rest(s, a, b) == rest_plain(s, a, b) && some_of(s, a, b) == want[a..b] && other_sep(s, a, b) == join(want[a..b], "+")
+			}
+			assert tail(s, a) == want[0] + ":" + join(want[a..], ", ")
+		}
+	}
+	for r in [[-1, 1], [0, 4], [2, 1], [4, 4]] {
+		for f in [() => rest("a, b, c", r[0], r[1]), () => join(some_of("a, b, c", r[0], r[1]), ".")] {
+			got := attempt(() => f()) catch e { str(e) }
+			assert contains(got, "slice out of range") && contains(got, "split_cuts.lych:")
+		}
+	}
+	assert parents("/usr/share/lib") == ["", "/usr", "/usr/share", "/usr/share/lib"]
+}
+
+// Loops over the pieces: read where they are, or as a text.
+fn total(s str) !int {
+	p := split(s, ",")
+	t := 0
+	for i, w in p {
+		if w == "skip" || len(w) == 0 { continue }
+		if w == "end" { break }
+		t += parse_int(w)? * (i + 1)
+	}
+	return t * 100 + len(p)
+}
+fn texts(s str) str {
+	p := split(s, ",")
+	out := ""
+	for i, w in p {
+		if w == "b" { continue }
+		out += "${i}${w};"
+	}
+	return out
+}
+fn renamed(s str) str {
+	p := split(s, ",")
+	out := ""
+	for w in p {
+		if len(w) > 1 { w = w[..1] }
+		out += w
+	}
+	return out
+}
+fn jumping(s str) str {
+	p := split(s, ",")
+	out := ""
+	for i, w in p {
+		i += 1
+		out += "${i}${w}"
+	}
+	return out
+}
+fn count_b(s str) int {
+	p := split(s, ",")
+	n := 0
+	for i, w in p {
+		i += 1
+		if w == "b" { n += 1 }
+	}
+	return n
+}
+fn count_x(s str) int {
+	p := split(s, ",")
+	n := 0
+	for w in p {
+		if w == "a" { w = "x" }
+		if w == "x" { n += 1 }
+	}
+	return n
+}
+fn later(s str) []fn() str {
+	p := split(s, ",")
+	out := []
+	for w in p { append(out, () => w + "!") }
+	return out
+}
+fn twice(s str) str {
+	p := split(s, ",")
+	out := ""
+	for a in p {
+		for b in p { out += a + b }
+	}
+	return out
+}
+
+fn fails(f fn() !int) str { return str(f() catch e { return str(e) }) }
+
+test "loops over the pieces" {
+	assert total("5,skip,,7,end,x")? == 3306 && total("")? == 1
+	assert fails(() => total("5,x")) == "not a number: 'x'"
+	assert texts("a,b,,c") == "0a;2;3c;" && renamed("abc,d,") == "ad" && jumping("a,b,c") == "1a3c" && twice("a,b") == "aaabbabb"
+	assert count_b("a,b,c,b") == 0 && count_b("b,a,b") == 2 && count_x("a,b,x") == 2
+	assert join(map(later("a,b"), f => f()), "") == "a!b!"
+}
