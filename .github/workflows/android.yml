@@ -1,7 +1,7 @@
 name: Android
 
 # An app that `lychee build --target android` wrote, on emulators: the tools of Android read it, the
-# system installs it, and tests/tools/android.lych uses it. By hand, or by a push to a branch android/...
+# system installs it, and tests/tools/android*.lych use them. By hand, or by a push to a branch android/...
 on:
   workflow_dispatch:
   push:
@@ -17,13 +17,14 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        # the oldest whose own browser view knows what WebAssembly from Lychee needs, and the newest
-        api: [33, 36]
+        # Android 7 and 10, whose images have an old browser view, so that the app can only say so; 13 and 16
+        api: [24, 29, 33, 36]
     env:
       LYCHEE_HOST: 127.0.0.1
       # avdmanager and the emulator look in different places without it
       ANDROID_AVD_HOME: /home/runner/.android/avd
       LYCHEE_ANDROID_KEY: ${{ github.workspace }}/target/trial.key
+      LYCHEE_UPLOAD_KEY: ${{ github.workspace }}/target/upload.key
     steps:
       - uses: actions/checkout@v4
       - uses: ./.github/actions/seed
@@ -40,6 +41,22 @@ jobs:
           "$T/aapt2" dump resources target/trial.apk
           unzip -o -q target/trial.apk classes.dex -d target
           "$T/dexdump" -d target/classes.dex | tail -40
+      # The program with which Google Play makes the APKs, and the check of a JAR's signature by Java
+      - name: A bundle for Google Play
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -e
+          target/release/lychee build --target android tests/android/app.lych -o target/trial.aab
+          jarsigner -verify -verbose -certs target/trial.aab | tail -30
+          jarsigner -verify target/trial.aab | grep "jar verified"
+          gh release download 1.18.3 -R google/bundletool -p 'bundletool-all-*.jar' -O target/bundletool.jar
+          java -jar target/bundletool.jar validate --bundle target/trial.aab
+          java -jar target/bundletool.jar dump manifest --bundle target/trial.aab
+          java -jar target/bundletool.jar dump resources --bundle target/trial.aab --values
+          keytool -genkeypair -keystore target/play.jks -storepass trial-trial -alias play -keyalg RSA -keysize 2048 -dname CN=Play
+          java -jar target/bundletool.jar build-apks --mode=universal --bundle target/trial.aab --output target/trial.apks --ks target/play.jks --ks-pass pass:trial-trial --ks-key-alias play
+          unzip -o -q target/trial.apks universal.apk -d target
       - name: An emulator
         run: |
           set -e
@@ -62,6 +79,11 @@ jobs:
           exit 1
       - name: The app
         run: target/release/lychee run tests/tools/android.lych target/release/lychee target/trial
+      # The older images have a browser view that cannot run it
+      - name: A server, its page and its app
+        if: ${{ !cancelled() && matrix.api >= 33 }}
+        timeout-minutes: 12
+        run: target/release/lychee run tests/tools/android_shopping.lych target/release/lychee target/shopping
       - name: What it wrote
         if: always()
         timeout-minutes: 1
@@ -77,3 +99,6 @@ jobs:
             target/trial/*.png
             target/trial/log.txt
             target/trial/trial.apk
+            target/shopping/*.png
+            target/shopping/*.txt
+            target/shopping/screen.xml
