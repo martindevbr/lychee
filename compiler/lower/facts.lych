@@ -28,12 +28,26 @@ fn reach_expr(r LwReach, e tree.TE) {
 	if i >= 0 { append(r.work, i) }
 	match e.k {
 		TeCall(_, args) {
-			if r.longer && name == "__map_set" && onto_map(args) != none { append(r.work, r.index["__onto"]) }
+			if r.longer && name == "__map_set" && onto_map(args) != none { append(r.work, r.index[onto_routine(args[2])]) }
 		}
 		else { r.valued[i] = true }
 	}
-	// Lowering calls the second where the list takes the reference over.
-	if name == "__putr" { append(r.work, r.index["__putm"]) }
+	for n in tree.comes_with(name) { append(r.work, r.index[n]) }
+}
+
+// Appends to r.work what one body needs.
+fn _gather(r LwReach, body []tree.TS) {
+	r.listed = false
+	r.grown = 0
+	r.handed = []
+	tree.walk(r, body, onto_stmt, reach_expr)
+}
+
+// The functions that lowering looks up for one body, by their numbers in `index`.
+fn needs(index map[str]int, body []tree.TS) []int {
+	r := LwReach{index: index, work: [], handed: [], valued: {}, longer: true}
+	_gather(r, body)
+	return r.work
 }
 
 // Marks the functions the program can reach from its entry point.
@@ -64,17 +78,11 @@ fn reachable(cx Cx) []bool {
 			continue
 		}
 		from := len(r.work)
-		r.listed = false
-		r.grown = 0
-		r.handed = []
-		tree.walk(r, cx.prog.funcs[i].body, onto_stmt, reach_expr)
+		_gather(r, cx.prog.funcs[i].body)
 		if any(r.work[from..], x => contains(asked, x)) {
 			only_here(here, cx.prog.keyed, cx.prog.funcs[i].body)
 			while len(r.work) > from { pop(r.work) }
-			r.listed = false
-			r.grown = 0
-			r.handed = []
-			tree.walk(r, cx.prog.funcs[i].body, onto_stmt, reach_expr)
+			_gather(r, cx.prog.funcs[i].body)
 		}
 		cx.named[i] = r.work[from..]
 		cx.listed[i] = r.listed
@@ -221,6 +229,7 @@ fn summarize(cx Cx) {
 		append(cx.own, own)
 		if flags & LF_MUTATOR != 0 {
 			append(cx.resizes, true)
+			append(cx.cuts, false)
 			append(cx.drops, flags & LF_DROPS != 0)
 			append(calls, [])
 			append(writes, [])
@@ -230,6 +239,7 @@ fn summarize(cx Cx) {
 		}
 		fx := effects(cx, f.body, own, -1)
 		append(cx.resizes, fx.unknown || fx.direct)
+		append(cx.cuts, fx.unknown || flags & LF_CUTS != 0)
 		append(cx.drops, fx.unknown || fx.drops)
 		append(calls, fx.calls)
 		if fx.unknown { append(writes, none) } else { append(writes, fx.sets) }
@@ -252,6 +262,10 @@ fn summarize(cx Cx) {
 			for c in calls[i] {
 				if cx.resizes[c] && !cx.resizes[i] {
 					cx.resizes[i] = true
+					changed = true
+				}
+				if cx.cuts[c] && !cx.cuts[i] {
+					cx.cuts[i] = true
 					changed = true
 				}
 				if cx.drops[c] && !cx.drops[i] {

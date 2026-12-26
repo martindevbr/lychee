@@ -261,6 +261,24 @@ fn __key_words(of int) int {
 	return p
 }
 
+// `walked` is what __key_words gave, or the map itself (__map_walk in std/prelude_maps.lych): the number of keys, and the
+// address of the words of key i.
+fn __key_many(walked int, w int) int {
+	if __tid(walked) == 2 { return __ld(walked) }
+	return __ld(walked) / w
+}
+
+fn __key_at(walked int, i int, w int) int {
+	if __tid(walked) == 2 { return __ld(walked + 8) + i * w * 8 }
+	return __ld(walked + 16) + i * w * 8
+}
+
+fn __key_val(m int, i int) int {
+	v := __ld(__ld(m + 16) + i * 8)
+	if __ld(m + 56) != 0 { __inc(v) }
+	return v
+}
+
 // ---- text form, and copies for other threads ----
 
 // The text of a key from its words, the first at at[0], which goes on behind them; its descriptor stands at place i

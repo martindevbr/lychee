@@ -324,7 +324,10 @@ fn irt_build(path str, linux bool) ![]byte {
 	mode := load.BUILD
 	if linux { mode += load.LINUX }
 	if linux && load.on_arm() {
-		arm := irt_lower(load.load(path, mode + load.ARM, "std"))?
+		mode += load.ARM
+		if load.on_mac() { mode += load.MAC }
+		arm := irt_lower(load.load(path, mode, "std"))?
+		if load.on_mac() { return arm64.mo_file(arm64.generate(arm64.prepare(arm, lower.program(arm)), false).out) }
 		return arm64.build(arm64.generate(arm64.prepare(arm, lower.program(arm)), false).out)
 	}
 	cx := irt_lower(load.load(path, mode, "std"))?

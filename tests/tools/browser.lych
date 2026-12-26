@@ -101,7 +101,8 @@ fn tab_js(t Tab, code str) !str {
 
 // Waits until the JavaScript gives true. An error is a "not yet" too: a page that loads again has no body for a moment.
 fn tab_until(t Tab, code str) ! {
-	end := time_ms() + 10000
+	// Longer than a page of std/app may take to try again: 20 seconds after a server that was away.
+	end := time_ms() + 30000
 	why := ""
 	while true {
 		got := tab_js(t, "!!(${code})") catch e {

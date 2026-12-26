@@ -19,18 +19,72 @@ fn heap_len[K, T](h Heap[K, T]) int {
 	return len(h.keys)
 }
 
-fn heap_push[K, T](h Heap[K, T], key K, item T) {
-	append(h.keys, key)
-	append(h.items, item)
-	// The new entry climbs while its key is smaller than its parent's.
-	i := len(h.keys) - 1
+// Entries climb and sink as a hole: each step copies one entry over it, without counting references, and the last
+// step puts the entry that is under way into it. So nothing is lost or held twice at the end. `p` is the address of
+// the elements, which are words or, with `wide` 0, bytes.
+fn __hq_get(p int, wide int, i int) int {
+	if wide == 1 { return __ld(p + i * 8) }
+	return __ldb(p + i)
+}
+
+fn __hq_set(p int, wide int, i int, x int) {
+	if wide == 1 { __st(p + i * 8, x) } else { __stb(p + i, x) }
+}
+
+// The last entry takes its place on the way from the hole at i to the top: above it stay those with keys that are
+// not larger.
+fn __hq_climb[K, T](keys []K, items []T, i int, last int) {
+	ks := __ld(__addr(keys) + 16)
+	vs := __ld(__addr(items) + 16)
+	key := keys[last]
+	if len(items) <= last { __trap("a heap with fewer items than keys", "std/heap") }
+	k := __hq_get(ks, __wide(keys), last)
+	v := __hq_get(vs, __wide(items), last)
 	while i > 0 {
-		p := (i - 1) / 2
-		if !(h.keys[i] < h.keys[p]) { break }
-		swap(h.keys, i, p)
-		swap(h.items, i, p)
+		p := (i - 1) >> 1
+		if !(key < keys[p]) { break }
+		__hq_set(ks, __wide(keys), i, __hq_get(ks, __wide(keys), p))
+		__hq_set(vs, __wide(items), i, __hq_get(vs, __wide(items), p))
 		i = p
 	}
+	__hq_set(ks, __wide(keys), i, k)
+	__hq_set(vs, __wide(items), i, v)
+}
+
+// Moves the first entry behind the n others, which are a heap again then.
+fn __hq_sink[K, T](keys []K, items []T, n int) {
+	// A full stack stops here or not at all, also for what heap_pop does afterwards: in the middle, an entry would be
+	// in the heap twice.
+	__os_stack()
+	if len(items) <= n { __trap("a heap with fewer items than keys", "std/heap") }
+	ks := __ld(__addr(keys) + 16)
+	vs := __ld(__addr(items) + 16)
+	k := __hq_get(ks, __wide(keys), 0)
+	v := __hq_get(vs, __wide(items), 0)
+	// The hole sinks to the end along the smaller children. The last entry, which takes it, was at the end and
+	// mostly stays near it: asking at each level whether it does would be one more guess for the processor.
+	i := 0
+	c := 1
+	while c < n {
+		if c + 1 < n { c += int(keys[c + 1] < keys[c]) }
+		__hq_set(ks, __wide(keys), i, __hq_get(ks, __wide(keys), c))
+		__hq_set(vs, __wide(items), i, __hq_get(vs, __wide(items), c))
+		i = c
+		c = 2 * i + 1
+	}
+	__hq_climb(keys, items, i, n)
+	__hq_set(ks, __wide(keys), n, k)
+	__hq_set(vs, __wide(items), n, v)
+}
+
+fn heap_push[K, T](h Heap[K, T], key K, item T) {
+	__os_stack()
+	// Without memory for the key, the item stayed behind, and is of no heap.
+	if len(h.items) > len(h.keys) { remove(h.items, len(h.items) - 1) }
+	append(h.items, item)
+	append(h.keys, key)
+	n := len(h.keys) - 1
+	__hq_climb(h.keys, h.items, n, n)
 }
 
 // The smallest key. The heap must not be empty.
@@ -47,20 +101,8 @@ fn heap_peek[K, T](h Heap[K, T]) T {
 fn heap_pop[K, T](h Heap[K, T]) T {
 	top := h.items[0]
 	n := len(h.keys) - 1
-	swap(h.keys, 0, n)
-	swap(h.items, 0, n)
+	__hq_sink(h.keys, h.items, n)
 	remove(h.keys, n)
 	remove(h.items, n)
-	// The entry now on top sinks below the smaller of its children.
-	i := 0
-	while true {
-		c := 2 * i + 1
-		if c >= n { break }
-		if c + 1 < n && h.keys[c + 1] < h.keys[c] { c += 1 }
-		if !(h.keys[c] < h.keys[i]) { break }
-		swap(h.keys, i, c)
-		swap(h.items, i, c)
-		i = c
-	}
 	return top
 }

@@ -1,9 +1,9 @@
-// Intermediate form to ARM64 machine code, for Linux.
+// Intermediate form to ARM64 machine code, for Linux and macOS.
 //
 //   prepare   the system calls by their numbers there (sys.lych), then the passes of opt/opt.lych
 //   generate  registers (back/regalloc.lych with machine), code (func, inst, emit,
 //                asm), the primitives (stubs), data and the trace table as for x86-64
-//   build     the ELF file
+//   build     the ELF file; macho (macho.lych) that for macOS, where functions of the system stand for calls
 //
 // Calling convention between Lychee functions: eight arguments in x0 to x7, the rest from the
 // stack pointer of the caller on; the result in x0, the error of a fallible function in x1. x19
@@ -17,6 +17,7 @@ import "../lower"
 import "../native"
 import "../opt"
 import "../proof"
+import "../tree"
 
 // Whether the machine code of a function comes from the compiler.
 fn _is_code(name str) bool {
@@ -24,7 +25,7 @@ fn _is_code(name str) bool {
 }
 
 fn prepare(cx lower.Cx, lowered []?ir.Func) back.Prog {
-	p := back.Prog{cx: cx, copies: opt.copies(true), linux: true, plain_vectors: true, funcs: lowered, keep: [], helpers: [cx.index["__arm_copy"], cx.index["__arm_fill"], -1, -1]}
+	p := back.Prog{cx: cx, mac: has(cx.index, "__mac_globals"), copies: opt.copies(true), linux: true, plain_vectors: true, funcs: lowered, keep: [], helpers: [cx.index["__arm_copy"], cx.index["__arm_fill"], -1, -1]}
 	for i, f in cx.prog.funcs {
 		if _is_code(f.name) { p.funcs[i] = none }
 	}
@@ -51,9 +52,10 @@ fn prepare(cx lower.Cx, lowered []?ir.Func) back.Prog {
 	} else if cx.clib {
 		append(roots, map(["__setgb", "__clib_load", "__c_begin", "__c_signal", "__os_fault"], n => cx.index[n])...)
 	}
+	if p.mac { append(roots, map(["__stop_word", "__c_key_get"], n => cx.index[n])...) }
 	back.keep(p, roots, o)
 	// At the end: what comes before knows the calls of the system by their numbers on x86-64.
-	translate(p.funcs, p.keep)
+	if !p.mac { translate(p.funcs, p.keep) }
 	return p
 }
 
@@ -86,7 +88,8 @@ fn _entry(g native.Gen, types_off int) native.Asm {
 	}
 	i = lower.xm_global(cx.prog, "__sp0")
 	if i >= 0 && back.reads(g.p, "__sp0") {
-		mov_sp(a, 0, AR_SP)
+		// dyld gives the address of argv, which stands behind argc as on Linux.
+		if g.p.mac { rri(a, AO_SUB, 0, 1, 8) } else { mov_sp(a, 0, AR_SP) }
 		am_mem(a, AS_X, 0, AR_GLOBALS, 8 * i)
 	}
 	append(a.call_at, len(a.code))
@@ -95,6 +98,34 @@ fn _entry(g native.Gen, types_off int) native.Asm {
 	// brk
 	w(a, 0xD4200000)
 	return a
+}
+
+// The way to a function of a library of the system, which takes its arguments where Lychee has them:
+// a jump to the address that dyld has put into the table of imports. It changes x16. One with floats, or with a
+// bool of C, needs more (clib.lych).
+fn _imported(g native.Gen, i int, f tree.TFunc) {
+	out := g.out
+	at := len(out.code)
+	g.fn_off[i] = at
+	slot := len(out.syms)
+	g.slot_of[i] = slot
+	append(out.dlls, f.dll)
+	append(out.syms, f.sym)
+	append(out.trusted, g.p.cx.prog.trusted[f.file])
+	if f.ret == tree.TY_BOOL || ac_is_float(f.ret) || any(f.ptys, ac_is_float) || (len(f.ptys) > 8 && any(f.ptys, ac_small)) {
+		made := ac_c_call(g, f, slot)
+		ok := resolve(made)
+		assert ok
+		native.xm_append(g, made)
+		return
+	}
+	native.fix(g, at, native.IAT, slot)
+	a := native.asm()
+	address(a, AR_S0)
+	am_mem(a, AL_X, AR_S0, AR_S0, 0)
+	// br x16
+	w(a, 0xD61F0000 | (AR_S0 << 5))
+	push(out.code, str(a.code))
 }
 
 fn _function(g native.Gen, m back.Machine, i int, f ir.Func, listing bool) {
@@ -191,6 +222,9 @@ fn generate(p back.Prog, listing bool) native.Gen {
 		if needs == AN_TRACE { table_at = at }
 		if needs == AN_STOP { stop_at = at }
 	}
+	for i, f in prog.funcs {
+		if p.mac && p.keep[i] && f.is_ext { _imported(g, i, f) }
+	}
 	if cx.clib { am_calls(g) }
 	m := machine()
 	for i in 0..n {
@@ -198,12 +232,15 @@ fn generate(p back.Prog, listing bool) native.Gen {
 		if f := p.funcs[i] { _function(g, m, i, f, listing) }
 	}
 	if lib := cx.library { al_exports(g, lib) }
-	if cx.clib { am_ways(g) }
+	if cx.clib || p.mac { am_ways(g) }
 	if stop_at >= 0 {
 		native.fix(g, stop_at, native.ZERO, out.zeros)
 		out.zeros += 16
+		// Words behind them for std/os_macos.lych.
+		if p.mac { out.zeros += 56 }
 	}
-	text := _text_at(out)
+	text := MO_TEXT
+	if !p.mac { text = _text_at(out) }
 	for k, at in g.call_at {
 		to := g.fn_off[g.call_to[k]]
 		w := word(out.code, at)

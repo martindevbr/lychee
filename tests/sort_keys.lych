@@ -1,0 +1,117 @@
+// `sort` with a function that compares keys (compiler/check/order.lych, std/prelude_order.lych) gives the same as with
+// one that the compiler sees nothing in: `not_seen` captures it.
+
+struct Row { id int  name str  score float  small byte  in Inner }
+struct Inner { n int  s str }
+
+fn rows(n int, most int) []Row {
+	out := make([]Row, 0)
+	x := 1000 + n
+	for i in 0..n {
+		x = (x * 1103515245 + 12345) & 2147483647
+		k := (x >> 8) % most - most / 2
+		append(out, Row{id: i, name: "name ${k / 3}", score: float(k) / 4.0, small: byte(k & 255), in: Inner{n: k, s: "a rather long text, then ${k}"}})
+	}
+	if n > 3 {
+		out[1].in.n = -9223372036854775807 - 1
+		out[2].in.n = 9223372036854775807
+		out[3].score = -0.0
+	}
+	return out
+}
+
+fn not_seen(xs []Row, before fn(Row, Row) bool) []int {
+	ys := xs[..]
+	fs := [before]
+	sort(ys, (a, b) => fs[0](a, b))
+	return map(ys, r => r.id)
+}
+
+fn ids(xs []Row) []int { return map(xs, r => r.id) }
+
+fn all_ways(n int, most int, nan bool) {
+	xs := rows(n, most)
+	if nan { for i in 0..n / 7 { xs[i * 7].score = 0.0 / float(len(xs) - n) } }
+	ys := xs[..]
+	sort(ys, (a, b) => a.in.n < b.in.n)
+	assert ids(ys) == not_seen(xs, (a, b) => a.in.n < b.in.n)
+	ys = xs[..]
+	sort(ys, (a, b) => a.in.n > b.in.n)
+	assert ids(ys) == not_seen(xs, (a, b) => a.in.n > b.in.n)
+	ys = xs[..]
+	sort(ys, (a, b) => b.name < a.name)
+	assert ids(ys) == not_seen(xs, (a, b) => b.name < a.name)
+	ys = xs[..]
+	sort(ys, (a, b) => a.in.s < b.in.s)
+	assert ids(ys) == not_seen(xs, (a, b) => a.in.s < b.in.s)
+	ys = xs[..]
+	sort(ys, (a, b) => a.score > b.score)
+	assert ids(ys) == not_seen(xs, (a, b) => a.score > b.score)
+	ys = xs[..]
+	sort(ys, (a, b) => a.small < b.small)
+	assert ids(ys) == not_seen(xs, (a, b) => a.small < b.small)
+	ys = xs[..]
+	sort(ys, (a, b) => a.name > b.name || (a.name == b.name && a.score < b.score))
+	assert ids(ys) == not_seen(xs, (a, b) => a.name > b.name || (a.name == b.name && a.score < b.score))
+	ys = xs[..]
+	sort(ys, (a, b) => {
+		if a.score != b.score { return a.score < b.score }
+		return len(a.in.s) > len(b.in.s)
+	})
+	assert ids(ys) == not_seen(xs, (a, b) => a.score < b.score || (a.score == b.score && len(a.in.s) > len(b.in.s)))
+	ys = xs[..]
+	sort(ys, (a, b) => len(a.name) < len(b.name))
+	assert ids(ys) == not_seen(xs, (a, b) => len(a.name) < len(b.name))
+	// These look alike and are something else.
+	ys = xs[..]
+	sort(ys, (a, b) => len(a.name) < len(b.name) || (a.name == b.name && a.id > b.id))
+	assert ids(ys) == not_seen(xs, (a, b) => len(a.name) < len(b.name) || (a.name == b.name && a.id > b.id))
+	ys = xs[..]
+	sort(ys, (a, b) => {
+		if a.name != b.name { return a.in.n < b.in.n }
+		return a.id > b.id
+	})
+	assert ids(ys) == not_seen(xs, (a, b) => (a.name != b.name && a.in.n < b.in.n) || (a.name == b.name && a.id > b.id))
+	ys = xs[..]
+	sort(ys, (a, b) => a.name > b.name || (a.in.n == b.in.n && a.score < b.score))
+	assert ids(ys) == not_seen(xs, (a, b) => a.name > b.name || (a.in.n == b.in.n && a.score < b.score))
+	ys = xs[..]
+	sort(ys, (a, b) => a.in.n < b.id)
+	assert ids(ys) == not_seen(xs, (a, b) => a.in.n < b.id)
+}
+
+test "with keys and without" {
+	before := live_objects()
+	for n in [0, 1, 2, 5, 23, 24, 25, 99, 100, 400] {
+		for most in [3, 40, 100000] { all_ways(n, most, false) }
+		all_ways(n, 50, true)
+	}
+	assert live_objects() == before
+}
+
+test "lists of plain values" {
+	for n in [3, 30, 300] {
+		xs := map(rows(n, 1000), r => r.in.n)
+		up := xs[..]
+		sort_ints(up)
+		ys := xs[..]
+		sort(ys, (a, b) => a > b)
+		assert ys == reversed(up)
+		sort(ys, (a, b) => a < b)
+		assert ys == up
+		names := map(rows(n, 1000), r => r.name)
+		all := names[..]
+		sort_strs(all)
+		sort(names, (a, b) => a > b)
+		assert names == reversed(all)
+		small := map(rows(n, 1000), r => r.small)
+		sort(small, (a, b) => a > b)
+		for i in 1..n { assert small[i - 1] >= small[i] }
+	}
+}
+
+fn reversed[T](xs []T) []T {
+	out := []
+	for i in 0..len(xs) { append(out, xs[len(xs) - 1 - i]) }
+	return out
+}
