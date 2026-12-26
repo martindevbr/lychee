@@ -224,6 +224,17 @@ fn eval_ref(l Lower, e tree.TE) int {
 		l.fresh = false
 		return x
 	}
+	// So does whoever calls a function literal hold what it captured, and nothing changes that.
+	match e.k {
+		TeField(o, _, _) {
+			if l.env >= 0 && tree.local(o) == l.env {
+				v := lend(l, e)
+				l.fresh = false
+				return v
+			}
+		}
+		else { }
+	}
 	v := lw_expr(l, e)
 	l.fresh = l.cx.counts[e.ty] != PLAIN && !borrowed(e)
 	return v

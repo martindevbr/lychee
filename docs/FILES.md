@@ -190,18 +190,18 @@ One line per file, from the first comment of each. [ARCHITECTURE.md](ARCHITECTUR
 | load/std_names | 20 | The names of the standard files: those that every program starts with, and the modules |
 | load/target | 340 | What the compiler knows about each system it builds for, besides the code generator itself. docs/BACKEND.md, "Adding a target", says what a new one must supply |
 | lower/borrow | 450 | Which references need no count of their own |
-| lower/call | 410 | Lowers calls and intrinsics |
+| lower/call | 430 | Lowers calls and intrinsics |
 | lower/cycles | 570 | Which types of a program can form cycles of references, so that only these pay for finding them |
 | lower/defer | 220 | `defer` and `errdefer`: what runs when a block is left |
-| lower/emit | 300 | Writes blocks and instructions, and the reference counting of values |
+| lower/emit | 310 | Writes blocks and instructions, and the reference counting of values |
 | lower/expr | 500 | Lowers expressions |
-| lower/facts | 420 | Facts about the program that the lowering needs: reachable functions, what each may change, slots that own their value |
+| lower/facts | 430 | Facts about the program that the lowering needs: reachable functions, what each may change, slots that own their value |
 | lower/fields | 230 | Fields that no program text ever gives another value than the empty one: a read of them is that value |
 | lower/keep | 200 | References that a function may borrow, because something else keeps them alive |
-| lower/lower | 190 | Typed tree to intermediate form |
+| lower/lower | 220 | Typed tree to intermediate form |
 | lower/missing | 90 | What a program reaches that its target does not have: threads, files, a network |
 | lower/onto | 470 | `out += x` for texts: the longer text goes into the memory of the old one when nobody else holds that |
-| lower/state | 350 | What the lowering works on: constants, the state of a function, static objects |
+| lower/state | 360 | What the lowering works on: constants, the state of a function, static objects |
 | lower/stmt | 520 | Lowers statements |
 | lower/systems | 190 | Code for another system |
 | lower/table | 80 | What every generator and the interpreter put into a program besides its code: the table of its types, and the header of an object that is never freed |
@@ -550,13 +550,13 @@ One line per file, from the first comment of each. [ARCHITECTURE.md](ARCHITECTUR
 | prelude_large | 220 | Core library: large blocks of the heap, which grow in place |
 | prelude_lists | 580 | Core library: what the compiler calls for lists and texts: make, join, slice, grow, append, remove |
 | prelude_maps | 510 | Core library: maps, an insertion-ordered hash table |
-| prelude_parallel | 600 | Core library: `parallel for`, a loop whose turns run on all processors at the same time |
+| prelude_parallel | 570 | Core library: `parallel for`, a loop whose turns run on all processors at the same time |
 | prelude_show | 230 | Core library: text form and equality of any value, guided by type descriptors |
 | prelude_sort | 550 | Core library: map, filter, fold and sorting |
 | prelude_system | 360 | Core library: arguments, input, time, random numbers, environment and other programs |
 | prelude_text | 510 | Core library: functions over texts, and small ones over numbers and lists |
 | prelude_threads | 470 | Core library: threads, spawn and wait, and the memory that threads share |
-| prelude_trace | 420 | Core library: recover points and stack traces |
+| prelude_trace | 480 | Core library: recover points and stack traces |
 | proc | 100 | Programs that are started without waiting for them: how they are doing, what they use, and an end that reaches all they started |
 | proc_open | 240 | Part of std/proc: programs whose input and outputs are channels |
 | profile | 80 | What `lychee profile` puts into a program besides itself: samples of where it is, written to the file that LYCHEE_PROFILE names |
