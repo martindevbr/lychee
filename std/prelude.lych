@@ -209,7 +209,11 @@ fn __free_items(buf, n int) {
 		q := __ld(buf + k * 8)
 		if q == 0 { continue }
 		c := __ldb(q - 1)
-		if (c == 2 || c == 4) && __tid(q) == 0 && __ld(q - 8) & 4294967295 == 1 + __stamp() && __ld(q + 16) == q + c * 8 - 8 {
+		if __ld(q - 8) & 4294967295 != 1 + __stamp() {
+			__dec(q)
+		} else if __tid(q) >= 4 {
+			__free_parts(q, __tid(q))
+		} else if (c == 2 || c == 4) && __tid(q) == 0 && __ld(q + 16) == q + c * 8 - 8 {
 			if quick {
 				slot := __free_lists + c * 8
 				__st(__free_link(q - 8, c), __ld(slot))
@@ -226,6 +230,23 @@ fn __free_items(buf, n int) {
 		}
 	}
 	if many { __many_end() }
+}
+
+// Frees q, of class c, whose last reference is gone, if it is a text of a block of 32 or 64 bytes with its bytes in it.
+fn __free_short(q, c int) bool {
+	if (c != 2 && c != 4) || __tid(q) != 0 || __ld(q + 16) != q + c * 8 - 8 { return false }
+	if __quick() {
+		slot := __free_lists + c * 8
+		__st(__free_link(q - 8, c), __ld(slot))
+		__st(slot, q - 8)
+		__live -= 1
+	} else if __many() {
+		__page_give(q - 8, c)
+		__live -= 1
+	} else {
+		__release(q)
+	}
+	return true
 }
 
 // A struct, an enum value or a function value whose last reference is gone: type ids from 4 on.
@@ -268,8 +289,11 @@ fn __free_parts(p, t int) {
 					if mask & 1 == 1 {
 						q := __ld(g)
 						if q != 0 {
-							if __tid(q) < 4 || __ld(q - 8) & 4294967295 != 1 + __stamp() {
+							w := __ld(q - 8)
+							if w & 4294967295 != 1 + __stamp() {
 								__dec(q)
+							} else if __tid(q) < 4 {
+								if !__free_short(q, w >> 56) { __dec(q) }
 							} else if next == 0 {
 								next = q
 							} else {
