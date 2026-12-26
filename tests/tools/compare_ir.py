@@ -197,8 +197,10 @@ def record():
         path = path.replace("\\", "/")
         source = open(os.path.join(ROOT, path), encoding="utf-8").read()
         own = set(re.findall(r"^fn (\w+)", source, re.M))
+        # A name that the library has too gets the number of its file, which the test does not see.
+        numbered = re.compile(r"\b(%s)@\d+" % "|".join(sorted(own)))
         for stage, ext in [("ir", ".ir"), ("homes", ".opt")]:
-            out = [renumber(text.decode("utf-8")) for name, text in functions(dump(LYC, path, False, stage)[1]) if name.split("[")[0] in own or name.startswith("__lambda")]
+            out = [numbered.sub(r"\1", renumber(text.decode("utf-8"))) for name, text in functions(dump(LYC, path, False, stage)[1]) if re.split(r"[\[@]", name)[0] in own or name.startswith("__lambda")]
             with open(os.path.join(ROOT, path[:-5] + ext), "w", encoding="utf-8", newline="\n") as f:
                 f.write("".join(out))
             print("%s: %d functions" % (path[:-5] + ext, len(out)))

@@ -248,6 +248,14 @@ fn emit(g native.Gen, f ir.Func, al back.Alloc, info native.Info) Emit {
 					index += 2
 					continue
 				}
+				if i.op == ir.IR_BIN && i.sub == ir.IB_AND && e.pending == none && (j.op == ir.IR_BR || j.op == ir.IR_TRAP) && j.b == 0 && j.a == ir.reg(i.d) && info.nuse[i.d] == 1 {
+					test_bits(e, i, j.sub <= ir.CC_NE)
+					if j.at != 0 { native.note_line(a, j.at) }
+					decide(e, j, next)
+					k += 2
+					index += 2
+					continue
+				}
 				if i.op == ir.IR_LOAD && i.sub >= ir.IS_Q8 && fusable(e, i, j) {
 					e.pending = i
 					k += 1

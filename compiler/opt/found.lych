@@ -1,0 +1,109 @@
+// Passes: what tools/superopt found by search and proved for all values. The numbers behind a rule are the variables
+// and clauses of its proof and the steps it took; tools/superopt/claims_tests.lych proves each of them again.
+
+import "../ir"
+
+// Where the only write of register x stands in the instructions before k, with nothing in between that writes what it
+// reads, or -1. Nothing but instruction k may read x.
+fn _made_at(insts []ir.Inst, k int, v int, ndef []int, nuse []int) int {
+	if !ir.is_reg(v) { return -1 }
+	x := ir.num(v)
+	if ndef[x] != 1 || nuse[x] != 1 { return -1 }
+	j := k - 1
+	while j >= 0 && j >= k - 24 && insts[j].d != x { j -= 1 }
+	if j < 0 || insts[j].d != x || insts[j].op != ir.IR_BIN { return -1 }
+	i := insts[j]
+	for n in j + 1..k {
+		if _writes(insts[n], i.a) || _writes(insts[n], i.b) { return -1 }
+	}
+	return j
+}
+
+fn _writes(i ir.Inst, v int) bool {
+	return ir.is_reg(v) && (i.d == ir.num(v) || ir.err(i) == ir.num(v))
+}
+
+// Two shifts with a mask behind them that need no mask.
+//   (and (sar a B) C) -> (shr a B) when (eq C (shr -1 B))                    1930 5341 422
+//   (and (sar (and a B) C) D) -> (shr (and a B) C) when (eq D (shr B C))     2914 8102 2453
+fn masks(f ir.Func) bool {
+	var counts ?[]int = none
+	ndef := []
+	changed := false
+	for blk in f.blocks {
+		for k, i in blk.insts {
+			if i.op != ir.IR_BIN || i.sub != ir.IB_AND || ir.is_reg(i.b) || i.b <= 0 { continue }
+			if counts == none { ndef = def_counts(f) }
+			nuse := counts or use_counts(f)
+			counts = nuse
+			at := _made_at(blk.insts, k, i.a, ndef, nuse)
+			if at < 0 { continue }
+			s := blk.insts[at]
+			if s.sub != ir.IB_SAR || ir.is_reg(s.b) || s.b < 1 || s.b > 63 { continue }
+			fits := i.b == shr(-1, s.b)
+			if !fits {
+				// What s.a holds is the masked value wherever it is read, as that is its only write.
+				m := at - 1
+				while m >= 0 && ir.reg(blk.insts[m].d) != s.a { m -= 1 }
+				if m < 0 || ndef[blk.insts[m].d] != 1 { continue }
+				t := blk.insts[m]
+				fits = t.op == ir.IR_BIN && t.sub == ir.IB_AND && !ir.is_reg(t.b) && i.b == shr(t.b, s.b)
+			}
+			if !fits { continue }
+			i.sub = ir.IB_SHR
+			i.a = s.a
+			i.b = s.b
+			changed = true
+		}
+	}
+	return changed
+}
+
+// The comparisons of registers that are written once, which hold the same values wherever the result is read. By the
+// register of the result, itself written once.
+fn _far(f ir.Func, ndef []int) []?ir.Inst {
+	out := make([]?ir.Inst, len(ndef))
+	once := (v int) => !ir.is_reg(v) || ndef[ir.num(v)] == 1
+	for b in f.blocks {
+		for i in b.insts {
+			if i.op == ir.IR_BIN && i.sub == ir.IB_SET && ndef[i.d] == 1 && once(i.a) && once(i.b) { out[i.d] = i }
+		}
+	}
+	return out
+}
+
+// A comparison whose only use is a branch becomes a compare-and-branch.
+//   ?(ne (eq a B) 0) -> ?(eq a B)     256 447 0
+fn fuse(f ir.Func) bool {
+	var counts ?[]int = none
+	var far ?[]?ir.Inst = none
+	ndef := []
+	changed := false
+	for b in f.blocks {
+		n := len(b.insts)
+		br := b.insts[n - 1]
+		if br.op != ir.IR_BR || br.sub > ir.CC_NE || br.b != 0 || !ir.is_reg(br.a) { continue }
+		if counts == none { ndef = def_counts(f) }
+		// What this pass changes leaves the number of uses of all others as it is.
+		nuse := counts or use_counts(f)
+		counts = nuse
+		at := _made_at(b.insts, n - 1, br.a, ndef, nuse)
+		// Right before the branch the register may have other writes too.
+		if at < 0 && n > 1 && b.insts[n - 2].d == ir.num(br.a) && nuse[ir.num(br.a)] == 1 { at = n - 2 }
+		var found ?ir.Inst = none
+		if at >= 0 { found = b.insts[at] } else if ndef[ir.num(br.a)] == 1 && nuse[ir.num(br.a)] == 1 {
+			sets := far or _far(f, ndef)
+			far = sets
+			found = sets[ir.num(br.a)]
+		}
+		s := found or continue
+		if s.op != ir.IR_BIN || s.sub != ir.IB_SET { continue }
+		if br.sub == ir.CC_NE { br.sub = s.x } else { br.sub = ir.negate(s.x) }
+		br.a = s.a
+		br.b = s.b
+		// One that is further away goes with what nothing reads.
+		if at >= 0 { remove(b.insts, at) }
+		changed = true
+	}
+	return changed
+}

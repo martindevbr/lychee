@@ -1,0 +1,252 @@
+// Checks that the optimizer leaves out: lists made with n elements and changed by another name, comparisons that are
+// tested later than they are made, loops down from the end, divisions below a test. Each function is called around the
+// ends of its lists; what comes out was the same before those checks were left out.
+//   lychee test tests/left_out_checks.lych
+
+struct Holder {
+	xs []int
+	all [][]int
+}
+fn drop(xs []int) { _x := remove(xs, len(xs) - 1) }
+fn cut_to(xs []int, n int) {
+	while len(xs) > n { _x := remove(xs, len(xs) - 1) }
+}
+// a comparison kept, its operand (a parameter) written before the test
+fn far1(n int, m int) int {
+	s := n > 3
+	n -= 10
+	m += n
+	if m > 100 { m = 0 }
+	if s { return n + m }
+	return -n
+}
+// the same in a loop: the test of the turn before
+fn far2(xs []int, k int) int {
+	was := false
+	sum := 0
+	for x in xs {
+		big := x > k
+		if was { sum += x }
+		if sum > 1000 { sum = 0 }
+		was = big
+		if big { sum += 100 }
+	}
+	return sum
+}
+fn far3(xs []int, k int) int {
+	i := 0
+	sum := 0
+	while i < len(xs) {
+		v := xs[i]
+		low := v < k
+		i += 1
+		if i < len(xs) { v = xs[i] }
+		if low { sum += v } else { sum -= v }
+	}
+	return sum
+}
+// the number is changed after the list was made
+fn num1(n int, i int) int {
+	xs := make([]int, n)
+	n += 2
+	return xs[min(i, n - 1)]
+}
+fn num2(n int) int {
+	xs := make([]int, n + 1)
+	n += 1
+	s := 0
+	for i in 0..n + 1 { s += xs[i] + 1 }
+	return s
+}
+fn num3(n int) int {
+	s := 0
+	for k in 0..4 {
+		m := n - k
+		xs := make([]int, m + 1)
+		for i in 0..n { s += xs[i] + 1 }
+	}
+	return s
+}
+// two lists, numbers swapped
+fn swap(n int, m int) int {
+	xs := make([]int, n)
+	ys := make([]int, m)
+	t := n
+	n = m
+	m = t
+	s := 0
+	for i in 0..n { s += ys[i] + 1 }
+	for i in 0..n { s += xs[i] + 1 }
+	return s
+}
+// shorter by another name
+fn alias1(n int) int {
+	xs := make([]int, n)
+	zs := xs
+	drop(zs)
+	return xs[n - 1]
+}
+fn alias2(n int) int {
+	xs := make([]int, n)
+	h := Holder{xs: xs, all: [xs]}
+	_x := remove(h.xs, 0)
+	return xs[n - 1]
+}
+fn alias3(n int) int {
+	xs := make([]int, n)
+	h := Holder{xs: [], all: [xs]}
+	s := 0
+	for i in 0..n {
+		s += xs[i] + 1
+		if i == 1 { cut_to(h.all[0], 2) }
+	}
+	return s
+}
+fn alias4(n int) int {
+	xs := make([]int, n)
+	f := () => { _x := remove(xs, 0) }
+	s := xs[n - 1]
+	f()
+	return s + xs[n - 1]
+}
+fn alias5(n int) int {
+	xs := make([]int, n)
+	s := 0
+	i := n - 1
+	while i >= 0 {
+		s += xs[i] + 1
+		if i == 3 { cut_to(xs, 1) }
+		i -= 1
+	}
+	return s
+}
+// the list is another one on one of two ways
+fn other(n int, k int) int {
+	xs := make([]int, n)
+	if k > 1 { xs = [7] }
+	s := 0
+	for i in 0..n { s += xs[i] }
+	return s
+}
+fn remade(n int) int {
+	xs := make([]int, n)
+	s := 0
+	for r in 0..3 {
+		for i in 0..n { s += xs[i] + 1 }
+		xs = make([]int, n - r)
+	}
+	return s
+}
+// y + n around the end of the numbers; down from the end
+fn down(n int, more int) int {
+	xs := make([]int, n + 1)
+	i := n + more
+	s := 0
+	while i >= 0 {
+		s += xs[i] + 1
+		i -= 1
+	}
+	return s
+}
+fn down2(n int) int {
+	xs := make([]int, n - 1)
+	i := n - 1
+	s := 0
+	while i > 0 {
+		i -= 1
+		s += xs[i] + 1
+	}
+	return s
+}
+fn both(n int) int {
+	xs := make([]int, n + 1)
+	ys := make([]int, n)
+	s := 0
+	i := n
+	while i >= 0 {
+		s += xs[i]
+		j := i
+		while j >= 0 {
+			s += ys[j] + 1
+			j -= 1
+		}
+		i -= 1
+	}
+	return s
+}
+fn search(n int, want int) int {
+	xs := make([]int, n + 1)
+	lo := 0
+	hi := n + 1
+	turns := 0
+	while lo <= hi && turns < 80 {
+		turns += 1
+		mid := (lo + hi) / 2
+		if xs[mid] < want { lo = mid + 1 } else { hi = mid - 1 }
+	}
+	return lo
+}
+// divided by a constant below a test, and again without it
+fn div(xs []int, a int) int {
+	s := 0
+	for x in xs {
+		if a >= 0 { s += a / 7 + a % 7 + a / 8 }
+		s += a / 7 * 3 + a % 7 + a / 8 + a % 8 + x
+	}
+	return s
+}
+
+// A masked number is compared after an element was read for nothing.
+fn kept_bits(xs []int, i int, x int) int {
+	d := x & 6
+	_y := xs[i]
+	if d == 0 { return 100 }
+	return d
+}
+
+fn said(f fn() int) str {
+	return attempt(() => "${f()}") catch e { split(e, " at ")[0] }
+}
+
+fn all_of(n int) str {
+	return join([
+		said(() => far1(n, 2)),
+		said(() => far2([n, 1, 5, 2, 9], 3)),
+		said(() => far3([n, 1, 5, 2, 9], 3)),
+		said(() => div([1, 2], n)),
+		said(() => down(n, 0)),
+		said(() => down(n, 1)),
+		said(() => down(n, -1)),
+		said(() => down2(n)),
+		said(() => both(n)),
+		said(() => search(n, 1)),
+		said(() => search(n, 0)),
+		said(() => num1(n, n)),
+		said(() => num2(n)),
+		said(() => swap(n, 3)),
+		said(() => swap(3, n)),
+		said(() => alias1(n)),
+		said(() => alias2(n)),
+		said(() => alias3(n)),
+		said(() => alias4(n)),
+		said(() => alias5(n)),
+		said(() => other(n, 2)),
+		said(() => remade(n)),
+	], ", ")
+}
+
+test "every function gives what it gave before, or stops where it stopped" {
+	assert all_of(0) == "10, 202, 4, 3, 1, trap: index out of bounds, 0, trap: negative length, trap: index out of bounds, trap: index out of bounds, 0, trap: index out of bounds, trap: index out of bounds, trap: index out of bounds, 0, trap: index out of bounds, trap: index out of bounds, 0, trap: index out of bounds, 0, 0, trap: negative length"
+	assert all_of(1) == "9, 202, 4, 9, 2, trap: index out of bounds, 1, 0, trap: index out of bounds, trap: index out of bounds, 0, trap: index out of bounds, trap: index out of bounds, trap: index out of bounds, 2, trap: index out of bounds, trap: index out of bounds, 1, trap: index out of bounds, 1, 7, trap: index out of bounds"
+	assert all_of(2) == "8, 202, 4, 15, 3, trap: index out of bounds, 2, 1, trap: index out of bounds, trap: index out of bounds, 0, trap: index out of bounds, trap: index out of bounds, trap: index out of bounds, 4, trap: index out of bounds, trap: index out of bounds, 2, trap: index out of bounds, 2, trap: index out of bounds, trap: index out of bounds"
+	assert all_of(3) == "7, 202, 2, 21, 4, trap: index out of bounds, 3, 2, trap: index out of bounds, trap: index out of bounds, 0, trap: index out of bounds, trap: index out of bounds, 6, 6, trap: index out of bounds, trap: index out of bounds, trap: index out of bounds, trap: index out of bounds, 3, trap: index out of bounds, trap: index out of bounds"
+	assert all_of(4) == "-10, 303, 2, 27, 5, trap: index out of bounds, 4, 3, trap: index out of bounds, trap: index out of bounds, 0, trap: index out of bounds, trap: index out of bounds, 6, trap: index out of bounds, trap: index out of bounds, trap: index out of bounds, trap: index out of bounds, trap: index out of bounds, trap: index out of bounds, trap: index out of bounds, trap: index out of bounds"
+	assert all_of(9) == "0, 303, 2, 25, 10, trap: index out of bounds, 9, 8, trap: index out of bounds, trap: index out of bounds, 0, trap: index out of bounds, trap: index out of bounds, 6, trap: index out of bounds, trap: index out of bounds, trap: index out of bounds, trap: index out of bounds, trap: index out of bounds, trap: index out of bounds, trap: index out of bounds, trap: index out of bounds"
+	assert all_of(-1) == "11, 202, 4, -1, 0, trap: index out of bounds, 0, trap: negative length, trap: negative length, trap: index out of bounds, trap: index out of bounds, trap: negative length, trap: index out of bounds, trap: negative length, trap: negative length, trap: negative length, trap: negative length, trap: negative length, trap: negative length, trap: negative length, trap: negative length, trap: negative length"
+	assert all_of(9223372036854775807) == "9223372036854775797, 303, 2, trap: integer overflow, trap: integer overflow, trap: integer overflow, trap: integer overflow, trap: length too large, trap: integer overflow, trap: integer overflow, trap: integer overflow, trap: length too large, trap: integer overflow, trap: length too large, trap: length too large, trap: length too large, trap: length too large, trap: length too large, trap: length too large, trap: length too large, trap: length too large, trap: length too large"
+	assert all_of(-9223372036854775807) == "trap: integer overflow, 202, 4, trap: integer overflow, trap: negative length, trap: negative length, trap: negative length, trap: negative length, trap: negative length, trap: negative length, trap: negative length, trap: negative length, trap: negative length, trap: negative length, trap: negative length, trap: negative length, trap: negative length, trap: negative length, trap: negative length, trap: negative length, trap: negative length, trap: negative length"
+}
+
+test "a mask is compared after an element was read for nothing" {
+	for i in 0..3 { assert kept_bits([1, 2, 3], i, i * 8) == 100 }
+}

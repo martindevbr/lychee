@@ -131,8 +131,12 @@ fn reduce(o Out, i ir.Inst) bool {
 	q := put(o, ir.IB_MULH, -1, a, mg.m)
 	if mg.m < 0 { q = put(o, ir.IB_ADD, -1, q, a) }
 	if mg.s > 0 { q = put(o, ir.IB_SAR, -1, q, mg.s) }
-	sign := put(o, ir.IB_SHR, -1, q, 63)
-	put(o, ir.IB_ADD, quot, q, sign)
+	if i.x == NEVER_BELOW {
+		append(o.insts, ir.Inst{op: ir.IR_MOV, d: quot, a: q})
+	} else {
+		sign := put(o, ir.IB_SHR, -1, q, 63)
+		put(o, ir.IB_ADD, quot, q, sign)
+	}
 	if !div {
 		back := put(o, ir.IB_MUL, -1, ir.reg(quot), c)
 		put(o, ir.IB_SUB, i.d, a, back)
@@ -298,30 +302,6 @@ fn forward(f ir.Func) bool {
 			}
 		}
 		if some { sweep(insts, dead) }
-	}
-	return changed
-}
-
-// A comparison whose only use is the branch right after it becomes a compare-and-branch.
-fn fuse(f ir.Func) bool {
-	var counts ?[]int = none
-	changed := false
-	for b in f.blocks {
-		n := len(b.insts)
-		if n < 2 { continue }
-		s := b.insts[n - 2]
-		br := b.insts[n - 1]
-		if s.op != ir.IR_BIN || s.sub != ir.IB_SET || br.op != ir.IR_BR || br.sub > ir.CC_NE || br.b != 0 { continue }
-		if br.a != ir.reg(s.d) { continue }
-		// What this pass changes leaves the number of uses of all others as it is.
-		nuse := counts or use_counts(f)
-		counts = nuse
-		if nuse[s.d] != 1 { continue }
-		if br.sub == ir.CC_NE { br.sub = s.x } else { br.sub = ir.negate(s.x) }
-		br.a = s.a
-		br.b = s.b
-		remove(b.insts, n - 2)
-		changed = true
 	}
 	return changed
 }

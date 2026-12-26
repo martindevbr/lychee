@@ -1,0 +1,401 @@
+// What compiler/opt takes for granted, as questions to the solver. Most are about functions of compiler/opt/limits.lych
+// and follow their code; the rest are rules that a pass has written by hand.
+
+import "../../compiler/ir"
+import "../../compiler/opt"
+import "bits.lych"
+import "follow.lych"
+import "proof_check.lych"
+import "prove.lych"
+import "sat.lych"
+import "seq.lych"
+
+struct Claim {
+	name str
+	// Sets the scene and gives what must not be possible.
+	wrong fn(Follow) !int
+	free bool
+}
+
+// PROVEN when nothing makes it true; that the scene itself is possible is asked first.
+fn settle(c Claim, funcs []?ir.Func) !Verdict {
+	b := bits()
+	w := follow(b, funcs)
+	w.free = c.free
+	bad := (c.wrong)(w)?
+	if solve(b.s, MOST_CONFLICTS) == UNSAT { fail "${c.name}: nothing fits what it presumes" }
+	must(b, [bad])
+	got := solve(b.s, 5 * MOST_CONFLICTS)
+	v := Verdict{answer: UNKNOWN, vars: len(b.s.level), clauses: len(b.clauses), steps: b.s.conflicts, literals: 0}
+	if got == SAT { v.answer = WRONG }
+	if got == UNSAT {
+		if !refuted(v.vars, b.clauses, b.s.trace) { fail "${c.name}: the check of the proof failed" }
+		v.answer = PROVEN
+	}
+	return v
+}
+
+// ---- words and ranges ----
+
+// lo <= x <= hi
+fn _in(b Bits, x []int, lo []int, hi []int) int {
+	return both(b, less(b, x, lo) ^ 1, less(b, hi, x) ^ 1)
+}
+
+struct Span {
+	// the address of the Range, and what is in it
+	at []int
+	lo []int
+	hi []int
+}
+
+fn _span(w Follow, lo []int, hi []int) Span {
+	must(w.bits, [less(w.bits, hi, lo) ^ 1])
+	return Span{at: object(w, [lo, hi]), lo: lo, hi: hi}
+}
+
+fn _any_span(w Follow) Span { return _span(w, fresh_word(w.bits), fresh_word(w.bits)) }
+
+// Any value of the span.
+fn _of(w Follow, s Span) []int {
+	x := fresh_word(w.bits)
+	must(w.bits, [_in(w.bits, x, s.lo, s.hi)])
+	return x
+}
+
+// A Ranges of which only `full` is there, at the place that the function range reads it from.
+fn _ranges(w Follow) ![]int {
+	full := _span(w, word_of(opt.MIN), word_of(opt.MAX))
+	c := object(w, [])
+	for of in w.funcs {
+		f := of or continue
+		if split(f.name, "@")[0] != "range" || len(f.params) != 3 { continue }
+		for blk in f.blocks {
+			for i in blk.insts {
+				if i.op == ir.IR_LOAD && i.sub == ir.IS_REF { w.cells[(w.objects << 20) | i.y] = full.at }
+			}
+		}
+		return c
+	}
+	fail "range is gone"
+}
+
+// x + y with a bit more than both, which is always exact.
+fn _exact(b Bits, x []int, y []int, carry int) []int {
+	return sum_of(b, wide_word(x, len(x) + 1), wide_word(y, len(x) + 1), carry)
+}
+
+// x < y for words of any one length.
+fn _smaller(b Bits, x []int, y []int) int {
+	n := len(x) - 1
+	x = x[..]
+	y = y[..]
+	x[n] = x[n] ^ 1
+	y[n] = y[n] ^ 1
+	return ult_of(b, x, y)
+}
+
+// ---- the claims ----
+
+// The result of an operation, or a stop, is where of_two says; and of_two itself does not stop.
+fn _two(op int, cc int) fn(Follow) !int {
+	return fn(w Follow) !int {
+		c := _ranges(w)?
+		x := _any_span(w)
+		y := _any_span(w)
+		u := _of(w, x)
+		v := _of(w, y)
+		m := Made{word: [], stops: FALSE}
+		if op == ir.IB_REM { m.word = remainder(w.bits, u, v) } else if op == ir.IB_DIV { m.word = quotient(w, u, v) } else { m = made_of(w.bits, op, cc, u, v) }
+		if op == ir.IB_ADD || op == ir.IB_ADDO { _climb(w.bits, [x.lo, u, x.hi], [y.lo, v, y.hi], FALSE)? }
+		if op == ir.IB_SUB || op == ir.IB_SUBO { _climb(w.bits, [x.lo, u, x.hi], [flipped(y.hi), flipped(v), flipped(y.lo)], TRUE)? }
+		return _escapes(w, c, op, x, y, m)?
+	}
+}
+
+fn _escapes(w Follow, c []int, op int, x Span, y Span, m Made) !int {
+	r := ask(w, "of_two", [c, word_of(op), x.at, y.at])?
+	fine := _in(w.bits, m.word, cell(w, r, 0)?, cell(w, r, 8)?)
+	return either(w.bits, w.stops, both(w.bits, m.stops ^ 1, fine ^ 1))
+}
+
+// Steps of the proof: exact sums of rising words rise.
+fn _climb(b Bits, xs [][]int, ys [][]int, carry int) ! {
+	for k in 0..2 {
+		low := _exact(b, xs[k], ys[k], carry)
+		mid := _exact(b, xs[k + 1], ys[k], carry)
+		high := _exact(b, xs[k + 1], ys[k + 1], carry)
+		step(b, _smaller(b, mid, low) ^ 1)?
+		step(b, _smaller(b, high, mid) ^ 1)?
+	}
+}
+
+// Steps of the proof: when the bits of x from n on are below those of y, x is below y.
+fn _same_order(b Bits, x []int, y []int, n int) ! {
+	whole := rising(b, x, y)
+	for k, l in rising(b, x[n..], y[n..]) { step(b, either(b, l ^ 1, whole[k + n]))? }
+}
+
+// Shifts, one amount at a time: by n, or for n = 64 by any that is not from 0 to 63 or not known.
+fn _shifted(op int, n int) fn(Follow) !int {
+	return fn(w Follow) !int {
+		b := w.bits
+		c := _ranges(w)?
+		x := _any_span(w)
+		u := _of(w, x)
+		if n < 64 && op != ir.IB_SHL {
+			_same_order(b, u, x.lo, n)?
+			_same_order(b, x.hi, u, n)?
+		}
+		if n < 64 { return _escapes(w, c, op, x, _span(w, word_of(n), word_of(n)), made_of(b, op, 0, u, word_of(n)))? }
+		y := _any_span(w)
+		must(b, [same(b, y.lo, y.hi) ^ 1, ult_of(b, y.lo, word_of(64)) ^ 1])
+		return _escapes(w, c, op, x, y, made_of(b, op, 0, u, _of(w, y)))?
+	}
+}
+
+fn _one_of(op int) fn(Follow) !int {
+	return fn(w Follow) !int {
+		c := _ranges(w)?
+		x := _any_span(w)
+		u := _of(w, x)
+		// `not` is only asked of a bool.
+		r := ask(w, "of_one", [c, word_of(op), x.at])?
+		m := made_of(w.bits, N_UN + op, 0, u, word_of(0))
+		return either(w.bits, w.stops, _in(w.bits, m.word, cell(w, r, 0)?, cell(w, r, 8)?) ^ 1)
+	}
+}
+
+// Where bounds_fit says yes, the checked operation never stops: this is what turns a check off.
+fn _fits(op int) fn(Follow) !int {
+	return fn(w Follow) !int {
+		c := _ranges(w)?
+		x := _any_span(w)
+		y := _any_span(w)
+		m := made_of(w.bits, op + ir.IB_ADDO, 0, _of(w, x), _of(w, y))
+		ask(w, "bounds", [c, word_of(op), x.at, y.at])?
+		yes := ask(w, "bounds_fit", [c])?
+		return either(w.bits, w.stops, both(w.bits, yes[0], m.stops))
+	}
+}
+
+// The same for a product, of which only this is taken: it is not below all four products of the ends, nor above all
+// of them. Those may be any numbers of 128 bits here. With `value`, that of_two has it when it fits.
+fn _product(op int, low bool) fn(Follow) !int {
+	return fn(w Follow) !int {
+		b := w.bits
+		c := _ranges(w)?
+		x := _any_span(w)
+		y := _any_span(w)
+		p := append(fresh_word(b), fresh_word(b)...)
+		fine := FALSE
+		if op == ir.IB_MULO {
+			r := ask(w, "of_two", [c, word_of(op), x.at, y.at])?
+			// One end at a time, which is shorter than both together.
+			if low { fine = less(b, p[..64], cell(w, r, 0)?) ^ 1 } else { fine = less(b, cell(w, r, 8)?, p[..64]) ^ 1 }
+		} else {
+			ask(w, "bounds", [c, word_of(op), x.at, y.at])?
+			fine = ask(w, "bounds_fit", [c])?[0] ^ 1
+		}
+		over := TRUE
+		under := TRUE
+		for _, q in w.products {
+			over = both(b, over, _smaller(b, q, p))
+			under = both(b, under, _smaller(b, p, q))
+		}
+		if len(w.products) != 4 { fail "there are ${len(w.products)} products" }
+		must(b, [over ^ 1])
+		must(b, [under ^ 1])
+		small := same(b, p, wide_word(p[..64], 128))
+		// Where it is let through as one that fits it does, and what fits is in the range.
+		if op == ir.IB_MULO { return either(b, w.stops, both(b, small, fine ^ 1)) }
+		return either(b, w.stops, both(b, fine ^ 1, small ^ 1))
+	}
+}
+
+// What a test that held says of its left side.
+fn _test(cc int) fn(Follow) !int {
+	return fn(w Follow) !int {
+		o := _any_span(w)
+		v := fresh_word(w.bits)
+		u := _of(w, o)
+		if cc == ir.CC_EQ { v = u } else { must(w.bits, [holds(w.bits, cc, v, u)]) }
+		lo := ask(w, "least", [word_of(cc), o.lo, o.hi])?
+		hi := ask(w, "most", [word_of(cc), o.lo, o.hi])?
+		return either(w.bits, w.stops, _in(w.bits, v, lo, hi) ^ 1)
+	}
+}
+
+// A comparison with a constant that settled answers is one that always goes that way.
+fn _settled(cc int) fn(Follow) !int {
+	return fn(w Follow) !int {
+		b := w.bits
+		x := _any_span(w)
+		k := fresh_word(b)
+		says := ask(w, "settled", [word_of(cc), x.at, k])?
+		is := holds(b, cc, _of(w, x), k)
+		wrong := either(b, both(b, same(b, says, word_of(1)), is ^ 1), both(b, same(b, says, word_of(0)), is))
+		return either(b, w.stops, wrong)
+	}
+}
+
+fn _sum_below(w Follow) !int {
+	b := w.bits
+	h := fresh_word(b)
+	off := fresh_word(b)
+	l := fresh_word(b)
+	says := ask(w, "sum_below", [h, off, l])?
+	return either(b, w.stops, xor_of(b, says[0], _smaller(b, _exact(b, h, off, FALSE), wide_word(l, 65))))
+}
+
+// The step from a length made as y + n to y in `less`: x + (off - n) < y gives x + off < y + n, for the offsets that
+// less goes on with.
+fn _length_made(w Follow) !int {
+	b := w.bits
+	x := fresh_word(b)
+	y := fresh_word(b)
+	n := fresh_word(b)
+	off := fresh_word(b)
+	must(b, [_in(b, n, word_of(-2147483648), word_of(2147483647))])
+	next := minus(b, off, n)
+	for o in [off, next] { must(b, [_in(b, o, word_of(-4294967296), word_of(4294967296)), same(b, o, word_of(opt.MIN))]) }
+	made := made_of(b, ir.IB_ADDO, 0, y, n)
+	must(b, [made.stops ^ 1])
+	must(b, [_smaller(b, _exact(b, x, next, FALSE), wide_word(y, 65))])
+	_same_sum(b, x, off, x, next, n)?
+	return _smaller(b, _exact(b, x, off, FALSE), wide_word(made.word, 65)) ^ 1
+}
+
+// Steps of the proof, from the lowest bit on: x + off is a + next + n.
+fn _same_sum(b Bits, x []int, off []int, a []int, next []int, n []int) ! {
+	left := wide_word(_exact(b, x, off, FALSE), 66)
+	right := _exact(b, _exact(b, a, next, FALSE), wide_word(n, 65), FALSE)
+	for k in 0..66 { step(b, xor_of(b, left[k], right[k]) ^ 1)? }
+}
+
+// The step of `less` through x = a + n, or a - n, that did not stop: a + next < len gives x + off < len.
+fn _length_step(w Follow) !int {
+	b := w.bits
+	a := fresh_word(b)
+	n := fresh_word(b)
+	off := fresh_word(b)
+	len_ := fresh_word(b)
+	x := made_of(b, ir.IB_ADDO, 0, a, n)
+	next := made_of(b, ir.IB_ADDO, 0, off, n)
+	must(b, [x.stops ^ 1])
+	must(b, [next.stops ^ 1])
+	must(b, [_smaller(b, _exact(b, a, next.word, FALSE), wide_word(len_, 65))])
+	_same_sum(b, x.word, off, a, next.word, word_of(0))?
+	return _smaller(b, _exact(b, x.word, off, FALSE), wide_word(len_, 65)) ^ 1
+}
+
+// Division by n of a number that is not negative: what opt/strength.lych makes of it without the step that rounds
+// toward zero gives the same as with it. It is the code that the pass made that is followed. A remainder is made of the same quotient.
+fn _unsigned(n int) fn(Follow) !int {
+	return fn(w Follow) !int {
+		x := fresh_word(w.bits)
+		must(w.bits, [x[63] ^ 1])
+		full := run_of(w, _divides(ir.IB_DIV, n, 0), [x])?
+		short := run_of(w, _divides(ir.IB_DIV, n, opt.NEVER_BELOW), [x])?
+		return either(w.bits, w.stops, same(w.bits, full, short) ^ 1)
+	}
+}
+
+// By a power of two it is a shift, and the remainder a mask (opt/ranges.lych).
+fn _shifts(op int, k int) fn(Follow) !int {
+	return fn(w Follow) !int {
+		x := fresh_word(w.bits)
+		must(w.bits, [x[63] ^ 1])
+		full := run_of(w, _divides(op, 1 << k, 0), [x])?
+		short := made_of(w.bits, ir.IB_AND, 0, x, word_of((1 << k) - 1))
+		if op == ir.IB_DIV { short = made_of(w.bits, ir.IB_SHR, 0, x, word_of(k)) }
+		return either(w.bits, w.stops, same(w.bits, full, short.word) ^ 1)
+	}
+}
+
+fn _divides(op int, n int, x int) ir.Func {
+	i := ir.Inst{op: ir.IR_BIN, sub: op, d: 1, a: ir.reg(0), b: n, x: x}
+	f := ir.Func{name: "divides", params: [0], nv: 2, kinds: [], vecs: []}
+	f.blocks = [ir.Block{insts: [i, ir.Inst{op: ir.IR_RET, d: -1, a: ir.reg(1)}]}]
+	opt.strength(f, true)
+	return f
+}
+
+fn _rule(text str) Claim {
+	return Claim{name: text, wrong: fn(w Follow) !int {
+		r := rule_parse(text)?
+		b := w.bits
+		inputs := map(facts(r.from), f => input_word(b, f))
+		for c in r.when {
+			x := spell(b, c, inputs, [])
+			must(b, [x.words[len(x.words) - 1][0]])
+		}
+		from := spell(b, r.from, inputs, [])
+		to := spell(b, r.to, inputs, from.words)
+		u := from.words[len(from.words) - 1]
+		return either(b, xor_of(b, from.stops, to.stops), both(b, from.stops ^ 1, same(b, u, to.words[len(to.words) - 1]) ^ 1))
+	}}
+}
+
+const RULES = [
+	// opt/found.lych
+	"(and (sar a B) C) -> (shr a B) when (eq C (shr -1 B))",
+	"(and (sar (and a B) C) D) -> (shr (and a B) C) when (eq D (shr B C))",
+	"(ne (eq a b) 0) -> (eq a b)",
+	"(eq (lt a b) 0) -> (ge a b)",
+	"(eq (ult a b) 0) -> (uge a b)",
+	// opt/ranges.lych: a mask that takes nothing away
+	"(and a B) -> a when (eq (and B (add B 1)) 0) and (le 0 a) and (le a B)",
+	// opt/ranges.lych, less: half of a sum, and a shift
+	"(lt (sar (addo* a:nat b:nat) 1) b) -> 1 when (lt a b)",
+	"(le (sar (addo* a:nat b:nat) 1) b) -> 1 when (le a b)",
+	"(le (sar a:nat B) a) -> 1 when (ule B 63)",
+	"(le (subo* a b:nat) a) -> 1",
+	// opt/values.lych, _stays_good: never below 0
+	"(ge (and a b:nat) 0) -> 1",
+	"(ge (or a:nat b:nat) 0) -> 1",
+	"(ge (xor a:nat b:nat) 0) -> 1",
+	"(ge (max a b:nat) 0) -> 1",
+	"(ge (min a:nat b:nat) 0) -> 1",
+	"(ge (sar a:nat b) 0) -> 1",
+	"(ge (shr a:nat b) 0) -> 1",
+	"(ge (addo* a:nat b:nat) 0) -> 1",
+	// x64/arith.lych: lea, and a test of 32 bits for a mask that has no more
+	"(mul a 3) -> (add a (shl a 1))",
+	"(mul a 5) -> (add a (shl a 2))",
+	"(mul a 9) -> (add a (shl a 3))",
+	"(sext32 (and a B)) -> (and a B) when (le 0 B) and (le B 2147483647)",
+]
+
+fn claims() []Claim {
+	out := []
+	for op in [ir.IB_ADD, ir.IB_SUB, ir.IB_ADDO, ir.IB_SUBO, ir.IB_AND, ir.IB_OR, ir.IB_XOR, ir.IB_MIN, ir.IB_MAX, ir.IB_REM] {
+		append(out, Claim{name: "the ends of ${plain_name(Node{op: op})}", wrong: _two(op, 0)})
+	}
+	for op in [ir.IB_SHL, ir.IB_SAR, ir.IB_SHR] {
+		for n in 0..65 { append(out, Claim{name: "the ends of ${plain_name(Node{op: op})} by ${n}", wrong: _shifted(op, n)}) }
+	}
+	append(out, Claim{name: "the ends of a comparison", wrong: _two(ir.IB_SET, ir.CC_LT)})
+	append(out, Claim{name: "the ends of div", wrong: _two(ir.IB_DIV, 0), free: true})
+	append(out, Claim{name: "the ends of neg", wrong: _one_of(ir.IU_NEG)})
+	append(out, Claim{name: "the ends of not", wrong: _one_of(ir.IU_NOT)})
+	append(out, Claim{name: "add that fits", wrong: _fits(ir.IB_ADD)})
+	append(out, Claim{name: "sub that fits", wrong: _fits(ir.IB_SUB)})
+	append(out, Claim{name: "mul that fits", wrong: _product(ir.IB_MUL, true), free: true})
+	append(out, Claim{name: "the low end of mulo", wrong: _product(ir.IB_MULO, true), free: true})
+	append(out, Claim{name: "the high end of mulo", wrong: _product(ir.IB_MULO, false), free: true})
+	for cc in 0..10 { append(out, Claim{name: "a test that held: ${ir.cc_name(cc)}", wrong: _test(cc)}) }
+	for cc in 0..6 { append(out, Claim{name: "a test that is settled: ${ir.cc_name(cc)}", wrong: _settled(cc)}) }
+	append(out, Claim{name: "sum_below", wrong: _sum_below})
+	append(out, Claim{name: "a length made as y + n", wrong: _length_made})
+	append(out, Claim{name: "a step on the way to a length", wrong: _length_step})
+	for n in [3, 5, 6, 7, 10, 100, 1000, 3600, 1000000007] {
+		append(out, Claim{name: "unsigned div by ${n}", wrong: _unsigned(n)})
+	}
+	for k in [1, 2, 3, 12, 31, 32, 40, 62] {
+		append(out, Claim{name: "unsigned div by 1 << ${k}", wrong: _shifts(ir.IB_DIV, k)})
+		append(out, Claim{name: "unsigned rem by 1 << ${k}", wrong: _shifts(ir.IB_REM, k)})
+	}
+	append(out, map(RULES, r => _rule(r))...)
+	return out
+}

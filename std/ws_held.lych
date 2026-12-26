@@ -3,7 +3,8 @@
 //
 // The account of a connection is a block of shared memory: +0 references, +8 bytes held, +16 bytes held by the message
 // that ws_read gave last, +24 why the rest of that message was left out (1 or 2, below), or 0. What a call holds is a
-// block too: +0 references, +8 bytes, +16 the account of its connection, +24 why it was stopped, or 0.
+// block too: +0 references, +8 bytes, +16 the account of its connection, +24 why it was stopped, or 0, +32 the threads that work for
+// it, for one with streams.
 //
 // The bytes are those of the memory, not of the messages: a block of shared memory has a power of two, and a value
 // that goes from one thread to another one is there twice for a while.
@@ -15,6 +16,8 @@ const __HELD_CONN = 134217728
 const __HELD_ALL = 268435456
 // A connection may have this much whatever the others hold, so that small calls go on.
 const __HELD_FREE = 16384
+// What a call with streams keeps after its end.
+const __HELD_ENTRY = 1024
 
 fn __held_limit(i int) int {
 	n := __ld(__proc_block() + __HELD + 8 * i)
@@ -25,7 +28,7 @@ fn __held_limit(i int) int {
 
 // An account of a connection, or what a call of account c holds.
 fn __held_new(c int) int {
-	b := __salloc(32)
+	b := __salloc(40)
 	__st(b, 1)
 	__st(b + 16, c)
 	if c != 0 { __xadd(c, 1) }
@@ -89,6 +92,16 @@ fn __held_call_drop(b int) {
 	__held_put(c, -__ld(b + 8))
 	__sfree(b)
 	__held_drop(c)
+}
+
+fn __held_user(b int) { __xadd(b + 32, 1) }
+
+// The last thread of a call with streams has ended. What is left of it is an entry in a table, until the next message.
+fn __held_user_end(b int) {
+	if __xadd(b + 32, -1) != 1 { return }
+	n := __ld(b + 8) - __HELD_ENTRY
+	__xadd(b + 8, -n)
+	__held_put(__ld(b + 16), -n)
 }
 
 // ---- messages ----

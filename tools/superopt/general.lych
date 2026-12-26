@@ -1,0 +1,323 @@
+// From a rule about certain constants to one about all constants that some conditions allow, and from facts about
+// inputs to weaker ones. Whatever is tried is proven again as a whole.
+
+import "../../compiler/ir"
+import "../../compiler/opt"
+import "prove.lych"
+import "search.lych"
+import "seq.lych"
+
+// A value made of the constants of a rule: how, and what it is for those that the rule was found with.
+struct Term {
+	seq Seq
+	value int
+}
+
+fn _const(v int) Seq {
+	return leaf(Node{op: N_CONST, a: -1, b: -1, x: v})
+}
+
+fn _fixed(number int) Seq {
+	return leaf(Node{op: N_INPUT, a: -1, b: -1, x: number, fact: F_FIXED})
+}
+
+fn _term(out []Term, op int, a Term, b Term) {
+	append(out, Term{seq: joined(op, 0, a.seq, b.seq), value: op_run(op, 0, a.value, b.value)})
+}
+
+// What a constant of the second form may be made of.
+fn _terms(own []Term) []Term {
+	out := own[..]
+	one := Term{seq: _const(1), value: 1}
+	zero := Term{seq: _const(0), value: 0}
+	less := Term{seq: _const(-1), value: -1}
+	all := Term{seq: _const(64), value: 64}
+	for k in own {
+		_term(out, ir.IB_SUB, zero, k)
+		_term(out, ir.IB_XOR, k, less)
+		_term(out, ir.IB_ADD, k, one)
+		_term(out, ir.IB_ADD, k, less)
+		if k.value > 0 && k.value < 64 {
+			_term(out, ir.IB_SUB, all, k)
+			_term(out, ir.IB_SHL, one, k)
+			_term(out, ir.IB_SHL, less, k)
+			_term(out, ir.IB_SHR, less, k)
+			t := Term{seq: joined(ir.IB_SHL, 0, one.seq, k.seq), value: 1 << k.value}
+			_term(out, ir.IB_ADD, t, less)
+		}
+		for l in own {
+			if l.seq == k.seq { continue }
+			for op in [ir.IB_AND, ir.IB_OR, ir.IB_XOR, ir.IB_ADD, ir.IB_SUB, ir.IB_MUL] {
+				if commutes(op) && k.seq.nodes[0].x > l.seq.nodes[0].x { continue }
+				_term(out, op, k, l)
+			}
+			if l.value > 0 && l.value < 64 {
+				for op in [ir.IB_SHL, ir.IB_SHR, ir.IB_SAR] { _term(out, op, k, l) }
+			}
+		}
+	}
+	return out
+}
+
+// The sequence with its constants replaced: by[k] stands for node k.
+fn _with(s Seq, by map[int]Seq) Seq {
+	out := Seq{asked: s.asked}
+	at := make([]int, 0)
+	for k, n in s.nodes {
+		if r := by[k] {
+			base := len(out.nodes)
+			for m in r.nodes {
+				c := Node{op: m.op, a: m.a, b: m.b, x: m.x, fact: m.fact}
+				if c.a >= 0 { c.a += base }
+				if c.b >= 0 { c.b += base }
+				// An input stands once.
+				append(out.nodes, c)
+			}
+			append(at, len(out.nodes) - 1)
+			continue
+		}
+		c := Node{op: n.op, a: n.a, b: n.b, x: n.x, fact: n.fact, shared: n.shared}
+		if c.a >= 0 { c.a = at[c.a] }
+		if c.b >= 0 { c.b = at[c.b] }
+		append(at, add_node(out, c))
+	}
+	return out
+}
+
+// The second form names nodes of the first one by number; these numbers change.
+fn _renamed(to Seq, from Seq, new Seq) Seq {
+	// The nodes that are no constants and no inputs keep their order.
+	place := make([]int, 0)
+	for k, n in new.nodes {
+		if n.op != N_CONST && n.op != N_INPUT { append(place, k) }
+	}
+	out := Seq{asked: to.asked}
+	for n in to.nodes {
+		c := Node{op: n.op, a: n.a, b: n.b, x: n.x, fact: n.fact}
+		if n.op == N_KEPT {
+			k := 0
+			for m in from.nodes[..n.x] {
+				if m.op != N_CONST && m.op != N_INPUT { k += 1 }
+			}
+			c.x = place[k]
+		}
+		add_node(out, c)
+	}
+	return out
+}
+
+fn weaker(fact int) []int {
+	if fact == F_ANY || fact == F_FIXED { return [] }
+	out := [F_ANY]
+	for f in [F_NAT, F_U48, F_U31, F_BYTE] {
+		if f > fact { append(out, f) }
+	}
+	return out
+}
+
+// Gives every input the weakest fact under which the rule still holds.
+fn less_known(r Rule) Rule {
+	for number, fact in facts(r.from) {
+		for f in weaker(fact) {
+			t := Rule{from: _fact(r.from, number, f), to: _fact(r.to, number, f), when: r.when}
+			if differs(look(t.from, 200), t.to) >= 0 { continue }
+			if prove(t, 20000).answer == PROVEN {
+				r = t
+				break
+			}
+		}
+	}
+	return r
+}
+
+fn _fact(s Seq, number int, fact int) Seq {
+	out := Seq{asked: s.asked}
+	for n in s.nodes {
+		c := Node{op: n.op, a: n.a, b: n.b, x: n.x, fact: n.fact, shared: n.shared}
+		if n.op == N_INPUT && n.x == number { c.fact = fact }
+		append(out.nodes, c)
+	}
+	return out
+}
+
+// ---- constants ----
+
+const TUPLES = 500
+const PER_TUPLE = 14
+
+// One choice of constants near what rules are about: masks, powers, small ones, and those made of each other.
+fn _tuple(n int) []int {
+	out := make([]int, 0)
+	for k in 0..n {
+		v := edge()
+		if random(3) == 0 { v = random(64) }
+		if k > 0 && random(3) == 0 {
+			w := out[random(k)]
+			v = [w, wrapping_sub(0, w), w ^ -1, wrapping_add(w, 1), wrapping_sub(w, 1), 64 - (w & 63), 1 << (w & 63), -1 << (w & 63), opt.shr(-1, w & 63), wrapping_sub(1 << (w & 63), 1), w & edge(), w | edge()][random(12)]
+		}
+		append(out, v)
+	}
+	return out
+}
+
+// Whether the rule holds for these constants on some values. The constants are the inputs from `first` on.
+fn _holds_for(r Rule, first int, tuple []int, known []int) bool {
+	l := Look{from: r.from, facts: known}
+	for _ in 0..PER_TUPLE { add_look(l, _inputs(known, first, tuple)) }
+	return differs(l, r.to) < 0
+}
+
+fn _inputs(known []int, first int, tuple []int) []int {
+	out := map(known[..first], f => value_for(f))
+	append(out, tuple...)
+	return out
+}
+
+fn _true(w Seq, inputs []int) bool {
+	out := make([]int, len(w.nodes))
+	seq_run(w, inputs, [], out)
+	return out[len(out) - 1] != 0
+}
+
+struct Condition {
+	seq Seq
+	// how many of the constants tried it allows, and how many for which the rule does not hold
+	allows int
+	wrong int
+	passes []bool
+}
+
+// The weakest condition on the constants that leaves none for which the rule failed, or two together; none when
+// there is no such.
+fn _conditions(r Rule, first int, tuples [][]int, good []bool, terms []Term) ?[]Seq {
+	all := make([]Condition, 0)
+	extra := [Term{seq: _const(0), value: 0}, Term{seq: _const(1), value: 1}, Term{seq: _const(63), value: 63}]
+	own := terms[..]
+	append(own, extra...)
+	full := map(tuples, t => _inputs(make([]int, first), first, t))
+	for a, x in own {
+		for b, y in own {
+			if a == b { continue }
+			for cc in [ir.CC_EQ, ir.CC_NE, ir.CC_LT, ir.CC_LE, ir.CC_ULT, ir.CC_ULE] {
+				if cc <= ir.CC_NE && a > b { continue }
+				if !ir.eval(cc, x.value, y.value) { continue }
+				c := Condition{seq: joined(ir.IB_SET, cc, x.seq, y.seq)}
+				for k, t in full {
+					yes := _true(c.seq, t)
+					append(c.passes, yes)
+					if yes && good[k] { c.allows += 1 }
+					if yes && !good[k] { c.wrong += 1 }
+				}
+				if c.allows > 0 { append(all, c) }
+			}
+		}
+	}
+	sort_by(all, c => [c.wrong, -c.allows, len(c.seq.nodes)])
+	if len(all) == 0 { return none }
+	if all[0].wrong == 0 { return [all[0].seq] }
+	most := 0
+	var pair ?[]Seq = none
+	sort_by(all, c => [c.wrong * 4 - c.allows, len(c.seq.nodes)])
+	top := all[..min(len(all), 80)]
+	for i, c in top {
+		for d in top[i + 1..] {
+			allows := 0
+			wrong := 0
+			for k in 0..len(full) {
+				if !c.passes[k] || !d.passes[k] { continue }
+				if good[k] { allows += 1 } else { wrong += 1 }
+			}
+			if wrong == 0 && allows > most {
+				most = allows
+				pair = [c.seq, d.seq]
+			}
+		}
+	}
+	return pair
+}
+
+fn _own_values(s Seq) []int {
+	out := make([]int, 0)
+	for n in s.nodes {
+		if n.op == N_CONST && !contains(out, n.x) { append(out, n.x) }
+	}
+	return out
+}
+
+// The rule for as many constants as can be shown; the rule itself when that fails.
+fn general(r Rule) Rule {
+	values := _own_values(r.from)
+	if len(values) == 0 || len(values) > 3 { return r }
+	first := len(facts(r.from))
+	sets := (1 << len(values)) - 1
+	masks := make([]int, 0)
+	for m in 1..sets + 1 { append(masks, m) }
+	sort_by(masks, m => -len(filter(numbers3(), b => (m >> b) & 1 == 1)))
+	for m in masks {
+		if t := _general_for(r, values, m, first) { return t }
+	}
+	return r
+}
+
+fn numbers3() []int {
+	return [0, 1, 2]
+}
+
+fn _general_for(r Rule, values []int, mask int, first int) ?Rule {
+	own := make([]Term, 0)
+	by := make(map[int]Seq)
+	for k, v in values {
+		if (mask >> k) & 1 == 0 { continue }
+		t := Term{seq: _fixed(first + len(own)), value: v}
+		append(own, t)
+		for j, n in r.from.nodes {
+			if n.op == N_CONST && n.x == v { by[j] = t.seq }
+		}
+	}
+	from := _with(r.from, by)
+	to := _renamed(r.to, r.from, from)
+	terms := _terms(own)
+	// What each constant of the second form may be.
+	ways := [make(map[int]Seq)]
+	for j, n in to.nodes {
+		if n.op != N_CONST { continue }
+		// The same constant for all is looked at first.
+		fits := [Term{seq: _const(n.x), value: n.x}]
+		append(fits, filter(terms, t => t.value == n.x)...)
+		next := make([]map[int]Seq, 0)
+		for w in ways {
+			for t in fits {
+				if len(next) >= 60 { break }
+				c := make(map[int]Seq)
+				for k, v in w { c[k] = v }
+				c[j] = t.seq
+				append(next, c)
+			}
+		}
+		ways = next
+	}
+	known := facts(from)
+	while len(known) < first + len(own) { append(known, F_FIXED) }
+	tuples := make([][]int, 0)
+	append(tuples, map(own, t => t.value))
+	for _ in 0..TUPLES { append(tuples, _tuple(len(own))) }
+	var found ?Rule = none
+	most := 2
+	for w in ways {
+		t := Rule{from: from, to: _with(to, w), when: []}
+		good := map(tuples, u => _holds_for(t, first, u, known))
+		if !good[0] { continue }
+		n := len(filter(good, g => g))
+		if n < most { continue }
+		if n < len(good) { t.when = _conditions(t, first, tuples, good, terms) or continue }
+		allowed := filter(tuples, u => all(t.when, c => _true(c, _inputs(make([]int, first), first, u))))
+		allows := len(allowed)
+		// A constant for which only one value is left is better written as that value.
+		if any(numbers3()[..len(own)], k => all(allowed, u => u[k] == own[k].value)) { continue }
+		if allows < most || found != none && allows == most { continue }
+		if prove(t, 30000).answer != PROVEN { continue }
+		found = t
+		most = allows
+	}
+	return found
+}

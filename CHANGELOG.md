@@ -14,6 +14,7 @@ New:
 
 Changed:
 
+- Loops check less: comparisons and list bounds that the compiler can prove are left out in more cases, also when the length of a list is known from `make`. The rules were found by a search and are proven for all values (`tools/superopt`).
 - `make([]T, n, v)` with a negative n stops the program, as `make([]T, n)` does; it gave an empty list.
 - The compiler is built and mostly tested by programs in Lychee, without Python: `lychee run tools/build.lych`.
 - On Windows, servers of a program started with `lychee run` listen on this machine only, as with `lychee test`, so the firewall no longer asks. `LYCHEE_HOST=0.0.0.0` lets other machines in. Built executables are as before.
@@ -33,7 +34,7 @@ Corrected:
 
 New:
 
-- `std/wire`: functions of another program (a server, a page, a chip) are called like one's own, with their types checked, streams both ways, cancelling and time limits. The format is in docs/WIRE.md. `wire_max_conn` and `wire_max_all` limit what the calls of one connection and of all may hold.
+- `std/wire`: functions of another program (a server, a page, a chip) are called like one's own, with their types checked, streams both ways, cancelling and time limits. The format is in docs/WIRE.md. `wire_max_conn` and `wire_max_all` limit what the calls of one connection and of all may hold. Over a line (a chip) the values are numbered, so a lost one fails the call, and `w.silence` limits how long a stream may say nothing.
 - `lychee wire release` keeps the types of an interface, and a build reports E054 when released programs would no longer fit. `lychee wire read` shows recorded calls.
 - The simulator of the chips shows an answer before it waits for the next line.
 - `lychee context NAME` prints what a change of a function or type needs: its source, types, signatures, users and tests, cut at `--tokens`.
@@ -45,6 +46,8 @@ Corrected:
 - E022 for a left-out function or channel no longer speaks of enums only.
 - On chips, all data is whole after `attempt` has caught a stack overflow, and the program goes on collecting values that refer to each other. Before, the heap could be damaged. It costs about 1.5% in loops that do little but allocate, and 160 to 200 bytes of flash.
 - On chips, objects that point at each other were no longer freed after a peak of memory, and the search for them could itself end a program that had enough memory. It counts first what it needs, runs only where it fits, and asks for 1,536 bytes of stack. Firmware of programs with such types is some 4 KB larger; others are unchanged.
+
+Known: on Windows, a program that has caught a stack overflow with `attempt` near the end of its stack can end without a message at the next one, also in earlier versions. The repair is under way.
 
 ## 0.43.0
 

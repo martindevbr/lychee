@@ -1,0 +1,338 @@
+// Which checks of a function can never fire. For every loop it guesses facts about the registers that its turns
+// change (x >= 0, x <= 2^48, x <= y, x < y), throws away those that do not hold on the way in or that a turn can
+// break, until what is left keeps itself up (Houdini, by Flanagan and Leino), and then asks the solver for values
+// with which a check fires. Loops are cut at their heads, so that what is left of the function has no circles.
+
+import "../../compiler/back"
+import "../../compiler/ir"
+import "../../compiler/opt"
+import "bits.lych"
+import "program.lych"
+import "sat.lych"
+import "seq.lych"
+
+struct Guess {
+	head int
+	x int
+	// a register or a constant, as an operand
+	y int
+	cc int
+	// true while the guess is taken for right; it leads to the guess at the head
+	act int
+	alive bool
+	// where an edge into the loop breaks it, and where one from its end back to the head
+	enters []int
+	fails []int
+}
+
+struct Check {
+	b int
+	k int
+	fires int
+}
+
+struct Cut {
+	f ir.Func
+	bits Bits
+	ranges opt.Ranges
+	loops ?opt.Loops
+	// per block whether it runs, and what the registers hold at its end
+	runs []int
+	ends [][]?[]int
+	guesses []Guess
+	// the heads of the loops, each after those that it is reached through
+	heads []int
+	checks []Check
+}
+
+fn _within(c Cut, w []int, lo int, hi int) {
+	if lo == opt.MIN && hi == opt.MAX { return }
+	must(c.bits, [less(c.bits, w, word_of(lo)) ^ 1])
+	must(c.bits, [less(c.bits, word_of(hi), w) ^ 1])
+}
+
+// Any value that the register can have at all.
+fn _any(c Cut, x int) []int {
+	w := fresh_word(c.bits)
+	r := opt.base(c.ranges, x)
+	_within(c, w, r.lo, r.hi)
+	return w
+}
+
+fn _read(c Cut, env []?[]int, v int) []int {
+	if !ir.is_reg(v) { return word_of(v) }
+	if w := env[ir.num(v)] { return w }
+	w := _any(c, ir.num(v))
+	env[ir.num(v)] = w
+	return w
+}
+
+// The condition under which the way from p to b is taken, at the end of p.
+fn _edge(c Cut, p int, b int) int {
+	last := c.f.blocks[p].insts[len(c.f.blocks[p].insts) - 1]
+	run := c.runs[p]
+	if last.op != ir.IR_BR || last.x == last.y { return run }
+	yes := holds(c.bits, last.sub, _read(c, c.ends[p], last.a), _read(c, c.ends[p], last.b))
+	if last.x != b { yes = yes ^ 1 }
+	return both(c.bits, run, yes)
+}
+
+fn _merge(c Cut, from []int, b int) []?[]int {
+	out := make([]?[]int, c.f.nv)
+	run := FALSE
+	first := true
+	for p in from {
+		e := _edge(c, p, b)
+		if first { out = c.ends[p][..] } else {
+			for x in 0..c.f.nv {
+				old := out[x]
+				new := c.ends[p][x]
+				if old == none && new == none { continue }
+				// Not written on one of the ways, so not read after it.
+				if u := old {
+					if v := new {
+						w := make([]int, 64)
+						for k in 0..64 { w[k] = pick(c.bits, e, v[k], u[k]) }
+						out[x] = w
+					}
+				} else { out[x] = new }
+			}
+		}
+		first = false
+		run = either(c.bits, run, e)
+	}
+	c.runs[b] = run
+	return out
+}
+
+fn _instruction(c Cut, env []?[]int, b int, k int, i ir.Inst) {
+	bs := c.bits
+	if i.op == ir.IR_TRAP {
+		fires := both(bs, c.runs[b], holds(bs, i.sub, _read(c, env, i.a), _read(c, env, i.b)))
+		append(c.checks, Check{b: b, k: k, fires: fires})
+		c.runs[b] = both(bs, c.runs[b], fires ^ 1)
+		return
+	}
+	if i.op == ir.IR_MOV {
+		env[i.d] = _read(c, env, i.a)
+		return
+	}
+	op := i.sub
+	if i.op == ir.IR_UN { op += N_UN }
+	const_right := !ir.is_reg(i.b) || !ir.is_reg(i.a)
+	hard := op == ir.IB_MUL || op == ir.IB_MULO || op == ir.IB_MULH || op == ir.IB_DIV || op == ir.IB_REM
+	if (i.op == ir.IR_BIN || i.op == ir.IR_UN) && known_op(op) && !(hard && !const_right) && op != ir.IB_MULH {
+		x := _read(c, env, i.a)
+		y := word_of(0)
+		if i.op == ir.IR_BIN { y = _read(c, env, i.b) }
+		m := made_of(bs, op, i.x, x, y)
+		env[i.d] = m.word
+		if opt.checked(i) {
+			fires := both(bs, c.runs[b], m.stops)
+			append(c.checks, Check{b: b, k: k, fires: fires})
+			c.runs[b] = both(bs, c.runs[b], fires ^ 1)
+		}
+		return
+	}
+	if opt.checked(i) { append(c.checks, Check{b: b, k: k, fires: c.runs[b]}) }
+	if i.d >= 0 {
+		w := _any(c, i.d)
+		if i.op == ir.IR_LOAD && i.sub == ir.IS_B1 { _within(c, w, 0, 255) }
+		if i.op == ir.IR_LOAD && i.sub == ir.IS_LEN { _within(c, w, 0, 1 << 48) }
+		env[i.d] = w
+	}
+	if ir.err(i) >= 0 { env[ir.err(i)] = _any(c, ir.err(i)) }
+}
+
+// Guesses about the registers that a loop writes, against what it compares.
+fn _guess(c Cut, o opt.Loop, env []?[]int) {
+	moved := make([]int, 0)
+	others := make([]int, 0)
+	for b, inside in o.inside {
+		if !inside { continue }
+		for i in c.f.blocks[b].insts {
+			asks := i.op == ir.IR_BR || i.op == ir.IR_TRAP || i.op == ir.IR_BIN && i.sub == ir.IB_SET
+			if i.d >= 0 && !contains(moved, i.d) && (i.op == ir.IR_MOV || i.op == ir.IR_BIN && known_op(i.sub)) && env[i.d] != none { append(moved, i.d) }
+			if !asks { continue }
+			for v in [i.a, i.b] {
+				if ir.is_reg(v) && env[ir.num(v)] != none && !contains(others, v) { append(others, v) }
+			}
+		}
+	}
+	for x in moved {
+		for y in [0, 1] { append(c.guesses, Guess{head: o.head, x: x, y: y, cc: ir.CC_GE}) }
+		append(c.guesses, Guess{head: o.head, x: x, y: 1 << 48, cc: ir.CC_LE})
+		for y in others[..min(len(others), 12)] {
+			if y == ir.reg(x) { continue }
+			append(c.guesses, Guess{head: o.head, x: x, y: y, cc: ir.CC_LE})
+			append(c.guesses, Guess{head: o.head, x: x, y: y, cc: ir.CC_LT})
+			append(c.guesses, Guess{head: o.head, x: x, y: y, cc: ir.CC_GE})
+		}
+	}
+}
+
+fn _holds_in(c Cut, g Guess, env []?[]int) int {
+	return holds(c.bits, g.cc, _read(c, env, ir.reg(g.x)), _read(c, env, g.y))
+}
+
+// Crosses out those of `asked` that an edge breaks while `known` hold, until none is left to cross out; false when
+// the solver gives up.
+fn _drop(c Cut, known []Guess, asked []Guess, entry bool) bool {
+	s := c.bits.s
+	while true {
+		asked = filter(asked, g => g.alive)
+		if len(asked) == 0 { return true }
+		some := 2 * new_var(s)
+		wrong := [some ^ 1]
+		for g in asked {
+			if entry { append(wrong, g.enters...) } else { append(wrong, g.fails...) }
+		}
+		must(c.bits, wrong)
+		given := map(filter(known, g => g.alive), g => g.act)
+		append(given, some)
+		got := solve_with(s, given, s.conflicts + 20000)
+		if got == GAVE_UP { return false }
+		if got == UNSAT { return true }
+		for g in asked {
+			edges := g.fails
+			if entry { edges = g.enters }
+			if any(edges, l => s.value[l] == 1) { g.alive = false }
+		}
+	}
+	return true
+}
+
+struct Safe {
+	b int
+	k int
+}
+
+// The checks of f that never fire, or none when the function is too large or its loops are of another shape.
+fn never_fire(f ir.Func, most int) ?[]Safe {
+	size := 0
+	for b in f.blocks { size += len(b.insts) }
+	if size > most || size * f.nv > 400000 { return none }
+	n := len(f.blocks)
+	c := Cut{f: f, bits: bits(), ranges: opt.new_ranges(f), loops: opt.loops_on(f, opt.Paths{}), runs: make([]int, n, FALSE)}
+	for _ in 0..n { append(c.ends, []) }
+	preds := opt.op_preds(f)
+	heads := make(map[int]opt.Loop)
+	if l := c.loops {
+		for o in l.all { heads[o.head] = o }
+	}
+	done := make([]bool, n)
+	left := n
+	while left > 0 {
+		moved := false
+		for b in 0..n {
+			if done[b] { continue }
+			from := preds[b]
+			if o := heads[b] { from = filter(from, p => !o.inside[p]) }
+			if any(from, p => !done[p]) { continue }
+			env := make([]?[]int, f.nv)
+			if b == 0 {
+				if len(from) > 0 || has(heads, 0) { return none }
+				c.runs[0] = TRUE
+			} else { env = _merge(c, from, b) }
+			if o := heads[b] {
+				append(c.heads, b)
+				before := len(c.guesses)
+				_guess(c, o, env)
+				for g in c.guesses[before..] {
+					for p in from { append(g.enters, both(c.bits, _edge(c, p, b), _holds_in(c, g, c.ends[p]) ^ 1)) }
+				}
+				for q, inside in o.inside {
+					if !inside { continue }
+					for i in f.blocks[q].insts {
+						for d in [i.d, ir.err(i)] {
+							if d >= 0 && env[d] != none { env[d] = _any(c, d) }
+						}
+					}
+				}
+				for g in c.guesses[before..] {
+					g.alive = true
+					g.act = 2 * new_var(c.bits.s)
+					must(c.bits, [g.act ^ 1, _holds_in(c, g, env)])
+				}
+			}
+			for k, i in f.blocks[b].insts { _instruction(c, env, b, k, i) }
+			c.ends[b] = env
+			done[b] = true
+			left -= 1
+			moved = true
+		}
+		// A way back into the middle of a loop.
+		if !moved { return none }
+	}
+	if l := c.loops {
+		for g in c.guesses {
+			for o in l.all {
+				if o.head != g.head { continue }
+				for p in o.latches { append(g.fails, both(c.bits, _edge(c, p, g.head), _holds_in(c, g, c.ends[p]) ^ 1)) }
+			}
+		}
+	}
+	while true {
+		before := len(filter(c.guesses, g => g.alive))
+		// On the way into a loop only what is known of the heads passed before counts: guesses that contradict each
+		// other would keep each other up.
+		for n, h in c.heads {
+			earlier := c.heads[..n]
+			if !_drop(c, filter(c.guesses, g => g.alive && contains(earlier, g.head)), filter(c.guesses, g => g.alive && g.head == h), true) { return none }
+		}
+		alive := filter(c.guesses, g => g.alive)
+		if !_drop(c, alive, alive, false) { return none }
+		if len(filter(c.guesses, g => g.alive)) == before { break }
+	}
+	s := c.bits.s
+	given := map(filter(c.guesses, g => g.alive), g => g.act)
+	out := make([]Safe, 0)
+	for x in c.checks {
+		asked := given[..]
+		append(asked, x.fires)
+		if x.fires == FALSE || solve_with(s, asked, s.conflicts + 5000) == UNSAT { append(out, Safe{b: x.b, k: x.k}) }
+	}
+	return out
+}
+
+struct Count { name str  weight int  proven int }
+
+// How many of the checks that ran are of those that never fire.
+fn provable(p back.Prog, counts map[int][]int, share int) str {
+	total := 0
+	for n, row in counts {
+		if f := p.funcs[n] {
+			for k, b in f.blocks { total += row[k] * len(b.insts) }
+		}
+	}
+	all := 0
+	unknown := 0
+	safe := 0
+	lines := make([]Count, 0)
+	for n, row in counts {
+		f := p.funcs[n] or continue
+		here := 0
+		for k, b in f.blocks {
+			for i in b.insts {
+				if i.op == ir.IR_TRAP || opt.checked(i) { here += row[k] }
+			}
+		}
+		all += here
+		if here * share < total { continue }
+		if env("SO_DEBUG") != none { eprintln("${f.name}: ${here * 1000000 / total}") }
+		if found := never_fire(f, 500) {
+			for x in found {
+				w := row[x.b]
+				safe += w
+				if w * 20000 > total { append(lines, Count{name: "${f.name} b${x.b}:${x.k} ${ir.ir_text(f.blocks[x.b].insts[x.k], p.cx.names)}", weight: w}) }
+			}
+		} else {
+			unknown += here
+		}
+	}
+	sort_by(lines, l => -l.weight)
+	out := []
+	push(out, "checks: ${fmt(100.0 * all / total, 2)}% of the instructions; shown to never fire: ${fmt(100.0 * safe / total, 2)}%; not looked at: ${fmt(100.0 * unknown / total, 2)}%\n")
+	for l in lines[..min(40, len(lines))] { push(out, "${pad_left(str(l.weight * 1000000 / total), 8)}  ${l.name}\n") }
+	return str(out)
+}

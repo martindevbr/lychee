@@ -1,0 +1,50 @@
+// Proves what compiler/opt takes for granted, and that a wrong step in its code would be noticed. Run from the root:
+//   lychee test tools/superopt/claims_tests.lych
+
+import "../../compiler/ir"
+import "../../compiler/opt"
+import "claims.lych"
+import "follow.lych"
+import "program.lych"
+import "prove.lych"
+
+// What becomes of a claim when the first instruction that `which` finds in the function is changed.
+fn _with(funcs []?ir.Func, name str, claim str, which fn(ir.Inst) bool, change fn(ir.Inst)) !bool {
+	f := funcs[named(funcs, name)?] or fail "no code"
+	for b in f.blocks {
+		for k, i in b.insts {
+			if !which(i) { continue }
+			b.insts[k] = opt.copy_inst(i, 0)
+			change(b.insts[k])
+			for c in claims() {
+				if c.name != claim { continue }
+				said := settle(c, funcs)?
+				b.insts[k] = i
+				return said.answer == WRONG
+			}
+		}
+	}
+	fail "nothing to change in ${name}, or no claim ${claim}"
+}
+
+test "every claim holds for all values" {
+	funcs := sp_lowered("compiler/lyc.lych")?
+	for c in claims() {
+		said := settle(c, funcs)?
+		if said.answer != PROVEN { println(c.name) }
+		assert said.answer == PROVEN
+	}
+}
+
+test "a change of the code makes its claim wrong" {
+	funcs := sp_lowered("compiler/lyc.lych")?
+	is_set := (i ir.Inst) => i.op == ir.IR_BIN && i.sub == ir.IB_SET && i.x == ir.CC_LT
+	by_one := (i ir.Inst) => i.op == ir.IR_BIN && i.b == 1
+	assert _with(funcs, "sum_below", "sum_below", is_set, i => { i.x = ir.CC_LE })?
+	assert _with(funcs, "settled", "a test that is settled: Eq", is_set, i => { i.x = ir.CC_LE })?
+	assert _with(funcs, "least", "a test that held: Gt", by_one, i => { i.b = 2 })?
+	assert _with(funcs, "most", "a test that held: Lt", by_one, i => { i.b = 2 })?
+	assert _with(funcs, "add_out", "add that fits", i => i.op == ir.IR_BR, i => { i.sub = ir.negate(i.sub) })?
+	assert _with(funcs, "add_out", "the ends of addo", i => i.op == ir.IR_BR, i => { i.sub = ir.negate(i.sub) })?
+	assert _with(funcs, "bounds_fit", "mul that fits", i => i.op == ir.IR_BR, i => { i.sub = ir.negate(i.sub) })?
+}

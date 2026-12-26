@@ -5,6 +5,22 @@ import "../ir"
 import "../native"
 import "../opt"
 
+// The jump of a branch or a trap, right after the comparison that set the flags.
+fn decide(e Emit, i ir.Inst, next int) {
+	if i.op == ir.IR_TRAP {
+		jcc(e.a, i.sub, trap_entry(e, i.x, i.y))
+		return
+	}
+	x := e.leads[i.x]
+	y := e.leads[i.y]
+	if x == next {
+		jcc(e.a, ir.negate(i.sub), e.blocks[y])
+		return
+	}
+	jcc(e.a, i.sub, e.blocks[x])
+	if y != next { jmp(e.a, e.blocks[y]) }
+}
+
 // Emits one instruction. pos is its position in the intervals, next the block placed after
 // this one, or -1.
 fn inst(e Emit, i ir.Inst, pos int, next int) {
@@ -60,20 +76,13 @@ fn inst(e Emit, i ir.Inst, pos int, next int) {
 			return
 		}
 		cmp(e, i.a, i.b)
-		if y == next {
-			jcc(a, i.sub, e.blocks[x])
-		} else if x == next {
-			jcc(a, ir.negate(i.sub), e.blocks[y])
-		} else {
-			jcc(a, i.sub, e.blocks[x])
-			jmp(a, e.blocks[y])
-		}
+		decide(e, i, next)
 	} else if op == ir.IR_JMP {
 		if e.leads[i.x] != next { jmp(a, e.blocks[e.leads[i.x]]) }
 	} else if op == ir.IR_TRAP {
 		if !ir.is_reg(i.a) && !ir.is_reg(i.b) && !ir.eval(i.sub, i.a, i.b) { return }
 		cmp(e, i.a, i.b)
-		jcc(a, i.sub, trap_entry(e, i.x, i.y))
+		decide(e, i, next)
 	} else if op == ir.IR_RETAIN {
 		r := src(e, i.a, S1)
 		skip := native.label(a)

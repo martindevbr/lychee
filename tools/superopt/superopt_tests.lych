@@ -1,0 +1,123 @@
+// Tests of the superoptimizer. Run from the root of the repository:
+//   lychee test tools/superopt/superopt_tests.lych
+
+import "../../compiler/ir"
+import "bits.lych"
+import "proof_check.lych"
+import "prove.lych"
+import "sat.lych"
+import "seq.lych"
+
+// Pigeons into one hole fewer: no way, and no short proof.
+fn _pigeons(n int) [][]int {
+	out := make([][]int, 0)
+	for p in 0..n { append(out, map(range_of(n - 1), h => 2 * (p * (n - 1) + h))) }
+	for h in 0..n - 1 {
+		for p in 0..n {
+			for q in 0..p { append(out, [2 * (p * (n - 1) + h) + 1, 2 * (q * (n - 1) + h) + 1]) }
+		}
+	}
+	return out
+}
+
+fn range_of(n int) []int {
+	out := make([]int, n)
+	for k in 0..n { out[k] = k }
+	return out
+}
+
+fn _solved(vars int, clauses [][]int) Solver {
+	s := solver()
+	for _ in 0..vars { new_var(s) }
+	for c in clauses { clause(s, c) }
+	return s
+}
+
+test "pigeons" {
+	cs := _pigeons(7)
+	s := _solved(42, cs)
+	assert solve(s, 1000000) == UNSAT
+	assert refuted(42, cs, s.trace)
+	// Without one of the clauses there is a way, so no trace may pass.
+	assert !refuted(42, cs[1..], s.trace)
+	assert solve(_solved(42, cs[1..]), 1000000) == SAT
+}
+
+test "random formulas, against trying all" {
+	yes := 0
+	for round in 0..600 {
+		n := 4 + random(7)
+		cs := make([][]int, 0)
+		for _ in 0..n * 4 + random(n) { append(cs, [random(2 * n), random(2 * n), random(2 * n)]) }
+		possible := false
+		for v in 0..1 << n {
+			if all(cs, c => any(c, l => (v >> (l >> 1)) & 1 != l & 1)) { possible = true }
+		}
+		s := _solved(n, cs)
+		if possible {
+			yes += 1
+			assert solve(s, 1000000) == SAT
+			assert all(cs, c => any(c, l => s.value[l] == 1))
+			assert !refuted(n, cs, s.trace)
+		} else {
+			assert solve(s, 1000000) == UNSAT
+			assert refuted(n, cs, s.trace)
+		}
+	}
+	assert yes > 50 && yes < 550
+}
+
+fn _value() int {
+	k := random(6)
+	if k == 0 { return [0, 1, -1, 2, 63, 64, 255, 1 << 63, (1 << 63) ^ -1, 1 << 32, (1 << 48)][random(11)] }
+	return (wrapping_mul(random(1 << 40), 0x9E3779B97F4A7C15) ^ random(1 << 60)) >> random(64)
+}
+
+test "every operation in bits is what the machine does" {
+	ops := filter(range_of(ir.IB_SET + 1), o => known_op(o))
+	for u in [ir.IU_NEG, ir.IU_NOT, ir.IU_SEXT32] { append(ops, N_UN + u) }
+	for op in ops {
+		for cc in 0..10 {
+			if op != ir.IB_SET && cc > 2 { break }
+			for _ in 0..12 {
+				x := _value()
+				y := _value()
+				if (op == ir.IB_DIV || op == ir.IB_REM) && (y == 0 || y == -1) { y = 7 }
+				s := Seq{}
+				add_node(s, Node{op: N_INPUT, a: -1, b: -1, x: 0})
+				if op >= N_UN { add_node(s, Node{op: op, a: 0, b: -1}) } else {
+					add_node(s, Node{op: N_INPUT, a: -1, b: -1, x: 1})
+					add_node(s, Node{op: op, a: 0, b: 1, x: cc})
+				}
+				b := bits()
+				w := spell(b, s, [word_of(x), word_of(y)], [])
+				assert solve(b.s, 100000) == SAT
+				got := 0
+				for k, l in w.words[len(w.words) - 1] {
+					if b.s.value[l] == 1 { got = got | (1 << k) }
+				}
+				assert got == op_run(op, cc, x, y)
+				assert (b.s.value[w.stops] == 1) == op_stops(op, x, y)
+			}
+		}
+	}
+}
+
+fn _answer(rule str) int {
+	return prove(rule_parse(rule) catch e { return -1 }, MOST_CONFLICTS).answer
+}
+
+test "rules that hold, and rules that do not" {
+	for r in ["(and (and a 255) 255) -> (and a 255)", "(sub a a) -> 0", "(add (xor a -1) 1) -> (sub 0 a)", "(sar a:nat 5) -> (shr a:nat 5)", "(and (and a B) C) -> (and a (and B C))", "(add (and a b) (or a b)) -> (add a b)", "(addo (addo* a 1) -1) -> a", "(subo a B) -> (addo a (sub 0 B)) when (ne B -9223372036854775808)", "(rem a:nat 8) -> (and a:nat 7)", "(mulo a 2) -> (addo a a)", "(lt a:u48 0) -> 0"] {
+		if _answer(r) != PROVEN { fail "not proven: ${r}" }
+	}
+	for r in ["(sar a 5) -> (shr a 5)", "(addo a b) -> (add a b)", "(add a b) -> (addo a b)", "(addo (addo a 1) -1) -> a", "(subo a B) -> (addo a (sub 0 B))", "(rem a 8) -> (and a 7)", "(lt a 5) -> (le a 5)", "(le a:u48 281474976710655) -> 1"] {
+		if _answer(r) != WRONG { fail "not refused: ${r}" }
+	}
+}
+
+test "the text of a sequence" {
+	for t in ["(add (shl a:byte 3) b)", "?(ne (and* a 1) 0)", "(and (sar a 32) 255)", "(neg (sub a:u48 b))", "(shl a B)"] { assert seq_text(seq_parse(t)?) == t }
+	assert error_of(seq_parse("(add a")) != none
+	assert error_of(seq_parse("(foo a b)")) != none
+}

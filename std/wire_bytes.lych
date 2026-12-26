@@ -214,6 +214,11 @@ fn __wire_dec_opt[E](r __WireIn) !?E {
 	return x
 }
 
+// What stands for a struct without fields.
+fn __wire_get_empty(r __WireIn) ! {
+	if __wire_get_byte(r)? != 0 { fail "wire: a struct without fields that is not 0" }
+}
+
 fn __wire_no_variant() ! { fail "wire: a variant that does not exist" }
 
 // Nothing may follow.

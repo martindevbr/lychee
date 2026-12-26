@@ -52,7 +52,8 @@ fn __ws_put(core int, f int, closing bool, own bool) bool {
 	node := __salloc(16)
 	__os_lock(core)
 	ok := __ld(core + 64) == 0
-	if ok && !own && __ld(core + 88) > __WS_QUEUE {
+	// With an account (std/ws_held) what waits is limited there, and a small message may follow a very large one.
+	if ok && !own && __ld(core + 88) > __WS_QUEUE && __ld(core + 144) == 0 {
 		__ws_kill(core)
 		ok = false
 	}
@@ -121,6 +122,22 @@ fn __ws_flush(core int) int {
 	}
 	__os_unlock(core)
 	return r
+}
+
+// For a thread that waits until less is ahead: waits up to ms for the socket and sends. False when the connection is
+// over, or ends because nothing went for __WS_PING_MS.
+fn __ws_push(core int, ms int) bool {
+	if __get_shared(core + 88) > 0 && time_ms() - __ld(core + 104) > __WS_PING_MS { __ws_end(core) }
+	if __get_shared(core + 64) == 2 { return false }
+	__os_poll_fd(__ld(core + 56), true, ms)
+	return __ws_flush(core) >= 0
+}
+
+// Waits until a channel has room, or the connection is over, and sends meanwhile what other threads left.
+fn __ws_room(core int, c int) {
+	while !__chan_room(c, 0) && __get_shared(core + 64) == 0 {
+		if __get_shared(core + 88) > 0 { __ws_push(core, 20) } else { __chan_room(c, 250) }
+	}
 }
 
 // Ends a connection at once, under its lock. The owner, waiting on the socket, wakes up and

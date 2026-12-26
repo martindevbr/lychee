@@ -1,0 +1,127 @@
+// Faults of std/wire that a review found, one test for each. They fail until std/wire is repaired.
+//   lychee test tests/wire_judge.lych
+
+import "std/http"
+import "std/proc"
+import "std/wire"
+
+struct Nothing { }
+
+struct Api {
+	down fn(int, int, fn(str) !) !int
+	up fn(chan int) !int
+}
+
+struct Device {
+	inc fn(int) !int
+	count fn(int, fn(int) !) !
+}
+
+fn down(n int, size int, out fn(str) !) !int {
+	for i in 0..n { out(repeat("x", size))? }
+	return n
+}
+
+fn up(xs chan int) !int {
+	n := 0
+	for x in xs { n += x }
+	return n
+}
+
+fn count(n int, out fn(int) !) ! {
+	for i in 0..n { out(i)? }
+}
+
+test "child process" {
+	if len(args()) == 0 { return }
+	wire_answer(Device{inc: n => n + 1, count: count})?
+	exit(0)
+}
+
+fn serve(server int) {
+	wire_serve(server, Api{down: down, up: up}) catch e { eprintln("serve:", e) }
+}
+
+fn served(f fn(str) !) ! {
+	server := http_open("127.0.0.1", 0)?
+	t := spawn(serve, server)
+	e := error_of(f("ws://127.0.0.1:${http_port_of(server)}/"))
+	http_shutdown(server)
+	wait(t)
+	if why := e { fail why }
+}
+
+fn later(ms int, c chan int) {
+	sleep(ms)
+	send(c, 1)
+}
+
+fn closed() chan int {
+	c := make(chan int)
+	close(c)
+	return c
+}
+
+test "a struct without fields has one form" {
+	assert error_of(wire_decode[Nothing]("\0")) == none
+	assert error_of(wire_decode[Nothing]("\x05")) != none
+}
+
+test "a stream of values that are larger than its room" {
+	served(url => {
+		w := wire_connect(url)?
+		api := wire_use[Api](w)?
+		stop := make(chan int)
+		w.cancel = stop
+		spawn(later, 8000, stop)
+		got := [0]
+		assert api.down(20, 70000, x => { got[0] += len(x) })? == 20
+		assert got[0] == 1400000
+		assert api.down(3, 1000000, x => { got[0] += len(x) })? == 3
+	})?
+}
+
+test "wire_cancel after the connection has ended" {
+	served(url => {
+		w := wire_connect(url)?
+		api := wire_use[Api](w)?
+		assert api.up(closed())? == 0
+		wire_close(w)
+		sleep(200)
+		said := attempt(() => {
+			wire_cancel(w)
+			return ""
+		}) catch e { e }
+		if said != "" { fail said }
+	})?
+}
+
+test "streams that have ended hold nothing" {
+	wire_max_all(1048576)
+	served(url => {
+		all := make([]Wire, 0)
+		for i in 0..20 {
+			w := wire_connect(url)?
+			append(all, w)
+			assert wire_use[Api](w)?.down(1, 1, x => { })? == 1
+		}
+		for w in all { wire_close(w) }
+	})?
+}
+
+fn device(f fn(Wire, Device) !) ! {
+	p := proc_open([exe_path(), "serve"], RunOptions{lines: true})?
+	w := wire_line(p.out, p.input, s => { })
+	w.limit = 3000
+	e := error_of(f(w, wire_use[Device](w)?))
+	proc_stop(p.proc, 0)
+	if why := e { fail why }
+}
+
+test "a channel that cancels, over lines" {
+	device((w, api) => {
+		assert api.inc(1)? == 2
+		w.cancel = make(chan int)
+		assert api.inc(2)? == 3
+	})?
+}
