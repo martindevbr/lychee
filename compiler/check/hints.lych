@@ -75,7 +75,7 @@ fn _listy(c Ck, t int) bool {
 
 // Reports `a + b` of two lists, and a byte beside a text, and gives what stands for the result;
 // none for everything else.
-fn slip(c Ck, op str, l U, r U, le tree.TE, re tree.TE, pos int) ?tree.TE {
+fn slip(c Ck, op str, l, r U, le, re tree.TE, pos int) ?tree.TE {
 	if op == "+" && _listy(c, le.ty) && _listy(c, re.ty) {
 		error(c, pos, "E012", "'+' does not join lists", _join_fix(as_text(l), r))
 		return te_at(tree.TeInt(0), tree.TY_ERR, pos)
@@ -105,7 +105,7 @@ fn _join_fix(a str, r U) str {
 }
 
 // The same for `xs = xs + ys` and `xs += ys`, where the list itself can grow. Its error is the last one.
-fn grows(c Ck, target U, value U) {
+fn grows(c Ck, target, value U) {
 	match value.k {
 		UBinary(op, l, r) {
 			xs := as_text(target)
@@ -124,12 +124,12 @@ fn grows(c Ck, target U, value U) {
 	}
 }
 
-fn or_text(s str, other str) str {
+fn or_text(s, other str) str {
 	if s == "" { return other }
 	return s
 }
 
-fn _byte_fix(op str, l U, r U, byte_left bool) str {
+fn _byte_fix(op str, l, r U, byte_left bool) str {
 	b := l
 	t := r
 	if !byte_left {
@@ -163,7 +163,7 @@ fn _byte_fix(op str, l U, r U, byte_left bool) str {
 }
 
 // `make([][]int, n, row)`: every place would hold the same list, map or struct.
-fn same_everywhere(c Ck, elem int, n U, fill U, pos int) {
+fn same_everywhere(c Ck, elem int, n, fill U, pos int) {
 	tt := c.tt
 	t := elem
 	if tree.tt_is_opt(tt, t) { t = tt.a[t] }

@@ -4,7 +4,7 @@
 // the thread that is running. A function that calls nothing keeps its return address in x30, so a
 // sample has that too, in the word at +40: one more than its place in the code, 0 for outside of it.
 
-extern "libSystem.B.dylib" "setitimer" fn __c_setitimer(which int, new int, old int) i32
+extern "libSystem.B.dylib" "setitimer" fn __c_setitimer(which, new, old int) i32
 
 // O_WRONLY | O_CREAT | O_APPEND | O_CLOEXEC, by their numbers on Linux
 fn __profile_open(path str) int {
@@ -22,7 +22,7 @@ fn __profile_write(s int) {
 }
 
 // The end of the stack that sp is in, or as far as a sample looks; sp itself when it is another stack.
-fn __profile_top(s int, sp int) int {
+fn __profile_top(s, sp int) int {
 	top := __c_stack_top(__c_self())
 	if sp >= top || sp < top - 8388608 { return sp }
 	return min(top, sp + __PROFILE_STACK)
@@ -54,7 +54,7 @@ fn __profile_clock(s int) {
 
 // uc is the ucontext, as in __mac_os_fault: the globals have to be found first, and a thread that has none yet, or
 // none any more, is left out. So is this sample while another thread writes one.
-fn __profile_tick(signal int, info int, uc int) {
+fn __profile_tick(signal, info, uc int) {
 	g := __c_key_get(__ld(__stop_word() + 16))
 	if g == 0 { return }
 	__setgb(g)

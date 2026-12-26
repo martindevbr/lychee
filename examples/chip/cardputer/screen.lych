@@ -23,7 +23,7 @@ struct Screen {
 	font []byte
 }
 
-fn rgb(red int, green int, blue int) int { return st7789_colour(red, green, blue) }
+fn rgb(red, green, blue int) int { return st7789_colour(red, green, blue) }
 
 fn screen_open() !Screen {
 	pin_set(_LIGHT, false)
@@ -39,14 +39,14 @@ fn screen_show(s Screen) ! {
 	st7789_draw(s.glass, 0, 0, WIDTH, HEIGHT, s.dots)?
 }
 
-fn dot(s Screen, x int, y int, colour int) {
+fn dot(s Screen, x, y, colour int) {
 	if x < 0 || y < 0 || x >= WIDTH || y >= HEIGHT { return }
 	at := (y * WIDTH + x) * 2
 	s.dots[at] = byte(colour >> 8 & 255)
 	s.dots[at + 1] = byte(colour & 255)
 }
 
-fn box(s Screen, x int, y int, w int, h int, colour int) {
+fn box(s Screen, x, y, w, h, colour int) {
 	hi := byte(colour >> 8 & 255)
 	lo := byte(colour & 255)
 	from := max(x, 0)
@@ -62,7 +62,7 @@ fn box(s Screen, x int, y int, w int, h int, colour int) {
 }
 
 // Text from x, y on, each dot of a letter `size` dots wide and high; a letter takes 6 by 8.
-fn write(s Screen, x int, y int, text str, colour int, size int) {
+fn write(s Screen, x, y int, text str, colour, size int) {
 	for c in text {
 		if c >= 32 && c < 127 {
 			for col in 0..5 {

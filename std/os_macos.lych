@@ -6,35 +6,35 @@
 // them. One with a variable number of them (open, fcntl) wants those on the stack, and that is where the ninth
 // argument is.
 
-extern "libSystem.B.dylib" "pthread_key_create" fn __c_key_create(key int, end int) i32
-extern "libSystem.B.dylib" "pthread_setspecific" fn __c_key_set(key int, v int) i32
+extern "libSystem.B.dylib" "pthread_key_create" fn __c_key_create(key, end int) i32
+extern "libSystem.B.dylib" "pthread_setspecific" fn __c_key_set(key, v int) i32
 extern "libSystem.B.dylib" "pthread_getspecific" fn __c_key_get(key int) int
 extern "libSystem.B.dylib" "pthread_attr_init" fn __c_attr_init(attr int) i32
-extern "libSystem.B.dylib" "pthread_attr_setdetachstate" fn __c_attr_detached(attr int, v int) i32
-extern "libSystem.B.dylib" "pthread_attr_setstacksize" fn __c_attr_stack(attr int, size int) i32
+extern "libSystem.B.dylib" "pthread_attr_setdetachstate" fn __c_attr_detached(attr, v int) i32
+extern "libSystem.B.dylib" "pthread_attr_setstacksize" fn __c_attr_stack(attr, size int) i32
 extern "libSystem.B.dylib" "pthread_attr_destroy" fn __c_attr_end(attr int) i32
-extern "libSystem.B.dylib" "pthread_create" fn __c_pthread(id int, attr int, code int, arg int) i32
+extern "libSystem.B.dylib" "pthread_create" fn __c_pthread(id, attr, code, arg int) i32
 extern "libSystem.B.dylib" "pthread_exit" fn __c_thread_exit(v int)
 extern "libSystem.B.dylib" "pthread_self" fn __c_self() int
 extern "libSystem.B.dylib" "pthread_get_stackaddr_np" fn __c_stack_top(thread int) int
-extern "libSystem.B.dylib" "madvise" fn __c_madvise(p int, size int, what int) i32
-extern "libSystem.B.dylib" "fchown" fn __c_fchown(fd int, owner int, group int) i32
-extern "libSystem.B.dylib" "fchmod" fn __c_fchmod(fd int, mode int) i32
-extern "libSystem.B.dylib" "acl_get_file" fn __c_acl_get(path int, kind int) int
+extern "libSystem.B.dylib" "madvise" fn __c_madvise(p, size, what int) i32
+extern "libSystem.B.dylib" "fchown" fn __c_fchown(fd, owner, group int) i32
+extern "libSystem.B.dylib" "fchmod" fn __c_fchmod(fd, mode int) i32
+extern "libSystem.B.dylib" "acl_get_file" fn __c_acl_get(path, kind int) int
 extern "libSystem.B.dylib" "acl_init" fn __c_acl_new(n int) int
-extern "libSystem.B.dylib" "acl_set_fd" fn __c_acl_set(fd int, list int) i32
+extern "libSystem.B.dylib" "acl_set_fd" fn __c_acl_set(fd, list int) i32
 extern "libSystem.B.dylib" "acl_free" fn __c_acl_free(list int) i32
-extern "libSystem.B.dylib" "sigaltstack" fn __c_sigaltstack(new int, old int) i32
-extern "libSystem.B.dylib" "sigaction" fn __c_sigaction(signal int, new int, old int) i32
-extern "libSystem.B.dylib" "__sigreturn" fn __c_sigreturn(uc int, how int, token int) i32
+extern "libSystem.B.dylib" "sigaltstack" fn __c_sigaltstack(new, old int) i32
+extern "libSystem.B.dylib" "sigaction" fn __c_sigaction(signal, new, old int) i32
+extern "libSystem.B.dylib" "__sigreturn" fn __c_sigreturn(uc, how, token int) i32
 extern "libSystem.B.dylib" "sysconf" fn __c_sysconf(name int) int
-extern "libSystem.B.dylib" "sysctlbyname" fn __c_sysctl(name int, out int, size int, new int, n int) i32
+extern "libSystem.B.dylib" "sysctlbyname" fn __c_sysctl(name, out, size, new, n int) i32
 extern "libSystem.B.dylib" "mach_host_self" fn __c_host() i32
-extern "libSystem.B.dylib" "host_statistics64" fn __c_host_statistics(host int, kind int, out int, count int) i32
+extern "libSystem.B.dylib" "host_statistics64" fn __c_host_statistics(host, kind, out, count int) i32
 extern "libSystem.B.dylib" "strerror" fn __c_strerror(n int) int
-extern "libSystem.B.dylib" "realpath" fn __c_realpath(path int, out int) int
-extern "libSystem.B.dylib" "getcwd" fn __c_getcwd(out int, n int) int
-extern "libSystem.B.dylib" "_NSGetExecutablePath" fn __c_exe(out int, size int) i32
+extern "libSystem.B.dylib" "realpath" fn __c_realpath(path, out int) int
+extern "libSystem.B.dylib" "getcwd" fn __c_getcwd(out, n int) int
+extern "libSystem.B.dylib" "_NSGetExecutablePath" fn __c_exe(out, size int) i32
 extern "libSystem.B.dylib" "fdopendir" fn __c_fdopendir(fd int) int
 extern "libSystem.B.dylib" "readdir" fn __c_readdir(dir int) int
 extern "libSystem.B.dylib" "closedir" fn __c_closedir(dir int) i32
@@ -57,7 +57,7 @@ fn __mac_own() int { return __scratch() + 512 }
 // The four bytes at p, from 0 on, and written there.
 fn __mac_ld4(p int) int { return __ld(p) & 0xFFFFFFFF }
 
-fn __mac_st4(p int, v int) {
+fn __mac_st4(p, v int) {
 	for k in 0..4 { __stb(p + k, (v >> (8 * k)) & 255) }
 }
 
@@ -109,7 +109,7 @@ fn __mac_os_guard(main bool) {
 // The system calls this with the signal, a siginfo, which has the address at 24, and a ucontext, which has the
 // address of the machine state at 48. There x0 is at 16, x30 at 256, the stack pointer at 264 and the instruction
 // at 272. x28 is that of whatever was interrupted, which may be a function of the system.
-fn __mac_os_fault(signal int, info int, uc int) {
+fn __mac_os_fault(signal, info, uc int) {
 	// A thread that the system made has none.
 	g := __c_key_get(__ld(__stop_word() + 16))
 	if g == 0 { g = __ld(__stop_word() + 48) }
@@ -186,7 +186,7 @@ fn __mac_over(p int) {
 }
 
 // See __os_share in std/os_linux.lych.
-fn __mac_os_share(f fn(int), jobs int, step int, count int) {
+fn __mac_os_share(f fn(int), jobs, step, count int) {
 	rs := make([]int, count * 4)
 	p := __buf(__addr(rs))
 	for i in 1..count {
@@ -259,7 +259,7 @@ fn __mac_os_full(path str) str {
 	return __cstr(__buf(__addr(buf)))
 }
 
-fn __mac_from_here(name str, dir str) str {
+fn __mac_from_here(name, dir str) str {
 	if dir == "" || !contains(name, "/") || name[0] == '/' { return name }
 	buf := make([]byte, 1025)
 	if __c_getcwd(__buf(__addr(buf)), 1024) == 0 { return name }
@@ -279,7 +279,7 @@ fn __mac_os_exe() str {
 
 // See __os_same_mode in std/os_linux_dirs.lych. The access lists of macOS may also forbid something, so without the
 // list of the old file the new one is not the same.
-fn __mac_os_same_mode(from str, to str, h int) bool {
+fn __mac_os_same_mode(from, to str, h int) bool {
 	st := __scratch()
 	if __ok(__sys_4(__name(from), st, 0, 0, 0, 0)) != 0 { return false }
 	mode := __st_mode(st) & 4095
@@ -331,7 +331,7 @@ fn __mac_names(fd int) []str {
 }
 
 // A call of Linux by its number, for std/host: those that the compiler makes on every system.
-fn __mac_os_syscall(n int, a int, b int, c int, d int, e int, f int) int {
+fn __mac_os_syscall(n, a, b, c, d, e, f int) int {
 	if n == 0 { return __sys_0(a, b, c, 0, 0, 0) }
 	if n == 1 { return __sys_1(a, b, c, 0, 0, 0) }
 	if n == 2 { return __sys_2(a, b, c, 0, 0, 0) }

@@ -25,6 +25,12 @@ test "fmt rewrites spellings and layout" {
 	assert tlt_format("// a\n\n\n\n// b\nfn f() { }   // c\n\n\n// end") == "// a\n\n// b\nfn f() { } // c\n\n// end\n"
 }
 
+test "fmt writes the type of parameters in a row once" {
+	assert tlt_format("fn f(a str, b str, c int, d []T, e []T) { }\n") == "fn f(a, b str, c int, d, e []T) { }\n"
+	assert tlt_format("fn f(a str, // one\n b str,\n c str, d str) { }\n") == "fn f(a str, // one\n\tb str,\n\tc, d str) { }\n"
+	assert tlt_format("extern \"a.dll\" \"F\" fn _f(a int, b int, out c int, out d int, e int) int\n") == "extern \"a.dll\" \"F\" fn _f(a, b int, out c int, out d int, e int) int\n"
+}
+
 test "fmt writes an arm for several variants with |" {
 	assert tlt_format("fn f(e E) {\n\tmatch e {\n\t\tA(x),B( x ){ }\n\t\tC\n|m.D|\nF { g() }\n\t}\n}\n") == "fn f(e E) {\n\tmatch e {\n\t\tA(x) | B(x) { }\n\t\tC |\n\t\t\tm.D |\n\t\t\tF { g() }\n\t}\n}\n"
 	assert tlt_format("fn f(e E) {\n\tmatch e {\n\t\tA | // one\n\t\tB { } // two\n\t}\n}\n") == "fn f(e E) {\n\tmatch e {\n\t\tA |\n\t\t\tB { // one\n\t\t} // two\n\t}\n}\n"

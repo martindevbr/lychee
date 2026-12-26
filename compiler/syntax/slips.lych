@@ -34,7 +34,7 @@ fn slips(src str, diags []Diag) {
 	}
 }
 
-fn _inside(toks []Tok, out []Tok) {
+fn _inside(toks, out []Tok) {
 	for t in toks {
 		append(out, t)
 		for p in tok_parts(t) {
@@ -43,7 +43,7 @@ fn _inside(toks []Tok, out []Tok) {
 	}
 }
 
-fn _say(s _Slip, msg str, fix str, edits []Edit) bool {
+fn _say(s _Slip, msg, fix str, edits []Edit) bool {
 	if msg != "" { s.d.msg = msg }
 	s.d.fix = fix
 	s.d.edits = edits
@@ -82,7 +82,7 @@ fn _end(s _Slip, i int) int {
 
 // The text of the tokens from i to j, j not included, when they stand on one line and are not
 // too many to be repeated in a message; else "".
-fn _text(s _Slip, i int, j int) str {
+fn _text(s _Slip, i, j int) str {
 	if j <= i || s.toks[i].line != s.toks[j - 1].line { return "" }
 	// The code inside a text comes after the text.
 	end := 0
@@ -127,7 +127,7 @@ fn _opened(s _Slip, i int) int {
 }
 
 // Whether a value costs nothing and cannot stop the program: names, fields and literals.
-fn _plain(s _Slip, i int, j int) bool {
+fn _plain(s _Slip, i, j int) bool {
 	for k in i..j {
 		t := s.toks[k]
 		number := t.kind == TK_INT || t.kind == TK_FLOAT || t.kind == TK_CHAR
@@ -138,13 +138,13 @@ fn _plain(s _Slip, i int, j int) bool {
 	return true
 }
 
-fn _not(s _Slip, i int, j int, cond str) str {
+fn _not(s _Slip, i, j int, cond str) str {
 	if j - i == 1 { return "!${cond}" }
 	return "!(${cond})"
 }
 
 // The replacement of the tokens from i to j, j not included, on one line.
-fn _instead(s _Slip, i int, j int, text str) Edit {
+fn _instead(s _Slip, i, j int, text str) Edit {
 	end := 0
 	for k in i..j { end = max(end, _end(s, k)) }
 	return Edit{line: s.toks[i].line, col: s.toks[i].col, size: end - s.toks[i].col, text: text}

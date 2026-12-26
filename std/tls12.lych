@@ -26,7 +26,7 @@ fn __tls12_hash(t TlsState, data []byte) []byte {
 	return sha256(data)
 }
 
-fn __tls12_hmac(t TlsState, key []byte, data []byte) []byte {
+fn __tls12_hmac(t TlsState, key, data []byte) []byte {
 	if t.suite == 0xc02c || t.suite == 0xc030 { return hmac_sha384(key, data) }
 	return hmac_sha256(key, data)
 }
@@ -46,7 +46,7 @@ fn __tls12_prf(t TlsState, secret []byte, label str, seed []byte, n int) []byte 
 // ---- records (RFC 5246, 6.2.3.3) ----
 
 // Sends one encrypted record of a type.
-fn __tls12_write(t TlsState, sock int, kind int, data []byte) bool {
+fn __tls12_write(t TlsState, sock, kind int, data []byte) bool {
 	rec := []
 	append(rec, byte(kind))
 	__tls_put(rec, 0x0303, 2)
@@ -67,7 +67,7 @@ fn __tls12_write(t TlsState, sock int, kind int, data []byte) bool {
 }
 
 // Decrypts the record of n bytes at t.enc[at..] in place; the rest is as in __tls_unseal.
-fn __tls12_unseal(t TlsState, kind []int, at int, n int) !int {
+fn __tls12_unseal(t TlsState, kind []int, at, n int) !int {
 	aes := __ts_aes(t.suite)
 	skip := 0
 	if aes { skip = 8 }
@@ -89,7 +89,7 @@ fn __tls12_unseal(t TlsState, kind []int, at int, n int) !int {
 // ---- handshake ----
 
 // Checks the ServerHello and sets t.suite. True when both sides make the extended master secret.
-fn __tls12_server_hello(t TlsState, m []byte, sid []byte) !bool {
+fn __tls12_server_hello(t TlsState, m, sid []byte) !bool {
 	bad := "the server sent an invalid message"
 	if __u16(m, 4) != 0x0303 { __tls_bad(t, 70, "no TLS version or cipher in common (the server offers only TLS 1.1 or older)")? }
 	// A server that knows TLS 1.3 marks its random when it answers with less (RFC 8446, 4.1.3): since
@@ -123,7 +123,7 @@ fn __tls12_server_hello(t TlsState, m []byte, sid []byte) !bool {
 
 // Whether the key of the certificate made a signature. The curve is not bound to the hash here, and
 // PKCS #1 v1.5 still counts (RFC 8446, 4.2.3).
-fn __tls12_signed(leaf X509Cert, alg int, sig []byte, content []byte) bool {
+fn __tls12_signed(leaf X509Cert, alg int, sig, content []byte) bool {
 	hash := ""
 	if contains([0x0403, 0x0804, 0x0401], alg) { hash = "sha256" }
 	if contains([0x0503, 0x0805, 0x0501], alg) { hash = "sha384" }
@@ -163,7 +163,7 @@ fn __tls12_change(t TlsState, sock int) ! {
 }
 
 // The handshake from the ServerHello m on. tr is the ClientHello, with its random and session id.
-fn __tls12_handshake(t TlsState, sock int, tr []byte, random []byte, sid []byte, m []byte) ! {
+fn __tls12_handshake(t TlsState, sock int, tr, random, sid, m []byte) ! {
 	t.old = true
 	bad := "the server sent an invalid message"
 	broken := "connection failed during the handshake"

@@ -204,11 +204,11 @@ fn usual() Hello {
 	return Hello{suites: [0x1301, 0x1303], groups: [23, 29], shares: [29], versions: [0x0304, 0x0303], sigs: [0x0804, 0x0403, 0x0503], sni: "localhost", alpn: ["h2", "http/1.1"], sid: 32, compression: [0], extra: [], ticket: [], psk: []}
 }
 
-fn put(out []byte, v int, n int) {
+fn put(out []byte, v, n int) {
 	for i in 0..n { append(out, byte((v >> (8 * (n - 1 - i))) & 255)) }
 }
 
-fn add(out []byte, data []byte) {
+fn add(out, data []byte) {
 	for b in data { append(out, b) }
 }
 
@@ -233,7 +233,7 @@ fn ext(kind int, data []byte) []byte {
 	return out
 }
 
-fn cat(a []byte, b []byte) []byte {
+fn cat(a, b []byte) []byte {
 	out := a[..]
 	add(out, b)
 	return out
@@ -479,7 +479,7 @@ fn begin(h Hello) !Client {
 	return c
 }
 
-fn hello_done(c Client, h Hello, m []byte, wire []byte) ! {
+fn hello_done(c Client, h Hello, m, wire []byte) ! {
 	assert tls_feed(c.s, wire)? == []
 	buf := tls_reply(c.s, [])
 	r := next_record(c, buf)?
@@ -500,7 +500,7 @@ fn hello_done(c Client, h Hello, m []byte, wire []byte) ! {
 }
 
 // Puts the client's hello into the transcript before the answer is read, unless it is replaced.
-fn m0(c Client, hello []byte, answer []byte) []byte {
+fn m0(c Client, hello, answer []byte) []byte {
 	if hex_encode(answer[6..38]) != "cf21ad74e59a6111be1d8c021e65b891c2a211167abb8c5e079e09e2c8a8339c" { add(c.tr, hello) }
 	return answer
 }

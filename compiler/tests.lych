@@ -28,7 +28,7 @@ fn pxt_repo_files() []str {
 	return w.files
 }
 
-fn pxt_format(src str, file str) str {
+fn pxt_format(src, file str) str {
 	r := syntax.parse(src, file)
 	if len(r.diags) > 0 { return "error: ${syntax.diag_text(r.diags[0])}" }
 	return syntax.px_print(r.unit)
@@ -245,6 +245,7 @@ fn pxt_error_sources() []str {
 		"fn main() {\n\tp := Pair[int, str]{a 1}\n}\n",
 		"fn main() {\n\tx := Grid[1]{\n}\n",
 		"fn main() {\n\tf := () => { x := 1 2 }\n}\n",
+		"fn main() {\n\tx := \"a \${f(1, \"b\n\tc\")}\"\n}\n",
 	]
 }
 
@@ -319,6 +320,7 @@ fn pxt_error_texts() []str {
 		"t.lych:2:24 E001 struct fields are written `name: value` | fix: write `Pair{a: value}`",
 		"t.lych:2:14 E001 unexpected '{' after statement | fix: put each statement on its own line",
 		"t.lych:2:22 E001 unexpected number 2 after statement | fix: put each statement on its own line",
+		"t.lych:2:10 E001 this `\${` has no `}` on its line | fix: for the characters themselves write `\\\${`; a line break in a text inside `\${ }` is `\\n`, or make that text above: `name := \"...\"`",
 	]
 }
 

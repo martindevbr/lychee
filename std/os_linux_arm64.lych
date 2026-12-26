@@ -4,8 +4,8 @@
 // their other numbers (compiler/arm64/sys.lych). Here is what has another layout in memory.
 
 // Machine code of the compiler (compiler/arm64/stubs.lych): forward copy, and fill.
-fn __arm_copy(d int, s int, n int) { }
-fn __arm_fill(d int, n int, v int) { }
+fn __arm_copy(d, s, n int) { }
+fn __arm_fill(d, n, v int) { }
 
 // ---- faults ----
 // The kernel calls the handler with the signal, a siginfo and a ucontext. In the ucontext the
@@ -15,7 +15,7 @@ fn __arm_fill(d int, n int, v int) { }
 // The return address of the function that faulted, as x30 had it.
 global __arm_link int
 
-fn __arm_os_fault(signal int, info int, uc int) {
+fn __arm_os_fault(signal, info, uc int) {
 	sp := __ld(uc + 432)
 	pc := __ld(uc + 440)
 	__arm_link = __ld(uc + 424)
@@ -28,7 +28,7 @@ fn __arm_os_fault(signal int, info int, uc int) {
 // fault before that, which is what a stack overflow is, has to go on from x30. The table for stack
 // traces has two steps for it: one that says where in the frame it will be, and one that adds
 // nothing to the frame, after which it is there (compiler/arm64/func.lych).
-fn __arm_fault_text(what str, sp int, pc int) str {
+fn __arm_fault_text(what str, sp, pc int) str {
 	t := __trace_table()
 	off := pc - __code_start()
 	e := __tr_func(t, off)
@@ -72,7 +72,7 @@ fn __arm_fault_text(what str, sp int, pc int) str {
 
 // In a program with C libraries, for a fault inside of one: where on the stack the nearest return address to a call of the program is, or 0. For
 // a fault in the program itself, x30 or the frame says it.
-fn __arm_from_c(sp int, pc int) int {
+fn __arm_from_c(sp, pc int) int {
 	off := pc - __code_start()
 	if __in_code(pc) || (off >= 0 && off < __tr_word(__trace_table() + 16)) { return 0 }
 	at := make([]int, 5)
@@ -141,7 +141,7 @@ fn __arm_st_mode(st int) int {
 // ---- waiting for descriptors ----
 
 // ppoll takes the time as seconds and nanoseconds.
-fn __arm_poll(fds int, n int, ms int) int {
+fn __arm_poll(fds, n, ms int) int {
 	at := 0
 	if ms >= 0 {
 		// Its own place: callers keep their records in the scratch block.
@@ -153,7 +153,7 @@ fn __arm_poll(fds int, n int, ms int) int {
 }
 
 // Here struct epoll_event has 16 bytes: the events, 4 unused bytes, the data.
-fn __arm_os_poll_ctl(p int, op int, fd int, events int) {
+fn __arm_os_poll_ctl(p, op, fd, events int) {
 	ev := __scratch()
 	__st(ev, events)
 	__st(ev + 8, fd)
@@ -161,7 +161,7 @@ fn __arm_os_poll_ctl(p int, op int, fd int, events int) {
 }
 
 // The records become pairs (socket, flags) in place.
-fn __arm_os_poll_wait(p int, ev int, max int, ms int) int {
+fn __arm_os_poll_wait(p, ev, max, ms int) int {
 	n := __syscall(281, p, ev, max, ms, 0, 8)
 	if n < 0 { return 0 }
 	for i in 0..n {
@@ -180,7 +180,7 @@ fn __arm_os_poll_wait(p int, ev int, max int, ms int) int {
 
 // std/host gives numbers of x86-64. Here are the calls that std/bus makes; the interpreter would
 // need many more, and a call with a structure in it would need that changed too.
-fn __arm_os_syscall(n int, a int, b int, c int, d int, e int, f int) int {
+fn __arm_os_syscall(n, a, b, c, d, e, f int) int {
 	if n == 0 { return __syscall(0, a, b, c, 0, 0, 0) }
 	if n == 1 { return __syscall(1, a, b, c, 0, 0, 0) }
 	if n == 2 { return __syscall(2, a, b, c, 0, 0, 0) }

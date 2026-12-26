@@ -33,7 +33,7 @@ fn one_of(r Rng, xs []str) str {
 	return xs[below(r, len(xs))]
 }
 
-fn seeded(what int, seed int, k int) Rng {
+fn seeded(what, seed, k int) Rng {
 	r := Rng{state: (seed * 1000003 + k * 7919 + what * 104729 + 88172645463) & 0x7FFFFFFFFFFF}
 	for _ in 0..8 { below(r, 2) }
 	return r
@@ -109,7 +109,7 @@ fn load(t Tool) !map[str]str {
 	return out
 }
 
-fn times(rows []str, group []str) int {
+fn times(rows, group []str) int {
 	n := 0
 	for k in 0..max(len(rows) - len(group) + 1, 0) {
 		if rows[k..k + len(group)] == group { n += 1 }
@@ -156,7 +156,7 @@ fn lines_changed(r Rng, rows []str, d Def, out []str, c Case) []str {
 	return spliced(out, at, at + 1, new)
 }
 
-fn spliced(rows []str, from int, to int, new []str) []str {
+fn spliced(rows []str, from, to int, new []str) []str {
 	out := rows[..from]
 	append(out, new...)
 	append(out, rows[to..]...)

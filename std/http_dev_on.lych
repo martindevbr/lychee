@@ -17,7 +17,7 @@ fn __dev_takes(port int, tls bool) int {
 }
 
 // A file named like the port, with the real one in it.
-fn __dev_open(port int, got int, tls bool) int {
+fn __dev_open(port, got int, tls bool) int {
 	words := __dev_words()
 	if tls || len(words) == 0 { return got }
 	if port == 0 { port = parse_int(words[1]) or got }
@@ -25,7 +25,7 @@ fn __dev_open(port int, got int, tls bool) int {
 	return port
 }
 
-fn __dev_says(port int, s int, tls bool) {
+fn __dev_says(port, s int, tls bool) {
 	__dev_open(port, __os_sock_port(s), tls)
 }
 

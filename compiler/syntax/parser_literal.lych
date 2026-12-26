@@ -111,7 +111,13 @@ fn struct_lit(p Parser, t Tok, name str, targs []Type) !Expr {
 			break
 		}
 		item_start(p, lay)
-		if is_sym(p, "..") { fail px_fail(p, "a struct is not copied with `...`", "write its fields, `${name}{a: old.a, b: 1}`: one that is left out is zero; `old.b = 1` changes the struct itself") }
+		if is_sym(p, "..") {
+			if len(fields) > 0 { fail px_fail(p, "`...` stands first in a struct literal, and once", "write `${name}{...old, b: 1}`: what is written wins") }
+			next(p)
+			if !eat_at(p, '.') { fail px_fail(p, "the fields of another struct are taken with three dots", "write `${name}{...old, b: 1}`") }
+			append(fields, FieldInit{name: "...", value: expr(p)?})
+			continue
+		}
 		f := field_name(p, peek_at(p, 1).sym == ':')?
 		if !eat_at(p, ':') { fail px_fail(p, "struct fields are written `name: value`", "write `${name}{${f}: value}`") }
 		append(fields, FieldInit{name: f, value: expr(p)?})
@@ -223,7 +229,7 @@ fn lambda_body(p Parser, lam Lambda, t Tok) !Expr {
 	return node(p, t, ExLambda(lam))
 }
 
-fn lambda_value(p Parser, lam Lambda, t Tok, at Tok, value Expr) Expr {
+fn lambda_value(p Parser, lam Lambda, t, at Tok, value Expr) Expr {
 	lam.body = Block{stmts: [Stmt{id: id(p, at), k: StExpr(value), lead: [], trail: ""}], inline: true, open: "", tail: []}
 	lam.expr_body = true
 	return node(p, t, ExLambda(lam))

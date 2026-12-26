@@ -51,7 +51,7 @@ fn __lib_begin(s int) {
 	__set_shared(s, 2)
 }
 
-fn __lib_open(s int, b int) {
+fn __lib_open(s, b int) {
 	__proc = __ld(s + 16)
 	__sp0 = __ld(s + 24)
 	__types = __lib_types()
@@ -77,7 +77,7 @@ fn __lib_run(at int) {
 
 // A function that the library gives. It may run inside another one, when C calls the host and the host the library:
 // each has only its own errors.
-fn __lib_given(at int, k int) {
+fn __lib_given(at, k int) {
 	__lib_say(0)
 	before := __lib_late
 	lent := __lib_lent
@@ -104,7 +104,7 @@ fn __lib_say(e int) {
 	__lib_error = e
 }
 
-fn __lib_try(at int, k int) {
+fn __lib_try(at, k int) {
 	broken := __try(__lib_do, at)
 	if broken != "" { __lib_failed(at, k, trim_end(broken)) }
 }
@@ -124,7 +124,7 @@ fn __lib_do(at int) int {
 // An error under a function that C called back cannot go through the frames of C: C gets 0, and the function of
 // the library in which all this happens reports the error at its end. On a thread with no such function, as one that
 // the library or C has started, it is an error like those of __lib_thread.
-fn __lib_failed(at int, k int, e str) {
+fn __lib_failed(at, k int, e str) {
 	if k > 0 {
 		if __ld(at + 8) == 0 { __st(at + 8, __lib_hold(e)) }
 	} else if __lib_depth == 0 {
@@ -137,7 +137,7 @@ fn __lib_failed(at int, k int, e str) {
 // Whether a fault at pc is one of the library: in its functions, or in what stands before them, the calls of C and
 // other pieces of machine code, while the globals of this thread are set. Not in the ways in, where they are not yet. The word at
 // `room` is written.
-fn __lib_own(pc int, room int) bool {
+fn __lib_own(pc, room int) bool {
 	off := pc - __code_start()
 	if off < 0 || (off >= __tr_word(__trace_table() + 16) && !__in_code(pc)) { return false }
 	s := __lib_state()
@@ -168,7 +168,7 @@ fn __lib_text_or(p int) ?str {
 	return __cstr(p)
 }
 
-fn __lib_bytes(p int, n int, name str) ![]byte {
+fn __lib_bytes(p, n int, name str) ![]byte {
 	if n < 0 { fail "the length of ${name} is ${n}" }
 	if p == 0 && n > 0 { fail "${name} is NULL" }
 	out := make([]byte, n)
@@ -183,7 +183,7 @@ fn __lib_bytes(p int, n int, name str) ![]byte {
 // made for three elements, and these words are free meanwhile: +24 the list lent before it   +32 the memory of the caller
 // +40 how many there are.
 
-fn __lib_lend(xs int, p int, n int) {
+fn __lib_lend(xs, p, n int) {
 	// Two lists of ours never have elements in common, and `parallel for` relies on that. When these do, the loops of
 	// this call run on this thread alone, as inside of another such loop.
 	at := __lib_lent
@@ -230,20 +230,20 @@ fn __lib_moves(xs int) {
 }
 
 // The address of n values from outside. No more than a list of ours can have (__mk): beyond that n * 8 may not fit.
-fn __lib_there(p int, n int, name str) !int {
+fn __lib_there(p, n int, name str) !int {
 	if n < 0 || n > 17592186044416 { fail "the length of ${name} is ${n}" }
 	if p == 0 && n > 0 { fail "${name} is NULL" }
 	return p
 }
 
-fn __lib_ints(p int, n int, name str) ![]int {
+fn __lib_ints(p, n int, name str) ![]int {
 	if __lib_there(p, n, name)? == 0 || n == 0 { return [] }
 	out := make([]int, 3)
 	__lib_lend(__addr(out), p, n)
 	return out
 }
 
-fn __lib_floats(p int, n int, name str) ![]float {
+fn __lib_floats(p, n int, name str) ![]float {
 	if __lib_there(p, n, name)? == 0 || n == 0 { return [] }
 	out := make([]float, 3)
 	__lib_lend(__addr(out), p, n)
@@ -254,7 +254,7 @@ fn __lib_give_ints(xs []int, out int) int { return __lib_words(__buf(__addr(xs))
 
 fn __lib_give_floats(xs []float, out int) int { return __lib_words(__buf(__addr(xs)), len(xs), out) }
 
-fn __lib_words(from int, n int, out int) int {
+fn __lib_words(from, n, out int) int {
 	if out != 0 { __st(out, n) }
 	p := __lib_room(n * 8)
 	__copy(p, from, n * 8)
@@ -277,7 +277,7 @@ fn __lib_text_size(s str) !int {
 	return len(s) + 1
 }
 
-fn __lib_text_put(at int, tail int, s str) int {
+fn __lib_text_put(at, tail int, s str) int {
 	__copy(tail, __buf(__addr(s)), len(s))
 	__st(at, tail)
 	return tail + len(s) + 1

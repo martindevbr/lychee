@@ -11,6 +11,7 @@ json_encode(v T) str
 json_encode_some(v T) str               without the fields that are none
 json_decode[T](text str) !T
 form_decode[T](text str) !T          form or query text: name=Ann&age=31
+form_decode_with[T](text str, decimal str) !T   the same with "," or "." before the decimals of a Decimal field
 ```
 
 ```
@@ -46,10 +47,12 @@ d := json_decode[Dyn](r.body)?
 println(d.user.name, len(d.items))
 for item in d.items { total += int(item.price) }
 d.seen = true                            // sets a field
-title := d.title or "none"               // for a field that is missing or null; also `if t := d.title { }`, `d.title == none`
+title := d.title or "none"               // for a field that is missing, null or no text; also `if t := d.title { }`, `d.title == none`
 ```
 
 - Where the type is known (an argument, an operand, a declared variable, `if`), the value becomes that type; elsewhere `str(x)`, `int(x)`, `float(x)` say it. One of another kind stops the program with the name of the field, and so does a field that is not there, except before `or`, in `if v := ...`, beside `== none` and as the source of a longer path, so `d.a.b or 0` is enough.
+- **Before `or`, a value of another kind counts as missing**: `d.title or ""` is a text whatever the sender wrote, `d.size or 10` is 10 for `"big"`, for 2.5 and for a number that no int holds, and `d.items or []` is a list. So a request of any shape is read with a default for each field, and nothing in it stops the program. To tell a value of another kind from a missing one, ask without `or`: `if v := d.title { }` runs for a value of any kind, and `d.title == none` is true only for a field that is missing or null.
+- Before `or return`, `or fail`, `or continue` and `or break` the same holds where the place says the type: `greet(d.title or fail "no title")` and `var s str = d.title or return` leave for a title that is no text. In `t := d.title or return` nothing says one, so `t` is whatever is there. In `d.title or d.name or ""` the last default gives the type for all before it. A null field leaves, `d.a or return`, while a null in a map is a value: `m["a"] or return` leaves only when the key is missing.
 - A list or map literal with values of several types is a `Dyn`: `{"id": 5, "tags": ["a"]}`. With values of one type it is a map, unless a `Dyn` is expected there.
 - Numbers keep the digits they came with, so large ints are exact. `json_encode` writes fields in their order; one that got a missing field is left out.
 - Comparing two `Dyn` compares their JSON text. `[]Dyn` and `map[str]Dyn` work in `map`, `filter`, `sort_by(rows, r => int(r.id))` and the like.
@@ -60,7 +63,7 @@ A struct finds a wrong name when the program is compiled, `Dyn` only when that l
 
 **Type arguments in calls.** Any generic function may be called with its type arguments written: `json_decode[User](t)`, `empty[int]()`. They must all be given. A call whose result type is not fixed by its arguments takes it from where its value goes: a declared variable, a `return`, an argument of a known type, `append`, an assignment.
 
-**Database rows.** `db_insert` and `db_update` take a struct as well as a `map[str]str`; `db_select_as[T](db, q) ![]T` and `db_row_as[T](db, table, id) !?T` read rows as structs. Fields are matched by name, numbers and bools are read from their text, and fields the row lacks are zero, or `none` for an optional. Only structs of int, float, bool, byte and str fields, and optionals of these such as `?int`, can be rows; for a list, store `json_encode(list)` in a str field.
+**Database rows.** `db_insert` and `db_update` take a struct as well as a `map[str]str`; `db_select_as[T](db, q) ![]T` and `db_row_as[T](db, table, id) !?T` read rows as structs. Fields are matched by name, numbers and bools are read from their text, and fields the row lacks are zero, or `none` for an optional. Only structs of int, float, bool, byte, str and `Decimal` (std/decimal) fields, and optionals of these such as `?int`, can be rows; for a list, store `json_encode(list)` in a str field.
 
 ```
 struct Note {
@@ -636,7 +639,7 @@ State that several threads need lives in one thread that owns it; the others sen
 `parallel` before a `for` runs the turns on all processors. The turns read what is around the loop where it is, without a copy, and the loop ends when all of them have.
 
 ```
-fn mandelbrot(wide int, high int) []int {
+fn mandelbrot(wide, high int) []int {
 	out := make([]int, wide * high)
 	total := 0
 	parallel for y in 0..high {
@@ -878,7 +881,7 @@ test "total" {
 | `Name` | struct, names start uppercase | `Name{field: value, ...}`; fields left out are zero, empty or `none`, an enum, a function or a channel must be given, and a struct that has one |
 | `Name` | enum: one of several variants | `Red`, `Circle(1.5)` |
 
-Names in a row may share the type behind the last of them, in the parameters of functions and function literals and in the fields of a struct: `fn area(w, h int, unit str) str`, `(a, b int) => a * b`, `struct Point { x, y int }`. They stand on one line, so a name whose type was forgotten is an error at that name. A function type lists types only: `fn(int, int) int`.
+Names in a row may share the type behind the last of them, in the parameters of functions and function literals and in the fields of a struct: `fn area(w, h int, unit str) str`, `(a, b int) => a * b`, `struct Point { x, y int }`. `lychee fmt` writes the parameters of functions so. They stand on one line, so a name whose type was forgotten is an error at that name. A function type lists types only: `fn(int, int) int`.
 
 A field may be named like a keyword, as fields in the JSON of others are: `struct Rule { for str  in int }`, `Rule{for: "a", in: 1}`, `r.for`. Other names may not.
 
@@ -1039,7 +1042,7 @@ v := f() or g() or 0           // the first that has a value
 **What must happen at the end** stands where it was begun:
 
 ```
-fn copy(from str, to str) !int {
+fn copy(from, to str) !int {
 	h := open(from)?
 	defer close(h)                     // at the end of the block, however it is left
 	tmp := create(to)?
@@ -1143,7 +1146,9 @@ read_dir(path str) ![]DirEntry         what list_dir names, each with its kind (
                               one question to Windows, where file_time for each name takes a hundred times as long; on Linux
                               all are `other` with size 0 where the directory may be listed but not entered
 replace_file(path str, data str) !     readers find the old contents or the new, never a part, also after a power cut; the new file has the
-                              permissions of the old, on Windows also its attributes and the time it was made
+                              permissions of the old, on Windows also its attributes and the time it was made. Who opens the file on
+                              Windows in the very moment of the change may be told that there is none (os error 2): ask again before
+                              taking it as missing
 create_file(path str, data str) !bool  makes a file for this user alone, whole or not at all; false when something was there, which stays: for
                               keys and all that must be made once, also with several programs at once
 path_kind(path str) str       "file", "dir", "link", "other" (a pipe, a device), "" for nothing       file_mode(path str) !int    as in chmod
@@ -1341,7 +1346,7 @@ extern struct ENTRY {
 extern "kernel32.dll" {
 	fn GetLocalTime(out now SYSTEMTIME)
 	fn CreatePipe(out read int, out write int, security ptr, size int) i32
-	fn CreateToolhelp32Snapshot(flags int, id int) int
+	fn CreateToolhelp32Snapshot(flags, id int) int
 	fn Process32FirstW(snapshot int, entry ENTRY) i32
 }
 
@@ -1373,7 +1378,7 @@ fn number_at(p int) int {
 	return b[0]
 }
 
-fn by_value(a int, b int) int { return number_at(a) - number_at(b) }
+fn by_value(a, b int) int { return number_at(a) - number_at(b) }
 
 fn main() {
 	xs := [5, 3, 9]

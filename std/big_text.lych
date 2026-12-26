@@ -31,7 +31,7 @@ fn __big_textm(a []int) str {
 
 // The text of a, which is below the square of tens[k], with zeros in front up to `width` digits.
 // invs holds 2^(60 n) / tens[k], for tens[k] of n limbs, once a second division needs it.
-fn __big_text_half(out []byte, a []int, tens [][]int, invs [][]int, k int, width int) {
+fn __big_text_half(out []byte, a []int, tens, invs [][]int, k, width int) {
 	if k < 0 || len(a) < __BIG_TEXT {
 		__big_text_plain(out, a, width)
 		return
@@ -48,7 +48,7 @@ fn __big_text_half(out []byte, a []int, tens [][]int, invs [][]int, k int, width
 
 // a / t for a below t * t. Long numbers divide by a product with the inverse of t, kept for the
 // next ones, when there are more to come.
-fn __big_tens_div(a []int, t []int, invs [][]int, k int, more bool) __BigParts {
+fn __big_tens_div(a, t []int, invs [][]int, k int, more bool) __BigParts {
 	n := len(t)
 	if n < 3000 || !more || len(a) < n { return __big_divm(a, t) }
 	if len(invs[k]) == 0 {
@@ -127,7 +127,7 @@ fn __big_text_plain(out []byte, a []int, width int) {
 }
 
 // The number of the digits s[from..to], which are digits.
-fn __big_readm(s str, from int, to int, tens [][]int) []int {
+fn __big_readm(s str, from, to int, tens [][]int) []int {
 	n := to - from
 	if n > __BIG_READ {
 		k := 0

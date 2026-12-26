@@ -22,7 +22,8 @@ import "std/ui_short"
 
 // A piece of a page. shape is its text with a mark for each value, the byte 1 and the number of its part: in a
 // comment for one between tags, and in a tag in the attribute `ly`, with the name of the attribute, `0:class`;
-// "+value" is the number of a field, "+checked" the value of the radio button that is chosen. A shape that
+// "+value" is the int of a field, "+.value" a float and "++value" a Decimal, each with a stamp behind it (__ui_stamped);
+// "+checked", and "+.checked" and "++checked" for numbers, the value of the radio button that is chosen. A shape that
 // starts with the byte 2 is HTML as it is. key says which element of a list it is.
 struct Html {
 	shape str
@@ -67,7 +68,7 @@ fn given[T, R](value ?T, f fn(T) R) ?R {
 
 // ---- called by what the compiler makes of html(...) ----
 
-fn __ui_html(shape str, key str, parts []UiPart) Html { return Html{shape: shape, key: key, parts: parts} }
+fn __ui_html(shape, key str, parts []UiPart) Html { return Html{shape: shape, key: key, parts: parts} }
 
 fn __ui_text(v str) UiPart { return UiText(v) }
 
@@ -165,6 +166,26 @@ fn __ui_write(out []byte, h Html) {
 	push(out, s[at..])
 }
 
+// A bound number has a stamp behind it (std/ui_draw.lych).
+fn __ui_unstamped(name, v str) str {
+	if name[0] != '+' { return v }
+	return split(v, "\x01")[0]
+}
+
+// Whether the value of a radio button is the one of the state; for numbers 1.50 is 1.5.
+fn __ui_same_value(a, b str, number bool) bool {
+	if !number || !contains(a, ".") && !contains(b, ".") { return a == b }
+	return a != "" && b != "" && __ui_bare(a) == __ui_bare(b)
+}
+
+fn __ui_bare(s str) str {
+	if !contains(s, ".") { return s }
+	n := len(s)
+	while s[n - 1] == '0' { n -= 1 }
+	if s[n - 1] == '.' { n -= 1 }
+	return s[..n]
+}
+
 // The attributes of a tag that have values.
 fn __ui_write_tag(out []byte, h Html, tag str, marks []str) {
 	stop := find(tag, " ")
@@ -179,12 +200,13 @@ fn __ui_write_tag(out []byte, h Html, tag str, marks []str) {
 		match h.parts[parse_int(m[1..cut]) or 0] {
 			UiText(v) {
 				text := make([]byte, 0)
-				__tpl_escape(text, __ui_address(lower(tag[1..stop]), lower(name), v))
+				__tpl_escape(text, __ui_address(lower(tag[1..stop]), lower(name), __ui_unstamped(name, v)))
 				if name == "value" { mine = str(text) }
-				if name == "+checked" {
-					if str(text) == mine { push(out, " checked") }
+				if name[0] == '+' && ends_with(name, "checked") {
+					if __ui_same_value(str(text), mine, name != "+checked") { push(out, " checked") }
 				} else {
-					push(out, " ${replace(name, "+", "")}=\"")
+					if name[0] == '+' { name = "value" }
+					push(out, " ${name}=\"")
 					push(out, str(text))
 					push(out, "\"")
 				}

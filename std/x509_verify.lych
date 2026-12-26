@@ -5,7 +5,7 @@ const __X509_UNKNOWN = "the certificate is not from a trusted authority"
 // Checks a chain as a server sent it (its own certificate first) against trusted roots at
 // time now, by the rules of RFC 5280, section 6, but for policies and revocation. The error
 // says what is wrong.
-fn x509_verify(chain []X509Cert, roots []X509Cert, host str, now int) ! {
+fn x509_verify(chain, roots []X509Cert, host str, now int) ! {
 	if len(chain) == 0 { fail "no certificate" }
 	leaf := chain[0]
 	if now < leaf.not_before || now > leaf.not_after { fail "the certificate has expired or is not valid yet" }
@@ -120,7 +120,7 @@ fn __x509_path(w X509Walk, path []X509Cert) bool {
 	return false
 }
 
-fn __x509_signed(w X509Walk, c X509Cert, issuer X509Cert) bool {
+fn __x509_signed(w X509Walk, c, issuer X509Cert) bool {
 	if w.left == 0 { return false }
 	w.left -= 1
 	return x509_signed_by(c, issuer)
@@ -177,7 +177,7 @@ struct X509Subtree {
 	base []byte
 }
 
-fn __x509_names_ok(ca X509Cert, c X509Cert) bool {
+fn __x509_names_ok(ca, c X509Cert) bool {
 	if len(ca.subtrees) == 0 { return true }
 	for name in c.dns {
 		if !__x509_name_ok(ca, 0x82, bytes(name)) { return false }
@@ -212,7 +212,7 @@ fn __x509_name_ok(ca X509Cert, kind int, name []byte) bool {
 	return inside || !limited
 }
 
-fn __x509_within(kind int, name []byte, base []byte, excluded bool) bool {
+fn __x509_within(kind int, name, base []byte, excluded bool) bool {
 	if kind == 0x82 {
 		n := __as_str(name)
 		b := lower(__as_str(base))

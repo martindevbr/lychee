@@ -42,7 +42,7 @@ test "child process" {
 }
 
 // Passes lines on, but damages number `bad`, counted from 1 and without what is no message.
-fn relay(from chan str, to chan str, bad int) {
+fn relay(from, to chan str, bad int) {
 	n := 0
 	for l in from {
 		if find(l, "\x02") >= 0 { n += 1 }
@@ -55,7 +55,7 @@ fn relay(from chan str, to chan str, bad int) {
 struct Child { p ProcOpen  w Wire  api Dev }
 
 // With the answer number `down` damaged, and the line to the device number `up`; 0 for none.
-fn child(down int, up int) !Child {
+fn child(down, up int) !Child {
 	p := proc_open([exe_path(), "answer"], RunOptions{lines: true})?
 	lines := make(chan str)
 	spawn(relay, p.out, lines, down)
@@ -220,7 +220,7 @@ struct Flow {
 }
 
 // Passes on what comes until `after` bytes have gone to the caller; then it only keeps both sides open.
-fn freezer(l NetListener, port int, after int) {
+fn freezer(l NetListener, port, after int) {
 	near := net_accept(l) or return
 	far := net_connect("127.0.0.1", port) or return
 	n := 0

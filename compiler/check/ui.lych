@@ -10,7 +10,7 @@ fn _of_ui(c Ck, name str) bool {
 
 // `when(c, x)` as what it means, `c ? x : none`, so that x is worked out only when it is needed and nothing is
 // called. None when the call is of another function, or gives one: `when(c, () => x)`.
-fn ui_when(c Ck, name str, us []U, pos int, expect int) ?tree.TE {
+fn ui_when(c Ck, name str, us []U, pos, expect int) ?tree.TE {
 	if name != "when" || len(us) != 2 || !_of_ui(c, name) { return none }
 	match us[1].k {
 		ULambda(_, _, _, _, _, _, _) { return none }
@@ -138,7 +138,7 @@ fn _shown(c Ck, u U) tree.TE {
 	if t == tree.TY_STR { return _part(c, "__ui_text${end}", e) }
 	if _is_html(c, t) { return _part(c, "__ui_one${end}", e) }
 	if tree.tt_is_list(tt, t) && _is_html(c, tt.a[t]) { return _part(c, "__ui_many${end}", e) }
-	if !opt && contains([tree.TY_INT, tree.TY_FLOAT, tree.TY_BYTE, tree.TY_BOOL], t) { return _part(c, "__ui_text", ck_to_str(c, e)) }
+	if !opt && _ui_plain(c, t) { return _part(c, "__ui_text", ck_to_str(c, e)) }
 	if t != tree.TY_ERR { error(c, u.pos, "E012", "html cannot show ${show(c, e.ty)}", _shown_fix(c, e.ty)) }
 	return _part(c, "__ui_text", te_str("", u.pos))
 }
@@ -162,7 +162,7 @@ fn _joined(c Ck, s Slot, us []U, pos int) tree.TE {
 	for k, u in us {
 		e := _value(c, u)
 		if is_dyn(c, e.ty) { e = _dyn_call(c, "__dyn_shown", e, tree.tt_opt(c.tt, tree.TY_STR)) }
-		if tree.tt_is_opt(c.tt, e.ty) && c.tt.a[e.ty] == tree.TY_STR { e = te_at(tree.TeOr(e, te_str("", e.pos), false), tree.TY_STR, e.pos) } else if !_ui_plain(e.ty) {
+		if tree.tt_is_opt(c.tt, e.ty) && c.tt.a[e.ty] == tree.TY_STR { e = te_at(tree.TeOr(e, te_str("", e.pos), false), tree.TY_STR, e.pos) } else if !_ui_plain(c, e.ty) {
 			error(c, u.pos, "E012", "'${s.attr}' needs a text, got ${show(c, e.ty)}", _text_fix(c, e.ty))
 			e = te_str("", u.pos)
 		}
@@ -173,11 +173,11 @@ fn _joined(c Ck, s Slot, us []U, pos int) tree.TE {
 }
 
 fn _text_fix(c Ck, t int) str {
-	if tree.tt_is_opt(c.tt, t) && _ui_plain(c.tt.a[t]) { return "write `\${given(value, x => str(x))}`, or `value or default`" }
+	if tree.tt_is_opt(c.tt, t) && _ui_plain(c, c.tt.a[t]) { return "write `\${given(value, x => str(x))}`, or `value or default`" }
 	return "write `\${when(condition, \"text\")}`, or `value or \"\"`"
 }
 
-fn _ui_plain(t int) bool { return contains([tree.TY_STR, tree.TY_INT, tree.TY_FLOAT, tree.TY_BYTE, tree.TY_BOOL, tree.TY_ERR], t) }
+fn _ui_plain(c Ck, t int) bool { return text_of(c, t) != "" || contains([tree.TY_STR, tree.TY_INT, tree.TY_FLOAT, tree.TY_BYTE, tree.TY_BOOL, tree.TY_ERR], t) }
 
 fn _attribute(c Ck, s Slot, us []U, pos int) tree.TE {
 	name := lower(s.attr)
@@ -232,11 +232,21 @@ fn _bind(c Ck, u U, field str, parts []tree.TE) str {
 	value := v
 	place := "value"
 	if t == tree.TY_INT || t == tree.TY_FLOAT {
-		// A text that is no number, such as the first "-" of one, leaves the state as it is.
+		// A text that is no number is 0 and makes the field invalid (std/ui.js); the state never keeps an older number.
 		reads := "parse_int"
-		if t == tree.TY_FLOAT { reads = "parse_float" }
-		value = U{k: UOr(U{k: UCall(reads, [v]), pos: pos}, u), pos: pos}
 		place = "+value"
+		if t == tree.TY_FLOAT {
+			reads = "parse_float"
+			place = "+.value"
+		}
+		value = U{k: UOr(U{k: UCall(reads, [v]), pos: pos}, U{k: UInt(0), pos: pos}), pos: pos}
+		if field == "radio" { place = "+.checked" }
+	} else if text_back(c, t) != "" {
+		// The page gives the text as the type writes it, whatever the user typed (std/ui_amount.js).
+		reads := te_at(tree.TeFuncRef(text_back(c, t)), tree.tt_fn(c.tt, [tree.TY_STR], t, true), pos)
+		value = U{k: UOr(U{k: UMethod(U{k: UDone(reads), pos: pos}, "", [v]), pos: pos}, U{k: UInt(0), pos: pos}), pos: pos}
+		place = "++value"
+		if field == "radio" { place = "++checked" }
 	} else if t == tree.TY_BOOL && field == "radio" {
 		value = U{k: UBinary("==", v, U{k: UStr("true"), pos: pos}), pos: pos}
 	} else if t == tree.TY_BOOL {
@@ -244,14 +254,52 @@ fn _bind(c Ck, u U, field str, parts []tree.TE) str {
 		place = "checked"
 	} else if t != tree.TY_STR {
 		fine = false
-		if t != tree.TY_ERR { error(c, pos, "E012", "`bind` works with str, int, float and bool, got ${show(c, t)}", "write `value=\${...}` and `oninput=\${v => { ... }}`") }
+		if t != tree.TY_ERR { error(c, pos, "E012", "`bind` works with str, int, float, bool and Decimal, got ${show(c, t)}", "write `value=\${...}` and `oninput=\${v => { ... }}`") }
 	}
-	if field == "radio" { place = "+checked" }
+	if field == "radio" && place == "value" { place = "+checked" }
 	if place == "checked" && field != "checkbox" && field != "" { error(c, pos, "E012", "`bind` of a bool needs a box to check", "write `<input type=checkbox bind=\${...}>`") }
 	if place != "checked" && field == "checkbox" && t != tree.TY_ERR { error(c, pos, "E012", "`bind` of a checkbox needs a bool, got ${show(c, t)}", "write `checked=\${...}` and `onchange=\${v => { ... }}`; v is \"true\" or \"\"") }
-	if place == "checked" { append(parts, _part(c, "__ui_flag", e)) } else { append(parts, _part(c, "__ui_text", ck_to_str(c, e))) }
+	if place == "checked" { append(parts, _part(c, "__ui_flag", e)) } else {
+		text := ck_to_str(c, e)
+		if place[0] == '+' && place != "+checked" { text = _stamped(c, u, text) }
+		append(parts, _part(c, "__ui_text", text))
+	}
 	if fine {
+		c.by_bind = true
 		append(parts, _handler(c, "bind", U{k: ULambda(["#v"], [none], false, syntax.TyName(""), false, false, [US{k: UsAssign(u, value), pos: pos}]), pos: pos}))
+		c.by_bind = false
 	}
 	return place
+}
+
+// The text of a number that is bound, with a stamp behind it that is another one after the program has written the
+// place: a field whose text is no number, which is 0 for the program, then shows that 0 (std/ui.js).
+fn _stamped(c Ck, u U, text tree.TE) tree.TE {
+	match u.k {
+		UField(o, _) {
+			at := ck_expr(c, u)
+			match at.k {
+				TeField(obj, name, i) {
+					tenv := {"T": obj.ty}
+					c.bound["${show(c, obj.ty)}.${name}"] = instance(c, "__ui_put", tenv, [obj.ty, tree.TY_INT], obj.ty, ["", ""], u.pos)
+					return te_call(instance(c, "__ui_stamped", tenv, [obj.ty, tree.TY_INT, tree.TY_STR], tree.TY_STR, ["", "", ""], u.pos), [obj, te_int(i, u.pos), text], tree.TY_STR, u.pos)
+				}
+				else { }
+			}
+		}
+		else { }
+	}
+	return text
+}
+
+// At the end, when all places are known: assignments to those that are bound note it.
+fn ui_puts(c Ck) {
+	for t in c.puts {
+		match t.k {
+			TeField(obj, name, i) {
+				if f := c.bound["${show(c, obj.ty)}.${name}"] { t.k = tree.TeField(te_call(f, [obj, te_int(i, t.pos)], obj.ty, t.pos), name, i) }
+			}
+			else { }
+		}
+	}
 }

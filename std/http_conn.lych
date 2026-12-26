@@ -73,7 +73,7 @@ fn __http_conn_free(cn HttpServerConn) {
 // Counts n bytes received. A request has 30 seconds, and one more for every 1,000 bytes that
 // have arrived: a client that sends a byte now and then is not silent, but holds the
 // connection just the same. Past the time the answer is 408.
-fn __http_pace(cn HttpServerConn, n int, now int) {
+fn __http_pace(cn HttpServerConn, n, now int) {
 	if cn.linger > 0 { return }
 	if cn.waiting { cn.got = 0 }
 	if cn.got == 0 { cn.since = now }
@@ -312,7 +312,7 @@ fn __http_parked(id int) int {
 }
 
 // Position right after the first "\r\n\r\n" in [from, end) of the raw buffer b, or -1.
-fn __http_head_end(b int, from int, end int) int {
+fn __http_head_end(b, from, end int) int {
 	i := from
 	while i + 3 < end {
 		i = __find_byte(b, i, end - 3, 13)
@@ -323,14 +323,14 @@ fn __http_head_end(b int, from int, end int) int {
 }
 
 // A str copied from n bytes at the raw address p.
-fn __http_str(p int, n int) str {
+fn __http_str(p, n int) str {
 	r := __mk(n, 1, "", 0)
 	__copy(r + 24, p, n)
 	return __take_str(r)
 }
 
 // The same in lower case, for header names.
-fn __http_lower(p int, n int) str {
+fn __http_lower(p, n int) str {
 	r := __mk(n, 1, "", 0)
 	for i in 0..n {
 		c := __ldb(p + i)

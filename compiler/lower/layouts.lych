@@ -1,0 +1,75 @@
+// The text that says how the structs and enums of a copied value are laid out (check.copy_defs), as the program has
+// it: with places instead of names, so that a copy (std/prelude_copies.lych) does not search the text for each object.
+
+// Digits of a place.
+const _WIDTH = 7
+
+struct _Line {
+	name str
+	// `S` or `E` and the type id, up to the `;`
+	head str
+	// The rest in pieces: the types between names, and the names, in turns.
+	parts []str
+	// for an enum: where each variant begins, in the rest as it comes out
+	variants []int
+}
+
+// The type id of each name goes after its `S` or `E`. A name in a type, `@Name;`, becomes the place of that letter,
+// `@0000123;`. Before the variants of an enum stand their places, counted from the first digit of these.
+fn layouts(l Lower, text str) str {
+	lines := []
+	at := {}
+	// The first line is empty.
+	pos := 1
+	for line in split(text, "\n") {
+		eq := find(line, "=")
+		if eq < 0 { continue }
+		x := _Line{name: line[..eq], head: "${line[eq + 1..eq + 2]}${l.cx.tids[line[..eq]] or 0};", parts: [], variants: []}
+		at[x.name] = pos + eq + 1
+		pos += eq + 1 + len(x.head) + _pieces(x, line[eq + 3..], line[eq + 1] == 'E') + 1
+		append(lines, x)
+	}
+	out := ["\n"]
+	for x in lines {
+		append(out, x.name, "=", x.head)
+		for v in x.variants { append(out, _place(v)) }
+		for k, p in x.parts {
+			if k % 2 == 0 { append(out, p) } else { append(out, "@", _place(at[p]), ";") }
+		}
+		append(out, "\n")
+	}
+	return join(out, "")
+}
+
+// Takes the rest of a line apart. The answer is how long it will be.
+fn _pieces(x _Line, rest str, variants bool) int {
+	size := 0
+	from := 0
+	i := 0
+	starts := [0]
+	while i < len(rest) {
+		if rest[i] == '@' {
+			end := find_from(rest, ";", i)
+			append(x.parts, rest[from..i], rest[i + 1..end])
+			size += i - from + _WIDTH + 2
+			from = end + 1
+			i = end
+		} else if rest[i] == '|' {
+			append(starts, size + i + 1 - from)
+		}
+		i += 1
+	}
+	append(x.parts, rest[from..])
+	size += len(rest) - from
+	if !variants { return size }
+	// Behind the last variant nothing begins.
+	n := len(starts) - 1
+	x.variants = map(starts[..n], s => s + n * _WIDTH)
+	return size + n * _WIDTH
+}
+
+fn _place(n int) str {
+	s := str(n)
+	assert len(s) <= _WIDTH
+	return "${repeat("0", _WIDTH - len(s))}${s}"
+}

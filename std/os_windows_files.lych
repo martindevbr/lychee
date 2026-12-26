@@ -2,13 +2,13 @@
 
 // ---- files, used by std/fs ----
 
-extern "kernel32.dll" "CreateFileW" fn __create_file(name ptr, access int, share int, sec int, disp int, flags int, tmpl int) int
-extern "kernel32.dll" "ReadFile" fn __read_file(h int, buf int, n int, got ptr, ov int) int
+extern "kernel32.dll" "CreateFileW" fn __create_file(name ptr, access, share, sec, disp, flags, tmpl int) int
+extern "kernel32.dll" "ReadFile" fn __read_file(h, buf, n int, got ptr, ov int) int
 extern "kernel32.dll" "GetFileSizeEx" fn __file_size(h int, size ptr) int
 extern "kernel32.dll" "CloseHandle" fn __close_handle(h int) int
 extern "kernel32.dll" "DeleteFileW" fn __delete_file(name ptr) int
 extern "kernel32.dll" "CreateDirectoryW" fn __create_dir(name ptr, sec int) int
-extern "kernel32.dll" "FindFirstFileW" fn __find_first(pattern ptr, data ptr) int
+extern "kernel32.dll" "FindFirstFileW" fn __find_first(pattern, data ptr) int
 extern "kernel32.dll" "FindNextFileW" fn __find_next(h int, data ptr) int
 extern "kernel32.dll" "FindClose" fn __find_close(h int) int
 
@@ -36,14 +36,28 @@ fn __wide_name(path str) []byte {
 	return buf[at..18 + 2 * n]
 }
 
-extern "kernel32.dll" "GetFullPathNameW" fn __full_name(path ptr, n int, out int, part int) i32
+extern "kernel32.dll" "GetFullPathNameW" fn __full_name(path ptr, n, out, part int) i32
+
+// Opens what is there. While a new file takes the place of another, the system refuses for a moment
+// (ERROR_ACCESS_DENIED), as it does for good where the permissions forbid it.
+fn __open_there(name []byte, access, flags int) int {
+	for k in 0..5 {
+		h := __create_file(name, access, 7, 0, 3, flags, 0)
+		if h != -1 || __last_err() != 5 { return h }
+		a := __attributes(name)
+		if a != -1 && a & 16 != 0 { break }
+		if k < 4 { __os_sleep(min(k, 1)) }
+	}
+	__set_last_err(5)
+	return -1
+}
 
 // Opens a file and returns its handle, or -1. Mode 0 reads, 1 creates or truncates
 // for writing, 2 writes at the end and creates the file when missing.
 fn __os_open(path str, mode int) int {
 	// Others may have the file open, as on Linux, and who reads it does not keep another from
 	// putting a new one in its place.
-	if mode == 0 { return __create_file(__wide_name(path), 0x80000000, 7, 0, 3, 128, 0) }
+	if mode == 0 { return __open_there(__wide_name(path), 0x80000000, 128) }
 	if mode == 1 { return __create_file(__wide_name(path), 0x40000000, 3, 0, 2, 128, 0) }
 	// FILE_APPEND_DATA | SYNCHRONIZE: every write goes to the end, wherever that is by then.
 	return __create_file(__wide_name(path), 0x100004, 3, 0, 4, 128, 0)
@@ -55,7 +69,7 @@ fn __os_size(h int) int {
 	return size[0]
 }
 
-extern "kernel32.dll" "GetFileTime" fn __file_time(h int, made int, used int, written ptr) int
+extern "kernel32.dll" "GetFileTime" fn __file_time(h, made, used int, written ptr) int
 
 // Time of the last change of an open file, in seconds since 1970, or 0.
 fn __os_mtime(h int) int {
@@ -82,14 +96,14 @@ fn __os_file_info(path str) []int {
 fn __os_private(path str) { }
 
 // Reads up to n bytes. Returns the count, 0 at the end of the file or on failure.
-fn __os_read(h int, p int, n int) int {
+fn __os_read(h, p, n int) int {
 	got := __scratch()
 	if __read_file(h, p, n, got, 0) == 0 { return 0 }
 	return __ld(got)
 }
 
 // Writes n bytes. Returns the count written, or -1.
-fn __os_put(h int, p int, n int) int {
+fn __os_put(h, p, n int) int {
 	got := __scratch()
 	if WriteFile(h, p, n, got, 0) == 0 { return -1 }
 	return __ld(got)
@@ -161,11 +175,11 @@ fn __os_entries(path str, seen []int) ?[]str {
 
 extern "kernel32.dll" "GetLastError" fn __last_err() i32
 extern "kernel32.dll" "SetLastError" fn __set_last_err(code int)
-extern "kernel32.dll" "FormatMessageW" fn __format_msg(flags int, src int, id int, lang int, buf int, n int, args int) i32
+extern "kernel32.dll" "FormatMessageW" fn __format_msg(flags, src, id, lang, buf, n, args int) i32
 extern "kernel32.dll" "GetFileAttributesW" fn __attributes(path ptr) i32
 extern "kernel32.dll" "SetFileAttributesW" fn __set_attributes(path ptr, a int) i32
 extern "kernel32.dll" "RemoveDirectoryW" fn __remove_dir(path ptr) int
-extern "kernel32.dll" "GetFinalPathNameByHandleW" fn __final_path(h int, buf ptr, n int, flags int) i32
+extern "kernel32.dll" "GetFinalPathNameByHandleW" fn __final_path(h int, buf ptr, n, flags int) i32
 
 fn __os_name() str {
 	return "windows"
@@ -201,14 +215,21 @@ fn __os_chmod(path str, mode int) bool {
 // The full path with links and `..` resolved, or "". With `\\?\` in front when it means another place without that:
 // then the system drops dots and spaces at the end of a name, and `nul` is a device.
 fn __os_full(path str) str {
-	// FILE_FLAG_BACKUP_SEMANTICS opens directories too.
-	h := __create_file(__wide_name(path), 0, 7, 0, 3, 33554432, 0)
-	if h == -1 { return "" }
 	buf := make([]byte, 65536)
-	n := __final_path(h, buf, 32768, 0)
-	__close_handle(h)
-	if n <= 0 || n >= 32768 { return "" }
-	s := __from_utf16(__buf(__addr(buf)), n)
+	n := 0
+	s := ""
+	for k in 0..20 {
+		// FILE_FLAG_BACKUP_SEMANTICS opens directories too.
+		h := __open_there(__wide_name(path), 0, 33554432)
+		if h == -1 { return "" }
+		n = __final_path(h, buf, 32768, 0)
+		if n > 0 && n < 32768 { s = __from_utf16(__buf(__addr(buf)), n) }
+		good := s != "" && __leads_to(s, h, k == 19)
+		__close_handle(h)
+		if good { break }
+		if s == "" || k == 19 { return "" }
+		__os_sleep(min(k / 4, 1))
+	}
 	if !starts_with(s, "\\\\?\\") || starts_with(s, "\\\\?\\UNC") { return s }
 	n = __full_name(__wide_text(s[4..]), 32768, __buf(__addr(buf)), 0)
 	if n <= 0 || n >= 32768 || __from_utf16(__buf(__addr(buf)), n) != s[4..] { return s }
@@ -217,7 +238,7 @@ fn __os_full(path str) str {
 
 // ---- positional file access, used by std/db ----
 
-extern "kernel32.dll" "WriteFile" fn __write_file_at(h int, buf int, n int, got ptr, ov int) int
+extern "kernel32.dll" "WriteFile" fn __write_file_at(h, buf, n int, got ptr, ov int) int
 extern "kernel32.dll" "FlushFileBuffers" fn __flush_file(h int) int
 
 global __ovl int
@@ -230,7 +251,7 @@ fn __overlapped(off int) int {
 	return __ovl
 }
 
-extern "kernel32.dll" "LockFileEx" fn __lock_file(h int, flags int, reserved int, lo int, hi int, ov int) int
+extern "kernel32.dll" "LockFileEx" fn __lock_file(h, flags, reserved, lo, hi, ov int) int
 
 // Opens a file for reading and writing, creating it when missing, and locks one byte far
 // past its end (LOCKFILE_EXCLUSIVE_LOCK | LOCKFILE_FAIL_IMMEDIATELY) so a second open of
@@ -268,11 +289,11 @@ fn __os_file_unlock(h int) {
 
 extern "kernel32.dll" "GetFileAttributesExW" fn __attributes_ex(path ptr, level int, out ptr) i32
 extern "advapi32.dll" "GetFileSecurityW" fn __get_rights(path ptr, what int, out ptr, n int, need ptr) i32
-extern "advapi32.dll" "SetKernelObjectSecurity" fn __set_rights(h int, what int, rights ptr) i32
+extern "advapi32.dll" "SetKernelObjectSecurity" fn __set_rights(h, what int, rights ptr) i32
 
 // Gives the file `to` who may do what with `from`, its attributes and the time it was made. A new file has the
 // permissions of its directory, which may let more people read it: false when it is left with others.
-fn __os_same_mode(from str, to str, opened int) bool {
+fn __os_same_mode(from, to str, opened int) bool {
 	old := make([]byte, 40)
 	if __attributes_ex(__wide_name(from), 0, old) == 0 { return false }
 	rights := __rights(from)
@@ -319,7 +340,7 @@ fn __rights(path str) []byte {
 // Where replace_file writes: the file that a path leads to through all links. Or behind `why` the reason that it
 // cannot.
 fn __os_target(path str, why []str) str {
-	h := __create_file(__wide_name(path), 0, 7, 0, 3, 33554432, 0)
+	h := __open_there(__wide_name(path), 0, 33554432)
 	if h == -1 {
 		if __os_kind(path) == 3 { append(why, "it is a link to something that is missing") }
 		return path
@@ -329,7 +350,10 @@ fn __os_target(path str, why []str) str {
 	__close_handle(h)
 	if kind != 1 { append(why, "it is ${{2: "a device", 3: "a pipe"}[kind] or "something else"}, no file") } else if __os_dir_there(path) { append(why, "it is a directory, no file") }
 	p := __os_full(path)
-	if p == "" { p = path }
+	if p == "" {
+		if __os_kind(path) == 3 { append(why, "it is a link, and what it leads to is not there now") }
+		p = path
+	}
 	if len(why) > 0 { return p }
 	// DELETE: the new file gets the same permissions, so without this right it could not be removed either when the
 	// system refuses. ERROR_ACCESS_DENIED is also the answer while another save takes the place.
@@ -349,7 +373,7 @@ fn __os_target(path str, why []str) str {
 }
 
 // Reads up to n bytes at offset off. Returns the count, less at the end of the file.
-fn __os_pread(h int, p int, n int, off int) int {
+fn __os_pread(h, p, n, off int) int {
 	done := 0
 	got := __scratch()
 	while done < n {
@@ -362,7 +386,7 @@ fn __os_pread(h int, p int, n int, off int) int {
 }
 
 // Writes n bytes at offset off. Returns true when all were written.
-fn __os_pwrite(h int, p int, n int, off int) bool {
+fn __os_pwrite(h, p, n, off int) bool {
 	done := 0
 	got := __scratch()
 	while done < n {
@@ -383,11 +407,11 @@ fn __os_sync_data(h int) bool {
 	return __os_sync(h)
 }
 
-extern "kernel32.dll" "SetFileInformationByHandle" fn __set_file_info(h int, kind int, info int, n int) i32
+extern "kernel32.dll" "SetFileInformationByHandle" fn __set_file_info(h, kind, info, n int) i32
 
 // Sets the length of the file. In one call (FileEndOfFileInfo): with SetEndOfFile the length is where
 // the file pointer stands, and a read by another thread at that moment moves it.
-fn __os_truncate(h int, size int) bool {
+fn __os_truncate(h, size int) bool {
 	info := __scratch()
 	__st(info, size)
 	return __set_file_info(h, 6, info, 8) != 0
@@ -395,9 +419,9 @@ fn __os_truncate(h int, size int) bool {
 
 // ---- files of uploads, used by std/http ----
 
-extern "kernel32.dll" "MoveFileExW" fn __move_file(from ptr, to ptr, flags int) i32
+extern "kernel32.dll" "MoveFileExW" fn __move_file(from, to ptr, flags int) i32
 extern "kernel32.dll" "GetCurrentProcessId" fn __process_id() i32
-extern "kernel32.dll" "OpenProcess" fn __open_process(access int, inherit int, id int) int
+extern "kernel32.dll" "OpenProcess" fn __open_process(access, inherit, id int) int
 
 // Creates a file that does not exist yet, for writing. Returns its handle, or -1. Its permissions
 // are those of its directory.
@@ -407,22 +431,42 @@ fn __os_create(path str, mode int) int {
 
 // Gives a file another name, replacing a file that has it. 0 when done, -1 when it failed, -2
 // when the two places are on different disks (here the system copies the file itself).
-fn __os_rename(from str, to str) int {
+fn __os_rename(from, to str) int {
 	// MOVEFILE_REPLACE_EXISTING | MOVEFILE_COPY_ALLOWED
 	if __move_file(__wide_name(from), __wide_name(to), 3) != 0 { return 0 }
 	return -1
 }
 
 // The same for a file beside the other, on the disk when it returns.
-fn __os_swap(from str, to str) int {
+fn __os_swap(from, to str) int {
 	// MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH. ReplaceFile takes several steps, and between two of
 	// them there is no file of this name.
 	if __move_file(__wide_name(from), __wide_name(to), 9) != 0 { return 0 }
+	// That is refused while somebody has the old one open. If they let it be deleted, FileRenameInfoEx does it, on
+	// disks that have it: FILE_RENAME_FLAG_REPLACE_IF_EXISTS | FILE_RENAME_FLAG_POSIX_SEMANTICS.
+	why := __last_err()
+	full := __os_full(to)
+	name := __wide_name(full)
+	// DELETE | SYNCHRONIZE; FILE_FLAG_WRITE_THROUGH
+	h := __create_file(__wide_name(from), 0x110000, 7, 0, 3, 0x80000000, 0)
+	done := false
+	if h != -1 && full == "" { __close_handle(h) } else if h != -1 {
+		info := make([]byte, 20 + len(name))
+		p := __buf(__addr(info))
+		__st(p, 3)
+		// The bytes of the name without its end, then the name.
+		__st(p + 16, len(name) - 2)
+		__copy(p + 20, __buf(__addr(name)), len(name))
+		done = __set_file_info(h, 22, p, len(info)) != 0
+		__close_handle(h)
+	}
+	if done { return 0 }
+	__set_last_err(why)
 	return -1
 }
 
 // Gives a file a name that nobody has yet: 0 when done, 1 when something has it, -1 when it failed.
-fn __os_place(from str, to str) int {
+fn __os_place(from, to str) int {
 	// MOVEFILE_WRITE_THROUGH, and not that it may replace
 	if __move_file(__wide_name(from), __wide_name(to), 8) != 0 { return 0 }
 	// ERROR_FILE_EXISTS, ERROR_ALREADY_EXISTS
@@ -439,13 +483,13 @@ fn __os_mkdir_private(path str) bool {
 
 // ICU, part of Windows since version 1703. A calendar of it moves by whole seconds.
 extern "icuin.dll" "ucal_getDefaultTimeZone" fn __icu_default(name ptr, size int, status ptr) i32
-extern "icuin.dll" "ucal_getCanonicalTimeZoneID" fn __icu_canonical(name ptr, n int, out ptr, size int, known ptr, status ptr) i32
+extern "icuin.dll" "ucal_getCanonicalTimeZoneID" fn __icu_canonical(name ptr, n int, out ptr, size int, known, status ptr) i32
 extern "icuin.dll" "ucal_open" fn __icu_open(name ptr, n int, locale ptr, kind int, status ptr) int
 extern "icuin.dll" "ucal_close" fn __icu_close(cal int)
-extern "icuin.dll" "ucal_setDateTime" fn __icu_set(cal int, year int, month int, day int, hour int, minute int, second int, status ptr)
-extern "icuin.dll" "ucal_get" fn __icu_get(cal int, field int, status ptr) i32
-extern "icuin.dll" "ucal_add" fn __icu_add(cal int, field int, n int, status ptr)
-extern "icuin.dll" "ucal_getTimeZoneTransitionDate" fn __icu_change(cal int, kind int, out ptr, status ptr) i32
+extern "icuin.dll" "ucal_setDateTime" fn __icu_set(cal, year, month, day, hour, minute, second int, status ptr)
+extern "icuin.dll" "ucal_get" fn __icu_get(cal, field int, status ptr) i32
+extern "icuin.dll" "ucal_add" fn __icu_add(cal, field, n int, status ptr)
+extern "icuin.dll" "ucal_getTimeZoneTransitionDate" fn __icu_change(cal, kind int, out, status ptr) i32
 
 // The IANA name of the time zone of the computer, or "".
 fn __os_zone_name() str {
@@ -460,7 +504,7 @@ fn __os_zone_name() str {
 
 extern "icuin.dll" "ucal_getTZDataVersion" fn __icu_version(status ptr) int
 extern "icuin.dll" "ucal_getWindowsTimeZoneID" fn __icu_windows(name ptr, n int, out ptr, size int, status ptr) i32
-extern "kernel32.dll" "GetTimeZoneInformationForYear" fn __zone_year(year int, zone ptr, out ptr) i32
+extern "kernel32.dll" "GetTimeZoneInformationForYear" fn __zone_year(year int, zone, out ptr) i32
 
 // Two bytes for each character of a name of a zone, and two zeros.
 fn __zone_wide(name str) []byte {
@@ -517,7 +561,7 @@ fn __os_zone(name str) ?[]int {
 // that of summer in seconds, and for the start of summer and the start of winter month, week
 // (5 is the last), weekday and second of the day, with month 0 for a year without summer time.
 // Windows Update keeps the registry current, and ICU not. [] when Windows has no such zone.
-fn __os_zone_years(name str, from int, to int) [][]int {
+fn __os_zone_years(name str, from, to int) [][]int {
 	status := make([]int, 1)
 	zone := make([]byte, 432)
 	key := make([]byte, 256)

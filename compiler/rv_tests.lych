@@ -48,7 +48,7 @@ fn rx_run(src str) !RxRun {
 }
 
 // The bytes of one instruction, lowest first, as one number.
-fn rx_code(op int, d int, a int, b int, imm int) int {
+fn rx_code(op, d, a, b, imm int) int {
 	out := make([]byte, 0)
 	riscv.put(out, op, d, a, b, imm)
 	return rx_number(out)
@@ -60,7 +60,7 @@ fn rx_number(b []byte) int {
 	return v
 }
 
-fn rx_branch(op int, a int, b int, off int, size int) int {
+fn rx_branch(op, a, b, off, size int) int {
 	out := make([]byte, 0)
 	if op == riscv.J { riscv.put_jump(out, off, size) } else { riscv.put_branch(out, op, a, b, off, size) }
 	return rx_number(out)
@@ -71,7 +71,7 @@ fn rx_show(i chip_sim.RdInst) str {
 }
 
 // One form for the ways to write the same: a move, and operands in either order.
-fn rx_same(op int, d int, a int, b int, imm int) str {
+fn rx_same(op, d, a, b, imm int) str {
 	if op == chip_sim.RD_ADDI && imm == 0 {
 		op = chip_sim.RD_ADD
 		b = 0

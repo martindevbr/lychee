@@ -44,7 +44,7 @@ fn wrong(a Mat, e Eig) float {
 	return (norm(re.data) / size + norm(im.data) / size) / 2.2e-16
 }
 
-fn append_all(x []float, y []float) []float {
+fn append_all(x, y []float) []float {
 	for v in y { append(x, v) }
 	return x
 }
@@ -54,7 +54,7 @@ fn real(xs []float) []Complex {
 }
 
 // How far the values are from those expected, both sorted.
-fn off(got []Complex, want []Complex) float {
+fn off(got, want []Complex) float {
 	assert len(got) == len(want)
 	far := 0.0
 	for i, z in got { far = max(far, abs(z.re - want[i].re) + abs(z.im - want[i].im)) }

@@ -4,20 +4,20 @@
 // preopen, descriptor 3 and on), each with a name: "." or "/" or "C:/". A path goes to the
 // preopen whose name is the longest one it starts with.
 
-extern "wasi_snapshot_preview1" "fd_pwrite" fn __wasi_pwrite(fd ptr, iovs ptr, n ptr, off int, out ptr) i32
-extern "wasi_snapshot_preview1" "fd_pread" fn __wasi_pread(fd ptr, iovs ptr, n ptr, off int, out ptr) i32
+extern "wasi_snapshot_preview1" "fd_pwrite" fn __wasi_pwrite(fd, iovs, n ptr, off int, out ptr) i32
+extern "wasi_snapshot_preview1" "fd_pread" fn __wasi_pread(fd, iovs, n ptr, off int, out ptr) i32
 extern "wasi_snapshot_preview1" "fd_close" fn __wasi_close(fd ptr) i32
 extern "wasi_snapshot_preview1" "fd_sync" fn __wasi_sync(fd ptr) i32
 extern "wasi_snapshot_preview1" "fd_filestat_set_size" fn __wasi_set_size(fd ptr, size int) i32
-extern "wasi_snapshot_preview1" "fd_prestat_get" fn __wasi_prestat(fd ptr, out ptr) i32
-extern "wasi_snapshot_preview1" "fd_prestat_dir_name" fn __wasi_prestat_name(fd ptr, p ptr, n ptr) i32
-extern "wasi_snapshot_preview1" "fd_readdir" fn __wasi_readdir(fd ptr, buf ptr, n ptr, cookie int, out ptr) i32
-extern "wasi_snapshot_preview1" "path_open" fn __wasi_path_open(dir ptr, dirflags ptr, p ptr, n ptr, oflags ptr, rights int, inherit int, fdflags ptr, out ptr) i32
-extern "wasi_snapshot_preview1" "path_unlink_file" fn __wasi_unlink(dir ptr, p ptr, n ptr) i32
-extern "wasi_snapshot_preview1" "path_create_directory" fn __wasi_mkdir(dir ptr, p ptr, n ptr) i32
-extern "wasi_snapshot_preview1" "path_remove_directory" fn __wasi_rmdir(dir ptr, p ptr, n ptr) i32
-extern "wasi_snapshot_preview1" "path_filestat_get" fn __wasi_path_stat(dir ptr, flags ptr, p ptr, n ptr, out ptr) i32
-extern "wasi_snapshot_preview1" "path_rename" fn __wasi_rename(dir ptr, p ptr, n ptr, dir2 ptr, p2 ptr, n2 ptr) i32
+extern "wasi_snapshot_preview1" "fd_prestat_get" fn __wasi_prestat(fd, out ptr) i32
+extern "wasi_snapshot_preview1" "fd_prestat_dir_name" fn __wasi_prestat_name(fd, p, n ptr) i32
+extern "wasi_snapshot_preview1" "fd_readdir" fn __wasi_readdir(fd, buf, n ptr, cookie int, out ptr) i32
+extern "wasi_snapshot_preview1" "path_open" fn __wasi_path_open(dir, dirflags, p, n, oflags ptr, rights, inherit int, fdflags, out ptr) i32
+extern "wasi_snapshot_preview1" "path_unlink_file" fn __wasi_unlink(dir, p, n ptr) i32
+extern "wasi_snapshot_preview1" "path_create_directory" fn __wasi_mkdir(dir, p, n ptr) i32
+extern "wasi_snapshot_preview1" "path_remove_directory" fn __wasi_rmdir(dir, p, n ptr) i32
+extern "wasi_snapshot_preview1" "path_filestat_get" fn __wasi_path_stat(dir, flags, p, n, out ptr) i32
+extern "wasi_snapshot_preview1" "path_rename" fn __wasi_rename(dir, p, n, dir2, p2, n2 ptr) i32
 
 // The errno of the last call here that failed, for __os_error.
 global __oserr int
@@ -81,7 +81,7 @@ fn __fold_case(c int) int {
 }
 
 // Whether the path of n bytes at p starts with the directory name of size bytes at q.
-fn __wasm_under(p int, n int, q int, size int, drive bool) bool {
+fn __wasm_under(p, n, q, size int, drive bool) bool {
 	if size == 0 { return !(n > 0 && __ldb(p) == '/') && !drive }
 	if n < size { return false }
 	for i in 0..size {
@@ -133,7 +133,7 @@ fn __wasm_at(path str, text []byte) bool {
 
 // Opens a path and returns its descriptor, or -1. oflags: 1 create, 2 directory, 4 fail when
 // it exists, 8 truncate.
-fn __wasm_open(path str, oflags int, rights int, fdflags int) int {
+fn __wasm_open(path str, oflags, rights, fdflags int) int {
 	text := []
 	if !__wasm_at(path, text) { return -1 }
 	v := __scratch()
@@ -196,7 +196,7 @@ fn __os_file_info(path str) []int {
 
 fn __os_file_lock(path str) int { return -1 }
 fn __os_file_unlock(h int) { }
-fn __os_same_mode(from str, to str, h int) bool { return true }
+fn __os_same_mode(from, to str, h int) bool { return true }
 
 // WASI has no permissions of files.
 fn __os_private(path str) { }
@@ -247,14 +247,14 @@ fn __os_target(path str, why []str) str {
 }
 
 // Reads up to n bytes. Returns the count, 0 at the end of the file or on failure.
-fn __os_read(h int, p int, n int) int {
+fn __os_read(h, p, n int) int {
 	v := __iovec(__scratch(), p, min(n, 1073741824))
 	if __wasi_read(h, v, 1, v + 8) != 0 { return 0 }
 	return __ld(v + 8)
 }
 
 // Writes n bytes. Returns the count written, or -1.
-fn __os_put(h int, p int, n int) int {
+fn __os_put(h, p, n int) int {
 	return __write_all(h, p, n)
 }
 
@@ -334,12 +334,12 @@ fn __os_copy_into(h int, to str) int {
 	return fd
 }
 
-fn __os_mkdir_like(from str, to str) bool {
+fn __os_mkdir_like(from, to str) bool {
 	return __os_mkdir(to)
 }
 
 // Links are not copied here: not every host of WASI makes them. ENOSYS
-fn __os_copy_link(from str, to str) bool {
+fn __os_copy_link(from, to str) bool {
 	return __ok(52)
 }
 
@@ -359,7 +359,7 @@ fn __os_delete_tree(path str) str {
 
 // Gives a file another name, replacing a file that has it. 0 when done, -1 when it failed, -2
 // when the two places are on different disks.
-fn __os_rename(from str, to str) int {
+fn __os_rename(from, to str) int {
 	a := []
 	b := []
 	if !__wasm_at(from, a) { return -1 }
@@ -376,13 +376,13 @@ fn __os_rename(from str, to str) int {
 }
 
 // Gives a file a name that nobody has yet: 0 when done, 1 when something has it, -1 when it failed.
-fn __os_place(from str, to str) int {
+fn __os_place(from, to str) int {
 	if __os_kind(to) != 0 { return 1 }
 	if __os_rename(from, to) == 0 { return 0 }
 	return -1
 }
 
-fn __os_swap(from str, to str) int {
+fn __os_swap(from, to str) int {
 	return __os_rename(from, to)
 }
 
@@ -480,7 +480,7 @@ fn __os_open_excl(path str) int {
 }
 
 // Reads up to n bytes at offset off. Returns the count, less at the end of the file.
-fn __os_pread(h int, p int, n int, off int) int {
+fn __os_pread(h, p, n, off int) int {
 	done := 0
 	while done < n {
 		v := __iovec(__scratch(), p + done, n - done)
@@ -493,7 +493,7 @@ fn __os_pread(h int, p int, n int, off int) int {
 }
 
 // Writes n bytes at offset off. Returns true when all were written.
-fn __os_pwrite(h int, p int, n int, off int) bool {
+fn __os_pwrite(h, p, n, off int) bool {
 	done := 0
 	while done < n {
 		v := __iovec(__scratch(), p + done, n - done)
@@ -513,7 +513,7 @@ fn __os_sync_data(h int) bool {
 	return __os_sync(h)
 }
 
-fn __os_truncate(h int, size int) bool {
+fn __os_truncate(h, size int) bool {
 	return __wasi_set_size(h, size) == 0
 }
 
@@ -535,4 +535,4 @@ fn __os_memory() int { return 0 }
 // Time zones come from files here, for programs that are given a directory with them.
 fn __os_zone(name str) ?[]int { return none }
 fn __os_zone_name() str { return "" }
-fn __os_zone_years(name str, from int, to int) [][]int { return [] }
+fn __os_zone_years(name str, from, to int) [][]int { return [] }

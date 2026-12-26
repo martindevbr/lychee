@@ -96,11 +96,7 @@ fn apart(c Ck, out tree.TProg) {
 			while a.more {
 				a.more = false
 				_turn(a, t, out.funcs[i], false)
-				k := 0
-				while k < len(a.order) {
-					_function(a, a.order[k])
-					k += 1
-				}
+				_round(a)
 			}
 		}
 		again = a.inner && a.put
@@ -180,7 +176,7 @@ fn _turn(a Apart, t Turns, f tree.TFunc, says bool) {
 
 // ---- errors ----
 
-fn _refuse(a Apart, why str, fix str, pos int) {
+fn _refuse(a Apart, why, fix str, pos int) {
 	if !a.turn {
 		if a.now.bad == "" { a.now.bad = why }
 		return
@@ -200,7 +196,7 @@ fn _refuse(a Apart, why str, fix str, pos int) {
 }
 
 // The turn, or the function looked at, does something that others can see.
-fn _loud(a Apart, why str, by str, pos int) {
+fn _loud(a Apart, why, by str, pos int) {
 	does := _does(by)
 	if does != "" { why = does }
 	if a.now.loud == "" { a.now.loud = why }
@@ -209,7 +205,7 @@ fn _loud(a Apart, why str, by str, pos int) {
 }
 
 // Something with these origins is changed.
-fn _changed(a Apart, bits int, pos int, by str) {
+fn _changed(a Apart, bits, pos int, by str) {
 	if bits != 0 && a.now.how == "" { a.now.how = by }
 	a.now.changes = a.now.changes | bits
 	if !a.turn || bits == 0 { return }
@@ -438,6 +434,7 @@ fn _base(n str) str {
 }
 
 fn _flow_call(a Apart, name str, args []tree.TE, e tree.TE) Flow {
+	if as_filter := sift_plain(name) { return _flow_call(a, as_filter, args[..2], e) }
 	vs := _all_flows(a, args)
 	i := a.index[name] or -1
 	base := _base(name)

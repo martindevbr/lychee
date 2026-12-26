@@ -93,7 +93,7 @@ fn item_before(pr Pr, lay Items, k int) {
 	}
 }
 
-fn item_after(pr Pr, lay Items, k int, n int) {
+fn item_after(pr Pr, lay Items, k, n int) {
 	if k < n - 1 || lay.close_nl { push(pr.buf, ",") }
 	trail(pr, lay.trails[k])
 }
@@ -364,7 +364,7 @@ fn expr_text(pr Pr, e Expr) {
 			deeper := items_open(pr, lay)
 			for k, f in fields {
 				item_before(pr, lay, k)
-				w(pr, "${f.name}: ")
+				if f.name == "..." { push(pr.buf, "...") } else { w(pr, "${f.name}: ") }
 				expr_text(pr, f.value)
 				item_after(pr, lay, k, n)
 			}

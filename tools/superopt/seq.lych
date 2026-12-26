@@ -43,7 +43,7 @@ struct Seq {
 	asked bool
 }
 
-fn fact_of(lo int, hi int) int {
+fn fact_of(lo, hi int) int {
 	if lo < 0 { return F_ANY }
 	if hi <= 1 { return F_BOOL }
 	if hi <= 255 { return F_BYTE }
@@ -222,7 +222,7 @@ fn seq_parse(text str) !Seq {
 // The value of every node for these inputs, into `out`; the number of the node that stops the program, or -1.
 // `kept` has the values of the first form where s is the second one. A node that is shared does not stop anything
 // here: where it does, the program does not come to the end of the sequence in either form.
-fn seq_run(s Seq, inputs []int, kept []int, out []int) int {
+fn seq_run(s Seq, inputs, kept, out []int) int {
 	stop := -1
 	for k, n in s.nodes {
 		v := 0
@@ -238,7 +238,7 @@ fn seq_run(s Seq, inputs []int, kept []int, out []int) int {
 	return stop
 }
 
-fn op_stops(op int, a int, b int) bool {
+fn op_stops(op, a, b int) bool {
 	if op == ir.IB_ADDO {
 		r := wrapping_add(a, b)
 		return (a ^ r) & (b ^ r) < 0
@@ -248,7 +248,7 @@ fn op_stops(op int, a int, b int) bool {
 	return false
 }
 
-fn op_run(op int, cc int, a int, b int) int {
+fn op_run(op, cc, a, b int) int {
 	if op == ir.IB_ADD || op == ir.IB_ADDO { return wrapping_add(a, b) }
 	if op == ir.IB_SUB || op == ir.IB_SUBO { return wrapping_sub(a, b) }
 	if op == ir.IB_MUL || op == ir.IB_MULO { return wrapping_mul(a, b) }

@@ -2,7 +2,7 @@
 // tests/tools/diff_linalg.py compares it with NumPy and with exact fractions.
 import "std/linalg"
 
-fn rand(rows int, cols int) Mat {
+fn rand(rows, cols int) Mat {
 	m := zeros(rows, cols)
 	for i in 0..rows * cols { m.data[i] = random_float() * 2 - 1 }
 	return m
@@ -17,11 +17,11 @@ fn hilbert(n int) Mat {
 }
 
 // The largest difference between two matrices or two vectors.
-fn far(a []float, b []float) float {
+fn far(a, b []float) float {
 	return max_of(append(map(vec_sub(a, b), x => abs(x)), 0))
 }
 
-fn away(a Mat, b Mat) float {
+fn away(a, b Mat) float {
 	assert a.rows == b.rows && a.cols == b.cols
 	return far(a.data, b.data)
 }
@@ -33,7 +33,7 @@ fn diag(v []float) Mat {
 }
 
 // a b from the definition.
-fn slow(a Mat, b Mat) Mat {
+fn slow(a, b Mat) Mat {
 	c := zeros(a.rows, b.cols)
 	for i in 0..a.rows {
 		for j in 0..b.cols {

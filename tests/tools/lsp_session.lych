@@ -54,7 +54,7 @@ fn _thin(j Json) Json {
 	}
 }
 
-fn opened(u str, text str) str { return _body("textDocument/didOpen", _json(_Params{textDocument: _Doc{uri: u, text: text, version: 1}}), none) }
+fn opened(u, text str) str { return _body("textDocument/didOpen", _json(_Params{textDocument: _Doc{uri: u, text: text, version: 1}}), none) }
 
 fn changed(u str, changes []Change) str { return _body("textDocument/didChange", _json(_Params{textDocument: _Doc{uri: u, version: 2}, contentChanges: changes}), none) }
 
@@ -139,7 +139,7 @@ fn _edit(text str, words Regex) _Edit {
 	return _Edit{at: w.end, text: _pick([".", "(", "[0].", "{", ", ", " "])}
 }
 
-fn _session(e _Editor, name str, original str, t Talk) ! {
+fn _session(e _Editor, name, original str, t Talk) ! {
 	u := uri(path_join(e.l.root, name))
 	text := original
 	_say(e, opened(u, text), 1)?

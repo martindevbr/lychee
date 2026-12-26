@@ -1,0 +1,280 @@
+// Types of the library whose values have a text of their own: str(), "${x}" and print give it, also inside a list or a
+// struct. A module gives one to its type T with `fn __show_T(x T) str`. With `fn __read_T(s str) !T` as well, a T is
+// that text wherever it leaves the program: in JSON, rows, forms, tables and messages of std/wire.
+
+import "../tree"
+
+// The function that gives the text of a t, or "".
+fn text_of(c Ck, t int) str { return _made_for(c, "__show_", t) }
+
+// The function that reads it back, or "".
+fn text_back(c Ck, t int) str { return _made_for(c, "__read_", t) }
+
+fn _made_for(c Ck, how str, t int) str {
+	if t < 0 || !tree.tt_is_named(c.tt, t) { return "" }
+	name := "${how}${c.tt.name[t]}"
+	if !has(c.sigs, name) { return "" }
+	return name
+}
+
+// Whether a t has such a value in it.
+fn holds_text(c Ck, t int) bool {
+	key := "text ${t}"
+	if known := c.json_ok[key] { return known }
+	yes := _holds(c, t, [])
+	c.json_ok[key] = yes
+	return yes
+}
+
+fn _holds(c Ck, t int, seen []int) bool {
+	tt := c.tt
+	if tree.tt_is_list(tt, t) || tree.tt_is_opt(tt, t) { return _holds(c, tt.a[t], seen) }
+	if tree.tt_is_map(tt, t) { return _holds(c, tt.b[t], seen) }
+	if !tree.tt_is_named(tt, t) || is_dyn(c, t) || contains(seen, t) { return false }
+	if text_of(c, t) != "" { return true }
+	append(seen, t)
+	n := tt.name[t]
+	if has(c.structs, n) { return any(c.s_ftys[c.structs[n]], u => _holds(c, u, seen)) }
+	return has(c.enums, n) && any(c.e_tys[c.enums[n]], us => any(us, u => _holds(c, u, seen)))
+}
+
+// __shown[T](v): the text that __show of std/prelude_show makes, for a type with such values in it.
+fn shown_fn(c Ck, t int) str {
+	tt := c.tt
+	if text_of(c, t) != "" { return text_of(c, t) }
+	ty := show(c, t)
+	name := "__shown[${ty}]"
+	if has(c.sigs, name) { return name }
+	c.sigs[name] = Sig{pnames: ["v"], ptys: [t], ret: tree.TY_STR, fallible: false, ext: false, tparams: []}
+	s := []
+	push(s, "fn __gen(v ${ty}) str {\n")
+	if t == tree.TY_STR {
+		push(s, "\treturn \"\\\"\${v}\\\"\"\n")
+	} else if tree.tt_is_opt(tt, t) {
+		push(s, "\tif x := v { return __shown(x) }\n\treturn \"none\"\n")
+	} else if tree.tt_is_list(tt, t) {
+		push(s, "\tout := make([]str, 0)\n\tfor x in v { append(out, __shown(x)) }\n\treturn \"[\${join(out, \", \")}]\"\n")
+	} else if tree.tt_is_map(tt, t) {
+		push(s, "\tout := make([]str, 0)\n\tfor k, x in v { append(out, \"\${__shown(k)}: \${__shown(x)}\") }\n\treturn \"{\${join(out, \", \")}}\"\n")
+	} else if holds_text(c, t) && has(c.structs, tt.name[t]) {
+		n := tt.name[t]
+		push(s, "\treturn \"${shown(n)}{${join(map(c.s_fields[c.structs[n]], f => "${f}: \${__shown(v.${f})}"), ", ")}}\"\n")
+	} else if holds_text(c, t) {
+		i := c.enums[tt.name[t]]
+		push(s, "\tmatch v {\n")
+		for k, u in c.e_names[i] {
+			w := written(u)
+			binds := []
+			for j in 0..len(c.e_tys[i][k]) { append(binds, "a${j}") }
+			if len(binds) == 0 { push(s, "\t\t${w} { return \"${w}\" }\n") } else { push(s, "\t\t${w}(${join(binds, ", ")}) { return \"${w}(${join(map(binds, b => "\${__shown(${b})}"), ", ")})\" }\n") }
+		}
+		push(s, "\t}\n")
+	} else {
+		push(s, "\treturn str(v)\n")
+	}
+	push(s, "}\n")
+	json_add(c, name, str(s), t)
+	return name
+}
+
+// A function that puts a t as its text, or takes it, made from the source of its body.
+fn _made(c Ck, name str, params []str, ptys []int, ret int, fallible bool, t int, body str) str {
+	if has(c.sigs, name) { return name }
+	c.sigs[name] = Sig{pnames: params, ptys: ptys, ret: ret, fallible: fallible, ext: false, tparams: []}
+	named := []
+	for i, p in params { append(named, "${p} ${show(c, ptys[i])}") }
+	back := ""
+	if ret != tree.TY_VOID { back = " ${show(c, ret)}" }
+	if fallible { back = " !${show(c, ret)}" }
+	json_add(c, name, "fn __gen(${join(named, ", ")})${back} {\n\t${body}\n}\n", t)
+	return name
+}
+
+fn json_text_fn(c Ck, t int, dec bool) str {
+	ty := show(c, t)
+	if dec {
+		// What a person has typed into a form, 12,50, when it is nothing else.
+		typed := ""
+		if _made_for(c, "__typed_", t) != "" { typed = " catch e {\n\t\tif !r.loose { fail e }\n\t\treturn __typed_${ty}(s)?\n\t}" } else { typed = "?" }
+		return _made(c, "__json_dec[${ty}]", ["r"], [tree.tt_named(c.tt, "JsonReader")], t, true, t, "s := __json_own(r, \"${ty}\")?\n\treturn __read_${ty}(s)${typed}")
+	}
+	return _made(c, "__json_enc[${ty}]", ["buf", "v"], [tree.tt_list(c.tt, tree.TY_BYTE), t], tree.TY_VOID, false, t, "__json_quote(buf, __show_${ty}(v))")
+}
+
+fn wire_text_fn(c Ck, t int, dec bool) str {
+	ty := show(c, t)
+	if dec { return _made(c, "__wire_dec[${ty}]", ["r"], [tree.tt_named(c.tt, "__WireIn")], t, true, t, "s := __wire_get_str(r)?\n\treturn __read_${ty}(s)?") }
+	return _made(c, "__wire_enc[${ty}]", ["buf", "v"], [tree.tt_list(c.tt, tree.TY_BYTE), t], tree.TY_VOID, false, t, "__wire_put_str(buf, __show_${ty}(v))")
+}
+
+fn page_text_fn(c Ck, t int) str {
+	ty := show(c, t)
+	return _made(c, "__tpl_val[${ty}]", ["v"], [t], tree.tt_named(c.tt, "TplValue"), false, t, "return __tpl_word(__show_${ty}(v))")
+}
+
+// __row_own_field[T](name): whether the field of that name is a Decimal or another type that reads its own text, or an
+// optional one.
+fn own_field(c Ck, t int, args []tree.TE, pos int) tree.TE {
+	i := row_struct(c, t)
+	names := []
+	if i >= 0 {
+		for k, f in c.s_fields[i] {
+			ft := c.s_ftys[i][k]
+			if tree.tt_is_opt(c.tt, ft) { ft = c.tt.a[ft] }
+			if text_back(c, ft) != "" { append(names, "s == \"${f}\"") }
+		}
+	}
+	if len(names) == 0 { return te_at(tree.TeBool(false), tree.TY_BOOL, pos) }
+	return te_call(_made(c, "__row_own_field[${show(c, t)}]", ["s"], [tree.TY_STR], tree.TY_BOOL, false, t, "return ${join(names, " || ")}"), args, tree.TY_BOOL, pos)
+}
+
+// __row_plain[T](name, s, mark): the text of a field as it is, or that of a Decimal without the marks of a reader, who
+// has `mark` before the decimals.
+fn plain_field(c Ck, t int, args []tree.TE, pos int) tree.TE {
+	i := row_struct(c, t)
+	body := ""
+	if i >= 0 {
+		for k, f in c.s_fields[i] {
+			ft := c.s_ftys[i][k]
+			if tree.tt_is_opt(c.tt, ft) { ft = c.tt.a[ft] }
+			if _made_for(c, "__plain_", ft) != "" { body += "if name == \"${f}\" { return __plain_${show(c, ft)}(s, mark)? }\n\t" }
+		}
+	}
+	return te_call(_made(c, "__row_plain[${show(c, t)}]", ["name", "s", "mark"], [tree.TY_STR, tree.TY_STR, tree.TY_STR], tree.TY_STR, true, t, "${body}return s"), args, tree.TY_STR, pos)
+}
+
+// ---- numbers of the library ----
+
+// Whether t is a number that the library makes, such as Decimal. Its module has `fn __made_T(units int, places int) T`
+// for literals and ints, `fn __long_T(s str) T` for longer literals, and __add_T, __sub_T, __mul_T, __neg_T, __cmp_T.
+fn is_number(c Ck, t int) bool { return _made_for(c, "__made_", t) != "" }
+
+// e as a number of type t: an int, or a literal digit by digit, never by way of a float. Anything else stays as it is.
+fn to_number(c Ck, e tree.TE, t int) tree.TE {
+	if e.ty == tree.TY_INT || e.ty == tree.TY_BYTE {
+		n := te_at(e.k, tree.TY_INT, e.pos)
+		return te_call("__made_${c.tt.name[t]}", [n, te_int(0, e.pos)], t, e.pos)
+	}
+	match e.k {
+		TeFloat(s) {
+			at := find(s, ".")
+			digits := replace(s, ".", "")
+			if at >= 0 && len(digits) <= 18 && find(s, "e") < 0 && find(s, "E") < 0 {
+				return te_call("__made_${c.tt.name[t]}", [te_int(parse_int(digits) or 0, e.pos), te_int(len(s) - at - 1, e.pos)], t, e.pos)
+			}
+			// The library reads no larger exponent, for a short text could then ask for gigabytes.
+			at = find(lower(s), "e")
+			power := 0
+			if at >= 0 { power = parse_int(replace(s[at + 1..], "+", "")) or 100000 }
+			if power > 10000 || power < -10000 {
+				error(c, e.pos, "E012", "the exponent of this ${show(c, t)} is too large", "at most 10000: `1e-10000`")
+				return te_at(ck_bad(e.pos).k, t, e.pos)
+			}
+			return te_call("__long_${c.tt.name[t]}", [te_str(s, e.pos)], t, e.pos)
+		}
+		else { return e }
+	}
+}
+
+// `a + b`, `price * 3` and `x < 0.5` with such a number on one side; none when there is no such number, or for == and
+// texts, which work as for other types once both sides are of one type.
+fn number_op(c Ck, op str, l, r tree.TE, pos int) ?tree.TE {
+	t := l.ty
+	if !is_number(c, t) { t = r.ty }
+	n := c.tt.name[t]
+	way := ""
+	if op == "+" { way = "__add_" } else if op == "-" { way = "__sub_" } else if op == "*" { way = "__mul_" }
+	if l.ty != t || r.ty != t {
+		fix := "both sides must be numbers"
+		if l.ty == tree.TY_FLOAT || r.ty == tree.TY_FLOAT { fix = "`dec(x)` makes a Decimal of a float, by the digits that it prints; a literal or an int needs nothing" }
+		error(c, pos, "E012", "cannot mix ${show(c, l.ty)} and ${show(c, r.ty)} in '${op}'", fix)
+	} else if way != "" {
+		return te_call("${way}${n}", [l, r], t, pos)
+	} else if cmp_op(op) {
+		return te_at(tree.TeBinary(op, te_call("__cmp_${n}", [l, r], tree.TY_INT, pos), te_int(0, pos)), tree.TY_BOOL, pos)
+	} else if op == "/" {
+		error(c, pos, "E012", "'/' does not say how many places of a ${n} to keep", "write `dec_div(a, b, 2, HalfUp)`: 2 places, rounded; to share an amount without losing a cent `dec_split(a, n, 2)`")
+	} else {
+		error(c, pos, "E012", "operator '${op}' does not work on ${n}", "a ${n} supports + - * and comparisons")
+	}
+	if cmp_op(op) { return te_at(tree.TeBool(false), tree.TY_BOOL, pos) }
+	return ck_bad(pos)
+}
+
+// The number type that one of the arguments gives the type parameter n: `min(0.5, price)`.
+fn number_among(c Ck, pats []int, args []tree.TE, tps []str, n str) ?int {
+	for k, pat in pats {
+		if pat < 0 { continue }
+		own := {}
+		unify(c, pat, args[k].ty, tps, own)
+		if t := own[n] {
+			if is_number(c, t) { return t }
+		}
+	}
+	return none
+}
+
+// `sum(xs)` and `sort_by(xs, x => x.price)` with such numbers: the module has __sum_T and __sort_by_T for them, since
+// the ones for all types need a zero, or keys of one word.
+fn number_form(c Ck, name str, b map[str]int, tps []str) str {
+	if name != "sum" && name != "sort_by" { return "" }
+	return _made_for(c, "__${name}_", b[tps[len(tps) - 1]])
+}
+
+// ---- amounts in a database ----
+
+// A field of a Query: `min: price` takes a Decimal as its text, and numbers are compared as such there.
+fn query_text(c Ck, e tree.TE, want int) tree.TE {
+	if want != tree.tt_opt(c.tt, tree.TY_STR) || text_back(c, e.ty) == "" { return e }
+	return te_call(text_of(c, e.ty), [e], tree.TY_STR, e.pos)
+}
+
+// `Query{where: "price", eq: price}` with a Decimal means the number, however a row writes it: from price to price.
+fn equal_value(c Ck, q, price tree.TE, names []str) tree.TE {
+	for n in ["min", "max", "prefix"] {
+		if contains(names, n) { error(c, price.pos, "E012", "`eq` of a Decimal stands alone", "put the other condition into `also: Query{where: ..., ${n}: ...}`") }
+	}
+	return te_call("__db_equal", [q, te_call(text_of(c, price.ty), [price], tree.TY_STR, price.pos)], q.ty, q.pos)
+}
+
+// The field f of the rows t holds amounts.
+fn amount_in(c Ck, t int, f str) bool {
+	if !tree.tt_is_named(c.tt, t) || !has(c.structs, c.tt.name[t]) { return false }
+	i := c.structs[c.tt.name[t]]
+	for k, n in c.s_fields[i] {
+		ft := c.s_ftys[i][k]
+		if tree.tt_is_opt(c.tt, ft) { ft = c.tt.a[ft] }
+		if n == f { return text_back(c, ft) != "" }
+	}
+	return false
+}
+
+// `db_select_as[Item](db, Query{where: "price", eq: "1.50"})`, where Item says that the price is a Decimal: a text would
+// find only the rows that write it like that.
+fn text_for_amount(c Ck, q tree.TE, t int) {
+	match q.k {
+		TeStruct(_, names, _, vals) {
+			field := ""
+			for k, n in names {
+				if n == "where" {
+					match vals[k].k {
+						TeStr(s) { field = s }
+						else { }
+					}
+				}
+			}
+			for k, n in names {
+				if n == "also" { text_for_amount(c, vals[k], t) }
+				if n != "eq" || !amount_in(c, t, field) { continue }
+				match vals[k].k {
+					TeNone { }
+					else { error(c, vals[k].pos, "E012", "`${field}` of ${show(c, t)} is a Decimal and `eq` a text, which finds only rows that write the number in the same way", "give it the Decimal: `eq: dec(1.5)`, or `eq: x` where x is one") }
+				}
+			}
+		}
+		TeCall(_, args) {
+			if len(args) > 0 { text_for_amount(c, args[0], t) }
+		}
+		else { }
+	}
+}

@@ -27,17 +27,17 @@ struct Date {
 }
 
 // Division that rounds toward minus infinity, so negative times work.
-fn __time_div(a int, b int) int {
+fn __time_div(a, b int) int {
 	q := a / b
 	if a % b != 0 && (a < 0) != (b < 0) { q -= 1 }
 	return q
 }
 
-fn __time_mod(a int, b int) int {
+fn __time_mod(a, b int) int {
 	return a - __time_div(a, b) * b
 }
 
-fn __time_pad(n int, width int) str {
+fn __time_pad(n, width int) str {
 	s := str(n)
 	if n < 0 { return "-" + __time_pad_text(s[1..], width) }
 	return __time_pad_text(s, width)
@@ -54,7 +54,7 @@ fn is_leap_year(year int) bool {
 }
 
 // Number of days in a month (1..12) of a year. Other months give 0.
-fn days_in_month(year int, month int) int {
+fn days_in_month(year, month int) int {
 	if month == 2 {
 		if is_leap_year(year) { return 29 }
 		return 28
@@ -134,7 +134,7 @@ fn date_to_unix(d Date) int {
 
 // Appends n with at least `width` digits. The usual case, a field that fits its width,
 // writes the digits straight into the buffer.
-fn __time_put(buf []byte, n int, width int) {
+fn __time_put(buf []byte, n, width int) {
 	if n < 0 || n > 9999 || (width == 2 && n > 99) {
 		push(buf, __time_pad(n, width))
 		return
@@ -166,7 +166,7 @@ fn date_iso(d Date) str {
 }
 
 // Reads exactly `width` digits at position `at`, or -1.
-fn __time_digits(s str, at int, width int) int {
+fn __time_digits(s str, at, width int) int {
 	if at + width > len(s) { return -1 }
 	n := 0
 	for i in 0..width {
@@ -203,3 +203,6 @@ fn date_parse_iso(s str) !Date {
 	days := __time_div(date_to_unix(Date{year: year, month: month, day: day}), 86400)
 	return Date{year: year, month: month, day: day, hour: hour, minute: minute, second: second, weekday: __time_mod(days + 4, 7)}
 }
+
+// The text that str() gives.
+fn __show_Date(d Date) str { return date_iso(d) }

@@ -69,7 +69,7 @@ fn deferred(l Lower, from int, error bool) bool {
 	return len(l.defers) > from && any(l.defers[from..], d => error || !d.only_error)
 }
 
-fn _drop_to(l Lower, owned int, temps int) {
+fn _drop_to(l Lower, owned, temps int) {
 	release_range(l, owned, temps)
 	truncate(l.owned, owned)
 	truncate(l.temps, temps)
@@ -145,7 +145,7 @@ fn _leave_by(l Lower, way Way) {
 }
 
 // The register that keeps the result or the error on all ways out.
-fn _kept(l Lower, reg int, v int) int {
+fn _kept(l Lower, reg, v int) int {
 	if reg < 0 { reg = new_reg(l) }
 	mov(l, reg, v)
 	return reg
@@ -156,13 +156,13 @@ fn defer_return(l Lower, v int) {
 	_leave_by(l, Way{kind: WAY_RETURN, target: -1})
 }
 
-fn defer_error(l Lower, err int, pos int) {
+fn defer_error(l Lower, err, pos int) {
 	l.error = _kept(l, l.error, err)
 	if !l.main { pos = 0 }
 	_leave_by(l, Way{kind: WAY_ERROR, target: -1, pos: pos})
 }
 
-fn defer_jump(l Lower, target int, owned int, lp Loop) {
+fn defer_jump(l Lower, target, owned int, lp Loop) {
 	_leave_by(l, Way{kind: WAY_JUMP, target: target, owned: owned, temps: lp.temps_mark, defers: lp.defers_mark})
 }
 

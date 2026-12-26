@@ -20,7 +20,7 @@ fn _errors(a server.Check) str {
 	return join(map(a.diags, x => "${x.d.line}:${x.d.col} ${x.d.code}"), ", ")
 }
 
-fn _hover(a server.Check, line int, col int) str {
+fn _hover(a server.Check, line, col int) str {
 	if f := server.resolve(a, load.MAIN_FILE, line, col) { return server.hover(a, f.sym, "") or "" }
 	return ""
 }
@@ -121,7 +121,7 @@ test "a check for a normal build records nothing" {
 	assert len(c.rec.notes) == 0 && len(c.rec.decls) == 0
 }
 
-fn _refs(a server.Check, line int, col int) str {
+fn _refs(a server.Check, line, col int) str {
 	f := server.resolve(a, load.MAIN_FILE, line, col) or server.Found{sym: server.Sym{}, spot: server.Spot{}}
 	return join(map(server.references(a, f.sym), s => "${paths.px_base(a.prog.files[s.file])}:${tree.pos_line(s.pos)}"), " ")
 }

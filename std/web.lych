@@ -263,7 +263,7 @@ fn __web_unpercent(s str) str {
 // True when the request has this method and its path matches the pattern. A part ":name"
 // matches one segment and "*name" at the end the rest of the path; both go to c.params,
 // decoded. GET also matches HEAD. A trailing slash on the path is ignored.
-fn route(c Ctx, method str, pattern str) bool {
+fn route(c Ctx, method, pattern str) bool {
 	if c.method != method && !(method == "GET" && c.method == "HEAD") { return false }
 	path := c.path
 	if len(path) > 1 && ends_with(path, "/") { path = path[..len(path) - 1] }
@@ -298,7 +298,7 @@ fn route(c Ctx, method str, pattern str) bool {
 // in the last `seconds`. For a login, before the password is checked:
 //     if web_limit(c, "login", 10, 600) { return web_text(c, 429, "too many attempts") }
 // The count is kept in memory, for all the threads of the program.
-fn web_limit(c Ctx, what str, most int, seconds int) bool {
+fn web_limit(c Ctx, what str, most, seconds int) bool {
 	// The key of the site makes places in the table that nobody outside can choose.
 	h := hmac_sha256(c.web.key, bytes("limit|${what}|${c.ip}"))
 	tag := 0

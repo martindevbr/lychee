@@ -35,7 +35,7 @@ fn __profile_start() {
 
 // Collects a sample of a stack. The caller holds the lock. It must not make an object: the
 // thread may have been stopped anywhere, even while it was making one itself.
-fn __profile_take(s int, pc int, sp int, top int, weight int) {
+fn __profile_take(s, pc, sp, top, weight int) {
 	from := __ld(s + 16)
 	to := __ld(s + 24)
 	out := s + 4096
@@ -66,7 +66,7 @@ fn __profile_object() {
 	if n >= __ld(s + 40) { __profile_made(s, n, __sp(), __pc()) }
 }
 
-fn __profile_made(s int, n int, sp int, pc int) {
+fn __profile_made(s, n, sp, pc int) {
 	while __cas(s, 0, 1) != 0 { __pause() }
 	if n > __ld(s + 48) {
 		x := __ld(s + 56)

@@ -27,7 +27,7 @@ fn __zip_writer(h int, path str) ZipWriter {
 
 // Adds a file with these bytes. The name has / between its parts; one that ends with / is an
 // empty directory.
-fn zip_add(w ZipWriter, name str, data str) ! {
+fn zip_add(w ZipWriter, name, data str) ! {
 	at := __zip_begin(w, name)?
 	packed := data
 	method := 0
@@ -44,7 +44,7 @@ fn zip_add(w ZipWriter, name str, data str) ! {
 }
 
 // Adds a file of the disk, of any size, in pieces.
-fn zip_add_file(w ZipWriter, name str, path str) ! {
+fn zip_add_file(w ZipWriter, name, path str) ! {
 	h := __os_open(path, 0)
 	if h == -1 { fail "cannot open ${path}" }
 	__zip_add_open(w, name, path, h) catch e {
@@ -54,7 +54,7 @@ fn zip_add_file(w ZipWriter, name str, path str) ! {
 	__os_close(h)
 }
 
-fn __zip_add_open(w ZipWriter, name str, path str, h int) ! {
+fn __zip_add_open(w ZipWriter, name, path str, h int) ! {
 	at := __zip_begin(w, name)?
 	start := w.at
 	p := packer("deflate")
@@ -101,7 +101,7 @@ fn __zip_abandon(w ZipWriter) {
 
 // ---- the format ----
 
-fn __zip_put(out []byte, v int, n int) {
+fn __zip_put(out []byte, v, n int) {
 	for i in 0..n { append(out, byte((v >> (i * 8)) & 255)) }
 }
 
@@ -128,7 +128,7 @@ fn __zip_begin(w ZipWriter, name str) !int {
 	return at
 }
 
-fn __zip_end(w ZipWriter, name str, at int, method int, crc int, packed int, size int, time int) ! {
+fn __zip_end(w ZipWriter, name str, at, method, crc, packed, size, time int) ! {
 	if size > 0xFFFFFFFE || packed > 0xFFFFFFFE { fail "files above 4 GB are not supported" }
 	d := date_from_unix(max(time, 315532800))
 	// Version 2.0, names in UTF-8, then what is only known now.

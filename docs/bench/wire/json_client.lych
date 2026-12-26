@@ -26,7 +26,7 @@ fn stat(paths []str) !map[str]?Seen {
 	return json_decode[map[str]?Seen](body(http_post("${BASE}/api/stat", "application/json", json_encode(Paths{paths: paths}))?)?)?
 }
 
-fn move(from str, to str) !str {
+fn move(from, to str) !str {
 	return json_decode[Moved](body(http_post("${BASE}/api/move", "application/json", json_encode(Move{from: from, to: to}))?)?)?.path
 }
 

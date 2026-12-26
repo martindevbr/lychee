@@ -17,7 +17,7 @@ struct Step {
 
 // A directory with nothing but these files, where `there` is now. What is there already stays: a
 // new file takes milliseconds on Windows, and few commands change any.
-fn fresh(at str, files map[str]str, there map[str]str) ! {
+fn fresh(at str, files, there map[str]str) ! {
 	make_dir(at)?
 	for p, data in there {
 		if ends_with(p, "/") {
@@ -46,7 +46,7 @@ fn tree(at str) !map[str]str {
 	return out
 }
 
-fn _tree(at str, part str, out map[str]str) ! {
+fn _tree(at, part str, out map[str]str) ! {
 	for name in list_dir(at)? {
 		p := path_join(at, name)
 		if is_dir(p) {
@@ -108,7 +108,7 @@ fn _do(p _Packs, line str) ! {
 
 // `add`, `get` and builds with packages from git repositories in this directory, whose commits
 // are the same each time. Every step's output, and the files at the end of each.
-fn packages(lyc str, at str) ![]Step {
+fn packages(lyc, at str) ![]Step {
 	p := _Packs{lyc: lyc, at: at}
 	util := at + "/repos/util"
 	csv := at + "/repos/csv"
@@ -178,7 +178,7 @@ struct _Try { files map[str]str  args []str }
 
 // `upgrade` as far as it goes without replacing anything: from a server on this machine that has
 // the files given. tests/install tests the rest.
-fn upgrades(lyc str, at str) ![]Step {
+fn upgrades(lyc, at str) ![]Step {
 	release := at + "/release"
 	make_dir(release)?
 	server := http_open("127.0.0.1", 0)?

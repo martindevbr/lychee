@@ -7,17 +7,17 @@
 // In an `extern` declaration for this target a `ptr` parameter is an i32 (an address, a
 // descriptor or any small number), an `int` is an i64. Every WASI call returns 0 or an errno.
 
-extern "wasi_snapshot_preview1" "fd_write" fn __wasi_write(fd ptr, iovs ptr, n ptr, out ptr) i32
-extern "wasi_snapshot_preview1" "fd_read" fn __wasi_read(fd ptr, iovs ptr, n ptr, out ptr) i32
-extern "wasi_snapshot_preview1" "fd_fdstat_get" fn __wasi_fdstat(fd ptr, out ptr) i32
-extern "wasi_snapshot_preview1" "fd_filestat_get" fn __wasi_filestat(fd ptr, out ptr) i32
+extern "wasi_snapshot_preview1" "fd_write" fn __wasi_write(fd, iovs, n, out ptr) i32
+extern "wasi_snapshot_preview1" "fd_read" fn __wasi_read(fd, iovs, n, out ptr) i32
+extern "wasi_snapshot_preview1" "fd_fdstat_get" fn __wasi_fdstat(fd, out ptr) i32
+extern "wasi_snapshot_preview1" "fd_filestat_get" fn __wasi_filestat(fd, out ptr) i32
 extern "wasi_snapshot_preview1" "clock_time_get" fn __wasi_clock(id ptr, precision int, out ptr) i32
-extern "wasi_snapshot_preview1" "random_get" fn __wasi_random(p ptr, n ptr) i32
-extern "wasi_snapshot_preview1" "args_sizes_get" fn __wasi_args_sizes(count ptr, size ptr) i32
-extern "wasi_snapshot_preview1" "args_get" fn __wasi_args(argv ptr, buf ptr) i32
-extern "wasi_snapshot_preview1" "environ_sizes_get" fn __wasi_env_sizes(count ptr, size ptr) i32
-extern "wasi_snapshot_preview1" "environ_get" fn __wasi_env(envp ptr, buf ptr) i32
-extern "wasi_snapshot_preview1" "poll_oneoff" fn __wasi_poll(subs ptr, events ptr, n ptr, out ptr) i32
+extern "wasi_snapshot_preview1" "random_get" fn __wasi_random(p, n ptr) i32
+extern "wasi_snapshot_preview1" "args_sizes_get" fn __wasi_args_sizes(count, size ptr) i32
+extern "wasi_snapshot_preview1" "args_get" fn __wasi_args(argv, buf ptr) i32
+extern "wasi_snapshot_preview1" "environ_sizes_get" fn __wasi_env_sizes(count, size ptr) i32
+extern "wasi_snapshot_preview1" "environ_get" fn __wasi_env(envp, buf ptr) i32
+extern "wasi_snapshot_preview1" "poll_oneoff" fn __wasi_poll(subs, events, n, out ptr) i32
 extern "wasi_snapshot_preview1" "proc_exit" fn __wasi_exit(code ptr)
 
 // ---- primitives ----
@@ -27,19 +27,19 @@ extern "wasi_snapshot_preview1" "proc_exit" fn __wasi_exit(code ptr)
 // The globals of a thread: there is one block.
 fn __setgb(block int) { }
 
-fn __wasm_xchg(p int, v int) int {
+fn __wasm_xchg(p, v int) int {
 	old := __ld(p)
 	__st(p, v)
 	return old
 }
 
-fn __wasm_cas(p int, old int, new int) int {
+fn __wasm_cas(p, old, new int) int {
 	v := __ld(p)
 	if v == old { __st(p, new) }
 	return v
 }
 
-fn __wasm_xadd(p int, v int) int {
+fn __wasm_xadd(p, v int) int {
 	old := __ld(p)
 	__st(p, old + v)
 	return old
@@ -55,12 +55,12 @@ fn __wasm_stop_word() int {
 // A program cannot see its own stack. The host can: the loader (std/os_wasm.js) adds the
 // calls to the report of an error, with the table of call sites that the compiler puts in the
 // custom section "lychee".
-fn __wasm_trace(sp int, pc int, fault bool) str {
+fn __wasm_trace(sp, pc int, fault bool) str {
 	return ""
 }
 
 // Every check gives its place here.
-fn __wasm_trap_place(sp int, pc int) str {
+fn __wasm_trap_place(sp, pc int) str {
 	return ""
 }
 
@@ -72,7 +72,7 @@ fn __mem_grow(pages int) int { return 0 }
 // The compiler calls these for some instructions of the intermediate form.
 
 // The high 64 bits of the signed 128-bit product.
-fn __wasm_mulh(a int, b int) int {
+fn __wasm_mulh(a, b int) int {
 	al := a & 4294967295
 	ah := a >> 32
 	bl := b & 4294967295
@@ -83,7 +83,7 @@ fn __wasm_mulh(a int, b int) int {
 }
 
 // Whether a * b does not fit in 64 bits.
-fn __wasm_mulo(a int, b int) bool {
+fn __wasm_mulo(a, b int) bool {
 	// Two numbers of 32 bits, signed.
 	if ((a + 2147483648) | (b + 2147483648)) >> 32 == 0 { return false }
 	return __wasm_mulh(a, b) != (a * b) >> 63
@@ -97,7 +97,7 @@ fn __wasm_release(p int) { }
 
 // Copies n bytes. The engine's own copy has a high fixed cost, so short ones go word by word.
 // Inside this function __copy is the instruction memory.copy.
-fn __wasm_copy(d int, s int, n int) {
+fn __wasm_copy(d, s, n int) {
 	if d > s && d < s + n {
 		// Forward, byte by byte, as `rep movsb` does.
 		for i in 0..n { __stb(d + i, __ldb(s + i)) }
@@ -126,7 +126,7 @@ fn __wasm_copy(d int, s int, n int) {
 }
 
 // Fills n bytes, as above.
-fn __wasm_fill(d int, n int, v int) {
+fn __wasm_fill(d, n, v int) {
 	if n > 256 || n & 7 != 0 || v != 0 {
 		__fill(d, n, v)
 		return
@@ -186,18 +186,18 @@ fn __os_chunk_round(n int) int { return (n + 65535) & -65536 }
 
 fn __os_chunk(size int) int { return __os_pages(size) }
 
-fn __os_unpages(p int, size int) { }
+fn __os_unpages(p, size int) { }
 
 // There are no addresses apart from memory: whoever asks for some does without.
 fn __os_reserve(size int) int { return 0 }
 
 fn __os_addresses() int { return 0 }
 
-fn __os_commit(p int, size int) bool { return false }
+fn __os_commit(p, size int) bool { return false }
 
-fn __os_huge(p int, size int) { }
+fn __os_huge(p, size int) { }
 
-fn __os_drop(p int, size int) bool { return false }
+fn __os_drop(p, size int) bool { return false }
 
 // No signals and no faults reach the program: the host stops it.
 fn __os_guard(main bool) { }
@@ -216,19 +216,19 @@ fn __ld32(p int) int {
 
 // The place of a buffer as WASI wants it: the address and the length, 4 bytes each. After it,
 // at +8, the call leaves the count.
-fn __iovec(v int, p int, n int) int {
+fn __iovec(v, p, n int) int {
 	__st(v, p | (n << 32))
 	__st(v + 8, 0)
 	return v
 }
 
 // Writes n bytes to a descriptor. Returns the count written, or -1.
-fn __write_all(fd int, p int, n int) int {
+fn __write_all(fd, p, n int) int {
 	return __write_with(__scratch(), fd, p, n)
 }
 
 // The same, with 16 bytes at v for the call.
-fn __write_with(v int, fd int, p int, n int) int {
+fn __write_with(v, fd, p, n int) int {
 	done := 0
 	while done < n {
 		__iovec(v, p + done, min(n - done, 1073741824))
@@ -242,11 +242,11 @@ fn __write_with(v int, fd int, p int, n int) int {
 
 // Writes a constant text to standard output for a program that prints nothing else but at its
 // end (compiler/back/parts.lych): n bytes at p, with room for the call at v.
-fn __os_say(p int, n int, v int, room int) {
+fn __os_say(p, n, v, room int) {
 	__write_with(v, 1, p, n)
 }
 
-fn __os_write(fd int, p int, n int) {
+fn __os_write(fd, p, n int) {
 	__write_all(fd, p, n)
 }
 
@@ -310,7 +310,7 @@ fn __os_env(name str) ?str {
 }
 
 // Reads up to n bytes from standard input. Returns the count, 0 at the end of input.
-fn __os_stdin(p int, n int) int {
+fn __os_stdin(p, n int) int {
 	return __os_read(0, p, n)
 }
 
@@ -327,7 +327,7 @@ fn __os_ticks() int {
 }
 
 // Takes the place of __par_do: nothing in WebAssembly shares the memory of the program yet.
-fn __wasm_par_do(n int, f int, words int, code int, worker int, each int, alone int) ! {
+fn __wasm_par_do(n, f, words, code, worker, each, alone int) ! {
 	__par_alone(n, f, each)?
 }
 
@@ -367,7 +367,7 @@ fn __os_noise() int {
 	return __ld(p)
 }
 
-fn __os_random(p int, n int) bool {
+fn __os_random(p, n int) bool {
 	done := 0
 	while done < n {
 		k := min(n - done, 65536)
@@ -402,7 +402,7 @@ fn __os_unlock(p int) { }
 fn __os_wake(cv int) { }
 fn __os_wake_all(cv int) { }
 
-fn __os_cond_wait(cv int, lock int) {
+fn __os_cond_wait(cv, lock int) {
 	__eprint("trap: every thread is waiting for another one (deadlock)\n")
 	__os_exit(2)
 }
@@ -411,7 +411,7 @@ fn __os_cond_wait(cv int, lock int) {
 // A wait without time: only the chips have something to do then (std/os_chip.lych).
 fn __os_turn() { }
 
-fn __os_cond_wait_ms(cv int, lock int, ms int) {
+fn __os_cond_wait_ms(cv, lock, ms int) {
 	if ms > 1000000000000 { __os_cond_wait(cv, lock) }
 	flush()
 	__os_sleep(ms)
@@ -427,21 +427,21 @@ fn __os_keeps() bool { return false }
 fn __os_rest(s int) bool { return false }
 fn __os_busy(s int) bool { return false }
 fn __os_guard_berth(s int) { }
-fn __os_doze(s int, lock int, ms int) bool { return false }
+fn __os_doze(s, lock, ms int) bool { return false }
 fn __os_thread(t int) bool { return false }
 fn __os_join(t int) { }
 fn __os_ended(t int) bool { return true }
 fn __os_thread_end(t int) { }
 fn __os_shell(cmd str) []str { return [cmd] }
 fn __os_shell_code(code int) int { return code }
-fn __os_run(argv []str, env []str, o RunOptions, out []byte, err []byte, st []int) int { return -1 }
-fn __os_proc_start(argv []str, env []str, o RunOptions, far []int) []int { return [] }
+fn __os_run(argv, env []str, o RunOptions, out, err []byte, st []int) int { return -1 }
+fn __os_proc_start(argv, env []str, o RunOptions, far []int) []int { return [] }
 fn __os_proc_pipes(joined bool, near []int) []int { return [] }
-fn __os_pty_open(cols int, rows int, near []int, hold []int) []int { return [] }
-fn __os_pty_size(h int, cols int, rows int) { }
+fn __os_pty_open(cols, rows int, near, hold []int) []int { return [] }
+fn __os_pty_size(h, cols, rows int) { }
 fn __os_pty_close(h int) { }
 fn __os_pty_hang(h int, now bool) bool { return true }
-fn __os_pipe_ready(h int, ms int) bool { return true }
+fn __os_pipe_ready(h, ms int) bool { return true }
 fn __os_pipe_read(h int, buf []byte) int { return 0 }
 fn __os_pipe_write(h int, s str) bool { return false }
 fn __os_pipe_quiet() { }
@@ -471,46 +471,46 @@ fn __os_accept(s int) int { return -1 }
 fn __os_accept_end(s int) { }
 fn __os_input(s int) bool { return false }
 fn __os_peer_gone(fd int) bool { return false }
-fn __os_recv(s int, p int, n int) int { return -1 }
-fn __os_send(s int, p int, n int) int { return -1 }
+fn __os_recv(s, p, n int) int { return -1 }
+fn __os_send(s, p, n int) int { return -1 }
 fn __os_shutdown(s int) { }
 fn __os_shutdown_both(s int) { }
 fn __os_sock_close(s int) { }
 fn __os_resolve(host str, port int) [][]byte { return [] }
 fn __os_connect(addr []byte, timeout_ms int) int { return -1 }
-fn __os_sock_timeout(s int, ms int) { }
+fn __os_sock_timeout(s, ms int) { }
 fn __os_timed_out(r int) bool { return false }
 fn __os_nodelay(s int) { }
-fn __os_nap(p int, was int, ms int) { sleep(min(ms, 5)) }
+fn __os_nap(p, was, ms int) { sleep(min(ms, 5)) }
 fn __os_events() bool { return false }
 fn __os_reuseport(s int) bool { return false }
 fn __os_nonblock(s int) { }
 fn __os_block(s int) { }
 fn __os_udp() int { return -1 }
-fn __os_sendto(s int, p int, n int, addr []byte) int { return -1 }
-fn __os_recvfrom(s int, p int, n int, addr []byte) int { return -1 }
+fn __os_sendto(s, p, n int, addr []byte) int { return -1 }
+fn __os_recvfrom(s, p, n int, addr []byte) int { return -1 }
 fn __os_accept_nb(s int) int { return -1 }
-fn __os_recv_nb(s int, p int, n int) int { return -1 }
-fn __os_send_nb(s int, p int, n int) int { return -1 }
+fn __os_recv_nb(s, p, n int) int { return -1 }
+fn __os_send_nb(s, p, n int) int { return -1 }
 fn __os_arrived(s int) int { return 0 }
 fn __os_poll_new() int { return -1 }
-fn __os_poll_add(p int, fd int) { }
-fn __os_poll_out(p int, fd int, on bool) { }
-fn __os_poll_del(p int, fd int) { }
+fn __os_poll_add(p, fd int) { }
+fn __os_poll_out(p, fd int, on bool) { }
+fn __os_poll_del(p, fd int) { }
 fn __os_poll_close(p int) { }
-fn __os_poll_wait(p int, ev int, max int, ms int) int { return 0 }
+fn __os_poll_wait(p, ev, max, ms int) int { return 0 }
 fn __os_poll_fd(fd int, out bool, ms int) int { return 0 }
 fn __os_room(n int) int { return n }
 fn __os_conns() int { return 0 }
 
 // A call of the Linux system by its number, for std/host; -38, "not supported", elsewhere.
-fn __os_syscall(n int, a int, b int, c int, d int, e int, f int) int {
+fn __os_syscall(n, a, b, c, d, e, f int) int {
 	return -38
 }
 
 // Runs f on each of the count jobs, the first at address jobs and each step bytes after the one
 // before. Where there are threads, os_linux and os_windows give each its own.
-fn __os_share(f fn(int), jobs int, step int, count int) {
+fn __os_share(f fn(int), jobs, step, count int) {
 	for i in 0..count { f(jobs + i * step) }
 }
 
@@ -553,7 +553,7 @@ fn __wasm_texts() {
 // In a page these calls take the place of the code that makes a list or the values that a function literal captured.
 
 // A list of n references, all 0, with room for `least`.
-fn __wasm_list(n int, least int) int {
+fn __wasm_list(n, least int) int {
 	p := __alloc_as(24 + least * 8, 1)
 	__st(p, n)
 	__st(p + 8, (__room(p) - 24) >> 3)
@@ -562,7 +562,7 @@ fn __wasm_list(n int, least int) int {
 }
 
 // What a function literal captured: the address of its code, and references.
-fn __wasm_env(size int, tid int, code int, a int) int {
+fn __wasm_env(size, tid, code, a int) int {
 	p := __alloc_as(size, tid)
 	__st(p, code)
 	__inc(a)
@@ -570,16 +570,16 @@ fn __wasm_env(size int, tid int, code int, a int) int {
 	return p
 }
 
-fn __wasm_env1(tid int, code int, a int) int { return __wasm_env(16, tid, code, a) }
+fn __wasm_env1(tid, code, a int) int { return __wasm_env(16, tid, code, a) }
 
-fn __wasm_env2(tid int, code int, a int, b int) int {
+fn __wasm_env2(tid, code, a, b int) int {
 	p := __wasm_env(24, tid, code, a)
 	__inc(b)
 	__st(p + 16, b)
 	return p
 }
 
-fn __wasm_env3(tid int, code int, a int, b int, c int) int {
+fn __wasm_env3(tid, code, a, b, c int) int {
 	p := __wasm_env(32, tid, code, a)
 	__inc(b)
 	__st(p + 16, b)
@@ -588,7 +588,7 @@ fn __wasm_env3(tid int, code int, a int, b int, c int) int {
 	return p
 }
 
-fn __wasm_env4(tid int, code int, a int, b int, c int, d int) int {
+fn __wasm_env4(tid, code, a, b, c, d int) int {
 	p := __wasm_env(40, tid, code, a)
 	__inc(b)
 	__st(p + 16, b)

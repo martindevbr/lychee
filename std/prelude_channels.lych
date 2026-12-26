@@ -22,7 +22,7 @@ const __COMING = 72057594037927936
 
 // Waits on the condition at `cond` of a core whose lock is held, counted in the word at `count`,
 // for ms at most, or for ever with -1.
-fn __chan_wait(core int, cond int, count int, ms int) {
+fn __chan_wait(core, cond, count, ms int) {
 	__st(count, (__ld(count) & (__COMING - 1)) + __ASLEEP + 1)
 	if ms < 0 { __os_cond_wait(cond, core) } else { __os_cond_wait_ms(cond, core, ms) }
 	n := (__ld(count) & (__COMING - 1)) - 1
@@ -32,7 +32,7 @@ fn __chan_wait(core int, cond int, count int, ms int) {
 
 // Whether somebody who waits in the word at `count` has to be woken; then he counts as woken.
 // most is how many may be on their way.
-fn __chan_asleep(count int, most int) bool {
+fn __chan_asleep(count, most int) bool {
 	n := __ld(count)
 	if (n & (__COMING - 1)) < __ASLEEP || n >> 56 >= most { return false }
 	// The senders have no use for the third part: with them each free place wakes one.
@@ -92,7 +92,7 @@ fn __deafens() bool {
 	return false
 }
 
-fn __chan_send(w int, v int, d str, defs str, where str) {
+fn __chan_send(w, v int, d, defs, where str) {
 	if __fx != 0 { __outside() }
 	core := __ld(w)
 	node := __pack_node(v, __buf(__addr(d)), __buf(__addr(defs)))
@@ -129,7 +129,7 @@ fn __chan_send(w int, v int, d str, defs str, where str) {
 	if wake { __os_wake(core + 8) }
 }
 
-fn __chan_recv(w int, d str, defs str) !int {
+fn __chan_recv(w int, d, defs str) !int {
 	if __fx != 0 { __outside() }
 	core := __ld(w)
 	__chan_look(core)
@@ -156,7 +156,7 @@ fn __chan_recv(w int, d str, defs str) !int {
 }
 
 // recv(c, ms): fails with "timeout" when nothing comes in time.
-fn __chan_recv_ms(w int, ms int, d str, defs str) !int {
+fn __chan_recv_ms(w, ms int, d, defs str) !int {
 	if __fx != 0 { __outside() }
 	core := __ld(w)
 	start := time_ms()
@@ -207,7 +207,7 @@ fn __chan_close(w int) {
 }
 
 // Whether a channel takes another message now or within ms.
-fn __chan_room(w int, ms int) bool {
+fn __chan_room(w, ms int) bool {
 	core := __ld(w)
 	__os_lock(core)
 	full := __ld(core + 56) > 0 && __ld(core + 64) >= __ld(core + 56)
@@ -225,7 +225,7 @@ fn __chan_room(w int, ms int) bool {
 
 // select(a, b, ms) is __sel_wait(__sel_add(__sel_add(0, a), b), ms): a raw block with the
 // number of channels and their cores, each held by one more reference.
-fn __sel_add(set int, w int) int {
+fn __sel_add(set, w int) int {
 	n := 0
 	if set != 0 { n = __ld(set) }
 	if set == 0 || n * 8 + 16 > __large_size(set) {
@@ -246,7 +246,7 @@ fn __sel_add(set int, w int) int {
 // The position of the first channel, in the order written, that has a message or is closed,
 // waiting until there is one; -1 after ms. Without a time the compiler
 // passes 2^62.
-fn __sel_wait(set int, ms int) int {
+fn __sel_wait(set, ms int) int {
 	n := __ld(set)
 	start := time_ms()
 	// The block to sleep on, then a node per channel.
@@ -303,7 +303,7 @@ fn __sel_wait(set int, ms int) int {
 }
 
 // Takes the nodes of a select out of the list of a core.
-fn __sel_leave(core int, b int) {
+fn __sel_leave(core, b int) {
 	__os_lock(core)
 	at := core + 88
 	while __ld(at) != 0 {

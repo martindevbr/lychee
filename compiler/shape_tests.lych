@@ -4,7 +4,7 @@
 import "std/math"
 import "shape"
 
-fn fits(old str, now str) []str {
+fn fits(old, now str) []str {
 	return map(shape.shape_fits(shape.shape_parse(now) or none_(), shape.shape_parse(old) or none_(), true), m => "${m.place}: ${m.fix}")
 }
 
@@ -36,7 +36,7 @@ struct Row{id int;kind Kind;more ?str}
 enum Kind{A;B(int)}"
 
 // OLD with the text at a place replaced, as the newer program.
-fn changed(from str, to str) []str {
+fn changed(from, to str) []str {
 	assert contains(OLD, from)
 	return fits(OLD, replace(OLD, from, to))
 }
@@ -78,7 +78,7 @@ test "a variant that takes what it does not know" {
 	assert turned(w, r, "\x01\x05")? == "\x01"
 }
 
-fn turned(w shape.Shape, r shape.Shape, data str) !str {
+fn turned(w, r shape.Shape, data str) !str {
 	out := make([]byte, 0)
 	b := shape.Bytes{data: data}
 	n := len(w.defs[w.root].tys[0][0].of) - 1
@@ -330,7 +330,7 @@ test "random texts of types do no harm" {
 	}
 }
 
-fn append_two(a []byte, b []byte) []byte {
+fn append_two(a, b []byte) []byte {
 	out := a[..]
 	append(out, b...)
 	return out

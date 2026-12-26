@@ -3,7 +3,7 @@
 import "../tree"
 
 // An empty map from k to v, of the type t: what `make`, `{}` and a field left out give.
-fn map_new(c Ck, k int, v int, t int, pos int) tree.TE {
+fn map_new(c Ck, k, v, t, pos int) tree.TE {
 	kind := 0
 	if k == tree.TY_STR { kind = 1 } else if k != tree.TY_INT && k != tree.TY_ERR && key_bad(c, k, []) == "" { kind = key_kind(c, k) }
 	valref := 0
@@ -44,7 +44,7 @@ fn ck_make(c Ck, t int, un U, pos int) tree.TE {
 	return te_call("__mk", [n, te_int(size, pos), here, te_int(tid, pos)], t, pos)
 }
 
-fn field(c Ck, obj U, name str, pos int, fok bool, discard bool, expect int) tree.TE {
+fn field(c Ck, obj U, name str, pos int, fok, discard bool, expect int) tree.TE {
 	tt := c.tt
 	// `csv.LIMIT` names a name of the file imported as csv; `Enum.Variant` names the variant.
 	match obj.k {
@@ -123,6 +123,7 @@ fn struct_lit_v(c Ck, name str, names []str, uvals []U, pre []tree.TE, checked b
 	di := c.structs[name]
 	def := c.s_fields[di]
 	dtys := c.s_ftys[di]
+	var by_value ?tree.TE = none
 	fnames := []
 	idx := []
 	vals := []
@@ -139,6 +140,13 @@ fn struct_lit_v(c Ck, name str, names []str, uvals []U, pre []tree.TE, checked b
 			e = ck_expr(c, uvals[k])
 		}
 		if at >= 0 {
+			if name == "Query" {
+				if fname == "eq" && text_back(c, e.ty) != "" {
+					by_value = e
+					continue
+				}
+				e = query_text(c, e, dtys[at])
+			}
 			e = lit_to_float(c, e, dtys[at])
 			if e.ty != dtys[at] { ck_want(c, e, dtys[at], "field '${fname}'") }
 			append(idx, at)
@@ -167,12 +175,14 @@ fn struct_lit_v(c Ck, name str, names []str, uvals []U, pre []tree.TE, checked b
 		if contains(seen, f) { error(c, pos, "E022", "field '${f}' is set twice", "keep one value") }
 		append(seen, f)
 	}
-	return te_at(tree.TeStruct(name, fnames, idx, vals), tree.tt_named(tt, name), pos)
+	lit := te_at(tree.TeStruct(name, fnames, idx, vals), tree.tt_named(tt, name), pos)
+	if by_value != none { return equal_value(c, lit, by_value or lit, names) }
+	return lit
 }
 
 // The zero or empty value of a type, for a field that a literal leaves out; none for an enum. A struct has one when all
 // its fields do. `inside` are the structs around it: one that has itself as a field has no first value.
-fn zero(c Ck, t int, pos int, inside []str) ?tree.TE {
+fn zero(c Ck, t, pos int, inside []str) ?tree.TE {
 	tt := c.tt
 	if t == tree.TY_INT || t == tree.TY_BYTE { return te_at(tree.TeInt(0), t, pos) }
 	if t == tree.TY_FLOAT { return te_at(tree.TeFloat("0"), t, pos) }
@@ -202,7 +212,12 @@ fn cmp_op(op str) bool {
 	return op == "==" || op == "!=" || op == "<" || op == "<=" || op == ">" || op == ">="
 }
 
-fn binary(c Ck, op str, l tree.TE, r tree.TE, pos int) tree.TE {
+fn _inner(tt tree.Types, t int) int {
+	if tree.tt_is_opt(tt, t) { return tt.a[t] }
+	return t
+}
+
+fn binary(c Ck, op str, l, r tree.TE, pos int) tree.TE {
 	tt := c.tt
 	if l.ty == tree.TY_ERR || r.ty == tree.TY_ERR {
 		t := tree.TY_ERR
@@ -216,6 +231,11 @@ fn binary(c Ck, op str, l tree.TE, r tree.TE, pos int) tree.TE {
 	optional := tree.tt_is_opt(tt, l.ty) || tree.tt_is_opt(tt, r.ty)
 	if l.ty == tree.TY_FLOAT && !optional { r = lit_to_float(c, r, tree.TY_FLOAT) }
 	if r.ty == tree.TY_FLOAT && !optional { l = lit_to_float(c, l, tree.TY_FLOAT) }
+	if tree.tt_is_named(tt, l.ty) || tree.tt_is_named(tt, r.ty) || (optional && cmp_op(op)) {
+		if is_number(c, _inner(tt, l.ty)) { r = to_number(c, r, _inner(tt, l.ty)) } else if is_number(c, _inner(tt, r.ty)) { l = to_number(c, l, _inner(tt, r.ty)) }
+		same := op == "&&" || op == "||" || (op == "==" || op == "!=") && r.ty != tree.TY_FLOAT && l.ty != tree.TY_FLOAT
+		if !same && !optional && l.ty != tree.TY_STR && r.ty != tree.TY_STR && (is_number(c, l.ty) || is_number(c, r.ty)) { return number_op(c, op, l, r, pos) or ck_bad(pos) }
+	}
 	lt := l.ty
 	rt := r.ty
 	if (lt == tree.TY_FLOAT || rt == tree.TY_FLOAT) && lt != tree.TY_STR && rt != tree.TY_STR && !(optional && (op == "==" || op == "!=")) {
@@ -261,16 +281,16 @@ fn binary(c Ck, op str, l tree.TE, r tree.TE, pos int) tree.TE {
 		} else if tree.tt_is_opt(tt, rt) && box_of(tt.a[rt]) != "" && !tree.tt_is_opt(tt, lt) {
 			l = boxed(c, l, rt)
 			lt = l.ty
-		} else if is_float_list(tt, lt) {
+		} else if is_float_list(tt, lt) || (tree.tt_is_list(tt, lt) && is_number(c, tt.a[lt])) {
 			r = lit_to_float(c, r, lt)
 			rt = r.ty
-		} else if is_float_list(tt, rt) {
+		} else if is_float_list(tt, rt) || (tree.tt_is_list(tt, rt) && is_number(c, tt.a[rt])) {
 			l = lit_to_float(c, l, rt)
 			lt = l.ty
 		}
 		ok_opt := (tree.tt_is_opt(tt, lt) && rt == tree.TY_NONE) || (tree.tt_is_opt(tt, rt) && lt == tree.TY_NONE)
 		if lt == tree.TY_STR && rt == tree.TY_STR {
-			eq := te_call("__streq", [l, r], tree.TY_BOOL, pos)
+			eq := same_texts(c, l, r, pos)
 			if op == "==" { return te_at(eq.k, tree.TY_BOOL, pos) }
 			return te_at(tree.TeUnary("!", eq), tree.TY_BOOL, pos)
 		}

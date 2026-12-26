@@ -24,10 +24,12 @@ web web_csp web_form web_cookies route web_limit csrf_field web_html web_page we
 web_file web_done content_type web_safe_path web_login web_logout set_cookie set_cookie_with delete_cookie
 query_get html_escape http_json http_error http_body http_query url_decode url_encode query_parse query_text url_parse url_text
 db_fields db_begin db_commit db_rollback db_transaction db_put db_get db_delete db_scan db_prefix db_snapshot db_done db_json
-db_insert db_row db_update db_remove db_index db_select db_count db_remove_rows db_select_as db_row_as
+__show_Decimal __show_Big __show_Frac __show_Date __show_Url
+__made_Decimal __long_Decimal __add_Decimal __sub_Decimal __mul_Decimal __neg_Decimal __cmp_Decimal __sum_Decimal __sort_by_Decimal
+db_insert db_row db_update db_remove db_index db_select db_count db_remove_rows db_select_as db_row_as __db_select_amounts
 password_hash password_check same_text random_bytes hmac_sha256 hmac_sha384 hmac_sha512 hkdf_extract hkdf_expand
 sha256 sha256_hex sha384 sha512 fnv1a hex_encode hex_decode base64_encode base64_decode base64url_encode base64url_decode
-json_parse json_text json_quote json_get json_encode json_decode form_decode csv_parse csv_text
+json_parse json_text json_quote json_get json_encode json_decode form_decode form_decode_with csv_parse csv_text
 template_render template_render_list escape_attr escape_js safe_url
 regex_compile regex_match regex_find regex_find_all regex_replace regex_split
 gzip gunzip gunzip_max zlib_compress zlib_decompress deflate inflate
@@ -38,7 +40,7 @@ date_new weekday_of date_add_seconds date_add_days date_add_months days_between 
 iso_text iso_text_ms iso_to_unix iso_to_unix_ms rfc2822_text rfc2822_to_unix date_format date_parse
 zone_fixed zone_offset zone_date zone_unix zone_times
 log_on log_info log_debug log_warn log_error mail_address stopping
-dec dec_parse dec_text dec_fmt dec_group dec_round dec_add dec_sub dec_mul dec_div dec_neg dec_abs dec_pow dec_sign dec_cmp dec_less
+dec dec_parse dec_typed dec_text dec_fmt dec_group dec_round dec_add dec_sub dec_mul dec_div dec_neg dec_abs dec_pow dec_sign dec_cmp dec_less
 dec_sum dec_float dec_of_units dec_units dec_split
 wrapping_add wrapping_sub wrapping_mul parse_float parse_int floor ceil round fmt repeat pad_left pad_right
 sort_ints sort_strs map filter fold any all sum sort_by bytes chr push min max abs swap reverse min_of max_of bisect find_from find pop
@@ -52,17 +54,18 @@ heap_len heap_push heap_key heap_peek heap_pop deque_len push_back push_front po
 // __dyn_ ones work on a Dyn that the handler has made, since no state holds one.
 const BESIDE_INNER = "
 __append1 __append8 __append_all __appendr __as_bytes __as_float __as_str __astr __bstr __btoa __cat3 __cat7 __chan_new
-__chan_send __clip __concat __db_from_row __db_row __db_row_of __db_struct __del1 __del8 __delr
+__chan_send __clip __concat __db_from_row __db_row __db_row_of __db_struct __db_equal __del1 __del8 __delr
 __dyn_at __dyn_bool __dyn_decode __dyn_decode_list __dyn_decode_map __dyn_float __dyn_from __dyn_from_list __dyn_from_map
 __dyn_from_opt __dyn_get __dyn_has __dyn_int __dyn_is __dyn_is_in __dyn_len __dyn_list __dyn_map __dyn_maybe __dyn_maybe_in
-__dyn_of __dyn_of_list __dyn_of_map __dyn_opt __dyn_opt_in __dyn_put __dyn_same __dyn_set __dyn_show __dyn_shown __dyn_str
+__dyn_of __dyn_of_list __dyn_of_map __dyn_opt __dyn_opt_in __dyn_or_any __dyn_or_bool __dyn_or_float __dyn_or_int __dyn_or_list __dyn_or_map
+__dyn_or_str __dyn_or_str_in __dyn_put __dyn_same __dyn_set __dyn_show __dyn_shown __dyn_str
 __dyn_strs __dyn_text __dyn_to __eprintln
-__eq __f2i __filled __float_bits __ftoa __has_text __i2f __itoa __json_dec __json_dec_dyn __json_enc __json_put_json
+__eq __f2i __filled __filter_own __float_bits __ftoa __has_text __i2f __itoa __json_dec __json_dec_dyn __json_enc __json_put_json
 __json_schema __json_value __key_words __key_tag __key_many __key_at __key_val __list_has __map_del __map_get __map_has __map_keq __map_keys __map_new __map_of __map_set __map_slot
 __map_walk __map_val_in
 __line __line_end __mk __msort __onto __onto1 __onto_chr __pop1 __pop8 __popr __print __println __pushs __put1 __put8 __putm __putr __remove __remove1 __remove8 __remover __row_dec
 __piece __piece_at __piece_count __piece_end __piece_step
-__row_names __show __sort_by __sort_key __sort_two __sort_lists __sqrt __strcmp __streq __subslice __subslicer __substr __subbytes __subtext __take_bytes __take_str __texts
+__row_names __read_Decimal __json_quote __wire_put_str __show __shown __sort_by __sort_key __sort_two __sort_lists __sqrt __strcmp __streq __subslice __subslicer __substr __subbytes __subtext __take_bytes __take_str __texts __slice_in __slice_is
 __tpl_bool __tpl_byte __tpl_float __tpl_int __tpl_json __tpl_text __tpl_texts __tpl_val __trap __wadd __wmul __wsub
 "
 

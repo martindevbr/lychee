@@ -42,7 +42,7 @@ fn sp_all(prog check.Program) []Spot {
 	return s.all
 }
 
-fn _with(names []str, more []str) []str {
+fn _with(names, more []str) []str {
 	out := names[..]
 	for n in more {
 		if n != "" && n != "_" { append(out, n) }
@@ -179,7 +179,7 @@ fn _expr(s Spots, e syntax.Expr, names []str) {
 }
 
 // Whether a name stands in the text of an expression.
-fn sp_mentions(expr str, name str) bool {
+fn sp_mentions(expr, name str) bool {
 	at := 0
 	while name != "" {
 		k := find_from(expr, name, at)
@@ -199,7 +199,7 @@ fn _word(c byte) bool {
 // Puts code at a spot: before the statement, or behind it (in its body, when it has one) when the
 // expression has a name that the statement makes. The code of a loop runs each time round. Errors in
 // it stand at column 1000 * (k + 1) and what follows.
-fn sp_put(prog check.Program, s Spot, k int, code str, expr str, diags []syntax.Diag) {
+fn sp_put(prog check.Program, s Spot, k int, code, expr str, diags []syntax.Diag) {
 	new := _parsed(prog, s, k, code, diags)
 	late := any(s.makes, n => sp_mentions(expr, n))
 	if s.loop || late {

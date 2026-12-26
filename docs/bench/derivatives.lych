@@ -33,9 +33,9 @@ struct Dual {
 	d float
 }
 fn con(v float) Dual { return Dual{v: v, d: 0.0} }
-fn add(a Dual, b Dual) Dual { return Dual{v: a.v + b.v, d: a.d + b.d} }
-fn sub(a Dual, b Dual) Dual { return Dual{v: a.v - b.v, d: a.d - b.d} }
-fn mul(a Dual, b Dual) Dual { return Dual{v: a.v * b.v, d: a.d * b.v + a.v * b.d} }
+fn add(a, b Dual) Dual { return Dual{v: a.v + b.v, d: a.d + b.d} }
+fn sub(a, b Dual) Dual { return Dual{v: a.v - b.v, d: a.d - b.d} }
+fn mul(a, b Dual) Dual { return Dual{v: a.v * b.v, d: a.d * b.v + a.v * b.d} }
 fn dexp(a Dual) Dual {
 	e := exp(a.v)
 	return Dual{v: e, d: e * a.d}
@@ -63,7 +63,7 @@ fn grad_dual(x []float) []float {
 }
 
 // --- 3. what the compiler could write, statement by statement: x_d beside each float x
-fn f_d(x []float, x_d []float) float {
+fn f_d(x, x_d []float) float {
 	s := 0.0
 	s_d := 0.0
 	for i in 0..len(x) - 1 {
@@ -109,9 +109,9 @@ fn put(t Tape, v float, a int, da float, b int, db float) int {
 	append(t.db, db)
 	return len(t.v) - 1
 }
-fn tsub(t Tape, a int, b int) int { return put(t, t.v[a] - t.v[b], a, 1, b, -1) }
-fn tadd(t Tape, a int, b int) int { return put(t, t.v[a] + t.v[b], a, 1, b, 1) }
-fn tmul(t Tape, a int, b int) int { return put(t, t.v[a] * t.v[b], a, t.v[b], b, t.v[a]) }
+fn tsub(t Tape, a, b int) int { return put(t, t.v[a] - t.v[b], a, 1, b, -1) }
+fn tadd(t Tape, a, b int) int { return put(t, t.v[a] + t.v[b], a, 1, b, 1) }
+fn tmul(t Tape, a, b int) int { return put(t, t.v[a] * t.v[b], a, t.v[b], b, t.v[a]) }
 fn grad_tape(x []float) []float {
 	t := Tape{}
 	xs := map(x, v => put(t, v, 0, 0, 0, 0))

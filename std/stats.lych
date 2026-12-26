@@ -66,13 +66,13 @@ fn __st_check[T](who str, xs []T, n int) ! {
 	}
 }
 
-fn __st_enough(who str, n int, least int) ! {
+fn __st_enough(who str, n, least int) ! {
 	if n >= least { return }
 	if n == 0 { fail "${who}: the list is empty" }
 	fail "${who}: ${n} numbers are too few; it needs ${least}"
 }
 
-fn __st_pair(who str, n int, m int, least int) ! {
+fn __st_pair(who str, n, m, least int) ! {
 	if n != m { fail "${who}: the lists have ${n} and ${m} numbers; they need the same length" }
 	__st_enough(who, n, least)?
 }
@@ -162,7 +162,7 @@ fn __st_percentile(xs []float, q float) float {
 	return __st_between(xs[k], __st_least(xs, k + 1), at - float(k))
 }
 
-fn __st_between(a float, b float, part float) float {
+fn __st_between(a, b, part float) float {
 	if part == 0.0 || a == b { return a }
 	if part == 0.5 { return a / 2.0 + b / 2.0 }
 	if part < 0.5 { return a + (b - a) * part }
@@ -312,7 +312,7 @@ fn __st_corr[A, B](who str, xs []A, ys []B) !float {
 }
 
 // p / sqrt(x y)
-fn __st_ratio(p float, x float, y float) float {
+fn __st_ratio(p, x, y float) float {
 	xy := x * y
 	if xy > 1e-290 && xy < 1e300 { return p / sqrt(xy) }
 	return p / sqrt(x) / sqrt(y)
@@ -389,7 +389,7 @@ fn running_add(r Running, x float) {
 }
 
 // What a and b saw together, for work that several threads share.
-fn running_merge(a Running, b Running) Running {
+fn running_merge(a, b Running) Running {
 	if a.n == 0 { return Running{n: b.n, mean: b.mean, min: b.min, max: b.max, squares: b.squares} }
 	if b.n == 0 { return running_merge(b, a) }
 	n := a.n + b.n

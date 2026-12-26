@@ -9,38 +9,9 @@ import "std/db"
 import "std/fs"
 import "std/net"
 import "std/proc"
+import "app_site.lych"
 import "browser.lych"
 import "ports.lych"
-
-const PASSWORD = "correct horse"
-
-// One that was free when this program started: several of them may run side by side.
-fn port(dir str) str { return read_file("${dir}/port") or "" }
-
-fn site(dir str) !ProcOpen {
-	p := talk([full_path("${dir}/server.exe")?], RunOptions{lines: true, joined: true, dir: dir, env: {"LYCHEE_HOST": "127.0.0.1"}})?
-	return p
-}
-
-fn built(line []str) ! {
-	all := [exe_lychee(), "build"]
-	append(all, line...)
-	r := run_within(120, all, RunOptions{})?
-	if r.code != 0 { fail r.err }
-}
-
-fn exe_lychee() str { return env("LYCHEE") or "target/release/lychee.exe" }
-
-fn says(t Tab, text str) ! { tab_until(t, "document.body.innerText.includes(${"\""}${text}${"\""})")? }
-
-fn sign(t Tab, name str, new bool) ! {
-	tab_until(t, "document.querySelector('[name=name]')")?
-	if new { tab_click(t, "I am new")? }
-	tab_type(t, "[name=name]", name)?
-	tab_type(t, "[name=password]", PASSWORD)?
-	tab_key(t, "Enter")?
-	tab_until(t, "document.querySelector('.app-head')")?
-}
 
 fn add(t Tab, text str) ! {
 	tab_type(t, ".bar input", text)?
@@ -52,25 +23,6 @@ fn add(t Tab, text str) ! {
 fn listed(t Tab, text str) ! { tab_until(t, "document.querySelector('.rows')?.innerText.includes('${text}')")? }
 
 fn lines_of(t Tab) !str { return tab_js(t, "document.querySelectorAll('.rows li').length")? }
-
-fn pictures(t Tab, dir str, name str) ! {
-	if dir == "" { return }
-	for w in [375, 768, 816, 1024, 1280] {
-		for dark in [false, true] {
-			tab_size(t, w, 760, dark)?
-			sleep(60)
-			wide := tab_js(t, "document.documentElement.scrollWidth")?
-			assert parse_int(wide)? <= w
-			tab_picture(t, "${dir}/${name}-${w}${dark_name(dark)}.png")?
-		}
-	}
-	tab_size(t, 375, 760, false)?
-}
-
-fn dark_name(dark bool) str {
-	if dark { return "-dark" }
-	return ""
-}
 
 fn main() ! {
 	only_here()?
@@ -84,9 +36,7 @@ fn main() ! {
 		return
 	}
 	dir := make_temp_dir()?
-	l := net_listen(0)?
-	write_file("${dir}/port", str(net_port(l)))?
-	net_stop(l)
+	port_new(dir)?
 	newer(dir, "", "", "", "")?
 	make_dir("${dir}/page")?
 	built(["--target", "wasm", "examples/shopping/page/page.lych", "-o", "${dir}/page/page.wasm"])?
@@ -105,7 +55,7 @@ fn main() ! {
 }
 
 // Builds the server, with changes of shared.lych and of its own text that the page does not have.
-fn newer(dir str, from str, to str, from2 str, to2 str) ! {
+fn newer(dir, from, to, from2, to2 str) ! {
 	make_dir("${dir}/new") catch e { }
 	shared := read_file("examples/shopping/shared.lych")?
 	server := split(read_file("examples/shopping/server.lych")?, "\ntest ")[0]
@@ -196,7 +146,7 @@ fn listing(t Tab) !str { return tab_js(t, "[...document.querySelectorAll('.rows 
 
 fn tick(t Tab, text str) ! { tab_click(t, text)? }
 
-fn waits(ann Tab, bob Tab, dir str, servers []ProcOpen, pics str) ! {
+fn waits(ann, bob Tab, dir str, servers []ProcOpen, pics str) ! {
 	// Without a network the list is there, and what is done waits, also when the page is closed.
 	tab_until(ann, "navigator.serviceWorker.controller")?
 	sleep(300)
@@ -279,7 +229,7 @@ fn sign_out(t Tab) ! {
 }
 
 // Another user on the same device: nothing of the first one is shown or sent, and what waits for him waits on.
-fn devices(ann Tab, bob Tab, dir str, servers []ProcOpen, pics str) ! {
+fn devices(ann, bob Tab, dir str, servers []ProcOpen, pics str) ! {
 	ended(dir, servers)?
 	says(ann, "Offline")?
 	write(ann, "Secret")?
@@ -327,7 +277,7 @@ fn devices(ann Tab, bob Tab, dir str, servers []ProcOpen, pics str) ! {
 }
 
 // Changes of two pages of one browser, with a clock that goes back between them, and a device without room.
-fn order(ann Tab, bob Tab, dir str, servers []ProcOpen) ! {
+fn order(ann, bob Tab, dir str, servers []ProcOpen) ! {
 	ended(dir, servers)?
 	says(ann, "Offline")?
 	write(ann, "A1")?
@@ -398,12 +348,12 @@ fn order(ann Tab, bob Tab, dir str, servers []ProcOpen) ! {
 }
 
 // The page is older than the server.
-fn versions(ann Tab, bob Tab, dir str, servers []ProcOpen, pics str) ! {
+fn versions(ann, bob Tab, dir str, servers []ProcOpen, pics str) ! {
 	// The next version has a new field and a new order of the functions: the page of before goes on, what waited too.
 	ended(dir, servers)?
 	says(ann, "Offline")?
 	write(ann, "Rice")?
-	newer(dir, "text str  done bool  by str }", "text str  shop str  done bool  by str }\n", "text: e.text,", "text: e.text, shop: \"Corner\",")?
+	newer(dir, "text str  done bool  by str }", "text str  shop str  done bool  by str }\n", "Item{...e}", "Item{...e, shop: \"Corner\"}")?
 	append(servers, site(dir)?)
 	listed(bob, "Rice")?
 	add(ann, "Oil")?
@@ -411,7 +361,7 @@ fn versions(ann Tab, bob Tab, dir str, servers []ProcOpen, pics str) ! {
 	ended(dir, servers)?
 	says(ann, "Offline")?
 	write(ann, "Eggs")?
-	newer(dir, "done bool  by str", "done bool  by int", "by: e.by}", "by: len(e.by)}")?
+	newer(dir, "done bool  by str", "done bool  by int", "Item{...e}", "Item{...e, by: len(e.by)}")?
 	append(servers, site(dir)?)
 	says(ann, "older than its server")?
 	says(ann, "is kept until then")?

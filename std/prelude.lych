@@ -49,7 +49,7 @@ global __hsize int
 // length and the buffer of a `for` loop in registers when the body can reach none of them.
 
 // Address of word i of the block at p.
-fn __word(p int, i int) int {
+fn __word(p, i int) int {
 	return p + i * 8
 }
 
@@ -102,7 +102,7 @@ fn __free(p int) {
 }
 
 // Whether the elements of the list or text at p, at buf, are in its own block.
-fn __within(p int, buf int) bool {
+fn __within(p, buf int) bool {
 	return buf == p + 24 || buf == p + 8
 }
 
@@ -112,7 +112,7 @@ fn __free_static(p int) {
 	__st(p - 8, 1073741824)
 }
 
-fn __free_more(p int, t int) {
+fn __free_more(p, t int) {
 	if __ldb(p - 1) == 0 {
 		__free_static(p)
 		return
@@ -143,7 +143,7 @@ global __held int
 // A list or a map of references. What it holds may hold others, a million deep. Each takes a part of
 // the stack, so from some depth on they wait: the word that has the room of a list, or of a map, is
 // not needed any more and has the address of the next.
-fn __free_held(p int, t int) {
+fn __free_held(p, t int) {
 	if __deep == __DEEPEST || __narrow() {
 		if t == 1 { __st(p + 8, __deeper) } else { __st(p + 32, __deeper) }
 		__deeper = p
@@ -177,7 +177,7 @@ fn __free_ended() {
 	if __memcheck & 4 != 0 { __many_end() }
 }
 
-fn __free_holder(p int, t int) {
+fn __free_holder(p, t int) {
 	if t == 1 {
 		buf := __ld(p + 16)
 		__free_items(buf, __ld(p))
@@ -197,7 +197,7 @@ fn __free_holder(p int, t int) {
 
 // Drops the n references at buf. Short texts that nobody else holds take a short way: the count
 // of a new object is 1, and class 4 leaves out static objects, whose count is high.
-fn __free_items(buf int, n int) {
+fn __free_items(buf, n int) {
 	many := false
 	if __pages() && n > 32 && __heap > __ORDERED && __memcheck & 4 == 0 {
 		many = true
@@ -234,7 +234,7 @@ fn __free_items(buf int, n int) {
 // object. The first of them goes on at once. The others wait in the object they were in, which
 // is not released yet: its first word is how many there are, the next ones are their addresses,
 // and in place of its count and type stands the address of the object that waited before it.
-fn __free_parts(p int, t int) {
+fn __free_parts(p, t int) {
 	many := false
 	turns := 0
 	waiting := 0
@@ -374,15 +374,15 @@ fn exit(code int) {
 
 // + - * on int stop the program on overflow. These wrap around instead, for hashes,
 // random numbers and checksums.
-fn wrapping_add(a int, b int) int {
+fn wrapping_add(a, b int) int {
 	return __wadd(a, b)
 }
 
-fn wrapping_sub(a int, b int) int {
+fn wrapping_sub(a, b int) int {
 	return __wsub(a, b)
 }
 
-fn wrapping_mul(a int, b int) int {
+fn wrapping_mul(a, b int) int {
 	return __wmul(a, b)
 }
 
@@ -394,7 +394,7 @@ fn __ovf_note(where str) {
 
 // Stops the program with a report. Checks in the code give no place (0, on Windows and Linux):
 // it stands in the table for stack traces, with the call that came here.
-fn __trap(msg str, where str) {
+fn __trap(msg, where str) {
 	// Under a recover point the report goes straight to __gerr. No local of this frame may hold
 	// a reference to a text: __unwind abandons the frame, and nobody would let go of it.
 	if __grec != 0 {
@@ -406,13 +406,13 @@ fn __trap(msg str, where str) {
 }
 
 // What __trap reports, for its own stack pointer and an address in its code.
-fn __trap_report(msg str, where str, sp int, pc int) str {
+fn __trap_report(msg, where str, sp, pc int) str {
 	if __addr(where) == 0 { where = __trap_place(sp, pc) }
 	return __trap_text("trap: ${msg} at ", where, __trace(sp, pc, false))
 }
 
 // In steps of up to three parts, so that a small program needs no more than __cat3.
-fn __trap_text(what str, where str, calls str) str {
+fn __trap_text(what, where, calls str) str {
 	line := "${what}${where}\n"
 	return line + calls
 }

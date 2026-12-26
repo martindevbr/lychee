@@ -7,7 +7,7 @@ struct Psd {
 }
 
 // a - b cos(2 pi i / m) + c cos(4 pi i / m) for i from 0 to n - 1
-fn __fo_window(n int, m int, a float, b float, c float) []float {
+fn __fo_window(n, m int, a, b, c float) []float {
 	if n == 1 { return [1.0] }
 	out := make([]float, max(n, 0))
 	for i in 0..len(out) {
@@ -93,7 +93,7 @@ fn __fo_spectrum(xs []float, fs float, window []float, step int) !Psd {
 
 // The filter b[0] x[i] + b[1] x[i - 1] + ... - a[1] y[i - 1] - a[2] y[i - 2] ..., over a[0].
 // With a = [1] it is a weighted mean of the last numbers.
-fn lfilter(b []float, a []float, xs []float) ![]float {
+fn lfilter(b, a, xs []float) ![]float {
 	if len(b) == 0 || len(a) == 0 || a[0] == 0.0 { fail "lfilter: b and a need a number each, and a[0] must not be 0" }
 	n := max(len(a), len(b))
 	p := make([]float, n)
@@ -113,7 +113,7 @@ fn lfilter(b []float, a []float, xs []float) ![]float {
 // The weights of a filter that lets frequencies below cutoff pass, for lfilter(w, [1], xs) or
 // convolve: numtaps weights that add up to 1, with a window of Hamming. fs is the number of
 // samples per second; the result comes (numtaps - 1) / 2 samples late.
-fn firwin(numtaps int, cutoff float, fs float) ![]float {
+fn firwin(numtaps int, cutoff, fs float) ![]float {
 	if numtaps < 1 { fail "firwin: numtaps is ${numtaps}; it needs 1 or more, and an odd number is best" }
 	if !(cutoff > 0.0 && cutoff < fs / 2.0) { fail "firwin: cutoff is ${cutoff}; it lies between 0 and fs / 2 = ${fs / 2.0}" }
 	c := 2.0 * cutoff / fs

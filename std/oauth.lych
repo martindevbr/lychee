@@ -59,7 +59,7 @@ struct OauthUser {
 // Makes a provider: its issuer (or "https://github.com"), the client id and secret that it gave
 // this site ("" for a client without one), and the address here that visitors come back to. Asks
 // the provider nothing yet, so a site starts without it.
-fn oauth_setup(issuer str, client str, secret str, back str) !Oauth {
+fn oauth_setup(issuer, client, secret, back str) !Oauth {
 	__oauth_address(issuer, "the issuer", false)?
 	__oauth_address(back, "the address to come back to", false)?
 	if client == "" { fail "oauth: no client id" }
@@ -174,7 +174,7 @@ struct OauthFlow {
 	next str
 }
 
-fn __oauth_part(secret str, what str) str {
+fn __oauth_part(secret, what str) str {
 	return base64url_encode(hmac_sha256(bytes(secret), bytes(what)))
 }
 

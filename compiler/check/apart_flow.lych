@@ -18,7 +18,7 @@ fn _deep(a Apart, s int) int {
 	return a.deep[_head(a, s)]
 }
 
-fn _tie(a Apart, x int, y int) {
+fn _tie(a Apart, x, y int) {
 	p := _head(a, x)
 	q := _head(a, y)
 	if p == q { return }
@@ -50,7 +50,7 @@ fn _none() Flow {
 	return Flow{roots: []}
 }
 
-fn _both(x Flow, y Flow) Flow {
+fn _both(x, y Flow) Flow {
 	roots := x.roots[..]
 	append(roots, y.roots...)
 	return Flow{self: x.self | y.self, deep: x.deep | y.deep, roots: roots}
@@ -76,7 +76,7 @@ fn _gives(a Apart, slot int, v Flow) {
 }
 
 // v is stored in something that hangs together with `into`.
-fn _store(a Apart, into Flow, v Flow) {
+fn _store(a Apart, into, v Flow) {
 	for r in into.roots {
 		for q in v.roots { _tie(a, r, q) }
 		h := _head(a, r)
@@ -96,6 +96,22 @@ fn _effects(a Apart, i int) Effects {
 // Whether local k is a parameter that still is what the caller gave.
 fn _given(a Apart, k int) bool {
 	return !a.turn && k < len(a.f.params) && a.self[k] == _bit(2 * k) && !tree.assigns(a.f.body, k)
+}
+
+fn _round(a Apart) {
+	k := 0
+	while k < len(a.order) {
+		_function(a, a.order[k])
+		k += 1
+	}
+}
+
+// What the functions do that were asked for, with all that they reach.
+fn apart_follow(a Apart) {
+	while a.more {
+		a.more = false
+		_round(a)
+	}
 }
 
 // ---- a loop in a turn ----

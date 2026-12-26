@@ -27,6 +27,8 @@ Lychee gains where page and server share their types.
 
 **Underneath:**
 - **macOS on Apple Silicon** is there ([MACOS.md](../MACOS.md)). What is missing: a program begun with `start` goes on when its parent was killed with -9, where Linux ends it with the parent (PR_SET_PDEATHSIG): macOS has nothing like it, so a small process between the two would have to watch the parent (kqueue, NOTE_EXIT). It would cost every `start` a process.
+- **macOS, `--record`:** `lychee replay` knows the system calls of Linux only; it has to know those of libSystem (docs/RECORDING.md).
+- **macOS, I2C and SPI** (std/bus): macOS has no devices for them; an adapter on USB would need its own code.
 - **WASI:** the modules already use the calls of WASI preview 1, but come with a JavaScript loader. Say what runs under Wasmtime and test it.
 - **Windows on ARM64** comes after macOS: it runs the x86-64 programs.
 

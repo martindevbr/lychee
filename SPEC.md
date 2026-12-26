@@ -62,7 +62,7 @@ test "parse" {
 
 ## What would surprise you
 
-- Structs, lists and maps are references: `b := a` is the same one, also for structs. `xs[a..b]` is a copy.
+- Structs, lists and maps are references: `b := a` is the same one. `S{...a, x: 1}` is new, with the other fields of a, of any struct. `xs[a..b]` is a copy.
 - `m[k]` without the key stops the program, as an index out of range, a division by zero, an int overflow and a failed `assert` do (exit code 2). Write `m[k] or 0`, `if v := m[k] { }`, `has(m, k)`.
 - `s[i]` and `'a'` are bytes, and text takes a byte as its number: `t += chr(s[i])`. For long texts `push(buf, s)` on a `[]byte`, then `str(buf)`. `"${x}"` takes any value: floats as `1.0`, an optional text with quotes.
 - Maps keep the order of insertion. A key is an int, a str or a struct of such fields: `seen[Cell{x: 1, y: 2}] = true`. `==` compares lists and structs by content.
@@ -139,7 +139,7 @@ Packages: `lychee add github.com/user/repo@v1.2.0` pins one in `lychee.mod` and 
 d := json_decode[Dyn](text)?             // also reply_as[Dyn](r)? of std/ui, json_decode[[]Dyn](text)?
 for r in d.rows { println(r.name, r["some key"]) }
 greet(d.name)   d.age + 1   if d.on { }  // read as what the place needs; int(d.x), str(d.x), float(d.x) say it
-d.size or 10    if v := d.note { }       // a field that may be missing or null; else a missing one stops the program
+d.size or 10    if v := d.note { }       // may be missing or null, before `or` also no number; else that stops the program
 send({"id": 5, "tags": ["a"], "deep": {"on": true}})     // fn send(body Dyn); json_encode(d) gives the text
 ```
 
@@ -190,16 +190,16 @@ println(frac_text(frac_add(x, frac(1, 2))))       // 5/6; frac_sub frac_mul frac
 `import "std/decimal"`: exact decimal numbers, for money. 1.5 and 1.50 are the same number, and `==` compares.
 
 ```
-price := dec("19.90")                             // from text, an int or a float; dec_parse(s)? for text from outside
-total := dec_mul(price, dec(3))                   // dec_add dec_sub dec_mul are exact; dec_sum(xs) dec_neg(x) dec_cmp(a, b) < 0 dec_sign(x)
-tax := dec_round(dec_mul(total, dec("0.175")), 2, HalfUp)    // or HalfEven HalfDown RoundUp RoundDown RoundCeil RoundFloor
-dec_div(total, dec(7), 2, HalfUp)                 // places and rounding always given
+price := dec(19.90)                               // from text, an int or a float; dec_parse(s)? for text from outside, dec_typed(s)? for "12,50"
+total := price * 3                                // + - * and comparisons, exact; a literal where a Decimal is expected is one: Item{price: 19.90}
+tax := dec_round(total * 0.175, 2, HalfUp)        // or HalfEven HalfDown RoundUp RoundDown RoundCeil RoundFloor
+dec_div(total, 7, 2, HalfUp)                      // no `/`: places and rounding always given
 dec_split(total, 3, 2)                            // parts that add up: 100 gives 33.34 33.33 33.33
 println(dec_fmt(total, 2), dec_group(total, 2, ".", ","), dec_text(total))     // 59.70 59,70 59.7
 dec_of_units(1250, 2)   dec_units(x, 2)?          // 12.5 from 1250 cents and back
 ```
 
-In JSON structs keep it in a `str` field: `dec(item.price)`, `dec_text(x)`; a JSON number read into a `float` field is exact with `dec(x)` up to 15 digits. In database rows an `int` field of `dec_units(x, 2)?` cents sorts right, text does not.
+`"${x}"` is `59.7`. A `Decimal` field works in JSON (as text), database rows (sorted and summed as a number), forms (`12,50` too), CSV, xlsx, std/wire and `bind`.
 
 ### std/proc
 
@@ -281,7 +281,7 @@ struct Note { id int  text str }
 struct Input { text str }
 struct State { next int  notes []Note }
 
-fn reply(conn int, status int, json str) { http_send(conn, status, "application/json", json) }    // sends and closes
+fn reply(conn, status int, json str) { http_send(conn, status, "application/json", json) }        // sends and closes
 
 fn handle(conn int, req Request, s State) {
 	if req.path == "/notes" && req.method == "POST" {
@@ -346,7 +346,7 @@ Port 0 takes a free port; `http_port()?` returns it once the server, running on 
 
 ### std/db
 
-`import "std/db"`: a crash-safe database in one file. `db := db_open("app.db")?`, `db_put(db, k, v)?`, `db_get(db, k) ?str`, `db_delete(db, k)?`, `db_prefix(db, p, 0) []DbItem` (`.key .value`). Rows are `map[str]str` with an `"id"`: `id := db_insert(db, "notes", db_fields(["title", t]))?`, `db_row(db, "notes", id) ?map[str]str`, `db_update(db, "notes", id, changes)?`, `db_remove(db, "notes", id)?`, `db_index(db, "notes", "user")?`, `db_select(db, Query{table: "notes", where: "user", eq: u, desc: true, limit: 20}) []map[str]str` (also `min max prefix order offset`, one more condition as `also: Query{where: "done", eq: "false"}`, a second table as `join: "users", on: "user"`, which adds its fields as `users_name`, and `group: "user", sum: "total"`, which gives rows with `count` and `sum`). Structs of int, float, bool, str fields and optionals of them work as rows: `db_insert(db, "notes", note)?`, `db_select_as[Note](db, q)? []Note`, `db_row_as[Note](db, "notes", id)? ?Note`. `db_transaction(db, () => { ...; return id })?` keeps all of its changes or none.
+`import "std/db"`: a crash-safe database in one file. `db := db_open("app.db")?`, `db_put(db, k, v)?`, `db_get(db, k) ?str`, `db_delete(db, k)?`, `db_prefix(db, p, 0) []DbItem` (`.key .value`). Rows are `map[str]str` with an `"id"`: `id := db_insert(db, "notes", db_fields(["title", t]))?`, `db_row(db, "notes", id) ?map[str]str`, `db_update(db, "notes", id, changes)?`, `db_remove(db, "notes", id)?`, `db_index(db, "notes", "user")?`, `db_select(db, Query{table: "notes", where: "user", eq: u, desc: true, limit: 20}) []map[str]str` (also `min max prefix order offset`, one more condition as `also: Query{where: "done", eq: "false"}`, a second table as `join: "users", on: "user"`, which adds its fields as `users_name`, and `group: "user", sum: "total"`, which gives rows with `count` and `sum`). Structs of int, float, bool, str, enums without values and optionals of them work as rows: `db_insert(db, "notes", note)?`, `db_select_as[Note](db, q)? []Note`, `db_row_as[Note](db, "notes", id)? ?Note`. `db_transaction(db, () => { ...; return id })?` keeps all of its changes or none. In a test `db := db_for_test()?` is an empty one that is deleted after the tests.
 
 ### std/postgres
 
@@ -450,9 +450,8 @@ Server, page and Android app in one project: accounts, functions of the server c
 ```
 struct Notes { all fn() ![]Note  add fn(str) ! }       // shared.lych, imported by both sides
 
-app_serve(App{name: "Notes", db: db}, user => Notes{   // server.lych, in main; user.id, user.name are certain
-	all: () => all(db, user)?, add: text => add(db, user, text)?,
-})?
+fn add(db Db, user AppUser, text str) ! { ... }        // server.lych: a function for each field; user.id, user.name are certain
+app_serve(App{name: "Notes", db: db}, user => app_functions[Notes](db, user))?   // in main
 
 fn main() {                                            // page/page.lych, with std/ui
 	s := State{}
@@ -462,7 +461,7 @@ fn main() {                                            // page/page.lych, with s
 }
 ```
 
-In the view `onclick=${() => app_do(() => api.add(s.text)?)}`, or `app_later("Add ${s.text}", () => ...)` for a change that waits when there is no connection; `app_then(() => api.add(t)?, () => { s.text = "" })`; `app_ask(() => f()?, got)`. The text of `fail` in a function is shown to the user; errors of the library that it passes on with `?` go to the log. Functions run one after another, each in a transaction: slow work goes to a thread that writes its result into the database. Classes that have a look: `bar rows card soft done`, `button.quiet`. Take money as text (`dec_parse`, `dec_text`). Another language: `AppWords`. Fields may be added to shared.lych, not changed: phones have older apps.
+In the view `onclick=${() => app_do(() => api.add(s.text)?)}`, or `app_later("Add ${s.text}", () => ...)` for a change that waits when there is no connection; `app_then(() => api.add(t)?, () => { s.text = "" })`; `app_ask(() => f()?, got)`. The text of `fail` in a function is shown to the user; errors of the library that it passes on with `?` go to the log. Functions run one after another, each in a transaction: slow work goes to a thread that writes its result into the database. `app_rows(map(s.notes, row), "Nothing here yet.")` is a list or the text. Classes that have a look: `bar rows card soft done`, `button.quiet`. Take money as text (`dec_parse`, `dec_text`). Another language: `AppWords`. Fields may be added to shared.lych, not changed: phones have older apps.
 
 ### std/oauth
 

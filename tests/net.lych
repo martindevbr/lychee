@@ -544,7 +544,7 @@ test "https and wss with an authority of our own" {
 
 // Passes bytes on between a client and the server at `port`, and stops for some seconds once the client has sent
 // `at` bytes.
-fn slow_wire(l NetListener, port int, at int) ! {
+fn slow_wire(l NetListener, port, at int) ! {
 	near := net_accept(l)?
 	far := net_connect("127.0.0.1", port)?
 	sent := 0
@@ -572,7 +572,7 @@ fn slow_wire(l NetListener, port int, at int) ! {
 	net_close(far)
 }
 
-fn slow_client(port int, at int, done chan str) ! {
+fn slow_client(port, at int, done chan str) ! {
 	l := net_listen(0)?
 	spawn((l NetListener, port int, at int) => { slow_wire(l, port, at) catch e { } }, l, port, at)
 	c := net_connect_tls("localhost", net_port(l)) catch e {

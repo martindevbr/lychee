@@ -3,8 +3,8 @@
 // ---- whole directories, used by std/fs_tree ----
 
 extern "kernel32.dll" "GetFileInformationByHandle" fn __handle_info(h int, out ptr) int
-extern "kernel32.dll" "CreateDirectoryExW" fn __create_dir_as(like ptr, path ptr, sec int) int
-extern "kernel32.dll" "CopyFileExW" fn __copy_file(from ptr, to ptr, progress int, data int, cancel int, flags int) int
+extern "kernel32.dll" "CreateDirectoryExW" fn __create_dir_as(like, path ptr, sec int) int
+extern "kernel32.dll" "CopyFileExW" fn __copy_file(from, to ptr, progress, data, cancel, flags int) int
 
 // What a path itself is: 0 nothing, 1 a file, 2 a directory, 3 a link.
 fn __os_kind(path str) int {
@@ -22,7 +22,7 @@ fn __os_kind(path str) int {
 
 // The kind by the attributes and the tag that comes with FILE_ATTRIBUTE_REPARSE_POINT. Only a tag with the bit of
 // IsReparseTagNameSurrogate stands for another place; files that OneDrive keeps elsewhere have one without it.
-fn __kind_of(a int, tag int) int {
+fn __kind_of(a, tag int) int {
 	if a & 1024 != 0 && tag & 0x20000000 != 0 { return 3 }
 	if a & 16 != 0 { return 2 }
 	return 1
@@ -56,13 +56,13 @@ fn __os_copy_into(h int, to str) int {
 }
 
 // Makes a directory with the permissions of another: here those of where it is.
-fn __os_mkdir_like(from str, to str) bool {
+fn __os_mkdir_like(from, to str) bool {
 	return __os_mkdir(to)
 }
 
 // Makes the link `from` again as `to`. For a link that is no junction, Windows asks for its mode for
 // developers or for the rights of an administrator.
-fn __os_copy_link(from str, to str) bool {
+fn __os_copy_link(from, to str) bool {
 	if __attributes(__wide_name(from)) & 16 != 0 { return __create_dir_as(__wide_name(from), __wide_name(to), 0) != 0 }
 	// COPY_FILE_FAIL_IF_EXISTS | COPY_FILE_COPY_SYMLINK
 	return __copy_file(__wide_name(from), __wide_name(to), 0, 0, 0, 2049) != 0
@@ -170,3 +170,25 @@ fn __os_memory_now() []int {
 	if __memory_status(s) == 0 { return [0, 0] }
 	return [s[1], s[2]]
 }
+
+// Whether the name that the system tells of an open file still leads to it. When another program has put a new file
+// in its place since, it may tell where on the disk it keeps the deleted one, `\\?\D:\$Extend\$Deleted\...`. At last
+// any other name counts: some disks give a file another number each time, and some names nobody can open.
+fn __leads_to(name str, h int, last bool) bool {
+	at := 4
+	if starts_with(name, "\\\\?\\UNC\\") { at = max(find_from(name, "\\", 8), 0) + 1 }
+	if starts_with(name[max(find_from(name, "\\", at), 0)..], "\\$Extend\\") { return false }
+	other := __create_file(__wide_text(name), 0, 7, 0, 3, 33554432, 0)
+	if other == -1 || last {
+		if other != -1 { __close_handle(other) }
+		return last
+	}
+	a := make([]byte, 52)
+	b := make([]byte, 52)
+	known := __file_id(h, a) != 0 && __file_id(other, b) != 0
+	__close_handle(other)
+	// The number of the disk, and that of the file on it.
+	return !known || a[28..32] == b[28..32] && a[44..] == b[44..]
+}
+
+extern "kernel32.dll" "GetFileInformationByHandle" fn __file_id(h int, out ptr) i32

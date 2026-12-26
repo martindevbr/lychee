@@ -54,7 +54,7 @@ fn build(resp []byte) []byte {
 	return resp
 }
 
-fn err_resp(addr int, func int, code int) []byte {
+fn err_resp(addr, func, code int) []byte {
 	return build([byte(addr), byte((func + 128) & 0xFF), byte(code)])
 }
 
@@ -71,7 +71,7 @@ fn process(regs []int, f []byte) ?[]byte {
 	body := n - 2
 
 	if func == 3 {
-		if bc { return none }                                   // reads not done on broadcast
+		if bc { return none } // reads not done on broadcast
 		if body != 6 { return err_resp(addr, func, 3) }
 		first := int(f[2]) * 256 + int(f[3])
 		count := int(f[4]) * 256 + int(f[5])
@@ -99,7 +99,7 @@ fn process(regs []int, f []byte) ?[]byte {
 		}
 		regs[reg] = val
 		if bc { return none }
-		return f                                                // answered with the same frame
+		return f // answered with the same frame
 	}
 
 	if func == 16 {
@@ -128,7 +128,7 @@ fn process(regs []int, f []byte) ?[]byte {
 	}
 
 	if bc { return none }
-	return err_resp(addr, func, 1)                              // any other function
+	return err_resp(addr, func, 1) // any other function
 }
 
 fn main() {
@@ -137,7 +137,7 @@ fn main() {
 	for line in lines(read_all()) {
 		s := trim(line)
 		if s == "end" { break }
-		f := parse_hex(s) or continue                          // not valid hex: no answer
+		f := parse_hex(s) or continue // not valid hex: no answer
 		if r := process(regs, f) {
 			println(to_hex(r))
 		}

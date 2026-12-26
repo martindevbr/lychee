@@ -55,7 +55,7 @@ fn ram(name str) int {
 	return riscv.RAM_SIZE
 }
 
-fn wrong(h Held, at Place, msg str, fix str) {
+fn wrong(h Held, at Place, msg, fix str) {
 	d := syntax.Diag{file: h.cx.prog.files[at.file], line: tree.pos_line(at.pos), col: tree.pos_col(at.pos), code: "E053", msg: msg, fix: fix}
 	if !any(h.out.diags, o => o.line == d.line && o.col == d.col && o.file == d.file) { append(h.out.diags, d) }
 }
@@ -139,7 +139,7 @@ fn one_call(h Held, c []Use) {
 }
 
 // Whether two uses are in different ways of one `if`, so that only one of them happens.
-fn apart(a Use, b Use) bool {
+fn apart(a, b Use) bool {
 	return any(a.ways, x => any(b.ways, y => x.file == y.file && x.pos == y.pos && x.way != y.way))
 }
 
@@ -150,7 +150,7 @@ fn kind(role str) str {
 	return role
 }
 
-fn two_uses(h Held, a Use, b Use) {
+fn two_uses(h Held, a, b Use) {
 	if a.at.n != b.at.n || a.role == b.role && a.at.name == b.at.name || contains(h.found.allowed, a.at.n) || apart(a, b) { return }
 	if is_bus(a.role) && is_bus(b.role) {
 		if a.role != b.role { both_are(h, a, b) }
@@ -178,7 +178,7 @@ fn two_uses(h Held, a Use, b Use) {
 	if !any(h.out.warnings, w => ends_with(w, "two names, ${a.at.name} and ${b.at.name}") || ends_with(w, "two names, ${b.at.name} and ${a.at.name}")) { append(h.out.warnings, line) }
 }
 
-fn both_are(h Held, a Use, b Use) {
+fn both_are(h Held, a, b Use) {
 	n := b.at.n
 	if has(h.told, n) { return }
 	h.told[n] = true
@@ -194,7 +194,7 @@ fn called(u Use) str {
 	return "${u.at.name}, ${what}"
 }
 
-fn near_by(h Held, a Place, b Place) str {
+fn near_by(h Held, a, b Place) str {
 	if a.file == b.file { return "line ${tree.pos_line(a.pos)}" }
 	return place(h, a)
 }

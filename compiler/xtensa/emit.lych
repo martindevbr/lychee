@@ -18,16 +18,16 @@ fn xt_bank() riscv.Bank {
 	return riscv.Bank{caller: [7, 6, 5, 4, 3, 2, 11, 10], callee: [12, 13, 14, 15], first: 2, words: 6, link: A0}
 }
 
-fn xt_rrr(e riscv.Emit, op int, d int, a int, b int) {
+fn xt_rrr(e riscv.Emit, op, d, a, b int) {
 	xa_rrr(e.out, op, d & 15, a & 15, b & 15)
 }
 
-fn xt_mov(e riscv.Emit, d int, a int) {
+fn xt_mov(e riscv.Emit, d, a int) {
 	if d != a { xa_mov(e.out, d & 15, a & 15) }
 }
 
 // d = a constant of the program that is known at the end.
-fn lit(e riscv.Emit, d int, kind int, v int) {
+fn lit(e riscv.Emit, d, kind, v int) {
 	at := -1
 	for k, l in e.lits {
 		if l.kind == kind && l.v == v { at = k }
@@ -40,13 +40,13 @@ fn lit(e riscv.Emit, d int, kind int, v int) {
 	put(e.out, 0)
 }
 
-fn xt_li(e riscv.Emit, d int, v int) {
+fn xt_li(e riscv.Emit, d, v int) {
 	v = (v << 32) >> 32
 	if fits_movi(v) { movi(e.out, d & 15, v) } else { lit(e, d, 0, v) }
 }
 
 // d = a + v
-fn xt_addi(e riscv.Emit, d int, a int, v int) {
+fn xt_addi(e riscv.Emit, d, a, v int) {
 	if v == 0 {
 		xt_mov(e, d, a)
 		return
@@ -63,7 +63,7 @@ fn xt_addi(e riscv.Emit, d int, a int, v int) {
 }
 
 // A load or store at any distance; `far` is a register for the address when it needs one.
-fn xt_mem(e riscv.Emit, op int, r int, base int, off int, far int) {
+fn xt_mem(e riscv.Emit, op, r, base, off, far int) {
 	if !fits_mem(op, off) {
 		hi := off & -256
 		xt_addi(e, far, base, hi)
@@ -75,18 +75,18 @@ fn xt_mem(e riscv.Emit, op int, r int, base int, off int, far int) {
 
 // ---- the frame ----
 
-fn load_frame(e riscv.Emit, r int, off int) {
+fn load_frame(e riscv.Emit, r, off int) {
 	xt_mem(e, XA_L32I, r, 1, off, r)
 }
 
-fn store_frame(e riscv.Emit, r int, off int) {
+fn store_frame(e riscv.Emit, r, off int) {
 	far := S0
 	if r == S0 { far = S1 }
 	xt_mem(e, XA_S32I, r, 1, off, far)
 }
 
 // The register that holds v, which may first come into scratch.
-fn xt_in(e riscv.Emit, v int, scratch int) int {
+fn xt_in(e riscv.Emit, v, scratch int) int {
 	if v == 0 {
 		movi(e.out, scratch, 0)
 		return scratch
@@ -109,7 +109,7 @@ fn done(e riscv.Emit, d int) {
 }
 
 // d = v, wherever the two are.
-fn xt_copy(e riscv.Emit, d int, v int) {
+fn xt_copy(e riscv.Emit, d, v int) {
 	h := riscv.home(e, d)
 	if v == 0 {
 		r := dest(e, d)
@@ -162,7 +162,7 @@ fn epilogue(e riscv.Emit) {
 // ---- moves ----
 
 // Moves between registers as if all at once; a circle goes through a9.
-fn shuffle(e riscv.Emit, dst []int, src []int) {
+fn shuffle(e riscv.Emit, dst, src []int) {
 	while len(dst) > 0 {
 		done := false
 		for k in 0..len(dst) {
@@ -242,7 +242,7 @@ fn xt_part(e riscv.Emit, f fn(riscv.Emit)) []byte {
 
 // Skips the bytes of `part` when x is not below y, without sign, or with `konst` not below the
 // constant y.
-fn unless_below(e riscv.Emit, x int, y int, konst bool, part []byte) {
+fn unless_below(e riscv.Emit, x, y int, konst bool, part []byte) {
 	x = x & 15
 	over := len(part) - 1
 	if !konst {
@@ -497,7 +497,7 @@ fn xt_size(j riscv.Jump, off int) int {
 }
 
 // The 3 bytes of a branch.
-fn branch_bits(op int, a int, b int, off int) int {
+fn branch_bits(op, a, b, off int) int {
 	if op >= riscv.XT_BEQC && op <= riscv.XT_BGEUC {
 		k := op - riscv.XT_BEQC
 		if b == 0 && k <= 3 { return branch0([XA_BEQZ, XA_BNEZ, XA_BLTZ, XA_BGEZ][k], a, off) }

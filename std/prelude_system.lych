@@ -264,7 +264,7 @@ fn __run_env_ok(o RunOptions) ! {
 
 // Why a program could not be started. For a line of the shell only that it could not, unless
 // the directory may be the reason.
-fn __not_run(argv []str, name str, dir str) str {
+fn __not_run(argv []str, name, dir str) str {
 	why := __os_error()
 	if dir != "" { return "cannot run ${name} in ${dir}: ${why}" }
 	if argv[0] != name { return "cannot run ${name}" }
@@ -295,7 +295,7 @@ fn __run_as(argv []str, name str, o RunOptions) !RunResult {
 	return RunResult{code: code, out: __left_out(out, o.keep, st[0]), err: __left_out(err, o.keep, st[1]), timed_out: st[2] == 2}
 }
 
-fn __left_out(text []byte, keep int, n int) str {
+fn __left_out(text []byte, keep, n int) str {
 	s := __as_str(text)
 	if n == 0 { return s }
 	at := keep - keep / 4
@@ -303,7 +303,7 @@ fn __left_out(text []byte, keep int, n int) str {
 }
 
 // As run, with input on the program's standard input.
-fn run_input(cmd str, input str) !RunResult {
+fn run_input(cmd, input str) !RunResult {
 	return __run_with(cmd, RunOptions{input: input})
 }
 
@@ -313,7 +313,7 @@ fn __run_input_list(args []str, input str) !RunResult {
 
 // Shortens a buffer of more than `most` bytes to `keep`: the first three quarters of them and
 // the last. Returns how many it took out of the middle.
-fn __cut(buf []byte, keep int, most int) int {
+fn __cut(buf []byte, keep, most int) int {
 	b := __addr(buf)
 	n := __ld(b)
 	if n <= most { return 0 }

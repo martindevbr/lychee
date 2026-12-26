@@ -45,14 +45,14 @@ fn option(a Args, key str) ?str {
 }
 
 // Fails when there are fewer words than the usage needs, or options it does not have.
-fn check_args(a Args, least int, most int, options []str, usage str) ! {
+fn check_args(a Args, least, most int, options []str, usage str) ! {
 	if len(a.words) < least || len(a.words) > most { fail "usage: ${usage}" }
 	for k in keys(a.options) {
 		if !contains(options, k) { fail "usage: ${usage}" }
 	}
 }
 
-fn parse_number(text str, what str) !int {
+fn parse_number(text, what str) !int {
 	if !is_digits(text) || len(text) > 9 { fail "bad ${what} ${text}" }
 	return parse_int(text)?
 }

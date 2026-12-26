@@ -5,7 +5,7 @@
 // ---- 3: groups ----
 
 // Goes on to object p, whose entry is at e.
-fn __cyc_step(s int, p int, e int) {
+fn __cyc_step(s, p, e int) {
 	m := __ld(s + __CS_PLACE) + 1
 	__st(s + __CS_PLACE, m)
 	__st(e, __CY_MET | __CY_OPEN | (m & __CY_COUNT))
@@ -14,14 +14,14 @@ fn __cyc_step(s int, p int, e int) {
 }
 
 // The entry of an object that seems to be garbage, or 0.
-fn __cyc_loose(s int, q int) int {
+fn __cyc_loose(s, q int) int {
 	if q == 0 || __ldb(q - 1) == 0 { return 0 }
 	e := __cyc_entry(s, q)
 	if e == 0 || __ld(e) & (__CY_MET | __CY_USED) != __CY_MET { return 0 }
 	return e
 }
 
-fn __cyc_follow(s int, n int) int {
+fn __cyc_follow(s, n int) int {
 	while n > 0 {
 		n -= 1
 		if __ld(s + __CS_WAY + 8) == 0 {
@@ -67,13 +67,13 @@ fn __cyc_follow(s int, n int) int {
 }
 
 // The object at `top` leads back to number m.
-fn __cyc_earlier(top int, m int) {
+fn __cyc_earlier(top, m int) {
 	w := __ld(top + 8)
 	if m < w & __CY_COUNT { __st(top + 8, (w & (-1 ^ __CY_COUNT)) | m | __CW_BACK) }
 }
 
 // All references of p, the last on the way, were followed. How much work it was.
-fn __cyc_back(s int, p int, w int) int {
+fn __cyc_back(s, p, w int) int {
 	left := __ld(s + __CS_WAY + 8) - 2
 	__st(s + __CS_WAY + 8, left)
 	m := w & __CY_COUNT
@@ -99,20 +99,20 @@ fn __cyc_back(s int, p int, w int) int {
 }
 
 // Whether the last open object belongs to the group that object number m began.
-fn __cyc_part_of(s int, m int) bool {
+fn __cyc_part_of(s, m int) bool {
 	n := __ld(s + __CS_OPEN + 8)
 	if n == 0 { return false }
 	return __ld(__cyc_entry(s, __ld(__ld(s + __CS_OPEN) + n * 8 - 8))) & __CY_COUNT >= m
 }
 
-fn __cyc_join(s int, p int, c int) {
+fn __cyc_join(s, p, c int) {
 	__st(__cyc_entry(s, p), __CY_MET | __CY_DONE | (c << 32))
 	if c != 0 { __cyc_push(s + __CS_FOUND, p) }
 }
 
 // ---- 4: the test ----
 
-fn __cyc_group(s int, q int) int {
+fn __cyc_group(s, q int) int {
 	if __ldb(q - 1) == 0 { return 0 }
 	e := __cyc_entry(s, q)
 	if e == 0 { return 0 }
@@ -122,14 +122,14 @@ fn __cyc_group(s int, q int) int {
 }
 
 // Where the objects of group c end among those of all groups.
-fn __cyc_until(s int, c int) int {
+fn __cyc_until(s, c int) int {
 	if c == __ld(s + __CS_GROUPS + 8) { return __ld(s + __CS_FOUND + 8) }
 	return __ld(__ld(s + __CS_GROUPS) + c * 8)
 }
 
 // Counts the references inside group c, for each object, in one go. When there are no others it
 // will be freed. How much work that was.
-fn __cyc_test(s int, c int) int {
+fn __cyc_test(s, c int) int {
 	from := __ld(__ld(s + __CS_GROUPS) + c * 8 - 8)
 	to := __cyc_until(s, c)
 	list := __ld(s + __CS_FOUND)
@@ -163,7 +163,7 @@ fn __cyc_test(s int, c int) int {
 // Frees the objects of a group, a part at a time: nobody can come by them any more. First each lets
 // go of what it refers to outside. Then the blocks are given back. A group that hung on this one
 // alone has lost its last reference from outside when its turn comes.
-fn __cyc_free(s int, n int) int {
+fn __cyc_free(s, n int) int {
 	c := __ld(s + __CS_GROUP)
 	from := __ld(__ld(s + __CS_GROUPS) + c * 8 - 8)
 	to := __cyc_until(s, c)
@@ -200,7 +200,7 @@ fn __cyc_free(s int, n int) int {
 // Lets go of all that an object refers to, but for what belongs to its group: by its number c in the
 // table, or with c = 0 by the room of __cyc_try. The block stays, as an object that refers to nothing:
 // it is one before the first part is let go, so that nobody finds it half empty after an error.
-fn __cyc_empty(s int, p int, c int) {
+fn __cyc_empty(s, p, c int) {
 	t := __tid(p)
 	len := __cyc_len(p)
 	__st(p - 8, (__ldb(p - 1) << 56) | 1)
@@ -235,7 +235,7 @@ fn __cyc_empty(s int, p int, c int) {
 	}
 }
 
-fn __cyc_drop(s int, q int, c int) {
+fn __cyc_drop(s, q, c int) {
 	if q == 0 { return }
 	if c != 0 {
 		if __cyc_group(s, q) == c { return }
@@ -248,7 +248,7 @@ fn __cyc_drop(s int, q int, c int) {
 // ---- a few objects ----
 
 // A number from 0 to below n, picked at random.
-fn __cyc_random(s int, n int) int {
+fn __cyc_random(s, n int) int {
 	x := __ld(s + __CS_SEED)
 	x = x ^ (x << 13)
 	x = x ^ ((x >> 7) & 144115188075855871)
@@ -284,7 +284,7 @@ fn __cyc_pick(s int) int {
 }
 
 // The place of an object in the room of __cyc_try, or -1.
-fn __cyc_tried(s int, q int) int {
+fn __cyc_tried(s, q int) int {
 	at := s + __CS_TRY
 	for k in 0..48 {
 		p := __ld(at + k * 16)
@@ -297,7 +297,7 @@ fn __cyc_tried(s int, q int) int {
 // Whether p is garbage together with some of the 48 objects next to it; then those are freed. All the
 // references among the 48 are counted. An object with more has one from elsewhere: it is taken out,
 // and its own references with it, until none is left that has.
-fn __cyc_try(s int, p int) bool {
+fn __cyc_try(s, p int) bool {
 	room := s + __CS_TRY
 	__fill(room, 768, 0)
 	__st(room, p)

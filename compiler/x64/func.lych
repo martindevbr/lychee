@@ -358,13 +358,13 @@ fn xe_stub(e Emit, s native.Stub) {
 }
 
 // Records the call just emitted for the stack trace table.
-fn site(e Emit, place int, extra int) {
+fn site(e Emit, place, extra int) {
 	append(e.a.site_ret, len(e.a.code))
 	append(e.a.site_place, place)
 	append(e.a.site_extra, extra)
 }
 
-fn static_addr(e Emit, r int, id int) {
+fn static_addr(e Emit, r, id int) {
 	off := native.static_at(e.g, id)
 	native.data_ref(e.a, rip(e.a, 0x8D, r), off)
 }
@@ -373,7 +373,7 @@ fn static_addr(e Emit, r int, id int) {
 // globals block, so the global is fs:[8 * g]. Windows: the ArbitraryUserPointer word of the
 // thread environment block (gs:[0x28]) holds the address of the block, so the access is
 // `mov r11, gs:[0x28]` then `op reg, [r11 + 8 * g]`.
-fn tls(e Emit, op int, reg int, g int) {
+fn tls(e Emit, op, reg, g int) {
 	a := e.a
 	if e.g.p.cx.library == none && e.g.p.cx.clib {
 		tls_c(a, op, reg, g, len(e.g.p.cx.prog.global_names))

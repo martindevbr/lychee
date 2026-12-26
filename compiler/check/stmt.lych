@@ -241,7 +241,11 @@ fn ck_stmt(c Ck, s US) tree.TS {
 			return tree.TS{k: tree.TsContinue, pos: pos}
 		}
 		UsAssert(u) {
+			// The message shows both sides of a comparison.
+			whole := c.whole
+			c.whole = true
 			cond := ck_cond(c, u)
+			c.whole = whole
 			// Lower to `if !cond { fail/trap }`, adding the compared values to the message.
 			// `a && b` is `assert a` and then `assert b`, each saying which part failed.
 			parts := []
@@ -299,7 +303,7 @@ fn passed_up(c Ck, u U) U {
 	return u
 }
 
-fn for_each(c Ck, idx str, var_name str, u U, body []US, pos int) tree.TS {
+fn for_each(c Ck, idx, var_name str, u U, body []US, pos int) tree.TS {
 	tt := c.tt
 	e := ck_expr(c, u)
 	if e.ty == tree.TY_EMPTY { open_fails(c, e) }

@@ -177,7 +177,7 @@ fn tls_size(nglobals int) int { return (8 * nglobals + 15) / 16 * 16 }
 
 // `op reg, [global x]` where the globals are in the thread-local block that the loader of the C
 // library makes for each thread, below the address in fs:[0].
-fn tls_c(a native.Asm, op int, reg int, x int, nglobals int) {
+fn tls_c(a native.Asm, op, reg, x, nglobals int) {
 	xm_b(a, 0x64)
 	rex(a, 1, reg, 0, 0, false)
 	xm_b(a, op)
@@ -187,7 +187,7 @@ fn tls_c(a native.Asm, op int, reg int, x int, nglobals int) {
 }
 
 // Loads the address of a label of the same piece of code.
-fn _lea_label(a native.Asm, r int, l int) {
+fn _lea_label(a native.Asm, r, l int) {
 	append(a.jump_at, rip(a, 0x8D, r))
 	append(a.jump_to, l)
 	append(a.jump_short, false)
@@ -260,7 +260,7 @@ fn c_setgb(prog tree.TProg) str {
 
 // The way into function f for C on Linux, as _way of callback.lych is on Windows. The C side keeps none
 // of the float registers and all that Lychee functions keep.
-fn sysv_way(g native.Gen, f int, floats int) native.Asm {
+fn sysv_way(g native.Gen, f, floats int) native.Asm {
 	a := native.asm()
 	fun := g.p.cx.prog.funcs[f]
 	n := len(fun.ptys)
@@ -300,7 +300,7 @@ fn sysv_way(g native.Gen, f int, floats int) native.Asm {
 
 // Stores the arguments that a C function got as words, one after the other, from rsp + `to` on. Those that
 // came on the stack start at rsp + `stack`.
-fn _sysv_args(a native.Asm, tys []int, to int, stack int) {
+fn _sysv_args(a native.Asm, tys []int, to, stack int) {
 	regs := _sysv()
 	ints := 0
 	floats := 0

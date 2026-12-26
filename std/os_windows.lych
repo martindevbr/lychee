@@ -4,25 +4,25 @@
 extern "kernel32.dll" fn GetStdHandle(n int) int
 extern "kernel32.dll" fn WriteFile(h int, buf ptr, n int, written ptr, ov int) int
 extern "kernel32.dll" fn ExitProcess(code int)
-extern "kernel32.dll" fn VirtualAlloc(addr int, size int, kind int, prot int) int
+extern "kernel32.dll" fn VirtualAlloc(addr, size, kind, prot int) int
 extern "kernel32.dll" fn GetFileType(h int) int
 extern "kernel32.dll" "GetCommandLineW" fn __cmdline() int
 extern "kernel32.dll" "ReadFile" fn __read_std(h int, buf ptr, n int, got ptr, ov int) int
 extern "kernel32.dll" "GetConsoleMode" fn __con_mode(h int, mode ptr) int
-extern "kernel32.dll" "WriteConsoleW" fn __con_write(h int, buf int, n int, written ptr, reserved int) int
-extern "kernel32.dll" "ReadConsoleW" fn __con_read(h int, buf int, n int, got ptr, control int) int
-extern "kernel32.dll" "MultiByteToWideChar" fn __to_wide(page int, flags int, p int, n int, buf int, size int) i32
-extern "kernel32.dll" "WideCharToMultiByte" fn __from_wide(page int, flags int, p int, n int, buf int, size int, other int, used int) i32
+extern "kernel32.dll" "WriteConsoleW" fn __con_write(h, buf, n int, written ptr, reserved int) int
+extern "kernel32.dll" "ReadConsoleW" fn __con_read(h, buf, n int, got ptr, control int) int
+extern "kernel32.dll" "MultiByteToWideChar" fn __to_wide(page, flags, p, n, buf, size int) i32
+extern "kernel32.dll" "WideCharToMultiByte" fn __from_wide(page, flags, p, n, buf, size, other, used int) i32
 extern "kernel32.dll" "GetTickCount64" fn __ticks() int
 extern "kernel32.dll" "GetSystemTimeAsFileTime" fn __filetime(out ptr)
 extern "kernel32.dll" "Sleep" fn __sleep(ms int)
-extern "kernel32.dll" "GetEnvironmentVariableW" fn __getenv(name ptr, buf ptr, n int) int
+extern "kernel32.dll" "GetEnvironmentVariableW" fn __getenv(name, buf ptr, n int) int
 
 extern "kernel32.dll" "AddVectoredExceptionHandler" fn __add_veh(first int, handler fn(int) int) int
 extern "kernel32.dll" "SetThreadStackGuarantee" fn __stack_guarantee(size int) int
-extern "kernel32.dll" "VirtualProtect" fn __vprotect(p int, n int, prot int, old int) int
-extern "kernel32.dll" "VirtualQuery" fn __vquery(p int, info int, n int) int
-extern "kernel32.dll" "TerminateProcess" fn __terminate(h int, code int) int
+extern "kernel32.dll" "VirtualProtect" fn __vprotect(p, n, prot, old int) int
+extern "kernel32.dll" "VirtualQuery" fn __vquery(p, info, n int) int
+extern "kernel32.dll" "TerminateProcess" fn __terminate(h, code int) int
 extern "kernel32.dll" "SetConsoleCtrlHandler" fn __ctrl_handler(f fn(int) int, add int) int
 
 global __scr int
@@ -149,8 +149,8 @@ fn __os_fault(p int) int {
 }
 
 // ---- faults inside a DLL ----
-extern "kernel32.dll" "RtlAddFunctionTable" fn __add_table(table int, count int, base int) int
-extern "kernel32.dll" "K32GetMappedFileNameA" fn __mapped_name(process int, at int, buf ptr, n int) i32
+extern "kernel32.dll" "RtlAddFunctionTable" fn __add_table(table, count, base int) int
+extern "kernel32.dll" "K32GetMappedFileNameA" fn __mapped_name(process, at int, buf ptr, n int) i32
 
 // When a DLL does something forbidden, the system asks the functions on the stack one after the other,
 // from the inside, whether one knows what to do: those of the DLL first. That goes by a table of all
@@ -174,7 +174,7 @@ fn __os_watch() {
 
 // An EXCEPTION_RECORD, the stack pointer of the function of this program that the search has come to, a
 // CONTEXT, and a DISPATCHER_CONTEXT, whose first word is the place in that function.
-fn __os_dll_fault(record int, sp int, ctx int, search int) int {
+fn __os_dll_fault(record, sp, ctx, search int) int {
 	code := __ld(record) & 4294967295
 	// Only a search; frames are also passed when a DLL leaves several at once.
 	if (__ld(record) >> 32) & 102 != 0 { return 1 }
@@ -270,7 +270,7 @@ fn __os_chunk_round(n int) int { return (n + 65535) & -65536 }
 fn __os_chunk(size int) int { return __os_pages(size) }
 
 // Writes to standard output (fd 1) or standard error (fd 2).
-fn __os_write(fd int, p int, n int) {
+fn __os_write(fd, p, n int) {
 	h := GetStdHandle(-10 - fd)
 	if !__console(h) {
 		WriteFile(h, p, n, __scratch(), 0)
@@ -306,7 +306,7 @@ fn __sink() int { return 0 }
 // Writes a constant text to standard output for a program that prints nothing else but at its
 // end (compiler/back/parts.lych): n bytes at p, or for a console the same text as wn units of
 // UTF-16 at w. As __os_write, without memory of its own.
-fn __os_say(p int, n int, w int, wn int) {
+fn __os_say(p, n, w, wn int) {
 	h := GetStdHandle(-11)
 	if GetFileType(h) == 2 && __con_mode(h, __sink()) != 0 {
 		__con_write(h, w, wn, __sink(), 0)
@@ -385,7 +385,7 @@ fn __os_args() []str {
 }
 
 // Reads up to n bytes from standard input. Returns the count, 0 at the end of input.
-fn __os_stdin(p int, n int) int {
+fn __os_stdin(p, n int) int {
 	got := __scratch()
 	h := GetStdHandle(-10)
 	if n >= 4 && __console(h) {
@@ -468,7 +468,7 @@ fn __wide_len(p int) int {
 }
 
 // The text of n units of UTF-16.
-fn __from_utf16(p int, n int) str {
+fn __from_utf16(p, n int) str {
 	if n < 1 { return "" }
 	text := make([]byte, 3 * n)
 	k := __from_wide(65001, 0, p, n, __buf(__addr(text)), 3 * n, 0, 0)
@@ -481,25 +481,25 @@ fn __os_noise() int { return 0 }
 
 // ---- secure random bytes, used by std/crypto ----
 
-extern "bcrypt.dll" "BCryptGenRandom" fn __gen_random(alg int, buf int, n int, flags int) i32
+extern "bcrypt.dll" "BCryptGenRandom" fn __gen_random(alg, buf, n, flags int) i32
 
 // Fills n bytes at p from the system generator. False on failure.
-fn __os_random(p int, n int) bool {
+fn __os_random(p, n int) bool {
 	// BCRYPT_USE_SYSTEM_PREFERRED_RNG
 	return __gen_random(0, p, n, 2) == 0
 }
 
 // ---- threads, used by spawn, wait and channels in the prelude ----
 
-extern "kernel32.dll" "CreateThread" fn __create_thread(attr int, stack int, start fn(int), param int, flags int, id int) int
+extern "kernel32.dll" "CreateThread" fn __create_thread(attr, stack int, start fn(int), param, flags, id int) int
 extern "kernel32.dll" "ExitThread" fn __exit_thread(code int)
-extern "kernel32.dll" "WaitForSingleObject" fn __wait_handle(h int, ms int) i32
+extern "kernel32.dll" "WaitForSingleObject" fn __wait_handle(h, ms int) i32
 extern "kernel32.dll" "AcquireSRWLockExclusive" fn __srw_lock(p int)
 extern "kernel32.dll" "ReleaseSRWLockExclusive" fn __srw_unlock(p int)
-extern "kernel32.dll" "SleepConditionVariableSRW" fn __cv_sleep(cv int, lock int, ms int, flags int) i32
+extern "kernel32.dll" "SleepConditionVariableSRW" fn __cv_sleep(cv, lock, ms, flags int) i32
 extern "kernel32.dll" "WakeConditionVariable" fn __cv_wake(cv int)
 extern "kernel32.dll" "WakeAllConditionVariable" fn __cv_wake_all(cv int)
-extern "kernel32.dll" "VirtualFree" fn __virtual_free(p int, size int, kind int) int
+extern "kernel32.dll" "VirtualFree" fn __virtual_free(p, size, kind int) int
 
 // Starts a thread at __thread_entry with the record t. The stack is the size of the main
 // thread's (8 MB reserved, committed as it grows).
@@ -523,7 +523,7 @@ fn __os_rest(s int) bool { return __sp() - __stack_limit() < 262144 }
 fn __os_guard_berth(s int) { __os_guard(false) }
 
 // Waits on the condition of s, at +32, for ms at most; false when they are over.
-fn __os_doze(s int, lock int, ms int) bool { return __cv_sleep(s + 32, lock, ms, 0) != 0 }
+fn __os_doze(s, lock, ms int) bool { return __cv_sleep(s + 32, lock, ms, 0) != 0 }
 
 fn __os_ended(t int) bool { return __wait_handle(__ld(t + 80), 0) == 0 }
 
@@ -541,7 +541,7 @@ fn __os_unlock(p int) {
 }
 
 // Releases the lock, waits for a wake on cv, takes the lock again.
-fn __os_cond_wait(cv int, lock int) {
+fn __os_cond_wait(cv, lock int) {
 	__cv_sleep(cv, lock, -1, 0)
 }
 
@@ -549,7 +549,7 @@ fn __os_cond_wait(cv int, lock int) {
 // A wait without time: only the chips have something to do then (std/os_chip.lych).
 fn __os_turn() { }
 
-fn __os_cond_wait_ms(cv int, lock int, ms int) {
+fn __os_cond_wait_ms(cv, lock, ms int) {
 	__cv_sleep(cv, lock, min(ms, 0x7FFFFFFF), 0)
 }
 
@@ -562,7 +562,7 @@ fn __os_wake_all(cv int) {
 }
 
 // Gives back pages that __os_pages returned.
-fn __os_unpages(p int, size int) {
+fn __os_unpages(p, size int) {
 	__virtual_free(p, 0, 32768)
 }
 
@@ -575,19 +575,19 @@ fn __os_reserve(size int) int {
 	return VirtualAlloc(0, size, 8192, 4)
 }
 
-fn __os_commit(p int, size int) bool {
+fn __os_commit(p, size int) bool {
 	return VirtualAlloc(p, size, 4096, 4) != 0
 }
 
-fn __os_huge(p int, size int) { }
+fn __os_huge(p, size int) { }
 
-fn __os_drop(p int, size int) bool {
+fn __os_drop(p, size int) bool {
 	if __virtual_free(p, size, 16384) & 0xFFFFFFFF == 0 { return false }
 	if !__os_commit(p, size) { __no_memory(size) }
 	return true
 }
 
 // A call of the Linux system by its number, for std/host; -38, "not supported", elsewhere.
-fn __os_syscall(n int, a int, b int, c int, d int, e int, f int) int {
+fn __os_syscall(n, a, b, c, d, e, f int) int {
 	return -38
 }

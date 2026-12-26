@@ -55,7 +55,7 @@ fn as_obj(j Json, label str) !map[str]Json {
 	}
 }
 
-fn field(m map[str]Json, key str, label str) !Json {
+fn field(m map[str]Json, key, label str) !Json {
 	if !has(m, key) { fail "${label} lacks field ${key}" }
 	return m[key]
 }
@@ -82,7 +82,7 @@ fn read_order(o Json, n int) !Order {
 	return Order{customer: customer, total: total}
 }
 
-fn before(a Summary, b Summary) bool {
+fn before(a, b Summary) bool {
 	if a.total != b.total { return a.total > b.total }
 	return a.customer < b.customer
 }

@@ -6,7 +6,7 @@ fn __pk8(v int) {
 	__pkn += 8
 }
 
-fn __pkput(p int, n int) {
+fn __pkput(p, n int) {
 	__pkroom(n)
 	__copy(__pkb + __pkn, p, n)
 	__pkn += n
@@ -34,10 +34,19 @@ fn __dend(d int) int {
 	if c == 123 { return __dend(d + 2) }
 	// @Name;
 	if c == 64 {
+		// @ and seven digits
+		if __ldb(d + 1) <= 57 && __ldb(d + 1) >= 48 { return d + 9 }
 		while __ldb(d) != 59 { d += 1 }
 		return d + 1
 	}
 	return d + 1
+}
+
+// A place in the layouts, in seven digits (compiler/lower/layouts.lych).
+fn __dplace(p int) int {
+	n := 0
+	for k in 0..7 { n = n * 10 + __ldb(p + k) - 48 }
+	return n
 }
 
 // True when values of the descriptor at d are counted references: s [ { ? @ c.
@@ -47,8 +56,9 @@ fn __dref(d int) bool {
 }
 
 // The layout line of the struct or enum named by the descriptor at d ("@Name;"): the address
-// of its kind letter, S or E.
+// of its kind letter, S or E. Inside of the layouts the place stands instead of the name.
 fn __dlook(d int) int {
+	if __ldb(d + 1) <= 57 && __ldb(d + 1) >= 48 { return __pkdefs + __dplace(d + 1) }
 	n := 0
 	while __ldb(d + 1 + n) != 59 { n += 1 }
 	p := __pkdefs
@@ -83,17 +93,13 @@ fn __dsmall(d int) bool {
 	return c == 121 || c == 98
 }
 
-// Skips to the fields of variant `tag` of an enum layout.
-fn __dvariant(f int, tag int) int {
-	for t in 0..tag {
-		while __ldb(f) != 124 { f += 1 }
-		f += 1
-	}
-	return f
+// The fields of variant `tag` of an enum layout: the places of all variants come first.
+fn __dvariant(f, tag int) int {
+	return f + __dplace(f + tag * 7)
 }
 
 // Writes a copy of v, described by the descriptor at d, to the packing buffer.
-fn __pack(v int, d int) {
+fn __pack(v, d int) {
 	c := __ldb(d)
 	// s: length, bytes
 	if c == 115 {
@@ -284,7 +290,7 @@ fn __unpack(d int) int {
 }
 
 // A message: a shared block with the next message, the size, then the packed bytes.
-fn __pack_node(v int, d int, defs int) int {
+fn __pack_node(v, d, defs int) int {
 	__pkn = 0
 	__pkdefs = defs
 	__pack(v, d)
@@ -294,7 +300,7 @@ fn __pack_node(v int, d int, defs int) int {
 	return node
 }
 
-fn __unpack_node(node int, d int, defs int) int {
+fn __unpack_node(node, d, defs int) int {
 	__upc = node + 16
 	__pkdefs = defs
 	return __unpack(d)
@@ -303,7 +309,7 @@ fn __unpack_node(node int, d int, defs int) int {
 // One of several copies of a packed value that stays: the state of the workers of a server. Each copy holds its channels
 // itself, so that a worker that forgets one leaves it to the others. The copies go with the heaps of their threads and are
 // not let go of, so such a channel is never freed.
-fn __unpack_shared(node int, d int, defs int) int {
+fn __unpack_shared(node, d, defs int) int {
 	__upmany = 1
 	v := __unpack_node(node, d, defs)
 	__upmany = 0

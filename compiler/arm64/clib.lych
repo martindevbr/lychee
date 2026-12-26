@@ -62,7 +62,7 @@ fn ac_narrow(a native.Asm, d int) { w(a, _DS | (d << 5) | d) }
 fn ac_widen(a native.Asm, d int) { w(a, _SD | (d << 5) | d) }
 
 // Register r gets the address of a place in the zeroed memory.
-fn ac_zeros(a native.Asm, r int, at int) {
+fn ac_zeros(a native.Asm, r, at int) {
 	native.data_ref(a, len(a.code), native.ZEROS + at)
 	address(a, r)
 }
@@ -73,7 +73,7 @@ fn ac_call(a native.Asm, f int) {
 	w(a, 0x94000000)
 }
 
-fn ac_label_address(a native.Asm, r int, l int) {
+fn ac_label_address(a native.Asm, r, l int) {
 	ref(a, l)
 	w(a, 0x10000000 | r)
 }
@@ -106,7 +106,7 @@ fn am_calls(g native.Gen) {
 }
 
 // d goes to a place `at` bytes above the stack pointer.
-fn _to_stack(a native.Asm, d int, at int) {
+fn _to_stack(a native.Asm, d, at int) {
 	if at & 7 == 0 {
 		am_mem(a, AS_D, d, AR_SP, at)
 		return
@@ -116,7 +116,7 @@ fn _to_stack(a native.Asm, d int, at int) {
 }
 
 // d gets what lies `at` bytes above the stack pointer.
-fn ac_from_stack(a native.Asm, d int, at int) {
+fn ac_from_stack(a native.Asm, d, at int) {
 	if at & 7 == 0 {
 		am_mem(a, AL_X, d, AR_SP, at)
 		return
@@ -126,7 +126,7 @@ fn ac_from_stack(a native.Asm, d int, at int) {
 }
 
 // Register r gets the address in slot `slot` of the table of imports.
-fn _import(a native.Asm, r int, slot int) {
+fn _import(a native.Asm, r, slot int) {
 	append(a.iat_at, len(a.code))
 	append(a.iat_to, slot)
 	address(a, r)
@@ -219,7 +219,7 @@ fn am_ways(g native.Gen) {
 }
 
 // x9 has the address of the globals of this thread, or 0.
-fn _mine(a native.Asm, grec int, prev int, stray int) {
+fn _mine(a native.Asm, grec, prev, stray int) {
 	cbz(a, 9, false, false, stray)
 	mov(a, AR_GLOBALS, 9)
 	am_mem(a, AL_X, 9, AR_GLOBALS, grec)
@@ -229,7 +229,7 @@ fn _mine(a native.Asm, grec int, prev int, stray int) {
 
 // As x64.sysv_way: a thread that the program did not start has no globals, and ends it; no recover point beyond the
 // frames of C is in reach. On macOS the globals are behind a key of pthread, so the arguments are put away first.
-fn ac_way(g native.Gen, f int, wide int) native.Asm {
+fn ac_way(g native.Gen, f, wide int) native.Asm {
 	a := native.asm()
 	fun := g.p.cx.prog.funcs[f]
 	n := len(fun.ptys)
