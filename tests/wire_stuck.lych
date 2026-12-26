@@ -5,6 +5,7 @@
 import "std/fs"
 import "std/http"
 import "std/net"
+import "std/proc"
 import "std/wire"
 
 const CERT = "-----BEGIN CERTIFICATE-----
@@ -96,16 +97,21 @@ fn gate(l NetListener, g Gate) {
 			sleep(200)
 			late = true
 		}
-		if (up < g.up || late) && (net_wait(near, 1) or return) { up += pass(near, far) or return }
+		if (up < g.up || late) && (net_wait(near, 1) or return) { up += pass(near, far, "to the server", up, back) or return }
 		if g.down > 0 && back >= g.down && up < g.rest { continue }
-		if net_wait(far, 1) or return { back += pass(far, near) or return }
+		if net_wait(far, 1) or return { back += pass(far, near, "to the caller", up, back) or return }
 	}
 }
 
-fn pass(from NetConn, to NetConn) !int {
+fn pass(from NetConn, to NetConn, way str, up int, back int) !int {
 	s := net_read_some(from)?
 	if s == "" { fail "over" }
-	net_write(to, s)?
+	began := time_ms()
+	net_write(to, s) catch e {
+		// At the end of a case the other side has gone, and this is no fault. In one that fails it says where it stood.
+		eprintln("relay: writing ${len(s)} bytes ${way} failed after ${time_ms() - began} ms, with ${up} bytes up and ${back} back before, ${memory_free() / 1048576} MB of memory free: ${e}")
+		fail e
+	}
 	return len(s)
 }
 

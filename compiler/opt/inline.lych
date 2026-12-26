@@ -91,7 +91,13 @@ fn wanted(i ir.Inst, inlinable []bool) bool {
 // are renumbered above the caller's, its parameters become copies of the arguments, and each
 // of its returns becomes a copy into the call's results and a jump to the code after the call.
 fn inline(f ir.Func, funcs []?ir.Func, inlinable []bool, copies Copies) bool {
-	found := false
+	return inline_also(f, funcs, inlinable, [], copies)
+}
+
+// The same, and for the calls at the places `also`, each as block << 32 | index, in order.
+fn inline_also(f ir.Func, funcs []?ir.Func, inlinable []bool, also []int, copies Copies) bool {
+	found := len(also) > 0
+	next := 0
 	for b in f.blocks {
 		for i in b.insts {
 			if wanted(i, inlinable) { found = true }
@@ -102,11 +108,13 @@ fn inline(f ir.Func, funcs []?ir.Func, inlinable []bool, copies Copies) bool {
 	first := []
 	// New blocks whose terminator still names blocks of the old numbering.
 	tails := []
-	for b in f.blocks {
+	for n, b in f.blocks {
 		append(first, len(out))
 		cur := ir.Block{insts: [], depth: b.depth, cold: b.cold}
-		for i in b.insts {
-			if !wanted(i, inlinable) {
+		for j, i in b.insts {
+			named := next < len(also) && also[next] == (n << 32) | j
+			if named { next += 1 }
+			if !named && !wanted(i, inlinable) {
 				append(cur.insts, i)
 				continue
 			}

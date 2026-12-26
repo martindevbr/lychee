@@ -422,6 +422,11 @@ fn __os_cpus() int {
 
 // ---- what this target lacks (compiler/load/target.lych) ----
 
+fn __os_keeps() bool { return false }
+fn __os_rest(s int) bool { return false }
+fn __os_busy(s int) bool { return false }
+fn __os_guard_berth(s int) { }
+fn __os_doze(s int, lock int, ms int) bool { return false }
 fn __os_thread(t int) bool { return false }
 fn __os_join(t int) { }
 fn __os_ended(t int) bool { return true }
@@ -477,6 +482,7 @@ fn __os_recvfrom(s int, p int, n int, addr []byte) int { return -1 }
 fn __os_accept_nb(s int) int { return -1 }
 fn __os_recv_nb(s int, p int, n int) int { return -1 }
 fn __os_send_nb(s int, p int, n int) int { return -1 }
+fn __os_arrived(s int) int { return 0 }
 fn __os_poll_new() int { return -1 }
 fn __os_poll_add(p int, fd int) { }
 fn __os_poll_out(p int, fd int, on bool) { }

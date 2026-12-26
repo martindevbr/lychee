@@ -1,5 +1,7 @@
 // Part of std/x509: chains of certificates up to a root, and name constraints.
 
+const __X509_UNKNOWN = "the certificate is not from a trusted authority"
+
 // Checks a chain as a server sent it (its own certificate first) against trusted roots at
 // time now, by the rules of RFC 5280, section 6, but for policies and revocation. The error
 // says what is wrong.
@@ -11,8 +13,13 @@ fn x509_verify(chain []X509Cert, roots []X509Cert, host str, now int) ! {
 	if !leaf.server_ok || !leaf.use_ok { fail "the certificate is not meant for a server" }
 	if leaf.strange { fail "the certificate has a critical extension that is not supported" }
 	if !__x509_key_ok(leaf) { fail "the certificate has a key that is not accepted" }
-	w := X509Walk{chain: chain, roots: roots, now: now, left: 32, why: "the certificate is not from a trusted authority"}
-	if !__x509_path(w, [leaf]) { fail w.why }
+	w := X509Walk{chain: chain, roots: roots, now: now, left: 32, why: __X509_UNKNOWN}
+	if !__x509_path(w, [leaf]) {
+		if c := w.missing {
+			if w.why == __X509_UNKNOWN { fail w.why + __x509_missing(c) }
+		}
+		fail w.why
+	}
 }
 
 // The search for a path from a certificate to a root.
@@ -23,13 +30,69 @@ struct X509Walk {
 	// Signature checks still allowed: a server cannot make a client do more.
 	left int
 	why str
+	// The last certificate whose issuer is neither in the chain nor among the roots.
+	missing ?X509Cert
+}
+
+// Says which certificate would lead on from c, and where its issuer says that it is. Both come
+// from a server that nobody has vouched for: nothing is fetched, and only plain letters are shown.
+fn __x509_missing(c X509Cert) str {
+	if c.issuer == c.subject { return "" }
+	out := ": the certificate of \"${__x509_plain(__x509_common(c.issuer), 64)}\" is missing, neither sent by the server nor among the trusted ones"
+	at := __x509_plain(__x509_address(c.access) or [], 200)
+	if starts_with(at, "http://") || starts_with(at, "https://") { out += "; it says to be at ${at}" }
+	return out
+}
+
+fn __x509_plain(b []byte, most int) str {
+	out := []
+	for c in b {
+		if len(out) == most { break }
+		if c < 32 || c > 126 || c == '"' { append(out, byte('?')) } else { append(out, c) }
+	}
+	return __as_str(out)
+}
+
+// The common name in a distinguished name, or else the last part of it.
+fn __x509_common(name []byte) []byte {
+	var out []byte = []
+	list := __der(name, 0, len(name)) catch e { return out }
+	at := list.at
+	while at < list.end {
+		set := __der(name, at, list.end) catch e { return out }
+		at = set.end
+		pair := __der(name, set.at, set.end) catch e { return out }
+		kind := __der(name, pair.at, pair.end) catch e { return out }
+		value := __der(name, kind.end, pair.end) catch e { return out }
+		out = name[value.at..value.end]
+		if __der_hex(name, kind) == "550403" { return out }
+	}
+	return out
+}
+
+// The address of the issuer's certificate in the authority information access (RFC 5280, 4.2.2.1).
+fn __x509_address(b []byte) ![]byte {
+	if len(b) == 0 { return [] }
+	list := __der(b, 0, len(b))?
+	at := list.at
+	while at < list.end {
+		one := __der(b, at, list.end)?
+		at = one.end
+		how := __der(b, one.at, one.end)?
+		place := __der(b, how.end, one.end)?
+		if __der_hex(b, how) == "2b06010505073002" && place.tag == 0x86 { return b[place.at..place.end] }
+	}
+	return []
 }
 
 // Tries every issuer of the last certificate of path, roots first, until one leads to a root.
 fn __x509_path(w X509Walk, path []X509Cert) bool {
 	cur := path[len(path) - 1]
+	known := false
 	for r in w.roots {
-		if r.subject != cur.issuer || !__x509_issuer_ok(w, path, r, "the root certificate has expired") { continue }
+		if r.subject != cur.issuer { continue }
+		known = true
+		if !__x509_issuer_ok(w, path, r, "the root certificate has expired") { continue }
 		if __x509_signed(w, cur, r) { return true }
 	}
 	if len(path) > 8 {
@@ -38,6 +101,7 @@ fn __x509_path(w X509Walk, path []X509Cert) bool {
 	}
 	for k, c in w.chain {
 		if k == 0 || c.subject != cur.issuer { continue }
+		known = true
 		used := false
 		for p in path {
 			if p.der == c.der { used = true }
@@ -52,6 +116,7 @@ fn __x509_path(w X509Walk, path []X509Cert) bool {
 		if __x509_path(w, path) { return true }
 		remove(path, len(path) - 1)
 	}
+	if !known { w.missing = cur }
 	return false
 }
 

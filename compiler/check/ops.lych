@@ -5,7 +5,7 @@ import "../tree"
 // An empty map from k to v, of the type t: what `make`, `{}` and a field left out give.
 fn map_new(c Ck, k int, v int, t int, pos int) tree.TE {
 	kind := 0
-	if k == tree.TY_STR { kind = 1 }
+	if k == tree.TY_STR { kind = 1 } else if k != tree.TY_INT && k != tree.TY_ERR && key_bad(c, k, []) == "" { kind = key_kind(c, k) }
 	valref := 0
 	if tree.tt_counted(c.tt, v) { valref = 1 }
 	return te_call("__map_new", [te_int(kind, pos), te_int(valref, pos)], t, pos)

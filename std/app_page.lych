@@ -44,12 +44,16 @@ struct __AppLive {
 	asked bool
 	// the number of the question: an answer to the one before it may still be on its way
 	no int
+	// the last answer, for app_ahead
+	last ?str
 }
 
 struct __AppPage {
 	link AppLink
 	shape str
 	me AppUser
+	// the text that only this account has
+	mark str
 	csrf str
 	// the types of the server when they are others than here, and until when what is kept may be shown
 	theirs str
@@ -79,6 +83,8 @@ struct __AppPage {
 	changes int
 	sent bool
 	behind bool
+	// Does a change of the program in the state of this page (app_ahead).
+	ahead ?fn(int, str)
 	// somebody else has changes here
 	others bool
 	words AppWords
@@ -111,7 +117,7 @@ fn __app() __AppPage {
 // The functions of the server. They are called inside of app_live, app_do, app_then and app_ask.
 fn app_open[T]() T {
 	link := AppLink{}
-	p := __AppPage{link: link, shape: __app_shape[T](), client: "${unix_time()}-${hex_encode(random_bytes(16))}", starting: true, next: 1, pause: 500, words: __app_say_in or AppWords{}}
+	p := __AppPage{link: link, shape: __app_shape[T](), client: hex_encode(random_bytes(16)), starting: true, next: 1, pause: 500, words: __app_say_in or AppWords{}}
 	__app_state = p
 	// A test in a native program looks at the views alone.
 	if __app_in_page() {
@@ -313,6 +319,7 @@ fn __app_ask_live(p __AppPage) {
 		l.no += 1
 		l.f = p.link.f
 		l.args = p.link.args
+		l.last = none
 		old := __app_js(5, __app_key(p, l))
 		if old != "" {
 			__app_live_got(p, l, __WireIn{data: old}) catch e { app_say(e) }
@@ -327,16 +334,24 @@ fn __app_send_live(p __AppPage, id int) {
 }
 
 // With the user, since an old page of somebody else may still be open in this browser.
-fn __app_key(p __AppPage, l __AppLive) str { return "${p.me.id} ${l.f} ${hex_encode(bytes(l.args))}" }
+fn __app_key(p __AppPage, l __AppLive) str { return "${p.mark} ${l.f} ${hex_encode(bytes(l.args))}" }
 
 fn __app_live_got(p __AppPage, l __AppLive, r __WireIn) ! {
-	__app_play(p.link, l.play, __app_result(p.link, l.f, r)?)?
+	answer := __app_result(p.link, l.f, r)?
+	if p.ahead != none {
+		l.last = answer
+		if __app_unsent(p) {
+			__app_replay(p)
+			return
+		}
+	}
+	__app_play(p.link, l.play, answer)?
 }
 
 // ---- what is kept on the device ----
 
 // The user and the types of the server, without which the answers cannot be read.
-struct __AppMe { mine int  id int  name str  until int  theirs str }
+struct __AppMe { mine int  id int  mark str  name str  until int  theirs str }
 
 fn __app_recall(p __AppPage) {
 	text := __app_js(5, "me")
@@ -355,11 +370,12 @@ fn __app_recall(p __AppPage) {
 	p.theirs = me.theirs
 	p.until = me.until
 	p.me = AppUser{id: me.id, name: me.name}
+	p.mark = me.mark
 	__app_later_load(p)
 }
 
 fn __app_keep(p __AppPage) {
-	__app_js(4, "me\0${wire_encode(__AppMe{mine: __wire_hash(p.shape), id: p.me.id, name: p.me.name, until: p.until, theirs: p.theirs})}")
+	__app_js(4, "me\0${wire_encode(__AppMe{mine: __wire_hash(p.shape), id: p.me.id, mark: p.mark, name: p.me.name, until: p.until, theirs: p.theirs})}")
 }
 
 // Nobody is signed in here any more: nothing of the last one stays, in the page neither.
@@ -385,13 +401,13 @@ fn __app_try(p __AppPage) {
 // The answer of the server to who this is: the token for its forms, the number and the name of the user.
 fn __app_met(p __AppPage, body str) {
 	w := split(body, "\n")
-	if len(w) != 3 {
+	if len(w) != 4 {
 		__app_offline(p)
 		return
 	}
 	p.csrf = w[0]
 	id := parse_int(w[1]) or 0
-	if p.me.id != 0 && p.me.id != id {
+	if p.me.id != 0 && p.mark != w[2] {
 		__app_leave()
 		return
 	}
@@ -402,7 +418,8 @@ fn __app_met(p __AppPage, body str) {
 		p.others = __app_js(11, "") != ""
 		return
 	}
-	p.me = AppUser{id: id, name: w[2]}
+	p.me = AppUser{id: id, name: w[3]}
+	p.mark = w[2]
 	__app_later_load(p)
 	p.out = false
 	if p.ears == 0 {
@@ -423,7 +440,7 @@ fn __app_heard(p __AppPage, text str) {
 	if kind == 5 {
 		// Another page of this browser has another user now: this one has to know too.
 		me := wire_decode[__AppMe](__app_js(5, "me")) or return
-		if (p.me.id != 0 || p.out) && me.id != 0 && me.id != p.me.id { __app_js(7, "") }
+		if (p.me.id != 0 || p.out) && me.id != 0 && me.mark != p.mark { __app_js(7, "") }
 		return
 	}
 	p.heard = time_ms()
@@ -487,9 +504,9 @@ fn __app_welcome(p __AppPage, m str) ! {
 	__wire_get_word(r)?
 	theirs := __wire_get_str(r)?
 	until := __wire_get_int(r)?
-	user := __wire_get_int(r)?
+	mark := __wire_get_str(r)?
 	__wire_done(r)?
-	if user != p.me.id {
+	if mark != p.mark {
 		// Somebody else has signed in between the two questions: nothing of this one goes to him.
 		__app_leave()
 		return

@@ -157,7 +157,7 @@ fn __http_write(core int, p int, n int) bool {
 	last := time_ms()
 	while sent < n {
 		k := 0
-		if t != 0 { k = __http_tls(3, t, fd, p + sent, n - sent) } else { k = __os_send_nb(fd, p + sent, n - sent) }
+		if t != 0 { k = __http_tls(3, t, fd, p + sent, n - sent) } else { k = __os_send_nb(fd, p + sent, min(n - sent, 262144)) }
 		if k == -2 {
 			if time_ms() - last > __HTTP_READ_MS || __http_over(__ld(core + 128)) { return false }
 			__os_poll_fd(fd, true, 250)

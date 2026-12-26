@@ -1,0 +1,162 @@
+// A thread that has ended leaves its system thread to the next `spawn` (std/prelude_threads.lych, "system threads that
+// wait"). Nothing of the old thread may be there.
+
+import "std/fs"
+
+fn nothing(n int) { }
+
+fn deep(n int) int {
+	if n == 0 { return 0 }
+	return deep(n - 1) + 1
+}
+
+fn endless(n int) int { return endless(n + 1) + 1 }
+
+struct Job { n int  out chan str }
+
+fn seeded(j Job) {
+	random_seed(7)
+	send(j.out, "${random(1 << 50)}")
+}
+
+fn unseeded(j Job) { send(j.out, "${random(1 << 50)}") }
+
+fn failing(j Job) {
+	a := attempt(() => endless(0)) catch e { len(e) }
+	list := make([]int, 100, j.n)
+	b := attempt(() => list[j.n + 100]) catch e { -1 }
+	send(j.out, "${a > 0} ${b} ${deep(5000)}")
+}
+
+fn parent(j Job) {
+	// These may end after this one.
+	for i in 0..3 { spawn(nothing, i) }
+	t := spawn(child, j)
+	if j.n % 2 == 0 { wait(t) }
+}
+
+fn child(j Job) {
+	words := make(map[str]int)
+	for i in 0..200 { words["w${i}"] = i + j.n }
+	sum := 0
+	for _, v in words { sum += v }
+	send(j.out, str(sum - 200 * j.n))
+}
+
+fn answers(f fn(Job), n int) []str {
+	out := make(chan str, 4)
+	ts := []
+	for i in 0..n { append(ts, spawn(f, Job{n: i, out: out})) }
+	got := []
+	for _ in 0..n { append(got, recv(out) or "") }
+	for t in ts { wait(t) }
+	return got
+}
+
+test "random numbers start anew" {
+	assert answers(seeded, 1) == answers(seeded, 1)
+	first := answers(seeded, 1)[0]
+	for _ in 0..20 { assert answers(unseeded, 1)[0] != first }
+	a := answers(unseeded, 1)[0]
+	assert a != answers(unseeded, 1)[0]
+}
+
+test "after errors and a full stack" {
+	for _ in 0..5 { assert answers(failing, 4) == make([]str, 4, "true -1 5000") }
+}
+
+test "more at once than wait for the next, and threads that start threads" {
+	for n in [1, 5, 60] { assert answers(child, n) == make([]str, n, "19900") }
+	for _ in 0..20 { assert answers(parent, 7) == make([]str, 7, "19900") }
+}
+
+test "each number of a thread is good for one wait" {
+	for _ in 0..200 {
+		t := spawn(nothing, 1)
+		wait(t)
+		assert contains(attempt(() => wait_for(t)) catch e { e }, "not a running thread")
+	}
+}
+
+fn wait_for(t int) str {
+	wait(t)
+	return ""
+}
+
+fn threads() int {
+	for l in lines(read_file("/proc/self/status") or "Threads: 1") {
+		if starts_with(l, "Threads:") { return parse_int(trim(l[8..])) or 0 }
+	}
+	return 0
+}
+
+test "they end when nobody wants them" {
+	assert len(answers(child, 30)) == 30
+	sleep(100)
+	assert threads() <= 17
+	sleep(1500)
+	assert threads() == 1
+	assert answers(child, 2) == ["19900", "19900"]
+}
+
+// Work of several kinds on threads that take each other's places, checked by what comes back. On ARM64 an answer that is
+// seen before the end of its thread would show here.
+struct Tree { n int  name str  kids []Tree  m map[str]int }
+
+struct Task { n int  kind int  out chan Tree }
+
+fn tree(n int, d int) Tree {
+	v := Tree{n: n, name: "v${n}", kids: [], m: {"k${n}": n}}
+	if d > 0 { for i in 0..3 { append(v.kids, tree(n + i, d - 1)) } }
+	return v
+}
+
+fn leaf(n int) Tree { return Tree{n: n, name: "", kids: [], m: {}} }
+
+fn count(v Tree) int {
+	t := v.n + len(v.name) + (v.m["k${v.n}"] or -1000)
+	for k in v.kids { t += count(k) }
+	return t
+}
+
+fn work(j Task) {
+	if j.kind == 0 { send(j.out, tree(j.n, 3)) }
+	if j.kind == 1 {
+		t := 0
+		for x in make([]int, 40000, j.n) { t += x }
+		send(j.out, leaf(t / 40000))
+	}
+	if j.kind == 2 {
+		e := attempt(() => endless(0)) catch e { len(e) }
+		send(j.out, leaf(int(e > 0) * j.n))
+	}
+	if j.kind == 3 {
+		for i in 0..3 { spawn(nothing, i) }
+		t := spawn(work, Task{n: j.n, kind: 0, out: j.out})
+		if j.n & 1 == 0 { wait(t) }
+	}
+}
+
+test "many rounds with pauses" {
+	x := 1
+	for r in 0..150 {
+		js := []
+		ts := []
+		x = (x * 1103515245 + 12345) & 0x7FFFFFFF
+		for i in 0..(x >> 10) % 24 + 1 {
+			x = (x * 1103515245 + 12345) & 0x7FFFFFFF
+			kind := (x >> 9) % 4
+			if kind == 2 && r % 8 != 0 { kind = 1 }
+			j := Task{n: r + i, kind: kind, out: make(chan Tree, 1)}
+			append(js, j)
+			t := spawn(work, j)
+			if i % 3 != 0 { append(ts, t) }
+		}
+		for j in js {
+			got := count(recv(j.out)?)
+			if j.kind == 0 || j.kind == 3 { assert got == count(tree(j.n, 3)) } else { assert got == j.n - 1000 }
+		}
+		for t in ts { wait(t) }
+		sleep((x >> 12) % 3)
+	}
+}

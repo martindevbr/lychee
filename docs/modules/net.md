@@ -82,7 +82,7 @@ The certificate of the server is always checked: a valid chain to an authority t
 
 `net_tls` is for protocols that begin in plain text (STARTTLS of mail, the SSLRequest of PostgreSQL). It refuses to start when bytes are left that nobody has read: somebody on the way can add words behind the last plain answer, which the program would later take for words of the server. The name to give is the one the program was told to connect to, not one that the server sent.
 
-Linux speaks TLS 1.3 only (as for https, [LINUX.md](../LINUX.md)), Windows also TLS 1.2. Client certificates, a TLS server side and ALPN are not offered. Names in certificates cover DNS names and IPv4 addresses.
+Both systems speak TLS 1.3 and 1.2, Linux only the ciphers of 1.2 that are still sound (as for https, [LINUX.md](../LINUX.md)). Client certificates, a TLS server side and ALPN are not offered. Names in certificates cover DNS names and IPv4 addresses.
 
 ## Limits
 

@@ -1,0 +1,77 @@
+// Values that an operation takes straight from memory: a field, an element, a stack slot.
+
+struct Pt {
+	x float
+	y float
+	n int
+}
+
+fn kept(v int) int {
+	if v == 123456789 { println("never") }
+	return v
+}
+
+fn four(p Pt, q Pt, k float) []float {
+	return [k + p.x, k - p.y, k * q.x, k / q.y, p.x + k, p.y - k, q.x * k, q.y / k, p.x - q.x, p.y / q.y]
+}
+
+test "floats of fields on both sides of each operation" {
+	xs := four(Pt{x: 1.5, y: 2.5}, Pt{x: 4.0, y: 8.0}, 2.0)
+	assert xs == [3.5, -0.5, 8.0, 0.25, 3.5, 0.5, 8.0, 4.0, -2.5, 0.3125]
+}
+
+fn walk(xs []float, at []int) float {
+	t := 1.0
+	for i in 0..len(xs) {
+		t = t * xs[i] - xs[at[i]]
+		t = xs[at[i]] - t
+		t = t / xs[i]
+	}
+	return t
+}
+
+test "elements by an index that is read as well" {
+	assert walk([2.0, 4.0, 0.5], [2, 0, 1]) == 14.5
+}
+
+fn many(xs []float) float {
+	a := xs[0] * 2.0
+	b := xs[1] * 3.0
+	c := xs[2] * 5.0
+	d := xs[3] * 7.0
+	e := a + b
+	f := c + d
+	g := a - c
+	h := b - d
+	i := a * d
+	j := b * c
+	k := a + d
+	l := b + c
+	m := a - b
+	n := c - d
+	o := e * f
+	p := g * h
+	q := i - j
+	r := k * l
+	s := m * n
+	return (a - s) + (b - r) * (c - q) + (d - p) * (e - o) + (f - n) * (g - m) + (h - l) * (i - k) + j / o + p / q + r / s + e / f + g / h
+}
+
+test "more floats at once than there are registers" {
+	// Exact: the same with Python.
+	assert many([1.0, 2.0, 4.0, 8.0]) == 458428.6348538012
+}
+
+fn products(xs []int, ys []int) int {
+	t := 0
+	for i in 0..len(xs) { t += xs[i] * ys[i] }
+	return t
+}
+
+test "products of ints in memory, and one that does not fit" {
+	assert products([3, -5, kept(7)], [11, 13, -17]) == 33 - 65 - 119
+	p := Pt{n: 1 << 40}
+	assert kept(3) * p.n == 3298534883328
+	assert contains(error_of(attempt(() => { println(products([1, 1 << 40], [5, 1 << 23])) })) or "", "overflow")
+	assert contains(error_of(attempt(() => { println(kept(-(1 << 30)) * p.n) })) or "", "overflow")
+}

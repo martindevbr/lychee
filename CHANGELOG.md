@@ -6,6 +6,27 @@ Each release on GitHub takes its notes from the section of its version here. Bef
 
 New:
 
+- On Linux, https, `wss://` and std/net also reach servers that speak only TLS 1.2 (ECDHE with AES-GCM or ChaCha20-Poly1305), and P-384 key exchange works. An incomplete certificate chain names the missing certificate and its address.
+- A key of a map may be a struct of plain fields, an enum without values, a bool or a byte: `seen[Cell{x: 1, y: 2}] = true`.
+- ESP32-S3: `spawn`, channels, `select` and `wait` use both cores. Tried in the simulator only.
+- Libraries in Lychee (`build --lib`) also for Linux on ARM64.
+
+Faster:
+
+- `spawn` and `wait` take about a microsecond when a thread has just ended, instead of 85: the next one takes over its system thread.
+- Small structs, optionals and enums that stay in their function live in registers: code with small vectors is up to 5 times as fast.
+- Float code with many constants keeps what it computes in float registers.
+- A struct of numbers that replaces another in a field or a list uses its memory when nothing else holds it.
+
+Repaired:
+
+- Linux: a program begun with `start()` in a thread is no longer killed when that thread ends.
+- The editor showed an enum of another file with a number of the compiler behind its name.
+
+## 0.46.0
+
+New:
+
 - `parallel for` and `parallel_map`: loops on all processors without copies; the compiler refuses data races. Sums of floats are the same on any number of processors.
 - `lychee build --target android` makes a signed Android app of a program with `std/ui` or `std/js`, about 45 KB for a small one, without the Android SDK or Java. Its name, picture, colour, files and internet access are `app` lines in `lychee.mod`; by default it has no permissions. Tried on emulators, not on a phone; `lychee spec android` has the rest.
 - Programs for Linux (x86-64 and ARM64) call C libraries with `extern "libx.so.1" fn ...`, with glibc or musl. One declaration may name the library of each system. Programs without `extern` stay static. `f32` works in `extern` declarations and in the callbacks they take.
@@ -31,6 +52,9 @@ Changed:
 Corrected:
 
 - `std/web`: two servers that started together for the first time could each make a key for sessions, and a key that could not be read was replaced.
+- `std/ws` on Windows no longer ends a connection over a slow line while a large message is still arriving.
+- `std/fs` refuses names with a zero byte, which used to open another file.
+- `lychee dev` keeps a `.wasm` beside a page that it did not write.
 - Chips: the watchdogs of the boot code are really turned off on the ESP32-C3.
 
 ## 0.45.0

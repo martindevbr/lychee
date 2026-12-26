@@ -1,0 +1,50 @@
+// Maps whose keys are structs and enums, between threads.
+
+struct Cell {
+	x int
+	y int
+}
+
+struct Name {
+	first str
+	id int
+	last str
+}
+
+enum Side { Left, Right, Up }
+
+fn work(from chan map[Name][]int, out chan map[Name][]int) {
+	m := recv(from) catch e { return }
+	for n, xs in m { append(xs, len(n.first)) }
+	m[Name{first: "new", id: 0, last: ""}] = []
+	send(out, m)
+}
+
+test "through channels" {
+	to := make(chan map[Name][]int, 1)
+	out := make(chan map[Name][]int, 1)
+	spawn(work, to, out)
+	m := {Name{first: "abc", id: 1, last: "a text of some length"}: [1], Name{first: "gone", id: 1, last: ""}: [2]}
+	delete(m, Name{first: "gone", id: 1, last: ""})
+	send(to, m)
+	got := recv(out) or {}
+	assert len(m) == 1 && len(got) == 2
+	assert got[Name{first: "abc", id: 1, last: "a text of some length"}] == [1, 3]
+}
+
+test "in turns of a parallel loop" {
+	m := make(map[Cell]int)
+	for i in 0..5000 { m[Cell{x: i, y: i % 10}] = i }
+	delete(m, Cell{x: 17, y: 7})
+	out := make([]int, 5000)
+	parallel for i in 0..5000 {
+		mine := {Cell{x: i, y: 0}: i}
+		s := m[Cell{x: i, y: i % 10}] or -1
+		out[i] = s + mine[Cell{x: i, y: 0}]
+	}
+	assert out[4999] == 9998 && out[17] == 16 && sum(out) == 4999 * 5000 - 18
+	per := make([]map[Side]int, 0)
+	for i in 0..200 { append(per, {}) }
+	parallel for i in 0..200 { per[i] = {Up: i} }
+	assert per[150][Up] == 150
+}

@@ -10,6 +10,26 @@ fn scale(xs []float, k float) {
 	for i in 0..len(xs) { xs[i] = xs[i] * k }
 }
 
+// On all processors, in the memory of the caller.
+fn waves(xs []float) {
+	parallel for i in 0..len(xs) {
+		x := xs[i]
+		for k in 0..40 { x = x * 0.5 + float(k) }
+		xs[i] = x
+	}
+}
+
+// Each number from the next one of another list, which may be the same memory further on.
+fn shifted(out []float, xs []float) {
+	parallel for i in 0..len(out) { out[i] = xs[i] + 1.0 }
+}
+
+// A turn that fails.
+fn waves_bad(xs []float, at int) float {
+	parallel for i in 0..len(xs) { xs[i] = 1.0 / float(1 / (i - at) * 0 + 1) }
+	return 1.0
+}
+
 // Grows its list: what stands in it from then on is not the caller's.
 fn grown(xs []int, m int) []int {
 	for i in 0..m { append(xs, i) }
@@ -61,3 +81,12 @@ fn flip(f Flags) Flags { return Flags{a: f.b, b: f.a} }
 fn cut() Point { return Point{name: "a\0b"} }
 
 fn made(n int) []float { return map(make([]int, n, 0), x => 0.5) }
+
+// Reads that a compiler would like to do once, before the loop, and vectors: wrong when the lists overlap.
+fn mixed(out []int, xs []int) int {
+	a := xs[2]
+	out[2] = 1000
+	for i in 0..len(out) { out[i] = xs[i] + 1 }
+	for i in 0..len(out) { out[i] = xs[0] + i }
+	return xs[2] * 7 + a
+}

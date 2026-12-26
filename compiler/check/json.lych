@@ -190,6 +190,10 @@ fn json_check(c Ck, t int, pos int) bool {
 		if b.what == "" { return false }
 		msg := "cannot convert ${key} to JSON"
 		if b.inside { msg = "${msg}: ${b.what}" }
+		if find(b.what, "map[") >= 0 {
+			error(c, pos, "E012", msg, "JSON has only texts as names: give it a list of structs, with the key in a field")
+			return false
+		}
 		error(c, pos, "E012", msg, "JSON holds int, float, bool, byte, str, lists, maps with str or int keys, optionals, structs and enums; leave the other values out of the type")
 		return false
 	}
@@ -201,7 +205,10 @@ fn json_bad(c Ck, t int, seen []str) ?JsonBad {
 	tt := c.tt
 	if t == tree.TY_INT || t == tree.TY_FLOAT || t == tree.TY_BOOL || t == tree.TY_BYTE || t == tree.TY_STR || t == tree.TY_ERR { return none }
 	if tree.tt_is_list(tt, t) || tree.tt_is_opt(tt, t) { return json_bad(c, tt.a[t], seen) }
-	if tree.tt_is_map(tt, t) { return json_bad(c, tt.b[t], seen) }
+	if tree.tt_is_map(tt, t) {
+		if !key_simple(tt.a[t]) && tt.a[t] != tree.TY_ERR { return JsonBad{what: show(c, t), inside: len(seen) > 0} }
+		return json_bad(c, tt.b[t], seen)
+	}
 	if tree.tt_is_named(tt, t) {
 		n := tt.name[t]
 		if contains(seen, n) || is_dyn(c, t) { return none }

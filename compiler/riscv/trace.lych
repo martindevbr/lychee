@@ -37,6 +37,7 @@ fn table(p back.Prog, codes []Code, order []int, starts []int, code_at int, shif
 	// Places of traps name files too, also those of functions that were built into others. A file of the library that the
 	// program cannot come to has no name.
 	reached := make([]bool, len(p.cx.prog.files))
+	threads := used_in(p.cx, "__os_thread")
 	for i, f in p.cx.prog.funcs {
 		if p.cx.live[i] { reached[f.file] = true }
 	}
@@ -44,7 +45,9 @@ fn table(p back.Prog, codes []Code, order []int, starts []int, code_at int, shif
 	nameless := len(out)
 	rt_text(out, "")
 	for f, name in p.cx.prog.files {
-		if p.cx.prog.trusted[f] && !reached[f] && !contains(used, f) {
+		// Other files call that one behind __has_threads(), which is false without them.
+		gone := !reached[f] || !threads && name == "std/os_chip_threads"
+		if p.cx.prog.trusted[f] && gone && !contains(used, f) {
 			append(files, nameless)
 			continue
 		}

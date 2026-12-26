@@ -186,6 +186,22 @@ A call of `__trap` never returns, and lowering ends the way through the function
 
 What is not done: no removal of count operations across calls, and no range information across calls (`fib(n - 1) + fib(n - 2)` keeps its check).
 
+### Objects in registers
+
+`objects` (`compiler/opt/objects.lych`), in the rounds before the passes for loops, takes small objects apart that never leave their function: vectors, results of two or three values, optionals and enums that are looked at where they are made. Each field gets a register, the object itself becomes the constant 1 so that comparisons with `none` stay, and nothing is allocated, counted or freed.
+
+- **Groups.** Names that copies connect are one group. It stays in memory when any of its names goes into a call, a list, another object or a return, is a parameter, or is read or written at a place that is not a fixed word among the first 8.
+- **One place and one write of each name:** all names share the registers, so a write through one is seen through the others.
+- **Several places or writes** (`p = add(p, v)` in a loop, a value from either way of an `if`): each name has registers of its own and a copy copies them. That is only right while no field is written after the block that makes the object, or before a copy of it exists; such groups stay in memory otherwise.
+- **Counted fields** (texts, lists): only with one place, one write and no second count. The release of the object becomes one of each counted field.
+- **Copies for its sake.** A function of size up to 40 is copied into a loop, and one of up to 24 anywhere, when an object goes away by that: it returns only new ones, or only looks at a parameter, and nothing else keeps that object in memory. A caller grows by at most 300 for this. Not on ESP32 chips, nor in what a web page loads.
+
+Limits: 400 new registers in a function. The interpreter runs without the pass, so comparing with it finds its mistakes; `tests/tools/fuzz_objects.lych` does so against the pass turned off, WebAssembly and chips. `live_objects()` counts fewer objects than without it.
+
+### The memory of the old object
+
+`p.v = add(p.v, a)` makes an object, stores it in the field and releases the one that was there. `renew` (`compiler/opt/renew.lych`), once every function is finished, writes into the old one instead when nothing else holds it. One comparison of its header with the one that the new object would get says so: the same type and class, a count of one, not static, and in a helper of a `parallel for` one of its own. Otherwise, in a cold block, all is as before. The new values are written after everything that is still read, since that may be the old object: `p.v = V{x: p.v.y, y: p.v.x}`. A check in between that may stop the program comes before the question. Only for structs of up to 5 words without counted fields, made and stored in one block. `LYCHEE_OPT=renew` turns it off.
+
 ### One look before a loop
 
 `guards` gives an inner loop that counts up a second copy without the checks that one look before it settles. For `t += a[i * n + k] * b[k * n + j]` with `k` from 0 to `n`:
@@ -248,6 +264,8 @@ A `Release` is not a call for the allocator. Its common path is a decrement and 
 
 **Float registers.** Results and operands of float operations, and their copies, get a home among xmm2 to xmm15 when they are not live across a call or a system call; xmm0 and xmm1 are scratch registers. Lychee code keeps no xmm register across a call, so there is nothing to save. A release does not count as a call: its slow path runs `__free`, which has no float code and must stay that way. Any instruction may read or write such a value, through a scratch register as for one on the stack, so floats still travel to calls and into objects as bit patterns.
 
+When all of them are taken, the values in one register that weigh least for the length they cover go to the stack, or the new value itself if it weighs less. Without this the constants of a loop filled the registers at its start and everything that it computed went through general registers.
+
 ## The emitter (`compiler/x64/x64.lych`)
 
 One emitter serves both systems. Only the file writers and the system layer of the standard library differ.
@@ -268,7 +286,7 @@ One emitter serves both systems. Only the file writers and the system layer of t
 
 **Recover points.** `__guard(rec, f, a)` pushes the callee-saved registers and `rec`, stores `rsp` in `rec`, and calls `f(a)`; `__unwind(rec)` restores `rsp` from `rec`, pops the registers and returns 0 from `__guard` with `rec[8] = 1`. `__try` of the prelude wraps them; `http_serve` runs each request through it.
 
-**Memory operands.** A 64-bit load whose only use is the next instruction becomes a memory operand of that instruction when it is an add, subtract, and, or, xor or a comparison: `cmp rdx, [rbx]`, `add rcx, [rbx+rdx*8+16]`.
+**Memory operands.** A 64-bit load that only the next instruction reads becomes a memory operand of that instruction when it is an add, subtract, multiplication, and, or, xor, a comparison, or + - * / of floats: `cmp rdx, [rbx]`, `add rcx, [rbx+rdx*8+16]`, `subsd xmm3, [rsi]`. So does a float that lives in a stack slot.
 
 **Fixed registers.** Arguments, results, `rep movsb`, `rep stosb` and `syscall` need values in given registers. The emitter performs these as parallel moves and breaks cycles with `xchg`.
 
@@ -318,6 +336,8 @@ Reserving a register cost one of the eight callee-saved registers: the hot map l
 
 **Threads.** A thread record in shared memory holds the function, the packed argument, the globals block and the inherited values. Windows starts it with `CreateThread` at `__thread_entry`, and `wait` uses `WaitForSingleObject`. Linux maps an 8 MB stack with a guard page and calls `clone` with `CLONE_VM | CLONE_FS | CLONE_FILES | CLONE_SIGHAND | CLONE_THREAD | CLONE_SYSVSEM | CLONE_PARENT_SETTID | CLONE_CHILD_CLEARTID`; the kernel clears the thread id in the record when the thread has ended and wakes the futex `wait` sleeps on. A thread that ends returns all the pages of its heap to the system.
 
+**System threads are used again** (`std/prelude_berths.lych`). When a thread has ended, up to 16 system threads wait half a second for the next `spawn`, which hands its record over instead of asking the system. The heap goes and the block of globals is cleared in between. Both sides look at a word for some microseconds before they sleep, unless there is only one processor. An empty thread, `spawn` and `wait` together, went from 88 to 0.4 microseconds on Windows and from 85 to 1.1 on Linux under WSL; one that fills a list of 1000 numbers from about 117 to 20. This is off where a library of somebody else may keep something for a system thread (calls of DLLs or C libraries), in libraries, and with `profile` and `record`.
+
 **Copies.** `spawn` and `send` pack a value into a byte buffer of the sending thread, guided by a type descriptor and a layout string with the type id of every struct and enum the value can contain (the checker writes the layouts without ids, as `EK::Layouts`, because instances of generic types and the environments of function literals are numbered only after the check; the code generator fills them in), then copy it into a message block of shared memory. The receiver builds new objects in its own heap from the message (`__unpack`) and frees the block. Channel cores, messages, thread records and globals blocks come from a small allocator with power-of-two classes under one lock (`__salloc`). A channel value is a counted object of its thread (type id 3, which moved the first struct id to 4) that points at the shared core; the core counts the channel objects of all threads with `lock xadd` and is freed with the last one. Locks and conditions are `SRWLOCK` and `CONDITION_VARIABLE` on Windows and futex words on Linux.
 
 **Parallel loops.** `parallel for` becomes a function of a block of turns and a call of `__par_run` (`compiler/check/parallel.lych` shows the form, `std/prelude_parallel.lych` runs it).
@@ -365,7 +385,11 @@ A library is the same code as a program with other ways in (`load.LIB`). `compil
 
 **Faults.** On Windows a vectored handler, on Linux one for `SIGSEGV` and `SIGBUS` with a stack of its own where the thread has none. Both look at the address of the code first: only a fault in the library's own code becomes an error, and only while the thread has the library's globals; all others go to who was there before. A stack that runs full inside a C function is therefore the host's matter. So that it seldom does, the piece of code for a call of C touches the stack some way down first, page after page, so that none that guards its end is passed over (four pages on Linux, one on Windows).
 
-**Lists of numbers** are lent (`__lib_lend`). A list is an object with the address of its elements, so for the time of a call that address is the caller's, and nothing is copied. Three things follow. The library holds a count of its own, so that the object cannot be freed with a foreign buffer. `__grow`, the only place that gives a buffer back while the list lives, asks `__lib_moves` first, which copies the elements to memory of ours; that line is only in libraries (`compiler/load/target.lych`). And `__lib_back` empties the list when the call ends, by an error too: a function literal that kept it finds no elements and not somebody's old memory. Loops over vectors compare addresses before they start, so two arguments may overlap. Structs are copied both ways; the texts of a result stand behind the structs in one block, which goes back at once.
+**ARM64** needs no place for the globals: x28 is a register that a function of C keeps, so a way in sets it and puts back what the host had there (`compiler/arm64/lib.lych`). In the handler for faults it still has the value of the place of the fault, which is how the library knows its own threads.
+
+**A fork** of the host leaves the child with one thread. What `pthread_atfork` calls there (`__lib_child`) forgets the pool of `parallel for`, whose helpers are gone, and frees the lock of the process block.
+
+**Lists of numbers** are lent (`__lib_lend`). A list is an object with the address of its elements, so for the time of a call that address is the caller's, and nothing is copied. Three things follow. The library holds a count of its own, so that the object cannot be freed with a foreign buffer. `__grow`, the only place that gives a buffer back while the list lives, asks `__lib_moves` first, which copies the elements to memory of ours; that line is only in libraries (`compiler/load/target.lych`). And `__lib_back` empties the list when the call ends, by an error too: a function literal that kept it finds no elements and not somebody's old memory. Loops over vectors compare addresses before they start, so two arguments may overlap; a `parallel for`, which knows only whether two lists are the same object, runs on one thread in a call with such arguments (`__par_in`). Structs are copied both ways; the texts of a result stand behind the structs in one block, which goes back at once.
 
 **Results** come from `malloc`, or the heap of the process on Windows, not from the heap of the thread: the caller may free them on another thread, or after this one has ended. An error in a callback cannot unwind through the frames of C, so C gets 0, and the error waits for the end of the export.
 
@@ -639,6 +663,7 @@ Measured on the same desktop, Linux as WSL 2, each process on one core, taking t
 - **`"${a} ${b} ${i}"` is one call**, `__cat3` or `__cat7` of the prelude, which gets the texts and the ints as they are (`check.te_concat` in `compiler/check/values.lych`). It adds up the lengths, makes the text once and stores the parts from the last to the first, a short one as the word that ends where the part does. There is no text for each int and none in between. A longer chain goes in steps of seven parts.
 - **A part of a text of up to 7 bytes** is one load, one shift and one store (`__part`), and `split` at one byte finds all the separators of a word at once.
 - **Maps.** A place of the table holds the number of the entry in its lower half and the upper half of the hash in its upper half. A key is looked at only when that half agrees, a table grows and closes gaps without the keys, and a key of up to 7 bytes is hashed and compared as one word. Int keys are multiplied by an odd number that differs from run to run, and the highest bits of the product give the place; the number is chosen so that keys that follow each other spread evenly, and a map that finds a key more than 200 places from its own takes another one.
+- **Maps with structs as keys.** Any key but an int or a text is taken apart into words, and the map holds the words of all keys one after the other, no objects. `compiler/check/key_types.lych` writes the search anew for each form of a key (`__map_at_ii` for two numbers, `__map_at_is` for a number and a text), so it compares registers. `compiler/check/keyed.lych` runs over the checked program: it hands the fields of `m[Cell{x: a, y: b}]` to the search instead of making the struct, takes a variable apart that is only a key and its fields, and turns `m[k] += v` into one search and a store. The hash multiplies each half of a word by a random number of its own and adds the products; for any two keys that somebody chooses, the chance that the upper halves of the sums agree is 1 in 2^32. A text in a key goes in by its hash as a text, and that promise ends there. What works for all forms is in `std/prelude_keys.lych`; without such a map `__keyed()` is false, and nothing of it is in the program.
 - **`__free`** gives a text in a block of 64 bytes back without a further call, and frees the parts of structs by turns of a loop instead of calls inside calls (`__free_parts`): dropping a chain of a million structs ended the program with a stack overflow. Links that are lists still recurse.
 - **Blocks and copies of up to 256 bytes** are cleared and copied word by word; starting `rep stosb` or `rep movsb` costs about as much as 30 words. Lists of words that grow are not cleared at all.
 - **Sorting texts** (`sort_strs`, and `sort_by` with a key that is a text) goes by words of eight bytes, highest byte first, with the radix sort of ints; only texts with the same word are looked at again, from the next one on.
@@ -752,6 +777,18 @@ Then come inputs for each way that a condition can go (`proof/cover.lych` counts
 The two forms are made ready before the first input (`mc_code`): constants stand in registers behind the others, so an operand is one look into a list. On one thread a loop over words takes about 1.3 ms and one over bytes 1.6, a third less than in 0.35.0; with threads `docs/bench/linalg.lych`, 70 such loops, builds in 0.08 s, where 0.35.0 took 0.2. To change something here and see that it finds what it found: hash every input, the end of both runs and the verdict, before and after, over the suites and with faults planted in the passes.
 
 It is a test and not a proof in the strict sense, and a fault that needs a rare input can pass. How often was measured with faults left in or planted in the passes. With the two faults of the pass over bytes in 0.33.0 (an int taken for a byte, or for a flag), 1,884 programs of `fuzz_loops_free.lych` had 377 wrong results without the check and none with it; earlier runs over other programs let 1 of 200 to 400 through, each time for a reason that is mended now. With 16 other faults, one at a time, the random tests had 253 wrong loops without the check and 2 with it.
+
+### Small vectors
+
+`docs/bench/vectors.lych` of the comparisons repository, with a struct of three floats and functions such as `add` and `dot`; nanoseconds of a step, best of 15, Windows, the machine had other work:
+
+| Program | Before | Objects in registers | And old memory used again | Rust |
+|---|---|---|---|---|
+| Sphere tracer | 51.6 | 10.7 | 10.7 | 11.4 |
+| Springs between 100 balls | 49.0 | 27.8 | 8.1 | 4.2 |
+| Five bodies | 54.0 | 54.0 | 54.0 | 28.2 |
+
+The springs still ask three times in a turn whether an old object may be used, and reach each vector through an address, where Rust has it inside the ball. For five bodies Rust knows their number, takes the loops apart and computes two values with one instruction.
 
 ### Loops over bytes
 

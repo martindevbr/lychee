@@ -4,10 +4,7 @@
 import "../tree"
 
 fn map_key(c Ck, keys tree.TE) bool {
-	k := c.tt.a[keys.ty]
-	if k == tree.TY_INT || k == tree.TY_STR { return true }
-	error(c, keys.pos, "E014", "map keys must be int or str, not ${show(c, k)}", "use `map[str]V` or `map[int]V`")
-	return false
+	return key_type_ok(c, c.tt.a[keys.ty], keys.pos)
 }
 
 // A map literal: a call of `__map_of` with the list of keys and the list of values. The types

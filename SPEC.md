@@ -65,7 +65,7 @@ test "parse" {
 - Structs, lists and maps are references: `b := a` is the same one, also for structs. `xs[a..b]` is a copy.
 - `m[k]` without the key stops the program, as an index out of range, a division by zero, an int overflow and a failed `assert` do (exit code 2). Write `m[k] or 0`, `if v := m[k] { }`, `has(m, k)`.
 - `s[i]` and `'a'` are bytes, and text takes a byte as its number: `t += chr(s[i])`. For long texts `push(buf, s)` on a `[]byte`, then `str(buf)`. `"${x}"` takes any value: floats as `1.0`, an optional text with quotes.
-- Maps keep the order of insertion. `==` compares lists and structs by content.
+- Maps keep the order of insertion. A key is an int, a str or a struct of such fields: `seen[Cell{x: 1, y: 2}] = true`. `==` compares lists and structs by content.
 - There are no globals but `const`, and one result per function: return a struct. `if` and `match` give no value.
 - Types: `int float byte bool str []T map[K]V ?T chan T fn(int) str`; generic `fn first[T](xs []T) ?T`, `struct Pair[A, B] { a A  b B }`.
 
@@ -341,7 +341,7 @@ An answer bit by bit (events, the words of a model): `c := make(chan str, 100)`,
 
 Port 0 takes a free port; `http_port()?` returns it once the server, running on another thread, accepts connections.
 
-An error that leaves a handler answers 500 and goes to stderr; so does a runtime error, and the server goes on. After `http_serve` has ended, `db_close(db)`.
+`n := http_body[Note](req)?` reads JSON or a form into a struct and `http_query[Search](req)?` the query; what does not fit answers 400 naming the field. `fail http_error(404, "no such note")` answers that status with `{"error": ...}`. Any other error that leaves a handler answers 500 and goes to stderr; so does a runtime error, and the server goes on. After `http_serve` has ended, `db_close(db)`.
 
 ### std/db
 

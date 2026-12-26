@@ -59,6 +59,11 @@ struct Opts {
 	floats bool
 	// ints of more than 32 bits stay in registers over a loop (hold)
 	ints bool
+	// objects that stay in their function live in registers
+	objects bool
+	// a new object takes the memory of the one whose place it gets
+	renew bool
+	shapes Shapes
 	sum_run int
 	// the function that ir.IB_FMA stands for, or -1
 	fma int
@@ -69,7 +74,7 @@ struct Opts {
 }
 
 fn op_all(on bool) Opts {
-	return Opts{consts: on, copies: on, dce: on, rc: on, inline: on, strength: on, divide: on, addr: on, peep: on, early: on, ranges: on, reuse: on, thread: on, guards: on, states: on, strides: on, unroll: on, select: on, sums: on, vectors: false, check: Check{on: on}, bytes: false, floats: false, ints: false, sum_run: -1, fma: -1, rounds: 3, limit: INLINE_LIMIT}
+	return Opts{consts: on, copies: on, dce: on, rc: on, inline: on, strength: on, divide: on, addr: on, peep: on, early: on, ranges: on, reuse: on, thread: on, guards: on, states: on, strides: on, unroll: on, select: on, sums: on, vectors: false, check: Check{on: on}, bytes: false, floats: false, ints: false, objects: on, renew: on, shapes: Shapes{news: [], types: [], first: 0, bits: [], copies: false}, sum_run: -1, fma: -1, rounds: 3, limit: INLINE_LIMIT}
 }
 
 // The passes to run for a value of LYCHEE_OPT: "0" turns every pass off, otherwise it is a
@@ -102,6 +107,8 @@ fn opts(text str) Opts {
 		if n == "proof" { o.check.on = false }
 		if n == "+proof" { o.check.says = true }
 		if n == "floats" { o.floats = false }
+		if n == "objects" { o.objects = false }
+		if n == "renew" { o.renew = false }
 	}
 	return o
 }
@@ -153,6 +160,7 @@ fn run_noted(funcs []?ir.Func, o Opts, copies Copies) {
 	if o.fma >= 0 { op_fma(funcs, o.fma) }
 	inlinable := make([]bool, len(funcs))
 	quiet := make([]bool, len(funcs))
+	o.shapes.bits = make([]int, len(funcs))
 	for i in postorder(funcs) {
 		if f := funcs[i] {
 			if o.reuse { mark_quiet(f, quiet) }
@@ -171,14 +179,18 @@ fn run_noted(funcs []?ir.Func, o Opts, copies Copies) {
 			}
 			inlinable[i] = o.inline && !recursive && cost <= o.limit
 			quiet[i] = is_quiet(f)
+			// Shorter ones are copied into their callers anyway.
+			if o.inline && !recursive && !inlinable[i] { _object_bits(f, i, o.shapes, cost) }
 		}
 	}
 	// At the end, since it makes functions longer and copies of them would cost more.
 	if o.sum_run < 0 && !o.vectors && !o.bytes && !o.floats && !o.states && !o.strides && !o.unroll { return }
 	for n, of in funcs {
 		if f := of {
+			renewed := o.renew && renew(f, o.shapes)
+			if renewed { cleanup(f) }
 			if !any(f.blocks, b => b.depth > 0) { continue }
-			_loop_forms(f, n, o, WORDS, o.sum_run >= 0 && !f.plain && sums(f, o.sum_run))
+			_loop_forms(f, n, o, WORDS, (o.sum_run >= 0 && !f.plain && sums(f, o.sum_run)) || renewed)
 		}
 	}
 	unproven(funcs, o)
@@ -291,6 +303,14 @@ fn exit_releases(funcs []?ir.Func, entry int, main int) {
 fn optimize(f ir.Func, o Opts, funcs []?ir.Func, inlinable []bool, copies Copies) {
 	cleanup(f)
 	if o.inline && inline(f, funcs, inlinable, copies) { cleanup(f) }
+	if o.inline {
+		for _ in 0..2 {
+			also := _wanted_objects(f, funcs, o.shapes)
+			if len(also) == 0 { break }
+			inline_also(f, funcs, inlinable, also, copies)
+			cleanup(f)
+		}
+	}
 	_simplify_clean(f, o)
 }
 
@@ -300,19 +320,23 @@ fn simplify(f ir.Func, o Opts) {
 	_simplify_clean(f, o)
 }
 
-fn _simplify_clean(f ir.Func, o Opts) {
-	rounds_left := true
+// Copies, constants and what nobody reads, until nothing changes. True when that may not be the end.
+fn _settled(f ir.Func, o Opts) bool {
 	for _ in 0..4 {
 		found := propagated(f, o.consts, o.copies)
-		if !(o.dce && dce(f)) && found == 0 {
-			rounds_left = false
-			break
-		}
+		if !(o.dce && dce(f)) && found == 0 { return false }
 		// Joined blocks show copies to each other.
-		if !cleanup(f) && found < 2 {
-			rounds_left = false
-			break
-		}
+		if !cleanup(f) && found < 2 { return false }
+	}
+	return true
+}
+
+fn _simplify_clean(f ir.Func, o Opts) {
+	rounds_left := _settled(f, o)
+	// An object may have held another.
+	for _ in 0..3 {
+		if !objects(f, o.shapes, o.rc) { break }
+		rounds_left = _settled(f, o)
 	}
 	if o.thread && thread(f) {
 		propagate(f, o.consts, o.copies)

@@ -1,0 +1,157 @@
+// Core library: system threads that wait for the next `spawn`.
+//
+// To start a thread and to end it costs the system 50 to 100 microseconds. So the one below a thread that has ended
+// waits a moment for the next: a berth. It keeps its stack and the block of its globals, which is cleared; all else of the
+// old thread is gone before `wait` comes back. A berth that nobody takes for half a second ends.
+//
+// The record of a berth is one of a thread for the system layer (+24 the globals, +64 the process block, +80 to +96 its own), and has
+//   +0 the record of the thread that it runs, 0 while it waits  +8 16  +16 the next that waits, or has ended
+//   +32 a condition on which it sleeps  +40 1 while it sleeps  +48 for the system layer  +72 how often it looks before
+//   +112 the shelf (__shelf), which stays
+// The record of a thread on a berth has 16 in +8, and
+//   +80 0, 2 when somebody sleeps until its end, 1 after it  +88 a condition for that
+// __BERTH_LOCK is for all of this, in the process block; then the first berth that waits, how many do, and the first that has ended.
+
+// At most so many wait. 0 where threads cannot share a system thread (compiler/load/target.lych).
+const __BERTHS = 16
+const __BERTH_LOCK = 3328
+const __BERTH_FREE = 3336
+const __BERTH_COUNT = 3344
+const __BERTH_GONE = 3352
+const __BERTH_MS = 500
+// Where the process block has the programs begun with start(), for os_linux_run.lych.
+const __BERTH_KIDS = 3360
+
+// Runs the thread of record t on a berth that waits, or on a new one.
+fn __berth_start(t int) {
+	__st(t + 8, __ld(t + 8) | 16)
+	p := __proc
+	__os_lock(p + __BERTH_LOCK)
+	s := __ld(p + __BERTH_FREE)
+	if s != 0 {
+		__st(p + __BERTH_FREE, __ld(s + 16))
+		__st(p + __BERTH_COUNT, __ld(p + __BERTH_COUNT) - 1)
+		__set_shared(s, t)
+		if __ld(s + 40) != 0 { __os_wake(s + 32) }
+	}
+	gone := __ld(p + __BERTH_GONE)
+	__st(p + __BERTH_GONE, 0)
+	__os_unlock(p + __BERTH_LOCK)
+	while gone != 0 {
+		next := __ld(gone + 16)
+		__thread_block_free(gone)
+		gone = next
+	}
+	if s != 0 { return }
+	s = __salloc(112 + __SHELVES * 16)
+	__st(s, t)
+	__st(s + 8, 16)
+	__st(s + 24, __thread_block())
+	__st(s + 64, p)
+	if __os_cpus() > 1 { __st(s + 72, 2000) }
+	if !__os_thread(s) { __trap("the system cannot start another thread", "") }
+}
+
+fn __thread_block_free(t int) {
+	__os_join(t)
+	__sfree(__ld(t + 24))
+	__sfree(t)
+}
+
+// A system thread: runs one thread after the other.
+fn __berth_run(s int) {
+	while true {
+		t := __ld(s)
+		__me = t
+		__shelf = s + 112
+		__thread_run(t)
+		if !__berth_next(s, t) { return }
+		__threads = 1
+		if __pages() {
+			__hp = __ld(s + 24) + __gsize()
+			__hend = __hp + __seed()
+		}
+	}
+}
+
+// Says that thread t has ended, and waits for another. False when the berth is to end.
+fn __berth_next(s int, t int) bool {
+	keep := __os_rest(s)
+	p := __ld(s + 64)
+	__os_lock(p + __BERTH_LOCK)
+	// Linux ends a program when the system thread that started it ends. So that one stays until then.
+	keep = keep && (__ld(p + __BERTH_COUNT) < __BERTHS || (__has_started() && __os_busy(s)))
+	__st(s, 0)
+	if keep {
+		__st(s + 16, __ld(p + __BERTH_FREE))
+		__st(p + __BERTH_FREE, s)
+		__st(p + __BERTH_COUNT, __ld(p + __BERTH_COUNT) + 1)
+	} else {
+		__st(s + 16, __ld(p + __BERTH_GONE))
+		__st(p + __BERTH_GONE, s)
+	}
+	__os_unlock(p + __BERTH_LOCK)
+	if !keep { __shelves_clear() }
+	// Whoever waits frees the record as soon as he sees this, or, when he sleeps, once he has the lock.
+	looks := __ld(s + 72)
+	if __cas(t + 80, 0, 1) != 0 {
+		// That takes the system a while, and then there may be the next thread. Without this, both would sleep each time.
+		looks *= 5
+		__os_lock(p + __BERTH_LOCK)
+		__st(t + 80, 1)
+		__os_wake_all(t + 88)
+		__os_unlock(p + __BERTH_LOCK)
+	}
+	if !keep { return false }
+	__fill(__ld(s + 24), __gsize() + __seed(), 0)
+	__proc = p
+	// From here on it touches no global, so that the next thread finds them all clear.
+	for _ in 0..looks {
+		if __get_shared(s) != 0 { break }
+		__pause()
+	}
+	__os_lock(p + __BERTH_LOCK)
+	ms := __BERTH_MS
+	while __ld(s) == 0 {
+		__st(s + 40, 1)
+		more := __os_doze(s, p + __BERTH_LOCK, ms)
+		__st(s + 40, 0)
+		if more || __ld(s) != 0 { continue }
+		if __has_started() && __os_busy(s) {
+			ms = 5000
+			continue
+		}
+		at := p + __BERTH_FREE
+		while __ld(at) != s { at = __ld(at) + 16 }
+		__st(at, __ld(s + 16))
+		__st(p + __BERTH_COUNT, __ld(p + __BERTH_COUNT) - 1)
+		__st(s + 16, __ld(p + __BERTH_GONE))
+		__st(p + __BERTH_GONE, s)
+		keep = false
+		break
+	}
+	__os_unlock(p + __BERTH_LOCK)
+	if !keep {
+		__proc = p
+		__shelf = s + 112
+		__shelves_clear()
+	}
+	return keep
+}
+
+// Waits until thread t has ended.
+fn __berth_wait(t int) {
+	if __looks == 0 { __looks_start() }
+	if __looks > 0 {
+		for _ in 0..2000 {
+			if __get_shared(t + 80) == 1 { return }
+			__pause()
+		}
+	}
+	p := __proc
+	__os_lock(p + __BERTH_LOCK)
+	if __cas(t + 80, 0, 2) == 0 {
+		while __ld(t + 80) == 2 { __os_cond_wait(t + 88, p + __BERTH_LOCK) }
+	}
+	__os_unlock(p + __BERTH_LOCK)
+}

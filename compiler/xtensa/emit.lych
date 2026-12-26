@@ -413,7 +413,7 @@ fn inst(e riscv.Emit, i riscv.Inst) {
 	} else if op == riscv.LF || op == riscv.XT_GLOBALS {
 		kind := 1
 		if op == riscv.XT_GLOBALS { kind = 2 }
-		lit(e, dest(e, i.d), kind, i.x)
+		if kind == 2 && e.h.threads { put(e.out, rur(dest(e, i.d))) } else { lit(e, dest(e, i.d), kind, i.x) }
 		done(e, i.d)
 	} else if op == riscv.CALL {
 		call(e, i)

@@ -509,6 +509,16 @@ fn __os_join(t int) {
 	__close_handle(__ld(t + 80))
 }
 
+// Whether a thread that has ended may leave its system thread to the next one: not where DLLs may keep something for it.
+fn __os_keeps() bool { return !__calls_dlls() }
+
+// Whether this one is fit for that: not with much of its stack in memory.
+fn __os_rest(s int) bool { return __sp() - __stack_limit() < 262144 }
+fn __os_guard_berth(s int) { __os_guard(false) }
+
+// Waits on the condition of s, at +32, for ms at most; false when they are over.
+fn __os_doze(s int, lock int, ms int) bool { return __cv_sleep(s + 32, lock, ms, 0) != 0 }
+
 fn __os_ended(t int) bool { return __wait_handle(__ld(t + 80), 0) == 0 }
 
 fn __os_thread_end(t int) {

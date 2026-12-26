@@ -6,6 +6,7 @@ import "std/tls13"
 import "std/http_open"
 import "std/http_pieces"
 import "std/http_serve"
+import "std/http_typed"
 import "std/http_tls"
 import "std/http_conn"
 import "std/http_upload"
@@ -144,7 +145,7 @@ fn __send_all(conn int, data str) {
 	sent := 0
 	n := len(data)
 	while sent < n {
-		k := __os_send(conn, __buf(__addr(data)) + sent, n - sent)
+		k := __os_send(conn, __buf(__addr(data)) + sent, min(n - sent, 262144))
 		if k <= 0 { return }
 		sent += k
 	}

@@ -89,6 +89,8 @@ fn changed(mode int, name str, src str) str {
 	if mode & TEST != 0 && name == "prelude" { src = watched(src) }
 	if mode & PROFILE != 0 { src = sampled(name, src) }
 	if mode & (RECORD + REPLAY) != 0 { src = _puts(src, _repeated(name)) }
+	// These know a thread by its system thread, or outlive what it runs.
+	if mode & (PROFILE + RECORD + REPLAY + LIB + CLIB) != 0 && name == "prelude_berths" { src = _puts(src, ["const __BERTHS = 16\n", "const __BERTHS = 0\n"]) }
 	// The interpreter keeps the calls of a thread elsewhere: a thousand stacks of 8 MB would fill its memory.
 	if mode & REPLAY != 0 && name == "os_linux" { src = _puts(src, ["\tsize := 8388608\n", "\tsize := 65536\n"]) }
 	if mode & RECORD != 0 && src != "" { src = _puts(src, _recorded(name)) }
@@ -108,7 +110,7 @@ fn _with_c(name str) []str {
 	return [
 		"\t__syscall(231, code, 0, 0, 0, 0, 0)\n", "\t__clib_exit(code)\n",
 		thread, "${thread}\tif t != 0 { return __clib_thread(t) }\n",
-		"\t__exit_thread(__ld(t + 88), __ld(t + 96))\n", "\t__clib_thread_end(t)\n",
+		"\tif __has_started() { __outlive(t, true) }\n\t__exit_thread(base, size)\n", "\t__clib_thread_end(t)\n",
 		fault, "${fault}\t__clib_fault(uc)\n",
 	]
 }
@@ -264,9 +266,14 @@ fn of(mode int) Target {
 		native := "or build a native program with `--target windows` or `--target linux`"
 		s3 := mode & 256 != 0
 		name := "esp32c3"
-		if s3 { name = "esp32s3" }
-		return Target{name: name, system: "the ${upper(name[..5])}-${upper(name[5..])}", layer: ["os_chip", "os_chip_${name[5..]}", "os_chip_heap", "os_chip_trap", "os_chip_text", "os_chip_math", "os_chip_float", "os_chip_lacks"], tls: "tls_wasm", prefix: "__chip_", replaces: _CHIP, js: false, chip: true, dlls: false, lacks: [
-			Lack{what: "threads", fix: "do the work in one loop, with time_ms() to see what is due, ${native}", funcs: ["__os_thread"]},
+		// The ESP32-C3 has one processor, and std/os_chip_threads.lych is for two.
+		lonely := ["__os_thread"]
+		if s3 {
+			name = "esp32s3"
+			lonely = []
+		}
+		return Target{name: name, system: "the ${upper(name[..5])}-${upper(name[5..])}", layer: ["os_chip", "os_chip_${name[5..]}", "os_chip_heap", "os_chip_trap", "os_chip_text", "os_chip_math", "os_chip_float", "os_chip_lacks", "os_chip_threads"], tls: "tls_wasm", prefix: "__chip_", replaces: _CHIP, js: false, chip: true, dlls: false, lacks: [
+			Lack{what: "threads", fix: "do the work in one loop, with time_ms() to see what is due, use an ESP32-S3, ${native}", funcs: lonely},
 			Lack{what: "other programs", fix: "do the work in this program, ${native}", funcs: ["__os_run", "__os_spawn", "__os_wait", "__os_kill", "__os_proc_start", "__os_proc_wait", "__os_proc_use", "__os_proc_stop", "__os_proc_born"]},
 			Lack{what: "the memory of a machine", fix: "use a size that fits the chip, ${native}", funcs: ["__os_memory_now"]},
 			Lack{what: "files", fix: "keep the data in a constant, or send it over the serial port with println, ${native}", funcs: ["__os_open", "__os_open_excl", "__os_create", "__os_exists", "__os_delete", "__os_mkdir", "__os_dir", "__os_is_dir", "__os_rmdir", "__os_full", "__os_chmod", "__os_rename", "__os_file_info", "__os_file_lock", "__os_kind", "__os_mode", "__os_place", "__os_copy_into", "__os_delete_tree", "__os_mkdir_private"]},

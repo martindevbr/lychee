@@ -92,6 +92,14 @@ fn closed(port int) ! {
 		assert starts_with(asked(port, path, "evil.example:${port}", "")?, "HTTP/1.1 403")
 		assert starts_with(asked(port, path, "localhost.evil.example", socket)?, "HTTP/1.1 403")
 		assert !starts_with(asked(port, path, "localhost:${port}", "")?, "HTTP/1.1 403")
+		assert starts_with(asked(port, path, "localhost:${port}", "Host: evil.example\r\n")?, "HTTP/1.1 403")
+		assert starts_with(asked(port, path, "evil.example", "host : localhost\r\n")?, "HTTP/1.1 403")
+	}
+	for host in ["localhost:80@evil.example", "localhost:80:80", "[::1].evil.example", "[::1]@evil.example:80", "[::1", "[::2]", ""] {
+		assert starts_with(asked(port, "/", host, "")?, "HTTP/1.1 403")
+	}
+	for host in ["[::1]", "[::1]:${port}", "LOCALHOST", "app.localhost:${port}", "127.0.0.1:"] {
+		assert !starts_with(asked(port, "/", host, "")?, "HTTP/1.1 403")
 	}
 }
 
@@ -106,7 +114,14 @@ fn pages(lychee str, left str) ! {
 	bad := waited_long(lychee, app)?
 	assert bad.code == 1 && contains(bad.out, "app.js") && contains(bad.out, "rename it") && read_file(js)? == "mine()\n"
 	assert !is_dir(left)
+	// The same for a module without a loader.
 	delete_file(js)?
+	wasm := path_join(dir, "app.wasm")
+	write_file(wasm, "mine")?
+	sleep(1000)
+	bad = waited(lychee, app)?
+	assert bad.code == 1 && contains(bad.out, "app.wasm") && contains(bad.out, "rename it") && read_file(wasm)? == "mine" && !file_exists(js)
+	delete_file(wasm)?
 	sleep(1000)
 	good := waited(lychee, app)?
 	assert good.code == 0 && contains(read_file(js)?, "WebAssembly")
