@@ -247,6 +247,8 @@ Firmware for a microcontroller: `lychee build --target esp32s3 main.lych` (or `e
 
 `import "std/chip"`: `pin_out(pin)`, `pin_in(pin, pull_up)`, `pin_set(pin, on)`, `pin_get(pin) bool`, `rgb_led(pin, r, g, b)` (0 to 255), `time_us() int`, `reg_read(addr) int`, `reg_write(addr, v)`. When `main` ends the chip stops, so a device goes on in `while true { ... }`. The compiler checks pins, buses and memory (E053): name the board with `chip_board("cardputer")`, a pin with two jobs on purpose with `pin_allow(pin)`.
 
+`lychee flash main.lych` writes a program into the chip on a serial port and starts it; `--monitor` then shows what it prints (alone: `lychee monitor`) until it ends or for `--for 10` seconds.
+
 ### std/bus
 
 `b := i2c_open(sda, scl, hz)?` on a chip or `i2c_open_dev("/dev/i2c-1")?`, `i2c_scan(b)?`, `i2c_write(b, addr, bytes)?`, `i2c_read(b, addr, n)?`, `i2c_ask(b, addr, bytes, n)?`; `s := spi_open(sck, mosi, miso, cs, hz)?`, `spi_send(s, bytes)?`, `spi_move(s, bytes)?`. Without the device: `t := tape_read(text)?`, `i2c_replay(t)`, `tape_end(t)?`; the text: `t := tape_new()`, `i2c_record(b, t)`, `tape_text(t)`. Drivers: std/bmi270, std/st7789.
@@ -487,6 +489,10 @@ l := net_listen(port)?  net_accept(l)?
 u := udp_open(0)?  udp_send(u, host, port, s)?  udp_recv(u, ms)?.data
 put_u32(buf, v)  get_u32(s, at)
 ```
+
+### std/serial
+
+`import "std/serial"`: `serial_ports()` (`.name .usb .text .number`), `p := serial_open("COM3", 115200)?` (or `"/dev/ttyUSB0"`, or a USB id `"10c4:ea60"`), then as std/net: `serial_write(p, data)?`, `serial_read_line(p)?`, `serial_read(p, n)?`, `serial_read_some(p)?`, `serial_wait(p, ms)? bool`, `serial_timeout(p, ms)?` (30000 at first), `serial_close(p)`. Also `serial_lines(p, dtr, rts)?`, `serial_speed(p, n)?`, `serial_clear(p)?`.
 
 ### std/math
 
