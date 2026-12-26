@@ -162,8 +162,8 @@ fn __sort_by_Decimal[T](xs []T, key fn(T) Decimal) {
 
 fn __cmp_Decimal(a Decimal, b Decimal) int { return dec_cmp(a, b) }
 
-// For the sums of std/db (std/db_decimal): a and b together, or a when b is no number.
-fn __decimal_plus(a str, b str) str {
+// For the sums of std/db, in place of __db_plus (std/db_group): a and b together, or a when b is no number.
+fn __db_plus__exact(a str, b str) str {
 	x := __decimal_read(b) or return a
 	return dec_text(dec_add(dec(a), x))
 }

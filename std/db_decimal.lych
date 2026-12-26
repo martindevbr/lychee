@@ -127,7 +127,7 @@ fn __db_group_add__exact(g DbGroups, name str, v str) {
 		append(g.counts, 0)
 	}
 	g.counts[i] += 1
-	if v != "" { g.names[2 * i + 1] = __decimal_plus(g.names[2 * i + 1], v) }
+	if v != "" { g.names[2 * i + 1] = __db_together(g.names[2 * i + 1], v) }
 }
 
 fn __db_group_rows__exact(g DbGroups) []map[str]str {
@@ -160,7 +160,7 @@ fn __db_one_number(q Query) bool { return q.min != none && q.min == q.max && __d
 // 100.00 as 100. A number with an exponent stays itself.
 fn __db_same(v str) str {
 	if v == "" || contains(v, "e") || (!contains(v, ".") && v[0] != '-') || __db_number(v) == none { return v }
-	return __decimal_plus("0", v)
+	return __db_together("0", v)
 }
 
 // The rows with this number in an index, in the order of their ids. A whole number lies there as one, and behind the
