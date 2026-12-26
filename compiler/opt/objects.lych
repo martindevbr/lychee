@@ -14,6 +14,8 @@ struct Shapes {
 	// goes away by that. OB_GIVES: it returns new objects only. From OB_TAKES on a bit for each
 	// parameter that is an object it only looks at.
 	bits []int
+	// Functions are copied so that more objects stay: not where room for code is short.
+	copies bool
 }
 
 const OB_WANTS = 1
@@ -26,8 +28,8 @@ const _REGISTERS = 400
 
 // Largest size (op_cost) of a function that is copied for the sake of an object, and how much a
 // function may grow by such copies.
-const WANTS_LIMIT = 70
-const WANTS_ROOM = 900
+const WANTS_LIMIT = 40
+const WANTS_ROOM = 300
 
 // The registers of a function that hold only objects made in it, in groups that copies connect.
 struct Group {
@@ -106,8 +108,8 @@ fn _refuse(g Group, v int) {
 // parameter that it only looks at as harmless.
 fn _groups(f ir.Func, s Shapes, calls bool) Group {
 	g := Group{empty: true, on: [], up: [], bad: [], makes: [], often: [], retained: [], late: [], words: [], counted: []}
-	made := []ir.Inst{}
-	copies := []ir.Inst{}
+	made := make([]ir.Inst, 0)
+	copies := make([]ir.Inst, 0)
 	for b in f.blocks {
 		for i in b.insts {
 			if i.op == ir.IR_CALL {
@@ -176,8 +178,7 @@ fn _uses(f ir.Func, s Shapes, calls bool, g Group) {
 					young[d] = b + 1
 				} else if calls && op == ir.IR_CALL && i.x >= 0 && s.bits[i.x] & OB_GIVES != 0 {
 					g.makes[t] += 1
-				} else if op == ir.IR_MOV && (i.a == 0 || (ir.is_reg(i.a) && g.on[ir.num(i.a)])) {
-				} else {
+				} else if op == ir.IR_MOV && (i.a == 0 || (ir.is_reg(i.a) && g.on[ir.num(i.a)])) { } else {
 					g.bad[t] = true
 				}
 			}
@@ -260,11 +261,20 @@ fn _field(x _Taking, v int, word int) int {
 	return x.first[v] + word
 }
 
-// Takes objects apart. True when there was one.
-fn objects(f ir.Func, s Shapes) bool {
+// Whether only a second reference keeps an object of some group with counted fields in memory.
+fn _counts_left(g Group) bool {
+	for v, on in g.on {
+		if on && g.up[v] == v && g.retained[v] && g.counted[v] != 0 && !g.bad[v] { return true }
+	}
+	return false
+}
+
+// Takes objects apart. True when there was one. With `counts`, references that cancel out go first.
+fn objects(f ir.Func, s Shapes, counts bool) bool {
 	if len(s.news) == 0 { return false }
 	g := _groups(f, s, false)
 	if g.empty { return false }
+	if counts && _counts_left(g) && rc(f) { g = _groups(f, s, false) }
 	x := _Taking{f: f, g: g, first: make([]int, f.nv, -1), one: make([]bool, f.nv)}
 	n := f.nv
 	some := false
@@ -321,7 +331,7 @@ fn _is_on(g Group, v int) bool {
 // so that comparisons with 0 stay as they are.
 fn _taken(x _Taking, insts []ir.Inst) []ir.Inst {
 	g := x.g
-	out := []ir.Inst{}
+	out := make([]ir.Inst, 0)
 	for k, i in insts {
 		op := i.op
 		if op == ir.IR_CALL && i.d >= 0 && g.on[i.d] {
@@ -384,7 +394,7 @@ fn _filled(x _Taking, insts []ir.Inst, k int, w int) bool {
 
 // Fills in what callers need to know of function n, which is finished.
 fn _object_bits(f ir.Func, n int, s Shapes, cost int) {
-	if len(s.news) == 0 || cost > WANTS_LIMIT { return }
+	if len(s.news) == 0 || !s.copies || cost > WANTS_LIMIT { return }
 	bits := OB_WANTS
 	g := _groups(f, s, true)
 	gives := len(g.on) > 0
@@ -419,7 +429,7 @@ fn _object_bits(f ir.Func, n int, s Shapes, cost int) {
 // The calls in f that are to be replaced by a copy because an object then stays in f: its result, or an
 // argument. Each as block << 32 | index; empty when there are none.
 fn _wanted_objects(f ir.Func, funcs []?ir.Func, s Shapes) []int {
-	out := []int{}
+	out := make([]int, 0)
 	room := WANTS_ROOM
 	if len(s.news) == 0 || !any(f.blocks, b => any(b.insts, i => i.op == ir.IR_CALL && i.x >= 0 && s.bits[i.x] & OB_WANTS != 0)) { return out }
 	g := _groups(f, s, true)

@@ -76,7 +76,7 @@ fn optimize(cx lower.Cx, lowered []?ir.Func, linux bool) Prog {
 	o.ints = o.floats
 	if o.sums { o.sum_run = cx.index["__sum_run"] or -1 }
 	if o.floats { o.fma = cx.index["__fma_soft"] or -1 }
-	if o.objects { o.shapes = shapes(cx) }
+	if o.objects { o.shapes = shapes(cx, true) }
 	if o.check.on && !o.check.says && !contains(off, "threads") && cpus() > 1 { o.check.judges = proof.judges(min(cpus() - 1, 4)) }
 	plain_judge(p)
 	opt.run_noted(p.funcs, o, p.copies)
@@ -88,8 +88,8 @@ fn optimize(cx lower.Cx, lowered []?ir.Func, linux bool) Prog {
 }
 
 // What the pass that takes objects apart knows of the program.
-fn shapes(cx lower.Cx) opt.Shapes {
-	return opt.Shapes{news: cx.alloc[..], types: lower.type_table(cx), first: lower.FIRST_TID, bits: []}
+fn shapes(cx lower.Cx, copies bool) opt.Shapes {
+	return opt.Shapes{news: cx.alloc[..], types: lower.type_table(cx), first: lower.FIRST_TID, bits: [], copies: copies}
 }
 
 // The compiler is compiled by the compiler that it holds. The package that compares each loop with its form
