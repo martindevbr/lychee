@@ -347,3 +347,26 @@ test "what a turn pushes out of a list stays until no helper can hold on to it" 
 		assert live_objects() - before < 20000
 	})?
 }
+
+struct Named {
+	n int
+	name str
+}
+
+test "a loop in a turn reads what all turns see" {
+	watched("a loop in a turn reads what all turns see", () => {
+		xs := [3, 1, 4, 1, 5]
+		all := [Named{n: 1, name: "a"}, Named{n: 2, name: "b"}]
+		out := make([]str, 200)
+		w := len(xs)
+		parallel for i in 0..200 {
+			mine := [Named{name: ""}, Named{name: ""}]
+			u := 0
+			parallel for k in 0..2 { mine[k] = Named{n: all[k].n * i, name: all[1 - k].name + str(i)} }
+			parallel for k in 0..w { u += xs[k] * w + i }
+			mine[0].n += u
+			out[i] = "${mine[0].n}${mine[1].name}"
+		}
+		for i in 0..200 { assert out[i] == "${i + 14 * 5 + 5 * i}a${i}" }
+	})?
+}

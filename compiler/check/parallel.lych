@@ -28,6 +28,9 @@ struct Turns {
 	// the function made of it
 	name str
 	lists []str
+	// the values that the function captured, and those that the turns put into their lists (apart_flow.lych)
+	names []str
+	puts []str
 	// where to report, when the loop stands in the library
 	site int
 	site_file int
@@ -255,7 +258,7 @@ fn _run(c Ck, b Body, f tree.TE, pos int) tree.TS {
 	owned := lists[..]
 	for x in b.sums { append(owned, "#parts_${x.name}") }
 	if b.leaves != 0 { append(owned, "#ended", "#value") }
-	turns := Turns{name: made.name, lists: owned, site: -1, site_file: 0}
+	turns := Turns{name: made.name, lists: owned, names: [], puts: [], site: -1, site_file: 0}
 	if c.redirect_pos >= 0 {
 		turns.site = c.redirect_pos
 		turns.site_file = c.redirect_file
@@ -267,6 +270,7 @@ fn _run(c Ck, b Body, f tree.TE, pos int) tree.TS {
 	alone := te_int(0, pos)
 	names := []
 	if len(vals) > 0 { names = c.new_structs[len(c.new_structs) - 1].fields[1..] }
+	turns.names = names
 	for i, n in names {
 		if !contains(lists, n) { continue }
 		for j, v in vals {
