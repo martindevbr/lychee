@@ -6,9 +6,10 @@ One line per file, from the first comment of each. [ARCHITECTURE.md](ARCHITECTUR
 
 | `compiler/` | Lines | What it is |
 |---|---|---|
-| arm64/arm64 | 300 | Intermediate form to ARM64 machine code, for Linux |
+| arm64/arm64 | 320 | Intermediate form to ARM64 machine code, for Linux |
 | arm64/asm | 420 | Encoding of ARM64 (AArch64) instructions, 4 bytes each, and the registers of that processor for the allocator |
 | arm64/chacha | 180 | ARM64 machine code for ChaCha20 with vectors, and for Poly1305 with numbers of 64 bits |
+| arm64/clib | 300 | C libraries on ARM64: calls of C functions, the ways in for callbacks, and the start of a program that has the C library |
 | arm64/crypto | 440 | ARM64 machine code for std/crypto and std/hash with the instructions for AES, for products of polynomials and for SHA-256 |
 | arm64/emit | 320 | The state of the ARM64 emitter of a function, and where its values are: registers, stack slots, memory |
 | arm64/func | 290 | An ARM64 function as a whole: its frame, the code out of line, calls |
@@ -138,7 +139,7 @@ One line per file, from the first comment of each. [ARCHITECTURE.md](ARCHITECTUR
 | load/parse | 60 | Part of load: the parse of each file, which one command or the language server keeps for the next program |
 | load/pkg | 600 | Packages: libraries kept in git repositories |
 | load/std_files | 320 | The standard library inside the compiler: each file of std/ as it is when the compiler is built |
-| load/target | 290 | What the compiler knows about each system it builds for, besides the code generator itself. docs/BACKEND.md, "Adding a target", says what a new one must supply |
+| load/target | 310 | What the compiler knows about each system it builds for, besides the code generator itself. docs/BACKEND.md, "Adding a target", says what a new one must supply |
 | lower/borrow | 430 | Which references need no count of their own |
 | lower/call | 360 | Lowers calls and intrinsics |
 | lower/cycles | 530 | Which types of a program can form cycles of references, so that only these pay for finding them |
@@ -157,8 +158,9 @@ One line per file, from the first comment of each. [ARCHITECTURE.md](ARCHITECTUR
 | lsp_tests | 160 | Tests of the language server written in Lychee: positions, parsing that goes on after errors, what the checker records, and the answers about a small document |
 | lyc | 20 | The Lychee compiler written in Lychee |
 | native/bytes | 120 | Machine code while it is written, for x86-64 and ARM64: its bytes, labels, and the places to fill in |
+| native/c_table | 40 | What the back ends share for programs that call C libraries: the table that the start reads, and the list of the ways in |
 | native/elf | 140 | Writes a static Linux x86-64 executable (ELF64) directly, without a linker |
-| native/elf_dyn | 260 | Writes the files for Linux that the loader of a C library works on: programs that call C libraries, and shared libraries |
+| native/elf_dyn | 290 | Writes the files for Linux that the loader of a C library works on: programs that call C libraries, and shared libraries |
 | native/func | 90 | A function in machine code, for x86-64 and ARM64: where an operand can be, the code placed after the body, and what an emitter has to know before it starts |
 | native/native | 230 | A whole program in machine code, for x86-64 and ARM64: what a generator collects and the file writers (pe.lych, elf.lych) take |
 | native/pe | 320 | Writes a Windows x86-64 executable (PE32+) directly, without a linker |
@@ -271,8 +273,8 @@ One line per file, from the first comment of each. [ARCHITECTURE.md](ARCHITECTUR
 | wasm_tests | 390 | Tests of the WebAssembly back end |
 | x64/arith | 410 | Machine code of arithmetic: checked, integer, division, floats |
 | x64/asm | 330 | Encoding of x86-64 instructions, labels and jumps |
-| x64/callback | 90 | What stands between the system and a function of the program that it calls: the ways in for callbacks |
-| x64/clib | 350 | Calls of C functions through a piece of code of their own, which turns the convention of Lychee functions into that of the system; and the start of a ... |
+| x64/callback | 80 | What stands between the system and a function of the program that it calls: the ways in for callbacks |
+| x64/clib | 320 | Calls of C functions through a piece of code of their own, which turns the convention of Lychee functions into that of the system; and the start of a ... |
 | x64/crypto_code | 1110 | Written by tools/gen_stubs.py; do not edit |
 | x64/func | 420 | A function as a whole: prologue, epilogue, early returns, the code out of line, calls |
 | x64/inst | 390 | Instructions of the intermediate form to machine code |
@@ -426,8 +428,8 @@ One line per file, from the first comment of each. [ARCHITECTURE.md](ARCHITECTUR
 | os_chip_trap | 200 | The report of errors on a chip: the message, the line and the calls, sent to the serial port |
 | os_lib | 270 | Libraries made of Lychee (`lychee build --lib`): what stands between the program that loads one and its functions |
 | os_linux | 430 | Operating system layer for Linux x86-64 |
-| os_linux_arm64 | 170 | Operating system layer for Linux on ARM64: what differs from x86-64 |
-| os_linux_clib | 300 | Programs for Linux that call C libraries: the loader is found, the libraries are opened, threads are made as C makes them |
+| os_linux_arm64 | 180 | Operating system layer for Linux on ARM64: what differs from x86-64 |
+| os_linux_clib | 310 | Programs for Linux that call C libraries: the loader is found, the libraries are opened, threads are made as C makes them |
 | os_linux_files | 490 | Operating system layer for Linux: files |
 | os_linux_lib | 120 | Libraries made of Lychee, for Linux: threads of the host, faults, the environment |
 | os_linux_net | 580 | Operating system layer for Linux: sockets, for std/http and its client |

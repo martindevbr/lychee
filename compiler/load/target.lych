@@ -93,6 +93,7 @@ fn changed(mode int, name str, src str) str {
 	if mode & REPLAY != 0 && name == "os_linux" { src = _puts(src, ["\tsize := 8388608\n", "\tsize := 65536\n"]) }
 	if mode & RECORD != 0 && src != "" { src = _puts(src, _recorded(name)) }
 	if mode & CLIB != 0 && src != "" { src = _puts(src, _with_c(name)) }
+	if mode & CLIB != 0 && mode & ARM != 0 && src != "" { src = _puts(src, _with_c_on_arm(name)) }
 	if mode & LIB != 0 && src != "" { src = _puts(src, _as_library(name)) }
 	return src
 }
@@ -109,6 +110,26 @@ fn _with_c(name str) []str {
 		thread, "${thread}\tif t != 0 { return __clib_thread(t) }\n",
 		"\t__exit_thread(__ld(t + 88), __ld(t + 96))\n", "\t__clib_thread_end(t)\n",
 		fault, "${fault}\t__clib_fault(uc)\n",
+	]
+}
+
+// Where the kernel keeps the state of a thread on ARM64, and what the loaders are called there.
+fn _with_c_on_arm(name str) []str {
+	if name == "os_linux" { return ["__st(act, __ld(__addr(__os_fault)))", "__st(act, __ld(__addr(__c_signal)))"] }
+	if name == "os_linux_arm64" {
+		none_of := "\tif e == 0 {\n\t\t// A function without a frame.\n"
+		return ["\t__arm_link = __ld(uc + 424)\n", "\t__arm_link = __ld(uc + 424)\n\t__clib_fault(uc)\n", none_of, "\tfrom := __arm_from_c(sp, pc)\n\tif from != 0 {\n\t\ttext = __trace(from + 8, __ld(from), false)\n\t} else if e == 0 {\n\t\t// A function without a frame.\n"]
+	}
+	if name != "os_linux_clib" { return [] }
+	return [
+		"name := \"/lib64/ld-linux-x86-64.so.2\"", "name := \"/lib/ld-linux-aarch64.so.1\"",
+		"name = \"/lib/ld-musl-x86_64.so.1\"", "name = \"/lib/ld-musl-aarch64.so.1\"",
+		"(/lib64/ld-linux-x86-64.so.2 or /lib/ld-musl-x86_64.so.1)", "(/lib/ld-linux-aarch64.so.1 or /lib/ld-musl-aarch64.so.1)",
+		"sp := __ld(uc + 160)", "sp := __ld(uc + 432)",
+		"pc := __ld(uc + 168)", "pc := __ld(uc + 440)",
+		"to := __ld(uc + 216)", "to := __ld(uc + 176)",
+		// Behind the registers for floats the kernel puts the word that says what kind of fault it was.
+		"if __ld(uc + 192) & 2 != 0 {", "if __ld(uc + 992) & 0xFFFFFFFF == 0x45535201 && __ld(uc + 1000) & 64 != 0 {",
 	]
 }
 

@@ -318,33 +318,3 @@ fn _sysv_args(a native.Asm, tys []int, to int, stack int) {
 		}
 	}
 }
-
-// The table that __clib_start reads: how many functions, then for each the place of the name of its
-// library, of its own name, both from the start of the table, and its slot.
-fn c_table(g native.Gen) int {
-	out := g.out
-	native.align_bytes(out.consts)
-	at := len(out.consts)
-	rows := []
-	for k, own in out.trusted {
-		if !own { append(rows, k) }
-	}
-	texts := []
-	place := make(map[str]int)
-	base := 8 + 24 * len(rows)
-	native.le(out.consts, len(rows), 8)
-	for k in rows {
-		for s in [out.dlls[k], out.syms[k]] {
-			if !has(place, s) {
-				place[s] = base + len(texts)
-				push(texts, s)
-				append(texts, 0)
-			}
-			native.le(out.consts, place[s], 8)
-		}
-		native.le(out.consts, k, 8)
-	}
-	push(out.consts, str(texts))
-	native.align_bytes(out.consts)
-	return at
-}

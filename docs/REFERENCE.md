@@ -1184,7 +1184,7 @@ The request body may be up to 16 MB, the request head up to 64 KB with at most 1
 
 ### C libraries
 
-`extern "kernel32.dll" fn Sleep(ms int)` declares a function of a C library: a DLL on Windows, a shared library on Linux for x86-64. A program names both where it runs on both, and a second text is the name of the function in C when the program calls it otherwise:
+`extern "kernel32.dll" fn Sleep(ms int)` declares a function of a C library: a DLL on Windows, a shared library on Linux. A program names both where it runs on both, and a second text is the name of the function in C when the program calls it otherwise:
 
 ```
 extern "winsqlite3.dll|libsqlite3.so.0" "sqlite3_libversion" fn sqlite_version() int
@@ -1197,7 +1197,7 @@ extern "msvcrt.dll|libm.so.6" "pow" fn c_pow(x float, y float) float
 - **A structure** is a `[]byte` or `[]int` with its fields at the places that C gives them; one that is passed as a value of its own, not by its address, cannot be passed.
 - Give texts to functions of Windows whose names end in `W` as UTF-16 with two zero bytes at the end; those in `A` read UTF-8 only while the program keeps the manifest that the compiler writes.
 - **Where a library is looked for.** Beside the program, then where the system looks. On Linux a name with a `/` is a path. All libraries that the program reaches are opened before `main`; when one, or a function in it, is missing, the program says which and ends with code 127.
-- **On Linux** such a program is no longer a file that stands alone: it runs with the C library of the system, glibc or musl, whichever it finds, and its threads are threads of that library. Programs without `extern` stay as they are. The interpreter, `--record` and Linux on ARM64 cannot do it.
+- **On Linux** such a program is no longer a file that stands alone: it runs with the C library of the system, glibc or musl, whichever it finds, and its threads are threads of that library. Programs without `extern` stay as they are. The interpreter and `--record` cannot do it.
 
 **Functions that the system calls.** A parameter may also be a function, for `EnumWindows`, a window procedure, a timer:
 

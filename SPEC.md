@@ -501,7 +501,7 @@ w.limit = 5000  // ms per call
 
 ### extern
 
-`extern "winsqlite3.dll|libsqlite3.so.0" "sqlite3_libversion" fn version() int`: a function of a C library, for Windows and Linux on x86-64; parameters `int float f32 ptr` (`ptr` takes a str, a list or an int) and functions `f fn(int, int) int`, results also `i32 bool`. A C pointer that comes back is an int.
+`extern "winsqlite3.dll|libsqlite3.so.0" "sqlite3_libversion" fn version() int`: a function of a C library, for Windows and Linux; parameters `int float f32 ptr` (`ptr` takes a str, a list or an int) and functions `f fn(int, int) int`, results also `i32 bool`. A C pointer that comes back is an int.
 
 `lychee build --lib fruit.lych` makes `fruit.dll` or, with `--target linux`, `libfruit.so`, with `fruit.h` for C and `fruit_ctypes.py` for Python. It gives every public function of that file; they take and return `int float bool str ?str []byte`. After an error, also of a check, C gets 0 and `fruit_error()` the text; Python an exception. `fruit_free(p)` for texts and bytes that C got.
 

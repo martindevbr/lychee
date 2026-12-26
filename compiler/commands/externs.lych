@@ -21,10 +21,7 @@ fn extern_diags(cx lower.Cx, mode int) []syntax.Diag {
 		fix := "name the library of each system: `extern \"x.dll|libx.so.1\" fn ...`, or put the call behind `if os_name() == \"linux\"`"
 		if linux {
 			fix = "name the library of each system: `extern \"x.dll|libx.so.1\" fn ...`, use the standard library instead, or build with `--target windows`"
-			if mode & load.ARM != 0 {
-				msg = "${msg}Linux on ARM64"
-				fix = "build with `--target linux`: C libraries can be called on x86-64 only"
-			} else if mode & (load.RECORD + load.REPLAY) != 0 {
+			if mode & (load.RECORD + load.REPLAY) != 0 {
 				msg = "a program with the extern function '${check.plain(f.name)}' cannot be recorded"
 				fix = "leave out --record: what a C library does is not seen"
 			} else if !dll { continue } else { msg = "${msg}Linux" }
@@ -33,7 +30,7 @@ fn extern_diags(cx lower.Cx, mode int) []syntax.Diag {
 		}
 		append(diags, syntax.Diag{file: prog.files[f.file], line: tree.pos_line(f.pos), col: tree.pos_col(f.pos), code: "E051", msg: msg, fix: fix})
 		// Once is enough for what holds for all of them.
-		if mode & (load.ARM + load.RECORD + load.REPLAY) != 0 { break }
+		if mode & (load.RECORD + load.REPLAY) != 0 { break }
 	}
 	return diags
 }

@@ -6,17 +6,6 @@ import "../lower"
 import "../native"
 import "../tree"
 
-// The number, in Gen.fn_off, of the way into function f for the system; made on first use.
-fn way_in(g native.Gen, f int, floats int) int {
-	for k, to in g.ways_to {
-		if to == f && g.ways_f32[k] == floats { return g.ways_at + k }
-	}
-	append(g.ways_to, f)
-	append(g.ways_f32, floats)
-	append(g.fn_off, 0)
-	return g.ways_at + len(g.ways_to) - 1
-}
-
 fn callbacks(g native.Gen) {
 	for k, f in g.ways_to {
 		g.fn_off[g.ways_at + k] = len(g.out.code)

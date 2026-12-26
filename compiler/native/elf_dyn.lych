@@ -116,14 +116,46 @@ fn _sections(h []byte, all []_Section) {
 	put(h, 62, len(all), 2)
 }
 
-// The bytes of the file. Uses up what p holds.
+// What differs between processors: the number of the processor in the file, how far apart segments are, the
+// numbers of the two corrections, the size of the code that `start` appends to correct words, and how an address is
+// written into the code, `fill(code, at, address of that place, address wanted)`.
+struct Kind {
+	machine int
+	page int
+	wanted int
+	relative int
+	stub int
+	fill fn([]byte, int, int, int)
+	start fn(Output, int, int, int)
+}
+
+fn _distance(code []byte, at int, from int, to int) { put(code, at, to - (from + 4), 4) }
+
+fn _start(p Output, start int, data_addr int, words int) {
+	relocate(p.code, start, dyn_text(false), words)
+	for at in p.data_at { le(p.code, data_addr + at, 4) }
+	for at in p.code_at { le(p.code, data_addr + at, 4) }
+}
+
+// The bytes of the file for x86-64. Uses up what p holds.
 fn dyn_build(p Output) []byte {
+	return dyn_file(p, Kind{machine: 0x3E, page: EL_PAGE, wanted: 6, relative: 8, stub: EL_STUB, fill: _distance, start: _start})
+}
+
+fn _dyn_segments(shared bool) int {
+	if shared { return 5 }
+	return 7
+}
+
+// Where the code starts, in the file and in memory.
+fn dyn_text(shared bool) int { return (EL_EHDR + _dyn_segments(shared) * EL_PHDR + EL_ALIGN - 1) / EL_ALIGN * EL_ALIGN }
+
+fn dyn_file(p Output, of Kind) []byte {
 	code := p.code
 	data := p.data
 	shared := p.shared != ""
-	segments := 7
-	if shared { segments = 5 }
-	text_off := (EL_EHDR + segments * EL_PHDR + EL_ALIGN - 1) / EL_ALIGN * EL_ALIGN
+	segments := _dyn_segments(shared)
+	text_off := dyn_text(shared)
 	// ---- what the loader reads ----
 	d := _Dyn{names: make([]byte, 1), syms: make([]byte, 24), at: {}}
 	names := []
@@ -151,9 +183,9 @@ fn dyn_build(p Output) []byte {
 	words := 0
 	if !shared { words = len(p.data_at) + len(p.code_at) }
 	size := len(code)
-	if words > 0 { size += EL_STUB + 4 * words }
+	if words > 0 { size += of.stub + 4 * words }
 	const_off := (text_off + size + 15) / 16 * 16
-	const_addr := const_off + EL_PAGE
+	const_addr := const_off + of.page
 	align_bytes(p.consts)
 	sym_at := len(p.consts)
 	hash_at := sym_at + len(d.syms)
@@ -162,7 +194,7 @@ fn dyn_build(p Output) []byte {
 	if shared { rels += len(p.data_at) + len(p.code_at) }
 	str_at := rel_at + 24 * rels
 	data_off := const_off + str_at + len(d.names)
-	data_addr := data_off + 2 * EL_PAGE
+	data_addr := data_off + 2 * of.page
 	align_bytes(data)
 	dyn_at := len(data)
 	dyn := []
@@ -190,15 +222,15 @@ fn dyn_build(p Output) []byte {
 	for k, at in p.fix_at {
 		assert p.fix_kind[k] != IAT
 		base := [data_addr, 0, const_addr, zero_addr][p.fix_kind[k]]
-		put(code, at, base + p.fix_to[k] - (text_off + at + 4), 4)
+		of.fill(code, at, text_off + at, base + p.fix_to[k])
 	}
 	rel := []
-	// R_X86_64_GLOB_DAT and R_X86_64_RELATIVE
-	for k, slot in wants { _relocation(rel, zero_addr + p.slots + 8 * slot, 6, k + 1, 0) }
+	// GLOB_DAT and RELATIVE
+	for k, slot in wants { _relocation(rel, zero_addr + p.slots + 8 * slot, of.wanted, k + 1, 0) }
 	entry := 0
 	if shared {
-		for k, at in p.data_at { _relocation(rel, data_addr + at, 8, 0, word_to(p.data_to[k], data_addr, const_addr)) }
-		for k, at in p.code_at { _relocation(rel, data_addr + at, 8, 0, text_off + p.code_to[k]) }
+		for k, at in p.data_at { _relocation(rel, data_addr + at, of.relative, 0, word_to(p.data_to[k], data_addr, const_addr)) }
+		for k, at in p.code_at { _relocation(rel, data_addr + at, of.relative, 0, text_off + p.code_to[k]) }
 	} else {
 		entry = text_off
 	}
@@ -206,16 +238,14 @@ fn dyn_build(p Output) []byte {
 	if words > 0 {
 		// The words are corrected before the loader is there: what finds it uses some of them.
 		entry = start
-		relocate(code, start, text_off, words)
-		for at in p.data_at { le(code, data_addr + at, 4) }
-		for at in p.code_at { le(code, data_addr + at, 4) }
+		of.start(p, start, data_addr, words)
 	}
 	while len(code) < const_off - text_off { append(code, 0xCC) }
 	// ---- the file ----
 	h := make([]byte, text_off)
 	for k, c in "\x7FELF\x02\x01\x01" { h[k] = c }
 	put(h, 16, 3, 2)
-	put(h, 18, 0x3E, 2)
+	put(h, 18, of.machine, 2)
 	put(h, 20, 1, 4)
 	put(h, 24, entry, 8)
 	put(h, 32, EL_EHDR, 8)
@@ -239,9 +269,9 @@ fn dyn_build(p Output) []byte {
 		segment(h, 1, 7, 4, 0, zero_addr, 0, p.tls, 16)
 		k = 2
 	}
-	segment(h, k, 1, 5, 0, 0, const_off, const_off, EL_PAGE)
-	segment(h, k + 1, 1, 4, const_off, const_addr, data_off - const_off, data_off - const_off, EL_PAGE)
-	segment(h, k + 2, 1, 6, data_off, data_addr, len(data), zero_addr + p.zeros - data_addr, EL_PAGE)
+	segment(h, k, 1, 5, 0, 0, const_off, const_off, of.page)
+	segment(h, k + 1, 1, 4, const_off, const_addr, data_off - const_off, data_off - const_off, of.page)
+	segment(h, k + 2, 1, 6, data_off, data_addr, len(data), zero_addr + p.zeros - data_addr, of.page)
 	// PT_DYNAMIC and PT_GNU_STACK
 	segment(h, k + 3, 2, 6, data_off + dyn_at, data_addr + dyn_at, len(data) - dyn_at, len(data) - dyn_at, 8)
 	segment(h, k + 4, 0x6474E551, 6, 0, 0, 0, 0, 16)

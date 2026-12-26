@@ -343,6 +343,8 @@ A program for Linux makes its own threads and has the FS base for its globals. A
 
 **Faults.** The handler for `SIGSEGV` is installed as always. For an address outside of the program's code, `__clib_fault` finds the file in `/proc/self/maps` and the call that led there on the stack. A stack that runs full inside a library ends the program, also under `attempt`: the library may hold a lock at that moment, and its frames cannot be left.
 
+**On ARM64** (`arm64/clib.lych`) the globals stay where they are, at the address in `x28`: C keeps that register for its caller. But C may hold something else there when it calls the program or when a fault comes, so the thread-local block has one word with the address, and the ways in, among them the handler for faults, read it. It is 0 on a thread of a library. All else is as above, with the names of the loaders there and pages of the size that the kernel tells.
+
 ## Libraries (`build --lib`)
 
 A library is the same code as a program with other ways in (`load.LIB`). `compiler/load/library.lych` lists the public functions of the file and writes a function `__lib_call(k, at)` in Lychee that turns words into values and back. For each export `compiler/x64/lib.lych` writes a piece of code that packs the arguments of C into words on its stack and calls `__lib_enter` (`std/os_lib.lych`); that one finds the state of the thread, runs `__lib_call` under a recover point and puts everything back. A callback comes in by the same way, so it runs on any thread.

@@ -62,7 +62,8 @@ fn __clib_load(sp int, start int) int {
 		p := table + i * 56
 		if __ld(p) & 0xFFFFFFFF == 1 { size = max(size, __ld(p + 16) + __ld(p + 40)) }
 	}
-	size = (size + 4095) & -4096
+	page := __clib_page(sp)
+	size = (size + page - 1) & -page
 	base := __syscall(9, 0, size, 0, 34, -1, 0)
 	if base < 0 { __clib_stop("error: no memory for the loader of the C library\n") }
 	for i in 0..count {
@@ -71,14 +72,14 @@ fn __clib_load(sp int, start int) int {
 		flags := __ld(p) >> 32
 		may := (flags & 4) >> 2 | (flags & 2) | (flags & 1) << 2
 		at := __ld(p + 16)
-		low := at & 4095
+		low := at & (page - 1)
 		from := base + at - low
 		filled := low + __ld(p + 32)
 		full := low + __ld(p + 40)
 		// MAP_PRIVATE | MAP_FIXED
 		if __syscall(9, from, filled, may, 18, fd, __ld(p + 8) - low) < 0 { __clib_stop("error: the loader of the C library cannot be mapped\n") }
 		if full > filled {
-			end := (filled + 4095) & -4096
+			end := (filled + page - 1) & -page
 			// To the end of the page, as the kernel does: glibc 2.36 takes memory from there and expects zeros.
 			if end > filled && flags & 2 != 0 { __fill(from + filled, end - filled, 0) }
 			if full > end { __syscall(9, from + end, full - end, may, 50, -1, 0) }
@@ -86,9 +87,7 @@ fn __clib_load(sp int, start int) int {
 	}
 	entry := base + __ld(head + 24)
 	__syscall(3, fd, 0, 0, 0, 0, 0)
-	p := sp + 16 + __ld(sp) * 8
-	while __ld(p) != 0 { p += 8 }
-	p += 8
+	p := __clib_told(sp)
 	while __ld(p) != 0 {
 		kind := __ld(p)
 		// AT_PHDR, AT_PHNUM, AT_BASE and AT_ENTRY. The first says where this program's own headers are, behind
@@ -103,6 +102,23 @@ fn __clib_load(sp int, start int) int {
 		p += 16
 	}
 	return entry
+}
+
+// Where the list of what the kernel tells begins: behind the arguments and the environment.
+fn __clib_told(sp int) int {
+	p := sp + 16 + __ld(sp) * 8
+	while __ld(p) != 0 { p += 8 }
+	return p + 8
+}
+
+// AT_PAGESZ
+fn __clib_page(sp int) int {
+	p := __clib_told(sp)
+	while __ld(p) != 0 {
+		if __ld(p) == 6 { return __ld(p + 8) }
+		p += 16
+	}
+	return 4096
 }
 
 // The loader of glibc wants to read its own name in the headers of the program (PT_INTERP), and in the file it would

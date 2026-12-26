@@ -11,6 +11,7 @@ on:
 
 jobs:
   run:
+    name: x86-64
     runs-on: ubuntu-latest
     timeout-minutes: 20
     steps:
@@ -74,6 +75,17 @@ jobs:
           J
           chmod -R a+rX .
           chmod a+x clib serve
+          mkdir arm64
+          for t in clib clib_net; do
+            LYCHEE_EXE="$PWD/arm64/$t" "$L" test --target linux-arm64 ../tests/linux/$t.lych
+          done
+          "$L" build --target linux-arm64 missing.lych -o arm64/missing
+          chmod a+x arm64/*
+      - uses: actions/upload-artifact@v4
+        with:
+          name: c-libraries-arm64
+          retention-days: 3
+          path: out/arm64
       - name: On each system
         run: |
           bad=0
@@ -90,5 +102,36 @@ jobs:
           for image in python:3.12-alpine python:3.9-bullseye python:3.12-bookworm; do
             try $less $image
             try $less $strict $image
+          done
+          exit $bad
+
+  arm64:
+    needs: run
+    if: ${{ !cancelled() }}
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 15
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: c-libraries-arm64
+          path: out
+      - name: On each system
+        run: |
+          chmod a+x out/*
+          cat > out/all.sh <<'S'
+          cd /out
+          bad=0
+          (ldd --version 2>&1 || true) | head -2
+          say() { if [ "$2" = 0 ]; then echo "ok   $1"; else echo "FAIL $1 (code $2)"; bad=1; fi; }
+          ./clib; say "the C library" $?
+          ./clib_net; say "threads and a server" $?
+          ./missing; test $? = 127; say "a library that is missing" $?
+          exit $bad
+          S
+          bad=0
+          for image in alpine:3.20 debian:10 debian:12 debian:13 ubuntu:24.04; do
+            echo "::group::$image"
+            timeout 200 docker run --rm --init -v "$PWD/out:/out:ro" $image sh /out/all.sh || { echo "::error::failed: $image"; bad=1; }
+            echo "::endgroup::"
           done
           exit $bad
