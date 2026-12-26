@@ -90,6 +90,7 @@ test "fixes to do by hand" {
 		["fn main() {\n\ta := [1]\n\tb := a + [2]\n\tassert b == [1, 2] && a == [1]\n}\n", "fn main() {\n\ta := [1]\n\tb := append(a[..], 2)\n\tassert b == [1, 2] && a == [1]\n}\n"],
 		["fn main() {\n\tassert [1] + [2] == [1, 2]\n}\n", "fn main() {\n\tassert append([1], 2) == [1, 2]\n}\n"],
 		["fn main() {\n\ta := [1]\n\tb := [2, 3]\n\tc := a + b\n\tassert c == [1, 2, 3]\n}\n", "fn main() {\n\ta := [1]\n\tb := [2, 3]\n\tc := append(a[..], b...)\n\tassert c == [1, 2, 3]\n}\n"],
+		["fn at(xs []int, v int) int {\n\treturn index_of(xs, v)\n}\nfn main() {\n\tassert at([5, 7], 7) == 1\n}\n", "fn at(xs []int, v int) int {\n\tif !contains(xs, v) { return -1 }\n\tfor i, x in xs { if x == v { return i } }\n\treturn -1\n}\nfn main() {\n\tassert at([5, 7], 7) == 1 && at([5], 7) == -1\n}\n"],
 		["fn main() {\n\ta := [1]\n\ta += [2]\n\tassert a == [1, 2]\n}\n", "fn main() {\n\ta := [1]\n\tappend(a, 2)\n\tassert a == [1, 2]\n}\n"],
 		["fn main() {\n\ta := [1]\n\tb := [2]\n\ta = a + b\n\tassert a == [1, 2]\n}\n", "fn main() {\n\ta := [1]\n\tb := [2]\n\tappend(a, b...)\n\tassert a == [1, 2]\n}\n"],
 		["fn main() {\n\ts := \"abc\"\n\tt := \"a\"\n\tassert s[0] == t\n}\n", "fn main() {\n\ts := \"abc\"\n\tt := \"a\"\n\tassert chr(s[0]) == t\n}\n"],
