@@ -96,7 +96,7 @@ fn __db_select_wide(db Db, q Query) []map[str]str {
 		if order == "" { order = q.group }
 		g := __db_groups(q)
 		lead := __db_lead(db, Query{table: q.table, where: q.where, eq: q.eq, min: q.min, max: q.max, prefix: q.prefix, also: q.also})
-		__db_select_scan(db, lead, DbScan{q: lead, found: DbFound{}, leaf: make([]byte, 4096), groups: g}, 0)
+		__db_select_scan(db, lead, DbScan{q: lead, found: DbFound{}, leaf: [], groups: g}, 0)
 		return __db_ordered(__db_group_rows(g), order, q.desc, q.offset, q.limit)
 	}
 	j := __db_join(db, q)

@@ -116,14 +116,20 @@ fn __db_field_at(db Db, b, n int, name str) int {
 fn __db_is_int(s str) bool {
 	n := len(s)
 	if n == 0 || n > 20 { return false }
-	i := 0
-	if s[0] == '-' { i = 1 }
-	if i == n || (s[i] == '0' && n > 1) { return false }
-	for j in i..n {
-		if s[j] < '0' || s[j] > '9' { return false }
-	}
 	// So few digits always fit an int.
-	return n <= 18 || str(parse_int(s) or 0) == s
+	return __db_digits(__buf(__addr(s)), n) && (n <= 18 || str(parse_int(s) or 0) == s)
+}
+
+// Whether the n bytes at p are digits as str(int) writes them, perhaps behind a minus.
+fn __db_digits(p, n int) bool {
+	i := 0
+	if n > 0 && __ldb(p) == '-' { i = 1 }
+	if i == n || (__ldb(p + i) == '0' && n > 1) { return false }
+	while i < n {
+		if __ldb(p + i) < '0' || __ldb(p + i) > '9' { return false }
+		i += 1
+	}
+	return true
 }
 
 // Values in the order of queries: whole numbers by value and before any text, then text
