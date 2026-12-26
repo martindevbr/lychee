@@ -296,6 +296,15 @@ fn is_of(s Shadow, k, owner int) bool {
 	return vs_size(s, k) > 0 && _low(s, k, 16) & -4 == (owner & 0xFFFFFFF8) | VS_LIVE
 }
 
+// The first live block from number k on of this kind and of the thread with these globals, or the number behind the last.
+fn next_of(s Shadow, k, kind, owner int) int {
+	want := (owner & 0xFFFFFFF8) | kind | VS_LIVE
+	i := k * VS_RECORD
+	end := s.count * VS_RECORD
+	while i < end && (mem_get64(s.table, i + 16) & VS_LOW != want || mem_get64(s.table, i) >> 32 & VS_LOW == 0) { i += VS_RECORD }
+	return i / VS_RECORD
+}
+
 fn vs_block(s Shadow, k int) Block {
 	return Block{at: at(s, k), size: vs_size(s, k), kind: vs_kind(s, k), live: live(s, k), made: _low(s, k, 8), freed: _high(s, k, 8)}
 }

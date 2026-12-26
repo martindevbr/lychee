@@ -179,28 +179,25 @@ fn _schedule(vm Vm) {
 	while !vm.ended {
 		first := 0
 		waiting := 0
-		for t in vm.threads {
+		// Only those that are alive: a program may have started thousands.
+		for t in vm.alive {
 			if t.until > 0 && (first == 0 || t.until < first) { first = t.until }
 		}
 		if first > 0 && first <= clock(vm, 1) {
-			for t in vm.threads {
+			for t in vm.alive {
 				if t.until == first {
 					t.wait = -1
 					t.until = 0
 				}
 			}
 		}
-		n := len(vm.threads)
-		found := false
-		for k in 0..n {
-			t := (vm.cur + k) % n
-			if !found && !vm.threads[t].done && vm.threads[t].wait < 0 {
-				vm.cur = t
-				found = true
-			}
+		// The first from the current one on that can go on, or else the first of all.
+		next := -1
+		for t in vm.alive {
+			if !t.done && t.wait < 0 && (next < 0 || (next < vm.cur && t.at >= vm.cur)) { next = t.at }
 		}
-		if !found {
-			if all(vm.threads, t => t.done) { return }
+		if next >= 0 { vm.cur = next } else {
+			if all(vm.alive, t => t.done) { return }
 			if first > 0 {
 				vm_sleep(first - clock(vm, 1))
 				continue
@@ -215,7 +212,7 @@ fn _schedule(vm Vm) {
 		if vm.ended { return }
 		if me.blocked { idle += 1 } else { idle = 0 }
 		me.blocked = false
-		for t in vm.threads {
+		for t in vm.alive {
 			if !t.done && t.wait < 0 { waiting += 1 }
 		}
 		if idle > 0 && idle >= waiting {

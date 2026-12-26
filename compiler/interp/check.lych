@@ -140,8 +140,12 @@ fn _end_block(vm Vm, p, kind, by int) str {
 // The blocks of a thread that ended go away with it.
 fn end_heap(vm Vm, owner int) {
 	s := vm.shadow
-	for k in 1..s.count {
-		if is_of(s, k, owner) { _end_block(vm, BASE + at(s, k), vs_kind(s, k), 0) }
+	for kind in 0..4 {
+		k := next_of(s, 1, kind, owner)
+		while k < s.count {
+			_end_block(vm, BASE + at(s, k), kind, 0)
+			k = next_of(s, k + 1, kind, owner)
+		}
 	}
 }
 
@@ -192,17 +196,14 @@ fn checked_native(vm Vm, kind int, args []int, dst int) {
 		mem_fill(vm.mem, p - BASE, max(a, 1), 0xDD)
 		give(th, dst, p)
 	} else if kind == VN_OBJECT {
-		// Number a of the objects, for a search for cycles (std/prelude_cycles.lych): its address, 0
-		// when it is no object of this thread, or gone, and -1 behind the last one.
+		// Number a of the objects, for a search for cycles (std/prelude_cycles.lych): its address,
+		// and -1 behind the last one. Blocks of other threads and freed ones have
+		// no number: the program would ask for each of them, at the end of every thread.
 		s := vm.shadow
-		k := a + 1
-		if k >= s.count {
-			give(th, dst, -1)
-		} else if vs_kind(s, k) == VK_OBJECT && is_of(s, k, th.gb) {
-			give(th, dst, BASE + at(s, k))
-		} else {
-			give(th, dst, 0)
-		}
+		if a == 0 { th.passed = 0 }
+		k := next_of(s, a + 1 + th.passed, VK_OBJECT, th.gb)
+		th.passed = k - a - 1
+		if k >= s.count { give(th, dst, -1) } else { give(th, dst, BASE + at(s, k)) }
 	} else if kind == VN_ROOM {
 		k := vs_find(vm.shadow, vm.mem, a - BASE)
 		if k < 0 || !live(vm.shadow, k) { stop_bad(vm, "the size of ${hex(a)}, where no live block starts", k) }
