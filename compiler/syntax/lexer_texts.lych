@@ -19,6 +19,18 @@ fn escape(lx Lexer, c int, line int, col int) !int {
 	fail lex_fail(lx, line, col, "unknown escape '\\${latin1(c)}'", "valid escapes: \\n \\t \\r \\0 \\\\ \\\" \\' \\$")
 }
 
+// What the quote at i is, inside the code of a `${`: 2 opens the text of an `html(...)`, which may have several lines;
+// 1 stands where a text can begin; 0 does not, as in `"unclosed ${"` and `"unclosed ${n"`, where it was to close the outer one.
+fn _quote_kind(src str, i int) int {
+	if i >= 5 && src[i - 5..i] == "html(" { return 2 }
+	k := i - 1
+	while k >= 0 && (src[k] == ' ' || src[k] == '\t' || src[k] == '\r' || src[k] == '\n') { k -= 1 }
+	if k < 1 || src[k] == '{' && src[k - 1] == '$' { return 0 }
+	c := src[k]
+	if is_letter(c) || is_digit(c) || c == '_' || c == ')' || c == ']' || c == '"' { return 0 }
+	return 1
+}
+
 // Goes past the code of a `${`, whose `}` ends it: brackets, texts and characters inside are its own.
 fn skip_code(lx Lexer, line int, col int, code_line int, code_col int, deep int) ! {
 	if deep > 200 { fail lex_fail(lx, code_line, code_col, "nested more than 200 levels deep", "move the inner part into a function or a variable") }
@@ -26,6 +38,7 @@ fn skip_code(lx Lexer, line int, col int, code_line int, code_col int, deep int)
 	n := len(src)
 	depth := 1
 	text := false
+	kind := 0
 	while depth > 0 {
 		if lx.i >= n && deep > 0 { fail lex_fail(lx, code_line, code_col - 2, "this `\${` has no `}`", "for the characters themselves write `\\\${`") }
 		if lx.i >= n { fail lex_fail(lx, line, col, "unterminated string", "close the string with \"") }
@@ -39,9 +52,11 @@ fn skip_code(lx Lexer, line int, col int, code_line int, code_col int, deep int)
 				skip_code(lx, line, col, code_line, code_col, deep + 1)?
 			} else if c == '"' {
 				text = false
-			} else if c == '\n' {
-				// `"unclosed ${"`: the quote meant to close the text opened another,
-				// and every quote after it would be misread.
+			} else if c == '\n' && kind == 1 {
+				// Either a `${` that nothing ends, or a text in it with a line break.
+				fail lex_fail(lx, code_line, code_col - 2, "this `\${` has no `}` on its line", "for the characters themselves write `\\\${`; a line break in a text inside `\${ }` is `\\n`, or make that text above: `name := \"...\"`")
+			} else if c == '\n' && kind == 0 {
+				// The quote meant to close the text opened another, and every quote after it would be misread.
 				fail lex_fail(lx, code_line, code_col - 2, "this `\${` has no `}`", "for the characters themselves write `\\\${`")
 			}
 		} else if c == '{' {
@@ -50,6 +65,7 @@ fn skip_code(lx Lexer, line int, col int, code_line int, code_col int, deep int)
 			depth -= 1
 		} else if c == '"' {
 			text = true
+			kind = _quote_kind(src, lx.i - 1)
 		} else if c == '\'' && (at(src, lx.i) == '\\' || at(src, lx.i + 1) == '\'') {
 			bump(lx)
 			bump(lx)

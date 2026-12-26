@@ -52,7 +52,7 @@ The compiler reads the text: a tag that is not closed, a value in a wrong place 
 - A number that is typed into a field with `bind`, such as `-` or `1.`, stays as it is until the field is left; the state changes when it is a number, and is 0 for an empty field.
 - HTML that a browser would rearrange is an error with its repair: an `<a>` directly in a `<table>`, a `<div>` in a `<p>`, a `<form>` in a `<form>`, a `<tr>` without its table inside another tag.
 - `autofocus` works each time its element appears.
-- Lines and indents between tags count as one space, as in any page. Tags without content may be written `<div/>`.
+- Lines and indents between tags count as one space, as in any page, also in an `html("...")` inside another one. Tags without content may be written `<div/>`.
 - An `<svg>` stands in the same `html` as its shapes: a `<path>` alone would be an element of HTML.
 
 ## The page
