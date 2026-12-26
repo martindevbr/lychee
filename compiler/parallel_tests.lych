@@ -20,6 +20,15 @@ fn put(xs []int, i int) { xs[i] = 1 }\n
 fn apply(f fn(int) int, x int) int { return f(x) }\n
 fn total(xs []int) int {\n\tt := 0\n\tfor x in xs { t += x }\n\treturn t\n}\n"
 
+// Ends the program with the loop whose check is not over after 20 seconds.
+fn _watch(loop str, over chan bool) {
+	recv(over, 20000) catch e {
+		if e != "timeout" { return }
+		eprintln("the check has no end after 20 seconds: ${loop}")
+		exit(3)
+	}
+}
+
 // What the checker says of a program with `turn` as the body of a loop, "" when it is content.
 fn said(turn str) str {
 	return said_of("parallel for i, x in xs {\n\t\t${turn}\n\t}")
@@ -31,7 +40,11 @@ fn said_of(loop str) str {
 	if len(r.diags) > 0 { return syntax.diag_text(r.diags[0]) }
 	// As in a build, so that nothing depends on `lychee check` alone.
 	r.prog.errors_only = false
+	over := make(chan bool)
+	t := spawn(_watch, loop, over)
 	out := check.check(r.prog)
+	send(over, true)
+	wait(t)
 	if len(out.diags) == 0 { return "" }
 	return syntax.diag_text(out.diags[0])
 }
