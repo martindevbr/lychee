@@ -1,0 +1,94 @@
+// proc_run of std/proc, which `lychee run` and `lychee test` use: the program ends with the one that runs it, however that
+// is ended, and what it started to go on living goes on. Run with: lychee test tests/proc_run.lych
+import "std/fs"
+import "std/proc"
+
+// Writes a longer file every 50 ms, for some seconds.
+fn beat(path str) {
+	for i in 0..100 {
+		append_file(path, ".") catch e { exit(9) }
+		sleep(50)
+	}
+}
+
+fn size(path str) int { return file_size(path) or 0 }
+
+fn grows(path str) bool {
+	was := size(path)
+	sleep(700)
+	return size(path) > was
+}
+
+fn wait_for(path str) ! {
+	for i in 0..500 {
+		if size(path) > 0 { return }
+		sleep(20)
+	}
+	fail "${path} does not come"
+}
+
+// Ends this one process, and none that it started.
+fn end_only(id int, how str) ! {
+	if os_name() == "windows" { run(["taskkill", "/F", "/PID", str(id)])? } else { run(["kill", how, str(id)])? }
+}
+
+// The other side: the tests start this program again with these arguments.
+test "child process" {
+	a := args()
+	if len(a) == 0 { return }
+	if a[0] == "outer" {
+		write_file(a[1] + "/outer", str(proc_id()))?
+		exit(proc_run([exe_path(), "inner", a[1], a[2]], RunOptions{env: {"X": "y"}})?)
+	}
+	if a[0] == "inner" {
+		if a[2] == "asked" {
+			append_file(a[1] + "/inner", ".")?
+			while !stopping() { sleep(20) }
+			write_file(a[1] + "/clean", env("X") or "")?
+			exit(5)
+		}
+		proc_start([exe_path(), "stays", a[1]], RunOptions{detached: true})?
+		beat(a[1] + "/inner")
+	}
+	if a[0] == "stays" { beat(a[1] + "/stays") }
+	exit(0)
+}
+
+test "the program ends with the one that runs it, and a detached one does not" {
+	if len(args()) > 0 { return }
+	dir := make_temp_dir()?
+	defer delete_tree(dir) catch e { }
+	p := start([exe_path(), "outer", dir, "killed"])?
+	wait_for(dir + "/inner")?
+	wait_for(dir + "/stays")?
+	assert grows(dir + "/inner")
+	// macOS tells nobody of a death; there a signal that asks is passed on.
+	how := "-9"
+	if os_name() == "macos" { how = "-TERM" }
+	end_only(parse_int(read_file(dir + "/outer")?)?, how)?
+	wait_proc(p)
+	sleep(300)
+	assert !grows(dir + "/inner")
+	assert grows(dir + "/stays")
+	while grows(dir + "/stays") { }
+}
+
+test "a program that asks for the end asks the one it runs, and gives its exit code" {
+	if len(args()) > 0 || os_name() == "windows" { return }
+	for how in ["-TERM", "-INT", "-HUP"] {
+		dir := make_temp_dir()?
+		p := start([exe_path(), "outer", dir, "asked"])?
+		wait_for(dir + "/inner")?
+		end_only(parse_int(read_file(dir + "/outer")?)?, how)?
+		assert wait_proc(p) == 5
+		assert read_file(dir + "/clean")? == "y"
+		delete_tree(dir)?
+	}
+}
+
+test "what proc_run refuses, and a program that is not there" {
+	if len(args()) > 0 { return }
+	assert contains(error_of(proc_run(["x"], RunOptions{output: "f"})) or "", "takes dir, env and without")
+	assert contains(error_of(proc_run(["x"], RunOptions{timeout: 5})) or "", "no input, shared, timeout")
+	assert starts_with(error_of(proc_run(["no-such-program-1"], RunOptions{})) or "", "cannot run no-such-program-1: ")
+}

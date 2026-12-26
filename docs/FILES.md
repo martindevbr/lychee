@@ -87,7 +87,7 @@ One line per file, from the first comment of each. [ARCHITECTURE.md](ARCHITECTUR
 | check/generic | 570 | Checks function literals and calls of generic functions, variants and structs |
 | check/gives_nothing | 40 | `db_transaction(db, () => { ... })?` with a function that returns nothing, where a generic function takes a `fn() !T` and gives that T: the function gets a ... |
 | check/hints | 210 | What to write in place of a slip that the checker finds: lists joined with `+`, a byte compared with a text, one list n times, `match` on a number, and a ... |
-| check/json | 600 | Calls with type arguments written, and the JSON and database conversions made for each type |
+| check/json | 530 | Calls with type arguments written, and the JSON and database conversions made for each type |
 | check/key_types | 250 | Which types can be the key of a map, and the functions of the library that are written for each form of a key |
 | check/keyed | 500 | Maps whose keys are structs, enums, bools or bytes: their operations become calls of the functions that key_types.lych writes for each form of a key |
 | check/keys | 30 | Checks the key that sort_by orders by |
@@ -110,6 +110,7 @@ One line per file, from the first comment of each. [ARCHITECTURE.md](ARCHITECTUR
 | check/ready_write | 540 | Writes the checked bodies of library functions for ready.lych: when the compiler is built, for every function whose check leaves nothing behind but types ... |
 | check/record | 270 | What a check records for the language server: every local declaration, every checked expression with its type and what its name refers to, and the types of ... |
 | check/repairs | 130 | The exact text to write in place of three mistakes: `x or "" != y`, `if n := parse_int(s)`, and a function that an imported module does not have |
+| check/rows | 90 | The rows of a database read straight into structs: the functions that std/json_rows needs for each type |
 | check/schema | 90 | The JSON Schema of a type, for the descriptions of tools and answers in std/ai |
 | check/scope | 300 | Locals: scopes and slots, what function literals capture, and which values end up inside others |
 | check/shown | 100 | What the program needs to print and compare a value: the descriptor of its type and the layouts of the structs and enums in it, two texts for __show, __eq ... |
@@ -164,7 +165,7 @@ One line per file, from the first comment of each. [ARCHITECTURE.md](ARCHITECTUR
 | commands/review_diff | 270 | Part of `lychee review`: what a change does to the sources, by their definitions: which are new, altered or gone, and which lines of code are new |
 | commands/review_pick | 270 | Which tests run for a change, for `lychee review` and `lychee test --changed`: first those that are new or altered, then for each changed function the ... |
 | commands/review_run | 180 | Part of `lychee review`: the tests that reach a change, what they can do that they could not before, what they say, and the new lines that none of them ran |
-| commands/run | 210 | Part of the commands: the files of programs that were just compiled: written for `build`, and run from a temporary one |
+| commands/run | 220 | Part of the commands: the files of programs that were just compiled: written for `build`, and run from a temporary one |
 | commands/since | 90 | `lychee can --since COMMIT`: what a change lets a program do that it could not do before |
 | commands/size_map | 110 | What the bytes of an executable are: the functions with their size and who calls them first, and the tables |
 | commands/test | 110 | Part of the commands: `test` and `check`, for one file or directory or for several |
@@ -272,7 +273,7 @@ One line per file, from the first comment of each. [ARCHITECTURE.md](ARCHITECTUR
 | opt/inline | 180 | Pass: inlining |
 | opt/limits | 200 | What the ends of operands say about a result, and a test about its operands |
 | opt/objects | 500 | Pass: objects that never leave their function live in registers, one for each field |
-| opt/opt | 490 | Passes over the intermediate form |
+| opt/opt | 510 | Passes over the intermediate form |
 | opt/proven | 120 | The check of loops that got another form: proof.compare runs both, and a loop that differs is made again without that form |
 | opt/ranges | 390 | Pass: overflow and bounds checks that the values prove unnecessary |
 | opt/rc | 90 | Pass: reference counts that cancel out |
@@ -286,14 +287,14 @@ One line per file, from the first comment of each. [ARCHITECTURE.md](ARCHITECTUR
 | opt/sums | 110 | Pass: sums of lists, many numbers at a time |
 | opt/thread | 160 | Pass: ways into a test that settle it go straight on to where it leads |
 | opt/turns | 300 | Pass: a loop with a few turns, always as many, becomes its turns, one after the other |
-| opt/unroll | 190 | Pass: four turns of a short loop at a time |
+| opt/unroll | 230 | Pass: four turns of a short loop at a time |
 | opt/values | 510 | Which values a register may hold at a place: what its writes allow, narrowed by the tests on the way |
 | opt/vec | 590 | Pass: loops over lists, two or four turns at a time |
 | opt_bytes_tests | 110 | Tests of the pass for loops over bytes (opt/bytes.lych), on instructions written by hand like those of opt_tests.lych: which loops it takes, and what stands ... |
-| opt_loops_tests | 180 | Tests of the passes that change the shape of loops: opt/states.lych, opt/strides.lych and opt/unroll.lych |
+| opt_loops_tests | 210 | Tests of the passes that change the shape of loops: opt/states.lych, opt/strides.lych and opt/unroll.lych |
 | opt_make | 60 | Instructions and functions of the intermediate form in short, for the tests opt_*_tests.lych |
 | opt_ranges_tests | 200 | Tests of the pass that takes checks away because of what is known of the numbers (opt/ranges.lych, opt/values.lych), on instructions written by hand: which ... |
-| opt_tests | 480 | Tests of the passes over the intermediate form and of the register allocator, one at a time on instructions written by hand |
+| opt_tests | 500 | Tests of the passes over the intermediate form and of the register allocator, one at a time on instructions written by hand |
 | opt_vec_tests | 260 | Tests of the passes about vectors, floats and calls that change nothing, on instructions written by hand like those of opt_tests.lych |
 | parallel_tests | 180 | Tests of what a turn of `parallel for` may do (check/parallel_body.lych, check/apart.lych): lychee test compiler/parallel_tests.lych |
 | paths/paths | 200 | Paths, directories and the encoding of text, for the parts of the compiler that read and write files |
@@ -422,7 +423,7 @@ One line per file, from the first comment of each. [ARCHITECTURE.md](ARCHITECTUR
 | app_files | 130 | Part of std/app: the page around a program, its look, and what makes it start without a network |
 | app_later | 230 | Part of std/app: changes that wait for a connection. app_later writes a change on the device and sends it when it can |
 | app_page | 600 | Part of std/app: the side of the page |
-| app_serve | 550 | Part of std/app: the side of the server: accounts, the files of the page, and the functions for it |
+| app_serve | 560 | Part of std/app: the side of the server: accounts, the files of the page, and the functions for it |
 | app_view | 110 | Part of std/app: what the user sees around the page of a program: the form for signing in, the head, and the words at the bottom |
 | app_wires | 20 | Part of std/app: the way to std/app.js, which the loader of a page with std/app has |
 | args | 320 | Command-line arguments as a struct or an enum, read by the usage text that --help prints |
@@ -462,25 +463,25 @@ One line per file, from the first comment of each. [ARCHITECTURE.md](ARCHITECTUR
 | crypto_x25519 | 290 | Part of std/crypto: X25519 |
 | csv | 120 | CSV text as rows of fields, following RFC 4180 |
 | csv_read | 400 | Part of std/csv: rows read one at a time, from a file or from any source of pieces |
-| db | 450 | Embedded database in one file, with a write-ahead log |
+| db | 460 | Embedded database in one file, with a write-ahead log |
 | db_again | 160 | Part of std/db: a database that an error of the system has closed is opened again, for a site that goes on (std/web_many) |
 | db_aside | 420 | Part of std/db: pages as they were for readers of an older state, and the shared block of an open database (std/db_share) |
 | db_check | 150 | Part of std/db: whether a file is sound |
 | db_compact | 170 | Part of std/db: giving free pages back, by moving the last pages of the file into them |
-| db_decimal | 240 | Part of std/db: the order of values in a program that uses std/decimal, where 9.5 comes before 12.50 and both before any text |
-| db_found | 110 | Part of std/db: the rows that a query finds, kept as they are stored until it is known which of them are wanted, and read from there into structs |
+| db_decimal | 250 | Part of std/db: the order of values in a program that uses std/decimal, where 9.5 comes before 12.50 and both before any text |
+| db_found | 130 | Part of std/db: the rows that a query finds, kept as they are stored until it is known which of them are wanted, and read from there into structs |
 | db_group | 200 | Part of std/db: queries with `join`, `group` or `sum` |
 | db_holds | 120 | Part of std/db: the list of what a thread holds of the shared databases, turns and slots, so that a runtime error or the end of the thread can give all of ... |
 | db_log | 410 | Part of std/db: transactions, the write-ahead log and recovery |
 | db_pages | 550 | Part of std/db: bytes, the frame cache, pages and overflow values |
 | db_request | 300 | Part of std/db: the requests of a server that run beside each other on one database |
-| db_rows | 260 | Part of std/db: rows to bytes and back |
+| db_rows | 270 | Part of std/db: rows to bytes and back |
 | db_search | 120 | Part of std/db: finding a key in a page, decoded or as it lies in its image |
 | db_share | 600 | Part of std/db: one database, several threads |
 | db_spill | 180 | Part of std/db: transactions larger than memory, whose pages go to the log before the commit |
 | db_tables | 560 | Part of std/db: tables, indexes and queries |
 | db_test | 40 | Part of std/db: a database for a test |
-| db_tree | 430 | Part of std/db: the tree of keys: find, set, split, unset, walk |
+| db_tree | 440 | Part of std/db: the tree of keys: find, set, split, unset, walk |
 | decimal | 460 | Exact decimal numbers, for money |
 | decimal_long | 220 | Part of std/decimal: whole numbers of any length, for amounts of more than 18 digits |
 | deque | 70 | A queue with two ends: push and pop at the front and at the back |
@@ -518,7 +519,7 @@ One line per file, from the first comment of each. [ARCHITECTURE.md](ARCHITECTUR
 | js | 60 | JavaScript around a program built with --target wasm: a page, or node |
 | json | 380 | JSON values, parsing and writing, and typed conversion |
 | json_dyn | 520 | Part of std/json: Dyn, a JSON value without a declared type |
-| json_rows | 200 | Part of std/json: rows of a database read straight into structs |
+| json_rows | 210 | Part of std/json: rows of a database read straight into structs |
 | json_text | 410 | Part of std/json: texts and whole numbers of JSON, eight bytes at a time |
 | json_typed | 590 | Part of std/json: json_decode, json_encode and form_decode for any type |
 | limits | 510 | The limits of a program (`allow` in its lychee.mod) while it runs |
@@ -578,7 +579,7 @@ One line per file, from the first comment of each. [ARCHITECTURE.md](ARCHITECTUR
 | os_linux_profile | 70 | Operating system layer for Linux: the clock of `lychee profile` where the counters of the kernel are forbidden, and its file (std/profile.lych) |
 | os_linux_record | 490 | Operating system layer for Linux: what a program built with --record adds to itself |
 | os_linux_record_calls | 260 | Part of os_linux_record: which system calls of a recorded program are written down, and how, and its environment |
-| os_linux_run | 500 | Operating system layer for Linux: running other programs |
+| os_linux_run | 560 | Operating system layer for Linux: running other programs |
 | os_macos | 340 | Operating system layer for macOS on Apple silicon: what differs from Linux |
 | os_macos_calls | 360 | Part of std/os_macos.lych: the system calls that std/os_linux*.lych make, by their numbers there, as functions of libSystem |
 | os_macos_lib | 110 | Libraries made of Lychee, for macOS: threads of the host, faults, the environment |
@@ -634,7 +635,7 @@ One line per file, from the first comment of each. [ARCHITECTURE.md](ARCHITECTUR
 | prelude_text | 530 | Core library: functions over texts, and small ones over numbers and lists |
 | prelude_threads | 470 | Core library: threads, spawn and wait, and the memory that threads share |
 | prelude_trace | 480 | Core library: recover points and stack traces |
-| proc | 130 | Programs that are started without waiting for them: how they are doing, what they use, and an end that reaches all they started |
+| proc | 150 | Programs that are started without waiting for them: how they are doing, what they use, and an end that reaches all they started |
 | proc_open | 530 | Part of std/proc: programs whose input and outputs are channels |
 | profile | 80 | What `lychee profile` puts into a program besides itself: samples of where it is, written to the file that LYCHEE_PROFILE names |
 | regex | 580 | Regular expressions without backtracking blowup |

@@ -239,12 +239,8 @@ fn __db_lead(db Db, q Query) Query {
 fn __db_walk_rows(db Db, p int, lo, hi str, rev bool, s DbScan, depth int) bool {
 	if depth > __DB_DEPTH { __db_die(db, "damaged tree") }
 	if db.track { __db_note(db, p) }
-	c := DbNode{}
-	decoded := false
-	if d := __db_cached(db, p) {
-		c = d
-		decoded = true
-	} else {
+	node := __db_cached(db, p)
+	if node == none {
 		a := __db_frame(db, p)
 		if __ldb(a) == 2 {
 			kids := __db_raw_kids(db, a, lo, hi)
@@ -252,55 +248,13 @@ fn __db_walk_rows(db Db, p int, lo, hi str, rev bool, s DbScan, depth int) bool 
 			return any(kids, k => __db_walk_rows(db, k, lo, hi, rev, s, depth + 1))
 		}
 		if __ldb(a) != 1 {
-			c = __db_decode(db, p, a)
-			decoded = true
+			node = __db_decode(db, p, a)
 		} else {
+			if len(s.leaf) == 0 { s.leaf = make([]byte, 4096) }
 			__copy(__buf(__addr(s.leaf)), a, 4096)
 		}
 	}
-	if decoded && c.kind == 2 {
-		first := __db_upper(c.keys, lo)
-		last := len(c.keys)
-		if hi != "" { last = __db_upper(c.keys, hi) }
-		if rev {
-			k := last
-			while k >= first {
-				if __db_walk_rows(db, c.kids[k], lo, hi, rev, s, depth + 1) { return true }
-				k -= 1
-			}
-		} else {
-			for k in first..last + 1 {
-				if __db_walk_rows(db, c.kids[k], lo, hi, rev, s, depth + 1) { return true }
-			}
-		}
-		return false
-	}
-	if decoded {
-		if c.kind != 1 { __db_die(db, "damaged tree") }
-		count := len(c.keys)
-		i := __db_lower(c.keys, lo)
-		step := 1
-		if rev {
-			i = count - 1
-			if hi != "" { i = __db_lower(c.keys, hi) - 1 }
-			step = -1
-		}
-		while i >= 0 && i < count {
-			k := c.keys[i]
-			if rev && __strcmp(k, lo) < 0 { return true }
-			if !rev && hi != "" && __strcmp(k, hi) >= 0 { return true }
-			if len(k) < s.pre + 8 { __db_die(db, "damaged row key") }
-			if s.index {
-				if __db_scan_entry(db, s, __db_unbe64(k, len(k) - 8)) { return true }
-				i += step
-				continue
-			}
-			v := __db_value(db, c, i)
-			if __db_scan_row(db, s, __db_unbe64(k, s.pre), __buf(__addr(v)), len(v)) { return true }
-			i += step
-		}
-		return false
-	}
+	if c := node { return __db_walk_node(db, c, lo, hi, rev, s, depth) }
 	b := __buf(__addr(s.leaf))
 	count := __db_r16(b + 2)
 	i := __db_raw_lower(db, b, count, lo)
@@ -336,6 +290,51 @@ fn __db_walk_rows(db Db, p int, lo, hi str, rev bool, s DbScan, depth int) bool 
 			if at - b + 6 + kl + vl > 4096 { __db_die(db, "damaged page ${p}") }
 			if __db_scan_row(db, s, id, at + 6 + kl, vl) { return true }
 		}
+		i += step
+	}
+	return false
+}
+
+// The same for a page that is decoded.
+fn __db_walk_node(db Db, c DbNode, lo, hi str, rev bool, s DbScan, depth int) bool {
+	if c.kind == 2 {
+		first := __db_upper(c.keys, lo)
+		last := len(c.keys)
+		if hi != "" { last = __db_upper(c.keys, hi) }
+		if rev {
+			k := last
+			while k >= first {
+				if __db_walk_rows(db, c.kids[k], lo, hi, rev, s, depth + 1) { return true }
+				k -= 1
+			}
+		} else {
+			for k in first..last + 1 {
+				if __db_walk_rows(db, c.kids[k], lo, hi, rev, s, depth + 1) { return true }
+			}
+		}
+		return false
+	}
+	if c.kind != 1 { __db_die(db, "damaged tree") }
+	count := len(c.keys)
+	i := __db_lower(c.keys, lo)
+	step := 1
+	if rev {
+		i = count - 1
+		if hi != "" { i = __db_lower(c.keys, hi) - 1 }
+		step = -1
+	}
+	while i >= 0 && i < count {
+		k := c.keys[i]
+		if rev && __strcmp(k, lo) < 0 { return true }
+		if !rev && hi != "" && __strcmp(k, hi) >= 0 { return true }
+		if len(k) < s.pre + 8 { __db_die(db, "damaged row key") }
+		if s.index {
+			if __db_scan_entry(db, s, __db_unbe64(k, len(k) - 8)) { return true }
+			i += step
+			continue
+		}
+		v := __db_value(db, c, i)
+		if __db_scan_row(db, s, __db_unbe64(k, s.pre), __buf(__addr(v)), len(v)) { return true }
 		i += step
 	}
 	return false
@@ -454,7 +453,7 @@ fn __db_count(db Db, q Query) int {
 	skip := max(q.offset, 0)
 	want := 0
 	if q.limit > 0 { want = q.limit + skip }
-	scan := DbScan{q: q, found: DbFound{}, leaf: make([]byte, 4096), count_only: true}
+	scan := DbScan{q: q, found: DbFound{}, leaf: [], count_only: true}
 	__db_select_scan(db, q, scan, want)
 	n := max(scan.count - skip, 0)
 	if q.limit > 0 { n = min(n, q.limit) }

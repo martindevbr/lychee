@@ -456,6 +456,11 @@ fn __os_run(argv, env []str, o RunOptions, out, err []byte, st []int) int {
 	return code[0] << 32 >> 32
 }
 
+// Runs a program in the place of this one, for proc_run: the job of __os_run ends it with this one.
+fn __os_run_tied(argv, env []str, o RunOptions, st []int) int {
+	return __os_run(argv, env, RunOptions{dir: o.dir, shared: true}, [], [], st)
+}
+
 // Starts cmd, as __os_run does, with this program's standard handles. Returns a handle for
 // __os_wait and __os_kill, or -1. The program and what it starts share a job object that
 // ends them all when this program ends and its handle closes.

@@ -72,8 +72,10 @@ const __DB_LOG_LIMIT = 4194304
 // quarter of the memory of the machine, at 24 KB for a page and what else such a transaction
 // needs, and at least this many.
 const __DB_DIRTY = 32768
-// Entries of indexes that wait to be written in order (std/db_rows).
-const __DB_PENDING = 20000
+// Entries of indexes that wait to be written in order (std/db_rows): the more, the fuller their pages. So many at
+// most, and so many bytes: an entry has up to 820, and they come on top of the memory for pages.
+const __DB_PENDING = 100000
+const __DB_PENDING_BYTES = 33554432
 // How a record of the log starts: one written in one go, and one written page by page
 // (std/db_spill); and the last word of both.
 const __DB_RECORD = 4848196440093917516
@@ -102,6 +104,9 @@ struct DbNode {
 	// The page as it goes to the file, for a leaf that is full and probably done: its lists are empty then,
 	// until __db_cached fills them again. "" for all others.
 	image str
+	// Where the last key went into this leaf, and how many came right behind each other.
+	put int
+	run int
 }
 
 struct Db {
@@ -137,6 +142,7 @@ struct Db {
 	// What the transaction under way still has to write: entries of indexes, and the last id
 	// given in each table.
 	pend []str
+	pend_size int
 	seqs map[str]int
 	// The leaf that __db_set used last and the keys it may hold, from the first to before the
 	// second ("" for no end). None when the tree has changed otherwise.

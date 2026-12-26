@@ -1,0 +1,51 @@
+// A program started while SIGCHLD and SIGUSR2 are blocked: what it starts inherits that, and so does the keeper of the
+// program, which hears of the end of its child by the one and is asked to end what is left by the other. Runs on Linux too.
+import "std/fs"
+import "std/proc"
+
+extern "libc.so.6|libSystem.B.dylib" "pthread_sigmask" fn sigmask(how int, new, old ptr) i32
+
+// Blocks both in this thread, and says whether they are blocked now.
+fn block_both() bool {
+	// The numbers of SIGCHLD and SIGUSR2, and of SIG_BLOCK.
+	bits := 1 << 16 | 1 << 11
+	how := 0
+	if os_name() == "macos" {
+		bits = 1 << 19 | 1 << 30
+		how = 1
+	}
+	set := make([]byte, 128)
+	for k in 0..4 { set[k] = byte(bits >> (8 * k) & 255) }
+	if sigmask(how, set, make([]byte, 128)) != 0 { return false }
+	now := make([]byte, 128)
+	if sigmask(how, make([]byte, 128), now) != 0 { return false }
+	return all([0, 1, 2, 3], k => now[k] & set[k] == set[k])
+}
+
+test "a keeper that starts with SIGCHLD and SIGUSR2 blocked" {
+	dir := make_temp_dir()?
+	assert block_both()
+	for how in [RunOptions{}, RunOptions{leaves: true}, RunOptions{detached: true}] {
+		// One that still runs, and one that has ended and left something behind.
+		for over in [false, true] {
+			path := "${dir}/${over}${how.leaves}${how.detached}"
+			last := "sleep 60"
+			if over { last = "exit 7" }
+			p := proc_start(["sh", "-c", "/bin/sleep 60 & echo $! > ${path}; ${last}"], how)?
+			t := time_ms()
+			while trim(read_file(path) or "") == "" && time_ms() - t < 5000 { sleep(20) }
+			left := parse_int(trim(read_file(path)?))?
+			code := -1
+			if over { code = proc_wait(p, 3000) or -99 }
+			waited := time_ms() - t
+			t = time_ms()
+			proc_stop(p, 0)
+			took := time_ms() - t
+			gone := proc_born(left) == 0 && proc_born(p.id) != p.born
+			println("5 ended before", over, "leaves", how.leaves, "detached", how.detached, "| code", code, "after ms", waited, "| proc_stop took ms", took, "all gone", gone)
+			assert gone && took < 800
+			if over { assert code == 7 }
+		}
+	}
+	delete_tree(dir)?
+}

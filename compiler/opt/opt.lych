@@ -45,6 +45,8 @@ struct Opts {
 	strides bool
 	// four turns of a short loop at a time
 	unroll bool
+	// in them, addresses that step by a register: for a target that adds twice and four times a register in a load
+	scaled bool
 	// loops of a few turns that are always as many are written out
 	turns bool
 	// smaller, larger and counted values without a jump
@@ -78,7 +80,7 @@ struct Opts {
 }
 
 fn op_all(on bool) Opts {
-	return Opts{consts: on, copies: on, dce: on, rc: on, inline: on, strength: on, divide: on, addr: on, peep: on, early: on, ranges: on, reuse: on, thread: on, guards: on, states: on, strides: on, unroll: on, turns: on, select: on, sums: on, vectors: false, check: Check{on: on}, bytes: false, floats: false, ints: 0, large: large, objects: on, renew: on, shapes: Shapes{news: [], types: [], first: 0, bits: [], copies: false, tables: {}}, sum_run: -1, fma: -1, rounds: 4, limit: INLINE_LIMIT}
+	return Opts{consts: on, copies: on, dce: on, rc: on, inline: on, strength: on, divide: on, addr: on, peep: on, early: on, ranges: on, reuse: on, thread: on, guards: on, states: on, strides: on, unroll: on, scaled: false, turns: on, select: on, sums: on, vectors: false, check: Check{on: on}, bytes: false, floats: false, ints: 0, large: large, objects: on, renew: on, shapes: Shapes{news: [], types: [], first: 0, bits: [], copies: false, tables: {}}, sum_run: -1, fma: -1, rounds: 4, limit: INLINE_LIMIT}
 }
 
 // The passes to run for a value of LYCHEE_OPT: "0" turns every pass off, otherwise it is a
@@ -133,26 +135,32 @@ fn short(o Opts) {
 // Largest weighted size of a function that is copied into its callers.
 const INLINE_LIMIT = 16
 // The same for a function that calls itself and is expanded into itself, and how much of it
-// there may be then.
+// there may be then: three deep, and four deep.
 const RECURSIVE_LIMIT = 24
-const RECURSIVE_ROOM = 400
+const RECURSIVE_ROOM = 180
+const RECURSIVE_ROOM_DEEP = 400
+// What the fourth level and ask_first may add to a whole program, in the same measure, some 5 bytes each: no program
+// grows by more than about 10 KB for them, or 13 KB in wasm, and one without a function that calls itself not at all.
+const RECURSIVE_ALL = 2000
 
-// How often a function of that size is expanded into itself: each time, every call left in it
-// becomes a copy of the function as it was written.
-fn op_rounds(f ir.Func, me, cost int) int {
+// How often a function of that size is expanded into itself, `most` times and up to a size of `room`: each time, every
+// call left in it becomes a copy of the function as it was written. Behind it the size that it has then.
+fn op_rounds(f ir.Func, me, cost, most, room int) []int {
 	calls := 0
 	for b in f.blocks { calls += len(filter(b.insts, i => i.op == ir.IR_CALL && i.x == me)) }
 	own := cost - 5 * calls
 	rounds := 0
 	copies := 1
 	leaves := calls
-	while rounds < 4 {
+	size := cost
+	while rounds < most {
 		copies += leaves
 		leaves *= calls
-		if own * copies + 5 * leaves > RECURSIVE_ROOM { break }
+		if own * copies + 5 * leaves > room { break }
+		size = own * copies + 5 * leaves
 		rounds += 1
 	}
-	return rounds
+	return [rounds, size]
 }
 
 // Optimizes every function, callees before callers, so that a call can be replaced by the
@@ -167,23 +175,36 @@ fn run_noted(funcs []?ir.Func, o Opts, copies Copies) {
 	inlinable := make([]bool, len(funcs))
 	quiet := make([]bool, len(funcs))
 	o.shapes.bits = make([]int, len(funcs))
+	spare := RECURSIVE_ALL
 	for i in postorder(funcs) {
 		if f := funcs[i] {
 			if o.reuse { mark_quiet(f, quiet) }
 			optimize(f, o, funcs, inlinable, copies)
 			recursive := calls(f, i)
+			// Those of the runtime are in every program, and __calls_deep needs its calls.
+			own := unseen(f.name)
 			cost := op_cost(f)
 			if o.inline && recursive && cost <= RECURSIVE_LIMIT {
 				// A small function that calls itself receives a copy of its own body at each
 				// of those calls, up to four deep: those levels then run without a call.
+				rounds := op_rounds(f, i, cost, min(o.rounds, 3), RECURSIVE_ROOM)
+				deep := op_rounds(f, i, cost, o.rounds, RECURSIVE_ROOM_DEEP)
+				if !own && deep[1] - rounds[1] <= spare {
+					spare -= deep[1] - rounds[1]
+					rounds = deep
+				}
 				funcs[i] = op_copy(f)
 				inlinable[i] = true
-				for _ in 0..min(op_rounds(f, i, cost), o.rounds) { inline(f, funcs, inlinable, copies) }
+				for _ in 0..rounds[0] { inline(f, funcs, inlinable, copies) }
 				inlinable[i] = false
 				simplify(f, o)
 				funcs[i] = f
 			}
-			if o.inline && o.rounds > 0 && recursive && ask_first(f, i) { simplify(f, o) }
+			if o.inline && o.rounds > 0 && recursive && !own {
+				added := ask_first(f, i, spare)
+				spare -= added
+				if added > 0 { simplify(f, o) }
+			}
 			inlinable[i] = o.inline && !recursive && cost <= o.limit
 			quiet[i] = is_quiet(f)
 			// Shorter ones are copied into their callers anyway.
@@ -224,7 +245,7 @@ fn _loop_forms(f ir.Func, n int, o Opts, first int, changed bool) {
 		changed = true
 		paths.known = false
 	}
-	if o.unroll && unroll(f) {
+	if o.unroll && unroll(f, o.scaled) {
 		changed = true
 		paths.known = false
 	}

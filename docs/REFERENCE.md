@@ -103,6 +103,8 @@ Each check is one instruction after the operation, a jump that is never taken. T
 
 `LYCHEE_HOST=127.0.0.1` makes `http_listen` and `http_serve` listen on this machine only instead of on every interface. `lychee test` sets it, and on Windows `lychee run` too, so the firewall never asks about a program that is being tried; `LYCHEE_HOST=0.0.0.0 lychee run main.lych` lets other machines in. An executable of `lychee build` listens on every interface.
 
+`lychee run` and `lychee test` end together with the program they run: a signal that asks them to stop goes on to it, and when they are killed it is ended as well (on macOS only the signals do that). What that program has started on purpose to go on living does so.
+
 ### What a stopped program prints
 
 Every runtime error prints its message and place, then the calls that led there, innermost first, and exits with code 2:
@@ -1097,7 +1099,7 @@ sqrt(x float) float   parse_float(s str) !float
 floor(x float) int   ceil(x float) int   round(x float) int     round: a half goes away from zero
 fmt(x float, decimals int) str      fixed decimals: fmt(3.14159, 2) is "3.14"
 random(n int) int                   0 to n-1, each as likely     random_float() float in [0, 1)     random_seed(n int)
-call or none                        an optional: `if n := parse_int(s) or none { }`; a ?T stays a ?T
+call or none                        an optional: `if n := parse_int(s) or none { }`; `m[k] or none` too, and a ?T stays as it is
 error_of(call) ?str                 the message of the error of a call, or none
 has(m, key) bool   delete(m, key)   keys(m) []K     maps
 bytes(s str) []byte                 mutable copy of a string
