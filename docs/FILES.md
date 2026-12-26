@@ -620,7 +620,7 @@ One line per file, from the first comment of each. [ARCHITECTURE.md](ARCHITECTUR
 | profile | 80 | What `lychee profile` puts into a program besides itself: samples of where it is, written to the file that LYCHEE_PROFILE names |
 | regex | 510 | Regular expressions without backtracking blowup |
 | regex_letters | 200 | Part of std/regex: the letters of a text, one by one, and the sets of them that a class stands for |
-| regex_parse | 420 | Part of std/regex: the pattern to a tree |
+| regex_parse | 430 | Part of std/regex: the pattern to a tree |
 | regex_quick | 230 | Part of std/regex: the short way for patterns and texts that need no more, which is nearly all of them |
 | regex_run | 580 | Part of std/regex: runs a compiled pattern over a text |
 | replay | 30 | What `lychee replay` puts into a program that it repeats to answer a question (compiler/commands/ replay_spots.lych) |
