@@ -24,7 +24,7 @@ fn _can_on(src str, target int) ![]str {
 }
 
 // What the compiler says about a program in a project with these limits.
-fn _refused(src str, limits str) !str {
+fn _refused(src, limits str) !str {
 	m := load.parse_manifest("name x\n${limits}")?
 	r := load.load_source("t.lych", src, load.CHECK, "")
 	assert map(r.diags, d => d.msg) == []
@@ -172,7 +172,7 @@ test "an error in lychee.mod is told at its place" {
 // ---- while it runs ----
 
 // Compiles a program in its project and runs it there.
-fn _run(dir str, src str, limits str, words []str) !RunResult {
+fn _run(dir, src, limits str, words []str) !RunResult {
 	write_file("${dir}/lychee.mod", "name x\nversion 0.1.0\n${limits}")?
 	path := "${dir}/main.lych"
 	write_file(path, src)?
@@ -190,7 +190,7 @@ fn _run(dir str, src str, limits str, words []str) !RunResult {
 }
 
 // A link to a directory: a junction on Windows, which needs no rights.
-fn _link(at str, to str) ! {
+fn _link(at, to str) ! {
 	if os_name() == "windows" {
 		assert run(["cmd", "/c", "mklink", "/J", replace(at, "/", "\\"), replace(to, "/", "\\")])?.code == 0
 	} else { assert run(["ln", "-s", to, at])?.code == 0 }
