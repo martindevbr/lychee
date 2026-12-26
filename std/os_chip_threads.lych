@@ -196,6 +196,14 @@ fn __thr_unpages(p int, bytes int) {
 	__thr_leave(state)
 }
 
+// The first piece of the heap of this thread, which __thr_new has taken.
+fn __heap_first_piece() int {
+	r := __ld(__me + 80)
+	p := __reg_get(r + 40)
+	__reg_set(r + 40, 0)
+	return __heap_piece_at(p, 4096)
+}
+
 // ---- threads ----
 
 fn __thr_ready(r int) {

@@ -102,7 +102,8 @@ fn core_interrupted(r XrMachine) bool {
 	if core_asked(r) == 0 { return false }
 	r.asleep = false
 	ps := r.other[XR_PS] or 0
-	if ps & 31 != 0 { return false }
+	// The code for the edges of pins has level 3.
+	if ps & 31 != 0 || r.inside { return false }
 	xr_exception(r, 4, r.vaddr)
 	core_pace(r)
 	return true

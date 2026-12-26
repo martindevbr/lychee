@@ -472,3 +472,33 @@ fn main() {
 }
 ", "145653789\n0 true\ncode 0", 12)?
 }
+
+test "a thread moves a pin while the others are changed" {
+	says_in("import \"std/chip\"
+
+struct Count { a int }
+
+fn work(c chan int) {
+	x := 0
+	for i in 0..60000 { x = (x * 31 + i) & 0xFFFF }
+	send(c, x)
+}
+
+fn move(c chan int) {
+	for i in 0..20000 { pin_set(1, i & 1 == 0) }
+	send(c, 0)
+}
+
+fn main() {
+	n := Count{}
+	pin_out(1)
+	on_pin(1, \"change\", () => { n.a += 1 })
+	c := make(chan int, 3)
+	ts := [spawn(move, c), spawn(work, c), spawn(work, c)]
+	sum := 0
+	for _ in ts { sum += recv(c) or 0 }
+	for t in ts { wait(t) }
+	println(sum, n.a + pins_lost() > 0)
+}
+", "10848 true\ncode 0", 30)?
+}

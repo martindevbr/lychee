@@ -83,14 +83,6 @@ fn __heap_piece(n int) int {
 	return __heap_piece_at(p, bytes)
 }
 
-// The one that __thr_new has taken.
-fn __heap_first_piece() int {
-	r := __ld(__me + 80)
-	p := __reg_get(r + 40)
-	__reg_set(r + 40, 0)
-	return __heap_piece_at(p, 4096)
-}
-
 fn __heap_piece_at(p int, bytes int) int {
 	__reg_set(p, __thr_pieces)
 	__reg_set(p + 4, bytes)
