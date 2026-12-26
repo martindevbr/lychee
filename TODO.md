@@ -63,6 +63,7 @@ Each part is a file of `docs/todo/`; open only the one you need.
 - 5.5 Sharing large read-only data between threads (P3, M)
 - 5.7 Memory of parallel loops (P2, S)
 - 5.8 Threads of others that have ended, on a chip (P3, S)
+- 5.9 A slice kept in a `parallel for` is taken for the value itself (P3, S)
 
 ### [6. Language](docs/todo/06-language.md)
 
