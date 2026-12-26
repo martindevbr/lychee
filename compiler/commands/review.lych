@@ -112,7 +112,7 @@ fn review(o Args, a ReviewArgs, dir str) !Review {
 		g := _grown(o, repo, tree, main, below + name, false)?
 		out.reach = map(g.news, l => shown(l, 240))
 		out.named = map(g.named, l => shown(l, 240))
-		weighs = any(append(g.news, g.named...), l => _weighs(l))
+		weighs = any(_new_powers(o, g), l => _weighs(l))
 	}
 	out.packages = _packages(c, repo.top, tree)
 
@@ -169,11 +169,17 @@ fn _grown(o Args, repo Repository, tree, path, file str, tests bool) !powers.Gro
 	return powers.grown(was or powers.Found{names: [], roots: []}, now)
 }
 
+// Below the doors of the library only so many targets of a kind are kept, and then `*`: there a new name says nothing.
+fn _new_powers(o Args, g powers.Grown) []str {
+	if o.deep { return g.news }
+	return append(g.news[..], g.named...)
+}
+
 // Runs the tests, when they may, and says what they reached.
 fn _with_tests(o Args, a ReviewArgs, c Changed, repo Repository, tree, base str, texts map[str]str, weighs bool, out Review) {
 	look := fn(p str) []str {
 		g := _grown(o, repo, tree, base + p, p, true) catch e { return ["${p}: ${e}"] }
-		return filter(append(g.news, g.named...), l => _weighs(l))
+		return filter(_new_powers(o, g), l => _weighs(l))
 	}
 	if a.run == "no" {
 		append(out.not_run, "nothing was run, as asked: --no-run")
@@ -192,7 +198,7 @@ fn _with_tests(o Args, a ReviewArgs, c Changed, repo Repository, tree, base str,
 			return
 		}
 	}
-	r := Run{o: o, c: c, top: repo.top, base: base, dir: paths.dir(tree), end: a.began + a.within * 950, extra: a.began + a.within * 300, library: library_files(o, c), said: x => { }, refuse: p => {
+	r := Run{o: o, c: c, top: repo.top, base: base, dir: paths.dir(tree), end: a.began + a.within * 950, extra: a.began + a.within * 500, library: library_files(o, c), said: x => { }, refuse: p => {
 		if a.run != "" || any(c.files, f => f.path == p) { return "" }
 		news := look(p)
 		if len(news) == 0 { return "" }

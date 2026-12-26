@@ -6,7 +6,7 @@ import "std/fs"
 import "../paths"
 
 // So many tests of a function in one round, from so many files, and so many at all.
-const _EACH = 6
+const _EACH = 12
 const _FILES = 2
 const _MOST = 60
 
@@ -165,6 +165,11 @@ fn pick(run Run, r Reach, texts map[str]str) Picked {
 				if !has(chosen, "${s.file} ${s.line}") { n += 1 }
 				take(s.file, s.line)
 			}
+			// The others of these files that reach it cost little more now.
+			for x in g.tests {
+				s := r.spots[x.spot]
+				if n > 0 && contains(g.asked, s.file) && !has(refused, s.file) { take(s.file, s.line) }
+			}
 		}
 		if len(batch) == 0 {
 			// Enough ran. With time left, some more of the tests that reach the change.
@@ -175,6 +180,9 @@ fn pick(run Run, r Reach, texts map[str]str) Picked {
 		}
 		end := run.end
 		if more { end = run.extra }
+		// None takes the time of all others, but for the new and altered ones.
+		most := max((run.end - time_ms()) / 3, 3000)
+		if len(first) > 0 { most = run.end - time_ms() }
 		files := keys(batch)
 		sort_by(files, p => -len(batch[p]) - 1000 * int(contains(first, p)))
 		for p in files {
@@ -189,7 +197,19 @@ fn pick(run Run, r Reach, texts map[str]str) Picked {
 			}
 			needed := more || contains(first, p) || any(goals, g => !g.done && contains(g.asked, p))
 			x := Ran{path: p, fails: [], why: LATE}
-			if needed && time_ms() < end { x = _run_tests(run.o, p, run.base + p, run.dir, cover, end - time_ms(), lines, run.library) }
+			if needed && time_ms() < end { x = _run_tests(run.o, p, run.base + p, run.dir, cover, min(end - time_ms(), most), lines, run.library) }
+			if x.failed > 0 || (x.why != "" && x.why != LATE) {
+				// A test may need another one of its file, such as one that is the program it starts.
+				before := read_file(cover) or ""
+				delete_file(cover) catch e { }
+				y := _run_tests(run.o, p, run.base + p, run.dir, cover, run.end - time_ms(), {}, run.library)
+				if y.why != LATE {
+					x = y
+					for s in r.spots {
+						if s.file == p && s.kind == "test" { chosen["${p} ${s.line}"] = true }
+					}
+				} else { write_file(cover, before) catch e { } }
+			}
 			if x.why == LATE {
 				for l in keys(lines) { delete(chosen, "${p} ${l}") }
 				if x.passed + x.failed == 0 { continue }

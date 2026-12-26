@@ -30,7 +30,7 @@ The exit code is 0 when nothing of this is there, 1 when something is new in rea
 
 ## Which tests
 
-New and altered tests run first. Then come, for each changed function, constant or embedded file, the tests that reach it by the names in the sources: a few of the nearest at a time, and more while changed lines have not run. When every line has run, it goes on with others for up to a third of the time (`--within`, 30 seconds). What is left is counted (`22 more tests in 16 files reach the change`) and is no reason for exit code 1. A function whose tests had no time is one, and so is one that no test reaches.
+New and altered tests run first. Then come, for each changed function, constant or embedded file, the tests that reach it by the names in the sources: a few of the nearest at a time, and more while changed lines have not run. When every line has run, it goes on with others for up to half of the time (`--within`, 30 seconds). What is left is counted (`22 more tests in 16 files reach the change`) and is no reason for exit code 1. When one fails, all tests of its file run, since it may need another one of them; what fails then too has failed. A function whose tests had no time is one, and so is one that no test reaches.
 
 `lychee test --changed COMMIT [file|dir...]` chooses in the same way and only runs the tests, for up to 60 seconds, without asking what they can reach: it is for your own changes.
 

@@ -155,6 +155,13 @@ test "a change of the library" {
 	line := len(split(src[..head], "\n"))
 	assert r.untested == ["std/csv.lych  csv_parse ${line + 1}"] && r.tested_by == ["csv_parse: 1 test: \"rows\""] && r.failed == [] && r.code == 1
 	assert review("\ttoday := 1\n\tprintln(today)\n")?.code == 0
+	// A test that passes only behind another one of its file has not failed.
+	more := "import \"std/csv\"\nimport \"std/fs\"\ntest \"one\" { write_file(\"${replace(dir, "\\", "/")}/one\", \"\")? }\ntest \"rows\" { assert file_exists(\"${replace(dir, "\\", "/")}/one\") && len(csv_parse(\"a\")?) == 1 }\n"
+	write_file("${dir}/tests/csv.lych", more)?
+	_git(dir, ["add", "tests"])?
+	_git(dir, ["commit", "-q", "-m", "two"])?
+	r = review("\ttoday := 1\n\tprintln(today)\n")?
+	assert r.failed == [] && r.ran == ["tests/csv.lych: 2 passed, 0 failed"]
 	// Through its door csv_parse can do nothing.
 	r = review("\trun([\"tool\"]) catch e { fail e }\n")?
 	assert r.ran == [] && len(r.not_run) == 1 && contains(r.not_run[0], "reach something new: allow run ")
