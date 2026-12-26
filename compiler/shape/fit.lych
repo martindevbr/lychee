@@ -24,13 +24,13 @@ struct _Fit {
 
 // What keeps a caller with the types `caller` from using a program that offers `offer`. new_offer: the
 // program that offers is the newer one, for which the advice is.
-fn shape_fits(offer Shape, caller Shape, new_offer bool) []Misfit {
+fn shape_fits(offer, caller Shape, new_offer bool) []Misfit {
 	f := _Fit{w: offer, r: caller, news: !new_offer, seen: {}, out: []}
 	_fit(f, Ty{k: NAMED, name: offer.root}, Ty{k: NAMED, name: caller.root}, caller.root)
 	return f.out
 }
 
-fn _bad(f _Fit, place str, why str, fix str) {
+fn _bad(f _Fit, place, why, fix str) {
 	for m in f.out {
 		if m.place == place { return }
 	}
@@ -57,7 +57,7 @@ fn _other(f _Fit) str {
 	return "and give the new values in a field of another name"
 }
 
-fn _fit(f _Fit, w Ty, r Ty, place str) {
+fn _fit(f _Fit, w, r Ty, place str) {
 	if w.k == NAMED && r.k == NAMED {
 		_named(f, w, r, place)
 		return
@@ -93,7 +93,7 @@ fn _fit(f _Fit, w Ty, r Ty, place str) {
 }
 
 // w is the function as it is offered, r as it is called.
-fn _func(f _Fit, w Ty, r Ty, place str) {
+fn _func(f _Fit, w, r Ty, place str) {
 	n := len(w.of) - 1
 	m := len(r.of) - 1
 	back := _flip(f)
@@ -115,7 +115,7 @@ fn _func(f _Fit, w Ty, r Ty, place str) {
 	_fit(f, a, b, "${place}, result")
 }
 
-fn _named(f _Fit, w Ty, r Ty, place str) {
+fn _named(f _Fit, w, r Ty, place str) {
 	key := "${f.news} ${w.name} ${r.name}"
 	if has(f.seen, key) { return }
 	f.seen[key] = true

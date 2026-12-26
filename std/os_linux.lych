@@ -66,7 +66,7 @@ fn __os_on_stop() {
 
 // Runs in whichever thread the signal reaches, between two instructions: it must not
 // allocate or print.
-fn __os_on_signal(unused int, uc int) {
+fn __os_on_signal(unused, uc int) {
 	__st(__stop_word(), 1)
 }
 
@@ -101,7 +101,7 @@ fn __cstr(p int) str {
 }
 
 // Writes n bytes to a descriptor. Returns the count written, or -1.
-fn __write_all(fd int, p int, n int) int {
+fn __write_all(fd, p, n int) int {
 	done := 0
 	while done < n {
 		k := __syscall(1, fd, p + done, n - done, 0, 0, 0)
@@ -151,13 +151,13 @@ fn __os_chunk(size int) int {
 }
 
 // Writes to standard output (fd 1) or standard error (fd 2).
-fn __os_write(fd int, p int, n int) {
+fn __os_write(fd, p, n int) {
 	__write_all(fd, p, n)
 }
 
 // Writes a constant text to standard output for a program that prints nothing else but at its
 // end (compiler/back/parts.lych): n bytes at p. The rest is for other systems.
-fn __os_say(p int, n int, w int, wn int) {
+fn __os_say(p, n, w, wn int) {
 	__os_write(1, p, n)
 }
 
@@ -180,7 +180,7 @@ fn __os_args() []str {
 }
 
 // Reads up to n bytes from standard input. Returns the count, 0 at the end of input.
-fn __os_stdin(p int, n int) int {
+fn __os_stdin(p, n int) int {
 	return __os_read(0, p, n)
 }
 
@@ -191,7 +191,7 @@ fn __os_stdin(p int, n int) int {
 global __vdso int
 
 // Puts seconds and nanoseconds at ts. 0 is the time of day, 1 a clock that never goes back.
-fn __os_clock(which int, ts int) {
+fn __os_clock(which, ts int) {
 	if __vdso == 0 { __vdso = __vdso_find() }
 	if __vdso != 1 && __vdso_call(__vdso, which, ts) == 0 { return }
 	__syscall(228, which, ts, 0, 0, 0, 0)
@@ -199,7 +199,7 @@ fn __os_clock(which int, ts int) {
 
 // Machine code from the compiler (x64.xm_stub): calls the C function at f. This body, for the
 // interpreter, says that it did not work.
-fn __vdso_call(f int, a int, b int) int { return -1 }
+fn __vdso_call(f, a, b int) int { return -1 }
 
 // The address of __vdso_clock_gettime. The kernel says behind the variables where the library lies, as
 // AT_SYSINFO_EHDR, 33: an ELF file, whose symbols stand before their names.
@@ -306,7 +306,7 @@ fn __os_noise() int {
 }
 
 // Fills n bytes at p with getrandom. False on failure.
-fn __os_random(p int, n int) bool {
+fn __os_random(p, n int) bool {
 	done := 0
 	while done < n {
 		k := __syscall(318, p + done, n - done, 0, 0, 0, 0)
@@ -320,8 +320,8 @@ fn __os_random(p int, n int) bool {
 // ---- threads, used by spawn, wait and channels in the prelude ----
 
 // Placeholders: the compiler supplies the machine code (see the comments in compiler/x64/x64.lych).
-fn __clone(flags int, stack int, tid int, entry fn(int)) int { return 0 }
-fn __exit_thread(stack int, size int) { }
+fn __clone(flags, stack, tid int, entry fn(int)) int { return 0 }
+fn __exit_thread(stack, size int) { }
 
 // Starts a thread at __thread_entry with the record t, on a stack of 8 MB that the kernel
 // commits as it is touched, with a page at the bottom that faults on overflow.
@@ -365,7 +365,7 @@ fn __os_rest(s int) bool {
 }
 
 // Waits on the condition of s, at +32, for ms at most; false when they are over. The words at +48 are for the time.
-fn __os_doze(s int, lock int, ms int) bool {
+fn __os_doze(s, lock, ms int) bool {
 	seq := __ld(s + 32) & 4294967295
 	__st(s + 48, ms / 1000)
 	__st(s + 56, ms % 1000 * 1000000)
@@ -405,7 +405,7 @@ fn __os_unlock(p int) {
 
 // A condition is a futex word counting wakes. Releases the lock, waits for a wake on cv,
 // takes the lock again (marked as having waiters, since others may wait for it too).
-fn __os_cond_wait(cv int, lock int) {
+fn __os_cond_wait(cv, lock int) {
 	seq := __ld(cv) & 4294967295
 	__os_unlock(lock)
 	__syscall(202, cv, 128, seq, 0, 0, 0)
@@ -420,7 +420,7 @@ fn __os_cond_wait(cv int, lock int) {
 // A wait without time: only the chips have something to do then (std/os_chip.lych).
 fn __os_turn() { }
 
-fn __os_cond_wait_ms(cv int, lock int, ms int) {
+fn __os_cond_wait_ms(cv, lock, ms int) {
 	seq := __ld(cv) & 4294967295
 	tv := __scratch()
 	__st(tv, ms / 1000)
@@ -459,7 +459,7 @@ fn __os_cpus() int {
 	return count
 }
 
-fn __os_unpages(p int, size int) {
+fn __os_unpages(p, size int) {
 	__syscall(11, p, size, 0, 0, 0, 0)
 }
 
@@ -480,21 +480,21 @@ fn __os_reserve(size int) int {
 	return p
 }
 
-fn __os_commit(p int, size int) bool {
+fn __os_commit(p, size int) bool {
 	return __syscall(10, p, size, 3, 0, 0, 0) == 0
 }
 
 // Asks for pages of 2 MB, which a kernel without them ignores.
-fn __os_huge(p int, size int) {
+fn __os_huge(p, size int) {
 	if size >= 2097152 { __syscall(28, p, size, 14, 0, 0, 0) }
 }
 
-fn __os_drop(p int, size int) bool {
+fn __os_drop(p, size int) bool {
 	return __syscall(28, p, size, 4, 0, 0, 0) == 0
 }
 
 // A call of the Linux system by its number, for std/host; -38, "not supported", elsewhere.
-fn __os_syscall(n int, a int, b int, c int, d int, e int, f int) int {
+fn __os_syscall(n, a, b, c, d, e, f int) int {
 	return __syscall(n, a, b, c, d, e, f)
 }
 

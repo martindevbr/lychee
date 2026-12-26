@@ -115,7 +115,7 @@ fn _meets(x Facts, b int) int {
 }
 
 // Whether every way from the start to b goes through c.
-fn _all_through(x Facts, b int, c int, outer []int) bool {
+fn _all_through(x Facts, b, c int, outer []int) bool {
 	seen := make([]bool, len(x.f.blocks))
 	work := outer[..]
 	while len(work) > 0 {
@@ -174,12 +174,12 @@ fn _steady(x Facts, v int) bool {
 }
 
 // Whether block `to` is entered from b alone, but for the turns of the loop.
-fn _only_from(x Facts, to int, b int) bool {
+fn _only_from(x Facts, to, b int) bool {
 	return all(x.preds[to], p => p == b || (to == x.head && x.inside[p]))
 }
 
 // Whether every way from b to `next` starts with the block `to`.
-fn _leads(x Facts, to int, next int, b int) bool {
+fn _leads(x Facts, to, next, b int) bool {
 	if to == next { return true }
 	outer := filter(x.preds[next], p => !(next == x.head && x.inside[p]))
 	seen := make([]bool, len(x.f.blocks))
@@ -244,6 +244,6 @@ fn living(f ir.Func) Living {
 	return Living{words: words, bits: bits}
 }
 
-fn lives(l Living, b int, r int) bool {
+fn lives(l Living, b, r int) bool {
 	return (l.bits[b * l.words + r / 64] >> (r & 63)) & 1 == 1
 }

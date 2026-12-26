@@ -21,7 +21,7 @@ fn page(req Request, st State) !Response {
 	return Response{body: recv(reply, LONG)?}
 }
 
-fn visit(port int, who int, done chan str) {
+fn visit(port, who int, done chan str) {
 	for k in 0..5 {
 		path := "/${who}.${k}"
 		got := http_get("http://127.0.0.1:${port}${path}") catch e { Response{body: "nothing: ${e}"} }
@@ -93,7 +93,7 @@ fn own_memory() int {
 	return 0
 }
 
-fn ask_much(port int, who int, done chan str) {
+fn ask_much(port, who int, done chan str) {
 	for k in 0..3 { send(done, (http_get("http://127.0.0.1:${port}/${who}.${k}") or Response{body: "nothing"}).body) }
 }
 

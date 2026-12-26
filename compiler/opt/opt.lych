@@ -137,7 +137,7 @@ const RECURSIVE_ROOM = 180
 
 // How often a function of that size is expanded into itself: each time, every call left in it
 // becomes a copy of the function as it was written.
-fn op_rounds(f ir.Func, me int, cost int) int {
+fn op_rounds(f ir.Func, me, cost int) int {
 	calls := 0
 	for b in f.blocks { calls += len(filter(b.insts, i => i.op == ir.IR_CALL && i.x == me)) }
 	own := cost - 5 * calls
@@ -282,7 +282,7 @@ fn op_fma(funcs []?ir.Func, routine int) {
 // at once with the rest of the memory. Drops the releases right before its returns, unless
 // something besides `entry` can call it. Objects have no finalizers, so nothing is skipped
 // but the work of freeing them one by one.
-fn exit_releases(funcs []?ir.Func, entry int, main int) {
+fn exit_releases(funcs []?ir.Func, entry, main int) {
 	from_entry := false
 	for k, of in funcs {
 		if f := of {

@@ -86,7 +86,7 @@ fn _steady(b Body, u U) bool {
 	}
 }
 
-fn _alike(a U, b U) bool {
+fn _alike(a, b U) bool {
 	match a.k {
 		UInt(x) {
 			match b.k {
@@ -165,14 +165,14 @@ fn _turn_place(b Body, idx U, at Own) ?U {
 }
 
 // Whether u counts from 0 up to w, so that no turn has to look.
-fn _within(b Body, u U, w U) bool {
+fn _within(b Body, u, w U) bool {
 	n := _named(u)
 	if n == "" || contains(b.changed, n) { return false }
 	at := _last(b.own, n)
 	return any(b.counters, x => x.at == at && _alike(x.end, w))
 }
 
-fn _same_width(a Own, b Own) bool {
+fn _same_width(a, b Own) bool {
 	x := a.width or return b.width == none
 	y := b.width or return false
 	return _alike(x, y)
@@ -232,7 +232,7 @@ fn _sum_first(value U, name str) U {
 	return value
 }
 
-fn _assigned(b Body, name str, target U, value U, pos int) U {
+fn _assigned(b Body, name str, target, value U, pos int) U {
 	c := b.c
 	value = _sum_first(value, name)
 	op := _sum_op(b, value, name)

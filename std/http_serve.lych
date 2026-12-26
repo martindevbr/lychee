@@ -145,7 +145,7 @@ fn http_serve(port int, handler fn(Request) !Response) ! {
 }
 
 // http_serve(port, handler, state), as the compiler calls it.
-fn __http_serve_with(port int, handler fn(Request, int) !Response, state int, d str, defs str) ! {
+fn __http_serve_with(port int, handler fn(Request, int) !Response, state int, d, defs str) ! {
 	d0 := __buf(__addr(d))
 	s0 := __buf(__addr(defs))
 	__http_start(HttpWorker{port: port, server: -1, handler: __http_none, handler2: handler, state: __pack_node(state, d0, s0), d: d0, defs: s0, host: -1})?

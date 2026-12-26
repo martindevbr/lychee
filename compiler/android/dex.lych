@@ -38,12 +38,12 @@ struct Class {
 }
 
 // Appends the lowest n bytes of v, the lowest first.
-fn le(out []byte, v int, n int) {
+fn le(out []byte, v, n int) {
 	for i in 0..n { append(out, byte((v >> (i * 8)) & 255)) }
 }
 
 // Writes n bytes of v over those at `at`.
-fn put_le(out []byte, at int, v int, n int) {
+fn put_le(out []byte, at, v, n int) {
 	for i in 0..n { out[at + i] = byte((v >> (i * 8)) & 255) }
 }
 
@@ -161,7 +161,7 @@ fn method_at(d Dex, key str) int {
 }
 
 // Whether a comes before b in the table of signatures: by the result, then by the parameters.
-fn proto_less(a str, b str) bool {
+fn proto_less(a, b str) bool {
 	if result(a) != result(b) { return result(a) < result(b) }
 	x := params(a)
 	y := params(b)
@@ -171,7 +171,7 @@ fn proto_less(a str, b str) bool {
 	return len(x) < len(y)
 }
 
-fn member_less(a str, b str) bool {
+fn member_less(a, b str) bool {
 	x := member(a)
 	y := member(b)
 	if x.owner != y.owner { return x.owner < y.owner }
@@ -349,7 +349,7 @@ fn code_item(d Dex, m Method) []byte {
 	return out
 }
 
-fn members(d Dex, out []byte, keys_ []str, places map[str]int, code map[str]int) {
+fn members(d Dex, out []byte, keys_ []str, places, code map[str]int) {
 	last := 0
 	for k in keys_ {
 		uleb(out, places[k] - last)
@@ -532,6 +532,6 @@ fn sha1(data []byte) []byte {
 	return out
 }
 
-fn turned(x int, n int) int {
+fn turned(x, n int) int {
 	return ((x << n) | (x >> (32 - n))) & 0xFFFFFFFF
 }

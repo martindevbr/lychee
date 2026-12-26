@@ -44,7 +44,7 @@ fn _send(body str) {
 	flush()
 }
 
-fn _notify(method str, params str) {
+fn _notify(method, params str) {
 	_send(obj(["jsonrpc", "\"2.0\"", "method", syntax.quote(method), "params", params]))
 }
 
@@ -191,7 +191,7 @@ fn _changed(s Server, d Doc) {
 	}
 }
 
-fn _open(s Server, uri str, text str) {
+fn _open(s Server, uri, text str) {
 	path := uri_path(uri)
 	s.docs = filter(s.docs, o => o.uri != uri)
 	d := Doc{uri: uri, path: path, key: load.ld_key(path), text: text, parses: {}}
@@ -375,7 +375,7 @@ fn _rename(s Server, d Doc, a Check, sym Sym, new str) !str {
 }
 
 // The mechanical fixes of the diagnostics between two lines.
-fn _actions(d Doc, a Check, from int, to int) str {
+fn _actions(d Doc, a Check, from, to int) str {
 	out := make([]str, 0)
 	t := file_text(a, load.MAIN_FILE)
 	for x in a.diags {

@@ -69,7 +69,7 @@ fn _std_text(l Loader, name str) !str {
 
 // Adds a file of the library: from the data when that stands for the text that the mode needs, and else from its
 // source. Fails when LYCHEE_STD has no such file.
-fn ld_std(l Loader, name str, file str) !bool {
+fn ld_std(l Loader, name, file str) !bool {
 	if file == "http_dev" && l.mode & DEV != 0 { file = "http_dev_on" }
 	if p := l.prepared {
 		if !pp_changes(l.mode, file) {
@@ -113,7 +113,7 @@ fn pp_changes(mode int, name str) bool {
 
 // Parses the file `name` of the library without its functions, from the parts of its text that are still needed, and leaves the reader at those, or gives none for
 // a file that the data has not.
-fn pp_file(p Prepared, name str, shown str) ?syntax.Parsed {
+fn pp_file(p Prepared, name, shown str) ?syntax.Parsed {
 	r := p.r
 	lo := 0
 	hi := p.files
@@ -145,7 +145,7 @@ fn pp_file(p Prepared, name str, shown str) ?syntax.Parsed {
 }
 
 // Adds the functions of a file, where pp_file left the reader.
-fn pp_functions(p Prepared, l Loader, file int, at int) {
+fn pp_functions(p Prepared, l Loader, file, at int) {
 	r := p.r
 	r.at = at
 	prog := l.prog

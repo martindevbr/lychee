@@ -48,7 +48,7 @@ const __OAUTH_OLD = 86400000
 const __OAUTH_AGAIN = 30000
 
 // https, or http on this machine for trying things out. near: the address may be that kind.
-fn __oauth_address(url str, what str, near_too bool) ! {
+fn __oauth_address(url, what str, near_too bool) ! {
 	u := url_parse(url) catch e { fail "oauth: ${what} is no address" }
 	near := u.host == "localhost" || u.host == "127.0.0.1" || u.host == "[::1]"
 	if u.scheme == "https" && u.fragment == "" { return }
@@ -62,7 +62,7 @@ fn __oauth_is_near(url str) bool {
 }
 
 // One request: no redirects, a limit on time and length. Answers of any status come back.
-fn __oauth_http(method str, url str, headers map[str]str, body str) !Response {
+fn __oauth_http(method, url str, headers map[str]str, body str) !Response {
 	t := __hc_parse(url)?
 	headers["accept"] = "application/json"
 	// Not packed: a small answer could unpack into a huge one.

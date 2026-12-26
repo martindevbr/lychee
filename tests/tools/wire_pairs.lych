@@ -137,7 +137,7 @@ fn answer(p ProcOpen) !str {
 	return ""
 }
 
-fn trim_end(s str, tail str) str {
+fn trim_end(s, tail str) str {
 	if ends_with(s, tail) { return s[..len(s) - len(tail)] }
 	return s
 }
@@ -208,12 +208,12 @@ fn versions(t Run) ! {
 	delete_tree(dir) catch e { }
 }
 
-fn runs(t Run, what str, path str) ! {
+fn runs(t Run, what, path str) ! {
 	r := lychee(t, ["run", path], {})?
 	check_that(t, what, r.code == 0 && r.out == "ran\n", r.out)
 }
 
-fn refused(t Run, what str, path str, words []str) ! {
+fn refused(t Run, what, path str, words []str) ! {
 	r := lychee(t, ["check", path], {})?
 	ok := r.code == 1
 	for w in words { ok = ok && contains(r.out, w) }

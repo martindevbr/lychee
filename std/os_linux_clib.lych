@@ -4,16 +4,16 @@
 // the reasons. The globals of a thread are in its thread-local block then, so the FS base is the
 // C library's, and with it errno and all that a library keeps for a thread.
 
-extern "libc.so.6" "__libc_start_main" fn __c_begin(main int, argc int, argv int, init int, fini int, end int, stack int) int
+extern "libc.so.6" "__libc_start_main" fn __c_begin(main, argc, argv, init, fini, end, stack int) int
 extern "libc.so.6" "exit" fn __c_exit(code int)
-extern "libc.so.6" "setenv" fn __c_setenv(name int, value int, over int) i32
-extern "libdl.so.2" "dlopen" fn __c_dlopen(name int, how int) int
-extern "libdl.so.2" "dlsym" fn __c_dlsym(lib int, name int) int
+extern "libc.so.6" "setenv" fn __c_setenv(name, value, over int) i32
+extern "libdl.so.2" "dlopen" fn __c_dlopen(name, how int) int
+extern "libdl.so.2" "dlsym" fn __c_dlsym(lib, name int) int
 extern "libdl.so.2" "dlerror" fn __c_dlerror() int
-extern "libpthread.so.0" "pthread_create" fn __c_thread_new(out int, attr int, start fn(int) int, arg int) i32
+extern "libpthread.so.0" "pthread_create" fn __c_thread_new(out, attr int, start fn(int) int, arg int) i32
 extern "libpthread.so.0" "pthread_attr_init" fn __c_attr(attr int) i32
-extern "libpthread.so.0" "pthread_attr_setstacksize" fn __c_attr_stack(attr int, size int) i32
-extern "libpthread.so.0" "pthread_attr_setdetachstate" fn __c_attr_detached(attr int, on int) i32
+extern "libpthread.so.0" "pthread_attr_setstacksize" fn __c_attr_stack(attr, size int) i32
+extern "libpthread.so.0" "pthread_attr_setdetachstate" fn __c_attr_detached(attr, on int) i32
 extern "libpthread.so.0" "pthread_attr_destroy" fn __c_attr_end(attr int) i32
 
 // 1 in every thread of the program, 0 in one that a library made: set by __setgb.
@@ -44,7 +44,7 @@ fn __clib_half(p int) int { return __ldb(p) | __ldb(p + 1) << 8 }
 // the loader is done. Maps the loader of the C library, as the kernel does for a program that names
 // one, puts into the list behind the environment what the kernel would have, and returns where it starts.
 // So one file runs with glibc and with musl.
-fn __clib_load(sp int, start int) int {
+fn __clib_load(sp, start int) int {
 	name := "/lib64/ld-linux-x86-64.so.2"
 	fd := __clib_open(name)
 	if fd < 0 {
@@ -124,7 +124,7 @@ fn __clib_page(sp int) int {
 // The loader of glibc wants to read its own name in the headers of the program (PT_INTERP), and in the file it would
 // tie the program to one system. So the loader gets a copy with one line more, in a page that stays: `from` has the
 // headers, the first of which, PT_PHDR, says how far they are from the start of the program.
-fn __clib_headers(to int, from int, name int) {
+fn __clib_headers(to, from, name int) {
 	count := __clib_half(from - 64 + 56)
 	image := from - __ld(from + 16)
 	__copy(to, from, 56)
@@ -196,7 +196,7 @@ fn __clib_exit(code int) {
 	__syscall(231, code, 0, 0, 0, 0, 0)
 }
 
-fn __clib_setenv(name str, value str) {
+fn __clib_setenv(name, value str) {
 	__c_setenv(__buf(__addr(name)), __buf(__addr(value)), 1)
 }
 

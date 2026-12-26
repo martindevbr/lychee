@@ -9,7 +9,7 @@ struct Task { id int  title str  done bool }
 struct State { tasks []Task  filter str  title str  error str  asked ?Task }
 
 // Every answer of the server is the whole list, or an error to show.
-fn send(s State, method str, path str, body str) {
+fn send(s State, method, path, body str) {
 	request(method, path, body, r => {
 		s.tasks = reply_as[[]Task](r) catch e {
 			s.error = e

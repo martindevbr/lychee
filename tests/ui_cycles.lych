@@ -9,7 +9,7 @@ struct Node { id int  name str  next ?Node  many []Node  by map[str]Node  link L
 fn node(k int) Node { return Node{id: k, name: "node ${k}", link: Nothing, tags: ["tag ${k}", "x"]} }
 
 // A ring that hangs together in each of the ways there are.
-fn ring(k int, n int) Node {
+fn ring(k, n int) Node {
 	all := make([]Node, 0)
 	for i in 0..n { append(all, node(k * 1000 + i)) }
 	for i, a in all {
@@ -26,14 +26,14 @@ fn ring(k int, n int) Node {
 	return all[0]
 }
 
-fn check(first Node, k int, n int) {
+fn check(first Node, k, n int) {
 	for i in 0..n {
 		a := follow(first, k, i)
 		assert a.id == k * 1000 + i && a.name == "node ${a.id}" && a.tags == ["tag ${a.id}", "x"]
 	}
 }
 
-fn follow(first Node, k int, steps int) Node {
+fn follow(first Node, k, steps int) Node {
 	a := first
 	for i in 0..steps {
 		way := (k + i) % 6

@@ -6,7 +6,7 @@
 // in column 1.
 
 // Lexes and parses one file.
-fn parse(src str, file str) Parsed {
+fn parse(src, file str) Parsed {
 	lx := px_lex(src, file)
 	if len(lx.diags) > 0 {
 		slips(src, lx.diags)
@@ -19,7 +19,7 @@ fn parse(src str, file str) Parsed {
 
 // The same for a file that is only compiled: without its comments, and without how the items of
 // calls and lists are laid out, which is what printing a tree needs.
-fn parse_plain(src str, file str) Parsed {
+fn parse_plain(src, file str) Parsed {
 	lx := lexer_new(src, 1, 1)
 	lx.internal = file == "<json>"
 	lx.plain = true
@@ -35,7 +35,7 @@ fn parse_plain(src str, file str) Parsed {
 }
 
 // Lexes and parses a file of the library without the bodies of its functions.
-fn parse_outline(src str, file str) Parsed {
+fn parse_outline(src, file str) Parsed {
 	lx := lex_outline(src, file)
 	if len(lx.diags) > 0 { return Parsed{file: file, unit: Unit{items: [], tail: []}, ids: Ids{lines: [], cols: []}, diags: lx.diags} }
 	r := parse_as(lx.toks, file, false, true, lx.shallow)
@@ -72,7 +72,7 @@ fn deep(t Tok, file str) Diag {
 	return Diag{file: file, line: t.line, col: t.col, code: "E001", msg: "nested more than ${DEPTH} levels deep", fix: "move the inner part into a function or a variable"}
 }
 
-fn long(t Tok, file str, what str) Diag {
+fn long(t Tok, file, what str) Diag {
 	return Diag{file: file, line: t.line, col: t.col, code: "E001", msg: "more than ${CHAIN} ${what}", fix: "split it with variables, a list or a function"}
 }
 
@@ -128,7 +128,7 @@ fn parse_tokens(toks []Tok, file str, recover bool) Parsed {
 	return parse_as(toks, file, recover, false, false)
 }
 
-fn parse_as(toks []Tok, file str, recover bool, plain bool, shallow bool) Parsed {
+fn parse_as(toks []Tok, file str, recover, plain, shallow bool) Parsed {
 	if !shallow {
 		if d := too_deep(toks, file, 0) { return Parsed{file: file, unit: Unit{items: [], tail: []}, ids: Ids{lines: [], cols: []}, diags: [d]} }
 	}
@@ -382,7 +382,7 @@ fn shares(p Parser, what str, t Tok, hint str) !bool {
 }
 
 // Parses a function after `fn`: `name(a int, b str) !int { ... }`.
-fn func(p Parser, is_extern bool, dll str, sym str) !Func {
+fn func(p Parser, is_extern bool, dll, sym str) !Func {
 	name := ident(p)?
 	tparams := px_tparams(p)?
 	expect_sym(p, "(")?
@@ -516,7 +516,7 @@ struct Piece {
 }
 
 // Parses only these parts of a file of the library: all but its functions, which are known.
-fn parse_pieces(src str, file str, pieces []Piece) Parsed {
+fn parse_pieces(src, file str, pieces []Piece) Parsed {
 	toks := []
 	for x in pieces {
 		lx := lexer_new(src[x.start..x.end], x.line, 1)

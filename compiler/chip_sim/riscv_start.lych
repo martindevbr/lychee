@@ -62,7 +62,7 @@ const DOG = 0x6001F000
 
 // The first step of a watchdog, when it is unlocked. The C3 takes over what was set only at a write with bit 22, which
 // reads as 0.
-fn dog_set(m RvMachine, addr int, v int) {
+fn dog_set(m RvMachine, addr, v int) {
 	if (m.devices[DOG + 0x64] or 0x50D83AA1) != 0x50D83AA1 { return }
 	m.devices[addr] = v
 	if addr == DOG + 0x48 { m.devices[addr] = v & (1 << 22 ^ 0xFFFFFFFF) }

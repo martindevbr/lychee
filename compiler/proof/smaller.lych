@@ -36,7 +36,7 @@ fn sm_large(v int) bool {
 // The numbers of a function that may become smaller, or none when one of them is more than a number to
 // compare. `limits` are those that something else than a place is compared with, `starts` those that places
 // begin with, `ends` those that ends are made of. A start that stays as it is must stay below the ends.
-fn smaller(old ir.Func, new ir.Func, inside []bool, known []Known, limits []int, starts []int, ends []int, size int) ?Smaller {
+fn smaller(old, new ir.Func, inside []bool, known []Known, limits, starts, ends []int, size int) ?Smaller {
 	found := []
 	fixed := []
 	for b, blk in new.blocks {
@@ -107,11 +107,11 @@ fn _in_order(xs []int) {
 	}
 }
 
-fn _some_in(vs []int, low int, high int) bool {
+fn _some_in(vs []int, low, high int) bool {
 	return any(vs, v => abs(v) >= low && abs(v) <= high)
 }
 
-fn _sort_out(i ir.Inst, size int, found []int, fixed []int) {
+fn _sort_out(i ir.Inst, size int, found, fixed []int) {
 	op := i.op
 	if op == ir.IR_LOAD || op == ir.IR_STORE {
 		if sm_large(i.y / size) { append(found, abs(i.y / size)) }

@@ -10,7 +10,7 @@ import "../opt"
 const RC_UNSIGNED = 1
 const RC_SIGNED = 2
 
-fn narrow(s Sel, a int, b int) int {
+fn narrow(s Sel, a, b int) int {
 	x := range(s, a)
 	y := range(s, b)
 	if x.lo >= 0 && y.lo >= 0 && x.hi <= 4294967295 && y.hi <= 4294967295 { return RC_UNSIGNED }
@@ -19,7 +19,7 @@ fn narrow(s Sel, a int, b int) int {
 }
 
 // To label l when a cc b.
-fn compare(s Sel, cc int, a int, b int, l int) {
+fn compare(s Sel, cc, a, b, l int) {
 	kind := narrow(s, a, b)
 	if kind != 0 {
 		compare32(s, cc, rs_lo(s, a), rs_lo(s, b), kind == RC_UNSIGNED, l)
@@ -72,7 +72,7 @@ fn compare(s Sel, cc int, a int, b int, l int) {
 	place(s, no)
 }
 
-fn compare32(s Sel, cc int, a int, b int, unsigned bool, l int) {
+fn compare32(s Sel, cc, a, b int, unsigned bool, l int) {
 	if cc <= ir.CC_NE {
 		rs_branch(s, BEQ + cc, a, b, l)
 		return
@@ -88,7 +88,7 @@ fn compare32(s Sel, cc int, a int, b int, unsigned bool, l int) {
 }
 
 // 1 when a cc b, else 0.
-fn flag(s Sel, cc int, a int, b int) int {
+fn flag(s Sel, cc, a, b int) int {
 	if cc == ir.CC_GT || cc == ir.CC_LE || cc == ir.CC_UGT || cc == ir.CC_ULE { return flag(s, ir.ir_swap(cc), b, a) }
 	kind := narrow(s, a, b)
 	if cc <= ir.CC_NE {
@@ -124,14 +124,14 @@ fn flag(s Sel, cc int, a int, b int) int {
 	return t
 }
 
-fn xor(s Sel, a int, b int) int {
+fn xor(s Sel, a, b int) int {
 	if b == 0 { return a }
 	if a == 0 { return b }
 	return rs_op(s, XOR, a, b)
 }
 
 // Not 0 when the lower half of a differs from the constant.
-fn less_const(s Sel, a int, b int) int {
+fn less_const(s Sel, a, b int) int {
 	if b == 0 { return rs_lo(s, a) }
 	if fits12(-b) { return rs_imm(s, ADDI, rs_lo(s, a), -b) }
 	return rs_op(s, XOR, rs_lo(s, a), rs_lo(s, b))
@@ -140,7 +140,7 @@ fn less_const(s Sel, a int, b int) int {
 // ---- sums ----
 
 // a + b of halves, or with minus a - b. The upper half is left out when it is not wanted.
-fn rs_sum(s Sel, a int, b int, minus bool, wide bool) Pair {
+fn rs_sum(s Sel, a, b int, minus, wide bool) Pair {
 	r := Pair{}
 	if minus && !ir.is_reg(b) && b != 1 << 63 {
 		minus = false
@@ -182,12 +182,12 @@ fn rs_sum(s Sel, a int, b int, minus bool, wide bool) Pair {
 }
 
 // 1 when a is below a constant up to 2048, without sign.
-fn below(s Sel, a int, n int) int {
+fn below(s Sel, a, n int) int {
 	if n < 2048 { return rs_imm(s, SLTIU, a, n) }
 	return rs_op(s, SLTU, a, rs_li(s, n))
 }
 
-fn rs_add(s Sel, a int, b int) int {
+fn rs_add(s Sel, a, b int) int {
 	if a == 0 { return b }
 	if b == 0 { return a }
 	return rs_op(s, ADD, a, b)
@@ -223,7 +223,7 @@ fn checked_sum(s Sel, i ir.Inst) {
 
 // ---- products and quotients ----
 
-fn mul(s Sel, a int, b int, wide bool) Pair {
+fn mul(s Sel, a, b int, wide bool) Pair {
 	al := rs_lo(s, a)
 	bl := rs_lo(s, b)
 	r := Pair{lo: rs_op(s, MUL, al, bl)}
@@ -342,7 +342,7 @@ fn shift_by(s Sel, i ir.Inst) {
 }
 
 // The same by a value from 0 to 31, into lo and hi.
-fn shift_small(s Sel, op int, x Pair, n int, lo int, hi int) {
+fn shift_small(s Sel, op int, x Pair, n, lo, hi int) {
 	right := SRL
 	if op == ir.IB_SAR { right = SRA }
 	if op == ir.IB_SHL {
@@ -367,7 +367,7 @@ fn shift_small(s Sel, op int, x Pair, n int, lo int, hi int) {
 }
 
 // One half of a bitwise operation, b a constant or a register.
-fn bits(s Sel, op int, a int, b int, konst bool, v int) int {
+fn bits(s Sel, op, a, b int, konst bool, v int) int {
 	if konst {
 		v = (v << 32) >> 32
 		if op == ir.IB_AND {

@@ -400,7 +400,7 @@ fn __db_ukey(key str) !str {
 	return k
 }
 
-fn db_put(db Db, key str, value str) ! {
+fn db_put(db Db, key, value str) ! {
 	k := __db_ukey(key)?
 	db = __db_begin(db)?
 	__db_set(db, k, value)
@@ -424,7 +424,7 @@ fn db_delete(db Db, key str) !bool {
 	return found
 }
 
-fn __db_items(db Db, lo str, hi str, limit int) []DbItem {
+fn __db_items(db Db, lo, hi str, limit int) []DbItem {
 	db = __db_in(db)
 	items := __db_range(db, lo, hi, false, limit)
 	__db_out(db)
@@ -436,7 +436,7 @@ fn __db_items(db Db, lo str, hi str, limit int) []DbItem {
 }
 
 // Items with from <= key < to, in key order; to "" means no end. limit 0 means all.
-fn db_scan(db Db, from str, to str, limit int) []DbItem {
+fn db_scan(db Db, from, to str, limit int) []DbItem {
 	hi := "v"
 	if to != "" { hi = "u${to}" }
 	return __db_items(db, "u${from}", hi, limit)

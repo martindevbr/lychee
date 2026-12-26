@@ -21,7 +21,7 @@ fn make_executable(path str) {
 // system first looks through its contents, which are not wanted any more. Where that cannot be,
 // it is written over. On macOS a program that has run is known by its place and its signature, and would not
 // start again after a change in place.
-fn write_program(out str, data str) ! {
+fn write_program(out, data str) ! {
 	if os_name() != "linux" {
 		new := "${out}.${random(1000000000)}.new"
 		put := true
@@ -55,7 +55,7 @@ const RUN_KEPT = 40
 // has the path of its source file `source` in its name, since the firewall asks about a server
 // once for each path; that of `lychee test`, where `source` is "", has the content, so that
 // runs of different tests of one file never meet.
-fn kept_name(source str, data str) str {
+fn kept_name(source, data str) str {
 	name := "lychee-test-${text_hash(data)}.exe"
 	if source != "" { name = "lychee-run-${text_hash(load.ld_key(full_path(source) or source))}.exe" }
 	return paths.px_join(paths.temp_dir(), name)

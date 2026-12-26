@@ -39,7 +39,7 @@ struct Fmt {
 // Some files for fmt_bytes, and what it says.
 struct Part { files []str  tree str  out str  err str }
 
-fn _work(todo chan Part, done chan Part) {
+fn _work(todo, done chan Part) {
 	for p in todo {
 		cmd := [full_path(WORK + "/fmt_bytes" + exe()) or ""]
 		append(cmd, p.files...)
@@ -54,7 +54,7 @@ fn _run(cmd []str, dir str) ?RunResult {
 	return r
 }
 
-fn _text(tree str, path str) str { return read_file(path_join(tree, path)) or "" }
+fn _text(tree, path str) str { return read_file(path_join(tree, path)) or "" }
 
 // What fmt_bytes says about the files of a tree. A program whose files are all as they were is the
 // same program and is not compiled again: formatting leaves most of them alone.
@@ -108,7 +108,7 @@ fn format(f Fmt, tree str) !RunResult {
 	return r
 }
 
-fn round_of(f Fmt, n int, whole int) ! {
+fn round_of(f Fmt, n, whole int) ! {
 	where := "round ${n}"
 	tree := "${WORK}/round${n}"
 	copy_dir(WORK + "/original", tree)?

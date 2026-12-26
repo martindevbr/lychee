@@ -45,7 +45,7 @@ fn unroll(f ir.Func) bool {
 
 // The one block that leads into the loop of block b with its test in block `at`, or -1. A loop with vectors over
 // bytes in front has more ways in: then it is the one for few turns, and the others lead to the loop as before.
-fn _way_in(f ir.Func, b int, at int, n int) int {
+fn _way_in(f ir.Func, b, at, n int) int {
 	before := -1
 	few := -1
 	for p in 0..n {
@@ -64,7 +64,7 @@ fn _way_in(f ir.Func, b int, at int, n int) int {
 	return before
 }
 
-fn _unroll(f ir.Func, b int, tested int, before int, order []int) bool {
+fn _unroll(f ir.Func, b, tested, before int, order []int) bool {
 	insts := f.blocks[b].insts
 	ends := op_last(f.blocks[tested])
 	if len(insts) > _BODY || len(insts) < _LEAST || (ends.sub != ir.CC_LT && ends.sub != ir.CC_ULT) || ends.y == b || ends.y == tested || !ir.is_reg(ends.a) || !ir.is_reg(ends.b) { return false }

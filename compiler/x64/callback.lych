@@ -18,7 +18,7 @@ fn callbacks(g native.Gen) {
 // go back to a recover point beyond the system's own frames, which would be left as they are, so there
 // is none while it runs: __grec is 0. A thread that this program did not start has no globals and no heap:
 // __os_stray says so and ends the program.
-fn _way(g native.Gen, f int, floats int) native.Asm {
+fn _way(g native.Gen, f, floats int) native.Asm {
 	a := native.asm()
 	fun := g.p.cx.prog.funcs[f]
 	n := len(fun.ptys)
@@ -72,6 +72,6 @@ fn wide_at(a native.Asm, at int) {
 }
 
 // A whole float register to or from the frame.
-fn _movaps(a native.Asm, op int, x int, disp int) {
+fn _movaps(a native.Asm, op, x, disp int) {
 	xm_rm(a, 0, op, x, back.RA_RSP, -1, 1, disp)
 }

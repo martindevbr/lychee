@@ -60,7 +60,7 @@ fn totals(orders []Order, key fn(Order) str) ![]Total {
 	return map(keys(by), k => by[k])
 }
 
-fn table(name str, first str, ts []Total) Sheet {
+fn table(name, first str, ts []Total) Sheet {
 	rows := [[first, "Orders", "Not paid", "Sum"]]
 	for t in ts { append(rows, [t.name, str(t.orders), str(t.open_orders), dec_fmt(t.sum, 2)]) }
 	return Sheet{name: name, rows: rows, formats: ["text", "", "", "#,##0.00"]}

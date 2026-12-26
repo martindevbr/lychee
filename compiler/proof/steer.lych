@@ -80,7 +80,7 @@ struct _Aim {
 }
 
 // Changes the memory of m so that some turns have outcome k. The registers stay.
-fn cv_aim(s Inputs, c Cover, m Machine, k int, limit int) {
+fn cv_aim(s Inputs, c Cover, m Machine, k, limit int) {
 	o := c.outcomes[k]
 	o.tries += 1
 	a := _Aim{s: s, c: c, m: m, work: m, origins: make([]?_Origin, c.f.nv), kept: make([]bool, len(m.mem)), goal: o, before: c.before[k]}
@@ -104,7 +104,7 @@ fn cv_aim(s Inputs, c Cover, m Machine, k int, limit int) {
 
 // Goes through the loop and changes elements so that turns have the outcome `goal`: one of `often` turns, or for 0
 // only the turn `alone`; that turn is left as it is otherwise. Gives how many had it.
-fn _walk(a _Aim, goal int, alone int, often int, limit int) int {
+fn _walk(a _Aim, goal, alone, often, limit int) int {
 	m := a.m
 	for r in a.c.writes { a.origins[r] = none }
 	a.work = Machine{regs: m.regs[..], mem: m.mem[..], room: m.room, raw: m.raw}

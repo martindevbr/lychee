@@ -38,7 +38,7 @@ fn flatten(toks []Tok, nested bool, out []Tok) {
 // Lexes a file that may not lex: the line of each error is blanked out (keeping every
 // position) and lexing starts again, so one bad text does not hide the whole file. The errors
 // are added to diags; after 20 of them there are no tokens.
-fn fx_lex(src str, file str, diags []Diag) []Tok {
+fn fx_lex(src, file str, diags []Diag) []Tok {
 	text := src
 	for _ in 0..20 {
 		r := px_lex(text, file)
@@ -88,7 +88,7 @@ fn is(t Tok, s str) bool {
 }
 
 // The index of the first token at or after a position.
-fn from(toks []Tok, line int, col int) int {
+fn from(toks []Tok, line, col int) int {
 	lo := 0
 	hi := len(toks)
 	while lo < hi {
@@ -100,14 +100,14 @@ fn from(toks []Tok, line int, col int) int {
 }
 
 // The index of the token at a position, or -1.
-fn fx_index(toks []Tok, line int, col int) int {
+fn fx_index(toks []Tok, line, col int) int {
 	k := from(toks, line, col)
 	if k < len(toks) && toks[k].line == line && toks[k].col == col { return k }
 	return -1
 }
 
 // The index of the first token at or after a position that is this name, or -1.
-fn name_after(toks []Tok, line int, col int, name str) int {
+fn name_after(toks []Tok, line, col int, name str) int {
 	k := from(toks, line, col)
 	for i in k..min(k + 400, len(toks)) {
 		if toks[i].kind == TK_IDENT && toks[i].text == name { return i }
@@ -134,7 +134,7 @@ fn matching(toks []Tok, open int) int {
 }
 
 // The text between the first two `mark`s, or "".
-fn between(s str, mark str) str {
+fn between(s, mark str) str {
 	a := find(s, mark)
 	if a < 0 { return "" }
 	b := find_from(s, mark, a + 1)
@@ -143,7 +143,7 @@ fn between(s str, mark str) str {
 }
 
 // Replaces the name that the message quotes, where it stands at or after the diagnostic.
-fn rename(f File, d Diag, title str, new str) Fix {
+fn rename(f File, d Diag, title, new str) Fix {
 	name := between(d.msg, "'")
 	k := name_after(f.toks, d.line, d.col, name)
 	if name == "" || k < 0 { return Fix{} }

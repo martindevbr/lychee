@@ -79,7 +79,7 @@ fn __http_address(host str) !int {
 }
 
 // The record of server id, whose list is locked, or 0.
-fn __http_record(p int, id int) int {
+fn __http_record(p, id int) int {
 	r := __ld(p + __HTTP_SERVERS)
 	while r != 0 && __ld(r + 8) != id { r = __ld(r) }
 	return r
@@ -155,7 +155,7 @@ fn http_port() !int {
 // ---- the end of a server ----
 
 // Ends the workers and waits for them.
-fn __http_finish(w HttpWorker, first int, plain int, workers []int) {
+fn __http_finish(w HttpWorker, first, plain int, workers []int) {
 	events := __os_events()
 	__set_shared(w.ctl - 16, 1)
 	t0 := time_ms()

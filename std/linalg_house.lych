@@ -7,7 +7,7 @@
 const __LA_NB = 32
 
 // The length of the n numbers at p.
-fn __la_len(p int, n int) float {
+fn __la_len(p, n int) float {
 	s := __la_dot(p, p, n)
 	if s > 1e-280 && s < 1e300 { return sqrt(s) }
 	// The squares left the range of a float (or there is a nan): divide by the largest first.
@@ -20,7 +20,7 @@ fn __la_len(p int, n int) float {
 
 // The vector x of n numbers at p becomes the v, with its 1, of the reflection that turns x
 // into (beta, 0, 0, ...). The result is tau, 0 when x has that form already.
-fn __la_house(p int, n int, beta []float) float {
+fn __la_house(p, n int, beta []float) float {
 	alpha := __la_g(p)
 	beta[0] = alpha
 	__la_s(p, 1.0)
@@ -36,7 +36,7 @@ fn __la_house(p int, n int, beta []float) float {
 }
 
 // sqrt(x^2 + y^2) without leaving the range of a float.
-fn __la_hyp(x float, y float) float {
+fn __la_hyp(x, y float) float {
 	a := abs(x)
 	b := abs(y)
 	big := max(a, b)
@@ -45,13 +45,13 @@ fn __la_hyp(x float, y float) float {
 }
 
 // x -= tau (v . x) v
-fn __la_mirror(v int, x int, n int, tau float) {
+fn __la_mirror(v, x, n int, tau float) {
 	__la_axpy(x, v, n, -tau * __la_dot(v, x, n))
 }
 
 // W = W H for the product H of k reflections, each a row of n numbers at v, or for its
 // transpose: with W the transpose of a matrix C, that is H^T C, or H C. W has m rows.
-fn __la_block(m int, n int, k int, v int, lv int, tau []float, first int, transposed bool, w int, lw int) {
+fn __la_block(m, n, k, v, lv int, tau []float, first int, transposed bool, w, lw int) {
 	if m <= 0 || n <= 0 || k <= 0 { return }
 	// H = I - V^T T V with T upper triangular.
 	t := make([]float, k * k)
@@ -80,7 +80,7 @@ fn __la_block(m int, n int, k int, v int, lv int, tau []float, first int, transp
 }
 
 // The first count columns of H0 H1 H2 ..., as the rows of a matrix.
-fn __la_form(vs Mat, tau []float, off int, count int) Mat {
+fn __la_form(vs Mat, tau []float, off, count int) Mat {
 	n := vs.cols
 	q := zeros(count, n)
 	for i in 0..count { q.data[i * n + i] = 1.0 }

@@ -48,7 +48,7 @@ fn browser_close(b Browser) {
 	}
 }
 
-fn browser_ask(b Browser, session str, method str, params Dyn) !Dyn {
+fn browser_ask(b Browser, session, method str, params Dyn) !Dyn {
 	id := b.next
 	b.next += 1
 	m := json_decode[Dyn]("{}")?
@@ -79,7 +79,7 @@ fn tab_open(b Browser, url str) !Tab {
 // Another tab with the cookies and the storage of this one.
 fn tab_beside(t Tab, url str) !Tab { return tab_in(t.b, t.context, url)? }
 
-fn tab_in(b Browser, context str, url str) !Tab {
+fn tab_in(b Browser, context, url str) !Tab {
 	t := browser_ask(b, "", "Target.createTarget", {"url": "about:blank", "browserContextId": context})?
 	s := browser_ask(b, "", "Target.attachToTarget", {"targetId": str(t.targetId), "flatten": true})?
 	tab := Tab{b: b, id: str(t.targetId), session: str(s.sessionId), context: context}
@@ -120,7 +120,7 @@ fn tab_until(t Tab, code str) ! {
 }
 
 // Types into the element, as fingers do, when it is there.
-fn tab_type(t Tab, selector str, text str) ! {
+fn tab_type(t Tab, selector, text str) ! {
 	tab_until(t, "document.querySelector(${json_quote(selector)})")?
 	tab_js(t, "document.querySelector(${json_quote(selector)}).focus()")?
 	tab_ask(t, "Input.insertText", {"text": text})?
@@ -148,7 +148,7 @@ fn tab_offline(t Tab, off bool) ! {
 	tab_ask(t, "Network.emulateNetworkConditions", {"offline": off, "latency": 0, "downloadThroughput": -1, "uploadThroughput": -1})?
 }
 
-fn tab_size(t Tab, width int, height int, dark bool) ! {
+fn tab_size(t Tab, width, height int, dark bool) ! {
 	tab_ask(t, "Emulation.setDeviceMetricsOverride", {"width": width, "height": height, "deviceScaleFactor": 1, "mobile": width < 600})?
 	scheme := "light"
 	if dark { scheme = "dark" }

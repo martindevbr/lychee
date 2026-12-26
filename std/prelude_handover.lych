@@ -21,7 +21,7 @@ fn __ho_own(p int) bool {
 }
 
 // xs[i] = v for a list of references, in a turn.
-fn __par_set(xs int, i int, v int, d str, defs str, where str) {
+fn __par_set(xs, i, v int, d, defs, where str) {
 	if i < 0 || i >= __ld(xs) { __trap("index out of bounds", where) }
 	if __stamp() == 0 || __ho_own(xs) {
 		at := __ld(xs + 16) + i * 8
@@ -57,7 +57,7 @@ fn __ho_number(seen __HoSeen, v int) int {
 	return n
 }
 
-fn __ho_pack(v int, d int, seen __HoSeen) {
+fn __ho_pack(v, d int, seen __HoSeen) {
 	c := __ldb(d)
 	if !__dref(d) && c != 70 {
 		__pk8(v)
@@ -291,13 +291,13 @@ global __ho_steps int
 // 1 when the list xs, which turns write to, is also v or somewhere inside of v, which they read; and when
 // v is so large or so deep that looking costs too much. Such a loop runs on one thread, as if `parallel` were not
 // there. The compiler asks only for a v whose type can hold such a list.
-fn __par_meets(xs int, v int, d str, defs str) int {
+fn __par_meets(xs, v int, d, defs str) int {
 	__pkdefs = __buf(__addr(defs))
 	__ho_steps = 100000 + 4 * __ld(xs)
 	return __ho_meets(xs, v, __buf(__addr(d)), 0)
 }
 
-fn __ho_meets(xs int, v int, d int, deep int) int {
+fn __ho_meets(xs, v, d, deep int) int {
 	if v == xs { return 1 }
 	c := __ldb(d)
 	if v == 0 || c == 115 || c == 99 || !__dref(d) && c != 70 { return 0 }

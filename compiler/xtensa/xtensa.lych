@@ -106,7 +106,7 @@ fn homes(al riscv.Alloc) []str {
 }
 
 // Two pieces of code of the vectors as one, the second at its distance from the first.
-fn vectors(a riscv.Code, b riscv.Code, far int) riscv.Code {
+fn vectors(a, b riscv.Code, far int) riscv.Code {
 	assert len(a.bytes) <= far
 	while len(a.bytes) < far { append(a.bytes, 0) }
 	for f in b.fixes {
@@ -137,13 +137,13 @@ fn xt_key(l riscv.Lit) int {
 	return (l.kind << 40) | (l.v & 0xFFFFFFFF)
 }
 
-fn _up(n int, to int) int {
+fn _up(n, to int) int {
 	return (n + to - 1) & (0 - to)
 }
 
 // Lays out the functions from offset `from` of the image on. Function `vector` must stand at an
 // address that is `above` a multiple of 1024; `base` is the address of offset 0.
-fn layout(codes []riscv.Code, from int, base int, vector int, above int) Places {
+fn layout(codes []riscv.Code, from, base, vector, above int) Places {
 	x := Places{order: [], starts: make([]int, len(codes)), pool: make([]int, len(codes)), pool_at: [], pools: [], known: [], end: 0}
 	// Which functions share a table.
 	size := CLUSTER
@@ -189,7 +189,7 @@ fn layout(codes []riscv.Code, from int, base int, vector int, above int) Places 
 	return x
 }
 
-fn put_vector(x Places, codes []riscv.Code, vector int, at int, pool int) int {
+fn put_vector(x Places, codes []riscv.Code, vector, at, pool int) int {
 	append(x.order, vector)
 	x.starts[vector] = at
 	x.pool[vector] = pool
@@ -204,7 +204,7 @@ fn add_lit(x Places, n int, l riscv.Lit) {
 }
 
 // The image for RAM, or for the flash memory.
-fn generate(p back.Prog, args []str, want bool, ram bool) riscv.Image {
+fn generate(p back.Prog, args []str, want, ram bool) riscv.Image {
 	cx := p.cx
 	// Room for the text of an overflow, which the selection adds.
 	ovf := lower.static_str(cx.statics, "integer overflow")

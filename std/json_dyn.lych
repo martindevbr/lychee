@@ -373,7 +373,7 @@ fn __dyn_to[T](v Dyn, name str) T {
 	return json_decode[T](__dyn_text(v)) catch e { __dyn_wrong[T](name, e) }
 }
 
-fn __dyn_wrong[T](name str, e str) T {
+fn __dyn_wrong[T](name, e str) T {
 	__trap("JSON: '${name}': ${e}", "std/json")
 	return __dyn_wrong[T](name, e)
 }
@@ -408,7 +408,7 @@ fn __dyn_shown(v Dyn, name str) ?str {
 
 fn __dyn_is(v Dyn, kind int, text str) bool { return v.kind == kind && v.text == text }
 
-fn __dyn_same(a Dyn, b Dyn) bool { return a.kind == b.kind && __dyn_text(a) == __dyn_text(b) }
+fn __dyn_same(a, b Dyn) bool { return a.kind == b.kind && __dyn_text(a) == __dyn_text(b) }
 
 fn __dyn_len(v Dyn, name str) int {
 	if v.kind == __DYN_TEXT { return len(v.text) }
@@ -416,7 +416,7 @@ fn __dyn_len(v Dyn, name str) int {
 	return len(__dyn_list(v, name))
 }
 
-fn __dyn_has(v Dyn, x Dyn, name str) bool {
+fn __dyn_has(v, x Dyn, name str) bool {
 	if v.kind == __DYN_TEXT { return find(v.text, __dyn_str(x, name)) >= 0 }
 	if v.kind == __DYN_OBJECT { return has(__dyn_map(v, name), x.text) }
 	for y in __dyn_list(v, name) {

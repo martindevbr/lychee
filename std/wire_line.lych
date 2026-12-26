@@ -78,7 +78,7 @@ fn __wire_from_line(line str) ?str {
 //	p := proc_open(["device.exe"], RunOptions{lines: true})?
 //	api := wire_use[Device](wire_line(p.out, p.input))?
 // What the other program prints beside its messages goes to `shown`.
-fn wire_line(lines chan str, out chan str, shown fn(str)) Wire {
+fn wire_line(lines, out chan str, shown fn(str)) Wire {
 	read := fn(line str) str {
 		if m := __wire_from_line(line) { return m }
 		if line != "" { shown(line) }
@@ -171,7 +171,7 @@ fn __wire_push(c __WireCall, slot int, m []byte) ! {
 
 // The answer to a greeting: the hash of the types here, the functions that are none, and the types when the caller
 // has others.
-fn __wire_welcome(greeting str, shape str, fns []__WireFn) !str {
+fn __wire_welcome(greeting, shape str, fns []__WireFn) !str {
 	if len(greeting) != 11 || greeting[..3] != __WIRE_HELLO { fail "not a program that speaks this protocol" }
 	out := bytes(__wire_greeting(shape))
 	lacks := make([]int, 0)

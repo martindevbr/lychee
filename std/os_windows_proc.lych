@@ -10,18 +10,18 @@
 // for a detached one, 2 when what it leaves may go on (0 again when there is nothing), +6 1 once it has ended, +7 its exit code, +8 the most memory in bytes, +9
 // the processor time in milliseconds, +10 the handle of the job.
 
-extern "kernel32.dll" "OpenJobObjectW" fn __open_job(access int, inherit int, name ptr) int
-extern "kernel32.dll" "GetProcessTimes" fn __process_times(h int, made ptr, ended ptr, kernel ptr, user ptr) i32
+extern "kernel32.dll" "OpenJobObjectW" fn __open_job(access, inherit int, name ptr) int
+extern "kernel32.dll" "GetProcessTimes" fn __process_times(h int, made, ended, kernel, user ptr) i32
 extern "kernel32.dll" "K32GetProcessMemoryInfo" fn __process_memory(h int, out ptr, n int) i32
 extern "kernel32.dll" "GetConsoleCP" fn __console_page() i32
-extern "kernel32.dll" "CreatePseudoConsole" fn __pty_new(size int, input int, output int, flags int, h ptr) i32
-extern "kernel32.dll" "ResizePseudoConsole" fn __pty_resize(h int, size int) i32
+extern "kernel32.dll" "CreatePseudoConsole" fn __pty_new(size, input, output, flags int, h ptr) i32
+extern "kernel32.dll" "ResizePseudoConsole" fn __pty_resize(h, size int) i32
 extern "kernel32.dll" "ClosePseudoConsole" fn __pty_close(h int)
-extern "kernel32.dll" "SetConsoleCtrlHandler" fn __ctrl_ignore(f int, add int) i32
+extern "kernel32.dll" "SetConsoleCtrlHandler" fn __ctrl_ignore(f, add int) i32
 extern "ntdll.dll" "RtlGetCurrentPeb" fn __peb() int
 extern "kernel32.dll" "AttachConsole" fn __console_join(id int) i32
 extern "kernel32.dll" "FreeConsole" fn __console_leave() i32
-extern "kernel32.dll" "GenerateConsoleCtrlEvent" fn __console_event(kind int, group int) i32
+extern "kernel32.dll" "GenerateConsoleCtrlEvent" fn __console_event(kind, group int) i32
 
 // When the process of a handle was made, in units of 100 ns.
 fn __born_of(h int) int {
@@ -84,7 +84,7 @@ fn __os_proc_pipes(joined bool, near []int) []int {
 // Starts a program. Returns its state, [] when it cannot be started, or [0] when the file for its
 // outputs cannot be made, with the reason for __os_error. far has its ends of pipes for its input and
 // outputs (__os_proc_pipes), which are closed here, or a terminal, which stays, or nothing.
-fn __os_proc_start(argv []str, env []str, o RunOptions, far []int) []int {
+fn __os_proc_start(argv, env []str, o RunOptions, far []int) []int {
 	piped := len(far) > 0
 	file := 0
 	if o.output != "" {
@@ -171,7 +171,7 @@ fn __os_proc_start(argv []str, env []str, o RunOptions, far []int) []int {
 
 // A terminal, as the other side of a window: into near our ends of its input and output, into hold its handle.
 // Returns what __os_proc_start gives the program, [] when it cannot be made.
-fn __os_pty_open(cols int, rows int, near []int, hold []int) []int {
+fn __os_pty_open(cols, rows int, near, hold []int) []int {
 	r := [0]
 	w := [0]
 	if __create_pipe(r, w, [24, 0, 0], 0) == 0 { return [] }
@@ -197,7 +197,7 @@ fn __os_pty_open(cols int, rows int, near []int, hold []int) []int {
 	return []
 }
 
-fn __os_pty_size(h int, cols int, rows int) { __pty_resize(h, rows << 16 | cols) }
+fn __os_pty_size(h, cols, rows int) { __pty_resize(h, rows << 16 | cols) }
 
 // Closes a terminal. What runs in it is told, as when somebody closes its window, and its output ends.
 fn __os_pty_close(h int) { __pty_close(h) }
@@ -244,7 +244,7 @@ fn __os_pipe_close(h int) {
 }
 
 // Whether a pipe has something to read, or has ended, within ms milliseconds.
-fn __os_pipe_ready(h int, ms int) bool {
+fn __os_pipe_ready(h, ms int) bool {
 	end := __os_ticks() + ms
 	there := [0]
 	while __peek_pipe(h, 0, 0, 0, there, 0) != 0 && there[0] == 0 {
@@ -259,7 +259,7 @@ fn __proc_ours(p []int) bool {
 	return p[2] == __born_of(-1)
 }
 
-fn __wait_until(h int, ms int) bool {
+fn __wait_until(h, ms int) bool {
 	end := __os_ticks() + ms
 	while true {
 		left := -1

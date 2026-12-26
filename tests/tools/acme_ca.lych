@@ -209,7 +209,7 @@ fn der_time(t int) []byte {
 
 const EC_SHA256 = "300a06082a8648ce3d040302"
 
-fn certificate(ca Ca, subject []byte, spki []byte, exts []byte, from int, to int) []byte {
+fn certificate(ca Ca, subject, spki, exts []byte, from, to int) []byte {
 	ca.serial += 1
 	issuer := tlv(0x30, tlv(0x31, tlv(0x30, glue([der_hex("0603550403"), tlv(12, bytes("Lychee test authority"))]))))
 	if len(subject) == 1 { subject = issuer }
@@ -240,7 +240,7 @@ fn new_ca(proof_port int) Ca {
 	return ca
 }
 
-fn leaf(ca Ca, names []str, spki []byte, from int, to int) []byte {
+fn leaf(ca Ca, names []str, spki []byte, from, to int) []byte {
 	list := glue(map(names, n => tlv(0x82, bytes(n))))
 	// The names are critical because the subject is empty; then digital signatures, TLS servers.
 	exts := glue([
@@ -252,7 +252,7 @@ fn leaf(ca Ca, names []str, spki []byte, from int, to int) []byte {
 
 // ---- answers ----
 
-fn reply(ca Ca, status int, type str, body str, headers map[str]str) Response {
+fn reply(ca Ca, status int, type, body str, headers map[str]str) Response {
 	n := base64url_encode(random_bytes(16))
 	ca.nonces[n] = true
 	headers["Replay-Nonce"] = n
@@ -260,7 +260,7 @@ fn reply(ca Ca, status int, type str, body str, headers map[str]str) Response {
 	return Response{status: status, type: type, body: body, headers: headers}
 }
 
-fn problem(ca Ca, status int, kind str, detail str) Response {
+fn problem(ca Ca, status int, kind, detail str) Response {
 	append(ca.log, "${kind}: ${detail}")
 	return reply(ca, status, "application/problem+json", json_encode(CaProblem{type: "urn:ietf:params:acme:error:${kind}", detail: detail, status: status}), make(map[str]str))
 }
@@ -321,7 +321,7 @@ fn web_clean(s str) str {
 	return replace(replace(replace(s, "\n", ""), "\r", ""), "\0", "")
 }
 
-fn signed(req Request, ca Ca, mode str, what str, base str, p []str) !Response {
+fn signed(req Request, ca Ca, mode, what, base str, p []str) !Response {
 	if (req.headers["content-type"] or "") != "application/jose+json" { return problem(ca, 415, "malformed", "the content type is not application/jose+json") }
 	jws := json_decode[CaJws](req.body) catch e { return problem(ca, 400, "malformed", "not a JWS: ${e}") }
 	head := json_decode[CaHead](str(base64url_decode(jws.protected) or [])) catch e { return problem(ca, 400, "malformed", "bad protected header: ${e}") }
@@ -489,14 +489,14 @@ fn error_text(o CaOrder) str {
 	return ",\"error\":${json_encode(CaProblem{type: "urn:ietf:params:acme:error:dns", detail: o.why, status: 400})}"
 }
 
-fn challenge_text(mode str, base str, id str, k int, o CaOrder) str {
+fn challenge_text(mode, base, id str, k int, o CaOrder) str {
 	token := o.tokens[k]
 	if mode == "badtoken" { token = "a/../b\r\nX: y" }
 	status := o.proofs[k]
 	return "{\"type\":\"http-01\",\"url\":\"${base}/${mode}/challenge/${id}/${k}\",\"status\":\"${status}\",\"token\":${json_quote(token)}${error_text(o)}}"
 }
 
-fn proof_text(mode str, base str, id str, k int, o CaOrder) str {
+fn proof_text(mode, base, id str, k int, o CaOrder) str {
 	name := o.names[k]
 	if mode == "othername" { name = "bank.example" }
 	list := "{\"type\":\"dns-01\",\"url\":\"${base}/${mode}/dns\",\"status\":\"pending\",\"token\":\"abc\"}"
@@ -504,7 +504,7 @@ fn proof_text(mode str, base str, id str, k int, o CaOrder) str {
 	return "{\"identifier\":{\"type\":\"dns\",\"value\":${json_quote(name)}},\"status\":\"${o.proofs[k]}\",\"expires\":\"2030-01-01T00:00:00Z\",\"challenges\":[${list}]}"
 }
 
-fn order_text(ca Ca, mode str, base str, id str) str {
+fn order_text(ca Ca, mode, base, id str) str {
 	o := ca.orders[id]
 	at := "${base}/${mode}"
 	ids := join(map(o.names, n => "{\"type\":\"dns\",\"value\":${json_quote(n)}}"), ",")
@@ -519,7 +519,7 @@ fn order_text(ca Ca, mode str, base str, id str) str {
 }
 
 // Answers that break the rules, by mode.
-fn spoil(req Request, ca Ca, mode str, what str, at str) ?Response {
+fn spoil(req Request, ca Ca, mode, what, at str) ?Response {
 	h := make(map[str]str)
 	if mode == "limited" && what == "order" {
 		h["Retry-After"] = "7200"

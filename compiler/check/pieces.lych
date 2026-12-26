@@ -34,7 +34,7 @@ fn _keep(o _Out, slot int, e tree.TE) tree.TE {
 	return te_at(tree.TeLocal(slot), e.ty, o.pos)
 }
 
-fn _int(op str, a tree.TE, b tree.TE) tree.TE {
+fn _int(op str, a, b tree.TE) tree.TE {
 	return te_at(tree.TeBinary(op, a, b), tree.TY_INT, a.pos)
 }
 
@@ -90,7 +90,7 @@ fn pieces_count(c Ck, e tree.TE) ?tree.TE {
 }
 
 // split(s, sep)[i]: the one piece is made.
-fn pieces_pick(c Ck, e tree.TE, i tree.TE, pos int) ?tree.TE {
+fn pieces_pick(c Ck, e, i tree.TE, pos int) ?tree.TE {
 	args := _args(c, e, "split") or []
 	if len(args) != 2 { return none }
 	return te_call("__piece_at", [args[0], args[1], i, ck_here(c, pos)], tree.TY_STR, pos)

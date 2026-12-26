@@ -336,7 +336,7 @@ struct Held {
 	count map[int]str
 }
 
-fn held(seed int, d int) Held {
+fn held(seed, d int) Held {
 	h := Held{name: repeat("${seed % 10}", seed % 700), sizes: [], more: [], count: make(map[int]str)}
 	for i in 0..seed % 40 { append(h.sizes, seed + i) }
 	for i in 0..seed % 9 { h.count[i * seed] = "${seed} ${i}" }
@@ -344,7 +344,7 @@ fn held(seed int, d int) Held {
 	return h
 }
 
-fn check_held(h Held, seed int, d int) int {
+fn check_held(h Held, seed, d int) int {
 	assert h.name == repeat("${seed % 10}", seed % 700) && len(h.sizes) == seed % 40
 	for i, x in h.sizes { assert x == seed + i }
 	for i in 0..seed % 9 { assert seed == 0 || h.count[i * seed] == "${seed} ${i}" }

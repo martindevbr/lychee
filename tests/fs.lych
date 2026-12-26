@@ -188,7 +188,7 @@ test "an empty name lists nothing" {
 }
 
 // A link, or false where this user, or the interpreter, cannot make one.
-fn link(to str, at str, dir bool) bool {
+fn link(to, at str, dir bool) bool {
 	if exe_path() == "" { return false }
 	cmd := ["ln", "-s", to, at]
 	if windows() {
@@ -384,7 +384,7 @@ test "replace_file through links, with long names, and what it refuses" {
 	delete_tree(d)?
 }
 
-fn save_often(p str, word str, bad chan int) {
+fn save_often(p, word str, bad chan int) {
 	n := 0
 	for i in 0..500 { replace_file(p, word) catch e { n += 1 } }
 	send(bad, n)

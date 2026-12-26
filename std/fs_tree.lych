@@ -41,7 +41,7 @@ fn make_temp_dir() !str {
 
 // Copies a file, piece by piece, over one that is there. A new file gets the permissions of the
 // old one. Links are followed on both sides. When it fails, `to` may have a part of the data.
-fn copy_file(from str, to str) ! {
+fn copy_file(from, to str) ! {
 	__name_ok(from)?
 	__name_ok(to)?
 	if __fx != 0 { __outside() }
@@ -49,7 +49,7 @@ fn copy_file(from str, to str) ! {
 }
 
 // With `whole`, a copy that fails half way is removed.
-fn __copy_data(from str, to str, whole bool) ! {
+fn __copy_data(from, to str, whole bool) ! {
 	h := __os_open(from, 0)
 	if h == -1 { fail "cannot open ${from}: ${__os_error()}" }
 	out := __os_copy_into(h, to)
@@ -81,7 +81,7 @@ fn __copy_data(from str, to str, whole bool) ! {
 // Copies what is in a directory, with all below it, into another one, which is made when it is
 // missing; files of the same names there are replaced, others stay. A link is copied as a link,
 // with the words it has. What is new gets the permissions of the old.
-fn copy_dir(from str, to str) ! {
+fn copy_dir(from, to str) ! {
 	__name_ok(from)?
 	__name_ok(to)?
 	if __fx != 0 { __outside() }
@@ -111,7 +111,7 @@ fn copy_dir(from str, to str) ! {
 }
 
 // The names of all that is in a directory, each directory before what is in it, as paths from it.
-fn __tree(dir str, below str, out []str) ! {
+fn __tree(dir, below str, out []str) ! {
 	at := path_join(dir, below)
 	names := __os_dir(at) or fail "cannot list ${at}: ${__os_error()}"
 	for n in names {

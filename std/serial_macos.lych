@@ -4,22 +4,22 @@
 import "std/host"
 
 extern "libSystem.B.dylib" "tcgetattr" fn __tty_get(h int, t ptr) i32
-extern "libSystem.B.dylib" "tcsetattr" fn __tty_set(h int, when int, t ptr) i32
+extern "libSystem.B.dylib" "tcsetattr" fn __tty_set(h, when int, t ptr) i32
 extern "libSystem.B.dylib" "cfsetspeed" fn __tty_speed(t ptr, speed int) i32
-extern "libSystem.B.dylib" "tcflush" fn __tty_flush(h int, what int) i32
+extern "libSystem.B.dylib" "tcflush" fn __tty_flush(h, what int) i32
 extern "libSystem.B.dylib" "tcdrain" fn __tty_drain(h int) i32
 // What a variable argument is comes on the stack, and so behind eight others.
-extern "libSystem.B.dylib" "ioctl" fn __tty_do(h int, what int, c int, d int, e int, f int, g int, i int, m ptr) i32
-extern "libSystem.B.dylib" "select$DARWIN_EXTSN" fn __tty_select(n int, into ptr, out ptr, bad int, time ptr) i32
+extern "libSystem.B.dylib" "ioctl" fn __tty_do(h, what, c, d, e, f, g, i int, m ptr) i32
+extern "libSystem.B.dylib" "select$DARWIN_EXTSN" fn __tty_select(n int, into, out ptr, bad int, time ptr) i32
 
 extern "/System/Library/Frameworks/IOKit.framework/IOKit" "IOServiceMatching" fn __io_kind(name ptr) int
-extern "/System/Library/Frameworks/IOKit.framework/IOKit" "IOServiceGetMatchingServices" fn __io_all(port int, kind int, list ptr) i32
+extern "/System/Library/Frameworks/IOKit.framework/IOKit" "IOServiceGetMatchingServices" fn __io_all(port, kind int, list ptr) i32
 extern "/System/Library/Frameworks/IOKit.framework/IOKit" "IOIteratorNext" fn __io_next(list i32) i32
 extern "/System/Library/Frameworks/IOKit.framework/IOKit" "IOObjectRelease" fn __io_release(x i32) i32
-extern "/System/Library/Frameworks/IOKit.framework/IOKit" "IORegistryEntrySearchCFProperty" fn __io_fact(x i32, plane ptr, key int, a int, how int) int
+extern "/System/Library/Frameworks/IOKit.framework/IOKit" "IORegistryEntrySearchCFProperty" fn __io_fact(x i32, plane ptr, key, a, how int) int
 extern "/System/Library/Frameworks/CoreFoundation.framework/CoreFoundation" "CFStringCreateWithCString" fn __cf_name(a int, text ptr, code int) int
-extern "/System/Library/Frameworks/CoreFoundation.framework/CoreFoundation" "CFStringGetCString" fn __cf_text(s int, out ptr, n int, code int) bool
-extern "/System/Library/Frameworks/CoreFoundation.framework/CoreFoundation" "CFNumberGetValue" fn __cf_number(n int, kind int, out ptr) bool
+extern "/System/Library/Frameworks/CoreFoundation.framework/CoreFoundation" "CFStringGetCString" fn __cf_text(s int, out ptr, n, code int) bool
+extern "/System/Library/Frameworks/CoreFoundation.framework/CoreFoundation" "CFNumberGetValue" fn __cf_number(n, kind int, out ptr) bool
 extern "/System/Library/Frameworks/CoreFoundation.framework/CoreFoundation" "CFGetTypeID" fn __cf_kind(x int) int
 extern "/System/Library/Frameworks/CoreFoundation.framework/CoreFoundation" "CFStringGetTypeID" fn __cf_texts() int
 extern "/System/Library/Frameworks/CoreFoundation.framework/CoreFoundation" "CFNumberGetTypeID" fn __cf_numbers() int
@@ -83,7 +83,7 @@ fn __port_list() [][]str {
 // ---- one port ----
 
 // A call on a port with a place in mem.
-fn __port_call(h int, what int, mem []byte) bool {
+fn __port_call(h, what int, mem []byte) bool {
 	return __tty_do(h, what, 0, 0, 0, 0, 0, 0, mem) == 0
 }
 
@@ -106,7 +106,7 @@ fn __port_open(name str) int {
 	return h
 }
 
-fn __port_set(h int, speed int, dtr bool, rts bool) bool {
+fn __port_set(h, speed int, dtr, rts bool) bool {
 	// struct termios, 72 bytes: four words of flags, 20 bytes, the two speeds from 56 on.
 	t := make([]byte, 128)
 	if __tty_get(h, t) != 0 { return false }
@@ -126,7 +126,7 @@ fn __port_set(h int, speed int, dtr bool, rts bool) bool {
 	return __port_call(h, 0x80085402, other)
 }
 
-fn __port_lines(h int, dtr bool, rts bool) bool {
+fn __port_lines(h int, dtr, rts bool) bool {
 	m := make([]byte, 8)
 	// TIOCMGET, TIOCMSET
 	if !__port_call(h, 0x4004746A, m) { return false }

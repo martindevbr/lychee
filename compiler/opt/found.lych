@@ -5,7 +5,7 @@ import "../ir"
 
 // Where the only write of register x stands in the instructions before k, with nothing in between that writes what it
 // reads, or -1. Nothing but instruction k may read x.
-fn _made_at(insts []ir.Inst, k int, v int, ndef []int, nuse []int) int {
+fn _made_at(insts []ir.Inst, k, v int, ndef, nuse []int) int {
 	if !ir.is_reg(v) { return -1 }
 	x := ir.num(v)
 	if ndef[x] != 1 || nuse[x] != 1 { return -1 }

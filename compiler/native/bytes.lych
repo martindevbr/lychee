@@ -43,7 +43,7 @@ fn asm() Asm {
 }
 
 // Appends the low `n` bytes of v, the lowest first.
-fn le(out []byte, v int, n int) {
+fn le(out []byte, v, n int) {
 	for _ in 0..n {
 		append(out, byte(v & 255))
 		v = v >> 8
@@ -51,7 +51,7 @@ fn le(out []byte, v int, n int) {
 }
 
 // Writes the low `n` bytes of v at a place that exists.
-fn put(out []byte, at int, v int, n int) {
+fn put(out []byte, at, v, n int) {
 	for k in 0..n {
 		out[at + k] = byte(v & 255)
 		v = v >> 8
@@ -118,7 +118,7 @@ fn hex_text(code []byte) str {
 	return str(out)
 }
 
-fn data_ref(a Asm, at int, off int) {
+fn data_ref(a Asm, at, off int) {
 	append(a.data_at, at)
 	append(a.data_to, off)
 }

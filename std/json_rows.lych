@@ -23,7 +23,7 @@ fn __row_of(text str, fields int, loose bool) __Row {
 }
 
 // For each column the place of its field in the struct, or -1.
-fn __row_places(fields []str, cols []str) []int {
+fn __row_places(fields, cols []str) []int {
 	at := {}
 	for i, f in fields { at[f] = i }
 	return map(cols, c => at[c] or -1)
@@ -173,7 +173,7 @@ fn __json_own(r JsonReader, what str) !str {
 
 // form_decode for amounts with another sign before the decimals: `form_decode_with[Item](text, ",")?`. In a Decimal field
 // "1,234" is 1.234 with ",", and 1234 with ".".
-fn form_decode_with[T](text str, decimal str) !T {
+fn form_decode_with[T](text, decimal str) !T {
 	pairs := []
 	for part in split(text, "&") {
 		if part == "" { continue }

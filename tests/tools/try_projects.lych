@@ -13,7 +13,7 @@ import "std/proc"
 
 struct Opts { what []str  lychee ?str }
 
-fn template(lychee str, name str, dir str) ! {
+fn template(lychee, name, dir str) ! {
 	place := "${dir}/new-${name}"
 	steps := [["new", name, place], ["check", "main.lych"], ["test", "main.lych"]]
 	if name == "app" { steps = [steps[0], ["test", "server.lych"], ["test", "page/page.lych"], ["build", "--target", "wasm", "page/page.lych"]] }
@@ -27,7 +27,7 @@ fn template(lychee str, name str, dir str) ! {
 	}
 }
 
-fn server(lychee str, dir str) ! {
+fn server(lychee, dir str) ! {
 	must_run([lychee, "build", "examples/api.lych", "-o", "${dir}/api${exe()}"])?
 	port := free_port()?
 	p := begin(["${dir}/api${exe()}", str(port)], RunOptions{dir: dir, env: vars(make(map[str]str))})?

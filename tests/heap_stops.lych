@@ -10,7 +10,7 @@ fn _fresh(n int) Heap[str, Item] {
 }
 
 // One item is outside of the heap between the two calls.
-fn _deeper(h Heap[str, Item], d int, x int) int {
+fn _deeper(h Heap[str, Item], d, x int) int {
 	it := heap_pop(h)
 	heap_push(h, "key number ${it.n % 900 + 1000}", it)
 	return _deeper(h, d + 1, x * 3 % 97) % 1000 + x
@@ -23,7 +23,7 @@ fn _padded(h Heap[str, Item], k int) int {
 }
 
 // Goes d calls deeper without any work, and from there on as _padded. With k below 0 it only comes back.
-fn _down(h Heap[str, Item], d int, k int) int {
+fn _down(h Heap[str, Item], d, k int) int {
 	if d > 0 { return _down(h, d - 1, k) * 3 % 97 + 1 }
 	if k < 0 { return 0 }
 	return _padded(h, k)

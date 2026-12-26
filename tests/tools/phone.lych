@@ -27,7 +27,7 @@ fn log() str {
 }
 
 // Whether the app of this id broke down. Tools of the phone, such as uiautomator, do that at times too.
-fn crashed(all str, id str) bool {
+fn crashed(all, id str) bool {
 	return contains(all, "VerifyError") || contains(all, "Process: ${id},") || contains(all, "Process: ${id}.")
 }
 
@@ -36,7 +36,7 @@ fn picture(t Trial, name str) {
 	adb(["pull", "/data/local/tmp/s.png", path_join(t.out, "${name}.png")])
 }
 
-fn build(lychee str, key str, source str, out str) ! {
+fn build(lychee, key, source, out str) ! {
 	r := run_for(120, [lychee, "build", "--target", "android", source, "-o", out], RunOptions{env: {"LYCHEE_ANDROID_KEY": key}})?
 	print(r.out + r.err)
 	if r.code != 0 { fail "cannot build ${source}" }
@@ -60,7 +60,7 @@ fn press(node str) {
 	sleep(2500)
 }
 
-fn _called(node str, name str) bool {
+fn _called(node, name str) bool {
 	return contains(node, "text=\"${name}\"") || contains(node, "content-desc=\"${name}\"") || contains(node, ":id/${name}\"")
 }
 

@@ -65,7 +65,7 @@ fn describe_column(c Column, out []str) ! {
 }
 
 // The rows where both columns have a number.
-fn compare(a Column, b Column, out []str) ! {
+fn compare(a, b Column, out []str) ! {
 	xs := make([]float, 0)
 	ys := make([]float, 0)
 	for i, cell in a.cells {
@@ -82,7 +82,7 @@ fn compare(a Column, b Column, out []str) ! {
 	append(out, "${b.name} = ${fmt(fit.intercept, 3)} + ${fmt(fit.slope, 4)} * ${a.name}    slope +- ${fmt(fit.stderr, 4)}, correlation ${fmt(fit.rvalue, 2)}, ${p_text(fit.pvalue)}")
 }
 
-fn report(text str, by str) !str {
+fn report(text, by str) !str {
 	rows := filter(csv_parse(text)?, r => r != [""])
 	if len(rows) < 4 { fail "the file needs a line of names and at least 3 lines of data" }
 	for i, r in rows {

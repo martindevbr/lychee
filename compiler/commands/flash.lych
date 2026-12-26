@@ -9,7 +9,7 @@ import "../lower"
 import "../riscv"
 
 // The image of a program for a chip, or none after its errors. `out` as in chip_image.
-fn chip_built(path str, job LycJob, out str, args []str, notes []str) ?riscv.Image {
+fn chip_built(path str, job LycJob, out str, args, notes []str) ?riscv.Image {
 	clock := lyc_clock()
 	if cx := front(path, job, clock) {
 		img := chip_image(cx, lower.program(cx), args, out)
@@ -238,7 +238,7 @@ fn _with_chip(o Args, c ChipOptions, r flash.Rom, target str, image []byte) !int
 }
 
 // A word every five seconds while it lasts.
-fn _so_far(next []int, done int, all int) {
+fn _so_far(next []int, done, all int) {
 	if time_ms() < next[0] { return }
 	next[0] = time_ms() + 5000
 	print_err("${done * 100 / all}%\n")

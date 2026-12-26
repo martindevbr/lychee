@@ -18,7 +18,7 @@ fn outside(m chip_sim.RvMachine, levels str) {
 }
 
 // What the program prints, with levels that come from outside: "pin=level@milliseconds".
-fn output(src str, levels str, s3 bool) !str {
+fn output(src, levels str, s3 bool) !str {
 	mode := load.BUILD + load.CHIP
 	if s3 { mode += load.S3 }
 	r := load.load_source("test.lych", "import \"std/chip\"\n${src}", mode, "")
@@ -43,7 +43,7 @@ fn output(src str, levels str, s3 bool) !str {
 	return str(m.out)
 }
 
-fn both(src str, levels str, want str) ! {
+fn both(src, levels, want str) ! {
 	assert output(src, levels, false)? == want
 	assert output(src, levels, true)? == want
 }

@@ -2,25 +2,25 @@
 // Run with: lychee test tests/windows/callbacks.lych. What a runtime error does there is tested by
 // tests/tools/callbacks.lych.
 
-extern "msvcrt.dll" "qsort" fn qsort(p ptr, n int, size int, f fn(int, int) int)
-extern "msvcrt.dll" "qsort" fn qsort_at(p int, n int, size int, f fn(int, int) int)
-extern "kernel32.dll" "RtlMoveMemory" fn peek(to ptr, from int, n int)
+extern "msvcrt.dll" "qsort" fn qsort(p ptr, n, size int, f fn(int, int) int)
+extern "msvcrt.dll" "qsort" fn qsort_at(p, n, size int, f fn(int, int) int)
+extern "kernel32.dll" "RtlMoveMemory" fn peek(to ptr, from, n int)
 extern "kernel32.dll" "RtlMoveMemory" fn poke(to int, from ptr, n int)
 extern "kernel32.dll" "EncodePointer" fn encoded(f fn(int, int, int, int) int) int
 extern "kernel32.dll" "EncodePointer" fn encoded1(f fn(int) int) int
 extern "kernel32.dll" "EncodePointer" fn encoded6(f fn(int, int, int, int, int, int) int) int
 extern "kernel32.dll" "DecodePointer" fn decoded(p int) int
-extern "kernel32.dll" "VirtualAlloc" fn pages(at int, n int, kind int, access int) int
+extern "kernel32.dll" "VirtualAlloc" fn pages(at, n, kind, access int) int
 extern "kernel32.dll" "GetModuleHandleW" fn module(name int) int
 extern "kernel32.dll" "EnumSystemLocalesW" fn locales(f fn(int) bool, flags int) int
 extern "user32.dll" "RegisterClassExW" fn register(class ptr) int
-extern "user32.dll" "CreateWindowExW" fn create(ex int, class ptr, title ptr, style int, x int, y int, w int, h int, parent int, menu int, module int, extra int) int
-extern "user32.dll" "SendMessageW" fn send_message(w int, msg int, a int, b int) int
+extern "user32.dll" "CreateWindowExW" fn create(ex int, class, title ptr, style, x, y, w, h, parent, menu, module, extra int) int
+extern "user32.dll" "SendMessageW" fn send_message(w, msg, a, b int) int
 extern "user32.dll" "DestroyWindow" fn destroy(w int) int
-extern "user32.dll" "DefWindowProcW" fn default_proc(w int, msg int, a int, b int) int
-extern "user32.dll" "GetWindowLongPtrW" fn long_of(w int, at int) int
-extern "user32.dll" "SetWindowLongPtrW" fn set_long(w int, at int, v int) int
-extern "user32.dll" "CallWindowProcW" fn call_at(address int, a int, b int, c int, d int) int
+extern "user32.dll" "DefWindowProcW" fn default_proc(w, msg, a, b int) int
+extern "user32.dll" "GetWindowLongPtrW" fn long_of(w, at int) int
+extern "user32.dll" "SetWindowLongPtrW" fn set_long(w, at, v int) int
+extern "user32.dll" "CallWindowProcW" fn call_at(address, a, b, c, d int) int
 
 fn at(p int) int {
 	b := [0]
@@ -37,7 +37,7 @@ fn wide(s str) []byte {
 	return out
 }
 
-fn by_value(a int, b int) int {
+fn by_value(a, b int) int {
 	x := at(a)
 	y := at(b)
 	if x < y { return -1 }
@@ -61,7 +61,7 @@ struct Node {
 }
 
 // Makes objects, circles of them too, and lets go of them, enough for the search for circles.
-fn busy(a int, b int) int {
+fn busy(a, b int) int {
 	parts := make(map[str][]Node)
 	for i in 0..20 {
 		x := Node{name: "x${at(a)}-${i}"}
@@ -91,7 +91,7 @@ test "a callback that makes many objects" {
 }
 
 // A callback that sorts with callbacks.
-fn nested(a int, b int) int {
+fn nested(a, b int) int {
 	xs := [at(a), at(b), 7, -3]
 	qsort(xs, 4, 8, by_value)
 	assert xs[0] <= -3
@@ -112,7 +112,7 @@ fn deep(n int) int {
 }
 
 // Each level calls the system, which calls the next.
-fn down(a int, b int) int {
+fn down(a, b int) int {
 	n := at(a) + at(b)
 	if n > 1000 { return 0 }
 	xs := [n + 1, n + 1]
@@ -144,7 +144,7 @@ test "errors that stay inside" {
 	assert call_at(f, 5, 0, 0, 0) == -1
 }
 
-fn six(a int, b int, c int, d int, e int, f int) int {
+fn six(a, b, c, d, e, f int) int {
 	return a + 10 * b + 100 * c + 1000 * d + 10000 * e + 100000 * f
 }
 
@@ -222,7 +222,7 @@ test "an answer of true or false" {
 const WM_USER = 1024
 
 // Messages of a window: 0 to 2 for this test, and the rest as the system wants it.
-fn window(w int, msg int, a int, b int) int {
+fn window(w, msg, a, b int) int {
 	if msg == WM_USER {
 		set_long(w, -21, long_of(w, -21) + a)
 		return long_of(w, -21)
@@ -252,13 +252,13 @@ test "a window procedure" {
 	destroy(w)
 }
 
-fn range(from int, to int) []int {
+fn range(from, to int) []int {
 	out := make([]int, 0)
 	for i in from..to { append(out, i) }
 	return out
 }
 
-extern "kernel32.dll" "lstrcpynW" fn same(to ptr, from ptr, n int) int
+extern "kernel32.dll" "lstrcpynW" fn same(to, from ptr, n int) int
 
 // The address of bytes that end with a zero: lstrcpynW gives back its first argument.
 fn address(bytes []byte) int {
@@ -294,9 +294,9 @@ test "a list that an argument after it makes longer" {
 	assert b[..5] == [byte(1), byte(2), byte(3), byte(4), byte(7)]
 }
 
-extern "kernel32.dll" "RtlMoveMemory" fn poke_list(to ptr, from ptr, n int)
+extern "kernel32.dll" "RtlMoveMemory" fn poke_list(to, from ptr, n int)
 extern "kernel32.dll" "FlsAlloc" fn local_slot(f fn(int)) i32
-extern "kernel32.dll" "FlsSetValue" fn set_local(slot int, v int) i32
+extern "kernel32.dll" "FlsSetValue" fn set_local(slot, v int) i32
 
 // The system calls this when a thread is over, after its heap has been given back.
 fn thread_over(p int) {

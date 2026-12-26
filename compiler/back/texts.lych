@@ -9,7 +9,7 @@ import "../paths"
 // of Windows gets 16000 units at a time.
 const TEXT = 16000
 
-fn _inst(op int, d int, x int) ir.Inst {
+fn _inst(op, d, x int) ir.Inst {
 	return ir.Inst{op: op, d: d, x: x}
 }
 struct Texts {
@@ -32,7 +32,7 @@ fn _text(t Texts, id int) ?str {
 
 // Whether the program is over after block b of function i, from instruction k on: nothing but
 // releases before the call of exit or the return of main.
-fn _ends(t Texts, i int, f ir.Func, b int, k int) bool {
+fn _ends(t Texts, i int, f ir.Func, b, k int) bool {
 	for _ in 0..len(f.blocks) + 1 {
 		insts := f.blocks[b].insts
 		while k < len(insts) {

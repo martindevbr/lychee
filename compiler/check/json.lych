@@ -147,7 +147,7 @@ fn gen_call(c Ck, name str, ptargs []syntax.Type, us []U, pos int, fok bool, exp
 
 // Reports a type that cannot be a database row: rows are map[str]str, or structs whose fields
 // are int, float, bool, byte or str, or optionals of these.
-fn db_flat(c Ck, t int, pos int) bool {
+fn db_flat(c Ck, t, pos int) bool {
 	tt := c.tt
 	fix := "store a list or a nested value as text in a str field, for example with json_encode"
 	if tree.tt_is_map(tt, t) && tt.a[t] == tree.TY_STR && tt.b[t] == tree.TY_STR { return true }
@@ -169,7 +169,7 @@ fn db_flat(c Ck, t int, pos int) bool {
 	return false
 }
 
-fn db_generic(c Ck, gname str, t int, pos int) str {
+fn db_generic(c Ck, gname str, t, pos int) str {
 	g := c.gfuncs[gname]
 	tenv := {}
 	tenv[g.tparams[0]] = t
@@ -186,7 +186,7 @@ struct JsonBad {
 }
 
 // Reports a type that JSON cannot hold, once per type. True when t converts.
-fn json_check(c Ck, t int, pos int) bool {
+fn json_check(c Ck, t, pos int) bool {
 	key := show(c, t)
 	if has(c.json_ok, key) { return true }
 	if b := json_bad(c, t, []) {
@@ -277,7 +277,7 @@ fn json_fn(c Ck, t int, dec bool, pos int) str {
 	return "__json_${basic}_int"
 }
 
-fn json_generic(c Ck, kind str, arg int, whole int, dec bool, pos int) str {
+fn json_generic(c Ck, kind str, arg, whole int, dec bool, pos int) str {
 	gname := "__json_enc_${kind}"
 	if dec { gname = "__json_dec_${kind}" }
 	g := c.gfuncs[gname]
@@ -319,7 +319,7 @@ fn json_gen(c Ck, n str, dec bool) str {
 
 // Parses the source of the function `name`, declared in c.sigs, as a file of its own, and queues
 // it for checking like an instance.
-fn json_add(c Ck, name str, src str, ty int) {
+fn json_add(c Ck, name, src str, ty int) {
 	sig := c.sigs[name]
 	file := len(c.files)
 	append(c.files, "<json>")
@@ -395,7 +395,7 @@ fn row_dec(c Ck, t int) str {
 }
 
 // The expression that reads value k of a row as type t.
-fn row_value(c Ck, t int, k int) str {
+fn row_value(c Ck, t, k int) str {
 	if t == tree.TY_INT { return "__row_int(r, ${k})" }
 	if t == tree.TY_FLOAT { return "__row_float(r, ${k})" }
 	if t == tree.TY_BOOL { return "__row_bool(r, ${k})" }

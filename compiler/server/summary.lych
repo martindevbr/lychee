@@ -55,7 +55,7 @@ fn _file_or_dir(s SmState, path str) str {
 	return str(out)
 }
 
-fn sm_fail(s SmState, path str, msg str, fix str) str {
+fn sm_fail(s SmState, path, msg, fix str) str {
 	append(s.diags, syntax.Diag{file: path, line: 1, col: 1, code: "E002", msg: msg, fix: fix})
 	return ""
 }
@@ -131,7 +131,7 @@ fn member(m syntax.Member) str {
 }
 
 // The file of an import in the file at `path`, or "" for one that cannot be found.
-fn sm_import(s SmState, path str, import_path str) str {
+fn sm_import(s SmState, path, import_path str) str {
 	if load.is_package(import_path) { return load.resolve(s.project, load.cache_dir(), import_path, s.verified).file }
 	full := paths.px_join(paths.dir(path), import_path)
 	file := paths.source_path(full)

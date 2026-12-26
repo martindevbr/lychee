@@ -74,7 +74,7 @@ fn __mail_clean(s str, lines bool) str {
 
 // Refuses line breaks and other control characters, with which a value could become a header or
 // a command of its own.
-fn __mail_line(what str, s str) ! {
+fn __mail_line(what, s str) ! {
 	for c in s {
 		if c == '\r' || c == '\n' { fail __mail_bad("a line break in ${what}") }
 		if c < 32 || c == 127 { fail __mail_bad("a control character in ${what}") }
@@ -90,7 +90,7 @@ struct MailPerson {
 
 // Reads "ann@example.com" or "Ann Lee <ann@example.com>". A name may have any characters but
 // control ones, commas too: this is always one address, the one between the last < and the end.
-fn __mail_person(what str, s str) !MailPerson {
+fn __mail_person(what, s str) !MailPerson {
 	__mail_line(what, s)?
 	text := trim(s)
 	name := ""
@@ -141,7 +141,7 @@ fn __mail_wrong(s str) str {
 // ---- header lines ----
 
 // Adds `name: value`, folded at spaces, or as encoded words (RFC 2047) when it has to be.
-fn __mail_header(out []byte, name str, value str) {
+fn __mail_header(out []byte, name, value str) {
 	push(out, name)
 	push(out, ": ")
 	__mail_folded(out, len(name) + 2, trim(value))
@@ -238,7 +238,7 @@ fn __mail_people(out []byte, header str, people []MailPerson) {
 // ---- bodies ----
 
 // Adds the last headers of a part with text, and the text, whose lines end with CR LF.
-fn __mail_text(out []byte, kind str, given str) {
+fn __mail_text(out []byte, kind, given str) {
 	push(out, "Content-Type: ${kind}; charset=utf-8\r\n")
 	text := __mail_clean(given, true)
 	odd := 0

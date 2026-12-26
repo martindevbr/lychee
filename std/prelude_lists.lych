@@ -8,7 +8,7 @@
 
 // A new list of n zero elements of es bytes each, with its elements inside the object.
 // The capacity is whatever the block has room for, so a short list never needs a buffer.
-fn __mk(n int, es int, where str, tid int) int {
+fn __mk(n, es int, where str, tid int) int {
 	if n < 0 { __trap("negative length", where) }
 	// The arithmetic of __ functions is not checked: keep the size far from overflow.
 	if n > 1 << 44 { __trap("length too large", where) }
@@ -59,7 +59,7 @@ fn __btoa(b bool) str {
 
 // Copies n bytes that do not overlap. Short runs go word by word: starting the machine's
 // block copy costs more than a few loads and stores.
-fn __move(d int, s int, n int) {
+fn __move(d, s, n int) {
 	if n > 256 {
 		__copy(d, s, n)
 		return
@@ -82,18 +82,18 @@ fn __move(d int, s int, n int) {
 // heap or a literal, starts and ends at one. The bytes beyond the text are in that word too,
 // and nothing may depend on them. LYCHEE_INTERP=check has its own form of this function and of
 // __tail_up, which looks at the n bytes alone: no other function may read past what it was given.
-fn __tail(p int, n int) int {
+fn __tail(p, n int) int {
 	return __ld(p) & ((1 << (n * 8)) - 1)
 }
 
 // The same bytes at the top of a word, with zeros below them.
-fn __tail_up(p int, n int) int {
+fn __tail_up(p, n int) int {
 	return __ld(p) << (64 - n * 8)
 }
 
 // Stores n bytes, up to 7, that are in the word w with zeros above them, in room that ends at
 // `end`: as one word, with zeros after them, when it fits.
-fn __put7(d int, w int, n int, end int) {
+fn __put7(d, w, n, end int) {
 	if d + 8 <= end {
 		__st(d, w)
 		return
@@ -101,7 +101,7 @@ fn __put7(d int, w int, n int, end int) {
 	for k in 0..n { __stb(d + k, (w >> (k * 8)) & 255) }
 }
 
-fn __substr(s str, lo int, hi int, where str) str {
+fn __substr(s str, lo, hi int, where str) str {
 	n := len(s)
 	if hi == 9223372036854775807 { hi = n }
 	if lo < 0 || hi > n || lo > hi { __trap("slice out of range", where) }
@@ -110,7 +110,7 @@ fn __substr(s str, lo int, hi int, where str) str {
 
 // b[lo..hi] of a []byte: a list like any other, with room of its own, since the program may append to it. It must
 // never be a __text7 or share the bytes of another, as the texts of __substr and __subtext do.
-fn __subbytes(b []byte, lo int, hi int, where str) []byte {
+fn __subbytes(b []byte, lo, hi int, where str) []byte {
 	n := len(b)
 	if hi == 9223372036854775807 { hi = n }
 	if lo < 0 || hi > n || lo > hi { __trap("slice out of range", where) }
@@ -123,7 +123,7 @@ fn __subbytes(b []byte, lo int, hi int, where str) []byte {
 // says so in the word for the room, which is then below 0. It has at least half of what it keeps alive, or it
 // is a copy, so nothing small holds something large, and a text taken apart from the front, `rest = rest[n..]`,
 // is copied once each time half of it is gone.
-fn __subtext(s str, lo int, hi int, where str) str {
+fn __subtext(s str, lo, hi int, where str) str {
 	n := len(s)
 	if hi >= n && n - lo >= 256 && lo >= 0 && (hi == n || hi == 9223372036854775807) {
 		r := __end_of(__addr(s), lo, n)
@@ -138,7 +138,7 @@ fn __text_room(s int) int {
 	return __ld(s + 8)
 }
 
-fn __end_of(s int, lo int, n int) int {
+fn __end_of(s, lo, n int) int {
 	// Who reads the text reads words from its start on, and that may be anywhere.
 	if !__words_anywhere() { return 0 }
 	own := s
@@ -158,7 +158,7 @@ fn __end_of(s int, lo int, n int) int {
 // The m bytes from place i on of the text of n bytes at p, as a text of their own. A word is
 // read where the text has eight bytes: from i on, or before its end. All that is read belongs
 // to the text, whose memory starts at a multiple of 8.
-fn __part(p int, n int, i int, m int) int {
+fn __part(p, n, i, m int) int {
 	if m >= 8 {
 		r := __text(m)
 		__move(r + 24, p + i, m)
@@ -175,7 +175,7 @@ fn __part(p int, n int, i int, m int) int {
 	return __text7(w, m)
 }
 
-fn __subslice(xs int, lo int, hi int, where str) int {
+fn __subslice(xs, lo, hi int, where str) int {
 	n := __ld(xs)
 	if hi == 9223372036854775807 { hi = n }
 	if lo < 0 || hi > n || lo > hi { __trap("slice out of range", where) }
@@ -186,7 +186,7 @@ fn __subslice(xs int, lo int, hi int, where str) int {
 }
 
 // The same for a list of references: the copy shares the elements.
-fn __subslicer(xs int, lo int, hi int, where str) int {
+fn __subslicer(xs, lo, hi int, where str) int {
 	p := __subslice(xs, lo, hi, where)
 	for k in 0..__ld(p) { __inc(__ld(p + 24 + k * 8)) }
 	__settid(p, 1)
@@ -199,13 +199,13 @@ fn __subslicer(xs int, lo int, hi int, where str) int {
 // what that puts in front of the part is written after it, and nothing goes past the end of the
 // text. In front of the first part is the address of the text, which is stored last.
 
-fn __concat(a str, b str) str {
+fn __concat(a, b str) str {
 	return __cat3(0, __addr(a), __addr(b), 0)
 }
 
 // Up to three parts, texts and ints. Bit k of `ints` is set when part k is an int; a part that is
 // not there is 0.
-fn __cat3(ints int, a int, b int, c int) str {
+fn __cat3(ints, a, b, c int) str {
 	n := __cat_len(ints & 1, a) + __cat_len(ints & 2, b) + __cat_len(ints & 4, c)
 	r := __text(n)
 	e := __cat_put(r + 24 + n, ints & 4, c)
@@ -216,7 +216,7 @@ fn __cat3(ints int, a int, b int, c int) str {
 }
 
 // The same for up to seven parts.
-fn __cat7(ints int, a int, b int, c int, d int, e int, f int, g int) str {
+fn __cat7(ints, a, b, c, d, e, f, g int) str {
 	n := __cat_len(ints & 1, a) + __cat_len(ints & 2, b) + __cat_len(ints & 4, c) + __cat_len(ints & 8, d)
 	n += __cat_len(ints & 16, e) + __cat_len(ints & 32, f) + __cat_len(ints & 64, g)
 	r := __text(n)
@@ -231,14 +231,14 @@ fn __cat7(ints int, a int, b int, c int, d int, e int, f int, g int) str {
 	return __take_str(r)
 }
 
-fn __cat_len(int_ int, x int) int {
+fn __cat_len(int_, x int) int {
 	if int_ != 0 { return __digits(x) }
 	if x == 0 { return 0 }
 	return __ld(x)
 }
 
 // Writes a part that ends at the address `end`; where it starts.
-fn __cat_put(end int, int_ int, x int) int {
+fn __cat_put(end, int_, x int) int {
 	if int_ != 0 { return __digits_put(end, x) }
 	if x == 0 { return end }
 	n := __ld(x)
@@ -262,7 +262,7 @@ fn __digits(v int) int {
 }
 
 // Writes an int in decimal so that it ends at the address `end`; where it starts.
-fn __digits_put(end int, n int) int {
+fn __digits_put(end, n int) int {
 	// The digits come out of -|n|, which exists for every int.
 	v := n
 	if n > 0 { v = 0 - n }
@@ -281,7 +281,7 @@ fn __digits_put(end int, n int) int {
 	return end
 }
 
-fn __streq(a str, b str) bool {
+fn __streq(a, b str) bool {
 	n := len(a)
 	if n != len(b) { return false }
 	return __texteq(__buf(__addr(a)), __buf(__addr(b)), n)
@@ -322,7 +322,7 @@ fn __grow1(xs int) {
 
 // append(xs, v) as a statement: the element goes into the list object itself. Each of these
 // is small enough for the compiler to copy into the caller; growing stays a call.
-fn __put8(xs int, v int) {
+fn __put8(xs, v int) {
 	n := __ld(xs)
 	if n == __ld(xs + 8) { __grow8(xs) }
 	__st(__ld(xs + 16) + n * 8, v)
@@ -330,7 +330,7 @@ fn __put8(xs int, v int) {
 }
 
 // Elements are references: the list takes one on the new element.
-fn __putr(xs int, v int) {
+fn __putr(xs, v int) {
 	n := __ld(xs)
 	if n == __ld(xs + 8) { __grow8(xs) }
 	__inc(v)
@@ -341,7 +341,7 @@ fn __putr(xs int, v int) {
 
 // The same for a reference that nobody else keeps, a new object or the last use of a local:
 // the list takes it over. The compiler calls this one in place of __putr.
-fn __putm(xs int, v int) {
+fn __putm(xs, v int) {
 	n := __ld(xs)
 	if n == __ld(xs + 8) { __grow8(xs) }
 	__st(__ld(xs + 16) + n * 8, v)
@@ -349,7 +349,7 @@ fn __putm(xs int, v int) {
 	__settid(xs, 1)
 }
 
-fn __put1(xs int, v int) {
+fn __put1(xs, v int) {
 	n := __ld(xs)
 	if n == __ld(xs + 8) { __grow1(xs) }
 	__stb(__ld(xs + 16) + n, v)
@@ -357,31 +357,31 @@ fn __put1(xs int, v int) {
 }
 
 // append(xs, v) as a value: the same list, with one more reference for whoever receives it.
-fn __append8(xs int, v int) int {
+fn __append8(xs, v int) int {
 	__put8(xs, v)
 	__inc(xs)
 	return xs
 }
 
-fn __appendr(xs int, v int) int {
+fn __appendr(xs, v int) int {
 	__putr(xs, v)
 	__inc(xs)
 	return xs
 }
 
-fn __append1(xs int, v int) int {
+fn __append1(xs, v int) int {
 	__put1(xs, v)
 	__inc(xs)
 	return xs
 }
 
-fn __strcmp(a str, b str) int {
+fn __strcmp(a, b str) int {
 	return __order(__addr(a), __addr(b), 0)
 }
 
 // Below 0, 0 or above it: the order of two texts whose bytes before place i, a multiple of 8,
 // are the same.
-fn __order(a int, b int, i int) int {
+fn __order(a, b, i int) int {
 	n := min(__ld(a), __ld(b))
 	p := __ld(a + 16)
 	q := __ld(b + 16)
@@ -407,7 +407,7 @@ fn __order(a int, b int, i int) int {
 }
 
 // remove(xs, i) as a statement.
-fn __del8(xs int, i int, where str) {
+fn __del8(xs, i int, where str) {
 	n := __ld(xs)
 	if i < 0 || i >= n { __trap("index out of bounds", where) }
 	b := __ld(xs + 16) + i * 8
@@ -415,7 +415,7 @@ fn __del8(xs int, i int, where str) {
 	__st(xs, n - 1)
 }
 
-fn __delr(xs int, i int, where str) {
+fn __delr(xs, i int, where str) {
 	n := __ld(xs)
 	if i < 0 || i >= n { __trap("index out of bounds", where) }
 	b := __ld(xs + 16) + i * 8
@@ -425,7 +425,7 @@ fn __delr(xs int, i int, where str) {
 	__dec(old)
 }
 
-fn __del1(xs int, i int, where str) {
+fn __del1(xs, i int, where str) {
 	n := __ld(xs)
 	if i < 0 || i >= n { __trap("index out of bounds", where) }
 	b := __ld(xs + 16)
@@ -435,19 +435,19 @@ fn __del1(xs int, i int, where str) {
 }
 
 // remove(xs, i) as a value.
-fn __remove8(xs int, i int, where str) int {
+fn __remove8(xs, i int, where str) int {
 	__del8(xs, i, where)
 	__inc(xs)
 	return xs
 }
 
-fn __remover(xs int, i int, where str) int {
+fn __remover(xs, i int, where str) int {
 	__delr(xs, i, where)
 	__inc(xs)
 	return xs
 }
 
-fn __remove1(xs int, i int, where str) int {
+fn __remove1(xs, i int, where str) int {
 	__del1(xs, i, where)
 	__inc(xs)
 	return xs
@@ -473,7 +473,7 @@ fn __texts(n int, where str) []str {
 }
 
 // append(xs, a, b): adds the elements of more, a list that nobody else has.
-fn __append_all[T](xs []T, more []T) []T {
+fn __append_all[T](xs, more []T) []T {
 	// A list may be added to itself.
 	if __addr(xs) == __addr(more) { more = more[..] }
 	for x in more { append(xs, x) }

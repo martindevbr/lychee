@@ -38,14 +38,14 @@ fn unquote(s str) str {
 	return str(out)
 }
 
-fn says(lychee str, path str) !str {
+fn says(lychee, path str) !str {
 	got := said(".", [lychee, "check", path])?.out
 	while ends_with(got, "\n") { got = got[..len(got) - 1] }
 	if got == "" { return "ok" }
 	return got
 }
 
-fn diagnostics(lychee str, src str) !str {
+fn diagnostics(lychee, src str) !str {
 	write_file("t.lych", src)?
 	got := says(lychee, "t.lych")?
 	delete_file("t.lych")?

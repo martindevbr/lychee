@@ -68,7 +68,7 @@ fn judges(most int) Judges {
 	return Judges{give: (old, new, loops) => _hand_out(t, old, new, loops), hear: () => _hear(t)}
 }
 
-fn _hand_out(t _Team, old ir.Func, new ir.Func, loops []Subject) int {
+fn _hand_out(t _Team, old, new ir.Func, loops []Subject) int {
 	n := t.given
 	t.given += 1
 	ways := t.ways or _Ways{tasks: make(chan Task), answers: make(chan _Answer)}
@@ -144,7 +144,7 @@ fn _compared_job(j _Job) int {
 
 // The same as `compare_some`, for a compiler that has to go on: a fault of the check itself says that nothing is known of
 // these loops.
-fn judged(old ir.Func, new ir.Func, loops []Subject, from int, to int) []str {
+fn judged(old, new ir.Func, loops []Subject, from, to int) []str {
 	job := _Job{old: old, new: new, loops: loops, from: from, to: to}
 	stopped := __try(_compared_job, job)
 	if stopped != "" { return map(loops[from..to], _ => "the check stopped: ${stopped}") }
