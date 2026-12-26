@@ -92,7 +92,10 @@ fn _near(r Reach, at int, path str) []Reacher {
 		}
 	}
 	key := fn(x Reacher) int {
-		if contains(about, r.spots[x.spot].file) { return x.far }
+		file := r.spots[x.spot].file
+		if contains(about, file) { return x.far }
+		// For the library those that need nothing else, which are small and quick.
+		if _in_std(path) && any(keys(r.sees[file] or {}), p => !_in_std(p)) { return x.far + 2000 }
 		return x.far + 1000
 	}
 	sort(out, (a, b) => key(a) < key(b) || (key(a) == key(b) && a.spot < b.spot))
