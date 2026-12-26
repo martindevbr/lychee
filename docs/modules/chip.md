@@ -38,7 +38,7 @@ every(1000, () => { println("${read_sensor()}") })
 wait_events()
 ```
 
-Handlers run one after the other in the one thread, and only where the program waits: in `sleep`, `read_line`, `recv`, `select` and `wait_events`. So they may use everything that the program uses, without locks, and `recv` waits for what a handler sends. The compiler warns of an endless loop that never waits. An interrupt writes down each edge with its time, at any moment; the last 32 are kept until the program waits. A handler that waits itself does not start others: a `recv` in it for what only another handler sends ends the program with "deadlock", which `attempt` does not catch; give it a time (`recv(c, 100)`). A button counts when it was still for 20 ms.
+Handlers run one after the other in the main thread, and only where it waits: in `sleep`, `read_line`, `recv`, `select` and `wait_events`. So they may use everything that the program uses, without locks, and `recv` waits for what a handler sends. The compiler warns of an endless loop that never waits. An interrupt writes down each edge with its time, at any moment; the last 32 are kept until the program waits. A handler that waits itself does not start others: a `recv` in it for what only another handler sends ends the program with "deadlock", which `attempt` does not catch; give it a time (`recv(c, 100)`). A button counts when it was still for 20 ms.
 
 A device with a battery measures, sleeps and starts again; nothing in memory is left then:
 

@@ -111,10 +111,12 @@ fn __thr_second() {
 	__reg_set(0x600C4064, __reg_get(0x600C4064) & 0xFFFFFFFD)
 	__reg_set(0x60008000, __reg_get(0x60008000) & 0xFFFFFFFC)
 	__reg_set(0x600080BC, __reg_get(0x600080BC) & 0xFC0FFFFF)
-	__reg_set(0x600C0004, __thr_begin())
+	// The boot code of processor 1 waits for an address, which may still be there from before a restart.
+	__reg_set(0x600C0004, 0)
 	__reg_set(0x600C0000, 2)
 	__reg_set(0x600C0000, 6)
 	__reg_set(0x600C0000, 2)
+	__reg_set(0x600C0004, __thr_begin())
 	end := __timer_ticks() + 1600000
 	while __reg_get(k + 36) != 2 {
 		if __timer_ticks() > end { __trap("the second processor does not start", "std/chip") }

@@ -90,8 +90,9 @@ fn __os_tty() bool { return false }
 fn __os_stdin(p int, n int) int {
 	while true {
 		c := __serial_get()
-		if __has_events() && c < 0 { __event_turn() }
-		if __has_threads() && c < 0 { __thr_wait(0, __timer_ticks() + 16000, 0) }
+		ran := 0
+		if __has_events() && c < 0 { ran = __event_turn() }
+		if __has_threads() && c < 0 && ran <= 0 { __thr_wait(0, __timer_ticks() + 16000, 0) }
 		if c == 4 { return 0 }
 		if c >= 0 {
 			__stb(p, c)
@@ -107,8 +108,9 @@ fn __chip_next() int {
 	if __chip_ended { return -1 }
 	while true {
 		c := __serial_get()
-		if __has_events() && c < 0 { __event_turn() }
-		if __has_threads() && c < 0 { __thr_wait(0, __timer_ticks() + 16000, 0) }
+		ran := 0
+		if __has_events() && c < 0 { ran = __event_turn() }
+		if __has_threads() && c < 0 && ran <= 0 { __thr_wait(0, __timer_ticks() + 16000, 0) }
 		if c == 4 {
 			__chip_ended = true
 			return -1
@@ -188,11 +190,11 @@ fn __os_moment() int {
 fn __os_sleep(ms int) {
 	end := __timer_ticks() + ms * 16000
 	if __has_threads() {
-		__event_turn()
+		ran := __event_turn()
 		if ms <= 0 { __thr_yield() }
 		while __timer_ticks() < end {
-			__thr_wait(0, __thr_until(end), 0)
-			__event_turn()
+			if ran <= 0 { __thr_wait(0, __thr_until(end), 0) }
+			ran = __event_turn()
 		}
 		return
 	}
@@ -382,16 +384,19 @@ fn __os_cond_wait(cv int, lock int) {
 	__stop_chip(2)
 }
 
-// Who waits looks again after it, so it may come back for a handler too. A handler runs without the lock.
+// This thread has just found that no handler can come.
+global __event_none bool
+
+// Who waits looks again after it, so it may come back for a handler too. A handler runs without the lock, and what is waited
+// for may come meanwhile: only a wait that ends by itself may follow without another look.
 fn __os_cond_until(cv int, lock int, end int) {
-	if __has_events() && __event_step != 0 && !__event_busy {
+	if __event_none { __event_none = false } else if __has_events() && __event_step != 0 && !__event_busy {
 		__thr_unlock(lock)
 		ran := __event_turn()
 		__thr_lock(lock)
 		if ran > 0 { return }
-		if ran < 0 && end == 0 {
-			__thr_wait(cv, 0, lock)
-			__thr_lock(lock)
+		if ran < 0 {
+			__event_none = true
 			return
 		}
 		end = __thr_until(end)

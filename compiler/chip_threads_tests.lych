@@ -11,9 +11,11 @@ import "lower"
 import "riscv"
 import "syntax"
 
-fn image(src str) !riscv.Image {
+fn image(src str, inside bool) !riscv.Image {
 	r := load.load_source("test.lych", src, load.BUILD + load.CHIP + load.S3, "")
 	if len(r.diags) > 0 { fail syntax.diag_text(r.diags[0]) }
+	// A program that may call what is the library's own.
+	if inside { for k in 0..len(r.prog.trusted) { r.prog.trusted[k] = true } }
 	checked := check.check(r.prog)
 	if len(checked.diags) > 0 { fail syntax.diag_text(checked.diags[0]) }
 	cx := lower.new(checked.prog)
@@ -34,7 +36,7 @@ fn output(img riscv.Image, seed int) str {
 }
 
 fn says(src str, want str) ! {
-	img := image(src)?
+	img := image(src, false)?
 	for seed in 1..6 {
 		got := output(img, seed)
 		if got != want { fail "seed ${seed}: ${got}" }
@@ -98,4 +100,141 @@ fn main() {
 	println(\"end\")
 }
 ", "8000 7999 780\n8000 7999 780\n8000 7999 780\nend\ncode 0")?
+}
+
+test "select with a time, and an error in a thread ends the program" {
+	says("fn a(c chan str) { sleep(5)
+	send(c, \"a\") }
+fn b(c chan str) { sleep(12)
+	send(c, \"b\") }
+fn main() {
+	x := make(chan str)
+	y := make(chan str)
+	s := spawn(a, x)
+	t := spawn(b, y)
+	got := []
+	late := 0
+	while len(got) < 2 {
+		k := select(x, y, 3)
+		if k == 0 { append(got, recv(x) or \"?\") }
+		if k == 1 { append(got, recv(y) or \"?\") }
+		if k < 0 { late += 1 }
+	}
+	println(\"\${join(got, \"\")} \${late > 1}\")
+	wait(s)
+	wait(t)
+	wait(spawn(bad, [1]))
+	println(\"after\")
+}
+fn bad(l []int) { println(l[len(l)]) }
+", "ab true\ntrap: index out of bounds at test.lych:24\n  at bad (test.lych:24)\ncode 2")?
+}
+
+test "a full stack, a full memory and a deadlock are said" {
+	says("fn deep(n int) int {
+	if n == 0 { return 0 }
+	return deep(n + 1) + n
+}
+fn one(n int) { println(deep(n)) }
+fn main() { wait(spawn(one, 1)) }
+", "trap: stack overflow in deep\n  at deep\n  at deep (test.lych:3)\n  ... 367 more frames of the line above\n  at one (test.lych:5)\ncode 2")?
+	says("fn one(c chan int) { println(recv(c) or 0) }
+fn main() { c := make(chan int)
+	wait(spawn(one, c)) }
+", "trap: every thread is waiting for another one (deadlock)\ncode 2")?
+	says("fn eat(n int) {
+	l := []
+	for i in 0..10000 { append(l, make([]int, 1000, i)) }
+	println(len(l))
+}
+fn main() { wait(spawn(eat, 1)) }
+", "trap: out of memory in eat\n  at eat (test.lych:3)\ncode 2")?
+}
+
+test "attempt in threads, also after a full stack" {
+	says("fn deep(n int) int {
+	if n == 0 { return 0 }
+	return deep(n + 1) + n
+}
+fn boom(n int) int {
+	a := [1, 2]
+	return a[n]
+}
+fn one(n int) {
+	for i in 0..20 {
+		r := attempt(() => boom(n + 5)) catch e { len(e) }
+		q := attempt(() => deep(1)) catch e { len(e) }
+		if i == 19 && (r != 40 || q != 20) { println(\"wrong \${r} \${q}\") }
+	}
+}
+fn main() {
+	ts := []
+	for k in 0..5 { append(ts, spawn(one, k)) }
+	r := attempt(() => boom(9)) catch e { 1 }
+	for t in ts { wait(t) }
+	println(\"end \${r}\")
+}
+", "end 1\ncode 0")?
+}
+
+test "the main thread ends the program, whatever the others do" {
+	says("fn spin(n int) { while true { n = n ^ 1 } }
+fn main() {
+	for i in 0..4 { spawn(spin, i) }
+	sleep(20)
+	println(\"main ends \${time_ms() < 60}\")
+}
+", "main ends true\ncode 0")?
+}
+
+test "the clock and light sleep stop the other processor first; handlers are for the main thread" {
+	says("import \"std/chip\"
+fn count(c chan int) {
+	n := 0
+	while true {
+		n += 1
+		if n % 100 == 0 { send(c, n) }
+		if n == 3000 { break }
+	}
+	close(c)
+}
+fn main() {
+	c := make(chan int)
+	t := spawn(count, c)
+	println(chip_mhz(240))
+	light_sleep(20)
+	println(chip_mhz(80))
+	n := 0
+	for x in c { n += x }
+	wait(t)
+	println(n)
+	deep := time_ms()
+	light_sleep(30)
+	println(time_ms() - deep >= 30)
+}
+", "240\n80\n46500\ntrue\ncode 0")?
+	says("import \"std/chip\"
+fn away(n int) { every(5, () => { println(\"x\") }) }
+fn main() { wait(spawn(away, 1)) }
+", "trap: a handler is for the main thread only at std/chip\n  at away (std/chip:283)\ncode 2")?
+}
+
+// The rules of std/os_chip_threads.lych about locks; the simulator watches them in all of these tests.
+test "the simulator finds a lock in the wrong order" {
+	start := "fn small(n int) { println(n) }\n\nfn main() {\n	wait(spawn(small, 1))\n	s := __thr_hold()\n"
+	inner := output(image("${start}	__thr_lock(__heap_lo() + 56)\n	__thr_leave(s)\n}\n", true)?, 1)
+	assert contains(inner, "takes another lock under the inner one")
+	twice := output(image("${start}	__thr_leave(__thr_hold() + s)\n}\n", true)?, 1)
+	assert contains(twice, "takes the inner lock that it has already")
+	level := output(image("${start}	__irq_back(0)\n	__thr_leave(s)\n}\n", true)?, 1)
+	assert contains(level, "lets the change of threads in while it has the inner lock")
+}
+
+test "everything at once, with many seeds" {
+	img := image(read_file("tests/tools/chip_threads_random.lych")?, false)?
+	seeds := parse_int(env("LYCHEE_CHIP_SEEDS") or "") or 5
+	for seed in 1..seeds + 1 {
+		got := output(img, seed)
+		if got != "180 edges, ticks true\ncode 0" { fail "seed ${seed}: ${got}" }
+	}
 }
