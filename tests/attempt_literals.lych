@@ -105,7 +105,16 @@ test "the captured values of literals are let go" {
 		t := 0
 		parallel for k in 0..300 { t += at(xs, i + k) + len(ns) }
 		return t
-	}) <= 3
+	}) == 0
+	// Also when the turns end the loop, or give an error of their own.
+	assert left(i => {
+		t := 0
+		parallel for k in 0..300 {
+			if k == 250 { break }
+			t += at(xs, i + k) + len(ns)
+		}
+		return t
+	}) == 0
 }
 
 test "whoever keeps the literal still has it" {

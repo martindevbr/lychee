@@ -291,7 +291,11 @@ fn _run(c Ck, b Body, f tree.TE, pos int) tree.TS {
 	each := te_int(min(len(b.sums) + b.leaves, 1), pos)
 	runs := "__par_run"
 	if b.leaves != 0 && b.fails { runs = "__par_search" }
-	call := te_call(runs, [te_at(tree.TeLocal(lookup(c, "#n")), tree.TY_INT, pos), f, te_int(len(vals) + 1, pos), code, worker, each, alone], tree.TY_VOID, pos)
+	own := 0
+	for i, n in names {
+		if i < 60 && (starts_with(n, "#parts_") || n == "#ended" || n == "#value") { own = own | (2 << i) }
+	}
+	call := te_call(runs, [te_at(tree.TeLocal(lookup(c, "#n")), tree.TY_INT, pos), f, te_int(len(vals) + 1, pos), code, worker, each, alone, te_int(own, pos)], tree.TY_VOID, pos)
 	if !b.fails {
 		// Its body gives no error, so neither does the loop: at most the one of a turn that ended it.
 		slot := fresh(c)

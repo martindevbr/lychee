@@ -126,7 +126,11 @@ fn __chip_par_do(n int, f int, words int, code int, worker int, each int, alone 
 	__sfree(twin - 8)
 	__sfree(l)
 	if failed != 0 {
-		if __ld(failed + 8) != 0 { __par_stop(failed) }
+		if __ld(failed + 8) != 0 {
+			// Nothing comes back from there to let go of it.
+			__dec(__addr(gone))
+			__par_stop(failed)
+		}
 		fail __par_noted_text(failed)
 	}
 }
