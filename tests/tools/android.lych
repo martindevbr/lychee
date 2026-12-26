@@ -80,6 +80,8 @@ fn main() ! {
 	said(t, "pressed 3")
 	sleep(3000)
 	check(t, "a link to another site leaves the app", contains(log(), "act=android.intent.action.VIEW dat=https://example.com"), "no such start in the log")
+	// On a slow machine the browser comes to the front some time later.
+	adb(["shell", "am", "force-stop", "com.android.chrome"])
 	adb(["shell", "am", "start", "-W", "-n", "${ID}/lychee.app.Main"])
 	sleep(2000)
 	adb(["shell", "input", "keyevent", "BACK"])
