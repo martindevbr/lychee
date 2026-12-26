@@ -1,0 +1,528 @@
+// What a program does with the hardware, found by following its calls from main with the constants that it
+// passes on. Nothing is run: what depends on the outside stays unknown, and both ways of an `if` are looked at.
+
+import "std/fs"
+import "../check"
+import "../lower"
+import "../tree"
+
+// What is known of a value before the program runs.
+enum Val {
+	Dark
+	Num(Place)
+	Yes(bool)
+	Word(str)
+	// the fields of a struct by index, or the elements of a list
+	Parts([]Val)
+}
+
+// A number and where it stands in the program. `name` is that of its constant, or "".
+struct Place { n int  name str  file int  pos int }
+
+// One way of an `if`, a `match` or a `catch`: two uses in different ways of the same one never meet.
+struct Way { file int  pos int  way int }
+
+// A pin with what it is for: "out", "in", "set", "get", "light" or the part of a bus.
+struct Use {
+	at Place
+	role str
+	ways []Way
+	// when: that of the last time for a pin moved by hand, of the first for a bus
+	turn int
+}
+
+// A number given to a bus or for memory: "i2c", "spi", "address", "bytes".
+struct Amount { kind str  at Place }
+
+struct Found {
+	uses []Use
+	amounts []Amount
+	// pins of one call, by role: they have to be different
+	calls [][]Use
+	allowed []int
+	board ?Place
+	board_name str
+	// pins that are not known before the program runs are made outputs, or registers are written
+	open bool
+	// a pin is chosen while the program runs
+	chosen bool
+}
+
+struct Walk {
+	cx lower.Cx
+	found Found
+	// functions that can reach one of the names below
+	near []bool
+	// "type.field" of every field that is assigned after its struct was made
+	changed map[str]bool
+	consts map[str]int
+	lines map[int][]str
+	ways []Way
+	inside []int
+	seen map[str]Use
+	left int
+}
+
+const NAMES_OF_PINS = ["pin_out", "pin_in", "pin_set", "pin_get", "rgb_led", "pin_allow", "chip_board", "i2c_open", "i2c_write", "i2c_read", "i2c_ask", "spi_open", "bus_pin", "reg_write", "__mk"]
+
+fn look(cx lower.Cx) Found {
+	n := len(cx.prog.funcs)
+	w := Walk{cx: cx, found: Found{}, near: make([]bool, n), left: 200000}
+	for i, name in cx.prog.const_names {
+		if v := number(cx.prog.const_vals[i]) { w.consts[check.plain(name)] = v }
+	}
+	calls := make([][]int, 0)
+	for i, f in cx.prog.funcs {
+		names := make([]str, 0)
+		if cx.live[i] {
+			tree.walk(names, f.body, (c, s) => { note_change(w, s) }, (c, e) => {
+				x := tree.named(e)
+				if x != "" { append(c, x) }
+			})
+		}
+		append(calls, filter(map(names, x => cx.index[x] or -1), k => k >= 0))
+	}
+	for name in NAMES_OF_PINS {
+		if k := cx.index[name] { w.near[k] = cx.prog.trusted[cx.prog.funcs[k].file] }
+	}
+	again := true
+	while again {
+		again = false
+		for i in 0..n {
+			if !w.near[i] && any(calls[i], k => w.near[k]) {
+				w.near[i] = true
+				again = true
+			}
+		}
+	}
+	if main := cx.index["main"] { enter(w, main, []) }
+	if w.left <= 0 { w.found.open = true }
+	return w.found
+}
+
+fn number(e tree.TE) ?int {
+	match e.k {
+		TeInt(v) { return v }
+		else { return none }
+	}
+}
+
+fn note_change(w Walk, s tree.TS) {
+	match s.k {
+		TsAssign(to, _) {
+			match without_index(to).k {
+				TeField(x, _, i) { w.changed["${x.ty}.${i}"] = true }
+				else { }
+			}
+		}
+		else { }
+	}
+}
+
+fn without_index(e tree.TE) tree.TE {
+	match e.k {
+		TeIndex(a, _) { return without_index(a) }
+		else { return e }
+	}
+}
+
+// A function on the way: its locals, those that are assigned more than once, and what it gave back.
+struct Frame {
+	file int
+	vals map[int]Val
+	assigned map[int]bool
+	returns int
+	back Val
+}
+
+fn enter(w Walk, k int, args []Val) Val {
+	f := w.cx.prog.funcs[k]
+	if !w.near[k] || f.is_ext || contains(w.inside, k) { return Dark }
+	fr := Frame{file: f.file, back: Dark}
+	tree.walk(fr.assigned, f.body, (c, s) => {
+		match s.k {
+			TsAssign(to, _) { c[tree.local(without_index(to))] = true }
+			else { }
+		}
+	}, (c, e) => { })
+	for slot in f.assigned { fr.assigned[slot] = true }
+	for i, a in args { keep(fr, i, a) }
+	append(w.inside, k)
+	block(w, fr, f.body)
+	pop(w.inside)
+	if fr.returns == 1 { return fr.back }
+	return Dark
+}
+
+fn keep(fr Frame, slot int, v Val) {
+	if has(fr.assigned, slot) { fr.vals[slot] = Dark } else { fr.vals[slot] = v }
+}
+
+// Goes into one way and comes back.
+fn way(w Walk, fr Frame, pos int, which int, f fn() bool) bool {
+	append(w.ways, Way{file: fr.file, pos: pos, way: which})
+	left := f()
+	pop(w.ways)
+	return left
+}
+
+// The statements of a block. True when what stands behind it is never reached from here.
+fn block(w Walk, fr Frame, body []tree.TS) bool {
+	added := 0
+	left := false
+	for s in body {
+		w.left -= 1
+		if w.left <= 0 { break }
+		leaves := statement(w, fr, s)
+		if leaves == 1 {
+			left = true
+			break
+		}
+		// After `if x { ...return }` the rest is its other way.
+		if leaves > 1 {
+			append(w.ways, Way{file: fr.file, pos: s.pos, way: 4 - leaves})
+			added += 1
+		}
+	}
+	for _ in 0..added { pop(w.ways) }
+	return left
+}
+
+// 1 when nothing after the statement is reached, 2 when only its second way goes on, 3 for the first, else 0.
+fn statement(w Walk, fr Frame, s tree.TS) int {
+	match s.k {
+		TsLet(_, e, slot) { keep(fr, slot, value(w, fr, e)) }
+		TsAssign(a, b) {
+			value(w, fr, a)
+			value(w, fr, b)
+		}
+		TsIf(x, a, b) {
+			match value(w, fr, x) {
+				Yes(on) {
+					body := b
+					if on { body = a }
+					if block(w, fr, body) { return 1 }
+					return 0
+				}
+				else { return two(w, fr, s.pos, a, b) }
+			}
+		}
+		TsIfLet(_, slot, x, a, b) {
+			value(w, fr, x)
+			fr.vals[slot] = Dark
+			return two(w, fr, s.pos, a, b)
+		}
+		TsWhile(x, b) {
+			value(w, fr, x)
+			block(w, fr, b)
+		}
+		TsForRange(_, slot, lo, hi, _, b) {
+			from := value(w, fr, lo)
+			to := value(w, fr, hi)
+			for v in between(from, to) {
+				fr.vals[slot] = v
+				block(w, fr, b)
+			}
+		}
+		TsForEach(_, _, x, slots, b) {
+			fr.vals[slots[0]] = Dark
+			for v in elements(value(w, fr, x)) {
+				fr.vals[slots[1]] = v
+				block(w, fr, b)
+			}
+		}
+		TsReturn(r) {
+			fr.returns += 1
+			if e := r { fr.back = value(w, fr, e) }
+			return 1
+		}
+		TsFail(e) {
+			value(w, fr, e)
+			return 1
+		}
+		TsBreak { return 1 }
+		TsContinue { return 1 }
+		TsExpr(e) { value(w, fr, e) }
+		TsMatch(e, arms, _, els, _) {
+			value(w, fr, e)
+			for i, a in arms {
+				for slot in a.slots { fr.vals[slot] = Dark }
+				way(w, fr, s.pos, i, () => block(w, fr, a.body))
+			}
+			way(w, fr, s.pos, len(arms), () => block(w, fr, els))
+		}
+	}
+	return 0
+}
+
+fn two(w Walk, fr Frame, pos int, a []tree.TS, b []tree.TS) int {
+	first := way(w, fr, pos, 1, () => block(w, fr, a))
+	second := way(w, fr, pos, 2, () => block(w, fr, b))
+	if first && second { return 1 }
+	if first { return 2 }
+	if second { return 3 }
+	return 0
+}
+
+// The values that a loop goes through; one that is not known when there are too many or it cannot be told.
+fn between(from Val, to Val) []Val {
+	match from {
+		Num(a) {
+			match to {
+				Num(b) {
+					if b.n <= a.n { return [] }
+					if b.n - a.n <= 64 {
+						out := []
+						for n in a.n..b.n { append(out, Num(Place{n: n, file: a.file, pos: a.pos})) }
+						return out
+					}
+				}
+				else { }
+			}
+		}
+		else { }
+	}
+	return [Dark]
+}
+
+fn elements(v Val) []Val {
+	match v {
+		Parts(xs) {
+			if len(xs) <= 64 { return xs }
+		}
+		else { }
+	}
+	return [Dark]
+}
+
+fn values(w Walk, fr Frame, xs []tree.TE) []Val {
+	out := []
+	for x in xs { append(out, value(w, fr, x)) }
+	return out
+}
+
+// Goes through an expression and says what is known of its value.
+fn value(w Walk, fr Frame, e tree.TE) Val {
+	match e.k {
+		TeInt(n) { return Num(Place{n: n, name: name_at(w, fr.file, e.pos, n), file: fr.file, pos: e.pos}) }
+		TeBool(b) { return Yes(b) }
+		TeStr(s) { return Word(s) }
+		TeLocal(slot) { return fr.vals[slot] or Dark }
+		TeCall(name, xs) { return call(w, fr, name, values(w, fr, xs), e.pos) }
+		TeFuncRef(name) { again(w, name, []) }
+		TeClosure(name, _, xs) { again(w, name, [Parts(values(w, fr, xs))]) }
+		TeCallValue(f, xs) {
+			value(w, fr, f)
+			values(w, fr, xs)
+		}
+		TeField(x, _, i) {
+			of := value(w, fr, x)
+			if !has(w.changed, "${x.ty}.${i}") { return part(of, i) }
+		}
+		TeIndex(x, i) {
+			of := value(w, fr, x)
+			match value(w, fr, i) {
+				Num(p) { return part(of, p.n) }
+				else { }
+			}
+		}
+		TeStruct(_, names, order, xs) {
+			out := make([]Val, len(names), Dark)
+			for k, v in values(w, fr, xs) {
+				while len(out) <= order[k] { append(out, Dark) }
+				out[order[k]] = v
+			}
+			return Parts(out)
+		}
+		TeList(xs) { return Parts(values(w, fr, xs)) }
+		TeTable(xs) { return Parts(values(w, fr, xs)) }
+		TeUnary(op, x) { return unary(op, value(w, fr, x)) }
+		TeBinary(op, a, b) { return binary(op, value(w, fr, a), value(w, fr, b)) }
+		TeTry(x) { return value(w, fr, x) }
+		TeCatch(x, _, _, body) {
+			var got []Val = []
+			way(w, fr, e.pos, 1, () => {
+				append(got, value(w, fr, x))
+				return false
+			})
+			way(w, fr, e.pos, 2, () => block(w, fr, body))
+			return got[0]
+		}
+		TeOr(a, b, _) {
+			value(w, fr, a)
+			value(w, fr, b)
+		}
+		TeMapOr(a, b) {
+			value(w, fr, a)
+			value(w, fr, b)
+		}
+		TeLeave(s) { block(w, fr, [s]) }
+		TeEnum(_, xs) { values(w, fr, xs) }
+		TeLen(x) { value(w, fr, x) }
+		TeCast(x) { return value(w, fr, x) }
+		TeDataPtr(x) { value(w, fr, x) }
+		else { }
+	}
+	return Dark
+}
+
+fn part(v Val, i int) Val {
+	match v {
+		Parts(xs) {
+			if i >= 0 && i < len(xs) { return xs[i] }
+		}
+		else { }
+	}
+	return Dark
+}
+
+fn unary(op str, v Val) Val {
+	match v {
+		Num(p) {
+			if op == "-" { return Num(Place{n: 0 - p.n, file: p.file, pos: p.pos}) }
+		}
+		Yes(b) { return Yes(!b) }
+		else { }
+	}
+	return Dark
+}
+
+fn binary(op str, a Val, b Val) Val {
+	match a {
+		Num(x) {
+			match b {
+				Num(y) { return reckon(op, x, y) }
+				else { }
+			}
+		}
+		else { }
+	}
+	return Dark
+}
+
+fn reckon(op str, x Place, y Place) Val {
+	a := x.n
+	b := y.n
+	if op == "==" { return Yes(a == b) }
+	if op == "!=" { return Yes(a != b) }
+	if op == "<" { return Yes(a < b) }
+	if op == "<=" { return Yes(a <= b) }
+	if op == ">" { return Yes(a > b) }
+	if op == ">=" { return Yes(a >= b) }
+	if abs(a) > 1 << 30 || abs(b) > 1 << 30 { return Dark }
+	n := 0
+	if op == "+" { n = a + b } else if op == "-" { n = a - b } else if op == "*" { n = a * b } else if op == "/" && b != 0 { n = a / b } else { return Dark }
+	return Num(Place{n: n, file: x.file, pos: x.pos})
+}
+
+// A function given on as a value: it may be called at any time, with anything.
+fn again(w Walk, name str, args []Val) {
+	k := w.cx.index[name] or -1
+	if k >= 0 { enter(w, k, args) }
+}
+
+fn call(w Walk, fr Frame, name str, args []Val, pos int) Val {
+	k := w.cx.index[name] or -1
+	if k < 0 || !w.near[k] { return Dark }
+	if !contains(NAMES_OF_PINS, name) || !w.cx.prog.trusted[w.cx.prog.funcs[k].file] { return enter(w, k, args) }
+	f := w.found
+	if name == "__mk" {
+		size := part(Parts(args), 1)
+		if !w.cx.prog.trusted[fr.file] {
+			match binary("*", args[0], size) {
+				Num(p) { append(f.amounts, Amount{kind: "bytes", at: Place{n: p.n, file: fr.file, pos: pos}}) }
+				else { }
+			}
+		}
+		return Dark
+	}
+	if name == "reg_write" { f.open = true }
+	if name == "pin_allow" {
+		match args[0] {
+			Num(p) { append(f.allowed, p.n) }
+			else { }
+		}
+	}
+	if name == "chip_board" {
+		match args[0] {
+			Word(s) {
+				f.board = Place{file: fr.file, pos: pos}
+				f.board_name = s
+			}
+			else { }
+		}
+	}
+	if name == "pin_out" || name == "bus_pin" { pins(w, args, ["out"]) }
+	if name == "pin_in" { pins(w, args, ["in"]) }
+	if name == "pin_set" { pins(w, args, ["set"]) }
+	if name == "pin_get" { pins(w, args, ["get"]) }
+	if name == "rgb_led" { pins(w, args, ["light"]) }
+	if name == "i2c_open" {
+		pins(w, args, ["the data pin of I2C", "the clock pin of I2C"])
+		amount(w, "i2c", args[2])
+	}
+	if name == "spi_open" {
+		pins(w, args, ["the clock pin of SPI", "the pin for what SPI sends", "the pin for what SPI receives", SELECT])
+		amount(w, "spi", args[4])
+	}
+	if starts_with(name, "i2c_") && name != "i2c_open" { amount(w, "address", args[1]) }
+	return Dark
+}
+
+const SELECT = "the select pin of SPI"
+
+fn amount(w Walk, kind str, v Val) {
+	match v {
+		Num(p) { append(w.found.amounts, Amount{kind: kind, at: p}) }
+		else { }
+	}
+}
+
+fn pins(w Walk, args []Val, roles []str) {
+	one := []
+	for i, role in roles {
+		match args[i] {
+			Num(p) {
+				// -1 stands for a pin that a bus does without.
+				if p.n < 0 && i >= 2 { continue }
+				u := Use{at: p, role: role, ways: w.ways[..], turn: 200000 - w.left}
+				append(one, u)
+				key := "${p.n} ${role} ${p.file} ${p.pos} ${p.name} ${w.ways}"
+				if old := w.seen[key] {
+					if len(roles) == 1 { old.turn = u.turn }
+					continue
+				}
+				w.seen[key] = u
+				append(w.found.uses, u)
+			}
+			else {
+				if role != "get" && role != "set" && role != "in" {
+					w.found.open = true
+					w.found.chosen = true
+				}
+			}
+		}
+	}
+	if len(one) > 1 { append(w.found.calls, one) }
+}
+
+// The name of the constant that stands at a place with the value n, or "".
+fn name_at(w Walk, file int, pos int, n int) str {
+	if w.cx.prog.trusted[file] { return "" }
+	if !has(w.lines, file) { w.lines[file] = split(read_file(w.cx.prog.files[file]) or "", "\n") }
+	at := tree.pos_line(pos) - 1
+	if at < 0 || at >= len(w.lines[file]) { return "" }
+	line := w.lines[file][at]
+	from := tree.pos_col(pos) - 1
+	to := from
+	while to >= 0 && to < len(line) && (is_word(line[to]) || line[to] == '.') { to += 1 }
+	if to <= from { return "" }
+	name := split(line[from..to], ".")
+	last := name[len(name) - 1]
+	if (w.consts[last] or n + 1) == n { return last }
+	return ""
+}
+
+fn is_word(c byte) bool {
+	return c == '_' || (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9')
+}

@@ -4,6 +4,7 @@ import "std/fs"
 import "../arm64"
 import "../back"
 import "../check"
+import "../hardware"
 import "../interp"
 import "../load"
 import "../lower"
@@ -182,6 +183,14 @@ fn front(path str, job LycJob, clock Clock) ?lower.Cx {
 			cx := lower.new(out.prog)
 			if mode & load.LINUX != 0 { diags = linux_diags(cx) }
 			if mode & (load.WASM + load.CHIP) != 0 { diags = lower.missing(cx, load.of(mode)) }
+			if mode & load.CHIP != 0 && job.tests == none {
+				found := hardware.look_at(cx, mode)
+				append(diags, found.diags...)
+				cx.pins = found.pins
+				if !job.json {
+					for w in found.warnings { print_err("${w}\n") }
+				}
+			}
 			if h := job.last { append(h.checked, cx) }
 			if len(diags) == 0 { return cx }
 		}
@@ -252,15 +261,19 @@ fn chip(path str, job LycJob, out str, args []str) int {
 			error("cannot write ${out}: ${last_error()}")
 			return 1
 		}
-		if !quiet { println(chip_report(img, out)) }
+		if !quiet {
+			println(chip_report(img, out))
+			if cx.pins != "" { println(cx.pins) }
+			println(stack_line(img))
+		}
 		return 0
 	}
 	return 1
 }
 
 // Prints the typed tree of the file's own functions; false when it has errors.
-fn dump(path str) bool {
-	if cx := front(path, LycJob{mode: load.CHECK}, lyc_clock()) {
+fn dump(path str, mode int) bool {
+	if cx := front(path, LycJob{mode: mode}, lyc_clock()) {
 		p := cx.prog
 		for f in p.funcs {
 			if !p.trusted[f.file] { print("${tree.dump_func(p.types, f)}\n") }
@@ -575,7 +588,7 @@ fn lyc_main(o Args) int {
 	ok := false
 	mode := load.BUILD
 	if o.tests { mode = load.TEST }
-	if o.cmd == "dump" { ok = dump(path) } else { ok = form(o.cmd, path, lyc_job(o, mode).mode) }
+	if o.cmd == "dump" { ok = dump(path, lyc_job(o, load.CHECK).mode) } else { ok = form(o.cmd, path, lyc_job(o, mode).mode) }
 	if ok { return 0 }
 	return 1
 }

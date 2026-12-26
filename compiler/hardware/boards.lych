@@ -1,0 +1,69 @@
+// What a chip and the boards with it have: which pins there are and what holds them.
+
+// Pins that something has, and what.
+struct Taken { pins []int  by str }
+
+struct Chip {
+	name str
+	pins int
+	// between which there are none, or which the flash memory has
+	flash []int
+	usb []int
+	// the pins of println when no computer is at the USB port
+	serial []int
+	// read once at reset, to decide how the chip starts
+	reset []int
+	// bytes of RAM for everything
+	ram int
+}
+
+struct Board {
+	chip str
+	// the pins that it leads out, or [] when that is not known here
+	out []int
+	taken []Taken
+}
+
+fn span(from int, to int) []int {
+	out := []
+	for k in from..to + 1 { append(out, k) }
+	return out
+}
+
+fn both(a []int, b []int) []int {
+	out := a[..]
+	append(out, b...)
+	return out
+}
+
+fn chip_of(name str, ram int) Chip {
+	if name == "esp32c3" { return Chip{name: "ESP32-C3", pins: 22, flash: span(12, 17), usb: [18, 19], serial: [20, 21], reset: [2, 8, 9], ram: ram} }
+	return Chip{name: "ESP32-S3", pins: 49, flash: span(22, 32), usb: [19, 20], serial: [43, 44], reset: [0, 3, 45, 46], ram: ram}
+}
+
+const NAMES = ["cardputer", "cardputer-adv", "esp32-c3-devkitm-1", "esp32-c3-supermini", "esp32-s3-devkitc-1-n8", "esp32-s3-devkitc-1-n8r8", "esp32-s3-devkitc-1-n16r8", "xiao-esp32c3", "xiao-esp32s3", "xiao-esp32s3-sense"]
+
+fn board_of(name str) ?Board {
+	if name == "cardputer" || name == "cardputer-adv" {
+		keys := Taken{pins: [8, 9, 11], by: "the keyboard"}
+		if name == "cardputer" { keys = Taken{pins: [3, 4, 5, 6, 7, 8, 9, 11, 13, 15], by: "the keyboard"} }
+		return Board{chip: "esp32s3", out: [], taken: [keys, Taken{pins: span(33, 38), by: "the screen"}]}
+	}
+	if name == "esp32-c3-devkitm-1" { return Board{chip: "esp32c3", out: both(span(0, 10), span(18, 21)), taken: [Taken{pins: [8], by: "the coloured light"}, Taken{pins: [9], by: "the BOOT button"}]} }
+	if name == "esp32-c3-supermini" { return Board{chip: "esp32c3", out: both(span(0, 10), span(18, 21)), taken: [Taken{pins: [8], by: "the light"}, Taken{pins: [9], by: "the BOOT button"}]} }
+	if starts_with(name, "esp32-s3-devkitc-1-n") {
+		b := Board{chip: "esp32s3", out: both(span(0, 21), span(35, 48)), taken: [Taken{pins: [0], by: "the BOOT button"}, Taken{pins: [38, 48], by: "the coloured light"}]}
+		if name == "esp32-s3-devkitc-1-n8" { return b }
+		if name == "esp32-s3-devkitc-1-n8r8" || name == "esp32-s3-devkitc-1-n16r8" {
+			append(b.taken, Taken{pins: span(35, 37), by: MEMORY})
+			return b
+		}
+	}
+	if name == "xiao-esp32c3" { return Board{chip: "esp32c3", out: both(span(2, 10), span(18, 21)), taken: []} }
+	if name == "xiao-esp32s3" { return Board{chip: "esp32s3", out: both(span(1, 9), [19, 20, 21, 43, 44]), taken: [Taken{pins: [21], by: "the light"}]} }
+	if name == "xiao-esp32s3-sense" { return Board{chip: "esp32s3", out: both(span(1, 21), both(span(38, 44), [47, 48])), taken: [Taken{pins: both(span(10, 18), [38, 39, 40, 47, 48]), by: "the camera"}, Taken{pins: [41, 42], by: "the microphone"}, Taken{pins: [21], by: "the light"}]} }
+	return none
+}
+
+// What nothing else can share, unlike a light or a screen, which the program is there to use.
+const MEMORY = "the extra memory"
