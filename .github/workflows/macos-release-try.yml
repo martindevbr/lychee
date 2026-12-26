@@ -1,0 +1,38 @@
+name: Try the release for macOS
+
+# Everything of a release that needs a Mac, without a release: a push to a branch macos/release-... builds the compilers as
+# release.yml does and calls the same jobs. It has no right to publish.
+
+on:
+  push:
+    branches: ["macos/release-**"]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: macos-programs-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: ./.github/actions/seed
+      - name: Build
+        run: |
+          set -e
+          "$LYCHEE_SEED" run tools/build.lych --target both
+          target/release/lychee build --target macos-arm64 compiler/lyc.lych -o target/release/lychee-macos
+      - uses: actions/upload-artifact@v4
+        with:
+          name: bin
+          path: |
+            target/release/lychee
+            target/release/lychee-macos
+
+  macos:
+    needs: build
+    uses: ./.github/workflows/release-macos.yml

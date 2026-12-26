@@ -23,7 +23,7 @@ Other instruction sets (RISC-V of 64 bits, ARM Thumb-2 for the many Cortex-M boa
 **In short:** what many developers sit in front of, and cannot use.
 
 **Underneath:**
-- **macOS on Apple Silicon:** the ARM64 generator, a Mach-O writer, calls through `libSystem` (macOS has no stable system call interface), and ad-hoc code signing. It needs a machine to test on; whether one of CI is enough has to be tried.
+- **macOS on Apple Silicon** is there ([MACOS.md](../MACOS.md)). What is missing: a program begun with `start` goes on when its parent was killed with -9, where Linux ends it with the parent (PR_SET_PDEATHSIG): macOS has nothing like it, so a small process between the two would have to watch the parent (kqueue, NOTE_EXIT). It would cost every `start` a process.
 - **WASI:** the modules already use the calls of WASI preview 1, but come with a JavaScript loader. Say what runs under Wasmtime and test it.
 - **Windows on ARM64** comes after macOS: it runs the x86-64 programs.
 
