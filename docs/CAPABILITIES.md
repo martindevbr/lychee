@@ -36,7 +36,7 @@ Without a file, in a project, it takes its `main.lych`, or the only file beside 
 
 `*` as a target means any. It is what you see when the compiler does not know the target, because it comes from an argument, a file or the user: `allow read *  // main > read_file, main.lych:4; also prices.csv`. A path that begins with a known directory, as in `"orders/${name}"`, counts as that directory, although `name` could lead out of it with `..`: only limits, which compare while the program runs, notice that. A line for the shell that does more than start one program is `run *`. The clock and random numbers are only shown with `--all`, and cannot be limited.
 
-In a page, `request` to an address without a host, as in `"/tasks"`, is `net *`; what the text of `raw_html` makes the browser do is not looked at.
+In a page, `request` to an address without a host, as in `"/tasks"`, is `net *`; what a text of `html` or `raw_html` makes the browser load or run is not looked at: `html("<img src='https://example.org/?${x}'>")` sends `x` there and is not shown.
 
 What cannot be followed is `*`, never nothing: a value from a channel, a map or a function that the program was given, a list that may have changed since it was written, a struct filled in by `json_decode` when the library opens what one of its fields names.
 

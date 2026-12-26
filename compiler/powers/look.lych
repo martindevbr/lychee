@@ -218,10 +218,20 @@ fn _elements(e tree.TE) []tree.TE {
 	return []
 }
 
+// Whether the program itself calls a function, or a generic one of the library that does: json_decode[T].
+fn _asked(c Look, fn_at int, seen map[int]bool) bool {
+	if !c.prog.trusted[c.prog.funcs[fn_at].file] { return true }
+	if has(seen, fn_at) || !contains(c.prog.funcs[fn_at].name, "[") { return false }
+	seen[fn_at] = true
+	return any(c.callers[fn_at], s => _asked(c, s.from, seen))
+}
+
 fn _field(c Look, name str, field str, e tree.TE, pos int) {
 	for d in (c.fields["${name}.${field}"] or []) {
 		for v in _eval(c, c.now, e) {
 			if v == "" || (!_made(c) && (v == _DARK || ends_with(v, _DARK))) { continue }
+			// What a provider says of its own places, which docs/CAPABILITIES.md names as not shown.
+			if name == "OauthPlaces" && v == _DARK && !_asked(c, c.now, {}) { continue }
 			_add(c, Power{kind: d.kind, how: d.how, target: v, at: c.now, pos: pos})
 		}
 	}

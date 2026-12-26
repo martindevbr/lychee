@@ -67,7 +67,7 @@ test "what cannot be followed is any target, not none" {
 	assert _can(http + "fn main() ! { println((json_decode[Response](args()[0])?).status) }")? == ["read *"]
 	assert _can(http + "struct Page { r Response }\nfn main() ! { println((json_decode[Page](args()[0])?).r.status) }")? == ["read *"]
 	assert _can(http + "fn main() {\n\tr := Response{status: 200}\n\tr.file = args()[0]\n\tprintln(r.status)\n}")? == ["read *"]
-	assert _can("import \"std/fs\"\n" + http + "fn main() ! { println(read_file(Upload{path: \"x\"}.path)?) }")? == ["read *"]
+	assert _can("import \"std/fs\"\n" + http + "fn main() ! { println(read_file(Upload{path: \"x\"}.path)?) }")? == ["read *", "write x"]
 	// A directory of its own, and out of it again.
 	assert _can("import \"std/fs\"\nfn main() ! { write_file(make_temp_dir()? + \"/a\", \"x\")? }")? == ["nothing"]
 	assert _can("import \"std/fs\"\nfn main() ! { write_file(make_temp_dir()? + \"/\" + args()[0], \"x\")? }")? == ["write *"]
@@ -118,6 +118,16 @@ test "the fields that name something are fields of the library" {
 		}
 		if !found { fail "there is no ${key}" }
 	}
+}
+
+test "a struct of the library that says where to go is a door" {
+	assert _can("import \"std/web\"\nimport \"std/http\"\nfn main() ! { web_save(Upload{path: \"secret/s.txt\"}, \"pub/x\")? }\n")? == ["write pub/x", "write secret/s.txt"]
+	assert _can("import \"std/postgres\"\nfn main() { println(PgConf{host: \"db.example\", port: 5432}.port) }\n")? == ["net db.example"]
+	assert _can("import \"std/mail\"\nfn main() { println(MailConf{host: \"mx.example\", dir: \"out\"}.port) }\n")? == ["write out", "net mx.example"]
+	assert _can("import \"std/oauth\"\nfn main() { println(OauthPlaces{token_endpoint: \"https://id.example/t\"}.issuer) }\n")? == ["net id.example"]
+	// What the provider names is not shown, but a program that decodes such places itself is.
+	assert _can("import \"std/oauth\"\nfn main() ! { println(oauth_setup(\"https://id.example\", \"a\", \"b\", \"http://localhost/x\")?.issuer) }\n")? == ["net id.example"]
+	assert _can("import \"std/oauth\"\nimport \"std/json\"\nfn main() ! { println((json_decode[OauthPlaces](args()[0])?).issuer) }\n")? == ["net *"]
 }
 
 test "what goes beyond the limits is an error with its chain" {
