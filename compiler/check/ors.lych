@@ -118,17 +118,20 @@ fn or_leave(c Ck, e tree.TE, st US, pos int) tree.TE {
 		}
 		else { }
 	}
-	if tree.tt_is_opt(c.tt, t) {
-		of := c.tt.a[t]
-		held := ck_held(c, of)
-		value := te_at(tree.TeOr(e, leave, false), held, pos)
-		if held != of { return te_at(tree.TeField(value, "v", 0), of, pos) }
-		return value
-	}
+	if tree.tt_is_opt(c.tt, t) { return or_value(c, e, leave) }
 	fix := "this value is always there: leave the `or` out"
 	if t == tree.TY_BOOL { fix = "test the condition with `if`" }
 	if t != tree.TY_ERR { error(c, pos, "E020", "`or` before a statement needs an optional, a map lookup or a fallible call on its left, got ${show(c, t)}", fix) }
 	return ck_bad(pos)
+}
+
+// The value in the optional e, or `leave`, which leaves this place.
+fn or_value(c Ck, e, leave tree.TE) tree.TE {
+	of := c.tt.a[e.ty]
+	held := ck_held(c, of)
+	value := te_at(tree.TeOr(e, leave, false), held, leave.pos)
+	if held != of { return te_at(tree.TeField(value, "v", 0), of, leave.pos) }
+	return value
 }
 
 // True for a comparison, and for `&&` and `||`.

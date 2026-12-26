@@ -218,17 +218,17 @@ fn __os_full(path str) str {
 	buf := make([]byte, 65536)
 	n := 0
 	s := ""
-	for k in 0..200 {
+	for k in 0..20 {
 		// FILE_FLAG_BACKUP_SEMANTICS opens directories too.
 		h := __open_there(__wide_name(path), 0, 33554432)
 		if h == -1 { return "" }
 		n = __final_path(h, buf, 32768, 0)
 		if n > 0 && n < 32768 { s = __from_utf16(__buf(__addr(buf)), n) }
-		good := s != "" && __leads_to(s, h, k == 199)
+		good := s != "" && __leads_to(s, h, k == 19)
 		__close_handle(h)
 		if good { break }
-		if s == "" || k == 199 { return "" }
-		__os_sleep(min(k / 8, 1))
+		if s == "" || k == 19 { return "" }
+		__os_sleep(min(k / 4, 1))
 	}
 	if !starts_with(s, "\\\\?\\") || starts_with(s, "\\\\?\\UNC") { return s }
 	n = __full_name(__wide_text(s[4..]), 32768, __buf(__addr(buf)), 0)

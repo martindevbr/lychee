@@ -173,13 +173,16 @@ fn __os_memory_now() []int {
 
 // Whether the name that the system tells of an open file still leads to it. When another program has put a new file
 // in its place since, it may tell where on the disk it keeps the deleted one, `\\?\D:\$Extend\$Deleted\...`. At last
-// a name counts that nobody can open.
+// any other name counts: some disks give a file another number each time, and some names nobody can open.
 fn __leads_to(name str, h int, last bool) bool {
 	at := 4
 	if starts_with(name, "\\\\?\\UNC\\") { at = max(find_from(name, "\\", 8), 0) + 1 }
 	if starts_with(name[max(find_from(name, "\\", at), 0)..], "\\$Extend\\") { return false }
 	other := __create_file(__wide_text(name), 0, 7, 0, 3, 33554432, 0)
-	if other == -1 { return last }
+	if other == -1 || last {
+		if other != -1 { __close_handle(other) }
+		return last
+	}
 	a := make([]byte, 52)
 	b := make([]byte, 52)
 	known := __file_id(h, a) != 0 && __file_id(other, b) != 0

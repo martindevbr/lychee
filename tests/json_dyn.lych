@@ -106,6 +106,53 @@ fn left_of(m map[str]Dyn, key str) str {
 	return json_encode(d)
 }
 
+fn sized(text str, n int) str { return "${text}:${n}" }
+
+fn title(d Dyn) !str { return sized(d.title or fail "no title", d.size or return "no size") }
+
+fn first_title(d Dyn) str {
+	var s str = d.title or d.name or return "none"
+	var maybe ?int = d.size or return "${s}, no size"
+	return "${s} ${maybe or 0}"
+}
+
+fn told(d ?Dyn) str {
+	if x := d { return json_encode(x) }
+	return "nothing"
+}
+
+fn word(d ?str) str { return d or "nothing" }
+
+test "or that leaves, where the place wants a type" {
+	read := (text str) => json_decode[Dyn](text) or Dyn{}
+	assert title(read("{\"title\": \"a\", \"size\": 2}"))? == "a:2" && error_of(title(read("{\"title\": 5, \"size\": 2}"))) == "no title"
+	assert title(read("{\"title\": \"a\", \"size\": \"2\"}"))? == "no size" && error_of(title(read("5"))) == "no title"
+	assert first_title(read("{\"title\": 5, \"name\": \"n\", \"size\": 3}")) == "n 3" && first_title(read("{\"title\": 5, \"name\": []}")) == "none"
+	assert first_title(read("{\"title\": \"t\", \"size\": 1.5}")) == "t, no size"
+	n := 0
+	for d in (read("[{\"n\": 1}, {\"n\": \"x\"}, {}, {\"n\": 5}, {\"n\": null}]") or []) {
+		var k int = d.n or continue
+		n += k
+	}
+	for d in (read("[1, 2, \"x\", 4]") or []) {
+		var k int = d or break
+		n += k
+	}
+	assert n == 9
+	// the default behind all decides what each before it has to be
+	d := read("{\"title\": 5, \"name\": \"n\", \"list\": [1], \"null\": null}")
+	assert (d.title or d.name or "") == "n" && (d.nope or d.title or "x") == "x" && (d.name or d.title or 0) == 5 && (d.name or d.list or []) == [read("1")]
+	// without a type wanted, whatever is there
+	t := d.title or return
+	assert t == 5
+	m := json_decode[map[str]Dyn]("{\"n\": null, \"k\": 5, \"s\": \"x\"}")?
+	assert told(m["k"]) == "5" && told(m["no"]) == "nothing" && told(m["n"]) == "nothing" && word(m["s"]) == "x" && word(m["no"]) == "nothing"
+	var s str = m["s"] or return
+	assert s == "x"
+	var bad str = m["k"] or json_decode[Dyn]("\"y\"")? or ""
+	assert bad == "y"
+}
+
 test "or behind a call that fails and a key that a map lacks" {
 	assert left("bad") == "left" && left("null") == "null" && left("[1]") == "[1]"
 	assert (json_decode[Dyn]("bad") or "x") == "x" && (json_decode[Dyn]("5") or "x") == "x" && (json_decode[Dyn]("\"a\"") or "x") == "a"
