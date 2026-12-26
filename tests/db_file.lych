@@ -157,3 +157,22 @@ test "a transaction larger than its memory" {
 	cleanup(path)
 	cleanup(copy)
 }
+
+test "keys in order fill their pages, wherever they stand in the tree" {
+	path := tmp_db("full")
+	db := db_open(path)?
+	db_index(db, "a", "x")?
+	db_put(db, "k", "v")?
+	db_begin(db)
+	// Rows of two tables in turns, their index below them and a key above.
+	for i in 0..20000 {
+		db_insert(db, "a", {"x": str(i)})?
+		db_insert(db, "b", {"y": str(i)})?
+	}
+	db_commit(db)?
+	assert db_check(db) == []
+	db_close(db)
+	// 3.3 MB when every page was split in the middle.
+	assert size_of(path)? < 2000000
+	cleanup(path)
+}
