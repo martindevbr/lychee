@@ -113,6 +113,8 @@ fn __free_more(p int, t int) {
 global __deep int
 global __deeper int
 const __DEEPEST = 16
+// How many of them the outermost one has led to, from 1 << 40 on when their blocks go to their pages.
+global __held int
 
 // A list or a map of references. What it holds may hold others, a million deep. Each takes a part of
 // the stack, so from some depth on they wait: the word that has the room of a list, or of a map, is
@@ -122,6 +124,13 @@ fn __free_held(p int, t int) {
 		if t == 1 { __st(p + 8, __deeper) } else { __st(p + 32, __deeper) }
 		__deeper = p
 		return
+	}
+	if __deep == 0 { __held = 0 }
+	__held += 1
+	// Many small lists one inside the other are something large too.
+	if __held == 256 && __pages() && __heap > __ORDERED && __memcheck & 4 == 0 {
+		__held = 1 << 40
+		__memcheck = __memcheck | 4
 	}
 	__deep += 1
 	// One call in the loop, and not one before it: the compiler puts the function here.
@@ -133,6 +142,7 @@ fn __free_held(p int, t int) {
 		if t == 1 { __deeper = __ld(p + 8) } else { __deeper = __ld(p + 32) }
 	}
 	__deep -= 1
+	if __deep == 0 && __held >= 1 << 40 { __many_end() }
 }
 
 // A stack overflow was caught (__try). If it came in the middle of freeing, nobody goes on with that, and

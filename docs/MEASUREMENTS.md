@@ -124,6 +124,10 @@ Requests per second of a small HTTP server: Lychee is ahead of a Rust server wri
 std/db against SQLite: faster on most operations; SQLite called from C is still ahead in tables with an index, by 5 to 20%.
 
 
+## Tried and given up
+
+- Small maps as one block that is filled with zeros as a whole (25 December 2026): the fill took all the time that the three saved blocks gave. Only the header and the table are cleared now.
+
 ## Parts
 
 Each part is a file of `docs/measurements/`; open only the one you need.
