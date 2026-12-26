@@ -290,7 +290,7 @@ fn binary(c Ck, op str, l tree.TE, r tree.TE, pos int) tree.TE {
 		}
 		ok_opt := (tree.tt_is_opt(tt, lt) && rt == tree.TY_NONE) || (tree.tt_is_opt(tt, rt) && lt == tree.TY_NONE)
 		if lt == tree.TY_STR && rt == tree.TY_STR {
-			eq := te_call("__streq", [l, r], tree.TY_BOOL, pos)
+			eq := same_texts(c, l, r, pos)
 			if op == "==" { return te_at(eq.k, tree.TY_BOOL, pos) }
 			return te_at(tree.TeUnary("!", eq), tree.TY_BOOL, pos)
 		}

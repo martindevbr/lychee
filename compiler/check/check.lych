@@ -339,6 +339,7 @@ fn program(c Ck, prog Program) CheckOut {
 	append(out.enums, c.new_enums...)
 	wire_kept(c, prog)
 	if len(c.diags) == 0 && len(c.turns) > 0 && !c.recording { apart(c, out) }
+	if len(c.diags) == 0 && len(c.sifts) > 0 && !c.recording && !prog.errors_only { sifted(c, out) }
 	if len(c.diags) == 0 {
 		ui_puts(c)
 		beside(c, out)

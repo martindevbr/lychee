@@ -200,7 +200,7 @@ fn assign(c Ck, target U, value U, pos int) tree.TS {
 		ck_want(c, e, t.ty, "assigned value")
 	}
 	if !c.by_bind && (t.ty == tree.TY_INT || t.ty == tree.TY_FLOAT || tree.tt_is_named(tt, t.ty)) && has(c.sigs, "__ui_html") && !trusted(c) { append(c.puts, t) }
-	return tree.TS{k: tree.TsAssign(t, e), pos: pos}
+	return tree.TS{k: tree.TsAssign(t, sift(c, t, e)), pos: pos}
 }
 
 // True when the value is a list change of the target itself, as in `xs = append(xs, v)`: the

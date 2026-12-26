@@ -1,0 +1,218 @@
+// Random programs with `xs = filter(xs, f)`, which may change the list itself (compiler/check/sift.lych), against the
+// same ones with `ys := filter(xs, f)` and then `xs = ys`, which always makes a new list.
+//
+//     lychee run tests/tools/fuzz_filter.lych [--seed N] [--programs N] [--against native|interp|check|wasm]
+//
+// Lists stand in locals, parameters and fields, and are shared, walked, sent and stored. The conditions read them,
+// change them or their elements, replace the field that is assigned to, and stop halfway.
+import "../../tools/kit.lych"
+import "gen.lych"
+import "ways.lych"
+import "std/args"
+import "std/fs"
+
+struct Opts { seed ?int  programs ?int  against ?str }
+
+struct Gen {
+	k int
+	places []str
+	held []str
+	deep int
+}
+
+const _START = "struct Item { n int  s str  kids []Item }
+struct Box { a []Item  b []Item  n int }
+
+fn item(n int) Item { return Item{n: n, s: \"item \${n}\", kids: []} }
+
+fn some(n int) []Item {
+	out := []
+	for i in 0..n {
+		append(out, item(i))
+		if i % 3 == 0 { append(out[i].kids, item(i + 1), item(i + 2)) }
+	}
+	return out
+}
+
+fn shown(xs []Item) str {
+	t := 7
+	for x in xs { t = (t * 31 + x.n * 5 + len(x.s) + len(x.kids) * 3) % 1000003 }
+	return \"\${len(xs)}:\${t}\"
+}
+
+fn put(xs []Item, i int, n int) bool {
+	if len(xs) > 0 { xs[i % len(xs)] = item(n) }
+	return n % 2 == 0
+}
+
+fn more(xs []Item, n int) bool {
+	if len(xs) < 70 { append(xs, item(n)) }
+	return n % 3 != 0
+}
+
+fn less(xs []Item) bool {
+	if len(xs) > 2 { pop(xs) }
+	return true
+}
+
+fn raise(x Item) bool {
+	x.n += 1
+	return x.n % 3 != 0
+}
+
+fn leave(p Box, n int) bool {
+	if n % 2 == 0 { p.a = [] } else { p.b = p.a }
+	return n % 4 != 0
+}
+
+fn why(e str) str { return split(e, \" at \")[0] }
+
+fn sure(n int) !int {
+	if n % 5 == 0 { fail \"five\" }
+	return n
+}
+"
+
+fn _new(g Gen) str {
+	g.k += 1
+	return "v${g.k}"
+}
+
+// A condition on x. Most change nothing. A local that a function literal captures cannot be assigned to again, so
+// conditions see the lists in fields, or a local that only they use.
+fn _cond(g Gen) str {
+	ys := pick(g.held)
+	return pick(["x.n % ${between(1, 5)} != 0", "x.n % ${between(1, 5)} != 0", "x.n < ${random(70)}", "len(x.kids) == 0", "true", "x.n < 0", "len(${ys}) % 2 == 0 || x.n > 1", "contains(${ys}, x)", "any(${ys}, y => y.n == x.n + 1)", "len(filter(${ys}, y => y.n < x.n)) % 2 == 0", "${ys}[x.n].n % 2 == 0", "12 / (x.n - ${random(9)}) != 2", "(sure(x.n) or 0) > 0", "put(${ys}, x.n, x.n + 1)", "more(${ys}, x.n)", "less(${ys})", "raise(x)", "leave(p, x.n)"])
+}
+
+fn _block(g Gen, ind int, out []str) {
+	was := g.places[..]
+	held := g.held[..]
+	g.deep += 1
+	for _ in 0..between(1, 3) { _stmt(g, ind, out) }
+	g.deep -= 1
+	g.places = was
+	g.held = held
+}
+
+fn _stmt(g Gen, ind int, out []str) {
+	put := (s str) => put_line(out, ind, s)
+	xs := pick(g.places)
+	k := random(19)
+	if k < 7 {
+		put("//own ${xs} ${_cond(g)}")
+		put("n = (n * 31 + len(shown(${xs})) + len(${xs})) % 1000003")
+	} else if k == 7 {
+		v := _new(g)
+		put("${v} := ${pick([xs, xs, "some(${pick([0, 1, 5, 61, 62, 63, 64])})", "filter(${xs}, x => x.n > 1)"])}")
+		append(g.places, v)
+	} else if k == 18 {
+		v := _new(g)
+		put("${v} := ${xs}")
+		append(g.held, v)
+	} else if k == 8 {
+		put("p.${pick(["a", "b"])} = ${xs}")
+	} else if k == 9 {
+		put("p.${pick(["a", "b"])} = some(${pick([1, 4, 62, 63])})")
+	} else if k == 10 && g.deep < 3 {
+		put("for y in ${xs} {")
+		put_line(out, ind + 1, "if n % 7 == 0 { break }")
+		put_line(out, ind + 1, "n += y.n + len(y.s)")
+		put_line(out, ind + 1, "//own y.kids ${_cond(g)}")
+		_block(g, ind + 1, out)
+		put("}")
+	} else if k == 11 && g.deep < 3 {
+		put("if n % 2 == ${random(2)} {")
+		_block(g, ind + 1, out)
+		put("}")
+	} else if k == 12 {
+		put("if len(${xs}) > 0 {")
+		put_line(out, ind + 1, "first := ${xs}[0]")
+		put_line(out, ind + 1, "//own ${xs} ${_cond(g)}")
+		put_line(out, ind + 1, "n += len(first.s) + first.n")
+		put("}")
+	} else if k == 13 {
+		put("print(shown(${xs}), \"\")")
+	} else if k == 14 {
+		put("more(${xs}, n)")
+	} else if k == 15 {
+		put("n += tried(p, ${xs}, n)")
+	} else if k == 16 {
+		put("n += sum(parallel_map([1, 2, 3], q => quietly(${pick(g.held)}, q)))")
+	} else {
+		put("n = (n * 31 + len(${xs})) % 1000003")
+	}
+}
+
+// With `//own P COND` in the one way or the other.
+fn _written(src str, own bool) str {
+	out := []
+	k := 0
+	for line in lines(src) {
+		at := find(line, "//own ")
+		if at < 0 {
+			append(out, line)
+			continue
+		}
+		rest := line[at + 6..]
+		gap := find(rest, " ")
+		place := rest[..gap]
+		cond := rest[gap + 1..]
+		k += 1
+		if own {
+			append(out, "${line[..at]}${place} = filter(${place}, x => ${cond})")
+		} else {
+			append(out, "${line[..at]}w${k} := filter(${place}, x => ${cond})", "${line[..at]}${place} = w${k}")
+		}
+	}
+	return join(out, "\n") + "\n"
+}
+
+fn _program(n int) str {
+	out := [_START]
+	append(out, "fn tried(p Box, xs []Item, n int) int {\n\tattempt(() => {\n\t\tys := some(9)\n\t\t//own p.a x.n / (x.n - 3) != 9 && x.n % 2 == 0\n\t\t//own p.b 5 / (x.n - 62) != 9 && x.n % 3 != 1\n\t}) catch e {\n\t\tp.n = 1\n\t\tprint(why(e), \"\")\n\t}\n\treturn len(p.a) + len(p.b) + len(xs) + n % 2\n}")
+	append(out, "fn quietly(xs []Item, q int) int {\n\tys := xs\n\t//own ys x.n % 4 != q\n\tzs := some(q * 21)\n\t//own zs x.n % 3 != 0\n\treturn len(ys) * 100 + len(zs)\n}")
+	for f in 0..n {
+		g := Gen{k: 0, places: ["a0", "a0", "a1", "p.a", "p.a", "p.b"], held: ["p.a", "p.a", "p.b"], deep: 0}
+		append(out, "fn f${f}(a0 []Item, a1 []Item, p Box) int {\n\tn := ${f}")
+		for _ in 0..between(3, 9) { _stmt(g, 1, out) }
+		if f > 0 { append(out, "\tif n % 3 == 0 { n += f${random(f)}(${pick(g.places)}, ${pick(["a1", "p.a", "some(5)"])}, p) }") }
+		append(out, "\treturn n % 1000003\n}")
+	}
+	// What a trap leaves behind is not compared, only calls where nothing stopped.
+	whole := []
+	append(out, "test \"all\" {\n\tfor size in [0, 1, 4, 62, 63] {")
+	for f in 0..n {
+		args := pick(["xs", "p.a", "some(6)"])
+		append(out, "\t\tattempt(() => {\n\t\t\tbefore := live_objects()\n\t\t\tif whole${f}(size) { println(live_objects() - before) }\n\t\t}) catch e { println(${f}, why(e)) }")
+		append(whole, "fn whole${f}(size int) bool {\n\txs := some(size)\n\tp := Box{a: some(size + 1), b: some(3), n: 0}\n\tr := f${f}(xs, ${args}, p)\n\tprintln(${f}, r, shown(xs), shown(p.a), shown(p.b))\n\treturn p.n == 0\n}")
+	}
+	append(out, "\t}\n}")
+	append(out, whole...)
+	return join(out, "\n") + "\n"
+}
+
+fn main() ! {
+	o := args_as[Opts]("fuzz_filter [--seed N] [--programs N] [--against native|interp|check|wasm]")
+	seeded(o.seed)
+	other := Against{way: Native(""), words: "natively"}
+	if a := o.against {
+		if a != "native" { other = against(a)? }
+	}
+	dir := make_temp_dir()?
+	path := dir + "/p.lych"
+	count := o.programs or 100
+	told := 0
+	for _ in 0..count {
+		src := _program(8)
+		write_file(path, _written(src, false))?
+		x := start(ready(Native(""), path, dir + "/a", true)?, [], 60)?
+		write_file(path, _written(src, true))?
+		b := ready(other.way, path, dir + "/b", true)?
+		y := start(b, [], 600)?
+		if !same(x, y, b.joined) || x.code != 0 { fail "DIFFERENT: program in ${keep_program("fuzz_filter", _written(src, true))?}: ${difference(x, y)}\n${readable(x.out[max(0, len(x.out) - 300)..] + x.err)}" }
+		told += len(lines(x.out))
+	}
+	delete_tree(dir)?
+	println("${count} programs, ${told} lines: a new list and the old one give the same, ${other.words}")
+}
