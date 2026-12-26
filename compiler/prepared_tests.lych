@@ -36,6 +36,9 @@ const PROGRAMS = [
 	"fn main() {\n\tprintln(\"hello\")\n}\n",
 	"import \"std/json\"\nimport \"std/fs\"\nimport \"std/regex\"\nstruct P { name str  age int }\nfn main() ! {\n\tps := json_decode[[]P](read_file(\"x\")?)?\n\tsort_by(ps, p => p.age)\n\tm := {}\n\tfor p in ps { m[p.name] = p.age }\n\tprintln(json_encode(ps), m, regex_find(\"a+\", \"baa\")?)\n}\n",
 	"import \"std/web\"\nimport \"std/http\"\nimport \"std/db\"\nstruct Note { id int  text str }\nfn main() ! {\n\tdb := db_open(\"n.db\")?\n\tt := db_table[Note](db, \"notes\")?\n\tdb_insert(t, Note{text: \"a\"})?\n\tprintln(len(db_all(t)?))\n}\n",
+	// Sums and orders of a database, without std/decimal and with it: they call other functions then.
+	"import \"std/db\"\nfn main() ! {\n\tdb := db_open(\"n.db\")?\n\tprintln(db_select(db, Query{table: \"o\", join: \"c\", on: \"c\", group: \"c\", sum: \"p\", min: \"2\"}))\n}\n",
+	"import \"std/db\"\nimport \"std/decimal\"\nfn main() ! {\n\tdb := db_open(\"n.db\")?\n\tprintln(dec(\"1.5\"), db_select(db, Query{table: \"o\", join: \"c\", on: \"c\", group: \"c\", sum: \"p\", min: \"2\"}))\n}\n",
 	// A body of the library that goes over a map, in a program that has no map of its own.
 	"import \"std/proc\"\nfn main() ! {\n\tr := run([\"x\", \"y\"])?\n\tprintln(r.code, r.err)\n}\n",
 	"import \"std/linalg\"\nimport \"std/decimal\"\nimport \"std/time\"\nfn main() {\n\tt := spawn(work, 3)\n\twait(t)\n\tprintln(dot([1.0, 2.0], [3.0, 4.0]))\n}\nfn work(n int) { println(n) }\n",
