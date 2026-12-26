@@ -1,0 +1,472 @@
+// `out += x` for texts: the longer text goes into the memory of the old one when nobody else holds that.
+//
+// A text never changes for those who have it, so `out = out + x` gives a new one; in a loop that
+// copies all the text at every turn. The statement drops the old text, though, and when the variable, the
+// field, the element or the key held the only reference, nobody can tell a new text from the old one with
+// more behind it. __onto (std/prelude_lists.lych) looks at the count and does either. All parts of `out += a + b + c`
+// go into one call, so nothing is put together first.
+//
+// A function that gets such a text and gives the longer one, `out = show(node, out)`, would never see a
+// count of one, as the caller holds the text during the call. Such a parameter takes over the
+// reference of the caller (take): every call hands one to it.
+//
+// LYCHEE_OPT=onto turns both off. tests/tools/fuzz_longer.lych compares the two.
+
+import "../ir"
+import "../tree"
+
+// The parts of a joined text, from left to right, with the ints as they are; none for anything else.
+fn _joined(e tree.TE) ?[]tree.TE {
+	match e.k {
+		TeCall(name, args) {
+			if name != "__concat" && name != "__cat3" && name != "__cat7" { return none }
+			from := int(name != "__concat")
+			out := []
+			for i in from..len(args) {
+				a := args[i]
+				if inner := _joined(a) {
+					append(out, inner...)
+				} else if a.ty == tree.TY_STR || _bit(args, i, from) {
+					append(out, a)
+				}
+			}
+			return out
+		}
+		else { return none }
+	}
+}
+
+// Whether argument i of a join is an int that is written as digits, not one that is not there.
+fn _bit(args []tree.TE, i int, from int) bool {
+	if from == 0 { return false }
+	match args[0].k {
+		TeInt(bits) { return bits >> (i - 1) & 1 != 0 }
+		else { return false }
+	}
+}
+
+// The first part of a joined text.
+fn _first(e tree.TE) ?tree.TE {
+	at := e
+	found := false
+	while true {
+		match at.k {
+			TeCall(name, args) {
+				if name == "__concat" {
+					at = args[0]
+				} else if name == "__cat3" || name == "__cat7" {
+					at = args[1]
+				} else {
+					break
+				}
+				found = true
+			}
+			else { break }
+		}
+	}
+	if found { return at }
+	return none
+}
+
+// Whether two expressions without calls read the same place.
+fn _same(a tree.TE, b tree.TE) bool {
+	match a.k {
+		TeLocal(x) { return tree.local(b) == x }
+		TeInt(x) {
+			match b.k {
+				TeInt(y) { return x == y }
+				else { return false }
+			}
+		}
+		TeStr(x) {
+			match b.k {
+				TeStr(y) { return x == y }
+				else { return false }
+			}
+		}
+		TeField(o, _, i) {
+			match b.k {
+				TeField(p, _, j) { return i == j && _same(o, p) }
+				else { return false }
+			}
+		}
+		TeIndex(o, i) {
+			match b.k {
+				TeIndex(p, j) { return _same(o, p) && _same(i, j) }
+				else { return false }
+			}
+		}
+		TeBinary(op, x, y) {
+			match b.k {
+				TeBinary(other, v, w) { return op == other && _same(x, v) && _same(y, w) }
+				else { return false }
+			}
+		}
+		else { return false }
+	}
+}
+
+fn _grows(target tree.TE, e tree.TE) bool {
+	if target.ty != tree.TY_STR { return false }
+	first := _first(e) or return false
+	return _same(target, first)
+}
+
+// The text that `m[k] += x`, `m[k] = m[k] + x` or `m[k] = (m[k] or "") + x` makes longer, by the arguments of __map_set.
+fn onto_map(args []tree.TE) ?tree.TE {
+	if len(args) != 3 || args[2].ty != tree.TY_STR { return none }
+	first := _first(args[2]) or return none
+	place := first
+	match first.k {
+		TeMapOr(slot, other) {
+			match other.k {
+				TeStr(_) { place = slot }
+				else { return none }
+			}
+		}
+		else { }
+	}
+	match place.k {
+		TeCall(name, xs) {
+			if name != "__map_get" && !starts_with(name, "__map_slot") { return none }
+			if _same(args[0], xs[0]) && _same(args[1], xs[1]) { return first }
+			return none
+		}
+		else { return none }
+	}
+}
+
+// ---- parameters ----
+
+// What reachable notes of each statement.
+fn onto_stmt(r LwReach, s tree.TS) {
+	if !r.longer { return }
+	match s.k {
+		TsAssign(t, e) {
+			if t.ty != tree.TY_STR { return }
+			slot := tree.local(t)
+			if _grows(t, e) {
+				append(r.work, r.index["__onto"])
+				if slot >= 0 && slot < 62 { r.grown = r.grown | 1 << slot }
+			} else if slot >= 0 {
+				_hand(r, e, slot, 1)
+			}
+		}
+		TsReturn(of) {
+			e := of or return
+			if e.ty != tree.TY_STR { return }
+			if first := _first(e) {
+				slot := tree.local(first)
+				// Only of use for a parameter that is taken over: __onto comes with that (take).
+				if slot >= 0 { append(r.handed, [-1, 0, slot]...) }
+			} else {
+				_hand(r, e, -1, 0)
+			}
+		}
+		else { }
+	}
+}
+
+// A call that gets the text of a local (of `slot`, or of any with -1).
+fn _hand(r LwReach, e tree.TE, slot int, asks int) {
+	match e.k {
+		TeCall(name, args) {
+			f := r.index[name] or -1
+			if f < 0 || starts_with(name, "__") { return }
+			for k, a in args {
+				s := tree.local(a)
+				if s >= 0 && a.ty == tree.TY_STR && (slot < 0 || s == slot) { append(r.handed, [f, k << 1 | asks, s]...) }
+			}
+		}
+		else { }
+	}
+}
+
+// Finds the parameters that take over the reference of the caller: those that the function makes longer, or gives
+// to a function that does, and that some caller assigns the result to.
+fn take(cx Cx) {
+	n := len(cx.prog.funcs)
+	cx.takes = make([]int, n)
+	asked := make([]int, n)
+	longer := cx.grown[..]
+	some := false
+	for i in 0..n {
+		if !cx.live[i] { continue }
+		h := cx.handed[i]
+		for at in 0..len(h) / 3 {
+			f := h[at * 3]
+			k := h[at * 3 + 1]
+			if f < 0 {
+				if h[at * 3 + 2] < 62 { longer[i] = longer[i] | 1 << h[at * 3 + 2] }
+			} else if k & 1 != 0 && k >> 1 < 62 {
+				asked[f] = asked[f] | 1 << (k >> 1)
+				some = true
+			}
+		}
+	}
+	if !some { return }
+	changed := true
+	while changed {
+		changed = false
+		for i in 0..n {
+			if !cx.live[i] { continue }
+			h := cx.handed[i]
+			for at in 0..len(h) / 3 {
+				f := h[at * 3]
+				s := h[at * 3 + 2]
+				if f < 0 || s >= 62 || h[at * 3 + 1] >> 1 >= 62 { continue }
+				bit := 1 << (h[at * 3 + 1] >> 1)
+				if longer[f] & bit != 0 && longer[i] >> s & 1 == 0 {
+					longer[i] = longer[i] | 1 << s
+					changed = true
+				}
+				// Who gets a text to make it longer hands it on.
+				if s < len(cx.prog.funcs[i].params) && asked[i] >> s & 1 != 0 && asked[f] & bit == 0 {
+					asked[f] = asked[f] | bit
+					changed = true
+				}
+			}
+		}
+	}
+	for i, f in cx.prog.funcs {
+		if !cx.live[i] || f.is_ext || cx.prog.trusted[f.file] || f.name == "main" || has(cx.valued, i) || _given(cx, f.name) { continue }
+		for p, t in f.ptys {
+			if p < 62 && t == tree.TY_STR && longer[i] & asked[i] & (1 << p) != 0 { cx.takes[i] = cx.takes[i] | 1 << p }
+		}
+		if cx.takes[i] != 0 && !cx.live[cx.index["__onto"]] { _wake(cx, cx.index["__onto"]) }
+	}
+}
+
+fn _given(cx Cx, name str) bool {
+	if l := cx.library { return any(l.gives, g => g.name == name) }
+	return cx.clib
+}
+
+// A function that only this file calls, with those that it names.
+fn _wake(cx Cx, f int) {
+	work := [f]
+	while len(work) > 0 {
+		i := work[len(work) - 1]
+		remove(work, len(work) - 1)
+		if cx.live[i] { continue }
+		cx.live[i] = true
+		r := LwReach{index: cx.index, work: work, handed: [], valued: cx.valued, longer: true}
+		tree.walk(r, cx.prog.funcs[i].body, (c, s) => { }, reach_expr)
+	}
+}
+
+fn takes(cx Cx, f int, param int) bool {
+	return param < 62 && cx.takes[f] >> param & 1 != 0
+}
+
+struct _Uses {
+	slot int
+	times int
+	// a block inside, which may assign or leave
+	block bool
+}
+
+// `s = f(s, x)` where f takes s over: nothing else in the statement looks at s.
+fn hands(l Lower, slot int, e tree.TE) bool {
+	match e.k {
+		TeCall(name, args) {
+			i := l.cx.index[name] or -1
+			if i < 0 || l.cx.takes[i] == 0 || l.cx.prog.funcs[i].fallible { return false }
+			at := -1
+			for k, a in args {
+				if tree.local(a) == slot { at = k }
+			}
+			if at < 0 || !takes(l.cx, i, at) { return false }
+			u := _Uses{slot: slot, times: 0, block: false}
+			tree.walk_list(u, args, (c, s) => { c.block = true }, (c, x) => {
+				if tree.local(x) == c.slot { c.times += 1 }
+			})
+			return u.times == 1 && !u.block
+		}
+		else { return false }
+	}
+}
+
+// ---- the statements ----
+
+// Text that is about to get longer.
+struct _Onto {
+	parts []tree.TE
+	// the values of the parts
+	vals []int
+	mark int
+	pos int
+}
+
+// Evaluates the parts behind the first one.
+fn _behind(l Lower, e tree.TE) _Onto {
+	all := _joined(e) or []
+	parts := all[1..]
+	// One call takes five. A longer rest is put together first.
+	long := "__cat3"
+	room := 3
+	if l.cx.live[l.cx.index["__cat7"]] {
+		long = "__cat7"
+		room = 7
+	}
+	zero := tree.TE{k: tree.TeInt(0), ty: tree.TY_INT, pos: e.pos}
+	while len(parts) > 5 {
+		from := len(parts) - min(room, len(parts) - 4)
+		rest := parts[from..]
+		args := [tree.TE{k: tree.TeInt(_ints(rest)), ty: tree.TY_INT, pos: e.pos}]
+		append(args, rest...)
+		while len(args) <= room { append(args, zero) }
+		parts = parts[..from]
+		append(parts, tree.TE{k: tree.TeCall(long, args), ty: tree.TY_STR, pos: e.pos})
+	}
+	o := _Onto{parts: parts, vals: [], mark: len(l.temps), pos: e.pos}
+	idx := l.cx.index["__onto"]
+	for k, p in parts {
+		if p.ty != tree.TY_STR {
+			append(o.vals, operand(l, p, parts[k + 1..]))
+		} else if !borrowed(p) && lent_to(l, p, idx, parts) {
+			append(o.vals, lend(l, p))
+		} else {
+			v := operand_ref(l, p, parts[k + 1..])
+			if l.fresh { hold(l, v) }
+			append(o.vals, v)
+		}
+	}
+	return o
+}
+
+fn _ints(parts []tree.TE) int {
+	bits := 0
+	for k, p in parts {
+		if p.ty != tree.TY_STR { bits = bits | 1 << k }
+	}
+	return bits
+}
+
+// The longer text, for the reference to `a` and the one of its place, which holds `now`.
+fn _longer(l Lower, o _Onto, now int, a int) int {
+	args := [now, a, _ints(o.parts)]
+	append(args, o.vals...)
+	while len(args) < 8 { append(args, 0) }
+	l.at = lw_pack(l.file, tree.pos_line(o.pos))
+	d := new_reg(l)
+	emit(l, ir.Inst{op: ir.IR_CALL, sub: l.at, d: d, x: l.cx.index["__onto"], y: -1, args: args})
+	for k in o.mark..len(l.temps) { release(l, l.temps[k]) }
+	truncate(l.temps, o.mark)
+	return ir.reg(d)
+}
+
+// `place = place + x`; false when the statement is something else.
+fn onto(l Lower, target tree.TE, e tree.TE) bool {
+	if !l.cx.longer || !_grows(target, e) { return false }
+	first := _first(e) or return false
+	match target.k {
+		TeLocal(slot) {
+			if l.plan.free[slot] || tree.changes([e], slot) { return false }
+			mov(l, slot, _longer(l, _behind(l, e), 0, ir.reg(slot)))
+			return true
+		}
+		TeField(obj, _, idx) {
+			mark := len(l.temps)
+			o := operand_ref(l, obj, [e])
+			if l.fresh { hold(l, o) }
+			// The parts may give the place another text.
+			a := lw_expr(l, first)
+			hold(l, a)
+			parts := _behind(l, e)
+			v := _longer(l, parts, load(l, o, 8 * idx, ir.IS_REF), a)
+			store(l, o, 8 * idx, v, ir.IS_REF)
+			_let_go(l, mark, a)
+			return true
+		}
+		TeIndex(obj, idx) {
+			mark := len(l.temps)
+			o := operand_ref(l, obj, [idx, e])
+			if l.fresh { hold(l, o) }
+			i := operand(l, idx, [e])
+			a := lw_expr(l, first)
+			hold(l, a)
+			parts := _behind(l, e)
+			n := load(l, o, LEN, ir.IS_LEN)
+			trap_if(l, ir.CC_UGE, i, n, "index out of bounds", target.pos)
+			buf := load(l, o, BUF, ir.IS_BUF)
+			v := _longer(l, parts, load_at(l, buf, i, 8, 0, ir.IS_REF), a)
+			store_at(l, buf, i, 8, 0, v, ir.IS_REF)
+			_let_go(l, mark, a)
+			return true
+		}
+		else { return false }
+	}
+}
+
+// Releases what a statement held from the mark on, but not the text that __onto took over.
+fn _let_go(l Lower, mark int, a int) {
+	for v in l.temps[mark..] {
+		if v != a { release(l, v) }
+	}
+	truncate(l.temps, mark)
+}
+
+// The same for the text under a key.
+fn onto_key(l Lower, e tree.TE) bool {
+	match e.k {
+		TeCall(name, args) {
+			if !l.cx.longer || name != "__map_set" { return false }
+			first := onto_map(args) or return false
+			at := lw_pack(l.file, tree.pos_line(e.pos))
+			mark := len(l.temps)
+			m := operand_ref(l, args[0], args[1..])
+			if l.fresh { hold(l, m) }
+			k := 0
+			if l.cx.counts[args[1].ty] != PLAIN {
+				k = operand_ref(l, args[1], [args[2]])
+				if l.fresh { hold(l, k) }
+			} else {
+				k = operand(l, args[1], [args[2]])
+			}
+			a := lw_expr(l, first)
+			hold(l, a)
+			parts := _behind(l, args[2])
+			p := new_reg(l)
+			emit(l, ir.Inst{op: ir.IR_CALL, sub: at, d: p, x: l.cx.index["__map_slot"], y: -1, args: [m, k]})
+			now := new_reg(l)
+			mov(l, now, 0)
+			hit := block_new(l)
+			miss := block_new(l)
+			join := block_new(l)
+			end := block_new(l)
+			br(l, ir.CC_NE, ir.reg(p), 0, hit, join)
+			place(l, hit)
+			mov(l, now, load(l, ir.reg(p), 0, ir.IS_Q8))
+			place(l, join)
+			v := _longer(l, parts, ir.reg(now), a)
+			there := block_new(l)
+			br(l, ir.CC_NE, ir.reg(p), 0, there, miss)
+			place(l, there)
+			store(l, ir.reg(p), 0, v, ir.IS_Q8)
+			jmp(l, end)
+			// A new key: the map takes a reference of its own.
+			place(l, miss)
+			emit(l, ir.Inst{op: ir.IR_CALL, sub: at, d: -1, x: l.cx.index["__map_set"], y: -1, args: [m, k, v]})
+			release(l, v)
+			place(l, end)
+			_let_go(l, mark, a)
+			return true
+		}
+		else { return false }
+	}
+}
+
+// `return out + x` for a local that has grown, or a parameter taken over: its last use.
+fn onto_last(l Lower, e tree.TE) ?int {
+	if e.ty != tree.TY_STR || l.grown == 0 { return none }
+	first := _first(e) or return none
+	slot := tree.local(first)
+	if slot < 0 || slot >= 62 || l.grown >> slot & 1 == 0 || !moves(l, first) || tree.changes([e], slot) { return none }
+	disown(l, slot)
+	mark := hold(l, ir.reg(slot))
+	parts := _behind(l, e)
+	v := _longer(l, parts, 0, ir.reg(slot))
+	truncate(l.temps, mark)
+	return v
+}
