@@ -1,0 +1,454 @@
+// Threads on the two processors of the ESP32-S3. Programs without threads have nothing of this file.
+//
+// Any number of threads run on the processors 0 and 1. The main thread stays on 0, where the interrupts of pins and the
+// handlers of std/chip are; the others run where there is room. Each processor has a tick every millisecond, at which the
+// next thread that can run gets its turn; one that waits gives its processor away at once.
+//
+// The block at the start of the heap (__heap_lo) belongs to all:
+//   +0 the inner lock  +4 the processor that ends the program, +1  +8 the thread that runs on each processor, or 0
+//   +16 __thr_pick  +20 __thr_tick  +24 the first and +28 the last thread that could run  +32 all threads
+//   +36 processor 1 was started  +40 the end of the main thread's heap  +44 the first page that a thread has
+//   +48 free pages between them  +56 the lock for output  +64 free shared blocks by size  +96 the piece they are cut from, +100 its end
+//   +104 the other processor has stopped  +128 a stack for each processor, 1024 bytes  +2176 the main thread
+//
+// A thread: +0 the next that could run  +4 the next of all  +8 its state  +12 what it waits for  +16 until when  +24 its bytes
+//   +28 the end of its stack  +32 its globals  +36 1 when it stays on processor 0  +48 the registers  +112 pc
+//   +116 PS  +120 SAR  +124 SCOMPARE1  +128 1 when the tick stopped it, so that all of these count
+// The rest of its registers our code never uses: those for floats (CPENABLE is 0), the accumulator of the multiplier
+// and the loop registers. The simulator stops at instructions that use them.
+//
+// ORDER OF THE LOCKS. Those of channels and other shared things (__os_lock) come first, one after the other as the
+// library takes them; whoever finds one taken gives its turn away. The inner lock comes last. It is held for a few
+// instructions, with the tick off (level 1), and nothing under it waits, takes another lock or makes objects. The
+// interrupt of the pins (level 3) may come at any moment, also under the inner lock: it takes no lock and touches nothing but its
+// own block. The simulator looks at all of this (compiler/chip_sim/cores.lych).
+
+const __THR_READY = 0
+const __THR_RUNS = 1
+const __THR_WAITS = 2
+const __THR_OVER = 3
+
+const __THR_BLOCK = 2432
+const __THR_MAIN = 2176
+const __THR_HEAD = 256
+const __THR_STACK = 8192
+
+// ---- placeholders for machine code of the compiler (xtensa/threads.lych) ----
+
+// Writes `new` when the word at p is `old`; what was there.
+fn __cas32(p int, old int, new int) int { return old }
+// No interrupts below level n from now on; the state before, for __irq_back.
+fn __irq_level(n int) int { return 0 }
+fn __irq_back(state int) { }
+// The processor that runs this: 0 or 1.
+fn __core() int { return 0 }
+// Gives this processor to the thread that __thr_pick says, with the inner lock held, which is free afterwards. It comes back
+// when this thread has its turn again, at level 1.
+fn __thr_switch() { }
+// The tick of this processor from now on, and interrupt 0 for the other one.
+fn __thr_ticks() { }
+fn __thr_globals() int { return 0 }
+// Where the chip starts, for processor 1.
+fn __thr_begin() int { return 0 }
+// Waits for an interrupt with all levels on, then turns off level 1 again.
+fn __thr_idle() { }
+
+// The end of the stack of this thread, 0 in the main one.
+global __thr_low int
+// The pieces of memory of this thread's heap.
+global __thr_pieces int
+
+// ---- the inner lock ----
+
+fn __thr_hold() int {
+	state := __irq_level(1)
+	k := __heap_lo()
+	mine := 75 + __core()
+	while __cas32(k, 0, mine) != 0 { }
+	return state
+}
+
+fn __thr_leave(state int) {
+	__reg_set(__heap_lo(), 0)
+	__irq_back(state)
+}
+
+// ---- the start ----
+
+// Before main.
+fn __thr_start() {
+	k := __heap_lo()
+	for i in 0..__THR_BLOCK / 4 { __reg_set(k + 4 * i, 0) }
+	m := k + __THR_MAIN
+	__reg_set(k + 8, m)
+	__reg_set(k + 16, __id(__thr_pick))
+	__reg_set(k + 20, __id(__thr_tick))
+	__reg_set(k + 32, m)
+	__reg_set(m + 8, __THR_RUNS)
+	__reg_set(m + 28, __board_ram())
+	__reg_set(m + 32, __thr_globals())
+	__reg_set(m + 36, 1)
+	low := (k + __THR_BLOCK + 4095) & -4096
+	__reg_set(k + 40, low)
+	__reg_set(k + 44, __heap_hi() & -4096)
+}
+
+// Processor 1 starts with the first thread. It takes the same way as the other one, sees who it is, and asks for a thread.
+fn __thr_second() {
+	k := __heap_lo()
+	if __reg_get(k + 36) != 0 { return }
+	__reg_set(k + 36, 1)
+	// The interrupts 0 of both processors are for the other one.
+	__reg_set(0x600C213C, 0)
+	__reg_set(0x600C2940, 0)
+	__thr_ticks()
+	// It may read the flash memory.
+	__reg_set(0x600C4004, __reg_get(0x600C4004) & 0xFFFFFFFD)
+	__reg_set(0x600C4064, __reg_get(0x600C4064) & 0xFFFFFFFD)
+	__reg_set(0x60008000, __reg_get(0x60008000) & 0xFFFFFFFC)
+	__reg_set(0x600080BC, __reg_get(0x600080BC) & 0xFC0FFFFF)
+	__reg_set(0x600C0004, __thr_begin())
+	__reg_set(0x600C0000, 2)
+	__reg_set(0x600C0000, 6)
+	__reg_set(0x600C0000, 2)
+}
+
+// ---- pages ----
+
+// A piece of n pages from the end of the memory, or 0. Free pieces: +0 the next by address, +4 how many bytes.
+fn __thr_pages(bytes int) int {
+	k := __heap_lo()
+	state := __thr_hold()
+	prev := k + 48
+	p := __reg_get(prev)
+	while p != 0 {
+		have := __reg_get(p + 4)
+		if have >= bytes {
+			if have == bytes { __reg_set(prev, __reg_get(p)) } else { __reg_set(p + 4, have - bytes) }
+			__thr_leave(state)
+			return p + have - bytes
+		}
+		prev = p
+		p = __reg_get(p)
+	}
+	p = __reg_get(k + 44) - bytes
+	if p >= __reg_get(k + 40) { __reg_set(k + 44, p) } else { p = 0 }
+	__thr_leave(state)
+	return p
+}
+
+fn __thr_unpages(p int, bytes int) {
+	k := __heap_lo()
+	state := __thr_hold()
+	prev := k + 48
+	next := __reg_get(prev)
+	while next != 0 && next < p {
+		prev = next
+		next = __reg_get(next)
+	}
+	if next != 0 && p + bytes == next {
+		bytes += __reg_get(next + 4)
+		next = __reg_get(next)
+	}
+	if prev != k + 48 && prev + __reg_get(prev + 4) == p {
+		p = prev
+		bytes += __reg_get(prev + 4)
+	} else {
+		__reg_set(prev, p)
+	}
+	__reg_set(p, next)
+	__reg_set(p + 4, bytes)
+	// The lowest pages go back to where the main thread may take them.
+	first := __reg_get(k + 48)
+	if first == __reg_get(k + 44) {
+		__reg_set(k + 44, first + __reg_get(first + 4))
+		__reg_set(k + 48, __reg_get(first))
+	}
+	__thr_leave(state)
+}
+
+// ---- threads ----
+
+fn __thr_ready(r int) {
+	k := __heap_lo()
+	__reg_set(r + 8, __THR_READY)
+	__reg_set(r, 0)
+	last := __reg_get(k + 28)
+	if last == 0 { __reg_set(k + 24, r) } else { __reg_set(last, r) }
+	__reg_set(k + 28, r)
+	// A processor that sleeps looks at once; processor 1 only for what may run there.
+	here := __core()
+	for c in 0..2 {
+		if c != here && __reg_get(k + 8 + 4 * c) == 0 && (c == 0 || __reg_get(r + 36) == 0) { __reg_set(0x600C0030 + 4 * c, 1) }
+	}
+}
+
+// The next thread for this processor, waiting until there is one. The inner lock is held before and after.
+fn __thr_pick(_a int, _b int) int {
+	k := __heap_lo()
+	here := __core()
+	while true {
+		now := __timer_read()
+		timed := false
+		r := __reg_get(k + 32)
+		while r != 0 {
+			if __reg_get(r + 8) == __THR_WAITS {
+				until := __ld(r + 16)
+				if until != 0 {
+					timed = true
+					if until <= now { __thr_ready(r) }
+				}
+			}
+			r = __reg_get(r + 4)
+		}
+		prev := 0
+		r = __reg_get(k + 24)
+		while r != 0 && here == 1 && __reg_get(r + 36) == 1 {
+			prev = r
+			r = __reg_get(r)
+		}
+		if r != 0 {
+			next := __reg_get(r)
+			if prev == 0 { __reg_set(k + 24, next) } else { __reg_set(prev, next) }
+			if next == 0 { __reg_set(k + 28, prev) }
+			__reg_set(r + 8, __THR_RUNS)
+			__reg_set(k + 8 + 4 * here, r)
+			return r
+		}
+		__reg_set(k + 8 + 4 * here, 0)
+		if !timed && __reg_get(k + 24) == 0 && __reg_get(k + 12 - 4 * here) == 0 && (__reg_get(k + 36) == 2 || here == 0 && __reg_get(k + 36) == 0) {
+			__reg_set(k, 0)
+			__thr_alone()
+			__serial_text("trap: every thread is waiting for another one (deadlock)\n")
+			__stop_chip(2)
+		}
+		if here == 1 { __reg_set(k + 36, 2) }
+		__reg_set(k, 0)
+		__thr_idle()
+		__thr_halted()
+		while __cas32(k, 0, 75 + here) != 0 { }
+	}
+	return 0
+}
+
+// At each tick, and when the other processor calls: the turn of the thread is over.
+fn __thr_tick(_a int, _b int) int {
+	k := __heap_lo()
+	here := __core()
+	__thr_halted()
+	while __cas32(k, 0, 75 + here) != 0 { }
+	r := __reg_get(k + 8 + 4 * here)
+	if r != 0 && __reg_get(r + 8) == __THR_RUNS { __thr_ready(r) }
+	return __thr_pick(0, 0)
+}
+
+// Waits until __os_wake(what), or until a time in ticks of the timer, 0 for none. `lock` is free meanwhile, 0 for none.
+fn __thr_wait(what int, until int, lock int) {
+	k := __heap_lo()
+	state := __thr_hold()
+	r := __reg_get(k + 8 + 4 * __core())
+	__reg_set(r + 12, what)
+	__st(r + 16, until)
+	__reg_set(r + 8, __THR_WAITS)
+	if lock != 0 { __reg_set(lock, 0) }
+	__thr_switch()
+	__irq_back(state)
+}
+
+// Lets the others run.
+fn __thr_yield() {
+	k := __heap_lo()
+	state := __thr_hold()
+	__thr_ready(__reg_get(k + 8 + 4 * __core()))
+	__thr_switch()
+	__irq_back(state)
+}
+
+fn __thr_wake(what int, all bool) {
+	state := __thr_hold()
+	r := __reg_get(__heap_lo() + 32)
+	while r != 0 {
+		if __reg_get(r + 8) == __THR_WAITS && __reg_get(r + 12) == what {
+			__thr_ready(r)
+			if !all { break }
+		}
+		r = __reg_get(r + 4)
+	}
+	__thr_leave(state)
+}
+
+fn __thr_lock(p int) {
+	while __cas32(p, 0, 1) != 0 { __thr_yield() }
+}
+
+fn __thr_unlock(p int) { __reg_set(p, 0) }
+
+// Makes the thread of record t of the library (std/prelude_threads.lych); its own record is at t + 80.
+fn __thr_new(t int) bool {
+	bytes := (__THR_HEAD + __THR_STACK + 4095) & -4096
+	r := __thr_pages(bytes)
+	if r == 0 { return false }
+	for i in 0..__THR_HEAD / 4 { __reg_set(r + 4 * i, 0) }
+	__reg_set(r + 24, bytes)
+	__reg_set(r + 28, r + __THR_HEAD)
+	__reg_set(r + 32, __ld(t + 24))
+	// As if it had been stopped before its first instruction: a1, a2 and a3 with t.
+	__reg_set(r + 48 + 4, r + bytes - 32)
+	__reg_set(r + 48 + 8, t)
+	__reg_set(r + 112, __word_get(__id(__thr_entry)))
+	__reg_set(r + 116, 16)
+	__reg_set(r + 128, 1)
+	__st(t + 80, r)
+	__thr_second()
+	k := __heap_lo()
+	state := __thr_hold()
+	__reg_set(r + 4, __reg_get(k + 32))
+	__reg_set(k + 32, r)
+	__thr_ready(r)
+	__thr_leave(state)
+	return true
+}
+
+fn __thr_entry(t int, _b int) int {
+	__thread_entry(t)
+	return 0
+}
+
+// The end of this thread. Its pages go back when somebody asks for it (__thr_join).
+fn __thr_done(t int) {
+	r := __ld(t + 80)
+	p := __thr_pieces
+	while p != 0 {
+		next := __word_get(p)
+		__thr_unpages(p, __word_get(p + 4))
+		p = next
+	}
+	__thr_hold()
+	__reg_set(r + 8, __THR_OVER)
+	k := __heap_lo()
+	w := __reg_get(k + 32)
+	while w != 0 {
+		if __reg_get(w + 8) == __THR_WAITS && __reg_get(w + 12) == r { __thr_ready(w) }
+		w = __reg_get(w + 4)
+	}
+	__thr_switch()
+}
+
+fn __thr_ended(t int) bool {
+	state := __thr_hold()
+	over := __reg_get(__ld(t + 80) + 8) == __THR_OVER
+	__thr_leave(state)
+	return over
+}
+
+fn __thr_join(t int) {
+	r := __ld(t + 80)
+	k := __heap_lo()
+	while true {
+		state := __thr_hold()
+		if __reg_get(r + 8) == __THR_OVER {
+			prev := k + 32
+			while __reg_get(prev) != r { prev = __reg_get(prev) + 4 }
+			__reg_set(prev, __reg_get(r + 4))
+			__thr_leave(state)
+			break
+		}
+		me := __reg_get(k + 8 + 4 * __core())
+		__reg_set(me + 12, r)
+		__st(me + 16, 0)
+		__reg_set(me + 8, __THR_WAITS)
+		__thr_switch()
+		__irq_back(state)
+	}
+	__thr_unpages(r, __reg_get(r + 24))
+}
+
+// ---- the end of the program ----
+
+// The other processor stops, before a report, and before anything that stops the clock or the flash memory. The first one
+// that asks wins.
+fn __thr_alone() {
+	k := __heap_lo()
+	here := __core()
+	was := __cas32(k + 4, 0, here + 1)
+	if was == here + 1 { return }
+	__irq_level(1)
+	if was != 0 {
+		__thr_halted()
+		return
+	}
+	if __reg_get(k + 36) == 0 { return }
+	__reg_set(0x600C0034 - 4 * here, 1)
+	end := __timer_read() + 160000
+	while __reg_get(k + 104) == 0 && __timer_read() < end { }
+}
+
+// Stops here for ever when the other processor ends the program.
+fn __thr_halted() {
+	k := __heap_lo()
+	who := __reg_get(k + 4)
+	if who == 0 || who == __core() + 1 { return }
+	__reg_set(k + 104, 1)
+	while true { }
+}
+
+// ---- shared memory ----
+
+// Blocks of 32 bytes to 2 KB by powers of two, larger ones as pages. A block has its size in front.
+fn __thr_shared(n int) int {
+	size := 32
+	c := 0
+	while size < n + 16 {
+		size *= 2
+		c += 1
+	}
+	if c > 6 {
+		size = (n + 16 + 4095) & -4096
+		b := __thr_pages(size)
+		if b == 0 { __no_memory(n) }
+		__fill(b, size, 0)
+		__st(b, size)
+		return b + 16
+	}
+	k := __heap_lo()
+	slot := k + 64 + 4 * c
+	b := 0
+	while true {
+		state := __thr_hold()
+		b = __reg_get(slot)
+		if b != 0 { __reg_set(slot, __word_get(b)) } else if __reg_get(k + 96) + size <= __reg_get(k + 100) {
+			b = __reg_get(k + 96)
+			__reg_set(k + 96, b + size)
+		}
+		__thr_leave(state)
+		if b != 0 { break }
+		more := __thr_pages(4096)
+		if more == 0 { __no_memory(n) }
+		state = __thr_hold()
+		__reg_set(k + 96, more)
+		__reg_set(k + 100, more + 4096)
+		__thr_leave(state)
+	}
+	__fill(b, size, 0)
+	__st(b, size)
+	return b + 16
+}
+
+fn __thr_unshared(q int) {
+	b := q - 16
+	size := __ld(b)
+	if size >= 4096 {
+		__thr_unpages(b, size)
+		return
+	}
+	slot := __heap_lo() + 64
+	s := 32
+	while s < size {
+		s *= 2
+		slot += 4
+	}
+	state := __thr_hold()
+	__reg_set(b, __reg_get(slot))
+	__reg_set(slot, b)
+	__thr_leave(state)
+}

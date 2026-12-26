@@ -42,13 +42,108 @@ fn __heap_bytes(b int) int {
 	return __class_size(__ldb(b + 7)) & 4294967295
 }
 
+// Where the stack of this thread ends below.
+fn __stack_low() int {
+	if __has_threads() && __thr_low != 0 { return __thr_low }
+	return __board_ram()
+}
+
 fn __heap_start() {
 	lo := __heap_lo() & 4294967295
+	if __has_threads() {
+		if __thr_low == 0 { lo += __THR_BLOCK } else { lo = __heap_piece(4096) }
+		__heap_base = lo
+	}
 	__heap_lists = lo
 	__fill(lo, (__HEAP_SMALL + 1) * 16, 0)
 	// Payloads are at multiples of 16.
 	__hp = __heap_first()
-	__hend = __heap_hi() & 4294967295
+	if !__has_threads() {
+		__hend = __heap_hi() & 4294967295
+	} else if __thr_low == 0 { __hend = __reg_get(__heap_lo() + 40) }
+}
+
+// ---- the heap of a thread, in pieces (std/os_chip_threads.lych) ----
+// Every thread has a heap of its own, since the search for rings goes through all of one and trusts its counts. That of the
+// main thread is one stretch that grows at its end. Another thread has pieces of pages: +0 the piece before, +4 its bytes, then blocks,
+// and at the end 16 bytes for the way to the next piece: a header with the type id 0xFFFFFE and an address.
+
+// Where the last piece starts, and the bytes in those before it.
+global __heap_base int
+global __heap_past int
+const __HEAP_WAY = 0xFFFFFE
+
+// A new piece for at least n bytes; where its blocks start, or 0. Sets __hend.
+fn __heap_piece(n int) int {
+	bytes := (n + 4095) & -4096
+	p := __thr_pages(bytes)
+	if p == 0 { return 0 }
+	__reg_set(p, __thr_pieces)
+	__reg_set(p + 4, bytes)
+	__thr_pieces = p
+	// A block starts 8 bytes behind a multiple of 16.
+	__hend = p + bytes - 24
+	return p + 8
+}
+
+// More memory behind __hp for a block of that size, or false.
+fn __heap_more(size int) bool {
+	want := (max(size + 48, min(__heap_span(), 65536)) + 4095) & -4096
+	if __thr_low == 0 {
+		k := __heap_lo()
+		state := __thr_hold()
+		low := __reg_get(k + 40)
+		room := __reg_get(k + 44) - low
+		if want > room { want = (size + 48 + 4095) & -4096 }
+		if want <= room {
+			__reg_set(k + 40, low + want)
+			__hend = low + want
+		}
+		__thr_leave(state)
+		return want <= room
+	}
+	end := __hend
+	first := __heap_piece(want)
+	if first == 0 { first = __heap_piece(size + 48) }
+	if first == 0 { return false }
+	rest := end - __hp
+	if rest >= 32 { __heap_give(__hp, rest, false) }
+	if rest == 16 { __st(__hp, 1 << 56) }
+	__st(end, __HEAP_WAY << 32)
+	__st(end + 8, first)
+	__heap_past += end - __heap_base
+	__heap_base = first
+	__hp = first
+	return true
+}
+
+// The block after that at b with its size, in the next piece when this one is over.
+fn __heap_after(b int, size int) int {
+	n := (b + size) & 4294967295
+	if __has_threads() && n != __hp && (__ld(n) >> 32) & __HEAP_FREE == __HEAP_WAY { return __ld(n + 8) }
+	return n
+}
+
+fn __heap_before(b int) bool {
+	if __has_threads() { return b != __hp }
+	return b < __hp
+}
+
+// Bytes from the start to __hp, in all pieces, and with what could still come.
+fn __heap_span() int {
+	if __has_threads() { return __heap_past + __hp - __heap_base }
+	return (__hp - __heap_lists) & 4294967295
+}
+
+fn __heap_all() int {
+	if __has_threads() { return __heap_span() + __heap_left() }
+	return (__hend - __heap_lists) & 4294967295
+}
+
+fn __heap_left() int {
+	n := (__hend - __hp) & 4294967295
+	if __has_threads() { n += __reg_get(__heap_lo() + 44) - __reg_get(__heap_lo() + 40) }
+	return n
 }
 
 fn __heap_first() int {
@@ -139,7 +234,7 @@ fn __heap_join() {
 	__heap_loose = 0
 	b := __heap_first()
 	run := 0
-	while b < __hp {
+	while __heap_before(b) {
 		size := __heap_bytes(b)
 		// The walk would not go on from here.
 		if size == 0 { __trap_in("damaged heap", __cyc_damaged(__sp()), __pc(), 0, false) }
@@ -149,12 +244,17 @@ fn __heap_join() {
 			__heap_give(run, (b - run) & 4294967295, true)
 			run = 0
 		}
-		b = (b + size) & 4294967295
+		next := __heap_after(b, size)
+		if __has_threads() && run != 0 && next != b + size {
+			__heap_give(run, b + size - run, true)
+			run = 0
+		}
+		b = next
 	}
 	if run != 0 { __hp = run }
 	if __cyclic() {
 		// Much was given back: the next search is due as after a search.
-		used := (__hp - __heap_lists - __heap_free) & 4294967295
+		used := (__heap_span() - __heap_free) & 4294967295
 		__cyc_next_at = min(__cyc_next_at, used + __cyc_growth(used))
 	}
 }
@@ -183,7 +283,7 @@ fn __heap_take(c int) int {
 	}
 	b := 0
 	if __heap_free >= size {
-		used := (__hp - __heap_lists) & 4294967295
+		used := __heap_span()
 		if __heap_loose > used >> 1 { __heap_join() }
 		// Not worth a search when hardly anything is free.
 		if __heap_free > used >> 3 { b = __heap_split(c, size) }
@@ -202,6 +302,7 @@ fn __heap_take(c int) int {
 		if b != 0 { return b }
 		if round == 0 { __heap_join() }
 	}
+	if __has_threads() && __heap_more(size) { return __heap_take(c) }
 	// A list that grows takes what there is.
 	if __heap_least != 0 && c > __heap_least { return __heap_take(c - 1) }
 	__heap_least = 0 // attempt may catch it: the next request gets the size that it asks for
@@ -243,7 +344,7 @@ const __FREE_STACK = 896
 const __HELD_STACK = 704
 
 fn __heap_room(n int) {
-	if __sp() & 4294967295 < __board_ram() + n { __stack_full() }
+	if __sp() & 4294967295 < __stack_low() + n { __stack_full() }
 }
 
 // Whether a stack that ended at pc left all objects whole. A function takes its stack before it does anything, and
@@ -264,11 +365,11 @@ fn __stack_full() {
 		__unwind(__grec)
 	}
 	// Writes to the end of the stack, which the processor watches: the usual report.
-	__st(__board_ram(), 0)
+	__st(__stack_low(), 0)
 }
 
 fn __chip_narrow() bool {
-	return __deep != 0 && __sp() & 4294967295 < __board_ram() + __HELD_STACK
+	return __deep != 0 && __sp() & 4294967295 < __stack_low() + __HELD_STACK
 }
 
 fn __heap_block(n int) int {
@@ -367,10 +468,10 @@ fn __chip_cyc_walk(s int) int {
 	b := __ld(s + __CS_BLOCK)
 	if b == 0 { b = __heap_first() }
 	for _ in 0..64 {
-		if b >= __hp { return 0 }
+		if !__heap_before(b) { return 0 }
 		h := __ld(b)
 		p := b + 8
-		b = (b + __heap_bytes(b)) & 4294967295
+		b = __heap_after(b, __heap_bytes(b))
 		if __cyc_can(h) {
 			__st(s + __CS_BLOCK, b)
 			return p
@@ -380,13 +481,19 @@ fn __chip_cyc_walk(s int) int {
 	return -1
 }
 
+// Behind this address are the small stacks for reports.
+fn __heap_end() int {
+	if __has_threads() { return __heap_hi() & 4294967295 }
+	return __hend
+}
+
 // Before an object of n bytes is made: a search in one go, which takes some milliseconds here, when
 // twice as much is in use as after the last one, or as much as leaves it the memory that it needs itself. The answer is n.
 // The text of an error that will be caught is made on the small stack behind the heap (riscv.aside in the compiler),
 // which has no room for a search and for what it frees: the stack pointer tells.
 fn __cyc_fresh(n int) int {
-	if __cyclic() && __sp() & 4294967295 < __hend {
-		used := (__hp - __heap_lists - __heap_free) & 4294967295
+	if __cyclic() && __sp() & 4294967295 < __heap_end() {
+		used := (__heap_span() - __heap_free) & 4294967295
 		if used >= max(__cyc_next_at, 16384) { __cyc_now(used) }
 	}
 	return n
@@ -394,10 +501,10 @@ fn __cyc_fresh(n int) int {
 
 fn __cyc_now(used int) {
 	// Its calls and those that free what it finds need some stack. With less it waits for a later request.
-	if __sp() & 4294967295 < __board_ram() + 1536 { return }
+	if __sp() & 4294967295 < __stack_low() + 1536 { return }
 	old := __cyc_state()
 	if old != 0 && __ld(old + __CS_BUSY) != 0 { return }
-	all := (__hend - __heap_lists - 8192) & 4294967295
+	all := (__heap_all() - 8192) & 4294967295
 	need := __cyc_need()
 	if need > 0 {
 		// Its lists may still find no memory, and the stack may end: then the program goes on without this search.
@@ -406,7 +513,7 @@ fn __cyc_now(used int) {
 		__heap_join()
 	}
 	before := used
-	used = (__hp - __heap_lists - __heap_free) & 4294967295
+	used = (__heap_span() - __heap_free) & 4294967295
 	least := __cyc_least()
 	// The last place where a search would still have its memory: what is there needs as much for each byte as before,
 	// and small objects, which may be all that comes, take some 1.6 times their size in the entries and lists.
@@ -416,12 +523,12 @@ fn __cyc_now(used int) {
 
 // A search goes through all that was ever used, so it is not worth it for a small part of that.
 fn __cyc_least() int {
-	return max(8192, ((__hp - __heap_lists) & 4294967295) >> 4)
+	return max(8192, __heap_span() >> 4)
 }
 
 // How much is made before the next one: as much as is in use, and an eighth of the memory at least.
 fn __cyc_growth(used int) int {
-	return max(used, ((__hend - __heap_lists) & 4294967295) >> 3)
+	return max(used, __heap_all() >> 3)
 }
 
 fn __cyc_once(s int) int {
@@ -439,21 +546,21 @@ const __HEAP_ENTRIES = 1280
 // up to 48 bytes for most objects. Less than 0 when there is not enough for the entries: the search has no way back
 // when its memory ends.
 fn __cyc_need() int {
-	have := (__hend - __hp) & 4294967295
+	have := __heap_left()
 	// Enough for whatever is there.
-	most := (((__hp - __heap_lists) & 4294967295) * 13) >> 3
+	most := (__heap_span() * 13) >> 3
 	if most + 4096 <= have { return most + 4096 }
 	__heap_join()
-	have = (__hend - __hp) & 4294967295
+	have = __heap_left()
 	entries := 4096
 	lists := 0
 	b := __heap_first()
 	last := 0
-	while b < __hp {
+	while __heap_before(b) {
 		size := __heap_bytes(b)
 		h := __ld(b)
 		at := b + 8
-		b = (b + size) & 4294967295
+		b = __heap_after(b, size)
 		if (h >> 32) & __HEAP_FREE == __HEAP_FREE {
 			have += size / __HEAP_ENTRIES * __HEAP_ENTRIES
 		} else {

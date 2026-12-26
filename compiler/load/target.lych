@@ -255,9 +255,14 @@ fn of(mode int) Target {
 		native := "or build a native program with `--target windows` or `--target linux`"
 		s3 := mode & 256 != 0
 		name := "esp32c3"
-		if s3 { name = "esp32s3" }
-		return Target{name: name, system: "the ${upper(name[..5])}-${upper(name[5..])}", layer: ["os_chip", "os_chip_${name[5..]}", "os_chip_heap", "os_chip_trap", "os_chip_text", "os_chip_math", "os_chip_float", "os_chip_lacks"], tls: "tls_wasm", prefix: "__chip_", replaces: _CHIP, js: false, chip: true, dlls: false, lacks: [
-			Lack{what: "threads", fix: "do the work in one loop, with time_ms() to see what is due, ${native}", funcs: ["__os_thread"]},
+		// The ESP32-C3 has one processor, and std/os_chip_threads.lych is for two.
+		lonely := ["__os_thread"]
+		if s3 {
+			name = "esp32s3"
+			lonely = []
+		}
+		return Target{name: name, system: "the ${upper(name[..5])}-${upper(name[5..])}", layer: ["os_chip", "os_chip_${name[5..]}", "os_chip_heap", "os_chip_trap", "os_chip_text", "os_chip_math", "os_chip_float", "os_chip_lacks", "os_chip_threads"], tls: "tls_wasm", prefix: "__chip_", replaces: _CHIP, js: false, chip: true, dlls: false, lacks: [
+			Lack{what: "threads", fix: "do the work in one loop, with time_ms() to see what is due, use an ESP32-S3, ${native}", funcs: lonely},
 			Lack{what: "other programs", fix: "do the work in this program, ${native}", funcs: ["__os_run", "__os_spawn", "__os_wait", "__os_kill", "__os_proc_start", "__os_proc_wait", "__os_proc_use", "__os_proc_stop", "__os_proc_born"]},
 			Lack{what: "the memory of a machine", fix: "use a size that fits the chip, ${native}", funcs: ["__os_memory_now"]},
 			Lack{what: "files", fix: "keep the data in a constant, or send it over the serial port with println, ${native}", funcs: ["__os_open", "__os_open_excl", "__os_create", "__os_exists", "__os_delete", "__os_mkdir", "__os_dir", "__os_is_dir", "__os_rmdir", "__os_full", "__os_chmod", "__os_rename", "__os_file_info", "__os_file_lock", "__os_kind", "__os_copy_into", "__os_delete_tree", "__os_mkdir_private"]},
