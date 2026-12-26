@@ -89,7 +89,7 @@ One line per file, from the first comment of each. [ARCHITECTURE.md](ARCHITECTUR
 | chip_stack_tests | 90 | How much stack the heap of a chip asks for before it changes anything (std/os_chip_heap.lych) was measured, and a change of the compiler can make its ... |
 | commands/ask | 60 | The commands `context` and `edit`: what a change needs to know, and the change, by name |
 | commands/chip | 130 | What `build`, `run` and `test` do with a program for a chip: an image or an ELF file, and the simulator |
-| commands/commands | 580 | The commands: what each word after `lychee` does, their options, and the way of a program through the stages |
+| commands/commands | 550 | The commands: what each word after `lychee` does, their options, and the way of a program through the stages |
 | commands/cover_report | 90 | The report of `lychee test --coverage`: from what test programs noted, the lines that did not run |
 | commands/dev | 500 | `lychee dev main.lych`: runs a program and starts it anew when its files change |
 | commands/flash | 260 | `lychee flash`: builds a program for a chip and writes it into the one on a serial port; `build` and `run` for chips |
@@ -108,6 +108,7 @@ One line per file, from the first comment of each. [ARCHITECTURE.md](ARCHITECTUR
 | commands/test | 110 | Part of the commands: `test` and `check`, for one file or directory or for several |
 | commands/test_options | 250 | The options of `lychee test`: which tests run, how often, what they cost and which lines they leave out |
 | commands/upgrade | 190 | `upgrade`: replaces the running compiler with the latest GitHub release |
+| commands/usage | 30 | The text of `lychee help` |
 | commands/wasm | 60 | What `build`, `run` and `test` do with a WebAssembly module: it is written with its loader and runs in node |
 | commands/wire | 150 | `lychee wire`: the released versions of the interfaces of std/wire, and the messages of a connection in words |
 | constants_tests | 100 | What stands in a program as a constant lies where nothing can write: the headers of the files say so, on every system. tests/windows/constants.lych tries it |
@@ -123,7 +124,7 @@ One line per file, from the first comment of each. [ARCHITECTURE.md](ARCHITECTUR
 | flash_tests | 110 | `lychee flash` against a false chip: who is it, what is written and what is not, and what disturbs. lychee test compiler/flash_tests.lych |
 | hardware/boards | 70 | What a chip and the boards with it have: which pins there are and what holds them |
 | hardware/hardware | 250 | What a program for a chip does with pins, buses and memory, held against what the chip and its board have. docs/EMBEDDED.md, "What the compiler checks" |
-| hardware/uses | 540 | What a program does with the hardware, found by following its calls from main with the constants that it passes on |
+| hardware/uses | 550 | What a program does with the hardware, found by following its calls from main with the constants that it passes on |
 | hardware_tests | 110 | Tests of what the compiler says about pins, buses and memory of a chip (compiler/hardware). lychee test compiler/hardware_tests.lych |
 | interp/call | 380 | Part of interp: calls, the functions that the interpreter answers itself, runtime errors and stack traces |
 | interp/check | 260 | Part of interp: the allocator of the checking mode, and how a program that it caught ends |

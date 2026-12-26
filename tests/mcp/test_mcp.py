@@ -47,7 +47,7 @@ def main():
         c.raw(json.dumps({"jsonrpc": "2.0", "method": "notifications/initialized"}))
         assert c.ask("ping")["result"] == {}
         tools = c.ask("tools/list")["result"]["tools"]
-        assert [t["name"] for t in tools] == ["spec", "summary", "check", "test", "run"]
+        assert [t["name"] for t in tools] == ["spec", "start", "summary", "check", "test", "run"]
         assert all(t["inputSchema"]["type"] == "object" for t in tools)
 
         s, bad = c.tool("spec")

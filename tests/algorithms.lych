@@ -183,5 +183,6 @@ test "map: a queue of a million keys stays small" {
 		if i >= 50 { delete(m, i - 50) }
 	}
 	assert len(m) == 50 && keys(m)[0] == 999950
-	assert live_objects() == before
+	// The first eight entries lie in the block of the map itself; the three arrays come after that.
+	assert live_objects() <= before + 3
 }

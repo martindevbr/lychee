@@ -394,6 +394,7 @@ fn part(v Val, i int) Val {
 fn unary(op str, v Val) Val {
 	match v {
 		Num(p) {
+			if op == "-" && p.n == 1 << 63 { return Dark }
 			if op == "-" { return Num(Place{n: 0 - p.n, file: p.file, pos: p.pos}) }
 		}
 		Yes(b) { return Yes(!b) }
@@ -424,7 +425,8 @@ fn reckon(op str, x Place, y Place) Val {
 	if op == "<=" { return Yes(a <= b) }
 	if op == ">" { return Yes(a > b) }
 	if op == ">=" { return Yes(a >= b) }
-	if abs(a) > 1 << 30 || abs(b) > 1 << 30 { return Dark }
+	most := 1 << 30
+	if a > most || a < -most || b > most || b < -most { return Dark }
 	n := 0
 	if op == "+" { n = a + b } else if op == "-" { n = a - b } else if op == "*" { n = a * b } else if op == "/" && b != 0 { n = a / b } else { return Dark }
 	return Num(Place{n: n, file: x.file, pos: x.pos})
@@ -534,7 +536,7 @@ fn name_at(w Walk, file int, pos int, n int) str {
 	if to <= from { return "" }
 	name := split(line[from..to], ".")
 	last := name[len(name) - 1]
-	if (w.consts[last] or n + 1) == n { return last }
+	if (w.consts[last] or n ^ 1) == n { return last }
 	return ""
 }
 
