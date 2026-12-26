@@ -1,0 +1,38 @@
+// Counts and adds up lines of text by a field, with the invalid ones apart, and sorts the result.
+// Words: log access errors lines report standard input stdin fields valid invalid group count total average sort ties summary statistics parse text word frequency
+
+struct Visit { page str  ms int }
+
+fn parse(line str) !Visit {
+	w := split(line, " ")
+	if len(w) != 2 || w[0] == "" || !is_digits(w[1]) { fail "bad line" }
+	return Visit{page: w[0], ms: parse_int(w[1])?}
+}
+
+fn report(text str) []str {
+	times := make(map[str][]int)
+	bad := 0
+	for line in lines(text) {
+		if line == "" { continue }
+		v := parse(line) catch e {
+			bad += 1
+			continue
+		}
+		if !has(times, v.page) { times[v.page] = [] }
+		append(times[v.page], v.ms)
+	}
+	pages := keys(times)
+	mean := (p str) => float(sum(times[p])) / len(times[p])
+	sort(pages, (a, b) => mean(a) > mean(b) || (mean(a) == mean(b) && a < b)) // slowest first, ties by name
+	out := ["bad ${bad}"]
+	for p in pages { append(out, "${p} ${len(times[p])} ${fmt(mean(p), 2)}") }
+	return out
+}
+
+fn main() {
+	for line in report(read_all()) { println(line) }
+}
+
+test "report" {
+	assert report("/b 10\n/a 5\n/a 6\n\noops\n") == ["bad 1", "/b 1 10.00", "/a 2 5.50"]
+}

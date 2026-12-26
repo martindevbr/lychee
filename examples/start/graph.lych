@@ -1,0 +1,50 @@
+// The shortest way in a graph with lengths (Dijkstra), over a heap.
+// Words: graph dijkstra shortest path route network nodes edges distance weight priority queue heap algorithm schedule
+
+import "std/heap"
+
+struct Road { to str  km int }
+
+fn read(text str) !map[str][]Road {
+	roads := make(map[str][]Road)
+	for line in lines(text) {
+		w := split(line, " ") // A B 12
+		if len(w) != 3 { fail "bad line: ${line}" }
+		km := parse_int(w[2])?
+		for i in 0..2 {
+			if !has(roads, w[i]) { roads[w[i]] = [] }
+			append(roads[w[i]], Road{to: w[1 - i], km: km})
+		}
+	}
+	return roads
+}
+
+fn distance(roads map[str][]Road, from str, to str) ?int {
+	best := {from: 0}
+	h := Heap[int, str]{}
+	heap_push(h, 0, from)
+	while heap_len(h) > 0 {
+		km := heap_key(h)
+		at := heap_pop(h)
+		if at == to { return km }
+		if km > best[at] { continue }
+		for r in (roads[at] or []) {
+			n := km + r.km
+			if n < (best[r.to] or n + 1) {
+				best[r.to] = n
+				heap_push(h, n, r.to)
+			}
+		}
+	}
+	return none
+}
+
+fn main() ! {
+	a := args()
+	if km := distance(read(read_all())?, a[0], a[1]) { println(km) } else { println("no way") }
+}
+
+test "distance" {
+	roads := read("a b 5\nb c 5\na c 20")?
+	assert distance(roads, "a", "c") == 10 && distance(roads, "a", "z") == none
+}

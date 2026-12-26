@@ -1,0 +1,118 @@
+// Part of std/db: finding a key in a page, decoded or as it lies in its image.
+
+// The bytes of a word in the opposite order.
+fn __db_swap(w int) int {
+	w = ((w >> 8) & 71777214294589695) | ((w & 71777214294589695) << 8)
+	w = ((w >> 16) & 281470681808895) | ((w & 281470681808895) << 16)
+	return ((w >> 32) & 4294967295) | (w << 32)
+}
+
+// Where among the n keys of a page a key probably is, given the last 8 bytes of the page's first key,
+// of its last key and of the key itself. In the keys of rows these are ids, which mostly follow each
+// other without holes: the place is then right or next to it. -1 when nothing can be said.
+fn __db_guess(from int, to int, k int, n int) int {
+	from = __db_swap(from)
+	to = __db_swap(to)
+	k = __db_swap(k)
+	if from < 0 || to <= from || (to - from) >> 40 != 0 { return -1 }
+	if k <= from { return 0 }
+	if k >= to { return n - 1 }
+	return (k - from) * (n - 1) / (to - from)
+}
+
+// Whether k is the key of a row.
+fn __db_of_row(k str) bool {
+	return len(k) >= 9 && k[0] == 'r'
+}
+
+// A search looks at the guess first, then ever further beside it, and halves what is left when the guess
+// was no good. The guess only says where to look: the answer is right for any keys.
+
+// Index of the first key >= k.
+fn __db_lower(keys []str, k str) int {
+	return __db_search(keys, k, 0)
+}
+
+// Index of the first key > k: in a branch, the child that holds k.
+fn __db_upper(keys []str, k str) int {
+	return __db_search(keys, k, 1)
+}
+
+// Index of the first key that compares with k as `than` or more.
+fn __db_search(keys []str, k str, than int) int {
+	lo := 0
+	hi := len(keys)
+	b := __buf(__addr(k))
+	n := len(k)
+	guess := -1
+	if hi > 4 && __db_of_row(k) {
+		x := keys[0]
+		y := keys[hi - 1]
+		if len(x) == n && len(y) == n { guess = __db_guess(__ld(__buf(__addr(x)) + n - 8), __ld(__buf(__addr(y)) + n - 8), __ld(b + n - 8), hi) }
+	}
+	step := 1
+	while lo < hi {
+		mid := (lo + hi) >> 1
+		if guess >= 0 { mid = min(max(guess, lo), hi - 1) }
+		x := keys[mid]
+		if __db_cmp(__buf(__addr(x)), len(x), b, n) < than {
+			lo = mid + 1
+			if guess >= 0 { guess = mid + step }
+		} else {
+			hi = mid
+			if guess >= 0 { guess = max(mid - step, 0) }
+		}
+		step *= 4
+		if step > 16 { guess = -1 }
+	}
+	return lo
+}
+
+// In the image of a leaf at b with count cells, the index of the first key >= k.
+fn __db_raw_lower(db Db, b int, count int, k str) int {
+	return __db_raw_search(db, b, 8, count, k, 0)
+}
+
+// In the image of a branch at a with count keys, the index of the first key > k: that of the
+// child that holds k.
+fn __db_raw_upper(db Db, a int, count int, k str) int {
+	return __db_raw_search(db, a, 12, count, k, 1)
+}
+
+// The slots of the page at a begin at `first`: 8 in a leaf and 12 in a branch.
+fn __db_raw_search(db Db, a int, first int, count int, k str, than int) int {
+	__db_slots(db, a, first, count)
+	kb := __buf(__addr(k))
+	kl := len(k)
+	// Where in a cell its key begins.
+	skip := 6
+	if first == 12 { skip = 2 }
+	lo := 0
+	hi := count
+	guess := -1
+	if hi > 4 && __db_of_row(k) {
+		x := a + __db_cell(db, a, first, 0)
+		y := a + __db_cell(db, a, first, hi - 1)
+		if __db_r16(x) == kl && __db_r16(y) == kl && max(x, y) - a + 6 + kl <= 4096 {
+			guess = __db_guess(__ld(x + skip + kl - 8), __ld(y + skip + kl - 8), __ld(kb + kl - 8), hi)
+		}
+	}
+	step := 1
+	while lo < hi {
+		mid := (lo + hi) >> 1
+		if guess >= 0 { mid = min(max(guess, lo), hi - 1) }
+		at := a + __db_cell(db, a, first, mid)
+		n := __db_r16(at)
+		if at - a + 6 + n > 4096 { __db_die(db, "damaged page") }
+		if __db_cmp(at + skip, n, kb, kl) < than {
+			lo = mid + 1
+			if guess >= 0 { guess = mid + step }
+		} else {
+			hi = mid
+			if guess >= 0 { guess = max(mid - step, 0) }
+		}
+		step *= 4
+		if step > 16 { guess = -1 }
+	}
+	return lo
+}

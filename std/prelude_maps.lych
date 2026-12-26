@@ -27,20 +27,36 @@ fn __hash_seed() int {
 	return x | 1
 }
 
+const __MAP_SMALL = 352
+
+// Frees the arrays of a map that has outgrown its first block, or of one that goes.
+fn __map_arrays(m int) {
+	if __ld(m + 8) == m + 96 { return }
+	__release(__ld(m + 8))
+	__release(__ld(m + 16))
+}
+
+fn __map_table(m int) {
+	if __ld(m + 24) != m + 224 { __release(__ld(m + 24)) }
+}
+
 fn __map_new(kind int, valref int) int {
 	if __hseed == 0 { __hseed = __hash_seed() }
 	if kind == 0 && __hmul == 0 { __hmul = __hash_mul() }
-	m := __alloc(96)
-	__st(m + 8, __alloc(64))
-	__st(m + 16, __alloc(64))
-	__st(m + 24, __alloc(128))
+	// The arrays of a small map lie behind its header, in the same block. Zeros are needed in the
+	// header and in the table; of the others nothing is read beyond `used`.
+	m := __alloc_unset(__MAP_SMALL, 2)
+	__clear(m, 96)
+	__clear(m + 224, 128)
+	__st(m + 8, m + 96)
+	__st(m + 16, m + 160)
+	__st(m + 24, m + 224)
 	__st(m + 32, 8)
 	__st(m + 40, 16)
 	__st(m + 48, kind)
 	__st(m + 56, valref)
 	__st(m + 72, 60)
 	__st(m + 80, __hmul)
-	__settid(m, 2)
 	return m
 }
 
@@ -185,8 +201,12 @@ fn __map_slot_s(m int, k int) int {
 }
 
 fn __map_slot_long(m int, k int) int {
+	return __map_slot_at(m, k, __str_hash(k))
+}
+
+// The same with the hash of the key.
+fn __map_slot_at(m int, k int, h int) int {
 	n := __ld(k)
-	h := __str_hash(k)
 	i := h >> __ld(m + 72)
 	while true {
 		i = i & (__ld(m + 40) - 1)
@@ -282,11 +302,11 @@ fn __map_rehash(m int, tcap int) {
 			__st(tab + i * 8, e)
 		}
 	}
+	__map_table(m)
 	__st(m + 24, tab)
 	__st(m + 40, tcap)
 	__st(m + 72, shift)
 	__st(m + 88, 0)
-	__release(old)
 }
 
 // Squeezes the holes out of the arrays, keeping the order, and renumbers the table. No key
@@ -328,7 +348,17 @@ fn __map_compact(m int) {
 // The map takes its own references on the key and the value it stores.
 fn __map_set(m int, k int, v int) {
 	valref := __ld(m + 56)
-	p := __map_slot(m, k)
+	// The hash of a long text is worth keeping for the place of a new key.
+	h := 0
+	p := 0
+	if __ld(m + 48) == 0 {
+		p = __map_slot_i(m, k)
+	} else if __ld(k) < 8 {
+		p = __map_slot_s(m, k)
+	} else {
+		h = __str_hash(k)
+		p = __map_slot_at(m, k, h)
+	}
 	if p != 0 {
 		old := __ld(p)
 		if valref != 0 { __inc(v) }
@@ -353,8 +383,7 @@ fn __map_set(m int, k int, v int) {
 			nv := __alloc(room * 16)
 			__copy(nk, __ld(m + 8), n * 8)
 			__copy(nv, __ld(m + 16), n * 8)
-			__release(__ld(m + 8))
-			__release(__ld(m + 16))
+			__map_arrays(m)
 			__st(m + 8, nk)
 			__st(m + 16, nv)
 			__st(m + 32, room * 2)
@@ -369,7 +398,7 @@ fn __map_set(m int, k int, v int) {
 	__st(m + 64, n + 1)
 	mask := __ld(m + 40) - 1
 	tab := __ld(m + 24)
-	h := __map_hash(m, k)
+	if h == 0 { h = __map_hash(m, k) }
 	i := (h >> __ld(m + 72)) & mask
 	far := 0
 	while __ld(tab + i * 8) != 0 {

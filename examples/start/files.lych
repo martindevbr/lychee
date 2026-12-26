@@ -1,0 +1,41 @@
+// Goes through all files below a directory and says which lines match a pattern, with options.
+// Words: files directory folder walk recursive search grep pattern regex match replace options flags tree extension size rename
+
+import "std/args"
+import "std/fs"
+import "std/regex"
+
+struct Opts { pattern str  dir str  ext ?str  count bool }
+
+fn walk(dir str, out []str) ! {
+	names := list_dir(dir)?
+	sort_strs(names)
+	for n in names {
+		p := path_join(dir, n)
+		if is_dir(p) { walk(p, out)? } else { append(out, p) }
+	}
+}
+
+fn hits(re Regex, text str) []str {
+	out := []
+	for i, line in lines(text) {
+		if m := regex_find(re, line) { append(out, "${i + 1}: ${m.text}") }
+	}
+	return out
+}
+
+fn main() ! {
+	o := args_as[Opts]("find PATTERN DIR [--ext EXT] [-c|--count]")
+	re := regex_compile(o.pattern)?
+	paths := []
+	walk(o.dir, paths)?
+	for p in paths {
+		if e := o.ext { if path_ext(p) != "." + e { continue } }
+		found := hits(re, read_file(p) or continue)
+		if o.count { println("${p} ${len(found)}") } else { for h in found { println("${p}:${h}") } }
+	}
+}
+
+test "hits" {
+	assert hits(regex_compile("[0-9]+")?, "a\nb 12 c") == ["2: 12"]
+}

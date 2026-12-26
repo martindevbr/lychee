@@ -37,6 +37,7 @@ const VN_TAIL_UP = 27
 const VN_ROOM = 28
 const VN_RAW_UNSET = 29
 const VN_OBJECT = 30
+const VN_UNSET = 31
 
 fn native_of(name str, check bool) int {
 	if !starts_with(name, "__") { return VN_NONE }
@@ -45,7 +46,7 @@ fn native_of(name str, check bool) int {
 		if k >= 0 { return VN_NEW + k }
 		k = _index(["__release", "__rawfree", "__sfree"], name)
 		if k >= 0 { return VN_DROP + k }
-		k = _index(["__alloc_as", "__new32", "__new48", "__text", "__tail", "__tail_up", "__room", "__raw_unset", "__heap_object"], name)
+		k = _index(["__alloc_as", "__new32", "__new48", "__text", "__tail", "__tail_up", "__room", "__raw_unset", "__heap_object", "__alloc_unset"], name)
 		if k >= 0 { return VN_TYPED + k }
 	}
 	n := split(name, "[")[0]

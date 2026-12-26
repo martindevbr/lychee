@@ -273,3 +273,42 @@ test "a loop inside a turn" {
 		for i, v in out { assert v == squares(i + 200) }
 	})?
 }
+
+// Small maps, which lie in one block, made by helpers and left in the list.
+fn _maps(n int) []map[str]int {
+	out := []
+	for i in 0..n { append(out, {"": i}) }
+	parallel for i in 0..n {
+		slow(i)
+		out[i] = {"turn": i, "a longer name ${i}": i + 1}
+	}
+	return out
+}
+
+test "small maps made by the turns belong to the thread of the loop" {
+	watched("small maps made by the turns belong to the thread of the loop", () => {
+		before := live_objects()
+		_grow_maps()
+		// Nothing stays behind of those that went, small or grown.
+		assert live_objects() == before
+	})?
+}
+
+fn _grow_maps() {
+	all := _maps(2000)
+	for i, m in all {
+		if i % 3 == 0 {
+			all[i] = {"gone": i}
+			continue
+		}
+		// Past the eight entries that the first block has room for.
+		for k in 0..20 { m["${i} ${k}"] = k }
+	}
+	for i, m in all {
+		if i % 3 == 0 {
+			assert m["gone"] == i
+		} else {
+			assert len(m) == 22 && m["turn"] == i && m["a longer name ${i}"] == i + 1 && m["${i} 19"] == 19
+		}
+	}
+}

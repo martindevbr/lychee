@@ -56,7 +56,7 @@ fn ckt_check_noting(path str, clean map[str]bool, kept map[str]load.Parse) str {
 	mode := load.CHECK
 	// Programs for a page import std/js.
 	if starts_with(path, "examples/browser/") { mode += load.WASM }
-	if starts_with(path, "examples/chip/") || starts_with(path, "docs/trials/sessions/programs/embedded-") { mode += load.CHIP }
+	if starts_with(path, "examples/chip/") || path == "examples/start/chip.lych" || starts_with(path, "docs/trials/sessions/programs/embedded-") { mode += load.CHIP }
 	r := load.load_kept(path, mode, "std", kept)
 	if len(r.diags) > 0 { return ckt_text(r) }
 	r.prog.errors_only = load.errors_only(r.prog, mode)

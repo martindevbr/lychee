@@ -1,0 +1,58 @@
+// A command line tool that keeps its data in a JSON file between runs, with a usage text and exit codes.
+// Words: command line cli todo list tool store save load keep data file between runs add remove done find usage arguments exit code json persistent tracker
+
+import "std/fs"
+import "std/json"
+
+const FILE = "stock.json"
+
+struct Item { id int  name str  sold bool }
+
+struct Stock { next int  items []Item }
+
+fn stop(code int, text str) {
+	eprintln(text)
+	exit(code)
+}
+
+fn item(s Stock, word str) !Item {
+	n := parse_int(word)?
+	for x in s.items { if x.id == n { return x } }
+	fail "no item ${n}"
+}
+
+fn apply(s Stock, a []str) !str {
+	if a[0] == "add" {
+		append(s.items, Item{id: s.next, name: a[1]})
+		s.next += 1
+		return str(s.next - 1)
+	}
+	if a[0] == "sell" { item(s, a[1])?.sold = true }
+	if a[0] == "drop" {
+		x := item(s, a[1])?
+		s.items = filter(s.items, y => y.id != x.id)
+	}
+	return ""
+}
+
+fn main() ! {
+	s := Stock{next: 1}
+	if file_exists(FILE) { s = json_decode[Stock](read_file(FILE)?)? }
+	a := args()
+	if a == ["list"] {
+		for x in s.items { println("${x.id} ${x.name}") }
+		return
+	}
+	if len(a) != 2 || !contains(["add", "sell", "drop"], a[0]) { stop(2, "usage: stock add NAME | sell N | drop N | list") }
+	out := apply(s, a) catch e {
+		stop(1, "error: ${e}")
+		""
+	}
+	if out != "" { println(out) }
+	write_file(FILE, json_encode(s))?
+}
+
+test "apply" {
+	s := Stock{next: 1}
+	assert apply(s, ["add", "nut"])? == "1" && error_of(apply(s, ["sell", "7"])) == "no item 7"
+}

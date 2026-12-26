@@ -2,6 +2,22 @@
 
 `std/db` was measured against SQLite 3.50.4 driven by Python 3.13's `sqlite3` module, on the same laptop and disk. Both sides wait for the disk on every commit (SQLite with `synchronous=FULL`). SQLite uses its default page cache of 2 MB and std/db its cache of 16 MB; SQLite reads run inside one transaction so that its cache stays valid between statements. The programs are [docs/bench/db.lych](../bench/db.lych) and [docs/bench/db_sqlite.py](https://github.com/martindevbr/lychee-comparisons/blob/main/docs/bench/db_sqlite.py). Keys are 10 bytes in a scrambled order, values about 25 bytes. Times are medians of three runs, in milliseconds; the machine was busy with other work and single runs varied by up to a factor of three.
 
+Called from C, SQLite is much faster than the tables below show, which include what Python spends on each call. On 25 December 2026, on a desktop with a Ryzen 5 5600GT, Linux (WSL 2), one core, SQLite 3 compiled with `gcc -O2`, prepared statements, WAL with `synchronous=FULL`; the medians of std/db are of four runs in turns, in milliseconds:
+
+| 100,000 keys or rows | std/db 0.44 | std/db after it | SQLite from C, 16 MB of cache | with its 2 MB |
+|---|---|---|---|---|
+| Insert in one transaction | 95 | 97 | 105 | 282 |
+| Point reads | 36 | 37 | 59 to 63 | 154 |
+| Full scan | 14 | 11 | 15 to 17 | |
+| 1,000 scans of 100 keys | 12 | 10 | 11 to 12 | |
+| 1,000 inserts, one commit each | 491 | 484 | 569 to 600 | |
+| Indexed rows, one transaction | 141 | 117 | 108 to 111 | 108 to 115 |
+| 1,000 indexed queries, 100 rows | 66 | 40 | 33 to 34 | 34 to 35 |
+| 10,000 rows read by id | 8 | 5 | 5 to 6 | 13 to 14 |
+| Query on a field without index | 5 | 4 | 2.9 | 3.7 |
+
+So SQLite is still ahead by 5 to 10% where rows go into an indexed table, by about a fifth in queries through an index, where std/db makes a map of texts for each row, and by about a quarter in a query that has to look at every row.
+
 With 0.35.0 on 24 December 2026, on a desktop with a Ryzen 5 5600GT and nothing else running, Linux (WSL 2), SQLite 3.46.1, medians of five runs in turns, in milliseconds:
 
 | 100,000 keys or rows | std/db | SQLite, WAL | SQLite, default journal |
@@ -52,7 +68,7 @@ With a million keys (one run each, WAL for SQLite): inserting in one transaction
 
 What the numbers mean, and what they do not:
 
-- Every SQLite call goes through Python, which costs about 2.7 microseconds per statement on this machine (measured with `select ?`). Point reads and reads by id are dominated by it, so the distance to SQLite called from C or Rust is smaller than the table shows. No such comparison was made.
+- Every SQLite call goes through Python, which costs about 2.7 microseconds per statement on this machine (measured with `select ?`). Point reads and reads by id are dominated by it, so the distance to SQLite called from C or Rust is smaller than the table shows. That comparison is at the top of this page.
 - SQLite's default cache of 2 MB is smaller than these databases, which hurts its large inserts. With a 64 MB cache SQLite inserted the 100,000 keys in 0.63 s and read them in 1.0 s.
 - std/db keeps the pages changed by a transaction in memory until they take a quarter of what the machine has, and writes them to the log from then on. On a desktop with 32 GB the transaction of a million random keys peaked at 204 MB and one of four million at 765 MB, as with 0.15 and in about the same time (11 to 14 s for the four million). With the limit forced down to 32,768 pages the four million took 18 to 25 s and 683 MB at the peak, which includes deleting nine tenths of them afterwards. Loading the same million keys in commits of 1,000 keys used 61 MB but took 77 s, because every commit of scattered keys rewrites about a thousand pages. SQLite took 17 to 18 s for 200,000 keys that way, std/db 12.7 s.
 - Commit times depend on how fast the disk confirms a sync, which varied a lot between runs.

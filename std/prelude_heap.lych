@@ -234,6 +234,14 @@ fn __alloc_as(n int, tid int) int {
 	return b + 8
 }
 
+// The same for a caller that fills it: what it holds is unknown.
+fn __alloc_unset(n int, tid int) int {
+	b := __block(n) & -2
+	__st(b, __ld(b) | (tid << 32) | (1 + __stamp()))
+	__live += 1
+	return b + 8
+}
+
 fn __block_zero(n int) int {
 	b := __block(n)
 	if b & 1 != 0 {

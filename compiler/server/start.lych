@@ -1,0 +1,225 @@
+// `start`: for the words of a task, the example that fits best and the signatures of the library that go with it, to
+// follow instead of working out how a program looks. A plain search of words over examples/start/, without a network.
+
+struct Pattern {
+	name str
+	text str
+	// the words of its name, of what it says it does, and of its code
+	names []str
+	about []str
+	code []str
+}
+
+// Words that say nothing about a task.
+const START_NOISE = ["a", "an", "the", "and", "or", "of", "to", "in", "on", "with", "for", "from", "by", "is", "are", "it", "its", "that", "this", "as", "at", "be", "which", "each", "every", "all", "one", "two", "has", "have", "not", "no", "if", "when", "then", "write", "make", "create", "build", "program", "lychee", "print", "prints", "main", "code", "small", "simple", "new", "using", "use", "uses", "given", "should", "must", "will", "can", "into", "same", "line", "lines", "name", "names", "number", "numbers", "some", "them", "they", "their", "what", "where"]
+
+const START_TOKENS = 500
+
+fn start_sources() map[str]str {
+	return {
+		"lines": embed("../../examples/start/lines.lych"),
+		"parser": embed("../../examples/start/parser.lych"),
+		"state": embed("../../examples/start/state.lych"),
+		"json": embed("../../examples/start/json.lych"),
+		"api": embed("../../examples/start/api.lych"),
+		"client": embed("../../examples/start/client.lych"),
+		"csv": embed("../../examples/start/csv.lych"),
+		"grid": embed("../../examples/start/grid.lych"),
+		"machine": embed("../../examples/start/machine.lych"),
+		"graph": embed("../../examples/start/graph.lych"),
+		"files": embed("../../examples/start/files.lych"),
+		"config": embed("../../examples/start/config.lych"),
+		"site": embed("../../examples/start/site.lych"),
+		"threads": embed("../../examples/start/threads.lych"),
+		"chat": embed("../../examples/start/chat.lych"),
+		"dates": embed("../../examples/start/dates.lych"),
+		"process": embed("../../examples/start/process.lych"),
+		"text": embed("../../examples/start/text.lych"),
+		"chip": embed("../../examples/start/chip.lych"),
+		"page": embed("../../examples/start/page.lych"),
+	}
+}
+
+// The words of a text in small letters, without their endings, so that "sorted", "sorts" and "sorting" are one.
+fn start_words(text str) []str {
+	out := []
+	i := 0
+	while i < len(text) {
+		from := i
+		while i < len(text) && (is_letter(text[i]) || text[i] >= 128 || (i > from && is_digit(text[i]))) { i += 1 }
+		if i == from {
+			i += 1
+			continue
+		}
+		w := lower(text[from..i])
+		if len(w) < 2 || contains(START_NOISE, w) { continue }
+		append(out, start_stem(w))
+	}
+	return out
+}
+
+fn start_stem(w str) str {
+	for end in ["ing", "ies", "ed", "es", "er", "s", "e", "y"] {
+		if ends_with(w, end) && len(w) - len(end) >= 3 {
+			w = w[..len(w) - len(end)]
+			break
+		}
+	}
+	// stopp, runn
+	n := len(w)
+	if n > 3 && w[n - 1] == w[n - 2] && w[n - 1] != 's' && w[n - 1] != 'l' { return w[..n - 1] }
+	return w
+}
+
+fn start_patterns() []Pattern {
+	out := []
+	for name, text in start_sources() {
+		p := Pattern{name: name, names: start_words(name)}
+		kept := []
+		for line in lines(text) {
+			if starts_with(line, "// Words:") {
+				append(p.about, start_words(line[9..])...)
+				continue
+			}
+			if starts_with(line, "//") { append(p.about, start_words(line)...) } else { append(p.code, start_words(line)...) }
+			append(kept, line)
+		}
+		p.text = join(kept, "\n") + "\n"
+		append(out, p)
+	}
+	return out
+}
+
+fn start_score(p Pattern, words []str, all []Pattern) float {
+	total := 0.0
+	seen := {}
+	for w in words {
+		if has(seen, w) { continue }
+		seen[w] = true
+		found := 0.0
+		if contains(p.names, w) { found = 3 } else if contains(p.about, w) { found = 2 } else if contains(p.code, w) { found = 0.5 }
+		if found == 0 { continue }
+		// A word that many of them have tells little.
+		many := len(filter(all, q => contains(q.about, w) || contains(q.names, w)))
+		total += found / sqrt(float(max(many, 1)))
+	}
+	return total
+}
+
+// The patterns for these words, the best one first; none that has none of them.
+fn start_find(words []str) []Pattern {
+	all := start_patterns()
+	scores := {}
+	for p in all { scores[p.name] = start_score(p, words, all) }
+	fit := filter(all, p => scores[p.name] > 0)
+	sort_by(fit, p => [-scores[p.name]])
+	return fit
+}
+
+// About how many tokens a text has: within a tenth for Lychee, rather too many than too few.
+fn tokens(s str) int {
+	n := 0
+	i := 0
+	while i < len(s) {
+		a := i
+		c := s[i]
+		if is_letter(c) {
+			while i < len(s) && is_letter(s[i]) { i += 1 }
+			n += 1 + (i - a - 1) / 8
+		} else if is_digit(c) {
+			while i < len(s) && is_digit(s[i]) { i += 1 }
+			n += (i - a + 2) / 3
+		} else if is_space(c) {
+			while i < len(s) && is_space(s[i]) { i += 1 }
+			if i - a > 1 || c != ' ' { n += 1 }
+		} else {
+			while i < len(s) && !is_letter(s[i]) && !is_digit(s[i]) && !is_space(s[i]) { i += 1 }
+			n += (i - a + 1) / 2
+		}
+	}
+	return n
+}
+
+// One function of the library in one line: `name(a T) R   std/module: what it does`.
+struct Signature { name str  module str  line str  words []str  score float }
+
+fn start_library(modules []str) []Signature {
+	out := []
+	for m in modules {
+		for e in (module(m) or continue) {
+			rows := lines(trim_end(e.text))
+			last := rows[len(rows) - 1]
+			if !starts_with(last, "fn ") || contains(last, "{") { continue }
+			about := join(filter(rows, r => starts_with(r, "//")), " ")
+			end := find(about, ". ")
+			if end > 0 { about = about[..end] }
+			append(out, Signature{name: e.name, module: m, line: last[3..], words: start_words(replace(e.name, "_", " ") + " " + about)})
+		}
+	}
+	return out
+}
+
+// The signatures of the module functions that a pattern calls, then those of the core and its modules that the words ask for.
+fn start_signatures(p Pattern, words []str) []Signature {
+	modules := ["core"]
+	for line in lines(p.text) {
+		if starts_with(line, "import \"") { append(modules, line[8..len(line) - 1]) }
+	}
+	all := start_library(modules)
+	out := filter(all, s => s.module != "core" && contains(p.text, "${s.name}("))
+	more := []
+	for s in all {
+		if contains(p.text, "${s.name}(") { continue }
+		for w in words {
+			if !contains(s.words, w) { continue }
+			many := len(filter(all, x => contains(x.words, w)))
+			if many <= 12 { s.score += 1 / float(many) }
+		}
+		if s.score > 0.1 { append(more, s) }
+	}
+	sort_by(more, s => [-s.score])
+	append(out, more[..min(len(more), 8)]...)
+	return out
+}
+
+// Without the test blocks: `lychee spec` shows how one looks.
+fn start_without_tests(text str) str {
+	at := find(text, "\ntest \"")
+	if at < 0 { return text }
+	return text[..at]
+}
+
+// What `lychee start words...` prints, about START_TOKENS at most.
+fn start_text(given []str) !str {
+	words := []
+	for g in given { append(words, start_words(g)...) }
+	fit := start_find(words)
+	if len(given) == 1 {
+		// The name of one.
+		named := filter(start_patterns(), p => p.name == given[0])
+		if len(named) == 1 { fit = append(named, filter(fit, p => p.name != given[0])...) }
+	}
+	if len(fit) == 0 {
+		out := "no example has these words; `lychee start NAME` prints one of:\n"
+		for p in start_patterns() { out += "${pad_right(p.name, 9)}${lines(p.text)[0][3..]}\n" }
+		return out
+	}
+	p := fit[0]
+	text := p.text
+	if tokens(text) > START_TOKENS - 90 { text = start_without_tests(text) }
+	out := trim_end(text) + "\n"
+	others := map(fit[1..min(len(fit), 4)], q => q.name)
+	tail := ""
+	if len(others) > 0 { tail = "\nOther examples: lychee start ${join(others, " | ")}\n" }
+	left := START_TOKENS - tokens(out) - tokens(tail)
+	lines := ""
+	for s in start_signatures(p, words) {
+		line := s.line
+		if s.module != "core" { line += "   // ${s.module}" }
+		left -= tokens(line)
+		if left < 0 { break }
+		lines += line + "\n"
+	}
+	if lines != "" { out += "\nSignatures:\n" + lines }
+	return out + tail
+}
