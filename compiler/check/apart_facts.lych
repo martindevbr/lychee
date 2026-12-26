@@ -1,0 +1,91 @@
+// Whether the lists of apart_says.lych tell the truth about the library: what they say of a function is worked
+// out here from its body, down to the raw memory. A build does not need it; compiler/parallel_tests.lych asks.
+
+import "../tree"
+
+// Raising and lowering a count changes nothing that a turn sees: a helper leaves the counts of others alone.
+const _COUNTS = ["__inc", "__dec", "__free", "__free_items", "__release", "__rawfree", "__trap"]
+
+// What the raw operations do with the addresses they get.
+fn raw_flow(a Apart, base str, args []tree.TE, vs []Flow, e tree.TE) Flow {
+	if contains(["__addr", "__as_str", "__as_bytes", "__take_str", "__take_bytes"], base) { return vs[0] }
+	if contains(["__st", "__stb", "__copy", "__fill", "__xadd", "__xchg", "__cas"], base) {
+		_changed(a, vs[0].self, e.pos, "")
+		if base == "__st" { _store(a, vs[0], vs[1]) }
+		return _none()
+	}
+	if base == "__ld" { return _loaded(vs[0], args[0]) }
+	if does := _seen(base) { _loud(a, does, base, e.pos) }
+	return _none()
+}
+
+// The third word of a list or a text is the address of its elements, which are as good as the list itself. A
+// word at a place that is worked out is an element. Others are lengths.
+fn _loaded(v Flow, at tree.TE) Flow {
+	match at.k {
+		TeBinary(op, _, y) {
+			match y.k {
+				TeInt(n) {
+					if n == 16 { return v }
+					return _none()
+				}
+				else { return _inside(v) }
+			}
+		}
+		else { return _none() }
+	}
+}
+
+// `if __par_in == 0 { }`: what is only done outside of parallel loops.
+fn only_alone(a Apart, x tree.TE) bool {
+	match x.k {
+		TeBinary(op, g, y) {
+			match g.k {
+				TeGlobal(i) { return op == "==" && a.out.global_names[i] == "__par_in" }
+				else { return false }
+			}
+		}
+		else { return false }
+	}
+}
+
+// What is wrong in the lists, for the functions of a program that has been checked without an error.
+fn parallel_facts(c Ck, out tree.TProg) []str {
+	a := apart_new(c, out)
+	a.raw = true
+	listed := []
+	for i, f in out.funcs {
+		if out.trusted[f.file] && has(a.lists, _base(f.name)) {
+			append(listed, i)
+			_effects(a, i)
+		}
+	}
+	a.more = true
+	while a.more {
+		a.more = false
+		k := 0
+		while k < len(a.order) {
+			_function(a, a.order[k])
+			k += 1
+		}
+	}
+	said := []
+	for i in listed {
+		f := out.funcs[i]
+		name := _base(f.name)
+		known := _effects(a, i)
+		kind := a.lists[name]
+		if known.loud != "" { append(said, "${name}: ${known.loud}") }
+		for k in 0..len(f.params) {
+			// Of an int nobody can say whether it is an address.
+			if f.ptys[k] == tree.TY_INT && !starts_with(name, "__") { continue }
+			if known.changes & _bit(2 * k) != 0 && (kind != _CHANGE || k > 0) { append(said, "${name}: changes ${f.params[k]}") }
+			if known.self & _bit(2 * k) != 0 && kind == _READ && (f.ret == tree.TY_INT || tree.tt_is_list(c.tt, f.ret)) { append(said, "${name}: gives back ${f.params[k]}") }
+		}
+	}
+	for n, kind in a.lists {
+		// Names with underscores are mostly operations without a body.
+		if !starts_with(n, "__") && !any(out.funcs, f => _base(f.name) == n) { append(said, "${n}: not seen") }
+	}
+	return said
+}

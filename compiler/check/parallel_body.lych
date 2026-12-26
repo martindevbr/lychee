@@ -201,7 +201,7 @@ fn _element(b Body, name str, idx U, pos int, writes bool) U {
 
 // ---- numbers that all turns add to ----
 
-fn _sum_op(value U, name str) str {
+fn _sum_op(b Body, value U, name str) str {
 	match value.k {
 		UBinary(op, l, _) {
 			if _named(l) != name { return "" }
@@ -210,7 +210,7 @@ fn _sum_op(value U, name str) str {
 			return ""
 		}
 		UCall(n, args) {
-			if (n == "min" || n == "max") && len(args) == 2 && _named(args[0]) == name { return n }
+			if (n == "min" || n == "max") && resolve(b.c, n) == n && lookup(b.c, n) < 0 && len(args) == 2 && _named(args[0]) == name { return n }
 			return ""
 		}
 		else { return "" }
@@ -231,7 +231,7 @@ fn _sum_first(value U, name str) U {
 fn _assigned(b Body, name str, target U, value U, pos int) U {
 	c := b.c
 	value = _sum_first(value, name)
-	op := _sum_op(value, name)
+	op := _sum_op(b, value, name)
 	t := var_type(c, name)
 	plain := t == tree.TY_INT || t == tree.TY_FLOAT || t == tree.TY_BOOL
 	if b.looks {

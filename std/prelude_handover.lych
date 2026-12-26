@@ -29,7 +29,9 @@ fn __par_set(xs int, i int, v int, d str, defs str, where str) {
 		__inc(v)
 		__st(at, v)
 		__settid(xs, 1)
-		if old != 0 { __dec(old) }
+		if old != 0 {
+			if __par_gone != 0 { __put8(__par_gone, old) } else { __dec(old) }
+		}
 		return
 	}
 	__pk8(xs)
@@ -149,14 +151,13 @@ fn __par_hand(l int) {
 	}
 }
 
-// Puts what helpers have left at loop l where it belongs.
+// Puts what helpers have left at loop l where it belongs. What was there before stays for now (__par_gone): a later
+// result of the same turn can refer to it too.
 fn __par_take(l int) {
 	node := __xchg(l + 96, 0)
 	while node != 0 {
 		__upc = node + 16
 		end := __upc + __ld(node + 8)
-		// What was in the list before goes last: a later result of the same turn can refer to it.
-		var gone []int = []
 		while __upc < end {
 			xs := __un8()
 			at := __ld(xs + 16) + __un8() * 8
@@ -167,9 +168,8 @@ fn __par_take(l int) {
 			old := __ld(at)
 			__st(at, v)
 			__settid(xs, 1)
-			if old != 0 { append(gone, old) }
+			if old != 0 { __put8(__par_gone, old) }
 		}
-		for old in gone { __dec(old) }
 		next := __ld(node)
 		__sfree(node)
 		node = next

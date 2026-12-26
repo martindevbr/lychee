@@ -19,10 +19,7 @@ fn lambda(c Ck, names []str, types []?syntax.Type, full bool, ret_t syntax.Type,
 		wr = tt.a[expect]
 		wf = tt.fallible[expect]
 	}
-	untyped := false
-	for t in types {
-		if t == none { untyped = true }
-	}
+	untyped := any(types, t => t == none)
 	arity_ok := true
 	if has_want && len(wps) != len(names) && untyped {
 		arity_ok = false

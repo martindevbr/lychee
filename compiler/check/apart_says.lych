@@ -2,7 +2,7 @@
 
 // Read their arguments. The result is new; what hangs on it may hang on the arguments too.
 const _READS = "
-query_get html_escape http_json url_decode url_encode query_parse query_text url_parse url_text
+query_get html_escape url_decode url_encode query_parse query_text url_parse url_text
 same_text hmac_sha256 hmac_sha384 hmac_sha512 hkdf_extract hkdf_expand password_check
 sha256 sha256_hex sha384 sha512 fnv1a hex_encode hex_decode base64_encode base64_decode base64url_encode base64url_decode
 json_parse json_text json_quote json_get json_encode json_decode form_decode csv_parse csv_text
@@ -19,8 +19,8 @@ bytes chr find find_from starts_with ends_with split join lines is_digit is_digi
 float_bits float_from_bits is_nan is_inf exp expm1 ln log2 log10 pow hypot cbrt
 gcd lcm mod ipow isqrt mul_mod pow_mod inv_mod is_prime choose sin cos tan atan atan2 asin acos sinh cosh tanh
 __as_float __astr __bstr __btoa __cat3 __cat7 __clip __concat
-__eq __f2i __filled __float_bits __ftoa __has_text __i2f __itoa __json_dec __json_enc __json_put_json
-__json_schema __json_value __list_has __map_has __map_keys __map_new __map_of
+__eq __f2i __filled __float_bits __ftoa __has_text __i2f __itoa 
+__json_schema __list_has __map_has __map_keys __map_new __map_of
 __mk __par_room __show __sqrt __strcmp __streq __subslice __subslicer __substr __take_bytes __take_str __texts
 __trap __wadd __wmul __wsub __rotl32 __ld __ldb __addr __id __tid __wide __ints
 __found_int __found_float __found_as_float __found_bool __found_byte
@@ -33,7 +33,7 @@ dot sum mean
 const _CHANGES = "
 __append1 __append8 __append_all __appendr __put1 __put8 __putm __putr __pushs push
 __del1 __del8 __delr __remove __remove1 __remove8 __remover __pop1 __pop8 __popr pop
-__map_set __map_del sort_ints sort_strs sort_by __sort_by __msort __sort_lists
+__map_set __map_del __json_put_json __json_value __json_dec __json_enc sort_ints sort_strs sort_by __sort_by __msort __sort_lists
 "
 
 // Give what hangs on their first argument.
@@ -54,6 +54,16 @@ fn _does(n str) str {
 	if starts_with(n, "__chan") || starts_with(n, "__sel") { return "waits for a channel or sends to one" }
 	if starts_with(n, "__spawn") || n == "__wait" { return "starts or awaits a thread" }
 	return ""
+}
+
+// The same for the functions of the system, or none.
+fn _seen(n str) ?str {
+	does := _does(n)
+	if does != "" { return does }
+	for w in ["write", "send", "delete", "rename", "mkdir", "accept"] {
+		if contains(lower(n), w) { return "writes or sends something" }
+	}
+	return none
 }
 
 fn _through(a Apart, i int, why str) str {

@@ -36,6 +36,10 @@ const __PAR_POOL = 3320
 // +104 when it began, +112 what the hashes of texts begin with in its thread.
 const __PAR_LOOP = 120
 
+// The list with what the turns of a loop with helpers pushed out of the lists they write to. It stays until the
+// last helper has left: one that has read it may still hold on to it, as the patterns do that std/regex keeps, and
+// it cannot count that.
+global __par_gone int
 // 1 while this thread runs turns: a loop inside them stays on it.
 global __par_in int
 // Three words for the body (first turn, end, block), then the claim at work.
@@ -182,6 +186,8 @@ fn __par_run(n int, f int, words int, code int, worker int, each int, alone int)
 	__st(pool + 16, l)
 	__st(pool + 40, __ld(pool + 40) + 1)
 	__os_unlock(pool)
+	gone := make([]int, 0)
+	__par_gone = __addr(gone)
 	__par_call(min(min(blocks - first, __par_cpus()) - 1, left / __PAR_WORTH))
 	__par_in = 1
 	__par_try(l)
@@ -189,6 +195,8 @@ fn __par_run(n int, f int, words int, code int, worker int, each int, alone int)
 	__par_leave(pool, l)
 	__par_take(l)
 	__par_in = 0
+	__par_gone = 0
+	for old in gone { __dec(old) }
 	failed := __ld(l + 88)
 	__sfree(twin - 8)
 	__sfree(l)

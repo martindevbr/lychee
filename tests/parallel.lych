@@ -312,3 +312,22 @@ fn _grow_maps() {
 		}
 	}
 }
+
+// The patterns that std/regex keeps from one call to the next are texts of the list that the turns write to.
+test "what a turn pushes out of a list stays until no helper can hold on to it" {
+	watched("what a turn pushes out of a list stays until no helper can hold on to it", () => {
+		pad := repeat("x", 3000)
+		before := live_objects()
+		for round in 0..3 {
+			pats := []
+			for i in 0..20000 { append(pats, "a${i}b+${pad}") }
+			parallel for i, p in pats {
+				ok := regex_match(regex_compile(p)?, "a${i}bb${pad}")
+				pats[i] = "${ok} ${i} ${pad}"
+			}
+			for i, p in pats { assert p == "true ${i} ${pad}" }
+		}
+		// All but what std/regex keeps in this thread.
+		assert live_objects() - before < 20000
+	})?
+}
