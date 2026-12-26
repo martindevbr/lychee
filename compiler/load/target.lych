@@ -108,7 +108,7 @@ fn _with_c(name str) []str {
 	if name == "os_linux_run" { return ["\twords := __env_list([\"\${name}=\${value}\"])\n", "\t__clib_setenv(name, value)\n\twords := __env_list([\"\${name}=\${value}\"])\n"] }
 	if name != "os_linux" { return [] }
 	thread := "fn __os_thread(t int) bool {\n"
-	fault := "fn __os_fault(unused int, uc int) {\n"
+	fault := "fn __os_fault(unused, uc int) {\n"
 	return [
 		"\t__syscall(231, code, 0, 0, 0, 0, 0)\n", "\t__clib_exit(code)\n",
 		thread, "${thread}\tif t != 0 { return __clib_thread(t) }\n",
@@ -154,7 +154,7 @@ fn _as_library(name str) []str {
 		return ["\t__thread_run(t)\n", "\t__lib_thread(t)\n", rest, "\tif __lib_state() != 0 { return }\n${rest}"]
 	}
 	if name == "prelude_lists" {
-		head := "fn __grow(xs int, es int, want int) {\n"
+		head := "fn __grow(xs, es, want int) {\n"
 		return [head, "${head}\tif __lib_lent != 0 { __lib_moves(xs) }\n"]
 	}
 	if name == "os_linux" {
@@ -194,7 +194,7 @@ fn _repeated(name str) []str {
 	}
 	if name == "prelude_maps" { return [" ^ __hp ^ (__sp() << 20)", ""] }
 	if name == "os_linux" {
-		head := "fn __os_share(f fn(int), jobs int, step int, count int) {\n"
+		head := "fn __os_share(f fn(int), jobs, step, count int) {\n"
 		return [head, "${head}\tif count > 0 {\n\t\tfor i in 0..count { f(jobs + i * step) }\n\t\treturn\n\t}\n"]
 	}
 	return []
