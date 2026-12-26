@@ -31,6 +31,9 @@ Changed:
 Corrected:
 
 - `std/web`: two servers that started together for the first time could each make a key for sessions, and a key that could not be read was replaced.
+- `std/ws` on Windows no longer ends a connection over a slow line while a large message is still arriving.
+- `std/fs` refuses names with a zero byte, which used to open another file.
+- `lychee dev` keeps a `.wasm` beside a page that it did not write.
 - Chips: the watchdogs of the boot code are really turned off on the ESP32-C3.
 
 ## 0.45.0

@@ -224,10 +224,19 @@ fn dev_compile(path str, mode int, screens []str, out chan Built) {
 	for s in screens {
 		made := dev_one(s, load.BUILD + load.WASM, b, errors)
 		wasm := "${s[..len(s) - 5]}.wasm"
-		if len(made) > 0 && !dev_ours(loader_name(wasm)) {
+		js := loader_name(wasm)
+		// A module without its loader is from somebody else too.
+		alone := !file_exists(js) && file_exists(wasm)
+		if len(made) > 0 && (alone || !dev_ours(js)) {
 			b.taken = true
-			js := loader_name(wasm)
-			line := syntax.Diag{code: "", file: js, line: 1, col: 1, msg: "this file is not from lychee, whose loader of ${paths.px_base(s)} goes here", fix: "rename it, or ${paths.px_base(s)}"}
+			what := "loader"
+			if alone {
+				js = wasm
+				what = "module"
+				// Built again once it has another name.
+				append(b.files, wasm)
+			}
+			line := syntax.Diag{code: "", file: js, line: 1, col: 1, msg: "this file is not from lychee, whose ${what} of ${paths.px_base(s)} goes here", fix: "rename it, or ${paths.px_base(s)}"}
 			b.text = "${b.text}${js}: ${line.msg} | fix: ${line.fix}\n"
 			append(errors, trim(syntax.json_lines([line])))
 			continue
@@ -286,7 +295,10 @@ fn dev_took(d Dev, b Built) {
 		dev_build(d)
 		return
 	}
-	for f in b.screens { dev.wrote(d.watch, f) }
+	for f in b.screens {
+		dev.wrote(d.watch, f)
+		dev.wrote(d.watch, "${f[..len(f) - 3]}.wasm")
+	}
 	if b.text != "" { print_err(b.text) }
 	dev_say(d, b.text, b.errors)
 	if b.bytes == "" {

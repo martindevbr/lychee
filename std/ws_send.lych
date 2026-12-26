@@ -68,6 +68,7 @@ fn __ws_put(core int, f int, closing bool, own bool) bool {
 	if __ld(core + 72) == 0 {
 		__st(core + 72, node)
 		__st(core + 104, time_ms())
+		__st(core + 240, 0)
 	} else {
 		__st(__ld(core + 80), node)
 	}
@@ -109,6 +110,7 @@ fn __ws_flush(core int) int {
 			break
 		}
 		__st(core + 104, time_ms())
+		__st(core + 240, 0)
 		__st(core + 88, __ld(core + 88) - k)
 		if sent + k < __ld(f + 8) {
 			__st(core + 96, sent + k)
@@ -126,9 +128,28 @@ fn __ws_flush(core int) int {
 
 // Whether frames wait and nothing went for __WS_PING_MS. Under the lock: after a long idle time a processor with a weak
 // memory order could show the new queue with the old time.
+//
+// Windows takes a message of any size at once, and nothing more until nearly all of it has gone. On a slow line that
+// takes longer, so it is asked how much has arrived on the other side in the second half of that time. (Smaller pieces
+// would show it too, but large messages in both directions then took ten times as long.)
 fn __ws_stuck(core int) bool {
 	__os_lock(core)
-	r := __ld(core + 72) != 0 && time_ms() - __ld(core + 104) > __WS_PING_MS
+	r := false
+	quiet := time_ms() - __ld(core + 104)
+	if __ld(core + 72) != 0 && quiet > __WS_PING_MS / 2 {
+		before := __ld(core + 240)
+		if before == 0 {
+			__st(core + 240, __os_arrived(__ld(core + 56)) + 1)
+		} else if quiet > __WS_PING_MS {
+			now := __os_arrived(__ld(core + 56)) + 1
+			// More than what only asks whether the other side takes something again.
+			r = now < before + 1024
+			if !r {
+				__st(core + 104, time_ms())
+				__st(core + 240, now)
+			}
+		}
+	}
 	__os_unlock(core)
 	return r
 }

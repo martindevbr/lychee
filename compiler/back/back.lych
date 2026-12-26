@@ -46,7 +46,7 @@ fn is_stub(name str, linux bool) bool {
 	at := find(name, "[")
 	if at >= 0 { name = name[..at] }
 	if contains(["__setgb", "__gsize", "__xchg", "__cas", "__xadd", "__pause", "__guard", "__unwind", "__sp", "__pc", "__code_start", "__trace_table", "__stop_word", "__cpu_crypto", "__vdso_call", "__aes_ctr_hw", "__ghash_hw", "__gcm_key_hw", "__gcm_wide_hw", "__poly_wide_hw", "__chacha_poly_hw", "__sha256_hw", "__chacha_hw", "__poly_hw", "__mont_mul", "__mod_add", "__mod_sub", "__rsa_mul_hw", "__rsa_enter_hw", "__p256_double_hw", "__p256_add_hw", "__p256_base_hw", "__x25519", "__x25519_adx", "__x25519_base_hw", "__fe_mul_hw", "__fe_add_hw", "__fe_sub_hw", "__sha512_blocks", "__gemm_hw", "__dot_hw", "__axpy_hw", "__rot_hw", "__rots_hw", "__amax_hw", "__peak_hw", "__over_hw", "__flip_hw", "__both_hw", "__total_hw", "__moment_hw", "__fft4_hw", "__sum_run", "__pair_run", "__case_run"], name) { return true }
-	if linux { return contains(["__sigreturn", "__clone", "__exit_thread", "__c_thread", "__clib_table", "__clib_slots", "__lib_state", "__lib_types", "__lib_apply", "__lib_gs", "__lib_gs_set", "__lib_ended", "__lib_signal", "__lib_chain"], name) }
+	if linux { return contains(["__sigreturn", "__clone", "__exit_thread", "__c_thread", "__clib_table", "__clib_slots", "__lib_state", "__lib_types", "__lib_apply", "__lib_gs", "__lib_gs_set", "__lib_ended", "__lib_forked", "__lib_signal", "__lib_chain"], name) }
 	return contains(["__stack_limit", "__set_stack_limit", "__sink", "__watch_room", "__os_noise", "__lib_state", "__lib_types", "__lib_apply", "__lib_gs", "__lib_ended"], name)
 }
 
@@ -65,7 +65,7 @@ fn optimize(cx lower.Cx, lowered []?ir.Func, linux bool) Prog {
 	if has(cx.index, "__setgb") { append(roots, cx.index["__setgb"]) }
 	if cx.library != none {
 		append(roots, map(["__lib_enter", "__lib_leave", "__lib_free"], n => cx.index[n])...)
-		if linux { append(roots, cx.index["__lib_fault"]) }
+		if linux { append(roots, [cx.index["__lib_fault"], cx.index["__lib_child"]]...) }
 	} else if cx.clib { append(roots, [cx.index["__clib_load"], cx.index["__c_begin"]]...) }
 	texts(p, roots)
 	off := split(env("LYCHEE_OPT") or "", ",")

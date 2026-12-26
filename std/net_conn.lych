@@ -88,13 +88,13 @@ fn __net_copy(c NetConn, from int, to int, out []byte) {
 fn __send_raw(sock int, p int, n int) bool {
 	sent := 0
 	while sent < n {
-		m := n - sent
+		// In pieces, to look at the time between them. And Windows takes any amount at once, but then nothing more
+		// until nearly all of it has gone: on a slow line that would look like one that stands still.
+		m := min(n - sent, 262144)
 		cut := false
 		if __net_until != 0 {
 			left := __net_left()
 			if left < 0 { return false }
-			// In pieces, to look at the time between them.
-			m = min(m, 262144)
 			cut = left != __net_span
 			if cut { __os_sock_timeout(sock, max(left, 1)) }
 		}
