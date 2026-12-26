@@ -149,3 +149,45 @@ test "a search finds the first one, wherever it is" {
 		}
 	}
 }
+
+// The loop within looks for something and is taken apart first; the one around it begins with it.
+fn _groups(xs []int, on bool) int {
+	groups := 0
+	i := 0
+	while i < len(xs) {
+		while i < len(xs) && on == true {
+			if xs[i] == 0 { break }
+			i += 1
+		}
+		groups += 1
+		i += 1
+	}
+	return groups * 1000 + i
+}
+
+fn _twice(xs []int, on bool) int {
+	n := 0
+	i := 0
+	while i < len(xs) {
+		while i < len(xs) && (on == true) { i += 1 }
+		n += 1
+		if !on { i += 2 }
+	}
+	return n * 1000 + i
+}
+
+test "a loop that looks for something at the start of another" {
+	for n in 0..40 {
+		xs := []
+		for i in 0..n { append(xs, (i * 7 + 3) % 5) }
+		zeros := len(filter(xs, x => x == 0))
+		most := zeros + 1
+		if n == 0 || xs[n - 1] == 0 { most = zeros }
+		ended := n
+		if most > zeros { ended = n + 1 }
+		assert _groups(xs, true) == most * 1000 + ended
+		assert _groups(xs, false) == n * 1000 + n
+		assert _twice(xs, true) == min(n, 1) * 1000 + n
+		assert _twice(xs, false) == (n + 1) / 2 * 1000 + (n + 1) / 2 * 2
+	}
+}

@@ -22,7 +22,11 @@ fn searches(f ir.Func) bool {
 		ends := op_last(blk)
 		if blk.depth > 0 && !blk.cold && len(blk.insts) == 1 && ends.op == ir.IR_BR && (ends.sub == ir.CC_LT || ends.sub == ir.CC_ULT) && ir.is_reg(ends.a) && ir.is_reg(ends.b) && ends.a != ends.b {
 			if len(preds) == 0 { preds = op_preds(f) }
-			if _search(f, h, ends, preds, order) { changed = true }
+			if _search(f, h, ends, preds, order) {
+				changed = true
+				// The next loop may follow this one, whose blocks are new.
+				preds = []
+			}
 		}
 		append(order, h)
 	}
