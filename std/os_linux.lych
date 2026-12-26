@@ -21,8 +21,15 @@ fn __setgb(block int) { }
 fn __sigreturn() { }
 
 fn __os_guard(main bool) {
-	ss := __chunk(24)
-	__st(ss, __chunk(65536))
+	ss := 0
+	if !main && __ld(__me + 8) & 16 != 0 {
+		// Below the stack of a berth (__os_thread), since the heap goes when a thread ends.
+		ss = __ld(__me + 88)
+		__st(ss, ss)
+	} else {
+		ss = __chunk(24)
+		__st(ss, __chunk(65536))
+	}
 	__st(ss + 8, 0)
 	__st(ss + 16, 65536)
 	__syscall(131, ss, 0, 0, 0, 0, 0)
@@ -324,9 +331,13 @@ fn __exit_thread(stack int, size int) { }
 fn __os_thread(t int) bool {
 	size := 8388608
 	// mmap: read and write, private, anonymous, stack, no reserve
+	// A berth has the stack for signals below that page: see __os_guard.
+	below := 0
+	if __ld(t + 8) & 16 != 0 { below = 65536 }
+	size += below
 	base := __syscall(9, 0, size, 3, 147490, -1, 0)
 	if base < 0 { return false }
-	__syscall(10, base, 4096, 0, 0, 0, 0)
+	__syscall(10, base + below, 4096, 0, 0, 0, 0)
 	__st(t + 88, base)
 	__st(t + 96, size)
 	top := base + size - 16
@@ -341,6 +352,28 @@ fn __os_join(t int) {
 		if v == 0 { return }
 		__syscall(202, t + 80, 0, v, 0, 0, 0)
 	}
+}
+
+// Whether a thread that has ended may leave its system thread to the next one. Not where libraries of others may keep something
+// for it: compiler/load/target.lych sees to that.
+fn __os_keeps() bool { return true }
+
+// Makes this one fit for that: the memory of its stack goes back, but for the last 64 KB (madvise, MADV_DONTNEED).
+fn __os_rest(s int) bool {
+	low := __ld(s + 88) + 69632
+	__syscall(28, low, ((__sp() & -4096) - 65536) - low, 4, 0, 0, 0)
+	return true
+}
+
+// Waits on the condition of s, at +32, for ms at most; false when they are over. The words at +48 are for the time.
+fn __os_doze(s int, lock int, ms int) bool {
+	seq := __ld(s + 32) & 4294967295
+	__st(s + 48, ms / 1000)
+	__st(s + 56, ms % 1000 * 1000000)
+	__os_unlock(lock)
+	got := __syscall(202, s + 32, 128, seq, s + 48, 0, 0)
+	__os_lock(lock)
+	return got != -110
 }
 
 fn __os_ended(t int) bool { return __get_shared(t + 80) & 4294967295 == 0 }
