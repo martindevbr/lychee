@@ -125,6 +125,17 @@ The source is read instead for a chip, with `LYCHEE_STD` and `LYCHEE_CHECK=all`,
 
 **The data is never stale.** It comes from the parser and the checker of the compiler that runs, and is right only for a compiler with the same ones. It carries a fingerprint of `compiler/` `syntax`, `check`, `tree`, `load` and `paths`, and a compiler whose own differs from that of the sources it compiles puts only the fingerprint there. After a change there `tools/build.lych --quick` therefore gives a compiler that works and takes longer to start; the whole build, or `--quick` a second time, gives the data back. Making it takes a second in each build of the compiler.
 
+## Loops that were compared already
+
+Each loop that gets a form for vectors is run against the form as written (`proof`), which was a third of the time of a larger build. Most of these loops are in the library, and after the passes a function of the library is mostly the same to the instruction in every program. So `compiler/opt/known.dat`, empty in the repository too, gets the names of the comparisons that found nothing wrong when the compiler was built (`compiler/proved`): those of its own loops and those of the whole library, about 210, 16 bytes each.
+
+- **A name is the start of the SHA-256 of all that a comparison reads** (`proof/form.lych`): both forms of the function and the loops, as bytes. A comparison works on what it reads back from these bytes and on nothing else, so the same name means the same answer. Numbers that only mean something in one program (places, messages, functions, static data) are counted anew in the order in which they come.
+- **A loop without a name there is compared as before**: those of the program, and functions of the library that came out otherwise, for example because something else was copied into them.
+- **A fingerprint of `proof` and `ir`** guards the table like that of the library above: after a change there the compiler gets an empty one, says so, and has it again after the next build.
+- `LYCHEE_OPT=+proof` compares every loop and does not look at the table.
+
+A build of the compiler compiles the library once more for this, about half a second.
+
 ## The language server
 
 Two hooks in the compiler serve `lychee lsp`, and both cost a normal build one test of a flag:
