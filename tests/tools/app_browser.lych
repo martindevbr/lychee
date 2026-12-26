@@ -180,6 +180,9 @@ fn write(t Tab, text str) ! {
 	tab_key(t, "Enter")?
 }
 
+// The texts of the list as this page shows it.
+fn listing(t Tab) !str { return tab_js(t, "[...document.querySelectorAll('.rows label span')].map(e => e.textContent).join()")? }
+
 fn tick(t Tab, text str) ! { tab_click(t, text)? }
 
 fn waits(ann Tab, bob Tab, dir str, servers []ProcOpen, pics str) ! {
@@ -195,6 +198,9 @@ fn waits(ann Tab, bob Tab, dir str, servers []ProcOpen, pics str) ! {
 	sleep(300)
 	listed(ann, "Salt")?
 	says(ann, "Waiting: 2")?
+	// Both are shown as they will be, after the new start too.
+	assert listing(ann)? == "Milk,Bread,Coffee, the dark one from the shop at the corner,Tea,Salt,Sugar"
+	assert tab_js(ann, "document.querySelector('.rows .done').textContent")? == "Milk"
 	write(ann, "Flour")?
 	tick(ann, "Tea")?
 	says(ann, "Waiting: 4")?
@@ -210,14 +216,14 @@ fn waits(ann Tab, bob Tab, dir str, servers []ProcOpen, pics str) ! {
 	append(servers, site(dir)?)
 	// In the order in which they were done, each once; what the server refuses stays until the user has seen it.
 	listed(bob, "Flour")?
-	says(ann, "Not saved: Tea. Somebody has removed this.")?
+	says(ann, "Not saved: Done: Tea. Somebody has removed this.")?
 	online(ann)?
-	assert tab_js(bob, "[...document.querySelectorAll('.rows label span')].map(e => e.textContent).join()")? == "Milk,Bread,Coffee, the dark one from the shop at the corner,Salt,Sugar,Flour"
+	assert listing(bob)? == "Milk,Bread,Coffee, the dark one from the shop at the corner,Salt,Sugar,Flour"
 	assert tab_js(bob, "document.querySelector('.rows .done').textContent")? == "Milk"
 	pictures(ann, pics, "refused")?
 	tab_ask(ann, "Page.reload", {})?
 	sleep(300)
-	says(ann, "Not saved: Tea.")?
+	says(ann, "Not saved: Done: Tea.")?
 	tab_js(ann, "document.querySelector('.app-say button').click()")?
 	tab_until(ann, "!document.body.innerText.includes('Not saved')")?
 	assert kept(ann, "later ")? == "0"
@@ -321,7 +327,7 @@ fn versions(ann Tab, bob Tab, dir str, servers []ProcOpen, pics str) ! {
 	// The new page: what waited was written for other types, and the user hears it.
 	write_file("${dir}/new/page.lych", replace(split(read_file("examples/shopping/page/page.lych")?, "\ntest ")[0], "../shared.lych", "shared.lych"))?
 	page := read_file("${dir}/new/page.lych")?
-	write_file("${dir}/new/page.lych", replace(page, "\ts := State{}\n", "\ts := State{}\n\tapp_words(AppWords{lang: \"pt-BR\", sign_out: \"Sair\"})\n"))?
+	write_file("${dir}/new/page.lych", replace(replace(page, "by: app_user().name", "by: 1"), "\ts := State{}\n", "\ts := State{}\n\tapp_words(AppWords{lang: \"pt-BR\", sign_out: \"Sair\"})\n"))?
 	built(["--target", "wasm", "${dir}/new/page.lych", "-o", "${dir}/page/page.wasm"])?
 	tab_ask(ann, "Page.reload", {"ignoreCache": true})?
 	says(ann, "Not saved: Add Eggs. This was changed with an older version")?

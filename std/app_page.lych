@@ -44,6 +44,8 @@ struct __AppLive {
 	asked bool
 	// the number of the question: an answer to the one before it may still be on its way
 	no int
+	// the last answer, for app_ahead
+	last ?str
 }
 
 struct __AppPage {
@@ -79,6 +81,8 @@ struct __AppPage {
 	changes int
 	sent bool
 	behind bool
+	// Does a change of the program in the state of this page (app_ahead).
+	ahead ?fn(int, str)
 	// somebody else has changes here
 	others bool
 	words AppWords
@@ -313,6 +317,7 @@ fn __app_ask_live(p __AppPage) {
 		l.no += 1
 		l.f = p.link.f
 		l.args = p.link.args
+		l.last = none
 		old := __app_js(5, __app_key(p, l))
 		if old != "" {
 			__app_live_got(p, l, __WireIn{data: old}) catch e { app_say(e) }
@@ -330,7 +335,15 @@ fn __app_send_live(p __AppPage, id int) {
 fn __app_key(p __AppPage, l __AppLive) str { return "${p.me.id} ${l.f} ${hex_encode(bytes(l.args))}" }
 
 fn __app_live_got(p __AppPage, l __AppLive, r __WireIn) ! {
-	__app_play(p.link, l.play, __app_result(p.link, l.f, r)?)?
+	answer := __app_result(p.link, l.f, r)?
+	if p.ahead != none {
+		l.last = answer
+		if __app_unsent(p) {
+			__app_replay(p)
+			return
+		}
+	}
+	__app_play(p.link, l.play, answer)?
 }
 
 // ---- what is kept on the device ----

@@ -68,7 +68,18 @@ app_later("Add ${text}", () => shop.add(text)?)
 s.text = ""
 ```
 
-Mark with it what still makes sense an hour later: a new line, a tick with its value (`tick(id, true)`, not "the other way round"). A program that likes to show the change at once changes its state itself; the next answer of the server replaces that.
+Mark with it what still makes sense an hour later: a new line, a tick with its value (`tick(id, true)`, not "the other way round"). Name it so that the user knows what will happen: "Done: Milk", not "Milk".
+
+`app_ahead`, before `app_show`, says what such a change does to the state of the page. std/app runs it at once, and again over each answer of the server and after each start of the page for as long as the change waits, so nobody sees the old state and does it again:
+
+```
+app_ahead[Shop](now => {
+	now.tick = (id, done) => { for i in s.items { if i.id == id { i.done = done } } }
+	now.add = text => { append(s.items, Item{id: -len(s.items), text: text}) }   // the number comes from the server
+})
+```
+
+It changes only what `app_live` gives: those functions run again first. A change that is refused disappears from the page.
 
 - **Kept on the device** until the server has answered, also when the page is closed. The head of the page says how many wait, and opens a list with their names. When the device has no room, nothing is changed and the user hears it.
 - **In order, once.** They go one after another, before anything else that the page asks. The server writes the number of each in the same transaction as the change, so one that is sent again, after a lost answer or a new start of the server, does nothing.
@@ -113,4 +124,4 @@ The app has the files of the page in it and asks this server for everything else
 
 Light and dark, for a phone first, with room for a thumb and for the keyboard. Plain elements look right by themselves: headings, forms, lists, buttons, `<dialog>`. Classes: `bar` (a row of a field and a button), `rows` (a list with lines between), `card`, `soft` (less important), `done`, and `button.quiet`. `page/look.css` comes after it, best with other values for the variables `--accent`, `--on-accent`, `--back`, `--card`, `--text`, `--soft`, `--line`. `page/index.html` replaces the whole page around it; `page/icon.png` is its picture.
 
-The example is [examples/shopping](../../examples/shopping): a list for a household, in 1,960 tokens and four files. [examples/expenses](../../examples/expenses) has the money of a group, in 1,570.
+The example is [examples/shopping](../../examples/shopping): a list for a household, in 2,100 tokens and four files. [examples/expenses](../../examples/expenses) has the money of a group, in 1,570.

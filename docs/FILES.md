@@ -113,7 +113,7 @@ One line per file, from the first comment of each. [ARCHITECTURE.md](ARCHITECTUR
 | commands/chip | 150 | What `build`, `run` and `test` do with a program for a chip: an image or an ELF file, and the simulator |
 | commands/commands | 580 | The commands: what each word after `lychee` does, their options, and the way of a program through the stages |
 | commands/cover_report | 90 | The report of `lychee test --coverage`: from what test programs noted, the lines that did not run |
-| commands/dev | 510 | `lychee dev main.lych`: runs a program and starts it anew when its files change |
+| commands/dev | 520 | `lychee dev main.lych`: runs a program and starts it anew when its files change |
 | commands/externs | 40 | Which functions of C libraries a program may call on the system it is built for |
 | commands/flash | 260 | `lychee flash`: builds a program for a chip and writes it into the one on a serial port; `build` and `run` for chips |
 | commands/fmt | 200 | `fmt`: files in the canonical layout, in place, and `fmt --check` for CI |
@@ -348,8 +348,8 @@ One line per file, from the first comment of each. [ARCHITECTURE.md](ARCHITECTUR
 | app | 100 | One project that is a server, a page and an app for phones |
 | app_accounts | 200 | Part of std/app: accounts with a name and a password, and the sessions of the devices |
 | app_files | 130 | Part of std/app: the page around a program, its look, and what makes it start without a network |
-| app_later | 130 | Part of std/app: changes that wait for a connection. app_later writes a change on the device and sends it when it can |
-| app_page | 560 | Part of std/app: the side of the page |
+| app_later | 180 | Part of std/app: changes that wait for a connection. app_later writes a change on the device and sends it when it can |
+| app_page | 580 | Part of std/app: the side of the page |
 | app_serve | 520 | Part of std/app: the side of the server: accounts, the files of the page, and the functions for it |
 | app_view | 100 | Part of std/app: what the user sees around the page of a program: the form for signing in, the head, and the words at the bottom |
 | app_wires | 20 | Part of std/app: the way to std/app.js, which the loader of a page with std/app has |

@@ -26,10 +26,12 @@ struct __AppLater {
 
 // The same function with the same arguments within this many milliseconds is a second tap.
 const __APP_TAP = 700
+// How long after a change was saved the page takes the data of the server as they are.
+const __APP_SETTLE = 1500
 
 // Does a change now, or when there is a connection again: the user can go on, also when the page is closed meanwhile.
 // `what` names it for him while it waits, and when the server refuses it later. For functions whose change still makes
-// sense then. The program shows it at once, if it likes, by changing its state itself.
+// sense then. app_ahead shows it at once.
 //	app_later("Add ${text}", () => shop.add(text)?)
 fn app_later(what str, f fn() !) {
 	p := __app()
@@ -50,7 +52,43 @@ fn app_later(what str, f fn() !) {
 	}
 	p.changes = x.no
 	append(p.later, x)
+	__app_ahead_one(p, x)
 	__app_later_send(p)
+}
+
+// What the changes of app_later do to the state of the page, as far as the page can tell, until the server has answered:
+// at once, and again after each answer of the server and each start of the page for as long as they wait. Before app_show.
+//	app_ahead[Shop](now => { now.tick = (id, done) => set(s, id, done) })
+fn app_ahead[T](changes fn(T)) {
+	// A function that the program leaves as it is only notes that it was called.
+	link := AppLink{}
+	mine := __app_make[T](link)
+	changes(mine)
+	__app().ahead = (f, args) => {
+		link.asked = false
+		c := __WireCall{args: __WireIn{data: args}, out: [], say: m => { }, room: wait => 0, left: {}}
+		__wire_run[T](f, __wire_table[T](mine)[f].f, c) catch e {
+			if !link.asked { app_say(e) }
+		}
+	}
+}
+
+fn __app_ahead_one(p __AppPage, x __AppLater) {
+	f := p.ahead or return
+	// From a page with other types, whose change may not fit any more.
+	if x.shape != p.shape { x = __app_later_turn(x, p.shape) catch e { return } }
+	f(x.f, x.args)
+}
+
+// The last answers of the server again, and on them what still waits.
+fn __app_replay(p __AppPage) {
+	if p.ahead == none { return }
+	for l in p.lives {
+		if a := l.last { __app_play(p.link, l.play, a) catch e { app_say(e) } }
+	}
+	for x in p.later {
+		if x.why == "" { __app_ahead_one(p, x) }
+	}
 }
 
 fn __app_later_key(p __AppPage, x __AppLater) str { return "later ${p.me.id} ${x.page} ${1000000000 + x.no}" }
@@ -126,7 +164,14 @@ fn __app_later_got(p __AppPage, no int, refused bool, r __WireIn) ! {
 	for x in p.later {
 		if x.why != "" { continue }
 		if x.no != no { fail "app: an answer to another change" }
-		if refused { __app_later_refuse(p, x, __wire_get_str(r)?) } else { __app_later_drop(p, x) }
+		if refused {
+			__app_later_refuse(p, x, __wire_get_str(r)?)
+			__app_replay(p)
+		} else {
+			__app_later_drop(p, x)
+			// The new data follow at once, unless the change made no difference to them.
+			after(__APP_SETTLE, () => __app_replay(p))
+		}
 		break
 	}
 	__app_later_send(p)
