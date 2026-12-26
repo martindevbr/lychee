@@ -124,7 +124,7 @@ It keeps honest code to its task, catches the package that suddenly wants more, 
 - **Functions of other languages** and calls with raw addresses can do anything. That is why they are a word of their own, `lib`: a package that has it can do everything, whatever else is listed.
 - **A program that is started** does what it likes. `run git` says which name is started, not what git does then, nor which file the system finds under that name.
 - **Names, not addresses.** `allow net api.example.com` trusts whoever answers for that name. An address behind it in your own network is not noticed.
-- **A link changed between the look and the use** by another program at the same moment, and hard links, which have no other name to compare.
+- **A link changed between the look and the use** by another program or another thread of this one at the same moment, and hard links, which have no other name to compare.
 - **What a package is given**: an open connection, a function, a path that the program then opens for it.
 - **What a package answers**: wrong results, a path that the program opens, or a text that the program goes on to run.
 - **An error in the compiler or the library.** Both are part of what is trusted.
