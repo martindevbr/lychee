@@ -60,6 +60,8 @@ Each part is a file of `docs/todo/`; open only the one you need.
 
 - 5.4 Waiting for the stop without polling (P3, S)
 - 5.5 Sharing large read-only data between threads (P3, M)
+- 5.7 Memory of parallel loops (P2, S)
+- 5.8 Parallel loops that stop early (P3, S)
 
 ### [6. Language](docs/todo/06-language.md)
 
@@ -103,8 +105,6 @@ Each part is a file of `docs/todo/`; open only the one you need.
 
 ### [13. Low level and interop](docs/todo/13-low-level-and-interop.md)
 
-- 13.1 Calling C libraries on Linux (P2, L)
-- 13.2 Producing libraries (P3, M)
 - 13.3 Raw memory for systems code (P3, M)
 
 ### [14. Data and other services](docs/todo/14-data-and-other-services.md)
@@ -128,7 +128,6 @@ Each part is a file of `docs/todo/`; open only the one you need.
 - 18.2 Larger matrices (P3, S)
 - 18.3 Equations: what is left (P3, S)
 - 18.4 Exact derivatives (P3, M)
-- 18.8 Parallel loops (P3, M)
 - 18.9 The same last digits of std/linalg everywhere (P3, S)
 
 ### [19. Security](docs/todo/19-security.md)

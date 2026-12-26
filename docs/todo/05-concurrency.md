@@ -7,3 +7,11 @@
 ## 5.5 Sharing large read-only data between threads (P3, M)
 
 **In short:** values cross threads only as copies, which is safe but costs time for big data. A frozen value could be shared, with an atomic count used only for frozen values. Large matrix work on many cores (item 18.2) would need it.
+
+## 5.7 Memory of parallel loops (P2, S)
+
+**In short:** a turn that sets its own element many times keeps every value until the loop ends: 2,000 turns that each set `xs[i]` 500 times to a text of 4 KB took 7,240 MB, a plain `for` 11. Only the value from before the loop has to wait. And one `xs[i] = ...` per turn takes more than old and new together: 646 MB against 199 for 100,000 texts of 2 KB.
+
+## 5.8 Parallel loops that stop early (P3, S)
+
+**In short:** `break` and `return` in a `parallel for`, for searches. The lowest turn has to win, so that the result does not depend on the machine.

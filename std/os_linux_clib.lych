@@ -219,6 +219,7 @@ fn __clib_thread(t int) bool {
 }
 
 fn __clib_thread_end(t int) {
+	if __has_started() && __outlive(t, false) { return }
 	__set_shared(t + 80, 0)
 	// FUTEX_WAKE
 	__syscall(202, t + 80, 1, 2147483647, 0, 0, 0)

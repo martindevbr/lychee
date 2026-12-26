@@ -88,13 +88,14 @@ fn _export(g native.Gen, name str, a native.Asm) {
 	native.xm_append(g, a)
 }
 
-fn al_is_stub(name str) bool { return contains(["__lib_state", "__lib_types", "__lib_apply", "__lib_gs", "__lib_gs_set", "__lib_ended", "__lib_signal", "__lib_chain", "__c_thread"], name) }
+fn al_is_stub(name str) bool { return contains(["__lib_state", "__lib_types", "__lib_apply", "__lib_gs", "__lib_gs_set", "__lib_ended", "__lib_forked", "__lib_signal", "__lib_chain", "__c_thread"], name) }
 
 // The machine code of one of the placeholders of std/os_lib.lych and std/os_linux_lib.lych; `state` is where the words
 // that all threads share are in the zeroed memory, `types` where the table of types is among the constants.
 fn al_stub(g native.Gen, name str, state int, types int) native.Asm {
 	a := native.asm()
 	if name == "__lib_ended" { return _from_c(g, g.p.cx.index["__lib_leave"], lower.Given{name: "", tys: [tree.TY_INT], ret: tree.TY_VOID, bad: 0}, 0, -1, 0) }
+	if name == "__lib_forked" { return _from_c(g, g.p.cx.index["__lib_child"], lower.Given{name: "", tys: [], ret: tree.TY_VOID, bad: 0}, 0, -1, 0) }
 	if name == "__lib_state" {
 		ac_zeros(a, 0, state)
 		an_ret(a)

@@ -98,3 +98,65 @@ test "they end when nobody wants them" {
 	assert threads() == 1
 	assert answers(child, 2) == ["19900", "19900"]
 }
+
+// Work of several kinds on threads that take each other's places, checked by what comes back. On ARM64 an answer that is
+// seen before the end of its thread would show here.
+struct Tree { n int  name str  kids []Tree  m map[str]int }
+
+struct Task { n int  kind int  out chan Tree }
+
+fn tree(n int, d int) Tree {
+	v := Tree{n: n, name: "v${n}", kids: [], m: {"k${n}": n}}
+	if d > 0 { for i in 0..3 { append(v.kids, tree(n + i, d - 1)) } }
+	return v
+}
+
+fn leaf(n int) Tree { return Tree{n: n, name: "", kids: [], m: {}} }
+
+fn count(v Tree) int {
+	t := v.n + len(v.name) + (v.m["k${v.n}"] or -1000)
+	for k in v.kids { t += count(k) }
+	return t
+}
+
+fn work(j Task) {
+	if j.kind == 0 { send(j.out, tree(j.n, 3)) }
+	if j.kind == 1 {
+		t := 0
+		for x in make([]int, 40000, j.n) { t += x }
+		send(j.out, leaf(t / 40000))
+	}
+	if j.kind == 2 {
+		e := attempt(() => endless(0)) catch e { len(e) }
+		send(j.out, leaf(int(e > 0) * j.n))
+	}
+	if j.kind == 3 {
+		for i in 0..3 { spawn(nothing, i) }
+		t := spawn(work, Task{n: j.n, kind: 0, out: j.out})
+		if j.n & 1 == 0 { wait(t) }
+	}
+}
+
+test "many rounds with pauses" {
+	x := 1
+	for r in 0..150 {
+		js := []
+		ts := []
+		x = (x * 1103515245 + 12345) & 0x7FFFFFFF
+		for i in 0..(x >> 10) % 24 + 1 {
+			x = (x * 1103515245 + 12345) & 0x7FFFFFFF
+			kind := (x >> 9) % 4
+			if kind == 2 && r % 8 != 0 { kind = 1 }
+			j := Task{n: r + i, kind: kind, out: make(chan Tree, 1)}
+			append(js, j)
+			t := spawn(work, j)
+			if i % 3 != 0 { append(ts, t) }
+		}
+		for j in js {
+			got := count(recv(j.out)?)
+			if j.kind == 0 || j.kind == 3 { assert got == count(tree(j.n, 3)) } else { assert got == j.n - 1000 }
+		}
+		for t in ts { wait(t) }
+		sleep((x >> 12) % 3)
+	}
+}
