@@ -55,6 +55,8 @@ global __http_limit int
 // For std/http_acme and std/ai: the time_ms() when a request must be over, and the most bytes it reads, or 0.
 global __http_until int
 global __http_most int
+// For std/http_try: whether bytes of a request went out since it set this to false.
+global __http_sent bool
 
 // Sets the time limit, in milliseconds, for connecting, for the headers of an answer, and for
 // each wait for data after them.
@@ -105,19 +107,35 @@ fn __hc_close(c HttpConn) {
 	__net_shut(c.net)
 }
 
+// Whether a request may arrive twice: by its method, or because the server knows it again by its key.
+fn __hc_repeats(method str, headers map[str]str) bool {
+	if method == "GET" || method == "HEAD" || method == "PUT" || method == "DELETE" || method == "OPTIONS" || method == "TRACE" { return true }
+	return trim(headers["idempotency-key"] or "") != ""
+}
+
 // An idle connection to the target from the pool, or a new one. A kept connection takes the time
-// limit of now, not the one it was opened with.
-fn __hc_take(t HttpTarget) !HttpConn {
+// limit of now, not the one it was opened with. When only a new one will do, the kept ones are closed: a server that
+// serves one connection after the other would wait for them.
+fn __hc_take(t HttpTarget, fresh bool) !HttpConn {
 	pool := __hc_pool()
-	for i, c in pool {
-		if c.port == t.port && c.net.secure == t.secure && c.net.host == t.host {
-			remove(pool, i)
-			if c.net.limit != __hc_limit() {
-				c.net.limit = __hc_limit()
-				__os_sock_timeout(c.net.sock, c.net.limit)
-			}
-			return c
+	i := 0
+	while i < len(pool) {
+		c := pool[i]
+		if c.port != t.port || c.net.secure != t.secure || c.net.host != t.host {
+			i += 1
+			continue
 		}
+		remove(pool, i)
+		// Whatever has come since the last answer belongs to no request of ours, and the end has come when it can be read.
+		if fresh || __tls_waits(c.net.tls) || __os_poll_fd(c.net.sock, false, 0) != 0 {
+			__hc_close(c)
+			continue
+		}
+		if c.net.limit != __hc_limit() {
+			c.net.limit = __hc_limit()
+			__os_sock_timeout(c.net.sock, c.net.limit)
+		}
+		return c
 	}
 	return __hc_connect(t)
 }
@@ -165,7 +183,7 @@ fn __hc_more(c HttpConn) int {
 
 // Fails when the method or a header could not be sent as it is: a line break in a value from
 // outside would start a header, or a request, of its own.
-fn __hc_check(method str, headers map[str]str) ! {
+fn __hc_check(method str, headers map[str]str, body str) ! {
 	for c in method {
 		if !__http_tchar(c) { fail "bad HTTP method" }
 	}
@@ -178,6 +196,10 @@ fn __hc_check(method str, headers map[str]str) ! {
 			if c == 13 || c == 10 || c == 0 { ok = false }
 		}
 		if !ok { fail "bad request header: a line break or a character that is not allowed" }
+		// The server would take the rest of the body for another request.
+		name := lower(k)
+		if name == "content-length" && trim(v) != str(len(body)) { fail "bad request header: Content-Length is ${trim(v)}, and the body has ${len(body)} bytes; leave the header out" }
+		if name == "transfer-encoding" { fail "bad request header: Transfer-Encoding; the body goes out whole, so leave the header out" }
 	}
 }
 
@@ -439,13 +461,16 @@ fn __hc_body(c HttpConn, host str) !str {
 // in res of the result.
 fn __hc_start(method str, t HttpTarget, headers map[str]str, body str) !HttpConn {
 	req := __hc_request(method, t, headers, body)
+	// The server may be closing a kept connection just now, and then nobody can tell whether the request arrived.
+	fresh := !__hc_repeats(method, headers)
 	attempt := 0
 	while true {
 		attempt += 1
-		c := __hc_take(t)?
+		c := __hc_take(t, fresh)?
 		reused := c.used > 0
 		// Sending may take as long as it goes on; the headers of the answer may not.
 		__net_until = 0
+		__http_sent = true
 		if !__net_puts(c.net, req) {
 			__hc_close(c)
 			if reused && attempt == 1 { continue }
@@ -516,7 +541,7 @@ const __HTTP_HARMLESS = " accept accept-charset accept-encoding accept-language 
 // A request and the answer to it after redirects, of which only the headers are read. hs, the
 // headers with names in lower case, loses what may not go to another server.
 fn __hc_follow(method str, url str, hs map[str]str, body str) !HttpConn {
-	__hc_check(method, hs)?
+	__hc_check(method, hs, body)?
 	t := __hc_parse(url)?
 	hops := 0
 	while true {

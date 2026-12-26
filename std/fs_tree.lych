@@ -137,6 +137,8 @@ fn __files(dir str, below str, out []str) ! {
 	for n in names {
 		name := path_join(below, n)
 		path := path_join(dir, name)
+		// Windows leaves out a dot or a space at the end of a path, and would open another file or none.
+		if __os_name() == "windows" && (ends_with(n, ".") || ends_with(n, " ")) { fail "cannot open ${path}: its name ends in a dot or a space" }
 		kind := __os_kind(path)
 		if kind == 2 { __files(dir, name, out)? } else if kind == 1 || (kind == 3 && __os_exists(path)) { append(out, name) }
 	}

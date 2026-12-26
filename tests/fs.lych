@@ -248,6 +248,13 @@ test "all files below a directory" {
 	if link("${d}/t/b.txt", "${d}/t/file-link", false) && link("${d}/gone", "${d}/t/broken", false) {
 		assert files_below("${d}/t")? == ["a-b", "a/deep/er/x", "a/z", "b.txt", "file-link", "Ü/ç"]
 	}
+	if windows() {
+		// Such a name can only be made and removed by its whole path in this form.
+		odd := "\\\\?\\" + replace(full_path("${d}/t")?, "/", "\\") + "\\twin."
+		run(["cmd", "/c", "mkdir", odd])?
+		if contains(list_dir("${d}/t")?, "twin.") { assert contains(error_of(files_below("${d}/t")) or "", "twin.: its name ends in a dot") }
+		run(["cmd", "/c", "rmdir", odd])?
+	}
 	for wrong in ["${d}/none", "${d}/t/b.txt", ""] { assert error_of(files_below(wrong)) != none }
 	delete_tree(d)?
 }

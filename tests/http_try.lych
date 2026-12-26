@@ -7,10 +7,8 @@ fn answers(port int, seen chan str, texts []str) {
 	server := http_listen(port) catch e { return }
 	while true {
 		conn := http_accept(server) catch e { return }
-		req := http_read(conn) catch e {
-			http_close(conn)
-			continue
-		}
+		// After an error http_read has closed the connection.
+		req := http_read(conn) or continue
 		if req.path == "/quit" {
 			http_send(conn, 200, "text/plain", "")
 			http_close(conn)
@@ -92,6 +90,67 @@ test "a POST is not repeated when the server may have done it" {
 	assert seen == ["POST /new x", "GET /order "]
 	// With a key it is like the others.
 	assert len(arrived(["", reply(500, "", ""), ok], base => has_status(201, 5, "POST", base, {"Idempotency-Key": "7"})?)?) == 3
+}
+
+// Answers on kept connections: each text in turn for one request, and "" closes without a word.
+fn keeps(port int, seen chan str, texts []str) {
+	server := http_listen(port) catch e { return }
+	while len(texts) > 0 {
+		conn := http_accept(server) catch e { return }
+		while len(texts) > 0 {
+			req := http_read(conn) or break
+			send(seen, "${req.method} ${req.path}")
+			text := texts[0]
+			remove(texts, 0)
+			if text == "" {
+				http_close(conn)
+				break
+			}
+			http_write(conn, text)
+			if len(texts) == 0 { http_close(conn) }
+		}
+	}
+	http_close(server)
+}
+
+test "the client itself never sends a POST or PATCH twice, at no hop" {
+	for method in ["POST", "PATCH"] {
+		for status in [301, 302, 307, 308] {
+			for key in ["", "7"] {
+				// A 301 makes a GET of a POST.
+				if method == "POST" && status < 303 { continue }
+				port := free_port()?
+				seen := make(chan str)
+				ok := reply(200, "", "yes")
+				t := spawn(keeps, port, seen, [ok, reply(status, "Location: /b\r\n", ""), "", ok])
+				sleep(50)
+				base := "http://127.0.0.1:${port}"
+				// Leaves a kept connection behind.
+				http_get(base + "/warm")?
+				lost := error_of(http_fetch(method, base + "/a", {"Idempotency-Key": key}, "x"))
+				if key == "" {
+					assert lost != none
+					http_get(base + "/last")?
+				} else {
+					assert lost == none
+				}
+				wait(t)
+				close(seen)
+				got := []
+				for x in seen { append(got, x) }
+				last := "GET /last"
+				if key != "" { last = "${method} /b" }
+				assert got == ["GET /warm", "${method} /a", "${method} /b", last]
+			}
+		}
+	}
+}
+
+test "an empty key is no key" {
+	lost := arrived(["", reply(200, "", "")], base => {
+		assert error_of(http_try(3, "POST", base, {"Idempotency-Key": " "}, "x")) != none
+	})?
+	assert len(lost) == 1
 }
 
 test "a POST goes on a new connection, and again when none could be opened" {

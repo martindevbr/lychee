@@ -16,64 +16,28 @@ fn http_try(tries int, method str, url str, headers map[str]str, body str) !Resp
 	method = upper(method)
 	n := 1
 	while true {
+		// The client takes from hs what does not follow a redirect: the key, when that leads to another server.
 		hs := make(map[str]str)
 		for k, v in headers { hs[lower(k)] = v }
-		// What is wrong with the request itself stays wrong.
-		__hc_check(method, hs)?
-		t := __hc_parse(url)?
-		once := !contains(["GET", "HEAD", "PUT", "DELETE", "OPTIONS", "TRACE"], method)
-		if once && !has(hs, "idempotency-key") {
-			__hc_alone(t) catch e {
-				if n >= tries || !__http_passes(e) { fail e }
-				__http_pause(n, -1)
-				n += 1
-				continue
-			}
-			hs["connection"] = "close"
-		}
+		once := !__hc_repeats(method, hs)
 		// Is gone when a redirect made a GET of it: then the server has done what was asked.
 		if once && !has(hs, "content-length") { hs["content-length"] = str(len(body)) }
-		r := __hc_fetched(method, url, hs, body) catch e {
-			// The key does not follow a redirect to another server.
-			if n >= tries || !__http_passes(e) || (once && !has(hs, "idempotency-key")) { fail e }
+		__http_sent = false
+		r := __hc_send(method, url, hs, body) catch e {
+			if n >= tries || !__http_passes(e) || (__http_sent && !__hc_repeats(method, hs)) { fail e }
 			__http_pause(n, -1)
 			n += 1
 			continue
 		}
 		asked := __http_told(r.headers)
 		again := contains([429, 500, 502, 503, 504], r.status)
-		if once && !has(hs, "idempotency-key") {
-			again = (r.status == 429 || r.status == 503) && asked >= 0 && has(hs, "content-length")
-		}
+		if once { again = again && has(hs, "content-length") }
+		if !__hc_repeats(method, hs) { again = again && (r.status == 429 || r.status == 503) && asked >= 0 }
 		if !again || n >= tries || asked > __HTTP_LONGEST { return r }
 		__http_pause(n, asked)
 		n += 1
 	}
 	fail "unreachable"
-}
-
-// Like __hc_fetch, with the headers of the caller, which show afterwards what a redirect took away.
-fn __hc_fetched(method str, url str, hs map[str]str, body str) !Response {
-	c := __hc_follow(method, url, hs, body)?
-	return __hc_whole(c, hs, c.net.host)
-}
-
-// Opens a connection that no request has used, for the next one to this place. On a kept one, which the server may just
-// be closing, nobody could tell whether the request arrived, and __hc_start would send it again.
-fn __hc_alone(t HttpTarget) ! {
-	key := "${t.secure} ${t.host} ${t.port}"
-	c := __hc_connect(t, key)?
-	pool := __hc_pool()
-	i := 0
-	while i < len(pool) {
-		if pool[i].key == key {
-			__hc_close(pool[i])
-			remove(pool, i)
-		} else {
-			i += 1
-		}
-	}
-	__hc_park(c)
 }
 
 // False for the errors that come again each time.
