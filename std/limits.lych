@@ -158,7 +158,10 @@ fn __lim_odd(path str) bool {
 
 fn __lim_form(path str) str {
 	if __os_name() != "windows" { return path }
-	return lower(replace(path, "\\", "/"))
+	p := lower(replace(path, "\\", "/"))
+	// __os_full has `\\?\` in front of a name that ends in a dot, and __os_handle_path has not.
+	if starts_with(p, "//?/") && len(p) > 5 && p[5] == ':' { return p[4..] }
+	return p
 }
 
 // con, nul, com1 and the like, which Windows takes for devices in any directory.
@@ -202,7 +205,7 @@ fn __lim_ours(real str) bool {
 
 // The time zones of the system, which std/time reads.
 fn __lim_zone(real str) bool {
-	return any(["/usr/share/zoneinfo", "/usr/lib/zoneinfo", "/usr/share/lib/zoneinfo", "/etc/zoneinfo", "/etc/localtime"], d => __lim_below(real, d))
+	return any(["/usr/share/zoneinfo", "/usr/lib/zoneinfo", "/usr/share/lib/zoneinfo", "/etc/zoneinfo", "/etc/localtime", "/private/var/db/timezone"], d => __lim_below(real, d))
 }
 
 // kind: "read", "write", or "look" for either of them.
@@ -248,6 +251,20 @@ fn __lim_open(path str, mode int) int {
 fn __lim_dir(path str) ?[]str {
 	if !__lim_path("read", path, true) { return none }
 	return __os_dir(path)
+}
+
+fn __lim_entries(path str, seen []int) ?[]str {
+	if !__lim_path("read", path, true) { return none }
+	return __os_entries(path, seen)
+}
+
+// Before the system looks where the path leads: that would say what is there, and reach another machine.
+fn __lim_target(path str, why []str) str {
+	if !__lim_path("write", path, true) {
+		append(why, __lim_error())
+		return path
+	}
+	return __os_target(path, why)
 }
 
 fn __lim_exists(path str) bool { return __lim_path("look", path, true) && __os_exists(path) }
@@ -331,6 +348,13 @@ fn __lim_rename(from, to str) int {
 	if !__lim_path("write", from, false) || !__lim_path("write", to, false) { return -1 }
 	if __os_kind(from) == 3 && !__lim_link(from) { return -1 }
 	return __os_rename(from, to)
+}
+
+// Where the system refuses to replace a file that is open, it writes to what the path leads to.
+fn __lim_swap(from, to str) int {
+	if !__lim_path("write", from, false) || !__lim_path("write", to, false) || !__lim_path("write", to, true) { return -1 }
+	if __os_kind(from) == 3 && !__lim_link(from) { return -1 }
+	return __os_swap(from, to)
 }
 
 fn __lim_place(from, to str) int {

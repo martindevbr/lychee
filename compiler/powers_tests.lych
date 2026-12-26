@@ -53,6 +53,14 @@ test "what a program can do" {
 	assert _can("import \"std/fs\"\nfn main() ! { println(read_file(\"in/\" + args()[0])?, read_file(\"in/../x\")?) }")? == ["read in", "read x"]
 }
 
+test "structs of C, their addresses, and terminals" {
+	point := "extern struct POINT { x, y i32 }\n"
+	assert _can("${point}extern \"user32.dll\" fn GetCursorPos(out p POINT) i32\nfn main() { println(GetCursorPos().p.x) }")? == ["lib user32.dll"]
+	for call in ["struct_put(4096, POINT{x: 1})", "println(struct_at[POINT](4096).x)"] { assert _can("${point}fn main() { ${call} }")? == ["lib *"] }
+	assert _can("import \"std/proc\"\nfn main() ! { proc_stop(pty_open([\"vi\", \"a\"], 80, 25, RunOptions{})?.proc, 0) }")? == ["run vi"]
+	assert _can("import \"std/fs\"\nfn main() ! { println(len(read_dir(\"a\")?)) }")? == ["read a"]
+}
+
 test "what cannot be followed is any target, not none" {
 	// A list that may have changed since it was written.
 	for change in ["remove(xs, 0)", "sort_by(xs, x => len(x))", "ys := xs\n\tys[0] = \"b\"", "twist(xs)", "xs[0] = \"b\"", "f := () => { xs[0] = \"b\" }\n\tf()", "h := Held{xs: xs}\n\th.xs[0] = \"b\"", "m := {\"k\": xs}\n\ttwist(m[\"k\"])", "c := make(chan []str, 1)\n\tsend(c, xs)\n\ttwist(recv(c) or [])", "ys := append(xs, \"c\")\n\tys[0] = \"b\""] {
@@ -225,6 +233,12 @@ fn main() ! {
 	out := \"out\" + args()[0][..0]
 	say(\"put\", put(out + \"/a\"))
 	say(\"replace\", (attempt(() => { replace_file(out + \"/a\", \"y\")?; return 1 }) or 0) == 1)
+	why := []
+	for p in [args()[0], \"//10.255.255.1/\" + args()[0]] { replace_file(p, \"y\") catch e { append(why, e) } }
+	say(\"replace out\", len(why) < 2 || !all(why, e => contains(e, \": not allowed\")) || time_ms() - t > 900)
+	say(\"list\", len(read_dir(\"data\") or []) == 3)
+	say(\"list out\", len(read_dir(args()[7][..5]) or []) > 0)
+	say(\"copy out\", (attempt(() => { copy_dir(args()[7][..5], out + \"/other\")?; return 1 }) or 0) == 1)
 	say(\"put data\", put(args()[0]))
 	say(\"put link\", put(out + \"/link/new\"))
 	say(\"put ..\", put(out + \"/../new\"))
@@ -264,7 +278,7 @@ fn _paths(dir str) ! {
 		if find_last(l, " ") > 0 { got[l[..find_last(l, " ")]] = l[find_last(l, " ") + 1..] }
 	}
 	// Linux goes through the link before `..`, Windows does not.
-	want := {"data/a": "yes", "./data//sub/../a": "yes", "data/sub/b": "yes", "in/a": "yes", "data/../other/s": "no", "data/link/s": "no", "data/link/../data/a": "yes", "other/s": "no", "data2": "no", "${dir}/data/a": "yes", "${dir}/other/s": "no", "parallel": "yes", "copy": "yes", "whoami": "yes", "proc": "yes", "unc": "no", "put": "yes", "replace": "yes", "put data": "no", "put link": "no", "put ..": "no", "move in": "no", "delete": "no", "tree": "no", "temp": "yes", "run": "no"}
+	want := {"data/a": "yes", "./data//sub/../a": "yes", "data/sub/b": "yes", "in/a": "yes", "data/../other/s": "no", "data/link/s": "no", "data/link/../data/a": "yes", "other/s": "no", "data2": "no", "${dir}/data/a": "yes", "${dir}/other/s": "no", "parallel": "yes", "copy": "yes", "whoami": "yes", "proc": "yes", "unc": "no", "put": "yes", "replace": "yes", "replace out": "no", "list": "yes", "list out": "no", "copy out": "no", "put data": "no", "put link": "no", "put ..": "no", "move in": "no", "delete": "no", "tree": "no", "temp": "yes", "run": "no"}
 	if os_name() == "windows" { want["data/link/../data/a"] = "no" }
 	for k, v in want {
 		if (got[k] or "nothing") != v { fail "${k}: ${got[k] or "nothing"}, not ${v}\n${r.err}" }
