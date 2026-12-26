@@ -55,7 +55,7 @@ One line per file, from the first comment of each. [ARCHITECTURE.md](ARCHITECTUR
 | back/regalloc_live | 210 | Which virtual registers are live where: per block as sets of bits, and per register as the ranges of positions between its writes and the reads that need them |
 | back/texts | 200 | Constant texts that end the output of a program are written at once, by one call of the system, so that the buffer and the heap under it are not used |
 | back/twins | 170 | The second copy of the code that the helpers of a `parallel for` run (std/prelude_parallel.lych) |
-| beside_tests | 210 | Tests of the decision which sites may answer several requests at the same time (check/beside.lych): lychee test compiler/beside_tests.lych |
+| beside_tests | 220 | Tests of the decision which sites may answer several requests at the same time (check/beside.lych): lychee test compiler/beside_tests.lych |
 | check/apart | 580 | Whether the turns of a `parallel for` may run at the same time: nothing that one turn changes may be seen by another. parallel_body.lych has looked at the ... |
 | check/apart_facts | 90 | Whether the lists of apart_says.lych tell the truth about the library: what they say of a function is worked out here from its body, down to the raw memory |
 | check/apart_flow | 90 | Where the values of a function come from, for apart.lych |
@@ -72,7 +72,7 @@ One line per file, from the first comment of each. [ARCHITECTURE.md](ARCHITECTUR
 | check/hints | 210 | What to write in place of a slip that the checker finds: lists joined with `+`, a byte compared with a text, one list n times, `match` on a number, and a ... |
 | check/json | 580 | Calls with type arguments written, and the JSON and database conversions made for each type |
 | check/key_types | 240 | Which types can be the key of a map, and the functions of the library that are written for each form of a key |
-| check/keyed | 480 | Maps whose keys are structs, enums, bools or bytes: their operations become calls of the functions that key_types.lych writes for each form of a key |
+| check/keyed | 510 | Maps whose keys are structs, enums, bools or bytes: their operations become calls of the functions that key_types.lych writes for each form of a key |
 | check/keys | 30 | Checks the key that sort_by orders by |
 | check/map_literal | 100 | Map literals: the types of their keys and values, and the literals whose values have several types, which are JSON values |
 | check/markup | 290 | The text of html("...") of std/ui: which elements it has, whether they are closed, and where each value stands. std/ui.lych says what a shape is |
