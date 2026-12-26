@@ -14,6 +14,7 @@ import "check"
 import "load"
 import "lower"
 import "native"
+import "proved"
 import "syntax"
 import "x64"
 
@@ -25,11 +26,14 @@ fn _build(path str, linux bool) !str {
 	diags := r.diags
 	if len(diags) == 0 {
 		load.prepare(r.prog, mode, true)
+		proved.mark(r.prog, mode)
 		out := check.check(r.prog)
 		diags = out.diags
 		if len(diags) == 0 {
 			cx := lower.new(out.prog)
-			g := x64.generate(back.optimize(cx, lower.program(cx), linux), false)
+			p := back.optimize(cx, lower.program(cx), linux)
+			proved.fill(p, true)
+			g := x64.generate(p, false)
 			if linux { return str(native.el_build(g.out)) }
 			return str(native.pe_build(g.out))
 		}

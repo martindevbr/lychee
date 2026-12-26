@@ -20,12 +20,12 @@ struct Outline {
 	pieces []syntax.Piece
 }
 
-// The parts of this compiler that decide what the data says.
-fn _print_of(prog check.Program) int {
+// A number for the sources of some packages of the compiler that a program is.
+fn print_of(prog check.Program, parts []str) int {
 	names := {}
 	for i, f in prog.files {
 		path := replace(f, "\\", "/")
-		for part in ["syntax", "check", "tree", "load", "paths"] {
+		for part in parts {
 			at := find(path, "compiler/${part}/")
 			if at >= 0 && ends_with(path, ".lych") { names[path[at..]] = i }
 		}
@@ -52,7 +52,8 @@ fn prepare(prog check.Program, mode int, same bool) {
 		if ends_with(path, "compiler/lyc.lych") || ends_with(path, "compiler/prepared_tests.lych") { wanted = true }
 	}
 	if at < 0 || !wanted { return }
-	print := _print_of(prog)
+	// These decide what the data says.
+	print := print_of(prog, ["syntax", "check", "tree", "load", "paths"])
 	data := library_data()
 	dir := paths.dir(prog.files[at])
 	if !same && (len(data) < PP_TEXTS || check.rd_u32(data, PP_PRINT) | (check.rd_u32(data, PP_PRINT + 4) << 32) != print) {

@@ -1,0 +1,67 @@
+// Copies between threads of values with many types: each struct, enum and variant is found by its place in the layouts
+// (compiler/lower/layouts.lych, std/prelude_copies.lych).
+
+enum Shape {
+	Empty
+	Dot(int)
+	Line(Point, Point)
+	Named(str, ?Shape)
+	Many([]Shape)
+	Table(map[str]Shape)
+	Both(Pair[int, Shape], Pair[str, float])
+	Last
+}
+
+struct Point { x int  y int }
+
+struct Pair[A, B] { a A  b B }
+
+struct Nothing { }
+
+struct Tree {
+	left ?Tree
+	right ?Tree
+	shape Shape
+	raw []byte
+	flags []bool
+	none Nothing
+	pairs []Pair[Point, ?Tree]
+}
+
+fn _shapes() []Shape {
+	p := Point{x: -1, y: 9000000000}
+	return [Empty, Dot(7), Line(p, Point{x: 3}), Named("", none), Named("outer", Named("inner", Last)), Many([]), Many([Last, Dot(-5), Many([Empty])]), Table({}), Table({"a": Last, "": Line(p, p)}), Both(Pair[int, Shape]{a: 4, b: Named("n", Empty)}, Pair[str, float]{a: "t", b: 0.5}), Last]
+}
+
+fn _tree(depth int) Tree {
+	xs := _shapes()
+	t := Tree{shape: xs[depth % len(xs)], raw: bytes("raw ${depth}"), flags: [depth % 2 == 0, true], none: Nothing{}, pairs: []}
+	if depth > 0 {
+		t.left = _tree(depth - 1)
+		if depth % 3 == 0 { t.right = _tree(depth / 2) }
+		append(t.pairs, Pair[Point, ?Tree]{a: Point{x: depth, y: 1}, b: _tree(depth / 3)}, Pair[Point, ?Tree]{a: Point{}, b: none})
+	}
+	return t
+}
+
+fn _echo(asks chan Tree, answers chan Tree, shapes chan []Shape) {
+	for t in asks {
+		send(shapes, _shapes())
+		send(answers, t)
+	}
+	close(answers)
+}
+
+test "every variant and every nesting comes back" {
+	asks := make(chan Tree)
+	answers := make(chan Tree)
+	shapes := make(chan []Shape)
+	h := spawn(_echo, asks, answers, shapes)
+	for d in 0..14 { send(asks, _tree(d)) }
+	close(asks)
+	for d in 0..14 {
+		assert recv(answers)? == _tree(d)
+		assert recv(shapes)? == _shapes()
+	}
+	wait(h)
+}

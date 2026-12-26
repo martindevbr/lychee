@@ -34,6 +34,8 @@ struct Prog {
 	// Functions that helpers of a `parallel for` run (twins.lych), and the one among them that frees an object.
 	twins []int
 	free_twin int
+	// the names of the comparisons of loops that found nothing wrong (opt.Check)
+	passed []str
 }
 
 const COPY = 0
@@ -82,6 +84,7 @@ fn optimize(cx lower.Cx, lowered []?ir.Func, linux bool) Prog {
 	if o.check.on && !o.check.says && !contains(off, "threads") && cpus() > 1 { o.check.judges = proof.judges(min(cpus() - 1, 4)) }
 	plain_judge(p)
 	opt.run_noted(p.funcs, o, p.copies)
+	p.passed = o.check.passed
 	count_twins(p)
 	keep(p, roots, o)
 	// Without globals there is no block of them to set up.
