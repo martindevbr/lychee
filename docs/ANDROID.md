@@ -27,15 +27,17 @@ app files page                    a directory that goes into the app; index.html
 app server https://example.com    the server of a page of std/app
 app allow internet                may ask other servers
 app allow notifications           may show notifications, with [std/notify](modules/notify.md), when the user agrees
+app allow peers                   speaks to servers whose certificate a person has accepted, with [std/peer](modules/peer.md)
 ```
 
-Without the two lines `app allow` an app has no permission at all.
+Without the lines `app allow` an app has no permission at all.
 
 - **Files.** Only the directory that `app files` names goes into the app, with all below it. Names that begin with a dot, and `.key`, `.pem`, `.p12`, `.pfx`, `.jks`, `.keystore` and `.ppk`, stay out, and so does every file with a private key in it as PEM text, whatever its name, and the key of the app itself; the build says which. It does not know a key in another form, such as DER. A link may lead to a file of the same directory, not out of it. Everybody who has an app can read all that is in it: put no passwords there.
 - **A page of your own** needs `<div id="app"></div><script src="notes.js"></script>` and a line `<meta name="viewport" content="width=device-width, initial-scale=1">`. The page that Lychee writes in its place has a strict Content-Security-Policy. Write `prefers-color-scheme` rules for the night, which the phone sets. With `std/js` that allows `new Function`.
 - **Other places.** `request("GET", "data.json", ...)` reads a file of the app. A server elsewhere needs `app allow internet`, https, and an answer that allows other origins (`Access-Control-Allow-Origin: https://app.lychee.invalid`). A link to another site opens in the browser.
 - **Files and pictures.** `<input type='file'>` opens the choice of files of the phone; with `accept='image/*'` or `video/*` it offers the camera too, and with `capture` the camera at once. That needs no permission. `js_ask("box.files.0.text", [], r => ...)` reads what was chosen in the field with the id `box`; ask `box.files.length` before, because who leaves without a choice empties the field. When the phone needs the memory while the camera is open, it may end the app: the page begins anew then, without the picture. With endings in `accept`, as `.csv`, all files are shown.
 - **A server of its own** ([std/app](modules/app.md)). With `app server` the page stands at the address of the server: the app answers for the files that it has, and the server for all others, with its cookies. `lychee dev` writes `dev.apk`, the same app for `http://localhost`, to try it on a phone at the cable.
+- **What stays on the phone.** Nothing of an app goes into a backup or to a new phone: not its storage, and not the sessions with a server.
 - **What it keeps.** `localStorage` stays when the app is closed and updated, and goes when it is removed. It is not part of the backup of the phone.
 
 ## The key

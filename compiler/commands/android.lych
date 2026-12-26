@@ -113,6 +113,7 @@ fn app(path str, module []byte, store bool, report []str) ![]byte {
 		taken.files["index.html"] = android.page(a, "${name}.js", contains(str(module), "\x06lychee\x03run"))
 	}
 	if !a.notes && contains(str(module), "lychee:note") { append(report, "it uses std/notify, which does nothing without `app allow notifications` in lychee.mod") }
+	if !a.peers && contains(str(module), "lychee:peer") { append(report, "it uses std/peer, which reaches nobody without `app allow peers` in lychee.mod") }
 	icon := ""
 	if a.icon != "" {
 		icon = read_file(paths.px_join(root, a.icon)) catch e { fail "cannot read the icon ${a.icon}: ${last_error()}" }
@@ -164,7 +165,8 @@ fn dev_app(path str, port int) !str {
 
 fn may(a android.App) str {
 	out := []
-	if a.server != "" { append(out, "talks to ${a.server}") } else if a.internet { append(out, "may use the internet") }
+	if a.server != "" { append(out, "talks to ${a.server}") } else if a.internet && !a.peers { append(out, "may use the internet") }
+	if a.peers { append(out, "talks to servers that the user accepts") }
 	if a.notes { append(out, "may notify when the user agrees") }
 	if len(out) == 0 { return "no permissions" }
 	return join(out, ", ")

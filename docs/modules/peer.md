@@ -1,0 +1,29 @@
+# std/peer
+
+Servers with a certificate that no authority has signed, for an app for Android ([ANDROID.md](../ANDROID.md)): a program on the computer at home, a device in the same network. A person accepts the certificate once, and from then on the app speaks to a server that shows this certificate and to no other. `lychee.mod` needs the line `app allow peers`.
+
+```
+import "std/peer"
+
+peer_look(url, wait int, f fn(Peer))                    the print of the server's certificate; sends no request
+peer_ask(url, print, a PeerAsk, f fn(Peer))             a request to the server with this print
+peer_open(url, print, f fn(Peer))                       its page in the place of the app's own; f hears when it has ended
+peer_close()                                            ends that page
+peer_print(text) str                                    a print as people write it, as 64 digits; "" when it is none
+
+struct Peer { ok bool  status int  print str  body str }
+struct PeerAsk { method str  headers map[str]str  body str  wait int }
+```
+
+```
+peer_look("https://192.168.0.9:8443", 5000, p => { s.shown = p.print })
+// The person compares s.shown with what the computer shows on its own screen, and says yes.
+peer_ask("https://192.168.0.9:8443/list", s.shown, PeerAsk{}, p => { if p.ok { s.list = p.body } })
+```
+
+- **The print** is the SHA-256 of the certificate. It is compared inside the handshake of TLS, before a byte of the request leaves, and anew for every request. The name in the certificate, its dates and who signed it do not count. An empty print is refused.
+- **Show it, and let a person compare.** `peer_look` tells who answers, not whether that is the right one: somebody in the same network can answer too. The server has to show its print where only its owner sees it, on its own screen or as a QR code.
+- **Answers.** Without an answer `status` is 0 and `body` says why; `print` is what the server showed, also when it was refused, so the app can say that the certificate has changed. A redirect is given as it is, no cookies go along, and an answer of more than 8 MB fails. `wait` is in milliseconds, for the connection and for each piece of the answer; 0 stands for 20 seconds. Answers are UTF-8 text. The server need not allow other origins.
+- **The page of a server.** `peer_open` puts it over the page of the app, which stays alive. It has its own storage and cookies, which the app cannot read and which stay for the next time, and it cannot read those of the app or ask the app for anything. All that it loads has to come from the same server: requests to others are refused, and links to others open in the browser. Back goes back in it, and from its first page to the app.
+- **Nobody else is trusted.** Such an app trusts no authority, so it does not go together with `app allow internet`. The server of `app server` is reached as always.
+- **Elsewhere,** in a page of the web and in an app without the line, every answer has the status 0 and says so.

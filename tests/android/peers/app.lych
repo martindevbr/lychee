@@ -1,0 +1,58 @@
+// The app that tests/tools/android_peers.lych puts on an emulator: it speaks to a server with a certificate of its own,
+// tests/android/peers/server.lych, and says in the log what it sees.
+import "std/peer"
+import "std/ui"
+
+// the computer of the emulator
+const HERE = "https://10.0.2.2:8443"
+const WRONG = "0000000000000000000000000000000000000000000000000000000000000000"
+
+struct State { print str }
+
+fn say(text str) { js_call("console.log", ["TRIAL ${text}"]) }
+
+fn view(s State) Html {
+	return html("<h1>Peers</h1><p><button onclick=${() => ask(s)}>Again</button> <button onclick=${() => open(s, HERE, s.print)}>Open</button>
+		<button onclick=${() => open(s, HERE, WRONG)}>Open wrong</button></p>")
+}
+
+fn short(p Peer) str {
+	if p.ok || p.status > 0 { return "${p.status} ${p.body}" }
+	if contains(p.body, "another certificate") { return "0 another certificate" }
+	return "0 ${p.body}"
+}
+
+fn ask(s State) {
+	peer_ask("${HERE}/echo", s.print, PeerAsk{method: "POST", headers: {"X-Trial": "one; ü"}, body: "two\n\"ü\""}, p => say("again ${short(p)}"))
+}
+
+fn open(s State, url str, print str) {
+	peer_open(url, print, p => say("ended ${short(p)}"))
+}
+
+fn main() {
+	s := State{}
+	mount("#app", () => view(s))
+	kept := js_call("localStorage.getItem", ["print"])
+	if len(kept) == 64 {
+		s.print = kept
+		say("kept")
+		return
+	}
+	peer_look(HERE, 20000, p => {
+		s.print = p.print
+		js_call("localStorage.setItem", ["print", p.print])
+		say("look ${p.status} ${p.print}")
+		peer_ask("${HERE}/echo", p.print, PeerAsk{method: "POST", headers: {"X-Trial": "one"}, body: "two; \"ü\""}, r => say("ask ${short(r)}"))
+		peer_ask("${HERE}/moved", p.print, PeerAsk{}, r => say("moved ${short(r)}"))
+		peer_ask("${HERE}/secret", WRONG, PeerAsk{}, r => say("wrong ${short(r)} ${r.print == p.print}"))
+		peer_ask("${HERE}/secret", "", PeerAsk{}, r => say("empty ${short(r)}"))
+	})
+	// A server with a certificate that every phone trusts, and this app does not.
+	peer_look("https://www.google.com/", 20000, p => {
+		say("far look ${p.status} ${len(p.print)}")
+		peer_ask("https://www.google.com/generate_204", p.print, PeerAsk{}, r => say("far ask ${r.status}"))
+		peer_ask("https://www.google.com/generate_204", WRONG, PeerAsk{}, r => say("far wrong ${short(r)}"))
+		after(3000, () => say("far picture ${js_call("far.complete", [])} ${js_call("far.naturalWidth", [])}"))
+	})
+}
