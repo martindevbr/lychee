@@ -176,6 +176,7 @@ struct HttpJob {
 }
 
 fn __http_run(j HttpJob) int {
+	__http_unsaid()
 	j.resp = __http_call(j.w, j.state, j.req) catch e {
 		j.failed = __http_why(e)
 		Response{status: 0}
@@ -224,8 +225,12 @@ fn __http_why(e str) str {
 	return e
 }
 
-// The answer when the handler fails: what went wrong goes to stderr, not to the visitor.
+// The answer when the handler fails: what went wrong goes to stderr, not to the visitor, unless it is of http_error.
 fn __http_failed(req Request, why str) Response {
+	if r := __http_refused(req, why) {
+		if r.status >= 500 { __eprint("http_serve: ${req.method} ${req.path}: ${why}\n") }
+		return r
+	}
 	__eprint("http_serve: ${req.method} ${req.path}: ${why}\n")
 	return __dev_failed(why)
 }

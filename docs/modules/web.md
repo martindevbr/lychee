@@ -77,8 +77,10 @@ struct Upload { name str, type str, size int, data str, path str, field str, is_
 - the method is not GET, HEAD, OPTIONS or TRACE and the path does not start with one of `no_csrf`, and the request comes from another site (`Sec-Fetch-Site: cross-site`, or an `Origin` that is `null` or not the `Host` or `X-Forwarded-Host`), or it lacks the session's CSRF token in the form field `csrf` or the header `X-CSRF-Token`: 403.
 
 ```
-web_form[T](c Ctx) !T      the form fields as a struct: s := web_form[Signup](c)?
+web_form[T](c Ctx) !T      the form fields, or a JSON body, as a struct: s := web_form[Signup](c)?
 ```
+
+What does not fit answers 400 with `{"error": "field \"age\": expected int, found \"x\""}`, or the same as plain text to a browser that opens a page; `http_query[T](c.req)?` does it for the query, and `fail http_error(404, "no such note")` answers any status from any function below the handler.
 
 `web_form` follows the rules of `form_decode` in std/json: numbers and bools are read from the text (`on`, `1`, `yes` and `true` are true), fields left out are zero, and fields that the struct does not have, such as `csrf`, are skipped. An empty input for a number gives 0 in an `int` field and `none` in a `?int` field, so `age ?int` tells "not filled in" from 0; the same holds for `?float`, `?byte` and `?bool`.
 

@@ -1,0 +1,93 @@
+// Typed bodies and queries, and errors with a status: http_body, http_query, http_error.
+import "std/web"
+
+struct Note { title str  stars int  done ?bool  tags []str }
+
+struct Search { word str  page ?int }
+
+fn handle(req Request, w Web) !Response {
+	c := web(req, w)
+	if r := c.stop { return r }
+	if route(c, "POST", "/notes") {
+		n := http_body[Note](req)?
+		return web_json(c, 201, json_encode(n))
+	}
+	if route(c, "GET", "/search") {
+		q := http_query[Search](req)?
+		return web_text(c, 200, "${q.word} ${q.page or 1}")
+	}
+	if route(c, "POST", "/form") {
+		n := web_form[Note](c)?
+		return web_text(c, 200, "${n.title} ${n.stars}")
+	}
+	if route(c, "GET", "/caught") {
+		text := _find() catch e { e }
+		if text != "no such note" { return web_text(c, 200, "wrong") }
+		fail "the disk is full"
+	}
+	if route(c, "GET", "/busy") { fail http_error(503, "come back later") }
+	_find()?
+	return web_text(c, 200, "")
+}
+
+fn _find() !str { fail http_error(404, "no such note") }
+
+fn _ask(method str, path str, type str, body str) str {
+	w := Web{key: bytes("0123456789abcdef0123456789abcdef"), no_csrf: ["/"]}
+	g := guest(handle, w, w)
+	r := guest_send(g, Request{method: method, path: path, body: body, headers: {"content-type": type}})
+	return "${r.status} ${r.body}"
+}
+
+test "a body as a struct" {
+	js := "application/json"
+	assert _ask("POST", "/notes", js, "{\"title\":\"a\",\"stars\":2,\"tags\":[\"x\"]}") == "201 {\"title\":\"a\",\"stars\":2,\"done\":null,\"tags\":[\"x\"]}"
+	assert _ask("POST", "/notes", js, "{\"title\":\"a\",\"stars\":\"2\",\"tags\":[]}") == "400 {\"error\":\"field \\\"stars\\\": expected int, found string\"}"
+	assert _ask("POST", "/notes", js, "{\"title\":\"a\",\"tags\":[]}") == "400 {\"error\":\"field \\\"stars\\\": missing\"}"
+	assert starts_with(_ask("POST", "/notes", js, "{\"title\":"), "400 {\"error\":")
+	assert starts_with(_ask("POST", "/notes", js, ""), "400 {\"error\":")
+	form := "application/x-www-form-urlencoded"
+	assert starts_with(_ask("POST", "/notes", form, "title=a+b&stars=3&done=on"), "201 {\"title\":\"a b\",\"stars\":3,\"done\":true")
+	// as curl -d sends it
+	assert starts_with(_ask("POST", "/notes", form, " {\"title\":\"a\",\"stars\":2,\"tags\":[]}"), "201 {\"title\":\"a\"")
+}
+
+test "a query as a struct" {
+	assert _ask("GET", "/search?word=a%20b&page=3", "", "") == "200 a b 3"
+	assert _ask("GET", "/search", "", "") == "200  1"
+	assert _ask("GET", "/search?page=x", "", "") == "400 {\"error\":\"field \\\"page\\\": expected int, found \\\"x\\\"\"}"
+}
+
+test "web_form reads forms and JSON" {
+	assert _ask("POST", "/form", "application/x-www-form-urlencoded", "title=a&stars=3") == "200 a 3"
+	assert _ask("POST", "/form", "application/json", "{\"title\":\"b\",\"stars\":4,\"tags\":[]}") == "200 b 4"
+	assert starts_with(_ask("POST", "/form", "application/x-www-form-urlencoded", "title=a&stars=many"), "400 {\"error\":\"field \\\"stars\\\"")
+}
+
+test "errors with a status" {
+	assert _ask("GET", "/other", "", "") == "404 {\"error\":\"no such note\"}"
+	assert _ask("GET", "/busy", "", "") == "503 {\"error\":\"come back later\"}"
+	// one that was caught says nothing about the next, and a text of the system stays inside
+	assert _ask("GET", "/caught", "", "") == "500 internal server error\n"
+}
+
+test "a browser gets text" {
+	w := Web{key: bytes("0123456789abcdef0123456789abcdef")}
+	r := guest_send(guest(handle, w, w), Request{method: "GET", path: "/x", headers: {"accept": "text/html,*/*"}})
+	assert r.status == 404 && r.body == "no such note\n" && !contains(r.type, "json")
+}
+
+fn _serve(s int) { http_serve(s, fn(req Request) !Response { return Response{status: 200, body: http_body[Note](req)?.title} }) catch e { println(e) } }
+
+test "over the network, one request after the other" {
+	s := http_open("127.0.0.1", 0)?
+	t := spawn(_serve, s)
+	url := "http://127.0.0.1:${http_port_of(s)}/"
+	for i in 0..3 {
+		bad := http_post(url, "application/json", "{\"title\":${i}}")?
+		assert bad.status == 400 && contains(bad.body, "field \\\"title\\\": expected str, found number ${i}")
+		assert http_post(url, "application/json", "{\"title\":\"t${i}\",\"stars\":1,\"tags\":[]}")?.body == "t${i}"
+	}
+	http_shutdown(s)
+	wait(t)
+}
