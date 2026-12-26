@@ -5,6 +5,7 @@
 // a DevKitC-1, shows a green light at 21 and 48, and asks the keyboard of the Cardputer ADV over I2C at 8 and 9. It never
 // touches the pins of the SD card (12, 14, 39, 40).
 // In the simulator lines 3, 5, 6, 9 and 12 say FAIL: it has no edges above pin 31, no PWM and no time for SPI.
+// If the board no longer answers: docs/EMBEDDED.md, "A board that no longer answers".
 // One line needs a hand: when it says so, pin 1 touches GND within 15 seconds. Without that it says "not tried".
 
 import "std/bus"
@@ -35,6 +36,7 @@ const NAMES = [
 	"the watchdog starts the program anew, and woke_by() knows",
 	"deep_sleep(2000) lasts 2 seconds, and woke_by() says timer",
 	"deep_sleep_pin: pin 1 at GND wakes, and woke_by() says pin",
+	"light_sleep(500) after a deep sleep comes back, with the watchdog still on",
 ]
 
 struct Count { a int  b int  c int }
@@ -284,6 +286,19 @@ fn light() {
 	report(12, passed >= 495 && passed <= 530 && near(ticks, 68000 * passed / 500, 15) && near(b, a, 5), "time_ms says ${passed}, the slow clock ${ticks} ticks, work took ${a} and ${b} us")
 }
 
+// The deep sleep before it has left registers behind that would turn this one into a deep sleep too. When that happens,
+// the program starts anew in step 4.
+fn light_again() {
+	step(4)
+	t := time_ms()
+	watchdog(3000)
+	light_sleep(500)
+	passed := time_ms() - t
+	on := reg_read(0x6001F048) >> 31 == 1
+	watchdog(0)
+	report(16, passed >= 495 && passed <= 530 && on, "time_ms says ${passed}, the watchdog is on: ${on}")
+}
+
 fn summary() {
 	c := Count{}
 	on_button(0, () => {
@@ -335,6 +350,8 @@ fn main() {
 		deep_sleep_pin(1, false, 15000)
 	}
 	if n == 3 && why == "pin" { report(15, true, why) }
+	if n == 3 { light_again() }
+	if n == 4 { report(16, false, "it started anew: ${why}") }
 	reg_write(STEP, 0)
 	summary()
 }

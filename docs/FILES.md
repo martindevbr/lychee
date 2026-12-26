@@ -90,11 +90,11 @@ One line per file, from the first comment of each. [ARCHITECTURE.md](ARCHITECTUR
 | check/wire_kept | 200 | The types of an interface of std/wire as a text, and the versions of it that were released: a file beside the source, `files.wire` for files.lych, which ... |
 | check_cases | 1020 | Erroneous programs for check_tests.lych, each checked as t.lych, and the standard modules checked as user files |
 | check_tests | 330 | Tests of the type checker written in Lychee |
-| chip_sim/riscv | 580 | A simulator of the ESP32-C3 for tests: its processor (RV32IMC), its memories, and the few devices that std/os_chip.lych and std/chip.lych use |
+| chip_sim/riscv | 610 | A simulator of the ESP32-C3 for tests: its processor (RV32IMC), its memories, and the few devices that std/os_chip.lych and std/chip.lych use |
 | chip_sim/riscv_bus | 120 | What hangs on the pins of the simulated chips, for tests of std/chip: a device with 256 registers on I2C (pins 8 and 9, address 0x50), and an SPI bus that ... |
 | chip_sim/riscv_decode | 220 | Decodes instructions of RV32IMC, for the simulator |
-| chip_sim/sleep | 90 | Sleep on both simulated chips: the clock that goes on, deep sleep with what wakes from it, light sleep |
-| chip_sim/xtensa | 430 | A simulator of the ESP32-S3 for tests without a board: one processor (the instructions of xtensa_decode.lych), its memories, and the devices of riscv.lych |
+| chip_sim/sleep | 130 | Sleep on both simulated chips: the clock that goes on, deep sleep with what wakes from it, light sleep |
+| chip_sim/xtensa | 410 | A simulator of the ESP32-S3 for tests without a board: one processor (the instructions of xtensa_decode.lych), its memories, and the devices of riscv.lych |
 | chip_sim/xtensa_decode | 300 | Decodes instructions of Xtensa LX7, for the simulator |
 | chip_stack_tests | 90 | How much stack the heap of a chip asks for before it changes anything (std/os_chip_heap.lych) was measured, and a change of the compiler can make its ... |
 | commands/ask | 60 | The commands `context` and `edit`: what a change needs to know, and the change, by name |
@@ -126,7 +126,7 @@ One line per file, from the first comment of each. [ARCHITECTURE.md](ARCHITECTUR
 | dev/files | 80 | The site of a program with std/ui that has no server of its own: the files beside it |
 | dev/front | 300 | The front of `lychee dev`: it has the ports that the program asks for, for as long as `lychee dev` runs, and passes each request on to the program, which ... |
 | dev/watch | 100 | What `lychee dev` watches: the files of the program, and below its directory those that a page is made of |
-| events_tests | 260 | Handlers for pins and times on the simulated chips: on_pin, on_button, every, after (std/chip.lych), and the machine code of their interrupt ... |
+| events_tests | 290 | Handlers for pins and times on the simulated chips: on_pin, on_button, every, after (std/chip.lych), and the machine code of their interrupt ... |
 | hardware/boards | 70 | What a chip and the boards with it have: which pins there are and what holds them |
 | hardware/deaf | 80 | Loops that never wait, in a program with handlers for pins and times |
 | hardware/hardware | 260 | What a program for a chip does with pins, buses and memory, held against what the chip and its board have. docs/EMBEDDED.md, "What the compiler checks" |
@@ -308,10 +308,10 @@ One line per file, from the first comment of each. [ARCHITECTURE.md](ARCHITECTUR
 | x64/x64 | 320 | Intermediate form to x86-64 machine code, the same for Windows and Linux |
 | xt_tests | 470 | Tests of the Xtensa back end for the ESP32-S3, and of its simulator |
 | xtensa/emit | 530 | Machine code of one Xtensa function: frame, moves around calls, constants, and jumps of the right size |
-| xtensa/enc | 300 | Encodes instructions of Xtensa LX7, the processor of the ESP32-S3: 3 bytes, or 2 where a short form exists |
+| xtensa/enc | 290 | Encodes instructions of Xtensa LX7, the processor of the ESP32-S3: 3 bytes, or 2 where a short form exists |
 | xtensa/image | 40 | The file format that the boot code of the ESP32-S3 loads into RAM, from the serial port or from the start of the flash memory |
 | xtensa/legal | 360 | From the instructions that RISC-V and Xtensa share to those that Xtensa has: carries, constants, comparisons, addresses |
-| xtensa/stubs | 330 | Machine code for the ESP32-S3 that is not a function of the program: start, exceptions, and the primitives of std/os_chip*.lych |
+| xtensa/stubs | 280 | Machine code for the ESP32-S3 that is not a function of the program: start, exceptions, and the primitives of std/os_chip*.lych |
 | xtensa/xtensa | 310 | Xtensa LX7 for the ESP32-S3: from the optimized program to the image for the flash memory or for RAM |
 
 | `std/` | Lines | What it is |
@@ -335,7 +335,7 @@ One line per file, from the first comment of each. [ARCHITECTURE.md](ARCHITECTUR
 | bus_none | 30 | The wires of std/bus where a system has none for programs: Windows and WebAssembly |
 | bus_tape | 190 | Recordings of std/bus: what went over a bus as lines of text, and the same lines in the place of the device |
 | chip | 410 | The pins and device registers of a microcontroller, for programs built with --target esp32c3 or esp32s3 |
-| chip_sleep | 170 | Part of std/chip: the watchdog, sleep, and why the program started |
+| chip_sleep | 190 | Part of std/chip: the watchdog, sleep, and why the program started |
 | complex | 10 | The complex number that std/linalg and std/solve return |
 | compress | 150 | Compressed data: gzip, zlib and bare deflate, whole or in pieces |
 | compress_deflate | 540 | Part of std/compress: packing into deflate (RFC 1951), whole or in pieces |
@@ -447,7 +447,7 @@ One line per file, from the first comment of each. [ARCHITECTURE.md](ARCHITECTUR
 | os_chip_heap | 470 | The heap of a chip: a fixed piece of memory, blocks in steps of 16 bytes, neighbours joined when it is full |
 | os_chip_lacks | 80 | What a chip without an operating system does not have, for std modules that name it: files and sockets |
 | os_chip_math | 170 | Arithmetic that a 32-bit chip lacks: division of 64-bit numbers and checked products |
-| os_chip_s3 | 240 | The ESP32-S3: its serial ports, pins and exceptions, for os_chip.lych and std/chip |
+| os_chip_s3 | 280 | The ESP32-S3: its serial ports, pins and exceptions, for os_chip.lych and std/chip |
 | os_chip_text | 150 | Text functions of the prelude for a chip of 32 bits, which reads words only at multiples of four |
 | os_chip_trap | 200 | The report of errors on a chip: the message, the line and the calls, sent to the serial port |
 | os_lib | 270 | Libraries made of Lychee (`lychee build --lib`): what stands between the program that loads one and its functions |

@@ -57,6 +57,7 @@ fn deep_sleep(ms int) {
 fn deep_sleep_pin(pin int, high bool, ms int) {
 	if pin < 0 || pin > __board_wakes() { __trap("pin ${pin} cannot wake the chip, only 0 to ${__board_wakes()}", "std/chip") }
 	if ms < 0 { __trap("deep_sleep_pin takes 0 milliseconds or more", "std/chip") }
+	__sleep_fits(ms)
 	__wake_pin(pin, high)
 	__sleep_deep(ms, true)
 }
@@ -66,19 +67,24 @@ fn deep_sleep_pin(pin int, high bool, ms int) {
 // for times are not: they come after it. The watchdog stops too.
 fn light_sleep(ms int) {
 	if ms < 1 { __trap("light_sleep takes at least 1 millisecond", "std/chip") }
+	__sleep_fits(ms)
 	dog := __reg_get(__DOG + 0x48)
 	watchdog(0)
-	wakes := __slow_ticks(ms)
+	took := __slow_took()
+	// What a deep sleep turns off stays so when the program starts anew, and the flash memory loses its power in
+	// every sleep unless somebody says that it does not.
+	__board_lit()
 	__sleep_out()
 	options := __reg_get(__AWAKE)
 	clock := __board_crystal()
 	before := __timer_ticks()
 	slow := __slow_time()
 	__reg_set(__AWAKE, options | 1 << 11 | 1 << 9 | 1 << 7)
-	__sleep_go(wakes, 8)
+	__sleep_go(__slow_ticks(ms, took), 8)
 	limit := before + (ms + 1000) * 16000
 	while __reg_get(__AWAKE + 0x44) & 3 == 0 && __timer_ticks() < limit { }
-	slept := (__slow_time() - slow) * ms * 16000 / wakes
+	// 1024 of the slow ones are `took` at 40 MHz; the timer has 16.
+	slept := (__slow_time() - slow) * took / 2560
 	now := __timer_ticks()
 	// The timer of the chip may have stopped with the processor.
 	if now < before + slept {
@@ -91,17 +97,27 @@ fn light_sleep(ms int) {
 	}
 	__board_crystal_off(clock)
 	__reg_set(__AWAKE, options)
+	__dog_back(dog)
+}
+
+// The watchdog goes on as it was set. The bits of __board_dog cannot all be read back.
+fn __dog_back(dog int) {
 	if dog >> 31 == 0 { return }
 	__reg_set(__DOG + 0x64, 0x50D83AA1)
 	__reg_set(__DOG + 0x60, 1)
-	__reg_set(__DOG + 0x48, dog)
+	__reg_set(__DOG + 0x48, dog | __board_dog())
 	__reg_set(__DOG + 0x64, 0)
 }
 
-// How many ticks of the slow clock ms milliseconds are.
-fn __slow_ticks(ms int) int {
+fn __sleep_fits(ms int) {
 	if ms > 10000000000 { __trap("a sleep of more than 10000000000 milliseconds", "std/chip") }
-	// How long 1024 of them take, in ticks of the 40 MHz of the crystal.
+}
+
+// How many ticks of the slow clock ms milliseconds are.
+fn __slow_ticks(ms int, took int) int { return max(ms * 40960000 / took, 1) }
+
+// How long 1024 ticks of the slow clock take, in ticks of the 40 MHz of the crystal.
+fn __slow_took() int {
 	how := __DOG + 0x68
 	__reg_set(how, 1024 << 16)
 	__reg_set(how, 1024 << 16 | 1 << 31)
@@ -110,8 +126,8 @@ fn __slow_ticks(ms int) int {
 	took := __reg_get(how + 4) >> 7
 	__reg_set(how, 1024 << 16)
 	// 90 to 200 kHz; else what the maker says it is
-	if took < 204800 || took > 455111 { took = 301176 }
-	return max(ms * 40000 * 1024 / took, 1)
+	if took < 204800 || took > 455111 { return 301176 }
+	return took
 }
 
 fn __slow_time() int {
@@ -121,8 +137,10 @@ fn __slow_time() int {
 
 // What was printed goes out first.
 fn __sleep_out() {
+	while (__reg_get(0x6000001C) >> 16) & 1023 != 0 { }
+	// the last byte, and what the USB port has
 	end := __timer_ticks() + 3 * 16000
-	while __timer_ticks() < end || (__reg_get(0x6000001C) >> 16) & 1023 != 0 { }
+	while __timer_ticks() < end { }
 }
 
 // Bits of a register: `off` become 0, `on` 1.
@@ -146,11 +164,13 @@ fn __sleep_go(ticks int, by int) {
 }
 
 fn __sleep_deep(ms int, pin bool) {
+	__sleep_fits(ms)
+	dog := __reg_get(__DOG + 0x48)
 	watchdog(0)
 	ticks := 0
 	by := 0
 	if ms > 0 {
-		ticks = __slow_ticks(ms)
+		ticks = __slow_ticks(ms, __slow_took())
 		by = 8
 	}
 	if pin { by = by | __board_wake_bit() }
@@ -164,5 +184,6 @@ fn __sleep_deep(ms int, pin bool) {
 	__sleep_go(ticks, by)
 	end := __timer_ticks() + 16000000
 	while __timer_ticks() < end { }
+	__dog_back(dog)
 	__trap("the chip did not go to sleep", "std/chip")
 }

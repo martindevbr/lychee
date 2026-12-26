@@ -106,7 +106,7 @@ fn __board_edges() {
 }
 
 // Bits for the watchdog: it counts the crystal (21), whose 40 MHz do not depend on the clock of the processor, and takes
-// over what was set (22).
+// over what was set (22), a bit that reads as 0.
 fn __board_dog() int { return 1 << 21 | 1 << 22 }
 fn __board_dog_clock() int { return 20000 }
 
@@ -141,6 +141,12 @@ fn __wake_pin(pin int, high bool) {
 	how := 1 << (31 - pin) | level << (23 - 3 * pin) | 1 << 7
 	__reg_set(0x60008110, how | 1 << 6)
 	__reg_set(0x60008110, how)
+}
+
+// What a light sleep needs of the registers that __board_dark changes: no part loses its power, nor the flash memory.
+fn __board_lit() {
+	__turn(0x60008088, 31 << 27, 0)
+	__turn(0x60008078, 1 << 21, 0)
 }
 
 fn __board_dark(_pin bool) {

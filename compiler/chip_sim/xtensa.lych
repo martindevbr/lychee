@@ -36,6 +36,9 @@ fn xr_new(image []byte, data_base int, code_base int, start int, ram int) XrMach
 	m.x = make([]int, 16, 0xDEADBEEF)
 	m.pc = start
 	m.start = start
+	m.dog = -1
+	m.next = -1
+	m.devices = at_start(1, false)
 	if data_base >= XR_RAM {
 		for k, w in m.flash { m.ram[(data_base - XR_RAM) / 4 + k] = w }
 		m.flash = []
@@ -148,9 +151,10 @@ fn _device_write(m RvMachine, addr int, v int) {
 		}
 	}
 	device_write(m, addr, v)
+	if addr == 0x6000E000 { volt_bus(m, v) }
 	if addr == 0x600C0010 {
 		set_rate(m, [5, 10, 15, 10][v & 3])
-		if v & 3 == 2 && ((m.devices[0x6D04] or 20) < 28 || (m.devices[0x6D06] or 20) < 28) {
+		if v & 3 == 2 && ((m.devices[0x6D04] or VOLT) & 31 < 28 || (m.devices[0x6D06] or VOLT) & 31 < 28) {
 			append(m.news, "240 MHz without the voltage for it")
 			m.stopped = true
 		}
@@ -262,11 +266,6 @@ fn xr_system(r XrMachine, i XdInst) {
 		r.inside = false
 		return
 	}
-	if i.op == XD_CALLX8 {
-		rom_call(r, m.x[i.a])
-		m.pc += i.size
-		return
-	}
 	if i.op == XD_XSR {
 		v := r.other[sr] or 0
 		r.other[sr] = m.x[i.a]
@@ -306,24 +305,6 @@ fn xr_system(r XrMachine, i XdInst) {
 		return
 	}
 	m.pc += i.size
-}
-
-// The two functions in the ROM that __core_volt calls: registers of the voltage regulators, 5 bits each.
-fn rom_call(r XrMachine, at int) {
-	m := r.m
-	x := m.x
-	// WOE, and no other window in use: this one is at 0
-	fine := (r.other[230] or 0) & (1 << 18) != 0 && (r.other[73] or 0) == 1 && x[1] & 15 == 0
-	if !fine || x[10] != 0x6D || x[11] != 1 || x[13] != 4 || x[14] != 0 || (at != 0x40005D6C && at != 0x40005D54) {
-		append(m.news, "a wrong call of the ROM at ${at}")
-		m.stopped = true
-		return
-	}
-	key := 0x6D00 + x[12]
-	if at == 0x40005D6C { m.devices[key] = x[15] & 31 }
-	got := m.devices[key] or 20
-	for k in 8..16 { x[k] = 0xDEADBEEF }
-	if at == 0x40005D54 { x[10] = got }
 }
 
 // A program that was loaded into RAM is gone then.

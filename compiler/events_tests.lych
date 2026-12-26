@@ -253,3 +253,37 @@ test "light sleep goes on, and times are right after it" {
 }
 ", "", "100 0\n1\n115 power\n")?
 }
+
+test "light sleep: long ones, after a deep one, and the watchdog goes on" {
+	both("fn main() {
+	if woke_by() == \"power\" { deep_sleep(1000) }
+	if woke_by() == \"watchdog\" {
+		println(\"bite\")
+		return
+	}
+	for m in [35, 100000] {
+		t := time_ms()
+		light_sleep(m * 60000)
+		println(\"\${m} \${abs(time_ms() - t - m * 60000) <= 5 + m / 1000}\")
+	}
+	watchdog(100)
+	attempt(() => {
+		light_sleep(10000000001)
+		return 0
+	}) catch e { println(e) }
+	watchdog_feed()
+	light_sleep(50)
+	sleep(500)
+	println(\"no bite\")
+}
+", "", "35 true\n100000 true\ntrap: a sleep of more than 10000000000 milliseconds at std/chip\nbite\n")?
+}
+
+test "240 MHz with a heap over the memory of the boot code" {
+	assert output("fn main() {
+	keep := []
+	for _ in 0..28 { append(keep, make([]byte, 10000, byte(7))) }
+	println(len(keep), chip_mhz(240), chip_mhz(160))
+}
+", "", true)? == "28 240 160\n"
+}

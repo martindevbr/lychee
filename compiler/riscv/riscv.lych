@@ -73,7 +73,6 @@ fn prepare(cx lower.Cx, lowered []?ir.Func) back.Prog {
 	if has(cx.index, "__messages") {
 		append(stubs, "__messages")
 		append(stubs, "__cycles")
-		append(stubs, "__core_volt")
 	}
 	for i, name in cx.names {
 		if starts_with(name, "__") && contains(stubs, check.plain(name)) { p.funcs[i] = none }
@@ -296,12 +295,12 @@ fn board(p back.Prog) [][]int {
 		[0x600080B0, 0x8F1D312A],
 		[0x600080AC, 0, 1 << 31],
 		[0x600080B0, 0],
-		// the watchdogs of the two groups of timers
+		// the watchdogs of the two groups of timers; bit 22 takes over what is written there
 		[0x6001F064, unlock],
-		[0x6001F048, 0],
+		[0x6001F048, 1 << 22],
 		[0x6001F064, 0],
 		[0x60020064, unlock],
-		[0x60020048, 0],
+		[0x60020048, 1 << 22],
 		[0x60020064, 0],
 	]
 	// The pin that woke the chip is held no more.
