@@ -203,40 +203,6 @@ fn compile(path str, job LycJob) ?[]byte {
 	return none
 }
 
-// Builds a program for a chip: to the file `out`, or with "" to the simulator, which runs it.
-fn chip(path str, job LycJob, out str, args []str) int {
-	clock := lyc_clock()
-	if cx := front(path, job, clock) {
-		quiet := out == ""
-		if quiet { out = env("LYCHEE_EXE") or "" }
-		img := chip_image(cx, lower.program(cx), args, out)
-		most := chip_code(cx)
-		if img.code_end - img.code_at > most {
-			// A call reaches that far, and the table for traces counts that far.
-			error("the program needs ${img.code_end - img.code_at} bytes of code; this chip can have ${most}")
-			return 1
-		}
-		step(clock, "image")
-		report_time(clock)
-		if out == "" { return simulate(img) }
-		if img.heap_lo + 4096 + img.aside > img.heap_hi {
-			error("the program and its stack need ${img.heap_lo - img.heap_hi + 4096 + img.aside} bytes more RAM than the chip has")
-			return 1
-		}
-		write_file(out, str(chip_file(img, out))) catch e {
-			error("cannot write ${out}: ${last_error()}")
-			return 1
-		}
-		if !quiet {
-			println(chip_report(img, out))
-			if cx.pins != "" { println(cx.pins) }
-			println(stack_line(img))
-		}
-		return 0
-	}
-	return 1
-}
-
 // Prints the typed tree of the file's own functions; false when it has errors.
 fn dump(path str, mode int) bool {
 	if cx := front(path, LycJob{mode: mode}, lyc_clock()) {
@@ -339,7 +305,7 @@ fn lyc_args() Args {
 	k := 1
 	if len(all) > 0 && all[0] == "--json" { k += 1 }
 	if len(all) > k && all[k] == "--json" { k += 1 }
-	if k <= len(all) && contains(["build", "check", "test"], all[k - 1]) {
+	if k <= len(all) && contains(["build", "check", "test", "flash"], all[k - 1]) {
 		for i in k..len(all) {
 			if (all[i] == "--target" || starts_with(all[i], "--target=")) && all[i - 1] != "--only" && all[i - 1] != "-o" {
 				k = i
@@ -545,6 +511,8 @@ fn lyc_main(o Args) int {
 	if o.cmd == "fmt" { return fm_command(o.rest, o.json) }
 	if o.cmd == "upgrade" { return up_command(o.rest) }
 	if o.cmd == "wire" { return wire_command(o) }
+	if o.cmd == "flash" { return flash_command(o) }
+	if o.cmd == "monitor" { return monitor_command(o.rest) }
 	if o.cmd == "new" { return nw_command(o.rest) }
 	if o.cmd == "add" || o.cmd == "get" { return load.command(o.cmd, o.rest) }
 	if !contains(["build", "run", "dev", "replay", "profile", "test", "check", "summary", "dump", "ir", "opt", "homes", "code", "map"], o.cmd) {

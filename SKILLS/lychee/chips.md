@@ -27,7 +27,8 @@ fn main() {
 - Which pin has what is in the papers of the board: ask, do not guess. `rgb_led(48, 0, 20, 0)` is the coloured light of many boards with an S3 (pin 48 or 38; 8 with a C3).
 - `println` and `read_line` are the serial port.
 - Without a board: `lychee run --target esp32s3 main.lych` and `lychee test --target esp32s3 main.lych` use a simulator. `LYCHEE_SIM=pins` prints each change of a pin.
-- Onto a board: `lychee build --target esp32s3 main.lych -o app.bin`, then `esptool --port COM4 write-flash 0x0 app.bin`. It replaces what was on the chip, so ask the user first.
+- Onto a board: `lychee flash --target esp32s3 main.lych --monitor --for 10` finds the port, writes, checks, starts the program and shows 10 seconds of its output. It replaces what was on the chip, so ask the user first; a program that lychee did not make stays until you add `--replace`, and `lychee flash --save old.bin` keeps a copy. No answer: hold the button BOOT while plugging the board in.
+- `lychee monitor` shows the output again later. A program that ends gives its exit code to the command.
 - All of std/chip: `lychee spec chip`. Sensors and displays over I2C and SPI, on the S3: `lychee spec bus`.
 - Make lists once, before the loop: `make([]float, 8, 0.0)` and an index that goes round. On the C3 a float operation takes hundreds of instructions: count in ints.
 

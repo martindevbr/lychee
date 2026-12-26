@@ -1,0 +1,262 @@
+// `lychee flash`: builds a program for a chip and writes it into the one on a serial port; `build` and `run` for chips.
+
+import "std/fs"
+import "std/net_bytes"
+import "std/serial"
+import "../flash"
+import "../load"
+import "../lower"
+import "../riscv"
+
+// The image of a program for a chip, or none after its errors. `out` as in chip_image.
+fn chip_built(path str, job LycJob, out str, args []str, notes []str) ?riscv.Image {
+	clock := lyc_clock()
+	if cx := front(path, job, clock) {
+		img := chip_image(cx, lower.program(cx), args, out)
+		most := chip_code(cx)
+		if img.code_end - img.code_at > most {
+			// A call reaches that far, and the table for traces counts that far.
+			error("the program needs ${img.code_end - img.code_at} bytes of code; this chip can have ${most}")
+			return none
+		}
+		step(clock, "image")
+		report_time(clock)
+		if cx.pins != "" { append(notes, cx.pins) }
+		return img
+	}
+	return none
+}
+
+fn _too_large(img riscv.Image) bool {
+	if img.heap_lo + 4096 + img.aside <= img.heap_hi { return false }
+	error("the program and its stack need ${img.heap_lo - img.heap_hi + 4096 + img.aside} bytes more RAM than the chip has")
+	return true
+}
+
+// Builds a program for a chip: to the file `out`, or with "" to the simulator, which runs it.
+fn chip(path str, job LycJob, out str, args []str) int {
+	quiet := out == ""
+	if quiet { out = env("LYCHEE_EXE") or "" }
+	notes := []
+	if img := chip_built(path, job, out, args, notes) {
+		if out == "" { return simulate(img) }
+		if _too_large(img) { return 1 }
+		write_file(out, str(chip_file(img, out))) catch e {
+			error("cannot write ${out}: ${last_error()}")
+			return 1
+		}
+		if !quiet {
+			println(chip_report(img, out))
+			for n in notes { println(n) }
+			println(stack_line(img))
+		}
+		return 0
+	}
+	return 1
+}
+
+// ---- options ----
+
+struct ChipOptions {
+	port str
+	speed int
+	monitor bool
+	// Writes over a program that lychee did not make.
+	replace bool
+	// The most seconds that the monitor shows, 0 for no end.
+	seconds int
+	save str
+	file str
+}
+
+const _FLASH_HOW = "lychee flash [--target esp32s3|esp32c3] [main.lych | saved.bin] [--port COM3] [--speed 460800] [--monitor] [--for SECONDS] [--replace] [--save FILE]"
+const _MONITOR_HOW = "lychee monitor [--port COM3] [--speed 115200] [--for SECONDS]"
+
+fn _chip_options(rest []str, how str, only_monitor bool) !ChipOptions {
+	c := ChipOptions{port: "", save: "", file: ""}
+	i := 0
+	while i < len(rest) {
+		w := rest[i]
+		value := ""
+		if starts_with(w, "--") {
+			if at := _equals(w) {
+				value = w[at + 1..]
+				w = w[..at]
+			}
+		}
+		if w == "--monitor" && !only_monitor {
+			c.monitor = true
+		} else if w == "--replace" && !only_monitor {
+			c.replace = true
+		} else if contains(["--port", "--speed", "--for"], w) || (w == "--save" && !only_monitor) {
+			if value == "" {
+				i += 1
+				if i >= len(rest) { fail "${w} needs a value: ${how}" }
+				value = rest[i]
+			}
+			if w == "--port" { c.port = value } else if w == "--save" { c.save = value } else {
+				n := parse_int(value) or 0
+				if n < 1 { fail "${w} needs a number above 0, not '${value}'" }
+				if w == "--speed" { c.speed = n } else { c.seconds = n }
+			}
+		} else if starts_with(w, "-") || c.file != "" || only_monitor {
+			fail "unexpected '${w}': ${how}"
+		} else {
+			c.file = w
+		}
+		i += 1
+	}
+	if c.seconds > 0 { c.monitor = true }
+	if c.save != "" && c.file != "" { fail "--save reads the flash memory into a file and writes nothing: leave out ${c.file}" }
+	return c
+}
+
+fn _equals(w str) ?int {
+	at := find(w, "=")
+	if at < 0 { return none }
+	return at
+}
+
+// ---- the command ----
+
+fn flash_command(o Args) int {
+	c := _chip_options(o.rest, _FLASH_HOW, false) catch e {
+		error(e)
+		return 1
+	}
+	return _flashed(o, c) catch e {
+		error(e)
+		return 1
+	}
+}
+
+// What goes into the flash memory, or [] after errors that were printed.
+fn _image_for(o Args, c ChipOptions, chip_name str) ![]byte {
+	if ends_with(c.file, ".bin") {
+		text := read_file(c.file) or ""
+		if text == "" { fail "cannot read ${c.file}" }
+		return bytes(text)
+	}
+	if ends_with(c.file, ".ram") || ends_with(c.file, ".elf") { fail "${c.file} is not for the flash memory: give the program, main.lych, or a .bin file" }
+	at := Args{cmd: "build", chip: true, s3: chip_name == "esp32s3", rest: []}
+	notes := []
+	if img := chip_built(c.file, lyc_job(at, load.BUILD), "", [], notes) {
+		if _too_large(img) { return [] }
+		for n in notes { println(n) }
+		deep := stack_line(img)
+		if contains(deep, "warning") { println(deep) }
+		return img.bytes
+	}
+	return []
+}
+
+// The chip that an image is made for, "" when it does not say.
+fn image_chip(image []byte) str {
+	if len(image) < 1040 { return "" }
+	if int(image[0]) == 0xE9 { return flash.chip_name(get_u16_le(image, 12)) }
+	// Both begin with the mark; the ESP32-S3 has it a second time, where its boot code goes in.
+	if get_u32_le(image, 1024) == riscv.MAGIC { return "esp32s3" }
+	if get_u32_le(image, 0) == riscv.MAGIC { return "esp32c3" }
+	return ""
+}
+
+fn _flashed(o Args, c ChipOptions) !int {
+	if (o.linux && os_name() != "linux") || o.wasm || o.arm != load.on_arm() { fail "lychee flash writes to chips: --target esp32s3 or --target esp32c3" }
+	target := ""
+	if o.chip {
+		target = "esp32c3"
+		if o.s3 { target = "esp32s3" }
+	}
+	image := make([]byte, 0)
+	if c.file != "" && (target != "" || ends_with(c.file, ".bin")) {
+		// The errors of a program need no chip.
+		image = _image_for(o, c, target)?
+		if len(image) == 0 { return 1 }
+	}
+	p := flash.open(c.port)?
+	w := flash.wire(p, flash.is_chip_usb(p.name))
+	r := flash.connect(w)?
+	size := "a flash memory of unknown size"
+	if r.size > 0 { size = "${r.size >> 20} MB of flash memory" }
+	println("${p.name}: ${flash.proper(r.chip)} ${r.mac}, ${size}")
+	done := _with_chip(o, c, r, target, image) catch e {
+		// Whatever is in there may still run.
+		flash.start_program(r) catch _ { }
+		serial_close(p)
+		fail e
+	}
+	if done != 0 || c.file == "" || !c.monitor {
+		_started(r)
+		serial_close(p)
+		return done
+	}
+	m := Monitor{name: p.name, port: p, wire: w, open: true, seconds: c.seconds}
+	if !w.usb { w.speed(115200)? }
+	w.clear()?
+	_started(r)
+	return watch_chip(m)?
+}
+
+fn _started(r flash.Rom) {
+	flash.start_program(r) catch e { println("press the button RESET of the board to start the program") }
+}
+
+fn _with_chip(o Args, c ChipOptions, r flash.Rom, target str, image []byte) !int {
+	if r.chip != "esp32s3" && r.chip != "esp32c3" { fail "lychee makes programs for the ESP32-S3 and the ESP32-C3, and this is an ${flash.proper(r.chip)}" }
+	if target != "" && target != r.chip { fail "the program is for the ${flash.proper(target)}, and this is an ${flash.proper(r.chip)}: nothing was written" }
+	speed := c.speed
+	if speed == 0 { speed = 460800 }
+	if c.save != "" {
+		flash.faster(r, speed)?
+		return _saved(r, c.save)?
+	}
+	if c.file == "" { return 0 }
+	if len(image) == 0 {
+		image = _image_for(o, c, r.chip)?
+		if len(image) == 0 { return 1 }
+	}
+	made := image_chip(image)
+	if made != "" && made != r.chip { fail "${c.file} is for the ${flash.proper(made)}, and this is an ${flash.proper(r.chip)}: nothing was written" }
+	// What stands at the start: the mark of our programs, or nothing but ones where nothing was ever written.
+	first := get_u32_le(flash.read_flash(r, 0, 4)?, 0)
+	if first != riscv.MAGIC && first != 0xFFFFFFFF && !c.replace {
+		fail "the chip has a program that lychee did not make: nothing was written. `lychee flash --save old.bin` keeps a copy, and --replace writes over it"
+	}
+	flash.faster(r, speed)?
+	from := time_ms()
+	next := [from + 5000]
+	w := flash.write_image(r, image, 0, (done int) => _so_far(next, done, len(image)))?
+	took := fmt(float(time_ms() - from) / 1000.0, 1)
+	again := ""
+	if w.again > 0 { again = ", ${w.again} pieces sent again" }
+	if w.bytes == 0 {
+		println("the chip has this program already (${len(image)} bytes, checked in ${took} s)")
+	} else {
+		println("written and checked: ${w.bytes} of ${len(image)} bytes in ${took} s${again}")
+	}
+	return 0
+}
+
+// A word every five seconds while it lasts.
+fn _so_far(next []int, done int, all int) {
+	if time_ms() < next[0] { return }
+	next[0] = time_ms() + 5000
+	print_err("${done * 100 / all}%\n")
+}
+
+// The whole flash memory into a file, which `lychee flash FILE.bin` writes back.
+fn _saved(r flash.Rom, path str) !int {
+	size := r.size
+	if size == 0 { fail "the flash memory does not say how large it is" }
+	if file_exists(path) { fail "${path} is there already" }
+	out := make([]byte, 0)
+	from := time_ms()
+	next := [from + 5000]
+	while len(out) < size {
+		push(out, str(flash.read_flash(r, len(out), 65536)?))
+		_so_far(next, len(out), size)
+	}
+	write_file(path, str(out))?
+	println("${path}: ${len(out)} bytes in ${(time_ms() - from) / 1000} s")
+	return 0
+}

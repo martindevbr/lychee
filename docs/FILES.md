@@ -98,12 +98,14 @@ One line per file, from the first comment of each. [ARCHITECTURE.md](ARCHITECTUR
 | chip_stack_tests | 90 | How much stack the heap of a chip asks for before it changes anything (std/os_chip_heap.lych) was measured, and a change of the compiler can make its ... |
 | commands/ask | 60 | The commands `context` and `edit`: what a change needs to know, and the change, by name |
 | commands/chip | 150 | What `build`, `run` and `test` do with a program for a chip: an image or an ELF file, and the simulator |
-| commands/commands | 590 | The commands: what each word after `lychee` does, their options, and the way of a program through the stages |
+| commands/commands | 560 | The commands: what each word after `lychee` does, their options, and the way of a program through the stages |
 | commands/cover_report | 90 | The report of `lychee test --coverage`: from what test programs noted, the lines that did not run |
 | commands/dev | 500 | `lychee dev main.lych`: runs a program and starts it anew when its files change |
 | commands/externs | 40 | Which functions of C libraries a program may call on the system it is built for |
+| commands/flash | 260 | `lychee flash`: builds a program for a chip and writes it into the one on a serial port; `build` and `run` for chips |
 | commands/fmt | 200 | `fmt`: files in the canonical layout, in place, and `fmt --check` for CI |
 | commands/library | 250 | `lychee build --lib`: a .dll or .so, with a header for C and a module for Python beside it |
+| commands/monitor | 110 | `lychee monitor`: shows what the program on a chip prints, sends it the lines that are typed, and says how it ended |
 | commands/new | 80 | `new <template> <dir>`: writes a working project from a template inside the compiler |
 | commands/profile | 100 | `lychee profile`: builds a program, runs it and says in which lines its time goes, or with --memory which lines make its objects |
 | commands/profile_perf | 200 | The counters of the Linux kernel for `lychee profile`: samples of a program from outside of it |
@@ -117,7 +119,7 @@ One line per file, from the first comment of each. [ARCHITECTURE.md](ARCHITECTUR
 | commands/test | 110 | Part of the commands: `test` and `check`, for one file or directory or for several |
 | commands/test_options | 250 | The options of `lychee test`: which tests run, how often, what they cost and which lines they leave out |
 | commands/upgrade | 190 | `upgrade`: replaces the running compiler with the latest GitHub release |
-| commands/usage | 30 | What `lychee` prints when it is called without a command, or with one that it does not know |
+| commands/usage | 40 | What `lychee` prints when it is called without a command, or with one that it does not know |
 | commands/wasm | 60 | What `build`, `run` and `test` do with a WebAssembly module: it is written with its loader and runs in node |
 | commands/wire | 150 | `lychee wire`: the released versions of the interfaces of std/wire, and the messages of a connection in words |
 | constants_tests | 100 | What stands in a program as a constant lies where nothing can write: the headers of the files say so, on every system. tests/windows/constants.lych tries it |
@@ -126,6 +128,12 @@ One line per file, from the first comment of each. [ARCHITECTURE.md](ARCHITECTUR
 | dev/front | 300 | The front of `lychee dev`: it has the ports that the program asks for, for as long as `lychee dev` runs, and passes each request on to the program, which ... |
 | dev/watch | 100 | What `lychee dev` watches: the files of the program, and below its directory those that a page is made of |
 | events_tests | 140 | Handlers for pins and times on the simulated chips: on_pin, on_button, every, after (std/chip.lych), and the machine code of their interrupt ... |
+| flash/false_chip | 240 | A false chip for tests: the boot code of an ESP32 as far as `lychee flash` uses it, with a flash memory, the lines of a board, a clock that only it moves ... |
+| flash/ports | 40 | Which of the serial ports of this machine has a chip behind it |
+| flash/rom | 270 | The boot code in the ROM of the ESP32 chips, over a serial port: into it, who the chip is, its registers |
+| flash/wire | 110 | What stands between this computer and the chip: a few functions, so that a serial port and the false chip of the tests look the same, and the frames that ... |
+| flash/write | 110 | Writes an image into the flash memory of a chip, as little of it as is needed, and checks it |
+| flash_tests | 110 | `lychee flash` against a false chip: who is it, what is written and what is not, and what disturbs. lychee test compiler/flash_tests.lych |
 | hardware/boards | 70 | What a chip and the boards with it have: which pins there are and what holds them |
 | hardware/deaf | 80 | Loops that never wait, in a program with handlers for pins and times |
 | hardware/hardware | 260 | What a program for a chip does with pins, buses and memory, held against what the chip and its board have. docs/EMBEDDED.md, "What the compiler checks" |
@@ -383,7 +391,7 @@ One line per file, from the first comment of each. [ARCHITECTURE.md](ARCHITECTUR
 | fs_tree | 150 | Part of std/fs: copies of files and directories, directories with all that is in them, and temporary ones |
 | hash | 140 | Hash functions |
 | heap | 70 | A priority queue: items come out smallest key first |
-| host | 180 | What the interpreter of the compiler needs from the machine: words in a list of bytes, and on Linux the calls of the system with buffers in such a list |
+| host | 190 | What the interpreter of the compiler needs from the machine: words in a list of bytes, and on Linux the calls of the system with buffers in such a list |
 | http | 420 | Minimal blocking HTTP/1.1 server |
 | http_acme | 540 | Part of std/http: certificates asked for and renewed by the server itself, with ACME (RFC 8555) |
 | http_client | 580 | HTTP/1.1 client, loaded by import "std/http" |
@@ -474,7 +482,7 @@ One line per file, from the first comment of each. [ARCHITECTURE.md](ARCHITECTUR
 | passkey_read | 160 | Part of std/oauth: what an authenticator says: CBOR (RFC 8949), COSE keys (RFC 9053) and its data (WebAuthn 6.1) |
 | postgres | 160 | A client for PostgreSQL |
 | postgres_conn | 340 | Part of std/postgres: the address of a database, opening a connection, and who is who |
-| postgres_md5 | 70 | Part of std/postgres: MD5 (RFC 1321), which only old servers ask for |
+| postgres_md5 | 70 | Part of std/postgres: MD5 (RFC 1321), which only old servers ask for, and the boot code of chips (host_md5 of std/host) |
 | postgres_pool | 300 | Part of std/postgres: the pool of connections that threads share, and transactions |
 | postgres_values | 190 | Part of std/postgres: values between the text of PostgreSQL and that of programs |
 | postgres_wire | 470 | Part of std/postgres: messages of the protocol (version 3.0), queries and their answers |
@@ -510,6 +518,10 @@ One line per file, from the first comment of each. [ARCHITECTURE.md](ARCHITECTUR
 | regex_quick | 230 | Part of std/regex: the short way for patterns and texts that need no more, which is nearly all of them |
 | regex_run | 580 | Part of std/regex: runs a compiled pattern over a text |
 | replay | 30 | What `lychee replay` puts into a program that it repeats to answer a question (compiler/commands/ replay_spots.lych) |
+| serial | 290 | Serial ports: boards, sensors, modems and everything behind a USB cable that is one |
+| serial_linux | 130 | The wires of std/serial on Linux: terminals like /dev/ttyACM0 and /dev/ttyUSB0, by calls of the system (termios2, which takes any speed) |
+| serial_none | 20 | The wires of std/serial where a system gives programs no serial ports: WebAssembly and chips |
+| serial_windows | 200 | The wires of std/serial on Windows: COM ports, by calls of the system, which gets lists of bytes that are as large as it is told |
 | solve | 430 | Equations, integrals, differential equations, minima, splines, curve fitting |
 | solve_calculus | 210 | Part of std/solve: integrals and differential equations |
 | solve_fit | 390 | Part of std/solve: fitting a formula to data, minima with bounds, integrals over areas |

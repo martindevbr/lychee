@@ -48,4 +48,5 @@ Each part is a file of `docs/modules/`; open only the one you need.
 | [std/wire](modules/wire.md) | Functions of another program, server, page or chip, called like one's own; old versions checked at build time. |
 | [std/log](modules/log.md) | Log lines with levels and fields, and counters and times for Prometheus. |
 | [std/jobs](modules/jobs.md) | Work for later in a table of std/db: tried again after failures and restarts, and at set times. |
+| [std/serial](modules/serial.md) | Serial ports: boards, sensors and everything behind a USB cable that is one. |
 | [std/net](modules/net.md) | Connections over TCP and TLS, and datagrams over UDP, for programs that speak a protocol of their own. |
