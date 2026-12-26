@@ -1,0 +1,43 @@
+// A map with struct keys that is the first map of a program, or of a thread: alone in this file, since any map
+// before it hides what is tested.
+
+struct K {
+	name str
+	n int
+}
+
+fn filled(k int) map[K]int {
+	m := make(map[K]int)
+	for i in 0..200 { m[K{name: "key ${k} ${i}", n: 3}] = i }
+	return m
+}
+
+fn found(m map[K]int, k int) int {
+	n := 0
+	for i in 0..200 { n += int((m[K{name: "key ${k} ${i}", n: 3}] or -1) == i) }
+	return n
+}
+
+fn other(m map[K]int, out chan int) {
+	// The first map of this thread comes from another one.
+	a := found(m, 1)
+	words := {"a": 1}
+	m[K{name: "key 1 7", n: 3}] = 7
+	send(out, a + found(m, 1) + len(m) + len(words))
+}
+
+test "keys with texts are found again after the first map with text keys" {
+	m := filled(1)
+	out := make(chan int, 1)
+	t := spawn(other, m, out)
+	words := make(map[str]int)
+	words["a"] = 1
+	assert found(m, 1) == 200
+	m[K{name: "key 1 7", n: 3}] = 7
+	assert len(m) == 200 && len(words) == 1
+	sums := make([]int, 4, 0)
+	parallel for i in 0..4 { sums[i] = found(m, 1) }
+	assert sums == [200, 200, 200, 200]
+	assert (recv(out) or 0) == 601
+	wait(t)
+}
