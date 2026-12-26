@@ -206,7 +206,7 @@ One line per file, from the first comment of each. [ARCHITECTURE.md](ARCHITECTUR
 | lower/stmt | 520 | Lowers statements |
 | lower/systems | 190 | Code for another system |
 | lower/table | 80 | What every generator and the interpreter put into a program besides its code: the table of its types, and the header of an object that is never freed |
-| lower/tables | 210 | Lists of constants that are only read: one object in the data of the program, for every use |
+| lower/tables | 250 | Lists of constants that are only read: one object in the data of the program, for every use |
 | lower/walk | 110 | `for k, v in m` over the map itself |
 | lsp_tests | 170 | Tests of the language server written in Lychee: positions, parsing that goes on after errors, what the checker records, and the answers about a small document |
 | lyc | 20 | The Lychee compiler written in Lychee |
