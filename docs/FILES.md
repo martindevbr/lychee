@@ -578,7 +578,7 @@ One line per file, from the first comment of each. [ARCHITECTURE.md](ARCHITECTUR
 | tls_windows_shared | 270 | Part of std/tls on Windows: a connection of SChannel that several threads use |
 | ui | 210 | Interactive pages without JavaScript, for programs built with --target wasm |
 | ui_draw | 460 | Part of std/ui: finds what changed between two values of a view and sends it to the page |
-| ui_heap | 190 | Core of a page (std/ui): the search for values that refer to each other, in few bytes |
+| ui_heap | 200 | Core of a page (std/ui): the search for values that refer to each other, in few bytes |
 | ui_none | 10 | Part of std/ui, in place of std/ui_wires: a program that is not built for a browser has views as text (html_text), and stops when it wants a page |
 | ui_short | 60 | Core of a page (std/ui): short forms of functions of the library that are long because they are quick for large data |
 | ui_wires | 30 | Part of std/ui: the way to the JavaScript of the page (std/ui.js), which the loader of a program with std/ui has |
