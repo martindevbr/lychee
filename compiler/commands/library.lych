@@ -52,9 +52,9 @@ fn library_of(prog check.Program, path str, out str) lower.Library {
 		g := lower.Given{name: x.name, tys: [], ret: tree.TY_INT, bad: 0}
 		for k in x.kinds {
 			if k == load.X_FLOAT { append(g.tys, tree.TY_FLOAT) } else { append(g.tys, tree.TY_INT) }
-			if k == load.X_BYTES { append(g.tys, tree.TY_INT) }
+			if load.words(k) == 2 { append(g.tys, tree.TY_INT) }
 		}
-		if x.ret == load.X_BYTES { append(g.tys, tree.TY_INT) }
+		if load.is_list(x.ret) { append(g.tys, tree.TY_INT) }
 		if x.ret == load.X_FLOAT {
 			g.ret = tree.TY_FLOAT
 			// Not a number.
@@ -93,12 +93,17 @@ fn build_library(path str, job LycJob, out str) int {
 	return 0
 }
 
+fn _type(kind int, of ?load.Shape) str {
+	name := ""
+	if s := of { name = s.name }
+	return ["", "int", "float", "bool", "str", "?str", "[]byte", "[]int", "[]float", name, "[]" + name][kind]
+}
+
 // The function as it stands in the program.
 fn _signature(x load.Exported) str {
-	kinds := ["", "int", "float", "bool", "str", "?str", "[]byte"]
 	ps := []
-	for i, k in x.kinds { append(ps, "${x.params[i]} ${kinds[k]}") }
-	ret := kinds[x.ret]
+	for i, k in x.kinds { append(ps, "${x.params[i]} ${_type(k, x.shapes[i])}") }
+	ret := _type(x.ret, x.ret_shape)
 	if x.fallible { ret = "!" + ret }
 	return trim_end("fn ${x.name}(${join(ps, ", ")}) ${ret}")
 }
@@ -111,15 +116,16 @@ fn _c_name(n str) str {
 }
 
 fn _header(name str, gives []load.Exported) str {
-	params := ["", "int64_t ", "double ", "bool ", "const char *", "const char *", "const uint8_t *"]
-	rets := ["void ", "int64_t ", "double ", "bool ", "char *", "char *", "uint8_t *"]
+	params := ["", "int64_t ", "double ", "bool ", "const char *", "const char *", "const uint8_t *", "int64_t *", "double *"]
+	rets := ["void ", "int64_t ", "double ", "bool ", "char *", "char *", "uint8_t *", "int64_t *", "double *"]
 	guard := "${upper(name)}_H"
 	s := []
 	push(s, "/* ${_MARK}: the functions of the library ${name}, written in Lychee.
 
-   Texts are UTF-8 and end with a zero. A []byte is an address and a length; as a result, the length goes
-   to *size, unless that is NULL. What you pass stays yours: the library copies what it needs. What you get
-   as char * or uint8_t * is yours too: give it back with ${name}_free().
+   Texts are UTF-8 and end with a zero. A list is an address and a length; as a result, the length goes
+   to *size, unless that is NULL. What you pass stays yours. The library copies it, but not a []int or a
+   []float: the function works in your memory, and what it changes there you see. What you get as an
+   address is yours too: give it back with ${name}_free(), a struct or a list of them with its texts at once.
    After an error a function returns 0, NULL, false or not a number, and ${name}_error() says what it was.
    Every function may be called on any thread. */
 
@@ -140,111 +146,24 @@ const char *${name}_error(void);
 /* Gives back the memory of a result. NULL is fine. */
 void ${name}_free(void *result);
 ")
+	for x in load.shapes(gives) {
+		push(s, "\ntypedef struct ${x.name} {\n")
+		for i, f in x.fields { push(s, "    ${params[x.kinds[i]]}${_c_name(f)};\n") }
+		push(s, "} ${x.name};\n")
+	}
 	for x in gives {
 		ps := []
 		for i, k in x.kinds {
 			n := _c_name(x.params[i])
-			append(ps, params[k] + n)
-			if k == load.X_BYTES { append(ps, "int64_t ${n}_size") }
+			if shape := x.shapes[i] { append(ps, "const ${shape.name} *${n}") } else { append(ps, params[k] + n) }
+			if load.is_list(k) { append(ps, "int64_t ${n}_size") }
 		}
-		if x.ret == load.X_BYTES { append(ps, "int64_t *size") }
+		if load.is_list(x.ret) { append(ps, "int64_t *size") }
+		ret := ""
+		if shape := x.ret_shape { ret = shape.name + " *" } else { ret = rets[x.ret] }
 		if len(ps) == 0 { append(ps, "void") }
-		push(s, "\n/* ${_signature(x)} */\n${rets[x.ret]}${x.name}(${join(ps, ", ")});\n")
+		push(s, "\n/* ${_signature(x)} */\n${ret}${x.name}(${join(ps, ", ")});\n")
 	}
 	push(s, "\n#ifdef __cplusplus\n}\n#endif\n\n#endif\n")
-	return str(s)
-}
-
-// ---- Python ----
-
-fn _py_name(n str) str {
-	if contains(["and", "as", "assert", "async", "await", "class", "def", "del", "elif", "except", "finally", "from", "global", "import", "is", "lambda", "nonlocal", "not", "or", "pass", "raise", "try", "while", "with", "yield", "None", "True", "False", "ctypes", "os"], n) { return "${n}_" }
-	return n
-}
-
-fn _module(name str, file str, gives []load.Exported) str {
-	types := ["None", "ctypes.c_int64", "ctypes.c_double", "ctypes.c_bool", "ctypes.c_char_p", "ctypes.c_char_p", "ctypes.c_char_p"]
-	// The same module for both systems, when the libraries have the names that they get without -o.
-	dll := file
-	so := file
-	if ends_with(file, ".dll") { so = "lib${_stem(file)}.so" } else { dll = "${name}.dll" }
-	hints := ["None", "int", "float", "bool", "str", "str | None", "bytes"]
-	s := []
-	push(s, "# ${_MARK}: the functions of the library ${name}, written in Lychee.
-# After an error they raise ${name}_ctypes.Error with its text.
-from __future__ import annotations
-
-import ctypes
-import os
-
-_lib = ctypes.CDLL(os.path.join(os.path.dirname(os.path.abspath(__file__)), \"${dll}\" if os.name == \"nt\" else \"${so}\"))
-_lib.${name}_error.restype = ctypes.c_char_p
-_lib.${name}_error.argtypes = []
-_lib.${name}_free.restype = None
-_lib.${name}_free.argtypes = [ctypes.c_void_p]
-
-
-class Error(Exception):
-    pass
-
-
-def _check():
-    e = _lib.${name}_error()
-    if e is not None:
-        raise Error(e.decode(\"utf-8\", \"replace\"))
-
-
-def _int(v):
-    if not -(1 << 63) <= v < 1 << 63:
-        raise OverflowError(\"the number does not fit in 64 bits\")
-    return v
-
-
-def _text(s):
-    b = s.encode(\"utf-8\")
-    if 0 in b:
-        raise ValueError(\"a text with a zero character cannot be passed\")
-    return b
-
-
-def _take(p, n=None):
-    # Copies a result and gives its memory back.
-    if p is None:
-        return None
-    try:
-        return ctypes.string_at(p) if n is None else ctypes.string_at(p, n)
-    finally:
-        _lib.${name}_free(p)
-")
-	for x in gives {
-		ps := []
-		args := []
-		argtypes := []
-		for i, k in x.kinds {
-			n := _py_name(x.params[i])
-			append(ps, "${n}: ${hints[k]}")
-			append(argtypes, types[k])
-			if k == load.X_INT { append(args, "_int(${n})") }
-			if k == load.X_FLOAT || k == load.X_BOOL { append(args, n) }
-			if k == load.X_STR { append(args, "_text(${n})") }
-			if k == load.X_OPT_STR { append(args, "None if ${n} is None else _text(${n})") }
-			if k == load.X_BYTES {
-				append(argtypes, "ctypes.c_int64")
-				append(args, "bytes(${n})")
-				append(args, "len(${n})")
-			}
-		}
-		ret := types[x.ret]
-		if x.ret >= load.X_STR { ret = "ctypes.c_void_p" }
-		if x.ret == load.X_BYTES {
-			append(argtypes, "ctypes.POINTER(ctypes.c_int64)")
-			append(args, "ctypes.byref(size_)")
-		}
-		call := "getattr(_lib, \"${x.name}\")"
-		push(s, "\n\n${call}.restype = ${ret}\n${call}.argtypes = [${join(argtypes, ", ")}]\n\n\ndef ${_py_name(x.name)}(${join(ps, ", ")}) -> ${hints[x.ret]}:\n")
-		if x.ret == load.X_BYTES { push(s, "    size_ = ctypes.c_int64()\n") }
-		push(s, "    r_ = ${call}(${join(args, ", ")})\n    _check()\n")
-		if x.ret == load.X_BYTES { push(s, "    return _take(r_, size_.value)\n") } else if x.ret == load.X_STR { push(s, "    return _take(r_).decode(\"utf-8\", \"replace\")\n") } else if x.ret == load.X_OPT_STR { push(s, "    b_ = _take(r_)\n    return None if b_ is None else b_.decode(\"utf-8\", \"replace\")\n") } else if x.ret != load.X_NOTHING { push(s, "    return r_\n") }
-	}
 	return str(s)
 }

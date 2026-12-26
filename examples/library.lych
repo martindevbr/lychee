@@ -8,7 +8,8 @@
 //     import library_ctypes as lib                      #include "library.h"
 //     lib.slug("Olá, World")      # 'ol-world'          char *s = slug("Hello, World");
 //     lib.mean("1 2 x")           # lib.Error           if (!s) puts(library_error());
-//                                                       library_free(s);
+//     lib.smooth(samples, 0.2)    # a NumPy array       library_free(s);
+//     lib.span([3.0, 1.0]).low    # 1.0
 
 // A title as part of an address.
 fn slug(title str) str {
@@ -46,8 +47,25 @@ fn checksum(data []byte) int {
 	return b << 16 | a
 }
 
+// Numbers go in without a copy: this works in the array of the caller.
+fn smooth(xs []float, part float) {
+	for i in 1..len(xs) { xs[i] = xs[i - 1] + (xs[i] - xs[i - 1]) * part }
+}
+
+struct Span { low float  high float  n int }
+
+// A struct of C, and a dataclass in Python.
+fn span(xs []float) !Span {
+	if len(xs) == 0 { fail "no numbers" }
+	return Span{low: min_of(xs), high: max_of(xs), n: len(xs)}
+}
+
 test "slug and mean" {
 	assert slug("Hello, World!") == "hello-world"
 	assert mean("1 2 6")? == 3.0
 	assert checksum(bytes("Wikipedia")) == 300286872
+	xs := [0.0, 1.0, 1.0]
+	smooth(xs, 0.5)
+	assert xs == [0.0, 0.5, 0.75]
+	assert span(xs)?.high == 0.75
 }

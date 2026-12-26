@@ -15,6 +15,8 @@ global __lib_error int
 global __lib_late int
 global __lib_depth int
 global __lib_outer int
+// The last list that was lent to a function (__lib_lend), or 0.
+global __lib_lent int
 
 // Placeholders for machine code of the compiler (compiler/x64/lib.lych): words that all threads share, the table of
 // types, and the call of a function whose arguments are in words.
@@ -78,10 +80,12 @@ fn __lib_run(at int) {
 fn __lib_given(at int, k int) {
 	__lib_say(0)
 	before := __lib_late
+	lent := __lib_lent
 	__lib_late = 0
 	__lib_depth += 1
 	__st(at + 8, 0)
 	__lib_try(at, k)
+	__lib_back(lent)
 	__lib_depth -= 1
 	late := __lib_late
 	__lib_late = before
@@ -170,6 +174,101 @@ fn __lib_bytes(p int, n int, name str) ![]byte {
 	return out
 }
 
+// ---- lists of numbers ----
+//
+// They go in without a copy: for the time of the call the elements of the list are the memory of the caller, who sees
+// what the function changes there. The list holds one count of its own, so it lives until __lib_back. Its first
+// words, which are for elements, are free meanwhile: +24 the list lent before it   +32 the memory of the caller.
+
+fn __lib_lend(xs int, p int, n int) {
+	__inc(xs)
+	__st(xs + 24, __lib_lent)
+	__st(xs + 32, p)
+	__st(xs + 16, p)
+	__st(xs + 8, n)
+	__st(xs, n)
+	__lib_lent = xs
+}
+
+// The end of a call, also of one that failed: who still has such a list, as a function literal that C keeps, has an
+// empty one from now on.
+fn __lib_back(before int) {
+	while __lib_lent != before {
+		xs := __lib_lent
+		__lib_lent = __ld(xs + 24)
+		if __ld(xs + 16) == __ld(xs + 32) {
+			__st(xs, 0)
+			__st(xs + 8, 0)
+			__st(xs + 16, xs + 24)
+		}
+		__dec(xs)
+	}
+}
+
+// __grow calls this before it gives the old elements of a list back: those of the caller are not ours to give. The
+// list gets a copy, and what the function changes from then on is its own.
+fn __lib_moves(xs int) {
+	at := __lib_lent
+	while at != 0 && at != xs { at = __ld(at + 24) }
+	if at == 0 || __ld(xs + 16) != __ld(xs + 32) { return }
+	n := __ld(xs) * 8
+	own := __raw_unset(n + 8)
+	__copy(own, __ld(xs + 16), n)
+	__st(xs + 16, own)
+}
+
+// The address of n values from outside.
+fn __lib_there(p int, n int, name str) !int {
+	if n < 0 { fail "the length of ${name} is ${n}" }
+	if p == 0 && n > 0 { fail "${name} is NULL" }
+	return p
+}
+
+fn __lib_ints(p int, n int, name str) ![]int {
+	out := make([]int, 0)
+	if __lib_there(p, n, name)? != 0 && n > 0 { __lib_lend(__addr(out), p, n) }
+	return out
+}
+
+fn __lib_floats(p int, n int, name str) ![]float {
+	out := make([]float, 0)
+	if __lib_there(p, n, name)? != 0 && n > 0 { __lib_lend(__addr(out), p, n) }
+	return out
+}
+
+fn __lib_give_ints(xs []int, out int) int { return __lib_words(__buf(__addr(xs)), len(xs), out) }
+
+fn __lib_give_floats(xs []float, out int) int { return __lib_words(__buf(__addr(xs)), len(xs), out) }
+
+fn __lib_words(from int, n int, out int) int {
+	if out != 0 { __st(out, n) }
+	p := __lib_room(n * 8)
+	__copy(p, from, n * 8)
+	return p
+}
+
+// Memory of C, zeros, for a result of n bytes.
+fn __lib_room(n int) int {
+	p := __c_alloc(n + 1)
+	if p == 0 { __trap("no memory for a result of ${n} bytes", "") }
+	__fill(p, n + 1, 0)
+	return p
+}
+
+// The texts in structs: how many bytes one takes, and one written to `tail`, whose address goes to `at`; the result
+// is where the next one goes.
+fn __lib_text_size(s str) !int {
+	at := find(s, "\0")
+	if at >= 0 { fail "a text of the result has a zero byte at ${at}" }
+	return len(s) + 1
+}
+
+fn __lib_text_put(at int, tail int, s str) int {
+	__copy(tail, __buf(__addr(s)), len(s))
+	__st(at, tail)
+	return tail + len(s) + 1
+}
+
 // C takes a text to end at its first zero, so one with a zero in it would arrive cut.
 fn __lib_give(s str) !int {
 	at := find(s, "\0")
@@ -208,9 +307,16 @@ fn __lib_leave(at int) {
 }
 
 fn __lib_part() {
+	__lib_forget()
+	__lib_unguard()
+}
+
+// A thread of the library has such texts too, when it calls the host and the host the library.
+fn __lib_forget() {
 	if __lib_error != 0 { __c_release(__lib_error) }
 	if __lib_late != 0 { __c_release(__lib_late) }
-	__lib_unguard()
+	__lib_error = 0
+	__lib_late = 0
 }
 
 // What std/prelude_threads does at the end of __thread_run.
@@ -250,6 +356,7 @@ fn __lib_thread(t int) {
 	__lib_keep(key, __ld(t + 24))
 	__lib_thread_try(t)
 	__lib_shut()
+	__lib_forget()
 	__lib_keep(key, 0)
 }
 

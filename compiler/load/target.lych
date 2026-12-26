@@ -144,6 +144,10 @@ fn _as_library(name str) []str {
 		rest := "\t// Idle connections and other library state of this thread.\n"
 		return ["\t__thread_run(t)\n", "\t__lib_thread(t)\n", rest, "\tif __lib_state() != 0 { return }\n${rest}"]
 	}
+	if name == "prelude_lists" {
+		head := "fn __grow(xs int, es int, want int) {\n"
+		return [head, "${head}\tif __lib_lent != 0 { __lib_moves(xs) }\n"]
+	}
 	if name == "os_linux" {
 		head := "fn __os_env(name str) ?str {\n"
 		return [head, "${head}\tif __sp0 != 0 {\n\t\tv := __c_getenv(__buf(__addr(name)))\n\t\tif v == 0 { return none }\n\t\treturn __cstr(v)\n\t}\n"]
