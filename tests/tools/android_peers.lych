@@ -96,12 +96,19 @@ fn asked(t Trial, name str, path str) bool {
 	return contains(read_file(path_join(t.out, "${name}.txt")) or "", "REQUEST ${path}")
 }
 
+// With which cookies the page was asked for, each time.
+fn cookies(t Trial, name str) []str {
+	return filter(lines(read_file(path_join(t.out, "${name}.txt")) or ""), l => starts_with(l, "COOKIES"))
+}
+
 fn before(t Trial, app str, print str) ! {
 	adb(["shell", "settings", "put", "secure", "autofill_service", "null"])
 	adb(["uninstall", ID])
 	adb(["logcat", "-c"])
 	seen := adb(["install", app])
 	if !contains(seen, "Success") { fail "it does not install: ${seen}" }
+	// That the ports of the computer hear the phone at all.
+	for port in [3478, 4433] { adb(["shell", "echo control | nc -u -w 1 10.0.2.2 ${port}"]) }
 	open(ID)
 	said(t, "look 200 ${print}")
 	said(t, "ask 200 POST one two; \"ü\"")
@@ -133,8 +140,10 @@ fn before(t Trial, app str, print str) ! {
 	said(t, "guest far socket refused")
 	check(t, "neither a redirect nor a WebSocket reaches another server", !asked(t, "other", "/caught"), "it does")
 	said(t, "guest rtc ")
-	arrived := read_file(path_join(t.out, "first.txt")) or ""
-	println("        by WebRTC it reaches others: ${contains(arrived, "UDP 3478")}; by WebTransport: ${contains(arrived, "UDP 4433")}")
+	sleep(10000)
+	arrived := filter(lines(read_file(path_join(t.out, "first.txt")) or ""), l => starts_with(l, "UDP") || starts_with(l, "TCP"))
+	check(t, "the two ports of UDP hear the phone", contains(arrived, "UDP 3478 8") && contains(arrived, "UDP 4433 8"), "they do not")
+	println("        what came by WebRTC (3478) and WebTransport (4433): ${join(arrived, ", ")}")
 	picture(t, "40-guest")
 	tap(t, ["Try the app"])
 	sees(t, "a question of this page to the app is one to the user", "lychee:peer")
@@ -158,6 +167,8 @@ fn before(t Trial, app str, print str) ! {
 	said(t, "kept")
 	tap(t, ["Open"])
 	said(t, "guest kept yes true")
+	got := cookies(t, "first")
+	check(t, "with its cookie", got[0] == "COOKIES []" && got[len(got) - 1] == "COOKIES [kept=yes]", join(got, " "))
 	said(t, "guest stores [base cache file]")
 	sees(t, "its page again", "The page of the server")
 }
@@ -167,7 +178,8 @@ fn opens(t Trial, how str, name str) {
 	adb(["logcat", "-c"])
 	tap(t, [how])
 	said(t, "guest cached ${name}")
-	said(t, "guest kept undefined false")
+	said(t, "guest kept undefined true")
+	check(t, "nor a cookie", !contains(cookies(t, name), "COOKIES [kept=yes]"), "it has one")
 	said(t, "guest stores []")
 	back()
 	sees(t, "back to the app", "Open wrong")

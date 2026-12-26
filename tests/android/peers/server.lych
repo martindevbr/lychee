@@ -1,5 +1,6 @@
 // The server of tests/tools/android_peers.lych, with the certificate and the key in the file that it is given, the port and
-// a name. It prints the path of every request, and what arrives by UDP at two ports where the page tries to speak to others.
+// a name. It prints the path of every request, the cookies that came with that for the page, and what arrives
+// by UDP or TCP at two ports where the page tries to speak to others.
 import "std/http"
 import "std/net"
 import "std/ws"
@@ -44,13 +45,13 @@ f.onopen = () => say('far socket good')
 f.onerror = () => say('far socket refused')
 say('rtc ' + typeof RTCPeerConnection + ' transport ' + typeof WebTransport)
 try {
-	const p = new RTCPeerConnection({iceServers: [{urls: 'stun:10.0.2.2:3478'}]})
+	const p = new RTCPeerConnection({iceServers: [{urls: 'stun:10.0.2.2:3478'}, {urls: 'turn:10.0.2.2:3478?transport=tcp', username: 'x', credential: 'x'}]})
 	p.createDataChannel('x')
 	p.createOffer().then(o => p.setLocalDescription(o))
 } catch (e) { say('no rtc') }
 try {
 	const t = new WebTransport('https://10.0.2.2:4433/', {serverCertificateHashes: [{algorithm: 'sha-256', value: new Uint8Array(32)}]})
-	t.ready.catch(e => 0)
+	t.ready.catch(e => say('transport ended ' + e))
 	t.closed.catch(e => 0)
 } catch (e) { say('no transport') }
 </script>"
@@ -62,6 +63,7 @@ fn greet(w Ws, name str) ! {
 
 fn handle(req Request) !Response {
 	println("REQUEST ${req.path}")
+	if req.path == "/" { println("COOKIES [${req.headers["cookie"] or ""}]") }
 	if req.path == "/" { return Response{status: 200, type: "text/html; charset=utf-8", headers: {"Set-Cookie": "kept=yes; Max-Age=86400; Path=/; Secure"}, body: PAGE} }
 	if req.path == "/second" { return Response{status: 200, type: "text/html; charset=utf-8", body: "<!DOCTYPE html><meta name=viewport content='width=device-width'><h1>The second page</h1>"} }
 	if req.path == "/near.svg" { return Response{status: 200, type: "image/svg+xml", body: "<svg xmlns='http://www.w3.org/2000/svg' width='20' height='20'><circle cx='10' cy='10' r='9'/></svg>"} }
@@ -78,6 +80,17 @@ fn hear(port int) {
 	while true {
 		p := udp_recv(u, 60000) or continue
 		if p.data != "" { println("UDP ${port} ${len(p.data)}") }
+		flush()
+	}
+}
+
+fn hear_tcp(port int) {
+	l := net_listen(port) or return
+	while true {
+		c := net_accept(l) or return
+		println("TCP ${port}")
+		flush()
+		net_close(c)
 	}
 }
 
@@ -86,6 +99,7 @@ fn main() ! {
 	port := parse_int(args()[1])?
 	if port == 8443 {
 		for p in [3478, 4433] { spawn(hear, p) }
+		spawn(hear_tcp, 3478)
 	}
 	http_serve(port, handle)?
 }
