@@ -146,3 +146,26 @@ test "fractions" {
 	for i in 1..61 { h = frac_add(h, frac(1, i)) }
 	assert frac_text(h) == "15117092380124150817026911/3230237388259077233637600"
 }
+
+// The quotient alone and the text have ways of their own: with full and empty limbs, at every length.
+test "quotients and texts of all lengths" {
+	x := 88172645463325252
+	for i in 0..400 {
+		p := big(1)
+		q := big(1 + i)
+		for k in 0..1 + i % 90 {
+			x = x ^ (x << 13)
+			x = x ^ ((x >> 7) & 0x1FFFFFFFFFFFFFF)
+			x = x ^ (x << 17)
+			limb := x & 0x3FFFFFFF
+			if (x >> 40) & 7 == 0 { limb = 0x3FFFFFFF } else if (x >> 40) & 7 == 1 { limb = 0 }
+			p = big_add(big_shl(p, 30), big(limb))
+			if k <= (x >> 50) & 63 { q = big_add(big_shl(q, 30), big(limb ^ i)) }
+		}
+		d := big_divmod(p, q)
+		assert big_div(p, q) == d.quo && big_rem(p, q) == d.rem && big_less(d.rem, q)
+		assert big_add(big_mul(d.quo, q), d.rem) == p
+		assert big_div(big_neg(p), q) == big_neg(d.quo)
+		assert big_parse(big_text(p))? == p
+	}
+}
