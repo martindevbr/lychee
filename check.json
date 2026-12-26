@@ -571,6 +571,7 @@
   {"name": "check_skill", "mem": 200, "on": ["linux"], "touch": ["tests/tools/check_skill.lych", "tests/tools/page_program.lych", "docs/*", "SPEC.md", "README.md", "AGENTS.md"], "cmd": ["{seed}", "run", "tests/tools/check_skill.lych", "{lychee}"]},
   {"name": "check_docs", "mem": 350, "on": ["linux"], "touch": ["tests/tools/check_docs.lych", "tests/tools/page_program.lych", "tests/recorded/claims.json", "docs/*", "SPEC.md", "README.md", "AGENTS.md"], "cmd": ["{seed}", "run", "tests/tools/check_docs.lych", "{lychee}"]},
   {"name": "fuzz_check-more", "mem": 300, "on": ["linux"], "touch": ["tests/tools/fuzz_check.lych", "tests/tools/broken_programs.lych", "compiler/syntax/*", "compiler/check/*"], "cmd": ["{seed}", "run", "tests/tools/fuzz_check.lych", "--seed", "12", "--files", "1500"]},
+  {"name": "start:{name}", "mem": 250, "each": ["examples/start/*.lych"], "but": ["chip", "page", "site"], "must": ["passed, 0 failed"], "touch": ["{file}"], "cmd": ["{lychee}", "test", "{file}"]},
   {"name": "example:totals", "mem": 250, "must": ["passed, 0 failed"], "touch": ["examples/totals.lych"], "cmd": ["{lychee}", "test", "examples/totals.lych"]},
   {"name": "example:totals-run", "mem": 250, "touch": ["examples/totals.lych"], "cmd": ["{lychee}", "run", "examples/totals.lych"]},
   {"name": "diff_xlsx", "mem": 150, "on": ["linux"], "when": ["{python}", "-c", "import openpyxl"], "must": [" 0 files differ"], "touch": ["tests/tools/diff_xlsx.py", "std/xlsx*"], "cmd": ["{python}", "tests/tools/diff_xlsx.py", "{lychee}"]},

@@ -33,7 +33,7 @@ One line per file, from the first comment of each. [ARCHITECTURE.md](ARCHITECTUR
 | arm_vec_tests | 520 | Tests of vector programs on ARM64: random ones with every operation, over words and over bytes, run by the simulator and compared with a plain reading of ... |
 | ask/answer | 90 | `edit`: a request from its text to the files and the answer, in as few words as say it all |
 | ask/apply | 430 | Applies the steps of a request to the texts of a project, in memory |
-| ask/context | 400 | `context NAME...`: what a change of these definitions needs, the most useful first, cut at a number of tokens |
+| ask/context | 380 | `context NAME...`: what a change of these definitions needs, the most useful first, cut at a number of tokens |
 | ask/index | 350 | The files below a directory and the definitions in them, found by their tokens: that works for a program with errors and for files that no program reaches |
 | ask/rename | 130 | `@rename OLD NEW`: every place that the checker connects with a definition, in all programs that have it |
 | ask/request | 120 | The text of a request to change a program: its steps, in order |
@@ -89,7 +89,7 @@ One line per file, from the first comment of each. [ARCHITECTURE.md](ARCHITECTUR
 | chip_stack_tests | 90 | How much stack the heap of a chip asks for before it changes anything (std/os_chip_heap.lych) was measured, and a change of the compiler can make its ... |
 | commands/ask | 60 | The commands `context` and `edit`: what a change needs to know, and the change, by name |
 | commands/chip | 110 | What `build`, `run` and `test` do with a program for a chip: an image or an ELF file, and the simulator |
-| commands/commands | 590 | The commands: what each word after `lychee` does, their options, and the way of a program through the stages |
+| commands/commands | 600 | The commands: what each word after `lychee` does, their options, and the way of a program through the stages |
 | commands/cover_report | 90 | The report of `lychee test --coverage`: from what test programs noted, the lines that did not run |
 | commands/dev | 410 | `lychee dev main.lych`: runs a program and starts it anew when its files change |
 | commands/fmt | 200 | `fmt`: files in the canonical layout, in place, and `fmt --check` for CI |
@@ -229,6 +229,7 @@ One line per file, from the first comment of each. [ARCHITECTURE.md](ARCHITECTUR
 | server/lsp_show | 400 | Part of lsp: a symbol as text: the labels of functions, the page of a hover, the diagnostics and the outline of a document |
 | server/lsp_text | 160 | Part of lsp: positions, ranges and addresses of files as the protocol writes them |
 | server/mcp | 380 | `mcp`: the compiler as a Model Context Protocol server on stdin and stdout, one JSON-RPC message per line |
+| server/start | 230 | `start`: for the words of a task, the example that fits best and the signatures of the library that go with it, to follow instead of working out how a ... |
 | server/summary | 270 | `summary <file\|dir\|module>`: the public signatures of a file, a package, a standard module or the core library |
 | shape/fit | 180 | Whether a program with one set of types can talk to a program with another: the rule for released versions, used when a program is compiled and when a ... |
 | shape/shape | 190 | The types that two programs exchange (std/wire) as a text, and that text read again |
@@ -238,6 +239,7 @@ One line per file, from the first comment of each. [ARCHITECTURE.md](ARCHITECTUR
 | slips_tests | 140 | Slips from other languages: the fix of each message, done as it says, gives a program that does what was meant |
 | spec_tests | 140 | What `lychee spec` leaves out, and why that is safe |
 | stage1 | 40 | The first stage of a build from a released compiler (tools/build.lych): only `build`, for Windows and Linux |
+| start_tests | 100 | `lychee start`: which example it picks for a task, how long its answer is, and that every example compiles |
 | syntax/ast | 310 | Syntax tree of a Lychee file, as built by parser.lych and printed by printer.lych |
 | syntax/fixes | 310 | The fix of a diagnostic as changes to the text, where it is mechanical, and diagnostics as JSON |
 | syntax/lexer | 500 | Source text to tokens |

@@ -2,7 +2,7 @@
 
 A small compiled language, statically typed: Go without its ceremony. What is not said here works as in Go, or the compiler says what to write. Files end in `.lych`; `lychee run f.lych a b` compiles and runs, `lychee test f.lych` runs the `test` blocks.
 
-Write the whole file straight away and run it on a sample input. Do not draft or check it in your head: every slip comes back in one line with its `fix:`.
+First `lychee start "the task in a few words"`: it prints a tested program close to it, with the signatures it needs. Then write the whole file straight away after that pattern and run it on a sample input. Do not draft or check it in your head: every slip comes back in one line with its `fix:`.
 
 ```
 import "std/fs"

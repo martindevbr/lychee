@@ -1,0 +1,39 @@
+// Works on text byte by byte and letter by letter: builds a new text, compresses runs, wraps lines.
+// Words: string text characters bytes encode decode cipher caesar compress run length reverse palindrome wrap words justify hex binary convert letters
+
+fn shift(s str, n int) str {
+	out := make([]byte, 0)
+	for c in bytes(s) {
+		if c >= 'a' && c <= 'z' { c = byte((int(c) - 'a' + n + 26) % 26 + 'a') }
+		append(out, c)
+	}
+	return str(out)
+}
+
+fn runs(s str) str {
+	out := make([]byte, 0)
+	i := 0
+	while i < len(s) {
+		from := i
+		while i < len(s) && s[i] == s[from] { i += 1 }
+		push(out, "${i - from}${chr(s[from])}") // chr: a byte alone would give its number
+	}
+	return str(out)
+}
+
+fn wrap(s str, width int) []str {
+	out := [""]
+	for w in filter(split(s, " "), x => x != "") {
+		last := out[len(out) - 1]
+		if last == "" { out[len(out) - 1] = w } else if len(last) + 1 + len(w) <= width { out[len(out) - 1] = last + " " + w } else { append(out, w) }
+	}
+	return out
+}
+
+fn main() {
+	for line in lines(read_all()) { println(join(wrap(shift(line, 13), 60), "\n")) }
+}
+
+test "text" {
+	assert shift("abz!", 1) == "bca!" && runs("aab") == "2a1b" && wrap("aa bb cc", 5) == ["aa bb", "cc"]
+}

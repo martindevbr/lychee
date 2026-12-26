@@ -1,0 +1,41 @@
+// A grid of characters: reads it, finds the shortest way with a queue and prints it.
+// Words: grid maze map board game cells neighbours flood fill mines life path shortest steps bfs queue breadth first matrix two dimensional
+
+import "std/deque"
+
+struct Cell { x int  y int }
+
+fn inside(g [][]byte, x int, y int) bool { return y >= 0 && y < len(g) && x >= 0 && x < len(g[y]) }
+
+// Steps from `S` to `E` around the walls, -1 when there is no way.
+fn steps(text str) int {
+	g := map(lines(text), l => bytes(l))
+	far := map(g, row => make([]int, len(row), -1))
+	todo := Deque[Cell]{}
+	for y, row in g {
+		for x, c in row {
+			if c == 'S' {
+				far[y][x] = 0
+				push_back(todo, Cell{x: x, y: y})
+			}
+		}
+	}
+	while deque_len(todo) > 0 {
+		c := pop_front(todo)
+		if g[c.y][c.x] == 'E' { return far[c.y][c.x] }
+		for d in [[0, 1], [1, 0], [0, -1], [-1, 0]] {
+			x := c.x + d[0]
+			y := c.y + d[1]
+			if !inside(g, x, y) || g[y][x] == '#' || far[y][x] >= 0 { continue }
+			far[y][x] = far[c.y][c.x] + 1
+			push_back(todo, Cell{x: x, y: y})
+		}
+	}
+	return -1
+}
+
+fn main() { println(steps(read_all())) }
+
+test "steps" {
+	assert steps("S#E\n...\n") == 4 && steps("S#E\n") == -1
+}
