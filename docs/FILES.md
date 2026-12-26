@@ -17,8 +17,8 @@ One line per file, from the first comment of each. [ARCHITECTURE.md](ARCHITECTUR
 | android/table | 300 | The two binary forms that Android keeps its descriptions in: a table of texts, AndroidManifest.xml, and resources.arsc, which gives other values at night or ... |
 | android/upload | 210 | The key for Google Play and the signature that it makes on a bundle: that of a JAR file |
 | android_tests | 230 | Tests of the apps for Android that the compiler writes, by reading them again without Android. lychee test compiler/android_tests.lych ... |
-| arm64/arm64 | 370 | Intermediate form to ARM64 machine code, for Linux and macOS |
-| arm64/asm | 420 | Encoding of ARM64 (AArch64) instructions, 4 bytes each, and the registers of that processor for the allocator |
+| arm64/arm64 | 380 | Intermediate form to ARM64 machine code, for Linux and macOS |
+| arm64/asm | 460 | Encoding of ARM64 (AArch64) instructions, 4 bytes each, and the registers of that processor for the allocator |
 | arm64/chacha | 180 | ARM64 machine code for ChaCha20 with vectors, and for Poly1305 with numbers of 64 bits |
 | arm64/clib | 400 | C libraries on ARM64: calls of C functions, the ways in for callbacks, and the start of a program that has the C library |
 | arm64/crypto | 440 | ARM64 machine code for std/crypto and std/hash with the instructions for AES, for products of polynomials and for SHA-256 |
@@ -29,8 +29,9 @@ One line per file, from the first comment of each. [ARCHITECTURE.md](ARCHITECTUR
 | arm64/macho | 420 | Writes a macOS executable or library for ARM64 (Mach-O) directly, without a linker, and signs it |
 | arm64/numbers | 320 | ARM64 machine code for the long numbers of std/crypto: products and sums modulo a prime or an RSA modulus |
 | arm64/stubs | 250 | ARM64 machine code of the primitives that Lychee cannot express, on Linux |
+| arm64/sums | 70 | ARM64 machine code of __sum_run: the sum of a list of ints, 32 at a time (opt/sums.lych) |
 | arm64/sys | 90 | Linux system calls for ARM64: std/os_linux*.lych name them by their numbers on x86-64, and here those become the ones of ARM64 |
-| arm64/vec | 290 | Programs for vectors (ir/vectors.lych) as ARM64 machine code, two lanes at a time |
+| arm64/vec | 370 | Programs for vectors (ir/vectors.lych) as ARM64 machine code: four lanes in two registers for as long as there are so many, then two |
 | arm64/vec_bytes | 370 | Programs for vectors over bytes (opt/bytes.lych) as ARM64 machine code: 32 lanes in two registers for as long as there are so many, then 16 |
 | arm64/x25519 | 340 | ARM64 machine code for X25519 (RFC 7748), with the arithmetic of numbers.lych |
 | arm64_sim/bytes | 90 | A simulator of ARM64 programs: the instructions on 16 lanes of one byte, and those that add or fold lanes |
@@ -43,6 +44,7 @@ One line per file, from the first comment of each. [ARCHITECTURE.md](ARCHITECTUR
 | arm_crypto_tests | 160 | Tests of the ARM64 machine code for ciphers and hashes, beside what tests/tools/crypto_edges.lych compares: that neither its path nor the places it reads ... |
 | arm_numbers_tests | 220 | Tests of the ARM64 machine code for long numbers against std/big, most of all where a carry is rare: numbers full of ones or zeros, and those next to the ... |
 | arm_run | 70 | Runs a program for Linux on ARM64 on Linux on another processor: arm_run [weak] file [arguments] |
+| arm_sum_tests | 70 | Tests of the ARM64 machine code that adds the numbers of a list (arm64/sums.lych), against a loop |
 | arm_tests | 540 | Tests of the ARM64 back end and of its simulator |
 | arm_vec_tests | 520 | Tests of vector programs on ARM64: random ones with every operation, over words and over bytes, run by the simulator and compared with a plain reading of ... |
 | ask/answer | 90 | `edit`: a request from its text to the files and the answer, in as few words as say it all |

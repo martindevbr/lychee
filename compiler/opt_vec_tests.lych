@@ -125,11 +125,11 @@ test "the smaller float, the larger one and the size" {
 test "float constants of a loop are made before it" {
 	half := 0x3FE0000000000000
 	f := _turns([_at(4, 0, 0), ot_bin(ir.IB_FMUL, 5, ot_reg(4), half), ot_bin(ir.IB_FADD, 9, ot_reg(9), ot_reg(5))])
-	assert opt.hold(f, false, opt.Paths{})
+	assert opt.hold(f, 0, opt.large, opt.Paths{})
 	first := f.blocks[0].insts
 	assert any(first, i => i.op == ir.IR_MOV && i.a == half)
 	assert !any(f.blocks[1].insts, i => i.a == half || i.b == half)
-	assert !opt.hold(_turns([_at(4, 0, 0), ot_call(5, []), ot_bin(ir.IB_FMUL, 5, ot_reg(4), half)]), false, opt.Paths{})
+	assert !opt.hold(_turns([_at(4, 0, 0), ot_call(5, []), ot_bin(ir.IB_FMUL, 5, ot_reg(4), half)]), 0, opt.large, opt.Paths{})
 }
 
 test "one more or one less without a jump, as in floor" {
@@ -165,7 +165,7 @@ test "calls that are one operation" {
 	assert i.op == ir.IR_BIN && i.sub == ir.IB_FMA && i.c == ot_reg(4) && i.d == 5
 	assert _vectors(f) && any(f.vecs[0].ops, o => o.op == ir.VP_FMA) && ir.wide(f.vecs[0].ops)
 	g := _turns([_at(4, 0, 0), i, _put(1, 0, 5)])
-	assert opt.hold(g, false, opt.Paths{})
+	assert opt.hold(g, 0, opt.large, opt.Paths{})
 	// The third operand counts: these are not the same value.
 	h := ot_func([0, 1, 2], 9, [[ot_bin(ir.IB_FMA, 3, ot_reg(0), ot_reg(1)), ot_bin(ir.IB_FMA, 4, ot_reg(0), ot_reg(1)), ot_bin(ir.IB_FADD, 5, ot_reg(3), ot_reg(4)), ot_ret(ot_reg(5))]])
 	h.blocks[0].insts[0].c = ot_reg(2)
@@ -240,8 +240,8 @@ test "ints of more than 32 bits stay in registers over a loop" {
 	big := 72340172838076673
 	loop := () => _turns([_at(4, 0, 0), ot_bin(ir.IB_MUL, 5, ot_reg(4), big), ot_bin(ir.IB_XOR, 9, ot_reg(9), ot_reg(5)), ot_bin(ir.IB_AND, 9, ot_reg(9), 4294967295)])
 	f := loop()
-	assert !opt.hold(f, false, opt.Paths{})
-	assert opt.hold(f, true, opt.Paths{})
+	assert !opt.hold(f, 0, opt.large, opt.Paths{})
+	assert opt.hold(f, 9, opt.large, opt.Paths{})
 	assert any(f.blocks[0].insts, i => i.op == ir.IR_MOV && i.a == big)
 	assert !any(f.blocks[1].insts, i => i.b == big) && any(f.blocks[1].insts, i => i.b == 4294967295)
 	// Not where the loop has its registers full already.
@@ -251,5 +251,5 @@ test "ints of more than 32 bits stay in registers over a loop" {
 	for k in 20..32 { append(more, ot_bin(ir.IB_XOR, 9, ot_reg(9), ot_reg(k))) }
 	append(more, g.blocks[1].insts...)
 	g.blocks[1].insts = more
-	assert !opt.hold(g, true, opt.Paths{})
+	assert !opt.hold(g, 9, opt.large, opt.Paths{})
 }
