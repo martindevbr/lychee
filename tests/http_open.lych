@@ -241,3 +241,26 @@ test "requests that have arrived when the server is asked to end are answered" {
 		}
 	}
 }
+
+test "the first request of a new connection may come as the server ends" {
+	if checked() { return }
+	done := make(chan str)
+	s := http_open("127.0.0.1", 0)?
+	spawn(serve, s, "s", done)
+	assert get(s, "/")? == "s /"
+	silent := net_connect("127.0.0.1", http_port_of(s))?
+	late := net_connect("127.0.0.1", http_port_of(s))?
+	// Both are accepted by then.
+	sleep(200)
+	http_shutdown(s)
+	sleep(200)
+	net_write(late, "GET /late HTTP/1.1\r\nHost: x\r\n\r\n")?
+	got := ""
+	while !ends_with(got, "s /late") {
+		more := net_read_some(late)?
+		assert more != ""
+		got += more
+	}
+	// One that says nothing does not hold up the end for long.
+	assert recv(done, LONG)? == "s is over" && net_read_some(silent)? == ""
+}

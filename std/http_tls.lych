@@ -54,19 +54,21 @@ fn __http_tls(op, t, fd, p, n int) int {
 }
 
 // Receives from the socket. A blocking worker shows the connection in its slot while it waits
-// between two requests or for the rest of an upload, so that the end of the program can close it.
+// between two requests or for the rest of an upload, so that the end of the server can end the wait.
+// Only the worker closes the connection: it alone knows whether a request has just been read.
 fn __http_sock(cn HttpServerConn, p, n int) int {
 	if cn.slot == 0 || !cn.idle { return __os_recv_nb(cn.fd, p, n) }
-	__st(cn.slot, cn.fd)
-	k := __os_recv_nb(cn.fd, p, n)
-	if __cas(cn.slot, cn.fd, 0) != cn.fd {
-		// The watcher has closed this connection: wait until it is done.
-		while __get_shared(cn.slot) != -2 { __pause() }
-		__st(cn.slot, 0)
-		cn.fd = -1
-		return 0
+	again := false
+	while true {
+		__st(cn.slot, cn.fd)
+		k := __os_recv_nb(cn.fd, p, n)
+		// -1 for the moment in which __http_wake ends a wait: it must not meet the sending of the answer.
+		while __cas(cn.slot, cn.fd, 0) != cn.fd { __pause() }
+		// A request that came as the wait ended is read.
+		if k != -1 || again || !__os_input(cn.fd) { return k }
+		again = true
 	}
-	return k
+	return -1
 }
 
 // Receives up to n bytes of requests to p, decrypted: their count, 0 when the client has ended,
