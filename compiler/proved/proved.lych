@@ -39,6 +39,7 @@ fn mark(prog check.Program, mode int) {
 // After the passes: the names of what was compared for this program, and those of the library. `same` as in
 // load.prepare.
 fn fill(p back.Prog, same bool) {
+	if !any(p.cx.prog.files, f => ends_with(replace(f, "\\", "/"), "compiler/lyc.lych")) { return }
 	st := p.cx.statics
 	for id, text in st.texts {
 		if st.kinds[id] != lower.LS_STR || len(text) != HEAD || !ends_with(text, MARK) { continue }
