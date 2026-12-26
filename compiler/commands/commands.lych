@@ -139,7 +139,7 @@ fn front(path str, job LycJob, clock Clock) ?lower.Cx {
 		if mode & load.PACKAGE == 0 && load.needs_package(path, r.prog, diags) { return front(path, again(job, load.PACKAGE), clock) }
 		if len(diags) == 0 {
 			if mode & load.LIMIT != 0 { bind_limits(r.prog, out.prog, limits, mode) } else if len(limits) > 0 {
-				b := bounds(r.prog, out.prog, limits, mode)
+				b := limit_bounds(r.prog, out.prog, limits, mode)
 				if b.again { return front(path, again(job, load.LIMIT), clock) }
 				diags = b.diags
 			}

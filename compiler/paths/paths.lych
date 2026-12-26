@@ -178,7 +178,10 @@ fn version() str {
 fn clean_path(p str) str {
 	p = replace(p, "\\", "/")
 	head := ""
-	if starts_with(p, "/") { head = "/" } else if len(p) > 1 && p[1] == ':' {
+	if starts_with(p, "//") && len(p) > 2 && p[2] != '/' {
+		// The name of another machine on Windows.
+		head = "//"
+	} else if starts_with(p, "/") { head = "/" } else if len(p) > 1 && p[1] == ':' {
 		head = p[..2] + "/"
 		p = p[2..]
 	}

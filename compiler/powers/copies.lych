@@ -13,22 +13,46 @@ struct _Copies {
 	leads []bool
 	whole []bool
 	made map[str]bool
+	fields map[str][]Door
 }
 
-struct _Names { all []str }
+struct _Called {
+	c _Copies
+	all []str
+}
 
 // bits: per file the bit of its package among those with limits, 0 for all others.
 fn copies(prog tree.TProg, bits []int) {
 	n := len(prog.funcs)
-	c := _Copies{prog: prog, index: {}, own: [], leads: make([]bool, n), whole: [], made: {}}
+	c := _Copies{prog: prog, index: {}, own: [], leads: make([]bool, n), whole: [], made: {}, fields: fields()}
 	names := make([][]str, 0)
 	for i, f in prog.funcs {
 		c.index[f.name] = i
 		append(c.own, bits[f.file])
 		append(c.whole, prog.trusted[f.file] && _machinery(prog.files[f.file]))
-		u := _Names{all: []}
-		tree.walk(u, f.body, (x, s) => { }, (x, e) => {
+		u := _Called{c: c, all: []}
+		tree.walk(u, f.body, (x, s) => {
+			match s.k {
+				TsAssign(to, _) {
+					match to.k {
+						TeField(o, name, _) {
+							if _opened(x.c, tree.tt_show(x.c.prog.types, o.ty), name) >= 0 { append(x.all, "__lim_given") }
+						}
+						else { }
+					}
+				}
+				else { }
+			}
+		}, (x, e) => {
 			if tree.named(e) != "" { append(x.all, tree.named(e)) }
+			match e.k {
+				TeStruct(n, names, _, xs) {
+					for i, v in xs {
+						if v.k != tree.TeStr("") && _opened(x.c, n, names[i]) >= 0 { append(x.all, "__lim_given") }
+					}
+				}
+				else { }
+			}
 		})
 		append(names, u.all)
 	}
@@ -53,6 +77,23 @@ fn copies(prog tree.TProg, bits []int) {
 fn _machinery(file str) bool {
 	if starts_with(file, "std/os_") || starts_with(file, "std/prelude_cycles") || file == "<entry>" { return true }
 	return contains(["std/prelude_threads", "std/prelude_berths", "std/prelude_handover", "std/prelude_heap", "std/prelude_large", "std/prelude_copies", "std/prelude_channels", "std/prelude_parallel"], file)
+}
+
+// Whether others open the path in a field: 0 to read it, 1 to write it, else -1.
+fn _opened(c _Copies, struct_name str, field str) int {
+	for d in (c.fields["${struct_name}.${field}"] or []) {
+		if d.kind == READ { return 0 }
+		if d.kind == WRITE { return 1 }
+	}
+	return -1
+}
+
+// The value for a field, looked at when others open what it names.
+fn _given(c _Copies, struct_name str, field str, x tree.TE, w int) tree.TE {
+	new := _expression(c, x, w)
+	kind := _opened(c, struct_name, field)
+	if kind < 0 || x.k == tree.TeStr("") { return new }
+	return tree.TE{k: tree.TeCall(_copy(c, "__lim_given", w), [tree.TE{k: tree.TeInt(kind), ty: tree.TY_INT, pos: x.pos}, new]), ty: x.ty, pos: x.pos}
 }
 
 // The name of a function as somebody calls it who works for the packages `who`, after making it.
@@ -83,7 +124,14 @@ fn _statement(c _Copies, s tree.TS, w int) tree.TS {
 	k := s.k
 	match s.k {
 		TsLet(n, e, slot) { k = tree.TsLet(n, _expression(c, e, w), slot) }
-		TsAssign(a, b) { k = tree.TsAssign(_expression(c, a, w), _expression(c, b, w)) }
+		TsAssign(a, b) {
+			value := _expression(c, b, w)
+			match a.k {
+				TeField(o, name, _) { value = _given(c, tree.tt_show(c.prog.types, o.ty), name, b, w) }
+				else { }
+			}
+			k = tree.TsAssign(_expression(c, a, w), value)
+		}
 		TsIf(x, a, b) { k = tree.TsIf(_expression(c, x, w), _body(c, a, w), _body(c, b, w)) }
 		TsIfLet(n, slot, x, a, b) { k = tree.TsIfLet(n, slot, _expression(c, x, w), _body(c, a, w), _body(c, b, w)) }
 		TsWhile(x, b) { k = tree.TsWhile(_expression(c, x, w), _body(c, b, w)) }
@@ -117,7 +165,11 @@ fn _expression(c _Copies, e tree.TE, w int) tree.TE {
 		TeCallValue(f, xs) { k = tree.TeCallValue(_expression(c, f, w), _list(c, xs, w)) }
 		TeField(x, n, i) { k = tree.TeField(_expression(c, x, w), n, i) }
 		TeIndex(a, b) { k = tree.TeIndex(_expression(c, a, w), _expression(c, b, w)) }
-		TeStruct(n, names, at, xs) { k = tree.TeStruct(n, names, at, _list(c, xs, w)) }
+		TeStruct(n, names, at, xs) {
+			new := make([]tree.TE, 0)
+			for i, x in xs { append(new, _given(c, n, names[i], x, w)) }
+			k = tree.TeStruct(n, names, at, new)
+		}
 		TeList(xs) { k = tree.TeList(_list(c, xs, w)) }
 		TeTable(xs) { k = tree.TeTable(_list(c, xs, w)) }
 		TeUnary(o, x) { k = tree.TeUnary(o, _expression(c, x, w)) }

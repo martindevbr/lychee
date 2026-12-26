@@ -314,7 +314,9 @@ fn program(c Ck, prog Program) CheckOut {
 	append(out.structs, c.new_structs...)
 	append(out.enums, c.new_enums...)
 	wire_kept(c, prog)
-	if len(c.diags) == 0 && len(c.turns) > 0 && !c.recording { apart(c, out) }
+	// With std/limits in it the program has been checked before, without: what that writes about a refusal is nothing
+	// that a turn does.
+	if len(c.diags) == 0 && len(c.turns) > 0 && !c.recording && !contains(prog.files, "std/limits") { apart(c, out) }
 	if len(c.diags) == 0 { beside(c, out) }
 	if len(c.diags) == 0 && !c.recording { out.keyed = keyed_maps(c, out) }
 	return CheckOut{prog: out, diags: c.diags, by: c}

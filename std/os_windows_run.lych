@@ -54,7 +54,7 @@ fn __find_program(name str) str {
 		}
 		return ""
 	}
-	for d in split("${env("PATH") or ""};${__system32()}", ";") {
+	for d in split("${__os_env("PATH") or ""};${__system32()}", ";") {
 		dir := replace(d, "\"", "")
 		if len(dir) < 3 || (dir[1] != ':' && !starts_with(dir, "\\\\")) { continue }
 		for e in exts {

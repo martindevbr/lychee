@@ -256,6 +256,9 @@ fn resolve_in(p Project, cache str, path str, module str, verified []str) File {
 		directory := paths.px_join(dir, name)
 		if name == "" { name = "lib.lych" }
 		name = paths.source_path(name)
+		if contains(split(replace(name, "\\", "/"), "/"), "..") { return File{msg: "'${path}' leaves the package", fix: "name a file or a directory in its repository"} }
+		// `lychee can` and lychee.lock do not say what tests do.
+		if ends_with(lower(name), "_test.lych") || ends_with(lower(name), "_tests.lych") { return File{msg: "'${path}' is a test of the package, which others cannot import", fix: "import a file of the package itself"} }
 		file := paths.px_join(dir, name)
 		if !file_exists(file) && len(dir_names(directory)) > 0 { return File{file: directory} }
 		if !file_exists(file) { return File{msg: "package '${l.path}' ${l.version} has no file '${name}'", fix: "the path after the package names a file or a directory in its repository"} }

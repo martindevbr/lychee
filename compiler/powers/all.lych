@@ -97,42 +97,104 @@ fn of_files(prog tree.TProg, dir str, generic []Reach) []Reach {
 	return append(reaches(look(prog, make([]int, len(prog.files))), roots, 0), generic...)
 }
 
-// The generic functions of the user's files that nobody calls have no typed body: what they name counts,
-// with targets that are not known.
+// The generic functions of the user's files that nobody calls have no typed body: whatever is named between their
+// beginning and that of the next function counts, with targets that are not known.
 fn generics(prog check.Program, typed tree.TProg) []Reach {
-	c := look(typed, make([]int, len(typed.files)))
+	g := _Names{prog: prog, look: look(typed, make([]int, len(typed.files))), typed: {}, all: {}, starts: {}, toks: {}, doors: doors()}
 	made := {}
-	for g in typed.funcs { made[split(g.name, "[")[0]] = true }
+	for i, f in typed.funcs {
+		made["${f.file} ${f.pos}"] = true
+		n := check.plain(f.name)
+		if !has(g.typed, n) { g.typed[n] = [] }
+		append(g.typed[n], i)
+	}
+	for i, f in prog.funcs {
+		if !has(g.all, f.name) { g.all[f.name] = [] }
+		append(g.all[f.name], i)
+		if !has(g.starts, f.file) { g.starts[f.file] = [] }
+		append(g.starts[f.file], tree.pos_line(f.pos))
+	}
 	out := make([]Reach, 0)
-	for f in prog.funcs {
-		if prog.trusted[f.file] || f.is_test || len(f.tparams) == 0 || has(made, f.name) { continue }
-		for w in _words_of(prog.texts[f.file], tree.pos_line(f.pos)) {
-			i := c.index[w] or -1
-			if i < 0 { continue }
-			for p in c.powers[i] {
-				if p.kind == OWN { continue }
-				append(out, Reach{kind: p.kind, target: Target{text: "*"}, chain: "${f.name} > ${w}", file: prog.files[f.file], pos: f.pos})
-			}
-		}
+	for i, f in prog.funcs {
+		if prog.trusted[f.file] || f.is_test || len(f.tparams) == 0 || has(made, "${f.file} ${f.pos}") { continue }
+		_named(g, i, f.name, {}, (kind, chain) => append(out, Reach{kind: kind, target: Target{text: "*"}, chain: chain, file: prog.files[f.file], pos: f.pos}))
 	}
 	return out
 }
 
-// The names in a function that begins on a line, up to the `}` at the start of one.
-fn _words_of(text str, line int) []str {
-	out := make([]str, 0)
-	for i, s in split(text, "\n") {
-		if i + 1 < line { continue }
-		word := ""
-		for c in s + " " {
-			if is_letter(c) || is_digit(c) || c == '_' { word += chr(c) } else {
-				if word != "" && !contains(out, word) { append(out, word) }
-				word = ""
+struct _Names {
+	prog check.Program
+	look Look
+	// the functions with a name as written: those with a typed body, and all
+	typed map[str][]int
+	all map[str][]int
+	// per file the lines where a function begins
+	starts map[int][]int
+	toks map[int][]syntax.Tok
+	doors map[str][]Door
+}
+
+fn _named(g _Names, i int, chain str, seen map[int]bool, found fn(int, str)) {
+	seen[i] = true
+	f := g.prog.funcs[i]
+	line := tree.pos_line(f.pos)
+	end := 1 << 40
+	for l in g.starts[f.file] {
+		if l > line { end = min(end, l) }
+	}
+	if !has(g.toks, f.file) { g.toks[f.file] = syntax.px_lex(g.prog.texts[f.file], "").toks }
+	words := _words_of(g.toks[f.file], line, end)
+	for w in keys(words) {
+		way := "${chain} > ${w}"
+		for d in (g.doors[w] or []) { found(d.kind, way) }
+		if has(g.typed, w) {
+			for k in g.typed[w] {
+				for p in g.look.powers[k] {
+					if p.kind != OWN { found(p.kind, way) }
+				}
+			}
+		} else {
+			// A generic one of the library, which has no typed body either.
+			for k in (g.all[w] or []) {
+				if !has(seen, k) { _named(g, k, way, seen, found) }
 			}
 		}
-		if starts_with(s, "}") || (i + 1 == line && ends_with(trim(s), "}")) { break }
 	}
+	// Who fills in a field, or has a struct with one filled in.
+	for key, ds in fields() {
+		if has(words, split(key, ".")[0]) {
+			for d in ds { found(d.kind, "${chain} > ${key}") }
+		}
+	}
+}
+
+// The names in the lines from one to before another, comments left out. Of a text the parts in `${}` count, and all
+// of one with a brace in it, which could be markup with code.
+fn _words_of(toks []syntax.Tok, line int, end int) map[str]bool {
+	out := make(map[str]bool)
+	_words(toks, line, end, out)
 	return out
+}
+
+fn _words(toks []syntax.Tok, line int, end int, out map[str]bool) {
+	for t in toks {
+		if t.line < line || t.line >= end || t.kind == syntax.TK_COMMENT { continue }
+		if t.kind != syntax.TK_STR {
+			out[t.text] = true
+			continue
+		}
+		for p in syntax.tok_parts(t) {
+			_words(p.toks, 0, end, out)
+			if !contains(p.raw, "{") { continue }
+			word := ""
+			for c in p.raw + " " {
+				if is_letter(c) || is_digit(c) || c == '_' { word += chr(c) } else {
+					out[word] = true
+					word = ""
+				}
+			}
+		}
+	}
 }
 
 // Each target once.

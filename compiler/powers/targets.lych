@@ -23,8 +23,11 @@ fn _target(how How, text str) Target {
 		Any { return anything }
 		First { return anything }
 		Path {
-			// Our own, whatever is behind it; `..` is looked at when it runs.
-			if starts_with(text, _OURS) && !contains(text, "..") { return Target{} }
+			// Our own, when nothing in it can lead out again.
+			if starts_with(text, _OURS) {
+				if whole && !contains(text, "..") { return Target{} }
+				return anything
+			}
 			text = replace(text, "\\", "/")
 			if whole {
 				// An empty path is none.
@@ -80,6 +83,8 @@ fn _host(text str, whole bool, address bool) Target {
 		}
 		if scheme == "https" || scheme == "wss" { port = "443" } else if scheme == "http" || scheme == "ws" { port = "80" }
 	}
+	// `user@host`, and whatever else is no name of a host.
+	if any(bytes(text), c => !is_letter(c) && !is_digit(c) && !contains("._-:[]", chr(c))) { return Target{text: "*"} }
 	name := text
 	if !starts_with(text, "[") && contains(text, ":") {
 		at := find(text, ":")

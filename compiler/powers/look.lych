@@ -54,6 +54,8 @@ struct Look {
 	counts map[str]int
 	work []Power
 	now int
+	// somebody else than std/http makes an Upload, whose path is any path then
+	uploads bool
 }
 
 const _HOLE = "\x01"
@@ -148,8 +150,18 @@ fn _expr(c Look, e tree.TE) {
 		TeFuncRef(n) { _site(c, n, [], [], e.pos, true) }
 		TeClosure(n, _, kept) { _site(c, n, [], kept, e.pos, true) }
 		TeCatch(_, _, slot, _) { c.funcs[c.now].dark[slot] = true }
+		TeStruct(n, _, _, _) {
+			if n == "Upload" && _made(c) { c.uploads = true }
+		}
 		else { }
 	}
+}
+
+// Whether the function is the program's, or one that the compiler or a call made of a generic one: such a
+// function fills in structs with whatever comes, as json_decode does.
+fn _made(c Look) bool {
+	f := c.prog.funcs[c.now]
+	return !c.prog.trusted[f.file] || contains(f.name, "[")
 }
 
 fn _set(c Look, slot int, e tree.TE) {
@@ -169,6 +181,9 @@ fn _stmt(c Look, s tree.TS) {
 			match to.k {
 				TeIndex(xs, _) {
 					if tree.local(xs) >= 0 { dark[tree.local(xs)] = true }
+				}
+				TeField(x, name, _) {
+					if name == "path" && _made(c) && tree.tt_show(c.prog.types, x.ty) == "Upload" { c.uploads = true }
 				}
 				else { }
 			}
@@ -208,7 +223,7 @@ fn _elements(e tree.TE) []tree.TE {
 fn _field(c Look, name str, field str, e tree.TE, pos int) {
 	for d in (c.fields["${name}.${field}"] or []) {
 		for v in _eval(c, c.now, e) {
-			if v == "" || (c.prog.trusted[c.prog.funcs[c.now].file] && (v == _DARK || ends_with(v, _DARK))) { continue }
+			if v == "" || (!_made(c) && (v == _DARK || ends_with(v, _DARK))) { continue }
 			_add(c, Power{kind: d.kind, how: d.how, target: v, at: c.now, pos: pos})
 		}
 	}
@@ -302,6 +317,53 @@ fn _cats(c Look, f int, xs []tree.TE) []str {
 	return out
 }
 
+struct _Uses {
+	slot int
+	all int
+	fine int
+	c Look
+}
+
+// Whether a list keeps its first element: every use of the local is one that reads it, starts a program with it or
+// adds at its end. Another name for the list, a call that gets it, a closure: each could change it.
+fn _steady(c Look, f int, slot int) bool {
+	u := _Uses{slot: slot, c: c}
+	tree.walk(u, c.prog.funcs[f].body, (u, s) => {
+		match s.k {
+			TsForEach(_, _, xs, _, _) {
+				if tree.local(xs) == u.slot { u.fine += 1 }
+			}
+			TsExpr(e) {
+				match e.k {
+					TeCall(n, xs) {
+						if (starts_with(n, "__put") || starts_with(n, "__append")) && len(xs) > 0 && tree.local(xs[0]) == u.slot { u.fine += 1 }
+					}
+					else { }
+				}
+			}
+			else { }
+		}
+	}, (u, e) => {
+		match e.k {
+			TeLocal(x) {
+				if x == u.slot { u.all += 1 }
+			}
+			TeLen(x) {
+				if tree.local(x) == u.slot { u.fine += 1 }
+			}
+			TeIndex(x, _) {
+				if tree.local(x) == u.slot { u.fine += 1 }
+			}
+			TeCall(n, xs) {
+				if len(xs) == 0 || tree.local(xs[0]) != u.slot { return }
+				if n == "__show" || n == "__has_text" || n == "join[str]" || any(u.c.doors[n] or [], d => d.how == First) { u.fine += 1 }
+			}
+			else { }
+		}
+	})
+	return u.all == u.fine
+}
+
 // What the first element of a list can be.
 fn _head(c Look, f int, e tree.TE, depth int) []_Known {
 	var none_known []_Known = [_Known{how: Any, text: _DARK}]
@@ -319,7 +381,7 @@ fn _head(c Look, f int, e tree.TE, depth int) []_Known {
 		}
 		TeLocal(slot) {
 			g := c.funcs[f]
-			if has(g.dark, slot) { return none_known }
+			if has(g.dark, slot) || !_steady(c, f, slot) { return none_known }
 			out := make([]_Known, 0)
 			if slot < g.params { append(out, _Known{how: First, text: _hole(slot)}) }
 			for x in (g.sets[slot] or []) { append(out, _head(c, f, x, depth + 1)...) }
@@ -376,12 +438,15 @@ fn _eval(c Look, f int, e tree.TE) []str {
 			if n == "__itoa" || n == "path_clean" { return _eval(c, f, xs[0]) }
 		}
 		TeField(x, name, k) {
-			if name == "path" && x.ty >= 0 && tree.tt_show(c.prog.types, x.ty) == "Upload" { return [_OURS] }
+			if name == "path" && !c.uploads && x.ty >= 0 && tree.tt_show(c.prog.types, x.ty) == "Upload" { return [_OURS] }
 			if c.funcs[f].closure && tree.local(x) == 0 && k > 0 { return [_hole(_KEPT + k - 1)] }
 		}
 		TeLocal(slot) {
 			g := c.funcs[f]
 			if has(g.dark, slot) || contains(g.busy, slot) { return dark }
+			// A list of bytes can change under the text that was made of it.
+			kind := c.prog.types.kind[c.prog.funcs[f].slot_types[slot]]
+			if kind != tree.TYK_BASE && kind != tree.TYK_OPT { return dark }
 			out := make([]str, 0)
 			if slot < g.params { append(out, _hole(slot)) }
 			append(g.busy, slot)

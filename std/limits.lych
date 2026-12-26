@@ -64,10 +64,20 @@ fn __lim(ok fn(__Limit) bool) bool {
 	return true
 }
 
+// The path that a package gives in a field which others open for it, such as Response.file: looked at where the
+// package fills it in (compiler/powers/copies.lych), since later nobody knows whose it was. 0 is read, 1 write.
+fn __lim_given(kind int, path str) str {
+	if path == "" || __lim_path(["read", "write"][kind], path, true) { return path }
+	// No file can have this name.
+	return "?:/not allowed by lychee.mod"
+}
+
 // Notes a refusal for __lim_error, and says it.
 fn __lim_no(kind str, target str) {
 	__lim_why = "not allowed by lychee.mod: ${kind} ${target}"
 	__lim_said += 1
+	// Never so: it keeps __lim_given in the program, whose calls the compiler adds later.
+	if __lim_who() < 0 { __lim_given(0, "") }
 	if __lim_said <= 20 { __eprint("lychee: ${__lim_why}\n") }
 }
 
@@ -117,7 +127,8 @@ fn __lim_last(path str, end int) int {
 fn __lim_odd(path str) bool {
 	if path == "" || find(path, "\0") >= 0 { return true }
 	if __os_name() != "windows" { return false }
-	if len(path) > 1 && __lim_slash(path[0]) && __lim_slash(path[1]) && (len(path) == 2 || path[2] == '?' || path[2] == '.') { return true }
+	// `//server/share` as well, unless a limit names such a path: asking for it would reach that machine already.
+	if len(path) > 1 && __lim_slash(path[0]) && __lim_slash(path[1]) && (len(path) == 2 || path[2] == '?' || path[2] == '.' || find(__lim_table(), "\t//") < 0) { return true }
 	end := len(path)
 	while end > 1 && __lim_slash(path[end - 1]) { end -= 1 }
 	return __lim_device(path[__lim_last(path, end)..end])
@@ -274,11 +285,15 @@ fn __lim_delete_tree(path str) str {
 	return __os_delete_tree(path)
 }
 
-fn __lim_mkdir(path str) bool { return __lim_path("write", path, false) && __os_mkdir(path) }
+// Whether a directory is there already on the way to an allowed place, as make_dir and copying meet them: no
+// reason to say that it may not be made.
+fn __lim_there(path str) bool { return __os_is_dir(path) && __lim_known("look", __lim_real(path, true)) }
+
+fn __lim_mkdir(path str) bool { return !__lim_there(path) && __lim_path("write", path, false) && __os_mkdir(path) }
 
 fn __lim_mkdir_private(path str) bool { return __lim_path("write", path, false) && __os_mkdir_private(path) }
 
-fn __lim_mkdir_like(from str, to str) bool { return __lim_path("write", to, false) && __os_mkdir_like(from, to) }
+fn __lim_mkdir_like(from str, to str) bool { return !__lim_there(to) && __lim_path("write", to, false) && __os_mkdir_like(from, to) }
 
 // A link in another place, or in the place of an allowed directory, could lead out of what is allowed.
 fn __lim_link(path str) bool {

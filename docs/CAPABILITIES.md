@@ -34,9 +34,11 @@ Without a file, in a project, it takes its `main.lych`, or the only file beside 
 | `lib` | functions of other languages: `extern`, `host_call`, JavaScript | the library |
 | `device` | serial ports, I2C, SPI, pins | its name |
 
-`*` as a target means any. It is what you see when the compiler does not know the target, because it comes from an argument, a file or the user: `allow read *  // main > read_file, main.lych:4; also prices.csv`. A path that begins with a known directory, as in `"orders/${name}"`, counts as that directory. A line for the shell that does more than start one program is `run *`. The clock and random numbers are only shown with `--all`, and cannot be limited.
+`*` as a target means any. It is what you see when the compiler does not know the target, because it comes from an argument, a file or the user: `allow read *  // main > read_file, main.lych:4; also prices.csv`. A path that begins with a known directory, as in `"orders/${name}"`, counts as that directory, although `name` could lead out of it with `..`: only limits, which compare while the program runs, notice that. A line for the shell that does more than start one program is `run *`. The clock and random numbers are only shown with `--all`, and cannot be limited.
 
-What the library needs for itself is not listed: the certificates and time zones of the system, `LYCHEE_HOST` and its like, directories of `make_temp_dir`, the folder where std/http keeps an upload.
+What cannot be followed is `*`, never nothing: a value from a channel, a map or a function that the program was given, a list that may have changed since it was written, a struct filled in by `json_decode` when the library opens what one of its fields names.
+
+Two things are not among the lines: files that `embed` puts into the program when it is compiled (a package can only take its own), and the hosts that a provider of std/oauth names in its own document, which `lychee can` cannot know and limits compare when they are called. What the library needs for itself is not listed either: the certificates and time zones of the system, `LYCHEE_HOST` and its like, directories of `make_temp_dir`, the folder where std/http keeps an upload.
 
 ## `allow` in lychee.mod: what it may do
 
@@ -60,7 +62,7 @@ One `allow` line for the program limits the program: all that has no line is ref
   ```
 
 - **While it runs**, every path, host, port, program and variable is compared where the library calls the system. What is refused fails like any error of a file or a connection, and is told on standard error, the first 20 times: `lychee: not allowed by lychee.mod: read ../secrets`. Paths are compared as the system resolves them, with links and `..` followed; a host is compared again after a redirect, and for a connection that is still open from before.
-- **A package** answers for what its functions do, also when they do it through the library or another package. A function that the program gives to it, as in `sort_by(xs, f)`, works for the program. So a package that may do `nothing` can still be given a file that the program opened.
+- **A package** answers for what its functions do, also when they do it through the library or another package. A function that the program gives to it, as in `sort_by(xs, f)`, works for the program. So a package that may do `nothing` can still be given a file that the program opened. A path that a package puts into a field which others open for it, `Response.file` or `RunOptions.output`, is compared with the limits of the package there.
 - **Tests** of the program may do what they like; the limits of packages hold in them.
 - **On WebAssembly and on chips** nothing is compared while a program runs, so there a target that is only known then is an error at once, unless a line allows `*`.
 
@@ -75,7 +77,7 @@ example.com/a/slug v1.0.0 <commit> sha256-<hex>
 can example.com/a/slug nothing
 ```
 
-When a version is replaced, by `add` or because another package needs a newer one, what is new is printed and nothing is changed until the command gets `--accept`. A package that comes in with such a change counts as new altogether. A file that does not compile is shown as `unknown FILE`, and a generic function that nobody calls yet is taken by the names in it, with `*` for the targets.
+When a version is replaced, by `add` or because another package needs a newer one, what is new is printed and nothing is changed until the command gets `--accept`. A package that comes in with such a change counts as new altogether. A file that does not compile is shown as `unknown FILE`, and a generic function that nobody calls yet is taken by the names in it, with `*` for the targets. Tests of a package (`*_test.lych`) are left out, and others cannot import them.
 
 ## What this does not protect from
 
@@ -86,7 +88,7 @@ It keeps honest code to its task, catches the package that suddenly wants more, 
 - **Names, not addresses.** `allow net api.example.com` trusts whoever answers for that name. An address behind it in your own network is not noticed.
 - **A link changed between the look and the use** by another program at the same moment, and hard links, which have no other name to compare.
 - **What a package is given**: an open connection, a function, a path that the program then opens for it.
-- **What a package answers**: wrong results, or a text that the program goes on to run.
+- **What a package answers**: wrong results, a path that the program opens, or a text that the program goes on to run.
 - **An error in the compiler or the library.** Both are part of what is trusted.
 
 A second wall made by the system, which holds even when all this fails, would be worth it for one case: servers and tools on Linux that start nothing and use no `lib`. Landlock limits files and ports for the whole process with rules very like the lines above, and seccomp could take away starting programs. Neither knows packages or names of hosts. On Windows a job object limits memory and the starting of programs, but neither files nor the network; for those a program needs an AppContainer, which has to be set up from outside. So: Landlock first, for the whole program; job objects only for `run`.

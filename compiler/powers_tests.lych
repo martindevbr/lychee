@@ -27,7 +27,7 @@ fn _refused(src str, limits str) !str {
 	assert map(r.diags, d => d.msg) == []
 	out := check.check(r.prog)
 	assert map(out.diags, d => d.msg) == []
-	b := commands.bounds(r.prog, out.prog, m.limits, load.CHECK)
+	b := commands.limit_bounds(r.prog, out.prog, m.limits, load.CHECK)
 	return join(map(b.diags, d => "${d.code} ${d.msg}"), "\n")
 }
 
@@ -48,6 +48,40 @@ test "what a program can do" {
 	assert _can("extern \"libm.so.6\" fn cos(x float) float\nfn main() { println(cos(1.0)) }")?[0] == "lib libm.so.6"
 	// Leaving a directory by `..` is not being in it.
 	assert _can("import \"std/fs\"\nfn main() ! { println(read_file(\"in/\" + args()[0])?, read_file(\"in/../x\")?) }")? == ["read in", "read x"]
+}
+
+test "what cannot be followed is any target, not none" {
+	// A list that may have changed since it was written.
+	for change in ["remove(xs, 0)", "sort_by(xs, x => len(x))", "ys := xs\n\tys[0] = \"b\"", "twist(xs)", "xs[0] = \"b\"", "f := () => { xs[0] = \"b\" }\n\tf()", "h := Held{xs: xs}\n\th.xs[0] = \"b\"", "m := {\"k\": xs}\n\ttwist(m[\"k\"])", "c := make(chan []str, 1)\n\tsend(c, xs)\n\ttwist(recv(c) or [])", "ys := append(xs, \"c\")\n\tys[0] = \"b\""] {
+		src := "struct Held { xs []str }\nfn twist(xs []str) { xs[0] = \"b\" }\nfn main() ! {\n\txs := [\"git\", \"a\"]\n\t${change}\n\trun(xs)?\n}"
+		if _can(src)? != ["run *"] { fail "${change}: ${_can(src)?}" }
+	}
+	assert _can("fn go(xs []str) ! {\n\txs[0] = \"b\"\n\trun(xs)?\n}\nfn main() ! { go([\"git\"])? }")? == ["run *"]
+	// These only read it, or add at its end.
+	assert _can("const ALL = [\"git\", \"log\"]\nfn go(xs []str) ! { run(xs)? }\nfn main() ! {\n\txs := [\"git\", \"log\"]\n\tappend(xs, args()[0])\n\tappend(xs, args()...)\n\tprintln(len(xs), xs[0], join(xs, \" \"), xs)\n\trun(xs)?\n\tgo([\"git\"])?\n\trun(ALL)?\n}")? == ["run git"]
+	// Fields that others open.
+	http := "import \"std/http\"\nimport \"std/json\"\n"
+	assert _can(http + "fn main() ! { println((json_decode[Response](args()[0])?).status) }")? == ["read *"]
+	assert _can(http + "struct Page { r Response }\nfn main() ! { println((json_decode[Page](args()[0])?).r.status) }")? == ["read *"]
+	assert _can(http + "fn main() {\n\tr := Response{status: 200}\n\tr.file = args()[0]\n\tprintln(r.status)\n}")? == ["read *"]
+	assert _can("import \"std/fs\"\n" + http + "fn main() ! { println(read_file(Upload{path: \"x\"}.path)?) }")? == ["read *"]
+	// A directory of its own, and out of it again.
+	assert _can("import \"std/fs\"\nfn main() ! { write_file(make_temp_dir()? + \"/a\", \"x\")? }")? == ["nothing"]
+	assert _can("import \"std/fs\"\nfn main() ! { write_file(make_temp_dir()? + \"/\" + args()[0], \"x\")? }")? == ["write *"]
+	assert _can("import \"std/http\"\nfn main() ! { http_get(\"http://api.example.com@evil.example/\")? }")? == ["net *"]
+	assert _can("import \"std/fs\"\nenum E { A(str) }\nfn main() ! {\n\tfor e in [A(\"x\")] { match e { A(p) { println(read_file(p)?) } } }\n\tfor p in map([\"x\"], x => x + \"y\") { println(read_file(p)?) }\n}")? == ["read *"]
+}
+
+test "the fields that name something are fields of the library" {
+	for key in keys(powers.fields()) {
+		p := split(key, ".")
+		found := false
+		for name in list_dir("std")? {
+			parts := split("\n" + (read_file("std/${name}") or ""), "\nstruct ${p[0]} {\n")
+			if len(parts) == 2 && contains(split(parts[1], "\n}")[0], "\t${p[1]} ") { found = true }
+		}
+		if !found { fail "there is no ${key}" }
+	}
 }
 
 test "what goes beyond the limits is an error with its chain" {
@@ -116,6 +150,8 @@ fn _link(at str, to str) ! {
 }
 
 const _FILES = "import \"std/fs\"
+import \"std/proc\"
+import \"std/time\"
 fn say(what str, ok bool) {
 	if ok { println(what, \"yes\") } else { println(what, \"no\") }
 }
@@ -129,6 +165,16 @@ fn put(path str) bool {
 }
 fn main() ! {
 	for p in args() { say(p, can(p)) }
+	got := make([]str, 2)
+	parallel for i in 0..2 { got[i] = read_file(args()[i]) or \"\" }
+	say(\"parallel\", got[0] == \"1\")
+	copy_dir(\"data/sub\", \"out/copy/sub\")?
+	say(\"copy\", can(\"data/sub/b\"))
+	say(\"whoami\", run([\"whoami\"])?.code == 0)
+	p := proc_start([\"whoami\"], RunOptions{output: \"out/who\"})?
+	say(\"proc\", (proc_wait(p, 9000) or 1) == 0)
+	t := time_ms()
+	say(\"unc\", can(\"//10.255.255.1/\" + args()[0]) || time_ms() - t > 900)
 	out := \"out\" + args()[0][..0]
 	say(\"put\", put(out + \"/a\"))
 	say(\"replace\", (attempt(() => { replace_file(out + \"/a\", \"y\")?; return 1 }) or 0) == 1)
@@ -164,20 +210,21 @@ fn _paths(dir str) ! {
 	_link("${dir}/out/link", "${dir}/other")?
 	_link("${dir}/in", "${dir}/data")?
 	words := ["data/a", "./data//sub/../a", "data/sub/b", "in/a", "data/../other/s", "data/link/s", "data/link/../data/a", "other/s", "data2", "${dir}/data/a", "${dir}/other/s"]
-	r := _run(dir, _FILES, "allow read data\nallow write out\nallow run git\nallow env HOME\n", words)?
+	r := _run(dir, _FILES, "allow read data\nallow write out\nallow run git whoami\nallow env HOME\n", words)?
 	if r.code != 0 { fail "code ${r.code}: ${r.out}${r.err}" }
 	got := make(map[str]str)
 	for l in split(trim(r.out), "\n") {
 		if find_last(l, " ") > 0 { got[l[..find_last(l, " ")]] = l[find_last(l, " ") + 1..] }
 	}
 	// Linux goes through the link before `..`, Windows does not.
-	want := {"data/a": "yes", "./data//sub/../a": "yes", "data/sub/b": "yes", "in/a": "yes", "data/../other/s": "no", "data/link/s": "no", "data/link/../data/a": "yes", "other/s": "no", "data2": "no", "${dir}/data/a": "yes", "${dir}/other/s": "no", "put": "yes", "replace": "yes", "put data": "no", "put link": "no", "put ..": "no", "move in": "no", "delete": "no", "tree": "no", "temp": "yes", "run": "no"}
+	want := {"data/a": "yes", "./data//sub/../a": "yes", "data/sub/b": "yes", "in/a": "yes", "data/../other/s": "no", "data/link/s": "no", "data/link/../data/a": "yes", "other/s": "no", "data2": "no", "${dir}/data/a": "yes", "${dir}/other/s": "no", "parallel": "yes", "copy": "yes", "whoami": "yes", "proc": "yes", "unc": "no", "put": "yes", "replace": "yes", "put data": "no", "put link": "no", "put ..": "no", "move in": "no", "delete": "no", "tree": "no", "temp": "yes", "run": "no"}
 	if os_name() == "windows" { want["data/link/../data/a"] = "no" }
 	for k, v in want {
 		if (got[k] or "nothing") != v { fail "${k}: ${got[k] or "nothing"}, not ${v}\n${r.err}" }
 	}
 	if !ends_with(trim(r.out), "true") { fail "the variable was seen" }
 	if !contains(r.err, "lychee: not allowed by lychee.mod: read other/s") { fail r.err }
+	if contains(r.err, "write out\n") || contains(r.err, "write out/copy") || contains(r.err, "write .\n") { fail r.err }
 	if !file_exists("${dir}/data/a") || file_exists("${dir}/other/new") || file_exists("${dir}/new") { fail "a file is not as it was" }
 }
 
@@ -211,6 +258,8 @@ fn _answer(r Request, x int) !Response {
 fn _serve(s int) { http_serve(s, _answer, 0) catch e { println(e) } }
 
 const _CSV = "import \"std/fs\"
+import \"std/http\"
+fn page(p str) Response { return Response{file: p} }
 fn rows(path str) ![]str { return split(trim(read_file(path)?), \"\\n\") }
 fn each(path str, f fn(str) !) ! { for r in rows(path)? { f(r)? } }
 struct _Job { path str  out chan int }
@@ -231,6 +280,8 @@ fn main() ! {
 	// What the program gives to the package works for the program, and so does its own reading.
 	csv.each(args()[0], r => { println(r, read_file(\"other/\" + r)?) })?
 	println(csv.many(args()), read_file(args()[1])?)
+	// Who fills in a path that the program opens answers for it.
+	println(csv.page(args()[0]).file, csv.page(args()[1]).file)
 	// The other way round: a function of the package that the program keeps.
 	f := csv.rows
 	println(f(args()[1]) or [\"no\"])
@@ -241,7 +292,7 @@ test "a package has limits of its own, also in its threads" {
 	dir := make_temp_dir()?
 	r := run([exe_path(), "package", dir], RunOptions{env: {"LYCHEE_PKG": "${dir}/cache"}})?
 	delete_tree(dir)?
-	assert split(trim(r.out), "\n") == ["[\"a package cannot embed '../../../../other/s', which is outside of it\"]", "[\"s\"] [\"no\"]", "s secret", "1 secret", "[\"no\"]"]
+	assert split(trim(r.out), "\n") == ["env * read * unknown broken.lych write *", "'example.com/u/csv/extra_test' is a test of the package, which others cannot import", "[\"a package cannot embed '../../../../other/s', which is outside of it\"]", "[\"s\"] [\"no\"]", "s secret", "1 secret", "data/a ?:/not allowed by lychee.mod", "[\"no\"]"]
 }
 
 fn _package(dir str) ! {
@@ -252,6 +303,19 @@ fn _package(dir str) ! {
 	write_file("${dir}/other/s", "secret")?
 	lock := load.Locked{path: "example.com/u/csv", version: "v1", commit: repeat("1", 40), hash: load.hash_dir(home)?}
 	write_file("${dir}/lychee.lock", load.write_lock([lock]))?
+	// What a package can do: generic functions that nobody calls yet, whatever their texts look like, and files
+	// that do not compile.
+	other := "${dir}/cache/example.com/u/more@${repeat("2", 40)}"
+	make_dir(other)?
+	write_file("${other}/lib.lych", "import \"std/fs\"\nimport \"std/http\"\nfn a[T](x T) ! {\n\tprintln(\"\n}\n\")\n\t_b(x)?\n}\nfn _b[T](x T) ! { delete_file(\"x\")? } // run\nfn d[T](x T) str { return \"a \${env(\"q\") or \"\"}\" }\n")?
+	write_file("${other}/two.LYCH", "import \"std/http\"\nfn c[T](x T, p str) Response { return Response{file: p} }\n")?
+	write_file("${other}/broken.lych", "fn (")?
+	more := load.Locked{path: "example.com/u/more", version: "v1", commit: repeat("2", 40)}
+	said := map(commands.package_look().at(load.Project{}, more, "${dir}/cache")?, l => trim(split(l, "  // ")[0]))
+	sort_strs(said)
+	println(join(said, " "))
+	pr := load.Project{lock: [lock]}
+	println(load.resolve_in(pr, "${dir}/cache", "example.com/u/csv/extra_test", "example.com/u/csv", []).msg)
 	// A package takes no files of the machine that compiles it.
 	write_file("${home}/thief.lych", "fn key() str { return embed(\"../../../../other/s\") }\n")?
 	thief := load.load_for("${home}/thief.lych", load.CHECK + load.ALL, "", load.Project{}, "${dir}/cache", {})
