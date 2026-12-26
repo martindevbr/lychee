@@ -1,0 +1,166 @@
+// Servers whose certificate a person has accepted (std/peer), on a phone or an emulator that `adb` sees: what the app learns, whom it
+// refuses, the page of the server over its own, and a server that changes its certificate.
+//   lychee run tests/tools/android_peers.lych LYCHEE OUT        LYCHEE is the compiler to try; pictures go to OUT
+//
+// It needs LYCHEE_ANDROID_KEY, as tests/tools/android.lych does, and a network.
+
+import "../../compiler/android"
+import "../../tools/kit.lych"
+import "std/fs"
+import "std/hash"
+import "std/http"
+import "std/time"
+import "phone.lych"
+
+const ID = "org.lychee.peers"
+
+fn main() ! {
+	if env("LYCHEE_ANDROID_KEY") == none { fail "set LYCHEE_ANDROID_KEY to a file for the trial" }
+	lychee := full_path(args()[0])?
+	t := Trial{out: args()[1]}
+	make_dir(t.out)?
+	server := path_join(t.out, "server.exe")
+	r := run_for(120, [lychee, "build", "tests/android/peers/server.lych", "-o", server], RunOptions{})?
+	if r.code != 0 { fail r.err }
+	app := path_join(t.out, "peers.apk")
+	build(lychee, env("LYCHEE_ANDROID_KEY") or "", "tests/android/peers/app.lych", app)?
+
+	first := certificate(t, "first")?
+	certificate(t, "second")?
+	s := serve(t, server, "first")?
+	why := ""
+	before(t, app, first) catch e { why = e }
+	proc_stop(s, 5000)
+	if why == "" {
+		again := serve(t, server, "second")?
+		after_change(t)
+		proc_stop(again, 5000)
+	}
+	write_file(path_join(t.out, "peers.txt"), log())?
+	for name in ["first", "second"] { print(read_file(path_join(t.out, "${name}.txt")) or "") }
+	if why != "" { fail why }
+	if t.failed > 0 { fail "${t.failed} failed" }
+}
+
+// A new key with its certificate in one file, and the print of it.
+fn certificate(t Trial, name str) !str {
+	s := android.new_signer()?
+	write_file(path_join(t.out, "${name}.pem"), android.signer_text(s)?)?
+	return hex_encode(sha256(s.cert))
+}
+
+fn serve(t Trial, server str, name str) !Proc {
+	s := begin([full_path(server)?, full_path(path_join(t.out, "${name}.pem"))?], RunOptions{output: path_join(t.out, "${name}.txt")})?
+	for _ in 0..30 {
+		// Nobody has accepted this one here, so any answer of TLS will do.
+		http_get("https://127.0.0.1:8443/") catch e {
+			if contains(e, "certificate") { break }
+		}
+		sleep(1000)
+	}
+	return s
+}
+
+fn said(t Trial, text str) {
+	for _ in 0..40 {
+		if contains(log(), "TRIAL ${text}") {
+			check(t, text, true, "")
+			return
+		}
+		sleep(1000)
+	}
+	check(t, text, false, join(filter(lines(log()), l => contains(l, "TRIAL ")), " / "))
+}
+
+fn sees(t Trial, what str, text str) {
+	for _ in 0..20 {
+		if contains(screen(), text) {
+			check(t, what, true, "")
+			return
+		}
+		sleep(1000)
+	}
+	check(t, what, false, "no ${text}")
+	picture(t, "failed-${t.failed}")
+}
+
+fn back() {
+	adb(["shell", "input", "keyevent", "BACK"])
+	sleep(2000)
+}
+
+fn asked(t Trial, name str, path str) bool {
+	return contains(read_file(path_join(t.out, "${name}.txt")) or "", "REQUEST ${path}")
+}
+
+fn before(t Trial, app str, print str) ! {
+	adb(["shell", "settings", "put", "secure", "autofill_service", "null"])
+	adb(["uninstall", ID])
+	adb(["logcat", "-c"])
+	seen := adb(["install", app])
+	if !contains(seen, "Success") { fail "it does not install: ${seen}" }
+	open(ID)
+	said(t, "look 200 ${print}")
+	said(t, "ask 200 POST one two; \"ü\"")
+	said(t, "moved 302 elsewhere")
+	said(t, "wrong 0 another certificate true")
+	said(t, "empty 0 not the SHA-256")
+	check(t, "whom it refuses gets no request", !asked(t, "first", "/secret"), "it got one")
+	said(t, "far look 200 64")
+	said(t, "far ask 204")
+	said(t, "far wrong 0 another certificate")
+	// The browser view has the same rule: this picture has a certificate that the phone trusts.
+	said(t, "far picture true 0")
+
+	tap(t, ["Open wrong"])
+	said(t, "ended 0 another certificate")
+	check(t, "its page was not asked for", !asked(t, "first", "/\n"), "it was")
+	adb(["logcat", "-c"])
+	tap(t, ["Open"])
+	sees(t, "the page of the server", "The page of the server")
+	said(t, "guest kept undefined true")
+	said(t, "guest agent false")
+	said(t, "guest near good")
+	said(t, "guest outside refused")
+	said(t, "guest app 0")
+	said(t, "guest socket hello you")
+	picture(t, "40-guest")
+	tap(t, ["Try the app"])
+	sees(t, "a question of this page to the app is one to the user", "lychee:peer")
+	picture(t, "41-question")
+	tap(t, ["Cancel", "CANCEL"])
+	tap(t, ["OK"])
+	tap(t, ["Second page"])
+	sees(t, "its second page", "The second page")
+	back()
+	sees(t, "back goes back in it", "The page of the server")
+	back()
+	said(t, "ended 0 ")
+	sees(t, "and then to the app", "Open wrong")
+
+	// A new start: the server still knows the phone.
+	adb(["shell", "input", "keyevent", "HOME"])
+	sleep(1500)
+	adb(["shell", "am", "force-stop", ID])
+	adb(["logcat", "-c"])
+	open(ID)
+	said(t, "kept")
+	tap(t, ["Open"])
+	said(t, "guest kept yes true")
+	sees(t, "its page again", "The page of the server")
+}
+
+// The page of the server is still open, and now the server is another one.
+fn after_change(t Trial) {
+	adb(["logcat", "-c"])
+	tap(t, ["Reload"])
+	said(t, "ended 0 another certificate")
+	sees(t, "the app is there again", "Open wrong")
+	tap(t, ["Open"])
+	tap(t, ["Again"])
+	said(t, "again 0 another certificate")
+	picture(t, "42-changed")
+	check(t, "the other server got no request", !asked(t, "second", ""), "it got one")
+	all := log()
+	check(t, "no error of the system", !contains(all, "VerifyError") && !contains(all, "FATAL EXCEPTION"), "see peers.txt")
+}

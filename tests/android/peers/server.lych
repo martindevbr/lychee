@@ -1,0 +1,41 @@
+// The server of tests/tools/android_peers.lych, with the certificate and the key in the file that it is given. It prints
+// the path of every request.
+import "std/http"
+import "std/ws"
+
+const PAGE = "<!DOCTYPE html><meta name=viewport content='width=device-width'><title>Guest</title><body style='background: #dfd'>
+<h1>The page of the server</h1><p><button onclick='location = \"/second\"'>Second page</button> <button onclick='location.reload()'>Reload</button></p>
+<p><button onclick='alert(prompt(\"lychee:peer\", \"look;9;5000;https%3A%2F%2F10.0.2.2%3A8443;\"))'>Try the app</button></p>
+<img src=/near.svg onload='say(\"near good\")' onerror='say(\"near bad\")'>
+<img src=https://www.google.com/favicon.ico onload='say(\"outside good\")' onerror='say(\"outside refused\")'>
+<script>
+function say(x) { console.log('TRIAL guest ' + x) }
+say('kept ' + localStorage.kept + ' ' + /kept=yes/.test(document.cookie))
+localStorage.kept = 'yes'
+say('agent ' + /Lychee/.test(navigator.userAgent))
+fetch('https://app.lychee.invalid/index.html', {mode: 'no-cors'}).then(r => r.blob()).then(b => say('app ' + b.size), e => say('app 0'))
+const w = new WebSocket('wss://' + location.host + '/ws')
+w.onmessage = e => say('socket ' + e.data)
+w.onerror = () => say('socket bad')
+</script>"
+
+fn greet(w Ws, name str) ! {
+	ws_send(w, "hello ${name}")?
+	ws_read(w)?
+}
+
+fn handle(req Request) !Response {
+	println("REQUEST ${req.path}")
+	if req.path == "/" { return Response{status: 200, type: "text/html; charset=utf-8", headers: {"Set-Cookie": "kept=yes; Max-Age=86400; Path=/; Secure"}, body: PAGE} }
+	if req.path == "/second" { return Response{status: 200, type: "text/html; charset=utf-8", body: "<!DOCTYPE html><meta name=viewport content='width=device-width'><h1>The second page</h1>"} }
+	if req.path == "/near.svg" { return Response{status: 200, type: "image/svg+xml", body: "<svg xmlns='http://www.w3.org/2000/svg' width='20' height='20'><circle cx='10' cy='10' r='9'/></svg>"} }
+	if req.path == "/echo" { return Response{status: 200, type: "text/plain", body: "${req.method} ${req.headers["x-trial"] or ""} ${req.body}"} }
+	if req.path == "/moved" { return Response{status: 302, type: "text/plain", headers: {"Location": "/secret"}, body: "elsewhere"} }
+	if req.path == "/ws" { return ws_accept(req, greet, "you") }
+	return Response{status: 404, type: "text/plain", body: "nothing here"}
+}
+
+fn main() ! {
+	http_tls(args()[0], args()[0])?
+	http_serve(8443, handle)?
+}

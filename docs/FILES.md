@@ -6,17 +6,19 @@ One line per file, from the first comment of each. [ARCHITECTURE.md](ARCHITECTUR
 
 | `compiler/` | Lines | What it is |
 |---|---|---|
-| android/app | 380 | An app for Android around a page: what lychee.mod says about it, its manifest, its page and its picture, put together and signed |
-| android/bundle | 130 | An app as an Android App Bundle (.aab), the form that Google Play takes, which makes the APKs of it |
-| android/dex | 540 | A small assembler for Android's bytecode: classes written as lines of text to the bytes of a classes.dex |
+| android/app | 420 | An app for Android around a page: what lychee.mod says about it, its manifest, its page and its picture, put together and signed |
+| android/bundle | 140 | An app as an Android App Bundle (.aab), the form that Google Play takes, which makes the APKs of it |
+| android/dex | 550 | A small assembler for Android's bytecode: classes written as lines of text to the bytes of a classes.dex |
+| android/guest | 220 | Whom an app with std/peer (peer.lych) may speak to: the class Guard for its own connections, and Guest for the page of a server |
 | android/notes | 300 | Notifications of an app with `app allow notifications`: at once, or later with the app closed |
 | android/pack | 100 | The archive of an app: a zip whose plain files begin at round addresses, so that Android can use them where they are |
+| android/peer | 460 | Servers whose certificate a person has accepted, in an app with `app allow peers` (std/peer): what one shows, a request to it, and its page in full screen |
 | android/pick | 380 | What `<input type=file>` opens in an app: the choice of files that the phone has, and its camera |
-| android/shell | 280 | The shell of an app: one screen with the browser view of the system, which gets its page from the APK itself |
+| android/shell | 300 | The shell of an app: one screen with the browser view of the system, which gets its page from the APK itself |
 | android/sign | 170 | The signature of an app, APK Signature Scheme v2 (Android 7) and v3 (Android 9), and the key for it |
 | android/table | 300 | The two binary forms that Android keeps its descriptions in: a table of texts, AndroidManifest.xml, and resources.arsc, which gives other values at night or ... |
 | android/upload | 200 | The key for Google Play and the signature that it makes on a bundle: that of a JAR file |
-| android_tests | 210 | Tests of the apps for Android that the compiler writes, by reading them again without Android. lychee test compiler/android_tests.lych ... |
+| android_tests | 230 | Tests of the apps for Android that the compiler writes, by reading them again without Android. lychee test compiler/android_tests.lych ... |
 | arm64/arm64 | 330 | Intermediate form to ARM64 machine code, for Linux |
 | arm64/asm | 420 | Encoding of ARM64 (AArch64) instructions, 4 bytes each, and the registers of that processor for the allocator |
 | arm64/chacha | 180 | ARM64 machine code for ChaCha20 with vectors, and for Poly1305 with numbers of 64 bits |
@@ -116,7 +118,7 @@ One line per file, from the first comment of each. [ARCHITECTURE.md](ARCHITECTUR
 | chip_sim/xtensa_decode | 320 | Decodes instructions of Xtensa LX7, for the simulator |
 | chip_stack_tests | 90 | How much stack the heap of a chip asks for before it changes anything (std/os_chip_heap.lych) was measured, and a change of the compiler can make its ... |
 | chip_threads_tests | 340 | Threads on the two processors of the simulated ESP32-S3 (std/os_chip_threads.lych, compiler/xtensa/threads.lych) |
-| commands/android | 160 | `build --target android`: the page of a program as an app for a phone, signed with the key of its maker |
+| commands/android | 170 | `build --target android`: the page of a program as an app for a phone, signed with the key of its maker |
 | commands/ask | 60 | The commands `context` and `edit`: what a change needs to know, and the change, by name |
 | commands/chip | 160 | What `build`, `run` and `test` do with a program for a chip: an image or an ELF file, and the simulator |
 | commands/commands | 580 | The commands: what each word after `lychee` does, their options, and the way of a program through the stages |
@@ -185,7 +187,7 @@ One line per file, from the first comment of each. [ARCHITECTURE.md](ARCHITECTUR
 | load/parse | 60 | Part of load: the parse of each file, which one command or the language server keeps for the next program |
 | load/pkg | 570 | Packages: libraries kept in git repositories |
 | load/pkg_hash | 30 | The SHA-256 of the files of a package, which lychee.lock pins |
-| load/std_files | 350 | The standard library inside the compiler: each file of std/ as it is when the compiler is built |
+| load/std_files | 360 | The standard library inside the compiler: each file of std/ as it is when the compiler is built |
 | load/std_names | 20 | The names of the standard files: those that every program starts with, and the modules |
 | load/target | 330 | What the compiler knows about each system it builds for, besides the code generator itself. docs/BACKEND.md, "Adding a target", says what a new one must supply |
 | lower/borrow | 440 | Which references need no count of their own |
@@ -523,6 +525,7 @@ One line per file, from the first comment of each. [ARCHITECTURE.md](ARCHITECTUR
 | os_windows_run | 580 | Operating system layer for Windows: running other programs, and threads that only compute |
 | passkey | 200 | Part of std/oauth: passkeys (WebAuthn Level 2): signing in with the lock of a phone or computer |
 | passkey_read | 160 | Part of std/oauth: what an authenticator says: CBOR (RFC 8949), COSE keys (RFC 9053) and its data (WebAuthn 6.1) |
+| peer | 110 | Servers whose certificate a person has accepted, for an app with `app allow peers` (docs/ANDROID.md) |
 | postgres | 160 | A client for PostgreSQL |
 | postgres_conn | 340 | Part of std/postgres: the address of a database, opening a connection, and who is who |
 | postgres_md5 | 70 | Part of std/postgres: MD5 (RFC 1321), which only old servers ask for, and the boot code of chips (host_md5 of std/host) |

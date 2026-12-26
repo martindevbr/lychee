@@ -4,8 +4,9 @@
 // (RFC 2606), and https makes it a page of its own with storage, as file:// would not.
 const HOME = "https://app.lychee.invalid"
 
-// The end of the name of the browser view in an app that can notify; std/notify looks for it.
+// These stand at the end of the name of the browser view in an app that can do more: std/notify and std/peer look for them.
 const CAN_NOTIFY = "LycheeNotify"
+const CAN_PEERS = "LycheePeers"
 
 // The page that a browser view shows which is too old for WebAssembly as Lychee writes it.
 const OLD_PAGE = "lychee-old.html"
@@ -17,6 +18,7 @@ const KIND_ICON = 1
 const KIND_COLOR = 2
 const KIND_NUMBER = 3
 const KIND_STYLE = 4
+const KIND_XML = 5
 const DARK_SIGNS = 0x2010
 
 // Text, whose type goes with its encoding.
@@ -29,28 +31,13 @@ fn is_light(color int) bool {
 	return ((color >> 16) & 255) * 299 + ((color >> 8) & 255) * 587 + (color & 255) * 114 > 140000
 }
 
-// The text of the classes, for packed files with these endings and types. The page stands at `home`, the scheme, the
-// name and the port of a server, with nothing behind; "" for an app without one. Then the APK answers for its own files
-// at exactly that place, and the server for all others. With `notes` it can show
-// notifications, and says so to std/notify at the end of the name of the browser view.
-fn shell(types [][]str, server str, notes bool) str {
-	asks := ""
-	rings := ""
-	again := ""
-	called := ""
-	if notes {
-		asks = asking()
-		rings = bell()
-		// Those that the system forgot, because the user had stopped the app.
-		again = "new-instance v1 Llychee/app/Bell;\ninvoke-direct v1 Llychee/app/Bell;-><init>()V\ninvoke-virtual v1 p0 Llychee/app/Bell;->all(Landroid/content/Context;)V\n"
-		called = "invoke-virtual v2 Landroid/webkit/WebSettings;->getUserAgentString()Ljava/lang/String;\nmove-result-object v3\nconst-string v4 /${CAN_NOTIFY}\ninvoke-virtual v3 v4 Ljava/lang/String;->concat(Ljava/lang/String;)Ljava/lang/String;\nmove-result-object v3\ninvoke-virtual v2 v3 Landroid/webkit/WebSettings;->setUserAgentString(Ljava/lang/String;)V\n"
-	}
-	home := HOME
-	absent := "new-instance v0 Landroid/webkit/WebResourceResponse;
+// The answer of the app itself to a request for a file, with nothing in it. In v0, and it uses v1 to v7.
+fn refusal(status int, words str) str {
+	return "new-instance v0 Landroid/webkit/WebResourceResponse;
 	const-string v1 text/plain
 	const-string v2 utf-8
-	const v3 404
-	const-string v4 Not Found
+	const v3 ${status}
+	const-string v4 ${words}
 	invoke-static Ljava/util/Collections;->emptyMap()Ljava/util/Map;
 	move-result-object v5
 	new-instance v6 Ljava/io/ByteArrayInputStream;
@@ -58,8 +45,41 @@ fn shell(types [][]str, server str, notes bool) str {
 	new-array v7 v7 [B
 	invoke-direct v6 v7 Ljava/io/ByteArrayInputStream;-><init>([B)V
 	invoke-direct/range v0 7 Landroid/webkit/WebResourceResponse;-><init>(Ljava/lang/String;Ljava/lang/String;ILjava/lang/String;Ljava/util/Map;Ljava/io/InputStream;)V"
-	if server != "" {
-		home = server
+}
+
+// The text of the classes, for packed files with these endings and types. The page stands at `home`, the scheme, the
+// name and the port of a server, with nothing behind; when the app has none, the APK answers for everything there, and
+// else for its own files at exactly that place, and the server for all others.
+fn shell(types [][]str, a App) str {
+	asks := ""
+	rings := ""
+	begins := ""
+	can := ""
+	fields := ""
+	back := ""
+	ends := ""
+	if a.notes {
+		can += "/${CAN_NOTIFY}"
+		asks = asking()
+		rings = bell()
+		// Those that the system forgot, because the user had stopped the app.
+		begins = "new-instance v1 Llychee/app/Bell;\ninvoke-direct v1 Llychee/app/Bell;-><init>()V\ninvoke-virtual v1 p0 Llychee/app/Bell;->all(Landroid/content/Context;)V\n"
+	}
+	if a.peers {
+		can += "/${CAN_PEERS}"
+		fields = peers_fields()
+		asks += peers_main()
+		back = peers_back()
+		ends = "const/4 v0 0\nconst-string v1 0;;\ninvoke-virtual p0 v0 v1 Llychee/app/Main;->leave(Landroid/webkit/WebView;Ljava/lang/String;)V\n"
+	}
+	called := ""
+	if can != "" {
+		called = "invoke-virtual v2 Landroid/webkit/WebSettings;->getUserAgentString()Ljava/lang/String;\nmove-result-object v3\nconst-string v4 ${can}\ninvoke-virtual v3 v4 Ljava/lang/String;->concat(Ljava/lang/String;)Ljava/lang/String;\nmove-result-object v3\ninvoke-virtual v2 v3 Landroid/webkit/WebSettings;->setUserAgentString(Ljava/lang/String;)V\n"
+	}
+	home := HOME
+	absent := refusal(404, "Not Found")
+	if a.server != "" {
+		home = a.server
 		absent = "const/4 v0 0"
 	}
 	// The browser view writes an address with small letters, without a usual port, and with a / after the name.
@@ -78,6 +98,29 @@ fn shell(types [][]str, server str, notes bool) str {
 	for name in ["https", "http", "mailto", "tel"] {
 		schemes += "const-string v2 ${name}\ninvoke-virtual v2 v1 Ljava/lang/String;->equals(Ljava/lang/Object;)Z\nmove-result v2\nif-nez v2 :known\n"
 	}
+	away := "
+	:away
+	invoke-virtual v0 Landroid/net/Uri;->getScheme()Ljava/lang/String;
+	move-result-object v1
+	${schemes}goto :gone
+	:known
+	new-instance v1 Landroid/content/Intent;
+	const-string v2 android.intent.action.VIEW
+	invoke-direct v1 v2 v0 Landroid/content/Intent;-><init>(Ljava/lang/String;Landroid/net/Uri;)V
+	invoke-virtual p1 Landroid/view/View;->getContext()Landroid/content/Context;
+	move-result-object v0
+	:go
+	invoke-virtual v0 v1 Landroid/content/Context;->startActivity(Landroid/content/Intent;)V
+	:gone
+	const/4 v0 1
+	return v0
+	:nobody
+	move-exception v0
+	goto :gone
+	.catch Ljava/lang/RuntimeException; :go :gone :nobody
+"
+	classes := ""
+	if a.peers { classes = peers_classes(away) }
 	return "
 .class Llychee/app/Main; Landroid/app/Activity;
 .field web Landroid/webkit/WebView;
@@ -85,7 +128,7 @@ fn shell(types [][]str, server str, notes bool) str {
 # who waits for files, and the name of the picture that the camera is asked for
 .field asked Landroid/webkit/ValueCallback;
 .field photo Ljava/lang/String;
-
+${fields}
 .method direct <init>()V 1
 	invoke-direct p0 Landroid/app/Activity;-><init>()V
 	return-void
@@ -117,7 +160,7 @@ fn shell(types [][]str, server str, notes bool) str {
 	invoke-virtual v1 v0 Landroid/view/ViewGroup;->addView(Landroid/view/View;)V
 	invoke-virtual p0 v1 Landroid/app/Activity;->setContentView(Landroid/view/View;)V
 	invoke-virtual p0 Llychee/app/Main;->paint()V
-	${again}# The version stands in the name by which the view calls itself: ... Chrome/85.0.4183.81 Mobile ...
+	${begins}# The version stands in the name by which the view calls itself: ... Chrome/85.0.4183.81 Mobile ...
 	const-string v1 ${home}/
 	invoke-virtual v0 Landroid/webkit/WebView;->getSettings()Landroid/webkit/WebSettings;
 	move-result-object v2
@@ -178,7 +221,7 @@ fn shell(types [][]str, server str, notes bool) str {
 
 # Back goes back in the page first.
 .method virtual onBackPressed()V 3
-	iget-object v0 p0 Llychee/app/Main;->web:Landroid/webkit/WebView;
+	${back}iget-object v0 p0 Llychee/app/Main;->web:Landroid/webkit/WebView;
 	invoke-virtual v0 Landroid/webkit/WebView;->canGoBack()Z
 	move-result v1
 	if-eqz v1 :leave
@@ -196,13 +239,13 @@ fn shell(types [][]str, server str, notes bool) str {
 	invoke-super p0 Landroid/app/Activity;->onPause()V
 	return-void
 
-.method virtual onDestroy()V 2
-	iget-object v0 p0 Llychee/app/Main;->web:Landroid/webkit/WebView;
+.method virtual onDestroy()V 3
+	${ends}iget-object v0 p0 Llychee/app/Main;->web:Landroid/webkit/WebView;
 	invoke-virtual v0 Landroid/webkit/WebView;->destroy()V
 	invoke-super p0 Landroid/app/Activity;->onDestroy()V
 	return-void
 
-${picking()}${asks}${picking_classes(home, notes)}${rings}
+${picking()}${asks}${picking_classes(home, a)}${rings}${classes}
 .class Llychee/app/Page; Landroid/webkit/WebViewClient;
 
 .method direct <init>()V 1
@@ -257,25 +300,5 @@ ${picking()}${asks}${picking_classes(home, notes)}${rings}
 	${ours}
 	if-eqz v1 :away
 	const/4 v0 0
-	return v0
-	:away
-	invoke-virtual v0 Landroid/net/Uri;->getScheme()Ljava/lang/String;
-	move-result-object v1
-	${schemes}goto :gone
-	:known
-	new-instance v1 Landroid/content/Intent;
-	const-string v2 android.intent.action.VIEW
-	invoke-direct v1 v2 v0 Landroid/content/Intent;-><init>(Ljava/lang/String;Landroid/net/Uri;)V
-	invoke-virtual p1 Landroid/view/View;->getContext()Landroid/content/Context;
-	move-result-object v0
-	:go
-	invoke-virtual v0 v1 Landroid/content/Context;->startActivity(Landroid/content/Intent;)V
-	:gone
-	const/4 v0 1
-	return v0
-	:nobody
-	move-exception v0
-	goto :gone
-	.catch Ljava/lang/RuntimeException; :go :gone :nobody
-"
+	return v0${away}"
 }

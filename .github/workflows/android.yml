@@ -84,6 +84,10 @@ jobs:
         if: ${{ !cancelled() && matrix.api >= 33 }}
         timeout-minutes: 12
         run: target/release/lychee run tests/tools/android_shopping.lych target/release/lychee target/shopping
+      - name: Servers that a person has accepted
+        if: ${{ !cancelled() && matrix.api >= 33 }}
+        timeout-minutes: 10
+        run: target/release/lychee run tests/tools/android_peers.lych target/release/lychee target/peers
       - name: What it wrote
         if: always()
         timeout-minutes: 1
@@ -102,3 +106,6 @@ jobs:
             target/shopping/*.png
             target/shopping/*.txt
             target/shopping/screen.xml
+            target/peers/*.png
+            target/peers/*.txt
+            target/peers/screen.xml
