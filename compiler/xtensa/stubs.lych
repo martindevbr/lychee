@@ -121,6 +121,8 @@ fn xs_report(report int, calm bool, cause int, epc int, turn int) riscv.Stub {
 		halt(s)
 		return s
 	}
+	// rsil a2, 6: a watched address comes with that level already, by which no tick can stop this in the middle.
+	if turn >= 0 && cause == 0 { riscv.raw(s, 0x006620) }
 	if cause != 0 { sr_get(s, 2, cause) } else { riscv.ru_li(s, 2, 64) }
 	sr_get(s, 3, XA_EXCVADDR)
 	xs_mov(s, 4, 1)
