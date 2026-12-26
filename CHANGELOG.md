@@ -19,7 +19,9 @@ New:
 - `html("...")` inside another may have several lines.
 - A map literal can be the value of a `catch` block: `f() catch e { {"a": 1} }`.
 - A `parallel for` inside a turn may read what all turns see. On the ESP32-S3 it uses both cores.
-- `http_try(method, url, headers, body, tries)` asks again after an error that may pass, and waits as long as the server says.
+- Apps for Android: files and the camera, `std/notify`, bundles for Google Play (`.aab`), signing with RSA keys of other tools, `app server`, `app link`, `app allow downloads`. Nothing of an app goes into backups.
+- `std/peer` with `app allow peers`: servers whose certificate a person has accepted, and the search for them in the same network.
+- `http_try(tries, method, url, headers, body)` asks again after an error that may pass, and waits as long as the server says.
 - `files_below(dir)` lists the files of a directory and all below it; `read_dir` gives kind, size and time of the entries.
 - `date_parse` reads names of months and offsets (`%b`, `%z`), as in the logs of web servers.
 - `db_transaction` takes functions that return nothing.
