@@ -302,7 +302,10 @@ fn __onto_chr(now int, a int, b int) int {
 		n := __ld(a)
 		if n >= 8 && n + 8 <= __ld(a + 8) && __onto_alone(now, a) { return __onto_word(a, n, n + 1, b) }
 	}
-	return __onto(now, a, 0, __addr(chr(b)), 0, 0, 0, 0)
+	t := __text7(int(byte(b)), 1)
+	r := __onto(now, a, 0, t, 0, 0, 0, 0)
+	__dec(t)
+	return r
 }
 
 // Whether the reference to a and the one of its place are all there are; that of the place is gone then.
