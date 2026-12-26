@@ -8,6 +8,7 @@ import "std/big"
 import "std/crypto"
 import "std/encoding"
 import "std/hash"
+import "std/json"
 import "std/x509"
 
 struct Upload {
@@ -188,6 +189,8 @@ fn jar_marks(entries []Entry, u Upload) ![]Entry {
 	list := top
 	sums := ""
 	for e in entries {
+		// A line break in it would end the name, and the file would have no signature.
+		if any(bytes(e.name), c => c < 32 || c == 127) { fail "the name of the file ${json_encode(e.name)} has a control character: rename it" }
 		part := "${jar_line("Name", e.name)}${jar_line("SHA-256-Digest", sum64(e.data))}\r\n"
 		list += part
 		sums += "${jar_line("Name", e.name)}${jar_line("SHA-256-Digest", sum64(part))}\r\n"
