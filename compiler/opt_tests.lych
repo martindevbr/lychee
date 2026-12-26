@@ -434,13 +434,76 @@ test "a loop that counts down needs no check of its index" {
 	e.blocks[3].insts = [ir.Inst{op: ir.IR_TRAP, sub: ir.CC_LT, d: -1, a: ot_reg(1), b: 0}, ot_ret(ot_reg(1))]
 	opt.ranges(e)
 	assert e.blocks[3].insts[0].op == ir.IR_TRAP
-	// The length is read anew in the loop: it may be another one by then.
+	// The length is read anew in the loop: the same one, unless something there may change it.
 	f := _counting_down(-1, 0, -1)
 	append(f.blocks[2].insts, f.blocks[2].insts[4])
 	f.blocks[2].insts[4] = ot_load(2, 0, 0, ir.IS_LEN)
 	f.blocks[0].insts[0] = ot_load(3, 0, 0, ir.IS_LEN)
 	f.blocks[0].insts[1].a = ot_reg(3)
-	assert left(f) == 1
+	g := opt.op_copy(f)
+	assert left(f) == 0
+	was := g.blocks[2].insts
+	g.blocks[2].insts = append(append(was[..4], ir.Inst{op: ir.IR_CALL, d: -1, x: 1, y: -1, args: [ot_reg(0)]}), was[4..]...)
+	assert left(g) == 1
+	// So does writing to the list itself, and the length of another list says nothing.
+	h := opt.op_copy(g)
+	h.blocks[2].insts[4] = ir.Inst{op: ir.IR_STORE, sub: ir.IS_Q8, d: -1, a: ot_reg(0), c: 0}
+	assert left(h) == 1
+	h = opt.op_copy(g)
+	h.params = [0, 6]
+	h.blocks[2].insts[4] = ot_mov(7, 0)
+	assert left(opt.op_copy(h)) == 0
+	h.blocks[0].insts[0].a = ot_reg(6)
+	assert left(h) == 1
+	// The list itself is another one by then.
+	h = opt.op_copy(g)
+	h.blocks[2].insts[4] = ot_load(0, 0, 8, ir.IS_REF)
+	assert left(h) == 1
+}
+
+test "a test tells about the copy of what it compares" {
+	left := (first []ir.Inst, then []ir.Inst) => {
+		// The length and an index; the copy of it is used where the test held.
+		br := ir.Inst{op: ir.IR_BR, sub: ir.CC_ULT, d: -1, a: ot_reg(1), b: ot_reg(2), x: 1, y: 2}
+		check := ir.Inst{op: ir.IR_TRAP, sub: ir.CC_UGE, d: -1, a: ot_reg(3), b: ot_reg(2)}
+		head := [ot_load(2, 0, 0, ir.IS_LEN), ot_load(1, 0, 8, ir.IS_Q8), ot_load(4, 0, 16, ir.IS_Q8)]
+		append(head, first...)
+		append(head, br)
+		body := then[..]
+		append(body, check, ot_ret(ot_reg(3)))
+		f := ot_func([0], 9, [head, body, [ot_ret(0)]])
+		opt.ranges(f)
+		return _checks(f)
+	}
+	copy := ot_mov(3, ot_reg(1))
+	assert left([copy], []) == 0
+	// Either of them is written after the copy, or it is one of something else.
+	assert left([copy, ot_mov(1, ot_reg(4))], []) == 1 && left([copy, ot_mov(3, ot_reg(4))], []) == 1
+	assert left([copy], [ot_mov(3, ot_reg(4))]) == 1 && left([ot_mov(3, ot_reg(4))], []) == 1
+	assert left([ot_mov(1, ot_reg(4)), copy], []) == 0
+}
+
+test "the smaller of two is below what one of them is below, the larger one is not" {
+	left := (op int, off int) => {
+		check := ir.Inst{op: ir.IR_TRAP, sub: ir.CC_UGE, d: -1, a: ot_reg(3), b: ot_reg(2)}
+		f := ot_func([0], 9, [[ot_load(2, 0, 0, ir.IS_LEN), ot_load(1, 0, 8, ir.IS_B1), ot_jmp(1)], [ir.Inst{op: ir.IR_BR, sub: ir.CC_GT, d: -1, a: ot_reg(2), b: 0, x: 2, y: 3}], [ot_bin(ir.IB_ADDO, 4, ot_reg(2), off), ot_bin(op, 3, ot_reg(1), ot_reg(4)), check, ot_ret(ot_reg(3))], [ot_ret(0)]])
+		opt.ranges(f)
+		return _checks(f)
+	}
+	assert left(ir.IB_MIN, -1) == 0 && left(ir.IB_MIN, 0) == 1 && left(ir.IB_MAX, -1) == 1
+}
+
+test "a width is not below 0 behind a check that something from 0 on is below it" {
+	left := (index ir.Inst, cc int, width int) => {
+		one := ir.Inst{op: ir.IR_TRAP, sub: ir.CC_UGE, d: -1, a: ot_reg(3), b: ot_reg(1)}
+		two := ir.Inst{op: ir.IR_TRAP, sub: cc, d: -1, a: ot_reg(width), b: 0}
+		// The loop keeps the first check away: index < width.
+		f := ot_func([0], 9, [[ot_load(1, 0, 8, ir.IS_Q8), ot_load(5, 0, 16, ir.IS_Q8), index, ir.Inst{op: ir.IR_BR, sub: ir.CC_LT, d: -1, a: ot_reg(3), b: ot_reg(1), x: 1, y: 2}], [one, two, ot_ret(ot_reg(3))], [ot_ret(0)]])
+		opt.ranges(f)
+		return _checks(f)
+	}
+	assert left(ot_load(3, 0, 0, ir.IS_B1), ir.CC_LT, 1) == 0
+	assert left(ot_load(3, 0, 0, ir.IS_Q8), ir.CC_LT, 1) == 2 && left(ot_load(3, 0, 0, ir.IS_B1), ir.CC_LT, 5) == 1
 }
 
 test "a length read again in an outer loop does not hold for an index from before" {

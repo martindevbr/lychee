@@ -369,6 +369,12 @@ fn intrinsic(l Lower, id int, args []tree.TE, pos int) int {
 		return ir.reg(d)
 	}
 	// Arithmetic that wraps around instead of stopping on overflow.
+	if id == LI_PLACE {
+		// i * w + j with 0 <= j < w: the places of turn i. A negative w has none.
+		trap_if(l, ir.CC_UGE, c, b, OUTSIDE, pos)
+		if ir.is_reg(b) || b < 0 { trap_if(l, ir.CC_LT, b, 0, OUTSIDE, pos) }
+		return arith(l, ir.IB_ADD, arith(l, ir.IB_MUL, a, b, pos), c, pos)
+	}
 	if id == LI_WADD { return bin(l, ir.IB_ADD, 0, a, b) }
 	if id == LI_WSUB { return bin(l, ir.IB_SUB, 0, a, b) }
 	if id == LI_WMUL { return bin(l, ir.IB_MUL, 0, a, b) }

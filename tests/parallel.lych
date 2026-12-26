@@ -155,8 +155,17 @@ test "a place outside of the row is an error" {
 	watched("a place outside of the row is an error", () => {
 		grid := make([]int, 400 * 10)
 		e := error_of(attempt(() => _beyond(grid))) or "none"
-		assert starts_with(e, "trap: index 10 is outside of the 10 places")
+		assert starts_with(e, "trap: index outside of the places that a turn of `parallel for` has for itself")
+		// Turns with a width below 0 have no places: 9 * 1 + -9 would be one of the list.
+		for w in [0, -1, -9] {
+			e = error_of(attempt(() => _narrow(grid, w, 9))) or "none"
+			assert starts_with(e, "trap: index outside of the places")
+		}
 	})?
+}
+
+fn _narrow(grid []int, w int, j int) {
+	parallel for y in -8..1 { grid[y * w + j] = y }
 }
 
 fn _beyond(grid []int) {

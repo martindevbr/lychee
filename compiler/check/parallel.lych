@@ -11,7 +11,7 @@
 //     #parts_total := [0, 0, ...]                         one for each block
 //     __par_run(#n, (#at) => {
 //         total := 0
-//         for i in #lo + first(#at)..#lo + end(#at) { total += f(i); out[i] = g(i) }
+//         for i in min(max(#lo + first(#at), lo), hi)..min(#lo + end(#at), hi) { total += f(i); out[i] = g(i) }
 //         #parts_total[block(#at)] = total
 //     }, ...)
 //     for #part in #parts_total { total = total + #part }
@@ -68,12 +68,28 @@ fn _join(op str, a U, b U) U {
 	return U{k: UBinary(op, a, b), pos: a.pos}
 }
 
+// A bound of the loop as it is written, where the turns can work it out themselves: a number or the length of a list, which
+// says more than the variable that holds it.
+fn _bound(c Ck, x U, held U) U {
+	match x.k {
+		UInt(_) { return x }
+		UCall(name, args) {
+			if name == "len" && len(args) == 1 && _named(args[0]) != "" && var_type(c, _named(args[0])) >= 0 { return x }
+		}
+		else { }
+	}
+	return held
+}
+
 // The statement `parallel for`, whose loop is s.
 fn parallel(c Ck, s US, pos int) tree.TS {
 	ck_push(c)
 	out := []
 	index := ""
 	lo := U{k: UInt(0), pos: pos}
+	// Between these are all turns, whatever the block: what the code of a turn knows of its index, as that of a plain loop does.
+	least := lo
+	most := lo
 	names := []
 	head := []
 	body := []
@@ -84,7 +100,10 @@ fn parallel(c Ck, s US, pos int) tree.TS {
 			body = turns
 			append(out, ck_stmt(c, _let("#lo", from, pos)))
 			lo = _id("#lo", pos)
-			append(out, ck_stmt(c, _let("#n", _uses("#par_count", [lo, to], pos), pos)))
+			append(out, ck_stmt(c, _let("#hi", to, pos)))
+			append(out, ck_stmt(c, _let("#n", _uses("#par_count", [lo, _id("#hi", pos)], pos), pos)))
+			least = _bound(c, from, lo)
+			most = _bound(c, to, _id("#hi", pos))
 		}
 		UsForEach(idx, name, xs, turns) {
 			index = idx
@@ -102,7 +121,8 @@ fn parallel(c Ck, s US, pos int) tree.TS {
 				pop(c)
 				return tree.TS{k: tree.TsBreak, pos: pos}
 			}
-			append(out, ck_stmt(c, _let("#n", _uses("len", [list], pos), pos)))
+			most = _uses("len", [list], pos)
+			append(out, ck_stmt(c, _let("#n", most, pos)))
 			if index == "" { index = "#i" }
 			append(head, _let(name, U{k: UIndex(list, _id(index, pos)), pos: pos}, pos))
 		}
@@ -150,7 +170,11 @@ fn parallel(c Ck, s US, pos int) tree.TS {
 	// The function for a block of turns.
 	at := _id("#at", pos)
 	word := (k int) => _uses("#par_word", [at, U{k: UInt(k), pos: pos}], pos)
-	code := [_let("#from", _plus(lo, word(0)), pos), _let("#to", _plus(lo, word(1)), pos)]
+	// In steps with a name each, as chips have no instruction for min and max: what is known of a name stays known.
+	// The largest last, so that all of them fit 32 bits where the length of a list does.
+	step := (name str, op str, was str, limit U) => _let(name, _uses(op, [_id(was, pos), limit], pos), pos)
+	code := [_let("#f1", _plus(lo, word(0)), pos), step("#f2", "max", "#f1", least), step("#from", "min", "#f2", most)]
+	append(code, _let("#t1", _plus(lo, word(1)), pos), step("#t2", "max", "#t1", _id("#from", pos)), step("#to", "min", "#t2", most))
 	if len(b.sums) > 0 || b.leaves != 0 { append(code, _let("#k", word(2), pos)) }
 	for x in b.sums {
 		start := _zero(c, x)
@@ -231,6 +255,7 @@ fn _run(c Ck, b Body, f tree.TE, pos int) tree.TS {
 		turns.site_file = c.redirect_file
 	}
 	append(c.turns, turns)
+	made.turns = true
 	made.once = _reads_own(c, made, lists)
 	if b.leaves & 2 != 0 { _set_elements(c, made, append(lists[..], "#value")) } else { _set_elements(c, made, lists) }
 	alone := te_int(0, pos)
@@ -319,7 +344,7 @@ fn _set_elements(c Ck, f tree.TFunc, lists []str) {
 	}
 }
 
-// Whether turns do anything but write with a list of numbers whose elements they change. Results with references
+// Whether turns do anything but write (and ask how long it is) with a list of numbers whose elements they change. Results with references
 // arrive only when a block of turns is whole.
 fn _reads_own(c Ck, f tree.TFunc, lists []str) bool {
 	written := []
@@ -335,11 +360,20 @@ fn _reads_own(c Ck, f tree.TFunc, lists []str) bool {
 		}
 	}
 	met := []
+	// How long a list is does not change in a loop.
+	asked := []
 	tree.walk(met, f.body, (all []str, s) => { }, (all, e) => {
 		name := turn_list(f, e)
 		if name != "" { append(all, name) }
 	})
-	return any(written, n => len(filter(met, m => m == n)) > len(filter(written, m => m == n)))
+	tree.walk(asked, f.body, (all []str, s) => { }, (all, e) => {
+		match e.k {
+			TeLen(x) { append(all, turn_list(f, x)) }
+			else { }
+		}
+	})
+	times := (all []str, name str) => len(filter(all, m => m == name))
+	return any(written, n => times(met, n) - times(asked, n) > times(written, n))
 }
 
 fn _statements(body []tree.TS) []tree.TS {

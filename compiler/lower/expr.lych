@@ -110,6 +110,10 @@ fn lw_expr(l Lower, e tree.TE) int {
 			return call(l, i, args, -1, none)
 		}
 		TeField(obj, name, idx) {
+			if x := captured(l, e) {
+				if l.cx.counts[e.ty] != PLAIN { retain(l, x, l.cx.counts[e.ty]) }
+				return x
+			}
 			o := eval_ref(l, obj)
 			fresh := l.fresh
 			x := note(l, load(l, o, 8 * idx, field_size(l.cx, e.ty)), e.ty)
