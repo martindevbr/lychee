@@ -1195,3 +1195,21 @@ test "a slow handshake does not hold up the end of the server" {
 	assert time_ms() - t0 < 5000
 	assert recv(done, 30000)? == "over"
 }
+
+test "a slow first request after the handshake does not hold up the end either" {
+	setup()?
+	net_trust("localhost", CERT)?
+	done := make(chan str)
+	s := http_open("127.0.0.1", 0)?
+	spawn(serve_tls, s, done)
+	c := net_connect_tls("localhost", http_port_of(s))?
+	sleep(200)
+	t0 := time_ms()
+	http_shutdown(s)
+	for b in "GET / HTTP/1.1\r\nX: ${repeat("x", 140)}" {
+		net_write(c, chr(b)) catch e { break }
+		if net_wait(c, 50) catch e { true } { break }
+	}
+	assert time_ms() - t0 < 5000
+	assert recv(done, 30000)? == "over"
+}

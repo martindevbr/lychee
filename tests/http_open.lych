@@ -297,3 +297,41 @@ test "a client that is slow with its first request does not hold up the end" {
 	}
 	assert recv(done, LONG)? == "s is over"
 }
+
+fn block(req Request, app App) !Response {
+	if req.path == "/block" { sleep(2500) }
+	return Response{body: "done"}
+}
+
+fn serve_app(s int, done chan str) {
+	web_serve(s, block, App{}) catch e { println(e) }
+	send(done, "over")
+}
+
+fn ask_block(s int) { get(s, "/block") catch e { } }
+
+test "first requests that arrive while a handler keeps its thread at the end are answered" {
+	if checked() { return }
+	done := make(chan str)
+	s := http_open("127.0.0.1", 0)?
+	spawn(serve_app, s, done)
+	assert get(s, "/")? == "done"
+	// Many, so that some share the thread of the slow one.
+	clients := make([]NetConn, 0)
+	for i in 0..64 { append(clients, net_connect("127.0.0.1", http_port_of(s))?) }
+	sleep(200)
+	spawn(ask_block, s)
+	sleep(100)
+	http_shutdown(s)
+	sleep(300)
+	for c in clients { net_write(c, "GET / HTTP/1.1\r\nHost: x\r\n\r\n")? }
+	for i, c in clients {
+		got := ""
+		while !ends_with(got, "done") {
+			more := net_read_some(c) catch e { "" }
+			assert more != ""
+			got += more
+		}
+	}
+	assert recv(done, LONG)? == "over"
+}

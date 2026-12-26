@@ -161,13 +161,8 @@ fn __http_half(cn HttpServerConn) bool {
 // What a connection gets for its first request when the server was asked to end before it began.
 const __HTTP_LATE_MS = 1000
 
-// Whether the client has sent anything at all, be it a piece of a handshake.
-fn __http_begun(cn HttpServerConn) bool {
-	if s := cn.tls {
-		if s.step > 0 { return true }
-	}
-	return cn.heard || cn.got != 0
-}
+// Whether the client has begun its first request, or the handshake before it. Between the two it has not.
+fn __http_begun(cn HttpServerConn) bool { return cn.heard || cn.got != 0 || __http_half(cn) }
 
 // Sends bytes of answers, as __os_send_nb, encrypted for https.
 fn __http_put(cn HttpServerConn, p, n int) int {
