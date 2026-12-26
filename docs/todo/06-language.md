@@ -29,3 +29,11 @@
 ## 6.7 Better error recovery in the compiler (P3, M)
 
 **In short:** the compiler reports one syntax error per function. The language server already recovers better; using that in normal compiles would save a model round trips.
+
+## 6.8 Text or, if it is empty, another (P3, S): not built
+
+**In short:** `or` takes the place of what is missing, and an empty text is not missing. BlueScreen writes the other thing 107 times: 80 calls of its own `either(a, b)`, 23 `if a == "" { a = b }`, 4 in other forms; the examples and comparisons never. In all 1,479 tokens an `either` of the library would save 73, an operator 149, and a line of the manual costs 18 to 22 in every session. A function also works out its second value each time, which the `if` does not. The message for `a or b` between texts says what to write.
+
+## 6.9 A field of `Dyn` where a text is expected (P3, S)
+
+**In short:** it needs `str(...)`: 23 times in the 545 lines of the trial of BlueScreen's plugin store in `std/ui`, 6 in the tests, never in the examples, the comparisons and the rest of BlueScreen, which read JSON into structs. The conversion is on purpose (a number would become a text without a word), and a struct for the shape avoids it: nothing to build until more programs show it.
