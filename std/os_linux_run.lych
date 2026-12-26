@@ -491,3 +491,11 @@ fn __os_exe() str {
 	if n <= 0 { return "" }
 	return str(buf)[..n]
 }
+
+// ---- limits of the program itself (std/limits.lych) ----
+
+// prlimit64 with RLIMIT_DATA, as in __child_place, and for what it starts.
+fn __os_most_memory(n int) {
+	limit := [n, n]
+	__syscall(302, 0, 2, __buf(__addr(limit)), 0, 0, 0)
+}

@@ -6,6 +6,7 @@ import "back"
 import "check"
 import "load"
 import "lower"
+import "powers"
 import "syntax"
 import "tree"
 
@@ -51,6 +52,25 @@ test "programs are the same with the data as from the source" {
 			// A program with an error, or for a target without threads, says the same both ways.
 			if len(a.diags) == 0 { assert a.ready > 400 }
 		}
+	}
+}
+
+// What a program can do (compiler/powers), and how many of its functions came as checked bodies.
+fn powers_of(src str, mode int, std_dir str) Form {
+	r := load.load_source("t.lych", src, mode, std_dir)
+	ready := len(filter(r.prog.funcs, f => f.ready > 0))
+	out := check.check(r.prog)
+	assert len(r.diags) + len(out.diags) == 0
+	return Form{text: powers.text(powers.found(out.prog, load.packages_of(r.prog.files, ""), false, mode & load.LINUX == 0), true), ready: ready, diags: []}
+}
+
+test "what a program can do is the same with the data as from the source" {
+	src := "import \"std/web\"\nimport \"std/http\"\nimport \"std/fs\"\nimport \"std/proc\"\nfn main() ! {\n\tprintln(http_get(\"https://a.example/x\")?.status, run([\"git\", \"status\"])?.code, list_dir(\"data\")?)\n\twrite_file(\"out.txt\", env(\"HOME\") or \"\")?\n}\n"
+	for mode in [load.BUILD, load.LINUX] {
+		a := powers_of(src, mode, "")
+		b := powers_of(src, mode, "std")
+		assert a.text == b.text && a.ready > 400 && b.ready == 0
+		for w in ["net a.example", "run git", "read data", "write out.txt", "env HOME"] { assert contains(a.text, w) }
 	}
 }
 

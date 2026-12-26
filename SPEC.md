@@ -127,7 +127,7 @@ run(["prog", x], RunOptions{input: s, env: vars, timeout: 5000}) !RunResult    e
 
 `import "shop/stock"`, a directory, is a package: its files share their names without imports, and others write `stock.take(x)`, `stock.Item{...}`. `_names` stay in the package. A few files need no packages.
 
-Packages: `lychee add github.com/user/repo@v1.2.0` pins one in `lychee.mod` and `lychee.lock`; then `import "github.com/user/repo"` loads its `lib.lych`, `"github.com/user/repo/x"` its `x.lych`. `lychee summary github.com/user/repo` prints its public signatures.
+Packages: `lychee add github.com/user/repo@v1.2.0` pins one in `lychee.mod` and `lychee.lock`; then `import "github.com/user/repo"` loads its `lib.lych`, `"github.com/user/repo/x"` its `x.lych`. `lychee summary github.com/user/repo` prints its public signatures. `lychee can` prints what a program and its packages can do; such lines in `lychee.mod` (`allow net api.example.com`) are limits.
 
 ### std/json
 

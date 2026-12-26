@@ -1,0 +1,52 @@
+// What a program and its packages can do that an earlier version of it could not.
+
+import "../load"
+
+struct Grown {
+	// lines `allow ...`, each with its chain and place
+	news []str
+	// what was covered by a `*` before and has a name only now
+	named []str
+}
+
+fn grown(before Found, after Found) Grown {
+	out := Grown{news: [], named: []}
+	for i, n in append([""], after.names...) {
+		was := make([]Reach, 0)
+		for k, m in append([""], before.names...) {
+			if m == n { was = reaches(before.look, before.roots, _bit(k)) }
+		}
+		who := ""
+		if n != "" { who = n + " " }
+		had := _as_limits(was)
+		names := _as_limits(filter(was, o => o.target.text != "*"))
+		now := filter(reaches(after.look, after.roots, _bit(i)), o => o.kind != CLOCK && o.kind != RANDOM)
+		// A directory with a computed name in it is compared as that directory.
+		over := fn(o Reach, l []load.Limit) bool { return _allowed(l, o.kind, Target{text: o.target.text, whole: true}, after.fold) == YES }
+		news := filter(now, o => !over(o, had))
+		if len(news) > 0 { append(out.news, lines(who, news, false)...) }
+		named := filter(now, o => o.target.text != "*" && over(o, had) && !over(o, names))
+		if len(named) > 0 { append(out.named, lines(who, named, false)...) }
+	}
+	return out
+}
+
+fn _bit(k int) int {
+	if k == 0 { return 0 }
+	return 1 << min(k - 1, 61)
+}
+
+fn _as_limits(all []Reach) []load.Limit {
+	return map(filter(all, o => o.kind != CLOCK && o.kind != RANDOM), o => load.Limit{kind: KINDS[_plain(o.kind)], targets: [_bare(_shown(o.kind, o.target))]})
+}
+
+fn _plain(kind int) int {
+	if kind == LOOK { return READ }
+	if kind == KILL { return RUN }
+	return kind
+}
+
+fn _bare(t str) str {
+	if len(t) > 1 && starts_with(t, "\"") { return t[1..len(t) - 1] }
+	return t
+}

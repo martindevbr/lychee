@@ -79,9 +79,12 @@ const CLIB = 32768
 const LIB = 65536
 // The program runs under `lychee dev`: std/http has std/http_dev_on.
 const DEV = 16384
+// The project sets limits with `allow` (std/limits.lych).
+const LIMIT = 262144
 
 // The files of std/ that a mode adds to those of every program.
 fn added(mode int, t Target) []str {
+	if mode & LIMIT != 0 { return append(added(mode - LIMIT, t), "limits") }
 	if mode & LIB != 0 { return append(added(mode - LIB, t), ["os_lib", "os_${replace(t.name, "-arm64", "")}_lib"]...) }
 	if mode & CLIB != 0 { return append(added(mode - CLIB, t), "os_linux_clib") }
 	if mode & PROFILE != 0 { return ["profile", "os_${t.name}_profile"] }
@@ -109,6 +112,7 @@ fn changed(mode int, name str, src str) str {
 	if mode & CLIB != 0 && src != "" { src = _puts(src, _with_c(name)) }
 	if mode & CLIB != 0 && mode & ARM != 0 && src != "" { src = _puts(src, _with_c_on_arm(name)) }
 	if mode & LIB != 0 && src != "" { src = _puts(src, _as_library(name)) }
+	if mode & LIMIT != 0 && src != "" { src = limited(name, src, mode & DEV != 0) }
 	return src
 }
 
@@ -271,6 +275,7 @@ fn entered(mode int, entry str) str {
 	head := "__os_guard(true)\n"
 	if mode & PROFILE != 0 { entry = replace(entry, head, "${head}\t__profile_start()\n") }
 	if mode & CLIB != 0 { entry = replace(entry, head, "${head}\t__clib_start()\n") }
+	if mode & LIMIT != 0 { entry = replace(entry, head, "${head}\t__lim_start()\n") }
 	if mode & RECORD != 0 { return replace(entry, head, "${head}\t__rec_start()\n") }
 	return entry
 }

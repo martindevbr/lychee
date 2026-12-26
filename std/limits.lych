@@ -1,0 +1,487 @@
+// The limits of a program (`allow` in its lychee.mod) while it runs. Only programs that set limits have
+// this file: the compiler then puts __lim_x in the place of __os_x wherever the library calls the system
+// with a path, a port or a program (compiler/load/limited.lych). What is refused fails as if the system had
+// said no, and says so once on standard error.
+//
+// This keeps honest code within its limits, and code that was tricked by its input. It is no wall: functions of
+// other languages, a program that is started, and somebody who changes a link between the look and the use go past it.
+
+// Each limit as `subject kind target`, tabs between, a line each. Subject 0 is the program, k the k-th
+// package that has limits, whose path stands behind the kind `name`; -1 what `lychee run --only` allows. The
+// compiler writes it (commands/limits.lych).
+fn __lim_table() str { return "" }
+
+// What is said when the memory or the time is used up, by the compiler too.
+fn __lim_out_text() str { return "out of memory, MB asked for: " }
+fn __lim_over_text() str { return "" }
+
+// The packages, as bits, on whose behalf the library works at this place: the compiler makes a copy of what
+// a package with limits calls, with another number here (compiler/powers/copies.lych).
+fn __lim_who() int { return 0 }
+
+struct __Limit {
+	who int
+	kind str
+	target str
+	// a path as the system knows it, without links; "" while there is none
+	real str
+}
+
+global __limits ?[]__Limit
+// Why the last call was refused, or none.
+global __lim_why ?str
+global __lim_said int
+// The subject that refused.
+global __lim_by int
+// Words for the thread that ends the program: how much the first one has printed that is not written yet, where that
+// is, and after how many milliseconds. 0 without a limit of time.
+global __lim_clock int
+global __lim_end int
+
+fn __cleanup_limits() {
+	__limits = none
+	__lim_why = none
+}
+
+fn __lim_limits() []__Limit {
+	if have := __limits { return have }
+	out := []
+	for line in split(__lim_table(), "\n") {
+		p := split(line, "\t")
+		if len(p) != 3 { continue }
+		if p[1] == "time" || p[1] == "memory" { continue }
+		l := __Limit{who: parse_int(p[0]) or 0, kind: p[1], target: p[2]}
+		if l.target != "*" && (l.kind == "read" || l.kind == "write") { l.real = __lim_real(l.target, true) }
+		append(out, l)
+	}
+	__limits = out
+	return out
+}
+
+// Whether each subject at work allows it: ok says so for one limit.
+fn __lim(ok fn(__Limit) bool) bool {
+	all := __lim_limits()
+	who := __lim_who()
+	for s in -1..63 {
+		if s > 0 && who >> s == 0 { break }
+		if s > 0 && who >> s & 1 == 0 { continue }
+		limited := false
+		good := false
+		for l in all {
+			if l.who != s || l.kind == "name" { continue }
+			limited = true
+			if ok(l) { good = true }
+		}
+		if limited && !good {
+			__lim_by = s
+			return false
+		}
+	}
+	return true
+}
+
+// The path that a package gives in a field which others open for it, such as Response.file: looked at where the
+// package fills it in (compiler/powers/copies.lych), since later nobody knows whose it was. 0 is read, 1 write.
+fn __lim_given(kind int, path str) str {
+	if path == "" || __lim_path(["read", "write"][kind], path, true) { return path }
+	// No file can have this name.
+	return "?:/not allowed by lychee.mod"
+}
+
+// Notes a refusal for __lim_error, and says it, with the line that would allow `add`.
+fn __lim_no(kind str, target str, add str) {
+	if find(add, " ") >= 0 { add = "\"${add}\"" }
+	if __lim_by < 0 { __lim_why = "not allowed by --only: ${kind} ${target} (`${kind} ${add}` in it allows it)" } else {
+		name := ""
+		for l in __lim_limits() {
+			if l.who == __lim_by && l.kind == "name" { name = l.target + " " }
+		}
+		__lim_why = "not allowed by lychee.mod: ${kind} ${target} (`allow ${name}${kind} ${add}` allows it)"
+	}
+	__lim_said += 1
+	// Never so: it keeps __lim_given in the program, whose calls the compiler adds later.
+	if __lim_who() < 0 { __lim_given(0, "") }
+	if __lim_said <= 20 { __eprint("lychee: ${__lim_error()}\n") }
+}
+
+// In the place of __os_error.
+fn __lim_error() str {
+	return __lim_why or __os_error()
+}
+
+// ---- paths ----
+
+fn __lim_slash(c int) bool { return c == '/' || (c == '\\' && __os_name() == "windows") }
+
+// The full path that a path stands for, with links and `..` resolved, also of a file that is not there yet;
+// for one that acts on a link itself (`follow` false), all but its last part. "" for what cannot be told.
+fn __lim_real(path str, follow bool) str {
+	windows := __os_name() == "windows"
+	if __lim_odd(path) { return "" }
+	end := len(path)
+	while end > 1 && __lim_slash(path[end - 1]) { end -= 1 }
+	at := __lim_last(path, end)
+	name := path[at..end]
+	plain := name != "" && name != "." && name != ".."
+	if follow || !plain {
+		full := __os_full(path)
+		if full != "" { return __lim_form(full) }
+		// Something is there that does not open, or a link to nothing.
+		if __os_kind(path[..end]) != 0 || !plain { return "" }
+	}
+	up := path[..at]
+	if up == "" { up = "." }
+	if windows && (find(name, ":") >= 0 || ends_with(name, ".") || ends_with(name, " ")) { return "" }
+	above := __lim_real(up, true)
+	if above == "" { return "" }
+	if !ends_with(above, "/") { above += "/" }
+	return __lim_form(above + name)
+}
+
+// Where the last part of a path begins that ends at `end`.
+fn __lim_last(path str, end int) int {
+	at := end
+	while at > 0 && !__lim_slash(path[at - 1]) && !(at == 2 && path[1] == ':' && __os_name() == "windows") { at -= 1 }
+	return at
+}
+
+// No path at all, or on Windows the name of a device or one of the system's own kind.
+fn __lim_odd(path str) bool {
+	if path == "" || find(path, "\0") >= 0 { return true }
+	if __os_name() != "windows" { return false }
+	// `//server/share` as well, unless a limit names such a path: asking for it would reach that machine already.
+	if len(path) > 1 && __lim_slash(path[0]) && __lim_slash(path[1]) && (len(path) == 2 || path[2] == '?' || path[2] == '.' || find(__lim_table(), "\t//") < 0) { return true }
+	end := len(path)
+	while end > 1 && __lim_slash(path[end - 1]) { end -= 1 }
+	return __lim_device(path[__lim_last(path, end)..end])
+}
+
+fn __lim_form(path str) str {
+	if __os_name() != "windows" { return path }
+	return lower(replace(path, "\\", "/"))
+}
+
+// con, nul, com1 and the like, which Windows takes for devices in any directory.
+fn __lim_device(name str) bool {
+	n := lower(name)
+	for i, c in n {
+		if c == '.' || c == ':' || c == ' ' {
+			n = n[..i]
+			break
+		}
+	}
+	if len(n) == 4 && (starts_with(n, "com") || starts_with(n, "lpt")) { return is_digit(n[3]) }
+	return n == "con" || n == "prn" || n == "aux" || n == "nul" || n == "conin$" || n == "conout$"
+}
+
+fn __lim_below(path str, dir str) bool {
+	if dir == "" { return false }
+	return path == dir || starts_with(path, dir) && (ends_with(dir, "/") || path[len(dir)] == '/')
+}
+
+// `db.log-wal`, and `name.123-0.new`, through which a file is written: the library's own beside a file.
+fn __lim_beside(path str, file str) bool {
+	if file == "" || !starts_with(path, file) { return false }
+	rest := path[len(file)..]
+	if rest == "-wal" { return true }
+	return starts_with(rest, ".") && ends_with(rest, ".new") && len(rest) > 5 && all(bytes(rest[1..len(rest) - 4]), c => is_digit(c) || c == '-')
+}
+
+// What the library made for this process: directories of make_temp_dir, and uploads.
+fn __lim_ours(real str) bool {
+	place := __os_env("TMPDIR") or "/tmp"
+	if __os_name() == "windows" { place = __os_env("TEMP") or (__os_env("TMP") or ".") }
+	for own in [[place, "lychee-${__os_pid()}-"], [".uploads", "${__os_pid()}-"]] {
+		dir := __lim_real(own[0], true)
+		if dir == "" { continue }
+		if !ends_with(dir, "/") { dir += "/" }
+		if starts_with(real, dir + own[1]) { return true }
+	}
+	return false
+}
+
+// The time zones of the system, which std/time reads.
+fn __lim_zone(real str) bool {
+	return any(["/usr/share/zoneinfo", "/usr/lib/zoneinfo", "/usr/share/lib/zoneinfo", "/etc/zoneinfo", "/etc/localtime"], d => __lim_below(real, d))
+}
+
+// kind: "read", "write", or "look" for either of them.
+fn __lim_path(kind str, path str, follow bool) bool {
+	__lim_why = none
+	real := __lim_real(path, follow)
+	if __lim_known(kind, real) { return true }
+	word := kind
+	if kind == "look" { word = "read" }
+	__lim_no(word, path, path)
+	return false
+}
+
+// The same for a path as the system knows it.
+fn __lim_known(kind str, real str) bool {
+	ok := __lim(l => {
+		if l.kind != kind && !(kind == "look" && (l.kind == "read" || l.kind == "write")) { return false }
+		if l.target == "*" { return true }
+		if real == "" { return false }
+		return __lim_below(real, l.real) || (l.kind == "write" && __lim_beside(real, l.real)) || (kind == "look" && __lim_below(l.real, real))
+	})
+	return ok || (real != "" && (__lim_ours(real) || (kind != "write" && __lim_zone(real))))
+}
+
+fn __lim_open(path str, mode int) int {
+	kind := "write"
+	if mode == 0 { kind = "read" }
+	// Opening a file twice is slow on Windows: there the open one says its path. When that is not allowed, or
+	// it was replaced just now, the way below decides.
+	if mode == 0 && __os_name() == "windows" && !__lim_odd(path) {
+		__lim_why = none
+		h := __os_open(path, 0)
+		if h != -1 {
+			real := __os_handle_path(h)
+			if real != "" && __lim_known("read", __lim_form(real)) { return h }
+			__os_close(h)
+		}
+	}
+	if !__lim_path(kind, path, true) { return -1 }
+	return __os_open(path, mode)
+}
+
+fn __lim_dir(path str) ?[]str {
+	if !__lim_path("read", path, true) { return none }
+	return __os_dir(path)
+}
+
+fn __lim_exists(path str) bool { return __lim_path("look", path, true) && __os_exists(path) }
+
+fn __lim_is_dir(path str) bool { return __lim_path("look", path, true) && __os_is_dir(path) }
+
+fn __lim_dir_there(path str) bool { return __lim_path("look", path, true) && __os_dir_there(path) }
+
+fn __lim_kind(path str) int {
+	if !__lim_path("look", path, false) { return 0 }
+	return __os_kind(path)
+}
+
+fn __lim_file_info(path str) []int {
+	if !__lim_path("look", path, true) { return [] }
+	return __os_file_info(path)
+}
+
+fn __lim_mode(path str) int {
+	if !__lim_path("look", path, true) { return -1 }
+	return __os_mode(path)
+}
+
+fn __lim_full(path str) str {
+	if path != "." && !__lim_path("look", path, true) { return "" }
+	return __os_full(path)
+}
+
+fn __lim_open_excl(path str) int {
+	if !__lim_path("write", path, true) { return -1 }
+	return __os_open_excl(path)
+}
+
+fn __lim_create(path str, mode int) int {
+	if !__lim_path("write", path, true) { return -1 }
+	return __os_create(path, mode)
+}
+
+fn __lim_file_lock(path str) int {
+	if !__lim_path("write", path, true) { return -1 }
+	return __os_file_lock(path)
+}
+
+fn __lim_copy_into(h int, to str) int {
+	if !__lim_path("write", to, true) { return -1 }
+	return __os_copy_into(h, to)
+}
+
+fn __lim_chmod(path str, mode int) bool { return __lim_path("write", path, true) && __os_chmod(path, mode) }
+
+fn __lim_delete(path str) bool { return __lim_path("write", path, false) && __os_delete(path) }
+
+fn __lim_rmdir(path str) bool { return __lim_path("write", path, false) && __os_rmdir(path) }
+
+fn __lim_delete_tree(path str) str {
+	if !__lim_path("write", path, false) { return path }
+	return __os_delete_tree(path)
+}
+
+// Whether a directory is there already on the way to an allowed place, as make_dir and copying meet them: no
+// reason to say that it may not be made.
+fn __lim_there(path str) bool { return __os_is_dir(path) && __lim_known("look", __lim_real(path, true)) }
+
+fn __lim_mkdir(path str) bool { return !__lim_there(path) && __lim_path("write", path, false) && __os_mkdir(path) }
+
+fn __lim_mkdir_private(path str) bool { return __lim_path("write", path, false) && __os_mkdir_private(path) }
+
+fn __lim_mkdir_like(from str, to str) bool { return !__lim_there(to) && __lim_path("write", to, false) && __os_mkdir_like(from, to) }
+
+// A link in another place, or in the place of an allowed directory, could lead out of what is allowed.
+fn __lim_link(path str) bool {
+	__lim_why = none
+	if __lim(l => l.kind == "write" && l.target == "*") { return true }
+	__lim_no("write", "${path}, which is a link: links are not moved or copied within limits", "*")
+	return false
+}
+
+fn __lim_copy_link(from str, to str) bool { return __lim_link(to) && __os_copy_link(from, to) }
+
+fn __lim_rename(from str, to str) int {
+	if !__lim_path("write", from, false) || !__lim_path("write", to, false) { return -1 }
+	if __os_kind(from) == 3 && !__lim_link(from) { return -1 }
+	return __os_rename(from, to)
+}
+
+fn __lim_place(from str, to str) int {
+	if !__lim_path("write", from, false) || !__lim_path("write", to, false) { return -1 }
+	return __os_place(from, to)
+}
+
+// ---- programs, variables, hosts, ports, devices ----
+
+fn __lim_name(kind str, name str) bool {
+	__lim_why = none
+	fold := __os_name() == "windows"
+	have := name
+	if fold { have = lower(name) }
+	if fold && kind == "run" && ends_with(have, ".exe") { have = have[..len(have) - 4] }
+	ok := __lim(l => {
+		if l.kind != kind { return false }
+		want := l.target
+		if fold { want = lower(want) }
+		if fold && kind == "run" && ends_with(want, ".exe") { want = want[..len(want) - 4] }
+		return want == "*" || want == have
+	})
+	if !ok { __lim_no(kind, name, name) }
+	return ok
+}
+
+// The program of a list of arguments; of a line for the shell the only one that it starts, or all of the line.
+fn __lim_program(argv []str) str {
+	line := argv[len(argv) - 1]
+	head := ""
+	tail := ""
+	if __os_name() == "windows" {
+		head = "cmd.exe /d /s /c \""
+		tail = "\""
+	}
+	if len(argv) < 2 || !starts_with(line, head) || len(line) < len(head) + len(tail) { return argv[0] }
+	line = line[len(head)..len(line) - len(tail)]
+	if argv != __os_shell(line) { return argv[0] }
+	for c in line {
+		if !is_letter(c) && !is_digit(c) && find(" ._-/=:,@+", chr(c)) < 0 { return line }
+	}
+	name := split(trim(line), " ")[0]
+	if find(name, "=") >= 0 || find(name, ",") >= 0 || starts_with(name, "@") { return line }
+	if !starts_with(name, "/") && !starts_with(name, "./") && contains(__LIM_SHELL, lower(split(name, "/")[0])) { return line }
+	return name
+}
+
+// What a shell does itself, as in compiler/powers/targets.lych.
+const __LIM_SHELL = ["", ".", "cd", "del", "erase", "rd", "rmdir", "md", "mkdir", "copy", "move", "ren", "rename", "type", "dir", "start", "call", "echo", "set", "exec", "eval", "source", "export", "mklink", "for", "if"]
+
+fn __lim_run(argv []str, env []str, o RunOptions, out []byte, err []byte, st []int) int {
+	st[2] = 1
+	if !__lim_name("run", __lim_program(argv)) { return 0 }
+	st[2] = 3
+	if o.output != "" && !__lim_path("write", o.output, true) { return 0 }
+	st[2] = 0
+	left := __lim_end - __os_ticks()
+	if __lim_end == 0 || (o.timeout > 0 && o.timeout < left) { return __os_run(argv, env, o, out, err, st) }
+	// What it runs ends just before the program does, and nobody is told of that any more.
+	own := o.timeout
+	o.timeout = max(left - 50, 1)
+	code := __os_run(argv, env, o, out, err, st)
+	o.timeout = own
+	if st[2] == 2 { __os_sleep(5000) }
+	return code
+}
+
+fn __lim_spawn(argv []str) int {
+	if !__lim_name("run", __lim_program(argv)) { return -1 }
+	return __os_spawn(argv)
+}
+
+fn __lim_proc_start(argv []str, env []str, o RunOptions, far []int) []int {
+	if !__lim_name("run", __lim_program(argv)) { return [] }
+	if o.output != "" && !__lim_path("write", o.output, true) { return [0] }
+	return __os_proc_start(argv, env, o, far)
+}
+
+fn __lim_env(name str) ?str {
+	// What the library asks for itself.
+	if !contains(["LYCHEE_HOST", "LYCHEE_DEV", "LYCHEE_WIRE", "LYCHEE_PROFILE", "TMPDIR", "TEMP", "TMP", "TZDIR", "TZ", "SSL_CERT_FILE"], name) && !__lim_name("env", name) { return none }
+	return __os_env(name)
+}
+
+fn __lim_net(host str, port int) ! {
+	__lim_why = none
+	name := lower(host)
+	// The dot at the end of a full name changes nothing.
+	while len(name) > 1 && ends_with(name, ".") { name = name[..len(name) - 1] }
+	ok := __lim(l => {
+		if l.kind != "net" { return false }
+		want := l.target
+		at := find_last(want, ":")
+		if at > 0 && !ends_with(want, "]") && find(want[..at], ":") < 0 || at > 0 && want[at - 1] == ']' {
+			if want[at + 1..] != str(port) { return false }
+			want = want[..at]
+		}
+		return want == "*" || want == name || (starts_with(want, "*.") && ends_with(name, want[1..]) && len(name) >= len(want))
+	})
+	if ok { return }
+	__lim_no("net", "${name}:${port}", name)
+	fail __lim_error()
+}
+
+fn __lim_bind(s int, addr []byte) bool {
+	if !__lim_name("serve", str(int(addr[2]) << 8 | int(addr[3]))) { return false }
+	return __os_bind(s, addr)
+}
+
+fn __lim_use(name str) ! {
+	if !__lim_name("device", name) { fail __lim_error() }
+}
+
+// ---- time and memory ----
+
+// Before anything else in the program.
+fn __lim_start() {
+	for line in split(__lim_table(), "\n") {
+		p := split(line, "\t")
+		if len(p) != 3 || (p[1] != "time" && p[1] != "memory") { continue }
+		n := parse_int(p[2]) or 0
+		if p[1] == "memory" {
+			__os_most_memory(n)
+			continue
+		}
+		__lim_clock = __chunk(24)
+		__st(__lim_clock + 16, n)
+		__lim_end = __os_ticks() + n
+		spawn(__lim_watch, __lim_clock)
+		// Now and not when the time is over: by then there may be no memory for a thread.
+		spawn(__lim_cut, n)
+	}
+}
+
+// On a thread of its own. p is __lim_clock of the first one.
+fn __lim_watch(p int) {
+	__os_sleep(__ld(p + 16))
+	// Who reads what it prints may have stopped: then the writing below never ends, but for __lim_cut.
+	__eprint(__lim_over_text())
+	if __get_shared(p) > 0 { __os_write(1, __ld(p + 8), __ld(p)) }
+	__os_exit(124)
+}
+
+fn __lim_cut(ms int) {
+	__os_sleep(ms + 500)
+	__os_exit(124)
+}
+
+// After each change of what this thread has printed and not written.
+fn __lim_wrote() {
+	if __lim_clock == 0 { return }
+	__st(__lim_clock + 8, __ob)
+	__st(__lim_clock, __on)
+}

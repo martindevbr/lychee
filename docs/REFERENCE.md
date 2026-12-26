@@ -1510,6 +1510,18 @@ The version is a tag, a branch or a commit; the lock records the exact commit an
 
 Packages are kept in a cache: `%LOCALAPPDATA%\lychee\pkg` on Windows, `~/.lychee/pkg` elsewhere, or `$LYCHEE_PKG`. Only `add` and `get` use the network: with `git` when it is installed, otherwise, for github.com, as an archive over HTTPS with curl or PowerShell. Nothing in a package runs when it is downloaded. A build reads only the cache and checks the hash of every package it imports, so it is the same on every machine; a package that is missing or was changed gives E002 with the fix `lychee get`.
 
+### What a program and its packages may do
+
+`lychee can main.lych` prints what a program can do at all, and each package in it: files, network, programs, variables of the environment, libraries of other languages. The lines go into `lychee.mod` as they are, and then they are limits:
+
+```
+allow read data                               the program: files in data, no others
+allow net api.example.com *.example.org
+allow github.com/user/repo nothing            this package
+```
+
+What goes beyond is E055 when the program is compiled, and an error of the call when a path or a host is only known while it runs. `lychee add` of a version that can do more than the one before says what and changes nothing, unless it gets `--accept`. `allow time 60s` and `allow memory 500MB` end the program. `lychee run --only "read . time 5s" main.lych` sets such limits for one run, and `lychee can --since HEAD` prints what a change lets the program do that it could not before (exit code 1). [CAPABILITIES.md](CAPABILITIES.md) has the words, the rules, and what this does not protect from.
+
 ## Tests
 
 `test "name" { ... }` blocks sit next to the code. `assert cond` fails the test; `?` is allowed inside. Outside tests, a failed `assert` stops the program. A failed comparison shows both values; for `assert a && b` the message names the part that failed (with its values if it is a comparison), and two texts that print alike but differ are shown with escapes (`\r`, `\t`, `\xff`).

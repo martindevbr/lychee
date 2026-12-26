@@ -1,0 +1,343 @@
+// `lychee add` and `lychee get`: packages from git repositories into the cache, lychee.mod and lychee.lock.
+
+import "std/fs"
+import "../paths"
+
+// Runs a program and gives its output, or fails with what it wrote to standard error.
+fn pk_run(args []str) !str {
+	r := run(args) catch e { fail replace(e, "cannot run ${args[0]}:", "cannot run \"${args[0]}\":") }
+	if r.code != 0 {
+		err := trim(paths.lossy(r.err))
+		if err == "" { err = "\"${args[0]}\" failed" }
+		fail err
+	}
+	return trim(paths.lossy(r.out))
+}
+
+fn have(tool str) bool {
+	r := run([tool, "--version"]) catch e { return false }
+	return r.code == 0
+}
+
+// Runs git with files exactly as committed, whatever the user's settings.
+fn git(args []str) !str {
+	all := ["git", "-c", "core.autocrlf=false", "-c", "core.eol=lf"]
+	append(all, args...)
+	return pk_run(all)?
+}
+
+struct Got {
+	commit str
+	hash str
+}
+
+// Downloads `path` at `version` (a tag, a branch or a commit) into the cache, or checks the
+// copy already there. With `commit`, the download must be that commit.
+fn fetch(path str, version str, from str, commit str, cache str) !Got {
+	if commit != "" {
+		dir := pk_dir(cache, path, commit)
+		if is_dir(dir) { return Got{commit: commit, hash: hash_dir(dir)?} }
+	}
+	paths.make_dirs(cache) catch e { fail "cannot create ${cache}: ${e}" }
+	tmp := paths.px_join(cache, ".tmp-${unix_time()}-${random(1000000000)}-${replace(path, "/", "_")}")
+	why := ""
+	got := fetch_into(path, version, from, commit, cache, tmp) catch e {
+		why = e
+		Got{}
+	}
+	paths.delete_tree(tmp)
+	if why != "" { fail why }
+	return got
+}
+
+fn fetch_into(path str, version str, from str, commit str, cache str, tmp str) !Got {
+	src := paths.px_join(tmp, "src")
+	got := download(path, version, from, commit, src)?
+	if commit != "" && commit != got { fail "${path} ${version} is commit ${got}, but lychee.lock has ${commit}" }
+	dir := pk_dir(cache, path, got)
+	if !is_dir(dir) {
+		staged := paths.px_join(tmp, "pkg")
+		copy_tree(src, staged) catch e { fail "cannot copy the package: ${e}" }
+		paths.make_dirs(paths.dir(dir))?
+		move_file(staged, dir) catch e { fail "cannot write ${dir}: ${last_error()}" }
+	}
+	return Got{commit: got, hash: hash_dir(dir)?}
+}
+
+// Gets the files of a package into `dst` with git, or for github.com without git as an
+// archive over HTTPS with curl or PowerShell. Gives the commit.
+fn download(path str, version str, from str, commit str, dst str) !str {
+	url := from
+	if url == "" { url = "https://${path}.git" }
+	if have("git") {
+		shallow := commit == ""
+		if shallow {
+			git(["clone", "--quiet", "--depth", "1", "--branch", version, "--", url, dst]) catch e {
+				shallow = false
+				""
+			}
+		}
+		if !shallow {
+			paths.delete_tree(dst)
+			git(["clone", "--quiet", "--no-checkout", "--", url, dst]) catch e { fail "cannot download ${url}: ${e}" }
+			want := commit
+			if want == "" { want = version }
+			git(["-C", dst, "checkout", "--quiet", want, "--"]) catch e { fail "${url} has no version ${want}: ${e}" }
+		}
+		return git(["-C", dst, "rev-parse", "HEAD"])?
+	}
+	parts := split(path, "/")
+	if from != "" || len(parts) < 3 || parts[0] != "github.com" { fail "git is not installed; without it only github.com packages can be downloaded" }
+	repo := "${parts[1]}/${parts[2]}"
+	sha := commit
+	if sha == "" { sha = http_text("https://api.github.com/repos/${repo}/commits/${version}", "application/vnd.github.sha")? }
+	if len(sha) != 40 || !all(bytes(lower(sha)), c => (c >= '0' && c <= '9') || (c >= 'a' && c <= 'f')) { fail "github.com did not give the commit of ${path} ${version}" }
+	paths.make_dirs(dst)?
+	archive := "${dst}.tar.gz"
+	http_file("https://codeload.github.com/${repo}/tar.gz/${sha}", archive)?
+	pk_run(["tar", "-xzf", archive, "-C", dst, "--strip-components=1"])?
+	delete_file(archive) catch e { }
+	return sha
+}
+
+fn http_text(url str, accept str) !str {
+	if have("curl") { return pk_run(["curl", "-fsSL", "-H", "Accept: ${accept}", url])? }
+	return pk_run(["powershell", "-NoProfile", "-NonInteractive", "-Command", "(Invoke-WebRequest -UseBasicParsing -Headers @{Accept='${accept}'} -Uri '${url}').Content"])?
+}
+
+fn http_file(url str, out str) ! {
+	if have("curl") {
+		pk_run(["curl", "-fsSL", "-o", out, url])?
+		return
+	}
+	pk_run(["powershell", "-NoProfile", "-NonInteractive", "-Command", "Invoke-WebRequest -UseBasicParsing -Uri '${url}' -OutFile '${out}'"])?
+}
+
+// Fails when there is a link under the directory: it would bring a file of this machine into the package.
+fn _no_links(dir str, rel str) ! {
+	real := full_path(dir)?
+	for n in list_dir(dir)? {
+		if n == ".git" { continue }
+		path := paths.px_join(dir, n)
+		if replace(full_path(path) or "", "\\", "/") != replace(paths.px_join(real, n), "\\", "/") { fail "it has a link, ${rel}${n}: only files and directories are taken" }
+		if is_dir(path) { _no_links(path, "${rel}${n}/")? }
+	}
+}
+
+fn copy_tree(from str, to str) ! {
+	_no_links(from, "")?
+	files := []
+	files_under(from, "", files)?
+	paths.make_dirs(to)?
+	for f in files {
+		dst := paths.px_join(to, f)
+		paths.make_dirs(paths.dir(dst))?
+		write_file(dst, read_file(paths.px_join(from, f))?)?
+	}
+}
+
+// ---- commands ----
+
+// What the commands have to know beyond this file: how to look at a package of a project in the cache, in lines as
+// `lychee can` prints them, and whether the user takes a version that can do more.
+struct Look {
+	at fn(Project, Locked, str) ![]str
+	// the lines of the second list that the first does not cover
+	more fn([]str, []str) []str
+	accept bool
+}
+
+// Notes what each new package can do. Fails when that is more than what the version did that it takes the
+// place of, unless the user takes it; `old` is the lock before.
+fn _look_at(p Project, old []Locked, cache str, k Look, lines []str) ! {
+	news := make([]str, 0)
+	update := false
+	for l in p.lock { update = update || any(old, o => o.path == l.path && o.commit != l.commit) }
+	for i in 0..len(p.lock) {
+		l := p.lock[i]
+		if len(l.can) > 0 { continue }
+		found := k.at(p, l, cache) catch e { fail "cannot see what ${l.path} ${l.version} can do: ${e}" }
+		for f in found { append(p.lock[i].can, split(f, "  // ")[0]) }
+		before := ["nothing"]
+		was := "is new and can"
+		for o in old {
+			if o.path != l.path { continue }
+			was = "can do more than ${o.version}"
+			before = o.can
+			// A lock of an older lychee does not say it.
+			if len(before) == 0 { before = k.at(Project{root: p.root, manifest: p.manifest, lock: old}, o, cache) catch e { ["nothing"] } }
+		}
+		more := k.more(before, found)
+		if !update || k.accept || len(more) == 0 {
+			for f in found { append(lines, "${l.path} can ${f}") }
+			continue
+		}
+		append(news, "${l.path} ${l.version} ${was}:")
+		for m in more { append(news, "  ${m}") }
+	}
+	if len(news) > 0 { fail "${join(news, "\n")}\nnothing was changed; if that is what you want, give the same command with --accept" }
+}
+
+// Adds packages to the lock, the ones they need included. A package already locked at a
+// version at least as new is kept. `lines` gets a line for each download.
+fn lock_tree(want []Require, lock []Locked, cache str, lines []str) ! {
+	// The packages asked for first; the ones they need carry their source into the lock.
+	work := want[..]
+	direct := make([]bool, len(want), true)
+	while len(work) > 0 {
+		r := work[len(work) - 1]
+		own := direct[len(direct) - 1]
+		remove(work, len(work) - 1)
+		remove(direct, len(direct) - 1)
+		if !valid_path(r.path) || !valid_version(r.version) { fail "'${r.path}@${r.version}' is not a package path and version, like github.com/user/repo@v1.2.0" }
+		pinned := -1
+		for k, l in lock {
+			if l.path == r.path && pinned < 0 { pinned = k }
+		}
+		if pinned >= 0 && version_cmp(lock[pinned].version, r.version) >= 0 { continue }
+		got := fetch(r.path, r.version, r.from, "", cache)?
+		append(lines, "${r.path} ${r.version} ${got.commit[..min(12, len(got.commit))]}")
+		entry := Locked{path: r.path, version: r.version, commit: got.commit, hash: got.hash}
+		if !own { entry.source = r.from }
+		if pinned >= 0 { lock[pinned] = entry } else { append(lock, entry) }
+		// The packages it needs, by their own lychee.mod. Only a URL source travels: a
+		// directory is the author's own.
+		file := paths.px_join(pk_dir(cache, r.path, got.commit), "lychee.mod")
+		if !file_exists(file) { continue }
+		m := parse_manifest(read_file(file)?) catch e { fail "lychee.mod of ${r.path}: ${e}" }
+		if m.lychee != "" && version_cmp(m.lychee, paths.version()) > 0 { fail "${r.path} ${r.version} needs lychee ${m.lychee} or newer; this is ${paths.version()}" }
+		for d in m.requires {
+			if !contains(d.from, "://") { d.from = "" }
+			append(work, d)
+			append(direct, false)
+		}
+	}
+}
+
+fn save(p Project) ! {
+	write_file(paths.px_join(p.root, "lychee.mod"), write_manifest(p.manifest)) catch e { fail "cannot write lychee.mod: ${last_error()}" }
+	write_file(paths.px_join(p.root, "lychee.lock"), write_lock(p.lock)) catch e { fail "cannot write lychee.lock: ${last_error()}" }
+}
+
+// The source of a package as git takes it: a directory is written relative to the project.
+fn source(root str, from str) str {
+	if from == "" || contains(from, "://") { return from }
+	return paths.px_join(root, from)
+}
+
+// `add path@version [--from source]` in the project at `root`. Gives a line for each download.
+fn pk_add(root str, spec str, from str, cache str, look Look) ![]str {
+	at := len(spec) - 1
+	while at >= 0 && spec[at] != '@' { at -= 1 }
+	if at < 0 { fail "write the version: `lychee add ${spec}@v1.0.0`" }
+	req := Require{path: spec[..at], version: spec[at + 1..], from: from}
+	p := Project{root: root, manifest: Manifest{}}
+	if file_exists(paths.px_join(root, "lychee.mod")) {
+		p = load_project(root)?
+	} else {
+		name := paths.px_base(root)
+		if name == "" { name = "app" }
+		v := split(paths.version(), ".")
+		p.manifest = Manifest{name: name, version: "0.1.0", lychee: join(v[..len(v) - 1], ".")}
+	}
+	lines := []
+	old := p.lock[..]
+	// The version asked for replaces the locked one, newer or older.
+	p.lock = filter(p.lock, l => l.path != req.path)
+	lock_tree([Require{path: req.path, version: req.version, from: source(root, from)}], p.lock, cache, lines)?
+	found := false
+	for k in 0..len(p.manifest.requires) {
+		if p.manifest.requires[k].path == req.path && !found {
+			p.manifest.requires[k] = req
+			found = true
+		}
+	}
+	if !found { append(p.manifest.requires, req) }
+	_look_at(p, old, cache, look, lines)?
+	save(p)?
+	return lines
+}
+
+// `get`: downloads what lychee.lock pins and checks it; locks what lychee.mod asks for and
+// the lock does not have yet. Gives a line for each download.
+fn pk_get(root str, cache str, look Look) ![]str {
+	p := load_project(root)?
+	lines := pk_locked(p, root, cache)?
+	missing := []
+	for r in p.manifest.requires {
+		if !any(p.lock, l => l.path == r.path && l.version == r.version) { append(missing, Require{path: r.path, version: r.version, from: source(root, r.from)}) }
+	}
+	if len(missing) > 0 {
+		old := p.lock[..]
+		for r in missing { p.lock = filter(p.lock, l => l.path != r.path) }
+		lock_tree(missing, p.lock, cache, lines)?
+		_look_at(p, old, cache, look, lines)?
+		save(p)?
+	}
+	return lines
+}
+
+// Downloads what a lock pins and is not in the cache, and checks it. `root` is where a source that is a directory
+// is meant from.
+fn pk_locked(p Project, root str, cache str) ![]str {
+	lines := []
+	for l in p.lock {
+		dir := pk_dir(cache, l.path, l.commit)
+		if is_dir(dir) && (hash_dir(dir) or "") == l.hash { continue }
+		paths.delete_tree(dir)
+		from := l.source
+		for r in p.manifest.requires {
+			if r.path == l.path {
+				from = source(root, r.from)
+				break
+			}
+		}
+		got := fetch(l.path, l.version, from, l.commit, cache)?
+		if got.hash != l.hash {
+			paths.delete_tree(dir)
+			fail "${l.path} ${l.version} at commit ${l.commit} does not match the hash in lychee.lock; its history was rewritten or the lock was edited"
+		}
+		append(lines, "${l.path} ${l.version} ${l.commit[..min(12, len(l.commit))]}")
+	}
+	return lines
+}
+
+// `add ...` and `get` in the current directory, with the words after the command; the exit
+// code.
+fn command(cmd str, args []str, look Look) int {
+	root := full_path(".") or "."
+	lines := run_command(cmd, args, root, look) catch e {
+		print_err("lychee: ${e}\n")
+		return 1
+	}
+	for l in lines {
+		if contains(l, " can ") { println(l) } else { println("downloaded ${l}") }
+	}
+	println("ok")
+	return 0
+}
+
+fn run_command(cmd str, args []str, root str, look Look) ![]str {
+	look.accept = contains(args, "--accept")
+	args = filter(args, a => a != "--accept")
+	if cmd == "get" {
+		if !file_exists(paths.px_join(root, "lychee.mod")) { fail "no lychee.mod here; add a package first: `lychee add github.com/user/repo@v1.0.0`" }
+		return pk_get(root, cache_dir(), look)?
+	}
+	spec := ""
+	from := ""
+	k := 0
+	while k < len(args) {
+		if args[k] == "--from" && k + 1 < len(args) {
+			from = args[k + 1]
+			k += 1
+		} else if starts_with(args[k], "--from=") {
+			from = args[k][7..]
+		} else {
+			spec = args[k]
+		}
+		k += 1
+	}
+	if spec == "" { fail "write the package: `lychee add github.com/user/repo@v1.0.0`" }
+	return pk_add(root, spec, from, cache_dir(), look)?
+}

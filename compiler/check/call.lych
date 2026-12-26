@@ -43,6 +43,20 @@ fn list_fn(c Ck, base str, e int) str {
 	return "${base}8"
 }
 
+// The directory of the package from git that a file belongs to, `.../name@<commit>/`, or none.
+fn _package_home(file str) ?str {
+	f := paths.clean_path(file)
+	at := find(f, "@")
+	while at >= 0 {
+		end := at + 41
+		if len(f) > end && f[end] == '/' && all(bytes(f[at + 1..end]), c => is_digit(c) || (c >= 'a' && c <= 'f')) { return f[..end + 1] }
+		next := find(f[at + 1..], "@")
+		if next < 0 { return none }
+		at += next + 1
+	}
+	return none
+}
+
 // `embed("file")`: the contents of a file as a text of the program.
 fn ck_embed(c Ck, args []tree.TE, pos int) tree.TE {
 	if !arity(c, "embed", args, 1, "embed(\"file\")", pos) { return ck_bad(pos) }
@@ -50,6 +64,12 @@ fn ck_embed(c Ck, args []tree.TE, pos int) tree.TE {
 		TeStr(path) {
 			// Relative to the source file, as an import is.
 			full := paths.px_join(paths.dir(c.files[c.file]), path)
+			if home := _package_home(c.files[c.file]) {
+				if !starts_with(paths.clean_path(full), home) {
+					error(c, pos, "E002", "a package cannot embed '${path}', which is outside of it", "it would put a file of whoever compiles the program into it: keep the file in the package")
+					return ck_bad(pos)
+				}
+			}
 			if !has(c.embeds, full) {
 				c.embeds[full] = read_file(full) catch e {
 					error(c, pos, "E002", "cannot read '${path}'", "embed paths are relative to the source file")
