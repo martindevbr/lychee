@@ -204,21 +204,56 @@ struct Packed {
 	left []str
 }
 
-// All files below a directory by their path in it. Names that begin with a dot and files that
-// hold keys stay out.
-fn collect(dir str, prefix str, out Packed) ! {
-	names := list_dir(dir)?
-	sort_strs(names)
-	for name in names {
-		path := path_join(dir, name)
-		if starts_with(name, ".") || contains(["key", "pem", "p12", "pfx", "jks", "keystore"], lower(replace(path_ext(name), ".", ""))) {
-			append(out.left, prefix + name)
-		} else if is_dir(path) {
-			collect(path, "${prefix}${name}/", out)?
+// All files below a directory by their path in it. Hidden files and keys stay out, the key `mine`
+// wherever it lies. Links lead only to other files of the directory.
+fn collect(dir str, mine str, out Packed) ! {
+	_collect(_full(dir)?, "", _full(mine) or "", out)?
+}
+
+fn _full(path str) !str {
+	return replace(full_path(path)?, "\\", "/")
+}
+
+fn _collect(root str, prefix str, mine str, out Packed) ! {
+	for name in list_dir("${root}/${prefix}")? {
+		at := prefix + name
+		path := "${root}/${at}"
+		if !paths.is_utf8(at) { fail "the name ${json_quote(at)} is not UTF-8" }
+		kind := path_kind(path)
+		full := _full(path) catch e { "" }
+		if kind == "link" {
+			if full == "" { fail "the link ${at} leads nowhere" }
+			if !starts_with(full, "${root}/") { fail "the link ${at} leads out of the directory: copy the file" }
+			if is_dir(full) { fail "the link ${at} leads to a directory: only links to files are taken" }
+			kind = path_kind(full)
+		}
+		// What a link leads to may be hidden too.
+		if _secret(at) || _secret(full[min(len(root), len(full))..]) || (full != "" && full == mine) {
+			append(out.left, at)
+		} else if kind == "dir" {
+			_collect(root, "${at}/", mine, out)?
+		} else if kind == "file" {
+			data := read_file(path)?
+			if _has_key(data) {
+				append(out.left, "${at} (a private key is in it)")
+			} else {
+				out.files[at] = data
+			}
 		} else {
-			out.files[prefix + name] = read_file(path)?
+			fail "${at} is no file: a pipe or a device cannot be in an app"
 		}
 	}
+}
+
+fn _secret(path str) bool {
+	ext := lower(path_ext(path))
+	return any(split(path, "/"), n => starts_with(n, ".")) || contains([".key", ".pem", ".p12", ".pfx", ".jks", ".ppk", ".keystore"], ext)
+}
+
+// A private key as PEM, also in a text of two bytes for each letter, as Windows writes some.
+fn _has_key(data str) bool {
+	mark := "PRIVATE KEY-----"
+	return contains(data, mark) || contains(data, join(map(bytes(mark), c => chr(int(c))), "\0"))
 }
 
 // The endings of the files with their types, for the shell.

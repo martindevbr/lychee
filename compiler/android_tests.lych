@@ -8,6 +8,7 @@ import "std/hash"
 import "std/x509"
 import "std/zip"
 import "android"
+import "commands"
 import "load"
 
 const KEY = "target/android-tests.key"
@@ -26,11 +27,7 @@ fn made(lines_ []str) ![]byte {
 }
 
 fn signer() !android.Signer {
-	if !file_exists(KEY) {
-		make_dir("target")?
-		write_file(KEY, android.signer_text(android.new_signer()?)?)?
-	}
-	return android.read_signer(read_file(KEY)?)?
+	return commands.held_key(KEY)?.signer
 }
 
 test "the archive holds the files, and the same input gives the same bytes" {
@@ -118,6 +115,55 @@ test "keys and hidden files stay out of the app" {
 	delete_tree(dir)?
 	assert keys(out.files) == ["a.js", "sub/b.css"]
 	assert out.left == [".env", "sub/.git", "web.key", "x.PEM"]
+}
+
+test "a private key stays out under any name, and links do not lead out" {
+	dir := make_temp_dir()?
+	page := path_join(dir, "page")
+	make_dir(page)?
+	pem := "-----BEGIN PRIVATE KEY-----\nAA==\n-----END PRIVATE KEY-----\n"
+	write_file("${page}/android.key.bak", pem)?
+	write_file("${page}/id_ecdsa", replace(pem, "PRIVATE", "OPENSSH PRIVATE"))?
+	write_file("${page}/wide.txt", join(map(bytes(pem), c => chr(int(c))), "\0") + "\0")?
+	write_file("${page}/mine.txt", "the key in use")?
+	write_file("${page}/a.js", "1")?
+	out := android.Packed{files: {}}
+	android.collect(page, "${page}/mine.txt", out)?
+	assert keys(out.files) == ["a.js"]
+	assert out.left == ["android.key.bak (a private key is in it)", "id_ecdsa (a private key is in it)", "mine.txt", "wide.txt (a private key is in it)"]
+	if os_name() == "linux" {
+		write_file("${dir}/secret", "x")?
+		link := fn(to str) !str {
+			run(["ln", "-sfn", to, "${page}/link"])?
+			got := android.Packed{files: {}}
+			android.collect(page, "", got)?
+			return got.files["link"] or ""
+		}
+		assert link("a.js")? == "1"
+		assert contains(error_of(link("../secret")) or "", "leads out of")
+		assert contains(error_of(link("gone")) or "", "leads nowhere")
+		assert contains(error_of(link(".")) or "", "leads out of")
+		run(["mkfifo", "${page}/link2"])?
+		assert contains(error_of(link("a.js")) or "", "a pipe")
+	}
+	delete_tree(dir)?
+}
+
+test "a key that is there is never replaced" {
+	dir := make_temp_dir()?
+	// Something that cannot be read as a file.
+	make_dir("${dir}/a.key")?
+	assert contains(error_of(commands.held_key("${dir}/a.key")) or "", "does not replace it")
+	assert is_dir("${dir}/a.key")
+	write_file("${dir}/b.key", "half a key")?
+	assert contains(error_of(commands.held_key("${dir}/b.key")) or "", "cannot be used")
+	assert read_file("${dir}/b.key")? == "half a key"
+	first := commands.held_key("${dir}/new/c.key")?
+	again := commands.held_key("${dir}/new/c.key")?
+	assert first.made != "" && again.made == "" && first.signer.cert == again.signer.cert
+	assert list_dir("${dir}/new")? == ["c.key"]
+	if os_name() == "linux" { assert file_mode("${dir}/new/c.key")? == 384 }
+	delete_tree(dir)?
 }
 
 test "the sums of the bytecode file" {

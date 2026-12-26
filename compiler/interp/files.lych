@@ -260,7 +260,7 @@ fn _seek(vm Vm, fd int, off int, whence int) int {
 	return new
 }
 
-// Calls on paths: rename, mkdir, rmdir, unlink.
+// Calls on paths: rename, link, mkdir, rmdir, unlink.
 fn _path_call(vm Vm, n int, a int, b int) int {
 	path := text(vm, a) or "\0"
 	if contains(path, "\0") { return VE_FAULT }
@@ -278,12 +278,13 @@ fn _on_path(vm Vm, n int, path str, b int) int {
 	f := vm.files
 	if path == "" { return VE_NOENT }
 	path = _full(path)
-	if n == 82 {
+	if n == 82 || n == 86 {
 		to := _full(text(vm, b) or "\0")
 		if contains(to, "\0") { return VE_FAULT }
 		if !has(f.files, path) { return VE_NOENT }
+		if n == 86 && (has(f.files, to) || has(f.dirs, to)) { return VE_EXIST }
 		file := f.files[path]
-		delete(f.files, path)
+		if n == 82 { delete(f.files, path) }
 		f.files[to] = file
 	} else if n == 83 {
 		if has(f.dirs, path) || has(f.files, path) { return VE_EXIST }
@@ -424,7 +425,7 @@ fn syscall(vm Vm, w []int) int {
 		mem_copy(vm.mem, i, home, 0, len(home))
 		return len(home)
 	}
-	if n == 82 || n == 83 || n == 84 || n == 87 { return _path_call(vm, n, a, b) }
+	if n == 82 || n == 83 || n == 84 || n == 86 || n == 87 { return _path_call(vm, n, a, b) }
 	if n == 257 || n == 263 {
 		path := _name_at(vm, a, b)
 		if contains(path, "\0") { return VE_FAULT }

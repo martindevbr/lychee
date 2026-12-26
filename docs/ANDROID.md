@@ -25,14 +25,14 @@ app files page                    a directory that goes into the app; index.html
 app allow internet                may ask other servers; without this line an app has no permission at all
 ```
 
-- **Files.** Only the directory that `app files` names goes into the app, with all below it. Names that begin with a dot, and `.key`, `.pem`, `.p12`, `.pfx`, `.jks` and `.keystore`, stay out, and the build says which. Everybody who has an app can read all that is in it: put no passwords there.
+- **Files.** Only the directory that `app files` names goes into the app, with all below it. Names that begin with a dot, and `.key`, `.pem`, `.p12`, `.pfx`, `.jks`, `.keystore` and `.ppk`, stay out, and so does every file with a private key in it as PEM text, whatever its name, and the key of the app itself; the build says which. A link may lead to a file of the same directory, not out of it. Everybody who has an app can read all that is in it: put no passwords there.
 - **A page of your own** needs `<div id="app"></div><script src="notes.js"></script>` and a line `<meta name="viewport" content="width=device-width, initial-scale=1">`. The page that Lychee writes in its place has a strict Content-Security-Policy. With `std/js` that allows `new Function`.
 - **Other places.** `request("GET", "data.json", ...)` reads a file of the app. A server elsewhere needs `app allow internet`, https, and an answer that allows other origins (`Access-Control-Allow-Origin: https://app.lychee.invalid`). A link to another site opens in the browser.
 - **What it keeps.** `localStorage` stays when the app is closed and updated, and goes when it is removed. It is not part of the backup of the phone.
 
 ## The key
 
-Android takes an update only when it is signed with the key of the version before. The first build makes one key for all apps of a user, says so, and keeps it in `%LOCALAPPDATA%\lychee\android.key` on Windows and in `~/.lychee/android.key` elsewhere. **Keep a copy of this file in a safe place, and out of every repository: without it nobody can update your apps, and with it anybody can.** `LYCHEE_ANDROID_KEY` names another file, for a build machine or a trial. The file holds a certificate and a P-256 key as PEM text, so other tools read it, and a pair from elsewhere works too.
+Android takes an update only when it is signed with the key of the version before. The first build makes one key for all apps of a user, says so, and keeps it in `%LOCALAPPDATA%\lychee\android.key` on Windows and in `~/.lychee/android.key` elsewhere. **Keep a copy of this file in a safe place, and out of every repository: without it nobody can update your apps, and with it anybody can.** A key that is there is never replaced: when it cannot be read, the build stops. `LYCHEE_ANDROID_KEY` names another file, for a build machine or a trial. The file holds a certificate and a P-256 key as PEM text, so other tools read it, and a pair from elsewhere works too.
 
 The same program with the same key gives the same bytes. The signature is that of scheme v2 and v3.
 

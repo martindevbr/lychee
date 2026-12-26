@@ -21,21 +21,17 @@ struct Held_key {
 	made str
 }
 
-// The key of this user, made at the first use. A file that is there is never written.
-fn app_key() !Held_key {
-	path := key_file()
-	if file_exists(path) {
-		text := read_file(path) catch e { fail "cannot read the key ${path}: ${last_error()}" }
-		return Held_key{signer: android.read_signer(text) catch e { fail "the key ${path} cannot be used: ${e}" }}
+// The key at `path`, made when there is nothing at all. A key that is there and cannot be read is an
+// error and never replaced: a new one could not update the apps that the old one signed.
+fn held_key(path str) !Held_key {
+	made := ""
+	if path_kind(path) == "" {
+		paths.make_dirs(paths.dir(path)) catch e { fail "cannot make the directory of the key ${path}: ${e}" }
+		// Of several builds at once one makes it; all of them, this one too, sign with what is there then.
+		if create_file(path, android.signer_text(android.new_signer()?)?) catch e { fail "cannot write the key: ${e}" } { made = path }
 	}
-	s := android.new_signer()?
-	paths.make_dirs(paths.dir(path)) catch e { fail "cannot make the directory of the key ${path}: ${e}" }
-	// Empty first, and only its owner's, before there is something to read. On Windows the
-	// directory of the user is his alone already.
-	write_file(path, "") catch e { fail "cannot write the key ${path}: ${last_error()}" }
-	if os_name() != "windows" { chmod(path, 384)? }
-	write_file(path, android.signer_text(s)?) catch e { fail "cannot write the key ${path}: ${last_error()}" }
-	return Held_key{signer: s, made: path}
+	text := read_file(path) catch e { fail "cannot read the key ${path}, and does not replace it: ${last_error()}" }
+	return Held_key{signer: android.read_signer(text) catch e { fail "the key ${path} cannot be used: ${e}" }, made: made}
 }
 
 // Puts the module into an app. Returns the exit code.
@@ -70,9 +66,12 @@ fn app(path str, module []byte, report []str) ![]byte {
 	if a.files != "" {
 		dir := paths.px_join(root, a.files)
 		if !is_dir(dir) { fail "lychee.mod: `app files ${a.files}` is not a directory" }
-		android.collect(dir, "", taken) catch e { fail "cannot read the files of ${dir}: ${e}" }
+		android.collect(dir, key_file(), taken) catch e { fail "cannot read the files of ${dir}: ${e}" }
 		append(report, "${len(taken.files)} files of ${a.files}")
 		if len(taken.left) > 0 { append(report, "left out: ${join(taken.left, ", ")}") }
+	}
+	for own in ["${name}.js", "${name}.wasm", android.OLD_PAGE] {
+		if has(taken.files, own) { append(report, "${a.files}/${own} is not in the app: that name is the program's own") }
 	}
 	taken.files["${name}.js"] = loader_text(module)
 	taken.files["${name}.wasm"] = str(module)
@@ -84,10 +83,11 @@ fn app(path str, module []byte, report []str) ![]byte {
 		icon = read_file(paths.px_join(root, a.icon)) catch e { fail "cannot read the icon ${a.icon}: ${last_error()}" }
 		if !android.is_png(icon) { fail "the icon ${a.icon} is not a PNG" }
 	}
-	k := app_key()?
+	k := held_key(key_file())?
 	bytes := android.apk(a, taken.files, icon, k.signer)?
 	append(report, "${a.id}, version ${a.version}, ${may(a)}")
 	if !any(lines_, l => starts_with(l, "id ")) { append(report, "give it a name of its own before others get it: `app id br.com.example.${name}` in lychee.mod; it can never change") }
+	if os_name() != "windows" && (file_mode(key_file()) or 0) & 63 != 0 { append(report, "others on this computer can read your key: `chmod 600 ${key_file()}`") }
 	if k.made != "" { append(report, "made your key ${replace(k.made, "\\", "/")}: keep a copy, because without it nobody can update the app") }
 	return bytes
 }
