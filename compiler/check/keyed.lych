@@ -42,6 +42,7 @@ fn keyed_maps(c Ck, out tree.TProg) bool {
 		tree.walk(k, f.body, _key_assigned, (x, e) => { })
 		tree.walk(k, f.body, (x, s) => { }, _key_fields_of)
 		tree.walk(k, f.body, _key_update, (x, e) => { })
+		tree.walk(k, f.body, _key_first, (x, e) => { })
 		tree.walk(k, f.body, (x, s) => { }, _key_call)
 	}
 	return found
@@ -72,7 +73,7 @@ fn _key_data(words tree.TE, at tree.TE, bytes int, pos int) tree.TE {
 // `for k in m`: over a copy of the words, with the key made in each turn. Keys with texts are made before.
 fn _key_loop(k Keyed, s tree.TS) {
 	match s.k {
-		TsForEach(_, name, e, slots, body) {
+		TsForEach(index, name, e, slots, body) {
 			match e.k {
 				TeCall(n, args) {
 					t := _key_of(k, args)
@@ -86,8 +87,9 @@ fn _key_loop(k Keyed, s tree.TS) {
 					list := te_at(tree.TeLocal(words), k.f.slot_types[words], s.pos)
 					from := _key_data(list, te_at(tree.TeLocal(at), tree.TY_INT, s.pos), 8 * w, s.pos)
 					turn := [tree.TS{k: tree.TsLet(name, _key_made(k, t, from, s.pos), slots[1]), pos: s.pos}]
+					if len(body) > 0 { _key_near(body[0], slots[1], te_at(tree.TeLocal(at), tree.TY_INT, s.pos)) }
+					if index != "" { append(turn, tree.TS{k: tree.TsLet(index, te_at(tree.TeLocal(at), tree.TY_INT, s.pos), slots[0]), pos: s.pos}) }
 					append(turn, body...)
-					if len(turn) > 1 { _key_near(turn[1], slots[1], te_at(tree.TeLocal(at), tree.TY_INT, s.pos)) }
 					many := te_at(tree.TeBinary("/", te_at(tree.TeLen(list), tree.TY_INT, s.pos), te_int(w, s.pos)), tree.TY_INT, s.pos)
 					s.k = tree.TsIf(te_at(tree.TeBool(true), tree.TY_BOOL, s.pos), [
 						tree.TS{k: tree.TsLet("", te_call("__key_words", args, list.ty, s.pos), words), pos: s.pos},
@@ -438,6 +440,32 @@ fn _key_update(k Keyed, s tree.TS) {
 					s.k = tree.TsIf(te_at(tree.TeBool(true), tree.TY_BOOL, s.pos), [
 						tree.TS{k: tree.TsLet("", te_call("__map_slot", [args[0], args[1]], tree.TY_INT, e.pos), p), pos: s.pos},
 						tree.TS{k: tree.TsIf(te_at(tree.TeBinary("!=", at, te_int(0, e.pos)), tree.TY_BOOL, e.pos), [tree.TS{k: tree.TsExpr(hit), pos: s.pos}], [tree.TS{k: tree.TsExpr(te_call("__map_add", args, tree.TY_VOID, e.pos)), pos: s.pos}]), pos: s.pos}], [])
+				}
+				else { }
+			}
+		}
+		else { }
+	}
+}
+
+// `m[k] = v` where the words of the key are not at hand before the value runs, as in `m[same(c)] = change(c)`: the key
+// is worked out first and its fields are read, and then the value.
+fn _key_first(k Keyed, s tree.TS) {
+	match s.k {
+		TsExpr(e) {
+			match e.k {
+				TeCall(n, args) {
+					if n != "__map_set" || _key_of(k, args) < 0 || _key_words(k, args[1]) != none || _key_quiet(args[2]) { return }
+					lets := []
+					first := []
+					for a in args[..2] {
+						slot := _key_new_slot(k, a.ty)
+						append(lets, tree.TS{k: tree.TsLet("", a, slot), pos: s.pos})
+						append(first, te_at(tree.TeLocal(slot), a.ty, a.pos))
+					}
+					append(first, args[2])
+					append(lets, tree.TS{k: tree.TsExpr(te_call(n, first, e.ty, e.pos)), pos: s.pos})
+					s.k = tree.TsIf(te_at(tree.TeBool(true), tree.TY_BOOL, s.pos), lets, [])
 				}
 				else { }
 			}

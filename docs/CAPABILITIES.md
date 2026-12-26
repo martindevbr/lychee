@@ -64,7 +64,7 @@ One `allow` line for the program limits the program: all that has no line is ref
 - **Tests** of the program may do what they like; the limits of packages hold in them.
 - **On WebAssembly and on chips** nothing is compared while a program runs, so there a target that is only known then is an error at once, unless a line allows `*`.
 
-A program without `allow` lines pays nothing: it is the same file, byte for byte. With limits it has about 18 KB more, and opening a file asks the system for its full path first.
+A program without `allow` lines pays nothing: it is the same file, byte for byte. With limits it has about 18 KB more, and opening a file asks the system for its full path first (on Windows 0.28 ms in place of 0.13 ms to read a small one).
 
 ## `lychee.lock`
 

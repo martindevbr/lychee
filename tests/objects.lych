@@ -264,3 +264,30 @@ test "a new object takes the memory of the old one only when nothing else holds 
 	m.at = Pair2{y: m.at.x}
 	assert m.at.x == 0.0 && m.at.y == 6.0
 }
+
+struct Titled {
+	name str
+	n int
+}
+
+fn same_one(a Titled) Titled { return a }
+
+fn both_names(k int, s str) int {
+	a := Titled{name: s + "x", n: k}
+	b := same_one(a)
+	if k == 1 { return b.n }
+	return len(a.name) + len(b.name)
+}
+
+test "a second reference to an object with a text in it is counted" {
+	s := "text ${num("4")} that is long enough to be a block"
+	kept := []
+	for k in 0..200 {
+		n := both_names(k, s)
+		// They would get the memory of a text that was released twice.
+		append(kept, "${s}${k}")
+		append(kept, "${k}${s}")
+		assert n == 1 || n == 2 * len(s) + 2
+	}
+	for i, t in kept { assert t == "${s}${i / 2}" || t == "${i / 2}${s}" }
+}

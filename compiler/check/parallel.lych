@@ -112,9 +112,19 @@ fn parallel(c Ck, s US, pos int) tree.TS {
 			return tree.TS{k: tree.TsBreak, pos: pos}
 		}
 	}
-	b := Body{c: c, index: names[0], sums: [], lists: [], own: names[..], counters: [], changed: [], looks: true, loops: 0, inside: 0, fails: false}
+	b := Body{c: c, index: names[0], sums: [], lists: [], own: names[..], counters: [], changed: [], looks: true, loops: 0, inside: 0, fails: false, leaves: 0, deep: 0}
 	before := len(c.diags)
 	_block(b, body)
+	if b.leaves & 2 != 0 && c.infer_ret && len(c.diags) == before {
+		// An arrow literal whose type comes from this `return`: found by checking the turns once as those of a plain `for`.
+		held := c.captured[..]
+		mark := len(c.turns)
+		plain := head[..]
+		append(plain, body...)
+		ck_stmt(c, US{k: UsForRange(index, lo, _plus(lo, _id("#n", pos)), plain), pos: pos})
+		c.captured = held
+		c.turns = c.turns[..mark]
+	}
 	b.looks = false
 	if len(c.diags) == before { body = _block(b, body) }
 	if len(c.diags) > before {
@@ -127,11 +137,21 @@ fn parallel(c Ck, s US, pos int) tree.TS {
 		if var_type(c, x.name) == tree.TY_BOOL { t = "bool" }
 		append(out, ck_stmt(c, _let("#parts_${x.name}", U{k: UGenCall("__filled", [syntax.TyName(t)], [_uses("#par_blocks", [_id("#n", pos)], pos), _zero(c, x)]), pos: pos}, pos)))
 	}
+	if b.leaves != 0 {
+		// How each block ended, and one that never does.
+		blocks := _plus(_uses("#par_blocks", [_id("#n", pos)], pos), U{k: UInt(1), pos: pos})
+		append(out, ck_stmt(c, _let("#ended", U{k: UGenCall("__filled", [syntax.TyName("int")], [blocks, U{k: UInt(0), pos: pos}]), pos: pos}, pos)))
+	}
+	value := b.leaves & 2 != 0 && c.ret != tree.TY_VOID && c.ret != tree.TY_ERR
+	if value {
+		like := U{k: UDone(te_at(tree.TeList([]), tree.tt_list(c.tt, c.ret), pos)), pos: pos}
+		append(out, ck_stmt(c, _let("#value", _uses("__par_places", [like, _uses("#par_blocks", [_id("#n", pos)], pos)], pos), pos)))
+	}
 	// The function for a block of turns.
 	at := _id("#at", pos)
 	word := (k int) => _uses("#par_word", [at, U{k: UInt(k), pos: pos}], pos)
 	code := [_let("#from", _plus(lo, word(0)), pos), _let("#to", _plus(lo, word(1)), pos)]
-	if len(b.sums) > 0 { append(code, _let("#k", word(2), pos)) }
+	if len(b.sums) > 0 || b.leaves != 0 { append(code, _let("#k", word(2), pos)) }
 	for x in b.sums {
 		start := _zero(c, x)
 		// The value from outside: once more does no harm to these.
@@ -150,6 +170,11 @@ fn parallel(c Ck, s US, pos int) tree.TS {
 	// The function is gone after the loop: what it captured may change again.
 	c.captured = held
 	if f.ty != tree.TY_ERR && len(c.diags) == before { append(out, _run(c, b, f, pos)) }
+	if b.leaves != 0 {
+		_after(c, b, out, value, pos)
+		pop(c)
+		return tree.TS{k: tree.TsIf(te_at(tree.TeBool(true), tree.TY_BOOL, pos), out, []), pos: pos}
+	}
 	for x in b.sums {
 		one := _id("#part", pos)
 		all := US{k: UsForEach("", "#part", _id("#parts_${x.name}", pos), [US{k: UsAssign(_id(x.name, pos), _join(x.op, _id(x.name, pos), one)), pos: pos}]), pos: pos}
@@ -157,6 +182,24 @@ fn parallel(c Ck, s US, pos int) tree.TS {
 	}
 	pop(c)
 	return tree.TS{k: tree.TsIf(te_at(tree.TeBool(true), tree.TY_BOOL, pos), out, []), pos: pos}
+}
+
+// What follows a loop that turns can end: the sums up to the first block that ended it, and the `return`.
+fn _after(c Ck, b Body, out []tree.TS, value bool, pos int) {
+	last := _id("#last", pos)
+	first := te_call("__par_last", [ck_expr(c, _id("#ended", pos))], tree.TY_INT, pos)
+	append(out, ck_stmt(c, _let("#last", U{k: UDone(first), pos: pos}, pos)))
+	for x in b.sums {
+		parts := _id("#parts_${x.name}", pos)
+		end := _uses("#par_least", [_plus(last, U{k: UInt(1), pos: pos}), _uses("len", [parts], pos)], pos)
+		add := US{k: UsAssign(_id(x.name, pos), _join(x.op, _id(x.name, pos), U{k: UIndex(parts, _id("#j", pos)), pos: pos})), pos: pos}
+		append(out, ck_stmt(c, US{k: UsForRange("#j", U{k: UInt(0), pos: pos}, end, [add]), pos: pos}))
+	}
+	if b.leaves & 2 == 0 { return }
+	var given ?U = none
+	if value { given = U{k: UIndex(_id("#value", pos), last), pos: pos} }
+	returned := U{k: UBinary("==", U{k: UIndex(_id("#ended", pos), last), pos: pos}, U{k: UInt(2), pos: pos}), pos: pos}
+	append(out, ck_stmt(c, US{k: UsIf(returned, [US{k: UsReturn(given), pos: pos}], []), pos: pos}))
 }
 
 // A call that the compiler itself put into a loop, of a function on ints that gives one.
@@ -181,13 +224,14 @@ fn _run(c Ck, b Body, f tree.TE, pos int) tree.TS {
 	lists := map(b.lists, o => o.name)
 	owned := lists[..]
 	for x in b.sums { append(owned, "#parts_${x.name}") }
+	if b.leaves != 0 { append(owned, "#ended", "#value") }
 	turns := Turns{name: made.name, lists: owned, site: -1, site_file: 0}
 	if c.redirect_pos >= 0 {
 		turns.site = c.redirect_pos
 		turns.site_file = c.redirect_file
 	}
 	append(c.turns, turns)
-	_set_elements(c, made, lists)
+	if b.leaves & 2 != 0 { _set_elements(c, made, append(lists[..], "#value")) } else { _set_elements(c, made, lists) }
 	alone := te_int(0, pos)
 	names := []
 	if len(vals) > 0 { names = c.new_structs[len(c.new_structs) - 1].fields[1..] }
@@ -208,10 +252,12 @@ fn _run(c Ck, b Body, f tree.TE, pos int) tree.TS {
 	}
 	code := te_call("__par_code", [te_at(tree.TeFuncRef(made.name), tree.TY_INT, pos)], tree.TY_INT, pos)
 	worker := te_call("__par_code", [te_at(tree.TeFuncRef("__par_worker"), tree.TY_INT, pos)], tree.TY_INT, pos)
-	each := te_int(min(len(b.sums), 1), pos)
-	call := te_call("__par_run", [te_at(tree.TeLocal(lookup(c, "#n")), tree.TY_INT, pos), f, te_int(len(vals) + 1, pos), code, worker, each, alone], tree.TY_VOID, pos)
+	each := te_int(min(len(b.sums) + b.leaves, 1), pos)
+	runs := "__par_run"
+	if b.leaves != 0 && b.fails { runs = "__par_search" }
+	call := te_call(runs, [te_at(tree.TeLocal(lookup(c, "#n")), tree.TY_INT, pos), f, te_int(len(vals) + 1, pos), code, worker, each, alone], tree.TY_VOID, pos)
 	if !b.fails {
-		// Its body gives no error, so neither does the loop.
+		// Its body gives no error, so neither does the loop: at most the one of a turn that ended it.
 		slot := fresh(c)
 		c.slot_types[slot] = tree.TY_STR
 		return tree.TS{k: tree.TsExpr(te_at(tree.TeCatch(call, "", slot, []), tree.TY_VOID, pos)), pos: pos}

@@ -397,12 +397,20 @@ fn bw_solve(v Solve) {
 	}
 }
 
-fn bw_plan(tt tree.Types, counts []int, f tree.TFunc, reach BwReach) Plan {
+// `takes`: the parameters that come with a reference of their own, as bits.
+fn bw_plan(tt tree.Types, counts []int, f tree.TFunc, reach BwReach, takes int) Plan {
 	n := max(f.nslots, len(f.params))
 	w := Scan{defs: [], written: make([]bool, n), lo: make([]int, n), hi: make([]int, n, BW_FOREVER), time: 1, path: [], stmts: 0, maybe: 0, home: make([]int, n, -1), last: make([]int, n, -1), times: make([]int, n), place: make([]int, n), sure: make([]bool, n), leaving: none, seen: {}, moves: []}
 	for s in 0..n {
 		defs := []
-		if s < len(f.params) { append(defs, BwCaller) }
+		if s < len(f.params) {
+			if s < 62 && takes >> s & 1 != 0 {
+				append(defs, BwOwn)
+				w.written[s] = true
+			} else {
+				append(defs, BwCaller)
+			}
+		}
 		append(w.defs, defs)
 	}
 	bw_block(w, f.body)
