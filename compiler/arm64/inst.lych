@@ -232,7 +232,8 @@ fn inst_call(e Emit, i ir.Inst) {
 		// blr
 		w(e.a, 0xD63F0000 | (AR_S0 << 5))
 	}
-	site(e, i.sub, 0)
+	// Nothing goes wrong inside of __sum_run.
+	if i.sub != ir.OP_LEAF { site(e, i.sub, 0) }
 	if i.d >= 0 { result(e, i.d, 0) }
 	if i.y >= 0 { result(e, i.y, 1) }
 	pmove(e)

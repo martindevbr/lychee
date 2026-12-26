@@ -1,5 +1,5 @@
-// Programs for vectors (ir/vectors.lych) as ARM64 machine code, two lanes at a time. Every ARM64 processor has all
-// that they need, so there is one form, and nothing is asked before the loop.
+// Programs for vectors (ir/vectors.lych) as ARM64 machine code: eight or four lanes in as many turns of the loop for
+// as long as there are so many, then two. Every ARM64 processor has all that they need, so nothing is asked before the loop.
 
 import "../ir"
 import "../native"
@@ -13,6 +13,9 @@ const AK_FSQRT = 0x6EE1F800
 const AK_FMLA = 0x4E60CC00
 const AK_ADD = 0x4EE08400
 const AK_SUB = 0x6EE08400
+// what goes over an end becomes that end
+const AK_SQADD = 0x4EE00C00
+const AK_SQSUB = 0x4EE02C00
 const AK_AND = 0x4E201C00
 const AK_NOT = 0x6E205800
 const AK_SHL = 0x4F405400
@@ -26,17 +29,20 @@ const AK_FCMEQ = 0x4E60E400
 const AK_BIT = 0x6EA01C00
 const AK_BIF = 0x6EE01C00
 const AK_SCVTF = 0x4E61D800
-// 16 bytes at n + m, or at n and a distance from -256 to 255
-const AK_LOAD = 0x3CE06800
-const AK_STORE = 0x3CA06800
+// 16 bytes at n and a distance from -256 to 255
 const AK_LOAD_NEAR = 0x3CC00000
 const AK_STORE_NEAR = 0x3C800000
 
-// Machine registers while a program runs, which clobbers names: 8 times i, 8 times the i at
-// which no group can start any more, and the bases from the third on.
+// Machine registers while a program runs, which clobbers names: i, the i at which no group can start any more, and
+// the bases from the third on. In the loops the bases are the addresses for turn i, _END is the first base where
+// no group can start, and _I is the first base less 8 times i.
 const _I = 8
 const _END = 9
 const _BASE = 10
+
+// Longer programs do not take four groups in a turn, or two.
+const AK_SHORT = 16
+const AK_LONGEST = 32
 
 // Words at the bottom of the frame: the scalars, what is gathered, the first i.
 fn ak_words(v ir.Vec) int {
@@ -76,7 +82,7 @@ fn vector(e Emit, i ir.Inst) {
 	gathered := 8 * v.scalars
 	if v.gathers { frame_mem(e, AS_X, _I, gathered + 8) }
 
-	ops := v.ops
+	ops := words(v.ops)
 	n := len(ops)
 	regs := map(ir.registers(ops), r => _reg(r))
 	for k, o in ops {
@@ -103,21 +109,42 @@ fn vector(e Emit, i ir.Inst) {
 	if regs[n] != 0 { _fill(a, regs[n], 2) }
 	if regs[n + 1] != 0 { _fill(a, regs[n + 1], 0x4000000000000000) }
 	// A group starts at i when i < n - 1.
-	rri(a, AO_SUB, _END, _END, 1)
-	shift_i(a, AO_LSL, _END, _END, 3)
-	shift_i(a, AO_LSL, _I, _I, 3)
-	again := native.label(a)
+	rrr(a, AO_ADD, _END, _BASE, _END, 3)
+	rri(a, AO_SUB, _END, _END, 8)
+	for k in 0..v.bases { rrr(a, AO_ADD, _BASE + k, _BASE + k, _I, 3) }
+	rrr(a, AO_SUB, _I, _BASE, _I, 3)
+	groups := _lane_groups(ops, ir.registers(ops))
 	out := native.label(a)
-	native.bind(a, again)
-	for k, o in ops { _turn(e, o, ops, regs, regs[k], out) }
-	for k, o in ops {
-		if o.op == ir.VP_RAMP { aq_v(a, AK_ADD, regs[k], regs[k], regs[n]) }
-		if o.op == ir.VP_FRAMP { aq_v(a, AK_FADD, regs[k], regs[k], regs[n + 1]) }
+	if len(groups) > 1 {
+		few := native.label(a)
+		for g in groups[1..] {
+			for k, o in ops {
+				if o.op < ir.VP_LEAST || g[k] == regs[k] { continue }
+				if o.op == ir.VP_COUNT { zero(a, g[k]) } else { aq_v(a, AQ_ORR, g[k], regs[k], regs[k]) }
+			}
+		}
+		if len(groups) == 4 { _far_enough(e, ops, few) }
+		rest := 16 * (len(groups) - 1)
+		rri(a, AO_SUB, _END, _END, rest)
+		before := native.label(a)
+		// A check that fails leaves the group to the loop over two lanes.
+		_word_groups(e, v, ops, groups, before, before)
+		native.bind(a, before)
+		rri(a, AO_ADD, _END, _END, rest)
+		native.bind(a, few)
+		for g in groups[1..] {
+			for k, o in ops {
+				if o.op < ir.VP_LEAST || g[k] == regs[k] { continue }
+				if o.op == ir.VP_COUNT { aq_v(a, AK_ADD, regs[k], regs[k], g[k]) } else { _take(a, o, regs[k], g[k]) }
+			}
+		}
+		_word_groups(e, v, ops, [regs], out, out)
+	} else {
+		// There is a group: the way here asks for that.
+		_word_groups(e, v, ops, [regs], -1, out)
 	}
-	rri(a, AO_ADD, _I, _I, 16)
-	am_cmp(a, _I, _END)
-	bcond(a, am_cc(ir.CC_LT), e.reach == AR_FAR, again)
 	native.bind(a, out)
+	rrr(a, AO_SUB, _I, _BASE, _I, 0)
 	shift_i(a, AO_ASR, _I, _I, 3)
 	for k, o in ops {
 		if o.op >= ir.VP_LEAST { _gather(e, o.op, regs[k], gathered) }
@@ -155,49 +182,214 @@ fn _choose(a native.Asm, d, x, y int) {
 	aq_v(a, AK_BIT, d, x, 0)
 }
 
-fn _access(e Emit, load bool, t, base, off int) {
-	a := e.a
-	far := AK_STORE
-	near := AK_STORE_NEAR
-	if load {
-		far = AK_LOAD
-		near = AK_LOAD_NEAR
-	}
-	b := _BASE + base
-	if off == 0 {
-		aq_v(a, far, t, b, _I)
-		return
-	}
-	rrr(a, AO_ADD, AR_S1, b, _I, 0)
-	if off >= 0 && off % 16 == 0 {
-		aq_mem(a, load, t, AR_S1, off)
-		return
-	}
-	if off < -256 || off > 255 {
-		add_off(a, AR_S1, AR_S1, off, AR_S0)
-		off = 0
-	}
-	w(a, near | ((off & 511) << 12) | (AR_S1 << 5) | t)
+// The operations as this processor has them: whether a sum overflows is one instruction that keeps to the ends of the
+// ints, compared with the sum.
+fn words(ops []ir.VecOp) []ir.VecOp {
+	out := []
+	for k in 0..len(ops) { append(out, _shorter_words(ops, k)) }
+	out = ir.needed(out, true)
+	if len(ir.registers(out)) == 0 { return ops }
+	return out
 }
 
-fn _turn(e Emit, o ir.VecOp, ops []ir.VecOp, regs []int, d, out int) {
+// Whether nothing but checks asks for node k, and so only for its sign bits.
+fn _only_checked(ops []ir.VecOp, k int) bool {
+	for j in k + 1..len(ops) {
+		if contains(ir.ov_reads(ops[j]), k) && ops[j].op != ir.VP_CHECK && (ops[j].op != ir.VP_OR || !_only_checked(ops, j)) { return false }
+	}
+	return true
+}
+
+fn _shorter_words(ops []ir.VecOp, k int) ir.VecOp {
+	o := ops[k]
+	if o.op != ir.VP_AND || !_only_checked(ops, k) { return o }
+	// (a ^ n) & (b ^ n) for n = a + b, and (a ^ n) & (a ^ b) for n = a - b
+	x := ops[o.a]
+	y := ops[o.b]
+	if x.op != ir.VP_XOR || y.op != ir.VP_XOR { return o }
+	n := ops[x.b]
+	if n.op == ir.VP_ADD && n.a == x.a && y.a == n.b && y.b == x.b { return ir.VecOp{op: ir.VP_OVERS, a: n.a, b: n.b, c: x.b} }
+	if n.op == ir.VP_SUB && n.a == x.a && y.a == n.a && y.b == n.b { return ir.VecOp{op: ir.VP_UNDERS, a: n.a, b: n.b, c: x.b} }
+	return o
+}
+
+// The registers of the groups of two lanes that one turn takes: four, two or one of them, as the registers and the
+// length allow. With four, one more list has a register for a check. What gathers floats in the order of o.a == 1
+// does so one group after the other: NaN makes the order count.
+fn _lane_groups(ops []ir.VecOp, numbers []int) [][]int {
+	first := map(numbers[..len(ops)], n => _reg(n))
+	for most in [4, 2] {
+		if (most == 4 && (len(ops) > AK_SHORT || !_far_places(ops))) || len(ops) > AK_LONGEST { continue }
+		free := [24, 25, 26, 27, 28, 29, 30, 31]
+		for n in 1..16 {
+			if !contains(numbers, n) { append(free, _reg(n)) }
+		}
+		if most == 4 && ir.checks(ops) { remove(free, 0) }
+		groups := [first]
+		at := 0
+		for _ in 1..most {
+			other := make(map[int]int)
+			g := []
+			for k, o in ops {
+				n := numbers[k]
+				if n == 0 || o.op <= ir.VP_SCALAR || (o.op >= ir.VP_FLEAST && o.a == 1) {
+					append(g, _reg(n))
+					continue
+				}
+				if !has(other, n) {
+					if at < len(free) { other[n] = free[at] } else { other[n] = -1 }
+					at += 1
+				}
+				append(g, other[n])
+			}
+			append(groups, g)
+		}
+		if at <= len(free) { return groups }
+	}
+	return [first]
+}
+
+// For a check of four groups; _lane_groups leaves it out.
+const _SPARE = 24
+
+// Whether places at the same base are apart by the 64 bytes that four groups need, or the same one. The pass asks for 32.
+fn _far_places(ops []ir.VecOp) bool {
+	for s in ops {
+		if s.op != ir.VP_STORE { continue }
+		for o in ops {
+			if (o.op == ir.VP_LOAD || o.op == ir.VP_STORE) && o.a == s.a && o.b != s.b && o.b - s.b > -64 && o.b - s.b < 64 { return false }
+		}
+	}
+	return true
+}
+
+// The same for places at different bases, which only the addresses tell: to `near` when two are closer.
+fn _far_enough(e Emit, ops []ir.VecOp, near int) {
 	a := e.a
+	done := []
+	for s in ops {
+		if s.op != ir.VP_STORE { continue }
+		for o in ops {
+			key := [s.a, o.a, o.b - s.b]
+			if (o.op != ir.VP_LOAD && o.op != ir.VP_STORE) || o.a == s.a || contains(done, key) { continue }
+			append(done, key)
+			fine := native.label(a)
+			rrr(a, AO_SUB, AR_S0, _BASE + o.a, _BASE + s.a, 0)
+			add_off(a, AR_S0, AR_S0, o.b - s.b, AR_S1)
+			cbz(a, AR_S0, false, false, fine)
+			rri(a, AO_ADD, AR_S0, AR_S0, 63)
+			rri(a, AO_SUBS, AR_ZR, AR_S0, 126)
+			bcond(a, am_cc(ir.CC_ULE), e.reach == AR_FAR, near)
+			native.bind(a, fine)
+		}
+	}
+}
+
+// The loop over whole turns of one, two or four groups: to `none_left` (-1: no question) when there is none, and to
+// `out` when a check fails.
+fn _word_groups(e Emit, v ir.Vec, ops []ir.VecOp, groups [][]int, none_left, out int) {
+	a := e.a
+	far := e.reach == AR_FAR
+	n := len(ops)
+	many := len(groups)
+	step := 16 * many
+	regs := groups[0]
+	if none_left >= 0 {
+		am_cmp(a, _BASE, _END)
+		bcond(a, am_cc(ir.CC_UGE), far, none_left)
+	}
+	// What a count of i grows by.
+	by := map(ir.registers(ops), r => _reg(r))
+	// The last access at each base moves it on, when no check can leave the turn after that.
+	moves := make([]int, v.bases, -1)
+	for k, o in ops {
+		if o.op == ir.VP_CHECK { moves = make([]int, v.bases, -1) }
+		if o.op != ir.VP_LOAD && o.op != ir.VP_STORE { continue }
+		if o.b == 0 && many > 1 { moves[o.a] = k } else { moves[o.a] = -1 }
+	}
+	again := native.label(a)
+	am_loop(a)
+	native.bind(a, again)
+	for g in 1..many {
+		for k, o in ops {
+			if o.op == ir.VP_RAMP { aq_v(a, AK_ADD, groups[g][k], groups[g - 1][k], by[n]) }
+			if o.op == ir.VP_FRAMP { aq_v(a, AK_FADD, groups[g][k], groups[g - 1][k], by[n + 1]) }
+		}
+	}
+	for k, o in ops {
+		if o.op == ir.VP_LOAD || o.op == ir.VP_STORE {
+			x := k
+			if o.op == ir.VP_STORE { x = o.c }
+			_words_at(a, o.op == ir.VP_LOAD, map(groups, g => g[x]), _BASE + o.a, o.b, moves[o.a] == k)
+		} else if o.op == ir.VP_CHECK {
+			_check(e, map(groups, g => g[o.a]), out)
+		} else {
+			for g in groups { _turn(a, o, ops, g, g[k]) }
+		}
+	}
+	for k, o in ops {
+		if o.op == ir.VP_RAMP { aq_v(a, AK_ADD, regs[k], groups[many - 1][k], by[n]) }
+		if o.op == ir.VP_FRAMP { aq_v(a, AK_FADD, regs[k], groups[many - 1][k], by[n + 1]) }
+	}
+	for k in 0..v.bases {
+		if moves[k] < 0 { rri(a, AO_ADD, _BASE + k, _BASE + k, step) }
+	}
+	am_cmp(a, _BASE, _END)
+	bcond(a, am_cc(ir.CC_ULT), far, again)
+}
+
+// Two lanes for each register of ts, from a base on. With `move` the base goes behind them.
+fn _words_at(a native.Asm, load bool, ts []int, base, off int, move bool) {
+	k := len(ts) - 2
+	while k >= 0 {
+		to := off + 16 * k
+		if move && k == 0 {
+			// ldp and stp with the step behind
+			op := 0xAC800000
+			if load { op = 0xACC00000 }
+			w(a, op | (len(ts) << 15) | (ts[1] << 10) | (base << 5) | ts[0])
+		} else if to % 16 == 0 && to >= -1024 && to <= 1008 {
+			mem2(a, load, ts[k], ts[k + 1], base, to)
+		} else {
+			_bytes_at(a, load, ts[k], base, to)
+			_bytes_at(a, load, ts[k + 1], base, to + 16)
+		}
+		k -= 2
+	}
+	if len(ts) == 1 { _bytes_at(a, load, ts[0], base, off) }
+}
+
+// To `out` when a lane of one of the registers has its sign bit.
+fn _check(e Emit, xs []int, out int) {
+	a := e.a
+	// The upper halves side by side, then the larger of each two.
+	if len(xs) < 4 { aq_v(a, AZ_TRN2, 0, xs[0], xs[len(xs) - 1]) } else {
+		aq_v(a, AZ_TRN2, 0, xs[0], xs[1])
+		aq_v(a, AZ_TRN2, _SPARE, xs[2], xs[3])
+		aq_v(a, AQ_ORR, 0, 0, _SPARE)
+	}
+	aq_v(a, AB_UMAXP, 0, 0, 0)
+	fmov_xd(a, AR_S0, 0)
+	logic_i(a, AO_ANDS, AR_ZR, AR_S0, bitmask(-9223372034707292160))
+	bcond(a, 1, e.reach == AR_FAR, out)
+}
+
+fn _turn(a native.Asm, o ir.VecOp, ops []ir.VecOp, regs []int, d int) {
 	op := o.op
 	x := 0
 	y := 0
 	rs := ir.ov_reads(o)
 	if len(rs) > 0 { x = regs[rs[0]] }
 	if len(rs) > 1 { y = regs[rs[1]] }
-	if op == ir.VP_LOAD {
-		_access(e, true, d, o.a, o.b)
-	} else if op == ir.VP_STORE {
-		_access(e, false, x, o.a, o.b)
-	} else if op >= ir.VP_FADD && op <= ir.VP_FDIV {
+	if op >= ir.VP_FADD && op <= ir.VP_FDIV {
 		aq_v(a, [AK_FADD, AK_FSUB, AK_FMUL, AK_FDIV][op - ir.VP_FADD], d, x, y)
 	} else if op == ir.VP_FSQRT {
 		v2(a, AK_FSQRT, d, x)
 	} else if op >= ir.VP_ADD && op <= ir.VP_XOR {
 		aq_v(a, [AK_ADD, AK_SUB, AK_AND, AQ_ORR, AQ_EOR][op - ir.VP_ADD], d, x, y)
+	} else if op == ir.VP_OVERS || op == ir.VP_UNDERS {
+		if op == ir.VP_OVERS { aq_v(a, AK_SQADD, 0, x, y) } else { aq_v(a, AK_SQSUB, 0, x, y) }
+		aq_v(a, AQ_EOR, d, 0, regs[o.c])
 	} else if op == ir.VP_SHL {
 		v2(a, AK_SHL + (o.b << 16), d, x)
 	} else if op == ir.VP_SHR {
@@ -208,23 +400,6 @@ fn _turn(e Emit, o ir.VecOp, ops []ir.VecOp, regs []int, d, out int) {
 	} else if op == ir.VP_NAN {
 		aq_v(a, AK_FCMEQ, d, x, x)
 		v2(a, AK_NOT, d, d)
-	} else if op >= ir.VP_FLEAST {
-		// As ir.VP_FMIN and ir.VP_FMAX of the element and what was gathered, in the order of o.a.
-		p := x
-		q := d
-		if o.a == 1 {
-			p = d
-			q = x
-		}
-		if op == ir.VP_FLEAST { aq_v(a, AK_FCMGT, 0, q, p) } else { aq_v(a, AK_FCMGT, 0, p, q) }
-		_choose(a, d, p, q)
-	} else if op == ir.VP_CHECK {
-		// The sign bits of both lanes.
-		_lane(a, AR_S0, x, 0)
-		_lane(a, AR_S1, x, 1)
-		rrr(a, AO_ORR, AR_S0, AR_S0, AR_S1, 0)
-		rri(a, AO_SUBS, AR_ZR, AR_S0, 0)
-		bcond(a, am_cc(ir.CC_LT), e.reach == AR_FAR, out)
 	} else if op == ir.VP_GREATER {
 		aq_v(a, AK_CMGT, d, x, y)
 	} else if op == ir.VP_EQUAL {
@@ -240,16 +415,30 @@ fn _turn(e Emit, o ir.VecOp, ops []ir.VecOp, regs []int, d, out int) {
 		if to != x { aq_v(a, AQ_ORR, to, x, x) }
 		aq_v(a, AK_FMLA, to, y, z)
 		if to != d { aq_v(a, AQ_ORR, d, to, to) }
-	} else if op == ir.VP_LEAST {
-		aq_v(a, AK_CMGT, 0, d, x)
-		aq_v(a, AK_BIT, d, x, 0)
-	} else if op == ir.VP_MOST {
-		aq_v(a, AK_CMGT, 0, x, d)
-		aq_v(a, AK_BIT, d, x, 0)
 	} else if op == ir.VP_COUNT {
 		// Ones are -1.
 		aq_v(a, AK_SUB, d, d, x)
+	} else if op >= ir.VP_LEAST {
+		_take(a, o, d, x)
 	}
+}
+
+// Takes the lanes of x into d, which gathers the smallest or the largest.
+fn _take(a native.Asm, o ir.VecOp, d, x int) {
+	if o.op == ir.VP_LEAST || o.op == ir.VP_MOST {
+		if o.op == ir.VP_LEAST { aq_v(a, AK_CMGT, 0, d, x) } else { aq_v(a, AK_CMGT, 0, x, d) }
+		aq_v(a, AK_BIT, d, x, 0)
+		return
+	}
+	// As ir.VP_FMIN and ir.VP_FMAX of the element and what was gathered, in the order of o.a.
+	p := x
+	q := d
+	if o.a == 1 {
+		p = d
+		q = x
+	}
+	if o.op == ir.VP_FLEAST { aq_v(a, AK_FCMGT, 0, q, p) } else { aq_v(a, AK_FCMGT, 0, p, q) }
+	_choose(a, d, p, q)
 }
 
 // Puts what the two lanes of v gathered together in the word of the frame at `to`.

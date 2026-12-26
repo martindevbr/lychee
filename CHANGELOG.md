@@ -66,6 +66,7 @@ Faster:
 - Small structs, optionals and enums that stay in their function live in registers: code with small vectors is up to 5 times as fast.
 - Float code with many constants keeps what it computes in float registers.
 - A struct of numbers that replaces another in a field or a list uses its memory when nothing else holds it.
+- ARM64 (Linux and macOS): the sum of a list of ints takes less than half the time, and several other loops over lists of numbers 12 to 74 % less. Measured on a Neoverse N2.
 
 Repaired:
 
