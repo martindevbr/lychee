@@ -431,6 +431,7 @@ One line per file, from the first comment of each. [ARCHITECTURE.md](ARCHITECTUR
 | http_serve | 470 | Part of std/http: http_serve, its workers and the event loop |
 | http_stream | 220 | Part of std/http: answers that the client reads piece by piece, and server-sent events |
 | http_tls | 190 | Part of std/http: https for http_serve, and the redirect to it |
+| http_typed | 50 | Part of std/http: requests as values of a declared type, and errors that carry their status |
 | http_upload | 390 | Part of std/http: large uploads that go to files |
 | jobs | 330 | Work for later, kept in a table of std/db until it is done |
 | jobs_times | 90 | Part of std/jobs: jobs that come again and again |
@@ -591,7 +592,7 @@ One line per file, from the first comment of each. [ARCHITECTURE.md](ARCHITECTUR
 | ui_short | 60 | Core of a page (std/ui): short forms of functions of the library that are long because they are quick for large data |
 | ui_wires | 30 | Part of std/ui: the way to the JavaScript of the page (std/ui.js), which the loader of a program with std/ui has |
 | url | 240 | URLs, percent-encoding and query strings |
-| web | 390 | Websites on top of std/http, safe by default |
+| web | 400 | Websites on top of std/http, safe by default |
 | web_answer | 290 | Part of std/web: answers, forms with files and static files |
 | web_guest | 140 | Part of std/web: a visitor for tests, who talks to the handler of a site without a server |
 | web_many | 490 | Part of std/web: web_serve with a handler that answers many requests at once |

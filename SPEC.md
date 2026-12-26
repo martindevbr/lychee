@@ -341,7 +341,7 @@ An answer bit by bit (events, the words of a model): `c := make(chan str, 100)`,
 
 Port 0 takes a free port; `http_port()?` returns it once the server, running on another thread, accepts connections.
 
-An error that leaves a handler answers 500 and goes to stderr; so does a runtime error, and the server goes on. After `http_serve` has ended, `db_close(db)`.
+`n := http_body[Note](req)?` reads JSON or a form into a struct and `http_query[Search](req)?` the query; what does not fit answers 400 naming the field. `fail http_error(404, "no such note")` answers that status with `{"error": ...}`. Any other error that leaves a handler answers 500 and goes to stderr; so does a runtime error, and the server goes on. After `http_serve` has ended, `db_close(db)`.
 
 ### std/db
 

@@ -162,9 +162,21 @@ fn main() ! {
 
 Data in memory that handlers share lives in a thread of its own, which they ask through a channel. Closing the channel after `http_serve` ends the loop of that thread, and `main` waits for it with `wait(t)`.
 
+### Requests as structs
+
+```
+struct Note { title str  stars int  done ?bool }
+struct Search { word str  page ?int }
+
+n := http_body[Note](req)?          // JSON, or a form by its content type
+q := http_query[Search](req)?       // ?word=x&page=2
+```
+
+What does not fit answers 400 and names the field: `{"error": "field \"stars\": expected int, found string"}`. JSON follows the rules of `json_decode` (a field that may be missing is a `?T`), forms and queries those of `form_decode` (what is left out is zero). `web_form[T](c)` of std/web answers the same way and takes JSON too. In a server made with `http_accept` they fail with that text, and the answer is yours.
+
 ### An error in a request handler
 
-A handler may fail: an error that leaves it, through `?` or `fail`, answers `500 internal server error` and writes `http_serve: GET /report: the message` to stderr. The visitor never sees the message, because it may name files or data. What the visitor should read is an answer: `return web_text(c, 404, "no such report")`. A function that cannot fail may be written without the `!`.
+A handler may fail: an error that leaves it, through `?` or `fail`, answers `500 internal server error` and writes `http_serve: GET /report: the message` to stderr. The visitor never sees the message, because it may name files or data. What the visitor should read is an answer, `return web_text(c, 404, "no such report")`, or an error with its status, from any function below the handler: `fail http_error(404, "no such report")` answers 404 with `{"error": "no such report"}`, or with the plain text when a browser opens a page. Caught, it is its text; an error made from it, `fail "reading: ${e}"`, is an ordinary one. A function that cannot fail may be written without the `!`.
 
 A runtime error inside a handler of `http_serve` (index, division, overflow, missing key, assert, stack overflow) answers `500 Internal Server Error`, writes the request, the error and the trace to stderr, and the worker goes on with the next request:
 
