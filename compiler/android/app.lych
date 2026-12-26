@@ -99,7 +99,9 @@ fn manifest(a App) !Tag {
 	first := Tag{name: "intent-filter", inside: [Tag{name: "action", attrs: [text_attr("name", "android.intent.action.MAIN")]}, Tag{name: "category", attrs: [text_attr("name", "android.intent.category.LAUNCHER")]}]}
 	// The page stays when the screen turns, changes its size or gets a keyboard: 0x40001FF0 are all of these.
 	screen := Tag{name: "activity", attrs: [text_attr("name", "lychee.app.Main"), yes("exported", true), attr("configChanges", FLAGS, 0x40001FF0), attr("windowSoftInputMode", FLAGS, 0x10)], inside: [first]}
-	app := Tag{name: "application", attrs: [attr("theme", REFERENCE, resource(KIND_STYLE, 0)), text_attr("label", a.label), attr("icon", REFERENCE, resource(KIND_ICON, 0)), yes("allowBackup", false), yes("supportsRtl", true), yes("usesCleartextTraffic", false), yes("enableOnBackInvokedCallback", false)], inside: [screen]}
+	// The camera gets one file at a time from here (pick.lych); nobody else can ask.
+	photos := Tag{name: "provider", attrs: [text_attr("name", "lychee.app.Photos"), text_attr("authorities", "${a.id}.photos"), yes("exported", false), yes("grantUriPermissions", true)]}
+	app := Tag{name: "application", attrs: [attr("theme", REFERENCE, resource(KIND_STYLE, 0)), text_attr("label", a.label), attr("icon", REFERENCE, resource(KIND_ICON, 0)), yes("allowBackup", false), yes("supportsRtl", true), yes("usesCleartextTraffic", false), yes("enableOnBackInvokedCallback", false)], inside: [screen, photos]}
 	inside := [Tag{name: "uses-sdk", attrs: [attr("minSdkVersion", NUMBER, 24), attr("targetSdkVersion", NUMBER, 36)]}]
 	if a.internet { append(inside, Tag{name: "uses-permission", attrs: [text_attr("name", "android.permission.INTERNET")]}) }
 	append(inside, app)

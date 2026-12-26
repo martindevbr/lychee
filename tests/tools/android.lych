@@ -139,8 +139,62 @@ fn main() ! {
 	adb(["logcat", "-c"])
 	adb(["shell", "am", "start", "-W", "-n", "${ID}/lychee.app.Main"])
 	said(t, "kept [yes]")
+	files(t)
 	expenses(t, lychee)?
 	finish(t)?
+}
+
+// Presses what the screen shows under one of these names. False when there is none for some seconds.
+fn tap(t Trial, names []str) bool {
+	for _ in 0..8 {
+		adb(["shell", "uiautomator", "dump", "/data/local/tmp/ui.xml"])
+		seen := adb(["shell", "cat", "/data/local/tmp/ui.xml"])
+		for name in names {
+			for node in split(seen, "<node ") {
+				if !contains(node, "text=\"${name}\"") && !contains(node, "content-desc=\"${name}\"") && !contains(node, ":id/${name}\"") { continue }
+				// bounds="[0,63][1080,210]"
+				at := split(replace(replace(split(split(node, "bounds=\"")[1], "\"")[0], "][", ","), "[", ""), ",")
+				x := ((parse_int(at[0]) or 0) + (parse_int(at[2]) or 0)) / 2
+				y := ((parse_int(at[1]) or 0) + (parse_int(replace(at[3], "]", "")) or 0)) / 2
+				adb(["shell", "input", "tap", str(x), str(y)])
+				sleep(2500)
+				return true
+			}
+		}
+		write_file(path_join(t.out, "screen.xml"), seen) catch e { }
+		sleep(1000)
+	}
+	println("        nothing on the screen is called ${join(names, " or ")}")
+	return false
+}
+
+// A file and a picture through <input type=file>, with the programs of the emulator for both.
+fn files(t Trial) {
+	note := path_join(t.out, "trial-note.txt")
+	write_file(note, "chosen on the phone") catch e { }
+	adb(["push", note, "/sdcard/Download/trial-note.txt"])
+	adb(["shell", "am", "broadcast", "-a", "android.intent.action.MEDIA_SCANNER_SCAN_FILE", "-d", "file:///sdcard/Download/trial-note.txt"])
+	tap(t, ["Choose"])
+	picture(t, "9-files")
+	if !tap(t, ["trial-note.txt"]) {
+		tap(t, ["Show roots"])
+		tap(t, ["Downloads"])
+		tap(t, ["trial-note.txt"])
+	}
+	said(t, "pick 1 trial- true true")
+	// To leave without a choice must not end the asking for good.
+	tap(t, ["Choose"])
+	adb(["shell", "input", "keyevent", "BACK"])
+	sleep(2000)
+	tap(t, ["Photograph"])
+	picture(t, "10-camera")
+	for _ in 0..3 {
+		// Questions of the camera at its first use.
+		if !tap(t, ["NEXT", "Next", "Deny", "DENY", "While using the app", "shutter_button", "Shutter"]) { break }
+		if tap(t, ["Done", "done_button", "OK"]) { break }
+	}
+	picture(t, "11-camera")
+	said(t, "shot 1 photo- true false")
 }
 
 fn version() str {

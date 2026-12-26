@@ -11,7 +11,16 @@ fn say(text str) {
 fn view(s State) Html {
 	return html("<link rel='stylesheet' href='look.css'><h1>Trial of an app</h1><p>Pressed ${s.presses}, at ${place_now()}</p>
 		<button style='width: 100%; height: 60vh; font-size: 2rem' onclick=${() => press(s)}>Press me</button>
-		<p><input id='box'> <a id='away' href='https://example.com/'>elsewhere</a></p>")
+		<p><input id='box'> <a id='away' href='https://example.com/'>elsewhere</a></p>
+		<p><button onclick=${() => js_call("pick.click", [])}>Choose</button> <button onclick=${() => js_call("shot.click", [])}>Photograph</button></p>
+		<p><input id='pick' type='file' multiple accept='text/plain' onchange=${() => chosen("pick")}> <input id='shot' type='file' accept='image/*' capture onchange=${() => chosen("shot")}></p>")
+}
+
+fn chosen(id str) {
+	n := js_call("${id}.files.length", [])
+	name := js_call("${id}.files.0.name", [])
+	size := parse_int(js_call("${id}.files.0.size", [])) or 0
+	js_ask("${id}.files.0.text", [], r => say("${id} ${n} ${name[..min(len(name), 6)]} ${size > 0} ${r.body[..min(len(r.body), 6)] == "chosen"}"))
 }
 
 fn press(s State) {

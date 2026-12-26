@@ -42,6 +42,9 @@ fn shell(types [][]str) str {
 .class Llychee/app/Main; Landroid/app/Activity;
 .field web Landroid/webkit/WebView;
 .field frame Landroid/widget/FrameLayout;
+# who waits for files, and the name of the picture that the camera is asked for
+.field asked Landroid/webkit/ValueCallback;
+.field photo Ljava/lang/String;
 
 .method direct <init>()V 1
 	invoke-direct p0 Landroid/app/Activity;-><init>()V
@@ -64,8 +67,8 @@ fn shell(types [][]str) str {
 	new-instance v1 Llychee/app/Page;
 	invoke-direct v1 Llychee/app/Page;-><init>()V
 	invoke-virtual v0 v1 Landroid/webkit/WebView;->setWebViewClient(Landroid/webkit/WebViewClient;)V
-	new-instance v1 Landroid/webkit/WebChromeClient;
-	invoke-direct v1 Landroid/webkit/WebChromeClient;-><init>()V
+	new-instance v1 Llychee/app/Chrome;
+	invoke-direct v1 p0 Llychee/app/Chrome;-><init>(Llychee/app/Main;)V
 	invoke-virtual v0 v1 Landroid/webkit/WebView;->setWebChromeClient(Landroid/webkit/WebChromeClient;)V
 	new-instance v1 Landroid/widget/FrameLayout;
 	invoke-direct v1 p0 Landroid/widget/FrameLayout;-><init>(Landroid/content/Context;)V
@@ -151,6 +154,8 @@ fn shell(types [][]str) str {
 	invoke-super p0 Landroid/app/Activity;->onDestroy()V
 	return-void
 
+${picking()}
+${picking_classes()}
 .class Llychee/app/Page; Landroid/webkit/WebViewClient;
 
 .method direct <init>()V 1
