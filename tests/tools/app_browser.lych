@@ -4,6 +4,7 @@
 //
 //   lychee run tests/tools/app_browser.lych [DIR]      DIR gets pictures from 375 to 1280 points, by day and by night
 
+import "../../tools/kit.lych"
 import "std/db"
 import "std/fs"
 import "std/proc"
@@ -13,14 +14,14 @@ const PORT = "18232"
 const PASSWORD = "correct horse"
 
 fn site(dir str) !ProcOpen {
-	p := proc_open([full_path("${dir}/server.exe")?], RunOptions{lines: true, joined: true, dir: dir, env: {"LYCHEE_HOST": "127.0.0.1"}})?
+	p := talk([full_path("${dir}/server.exe")?], RunOptions{lines: true, joined: true, dir: dir, env: {"LYCHEE_HOST": "127.0.0.1"}})?
 	return p
 }
 
 fn built(line []str) ! {
 	all := [exe_lychee(), "build"]
 	append(all, line...)
-	r := run(all)?
+	r := run_within(120, all, RunOptions{})?
 	if r.code != 0 { fail r.err }
 }
 
