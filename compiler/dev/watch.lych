@@ -1,7 +1,6 @@
 // What `lychee dev` watches: the files of the program, and below its directory those that a page is made of.
 
 import "std/fs"
-import "../paths"
 
 struct Watch {
 	dir str
@@ -25,7 +24,7 @@ const NEW_FILES_MS = 700
 const MOST = 20000
 
 fn new(dir str) Watch {
-	w := Watch{dir: dir}
+	w := Watch{dir: path_normalize(dir)}
 	look(w)
 	for path, was in w.files { w.files[path] = stamp(path) }
 	return w
@@ -37,7 +36,8 @@ fn stamp(path str) []int {
 
 // Another list of the files that a build has read.
 fn follow(w Watch, sources []str) {
-	for f in sources {
+	for name in sources {
+		f := path_normalize(name)
 		if !has(w.files, f) { w.files[f] = stamp(f) }
 		w.sources[f] = true
 	}
@@ -55,7 +55,7 @@ fn look(w Watch) {
 		dir := pop(left)
 		for n in (list_dir(dir) or []) {
 			if starts_with(n, ".") || contains(["target", "node_modules", "dist", "build"], n) { continue }
-			path := paths.px_join(dir, n)
+			path := path_normalize("${dir}/${n}")
 			if ends(n, [".lych", ".html", ".css", ".js", ".svg", ".mod"]) {
 				if !has(w.files, path) { w.files[path] = [-1, -1] }
 			} else if !contains(n, ".") && is_dir(path) {
@@ -78,4 +78,23 @@ fn changes(w Watch, all bool) Changes {
 		if has(w.sources, path) || ends(path, [".lych", ".mod"]) { out.build = true } else { out.page = true }
 	}
 	return out
+}
+
+// The programs for the browser below the directory: files with std/ui and a `main`.
+fn screens(w Watch) []str {
+	out := []
+	for path, now in w.files {
+		if ends_with(path, ".lych") && now[0] > 0 && is_screen(path) { append(out, path) }
+	}
+	return out
+}
+
+fn is_screen(path str) bool {
+	text := "\n${read_file(path) or ""}"
+	return contains(text, "\nimport \"std/ui\"") && contains(text, "\nfn main(") && contains(text, "mount(")
+}
+
+// This program has written the file: no change.
+fn wrote(w Watch, path str) {
+	w.files[path_normalize(path)] = stamp(path)
 }

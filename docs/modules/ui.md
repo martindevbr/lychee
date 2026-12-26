@@ -24,7 +24,7 @@ fn main() {
 }
 ```
 
-`<div id="app"></div><script src="app.js"></script>` in a page runs it. A view is a function of the state. After each event, reply and timer every mounted view runs again, and only the values that changed go into the page. So a handler changes the state and nothing else. The elements stay the same ones, with their focus, cursor and scrolling. [examples/ui](../../examples/ui) has a list, a form and a dialog, with their server.
+`<div id="app"></div><script src="app.js"></script>` in a page runs it, and `lychee dev` with this file, or with its server, builds it anew and loads the page again after each change ([DEV.md](../DEV.md)). A view is a function of the state. After each event, reply and timer every mounted view runs again, and only the values that changed go into the page. So a handler changes the state and nothing else. The elements stay the same ones, with their focus, cursor and scrolling. [examples/ui](../../examples/ui) has a list, a form and a dialog, with their server.
 
 ## html
 

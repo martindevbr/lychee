@@ -1,0 +1,63 @@
+// The site of a program with std/ui that has no server of its own: the files beside it.
+
+import "std/fs"
+import "std/http"
+import "std/net"
+
+const TYPES = [["html", "text/html; charset=utf-8"], ["css", "text/css; charset=utf-8"], ["js", "text/javascript; charset=utf-8"], ["wasm", "application/wasm"], ["svg", "image/svg+xml"], ["png", "image/png"], ["jpg", "image/jpeg"], ["jpeg", "image/jpeg"], ["gif", "image/gif"], ["webp", "image/webp"], ["ico", "image/x-icon"], ["woff2", "font/woff2"], ["json", "application/json"], ["txt", "text/plain; charset=utf-8"]]
+
+// A name in the address of this machine: a page from elsewhere that has another name lead here gets nothing.
+fn here(h Head) bool {
+	if env("LYCHEE_HOST") != "127.0.0.1" { return true }
+	name := split(lower(field(h, "host")), ":")[0]
+	return name == "localhost" || name == "127.0.0.1" || ends_with(name, ".localhost")
+}
+
+fn file_of(c NetConn, h Head, method str, path str, pages str, port int, asks chan Ask) ! {
+	// Not the files of before while a build is under way.
+	ready := make(chan int)
+	send(asks, Where(port, ready))
+	recv(ready)?
+	if (method != "GET" && method != "HEAD") || !here(h) {
+		answer(c, "404 Not Found", "text/plain", "there is no server behind this page: lychee dev serves its files only\n")?
+		return
+	}
+	at := trim_start_slash(url_decode(path))
+	if at == "" || ends_with(at, "/") { at = "${at}index.html" }
+	kind := filter(TYPES, t => ends_with(at, ".${t[0]}"))
+	safe := all(split(at, "/"), part => part != "" && part[0] != '.' && !contains(part, "\\") && !contains(part, ":"))
+	found := false
+	text := ""
+	if safe && len(kind) > 0 {
+		if s := read(path_join(path_parent(pages), at)) {
+			found = true
+			text = s
+		}
+	}
+	if !found && at == "index.html" {
+		// A program without a page of its own gets the smallest one.
+		name := path_name(pages)
+		found = true
+		text = "<!doctype html>\n<meta charset=\"utf-8\">\n<title>${name}</title>\n<div id=\"app\"></div>\n<script src=\"${name[..len(name) - 5]}.js\"></script>\n"
+	}
+	if !found {
+		answer(c, "404 Not Found", "text/plain", "no file ${at}\n")?
+		return
+	}
+	if kind[0][0] == "html" && opened(h) {
+		version := make(chan str)
+		send(asks, Version(version))
+		text = "${text}${script(recv(version)?)}"
+	}
+	answer(c, "200 OK", kind[0][1], text)?
+}
+
+fn read(path str) ?str {
+	if !file_exists(path) { return none }
+	return read_file(path) or ""
+}
+
+fn trim_start_slash(s str) str {
+	if starts_with(s, "/") { return s[1..] }
+	return s
+}
