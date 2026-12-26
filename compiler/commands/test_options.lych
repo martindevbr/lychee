@@ -22,6 +22,14 @@ struct Options {
 	missed bool
 	// see record.lych
 	record bool
+	// only the tests of the file `picked_in` that begin on these lines, when there are any
+	picked map[int]bool
+	picked_in str
+	// coverage of these files of the library too
+	library map[str]bool
+	// `--changed COMMIT`: only the tests that reach what changed since, for so many seconds
+	changed str
+	within int
 }
 
 // Takes the options out of the words after `test`, wherever they stand, and leaves the files.
@@ -30,9 +38,17 @@ fn parse(words []str) !Options {
 	k := 0
 	while k < len(words) {
 		w := words[k]
-		if w == "--only" || w == "--seed" {
+		if contains(["--only", "--seed", "--changed", "--within"], w) {
 			if k + 1 == len(words) { fail "${w} needs a value" }
-			if w == "--only" { o.only = words[k + 1] } else { o.seed = words[k + 1] }
+			match w {
+				"--only" { o.only = words[k + 1] }
+				"--seed" { o.seed = words[k + 1] }
+				"--changed" { o.changed = words[k + 1] }
+				else {
+					o.within = parse_int(words[k + 1]) or 0
+					if o.within < 1 || o.within > 86400 { fail "--within takes a number of seconds" }
+				}
+			}
 			if w == "--seed" && (!is_digits(o.seed) || len(o.seed) > 18) { fail "--seed needs a number" }
 			remove(words, k + 1)
 		} else if w == "--slow" {
@@ -42,7 +58,7 @@ fn parse(words []str) !Options {
 		} else if w == "--coverage" {
 			o.coverage = true
 		} else if starts_with(w, "--") {
-			fail "unknown option '${w}'; lychee test takes --only TEXT, --slow, --coverage, --bench and --seed N"
+			fail "unknown option '${w}'; lychee test takes --only TEXT, --slow, --coverage, --bench, --seed N and --changed COMMIT"
 		} else {
 			k += 1
 			continue
@@ -50,6 +66,8 @@ fn parse(words []str) !Options {
 		remove(words, k)
 	}
 	if o.bench && o.coverage { fail "--bench measures and --coverage slows down: use one of them" }
+	if o.changed == "" && o.within > 0 { fail "--within belongs to --changed COMMIT" }
+	if o.changed != "" && (o.only != "" || o.slow || o.bench) { fail "--changed chooses the tests: --only, --slow and --bench do not go with it" }
 	return o
 }
 
@@ -71,6 +89,7 @@ fn entry(prog check.Program, o Options) ! {
 	push(src, "}\n\t__test_watch(t)\n")
 	for f in prog.funcs {
 		if !f.is_test { continue }
+		if len(o.picked) > 0 && (prog.files[f.file] != o.picked_in || !has(o.picked, tree.pos_line(f.pos))) { continue }
 		append(names, f.test_name)
 		if !contains(lower(f.test_name), lower(o.only)) { continue }
 		chosen += 1
@@ -219,10 +238,11 @@ fn to_parts(p syntax.Parsed) []Part {
 
 // Marks the statements of the program's own files, and writes the table for the report: for
 // each file `F path`, for each function `N name` and then `line:column byte` for its statements.
-fn cover(prog check.Program, out tree.TProg) {
+fn cover(prog check.Program, out tree.TProg, library map[str]bool) {
+	seen := fn(file int) bool { return !out.trusted[file] || has(library, out.files[file]) }
 	cv := Cover{at: {}}
 	for f in out.funcs {
-		if out.trusted[f.file] || f.is_ext { continue }
+		if !seen(f.file) || f.is_ext { continue }
 		cv.file = f.file
 		mark(cv, f.body)
 		tree.walk(cv, f.body, (c, s) => mark_inside(c, s), (c, e) => mark_catch(c, e))
@@ -231,7 +251,7 @@ fn cover(prog check.Program, out tree.TProg) {
 	table := []
 	k := 0
 	for file, name in out.files {
-		if out.trusted[file] { continue }
+		if !seen(file) { continue }
 		push(table, "F ${name}\n")
 		parts := to_parts(prog.parses[file])
 		for i, part in parts {

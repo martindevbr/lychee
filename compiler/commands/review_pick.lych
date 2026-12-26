@@ -1,0 +1,196 @@
+// Which tests run for a change, for `lychee review` and `lychee test --changed`: first those that are new or altered,
+// then for each changed function the nearest of those that reach it (reach.lych), and more of them while lines of it
+// have not run.
+
+import "std/fs"
+import "../paths"
+
+// So many tests of a function in one round, from so many files, and so many at all.
+const _EACH = 6
+const _FILES = 2
+const _MOST = 60
+
+// Something that changed and that tests can reach.
+struct Goal {
+	// "path  name"
+	name str
+	f Touched
+	p Piece
+	tests []Reacher
+	// those before it were chosen
+	next int
+	done bool
+}
+
+struct Picked {
+	ran []Ran
+	// files that may not run, and why
+	refused []str
+	// goals whose tests did not run for lack of time
+	late []str
+	// what no test reaches
+	alone []str
+	// the tests that reach the change and did not run, and their files
+	more int
+	more_files int
+	cover []CrFile
+}
+
+struct Run {
+	o Args
+	c Changed
+	top str
+	base str
+	dir str
+	// when it has to be over
+	end int
+	// until then more tests than needed run
+	extra int
+	// the files of the library that changed
+	library map[str]bool
+	// why a file must not run, or ""
+	refuse fn(str) str
+	// is told of each file that ran
+	said fn(Ran)
+}
+
+fn _goals(c Changed, r Reach, texts map[str]str) []Goal {
+	out := []
+	for f in c.files {
+		if f.tests || f.gone || f.bad != "" || _elsewhere(f.path) { continue }
+		for key, p in f.new {
+			if !contains(["fn", "const", "global"], p.kind) || !_altered(c, f, key) { continue }
+			if at := r.at["${f.path} ${key}"] { append(out, Goal{name: "${f.path}  ${p.name}", f: f, p: p, tests: _near(r, at, f.path)}) }
+		}
+	}
+	// Who holds the text of a file that is no source.
+	for path in c.others {
+		name := paths.px_base(path)
+		for file, text in texts {
+			if _for_tests(file) || !contains(text, "embed(\"") || !contains(text, name) { continue }
+			for i, l in split(text, "\n") {
+				if !contains(l, "embed(\"") || !contains(l, "${name}\"") { continue }
+				at := -1
+				for k, s in r.spots {
+					if s.file == file && s.line <= i + 1 && (at < 0 || s.line > r.spots[at].line) { at = k }
+				}
+				if at >= 0 { append(out, Goal{name: path, tests: _near(r, at, file)}) }
+			}
+		}
+	}
+	return out
+}
+
+// The tests that reach a definition: those of files that are about its file by their names first, then the nearest.
+fn _near(r Reach, at int, path str) []Reacher {
+	out := reachers(r, at, _MOST)
+	about := _about(r, path)
+	if len(out) == 0 && _in_std(path) {
+		// The compiler calls it by itself.
+		for i, s in r.spots {
+			if s.kind == "test" && contains(about, s.file) && len(out) < _MOST { append(out, Reacher{spot: i}) }
+		}
+	}
+	key := fn(x Reacher) int {
+		if contains(about, r.spots[x.spot].file) { return x.far }
+		return x.far + 1000
+	}
+	sort(out, (a, b) => key(a) < key(b) || (key(a) == key(b) && a.spot < b.spot))
+	return out
+}
+
+fn pick(run Run, r Reach, texts map[str]str) Picked {
+	out := Picked{ran: [], refused: [], late: [], alone: [], cover: []}
+	goals := _goals(run.c, r, texts)
+	for g in goals {
+		if len(g.tests) == 0 && !contains(out.alone, g.name) { append(out.alone, g.name) }
+	}
+	// "file line" of each test that was chosen
+	chosen := make(map[str]bool)
+	refused := make(map[str]bool)
+	batch := make(map[str]map[int]bool)
+	take := fn(file str, line int) {
+		if has(chosen, "${file} ${line}") { return }
+		chosen["${file} ${line}"] = true
+		if !has(batch, file) { batch[file] = {} }
+		batch[file][line] = true
+	}
+	for f in run.c.files {
+		if f.gone || f.bad != "" { continue }
+		for key, p in f.new {
+			if p.kind == "test" && _altered(run.c, f, key) { take(f.path, p.line) }
+		}
+	}
+	cover := path_join(run.dir, "cover")
+	while true {
+		wanted := false
+		for g in goals {
+			if g.done { continue }
+			n := 0
+			files := []
+			while g.next < len(g.tests) && n < _EACH {
+				s := r.spots[g.tests[g.next].spot]
+				if !contains(files, s.file) {
+					if len(files) == _FILES { break }
+					append(files, s.file)
+				}
+				g.next += 1
+				if has(refused, s.file) { continue }
+				if !has(chosen, "${s.file} ${s.line}") { n += 1 }
+				take(s.file, s.line)
+			}
+			if n > 0 { wanted = true }
+		}
+		if len(batch) == 0 {
+			// Enough ran. With time left, some more of the tests that reach the change.
+			if time_ms() >= run.extra || !any(goals, g => g.done && g.next < len(g.tests)) { break }
+			for g in goals { g.done = g.next >= len(g.tests) }
+			continue
+		}
+		files := keys(batch)
+		sort_by(files, p => -len(batch[p]))
+		for p in files {
+			if time_ms() >= run.end || (!wanted && time_ms() >= run.extra) {
+				for l in keys(batch[p]) { delete(chosen, "${p} ${l}") }
+				continue
+			}
+			why := run.refuse(p)
+			if why != "" {
+				refused[p] = true
+				append(out.refused, "${shown(p, 120)}: ${why}")
+				continue
+			}
+			x := _run_tests(run.o, p, run.base + p, run.dir, cover, run.end - time_ms(), batch[p], run.library)
+			append(out.ran, x)
+			run.said(x)
+		}
+		for p in files { delete(batch, p) }
+		if file_exists(cover) {
+			cr_add(out.cover, read_file(cover) or "")
+			delete_file(cover) catch e { }
+		}
+		for g in goals {
+			if g.p.kind != "fn" || g.next >= len(g.tests) {
+				g.done = true
+				continue
+			}
+			x := _shown_by(g.f, g.p, _cover_of(g.f, out.cover, run.top))
+			g.done = x.tests > 0 && len(x.dark) == 0
+		}
+		if time_ms() >= run.end { break }
+	}
+	left := make(map[str]str)
+	for g in goals {
+		called := false
+		for x in g.tests {
+			s := r.spots[x.spot]
+			if has(chosen, "${s.file} ${s.line}") { called = true } else if !has(refused, s.file) { left["${s.file} ${s.line}"] = s.file }
+		}
+		if !called && len(g.tests) > 0 && !all(g.tests, x => has(refused, r.spots[x.spot].file)) { append(out.late, g.name) }
+	}
+	out.more = len(left)
+	names := make(map[str]bool)
+	for _, p in left { names[p] = true }
+	out.more_files = len(names)
+	return out
+}

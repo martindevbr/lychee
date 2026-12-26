@@ -86,7 +86,7 @@ test "what can reach something new is not run unasked" {
 	assert r.code == 1 && r.reach == [] && r.ran == [] && !file_exists(left)
 	assert starts_with(r.not_run[0], "nothing was run") && contains(r.not_run[1], "allow write ")
 	assert _review(dir, "no")?.ran == [] && !file_exists(left)
-	assert _review(dir, "yes")?.ran == ["lib_tests.lych: 3 passed, 0 failed"] && file_exists(left)
+	assert _review(dir, "yes")?.ran == ["lib_tests.lych: 1 passed, 0 failed"] && file_exists(left)
 	// The program, through a file whose tests are as before.
 	_git(dir, ["checkout", "-q", "lib_tests.lych"])?
 	write_file("${dir}/lib.lych", replace(_LIB, "{ return n * 2 }", "{\n\trun([\"tool\"]) catch e { }\n\treturn n * 2\n}"))?
@@ -111,4 +111,19 @@ test "the text stays short, and its names are plain" {
 	assert len(split(trim(text), "\n")) <= 40 && contains(text, "... and 85 more")
 	assert commands.shown("a\nb\x1b[2J\xE2\x80\xAEc\xE2\x80\x8B\xF3\xA0\x81\x81\x7f\xff é", 99) == "a?b?[2J?c???\xEF\xBF\xBD é"
 	assert commands.shown("ééé", 2) == "éé..."
+}
+
+test "the tests that reach a change, by the names in the sources" {
+	texts := {
+		"a.lych": "fn deep(n int) int { return n }\nfn mid() int { return deep(1) }\nfn other() int { return 2 }\nconst MOST = 3\n",
+		"b.lych": "import \"a\" as a\nfn top() str { return \"\${a.mid()}\" }\nfn alone() { deep := 1 }\n",
+		"c.lych": "import \"b\"\ntest \"far\" { top() }\ntest \"none\" { alone() }\n",
+		"d.lych": "import \"a\"\ntest \"near\" { deep(MOST) }\ntest \"text\" { println(\"deep(1)\") }\n",
+		"sub/e.lych": "fn deep() { }\ntest \"another deep\" { deep() }\n",
+	}
+	r := commands.reach(texts)
+	of := fn(key str) []str { return map(commands.reachers(r, r.at[key], 50), x => "${x.far} ${r.spots[x.spot].file}:${r.spots[x.spot].line}") }
+	assert of("a.lych fn deep") == ["1 d.lych:2", "3 c.lych:2"]
+	assert of("a.lych const MOST") == ["1 d.lych:2"] && of("a.lych fn other") == [] && of("b.lych fn alone") == ["1 c.lych:3"]
+	assert of("sub/e.lych fn deep") == ["1 sub/e.lych:2"]
 }

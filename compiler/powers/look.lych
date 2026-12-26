@@ -54,6 +54,7 @@ struct Look {
 	counts map[str]int
 	work []Power
 	now int
+	deep bool
 	// somebody else than std/http makes an Upload, whose path is any path then
 	uploads bool
 }
@@ -67,9 +68,9 @@ const _MOST = 40
 const _OURS = "\x03"
 
 // bits: per file of the program the bit of the package that it belongs to.
-fn look(prog tree.TProg, bits []int) Look {
+fn look(prog tree.TProg, bits []int, deep bool) Look {
 	n := len(prog.funcs)
-	c := Look{prog: prog, index: {}, doors: doors(), fields: fields(), bits: bits, funcs: [], callers: [], powers: [], seen: {}, counts: {}, work: []}
+	c := Look{prog: prog, index: {}, doors: doors(), fields: fields(), bits: bits, funcs: [], callers: [], powers: [], seen: {}, counts: {}, work: [], deep: deep}
 	for i, f in prog.funcs {
 		c.index[f.name] = i
 		append(c.funcs, _Fn{params: len(f.params), closure: len(f.params) > 0 && f.params[0] == "__env", sets: {}, dark: {}, busy: []})
@@ -78,15 +79,15 @@ fn look(prog tree.TProg, bits []int) Look {
 	}
 	library := own()
 	for i, f in prog.funcs {
-		if prog.trusted[f.file] && (has(c.doors, _base_name(f.name)) || contains(library, f.name)) { continue }
+		if _closed(c, f, library) { continue }
 		c.now = i
 		tree.walk(c, f.body, _stmt, _expr)
 	}
 	for i, f in prog.funcs {
 		c.now = i
-		if f.is_ext && !prog.trusted[f.file] { _add(c, Power{kind: LIB, how: Name, target: f.dll, at: i, pos: f.pos}) }
-		if prog.trusted[f.file] && contains(library, f.name) { _add(c, Power{kind: OWN, how: Any, target: _DARK, at: i, pos: f.pos}) }
-		if !prog.trusted[f.file] || !has(c.doors, _base_name(f.name)) { continue }
+		if f.is_ext && (!prog.trusted[f.file] || (deep && !starts_with(prog.files[f.file], "std/os_"))) { _add(c, Power{kind: LIB, how: Name, target: f.dll, at: i, pos: f.pos}) }
+		if contains(library, f.name) && _closed(c, f, library) { _add(c, Power{kind: OWN, how: Any, target: _DARK, at: i, pos: f.pos}) }
+		if !prog.trusted[f.file] || !has(c.doors, _base_name(f.name)) || !_closed(c, f, library) { continue }
 		for d in c.doors[_base_name(f.name)] {
 			target := _DARK
 			if d.how != Any { target = _hole(d.arg) }
@@ -98,7 +99,7 @@ fn look(prog tree.TProg, bits []int) Look {
 	// The fields need the locals of their functions, and those are known only now.
 	for i, f in prog.funcs {
 		c.now = i
-		closed := prog.trusted[f.file] && (has(c.doors, _base_name(f.name)) || contains(library, f.name))
+		closed := _closed(c, f, library)
 		if !closed { tree.walk(c, f.body, _field_stmt, _field_expr) }
 	}
 	// First come, first served: so the way that is kept is the shortest.
@@ -111,6 +112,13 @@ fn look(prog tree.TProg, bits []int) Look {
 		}
 	}
 	return c
+}
+
+// A function of the library that the walk stays out of: its door says what it does.
+fn _closed(c Look, f tree.TFunc, library []str) bool {
+	if !c.prog.trusted[f.file] { return false }
+	if c.deep { return starts_with(f.name, "__os_") && (has(c.doors, f.name) || contains(library, f.name)) }
+	return has(c.doors, _base_name(f.name)) || contains(library, f.name)
 }
 
 // `struct_at[POINT]` is struct_at, for every type.

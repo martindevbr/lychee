@@ -1,0 +1,55 @@
+// `lychee test --changed COMMIT [file|dir...]`: runs the tests that reach what changed since a commit, and names the
+// changed functions that no test reaches. `lychee review` chooses its tests in the same way (review_pick.lych).
+
+import "std/fs"
+import "../paths"
+
+// The exit code: 0 when all that ran passed, 1 when a test failed, 2 when it cannot be told what changed.
+fn test_changed(o Args, t Options) int {
+	dir := make_temp_dir() catch e {
+		error(e)
+		return 2
+	}
+	why := ""
+	code := _changed_tests(o, t, dir) catch e {
+		why = e
+		2
+	}
+	delete_tree(dir) catch e { }
+	if why != "" { error(shown(why, 400)) }
+	return code
+}
+
+fn _changed_tests(o Args, t Options, dir str) !int {
+	repo := _repository(".", t.changed)?
+	tree := _old_tree(repo, dir)?
+	c := _change(repo.top, repo.id, tree)?
+	for f in c.files {
+		if f.bad != "" { fail "the change does not compile: ${f.bad}" }
+	}
+	_library_of(o, c, repo, tree)
+	base := _base(repo)
+	texts := _texts(repo.top)?
+	within := t.within
+	if within == 0 { within = 60 }
+	places := map(o.rest, w => paths.clean_path(replace(w, "\\", "/")))
+	now := time_ms()
+	failed := make([]str, 0)
+	run := Run{o: o, c: c, top: repo.top, base: base, dir: dir, end: now + within * 1000, extra: now + within * 500, library: library_files(o, c), refuse: p => {
+		if len(places) == 0 || any(places, w => w == "." || base + p == w || starts_with(base + p, w + "/")) { return "" }
+		return "not asked for"
+	}, said: x => {
+		println("${shown(x.path, 200)}: ${x.passed} passed, ${x.failed} failed")
+		for f in x.fails { println("FAIL ${shown(f, 1000)}") }
+		if x.why != "" { println("FAIL ${shown(x.why, 1000)}") }
+		if x.failed > 0 || x.why != "" { append(failed, x.path) }
+		flush()
+	}}
+	got := pick(run, reach(texts), texts)
+	if len(got.ran) == 0 { println("no test reaches what changed since ${shown(t.changed, 80)}") }
+	if len(got.alone) > 0 { println("no test reaches: ${shown(join(got.alone, ", "), 2000)}") }
+	if len(got.late) > 0 { println("not run in ${within} s (--within), the tests of: ${shown(join(got.late, ", "), 2000)}") }
+	if got.more > 0 { println("${got.more} more tests in ${got.more_files} files reach the change") }
+	if len(failed) + len(got.late) > 0 { return 1 }
+	return 0
+}
