@@ -1,0 +1,51 @@
+// A small stack machine: turns text into instructions of an enum and runs them.
+// Words: interpreter virtual machine stack instructions bytecode compile script language opcode loop jump simulate emulator enum commands
+
+enum Op { Push(int), Add, Mul, Print, JumpIf(int) }
+
+struct Machine { stack []int  out []str }
+
+fn compile(text str) ![]Op {
+	out := make([]Op, 0)
+	for w in split(trim(text), " ") {
+		match w {
+			"+" { append(out, Add) }
+			"*" { append(out, Mul) }
+			"print" { append(out, Print) }
+			else {
+				if starts_with(w, "@") { append(out, JumpIf(parse_int(w[1..])?)) } else { append(out, Push(parse_int(w)?)) }
+			}
+		}
+	}
+	return out
+}
+
+fn take(m Machine) !int {
+	if len(m.stack) == 0 { fail "empty stack" }
+	return pop(m.stack)
+}
+
+fn step(m Machine, op Op, at int) !int {
+	match op {
+		Push(n) { append(m.stack, n) }
+		Add { append(m.stack, take(m)? + take(m)?) }
+		Mul { append(m.stack, take(m)? * take(m)?) }
+		Print { append(m.out, str(take(m)?)) }
+		JumpIf(to) { if take(m)? != 0 { return to } }
+	}
+	return at + 1
+}
+
+fn execute(text str) ![]str {
+	ops := compile(text)?
+	m := Machine{}
+	at := 0
+	while at < len(ops) { at = step(m, ops[at], at) catch e { fail "instruction ${at}: ${e}" } }
+	return m.out
+}
+
+fn main() ! { println(join(execute(read_all())?, "\n")) }
+
+test "execute" {
+	assert execute("2 3 + 4 * print")? == ["20"] && error_of(execute("1 +")) == "instruction 1: empty stack"
+}

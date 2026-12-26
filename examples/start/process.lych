@@ -1,0 +1,24 @@
+// Runs other programs, with a time limit, and reports what they say.
+// Words: run program process shell command subprocess exit code output git build script automate execute timeout pipe
+
+struct Check { name str  cmd []str }
+
+fn first_line(s str) str {
+	for line in lines(s) { if trim(line) != "" { return trim(line) } }
+	return ""
+}
+
+fn try_it(c Check) str {
+	r := run(c.cmd, RunOptions{timeout: 10000}) catch e { return "${c.name}: cannot start" }
+	if r.timed_out { return "${c.name}: too slow" }
+	if r.code != 0 { return "${c.name}: exit code ${r.code}, ${first_line(r.err)}" }
+	return "${c.name}: ${first_line(r.out)}"
+}
+
+fn main() {
+	for c in [Check{name: "git", cmd: ["git", "--version"]}, Check{name: "branch", cmd: ["git", "branch", "--show-current"]}] { println(try_it(c)) }
+}
+
+test "try_it" {
+	assert try_it(Check{name: "x", cmd: ["no-such-program-1"]}) == "x: cannot start"
+}

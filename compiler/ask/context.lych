@@ -24,30 +24,6 @@ struct Uses {
 	fields []str
 }
 
-// About how many tokens a text has: within a tenth for Lychee, rather too many than too few.
-fn tokens(s str) int {
-	n := 0
-	i := 0
-	while i < len(s) {
-		a := i
-		c := s[i]
-		if is_letter(c) {
-			while i < len(s) && is_letter(s[i]) { i += 1 }
-			n += 1 + (i - a - 1) / 8
-		} else if is_digit(c) {
-			while i < len(s) && is_digit(s[i]) { i += 1 }
-			n += (i - a + 2) / 3
-		} else if is_space(c) {
-			while i < len(s) && is_space(s[i]) { i += 1 }
-			if i - a > 1 || c != ' ' { n += 1 }
-		} else {
-			while i < len(s) && !is_letter(s[i]) && !is_digit(s[i]) && !is_space(s[i]) { i += 1 }
-			n += (i - a + 1) / 2
-		}
-	}
-	return n
-}
-
 fn _ident(toks []syntax.Tok, i int, end int) str {
 	if i < 0 || i >= end || toks[i].kind != syntax.TK_IDENT { return "" }
 	return toks[i].text
@@ -309,7 +285,7 @@ fn _cut(line str) str {
 // The sources, and as many pieces as the budget has room for. Callers and tests keep a part of
 // it, or many types would leave none of them.
 fn _fill(head str, pieces []Piece, budget int) str {
-	left := budget - tokens(head)
+	left := budget - server.tokens(head)
 	heads := ["// uses", "// uses", "// used by", "// tests"]
 	names := ["types", "functions", "users", "tests"]
 	shown := make([][]str, 0)
@@ -323,7 +299,7 @@ fn _fill(head str, pieces []Piece, budget int) str {
 		n := 0
 		for q in pieces {
 			if q.group != g { continue }
-			cost := tokens(q.text) + 1
+			cost := server.tokens(q.text) + 1
 			if g > 1 && len(shown[g]) == 0 { cost += 4 }
 			if cost > room {
 				n += 1
@@ -373,7 +349,7 @@ fn context_text(words []str, budget int) !str {
 		// `Rental.start`: its type.
 		at := find_last(w, ".")
 		if len(found) == 0 && at > 0 { found = filter(named(p, w[..at]), x => contains(def(p, x).members, w[at + 1..])) }
-		cost := sum(map(found, x => tokens(source(p, x, true))))
+		cost := sum(map(found, x => server.tokens(source(p, x, true))))
 		if len(found) == 0 {
 			append(rest, w)
 			continue

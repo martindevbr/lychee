@@ -1,0 +1,105 @@
+// Tests of what the compiler says about pins, buses and memory of a chip (compiler/hardware).
+//   lychee test compiler/hardware_tests.lych
+
+import "check"
+import "hardware"
+import "load"
+import "lower"
+import "syntax"
+import "std/fs"
+
+const HEAD = "import \"std/chip\"\nimport \"std/bus\"\nconst LED = 8\nconst BUZZER = 8\nconst BUTTON = 9\nconst ALL = [4, 5, 6]\n"
+
+fn looked(body str, s3 bool) !hardware.Report {
+	dir := make_temp_dir()?
+	path := "${dir}/main.lych"
+	write_file(path, HEAD + replace(body, "; ", "\n"))?
+	mode := load.CHECK + load.CHIP
+	if s3 { mode += load.S3 }
+	r := load.load(path, mode, "")
+	assert join(map(r.diags, d => syntax.diag_text(d)), "\n") == ""
+	out := check.check(r.prog)
+	assert join(map(out.diags, d => syntax.diag_text(d)), "\n") == ""
+	got := hardware.look_at(lower.new(out.prog), mode)
+	delete_tree(dir)?
+	return got
+}
+
+// A `;` in these bodies is the end of a line.
+// Line, column and message of each error of a main with this body, on the ESP32-S3; line 1 is the first of `body`.
+fn said(body str) !str {
+	return join(map(looked(body, true)?.diags, d => "${d.line - 6}:${d.col} ${d.msg}"), "\n")
+}
+
+fn main_of(body str) !str { return said("fn main() ! {\n${body}\n}\n")? }
+
+test "pins that the chip does not have or needs" {
+	assert main_of("pin_out(27)")? == "2:9 pin 27 belongs to the flash memory of the ESP32-S3"
+	assert main_of("pin_out(23)")? == "2:9 pin 23 does not exist on the ESP32-S3"
+	assert main_of("pin_out(49)")? == "2:9 the ESP32-S3 has no pin 49: 0 to 48"
+	assert main_of("pin_in(20, true)")? == "2:8 pin 20 is the USB port of the ESP32-S3, for println and for writing the next program"
+	assert main_of("pin_allow(20); pin_in(20, true)")? == ""
+	assert looked("fn main() { pin_out(13) }\n", false)?.diags[0].msg == "pin 13 belongs to the flash memory of the ESP32-C3"
+	assert looked("fn main() { pin_out(27) }\n", true)?.diags[0].fix == "use a free pin: 4, 5, 6"
+}
+
+test "constants go through calls, structs and loops" {
+	assert said("struct M { a int }\nfn m(a int) M { pin_out(a); return M{a: a} }\nfn main() {\n\tx := m(5)\n\tpin_set(x.a, true)\n\ty := m(30)\n\tpin_set(y.a, true)\n}\n")? == "7:9 pin 30 belongs to the flash memory of the ESP32-S3"
+	assert contains(main_of("for p in [4, 31] { pin_out(p) }")?, "pin 31")
+	assert contains(main_of("for p in 24..27 { pin_out(p) }")?, "pin 24")
+	assert main_of("for p in ALL { pin_out(p) }; for i in 0..3 { pin_set(ALL[i], true) }")? == ""
+	// Changed on the way, so nobody knows.
+	assert main_of("p := 30; p = random(5); pin_out(p)")? == ""
+	assert main_of("x := [30]; x[0] = 4; for p in x { pin_out(p) }")? == ""
+	assert contains(main_of("attempt(() => { pin_out(31) }) catch e { println(e) }")?, "pin 31")
+	// The way that is never gone.
+	assert said("fn light(p int) { if p > 20 { pin_out(p + 100) } else { pin_out(p) } }\nfn main() { light(4) }\n")? == ""
+}
+
+test "one pin for two purposes" {
+	bus := "pin 8 is the data pin of I2C (line 8) and also LED, an output"
+	assert main_of("b := i2c_open(8, 7, 100000)?; println(b); pin_out(LED)")? == "4:9 ${bus}"
+	assert contains(main_of("pin_out(LED); b := i2c_open(8, 7, 100000)?; println(b); pin_set(LED, true)")?, "also LED, an output")
+	// Freeing a stuck bus by hand, one bus opened twice, one-wire sensors, two devices on one SPI.
+	assert main_of("pin_out(7); pin_set(7, false); pin_in(7, true); b := i2c_open(8, 7, 100000)?; println(b)")? == ""
+	assert main_of("a := i2c_open(8, 7, 100000)?; b := i2c_open(8, 7, 100000)?; println(a, b)")? == ""
+	assert main_of("pin_out(LED); pin_in(LED, true)")? == ""
+	assert main_of("a := spi_open(4, 5, 6, 7, 1000000)?; b := spi_open(4, 5, 6, 10, 1000000)?; println(a, b)")? == ""
+	assert contains(main_of("a := i2c_open(8, 8, 100000)?; println(a)")?, "pin 8 is the data pin of I2C and also the clock pin of I2C")
+	assert contains(main_of("a := i2c_open(8, 7, 100000)?; b := spi_open(4, 7, -1, 5, 1000000)?; println(a, b)")?, "pin 7 is the clock pin of I2C")
+	assert contains(main_of("pin_out(LED); pin_in(BUZZER, true)")?, "pin 8 is LED, an output (line 8) and also BUZZER, an input")
+	assert main_of("pin_allow(8); pin_out(LED); pin_in(BUZZER, true)")? == ""
+	// One or the other, never both.
+	assert main_of("if random(2) == 0 { pin_out(LED); return }; pin_in(BUZZER, true)")? == ""
+	r := looked("fn main() { pin_out(LED); pin_out(BUZZER) }\n", true)?
+	assert len(r.diags) == 0 && len(r.warnings) == 1 && ends_with(r.warnings[0], "pin 8 has two names, LED and BUZZER")
+}
+
+test "a pin that is set and never made an output" {
+	assert main_of("pin_set(5, true)")? == "2:9 pin 5 is set and never made an output"
+	assert main_of("pin_out(random(9)); pin_set(5, true)")? == ""
+	assert main_of("reg_write(0x60004024, 32); pin_set(5, true)")? == ""
+}
+
+test "speeds, addresses and memory" {
+	assert main_of("b := i2c_open(8, 9, 4000000)?; println(b)")? == "2:21 I2C cannot run at 4000000 clocks a second here: 1000 to 400000"
+	assert contains(main_of("b := spi_open(4, 5, 6, 7, 100)?; println(b)")?, "SPI cannot run at 100")
+	r := looked("fn main() ! { b := i2c_open(8, 9, 100000)?; i2c_write(b, 0xD0, [1])? }\n", true)?
+	assert r.diags[0].fix == "that is the address with the bit for reading and writing behind it: write 0x68"
+	assert contains(main_of("x := make([]int, 100000); println(len(x))")?, "this list takes 800000 bytes")
+	assert main_of("x := make([]byte, 100000); println(len(x))")? == ""
+	// To see what happens then.
+	assert main_of("attempt(() => { println(len(make([]int, 100000))) }) catch e { println(e) }")? == ""
+}
+
+test "the board" {
+	assert contains(main_of("chip_board(\"esp32-s3-devkitc-1-n16r8\"); pin_out(36)")?, "pin 36 belongs to the extra memory of the board")
+	assert contains(main_of("chip_board(\"xiao-esp32s3\"); pin_out(12)")?, "the board xiao-esp32s3 does not lead out pin 12")
+	assert contains(main_of("chip_board(\"xiao-esp32c3\")")?, "has the ESP32-C3, and this program is for the ESP32-S3")
+	assert contains(main_of("chip_board(\"arduino\")")?, "no board 'arduino' is known")
+	assert main_of("chip_board(\"cardputer\"); pin_out(38)")? == ""
+}
+
+test "the line of the build" {
+	assert looked("fn main() ! { pin_out(LED); b := i2c_open(4, 5, 100000)?; println(b); pin_in(0, true) }\n", true)?.pins == "pins: 0 in (read at reset), 4 data I2C, 5 clock I2C, 8 LED"
+}

@@ -1,0 +1,41 @@
+// A web site with accounts: sign up and sign in, a form, a list from the database.
+// Words: web site website page html form login account password session accounts database notes blog guestbook template css upload
+
+import "std/web"
+
+const PAGE = "<!doctype html><title>Notes</title>
+{{#user}}<form method=post action=/add><input name=text required><button>Add</button></form>{{/user}}
+{{^user}}<form method=post action=/login><input name=name><input name=pw type=password><button>Log in</button></form>{{/user}}
+<ul>{{#notes}}<li>{{text}}</li>{{/notes}}</ul>"
+
+struct App { web Web  db Db }
+
+struct Note { id int  user str  text str }
+
+struct User { id int  name str  hash str }
+
+struct View { user str  notes []Note }
+
+fn handle(req Request, a App) !Response {
+	c := web(req, a.web) // refuses a POST without the token that web_page puts in the form
+	if r := c.stop { return r }
+	user := c.session["user"] or ""
+	if route(c, "GET", "/") {
+		return web_page(c, PAGE, View{user: user, notes: db_select_as[Note](a.db, Query{table: "notes", where: "user", eq: user})?})
+	}
+	if route(c, "POST", "/login") {
+		name := c.form["name"] or ""
+		pw := c.form["pw"] or ""
+		found := db_select_as[User](a.db, Query{table: "users", where: "name", eq: name})?
+		if len(found) == 0 { db_insert(a.db, "users", User{name: name, hash: password_hash(pw)})? } else if !password_check(pw, found[0].hash) { return web_text(c, 403, "wrong password") }
+		web_login(c, name)
+		return web_redirect(c, "/")
+	}
+	if route(c, "POST", "/add") && user != "" {
+		db_insert(a.db, "notes", Note{user: user, text: c.form["text"] or ""})?
+		return web_redirect(c, "/")
+	}
+	return web_text(c, 404, "no such page")
+}
+
+fn main() ! { web_serve(8080, handle, App{web: web_setup()?, db: db_open("site.db")?})? }

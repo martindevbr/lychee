@@ -50,6 +50,7 @@ The directories of `compiler/` are packages ([REFERENCE.md](REFERENCE.md#directo
 | `back` | which functions and parts of the runtime are kept, then a home for every value (`regalloc`) |
 | `native` | what x86-64 and ARM64 share: the program in machine code, labels, the table for traces, PE and ELF files |
 | `x64`, `arm64`, `wasm`, `riscv`, `xtensa` | a generator each. `xtensa` takes the second form of `riscv` |
+| `hardware` | what a program for a chip does with pins, buses and memory, held against the chip and its board: `uses` follows the calls, `boards` is the table |
 | `arm64_sim`, `chip_sim` | the simulators. They use no other package, so an error of an encoder is not repeated in them |
 | `interp` | runs the optimized form, and checks memory |
 | `server` | what answers questions about a program: the language server, `mcp`, `doc`, `summary` |

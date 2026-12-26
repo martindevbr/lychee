@@ -1,0 +1,79 @@
+// The most stack that a program can take, along its calls.
+
+import "../check"
+
+struct Depth {
+	bytes int
+	// the functions of the program on the deepest way
+	path []str
+	// a function that calls itself, over others or not: then there is no most
+	again str
+	// a function value is called on the way, and which one is not known here
+	open bool
+	// values in values take more, each level some
+	nested bool
+}
+
+struct Deeper { bytes int  next int }
+
+struct Deep {
+	codes []Code
+	at []int
+	ways []?Deeper
+	inside []bool
+	again int
+	nested bool
+	open bool
+}
+
+// `at` has the place in `codes` of each function, `from` is the start.
+fn deepest(codes []Code, at []int, from int) Depth {
+	n := len(codes)
+	d := Deep{codes: codes, at: at, ways: make([]?Deeper, n), inside: make([]bool, n), again: -1}
+	out := Depth{bytes: stack_below(d, from), open: d.open, nested: d.nested}
+	if d.again >= 0 { out.again = check.plain(codes[d.again].name) }
+	k := from
+	while k >= 0 {
+		name := check.plain(codes[k].name)
+		if !starts_with(name, "__") { append(out.path, name) }
+		if w := d.ways[k] { k = w.next } else { k = -1 }
+	}
+	return out
+}
+
+fn stack_below(d Deep, k int) int {
+	if w := d.ways[k] { return w.bytes }
+	if d.inside[k] {
+		name := d.codes[k].name
+		if !starts_with(name, "__") {
+			if d.again < 0 { d.again = k }
+		} else if name != "__heap_take" {
+			// The library goes down into values: lists in lists. The heap tries a second time and no third.
+			d.nested = true
+		}
+		return 0
+	}
+	d.inside[k] = true
+	calls := filter(d.codes[k].fixes, f => f.kind == RX_CALL)
+	if len(d.codes[k].sites) > len(calls) { d.open = true }
+	most := 0
+	next := -1
+	for f in calls {
+		to := d.at[f.to]
+		// A trap ends the program, or its report has a stack of its own.
+		if to < 0 || is_end(d.codes[to].name) { continue }
+		b := stack_below(d, to)
+		if b > most {
+			most = b
+			next = to
+		}
+	}
+	d.inside[k] = false
+	w := Deeper{bytes: most + d.codes[k].frame, next: next}
+	d.ways[k] = w
+	return w.bytes
+}
+
+fn is_end(name str) bool {
+	return any(["__trap", "__chip_trap", "__main_failed", "__ovf"], x => starts_with(name, x))
+}

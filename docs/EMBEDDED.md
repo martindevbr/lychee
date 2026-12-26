@@ -27,6 +27,27 @@ fn main() {
 
 `std/chip` has the pins (`pin_out pin_in pin_set pin_get`) and any 32-bit register of the reference manual (`reg_read reg_write`, one access each, in the order written). The serial port is standard input and output, so `println` and `read_line` work, and so do `sleep`, `time_ms` (from the start), `random` and channels in one thread. I2C and SPI are in [std/bus](modules/bus.md), which was tried with devices on the ESP32-S3 only. The rest of the standard library works too when it needs only memory: text, maps, JSON, regular expressions, hashes, math. Threads, files, sockets, other programs, the date and secret random numbers are compile errors, `E051`, with a `fix:`.
 
+### What the compiler checks
+
+`lychee check`, `build` and `run` with `--target` follow the calls from `main`, with constants through parameters, struct fields and loops over lists, and hold what they find against the chip:
+
+```
+main.lych:12:10 E053 pin 8 is the data pin of I2C (line 9) and also LED, an output | fix: move one of them to a free pin: 4, 5, 6; on purpose: pin_allow(8)
+main.lych:7:10 E053 pin 27 belongs to the flash memory of the ESP32-S3 | fix: use a free pin: 4, 5, 6
+main.lych:9:22 E053 I2C cannot run at 4000000 clocks a second here: 1000 to 400000 | fix: write 400000
+```
+
+Not an error: `pin_out` and `pin_in` of one pin under one name (sensors with one wire), several devices on one SPI or I2C, a bus pin that is moved by hand before the bus opens (to free a device that hangs), and uses in the two ways of one `if`. Two names for one pin with the same job are a warning. A pin that is chosen while the program runs is checked then. The program does not grow by any of this, nor by `chip_board("...")` and `pin_allow(pin)`.
+
+`build` says what it found, and the most stack that the calls can take:
+
+```
+pins: 8 LED, 9 BUTTON
+stack: at most 320 of 16384: main > pressed > pin_get
+```
+
+Pins that the chip reads at reset are marked there: something wired to them can keep it from starting. The table of chips and boards is `compiler/hardware/boards.lych`.
+
 There is no operating system in between: the image holds the program and the part of the library that it uses. A trap prints its message and the calls that led to it over the serial port, then the program stops:
 
 ```

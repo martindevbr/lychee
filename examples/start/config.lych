@@ -1,0 +1,40 @@
+// Reads a configuration file of sections with `name = value`, comments and quotes, and reports the line of an error.
+// Words: config configuration ini settings sections key value comments quotes parse merge defaults environment properties
+
+import "std/fs"
+
+fn unquote(s str) !str {
+	if !starts_with(s, "\"") { return trim(split(s, "#")[0]) }
+	end := find_from(s, "\"", 1)
+	if end < 0 { fail "a quote is not closed" }
+	return s[1..end]
+}
+
+// The values by "section.name".
+fn parse(text str) !map[str]str {
+	out := {}
+	section := ""
+	for i, raw in lines(text) {
+		line := trim(raw)
+		if line == "" || line[0] == '#' { continue }
+		if line[0] == '[' {
+			if !ends_with(line, "]") { fail "line ${i + 1}: `]` is missing" }
+			section = line[1..len(line) - 1] + "."
+			continue
+		}
+		at := find(line, "=")
+		if at < 1 { fail "line ${i + 1}: expected name = value" }
+		out[section + trim(line[..at])] = unquote(trim(line[at + 1..])) catch e { fail "line ${i + 1}: ${e}" }
+	}
+	return out
+}
+
+fn main() ! {
+	values := parse(read_file(args()[0])?)?
+	for name, v in values { println("${name} = ${env(upper(replace(name, ".", "_"))) or v}") }
+}
+
+test "parse" {
+	v := parse("a = 1 # one\n[web]\nname = \"x # y\"\n")?
+	assert v["a"] == "1" && v["web.name"] == "x # y" && error_of(parse("[x")) == "line 1: `]` is missing"
+}

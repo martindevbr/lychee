@@ -1,0 +1,39 @@
+// Calls an HTTP API page after page, tries again when the server is busy, and reads the JSON answers.
+// Words: http client fetch request call api url download pages paging retry status timeout json rest get post headers token
+
+import "std/http"
+import "std/json"
+
+struct User { id int  name str  team ?str }
+
+struct Page { users []User  next ?int }
+
+fn get(url str) !str {
+	for i in 0..3 {
+		r := http_fetch("GET", url, {"accept": "application/json"}, "")? // any status is a result
+		if r.status == 200 { return r.body }
+		if r.status < 500 && r.status != 429 { fail "status ${r.status}" }
+		sleep(200 << i)
+	}
+	fail "the server is busy"
+}
+
+fn users(base str) ![]User {
+	out := []
+	var page ?int = 1
+	while n := page {
+		p := json_decode[Page](get("${base}/users?page=${n}")?)?
+		append(out, p.users...)
+		page = p.next
+	}
+	return out
+}
+
+fn main() ! {
+	http_timeout(5000)
+	for u in users(args()[0])? { println("${u.id} ${u.name} ${u.team or "-"}") }
+}
+
+test "page" {
+	assert json_decode[Page]("{\"users\": []}")?.next == none
+}

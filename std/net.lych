@@ -199,6 +199,8 @@ fn net_wait(c NetConn, ms int) !bool {
 	__net_use(c)?
 	if len(c.buf) > c.pos || c.ended { return true }
 	until := time_ms() + max(ms, 1)
+	// Asked without reading: after a read that ran out of time Windows promises nothing about the socket.
+	if !c.secure && !c.ended && __os_poll_fd(c.sock, false, max(ms, 1)) == 0 { return false }
 	while true {
 		__net_until = until
 		__net_span = c.limit

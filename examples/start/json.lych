@@ -1,0 +1,48 @@
+// Reads JSON of a known shape into structs, works on it and writes JSON; bad input ends with exit code 1.
+// Words: json array object orders customers transform convert read write decode encode structs optional missing null field totals input output
+
+import "std/json"
+
+struct Line { sku str  qty int  price int }
+
+struct Bill { id int  to str  lines []Line  code ?str } // code may be missing or null
+
+struct Sum { to str  bills int  cents int }
+
+struct Result { total int  by []Sum  empty []int }
+
+fn work(bills []Bill) Result {
+	r := Result{}
+	at := {} // the place of a name in r.by
+	for b in bills {
+		if len(b.lines) == 0 {
+			append(r.empty, b.id)
+			continue
+		}
+		cents := sum(map(b.lines, x => x.qty * x.price))
+		if b.code == "HALF" { cents = cents / 2 }
+		if !has(at, b.to) {
+			at[b.to] = len(r.by)
+			append(r.by, Sum{to: b.to})
+		}
+		s := r.by[at[b.to]]
+		s.bills += 1
+		s.cents += cents
+		r.total += cents
+	}
+	sort(r.by, (a, b) => a.cents > b.cents || (a.cents == b.cents && a.to < b.to))
+	return r
+}
+
+fn main() {
+	bills := json_decode[[]Bill](read_all()) catch e { // checks every field
+		eprintln("error: ${e}")
+		exit(1)
+	}
+	println(json_encode(work(bills)))
+}
+
+test "work" {
+	bills := json_decode[[]Bill]("[{\"id\": 1, \"to\": \"Ann\", \"lines\": [{\"sku\": \"a\", \"qty\": 2, \"price\": 50}]}]")?
+	assert work(bills).by[0].cents == 100
+}

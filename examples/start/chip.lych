@@ -1,0 +1,36 @@
+// Firmware for an ESP32: a button switches a light, and commands come over the serial port.
+// Words: esp32 microcontroller chip firmware pin button led sensor serial gpio embedded device board blink temperature i2c
+// Target: esp32c3
+
+import "std/chip"
+
+const BUTTON = 9
+const LIGHT = 8
+
+struct State { on bool  down bool  since int }
+
+// A press counts when the pin stays down for 20 ms.
+fn pressed(s State, down bool, now int) bool {
+	if down != s.down {
+		s.down = down
+		s.since = now
+		return false
+	}
+	if !down || s.since == 0 || now - s.since < 20 { return false }
+	s.since = 0
+	return true
+}
+
+fn main() {
+	pin_in(BUTTON, true) // pulled up: false while it is pressed
+	pin_out(LIGHT)
+	s := State{}
+	while true {
+		if pressed(s, !pin_get(BUTTON), time_ms()) {
+			s.on = !s.on
+			pin_set(LIGHT, s.on)
+			println("light ${s.on}")
+		}
+		sleep(5)
+	}
+}

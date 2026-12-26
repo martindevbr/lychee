@@ -47,6 +47,7 @@ struct Image {
 	sizes []int
 	names []str
 	listing []str
+	deep Depth
 }
 
 struct Gen {
@@ -374,7 +375,7 @@ fn generate(p back.Prog, args []str, want bool) Image {
 	ovf := lower.static_str(cx.statics, "integer overflow")
 	g := Gen{p: p, data: [], base: FLASH_DATA, hole: 0, static_at: make([]int, len(cx.statics.kinds), -1), global_at: make([]int, len(cx.prog.global_names), -1), globals: 0, messages: [], func_words: []}
 	assert ovf < len(g.static_at)
-	img := Image{bytes: [], data_base: FLASH_DATA, code_base: FLASH_CODE}
+	img := Image{deep: Depth{}, bytes: [], data_base: FLASH_DATA, code_base: FLASH_CODE}
 	types_at := begin(g, args)
 	h := Host{static_addr: n => static(g, n), global_at: n => rv_global(g, n), message: n => message(g, n)}
 	codes := []
@@ -413,6 +414,7 @@ fn generate(p back.Prog, args []str, want bool) Image {
 	trace_at := (code_end + 3) & -4
 
 	img.stack = setting("LYCHEE_STACK", STACK) & -16
+	img.deep = deepest(codes, at, at[cx.index["__entry"]])
 	img.globals = g.globals
 	img.heap_lo = (RAM + img.stack + g.globals + 15) & -16
 	img.heap_hi = RAM + setting("LYCHEE_RAM", RAM_SIZE)
