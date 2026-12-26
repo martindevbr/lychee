@@ -61,6 +61,7 @@ fn entry(prog check.Program, o Options) ! {
 	file := len(prog.files) - 1
 	src := []
 	names := []
+	titles := []
 	chosen := 0
 	// Where programs can start others, and have files.
 	system := any(prog.funcs, f => f.name == "__os_setenv")
@@ -74,6 +75,8 @@ fn entry(prog check.Program, o Options) ! {
 		if !contains(lower(f.test_name), lower(o.only)) { continue }
 		chosen += 1
 		push(src, "\t__run_test(t, \"${load.escape_source(f.test_name)}\", ${f.name})\n")
+		if o.coverage { push(src, "\t__cover_next()\n") }
+		push(titles, load.escape_source(f.test_name) + "\\n")
 	}
 	if chosen == 0 && o.only != "" {
 		o.missed = true
@@ -94,7 +97,7 @@ fn entry(prog check.Program, o Options) ! {
 	start := ""
 	if any(prog.funcs, f => f.name == "__clib_start") { start = "\t__clib_start()\n" }
 	if o.record { start = "\t__rec_start()\n" }
-	if o.coverage { deep = "${deep}\t__cover_start()\n" }
+	if o.coverage { deep = "${deep}\t__cover_start(${chosen})\n" }
 	push(src, "\treturn t.failed\n}\nfn __entry() {\n\t__os_guard(true)\n${start}${deep}\t__memcheck = 1\n\tfailed := __run_tests()\n\t__cleanups()\n")
 	// Objects still alive after every test has returned were never released, in this thread or
 	// in the threads the tests started.
@@ -111,6 +114,7 @@ fn entry(prog check.Program, o Options) ! {
 	push(src, timed)
 	push(src, guard)
 	// Names of the program and of this code must not meet.
+	if o.coverage { push(src, "fn __cover_titles() str { return \"${str(titles)}\" }\n") }
 	if o.coverage { push(src, replace(replace(embed("test_cover.txt") + embed("cover_report.lych"), "cr_", "__cr_"), "CrFile", "__CrFile")) }
 	r := syntax.parse(str(src), "<entry>")
 	if len(r.diags) > 0 { fail "internal: ${syntax.diag_text(r.diags[0])}" }

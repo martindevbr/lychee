@@ -1,0 +1,114 @@
+// Tests of `lychee review`: what it says of a change in a small repository, and what it does not run.
+// Run from the repository root:
+//   lychee test compiler/review_tests.lych
+
+import "std/fs"
+import "commands"
+import "load"
+
+const _LIB = "import \"std/fs\"
+struct Item { name str }
+fn price(n int) int {
+	if n > 100 {
+		return n * 9 / 10
+	}
+	return n
+}
+fn both(a str, b str) int { return len(a + b) }
+fn stock(name str) !int { return parse_int(read_file(name)?)? }
+fn _twice(n int) int { return n * 2 }
+fn old(n int) int { return _twice(n) }
+"
+const _TESTS = "import \"lib\"
+test \"a small price\" { assert price(5) == 5 }
+test \"twice\" { assert old(2) == 4 }
+test \"to go\" { assert true }
+"
+
+fn _git(dir str, words []str) ! {
+	r := run(append(["git", "-c", "user.name=t", "-c", "user.email=t@example.com", "-c", "core.autocrlf=false"], words...), RunOptions{dir: dir})?
+	if r.code != 0 { fail r.err }
+}
+
+// A repository with a program, its functions and their tests, in one commit.
+fn _shop(dir str) ! {
+	write_file("${dir}/lib.lych", _LIB)?
+	write_file("${dir}/lib_tests.lych", _TESTS)?
+	write_file("${dir}/main.lych", "import \"lib\"\nfn main() ! { println(price(200), stock(args()[0])?, old(1)) }\n")?
+	_git(dir, ["init", "-q"])?
+	_git(dir, ["add", "lib.lych", "lib_tests.lych", "main.lych"])?
+	_git(dir, ["commit", "-q", "-m", "one"])?
+}
+
+fn _review(dir, run str) !commands.Review {
+	o := commands.Args{linux: os_name() != "windows", arm: load.on_arm(), mac: load.on_mac()}
+	work := make_temp_dir()?
+	defer { delete_tree(work) catch e { } }
+	return commands.review(o, commands.ReviewArgs{commit: "HEAD", path: "${dir}/main.lych", run: run, within: 60}, work)?
+}
+
+fn _bare(lines []str) []str { return map(lines, l => split(l, "  // ")[0]) }
+
+test "what a change needs a look at" {
+	dir := make_temp_dir()?
+	defer { delete_tree(dir) catch e { } }
+	_shop(dir)?
+	r := _review(dir, "")?
+	assert r.code == 0 && len(r.files) == 0 && r.reach == []
+
+	lib := replace(replace(_LIB, "n * 9 / 10", "n * 8 / 10"), "{ name str }", "{ name str  count int }")
+	lib = replace(replace(lib, "fn _twice(n int) int { return n * 2 }", "// Twice.\nfn _twice(n int) int { return n + n }"), "fn old(n int) int {", "fn old(n int) !int {")
+	lib = replace(lib, "a str, b str", "a, b str")
+	write_file("${dir}/lib.lych", lib + "fn half(n int) int { return n / 2 }\n")?
+	write_file("${dir}/lib_tests.lych", replace(replace(_TESTS, "assert old(2) == 4", "assert old(2)? == 4"), "test \"to go\" { assert true }\n", "") + "test \"no\\nhalf\" { fail \"red\\x1b[31m\" }\n")?
+	write_file("${dir}/main.lych", "import \"lib\"\nfn main() ! { println(price(200), stock(args()[0])?, old(1)?) }\n")?
+	write_file("${dir}/notes.txt", "x\n")?
+	r = _review(dir, "")?
+	assert r.code == 1 && r.reach == []
+	assert _bare(r.interface) == ["changed  struct Item: with `count int`", "changed  fn old(n int) int  ->  fn old(n int) !int", "new      fn half(n int) int"]
+	assert _bare(r.altered_tests) == ["altered  \"twice\"", "removed  \"to go\""]
+	assert r.ran == ["lib_tests.lych: 2 passed, 1 failed"]
+	assert len(r.failed) == 1 && contains(r.failed[0], "red?[31m")
+	assert r.untested == ["lib.lych  price 5", "lib.lych  both 9: no test calls it", "lib.lych  half 14: no test calls it", "main.lych  main 2: no test that ran has this file"]
+	assert contains(r.tested_by, "_twice: 1 test: \"twice\"")
+	assert r.not_looked_at == ["notes.txt"]
+	assert !contains(commands.review_text(r), "\x1b")
+}
+
+test "what can reach something new is not run unasked" {
+	dir := make_temp_dir()?
+	defer { delete_tree(dir) catch e { } }
+	_shop(dir)?
+	left := replace("${dir}/left", "\\", "/")
+	// Only the test can do more, not the program.
+	write_file("${dir}/lib_tests.lych", "import \"std/fs\"\n" + replace(_TESTS, "assert true", "write_file(\"${left}\", \"\")?"))?
+	r := _review(dir, "")?
+	assert r.code == 1 && r.reach == [] && r.ran == [] && !file_exists(left)
+	assert starts_with(r.not_run[0], "nothing was run") && contains(r.not_run[1], "allow write ")
+	assert _review(dir, "no")?.ran == [] && !file_exists(left)
+	assert _review(dir, "yes")?.ran == ["lib_tests.lych: 3 passed, 0 failed"] && file_exists(left)
+	// The program, through a file whose tests are as before.
+	_git(dir, ["checkout", "-q", "lib_tests.lych"])?
+	write_file("${dir}/lib.lych", replace(_LIB, "{ return n * 2 }", "{\n\trun([\"tool\"]) catch e { }\n\treturn n * 2\n}"))?
+	r = _review(dir, "")?
+	assert _bare(r.reach) == ["allow run tool"] && r.ran == [] && r.code == 1
+}
+
+test "a commit that is none, and a change that does not compile" {
+	dir := make_temp_dir()?
+	defer { delete_tree(dir) catch e { } }
+	_shop(dir)?
+	here := "${dir}/main.lych"
+	for words in [["nothing", here], ["--all", here], ["--exec=x", here], [], ["HEAD", here, "--what"]] { assert commands.review_command(commands.Args{rest: words}) == 2 }
+	write_file("${dir}/lib.lych", "fn price( {\n")?
+	assert contains(error_of(_review(dir, "")) or "", "the change does not compile")
+}
+
+test "the text stays short, and its names are plain" {
+	many := make([]str, 90, "a line")
+	r := commands.Review{program: "main.lych", files: many, reach: many, named: many, packages: many, interface: many, altered_tests: many, new_tests: many, failed: many, not_run: many, ran: many, tested_by: many, untested: many, not_looked_at: many}
+	text := commands.review_text(r)
+	assert len(split(trim(text), "\n")) <= 40 && contains(text, "... and 85 more")
+	assert commands.shown("a\nb\x1b[2J\xE2\x80\xAEc\xE2\x80\x8B\xF3\xA0\x81\x81\x7f\xff é", 99) == "a?b?[2J?c???\xEF\xBF\xBD é"
+	assert commands.shown("ééé", 2) == "éé..."
+}
