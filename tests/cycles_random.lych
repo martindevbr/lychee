@@ -171,6 +171,8 @@ struct Entity {
 	refs []int
 	// of a map
 	keys []int
+	// places taken of a map, also those of deleted keys
+	used int
 	// objects that belong to it alone
 	own int
 }
@@ -203,8 +205,18 @@ fn dice(w World, n int) int {
 }
 
 fn entity(w World, kind Kind, refs []int, own int) int {
-	append(w.all, Entity{kind: kind, refs: refs, keys: [], own: own})
+	append(w.all, Entity{kind: kind, refs: refs, keys: [], used: 0, own: own})
 	return len(w.all) - 1
+}
+
+// A map keeps its first eight entries in its own block. When they are taken, holes and all, it
+// closes the holes, or gets three arrays if more than half are in use.
+fn map_grows(by Entity) {
+	if by.own == 1 && by.used == 8 {
+		by.used = len(by.keys)
+		if by.used > 4 { by.own = 4 }
+	}
+	by.used += 1
 }
 
 fn zero() int {
@@ -214,7 +226,7 @@ fn zero() int {
 // A new node: the object, its texts and the list of them, its channel; its lists and its map.
 fn new_node(w World, slot int) {
 	kids := entity(w, AsList, [], 1)
-	by := entity(w, AsMap, [], 4)
+	by := entity(w, AsMap, [], 1)
 	deep := entity(w, AsList, [], 1)
 	id := entity(w, AsNode, [0, 0, kids, by, 0, 0, 0, deep], 5)
 	w.held[slot] = Node{id: id, kids: [], by: make(map[int]Node), alt: Empty, act: zero, deep: [], names: ["n${id}", "m${id}"], out: make(chan int)}
@@ -346,6 +358,7 @@ fn step(w World) {
 			delete(a.by, by.keys[at])
 			remove(by.keys, at)
 			remove(by.refs, at)
+			if len(by.keys) == 0 { by.used = 0 }
 		}
 		return
 	}
@@ -435,6 +448,7 @@ fn step(w World) {
 		put(a.by, key, b)
 		at := find_key(by.keys, key)
 		if at < 0 {
+			map_grows(by)
 			append(by.keys, key)
 			append(by.refs, bi)
 		} else {
