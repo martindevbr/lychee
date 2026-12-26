@@ -11,6 +11,7 @@ json_encode(v T) str
 json_encode_some(v T) str               without the fields that are none
 json_decode[T](text str) !T
 form_decode[T](text str) !T          form or query text: name=Ann&age=31
+form_decode_with[T](text str, decimal str) !T   the same with "," or "." before the decimals of a Decimal field
 ```
 
 ```
@@ -60,7 +61,7 @@ A struct finds a wrong name when the program is compiled, `Dyn` only when that l
 
 **Type arguments in calls.** Any generic function may be called with its type arguments written: `json_decode[User](t)`, `empty[int]()`. They must all be given. A call whose result type is not fixed by its arguments takes it from where its value goes: a declared variable, a `return`, an argument of a known type, `append`, an assignment.
 
-**Database rows.** `db_insert` and `db_update` take a struct as well as a `map[str]str`; `db_select_as[T](db, q) ![]T` and `db_row_as[T](db, table, id) !?T` read rows as structs. Fields are matched by name, numbers and bools are read from their text, and fields the row lacks are zero, or `none` for an optional. Only structs of int, float, bool, byte and str fields, and optionals of these such as `?int`, can be rows; for a list, store `json_encode(list)` in a str field.
+**Database rows.** `db_insert` and `db_update` take a struct as well as a `map[str]str`; `db_select_as[T](db, q) ![]T` and `db_row_as[T](db, table, id) !?T` read rows as structs. Fields are matched by name, numbers and bools are read from their text, and fields the row lacks are zero, or `none` for an optional. Only structs of int, float, bool, byte, str and `Decimal` (std/decimal) fields, and optionals of these such as `?int`, can be rows; for a list, store `json_encode(list)` in a str field.
 
 ```
 struct Note {
@@ -1508,6 +1509,18 @@ lychee.lock
 The version is a tag, a branch or a commit; the lock records the exact commit and the SHA-256 of the files of the package (each file in path order: its path, a line break, its length, a line break and its bytes; `.git` left out). A package's own `lychee.mod` lists what it needs; those packages are added to the lock too, and when two packages need different versions of a third, the newer one is kept. A package that needs a newer compiler is refused.
 
 Packages are kept in a cache: `%LOCALAPPDATA%\lychee\pkg` on Windows, `~/.lychee/pkg` elsewhere, or `$LYCHEE_PKG`. Only `add` and `get` use the network: with `git` when it is installed, otherwise, for github.com, as an archive over HTTPS with curl or PowerShell. Nothing in a package runs when it is downloaded. A build reads only the cache and checks the hash of every package it imports, so it is the same on every machine; a package that is missing or was changed gives E002 with the fix `lychee get`.
+
+### What a program and its packages may do
+
+`lychee can main.lych` prints what a program can do at all, and each package in it: files, network, programs, variables of the environment, libraries of other languages. The lines go into `lychee.mod` as they are, and then they are limits:
+
+```
+allow read data                               the program: files in data, no others
+allow net api.example.com *.example.org
+allow github.com/user/repo nothing            this package
+```
+
+What goes beyond is E055 when the program is compiled, and an error of the call when a path or a host is only known while it runs. `lychee add` of a version that can do more than the one before says what and changes nothing, unless it gets `--accept`. `allow time 60s` and `allow memory 500MB` end the program. `lychee run --only "read . time 5s" main.lych` sets such limits for one run, and `lychee can --since HEAD` prints what a change lets the program do that it could not before (exit code 1). [CAPABILITIES.md](CAPABILITIES.md) has the words, the rules, and what this does not protect from.
 
 ## Tests
 

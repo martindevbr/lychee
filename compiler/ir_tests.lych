@@ -491,11 +491,9 @@ test "a form that threads call wrong is made again, and comes out as without thr
 	want := irt_blocks(none)?
 	assert irt_blocks(proof.judges(2))? == want
 	// These call every form wrong, so every function goes back and is made once more.
-	given := make([]proof.Wrong, 0)
-	give := (old ir.Func, new ir.Func, loops []proof.Subject) => {
-		f := opt.op_copy(old)
-		f.vecs = old.vecs[..]
-		append(given, proof.Wrong{n: len(given), old: f})
+	given := make([]int, 0)
+	give := (data []byte, loops int) => {
+		append(given, len(given))
 		return len(given) - 1
 	}
 	assert irt_blocks(proof.Judges{give: give, hear: () => given})? == want

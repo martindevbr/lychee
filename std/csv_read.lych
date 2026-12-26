@@ -368,3 +368,30 @@ fn __csv_more(c CsvReader) ! {
 	c.file = -1
 	if got < 0 { fail "csv: cannot read the file" }
 }
+
+// ---- another decimal mark ----
+
+// csv_row_as for a file with another sign before the decimals: `csv_row_with[Order](c, ",")?`. In a Decimal field "1,234"
+// is 1.234 with ",", and 1234 with ".".
+fn csv_row_with[T](c CsvReader, decimal str) !?T {
+	of := () => __row_names[T]()
+	if c.of == none { c.names = csv_row(c)? or return none }
+	if c.of != of {
+		zero := __json_decode_loose[T]("{}") catch e { fail "csv: the fields of a row are int, float, bool, byte, str and optionals of them" }
+		__csv_columns(c, of(), json_encode(zero))?
+		c.of = of
+	}
+	fields := of()
+	while __csv_next(c)? {
+		if len(c.cuts) == 1 && c.cuts[0] & 0xFFFFFFFF == 0 { continue }
+		text := __as_str(c.buf)
+		cells := []
+		for k, i in c.places {
+			if i < 0 || k >= len(c.cuts) || c.cuts[k] & 0xFFFFFFFF == 0 { continue }
+			a := c.from + (c.cuts[k] >> 32)
+			append(cells, [fields[i], text[a..a + (c.cuts[k] & 0xFFFFFFFF)]])
+		}
+		return __json_marked[T](cells, decimal) catch e { fail "csv: line ${c.line}: ${e}" }
+	}
+	return none
+}

@@ -61,25 +61,24 @@
     }
 
     const field = n => /^(INPUT|TEXTAREA|SELECT)$/.test(n.nodeName);
-    // Shows what the view says in a field. A number that is being typed stays as it is, "-" or "1." too.
     function show(n) {
-      const v = n.lyValue ?? "", t = n.value;
-      if (n.lyNumber && n === document.activeElement && /^[+-]?\d*\.?\d*(e[+-]?\d*)?$/i.test(t) && (isNaN(t) || +t === +v)) return;
-      if (t !== v || n.selectedIndex < 0) n.value = v;
+      if (n.lyNumber) return showNumber(n);
+      const v = n.lyValue ?? "";
+      if (n.value !== v || n.selectedIndex < 0) n.value = v;
     }
     function set(p, v) {
-      const n = p.node;
+      const n = p.node, number = /^\+[+.v]/.test(p.name);
+      if (number) v = numbered(n, p.name, v);
       if (!p.name) { if (p.text) p.text.data = v; else n.before(p.text = new Text(v)); }
       // Last, when a <select> has its options; and only a new value, which moves the cursor.
-      else if (/^\+?value$/.test(p.name) && field(n)) {
+      else if (/^\W*value$/.test(p.name) && field(n)) {
         n.lyValue = v;
         if (n.nodeName === "SELECT") page.selects.add(n);
-        else if (p.name === "+value" && !n.lyNumber) { n.lyNumber = true; n.addEventListener("blur", () => { if (n.value !== n.lyValue) n.value = n.lyValue; }); }
         page.late.push(() => show(n));
       }
       else if (p.name === "+checked") page.late.push(() => { n.checked = n.value === v; });
       else if (p.name === "style") n.style.cssText = v;
-      else {
+      else if (!number) {
         if (/^(href|action|formaction|src|srcset|poster|data|values|to|from|by)$/i.test(p.name)) v = address(n, p.name.toLowerCase(), v);
         n.setAttribute(p.name, /^(embed|object)$/.test(n.localName) ? safe(v, "createScriptURL") : v);
       }
@@ -140,12 +139,26 @@
 
     // What a handler gets: the value of a field, "true" or "" of a box, the fields of a form, the name of a key.
     function told(e, n) {
-      if (e.type === "submit") return new URLSearchParams(new FormData(n, e.submitter)).toString();
+      if (e.type === "submit") {
+        const d = new FormData(n, e.submitter);
+        // A number goes as the program writes it, not as somebody typed it.
+        const next = {};
+        for (const f of n.elements) if (f.lyNumber && f.value.trim() && !f.disabled) {
+          // Several fields may have the same name, and stand here in the order of the page.
+          const all = d.getAll(f.name), at = all.indexOf(f.value, next[f.name]);
+          if (at < 0) continue;
+          all[at] = check(f) ?? "0";
+          next[f.name] = at + 1;
+          d.delete(f.name);
+          for (const v of all) d.append(f.name, v);
+        }
+        return new URLSearchParams(d).toString();
+      }
       if (e.type.startsWith("key")) return (e.ctrlKey ? "Ctrl+" : "") + (e.altKey ? "Alt+" : "") + (e.metaKey ? "Meta+" : "") + (e.shiftKey && e.key.length > 1 ? "Shift+" : "") + e.key;
       if (e.type === "toggle") return n.open ? "true" : "";
       if (e.type === "input" || e.type === "change") n = e.target;
       if (n.type === "checkbox") return n.checked ? "true" : "";
-      if (n.lyNumber) return n.value.trim().replace(/^\+/, "") || "0";
+      if (n.lyNumber) return check(n) ?? "0";
       return field(n) || n.nodeName === "BUTTON" ? n.value : "";
     }
     function listen(id, k) {
@@ -157,6 +170,8 @@
         const n = p.node;
         if (e.isComposing && e.type.startsWith("key")) return;
         if (e.type === "submit" || (e.type === "click" && n.nodeName === "A" && !e.ctrlKey && !e.metaKey)) e.preventDefault();
+        // Also in a form with `novalidate`.
+        if (e.type === "submit" && !e.submitter?.formNoValidate && [...n.elements].some(f => f.lyNumber && check(f) === null)) return void n.reportValidity();
         page.event = e;
         fire(+id * 1024 + +k, told(e, n));
         page.event = null;
@@ -254,6 +269,7 @@
         } catch (e) { return "!" + e.message; }
       },
       answer([, text]) { page.answer = text; },
+      valid([, place]) { return typeof fit !== "function" || fit(place) ? "1" : ""; },
       prevent() { if (page.event) page.event.preventDefault(); },
       place() {
         if (!page.watch) globalThis.addEventListener("hashchange", page.watch = () => fire(0, ""));

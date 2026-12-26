@@ -60,10 +60,16 @@ fn __os_full(path str) str {
 	// O_PATH | O_CLOEXEC; the system then tells the name of what the descriptor stands for.
 	fd := __ok(__syscall(2, __name(path), 2621440, 0, 0, 0, 0))
 	if fd < 0 { return "" }
+	s := __os_handle_path(fd)
+	__os_close(fd)
+	return s
+}
+
+// The full path of an open file, or "".
+fn __os_handle_path(fd int) str {
 	link := "/proc/self/fd/${fd}"
 	buf := make([]byte, 4096)
 	n := __ok(__syscall(89, __buf(__addr(link)), __buf(__addr(buf)), 4095, 0, 0, 0))
-	__os_close(fd)
 	if n <= 0 { return "" }
 	return str(buf)[..n]
 }

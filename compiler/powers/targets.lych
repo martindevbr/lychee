@@ -1,0 +1,165 @@
+// The targets of powers in words, and whether the limits of lychee.mod cover them. What this cannot say
+// before the program runs, std/limits says while it does; the two have to mean the same.
+
+import "../load"
+import "../paths"
+
+struct Target {
+	// as it stands behind `allow KIND`, "*" for any
+	text str
+	// nothing of it is computed
+	whole bool
+}
+
+fn _target(how How, text str) Target {
+	whole := !any(bytes(text), b => b > 0 && b < 3)
+	if !whole {
+		k := 0
+		while text[k] == 0 || text[k] > 2 { k += 1 }
+		text = text[..k]
+	}
+	anything := Target{text: "*"}
+	match how {
+		Any { return anything }
+		First { return anything }
+		Path {
+			// Our own, when nothing in it can lead out again.
+			if starts_with(text, _OURS) {
+				if whole && !contains(text, "..") { return Target{} }
+				return anything
+			}
+			text = replace(text, "\\", "/")
+			// Another machine whose name is not known, and a disk of Windows, in whatever directory of it.
+			if !whole && starts_with(text, "//") && !contains(text[2..], "/") { return anything }
+			if !whole && len(text) > 1 && text[1] == ':' && !contains(text, "/") { return Target{text: "${text[..2]}/"} }
+			if whole {
+				// An empty path is none.
+				if text == "" { return Target{} }
+				return Target{text: paths.clean_path(text), whole: true}
+			}
+			if text == "" { return anything }
+			// The directory of what is known.
+			at := find_last(text, "/")
+			if at < 0 { return Target{text: "."} }
+			if at == 0 { return Target{text: "/"} }
+			return Target{text: paths.clean_path(text[..at])}
+		}
+		Name {
+			if !whole || text == "" { return anything }
+			return Target{text: text, whole: true}
+		}
+		Line {
+			program := plain_command(text)
+			if !whole || program == "" { return anything }
+			return Target{text: program, whole: true}
+		}
+		else { return _host(text, whole, how == Url) }
+	}
+}
+
+// The program of a line for the shell that is nothing but a program and words, or "": only then does the
+// line do no more than start it.
+fn plain_command(line str) str {
+	for c in line {
+		if !is_letter(c) && !is_digit(c) && !contains(" ._-/=:,@+", chr(c)) { return "" }
+	}
+	w := split(trim(line), " ")[0]
+	// `@del x` and `git,status`, which cmd.exe takes apart.
+	if starts_with(w, "@") || contains(w, ",") { return "" }
+	// What the shell does itself, also as `del/q`.
+	if contains(w, "=") || contains(["", ".", "cd", "del", "erase", "rd", "rmdir", "md", "mkdir", "copy", "move", "ren", "rename", "type", "dir", "start", "call", "echo", "set", "exec", "eval", "source", "export", "mklink", "for", "if"], lower(split(w, "/")[0])) && !starts_with(w, "/") && !starts_with(w, "./") { return "" }
+	return w
+}
+
+// The host of an address, or of `host:port`.
+fn _host(text str, whole bool, address bool) Target {
+	port := ""
+	if address {
+		at := find(text, "://")
+		if at < 0 { return Target{text: "*"} }
+		scheme := lower(text[..at])
+		text = text[at + 3..]
+		for i, c in text {
+			if c == '/' || c == '?' || c == '#' {
+				text = text[..i]
+				whole = true
+				break
+			}
+		}
+		if scheme == "https" || scheme == "wss" { port = "443" } else if scheme == "http" || scheme == "ws" { port = "80" }
+	}
+	// `user@host`, and whatever else is no name of a host.
+	if any(bytes(text), c => !is_letter(c) && !is_digit(c) && !contains("._-:[]", chr(c))) { return Target{text: "*"} }
+	name := text
+	if !starts_with(text, "[") && contains(text, ":") {
+		at := find(text, ":")
+		name = text[..at]
+		if whole || !address { port = text[at + 1..] }
+	} else if !whole {
+		return Target{text: "*"}
+	}
+	if name == "" { return Target{text: "*"} }
+	if port == "" { return Target{text: lower(name), whole: true} }
+	return Target{text: "${lower(name)}:${port}", whole: true}
+}
+
+// The same without the port that an address has anyway.
+fn _shown(kind int, t Target) str {
+	if kind == NET && (ends_with(t.text, ":443") || ends_with(t.text, ":80")) { return t.text[..find_last(t.text, ":")] }
+	if contains(t.text, " ") { return "\"${t.text}\"" }
+	return t.text
+}
+
+const NO = 0
+const YES = 1
+// it shows when the program runs
+const LATER = 2
+
+// Whether an allowed target covers one. `fold`: names of files are the same in any case, as on Windows.
+fn covers(kind int, allowed str, t Target, fold bool) int {
+	if allowed == "*" { return YES }
+	if t.text == "*" { return LATER }
+	have := t.text
+	if fold {
+		have = lower(have)
+		allowed = lower(allowed)
+	}
+	if kind == READ || kind == WRITE || kind == LOOK || kind == DEVICE {
+		if paths.absolute(have) != paths.absolute(allowed) { return LATER }
+		if inside(have, allowed) {
+			if t.whole { return YES }
+			return LATER
+		}
+		if !t.whole && inside(allowed, have) { return LATER }
+		return NO
+	}
+	if kind == NET {
+		if !contains(allowed, ":") { have = split(have, ":")[0] }
+		if starts_with(allowed, "*.") && ends_with(have, allowed[1..]) && len(have) >= len(allowed) { return YES }
+	}
+	if kind == RUN && fold && ends_with(have, ".exe") && !ends_with(allowed, ".exe") { have = have[..len(have) - 4] }
+	if have == allowed { return YES }
+	return NO
+}
+
+// Whether a path is another one or below it, both as clean_path makes them.
+fn inside(path str, dir str) bool {
+	if dir == "." { return path != ".." && !starts_with(path, "../") }
+	return path == dir || starts_with(path, dir + "/") || (ends_with(dir, "/") && starts_with(path, dir))
+}
+
+// Whether the limits of one subject cover a power of it.
+fn _allowed(limits []load.Limit, kind int, t Target, fold bool) int {
+	best := NO
+	for l in limits {
+		k := kind_of(l.kind)
+		if k != kind && !(kind == LOOK && (k == READ || k == WRITE)) && !(kind == KILL && k == RUN) { continue }
+		if kind == KILL { return YES }
+		for a in l.targets {
+			x := covers(kind, a, t, fold)
+			if x == YES { return YES }
+			if x == LATER { best = LATER }
+		}
+	}
+	return best
+}

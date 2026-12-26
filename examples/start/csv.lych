@@ -16,7 +16,7 @@ fn totals(text str) ![][]str {
 		if len(r) != len(rows[0]) { fail "line ${i + 2}: ${len(r)} fields" }
 		date_parse_iso(r[col["date"]]) catch e { fail "line ${i + 2}: ${e}" }
 		key := r[col["date"]][..7] + "," + r[col["kind"]]
-		sums[key] = dec_add(sums[key] or dec(0), dec_parse(r[col["amount"]])?) // exact, unlike float
+		sums[key] = (sums[key] or 0) + dec_parse(r[col["amount"]])? // exact, unlike float
 	}
 	names := keys(sums)
 	sort_strs(names)

@@ -1,0 +1,71 @@
+// Each file of the library imported alone, by a program that uses the functions that the file has for everybody:
+// the build says the same and gives the same bytes with the library as the compiler carries it (compiler/load/prepared.lych) as
+// from std/. And each module works without the others, on every target.
+//
+//     lychee run tests/tools/std_files_alone.lych target/release/lychee
+import "../../compiler/load"
+import "../../tools/kit.lych"
+import "std/args"
+import "std/fs"
+
+struct Opts { lychee str }
+
+struct Built {
+	said str
+	file str
+}
+
+fn build(lychee str, dir str, target str, vars map[str]str) !Built {
+	out := dir + "/program"
+	if file_exists(out) { delete_file(out)? }
+	r := run_within(120, [lychee, "build", "--target", target, dir + "/program.lych", "-o", out], RunOptions{env: vars})?
+	b := Built{said: "${r.code}\n${r.out}\n${r.err}", file: ""}
+	if file_exists(out) { b.file = read_file(out)? }
+	return b
+}
+
+fn program(name str, src str) str {
+	uses := []
+	for l in lines(src) {
+		if !starts_with(l, "fn ") || starts_with(l, "fn _") { continue }
+		end := find(l, "(")
+		if end > 0 && find(l[..end], "[") < 0 { append(uses, "\tprintln(len([${l[3..end]}]))\n") }
+	}
+	return "import \"std/${name}\"\nfn main() {\n${join(uses, "")}}\n"
+}
+
+fn main() ! {
+	o := args_as[Opts]("std_files_alone LYCHEE")
+	lychee := full_path(o.lychee)?
+	dir := make_temp_dir()?
+	defer { delete_tree(dir) catch _ { } }
+	names := map(filter(list_dir("std")?, n => ends_with(n, ".lych")), n => n[..len(n) - 5])
+	compared := 0
+	ran := 0
+	bad := 0
+	for name in names {
+		write_file(dir + "/program.lych", program(name, read_file("std/${name}.lych")?))?
+		for target in ["linux", "wasm"] {
+			a := build(lychee, dir, target, {"LYCHEE_STD": ""})?
+			b := build(lychee, dir, target, {"LYCHEE_STD": full_path("std")?})?
+			compared += 1
+			if a.file != "" { ran += 1 }
+			if a == b { continue }
+			bad += 1
+			println("DIFFERENT: std/${name} for ${target}\n${a.said[..min(300, len(a.said))]}\n--- from std/:\n${b.said[..min(300, len(b.said))]}")
+		}
+	}
+	// Programs from whole modules use the checked bodies: such a module needs no file that it does not import.
+	for name in append(load.std_modules(), load.std_alone()...) {
+		if name == "std/bmi270" || name == "std/st7789" { continue }
+		write_file(dir + "/program.lych", "import \"${name}\"\nfn main() {\n}\n")?
+		for target in ["windows", "linux", "wasm"] {
+			a := build(lychee, dir, target, {"LYCHEE_STD": full_path("std")?, "LYCHEE_CHECK": "all"})?
+			if a.file != "" { continue }
+			bad += 1
+			println("${name} does not stand alone for ${target}, and load.std_alone or its imports are wrong:\n${a.said[..min(500, len(a.said))]}")
+		}
+	}
+	println("${compared} programs, ${ran} of them built, ${bad} different")
+	if compared < 300 || ran < 60 || bad > 0 { exit(1) }
+}

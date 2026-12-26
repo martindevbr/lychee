@@ -44,9 +44,9 @@ async function drive() {
   same("keys", log().endsWith("Ctrl+Enter,Enter"), true); same("prevent", enter.defaultPrevented + " " + plainEnter.defaultPrevented, "false true");
   // numbers while they are typed, letter by letter
   const letters = (id, text, want) => { const el = $(id); el.focus(); el.select(); type(el, text); same(`${text} typed into ${id}`, el.value + " " + $("numbers").textContent.split("|")[id === "size" ? 1 : 0], want); };
-  letters("int", "-7", "-7 -7"); letters("int", "12", "12 12"); letters("int", "-", "- 12"); $("int").blur(); same("a text that is no number goes when the field is left", $("int").value, "12");
-  letters("int", "5a", "5 5"); $("int").value = ""; $("int").dispatchEvent(new InputEvent("input", { bubbles: true })); same("an empty field", $("int").value + $("numbers").textContent[0], "0"); $("int").blur(); same("left empty", $("int").value, "0");
-  letters("size", "-.5", "-.5 -0.5"); letters("size", "1.", "1. 1.0"); letters("size", "1.25", "1.25 1.25"); letters("size", "2e", "2e 2.0"); letters("size", "2e3", "2e3 2000.0"); $("size").blur(); same("a number after its field is left", $("size").value, "2000.0");
+  letters("int", "-7", "-7 -7"); letters("int", "12", "12 12"); letters("int", "-", "- 0"); $("int").blur(); same("a text that is no number stays, marked", $("int").value + $("int").ariaInvalid, "-true");
+  letters("int", "5a", "5a 0"); $("int").value = ""; $("int").dispatchEvent(new InputEvent("input", { bubbles: true })); same("an empty field", $("int").value + $("numbers").textContent[0], "0"); $("int").blur(); same("left empty", $("int").value, "0");
+  letters("size", "-.5", "-.5 -0.5"); letters("size", "1.", "1. 1.0"); letters("size", "1.25", "1.25 1.25"); letters("size", "2e", "2e 0.0"); letters("size", "2e3", "2e3 2000.0"); $("size").blur(); same("a number after its field is left", $("size").value, "2000.0");
   $("num").focus(); for (const v of ["", "-7"]) { $("num").value = v; $("num").dispatchEvent(new InputEvent("input", { bubbles: true })); } same("type=number", $("num").value + " " + $("numbers").textContent.split("|")[0], "-7 -7");
   // radio buttons, signs with a name, a select that had a value which is no option
   same("radio at the start", $("ra").checked + " " + $("rb").checked + " " + $("ra").value + $("rb").value, "false true ab");

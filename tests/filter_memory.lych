@@ -1,0 +1,25 @@
+// `xs = filter(xs, f)` in the list itself (std/prelude_sort.lych, __filter_own): few elements do not keep the memory of many.
+import "std/proc"
+
+test "a long list filtered down to three elements lets its memory go" {
+	if (env("FILTERS_LISTS") or "") != "" {
+		// Started by the lines below.
+		all := []
+		for i in 0..200 {
+			xs := []
+			for k in 0..100000 { append(xs, k) }
+			xs = filter(xs, x => x < 3)
+			append(all, xs)
+		}
+		sleep(20000)
+		assert len(all) == 200
+		return
+	}
+	// Under the interpreter a program has no file of its own.
+	if (env("LYCHEE_INTERP") or "") != "" { return }
+	p := proc_start([exe_path()], RunOptions{env: {"FILTERS_LISTS": "1"}})?
+	sleep(1500)
+	used := proc_use(p).memory / 1048576
+	proc_stop(p, 0)
+	assert used > 0 && used < 60
+}

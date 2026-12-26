@@ -54,21 +54,6 @@ fn fill(l Lower, p int, first int, parts []tree.TE) {
 	truncate(l.temps, mark)
 }
 
-// The layouts text with the type id of each name after its `S` or `E`.
-fn layouts(l Lower, text str) str {
-	lines := []
-	for line in split(text, "\n") {
-		eq := find(line, "=")
-		if eq < 0 {
-			append(lines, line)
-		} else {
-			tid := l.cx.tids[line[..eq]] or 0
-			append(lines, "${line[..eq + 2]}${tid}${line[eq + 2..]}")
-		}
-	}
-	return join(lines, "\n")
-}
-
 // Evaluates an expression. A counted result is an owned reference.
 fn lw_expr(l Lower, e tree.TE) int {
 	match e.k {

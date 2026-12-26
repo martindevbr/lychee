@@ -9,6 +9,7 @@ import "../interp"
 import "../load"
 import "../lower"
 import "../native"
+import "../proved"
 import "../paths"
 import "../riscv"
 import "../server"
@@ -83,6 +84,8 @@ struct LycJob {
 	gave ?Heard
 	// takes the errors and the files of the program, in place of the terminal
 	heard ?Heard
+	// what `run --only` allows
+	only []load.Limit
 }
 
 struct Heard {
@@ -97,12 +100,24 @@ struct Held {
 	checked []lower.Cx
 	made []back.Prog
 	code []native.Gen
+	// the program was compiled with limits
+	limited bool
+}
+
+// The same job once more, with something added to its mode.
+fn again(job LycJob, more int) LycJob {
+	kept := job.kept
+	// The library is another one then, so what was read of it for other programs does not fit.
+	if more != load.PACKAGE { kept = {} }
+	return LycJob{mode: job.mode + more, json: job.json, many: job.many, tests: job.tests, kept: kept, last: job.last, lines: job.lines, library: job.library, gave: job.gave, heard: job.heard, only: job.only}
 }
 
 // Loads and checks a program and gathers what the back end needs to know about it. Reports
 // its errors on standard error and returns none when it has any.
 fn front(path str, job LycJob, clock Clock) ?lower.Cx {
 	mode := job.mode
+	limits := limits_for(path, job) or return none
+	if h := job.last { h.limited = len(limits) > 0 }
 	r := load.load_kept(path, mode, std(), job.kept)
 	if h := job.last { append(h.loaded, r) }
 	step(clock, "load")
@@ -122,13 +137,21 @@ fn front(path str, job LycJob, clock Clock) ?lower.Cx {
 			}
 		}
 		load.prepare(r.prog, mode, false)
-		r.prog.errors_only = std() == "" && load.errors_only(r.prog, mode)
+		proved.mark(r.prog, mode)
+		r.prog.errors_only = std() == "" && len(limits) == 0 && load.errors_only(r.prog, mode)
 		out := check.check(r.prog)
 		if h := job.last { append(h.outs, out) }
 		if h := job.heard { append(h.files, keys(r.prog.embeds)...) }
 		step(clock, "check")
 		diags = out.diags
-		if mode & load.PACKAGE == 0 && load.needs_package(path, r.prog, diags) { return front(path, LycJob{mode: mode + load.PACKAGE, json: job.json, many: job.many, tests: job.tests, kept: job.kept, last: job.last, heard: job.heard, library: job.library, gave: job.gave}, clock) }
+		if mode & load.PACKAGE == 0 && load.needs_package(path, r.prog, diags) { return front(path, again(job, load.PACKAGE), clock) }
+		if len(diags) == 0 {
+			if mode & load.LIMIT != 0 { bind_limits(r.prog, out.prog, limits, mode) } else if len(limits) > 0 {
+				b := limit_bounds(r.prog, out.prog, limits, mode)
+				if b.again { return front(path, again(job, load.LIMIT), clock) }
+				diags = b.diags
+			}
+		}
 		if len(diags) == 0 {
 			if o := job.tests {
 				if o.coverage { cover(r.prog, out.prog) }
@@ -153,7 +176,7 @@ fn front(path str, job LycJob, clock Clock) ?lower.Cx {
 			}
 			if h := job.last { append(h.checked, cx) }
 			// Only now is it known that the program needs the C library.
-			if len(diags) == 0 && mode & load.LINUX != 0 && mode & (load.CLIB + load.MAC) == 0 && cx.outside { return front(path, LycJob{mode: mode + load.CLIB, json: job.json, many: job.many, tests: job.tests, last: job.last, lines: job.lines}, clock) }
+			if len(diags) == 0 && mode & load.LINUX != 0 && mode & (load.CLIB + load.MAC) == 0 && cx.outside { return front(path, again(job, load.CLIB), clock) }
 			cx.clib = mode & load.CLIB != 0
 			if mode & load.LIB != 0 {
 				cx.library = library_of(r.prog, path, job.library)
@@ -183,7 +206,9 @@ fn compile(path str, job LycJob) ?[]byte {
 			return module
 		}
 		if job.mode & load.ARM != 0 {
-			g := arm64.generate(arm64.prepare(cx, funcs), false)
+			p := arm64.prepare(cx, funcs)
+			proved.fill(p, false)
+			g := arm64.generate(p, false)
 			step(clock, "opt, alloc and emit")
 			if job.mode & load.MAC != 0 {
 				made := arm64.mo_file(g.out)
@@ -194,6 +219,7 @@ fn compile(path str, job LycJob) ?[]byte {
 			return arm64.build(g.out)
 		}
 		p := back.optimize(cx, funcs, linux)
+		proved.fill(p, false)
 		step(clock, "opt")
 		g := x64.generate(p, false)
 		if h := job.last {
@@ -310,6 +336,8 @@ struct Args {
 	tests bool
 	// the file and what follows it
 	rest []str
+	// of `run --only`
+	only []load.Limit
 }
 
 // Options stand right after the command: after the file, a word belongs to the program run. No program runs with
@@ -375,7 +403,7 @@ fn lyc_job(o Args, mode int) LycJob {
 	if o.wasm { mode += load.WASM }
 	if o.chip { mode += load.CHIP }
 	if o.s3 { mode += load.S3 }
-	return LycJob{mode: mode, json: o.json}
+	return LycJob{mode: mode, json: o.json, only: o.only}
 }
 
 // The name of the executable of a source file: another extension, or none for Linux.
@@ -485,26 +513,6 @@ fn shell_quote(s str) str {
 	return "'${replace(s, "'", "'\\''")}'"
 }
 
-// Runs what compile made, as run_exe does.
-fn run_bytes(o Args, bytes []byte, args []str, vars map[str]str, source str) int {
-	if !o.wasm { return run_exe(bytes, args, o.linux, vars, source, 0) }
-	return run_wasm(bytes, args) catch e {
-		error(e)
-		return 1
-	}
-}
-
-fn summary(o Args, path str) int {
-	s := server.SmState{}
-	text := server.summary(s, path)
-	if len(s.diags) == 0 {
-		print(text)
-		return 0
-	}
-	lyc_report(s.diags, o.json)
-	return 1
-}
-
 // The exit code of the command.
 fn lyc_main(o Args) int {
 	if o.cmd == "version" || o.cmd == "--version" {
@@ -539,10 +547,11 @@ fn lyc_main(o Args) int {
 	if o.cmd == "fmt" { return fm_command(o.rest, o.json) }
 	if o.cmd == "upgrade" { return up_command(o.rest) }
 	if o.cmd == "wire" { return wire_command(o) }
+	if o.cmd == "can" { return can_command(o) }
 	if o.cmd == "flash" { return flash_command(o) }
 	if o.cmd == "monitor" { return monitor_command(o.rest) }
 	if o.cmd == "new" { return nw_command(o.rest) }
-	if o.cmd == "add" || o.cmd == "get" { return load.command(o.cmd, o.rest) }
+	if o.cmd == "add" || o.cmd == "get" { return load.command(o.cmd, o.rest, package_look()) }
 	if !contains(["build", "run", "dev", "replay", "profile", "test", "check", "summary", "dump", "ir", "opt", "homes", "code", "map"], o.cmd) {
 		print_err("${usage()}\n")
 		if o.cmd == "" || o.cmd == "help" || o.cmd == "--help" { return 0 }
@@ -555,6 +564,7 @@ fn lyc_main(o Args) int {
 	if o.cmd == "profile" { return profile(o) }
 	if o.cmd == "replay" { return replay(o) }
 	if o.cmd == "dev" { return dev_command(o) }
+	if o.cmd == "run" && o.rest[0] == "--only" && !run_only(o) { return 1 }
 	if o.rest[0] == "--record" && (o.cmd == "run" || o.cmd == "test") { return rc_run(o) }
 	path := o.rest[0]
 	if o.android && (o.cmd == "run" || o.cmd == "test") {
@@ -563,15 +573,7 @@ fn lyc_main(o Args) int {
 	}
 	if o.cmd == "summary" { return summary(o, path) }
 	if o.cmd == "build" { return build(o) }
-	if o.cmd == "run" {
-		words := program_args(o.rest)
-		if o.chip { return chip(path, lyc_job(o, load.BUILD), "", words) }
-		if interpreted(o) { return interpret(path, lyc_job(o, load.BUILD), words) }
-		job := lyc_job(o, load.BUILD)
-		job.last = Held{}
-		if bytes := compile(path, job) { exit(run_bytes(o, bytes, words, {}, path)) }
-		return 1
-	}
+	if o.cmd == "run" { return run_command(o, path) }
 	// A program that the interpreter runs has started itself again: these are its arguments.
 	if o.cmd == "test" && interpreted(o) && env("LYCHEE_SELF") != none {
 		job := lyc_job(o, load.TEST)

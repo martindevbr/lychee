@@ -1,0 +1,108 @@
+// `T{...e, name: value}`: the fields that e has with the same name and type, and nothing copied that is counted.
+struct Entry {
+	id int
+	room int
+	title str
+	tags []str
+	user ?int
+}
+
+enum Status {
+	Asked
+	Done(str)
+}
+
+struct Shown {
+	id int
+	title str
+	tags []str
+	user ?int
+	status Status
+	mine bool
+	names map[str]int
+}
+
+struct Pair[T] {
+	a T
+	b []int
+}
+
+struct Node {
+	name str
+	under []Node
+	next ?Node
+}
+
+fn made(n int) Entry { return Entry{id: n, title: "title ${n}", tags: ["tag ${n}"], user: n} }
+
+fn count(calls []int) Entry {
+	append(calls, 1)
+	return made(len(calls))
+}
+
+fn change(e Entry) Status {
+	e.id += 100
+	e.title = "changed ${e.id}"
+	e.tags = []
+	return Done(e.title)
+}
+
+fn status(n int) !Status {
+	if n > 1 { fail "no status ${n}" }
+	return Asked
+}
+
+fn shown(n int) !Shown { return Shown{...made(n), status: status(n)?, mine: true} }
+
+test "fields come from a variable, and what is written wins" {
+	e := made(7)
+	s := Shown{...e, title: "mine", status: Done("x"), mine: true}
+	assert s == Shown{id: 7, title: "mine", tags: ["tag 7"], user: 7, status: Done("x"), mine: true}
+	append(e.tags, "more")
+	assert s.tags == ["tag 7", "more"]
+	copy := Entry{...e, id: 8}
+	assert copy.id == 8 && e.id == 7 && copy.title == e.title
+}
+
+test "the value runs once, before the others" {
+	calls := []
+	s := Shown{...count(calls), status: Done("${len(calls)}")}
+	assert len(calls) == 1 && s.status == Done("1") && s.title == "title 1"
+}
+
+test "its fields are read before the others run" {
+	e := made(1)
+	a := Shown{...e, status: change(e)}
+	assert a.id == 1 && a.title == "title 1" && a.tags == ["tag 1"] && a.status == Done("changed 101")
+	list := [made(2)]
+	b := Shown{...list[0], status: change(list[0])}
+	assert b.id == 2 && b.title == "title 2" && b.tags == ["tag 2"] && list[0].id == 102
+}
+
+test "a failure in the middle frees what is begun" {
+	assert (shown(1)?).title == "title 1"
+	for i in 2..50 {
+		shown(i) catch e {
+			assert e == "no status ${i}"
+			continue
+		}
+		assert false
+	}
+}
+
+test "generic structs, structs in themselves, literals and lists" {
+	p := Pair{a: "text", b: [1]}
+	assert Pair{...p, a: "other"}.b == [1]
+	assert Pair[str]{...p, b: []}.a == "text"
+	n := Node{name: "a", under: [Node{name: "b"}]}
+	m := Node{...n.under[0], next: n}
+	assert m.name == "b" && (m.next or m).under[0].name == "b"
+	n = Node{...n, next: Node{...n}}
+	before := n.next or m
+	assert before.name == "a" && before.next == none
+	all := map([1, 2, 3], i => Shown{
+		...made(i),
+		status: Asked,
+	})
+	assert map(all, s => s.title) == ["title 1", "title 2", "title 3"]
+}

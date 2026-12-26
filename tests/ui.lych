@@ -113,13 +113,13 @@ test "a number that is being typed" {
 		}
 	}
 	type(1, "-")
-	assert s.count == 5
+	assert s.count == 0
 	type(1, "-7")
 	assert s.count == -7
 	type(3, "-.5")
 	assert s.size == -0.5
 	type(3, "1e")
-	assert s.size == -0.5
+	assert s.size == 0.0
 	assert text(h) == "<input value=\"5\"><input type=\"number\" step=\"any\" value=\"1.5\">"
 }
 
@@ -138,4 +138,12 @@ test "attributes that say true and false" {
 test "a name of the program wins" {
 	when := (a int) => a + 1
 	assert when(1) == 2
+}
+
+test "an html in a value of an html may have several lines" {
+	names := ["Ann", "Bob"]
+	seen := html("<div>${when(true, html("<ul>
+		${map(names, n => html("<li>
+			${n}</li>"))}</ul>"))}</div>")
+	assert text(seen) == "<div><ul> <li> Ann</li><li> Bob</li></ul></div>"
 }

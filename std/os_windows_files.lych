@@ -172,9 +172,18 @@ fn __os_full(path str) str {
 	// FILE_FLAG_BACKUP_SEMANTICS opens directories too.
 	h := __create_file(__wide_name(path), 0, 7, 0, 3, 33554432, 0)
 	if h == -1 { return "" }
-	buf := make([]byte, 65536)
-	n := __final_path(h, buf, 32768, 0)
+	s := __path_of(h, 0)
 	__close_handle(h)
+	return s
+}
+
+// The full path of an open file, with links resolved, or "". Short names (`PROGRA~1`) stay as they were given:
+// FILE_NAME_OPENED does not look up each part again.
+fn __os_handle_path(h int) str { return __path_of(h, 8) }
+
+fn __path_of(h int, flags int) str {
+	buf := make([]byte, 65536)
+	n := __final_path(h, buf, 32768, flags)
 	if n <= 0 || n >= 32768 { return "" }
 	s := __from_utf16(__buf(__addr(buf)), n)
 	if starts_with(s, "\\\\?\\") && !starts_with(s, "\\\\?\\UNC") { return s[4..] }

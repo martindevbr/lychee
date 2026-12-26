@@ -372,7 +372,7 @@ fn package_file(l Loader, path str, from str, pos int) str {
 		if root != "" {
 			pk.project = load_project(root) catch e {
 				pk.read = false
-				diag(l, from, pos, "E002", e, "fix lychee.mod")
+				append(l.diags, project_diag(root, e))
 				return ""
 			}
 		}
@@ -381,59 +381,6 @@ fn package_file(l Loader, path str, from str, pos int) str {
 	r := resolve(pk.project, pk.cache, path, pk.verified)
 	if r.file == "" { diag(l, from, pos, "E002", r.msg, r.fix) }
 	return r.file
-}
-
-fn escape_source(s str) str {
-	return replace(replace(replace(replace(s, "\\", "\\\\"), "\"", "\\\""), "$", "\\$"), "\n", " ")
-}
-
-// The process entry function as Lychee source, and __cleanups, which lets go of the state
-// that libraries keep between calls; "" with l.diags set on an error.
-fn ld_entry(l Loader, mode int) str {
-	s := entry_main(l, mode)
-	if s == "" { return "" }
-	return s + cleanups(l.prog)
-}
-
-// The function that calls all __cleanup_ functions. That for cycles comes last: the others let go
-// of values.
-fn cleanups(prog check.Program) str {
-	s := "fn __cleanups() {\n"
-	for f in prog.funcs {
-		if starts_with(f.name, "__cleanup_") && f.name != "__cleanup_cycles" { s = "${s}\t${f.name}()\n" }
-	}
-	return "${s}\t__cleanup_cycles()\n}\n"
-}
-
-fn entry_main(l Loader, mode int) str {
-	if mode == TEST {
-		s := "fn __entry() {\n\t__os_guard(true)\n\t__memcheck = 1\n\tfailed := 0\n"
-		for i, name in l.tests { s = "${s}\t__test_${i}() catch e {\n\t\tfailed += 1\n\t\tprintln(\"FAIL ${escape_source(name)}: \${e}\")\n\t}\n" }
-		// Library state kept between calls is let go before counting.
-		s = "${s}\t__cleanups()\n"
-		// Objects still alive after every test has returned were never released, in this
-		// thread or in the threads the tests started.
-		s = "${s}\tleaked := live_objects() + __thread_leaks()\n\tif leaked != 0 && __memcheck & 8 == 0 { println(\"leaked: \${leaked} objects\") }\n"
-		s = "${s}\tprintln(\"tests: \${${len(l.tests)} - failed} passed, \${failed} failed\")\n"
-		return "${s}\tif failed > 0 { exit(1) }\n\texit(0)\n}\n"
-	}
-	// A page (std/ui) stays when main is over, for its events; `exit` ends it.
-	over := "exit(0)"
-	if l.target.js && mode == BUILD && any(l.prog.funcs, f => f.name == "__ui_page") { over = "flush()" }
-	for f in l.prog.funcs {
-		if f.name == "main" {
-			if len(f.params) > 0 || f.ret != syntax.TyVoid {
-				diag(l, l.prog.files[f.file], f.pos, "E040", "main takes no parameters and returns nothing", "write `fn main() { ... }` or `fn main() ! { ... }`")
-				return ""
-			}
-			if f.fallible { return "fn __entry() {\n\t__os_guard(true)\n\tmain() catch e {\n\t\t__eprint(\"error: \${e}\\n\")\n\t\texit(1)\n\t}\n\t${over}\n}\n" }
-			return "fn __entry() {\n\t__os_guard(true)\n\tmain()\n\t${over}\n}\n"
-		}
-	}
-	// A file of functions for other files to import can be checked without a main.
-	if mode == CHECK { return "fn __entry() {\n\texit(0)\n}\n" }
-	diag(l, l.prog.files[l.main_file], tree.pos(1, 1), "E040", "missing `fn main()`", "add `fn main() { ... }`, or use `lychee test` to run only the tests")
-	return ""
 }
 
 // The loader with the prelude and the operating system layer added.
@@ -445,7 +392,7 @@ fn start_with(std_dir str, mode int, ide ?Ide, kept map[str]Parse) Loader {
 	prog := check.Program{funcs: [], structs: [], enums: [], const_names: [], const_vals: [], const_files: [], global_names: [], global_tys: [], files: [], trusted: [], parses: [], scopes: [], exports: [], homes: {}, packages: [], programs: [], package_of: {}, embeds: {}, library: (n, type) => module_with(std_dir, of(mode).js, n, type)}
 	prog.check_all = mode & ALL != 0 || (env("LYCHEE_CHECK") or "") == "all"
 	l := Loader{prog: prog, mode: mode, seen: [], tests: [], core: {}, std_dir: std_dir, target: of(mode), diags: [], links: [], user_ids: {}, dirs: {}, pkg: Pkg{}, ide: ide, kept: kept, given: {}, given_names: {}, short: {}}
-	if std_dir == "" && ide == none && !prog.check_all {
+	if std_dir == "" && !prog.check_all {
 		l.prepared = prepared(mode)
 		if p := l.prepared { prog.ready = p.r }
 	}
@@ -541,6 +488,21 @@ fn load_source(path str, src str, mode int, std_dir str) Loaded {
 // given, as load_source does.
 fn load_source_in(path str, src str, mode int, std_dir str, cache str) Loaded {
 	return load_source_kept(path, src, mode, std_dir, cache, {})
+}
+
+// Loads a file of a package as part of a project, whose lock says which other packages it gets.
+fn load_for(path str, mode int, std_dir str, p Project, cache str, kept map[str]Parse) Loaded {
+	l := start_with(std_dir, mode, none, kept)
+	l.pkg.read = true
+	l.pkg.project = p
+	l.pkg.cache = cache
+	if len(l.diags) > 0 { return Loaded{prog: l.prog, diags: l.diags} }
+	src := ld_read(path) catch e {
+		append(l.prog.files, path)
+		diag(l, path, tree.pos(1, 1), "E002", "cannot read file: ${e}", "")
+		return Loaded{prog: l.prog, diags: l.diags}
+	}
+	return ld_main(l, path, src, mode)
 }
 
 // The same for one of several programs, which share the parses of the library in `kept`.

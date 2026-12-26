@@ -1,0 +1,472 @@
+// What a program can reach, found by following its calls backwards from the doors of doors.lych. Every
+// function gets the list of what it leads to, with the targets as far as they are known: a constant, a
+// constant beginning, one of its own parameters, or nothing. A call puts its arguments in the place of the
+// parameters. A function used as a value counts for the function that names it, wherever it is called.
+
+import "../tree"
+
+// One way out of the program, as one function sees it.
+struct Power {
+	kind int
+	how How
+	// a text in which _HOLE and a byte stand for a parameter, and which _DARK ends where nothing more is known
+	target str
+	// a bit for each package on the way
+	packages int
+	// the function that has it, where that goes on, and what comes next
+	at int
+	pos int
+	next ?Power
+}
+
+// A call, or a function used as a value.
+struct _Site {
+	from int
+	to int
+	args []tree.TE
+	pos int
+	// the values that a function literal keeps
+	kept []tree.TE
+	value bool
+}
+
+struct _Fn {
+	params int
+	closure bool
+	// what each local is set to, and whether something else sets it too
+	sets map[int][]tree.TE
+	dark map[int]bool
+	busy []int
+}
+
+struct Look {
+	prog tree.TProg
+	index map[str]int
+	doors map[str][]Door
+	fields map[str][]Door
+	// per file: the bit of its package, 0 for the program and the library
+	bits []int
+	funcs []_Fn
+	// the calls that lead to a function
+	callers [][]_Site
+	powers [][]Power
+	seen map[str]bool
+	counts map[str]int
+	work []Power
+	now int
+	// somebody else than std/http makes an Upload, whose path is any path then
+	uploads bool
+}
+
+const _HOLE = "\x01"
+const _DARK = "\x02"
+// a kept value of a function literal, as a parameter
+const _KEPT = 100
+const _MOST = 40
+// a directory of make_temp_dir, or a file that std/http made of an upload: the program's own
+const _OURS = "\x03"
+
+// bits: per file of the program the bit of the package that it belongs to.
+fn look(prog tree.TProg, bits []int) Look {
+	n := len(prog.funcs)
+	c := Look{prog: prog, index: {}, doors: doors(), fields: fields(), bits: bits, funcs: [], callers: [], powers: [], seen: {}, counts: {}, work: []}
+	for i, f in prog.funcs {
+		c.index[f.name] = i
+		append(c.funcs, _Fn{params: len(f.params), closure: len(f.params) > 0 && f.params[0] == "__env", sets: {}, dark: {}, busy: []})
+		append(c.callers, [])
+		append(c.powers, [])
+	}
+	library := own()
+	for i, f in prog.funcs {
+		if prog.trusted[f.file] && (has(c.doors, f.name) || contains(library, f.name)) { continue }
+		c.now = i
+		tree.walk(c, f.body, _stmt, _expr)
+	}
+	for i, f in prog.funcs {
+		c.now = i
+		if f.is_ext && !prog.trusted[f.file] { _add(c, Power{kind: LIB, how: Name, target: f.dll, at: i, pos: f.pos}) }
+		if prog.trusted[f.file] && contains(library, f.name) { _add(c, Power{kind: OWN, how: Any, target: _DARK, at: i, pos: f.pos}) }
+		if !prog.trusted[f.file] || !has(c.doors, f.name) { continue }
+		for d in c.doors[f.name] {
+			target := _DARK
+			if d.how != Any { target = _hole(d.arg) }
+			if d.how == Host { target += ":" + _hole(d.arg + 1) }
+			if d.fixed != "" { target = d.fixed }
+			_add(c, Power{kind: d.kind, how: d.how, target: target, at: i, pos: f.pos})
+		}
+	}
+	// The fields need the locals of their functions, and those are known only now.
+	for i, f in prog.funcs {
+		c.now = i
+		closed := prog.trusted[f.file] && (has(c.doors, f.name) || contains(library, f.name))
+		if !closed { tree.walk(c, f.body, _field_stmt, _field_expr) }
+	}
+	// First come, first served: so the way that is kept is the shortest.
+	k := 0
+	while k < len(c.work) {
+		p := c.work[k]
+		k += 1
+		for s in c.callers[p.at] {
+			for t in _through(c, p, s) { _add(c, Power{kind: p.kind, how: t.how, target: t.text, packages: p.packages, at: s.from, pos: s.pos, next: p}) }
+		}
+	}
+	return c
+}
+
+fn _hole(i int) str { return _HOLE + chr(33 + i) }
+
+fn _add(c Look, p Power) {
+	f := c.prog.funcs[p.at]
+	p.packages = p.packages | c.bits[f.file]
+	many := "${p.at} ${p.kind} ${p.packages}"
+	if (c.counts[many] or 0) >= _MOST {
+		p.target = _DARK
+		p.how = Any
+	}
+	if p.target == _DARK { p.how = Any }
+	key := "${many} ${p.how} ${p.target}"
+	if has(c.seen, key) { return }
+	c.seen[key] = true
+	c.counts[many] = (c.counts[many] or 0) + 1
+	append(c.powers[p.at], p)
+	append(c.work, p)
+}
+
+// ---- reading the functions ----
+
+fn _site(c Look, name str, args []tree.TE, kept []tree.TE, pos int, value bool) {
+	to := c.index[name] or -1
+	if to < 0 { return }
+	// A test function and the entry have no places.
+	if pos == 0 { pos = c.prog.funcs[c.now].pos }
+	append(c.callers[to], _Site{from: c.now, to: to, args: args, pos: pos, kept: kept, value: value})
+}
+
+fn _expr(c Look, e tree.TE) {
+	match e.k {
+		TeCall(n, xs) { _site(c, n, xs, [], e.pos, false) }
+		TeFuncRef(n) { _site(c, n, [], [], e.pos, true) }
+		TeClosure(n, _, kept) { _site(c, n, [], kept, e.pos, true) }
+		TeCatch(_, _, slot, _) { c.funcs[c.now].dark[slot] = true }
+		TeStruct(n, _, _, _) {
+			if n == "Upload" && _made(c) { c.uploads = true }
+		}
+		else { }
+	}
+}
+
+// Whether the function is the program's, or one that the compiler or a call made of a generic one: such a
+// function fills in structs with whatever comes, as json_decode does.
+fn _made(c Look) bool {
+	f := c.prog.funcs[c.now]
+	return !c.prog.trusted[f.file] || contains(f.name, "[")
+}
+
+fn _set(c Look, slot int, e tree.TE) {
+	f := c.funcs[c.now]
+	if !has(f.sets, slot) { f.sets[slot] = [] }
+	append(f.sets[slot], e)
+}
+
+fn _stmt(c Look, s tree.TS) {
+	dark := c.funcs[c.now].dark
+	match s.k {
+		TsLet(_, e, slot) { _set(c, slot, e) }
+		TsAssign(to, e) {
+			slot := tree.local(to)
+			if slot >= 0 { _set(c, slot, e) }
+			// `xs[0] = "sh"`: the list is not what it was.
+			match to.k {
+				TeIndex(xs, _) {
+					if tree.local(xs) >= 0 { dark[tree.local(xs)] = true }
+				}
+				TeField(x, name, _) {
+					if name == "path" && _made(c) && tree.tt_show(c.prog.types, x.ty) == "Upload" { c.uploads = true }
+				}
+				else { }
+			}
+		}
+		TsIfLet(_, slot, _, _, _) { dark[slot] = true }
+		TsForRange(_, slot, _, _, _, _) { dark[slot] = true }
+		TsForEach(_, _, xs, slots, _) {
+			dark[slots[0]] = true
+			all := _elements(xs)
+			if len(all) == 0 { dark[slots[1]] = true }
+			for x in all { _set(c, slots[1], x) }
+		}
+		TsMatch(_, arms, _, _, slot) {
+			dark[slot] = true
+			for a in arms {
+				for x in a.slots { dark[x] = true }
+			}
+		}
+		else { }
+	}
+}
+
+// The elements of a short list that is written out.
+fn _elements(e tree.TE) []tree.TE {
+	match e.k {
+		TeList(xs) {
+			if len(xs) <= 8 { return xs }
+		}
+		TeTable(xs) {
+			if len(xs) <= 8 { return xs }
+		}
+		else { }
+	}
+	return []
+}
+
+// Whether the program itself calls a function, or a generic one of the library that does: json_decode[T].
+fn _asked(c Look, fn_at int, seen map[int]bool) bool {
+	if !c.prog.trusted[c.prog.funcs[fn_at].file] { return true }
+	if has(seen, fn_at) || !contains(c.prog.funcs[fn_at].name, "[") { return false }
+	seen[fn_at] = true
+	return any(c.callers[fn_at], s => _asked(c, s.from, seen))
+}
+
+fn _field(c Look, name str, field str, e tree.TE, pos int) {
+	for d in (c.fields["${name}.${field}"] or []) {
+		for v in _eval(c, c.now, e) {
+			if v == "" || (!_made(c) && (v == _DARK || ends_with(v, _DARK))) { continue }
+			// What a provider says of its own places, which docs/CAPABILITIES.md names as not shown.
+			if name == "OauthPlaces" && v == _DARK && !_asked(c, c.now, {}) { continue }
+			_add(c, Power{kind: d.kind, how: d.how, target: v, at: c.now, pos: pos})
+		}
+	}
+}
+
+fn _field_expr(c Look, e tree.TE) {
+	match e.k {
+		TeStruct(n, names, _, xs) {
+			for i, x in xs { _field(c, n, names[i], x, e.pos) }
+		}
+		TeCall(n, xs) {
+			if n != "__os_open" || len(xs) != 2 { return }
+			modes := _eval(c, c.now, xs[1])
+			for v in _eval(c, c.now, xs[0]) {
+				for kind in [READ, WRITE] {
+					// 0 reads, 1 and 2 write.
+					if kind == WRITE && modes == ["0"] || kind == READ && !contains(modes, "0") && !any(modes, m => contains(m, _HOLE) || contains(m, _DARK)) { continue }
+					_add(c, Power{kind: kind, how: Path, target: v, at: c.now, pos: e.pos})
+				}
+			}
+		}
+		else { }
+	}
+}
+
+fn _field_stmt(c Look, s tree.TS) {
+	match s.k {
+		TsAssign(to, e) {
+			match to.k {
+				TeField(x, name, _) { _field(c, tree.tt_show(c.prog.types, x.ty), name, e, s.pos) }
+				else { }
+			}
+		}
+		else { }
+	}
+}
+
+// ---- what is known of a value ----
+
+struct _Known { how How  text str }
+
+// A power of a function as the one that calls it at this place has it.
+fn _through(c Look, p Power, s _Site) []_Known {
+	texts := [""]
+	how := p.how
+	i := 0
+	while i < len(p.target) {
+		b := p.target[i]
+		if b != 1 {
+			end := i + 1
+			while end < len(p.target) && p.target[end] != 1 { end += 1 }
+			texts = _cat(texts, [p.target[i..end]])
+			i = end
+			continue
+		}
+		hole := int(p.target[i + 1]) - 33
+		i += 2
+		var values []str = [_DARK]
+		if hole >= _KEPT {
+			if hole - _KEPT < len(s.kept) { values = _eval(c, s.from, s.kept[hole - _KEPT]) }
+		} else if !s.value && hole < len(s.args) {
+			if how == First { return _head(c, s.from, s.args[hole], 0) }
+			values = _eval(c, s.from, s.args[hole])
+		}
+		texts = _cat(texts, values)
+	}
+	return map(texts, t => _Known{how: how, text: t})
+}
+
+// Each text of the first list with each of the second behind it.
+fn _cat(a []str, b []str) []str {
+	out := make([]str, 0)
+	for x in a {
+		if ends_with(x, _DARK) {
+			if !contains(out, x) { append(out, x) }
+			continue
+		}
+		for y in b {
+			if !contains(out, x + y) { append(out, x + y) }
+		}
+	}
+	for x in out {
+		if len(out) > 8 || len(x) > 300 { return [_DARK] }
+	}
+	return out
+}
+
+fn _cats(c Look, f int, xs []tree.TE) []str {
+	out := [""]
+	for x in xs { out = _cat(out, _eval(c, f, x)) }
+	return out
+}
+
+struct _Uses {
+	slot int
+	all int
+	fine int
+	c Look
+}
+
+// Whether a list keeps its first element: every use of the local is one that reads it, starts a program with it or
+// adds at its end. Another name for the list, a call that gets it, a closure: each could change it.
+fn _steady(c Look, f int, slot int) bool {
+	u := _Uses{slot: slot, c: c}
+	tree.walk(u, c.prog.funcs[f].body, (u, s) => {
+		match s.k {
+			TsForEach(_, _, xs, _, _) {
+				if tree.local(xs) == u.slot { u.fine += 1 }
+			}
+			TsExpr(e) {
+				match e.k {
+					TeCall(n, xs) {
+						if (starts_with(n, "__put") || starts_with(n, "__append")) && len(xs) > 0 && tree.local(xs[0]) == u.slot { u.fine += 1 }
+					}
+					else { }
+				}
+			}
+			else { }
+		}
+	}, (u, e) => {
+		match e.k {
+			TeLocal(x) {
+				if x == u.slot { u.all += 1 }
+			}
+			TeLen(x) {
+				if tree.local(x) == u.slot { u.fine += 1 }
+			}
+			TeIndex(x, _) {
+				if tree.local(x) == u.slot { u.fine += 1 }
+			}
+			TeCall(n, xs) {
+				if len(xs) == 0 || tree.local(xs[0]) != u.slot { return }
+				if n == "__show" || n == "__has_text" || n == "join[str]" || any(u.c.doors[n] or [], d => d.how == First) { u.fine += 1 }
+			}
+			else { }
+		}
+	})
+	return u.all == u.fine
+}
+
+// What the first element of a list can be.
+fn _head(c Look, f int, e tree.TE, depth int) []_Known {
+	var none_known []_Known = [_Known{how: Any, text: _DARK}]
+	if depth > 8 { return none_known }
+	match e.k {
+		TeList(xs) {
+			if len(xs) > 0 { return map(_eval(c, f, xs[0]), t => _Known{how: Name, text: t}) }
+		}
+		TeTable(xs) {
+			if len(xs) > 0 { return map(_eval(c, f, xs[0]), t => _Known{how: Name, text: t}) }
+		}
+		TeCall(n, xs) {
+			// `append(["git"], more...)`, and appending to a list, which never changes its first.
+			if (starts_with(n, "__append") || n == "__concat_list") && len(xs) > 0 { return _head(c, f, xs[0], depth + 1) }
+		}
+		TeLocal(slot) {
+			g := c.funcs[f]
+			if has(g.dark, slot) || !_steady(c, f, slot) { return none_known }
+			out := make([]_Known, 0)
+			if slot < g.params { append(out, _Known{how: First, text: _hole(slot)}) }
+			for x in (g.sets[slot] or []) { append(out, _head(c, f, x, depth + 1)...) }
+			if len(out) > 0 && len(out) <= 8 { return out }
+		}
+		else { }
+	}
+	return none_known
+}
+
+fn _eval(c Look, f int, e tree.TE) []str {
+	dark := [_DARK]
+	match e.k {
+		TeStr(s) {
+			if any(bytes(s), b => b > 0 && b < 4) { return dark }
+			return [s]
+		}
+		TeInt(n) {
+			if e.ty == tree.TY_INT { return ["${n}"] }
+		}
+		TeTry(x) { return _eval(c, f, x) }
+		TeCast(x) { return _eval(c, f, x) }
+		TeOr(a, b, _) {
+			out := _eval(c, f, a)
+			for x in _eval(c, f, b) {
+				if !contains(out, x) { append(out, x) }
+			}
+			return out
+		}
+		TeCall(n, xs) {
+			if n == "__concat" { return _cats(c, f, xs) }
+			if n == "__cat3" || n == "__cat7" {
+				// The first argument says which of the others are numbers; a 0 that is none fills up.
+				numbers := parse_int(_eval(c, f, xs[0])[0]) or 0
+				given := make([]tree.TE, 0)
+				for i, x in xs[1..] {
+					if numbers >> i & 1 == 1 || x.k != tree.TeInt(0) { append(given, x) }
+				}
+				return _cats(c, f, given)
+			}
+			if n == "make_temp_dir" { return [_OURS] }
+			if n == "path_join" && len(xs) == 2 {
+				out := make([]str, 0)
+				for a in _eval(c, f, xs[0]) {
+					for b in _eval(c, f, xs[1]) {
+						way := a + "/" + b
+						if a == "" || starts_with(b, "/") || starts_with(b, "\\") || (len(b) > 1 && b[1] == ':') { way = b }
+						if ends_with(a, _DARK) { way = a }
+						append(out, way)
+					}
+				}
+				return out
+			}
+			if n == "__itoa" || n == "path_clean" { return _eval(c, f, xs[0]) }
+		}
+		TeField(x, name, k) {
+			if name == "path" && !c.uploads && x.ty >= 0 && tree.tt_show(c.prog.types, x.ty) == "Upload" { return [_OURS] }
+			if c.funcs[f].closure && tree.local(x) == 0 && k > 0 { return [_hole(_KEPT + k - 1)] }
+		}
+		TeLocal(slot) {
+			g := c.funcs[f]
+			if has(g.dark, slot) || contains(g.busy, slot) { return dark }
+			// A list of bytes can change under the text that was made of it.
+			kind := c.prog.types.kind[c.prog.funcs[f].slot_types[slot]]
+			if kind != tree.TYK_BASE && kind != tree.TYK_OPT { return dark }
+			out := make([]str, 0)
+			if slot < g.params { append(out, _hole(slot)) }
+			append(g.busy, slot)
+			for x in (g.sets[slot] or []) {
+				for v in _eval(c, f, x) {
+					if !contains(out, v) { append(out, v) }
+				}
+			}
+			remove(g.busy, len(g.busy) - 1)
+			if len(out) > 0 && len(out) <= 8 { return out }
+		}
+		else { }
+	}
+	return dark
+}

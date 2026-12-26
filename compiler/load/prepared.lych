@@ -43,7 +43,7 @@ struct Prepared {
 
 // The bit of a target in the data, or 0 for one that has no bodies there.
 fn pp_target(mode int) int {
-	if mode & (PROFILE + OBJECTS + RECORD + REPLAY + CLIB + LIB + RAW + ALL + CHIP) != 0 { return 0 }
+	if mode & (PROFILE + OBJECTS + RECORD + REPLAY + CLIB + LIB + RAW + ALL + CHIP + LIMIT) != 0 { return 0 }
 	// By name, so that a new system has none until prepare.lych makes some for it.
 	name := of(mode).name
 	if name == "windows" { return 1 }
@@ -73,7 +73,19 @@ fn ld_std(l Loader, name str, file str) !bool {
 	if file == "http_dev" && l.mode & DEV != 0 { file = "http_dev_on" }
 	if p := l.prepared {
 		if !pp_changes(l.mode, file) {
-			if r := pp_file(p, file, name) {
+			if ide := l.ide {
+				key := " ${name}"
+				if !has(ide.parses, key) || ide.parses[key].src != file {
+					if r := pp_file(p, file, name) { ide.parses[key] = Parse{src: file, parsed: r, heads: p.r.at, std: true} }
+				}
+				if k := ide.parses[key] {
+					if k.src == file {
+						l.heads = k.heads
+						l.short[len(l.prog.files)] = file
+						return add_parsed(l, name, k.parsed.src, copied(k.parsed), true, "")
+					}
+				}
+			} else if r := pp_file(p, file, name) {
 				l.heads = p.r.at
 				l.short[len(l.prog.files)] = file
 				return add_parsed(l, name, r.src, r, true, "")
