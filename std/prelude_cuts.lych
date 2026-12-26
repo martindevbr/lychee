@@ -90,14 +90,14 @@ fn __cut_part(s str, ends []int, step, i int, where str, lo, hi int, there str) 
 }
 
 // Pieces lo to hi with what stood between them.
-fn __cut_join(s str, ends []int, step int, lo int, hi int, where str) str {
+fn __cut_join(s str, ends []int, step, lo, hi int, where str) str {
 	if hi == 9223372036854775807 { hi = len(ends) }
 	if lo < 0 || hi > len(ends) || lo > hi { __trap("slice out of range", where) }
 	if lo == hi { return "" }
 	return __piece(s, __cut_from(ends, step, lo, where), ends[hi - 1])
 }
 
-fn __cut_some(s str, ends []int, step int, lo int, hi int, where str) []str {
+fn __cut_some(s str, ends []int, step, lo, hi int, where str) []str {
 	if hi == 9223372036854775807 { hi = len(ends) }
 	if lo < 0 || hi > len(ends) || lo > hi { __trap("slice out of range", where) }
 	out := make([]str, 0)
