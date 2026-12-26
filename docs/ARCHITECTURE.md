@@ -72,6 +72,7 @@ In `compiler/` itself stand the programs (`lyc`, the compiler; `stage1`, `playgr
 - `std/module.lych` is what programs import. `std/module_part.lych` is a part of it that no program imports: `lychee summary std/module` shows both together.
 - All files of the library share one set of names. Names that start with `__` cannot be used by programs, and they carry the prefix of their module (`__http_`, `__db_`), because nothing else keeps them apart.
 - A program pays only for what it uses: at each build the bodies of library functions are skipped, and only those that the program reaches are parsed, checked and compiled. So the length and the number of the files of `std/` do not slow programs down, and an error in a function that nobody calls stays hidden: `LYCHEE_CHECK=all lychee check file.lych` checks everything, and so does `compiler/check_tests.lych`.
+- Most of that is done before: the compiler carries the library also as data, with what each file defines and the checked bodies of most functions ([SELFHOST.md](SELFHOST.md#the-library-as-data)).
 - That skipping needs the canonical form: `fn` in column 1, `{` at the end of its line, and the closing `}` in column 1.
 
 ## Rules for new files

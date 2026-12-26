@@ -66,6 +66,9 @@ struct Loader {
 	ide ?Ide
 	// the parses of library files, by name, for the next program that the same command loads
 	kept map[str]Parse
+	// the library as data, and where in it the functions of the file begin that is added next, or 0
+	prepared ?Prepared
+	heads int
 }
 
 // Packages: the project of the main file, read at the first package import, and the cache.
@@ -99,6 +102,8 @@ fn ld_add(l Loader, name str, src str, trusted bool, dir str) bool {
 
 fn add_parsed(l Loader, name str, src str, r syntax.Parsed, trusted bool, dir str) bool {
 	if ide := l.ide { append(ide.texts, src) }
+	heads := l.heads
+	l.heads = 0
 	prog := l.prog
 	append(prog.texts, src)
 	file := len(prog.files)
@@ -140,6 +145,11 @@ fn add_parsed(l Loader, name str, src str, r syntax.Parsed, trusted bool, dir st
 		diag(l, name, tree.pos(1, 1), "E050", "`global` is reserved for the standard library", "pass state through parameters or struct fields")
 		if l.ide == none { return false }
 	}
+	first := len(prog.funcs)
+	if p := l.prepared {
+		if heads > 0 { pp_functions(p, l, file, heads) }
+	}
+	known := len(prog.funcs)
 	nth := 0
 	for it in r.unit.items {
 		pos := tree.pos(r.ids.lines[it.id], r.ids.cols[it.id])
@@ -178,6 +188,7 @@ fn add_parsed(l Loader, name str, src str, r syntax.Parsed, trusted bool, dir st
 			else { }
 		}
 	}
+	if known > first && len(prog.funcs) > known { in_order(prog.funcs, first) }
 	for it in r.unit.items {
 		pos := tree.pos(r.ids.lines[it.id], r.ids.cols[it.id])
 		match it.k {
@@ -258,13 +269,6 @@ fn ld_clean(p str) str {
 	return join(out, "/")
 }
 
-// The source of a standard file, by its name without the extension.
-fn std_text(l Loader, name str) !str {
-	if name == "http_dev" && l.mode & DEV != 0 { name = "http_dev_on" }
-	if l.std_dir != "" { return read_file("${l.std_dir}/${name}.lych")? }
-	return std_source(name)
-}
-
 // The text of a source file. Fails with the reason alone.
 fn ld_read(path str) !str {
 	text := read_file(path) catch e { fail last_error() }
@@ -302,13 +306,11 @@ fn ld_import(l Loader, path str, from str, pos int, dir str, aliased bool) int {
 		}
 		if !contains(l.seen, key) {
 			append(l.seen, key)
-			file := key[4..]
-			if contains(["std/tls", "std/bus_wires", "std/serial_wires", "std/ui_wires", "std/app_sides", "std/wire_link"], key) { file = stands_for(l.target, key) }
-			src := std_text(l, file) catch e {
+			good := ld_std(l, key, std_file(l.target, key)) catch e {
 				diag(l, from, pos, "E002", "cannot read the standard module '${key}' from ${l.std_dir}", "run from the repository root")
 				return -2
 			}
-			if !ld_add(l, key, changed(l.mode, file, src), true, "") { return -2 }
+			if !good { return -2 }
 		}
 		return -1
 	}
@@ -434,17 +436,19 @@ fn start_with(std_dir str, mode int, ide ?Ide, kept map[str]Parse) Loader {
 	prog := check.Program{funcs: [], structs: [], enums: [], const_names: [], const_vals: [], const_files: [], global_names: [], global_tys: [], files: [], trusted: [], parses: [], scopes: [], exports: [], homes: {}, packages: [], programs: [], package_of: {}, embeds: {}, library: (n, type) => module_with(std_dir, of(mode).js, n, type)}
 	prog.check_all = mode & ALL != 0 || (env("LYCHEE_CHECK") or "") == "all"
 	l := Loader{prog: prog, mode: mode, seen: [], tests: [], core: {}, std_dir: std_dir, target: of(mode), diags: [], links: [], user_ids: {}, dirs: {}, pkg: Pkg{}, ide: ide, kept: kept, given: {}, given_names: {}}
+	if std_dir == "" && ide == none && !prog.check_all {
+		l.prepared = prepared(mode)
+		if p := l.prepared { prog.ready = p.r }
+	}
 	base := ld_base(l.target)
 	append(base, added(mode, l.target)...)
 	l.main_file = len(base)
 	for name in base {
-		src := std_text(l, name) catch e {
+		good := ld_std(l, "std/${name}", name) catch e {
 			diag(l, "std/${name}", tree.pos(1, 1), "E002", "cannot read ${std_dir}/${name}.lych", "run from the repository root")
 			return l
 		}
-		src = changed(mode, name, src)
-		if src == "" { _bad_layer(l, "std/${name} has changed where lychee profile or --record adds to it") }
-		if !ld_add(l, "std/${name}", src, true, "") { return l }
+		if !good { return l }
 	}
 	if l.target.prefix != "" { ld_replace(l, l.target.prefix, l.target.replaces, true) }
 	// Only looked at here: they take their places later, if at all.

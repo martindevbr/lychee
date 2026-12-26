@@ -1,8 +1,17 @@
 // The standard library inside the compiler: each file of std/ as it is when the compiler is
 // built. LYCHEE_STD names a directory to read them from instead.
 
+// The same prepared, or "": prepare.lych fills it in when the compiler compiles itself.
+fn library_data() str {
+	return embed("library.dat")
+}
+
 // The source of a standard file by its name without the extension, or "" for no such file.
 fn std_source(name str) str {
+	return unsqueezed(_held(name))
+}
+
+fn _held(name str) str {
 	if name == "prelude_cycles_groups" { return embed("../../std/prelude_cycles_groups.lych") }
 	if name == "prelude_cycles_objects" { return embed("../../std/prelude_cycles_objects.lych") }
 	if name == "prelude_cycles_search" { return embed("../../std/prelude_cycles_search.lych") }

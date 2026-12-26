@@ -16,6 +16,8 @@ struct PFunc {
 	// a function of the library is parsed when the program reaches it: until then, where
 	// its body is
 	unread ?syntax.Unread
+	// where its checked body begins in Program.ready, or 0
+	ready int
 	file int
 	pos int
 	is_test bool
@@ -70,6 +72,11 @@ struct Program {
 	// only errors are wanted: the functions of the library that the program reaches stay unread,
 	// except the generic ones, whose errors are those of a call
 	errors_only bool
+	// checked bodies of the library, and what to note for making those
+	ready ?Ready
+	notes ?Notes
+	// something that stays as long as the program (load/prepare.lych)
+	hold ?fn() int
 	// it compiled before, and has code in it that looks at its variables (commands/replay.lych): a function
 	// literal may keep one that is assigned to later
 	repeats bool
@@ -284,6 +291,7 @@ struct Ck {
 	// how many types have been asked whether they are maps with keys of their own (key_functions)
 	keyed int
 	nlambda int
+	notes ?Notes
 	depth int
 	// expected type of the expression checked next, or -1
 	expect int
@@ -382,5 +390,5 @@ fn ck_upper(s str) bool {
 }
 
 fn new(prog Program) Ck {
-	return Ck{tt: tree.tt_new(), diags: [], nevers: {}, sigs: {}, structs: {}, s_fields: [], s_ftys: [], enums: {}, e_names: [], e_tys: [], variants: {}, consts: {}, globals: {}, global_tys: [], files: prog.files, trusted: prog.trusted, repeats: prog.repeats, embeds: prog.embeds, scopes: Locals{marks: [0]}, slot_types: [], assigned: [], slot_names: [], tenv: {}, known: {}, no_params: {}, trees: [], env: -1, env_name: "", cap_names: [], cap_tys: [], cap_vals: [], captured: [], closures: [], outer: [], expect: -1, gfuncs: {}, g_ptys: {}, g_ret: {}, gstructs: {}, redirect_pos: -1, gs_ftys: {}, genums: {}, ge_vtys: {}, inst_gen: {}, inst_args: {}, pending: [], new_funcs: [], new_structs: [], new_enums: [], env_fns: {}, parses: prog.parses, json_ok: {}, rec: record_new(), m: Names{fscopes: prog.scopes, exports: prog.exports, homes: prog.homes, packages: prog.packages, programs: prog.programs, package_of: prog.package_of, library: prog.library, std_names: {}, type_files: {}}}
+	return Ck{tt: tree.tt_new(), diags: [], nevers: {}, sigs: {}, structs: {}, s_fields: [], s_ftys: [], enums: {}, e_names: [], e_tys: [], variants: {}, consts: {}, globals: {}, global_tys: [], files: prog.files, trusted: prog.trusted, repeats: prog.repeats, notes: prog.notes, embeds: prog.embeds, scopes: Locals{marks: [0]}, slot_types: [], assigned: [], slot_names: [], tenv: {}, known: {}, no_params: {}, trees: [], env: -1, env_name: "", cap_names: [], cap_tys: [], cap_vals: [], captured: [], closures: [], outer: [], expect: -1, gfuncs: {}, g_ptys: {}, g_ret: {}, gstructs: {}, redirect_pos: -1, gs_ftys: {}, genums: {}, ge_vtys: {}, inst_gen: {}, inst_args: {}, pending: [], new_funcs: [], new_structs: [], new_enums: [], env_fns: {}, parses: prog.parses, json_ok: {}, rec: record_new(), m: Names{fscopes: prog.scopes, exports: prog.exports, homes: prog.homes, packages: prog.packages, programs: prog.programs, package_of: prog.package_of, library: prog.library, std_names: {}, type_files: {}}}
 }

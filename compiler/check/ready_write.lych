@@ -1,0 +1,535 @@
+// Writes the checked bodies of library functions for ready.lych: when the compiler is built, for every function
+// whose check leaves nothing behind but types and instances of generic functions.
+//
+// A body with a function literal, a thread or a generic struct in it makes functions and structs whose names
+// count on across the program. Those are read from their source each time.
+
+import "../tree"
+
+// What the check of one function came to.
+struct Noted {
+	// its number in the program
+	func int
+	tf tree.TFunc
+	// the types that it asked for, in order
+	types []int
+	instances []Wanted
+	// the functions that it reaches, each once, in order
+	reaches []str
+}
+
+// An instance of a generic function, as `instance` was asked for it.
+struct Wanted {
+	name str
+	targs []int
+	ptys []int
+	ret int
+	known []str
+}
+
+// What a check notes for the ones that build a compiler.
+struct Notes {
+	done []Noted
+	instances []Wanted
+}
+
+// How much there is of what a body that is written must not add to.
+fn rw_marks(c Ck) []int {
+	return [c.nlambda, len(c.new_structs), len(c.new_enums), len(c.turns), len(c.json_ok), len(c.inst_gen), len(c.new_funcs), len(c.parses), len(c.diags)]
+}
+
+struct RwLook {
+	c Ck
+	r Reach
+	good bool
+	seen map[str]bool
+	names []str
+}
+
+fn rw_look(l RwLook, e tree.TE) {
+	n := tree.named(e)
+	if n != "" && !has(l.r.index, n) && has(l.c.sigs, n) && !contains(n, "[") { l.good = false }
+	for x in [n, "__putm", "__onto"] {
+		if x == "__putm" && n != "__putr" { continue }
+		if x == "__onto" && n != "__concat" && n != "__cat3" && n != "__cat7" { continue }
+		if has(l.r.index, x) && !has(l.seen, x) {
+			l.seen[x] = true
+			append(l.names, x)
+		}
+	}
+	match e.k {
+		TeStruct(s, names, fields, _) {
+			at := l.c.structs[s] or -1
+			if contains(s, "[") || at < 0 { l.good = false } else if names != map(fields, k => l.c.s_fields[at][k]) { l.good = false }
+		}
+		TeField(x, n, k) {
+			at := rd_struct(l.c, x.ty)
+			if at < 0 { l.good = false } else if l.c.s_fields[at][k] != n { l.good = false }
+		}
+		TeClosure(_, _, _) { l.good = false }
+		TeLayouts(_) { l.good = false }
+		TeTable(_) { l.good = false }
+		else { }
+	}
+}
+
+// Notes function i, which was just checked, unless its check did more than can be written.
+fn rw_note(c Ck, r Reach, notes Notes, i int, tf tree.TFunc, before []int) {
+	instances := notes.instances
+	notes.instances = []
+	if rw_marks(c) != before { return }
+	l := RwLook{c: c, r: r, good: true}
+	tree.walk(l, tf.body, (x, s) => { }, rw_look)
+	if !l.good { return }
+	seen := {}
+	types := []
+	for t in c.tt.asked {
+		if has(seen, t) { continue }
+		seen[t] = true
+		append(types, t)
+		if c.tt.kind[t] == tree.TYK_NAMED && contains(c.tt.name[t], "[") { return }
+	}
+	append(notes.done, Noted{func: i, tf: tf, types: types, instances: instances, reaches: l.names})
+}
+
+// ---- the data ----
+
+struct Writer {
+	out []byte
+	texts map[str]int
+	list []str
+	used []int
+	// types as they are written, by that
+	types map[str]int
+	type_list []str
+	// of the program whose bodies are written: the number of each of its types here, or -1
+	mine []int
+	c Ck
+	tt tree.Types
+	global_names []str
+	last int
+	// only the texts are counted, and nothing of this stays
+	counts bool
+	tys map[int]int
+	slots []int
+}
+
+fn writer() Writer {
+	return Writer{tt: tree.tt_new(), c: new(Program{library: (n, type) => ""})}
+}
+
+fn rw_num(w Writer, v int) {
+	assert v >= 0
+	while v >= 128 {
+		append(w.out, byte((v & 127) | 128))
+		v = v >> 7
+	}
+	append(w.out, byte(v))
+}
+
+fn rw_zigzag(v int) int {
+	if v < 0 { return ((-(v + 1)) << 1) | 1 }
+	return v << 1
+}
+
+fn rw_signed(w Writer, v int) {
+	rw_num(w, rw_zigzag(v))
+}
+
+fn rw_u32(out []byte, v int) {
+	for k in 0..4 { append(out, byte((v >> (8 * k)) & 255)) }
+}
+
+fn rw_text(w Writer, s str) {
+	if !has(w.texts, s) {
+		w.texts[s] = len(w.list)
+		append(w.list, s)
+		append(w.used, 0)
+	}
+	k := w.texts[s]
+	w.used[k] += 1
+	rw_num(w, k)
+}
+
+fn rw_texts(w Writer, xs []str) {
+	rw_num(w, len(xs))
+	for x in xs { rw_text(w, x) }
+}
+
+// Gives the texts used most the numbers of one byte: for writing everything once more.
+fn rw_sorted(w Writer) Writer {
+	order := []
+	for k in 0..len(w.list) { append(order, k) }
+	sort(order, (a, b) => w.used[a] > w.used[b] || (w.used[a] == w.used[b] && a < b))
+	next := writer()
+	for k in order {
+		next.texts[w.list[k]] = len(next.list)
+		append(next.list, w.list[k])
+		append(next.used, 0)
+	}
+	return next
+}
+
+// A table of records: how many, where each begins and the last one ends, and the records.
+fn rw_table(out []byte, records []str) {
+	rw_u32(out, len(records))
+	at := len(out) + 4 * len(records) + 4
+	for x in records {
+		rw_u32(out, at)
+		at += len(x)
+	}
+	rw_u32(out, at)
+	for x in records { append(out, bytes(x)...) }
+}
+
+// Begins with the bodies of another program.
+fn rw_program(w Writer, c Ck, prog tree.TProg) {
+	w.c = c
+	w.tt = prog.types
+	w.mine = make([]int, len(prog.types.kind), -1)
+	w.global_names = prog.global_names
+}
+
+fn rw_type_number(w Writer, t int) int {
+	if w.mine[t] >= 0 { return w.mine[t] }
+	tt := w.tt
+	kind := tt.kind[t]
+	parts := []
+	if kind == tree.TYK_LIST || kind == tree.TYK_OPT || kind == tree.TYK_CHAN || kind == tree.TYK_MAP || kind == tree.TYK_FN { append(parts, rw_type_number(w, tt.a[t])) }
+	if kind == tree.TYK_MAP { append(parts, rw_type_number(w, tt.b[t])) }
+	if kind == tree.TYK_FN || kind == tree.TYK_GEN {
+		append(parts, len(tt.params[t]))
+		for p in tt.params[t] { append(parts, rw_type_number(w, p)) }
+	}
+	out := w.out
+	w.out = []
+	rw_num(w, kind)
+	if kind == tree.TYK_BASE { rw_num(w, t) }
+	if kind == tree.TYK_NAMED || kind == tree.TYK_VAR || kind == tree.TYK_GEN { rw_text(w, tt.name[t]) }
+	if kind == tree.TYK_FN {
+		yes := 0
+		if tt.fallible[t] { yes = 1 }
+		rw_num(w, yes)
+	}
+	for p in parts { rw_num(w, p) }
+	key := str(w.out)
+	w.out = out
+	if !has(w.types, key) {
+		w.types[key] = len(w.type_list)
+		append(w.type_list, key)
+	}
+	w.mine[t] = w.types[key]
+	return w.mine[t]
+}
+
+fn rw_type(w Writer, t int) {
+	if !has(w.tys, t) { w.tys[t] = len(w.tys) }
+	rw_num(w, w.tys[t])
+}
+
+fn rw_types(w Writer, ts []int) {
+	rw_num(w, len(ts))
+	for t in ts { rw_type(w, t) }
+}
+
+// The body of a noted function as text. The types that it names without asking for them stand behind the others:
+// they are in the table of the program already.
+fn rw_body(w Writer, n Noted, params int) str {
+	w.last = n.tf.pos
+	w.tys = {}
+	w.slots = n.tf.slot_types
+	for t in n.types { w.tys[t] = len(w.tys) }
+	w.out = []
+	rw_types(w, w.slots[params..])
+	rw_num(w, len(n.tf.assigned))
+	for s in n.tf.assigned { rw_num(w, s) }
+	rw_texts(w, n.reaches)
+	rw_num(w, len(n.instances))
+	for x in n.instances {
+		rw_text(w, x.name)
+		for t in x.targs { rw_type(w, t) }
+		rw_types(w, x.ptys)
+		rw_type(w, x.ret)
+		rw_texts(w, x.known)
+	}
+	rw_put_block(w, n.tf.body)
+	rest := w.out
+	w.out = []
+	rw_num(w, len(w.tys))
+	for t, _ in w.tys { rw_num(w, rw_type_number(w, t)) }
+	append(w.out, rest...)
+	return str(w.out)
+}
+
+fn rw_tag(w Writer, tag int, pos int) {
+	if pos == w.last { tag = tag | RD_SAME }
+	append(w.out, byte(tag))
+	if pos == w.last { return }
+	line := (pos >> 24) - (w.last >> 24)
+	col := pos & 0xFFFFFF
+	w.last = pos
+	if line == 0 && col < 128 {
+		append(w.out, byte(col))
+		return
+	}
+	down := rw_zigzag(line)
+	append(w.out, byte(128 | min(down, 127)))
+	if down >= 127 { rw_num(w, down) }
+	rw_num(w, col)
+}
+
+fn rw_put_all(w Writer, xs []tree.TE) {
+	rw_num(w, len(xs))
+	for x in xs { rw_put(w, x) }
+}
+
+fn rw_begin(w Writer, e tree.TE, kind int) {
+	if e.ty == rd_usual(w.c, e.k) {
+		rw_tag(w, kind, e.pos)
+	} else {
+		rw_tag(w, kind | RD_TYPED, e.pos)
+		rw_type(w, e.ty)
+	}
+}
+
+fn rw_put(w Writer, e tree.TE) {
+	match e.k {
+		TeInt(v) {
+			if v >= -(1 << 60) && v < 1 << 60 {
+				rw_begin(w, e, RD_INT)
+				rw_signed(w, v)
+			} else {
+				rw_begin(w, e, RD_LONG)
+				rw_u32(w.out, v & 0xFFFFFFFF)
+				rw_u32(w.out, (v >> 32) & 0xFFFFFFFF)
+			}
+		}
+		TeFloat(s) {
+			rw_begin(w, e, RD_FLOAT)
+			rw_text(w, s)
+		}
+		TeStr(s) {
+			rw_begin(w, e, RD_STR)
+			rw_text(w, s)
+		}
+		TeBool(b) {
+			if b { rw_begin(w, e, RD_TRUE) } else { rw_begin(w, e, RD_FALSE) }
+		}
+		TeNone { rw_begin(w, e, RD_NONE) }
+		TeLocal(s) {
+			if e.ty == w.slots[s] {
+				rw_tag(w, RD_LOCAL, e.pos)
+			} else {
+				rw_tag(w, RD_LOCAL | RD_TYPED, e.pos)
+				rw_type(w, e.ty)
+			}
+			rw_num(w, s)
+		}
+		TeGlobal(g) {
+			rw_begin(w, e, RD_GLOBAL)
+			rw_text(w, w.global_names[g])
+		}
+		TeCall(n, xs) {
+			rw_begin(w, e, RD_CALL)
+			rw_text(w, n)
+			rw_put_all(w, xs)
+		}
+		TeFuncRef(n) {
+			rw_begin(w, e, RD_REF)
+			rw_text(w, n)
+		}
+		TeCallValue(f, xs) {
+			rw_begin(w, e, RD_CALL_VALUE)
+			rw_put(w, f)
+			rw_put_all(w, xs)
+		}
+		TeField(x, _, k) {
+			rw_begin(w, e, RD_FIELD)
+			rw_put(w, x)
+			rw_num(w, k)
+		}
+		TeIndex(a, b) {
+			rw_begin(w, e, RD_INDEX)
+			rw_put(w, a)
+			rw_put(w, b)
+		}
+		TeStruct(n, _, fields, xs) {
+			rw_begin(w, e, RD_STRUCT)
+			rw_text(w, n)
+			rw_num(w, len(fields))
+			for k in fields { rw_num(w, k) }
+			rw_put_all(w, xs)
+		}
+		TeList(xs) {
+			rw_begin(w, e, RD_LIST)
+			rw_put_all(w, xs)
+		}
+		TeUnary(op, x) {
+			rw_begin(w, e, RD_UNARY)
+			rw_text(w, op)
+			rw_put(w, x)
+		}
+		TeBinary(op, a, b) {
+			rw_begin(w, e, RD_BINARY)
+			rw_text(w, op)
+			rw_put(w, a)
+			rw_put(w, b)
+		}
+		TeTry(x) {
+			rw_begin(w, e, RD_TRY)
+			rw_put(w, x)
+		}
+		TeCatch(x, n, slot, body) {
+			rw_begin(w, e, RD_CATCH)
+			rw_put(w, x)
+			rw_text(w, n)
+			rw_signed(w, slot)
+			rw_put_block(w, body)
+		}
+		TeOr(x, y, fallible) {
+			rw_begin(w, e, RD_OR)
+			rw_put(w, x)
+			rw_put(w, y)
+			rw_yes(w, fallible)
+		}
+		TeLeave(s) {
+			rw_begin(w, e, RD_LEAVE)
+			rw_put_stmt(w, s)
+		}
+		TeEnum(n, xs) {
+			rw_begin(w, e, RD_ENUM)
+			rw_num(w, n)
+			rw_put_all(w, xs)
+		}
+		TeMapOr(x, y) {
+			rw_begin(w, e, RD_MAP_OR)
+			rw_put(w, x)
+			rw_put(w, y)
+		}
+		TeLen(x) {
+			rw_begin(w, e, RD_LEN)
+			rw_put(w, x)
+		}
+		TeCast(x) {
+			rw_begin(w, e, RD_CAST)
+			rw_put(w, x)
+		}
+		TeDataPtr(x) {
+			rw_begin(w, e, RD_DATA)
+			rw_put(w, x)
+		}
+		// rw_look leaves out what has these.
+		TeLayouts(_) { assert false }
+		TeClosure(_, _, _) { assert false }
+		TeTable(_) { assert false }
+	}
+}
+
+fn rw_yes(w Writer, x bool) {
+	if x { rw_num(w, 1) } else { rw_num(w, 0) }
+}
+
+fn rw_put_block(w Writer, body []tree.TS) {
+	rw_num(w, len(body))
+	for s in body { rw_put_stmt(w, s) }
+}
+
+fn rw_put_slots(w Writer, slots []int) {
+	rw_num(w, len(slots))
+	for s in slots { rw_signed(w, s) }
+}
+
+fn rw_put_stmt(w Writer, s tree.TS) {
+	match s.k {
+		TsLet(n, x, slot) {
+			rw_tag(w, RD_LET, s.pos)
+			rw_text(w, n)
+			rw_put(w, x)
+			rw_signed(w, slot)
+		}
+		TsAssign(a, b) {
+			rw_tag(w, RD_ASSIGN, s.pos)
+			rw_put(w, a)
+			rw_put(w, b)
+		}
+		TsIf(x, a, b) {
+			rw_tag(w, RD_IF, s.pos)
+			rw_put(w, x)
+			rw_put_block(w, a)
+			rw_put_block(w, b)
+		}
+		TsIfLet(n, slot, x, a, b) {
+			rw_tag(w, RD_IF_LET, s.pos)
+			rw_text(w, n)
+			rw_signed(w, slot)
+			rw_put(w, x)
+			rw_put_block(w, a)
+			rw_put_block(w, b)
+		}
+		TsWhile(x, body) {
+			rw_tag(w, RD_WHILE, s.pos)
+			rw_put(w, x)
+			rw_put_block(w, body)
+		}
+		TsForRange(n, slot, lo, hi, end, body) {
+			rw_tag(w, RD_RANGE, s.pos)
+			rw_text(w, n)
+			rw_signed(w, slot)
+			rw_put(w, lo)
+			rw_put(w, hi)
+			rw_signed(w, end)
+			rw_put_block(w, body)
+		}
+		TsForEach(i, n, x, slots, body) {
+			rw_tag(w, RD_EACH, s.pos)
+			rw_text(w, i)
+			rw_text(w, n)
+			rw_put(w, x)
+			rw_put_slots(w, slots)
+			rw_put_block(w, body)
+		}
+		TsReturn(v) {
+			if x := v {
+				rw_tag(w, RD_RETURN_VALUE, s.pos)
+				rw_put(w, x)
+			} else {
+				rw_tag(w, RD_RETURN, s.pos)
+			}
+		}
+		TsFail(x) {
+			rw_tag(w, RD_FAIL, s.pos)
+			rw_put(w, x)
+		}
+		TsBreak { rw_tag(w, RD_BREAK, s.pos) }
+		TsContinue { rw_tag(w, RD_CONTINUE, s.pos) }
+		TsExpr(x) {
+			rw_tag(w, RD_EXPR, s.pos)
+			rw_put(w, x)
+		}
+		TsMatch(x, arms, rest, els, slot) {
+			rw_tag(w, RD_MATCH, s.pos)
+			rw_put(w, x)
+			rw_num(w, len(arms))
+			for a in arms { rw_put_arm(w, a) }
+			rw_yes(w, rest)
+			rw_put_block(w, els)
+			rw_signed(w, slot)
+		}
+	}
+}
+
+fn rw_put_arm(w Writer, a tree.TArm) {
+	rw_text(w, a.variant)
+	rw_signed(w, a.tag)
+	rw_texts(w, a.binds)
+	rw_put_slots(w, a.slots)
+	rw_num(w, len(a.also))
+	for o in a.also {
+		rw_text(w, o.variant)
+		rw_signed(w, o.tag)
+		rw_texts(w, o.binds)
+		rw_put_slots(w, o.slots)
+	}
+	rw_put_block(w, a.body)
+	rw_num(w, a.pos)
+}
