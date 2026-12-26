@@ -49,3 +49,21 @@ test "beginnings of one text, zeros and equal ones" {
 		}
 	}
 }
+
+// Of texts that begin alike one after another leaves them. When each round looks to the end of what is alike before it
+// finds that, this takes minutes.
+test "texts that leave a long common beginning one by one" {
+	long := repeat("c", 64000)
+	for step in [32, 9] {
+		xs := []
+		for i in 0..500 {
+			append(xs, long + "${(i * 7919) % 500 + 1000}")
+			append(xs, long[..step * (500 - i)] + "z")
+			append(xs, long[..step * (500 - i)] + "a")
+		}
+		sort_strs(xs)
+		for i in 1..len(xs) { assert xs[i - 1] <= xs[i] }
+		assert ends_with(xs[0], "ca") && len(xs[0]) == step + 1
+		assert len(xs[499]) == step * 500 + 1 && ends_with(xs[500], "c1000") && len(xs[1499]) == step + 1
+	}
+}
