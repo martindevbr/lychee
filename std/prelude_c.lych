@@ -1,0 +1,241 @@
+// Core library: values of `extern struct` in the memory of a C library, and what `out` parameters bring back.
+// The compiler writes the functions that call these, one for each struct (compiler/check/foreign.lych).
+
+// How many bytes an `extern struct` has in C, gaps included: `size_of[RECT]()`.
+fn size_of[T]() int {
+	return __c_size[T]()
+}
+
+// Reads an `extern struct` from an address that a C library gave. Nothing says whether anything is there:
+// a wrong address ends the program or gives nonsense.
+fn struct_at[T](address int) T {
+	return __c_make[T](address)
+}
+
+// Writes an `extern struct` to an address that a C library gave, which must have room for it.
+fn struct_put[T](address int, v T) {
+	__fill(address, __c_size[T](), 0)
+	__c_put[T](v, address)
+}
+
+fn __c_room(n int) []byte {
+	return make([]byte, max(n, 8))
+}
+
+fn __c_at(b []byte) int {
+	return __buf(__addr(b))
+}
+
+// `seen` has the addresses that structs of the program have for C during a call, by where they are here; -1 for
+// one that stands in two places. The address that a `what` has already, or 0.
+fn __c_known(seen map[int]int, v int, what str) int {
+	p := seen[v] or 0
+	if p == -1 { __trap("the same ${what} stands in two places of the arguments, and C has one address for it", "a call of C") }
+	return p
+}
+
+fn __c_mark(seen map[int]int, v int, p int) {
+	if has(seen, v) { p = -1 }
+	seen[v] = p
+}
+
+// For an element of a list, whose address is that of its place there.
+fn __c_once(seen map[int]int, v int, what str) {
+	if has(seen, v) { __trap("a list for C has a ${what} that stands in another place too, and C has one address for it", "a call of C") }
+}
+
+fn __c_num(p int, size int, signed bool) int {
+	if size == 8 { return __ld(p) }
+	v := 0
+	for k in 0..size { v = v | __ldb(p + k) << (8 * k) }
+	if signed && v >> (8 * size - 1) != 0 { v -= 1 << (8 * size) }
+	return v
+}
+
+// `where` is "RECT.left", for the report.
+fn __c_set(p int, size int, signed bool, v int, where str) {
+	if size == 8 {
+		__st(p, v)
+		return
+	}
+	low := 0
+	high := (1 << (8 * size)) - 1
+	if signed {
+		low = -(1 << (8 * size - 1))
+		high = -low - 1
+	}
+	if v < low || v > high { __trap("${where} takes ${low} to ${high}, got ${v}", "a call of C") }
+	for k in 0..size { __stb(p + k, (v >> (8 * k)) & 255) }
+}
+
+fn __c_float(p int) float {
+	return __as_float(__ld(p))
+}
+
+fn __c_set_float(p int, v float) {
+	__st(p, __float_bits(v))
+}
+
+// A float of 32 bits, rounded to the nearest, a tie to the even one.
+fn __c_set_single(p int, v float) {
+	b := __float_bits(v)
+	sign := (b >> 32) & 0x80000000
+	e := (b >> 52) & 2047
+	m := b & ((1 << 52) - 1)
+	r := 0
+	if e == 2047 {
+		r = 0x7F800000
+		if m != 0 { r = 0x7FC00000 }
+	} else if e >= 873 {
+		shift := 29
+		if e >= 897 {
+			m = m | (e - 896) << 52
+		} else {
+			m = m | 1 << 52
+			shift = 926 - e
+		}
+		r = m >> shift
+		rest := m & ((1 << shift) - 1)
+		half := 1 << (shift - 1)
+		if rest > half || (rest == half && r & 1 == 1) { r += 1 }
+		r = min(r, 0x7F800000)
+	}
+	r = r | sign
+	for k in 0..4 { __stb(p + k, (r >> (8 * k)) & 255) }
+}
+
+fn __c_single(p int) float {
+	b := __c_num(p, 4, false)
+	sign := b >> 31
+	e := (b >> 23) & 255
+	m := b & 0x7FFFFF
+	if e == 0 {
+		// Below the normal ones: m times 2 to the power of -149.
+		v := float(m) * __as_float(874 << 52)
+		if sign == 1 { return -v }
+		return v
+	}
+	e += 896
+	if e == 1151 { e = 2047 }
+	return __as_float(sign << 63 | e << 52 | m << 29)
+}
+
+fn __c_most(n int, room int, where str) {
+	if n > room { __trap("${where} has room for ${room}, got ${n}", "a call of C") }
+}
+
+fn __c_nums(p int, n int, size int, signed bool) []int {
+	out := make([]int, n)
+	for k in 0..n { out[k] = __c_num(p + k * size, size, signed) }
+	return out
+}
+
+fn __c_set_nums(p int, n int, size int, signed bool, v []int, where str) {
+	__c_most(len(v), n, where)
+	for k, x in v { __c_set(p + k * size, size, signed, x, where) }
+}
+
+fn __c_bytes(p int, n int) []byte {
+	out := make([]byte, n)
+	__copy(__c_at(out), p, n)
+	return out
+}
+
+fn __c_set_bytes(p int, n int, v []byte, where str) {
+	__c_most(len(v), n, where)
+	__copy(p, __c_at(v), len(v))
+}
+
+// A text of up to n bytes, to its zero.
+fn __c_text(p int, n int) str {
+	k := 0
+	while k < n && __ldb(p + k) != 0 { k += 1 }
+	return str(__c_bytes(p, k))
+}
+
+// Without a zero behind it when it fills all, as tags in files are. The memory is zero.
+fn __c_set_text(p int, n int, v str, where str) {
+	__c_most(len(v), n, where)
+	__copy(p, __buf(__addr(v)), len(v))
+}
+
+// The same in UTF-16. What is no character becomes U+FFFD.
+fn __c_wide(p int, n int) str {
+	out := make([]byte, 0)
+	k := 0
+	while k < n {
+		c := __c_num(p + 2 * k, 2, false)
+		k += 1
+		if c == 0 { break }
+		if c >= 0xD800 && c < 0xE000 {
+			low := 0
+			if c < 0xDC00 && k < n { low = __c_num(p + 2 * k, 2, false) }
+			if low >= 0xDC00 && low < 0xE000 {
+				c = 0x10000 + ((c - 0xD800) << 10) + low - 0xDC00
+				k += 1
+			} else {
+				c = 0xFFFD
+			}
+		}
+		if c < 0x80 {
+			append(out, byte(c))
+			continue
+		}
+		if c < 0x800 {
+			append(out, byte(0xC0 | c >> 6))
+		} else {
+			if c < 0x10000 {
+				append(out, byte(0xE0 | c >> 12))
+			} else {
+				append(out, byte(0xF0 | c >> 18))
+				append(out, byte(0x80 | ((c >> 12) & 63)))
+			}
+			append(out, byte(0x80 | ((c >> 6) & 63)))
+		}
+		append(out, byte(0x80 | (c & 63)))
+	}
+	return str(out)
+}
+
+fn __c_set_wide(p int, n int, v str, where str) {
+	units := []
+	i := 0
+	while i < len(v) {
+		b := int(v[i])
+		more := 0
+		c := b
+		least := 0
+		if b >= 0xF0 && b < 0xF8 {
+			more = 3
+			c = b & 7
+			least = 0x10000
+		} else if b >= 0xE0 {
+			more = 2
+			c = b & 15
+			least = 0x800
+		} else if b >= 0xC0 {
+			more = 1
+			c = b & 31
+			least = 0x80
+		}
+		good := b < 0x80 || (b >= 0xC0 && b < 0xF8)
+		i += 1
+		for k in 0..more {
+			if !good || i >= len(v) || int(v[i]) & 0xC0 != 0x80 {
+				good = false
+				break
+			}
+			c = c << 6 | int(v[i]) & 63
+			i += 1
+		}
+		if !good || c < least || c > 0x10FFFF || (c >= 0xD800 && c < 0xE000) { c = 0xFFFD }
+		if c >= 0x10000 {
+			append(units, 0xD800 + ((c - 0x10000) >> 10))
+			append(units, 0xDC00 + ((c - 0x10000) & 1023))
+		} else {
+			append(units, c)
+		}
+	}
+	__c_most(len(units), n, where)
+	for k, u in units { __c_set(p + 2 * k, 2, false, u, where) }
+}

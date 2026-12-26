@@ -219,7 +219,9 @@ fn _after_dot(a Check, at int, recv str) []str {
 	home := -1
 	if tree.tt_is_named(a.tt, r.ty) {
 		n := a.tt.name[r.ty]
-		if has(t.structs, n) {
+		if s := a.rec.results[n] {
+			for k, f in s.fields { append(out, obj(_item(f, 5, type(a, s.ftys[k]), "0"))) }
+		} else if has(t.structs, n) {
 			i := t.structs[n]
 			d := a.prog.structs[i]
 			home = d.file
@@ -232,7 +234,7 @@ fn _after_dot(a Check, at int, recv str) []str {
 	// file or public in the file that defines the type of x.
 	seen := make(map[str]bool)
 	for i, f in a.prog.funcs {
-		if f.is_test || starts_with(f.name, "__") || len(f.params) == 0 || a.rec.func_tys[i][0] != r.ty { continue }
+		if f.is_test || starts_with(f.name, "__") || len(a.rec.func_tys[i]) == 0 || a.rec.func_tys[i][0] != r.ty { continue }
 		n := check.written(f.name)
 		public := home >= 0 && home < len(a.prog.exports) && has(a.prog.exports[home], n) && contains(a.prog.exports[home][n], f.name)
 		if has(seen, n) || !(public || _seen_here(a, f.name)) { continue }
@@ -347,6 +349,11 @@ fn _receiver(a Check, at int, s str) Recv {
 		} else if seg.kind == SEG_NAME {
 			from := ty
 			ty = -1
+			if tree.tt_is_named(tt, from) {
+				if s := a.rec.results[tt.name[from]] {
+					for j, f in s.fields { if f == seg.name { ty = s.ftys[j] } }
+				}
+			}
 			if tree.tt_is_named(tt, from) && has(t.structs, tt.name[from]) {
 				i := t.structs[tt.name[from]]
 				for j, f in a.prog.structs[i].fields {

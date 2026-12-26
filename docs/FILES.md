@@ -68,11 +68,12 @@ One line per file, from the first comment of each. [ARCHITECTURE.md](ARCHITECTUR
 | check/beside | 250 | Which sites may answer several requests at the same time: `web_serve` of std/web |
 | check/call | 520 | Checks calls: the builtins, methods of other languages, and plain functions |
 | check/callbacks | 60 | Functions of a program that the system calls: what may be given to an `extern` function |
-| check/check | 440 | Name resolution and type checking |
+| check/check | 450 | Name resolution and type checking |
 | check/consts | 160 | Checks the constants of a program: literals, and lists of literals and of other constants |
 | check/defer | 80 | `defer` and `errdefer` |
 | check/dyn | 310 | Dyn of std/json, a JSON value without a declared type: its fields, and what it becomes where another type is needed |
 | check/expr | 470 | Checks expressions: names, literals, indexing, error handling |
+| check/foreign | 470 | `extern struct` and `out`: where C has each field, and the functions, written as source text, that copy a struct into the memory of a C library and back |
 | check/generic | 550 | Checks function literals and calls of generic functions, variants and structs |
 | check/hints | 210 | What to write in place of a slip that the checker finds: lists joined with `+`, a byte compared with a text, one list n times, `match` on a number, and a ... |
 | check/json | 580 | Calls with type arguments written, and the JSON and database conversions made for each type |
@@ -92,11 +93,11 @@ One line per file, from the first comment of each. [ARCHITECTURE.md](ARCHITECTUR
 | check/parallel | 380 | `parallel for`: from the loop as written to a function for a block of its turns and a call of __par_run (std/prelude_parallel.lych) |
 | check/parallel_body | 490 | The body of a `parallel for` as written: which numbers from outside its turns add to, which elements of lists they own, and errors for what turns that run ... |
 | check/pieces | 100 | The pieces of split and lines without the list of them, where a program only walks, counts or picks them |
-| check/record | 260 | What a check records for the language server: every local declaration, every checked expression with its type and what its name refers to, and the types of ... |
+| check/record | 270 | What a check records for the language server: every local declaration, every checked expression with its type and what its name refers to, and the types of ... |
 | check/schema | 90 | The JSON Schema of a type, for the descriptions of tools and answers in std/ai |
 | check/scope | 300 | Locals: scopes and slots, what function literals capture, and which values end up inside others |
 | check/shown | 100 | What the program needs to print and compare a value: the descriptor of its type and the layouts of the structs and enums in it, two texts for __show, __eq ... |
-| check/state | 390 | What the checker works on: the program before checking, the state of the checker, and errors |
+| check/state | 400 | What the checker works on: the program before checking, the state of the checker, and errors |
 | check/stmt | 490 | Checks statements: blocks, conditions and loops, and which of them end a function |
 | check/threads | 290 | Checks what goes to other threads: `spawn`, channels, and the functions that the library runs on threads of its own |
 | check/tree | 370 | The parser's tree to the untyped tree that the checker reads |
@@ -105,7 +106,7 @@ One line per file, from the first comment of each. [ARCHITECTURE.md](ARCHITECTUR
 | check/values | 460 | Typed nodes, and conversions between types |
 | check/wire | 360 | The functions of std/wire that depend on a type: a value as bytes and back, the functions of an interface called by their number, and the struct through ... |
 | check/wire_kept | 200 | The types of an interface of std/wire as a text, and the versions of it that were released: a file beside the source, `files.wire` for files.lych, which ... |
-| check_cases | 1020 | Erroneous programs for check_tests.lych, each checked as t.lych, and the standard modules checked as user files |
+| check_cases | 1040 | Erroneous programs for check_tests.lych, each checked as t.lych, and the standard modules checked as user files |
 | check_tests | 340 | Tests of the type checker written in Lychee |
 | chip_sim/cores | 160 | The two processors of the simulated ESP32-S3 |
 | chip_sim/riscv | 530 | A simulator of the ESP32-C3 for tests: its processor (RV32IMC), its memories, and the few devices that std/os_chip.lych and std/chip.lych use |
@@ -181,7 +182,7 @@ One line per file, from the first comment of each. [ARCHITECTURE.md](ARCHITECTUR
 | layers_tests | 50 | Tests that the packages of the compiler are layers: each uses only those before it in the list. lychee test compiler/layers_tests.lych The language allows ... |
 | load/dir | 200 | Directories as packages (docs/PACKAGES.md): which files belong to one, how it is loaded, and when a file given alone is read again with the files beside it |
 | load/library | 320 | The functions that a library made by `lychee build --lib` gives to programs in other languages |
-| load/load | 580 | The loader: it reads the main file, the prelude, the operating system layer and every import, and combines them into one program with the generated entry ... |
+| load/load | 590 | The loader: it reads the main file, the prelude, the operating system layer and every import, and combines them into one program with the generated entry ... |
 | load/names | 330 | The names each file sees: private names, clashes, `import as` |
 | load/parse | 60 | Part of load: the parse of each file, which one command or the language server keeps for the next program |
 | load/pkg | 570 | Packages: libraries kept in git repositories |
@@ -286,14 +287,14 @@ One line per file, from the first comment of each. [ARCHITECTURE.md](ARCHITECTUR
 | server/json | 60 | Reading and building the JSON messages of `mcp` and `lsp` |
 | server/lsp | 390 | The language server: `lychee lsp` speaks the Language Server Protocol 3.17 on standard input and output |
 | server/lsp_check | 230 | Part of lsp: one check of a document with everything it imports, and the tables that the queries read |
-| server/lsp_complete | 490 | Part of lsp: what can be written at a cursor: completion, and the help on the call around it |
+| server/lsp_complete | 500 | Part of lsp: what can be written at a cursor: completion, and the help on the call around it |
 | server/lsp_names | 490 | Part of lsp: what the name at a place of the source refers to, from the notes of the checker and, where it left none, from the tokens around the name |
 | server/lsp_refs | 170 | Part of lsp: where a symbol is defined and every place it is written, for "go to definition", "find references" and "rename" |
-| server/lsp_show | 400 | Part of lsp: a symbol as text: the labels of functions, the page of a hover, the diagnostics and the outline of a document |
+| server/lsp_show | 410 | Part of lsp: a symbol as text: the labels of functions, the page of a hover, the diagnostics and the outline of a document |
 | server/lsp_text | 160 | Part of lsp: positions, ranges and addresses of files as the protocol writes them |
 | server/mcp | 380 | `mcp`: the compiler as a Model Context Protocol server on stdin and stdout, one JSON-RPC message per line |
 | server/start | 230 | `start`: for the words of a task, the example that fits best and the signatures of the library that go with it, to follow instead of working out how a ... |
-| server/summary | 270 | `summary <file\|dir\|module>`: the public signatures of a file, a package, a standard module or the core library |
+| server/summary | 280 | `summary <file\|dir\|module>`: the public signatures of a file, a package, a standard module or the core library |
 | shape/fit | 180 | Whether a program with one set of types can talk to a program with another: the rule for released versions, used when a program is compiled and when a ... |
 | shape/shape | 190 | The types that two programs exchange (std/wire) as a text, and that text read again |
 | shape/show | 130 | Messages of std/wire as a person reads them: `lychee wire read` |
@@ -303,17 +304,18 @@ One line per file, from the first comment of each. [ARCHITECTURE.md](ARCHITECTUR
 | spec_tests | 140 | What `lychee spec` leaves out, and why that is safe |
 | stage1 | 40 | The first stage of a build from a released compiler (tools/build.lych): only `build`, for Windows and Linux |
 | start_tests | 100 | `lychee start`: which example it picks for a task, how long its answer is, and that every example compiles |
-| syntax/ast | 320 | Syntax tree of a Lychee file, as built by parser.lych and printed by printer.lych |
+| syntax/ast | 330 | Syntax tree of a Lychee file, as built by parser.lych and printed by printer.lych |
 | syntax/fixes | 310 | The fix of a diagnostic as changes to the text, where it is mechanical, and diagnostics as JSON |
 | syntax/lexer | 500 | Source text to tokens |
 | syntax/lexer_texts | 110 | Lexer of texts and characters: escapes, and the code inside `${ }` |
-| syntax/parser | 530 | Tokens to syntax tree, or error messages with fix hints |
+| syntax/parser | 510 | Tokens to syntax tree, or error messages with fix hints |
+| syntax/parser_c | 190 | Part of parser: structs, and what only declarations for C have: `extern struct`, `out`, blocks of functions of one library |
 | syntax/parser_expr | 470 | Parser of expressions and calls |
 | syntax/parser_literal | 230 | Parser of the literals of structs and functions, and of the tokens that tell them apart |
 | syntax/parser_stmt | 390 | Parser of statements and blocks |
 | syntax/parser_tokens | 310 | What the parser is made of: reading tokens, layout of bracketed items, node ids and comments |
-| syntax/printer | 530 | Syntax tree back to canonical Lychee source |
-| syntax/printer_items | 130 | Part of printer: functions, structs, enums, the other items of a file, and types |
+| syntax/printer | 540 | Syntax tree back to canonical Lychee source |
+| syntax/printer_items | 160 | Part of printer: functions, structs, enums, the other items of a file, and types |
 | syntax/slips | 520 | Slips: forms of other languages that the parser stumbles over, said with the text to write in their place |
 | syntax/words | 80 | The words and symbols of the language, for the lexer |
 | tests | 370 | Tests of the Lychee front end written in Lychee |
@@ -491,7 +493,7 @@ One line per file, from the first comment of each. [ARCHITECTURE.md](ARCHITECTUR
 | oauth | 230 | Sign in with others: any OpenID Connect provider (Google, Microsoft, Keycloak, Auth0 ...), GitHub, and passkeys |
 | oauth_fetch | 250 | Part of std/oauth: what is asked of the provider: its addresses, its keys, tokens |
 | oauth_token | 210 | Part of std/oauth: ID tokens (OpenID Connect Core 3.1.3.7, RFC 7515 to 7519) and the keys that sign them |
-| os_chip | 480 | System layer for a chip without an operating system: what the ESP32-C3 and the ESP32-S3 share |
+| os_chip | 490 | System layer for a chip without an operating system: what the ESP32-C3 and the ESP32-S3 share |
 | os_chip_c3 | 190 | The ESP32-C3: its serial ports, pins and exceptions, for os_chip.lych and std/chip |
 | os_chip_float | 320 | Floats of 64 bits without hardware (IEEE 754, to the nearest, ties to even), with the results of x86-64 |
 | os_chip_heap | 590 | The heap of a chip: a fixed piece of memory, blocks in steps of 16 bytes, neighbours joined when it is full |
@@ -510,12 +512,12 @@ One line per file, from the first comment of each. [ARCHITECTURE.md](ARCHITECTUR
 | os_linux_files | 350 | Operating system layer for Linux: files |
 | os_linux_lib | 140 | Libraries made of Lychee, for Linux: threads of the host, faults, the environment |
 | os_linux_net | 580 | Operating system layer for Linux: sockets, for std/http and its client |
-| os_linux_proc | 510 | Operating system layer for Linux: programs that std/proc starts, watches and ends |
+| os_linux_proc | 570 | Operating system layer for Linux: programs that std/proc starts, watches and ends |
 | os_linux_profile | 70 | Operating system layer for Linux: the clock of `lychee profile` where the counters of the kernel are forbidden, and its file (std/profile.lych) |
 | os_linux_record | 490 | Operating system layer for Linux: what a program built with --record adds to itself |
 | os_linux_record_calls | 260 | Part of os_linux_record: which system calls of a recorded program are written down, and how, and its environment |
 | os_linux_run | 490 | Operating system layer for Linux: running other programs |
-| os_wasm | 590 | Operating system layer for WebAssembly, over WASI preview 1: the process, memory, clocks and what WebAssembly lacks. std/os_windows.lych and ... |
+| os_wasm | 600 | Operating system layer for WebAssembly, over WASI preview 1: the process, memory, clocks and what WebAssembly lacks. std/os_windows.lych and ... |
 | os_wasm_files | 540 | Operating system layer for WebAssembly: files, for std/fs and std/db |
 | os_wasm_threads | 220 | Threads and channels for WebAssembly, for programs that call spawn: each thread is an instance of the module |
 | os_windows | 590 | Operating system layer for Windows |
@@ -523,9 +525,9 @@ One line per file, from the first comment of each. [ARCHITECTURE.md](ARCHITECTUR
 | os_windows_files | 530 | Operating system layer for Windows: files |
 | os_windows_lib | 60 | Libraries made of Lychee, for Windows: threads of the host, faults, memory for results |
 | os_windows_net | 460 | Operating system layer for Windows: sockets, for std/http and its client |
-| os_windows_proc | 300 | Operating system layer for Windows: programs that std/proc starts, watches and ends |
+| os_windows_proc | 360 | Operating system layer for Windows: programs that std/proc starts, watches and ends |
 | os_windows_profile | 150 | Operating system layer for Windows: the clock of `lychee profile` and its file (std/profile.lych) |
-| os_windows_run | 580 | Operating system layer for Windows: running other programs, and threads that only compute |
+| os_windows_run | 590 | Operating system layer for Windows: running other programs, and threads that only compute |
 | passkey | 200 | Part of std/oauth: passkeys (WebAuthn Level 2): signing in with the lock of a phone or computer |
 | passkey_read | 160 | Part of std/oauth: what an authenticator says: CBOR (RFC 8949), COSE keys (RFC 9053) and its data (WebAuthn 6.1) |
 | postgres | 160 | A client for PostgreSQL |
@@ -536,6 +538,7 @@ One line per file, from the first comment of each. [ARCHITECTURE.md](ARCHITECTUR
 | postgres_wire | 470 | Part of std/postgres: messages of the protocol (version 3.0), queries and their answers |
 | prelude | 420 | Lychee runtime and core library |
 | prelude_berths | 160 | Core library: system threads that wait for the next `spawn` |
+| prelude_c | 240 | Core library: values of `extern struct` in the memory of a C library, and what `out` parameters bring back |
 | prelude_channels | 350 | Core library: channels, and select over several of them |
 | prelude_copies | 310 | Core library: copies of values between threads |
 | prelude_cycles | 420 | Core library: values that refer to each other: the state of the search for them, and when it runs |
@@ -559,8 +562,8 @@ One line per file, from the first comment of each. [ARCHITECTURE.md](ARCHITECTUR
 | prelude_text | 510 | Core library: functions over texts, and small ones over numbers and lists |
 | prelude_threads | 470 | Core library: threads, spawn and wait, and the memory that threads share |
 | prelude_trace | 420 | Core library: recover points and stack traces |
-| proc | 100 | Programs that are started without waiting for them: how they are doing, what they use, and an end that reaches all they started |
-| proc_open | 240 | Part of std/proc: programs whose input and outputs are channels |
+| proc | 110 | Programs that are started without waiting for them: how they are doing, what they use, and an end that reaches all they started |
+| proc_open | 320 | Part of std/proc: programs whose input and outputs are channels |
 | profile | 80 | What `lychee profile` puts into a program besides itself: samples of where it is, written to the file that LYCHEE_PROFILE names |
 | regex | 510 | Regular expressions without backtracking blowup |
 | regex_letters | 200 | Part of std/regex: the letters of a text, one by one, and the sets of them that a class stands for |

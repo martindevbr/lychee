@@ -186,8 +186,8 @@ fn sm_file(s SmState, path str) str {
 	}
 	for it in p.unit.items {
 		match it.k {
-			ItStruct(n, tps, ms, _) {
-				if !starts_with(n, "_") { push(out, "struct ${n}${syntax.tparams_text(tps)} { ${join(map(ms, m => syntax.member_text(m, true)), ", ")} }\n") }
+			ItStruct(n, tps, ms, _, c) {
+				if !starts_with(n, "_") { push(out, "${_struct_word(c)} ${n}${syntax.tparams_text(tps)} { ${join(map(ms, m => syntax.member_text(m, true)), ", ")} }\n") }
 			}
 			else { }
 		}
@@ -268,4 +268,9 @@ fn sm_spec(words []str) !str {
 		}
 	}
 	return trim_end(out) + "\n"
+}
+
+fn _struct_word(c bool) str {
+	if c { return "extern struct" }
+	return "struct"
 }

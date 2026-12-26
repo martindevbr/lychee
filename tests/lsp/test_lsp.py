@@ -434,6 +434,17 @@ fn lits() int {
     check(r and "fn greet" in r["contents"]["value"] and "_polite" not in r["contents"]["value"], "hover on a package import lists its public names")
     c.notify("textDocument/didClose", {"textDocument": {"uri": pu}})
 
+    # An extern function with `out` shows what a call gives and gets.
+    cu = uri(os.path.join(ROOT, "tests", "lsp", "unsaved_c.lych"))
+    ctext = 'extern "c.dll" fn pipe(out near int, out far int, size int) i32\n\nfn main() {\n\tr := pipe(5)\n\tprintln(r.near)\n\tprintln(r.)\n}\n'
+    c.notify("textDocument/didOpen", {"textDocument": {"uri": cu, "languageId": "lychee", "version": 1, "text": ctext}})
+    where = lambda needle, n=0: {"textDocument": {"uri": cu}, "position": at(ctext, needle, n)}
+    want = "fn pipe(size int) {result int, near int, far int}"
+    check(want in c.request("textDocument/hover", where("pipe(5)"))["contents"]["value"], "hover on an extern function with out")
+    check(c.request("textDocument/signatureHelp", where("5)"))["signatures"][0]["label"] == want, "signature help of it")
+    check({"result", "near", "far"} <= set(labels(c.request("textDocument/completion", where("r.)", 2)))), "completion of its result")
+    c.notify("textDocument/didClose", {"textDocument": {"uri": cu}})
+
     # Editing an imported file updates the importer.
     lu = uri(lib_path)
     lib = open(lib_path, encoding="utf-8").read().replace("\r\n", "\n")

@@ -203,6 +203,8 @@ fn call(l Lower, idx int, args []tree.TE, value int, callee ?tree.TE) int {
 	res := 0
 	if i.d >= 0 { res = note(l, ir.reg(i.d), ret) }
 	if ret == tree.TY_I32 { res = un(l, ir.IU_SEXT32, res) }
+	// A bool of C is one byte, and what the register has above it is left from before.
+	if ret == tree.TY_BOOL && idx >= 0 && cx.prog.funcs[idx].is_ext { res = bin(l, ir.IB_AND, 0, res, 255) }
 	addr := res
 	if value >= 0 {
 		r := new_reg(l)

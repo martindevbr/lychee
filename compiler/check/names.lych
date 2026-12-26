@@ -289,7 +289,7 @@ fn tr(c Ck, t syntax.Type, pos int, tps []str) syntax.Type {
 			out := map(ps, p => tr(c, p, pos, tps))
 			return syntax.TyFn(out, tr(c, r, pos, tps), fl)
 		}
-		TyVoid { return t }
+		TyVoid | TyArray(_, _) { return t }
 	}
 }
 

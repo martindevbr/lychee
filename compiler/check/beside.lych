@@ -184,6 +184,7 @@ fn beside_state(b Beside, t int, on []str) {
 }
 
 fn beside_call(b Beside, n str) {
+	if starts_with(n, "__c_via[") { beside_no(b, "it calls ${n[8..len(n) - 1]}, which is not Lychee") }
 	i := b.index[n] or -1
 	if i < 0 {
 		// Code of the compiler's own, such as __ld, has no function here. The program cannot name it.

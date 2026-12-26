@@ -29,6 +29,7 @@ fn type(c Ck, t syntax.Type) int {
 			return tree.tt_fn(c.tt, ids, type(c, r), fallible)
 		}
 		TyVoid { return tree.TY_VOID }
+		TyArray(_, e) { return tree.tt_list(c.tt, type(c, e)) }
 		TyGen(n, args) {
 			ids := map(args, a => type(c, a))
 			return tree.tt_gen(c.tt, n, ids)

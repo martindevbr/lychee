@@ -1314,10 +1314,49 @@ extern "msvcrt.dll|libm.so.6" "pow" fn c_pow(x float, y float) float
 - **Parameters** are `int`, `float` (a double of C), `f32` (a float of C; a `float` in the program), `ptr` and functions, see below. A `ptr` takes a str or a list and passes the address of its data, or an `int`. For a function that writes there, make the list first, `buf := make([]byte, 260)`: a text that stands in the program cannot be written. Every str has a zero byte behind it.
 - **The result** is `int`, `i32` (an int of C, with its sign), `float`, `f32`, `bool` (of C, one byte, on Linux) or nothing. A pointer is an `int`; `memcpy` with a `ptr` and an `int` copies what is there into a list.
 - **Functions with `...`**, such as `snprintf`, are declared with the parameters that the call has, once for each kind of call.
-- **A structure** is a `[]byte` or `[]int` with its fields at the places that C gives them; one that is passed as a value of its own, not by its address, cannot be passed.
+- **A structure** is an `extern struct`, see below; one that C takes as a value of its own, not by its address, cannot be passed.
+- **Several functions of one library** stand in a block that names it once: `extern "kernel32.dll" { fn GetTickCount64() int  "Sleep" fn pause(ms int) }`, each on its line.
 - Give texts to functions of Windows whose names end in `W` as UTF-16 with two zero bytes at the end; those in `A` read UTF-8 only while the program keeps the manifest that the compiler writes.
 - **Where a library is looked for.** Beside the program, then where the system looks. On Linux a name with a `/` is a path. All libraries that the program reaches are opened before `main`; when one, or a function in it, is missing, the program says which and ends with code 127.
 - **On Linux** such a program is no longer a file that stands alone: it runs with the C library of the system, glibc or musl, whichever it finds, and its threads are threads of that library. Programs without `extern` stay as they are. The interpreter and `--record` cannot do it.
+
+**Structures and `out`.** An `extern struct` has its fields where C has them, gaps included. An `out` parameter is one that the function only writes:
+
+```
+extern struct SYSTEMTIME { year, month, weekday, day, hour, minute, second, ms u16 }
+extern struct ENTRY {
+	size u32
+	usage u32
+	id u32
+	heap int
+	module, threads, parent u32
+	priority i32
+	flags u32
+	name [260]wchar
+}
+
+extern "kernel32.dll" {
+	fn GetLocalTime(out now SYSTEMTIME)
+	fn CreatePipe(out read int, out write int, security ptr, size int) i32
+	fn CreateToolhelp32Snapshot(flags int, id int) int
+	fn Process32FirstW(snapshot int, entry ENTRY) i32
+}
+
+fn main() {
+	println(GetLocalTime().year)
+	p := CreatePipe(0, 0)
+	println(p.result, p.read, p.write)
+	e := ENTRY{size: size_of[ENTRY]()}
+	if Process32FirstW(CreateToolhelp32Snapshot(2, 0), e) != 0 { println(e.name) }
+}
+```
+
+- **Fields** are `u8 i8 u16 i16 u32 i32 int bool f32 float`, in the program an `int`, `bool` or `float`. `int` has 64 bits and is also what holds an address; C's `long` has 32 bits on Windows and 64 on Linux. `bool` is the one byte of C's `bool`, also as a result; the `BOOL` of Windows is an `i32`. `[8]u32` is an array, a `[]int` in the program, and `[16]u8` a `[]byte`. `[260]wchar` (UTF-16, as Windows has it) and `[64]char` are a str, up to its zero, or all of it where a text fills the field, like the tag `RIFF`. The name of another `extern struct` stands for all its fields.
+- In the program it is a struct like any other. A number that does not fit into its field, a list or a text too long for it end the call with a trap; a shorter one is filled up with zeros. After a call or a read, arrays have their full length.
+- **As a parameter**, `entry ENTRY` gives C the address of a copy, and after the call the struct has what C left there. `?ENTRY` takes `none` for a null pointer, `[]ENTRY` passes one behind the other. A struct has one address also when it stands in the call twice, by itself and inside of another one, so `IntersectRect(r, r, s)` does what it does in C; the same struct twice in a list is a trap. A struct inside of another one is a new one after the call. C must not keep the address: for what it reads after the call, use memory that the library gave, or a `[]byte` that lives long enough.
+- **`out n T`**, with a number, `bool`, `float` or an `extern struct`, is not given in the call, but comes back from it: a function with a result, or with several `out`, gives a struct with `result` and the names of the parameters; one with a single `out` and no result gives the value itself. It starts as zero, so where C wants to find a size in it, use a plain parameter.
+- `size_of[ENTRY]()` is the size in bytes, `struct_at[ENTRY](address)` reads one from an address that C gave, `struct_put(address, e)` writes one there. Both believe the address.
+- Not for these: structures packed without gaps, unions and fields of single bits. They stay a `[]byte` with the fields at their places. In a function that also takes a function (below), structures are `ptr` too.
 
 **Functions that the system calls.** A parameter may also be a function, for `EnumWindows`, a window procedure, a timer:
 
