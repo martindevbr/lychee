@@ -54,43 +54,85 @@ fn __web_session_text(s map[str]str) str {
 // new, empty session.
 fn __web_load_session(c Ctx) {
 	w := c.web
-	c.session = make(map[str]str)
+	c.session = {}
 	c.sid = ""
 	now := unix_time()
 	v := c.cookies[__web_cookie_name(w)] or ""
 	if v != "" {
-		text := __web_unseal(w, v)
-		if text != "" {
-			m := query_parse(text)
-			exp := parse_int(m["_exp"] or "") or 0
-			sid := m["_sid"] or ""
-			if exp > now && len(sid) >= 16 {
-				delete(m, "_exp")
-				delete(m, "_sid")
-				if db := w.store {
-					m = query_parse(db_get(db, "session:" + sid) or "_gone=1")
+		if x := __web_visit(w, v) {
+			if x.exp > now { c.sid = x.sid }
+			if db := w.store {
+				if c.sid != "" {
+					m := query_parse(db_get(db, "session:" + x.sid) or "_gone=1")
 					if has(m, "_gone") || (parse_int(m["_exp"] or "") or 0) <= now {
-						m = make(map[str]str)
-						sid = ""
+						c.sid = ""
+					} else {
+						delete(m, "_exp")
+						c.session = m
+						c.saved = __web_session_text(m)
 					}
-					delete(m, "_exp")
 				}
-				if sid != "" {
-					c.session = m
-					c.sid = sid
-					c.exp = exp
-				}
+			} else if c.sid != "" {
+				// The handler may change its own.
+				for k, one in x.data { c.session[k] = one }
+				c.saved = x.saved
+			}
+			if c.sid != "" {
+				c.exp = x.exp
+				c.csrf = x.csrf
+				return
 			}
 		}
 	}
-	if c.sid == "" {
-		c.sid = __web_new_id()
-		// A new session is sent with the first answer that is not a static file.
-		c.saved = "\x00new"
-	} else {
-		c.saved = __web_session_text(c.session)
-	}
+	c.sid = __web_new_id()
+	// A new session is sent with the first answer that is not a static file.
+	c.saved = "\x00new"
 	c.csrf = __web_csrf_token(w, c.sid)
+}
+
+// What a sealed cookie says. That it has not ended yet, and is still in the database, is for the caller to see.
+struct __WebVisit {
+	sid str
+	exp int
+	csrf str
+	data map[str]str
+	saved str
+}
+
+// The cookies that this thread has opened: a browser sends the same one with each request, and to open it takes longer
+// than most answers. All are from one key and one name.
+struct __WebOpened {
+	key []byte
+	name str
+	visits map[str]__WebVisit
+}
+
+global __web_opened ?__WebOpened
+
+fn __cleanup_web_session() { __web_opened = none }
+
+const __WEB_OPENED = 256
+
+fn __web_visit(w Web, v str) ?__WebVisit {
+	name := __web_cookie_name(w)
+	o := __web_opened or __WebOpened{}
+	if o.name != name || o.key != w.key {
+		o = __WebOpened{key: bytes(str(w.key)), name: name}
+		__web_opened = o
+	}
+	if x := o.visits[v] { return x }
+	text := __web_unseal(w, v)
+	if text == "" { return none }
+	m := query_parse(text)
+	x := __WebVisit{sid: m["_sid"] or "", exp: parse_int(m["_exp"] or "") or 0, data: m}
+	if len(x.sid) < 16 { return none }
+	delete(m, "_exp")
+	delete(m, "_sid")
+	x.saved = __web_session_text(m)
+	x.csrf = __web_csrf_token(w, x.sid)
+	if len(o.visits) >= __WEB_OPENED { o.visits = {} }
+	o.visits[v] = x
+	return x
 }
 
 fn __web_csrf_token(w Web, sid str) str {
