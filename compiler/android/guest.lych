@@ -155,7 +155,8 @@ fn guest_class(away str) str {
 	move-result v0
 	return v0
 
-# Pictures, programs and all else of other servers are not fetched.
+# Pictures, programs and all else of other servers are not fetched. WebSockets and redirects do not come here: they end at the certificate,
+# in onReceivedSslError. WebRTC and WebTransport come to neither, and the view has no setting for them.
 .method virtual shouldInterceptRequest(Landroid/webkit/WebView;Landroid/webkit/WebResourceRequest;)Landroid/webkit/WebResourceResponse; 11
 	invoke-interface p2 Landroid/webkit/WebResourceRequest;->getUrl()Landroid/net/Uri;
 	move-result-object v0
