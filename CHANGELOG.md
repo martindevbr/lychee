@@ -24,6 +24,7 @@ Faster:
 
 Repaired:
 
+- Windows on newer processors (with AMX): a thread that did something forbidden, or whose DLL did, could end the program without a word, also inside `attempt`. In 0.46.0 only. A thread that waits takes about 50 KB for it instead of 35.
 - `parallel for` over a list went over too few elements where a variable of the program was called `len`.
 - A function that got a list of constants, changed it and also read the length of one of its texts kept the changes for its next call; in `parallel for` two threads could change the same list. Since 0.30.0.
 - Linux: a program begun with `start()` in a thread is no longer killed when that thread ends.

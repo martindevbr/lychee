@@ -12,7 +12,7 @@ fn waiting(n int) !int {
 	return used
 }
 
-test "a thread that waits takes less than 40 KB" {
+test "a thread that waits takes less than 56 KB" {
 	if n := env("THREADS_THAT_WAIT") {
 		// Started by the lines below.
 		c := make(chan int)
@@ -24,7 +24,7 @@ test "a thread that waits takes less than 40 KB" {
 	if (env("LYCHEE_INTERP") or "") != "" { return }
 	alone := waiting(0)?
 	many := waiting(40)?
-	assert many > alone && (many - alone) / 40 < 40
+	assert many > alone && (many - alone) / 40 < 56
 }
 
 struct Leaf {
