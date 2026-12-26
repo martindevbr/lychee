@@ -28,19 +28,21 @@ fn main() ! {
 	first := certificate(t, "first")?
 	certificate(t, "second")?
 	certificate(t, "other")?
-	other := serve(t, server, "other", 8444)?
-	s := serve(t, server, "first", 8443)?
+	other := serve(t, server, "other", "other", 8444)?
+	twin := serve(t, server, "first", "twin", 8445)?
+	s := serve(t, server, "first", "first", 8443)?
 	why := ""
 	before(t, app, first) catch e { why = e }
 	proc_stop(s, 5000)
 	if why == "" {
-		again := serve(t, server, "second", 8443)?
+		again := serve(t, server, "second", "second", 8443)?
 		after_change(t)
 		proc_stop(again, 5000)
 	}
 	proc_stop(other, 5000)
+	proc_stop(twin, 5000)
 	write_file(path_join(t.out, "peers.txt"), log())?
-	for name in ["first", "second", "other"] { print(read_file(path_join(t.out, "${name}.txt")) or "") }
+	for name in ["first", "second", "other", "twin"] { print(read_file(path_join(t.out, "${name}.txt")) or "") }
 	if why != "" { fail why }
 	if t.failed > 0 { fail "${t.failed} failed" }
 }
@@ -52,8 +54,9 @@ fn certificate(t Trial, name str) !str {
 	return hex_encode(sha256(s.cert))
 }
 
-fn serve(t Trial, server str, name str, port int) !Proc {
-	s := begin([full_path(server)?, full_path(path_join(t.out, "${name}.pem"))?, str(port), name], RunOptions{output: path_join(t.out, "${name}.txt")})?
+// `cert` is the name of the certificate.
+fn serve(t Trial, server str, cert str, name str, port int) !Proc {
+	s := begin([full_path(server)?, full_path(path_join(t.out, "${cert}.pem"))?, str(port), name], RunOptions{output: path_join(t.out, "${name}.txt")})?
 	for _ in 0..30 {
 		// Nobody has accepted this one here, so any answer of TLS will do.
 		http_get("https://127.0.0.1:${port}/") catch e {
@@ -147,6 +150,11 @@ fn before(t Trial, app str, print str) ! {
 	said(t, "guest rtc ")
 	sleep(10000)
 	arrived := filter(lines(read_file(path_join(t.out, "first.txt")) or ""), l => starts_with(l, "UDP") || starts_with(l, "TCP"))
+	said(t, "guest twin ")
+	check(t, "a request to another port with the same certificate is refused", !asked(t, "twin", "/direct"), "it arrives")
+	println("        but a redirect arrives there: ${asked(t, "twin", "/moved")}, and a WebSocket: ${asked(t, "twin", "/caught")}")
+	asks := split(read_file(path_join(t.out, "first.txt")) or "", "REQUEST /\n")
+	check(t, "nothing is asked of a new server before its page", len(asks) > 1 && !contains(asks[0], "/favicon.ico"), "it is")
 	// No promise of ours, only what docs/modules/peer.md says about them.
 	println("        what came by WebRTC (3478) and WebTransport (4433): ${join(arrived, ", ")}")
 	picture(t, "40-guest")
@@ -233,6 +241,12 @@ fn after_change(t Trial) {
 	opens(t, "Accept anew", "second")
 	// Nor does a program on another port of the same computer, for which cookies are the same.
 	opens(t, "Other port", "other")
+	// The app ends before the view has written down that all is gone: then nobody owns what is there, and it goes once more.
+	adb(["logcat", "-c"])
+	tap(t, ["Accept anew"])
+	said(t, "guest cached second")
+	adb(["shell", "am", "force-stop", ID])
+	open(ID)
 	opens(t, "Accept anew", "second")
 	all := log()
 	check(t, "no error of the system", !crashed(all, ID), "see peers.txt")

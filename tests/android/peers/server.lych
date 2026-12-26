@@ -46,6 +46,10 @@ fetch('/away', {mode: 'no-cors', credentials: 'include'}).then(() => say('away g
 const f = new WebSocket('wss://10.0.2.2:8444/caught')
 f.onopen = () => say('far socket good')
 f.onerror = () => say('far socket refused')
+// The same with the port 8445, where a server has the certificate of this one.
+fetch('/twin', {mode: 'no-cors'}).then(() => say('twin good'), () => say('twin refused'))
+new WebSocket('wss://10.0.2.2:8445/caught')
+fetch('https://10.0.2.2:8445/direct', {mode: 'no-cors'}).catch(e => 0)
 say('rtc ' + typeof RTCPeerConnection + ' transport ' + typeof WebTransport)
 try {
 	const p = new RTCPeerConnection({iceServers: [{urls: 'stun:10.0.2.2:3478'}, {urls: 'turn:10.0.2.2:3478?transport=tcp', username: 'x', credential: 'x'}]})
@@ -78,6 +82,7 @@ fn handle(req Request) !Response {
 	}
 	if req.path == "/cached" { return Response{status: 200, type: "text/plain", headers: {"Cache-Control": "max-age=86400"}, body: args()[2]} }
 	if req.path == "/away" { return Response{status: 302, type: "text/plain", headers: {"Location": "https://10.0.2.2:8444/caught"}, body: ""} }
+	if req.path == "/twin" { return Response{status: 302, type: "text/plain", headers: {"Location": "https://10.0.2.2:8445/moved"}, body: ""} }
 	if req.path == "/ws" { return ws_accept(req, greet, "you") }
 	return Response{status: 404, type: "text/plain", body: "nothing here"}
 }
