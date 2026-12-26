@@ -1,0 +1,304 @@
+// `lychee review COMMIT [file]`: what somebody who has to approve a change should look at, in at most 40 lines: what
+// the program can reach that it could not before, new packages, what other files see changed, altered tests, and the
+// changed lines that no test runs. It never says that a change is good.
+
+import "std/fs"
+import "std/json"
+import "../load"
+import "../paths"
+import "../powers"
+
+struct Review {
+	// 1: something is there to look at, 2: it could not be told
+	code int
+	commit str
+	files []str
+	added int
+	removed int
+	program str
+	reach []str
+	named []str
+	packages []str
+	interface []str
+	altered_tests []str
+	new_tests []str
+	ran []str
+	failed []str
+	not_run []str
+	tested_by []str
+	untested []str
+	not_looked_at []str
+}
+
+struct ReviewArgs {
+	commit str
+	path str
+	// "yes", "no", or "" for only when nothing new can be reached
+	run str
+	within int
+}
+
+fn _review_args(words []str) !ReviewArgs {
+	a := ReviewArgs{within: 60}
+	i := 0
+	rest := []
+	while i < len(words) {
+		w := words[i]
+		if w == "--run" { a.run = "yes" } else if w == "--no-run" { a.run = "no" } else if w == "--within" {
+			i += 1
+			if i < len(words) { a.within = parse_int(words[i]) or 0 }
+			if i == len(words) || a.within < 1 || a.within > 86400 { fail "--within takes a number of seconds" }
+		} else if starts_with(w, "--") { fail "unknown option '${w}'; lychee review takes --run, --no-run and --within SECONDS" } else { append(rest, w) }
+		i += 1
+	}
+	if len(rest) == 0 || len(rest) > 2 { fail "review takes a commit, and the file with `main` when it is not clear: lychee review HEAD main.lych" }
+	a.commit = rest[0]
+	if len(rest) == 2 { a.path = rest[1] }
+	return a
+}
+
+fn review_command(o Args) int {
+	a := _review_args(o.rest) catch e {
+		error(e)
+		return 2
+	}
+	dir := make_temp_dir() catch e {
+		error(e)
+		return 2
+	}
+	why := ""
+	r := review(o, a, dir) catch e {
+		why = e
+		Review{code: 2}
+	}
+	delete_tree(dir) catch e { }
+	if why != "" {
+		error(shown(why, 400))
+		return 2
+	}
+	if o.json { println(json_encode(r)) } else { print(review_text(r)) }
+	return r.code
+}
+
+fn review(o Args, a ReviewArgs, dir str) !Review {
+	at := "."
+	if a.path != "" { at = paths.dir(replace(a.path, "\\", "/")) }
+	if at == "" { at = "." }
+	repo := _repository(at, a.commit)?
+	tree := _old_tree(repo, dir)?
+	c := _change(repo.top, repo.id, tree)?
+	out := Review{commit: a.commit, files: map(c.files, f => shown(f.path, 200)), added: c.added, removed: c.removed, not_looked_at: map(c.others, p => shown(p, 120))}
+	for f in c.files {
+		if f.bad != "" { fail "the change does not compile: ${f.bad}" }
+	}
+	// Named as from here, so that places can be opened and tests find their files.
+	base := "${repo.top}/"
+	if (full_path(".") or "") == (full_path(repo.top) or "?") { base = "" }
+
+	// What it can reach.
+	main := a.path
+	if main == "" { main = _can_main() or "" }
+	weighs := false
+	if main != "" {
+		out.program = shown(main, 200)
+		name := paths.px_base(replace(main, "\\", "/"))
+		below := _git(paths.dir(full_path(main)?), ["rev-parse", "--show-prefix"], {})?
+		g := _grown(o, repo, tree, main, below + name, false)?
+		out.reach = map(g.news, l => shown(l, 240))
+		out.named = map(g.named, l => shown(l, 240))
+		weighs = any(append(g.news, g.named...), l => _weighs(l))
+	}
+	out.packages = _packages(c, repo.top, tree)
+
+	texts := {}
+	for p in split(_git(repo.top, ["-c", "core.quotepath=off", "ls-files", "-co", "--exclude-standard", "-z", "--", "*.lych"], {})?, "\0") {
+		if p != "" && file_exists(path_join(repo.top, p)) { texts[p] = read_file(path_join(repo.top, p)) or "" }
+	}
+	out.interface = map(_interface(c, texts), l => shown(l, 240))
+	for f in c.files {
+		for key, p in f.new {
+			if p.kind != "test" { continue }
+			line := "\"${shown(p.name, 120)}\"  // ${shown(f.path, 120)}:${p.line}"
+			if w := _was(c, f, key) {
+				if w.code != p.code { append(out.altered_tests, "altered  ${line}") }
+			} else { append(out.new_tests, line) }
+		}
+	}
+	for g in _dropped(c) {
+		if g.p.kind == "test" { append(out.altered_tests, "removed  \"${shown(g.p.name, 120)}\"  // ${shown(g.file.path, 120)}") }
+	}
+
+	_with_tests(o, a, c, repo, tree, base, texts, weighs, out)
+	if len(out.reach) + len(out.packages) + len(out.altered_tests) + len(out.failed) + len(out.not_run) + len(out.untested) > 0 { out.code = 1 }
+	return out
+}
+
+fn _grown(o Args, repo Repository, tree str, path str, file str, tests bool) !powers.Grown {
+	diags := []
+	now := can_look(o, path, tests, diags) or fail "${path} has errors: ${diags[0].msg} (${replace(diags[0].file, "\\", "/")}:${diags[0].line})"
+	was := _found_in(o, repo, tree, file, tests)?
+	return powers.grown(was or powers.Found{names: [], roots: []}, now)
+}
+
+// Runs the tests, when they may, and says what they reached.
+fn _with_tests(o Args, a ReviewArgs, c Changed, repo Repository, tree str, base str, texts map[str]str, weighs bool, out Review) {
+	files := _reaching(c, texts)
+	changed := filter(files, p => any(c.files, f => f.path == p))
+	look := fn(p str) []str {
+		g := _grown(o, repo, tree, base + p, p, true) catch e { return ["${p}: ${e}"] }
+		return filter(append(g.news, g.named...), l => _weighs(l))
+	}
+	if a.run == "no" {
+		if len(files) > 0 { append(out.not_run, "nothing was run, as asked: --no-run") }
+		return
+	}
+	if a.run == "" {
+		news := []
+		for p in changed { append(news, look(p)...) }
+		if weighs || len(news) > 0 {
+			append(out.not_run, "nothing was run, since the change can reach something new: look at that first, then `--run`")
+			append(out.not_run, map(news, l => "a test: ${shown(l, 240)}")...)
+			return
+		}
+	}
+	end := time_ms() + a.within * 1000
+	cover := path_join(paths.dir(tree), "cover")
+	late := []
+	for p in files {
+		if time_ms() >= end {
+			append(late, p)
+			continue
+		}
+		if a.run == "" && !contains(changed, p) {
+			news := look(p)
+			if len(news) > 0 {
+				append(out.not_run, "${shown(p, 120)}: through the change it can reach something new: ${shown(news[0], 200)}")
+				continue
+			}
+		}
+		r := _run_tests(o, p, base + p, paths.dir(tree), cover, end - time_ms())
+		name := shown(p, 120)
+		if r.passed + r.failed > 0 { append(out.ran, "${name}: ${r.passed} passed, ${r.failed} failed") }
+		for f in r.fails { append(out.failed, "${name}: ${shown(f, 200)}") }
+		if r.why == "not over in time" { append(late, p) } else if r.why != "" { append(out.failed, "${name}: ${shown(r.why, 200)}") }
+	}
+	if len(late) > 0 { append(out.not_run, "${len(late)} files with tests, for ${a.within} s were over (--within): ${join(map(late[..min(3, len(late))], p => shown(p, 80)), ", ")}") }
+	seen := []
+	if file_exists(cover) { cr_add(seen, read_file(cover) or "") }
+	s := _covered(c, seen, repo.top)
+	out.tested_by = map(s.by, l => shown(l, 240))
+	out.untested = map(s.dark, l => shown(l, 240))
+}
+
+// New, altered and dropped packages, and the limits of lychee.mod, wherever one changed.
+fn _packages(c Changed, top str, tree str) []str {
+	out := []
+	for path in c.others {
+		name := paths.px_base(path)
+		if name != "lychee.mod" && name != "lychee.lock" { continue }
+		was := read_file(path_join(tree, path)) or ""
+		now := read_file(path_join(top, path)) or ""
+		if name == "lychee.mod" {
+			rows := fn(t str) []str { return filter(map(split(t, "\n"), l => trim(split(l, "//")[0])), l => starts_with(l, "allow ")) }
+			for l in rows(now) {
+				if !contains(rows(was), l) { append(out, "limits   new: ${l}  // ${path}") }
+			}
+			for l in rows(was) {
+				if !contains(rows(now), l) { append(out, "limits   gone: ${l}  // ${path}") }
+			}
+			continue
+		}
+		old := load.parse_lock(was) or []
+		new := load.parse_lock(now) catch e {
+			append(out, "${path} cannot be read: ${e}")
+			continue
+		}
+		for l in new {
+			at := -1
+			for i, x in old {
+				if x.path == l.path { at = i }
+			}
+			if at >= 0 && old[at] == l { continue }
+			line := "new      ${l.path} ${l.version}"
+			if at >= 0 { line = "changed  ${l.path} ${old[at].version} -> ${l.version}" }
+			if l.source != "" { line += " from ${l.source}" }
+			root := paths.dir(path_join(top, path))
+			can := "not downloaded here: lychee get"
+			if is_dir(load.pk_dir(load.cache_dir(), l.path, l.commit)) {
+				can = "it cannot be read"
+				if p := _project(root) {
+					all := _package_can(p, l, load.cache_dir()) or ["unknown"]
+					can = "it can " + join(map(all, x => split(x, "  // ")[0]), "; ")
+					if len(all) == 0 { can = "it can do nothing outside" }
+				}
+			}
+			append(out, "${line}: ${can}")
+		}
+		for l in old {
+			if !any(new, x => x.path == l.path) { append(out, "dropped  ${l.path} ${l.version}") }
+		}
+	}
+	return map(out, l => shown(l, 300))
+}
+
+fn _project(root str) ?load.Project {
+	p := load.load_project(root) catch e { return none }
+	return p
+}
+
+// ---- the text ----
+
+// At most `most` of the lines, and how many are left out.
+fn _some(out []str, lines []str, most int) {
+	k := len(lines)
+	if k > most { k = most - 1 }
+	for l in lines[..k] { append(out, "  ${l}") }
+	if k < len(lines) { append(out, "  ... and ${len(lines) - k} more: --json has all") }
+}
+
+fn review_text(r Review) str {
+	out := []
+	append(out, "since ${shown(r.commit, 80)}: ${len(r.files)} source files, +${r.added} -${r.removed}")
+	if r.program == "" { append(out, "can reach: not looked at, for it is not clear which file has the program: lychee review COMMIT main.lych") } else if len(r.reach) == 0 { append(out, "can reach: nothing new (${r.program})") } else {
+		append(out, "can reach what it could not before (${r.program})")
+		_some(out, r.reach, 5)
+	}
+	if len(r.named) > 0 {
+		append(out, "named only now, where `*` was there")
+		_some(out, r.named, 1)
+	}
+	if len(r.packages) > 0 {
+		append(out, "packages and limits")
+		_some(out, r.packages, 3)
+	}
+	if len(r.interface) > 0 {
+		append(out, "interface")
+		_some(out, r.interface, 5)
+	}
+	gone := len(filter(r.altered_tests, l => starts_with(l, "removed")))
+	append(out, "tests: ${len(r.new_tests)} new, ${len(r.altered_tests) - gone} altered, ${gone} removed")
+	_some(out, r.altered_tests, 3)
+	if len(r.failed) > 0 {
+		append(out, "failed")
+		_some(out, r.failed, 3)
+	}
+	if len(r.not_run) > 0 {
+		append(out, "not run")
+		_some(out, r.not_run, 2)
+	}
+	if len(r.ran) > 0 {
+		append(out, "ran ${join(r.ran[..min(3, len(r.ran))], "; ")}${_more(len(r.ran) - 3)}")
+		if len(r.tested_by) > 0 { append(out, "  ${join(r.tested_by[..min(4, len(r.tested_by))], "; ")}${_more(len(r.tested_by) - 4)}") }
+	}
+	if len(r.untested) > 0 {
+		append(out, "changed lines that no test ran")
+		_some(out, r.untested, 6)
+	}
+	if len(r.not_looked_at) > 0 { append(out, "not looked at: ${join(r.not_looked_at[..min(4, len(r.not_looked_at))], ", ")}${_more(len(r.not_looked_at) - 4)}") }
+	return join(out, "\n") + "\n"
+}
+
+fn _more(n int) str {
+	if n < 1 { return "" }
+	return "; and ${n} more"
+}

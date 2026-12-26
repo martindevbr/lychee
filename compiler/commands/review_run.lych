@@ -1,0 +1,216 @@
+// Part of `lychee review`: the tests that reach a change, what they can do that they could not before, what they say,
+// and the new lines that none of them ran.
+
+import "std/fs"
+import "../load"
+import "../paths"
+import "../powers"
+
+struct Ran {
+	path str
+	passed int
+	failed int
+	// what went wrong, or ""
+	why str
+	fails []str
+}
+
+// The files with tests that import a changed file, directly or through others: the changed ones first, then those that
+// name most of the changed definitions, then the nearest.
+fn _reaching(c Changed, texts map[str]str) []str {
+	// who imports a file
+	by := make(map[str][]str)
+	dirs := make(map[str][]str)
+	for path in keys(texts) {
+		d := paths.dir(path)
+		if !has(dirs, d) { dirs[d] = [] }
+		append(dirs[d], path)
+	}
+	for path, text in texts {
+		for l in split(text, "\n") {
+			if !starts_with(l, "import \"") { continue }
+			end := find(l[8..], "\"")
+			if end < 0 { continue }
+			q := l[8..8 + end]
+			if starts_with(q, "std/") || load.is_package(q) { continue }
+			at := paths.clean_path(paths.px_join(paths.dir(path), q))
+			found := []
+			if has(texts, at) { append(found, at) } else if has(texts, "${at}.lych") { append(found, "${at}.lych") } else { append(found, dirs[at] or []...) }
+			for f in found {
+				if !has(by, f) { by[f] = [] }
+				append(by[f], path)
+			}
+		}
+	}
+	far := {}
+	work := []
+	for f in c.files {
+		if !f.gone {
+			far[f.path] = 0
+			append(work, f.path)
+		}
+	}
+	k := 0
+	while k < len(work) {
+		at := work[k]
+		k += 1
+		near := (by[at] or [])[..]
+		// A test beside the files of a package has them without an import.
+		if far[at] == 0 && !load.test_name(at) { append(near, filter(dirs[paths.dir(at)] or [], p => load.test_name(p))...) }
+		for p in near {
+			if has(far, p) { continue }
+			far[p] = far[at] + 1
+			append(work, p)
+		}
+	}
+	names := []
+	for f in c.files {
+		for key, p in f.new {
+			if f.tests || p.kind == "test" || len(p.name) < 4 { continue }
+			if o := f.old[key] {
+				if o.code == p.code { continue }
+			}
+			append(names, p.name)
+		}
+	}
+	out := filter(work, p => contains("\n" + texts[p], "\ntest \""))
+	order := {}
+	for p in out { order[p] = far[p] * 1000 - len(filter(names, n => contains(texts[p], n))) * 1000000 }
+	sort_strs(out)
+	sort_by(out, p => order[p])
+	return out
+}
+
+// New powers that keep tests from running unasked: all but reading a file below the place where they run.
+fn _weighs(line str) bool {
+	w := split(split(line, "  // ")[0], " ")
+	k := _kind_at(line)
+	if w[k] != "read" { return true }
+	return any(w[k + 1..], t => t == "*" || contains(t, "..") || contains(t, ":") || contains(t, "\"") || contains(t, "\\") || starts_with(t, "/") || starts_with(t, "~"))
+}
+
+// Compiles a file with tests, runs it and adds what ran to `cover`.
+fn _run_tests(o Args, path str, where str, dir str, cover str, left int) Ran {
+	r := Ran{path: path, fails: []}
+	job := lyc_job(o, load.TEST)
+	job.tests = Options{coverage: true}
+	heard := Heard{}
+	job.heard = heard
+	made := compile(where, job) or []
+	if len(made) == 0 {
+		r.why = "does not compile"
+		if len(heard.diags) > 0 { r.why += ": ${heard.diags[0].msg}" }
+		return r
+	}
+	exe := path_join(dir, "test-${random(1000000000)}")
+	if os_name() == "windows" { exe += ".exe" }
+	vars := {"LYCHEE_COVER": cover}
+	if env("LYCHEE_HOST") == none { vars["LYCHEE_HOST"] = "127.0.0.1" }
+	write_file(exe, str(made)) catch e {
+		r.why = "cannot write the program: ${e}"
+		return r
+	}
+	make_executable(exe)
+	got := run([exe], RunOptions{env: vars, timeout: max(left, 1000), keep: 400000}) catch e {
+		r.why = e
+		return r
+	}
+	delete_file(exe) catch e { }
+	said := false
+	for l in split(paths.lossy(got.out), "\n") {
+		if starts_with(l, "FAIL ") { append(r.fails, trim(l[5..])) }
+		if starts_with(l, "tests: ") && contains(l, " passed, ") {
+			w := split(l, " ")
+			r.passed = parse_int(w[1]) or 0
+			r.failed = parse_int(w[3]) or 0
+			said = true
+		}
+	}
+	if got.timed_out { r.why = "not over in time" } else if !said || (got.code != 0 && r.failed == 0) { r.why = "ended with ${ended(got.code)}: ${trim(paths.lossy(got.err))}" }
+	return r
+}
+
+struct Covered {
+	// who runs the changed functions
+	by []str
+	// changed lines that no test ran, by function
+	dark []str
+}
+
+// Lines that only close or divide blocks.
+fn _bare_line(l str) bool {
+	return all(bytes(replace(replace(l, "else", ""), "defer", "")), c => c == '{' || c == '}' || c == ')' || c == '(' || c == ']' || c == ',' || c == ' ')
+}
+
+// top: how the paths of the report begin.
+fn _covered(c Changed, files []CrFile, top str) Covered {
+	out := Covered{by: [], dark: []}
+	for f in c.files {
+		if f.tests || f.gone || f.bad != "" { continue }
+		var cr ?CrFile = none
+		for x in files {
+			p := paths.clean_path(x.path)
+			if p == f.path || p == paths.clean_path(path_join(top, f.path)) { cr = x }
+		}
+		for key, p in f.new {
+			if p.kind != "fn" { continue }
+			if o := _was(c, f, key) {
+				if o.code == p.code { continue }
+			}
+			// The lines that count: with code of their own, and not the head of the function.
+			lines := []
+			for l in p.line + 1..p.last + 1 {
+				if has(f.lines, l) && !_bare_line(f.code[l]) { append(lines, l) }
+			}
+			if p.line == p.last { append(lines, p.line) }
+			at := -1
+			if x := cr {
+				for i, n in x.names {
+					if n == p.name { at = i }
+				}
+			}
+			x := cr or CrFile{}
+			if at < 0 || !any(keys(x.ran[at]), k => x.ran[at][k]) {
+				why := "no test calls it"
+				if cr == none { why = "no test that ran has this file" }
+				if len(lines) > 0 { append(out.dark, "${f.path}  ${p.name} ${_spans(f.code, lines)}: ${why}") }
+				continue
+			}
+			names := ""
+			if x.tests[at] <= 2 && len(x.by[at]) > 0 { names = ": ${join(map(x.by[at], t => "\"${t}\""), ", ")}" }
+			if x.tests[at] == 1 { append(out.by, "${p.name}: 1 test${names}") } else { append(out.by, "${p.name}: ${x.tests[at]} tests${names}") }
+			ran := {}
+			for k, hit in x.ran[at] {
+				l := k >> 24
+				ran[l] = (ran[l] or true) && hit
+			}
+			starts := keys(ran)
+			sort_ints(starts)
+			dark := []
+			for l in lines {
+				// The statement that the line belongs to: the last one that begins there or before.
+				s := -1
+				for b in starts {
+					if b <= l { s = b }
+				}
+				if s < 0 || (s != l && ends_with(f.code[l], "{")) { continue }
+				if !ran[s] { append(dark, l) }
+			}
+			if len(dark) > 0 { append(out.dark, "${f.path}  ${p.name} ${_spans(f.code, dark)}") }
+		}
+	}
+	return out
+}
+
+// Lines as `3-5 9`; between two of one span there are only lines without code of their own.
+fn _spans(code []str, lines []int) str {
+	out := []
+	i := 0
+	while i < len(lines) {
+		k := i
+		while k + 1 < len(lines) && all(code[lines[k] + 1..lines[k + 1]], l => _bare_line(l)) { k += 1 }
+		append(out, cr_span(lines[i], lines[k]))
+		i = k + 1
+	}
+	return join(out, " ")
+}

@@ -128,10 +128,10 @@ One line per file, from the first comment of each. [ARCHITECTURE.md](ARCHITECTUR
 | chip_threads_tests | 500 | Threads on the two processors of the simulated ESP32-S3 (std/os_chip_threads.lych, compiler/xtensa/threads.lych) |
 | commands/android | 170 | `build --target android`: the page of a program as an app for a phone, signed with the key of its maker |
 | commands/ask | 80 | The commands `summary`, `context` and `edit`: what a change needs to know, and the change, by name |
-| commands/can | 110 | `lychee can`: what a program can do at all, and what each of its packages can, as lines for lychee.mod |
+| commands/can | 120 | `lychee can`: what a program can do at all, and what each of its packages can, as lines for lychee.mod |
 | commands/chip | 160 | What `build`, `run` and `test` do with a program for a chip: an image or an ELF file, and the simulator |
 | commands/commands | 600 | The commands: what each word after `lychee` does, their options, and the way of a program through the stages |
-| commands/cover_report | 90 | The report of `lychee test --coverage`: from what test programs noted, the lines that did not run |
+| commands/cover_report | 100 | The report of `lychee test --coverage`: from what test programs noted, the lines that did not run |
 | commands/dev | 530 | `lychee dev main.lych`: runs a program and starts it anew when its files change |
 | commands/externs | 60 | Which functions of C libraries a program may call on the system it is built for |
 | commands/flash | 260 | `lychee flash`: builds a program for a chip and writes it into the one on a serial port; `build` and `run` for chips |
@@ -148,11 +148,14 @@ One line per file, from the first comment of each. [ARCHITECTURE.md](ARCHITECTUR
 | commands/replay | 560 | `lychee replay`: runs a program again from its recording (interp/repeat.lych), and answers questions about that run |
 | commands/replay_spots | 290 | The statements of a program's own files as places for questions (replay.lych), and the code that is put there: before a statement, or in the body of a loop, ... |
 | commands/replay_why | 130 | `lychee replay RECORDING --why`: the error that a recorded run ended with, or that a server reported or a test failed with, the values of the variables on ... |
+| commands/review | 300 | `lychee review COMMIT [file]`: what somebody who has to approve a change should look at, in at most 40 lines: what the program can reach that it could not ... |
+| commands/review_diff | 270 | Part of `lychee review`: what a change does to the sources, by their definitions: which are new, altered or gone, and which lines of code are new |
+| commands/review_run | 220 | Part of `lychee review`: the tests that reach a change, what they can do that they could not before, what they say, and the new lines that none of them ran |
 | commands/run | 190 | Part of the commands: the files of programs that were just compiled: written for `build`, and run from a temporary one |
-| commands/since | 70 | `lychee can --since COMMIT`: what a change lets a program do that it could not do before |
+| commands/since | 90 | `lychee can --since COMMIT`: what a change lets a program do that it could not do before |
 | commands/size_map | 110 | What the bytes of an executable are: the functions with their size and who calls them first, and the tables |
 | commands/test | 110 | Part of the commands: `test` and `check`, for one file or directory or for several |
-| commands/test_options | 250 | The options of `lychee test`: which tests run, how often, what they cost and which lines they leave out |
+| commands/test_options | 260 | The options of `lychee test`: which tests run, how often, what they cost and which lines they leave out |
 | commands/upgrade | 190 | `upgrade`: replaces the running compiler with the latest GitHub release |
 | commands/usage | 40 | What `lychee` prints when it is called without a command, or with one that it does not know |
 | commands/wasm | 130 | What `build`, `run` and `test` do with a WebAssembly module: it is written with its loader and runs in node |
@@ -307,6 +310,7 @@ One line per file, from the first comment of each. [ARCHITECTURE.md](ARCHITECTUR
 | proved/proved | 100 | Fills opt/known.dat, when the compiler compiles itself: the names of the comparisons of loops (proof) that found nothing wrong |
 | proved_tests | 110 | The comparisons of loops that a compiler knows from its own build (compiler/proved): what a name depends on, and that a name is found when it is there and ... |
 | replay_tests | 290 | Tests of `run --record` and `replay`: programs that are recorded in machine code and repeated by the interpreter, questions about them, and damaged recordings |
+| review_tests | 110 | Tests of `lychee review`: what it says of a change in a small repository, and what it does not run |
 | riscv/alloc | 240 | Machine registers of RISC-V for the values of a function, by linear scan as in back/regalloc.lych |
 | riscv/arith | 490 | Arithmetic and comparisons of 64-bit values with RISC-V instructions of 32 bits |
 | riscv/depth | 80 | The most stack that a program can take, along its calls |

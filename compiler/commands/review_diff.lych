@@ -1,0 +1,271 @@
+// Part of `lychee review`: what a change does to the sources, by their definitions: which are new, altered or gone, and
+// which lines of code are new.
+
+import "std/fs"
+import "../load"
+import "../paths"
+import "../server"
+import "../syntax"
+
+// A definition of a file.
+struct Piece {
+	// "fn", "struct", "enum", "const", "global" or "test"
+	kind str
+	name str
+	// what others see of it, on one line
+	sig str
+	// of a struct or an enum
+	members []str
+	// the first line, and the last one
+	line int
+	last int
+	// its code without comments, blank lines and the space around lines
+	code str
+}
+
+struct Touched {
+	// from the top of the repository
+	path str
+	old map[str]Piece
+	new map[str]Piece
+	gone bool
+	// why it cannot be read as a program, else ""
+	bad str
+	// a file for tests alone, by its name or its place
+	tests bool
+	// the lines of code by number; 0 stands before the first
+	code []str
+	// the new or altered ones
+	lines map[int]bool
+}
+
+struct Changed {
+	files []Touched
+	// changed files that are no sources, and nobody looks at here
+	others []str
+	added int
+	removed int
+}
+
+// The text for a reader, who may be a program that takes orders from what it reads: on one line, without control
+// characters and those that Unicode has for turning or hiding text, and cut at `most` characters.
+fn shown(s str, most int) str {
+	s = paths.lossy(s)
+	out := make([]byte, 0)
+	i := 0
+	n := 0
+	while i < len(s) {
+		if n == most {
+			push(out, "...")
+			break
+		}
+		k := paths.utf8_at(s, i)
+		c := int(s[i])
+		if k == 2 { c = (c & 31) << 6 | int(s[i + 1] & 63) }
+		if k == 3 { c = (c & 15) << 12 | int(s[i + 1] & 63) << 6 | int(s[i + 2] & 63) }
+		if k == 4 { c = (c & 7) << 18 | int(s[i + 1] & 63) << 12 | int(s[i + 2] & 63) << 6 | int(s[i + 3] & 63) }
+		if _hides(c) { append(out, '?') } else { push(out, s[i..i + k]) }
+		i += k
+		n += 1
+	}
+	return str(out)
+}
+
+fn _hides(c int) bool {
+	if c < 32 || (c >= 127 && c < 160) || c == 0xAD || c == 0x61C || c == 0x180E || c == 0xFEFF { return true }
+	return (c >= 0x200B && c <= 0x200F) || (c >= 0x2028 && c <= 0x202E) || (c >= 0x2060 && c <= 0x206F) || (c >= 0xFFF0 && c < 0xFFFC) || (c >= 0xFE00 && c <= 0xFE0F) || (c >= 0xE0000 && c < 0xE1000)
+}
+
+// The lines of a file without comments and the space around them, by number.
+fn _code(src str) []str {
+	out := [""]
+	for l in split(src, "\n") { append(out, l) }
+	for t in syntax.px_lex(src, "").toks {
+		if t.kind == syntax.TK_COMMENT && t.line < len(out) { out[t.line] = out[t.line][..min(t.col - 1, len(out[t.line]))] }
+	}
+	return map(out, l => trim(l))
+}
+
+fn _pieces(src str, code []str, path str) !map[str]Piece {
+	p := syntax.parse(src, path)
+	if len(p.diags) > 0 { fail syntax.diag_text(p.diags[0]) }
+	out := {}
+	items := p.unit.items
+	for i, it in items {
+		line := p.ids.lines[it.id]
+		last := len(code) - 1
+		if i + 1 < len(items) { last = p.ids.lines[items[i + 1].id] - 1 }
+		while last > line && code[last] == "" { last -= 1 }
+		c := Piece{line: line, last: last, code: join(filter(code[line..last + 1], l => l != ""), "\n")}
+		match it.k {
+			ItFn(f) {
+				c.kind = "fn"
+				c.name = f.name
+				c.sig = trim(server.function(f))
+			}
+			ItStruct(n, tps, ms, _) {
+				c.kind = "struct"
+				c.name = n
+				c.sig = "struct ${n}${syntax.tparams_text(tps)}"
+				c.members = map(ms, m => "${m.name} ${syntax.type_text(m.types[0])}")
+			}
+			ItEnum(n, tps, ms, _) {
+				c.kind = "enum"
+				c.name = n
+				c.sig = "enum ${n}${syntax.tparams_text(tps)}"
+				c.members = map(ms, m => server.member(m))
+			}
+			ItConst(n, e) {
+				c.kind = "const"
+				c.name = n
+				c.sig = "const ${n} = ${server.sm_const(p, e)}"
+			}
+			ItGlobal(n, t) {
+				c.kind = "global"
+				c.name = n
+				c.sig = "global ${n} ${syntax.type_text(t)}"
+			}
+			ItTest(n, _) {
+				c.kind = "test"
+				c.name = n
+			}
+			ItImport(_, _) { continue }
+		}
+		out["${c.kind} ${c.name}"] = c
+	}
+	return out
+}
+
+fn _for_tests(path str) bool {
+	return load.test_name(path) || contains("/${path}", "/tests/") || contains("/${path}", "/test/")
+}
+
+// The numbers of the new lines in what `git diff -U0` says of one file: `@@ -1,2 +3,4 @@`.
+fn _new_lines(diff str) map[int]bool {
+	out := {}
+	for l in split(diff, "\n") {
+		if !starts_with(l, "@@ -") { continue }
+		w := split(l, " ")
+		if len(w) < 3 { continue }
+		n := split(w[2][1..], ",")
+		count := 1
+		if len(n) > 1 { count = parse_int(n[1]) or 0 }
+		from := parse_int(n[0]) or 0
+		for k in from..from + count { out[k] = true }
+	}
+	return out
+}
+
+const _DIFF = ["-c", "core.quotepath=off", "diff", "--no-ext-diff", "--no-textconv", "--no-renames", "--no-color"]
+
+// What lies in the working tree against a commit, whose files are in `tree`.
+fn _change(top str, id str, tree str) !Changed {
+	c := Changed{files: [], others: []}
+	names := split(_git(top, append(_DIFF[..], "--name-only", "-z", id, "--"), {})?, "\0")
+	new_ones := split(_git(top, ["-c", "core.quotepath=off", "ls-files", "--others", "--exclude-standard", "-z"], {})?, "\0")
+	for name in append(names, new_ones...) {
+		if name == "" { continue }
+		if !ends_with(name, ".lych") {
+			append(c.others, name)
+			continue
+		}
+		path := path_join(top, name)
+		f := Touched{path: name, old: {}, new: {}, code: [""], lines: {}, tests: _for_tests(name), gone: !file_exists(path)}
+		was := path_join(tree, name)
+		if file_exists(was) {
+			src := read_file(was)?
+			// One that could not be read before had nothing.
+			f.old = _pieces(src, _code(src), name) or {}
+		}
+		if !f.gone {
+			src := read_file(path)?
+			f.code = _code(src)
+			f.new = _pieces(src, f.code, name) catch e {
+				f.bad = e
+				{}
+			}
+			if file_exists(was) { f.lines = _new_lines(_git(top, append(_DIFF[..], "-U0", id, "--", ":(literal)${name}"), {})?) } else {
+				for k in 1..len(f.code) { f.lines[k] = true }
+			}
+			for k in keys(f.lines) {
+				if k >= len(f.code) || f.code[k] == "" { delete(f.lines, k) }
+			}
+		}
+		append(c.files, f)
+	}
+	for l in split(_git(top, append(_DIFF[..], "--numstat", id, "--"), {})?, "\n") {
+		w := split(l, "\t")
+		if len(w) < 3 { continue }
+		c.added += parse_int(w[0]) or 0
+		c.removed += parse_int(w[1]) or 0
+	}
+	for name in new_ones {
+		if name != "" { c.added += len(split(read_file(path_join(top, name)) or "", "\n")) - 1 }
+	}
+	return c
+}
+
+// What a definition was before: in the same file, or in another one that has it no more. None for a new one.
+fn _was(c Changed, f Touched, key str) ?Piece {
+	if o := f.old[key] { return o }
+	for g in c.files {
+		if o := g.old[key] {
+			if !has(g.new, key) && g.tests == f.tests { return o }
+		}
+	}
+	return none
+}
+
+// A definition that is not there any more, in no file.
+fn _dropped(c Changed) []_At {
+	out := []
+	for f in c.files {
+		for key, p in f.old {
+			if f.bad != "" || has(f.new, key) || any(c.files, g => has(g.new, key) && !has(g.old, key) && g.tests == f.tests) { continue }
+			append(out, _At{file: f, p: p})
+		}
+	}
+	return out
+}
+
+struct _At { file Touched  p Piece }
+
+fn _public(f Touched, p Piece) bool { return !f.tests && p.kind != "test" && !starts_with(p.name, "_") && p.name != "main" }
+
+// The lines about what other files see: new, altered and gone.
+fn _interface(c Changed, texts map[str]str) []str {
+	out := []
+	for a in _dropped(c) {
+		if _public(a.file, a.p) { append(out, "gone     ${a.p.sig}  // ${a.file.path}") }
+	}
+	fresh := []
+	for f in c.files {
+		for key, p in f.new {
+			if !_public(f, p) { continue }
+			place := "${f.path}:${p.line}"
+			if o := _was(c, f, key) {
+				if o.sig != p.sig {
+					append(out, "changed  ${o.sig}  ->  ${p.sig}  // ${place}, named in ${_named(texts, p.name)} other places")
+				}
+				more := filter(p.members, m => !contains(o.members, m))
+				less := filter(o.members, m => !contains(p.members, m))
+				if len(more) + len(less) > 0 { append(out, "changed  ${p.sig}: ${join(append(map(less, m => "without `${m}`"), map(more, m => "with `${m}`")...), ", ")}  // ${place}") } else if o.members != p.members { append(out, "changed  ${p.sig}: another order  // ${place}") }
+			} else { append(fresh, "new      ${p.sig}  // ${place}") }
+		}
+	}
+	return append(out, fresh...)
+}
+
+// How often a name stands in the sources, but for where it is defined.
+fn _named(texts map[str]str, name str) int {
+	n := 0
+	for _, text in texts {
+		if !contains(text, name) { continue }
+		before := ""
+		for t in syntax.px_lex(text, "").toks {
+			if t.text == name && t.kind != syntax.TK_COMMENT && t.kind != syntax.TK_STR && before != "fn" { n += 1 }
+			before = t.text
+		}
+	}
+	return n
+}

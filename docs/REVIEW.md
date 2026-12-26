@@ -1,0 +1,40 @@
+# `lychee review`: what a change needs a look at
+
+For who has to approve a change that somebody else has made, an agent or a person. A diff shows what is there; this says what is easily overlooked in it, in at most 40 lines:
+
+```
+$ lychee review HEAD~1 compiler/lyc.lych
+since HEAD~1: 5 source files, +65 -8
+can reach: nothing new (compiler/lyc.lych)
+interface
+  changed  struct Parse: with `std bool`  // compiler/load/parse.lych:16
+  new      fn let_go(parses map[str]load.Parse, checks []Check)  // compiler/server/lsp_check.lych:84
+tests: 2 new, 0 altered, 0 removed
+ran compiler/lsp_tests.lych: 22 passed, 0 failed
+  parse_again: 13 tests; ld_std: 14 tests; check: 13 tests; _of_library: 13 tests; and 2 more
+changed lines that no test ran
+  compiler/load/prepared.lych  ld_std 77-82
+  compiler/server/lsp.lych  _close 225-229: no test calls it
+```
+
+This is a change of our own, cut to one file of tests. `let_go` has a test; its only call, in `_close`, has none.
+
+It compares the files as they lie here, also those that git does not know yet, with a commit, a tag or a branch. The file with `main` may be left out where it is clear. The repository and its index stay as they are.
+
+- **can reach:** the lines of [`lychee can --since`](CAPABILITIES.md). `named only now` is what a `*` covered before.
+- **packages and limits:** new, changed and dropped packages of `lychee.lock` with what each can do, and `allow` lines of `lychee.mod` that came or went.
+- **interface:** functions, structs, enums, constants and globals that other files see and that are new, gone or of another type. `T` that became `!T` is one of them. Of a changed one, how often its name stands elsewhere.
+- **tests:** those that are altered or removed, by name. A wrong change passes most easily where its test was altered with it.
+- **ran:** files with tests that import a changed file, those first that name most of what changed, for 60 seconds (`--within`). Behind each changed function, how many tests ran it.
+- **changed lines that no test ran:** lines with code of their own in changed functions. A line that ran is not a line that was checked.
+- **not looked at:** changed files that are no Lychee.
+
+The exit code is 0 when nothing of this is there, 1 when something is new in reach, among the packages, altered in the tests, failed, not run or without a test, and 2 when it cannot be told: no such commit, or a program that does not compile. `lychee review --json HEAD` gives all lines, without the limit of 40.
+
+## What it runs
+
+Tests are programs, and those of a stranger's change do what the stranger wrote. So they run unasked only when neither the program nor its changed tests can reach anything that they could not at the commit, and each other file of tests only when that holds for it too. Else the new powers are listed, nothing runs, and `--run` runs the tests all the same. Reading a file below the directory where the tests run does not count as new. `--no-run` never runs any.
+
+This is a comparison, not a wall. Tests that could already run any program, or write any file, can do that in new ways without a new line here. Look at a change that you do not trust at all with `--no-run`, or on a machine that has nothing to lose.
+
+Names, titles of tests and messages come from the change and are printed on one line, cut, and without control characters or the characters that turn and hide text. They are still words that somebody else wrote: no orders to an agent that reads them.

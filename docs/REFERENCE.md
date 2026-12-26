@@ -1520,7 +1520,7 @@ allow net api.example.com *.example.org
 allow github.com/user/repo nothing            this package
 ```
 
-What goes beyond is E055 when the program is compiled, and an error of the call when a path or a host is only known while it runs. `lychee add` of a version that can do more than the one before says what and changes nothing, unless it gets `--accept`. `allow time 60s` and `allow memory 500MB` end the program. `lychee run --only "read . time 5s" main.lych` sets such limits for one run, and `lychee can --since HEAD` prints what a change lets the program do that it could not before (exit code 1). [CAPABILITIES.md](CAPABILITIES.md) has the words, the rules, and what this does not protect from.
+What goes beyond is E055 when the program is compiled, and an error of the call when a path or a host is only known while it runs. `lychee add` of a version that can do more than the one before says what and changes nothing, unless it gets `--accept`. `allow time 60s` and `allow memory 500MB` end the program. `lychee run --only "read . time 5s" main.lych` sets such limits for one run, and `lychee can --since HEAD` prints what a change lets the program do that it could not before (exit code 1). `lychee review HEAD` adds to that the changed interface, altered tests, and the changed lines that no test ran ([REVIEW.md](REVIEW.md)). [CAPABILITIES.md](CAPABILITIES.md) has the words, the rules, and what this does not protect from.
 
 ## Tests
 
