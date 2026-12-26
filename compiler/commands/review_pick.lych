@@ -247,6 +247,8 @@ fn pick(run Run, r Reach, texts map[str]str) Picked {
 			s := r.spots[x.spot]
 			if !has(chosen, "${s.file} ${s.line}") && !has(refused, s.file) { left["${s.file} ${s.line}"] = s.file }
 		}
+		// The tests of another one may have run it.
+		if over && !g.tried && g.p.kind == "fn" { g.tried = _shown_by(g.f, g.p, _cover_of(g.f, out.cover, run.top)).tests > 0 }
 		if over && !g.tried && len(g.tests) > 0 && !all(g.tests, x => has(refused, r.spots[x.spot].file)) { append(out.late, g.name) }
 	}
 	out.more = len(left)
