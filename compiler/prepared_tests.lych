@@ -85,6 +85,27 @@ fn checked(src str, mode int, std_dir str) str {
 	return join(map(out.prog.funcs, f => tree.dump_func(out.prog.types, f)), "\n")
 }
 
+test "the data names every function that lowering looks up for a body" {
+	lines := map(filter(load.std_modules(), m => m != "std/bmi270" && m != "std/st7789"), m => "import \"${m}\"\n")
+	for mode in [load.BUILD, load.LINUX, load.WASM] {
+		r := load.load_source("t.lych", "${join(lines, "")}fn main() { }\n", mode, "std")
+		assert len(r.diags) == 0
+		r.prog.check_all = true
+		notes := check.Notes{}
+		r.prog.notes = notes
+		check.check(r.prog)
+		index := {}
+		for i, f in r.prog.funcs { index[f.name] = i }
+		// Generic instances have no number there.
+		for n in notes.done {
+			for i in lower.needs(index, n.tf.body) {
+				if i >= 0 && !contains(n.reaches, r.prog.funcs[i].name) { fail "${n.tf.name} needs ${r.prog.funcs[i].name}, and its body in the data does not say so (tree.brings)" }
+			}
+		}
+		assert len(notes.done) > 2000
+	}
+}
+
 test "a part of a module that is imported alone gives what its source gives" {
 	// Every file of the library: tests/tools/std_files_alone.lych.
 	trig := "import \"std/math_trig\"\nfn main() { println(sin(1.0), tan(0.5)) }\n"
@@ -96,9 +117,8 @@ test "a part of a module that is imported alone gives what its source gives" {
 }
 
 test "every name of the library has its file" {
-	files := list_dir("std")?
-	// Some have one for each kind of system, as std/tls has std/tls_linux.
-	for name in append(load.std_modules(), load.std_hidden()...) { assert any(files, f => f == name[4..] + ".lych" || starts_with(f, name[4..] + "_")) }
+	// On some target, as std/chip on a chip; what stands behind std/tls is another file on each.
+	for name in append(load.std_modules(), load.std_hidden()...) { assert any([load.BUILD, load.LINUX, load.WASM, load.CHIP], m => load.std_source(load.std_file(load.of(m), name)) != "") }
 	assert starts_with(checked("import \"std/chip_i2c\"\nfn main() { }\n", load.LINUX, ""), "t.lych:1:1 E002 unknown standard module 'std/chip_i2c'")
 }
 

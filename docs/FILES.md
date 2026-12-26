@@ -69,7 +69,7 @@ One line per file, from the first comment of each. [ARCHITECTURE.md](ARCHITECTUR
 | check/beside | 250 | Which sites may answer several requests at the same time: `web_serve` of std/web |
 | check/call | 520 | Checks calls: the builtins, methods of other languages, and plain functions |
 | check/callbacks | 60 | Functions of a program that the system calls: what may be given to an `extern` function |
-| check/check | 490 | Name resolution and type checking |
+| check/check | 480 | Name resolution and type checking |
 | check/consts | 160 | Checks the constants of a program: literals, and lists of literals and of other constants |
 | check/defer | 80 | `defer` and `errdefer` |
 | check/dyn | 310 | Dyn of std/json, a JSON value without a declared type: its fields, and what it becomes where another type is needed |
@@ -202,7 +202,7 @@ One line per file, from the first comment of each. [ARCHITECTURE.md](ARCHITECTUR
 | lower/defer | 220 | `defer` and `errdefer`: what runs when a block is left |
 | lower/emit | 290 | Writes blocks and instructions, and the reference counting of values |
 | lower/expr | 490 | Lowers expressions |
-| lower/facts | 430 | Facts about the program that the lowering needs: reachable functions, what each may change, slots that own their value |
+| lower/facts | 440 | Facts about the program that the lowering needs: reachable functions, what each may change, slots that own their value |
 | lower/fields | 230 | Fields that no program text ever gives another value than the empty one: a read of them is that value |
 | lower/keep | 170 | References that a function may borrow, because something else keeps them alive |
 | lower/lower | 190 | Typed tree to intermediate form |
@@ -331,7 +331,7 @@ One line per file, from the first comment of each. [ARCHITECTURE.md](ARCHITECTUR
 | tests | 370 | Tests of the Lychee front end written in Lychee |
 | tools_tests | 120 | Tests of the commands fmt and doc and of the options of test |
 | tree/tast | 570 | The typed, lowered program that check/check.lych produces for the code generator |
-| tree/tast_walk | 180 | Walks over the typed tree |
+| tree/tast_walk | 190 | Walks over the typed tree |
 | wasm/cfg | 340 | The shape of a function's blocks as WebAssembly wants it: from a graph with jumps to nested blocks and loops |
 | wasm/code | 190 | What the generator of WebAssembly knows about the module: shapes of functions, numbers as bytes, static data |
 | wasm/emit | 420 | Pushes values in WebAssembly: operands, memory operands, conditions and instructions without effects |
