@@ -29,6 +29,8 @@
           app.back = () => { if (!document.hidden) heard(4); };
           addEventListener("online", app.back);
           document.addEventListener("visibilitychange", app.back);
+          // A choice in the menu, or a tap beside it, closes the menu.
+          addEventListener("click", e => { const m = document.querySelector(".app-menu[open]"); if (m && !e.target.closest("summary")) m.open = false; });
           // Another page of this browser: somebody else may have signed in there.
           addEventListener("storage", e => { if (e.key === kept + "me") heard(5); });
         }

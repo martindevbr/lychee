@@ -57,7 +57,11 @@ struct AppWords {
 	password_long str // This password is too long.
 	taken str // This name is taken.
 	large str // This is too large.
-	stopped str // The server stopped this with an error.
+	stopped str // The server could not do this.
+	change str // Change password
+	new_password str // New password
+	changed str // The password is changed.
+	cancel str // Cancel
 }
 
 fn __app_word(own str, english str) str {
@@ -74,6 +78,8 @@ const __APP_LIVE = 2
 const __APP_PING = 3
 // A change that waited: its page, its number there, the function and its arguments.
 const __APP_LATER = 4
+// A call that was sent before, over a connection that broke.
+const __APP_AGAIN = 5
 // From the server: the answer or the error of a call; a call that may have run and whose answer is gone; what a
 // live one gives now, or its error.
 const __APP_DONE = 6

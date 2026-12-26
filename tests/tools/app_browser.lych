@@ -126,6 +126,8 @@ fn use(b Browser, dir str, servers []ProcOpen, pics str) ! {
 	for x in ["Milk", "Bread", "Coffee, the dark one from the shop at the corner"] { add(ann, x)? }
 	code := tab_js(ann, "document.querySelector('.soft b').textContent")?
 
+	change_password(ann, pics)?
+
 	// The second one sees what the first one does, and the other way round.
 	bob := tab_open(b, url)?
 	tab_size(bob, 375, 760, false)?
@@ -225,6 +227,25 @@ fn waits(ann Tab, bob Tab, dir str, servers []ProcOpen, pics str) ! {
 fn kept(t Tab, name str) !str { return tab_js(t, "Object.keys(localStorage).filter(k => k.startsWith('lychee ${name}')).length")? }
 
 fn shown(t Tab, text str) !str { return tab_js(t, "document.body.innerText.includes('${text}')")? }
+
+// The form for another password: a wrong one is said in it, and the right one leads back to the page.
+fn change_password(t Tab, pics str) ! {
+	tab_js(t, "document.querySelector('.app-menu summary').click()")?
+	pictures(t, pics, "menu")?
+	tab_click(t, "Change password")?
+	tab_until(t, "document.querySelector('[name=fresh]')")?
+	assert tab_js(t, "document.querySelector('.app-menu').open")? == "false"
+	tab_type(t, "[name=password]", "wrong pass")?
+	tab_type(t, "[name=fresh]", PASSWORD)?
+	tab_key(t, "Enter")?
+	says(t, "Senha errada.")?
+	pictures(t, pics, "password")?
+	tab_js(t, "document.querySelector('[name=password]').value = ''")?
+	tab_type(t, "[name=password]", PASSWORD)?
+	tab_key(t, "Enter")?
+	says(t, "The password is changed.")?
+	tab_until(t, "document.querySelector('.bar')")?
+}
 
 fn sign_out(t Tab) ! {
 	tab_js(t, "document.querySelector('.app-menu summary').click()")?

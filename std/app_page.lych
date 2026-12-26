@@ -54,9 +54,7 @@ struct __AppPage {
 	// the types of the server when they are others than here, and until when what is kept may be shown
 	theirs str
 	until int
-	// This page, and the run of the server that it has spoken with.
 	client str
-	server str
 	online bool
 	// the first try is not over
 	starting bool
@@ -65,6 +63,7 @@ struct __AppPage {
 	// the types do not fit
 	old bool
 	joining bool
+	changing bool
 	busy bool
 	wrong str
 	said str
@@ -182,6 +181,9 @@ fn app_sign_out() {
 	})
 }
 
+// Asks for the old and the new password. The other sessions of the user end with the old one.
+fn app_change_password() { __app().changing = true }
+
 // Shows the view in the element with the id `app` under a head with the title and the user, and the form for
 // signing in while nobody has.
 fn app_show(title str, view fn() Html) {
@@ -275,8 +277,11 @@ fn __app_call(play fn() !) {
 
 fn __app_send_call(p __AppPage, id int) {
 	c := p.calls[id]
+	// One that went over the last connection may have been done: the server looks, or says that it does not know.
+	kind := __APP_CALL
+	if c.sent { kind = __APP_AGAIN }
 	c.sent = true
-	__app_send(p, __APP_CALL, id, p.got, c.f, c.args) catch e { __app_failed(p, id, e) }
+	__app_send(p, kind, id, p.got, c.f, c.args) catch e { __app_failed(p, id, e) }
 }
 
 fn __app_failed(p __AppPage, id int, why str) {
@@ -418,7 +423,7 @@ fn __app_heard(p __AppPage, text str) {
 	if kind == 5 {
 		// Another page of this browser has another user now: this one has to know too.
 		me := wire_decode[__AppMe](__app_js(5, "me")) or return
-		if p.me.id != 0 && me.id != 0 && me.id != p.me.id { __app_js(7, "") }
+		if (p.me.id != 0 || p.out) && me.id != 0 && me.id != p.me.id { __app_js(7, "") }
 		return
 	}
 	p.heard = time_ms()
@@ -481,7 +486,6 @@ fn __app_welcome(p __AppPage, m str) ! {
 	if !starts_with(m, __APP_HELLO) { fail "app: another version" }
 	__wire_get_word(r)?
 	theirs := __wire_get_str(r)?
-	server := __wire_get_str(r)?
 	until := __wire_get_int(r)?
 	user := __wire_get_int(r)?
 	__wire_done(r)?
@@ -505,12 +509,6 @@ fn __app_welcome(p __AppPage, m str) ! {
 	p.online = true
 	p.starting = false
 	p.pause = 500
-	// Another run of the server does not know what the last one did.
-	fresh := p.server != "" && p.server != server
-	p.server = server
-	for id in keys(p.calls) {
-		if fresh && p.calls[id].sent { __app_failed(p, id, __app_broke(p)) }
-	}
 	// First what waits, then the rest: nobody sees the state of before his own changes again.
 	p.behind = true
 	__app_later_send(p)
