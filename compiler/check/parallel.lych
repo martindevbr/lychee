@@ -102,7 +102,7 @@ fn parallel(c Ck, s US, pos int) tree.TS {
 				pop(c)
 				return tree.TS{k: tree.TsBreak, pos: pos}
 			}
-			append(out, ck_stmt(c, _let("#n", _uses("len", [list], pos), pos)))
+			append(out, ck_stmt(c, _let("#n", _uses("#len", [list], pos), pos)))
 			if index == "" { index = "#i" }
 			append(head, _let(name, U{k: UIndex(list, _id(index, pos)), pos: pos}, pos))
 		}
@@ -191,7 +191,7 @@ fn _after(c Ck, b Body, out []tree.TS, value bool, pos int) {
 	append(out, ck_stmt(c, _let("#last", U{k: UDone(first), pos: pos}, pos)))
 	for x in b.sums {
 		parts := _id("#parts_${x.name}", pos)
-		end := _uses("#par_least", [_plus(last, U{k: UInt(1), pos: pos}), _uses("len", [parts], pos)], pos)
+		end := _uses("#par_least", [_plus(last, U{k: UInt(1), pos: pos}), _uses("#len", [parts], pos)], pos)
 		add := US{k: UsAssign(_id(x.name, pos), _join(x.op, _id(x.name, pos), U{k: UIndex(parts, _id("#j", pos)), pos: pos})), pos: pos}
 		append(out, ck_stmt(c, US{k: UsForRange("#j", U{k: UInt(0), pos: pos}, end, [add]), pos: pos}))
 	}
