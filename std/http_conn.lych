@@ -92,11 +92,9 @@ fn __http_refuse(cn HttpServerConn, status int) bool {
 // The same with the reason, one line in our words: nothing of the request goes into it.
 fn __http_reject(cn HttpServerConn, status int, why str) bool {
 	__http_load_end(cn)
-	why += "\n"
-	push(cn.out, "HTTP/1.1 ${status} ${__http_reason(status)}\r\nContent-Type: text/plain\r\nContent-Length: ${len(why)}\r\nConnection: close\r\n")
+	push(cn.out, "HTTP/1.1 ${status} ${__http_reason(status)}\r\nContent-Type: text/plain\r\nContent-Length: ${len(why) + 1}\r\nConnection: close\r\n")
 	if status == 503 { push(cn.out, "Retry-After: 5\r\n") }
-	push(cn.out, "\r\n")
-	push(cn.out, why)
+	push(cn.out, "\r\n${why}\n")
 	cn.start = 0
 	cn.end = 0
 	cn.scan = 0

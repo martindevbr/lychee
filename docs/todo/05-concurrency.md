@@ -12,6 +12,6 @@
 
 **In short:** a turn that sets its own element many times keeps every value until the loop ends: 2,000 turns that each set `xs[i]` 500 times to a text of 4 KB took 7,240 MB, a plain `for` 11. Only the value from before the loop has to wait. And one `xs[i] = ...` per turn takes more than old and new together: 646 MB against 199 for 100,000 texts of 2 KB.
 
-## 5.8 Parallel loops that stop early (P3, S)
+## 5.8 Threads of others that have ended, on a chip (P3, S)
 
-**In short:** `break` and `return` in a `parallel for`, for searches. The lowest turn has to win, so that the result does not depend on the machine.
+**In short:** when memory runs short on an ESP32-S3, a thread gives back those of its own threads that have ended. Those that another thread started, which still runs, keep their 16 KB until that one asks.

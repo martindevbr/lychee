@@ -244,6 +244,14 @@ fn _real(vm Vm, w []int) int {
 		return VH_AGAIN
 	}
 	if n == 61 { return _wait(vm, c) }
+	if n == 247 { return _wait_for(vm, c) }
+	// gettid: a number for each thread of the program
+	if n == 186 { return host_call(39, a, [], 0) + vm.cur }
+	// set_tid_address with 0: nothing is to be cleared at the end
+	if n == 218 && a[0] == 0 {
+		vm_me(vm).ctid = 0
+		return 1
+	}
 	if n == 57 { return _fork(vm, c) }
 	if n == 59 { return _exec(vm, c) }
 	// sched_getaffinity: two processors, so that servers start two workers
@@ -349,6 +357,20 @@ fn _wait(vm Vm, c _Call) int {
 	r := _do(vm, c)
 	if r == 0 && waits { return VH_AGAIN }
 	return r
+}
+
+// waitid, for one process; the answer goes to a buffer of our own first, since the program may give none.
+fn _wait_for(vm Vm, c _Call) int {
+	if c.a[2] != 0 && !_pointer(vm, c, 2, 128, VU_WRITE_MANY) { return VE_FAULT }
+	info := make([]byte, 128)
+	r := host_call(247, [c.a[0], c.a[1], 0, c.a[3] | 1, 0, 0], info, 4)
+	if r != 0 { return r }
+	if mem_get32(info, 16) == 0 && c.a[3] & 1 == 0 { return VH_AGAIN }
+	if c.a[2] != 0 {
+		i := may(vm, c.a[2], 128, VU_WRITE_MANY)
+		for k, b in info { vm.mem[i + k] = b }
+	}
+	return 0
 }
 
 // fork: only the thread that calls it goes on in the child.

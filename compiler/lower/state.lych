@@ -157,6 +157,16 @@ struct Cx {
 	// per type: a str or a []byte
 	bytes []bool
 	statics Statics
+	// `s += x` may use the memory of s (onto.lych); LYCHEE_OPT=onto turns that off
+	longer bool
+	// per function, as bits: the slots below 62 that `s += x` makes longer, and the parameters whose reference
+	// the caller hands over (onto.lych)
+	grown []int
+	takes []int
+	// per function: calls that get a text and give the longer one, as groups of three numbers
+	handed [][]int
+	// the functions that the program uses as values
+	valued map[int]bool
 	// per function: true when calling it may change the length or the buffer of a list
 	// that existed before the call
 	resizes []bool
@@ -241,6 +251,9 @@ struct Lower {
 	addr int
 	// slots whose lists nothing but the local itself can reach
 	alone []bool
+	// the bits of Cx.grown and Cx.takes, and the slot that hands its reference to the next call, or -1
+	grown int
+	hand int
 	// slots that an assignment changes
 	assigned []bool
 	// the locals that hold no reference and the uses that hand one on

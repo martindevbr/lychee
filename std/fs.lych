@@ -168,6 +168,7 @@ fn __file_info(path str) ![]int {
 // lock is not hindered, so give the lock a file of its own.
 fn lock_file(path str, ms int) !int {
 	__name_ok(path)?
+	if __fx != 0 { __outside() }
 	end := __os_ticks() + ms
 	while true {
 		h := __os_file_lock(path)
@@ -180,6 +181,7 @@ fn lock_file(path str, ms int) !int {
 }
 
 fn unlock_file(lock int) {
+	if __fx != 0 { __outside() }
 	__os_file_unlock(lock)
 }
 
@@ -265,6 +267,7 @@ fn current_dir() !str {
 // one of them: without the bit 128, that the owner may write, the file is read-only.
 fn chmod(path str, mode int) ! {
 	__name_ok(path)?
+	if __fx != 0 { __outside() }
 	if !__os_chmod(path, mode) { fail "cannot change the permissions of ${path}" }
 }
 
