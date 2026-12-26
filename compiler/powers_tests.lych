@@ -191,6 +191,10 @@ fn main() ! {
 		}
 		println(r.status, r.body)
 	}
+	u := udp_open(0)?
+	udp_send(u, \"local\" + args()[1], 9, \"x\") catch e { println(\"udp\", contains(e, \"allow net localhost\")) }
+	udp_open(udp_port(u) - 1) catch e { println(\"port\", contains(e, \"cannot open\"))
+		udp_open(0)? }
 	c := net_connect(\"local\" + args()[1], parse_int(args()[0])?) catch e {
 		println(\"connect\", contains(e, \"allow net localhost\"))
 		return
@@ -263,11 +267,11 @@ test "hosts are looked at while a program runs, after a redirect too" {
 	port := http_port_of(s)
 	dir := make_temp_dir()?
 	at := "http://127.0.0.1:${port}"
-	r := _run(dir, _NET, "allow net 127.0.0.1\n", [str(port), "host", "${at}/a", "${at}/away/${port}", "http://LOCALHOST:${port}/"]) catch e {
+	r := _run(dir, _NET, "allow net 127.0.0.1\nallow serve 0\n", [str(port), "host", "${at}/a", "${at}/away/${port}", "http://LOCALHOST:${port}/"]) catch e {
 		delete_tree(dir)?
 		fail e
 	}
-	other := _run(dir, _NET, "allow net 127.0.0.1:1\n", [str(port), "host", "${at}/a"]) catch e {
+	other := _run(dir, _NET, "allow net 127.0.0.1:1\nallow serve 0\n", [str(port), "host", "${at}/a"]) catch e {
 		delete_tree(dir)?
 		fail e
 	}
@@ -277,7 +281,7 @@ test "hosts are looked at while a program runs, after a redirect too" {
 	assert lines[0] == "200 here"
 	assert contains(lines[1], "not allowed by lychee.mod: net localhost:${port}")
 	assert contains(lines[2], "`allow net localhost` allows it")
-	assert lines[3] == "connect true"
+	assert lines[3..] == ["udp true", "port true", "connect true"]
 	assert contains(other.out, "not allowed by lychee.mod: net 127.0.0.1:${port}")
 }
 
