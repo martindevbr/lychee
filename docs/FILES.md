@@ -157,7 +157,7 @@ One line per file, from the first comment of each. [ARCHITECTURE.md](ARCHITECTUR
 | dev/files | 90 | The site of a program with std/ui that has no server of its own: the files beside it |
 | dev/front | 300 | The front of `lychee dev`: it has the ports that the program asks for, for as long as `lychee dev` runs, and passes each request on to the program, which ... |
 | dev/watch | 100 | What `lychee dev` watches: the files of the program, and below its directory those that a page is made of |
-| doors_tests | 190 | Tests that `lychee can` knows every way out of the library (compiler/powers/doors.lych): a function of std/ that calls the system, another language or an ... |
+| doors_tests | 260 | Tests that `lychee can` knows every way out of the library (compiler/powers/doors.lych): a function of std/ that calls the system, another language or an ... |
 | events_tests | 310 | Handlers for pins and times on the simulated chips: on_pin, on_button, every, after (std/chip.lych), and the machine code of their interrupt ... |
 | flash/false_chip | 240 | A false chip for tests: the boot code of an ESP32 as far as `lychee flash` uses it, with a flash memory, the lines of a board, a clock that only it moves ... |
 | flash/ports | 40 | Which of the serial ports of this machine has a chip behind it |
@@ -279,11 +279,11 @@ One line per file, from the first comment of each. [ARCHITECTURE.md](ARCHITECTUR
 | powers/all | 230 | The program and each of its packages, looked at together |
 | powers/copies | 190 | The limits of packages while the program runs |
 | powers/doors | 120 | Where a program reaches what is outside of it: the functions of the library that read a file, open a connection, start a program and so on, with the ... |
-| powers/look | 460 | What a program can reach, found by following its calls backwards from the doors of doors.lych |
+| powers/look | 470 | What a program can reach, found by following its calls backwards from the doors of doors.lych |
 | powers/report | 190 | What a program can do, in lines for lychee.mod, and what of it goes beyond the limits there |
 | powers/since | 50 | What a program and its packages can do that an earlier version of it could not |
 | powers/targets | 170 | The targets of powers in words, and whether the limits of lychee.mod cover them |
-| powers_tests | 400 | Tests of `lychee can` and of the limits in lychee.mod: what a program is said to do, what the compiler refuses, and what is refused while it runs |
+| powers_tests | 410 | Tests of `lychee can` and of the limits in lychee.mod: what a program is said to do, what the compiler refuses, and what is refused while it runs |
 | prepared_tests | 170 | Tests of the library as data (load/prepared.lych): what the compiler makes with it is what it makes from the source, for each target, and the data is there ... |
 | proof/aims | 230 | What a loop compares and changes, and the inputs that are aimed at that (inputs.lych): every number that turns begin with against every element that ... |
 | proof/cover | 180 | What a comparison has shown: which way each condition of the loop went in turns that the vectors made, and which of them needs more inputs, made for it by ... |
