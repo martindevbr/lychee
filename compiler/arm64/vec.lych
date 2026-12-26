@@ -52,12 +52,12 @@ fn _reg(n int) int {
 	return n + 8
 }
 
-fn _dup(a native.Asm, d int, r int) {
+fn _dup(a native.Asm, d, r int) {
 	w(a, 0x4E080C00 | (r << 5) | d)
 }
 
 // r = lane k of v
-fn _lane(a native.Asm, r int, v int, k int) {
+fn _lane(a native.Asm, r, v, k int) {
 	w(a, 0x4E083C00 | (k << 20) | (v << 5) | r)
 }
 
@@ -145,14 +145,14 @@ fn vector(e Emit, i ir.Inst) {
 }
 
 // The home of d gets register r, together with the other result.
-fn _result(e Emit, d int, r int) {
+fn _result(e Emit, d, r int) {
 	if d < 0 { return }
 	l := e.al.loc[d]
 	if l >= 0 && l < AR_FLOAT { move_from(e, l, native.XS_REG, r) } else { fin(e, d, r) }
 }
 
 // Every lane of d = the word v.
-fn _fill(a native.Asm, d int, v int) {
+fn _fill(a native.Asm, d, v int) {
 	if v == 0 {
 		zero(a, d)
 		return
@@ -162,7 +162,7 @@ fn _fill(a native.Asm, d int, v int) {
 }
 
 // d = x where the lanes of v0 are ones, else y.
-fn _choose(a native.Asm, d int, x int, y int) {
+fn _choose(a native.Asm, d, x, y int) {
 	if d == x {
 		aq_v(a, AK_BIF, d, y, 0)
 		return
@@ -198,7 +198,7 @@ fn _second(ops []ir.VecOp, numbers []int) []int {
 
 // The loop over whole groups, of four lanes with twins: to `none_left` (-1: no question) when there is none, and to
 // `out` when a check fails.
-fn _word_groups(e Emit, v ir.Vec, regs []int, twins []int, none_left int, out int) {
+fn _word_groups(e Emit, v ir.Vec, regs, twins []int, none_left, out int) {
 	a := e.a
 	far := e.reach == AR_FAR
 	ops := v.ops
@@ -244,7 +244,7 @@ fn _word_groups(e Emit, v ir.Vec, regs []int, twins []int, none_left int, out in
 }
 
 // Two lanes at a base, and with `two` those after them in u.
-fn _words_at(a native.Asm, load bool, t int, u int, two bool, base int, off int) {
+fn _words_at(a native.Asm, load bool, t, u int, two bool, base, off int) {
 	if two && off % 16 == 0 && off >= -1024 && off <= 1008 {
 		mem2(a, load, t, u, base, off)
 		return
@@ -254,7 +254,7 @@ fn _words_at(a native.Asm, load bool, t int, u int, two bool, base int, off int)
 }
 
 // To `out` when a lane of x or y has its sign bit.
-fn _check(e Emit, x int, y int, out int) {
+fn _check(e Emit, x, y, out int) {
 	a := e.a
 	// The upper halves side by side, then the larger of each two.
 	aq_v(a, AZ_TRN2, 0, x, y)
@@ -311,7 +311,7 @@ fn _turn(a native.Asm, o ir.VecOp, ops []ir.VecOp, regs []int, d int) {
 }
 
 // Takes the lanes of x into d, which gathers the smallest or the largest.
-fn _take(a native.Asm, o ir.VecOp, d int, x int) {
+fn _take(a native.Asm, o ir.VecOp, d, x int) {
 	if o.op == ir.VP_LEAST || o.op == ir.VP_MOST {
 		if o.op == ir.VP_LEAST { aq_v(a, AK_CMGT, 0, d, x) } else { aq_v(a, AK_CMGT, 0, x, d) }
 		aq_v(a, AK_BIT, d, x, 0)
@@ -329,7 +329,7 @@ fn _take(a native.Asm, o ir.VecOp, d int, x int) {
 }
 
 // Puts what the two lanes of v gathered together in the word of the frame at `to`.
-fn _gather(e Emit, op int, v int, to int) {
+fn _gather(e Emit, op, v, to int) {
 	a := e.a
 	_lane(a, AR_S0, v, 0)
 	_lane(a, AR_S1, v, 1)

@@ -67,11 +67,11 @@ struct AwState {
 	total int
 }
 
-fn _less(a int, b int) bool {
+fn _less(a, b int) bool {
 	return float_from_bits(a) < float_from_bits(b)
 }
 
-fn _pick(yes bool, a int, b int) int {
+fn _pick(yes bool, a, b int) int {
 	if yes { return a }
 	return b
 }
@@ -80,7 +80,7 @@ fn _signed(yes bool) int {
 	return _pick(yes, -1, 0)
 }
 
-fn _place(base int, i int, off int) int {
+fn _place(base, i, off int) int {
 	return AW_LISTS + AW_ROOM * base + 256 + 8 * i + off
 }
 
@@ -126,7 +126,7 @@ fn _double_root(a int) int {
 }
 
 // What the program has to do from turn i on, two turns at a time. Returns the new i.
-fn _reference(s AwState, v ir.Vec, i int, n int) int {
+fn _reference(s AwState, v ir.Vec, i, n int) int {
 	start := i
 	before := s.total
 	kind := 0
@@ -273,7 +273,7 @@ fn _eight(v int) int {
 	return wrapping_mul(v & 255, 0x0101010101010101)
 }
 
-fn _put(ops []ir.VecOp, op int, a int, b int, c int) int {
+fn _put(ops []ir.VecOp, op, a, b, c int) int {
 	append(ops, ir.VecOp{op: op, a: a, b: b, c: c})
 	return len(ops) - 1
 }
@@ -351,7 +351,7 @@ fn _byte_program(last int, tight bool) ir.Vec {
 	return ir.Vec{ops: ir.needed(ops, true), bases: 4, scalars: 2, gathers: gathers, bytes: true, finds: !gathers && !stores}
 }
 
-fn _byte_value(op int, a int, b int, c int) int {
+fn _byte_value(op, a, b, c int) int {
 	if op == ir.VP_AND { return a & b }
 	if op == ir.VP_OR { return a | b }
 	if op == ir.VP_XOR { return a ^ b }
@@ -397,7 +397,7 @@ fn _byte_lanes(s AwState, o ir.VecOp, v [][]int, places []int, i int) []int {
 }
 
 // What a program over bytes has to do from turn i on, 16 turns at a time. Returns the new i.
-fn _byte_reference(s AwState, v ir.Vec, places []int, i int, n int) int {
+fn _byte_reference(s AwState, v ir.Vec, places []int, i, n int) int {
 	first := make([]int, 0)
 	for o in v.ops {
 		if o.op == ir.VP_MOST8 { s.total = max(s.total, 0) }
