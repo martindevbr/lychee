@@ -81,7 +81,7 @@ fn _unroll(f ir.Func, b, tested, before int, order []int) bool {
 		steps += 1
 		at = n
 	}
-	if steps != 1 || _waits(insts) { return false }
+	if steps != 1 || _waits(insts) || _few(f, before, tested, ends) { return false }
 	// k only as an index: then the copies count once.
 	only := true
 	for n, i in insts {
@@ -115,6 +115,39 @@ fn _unroll(f ir.Func, b, tested, before int, order []int) bool {
 	if last.x == tested { last.x = first } else { last.y = first }
 	for x in first..first + 4 { append(order, x) }
 	return true
+}
+
+// Whether the way into the loop shows that fewer than 8 turns are left: the loop before it took up to 8 at a time
+// (`k + 8 <= n` failed), or n was found to be below 8. The jump past the copies then costs more than they gain.
+fn _few(f ir.Func, before, tested int, ends ir.Inst) bool {
+	b := before
+	to := tested
+	if op_last(f.blocks[b]).op == ir.IR_JMP {
+		// The block that only sets k: the test is before it.
+		from := -1
+		for blk, p in f.blocks {
+			last := op_last(p)
+			if (last.op == ir.IR_JMP && last.x == b) || (last.op == ir.IR_BR && (last.x == b || last.y == b)) {
+				if from >= 0 { return false }
+				from = blk
+			}
+		}
+		if from < 0 { return false }
+		to = b
+		b = from
+	}
+	last := op_last(f.blocks[b])
+	if last.op != ir.IR_BR || last.x == last.y { return false }
+	past := last.y == to
+	if last.a == ends.b && !ir.is_reg(last.b) {
+		if past { return (last.sub == ir.CC_GE && last.b <= 8) || (last.sub == ir.CC_GT && last.b < 8) }
+		return (last.sub == ir.CC_LT && last.b <= 8) || (last.sub == ir.CC_LE && last.b < 8)
+	}
+	if !past || last.b != ends.b || (last.sub != ir.CC_LE && last.sub != ir.CC_LT) { return false }
+	for i in f.blocks[b].insts {
+		if i.op == ir.IR_BIN && (i.sub == ir.IB_ADD || i.sub == ir.IB_ADDO) && ir.reg(i.d) == last.a && i.a == ends.a && !ir.is_reg(i.b) { return i.b > 0 && i.b <= 8 }
+	}
+	return false
 }
 
 // Whether each turn has to wait for the one before: a value goes from turn to turn through
