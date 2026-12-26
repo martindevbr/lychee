@@ -77,8 +77,49 @@ fn peer_print(text str) str {
 	return s
 }
 
+// Runs f when the user goes back while the page of peer_open is shown, in the place of what happens else. f decides:
+// peer_key("Escape") for the page, or peer_close().
+fn peer_back(f fn()) {
+	id := __ui_page().next
+	__peer_give(id, _ => f())
+	if __peer_can() { js_call("prompt", ["lychee:peer", "back;${id}"]) }
+}
+
+// Presses a key in the page of peer_open: Escape, Enter, Tab, or an arrow such as ArrowUp. Another name does nothing.
+fn peer_key(name str) {
+	keys := {"Escape": 111, "Enter": 66, "Tab": 61, "ArrowUp": 19, "ArrowDown": 20, "ArrowLeft": 21, "ArrowRight": 22}
+	code := keys[name] or 0
+	if code > 0 && __peer_can() { js_call("prompt", ["lychee:peer", "key;${code}"]) }
+}
+
+// Looks for servers in the networks of the phone: the addresses where something answers at this port, such as "192.168.0.9". It
+// tries the 254 that begin as the phone's own does and gives each `wait` milliseconds, 0 for 450; that takes about 3 seconds.
+fn peer_find(port int, wait int, f fn([]str)) {
+	if !__peer_can() || port < 1 || port > 65535 {
+		after(0, () => f([]))
+		return
+	}
+	id := __ui_page().next
+	__peer_give(id, p => {
+		delete(__ui_page().calls, id)
+		f(filter(split(p.body, ","), x => x != ""))
+	})
+	if wait <= 0 { wait = 450 }
+	js_call("prompt", ["lychee:peer", "find;${id};${wait};;;${port}"])
+}
+
 fn __peer_can() bool {
 	return js_call("navigator.userAgent.includes", ["/LycheePeers"]) == "true"
+}
+
+// The function of the page that hears the answers of the number `id`, which has to be the next one.
+fn __peer_give(id int, f fn(Peer)) {
+	js_give("lychee.peer${id}", text => {
+		parts := split(text, ";")
+		status := parse_int(parts[0]) or 0
+		f(Peer{ok: status >= 200 && status < 300, status: status, print: parts[1], body: js_call("decodeURIComponent", [parts[2]])})
+		return ""
+	})
 }
 
 fn __peer_no(f fn(Peer), why str) {
@@ -101,12 +142,9 @@ fn __peer(kind str, url str, print str, wait int, more []str, f fn(Peer)) {
 		return
 	}
 	id := __ui_page().next
-	js_give("lychee.peer${id}", text => {
+	__peer_give(id, p => {
 		delete(__ui_page().calls, id)
-		parts := split(text, ";")
-		status := parse_int(parts[0]) or 0
-		f(Peer{ok: status >= 200 && status < 300, status: status, print: parts[1], body: js_call("decodeURIComponent", [parts[2]])})
-		return ""
+		f(p)
 	})
 	if wait <= 0 { wait = 20000 }
 	order := [kind, "${id}", "${wait}", url, want]

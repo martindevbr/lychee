@@ -10,6 +10,8 @@ import "std/x509"
 struct Signer {
 	key EcKey
 	cert []byte
+	// in the place of `key`, for an app whose key comes from other tools
+	rsa ?RsaKey
 }
 
 // ---- the key ----
@@ -37,6 +39,16 @@ fn joined(parts [][]byte) []byte {
 
 fn code(hex str) []byte {
 	return der(6, hex_decode(hex) or [])
+}
+
+// The same for an RSA key.
+fn rsa_public(k RsaKey) []byte {
+	return der(0x30, joined([rsa_kind(), der(3, joined([raw([0]), der(0x30, joined([der_number(k.n), der_number(k.e)]))]))]))
+}
+
+fn public_of(s Signer) ![]byte {
+	if k := s.rsa { return rsa_public(k) }
+	return public_key(s.key)?
 }
 
 // The public half of a P-256 key as other programs exchange it (SubjectPublicKeyInfo).
@@ -69,13 +81,19 @@ fn signer_text(s Signer) !str {
 	return "${pem_encode("CERTIFICATE", s.cert)}${pem_key(s.key)?}"
 }
 
-// Reads what signer_text wrote, or a certificate and a P-256 key from elsewhere. The errors
+// Reads what signer_text wrote, or a certificate and a P-256 or RSA key from elsewhere. The errors
 // say nothing of what is in the file.
 fn read_signer(text str) !Signer {
 	certs := pem_certificates(text)
 	if len(certs) == 0 { fail "it has no certificate" }
+	if k := (pem_rsa_key(text) or none) {
+		if len(k.n) < 256 { fail "its RSA key has fewer than 2048 bits" }
+		x509_parse(certs[0]) catch e { fail "its certificate cannot be read" }
+		if !contains(str(certs[0]), str(rsa_public(k))) { fail "its key does not belong to its certificate" }
+		return Signer{cert: certs[0], rsa: k}
+	}
 	key := pem_private_key(text)?
-	if key.curve != "P-256" { fail "it needs a P-256 key" }
+	if key.curve != "P-256" { fail "it needs a P-256 or an RSA key" }
 	parsed := x509_parse(certs[0]) catch e { fail "its certificate cannot be read" }
 	if !contains(str(certs[0]), str(ecdsa_public("P-256", key.key)?)) { fail "its key does not belong to its certificate" }
 	return Signer{key: key, cert: certs[0]}
@@ -102,8 +120,14 @@ fn number(v int) []byte {
 	return out
 }
 
-// ECDSA with SHA-256 over pieces of a megabyte.
-const ALGORITHM = 0x0201
+// ECDSA and RSA (PKCS #1 v1.5) with SHA-256 over pieces of a megabyte.
+const BY_CURVE = 0x0201
+const BY_RSA = 0x0103
+
+fn algorithm(s Signer) []byte {
+	if s.rsa != none { return number(BY_RSA) }
+	return number(BY_CURVE)
+}
 
 // The digest of the file: of its three parts, in pieces of a megabyte.
 fn digest(parts [][]byte) []byte {
@@ -128,8 +152,9 @@ fn digest(parts [][]byte) []byte {
 }
 
 fn signed(s Signer, data []byte) ![]byte {
-	mark := ecdsa_sign("P-256", s.key.key, sha256(data))?
-	return sized(sized(joined([number(ALGORITHM), sized(mark)])))
+	mark := []
+	if k := s.rsa { mark = rsa_sign(k, "sha256", sha256(data))? } else { mark = ecdsa_sign("P-256", s.key.key, sha256(data))? }
+	return sized(sized(joined([algorithm(s), sized(mark)])))
 }
 
 // One entry of the block: a length, what it is, the bytes.
@@ -146,9 +171,9 @@ const LAST = 0x7FFFFFFF
 // The archive with its signatures, which stand between the files and the list.
 fn sign(a Archive, s Signer) ![]byte {
 	at := len(a.files)
-	sums := sized(sized(joined([number(ALGORITHM), sized(digest([a.files, a.list, ending(a, at)]))])))
+	sums := sized(sized(joined([algorithm(s), sized(digest([a.files, a.list, ending(a, at)]))])))
 	certs := sized(sized(s.cert))
-	public := sized(public_key(s.key)?)
+	public := sized(public_of(s)?)
 
 	// v2 says that there is a v3, so that nobody can take that one away unseen.
 	note := sized(sized(joined([number(0xBEEFF00D), number(3)])))

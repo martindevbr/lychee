@@ -50,14 +50,26 @@ fn screen() str {
 
 fn nodes() []str { return split(screen(), "<node ")[1..] }
 
-// Presses the middle of a node.
-fn press(node str) {
+// The middle of a node.
+fn middle(node str) []str {
 	// bounds="[0,63][1080,210]"
 	at := split(replace(replace(split(split(node, "bounds=\"")[1], "\"")[0], "][", ","), "[", ""), ",")
 	x := ((parse_int(at[0]) or 0) + (parse_int(at[2]) or 0)) / 2
 	y := ((parse_int(at[1]) or 0) + (parse_int(replace(at[3], "]", "")) or 0)) / 2
-	adb(["shell", "input", "tap", str(x), str(y)])
+	return [str(x), str(y)]
+}
+
+fn press(node str) {
+	at := middle(node)
+	adb(["shell", "input", "tap", at[0], at[1]])
 	sleep(2500)
+}
+
+// Presses it for a second.
+fn hold(node str) {
+	at := middle(node)
+	adb(["shell", "input", "swipe", at[0], at[1], at[0], at[1], "1000"])
+	sleep(1500)
 }
 
 fn _called(node str, name str) bool {
@@ -95,6 +107,26 @@ fn field(t Trial, n int) {
 	check(t, "a field number ${n + 1}", false, "there is none")
 }
 
+// Presses a link that gives a file, says yes to the place that the system offers, and waits for the file `name` of this many bytes.
+fn saved(t Trial, link str, name str, size int) {
+	path := "/sdcard/Download/${name}"
+	adb(["shell", "rm", "-f", path])
+	tap(t, [link])
+	tap(t, ["SAVE", "Save"])
+	picture(t, "saved-${name}")
+	seen := ""
+	for _ in 0..30 {
+		seen = trim(adb(["shell", "stat", "-c", "%s", path]))
+		if seen == str(size) { break }
+		sleep(1000)
+	}
+	check(t, "the file ${name} is saved", seen == str(size), seen)
+	if seen != str(size) {
+		println(adb(["shell", "ls", "-la", "/sdcard/Download"]))
+		write_file(path_join(t.out, "saved-${name}.txt"), log()) catch e { }
+	}
+}
+
 // Starts an app, or brings it to the front, and what `am` says. The launcher of a slow emulator sometimes comes back over it.
 fn open(id str) str {
 	seen := ""
@@ -104,6 +136,17 @@ fn open(id str) str {
 		if front(id) { break }
 	}
 	return seen
+}
+
+// Brings an app to the front until the screen shows this text: after an update of an app the launcher of an old image
+// draws itself anew and covers it, seconds later.
+fn ready(id str, text str) {
+	for _ in 0..6 {
+		if contains(screen(), text) { return }
+		open(id)
+		sleep(5000)
+	}
+	println("        ${text} is not on the screen: ${join(filter(lines(adb(["shell", "dumpsys", "activity", "activities"])), l => contains(l, "Resumed")), " / ")}")
 }
 
 // Whether the app is the one that is used now.

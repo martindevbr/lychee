@@ -47,6 +47,59 @@ fn refusal(status int, words str) str {
 	invoke-direct/range v0 7 Landroid/webkit/WebResourceResponse;-><init>(Ljava/lang/String;Ljava/lang/String;ILjava/lang/String;Ljava/util/Map;Ljava/io/InputStream;)V"
 }
 
+// Methods of lychee.app.Main for an app that links with a scheme of its own open: what stands behind it becomes the place in the page.
+fn linking(scheme str) str {
+	return "
+# \"#/NAME?...\" for SCHEME://NAME?..., and \"\" for a start by other means, also for one out of the list of the last apps.
+.method virtual linked(Landroid/content/Intent;)Ljava/lang/String; 6
+	const-string v0
+	if-eqz p1 :none
+	invoke-virtual p1 Landroid/content/Intent;->getFlags()I
+	move-result v1
+	const v2 1048576
+	and-int v1 v1 v2
+	if-nez v1 :none
+	invoke-virtual p1 Landroid/content/Intent;->getDataString()Ljava/lang/String;
+	move-result-object v1
+	if-eqz v1 :none
+	const-string v2 (?i)^${scheme}:/*
+	const-string v3 #/
+	invoke-virtual v1 v2 v3 Ljava/lang/String;->replaceFirst(Ljava/lang/String;Ljava/lang/String;)Ljava/lang/String;
+	move-result-object v1
+	invoke-virtual v1 v3 Ljava/lang/String;->startsWith(Ljava/lang/String;)Z
+	move-result v2
+	if-eqz v2 :none
+	return-object v1
+	:none
+	return-object v0
+
+.method virtual onNewIntent(Landroid/content/Intent;)V 6
+	invoke-super p0 p1 Landroid/app/Activity;->onNewIntent(Landroid/content/Intent;)V
+	invoke-virtual p0 p1 Llychee/app/Main;->linked(Landroid/content/Intent;)Ljava/lang/String;
+	move-result-object v0
+	invoke-virtual v0 Ljava/lang/String;->length()I
+	move-result v1
+	if-eqz v1 :none
+	invoke-static v0 Landroid/net/Uri;->encode(Ljava/lang/String;)Ljava/lang/String;
+	move-result-object v0
+	const-string v1 '
+	const-string v2 %27
+	invoke-virtual v0 v1 v2 Ljava/lang/String;->replace(Ljava/lang/CharSequence;Ljava/lang/CharSequence;)Ljava/lang/String;
+	move-result-object v0
+	const-string v1 location.hash=decodeURIComponent('
+	invoke-virtual v1 v0 Ljava/lang/String;->concat(Ljava/lang/String;)Ljava/lang/String;
+	move-result-object v0
+	const-string v1 ')
+	invoke-virtual v0 v1 Ljava/lang/String;->concat(Ljava/lang/String;)Ljava/lang/String;
+	move-result-object v0
+	iget-object v1 p0 Llychee/app/Main;->web:Landroid/webkit/WebView;
+	const/4 v2 0
+	invoke-virtual v1 v0 v2 Landroid/webkit/WebView;->evaluateJavascript(Ljava/lang/String;Landroid/webkit/ValueCallback;)V
+	:none
+	return-void
+"
+}
+
 // The text of the classes, for packed files with these endings and types. The page stands at `home`, the scheme, the
 // name and the port of a server, with nothing behind; when the app has none, the APK answers for everything there, and
 // else for its own files at exactly that place, and the server for all others.
@@ -67,8 +120,8 @@ fn shell(types [][]str, a App) str {
 	}
 	if a.peers {
 		can += "/${CAN_PEERS}"
-		fields = peers_fields()
-		asks += peers_main()
+		fields += peers_fields()
+		asks += peers_main(a)
 		back = peers_back()
 		ends = "const/4 v0 0\nconst-string v1 0;;\ninvoke-virtual p0 v0 v1 Llychee/app/Main;->leave(Landroid/webkit/WebView;Ljava/lang/String;)V\n"
 	}
@@ -76,6 +129,12 @@ fn shell(types [][]str, a App) str {
 	if can != "" {
 		called = "invoke-virtual v2 Landroid/webkit/WebSettings;->getUserAgentString()Ljava/lang/String;\nmove-result-object v3\nconst-string v4 ${can}\ninvoke-virtual v3 v4 Ljava/lang/String;->concat(Ljava/lang/String;)Ljava/lang/String;\nmove-result-object v3\ninvoke-virtual v2 v3 Landroid/webkit/WebSettings;->setUserAgentString(Ljava/lang/String;)V\n"
 	}
+	if a.saves {
+		begins += saving_view("p0")
+		fields += ".field save Llychee/app/Save;\n"
+		asks += saving()
+	}
+	if a.link != "" { asks += linking(a.link) }
 	home := HOME
 	absent := refusal(404, "Not Found")
 	if a.server != "" {
@@ -98,6 +157,8 @@ fn shell(types [][]str, a App) str {
 	for name in ["https", "http", "mailto", "tel"] {
 		schemes += "const-string v2 ${name}\ninvoke-virtual v2 v1 Ljava/lang/String;->equals(Ljava/lang/Object;)Z\nmove-result v2\nif-nez v2 :known\n"
 	}
+	begun := ""
+	if a.link != "" { begun = "invoke-virtual p0 Landroid/app/Activity;->getIntent()Landroid/content/Intent;\nmove-result-object v3\ninvoke-virtual p0 v3 Llychee/app/Main;->linked(Landroid/content/Intent;)Ljava/lang/String;\nmove-result-object v3\ninvoke-virtual v1 v3 Ljava/lang/String;->concat(Ljava/lang/String;)Ljava/lang/String;\nmove-result-object v1\n" }
 	away := "
 	:away
 	invoke-virtual v0 Landroid/net/Uri;->getScheme()Ljava/lang/String;
@@ -121,6 +182,7 @@ fn shell(types [][]str, a App) str {
 "
 	classes := ""
 	if a.peers { classes = peers_classes(away) }
+	if a.saves { classes += saving_class(home, a.peers) }
 	return "
 .class Llychee/app/Main; Landroid/app/Activity;
 .field web Landroid/webkit/WebView;
@@ -162,7 +224,7 @@ ${fields}
 	invoke-virtual p0 Llychee/app/Main;->paint()V
 	${begins}# The version stands in the name by which the view calls itself: ... Chrome/85.0.4183.81 Mobile ...
 	const-string v1 ${home}/
-	invoke-virtual v0 Landroid/webkit/WebView;->getSettings()Landroid/webkit/WebSettings;
+	${begun}invoke-virtual v0 Landroid/webkit/WebView;->getSettings()Landroid/webkit/WebSettings;
 	move-result-object v2
 	${called}invoke-virtual v2 Landroid/webkit/WebSettings;->getUserAgentString()Ljava/lang/String;
 	move-result-object v2
@@ -220,7 +282,7 @@ ${fields}
 	return-void
 
 # Back goes back in the page first.
-.method virtual onBackPressed()V 3
+.method virtual onBackPressed()V 4
 	${back}iget-object v0 p0 Llychee/app/Main;->web:Landroid/webkit/WebView;
 	invoke-virtual v0 Landroid/webkit/WebView;->canGoBack()Z
 	move-result v1
@@ -245,7 +307,7 @@ ${fields}
 	invoke-super p0 Landroid/app/Activity;->onDestroy()V
 	return-void
 
-${picking()}${asks}${picking_classes(home, a)}${rings}${classes}
+${picking(a.saves)}${asks}${picking_classes(home, a)}${rings}${classes}
 .class Llychee/app/Page; Landroid/webkit/WebViewClient;
 
 .method direct <init>()V 1

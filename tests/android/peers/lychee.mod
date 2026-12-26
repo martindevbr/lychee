@@ -4,3 +4,5 @@ app id org.lychee.peers
 app name Peers
 app files page
 app allow peers
+app allow downloads
+app link lychee-peers

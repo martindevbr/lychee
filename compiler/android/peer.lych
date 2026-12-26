@@ -3,7 +3,7 @@
 //
 // The page of the app asks through prompt("lychee:peer", ORDER), which the class Chrome answers for that page alone. An
 // order is one text, `kind;number;milliseconds;address;print;...` with every part written as in an address: `look`; `ask` with method,
-// headers and body; `open` with the place, https://NAME:PORT/; `close`. The answer comes later as lychee.peerNUMBER("status;print;text").
+// headers and body; `open` with the place, https://NAME:PORT/; `find` with the port. `close`, `back` and `key` are done at once. The answer comes later as lychee.peerNUMBER("status;print;text").
 //
 // Who may be spoken to is decided in two places, both by the SHA-256 of the certificate and by nothing else: the class
 // Guard inside the handshake of our own connections, and Guest.onReceivedSslError for the browser view. The view asks that only
@@ -30,6 +30,12 @@ fn peers_asked() str {
 fn peers_back() str {
 	return "iget-object v0 p0 Llychee/app/Main;->guest:Landroid/webkit/WebView;
 	if-eqz v0 :own
+	iget-object v1 p0 Llychee/app/Main;->back:Ljava/lang/String;
+	if-eqz v1 :plain
+	const-string v2 200;;
+	invoke-virtual p0 v1 v2 Llychee/app/Main;->tell(Ljava/lang/String;Ljava/lang/String;)V
+	return-void
+	:plain
 	invoke-virtual v0 Landroid/webkit/WebView;->canGoBack()Z
 	move-result v1
 	if-eqz v1 :shut
@@ -49,13 +55,17 @@ fn peers_fields() str {
 .field place Ljava/lang/String;
 .field print Ljava/lang/String;
 .field caller Ljava/lang/String;
+# who hears of the key for back while the page of a server is shown
+.field back Ljava/lang/String;
 # whose storage it is as long as the app runs, and who may write that down
 .field mine Ljava/lang/String;
 .field fresh Llychee/app/Guest;
 "
 }
 
-fn peers_main() str {
+fn peers_main(a App) str {
+	save := ""
+	if a.saves { save = saving_view("p0") }
 	return "
 ${guest_owner()}
 # Gives the page an answer: the number of the order, and the text.
@@ -102,13 +112,20 @@ ${guest_owner()}
 	invoke-virtual v1 v3 Landroid/webkit/WebSettings;->setAllowFileAccess(Z)V
 	invoke-virtual v1 v3 Landroid/webkit/WebSettings;->setAllowContentAccess(Z)V
 	invoke-virtual v1 v2 Landroid/webkit/WebSettings;->setMixedContentMode(I)V
+	# The server can tell the app from a browser.
+	invoke-virtual v1 Landroid/webkit/WebSettings;->getUserAgentString()Ljava/lang/String;
+	move-result-object v2
+	const-string v3 \x20${a.id}/${a.version}
+	invoke-virtual v2 v3 Ljava/lang/String;->concat(Ljava/lang/String;)Ljava/lang/String;
+	move-result-object v2
+	invoke-virtual v1 v2 Landroid/webkit/WebSettings;->setUserAgentString(Ljava/lang/String;)V
 	new-instance v5 Llychee/app/Guest;
 	invoke-direct v5 p0 Llychee/app/Guest;-><init>(Llychee/app/Main;)V
 	invoke-virtual v0 v5 Landroid/webkit/WebView;->setWebViewClient(Landroid/webkit/WebViewClient;)V
 	new-instance v1 Llychee/app/Chrome;
 	invoke-direct v1 p0 Llychee/app/Chrome;-><init>(Llychee/app/Main;)V
 	invoke-virtual v0 v1 Landroid/webkit/WebView;->setWebChromeClient(Landroid/webkit/WebChromeClient;)V
-	const v1 ${resource(KIND_COLOR, 0)}
+	${save}const v1 ${resource(KIND_COLOR, 0)}
 	invoke-virtual p0 v1 Landroid/content/Context;->getColor(I)I
 	move-result v1
 	invoke-virtual v0 v1 Landroid/webkit/WebView;->setBackgroundColor(I)V
@@ -242,18 +259,37 @@ fn peers_classes(away str) str {
 	iget-object v1 p0 Llychee/app/Peer;->said:Ljava/lang/String;
 	iget-object v2 p0 Llychee/app/Peer;->parts:[Ljava/lang/String;
 	if-nez v2 :answer
-	:shut
 	iget-object v2 p0 Llychee/app/Peer;->view:Landroid/webkit/WebView;
 	invoke-virtual v0 v2 v1 Llychee/app/Main;->leave(Landroid/webkit/WebView;Ljava/lang/String;)V
 	:late
 	return-void
 	:answer
-	const-string v3 close
+	const-string v3 now
 	invoke-virtual v3 v1 Ljava/lang/String;->equals(Ljava/lang/Object;)Z
 	move-result v3
 	if-eqz v3 :open
+	const/4 v3 0
+	aget-object v3 v2 v3
+	const/4 v1 1
+	aget-object v2 v2 v1
+	const-string v1 back
+	invoke-virtual v1 v3 Ljava/lang/String;->equals(Ljava/lang/Object;)Z
+	move-result v1
+	if-eqz v1 :key
+	iput-object v2 v0 Llychee/app/Main;->back:Ljava/lang/String;
+	return-void
+	:key
+	const-string v1 key
+	invoke-virtual v1 v3 Ljava/lang/String;->equals(Ljava/lang/Object;)Z
+	move-result v1
+	if-eqz v1 :close
+	invoke-virtual p0 v2 Llychee/app/Peer;->key(Ljava/lang/String;)V
+	return-void
+	:close
+	const/4 v2 0
 	const-string v1 0;;
-	goto :shut
+	invoke-virtual v0 v2 v1 Llychee/app/Main;->leave(Landroid/webkit/WebView;Ljava/lang/String;)V
+	return-void
 	:open
 	const-string v3 good
 	invoke-virtual v3 v1 Ljava/lang/String;->equals(Ljava/lang/Object;)Z
@@ -286,10 +322,10 @@ fn peers_classes(away str) str {
 	goto :next
 	:read
 	iput-object v0 p0 Llychee/app/Peer;->parts:[Ljava/lang/String;
-	const-string v0 close
-	invoke-virtual p0 v0 Llychee/app/Peer;->is(Ljava/lang/String;)Z
-	move-result v1
-	if-nez v1 :known
+	array-length v1 v0
+	const/4 v2 4
+	const-string v0 now
+	if-lt v1 v2 :known
 	# For a look nothing is wanted; everything else needs the print, and an empty one is that of nobody.
 	const/4 v3 0
 	const-string v1 look
@@ -303,6 +339,14 @@ fn peers_classes(away str) str {
 	new-instance v2 Llychee/app/Guard;
 	invoke-direct v2 v3 Llychee/app/Guard;-><init>(Ljava/lang/String;)V
 	:try
+	const-string v1 find
+	invoke-virtual p0 v1 Llychee/app/Peer;->is(Ljava/lang/String;)Z
+	move-result v1
+	if-eqz v1 :one
+	invoke-virtual p0 Llychee/app/Peer;->find()Ljava/lang/String;
+	move-result-object v0
+	return-object v0
+	:one
 	const-string v1 ask
 	invoke-virtual p0 v1 Llychee/app/Peer;->is(Ljava/lang/String;)Z
 	move-result v1
@@ -346,6 +390,46 @@ fn peers_classes(away str) str {
 	:known
 	return-object v0
 	.catch Ljava/lang/Exception; :try :tried :failed
+
+.method virtual find()Ljava/lang/String; 8
+	iget-object v0 p0 Llychee/app/Peer;->parts:[Ljava/lang/String;
+	const/4 v1 5
+	aget-object v1 v0 v1
+	invoke-static v1 Ljava/lang/Integer;->valueOf(Ljava/lang/String;)Ljava/lang/Integer;
+	move-result-object v2
+	const/4 v1 2
+	aget-object v1 v0 v1
+	invoke-static v1 Ljava/lang/Integer;->valueOf(Ljava/lang/String;)Ljava/lang/Integer;
+	move-result-object v3
+	new-instance v4 Ljava/lang/StringBuffer;
+	invoke-direct v4 Ljava/lang/StringBuffer;-><init>()V
+	new-instance v0 Llychee/app/Find;
+	const-string v1
+	invoke-direct v0 v1 v2 v3 v4 Llychee/app/Find;-><init>(Ljava/lang/String;Ljava/lang/Integer;Ljava/lang/Integer;Ljava/lang/StringBuffer;)V
+	invoke-virtual v0 Llychee/app/Find;->all()Ljava/lang/String;
+	move-result-object v0
+	const-string v1 200;;
+	invoke-virtual v1 v0 Ljava/lang/String;->concat(Ljava/lang/String;)Ljava/lang/String;
+	move-result-object v0
+	return-object v0
+
+# A key of a keyboard for the page of the server, by Android's number: down, and up again.
+.method virtual key(Ljava/lang/String;)V 7
+	iget-object v0 p0 Llychee/app/Peer;->main:Llychee/app/Main;
+	iget-object v0 v0 Llychee/app/Main;->guest:Landroid/webkit/WebView;
+	if-eqz v0 :none
+	invoke-static p1 Ljava/lang/Integer;->parseInt(Ljava/lang/String;)I
+	move-result v1
+	const/4 v2 0
+	:next
+	new-instance v3 Landroid/view/KeyEvent;
+	invoke-direct v3 v2 v1 Landroid/view/KeyEvent;-><init>(II)V
+	invoke-virtual v0 v3 Landroid/view/View;->dispatchKeyEvent(Landroid/view/KeyEvent;)Z
+	add-int/lit8 v2 v2 1
+	const/4 v3 2
+	if-lt v2 v3 :next
+	:none
+	return-void
 
 .method virtual patience()I 4
 	iget-object v0 p0 Llychee/app/Peer;->parts:[Ljava/lang/String;
@@ -491,7 +575,7 @@ fn peers_classes(away str) str {
 	invoke-virtual v2 v1 Ljava/lang/String;->concat(Ljava/lang/String;)Ljava/lang/String;
 	move-result-object v2
 	return-object v2
-${guard_class()}${guest_class(away)}"
+${find_class()}${guard_class()}${guest_class(away)}"
 }
 
 // The most that an answer may have, in bytes.

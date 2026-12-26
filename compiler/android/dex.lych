@@ -94,6 +94,11 @@ fn params(proto str) []str {
 	return type_list(proto[1..find(proto, ")")])
 }
 
+// How many registers they take: a long number has two.
+fn places(types []str) int {
+	return len(types) + len(filter(types, t => t == "J" || t == "D"))
+}
+
 fn result(proto str) str {
 	return proto[find(proto, ")") + 1..]
 }
@@ -249,6 +254,10 @@ fn assemble(d Dex, m Method, line str) {
 		code := 0x46
 		if op == "aput-object" { code = 0x4D }
 		append(c, [code | (register(m, w[1]) << 8), register(m, w[2]) | (register(m, w[3]) << 8)]...)
+	} else if op == "add-int" || op == "and-int" {
+		code := 0x90
+		if op == "and-int" { code = 0x95 }
+		append(c, [code | (register(m, w[1]) << 8), register(m, w[2]) | (register(m, w[3]) << 8)]...)
 	} else if op == "add-int/lit8" {
 		append(c, [0xD8 | (register(m, w[1]) << 8), register(m, w[2]) | ((parse_int(w[3]) or 0) << 8)]...)
 	} else if op == "array-length" || op == "long-to-int" {
@@ -312,7 +321,7 @@ fn read(d Dex, text str, before []Class) []Class {
 		if w[0] == ".method" {
 			key := "${cls.name}->${w[2]}"
 			method_at(d, key)
-			m := Method{key: key, direct: w[1] == "direct", registers: parse_int(w[3]) or 0, ins: 1 + len(params(member(key).sort))}
+			m := Method{key: key, direct: w[1] == "direct", registers: parse_int(w[3]) or 0, ins: 1 + places(params(member(key).sort))}
 			if len(before) > 0 { m.labels = before[len(out) - 1].methods[len(cls.methods)].labels }
 			append(cls.methods, m)
 			continue
@@ -454,7 +463,8 @@ fn dex(text str) []byte {
 	append(parts, Section{kind: 0x2002, count: len(d.strings), at: len(out)})
 	for s, i in d.strings {
 		put_le(out, strings_at + i * 4, len(out), 4)
-		uleb(out, len(s))
+		// its length counts signs and not bytes; none here is beyond the first 65536
+		uleb(out, len(filter(bytes(s), c => int(c) & 0xC0 != 0x80)))
 		push(out, s)
 		append(out, 0)
 	}

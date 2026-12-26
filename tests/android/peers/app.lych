@@ -8,13 +8,13 @@ const HERE = "https://10.0.2.2:8443"
 const OTHER = "https://10.0.2.2:8444"
 const WRONG = "0000000000000000000000000000000000000000000000000000000000000000"
 
-struct State { print str }
+struct State { print str  backs int  seen str }
 
 fn say(text str) { js_call("console.log", ["TRIAL ${text}"]) }
 
 fn view(s State) Html {
 	return html("<h1>Peers</h1><p><button onclick=${() => ask(s)}>Again</button> <button onclick=${() => open(s, HERE, s.print)}>Open</button>
-		<button onclick=${() => open(s, HERE, WRONG)}>Open wrong</button>
+		<button onclick=${() => open(s, HERE, WRONG)}>Open wrong</button> <button onclick=${() => mine(s)}>My own back</button>
 		<button onclick=${() => accept(s, HERE)}>Accept anew</button> <button onclick=${() => accept(s, OTHER)}>Other port</button></p>")
 }
 
@@ -32,6 +32,15 @@ fn open(s State, url str, print str) {
 	peer_open(url, print, p => say("ended ${short(p)}"))
 }
 
+// The first time the page of the server gets a key, the second time it ends.
+fn mine(s State) {
+	peer_back(() => {
+		s.backs += 1
+		say("back ${s.backs}")
+		if s.backs == 1 { peer_key("Escape") } else { peer_close() }
+	})
+}
+
 // As when a person says yes to whoever is there now.
 fn accept(s State, url str) {
 	peer_look(url, 20000, p => {
@@ -44,6 +53,12 @@ fn accept(s State, url str) {
 fn main() {
 	s := State{}
 	mount("#app", () => view(s))
+	every(300, () => {
+		if place_now() != s.seen {
+			s.seen = place_now()
+			say("place [${s.seen}]")
+		}
+	})
 	kept := js_call("localStorage.getItem", ["print"])
 	if len(kept) == 64 {
 		s.print = kept
@@ -59,6 +74,8 @@ fn main() {
 		peer_ask("${HERE}/secret", WRONG, PeerAsk{}, r => say("wrong ${short(r)} ${r.print == p.print}"))
 		peer_ask("${HERE}/secret", "", PeerAsk{}, r => say("empty ${short(r)}"))
 	})
+	began := time_ms()
+	peer_find(8443, 0, found => say("found ${contains(found, "10.0.2.2")} ${len(found)} in ${time_ms() - began} ms"))
 	// A server with a certificate that every phone trusts, and this app does not.
 	peer_look("https://www.google.com/", 20000, p => {
 		say("far look ${p.status} ${len(p.print)}")

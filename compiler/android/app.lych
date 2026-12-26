@@ -17,6 +17,10 @@ struct App {
 	notes bool
 	// it speaks to servers whose certificate a person has accepted
 	peers bool
+	// its page may give files to the user
+	saves bool
+	// links that begin with this word and :// open the app; "" for none
+	link str
 	// where its own server is, as https://name or https://name:port; "" for a page that is all there is
 	server str
 	// 0xRRGGBB, behind the page and the bars of the system: by day, and at night, or -1 when the
@@ -55,16 +59,21 @@ fn settings(program str, version str, lines_ []str) !App {
 		} else if w[0] == "allow" && value == "internet" {
 			a.internet = true
 			anywhere = true
+		} else if w[0] == "allow" && value == "downloads" {
+			a.saves = true
 		} else if w[0] == "allow" && value == "peers" {
 			a.peers = true
 			a.internet = true
 		} else if w[0] == "allow" && value == "notifications" {
 			a.notes = true
+		} else if w[0] == "link" {
+			if !good_scheme(value) { fail "`app link ${value}`: write one word of small letters, digits, - and ., beginning with a letter, that no other program uses, as in shopping-example; links to shopping-example:// open the app then" }
+			a.link = value
 		} else if w[0] == "server" {
 			a.server = origin(value)?
 			a.internet = true
 		} else {
-			fail "`app ${line}` is not known; there are `app id`, `app name`, `app icon`, `app files`, `app color`, `app server`, `app allow internet`, `app allow notifications` and `app allow peers`"
+			fail "`app ${line}` is not known; there are `app id`, `app name`, `app icon`, `app files`, `app color`, `app server`, `app link`, `app allow internet`, `app allow notifications`, `app allow downloads` and `app allow peers`"
 		}
 	}
 	if a.peers && anywhere { fail "`app allow peers` and `app allow internet` do not go together: such an app speaks to servers whose certificate a person has accepted, and trusts nobody else" }
@@ -74,6 +83,12 @@ fn settings(program str, version str, lines_ []str) !App {
 }
 
 // The address of a server as the browser view writes it: the app compares it letter by letter.
+fn good_scheme(text str) bool {
+	others := ["http", "https", "file", "content", "data", "blob", "javascript", "about", "intent", "mailto", "tel", "sms", "geo", "market", "android-app", "ws", "wss", "ftp"]
+	if text == "" || !is_letter(text[0]) || contains(others, text) { return false }
+	return all(bytes(text), c => (c >= 'a' && c <= 'z') || is_digit(c) || c == '-' || c == '.')
+}
+
 fn origin(text str) !str {
 	wrong := "`app server ${text}`: write the address of the server without a path, as in https://shopping.example.com; it needs https, and for tries on this computer there is `lychee dev`"
 	if !starts_with(text, "https://") { fail wrong }
@@ -139,6 +154,14 @@ fn manifest(a App) !Tag {
 	first := Tag{name: "intent-filter", inside: [Tag{name: "action", attrs: [text_attr("name", "android.intent.action.MAIN")]}, Tag{name: "category", attrs: [text_attr("name", "android.intent.category.LAUNCHER")]}]}
 	// The page stays when the screen turns, changes its size or gets a keyboard: 0x40001FF0 are all of these.
 	screen := Tag{name: "activity", attrs: [text_attr("name", "lychee.app.Main"), yes("exported", true), attr("configChanges", FLAGS, 0x40001FF0), attr("windowSoftInputMode", FLAGS, 0x10)], inside: [first]}
+	if a.link != "" {
+		// 2: there is one screen of the app, and it gets the link
+		append(screen.attrs, attr("launchMode", NUMBER, 2))
+		all := [Tag{name: "action", attrs: [text_attr("name", "android.intent.action.VIEW")]}]
+		for c in ["DEFAULT", "BROWSABLE"] { append(all, Tag{name: "category", attrs: [text_attr("name", "android.intent.category.${c}")]}) }
+		append(all, Tag{name: "data", attrs: [text_attr("scheme", a.link)]})
+		append(screen.inside, Tag{name: "intent-filter", inside: all})
+	}
 	// The camera gets one file at a time from here (pick.lych); nobody else can ask.
 	photos := Tag{name: "provider", attrs: [text_attr("name", "lychee.app.Photos"), text_attr("authorities", "${a.id}.photos"), yes("exported", false), yes("grantUriPermissions", true)]}
 	app := Tag{name: "application", attrs: [attr("theme", REFERENCE, resource(KIND_STYLE, 0)), text_attr("label", a.label), attr("icon", REFERENCE, resource(KIND_ICON, 0)), yes("allowBackup", false), attr("dataExtractionRules", REFERENCE, resource(KIND_XML, 0)), yes("supportsRtl", true), yes("usesCleartextTraffic", starts_with(a.server, "http://")), yes("enableOnBackInvokedCallback", false)], inside: [screen, photos]}
@@ -235,7 +258,7 @@ fn page(a App, script str, evals bool) str {
 	if evals { scripts += " 'unsafe-eval'" }
 	other := ""
 	if a.internet { other = " https:" }
-	policy := "default-src 'self'${other}; script-src ${scripts}; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:${other}; worker-src 'self' blob:; object-src 'none'; base-uri 'none'"
+	policy := "default-src 'self'${other}; script-src ${scripts}; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:${other}; connect-src 'self' blob:${other}; worker-src 'self' blob:; object-src 'none'; base-uri 'none'"
 	scheme := ""
 	if a.night >= 0 { scheme = "\n<meta name=\"color-scheme\" content=\"light dark\">" }
 	return "<!doctype html>

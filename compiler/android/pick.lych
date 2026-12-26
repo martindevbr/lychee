@@ -4,7 +4,9 @@
 // this needs a permission. It gets that one file by a name of the class Photos.
 
 // Methods of lychee.app.Main.
-fn picking() str {
+fn picking(saves bool) str {
+	first := ""
+	if saves { first = saving_answer() }
 	return "
 .method virtual answer([Landroid/net/Uri;)V 4
 	iget-object v0 p0 Llychee/app/Main;->asked:Landroid/webkit/ValueCallback;
@@ -184,7 +186,7 @@ fn picking() str {
 
 .method virtual onActivityResult(IILandroid/content/Intent;)V 10
 	invoke-super p0 p1 p2 p3 Landroid/app/Activity;->onActivityResult(IILandroid/content/Intent;)V
-	const/4 v0 0
+	${first}const/4 v0 0
 	if-eqz p2 :say
 	iget-object v1 p0 Llychee/app/Main;->photo:Ljava/lang/String;
 	if-eqz v1 :files

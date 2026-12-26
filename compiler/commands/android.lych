@@ -166,6 +166,7 @@ fn dev_app(path str, port int) !str {
 fn may(a android.App) str {
 	out := []
 	if a.server != "" { append(out, "talks to ${a.server}") } else if a.internet && !a.peers { append(out, "may use the internet") }
+	if a.saves { append(out, "gives files to the user") }
 	if a.peers { append(out, "talks to servers that the user accepts") }
 	if a.notes { append(out, "may notify when the user agrees") }
 	if len(out) == 0 { return "no permissions" }

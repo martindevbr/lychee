@@ -86,6 +86,19 @@ test "a key is read back, and a foreign certificate is refused" {
 	assert error_of(android.read_signer("x")) == "it has no certificate"
 }
 
+test "an RSA key of other tools signs too" {
+	text := android.new_upload()?
+	s := android.read_signer(text)?
+	apk := android.apk(android.settings("x", "", [])?, {"index.html": "<p>x</p>"}, "", s)?
+	assert contains(str(apk), "APK Sig Block 42")
+	data := bytes("some data")
+	mark := piece(piece(piece(android.signed(s, data)?, 0), 0), 4)
+	k := x509_parse(s.cert)?
+	assert contains(str(s.cert), str(android.public_of(s)?)) && len(mark) == 256
+	if key := s.rsa { assert rsa_verify(key.n, key.e, "sha256", sha256(data), mark) }
+	assert error_of(android.read_signer(replace(text, "PRIVATE KEY", "OTHER KEY"))) != ""
+}
+
 test "the settings of lychee.mod" {
 	m := load.parse_manifest("name x\nversion 1.2.3\napp id br.com.x.notes\napp name My  notes\napp allow internet\napp color #102030\n")?
 	assert load.parse_manifest(load.write_manifest(m))? == m
@@ -123,6 +136,14 @@ test "an app that speaks to accepted servers trusts no authority" {
 	assert starts_with(error_of(android.settings("x", "", ["allow internet", "allow peers"])) or "", "`app allow peers` and")
 	without := android.settings("x", "", [])?
 	assert !contains(str(android.xml(android.manifest(without)?)), "networkSecurityConfig") && !contains(android.shell([], without), "lychee:peer") && !contains(android.shell([], without), "Guard")
+	links := android.settings("x", "", ["link my-notes"])?
+	assert contains(str(android.xml(android.manifest(links)?)), "BROWSABLE") && contains(android.shell([], links), "(?i)^my-notes:/*")
+	assert android.dex(android.shell([], links)) != []
+	for bad in ["https", "My", "a b", "javascript", "1a", "a:"] { assert error_of(android.settings("x", "", ["link ${bad}"])) != "" }
+	// Files that the page gives to the user need a line too, and no permission.
+	saves := android.settings("x", "", ["allow downloads"])?
+	assert contains(android.shell([], saves), "Llychee/app/Save;") && !contains(android.shell([], without), "Llychee/app/Save;")
+	assert android.dex(android.shell([], saves)) != [] && !contains(str(android.xml(android.manifest(saves)?)), "android.permission")
 	// The sessions stay on this phone, in every app.
 	assert contains(str(android.xml(android.manifest(without)?)), "dataExtractionRules")
 	assert map(android.nothing_leaves().inside, t => len(t.inside)) == [9, 9]
@@ -216,6 +237,9 @@ test "the sums of the bytecode file" {
 	assert android.sha1(bytes("abc"))[..4] == map([0xA9, 0x99, 0x3E, 0x36], x => byte(x))
 	assert android.adler32(bytes("Wikipedia")) == 0x11E60398
 	d := android.dex(android.shell([], android.App{notes: true, peers: true}))
+	// The length of a text counts signs: two here, in six bytes.
+	saves := str(android.dex(android.shell([], android.App{saves: true})))
+	assert contains(saves, "\x02\xE2\x9C\x93\xC2\xA0\0")
 	assert android.adler32(d[12..]) == word(d, 8) && word(d, 32) == len(d)
 }
 
