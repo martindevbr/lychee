@@ -37,7 +37,7 @@ fn more(g Gen, ns []str, ind int, out []str) {
 	l := lst(g)
 	b := pick(g.bs)
 	e := pick(g.es)
-	k := random(38)
+	k := random(42)
 	if k < 2 {
 		v := name(g, "n")
 		append(out, "${t}${v} := ${value(g, ns)}")
@@ -156,6 +156,18 @@ fn more(g Gen, ns []str, ind int, out []str) {
 			append(out, "${t}${v} := ${b}\n${t}if len(${l}) % 3 != 1 {\n${t}\t${w} := over(${n}, ${b})\n${t}\t${v} = ${w}\n${t}}\n${t}println(walk(${v}))")
 		} else {
 			append(out, "${t}${v} := ${n}\n${t}for q in 0..2 {\n${t}\t${w} := node(q + 5)\n${t}\t${v} = ${w}\n${t}\tprintln(${w}.name)\n${t}}\n${t}println(${v}.name)")
+		}
+	} else if k > 37 {
+		// Names that are assigned to later cannot stand in it.
+		b = either(b != "p1", b, "p2")
+		short := pick(["println(${n}.name, ${n}.v)", "println(walk(${b}))", "println(drop_up(${b}))", "println(tell(${e}))", "append(${n}.kids, node(6))", "println(hang(${b}, 3))"])
+		if chance(0.5) {
+			append(out, "${t}defer ${short}")
+		} else {
+			v := name(g, "v")
+			also := either(g.captures, "h.top = ${n}\n${t}\tprintln(usurp(h.top, h), len(gone(${n}, h.xs)))", "${n}.v += 1")
+			append(out, "${t}${v} := ${pick(["node(12)", n, "${b}.id"])}\n${t}defer {\n${t}\tfor q in ${v}.kids { println(q.name) }\n${t}\t${short}\n${t}\t${also}\n${t}\tif ${v}.v % 2 == 0 { ${v}.name = ${n}.name + ${chr(34)}d${chr(34)} }\n${t}}")
+			append(ns, v)
 		}
 	} else if k == 25 {
 		append(out, "${t}println(both(${value(g, ns)}, usurp(${value(g, ns)}, h)))")

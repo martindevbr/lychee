@@ -411,6 +411,15 @@ fn _seen_block(w _Seen, body []tree.TS) {
 				_seen_block(w, els)
 				_join(w, after)
 			}
+			TsDefer(b, _) {
+				// It runs when the block is left, where no local may be this activation's alone any more.
+				before := w.mine[..]
+				w.mine = make([]bool, len(before))
+				_seen_block(w, b)
+				w.mine = before
+				_seen_block(w, b)
+				_join(w, before)
+			}
 			TsBreak | TsContinue {
 				for i, m in w.mine { w.left[i] = w.left[i] && m }
 				_leave(w)

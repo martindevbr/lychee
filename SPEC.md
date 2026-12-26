@@ -67,6 +67,7 @@ test "parse" {
 - `s[i]` and `'a'` are bytes, and text takes a byte as its number: `t += chr(s[i])`. For long texts `push(buf, s)` on a `[]byte`, then `str(buf)`. `"${x}"` takes any value: floats as `1.0`, an optional text with quotes.
 - Maps keep the order of insertion. `==` compares lists and structs by content.
 - There are no globals but `const`, and one result per function: return a struct. `if` and `match` give no value.
+- `defer close(h)` runs when its block, not the function, ends, however that is; `errdefer undo(h)` only when an error leaves it.
 - Types: `int float byte bool str []T map[K]V ?T chan T fn(int) str`; generic `fn first[T](xs []T) ?T`, `struct Pair[A, B] { a A  b B }`.
 
 ## Core functions

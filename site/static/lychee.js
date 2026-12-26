@@ -2,7 +2,7 @@
 // No dependencies: the editor is a textarea over a coloured <pre> with the same metrics.
 
 const KEYWORDS = new Set(["fn", "struct", "enum", "match", "extern", "import", "const", "global", "test", "if", "else",
-  "while", "for", "in", "return", "break", "continue", "fail", "catch", "or", "var", "as", "assert"]);
+  "while", "for", "in", "return", "break", "continue", "fail", "catch", "or", "var", "as", "assert", "defer", "errdefer"]);
 const TYPES = new Set(["int", "float", "byte", "bool", "str", "chan", "map", "i32", "ptr"]);
 const CONSTS = new Set(["true", "false", "none"]);
 

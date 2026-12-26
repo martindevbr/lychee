@@ -66,8 +66,9 @@ One line per file, from the first comment of each. [ARCHITECTURE.md](ARCHITECTUR
 | check/callbacks | 60 | Functions of a program that the system calls: what may be given to an `extern` function |
 | check/check | 430 | Name resolution and type checking |
 | check/consts | 160 | Checks the constants of a program: literals, and lists of literals and of other constants |
+| check/defer | 80 | `defer` and `errdefer` |
 | check/dyn | 310 | Dyn of std/json, a JSON value without a declared type: its fields, and what it becomes where another type is needed |
-| check/expr | 460 | Checks expressions: names, literals, indexing, error handling |
+| check/expr | 470 | Checks expressions: names, literals, indexing, error handling |
 | check/generic | 550 | Checks function literals and calls of generic functions, variants and structs |
 | check/hints | 210 | What to write in place of a slip that the checker finds: lists joined with `+`, a byte compared with a text, one list n times, `match` on a number, and a ... |
 | check/json | 570 | Calls with type arguments written, and the JSON and database conversions made for each type |
@@ -83,14 +84,14 @@ One line per file, from the first comment of each. [ARCHITECTURE.md](ARCHITECTUR
 | check/ors | 220 | Checks `value or default`, `value or return` and `error_of(call)` |
 | check/page | 160 | Pages of std/template |
 | check/parallel | 310 | `parallel for`: from the loop as written to a function for a block of its turns and a call of __par_run (std/prelude_parallel.lych) |
-| check/parallel_body | 440 | The body of a `parallel for` as written: which numbers from outside its turns add to, which elements of lists they own, and errors for what turns that run ... |
+| check/parallel_body | 450 | The body of a `parallel for` as written: which numbers from outside its turns add to, which elements of lists they own, and errors for what turns that run ... |
 | check/pieces | 100 | The pieces of split and lines without the list of them, where a program only walks, counts or picks them |
 | check/record | 260 | What a check records for the language server: every local declaration, every checked expression with its type and what its name refers to, and the types of ... |
 | check/schema | 90 | The JSON Schema of a type, for the descriptions of tools and answers in std/ai |
 | check/scope | 300 | Locals: scopes and slots, what function literals capture, and which values end up inside others |
 | check/shown | 100 | What the program needs to print and compare a value: the descriptor of its type and the layouts of the structs and enums in it, two texts for __show, __eq ... |
-| check/state | 380 | What the checker works on: the program before checking, the state of the checker, and errors |
-| check/stmt | 480 | Checks statements: blocks, conditions and loops, and which of them end a function |
+| check/state | 390 | What the checker works on: the program before checking, the state of the checker, and errors |
+| check/stmt | 490 | Checks statements: blocks, conditions and loops, and which of them end a function |
 | check/threads | 290 | Checks what goes to other threads: `spawn`, channels, and the functions that the library runs on threads of its own |
 | check/tree | 370 | The parser's tree to the untyped tree that the checker reads |
 | check/types | 590 | Types as written to types of the table, and generic types: substitution, instances, unification |
@@ -182,18 +183,19 @@ One line per file, from the first comment of each. [ARCHITECTURE.md](ARCHITECTUR
 | load/std_files | 340 | The standard library inside the compiler: each file of std/ as it is when the compiler is built |
 | load/std_names | 20 | The names of the standard files: those that every program starts with, and the modules |
 | load/target | 330 | What the compiler knows about each system it builds for, besides the code generator itself. docs/BACKEND.md, "Adding a target", says what a new one must supply |
-| lower/borrow | 430 | Which references need no count of their own |
+| lower/borrow | 440 | Which references need no count of their own |
 | lower/call | 380 | Lowers calls and intrinsics |
-| lower/cycles | 550 | Which types of a program can form cycles of references, so that only these pay for finding them |
-| lower/emit | 280 | Writes blocks and instructions, and the reference counting of values |
+| lower/cycles | 560 | Which types of a program can form cycles of references, so that only these pay for finding them |
+| lower/defer | 220 | `defer` and `errdefer`: what runs when a block is left |
+| lower/emit | 290 | Writes blocks and instructions, and the reference counting of values |
 | lower/expr | 490 | Lowers expressions |
 | lower/facts | 400 | Facts about the program that the lowering needs: reachable functions, what each may change, slots that own their value |
 | lower/fields | 230 | Fields that no program text ever gives another value than the empty one: a read of them is that value |
 | lower/keep | 170 | References that a function may borrow, because something else keeps them alive |
 | lower/lower | 170 | Typed tree to intermediate form |
 | lower/missing | 90 | What a program reaches that its target does not have: threads, files, a network |
-| lower/state | 320 | What the lowering works on: constants, the state of a function, static objects |
-| lower/stmt | 510 | Lowers statements |
+| lower/state | 330 | What the lowering works on: constants, the state of a function, static objects |
+| lower/stmt | 520 | Lowers statements |
 | lower/systems | 180 | Code for another system |
 | lower/table | 80 | What every generator and the interpreter put into a program besides its code: the table of its types, and the header of an object that is never freed |
 | lower/tables | 200 | Lists of constants that are only read: one object in the data of the program, for every use |
@@ -294,14 +296,14 @@ One line per file, from the first comment of each. [ARCHITECTURE.md](ARCHITECTUR
 | spec_tests | 140 | What `lychee spec` leaves out, and why that is safe |
 | stage1 | 40 | The first stage of a build from a released compiler (tools/build.lych): only `build`, for Windows and Linux |
 | start_tests | 100 | `lychee start`: which example it picks for a task, how long its answer is, and that every example compiles |
-| syntax/ast | 310 | Syntax tree of a Lychee file, as built by parser.lych and printed by printer.lych |
+| syntax/ast | 320 | Syntax tree of a Lychee file, as built by parser.lych and printed by printer.lych |
 | syntax/fixes | 310 | The fix of a diagnostic as changes to the text, where it is mechanical, and diagnostics as JSON |
 | syntax/lexer | 500 | Source text to tokens |
 | syntax/lexer_texts | 110 | Lexer of texts and characters: escapes, and the code inside `${ }` |
 | syntax/parser | 530 | Tokens to syntax tree, or error messages with fix hints |
 | syntax/parser_expr | 470 | Parser of expressions and calls |
 | syntax/parser_literal | 230 | Parser of the literals of structs and functions, and of the tokens that tell them apart |
-| syntax/parser_stmt | 370 | Parser of statements and blocks |
+| syntax/parser_stmt | 390 | Parser of statements and blocks |
 | syntax/parser_tokens | 310 | What the parser is made of: reading tokens, layout of bracketed items, node ids and comments |
 | syntax/printer | 530 | Syntax tree back to canonical Lychee source |
 | syntax/printer_items | 130 | Part of printer: functions, structs, enums, the other items of a file, and types |
@@ -309,8 +311,8 @@ One line per file, from the first comment of each. [ARCHITECTURE.md](ARCHITECTUR
 | syntax/words | 80 | The words and symbols of the language, for the lexer |
 | tests | 370 | Tests of the Lychee front end written in Lychee |
 | tools_tests | 120 | Tests of the commands fmt and doc and of the options of test |
-| tree/tast | 550 | The typed, lowered program that check/check.lych produces for the code generator |
-| tree/tast_walk | 160 | Walks over the typed tree |
+| tree/tast | 560 | The typed, lowered program that check/check.lych produces for the code generator |
+| tree/tast_walk | 180 | Walks over the typed tree |
 | wasm/cfg | 340 | The shape of a function's blocks as WebAssembly wants it: from a graph with jumps to nested blocks and loops |
 | wasm/code | 190 | What the generator of WebAssembly knows about the module: shapes of functions, numbers as bytes, static data |
 | wasm/emit | 420 | Pushes values in WebAssembly: operands, memory operands, conditions and instructions without effects |

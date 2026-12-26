@@ -411,6 +411,10 @@ fn _stmt(b Body, s US) US {
 			if b.inside == 0 { b.fails = true }
 			k = UsFail(_expr(b, x))
 		}
+		UsDefer(x, _) {
+			error(b.c, s.pos, "E019", "a turn of `parallel for` cannot defer", "put the body of the loop into a function, with the `defer` in it")
+			k = UsDefer(_block(b, x), false)
+		}
 		UsBreak {
 			if b.inside == 0 && b.loops == 0 { _leaves(b, "break", s.pos) }
 		}

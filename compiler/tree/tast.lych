@@ -288,6 +288,8 @@ enum Tsk {
 	TsExpr(TE)
 	// subject, arms, whether there is an else arm, its body, slot holding the subject
 	TsMatch(TE, []TArm, bool, []TS, int)
+	// what runs when the block is left; whether only an error does that
+	TsDefer([]TS, bool)
 }
 
 struct TAlt {
@@ -532,6 +534,10 @@ fn ts_dump(d Dump, s TS, ind str) {
 				append(d.lines, "${ind}  else")
 				ts_block(d, els, ind)
 			}
+		}
+		TsDefer(b, only_error) {
+			append(d.lines, "${ind}defer error=${only_error}  @${at}")
+			ts_block(d, b, ind)
 		}
 	}
 }
