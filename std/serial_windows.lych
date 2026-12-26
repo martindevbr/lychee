@@ -1,0 +1,204 @@
+// The wires of std/serial on Windows: COM ports, by calls of the system, which gets
+// lists of bytes that are as large as it is told.
+
+import "std/host"
+
+extern "kernel32.dll" "CreateFileW" fn __com_open(name ptr, access int, share int, sec int, disp int, flags int, tmpl int) int
+extern "kernel32.dll" "CloseHandle" fn __com_close(h int) i32
+extern "kernel32.dll" "GetLastError" fn __com_error() i32
+extern "kernel32.dll" "ReadFile" fn __com_read(h int, buf ptr, n int, got ptr, ov int) i32
+extern "kernel32.dll" "WriteFile" fn __com_write(h int, buf ptr, n int, got ptr, ov int) i32
+extern "kernel32.dll" "GetCommState" fn __com_state(h int, dcb ptr) i32
+extern "kernel32.dll" "SetCommState" fn __com_set(h int, dcb ptr) i32
+extern "kernel32.dll" "SetCommTimeouts" fn __com_times(h int, times ptr) i32
+extern "kernel32.dll" "SetupComm" fn __com_room(h int, into int, out int) i32
+extern "kernel32.dll" "EscapeCommFunction" fn __com_line(h int, what int) i32
+extern "kernel32.dll" "PurgeComm" fn __com_purge(h int, what int) i32
+extern "kernel32.dll" "FlushFileBuffers" fn __com_flush(h int) i32
+
+extern "cfgmgr32.dll" "CM_Get_Device_ID_List_SizeW" fn __dev_list_size(n ptr, only ptr, flags int) i32
+extern "cfgmgr32.dll" "CM_Get_Device_ID_ListW" fn __dev_list(only ptr, out ptr, n int, flags int) i32
+extern "cfgmgr32.dll" "CM_Locate_DevNodeW" fn __dev_find(node ptr, id ptr, flags int) i32
+extern "cfgmgr32.dll" "CM_Get_Parent" fn __dev_parent(up ptr, node int, flags int) i32
+extern "cfgmgr32.dll" "CM_Get_Device_IDW" fn __dev_id(node int, out ptr, n int, flags int) i32
+extern "cfgmgr32.dll" "CM_Get_DevNode_Registry_PropertyW" fn __dev_fact(node int, what int, kind ptr, out ptr, n ptr, flags int) i32
+extern "cfgmgr32.dll" "CM_Open_DevNode_Key" fn __dev_key(node int, access int, profile int, make int, key ptr, flags int) i32
+extern "advapi32.dll" "RegQueryValueExW" fn __key_value(key int, name ptr, zero int, kind ptr, out ptr, n ptr) i32
+extern "advapi32.dll" "RegCloseKey" fn __key_close(key int) i32
+
+// How many units of UTF-16 stand before the next zero, or the end of the list.
+fn __com_units(b []byte, at int) int {
+	n := 0
+	while at + 2 * n + 1 < len(b) && (b[at + 2 * n] != 0 || b[at + 2 * n + 1] != 0) { n += 1 }
+	return n
+}
+
+fn __com_text(b []byte, at int) str {
+	return __from_utf16(__buf(__addr(b)) + at, __com_units(b, at))
+}
+
+// The four hex digits after a mark like "VID_".
+fn __dev_digits(id str, mark str) str {
+	at := find(id, mark)
+	if at < 0 || at + len(mark) + 4 > len(id) { return "" }
+	return lower(id[at + len(mark)..at + len(mark) + 4])
+}
+
+// The serial number at the end of the id of a USB device. The system makes one with `&` up for a
+// device that has none, and for each part of a device with several.
+fn __dev_number(id str) str {
+	parts := split(id, "\\")
+	last := parts[len(parts) - 1]
+	if len(parts) < 3 || contains(last, "&") { return "" }
+	return last
+}
+
+// Rows of name, USB id, description and serial number: the devices of the class "Ports" that are there now.
+fn __port_list() [][]str {
+	out := make([][]str, 0)
+	only := __wide_text("{4d36e978-e325-11ce-bfc1-08002be10318}")
+	size := make([]byte, 8)
+	// CM_GETIDLIST_FILTER_CLASS | CM_GETIDLIST_FILTER_PRESENT
+	if __dev_list_size(size, only, 0x300) != 0 { return out }
+	n := mem_get32(size, 0)
+	if n < 2 || n > 1000000 { return out }
+	ids := make([]byte, 2 * n)
+	if __dev_list(only, ids, n, 0x300) != 0 { return out }
+	at := 0
+	while at + 1 < len(ids) {
+		id := __com_text(ids, at)
+		if id == "" { break }
+		at += 2 * __com_units(ids, at) + 2
+		if row := __dev_row(id) { append(out, row) }
+	}
+	return out
+}
+
+fn __dev_row(id str) ?[]str {
+	node := make([]byte, 8)
+	if __dev_find(node, __wide_text(id), 0) != 0 { return none }
+	dev := mem_get32(node, 0)
+	key := make([]byte, 8)
+	// KEY_QUERY_VALUE, RegDisposition_OpenExisting
+	if __dev_key(dev, 1, 0, 1, key, 0) != 0 { return none }
+	k := mem_get64(key, 0)
+	kind := make([]byte, 8)
+	text := make([]byte, 512)
+	size := make([]byte, 8)
+	mem_put32(size, 0, 510)
+	bad := __key_value(k, __wide_text("PortName"), 0, kind, text, size)
+	__key_close(k)
+	name := __com_text(text, 0)
+	// The class has the printer ports too.
+	if bad != 0 || !starts_with(name, "COM") { return none }
+	row := [name, "", "", ""]
+	up := upper(id)
+	vendor := __dev_digits(up, "VID_")
+	if vendor != "" { row[1] = "${vendor}:${__dev_digits(up, "PID_")}" }
+	mem_put32(size, 0, 510)
+	text = make([]byte, 512)
+	// CM_DRP_FRIENDLYNAME
+	if __dev_fact(dev, 13, kind, text, size, 0) == 0 { row[2] = __com_text(text, 0) }
+	if starts_with(up, "FTDIBUS\\") {
+		// FTDIBUS\VID_0403+PID_6001+A50285BI\0000
+		parts := split(split(id, "\\")[1], "+")
+		if len(parts) > 2 { row[3] = parts[2] }
+	} else if vendor != "" {
+		row[3] = __dev_number(id)
+		if contains(up, "&MI_") && __dev_parent(node, dev, 0) == 0 {
+			text = make([]byte, 512)
+			if __dev_id(mem_get32(node, 0), text, 255, 0) == 0 { row[3] = __dev_number(__com_text(text, 0)) }
+		}
+	}
+	return row
+}
+
+fn __port_open(name str) int {
+	path := name
+	if !starts_with(path, "\\\\.\\") { path = "\\\\.\\${path}" }
+	// GENERIC_READ | GENERIC_WRITE, shared with nobody, OPEN_EXISTING
+	h := __com_open(__wide_text(path), 0xC0000000, 0, 0, 3, 0, 0)
+	if h == -1 {
+		e := __com_error()
+		// ERROR_FILE_NOT_FOUND, PATH_NOT_FOUND, INVALID_NAME, DEV_NOT_EXIST; ACCESS_DENIED, SHARING_VIOLATION
+		if e == 2 || e == 3 || e == 123 || e == 55 { return -1 }
+		if e == 5 || e == 32 { return -2 }
+		return -e - 1000
+	}
+	// Room for a tenth of a second at the highest speeds; a driver may have its own mind about it.
+	__com_room(h, 65536, 65536)
+	return h
+}
+
+fn __port_set(h int, speed int, dtr bool, rts bool) bool {
+	// struct DCB, 28 bytes
+	d := make([]byte, 32)
+	mem_put32(d, 0, 28)
+	if __com_state(h, d) == 0 { return false }
+	mem_put32(d, 4, speed)
+	// fBinary, and the two lines as we hold them; no flow control, nothing replaced.
+	flags := 1
+	if dtr { flags = flags | 1 << 4 }
+	if rts { flags = flags | 1 << 12 }
+	mem_put32(d, 8, flags)
+	d[18] = 8
+	d[19] = 0
+	d[20] = 0
+	return __com_set(h, d) != 0
+}
+
+// One line after the other: the system has no call for both. A board resets at RTS on and DTR off, so
+// the way never leads over that. The driver for USB ports of Windows sends a change of DTR only with
+// the next word about RTS, so that comes last.
+fn __port_lines(h int, dtr bool, rts bool) bool {
+	r := 4
+	if rts { r = 3 }
+	d := 6
+	if dtr { d = 5 }
+	if !rts { __com_line(h, r) }
+	return __com_line(h, d) != 0 && __com_line(h, r) != 0
+}
+
+// ms for a read and for a write: a read ends as soon as there is a byte.
+fn __com_wait(h int, read int, write int) {
+	t := make([]byte, 24)
+	mem_put32(t, 0, 0xFFFFFFFF)
+	mem_put32(t, 4, 0xFFFFFFFF)
+	mem_put32(t, 8, read)
+	mem_put32(t, 16, write)
+	__com_times(h, t)
+}
+
+// Adds what comes within ms to out: how many bytes, 0 for none, -1 when the port is gone.
+fn __port_read(h int, out []byte, ms int) int {
+	__com_wait(h, ms, 1000)
+	room := make([]byte, 4096)
+	got := make([]byte, 8)
+	from := time_ms()
+	if __com_read(h, room, 4096, got, 0) == 0 { return -1 }
+	k := mem_get32(got, 0)
+	for i in 0..min(k, 4096) { append(out, room[i]) }
+	// A driver that does not wait must not keep a processor busy.
+	if k == 0 && time_ms() - from < min(ms, 5) { sleep(min(ms, 5)) }
+	return k
+}
+
+fn __port_write(h int, data []byte, ms int) int {
+	__com_wait(h, 1000, ms)
+	got := make([]byte, 8)
+	// ERROR_SEM_TIMEOUT is how the driver for USB ports says that the time is over.
+	if __com_write(h, data, len(data), got, 0) == 0 && __com_error() != 121 { return -1 }
+	return mem_get32(got, 0)
+}
+
+fn __port_drain(h int) { __com_flush(h) }
+
+fn __port_clear(h int) {
+	// PURGE_RXABORT | PURGE_RXCLEAR
+	__com_purge(h, 10)
+}
+
+fn __port_close(h int, on bool) {
+	if on { __port_lines(h, false, false) }
+	__com_close(h)
+}

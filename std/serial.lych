@@ -1,0 +1,279 @@
+// Serial ports: boards, sensors, modems and everything behind a USB cable that is one.
+// import "std/serial"
+//
+//	p := serial_open("COM3", 115200)?        // or "/dev/ttyACM0", or by the USB id "303a:1001"
+//	serial_write(p, "hello\n")?
+//	println(serial_read_line(p)?)
+//	serial_close(p)
+//
+// The calls are those of std/net, with the same meaning. Every call has a time limit, 30 seconds
+// unless serial_timeout says otherwise. After any error but "timed out" while reading, the port is
+// closed. A port that is sent to another thread goes over to it: the first use there takes it, and
+// copies left behind fail.
+
+import "std/serial_wires"
+
+// Longest line of serial_read_line, in bytes.
+const SERIAL_LINE = 65536
+
+// An open port. What is in it is for std/serial alone.
+struct Serial {
+	name str
+	port int
+	speed int
+	// What we hold the two lines at.
+	dtr bool
+	rts bool
+	// Received bytes; those from pos on are not read yet.
+	buf []byte
+	pos int
+	// The time limit of a call in milliseconds; 0 is none.
+	limit int
+	// Shared by all copies: a channel that always holds one number, how many uses the port has
+	// had, or -1 once it is closed. A copy that knows another number is one left behind.
+	link ?chan int
+	turn int
+}
+
+// A port that the system has now.
+struct SerialPort {
+	// What serial_open takes: "COM3", "/dev/ttyUSB0".
+	name str
+	// Vendor and product as in "303a:1001", "" when it is no USB device.
+	usb str
+	// What the system or the device says that it is.
+	text str
+	// The serial number of the USB device, "" for none.
+	number str
+}
+
+// ---- opening ----
+
+// The ports of this machine, in the order of their names.
+fn serial_ports() []SerialPort {
+	out := make([]SerialPort, 0)
+	for p in __port_list() { append(out, SerialPort{name: p[0], usb: p[1], text: p[2], number: p[3]}) }
+	// COM10 after COM9.
+	sort_by(out, p => p.name)
+	sort_by(out, p => len(p.name))
+	return out
+}
+
+// Opens a port with 8 data bits, no parity and 1 stop bit, for this program alone. name is one of
+// serial_ports, or the USB id of a device as in "303a:1001". Both lines, DTR and RTS, are on.
+fn serial_open(name str, speed int) !Serial {
+	if speed < 1 || speed > 20000000 { fail "bad speed ${speed}: usual ones are 9600 and 115200" }
+	path := __serial_name(name)?
+	h := __port_open(path)
+	if h == -1 { fail "there is no port ${path}; ${__serial_have()}" }
+	if h == -2 { fail "${path} is in use by another program" }
+	if h == -3 { fail "no right to use ${path}: the user has to be in its group, often dialout (sudo usermod -aG dialout NAME, then log in again)" }
+	if h == -4 { fail "this system gives programs no serial ports: run the program on Windows or Linux" }
+	if h < 0 { fail "cannot open ${path} (error ${-h - 1000})" }
+	if !__port_set(h, speed, true, true) {
+		__port_close(h, false)
+		fail "${path} does not take ${speed} bits a second"
+	}
+	__port_lines(h, true, true)
+	link := make(chan int, 1)
+	send(link, 0)
+	return Serial{name: path, port: h, speed: speed, dtr: true, rts: true, limit: 30000, link: link}
+}
+
+// The name of a port, also when it was given as a USB id.
+fn __serial_name(name str) !str {
+	if name == "" || contains(name, "\0") { fail "bad name of a port '${name}'" }
+	id := lower(name)
+	if len(id) != 9 || id[4] != ':' || any(bytes(id), c => c != ':' && !(c >= '0' && c <= '9') && !(c >= 'a' && c <= 'f')) { return name }
+	found := filter(serial_ports(), p => p.usb == id)
+	if len(found) == 0 { fail "there is no port of a USB device ${id}; ${__serial_have()}" }
+	if len(found) > 1 { fail "${len(found)} ports are of a USB device ${id}: ${join(map(found, p => p.name), ", ")}; open one by its name" }
+	return found[0].name
+}
+
+fn __serial_have() str {
+	all := map(serial_ports(), p => p.name)
+	if len(all) == 0 { return "this machine has none now" }
+	return "there are: ${join(all, ", ")}"
+}
+
+// Closes a port, with both lines off. Closing one twice does nothing.
+fn serial_close(p Serial) {
+	__serial_use(p) catch e { return }
+	__serial_end(p)
+}
+
+// ---- settings ----
+
+// The longest that one call on this port may take, in milliseconds; 0 waits for ever. When a read
+// fails with "timed out" nothing is lost: what came stays for the next one.
+fn serial_timeout(p Serial, ms int) ! {
+	__serial_use(p)?
+	p.limit = max(ms, 0)
+}
+
+// Another speed from here on. What was written before goes out at the old one.
+fn serial_speed(p Serial, speed int) ! {
+	__serial_use(p)?
+	if speed < 1 || speed > 20000000 { fail "bad speed ${speed}: usual ones are 9600 and 115200" }
+	__port_drain(p.port)
+	if !__port_set(p.port, speed, p.dtr, p.rts) { fail "${p.name} does not take ${speed} bits a second" }
+	p.speed = speed
+}
+
+// Turns the lines DTR and RTS on or off. Many boards have their reset at them.
+fn serial_lines(p Serial, dtr bool, rts bool) ! {
+	__serial_use(p)?
+	if !__port_lines(p.port, dtr, rts) { __serial_fail(p, "${p.name} has no lines DTR and RTS, or is gone")? }
+	p.dtr = dtr
+	p.rts = rts
+}
+
+// Forgets everything that has come in and was not read.
+fn serial_clear(p Serial) ! {
+	__serial_use(p)?
+	p.buf = []
+	p.pos = 0
+	__port_clear(p.port)
+}
+
+// ---- reading and writing ----
+
+// Sends all of data, a str or a []byte, or fails.
+fn serial_write[T](p Serial, data T) ! {
+	__serial_use(p)?
+	n := len(data)
+	if n == 0 { return }
+	// Only for this check: a list of anything but bytes does not compile.
+	var kind byte = data[0..1][0]
+	until := __serial_until(p)
+	at := 0
+	while at < n {
+		piece := make([]byte, 0)
+		for i in at..min(n, at + 4096) { append(piece, data[i]) }
+		k := __port_write(p.port, piece, __serial_left(until))
+		if k < 0 { __serial_fail(p, __serial_gone(p))? }
+		at += k
+		if at < n && k == 0 && until > 0 && time_ms() >= until {
+			// How much of it went out is known to nobody.
+			__serial_fail(p, "${p.name} took ${at} of ${n} bytes and then timed out")?
+		}
+	}
+}
+
+// Reads exactly n bytes.
+fn serial_read(p Serial, n int) !str {
+	__serial_use(p)?
+	if n < 0 { fail "serial_read: a negative length" }
+	until := __serial_until(p)
+	while len(p.buf) - p.pos < n { __serial_step(p, until)? }
+	return __serial_give(p, n)
+}
+
+// Reads what there is, at least one byte.
+fn serial_read_some(p Serial) !str {
+	__serial_use(p)?
+	until := __serial_until(p)
+	while len(p.buf) == p.pos { __serial_step(p, until)? }
+	return __serial_give(p, len(p.buf) - p.pos)
+}
+
+// Reads a line and returns it without its end, "\n" or "\r\n". Fails when it is longer than
+// SERIAL_LINE.
+fn serial_read_line(p Serial) !str {
+	__serial_use(p)?
+	until := __serial_until(p)
+	at := p.pos
+	while true {
+		while at < len(p.buf) && p.buf[at] != '\n' { at += 1 }
+		if at - p.pos > SERIAL_LINE { __serial_fail(p, "a line from ${p.name} is longer than ${SERIAL_LINE} bytes")? }
+		if at < len(p.buf) { break }
+		seen := at - p.pos
+		__serial_step(p, until)?
+		at = p.pos + seen
+	}
+	line := __serial_give(p, at + 1 - p.pos)
+	n := len(line) - 1
+	if n > 0 && line[n - 1] == '\r' { n -= 1 }
+	return line[..n]
+}
+
+// Waits up to ms for something to read: true when there is.
+fn serial_wait(p Serial, ms int) !bool {
+	__serial_use(p)?
+	until := time_ms() + max(ms, 1)
+	while len(p.buf) == p.pos {
+		if !__serial_more(p, __serial_left(until))? && time_ms() >= until { return false }
+	}
+	return true
+}
+
+// ---- inside ----
+
+// Takes a port for one call. Only the copy that knows the number of uses may go on, so of copies
+// in several threads the first to be used has it from then on.
+fn __serial_use(p Serial) ! {
+	link := p.link else { fail "a Serial comes from serial_open" }
+	had := recv(link)?
+	if had == p.turn { send(link, had + 1) } else { send(link, had) }
+	if had == -1 { fail "the port ${p.name} is closed" }
+	if had != p.turn { fail "the port ${p.name} belongs to another thread now" }
+	p.turn += 1
+}
+
+fn __serial_end(p Serial) {
+	__port_close(p.port, p.rts || p.dtr)
+	if link := p.link {
+		recv(link) catch e { 0 }
+		send(link, -1)
+	}
+	p.turn = -2
+	p.buf = []
+	p.pos = 0
+}
+
+fn __serial_fail(p Serial, why str) ! {
+	__serial_end(p)
+	fail why
+}
+
+fn __serial_gone(p Serial) str {
+	return "the port ${p.name} is gone: unplugged, or its device started again"
+}
+
+// time_ms() when the call under way must be over, 0 for never.
+fn __serial_until(p Serial) int {
+	if p.limit == 0 { return 0 }
+	return time_ms() + p.limit
+}
+
+// How long one wait may take now. No wait is longer than a second, so nothing hangs in the system.
+fn __serial_left(until int) int {
+	if until == 0 { return 1000 }
+	return min(max(until - time_ms(), 1), 1000)
+}
+
+// Waits up to ms for bytes: whether some came.
+fn __serial_more(p Serial, ms int) !bool {
+	if p.pos == len(p.buf) || p.pos > 65536 {
+		p.buf = p.buf[p.pos..]
+		p.pos = 0
+	}
+	k := __port_read(p.port, p.buf, ms)
+	if k < 0 { __serial_fail(p, __serial_gone(p))? }
+	return k > 0
+}
+
+// Waits for bytes in the time of the call.
+fn __serial_step(p Serial, until int) ! {
+	while !__serial_more(p, __serial_left(until))? {
+		if until > 0 && time_ms() >= until { fail "timed out waiting for ${p.name}" }
+	}
+}
+
+// The next n bytes, which are there.
+fn __serial_give(p Serial, n int) str {
+	out := str(p.buf[p.pos..p.pos + n])
+	p.pos += n
+	return out
+}

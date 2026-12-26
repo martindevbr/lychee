@@ -214,6 +214,11 @@ fn stands_for(t Target, key str) str {
 		if t.js { return "wire_page" }
 		return "wire_net"
 	}
+	if key == "std/serial_wires" {
+		if t.chip || t.js { return "serial_none" }
+		if t.dlls { return "serial_windows" }
+		return "serial_linux"
+	}
 	if t.chip { return "bus_chip" }
 	if t.name == "linux" || t.name == "linux-arm64" { return "bus_linux" }
 	return "bus_none"

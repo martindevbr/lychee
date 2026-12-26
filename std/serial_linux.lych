@@ -1,0 +1,118 @@
+// The wires of std/serial on Linux: terminals like /dev/ttyACM0 and /dev/ttyUSB0, by calls of the
+// system (termios2, which takes any speed).
+
+import "std/fs"
+import "std/host"
+
+// A call on a port with a place in mem.
+fn __port_call(h int, what int, mem []byte) int {
+	return host_call(16, [h, what, 0, 0, 0, 0], mem, 4)
+}
+
+fn __port_fact(path str) str {
+	return trim(read_file(path) catch e { "" })
+}
+
+// Rows of name, USB id, description and serial number. The entry of a device in /sys is a link into
+// the tree of devices, and `..` from there leads to the USB device above it.
+fn __port_list() [][]str {
+	out := make([][]str, 0)
+	for name in list_dir("/sys/class/tty") catch e { make([]str, 0) } {
+		dir := "/sys/class/tty/${name}"
+		if !is_dir("${dir}/device") { continue }
+		// The ports of the mainboard: the system always has a few, and type 0 is one without hardware.
+		if starts_with(name, "ttyS") && __port_fact("${dir}/type") == "0" { continue }
+		row := ["/dev/${name}", "", "", ""]
+		up := "${dir}/device/.."
+		for _ in 0..3 {
+			vendor := __port_fact("${up}/idVendor")
+			if vendor != "" {
+				row[1] = lower("${vendor}:${__port_fact("${up}/idProduct")}")
+				row[2] = trim("${__port_fact("${up}/manufacturer")} ${__port_fact("${up}/product")}")
+				row[3] = __port_fact("${up}/serial")
+				break
+			}
+			up = "${up}/.."
+		}
+		append(out, row)
+	}
+	return out
+}
+
+fn __port_open(name str) int {
+	path := name
+	if !starts_with(path, "/") { path = "/dev/${path}" }
+	mem := bytes("${path}\0")
+	// O_RDWR | O_NOCTTY | O_NONBLOCK | O_CLOEXEC
+	h := host_call(2, [0, 0x80902, 0, 0, 0, 0], mem, 1)
+	// ENOENT, ENXIO, ENODEV; EBUSY; EACCES, EPERM
+	if h == -2 || h == -6 || h == -19 { return -1 }
+	if h == -16 { return -2 }
+	if h == -13 || h == -1 { return -3 }
+	if h < 0 { return h - 1000 }
+	// TIOCEXCL: nobody else may open it from now on.
+	__port_call(h, 0x540C, make([]byte, 64))
+	return h
+}
+
+fn __port_set(h int, speed int, dtr bool, rts bool) bool {
+	// struct termios2, 44 bytes: four words of flags, 20 bytes, the two speeds.
+	t := make([]byte, 64)
+	if __port_call(h, 0x802C542A, t) != 0 { return false }
+	for at in [0, 4, 12] { mem_put32(t, at, 0) }
+	// BOTHER | HUPCL | CLOCAL | CREAD | CS8
+	mem_put32(t, 8, 0x1CB0)
+	// VTIME and VMIN: a read of nothing is then an error and not an end.
+	t[22] = 0
+	t[23] = 1
+	mem_put32(t, 36, speed)
+	mem_put32(t, 40, speed)
+	return __port_call(h, 0x402C542B, t) == 0
+}
+
+fn __port_lines(h int, dtr bool, rts bool) bool {
+	m := make([]byte, 64)
+	if __port_call(h, 0x5415, m) != 0 { return false }
+	v := mem_get32(m, 0) & ~6
+	if dtr { v = v | 2 }
+	if rts { v = v | 4 }
+	mem_put32(m, 0, v)
+	return __port_call(h, 0x5418, m) == 0
+}
+
+// Adds what comes within ms to out: how many bytes, 0 for none, -1 when the port is gone.
+fn __port_read(h int, out []byte, ms int) int {
+	if __os_poll_fd(h, false, ms) == 0 { return 0 }
+	room := make([]byte, 4096)
+	k := host_call(0, [h, 0, 4096, 0, 0, 0], room, 2)
+	// EAGAIN, EINTR
+	if k == -11 || k == -4 { return 0 }
+	if k <= 0 { return -1 }
+	for i in 0..k { append(out, room[i]) }
+	return k
+}
+
+fn __port_write(h int, data []byte, ms int) int {
+	k := host_call(1, [h, 0, len(data), 0, 0, 0], data, 2)
+	if k == -11 || k == -4 {
+		__os_poll_fd(h, true, ms)
+		return 0
+	}
+	if k < 0 { return -1 }
+	return k
+}
+
+fn __port_drain(h int) {
+	// TCSBRK with 1 waits until all is out.
+	host_call(16, [h, 0x5409, 1, 0, 0, 0], [], 0)
+}
+
+fn __port_clear(h int) {
+	// TCFLSH, TCIFLUSH
+	host_call(16, [h, 0x540B, 0, 0, 0, 0], [], 0)
+}
+
+// The system turns the lines off itself, both at once.
+fn __port_close(h int, on bool) {
+	host_call(3, [h, 0, 0, 0, 0, 0], [], 0)
+}
