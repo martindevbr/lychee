@@ -18,6 +18,9 @@ struct XrMachine {
 	sar int
 	epc1 int
 	epc6 int
+	epc3 int
+	// at work on an interrupt of level 3
+	inside bool
 	cause int
 	vaddr int
 	vecbase int
@@ -246,6 +249,18 @@ fn jump(r XrMachine, i XdInst) {
 fn xr_system(r XrMachine, i XdInst) {
 	m := r.m
 	sr := i.imm
+	if i.op == XD_RFI {
+		m.pc = r.epc3
+		r.inside = false
+		return
+	}
+	if i.op == XD_XSR {
+		v := r.other[sr] or 0
+		r.other[sr] = m.x[i.a]
+		m.x[i.d] = v
+		m.pc += i.size
+		return
+	}
 	if i.op == XD_WAITI {
 		// Without interrupts nothing wakes it: the program is over, its code in a2. The two bytes
 		// that say so to a computer (__stop_chip) are no output.
@@ -268,6 +283,7 @@ fn xr_system(r XrMachine, i XdInst) {
 		if sr == 231 { r.vecbase = v }
 		if sr == 160 || sr == 161 { r.ctrl[sr - 160] = v }
 		r.other[sr] = v
+		if sr == 228 && v != 0 { m.next = 0 }
 		for k in 0..2 {
 			// Only what the start writes: 64 bytes, watched for writes.
 			if r.ctrl[k] == 1 << 31 { r.watch[k] = r.other[144 + k] or 0 } else { r.watch[k] = 0 }
@@ -277,6 +293,16 @@ fn xr_system(r XrMachine, i XdInst) {
 		return
 	}
 	m.pc += i.size
+}
+
+// Interrupt 23 of level 3, for the edges of pins.
+fn xr_interrupted(r XrMachine) {
+	m := r.m
+	m.next = m.count + 50
+	if !pins_ask(m) || r.inside || (m.devices[0x600C2040] or 0) != 23 || (r.other[228] or 0) & (1 << 23) == 0 { return }
+	r.epc3 = m.pc
+	r.inside = true
+	m.pc = r.vecbase + 0x1C0
 }
 
 fn xr_fetch(r XrMachine) XdInst {
@@ -307,6 +333,7 @@ fn xr_run(r XrMachine, limit int) bool {
 	end := m.count + limit
 	while m.count < end && !m.stopped {
 		m.count += 1
+		if m.next >= 0 && m.count >= m.next { xr_interrupted(r) }
 		i := xr_fetch(r)
 		op := i.op
 		if op < 0 {

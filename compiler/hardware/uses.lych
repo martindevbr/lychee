@@ -46,7 +46,13 @@ struct Found {
 	open bool
 	// a pin is chosen while the program runs
 	chosen bool
+	// the word given to on_pin
+	edges []Edge
+	// loops without an end in a program with handlers, in which it never waits
+	deaf []Place
 }
+
+struct Edge { word str  at Place }
 
 struct Walk {
 	cx lower.Cx
@@ -65,7 +71,10 @@ struct Walk {
 	left int
 }
 
-const NAMES_OF_PINS = ["pin_out", "pin_in", "pin_set", "pin_get", "rgb_led", "pin_allow", "chip_board", "i2c_open", "i2c_write", "i2c_read", "i2c_ask", "spi_open", "bus_pin", "reg_write", "__mk"]
+const NAMES_OF_PINS = ["pin_out", "pin_in", "pin_set", "pin_get", "rgb_led", "pin_allow", "chip_board", "i2c_open", "i2c_write", "i2c_read", "i2c_ask", "spi_open", "bus_pin", "reg_write", "on_pin", "on_button", "__mk"]
+
+// Where a program waits: only there do the handlers of std/chip run.
+const WAITS = ["__os_sleep", "__os_cond_wait", "__os_cond_wait_ms", "__os_stdin", "__chip_next", "__event_turn"]
 
 fn look(cx lower.Cx) Found {
 	n := len(cx.prog.funcs)
@@ -87,19 +96,81 @@ fn look(cx lower.Cx) Found {
 	for name in NAMES_OF_PINS {
 		if k := cx.index[name] { w.near[k] = cx.prog.trusted[cx.prog.funcs[k].file] }
 	}
+	reach(calls, w.near)
+	if has(cx.index, "__event_add") && cx.live[cx.index["__event_add"]] { deaf_loops(w, calls) }
+	if main := cx.index["main"] { enter(w, main, []) }
+	if w.left <= 0 { w.found.open = true }
+	return w.found
+}
+
+// Marks everything that can come to a function that is marked.
+fn reach(calls [][]int, marked []bool) {
 	again := true
 	while again {
 		again = false
-		for i in 0..n {
-			if !w.near[i] && any(calls[i], k => w.near[k]) {
-				w.near[i] = true
+		for i, of in calls {
+			if !marked[i] && any(of, k => marked[k]) {
+				marked[i] = true
 				again = true
 			}
 		}
 	}
-	if main := cx.index["main"] { enter(w, main, []) }
-	if w.left <= 0 { w.found.open = true }
-	return w.found
+}
+
+// What stands in a loop: whether it can be left, and what it calls.
+struct Inside { leaves bool  names []str }
+
+// `while true` that nothing leaves, in which the program does not wait as far as can be seen.
+fn deaf_loops(w Walk, calls [][]int) {
+	waits := make([]bool, len(calls))
+	for name in WAITS {
+		if k := w.cx.index[name] { waits[k] = true }
+	}
+	reach(calls, waits)
+	for i, f in w.cx.prog.funcs {
+		if !w.cx.live[i] || w.cx.prog.trusted[f.file] { continue }
+		tree.walk(w, f.body, (c, s) => {
+			match s.k {
+				TsWhile(x, body) {
+					if !is_true(x) { return }
+					inside := Inside{}
+					tree.walk(inside, body, (o, t) => { note_leaving(o, t) }, (o, e) => { note_call(o, e) })
+					if inside.leaves || any(inside.names, n => waits[c.cx.index[n] or 0]) { return }
+					append(c.found.deaf, Place{file: f.file, pos: s.pos})
+				}
+				else { }
+			}
+		}, (c, e) => { })
+	}
+}
+
+fn is_true(e tree.TE) bool {
+	match e.k {
+		TeBool(b) { return b }
+		else { return false }
+	}
+}
+
+fn note_leaving(o Inside, s tree.TS) {
+	match s.k {
+		TsBreak { o.leaves = true }
+		TsReturn(_) { o.leaves = true }
+		TsFail(_) { o.leaves = true }
+		else { }
+	}
+}
+
+// A function value may do anything.
+fn note_call(o Inside, e tree.TE) {
+	match e.k {
+		TeTry(_) { o.leaves = true }
+		TeLeave(_) { o.leaves = true }
+		TeCallValue(_, _) { o.leaves = true }
+		else { }
+	}
+	name := tree.named(e)
+	if name == "exit" { o.leaves = true }
+	if name != "" { append(o.names, name) }
 }
 
 fn number(e tree.TE) ?int {
@@ -468,7 +539,14 @@ fn call(w Walk, fr Frame, name str, args []Val, pos int) Val {
 		}
 	}
 	if name == "pin_out" || name == "bus_pin" { pins(w, args, ["out"]) }
-	if name == "pin_in" { pins(w, args, ["in"]) }
+	if name == "on_pin" {
+		pins(w, args, ["get"])
+		match args[1] {
+			Word(s) { append(f.edges, Edge{word: s, at: Place{file: fr.file, pos: pos}}) }
+			else { }
+		}
+	}
+	if name == "pin_in" || name == "on_button" { pins(w, args, ["in"]) }
 	if name == "pin_set" { pins(w, args, ["set"]) }
 	if name == "pin_get" { pins(w, args, ["get"]) }
 	if name == "rgb_led" { pins(w, args, ["light"]) }

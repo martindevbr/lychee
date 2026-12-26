@@ -384,7 +384,9 @@ fn generate(p back.Prog, args []str, want bool) Image {
 	// The code of the machine: the start first.
 	first := len(codes)
 	append(codes, ru_emit(h, "__start", ru_start(board(), cx.index["__entry"], types_at >= 0)))
-	append(codes, ru_emit(h, "__exception", exception(cx.index["__chip_exception"], p.calm)))
+	fault := ru_emit(h, "__exception", exception(cx.index["__chip_exception"], p.calm))
+	if kept(p, "__irq_on") { fault = with_edges(fault, ru_emit(h, "", edges())) }
+	append(codes, fault)
 	helpers := [len(codes), len(codes) + 1, len(codes) + 2]
 	append(codes, ru_emit(h, "__retain", unless(kept(p, "__free"), retain())))
 	append(codes, ru_emit(h, "__release", unless(kept(p, "__free"), release(cx.index["__free"]))))

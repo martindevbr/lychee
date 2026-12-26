@@ -54,6 +54,15 @@ struct RvMachine {
 	guard_bits int
 	// what hangs on the pins
 	bus Bus
+	// levels that come from outside: time in ticks, pin, level, the earliest first; what they are now, and for which pins
+	plan [][]int
+	outside int
+	given int
+	// the levels when they were last looked at, the edges that the pins have noted, and when the processor looks
+	// next; -1 for a program without interrupts and without such levels
+	seen int
+	edges int
+	next int
 }
 
 fn rm_new(image []byte, ram int) RvMachine {
@@ -65,7 +74,7 @@ fn rm_new(image []byte, ram int) RvMachine {
 		}
 		append(words, w)
 	}
-	m := RvMachine{x: make([]int, 32), pc: RM_IROM + 8, ram: make([]int, ram / 4, 0xDEADBEEF), flash: words, code: make([]?RdInst, len(words) * 2), csr: {}, devices: {}, low_sp: 1 << 40, noise: 12345, guard: -1, bus: rb_new()}
+	m := RvMachine{x: make([]int, 32), pc: RM_IROM + 8, ram: make([]int, ram / 4, 0xDEADBEEF), flash: words, code: make([]?RdInst, len(words) * 2), csr: {}, devices: {}, low_sp: 1 << 40, noise: 12345, guard: -1, bus: rb_new(), seen: 0x3FFFFF, next: -1}
 	return m
 }
 
@@ -102,6 +111,11 @@ fn device_read(m RvMachine, addr int) int {
 		m.extra += 160
 		return 1 << 29
 	}
+	// Unit 1 is as unit 0.
+	if addr == 0x60023008 { return 1 << 29 }
+	if addr == 0x60023048 { return ticks(m) >> 32 }
+	if addr == 0x6002304C { return ticks(m) & 0xFFFFFFFF }
+	if addr == 0x60004044 { return m.edges }
 	if addr == 0x60023040 { return (m.count / 10 + m.extra) >> 32 }
 	if addr == 0x60023044 { return (m.count / 10 + m.extra) & 0xFFFFFFFF }
 	if addr == 0x600260B0 {
@@ -109,13 +123,62 @@ fn device_read(m RvMachine, addr int) int {
 		return m.noise ^ (m.noise >> 15)
 	}
 	// The pins: what the program drives; a pin that is an input reads high.
-	if addr == 0x6000403C { return (m.levels | ((m.devices[0x60004020] or 0) ^ 0x3FFFFF)) & 0x3FFFFF & (rb_low(m.bus) ^ 0x3FFFFF) }
+	if addr == 0x6000403C { return pin_levels(m) }
 	// The SPI controller is always done.
 	if addr == 0x60024000 { return 0 }
 	return m.devices[addr] or 0
 }
 
+fn ticks(m RvMachine) int { return m.count / 10 + m.extra }
+
+fn pin_levels(m RvMachine) int {
+	drives := m.devices[0x60004020] or 0
+	free := drives ^ 0x3FFFFF
+	levels := (m.levels & drives) | (free & (m.given ^ 0x3FFFFF)) | (free & m.given & m.outside)
+	return levels & 0x3FFFFF & (rb_low(m.bus) ^ 0x3FFFFF)
+}
+
+// Levels from outside whose time has come, and the edges that the pins note. True when the processor is to be
+// interrupted, if it allows that.
+fn pins_ask(m RvMachine) bool {
+	while len(m.plan) > 0 && m.plan[0][0] <= ticks(m) {
+		p := m.plan[0]
+		remove(m.plan, 0)
+		bit := 1 << p[1]
+		m.given = m.given | bit
+		m.outside = (m.outside & (bit ^ 0x3FFFFF)) | (p[2] << p[1])
+		note_edges(m)
+	}
+	return m.edges != 0
+}
+
+fn note_edges(m RvMachine) {
+	now := pin_levels(m)
+	turned := now ^ m.seen
+	m.seen = now
+	if turned == 0 { return }
+	for p in 0..22 {
+		if (turned >> p) & 1 == 0 { continue }
+		how := m.devices[0x60004074 + 4 * p] or 0
+		up := (now >> p) & 1
+		// 1 rising, 2 falling, 3 both
+		if how & (1 << 13) != 0 && (how >> (8 - up)) & 1 == 1 { m.edges = m.edges | 1 << p }
+	}
+}
+
 fn device_write(m RvMachine, addr int, v int) {
+	device_set(m, addr, v)
+	if m.next >= 0 && addr >= 0x60004004 && addr <= 0x60004028 {
+		note_edges(m)
+		m.next = 0
+	}
+}
+
+fn device_set(m RvMachine, addr int, v int) {
+	if addr == 0x6000404C {
+		m.edges = m.edges & (v ^ 0xFFFFFFFF)
+		return
+	}
 	if addr == 0x60000000 {
 		m.polls = 0
 		append(m.out, byte(v & 255))
@@ -168,7 +231,22 @@ fn rm_exception(m RvMachine, cause int, addr int) {
 		m.x[10] = 3
 		return
 	}
+	m.csr[0x300] = 0
 	m.pc = to
+}
+
+// Interrupt 1, for the edges of pins: the only one that std/os_chip_c3.lych asks for. An exception goes to the start
+// of the same table.
+fn interrupted(m RvMachine) {
+	m.next = m.count + 50
+	if !pins_ask(m) { return }
+	state := m.csr[0x300] or 0
+	if state & 8 == 0 || (m.devices[0x600C2040] or 0) != 1 || (m.devices[0x600C2104] or 0) & 2 == 0 { return }
+	if (m.devices[0x600C2118] or 0) < (m.devices[0x600C2194] or 0) { return }
+	m.csr[0x341] = m.pc
+	m.csr[0x342] = 1 << 31 | 1
+	m.csr[0x300] = 0x80
+	m.pc = ((m.csr[0x305] or 0) & -4) + 4
 }
 
 fn rm_load(m RvMachine, i RdInst, addr int) {
@@ -362,8 +440,10 @@ fn rm_system(m RvMachine, i RdInst) {
 		if how & 3 == 3 { m.csr[n] = old & (v ^ 0xFFFFFFFF) }
 		if i.rd != 0 { m.x[i.rd] = old }
 		if n >= 0x7A0 && n <= 0x7A5 { trigger(m) }
+		if n == 0x300 && m.csr[n] != 0 { m.next = 0 }
 	} else if i.op == RD_MRET {
 		m.pc = m.csr[0x341] or 0
+		m.csr[0x300] = ((m.csr[0x300] or 0) >> 4) & 8
 		return
 	} else if i.op == RD_ECALL {
 		rm_exception(m, 11, 0)
@@ -383,6 +463,7 @@ fn rm_run(m RvMachine, limit int) bool {
 	end := m.count + limit
 	while m.count < end && !m.stopped {
 		m.count += 1
+		if m.next >= 0 && m.count >= m.next { interrupted(m) }
 		i := rm_fetch(m) or RdInst{op: -1}
 		op := i.op
 		if op < 0 {

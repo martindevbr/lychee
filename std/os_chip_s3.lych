@@ -137,6 +137,11 @@ fn __board_simple() int { return 256 }
 // Bit in GPIO_FUNC_IN_SEL that takes a signal from a pin.
 fn __board_input() int { return 128 }
 
+// Edges at the pins go to interrupt 23 of the processor, which has level 3.
+fn __board_edges() {
+	__reg_set(0x600C2040, 23)
+}
+
 // ---- the SPI controller ----
 
 // Its clock on, and all its registers as after a start.
