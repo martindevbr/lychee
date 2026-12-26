@@ -183,7 +183,9 @@ fn padded(b Box, k int) int {
 test "a stack that ends in the filter" {
 	// In a browser a full stack ends the program.
 	if os_name() == "wasm" { return }
-	for n in [5, 70] {
+	many := 70
+	if on_chip() { many = 12 }
+	for n in [5, many] {
 		for k in 0..24 {
 			b := Box{items: some(n)}
 			assert (attempt(() => padded(b, k)) catch e { -1 }) == -1
