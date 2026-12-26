@@ -188,9 +188,11 @@ test "the lists name functions of the library" {
 	for n in list_dir("compiler/check")? {
 		if n != "beside.lych" { written = written + read_file("compiler/check/${n}")? }
 	}
+	// What a call brings with it stands in tree.
+	brought := read_file("compiler/tree/tast_walk.lych")?
 	for n in split(replace(check.BESIDE_INNER, "\n", " "), " ") {
 		// Some come in one version for each width: `list_fn(c, "__pop", e)` is __pop1, __pop8 or __popr.
-		known := n == "" || contains(written, "\"${n}") || contains(written, "\"${n[..len(n) - 1]}\"")
+		known := n == "" || contains(written, "\"${n}") || contains(written, "\"${n[..len(n) - 1]}\"") || contains(brought, "\"${n}\"")
 		if !known { println("not in the checker: ${n}") }
 		assert known
 	}
