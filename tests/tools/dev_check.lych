@@ -7,6 +7,8 @@ import "std/http"
 import "std/json"
 import "std/proc"
 import "std/ws"
+import "../../tools/kit.lych"
+import "ports.lych"
 
 const SITE = "import \"std/http\"
 import \"std/web\"
@@ -32,14 +34,16 @@ fn main() ! {
 	web_serve(0, answer, web_setup()?)?
 }
 
-fn second() { http_serve(http_open(\"127.0.0.1\", OTHER) or 0, say) catch e { eprintln(e) } }
+fn second() { other() catch e { eprintln(e) } }
+
+fn other() ! { http_serve(http_open(\"127.0.0.1\", OTHER)?, say)? }
 "
 
 struct State { ok bool  ports []int  text str  version str  errors []Place }
 struct Place { line ?int  code ?str }
 
 fn waited(lychee str, site str) !RunResult {
-	r := run([lychee, "--json", "dev", "--wait", site], RunOptions{timeout: 60000})?
+	r := run_for(60, [lychee, "--json", "dev", "--wait", site], RunOptions{})?
 	assert r.code == 0 || r.code == 1
 	return r
 }
@@ -67,6 +71,7 @@ fn load(url str, stop chan int, out chan int) {
 }
 
 fn main() ! {
+	only_here()?
 	lychee := "target/release/lychee"
 	if os_name() == "windows" { lychee = "${lychee}.exe" }
 	if len(args()) > 0 { lychee = args()[0] }
@@ -77,10 +82,10 @@ fn main() ! {
 	head := "const OTHER = ${other}\n"
 	write_file(site, SITE)?
 	write_file(words, "${head}const WORD = \"one\"\n")?
-	p := proc_open([lychee, "dev", site], RunOptions{joined: true})?
+	p := talk([lychee, "dev", site], RunOptions{joined: true})?
 	port := 0
 	for _ in 0..200 {
-		r := run([lychee, "--json", "dev", "--wait", site])?
+		r := run_for(60, [lychee, "--json", "dev", "--wait", site], RunOptions{})?
 		if r.code == 0 {
 			ports := json_decode[State](r.out)?.ports
 			if len(ports) == 2 { port = filter(ports, x => x != other)[0] }
@@ -127,6 +132,16 @@ fn main() ! {
 	write_file(words, "${head}const WORD = \"last\"\n")?
 	assert waited(lychee, site)?.code == 0 && contains(http_get(url)?.body, "<h1>last</h1>")
 	assert contains(http_get("${url}/bad")?.body, "trap: index out of bounds at ")
+
+	// A program for the browser beside it.
+	page_file := path_join(dir, "page.lych")
+	write_file(page_file, "import \"std/ui\"\n\nfn main() { mount(\"#app\", () => html(\"<b>hello</b>\")) }\n")?
+	sleep(1000)
+	assert waited(lychee, site)?.code == 0
+	assert file_exists(path_join(dir, "page.wasm")) && contains(read_file(path_join(dir, "page.js"))?, "WebAssembly")
+	write_file(page_file, "import \"std/ui\"\n\nfn main() { mount(\"#app\", () => html(\"<b>hello\")) }\n")?
+	bad = waited(lychee, site)?
+	assert bad.code == 1 && contains(bad.out, "page.lych") && contains(http_get(url)?.body, "<h1>last</h1>")
 	proc_stop(p.proc, 5000)
 	delete_tree(dir) catch e { }
 	println("lychee dev: all good")

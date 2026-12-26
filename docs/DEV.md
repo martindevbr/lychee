@@ -28,6 +28,7 @@ curl localhost:8080/__lychee_dev.json
 - **A version that ends with an error before it opens its port** is no good version: its words are shown like an error, and the last good one starts again.
 - **A handler that fails** answers 500 as always; under `lychee dev` the page says why, with the trace.
 - **Built programs have nothing of this.** `lychee dev` builds with another version of one small file of `std/http`. The script that loads the page again is added on the way to the browser, and only to what the browser opens as a page: what `fetch` and `curl` get is what the program sent. Streams and WebSockets go through as they come.
+- **Programs for the browser** ([std/ui](modules/ui.md)): those that lie beside the server or below it, files with `import "std/ui"` and a `main` with `mount`, are built with it after each change, to `NAME.wasm` and `NAME.js` beside them, and their errors are shown in the same way. `lychee dev tasks.lych` with such a program itself serves the files beside it on port 8080 or the next free one, with a page of its own when there is no `index.html`; there is no server behind it then.
 - **A program without a server** runs, and runs again after a change.
 - What the program had in memory is gone after a restart; a `std/db` stays. The standard input of the program is empty.
 - `LYCHEE_HOST=0.0.0.0 lychee dev main.lych` opens the port for other devices too.
