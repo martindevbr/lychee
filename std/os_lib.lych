@@ -217,9 +217,9 @@ fn __lib_moves(xs int) {
 	__st(xs + 16, own)
 }
 
-// The address of n values from outside.
+// The address of n values from outside. No more than a list of ours can have (__mk): beyond that n * 8 may not fit.
 fn __lib_there(p int, n int, name str) !int {
-	if n < 0 { fail "the length of ${name} is ${n}" }
+	if n < 0 || n > 17592186044416 { fail "the length of ${name} is ${n}" }
 	if p == 0 && n > 0 { fail "${name} is NULL" }
 	return p
 }
