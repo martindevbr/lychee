@@ -1,8 +1,10 @@
 // The shopping list of examples/shopping in a browser without a window, as two people and a third device use it: signing
-// in, changes that reach the others, a start without a network, a server that starts anew, a second tap, signing out.
+// in, changes that reach the others, a start without a network, changes that wait, another user on the same device, a second
+// tap, and servers that are newer than the page.
 //
 //   lychee run tests/tools/app_browser.lych [DIR]      DIR gets pictures from 375 to 1280 points, by day and by night
 
+import "std/db"
 import "std/fs"
 import "std/proc"
 import "browser.lych"
@@ -100,7 +102,7 @@ fn newer(dir str, from str, to str, from2 str, to2 str) ! {
 	server := split(read_file("examples/shopping/server.lych")?, "\ntest ")[0]
 	assert contains(shared, from) && contains(server, from2)
 	write_file("${dir}/new/shared.lych", replace(shared, from, to))?
-	write_file("${dir}/new/server.lych", replace(replace(server, from2, to2), "db: db}", "db: db, port: ${PORT}}"))?
+	write_file("${dir}/new/server.lych", replace(replace(server, from2, to2), "db: db}", "db: db, port: ${PORT}, words: AppWords{wrong: \"Senha errada.\"}}"))?
 	built(["${dir}/new/server.lych", "-o", "${dir}/server.exe"])?
 }
 
@@ -114,7 +116,7 @@ fn use(b Browser, dir str, servers []ProcOpen, pics str) ! {
 	tab_type(ann, "[name=name]", "Ann")?
 	tab_type(ann, "[name=password]", "wrong pass")?
 	tab_key(ann, "Enter")?
-	says(ann, "The name or the password is wrong.")?
+	says(ann, "Senha errada.")?
 	tab_js(ann, "document.querySelectorAll('input').forEach(i => i.value = '')")?
 	sign(ann, "Ann", true)?
 	says(ann, "New household")?
@@ -123,6 +125,8 @@ fn use(b Browser, dir str, servers []ProcOpen, pics str) ! {
 	tab_until(ann, "document.querySelector('.bar')")?
 	for x in ["Milk", "Bread", "Coffee, the dark one from the shop at the corner"] { add(ann, x)? }
 	code := tab_js(ann, "document.querySelector('.soft b').textContent")?
+
+	change_password(ann, pics)?
 
 	// The second one sees what the first one does, and the other way round.
 	bob := tab_open(b, url)?
@@ -153,47 +157,175 @@ fn use(b Browser, dir str, servers []ProcOpen, pics str) ! {
 	sleep(300)
 	assert lines_of(bob)? == "5"
 
-	// Without a network the list is there, and nobody believes that something was saved.
+	waits(ann, bob, dir, servers, pics)?
+	devices(ann, bob, dir, servers, pics)?
+	versions(ann, bob, dir, servers, pics)?
+}
+
+fn ended(dir str, servers []ProcOpen) ! {
+	proc_stop(servers[len(servers) - 1].proc, 2000)
+}
+
+fn online(t Tab) ! { tab_until(t, "document.querySelector('.app-net') && !document.querySelector('.app-net').textContent")? }
+
+// What the server has, while it does not run.
+fn in_db(dir str, f fn(Db) !) ! {
+	db := db_open("${dir}/shopping.db")?
+	f(db)?
+	db_close(db)
+}
+
+fn write(t Tab, text str) ! {
+	tab_type(t, ".bar input", text)?
+	tab_key(t, "Enter")?
+}
+
+fn tick(t Tab, text str) ! { tab_click(t, text)? }
+
+fn waits(ann Tab, bob Tab, dir str, servers []ProcOpen, pics str) ! {
+	// Without a network the list is there, and what is done waits, also when the page is closed.
 	tab_until(ann, "navigator.serviceWorker.controller")?
 	sleep(300)
-	proc_stop(servers[0].proc, 2000)
+	ended(dir, servers)?
 	says(ann, "Offline")?
+	write(ann, "Sugar")?
+	tick(ann, "Milk")?
+	says(ann, "Waiting: 2")?
 	tab_ask(ann, "Page.reload", {})?
 	sleep(300)
 	listed(ann, "Salt")?
-	says(ann, "Offline")?
-	tab_type(ann, ".bar input", "Sugar")?
-	tab_key(ann, "Enter")?
+	says(ann, "Waiting: 2")?
+	write(ann, "Flour")?
+	tick(ann, "Tea")?
+	says(ann, "Waiting: 4")?
+	tab_click(ann, "Waiting")?
+	pictures(ann, pics, "waiting")?
+	// What cannot wait is refused at once.
+	tab_click(ann, "Remove what is done")?
 	says(ann, "nothing was changed")?
-	assert lines_of(ann)? == "5" && tab_js(ann, "document.querySelector('.bar input').value")? == "Sugar"
-	pictures(ann, pics, "offline")?
+	in_db(dir, db => {
+		assert len(db_select(db, Query{table: "items"})) == 5
+		for row in db_select(db, Query{table: "items", where: "text", eq: "Tea"}) { db_remove(db, "items", parse_int(row["id"])?)? }
+	})?
 	append(servers, site(dir)?)
-	tab_until(ann, "!document.querySelector('.app-net').textContent")?
-	tab_key(ann, "Enter")?
-	listed(bob, "Sugar")?
+	// In the order in which they were done, each once; what the server refuses stays until the user has seen it.
+	listed(bob, "Flour")?
+	says(ann, "Not saved: Tea. Somebody has removed this.")?
+	online(ann)?
+	assert tab_js(bob, "[...document.querySelectorAll('.rows label span')].map(e => e.textContent).join()")? == "Milk,Bread,Coffee, the dark one from the shop at the corner,Salt,Sugar,Flour"
+	assert tab_js(bob, "document.querySelector('.rows .done').textContent")? == "Milk"
+	pictures(ann, pics, "refused")?
+	tab_ask(ann, "Page.reload", {})?
+	sleep(300)
+	says(ann, "Not saved: Tea.")?
+	tab_js(ann, "document.querySelector('.app-say button').click()")?
+	tab_until(ann, "!document.body.innerText.includes('Not saved')")?
+	assert kept(ann, "later ")? == "0"
+}
 
-	// A session that ends takes what was kept with it, on every page that it had.
-	tab_js(ann, "document.querySelector('summary').click()")?
-	tab_click(ann, "Sign out")?
-	tab_until(ann, "document.querySelector('[name=password]')")?
-	assert tab_js(ann, "Object.keys(localStorage).filter(k => k.startsWith('lychee ')).length + document.body.innerText.includes('Milk')")? == "0"
-	assert tab_js(bob, "Object.keys(localStorage).filter(k => k.startsWith('lychee ')).length > 1")? == "true"
-	sign(ann, "ann", false)?
-	listed(ann, "Sugar")?
+// How many things with such a name the browser has kept.
+fn kept(t Tab, name str) !str { return tab_js(t, "Object.keys(localStorage).filter(k => k.startsWith('lychee ${name}')).length")? }
 
-	// The next version of the server has a new field and a new function: the page of before goes on.
-	proc_stop(servers[1].proc, 2000)
+fn shown(t Tab, text str) !str { return tab_js(t, "document.body.innerText.includes('${text}')")? }
+
+// The form for another password: a wrong one is said in it, and the right one leads back to the page.
+fn change_password(t Tab, pics str) ! {
+	tab_js(t, "document.querySelector('.app-menu summary').click()")?
+	pictures(t, pics, "menu")?
+	tab_click(t, "Change password")?
+	tab_until(t, "document.querySelector('[name=fresh]')")?
+	assert tab_js(t, "document.querySelector('.app-menu').open")? == "false"
+	tab_type(t, "[name=password]", "wrong pass")?
+	tab_type(t, "[name=fresh]", PASSWORD)?
+	tab_key(t, "Enter")?
+	says(t, "Senha errada.")?
+	pictures(t, pics, "password")?
+	tab_js(t, "document.querySelector('[name=password]').value = ''")?
+	tab_type(t, "[name=password]", PASSWORD)?
+	tab_key(t, "Enter")?
+	says(t, "The password is changed.")?
+	tab_until(t, "document.querySelector('.bar')")?
+}
+
+fn sign_out(t Tab) ! {
+	tab_js(t, "document.querySelector('.app-menu summary').click()")?
+	tab_click(t, "Sign out")?
+	tab_until(t, "document.querySelector('[name=password]')")?
+}
+
+// Another user on the same device: nothing of the first one is shown or sent, and what waits for him waits on.
+fn devices(ann Tab, bob Tab, dir str, servers []ProcOpen, pics str) ! {
+	ended(dir, servers)?
 	says(ann, "Offline")?
-	newer(dir, "text str  done bool", "text str  shop str  done bool", "text: e.text,", "text: e.text, shop: \"Corner\",")?
+	write(ann, "Secret")?
+	says(ann, "Waiting: 1")?
+	// The session of Ann ends while her phone has no network.
+	in_db(dir, db => {
+		for u in db_select(db, Query{table: "app_users", where: "key", eq: "ann"}) {
+			for row in db_select(db, Query{table: "app_sessions", where: "user", eq: u["id"]}) { db_remove(db, "app_sessions", parse_int(row["id"])?)? }
+		}
+	})?
 	append(servers, site(dir)?)
-	tab_until(ann, "!document.querySelector('.app-net').textContent")?
-	add(ann, "Rice")?
+	says(ann, "Changes of another user wait on this device.")?
+	assert kept(ann, "")? == "1" && shown(ann, "Secret")? == "false" && shown(ann, "Ann")? == "false"
+	pictures(ann, pics, "others")?
+	sign(ann, "Cid", true)?
+	says(ann, "New household")?
+	assert shown(ann, "Milk")? == "false" && shown(ann, "Secret")? == "false"
+	tab_click(ann, "Start a list")?
+	tab_until(ann, "document.querySelector('.bar')")?
+	add(ann, "Paint")?
+	// A start without a network shows the new user alone.
+	sleep(300)
+	ended(dir, servers)?
+	says(ann, "Offline")?
+	tab_ask(ann, "Page.reload", {})?
+	sleep(300)
+	listed(ann, "Paint")?
+	assert lines_of(ann)? == "1" && shown(ann, "Secret")? == "false" && shown(ann, "Waiting")? == "false"
+	in_db(dir, db => { assert len(db_select(db, Query{table: "items", where: "text", eq: "Secret"})) == 0 })?
+	append(servers, site(dir)?)
+	online(ann)?
+	// In a second page of this browser Cid goes and Ann comes back: the first page follows, and her change is sent.
+	second := tab_beside(ann, "http://127.0.0.1:${PORT}/")?
+	listed(second, "Paint")?
+	sign_out(second)?
+	sign(second, "Ann", false)?
+	listed(second, "Secret")?
+	listed(bob, "Secret")?
+	listed(ann, "Secret")?
+	assert shown(ann, "Paint")? == "false" && shown(ann, "Cid")? == "false" && kept(ann, "later ")? == "0"
+	tab_ask(second, "Page.close", {}) catch e { }
+}
+
+// The page is older than the server.
+fn versions(ann Tab, bob Tab, dir str, servers []ProcOpen, pics str) ! {
+	// The next version has a new field and a new order of the functions: the page of before goes on, what waited too.
+	ended(dir, servers)?
+	says(ann, "Offline")?
+	write(ann, "Rice")?
+	newer(dir, "text str  done bool  by str }", "text str  shop str  done bool  by str }\n", "text: e.text,", "text: e.text, shop: \"Corner\",")?
+	append(servers, site(dir)?)
 	listed(bob, "Rice")?
-	// In the one after it a field has another type: the page says so, and shows nothing wrong.
-	proc_stop(servers[2].proc, 2000)
-	newer(dir, "done bool  by", "done str  by", "done: e.done,", "done: str(e.done),")?
+	add(ann, "Oil")?
+	// In the one after it a field has another type: the page says so, shows nothing wrong, and keeps what waits.
+	ended(dir, servers)?
+	says(ann, "Offline")?
+	write(ann, "Eggs")?
+	newer(dir, "done bool  by str", "done bool  by int", "by: e.by}", "by: len(e.by)}")?
 	append(servers, site(dir)?)
 	says(ann, "older than its server")?
+	says(ann, "is kept until then")?
 	assert lines_of(ann)? == "0"
 	pictures(ann, pics, "old")?
+	// The new page: what waited was written for other types, and the user hears it.
+	write_file("${dir}/new/page.lych", replace(split(read_file("examples/shopping/page/page.lych")?, "\ntest ")[0], "../shared.lych", "shared.lych"))?
+	page := read_file("${dir}/new/page.lych")?
+	write_file("${dir}/new/page.lych", replace(page, "\ts := State{}\n", "\ts := State{}\n\tapp_words(AppWords{lang: \"pt-BR\", sign_out: \"Sair\"})\n"))?
+	built(["--target", "wasm", "${dir}/new/page.lych", "-o", "${dir}/page/page.wasm"])?
+	tab_ask(ann, "Page.reload", {"ignoreCache": true})?
+	says(ann, "Not saved: Add Eggs. This was changed with an older version")?
+	listed(ann, "Oil")?
+	// In the words of the program.
+	assert tab_js(ann, "document.documentElement.lang + document.querySelector('.app-menu button').textContent")? == "pt-BRSair"
 }

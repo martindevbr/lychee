@@ -68,6 +68,15 @@ fn listed(t Trial, what str, text str) {
 	waits(t, what, text, () => any(nodes(), n => contains(n, "text=\"${text}\"") && !contains(n, "EditText")))
 }
 
+// The entries in the order of the screen.
+fn entries() []str {
+	out := []
+	for n in nodes() {
+		if contains(n, "android.widget.CheckBox") { append(out, split(split(n, " text=\"")[1], "\"")[0]) }
+	}
+	return out
+}
+
 fn waits(t Trial, what str, text str, there fn() bool) {
 	for _ in 0..25 {
 		if there() {
@@ -130,21 +139,36 @@ fn use(t Trial, lychee str, dir str) ! {
 
 	adb(["shell", "cmd", "connectivity", "airplane-mode", "enable"])
 	sees(t, "it says that there is no network", "Offline")
+	tap(t, ["Remove what is done (1)"])
+	sees(t, "what cannot wait is refused", "nothing was changed")
+	tap(t, ["Close"])
+	// Three changes that wait, and a new start with them.
+	for text in ["Butter", "Apples"] {
+		field(t, 0)
+		typed(text)
+		key("ENTER")
+	}
+	key("BACK")
 	tap(t, ["Bread"])
-	sees(t, "a change without a network is refused", "nothing was changed")
+	sees(t, "three changes wait", "Waiting: 3")
 	picture(t, "24-offline")
 	key("HOME")
 	adb(["shell", "am", "force-stop", ID])
 	open(ID)
 	listed(t, "started anew without a network, it has the list", "Bread")
-	sees(t, "and says so", "Offline")
+	sees(t, "and the three changes", "Waiting: 3")
+	tap(t, ["Waiting: 3"])
 	picture(t, "25-offline-start")
 	adb(["shell", "cmd", "connectivity", "airplane-mode", "disable"])
 	for _ in 0..60 {
-		if !contains(screen(), "Offline") { break }
+		now := screen()
+		if !contains(now, "Waiting") && !contains(now, "Offline") { break }
 		sleep(1000)
 	}
-	check(t, "the network is back, and the app with it", !contains(screen(), "Offline"), "still offline")
+	sees(t, "the network is back: the tick arrived", "Remove what is done (2)")
+	rows := entries()
+	check(t, "and the two others once and in their order", rows == ["Milk", "Bread", "Butter", "Apples"], str(rows))
+	picture(t, "27-online")
 	field(t, 0)
 	typed("Eggs")
 	key("ENTER")

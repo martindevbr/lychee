@@ -10,7 +10,7 @@ import "std/ws"
 struct Browser { ws Ws  open ProcOpen  dir str  next int }
 
 // One tab, with cookies and storage of its own.
-struct Tab { b Browser  id str  session str }
+struct Tab { b Browser  id str  session str  context str }
 
 // The browser of this machine: $BROWSER, Edge or Chrome; "" without one.
 fn browser_path() str {
@@ -72,9 +72,16 @@ fn browser_ask(b Browser, session str, method str, params Dyn) !Dyn {
 
 fn tab_open(b Browser, url str) !Tab {
 	c := browser_ask(b, "", "Target.createBrowserContext", {})?
-	t := browser_ask(b, "", "Target.createTarget", {"url": "about:blank", "browserContextId": str(c.browserContextId)})?
+	return tab_in(b, str(c.browserContextId), url)?
+}
+
+// Another tab with the cookies and the storage of this one.
+fn tab_beside(t Tab, url str) !Tab { return tab_in(t.b, t.context, url)? }
+
+fn tab_in(b Browser, context str, url str) !Tab {
+	t := browser_ask(b, "", "Target.createTarget", {"url": "about:blank", "browserContextId": context})?
 	s := browser_ask(b, "", "Target.attachToTarget", {"targetId": str(t.targetId), "flatten": true})?
-	tab := Tab{b: b, id: str(t.targetId), session: str(s.sessionId)}
+	tab := Tab{b: b, id: str(t.targetId), session: str(s.sessionId), context: context}
 	tab_ask(tab, "Runtime.enable", {})?
 	tab_ask(tab, "Page.enable", {})?
 	tab_ask(tab, "Page.navigate", {"url": url})?

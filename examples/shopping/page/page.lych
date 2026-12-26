@@ -6,14 +6,21 @@ import "../shared.lych"
 struct State { home ?Home  asked bool  text str  code str }
 
 fn add(s State, shop Shop) {
-	text := s.text
-	if trim(text) == "" { return }
-	app_then(() => shop.add(text)?, () => { if s.text == text { s.text = "" } })
+	text := trim(s.text)
+	if text == "" { return }
+	s.text = ""
+	app_later("Add ${text}", () => shop.add(text)?)
+}
+
+fn tick(shop Shop, i Item) {
+	i.done = !i.done
+	done := i.done
+	app_later(i.text, () => shop.tick(i.id, done)?)
 }
 
 fn row(shop Shop, i Item) Html {
 	return html("<li key=${i.id}>
-		<label><input type='checkbox' checked=${i.done} onchange=${() => app_do(() => shop.tick(i.id, !i.done)?)}>
+		<label><input type='checkbox' checked=${i.done} onchange=${() => tick(shop, i)}>
 			<span class=${when(i.done, "done")}>${i.text}</span></label>
 		<span class='soft'>${i.by}</span></li>")
 }

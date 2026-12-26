@@ -51,6 +51,8 @@ fn std_source(name str) str {
 	if name == "js" { return embed("../../std/js.lych") }
 	if name == "notify" { return embed("../../std/notify.lych") }
 	if name == "app" { return embed("../../std/app.lych") }
+	if name == "app_later" { return embed("../../std/app_later.lych") }
+	if name == "app_view" { return embed("../../std/app_view.lych") }
 	if name == "app_page" { return embed("../../std/app_page.lych") }
 	if name == "app_wires" { return embed("../../std/app_wires.lych") }
 	if name == "app_serve" { return embed("../../std/app_serve.lych") }
@@ -302,7 +304,7 @@ fn module_with(std_dir str, page bool, name str, type bool) str {
 	for n in names {
 		if starts_with(n, "std/tls") || n == "std/host" { continue }
 		// Its `after`, `stop` and `Reply` are common names, and only a page can use them.
-		if (starts_with(n, "std/ui") || n == "std/app_page") && !page { continue }
+		if (starts_with(n, "std/ui") || n == "std/app_page" || n == "std/app_later" || n == "std/app_view") && !page { continue }
 		src := std_source(n[4..])
 		if std_dir != "" { src = read_file("${std_dir}/${n[4..]}.lych") or src }
 		if !any(marks, m => contains(src, m)) { continue }

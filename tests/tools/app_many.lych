@@ -10,7 +10,13 @@ import "std/net"
 
 struct Item { id int  home int  text str }
 
-struct Api { items fn() ![]Item  add fn(str) !int  wait fn(int) ! }
+struct Api {
+	items fn() ![]Item
+	add fn(str) !int
+	wait fn(int) !
+	half fn() !
+	leak fn() !str
+}
 
 // When an answer came, and the number of the last change in it.
 struct Seen { at int  change int }
@@ -28,6 +34,11 @@ fn api(db Db, user AppUser) Api {
 		items: () => db_select_as[Item](db, Query{table: "items", where: "home", eq: str(home)})?,
 		add: text => db_insert(db, "items", Item{home: home, text: text})?,
 		wait: ms => sleep(ms),
+		half: () => {
+			db_insert(db, "items", Item{home: -1, text: "half"})?
+			fail "No, not this."
+		},
+		leak: () => read_file("C:/secret/place.txt")?,
 	}
 }
 
@@ -49,9 +60,14 @@ fn ask(method str, path str, cookie str, token str, body str, from int) ![]str {
 	net_close(c)
 	parts := split(all, "\r\n\r\n")
 	for l in split(parts[0], "\r\n") {
-		if starts_with(lower(l), "set-cookie: ") { cookie = split(l[12..], ";")[0] }
+		if starts_with(lower(l), "set-cookie: ") { cookie = "${split(l[12..], ";")[0]}; ${cookie}" }
 	}
 	return [split(parts[0], " ")[1], cookie, parts[1]]
+}
+
+fn signed(name str, password str, cookie str, from int) ![]str {
+	me := ask("GET", "/app/me", cookie, "", "", from)?
+	return ask("POST", "/app/login", "${me[1]}; ${cookie}", lines(me[2])[0], "name=${name}&password=${password}", from)?
 }
 
 fn joined(name str, n int) !Page {
@@ -68,7 +84,7 @@ fn open(cookie str, client str) !NetConn {
 	first := net_read_line(c)?
 	if !contains(first, "101") { fail first }
 	while net_read_line(c)? != "" { }
-	say(c, [76, 65, 1, 0, 0, 0, 0, 0, 0, 0, 0, len(client)], client)?
+	say(c, [76, 65, 2, 0, 0, 0, 0, 0, 0, 0, 0, len(client)], client)?
 	hear(c)?
 	return c
 }
@@ -100,6 +116,8 @@ fn when_int(c bool, a int, b int) int {
 
 const CALL = 1
 const LIVE = 2
+const LATER = 4
+const AGAIN = 5
 
 fn listen(c NetConn, out chan Seen) {
 	while true {
@@ -111,13 +129,58 @@ fn listen(c NetConn, out chan Seen) {
 
 // ---- the tries ----
 
+// What a page could do that is not ours.
+fn attacks(db Db) ! {
+	eve := joined("eve", 3)?
+	count := () => len(db_select(db, Query{table: "items", where: "text", eq: "half"}))
+	// The page chooses the function of a live question: one that writes does nothing, and one that fails neither.
+	say(eve.c, [LIVE, 0, 1, 3], "")?
+	assert contains(hear(eve.c)?, "The server could not do this.") && count() == 0
+	say(eve.c, [LIVE, 1, 1, 1, 4], "half")?
+	assert contains(hear(eve.c)?, "The server could not do this.") && count() == 0
+	say(eve.c, [CALL, 1, 0, 3], "")?
+	assert contains(hear(eve.c)?, "No, not this.") && count() == 0
+	// The words of the program are for the user, the errors of the library for the log.
+	say(eve.c, [CALL, 2, 0, 4], "")?
+	assert contains(hear(eve.c)?, "The server could not do this.")
+	// A call of before, of which the server knows nothing: it does not guess.
+	say(eve.c, [AGAIN, 3, 0, 1, 4], "half")?
+	assert hear(eve.c)? == "\x08\x03" && count() == 0
+	for path in ["/tools/app_many.lych", "/tools/app_many.lyc%68", "/tools/app_many.LYCH"] { assert ask("GET", path, "", "", "", 3)?[0] == "404" }
+	// Somebody guesses at the account from many places: no new device gets in, and the one of eve does.
+	for i in 0..30 { assert signed("eve", "wrong+one", "", 100 + i)?[0] == "403" }
+	assert signed("eve", "correct+horse", "", 150)?[0] == "429"
+	known := join(filter(split(eve.cookie, "; "), k => starts_with(k, "app_known")), "")
+	assert signed("eve", "correct+horse", known, 150)?[0] == "200"
+	// Another password ends the other sessions, and not this one.
+	other := signed("eve", "correct+horse", known, 152)?
+	line := open(other[1], "z")?
+	assert ask("POST", "/app/password", eve.cookie, eve.token, "password=wrong+one&fresh=battery+staple", 3)?[0] == "403"
+	assert ask("POST", "/app/password", eve.cookie, eve.token, "password=correct+horse&fresh=battery+staple", 3)?[0] == "200"
+	say(line, [CALL, 1, 0, 0], "")?
+	assert error_of(hear(line)) == "closed 4401"
+	say(eve.c, [CALL, 4, 0, 0], "")?
+	assert hear(eve.c)?[..2] == "\x06\x04"
+	// Fifty pages, and no more.
+	pages := []
+	for i in 0..49 { append(pages, open(eve.cookie, "p${i}")?) }
+	more := open(eve.cookie, "p50")?
+	assert error_of(hear(more)) == "closed 1013"
+	for p in pages { net_close(p) }
+	// Whoever is no user any more writes nothing.
+	for u in db_select(db, Query{table: "app_users", where: "key", eq: "eve"}) { db_remove(db, "app_users", parse_int(u["id"])?)? }
+	say(eve.c, [CALL, 5, 0, 1, 4], "half")?
+	assert error_of(hear(eve.c)) == "closed 4401" && count() == 0
+	println("writes of a live question, guessed passwords, too many pages, a user who is gone: refused")
+}
+
 fn rules(db Db) ! {
 	ann := joined("ann", 1)?
 	say(ann.c, [CALL, 1, 0, 1, 4], "Milk")?
 	assert hear(ann.c)? == "\x06\x01\x02"
 	// The answer was lost: asked again it is the same one, and the thing is there once.
 	c := open(ann.cookie, "page1")?
-	say(c, [CALL, 1, 0, 1, 4], "Milk")?
+	say(c, [AGAIN, 1, 0, 1, 4], "Milk")?
 	assert hear(c)? == "\x06\x01\x02"
 	assert len(db_select(db, Query{table: "items"})) == 1
 	// Another user with the same name for his page has calls of his own.
@@ -125,6 +188,14 @@ fn rules(db Db) ! {
 	other := open(bob.cookie, "page1")?
 	say(other, [CALL, 1, 0, 1, 3], "Tea")?
 	assert hear(other)? == "\x06\x01\x04"
+	// A change that waited is done once for its page and number, whatever connection brings it.
+	for from in [bob.c, other] {
+		say(from, [LATER, 1, 2], "p7\x01\x04Rice")?
+		assert hear(from)? == "\x0c\x01"
+	}
+	assert len(db_select(db, Query{table: "items", where: "text", eq: "Rice"})) == 1
+	say(other, [LATER, 2, 2], "p7\x07")?
+	assert starts_with(hear(other)?, "\x0d\x02")
 	// A copy of the cookie is worth nothing once its owner has signed out, on lines that are open neither.
 	assert ask("POST", "/app/logout", ann.cookie, ann.token, "", 1)?[0] == "200"
 	say(c, [CALL, 2, 0, 1, 3], "Tea")?
@@ -167,7 +238,7 @@ fn many(db Db, count int, changes int) ! {
 	took := []
 	began_at := []
 	for n in 0..changes {
-		user := db_row(db, "app_users", 3 + n * together() % count) or fail "no user"
+		user := db_row(db, "app_users", 4 + n * together() % count) or fail "no user"
 		at := time_ms()
 		append(began_at, at)
 		db_insert(db, "items", Item{home: parse_int(user["id"])? / together(), text: "thing ${n}"})?
@@ -192,6 +263,7 @@ fn main() ! {
 	spawn(serve, db)
 	sleep(300)
 	rules(db)?
+	attacks(db)?
 	count := 200
 	changes := 50
 	if len(a) > 1 {

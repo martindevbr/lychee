@@ -13,7 +13,9 @@
     // localStorage holds texts: a letter for each byte.
     const letters = b => { let s = ""; for (let i = 0; i < b.length; i += 8192) s += String.fromCharCode(...b.subarray(i, i + 8192)); return s; };
     const kept = "lychee ";
-    const forget = but => { for (const k of Object.keys(localStorage)) if (k.startsWith(kept) && k !== but) localStorage.removeItem(k); };
+    // Changes that wait for a connection: they stay when all else is forgotten.
+    const waits = "lychee later ";
+    const forget = but => { for (const k of Object.keys(localStorage)) if (k.startsWith(kept) && k !== but && !k.startsWith(waits)) localStorage.removeItem(k); };
     const app_does = {
       1(b) {
         app.to = +letters(b);
@@ -27,13 +29,17 @@
           app.back = () => { if (!document.hidden) heard(4); };
           addEventListener("online", app.back);
           document.addEventListener("visibilitychange", app.back);
+          // A choice in the menu, or a tap beside it, closes the menu.
+          addEventListener("click", e => { const m = document.querySelector(".app-menu[open]"); if (m && !e.target.closest("summary")) m.open = false; });
+          // Another page of this browser: somebody else may have signed in there.
+          addEventListener("storage", e => { if (e.key === kept + "me") heard(5); });
         }
       },
       2(b) { if (app.socket.readyState === 1) app.socket.send(b); },
       3() { const s = app.socket; app.socket = null; if (s) s.close(); },
       4(b) {
-        const at = b.indexOf(0), put = () => localStorage.setItem(kept + letters(b.subarray(0, at)), letters(b.subarray(at + 1)));
-        try { put(); } catch { try { forget(kept + "me"); put(); } catch { /* no room, or no storage: then nothing is there without a network */ } }
+        const at = b.indexOf(0), put = () => { localStorage.setItem(kept + letters(b.subarray(0, at)), letters(b.subarray(at + 1))); return new Uint8Array(1); };
+        try { return put(); } catch { try { forget(kept + "me"); return put(); } catch { /* no room, or no storage: then nothing is there without a network */ } }
       },
       5(b) {
         let s = null;
@@ -48,6 +54,9 @@
         // The files of the page for a start without a network. An app for a phone has them already, and no manifest.
         if (navigator.serviceWorker && document.querySelector("link[rel=manifest]")) navigator.serviceWorker.register("/app.js").catch(() => {});
       },
+      10(b) { try { localStorage.removeItem(kept + letters(b)); } catch { /* no storage */ } },
+      11() { try { return encoder.encode(Object.keys(localStorage).filter(k => k.startsWith(waits)).map(k => k.slice(kept.length)).join("\n")); } catch { /* no storage */ } },
+      12(b) { document.documentElement.lang = letters(b); },
     };
     js.app = (kind, p, n) => {
       answer = app_does[kind](bytes(p, n).slice()) || new Uint8Array(0);
