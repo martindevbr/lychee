@@ -32,7 +32,8 @@ match args_as[Command]("todo add TEXT | todo list | todo done N | todo build FIL
 
 - Usage is read up to its first empty line; what follows is only printed, for help on each option. Commands are separated by ` | ` or stand on lines of their own. `build-all` is the variant `BuildAll`; a command with options takes a struct.
 - Numbers, floats and bools are read from their text. `--` ends the options; `-` and `-5` are values.
-- Wrong arguments print `todo: N: expected a whole number, found "x"` and the usage to standard error, and end the program with code 2. `--help` and `-h` print the usage and end it with 0.
+- Options may stand before the command, in the usage and in the arguments: `queue --db PATH add TEXT | queue --db PATH list`. Each line names all the options of its command.
+- Wrong arguments print `todo: N: expected a whole number, found "x"` and the usage of that command, or without one the names of the commands, to standard error, and end the program with code 2. `--help` and `-h` print the usage and end it with 0.
 - `args_parse[T](usage, list) !T` does the same for a list, with an error instead of an end: for tests.
 - `lychee run tool.lych --out x` and `lychee run tool.lych -- --out x` are the same: `run` and `profile` take a `--` right after the file away. The built program gets every word, so there a `--` ends the options.
 - Usage and struct have to name the same things. When they do not, the program stops at its first run with a message that names the field.

@@ -185,6 +185,12 @@ fn front(path str, job LycJob, clock Clock) ?lower.Cx {
 			if len(diags) == 0 { return cx }
 		}
 	}
+	if len(r.diags) > 0 && all(r.diags, d => d.code == "E001") && ends_with(path, ".lych") {
+		// So that one mistake in the syntax does not hide the other errors.
+		targets := load.LINUX + load.WASM + load.CHIP + load.S3 + load.MAC
+		found := server.all_errors(path, load.CHECK + (mode & targets), std()) or []
+		if len(found) > 0 { diags = found[..min(len(found), 20)] }
+	}
 	if job.many { println("errors") }
 	if h := job.heard { append(h.diags, diags...) } else { lyc_report(diags, job.json) }
 	return none

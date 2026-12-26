@@ -36,7 +36,7 @@ fn flatten(toks []Tok, nested bool, out []Tok) {
 }
 
 // Lexes a file that may not lex: the line of each error is blanked out (keeping every
-// position) and lexing starts again, so one bad text does not hide the whole file. The errors
+// position), or only an escape that there is not, and lexing starts again, so one bad text does not hide the whole file. The errors
 // are added to diags; after 20 of them there are no tokens.
 fn fx_lex(src, file str, diags []Diag) []Tok {
 	text := src
@@ -47,10 +47,21 @@ fn fx_lex(src, file str, diags []Diag) []Tok {
 		lines := split(text, "\n")
 		k := r.diags[0].line - 1
 		if k >= len(lines) { break }
-		lines[k] = repeat(" ", len(lines[k]))
+		lines[k] = _without(lines[k], r.diags[0])
 		text = join(lines, "\n")
 	}
 	return [Tok{kind: TK_EOF, line: 1, col: 1}]
+}
+
+fn _without(line str, d Diag) str {
+	if starts_with(d.msg, "unknown escape '\\") && len(d.msg) > 17 {
+		bad := d.msg[16..18]
+		i := find_from(line, bad, d.col - 1)
+		// Not the second backslash of a pair.
+		while i > 0 && _slashes(line, i) % 2 == 1 { i = find_from(line, bad, i + 1) }
+		if i >= 0 { return line[..i] + "  " + line[i + 2..] }
+	}
+	return repeat(" ", len(line))
 }
 
 // Makes names of the keywords that name a field, in a struct literal and at the start of a line

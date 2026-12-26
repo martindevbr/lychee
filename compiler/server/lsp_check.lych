@@ -1,6 +1,7 @@
 // Part of lsp: one check of a document with everything it imports, and the tables that the
 // queries read.
 
+import "std/fs"
 import "../check"
 import "../load"
 import "../paths"
@@ -91,9 +92,38 @@ fn let_go(parses map[str]load.Parse, checks []Check) {
 	}
 }
 
+// All errors of a program that has errors of syntax: those too that the checker finds in what can be read.
+fn all_errors(path str, m int, std_dir str) ![]syntax.Diag {
+	a := check_in(path, read_file(path)?, {}, {}, std_dir, false, m)
+	out := []
+	broken := {}
+	for x in a.diags {
+		if x.d.code == "E001" && !_read_as_meant(x.d) { broken["${x.file}:${x.d.line}"] = true }
+	}
+	unclosed := {}
+	for x in a.diags {
+		if !is_user(a, x.file) { continue }
+		// The rest of a statement that did not parse, and the end of a block that was left early.
+		if x.d.code != "E001" && has(broken, "${x.file}:${x.d.line}") { continue }
+		if starts_with(x.d.msg, "unexpected '}'") && has(unclosed, x.file) { continue }
+		if x.d.code == "E001" { unclosed[x.file] = true }
+		append(out, x.d)
+	}
+	return out
+}
+
+// Errors of syntax after which the parser goes on with what was meant.
+fn _read_as_meant(d syntax.Diag) bool {
+	return starts_with(d.msg, "unknown escape") || starts_with(d.msg, "a block cannot follow")
+}
+
 fn check_as(path, text str, open map[str]str, parses map[str]load.Parse, std_dir str, package bool) Check {
+	return check_in(path, text, open, parses, std_dir, package, mode())
+}
+
+// The same for the system of a mode.
+fn check_in(path, text str, open map[str]str, parses map[str]load.Parse, std_dir str, package bool, m int) Check {
 	ide := load.Ide{open: open, texts: [], parses: parses}
-	m := mode()
 	if _of_library(path, text) { m += load.RAW }
 	l := load.start_with(std_dir, m, ide, {})
 	l.main_dir = paths.dir(path)
@@ -149,6 +179,11 @@ fn _shown_diags(a Check, unread, checked []syntax.Diag) []LsDiag {
 		hidden := false
 		for k in 0..broken {
 			b := out[k]
+			if d.line == b.d.line && d.col == b.d.col && starts_with(d.msg, "`catch` applies only") && starts_with(b.d.msg, "a block cannot follow") {
+				if starts_with(b.d.fix, "write `catch") { b.d.fix = "write `if value := ... { } else { ... }`, with the block after `else`" }
+				hidden = true
+			}
+			if _read_as_meant(b.d) { continue }
 			if start >= 0 && starts[k] == start && b.file == file && (pos >= tree.pos(b.d.line, b.d.col) || pos == start) { hidden = true }
 		}
 		if !hidden { append(out, LsDiag{file: file, d: d}) }
@@ -170,6 +205,15 @@ fn _lost_names(a Check) []str {
 		toks := filter(syntax.fx_lex(src, "", []), t => t.kind != syntax.TK_COMMENT)
 		for k in 1..len(toks) {
 			w := toks[k - 1]
+			// `fn (p P) name(`, a method, which did not parse either.
+			if w.kind == syntax.TK_KW && w.text == "fn" && w.col == 1 && syntax.is(toks[k], "(") {
+				for j in k..min(k + 12, len(toks) - 1) {
+					if syntax.is(toks[j], ")") && toks[j + 1].kind == syntax.TK_IDENT {
+						append(out, "'${toks[j + 1].text}'")
+						break
+					}
+				}
+			}
 			if w.kind != syntax.TK_KW || w.col != 1 || toks[k].kind != syntax.TK_IDENT || has(known, toks[k].text) { continue }
 			if w.text == "fn" || w.text == "struct" || w.text == "enum" || w.text == "const" { append(out, "'${toks[k].text}'") }
 		}

@@ -18,19 +18,19 @@ const _LONG = 100
 // Gives the errors of a file that does not parse better words, where one of the slips is the cause.
 fn slips(src str, diags []Diag) {
 	if len(diags) == 0 { return }
-	lx := px_lex(src, "")
+	lexed := []
 	toks := []
-	_inside(lx.toks, toks)
+	_inside(fx_lex(src, "", lexed), toks)
 	lines := split(src, "\n")
 	for d in diags {
 		s := _Slip{lines: lines, toks: toks, k: fx_index(toks, d.line, d.col), d: d}
 		if d.code != "E001" || d.line > len(lines) { continue }
-		if len(lx.diags) > 0 && lx.diags[0].line == d.line && lx.diags[0].col == d.col {
+		if any(lexed, x => x.line == d.line && x.col == d.col && x.msg == d.msg) {
 			_letters(s)
 			continue
 		}
 		if s.k < 0 { continue }
-		if _ternary(s) || _if_value(s) || _comprehension(s) || _default(s) || _receiver(s) || _range(s) || _dots(s) || _python(s) { continue }
+		if _or_block(s) || _typed_none(s) || _ternary(s) || _if_value(s) || _comprehension(s) || _default(s) || _receiver(s) || _range(s) || _dots(s) || _python(s) { continue }
 	}
 }
 
@@ -154,6 +154,30 @@ fn _instead(s _Slip, i, j int, text str) Edit {
 
 fn _operand(t Tok) bool {
 	return t.kind == TK_IDENT || t.kind == TK_INT || t.kind == TK_FLOAT || t.kind == TK_CHAR || t.kind == TK_STR || is(t, "(") || is(t, "!")
+}
+
+// `x or { fail "..." }`: the statement alone, where the block has only one.
+fn _or_block(s _Slip) bool {
+	open := s.k + 1
+	if !starts_with(s.d.msg, "a block cannot follow") || !_word(s, s.k, "or") || !_sym(s, open, "{") { return false }
+	from := open + 1
+	while from < len(s.toks) && s.toks[from].kind == TK_NL { from += 1 }
+	end := _until(s, from, t => false)
+	shut := end
+	while shut < len(s.toks) && s.toks[shut].kind == TK_NL { shut += 1 }
+	one := _word(s, from, "fail") || _word(s, from, "return") || _word(s, from, "break") || _word(s, from, "continue")
+	text := _text(s, from, end)
+	if !one || !_sym(s, shut, "}") || text == "" { return false }
+	return _say(s, "", "write `or ${text}`, without the braces", [])
+}
+
+// `x := ?int(none)`: the type stands after the name.
+fn _typed_none(s _Slip) bool {
+	if !_sym(s, s.k, "?") || s.k < 2 || !is(s.toks[s.k - 1], ":=") || _name(s, s.k - 2) == "" { return false }
+	end := _until(s, s.k + 1, t => is(t, "(") || is(t, "{") || is(t, "="))
+	type := _text(s, s.k, end)
+	if type == "" { return false }
+	return _say(s, "", "write `${_name(s, s.k - 2)} ${type} = none`", [])
 }
 
 // The first token of the value that ends before token q: it stands behind what assigns, an open bracket, a comma or a word.
@@ -483,6 +507,9 @@ fn _escape(s _Slip, l str, from int) bool {
 	}
 	new := _character(code)
 	bytes_ := join(map(bytes(new), b => _as_hex(b)), "")
+	// Not to be seen in a text, or not to be told from a space.
+	unseen := code < 0xA1 || code == 0xAD || (code >= 0x2000 && code < 0x2010) || (code >= 0x2028 && code < 0x2030) || (code >= 0x205F && code < 0x2070) || code == 0x3000 || code == 0xFEFF
+	if unseen { return _say(s, "", "write its bytes, `${bytes_}`", [Edit{line: s.d.line, col: i + 1, size: size, text: bytes_}]) }
 	return _say(s, "", "write the character itself, `${new}`, or its bytes, `${bytes_}`", [Edit{line: s.d.line, col: i + 1, size: size, text: new}])
 }
 
