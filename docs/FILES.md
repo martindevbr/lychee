@@ -493,7 +493,7 @@ One line per file, from the first comment of each. [ARCHITECTURE.md](ARCHITECTUR
 | os_linux_profile | 70 | Operating system layer for Linux: the clock of `lychee profile` where the counters of the kernel are forbidden, and its file (std/profile.lych) |
 | os_linux_record | 490 | Operating system layer for Linux: what a program built with --record adds to itself |
 | os_linux_record_calls | 260 | Part of os_linux_record: which system calls of a recorded program are written down, and how, and its environment |
-| os_linux_run | 400 | Operating system layer for Linux: running other programs |
+| os_linux_run | 480 | Operating system layer for Linux: running other programs |
 | os_wasm | 590 | Operating system layer for WebAssembly, over WASI preview 1: the process, memory, clocks and what WebAssembly lacks. std/os_windows.lych and ... |
 | os_wasm_files | 500 | Operating system layer for WebAssembly: files, for std/fs and std/db |
 | os_wasm_threads | 220 | Threads and channels for WebAssembly, for programs that call spawn: each thread is an instance of the module |
@@ -513,7 +513,7 @@ One line per file, from the first comment of each. [ARCHITECTURE.md](ARCHITECTUR
 | postgres_values | 190 | Part of std/postgres: values between the text of PostgreSQL and that of programs |
 | postgres_wire | 470 | Part of std/postgres: messages of the protocol (version 3.0), queries and their answers |
 | prelude | 420 | Lychee runtime and core library |
-| prelude_berths | 150 | Core library: system threads that wait for the next `spawn` |
+| prelude_berths | 160 | Core library: system threads that wait for the next `spawn` |
 | prelude_channels | 350 | Core library: channels, and select over several of them |
 | prelude_copies | 290 | Core library: copies of values between threads |
 | prelude_cycles | 420 | Core library: values that refer to each other: the state of the search for them, and when it runs |
@@ -534,7 +534,7 @@ One line per file, from the first comment of each. [ARCHITECTURE.md](ARCHITECTUR
 | prelude_sort | 550 | Core library: map, filter, fold and sorting |
 | prelude_system | 360 | Core library: arguments, input, time, random numbers, environment and other programs |
 | prelude_text | 510 | Core library: functions over texts, and small ones over numbers and lists |
-| prelude_threads | 460 | Core library: threads, spawn and wait, and the memory that threads share |
+| prelude_threads | 470 | Core library: threads, spawn and wait, and the memory that threads share |
 | prelude_trace | 400 | Core library: recover points and stack traces |
 | proc | 100 | Programs that are started without waiting for them: how they are doing, what they use, and an end that reaches all they started |
 | proc_open | 240 | Part of std/proc: programs whose input and outputs are channels |

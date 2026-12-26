@@ -19,6 +19,7 @@ Faster:
 
 Repaired:
 
+- Linux: a program begun with `start()` in a thread is no longer killed when that thread ends.
 - The editor showed an enum of another file with a number of the compiler behind its name.
 
 ## 0.46.0
