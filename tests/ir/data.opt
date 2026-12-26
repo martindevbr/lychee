@@ -287,7 +287,7 @@ b0:
     retain v1
     store ref [v0], v1
     v6 = static 0
-    v7 = call __onto(0, v1, 0, v6, 0, 0, 0, 0)
+    v7 = call __onto1(0, v1, v6)
     v1 = v7
     v11 = call __cat3(0, v3, v7, 0)
     release? v3
@@ -295,7 +295,7 @@ b0:
     ret v11
 }
 
-; homes: v0=rcx v1=rdx v3=rbx v6=r9 v7=rsi v11=rax
+; homes: v0=rcx v1=rdx v3=rbx v6=r8 v7=rsi v11=rax
 ; stack slots: 0
 
 fn count(v0) {
@@ -391,7 +391,6 @@ b6:
 
 fn raw() {
 b0:
-    v2 = static 0
     v3 = call __new48(216172782113783809)
     store [v3], 3
     store [v3 + 8], 15
@@ -400,22 +399,17 @@ b0:
     store8 [v3 + 24], 7
     store8 [v3 + 25], 8
     store8 [v3 + 26], 9
-    v5 = load len [v2]
-    trap if v5 Ule 2 (static 1, 2)
-    v6 = load buf [v2 + 16]
-    v7 = load [v6 + 16]
-    v8 = and v7, 255
     v9 = load len [v3]
-    trap if v9 Ule 1 (static 1, 2)
+    trap if v9 Ule 1 (static 0, 1)
     v10 = load buf [v3 + 16]
-    store8 [v10 + 1], v8
-    v11 = static 3
+    store8 [v10 + 1], 3
+    v11 = static 2
     v12 = call __subbytes(v3, 0, 2, v11)
     release? v3
     ret v12
 }
 
-; homes: v2=rbx v3=rsi v4=rax v5=rax v6=rax v7=rax v8=rax v9=rcx v10=rcx v11=r9 v12=rax
+; homes: v3=rbx v4=rax v9=rax v10=rax v11=r9 v12=rax
 ; stack slots: 0
 
 fn main() {

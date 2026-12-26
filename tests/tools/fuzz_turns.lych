@@ -168,7 +168,7 @@ fn _program(n int) str {
 	append(out, "test \"all\" {\n\tfor k in 0..5 {\n\t\tbefore := live_objects()\n\t\tstops := run_all(k)\n\t\tassert stops > 0 || live_objects() == before\n\t}\n}\nfn run_all(k int) int {\n\tstops := 0")
 	for f in 0..n {
 		append(out, "\txs${f} := map([3, 1, 4, 1, 5, 9, 2, 6], x => x * k)")
-		append(out, "\tr${f} := attempt(() => f${f}(k, k * 3 - 4, xs${f}, [k == 1, true, k > 2, false])) catch e {\n\t\tstops += 1\n\t\tprintln(e)\n\t\t-1\n\t}\n\tprintln(${f}, r${f}, xs${f})")
+		append(out, "\tr${f} := attempt(() => f${f}(k, k * 3 - 4, xs${f}, [k == 1, true, k > 2, false])) catch e {\n\t\tstops += 1\n\t\tprintln(lines(e)[0])\n\t\t-1\n\t}\n\tprintln(${f}, r${f}, xs${f})")
 	}
 	append(out, "\treturn stops\n}")
 	return join(out, "\n") + "\n"
