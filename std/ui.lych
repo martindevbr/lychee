@@ -165,6 +165,14 @@ fn __ui_write(out []byte, h Html) {
 	push(out, s[at..])
 }
 
+// Whether a tag has the attribute download, outside of its quotes.
+fn __ui_gives(tag str) bool {
+	for i, p in split(lower(tag), "\"") {
+		if i % 2 == 0 && (contains("${p} ", " download ") || contains(p, " download=")) { return true }
+	}
+	return false
+}
+
 // The attributes of a tag that have values.
 fn __ui_write_tag(out []byte, h Html, tag str, marks []str) {
 	stop := find(tag, " ")
@@ -173,13 +181,18 @@ fn __ui_write_tag(out []byte, h Html, tag str, marks []str) {
 	from := find(tag, " value=\"")
 	mine := ""
 	if from >= 0 { mine = tag[from + 8..find_from(tag, "\"", from + 8)] }
+	gives := __ui_gives(tag)
 	for m in marks {
 		cut := find(m, ":")
 		name := m[cut + 1..]
 		match h.parts[parse_int(m[1..cut]) or 0] {
 			UiText(v) {
 				text := make([]byte, 0)
-				__tpl_escape(text, __ui_address(lower(tag[1..stop]), lower(name), v))
+				kind := lower(tag[1..stop])
+				// A file that the link gives away: the browser saves it and does not open it.
+				file := gives && kind == "a" && lower(name) == "href" && starts_with(v, "data:")
+				__tpl_escape(text, when(file, v) or __ui_address(kind, lower(name), v))
+				if lower(name) == "download" { gives = true }
 				if name == "value" { mine = str(text) }
 				if name == "+checked" {
 					if str(text) == mine { push(out, " checked") }
@@ -191,6 +204,7 @@ fn __ui_write_tag(out []byte, h Html, tag str, marks []str) {
 			}
 			UiFlag(on) {
 				if on { push(out, " ${name}") }
+				if lower(name) == "download" { gives = on }
 			}
 			else { }
 		}
