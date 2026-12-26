@@ -111,7 +111,9 @@ fn older(leaf_key str, kind str) ! {
 			check_with(dir, "1.2 ${leaf_key} ${cipher} ${group}", "-tls1_2 -cipher ECDHE-${kind}-${cipher} -groups ${group}")?
 		}
 	}
-	check_with(dir, "1.2 without the extended master secret", "-tls1_2 -no_ems")?
+	// OpenSSL 3.0 does not know this option everywhere.
+	help := run("openssl s_server -help")?
+	if contains(help.out + help.err, "-no_ems") { check_with(dir, "1.2 without the extended master secret", "-tls1_2 -no_ems")? }
 	check_with(dir, "1.2 with a request for a certificate", "-tls1_2 -verify 2")?
 	signatures := ["ECDSA+SHA256", "ECDSA+SHA384"]
 	if kind == "RSA" { signatures = ["RSA+SHA256", "RSA+SHA384", "RSA+SHA512", "RSA-PSS+SHA256", "RSA-PSS+SHA384", "RSA-PSS+SHA512"] }

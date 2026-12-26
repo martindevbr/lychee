@@ -1,0 +1,79 @@
+// `defer` and `errdefer`. How they run is in lower/defer.lych.
+
+import "../tree"
+
+// The locals that a deferred statement uses, until the block it stands in ends.
+struct Deferred {
+	slots []int
+	// how many blocks were open
+	depth int
+	line int
+}
+
+struct _Used {
+	// the slots of the body itself come after these
+	below int
+	slots []int
+}
+
+fn defer(c Ck, body []US, only_error bool, pos int) tree.TS {
+	if only_error && c.deferring {
+		error(c, pos, "E021", "no error can leave a `defer`, so `errdefer` in it never runs", "write `defer`")
+	} else if only_error && !c.fallible {
+		error(c, pos, "E021", "`errdefer` runs when the function fails, and this one cannot", "write `defer`, or mark the function's return type with '!'")
+	}
+	if len(body) == 1 {
+		match body[0].k {
+			UsExpr(u) {
+				if !has_call(u) { error(c, pos, "E012", "`defer` takes a call or a block", "write the call with its arguments: `defer close(file)`") }
+			}
+			else { }
+		}
+	}
+	loops := c.loops
+	deferring := c.deferring
+	c.loops = 0
+	c.deferring = true
+	used := _Used{below: c.nslots, slots: []}
+	b := ck_block(c, body)
+	c.loops = loops
+	c.deferring = deferring
+	tree.walk(used, b, (u, s) => { }, (u, e) => {
+		s := tree.local(e)
+		if s >= 0 && s < u.below && !contains(u.slots, s) { append(u.slots, s) }
+	})
+	append(c.deferred, Deferred{slots: used.slots, depth: len(c.scopes.marks), line: tree.pos_line(pos)})
+	return tree.TS{k: tree.TsDefer(b, only_error), pos: pos}
+}
+
+// A block has ended, with `open` blocks around it.
+fn defers_end(c Ck, open int) {
+	while len(c.deferred) > 0 && c.deferred[len(c.deferred) - 1].depth > open { pop_deferred(c) }
+}
+
+fn pop_deferred(c Ck) {
+	remove(c.deferred, len(c.deferred) - 1)
+}
+
+// Go would run a deferred call with the old value and Zig with the new one, so there is none.
+fn defers_assign(c Ck, slot int, pos int) {
+	for d in c.deferred {
+		if !contains(d.slots, slot) { continue }
+		n := c.slot_names[slot]
+		error(c, pos, "E019", "cannot assign to '${n}' after the `defer` in line ${d.line}, which uses it", "assign it before the `defer`, give the `defer` a variable of its own, or keep the value in a struct field, which is read when it runs")
+		return
+	}
+}
+
+fn _stays(c Ck, word str, pos int) tree.TS {
+	error(c, pos, "E019", "`${word}` cannot leave a `defer`", "end it with an `if` around the rest")
+	return tree.TS{k: tree.TsBreak, pos: pos}
+}
+
+// What to do about the error of a call, by name or "".
+fn unhandled(c Ck, name str) str {
+	if c.deferring { return "it cannot leave a `defer`: write `catch e { ... }` or `or default` after the call" }
+	fix := "add `?` to pass it up, `or default` for a fallback value, or `catch e { ... }`"
+	if name != "" { fix += ": `${name}(...)?`" }
+	return fix
+}

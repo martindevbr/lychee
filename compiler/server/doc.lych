@@ -104,6 +104,8 @@ fn do_file(path str) ![]Entry {
 	if len(p.diags) > 0 { fail syntax.diag_text(p.diags[0]) }
 	out := entries(p, standard)
 	if key == "core" {
+		append(out, Entry{name: "defer", text: "// Runs a call or a block when the block around it ends: at its end, by return, break, continue, `?` and\n// fail, the last one first. Variables in it cannot be assigned to afterwards; a field is read at the end.\n// After a runtime error it does not run, also where attempt or a server goes on, nor after exit; Go differs.\ndefer close(h)\ndefer { ... }\n"})
+		append(out, Entry{name: "errdefer", text: "// Like defer, but runs only when an error leaves the block, by `?` or fail.\nerrdefer undo(h)\n"})
 		// The functions of the compiler itself, which have no source.
 		for b in builtins() { append(out, Entry{name: b.name, text: "// ${b.doc}\nfn ${b.name}(${join(b.params, ", ")}) ${b.ret}\n"}) }
 	}
