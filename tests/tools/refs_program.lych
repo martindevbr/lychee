@@ -38,11 +38,27 @@ fn more(g Gen, ns []str, ind int, out []str) {
 	l := lst(g)
 	b := pick(g.bs)
 	e := pick(g.es)
-	k := random(42)
+	k := random(48)
 	if k < 2 {
 		v := name(g, "n")
 		append(out, "${t}${v} := ${value(g, ns)}")
 		append(ns, v)
+	} else if k > 41 {
+		// `x := a or leave` and `x := a or b`, whose value loses the place it was read from before it is used.
+		v := name(g, "r")
+		change := pick(["h.last = none", "h.last = ${n}", "${b}.up = none", "println(usurp(${n}, h))", "println(shed(${b}, ${b}))", "hang(${b}, 5)", "h.top = node(7)", "println(${n}.v)"])
+		if chance(0.4) {
+			// Lent to a function that changes the place, with a default that nothing else holds or that another holds.
+			append(out, "${t}println(${pick(["usurp(h.last or node(${random(30)}), h)", "usurp(h.last or ${n}, h)", "usurp(h.last or h.top, h)", "shed(${b}.up or wrap(${n}), ${b})", "shed(${b}.up or ${b}, ${b})", "gone(h.last or first([${n}]), h.xs)"])})")
+		} else if chance(0.5) {
+			from := pick(["h.last", "${b}.up", "${b}.low"])
+			shown := either(from == "h.last", "${v}.name, ${v}.v", "${v}.id.name, walk(${v})")
+			other := either(from == "h.last", pick(["break", "continue", n, "h.top", "node(5)"]), pick(["break", "continue", b, "wrap(${n})"]))
+			append(out, "${t}for q in 0..2 {\n${t}\t${v} := ${from} or ${other}\n${t}\t${change}\n${t}\tprintln(${shown})\n${t}}")
+		} else {
+			w := name(g, "s")
+			append(out, "${t}var ${w} ?B = ${b}\n${t}for q in 0..6 {\n${t}\t${v} := ${w} or break\n${t}\t${change}\n${t}\t${w} = ${pick(["${v}.low", "${v}.up"])}\n${t}\tprintln(${v}.id.name, ${v}.id.v)\n${t}}")
+		}
 	} else if k == 2 {
 		v := name(g, "b")
 		append(out, "${t}${v} := ${pick(["wrap(${value(g, ns)})", "over(${value(g, ns)}, ${b})", "bottom(${b})", b, "(${b}.up or ${b})", "(${b}.low or wrap(${n}))", "B{id: ${n}, low: ${b}, up: none}"])}")

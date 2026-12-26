@@ -9,6 +9,11 @@ struct Here {
 	name str
 	// what __keyed() gives in this program (std/prelude_keys.lych)
 	keyed bool
+	// functions that always give the same, and whether conditions stay because they check that (fields.lych)
+	sure map[str]bool
+	check bool
+	// a branch with something in it was left out
+	dropped bool
 }
 
 // The answer of __os_name in the system layer of the target, or "" when it is no plain text.
@@ -27,13 +32,21 @@ fn system_name(cx Cx) str {
 fn _plain(e tree.TE) ?str {
 	match e.k {
 		TeStr(s) { return s }
+		TeField(_, name, _) {
+			if name == UNSET && e.ty == tree.TY_STR { return "" }
+			return none
+		}
 		else { return none }
 	}
 }
 
 // Leaves out of a body what another system would do.
 fn only_here(name str, keyed bool, body []tree.TS) {
-	h := Here{name: name, keyed: keyed}
+	settle(Here{name: name, keyed: keyed}, body)
+}
+
+// Leaves out of a body what does not run, with what `h` knows.
+fn settle(h Here, body []tree.TS) {
 	_cut(h, body)
 	tree.walk(h, body, _here_stmt, _here_expr)
 }
@@ -44,19 +57,28 @@ fn _here_stmt(h Here, s tree.TS) {
 			if v := _known(h, c) {
 				// The condition stays when it does more than ask for the system.
 				if _asks(h, c) { c.k = tree.TeBool(v) }
+				if len(a) > 0 && !v || len(b) > 0 && v { h.dropped = true }
 				if v { b = [] } else { a = [] }
 				s.k = tree.TsIf(c, a, b)
 			}
 			_cut(h, a)
 			_cut(h, b)
 		}
-		TsIfLet(_, _, _, a, b) {
+		TsIfLet(name, slot, x, a, b) {
+			if _is_none(x) && len(a) > 0 {
+				h.dropped = true
+				a = []
+				s.k = tree.TsIfLet(name, slot, x, a, b)
+			}
 			_cut(h, a)
 			_cut(h, b)
 		}
 		TsWhile(c, b) {
 			if v := _known(h, c) {
-				if !v { s.k = tree.TsIf(c, [], []) }
+				if !v {
+					h.dropped = true
+					s.k = tree.TsIf(c, [], [])
+				}
 			}
 			_cut(h, b)
 		}
@@ -102,6 +124,7 @@ fn _cut(h Here, body []tree.TS) {
 				taken := a
 				if !v { taken = b }
 				if !_leaves(taken) { continue }
+				h.dropped = true
 				while len(body) > i { pop(body) }
 				for x in taken { append(body, x) }
 				_cut(h, body)
@@ -141,7 +164,7 @@ fn _known(h Here, e tree.TE) ?bool {
 			return !v
 		}
 		TeBinary(op, a, b) {
-			if op != "&&" && op != "||" { return none }
+			if op != "&&" && op != "||" { return _compared(op, a, b) }
 			ends := op == "||"
 			va := _known(h, a)
 			vb := _known(h, b)
@@ -152,7 +175,14 @@ fn _known(h Here, e tree.TE) ?bool {
 		}
 		TeCall(name, xs) {
 			if name == "__keyed" { return h.keyed }
+			if v := h.sure[name] {
+				if all(xs, _quiet) { return v }
+				return none
+			}
 			if name != "__streq" { return none }
+			if p := _plain(xs[0]) {
+				if q := _plain(xs[1]) { return p == q }
+			}
 			if _is_name(xs[0]) {
 				if s := _plain(xs[1]) { return s == h.name }
 			}
@@ -161,7 +191,47 @@ fn _known(h Here, e tree.TE) ?bool {
 			}
 			return none
 		}
+		TeField(_, name, _) {
+			if name == UNSET && e.ty == tree.TY_BOOL { return false }
+			return none
+		}
 		else { return none }
+	}
+}
+
+// What a comparison of two numbers, or of two values that are not there, gives.
+fn _compared(op str, a, b tree.TE) ?bool {
+	if _is_none(a) && _is_none(b) && (op == "==" || op == "!=") { return op == "==" }
+	x := _number_of(a) or return none
+	y := _number_of(b) or return none
+	match op {
+		"==" { return x == y }
+		"!=" { return x != y }
+		"<" { return x < y }
+		"<=" { return x <= y }
+		">" { return x > y }
+		">=" { return x >= y }
+		else { return none }
+	}
+}
+
+fn _number_of(e tree.TE) ?int {
+	if e.ty != tree.TY_INT { return none }
+	match e.k {
+		TeInt(n) { return n }
+		TeField(_, name, _) {
+			if name == UNSET { return 0 }
+			return none
+		}
+		else { return none }
+	}
+}
+
+fn _is_none(e tree.TE) bool {
+	match e.k {
+		TeNone { return true }
+		TeField(_, name, _) { return name == UNSET && e.ty != tree.TY_STR && e.ty != tree.TY_INT && e.ty != tree.TY_BOOL }
+		else { return false }
 	}
 }
 
@@ -170,8 +240,25 @@ fn _is_name(e tree.TE) bool {
 	return name == "os_name" || name == "__os_name"
 }
 
+// Whether evaluating a condition does nothing: no call but of functions that are known, and nothing that can stop the
+// program, such as an index.
+fn _silent(h Here, e tree.TE) bool {
+	match e.k {
+		TeBool(_) { return true }
+		TeInt(_) { return true }
+		TeStr(_) { return true }
+		TeNone { return true }
+		TeLen(x) { return _silent(h, x) }
+		TeUnary(op, x) { return op == "!" && _silent(h, x) }
+		TeBinary(op, a, b) { return contains(["&&", "||", "==", "!=", "<", "<=", ">", ">="], op) && _silent(h, a) && _silent(h, b) }
+		TeCall(name, xs) { return (name == "__streq" || name == "__keyed" || _is_name(e) || has(h.sure, name)) && all(xs, x => _silent(h, x)) }
+		else { return _quiet(e) }
+	}
+}
+
 // Whether the answer comes from the system alone, before anything else is evaluated.
 fn _asks(h Here, e tree.TE) bool {
+	if h.check { return false }
 	match e.k {
 		TeBool(_) { return true }
 		TeUnary(op, x) { return op == "!" && _asks(h, x) }

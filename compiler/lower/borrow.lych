@@ -7,7 +7,7 @@
 // alive as long as what it was read from, and what that was read from, up to a parameter or a
 // local that keeps its value: the root. When nothing the function can reach writes one of the
 // fields on the way or takes an element out of a list, a local that only ever receives such
-// values holds no reference at all (Plan.free). The root must live at least as long as the
+// values holds no reference at all (Plan.free); of `a or b` that is true of both. The root must live at least as long as the
 // local.
 //
 // Moving. The last use of a local that owns its value hands the reference on instead of taking
@@ -352,6 +352,9 @@ fn bw_value(v Solve, e tree.TE, out []int) bool {
 		TeLocal(s) { return slot(v, s, out) }
 		TeField(o, _, _) { return keeps_field(v.tt, v.reach, e) && bw_value(v, o, out) }
 		TeIndex(o, _) { return !v.reach.drops && bw_value(v, o, out) }
+		// One of the two values; `or return` has none.
+		TeOr(a, b, fallible) { return !fallible && bw_value(v, a, out) && bw_value(v, b, out) }
+		TeLeave(_) { return true }
 		else { return false }
 	}
 }
