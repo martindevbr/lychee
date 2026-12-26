@@ -127,6 +127,8 @@ std/db against SQLite: faster on most operations; SQLite called from C is still 
 ## Tried and given up
 
 - Small maps as one block that is filled with zeros as a whole (25 December 2026): the fill took all the time that the three saved blocks gave. Only the header and the table are cleared now.
+- The HTTP client against a minimal one in Rust, 5% behind (25 December 2026): the clock without system calls saves 0.4 us of 56 and does not show. The rest is the URL, the map of the headers and the offer of gzip, which the Rust program leaves out.
+- The HTTP server on small answers: a server in C that does nothing is 5 to 15% faster, all of it kernel time and 2 us of our own. On Windows the loopback connection is the limit for every server.
 
 ## Parts
 

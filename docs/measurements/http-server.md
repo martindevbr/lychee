@@ -12,6 +12,15 @@ With 0.35.0 on 24 December 2026, on the Ryzen desktop of most other pages with n
 
 On Windows both are at the ceiling of the loopback connection (below). In one run of each, connections broke and the figure fell to 11,600 and 7,000; Windows on this machine does that to plain Python servers too. Python on Linux waits 40 ms for a delayed acknowledgement, since its server sends head and body apart.
 
+After 0.44, on 25 December 2026, beside a server in C that does nothing but one `recv` and one `send` for each request (an epoll loop in each of four threads, the answer ready): Linux, medians of two to three runs of three seconds in turns, on a machine in use by others. The time of the processor counts all four threads of the server.
+
+| | 64 connections | processor per request, program and kernel | 1 connection |
+|---|---|---|---|
+| Lychee, `http_serve` | 162,600 requests/s | 2.5 + 22.0 us | 18,350 requests/s |
+| Bare server in C | 186,400 | 0.3 + 19.1 us | 19,400 |
+
+So `http_serve` reaches 87 to 95% of what the kernel lets through, and what is left to win is at most 2 us of 24.
+
 The older figures of this table come from the laptop with an i5-12450HX that the project was measured on at first, not from the Ryzen desktop of most other pages.
 
 | Server | Windows 11 | Linux (WSL 2) |
