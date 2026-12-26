@@ -12,9 +12,11 @@ New:
 - A key of a map may be a struct of plain fields, an enum without values, a bool or a byte: `seen[Cell{x: 1, y: 2}] = true`.
 - ESP32-S3: `spawn`, channels, `select` and `wait` use both cores. Tried in the simulator only.
 - Libraries in Lychee (`build --lib`) also for Linux on ARM64.
+- `break` and `return x` work in `parallel for`: the first turn that ends the loop counts, on any number of processors.
 
 Faster:
 
+- `out += text` in a loop takes time in proportion to the text, not to its square; also for fields, elements, keys and functions that get and return the text.
 - `spawn` and `wait` take about a microsecond when a thread has just ended, instead of 85: the next one takes over its system thread.
 - Small structs, optionals and enums that stay in their function live in registers: code with small vectors is up to 5 times as fast.
 - Float code with many constants keeps what it computes in float registers.
