@@ -25,7 +25,7 @@ fn new(prog tree.TProg) Cx {
 		if n == "walks" || n == "0" || n == "none" { walks = false }
 		if n == "onto" || n == "0" || n == "none" { longer = false }
 	}
-	cx := Cx{prog: prog, index: {}, names: [], flags: make([]int, len(prog.funcs)), tids: {}, named: make([]?[]int, len(prog.funcs)), listed: make([]bool, len(prog.funcs)), reads: make([]?[]bool, len(prog.funcs)), own: [], counts: [], bytes: [], statics: statics(), resizes: [], cuts: [], drops: [], fields: {}, sets: [], live: [], ovf: (env("LYCHEE_OVF") or "") != "0", borrowing: borrow, longer: longer, walks: walks, alloc: [], main_failed: -1, putm: -1, trap: -1, grow: [], cyclic: [], cyclic_ids: [], grown: [], handed: make([][]int, 0), valued: {}, takes: []}
+	cx := Cx{prog: prog, index: {}, names: [], flags: make([]int, len(prog.funcs)), tids: {}, named: make([]?[]int, len(prog.funcs)), listed: make([]bool, len(prog.funcs)), reads: make([]?[]bool, len(prog.funcs)), own: [], counts: [], bytes: [], statics: statics(), resizes: [], cuts: [], drops: [], fields: {}, sets: [], live: [], ovf: (env("LYCHEE_OVF") or "") != "0", borrowing: borrow, longer: longer, walks: walks, alloc: [], main_failed: -1, putm: -1, lit_hold: -1, lit_drop: -1, trap: -1, grow: [], cyclic: [], cyclic_ids: [], grown: [], handed: make([][]int, 0), valued: {}, takes: []}
 	for i, f in prog.funcs {
 		cx.index[f.name] = i
 		append(cx.names, f.name)
@@ -73,6 +73,12 @@ fn new(prog tree.TProg) Cx {
 	}
 	summarize(cx)
 	cx.live = reachable(cx)
+	if i := cx.index["__lit_hold"] {
+		if cx.live[i] {
+			cx.lit_hold = i
+			cx.lit_drop = cx.index["__lit_drop"]
+		}
+	}
 	take(cx)
 	for i, f in prog.funcs {
 		if !f.is_ext || !cx.live[i] || prog.trusted[f.file] { continue }
@@ -125,7 +131,8 @@ fn intrinsics(m map[str]int) {
 	m["__par_hands"] = LI_HANDS
 	m["__has_spawned"] = LI_SPAWNS
 	m["__has_helper"] = LI_HELPS
-	m["__has_loops"] = LI_LOOPS
+	m["__has_tries"] = LI_TRIES
+	m["__par_place"] = LI_PLACE
 }
 
 // ---- one function ----
@@ -142,7 +149,7 @@ fn func(cx Cx, k int) ir.Func {
 	for s in f.assigned { assigned[s] = true }
 	params := []
 	for p in 0..len(f.params) { append(params, p) }
-	l := Lower{cx: cx, f: ir.Func{name: f.name, params: params, blocks: [], nv: f.nslots}, out: [], dead: false, order: [], depth: 0, slot_types: f.slot_types, fallible: f.fallible, void: f.ret == tree.TY_VOID, owned: [], temps: [], loops: [], defers: [], result: -1, error: -1, given: 0, known: false, last_err: -1, fresh: false, addr: 0, alone: alone, assigned: assigned, plan: plan, grown: cx.grown[k] | cx.takes[k], hand: -1, ovf: cx.ovf && !(trusted && starts_with(f.name, "__")), at: lw_pack(f.file, tree.pos_line(f.pos)), file: f.file, main: f.name == "main" && f.fallible && !trusted}
+	l := Lower{cx: cx, f: ir.Func{name: f.name, params: params, blocks: [], nv: f.nslots}, out: [], dead: false, order: [], depth: 0, slot_types: f.slot_types, fallible: f.fallible, void: f.ret == tree.TY_VOID, owned: [], temps: [], loops: [], defers: [], result: -1, error: -1, given: 0, held: {}, env: captures_at(f), known: false, last_err: -1, fresh: false, addr: 0, alone: alone, assigned: assigned, plan: plan, grown: cx.grown[k] | cx.takes[k], hand: -1, ovf: cx.ovf && !(trusted && starts_with(f.name, "__")), at: lw_pack(f.file, tree.pos_line(f.pos)), file: f.file, main: f.name == "main" && f.fallible && !trusted}
 	entry := block_new(l)
 	append(l.order, entry)
 	l.out = l.f.blocks[entry].insts
@@ -157,11 +164,33 @@ fn func(cx Cx, k int) ir.Func {
 			append(l.owned, slot)
 		}
 	}
+	if f.turns { hold_captured(l, f) }
 	for s in f.body { lw_stmt(l, s) }
 	defer_end(l, 0)
 	release_range(l, 0, 0)
 	lw_ret(l, 0, false, 0, f.fallible)
 	return finish(l)
+}
+
+// The parameter of a function literal with what it captured, -1 without one. The checker allows no assignment to a captured
+// variable; should there be one all the same, nothing is taken for granted.
+fn captures_at(f tree.TFunc) int {
+	at := len(f.params) - 1
+	if at < 0 || f.params[at] != "__env" { return -1 }
+	sets := [contains(f.assigned, at)]
+	tree.walk(sets, f.body, (some []bool, s) => {
+		match s.k {
+			TsAssign(to, _) {
+				match to.k {
+					TeField(o, _, _) { some[0] = some[0] || tree.local(o) == at }
+					else { }
+				}
+			}
+			else { }
+		}
+	}, (some, e) => { })
+	if sets[0] { return -1 }
+	return at
 }
 
 // ---- the program ----

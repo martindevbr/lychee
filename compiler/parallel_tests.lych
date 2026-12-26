@@ -18,6 +18,8 @@ fn deep(a Acc, k int) {\n\tif k == 0 { a.xs = [] } else { deep(a, k - 1) }\n}\n
 fn shown(xs []int) { println(xs) }\n
 fn put(xs []int, i int) { xs[i] = 1 }\n
 fn apply(f fn(int) int, x int) int { return f(x) }\n
+fn inner(xs []int, by int) int {\n\tt := 0\n\tparallel for x in xs { t += x * by }\n\treturn t\n}\n
+fn written(xs []int, by int) {\n\tparallel for i in 0..len(xs) { xs[i] = by }\n}\n
 fn total(xs []int) int {\n\tt := 0\n\tfor x in xs { t += x }\n\treturn t\n}\n"
 
 // Ends the program with the loop whose check is not over after 20 seconds.
@@ -82,6 +84,8 @@ test "what turns may do" {
 		"break", "return", "if x == 1 { return }", "last += x\nif x == 1 { break }", "v := m[\"a\"] or break\nlast += v",
 		"if x == 2 { continue }\nout[i] = x", "for j in 0..3 { if j == x { break } }", "if x > 5 { fail \"large\" }",
 		"texts[i] = read_file(\"a\")?", "texts[i] = str(regex_match(regex_compile(\"a\")?, \"b\"))",
+		"u := 0\nparallel for k in 0..w { u += m[\"a\"] + w + xs[0] }\nout[i] = u", "out[i] = inner(xs, x)",
+		"mine := make([]Acc, 0)\nappend(mine, made(1), made(2))\nparallel for k, b in accs { if k < 2 { mine[k] = made(b.n) } }\nmine[0].n = 2",
 		"h := Heap[int, int]{}\nheap_push(h, x, x)\nout[i] = heap_pop(h)", "o := made(1)\ndeep(o, 3)\nout[i] = o.n",
 	])
 }
@@ -95,6 +99,9 @@ test "nothing that all turns see is changed" {
 		"keep(a, made(1))", "a.next = none", "b := made(1)\nc := b\nkeep(c, a)\nd := b.next or made(2)\nd.n = 1", "sort(a.xs, (p, q) => p < q)",
 	])
 	wrong("'accs'", ["accs[i].n = 1", "for b in accs { b.n = 1 }", "b := accs[0]\nadd(b, 1)", "ys := accs[..]\nys[0].n = 1", "pop(accs)", "swap(accs, 0, 1)", "ys := filter(accs, b => b.n > 0)\nys[0].n = 1"])
+	// A loop in a turn changes the lists that its own turns write to.
+	wrong("'xs'", ["ys := xs\nparallel for k in 0..w { ys[k] = i }", "written(xs, i)", "ys := [xs][0]\nparallel for k in 0..w { ys[k] = ys[k] + 1 }"])
+	wrong("'accs'", ["mine := accs[..]\nparallel for k in 0..w { mine[k] = made(1) }\nmine[0].n = 1", "mine := [made(1)]\nparallel for k in 0..1 { mine[k] = accs[k] }\nmine[0].n = 2", "ys := accs\nparallel for k in 0..w { ys[k] = made(k) }"])
 	wrong("'m'", ["m[\"k\"] = x", "delete(m, \"a\")", "n := m\nn[\"k\"] = 1"])
 	wrong("'part'", ["match part {\nOne(l) { l[0] = 1 }\nNone { }\n}"])
 	wrong("'xs'", ["append(xs, 1)", "put(xs, 0)", "reverse(xs)", "ys := [xs]\nys[0][0] = 1"])
