@@ -89,6 +89,8 @@ fn changed(mode int, name str, src str) str {
 	if mode & TEST != 0 && name == "prelude" { src = watched(src) }
 	if mode & PROFILE != 0 { src = sampled(name, src) }
 	if mode & (RECORD + REPLAY) != 0 { src = _puts(src, _repeated(name)) }
+	// These know a thread by its system thread, or outlive what it runs.
+	if mode & (PROFILE + RECORD + REPLAY + LIB) != 0 && name == "prelude_threads" { src = _puts(src, ["const __BERTHS = 16\n", "const __BERTHS = 0\n"]) }
 	// The interpreter keeps the calls of a thread elsewhere: a thousand stacks of 8 MB would fill its memory.
 	if mode & REPLAY != 0 && name == "os_linux" { src = _puts(src, ["\tsize := 8388608\n", "\tsize := 65536\n"]) }
 	if mode & RECORD != 0 && src != "" { src = _puts(src, _recorded(name)) }
