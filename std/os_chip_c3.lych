@@ -90,6 +90,11 @@ fn __board_edges() {
 	__reg_set(0x600C2104, 2)
 }
 
+// Bits for the watchdog: it counts the crystal (21), whose 40 MHz do not depend on the clock of the processor, and takes
+// over what was set (22).
+fn __board_dog() int { return 1 << 21 | 1 << 22 }
+fn __board_dog_clock() int { return 20000 }
+
 // ---- the SPI controller ----
 
 // Its clock on, and all its registers as after a start.

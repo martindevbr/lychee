@@ -136,3 +136,25 @@ test "nobody who could send" {
 		assert contains(output("fn main() {\n\tch := make(chan int)\n\tafter(5, () => { println(\"x\") })\n\tprintln(str(recv(ch) or 0))\n}\n", "", s3)?, "x\ntrap: every thread is waiting")
 	}
 }
+
+test "the watchdog" {
+	both("fn main() {
+	println(woke_by())
+	watchdog(100)
+	for _ in 0..5 {
+		sleep(60)
+		watchdog_feed()
+	}
+	println(\"fed \${time_ms() / 10}\")
+	if woke_by() == \"watchdog\" {
+		watchdog(0)
+		sleep(500)
+		println(\"off\")
+		return
+	}
+	sleep(98)
+	println(\"almost\")
+	while true { }
+}
+", "", "power\nfed 30\nalmost\nwatchdog\nfed 30\noff\n")?
+}
