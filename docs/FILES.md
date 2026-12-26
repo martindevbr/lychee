@@ -89,7 +89,7 @@ One line per file, from the first comment of each. [ARCHITECTURE.md](ARCHITECTUR
 | check/ops | 340 | Checks `make`, fields, struct literals and operators |
 | check/ors | 220 | Checks `value or default`, `value or return` and `error_of(call)` |
 | check/page | 160 | Pages of std/template |
-| check/parallel | 410 | `parallel for`: from the loop as written to a function for a block of its turns and a call of __par_run (std/prelude_parallel.lych) |
+| check/parallel | 420 | `parallel for`: from the loop as written to a function for a block of its turns and a call of __par_run (std/prelude_parallel.lych) |
 | check/parallel_body | 490 | The body of a `parallel for` as written: which numbers from outside its turns add to, which elements of lists they own, and errors for what turns that run ... |
 | check/pieces | 100 | The pieces of split and lines without the list of them, where a program only walks, counts or picks them |
 | check/record | 260 | What a check records for the language server: every local declaration, every checked expression with its type and what its name refers to, and the types of ... |
@@ -550,7 +550,7 @@ One line per file, from the first comment of each. [ARCHITECTURE.md](ARCHITECTUR
 | prelude_large | 220 | Core library: large blocks of the heap, which grow in place |
 | prelude_lists | 580 | Core library: what the compiler calls for lists and texts: make, join, slice, grow, append, remove |
 | prelude_maps | 510 | Core library: maps, an insertion-ordered hash table |
-| prelude_parallel | 590 | Core library: `parallel for`, a loop whose turns run on all processors at the same time |
+| prelude_parallel | 600 | Core library: `parallel for`, a loop whose turns run on all processors at the same time |
 | prelude_show | 230 | Core library: text form and equality of any value, guided by type descriptors |
 | prelude_sort | 550 | Core library: map, filter, fold and sorting |
 | prelude_system | 360 | Core library: arguments, input, time, random numbers, environment and other programs |

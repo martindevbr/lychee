@@ -43,6 +43,8 @@ fn _id(name str, pos int) U {
 	return U{k: UIdent(name), pos: pos}
 }
 
+// A call in the code that the compiler writes. No name of the library stands here, as the program may have a function or a
+// variable of that name: `#par_x` is __par_x of the library, for ints (turn_call), and `#len` the length.
 fn _uses(name str, args []U, pos int) U {
 	return U{k: UCall(name, args), pos: pos}
 }
@@ -64,6 +66,7 @@ fn _zero(c Ck, s Sum) U {
 }
 
 fn _join(op str, a U, b U) U {
+	// These are the library's: parallel_body.lych has looked whether the program has its own.
 	if op == "min" || op == "max" { return _uses(op, [a, b], a.pos) }
 	return U{k: UBinary(op, a, b), pos: a.pos}
 }
@@ -74,7 +77,10 @@ fn _bound(c Ck, x U, held U) U {
 	match x.k {
 		UInt(_) { return x }
 		UCall(name, args) {
-			if name == "len" && len(args) == 1 && _named(args[0]) != "" && var_type(c, _named(args[0])) >= 0 { return x }
+			// Not a variable of that name with a function in it.
+			if name != "len" || len(args) != 1 || _named(args[0]) == "" || var_type(c, name) >= 0 { return held }
+			t := var_type(c, _named(args[0]))
+			if t == tree.TY_STR || (t >= 0 && tree.tt_is_list(c.tt, t)) { return _uses("#len", args, x.pos) }
 		}
 		else { }
 	}
@@ -121,7 +127,7 @@ fn parallel(c Ck, s US, pos int) tree.TS {
 				pop(c)
 				return tree.TS{k: tree.TsBreak, pos: pos}
 			}
-			most = _uses("len", [list], pos)
+			most = _uses("#len", [list], pos)
 			append(out, ck_stmt(c, _let("#n", most, pos)))
 			if index == "" { index = "#i" }
 			append(head, _let(name, U{k: UIndex(list, _id(index, pos)), pos: pos}, pos))
@@ -173,8 +179,8 @@ fn parallel(c Ck, s US, pos int) tree.TS {
 	// In steps with a name each, as chips have no instruction for min and max: what is known of a name stays known.
 	// The largest last, so that all of them fit 32 bits where the length of a list does.
 	step := (name str, op str, was str, limit U) => _let(name, _uses(op, [_id(was, pos), limit], pos), pos)
-	code := [_let("#f1", _plus(lo, word(0)), pos), step("#f2", "max", "#f1", least), step("#from", "min", "#f2", most)]
-	append(code, _let("#t1", _plus(lo, word(1)), pos), step("#t2", "max", "#t1", _id("#from", pos)), step("#to", "min", "#t2", most))
+	code := [_let("#f1", _plus(lo, word(0)), pos), step("#f2", "#par_larger", "#f1", least), step("#from", "#par_least", "#f2", most)]
+	append(code, _let("#t1", _plus(lo, word(1)), pos), step("#t2", "#par_larger", "#t1", _id("#from", pos)), step("#to", "#par_least", "#t2", most))
 	if len(b.sums) > 0 || b.leaves != 0 { append(code, _let("#k", word(2), pos)) }
 	for x in b.sums {
 		start := _zero(c, x)
@@ -215,7 +221,7 @@ fn _after(c Ck, b Body, out []tree.TS, value bool, pos int) {
 	append(out, ck_stmt(c, _let("#last", U{k: UDone(first), pos: pos}, pos)))
 	for x in b.sums {
 		parts := _id("#parts_${x.name}", pos)
-		end := _uses("#par_least", [_plus(last, U{k: UInt(1), pos: pos}), _uses("len", [parts], pos)], pos)
+		end := _uses("#par_least", [_plus(last, U{k: UInt(1), pos: pos}), _uses("#len", [parts], pos)], pos)
 		add := US{k: UsAssign(_id(x.name, pos), _join(x.op, _id(x.name, pos), U{k: UIndex(parts, _id("#j", pos)), pos: pos})), pos: pos}
 		append(out, ck_stmt(c, US{k: UsForRange("#j", U{k: UInt(0), pos: pos}, end, [add]), pos: pos}))
 	}
