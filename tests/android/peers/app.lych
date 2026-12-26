@@ -5,6 +5,7 @@ import "std/ui"
 
 // the computer of the emulator
 const HERE = "https://10.0.2.2:8443"
+const OTHER = "https://10.0.2.2:8444"
 const WRONG = "0000000000000000000000000000000000000000000000000000000000000000"
 
 struct State { print str  backs int  seen str }
@@ -13,7 +14,8 @@ fn say(text str) { js_call("console.log", ["TRIAL ${text}"]) }
 
 fn view(s State) Html {
 	return html("<h1>Peers</h1><p><button onclick=${() => ask(s)}>Again</button> <button onclick=${() => open(s, HERE, s.print)}>Open</button>
-		<button onclick=${() => open(s, HERE, WRONG)}>Open wrong</button> <button onclick=${() => mine(s)}>My own back</button></p>")
+		<button onclick=${() => open(s, HERE, WRONG)}>Open wrong</button> <button onclick=${() => mine(s)}>My own back</button>
+		<button onclick=${() => accept(s, HERE)}>Accept anew</button> <button onclick=${() => accept(s, OTHER)}>Other port</button></p>")
 }
 
 fn short(p Peer) str {
@@ -36,6 +38,15 @@ fn mine(s State) {
 		s.backs += 1
 		say("back ${s.backs}")
 		if s.backs == 1 { peer_key("Escape") } else { peer_close() }
+	})
+}
+
+// As when a person says yes to whoever is there now.
+fn accept(s State, url str) {
+	peer_look(url, 20000, p => {
+		if url == HERE { s.print = p.print }
+		say("accepted ${p.status}")
+		open(s, url, p.print)
 	})
 }
 

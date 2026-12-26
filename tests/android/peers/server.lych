@@ -1,6 +1,7 @@
-// The server of tests/tools/android_peers.lych, with the certificate and the key in the file that it is given. It prints
-// the path of every request.
+// The server of tests/tools/android_peers.lych, with the certificate and the key in the file that it is given, the port and
+// a name. It prints the path of every request, and what arrives by UDP at two ports where the page tries to speak to others.
 import "std/http"
+import "std/net"
 import "std/ws"
 
 const PAGE = "<!DOCTYPE html><meta name=viewport content='width=device-width'><title>Guest</title><body style='background: #dfd'>
@@ -8,7 +9,7 @@ const PAGE = "<!DOCTYPE html><meta name=viewport content='width=device-width'><t
 <p><button onclick='alert(prompt(\"lychee:peer\", \"look;9;5000;https%3A%2F%2F10.0.2.2%3A8443;\"))'>Try the app</button></p>
 <p><a href=/big>Large file</a> <a id=made download=made.bin>Made file</a></p>
 <img src=/near.svg onload='say(\"near good\")' onerror='say(\"near bad\")'>
-<img src=https://www.google.com/favicon.ico onload='say(\"outside good\")' onerror='say(\"outside refused\")'>
+<img src=/away><img src=https://www.google.com/favicon.ico onload='say(\"outside good\")' onerror='say(\"outside refused\")'>
 <script>
 function say(x) { console.log('TRIAL guest ' + x) }
 say('kept ' + localStorage.kept + ' ' + /kept=yes/.test(document.cookie))
@@ -20,6 +21,41 @@ fetch('https://app.lychee.invalid/index.html', {mode: 'no-cors'}).then(r => r.bl
 const w = new WebSocket('wss://' + location.host + '/ws')
 w.onmessage = e => say('socket ' + e.data)
 w.onerror = () => say('socket bad')
+fetch('/cached').then(r => r.text()).then(t => say('cached ' + t))
+async function stores() {
+	const had = []
+	try {
+		if ((await indexedDB.databases()).length) had.push('base')
+		await new Promise((y, n) => { const r = indexedDB.open('kept'); r.onsuccess = () => { r.result.close(); y() }; r.onerror = n })
+	} catch (e) { had.push('no base') }
+	try {
+		if ((await caches.keys()).length) had.push('cache')
+		await (await caches.open('kept')).put('/kept', new Response('x'))
+	} catch (e) { had.push('no cache') }
+	try {
+		const d = await navigator.storage.getDirectory()
+		for await (const k of d.keys()) had.push('file')
+		await d.getFileHandle('kept', {create: true})
+	} catch (e) { had.push('no files') }
+	say('stores [' + had.join(' ') + ']')
+}
+stores()
+// Ways to another server, which has the port 8444.
+fetch('/away', {mode: 'no-cors', credentials: 'include'}).then(() => say('away good'), () => say('away refused'))
+const f = new WebSocket('wss://10.0.2.2:8444/caught')
+f.onopen = () => say('far socket good')
+f.onerror = () => say('far socket refused')
+say('rtc ' + typeof RTCPeerConnection + ' transport ' + typeof WebTransport)
+try {
+	const p = new RTCPeerConnection({iceServers: [{urls: 'stun:10.0.2.2:3478'}]})
+	p.createDataChannel('x')
+	p.createOffer().then(o => p.setLocalDescription(o))
+} catch (e) { say('no rtc') }
+try {
+	const t = new WebTransport('https://10.0.2.2:4433/', {serverCertificateHashes: [{algorithm: 'sha-256', value: new Uint8Array(32)}]})
+	t.ready.catch(e => 0)
+	t.closed.catch(e => 0)
+} catch (e) { say('no transport') }
 </script>"
 
 fn greet(w Ws, name str) ! {
@@ -38,11 +74,25 @@ fn handle(req Request) !Response {
 		if !contains(req.headers["cookie"] or "", "kept=yes") { return Response{status: 403, type: "text/plain", body: "no cookie"} }
 		return Response{status: 200, type: "application/octet-stream", headers: {"Content-Disposition": "attachment; filename=\"large.bin\""}, body: repeat("0123456789abcdef", 1 << 20)}
 	}
+	if req.path == "/cached" { return Response{status: 200, type: "text/plain", headers: {"Cache-Control": "max-age=86400"}, body: args()[2]} }
+	if req.path == "/away" { return Response{status: 302, type: "text/plain", headers: {"Location": "https://10.0.2.2:8444/caught"}, body: ""} }
 	if req.path == "/ws" { return ws_accept(req, greet, "you") }
 	return Response{status: 404, type: "text/plain", body: "nothing here"}
 }
 
+fn hear(port int) {
+	u := udp_open(port) or return
+	while true {
+		p := udp_recv(u, 60000) or continue
+		if p.data != "" { println("UDP ${port} ${len(p.data)}") }
+	}
+}
+
 fn main() ! {
 	http_tls(args()[0], args()[0])?
-	http_serve(8443, handle)?
+	port := parse_int(args()[1])?
+	if port == 8443 {
+		for p in [3478, 4433] { spawn(hear, p) }
+	}
+	http_serve(port, handle)?
 }

@@ -272,11 +272,13 @@ fn assemble(d Dex, m Method, line str) {
 		append(c, [0x39 | (register(m, w[1]) << 8), jump(d, m, w[2], at)]...)
 	} else if op == "move-object" {
 		append(c, 0x07 | (register(m, w[1]) << 8) | (register(m, w[2]) << 12))
-	} else if op == "invoke-direct/range" {
+	} else if op == "invoke-direct/range" || op == "invoke-virtual/range" {
 		// the first register, how many, the method
 		n := parse_int(w[2]) or 0
 		m.outs = max(m.outs, n)
-		append(c, [0x76 | (n << 8), method_at(d, w[3]), register(m, w[1])]...)
+		code := 0x76
+		if op == "invoke-virtual/range" { code = 0x74 }
+		append(c, [code | (n << 8), method_at(d, w[3]), register(m, w[1])]...)
 	} else if contains(CALLS, op) {
 		regs := map(w[1..len(w) - 1], r => register(m, r))
 		n := len(regs)

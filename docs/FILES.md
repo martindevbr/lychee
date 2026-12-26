@@ -6,14 +6,14 @@ One line per file, from the first comment of each. [ARCHITECTURE.md](ARCHITECTUR
 
 | `compiler/` | Lines | What it is |
 |---|---|---|
-| android/app | 450 | An app for Android around a page: what lychee.mod says about it, its manifest, its page and its picture, put together and signed |
+| android/app | 440 | An app for Android around a page: what lychee.mod says about it, its manifest, its page and its picture, put together and signed |
 | android/bundle | 140 | An app as an Android App Bundle (.aab), the form that Google Play takes, which makes the APKs of it |
 | android/dex | 560 | A small assembler for Android's bytecode: classes written as lines of text to the bytes of a classes.dex |
 | android/find | 120 | Finding a server in the network of the phone, for std/peer: which of its addresses has something at a port |
-| android/guest | 220 | Whom an app with std/peer (peer.lych) may speak to: the class Guard for its own connections, and Guest for the page of a server |
+| android/guest | 270 | Whom an app with std/peer (peer.lych) may speak to: the class Guard for its own connections, and Guest for the page of a server |
 | android/notes | 310 | Notifications of an app with `app allow notifications`: at once, or later with the app closed |
 | android/pack | 100 | The archive of an app: a zip whose plain files begin at round addresses, so that Android can use them where they are |
-| android/peer | 540 | Servers whose certificate a person has accepted, in an app with `app allow peers` (std/peer): what one shows, a request to it, and its page in full screen |
+| android/peer | 590 | Servers whose certificate a person has accepted, in an app with `app allow peers` (std/peer): what one shows, a request to it, and its page in full screen |
 | android/pick | 380 | What `<input type=file>` opens in an app: the choice of files that the phone has, and its camera |
 | android/save | 490 | Files that a page gives to the user, in an app with `app allow downloads`: <a download> with a data: or blob: address, and what its server sends as a file |
 | android/shell | 370 | The shell of an app: one screen with the browser view of the system, which gets its page from the APK itself |

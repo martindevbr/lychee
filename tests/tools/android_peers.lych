@@ -1,5 +1,5 @@
 // Servers whose certificate a person has accepted (std/peer), on a phone or an emulator that `adb` sees: what the app learns, whom it
-// refuses, the page of the server over its own, and a server that changes its certificate.
+// refuses, the page of the server over its own and whom it reaches, and a server that changes its certificate.
 //   lychee run tests/tools/android_peers.lych LYCHEE OUT        LYCHEE is the compiler to try; pictures go to OUT
 //
 // It needs LYCHEE_ANDROID_KEY, as tests/tools/android.lych does, and a network.
@@ -27,17 +27,20 @@ fn main() ! {
 
 	first := certificate(t, "first")?
 	certificate(t, "second")?
-	s := serve(t, server, "first")?
+	certificate(t, "other")?
+	other := serve(t, server, "other", 8444)?
+	s := serve(t, server, "first", 8443)?
 	why := ""
 	before(t, app, first) catch e { why = e }
 	proc_stop(s, 5000)
 	if why == "" {
-		again := serve(t, server, "second")?
+		again := serve(t, server, "second", 8443)?
 		after_change(t)
 		proc_stop(again, 5000)
 	}
+	proc_stop(other, 5000)
 	write_file(path_join(t.out, "peers.txt"), log())?
-	for name in ["first", "second"] { print(read_file(path_join(t.out, "${name}.txt")) or "") }
+	for name in ["first", "second", "other"] { print(read_file(path_join(t.out, "${name}.txt")) or "") }
 	if why != "" { fail why }
 	if t.failed > 0 { fail "${t.failed} failed" }
 }
@@ -49,11 +52,11 @@ fn certificate(t Trial, name str) !str {
 	return hex_encode(sha256(s.cert))
 }
 
-fn serve(t Trial, server str, name str) !Proc {
-	s := begin([full_path(server)?, full_path(path_join(t.out, "${name}.pem"))?], RunOptions{output: path_join(t.out, "${name}.txt")})?
+fn serve(t Trial, server str, name str, port int) !Proc {
+	s := begin([full_path(server)?, full_path(path_join(t.out, "${name}.pem"))?, str(port), name], RunOptions{output: path_join(t.out, "${name}.txt")})?
 	for _ in 0..30 {
 		// Nobody has accepted this one here, so any answer of TLS will do.
-		http_get("https://127.0.0.1:8443/") catch e {
+		http_get("https://127.0.0.1:${port}/") catch e {
 			if contains(e, "certificate") { break }
 		}
 		sleep(1000)
@@ -131,6 +134,14 @@ fn before(t Trial, app str, print str) ! {
 	said(t, "guest outside refused")
 	said(t, "guest app 0")
 	said(t, "guest socket hello you")
+	said(t, "guest cached first")
+	said(t, "guest stores []")
+	said(t, "guest away refused")
+	said(t, "guest far socket refused")
+	check(t, "neither a redirect nor a WebSocket reaches another server", !asked(t, "other", "/caught"), "it does")
+	said(t, "guest rtc ")
+	arrived := read_file(path_join(t.out, "first.txt")) or ""
+	println("        by WebRTC it reaches others: ${contains(arrived, "UDP 3478")}; by WebTransport: ${contains(arrived, "UDP 4433")}")
 	picture(t, "40-guest")
 	tap(t, ["Try the app"])
 	sees(t, "a question of this page to the app is one to the user", "lychee:peer")
@@ -161,6 +172,7 @@ fn before(t Trial, app str, print str) ! {
 	said(t, "kept")
 	tap(t, ["Open"])
 	said(t, "guest kept yes true")
+	said(t, "guest stores [base cache file]")
 	back()
 	said(t, "ended 0 ")
 	tap(t, ["My own back"])
@@ -185,6 +197,17 @@ fn before(t Trial, app str, print str) ! {
 	sees(t, "its page again", "The page of the server")
 }
 
+// Opens the page of a server that is new to the app, and it finds nothing.
+fn opens(t Trial, how str, name str) {
+	adb(["logcat", "-c"])
+	tap(t, [how])
+	said(t, "guest cached ${name}")
+	said(t, "guest kept undefined false")
+	said(t, "guest stores []")
+	back()
+	sees(t, "back to the app", "Open wrong")
+}
+
 // The page of the server is still open, and now the server is another one.
 fn after_change(t Trial) {
 	adb(["logcat", "-c"])
@@ -196,6 +219,11 @@ fn after_change(t Trial) {
 	said(t, "again 0 another certificate")
 	picture(t, "42-changed")
 	check(t, "the other server got no request", !asked(t, "second", ""), "it got one")
+	// The person accepts it: it gets nothing of the one before.
+	opens(t, "Accept anew", "second")
+	// Nor does a program on another port of the same computer, for which cookies are the same.
+	opens(t, "Other port", "other")
+	opens(t, "Accept anew", "second")
 	all := log()
 	check(t, "no error of the system", !crashed(all, ID), "see peers.txt")
 }

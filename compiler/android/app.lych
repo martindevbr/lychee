@@ -76,7 +76,8 @@ fn settings(program str, version str, lines_ []str) !App {
 			fail "`app ${line}` is not known; there are `app id`, `app name`, `app icon`, `app files`, `app color`, `app server`, `app link`, `app allow internet`, `app allow notifications`, `app allow downloads` and `app allow peers`"
 		}
 	}
-	if a.peers && anywhere { fail "`app allow peers` and `app allow internet` do not go together: such an app speaks to servers whose certificate a person has accepted, and to `app server`, and trusts nobody else" }
+	if a.peers && anywhere { fail "`app allow peers` and `app allow internet` do not go together: such an app speaks to servers whose certificate a person has accepted, and trusts nobody else" }
+	if a.peers && a.server != "" { fail "`app allow peers` and `app server` do not go together: the page of an accepted server could reach the server of the app too, by a WebSocket or a redirect, which the phone does not let the app refuse" }
 	version_code(a.version)?
 	return a
 }
@@ -206,7 +207,7 @@ struct Extra { name str  path str  root Tag }
 // The other files of XML, in the order of the numbers of KIND_XML.
 fn extras(a App) []Extra {
 	out := [Extra{name: "keep", path: "res/keep.xml", root: nothing_leaves()}]
-	if a.peers { append(out, Extra{name: "net", path: "res/net.xml", root: network(a)}) }
+	if a.peers { append(out, Extra{name: "net", path: "res/net.xml", root: network()}) }
 	return out
 }
 
@@ -220,18 +221,10 @@ fn nothing_leaves() Tag {
 	return Tag{name: "data-extraction-rules", inside: [Tag{name: "cloud-backup", inside: each}, Tag{name: "device-transfer", inside: each}]}
 }
 
-// Whom an app with std/peer trusts by itself: the authorities of the phone for its own server, and for all others nobody.
-// Then the browser view asks about every certificate, also about one that an authority has signed.
-fn network(a App) Tag {
-	plain_too := Attr{name: "cleartextTrafficPermitted", kind: YES_NO}
-	if starts_with(a.server, "http://") { plain_too.value = 0xFFFFFFFF }
-	all := [Tag{name: "base-config", attrs: [plain_too], inside: [Tag{name: "trust-anchors"}]}]
-	if starts_with(a.server, "https://") {
-		name := split(a.server[8..], ":")[0]
-		phone := Tag{name: "trust-anchors", inside: [Tag{name: "certificates", attrs: [plain("src", "system")]}]}
-		append(all, Tag{name: "domain-config", inside: [Tag{name: "domain", text: name}, phone]})
-	}
-	return Tag{name: "network-security-config", inside: all}
+// Whom an app with std/peer trusts by itself: nobody. Then the browser view asks about every certificate, also about one that an authority has signed.
+fn network() Tag {
+	base := Tag{name: "base-config", attrs: [Attr{name: "cleartextTrafficPermitted", kind: YES_NO}], inside: [Tag{name: "trust-anchors"}]}
+	return Tag{name: "network-security-config", inside: [base]}
 }
 
 fn file(path str) Attr {

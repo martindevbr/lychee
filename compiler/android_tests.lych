@@ -124,12 +124,13 @@ test "no permission unless lychee.mod asks" {
 	assert !contains(android.shell([], android.App{}), "Bell")
 }
 
-test "an app that speaks to accepted servers trusts no authority, except for its own server" {
+test "an app that speaks to accepted servers trusts no authority" {
 	a := android.settings("x", "", ["allow peers"])?
-	assert a.internet && android.xml(android.network(a)) != []
-	assert map(android.network(a).inside, t => t.name) == ["base-config"] && android.network(a).inside[0].inside[0].inside == []
-	own := android.network(android.settings("x", "", ["allow peers", "server https://A.b:8443"])?).inside
-	assert len(own) == 2 && own[1].inside[0].text == "a.b" && own[1].inside[1].inside[0].attrs[0].text == "system"
+	assert a.internet && android.xml(android.network()) != []
+	only := android.network().inside
+	assert map(only, t => t.name) == ["base-config"] && only[0].inside[0].inside == [] && only[0].attrs[0].value == 0
+	// The page of an accepted server could reach this one too.
+	assert contains(error_of(android.settings("x", "", ["allow peers", "server https://a.b"])) or "", "do not go together")
 	assert contains(str(android.xml(android.manifest(a)?)), "networkSecurityConfig")
 	assert contains(android.shell([], a), "Llychee/app/Guard;")
 	assert starts_with(error_of(android.settings("x", "", ["allow internet", "allow peers"])) or "", "`app allow peers` and")
