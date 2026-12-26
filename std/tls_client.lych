@@ -1,7 +1,9 @@
-// Part of std/tls on Linux: the handshake of the TLS 1.3 client (RFC 8446).
+// Part of std/tls on Linux: the handshake of the TLS 1.3 client (RFC 8446). A server that answers
+// with TLS 1.2 goes on in std/tls12.
 
 import "std/tls"
 import "std/crypto"
+import "std/tls12"
 import "std/tls13"
 import "std/tls_trust"
 import "std/x509"
@@ -27,12 +29,24 @@ fn __tls_message(t TlsState, sock int) ![]byte {
 		if r == -3 { fail "the server sent an invalid message" }
 		if r <= 0 { fail "connection closed during the handshake" }
 		data := __tls_take(t, kind) catch e { fail "the server sent an invalid message" }
-		if kind[0] == 20 { continue }
+		if kind[0] == 20 {
+			t.ccs = true
+			if t.wants_ccs { return [] }
+			// In TLS 1.2 it changes the keys, and has its one place.
+			if t.old { __tls_bad(t, 10, "the server sent an unexpected message")? }
+			continue
+		}
+		// Old servers warn that they do not know the name, and go on (RFC 6066, section 3).
+		if kind[0] == 21 && len(data) == 2 && data[0] == 1 && data[1] == 112 && !t.warned {
+			t.warned = true
+			continue
+		}
 		if kind[0] == 21 {
 			if len(data) >= 2 && (data[1] == 40 || data[1] == 70 || data[1] == 71) { fail "no TLS version or cipher in common" }
 			if len(data) >= 2 { fail "the server sent alert ${data[1]}" }
 			fail "the server sent an alert"
 		}
+		if t.wants_ccs { __tls_bad(t, 10, "the server sent an unexpected message")? }
 		if kind[0] != 22 || len(data) == 0 { __tls_bad(t, 10, "the server sent an invalid message")? }
 		append(t.hs, data...)
 	}
@@ -51,8 +65,8 @@ fn __tls_hello(t TlsState, random []byte, sid []byte, pub []byte, more []byte) [
 	append(b, random...)
 	append(b, byte(len(sid)))
 	append(b, sid...)
-	// Two ciphers, then the only compression, none.
-	for v in [4, 0x1303, 0x1301, 0x0100] { __tls_put(b, v, 2) }
+	// Two ciphers of TLS 1.3 and six of 1.2, then the only compression, none.
+	for v in [16, 0x1303, 0x1301, 0xc02b, 0xc02f, 0xc02c, 0xc030, 0xcca9, 0xcca8, 0x0100] { __tls_put(b, v, 2) }
 	ext := []
 	if len(__ip4_bytes(host)) != 4 && find(host, ":") < 0 {
 		for v in [0, len(host) + 5, len(host) + 3] { __tls_put(ext, v, 2) }
@@ -60,17 +74,21 @@ fn __tls_hello(t TlsState, random []byte, sid []byte, pub []byte, more []byte) [
 		__tls_put(ext, len(host), 2)
 		__pushs(ext, host)
 	}
-	// supported_groups: X25519, P-256.
-	for v in [0x000a, 6, 4, 0x001d, 0x0017] { __tls_put(ext, v, 2) }
+	// supported_groups: X25519, P-256, P-384.
+	for v in [0x000a, 8, 6, 0x001d, 0x0017, 0x0018] { __tls_put(ext, v, 2) }
 	// signature_algorithms.
 	sigs := [0x0403, 0x0503, 0x0804, 0x0805, 0x0806, 0x0401, 0x0501, 0x0601]
 	for v in [0x000d, len(sigs) * 2 + 2, len(sigs) * 2] { __tls_put(ext, v, 2) }
 	for v in sigs { __tls_put(ext, v, 2) }
-	// supported_versions: TLS 1.3 only.
+	// supported_versions: TLS 1.3, then 1.2.
 	__tls_put(ext, 0x002b, 2)
-	__tls_put(ext, 3, 2)
-	append(ext, 2)
+	__tls_put(ext, 5, 2)
+	append(ext, 4)
 	__tls_put(ext, 0x0304, 2)
+	__tls_put(ext, 0x0303, 2)
+	// For TLS 1.2: points uncompressed, the extended master secret, secure renegotiation.
+	for v in [0x000b, 2, 0x0100, 0x0017, 0, 0xff01, 1] { __tls_put(ext, v, 2) }
+	append(ext, 0)
 	// key_share.
 	n := len(pub)
 	for v in [0x0033, n + 6, n + 4, group, n] { __tls_put(ext, v, 2) }
@@ -122,8 +140,8 @@ fn __tls_server_hello(t TlsState, m []byte, sid []byte) ![]byte {
 	retry := __tls_is_retry(m)
 	at := 39 + m[38]
 	if at + 3 > len(m) { __tls_bad(t, 50, bad)? }
-	// An older version answers with other extensions, or none: say so before anything else.
-	old := "no TLS version or cipher in common (the server does not offer TLS 1.3)"
+	// Only after a HelloRetryRequest: an older version answers with other extensions, or none.
+	old := "no TLS version or cipher in common (the server began with TLS 1.3 and went on without it)"
 	if at + 3 == len(m) || !__tls_has_version(m, at + 5) { __tls_bad(t, 70, old)? }
 	allowed := [43, 51]
 	if retry { append(allowed, 44) }
@@ -142,8 +160,8 @@ fn __tls_server_hello(t TlsState, m []byte, sid []byte) ![]byte {
 		if k >= 0 {
 			// It must ask for a group that was offered and that it has no key for.
 			if __u16(m, k - 2) != 2 { __tls_bad(t, 50, bad)? }
-			if __u16(m, k) != 0x0017 { __tls_bad(t, 47, "no key exchange in common (the server asks for another group)")? }
-			t.group = 0x0017
+			if __u16(m, k) != 0x0017 && __u16(m, k) != 0x0018 { __tls_bad(t, 47, "no key exchange in common (the server asks for another group)")? }
+			t.group = __u16(m, k)
 		} else if cookie < 0 {
 			__tls_bad(t, 47, bad)?
 		}
@@ -153,10 +171,53 @@ fn __tls_server_hello(t TlsState, m []byte, sid []byte) ![]byte {
 		return m[cookie - 4..cookie + n]
 	}
 	if k < 0 { __tls_bad(t, 109, "no key exchange in common")? }
-	size := 32
-	if t.group == 0x0017 { size = 65 }
+	size := __tls_key_size(t.group)
 	if __u16(m, k - 2) != size + 4 || __u16(m, k) != t.group || __u16(m, k + 2) != size { __tls_bad(t, 47, "no key exchange in common")? }
 	return m[k + 4..k + 4 + size]
+}
+
+// The length of a public key of a group: X25519, P-256, P-384; 0 for any other.
+fn __tls_key_size(group int) int {
+	if group == 0x001d { return 32 }
+	if group == 0x0017 { return 65 }
+	if group == 0x0018 { return 97 }
+	return 0
+}
+
+// Checks the protocol (ALPN) that the server chose, whose extension is at m[at..].
+fn __tls_protocol(t TlsState, m []byte, at int) ! {
+	a := len(t.alpn)
+	if __u16(m, at - 2) != a + 3 || __u16(m, at) != a + 1 || m[at + 2] != a || __as_str(m[at + 3..at + 3 + a]) != t.alpn { __tls_bad(t, 47, "the server sent an invalid message")? }
+}
+
+// Reads the list of certificates at m[at..], its length first, and checks that they lead from the
+// host to an authority. In TLS 1.3 each has extensions, which have to be none.
+fn __tls_certificates(t TlsState, m []byte, at int, extensions bool) ![]X509Cert {
+	bad := "the server sent an invalid message"
+	if at + 3 > len(m) || at + 3 + ((m[at] << 16) | (m[at + 1] << 8) | m[at + 2]) != len(m) { __tls_bad(t, 50, bad)? }
+	chain := []
+	at += 3
+	while at < len(m) {
+		if at + 3 > len(m) || len(chain) == 16 { __tls_bad(t, 50, bad)? }
+		n := (m[at] << 16) | (m[at + 1] << 8) | m[at + 2]
+		at += 3
+		end := at + n
+		if extensions { end += 2 }
+		if end > len(m) { __tls_bad(t, 50, bad)? }
+		t.alert = 42
+		c := x509_parse(m[at..at + n]) catch e { fail "the server sent a certificate that cannot be read" }
+		append(chain, c)
+		if extensions && __u16(m, at + n) != 0 { __tls_bad(t, 110, bad)? }
+		at = end
+	}
+	t.alert = 46
+	own := __tls_own(t.host)
+	roots := __tls_trusted()
+	if own != "" { roots = __tls_own_roots(own) }
+	x509_verify(chain, roots, t.host, unix_time())?
+	t.cert = chain[0].der
+	t.alert = 0
+	return chain
 }
 
 // Whether supported_versions is among the extensions from at on.
@@ -212,6 +273,10 @@ fn __tls_handshake(t TlsState, sock int) ! {
 		sh = __tls_message(t, sock)?
 		if __tls_is_retry(sh) { __tls_bad(t, 10, "the server sent an unexpected message")? }
 	}
+	if !retried && __tls12_is(sh) {
+		__tls12_handshake(t, sock, tr, random, sid, sh)?
+		return
+	}
 	skey := __tls_server_hello(t, sh, sid)?
 	// Keys change here, and a message may not go on across that.
 	if len(t.hs) != 0 { __tls_bad(t, 10, "the server sent an invalid message")? }
@@ -241,38 +306,14 @@ fn __tls_handshake(t TlsState, sock int) ! {
 			allowed := [0, 10]
 			if t.alpn != "" { append(allowed, 16) }
 			x := __tls_extensions(t, m, 4, allowed)?
-			if len(x) == 3 && x[2] >= 0 {
-				at := x[2]
-				a := len(t.alpn)
-				if __u16(m, at - 2) != a + 3 || __u16(m, at) != a + 1 || m[at + 2] != a || __as_str(m[at + 3..at + 3 + a]) != t.alpn { __tls_bad(t, 47, bad)? }
-			}
+			if len(x) == 3 && x[2] >= 0 { __tls_protocol(t, m, x[2])? }
 		} else if kind == 13 && last == 8 {
 			if len(m) < 7 || m[4] != 0 || 7 + __u16(m, 5) != len(m) { __tls_bad(t, 50, bad)? }
 			requested = true
 		} else if kind == 11 && (last == 8 || last == 13) {
 			// Certificate: an empty context, then entries of certificate and extensions.
-			if len(m) < 8 || m[4] != 0 || 8 + ((m[5] << 16) | (m[6] << 8) | m[7]) != len(m) { __tls_bad(t, 50, bad)? }
-			at := 8
-			while at < len(m) {
-				if at + 3 > len(m) || len(chain) == 16 { __tls_bad(t, 50, bad)? }
-				n := (m[at] << 16) | (m[at + 1] << 8) | m[at + 2]
-				at += 3
-				if at + n + 2 > len(m) { __tls_bad(t, 50, bad)? }
-				t.alert = 42
-				c := x509_parse(m[at..at + n]) catch e { fail "the server sent a certificate that cannot be read" }
-				append(chain, c)
-				at += n
-				// No extension for certificates was asked for.
-				if __u16(m, at) != 0 { __tls_bad(t, 110, bad)? }
-				at += 2
-			}
-			t.alert = 46
-			own := __tls_own(t.host)
-			roots := __tls_trusted()
-			if own != "" { roots = __tls_own_roots(own) }
-			x509_verify(chain, roots, t.host, unix_time())?
-			t.cert = chain[0].der
-			t.alert = 0
+			if len(m) < 8 || m[4] != 0 { __tls_bad(t, 50, bad)? }
+			chain = __tls_certificates(t, m, 5, true)?
 		} else if kind == 15 && last == 11 {
 			if len(m) < 8 || 8 + __u16(m, 6) != len(m) { __tls_bad(t, 50, bad)? }
 			if !__tls_check_cv(chain[0], __u16(m, 4), m[8..], tr) { __tls_bad(t, 51, "the server's signature does not match its certificate")? }

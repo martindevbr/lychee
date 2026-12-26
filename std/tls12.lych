@@ -1,0 +1,241 @@
+// Part of std/tls on Linux: the client for servers that know no TLS 1.3, by TLS 1.2 (RFC 5246).
+//
+// Only what is still sound of it: a new key exchange for every connection (ECDHE) and ciphers that
+// authenticate (AES-GCM, ChaCha20-Poly1305; RFC 5289 and 7905), signed with SHA-256 or longer. No
+// RSA key exchange, no CBC, no compression, no renegotiation, no sessions to resume. The server has
+// to know secure renegotiation (RFC 5746), or somebody may have spoken before us on the same
+// connection. The extended master secret (RFC 7627) is used when the server knows it. It is not
+// asked for: what it prevents needs resumed sessions or renegotiation, and old servers lack it.
+
+import "std/crypto"
+import "std/tls13"
+import "std/tls_client"
+import "std/x509"
+
+// Whether a ServerHello is one of TLS 1.2 or older: no supported_versions in it.
+fn __tls12_is(m []byte) bool {
+	if len(m) < 42 || m[0] != 2 { return false }
+	at := 39 + m[38]
+	return at + 3 == len(m) || (at + 5 <= len(m) && !__tls_has_version(m, at + 5))
+}
+
+// ---- key schedule (RFC 5246, section 5) ----
+
+fn __tls12_hash(t TlsState, data []byte) []byte {
+	if t.suite == 0xc02c || t.suite == 0xc030 { return sha384(data) }
+	return sha256(data)
+}
+
+fn __tls12_hmac(t TlsState, key []byte, data []byte) []byte {
+	if t.suite == 0xc02c || t.suite == 0xc030 { return hmac_sha384(key, data) }
+	return hmac_sha256(key, data)
+}
+
+// n bytes of the PRF.
+fn __tls12_prf(t TlsState, secret []byte, label str, seed []byte, n int) []byte {
+	from := __cr_cat(bytes(label), seed)
+	out := []
+	a := from
+	while len(out) < n {
+		a = __tls12_hmac(t, secret, a)
+		append(out, __tls12_hmac(t, secret, __cr_cat(a, from))...)
+	}
+	return out[..n]
+}
+
+// ---- records (RFC 5246, 6.2.3.3) ----
+
+// Sends one encrypted record of a type.
+fn __tls12_write(t TlsState, sock int, kind int, data []byte) bool {
+	rec := []
+	append(rec, byte(kind))
+	__tls_put(rec, 0x0303, 2)
+	aes := __ts_aes(t.suite)
+	n := len(data) + 16
+	if aes { n += 8 }
+	__tls_put(rec, n, 2)
+	if aes { __tls_put(rec, t.wseq, 8) }
+	nonce := __ts_nonce12(t.wiv, t.wseq, aes)
+	aad := __ts_aad12(t.wseq, kind, len(data))
+	t.wseq += 1
+	if g := t.wg {
+		append(rec, __gcm_seal(g, nonce, aad, data)...)
+	} else {
+		append(rec, chacha20_poly1305_seal(t.wkey, nonce, aad, data)...)
+	}
+	return __send_raw(sock, __buf(__addr(rec)), len(rec))
+}
+
+// Decrypts the record of n bytes at t.enc[at..] in place; the rest is as in __tls_unseal.
+fn __tls12_unseal(t TlsState, kind []int, at int, n int) !int {
+	aes := __ts_aes(t.suite)
+	skip := 0
+	if aes { skip = 8 }
+	t.alert = 20
+	if n < skip + 16 { fail "message too short" }
+	size := n - skip - 16
+	if size > 16384 { __tls_bad(t, 22, "record too long")? }
+	nonce := __ts_nonce12(t.riv, t.rseq, aes)
+	// The nonce of AES-GCM is the server's choice and stands in the record.
+	if aes { nonce = __cr_cat(t.riv, t.enc[at + 5..at + 13]) }
+	aad := __ts_aad12(t.rseq, kind[0], size)
+	t.rseq += 1
+	kind[1] = at + skip
+	if !__tls_aead_open(t.rg, t.rkey, nonce, __cr_p(aad), 13, __buf(__addr(t.enc)) + at + 5 + skip, size) { fail "message authentication failed" }
+	t.alert = 0
+	return size
+}
+
+// ---- handshake ----
+
+// Checks the ServerHello and sets t.suite. True when both sides make the extended master secret.
+fn __tls12_server_hello(t TlsState, m []byte, sid []byte) !bool {
+	bad := "the server sent an invalid message"
+	if __u16(m, 4) != 0x0303 { __tls_bad(t, 70, "no TLS version or cipher in common (the server offers only TLS 1.1 or older)")? }
+	// A server that knows TLS 1.3 marks its random when it answers with less (RFC 8446, 4.1.3): since
+	// 1.3 was offered, somebody on the way has changed the offer.
+	if __as_str(m[30..37]) == "DOWNGRD" && m[37] <= 1 { __tls_bad(t, 47, "somebody on the way asked the server for an older TLS version")? }
+	at := 39 + m[38]
+	if m[38] > 32 { __tls_bad(t, 50, bad)? }
+	// Our session id back would be a session to resume, and there is none.
+	if m[39..at] == sid || m[at + 2] != 0 { __tls_bad(t, 47, bad)? }
+	suite := __u16(m, at)
+	if !contains([0xc02b, 0xc02f, 0xc02c, 0xc030, 0xcca9, 0xcca8], suite) { __tls_bad(t, 47, "no TLS version or cipher in common")? }
+	t.suite = suite
+	// Renegotiation info, extended master secret, point formats, server name, protocol.
+	allowed := [0xff01, 23, 11, 0]
+	if t.alpn != "" { append(allowed, 16) }
+	x := make([]int, 5, -1)
+	if at + 3 < len(m) { x = __tls_extensions(t, m, at + 3, allowed)? }
+	if x[0] < 0 { __tls_bad(t, 40, "the server does not know secure renegotiation (RFC 5746), which TLS 1.2 needs to be safe")? }
+	if __u16(m, x[0] - 2) != 1 || m[x[0]] != 0 { __tls_bad(t, 40, bad)? }
+	if x[1] >= 0 && __u16(m, x[1] - 2) != 0 { __tls_bad(t, 50, bad)? }
+	if x[2] >= 0 {
+		n := __u16(m, x[2] - 2)
+		if n < 2 || m[x[2]] != n - 1 { __tls_bad(t, 50, bad)? }
+		// Points come uncompressed.
+		if !contains(m[x[2] + 1..x[2] + n], byte(0)) { __tls_bad(t, 47, bad)? }
+	}
+	if x[3] >= 0 && __u16(m, x[3] - 2) != 0 { __tls_bad(t, 50, bad)? }
+	if len(x) == 5 && x[4] >= 0 { __tls_protocol(t, m, x[4])? }
+	return x[1] >= 0
+}
+
+// Whether the key of the certificate made a signature. The curve is not bound to the hash here, and
+// PKCS #1 v1.5 still counts (RFC 8446, 4.2.3).
+fn __tls12_signed(leaf X509Cert, alg int, sig []byte, content []byte) bool {
+	hash := ""
+	if contains([0x0403, 0x0804, 0x0401], alg) { hash = "sha256" }
+	if contains([0x0503, 0x0805, 0x0501], alg) { hash = "sha384" }
+	if contains([0x0806, 0x0601], alg) { hash = "sha512" }
+	if hash == "" { return false }
+	digest := __hash_by(hash, content)
+	if leaf.key_alg == "rsa" {
+		if alg >> 8 == 8 { return rsa_pss_verify(leaf.key, leaf.key_e, hash, digest, sig) }
+		return alg & 255 == 1 && rsa_verify(leaf.key, leaf.key_e, hash, digest, sig)
+	}
+	return alg & 255 == 3 && ecdsa_verify(leaf.key_alg, leaf.key, digest, sig)
+}
+
+// Checks a ServerKeyExchange, sets t.group and gives the server's key for it. randoms is the
+// client's random, then the server's.
+fn __tls12_key(t TlsState, m []byte, leaf X509Cert, randoms []byte) ![]byte {
+	bad := "the server sent an invalid message"
+	// A named curve (3), its number, and a point with its length.
+	if len(m) < 8 { __tls_bad(t, 50, bad)? }
+	group := __u16(m, 5)
+	size := __tls_key_size(group)
+	if m[4] != 3 || size == 0 { __tls_bad(t, 47, "no key exchange in common")? }
+	at := 8 + size
+	if m[7] != size || at + 4 > len(m) || at + 4 + __u16(m, at + 2) != len(m) { __tls_bad(t, 50, bad)? }
+	if !__tls12_signed(leaf, __u16(m, at), m[at + 4..], __cr_cat(randoms, m[4..at])) { __tls_bad(t, 51, "the server's signature does not match its certificate")? }
+	t.group = group
+	return m[8..at]
+}
+
+// The next record has to be the server's change_cipher_spec, between two messages.
+fn __tls12_change(t TlsState, sock int) ! {
+	if len(t.hs) != 0 { __tls_bad(t, 10, "the server sent an unexpected message")? }
+	// The only place where __tls_message takes one, and nothing else.
+	t.wants_ccs = true
+	__tls_message(t, sock)?
+	t.wants_ccs = false
+}
+
+// The handshake from the ServerHello m on. tr is the ClientHello, with its random and session id.
+fn __tls12_handshake(t TlsState, sock int, tr []byte, random []byte, sid []byte, m []byte) ! {
+	t.old = true
+	bad := "the server sent an invalid message"
+	broken := "connection failed during the handshake"
+	if t.ccs { __tls_bad(t, 10, "the server sent an unexpected message")? }
+	extended := __tls12_server_hello(t, m, sid)?
+	append(tr, m...)
+	theirs := m[6..38]
+	var leaf ?X509Cert = none
+	var key []byte = []
+	requested := false
+	// Certificate, ServerKeyExchange, CertificateRequest (which may be missing), ServerHelloDone.
+	last := 2
+	while last != 14 {
+		m = __tls_message(t, sock)?
+		kind := m[0]
+		if kind == 11 && last == 2 {
+			chain := __tls_certificates(t, m, 4, false)?
+			ecdsa := t.suite == 0xc02b || t.suite == 0xc02c || t.suite == 0xcca9
+			if ecdsa == (chain[0].key_alg == "rsa") { __tls_bad(t, 47, "the server's certificate does not fit the cipher")? }
+			leaf = chain[0]
+		} else if kind == 12 && last == 11 {
+			if c := leaf { key = __tls12_key(t, m, c, __cr_cat(random, theirs))? }
+		} else if kind == 13 && last == 12 {
+			// What it asks for does not matter: there is no certificate to give.
+			requested = true
+		} else if kind == 14 && (last == 12 || last == 13) {
+			if len(m) != 4 || len(t.hs) != 0 { __tls_bad(t, 50, bad)? }
+		} else {
+			__tls_bad(t, 10, "the server sent an unexpected message")?
+		}
+		append(tr, m...)
+		last = kind
+	}
+	pair := __tls_pair(t.group)
+	shared := __tls_shared(t.group, pair[0], key)
+	if len(shared) == 0 { __tls_bad(t, 47, "the server sent an invalid key")? }
+	var flight []byte = []
+	// No client certificate: an empty list.
+	if requested { flight = [11, 0, 0, 3, 0, 0, 0] }
+	append(flight, __ts_message(16, __cr_cat([byte(len(pair[1]))], pair[1]))...)
+	append(tr, flight...)
+	var master []byte = []
+	if extended {
+		master = __tls12_prf(t, shared, "extended master secret", __tls12_hash(t, tr), 48)
+	} else {
+		master = __tls12_prf(t, shared, "master secret", __cr_cat(random, theirs), 48)
+	}
+	__fill(__cr_p(shared), len(shared), 0)
+	size := __ts_key_size(t.suite)
+	salt := 12
+	if __ts_aes(t.suite) { salt = 4 }
+	block := __tls12_prf(t, master, "key expansion", __cr_cat(theirs, random), 2 * (size + salt))
+	ivs := block[2 * size..]
+	// change_cipher_spec goes with the messages before it.
+	var rec []byte = [22, 3, 3]
+	__tls_put(rec, len(flight), 2)
+	append(rec, flight...)
+	var change []byte = [20, 3, 3, 0, 1, 1]
+	append(rec, change...)
+	if !__send_raw(sock, __buf(__addr(rec)), len(rec)) { fail broken }
+	__tls_install(t, block[..size], ivs[..salt], true)
+	mine := __ts_message(20, __tls12_prf(t, master, "client finished", __tls12_hash(t, tr), 12))
+	append(tr, mine...)
+	if !__tls_write(t, sock, 22, mine) { fail broken }
+	__tls12_change(t, sock)?
+	__tls_install(t, block[size..2 * size], ivs[salt..], false)
+	m = __tls_message(t, sock)?
+	want := __tls12_prf(t, master, "server finished", __tls12_hash(t, tr), 12)
+	if m[0] != 20 { __tls_bad(t, 10, "the server sent an unexpected message")? }
+	if len(m) != 16 || !__cr_same(m[4..], want) { __tls_bad(t, 51, "the server's Finished message is wrong")? }
+	if len(t.hs) != 0 { __tls_bad(t, 10, bad)? }
+	__fill(__cr_p(master), len(master), 0)
+	__fill(__cr_p(block), len(block), 0)
+	t.done = true
+}
