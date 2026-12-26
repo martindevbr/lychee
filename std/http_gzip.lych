@@ -200,7 +200,9 @@ fn __hc_unpacks(headers map[str]str) bool {
 
 // The answer as the server had it before it packed it, 100 MB at most.
 fn __hc_unpack(c HttpConn, r Response) ! {
-	how := lower(r.headers["content-encoding"] or "")
+	how := r.headers["content-encoding"] or ""
+	if how == "" { return }
+	how = lower(how)
 	if (how != "gzip" && how != "x-gzip") || r.body == "" { return }
 	r.body = __inf_all(2, r.body, 0) catch e {
 		__hc_close(c)
