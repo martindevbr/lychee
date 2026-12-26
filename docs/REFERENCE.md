@@ -757,7 +757,7 @@ sleep(ms int)
 random(n int) int             0 to n-1, not for cryptography
 floor(x) ceil(x) round(x)     float to int
 fmt(x float, decimals int) str
-repeat(s str, n int) str      pad_left(s, width) str      pad_right(s, width) str
+repeat(s str, n int) str      pad_left(s, width) str      pad_right(s, width) str      pad_left(s, width, "0") with another character
 live_objects() int            heap objects alive now
 ```
 

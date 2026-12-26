@@ -79,7 +79,7 @@ is_digits(s)   is_digit is_letter is_space (c byte)   min max abs sqrt   sum min
 append(xs, v)  append(xs, ys...)  remove(xs, i)  pop(xs)  reverse(xs)  swap(xs, i, j)  sort_ints(xs)  sort_strs(xs)
 sort_by(xs, x => x.key)  sort(xs, (a, b) => a < b)   map(xs, f) filter any all  fold(xs, init, (acc, x) => ...)
 make([]T, n, value)  make(map[K]V)  contains(xs, v)  bisect(sorted, v)   keys(m)  delete(m, k)
-split(s, sep) join(xs, sep) trim lower upper  replace(s, old, new) repeat(s, n) pad_left(s, width) pad_right
+split(s, sep) join(xs, sep) trim lower upper  replace(s, old, new) repeat(s, n) pad_left(s, width, "0") pad_right
 contains starts_with ends_with (s, part)  find(s, part) int, -1 if absent  find_from(s, part, start) find_last   bytes(s) []byte
 time_ms() unix_time() sleep(ms)   run(["git", "log"]) !RunResult   (.code .out .err)
 ```
@@ -242,7 +242,7 @@ Paths are written with `/` on every system. A name from outside: `path_name(x)`,
 
 ### std/args
 
-`import "std/args"`, options of a command-line tool as a struct: `struct Opts { files []str  out ?str  verbose bool }`, `o := args_as[Opts]("wc FILES... [--out FILE] [-v|--verbose]")`. Commands as an enum: `enum Cmd { Add(str) List Done(int) }`, `match args_as[Cmd]("todo add TEXT | todo list | todo done N") {...}`. `--help` prints the usage; wrong arguments print what is wrong and end the program with code 2.
+`import "std/args"`, options of a command-line tool as a struct: `struct Opts { files []str  out ?str  verbose bool }`, `o := args_as[Opts]("wc FILES... [--out FILE] [-v|--verbose]")`. Commands as an enum: `enum Cmd { Add(str) List Done(int) }`, `match args_as[Cmd]("todo add TEXT | todo list | todo done N") {...}`. Options may stand before the command. `--help` prints the usage; wrong arguments print what is wrong and end the program with code 2.
 
 ### std/compress
 

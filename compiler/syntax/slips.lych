@@ -30,7 +30,7 @@ fn slips(src str, diags []Diag) {
 			continue
 		}
 		if s.k < 0 { continue }
-		if _or_block(s) || _typed_none(s) || _ternary(s) || _if_value(s) || _comprehension(s) || _default(s) || _receiver(s) || _range(s) || _dots(s) || _python(s) { continue }
+		if _or_block(s) || _typed_none(s) || _typed(s) || _ternary(s) || _if_value(s) || _comprehension(s) || _default(s) || _receiver(s) || _range(s) || _dots(s) || _python(s) { continue }
 	}
 }
 
@@ -171,13 +171,26 @@ fn _or_block(s _Slip) bool {
 	return _say(s, "", "write `or ${text}`, without the braces", [])
 }
 
+// `n ?int = none`, a variable with its type but without `var`.
+fn _typed(s _Slip) bool {
+	first := s.k
+	while first > 0 && s.toks[first - 1].line == s.d.line && s.toks[first - 1].kind != TK_NL && !is(s.toks[first - 1], "{") && !is(s.toks[first - 1], ";") { first -= 1 }
+	at := first + 1
+	if !ends_with(s.d.msg, "after statement") || _name(s, first) == "" || at >= len(s.toks) || is(s.toks[at], "=") { return false }
+	eq := _until(s, at, t => is(t, "=") || is(t, ":="))
+	if !_sym(s, eq, "=") || !all(s.toks[at..eq], t => t.kind == TK_IDENT || is(t, "?") || is(t, "[") || is(t, "]") || is(t, ".")) { return false }
+	text := _text(s, first, eq + 1)
+	if text == "" { return false }
+	return _say(s, "a variable with its type starts with `var`", "write `var ${text} ...`", [Edit{line: s.d.line, col: s.toks[first].col, size: 0, text: "var "}])
+}
+
 // `x := ?int(none)`: the type stands after the name.
 fn _typed_none(s _Slip) bool {
 	if !_sym(s, s.k, "?") || s.k < 2 || !is(s.toks[s.k - 1], ":=") || _name(s, s.k - 2) == "" { return false }
 	end := _until(s, s.k + 1, t => is(t, "(") || is(t, "{") || is(t, "="))
 	type := _text(s, s.k, end)
 	if type == "" { return false }
-	return _say(s, "", "write `${_name(s, s.k - 2)} ${type} = none`", [])
+	return _say(s, "", "write `var ${_name(s, s.k - 2)} ${type} = none`", [])
 }
 
 // The first token of the value that ends before token q: it stands behind what assigns, an open bracket, a comma or a word.

@@ -214,6 +214,10 @@ test "one mistake in the syntax does not hide the other errors" {
 	]
 }
 
+test "a variable with a type but without var" {
+	assert _all("fn main() {\n\tn ?int = none\n\tm int := 2\n\tk := ?int(none)\n\tif true { s str = \"a\" }\n}\n")? == "2 E001 a variable with its type starts with `var` | write `var n ?int = ...`\n3 E001 unexpected 'int' after statement | put each statement on its own line\n4 E001 expected an expression, found '?' | write `var k ?int = none`\n5 E001 a variable with its type starts with `var` | write `var s str = ...`"
+}
+
 test "what follows from an error of syntax is not one more" {
 	assert _all("fn main() {\n\tx := 1\n\tmatch x {\n\t\tcase 1: println(1)\n\t}\n}\n")? == "4 E001 an arm has no `case` | write `1 | 2 { ... }`, without `case` and `:`; the catch-all arm is `else { ... }`"
 	assert !contains(_all("fn main() {\n\tprintln(true ? 1 : 2)\n}\n")?, "E020")
