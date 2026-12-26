@@ -121,9 +121,20 @@ Reading and checking the library took more than half of a small build. So `compi
 
 One set of bodies is for Windows, one for Linux (ARM64 takes it as well) and one for WebAssembly; equal bodies are there once. The source of the library is kept in a shorter form (`load/squeeze.lych`), so the compiler grows by 8 %.
 
-The source is read instead for a chip, with `LYCHEE_STD` and `LYCHEE_CHECK=all`, for a file that a mode changes (`load.changed`), in the modes for profiles, recordings and C libraries, and by the language server, which keeps its parses. `compiler/prepared_tests.lych` compares both ways, function by function, for the whole library.
+The source is read instead for a chip, with `LYCHEE_STD` and `LYCHEE_CHECK=all`, for a file that a mode changes (`load.changed`), and in the modes for profiles, recordings and C libraries. The language server uses the data too, and unpacks the source of a file only when a query asks for its text. `compiler/prepared_tests.lych` compares both ways, function by function, for the whole library.
 
 **The data is never stale.** It comes from the parser and the checker of the compiler that runs, and is right only for a compiler with the same ones. It carries a fingerprint of `compiler/` `syntax`, `check`, `tree`, `load` and `paths`, and a compiler whose own differs from that of the sources it compiles puts only the fingerprint there. After a change there `tools/build.lych --quick` therefore gives a compiler that works and takes longer to start; the whole build, or `--quick` a second time, gives the data back. Making it takes a second in each build of the compiler.
+
+## Loops that were compared already
+
+Each loop that gets a form for vectors is run against the form as written (`proof`), which was a third of the time of a larger build. Most of these loops are in the library, and after the passes a function of the library is mostly the same to the instruction in every program. So `compiler/opt/known.dat`, empty in the repository too, gets the names of the comparisons that found nothing wrong when the compiler was built (`compiler/proved`): those of its own loops and those of the whole library, about 210, 16 bytes each.
+
+- **A name is the start of the SHA-256 of all that a comparison reads** (`proof/form.lych`): both forms of the function and the loops, as bytes. A comparison works on what it reads back from these bytes and on nothing else, so the same name means the same answer. Numbers that only mean something in one program (places, messages, functions, static data) are counted anew in the order in which they come.
+- **A loop without a name there is compared as before**: those of the program, and functions of the library that came out otherwise, for example because something else was copied into them.
+- **A fingerprint of `proof` and `ir`** guards the table like that of the library above: after a change there the compiler gets an empty one, says so, and has it again after the next build. `known_from.dat` holds the fingerprint once more, and a table that does not begin with the same one counts as empty when a compiler starts to use it.
+- `LYCHEE_OPT=+proof` compares every loop and does not look at the table.
+
+A build of the compiler compiles the library once more for this, about half a second.
 
 ## The language server
 

@@ -96,11 +96,7 @@ fn apart(c Ck, out tree.TProg) {
 			while a.more {
 				a.more = false
 				_turn(a, t, out.funcs[i], false)
-				k := 0
-				while k < len(a.order) {
-					_function(a, a.order[k])
-					k += 1
-				}
+				_round(a)
 			}
 		}
 		again = a.inner && a.put
@@ -438,6 +434,7 @@ fn _base(n str) str {
 }
 
 fn _flow_call(a Apart, name str, args []tree.TE, e tree.TE) Flow {
+	if as_filter := sift_plain(name) { return _flow_call(a, as_filter, args[..2], e) }
 	vs := _all_flows(a, args)
 	i := a.index[name] or -1
 	base := _base(name)

@@ -99,3 +99,11 @@ fn __app_frame(p __AppPage, title str, view fn() Html) Html {
 		<main>${when(p.changing, __app_change_form(p)) or view()}</main>
 		<div class='app-say' role='alert'>${lost}${when(p.said != "", html("<p>${p.said}<button class='quiet' aria-label=${close} onclick=${() => { p.said = "" }}>×</button></p>"))}</div>")
 }
+
+// A list with lines between its rows, `html("<li>...</li>")`, or this text when there is none; `when(s.asked, "Nothing found.")`
+// says nothing before the first answer.
+//	${app_rows(map(s.notes, n => row(api, n)), "Nothing here yet.")}
+fn app_rows(rows []Html, empty ?str) Html {
+	if len(rows) > 0 { return html("<ul class='rows'>${rows}</ul>") }
+	return html("${given(empty, t => html("<p class='card'>${t}</p>"))}")
+}

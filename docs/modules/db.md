@@ -39,6 +39,8 @@ for line in db_check(db) { println(line) }      // page 47 is used twice, the se
 
 **Version 0.26.0** could damage a database when several threads shared it, one of them wrote inside `db_snapshot` after another had written, and the program went on after the runtime error that this gives, as a server does. `db_check` finds pages that are lost, used twice or wrongly free, and rows that an index lacks. It cannot find a commit that was lost with a whole and sound older state in its place. A damaged file is repaired by copying: read what can be read, with `db_scan` and `db_select`, into a new database.
 
+For a test, `db := db_for_test()?` opens a new, empty database in a directory of its own. `lychee test` closes and deletes it when all tests have run, whether they passed or failed. It stays, in the directory of the system for temporary files, when the program ends before that, with a runtime error or `exit`, and in a program that is no test.
+
 ## Keys and values
 
 ```
@@ -116,7 +118,7 @@ db_select_as[T](db Db, q Query) ![]T                the rows of a query as struc
 db_row_as[T](db Db, table str, id int) !?T          one row as a struct, or none
 ```
 
-`db_insert` and `db_update` also take a struct whose fields are int, float, bool, byte or str, or optionals of these (`?int`): each field becomes a row field, numbers and bools as their text, and a `none` field is left out. With a struct, `db_update` writes every field that is not `none`, zero values and empty texts included: to change only some fields, pass a map of them, or read the row with `db_row_as` first. `db_select_as` and `db_row_as` read rows back by field name, numbers and bools from their text; a field the row lacks is zero, or `none` for an optional, and text that is not a number fails with the field's name. In a program with std/decimal a `Decimal` can be a field too, and is kept exactly. Other field types are a compile error; store a list as `json_encode(list)` in a str field.
+`db_insert` and `db_update` also take a struct whose fields are int, float, bool, byte, str or an enum without values, or optionals of these (`?int`): each field becomes a row field, numbers and bools as their text, an enum as the name of its variant (`where: "status", eq: "${Asked}"`), and a `none` field is left out. With a struct, `db_update` writes every field that is not `none`, zero values and empty texts included: to change only some fields, pass a map of them, or read the row with `db_row_as` first. `db_select_as` and `db_row_as` read rows back by field name, numbers and bools from their text; a field the row lacks is zero, or `none` for an optional, and text that is not a number fails with the field's name. In a program with std/decimal a `Decimal` can be a field too, and is kept exactly. Other field types are a compile error; store a list as `json_encode(list)` in a str field.
 
 Tables need no declaration: a table exists once a row is inserted, and a query on a table without rows returns an empty list. Rows of one table may have different fields, and a missing field reads as `""`. Ids are never given twice in a table, even after a removal. An `"id"` in the row given to `db_insert` or in the changes of `db_update` is ignored. Table and field names must be non-empty, at most 200 bytes and free of zero bytes. Call `db_index` at start-up for the fields that queries test; it does nothing when the index exists.
 

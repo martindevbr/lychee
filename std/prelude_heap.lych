@@ -280,7 +280,15 @@ fn __block(n int) int {
 		return b
 	}
 	if __cyc_point(n) > __LARGE { b = __large(n) }
-	if b != 0 { c = __LARGE_CLASS } else { b = __cyc_apart(__chunk(__class_size(c))) }
+	if b != 0 {
+		c = __LARGE_CLASS
+	} else {
+		size := __class_size(c)
+		// A power of two apart, the rows of a table would have each column in a few sets of the cache alone. With one
+		// line more, all sets take part.
+		if c >= 8 { size += 64 }
+		b = __cyc_apart(__chunk(size))
+	}
 	__st(b, c << 56)
 	return b
 }

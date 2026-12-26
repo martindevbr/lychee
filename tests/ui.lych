@@ -129,3 +129,11 @@ test "a name of the program wins" {
 	when := (a int) => a + 1
 	assert when(1) == 2
 }
+
+test "an html in a value of an html may have several lines" {
+	names := ["Ann", "Bob"]
+	seen := html("<div>${when(true, html("<ul>
+		${map(names, n => html("<li>
+			${n}</li>"))}</ul>"))}</div>")
+	assert text(seen) == "<div><ul> <li> Ann</li><li> Bob</li></ul></div>"
+}

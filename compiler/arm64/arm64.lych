@@ -44,6 +44,7 @@ fn prepare(cx lower.Cx, lowered []?ir.Func) back.Prog {
 	if o.check.on && !o.check.says && !contains(off, "threads") && cpus() > 1 { o.check.judges = proof.judges(min(cpus() - 1, 4)) }
 	back.plain_judge(p)
 	opt.run_noted(p.funcs, o, p.copies)
+	p.passed = o.check.passed
 	back.count_twins(p)
 	roots := [entry]
 	if cx.library != none {

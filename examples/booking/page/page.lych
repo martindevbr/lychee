@@ -1,0 +1,138 @@
+// The page of the bookings: the list with its search, the form, and one booking.
+import "std/app"
+import "std/time"
+import "std/ui"
+import "../shared.lych"
+
+struct State { rooms []Room  found []Booking  asked bool  filter Filter  detail ?Detail  draft Draft  text str }
+
+fn today() str { return date_format(date_from_unix(unix_time()), "%Y-%m-%d") }
+
+// The number in `#/booking/7` and `#/edit/7`; 0 elsewhere.
+fn place_id() int {
+	p := split(place_now(), "/")
+	if len(p) < 3 { return 0 }
+	return parse_int(p[2]) or 0
+}
+
+fn place_name() str {
+	p := split(place_now(), "/")
+	if len(p) < 2 { return "" }
+	return p[1]
+}
+
+fn status_name(s Status) str {
+	match s {
+		Asked { return "asked" }
+		Agreed { return "agreed" }
+		Canceled { return "canceled" }
+	}
+}
+
+fn row(b Booking) Html {
+	return html("<li key=${b.id}><a href='#/booking/${b.id}'><span class=${when(b.status == Canceled, "done")}>${b.title}</span>
+		<span class='soft'>${b.day}, ${b.from} to ${b.to}, ${b.room_name}, ${b.by}</span></a></li>")
+}
+
+fn room_choice(rooms []Room) []Html {
+	return map(rooms, r => html("<option key=${r.id} value=${r.id}>${r.name} (${r.places})</option>"))
+}
+
+fn list(s State) Html {
+	return html("<form class='card'>
+			<label>Search <input type='search' bind=${s.filter.text}></label>
+			<label>Room <select bind=${s.filter.room}><option value='0'>all</option>${room_choice(s.rooms)}</select></label>
+			<label>Day <input type='date' bind=${s.filter.day}></label></form>
+		<p><button onclick=${() => create(s)}>New booking</button></p>
+		${app_rows(map(s.found, row), when(s.asked, "Nothing found."))}")
+}
+
+fn create(s State) {
+	s.draft = Draft{day: today(), from: "09:00", to: "10:00", people: 1}
+	if len(s.rooms) > 0 { s.draft.room = s.rooms[0].id }
+	set_place("/edit/0")
+}
+
+fn edit(s State, b Booking) {
+	s.draft = Draft{...b}
+	set_place("/edit/${b.id}")
+}
+
+fn save(s State, api Desk) {
+	d := s.draft
+	app_ask(() => api.save(d)?, id => { set_place("/booking/${id}") })
+}
+
+fn form(s State, api Desk) Html {
+	return html("<form class='card' onsubmit=${() => save(s, api)}>
+			<h2>${when(s.draft.id == 0, "New booking") or "Change the booking"}</h2>
+			<label>What for <input maxlength='100' required bind=${s.draft.title}></label>
+			<label>Room <select required bind=${s.draft.room}>${room_choice(s.rooms)}</select></label>
+			<label>Day <input type='date' required bind=${s.draft.day}></label>
+			<label>From <input type='time' required bind=${s.draft.from}></label>
+			<label>To <input type='time' required bind=${s.draft.to}></label>
+			<label>People <input type='number' min='1' required bind=${s.draft.people}></label>
+			<label>Note <textarea maxlength='1000' bind=${s.draft.note}></textarea></label>
+			<button>Save</button> <a href='#/'>Back</a></form>")
+}
+
+fn say(s State, api Desk, id int) {
+	text := s.text
+	app_then(() => api.remark(id, text)?, () => { if s.text == text { s.text = "" } })
+}
+
+fn buttons(s State, api Desk, b Booking) Html {
+	return html("<p><button onclick=${() => edit(s, b)}>Change</button>
+		<button class='quiet' onclick=${() => app_do(() => api.set(b.id, Agreed)?)}>Agreed</button>
+		<button class='quiet' onclick=${() => app_do(() => api.set(b.id, Canceled)?)}>Cancel it</button></p>")
+}
+
+fn remark(r Remark) Html {
+	at := date_format(date_from_unix(r.at), "%Y-%m-%d %H:%M")
+	return html("<li key=${r.id}><span>${r.text}</span> <span class='soft'>${r.by}, ${at}</span></li>")
+}
+
+fn detail(s State, api Desk, d Detail) Html {
+	b := d.booking
+	return html("<section class='card'><h2>${b.title}</h2>
+			<p>${b.room_name}, ${b.day}, ${b.from} to ${b.to}, for ${b.people}</p>
+			<p>${status_name(b.status)}, booked by ${b.by}</p>
+			${when(b.note != "", html("<p>${b.note}</p>"))}
+			${when(b.mine, buttons(s, api, b))}
+			<p><a href='#/'>Back</a></p></section>
+		<h2>Remarks</h2>
+		${app_rows(map(d.remarks, remark), "None yet.")}
+		<form class='bar' onsubmit=${() => say(s, api, b.id)}>
+			<input aria-label='Remark' placeholder='Remark' maxlength='1000' required bind=${s.text}><button>Send</button></form>")
+}
+
+fn view(s State, api Desk) Html {
+	name := place_name()
+	if name == "edit" { return form(s, api) }
+	if name == "booking" {
+		if d := s.detail { if d.booking.id == place_id() { return detail(s, api, d) } }
+		return html("<p class='card'>${when(s.asked, "This booking is gone.")} <a href='#/'>Back</a></p>")
+	}
+	return list(s)
+}
+
+fn main() {
+	s := State{}
+	api := app_open[Desk]()
+	app_live(() => api.rooms()?, r => { s.rooms = r })
+	app_live(() => api.find(s.filter)?, b => {
+		s.found = b
+		s.asked = true
+	})
+	app_live(() => api.one(place_id())?, d => { s.detail = d })
+	app_show("Rooms", () => view(s, api))
+}
+
+test "the pages" {
+	b := Booking{id: 7, title: "<Choir>", day: "2027-01-04", from: "10:00", to: "11:00", room_name: "Garden", by: "Ann", mine: true, status: Asked}
+	s := State{found: [b], asked: true}
+	assert contains(html_text(list(s)), "#/booking/7") && contains(html_text(list(s)), "&lt;Choir&gt;")
+	page := html_text(detail(s, app_open[Desk](), Detail{booking: b}))
+	assert contains(page, "None yet.") && contains(page, "Cancel it")
+	assert contains(html_text(form(s, app_open[Desk]())), "New booking")
+}

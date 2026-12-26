@@ -53,6 +53,7 @@ test "a value is read when its turn comes" {
 }
 
 fn cut(m map[str]int, k str) { delete(m, k) }
+fn told(f fn(str), k str) { f(k) }
 
 test "entries that go away while the loop runs" {
 	before := live_objects()
@@ -76,6 +77,49 @@ test "entries that go away while the loop runs" {
 		for k, v in m { delete(m, "b") }
 	}) catch e { why = e }
 	assert len(m) == 1 && contains(why, "key not found")
+}
+
+// A loop goes over the keys that were there at its start. One way in each loop: what is noticed about one of them
+// must not cover for another.
+test "a single way to take entries away in each loop" {
+	cells := make(map[Cell]int)
+	for i in 1..6 { cells[Cell{x: i, y: 7}] = i }
+	seen := []
+	for k in cells {
+		append(seen, k.x)
+		delete(cells, Cell{x: 3, y: 7})
+	}
+	assert seen == [1, 2, 3, 4, 5]
+	m := {"a": 1, "b": 2, "c": 3, "d": 4}
+	names := ""
+	for k in m {
+		names += k
+		delete(m, "b")
+	}
+	assert names == "abcd"
+	m = {"a": 1, "b": 2, "c": 3, "d": 4}
+	names = ""
+	for k in m {
+		names += k
+		cut(m, "b")
+	}
+	assert names == "abcd"
+	m = {"a": 1, "b": 2, "c": 3, "d": 4}
+	names = ""
+	f := (k str) => cut(m, k)
+	for k in m {
+		names += k
+		f("b")
+	}
+	assert names == "abcd"
+	n := {"a": 1, "b": 2, "c": 3, "d": 4}
+	names = ""
+	g := (k str) => cut(n, k)
+	for k in n {
+		names += k
+		told(g, "b")
+	}
+	assert names == "abcd"
 }
 
 fn first_long(m map[str][]int, n int) str {

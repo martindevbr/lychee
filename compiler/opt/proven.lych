@@ -2,6 +2,8 @@
 // without that form.
 
 import "std/fs"
+import "std/hash"
+import "std/host"
 import "../ir"
 import "../proof"
 
@@ -13,6 +15,10 @@ struct Check {
 	judges ?proof.Judges
 	// for each task of those threads the function it is about, and where to go on when it was wrong
 	given []Given
+	// what known.dat holds, read when the first loop asks for it
+	known []byte
+	// the names of all comparisons that found nothing wrong, for the known.dat of a compiler (proved)
+	passed []str
 }
 
 struct Given {
@@ -23,6 +29,43 @@ struct Given {
 	nv int
 	// whether a pass before it changed the function
 	changed bool
+	name str
+	old ir.Func
+}
+
+// Bytes of a name: the start of the SHA-256 of what the comparison reads.
+const NAME = 16
+
+// Comparisons that found nothing wrong when this compiler was built, so that the loops of the library are not run
+// again for every program. The file is empty in the repository; compiler/proved fills it. A mark and the
+// fingerprint of the sources that compared, 16 bytes in all, then the names in the order of their first and
+// second 8 bytes as ints.
+fn known_data() str { return embed("known.dat") }
+
+// The same fingerprint once more, with another mark, which only a build of the compiler writes: known.dat counts
+// when it has it too, and not when it came from elsewhere or stands for other sources.
+fn known_from() str { return embed("known_from.dat") }
+
+// The names to look in: `data`, or a head without any.
+fn trusted(data, from str) []byte {
+	if len(from) == NAME && starts_with(data, from[..12]) && len(data) % NAME == 0 { return bytes(data) }
+	return make([]byte, NAME)
+}
+
+// Whether a name is in such data.
+fn is_known(data, name []byte) bool {
+	a := mem_get64(name, 0)
+	b := mem_get64(name, 8)
+	low := 1
+	high := len(data) / NAME
+	while low < high {
+		mid := (low + high) / 2
+		x := mem_get64(data, mid * NAME)
+		y := mem_get64(data, mid * NAME + 8)
+		if x == a && y == b { return true }
+		if x < a || (x == a && y < b) { low = mid + 1 } else { high = mid }
+	}
+	return false
 }
 
 const WORDS = 0
@@ -32,19 +75,27 @@ const BYTES = 1
 // to `refused`. With threads the answer is yes, and `unproven` may take it back.
 fn proven(check Check, pass int, old, f ir.Func, loops []proof.Subject, refused []int) bool {
 	if !check.on { return true }
-	if j := check.judges {
-		j.give(old, f, loops)
-		append(check.given, Given{func: -1, pass: pass})
+	data := proof.form(old, f, loops)
+	name := sha256(data)[..NAME]
+	if len(check.known) == 0 { check.known = trusted(known_data(), known_from()) }
+	if !check.says && is_known(check.known, name) {
+		append(check.passed, str(name))
 		return true
 	}
+	if j := check.judges {
+		j.give(data, len(loops))
+		append(check.given, Given{func: -1, pass: pass, name: str(name), old: old})
+		return true
+	}
+	c := proof.read_form(data)
 	good := true
-	for k, wrong in proof.judged(old, f, loops, 0, len(loops)) {
+	for k, wrong in proof.judged(c.old, c.new, c.loops, 0, len(loops)) {
 		if wrong == "" { continue }
 		if check.says { print_err("proof: ${["words", "bytes"][pass]}, ${f.name}, the loop at b${loops[k].head} stays as written: ${wrong}\n") }
 		append(refused, loops[k].head)
 		good = false
 	}
-	if !good { go_back(f, old) }
+	if good { append(check.passed, str(name)) } else { go_back(f, old) }
 	return good
 }
 

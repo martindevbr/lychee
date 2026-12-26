@@ -73,7 +73,18 @@ fn ld_std(l Loader, name, file str) !bool {
 	if file == "http_dev" && l.mode & DEV != 0 { file = "http_dev_on" }
 	if p := l.prepared {
 		if !pp_changes(l.mode, file) {
-			if r := pp_file(p, file, name) {
+			if ide := l.ide {
+				if !has(ide.parses, name) || ide.parses[name].src != file || ide.parses[name].heads == 0 {
+					if r := pp_file(p, file, name) { ide.parses[name] = Parse{src: file, parsed: r, heads: p.r.at} }
+				}
+				if k := ide.parses[name] {
+					if k.src == file && k.heads > 0 {
+						l.heads = k.heads
+						l.short[len(l.prog.files)] = file
+						return add_parsed(l, name, k.parsed.src, copied(k.parsed), true, "")
+					}
+				}
+			} else if r := pp_file(p, file, name) {
 				l.heads = p.r.at
 				l.short[len(l.prog.files)] = file
 				return add_parsed(l, name, r.src, r, true, "")

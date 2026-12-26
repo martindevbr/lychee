@@ -34,10 +34,19 @@ fn __dend(d int) int {
 	if c == 123 { return __dend(d + 2) }
 	// @Name;
 	if c == 64 {
+		// @ and seven digits
+		if __ldb(d + 1) <= 57 && __ldb(d + 1) >= 48 { return d + 9 }
 		while __ldb(d) != 59 { d += 1 }
 		return d + 1
 	}
 	return d + 1
+}
+
+// A place in the layouts, in seven digits (compiler/lower/layouts.lych).
+fn __dplace(p int) int {
+	n := 0
+	for k in 0..7 { n = n * 10 + __ldb(p + k) - 48 }
+	return n
 }
 
 // True when values of the descriptor at d are counted references: s [ { ? @ c.
@@ -47,8 +56,9 @@ fn __dref(d int) bool {
 }
 
 // The layout line of the struct or enum named by the descriptor at d ("@Name;"): the address
-// of its kind letter, S or E.
+// of its kind letter, S or E. Inside of the layouts the place stands instead of the name.
 fn __dlook(d int) int {
+	if __ldb(d + 1) <= 57 && __ldb(d + 1) >= 48 { return __pkdefs + __dplace(d + 1) }
 	n := 0
 	while __ldb(d + 1 + n) != 59 { n += 1 }
 	p := __pkdefs
@@ -83,13 +93,9 @@ fn __dsmall(d int) bool {
 	return c == 121 || c == 98
 }
 
-// Skips to the fields of variant `tag` of an enum layout.
+// The fields of variant `tag` of an enum layout: the places of all variants come first.
 fn __dvariant(f, tag int) int {
-	for t in 0..tag {
-		while __ldb(f) != 124 { f += 1 }
-		f += 1
-	}
-	return f
+	return f + __dplace(f + tag * 7)
 }
 
 // Writes a copy of v, described by the descriptor at d, to the packing buffer.

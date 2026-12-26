@@ -164,15 +164,59 @@ fn __part(p, n, i, m int) int {
 		__move(r + 24, p + i, m)
 		return r
 	}
-	w := 0
-	if i + 8 <= n {
-		w = __ld(p + i)
-	} else if n >= 8 {
-		w = __ld(p + n - 8) >> ((i + 8 - n) * 8)
-	} else if m > 0 {
-		w = __tail(p, n) >> (i * 8)
+	return __text7(__part7(p, n, i, m), m)
+}
+
+// The same for up to 7 bytes, in a word with anything above them.
+fn __part7(p, n, i, m int) int {
+	if i + 8 <= n { return __ld(p + i) }
+	if n >= 8 { return __ld(p + n - 8) >> ((i + 8 - n) * 8) }
+	if m > 0 { return __tail(p, n) >> (i * 8) }
+	return 0
+}
+
+// s[lo..hi] == t, without a text for the slice.
+fn __slice_is(t, s str, lo, hi int, where str) bool {
+	n := len(s)
+	if hi == 9223372036854775807 { hi = n }
+	if lo < 0 || hi > n || lo > hi { __trap("slice out of range", where) }
+	m := hi - lo
+	if len(t) != m { return false }
+	p := __buf(__addr(s))
+	q := __buf(__addr(t))
+	if m < 8 { return m == 0 || (__part7(p, n, lo, m) ^ __tail(q, m)) << (64 - m * 8) == 0 }
+	return __slice_same(p + lo, q, m)
+}
+
+// The last of the words are the last 8 bytes of both.
+fn __slice_same(p, q, m int) bool {
+	i := 0
+	while i + 8 < m {
+		if __ld(p + i) != __ld(q + i) { return false }
+		i += 8
 	}
-	return __text7(w, m)
+	return __ld(p + m - 8) == __ld(q + m - 8)
+}
+
+// contains(xs, s[lo..hi]).
+fn __slice_in(xs []str, s str, lo, hi int, where str) bool {
+	n := len(s)
+	if hi == 9223372036854775807 { hi = n }
+	if lo < 0 || hi > n || lo > hi { __trap("slice out of range", where) }
+	m := hi - lo
+	p := __buf(__addr(s))
+	w := 0
+	if m < 8 { w = __part7(p, n, lo, m) }
+	for x in xs {
+		if len(x) != m { continue }
+		q := __buf(__addr(x))
+		if m >= 8 {
+			if __slice_same(p + lo, q, m) { return true }
+		} else if m == 0 || (w ^ __tail(q, m)) << (64 - m * 8) == 0 {
+			return true
+		}
+	}
+	return false
 }
 
 fn __subslice(xs, lo, hi int, where str) int {
@@ -404,6 +448,21 @@ fn __order(a, b, i int) int {
 		i += 8
 	}
 	return __ld(a) - __ld(b)
+}
+
+// The first place from i on, a multiple of 8, where one of the texts a and b has another byte; d if there is none before
+// it. b has at least d bytes.
+fn __same_to(a, b, i, d int) int {
+	n := min(__ld(a), d)
+	p := __ld(a + 16)
+	q := __ld(b + 16)
+	while i < n {
+		x := 0
+		if i + 8 <= n { x = __ld(p + i) ^ __ld(q + i) } else { x = __tail(p + i, n - i) ^ __tail(q + i, n - i) }
+		if x != 0 { return i + __first_byte((((x & 9187201950435737471) + 9187201950435737471) | x) & -9187201950435737472) }
+		i += 8
+	}
+	return d
 }
 
 // remove(xs, i) as a statement.

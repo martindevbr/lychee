@@ -10,27 +10,12 @@ import "../ir"
 // How many loops of a function one task has at most.
 const PT_LOOPS = 3
 
-// A function before and after a pass, and which of its loops are to be compared. A value that goes to a thread is
-// copied, and most blocks are the same after the pass: `new` has none, and `others` those that differ.
+// Loops of one comparison, which `form` made.
 struct Task {
 	n int
-	old ir.Func
-	new ir.Func
-	others []Other
-	loops []Subject
+	data []byte
 	from int
 	to int
-}
-
-struct Other {
-	b int
-	block ir.Block
-}
-
-// A form with a wrong loop, by its number, and the function as it was before.
-struct Wrong {
-	n int
-	old ir.Func
 }
 
 struct _Ways {
@@ -46,41 +31,36 @@ struct _Team {
 	given int
 	sent int
 	heard int
-	wrong []Wrong
+	wrong []int
 }
 
 struct _Answer {
-	wrong ?Wrong
+	n int
+	good bool
 }
 
 // What the passes see of a team. The functions are values, so that a compiler that runs where there are no
 // threads, as the one of the playground, has none of this in it.
 struct Judges {
-	// gives a form away; its number, from 0 on
-	give fn(ir.Func, ir.Func, []Subject) int
-	// waits for all of them: the wrong ones, by their numbers
-	hear fn() []Wrong
+	// gives a comparison away, with its number of loops; its own number, from 0 on
+	give fn([]byte, int) int
+	// waits for all of them: the numbers of those with a wrong loop, in rising order
+	hear fn() []int
 }
 
 // `most` threads at most, started when there is work for them.
 fn judges(most int) Judges {
 	t := _Team{most: most}
-	return Judges{give: (old, new, loops) => _hand_out(t, old, new, loops), hear: () => _hear(t)}
+	return Judges{give: (data, loops) => _hand_out(t, data, loops), hear: () => _hear(t)}
 }
 
-fn _hand_out(t _Team, old, new ir.Func, loops []Subject) int {
+fn _hand_out(t _Team, data []byte, loops int) int {
 	n := t.given
 	t.given += 1
 	ways := t.ways or _Ways{tasks: make(chan Task), answers: make(chan _Answer)}
 	t.ways = ways
-	others := []
-	for b, x in new.blocks {
-		if b >= len(old.blocks) || x != old.blocks[b] { append(others, Other{b: b, block: x}) }
-	}
-	short := ir.Func{name: new.name, params: new.params, nv: new.nv, kinds: new.kinds, vecs: new.vecs}
-	for k in 0..(len(loops) + PT_LOOPS - 1) / PT_LOOPS {
-		from := PT_LOOPS * k
-		send(ways.tasks, Task{n: n, old: old, new: short, others: others, loops: loops, from: from, to: min(from + PT_LOOPS, len(loops))})
+	for k in 0..(loops + PT_LOOPS - 1) / PT_LOOPS {
+		send(ways.tasks, Task{n: n, data: data, from: PT_LOOPS * k, to: min(PT_LOOPS * (k + 1), loops)})
 		t.sent += 1
 		if t.threads < t.most {
 			t.threads += 1
@@ -100,7 +80,7 @@ fn _work(tasks chan Task, answers chan _Answer) {
 	for x in tasks { send(answers, _judge(x)) }
 }
 
-fn _hear(t _Team) []Wrong {
+fn _hear(t _Team) []int {
 	ways := t.ways or return []
 	// The passes are done, so this thread takes its part.
 	while true {
@@ -110,22 +90,18 @@ fn _hear(t _Team) []Wrong {
 	while t.heard < t.sent { _note_answer(t, recv(ways.answers) or break) }
 	assert t.heard == t.sent
 	close(ways.tasks)
-	sort_by(t.wrong, x => x.n)
+	sort(t.wrong, (a, b) => a < b)
 	return t.wrong
 }
 
 fn _note_answer(t _Team, a _Answer) {
 	t.heard += 1
-	if w := a.wrong { append(t.wrong, w) }
+	if !a.good && !contains(t.wrong, a.n) { append(t.wrong, a.n) }
 }
 
 fn _judge(x Task) _Answer {
-	x.new.blocks = x.old.blocks[..]
-	for o in x.others {
-		if o.b < len(x.new.blocks) { x.new.blocks[o.b] = o.block } else { append(x.new.blocks, o.block) }
-	}
-	if all(judged(x.old, x.new, x.loops, x.from, x.to), w => w == "") { return _Answer{} }
-	return _Answer{wrong: Wrong{n: x.n, old: x.old}}
+	c := read_form(x.data)
+	return _Answer{n: x.n, good: all(judged(c.old, c.new, c.loops, x.from, x.to), w => w == "")}
 }
 
 struct _Job {

@@ -9,6 +9,7 @@ import "../interp"
 import "../load"
 import "../lower"
 import "../native"
+import "../proved"
 import "../paths"
 import "../riscv"
 import "../server"
@@ -122,6 +123,7 @@ fn front(path str, job LycJob, clock Clock) ?lower.Cx {
 			}
 		}
 		load.prepare(r.prog, mode, false)
+		proved.mark(r.prog, mode)
 		r.prog.errors_only = std() == "" && load.errors_only(r.prog, mode)
 		out := check.check(r.prog)
 		if h := job.last { append(h.outs, out) }
@@ -184,6 +186,7 @@ fn compile(path str, job LycJob) ?[]byte {
 		}
 		if job.mode & load.ARM != 0 {
 			p := arm64.prepare(cx, funcs)
+			proved.fill(p, false)
 			g := arm64.generate(p, false)
 			if h := job.last {
 				append(h.made, p)
@@ -199,6 +202,7 @@ fn compile(path str, job LycJob) ?[]byte {
 			return arm64.build(g.out)
 		}
 		p := back.optimize(cx, funcs, linux)
+		proved.fill(p, false)
 		step(clock, "opt")
 		g := x64.generate(p, false)
 		if h := job.last {
@@ -484,10 +488,6 @@ fn interpret(path str, job LycJob, args []str) int {
 		return interp.vm_run(cx, lower.program(cx), args, again)
 	}
 	return 1
-}
-
-fn shell_quote(s str) str {
-	return "'${replace(s, "'", "'\\''")}'"
 }
 
 // Runs what compile made, as run_exe does.

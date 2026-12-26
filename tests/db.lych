@@ -1325,3 +1325,32 @@ test "a rollback forgets full leaves" {
 	db_close(db)
 	cleanup(path)
 }
+
+enum TicketState {
+	Asked
+	Done
+}
+
+struct Ticket {
+	id int
+	state TicketState
+	before ?TicketState
+}
+
+struct TicketChange { state ?TicketState }
+
+test "enums without values in rows" {
+	dir := make_temp_dir()?
+	db := db_open("${dir}/a.db")?
+	db_insert(db, "tickets", Ticket{state: Done})?
+	db_insert(db, "tickets", Ticket{state: Asked, before: Done})?
+	db_update(db, "tickets", 1, TicketChange{state: Asked})?
+	assert db_select_as[Ticket](db, Query{table: "tickets", where: "state", eq: "${Asked}"})? == [Ticket{id: 1, state: Asked}, Ticket{id: 2, state: Asked, before: Done}]
+	assert (db_row(db, "tickets", 2) or {})["before"] == "Done"
+	db_insert(db, "tickets", db_fields(["state", "Gone"]))?
+	assert error_of(db_row_as[Ticket](db, "tickets", 3)) == "field \"state\": unknown variant \"Gone\", expected one of Asked, Done"
+	db_insert(db, "tickets", db_fields(["before", "Done"]))?
+	assert error_of(db_row_as[Ticket](db, "tickets", 4)) == "field \"state\": missing, expected TicketState"
+	db_close(db)
+	delete_tree(dir)?
+}

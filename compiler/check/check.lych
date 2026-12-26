@@ -351,6 +351,7 @@ fn program(c Ck, prog Program) CheckOut {
 	append(out.enums, c.new_enums...)
 	wire_kept(c, prog)
 	if len(c.diags) == 0 && len(c.turns) > 0 && !c.recording { apart(c, out) }
+	if len(c.diags) == 0 && len(c.sifts) > 0 && !c.recording && !prog.errors_only { sifted(c, out) }
 	if len(c.diags) == 0 {
 		ui_puts(c)
 		beside(c, out)
@@ -375,20 +376,9 @@ fn reach(r Reach, i int) {
 fn reach_expr(r Reach, e tree.TE) {
 	n := tree.named(e)
 	if n != "" { reach(r, r.index[n] or -1) }
-	for name in brings(n) { reach(r, r.index[name] or -1) }
-}
-
-// What lowering may call where a program calls `n`: whoever asks what a body needs, the bodies of the library that are
-// made ahead (check/ready_write.lych) too, asks here.
-fn brings(n str) []str {
-	if n == "__putr" { return ["__putm"] }
-	// A loop over a map (lower/walk.lych).
-	if n == "__map_keys" || n == "__key_words" { return ["__map_walk", "__map_val_in"] }
-	// A recover point lets go of the literals of calls that it cut off (lower/call.lych).
-	if starts_with(n, "__try") { return ["__lit_hold", "__lit_drop"] }
-	// A join whose first part gets longer (lower/onto.lych).
-	if n == "__concat" || n == "__cat3" || n == "__cat7" { return ["__onto", "__onto1", "__onto_chr"] }
-	return []
+	if more := tree.brings(n) {
+		for name in more { reach(r, r.index[name] or -1) }
+	}
 }
 
 // Parses the body of a function of the library that was left unread.

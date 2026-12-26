@@ -139,9 +139,13 @@ struct __AppHost {
 
 // ---- for programs ----
 
+// The struct T of functions from those of the program with the same names. Each has the parameters of its field, and before
+// them `db Db`, `user AppUser`, both or neither: `fn add(db Db, user AppUser, text str) ! { ... }`. The compiler puts them in.
+fn app_functions[T](db Db, user AppUser) T { return app_functions[T](db, user) }
+
 // Offers the functions that `api` gives for a user, the page beside them and accounts for both, on app.port, until
 // Ctrl+C.
-//	app_serve(App{name: "Shopping", db: db}, user => Shop{items: () => items(db, user), add: t => add(db, user, t)})?
+//	app_serve(App{name: "Shopping", db: db}, user => app_functions[Shop](db, user))?
 fn app_serve[T](app App, api fn(AppUser) T) ! {
 	db := app.db or fail "app_serve: give it a database: App{db: db_open(\"app.db\")?}"
 	__app_tables(db)?
