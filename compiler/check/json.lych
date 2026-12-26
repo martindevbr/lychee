@@ -73,6 +73,7 @@ fn gen_call(c Ck, name str, ptargs []syntax.Type, us []U, pos int, fok bool, exp
 		if tree.tt_has_err(tt, t) || !json_check(c, t, pos) { return ck_bad(pos) }
 		return te_call(json_fn(c, t, true, pos), args, t, pos)
 	}
+	if name == "app_functions" && len(targs) == 1 && !trusted(c) && has(c.sigs, "__app_own") { return app_functions(c, ptargs[0], targs[0], us, pos) }
 	read := ""
 	if name == "json_decode" && len(targs) == 1 && len(us) == 1 { read = dyn_reader(c, targs[0]) }
 	if read != "" {

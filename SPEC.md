@@ -346,7 +346,7 @@ Port 0 takes a free port; `http_port()?` returns it once the server, running on 
 
 ### std/db
 
-`import "std/db"`: a crash-safe database in one file. `db := db_open("app.db")?`, `db_put(db, k, v)?`, `db_get(db, k) ?str`, `db_delete(db, k)?`, `db_prefix(db, p, 0) []DbItem` (`.key .value`). Rows are `map[str]str` with an `"id"`: `id := db_insert(db, "notes", db_fields(["title", t]))?`, `db_row(db, "notes", id) ?map[str]str`, `db_update(db, "notes", id, changes)?`, `db_remove(db, "notes", id)?`, `db_index(db, "notes", "user")?`, `db_select(db, Query{table: "notes", where: "user", eq: u, desc: true, limit: 20}) []map[str]str` (also `min max prefix order offset`, one more condition as `also: Query{where: "done", eq: "false"}`, a second table as `join: "users", on: "user"`, which adds its fields as `users_name`, and `group: "user", sum: "total"`, which gives rows with `count` and `sum`). Structs of int, float, bool, str, enums without values and optionals of them work as rows: `db_insert(db, "notes", note)?`, `db_select_as[Note](db, q)? []Note`, `db_row_as[Note](db, "notes", id)? ?Note`. `db_transaction(db, () => { ...; return id })?` keeps all of its changes or none.
+`import "std/db"`: a crash-safe database in one file. `db := db_open("app.db")?`, `db_put(db, k, v)?`, `db_get(db, k) ?str`, `db_delete(db, k)?`, `db_prefix(db, p, 0) []DbItem` (`.key .value`). Rows are `map[str]str` with an `"id"`: `id := db_insert(db, "notes", db_fields(["title", t]))?`, `db_row(db, "notes", id) ?map[str]str`, `db_update(db, "notes", id, changes)?`, `db_remove(db, "notes", id)?`, `db_index(db, "notes", "user")?`, `db_select(db, Query{table: "notes", where: "user", eq: u, desc: true, limit: 20}) []map[str]str` (also `min max prefix order offset`, one more condition as `also: Query{where: "done", eq: "false"}`, a second table as `join: "users", on: "user"`, which adds its fields as `users_name`, and `group: "user", sum: "total"`, which gives rows with `count` and `sum`). Structs of int, float, bool, str, enums without values and optionals of them work as rows: `db_insert(db, "notes", note)?`, `db_select_as[Note](db, q)? []Note`, `db_row_as[Note](db, "notes", id)? ?Note`. `db_transaction(db, () => { ...; return id })?` keeps all of its changes or none. In a test `db := db_for_test()?` is an empty one that is deleted after the tests.
 
 ### std/postgres
 
@@ -450,9 +450,8 @@ Server, page and Android app in one project: accounts, functions of the server c
 ```
 struct Notes { all fn() ![]Note  add fn(str) ! }       // shared.lych, imported by both sides
 
-app_serve(App{name: "Notes", db: db}, user => Notes{   // server.lych, in main; user.id, user.name are certain
-	all: () => all(db, user)?, add: text => add(db, user, text)?,
-})?
+fn add(db Db, user AppUser, text str) ! { ... }        // server.lych: a function for each field; user.id, user.name are certain
+app_serve(App{name: "Notes", db: db}, user => app_functions[Notes](db, user))?   // in main
 
 fn main() {                                            // page/page.lych, with std/ui
 	s := State{}
@@ -462,7 +461,7 @@ fn main() {                                            // page/page.lych, with s
 }
 ```
 
-In the view `onclick=${() => app_do(() => api.add(s.text)?)}`, or `app_later("Add ${s.text}", () => ...)` for a change that waits when there is no connection; `app_then(() => api.add(t)?, () => { s.text = "" })`; `app_ask(() => f()?, got)`. The text of `fail` in a function is shown to the user; errors of the library that it passes on with `?` go to the log. Functions run one after another, each in a transaction: slow work goes to a thread that writes its result into the database. Classes that have a look: `bar rows card soft done`, `button.quiet`. Take money as text (`dec_parse`, `dec_text`). Another language: `AppWords`. Fields may be added to shared.lych, not changed: phones have older apps.
+In the view `onclick=${() => app_do(() => api.add(s.text)?)}`, or `app_later("Add ${s.text}", () => ...)` for a change that waits when there is no connection; `app_then(() => api.add(t)?, () => { s.text = "" })`; `app_ask(() => f()?, got)`. The text of `fail` in a function is shown to the user; errors of the library that it passes on with `?` go to the log. Functions run one after another, each in a transaction: slow work goes to a thread that writes its result into the database. `app_rows(map(s.notes, row), "Nothing here yet.")` is a list or the text. Classes that have a look: `bar rows card soft done`, `button.quiet`. Take money as text (`dec_parse`, `dec_text`). Another language: `AppWords`. Fields may be added to shared.lych, not changed: phones have older apps.
 
 ### std/oauth
 
