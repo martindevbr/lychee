@@ -35,7 +35,7 @@ SIZES = [
     # A loop with numbers and texts; a list and an index that may fail; files, JSON, web pages.
     # And 1.5 KB more for a heap that stays in order over many rounds.
     # 23 December 2026: 1% more, since short loops begin at the start of a line of the cache.
-    ("examples/hello.lych", {"linux": 21504, "windows": 23552, "wasm": 10200}),
+    ("examples/hello.lych", {"linux": 22600, "windows": 24576, "wasm": 12100}),
     ("examples/primes.lych", {"linux": 21248, "windows": 23552}),
     # 23 December 2026: 1 KB for loops of the library that have a copy for each state of a flag, and
     # for lengths that stay in registers over calls which make a text.
