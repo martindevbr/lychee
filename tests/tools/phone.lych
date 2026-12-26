@@ -138,6 +138,17 @@ fn open(id str) str {
 	return seen
 }
 
+// Brings an app to the front until the screen shows this text: after an update of an app the launcher of an old image
+// draws itself anew and covers it, seconds later.
+fn ready(id str, text str) {
+	for _ in 0..6 {
+		if contains(screen(), text) { return }
+		open(id)
+		sleep(5000)
+	}
+	println("        ${text} is not on the screen: ${join(filter(lines(adb(["shell", "dumpsys", "activity", "activities"])), l => contains(l, "Resumed")), " / ")}")
+}
+
 // Whether the app is the one that is used now.
 fn front(id str) bool {
 	seen := lines(adb(["shell", "dumpsys", "activity", "activities"]))
