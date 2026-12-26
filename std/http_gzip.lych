@@ -195,7 +195,7 @@ fn __gz_keep(path str, size, time int, packed str) {
 // Whether the client asks for packed answers and unpacks them by itself: not when the program
 // says what it wants, and not for a part of a file, which is a part of the packed bytes then.
 fn __hc_unpacks(headers map[str]str) bool {
-	return !has(headers, "accept-encoding") && !has(headers, "range")
+	return len(headers) == 0 || (!has(headers, "accept-encoding") && !has(headers, "range"))
 }
 
 // The answer as the server had it before it packed it, 100 MB at most.

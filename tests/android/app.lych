@@ -3,6 +3,7 @@
 import "std/notify"
 import "std/time"
 import "std/ui"
+import "std/url"
 
 struct State { presses int  seen str  height int }
 
@@ -16,6 +17,7 @@ fn view(s State) Html {
 		<p><input id='box'> <a id='away' href='https://example.com/'>elsewhere</a></p>
 		<p><button onclick=${() => js_call("pick.click", [])}>Choose</button> <button onclick=${() => js_call("shot.click", [])}>Photograph</button>
 			<button onclick=${() => tell()}>Tell me</button></p>
+		<p><a download='made.csv' href=${"data:text/csv,${url_encode("ü;1\n")}"}>Save it</a></p>
 		<p><input id='pick' type='file' multiple accept='text/plain' onchange=${() => chosen("pick")}> <input id='shot' type='file' accept='image/*' capture onchange=${() => chosen("shot")}></p>")
 }
 

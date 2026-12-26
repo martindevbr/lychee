@@ -75,7 +75,7 @@ id := db_transaction(db, () => {
 })?
 ```
 
-`f` has to return a value, `true` when there is nothing to tell. A `db_transaction` inside another is part of it.
+What `f` returns is what `db_transaction` gives, also nothing. A `db_transaction` inside another is part of it.
 
 See [Several threads](#several-threads) for transactions of threads beside each other.
 

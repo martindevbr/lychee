@@ -38,7 +38,17 @@ fn can_command(o Args) int {
 
 // What a program can do, or none after reporting its errors.
 fn can_found(o Args, path str) ?powers.Found {
-	mode := lyc_job(o, load.CHECK).mode
+	diags := []
+	if f := can_look(o, path, false, diags) { return f }
+	lyc_report(diags, o.json)
+	return none
+}
+
+// What a program can do, or its tests; none with its errors in `into`.
+fn can_look(o Args, path str, tests bool, into []syntax.Diag) ?powers.Found {
+	kind := load.CHECK
+	if tests { kind = load.TEST }
+	mode := lyc_job(o, kind).mode
 	r := load.load(path, mode, std())
 	diags := r.diags
 	if len(diags) == 0 {
@@ -52,9 +62,9 @@ fn can_found(o Args, path str) ?powers.Found {
 				diags = out.diags
 			}
 		}
-		if len(diags) == 0 { return powers.found(out.prog, load.packages_of(r.prog.files, ""), false, !o.linux) }
+		if len(diags) == 0 { return powers.found(out.prog, load.packages_of(r.prog.files, ""), tests, !o.linux) }
 	}
-	lyc_report(diags, o.json)
+	append(into, diags...)
 	return none
 }
 

@@ -131,6 +131,28 @@ fn __tree(dir, below str, out []str) ! {
 	}
 }
 
+// The files in a directory and in all below it, sorted, as paths from it with `/`: "a.txt", "sub/b.txt". A link to a file
+// is one of them. A link to a directory, which could lead back up, is neither followed nor listed. On Windows a file whose path has a name that ends in a dot or a
+// space opens only with a dir of the form `\\?\C:\dir`.
+fn files_below(dir str) ![]str {
+	__name_ok(dir)?
+	out := []
+	__files(dir, "", out)?
+	sort_strs(out)
+	return out
+}
+
+fn __files(dir, below str, out []str) ! {
+	at := __below(dir, below)
+	names := __os_dir(at) or fail "cannot list ${at}: ${__os_error()}"
+	for n in names {
+		name := path_join(below, n)
+		path := __below(dir, name)
+		kind := __os_kind(path)
+		if kind == 2 { __files(dir, name, out)? } else if kind == 1 || (kind == 3 && __os_exists(path)) { append(out, name) }
+	}
+}
+
 // Removes a file or a link. Windows removes a link to a directory as a directory.
 fn __remove_name(path str) bool {
 	return __os_delete(path) || __os_rmdir(path)

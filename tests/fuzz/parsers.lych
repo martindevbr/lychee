@@ -505,7 +505,7 @@ const ANSWERS = "HTTP/1.1 200 OK\r\nContent-Length: 5\r\nContent-Type: text/plai
 fn t_response(r Rnd) str {
 	s := mutate(r, pick(r, split(ANSWERS, "|")), ["\r\n", "\r\n\r\n", ": ", "Content-Length: 9\r\n", "Transfer-Encoding: chunked\r\n", "ffffffffffffff\r\n", "0\r\n", "HTTP/1.1 100 C\r\n\r\n", ";"])
 	fds := socket_with(s)
-	c := HttpConn{key: "k", net: __net_of("test", fds[0], 1000)}
+	c := HttpConn{net: __net_of("test", fds[0], 1000)}
 	res := __hc_response(c, pick(r, ["GET", "HEAD", "POST"]), "test") catch e { Response{} }
 	bad := ""
 	if len(res.body) > len(s) { bad = "a body longer than the answer" }
@@ -518,7 +518,7 @@ fn t_response(r Rnd) str {
 fn t_pieces(r Rnd) str {
 	s := mutate(r, pick(r, split(ANSWERS, "|")), ["\r\n", "\r\n\r\n", "Content-Length: 9\r\n", "Transfer-Encoding: chunked\r\n", "ffffffffffffff\r\n", "3\r\nabc\r\n", "0\r\n", ";"])
 	fds := socket_with(s)
-	c := HttpConn{key: "k", net: __net_of("test", fds[0], 1000)}
+	c := HttpConn{net: __net_of("test", fds[0], 1000)}
 	whole := "refused"
 	if error_of(__hc_head(c, "GET", "test")) == none {
 		all := __hc_body(c, "test") catch e { "\x00refused" }
@@ -526,7 +526,7 @@ fn t_pieces(r Rnd) str {
 	}
 	close_both(fds)
 	fds = socket_with(s)
-	d := HttpConn{key: "k", net: __net_of("test", fds[0], 1000)}
+	d := HttpConn{net: __net_of("test", fds[0], 1000)}
 	parts := "gave "
 	res := __hc_head(d, "GET", "test") catch e {
 		parts = "refused"
@@ -552,7 +552,7 @@ fn t_pieces(r Rnd) str {
 fn t_events(r Rnd) str {
 	body := mutate(r, "data: one\n\n: c\nevent: add\r\ndata: two\r\ndata:three\r\nid: 7\r\n\r\ndata\r\rdata: x\nretry: 5\n\n", ["\n", "\r", "\r\n", "\n\n", "data:", "data", ":", "id: \x00", "event:", "\xef\xbb\xbf"])
 	fds := socket_with("HTTP/1.1 200 OK\r\n\r\n" + body)
-	c := HttpConn{key: "k", net: __net_of("test", fds[0], 1000)}
+	c := HttpConn{net: __net_of("test", fds[0], 1000)}
 	__hc_head(c, "GET", "test") catch e { return "refused" }
 	c.net.link = __net_link(0)
 	// The buffer holds it all: handed out again in pieces of any size.

@@ -66,6 +66,7 @@ fn pb_tag(t Tag, first bool) []byte {
 	append(out, pb_text(3, t.name)...)
 	for a in t.attrs { append(out, pb(4, pb_attr(a))...) }
 	for x in t.inside { append(out, pb(5, pb_tag(x, false))...) }
+	if t.text != "" { append(out, pb(5, pb_text(2, t.text))...) }
 	return pb(1, out)
 }
 
@@ -120,12 +121,13 @@ fn aab(a App, files map[str]str, icon str, u Upload) ![]byte {
 	entries := [
 		Entry{name: "BundleConfig.pb", data: str(pb_bundle())},
 		Entry{name: "base/manifest/AndroidManifest.xml", data: str(pb_xml(manifest(a)?))},
-		Entry{name: "base/dex/classes.dex", data: str(dex(shell(types(keys(files)), a.server, a.notes)))},
+		Entry{name: "base/dex/classes.dex", data: str(dex(shell(types(keys(files)), a)))},
 		Entry{name: "base/resources.pb", data: str(pb_resources(a.id, looks(a)))},
 		Entry{name: "base/res/icon.png", data: image},
 		Entry{name: "base/res/icon.xml", data: str(pb_xml(layers()))},
 		Entry{name: "base/assets/page/${OLD_PAGE}", data: old_page(a)},
 	]
+	for x in extras(a) { append(entries, Entry{name: "base/${x.path}", data: str(pb_xml(x.root))}) }
 	for n in packed(files) { append(entries, Entry{name: "base/assets/page/${n}", data: files[n]}) }
 	marks := jar_marks(entries, u)?
 	append(marks, entries...)

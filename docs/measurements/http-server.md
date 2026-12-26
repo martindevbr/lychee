@@ -19,7 +19,7 @@ After 0.44, on 25 December 2026, beside a server in C that does nothing but one 
 | Lychee, `http_serve` | 162,600 requests/s | 2.5 + 22.0 us | 18,350 requests/s |
 | Bare server in C | 186,400 | 0.3 + 19.1 us | 19,400 |
 
-So `http_serve` reaches 87 to 95% of what the kernel lets through, and what is left to win is at most 2 us of 24.
+So `http_serve` reaches 87 to 95% of what the kernel lets through, and what is left to win is at most 2 us of 24. Counted for one request with 64 connections (26 December 2026): one `recv`, one `send` and 0.07 `epoll_wait`, 8,800 instructions in the program, 16 objects, and a thread that sleeps 0.14 times; the Rust server takes 11,400 instructions and sleeps 1.02 times.
 
 The older figures of this table come from the laptop with an i5-12450HX that the project was measured on at first, not from the Ryzen desktop of most other pages.
 

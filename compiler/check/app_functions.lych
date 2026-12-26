@@ -54,10 +54,15 @@ fn _app_field(c Ck, whole, f str, ty int, own []int, pos int) ?U {
 	}
 	takes := tt.params[ty]
 	// With such a parameter the page would say who asks.
-	left := filter(takes, p => !mentions(tt, p, "AppUser") && !mentions(tt, p, "Db"))
+	left := filter(takes, p => !contains(own, p) && !(tree.tt_is_opt(tt, p) && contains(own, tt.a[p])))
 	if len(left) < len(takes) {
 		less := show(c, tree.tt_fn(tt, left, tt.a[ty], tt.fallible[ty]))
 		error(c, pos, "E012", "with ${whole}.${f} the page would choose the user or the database, which the server gives", "write `${f} ${less}` in ${whole}; the function `${f}` gets `db Db, user AppUser` before its own values")
+		return none
+	}
+	for p in takes {
+		if !_has_own(c, p, own, {}) { continue }
+		error(c, pos, "E012", "with ${whole}.${f} the page would fill in who has signed in: an AppUser or Db is in ${show(c, p)}", "take `id int`, or a struct of your own")
 		return none
 	}
 	gives := tt.a[ty]
@@ -101,6 +106,23 @@ fn _app_field(c Ck, whole, f str, ty int, own []int, pos int) ?U {
 	call := U{k: UCall(f, args), pos: pos}
 	if s.fallible { call = U{k: UTry(call), pos: pos} }
 	return _app_literal(params, call, pos)
+}
+
+// Whether one of the types `own` is somewhere in t, also in the fields of a struct or the values of an enum.
+fn _has_own(c Ck, t int, own []int, done map[int]bool) bool {
+	if contains(own, t) { return true }
+	if has(done, t) { return false }
+	done[t] = true
+	tt := c.tt
+	k := tt.kind[t]
+	if k == tree.TYK_LIST || k == tree.TYK_OPT || k == tree.TYK_CHAN { return _has_own(c, tt.a[t], own, done) }
+	if k == tree.TYK_MAP { return _has_own(c, tt.a[t], own, done) || _has_own(c, tt.b[t], own, done) }
+	if k == tree.TYK_FN { return any(tt.params[t], p => _has_own(c, p, own, done)) || _has_own(c, tt.a[t], own, done) }
+	if k != tree.TYK_NAMED { return false }
+	n := tt.name[t]
+	if has(c.structs, n) { return any(c.s_ftys[c.structs[n]], p => _has_own(c, p, own, done)) }
+	if has(c.enums, n) { return any(c.e_tys[c.enums[n]], ps => any(ps, p => _has_own(c, p, own, done))) }
+	return false
 }
 
 fn _app_literal(params []str, value U, pos int) U {

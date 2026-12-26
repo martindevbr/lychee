@@ -1,0 +1,582 @@
+// Servers whose certificate a person has accepted, in an app with `app allow peers` (std/peer): what one shows, a
+// request to it, and its page in full screen.
+//
+// The page of the app asks through prompt("lychee:peer", ORDER), which the class Chrome answers for that page alone. An
+// order is one text, `kind;number;milliseconds;address;print;...` with every part written as in an address: `look`; `ask` with method,
+// headers and body; `open` with the place, https://NAME:PORT/; `find` with the port. `close`, `back` and `key` are done at once. The answer comes later as lychee.peerNUMBER("status;print;text").
+//
+// Who may be spoken to is decided in two places, both by the SHA-256 of the certificate and by nothing else: the class
+// Guard inside the handshake of our own connections, and Guest.onReceivedSslError for the browser view. The view asks that only
+// about certificates that it does not trust, so such an app trusts no authority (network() in app.lych).
+
+// The answer to the page: p4 has the order.
+fn peers_asked() str {
+	return "
+	const-string v1 lychee:peer
+	invoke-virtual v1 p3 Ljava/lang/String;->equals(Ljava/lang/Object;)Z
+	move-result v1
+	if-eqz v1 :other
+	new-instance v0 Llychee/app/Peer;
+	iget-object v1 p0 Llychee/app/Chrome;->main:Llychee/app/Main;
+	invoke-direct v0 v1 p4 Llychee/app/Peer;-><init>(Llychee/app/Main;Ljava/lang/String;)V
+	invoke-virtual v0 Ljava/lang/Thread;->start()V
+	const-string v1 yes
+	goto :said
+	:other
+"
+}
+
+// Back goes back in the page of the server first, and then to that of the app.
+fn peers_back() str {
+	return "iget-object v0 p0 Llychee/app/Main;->guest:Landroid/webkit/WebView;
+	if-eqz v0 :own
+	iget-object v1 p0 Llychee/app/Main;->back:Ljava/lang/String;
+	if-eqz v1 :plain
+	const-string v2 200;;
+	invoke-virtual p0 v1 v2 Llychee/app/Main;->tell(Ljava/lang/String;Ljava/lang/String;)V
+	return-void
+	:plain
+	invoke-virtual v0 Landroid/webkit/WebView;->canGoBack()Z
+	move-result v1
+	if-eqz v1 :shut
+	invoke-virtual v0 Landroid/webkit/WebView;->goBack()V
+	return-void
+	:shut
+	const-string v1 0;;
+	invoke-virtual p0 v0 v1 Llychee/app/Main;->leave(Landroid/webkit/WebView;Ljava/lang/String;)V
+	return-void
+	:own
+	"
+}
+
+// Fields and methods of lychee.app.Main.
+fn peers_fields() str {
+	return ".field guest Landroid/webkit/WebView;
+.field place Ljava/lang/String;
+.field print Ljava/lang/String;
+.field caller Ljava/lang/String;
+# who hears of the key for back while the page of a server is shown
+.field back Ljava/lang/String;
+# whose storage it is as long as the app runs, and who may write that down
+.field mine Ljava/lang/String;
+.field fresh Llychee/app/Guest;
+"
+}
+
+fn peers_main(a App) str {
+	save := ""
+	if a.saves { save = saving_view("p0") }
+	return "
+${guest_owner()}
+# Gives the page an answer: the number of the order, and the text.
+.method virtual tell(Ljava/lang/String;Ljava/lang/String;)V 6
+	const-string v0 lychee.peer
+	invoke-virtual v0 p1 Ljava/lang/String;->concat(Ljava/lang/String;)Ljava/lang/String;
+	move-result-object v0
+	const-string v1 (\"
+	invoke-virtual v0 v1 Ljava/lang/String;->concat(Ljava/lang/String;)Ljava/lang/String;
+	move-result-object v0
+	invoke-virtual v0 p2 Ljava/lang/String;->concat(Ljava/lang/String;)Ljava/lang/String;
+	move-result-object v0
+	const-string v1 \")
+	invoke-virtual v0 v1 Ljava/lang/String;->concat(Ljava/lang/String;)Ljava/lang/String;
+	move-result-object v0
+	iget-object v1 p0 Llychee/app/Main;->web:Landroid/webkit/WebView;
+	const/4 v2 0
+	invoke-virtual v1 v0 v2 Landroid/webkit/WebView;->evaluateJavascript(Ljava/lang/String;Landroid/webkit/ValueCallback;)V
+	return-void
+
+# Shows the page of a server over our own: a view of its own, which has none of our files and cannot ask us anything.
+.method virtual visit([Ljava/lang/String;)V 9
+	const/4 v0 0
+	const-string v1 0;;
+	invoke-virtual p0 v0 v1 Llychee/app/Main;->leave(Landroid/webkit/WebView;Ljava/lang/String;)V
+	const/4 v1 1
+	aget-object v2 p1 v1
+	iput-object v2 p0 Llychee/app/Main;->caller:Ljava/lang/String;
+	const/4 v1 4
+	aget-object v2 p1 v1
+	iput-object v2 p0 Llychee/app/Main;->print:Ljava/lang/String;
+	const/4 v1 5
+	aget-object v2 p1 v1
+	iput-object v2 p0 Llychee/app/Main;->place:Ljava/lang/String;
+	new-instance v0 Landroid/webkit/WebView;
+	invoke-direct v0 p0 Landroid/webkit/WebView;-><init>(Landroid/content/Context;)V
+	invoke-virtual v0 Landroid/webkit/WebView;->clearSslPreferences()V
+	invoke-virtual v0 Landroid/webkit/WebView;->getSettings()Landroid/webkit/WebSettings;
+	move-result-object v1
+	const/4 v2 1
+	invoke-virtual v1 v2 Landroid/webkit/WebSettings;->setJavaScriptEnabled(Z)V
+	invoke-virtual v1 v2 Landroid/webkit/WebSettings;->setDomStorageEnabled(Z)V
+	const/4 v3 0
+	invoke-virtual v1 v3 Landroid/webkit/WebSettings;->setAllowFileAccess(Z)V
+	invoke-virtual v1 v3 Landroid/webkit/WebSettings;->setAllowContentAccess(Z)V
+	invoke-virtual v1 v2 Landroid/webkit/WebSettings;->setMixedContentMode(I)V
+	# The server can tell the app from a browser.
+	invoke-virtual v1 Landroid/webkit/WebSettings;->getUserAgentString()Ljava/lang/String;
+	move-result-object v2
+	const-string v3 \x20${a.id}/${a.version}
+	invoke-virtual v2 v3 Ljava/lang/String;->concat(Ljava/lang/String;)Ljava/lang/String;
+	move-result-object v2
+	invoke-virtual v1 v2 Landroid/webkit/WebSettings;->setUserAgentString(Ljava/lang/String;)V
+	new-instance v5 Llychee/app/Guest;
+	invoke-direct v5 p0 Llychee/app/Guest;-><init>(Llychee/app/Main;)V
+	invoke-virtual v0 v5 Landroid/webkit/WebView;->setWebViewClient(Landroid/webkit/WebViewClient;)V
+	new-instance v1 Llychee/app/Chrome;
+	invoke-direct v1 p0 Llychee/app/Chrome;-><init>(Llychee/app/Main;)V
+	invoke-virtual v0 v1 Landroid/webkit/WebView;->setWebChromeClient(Landroid/webkit/WebChromeClient;)V
+	${save}const v1 ${resource(KIND_COLOR, 0)}
+	invoke-virtual p0 v1 Landroid/content/Context;->getColor(I)I
+	move-result v1
+	invoke-virtual v0 v1 Landroid/webkit/WebView;->setBackgroundColor(I)V
+	iput-object v0 p0 Llychee/app/Main;->guest:Landroid/webkit/WebView;
+	iget-object v1 p0 Llychee/app/Main;->frame:Landroid/widget/FrameLayout;
+	invoke-virtual v1 v0 Landroid/view/ViewGroup;->addView(Landroid/view/View;)V
+	invoke-virtual v0 Landroid/view/View;->requestFocus()Z
+	const/4 v1 3
+	aget-object v2 p1 v1
+	iget-object v3 p0 Llychee/app/Main;->print:Ljava/lang/String;
+	iget-object v4 p0 Llychee/app/Main;->place:Ljava/lang/String;
+	invoke-virtual v3 v4 Ljava/lang/String;->concat(Ljava/lang/String;)Ljava/lang/String;
+	move-result-object v3
+	iget-object v1 p0 Llychee/app/Main;->mine:Ljava/lang/String;
+	invoke-virtual v3 v1 Ljava/lang/String;->equals(Ljava/lang/Object;)Z
+	move-result v1
+	const/4 v6 0
+	if-nez v1 :same
+	invoke-virtual p0 Llychee/app/Main;->owner()Landroid/content/SharedPreferences;
+	move-result-object v1
+	const-string v4 owner
+	invoke-interface v1 v4 v6 Landroid/content/SharedPreferences;->getString(Ljava/lang/String;Ljava/lang/String;)Ljava/lang/String;
+	move-result-object v1
+	invoke-virtual v3 v1 Ljava/lang/String;->equals(Ljava/lang/Object;)Z
+	move-result v1
+	if-eqz v1 :another
+	:same
+	invoke-virtual v0 v2 Landroid/webkit/WebView;->loadUrl(Ljava/lang/String;)V
+	return-void
+	# Another server than the last one, or the same place with another certificate: nothing of the last one stays. Cookies count for all ports
+	# of a computer, so they always go. Until the first request to the new one all this belongs to nobody.
+	:another
+	invoke-virtual p0 v6 Llychee/app/Main;->own(Ljava/lang/String;)V
+	iput-object v6 p0 Llychee/app/Main;->mine:Ljava/lang/String;
+	iput-object v5 p0 Llychee/app/Main;->fresh:Llychee/app/Guest;
+	iput-object v3 v5 Llychee/app/Guest;->fresh:Ljava/lang/String;
+	iput-object v2 v5 Llychee/app/Guest;->url:Ljava/lang/String;
+	iput-object v0 v5 Llychee/app/Guest;->view:Landroid/webkit/WebView;
+	const/4 v1 1
+	invoke-virtual v0 v1 Landroid/webkit/WebView;->clearCache(Z)V
+	invoke-static Landroid/webkit/WebStorage;->getInstance()Landroid/webkit/WebStorage;
+	move-result-object v1
+	iget-object v2 p0 Llychee/app/Main;->place:Ljava/lang/String;
+	invoke-virtual v1 v2 Landroid/webkit/WebStorage;->deleteOrigin(Ljava/lang/String;)V
+	invoke-static Landroid/webkit/CookieManager;->getInstance()Landroid/webkit/CookieManager;
+	move-result-object v1
+	invoke-virtual v1 v5 Landroid/webkit/CookieManager;->removeAllCookies(Landroid/webkit/ValueCallback;)V
+	return-void
+
+# Ends the page of the server and tells the caller why. A view that is not the one shown any more ends nothing; none stands for whichever is shown.
+.method virtual leave(Landroid/webkit/WebView;Ljava/lang/String;)V 7
+	iget-object v0 p0 Llychee/app/Main;->guest:Landroid/webkit/WebView;
+	if-eqz v0 :done
+	if-eqz p1 :any
+	invoke-virtual v0 p1 Ljava/lang/Object;->equals(Ljava/lang/Object;)Z
+	move-result v1
+	if-eqz v1 :done
+	:any
+	const/4 v1 0
+	iput-object v1 p0 Llychee/app/Main;->guest:Landroid/webkit/WebView;
+	invoke-virtual p0 v1 Llychee/app/Main;->answer([Landroid/net/Uri;)V
+	iget-object v2 p0 Llychee/app/Main;->frame:Landroid/widget/FrameLayout;
+	invoke-virtual v2 v0 Landroid/view/ViewGroup;->removeView(Landroid/view/View;)V
+	invoke-virtual v0 Landroid/webkit/WebView;->destroy()V
+	invoke-static Landroid/webkit/CookieManager;->getInstance()Landroid/webkit/CookieManager;
+	move-result-object v2
+	invoke-virtual v2 Landroid/webkit/CookieManager;->flush()V
+	iget-object v2 p0 Llychee/app/Main;->caller:Ljava/lang/String;
+	invoke-virtual p0 v2 p2 Llychee/app/Main;->tell(Ljava/lang/String;Ljava/lang/String;)V
+	iget-object v2 p0 Llychee/app/Main;->web:Landroid/webkit/WebView;
+	invoke-virtual v2 Landroid/view/View;->requestFocus()Z
+	:done
+	return-void
+
+# The same from inside a call of the view, which must not end during it.
+.method virtual gone(Landroid/webkit/WebView;Ljava/lang/String;)V 6
+	new-instance v0 Llychee/app/Peer;
+	const/4 v1 0
+	invoke-direct v0 p0 v1 Llychee/app/Peer;-><init>(Llychee/app/Main;Ljava/lang/String;)V
+	iput-object p1 v0 Llychee/app/Peer;->view:Landroid/webkit/WebView;
+	iput-object p2 v0 Llychee/app/Peer;->said:Ljava/lang/String;
+	iget-object v1 p0 Llychee/app/Main;->frame:Landroid/widget/FrameLayout;
+	invoke-virtual v1 v0 Landroid/view/View;->post(Ljava/lang/Runnable;)Z
+	return-void
+"
+}
+
+// The classes. `away` is the end of shouldOverrideUrlLoading in the class Page: a link to somewhere else.
+fn peers_classes(away str) str {
+	return "
+# One order. Its thread does the network, and then the same object runs once more in the thread of the screen.
+.class Llychee/app/Peer; Ljava/lang/Thread;
+.field main Llychee/app/Main;
+.field order Ljava/lang/String;
+.field parts [Ljava/lang/String;
+.field said Ljava/lang/String;
+.field view Landroid/webkit/WebView;
+
+.method direct <init>(Llychee/app/Main;Ljava/lang/String;)V 3
+	invoke-direct p0 Ljava/lang/Thread;-><init>()V
+	iput-object p1 p0 Llychee/app/Peer;->main:Llychee/app/Main;
+	iput-object p2 p0 Llychee/app/Peer;->order:Ljava/lang/String;
+	return-void
+
+.method virtual run()V 5
+	iget-object v0 p0 Llychee/app/Peer;->said:Ljava/lang/String;
+	if-nez v0 :screen
+	invoke-virtual p0 Llychee/app/Peer;->work()Ljava/lang/String;
+	move-result-object v0
+	iput-object v0 p0 Llychee/app/Peer;->said:Ljava/lang/String;
+	iget-object v1 p0 Llychee/app/Peer;->main:Llychee/app/Main;
+	invoke-virtual v1 p0 Landroid/app/Activity;->runOnUiThread(Ljava/lang/Runnable;)V
+	return-void
+	:screen
+	invoke-virtual p0 Llychee/app/Peer;->show()V
+	return-void
+
+.method virtual is(Ljava/lang/String;)Z 5
+	iget-object v0 p0 Llychee/app/Peer;->parts:[Ljava/lang/String;
+	const/4 v1 0
+	aget-object v0 v0 v1
+	invoke-virtual p1 v0 Ljava/lang/String;->equals(Ljava/lang/Object;)Z
+	move-result v0
+	return v0
+
+.method virtual show()V 6
+	iget-object v0 p0 Llychee/app/Peer;->main:Llychee/app/Main;
+	invoke-virtual v0 Landroid/app/Activity;->isDestroyed()Z
+	move-result v1
+	if-nez v1 :late
+	iget-object v1 p0 Llychee/app/Peer;->said:Ljava/lang/String;
+	iget-object v2 p0 Llychee/app/Peer;->parts:[Ljava/lang/String;
+	if-nez v2 :answer
+	iget-object v2 p0 Llychee/app/Peer;->view:Landroid/webkit/WebView;
+	invoke-virtual v0 v2 v1 Llychee/app/Main;->leave(Landroid/webkit/WebView;Ljava/lang/String;)V
+	:late
+	return-void
+	:answer
+	const-string v3 now
+	invoke-virtual v3 v1 Ljava/lang/String;->equals(Ljava/lang/Object;)Z
+	move-result v3
+	if-eqz v3 :open
+	const/4 v3 0
+	aget-object v3 v2 v3
+	const/4 v1 1
+	aget-object v2 v2 v1
+	const-string v1 back
+	invoke-virtual v1 v3 Ljava/lang/String;->equals(Ljava/lang/Object;)Z
+	move-result v1
+	if-eqz v1 :key
+	iput-object v2 v0 Llychee/app/Main;->back:Ljava/lang/String;
+	return-void
+	:key
+	const-string v1 key
+	invoke-virtual v1 v3 Ljava/lang/String;->equals(Ljava/lang/Object;)Z
+	move-result v1
+	if-eqz v1 :close
+	invoke-virtual p0 v2 Llychee/app/Peer;->key(Ljava/lang/String;)V
+	return-void
+	:close
+	const/4 v2 0
+	const-string v1 0;;
+	invoke-virtual v0 v2 v1 Llychee/app/Main;->leave(Landroid/webkit/WebView;Ljava/lang/String;)V
+	return-void
+	:open
+	const-string v3 good
+	invoke-virtual v3 v1 Ljava/lang/String;->equals(Ljava/lang/Object;)Z
+	move-result v3
+	if-eqz v3 :tell
+	invoke-virtual v0 v2 Llychee/app/Main;->visit([Ljava/lang/String;)V
+	return-void
+	:tell
+	const/4 v3 1
+	aget-object v2 v2 v3
+	invoke-virtual v0 v2 v1 Llychee/app/Main;->tell(Ljava/lang/String;Ljava/lang/String;)V
+	return-void
+
+# What becomes of the order: \"good\" when the server showed the certificate and its page can be opened, else an answer.
+.method virtual work()Ljava/lang/String; 8
+	iget-object v0 p0 Llychee/app/Peer;->order:Ljava/lang/String;
+	const-string v1 ;
+	const/4 v2 -1
+	invoke-virtual v0 v1 v2 Ljava/lang/String;->split(Ljava/lang/String;I)[Ljava/lang/String;
+	move-result-object v0
+	array-length v1 v0
+	const/4 v2 0
+	:next
+	if-ge v2 v1 :read
+	aget-object v3 v0 v2
+	invoke-static v3 Landroid/net/Uri;->decode(Ljava/lang/String;)Ljava/lang/String;
+	move-result-object v3
+	aput-object v3 v0 v2
+	add-int/lit8 v2 v2 1
+	goto :next
+	:read
+	iput-object v0 p0 Llychee/app/Peer;->parts:[Ljava/lang/String;
+	array-length v1 v0
+	const/4 v2 4
+	const-string v0 now
+	if-lt v1 v2 :known
+	# For a look nothing is wanted; everything else needs the print, and an empty one is that of nobody.
+	const/4 v3 0
+	const-string v1 look
+	invoke-virtual p0 v1 Llychee/app/Peer;->is(Ljava/lang/String;)Z
+	move-result v1
+	if-nez v1 :guard
+	const/4 v1 4
+	iget-object v0 p0 Llychee/app/Peer;->parts:[Ljava/lang/String;
+	aget-object v3 v0 v1
+	:guard
+	new-instance v2 Llychee/app/Guard;
+	invoke-direct v2 v3 Llychee/app/Guard;-><init>(Ljava/lang/String;)V
+	:try
+	const-string v1 find
+	invoke-virtual p0 v1 Llychee/app/Peer;->is(Ljava/lang/String;)Z
+	move-result v1
+	if-eqz v1 :one
+	invoke-virtual p0 Llychee/app/Peer;->find()Ljava/lang/String;
+	move-result-object v0
+	return-object v0
+	:one
+	const-string v1 ask
+	invoke-virtual p0 v1 Llychee/app/Peer;->is(Ljava/lang/String;)Z
+	move-result v1
+	if-eqz v1 :shake
+	invoke-virtual p0 v2 Llychee/app/Peer;->ask(Llychee/app/Guard;)Ljava/lang/String;
+	move-result-object v0
+	return-object v0
+	:shake
+	invoke-virtual p0 v2 Llychee/app/Peer;->shake(Llychee/app/Guard;)V
+	const-string v1 open
+	invoke-virtual p0 v1 Llychee/app/Peer;->is(Ljava/lang/String;)Z
+	move-result v1
+	if-eqz v1 :looked
+	const-string v0 good
+	return-object v0
+	:looked
+	const-string v0 200;
+	iget-object v1 v2 Llychee/app/Guard;->seen:Ljava/lang/String;
+	invoke-virtual v0 v1 Ljava/lang/String;->concat(Ljava/lang/String;)Ljava/lang/String;
+	move-result-object v0
+	const-string v1 ;
+	invoke-virtual v0 v1 Ljava/lang/String;->concat(Ljava/lang/String;)Ljava/lang/String;
+	move-result-object v0
+	:tried
+	return-object v0
+	:failed
+	move-exception v0
+	invoke-virtual v0 Ljava/lang/Object;->toString()Ljava/lang/String;
+	move-result-object v0
+	invoke-static v0 Landroid/net/Uri;->encode(Ljava/lang/String;)Ljava/lang/String;
+	move-result-object v3
+	const-string v0 0;
+	iget-object v1 v2 Llychee/app/Guard;->seen:Ljava/lang/String;
+	invoke-virtual v0 v1 Ljava/lang/String;->concat(Ljava/lang/String;)Ljava/lang/String;
+	move-result-object v0
+	const-string v1 ;
+	invoke-virtual v0 v1 Ljava/lang/String;->concat(Ljava/lang/String;)Ljava/lang/String;
+	move-result-object v0
+	invoke-virtual v0 v3 Ljava/lang/String;->concat(Ljava/lang/String;)Ljava/lang/String;
+	move-result-object v0
+	:known
+	return-object v0
+	.catch Ljava/lang/Exception; :try :tried :failed
+
+.method virtual find()Ljava/lang/String; 8
+	iget-object v0 p0 Llychee/app/Peer;->parts:[Ljava/lang/String;
+	const/4 v1 5
+	aget-object v1 v0 v1
+	invoke-static v1 Ljava/lang/Integer;->valueOf(Ljava/lang/String;)Ljava/lang/Integer;
+	move-result-object v2
+	const/4 v1 2
+	aget-object v1 v0 v1
+	invoke-static v1 Ljava/lang/Integer;->valueOf(Ljava/lang/String;)Ljava/lang/Integer;
+	move-result-object v3
+	new-instance v4 Ljava/lang/StringBuffer;
+	invoke-direct v4 Ljava/lang/StringBuffer;-><init>()V
+	new-instance v0 Llychee/app/Find;
+	const-string v1
+	invoke-direct v0 v1 v2 v3 v4 Llychee/app/Find;-><init>(Ljava/lang/String;Ljava/lang/Integer;Ljava/lang/Integer;Ljava/lang/StringBuffer;)V
+	invoke-virtual v0 Llychee/app/Find;->all()Ljava/lang/String;
+	move-result-object v0
+	const-string v1 200;;
+	invoke-virtual v1 v0 Ljava/lang/String;->concat(Ljava/lang/String;)Ljava/lang/String;
+	move-result-object v0
+	return-object v0
+
+# A key of a keyboard for the page of the server, by Android's number: down, and up again.
+.method virtual key(Ljava/lang/String;)V 7
+	iget-object v0 p0 Llychee/app/Peer;->main:Llychee/app/Main;
+	iget-object v0 v0 Llychee/app/Main;->guest:Landroid/webkit/WebView;
+	if-eqz v0 :none
+	invoke-static p1 Ljava/lang/Integer;->parseInt(Ljava/lang/String;)I
+	move-result v1
+	const/4 v2 0
+	:next
+	new-instance v3 Landroid/view/KeyEvent;
+	invoke-direct v3 v2 v1 Landroid/view/KeyEvent;-><init>(II)V
+	invoke-virtual v0 v3 Landroid/view/View;->dispatchKeyEvent(Landroid/view/KeyEvent;)Z
+	add-int/lit8 v2 v2 1
+	const/4 v3 2
+	if-lt v2 v3 :next
+	:none
+	return-void
+
+.method virtual patience()I 4
+	iget-object v0 p0 Llychee/app/Peer;->parts:[Ljava/lang/String;
+	const/4 v1 2
+	aget-object v0 v0 v1
+	invoke-static v0 Ljava/lang/Integer;->parseInt(Ljava/lang/String;)I
+	move-result v0
+	return v0
+
+.method virtual address()Ljava/net/URL; 4
+	iget-object v0 p0 Llychee/app/Peer;->parts:[Ljava/lang/String;
+	const/4 v1 3
+	aget-object v0 v0 v1
+	new-instance v1 Ljava/net/URL;
+	invoke-direct v1 v0 Ljava/net/URL;-><init>(Ljava/lang/String;)V
+	return-object v1
+
+# Only the handshake: no byte of a request goes out.
+.method virtual shake(Llychee/app/Guard;)V 10
+	invoke-virtual p0 Llychee/app/Peer;->address()Ljava/net/URL;
+	move-result-object v0
+	invoke-virtual v0 Ljava/net/URL;->getHost()Ljava/lang/String;
+	move-result-object v1
+	invoke-virtual v0 Ljava/net/URL;->getPort()I
+	move-result v2
+	const/4 v3 0
+	if-ge v2 v3 :named
+	const v2 443
+	:named
+	new-instance v3 Ljava/net/InetSocketAddress;
+	invoke-direct v3 v1 v2 Ljava/net/InetSocketAddress;-><init>(Ljava/lang/String;I)V
+	new-instance v4 Ljava/net/Socket;
+	invoke-direct v4 Ljava/net/Socket;-><init>()V
+	invoke-virtual p0 Llychee/app/Peer;->patience()I
+	move-result v5
+	invoke-virtual v4 v3 v5 Ljava/net/Socket;->connect(Ljava/net/SocketAddress;I)V
+	invoke-virtual v4 v5 Ljava/net/Socket;->setSoTimeout(I)V
+	invoke-virtual p1 Llychee/app/Guard;->sockets()Ljavax/net/ssl/SSLSocketFactory;
+	move-result-object v3
+	const/4 v5 1
+	invoke-virtual v3 v4 v1 v2 v5 Ljavax/net/ssl/SSLSocketFactory;->createSocket(Ljava/net/Socket;Ljava/lang/String;IZ)Ljava/net/Socket;
+	move-result-object v3
+	check-cast v3 Ljavax/net/ssl/SSLSocket;
+	invoke-virtual v3 Ljavax/net/ssl/SSLSocket;->startHandshake()V
+	invoke-virtual v3 Ljava/net/Socket;->close()V
+	return-void
+
+# A request. Every one has a TLS context of its own, so that no earlier session or connection stands in for the handshake.
+.method virtual ask(Llychee/app/Guard;)Ljava/lang/String; 12
+	invoke-virtual p0 Llychee/app/Peer;->address()Ljava/net/URL;
+	move-result-object v0
+	invoke-virtual v0 Ljava/net/URL;->openConnection()Ljava/net/URLConnection;
+	move-result-object v0
+	check-cast v0 Ljavax/net/ssl/HttpsURLConnection;
+	invoke-virtual p1 Llychee/app/Guard;->sockets()Ljavax/net/ssl/SSLSocketFactory;
+	move-result-object v1
+	invoke-virtual v0 v1 Ljavax/net/ssl/HttpsURLConnection;->setSSLSocketFactory(Ljavax/net/ssl/SSLSocketFactory;)V
+	invoke-virtual v0 p1 Ljavax/net/ssl/HttpsURLConnection;->setHostnameVerifier(Ljavax/net/ssl/HostnameVerifier;)V
+	invoke-virtual p0 Llychee/app/Peer;->patience()I
+	move-result v1
+	invoke-virtual v0 v1 Ljava/net/URLConnection;->setConnectTimeout(I)V
+	invoke-virtual v0 v1 Ljava/net/URLConnection;->setReadTimeout(I)V
+	const/4 v1 0
+	invoke-virtual v0 v1 Ljava/net/URLConnection;->setUseCaches(Z)V
+	invoke-virtual v0 v1 Ljava/net/HttpURLConnection;->setInstanceFollowRedirects(Z)V
+	iget-object v2 p0 Llychee/app/Peer;->parts:[Ljava/lang/String;
+	const/4 v1 5
+	aget-object v1 v2 v1
+	invoke-virtual v0 v1 Ljava/net/HttpURLConnection;->setRequestMethod(Ljava/lang/String;)V
+	# The headers: name, value, name, value, a line for each.
+	const/4 v1 6
+	aget-object v1 v2 v1
+	const-string v3 \\n
+	const/4 v4 -1
+	invoke-virtual v1 v3 v4 Ljava/lang/String;->split(Ljava/lang/String;I)[Ljava/lang/String;
+	move-result-object v3
+	array-length v4 v3
+	const/4 v5 1
+	:next
+	if-ge v5 v4 :body
+	aget-object v6 v3 v5
+	add-int/lit8 v5 v5 1
+	aget-object v7 v3 v5
+	add-int/lit8 v5 v5 1
+	invoke-virtual v0 v6 v7 Ljava/net/URLConnection;->setRequestProperty(Ljava/lang/String;Ljava/lang/String;)V
+	goto :next
+	:body
+	const/4 v1 7
+	aget-object v1 v2 v1
+	const-string v3 UTF-8
+	invoke-virtual v1 v3 Ljava/lang/String;->getBytes(Ljava/lang/String;)[B
+	move-result-object v1
+	array-length v4 v1
+	if-eqz v4 :read
+	const/4 v4 1
+	invoke-virtual v0 v4 Ljava/net/URLConnection;->setDoOutput(Z)V
+	invoke-virtual v0 Ljava/net/URLConnection;->getOutputStream()Ljava/io/OutputStream;
+	move-result-object v4
+	invoke-virtual v4 v1 Ljava/io/OutputStream;->write([B)V
+	invoke-virtual v4 Ljava/io/OutputStream;->close()V
+	:read
+	invoke-virtual v0 Ljava/net/HttpURLConnection;->getResponseCode()I
+	move-result v5
+	const v4 400
+	if-ge v5 v4 :wrong
+	invoke-virtual v0 Ljava/net/URLConnection;->getInputStream()Ljava/io/InputStream;
+	move-result-object v2
+	goto :stream
+	:wrong
+	invoke-virtual v0 Ljava/net/HttpURLConnection;->getErrorStream()Ljava/io/InputStream;
+	move-result-object v2
+	:stream
+	new-instance v6 Ljava/io/ByteArrayOutputStream;
+	invoke-direct v6 Ljava/io/ByteArrayOutputStream;-><init>()V
+	if-eqz v2 :all
+	const v4 16384
+	new-array v7 v4 [B
+	:more
+	invoke-virtual v2 v7 Ljava/io/InputStream;->read([B)I
+	move-result v8
+	const/4 v1 0
+	if-lt v8 v1 :all
+	invoke-virtual v6 v7 v1 v8 Ljava/io/ByteArrayOutputStream;->write([BII)V
+	invoke-virtual v6 Ljava/io/ByteArrayOutputStream;->size()I
+	move-result v1
+	const v4 ${PEER_MOST}
+	if-ge v4 v1 :more
+	new-instance v1 Ljava/io/IOException;
+	const-string v4 the answer is larger than 8 MB
+	invoke-direct v1 v4 Ljava/io/IOException;-><init>(Ljava/lang/String;)V
+	throw v1
+	:all
+	invoke-virtual v0 Ljava/net/HttpURLConnection;->disconnect()V
+	invoke-virtual v6 v3 Ljava/io/ByteArrayOutputStream;->toString(Ljava/lang/String;)Ljava/lang/String;
+	move-result-object v1
+	invoke-static v1 Landroid/net/Uri;->encode(Ljava/lang/String;)Ljava/lang/String;
+	move-result-object v1
+	invoke-static v5 Ljava/lang/String;->valueOf(I)Ljava/lang/String;
+	move-result-object v2
+	const-string v3 ;;
+	invoke-virtual v2 v3 Ljava/lang/String;->concat(Ljava/lang/String;)Ljava/lang/String;
+	move-result-object v2
+	invoke-virtual v2 v1 Ljava/lang/String;->concat(Ljava/lang/String;)Ljava/lang/String;
+	move-result-object v2
+	return-object v2
+${find_class()}${guard_class()}${guest_class(away)}"
+}
+
+// The most that an answer may have, in bytes.
+const PEER_MOST = 8388608

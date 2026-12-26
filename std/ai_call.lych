@@ -103,7 +103,7 @@ fn __ai_headers(q AiRequest, messages bool) !map[str]str {
 	if name == "authorization" { value = "Bearer ${q.key}" }
 	for k, v in q.headers { hs[lower(k)] = v }
 	if q.key != "" { hs[name] = value }
-	__hc_check("POST", hs) catch e { fail __ai_error("a header has a line break or a character that is not allowed", "request") }
+	__hc_check("POST", hs, q.body) catch e { fail __ai_error(e, "request") }
 	return hs
 }
 

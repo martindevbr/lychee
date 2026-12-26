@@ -37,6 +37,7 @@ fn _as_text(u U) !str {
 			if n == "__filled" { return "make([]${syntax.type_text(targs[0])}, ${_all(args)?})" }
 			fail ""
 		}
+		UOr(a, b) { return "${_operand(a)?} or ${_operand(b)?}" }
 		UBinary(op, a, b) { return "${_operand(a)?} ${op} ${_operand(b)?}" }
 		UUnary(op, a) { return "${op}${_operand(a)?}" }
 		UTry(a) { return "${_as_text(a)?}?" }
@@ -64,7 +65,7 @@ fn _all(xs []U) !str {
 
 fn _operand(u U) !str {
 	match u.k {
-		UBinary(_, _, _) { return "(${_as_text(u)?})" }
+		UBinary(_, _, _) | UOr(_, _) { return "(${_as_text(u)?})" }
 		else { return _as_text(u)? }
 	}
 }

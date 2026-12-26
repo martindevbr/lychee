@@ -1,0 +1,77 @@
+// Part of std/http: the URL of a request, taken apart.
+
+// Where a request goes, cut out of its URL.
+struct HttpTarget {
+	secure bool
+	host str
+	port int
+	// Path and query, as sent in the request line.
+	path str
+	// Value of the Host header.
+	authority str
+}
+
+fn __hc_parse(url str) !HttpTarget {
+	i := find(url, "://")
+	if i < 0 { fail "bad URL '${url}': it must start with http:// or https://" }
+	secure := false
+	port := 80
+	if i != 4 || !starts_with(url, "http") {
+		scheme := lower(url[..i])
+		secure = scheme == "https"
+		if secure { port = 443 } else if scheme != "http" { fail "unsupported URL scheme '${scheme}'" }
+	}
+	// Where the path begins and ends, and what is in the URL.
+	from := i + 3
+	cut := -1
+	hash := -1
+	space := false
+	at := false
+	for k in from..len(url) {
+		c := url[k]
+		// A line break would start a header, or a request, of its own.
+		if c < 32 || c == 127 { fail "bad URL: it has a control character" }
+		if cut < 0 && (c == '/' || c == '?' || c == '#') { cut = k }
+		if c == '#' && hash < 0 { hash = k }
+		if c == ' ' && cut >= 0 { space = true }
+		if c == '@' && cut < 0 { at = true }
+	}
+	if cut < 0 { cut = len(url) }
+	if hash < 0 { hash = len(url) }
+	path := "/"
+	if cut < hash { path = url[cut..hash] }
+	if path[0] == '?' { path = "/${path}" }
+	if space { path = replace(path, " ", "%20") }
+	if at { fail "bad URL '${url}': user information is not supported" }
+	auth := url[from..cut]
+	host := auth
+	port_text := ""
+	if starts_with(auth, "[") {
+		close := find(auth, "]")
+		if close < 0 { fail "bad URL '${url}'" }
+		host = auth[..close + 1]
+		if close + 1 < len(auth) {
+			if auth[close + 1] != ':' { fail "bad URL '${url}'" }
+			port_text = auth[close + 2..]
+		}
+	} else {
+		colon := find(auth, ":")
+		if colon >= 0 {
+			host = auth[..colon]
+			port_text = auth[colon + 1..]
+		}
+	}
+	if len(host) == 0 { fail "bad URL '${url}': no host" }
+	authority := host
+	if len(port_text) > 0 {
+		authority = auth
+		port = __http_digits(port_text)
+		if port < 0 || port_text[0] == '0' {
+			// "0080" and the like are sent as the number that they are.
+			port = parse_int(port_text) catch e { fail "bad URL '${url}': bad port" }
+			authority = "${host}:${port}"
+		}
+		if port <= 0 || port > 65535 { fail "bad URL '${url}': bad port" }
+	}
+	return HttpTarget{secure: secure, host: lower(host), port: port, path: path, authority: authority}
+}

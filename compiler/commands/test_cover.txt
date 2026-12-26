@@ -2,15 +2,45 @@
 fn __cover_count() str { return "" }
 fn __cover_table() str { return "" }
 
-// A byte for each statement, 1 when it ran, in pages that all threads find by the process block.
-fn __cover_start() {
+// A byte for each statement, 1 when it ran in the test that runs now, in pages that all threads find by the process
+// block. Behind them the same of each test that is over. In front, how many those are, and how many have room.
+fn __cover_start(tests int) {
 	n := parse_int(__cover_count()) or 0
-	p := __os_pages((n + 65536) & -65536)
-	if p == 0 { __no_memory(n) }
-	__st(__proc_block() + 8, p)
+	// Of so many that they need more, which test it was is not noted.
+	if n * tests > 268435456 { tests = 0 }
+	p := __os_pages((n * (tests + 1) + 65552) & -65536)
+	if p == 0 { __no_memory(n * (tests + 1)) }
+	__st(p + 8, tests)
+	__st(__proc_block() + 8, p + 16)
+}
+
+// A test is over.
+fn __cover_next() {
+	n := parse_int(__cover_count()) or 0
+	p := __ld(__proc + 8)
+	done := __ld(p - 16) + 1
+	if done > __ld(p - 8) { return }
+	__copy(p + done * n, p, n)
+	__fill(p, n, 0)
+	__st(p - 16, done)
 }
 
 fn __cover_hit(k int) { __stb(__ld(__proc + 8) + k, 1) }
+
+// `T count`, and `W title` for the first three.
+fn __cover_by(out []byte, by []bool, titles []str) {
+	count := 0
+	first := make([]str, 0)
+	for i in 1..len(by) {
+		if !by[i] { continue }
+		by[i] = false
+		count += 1
+		if count <= 3 && i <= len(titles) { append(first, titles[i - 1]) }
+	}
+	if count == 0 { return }
+	push(out, "T ${count}\n")
+	for t in first { push(out, "W ${t}\n") }
+}
 
 // Prints the report, or adds what ran to the file that LYCHEE_COVER names, for the compiler
 // to put the programs of one `lychee test` together.
@@ -18,13 +48,27 @@ fn __cover_done() {
 	// Never so: the calls are put in after the program is checked, and only what is called is.
 	if __memcheck == 0 { __cover_hit(0) }
 	hits := __ld(__proc + 8)
+	n := parse_int(__cover_count()) or 0
+	done := __ld(hits - 16)
+	titles := split(__cover_titles(), "\n")
 	out := make([]byte, 0)
+	// the tests that ran the function
+	by := make([]bool, done + 1)
 	for row in split(__cover_table(), "\n") {
 		if row != "" && is_digit(row[0]) {
 			space := find(row, " ")
 			push(out, row[..space + 1])
-			append(out, byte('0' + __ldb(hits + (parse_int(row[space + 1..]) or 0))))
+			at := hits + (parse_int(row[space + 1..]) or 0)
+			ran := 0
+			for i in 0..done + 1 {
+				if __ldb(at + i * n) != 0 {
+					ran = 1
+					by[i] = true
+				}
+			}
+			append(out, byte('0' + ran))
 		} else {
+			__cover_by(out, by, titles)
 			push(out, row)
 		}
 		append(out, '\n')

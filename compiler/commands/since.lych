@@ -4,6 +4,7 @@ import "std/fs"
 import "../load"
 import "../paths"
 import "../powers"
+import "../syntax"
 
 fn _git(dir str, words []str, vars map[str]str) !str {
 	r := run(append(["git", "-c", "core.autocrlf=false"], words...), RunOptions{dir: dir, env: vars}) catch e { fail "--since needs git: ${e}" }
@@ -35,13 +36,10 @@ fn since(o Args, path, commit str) !powers.Grown {
 	now := can_found(o, path) or fail "the program has errors"
 	at := paths.dir(replace(path, "\\", "/"))
 	if at == "" { at = "." }
-	if commit == "" || starts_with(commit, "-") { fail "'${commit}' is no commit" }
-	top := _git(at, ["rev-parse", "--show-toplevel"], {})?
-	below := _git(at, ["rev-parse", "--show-prefix"], {})?
-	id := _git(top, ["rev-parse", "--verify", "--quiet", "${commit}^{commit}"], {}) catch e { fail "git has no commit ${commit} here (a shallow clone has only the last ones)" }
+	r := _repository(at, commit)?
 	dir := make_temp_dir()?
 	why := ""
-	was := _at_commit(o, top, id, dir, below + paths.px_base(replace(path, "\\", "/"))) catch e {
+	was := _at_commit(o, r, dir, r.below + paths.px_base(replace(path, "\\", "/")), false) catch e {
 		why = "${commit}: ${e}"
 		none
 	}
@@ -51,19 +49,45 @@ fn since(o Args, path, commit str) !powers.Grown {
 	return powers.grown(was or powers.Found{names: [], roots: []}, now)
 }
 
-// What the program could do at a commit, whose files are written into a directory; the repository and its index stay
-// as they are. None when it had no such file.
-fn _at_commit(o Args, top, id, dir, file str) !?powers.Found {
-	vars := {"GIT_INDEX_FILE": "${replace(full_path(dir)?, "\\", "/")}/index"}
-	tree := "${replace(full_path(dir)?, "\\", "/")}/tree"
-	_git(top, ["read-tree", id], vars)?
-	_git(top, ["checkout-index", "--all", "--quiet", "--prefix=${tree}/"], vars)?
+// Where git has the files of a directory, and a commit there.
+struct Repository {
+	top str
+	// from the top to the directory, with a / at the end, or ""
+	below str
+	id str
+}
+
+fn _repository(at, commit str) !Repository {
+	if commit == "" || starts_with(commit, "-") { fail "'${commit}' is no commit" }
+	top := _git(at, ["rev-parse", "--show-toplevel"], {})?
+	below := _git(at, ["rev-parse", "--show-prefix"], {})?
+	id := _git(top, ["rev-parse", "--verify", "--quiet", "${commit}^{commit}"], {}) catch e { fail "git has no commit ${commit} here (a shallow clone has only the last ones)" }
+	return Repository{top: top, below: below, id: id}
+}
+
+// Writes the files of a commit into a directory below `dir` and gives that; the repository and its index stay as
+// they are.
+fn _old_tree(r Repository, dir str) !str {
+	here := replace(full_path(dir)?, "\\", "/")
+	vars := {"GIT_INDEX_FILE": "${here}/index"}
+	_git(r.top, ["read-tree", r.id], vars)?
+	_git(r.top, ["checkout-index", "--all", "--quiet", "--prefix=${here}/tree/"], vars)?
+	return "${here}/tree"
+}
+
+fn _at_commit(o Args, r Repository, dir, file str, tests bool) !?powers.Found {
+	return _found_in(o, r, _old_tree(r, dir)?, file, tests)?
+}
+
+// What the program, or its tests, could do at the commit whose files are in `tree`. None when it had no such file.
+fn _found_in(o Args, r Repository, tree, file str, tests bool) !?powers.Found {
 	path := "${tree}/${file}"
 	if !file_exists(path) { return none }
 	root := load.find_root(paths.dir(path))
 	if root != "" && file_exists(path_join(root, "lychee.lock")) {
-		here := load.find_root(paths.dir(path_join(top, file)))
+		here := load.find_root(paths.dir(path_join(r.top, file)))
 		load.pk_locked(load.load_project(root)?, here, load.cache_dir())?
 	}
-	return can_found(o, path) or fail "the program of that commit does not compile with this lychee"
+	diags := []
+	return can_look(o, path, tests, diags) or fail "the program of that commit does not compile with this lychee: ${syntax.diag_text(diags[0])}"
 }

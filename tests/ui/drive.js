@@ -55,12 +55,13 @@ async function drive() {
   same("no such option", $("sel").selectedIndex, -1); test.sel(""); same("the empty option", $("sel").selectedIndex, 0); test.sel("a"); same("another option", $("sel").selectedIndex, 1); const had = $("opt").value; test.sel("gone"); same("a value that goes", had + "|" + $("opt").value, "x|"); test.sel("a");
   // addresses: the page and html_text agree in every place
   window.addressing = true;
-  for (const v of ["data.json", "javascript:ran()", " java\tscript:ran()", "JAVASCRIPT:x", "data:text/html,x", "data:image/png;base64,AA==", " data:image/svg+xml,<svg/>", "blob:null/x", "/a;javascript:x", "/a, javascript:x", "mailto:a@b", "x:y", "a?b:c", "é:b", ":", ""]) {
+  for (const v of ["data.json", "javascript:ran()", " java\tscript:ran()", "JAVASCRIPT:x", "data:text/html,x", "data:text/csvx,1", "data:text/csv;charset=utf-8,1", "data:application/octet-stream;base64,AA==", "data:image/png;base64,AA==", " data:image/svg+xml,<svg/>", "blob:null/x", "/a;javascript:x", "/a, javascript:x", "mailto:a@b", "x:y", "a?b:c", "é:b", ":", ""]) {
     const want = new DOMParser().parseFromString(policy.createHTML(test.link(v)), "text/html").body.querySelectorAll("*"), got = [...$("places").querySelectorAll("*")];
     same("places", got.length, want.length);
     got.forEach((n, k) => { for (const a of n.attributes) same(`${n.localName} ${a.name} with ${v}`, a.value, want[k].getAttribute(a.name)); });
     const safe = $("places").innerHTML;
-    if (/^\s*(java|x:|data:text)/i.test(v)) same("all blocked with " + v, safe.split("#blocked").length, 15);
+    if (/^\s*(java|x:|data:text\/(html|csvx))/i.test(v)) same("all blocked with " + v, safe.split("#blocked").length, 17);
+    if (/^data:(text\/csv;|app)/.test(v)) same("a file to give away", [...$("places").querySelectorAll("a[href]")].map(a => a.getAttribute("href")).join(" "), `#blocked ${v} ${v}`);
     if (/^ ?data:image/.test(v)) for (const n of ["iframe", "embed"]) same(n + " takes no data", $("places").querySelector(n).getAttribute("src"), "#blocked");
   }
   test.link("data.json"); await wait(100); window.addressing = false;

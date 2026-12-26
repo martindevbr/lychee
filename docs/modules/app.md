@@ -8,6 +8,8 @@ lychee dev server.lych                            runs all of it at http://local
 lychee build --target android page/page.lych      the app for the server that lychee.mod names
 ```
 
+![The shopping list of examples/shopping on a phone: an entry is typed; and started without a network, with three changes that wait](app-phone.png)
+
 ## The parts
 
 `shared.lych` has the types and one struct of functions, which server and page import. `server.lych` writes them for the user who has signed in:

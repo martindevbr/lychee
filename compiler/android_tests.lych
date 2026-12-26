@@ -34,7 +34,7 @@ test "the archive holds the files, and the same input gives the same bytes" {
 	apk := made([])?
 	assert made([])? == apk
 	z := zip_from(str(apk))?
-	assert map(z.entries, e => e.name) == ["AndroidManifest.xml", "classes.dex", "resources.arsc", "res/icon.png", "res/icon.xml", "assets/page/lychee-old.html", "assets/page/a/b.svg", "assets/page/index.html"]
+	assert map(z.entries, e => e.name) == ["AndroidManifest.xml", "classes.dex", "resources.arsc", "res/icon.png", "res/icon.xml", "assets/page/lychee-old.html", "res/keep.xml", "assets/page/a/b.svg", "assets/page/index.html"]
 	assert zip_read(z, "assets/page/index.html")? == "<p>x</p>"
 	// What is not pressed lies at round addresses.
 	for text in ["\x02\x00\x0C\x00", "\x89PNG", "<p>x</p>", "<svg/>"] {
@@ -86,6 +86,19 @@ test "a key is read back, and a foreign certificate is refused" {
 	assert error_of(android.read_signer("x")) == "it has no certificate"
 }
 
+test "an RSA key of other tools signs too" {
+	text := android.new_upload()?
+	s := android.read_signer(text)?
+	apk := android.apk(android.settings("x", "", [])?, {"index.html": "<p>x</p>"}, "", s)?
+	assert contains(str(apk), "APK Sig Block 42")
+	data := bytes("some data")
+	mark := piece(piece(piece(android.signed(s, data)?, 0), 0), 4)
+	k := x509_parse(s.cert)?
+	assert contains(str(s.cert), str(android.public_of(s)?)) && len(mark) == 256
+	if key := s.rsa { assert rsa_verify(key.n, key.e, "sha256", sha256(data), mark) }
+	assert error_of(android.read_signer(replace(text, "PRIVATE KEY", "OTHER KEY"))) != ""
+}
+
 test "the settings of lychee.mod" {
 	m := load.parse_manifest("name x\nversion 1.2.3\napp id br.com.x.notes\napp name My  notes\napp allow internet\napp color #102030\n")?
 	assert load.parse_manifest(load.write_manifest(m))? == m
@@ -96,7 +109,7 @@ test "the settings of lychee.mod" {
 	assert android.version_code("1.2.3")? == 1002003 && android.version_code("0")? == 1
 	plain := android.settings("My app-2", "", [])?
 	assert plain.id == "lychee.app.my_app_2" && !plain.internet
-	for bad in ["id notes", "id br.2x", "color red", "color #fff #000 #111", "allow camera", "nmae x"] {
+	for bad in ["id notes", "id br.2x", "color red", "color #fff #000 #111", "allow camera", "allow peers x", "nmae x"] {
 		assert starts_with(error_of(android.settings("x", "", [bad])) or "", "`app ")
 	}
 	for v in ["1.2.3.4", "1.1000", "beta", "1.-2"] { assert error_of(android.version_code(v)) != "" }
@@ -108,7 +121,32 @@ test "no permission unless lychee.mod asks" {
 	assert !contains(str(android.xml(android.manifest(android.settings("x", "", [])?)?)), "android.permission")
 	notes := str(android.xml(android.manifest(android.settings("x", "", ["allow notifications"])?)?))
 	assert contains(notes, "android.permission.POST_NOTIFICATIONS") && contains(notes, "lychee.app.Bell") && !contains(notes, "INTERNET")
-	assert !contains(android.shell([], "", false), "Bell")
+	assert !contains(android.shell([], android.App{}), "Bell")
+}
+
+test "an app that speaks to accepted servers trusts no authority" {
+	a := android.settings("x", "", ["allow peers"])?
+	assert a.internet && android.xml(android.network()) != []
+	only := android.network().inside
+	assert map(only, t => t.name) == ["base-config"] && only[0].inside[0].inside == [] && only[0].attrs[0].value == 0
+	// The page of an accepted server could reach this one too.
+	assert contains(error_of(android.settings("x", "", ["allow peers", "server https://a.b"])) or "", "do not go together")
+	assert contains(str(android.xml(android.manifest(a)?)), "networkSecurityConfig")
+	assert contains(android.shell([], a), "Llychee/app/Guard;")
+	assert starts_with(error_of(android.settings("x", "", ["allow internet", "allow peers"])) or "", "`app allow peers` and")
+	without := android.settings("x", "", [])?
+	assert !contains(str(android.xml(android.manifest(without)?)), "networkSecurityConfig") && !contains(android.shell([], without), "lychee:peer") && !contains(android.shell([], without), "Guard")
+	links := android.settings("x", "", ["link my-notes"])?
+	assert contains(str(android.xml(android.manifest(links)?)), "BROWSABLE") && contains(android.shell([], links), "(?i)^my-notes:/*")
+	assert android.dex(android.shell([], links)) != []
+	for bad in ["https", "My", "a b", "javascript", "1a", "a:"] { assert error_of(android.settings("x", "", ["link ${bad}"])) != "" }
+	// Files that the page gives to the user need a line too, and no permission.
+	saves := android.settings("x", "", ["allow downloads"])?
+	assert contains(android.shell([], saves), "Llychee/app/Save;") && !contains(android.shell([], without), "Llychee/app/Save;")
+	assert android.dex(android.shell([], saves)) != [] && !contains(str(android.xml(android.manifest(saves)?)), "android.permission")
+	// The sessions stay on this phone, in every app.
+	assert contains(str(android.xml(android.manifest(without)?)), "dataExtractionRules")
+	assert map(android.nothing_leaves().inside, t => len(t.inside)) == [9, 9]
 }
 
 test "keys and hidden files stay out of the app" {
@@ -198,7 +236,10 @@ test "a file that the build writes itself is in the app once" {
 test "the sums of the bytecode file" {
 	assert android.sha1(bytes("abc"))[..4] == map([0xA9, 0x99, 0x3E, 0x36], x => byte(x))
 	assert android.adler32(bytes("Wikipedia")) == 0x11E60398
-	d := android.dex(android.shell([], "", true))
+	d := android.dex(android.shell([], android.App{notes: true, peers: true}))
+	// The length of a text counts signs: two here, in six bytes.
+	saves := str(android.dex(android.shell([], android.App{saves: true})))
+	assert contains(saves, "\x02\xE2\x9C\x93\xC2\xA0\0")
 	assert android.adler32(d[12..]) == word(d, 8) && word(d, 32) == len(d)
 }
 
@@ -209,7 +250,7 @@ test "the server of an app is one place, written one way" {
 		assert contains(error_of(android.settings("x", "", ["server ${bad}"])) or "", "without a path")
 	}
 	// The files of the APK belong to that place with its / behind the name: a.b.evil.com and a.b@evil.com are others.
-	code := android.shell([], "https://a.b", true)
+	code := android.shell([], android.App{server: "https://a.b", notes: true})
 	assert contains(code, "const-string v2 https://a.b/\n") && !contains(code, "invalid") && !contains(code, "getHost")
 }
 

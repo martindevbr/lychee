@@ -1,0 +1,124 @@
+// Finding a server in the network of the phone, for std/peer: which of its addresses has something at a port.
+//
+// The phone knows the networks that it is in. Those with an address for all of them, as a wireless one has, are looked through,
+// the 254 addresses that begin as its own does: a connection that is only opened and closed again.
+
+// How many addresses are tried at the same time.
+const AT_ONCE = 48
+
+fn find_class() str {
+	return "
+# One address, or with the host \"\" the whole search.
+.class Llychee/app/Find; Ljava/lang/Object;
+.implements Ljava/lang/Runnable;
+.field host Ljava/lang/String;
+.field port Ljava/lang/Integer;
+.field wait Ljava/lang/Integer;
+.field found Ljava/lang/StringBuffer;
+
+.method direct <init>(Ljava/lang/String;Ljava/lang/Integer;Ljava/lang/Integer;Ljava/lang/StringBuffer;)V 5
+	invoke-direct p0 Ljava/lang/Object;-><init>()V
+	iput-object p1 p0 Llychee/app/Find;->host:Ljava/lang/String;
+	iput-object p2 p0 Llychee/app/Find;->port:Ljava/lang/Integer;
+	iput-object p3 p0 Llychee/app/Find;->wait:Ljava/lang/Integer;
+	iput-object p4 p0 Llychee/app/Find;->found:Ljava/lang/StringBuffer;
+	return-void
+
+.method virtual run()V 7
+	new-instance v0 Ljava/net/Socket;
+	invoke-direct v0 Ljava/net/Socket;-><init>()V
+	:try
+	new-instance v1 Ljava/net/InetSocketAddress;
+	iget-object v2 p0 Llychee/app/Find;->host:Ljava/lang/String;
+	iget-object v3 p0 Llychee/app/Find;->port:Ljava/lang/Integer;
+	invoke-virtual v3 Ljava/lang/Integer;->intValue()I
+	move-result v3
+	invoke-direct v1 v2 v3 Ljava/net/InetSocketAddress;-><init>(Ljava/lang/String;I)V
+	iget-object v3 p0 Llychee/app/Find;->wait:Ljava/lang/Integer;
+	invoke-virtual v3 Ljava/lang/Integer;->intValue()I
+	move-result v3
+	invoke-virtual v0 v1 v3 Ljava/net/Socket;->connect(Ljava/net/SocketAddress;I)V
+	invoke-virtual v0 Ljava/net/Socket;->close()V
+	const-string v3 ,
+	invoke-virtual v3 v2 Ljava/lang/String;->concat(Ljava/lang/String;)Ljava/lang/String;
+	move-result-object v2
+	iget-object v1 p0 Llychee/app/Find;->found:Ljava/lang/StringBuffer;
+	invoke-virtual v1 v2 Ljava/lang/StringBuffer;->append(Ljava/lang/String;)Ljava/lang/StringBuffer;
+	:tried
+	return-void
+	:nobody
+	move-exception v1
+	return-void
+	.catch Ljava/lang/Exception; :try :tried :nobody
+
+.method virtual all()Ljava/lang/String; 12
+	const v0 ${AT_ONCE}
+	invoke-static v0 Ljava/util/concurrent/Executors;->newFixedThreadPool(I)Ljava/util/concurrent/ExecutorService;
+	move-result-object v0
+	invoke-static Ljava/net/NetworkInterface;->getNetworkInterfaces()Ljava/util/Enumeration;
+	move-result-object v1
+	if-eqz v1 :end
+	new-instance v10 Ljava/util/HashSet;
+	invoke-direct v10 Ljava/util/HashSet;-><init>()V
+	:next
+	invoke-interface v1 Ljava/util/Enumeration;->hasMoreElements()Z
+	move-result v2
+	if-eqz v2 :end
+	invoke-interface v1 Ljava/util/Enumeration;->nextElement()Ljava/lang/Object;
+	move-result-object v2
+	check-cast v2 Ljava/net/NetworkInterface;
+	invoke-virtual v2 Ljava/net/NetworkInterface;->getInterfaceAddresses()Ljava/util/List;
+	move-result-object v2
+	invoke-interface v2 Ljava/util/List;->iterator()Ljava/util/Iterator;
+	move-result-object v2
+	:address
+	invoke-interface v2 Ljava/util/Iterator;->hasNext()Z
+	move-result v3
+	if-eqz v3 :next
+	invoke-interface v2 Ljava/util/Iterator;->next()Ljava/lang/Object;
+	move-result-object v3
+	check-cast v3 Ljava/net/InterfaceAddress;
+	invoke-virtual v3 Ljava/net/InterfaceAddress;->getBroadcast()Ljava/net/InetAddress;
+	move-result-object v4
+	if-eqz v4 :address
+	invoke-virtual v3 Ljava/net/InterfaceAddress;->getAddress()Ljava/net/InetAddress;
+	move-result-object v3
+	invoke-virtual v3 Ljava/net/InetAddress;->getHostAddress()Ljava/lang/String;
+	move-result-object v3
+	const-string v4 [0-9]+$
+	const-string v5
+	invoke-virtual v3 v4 v5 Ljava/lang/String;->replaceFirst(Ljava/lang/String;Ljava/lang/String;)Ljava/lang/String;
+	move-result-object v3
+	# A phone that is twice in one network looks through it once.
+	invoke-virtual v10 v3 Ljava/util/HashSet;->add(Ljava/lang/Object;)Z
+	move-result v4
+	if-eqz v4 :address
+	const/4 v4 1
+	:host
+	const v5 255
+	if-ge v4 v5 :address
+	invoke-static v4 Ljava/lang/String;->valueOf(I)Ljava/lang/String;
+	move-result-object v5
+	invoke-virtual v3 v5 Ljava/lang/String;->concat(Ljava/lang/String;)Ljava/lang/String;
+	move-result-object v5
+	new-instance v6 Llychee/app/Find;
+	iget-object v7 p0 Llychee/app/Find;->port:Ljava/lang/Integer;
+	iget-object v8 p0 Llychee/app/Find;->wait:Ljava/lang/Integer;
+	iget-object v9 p0 Llychee/app/Find;->found:Ljava/lang/StringBuffer;
+	invoke-direct v6 v5 v7 v8 v9 Llychee/app/Find;-><init>(Ljava/lang/String;Ljava/lang/Integer;Ljava/lang/Integer;Ljava/lang/StringBuffer;)V
+	invoke-interface v0 v6 Ljava/util/concurrent/Executor;->execute(Ljava/lang/Runnable;)V
+	add-int/lit8 v4 v4 1
+	goto :host
+	:end
+	invoke-interface v0 Ljava/util/concurrent/ExecutorService;->shutdown()V
+	const-string v1 60
+	invoke-static v1 Ljava/lang/Long;->parseLong(Ljava/lang/String;)J
+	move-result-wide v2
+	sget-object v1 Ljava/util/concurrent/TimeUnit;->SECONDS:Ljava/util/concurrent/TimeUnit;
+	invoke-interface v0 v2 v3 v1 Ljava/util/concurrent/ExecutorService;->awaitTermination(JLjava/util/concurrent/TimeUnit;)Z
+	iget-object v1 p0 Llychee/app/Find;->found:Ljava/lang/StringBuffer;
+	invoke-virtual v1 Ljava/lang/Object;->toString()Ljava/lang/String;
+	move-result-object v1
+	return-object v1
+"
+}

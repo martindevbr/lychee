@@ -1,0 +1,48 @@
+// The app of tests/tools/android_hard.lych: notifications and files in the cases that seldom come. It says in the log what it sees.
+import "std/notify"
+import "std/time"
+import "std/ui"
+
+struct State { asked int }
+
+fn say(text str) { js_call("console.log", ["TRIAL ${text}"]) }
+
+fn view(s State) Html {
+	return html("<h1>Hard cases</h1><p><button onclick=${() => ask(s)}>Ask</button> <button onclick=${() => swap()}>Swap</button>
+		<button onclick=${() => soon(40)}>Soon</button> <button onclick=${() => soon(150)}>Later</button></p>
+		<p><button onclick=${() => js_call("several.click", [])}>Several</button> <button onclick=${() => js_call("picture.click", [])}>Picture</button></p>
+		<p><input id='several' type='file' multiple onchange=${() => chosen("several")}></p>
+		<p><input id='picture' type='file' accept='image/*' onchange=${() => chosen("picture")}></p>")
+}
+
+fn ask(s State) {
+	notify_ask(yes => {
+		s.asked += 1
+		say("asked ${s.asked} ${yes}")
+	})
+}
+
+fn swap() {
+	notify_at("swap", unix_time() + 5, "Swapped old", "must not come")
+	notify("swap", "Swapped new", "in its place")
+	notify("odd", "\"Quotes\"; 🍒 <b>it's</b>", "")
+	say("swapped")
+}
+
+fn soon(seconds int) {
+	notify_at("soon", unix_time() + seconds, "Soon came", "after ${seconds} s")
+	say("soon ${seconds}")
+}
+
+fn chosen(id str) {
+	n := js_call("${id}.files.length", [])
+	name := ""
+	if n != "0" { name = js_call("${id}.files.0.name", []) }
+	say("${id} ${n} ${name[..min(len(name), 6)]}")
+}
+
+fn main() {
+	s := State{}
+	mount("#app", () => view(s))
+	say("begins")
+}

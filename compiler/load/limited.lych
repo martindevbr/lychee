@@ -24,7 +24,7 @@ fn limited(name, src str, dev bool) str {
 	if len(heads) > 0 { return _puts(src, heads) }
 	if name == "net_conn" { heads = ["fn __net_open(host str, port, limit int) !NetConn {\n", "\t__lim_net(host, port)?\n"] }
 	// Also for a connection that is still open from before.
-	if name == "http_client" { heads = ["fn __hc_take(t HttpTarget, key str) !HttpConn {\n", "\t__lim_net(t.host, t.port)?\n"] }
+	if name == "http_client" { heads = ["fn __hc_take(t HttpTarget, fresh bool) !HttpConn {\n", "\t__lim_net(t.host, t.port)?\n"] }
 	if name == "net_udp" { heads = ["\tto := filter(__net_resolve(host, port)", ""] }
 	if name == "serial" { heads = ["fn serial_open(name str, speed int) !Serial {\n", "\t__lim_use(name)?\n"] }
 	if name == "bus" { heads = ["fn i2c_open_dev(path str) !I2c {\n", "\t__lim_use(path)?\n", "fn spi_open_dev(path str, hz int) !Spi {\n", "\t__lim_use(path)?\n", "fn bus_pin(number int) !BusPin {\n", "\t__lim_use(str(number))?\n"] }

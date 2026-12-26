@@ -119,8 +119,7 @@ fn new_upload() !str {
 	text := rsa_text(p, q)?
 	key := pem_rsa_key(text)?
 	if k := key {
-		public := der(0x30, joined([rsa_kind(), der(3, joined([raw([0]), der(0x30, joined([der_number(k.n), der_number(k.e)]))]))]))
-		body := certificate_body(with_sha256(), "Android upload", public)
+		body := certificate_body(with_sha256(), "Android upload", rsa_public(k))
 		mark := rsa_sign(k, "sha256", sha256(body))?
 		return "${pem_encode("CERTIFICATE", der(0x30, joined([body, with_sha256(), der(3, joined([raw([0]), mark]))])))}${text}"
 	}

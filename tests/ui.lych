@@ -14,6 +14,16 @@ test "values are escaped by their place" {
 	assert text(html("<a href=${s.link}>x</a>")) == "<a href=\"#blocked\">x</a>"
 	assert text(html("<a href='${s.link}?a=${s.count}'>x</a>")) == "<a href=\"#blocked\">x</a>"
 	assert text(html("<a href='/x/${s.count}'>x</a>")) == "<a href=\"/x/0\">x</a>"
+	// A file that a link gives away, and nothing else with such an address.
+	file := "data:text/csv,1"
+	assert text(html("<a download='x.csv' href=${file}>x</a>")) == "<a download=\"x.csv\" href=\"${file}\">x</a>"
+	assert text(html("<a download=${"x.csv"} href=${file}>x</a>")) == "<a download=\"x.csv\" href=\"${file}\">x</a>"
+	assert text(html("<a title='a download b' href=${file}>x</a>")) == "<a title=\"a download b\" href=\"#blocked\">x</a>"
+	assert text(html("<a download href=${s.link}>x</a>")) == "<a download href=\"#blocked\">x</a>"
+	for page in ["data:text/html,1", "data:image/svg+xml,1", "data:,1", "data:;base64,AA==", "data:text/csvx,1", "DATA:text/html,1", " data:text/html,1", "blob:x"] {
+		assert text(html("<a download href=${page}>x</a>")) == "<a download href=\"#blocked\">x</a>"
+	}
+	assert text(html("<area download href=${file}>")) == "<area download href=\"#blocked\">"
 	assert text(html("<img src=${s.link}><img src=${"data:image/png;base64,AA=="}>")) == "<img src=\"#blocked\"><img src=\"data:image/png;base64,AA==\">"
 	assert text(html("<i>${"<u>"}</i>${raw_html("<u>x</u>")}")) == "<i>&lt;u&gt;</i><u>x</u>"
 	assert text(raw_html("<hr>")) == "<hr>" && text(html("a &lt; b")) == "a &lt; b"
