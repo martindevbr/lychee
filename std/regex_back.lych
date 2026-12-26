@@ -1,7 +1,7 @@
 // Part of std/regex_full: the run that tries one path after the other and goes back.
 //
 // It counts its steps, and what it keeps for going back has a limit too, so a pattern made to explode ends with an
-// error: it neither hangs nor fills the memory. Only lookahead and lookbehind call it again, as deep as the pattern
+// error: it neither hangs nor fills the memory. What it hands out counts as steps too, a byte as one. Only lookahead and lookbehind call it again, as deep as the pattern
 // nests them (__RX_MAX_DEPTH).
 
 import "std/regex"
@@ -39,6 +39,16 @@ fn __rx_before(text str, at int) int {
 	return at - 1
 }
 
+fn __rx_too_much(r RxBackRun) str {
+	return "regex: more than ${r.most} steps for a text of ${len(r.text)} bytes: the pattern has too many ways to match, or its groups hold too much"
+}
+
+// Before work that is as long as `n` steps.
+fn __rx_spend(r RxBackRun, n int) ! {
+	r.steps += n
+	if r.steps > r.most { fail __rx_too_much(r) }
+}
+
 // Looks for a match from `from` on; its places are in `slots` then.
 fn __rx_back_find(r RxBackRun, from int) !bool {
 	re := r.re
@@ -63,7 +73,10 @@ fn __rx_back_find(r RxBackRun, from int) !bool {
 	return false
 }
 
-fn __rx_back_match(r RxBackRun) Match {
+fn __rx_back_match(r RxBackRun) !Match {
+	size := 8 * r.re.groups + r.slots[1] - r.slots[0]
+	for g in 1..r.re.groups + 1 { size += max(r.slots[2 * g + 1] - r.slots[2 * g], 0) }
+	__rx_spend(r, size)?
 	groups := make([]str, 0)
 	for g in 1..r.re.groups + 1 {
 		a := r.slots[2 * g]
@@ -107,7 +120,7 @@ fn __rx_back(r RxBackRun, pc, at, goal int) !int {
 	bottom := len(r.stack)
 	while true {
 		r.steps += 1
-		if r.steps > r.most { fail "regex: more than ${r.most} steps for a text of ${len(text)} bytes: the pattern has too many ways to match" }
+		if r.steps > r.most { fail __rx_too_much(r) }
 		if len(r.stack) > __RX_STACK { fail "regex: too much to remember for a text of ${len(text)} bytes: the pattern has too many ways to match" }
 		op := re.ops[pc]
 		x := re.xs[pc]
@@ -203,6 +216,7 @@ fn __rx_look(r RxBackRun, pc, at int) !bool {
 	not := kind & __RX_NOT != 0
 	if end < 0 { return not }
 	kept := make([]int, 0)
+	r.steps += len(r.stack) - mark
 	while len(r.stack) > mark {
 		pop(r.stack)
 		was := pop(r.stack)

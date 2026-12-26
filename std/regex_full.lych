@@ -35,16 +35,20 @@ fn full_find(re FullRegex, text str) !?Match { return full_find_from(re, text, 0
 fn full_find_from(re FullRegex, text str, at int) !?Match {
 	r := __rx_back_run(re.re, text, re.slots, re.steps)
 	if !__rx_back_find(r, max(at, 0))? { return none }
-	return __rx_back_match(r)
+	return __rx_back_match(r)?
 }
 
 // All matches that do not overlap, left to right. After an empty match the search moves on by one letter.
 fn full_find_all(re FullRegex, text str) ![]Match {
-	r := __rx_back_run(re.re, text, re.slots, re.steps)
+	return __rx_full_all(__rx_back_run(re.re, text, re.slots, re.steps))?
+}
+
+fn __rx_full_all(r RxBackRun) ![]Match {
+	text := r.text
 	out := make([]Match, 0)
 	at := 0
 	while at <= len(text) && __rx_back_find(r, at)? {
-		m := __rx_back_match(r)
+		m := __rx_back_match(r)?
 		append(out, m)
 		at = m.end
 		if m.end == m.start { at = __rx_next(text, at) }
@@ -55,18 +59,19 @@ fn full_find_all(re FullRegex, text str) ![]Match {
 // Replaces every match. In `replacement`, $0 is the whole match, $1 to $9 and ${12} are groups, ${name} is the group
 // with this name (nothing when there is none) and $$ is a dollar sign.
 fn full_replace(re FullRegex, text, replacement str) !str {
+	r := __rx_back_run(re.re, text, re.slots, re.steps)
 	buf := make([]byte, 0)
 	last := 0
-	for m in full_find_all(re, text)? {
+	for m in __rx_full_all(r)? {
 		push(buf, text[last..m.start])
-		__rx_full_expand(buf, re, m, replacement)
+		__rx_full_expand(r, buf, re.names, m, replacement)?
 		last = m.end
 	}
 	push(buf, text[last..])
 	return str(buf)
 }
 
-fn __rx_full_expand(buf []byte, re FullRegex, m Match, repl str) {
+fn __rx_full_expand(r RxBackRun, buf []byte, names map[str]int, m Match, repl str) ! {
 	i := 0
 	while i < len(repl) {
 		sign := find_from(repl, "$", i)
@@ -77,7 +82,7 @@ fn __rx_full_expand(buf []byte, re FullRegex, m Match, repl str) {
 		if c == '$' {
 			append(buf, '$')
 		} else if is_digit(c) {
-			push(buf, __rx_full_group(m, int(c - '0')))
+			__rx_full_group(r, buf, m, int(c - '0'))?
 		} else {
 			end := -1
 			if c == '{' { end = find_from(repl, "}", i) }
@@ -86,17 +91,19 @@ fn __rx_full_expand(buf []byte, re FullRegex, m Match, repl str) {
 				continue
 			}
 			name := repl[i..end]
-			push(buf, __rx_full_group(m, re.names[name] or (parse_int(name) or -1)))
+			__rx_full_group(r, buf, m, names[name] or (parse_int(name) or -1))?
 			i = end + 1
 		}
 	}
 	push(buf, repl[i..])
 }
 
-fn __rx_full_group(m Match, n int) str {
-	if n == 0 { return m.text }
-	if n < 0 || n > len(m.groups) { return "" }
-	return m.groups[n - 1]
+fn __rx_full_group(r RxBackRun, buf []byte, m Match, n int) ! {
+	if n < 0 || n > len(m.groups) { return }
+	t := m.text
+	if n > 0 { t = m.groups[n - 1] }
+	__rx_spend(r, len(t))?
+	push(buf, t)
 }
 
 // ---------- the syntax ----------

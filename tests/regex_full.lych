@@ -50,6 +50,16 @@ test "patterns made to explode end with an error" {
 	// what it remembers has a limit too
 	assert contains(found("(?:a|b)*(?=b)", repeat("a", 3000000)), "too much to remember")
 	assert len(found("(?s).*", repeat("a", 3000000))) == 3000000 && len(found("(?:ab)*", repeat("ab", 100000))) == 200000
+	// what lookaheads give on from one to the next, and what the results hold, are steps
+	big := repeat("a", 100000)
+	near := regex_full(repeat("(?=", 190) + "(?:(a)){3}" + repeat(")", 190) + "a[xy]")?
+	near.steps = 500000
+	assert contains(error_of(full_find(near, big[..1000])) or "", "more than 600000 steps")
+	assert contains(error_of(full_find(regex_full("(?=(.*))" + repeat("(?=(\\1))", 200))?, big)) or "", "hold too much")
+	assert contains(error_of(full_find_all(regex_full("a|" + repeat("(b)", 45))?, big)) or "", "hold too much")
+	assert contains(error_of(full_replace(regex_full("(.*)")?, big, repeat("$1", 200))) or "", "hold too much")
+	assert len(full_replace(regex_full("(.*)")?, big, "$1$1$1")?) == 300000 && len(full_find_all(regex_full("(a)|(b)|(c)")?, big)?) == 100000
+	assert contains(found(repeat("|", 90000), "a"), "pattern too long") && contains(found(repeat("|", 60000), "a"), "pattern too large")
 	// more steps, more time
 	text := repeat("ab", 14)
 	re := regex_full("(?:a|b|ab)*(?=c|x)xd")?
