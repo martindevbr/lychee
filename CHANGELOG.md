@@ -2,6 +2,25 @@
 
 Each release on GitHub takes its notes from the section of its version here. Before tagging `vX.Y.Z`, rename "Unreleased" to `X.Y.Z` and set the same version in `VERSION`.
 
+## Unreleased
+
+New:
+
+- On Linux, https, `wss://` and std/net also reach servers that speak only TLS 1.2 (ECDHE with AES-GCM or ChaCha20-Poly1305), and P-384 key exchange works. An incomplete certificate chain names the missing certificate and its address.
+- ESP32-S3: `spawn`, channels, `select` and `wait` use both cores. Tried in the simulator only.
+- Libraries in Lychee (`build --lib`) also for Linux on ARM64.
+
+Faster:
+
+- `spawn` and `wait` take about a microsecond when a thread has just ended, instead of 85: the next one takes over its system thread.
+- Small structs, optionals and enums that stay in their function live in registers: code with small vectors is up to 5 times as fast.
+- Float code with many constants keeps what it computes in float registers.
+- A struct of numbers that replaces another in a field or a list uses its memory when nothing else holds it.
+
+Repaired:
+
+- The editor showed an enum of another file with a number of the compiler behind its name.
+
 ## 0.46.0
 
 New:
