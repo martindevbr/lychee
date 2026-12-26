@@ -214,7 +214,7 @@ fn checked_native(vm Vm, kind int, args []int, dst int) {
 		// An object whose type is known: the type id is in the header, at p - 4.
 		n := a
 		tid := 0
-		if kind == VN_TYPED {
+		if kind == VN_TYPED || kind == VN_UNSET {
 			tid = args[1]
 		} else {
 			tid = (a >> 32) & 0xFFFFFF
@@ -227,6 +227,7 @@ fn checked_native(vm Vm, kind int, args []int, dst int) {
 		// The compiler gives a list literal the capacity of its whole block.
 		if tid < 4 { n = lower.block_size(lower.block_class(n)) - 8 }
 		p := _make(vm, VK_OBJECT, n)
+		if kind == VN_UNSET { mem_fill(vm.mem, p - BASE, n, 0xDD) }
 		put(vm, p - 8, 1 | tid << 32 | VS_CHECKED << 56)
 		give(th, dst, p)
 	}
