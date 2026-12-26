@@ -305,3 +305,21 @@ test "the key is read before the value" {
 	assert keys(m) == [Name{first: "one 1", id: 1, last: ""}, Name{first: "moved 11", id: 11, last: ""}] && m[Name{first: "moved 11", id: 11, last: ""}] == 21
 	assert keys(e)[0].a.id == 21 && len(e) == 1
 }
+
+// The library names its type parameters K, V and T.
+struct K { z ?int }
+
+struct V { xs []int }
+
+fn first_of[T](m map[T]int) ?T {
+	for k in m { return k }
+	return none
+}
+
+struct T { f float }
+
+test "structs with the names of type parameters" {
+	m := {"a": K{z: 3}, "b": K{z: none}}
+	assert m["a"].z == 3 && len(m) == 2 && V{xs: [1]}.xs[0] == 1 && T{f: 0.5}.f == 0.5
+	assert (first_of({"x": 1}) or "") == "x"
+}

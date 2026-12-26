@@ -54,7 +54,10 @@ fn up_to(n int) []int {
 // Long enough that a loop of some hundred turns gets helpers.
 fn slow(i int) int {
 	x := i
-	for k in 0..5000 { x = (x * 1103515 + k) % 1000003 }
+	most := 5000
+	// On a chip the 20 seconds of a test are 3,200 million instructions.
+	if os_name() == "chip" { most = 20 }
+	for k in 0..most { x = (x * 1103515 + k) % 1000003 }
 	return x
 }
 
@@ -238,8 +241,8 @@ test "the error is that of the first turn that fails, and no element is half don
 			ys := xs[..]
 			e := error_of(attempt(() => _twice(ys, bad))) or "none"
 			assert starts_with(e, "trap: division by zero")
-			// WebAssembly tells no calls.
-			assert os_name() == "wasm" || contains(e, "at _twice")
+			// WebAssembly tells no calls, and a chip none of an error that is caught.
+			assert os_name() == "wasm" || os_name() == "chip" || contains(e, "at _twice")
 			for i, y in ys { assert y == 2 * i || (y == i && i >= bad) }
 			rows := map(xs, x => Row{v: x})
 			assert error_of(_chain(rows, bad)) == "row ${bad}"
@@ -319,8 +322,9 @@ test "what a turn pushes out of a list stays until no helper can hold on to it" 
 		pad := repeat("x", 3000)
 		before := live_objects()
 		n := 20000
-		// The interpreter takes some fifty times as long.
+		// The interpreter takes some fifty times as long, and a chip 35 ms for each.
 		if (env("LYCHEE_INTERP") or "") != "" { n = 200 }
+		if os_name() == "chip" { n = 40 }
 		for round in 0..3 {
 			pats := []
 			for i in 0..n { append(pats, "a${i}b+${pad}") }

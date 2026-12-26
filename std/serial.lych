@@ -65,6 +65,7 @@ fn serial_ports() []SerialPort {
 fn serial_open(name str, speed int) !Serial {
 	if speed < 1 || speed > 20000000 { fail "bad speed ${speed}: usual ones are 9600 and 115200" }
 	path := __serial_name(name)?
+	if __fx != 0 { __outside() }
 	h := __port_open(path)
 	if h == -1 { fail "there is no port ${path}; ${__serial_have()}" }
 	if h == -2 { fail "${path} is in use by another program" }
