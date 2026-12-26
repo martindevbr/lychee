@@ -50,6 +50,15 @@ fn __chip_part(p, n, i, m int) int {
 	return r
 }
 
+// A slice begins anywhere, so its bytes are read one by one.
+fn __chip_part7(p int, n int, i int, m int) int {
+	w := 0
+	for k in 0..m { w = w | (__ldb(p + i + k) << (k * 8)) }
+	return w
+}
+
+fn __chip_slice_same(p int, q int, m int) bool { return __memeq(p, q, m) }
+
 fn __chip_cat_put(end, int_, x int) int {
 	if int_ != 0 { return __digits_put(end, x) }
 	if x == 0 { return end }
