@@ -1,0 +1,69 @@
+// Sorting texts that begin alike and end at any length (__sort_texts in std/prelude_sort.lych), against a plain
+// insertion sort.
+
+struct Item { s str  id int }
+
+fn before(a str, b str) bool {
+	for i in 0..min(len(a), len(b)) {
+		if a[i] != b[i] { return a[i] < b[i] }
+	}
+	return len(a) < len(b)
+}
+
+fn plainly(xs []Item) []int {
+	out := []
+	for x in xs {
+		append(out, x)
+		i := len(out) - 1
+		while i > 0 && before(x.s, out[i - 1].s) {
+			out[i] = out[i - 1]
+			i -= 1
+		}
+		out[i] = x
+	}
+	return map(out, x => x.id)
+}
+
+test "beginnings of one text, zeros and equal ones" {
+	x := 7
+	for n in [2, 24, 25, 60, 200] {
+		for most in [1, 7, 8, 9, 40, 200, 500] {
+			for kind in 0..4 {
+				xs := []
+				base := repeat(["a", "ab\x00", "\x00", "sixteen letters "][kind], 500)
+				for i in 0..n {
+					x = (x * 1103515245 + 12345) & 2147483647
+					s := base[..(x >> 8) % (most + 1)]
+					if kind == 3 { s = base[..256] + s }
+					if (x >> 20) % 5 == 0 { s += ["\x00", "b", "\xff", ""][(x >> 24) % 4] }
+					append(xs, Item{s: s, id: i})
+				}
+				want := plainly(xs)
+				ys := xs[..]
+				sort_by(ys, y => y.s)
+				assert map(ys, y => y.id) == want
+				names := map(xs, y => y.s)
+				sort_strs(names)
+				assert names == map(ys, y => y.s)
+			}
+		}
+	}
+}
+
+// Of texts that begin alike one after another leaves them. When each round looks to the end of what is alike before it
+// finds that, this takes minutes.
+test "texts that leave a long common beginning one by one" {
+	long := repeat("c", 64000)
+	for step in [32, 9] {
+		xs := []
+		for i in 0..500 {
+			append(xs, long + "${(i * 7919) % 500 + 1000}")
+			append(xs, long[..step * (500 - i)] + "z")
+			append(xs, long[..step * (500 - i)] + "a")
+		}
+		sort_strs(xs)
+		for i in 1..len(xs) { assert xs[i - 1] <= xs[i] }
+		assert ends_with(xs[0], "ca") && len(xs[0]) == step + 1
+		assert len(xs[499]) == step * 500 + 1 && ends_with(xs[500], "c1000") && len(xs[1499]) == step + 1
+	}
+}

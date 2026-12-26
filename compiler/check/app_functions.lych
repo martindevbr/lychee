@@ -61,7 +61,7 @@ fn _app_field(c Ck, whole str, f str, ty int, own []int, pos int) ?U {
 		return none
 	}
 	for p in takes {
-		if !_holds(c, p, own, {}) { continue }
+		if !_has_own(c, p, own, {}) { continue }
 		error(c, pos, "E012", "with ${whole}.${f} the page would fill in who has signed in: an AppUser or Db is in ${show(c, p)}", "take `id int`, or a struct of your own")
 		return none
 	}
@@ -109,19 +109,19 @@ fn _app_field(c Ck, whole str, f str, ty int, own []int, pos int) ?U {
 }
 
 // Whether one of the types `own` is somewhere in t, also in the fields of a struct or the values of an enum.
-fn _holds(c Ck, t int, own []int, done map[int]bool) bool {
+fn _has_own(c Ck, t int, own []int, done map[int]bool) bool {
 	if contains(own, t) { return true }
 	if has(done, t) { return false }
 	done[t] = true
 	tt := c.tt
 	k := tt.kind[t]
-	if k == tree.TYK_LIST || k == tree.TYK_OPT || k == tree.TYK_CHAN { return _holds(c, tt.a[t], own, done) }
-	if k == tree.TYK_MAP { return _holds(c, tt.a[t], own, done) || _holds(c, tt.b[t], own, done) }
-	if k == tree.TYK_FN { return any(tt.params[t], p => _holds(c, p, own, done)) || _holds(c, tt.a[t], own, done) }
+	if k == tree.TYK_LIST || k == tree.TYK_OPT || k == tree.TYK_CHAN { return _has_own(c, tt.a[t], own, done) }
+	if k == tree.TYK_MAP { return _has_own(c, tt.a[t], own, done) || _has_own(c, tt.b[t], own, done) }
+	if k == tree.TYK_FN { return any(tt.params[t], p => _has_own(c, p, own, done)) || _has_own(c, tt.a[t], own, done) }
 	if k != tree.TYK_NAMED { return false }
 	n := tt.name[t]
-	if has(c.structs, n) { return any(c.s_ftys[c.structs[n]], p => _holds(c, p, own, done)) }
-	if has(c.enums, n) { return any(c.e_tys[c.enums[n]], ps => any(ps, p => _holds(c, p, own, done))) }
+	if has(c.structs, n) { return any(c.s_ftys[c.structs[n]], p => _has_own(c, p, own, done)) }
+	if has(c.enums, n) { return any(c.e_tys[c.enums[n]], ps => any(ps, p => _has_own(c, p, own, done))) }
 	return false
 }
 

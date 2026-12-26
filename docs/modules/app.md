@@ -61,7 +61,7 @@ Changing data needs no message to the others: after each commit of the database,
 - **Guessing passwords.** In ten minutes: 20 tries from one address, 30 wrong ones for one account from everywhere. Right ones are limited to 60 on devices that are new to him, and to 60 on each device that knows him; changing the password with an open session never is. A device where the user has signed in before (the last five users of it) has a count of its own, so strangers who guess lock him out only on a device that is new to him. An address can make ten accounts in an hour.
 - **Errors.** The user reads the text that your code gives to `fail`. What a function of the library reports with `?` may have paths in it: it goes to the log, and the user reads "The server could not do this." To show such an error, catch it and `fail` with words of your own.
 - **Limits.** 50 open pages for a user; a page that reads nothing for 30 seconds is disconnected, and the fullest ones when 64 MB wait for all together. They connect again by themselves.
-- **Values from the page have their types, and nothing more.** A `Decimal` or a `Big` made by hand can have parts that no function of the library would give: take an amount as text and read it with `dec_parse` on the server ([examples/expenses](../../examples/expenses)). Keep it in the database with `dec_text`.
+- **Values from the page have their types, and nothing more.** A `Decimal` is checked: it is always a number ([examples/expenses](../../examples/expenses)). Whether it may be below zero, or have three places, is for your function to say. A `Big` made by hand can have parts that no function of the library would give: take it as text and read it with `big_parse` on the server.
 
 ## Changes that wait
 

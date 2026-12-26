@@ -246,7 +246,7 @@ fn kind(c Ck, u U, fok bool, discard bool, expect int) tree.TE {
 					ck_want(c, e, elem, "list element")
 				} else if i == 0 {
 					// Where a list of floats is expected, `[1, 2.5]` is one.
-					if want_elem == tree.TY_FLOAT { e = lit_to_float(c, e, tree.TY_FLOAT) }
+					if want_elem == tree.TY_FLOAT || is_number(c, want_elem) { e = lit_to_float(c, e, want_elem) }
 					elem = e.ty
 					if elem == tree.TY_NONE || elem == tree.TY_VOID {
 						error(c, e.pos, "E018", "cannot infer the element type", "start from `make([]?Type, 0)` and append")
@@ -260,6 +260,12 @@ fn kind(c Ck, u U, fok bool, discard bool, expect int) tree.TE {
 						// One float makes floats of the ints before it: `[1, 2.5]`.
 						elem = e.ty
 						for k, b in out { out[k] = lit_to_float(c, b, elem) }
+					} else if (elem == tree.TY_INT || elem == tree.TY_FLOAT) && want_elem != elem && is_number(c, e.ty) {
+						for k, b in out {
+							out[k] = lit_to_float(c, b, e.ty)
+							ck_want(c, out[k], e.ty, "list element")
+						}
+						elem = e.ty
 					}
 					e = lit_to_float(c, e, elem)
 					ck_want(c, e, elem, "list element")
@@ -274,6 +280,7 @@ fn kind(c Ck, u U, fok bool, discard bool, expect int) tree.TE {
 		}
 		UUnary(op, x) {
 			e := ck_expr(c, x)
+			if op == "-" && is_number(c, e.ty) { return te_call("__neg_${tt.name[e.ty]}", [e], e.ty, pos) }
 			if op == "-" && e.ty == tree.TY_FLOAT { return te_at(tree.TeUnary(op, e), tree.TY_FLOAT, pos) }
 			t := tree.TY_BOOL
 			what := "operand of '!'"

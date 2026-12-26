@@ -101,6 +101,8 @@ test "the standard library inside the compiler is the one of std/" {
 		if n == "os_wasm_threads.js" { text = load.wasm_threads() }
 		if n == "ui.js" { text = load.wasm_page() }
 		if n == "ui_load.js" { text = load.wasm_page_loader() }
+		if n == "ui_amount.js" { text = load.wasm_amount() }
+		if n == "ui_number.js" { text = load.wasm_number() }
 		if n == "app.js" { text = load.wasm_app() }
 		if n == "ui_trace.js" { text = load.wasm_page_trace() }
 		if !ends_with(n, ".js") { text = load.std_source(n[..len(n) - 5]) }
@@ -288,6 +290,20 @@ test "packages load from the cache" {
 
 // tests/packages/orders is a directory, and a package. A file goes before a directory, so from
 // orders.lych beside it "orders" is that file again.
+test "what a Decimal does not do says what does" {
+	for c in [["dec(1) / 3", "`dec_div(a, b, 2, HalfUp)`"], ["dec(1) % 3", "does not work on Decimal"], ["dec(1) + f", "cannot mix Decimal and float in '+'"], ["f == dec(1)", "cannot mix"], ["dec_neg(0.1 + 0.2)", "`dec(x)` makes one of a float"], ["dec_neg(\"1\")", "`dec_parse(s)?`"], ["fold([dec(1)], 0, (a, x) => a + x)", "start from `dec(0)`"], ["dec(1) + 1e-10001", "the exponent of this Decimal is too large"], ["dec(1) + \"x\"", ""], ["dec(1) + 2 * 3 > 0.5", ""]] {
+		text := ckt_text(load.load_source("t.lych", "import \"std/decimal\"\nfn main() {\n\tf := 0.5\n\tprintln(f, ${c[0]})\n}\n", load.CHECK, "std"))
+		if c[1] == "" { assert text == "ok" } else { assert contains(text, c[1]) }
+	}
+}
+
+test "a text for an amount in a query with a row type" {
+	head := "import \"std/db\"\nimport \"std/decimal\"\nstruct Good { price Decimal  name str }\nfn main() ! {\n\tdb := db_open(\"x\")?\n\tprintln("
+	for c in [["db_select_as[Good](db, Query{table: \"g\", where: \"price\", eq: \"1\"})?", "`price` of Good is a Decimal"], ["db_select_as[Good](db, Query{table: \"g\", where: \"name\", eq: \"1\"})?", "ok"], ["db_select(db, Query{table: \"g\", where: \"price\", eq: \"1\"})", "ok"], ["db_select(db, Query{table: \"g\", where: \"price\", eq: dec(1), min: \"0\"})", "stands alone"]] {
+		assert contains(ckt_text(load.load_source("t.lych", "${head}${c[0]})\n}\n", load.CHECK, "std")), c[1])
+	}
+}
+
 test "a file that imports itself in place of the directory of its name" {
 	text := (path str, name str) => ckt_text(load.load_source_in(path, "import \"${name}\"\n\nfn main() {\n\tprintln(1)\n}\n", load.CHECK, "std", ""))
 	for name in ["orders", "../packages/orders"] {

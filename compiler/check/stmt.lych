@@ -246,7 +246,11 @@ fn ck_stmt(c Ck, s US) tree.TS {
 			return tree.TS{k: tree.TsContinue, pos: pos}
 		}
 		UsAssert(u) {
+			// The message shows both sides of a comparison.
+			whole := c.whole
+			c.whole = true
 			cond := ck_cond(c, u)
+			c.whole = whole
 			// Lower to `if !cond { fail/trap }`, adding the compared values to the message.
 			// `a && b` is `assert a` and then `assert b`, each saying which part failed.
 			parts := []

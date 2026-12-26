@@ -98,6 +98,22 @@ fn _given(a Apart, k int) bool {
 	return !a.turn && k < len(a.f.params) && a.self[k] == _bit(2 * k) && !tree.assigns(a.f.body, k)
 }
 
+fn _round(a Apart) {
+	k := 0
+	while k < len(a.order) {
+		_function(a, a.order[k])
+		k += 1
+	}
+}
+
+// What the functions do that were asked for, with all that they reach.
+fn apart_follow(a Apart) {
+	while a.more {
+		a.more = false
+		_round(a)
+	}
+}
+
 // ---- a loop in a turn ----
 
 // The turn puts v into a list that its loop writes to: which captured values are, or hang on, what is in there afterwards.

@@ -4,35 +4,33 @@ import "std/db"
 import "std/decimal"
 import "shared.lych"
 
-struct Row { id int  user int  what str  amount str }
+struct Row { id int  user int  what str  amount Decimal }
 
 fn book(db Db, user AppUser) !Book {
-	b := Book{total: dec(0)}
+	b := Book{}
 	rows := db_select_as[Row](db, Query{table: "expenses"})?
 	users := app_users(db)?
 	paid := make(map[int]Decimal)
 	names := {}
 	for u in users { names[u.id] = u.name }
 	for r in rows {
-		amount := dec_parse(r.amount)?
-		b.total = dec_add(b.total, amount)
-		paid[r.user] = dec_add(paid[r.user] or dec(0), amount)
-		append(b.expenses, Expense{...r, amount: amount, by: names[r.user] or "?", mine: r.user == user.id})
+		b.total += r.amount
+		paid[r.user] = (paid[r.user] or 0) + r.amount
+		append(b.expenses, Expense{...r, by: names[r.user] or "?", mine: r.user == user.id})
 	}
 	reverse(b.expenses)
 	parts := dec_split(b.total, len(users), 2) // to the cent: 10.00 for three is 3.34, 3.33, 3.33
 	for i, u in users {
-		p := paid[u.id] or dec(0)
-		append(b.shares, Share{name: u.name, paid: p, back: dec_sub(p, parts[i])})
+		p := paid[u.id] or 0
+		append(b.shares, Share{name: u.name, paid: p, back: p - parts[i]})
 	}
 	return b
 }
 
-fn add(db Db, user AppUser, what str, typed str) ! {
+fn add(db Db, user AppUser, what str, amount Decimal) ! {
 	if trim(what) == "" || len(what) > 100 { fail "Write what it was for, in 100 letters at most." }
-	amount := dec_parse(replace(trim(typed), ",", ".")) catch e { fail "Write the amount as 12.50." }
-	if dec_sign(amount) <= 0 || dec_cmp(amount, dec(1000000)) > 0 || dec_round(amount, 2, HalfEven) != amount { fail "Write the amount as 12.50." }
-	db_insert(db, "expenses", Row{user: user.id, what: trim(what), amount: dec_text(amount)})?
+	if amount <= 0 || amount > 1000000 || dec_round(amount, 2, HalfEven) != amount { fail "Write the amount as 12.50." }
+	db_insert(db, "expenses", Row{user: user.id, what: trim(what), amount: amount})?
 }
 
 fn drop(db Db, user AppUser, id int) ! {
@@ -52,10 +50,10 @@ test "who owes what" {
 	db := db_for_test()?
 	each := []
 	for n in ["Ann", "Bob", "Cid"] { append(each, expenses(db, AppUser{id: app_add_user(db, n, "correct horse")?, name: n})) }
-	each[0].add("Taxi", "20,00")?
-	each[1].add("Bread", "0.12")?
-	for bad in ["", "-1", "1.234", "1e9", "abc"] { assert error_of(each[0].add("x", bad)) == "Write the amount as 12.50." }
+	each[0].add("Taxi", 20)?
+	each[1].add("Bread", 0.12)?
+	for bad in ["0", "-1", "1.234", "1e9"] { assert error_of(each[0].add("x", dec(bad))) == "Write the amount as 12.50." }
 	b := each[2].book()?
-	assert b.total == dec("20.12") && map(b.shares, s => dec_fmt(s.back, 2)) == ["13.29", "-6.59", "-6.70"]
+	assert b.total == 20.12 && map(b.shares, s => dec_fmt(s.back, 2)) == ["13.29", "-6.59", "-6.70"]
 	assert error_of(each[2].drop(1)) == "Only who paid can remove this."
 }

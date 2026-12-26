@@ -40,6 +40,8 @@ struct UiPage {
 	// a handler runs; and it has mounted something that is not drawn yet
 	busy bool
 	waits bool
+	// how often the program has written the fields of its state that are numbers with `bind`, by their address
+	puts map[int]int
 }
 
 global __ui_state ?UiPage
@@ -50,7 +52,7 @@ fn __cleanup_ui_draw() {
 
 fn __ui_page() UiPage {
 	if u := __ui_state { return u }
-	u := UiPage{next: 1, nodes: make(map[int]UiNode), shapes: make(map[str]int), roots: [], calls: make(map[int]fn(str) str), out: []}
+	u := UiPage{next: 1, nodes: make(map[int]UiNode), shapes: make(map[str]int), roots: [], calls: make(map[int]fn(str) str), out: [], puts: make(map[int]int)}
 	__ui_state = u
 	return u
 }
@@ -449,6 +451,11 @@ fn js_give(name str, f fn(str) str) {
 
 // In a handler: keeps the browser from doing what it does by itself for this event.
 fn prevent() { __ui_ask(["prevent"]) }
+
+// Whether each field in the element that the selector names, or in the form or part of the page around it, holds a number
+// where one is bound: `if !ui_valid("#order") { return }` in a click outside of the form. If not, the fields are marked and
+// the browser says why. In a native program, for tests, it is true.
+fn ui_valid(place str) bool { return __ui_valid(place) }
 
 // What stands behind # in the address, "" for nothing. The page is drawn again when it changes, also by a
 // link such as <a href='#/tasks'>.
