@@ -1,0 +1,128 @@
+// Tests of the apps for Android that the compiler writes, by reading them again without Android.
+//   lychee test compiler/android_tests.lych
+// tests/tools/android.lych tries one on an emulator, in .github/workflows/android.yml.
+
+import "std/crypto"
+import "std/fs"
+import "std/hash"
+import "std/x509"
+import "std/zip"
+import "android"
+import "load"
+
+const KEY = "target/android-tests.key"
+
+fn word(b []byte, at int) int {
+	return int(b[at]) | (int(b[at + 1]) << 8) | (int(b[at + 2]) << 16) | (int(b[at + 3]) << 24)
+}
+
+// The piece at `at` that has its length before it.
+fn piece(b []byte, at int) []byte {
+	return b[at + 4..at + 4 + word(b, at)]
+}
+
+fn made(lines_ []str) ![]byte {
+	return android.apk(android.settings("My app-2", "1.2.3", lines_)?, {"index.html": "<p>x</p>", "a/b.svg": "<svg/>"}, "", signer()?)?
+}
+
+fn signer() !android.Signer {
+	if !file_exists(KEY) {
+		make_dir("target")?
+		write_file(KEY, android.signer_text(android.new_signer()?)?)?
+	}
+	return android.read_signer(read_file(KEY)?)?
+}
+
+test "the archive holds the files, and the same input gives the same bytes" {
+	apk := made([])?
+	assert made([])? == apk
+	z := zip_from(str(apk))?
+	assert map(z.entries, e => e.name) == ["AndroidManifest.xml", "classes.dex", "resources.arsc", "res/icon.png", "assets/page/a/b.svg", "assets/page/index.html"]
+	assert zip_read(z, "assets/page/index.html")? == "<p>x</p>"
+	// What is not pressed lies at round addresses.
+	for text in ["\x02\x00\x0C\x00", "\x89PNG", "<p>x</p>", "<svg/>"] {
+		at := find(str(apk), text)
+		assert at > 0 && at % 4 == 0
+	}
+}
+
+test "the signature covers every byte of the file" {
+	apk := made([])?
+	at := find(str(apk), "APK Sig Block 42")
+	size := word(apk, at - 8)
+	from := at + 16 - size - 8
+	assert word(apk, from) == size
+	end := len(apk) - 22
+	assert word(apk, end + 16) == at + 16
+	tail := apk[end..]
+	android.put_le(tail, 16, from, 4)
+	digest := android.digest([apk[..from], apk[at + 16..end], tail])
+	// Both schemes: the signed data, then the signatures, then the key.
+	pair := from + 8
+	ids := []
+	while pair < at - 8 {
+		append(ids, word(apk, pair + 8))
+		block := piece(piece(apk[pair + 12..pair + 8 + word(apk, pair)], 0), 0)
+		data := piece(block, 0)
+		next := 4 + len(data)
+		if ids[len(ids) - 1] == 0xF05368C0 { next += 8 }
+		marks := piece(block, next)
+		mark := piece(piece(marks, 0), 4)
+		spki := piece(block, next + 4 + len(marks))
+		assert ecdsa_verify("P-256", spki[len(spki) - 65..], sha256(data), mark)
+		assert piece(piece(piece(data, 0), 0), 4) == digest
+		pair += 8 + word(apk, pair)
+	}
+	assert ids == [0x7109871A, 0xF05368C0]
+}
+
+test "a key is read back, and a foreign certificate is refused" {
+	s := android.new_signer()?
+	text := android.signer_text(s)?
+	back := android.read_signer(text)?
+	assert back.cert == s.cert && back.key.key == s.key.key
+	c := x509_parse(s.cert)?
+	assert x509_signed_by(c, c)
+	other := android.signer_text(android.new_signer()?)?
+	mixed := other[..find(other, "-----BEGIN PRIVATE")] + text[find(text, "-----BEGIN PRIVATE")..]
+	assert error_of(android.read_signer(mixed)) == "its key does not belong to its certificate"
+	assert error_of(android.read_signer("x")) == "it has no certificate"
+}
+
+test "the settings of lychee.mod" {
+	m := load.parse_manifest("name x\nversion 1.2.3\napp id br.com.x.notes\napp name My  notes\napp allow internet\napp color #102030\n")?
+	assert load.parse_manifest(load.write_manifest(m))? == m
+	a := android.settings("notes", m.version, m.app)?
+	assert a.id == "br.com.x.notes" && a.label == "My notes" && a.internet && a.color == 0x102030
+	assert android.version_code("1.2.3")? == 1002003 && android.version_code("0")? == 1
+	plain := android.settings("My app-2", "", [])?
+	assert plain.id == "lychee.app.my_app_2" && !plain.internet
+	for bad in ["id notes", "id br.2x", "color red", "allow camera", "nmae x"] {
+		assert starts_with(error_of(android.settings("x", "", [bad])) or "", "`app ")
+	}
+	for v in ["1.2.3.4", "1.1000", "beta", "1.-2"] { assert error_of(android.version_code(v)) != "" }
+}
+
+test "no permission unless lychee.mod asks" {
+	asks := str(android.xml(android.manifest(android.settings("x", "", ["allow internet"])?)?))
+	assert contains(asks, "android.permission.INTERNET")
+	assert !contains(str(android.xml(android.manifest(android.settings("x", "", [])?)?)), "android.permission")
+}
+
+test "keys and hidden files stay out of the app" {
+	dir := make_temp_dir()?
+	make_dir(path_join(dir, "sub/.git"))?
+	for name in ["a.js", ".env", "web.key", "x.PEM", "sub/b.css", "sub/.git/c"] { write_file(path_join(dir, name), name)? }
+	out := android.Packed{files: {}}
+	android.collect(dir, "", out)?
+	delete_tree(dir)?
+	assert keys(out.files) == ["a.js", "sub/b.css"]
+	assert out.left == [".env", "sub/.git", "web.key", "x.PEM"]
+}
+
+test "the sums of the bytecode file" {
+	assert android.sha1(bytes("abc"))[..4] == map([0xA9, 0x99, 0x3E, 0x36], x => byte(x))
+	assert android.adler32(bytes("Wikipedia")) == 0x11E60398
+	d := android.dex(android.shell(android.Shell{color: 0, types: []}))
+	assert android.adler32(d[12..]) == word(d, 8) && word(d, 32) == len(d)
+}

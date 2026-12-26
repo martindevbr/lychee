@@ -41,6 +41,8 @@ fn archive(entries []Entry) Archive {
 	for e in entries {
 		data := e.data
 		method := 0
+		// One that does not get smaller stays as it is, and needs a round place too.
+		round := max(e.round, 4)
 		if e.round == 0 {
 			pressed := deflate(e.data)
 			if len(pressed) < len(e.data) {
@@ -50,13 +52,13 @@ fn archive(entries []Entry) Archive {
 		}
 		at := len(a.files)
 		extra := []
-		if e.round > 0 {
+		if method == 0 {
 			// The field that says how round the place is, with zeros up to there.
 			start := at + 30 + len(e.name) + 6
-			gap := (e.round - start % e.round) % e.round
+			gap := (round - start % round) % round
 			le(extra, 0xD935, 2)
 			le(extra, 2 + gap, 2)
-			le(extra, e.round, 2)
+			le(extra, round, 2)
 			zeros(extra, gap)
 		}
 		// Version 2.0, names in UTF-8, 1 January 1981.
