@@ -406,7 +406,7 @@ fn __heap_block(n int) int {
 
 fn __chip_alloc_as(n int, tid int) int {
 	b := __heap_block(__cyc_fresh(n))
-	__st(b, 1 | (tid << 32) | (__ldb(b + 7) << 56))
+	__st(b, (1 + __stamp()) | (tid << 32) | (__ldb(b + 7) << 56))
 	__live += 1
 	return (b + 8) & 4294967295
 }
