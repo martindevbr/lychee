@@ -6,6 +6,10 @@
 //   if !pin_get(9) { }       ... the button to ground is pressed
 //   rgb_led(48, 0, 20, 0)    the coloured light of a board, green and not bright
 //   time_us()                microseconds since the start
+//   on_pin(4, "rising", () => { ... })   runs it for every edge while the program waits: "rising", "falling", "change"
+//   on_button(9, () => { ... })          a button to ground was pressed
+//   every(500, () => { ... })            twice a second; after(2000, () => { ... }) once
+//   wait_events()                        waits for ever and lets them run; so do sleep, read_line and recv
 //   reg_write(0x60004008, 1) any register of the reference manual, 32 bits at a time
 //
 // sleep(ms), time_ms(), read_line() and println() of the core work as everywhere: the serial
@@ -64,6 +68,7 @@ fn rgb_led(pin int, red int, green int, blue int) {
 	pin_out(pin)
 	colour := (green & 255) << 16 | (red & 255) << 8 | blue & 255
 	on := __GPIO + 8 + (pin >> 5) * 12
+	if __has_events() { __irq_off() }
 	// Once without a pulse, so that the code is in the cache when it matters; the light takes
 	// the pause for the start of a new colour.
 	for bit in [0, 1 << (pin & 31)] {
@@ -81,6 +86,7 @@ fn rgb_led(pin int, red int, green int, blue int) {
 		t := __board_cycles()
 		while (__board_cycles() - t) & 0xFFFFFFFF < 48000 { }
 	}
+	if __has_events() && __event_block != 0 { __irq_on(__event_block) }
 }
 
 // Microseconds since the start of the chip, for short times; time_ms() has milliseconds.
@@ -103,3 +109,277 @@ fn chip_board(name str) { }
 
 // This pin has two jobs, or takes one from the chip, on purpose: the compiler says nothing about it. No code.
 fn pin_allow(pin int) { }
+
+// ---- handlers ----
+// An interrupt only writes down that a pin changed, and when (__irq_on in std/os_chip.lych). The handlers run in the
+// one thread of the program, one after the other, where it waits: so they may use everything that the program uses.
+
+const __ON_PIN = 1
+const __ON_BUTTON = 2
+const __ON_TIME = 3
+// A button is still for this long before it counts.
+const __STILL = 320000
+
+// A handler is a block of memory and no struct, whose type every program with this file would have: +0 the next one,
+// +8 its kind, +16 the function value, +24 the pin or the number of the timer, +32 the edge as the register of a pin has it (1
+// rising, 2 falling, 3 both), +40 when it is due in ticks of the timer, 0 for not at all, +48 how long until the next time,
+// for a button +56 its level after the last edge and +64 whether it is held down, +72 it is over.
+global __events int
+global __event_some_over bool
+// Where the interrupt writes; 0 before the first pin.
+global __event_block int
+global __event_last int
+
+fn __cleanup_chip() {
+	__event_drop(0, 0)
+	__event_sweep()
+}
+
+fn __event_add(kind int, id int, edge int, f fn()) int {
+	__event_hold(true, (_a int, _b int) => __event_due())
+	run := (_a int, _b int) => {
+		f()
+		return 0
+	}
+	e := __raw(80)
+	__st(e, 0)
+	__st(e + 8, kind)
+	__st(e + 16, __event_hold(false, run))
+	__st(e + 24, id)
+	__st(e + 32, edge)
+	for k in 5..10 { __st(e + 8 * k, 0) }
+	last := __event_end()
+	if last == 0 { __events = e } else { __st(last, e) }
+	return e
+}
+
+fn __event_end() int {
+	e := __events
+	while e != 0 && __ld(e) != 0 { e = __ld(e) }
+	return e
+}
+
+// The address of a function value that nothing else keeps, or that of the one for __event_step.
+fn __event_hold(step bool, f fn(int, int) int) int {
+	at := __id(f)
+	if step { __event_step = at } else { __inc(at) }
+	return at
+}
+
+// Marks the handlers of a timer, of a pin, or with the kind 0 all; __event_sweep takes them out when none runs.
+fn __event_drop(kind int, id int) {
+	e := __events
+	while e != 0 {
+		time := __ld(e + 8) == __ON_TIME
+		if kind == 0 || __ld(e + 24) == id && time == (kind == __ON_TIME) { __st(e + 72, 1) }
+		e = __ld(e)
+	}
+	__event_some_over = true
+}
+
+fn __event_sweep() {
+	__event_some_over = false
+	prev := 0
+	e := __events
+	while e != 0 {
+		next := __ld(e)
+		if __ld(e + 72) == 0 { prev = e } else {
+			if prev == 0 { __events = next } else { __st(prev, next) }
+			__dec(__ld(e + 16))
+			__rawfree(e)
+		}
+		e = next
+	}
+}
+
+// Runs a handler. __event_over in std/os_chip.lych is for one that ends with an error.
+fn __event_run(e int) {
+	__event_rec = __grec
+	__event_busy = true
+	__call2(__ld(e + 16), 0, 0)
+	__event_busy = false
+}
+
+// Tells a pin which edges are asked for, all handlers together.
+fn __event_pin(pin int) {
+	how := 0
+	e := __events
+	while e != 0 {
+		if __ld(e + 72) == 0 && __ld(e + 24) == pin { how = how | __ld(e + 32) }
+		e = __ld(e)
+	}
+	at := __GPIO + 0x74 + pin * 4
+	was := __reg_get(at) & ((31 << 13 | 7 << 7) ^ 0xFFFFFFFF)
+	__reg_set(at, was | how << 7)
+	if how == 0 { return }
+	if __event_block == 0 {
+		__event_block = __raw(64 + 32 * 32)
+		for k in 0..136 { __st(__event_block + 8 * k, 0) }
+		// Unit 1 of the system timer goes with unit 0 from now on, for the interrupt alone.
+		now := __timer_ticks()
+		__reg_set(__TIMER + 20, now >> 32)
+		__reg_set(__TIMER + 24, now)
+		__reg_set(__TIMER + 96, 1)
+		__reg_set(__TIMER, __reg_get(__TIMER) | 1 << 29)
+		__board_edges()
+	}
+	// An edge from before does not count.
+	__reg_set(__GPIO + 0x4C + (pin >> 5) * 12, 1 << (pin & 31))
+	__reg_set(at, was | how << 7 | 1 << 13)
+	__irq_on(__event_block)
+}
+
+// Runs the handler at every edge of a pin, "rising", "falling" or "change", while the program waits: in sleep,
+// read_line, recv or wait_events. The pin stays what it is, an input or an output.
+fn on_pin(pin int, edge str, f fn()) {
+	__pin_check(pin)
+	how := 0
+	if edge == "rising" { how = 1 }
+	if edge == "falling" { how = 2 }
+	if edge == "change" { how = 3 }
+	if how == 0 { __trap("on_pin knows the edges \"rising\", \"falling\" and \"change\", not \"${edge}\"", "std/chip") }
+	pad := __board_pad(pin)
+	__reg_set(pad, __reg_get(pad) & (7 << 12 ^ 0xFFFFFFFF) | 1 << 12 | 1 << 9)
+	__event_add(__ON_PIN, pin, how, f)
+	__event_pin(pin)
+}
+
+// Runs the handler once each time a button between the pin and ground is pressed, while the program waits. The pin
+// becomes an input that is held high.
+fn on_button(pin int, f fn()) {
+	pin_in(pin, true)
+	e := __event_add(__ON_BUTTON, pin, 3, f)
+	// Whether it is held down already shows once the pull has worked.
+	__st(e + 56, 1)
+	__event_pin(pin)
+}
+
+// The pin has no handlers any more.
+fn off_pin(pin int) {
+	__pin_check(pin)
+	__event_drop(__ON_PIN, pin)
+	__event_pin(pin)
+}
+
+// Runs the handler every ms milliseconds while the program waits, and returns a number for stop_timer. Times that
+// passed while the program did something else are left out.
+fn every(ms int, f fn()) int {
+	if ms < 1 { __trap("every takes at least 1 millisecond", "std/chip") }
+	return __event_timer(ms, ms, f)
+}
+
+// Runs the handler once, in ms milliseconds, and returns a number for stop_timer.
+fn after(ms int, f fn()) int {
+	return __event_timer(max(ms, 0), 0, f)
+}
+
+fn __event_timer(ms int, step int, f fn()) int {
+	__event_last += 1
+	e := __event_add(__ON_TIME, __event_last, 0, f)
+	__st(e + 40, __timer_ticks() + ms * 16000)
+	__st(e + 48, step * 16000)
+	return __event_last
+}
+
+// Ends a timer of every or after.
+fn stop_timer(id int) {
+	__event_drop(__ON_TIME, id)
+}
+
+// Waits and runs the handlers for pins and times, for ever; it returns when there are none left.
+fn wait_events() {
+	while __event_turn() >= 0 { }
+}
+
+// How many edges were lost because more than 32 came before the program waited.
+fn pins_lost() int {
+	if __event_block == 0 { return 0 }
+	return __reg_get(__event_block + 40)
+}
+
+// Does the first thing that is due; see __event_step in std/os_chip.lych.
+fn __event_due() int {
+	if __event_busy { return -1 }
+	if __event_some_over { __event_sweep() }
+	if __events == 0 { return -1 }
+	now := __timer_ticks()
+	block := __event_block
+	if block != 0 {
+		// Off after an exception that `attempt` caught.
+		__irq_on(block)
+		taken := __reg_get(block + 32)
+		if taken != __reg_get(block + 24) { return __event_edge(block, taken) }
+	}
+	first := 0
+	e := __events
+	while e != 0 {
+		due := __ld(e + 40)
+		// Of two for the same time the one that was there first.
+		if due != 0 && due <= now && (first == 0 || due < __ld(first + 40)) { first = e }
+		e = __ld(e)
+	}
+	if first == 0 { return 0 }
+	if __ld(first + 8) == __ON_BUTTON { return __event_still(first) }
+	step := __ld(first + 48)
+	if step == 0 { __event_drop(__ON_TIME, __ld(first + 24)) } else {
+		due := __ld(first + 40)
+		__st(first + 40, due + ((now - due) / step + 1) * step)
+	}
+	__event_run(first)
+	return 1
+}
+
+// Takes the oldest edge out of the block and runs what waits for it.
+fn __event_edge(block int, taken int) int {
+	at := block + 64 + (taken & 31) * 32
+	low := __reg_get(at)
+	low_level := __reg_get(at + 4)
+	high := __reg_get(at + 8)
+	high_level := __reg_get(at + 12)
+	back := __reg_get(at + 16)
+	__reg_set(block + 32, (taken + 1) & 0xFFFFFFFF)
+	// The two units of the timer are not the same to the last tick.
+	now := __timer_ticks()
+	when := now + 1600 - ((now + 1600 - back) & 0xFFFFFFFF)
+	ran := 0
+	e := __events
+	// One that a handler adds has not seen this edge.
+	last := __event_end()
+	while e != 0 {
+		pin := __ld(e + 24)
+		edge := __ld(e + 32)
+		changed := low
+		levels := low_level
+		if pin >= 32 {
+			changed = high
+			levels = high_level
+		}
+		// A timer has no edge.
+		if edge != 0 && __ld(e + 72) == 0 && (changed >> (pin & 31)) & 1 == 1 {
+			up := (levels >> (pin & 31)) & 1
+			if __ld(e + 8) == __ON_BUTTON {
+				due := __ld(e + 40)
+				if due != 0 && due < when { ran = max(ran, __event_still(e)) }
+				__st(e + 56, up)
+				__st(e + 40, when + __STILL)
+			} else if edge == 3 || (__reg_get(__GPIO + 0x74 + pin * 4) >> 7) & 7 == edge || up == edge & 1 {
+				__event_run(e)
+				ran = 1
+			}
+		}
+		if e == last { break }
+		e = __ld(e)
+	}
+	return ran
+}
+
+// A button has kept its level for a while.
+fn __event_still(e int) int {
+	__st(e + 40, 0)
+	down := 1 - __ld(e + 56)
+	pressed := down == 1 && __ld(e + 64) == 0
+	__st(e + 64, down)
+	if !pressed { return 0 }
+	__event_run(e)
+	return 1
+}

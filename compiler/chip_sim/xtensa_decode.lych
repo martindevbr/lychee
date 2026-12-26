@@ -72,6 +72,8 @@ const XD_RSR = 80
 const XD_WSR = 81
 const XD_SYSCALL = 82
 const XD_WAITI = 83
+const XD_XSR = 85
+const XD_RFI = 86
 // memw, rsync and others without an effect here
 const XD_SYNC = 84
 const XD_NONE = 0
@@ -162,6 +164,7 @@ fn _qrst(w int, i XdInst) {
 			if r == 2 && s == 0 { i.op = XD_SYNC }
 			if r == 5 && s == 0 && t == 0 { i.op = XD_SYSCALL }
 			if r == 7 && t == 0 { i.op = XD_WAITI }
+			if r == 3 && s == 3 && t == 1 { i.op = XD_RFI }
 			return
 		}
 		if op2 == 4 {
@@ -186,7 +189,12 @@ fn _qrst(w int, i XdInst) {
 		}
 		if op2 == 12 { i.op = XD_SUB }
 	} else if op1 == 1 {
-		if op2 <= 1 {
+		if op2 == 6 {
+			i.op = XD_XSR
+			i.imm = (r << 4) | s
+			i.d = t
+			i.a = t
+		} else if op2 <= 1 {
 			i.op = XD_SLLI
 			i.imm = 32 - ((op2 << 4) | t)
 		} else if op2 <= 3 {
