@@ -228,6 +228,10 @@ fn assemble(d Dex, m Method, line str) {
 		code := 0x54
 		if op == "iput-object" { code = 0x5B }
 		append(c, [code | (register(m, w[1]) << 8) | (register(m, w[2]) << 12), field_at(d, w[3])]...)
+	} else if op == "sget" {
+		append(c, [0x60 | (register(m, w[1]) << 8), field_at(d, w[2])]...)
+	} else if op == "if-lt" {
+		append(c, [0x34 | (register(m, w[1]) << 8) | (register(m, w[2]) << 12), jump(d, m, w[3], at)]...)
 	} else if op == "goto" {
 		append(c, [0x29, jump(d, m, w[1], at)]...)
 	} else if op == "if-eqz" {

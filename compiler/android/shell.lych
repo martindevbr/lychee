@@ -45,7 +45,7 @@ fn shell(s Shell) str {
 	return-void
 
 # The view stands inside a frame that keeps clear of the bars, the camera and the keyboard.
-.method virtual onCreate(Landroid/os/Bundle;)V 6
+.method virtual onCreate(Landroid/os/Bundle;)V 7
 	invoke-super p0 p1 Landroid/app/Activity;->onCreate(Landroid/os/Bundle;)V
 	new-instance v0 Landroid/webkit/WebView;
 	invoke-direct v0 p0 Landroid/webkit/WebView;-><init>(Landroid/content/Context;)V
@@ -74,6 +74,16 @@ fn shell(s Shell) str {
 	invoke-virtual v0 v3 Landroid/webkit/WebView;->setBackgroundColor(I)V
 	invoke-virtual v1 v0 Landroid/view/ViewGroup;->addView(Landroid/view/View;)V
 	invoke-virtual p0 v1 Landroid/app/Activity;->setContentView(Landroid/view/View;)V
+	# From Android 15 on the bars let the frame shine through; before, they have a colour, and the
+	# lower one can have dark signs since Android 8.
+	invoke-virtual p0 Landroid/app/Activity;->getWindow()Landroid/view/Window;
+	move-result-object v1
+	invoke-virtual v1 v3 Landroid/view/Window;->setStatusBarColor(I)V
+	sget v2 Landroid/os/Build$VERSION;->SDK_INT:I
+	const v4 26
+	if-lt v2 v4 :load
+	invoke-virtual v1 v3 Landroid/view/Window;->setNavigationBarColor(I)V
+	:load
 	const-string v1 https://${HOST}/
 	invoke-virtual v0 v1 Landroid/webkit/WebView;->loadUrl(Ljava/lang/String;)V
 	return-void
