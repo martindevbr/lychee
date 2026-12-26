@@ -320,6 +320,11 @@ CASES = [
         (0, "e", "variable.other.error", 0),
         (1, "continue", "keyword.control", 0),
     ]),
+    ("defer", ["defer close(h)", "errdefer {", "}", "defer := 1"], [
+        (0, "defer", "keyword.control", 0),
+        (0, "close", "entity.name.function.call", 0),
+        (1, "errdefer", "keyword.control", 0),
+    ]),
     ("fail", ['fail "bad command: ${line}"'], [
         (0, "fail", "keyword.control.error", 0),
         (0, "line", "meta.embedded", 0),

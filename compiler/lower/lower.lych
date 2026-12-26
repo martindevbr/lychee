@@ -135,7 +135,7 @@ fn func(cx Cx, k int) ir.Func {
 	for s in f.assigned { assigned[s] = true }
 	params := []
 	for p in 0..len(f.params) { append(params, p) }
-	l := Lower{cx: cx, f: ir.Func{name: f.name, params: params, blocks: [], nv: f.nslots}, out: [], dead: false, order: [], depth: 0, slot_types: f.slot_types, fallible: f.fallible, void: f.ret == tree.TY_VOID, owned: [], temps: [], loops: [], given: 0, known: false, last_err: -1, fresh: false, addr: 0, alone: alone, assigned: assigned, plan: plan, grown: cx.grown[k] | cx.takes[k], hand: -1, ovf: cx.ovf && !(trusted && starts_with(f.name, "__")), at: lw_pack(f.file, tree.pos_line(f.pos)), file: f.file, main: f.name == "main" && f.fallible && !trusted}
+	l := Lower{cx: cx, f: ir.Func{name: f.name, params: params, blocks: [], nv: f.nslots}, out: [], dead: false, order: [], depth: 0, slot_types: f.slot_types, fallible: f.fallible, void: f.ret == tree.TY_VOID, owned: [], temps: [], loops: [], defers: [], result: -1, error: -1, given: 0, known: false, last_err: -1, fresh: false, addr: 0, alone: alone, assigned: assigned, plan: plan, grown: cx.grown[k] | cx.takes[k], hand: -1, ovf: cx.ovf && !(trusted && starts_with(f.name, "__")), at: lw_pack(f.file, tree.pos_line(f.pos)), file: f.file, main: f.name == "main" && f.fallible && !trusted}
 	entry := block_new(l)
 	append(l.order, entry)
 	l.out = l.f.blocks[entry].insts
@@ -151,6 +151,7 @@ fn func(cx Cx, k int) ir.Func {
 		}
 	}
 	for s in f.body { lw_stmt(l, s) }
+	defer_end(l, 0)
 	release_range(l, 0, 0)
 	lw_ret(l, 0, false, 0, f.fallible)
 	return finish(l)

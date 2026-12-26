@@ -363,6 +363,8 @@ fn try(c Ck, inner U, pos int, expect int) tree.TE {
 		error(c, pos, "E020", "'?' is for errors, and this value is an optional", "unwrap it with `if v := value { ... }` or `value or default`")
 	} else if t != tree.TY_ERR && !is_fallible_call(c, e) {
 		error(c, pos, "E020", "'?' applies only to a call of a fallible function", "remove the '?'")
+	} else if c.deferring {
+		error(c, pos, "E021", "'?' cannot leave a `defer`", "handle the error in it: `catch e { }` or `or default`")
 	} else if !c.fallible {
 		error(c, pos, "E021", "'?' needs a fallible function around it", "mark this function's return type with '!' (for example `fn main() !`), or handle the error with `or default` / `catch e { }`")
 	}

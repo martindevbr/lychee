@@ -1,0 +1,257 @@
+fn w(v0, v1) {
+b0:
+    v2 = 0
+    v3 = v0
+    jmp b32
+b1:  ; depth 1
+    if v0 Eq 11 then b2 else b3
+b2:  ; depth 1
+    v9 = 1
+    v8 = 0
+    jmp b16
+b3:  ; depth 1
+    if v0 Eq 12 then b4 else b5
+b4:  ; depth 1
+    v9 = 2
+    v8 = 0
+    jmp b16
+b5:  ; depth 1
+    if v0 Eq 13 then b6 else b7
+b6:  ; depth 1
+    v8 = 1
+    jmp b16
+b7:  ; depth 1
+    if v0 Eq 14 then b8 else b9
+b8:  ; depth 1
+    v8 = 2
+    jmp b16
+b9:  ; depth 1
+    if v0 Eq 15 then b10 else b11
+b10:  ; depth 1
+    v10 = static 0
+    v11 = v10
+    v8 = 3
+    jmp b16
+b11:  ; depth 1
+    if v0 Eq 16 then b12 else b13
+b12:  ; depth 1
+    v12 = static 1
+    v11 = v12
+    v8 = 3
+    jmp b16
+b13:  ; depth 1
+    v13 = load len [v1]
+    trap if v2 Uge v13 (static 2, 3)
+    v14 = load buf [v1 + 16]
+    v15 = load [v14 + v2*8]
+    if v15 Eq 17 then b14 else b15
+b14:  ; depth 1
+    v9 = 9
+    v8 = 0
+    jmp b16
+b15:  ; depth 1
+    v8 = 4
+    jmp b16
+b16:  ; depth 1
+    v4 = 0
+    v16 = v1
+    v7 = v16
+    v5 = 0
+    v17 = load len [v7]
+    v18 = load buf [v7 + 16]
+    jmp b19
+b17:  ; depth 2
+    v19 = load [v18 + v5*8]
+    v6 = v19
+    v20 = addo(4) v4, v6
+    v4 = v20
+    jmp b18
+b18:  ; depth 2
+    v5 = add v5, 1
+    jmp b19
+b19:  ; depth 2
+    if v5 Ult v17 then b17 else b20
+b20:  ; depth 1
+    if v4 Gt 1000 then b21 else b22
+b21:  ; depth 1
+    v21 = static 5
+    v22 = static 6
+    v23 = call __concat(v21, v22)
+    v24 = call __itoa(v4)
+    v25 = call __concat(v23, v24)
+    release? v23
+    release? v24
+    call __println(v25)
+    release? v25
+    jmp b22
+b22:  ; depth 1
+    v26 = call __itoa(v4)
+    call __println(v26)
+    release? v26
+    if v8 Eq 0 then b23 else b24
+b23:  ; depth 1
+    ret v9 err 0
+b24:  ; depth 1
+    if v8 Eq 1 then b25 else b26
+b25:  ; depth 1
+    jmp b33
+b26:  ; depth 1
+    if v8 Eq 2 then b27 else b28
+b27:  ; depth 1
+    jmp b31
+b28:  ; depth 1
+    if v8 Eq 3 then b35 else b29
+b29:  ; depth 1
+    jmp b30
+b30:  ; depth 1
+    jmp b31
+b31:  ; depth 1
+    v2 = addo(7) v2, 1
+    jmp b32
+b32:  ; depth 1
+    if v2 Lt v3 then b1 else b33
+b33:
+    ret 0 err 0
+b34:
+    ret err 0
+b35:  ; depth 1  ; cold
+    ret err v11
+}
+
+fn main() {
+b0:
+    v0 = static 0
+    v1, err v2 = call w(3, v0)
+    if v2 Eq 0 then b1 else b3
+b1:
+    v3 = call __itoa(v1)
+    v4 = static 1
+    v5 = call __concat(v3, v4)
+    release? v3
+    v6, err v7 = call short(1)
+    if v7 Eq 0 then b2 else b4
+b2:
+    v8 = call __itoa(v6)
+    v9 = call __concat(v5, v8)
+    release? v5
+    release? v8
+    v10 = static 1
+    v11 = call __concat(v9, v10)
+    release? v9
+    v12 = call __new48(216172786408751105)
+    store [v12], 1
+    store [v12 + 8], 2
+    v13 = add v12, 24
+    store [v12 + 16], v13
+    v14 = static 2
+    store [v12 + 24], v14
+    v15 = call last(v12, 0)
+    release? v12
+    v16 = call __concat(v11, v15)
+    release? v11
+    release? v15
+    call __println(v16)
+    release? v16
+    v17 = static 3
+    call turns(v17)
+    ret err 0
+b3:  ; cold
+    call __main_failed(v2)
+    ret err v2
+b4:  ; cold
+    call __main_failed(v7)
+    release? v5
+    ret err v7
+}
+
+fn short(v0) {
+b0:
+    if v0 Eq 1 then b1 else b2
+b1:
+    v1 = 5
+    v2 = static 0
+    call __println(v2)
+    ret v1 err 0
+b2:
+    v3 = call __new48(216172782113783809)
+    store [v3], 1
+    store [v3 + 8], 2
+    v4 = add v3, 24
+    store [v3 + 16], v4
+    store [v3 + 24], v0
+    v5, err v6 = call w(v0, v3)
+    release? v3
+    if v6 Eq 0 then b3 else b5
+b3:
+    v1 = v5
+    v10 = static 0
+    call __println(v10)
+    ret v1 err 0
+b4:
+    ret err 0
+b5:  ; cold
+    v7 = v6
+    v8 = static 1
+    call __println(v8)
+    v9 = static 0
+    call __println(v9)
+    ret err v7
+}
+
+fn last(v0, v1) {
+b0:
+    v3 = v0
+    v4 = load len [v3]
+    trap if v1 Uge v4 (static 0, 1)
+    v5 = load buf [v3 + 16]
+    v6 = load ref [v5 + v1*8]
+    v7 = static 2
+    v8 = call __concat(v6, v7)
+    v2 = v8
+    v9 = v2
+    retain v9
+    v10 = v9
+    call __putr(v0, v2)
+    release? v2
+    ret v10
+b1:
+    release? v2
+    ret
+}
+
+fn turns(v0) {
+b0:
+    v4 = v0
+    v3 = v4
+    v1 = 0
+    v5 = load len [v3]
+    jmp b6
+b1:  ; depth 1
+    v6 = load buf [v3 + 16]
+    v7 = load [v6 + v1*8]
+    v2 = v7
+    if v2 Eq 3 then b2 else b3
+b2:  ; depth 1
+    v8 = call __itoa(v2)
+    call __println(v8)
+    release? v8
+    ret
+b3:  ; depth 1
+    v9 = call __itoa(v2)
+    call __println(v9)
+    release? v9
+    jmp b4
+b4:  ; depth 1
+    jmp b5
+b5:  ; depth 1
+    v1 = add v1, 1
+    jmp b6
+b6:  ; depth 1
+    if v1 Ult v5 then b7 else b8
+b7:  ; depth 1
+    v10 = load len [v3]
+    if v1 Ult v10 then b1 else b8
+b8:
+    ret
+}
+

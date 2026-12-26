@@ -104,6 +104,7 @@ fn assign(c Ck, target U, value U, pos int) tree.TS {
 				error(c, pos, "E019", "cannot assign to '${sn}' after a function literal captured it: the literal keeps the value it had", "assign it before the literal, or keep the value in a struct field or a list, which the literal shares")
 			}
 			if s >= 0 { append(c.assigned, s) }
+			if len(c.deferred) > 0 { defers_assign(c, s, pos) }
 		}
 		UField(o, n) {
 			t = ck_expr(c, target)
@@ -130,6 +131,7 @@ fn assign(c Ck, target U, value U, pos int) tree.TS {
 			}
 			s := te_local(t)
 			if s >= 0 { append(c.assigned, s) }
+			if len(c.deferred) > 0 { defers_assign(c, s, pos) }
 		}
 		UIndex(uo, ui) {
 			obj := ck_expr(c, uo)
