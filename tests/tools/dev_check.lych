@@ -5,6 +5,7 @@
 import "std/fs"
 import "std/http"
 import "std/json"
+import "std/net"
 import "std/proc"
 import "std/ws"
 import "../../tools/kit.lych"
@@ -70,6 +71,65 @@ fn load(url str, stop chan int, out chan int) {
 	send(out, good)
 }
 
+// The first line of the answer to a request with this name of the site, and all of it.
+fn asked(port int, path str, host str, more str) !str {
+	c := net_connect("127.0.0.1", port)?
+	net_write(c, "GET ${path} HTTP/1.1\r\nHost: ${host}\r\nConnection: close\r\n${more}\r\n")?
+	out := []
+	while true {
+		piece := net_read_some(c)?
+		if piece == "" { break }
+		push(out, piece)
+	}
+	net_close(c)
+	return str(out)
+}
+
+// Nobody who has another name lead to this machine reads anything, and sources are not served.
+fn closed(port int) ! {
+	socket := "Upgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Version: 13\r\nSec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\r\n"
+	for path in ["/", "/__lychee_dev.json", "/__lychee_dev.js"] {
+		assert starts_with(asked(port, path, "evil.example:${port}", "")?, "HTTP/1.1 403")
+		assert starts_with(asked(port, path, "localhost.evil.example", socket)?, "HTTP/1.1 403")
+		assert !starts_with(asked(port, path, "localhost:${port}", "")?, "HTTP/1.1 403")
+	}
+}
+
+// A page without a server, beside a file that somebody wrote where its loader would go.
+fn pages(lychee str, left str) ! {
+	dir := make_temp_dir()?
+	app := path_join(dir, "app.lych")
+	js := path_join(dir, "app.js")
+	write_file(app, "import \"std/ui\"\n\n// SECRET\nfn main() { mount(\"#app\", () => html(\"<b>hello</b>\")) }\n")?
+	write_file(js, "mine()\n")?
+	p := talk([lychee, "dev", app], RunOptions{joined: true})?
+	bad := waited_long(lychee, app)?
+	assert bad.code == 1 && contains(bad.out, "app.js") && contains(bad.out, "rename it") && read_file(js)? == "mine()\n"
+	assert !is_dir(left)
+	delete_file(js)?
+	sleep(1000)
+	good := waited(lychee, app)?
+	assert good.code == 0 && contains(read_file(js)?, "WebAssembly")
+	port := json_decode[State](good.out)?.ports[0]
+	closed(port)?
+	for path in ["/app.lych%00.html", "/app.lych", "/app.lych%00.txt"] {
+		r := asked(port, path, "localhost", "")?
+		assert starts_with(r, "HTTP/1.1 404") && !contains(r, "SECRET")
+	}
+	proc_stop(p.proc, 5000)
+	delete_tree(dir) catch e { }
+}
+
+// The same, once that program is up.
+fn waited_long(lychee str, site str) !RunResult {
+	for _ in 0..200 {
+		r := run_for(60, [lychee, "--json", "dev", "--wait", site], RunOptions{})?
+		if r.code != 2 { return r }
+		sleep(50)
+	}
+	fail "lychee dev does not start"
+}
+
 fn main() ! {
 	only_here()?
 	lychee := "target/release/lychee"
@@ -97,6 +157,9 @@ fn main() ! {
 	url := "http://127.0.0.1:${port}"
 	assert contains(http_get(url)?.body, "<h1>one</h1>")
 	assert !contains(http_get(url)?.body, "__lychee_dev")
+
+	closed(port)?
+	closed(other)?
 
 	stop := make(chan int)
 	out := make(chan int)
@@ -144,5 +207,9 @@ fn main() ! {
 	assert bad.code == 1 && contains(bad.out, "page.lych") && contains(http_get(url)?.body, "<h1>last</h1>")
 	proc_stop(p.proc, 5000)
 	delete_tree(dir) catch e { }
+	// What one that was killed left, as nobody has process 1 for long with this start.
+	left := make_temp_dir()?
+	write_file(path_join(left, "lychee-dev.owner"), "1 1")?
+	pages(lychee, left)?
 	println("lychee dev: all good")
 }

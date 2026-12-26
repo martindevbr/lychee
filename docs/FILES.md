@@ -91,7 +91,7 @@ One line per file, from the first comment of each. [ARCHITECTURE.md](ARCHITECTUR
 | commands/chip | 130 | What `build`, `run` and `test` do with a program for a chip: an image or an ELF file, and the simulator |
 | commands/commands | 610 | The commands: what each word after `lychee` does, their options, and the way of a program through the stages |
 | commands/cover_report | 90 | The report of `lychee test --coverage`: from what test programs noted, the lines that did not run |
-| commands/dev | 460 | `lychee dev main.lych`: runs a program and starts it anew when its files change |
+| commands/dev | 500 | `lychee dev main.lych`: runs a program and starts it anew when its files change |
 | commands/fmt | 200 | `fmt`: files in the canonical layout, in place, and `fmt --check` for CI |
 | commands/new | 80 | `new <template> <dir>`: writes a working project from a template inside the compiler |
 | commands/profile | 100 | `lychee profile`: builds a program, runs it and says in which lines its time goes, or with --memory which lines make its objects |
@@ -110,13 +110,13 @@ One line per file, from the first comment of each. [ARCHITECTURE.md](ARCHITECTUR
 | commands/wire | 150 | `lychee wire`: the released versions of the interfaces of std/wire, and the messages of a connection in words |
 | constants_tests | 100 | What stands in a program as a constant lies where nothing can write: the headers of the files say so, on every system. tests/windows/constants.lych tries it |
 | cycles_tests | 90 | Tests of which types can be part of a cycle of references (lower/cycles.lych): the types that it names, for small programs |
-| dev/files | 60 | The site of a program with std/ui that has no server of its own: the files beside it |
-| dev/front | 290 | The front of `lychee dev`: it has the ports that the program asks for, for as long as `lychee dev` runs, and passes each request on to the program, which ... |
+| dev/files | 80 | The site of a program with std/ui that has no server of its own: the files beside it |
+| dev/front | 300 | The front of `lychee dev`: it has the ports that the program asks for, for as long as `lychee dev` runs, and passes each request on to the program, which ... |
 | dev/watch | 100 | What `lychee dev` watches: the files of the program, and below its directory those that a page is made of |
 | hardware/boards | 70 | What a chip and the boards with it have: which pins there are and what holds them |
 | hardware/hardware | 250 | What a program for a chip does with pins, buses and memory, held against what the chip and its board have. docs/EMBEDDED.md, "What the compiler checks" |
-| hardware/uses | 530 | What a program does with the hardware, found by following its calls from main with the constants that it passes on |
-| hardware_tests | 100 | Tests of what the compiler says about pins, buses and memory of a chip (compiler/hardware). lychee test compiler/hardware_tests.lych |
+| hardware/uses | 540 | What a program does with the hardware, found by following its calls from main with the constants that it passes on |
+| hardware_tests | 110 | Tests of what the compiler says about pins, buses and memory of a chip (compiler/hardware). lychee test compiler/hardware_tests.lych |
 | interp/call | 380 | Part of interp: calls, the functions that the interpreter answers itself, runtime errors and stack traces |
 | interp/check | 260 | Part of interp: the allocator of the checking mode, and how a program that it caught ends |
 | interp/code | 290 | Part of interp: the optimized form of a function as words that are quick to run |

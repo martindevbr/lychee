@@ -90,6 +90,10 @@ fn one(c NetConn, port int, pages str, asks chan Ask) ! {
 	h := head(c)? or Head{}
 	words := split(h.first, " ")
 	if len(words) < 3 { return }
+	if !here(h) {
+		answer(c, "403 Forbidden", "text/plain; charset=utf-8", "lychee dev answers under localhost only, not under the name of another site; for other devices: LYCHEE_HOST=0.0.0.0 lychee dev ..., and the address of this machine\n")?
+		return
+	}
 	path := words[1]
 	file := split(path, "?")[0]
 	if file == SCRIPT {

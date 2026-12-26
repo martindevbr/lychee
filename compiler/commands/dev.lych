@@ -22,6 +22,8 @@ struct Built {
 	files []str
 	// loaders of programs for the browser that are new
 	screens []str
+	// a file of somebody else stands where a loader goes
+	taken bool
 	ms int
 }
 
@@ -61,6 +63,8 @@ struct Dev {
 	count int
 	building bool
 	again bool
+	// the last build could not write a loader: a change of any file may help
+	taken bool
 	began int
 	// a version was started and has not said a port yet; when
 	starting bool
@@ -78,6 +82,10 @@ struct Dev {
 	json bool
 }
 
+// In its directory: the process that has it, and when that started.
+const DEV_OWNER = "lychee-dev.owner"
+// What every loader begins with, those of older versions too.
+const LOADER = "// Runs a WebAssembly program made by Lychee, "
 const DEV_USAGE = "usage: lychee dev [--wait] main.lych [arguments]"
 // How long the program has to end by itself, and to open a port.
 const DEV_STOP_MS = 2000
@@ -147,7 +155,9 @@ struct DevState {
 }
 
 fn dev_loop(path str, o Args) !int {
+	dev_sweep()
 	dir := make_temp_dir()?
+	write_file(paths.px_join(dir, DEV_OWNER), "${proc_id()} ${proc_born(proc_id())}")?
 	l := net_listen(0)?
 	free := net_listen(0)?
 	d := Dev{path: path, o: o, args: program_args(o.rest), watch: dev.new(paths.px_join(paths.dir(path), ".")), asks: make(chan dev.Ask), built: make(chan Built), words: make(chan str), dir: dir, free: net_port(free), id: "${unix_time()}", errors: "[]", json: o.json, still: o.wasm || dev.is_screen(path)}
@@ -171,6 +181,21 @@ fn dev_loop(path str, o Args) !int {
 	delete_file(dev_note(path)) catch e { }
 	delete_tree(dir) catch e { }
 	return 0
+}
+
+// Deletes what a `lychee dev` that was killed left behind.
+fn dev_sweep() {
+	for n in (list_dir(paths.temp_dir()) or []) {
+		if !starts_with(n, "lychee-") { continue }
+		dir := paths.px_join(paths.temp_dir(), n)
+		who := split(read_file(paths.px_join(dir, DEV_OWNER)) or "", " ")
+		if len(who) != 2 { continue }
+		born := parse_int(who[1]) or continue
+		if born == 0 || proc_born(parse_int(who[0]) or 0) == born { continue }
+		// Only the owner of a directory may change its mode: that of another user is left alone.
+		chmod(dir, 448) catch e { continue }
+		delete_tree(dir) catch e { }
+	}
 }
 
 // ---- building ----
@@ -199,6 +224,14 @@ fn dev_compile(path str, mode int, screens []str, out chan Built) {
 	for s in screens {
 		made := dev_one(s, load.BUILD + load.WASM, b, errors)
 		wasm := "${s[..len(s) - 5]}.wasm"
+		if len(made) > 0 && !dev_ours(loader_name(wasm)) {
+			b.taken = true
+			js := loader_name(wasm)
+			line := syntax.Diag{code: "", file: js, line: 1, col: 1, msg: "this file is not from lychee, whose loader of ${paths.px_base(s)} goes here", fix: "rename it, or ${paths.px_base(s)}"}
+			b.text = "${b.text}${js}: ${line.msg} | fix: ${line.fix}\n"
+			append(errors, trim(syntax.json_lines([line])))
+			continue
+		}
 		if len(made) == 0 || (read_file(wasm) or "") == str(made) { continue }
 		write_wasm(made, wasm) catch e {
 			b.text = "${b.text}lychee dev: ${e}\n"
@@ -209,6 +242,12 @@ fn dev_compile(path str, mode int, screens []str, out chan Built) {
 	b.errors = "[${join(errors, ",")}]"
 	b.ms = time_ms() - began
 	send(out, b)
+}
+
+// Whether a loader may be written there: no file, or one that this program wrote.
+fn dev_ours(js str) bool {
+	if !file_exists(js) { return true }
+	return contains(read_file(js) or "", LOADER)
 }
 
 // Compiles one program: its bytes, or none of them with its errors in b.
@@ -229,7 +268,7 @@ fn dev_one(path str, mode int, b Built, errors []str) []byte {
 
 fn dev_changed(d Dev, all bool) {
 	c := dev.changes(d.watch, all)
-	if c.build {
+	if c.build || (c.page && d.taken) {
 		dev_build(d)
 	} else if c.page {
 		d.version += 1
@@ -239,6 +278,7 @@ fn dev_changed(d Dev, all bool) {
 
 fn dev_took(d Dev, b Built) {
 	d.building = false
+	d.taken = b.taken
 	dev.follow(d.watch, b.files)
 	if d.again {
 		// Something changed while it was built: this one is old already.

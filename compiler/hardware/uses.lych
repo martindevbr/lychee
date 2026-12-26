@@ -59,6 +59,8 @@ struct Walk {
 	lines map[int][]str
 	ways []Way
 	inside []int
+	// the function literal that `attempt` runs: what it makes too large is caught there
+	tried int
 	seen map[str]Use
 	left int
 }
@@ -67,7 +69,7 @@ const NAMES_OF_PINS = ["pin_out", "pin_in", "pin_set", "pin_get", "rgb_led", "pi
 
 fn look(cx lower.Cx) Found {
 	n := len(cx.prog.funcs)
-	w := Walk{cx: cx, found: Found{}, near: make([]bool, n), left: 200000}
+	w := Walk{cx: cx, found: Found{}, near: make([]bool, n), tried: -1, left: 200000}
 	for i, name in cx.prog.const_names {
 		if v := number(cx.prog.const_vals[i]) { w.consts[check.plain(name)] = v }
 	}
@@ -308,7 +310,20 @@ fn value(w Walk, fr Frame, e tree.TE) Val {
 		TeBool(b) { return Yes(b) }
 		TeStr(s) { return Word(s) }
 		TeLocal(slot) { return fr.vals[slot] or Dark }
-		TeCall(name, xs) { return call(w, fr, name, values(w, fr, xs), e.pos) }
+		TeCall(name, xs) {
+			if starts_with(name, "__attempt") {
+				before := w.tried
+				match xs[0].k {
+					TeClosure(f, _, _) { w.tried = w.cx.index[f] or -1 }
+					TeFuncRef(f) { w.tried = w.cx.index[f] or -1 }
+					else { }
+				}
+				args := values(w, fr, xs)
+				w.tried = before
+				return call(w, fr, name, args, e.pos)
+			}
+			return call(w, fr, name, values(w, fr, xs), e.pos)
+		}
 		TeFuncRef(name) { again(w, name, []) }
 		TeClosure(name, _, xs) { again(w, name, [Parts(values(w, fr, xs))]) }
 		TeCallValue(f, xs) {
@@ -428,7 +443,7 @@ fn call(w Walk, fr Frame, name str, args []Val, pos int) Val {
 	f := w.found
 	if name == "__mk" {
 		size := part(Parts(args), 1)
-		if !w.cx.prog.trusted[fr.file] {
+		if !w.cx.prog.trusted[fr.file] && w.inside[len(w.inside) - 1] != w.tried {
 			match binary("*", args[0], size) {
 				Num(p) { append(f.amounts, Amount{kind: "bytes", at: Place{n: p.n, file: fr.file, pos: pos}}) }
 				else { }
