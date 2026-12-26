@@ -37,7 +37,9 @@ global __hsize int
 // block, and frees that block when it grows again or dies. Elements are 8 bytes, or 1 byte
 // for []byte and str. A byte buffer always has one byte more than its capacity and the
 // bytes from the length on are zero, so text can be handed to the system as it is.
-// A str and a []byte have the same layout: __as_str and __as_bytes only change the type.
+// A str and a []byte have the same layout: __as_str and __as_bytes only change the type. But nobody appends to a
+// text, so two kinds of them use the word for the room: one of up to 7 bytes has them there (__text7), and the end
+// of a long text the address of that one, with the highest bit set (__subtext).
 //
 // Only __put, __del, __pushs and __grow below change the length or the buffer of a list
 // that already exists. The compiler relies on it (lower.LF_MUTATOR in compiler/lower/lower.lych) to keep the
@@ -114,7 +116,9 @@ fn __free_more(p int, t int) {
 	}
 	if t == 0 {
 		buf := __ld(p + 16)
-		if !__within(p, buf) { __rawfree(buf) }
+		if !__within(p, buf) {
+			if __ld(p + 8) < 0 { __dec(__ld(p + 8) & 9223372036854775807) } else { __rawfree(buf) }
+		}
 	} else if t == 3 {
 		// Left out of a program that makes no object with type id 3 (compiler/back/parts.lych).
 		__chan_drop(__ld(p))

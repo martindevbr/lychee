@@ -76,11 +76,13 @@ fn parallel_facts(c Ck, out tree.TProg) []str {
 		known := _effects(a, i)
 		kind := a.lists[name]
 		if known.loud != "" { append(said, "${name}: ${known.loud}") }
+		// Beside a text or a list, an int is a number.
+		plain := all(f.ptys, t => t == tree.TY_INT)
 		for k in 0..len(f.params) {
 			// Of an int nobody can say whether it is an address.
 			if f.ptys[k] == tree.TY_INT && !starts_with(name, "__") { continue }
 			if known.changes & _bit(2 * k) != 0 && (kind != _CHANGE || k > 0) { append(said, "${name}: changes ${f.params[k]}") }
-			if known.self & _bit(2 * k) != 0 && kind == _READ && (f.ret == tree.TY_INT || tree.tt_is_list(c.tt, f.ret)) { append(said, "${name}: gives back ${f.params[k]}") }
+			if known.self & _bit(2 * k) != 0 && kind == _READ && (plain || f.ptys[k] != tree.TY_INT) && (f.ret == tree.TY_INT || tree.tt_is_list(c.tt, f.ret)) { append(said, "${name}: gives back ${f.params[k]}") }
 		}
 	}
 	for n, kind in a.lists {

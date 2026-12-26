@@ -108,6 +108,34 @@ fn __substr(s str, lo int, hi int, where str) str {
 	return __take_str(__part(__buf(__addr(s)), n, lo, hi - lo))
 }
 
+// s[lo..hi] in a program. The end of a long text shares its bytes: the new text holds the one that has them, and
+// says so in the word for the room, which is then below 0. It has at least half of what it keeps alive, or it
+// is a copy, so nothing small holds something large, and a text taken apart from the front, `rest = rest[n..]`,
+// is copied once each time half of it is gone.
+fn __subtext(s str, lo int, hi int, where str) str {
+	n := len(s)
+	if hi >= n && n - lo >= 256 && lo >= 0 && (hi == n || hi == 9223372036854775807) {
+		r := __end_of(__addr(s), lo, n)
+		if r != 0 { return __take_str(r) }
+	}
+	return __substr(s, lo, hi, where)
+}
+
+fn __end_of(s int, lo int, n int) int {
+	own := s
+	if __ld(s + 8) < 0 { own = __ld(s + 8) & 9223372036854775807 }
+	room := __ld(own + 8)
+	at := __ld(s + 16) + lo
+	// The last bytes of a text are read as a word (__tail), here from any place: 7 more must belong to the text.
+	if (n - lo) * 2 < room || __ld(own + 16) + room < at + n - lo + 7 { return 0 }
+	__inc(own)
+	r := __new32(144115188075855873 + __stamp())
+	__st(r, n - lo)
+	__st(r + 8, own | 0x8000000000000000)
+	__st(r + 16, at)
+	return r
+}
+
 // The m bytes from place i on of the text of n bytes at p, as a text of their own. A word is
 // read where the text has eight bytes: from i on, or before its end. All that is read belongs
 // to the text, whose memory starts at a multiple of 8.

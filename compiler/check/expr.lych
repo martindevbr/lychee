@@ -159,7 +159,8 @@ fn kind(c Ck, u U, fok bool, discard bool, expect int) tree.TE {
 			t := to.ty
 			f := "__substr"
 			if t == tree.TY_STR || t == tree.TY_ERR {
-				f = "__substr"
+				// In the library a text may be a buffer under another type, which still changes.
+				if !trusted(c) { f = "__subtext" }
 			} else if tree.tt_is_list(tt, t) {
 				e := tt.a[t]
 				if tree.tt_is_small(e) {

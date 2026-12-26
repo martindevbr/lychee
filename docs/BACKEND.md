@@ -607,7 +607,11 @@ Measured on the same desktop, Linux as WSL 2, each process on one core, taking t
 - **Sorting texts** (`sort_strs`, and `sort_by` with a key that is a text) goes by words of eight bytes, highest byte first, with the radix sort of ints; only texts with the same word are looked at again, from the next one on.
 - **Searching** compares the first and the last byte of what is looked for at eight places at a time, and on x86-64 at sixteen with SSE2 (`__pair_run`), as `upper` and `lower` take sixteen bytes at a time from 32 on (`__case_run`). Both are machine code from `tools/gen_stubs.py`, with a body in Lychee for the other processors and for the checking mode.
 
-**Texts that share the bytes of the text they were cut from** were not built. A piece needs an object of its own all the same, for its length and its address, so only copying the bytes would go away, which for a word is now one load and one store. In exchange a word kept in a map would keep the whole file it came from in memory, and a piece would not end with the zero byte that system calls need. A text without a block of its own (its bytes inside the reference) would remove the allocation, but would give `str` two forms that every function has to tell apart.
+**Pieces of texts.** A piece needs an object of its own, for its length and its address, so sharing the bytes of a word would save one load and one store, and the word would keep its whole file in memory. What was done instead:
+
+- `for w in split(s, sep)` and `for l in lines(s)` make no list (`compiler/check/pieces.lych`): each piece is made in its turn and freed after it, so the same warm block serves them all. `len(split(s, sep))` counts, and `split(s, sep)[i]` makes one piece. The words of 400 files took 185 ms with `parallel for` and take 80 (Rust 88): twelve threads that each filled 2.5 MB per file had waited for the memory.
+- A text of up to 7 bytes has its bytes in the word for the room, which texts do not use, and takes 32 bytes in place of 64 (`__text7`). 2.4 million words that are kept took 170 MB and take 96.
+- `rest = rest[n..]` in a program: the end of a text shares its bytes when it has 256 or more and is at least half of what it keeps alive (`__subtext`). It ends with the zero byte of the other one. The word for the room is below 0 then and has the address of the text that is kept. Taking 900 KB apart line by line took 480 ms and takes 9. In `std/` a slice is always a copy, because a text there may be a buffer that still changes.
 
 ### Ordinary loops
 

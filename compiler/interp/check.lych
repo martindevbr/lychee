@@ -176,11 +176,14 @@ fn checked_native(vm Vm, kind int, args []int, dst int) {
 		if kind == VN_DROP { _live(vm, th.gb, -1) }
 	} else if kind == VN_TEXT {
 		// One byte more than the text, for the zero after it, and no room beyond that. The bytes
-		// of the text are anything until the caller has written them.
-		p := _make(vm, VK_OBJECT, wrapping_add(a, 25))
+		// of the text are anything until the caller has written them. A text whose end may become another text
+		// (__subtext of the prelude) has the 7 more bytes that this one needs.
+		spare := 0
+		if a >= 256 { spare = 7 }
+		p := _make(vm, VK_OBJECT, wrapping_add(a, 25 + spare))
 		if a > 0 { mem_fill(vm.mem, p - BASE + 24, a, 0xDD) }
 		put(vm, p, a)
-		put(vm, p + 8, a)
+		put(vm, p + 8, a + spare)
 		put(vm, p + 16, p + 24)
 		give(th, dst, p)
 	} else if kind == VN_RAW_UNSET {
@@ -238,10 +241,10 @@ fn checked_native(vm Vm, kind int, args []int, dst int) {
 // bytes as at any others, so what lies around them cannot matter, and refuses the rest of
 // those words where it is not of the same block: a header or freed memory. Blocks start at a
 // multiple of 8 and their real size is one (lower.block_size), so a word with one byte of a
-// block has no byte of another.
+// block has no byte of another. Elsewhere, in the end of a long text, all 8 bytes have to be of the block.
 fn _masked(vm Vm, a int, n int) int {
 	if n < 1 || n > 7 { stop_bad(vm, "a masked read of ${n} bytes, where only 1 to 7 are right", -1) }
-	if a % 8 != 0 { stop_bad(vm, "a masked read at ${hex(a)}, which is not a multiple of 8", -1) }
+	if a % 8 != 0 && !allows(vm.shadow, a - BASE, 8, VU_READ_MANY) { stop_bad(vm, "a masked read at ${hex(a)}, which is not a multiple of 8, and not all of the word belongs to the text", -1) }
 	i := may(vm, a, n, VU_READ_MANY)
 	check_bad(vm)
 	for k in i & -8..(i + n + 7) & -8 {

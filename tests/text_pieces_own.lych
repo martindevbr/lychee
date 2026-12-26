@@ -1,0 +1,13 @@
+// A program with its own split and lines: loops over them are not loops over the pieces of a text.
+//   lychee test tests/text_pieces_own.lych
+
+fn split(s str, sep str) []str { return [s, sep] }
+
+fn lines(s str) []str { return ["<${s}>"] }
+
+test "functions of the program with the names of the library" {
+	got := ""
+	for i, w in split("a b", " ") { got += "${i}${w}|" }
+	for l in lines("a\nb") { got += l }
+	assert got == "0a b|1 |<a\nb>" && len(split("a b c", " ")) == 2 && split("a b", "-")[1] == "-"
+}
