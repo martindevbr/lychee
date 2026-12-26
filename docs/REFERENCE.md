@@ -647,7 +647,7 @@ It goes over a range or a list: `parallel for i in lo..hi`, `parallel for x in x
 - **The result does not depend on the machine.** Turns are cut into at most 512 blocks by their number alone, and a sum of floats is added up inside the blocks, then block by block. So it can differ in the last digits from the sum of a plain `for`, but is the same with 1 or 64 processors.
 - Short loops stay on one thread: the loop measures its turns. A loop inside a turn runs on the thread of the turn. So do all of them in WebAssembly and on microcontrollers, with the same results.
 - When the list that a loop writes to is also read under another name, which only shows while the program runs, the loop runs on one thread, in order.
-- Objects that turns leave at `out[i]` are made once more in the memory of the thread that has the loop. Numbers go there directly, so `out` as a list of numbers is the fastest. When a turn replaces an element (`xs[i] = ...`), the old one is freed after the loop, so both take memory until then.
+- Objects that turns leave at `out[i]` are made once more in the memory of the thread that has the loop. Numbers go there directly, so `out` as a list of numbers is the fastest. When a turn replaces an element (`xs[i] = ...`), the old one is freed after the loop, so both take memory until then. That goes for each value the element had on the way: build a text or list in a variable of the turn and store it once, not `xs[i] = ...` again and again.
 
 ## Lists are shared objects (0.9)
 
