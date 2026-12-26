@@ -81,3 +81,12 @@ fn flip(f Flags) Flags { return Flags{a: f.b, b: f.a} }
 fn cut() Point { return Point{name: "a\0b"} }
 
 fn made(n int) []float { return map(make([]int, n, 0), x => 0.5) }
+
+// Reads that a compiler would like to do once, before the loop, and vectors: wrong when the lists overlap.
+fn mixed(out []int, xs []int) int {
+	a := xs[2]
+	out[2] = 1000
+	for i in 0..len(out) { out[i] = xs[i] + 1 }
+	for i in 0..len(out) { out[i] = xs[0] + i }
+	return xs[2] * 7 + a
+}

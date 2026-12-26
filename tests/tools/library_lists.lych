@@ -121,6 +121,19 @@ for _ in range(20):
     m = memoryview(o)
     h.shifted(m[:-1], m[1:])
     assert o[:-1] == array.array('d', range(2, 200002))
+def mixed(m, o, x, n):
+    a = m[x + 2]
+    m[o + 2] = 1000
+    for i in range(n): m[o + i] = m[x + i] + 1
+    for i in range(n): m[o + i] = m[x] + i
+    return m[x + 2] * 7 + a
+for n in (5, 8, 33):
+    for shift in range(-34, 35):
+        o = array.array('q', range(110))
+        w = o[:]
+        m = memoryview(o)
+        got = h.mixed(m[36:36 + n], m[36 + shift:36 + shift + n])
+        assert got == mixed(w, 36, 36 + shift, n) and o == w, (n, shift)
 import os, warnings
 warnings.simplefilter('ignore')
 if hasattr(os, 'fork'):
