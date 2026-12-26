@@ -195,7 +195,8 @@ fn rfc2822_to_unix(s str) !int {
 // A date in the form that a pattern gives, with the letters of strftime: date_format(d,
 // "%d/%m/%Y %H:%M") is "18/12/2026 20:43". %Y %y year, %m %B %b month as number, name, short
 // name, %d day, %H hour, %I hour of 12 with %p AM or PM, %M minute, %S second, %A %a weekday,
-// %j day of the year, %% a percent sign. Another letter stops the program.
+// %j day of the year, %z the offset +0000, as a Date is taken for UTC here, %% a percent sign. Another letter stops
+// the program.
 fn date_format(d Date, pattern str) str {
 	out := []
 	i := 0
@@ -231,16 +232,19 @@ fn __time_field(d Date, c byte) str {
 	if c == 'A' { return weekday_name(weekday_of(d.year, d.month, d.day)) }
 	if c == 'a' { return weekday_name(weekday_of(d.year, d.month, d.day))[..3] }
 	if c == 'j' { return __time_pad(day_of_year(d), 3) }
+	if c == 'z' { return "+0000" }
 	if c == '%' { return "%" }
 	__trap("date_format: no such letter: %${chr(c)}", "std/time")
 	return ""
 }
 
 // Reads text of the form that a pattern gives: date_parse("18/12/2026", "%d/%m/%Y")?. The
-// letters are %Y %m %d %H %M %S and %%, each with one digit up to its full width. A month
-// or a day that is not in the pattern is 1.
+// letters are %Y %m %d %H %M %S and %%, each with one digit up to its full width, %b for Jan to Dec in
+// any case, and %z for an offset, +0200, +02:00 or Z: the Date is then the moment in UTC. A month or a day that is not
+// in the pattern is 1.
 fn date_parse(s str, pattern str) !Date {
 	d := Date{year: 1970, month: 1, day: 1}
+	off := 0
 	at := 0
 	i := 0
 	while i < len(pattern) {
@@ -250,6 +254,19 @@ fn date_parse(s str, pattern str) !Date {
 			c = pattern[i]
 			i += 1
 			from := at
+			if c == 'b' {
+				d.month = 1
+				while d.month < 13 && lower(month_name(d.month)[..3]) != lower(s[at..min(len(s), at + 3)]) { d.month += 1 }
+				if d.month == 13 { fail "date: no month in '${s[..min(len(s), 60)]}' where ${pattern} has %b" }
+				at += 3
+				continue
+			}
+			if c == 'z' {
+				z := __time_shift(s, at) or fail "date: no offset such as +0200 in '${s[..min(len(s), 60)]}' where ${pattern} has %z"
+				off = z.seconds
+				at = z.end
+				continue
+			}
 			most := 2
 			if c == 'Y' { most = 4 }
 			while at < len(s) && at < from + most && is_digit(s[at]) { at += 1 }
@@ -268,7 +285,7 @@ fn date_parse(s str, pattern str) !Date {
 			} else if c == 'S' {
 				d.second = n
 			} else {
-				__trap("date_parse: it reads %Y %m %d %H %M %S, not %${chr(c)}", "std/time")
+				__trap("date_parse: it reads %Y %m %b %d %H %M %S %z, not %${chr(c)}", "std/time")
 			}
 			continue
 		}
@@ -278,5 +295,25 @@ fn date_parse(s str, pattern str) !Date {
 	}
 	if at < len(s) { fail "date: '${s[..min(len(s), 60)]}' is not of the form ${pattern}" }
 	if d.month < 1 || d.month > 12 || d.day < 1 || d.day > days_in_month(d.year, d.month) || d.hour > 23 || d.minute > 59 || d.second > 59 { fail "date: out of range in '${s}'" }
-	return date_from_unix(date_to_unix(d))
+	return date_from_unix(date_to_unix(d) - off)
+}
+
+struct __TimeShift {
+	seconds int
+	end int
+}
+
+// `+0200`, `-02:30` or `Z` at this place of s.
+fn __time_shift(s str, at int) ?__TimeShift {
+	if at >= len(s) { return none }
+	if s[at] == 'Z' { return __TimeShift{end: at + 1} }
+	if s[at] != '+' && s[at] != '-' { return none }
+	end := at + 3
+	if end < len(s) && s[end] == ':' { end += 1 }
+	hours := __time_digits(s, at + 1, 2)
+	minutes := __time_digits(s, end, 2)
+	if hours < 0 || hours > 23 || minutes < 0 || minutes > 59 { return none }
+	seconds := hours * 3600 + minutes * 60
+	if s[at] == '-' { seconds = -seconds }
+	return __TimeShift{seconds: seconds, end: end + 2}
 }

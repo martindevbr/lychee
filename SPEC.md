@@ -164,10 +164,10 @@ z := zone_load("America/Sao_Paulo")?     // zone_local()?  zone_fixed(-10800)  z
 d := zone_date(z, t)                     // the Date there; in UTC date_from_unix(t)
 t = zone_unix(z, d)                      // and back, summer time included; in UTC date_to_unix(d)
 date_new(2026, 1, 5)  date_add_days(d, n)  date_add_months(d, n)  days_between(a, b)  months_between(a, b)    // t + 3600 is an hour later
-date_format(d, "%d/%m/%Y %H:%M")   date_parse("18/12/2026", "%d/%m/%Y")?   date_iso(d)   date_parse_iso("2026-01-05")?    // without a zone
+date_format(d, "%d/%m/%Y %H:%M")   date_parse("18/Dec/2026 +0200", "%d/%b/%Y %z")?   date_iso(d)   date_parse_iso("2026-01-05")?    // without a zone; with %z in UTC
 iso_text(t, z)   iso_to_unix("2026-12-18T17:43:56-03:00")?      // ISO 8601 with an offset
 rfc2822_text(t, z)   rfc2822_to_unix(s)?                        // mail, RSS, HTTP
-iso_week(d).week   day_of_year(d)   days_in_month(year, month)   is_leap_year(year)   weekday_name(n)   month_name(n)
+iso_week(d).week   day_of_year(d)   days_in_month(year, month)    weekday_name(n)   month_name(n)
 ```
 
 ### std/big
