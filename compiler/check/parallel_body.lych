@@ -41,6 +41,10 @@ struct Body {
 	changed []str
 	// a turn can pass an error up
 	fails bool
+	// turns end the loop: 1 with `break`, 2 with `return`, 3 with both
+	leaves int
+	// parallel loops around the place, in the body
+	deep int
 }
 
 fn _outer(b Body, name str) bool {
@@ -402,9 +406,13 @@ fn _stmt(b Body, s US) US {
 			while len(b.counters) > mark { remove(b.counters, len(b.counters) - 1) }
 		}
 		UsForEach(i, n, x, y) { k = UsForEach(i, n, _expr(b, x), _loop(b, [i, n], y)) }
-		UsParallel(x) { k = UsParallel(_stmt(b, x)) }
+		UsParallel(x) {
+			b.deep += 1
+			k = UsParallel(_stmt(b, x))
+			b.deep -= 1
+		}
 		UsReturn(x) {
-			if b.inside == 0 { _leaves(b, "return", s.pos) }
+			if b.inside == 0 { return _leave(b, 2, x, s.pos) }
 			if e := x { k = UsReturn(_expr(b, e)) }
 		}
 		UsFail(x) {
@@ -412,7 +420,7 @@ fn _stmt(b Body, s US) US {
 			k = UsFail(_expr(b, x))
 		}
 		UsBreak {
-			if b.inside == 0 && b.loops == 0 { _leaves(b, "break", s.pos) }
+			if b.inside == 0 && b.loops == 0 { return _leave(b, 1, none, s.pos) }
 		}
 		UsContinue { }
 		UsAssert(x) { k = UsAssert(_expr(b, x)) }
@@ -439,6 +447,41 @@ fn _alike_place(u U, list str) bool {
 	}
 }
 
-fn _leaves(b Body, word str, pos int) {
-	if b.looks { error(b.c, pos, "E019", "`${word}` cannot leave a `parallel for`: other turns run already", "`continue` ends a turn; to search, keep the best result with `best = min(best, i)`, or use a plain `for`") }
+// The error with which a turn ends the loop (std/prelude_parallel.lych knows it too).
+const PAR_LEFT = "\x00left"
+
+// `break` or `return x` of a turn, which ends the loop: it leaves what its block has added up, says in #ended how it ended,
+// and fails. The first turn that fails, in their order, ends the loop, so the first one that leaves does.
+fn _leave(b Body, how int, value ?U, pos int) US {
+	c := b.c
+	word := "break"
+	if how == 2 { word = "return" }
+	if b.looks {
+		b.leaves = b.leaves | how
+		if how == 2 && b.deep > 0 { error(c, pos, "E019", "`return` cannot leave two parallel loops at once", "write the inner one as a plain `for`: it runs on the thread of its turn anyway") }
+		if x := value { _expr(b, x) }
+		return US{k: UsBreak, pos: pos}
+	}
+	if len(b.lists) > 0 {
+		list := b.lists[0].name
+		error(c, pos, "E019", "`${word}` cannot end a loop whose turns write to '${list}': later turns may have written there already", "use a plain `for`, or two loops: one that finds the place, and one up to it that writes")
+	}
+	id := (n str) => U{k: UIdent(n), pos: pos}
+	place := (n str) => U{k: UIndex(id(n), id("#k")), pos: pos}
+	out := []
+	if x := value {
+		if c.ret == tree.TY_VOID && !c.infer_ret { error(c, pos, "E012", "this function returns nothing", "declare a return type: `fn f() int`") }
+		append(out, US{k: UsAssign(place("#value"), _expr(b, passed_up(c, x))), pos: pos})
+	} else if how == 2 && c.ret != tree.TY_VOID {
+		error(c, pos, "E012", "missing return value of type ${show(c, c.ret)}", "write `return value`")
+	}
+	for s in b.sums {
+		if contains(b.own, s.name) { error(c, pos, "E019", "'${s.name}' is a variable of the turn here, and one that all turns add to", "give one of them another name") }
+		append(out, US{k: UsAssign(place("#parts_${s.name}"), id(s.name)), pos: pos})
+	}
+	append(out, US{k: UsAssign(place("#ended"), U{k: UInt(how), pos: pos}), pos: pos})
+	fails := US{k: UsFail(U{k: UStr(PAR_LEFT), pos: pos}), pos: pos}
+	append(out, fails)
+	// With an `else`, so that what follows is known not to run.
+	return US{k: UsIf(U{k: UBool(true), pos: pos}, out, [fails]), pos: pos}
 }
