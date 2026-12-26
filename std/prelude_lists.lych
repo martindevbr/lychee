@@ -283,6 +283,47 @@ fn __onto(now int, a int, ints int, b int, c int, d int, e int, f int) int {
 	return r
 }
 
+// The same for one text behind a, which most often is short, as in a loop that builds a text piece by piece: the word
+// with its bytes, and with zeros above them, goes right behind a.
+fn __onto1(now int, a int, b int) int {
+	if __words_anywhere() && b != 0 {
+		n := __ld(a)
+		k := __ld(b)
+		if k > 0 && k < 8 && n >= 8 && n + k + 7 <= __ld(a + 8) && __onto_alone(now, a) {
+			return __onto_word(a, n, n + k, __ld(__ld(b + 16)) & ((1 << (k * 8)) - 1))
+		}
+	}
+	return __onto(now, a, 0, b, 0, 0, 0, 0)
+}
+
+// The same for chr(b), without making a text of it.
+fn __onto_chr(now int, a int, b int) int {
+	if __words_anywhere() && b >= 0 && b < 256 {
+		n := __ld(a)
+		if n >= 8 && n + 8 <= __ld(a + 8) && __onto_alone(now, a) { return __onto_word(a, n, n + 1, b) }
+	}
+	return __onto(now, a, 0, __addr(chr(b)), 0, 0, 0, 0)
+}
+
+// Whether the reference to a and the one of its place are all there are; that of the place is gone then.
+fn __onto_alone(now int, a int) bool {
+	c := __ld(a - 8) & 4294967295
+	if now == 0 { return c == 1 + __stamp() }
+	if now != a || c != 2 + __stamp() { return false }
+	__dec(a)
+	return true
+}
+
+// The word w behind the n bytes of a, which has m then. Nothing here calls anything, so no full stack comes between.
+fn __onto_word(a int, n int, m int, w int) int {
+	p := __ld(a + 16)
+	end := m & -8
+	if end >= n { __st(p + end, 0) }
+	__st(p + n, w)
+	__st(a, m)
+	return a
+}
+
 // A new text of m bytes for the n of a and more. A large one that has to move gets half more, since the next
 // addresses may be as short.
 fn __onto_new(a int, n int, m int) int {

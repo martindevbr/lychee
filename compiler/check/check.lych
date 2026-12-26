@@ -338,7 +338,9 @@ fn reach_expr(r Reach, e tree.TE) {
 	if n != "" { reach(r, r.index[n] or -1) }
 	if n == "__putr" { reach(r, r.index["__putm"] or -1) }
 	// A join whose first part gets longer (lower/onto.lych).
-	if n == "__concat" || n == "__cat3" || n == "__cat7" { reach(r, r.index["__onto"] or -1) }
+	if n == "__concat" || n == "__cat3" || n == "__cat7" {
+		for name in ["__onto", "__onto1", "__onto_chr"] { reach(r, r.index[name] or -1) }
+	}
 }
 
 // Parses the body of a function of the library that was left unread.

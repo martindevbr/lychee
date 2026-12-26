@@ -146,7 +146,7 @@ fn onto_stmt(r LwReach, s tree.TS) {
 			if t.ty != tree.TY_STR { return }
 			slot := tree.local(t)
 			if _grows(t, e) {
-				append(r.work, r.index["__onto"])
+				append(r.work, r.index[onto_routine(e)])
 				if slot >= 0 && slot < 62 { r.grown = r.grown | 1 << slot }
 			} else if slot >= 0 {
 				_hand(r, e, slot, 1)
@@ -164,6 +164,27 @@ fn onto_stmt(r LwReach, s tree.TS) {
 			}
 		}
 		else { }
+	}
+}
+
+// The function that puts these parts behind a text.
+fn _routine(parts []tree.TE) str {
+	if len(parts) != 1 || parts[0].ty != tree.TY_STR { return "__onto" }
+	if _code(parts[0]) != none { return "__onto_chr" }
+	return "__onto1"
+}
+
+// The same for a joined text whose first part gets longer.
+fn onto_routine(e tree.TE) str { return _routine((_joined(e) or [])[1..]) }
+
+// The number in chr(number).
+fn _code(e tree.TE) ?tree.TE {
+	match e.k {
+		TeCall(name, args) {
+			if name == "chr" { return args[0] }
+			return none
+		}
+		else { return none }
 	}
 }
 
@@ -294,6 +315,7 @@ struct _Onto {
 	parts []tree.TE
 	// the values of the parts
 	vals []int
+	routine str
 	mark int
 	pos int
 }
@@ -319,7 +341,13 @@ fn _behind(l Lower, e tree.TE) _Onto {
 		parts = parts[..from]
 		append(parts, tree.TE{k: tree.TeCall(long, args), ty: tree.TY_STR, pos: e.pos})
 	}
-	o := _Onto{parts: parts, vals: [], mark: len(l.temps), pos: e.pos}
+	routine := _routine(parts)
+	if !l.cx.live[l.cx.index[routine]] { routine = "__onto" }
+	o := _Onto{parts: parts, vals: [], routine: routine, mark: len(l.temps), pos: e.pos}
+	if routine == "__onto_chr" {
+		append(o.vals, operand(l, _code(parts[0]) or parts[0], []))
+		return o
+	}
 	idx := l.cx.index["__onto"]
 	for k, p in parts {
 		if p.ty != tree.TY_STR {
@@ -345,12 +373,13 @@ fn _ints(parts []tree.TE) int {
 
 // The longer text, for the reference to `a` and the one of its place, which holds `now`.
 fn _longer(l Lower, o _Onto, now int, a int) int {
-	args := [now, a, _ints(o.parts)]
+	args := [now, a]
+	if o.routine == "__onto" { append(args, _ints(o.parts)) }
 	append(args, o.vals...)
-	while len(args) < 8 { append(args, 0) }
+	while o.routine == "__onto" && len(args) < 8 { append(args, 0) }
 	l.at = lw_pack(l.file, tree.pos_line(o.pos))
 	d := new_reg(l)
-	emit(l, ir.Inst{op: ir.IR_CALL, sub: l.at, d: d, x: l.cx.index["__onto"], y: -1, args: args})
+	emit(l, ir.Inst{op: ir.IR_CALL, sub: l.at, d: d, x: l.cx.index[o.routine], y: -1, args: args})
 	for k in o.mark..len(l.temps) { release(l, l.temps[k]) }
 	truncate(l.temps, o.mark)
 	return ir.reg(d)
