@@ -3,6 +3,14 @@
 
 import "../ir"
 
+// A new list of x + more elements was made at `at`, and x is then what it was at `from`. Both as in def_at.
+struct _Made {
+	x int
+	more int
+	from int
+	at int
+}
+
 struct Ranges {
 	blocks []ir.Block
 	preds [][]int
@@ -15,6 +23,7 @@ struct Ranges {
 	// no place.
 	trap_from []int
 	trap_at []int
+	made []_Made
 	// range of each register from its writes alone, valid everywhere, once it is known
 	base []?Range
 	busy []bool
@@ -270,6 +279,7 @@ fn narrowed(c Ranges, v int, b int, k int) Range {
 					other := br.b
 					if br.a != v { other = br.a }
 					o := anywhere(c, other)
+					if o.hi > _LIST_LIMIT && len(c.made) > 0 { o = _by_size(c, other, o, ps[0], len(c.blocks[ps[0]].insts) - 1) }
 					// An empty meet means the code cannot run: any answer is right.
 					lo = max(lo, least(cc, o.lo, o.hi))
 					hi = max(min(hi, most(cc, o.lo, o.hi)), lo)
@@ -292,8 +302,56 @@ fn narrowed(c Ranges, v int, b int, k int) Range {
 			hi = max(min(hi, most(ir.CC_ULT, o.lo, o.hi)), lo)
 		}
 	}
+	if hi > _LIST_LIMIT && len(c.made) > 0 {
+		s := _by_size(c, v, Range{lo: lo, hi: hi}, b, k)
+		lo = s.lo
+		hi = s.hi
+	}
 	if lo == r.lo && hi == r.hi { return r }
 	return range(c, lo, hi)
+}
+
+// No list has more elements: each takes a byte at least.
+const _LIST_LIMIT = 281474976710656
+
+// The range of v at instruction k of block b, which is r by all else: behind the making of a list with
+// v + more elements, v is between -more and what a list can hold.
+fn _by_size(c Ranges, v int, r Range, b int, k int) Range {
+	if !ir.is_reg(v) { return r }
+	x := ir.num(v)
+	for m in c.made {
+		if m.x != x { continue }
+		tb := m.at >> 32
+		tk := (m.at & 4294967295) - 1
+		if tb == b && tk >= k || tb != b && !dominates(c.idom, tb, b) { continue }
+		if !steady(c, x, tb, tk, b, k) { continue }
+		if m.from != m.at && !steady(c, x, m.from >> 32, (m.from & 4294967295) - 1, tb, tk) { continue }
+		lo := max(r.lo, -m.more)
+		// An empty meet means the code cannot run.
+		return Range{lo: lo, hi: max(min(r.hi, _LIST_LIMIT - m.more), lo)}
+	}
+	return r
+}
+
+// Finds where lists are made with a length that a register has or that is a constant away from one.
+fn _find_made(c Ranges, f ir.Func) {
+	for b, blk in f.blocks {
+		for k, i in blk.insts {
+			if i.op != ir.IR_CALL || i.b & ir.IR_NEW_LIST == 0 || len(c.made) >= 16 { continue }
+			n := (i.args or [0])[0]
+			if !ir.is_reg(n) { continue }
+			at := (b << 32) | (k + 1)
+			append(c.made, _Made{x: ir.num(n), more: 0, from: at, at: at})
+			d := c.def_from[ir.num(n)]
+			if c.def_from[ir.num(n) + 1] != d + 1 || c.def_at[d] == 0 { continue }
+			from := c.def_at[d]
+			w := f.blocks[from >> 32].insts[(from & 4294967295) - 1]
+			// Only a checked sum says what x was: a plain one may have wrapped around.
+			if w.op == ir.IR_BIN && w.sub == ir.IB_ADDO && ir.is_reg(w.a) && !ir.is_reg(w.b) && w.b > -_LIST_LIMIT && w.b < _LIST_LIMIT {
+				append(c.made, _Made{x: ir.num(w.a), more: w.b, from: from, at: at})
+			}
+		}
+	}
 }
 
 fn _is_check(i ir.Inst) bool {
@@ -358,9 +416,10 @@ fn new_ranges(f ir.Func) Ranges {
 
 fn ranges_on(f ir.Func, p Paths) Ranges {
 	find_paths(f, p)
-	c := Ranges{blocks: f.blocks, preds: p.preds, idom: p.idom, def_from: [], def_at: [], base: make([]?Range, f.nv), busy: make([]bool, f.nv), seen: make([]int, len(f.blocks)), budget: 200000, again: 2000, full: Range{lo: MIN, hi: MAX}}
+	c := Ranges{blocks: f.blocks, preds: p.preds, idom: p.idom, def_from: [], def_at: [], made: [], base: make([]?Range, f.nv), busy: make([]bool, f.nv), seen: make([]int, len(f.blocks)), budget: 200000, again: 2000, full: Range{lo: MIN, hi: MAX}}
 	find_defs(c, f)
 	_find_traps(c, f)
+	_find_made(c, f)
 	find_never_below(c, f)
 	return c
 }
