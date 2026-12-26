@@ -180,7 +180,8 @@ fn _key_for_form(c Ck, form str) {
 	if !contains(form, "s") {
 		same := []
 		for k in 0..n { append(same, "__ld(p + ${k * 8}) == a${k}") }
-		_key_add(c, "__map_near_${form}", append(key[..], "where", "i"), append(_key_ints(n + 1), tree.TY_STR, tree.TY_INT), tree.TY_INT, "\tif i < __ld(m) && __ld(m) == __ld(m + 64) {\n\t\tp := __ld(m + 8) + i * ${n * 8}\n\t\tif ${join(same, " && ")} { return __key_got(m, __ld(m + 16) + i * 8, where) }\n\t}\n\treturn __map_read_${form}(m, ${args}, where)\n")
+		_key_add(c, "__map_near_${form}", append(key[..], "where", "i", "walked"), append(_key_ints(n + 1), tree.TY_STR, tree.TY_INT, tree.TY_INT), tree.TY_INT, "\tif m == walked { return __key_val(m, i) }\n\treturn __map_nigh_${form}(m, ${args}, where, i)\n")
+		_key_add(c, "__map_nigh_${form}", append(key[..], "where", "i"), append(_key_ints(n + 1), tree.TY_STR, tree.TY_INT), tree.TY_INT, "\tif i < __ld(m) && __ld(m) == __ld(m + 64) {\n\t\tp := __ld(m + 8) + i * ${n * 8}\n\t\tif ${join(same, " && ")} { return __key_got(m, __ld(m + 16) + i * 8, where) }\n\t}\n\treturn __map_read_${form}(m, ${args}, where)\n")
 	}
 	_key_add(c, "__map_cut_${form}", key, _key_ints(n + 1), tree.TY_VOID, "\t__key_del(m, __map_at_${form}(m, ${args}))\n")
 	for f in _FOUND {

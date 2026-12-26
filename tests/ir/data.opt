@@ -358,35 +358,40 @@ b15:
 fn best(v0) {
 b0:
     v1 = 0
-    v6 = call __map_keys(v0)
+    v16 = call __map_whole(v0)
+    if v16 Eq v0 then b1 else b2
+b1:
+    retain? v16
+    jmp b2
+b2:
     v2 = 0
-    v7 = load len [v6]
-    v8 = load buf [v6 + 16]
-    jmp b5
-b1:  ; depth 1
-    v9 = load ref [v8 + v2*8]
-    v10 = static 0
-    v11 = call __map_get(v0, v9, v10)
-    if v1 Eq 0 then b3 else b2
-b2:  ; depth 1
-    if v11 Gt 1 then b3 else b4
+    v7 = load len [v16]
+    jmp b7
 b3:  ; depth 1
-    retain v9
-    v14 = v1
-    v1 = v9
-    release? v14
-    jmp b4
+    v8 = load [v16 + 8]
+    v9 = load ref [v8 + v2*8]
+    v20 = load [v16 + 16]
+    v23 = load [v20 + v2*8]
+    if v1 Eq 0 then b5 else b4
 b4:  ; depth 1
-    v2 = add v2, 1
-    jmp b5
+    if v23 Gt 1 then b5 else b6
 b5:  ; depth 1
-    if v2 Ult v7 then b1 else b6
-b6:
-    release? v6
+    retain v9
+    v13 = v1
+    v1 = v9
+    release? v13
+    jmp b6
+b6:  ; depth 1
+    v2 = add v2, 1
+    jmp b7
+b7:  ; depth 1
+    if v2 Ult v7 then b3 else b8
+b8:
+    release? v16
     ret v1
 }
 
-; homes: v0=rbx v1=rsi v6=rdi v2=rbp v7=r12 v8=r13 v9=r14 v10=r8 v11=rax v14=rax
+; homes: v0=rbx v1=rsi v16=rax v2=rcx v7=rdx v8=r8 v9=r8 v20=r9 v23=r9 v13=r9
 ; stack slots: 0
 
 fn raw() {

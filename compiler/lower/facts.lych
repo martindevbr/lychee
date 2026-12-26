@@ -32,6 +32,7 @@ fn reach_expr(r LwReach, e tree.TE) {
 		}
 		else { r.valued[i] = true }
 	}
+	if name == "__map_keys" || name == "__key_words" { for n in WALKS { append(r.work, r.index[n]) } }
 	// Lowering calls the second where the list takes the reference over.
 	if name == "__putr" { append(r.work, r.index["__putm"]) }
 }
@@ -216,6 +217,7 @@ fn summarize(cx Cx) {
 		append(cx.own, own)
 		if flags & LF_MUTATOR != 0 {
 			append(cx.resizes, true)
+			append(cx.cuts, false)
 			append(cx.drops, flags & LF_DROPS != 0)
 			append(calls, [])
 			append(writes, [])
@@ -225,6 +227,7 @@ fn summarize(cx Cx) {
 		}
 		fx := effects(cx, f.body, own, -1)
 		append(cx.resizes, fx.unknown || fx.direct)
+		append(cx.cuts, fx.unknown || flags & LF_CUTS != 0)
 		append(cx.drops, fx.unknown || fx.drops)
 		append(calls, fx.calls)
 		if fx.unknown { append(writes, none) } else { append(writes, fx.sets) }
@@ -247,6 +250,10 @@ fn summarize(cx Cx) {
 			for c in calls[i] {
 				if cx.resizes[c] && !cx.resizes[i] {
 					cx.resizes[i] = true
+					changed = true
+				}
+				if cx.cuts[c] && !cx.cuts[i] {
+					cx.cuts[i] = true
 					changed = true
 				}
 				if cx.drops[c] && !cx.drops[i] {

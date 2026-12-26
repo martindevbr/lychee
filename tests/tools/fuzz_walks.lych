@@ -1,0 +1,183 @@
+// Random programs with loops over maps, over the map itself and over a copy of its keys (compiler/lower/walk.lych).
+//
+//     lychee run tests/tools/fuzz_walks.lych [--seed N] [--programs N] [--against interp|check|wasm|chip|board|arm]
+//
+// Maps with texts, numbers and structs as keys, as locals, parameters and fields, with texts and lists as values.
+// The bodies add, change and take out entries, also in functions, give the place another map, keep keys and values,
+// and end early. The programs run as tests, where freed memory is overwritten and lost objects are counted.
+import "../../tools/kit.lych"
+import "gen.lych"
+import "ways.lych"
+import "std/args"
+import "std/fs"
+
+struct Opts { seed ?int  programs ?int  against ?str }
+
+const _HEAD = "struct Cell { x int  y int }
+struct P { ts map[str]str  is map[int][]int  cs map[Cell]str  n int }
+fn texts(n int) map[str]str {
+	m := make(map[str]str)
+	for i in 0..n { m[\"key number \${i}\"] = \"value \${i}\" }
+	return m
+}
+fn ints(n int) map[int][]int {
+	m := make(map[int][]int)
+	for i in 0..n { m[i * 3] = [i, i + 1] }
+	return m
+}
+fn cells(n int) map[Cell]str {
+	m := make(map[Cell]str)
+	for i in 0..n { m[Cell{x: i, y: i % 3}] = \"cell \${i}\" }
+	return m
+}
+fn put_t(m map[str]str, k str, v str) { if len(m) < 200 { m[k] = v } }
+fn cut_t(m map[str]str, k str) { delete(m, k) }
+fn put_i(m map[int][]int, k int, v int) { if len(m) < 200 { m[k] = [v] } }
+fn cut_i(m map[int][]int, k int) { delete(m, k) }
+fn put_c(m map[Cell]str, k Cell, v str) { if len(m) < 200 { m[k] = v } }
+fn cut_c(m map[Cell]str, k Cell) { delete(m, k) }
+"
+
+struct Gen {
+	k int
+	// names of maps by kind (t, i, c), and of texts, numbers and cells
+	maps map[str][]str
+	ts []str
+	ns []str
+	cs []str
+	deep int
+	cuts bool
+}
+
+fn _new(g Gen, p str) str {
+	g.k += 1
+	return "${p}${g.k}"
+}
+
+fn _num(g Gen) str { return pick([pick(g.ns), pick(g.ns), str(random(40)), "(${pick(g.ns)} + ${random(9)})", "len(${pick(g.ts)})"]) }
+
+fn _text(g Gen) str { return pick([pick(g.ts), pick(g.ts), "\"key number ${random(12)}\"", "\"\${${pick(g.ts)}}!\"[..min(len(${pick(g.ts)}), 30)]", "\"made \${${_num(g)}}\""]) }
+
+fn _cell(g Gen) str { return pick([pick(g.cs), "Cell{x: ${_num(g)}, y: ${random(3)}}"]) }
+
+fn _key(g Gen, kind str) str {
+	if kind == "t" { return _text(g) }
+	if kind == "i" { return _num(g) }
+	return _cell(g)
+}
+
+fn _block(g Gen, ind int, out []str) {
+	ts := g.ts[..]
+	ns := g.ns[..]
+	cs := g.cs[..]
+	for _ in 0..between(1, 4) { _stmt(g, ind, out) }
+	g.ts = ts
+	g.ns = ns
+	g.cs = cs
+}
+
+fn _loop(g Gen, ind int, out []str) {
+	kind := pick(["t", "i", "c"])
+	m := pick(g.maps[kind])
+	ts := g.ts[..]
+	ns := g.ns[..]
+	cs := g.cs[..]
+	k := _new(g, "k")
+	v := _new(g, "v")
+	both := random(3) > 0
+	if both { put_line(out, ind, "for ${k}, ${v} in ${m} {") } else { put_line(out, ind, "for ${k} in ${pick([m, "keys(${m})"])} {") }
+	if kind == "t" { append(g.ts, k) } else if kind == "i" { append(g.ns, k) } else {
+		append(g.cs, k)
+		append(g.ns, "${k}.x")
+	}
+	if both { if kind == "i" { append(g.ns, "len(${v})") } else { append(g.ts, v) } }
+	if !both && random(3) == 0 { put_line(out, ind + 1, "println(${m}[${k}])") }
+	g.deep += 1
+	put_line(out, ind + 1, "p.n += 1")
+	put_line(out, ind + 1, "if p.n > 3000 { break }")
+	_block(g, ind + 1, out)
+	put_line(out, ind + 1, "all = \"\${${k}} \${all}\"[..min(len(all) + 2, 60)]")
+	g.deep -= 1
+	put_line(out, ind, "}")
+	g.ts = ts
+	g.ns = ns
+	g.cs = cs
+}
+
+fn _stmt(g Gen, ind int, out []str) {
+	put := (s str) => put_line(out, ind, s)
+	kind := pick(["t", "i", "c"])
+	m := pick(g.maps[kind])
+	key := _key(g, kind)
+	value := pick([pick(g.ts), _text(g)])
+	if kind == "i" { value = _num(g) }
+	k := random(20)
+	if k < 5 && g.deep < 3 {
+		_loop(g, ind, out)
+	} else if k < 9 {
+		put("put_${kind}(${m}, ${key}, ${value})")
+	} else if k < 11 {
+		if g.cuts { put(pick(["cut_${kind}(${m}, ${key})", "delete(${m}, ${key})"])) }
+	} else if k == 11 {
+		if kind == "t" { put("${m}[${key}] = ${value}") } else { put("println(len(${m}))") }
+	} else if k == 12 {
+		make := {"t": "texts", "i": "ints", "c": "cells"}
+		put("${m} = ${make[kind]}(${random(12)})")
+	} else if k == 13 {
+		put("append(kept, ${pick(g.ts)})")
+	} else if k == 14 {
+		x := _new(g, "s")
+		put("${x} := ${_text(g)}")
+		append(g.ts, x)
+	} else if k == 15 && g.deep > 0 {
+		put("if ${_num(g)} % ${between(2, 5)} == 0 { ${pick(["break", "continue", "return all"])} }")
+	} else if k == 16 {
+		put("if ${_num(g)} % 3 == ${random(3)} {")
+		_block(g, ind + 1, out)
+		put("}")
+	} else if k == 17 && len(g.ts) > 2 {
+		put("${g.ts[len(g.ts) - 1]} = ${_text(g)}")
+	} else {
+		put("println(${pick(g.ts)}, ${_num(g)}, has(${m}, ${key}))")
+	}
+}
+
+fn _program(n int) str {
+	out := [_HEAD]
+	for f in 0..n {
+		g := Gen{k: 0, maps: {"t": ["p.ts", "t", "a"], "i": ["p.is", "i"], "c": ["p.cs", "c"]}, ts: ["all", "kept[0]"], ns: ["p.n % 50", "len(kept)"], cs: ["Cell{x: 1, y: 1}"], deep: 0, cuts: random(2) == 0}
+		append(out, "fn f${f}(p P, a map[str]str, kept []str) str {\n\tall := \"text \${p.n}\"\n\tt := ${pick(["p.ts", "texts(9)"])}\n\ti := ${pick(["p.is", "ints(8)"])}\n\tc := ${pick(["p.cs", "cells(${random(20)})"])}")
+		_loop(g, 1, out)
+		for _ in 0..between(2, 6) { _stmt(g, 1, out) }
+		append(out, "\treturn \"\${all} \${len(t)} \${len(i)} \${len(c)}\"\n}")
+	}
+	append(out, "test \"all\" {\n\tfor k in 0..5 {\n\t\tbefore := live_objects()\n\t\tstops := run_all(k)\n\t\tassert stops > 0 || live_objects() == before\n\t}\n}\nfn run_all(k int) int {\n\tstops := 0\n\tkept := [\"first\"]")
+	for f in 0..n {
+		append(out, "\tp${f} := P{ts: texts(k * 4), is: ints(k * 3), cs: cells(k * 5), n: 0}")
+		append(out, "\tr${f} := attempt(() => f${f}(p${f}, ${pick(["p${f}.ts", "texts(5)"])}, kept)) catch e {\n\t\tstops += 1\n\t\tprintln(lines(e)[0])\n\t\t\"\"\n\t}\n\tprintln(${f}, r${f}, p${f}, len(kept))")
+	}
+	append(out, "\treturn stops\n}")
+	return join(out, "\n") + "\n"
+}
+
+fn main() ! {
+	o := args_as[Opts]("fuzz_walks [--seed N] [--programs N] [--against interp|check|wasm|chip|board|arm]")
+	seeded(o.seed)
+	other := Against{way: Native("walks"), words: "over the map and over a copy of its keys"}
+	if a := o.against { other = against(a)? }
+	dir := make_temp_dir()?
+	path := dir + "/p.lych"
+	count := o.programs or 100
+	told := 0
+	for _ in 0..count {
+		src := _program(8)
+		write_file(path, src)?
+		x := start(ready(Native(""), path, dir + "/a", true)?, [], 60)?
+		b := ready(other.way, path, dir + "/b", true)?
+		y := start(b, [], 600)?
+		if !same(x, y, b.joined) || x.code != 0 { fail "DIFFERENT: program in ${keep_program("fuzz_walks", src)?}: ${difference(x, y)}\n${readable(x.out[max(0, len(x.out) - 300)..] + x.err)}" }
+		told += len(lines(x.out))
+	}
+	delete_tree(dir)?
+	println("${count} programs, ${told} lines: the same ${other.words}, nothing lost or used after it was freed")
+}

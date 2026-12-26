@@ -72,6 +72,8 @@ const LF_UNKNOWN = 32
 const LF_MAKES = 64
 // makes a text or a list of what it is given, and writes only to that new memory
 const LF_FRESH = 128
+// takes an entry out of a map
+const LF_CUTS = 256
 
 // The name of a field in a read that must find it empty (fields.lych).
 const UNSET = "?unset"
@@ -159,6 +161,8 @@ struct Cx {
 	statics Statics
 	// `s += x` may use the memory of s (onto.lych); LYCHEE_OPT=onto turns that off
 	longer bool
+	// loops over maps go over the map itself (walk.lych)
+	walks bool
 	// per function, as bits: the slots below 62 that `s += x` makes longer, and the parameters whose reference
 	// the caller hands over (onto.lych)
 	grown []int
@@ -170,6 +174,8 @@ struct Cx {
 	// per function: true when calling it may change the length or the buffer of a list
 	// that existed before the call
 	resizes []bool
+	// functions that may take an entry out of a map
+	cuts []bool
 	// per function: may make a list give up an element
 	drops []bool
 	// the fields that some assignment writes (field), numbered, and per function the ones
