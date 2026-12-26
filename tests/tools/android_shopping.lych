@@ -24,14 +24,36 @@ fn main() ! {
 	make_dir(t.out)?
 	dir := path_join(t.out, "shopping")
 	copy_dir("examples/shopping", dir)?
-	p := begin([lychee, "dev", "server.lych"], RunOptions{dir: dir, output: path_join(t.out, "server.txt")})?
+	built([lychee, "build", "--target", "wasm", "${dir}/page/page.lych", "-o", "${dir}/page/page.wasm"])?
+	built([lychee, "build", "${dir}/server.lych", "-o", "${dir}/server.exe"])?
 	why := ""
+	s := begin([full_path("${dir}/server.exe")?], RunOptions{dir: dir, output: path_join(t.out, "server.txt")})?
+	answers(t)
 	use(t, lychee, dir) catch e { why = e }
-	proc_stop(p, 5000)
+	proc_stop(s, 5000)
+	if why == "" {
+		d := begin([lychee, "dev", "server.lych"], RunOptions{dir: dir, output: path_join(t.out, "dev.txt")})?
+		answers(t)
+		develop(t, dir) catch e { why = e }
+		proc_stop(d, 5000)
+	}
 	write_file(path_join(t.out, "shopping.txt"), log())?
-	print(read_file(path_join(t.out, "server.txt")) or "")
+	for name in ["server.txt", "dev.txt"] { print(read_file(path_join(t.out, name)) or "") }
 	if why != "" { fail why }
 	if t.failed > 0 { fail "${t.failed} failed" }
+}
+
+fn built(line []str) ! {
+	r := run_for(120, line, RunOptions{})?
+	if r.code != 0 { fail r.err }
+}
+
+fn answers(t Trial) {
+	for _ in 0..90 {
+		if (http_get("http://127.0.0.1:8080/") catch e { Response{} }).status == 200 { return }
+		sleep(1000)
+	}
+	check(t, "the server answers", false, "it does not")
 }
 
 // The app as people get it, but with a server that has no certificate.
@@ -107,10 +129,6 @@ fn if_new(new bool, a str, b str) str {
 }
 
 fn use(t Trial, lychee str, dir str) ! {
-	for _ in 0..90 {
-		if file_exists("${dir}/dev.apk") && (http_get("http://127.0.0.1:8080/") catch e { Response{} }).status == 200 { break }
-		sleep(1000)
-	}
 	app := real(t, lychee, dir)?
 	adb(["shell", "settings", "put", "secure", "show_ime_with_hard_keyboard", "1"])
 	adb(["shell", "settings", "put", "system", "accelerometer_rotation", "0"])
@@ -190,10 +208,18 @@ fn use(t Trial, lychee str, dir str) ! {
 	key("BACK")
 	key("BACK")
 	check(t, "back on the list leaves", !front(ID), "it is still there")
+}
 
+// The app of `lychee dev`, which has the database of the server from now on. That answers under the name localhost alone,
+// so the first app does without a server.
+fn develop(t Trial, dir str) ! {
+	for _ in 0..30 {
+		if file_exists("${dir}/dev.apk") { break }
+		sleep(1000)
+	}
 	adb(["reverse", "tcp:8080", "tcp:8080"])
 	adb(["uninstall", "${ID}.dev"])
-	seen = adb(["install", "${dir}/dev.apk"])
+	seen := adb(["install", "${dir}/dev.apk"])
 	check(t, "the app of `lychee dev` installs beside it", contains(seen, "Success"), seen)
 	open("${ID}.dev")
 	sign(t, false)
@@ -205,9 +231,7 @@ fn use(t Trial, lychee str, dir str) ! {
 	key("BACK")
 	picture(t, "29-dev")
 	adb(["shell", "cmd", "uimode", "night", "yes"])
-	open(ID)
-	listed(t, "the first app gets it", "Tea")
-	sleep(2000)
+	sleep(3000)
 	picture(t, "30-night")
 	adb(["shell", "cmd", "uimode", "night", "no"])
 	sleep(2000)
@@ -216,8 +240,8 @@ fn use(t Trial, lychee str, dir str) ! {
 	tap(t, ["Sign out"])
 	sees(t, "signed out", "I am new here")
 	key("HOME")
-	adb(["shell", "am", "force-stop", ID])
-	open(ID)
+	adb(["shell", "am", "force-stop", "${ID}.dev"])
+	open("${ID}.dev")
 	sees(t, "and it stays so", "I am new here")
 	all := log()
 	check(t, "no error of the system", !contains(all, "VerifyError") && !contains(all, "FATAL EXCEPTION"), "see shopping.txt")
