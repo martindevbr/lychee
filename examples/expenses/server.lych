@@ -2,7 +2,6 @@
 import "std/app"
 import "std/db"
 import "std/decimal"
-import "std/fs"
 import "shared.lych"
 
 struct Row { id int  user int  what str  amount str }
@@ -18,7 +17,7 @@ fn book(db Db, user AppUser) !Book {
 		amount := dec_parse(r.amount)?
 		b.total = dec_add(b.total, amount)
 		paid[r.user] = dec_add(paid[r.user] or dec(0), amount)
-		append(b.expenses, Expense{id: r.id, what: r.what, amount: amount, by: names[r.user] or "?", mine: r.user == user.id})
+		append(b.expenses, Expense{...r, amount: amount, by: names[r.user] or "?", mine: r.user == user.id})
 	}
 	reverse(b.expenses)
 	parts := dec_split(b.total, len(users), 2) // to the cent: 10.00 for three is 3.34, 3.33, 3.33
@@ -42,9 +41,7 @@ fn drop(db Db, user AppUser, id int) ! {
 	db_remove(db, "expenses", id)?
 }
 
-fn expenses(db Db, user AppUser) Expenses {
-	return Expenses{book: () => book(db, user)?, add: (what, amount) => add(db, user, what, amount)?, drop: id => drop(db, user, id)?}
-}
+fn expenses(db Db, user AppUser) Expenses { return app_functions[Expenses](db, user) }
 
 fn main() ! {
 	db := db_open("expenses.db")?
@@ -52,8 +49,7 @@ fn main() ! {
 }
 
 test "who owes what" {
-	dir := make_temp_dir()?
-	db := db_open("${dir}/test.db")?
+	db := db_for_test()?
 	each := []
 	for n in ["Ann", "Bob", "Cid"] { append(each, expenses(db, AppUser{id: app_add_user(db, n, "correct horse")?, name: n})) }
 	each[0].add("Taxi", "20,00")?
@@ -62,6 +58,4 @@ test "who owes what" {
 	b := each[2].book()?
 	assert b.total == dec("20.12") && map(b.shares, s => dec_fmt(s.back, 2)) == ["13.29", "-6.59", "-6.70"]
 	assert error_of(each[2].drop(1)) == "Only who paid can remove this."
-	db_close(db)
-	delete_tree(dir)?
 }

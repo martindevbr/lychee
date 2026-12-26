@@ -1,0 +1,64 @@
+// What the browser tests of std/app share: the server of a test, signing in, and pictures.
+import "../../tools/kit.lych"
+import "std/fs"
+import "std/net"
+import "std/proc"
+import "browser.lych"
+import "ports.lych"
+
+const PASSWORD = "correct horse"
+
+// One that was free when this program started: several of them may run side by side.
+fn port(dir str) str { return read_file("${dir}/port") or "" }
+
+// Writes a free port into the directory of a test.
+fn port_new(dir str) ! {
+	only_here()?
+	l := net_listen(0)?
+	write_file("${dir}/port", str(net_port(l)))?
+	net_stop(l)
+}
+
+fn site(dir str) !ProcOpen {
+	p := talk([full_path("${dir}/server.exe")?], RunOptions{lines: true, joined: true, dir: dir, env: {"LYCHEE_HOST": "127.0.0.1"}})?
+	return p
+}
+
+fn built(line []str) ! {
+	all := [exe_lychee(), "build"]
+	append(all, line...)
+	r := run_within(120, all, RunOptions{})?
+	if r.code != 0 { fail r.err }
+}
+
+fn exe_lychee() str { return env("LYCHEE") or "target/release/lychee.exe" }
+
+fn says(t Tab, text str) ! { tab_until(t, "document.body.innerText.includes(${"\""}${text}${"\""})")? }
+
+fn sign(t Tab, name str, new bool) ! {
+	tab_until(t, "document.querySelector('[name=name]')")?
+	if new { tab_click(t, "I am new")? }
+	tab_type(t, "[name=name]", name)?
+	tab_type(t, "[name=password]", PASSWORD)?
+	tab_key(t, "Enter")?
+	tab_until(t, "document.querySelector('.app-head')")?
+}
+
+fn pictures(t Tab, dir str, name str) ! {
+	if dir == "" { return }
+	for w in [375, 768, 816, 1024, 1280] {
+		for dark in [false, true] {
+			tab_size(t, w, 760, dark)?
+			sleep(60)
+			wide := tab_js(t, "document.documentElement.scrollWidth")?
+			assert parse_int(wide)? <= w
+			tab_picture(t, "${dir}/${name}-${w}${dark_name(dark)}.png")?
+		}
+	}
+	tab_size(t, 375, 760, false)?
+}
+
+fn dark_name(dark bool) str {
+	if dark { return "-dark" }
+	return ""
+}

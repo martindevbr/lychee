@@ -1,0 +1,141 @@
+// The bookings of a house.   lychee dev server.lych
+import "std/app"
+import "std/db"
+import "std/time"
+import "shared.lych"
+
+struct Entry { id int  room int  user int  day str  from str  to str  title str  people int  note str  status Status }
+
+struct Said { id int  booking int  user int  text str  at int }
+
+fn names(db Db) !map[int]str {
+	out := {}
+	for u in app_users(db)? { out[u.id] = u.name }
+	return out
+}
+
+fn rooms(db Db) ![]Room { return db_select_as[Room](db, Query{table: "rooms", order: "name"})? }
+
+fn shown(user AppUser, e Entry, rooms map[int]str, names map[int]str) Booking {
+	return Booking{...e, room_name: rooms[e.room] or "?", by: names[e.user] or "?", mine: e.user == user.id}
+}
+
+fn room_names(db Db) !map[int]str {
+	out := {}
+	for r in rooms(db)? { out[r.id] = r.name }
+	return out
+}
+
+fn find(db Db, user AppUser, f Filter) ![]Booking {
+	q := Query{table: "bookings", order: "day"}
+	if f.day != "" {
+		q.where = "day"
+		q.eq = f.day
+	}
+	of_room := room_names(db)?
+	of_user := names(db)?
+	out := []
+	text := lower(trim(f.text))
+	for e in db_select_as[Entry](db, q)? {
+		if f.room != 0 && e.room != f.room { continue }
+		if text != "" && !contains(lower("${e.title} ${e.note} ${of_user[e.user] or ""}"), text) { continue }
+		append(out, shown(user, e, of_room, of_user))
+	}
+	sort_by(out, b => "${b.day} ${b.from}")
+	return out
+}
+
+fn one(db Db, user AppUser, id int) !?Detail {
+	e := db_row_as[Entry](db, "bookings", id)? or return none
+	of_user := names(db)?
+	said := db_select_as[Said](db, Query{table: "remarks", where: "booking", eq: str(id)})?
+	return Detail{
+		booking: shown(user, e, room_names(db)?, of_user),
+		remarks: map(said, r => Remark{...r, by: of_user[r.user] or "?"}),
+	}
+}
+
+fn own(db Db, user AppUser, id int) !Entry {
+	e := db_row_as[Entry](db, "bookings", id)? or fail "This booking is gone."
+	if e.user != user.id { fail "Only who booked can change this." }
+	return e
+}
+
+fn minutes(s str) !int {
+	p := split(s, ":")
+	if len(p) != 2 { fail "Write the time as 14:30." }
+	h := parse_int(p[0]) catch _ { fail "Write the time as 14:30." }
+	m := parse_int(p[1]) catch _ { fail "Write the time as 14:30." }
+	if h < 0 || h > 23 || m < 0 || m > 59 { fail "Write the time as 14:30." }
+	return h * 60 + m
+}
+
+fn save(db Db, user AppUser, d Draft) !int {
+	title := trim(d.title)
+	if title == "" || len(title) > 100 { fail "Write what it is for, in 100 letters at most." }
+	if len(d.note) > 1000 { fail "The note is longer than 1000 letters." }
+	date_parse_iso(d.day) catch _ { fail "Choose a day." }
+	from := minutes(d.from)?
+	to := minutes(d.to)?
+	if from >= to { fail "The end has to be after the start." }
+	room := db_row_as[Room](db, "rooms", d.room)? or fail "Choose a room."
+	if d.people < 1 || d.people > room.places { fail "${room.name} has places for 1 to ${room.places}." }
+	for e in db_select_as[Entry](db, Query{table: "bookings", where: "day", eq: d.day})? {
+		if e.id == d.id || e.room != d.room || e.status == Canceled { continue }
+		if from < minutes(e.to)? && minutes(e.from)? < to { fail "${room.name} is taken from ${e.from} to ${e.to}." }
+	}
+	e := Entry{...d, user: user.id, title: title, note: trim(d.note), status: Asked}
+	if d.id == 0 { return db_insert(db, "bookings", e)? }
+	own(db, user, d.id)?
+	db_update(db, "bookings", d.id, e)?
+	return d.id
+}
+
+fn set(db Db, user AppUser, id int, status Status) ! {
+	own(db, user, id)?
+	db_update(db, "bookings", id, {"status": str(status)})?
+}
+
+fn remark(db Db, user AppUser, id int, text str) ! {
+	if trim(text) == "" || len(text) > 1000 { fail "Write something, in 1000 letters at most." }
+	if db_row(db, "bookings", id) == none { fail "This booking is gone." }
+	db_insert(db, "remarks", Said{booking: id, user: user.id, text: trim(text), at: unix_time()})?
+}
+
+fn desk(db Db, user AppUser) Desk { return app_functions[Desk](db, user) }
+
+fn prepare(db Db) ! {
+	db_index(db, "bookings", "day")?
+	db_index(db, "remarks", "booking")?
+	if db_count(db, Query{table: "rooms"}) == 0 {
+		for r in [Room{name: "Garden", places: 20}, Room{name: "Attic", places: 6}] { db_insert(db, "rooms", r)? }
+	}
+}
+
+fn main() ! {
+	db := db_open("booking.db")?
+	prepare(db)?
+	app_serve(App{name: "Rooms", db: db}, user => desk(db, user))?
+}
+
+test "a room is taken once" {
+	db := db_for_test()?
+	prepare(db)?
+	ann := desk(db, AppUser{id: app_add_user(db, "Ann", "correct horse")?, name: "Ann"})
+	bob := desk(db, AppUser{id: app_add_user(db, "Bob", "correct horse")?, name: "Bob"})
+	d := Draft{room: 1, day: "2027-01-04", from: "10:00", to: "11:00", title: "Choir", people: 12}
+	id := ann.save(d)?
+	assert error_of(bob.save(d)) == "Garden is taken from 10:00 to 11:00."
+	d.room = 2
+	assert error_of(bob.save(d)) == "Attic has places for 1 to 6."
+	d.people = 4
+	bob.save(d)?
+	assert map(bob.find(Filter{text: "ann"})?, b => b.title) == ["Choir"]
+	assert error_of(bob.set(id, Canceled)) == "Only who booked can change this."
+	bob.remark(id, "Bring chairs")?
+	x := ann.one(id)? or fail "gone"
+	assert x.booking.mine && x.booking.status == Asked && x.remarks[0].by == "Bob"
+	ann.set(id, Canceled)?
+	d = Draft{id: id, room: 1, day: "2027-01-05", from: "9:00", to: "9:30", title: "Choir", people: 3}
+	assert ann.save(d)? == id && len(ann.find(Filter{day: "2027-01-05"})?) == 1
+}

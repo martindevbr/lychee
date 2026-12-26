@@ -1,0 +1,24 @@
+// Rooms and their bookings: what the server offers to the page.
+
+enum Status { Asked, Agreed, Canceled }
+
+struct Room { id int  name str  places int }
+
+struct Booking { id int  room int  room_name str  day str  from str  to str  title str  people int  note str  status Status  by str  mine bool }
+
+struct Draft { id int  room int  day str  from str  to str  title str  people int  note str }
+
+struct Remark { id int  by str  text str  at int }
+
+struct Detail { booking Booking  remarks []Remark }
+
+struct Filter { text str  room int  day str }
+
+struct Desk {
+	rooms fn() ![]Room
+	find fn(Filter) ![]Booking
+	one fn(int) !?Detail
+	save fn(Draft) !int // the number of the booking, a new one or the old one
+	set fn(int, Status) !
+	remark fn(int, str) !
+}
