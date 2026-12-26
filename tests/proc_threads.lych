@@ -71,7 +71,7 @@ fn _silent(path str) !bool {
 }
 
 fn _ends(how str) ! {
-	path := "proc-threads-${how}-${unix_time()}-${time_ms()}.tmp"
+	path := "proc-threads-${how}-${random(1000000000)}.tmp"
 	p := start([exe_path(), "parent", path, how])?
 	for _ in 0..200 {
 		if file_exists("${path}.ready") { break }
