@@ -2,7 +2,14 @@
 import "std/db"
 import "std/fs"
 
-global __db_tests ?[]Db
+// What db_for_test has made: the directory is noted here, because a program can assign db.path.
+struct __DbTest {
+	db Db
+	dir str
+	path str
+}
+
+global __db_tests ?[]__DbTest
 
 // A new, empty database with a file of its own, for a test: it is closed and deleted when the tests are over, also when
 // one of them fails. Only `lychee test` does that.
@@ -16,14 +23,17 @@ fn db_for_test() !Db {
 		delete_tree(dir) catch _ { }
 		fail e
 	}
-	if open := __db_tests { append(open, db) } else { __db_tests = [db] }
+	made := __DbTest{db: db, dir: dir, path: db.path}
+	if open := __db_tests { append(open, made) } else { __db_tests = [made] }
 	return db
 }
 
 fn __cleanup_test_db() {
-	for db in (__db_tests or []) {
-		db_close(db)
-		delete_tree(path_parent(db.path)) catch _ { }
+	for made in (__db_tests or []) {
+		// db_close deletes the log beside the path.
+		made.db.path = made.path
+		db_close(made.db)
+		delete_tree(made.dir) catch _ { }
 	}
 	__db_tests = none
 }
