@@ -170,6 +170,13 @@ fn or_one(c Ck, e tree.TE, dflt U, node U) tree.TE {
 		else { }
 	}
 	if is_fallible_call(c, e) {
+		// With `none`, or with an optional as in `a() or b() or none`, the value is an optional.
+		if t != tree.TY_VOID && t != tree.TY_ERR && !tree.tt_is_opt(tt, t) && !is_dyn(c, t) && (d.ty == tree.TY_NONE || d.ty == tree.tt_opt(tt, t)) {
+			opt := tree.tt_opt(tt, t)
+			if d.ty == tree.TY_NONE { d = te_at(tree.TeNone, opt, d.pos) }
+			if box_of(t) != "" { e = boxed(c, e, opt) }
+			return te_at(tree.TeOr(e, d, true), opt, pos)
+		}
 		if t == tree.TY_VOID {
 			error(c, pos, "E020", "`or` needs a call that returns a value", "use `catch e { }` to handle the error of a call that returns nothing")
 		} else {

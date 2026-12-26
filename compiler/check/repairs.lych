@@ -56,11 +56,7 @@ fn if_fallible(c Ck, name str, u U, e tree.TE, looping bool, pos int) {
 		error(c, pos, "E020", "the error of ${fname} is not handled", "write `${word} ${name} := ${call}? { }`, which passes the error up")
 		return
 	}
-	out := "return"
-	if looping { out = "break" } else if c.loops > 0 { out = "continue" } else if c.ret != tree.TY_VOID || c.infer_ret { out = "default" }
-	fix := "write `${name} := ${call} or ${out}` before it instead of the `if`, or `${name} := ${call} catch e { ... }` with what the else does"
-	if looping { fix = "write `while true {` and in it first `${name} := ${call} or break`" }
-	error(c, pos, "E020", "`${word} ${name} := ...` tests for none, and ${fname} gives an error instead", fix)
+	error(c, pos, "E020", "`${word} ${name} := ...` tests for none, and ${fname} gives an error instead", "write `${word} ${name} := ${call} or none { }`, or `${name} := ${call} catch e { ... }` before it when the error matters")
 }
 
 // ---- names ----

@@ -1,0 +1,75 @@
+// `call() or none`: an optional from a call that may fail.
+
+struct Point {
+	x int
+}
+
+fn number(s str) !int { return parse_int(s) }
+
+fn even(s str) !bool { return parse_int(s)? % 2 == 0 }
+
+fn small(s str) !byte { return byte(parse_int(s)?) }
+
+fn point(s str) !Point { return Point{x: parse_int(s)?} }
+
+fn below(s str) !?int {
+	n := parse_int(s)?
+	if n < 0 { return none }
+	return n
+}
+
+fn first[T](list []T) !T {
+	if len(list) == 0 { fail "empty" }
+	return list[0]
+}
+
+fn found[T](list []T) ?T { return first(list) or none }
+
+fn shown(s str) str {
+	if n := parse_int(s) or none { return "number ${n}" }
+	return "no number"
+}
+
+test "or none makes an optional of every kind of value" {
+	assert shown("0") == "number 0"
+	assert shown("x") == "no number"
+	n := parse_int("7") or none
+	assert n == 7
+	assert (parse_int("x") or none) == none
+	assert (parse_float("1.5") or none) == 1.5
+	assert (parse_float("x") or none) == none
+	assert (even("3") or none) == false
+	assert (even("x") or none) == none
+	assert (small("200") or none) == byte(200)
+	assert (small("x") or none) == none
+	if p := point("4") or none { assert p.x == 4 } else { assert false }
+	assert (point("x") or none) == none
+	assert found(["a"]) == "a"
+	assert found([0]) == 0
+	none_there := make([]int, 0)
+	assert found(none_there) == none
+}
+
+test "a call that gives an optional keeps its type" {
+	assert (below("3") or none) == 3
+	assert (below("-3") or none) == none
+	assert (below("x") or none) == none
+}
+
+test "or none ends a chain and stands in a loop" {
+	assert (number("x") or number("5") or none) == 5
+	assert (number("x") or number("y") or none) == none
+	assert (number("x") or none or 9) == 9
+	sum := 0
+	for s in split("1 x 2 y 3", " ") {
+		if n := number(s) or none { sum += n }
+	}
+	assert sum == 6
+	list := ["4", "5", "end", "6"]
+	i := 0
+	while n := number(list[i]) or none {
+		sum += n
+		i += 1
+	}
+	assert sum == 15
+}
