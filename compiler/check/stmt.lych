@@ -150,7 +150,7 @@ fn ck_stmt(c Ck, s US) tree.TS {
 			} else if found_plain(e) {
 				inner = e.ty
 			} else if e.ty != tree.TY_ERR {
-				error(c, pos, "E012", "`if ${name} := ...` needs an optional value, got ${show(c, e.ty)}", "use a plain `if condition { }`")
+				error(c, pos, "E012", "`if ${name} := ...` needs an optional value, got ${show(c, e.ty)}", if_plain(c, name, u, e.ty))
 			}
 			ck_push(c)
 			if box_of(inner) != "" && !found_plain(e) {

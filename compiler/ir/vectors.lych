@@ -47,37 +47,40 @@ const VP_MAX8 = 27
 // a >= b, without a sign; and the bits of b where a has ones, else those of c.
 const VP_ATLEAST8 = 28
 const VP_SELECT8 = 29
+// And these two, of words: the sign bit is set where a + b, or a - b, which is c, went over the ends of the ints.
+const VP_OVERS = 30
+const VP_UNDERS = 31
 // leaves the vectors before this group when a lane of a has its highest bit set, or when b is 1 and
 // one has it not
-const VP_STOP = 30
+const VP_STOP = 32
 // These need AVX2. All ones where a > b, and where a == b.
-const VP_GREATER = 31
-const VP_EQUAL = 32
-const VP_MIN = 33
-const VP_MAX = 34
+const VP_GREATER = 33
+const VP_EQUAL = 34
+const VP_MIN = 35
+const VP_MAX = 36
 // a * b + c, rounded once
-const VP_FMA = 35
+const VP_FMA = 37
 // Gather node b over all turns: the smallest, the largest, how many lanes are all ones.
-const VP_LEAST = 36
-const VP_MOST = 37
-const VP_COUNT = 38
+const VP_LEAST = 38
+const VP_MOST = 39
+const VP_COUNT = 40
 // The smallest and the largest float t, as VP_FMIN(b, t) and VP_FMAX(b, t) or, when a is 1, with
 // t first. A result of zero is given up, since its sign depends on the order.
-const VP_FLEAST = 39
-const VP_FMOST = 40
+const VP_FLEAST = 41
+const VP_FMOST = 42
 // Bytes: their sum (a is a node of zeros), the largest one, the smallest one when b is what
 // lacks to 255, and all of them with `or` and `xor`.
-const VP_SUM8 = 41
-const VP_MOST8 = 42
-const VP_LEAST8 = 43
-const VP_OR8 = 44
-const VP_XOR8 = 45
+const VP_SUM8 = 43
+const VP_MOST8 = 44
+const VP_LEAST8 = 45
+const VP_OR8 = 46
+const VP_XOR8 = 47
 // How many lanes of the mask b are all ones; arm64 makes it of a sum.
-const VP_COUNT8 = 46
+const VP_COUNT8 = 48
 // Only while opt/bytes.lych makes a program: what register a had at the end of the turn before, as
 // a mask and as a byte.
-const VP_PREV = 47
-const VP_PREV8 = 48
+const VP_PREV = 49
+const VP_PREV8 = 50
 
 struct VecOp {
 	op int
@@ -170,7 +173,7 @@ fn ov_reads(o VecOp) []int {
 	if op == VP_STORE { return [o.c] }
 	// The register of the first one is where the result is best made.
 	if op == VP_FMA { return [o.c, o.a, o.b] }
-	if op == VP_SELECT8 { return [o.a, o.b, o.c] }
+	if op == VP_SELECT8 || op == VP_OVERS || op == VP_UNDERS { return [o.a, o.b, o.c] }
 	if op == VP_SUM8 { return [o.b, o.a] }
 	if op >= VP_PREV { return [] }
 	if op >= VP_LEAST { return [o.b] }
@@ -265,7 +268,7 @@ fn registers(ops []VecOp) []int {
 }
 
 fn ov_text(v Vec) str {
-	names := ["const", "scalar", "ramp", "framp", "load", "store", "fadd", "fsub", "fmul", "fdiv", "fsqrt", "add", "sub", "and", "or", "xor", "shl", "shr", "check", "fmin", "fmax", "nan", "andn", "add8", "sub8", "equal8", "min8", "max8", "atleast8", "select8", "stop", "greater", "equal", "min", "max", "fma", "least", "most", "count", "fleast", "fmost", "sum8", "most8", "least8", "or8", "xor8", "count8", "prev", "prev8"]
+	names := ["const", "scalar", "ramp", "framp", "load", "store", "fadd", "fsub", "fmul", "fdiv", "fsqrt", "add", "sub", "and", "or", "xor", "shl", "shr", "check", "fmin", "fmax", "nan", "andn", "add8", "sub8", "equal8", "min8", "max8", "atleast8", "select8", "overs", "unders", "stop", "greater", "equal", "min", "max", "fma", "least", "most", "count", "fleast", "fmost", "sum8", "most8", "least8", "or8", "xor8", "count8", "prev", "prev8"]
 	parts := []
 	for k, o in v.ops { append(parts, "${k} = ${names[o.op]} ${o.a} ${o.b} ${o.c}") }
 	return join(parts, "; ")

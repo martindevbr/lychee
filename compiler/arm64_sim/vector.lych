@@ -71,6 +71,9 @@ const AD_DSCVTF = 153
 // one float: n when the condition imm holds, else m; and n * m + a, rounded once
 const AD_FCSEL = 154
 const AD_FMADD = 155
+// two ints; what goes over an end becomes that end
+const AD_DSQADD = 156
+const AD_DSQSUB = 157
 // ---- 16 lanes of one byte (bytes.lych)
 const AD_BADD = 160
 const AD_BSUB = 161
@@ -101,7 +104,7 @@ const AD_SHRN = 178
 
 // Codes of instructions with three registers, and with two.
 fn _threes() [][]int {
-	return [[0x4EE08400, AD_DADD], [0x6EE08400, AD_DSUB], [0x4EE03400, AD_DCMGT], [0x6EE08C00, AD_DCMEQ], [0x6EA01C00, AD_VBIT], [0x6EE01C00, AD_VBIF], [0x4E60D400, AD_DFADD], [0x4EE0D400, AD_DFSUB], [0x6E60DC00, AD_DFMUL], [0x6E60FC00, AD_DFDIV], [0x4E60CC00, AD_DFMLA], [0x6EE0E400, AD_DFCMGT], [0x4E60E400, AD_DFCMEQ]]
+	return [[0x4EE00C00, AD_DSQADD], [0x4EE02C00, AD_DSQSUB], [0x4EE08400, AD_DADD], [0x6EE08400, AD_DSUB], [0x4EE03400, AD_DCMGT], [0x6EE08C00, AD_DCMEQ], [0x6EA01C00, AD_VBIT], [0x6EE01C00, AD_VBIF], [0x4E60D400, AD_DFADD], [0x4EE0D400, AD_DFSUB], [0x6E60DC00, AD_DFMUL], [0x6E60FC00, AD_DFDIV], [0x4E60CC00, AD_DFMLA], [0x6EE0E400, AD_DFCMGT], [0x4E60E400, AD_DFCMEQ]]
 }
 
 fn _twos() [][]int {
@@ -402,6 +405,14 @@ fn _ones(yes bool) int {
 fn _double(op, imm, d, n, m int) int {
 	if op == AD_DADD { return wrapping_add(n, m) }
 	if op == AD_DSUB { return wrapping_sub(n, m) }
+	if op == AD_DSQADD || op == AD_DSQSUB {
+		r := wrapping_add(n, m)
+		if op == AD_DSQSUB { r = wrapping_sub(n, m) }
+		up := (op == AD_DSQADD) == (m >= 0)
+		if up && r < n { return (1 << 63) ^ -1 }
+		if !up && r > n { return 1 << 63 }
+		return r
+	}
 	if op == AD_DSHL { return n << imm }
 	if op == AD_DUSHR { return (n >> imm) & ones(64 - imm) }
 	if op == AD_DCMGT { return _ones(n > m) }

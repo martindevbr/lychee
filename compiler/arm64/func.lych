@@ -241,9 +241,24 @@ fn lead(e Emit, b int) int {
 	return start
 }
 
+// Whether the loop that begins with block `top` has no other one in it and about two lines of the cache at most.
+fn _small_loop(e Emit, top int) bool {
+	insts := 0
+	for b in top..len(e.f.blocks) {
+		if b > top && e.info.loop_head[b] { return false }
+		insts += len(e.f.blocks[b].insts)
+		if insts > 24 { return false }
+		to := []
+		ir.succs(opt.op_last(e.f.blocks[b]), to)
+		if contains(to, top) { return true }
+	}
+	return false
+}
+
 fn emit(g native.Gen, f ir.Func, al back.Alloc, info native.Info, reach int) Emit {
 	n := len(f.blocks)
 	a := native.asm()
+	a.start = len(g.out.code)
 	e := Emit{g: g, f: f, al: al, info: info, a: a, reach: reach, tails: {}, traps: {}}
 	for r in am_callee() {
 		if (al.used >> r) & 1 != 0 { append(e.saved, r) }
@@ -261,6 +276,7 @@ fn emit(g native.Gen, f ir.Func, al back.Alloc, info native.Info, reach int) Emi
 	params(e)
 	index := 0
 	for bi, b in f.blocks {
+		if info.loop_head[bi] && e.leads[bi] == bi && _small_loop(e, bi) { am_loop(a) }
 		native.bind(a, e.blocks[bi])
 		if e.leads[bi] != bi {
 			index += len(b.insts)

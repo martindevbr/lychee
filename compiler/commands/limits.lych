@@ -17,7 +17,7 @@ struct Bounds {
 
 fn limit_bounds(prog check.Program, typed tree.TProg, limits []load.Limit, mode int) Bounds {
 	tests := mode & 3 == load.TEST
-	f := powers.found(typed, load.packages_of(prog.files, ""), tests, mode & load.LINUX == 0)
+	f := powers.found(typed, load.packages_of(prog.files, ""), tests, mode & load.LINUX == 0, false)
 	bad := powers.excess(f, limits, tests)
 	if len(bad) > 0 || mode & 3 == load.CHECK { return Bounds{diags: bad} }
 	for l in limits {

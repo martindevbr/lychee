@@ -25,6 +25,8 @@ struct ArgsPart {
 
 // One way to call the program: the command, "" for none, and what follows it.
 struct ArgsForm {
+	// This way as it is written in the usage.
+	text str
 	command str
 	parts []ArgsPart
 }
@@ -36,8 +38,9 @@ struct ArgsForm {
 //	[--out FILE]  [-v|--verbose]  [--tag T]...     options, fields out, verbose (a bool), tag (a list)
 //	tool add TEXT | tool list  commands, for an enum with Add(str) and List. Each may be on a
 //	                           line of its own. With options, a command takes a struct: Add(AddOptions)
+//	tool --db PATH add TEXT    an option may stand before the command, here and in the arguments
 //
-// Numbers are read from their text. Wrong arguments print what is wrong and the usage, and end
+// Numbers are read from their text. Wrong arguments print what is wrong and the usage of that command, and end
 // the program with code 2; --help and -h print the usage and end it with code 0.
 fn args_as[T](usage str) T {
 	given := args()
@@ -49,7 +52,7 @@ fn args_as[T](usage str) T {
 		}
 	}
 	return args_parse[T](usage, given) catch e {
-		__eprintln("${split(trim(usage), " ")[0]}: ${e}\nusage: ${usage}")
+		__eprintln("${split(trim(usage), " ")[0]}: ${e}${__args_hint(usage, given)}")
 		exit(2)
 	}
 }
@@ -57,10 +60,47 @@ fn args_as[T](usage str) T {
 // The same for a list of arguments, with an error instead of the end of the program: for tests.
 fn args_parse[T](usage str, given []str) !T {
 	forms := __args_forms(usage)
+	given = __args_moved(forms, given)?
 	text := __args_json(forms, given)?
 	v := __json_decode_loose[T](text) catch e { fail __args_error(forms, given, e) }
 	__args_check(usage, forms, given, json_encode(v))
 	return v
+}
+
+// What to say after an error: the usage of the command that was given, or the names of all.
+fn __args_hint(usage str, given []str) str {
+	forms := __args_forms(usage)
+	form := __args_pick(forms, __args_moved(forms, given) or given) catch e { return "" }
+	return "\nusage: ${form.text}"
+}
+
+// The arguments with the command first: options may stand before it.
+fn __args_moved(forms []ArgsForm, given []str) ![]str {
+	if forms[0].command == "" { return given }
+	i := 0
+	while i < len(given) && len(given[i]) > 1 && given[i][0] == '-' && given[i] != "--" {
+		name := given[i]
+		eq := find(name, "=")
+		if starts_with(name, "--") && eq > 0 { name = name[..eq] } else { eq = -1 }
+		known := false
+		value := false
+		for f in forms {
+			for p in f.parts {
+				if contains(p.flags, name) {
+					known = true
+					value = p.value
+				}
+			}
+		}
+		if !known { fail "there is no option ${name}" }
+		i += 1
+		if value && eq < 0 { i += 1 }
+	}
+	if i == 0 || i >= len(given) { return given[min(i, len(given))..] }
+	out := [given[i]]
+	append(out, given[..i]...)
+	append(out, given[i + 1..]...)
+	return out
 }
 
 fn __args_forms(usage str) []ArgsForm {
@@ -74,15 +114,16 @@ fn __args_forms(usage str) []ArgsForm {
 
 fn __args_form(usage, text str) ArgsForm {
 	words := filter(split(text, " "), w => w != "")
-	form := ArgsForm{}
+	form := ArgsForm{text: text}
 	i := 1
-	// A command is a word in small letters right after the name of the program.
-	if len(words) > 1 && words[1][0] >= 'a' && words[1][0] <= 'z' {
-		form.command = words[1]
-		i = 2
-	}
 	while i < len(words) {
 		w := words[i]
+		// A command is a word in small letters; only options can stand before it.
+		if form.command == "" && w[0] >= 'a' && w[0] <= 'z' && all(form.parts, p => len(p.flags) > 0) {
+			form.command = w
+			i += 1
+			continue
+		}
 		part := ArgsPart{}
 		if starts_with(w, "[") {
 			// Up to the bracket that closes, with spaces inside: [--out FILE].
@@ -139,11 +180,12 @@ fn __args_wrong(usage, why str) {
 
 fn __args_pick(forms []ArgsForm, given []str) !ArgsForm {
 	if forms[0].command == "" { return forms[0] }
-	if len(given) == 0 { fail "say what to do" }
+	names := join(map(forms, f => f.command), ", ")
+	if len(given) == 0 { fail "say what to do: ${names}" }
 	for f in forms {
 		if f.command == given[0] { return f }
 	}
-	fail "there is no '${given[0]}'"
+	fail "there is no '${given[0]}', but ${names}"
 }
 
 // The arguments as the JSON text that a T is read from: every value a string.

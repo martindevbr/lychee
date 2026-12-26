@@ -102,8 +102,8 @@ test "commands" {
 	assert command("rm 1 2 3")? == Rm([1, 2, 3])
 	assert command("help")? == Help
 	assert command("build-all a.c --release")? == BuildAll(Build{file: "a.c", release: true})
-	assert command_error("") == "say what to do"
-	assert command_error("nope") == "there is no 'nope'"
+	assert command_error("") == "say what to do: add, list, done, move, rm, help, build-all"
+	assert command_error("nope") == "there is no 'nope', but add, list, done, move, rm, help, build-all"
 	assert command_error("add") == "TEXT is missing"
 	assert command_error("add a b") == "'b' is one argument too many"
 	assert command_error("done x") == "N: expected a whole number, found \"x\""
@@ -144,4 +144,25 @@ test "help, errors and exit codes" {
 	assert r.code == 2 && r.out == "" && starts_with(r.err, "x: --n: expected a whole number, found \"x\"") && contains(r.err, "usage: x tool")
 	r = run("\"${exe_path()}\" wrong")?
 	assert r.code == 2 && contains(r.err, "the struct has no field force for --force")
+}
+
+struct Put2 { db str  now ?int  text str }
+struct Show2 { db str }
+enum Job { Put(Put2), Show(Show2), Stop }
+
+fn job(line str) str {
+	usage := "jobs --db PATH [--now N] put TEXT\njobs --db PATH show\njobs stop\n\nJobs."
+	return str(args_parse[Job](usage, filter(split(line, " "), w => w != "")) catch e { return e })
+}
+
+test "options before the command" {
+	a := job("put a --db x --now 5")
+	assert a == "Put(Put2{db: \"x\", now: 5, text: \"a\"})"
+	assert job("--db x --now 5 put a") == a && job("--db=x put --now=5 a") == a
+	assert job("--db x show") == "Show(Show2{db: \"x\"})" && job("stop") == "Stop"
+	assert job("--db x") == "say what to do: put, show, stop" && job("--db") == job("") && job("") == job("--db x")
+	assert job("--nix show") == "there is no option --nix"
+	assert job("--db x go") == "there is no 'go', but put, show, stop"
+	assert job("--db x put") == "TEXT is missing"
+	assert job("put a") == "--db is missing"
 }

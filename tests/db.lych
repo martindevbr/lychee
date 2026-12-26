@@ -817,6 +817,9 @@ fn use_db(path str) ! {
 
 test "memory is freed" {
 	path := tmp_db("memory")
+	// What the library keeps from its first use on is there then, also when this test runs alone.
+	use_db(path)?
+	cleanup(path)
 	before := live_objects()
 	use_db(path)?
 	assert live_objects() == before

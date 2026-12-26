@@ -1,0 +1,113 @@
+// Loops that run with vectors, at every length and with an overflow in every place: what they leave behind has to be what
+// the turns one after the other leave. The other side of each comparison takes the numbers through a function of the
+// program, so that it has no vectors.
+
+const MOST = 9223372036854775807
+
+fn add_into(a, b []int) {
+	for i in 0..min(len(a), len(b)) { a[i] = a[i] + b[i] }
+}
+
+fn take_from(a, b []int) {
+	for i in 0..min(len(a), len(b)) { a[i] = a[i] - b[i] }
+}
+
+fn total(xs []int, t int) int {
+	for x in xs { t += x }
+	return t
+}
+
+// The turns one after the other: how many went well.
+fn slow(a, b []int, sign int) int {
+	for i in 0..len(a) {
+		r := attempt(() => a[i] + sign * b[i]) catch e { return i }
+		a[i] = r
+	}
+	return len(a)
+}
+
+fn slow_total(xs []int, t int) ?int {
+	sum := [t]
+	for x in xs {
+		attempt(() => {
+			sum[0] = sum[0] + x
+			return 1
+		}) catch e { return none }
+	}
+	return sum[0]
+}
+
+fn numbers(n, k int) []int {
+	xs := make([]int, n)
+	for i in 0..n { xs[i] = (i * 7919 + k) % 2003 - 1000 }
+	return xs
+}
+
+test "sums and differences of two lists, with an overflow in every place" {
+	for n in 0..45 {
+		for at in -1..n {
+			for end in [MOST, -MOST - 1] {
+				for sign in [1, -1] {
+					a := numbers(n, 5)
+					b := numbers(n, 11)
+					if at >= 0 {
+						a[at] = end
+						b[at] = [-1, 1][int((end > 0) == (sign > 0))]
+					}
+					want := a[..]
+					well := slow(want, b, sign)
+					ok := true
+					attempt(() => {
+						if sign > 0 { add_into(a, b) } else { take_from(a, b) }
+						return 1
+					}) catch e { ok = false }
+					assert ok == (at < 0) && well == if_not(at, n)
+					assert a == want
+				}
+			}
+		}
+	}
+}
+
+fn if_not(at, n int) int {
+	if at < 0 { return n }
+	return at
+}
+
+test "the sum of a list, with large numbers in every place and near the ends" {
+	for n in [0, 1, 31, 32, 33, 64, 97, 700] {
+		for at in 0..min(n, 70) {
+			for x in [0, 1 << 47, 0 - (1 << 47) - 1, 1 << 62, 0 - (1 << 62), MOST, -MOST - 1] {
+				for t in [0, 1 << 62, MOST - 1000, 0 - (1 << 62), 1000 - MOST] {
+					xs := numbers(n, 3)
+					xs[at] = x
+					got := attempt(() => total(xs, t)) catch e { MOST }
+					assert got == (slow_total(xs, t) or MOST)
+				}
+			}
+		}
+	}
+}
+
+// Rows of one list that lie closer together than a turn with vectors reaches.
+test "rows of one list next to each other" {
+	for width in 8..24 {
+		for far in 0..width + 1 {
+			a := numbers(200, 7)
+			b := a[..]
+			for j in 0..width { a[64 + j] = a[64 + j] + a[64 - far + j] }
+			for j in 0..width { put(b, 64 + j, b[64 + j] + b[64 - far + j]) }
+			assert a == b
+			a = numbers(200, 7)
+			b = a[..]
+			for j in 0..width { a[64 + j] = a[64 + j] + a[64 + far + j] }
+			for j in 0..width { put(b, 64 + j, b[64 + j] + b[64 + far + j]) }
+			assert a == b
+		}
+	}
+}
+
+fn put(b []int, at, v int) {
+	if len(args()) > 90 { println(at) }
+	b[at] = v
+}

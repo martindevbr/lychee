@@ -282,6 +282,9 @@ fn __os_sleep(ms int) {
 	while __syscall(35, ts, ts, 0, 0, 0, 0) == -4 { }
 }
 
+// Whether an error that leaves main is shown with its place: `lychee run` and `lychee test` ask for it.
+fn __os_main_place() bool { return (__os_env("LYCHEE_TRACE") or "") != "" }
+
 fn __os_env(name str) ?str {
 	n := len(name)
 	p := __sp0 + 16 + __ld(__sp0) * 8

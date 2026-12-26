@@ -20,7 +20,7 @@ END
 ```
 
   A whole definition replaces the one of its name or, after `@file`, is new. `@NAME` changes lines inside one. `-` is the old line, `+` the new one, a space before one that stays. The answer is `ok` or the errors, each with its fix; then send only the correction. `@delete`, imports and the rest: `lychee spec edit`.
-- `lychee test DIR` runs the tests of a directory, `--only TEXT` those with that in the name, `--coverage` lists the lines that no test ran.
+- `lychee test DIR` runs the tests of a directory, `--only TEXT` those with that in the name, `lychee test --changed HEAD` those that reach what you changed, `--coverage` lists the lines that no test ran.
 - Before you hand over, and to judge a change of another: `lychee review HEAD main.lych`. It lists files, hosts, programs and variables that the program can reach now and could not at that commit, altered tests, and changed lines that no test ran (exit code 1). Name those you meant, test or take out the others.
 - `lychee fmt FILE` puts a file in the usual layout, `lychee fmt --check .` only reports.
 - `lychee check --json main.lych` gives errors as JSON lines, with `edits` to apply from the last to the first.

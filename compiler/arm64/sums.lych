@@ -1,0 +1,70 @@
+// ARM64 machine code of __sum_run: the sum of a list of ints, 32 at a time (opt/sums.lych).
+
+import "../native"
+
+// The upper halves of the two lanes of n and of m
+const AZ_TRN2 = 0x4E806800
+// 4 lanes of 32 bits
+const AZ_ADD4 = 0x4EA08400
+// Blocks in a row, after which the sum is looked at again.
+const AZ_BLOCKS = 512
+
+// x0 the numbers, x1 how many, x2 the sum so far. Returns the new sum in x0, and in x1 how many are left.
+//
+// It adds blocks of 32 as long as every number of the block is below 2^47 in size: 512 blocks of them stay below
+// 2^61, so a sum that was below 2^62 before cannot overflow on the way, in whatever order. The upper half of
+// such a number, plus 2^15, has nothing in its upper 16 bits. Changes x3 to x5 and v0 to v7 and v16 to v31.
+fn az_sum_run(a native.Asm) {
+	chunk := native.label(a)
+	block := native.label(a)
+	cut := native.label(a)
+	done := native.label(a)
+	// 2^15 in 4 lanes
+	mov_i(a, 3, 0x800000008000)
+	_dup(a, 31, 3)
+	native.bind(a, chunk)
+	// Bits 62 and 63 of the sum differ from 2^62 on.
+	rrr(a, AO_EOR, 3, 2, 2, 1)
+	tbz(a, 3, 63, true, done)
+	shift_i(a, AO_LSR, 4, 1, 5)
+	cbz(a, 4, false, false, done)
+	mov_i(a, 3, AZ_BLOCKS)
+	am_cmp(a, 4, 3)
+	csel(a, 4, 4, 3, 3)
+	zero(a, 30)
+	native.bind(a, block)
+	r := [0, 1, 2, 3, 4, 5, 6, 7, 16, 17, 18, 19, 20, 21, 22, 23]
+	for k in 0..8 { post2(a, AQ_LOAD2, r[2 * k], r[2 * k + 1], 0) }
+	// Of each pair the first becomes the sum, the second the upper halves plus 2^15.
+	for k in 0..8 {
+		aq_v(a, AZ_TRN2, 24 + k % 2, r[2 * k], r[2 * k + 1])
+		aq_v(a, AK_ADD, r[2 * k], r[2 * k], r[2 * k + 1])
+		aq_v(a, AZ_ADD4, r[2 * k + 1], 24 + k % 2, 31)
+	}
+	for step in [2, 4, 8] {
+		k := 0
+		while k < 16 {
+			aq_v(a, AK_ADD, r[k], r[k], r[k + step])
+			aq_v(a, AQ_ORR, r[k + 1], r[k + 1], r[k + step + 1])
+			k += 2 * step
+		}
+	}
+	aq_v(a, AB_UMAXP, 1, 1, 1)
+	fmov_xd(a, 5, 1)
+	// tst x5, 0xffff0000ffff0000
+	logic_i(a, AO_ANDS, AR_ZR, 5, bitmask(-281470681808896))
+	bcond(a, 1, false, cut)
+	aq_v(a, AK_ADD, 30, 30, 0)
+	rri(a, AO_SUB, 1, 1, 32)
+	rri(a, AO_SUBS, 4, 4, 1)
+	bcond(a, 1, false, block)
+	native.bind(a, cut)
+	v2(a, AB_ADDP, 30, 30)
+	fmov_xd(a, 5, 30)
+	rrr(a, AO_ADD, 2, 2, 5, 0)
+	// 0 when all blocks went well.
+	cbz(a, 4, false, false, chunk)
+	native.bind(a, done)
+	mov(a, 0, 2)
+	aq_ret(a)
+}

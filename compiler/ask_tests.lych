@@ -109,6 +109,20 @@ test "new, deleted, imports, files" {
 	assert contains(why(" x\n"), "x")
 }
 
+test "a step that leaves its definition open is refused" {
+	src := "fn a(n int) int {\n\t// }\n\ts := \"} \${n}\"\n\treturn len(s)\n}\n// What b is for.\nfn b() { }\nconst C = [1,\n\t2]\n"
+	said := fn(request str) str {
+		p := project(src)
+		ask.apply(p, ask.parse_request("@file mem/shop.lych\n" + request) or []) catch e { return e }
+		return p.files[0].text
+	}
+	assert contains(said("@a\n \treturn len(s)\n-}\n@delete a\n"), ": the change leaves a without its closing }")
+	assert contains(said(" \treturn len(s)\n-}\n@delete a\n"), ": the change leaves a without its closing }")
+	assert contains(said("@C\n-\t2]\n+\t2\n"), ": the change leaves C without its closing ]")
+	assert contains(said("@a\n-\t// }\n+\t// {{\n-\ts := \"} \${n}\"\n+\ts := \"{ \${n}\"\n"), "\ts := \"{ $")
+	assert starts_with(said("@delete a\n"), "// What b is for.\nfn b()")
+}
+
 test "line ends stay as they are" {
 	p := project(replace(SHOP, "\n", "\r\n"))
 	ask.apply(p, ask.parse_request("@total\n-\tn := 0\n+\tn := 1\n+\tn += 1\nfn main() {\n}\n")?)?

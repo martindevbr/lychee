@@ -19,7 +19,7 @@ fn _can_on(src str, target int) ![]str {
 	if len(r.diags) > 0 { fail "${map(r.diags, d => d.msg)}" }
 	out := check.check(r.prog)
 	if len(out.diags) > 0 { fail "${map(out.diags, d => d.msg)}" }
-	lines := split(trim(powers.text(powers.found(out.prog, load.packages_of(r.prog.files, ""), false, false), false)), "\n")
+	lines := split(trim(powers.text(powers.found(out.prog, load.packages_of(r.prog.files, ""), false, false, false), false)), "\n")
 	return map(lines, l => trim(replace(split(l, "  // ")[0], "allow ", "")))
 }
 

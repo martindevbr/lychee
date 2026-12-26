@@ -1,0 +1,72 @@
+// Tests of the ARM64 machine code that adds the numbers of a list (arm64/sums.lych), against a loop.
+
+import "std/host"
+import "arm64"
+import "arm64_sim"
+import "native"
+
+const AZ_BASE = 0x40000000
+const AZ_AT = 65536
+const AZ_SIZE = 524288
+
+fn _load() arm64_sim.Sim {
+	a := native.asm()
+	arm64.an_stub(a, "__sum_run", 0)
+	assert arm64.resolve(a)
+	mem := make([]byte, AZ_SIZE)
+	for k, c in a.code { mem[k] = c }
+	t := arm64_sim.Thread{id: 1, pc: 0, x: make([]int, 34), d: make([]int, 32), hi: make([]int, 32), when: make([]int, 34), seen: make(map[int]int)}
+	return arm64_sim.Sim{mem: mem, base: AZ_BASE, low: AZ_BASE, pages: make([]byte, AZ_SIZE / 4096 + 2, byte(7)), text: AZ_BASE, code: make([]?arm64_sim.Inst, len(a.code) / 4), threads: [t], host: arm64_sim.Host{handlers: make(map[int]int), limits: make(map[str]int), path: ""}, log_t: [], log_at: [], log_old: [], rnd: 1}
+}
+
+// Runs it on xs with a sum so far. The sum has to be that of the numbers it says it took. Returns how many are left.
+fn _sum(s arm64_sim.Sim, xs []int, before int) int {
+	for k, x in xs { mem_put64(s.mem, AZ_AT + 8 * k, x) }
+	t := s.threads[0]
+	t.x[0] = AZ_BASE + AZ_AT
+	t.x[1] = len(xs)
+	t.x[2] = before
+	t.x[30] = AZ_BASE + AZ_SIZE
+	t.x[32] = AZ_BASE + AZ_AT - 64
+	t.pc = AZ_BASE
+	s.fault = 0
+	arm64_sim.ax_run(s, t, 10000000)
+	assert t.pc == AZ_BASE + AZ_SIZE
+	left := t.x[1]
+	assert left >= 0 && left <= len(xs) && (len(xs) - left) % 32 == 0
+	want := before
+	// Traps when it had to say that the sum overflows on the way, and took the numbers all the same.
+	for k in 0..len(xs) - left { want += xs[k] }
+	assert t.x[0] == want
+	return left
+}
+
+test "the sum of a list, of any length and with any numbers" {
+	s := _load()
+	for n in [0, 1, 31, 32, 33, 64, 100, 16383, 16384, 16416, 20000] {
+		xs := []
+		for k in 0..n { append(xs, random(1 << 47) - (1 << 46)) }
+		assert _sum(s, xs, 0) == n % 32
+		assert _sum(s, xs, -5) == n % 32
+	}
+	// The largest that it takes, in every place of a block, and one more, which it leaves with its block.
+	for at in 0..96 {
+		for x in [(1 << 47) - 1, 0 - (1 << 47), 1 << 47, 0 - (1 << 47) - 1, 1 << 62, (1 << 63) + 1, 1 << 48, 1 << 55] {
+			xs := make([]int, 96, 7)
+			xs[at] = x
+			fits := x < 1 << 47 && x >= 0 - (1 << 47)
+			left := _sum(s, xs, 1)
+			if fits { assert left == 0 } else { assert left == 96 - at / 32 * 32 }
+		}
+	}
+}
+
+test "near the end of the numbers it leaves the work to code that traps" {
+	s := _load()
+	xs := make([]int, 32768, (1 << 47) - 1)
+	assert _sum(s, xs, 1 << 62) == 32768
+	assert _sum(s, xs, 0 - (1 << 62) - 1) == 32768
+	assert _sum(s, xs, (1 << 62) - 1) == 32768 - 512 * 32
+	for k in 0..len(xs) { xs[k] = 0 - (1 << 47) }
+	assert _sum(s, xs, 0 - (1 << 62)) == 32768 - 512 * 32
+}

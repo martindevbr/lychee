@@ -178,7 +178,7 @@ fn __spread(d, n, c int) {
 	}
 }
 
-// Pads with spaces on the left up to width.
+// Pads with spaces on the left up to width; pad_left(s, width, "0") with another character.
 fn pad_left(s str, width int) str {
 	n := len(s)
 	if width <= n { return s }
@@ -188,7 +188,11 @@ fn pad_left(s str, width int) str {
 	return __take_str(r)
 }
 
-// Pads with spaces on the right up to width.
+fn __pad_left_with(s str, width int, fill str) str { return repeat(fill, width - len(s)) + s }
+
+fn __pad_right_with(s str, width int, fill str) str { return s + repeat(fill, width - len(s)) }
+
+// Pads with spaces on the right up to width; pad_right(s, width, ".") with another character.
 fn pad_right(s str, width int) str {
 	n := len(s)
 	if width <= n { return s }

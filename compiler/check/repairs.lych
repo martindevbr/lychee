@@ -56,11 +56,20 @@ fn if_fallible(c Ck, name str, u U, e tree.TE, looping bool, pos int) {
 		error(c, pos, "E020", "the error of ${fname} is not handled", "write `${word} ${name} := ${call}? { }`, which passes the error up")
 		return
 	}
-	out := "return"
-	if looping { out = "break" } else if c.loops > 0 { out = "continue" } else if c.ret != tree.TY_VOID || c.infer_ret { out = "default" }
-	fix := "write `${name} := ${call} or ${out}` before it instead of the `if`, or `${name} := ${call} catch e { ... }` with what the else does"
-	if looping { fix = "write `while true {` and in it first `${name} := ${call} or break`" }
-	error(c, pos, "E020", "`${word} ${name} := ...` tests for none, and ${fname} gives an error instead", fix)
+	error(c, pos, "E020", "`${word} ${name} := ...` tests for none, and ${fname} gives an error instead", "write `${word} ${name} := ${call} or none { }`, or `${name} := ${call} catch e { ... }` before it when the error matters")
+}
+
+// `if s := trim(line) { }`: the value is always there, so what was meant is that it is not empty.
+fn if_plain(c Ck, name str, u U, t int) str {
+	call := as_text(u)
+	if call == "" { call = "..." }
+	if t == tree.TY_BOOL { return "write `if ${call} { }`" }
+	filled := ""
+	if t == tree.TY_STR { filled = "${name} != \"\"" }
+	if t == tree.TY_INT || t == tree.TY_FLOAT || t == tree.TY_BYTE { filled = "${name} != 0" }
+	if tree.tt_is_list(c.tt, t) || tree.tt_is_map(c.tt, t) { filled = "len(${name}) > 0" }
+	if filled == "" { return "it is always there: write `${name} := ${call}` without the `if`" }
+	return "write `${name} := ${call}` above it and `if ${filled} { }`"
 }
 
 // ---- names ----
@@ -68,6 +77,9 @@ fn if_fallible(c Ck, name str, u U, e tree.TE, looping bool, pos int) {
 // What to write for a function that nobody defines: the closest name that this file defines or imports, or that is always
 // there; for `csv_encode` the functions csv_* of an imported module; and only then a name from elsewhere in the library.
 fn suggestion(c Ck, name str) str {
+	for w in ["fail", "raise", "throw", "panic", "die", "abort"] {
+		if name == w || starts_with(name, w + "_") { return "`fail \"message\"` ends a function that is declared with `!` with an error; `eprintln(message)` and `exit(1)` end the program" }
+	}
 	mine := {"": true}
 	if c.file < len(c.parses) {
 		for it in c.parses[c.file].unit.items {

@@ -140,6 +140,8 @@ fn run_exe(bytes []byte, args []str, linux bool, vars map[str]str, source str, l
 	make_executable(exe)
 	// The firewall of Windows would ask about each new program that listens on every interface.
 	if !linux && env("LYCHEE_HOST") == none { vars["LYCHEE_HOST"] = "127.0.0.1" }
+	if env("LYCHEE_TRACE") == none { vars["LYCHEE_TRACE"] = "1" }
+	if linux && here { vars["WSLENV"] = "LYCHEE_TRACE:${vars["WSLENV"] or (env("WSLENV") or "")}" }
 	line := [exe]
 	if linux && here { line = ["wsl.exe", "-d", env("LYCHEE_WSL_DISTRO") or "parrot", "--exec", wsl_path(exe)] }
 	append(line, args...)
@@ -193,4 +195,15 @@ fn run_only(o Args) bool {
 
 fn shell_quote(s str) str {
 	return "'${replace(s, "'", "'\\''")}'"
+}
+
+// The name of the executable of a source file: another extension, or none for Linux.
+fn out_name(path str, o Args) str {
+	at := len(paths.dir(path))
+	name := path[at..]
+	dot := len(name) - 1
+	while dot > 0 && name[dot] != '.' { dot -= 1 }
+	if dot > 0 { name = name[..dot] }
+	if o.android { name = "${name}.apk" } else if o.wasm { name = "${name}.wasm" } else if o.chip { name = "${name}.bin" } else if !o.linux { name = "${name}.exe" }
+	return path[..at] + name
 }

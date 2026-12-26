@@ -187,6 +187,7 @@ fn lw_expr(l Lower, e tree.TE) int {
 		}
 		TeOr(inner, other, fallible) {
 			if v := choice(l, inner, other) { return v }
+			if fallible && boxes(inner) { return found_box(l, inner, other) }
 			v := lw_expr(l, inner)
 			r := new_reg(l)
 			mov(l, r, v)
@@ -261,6 +262,32 @@ fn choice(l Lower, inner, other tree.TE) ?int {
 		}
 		else { return none }
 	}
+}
+
+// `call() or none` for a number or a bool: the box is made only after a call that has not failed.
+fn found_box(l Lower, inner, other tree.TE) int {
+	r := new_reg(l)
+	match inner.k {
+		TeStruct(name, _, _, vals) {
+			v := lw_expr(l, vals[0])
+			err := take_err(l)
+			yes := block_new(l)
+			miss := block_new(l)
+			end := block_new(l)
+			br(l, ir.CC_EQ, err, 0, yes, miss)
+			place(l, yes)
+			p := alloc(l, 1, l.cx.tids[name])
+			store(l, p, 0, v, ir.IS_Q8)
+			mov(l, r, p)
+			jmp(l, end)
+			place(l, miss)
+			release(l, err)
+			mov(l, r, lw_expr(l, other))
+			place(l, end)
+		}
+		else { }
+	}
+	return ir.reg(r)
 }
 
 // A number or a bool in its box, which stands for an optional that is there.

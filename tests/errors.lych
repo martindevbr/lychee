@@ -138,8 +138,11 @@ fn down2(n int) {
 }
 
 // Everything the child printed to stderr, without carriage returns.
-fn stderr_of(what str, code int) !str {
-	r := run("\"${exe_path()}\" ${what}")?
+fn stderr_of(what str, code int) !str { return stderr_as(what, code, "1") }
+
+// With this LYCHEE_TRACE; `lychee run` and `lychee test` set "1".
+fn stderr_as(what str, code int, trace str) !str {
+	r := run("\"${exe_path()}\" ${what}", RunOptions{env: {"LYCHEE_TRACE": trace}})?
 	assert r.code == code
 	return replace(r.err, "\r", "")
 }
@@ -178,6 +181,9 @@ test "traces of a missing key, an assert, main and a thread" {
   at crash (tests/errors.lych:25)
   at test (tests/errors.lych:31)
 "
+	// A built program, without what `lychee run` and `lychee test` set: the text alone. A trap keeps its trace.
+	assert stderr_as("main", 1, "")? == "error: empty name\n"
+	assert stderr_as("key", 2, "")? == k
 	t := stderr_of("thread", 2)?
 	assert starts_with(t, "trap: index out of bounds at tests/errors.lych:92
   at at (tests/errors.lych:92)
@@ -228,7 +234,7 @@ fn crash3(what str) {
 }
 
 test "a failed assert with && says which part failed" {
-	assert stderr_of("and", 2)? == "trap: assert failed: 1 == 5 at tests/errors.lych:215\n  at crash3 (tests/errors.lych:215)\n  at test (tests/errors.lych:32)\n"
+	assert stderr_of("and", 2)? == "trap: assert failed: 1 == 5 at tests/errors.lych:221\n  at crash3 (tests/errors.lych:221)\n  at test (tests/errors.lych:32)\n"
 	e := stderr_of("and2", 2)?
 	assert starts_with(e, "trap: assert failed: 1 > 3 at tests/errors.lych:")
 	e = stderr_of("and3", 2)?

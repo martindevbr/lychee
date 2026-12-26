@@ -15,7 +15,8 @@ struct Found {
 }
 
 // tests: the tests are what runs. packages: per file the path of its package or "" (load.packages_of). fold: as in covers.
-fn found(prog tree.TProg, packages []str, tests, fold bool) Found {
+// deep: only the system layer has doors, for a library that may do more than its doors say.
+fn found(prog tree.TProg, packages []str, tests, fold, deep bool) Found {
 	names := make([]str, 0)
 	bits := make([]int, 0)
 	for p in packages {
@@ -30,7 +31,7 @@ fn found(prog tree.TProg, packages []str, tests, fold bool) Found {
 		}
 	}
 	while len(bits) < len(prog.files) { append(bits, 0) }
-	return Found{look: look(prog, bits), names: names, roots: _starts(prog, bits, tests), fold: fold}
+	return Found{look: look(prog, bits, deep), names: names, roots: _starts(prog, bits, tests), fold: fold}
 }
 
 // The tests, or `main`, or without one every function of the program's own files.
@@ -99,13 +100,13 @@ fn of_files(prog tree.TProg, dir str, generic []Reach) []Reach {
 		// A `main` never runs where others import the file.
 		if !f.is_test && f.name != "main" && starts_with(replace(prog.files[f.file], "\\", "/"), dir + "/") { append(roots, i) }
 	}
-	return append(reaches(look(prog, make([]int, len(prog.files))), roots, 0), generic...)
+	return append(reaches(look(prog, make([]int, len(prog.files)), false), roots, 0), generic...)
 }
 
 // The generic functions of the user's files that nobody calls have no typed body: whatever is named between their
 // beginning and that of the next function counts, with targets that are not known.
 fn generics(prog check.Program, typed tree.TProg) []Reach {
-	g := _Names{prog: prog, look: look(typed, make([]int, len(typed.files))), typed: {}, all: {}, starts: {}, toks: {}, doors: doors()}
+	g := _Names{prog: prog, look: look(typed, make([]int, len(typed.files)), false), typed: {}, all: {}, starts: {}, toks: {}, doors: doors()}
 	made := {}
 	for i, f in typed.funcs {
 		made["${f.file} ${f.pos}"] = true

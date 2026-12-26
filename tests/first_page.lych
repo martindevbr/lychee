@@ -1,0 +1,225 @@
+// Runs every line of "The library in one look", the table on the first page of SPEC.md that `lychee spec` prints.
+// Above the code that runs a line stands that line, after `//|`. A line that changes on the page fails here until its
+// code follows, and so does a name of a line that its code does not use. Run with: lychee test tests/first_page.lych
+import "std/args"
+import "std/csv"
+import "std/db"
+import "std/encoding"
+import "std/fs"
+import "std/hash"
+import "std/http"
+import "std/json"
+import "std/regex"
+import "std/time"
+import "std/url"
+
+struct Row { id int  name str }
+struct Opts { files []str  out ?str  port ?int  verbose bool }
+struct AddArgs { db str  text str }
+struct ListArgs { db str }
+enum Command { Add(AddArgs), List(ListArgs) }
+struct Job { id int  state str  at int  note ?str }
+
+fn table() str {
+	page := replace(embed("../SPEC.md"), "\r\n", "\n")
+	from := split(page, "\n## The library in one look\n")[1]
+	return split(from, "```\n")[1] + find_line(from, "Without an import: ")
+}
+
+fn find_line(text, start str) str {
+	for l in lines(text) { if starts_with(l, start) { return l } }
+	return ""
+}
+
+test "every line of the table has its code, which uses each name of the line" {
+	// The names of functions of the library: words with `_`.
+	name := regex_compile("\\b([a-z0-9]+(?:_[a-z0-9]+)+)\\b")?
+	code := make(map[str]str)
+	line := ""
+	for l in lines(replace(embed("first_page.lych"), "\r\n", "\n")) {
+		t := trim(l)
+		if starts_with(t, "//| ") {
+			line = t[4..]
+			code[line] = ""
+		} else if starts_with(l, "}") {
+			line = ""
+		} else if line != "" {
+			code[line] += t + "\n"
+		}
+	}
+	page := filter(map(lines(table()), l => trim(l)), l => l != "")
+	assert len(page) > 20
+	missing := filter(page, l => !has(code, l))
+	assert missing == []
+	assert filter(keys(code), l => !contains(page, l)) == []
+	for l in page {
+		assert code[l] != ""
+		unused := filter(map(regex_find_all(name, l), m => m.groups[0]), w => !contains(code[l], w))
+		assert unused == []
+	}
+}
+
+test "fs" {
+	dir := make_temp_dir()?
+	defer delete_tree(dir) catch e { }
+	path := path_join(dir, "a.txt")
+	//| fs     read_file(path) !str   write_file(path, text) !   replace_file(path, text) ! (never half written)   append_file(path, text) !
+	write_file(path, "a")?
+	append_file(path, "b")?
+	assert read_file(path)? == "ab"
+	replace_file(path, "abc")?
+	//| file_exists is_dir (path) bool   file_size file_time (path) !int (ms)   list_dir(dir) ![]str
+	assert file_exists(path) && is_dir(dir) && !is_dir(path) && file_size(path)? == 3
+	assert abs(file_time(path)? - unix_ms()) < 600000
+	assert list_dir(dir)? == ["a.txt"]
+	//| files_below(dir) ![]str (all, sorted, as "sub/b.txt")   make_dir(path) !bool (with those above; true when new)
+	assert make_dir(path_join(dir, "sub/deep"))? && !make_dir(path_join(dir, "sub"))?
+	write_file(path_join(dir, "sub/b.txt"), "")?
+	assert files_below(dir)? == ["a.txt", "sub/b.txt"]
+	//| delete_file(path) !   delete_tree(dir) !   copy_file move_file (from, to) !   make_temp_dir() !str
+	other := make_temp_dir()?
+	copy_file(path, path_join(other, "c"))?
+	move_file(path_join(other, "c"), path_join(other, "d"))?
+	assert read_file(path_join(other, "d"))? == "abc"
+	delete_file(path_join(other, "d"))?
+	assert list_dir(other)? == []
+	delete_tree(other)?
+	assert !file_exists(other)
+	//| path_join(a, b)  path_parent(p)  path_name(p)  path_ext(p) ".txt"       `/` works in paths on every system
+	assert path_join("a", "b.txt") == "a/b.txt" && path_parent("a/b.txt") == "a" && path_name("a/b.txt") == "b.txt" && path_ext("a/b.txt") == ".txt"
+	assert is_dir(path_join(replace(dir, "\\", "/"), "sub"))
+}
+
+test "json" {
+	//| json   json_encode(v) str   json_decode[Row](text) !Row, also [[]Row], [map[str]int]: checks the types; unknown keys are skipped
+	assert json_encode(Row{id: 1, name: "a"}) == "{\"id\":1,\"name\":\"a\"}"
+	assert json_decode[Row]("{\"id\": 1, \"name\": \"a\", \"more\": 2}")? == Row{id: 1, name: "a"}
+	assert json_decode[[]Row]("[{\"id\": 1, \"name\": \"a\"}]")?[0].id == 1 && json_decode[map[str]int]("{\"a\": 1}")?["a"] == 1
+	assert (json_decode[Row]("{\"id\": \"1\", \"name\": \"a\"}") or Row{id: -1}).id == -1
+	//| json_decode[Dyn](text)? for unknown shapes: d.name, d.items[0], for x in d.rows { }, d.size or 10; it encodes back as it was
+	text := "{\"name\":\"n\",\"items\":[1.50],\"rows\":[{\"a\":1}]}"
+	d := json_decode[Dyn](text)?
+	assert d.name == "n" && d.items[0] == 1.5 && (d.size or 10) == 10
+	for x in d.rows { assert x.a == 1 }
+	assert json_encode(d) == text
+}
+
+fn _wrong(line str) str {
+	args_parse[Command]("todo --db FILE add TEXT | todo --db FILE list", split(line, " ")) catch e { return e }
+	return ""
+}
+
+// Compiled and not called: args_as ends the program when an argument is missing. It calls args_parse with args().
+fn _as_on_the_page() Opts {
+	match args_as[Command]("todo --db FILE add TEXT | todo --db FILE list") {
+		Add(o) { println(o.text) }
+		List(o) { println(o.db) }
+	}
+	return args_as[Opts]("wc FILES... [--out FILE] [--port N] [-v|--verbose]")
+}
+
+test "args" {
+	if len(args()) > 1000 { _as_on_the_page() }
+	//| args   o := args_as[Opts]("wc FILES... [--out FILE] [--port N] [-v|--verbose]")      struct Opts { files []str  out ?str  port ?int  verbose bool }
+	// args_as is args_parse of args().
+	o := args_parse[Opts]("wc FILES... [--out FILE] [--port N] [-v|--verbose]", ["a", "-v", "--port", "8", "b"])?
+	assert o == Opts{files: ["a", "b"], port: 8, verbose: true}
+	//| match args_as[Command]("todo --db FILE add TEXT | todo --db FILE list") { Add(o) { } List(o) { } }     // struct AddArgs { db str  text str }
+	// args_as is args_parse of args().
+	match args_parse[Command]("todo --db FILE add TEXT | todo --db FILE list", ["add", "--db", "x", "milk"])? {
+		Add(a) { assert a == AddArgs{db: "x", text: "milk"} }
+		List(a) { assert false }
+	}
+	//| wrong arguments print what is wrong and exit with 2; each command names all its options
+	assert contains(_wrong("add milk"), "--db is missing") && contains(_wrong("--db x drop"), "there is no 'drop'")
+}
+
+fn _handle(req Request, first chan int) !Response {
+	if req.path == "/busy" && select(first, 0) == 0 {
+		recv(first)?
+		return Response{status: 503, headers: {"Retry-After": "0"}}
+	}
+	if req.path == "/slow" { sleep(1500) }
+	return Response{status: 404, body: "${req.method} ${req.body} ${req.headers["x-a"] or "-"}", headers: {"Retry-After": "7"}}
+}
+
+fn _serve(server int, first chan int) { http_serve(server, _handle, first) catch e { println(e) } }
+
+test "http" {
+	server := http_open("127.0.0.1", 0)?
+	base := "http://127.0.0.1:${http_port_of(server)}"
+	first := make(chan int)
+	send(first, 1)
+	t := spawn(_serve, server, first)
+	//| http   http_get(url) !Response   http_fetch(method, url, headers map[str]str, body str) !Response      .status .body .headers["retry-after"]
+	r := http_get(base + "/")?
+	assert r.status == 404 && r.body == "GET  -" && r.headers["retry-after"] == "7"
+	assert http_fetch("POST", base + "/", {"X-A": "h"}, "body")?.body == "POST body h"
+	//| any status is a result; http_try(5, method, url, headers, body) ! repeats after 429, 5xx and lost connections; http_timeout(ms)
+	assert http_try(5, "GET", base + "/busy", {}, "")?.status == 404
+	http_timeout(300)
+	assert contains(error_of(http_get(base + "/slow")) or "", "timed out")
+	http_timeout(30000)
+	http_shutdown(server)
+	wait(t)
+	//| a server: `lychee spec http`; sites: web
+	assert contains(replace(embed("../SPEC.md"), "\r\n", "\n"), "\n### std/http\n") && contains(replace(embed("../SPEC.md"), "\r\n", "\n"), "\n### std/web\n")
+}
+
+test "url and db" {
+	//| url    url_encode(s) str   query_parse(query) map[str]str
+	assert url_encode("a b&") == "a%20b%26" && query_parse("a=1&b=x%20y")["b"] == "x y"
+	dir := make_temp_dir()?
+	defer delete_tree(dir) catch e { }
+	path := path_join(dir, "a.db")
+	//| db     db := db_open(path)?     tables of structs with `id int` and int, float, bool, str, ?T of these:
+	db := db_open(path)?
+	defer db_close(db)
+	//| db_insert(db, "jobs", job) !int (the id, from 1)   db_update(db, "jobs", id, job) !   db_remove(db, "jobs", id) !
+	job := Job{state: "due", at: 5}
+	id := db_insert(db, "jobs", job)?
+	assert id == 1
+	job.note = "x"
+	db_update(db, "jobs", id, job)?
+	gone := db_insert(db, "jobs", job)?
+	db_remove(db, "jobs", gone)?
+	//| db_row_as[Job](db, "jobs", id) !?Job   db_select_as[Job](db, Query{table: "jobs", where: "state", eq: "due", order: "at", limit: 9}) ![]Job
+	assert db_row_as[Job](db, "jobs", gone)? == none
+	row := db_row_as[Job](db, "jobs", id)? or fail "no row"
+	assert row.note == "x" && row.id == 1
+	db_insert(db, "jobs", Job{state: "due", at: 1})?
+	db_insert(db, "jobs", Job{state: "done", at: 0})?
+	assert map(db_select_as[Job](db, Query{table: "jobs", where: "state", eq: "due", order: "at", limit: 9})?, j => j.at) == [1, 5]
+	//| db_transaction(db, () => { ... }) !      kept as a whole or not at all, also when the process is killed
+	db_transaction(db, () => {
+		db_insert(db, "jobs", job)?
+		fail "no"
+	}) catch e { assert e == "no" }
+	assert len(db_select_as[Job](db, Query{table: "jobs"})?) == 3
+}
+
+test "time, csv, regex, hash and run" {
+	//| time   unix_time() int (s)   unix_ms() int   time_ms() int (only for intervals)   d := date_from_unix(t) (UTC)   date_to_unix(d) int   .year .month .day .hour .minute .second
+	from := time_ms()
+	assert abs(unix_ms() / 1000 - unix_time()) < 2 && time_ms() - from < 60000
+	d := date_from_unix(1766080985)
+	assert [d.year, d.month, d.day, d.hour, d.minute, d.second] == [2025, 12, 18, 18, 3, 5] && date_to_unix(d) == 1766080985
+	//| date_format(d, "%Y-%m-%dT%H:%M:%S") str   date_parse(s, "%d/%b/%Y:%H:%M:%S %z") !Date (UTC)   date_parse_iso("2026-01-05") !Date
+	assert date_format(d, "%Y-%m-%dT%H:%M:%S") == "2025-12-18T18:03:05" && date_parse_iso("2026-01-05")?.day == 5
+	assert date_parse("10/Oct/2026:13:55:36 +0200", "%d/%b/%Y:%H:%M:%S %z")?.hour == 11
+	//| iso_to_unix("2026-12-18T17:43:56Z") !int   date_add_days(d, n) Date
+	assert iso_to_unix("2026-12-18T17:43:56Z")? == 1797615836 && date_add_days(d, 14).year == 2026
+	//| csv    csv_parse(text) ![][]str   csv_text(rows [][]str) str (with quotes where needed)
+	assert csv_parse("a,\"b,c\"\n")? == [["a", "b,c"]] && trim(csv_text([["a", "b,c"]])) == "a,\"b,c\""
+	//| regex  re := regex_compile("^(\\S+) (\\d+)$")?     if m := regex_find(re, s) { m.groups[1] }     regex_replace(re, s, "$1")
+	re := regex_compile("^(\\S+) (\\d+)$")?
+	s := "ab 12"
+	if m := regex_find(re, s) { assert m.groups[1] == "12" } else { assert false }
+	assert regex_replace(re, s, "$1") == "ab"
+	//| hash   sha256_hex(s) str      encoding   base64_encode(bytes(s)) str   base64_decode(s) ![]byte
+	assert starts_with(sha256_hex("abc"), "ba7816bf") && base64_encode(bytes("hi")) == "aGk=" && str(base64_decode("aGk=")?) == "hi"
+	//| Without an import: `run("cmd | more", RunOptions{input: "", timeout: 5000})?` goes through the shell, `run(["git", "log"])?` does not; `.code .out .err`.
+	assert trim(run("echo a | sort", RunOptions{input: "", timeout: 5000})?.out) == "a"
+	r := run(["git", "--version"])?
+	assert r.code == 0 && starts_with(r.out, "git") && r.err == ""
+}

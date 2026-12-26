@@ -27,6 +27,9 @@ struct Review {
 	not_run []str
 	tested_by []str
 	untested []str
+	// how many more tests reach the change
+	more int
+	more_files int
 	not_looked_at []str
 }
 
@@ -36,10 +39,12 @@ struct ReviewArgs {
 	// "yes", "no", or "" for only when nothing new can be reached
 	run str
 	within int
+	// when the command began
+	began int
 }
 
 fn _review_args(words []str) !ReviewArgs {
-	a := ReviewArgs{within: 60}
+	a := ReviewArgs{within: 30}
 	i := 0
 	rest := []
 	while i < len(words) {
@@ -81,6 +86,7 @@ fn review_command(o Args) int {
 }
 
 fn review(o Args, a ReviewArgs, dir str) !Review {
+	if a.began == 0 { a.began = time_ms() }
 	at := "."
 	if a.path != "" { at = paths.dir(replace(a.path, "\\", "/")) }
 	if at == "" { at = "." }
@@ -91,9 +97,8 @@ fn review(o Args, a ReviewArgs, dir str) !Review {
 	for f in c.files {
 		if f.bad != "" { fail "the change does not compile: ${f.bad}" }
 	}
-	// Named as from here, so that places can be opened and tests find their files.
-	base := "${repo.top}/"
-	if (full_path(".") or "") == (full_path(repo.top) or "?") { base = "" }
+	_library_of(o, c, repo, tree)
+	base := _base(repo)
 
 	// What it can reach.
 	main := a.path
@@ -107,14 +112,11 @@ fn review(o Args, a ReviewArgs, dir str) !Review {
 		g := _grown(o, repo, tree, main, below + name, false)?
 		out.reach = map(g.news, l => shown(l, 240))
 		out.named = map(g.named, l => shown(l, 240))
-		weighs = any(append(g.news, g.named...), l => _weighs(l))
+		weighs = any(_new_powers(o, g), l => _weighs(l))
 	}
 	out.packages = _packages(c, repo.top, tree)
 
-	texts := {}
-	for p in split(_git(repo.top, ["-c", "core.quotepath=off", "ls-files", "-co", "--exclude-standard", "-z", "--", "*.lych"], {})?, "\0") {
-		if p != "" && file_exists(path_join(repo.top, p)) { texts[p] = read_file(path_join(repo.top, p)) or "" }
-	}
+	texts := _texts(repo.top)?
 	out.interface = map(_interface(c, texts), l => shown(l, 240))
 	for f in c.files {
 		for key, p in f.new {
@@ -134,61 +136,113 @@ fn review(o Args, a ReviewArgs, dir str) !Review {
 	return out
 }
 
+// Only a repository that was the one of the library before the change has its library read.
+fn _library_of(o Args, c Changed, repo Repository, tree str) {
+	if any(c.files, f => _in_std(f.path)) && file_exists("${tree}/std/prelude.lych") && file_exists("${tree}/compiler/lyc.lych") {
+		o.std_at = path_join(repo.top, "std")
+		o.deep = true
+	}
+}
+
+// Files are named as from here, so that places can be opened and tests find their files.
+fn _base(repo Repository) str {
+	if (full_path(".") or "") == (full_path(repo.top) or "?") { return "" }
+	return "${repo.top}/"
+}
+
+// The sources of a repository, also those that git does not know yet.
+fn _texts(top str) !map[str]str {
+	texts := {}
+	for p in split(_git(top, ["-c", "core.quotepath=off", "ls-files", "-co", "--exclude-standard", "-z", "--", "*.lych"], {})?, "\0") {
+		if p != "" && file_exists(path_join(top, p)) { texts[p] = read_file(path_join(top, p)) or "" }
+	}
+	return texts
+}
+
 fn _grown(o Args, repo Repository, tree, path, file str, tests bool) !powers.Grown {
 	diags := []
 	now := can_look(o, path, tests, diags) or fail "${path} has errors: ${diags[0].msg} (${replace(diags[0].file, "\\", "/")}:${diags[0].line})"
+	now_at := o.std_at
+	if o.deep { o.std_at = "${tree}/std" }
+	defer { o.std_at = now_at }
 	was := _found_in(o, repo, tree, file, tests)?
 	return powers.grown(was or powers.Found{names: [], roots: []}, now)
 }
 
+// Below the doors of the library only so many targets of a kind are kept, and then `*`: there a new name says nothing.
+fn _new_powers(o Args, g powers.Grown) []str {
+	if o.deep { return g.news }
+	return append(g.news[..], g.named...)
+}
+
 // Runs the tests, when they may, and says what they reached.
 fn _with_tests(o Args, a ReviewArgs, c Changed, repo Repository, tree, base str, texts map[str]str, weighs bool, out Review) {
-	files := _reaching(c, texts)
-	changed := filter(files, p => any(c.files, f => f.path == p))
 	look := fn(p str) []str {
 		g := _grown(o, repo, tree, base + p, p, true) catch e { return ["${p}: ${e}"] }
-		return filter(append(g.news, g.named...), l => _weighs(l))
+		return filter(_new_powers(o, g), l => _weighs(l))
 	}
 	if a.run == "no" {
-		if len(files) > 0 { append(out.not_run, "nothing was run, as asked: --no-run") }
+		append(out.not_run, "nothing was run, as asked: --no-run")
 		return
 	}
 	if a.run == "" {
 		news := []
-		for p in changed { append(news, look(p)...) }
-		if weighs || len(news) > 0 {
+		for f in c.files {
+			if !f.gone && contains("\n" + (texts[f.path] or ""), "\ntest \"") { append(news, look(f.path)...) }
+		}
+		below := _below_doors(o, c)
+		if weighs || len(news) > 0 || below != "" {
 			append(out.not_run, "nothing was run, since the change can reach something new: look at that first, then `--run`")
+			if below != "" { append(out.not_run, below) }
 			append(out.not_run, map(news, l => "a test: ${shown(l, 240)}")...)
 			return
 		}
 	}
-	end := time_ms() + a.within * 1000
-	cover := path_join(paths.dir(tree), "cover")
-	late := []
-	for p in files {
-		if time_ms() >= end {
-			append(late, p)
-			continue
-		}
-		if a.run == "" && !contains(changed, p) {
-			news := look(p)
-			if len(news) > 0 {
-				append(out.not_run, "${shown(p, 120)}: through the change it can reach something new: ${shown(news[0], 200)}")
-				continue
-			}
-		}
-		r := _run_tests(o, p, base + p, paths.dir(tree), cover, end - time_ms())
-		name := shown(p, 120)
-		if r.passed + r.failed > 0 { append(out.ran, "${name}: ${r.passed} passed, ${r.failed} failed") }
-		for f in r.fails { append(out.failed, "${name}: ${shown(f, 200)}") }
-		if r.why == "not over in time" { append(late, p) } else if r.why != "" { append(out.failed, "${name}: ${shown(r.why, 200)}") }
+	r := Run{o: o, c: c, top: repo.top, base: base, dir: paths.dir(tree), end: a.began + a.within * 950, extra: a.began + a.within * 500, library: library_files(o, c), said: x => { }, refuse: p => {
+		if a.run != "" || any(c.files, f => f.path == p) { return "" }
+		news := look(p)
+		if len(news) == 0 { return "" }
+		return "through the change it can reach something new: ${shown(news[0], 200)}"
+	}}
+	got := pick(r, reach(texts), texts)
+	append(out.not_run, got.refused...)
+	counts := make(map[str][]int)
+	for x in got.ran {
+		name := shown(x.path, 120)
+		n := counts[name] or [0, 0]
+		counts[name] = [n[0] + x.passed, n[1] + x.failed]
+		for f in x.fails { append(out.failed, "${name}: ${shown(f, 200)}") }
+		if x.why != "" && x.why != LATE { append(out.failed, "${name}: ${shown(x.why, 200)}") }
 	}
-	if len(late) > 0 { append(out.not_run, "${len(late)} files with tests, for ${a.within} s were over (--within): ${join(map(late[..min(3, len(late))], p => shown(p, 80)), ", ")}") }
-	seen := []
-	if file_exists(cover) { cr_add(seen, read_file(cover) or "") }
-	s := _covered(c, seen, repo.top)
+	for name, n in counts { append(out.ran, "${name}: ${n[0]} passed, ${n[1]} failed") }
+	for name in got.late { append(out.not_run, "the tests of ${shown(name, 160)}, for ${a.within} s were over (--within)") }
+	out.more = got.more
+	out.more_files = got.more_files
+	s := _covered(c, got.cover, repo.top)
 	out.tested_by = map(s.by, l => shown(l, 240))
 	out.untested = map(s.dark, l => shown(l, 240))
+}
+
+// The files of the library that changed, by their names in a program.
+fn library_files(o Args, c Changed) map[str]bool {
+	out := {}
+	for f in c.files {
+		if _in_std(f.path) && o.std_at != "" { out[f.path[..len(f.path) - 5]] = true }
+	}
+	return out
+}
+
+// A change of the library below the doors that `lychee can` knows, where nothing says what is new; or "".
+fn _below_doors(o Args, c Changed) str {
+	if o.std_at == "" { return "" }
+	for f in c.files {
+		if !_in_std(f.path) || f.gone { continue }
+		if starts_with(f.path, "std/os_") { return "${shown(f.path, 120)} is the layer to the system: what is new there cannot be told" }
+		for l in keys(f.lines) {
+			if any(["extern ", "__syscall", "__call"], w => contains(f.code[l], w)) { return "${shown(f.path, 120)}:${l} calls the system by itself: what is new there cannot be told" }
+		}
+	}
+	return ""
 }
 
 // New, altered and dropped packages, and the limits of lychee.mod, wherever one changed.
@@ -291,6 +345,7 @@ fn review_text(r Review) str {
 		append(out, "ran ${join(r.ran[..min(3, len(r.ran))], "; ")}${_more(len(r.ran) - 3)}")
 		if len(r.tested_by) > 0 { append(out, "  ${join(r.tested_by[..min(4, len(r.tested_by))], "; ")}${_more(len(r.tested_by) - 4)}") }
 	}
+	if r.more > 0 { append(out, "  ${r.more} more tests in ${r.more_files} files reach the change: lychee test --changed ${shown(r.commit, 80)}") }
 	if len(r.untested) > 0 {
 		append(out, "changed lines that no test ran")
 		_some(out, r.untested, 6)

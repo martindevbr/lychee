@@ -206,6 +206,7 @@ fn call(c Ck, name str, args []tree.TE, pos int, fok bool) tree.TE {
 	if name == "run" && !list && n == 2 { form = "__run_with" }
 	if name == "run_input" && list && n == 2 { form = "__run_input_list" }
 	if name == "start" && list && n == 1 { form = "__start_list" }
+	if n == 3 && (name == "pad_left" || name == "pad_right") && join(c.sigs[name].pnames, " ") == "s width" { form = "__${name}_with" }
 	if form != "" { name = form }
 	// A database row from a struct of plain fields, or from a map[str]str as it is.
 	if name == "__db_row" && n == 1 && trusted(c) {
