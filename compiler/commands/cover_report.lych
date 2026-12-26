@@ -3,19 +3,24 @@
 // carries this file, with other names (`entry` in test_options.lych).
 //
 // What a program notes: `F path` for a file, `N name` for each function in it, and below each
-// function `line:column 1` for a statement that ran and `line:column 0` for one that did not.
+// function `line:column 1` for a statement that ran and `line:column 0` for one that did not. Then `T count`, how many
+// tests ran the function, and `W title` for the first of them.
 
 struct CrFile {
 	path str
 	names []str
 	// by function: its statements by position, and whether each ran
 	ran []map[int]bool
+	// by function: how many tests ran it, and the names of the first
+	tests []int
+	by [][]str
 }
 
 // Adds what a program noted to what others did: a statement ran when it ran in one of them.
 fn cr_add(files []CrFile, text str) {
 	f := CrFile{}
 	points := {}
+	now := 0
 	for row in split(text, "\n") {
 		if row == "" { continue }
 		if starts_with(row, "F ") {
@@ -29,8 +34,15 @@ fn cr_add(files []CrFile, text str) {
 			if at == len(f.names) {
 				append(f.names, row[2..])
 				append(f.ran, {})
+				append(f.tests, 0)
+				append(f.by, [])
 			}
 			points = f.ran[at]
+			now = at
+		} else if starts_with(row, "T ") {
+			f.tests[now] += parse_int(row[2..]) or 0
+		} else if starts_with(row, "W ") {
+			append(f.by[now], row[2..])
 		} else {
 			colon := find(row, ":")
 			space := find(row, " ")
@@ -41,7 +53,7 @@ fn cr_add(files []CrFile, text str) {
 }
 
 // Neighbouring lines as `12-14`.
-fn cr_span(from int, to int) str {
+fn cr_span(from, to int) str {
 	if from == to { return "${from}" }
 	return "${from}-${to}"
 }

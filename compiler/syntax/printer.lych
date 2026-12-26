@@ -25,12 +25,21 @@ fn print_written(p Parsed, flat map[int]bool) str {
 }
 
 fn print_with(pr Pr, u Unit) str {
+	var open ?Group = none
 	for it in u.items {
+		group := _group(it.k)
+		if group != open {
+			if g := open { _group_end(pr, g) }
+			if g := group { _group_start(pr, g) }
+		}
+		open = group
 		px_lead(pr, it.lead)
+		tabs(pr)
 		item_text(pr, it.k, has(pr.flat, it.id))
 		trail(pr, it.trail)
 		push(pr.buf, "\n")
 	}
+	if g := open { _group_end(pr, g) }
 	px_lead(pr, u.tail)
 	return str(pr.buf)
 }
@@ -84,7 +93,7 @@ fn item_before(pr Pr, lay Items, k int) {
 	}
 }
 
-fn item_after(pr Pr, lay Items, k int, n int) {
+fn item_after(pr Pr, lay Items, k, n int) {
 	if k < n - 1 || lay.close_nl { push(pr.buf, ",") }
 	trail(pr, lay.trails[k])
 }
@@ -355,7 +364,7 @@ fn expr_text(pr Pr, e Expr) {
 			deeper := items_open(pr, lay)
 			for k, f in fields {
 				item_before(pr, lay, k)
-				w(pr, "${f.name}: ")
+				if f.name == "..." { push(pr.buf, "...") } else { w(pr, "${f.name}: ") }
 				expr_text(pr, f.value)
 				item_after(pr, lay, k, n)
 			}

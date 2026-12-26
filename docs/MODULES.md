@@ -31,6 +31,7 @@ Each part is a file of `docs/modules/`; open only the one you need.
 | [std/xlsx](modules/xlsx.md) | Spreadsheets (.xlsx): read as text or structs, written with widths and formats. |
 | [std/args](modules/args.md) | Command-line arguments as a struct or an enum, with help and errors. |
 | [std/regex](modules/regex.md) | Regular expressions without backtracking blowup. |
+| [std/regex_full](modules/regex_full.md) | Regular expressions with everything, and with a limit of steps. |
 | [std/template](modules/template.md) | A small text template engine for HTML. |
 | [std/url](modules/url.md) | URLs, percent-encoding and query strings. |
 | [std/db](modules/db.md) | Embedded database in one file, with a write-ahead log. |
@@ -41,6 +42,7 @@ Each part is a file of `docs/modules/`; open only the one you need.
 | [std/app](modules/app.md) | Server, page and Android app in one project, with accounts, live data and the last data offline. |
 | [std/ui](modules/ui.md) | Interactive pages without JavaScript, for programs built with --target wasm. |
 | [std/notify](modules/notify.md) | Notifications of an app for Android, now or at a time. |
+| [std/peer](modules/peer.md) | Servers whose certificate a person has accepted, for an app for Android. |
 | [std/js](modules/js.md) | JavaScript around a program built with --target wasm: a page, or node. |
 | [std/bus](modules/bus.md) | I2C and SPI on chips and Linux, recordings of them, and drivers: std/bmi270, std/st7789. |
 | [std/chip](modules/chip.md) | The pins and device registers of a microcontroller, for programs built with --target esp32c3 or esp32s3. |

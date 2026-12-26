@@ -10,9 +10,9 @@ import "../ir"
 // Constants held for one loop at most, of the 14 registers for floats.
 const OH_MOST = 6
 
-// `ints` for a target where they are worth it.
-fn hold(f ir.Func, ints bool, paths Paths) bool {
-	if !any(f.blocks, b => b.depth > 0 && any(b.insts, i => takes(i) || (ints && _large(i)))) { return false }
+// `ints` and `large` as in Opts.
+fn hold(f ir.Func, ints int, large fn(ir.Inst) int, paths Paths) bool {
+	if !any(f.blocks, b => b.depth > 0 && any(b.insts, i => takes(i) || (ints > 0 && large(i) > 0))) { return false }
 	ls := loops_on(f, paths) or Loops{preds: [], idom: [], all: []}
 	changed := false
 	for l in ls.all {
@@ -26,13 +26,15 @@ fn hold(f ir.Func, ints bool, paths Paths) bool {
 		held := []
 		regs := []
 		room := 0
-		if ints { room = _room(f, l) }
+		if ints > 0 { room = min(ints - _busy(f, l), 4) }
 		for b, blk in f.blocks {
 			if !l.inside[b] || blk.cold { continue }
 			for i in blk.insts {
-				if room > 0 && _large(i) {
+				at := 0
+				if room > 0 { at = large(i) }
+				if at > 0 {
 					n := len(held)
-					i.b = oh_held(f, i.b, held, regs)
+					if at == 1 { i.b = oh_held(f, i.b, held, regs) } else { i.c = oh_held(f, i.c, held, regs) }
 					room -= len(held) - n
 				}
 				if !takes(i) { continue }
@@ -52,15 +54,15 @@ fn hold(f ir.Func, ints bool, paths Paths) bool {
 	return changed
 }
 
-// An operation on ints with a constant that no instruction holds. The low 32 bits are taken with a
+// For x86-64: 1 for an operation on ints with a constant that no instruction holds. The low 32 bits are taken with a
 // move, and the lowest int has a comparison of its own.
-fn _large(i ir.Inst) bool {
-	return i.op == ir.IR_BIN && i.sub < ir.IB_FADD && !ir.is_reg(i.b) && !fits32(i.b) && i.b != 4294967295 && i.b != MIN && ir.is_reg(i.a)
+fn large(i ir.Inst) int {
+	return int(i.op == ir.IR_BIN && i.sub < ir.IB_FADD && !ir.is_reg(i.b) && !fits32(i.b) && i.b != 4294967295 && i.b != MIN && ir.is_reg(i.a))
 }
 
-// How many registers for ints a loop surely has left: those that hold something all along are the
-// ones that it reads and does not write, and the ones that are written more than once.
-fn _room(f ir.Func, l Loop) int {
+// How many registers for ints a loop surely needs all along: the ones that it reads and does not write, and
+// the ones that are written more than once.
+fn _busy(f ir.Func, l Loop) int {
 	ndef := def_counts(f)
 	inside := make([]bool, f.nv)
 	for b, blk in f.blocks {
@@ -85,8 +87,7 @@ fn _room(f ir.Func, l Loop) int {
 			}
 		}
 	}
-	// Of the 14 some are for what a turn computes.
-	return min(9 - n, 4)
+	return n
 }
 
 fn cut_ints(xs []int) {
@@ -102,7 +103,7 @@ fn constant(v int) bool {
 	return !ir.is_reg(v) && v != 0
 }
 
-fn oh_held(f ir.Func, v int, held []int, regs []int) int {
+fn oh_held(f ir.Func, v int, held, regs []int) int {
 	if !constant(v) { return v }
 	for k, c in held {
 		if c == v { return ir.reg(regs[k]) }

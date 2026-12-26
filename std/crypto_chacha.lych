@@ -1,8 +1,8 @@
 // Part of std/crypto: ChaCha20 and Poly1305.
 
-fn __chacha_hw(st int, src int, dst int, n int) { }
-fn __poly_hw(st int, p int, n int, whole int) { }
-fn __poly_wide_hw(st int, p int, n int) { }
+fn __chacha_hw(st, src, dst, n int) { }
+fn __poly_hw(st, p, n, whole int) { }
+fn __poly_wide_hw(st, p, n int) { }
 fn __chacha_poly_hw(args int) { }
 
 // Writes the 16 words of a ChaCha20 state to kp.
@@ -16,7 +16,7 @@ fn __chacha_state(kp int, k []int, counter int) {
 
 // XORs n bytes from address src with the ChaCha20 stream into dst (which may be src).
 // k holds the 8 key words and the 3 nonce words; the block counter starts at counter.
-fn __chacha_xor(k []int, counter int, src int, dst int, n int) {
+fn __chacha_xor(k []int, counter, src, dst, n int) {
 	ks := make([]byte, 64)
 	kp := __cr_p(ks)
 	done := 0
@@ -145,7 +145,7 @@ fn __chacha_xor(k []int, counter int, src int, dst int, n int) {
 }
 
 // Key and nonce as the 11 words __chacha_xor takes.
-fn __chacha_words(key []byte, nonce []byte) []int {
+fn __chacha_words(key, nonce []byte) []int {
 	if len(key) != 32 { __trap("ChaCha20: the key must have 32 bytes, not ${len(key)}", "std/crypto") }
 	__cr_nonce(nonce)
 	k := make([]int, 11)
@@ -155,7 +155,7 @@ fn __chacha_words(key []byte, nonce []byte) []int {
 }
 
 // ChaCha20 with a 32-byte key and a 12-byte nonce: data XOR the stream from block counter.
-fn chacha20(key []byte, nonce []byte, counter int, data []byte) []byte {
+fn chacha20(key, nonce []byte, counter int, data []byte) []byte {
 	out := make([]byte, len(data))
 	__chacha_xor(__chacha_words(key, nonce), counter, __cr_p(data), __cr_p(out), len(data))
 	return out
@@ -194,7 +194,7 @@ fn __poly_words(st []int) []int {
 	return [a0 | (a1 << 26) | (a2 << 52), (a2 >> 12) | (a3 << 14) | (a4 << 40), a4 >> 24, st[18], st[19]]
 }
 
-fn __poly_limbs(st []int, s []int) {
+fn __poly_limbs(st, s []int) {
 	st[9] = s[0] & 0x3ffffff
 	st[10] = (s[0] >> 26) & 0x3ffffff
 	st[11] = ((s[0] >> 52) & 0xfff) | ((s[1] & 0x3fff) << 12)
@@ -204,7 +204,7 @@ fn __poly_limbs(st []int, s []int) {
 
 // Adds nb 16-byte blocks at address p. hibit is 1 << 24 for whole blocks, 0 for the last
 // short block of a plain Poly1305 message, which carries its own 1 byte.
-fn __poly_blocks(st []int, p int, nb int, hibit int) {
+fn __poly_blocks(st []int, p, nb, hibit int) {
 	if nb >= 4 && __cpu() & 8 != 0 {
 		s := __poly_words(st)
 		sp := __buf(__addr(s))
@@ -272,7 +272,7 @@ fn __poly_blocks(st []int, p int, nb int, hibit int) {
 }
 
 // Adds n bytes at p as whole blocks, the last one filled with zeros (the AEAD layout).
-fn __poly_padded(st []int, p int, n int) {
+fn __poly_padded(st []int, p, n int) {
 	full := n / 16
 	__poly_blocks(st, p, full, 1 << 24)
 	rest := n - full * 16
@@ -344,7 +344,7 @@ fn __poly_finish(st []int) []byte {
 }
 
 // The Poly1305 tag of a message under a 32-byte one-time key.
-fn poly1305(key []byte, msg []byte) []byte {
+fn poly1305(key, msg []byte) []byte {
 	st := __poly_init(key)
 	n := len(msg)
 	full := n / 16
@@ -362,7 +362,7 @@ fn poly1305(key []byte, msg []byte) []byte {
 // ChaCha20-Poly1305 on raw memory: encrypts or decrypts n bytes from src to dst, which may be
 // the same place, and returns the tag over aad and the ciphertext. When decrypting, the caller
 // compares it.
-fn __chacha_poly(k []int, aad int, an int, src int, dst int, n int, seal bool) []byte {
+fn __chacha_poly(k []int, aad, an, src, dst, n int, seal bool) []byte {
 	if __cpu() & 128 != 0 { return __chacha_poly_wide(k, aad, an, src, dst, n, seal) }
 	pk := make([]byte, 32)
 	__chacha_xor(k, 0, __cr_p(pk), __cr_p(pk), 32)
@@ -382,7 +382,7 @@ fn __chacha_poly(k []int, aad int, an int, src int, dst int, n int, seal bool) [
 
 // The same with AVX2 and mulx. The cipher makes 512 bytes at a time. The first 64 are the key of
 // the hash, so the first turn does 448 of the message; the ones after it hash meanwhile.
-fn __chacha_poly_wide(k []int, aad int, an int, src int, dst int, n int, seal bool) []byte {
+fn __chacha_poly_wide(k []int, aad, an, src, dst, n int, seal bool) []byte {
 	room := make([]byte, 640)
 	rp := __cr_p(room)
 	kp := rp + 512
@@ -440,7 +440,7 @@ fn __chacha_poly_wide(k []int, aad int, an int, src int, dst int, n int, seal bo
 
 // Adds n bytes at p to the state of the machine code at sp, the last block filled with zeros;
 // last has room for a block.
-fn __poly_add(sp int, p int, n int, last int) {
+fn __poly_add(sp, p, n, last int) {
 	full := n / 16
 	done := 0
 	if full >= 20 {
@@ -458,7 +458,7 @@ fn __poly_add(sp int, p int, n int, last int) {
 }
 
 // Encrypts with ChaCha20-Poly1305: the ciphertext followed by the 16-byte tag.
-fn chacha20_poly1305_seal(key []byte, nonce []byte, aad []byte, plain []byte) []byte {
+fn chacha20_poly1305_seal(key, nonce, aad, plain []byte) []byte {
 	n := len(plain)
 	out := __mk_unset(n + 16)
 	tag := __chacha_poly(__chacha_words(key, nonce), __cr_p(aad), len(aad), __cr_p(plain), __cr_p(out), n, true)
@@ -467,7 +467,7 @@ fn chacha20_poly1305_seal(key []byte, nonce []byte, aad []byte, plain []byte) []
 }
 
 // Checks the tag and decrypts. Fails when the data or the tag were changed.
-fn chacha20_poly1305_open(key []byte, nonce []byte, aad []byte, sealed []byte) ![]byte {
+fn chacha20_poly1305_open(key, nonce, aad, sealed []byte) ![]byte {
 	if len(sealed) < 16 { fail "message too short" }
 	n := len(sealed) - 16
 	out := __mk_unset(n)

@@ -6,7 +6,7 @@
 // pa is not 0. Equal keys keep their order. A radix sort: the keys are dealt into 256
 // piles by one byte at a time, from the lowest byte up, and a byte that is the same in
 // every key costs nothing. The time grows with n, not with n log n.
-fn __radix(ka int, pa int, n int) {
+fn __radix(ka, pa, n int) {
 	cnt := __raw(16384)
 	for i in 0..n {
 		k := __ld(ka + i * 8)
@@ -100,19 +100,21 @@ fn sort_strs(xs []str) { __sort_texts(__buf(__addr(xs)), 0, len(xs)) }
 // Sorts the n texts at ka by byte order, and moves the n words at pa with them when pa is not 0.
 // Equal texts keep their order. Eight bytes of every text make a word that sorts like them,
 // the words are sorted, and only texts with the same word are looked at again, from the next
-// eight bytes on. So no byte is read more than once or twice, however alike the texts are.
-fn __sort_texts(ka int, pa int, n int) {
+// eight bytes on, or from where they begin to differ. So no byte is read more than two or three times, however alike
+// the texts are.
+fn __sort_texts(ka, pa, n int) {
 	k := 1
 	while k < n && __order(__ld(ka + k * 8 - 8), __ld(ka + k * 8), 0) <= 0 { k += 1 }
 	if k >= n { return }
-	// Parts still to be sorted: from, to, and the bytes that are the same in all of a part.
-	todo := [0, n, 0]
+	// Parts still to be sorted: from, to, the bytes that are the same in all of a part, and how far a round looks for more.
+	todo := [0, n, 0, 64]
 	while len(todo) > 0 {
 		m := len(todo)
-		lo := todo[m - 3]
-		hi := todo[m - 2]
-		at := todo[m - 1]
-		__st(__addr(todo), m - 3)
+		lo := todo[m - 4]
+		hi := todo[m - 3]
+		at := todo[m - 2]
+		far := todo[m - 1]
+		__st(__addr(todo), m - 4)
 		if hi - lo <= 24 {
 			__insert_texts(ka, pa, lo, hi, at)
 			continue
@@ -130,17 +132,29 @@ fn __sort_texts(ka int, pa int, n int) {
 			if w != first { same = false }
 			if __ld(t) <= at { ended += 1 }
 		}
-		if ended > 0 {
-			// These differ from the others, and from each other, by zero bytes at the end alone.
-			for i in 0..size { __st(words + i * 8, min(__ld(__ld(ka + (lo + i) * 8)), at + 1)) }
-			__sort_words(words, ka + lo * 8, pa, lo, size)
+		if same && at == 0 && ended == 0 {
 			__rawfree(words)
-			if ended < size { __todo(todo, lo + ended, hi, at) }
+			__todo(todo, lo, hi, 8, 64)
 			continue
 		}
-		if same {
+		if ended > 0 || same {
+			// Up to byte d all are beginnings of one text. Those that end there are in order by their length, and come first.
+			longest := __ld(ka + lo * 8)
+			for i in lo + 1..hi { if __ld(__ld(ka + i * 8)) > __ld(longest) { longest = __ld(ka + i * 8) } }
+			// One text that differs early makes all that was read behind it useless, so it is looked four times as far only
+			// after a round that found nothing.
+			d := min(__ld(longest), at + far)
+			for i in lo..hi { d = __same_to(__ld(ka + i * 8), longest, at, d) }
+			ended = 0
+			for i in 0..size {
+				k := __ld(__ld(ka + (lo + i) * 8))
+				if k <= d { ended += 1 }
+				__st(words + i * 8, min(k, d + 1))
+			}
+			if ended > 0 { __sort_words(words, ka + lo * 8, pa, lo, size) }
 			__rawfree(words)
-			__todo(todo, lo, hi, at + 8)
+			if d == at + far { far *= 4 } else { far = 64 }
+			if ended < size { __todo(todo, lo + ended, hi, d & -8, far) }
 			continue
 		}
 		__sort_words(words, ka + lo * 8, pa, lo, size)
@@ -149,22 +163,23 @@ fn __sort_texts(ka int, pa int, n int) {
 			w := __ld(words + i * 8)
 			j := i + 1
 			while j < size && __ld(words + j * 8) == w { j += 1 }
-			if j - i > 1 { __todo(todo, lo + i, lo + j, at + 8) }
+			if j - i > 1 { __todo(todo, lo + i, lo + j, at + 8, far) }
 			i = j
 		}
 		__rawfree(words)
 	}
 }
 
-fn __todo(todo []int, lo int, hi int, at int) {
+fn __todo(todo []int, lo, hi, at, far int) {
 	append(todo, lo)
 	append(todo, hi)
 	append(todo, at)
+	append(todo, far)
 }
 
 // The eight bytes of the text t from place i on as an int that sorts like them: the first byte
 // is the highest, and the highest bit is turned round because ints have a sign.
-fn __text_word(t int, i int) int {
+fn __text_word(t, i int) int {
 	n := __ld(t) - i
 	w := 0
 	if n >= 8 { w = __ld(__ld(t + 16) + i) } else if n > 0 { w = __tail(__ld(t + 16) + i, n) }
@@ -174,7 +189,7 @@ fn __text_word(t int, i int) int {
 }
 
 // Sorts the words, and with them the n texts at ka and the words from place lo on at pa.
-fn __sort_words(words int, ka int, pa int, lo int, n int) {
+fn __sort_words(words, ka, pa, lo, n int) {
 	if pa == 0 {
 		__radix(words, ka, n)
 		return
@@ -188,14 +203,14 @@ fn __sort_words(words int, ka int, pa int, lo int, n int) {
 }
 
 // Puts the word at place order[i] in place i.
-fn __permute(a int, order int, n int) {
+fn __permute(a, order, n int) {
 	old := __raw(n * 8)
 	__copy(old, a, n * 8)
 	for i in 0..n { __st(a + i * 8, __ld(old + __ld(order + i * 8) * 8)) }
 	__rawfree(old)
 }
 
-fn __insert_texts(ka int, pa int, lo int, hi int, at int) {
+fn __insert_texts(ka, pa, lo, hi, at int) {
 	for i in lo + 1..hi {
 		t := __ld(ka + i * 8)
 		j := i
@@ -233,6 +248,68 @@ fn filter[T](xs []T, keep fn(T) bool) []T {
 	return out
 }
 
+// `xs = filter(xs, keep)`, where `quiet` says that keep changes nothing (compiler/check/sift.lych). When xs is all that
+// holds the list, the assignment would free it, and so it may become the result. No element moves before the last
+// answer: until then keep may read the list, or end it all.
+fn __filter_own[T](xs []T, keep fn(T) bool, quiet bool) []T {
+	n := len(xs)
+	if !quiet || __ld(__addr(xs) - 8) & 4294967295 != 1 + __stamp() { return filter(xs, keep) }
+	if n > 62 || __ld(__addr(xs) + 8) > 124 { return __filter_long(xs, keep) }
+	bits := 0
+	for i, x in xs {
+		if keep(x) { bits = bits | (1 << i) }
+	}
+	if bits == (1 << n) - 1 { return xs }
+	// A full stack stops here or not at all.
+	__os_stack()
+	to := 0
+	for i in 0..n {
+		if (bits >> i) & 1 == 0 { continue }
+		if i != to { swap(xs, i, to) }
+		to += 1
+	}
+	__keep_first(__addr(xs), to)
+	while len(xs) > to { pop(xs) }
+	return xs
+}
+
+// Leaves the first `to` elements of a list of references. It is shorter at once: freeing the others may need more of the
+// stack than there is, however much was asked for before.
+fn __keep_first(xs, to int) {
+	n := __ld(xs)
+	if __tid(xs) != 1 || n == to { return }
+	__st(xs, to)
+	__free_items(__ld(xs + 16) + to * 8, n - to)
+}
+
+fn __filter_long[T](xs []T, keep fn(T) bool) []T {
+	stays := make([]bool, 0)
+	n := 0
+	for x in xs {
+		y := keep(x)
+		append(stays, y)
+		if y { n += 1 }
+	}
+	// Few elements must not keep the memory of many, which goes with the old list.
+	if n * 4 < __ld(__addr(xs) + 8) {
+		out := make([]T, 0)
+		for i, y in stays {
+			if y { append(out, xs[i]) }
+		}
+		return out
+	}
+	__os_stack()
+	to := 0
+	for i, y in stays {
+		if !y { continue }
+		if i != to { swap(xs, i, to) }
+		to += 1
+	}
+	__keep_first(__addr(xs), to)
+	while len(xs) > to { pop(xs) }
+	return xs
+}
+
 // Combines the elements from the left: f(f(init, xs[0]), xs[1]) and so on.
 fn fold[T, A](xs []T, init A, f fn(A, T) A) A {
 	acc := init
@@ -263,7 +340,7 @@ fn sum[T](xs []T) T {
 }
 
 // Makes ints of the n floats at ka that sort like them, both zeros as one and nan behind all.
-fn __float_keys(ka int, n int) {
+fn __float_keys(ka, n int) {
 	for i in 0..n { __st(ka + i * 8, __float_key(__ld(ka + i * 8))) }
 }
 
@@ -275,7 +352,7 @@ fn __float_key(k int) int {
 }
 
 // Sorts the n words at ka as ints, and moves the n words at pa with them. Equal keys keep their order.
-fn __sort_keys(ka int, pa int, n int) {
+fn __sort_keys(ka, pa, n int) {
 	i := 1
 	while i < n && __ld(ka + i * 8 - 8) <= __ld(ka + i * 8) { i += 1 }
 	if i >= n { return }
@@ -453,7 +530,7 @@ fn __msort_small[T](xs []T, before fn(T, T) bool) {
 // argument comes before its second. Elements are moved as raw words, between two blocks
 // outside the list, and written back at the end: the function that compares must not
 // change the list, and if it changed its length the list is left as that function left it.
-fn __sort_by(xs int, less int) {
+fn __sort_by(xs, less int) {
 	n := __ld(xs)
 	if n < 2 { return }
 	one := __raw(n * 8)
@@ -500,49 +577,4 @@ fn __sort_by(xs int, less int) {
 	if __ld(xs) == n { __copy(__ld(xs + 16), src, n * 8) }
 	__rawfree(one)
 	__rawfree(two)
-}
-
-// sort_by where the key is a list; the compiler calls it. `kind` says what is in the lists: 0
-// ints, 1 bytes or bools, 2 floats, 3 texts.
-fn __sort_lists[T, E](xs []T, key fn(T) []E, kind int) {
-	n := len(xs)
-	if n < 2 { return }
-	ks := make([][]E, 0)
-	order := []
-	for i, x in xs {
-		append(ks, key(x))
-		append(order, i)
-	}
-	if len(ks) != n || len(xs) != n { __trap("the key function changed the length of the list", "sort_by") }
-	sort(order, (a, b) => __list_before(__addr(ks[a]), __addr(ks[b]), kind))
-	old := xs[..]
-	for i in 0..n { xs[i] = old[order[i]] }
-}
-
-// Whether list a comes before list b: the first element that differs decides, and where there is
-// none, the shorter list comes first.
-fn __list_before(a int, b int, kind int) bool {
-	p := __ld(a + 16)
-	q := __ld(b + 16)
-	for i in 0..min(__ld(a), __ld(b)) {
-		x := 0
-		y := 0
-		if kind == 1 {
-			x = __ldb(p + i)
-			y = __ldb(q + i)
-		} else {
-			x = __ld(p + i * 8)
-			y = __ld(q + i * 8)
-		}
-		if x == y { continue }
-		if kind == 3 {
-			x = __order(x, y, 0)
-			y = 0
-		} else if kind == 2 {
-			x = __float_key(x)
-			y = __float_key(y)
-		}
-		if x != y { return x < y }
-	}
-	return __ld(a) < __ld(b)
 }

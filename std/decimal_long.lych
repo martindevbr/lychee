@@ -1,0 +1,215 @@
+// Part of std/decimal: whole numbers of any length, for amounts of more than 18 digits.
+//
+// A number is a list of limbs of nine decimal digits, the lowest first, without zeros at its high end; 0 is an empty
+// list. So the text of a number is its limbs one after another, and times 1000000000 is one more limb: that keeps this
+// small, which matters to a page. For thousands of digits std/big is faster.
+
+const __LONG = 1000000000
+
+fn __long_of(n int) []int {
+	out := make([]int, 0)
+	while n != 0 {
+		append(out, abs(n % __LONG))
+		n /= __LONG
+	}
+	return out
+}
+
+// The number as an int, which has to fit.
+fn __long_int(a []int) int {
+	n := 0
+	i := len(a) - 1
+	while i >= 0 {
+		n = n * __LONG + a[i]
+		i -= 1
+	}
+	return n
+}
+
+fn __long_trim(a []int) []int {
+	while len(a) > 0 && a[len(a) - 1] == 0 { pop(a) }
+	return a
+}
+
+fn __long_read(digits str) []int {
+	out := make([]int, 0)
+	end := len(digits)
+	while end > 0 {
+		n := 0
+		for c in digits[max(end - 9, 0)..end] { n = n * 10 + int(c - 48) }
+		append(out, n)
+		end -= 9
+	}
+	return __long_trim(out)
+}
+
+fn __long_text(a []int) str {
+	if len(a) == 0 { return "0" }
+	out := []
+	i := len(a) - 1
+	while i >= 0 {
+		s := str(a[i])
+		if len(out) > 0 { push(out, repeat("0", 9 - len(s))) }
+		push(out, s)
+		i -= 1
+	}
+	return str(out)
+}
+
+fn __long_cmp(a, b []int) int {
+	if len(a) != len(b) { return len(a) - len(b) }
+	i := len(a) - 1
+	while i >= 0 {
+		if a[i] != b[i] { return a[i] - b[i] }
+		i -= 1
+	}
+	return 0
+}
+
+fn __long_add(a, b []int) []int {
+	out := make([]int, 0, max(len(a), len(b)) + 1)
+	carry := 0
+	for i in 0..max(len(a), len(b)) {
+		if i < len(a) { carry += a[i] }
+		if i < len(b) { carry += b[i] }
+		append(out, carry % __LONG)
+		carry /= __LONG
+	}
+	if carry > 0 { append(out, carry) }
+	return out
+}
+
+// a - b, for a >= b.
+fn __long_less(a, b []int) []int {
+	out := make([]int, 0, len(a))
+	borrow := 0
+	for i in 0..len(a) {
+		n := a[i] - borrow
+		if i < len(b) { n -= b[i] }
+		borrow = 0
+		if n < 0 {
+			n += __LONG
+			borrow = 1
+		}
+		append(out, n)
+	}
+	return __long_trim(out)
+}
+
+// a * n + more, for n and more up to a limb.
+fn __long_times(a []int, n, more int) []int {
+	out := make([]int, 0, len(a) + 1)
+	for x in a {
+		more += x * n
+		append(out, more % __LONG)
+		more /= __LONG
+	}
+	if more > 0 { append(out, more) }
+	return __long_trim(out)
+}
+
+fn __long_mul(a, b []int) []int {
+	out := make([]int, len(a) + len(b))
+	for i, x in a {
+		carry := 0
+		for j, y in b {
+			carry += out[i + j] + x * y
+			out[i + j] = carry % __LONG
+			carry /= __LONG
+		}
+		out[i + len(b)] = carry
+	}
+	return __long_trim(out)
+}
+
+// a * 10^n.
+fn __long_shift(a []int, n int) []int {
+	if n <= 0 || len(a) == 0 { return a }
+	out := make([]int, n / 9)
+	append(out, __long_times(a, __decimal_ten(n % 9), 0)...)
+	return out
+}
+
+// How many zeros the number ends with.
+fn __long_zeros(a []int) int {
+	for i, x in a {
+		if x == 0 { continue }
+		n := i * 9
+		while x % 10 == 0 {
+			x /= 10
+			n += 1
+		}
+		return n
+	}
+	return 0
+}
+
+// a / 10^n, for a number that ends with so many zeros.
+fn __long_unshift(a []int, n int) []int {
+	return __long_divide(a[n / 9..], [__decimal_ten(n % 9)]).quo
+}
+
+struct __LongRatio { quo []int  rem []int }
+
+// The digits of a / b one limb after another, as on paper, for b above 0 (Knuth, algorithm D).
+fn __long_divide(a, b []int) __LongRatio {
+	if __long_cmp(a, b) < 0 { return __LongRatio{quo: [], rem: a} }
+	n := len(b)
+	quo := make([]int, len(a) - n + 1)
+	if n == 1 {
+		rem := 0
+		i := len(a) - 1
+		while i >= 0 {
+			rem = rem * __LONG + a[i]
+			quo[i] = rem / b[0]
+			rem %= b[0]
+			i -= 1
+		}
+		return __LongRatio{quo: __long_trim(quo), rem: __long_of(rem)}
+	}
+	// With a high limb of at least half of what fits, a guess from two limbs is at most two too large.
+	scale := __LONG / (b[n - 1] + 1)
+	u := __long_times(a, scale, 0)
+	v := __long_times(b, scale, 0)
+	while len(u) <= len(a) { append(u, 0) }
+	j := len(a) - n
+	while j >= 0 {
+		top := u[j + n] * __LONG + u[j + n - 1]
+		q := top / v[n - 1]
+		r := top % v[n - 1]
+		while r < __LONG && (q >= __LONG || q * v[n - 2] > r * __LONG + u[j + n - 2]) {
+			q -= 1
+			r += v[n - 1]
+		}
+		if __long_take(u, v, j, q) {
+			// It was one too large after all.
+			q -= 1
+			carry := 0
+			for i in 0..n {
+				carry += u[i + j] + v[i]
+				u[i + j] = carry % __LONG
+				carry /= __LONG
+			}
+			u[j + n] = (u[j + n] + carry) % __LONG
+		}
+		quo[j] = q
+		j -= 1
+	}
+	return __LongRatio{quo: __long_trim(quo), rem: __long_divide(__long_trim(u), [scale]).quo}
+}
+
+// Takes v * q from u, from limb j on. Whether that was more than was there.
+fn __long_take(u, v []int, j, q int) bool {
+	borrow := 0
+	for i in 0..len(v) + 1 {
+		x := u[i + j] - borrow
+		if i < len(v) { x -= v[i] * q }
+		borrow = 0
+		if x < 0 {
+			borrow = (-x + __LONG - 1) / __LONG
+			x += borrow * __LONG
+		}
+		u[i + j] = x
+	}
+	return borrow > 0
+}

@@ -1,0 +1,63 @@
+// `xs = filter(xs, f)`: the elements that stay move together in the list that is there, when nobody else holds it.
+//
+// The assignment would free that list, if the count of its references is one, so nobody can see that it changes.
+// __filter_own (std/prelude_sort.lych) looks at the count, asks f about every element first, and moves none before
+// the last answer: a condition may read the list, and may stop halfway. It must not change anything, though, since a
+// new list would hold the elements as they were when f was asked. The functions that it reaches are followed as for a
+// `parallel for` (apart.lych), and what is not known to be right makes a new list, as before.
+
+import "../tree"
+
+// The condition of one place, and the argument that says that it changes nothing.
+struct Sift {
+	name str
+	quiet tree.TE
+}
+
+// The value e for the place t, by __filter_own if it is a `filter` of the same place.
+fn sift(c Ck, t, e tree.TE) tree.TE {
+	match e.k {
+		TeCall(name, args) {
+			if !starts_with(name, "filter[") || len(args) != 2 || !te_same_place(t, args[0]) || !has(c.gfuncs, "__filter_own") { return e }
+			f := ""
+			match args[1].k {
+				TeFuncRef(n) { f = n }
+				TeClosure(n, _, _) { f = n }
+				else { return e }
+			}
+			for p in c.pending {
+				if p.name != name { continue }
+				if !c.trusted[p.tmpl.file] { return e }
+				read_body(c, c.gfuncs["__filter_own"])
+				ptys := p.ptys[..]
+				append(ptys, tree.TY_BOOL)
+				known := [p.known[0] or "", p.known[1] or "", ""]
+				quiet := te_at(tree.TeBool(false), tree.TY_BOOL, e.pos)
+				append(c.sifts, Sift{name: f, quiet: quiet})
+				return te_call(instance(c, "__filter_own", p.tenv, ptys, p.ret, known, e.pos), [args[0], args[1], quiet], e.ty, e.pos)
+			}
+		}
+		else { }
+	}
+	return e
+}
+
+// The `filter` that a call of __filter_own stands for. It changes a list only when nobody else has it, which for a turn
+// of a `parallel for` includes that the turn made it: so nothing that others see changes.
+fn sift_plain(name str) ?str {
+	if !starts_with(name, "__filter_own[") || !ends_with(name, ", _)") { return none }
+	return "filter" + name[12..len(name) - 4] + ")"
+}
+
+fn sifted(c Ck, out tree.TProg) {
+	a := apart_new(c, out)
+	for s in c.sifts {
+		if i := a.index[s.name] { _effects(a, i) }
+	}
+	apart_follow(a)
+	for s in c.sifts {
+		i := a.index[s.name] or continue
+		known := _effects(a, i)
+		if known.bad == "" && known.changes == 0 && all(known.takes, x => x == 0) && !any(known.calls, x => x) { s.quiet.k = tree.TeBool(true) }
+	}
+}

@@ -1,0 +1,93 @@
+// `lychee can --since COMMIT`: what a change lets a program do that it could not do before.
+
+import "std/fs"
+import "../load"
+import "../paths"
+import "../powers"
+import "../syntax"
+
+fn _git(dir str, words []str, vars map[str]str) !str {
+	r := run(append(["git", "-c", "core.autocrlf=false"], words...), RunOptions{dir: dir, env: vars}) catch e { fail "--since needs git: ${e}" }
+	if r.code != 0 { fail trim(paths.lossy(r.err)) }
+	return trim(paths.lossy(r.out))
+}
+
+// The program as it is now against that of a commit: 0 when it can do nothing more, 1 when it can, 2 when that
+// cannot be told.
+fn can_since(o Args, path, commit str) int {
+	g := since(o, path, commit) catch e {
+		error(e)
+		return 2
+	}
+	for l in g.news { println(l) }
+	for l in g.named { println("// named only now, `${split(l, " ")[_kind_at(l)]} *` was there: ${l}") }
+	if len(g.news) > 0 { return 1 }
+	println("nothing that it could not do at ${commit}")
+	return 0
+}
+
+// Behind `allow` stands the kind, or the package first.
+fn _kind_at(line str) int {
+	if contains(split(load.LIMIT_KINDS, " "), split(line, " ")[1]) { return 1 }
+	return 2
+}
+
+fn since(o Args, path, commit str) !powers.Grown {
+	now := can_found(o, path) or fail "the program has errors"
+	at := paths.dir(replace(path, "\\", "/"))
+	if at == "" { at = "." }
+	r := _repository(at, commit)?
+	dir := make_temp_dir()?
+	why := ""
+	was := _at_commit(o, r, dir, r.below + paths.px_base(replace(path, "\\", "/")), false) catch e {
+		why = "${commit}: ${e}"
+		none
+	}
+	delete_tree(dir) catch e { }
+	if why != "" { fail why }
+	// A program that was not there could do nothing.
+	return powers.grown(was or powers.Found{names: [], roots: []}, now)
+}
+
+// Where git has the files of a directory, and a commit there.
+struct Repository {
+	top str
+	// from the top to the directory, with a / at the end, or ""
+	below str
+	id str
+}
+
+fn _repository(at, commit str) !Repository {
+	if commit == "" || starts_with(commit, "-") { fail "'${commit}' is no commit" }
+	top := _git(at, ["rev-parse", "--show-toplevel"], {})?
+	below := _git(at, ["rev-parse", "--show-prefix"], {})?
+	id := _git(top, ["rev-parse", "--verify", "--quiet", "${commit}^{commit}"], {}) catch e { fail "git has no commit ${commit} here (a shallow clone has only the last ones)" }
+	return Repository{top: top, below: below, id: id}
+}
+
+// Writes the files of a commit into a directory below `dir` and gives that; the repository and its index stay as
+// they are.
+fn _old_tree(r Repository, dir str) !str {
+	here := replace(full_path(dir)?, "\\", "/")
+	vars := {"GIT_INDEX_FILE": "${here}/index"}
+	_git(r.top, ["read-tree", r.id], vars)?
+	_git(r.top, ["checkout-index", "--all", "--quiet", "--prefix=${here}/tree/"], vars)?
+	return "${here}/tree"
+}
+
+fn _at_commit(o Args, r Repository, dir, file str, tests bool) !?powers.Found {
+	return _found_in(o, r, _old_tree(r, dir)?, file, tests)?
+}
+
+// What the program, or its tests, could do at the commit whose files are in `tree`. None when it had no such file.
+fn _found_in(o Args, r Repository, tree, file str, tests bool) !?powers.Found {
+	path := "${tree}/${file}"
+	if !file_exists(path) { return none }
+	root := load.find_root(paths.dir(path))
+	if root != "" && file_exists(path_join(root, "lychee.lock")) {
+		here := load.find_root(paths.dir(path_join(r.top, file)))
+		load.pk_locked(load.load_project(root)?, here, load.cache_dir())?
+	}
+	diags := []
+	return can_look(o, path, tests, diags) or fail "the program of that commit does not compile with this lychee: ${syntax.diag_text(diags[0])}"
+}

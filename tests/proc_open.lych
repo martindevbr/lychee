@@ -1,6 +1,7 @@
 // proc_open of std/proc: programs that are written to and read while they run.
 
 import "std/fs"
+import "std/json"
 import "std/proc"
 
 const MB = 1048576
@@ -78,6 +79,28 @@ fn child(a []str) ! {
 	if what == "leaves" {
 		start(me(["deaf", str(10 * LONG)]))?
 		println("left one")
+	}
+	// Leaves one that ends soon.
+	if what == "brief" { proc_start(me(["deaf", "50"]), RunOptions{detached: true})? }
+	// Starts many of these, several at a time.
+	if what == "many" {
+		done := make(chan int, 4)
+		for part in 0..4 { spawn(leave_many, n, done) }
+		good := 0
+		for part in 0..4 { good += recv(done, 4 * LONG)? }
+		println("${good} started")
+	}
+	// Starts one that leaves another one, says which, and ends when told.
+	if what == "between" {
+		c := proc_open(me(["parent"]), RunOptions{leaves: true, lines: true})?
+		println(recv(c.out, LONG)?)
+		proc_wait(c.proc, LONG)
+		flush()
+		read_line()
+	}
+	if what == "parent" {
+		p := proc_start(me(["deaf", str(10 * LONG)]), RunOptions{detached: true})?
+		println(json_encode(p))
 	}
 	if what == "marker" {
 		for i in 0..n { println(line_of(i)) }
@@ -275,6 +298,50 @@ test "what a program left running does not hold its output open" {
 	assert proc_wait(c.proc, LONG) == 0
 }
 
+test "what it leaves goes on, until this program ends" {
+	for how in ["lines", "pieces"] {
+		c := open(["leaves"], RunOptions{leaves: true, lines: how == "lines"})?
+		assert trim(all(c.out)?) == "left one"
+		assert proc_wait(c.proc, LONG) == 0 && proc_wait(Proc{id: c.proc.id, born: c.proc.born, state: c.proc.state}, 0) == 0
+		assert proc_use(c.proc).memory >= 0
+		// Stopped after its end, that ends what it left.
+		proc_stop(c.proc, 0)
+	}
+	c := open(["say", "a"], RunOptions{leaves: true})?
+	assert trim(all(c.out)?) == "a" && proc_wait(c.proc, LONG) == 0
+	// One in between ends by itself: then what the last one left ends too.
+	c = open(["between"], RunOptions{leaves: true, lines: true})?
+	left := json_decode[Proc](recv(c.out, LONG)?)?
+	assert proc_born(left.id) == left.born
+	send(c.input, "go\n")
+	assert proc_wait(c.proc, LONG) == 0
+	end := time_ms() + 10000
+	while proc_born(left.id) == left.born && time_ms() < end { sleep(10) }
+	assert proc_born(left.id) != left.born
+}
+
+// What has ended holds nothing of this program any more, so there is no limit for how many it starts.
+test "many that leave something running" {
+	n := 20
+	if checked() { n = 2 }
+	r := RunResult{}
+	if os_name() == "linux" { r = run("ulimit -n 60; exec \"${exe_path()}\" many ${n}")? } else { r = run(me(["many", str(n)]))? }
+	assert trim(r.out) == "${4 * n} started" && r.err == ""
+}
+
+fn leave_many(n int, done chan int) {
+	good := 0
+	for i in 0..n {
+		p := proc_start(me(["brief"]), RunOptions{leaves: true}) catch e {
+			eprintln(e)
+			break
+		}
+		if proc_wait(p, LONG) == 0 { good += 1 }
+		sleep(60)
+	}
+	send(done, good)
+}
+
 test "nobody holds the channels any more" {
 	make_dir("target") catch e { }
 	path := "target/proc open ${proc_id()}"
@@ -354,18 +421,21 @@ test "what cannot be" {
 	assert contains(error_of(run(me(["say"]), RunOptions{lines: true})) or "", "proc_open")
 }
 
-// Handles, on Linux where they can be counted, and threads.
+// The threads of this program, where the system says so in a file.
+fn tasks() int { return len(list_dir("/proc/self/task") or []) }
+
+// Handles, on Linux and macOS where they can be counted, and threads.
 test "nothing is left of hundreds" {
-	if os_name() != "linux" || checked() { return }
+	if os_name() == "windows" || checked() { return }
 	round()?
 	sleep(200)
-	before := len(list_dir("/proc/self/fd")?)
-	threads := len(list_dir("/proc/self/task")?)
+	before := len(list_dir("/dev/fd")?)
+	threads := tasks()
 	for i in 0..200 { round()? }
 	end := time_ms() + 10000
-	while (len(list_dir("/proc/self/fd")?) > before || len(list_dir("/proc/self/task")?) > threads) && time_ms() < end { sleep(20) }
-	assert len(list_dir("/proc/self/fd")?) <= before
-	assert len(list_dir("/proc/self/task")?) <= threads
+	while (len(list_dir("/dev/fd")?) > before || tasks() > threads) && time_ms() < end { sleep(20) }
+	assert len(list_dir("/dev/fd")?) <= before
+	assert tasks() <= threads
 }
 
 fn round() ! {

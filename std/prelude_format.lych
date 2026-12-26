@@ -66,7 +66,7 @@ fn fmt(x float, decimals int) str {
 }
 
 // The text of w / 10^d for w >= 0, with d decimals; a zero has no sign.
-fn __fixed(w int, d int, neg bool) str {
+fn __fixed(w, d int, neg bool) str {
 	n := max(__digits(w), d + 1)
 	if d > 0 { n += 1 }
 	if neg && w != 0 { n += 1 }
@@ -160,7 +160,7 @@ fn repeat(s str, n int) str {
 }
 
 // Puts the byte c into n bytes.
-fn __spread(d int, n int, c int) {
+fn __spread(d, n, c int) {
 	if n > 256 {
 		__fill(d, n, c)
 		return
@@ -178,7 +178,7 @@ fn __spread(d int, n int, c int) {
 	}
 }
 
-// Pads with spaces on the left up to width.
+// Pads with spaces on the left up to width; pad_left(s, width, "0") with another character.
 fn pad_left(s str, width int) str {
 	n := len(s)
 	if width <= n { return s }
@@ -188,7 +188,11 @@ fn pad_left(s str, width int) str {
 	return __take_str(r)
 }
 
-// Pads with spaces on the right up to width.
+fn __pad_left_with(s str, width int, fill str) str { return repeat(fill, width - len(s)) + s }
+
+fn __pad_right_with(s str, width int, fill str) str { return s + repeat(fill, width - len(s)) }
+
+// Pads with spaces on the right up to width; pad_right(s, width, ".") with another character.
 fn pad_right(s str, width int) str {
 	n := len(s)
 	if width <= n { return s }
@@ -253,7 +257,7 @@ fn __seen(s str, esc bool) str {
 
 // The message of a failed assertion that compares two texts: ": "a" == "b"". Texts that look
 // the same on a screen but are not are shown with escapes, so that the difference can be seen.
-fn __astr(a str, b str, op str) str {
+fn __astr(a, b, op str) str {
 	x := a
 	y := b
 	if a != b && __seen(a, false) == __seen(b, false) {
@@ -265,7 +269,7 @@ fn __astr(a str, b str, op str) str {
 
 // Whether n bytes are UTF-8: no overlong forms, no surrogates, nothing above U+10FFFF.
 // Everything in the library that has to know asks here.
-fn __utf8(p int, n int) bool {
+fn __utf8(p, n int) bool {
 	i := 0
 	while i < n {
 		// Eight bytes of ASCII at a time: the high bit of each is 0.

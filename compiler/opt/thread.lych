@@ -52,7 +52,7 @@ fn _tests(b ir.Block) bool {
 }
 
 // The operand that register v, as it is at the end of insts[..n], is a copy of.
-fn _origin(insts []ir.Inst, n int, v int) int {
+fn _origin(insts []ir.Inst, n, v int) int {
 	k := n - 1
 	while k >= 0 && ir.is_reg(v) {
 		i := insts[k]
@@ -67,7 +67,7 @@ fn _origin(insts []ir.Inst, n int, v int) int {
 
 // Whether the last instructions of p, on the way to b, settle that operand v is 0 (0) or not (1);
 // -1 when nobody knows.
-fn _known(f ir.Func, p int, b int, v int) int {
+fn _known(f ir.Func, p, b, v int) int {
 	insts := f.blocks[p].insts
 	n := len(insts) - 1
 	last := insts[n]
@@ -85,7 +85,7 @@ fn _known(f ir.Func, p int, b int, v int) int {
 }
 
 // True when register v is written once in insts[..n], and before anything there reads it.
-fn _one_value(insts []ir.Inst, n int, v int) bool {
+fn _one_value(insts []ir.Inst, n, v int) bool {
 	writes := 0
 	for k in 0..n {
 		if writes == 0 && reads(insts[k], v) { return false }
@@ -95,7 +95,7 @@ fn _one_value(insts []ir.Inst, n int, v int) bool {
 }
 
 // Leads the way from p to b past the test in b, when p settles it. True when it did.
-fn _skip(f ir.Func, paths Paths, p int, b int) bool {
+fn _skip(f ir.Func, paths Paths, p, b int) bool {
 	if p == b || f.blocks[b].depth > f.blocks[p].depth { return false }
 	tested := f.blocks[b].insts
 	last := tested[len(tested) - 1]
@@ -131,7 +131,7 @@ fn _skip(f ir.Func, paths Paths, p int, b int) bool {
 }
 
 // True when nothing from block b on reads what register v holds at its start.
-fn _unread(f ir.Func, b int, v int) bool {
+fn _unread(f ir.Func, b, v int) bool {
 	seen := make([]bool, len(f.blocks))
 	work := [b]
 	looked := 0

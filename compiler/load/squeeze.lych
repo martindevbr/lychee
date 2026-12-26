@@ -1,0 +1,137 @@
+// Makes the source of the standard library shorter inside the compiler, about half, and long again when something
+// reads it, which prepared.lych makes rare. Not std/compress: the first stage of a build has the one of
+// the release before, and both stages must write the same bytes.
+//
+// Behind the mark and the length come steps: how many bytes stand here as they are, those bytes, then how many to
+// repeat and from how far back. The last step has only the first part.
+
+const SQ_MARK = "\x01SQ1"
+const SQ_LEAST = 5
+const SQ_TRIES = 24
+
+fn _sq_num(out []byte, v int) {
+	while v >= 128 {
+		append(out, byte((v & 127) | 128))
+		v = v >> 7
+	}
+	append(out, byte(v))
+}
+
+fn _sq_word(s str, i int) int {
+	return (int(s[i]) | (int(s[i + 1]) << 8) | (int(s[i + 2]) << 16) | (int(s[i + 3]) << 24) | (int(s[i + 4]) << 32)) * 40503 % 65521
+}
+
+fn squeeze(s str) str {
+	n := len(s)
+	out := bytes(SQ_MARK)
+	_sq_num(out, n)
+	// The last place of each word of five bytes, and for each place the one before with the same.
+	newest := make([]int, 65521, -1)
+	before := make([]int, n, -1)
+	from := 0
+	i := 0
+	while i + SQ_LEAST <= n {
+		w := _sq_word(s, i)
+		best := 0
+		back := 0
+		at := newest[w]
+		for _ in 0..SQ_TRIES {
+			if at < 0 { break }
+			k := 0
+			while i + k < n && s[at + k] == s[i + k] { k += 1 }
+			if k > best {
+				best = k
+				back = i - at
+			}
+			at = before[at]
+		}
+		before[i] = newest[w]
+		newest[w] = i
+		if best < SQ_LEAST {
+			i += 1
+			continue
+		}
+		_sq_num(out, i - from)
+		push(out, s[from..i])
+		_sq_num(out, best)
+		_sq_num(out, back)
+		for k in i + 1..min(i + best, n - SQ_LEAST + 1) {
+			v := _sq_word(s, k)
+			before[k] = newest[v]
+			newest[v] = k
+		}
+		i += best
+		from = i
+	}
+	_sq_num(out, n - from)
+	push(out, s[from..n])
+	return str(out)
+}
+
+// The text that was squeezed, or s itself when it was not.
+fn unsqueezed(s str) str {
+	if !starts_with(s, SQ_MARK) { return s }
+	at := len(SQ_MARK)
+	n := 0
+	shift := 0
+	while s[at] >= 128 {
+		n = n | ((int(s[at]) & 127) << shift)
+		shift += 7
+		at += 1
+	}
+	n = n | (int(s[at]) << shift)
+	at += 1
+	out := make([]byte, n)
+	to := 0
+	while true {
+		// Bytes that stand here.
+		many := int(s[at])
+		at += 1
+		if many >= 128 {
+			many = many & 127
+			shift = 7
+			while s[at] >= 128 {
+				many = many | ((int(s[at]) & 127) << shift)
+				shift += 7
+				at += 1
+			}
+			many = many | (int(s[at]) << shift)
+			at += 1
+		}
+		for k in 0..many { out[to + k] = s[at + k] }
+		to += many
+		at += many
+		if at >= len(s) { break }
+		// Bytes that were there before: how many, and how far back.
+		many = int(s[at])
+		at += 1
+		if many >= 128 {
+			many = many & 127
+			shift = 7
+			while s[at] >= 128 {
+				many = many | ((int(s[at]) & 127) << shift)
+				shift += 7
+				at += 1
+			}
+			many = many | (int(s[at]) << shift)
+			at += 1
+		}
+		back := int(s[at])
+		at += 1
+		if back >= 128 {
+			back = back & 127
+			shift = 7
+			while s[at] >= 128 {
+				back = back | ((int(s[at]) & 127) << shift)
+				shift += 7
+				at += 1
+			}
+			back = back | (int(s[at]) << shift)
+			at += 1
+		}
+		from := to - back
+		for k in 0..many { out[to + k] = out[from + k] }
+		to += many
+	}
+	return str(out)
+}

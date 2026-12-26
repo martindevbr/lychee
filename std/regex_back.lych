@@ -1,0 +1,260 @@
+// Part of std/regex_full: the run that tries one path after the other and goes back.
+//
+// It counts its steps, and what it keeps for going back has a limit too, so a pattern made to explode ends with an
+// error: it neither hangs nor fills the memory. What it hands out counts as steps too, a byte as one. Only lookahead and lookbehind call it again, as deep as the pattern
+// nests them (__RX_MAX_DEPTH).
+
+import "std/regex"
+import "std/regex_letters"
+
+// Numbers in the stack: 32 MB.
+const __RX_STACK = 4000000
+
+// `stack` holds three numbers for each point to go back to: an instruction, a position, and the position that a loop
+// over single letters started from, or -1; or -1 - slot and what the slot held.
+struct RxBackRun {
+	re Regex
+	text str
+	slots []int
+	stack []int
+	steps int
+	most int
+}
+
+fn __rx_back_run(re Regex, text str, slots, steps int) RxBackRun {
+	return RxBackRun{re: re, text: text, slots: make([]int, slots, -1), most: min(steps, 1 << 60) + 100 * len(text)}
+}
+
+fn __rx_next(text str, at int) int {
+	if at < len(text) && text[at] >= 128 { return at + __rx_letter(text, at) >> 24 }
+	return at + 1
+}
+
+// The start of the letter that ends at `at`, which is above 0.
+fn __rx_before(text str, at int) int {
+	for back in 2..min(at, 4) + 1 {
+		if text[at - back + 1] & 0xC0 != 0x80 { break }
+		if text[at - back] >= 0xC0 && __rx_letter(text, at - back) >> 24 == back { return at - back }
+	}
+	return at - 1
+}
+
+fn __rx_too_much(r RxBackRun) str {
+	return "regex: more than ${r.most} steps for a text of ${len(r.text)} bytes: the pattern has too many ways to match, or its groups hold too much"
+}
+
+// Before work that is as long as `n` steps.
+fn __rx_spend(r RxBackRun, n int) ! {
+	r.steps += n
+	if r.steps > r.most { fail __rx_too_much(r) }
+}
+
+// Looks for a match from `from` on; its places are in `slots` then.
+fn __rx_back_find(r RxBackRun, from int) !bool {
+	re := r.re
+	text := r.text
+	n := len(text)
+	if from > n || (re.need != "" && find_from(text, re.need, from) < 0) { return false }
+	r.steps += len(r.slots)
+	for i in 0..len(r.slots) { r.slots[i] = -1 }
+	at := __rx_whole(text, from)
+	while at <= n {
+		if len(re.first) > 0 {
+			while at < n && !re.first[text[at]] { at = __rx_next(text, at) }
+			if at >= n { return false }
+		}
+		if __rx_back(r, 0, at, -1)? >= 0 {
+			r.stack = make([]int, 0)
+			return true
+		}
+		if re.anchored { return false }
+		at = __rx_next(text, at)
+	}
+	return false
+}
+
+fn __rx_back_match(r RxBackRun) !Match {
+	size := 8 * r.re.groups + r.slots[1] - r.slots[0]
+	for g in 1..r.re.groups + 1 { size += max(r.slots[2 * g + 1] - r.slots[2 * g], 0) }
+	__rx_spend(r, size)?
+	groups := make([]str, 0)
+	for g in 1..r.re.groups + 1 {
+		a := r.slots[2 * g]
+		b := r.slots[2 * g + 1]
+		if a >= 0 && b >= a { append(groups, r.text[a..b]) } else { append(groups, "") }
+	}
+	return Match{start: r.slots[0], end: r.slots[1], text: r.text[r.slots[0]..r.slots[1]], groups: groups}
+}
+
+fn __rx_keep(r RxBackRun, pc, at, from int) {
+	append(r.stack, pc)
+	append(r.stack, at)
+	append(r.stack, from)
+}
+
+// How many bytes the letter at `at` has, when the instruction takes it; 0 when it does not.
+fn __rx_takes(re Regex, pc int, text str, at int) int {
+	if at >= len(text) { return 0 }
+	c := int(text[at])
+	n := 1
+	if c >= 128 {
+		l := __rx_letter(text, at)
+		n = l >> 24
+		c = l & 0xFFFFFF
+	}
+	op := re.ops[pc]
+	x := re.xs[pc]
+	yes := c != x
+	if op == __RX_CHAR { yes = !yes } else if op == __RX_SET {
+		if c < 256 { yes = re.classes[x][c] } else { yes = __rx_in_class(re.ranges[x], c) }
+	}
+	if yes { return n }
+	return 0
+}
+
+// Runs from an instruction and a position on. The end of the match, which has to be `goal` unless that is -1; or -1,
+// with the stack and the slots as they were.
+fn __rx_back(r RxBackRun, pc, at, goal int) !int {
+	re := r.re
+	text := r.text
+	bottom := len(r.stack)
+	while true {
+		r.steps += 1
+		if r.steps > r.most { fail __rx_too_much(r) }
+		if len(r.stack) > __RX_STACK { fail "regex: too much to remember for a text of ${len(text)} bytes: the pattern has too many ways to match" }
+		op := re.ops[pc]
+		x := re.xs[pc]
+		ok := false
+		if op <= __RX_SET {
+			n := __rx_takes(re, pc, text, at)
+			ok = n > 0
+			at += n
+		} else if op == __RX_SPLIT {
+			if x == pc + 1 && re.ys[pc] == pc + 3 && re.ops[pc + 1] <= __RX_SET && re.ops[pc + 2] == __RX_JMP && re.xs[pc + 2] == pc {
+				// single letters, as many as there are: one point to go back to for all of them
+				from := at
+				while true {
+					n := __rx_takes(re, pc + 1, text, at)
+					if n == 0 { break }
+					at += n
+					r.steps += 1
+				}
+				if at > from { __rx_keep(r, pc + 3, at, from) }
+				pc += 3
+				continue
+			}
+			__rx_keep(r, re.ys[pc], at, -1)
+			pc = x
+			continue
+		} else if op == __RX_JMP {
+			pc = x
+			continue
+		} else if op == __RX_SAVE {
+			__rx_keep(r, -1 - x, r.slots[x], -1)
+			r.slots[x] = at
+			ok = true
+		} else if op == __RX_MATCH {
+			if goal < 0 || at == goal { return at }
+		} else if op == __RX_BOL {
+			ok = at == 0
+		} else if op == __RX_EOL {
+			ok = at == len(text)
+		} else if op == __RX_BOL_LINE {
+			ok = at == 0 || text[at - 1] == '\n'
+		} else if op == __RX_EOL_LINE {
+			ok = at == len(text) || text[at] == '\n'
+		} else if op == __RX_EDGE || op == __RX_NO_EDGE {
+			ok = __rx_edge(text, at) == (op == __RX_EDGE)
+		} else if op == __RX_MOVED {
+			ok = r.slots[x] != at
+		} else if op == __RX_BACK {
+			end := __rx_again(r, x, at, re.ys[pc] == 1)
+			ok = end >= 0
+			at = max(end, at)
+		} else if __rx_look(r, pc, at)? {
+			pc = x
+			continue
+		}
+		if ok {
+			pc += 1
+			continue
+		}
+		// Back to the last point where there was another way.
+		pc = -1
+		while pc < 0 {
+			if len(r.stack) == bottom { return -1 }
+			from := pop(r.stack)
+			at = pop(r.stack)
+			pc = pop(r.stack)
+			if pc < 0 {
+				r.slots[-1 - pc] = at
+			} else if from >= 0 {
+				at = max(from, __rx_before(text, at))
+				if at > from { __rx_keep(r, pc, at, from) }
+			}
+		}
+	}
+	return -1
+}
+
+// Whether what the lookahead or lookbehind at pc says is so. Its groups stay set, and are taken back with the rest.
+fn __rx_look(r RxBackRun, pc, at int) !bool {
+	kind := r.re.ys[pc] & 3
+	mark := len(r.stack)
+	end := -1
+	if kind & __RX_BEHIND == 0 {
+		end = __rx_back(r, pc + 1, at, -1)?
+	} else {
+		reach := r.re.ys[pc] >> 2 - 1
+		start := at
+		while true {
+			end = __rx_back(r, pc + 1, start, at)?
+			if end >= 0 || start == 0 || (reach >= 0 && at - start >= reach) { break }
+			start = __rx_before(r.text, start)
+		}
+	}
+	not := kind & __RX_NOT != 0
+	if end < 0 { return not }
+	kept := make([]int, 0)
+	r.steps += len(r.stack) - mark
+	while len(r.stack) > mark {
+		pop(r.stack)
+		was := pop(r.stack)
+		slot := pop(r.stack)
+		if slot >= 0 { continue }
+		if not { r.slots[-1 - slot] = was } else {
+			append(kept, was)
+			append(kept, slot)
+		}
+	}
+	while len(kept) > 0 {
+		slot := pop(kept)
+		__rx_keep(r, slot, pop(kept), -1)
+	}
+	return !not
+}
+
+// Where the text of group n ends when it stands at `at` again, or -1.
+fn __rx_again(r RxBackRun, n, at int, fold bool) int {
+	a := r.slots[2 * n]
+	b := r.slots[2 * n + 1]
+	if a < 0 || b < a { return -1 }
+	r.steps += (b - a) / 16
+	text := r.text
+	if !fold {
+		if at + b - a > len(text) || text[a..b] != text[at..at + b - a] { return -1 }
+		return at + b - a
+	}
+	while a < b {
+		r.steps += 1
+		if at >= len(text) { return -1 }
+		x := int(text[a])
+		y := int(text[at])
+		if x >= 128 { x = __rx_letter(text, a) & 0xFFFFFF }
+		if y >= 128 { y = __rx_letter(text, at) & 0xFFFFFF }
+		if x != y && !contains(__rx_cases(x), y) { return -1 }
+		a = __rx_next(text, a)
+		at = __rx_next(text, at)
+	}
+	return at
+}

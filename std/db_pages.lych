@@ -2,12 +2,12 @@
 
 // ---- bytes ----
 
-fn __db_w16(b int, v int) {
+fn __db_w16(b, v int) {
 	__stb(b, v & 255)
 	__stb(b + 1, (v >> 8) & 255)
 }
 
-fn __db_w32(b int, v int) {
+fn __db_w32(b, v int) {
 	__stb(b, v & 255)
 	__stb(b + 1, (v >> 8) & 255)
 	__stb(b + 2, (v >> 16) & 255)
@@ -23,14 +23,14 @@ fn __db_r32(b int) int {
 }
 
 // A new string with the n bytes at address p.
-fn __db_str(p int, n int) str {
+fn __db_str(p, n int) str {
 	r := __text(n)
 	__move(r + 24, p, n)
 	return __take_str(r)
 }
 
 // Compares the n bytes at a with the m bytes at b, like __strcmp.
-fn __db_cmp(a int, n int, b int, m int) int {
+fn __db_cmp(a, n, b, m int) int {
 	k := min(n, m)
 	i := 0
 	while i + 8 <= k {
@@ -52,7 +52,7 @@ fn __db_cmp(a int, n int, b int, m int) int {
 }
 
 // The order of two words that are not the same by the first byte that differs, the lowest one.
-fn __db_differ(x int, y int) int {
+fn __db_differ(x, y int) int {
 	d := x ^ y
 	k := __first_byte((((d & 9187201950435737471) + 9187201950435737471) | d) & -9187201950435737472) * 8
 	return ((x >> k) & 255) - ((y >> k) & 255)
@@ -71,7 +71,7 @@ fn __db_unbe64(s str, at int) int {
 }
 
 // Checksum of n bytes at p, n a multiple of 8, continuing from h.
-fn __db_sum(h int, p int, n int) int {
+fn __db_sum(h, p, n int) int {
 	i := 0
 	while i < n {
 		h = __wmul(h ^ __ld(p + i), 1099511628211)
@@ -109,7 +109,7 @@ fn __db_ins_str(xs []str, i int, v str) {
 	__st(b + i * 8, __addr(v))
 }
 
-fn __db_ins_int(xs []int, i int, v int) {
+fn __db_ins_int(xs []int, i, v int) {
 	append(xs, v)
 	b := __buf(__addr(xs))
 	j := len(xs) - 1
@@ -196,7 +196,7 @@ fn __db_frames_shrink(db Db) {
 }
 
 // After a commit: the new image of a page goes into its frame, if it has one.
-fn __db_frame_update(db Db, p int, image int) {
+fn __db_frame_update(db Db, p, image int) {
 	if p < len(db.fslot) {
 		s := db.fslot[p]
 		if s != 0 { __copy(__db_faddr(db, s - 1), image, 4096) }
@@ -205,7 +205,7 @@ fn __db_frame_update(db Db, p int, image int) {
 
 // ---- pages ----
 
-fn __db_leaf_cell(klen int, vlen int, ovf int) int {
+fn __db_leaf_cell(klen, vlen, ovf int) int {
 	if ovf != 0 { return 16 + klen }
 	return 8 + klen + vlen
 }
@@ -221,25 +221,25 @@ fn __db_node_size(n DbNode) int {
 	return s
 }
 
-fn __db_new_node(p int, kind int) DbNode {
+fn __db_new_node(p, kind int) DbNode {
 	return DbNode{page: p, kind: kind, keys: [], vals: [], ovf: [], kids: []}
 }
 
 // Checks that the n slots of the page at b, from offset first on, lie inside the page.
-fn __db_slots(db Db, b int, first int, n int) {
+fn __db_slots(db Db, b, first, n int) {
 	if first + n * 2 > 4096 { __db_die(db, "damaged page") }
 }
 
 // Offset of cell i of the page at b, checked to lie inside the page. __db_slots has checked
 // the slots.
-fn __db_cell(db Db, b int, first int, i int) int {
+fn __db_cell(db Db, b, first, i int) int {
 	off := __db_r16(b + first + i * 2)
 	if off < first || off + 6 > 4096 { __db_die(db, "damaged page") }
 	return off
 }
 
 // Decodes the page image at b, which is page p.
-fn __db_decode(db Db, p int, b int) DbNode {
+fn __db_decode(db Db, p, b int) DbNode {
 	kind := __ldb(b)
 	n := __db_new_node(p, kind)
 	count := __db_r16(b + 2)
@@ -397,7 +397,7 @@ fn __db_unpack(db Db, n DbNode) {
 }
 
 // Writes the image of the changed page p at address b. False when the page is not there.
-fn __db_image(db Db, p int, b int) bool {
+fn __db_image(db Db, p, b int) bool {
 	if p >= len(db.nodes) { return false }
 	if n := db.nodes[p] {
 		if n.image != "" { __copy(b, __buf(__addr(n.image)), 4096) } else { __db_encode(n, b) }

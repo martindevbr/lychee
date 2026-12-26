@@ -70,7 +70,7 @@ fn serial_open(name str, speed int) !Serial {
 	if h == -1 { fail "there is no port ${path}; ${__serial_have()}" }
 	if h == -2 { fail "${path} is in use by another program" }
 	if h == -3 { fail "no right to use ${path}: the user has to be in its group, often dialout (sudo usermod -aG dialout NAME, then log in again)" }
-	if h == -4 { fail "this system gives programs no serial ports: run the program on Windows or Linux" }
+	if h == -4 { fail "this system gives programs no serial ports: run the program on Windows, Linux or macOS" }
 	if h < 0 { fail "cannot open ${path} (error ${-h - 1000})" }
 	if !__port_set(h, speed, true, true) {
 		__port_close(h, false)
@@ -130,7 +130,7 @@ fn serial_has_lines(p Serial) bool {
 }
 
 // Turns the lines DTR and RTS on or off. Many boards have their reset at them.
-fn serial_lines(p Serial, dtr bool, rts bool) ! {
+fn serial_lines(p Serial, dtr, rts bool) ! {
 	__serial_use(p)?
 	if !p.wired { fail "the port ${p.name} has no lines DTR and RTS" }
 	if __fx != 0 { __outside() }

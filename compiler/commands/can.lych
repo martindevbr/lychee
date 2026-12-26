@@ -1,0 +1,124 @@
+// `lychee can`: what a program can do at all, and what each of its packages can, as lines for lychee.mod.
+
+import "std/fs"
+import "../check"
+import "../load"
+import "../paths"
+import "../powers"
+import "../syntax"
+import "../tree"
+
+fn can_command(o Args) int {
+	every := contains(o.rest, "--all")
+	rest := filter(o.rest, w => w != "--all")
+	commit := ""
+	for i, w in rest {
+		if w == "--since" && i + 1 < len(rest) {
+			commit = rest[i + 1]
+			rest = append(rest[..i], rest[i + 2..]...)
+			break
+		}
+	}
+	if len(rest) > 1 || contains(rest, "--since") {
+		error("can takes one file: lychee can [--since COMMIT] main.lych")
+		return 1
+	}
+	path := ""
+	if len(rest) == 1 { path = rest[0] } else {
+		path = _can_main() catch e {
+			error(e)
+			return 1
+		}
+	}
+	if commit != "" { return can_since(o, path, commit) }
+	f := can_found(o, path) or return 1
+	print(powers.text(f, every))
+	return 0
+}
+
+// What a program can do, or none after reporting its errors.
+fn can_found(o Args, path str) ?powers.Found {
+	diags := []
+	if f := can_look(o, path, false, diags) { return f }
+	lyc_report(diags, o.json)
+	return none
+}
+
+// What a program can do, or its tests; none with its errors in `into`.
+fn can_look(o Args, path str, tests bool, into []syntax.Diag) ?powers.Found {
+	kind := load.CHECK
+	if tests { kind = load.TEST }
+	mode := lyc_job(o, kind).mode
+	r := load.load(path, mode, std_or(o.std_at))
+	diags := r.diags
+	if len(diags) == 0 {
+		out := check.check(r.prog)
+		diags = out.diags
+		if load.needs_package(path, r.prog, diags) {
+			r = load.load(path, mode + load.PACKAGE, std_or(o.std_at))
+			diags = r.diags
+			if len(diags) == 0 {
+				out = check.check(r.prog)
+				diags = out.diags
+			}
+		}
+		if len(diags) == 0 { return powers.found(out.prog, load.packages_of(r.prog.files, ""), tests, !o.linux, o.deep) }
+	}
+	append(into, diags...)
+	return none
+}
+
+fn _can_path(root, name str) str {
+	if root == "." { return name }
+	return path_join(root, name)
+}
+
+// The file with `main` of the project here.
+fn _can_main() !str {
+	root := load.find_root(".")
+	if root == "" { fail "missing file: lychee can main.lych (without one it needs a lychee.mod here)" }
+	// Names from here, where that is the project itself.
+	if root == (full_path(".") or "") { root = "." }
+	if file_exists(_can_path(root, "main.lych")) { return _can_path(root, "main.lych") }
+	found := make([]str, 0)
+	for name in list_dir(root)? {
+		if !ends_with(name, ".lych") { continue }
+		text := read_file(_can_path(root, name)) or ""
+		if contains("\n" + text, "\nfn main()") { append(found, _can_path(root, name)) }
+	}
+	if len(found) != 1 { fail "which program? The project has ${len(found)} files with `main` beside lychee.mod: lychee can FILE" }
+	return found[0]
+}
+
+// ---- packages when they are added ----
+
+fn package_look() load.Look {
+	return load.Look{at: _package_can, more: powers.more}
+}
+
+// What all functions of a package can do, whoever calls them, in lines without `allow` and its path.
+fn _package_can(p load.Project, l load.Locked, cache str) ![]str {
+	dir := load.pk_dir(cache, l.path, l.commit)
+	files := make([]str, 0)
+	load.files_under(dir, "", files)?
+	kept := make(map[str]load.Parse)
+	all := make([]powers.Reach, 0)
+	unknown := make([]str, 0)
+	for f in files {
+		if !ends_with(lower(f), ".lych") || ends_with(lower(f), "_test.lych") || ends_with(lower(f), "_tests.lych") { continue }
+		path := path_join(dir, f)
+		seen := false
+		// Alone, or else as one of the files of its directory.
+		for more in [0, load.PACKAGE] {
+			r := load.load_for(path, load.CHECK + load.ALL + more, std(), p, cache, kept)
+			if len(r.diags) > 0 { continue }
+			out := check.check(r.prog)
+			if len(out.diags) > 0 { continue }
+			append(all, powers.of_files(out.prog, replace(dir, "\\", "/"), powers.generics(r.prog, out.prog))...)
+			seen = true
+			break
+		}
+		if !seen { append(unknown, "unknown ${replace(f, " ", "_")}  // it does not compile") }
+	}
+	return append(map(powers.lines("", powers.once(all), false), x => x[6..]), unknown...)
+}

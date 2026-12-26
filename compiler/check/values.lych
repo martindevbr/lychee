@@ -2,11 +2,11 @@
 
 import "../tree"
 
-fn te_at(k tree.Tk, ty int, pos int) tree.TE {
+fn te_at(k tree.Tk, ty, pos int) tree.TE {
 	return tree.TE{k: k, ty: ty, pos: pos}
 }
 
-fn te_int(v int, pos int) tree.TE {
+fn te_int(v, pos int) tree.TE {
 	return tree.TE{k: tree.TeInt(v), ty: tree.TY_INT, pos: pos}
 }
 
@@ -14,7 +14,7 @@ fn te_str(s str, pos int) tree.TE {
 	return tree.TE{k: tree.TeStr(s), ty: tree.TY_STR, pos: pos}
 }
 
-fn te_call(name str, args []tree.TE, ty int, pos int) tree.TE {
+fn te_call(name str, args []tree.TE, ty, pos int) tree.TE {
 	return tree.TE{k: tree.TeCall(name, args), ty: ty, pos: pos}
 }
 
@@ -24,7 +24,7 @@ fn te_bad() tree.TE {
 
 // A chain of joins becomes one call of up to seven parts, texts and ints: "${name}: ${n}" is
 // __cat3(4, name, ": ", n), where bit 2 says that part 2 is an int.
-fn te_concat(a tree.TE, b tree.TE, pos int) tree.TE {
+fn te_concat(a, b tree.TE, pos int) tree.TE {
 	parts := _parts(a)
 	if len(parts) > 6 { parts = [a] }
 	append(parts, b)
@@ -85,7 +85,7 @@ fn _int_of(e tree.TE) ?tree.TE {
 }
 
 // One join as its own call: println of several values and the messages of assertions.
-fn te_join(a tree.TE, b tree.TE, pos int) tree.TE {
+fn te_join(a, b tree.TE, pos int) tree.TE {
 	return te_call("__concat", [a, b], tree.TY_STR, pos)
 }
 
@@ -106,7 +106,8 @@ fn assignable(c Ck, from tree.TE, to int) bool {
 	f := from.ty
 	tt := c.tt
 	if f == to || f == tree.TY_ERR || to == tree.TY_ERR { return true }
-	if dyn_into(c, from, to) { return true }
+	if dyn_into(c, from, to) && from.ty == to { return true }
+	f = from.ty
 	// An unknown type was already reported; do not pile on.
 	if tree.tt_is_named(tt, to) && !has_type(c, tt.name[to]) { return true }
 	if f == tree.TY_BYTE && to == tree.TY_INT { return true }
@@ -135,7 +136,7 @@ fn assignable(c Ck, from tree.TE, to int) bool {
 fn called(e tree.TE) str {
 	match e.k {
 		TeCall(n, _) {
-			if starts_with(n, "__msort") || n == "__sort_by" { return "sort" }
+			if starts_with(n, "__msort") || starts_with(n, "__sort_key") || starts_with(n, "__sort_two") || n == "__sort_by" { return "sort" }
 			if n == "__map_del" { return "delete" }
 			if n == "__chan_send" { return "send" }
 			if n == "__chan_close" { return "close" }
@@ -178,6 +179,12 @@ fn mismatch(c Ck, e tree.TE, want int, what str) {
 		fix = "convert with `map(xs, x => float(x))`"
 	} else if tree.tt_is_list(tt, got) && tree.tt_is_list(tt, want) && tt.a[got] == tree.TY_FLOAT && tt.a[want] == tree.TY_INT {
 		fix = "convert with `map(xs, x => int(x))` (drops the fractions), or make the other list a `[]float`"
+	} else if got == tree.TY_FLOAT && is_number(c, want) {
+		fix = "`dec(x)` makes one of a float, by the digits that it prints; in `a + b` or `a * b` let one side be a Decimal"
+	} else if got == tree.TY_STR && is_number(c, want) {
+		fix = "convert with `dec_parse(s)?`, or write a literal without quotes"
+	} else if want == tree.TY_INT && is_number(c, got) {
+		fix = "`dec_units(x, 0)?` gives a whole number and fails when x has places; round first with `dec_round(x, 0, HalfUp)`"
 	} else if got == tree.TY_FLOAT && want == tree.TY_STR {
 		fix = to_text
 	} else if got == tree.TY_STR && want == tree.TY_FLOAT {
@@ -269,11 +276,12 @@ fn boxed(c Ck, e tree.TE, to int) tree.TE {
 // A value adapts to the type expected from it: an int becomes a float, also inside a list
 // literal, and a list of small int literals becomes a list of bytes.
 fn lit_to_float(c Ck, e tree.TE, to int) tree.TE {
-	if e.ty != to && dyn_into(c, e, to) { return e }
+	if e.ty != to && dyn_into(c, e, to) && e.ty == to { return e }
 	if tree.tt_is_opt(c.tt, to) {
 		t := c.tt.a[to]
 		if found := found_in(c, e, t) { return found }
 		if box_of(t) != "" { return boxed(c, e, to) }
+		if e.ty != t && is_number(c, t) { return to_number(c, e, t) }
 		if settle(c, e, t) { return e }
 		// `[]` where a ?[]T is expected.
 		if tree.tt_is_list(c.tt, t) && e.ty == tree.TY_EMPTY { return te_at(e.k, t, e.pos) }
@@ -287,6 +295,7 @@ fn lit_to_float(c Ck, e tree.TE, to int) tree.TE {
 		if e.ty == tree.TY_INT || e.ty == tree.TY_BYTE { return te_call("__i2f", [e], tree.TY_FLOAT, e.pos) }
 		return e
 	}
+	if e.ty != to && is_number(c, to) { return to_number(c, e, to) }
 	// `[1, 2]` where a []?int is expected.
 	if tree.tt_is_list(c.tt, to) && tree.tt_is_opt(c.tt, c.tt.a[to]) && e.ty != to {
 		match e.k {
@@ -299,7 +308,7 @@ fn lit_to_float(c Ck, e tree.TE, to int) tree.TE {
 		}
 		return e
 	}
-	if is_float_list(c.tt, to) {
+	if is_float_list(c.tt, to) || (tree.tt_is_list(c.tt, to) && e.ty != to && is_number(c, c.tt.a[to])) {
 		match e.k {
 			TeList(items) {
 				t := c.tt.a[to]
@@ -381,7 +390,7 @@ fn desc(c Ck, t int) str {
 
 // Layout of the structs and enums that a value of type t can contain, for the copies made
 // by `spawn` and `send`: "Name=S<type id>;T,T," or "Name=E<type id>;T,T,|T,|", one per line.
-// The code generator fills in the type ids.
+// The code generator fills in the type ids, and places for the names (lower/layouts.lych).
 fn copy_defs(c Ck, t int) str {
 	tt := c.tt
 	seen := make([]str, 0)
@@ -438,6 +447,7 @@ fn ck_to_str(c Ck, e tree.TE) tree.TE {
 	if t == tree.TY_FLOAT { return te_call("__ftoa", [e], tree.TY_STR, pos) }
 	if tree.tt_is_list(tt, t) && tt.a[t] == tree.TY_BYTE { return te_call("__bstr", [e], tree.TY_STR, pos) }
 	if tree.tt_is_list(tt, t) || tree.tt_is_map(tt, t) || tree.tt_is_opt(tt, t) || tree.tt_is_named(tt, t) || tree.tt_is_chan(tt, t) {
+		if holds_text(c, t) { return te_call(shown_fn(c, t), [e], tree.TY_STR, pos) }
 		// Any other value prints through a runtime walk guided by a type descriptor.
 		as := shown_as(c, t)
 		return te_call("__show", [e, te_str(as.desc, pos), te_int(0, pos), te_str(as.layouts, pos)], tree.TY_STR, pos)

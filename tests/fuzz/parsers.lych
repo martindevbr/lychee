@@ -184,7 +184,7 @@ fn without_null(j Json) Json {
 	}
 }
 
-enum WKind { WPlain WSized(int, str) WTree([]WKind) }
+enum WKind { WPlain, WSized(int, str), WTree([]WKind) }
 
 struct WRec {
 	id int
@@ -208,7 +208,7 @@ struct WApi {
 // Another version of WApi, whose values have to be turned.
 struct WOld { nums map[int]WOldKind  id float  new ?str  tags []str }
 
-enum WOldKind { WOldPlain Unknown }
+enum WOldKind { WOldPlain, Unknown }
 
 struct WOldApi { get fn(int) !WOld }
 
@@ -505,7 +505,7 @@ const ANSWERS = "HTTP/1.1 200 OK\r\nContent-Length: 5\r\nContent-Type: text/plai
 fn t_response(r Rnd) str {
 	s := mutate(r, pick(r, split(ANSWERS, "|")), ["\r\n", "\r\n\r\n", ": ", "Content-Length: 9\r\n", "Transfer-Encoding: chunked\r\n", "ffffffffffffff\r\n", "0\r\n", "HTTP/1.1 100 C\r\n\r\n", ";"])
 	fds := socket_with(s)
-	c := HttpConn{key: "k", net: __net_of("test", fds[0], 1000)}
+	c := HttpConn{net: __net_of("test", fds[0], 1000)}
 	res := __hc_response(c, pick(r, ["GET", "HEAD", "POST"]), "test") catch e { Response{} }
 	bad := ""
 	if len(res.body) > len(s) { bad = "a body longer than the answer" }
@@ -518,7 +518,7 @@ fn t_response(r Rnd) str {
 fn t_pieces(r Rnd) str {
 	s := mutate(r, pick(r, split(ANSWERS, "|")), ["\r\n", "\r\n\r\n", "Content-Length: 9\r\n", "Transfer-Encoding: chunked\r\n", "ffffffffffffff\r\n", "3\r\nabc\r\n", "0\r\n", ";"])
 	fds := socket_with(s)
-	c := HttpConn{key: "k", net: __net_of("test", fds[0], 1000)}
+	c := HttpConn{net: __net_of("test", fds[0], 1000)}
 	whole := "refused"
 	if error_of(__hc_head(c, "GET", "test")) == none {
 		all := __hc_body(c, "test") catch e { "\x00refused" }
@@ -526,7 +526,7 @@ fn t_pieces(r Rnd) str {
 	}
 	close_both(fds)
 	fds = socket_with(s)
-	d := HttpConn{key: "k", net: __net_of("test", fds[0], 1000)}
+	d := HttpConn{net: __net_of("test", fds[0], 1000)}
 	parts := "gave "
 	res := __hc_head(d, "GET", "test") catch e {
 		parts = "refused"
@@ -552,7 +552,7 @@ fn t_pieces(r Rnd) str {
 fn t_events(r Rnd) str {
 	body := mutate(r, "data: one\n\n: c\nevent: add\r\ndata: two\r\ndata:three\r\nid: 7\r\n\r\ndata\r\rdata: x\nretry: 5\n\n", ["\n", "\r", "\r\n", "\n\n", "data:", "data", ":", "id: \x00", "event:", "\xef\xbb\xbf"])
 	fds := socket_with("HTTP/1.1 200 OK\r\n\r\n" + body)
-	c := HttpConn{key: "k", net: __net_of("test", fds[0], 1000)}
+	c := HttpConn{net: __net_of("test", fds[0], 1000)}
 	__hc_head(c, "GET", "test") catch e { return "refused" }
 	c.net.link = __net_link(0)
 	// The buffer holds it all: handed out again in pieces of any size.
@@ -700,7 +700,7 @@ Pale
 
 // A row read straight into a struct is what the same row gives as JSON, and nothing is refused
 // that JSON takes.
-fn rows_agree[T](r Rnd, names []str, good []str, loose bool) str {
+fn rows_agree[T](r Rnd, names, good []str, loose bool) str {
 	text := make([]byte, 0)
 	push(text, "before")
 	cells := __row_names[T]()
@@ -1082,7 +1082,7 @@ fn db_files(dir str) ![]str {
 	return [whole, log]
 }
 
-fn put64(b []byte, at int, v int) {
+fn put64(b []byte, at, v int) {
 	__st(__buf(__addr(b)) + at, v)
 }
 
@@ -1299,7 +1299,7 @@ fn t_xlsx(r Rnd) str {
 }
 
 // n in `size` bytes, the highest first.
-fn be(n int, size int) str {
+fn be(n, size int) str {
 	b := make([]byte, 0)
 	for i in 0..size { append(b, byte((n >> (8 * (size - 1 - i))) & 255)) }
 	return str(b)

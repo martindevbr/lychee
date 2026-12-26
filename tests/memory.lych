@@ -336,7 +336,7 @@ struct Held {
 	count map[int]str
 }
 
-fn held(seed int, d int) Held {
+fn held(seed, d int) Held {
 	h := Held{name: repeat("${seed % 10}", seed % 700), sizes: [], more: [], count: make(map[int]str)}
 	for i in 0..seed % 40 { append(h.sizes, seed + i) }
 	for i in 0..seed % 9 { h.count[i * seed] = "${seed} ${i}" }
@@ -344,7 +344,7 @@ fn held(seed int, d int) Held {
 	return h
 }
 
-fn check_held(h Held, seed int, d int) int {
+fn check_held(h Held, seed, d int) int {
 	assert h.name == repeat("${seed % 10}", seed % 700) && len(h.sizes) == seed % 40
 	for i, x in h.sizes { assert x == seed + i }
 	for i in 0..seed % 9 { assert seed == 0 || h.count[i * seed] == "${seed} ${i}" }
@@ -469,4 +469,45 @@ test "a tree through lists is freed and its memory used again" {
 		assert sum_of(held) == part && 2 * sum_of(other) + 12 == want
 	}
 	assert live_objects() == before
+}
+
+struct Titled {
+	name ?str
+	next ?Titled
+}
+
+// The value given to these was read from a place that they change before they use it.
+fn renamed(text str, x Titled) str {
+	x.name = "another ${len(text)}"
+	return text + "!"
+}
+
+fn cut_off(rest, x Titled) str {
+	x.next = none
+	return rest.name or "?"
+}
+
+fn chained(x Titled) int {
+	next := x.next or return 1
+	return 1 + chained(next)
+}
+
+test "a value or a default keeps what it was read from as long as it is used" {
+	long := repeat("name ", 20)
+	x := Titled{name: long + "1", next: Titled{name: long + "2", next: Titled{}}}
+	assert renamed(x.name or "", x) == long + "1!"
+	assert renamed(x.name or "", x) == "another 101!"
+	assert renamed((x.next or x).name or "none", x) == long + "2!"
+	assert chained(x) == 3
+	kept := x.next or x
+	x.next = Titled{name: long + "3"}
+	assert kept.name == long + "2" && chained(kept) == 2
+	assert cut_off(x.next or x, x) == long + "3"
+	assert cut_off(x.next or x, x) == "another 101"
+	for _ in 0..2 {
+		text := x.name or break
+		x.name = none
+		assert text == "another 101"
+	}
+	assert x.name == none
 }

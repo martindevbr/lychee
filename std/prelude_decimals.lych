@@ -69,7 +69,7 @@ fn __dec_top(a []int) int {
 	return n
 }
 
-fn __dec_cmp(a []int, b []int) int {
+fn __dec_cmp(a, b []int) int {
 	na := __dec_top(a)
 	nb := __dec_top(b)
 	if na != nb {
@@ -88,7 +88,7 @@ fn __dec_cmp(a []int, b []int) int {
 }
 
 // The sign of a + b - c.
-fn __dec_cmp_sum(a []int, b []int, c []int) int {
+fn __dec_cmp_sum(a, b, c []int) int {
 	n := max(max(len(a), len(b)), len(c))
 	res := 0
 	carry := 0
@@ -110,7 +110,7 @@ fn __dec_cmp_sum(a []int, b []int, c []int) int {
 	return res
 }
 
-fn __dec_add(a []int, b []int) []int {
+fn __dec_add(a, b []int) []int {
 	out := []
 	carry := 0
 	i := 0
@@ -126,7 +126,7 @@ fn __dec_add(a []int, b []int) []int {
 }
 
 // a = a - b, for a >= b.
-fn __dec_sub(a []int, b []int) {
+fn __dec_sub(a, b []int) {
 	borrow := 0
 	for i in 0..len(a) {
 		t := a[i] - borrow
@@ -165,7 +165,7 @@ fn __dec_text(a []int, out []byte) {
 // The product is formed in 63 bits, r * 2^e. Nothing here rounds up, and `off` is the most that r
 // may be too small. If the whole stretch from r to r + off rounds to one float, that is the one.
 // With 10 bits below the last one of a float, that fails for some of a hundred numbers.
-fn __power_float(m int, exp int, more bool) float {
+fn __power_float(m, exp int, more bool) float {
 	if exp < -330 || exp > 310 { return -1.0 }
 	e := 0
 	r := m
@@ -231,7 +231,7 @@ fn __power_float(m int, exp int, more bool) float {
 // ---- the digits of a float by powers of ten ----
 
 // a * b / 2^63 for a and b below 2^63, rounded down.
-fn __high63(a int, b int) int {
+fn __high63(a, b int) int {
 	c := a >> 32
 	d := a & 0xFFFFFFFF
 	e := b >> 32
@@ -247,12 +247,12 @@ fn __high63(a int, b int) int {
 const __TENS = "\x00\x00\x00\x82\xdf\xe4\x0d\x47\x00\x00\x00\x00\x00\x00\x00\x00\xf7\xff\xff\xff\xff\xff\xff\xff\xad\xf0\x26\x62\x5f\xca\x4a\x73\x6c\x6a\x62\x1e\x9a\xaf\x0b\x53\x8c\xff\xff\xff\xff\xff\xff\xff\xce\x5a\xb8\x15\xd4\xd6\xe2\x4e\x00\x00\x00\x00\x00\x00\x08\x7c\x2c\x00\x00\x00\x00\x00\x00\x00\x5d\xca\x9c\xa2\x56\x8f\xd8\x67\xbc\x52\x60\x69\x3b\x86\xf7\x19\x57\xff\xff\xff\xff\xff\xff\xff\x6a\xd3\xe7\xff\xa4\x0f\x3c\x61\x7e\xc9\xda\x71\xdc\xda\x2f\x4f\x96\x00\x00\x00\x00\x00\x00\x00\xd2\xf4\x9c\xd2\x13\xf5\x3f\x54\x89\xd8\xec\xd1\x35\xe6\xc8\x4f\xed\xfe\xff\xff\xff\xff\xff\xff\x6f\xc6\x74\xc0\xe4\x23\xdd\x49\x4d\x40\xac\x0d\xdb\xcc\x9b\x71\x6b\x01\x00\x00\x00\x00\x00\x00\x50\x72\x5e\x32\x3e\x23\xe8\x6e\xf7\x76\x17\xb4\xfd\x2c\x1f\x2b\x18\xfe\xff\xff\xff\xff\xff\xff\x46\xef\xfc\xce\xfd\x75\x3f\x55\xad\xba\x3f\xe6\x06\xe4\x6e\x77\x14\x03\x00\x00\x00\x00\x00\x00\x9c\x0c\xbd\xb1\x92\xa1\x18\x60\xc2\xd4\xbe\x7f\x55\x44\xa4\x7e\x6f\xfc\xff\xff\xff\xff\xff\xff"
 
 // Word w of row i of that table.
-fn __ten_word(i int, w int) int {
+fn __ten_word(i, w int) int {
 	return __ld(__buf(__addr(__TENS)) + (i * 3 + w) * 8)
 }
 
 // t times (h + l / 2^63) * 2^q, where t has such a number too, stays in t. Some of the last bits are lost.
-fn __wide_times(t []int, ph int, pl int, pq int) {
+fn __wide_times(t []int, ph, pl, pq int) {
 	h := __high63(t[0], ph)
 	l := ((__wmul(t[0], ph) & 0x7FFFFFFFFFFFFFFF) >> 2) + (__high63(t[0], pl) >> 2) + (__high63(t[1], ph) >> 2)
 	h += l >> 61
@@ -274,7 +274,7 @@ fn __wide_times(t []int, ph int, pl int, pq int) {
 // x is taken times a power of ten that leaves 17 digits before the point: n and `part`, 40 bits
 // of what is behind it. Every number nearer to that than `gap`, half the distance to the next
 // float, reads back as x. That is less than 12, so it holds at most one multiple of 100.
-fn __float_near(f int, e int, digits []byte) int {
+fn __float_near(f, e int, digits []byte) int {
 	lead := (e + 52) * 1233 >> 12
 	for turn in 0..3 {
 		exp := 16 - lead

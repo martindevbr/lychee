@@ -69,12 +69,12 @@ fn without(h Head, names []str) []str {
 	return filter(h.lines, line => !contains(names, lower(line[..max(find(line, ":"), 0)])))
 }
 
-fn answer(c NetConn, status str, type str, body str) ! {
+fn answer(c NetConn, status, type, body str) ! {
 	net_write(c, "HTTP/1.1 ${status}\r\nContent-Type: ${type}\r\nContent-Length: ${len(body)}\r\nCache-Control: no-store\r\nConnection: close\r\n\r\n${body}")?
 }
 
 // The number after `name=` in the query of an address, or -1.
-fn number(path str, name str) int {
+fn number(path, name str) int {
 	at := find(path, "${name}=")
 	if at < 0 { return -1 }
 	return parse_int(split(path[at + len(name) + 1..], "&")[0]) or -1
@@ -124,7 +124,7 @@ fn body_size(h Head) int {
 }
 
 // Passes the bytes of a body on, chunks as they are.
-fn body(from NetConn, to NetConn, size int) ! {
+fn body(from, to NetConn, size int) ! {
 	if size >= 0 {
 		left := size
 		while left > 0 {
@@ -209,7 +209,7 @@ fn pass(c NetConn, h Head, words []str, port int, asks chan Ask) ! {
 }
 
 // The answer of the program goes to the browser.
-fn passed(c NetConn, to NetConn, asked Head, back Head, asks chan Ask) ! {
+fn passed(c, to NetConn, asked, back Head, asks chan Ask) ! {
 	words := split(back.first, " ")
 	if len(words) > 1 && words[1] == "101" {
 		net_write(c, "${back.first}\r\n${join(back.lines, "\r\n")}\r\n\r\n")?
@@ -242,7 +242,7 @@ fn script(version str) str {
 }
 
 // Everything up to the end, as it comes.
-fn rest(from NetConn, to NetConn) ! {
+fn rest(from, to NetConn) ! {
 	while true {
 		piece := net_read_some(from)?
 		if piece == "" { return }
@@ -251,7 +251,7 @@ fn rest(from NetConn, to NetConn) ! {
 }
 
 // The body without its chunks.
-fn plain(from NetConn, to NetConn, length str, size int) ! {
+fn plain(from, to NetConn, length str, size int) ! {
 	if size >= 0 {
 		if length == "" { rest(from, to)? } else { body(from, to, size)? }
 		return
@@ -265,7 +265,7 @@ fn plain(from NetConn, to NetConn, length str, size int) ! {
 }
 
 // A WebSocket: both sides at once.
-fn both(a NetConn, b NetConn) ! {
+fn both(a, b NetConn) ! {
 	while true {
 		quiet := true
 		if net_wait(a, 0)? {

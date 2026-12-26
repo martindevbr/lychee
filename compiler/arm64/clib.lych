@@ -14,6 +14,42 @@ const _BLOCK = 16
 const _DS = 0x1E624000
 const _SD = 0x1E22C000
 
+// How many bytes a type has in C, and so on the stack of macOS.
+fn ac_room(t int) int {
+	if t == tree.TY_BOOL || t == tree.TY_BYTE { return 1 }
+	if t == tree.TY_F32 || t == tree.TY_I32 { return 4 }
+	return 8
+}
+
+fn ac_small(t int) bool { return ac_room(t) < 8 }
+
+// Whether a function has an argument on the stack of which only its declaration in C says where it lies on macOS, or the one
+// after it: an `int`, which may have 32 or 64 bits there. Alone at the end it is right for both.
+fn ac_unclear(ptys []int) bool {
+	ints := 0
+	floats := 0
+	at := 0
+	open := false
+	for t in ptys {
+		if ac_is_float(t) && floats < 8 {
+			floats += 1
+			continue
+		}
+		if !ac_is_float(t) && ints < 8 {
+			ints += 1
+			continue
+		}
+		if open { return true }
+		if t == tree.TY_INT {
+			if at & 7 != 0 { return true }
+			open = true
+		}
+		room := ac_room(t)
+		at = ((at + room - 1) & (0 - room)) + room
+	}
+	return false
+}
+
 fn ac_is_float(t int) bool { return t == tree.TY_FLOAT || t == tree.TY_F32 }
 
 // mrs r, tpidr_el0
@@ -26,7 +62,7 @@ fn ac_narrow(a native.Asm, d int) { w(a, _DS | (d << 5) | d) }
 fn ac_widen(a native.Asm, d int) { w(a, _SD | (d << 5) | d) }
 
 // Register r gets the address of a place in the zeroed memory.
-fn ac_zeros(a native.Asm, r int, at int) {
+fn ac_zeros(a native.Asm, r, at int) {
 	native.data_ref(a, len(a.code), native.ZEROS + at)
 	address(a, r)
 }
@@ -37,7 +73,7 @@ fn ac_call(a native.Asm, f int) {
 	w(a, 0x94000000)
 }
 
-fn ac_label_address(a native.Asm, r int, l int) {
+fn ac_label_address(a native.Asm, r, l int) {
 	ref(a, l)
 	w(a, 0x10000000 | r)
 }
@@ -69,6 +105,34 @@ fn am_calls(g native.Gen) {
 	}
 }
 
+// d goes to a place `at` bytes above the stack pointer.
+fn _to_stack(a native.Asm, d, at int) {
+	if at & 7 == 0 {
+		am_mem(a, AS_D, d, AR_SP, at)
+		return
+	}
+	rri(a, AO_ADD, AR_S0, AR_SP, at)
+	am_mem(a, AS_D, d, AR_S0, 0)
+}
+
+// d gets what lies `at` bytes above the stack pointer.
+fn ac_from_stack(a native.Asm, d, at int) {
+	if at & 7 == 0 {
+		am_mem(a, AL_X, d, AR_SP, at)
+		return
+	}
+	rri(a, AO_ADD, AR_S0, AR_SP, at)
+	am_mem(a, AL_X, d, AR_S0, 0)
+}
+
+// Register r gets the address in slot `slot` of the table of imports.
+fn _import(a native.Asm, r, slot int) {
+	append(a.iat_at, len(a.code))
+	append(a.iat_to, slot)
+	address(a, r)
+	am_mem(a, AL_X, r, r, 0)
+}
+
 fn ac_c_call(g native.Gen, f tree.TFunc, slot int) native.Asm {
 	a := native.asm()
 	n := len(f.ptys)
@@ -85,11 +149,15 @@ fn ac_c_call(g native.Gen, f tree.TFunc, slot int) native.Asm {
 			append(to, ints)
 			ints += 1
 		} else {
+			// In bytes. Apple gives each argument there only the room that it needs.
+			room := 8
+			if g.p.mac { room = ac_room(t) }
+			out = (out + room - 1) & (0 - room)
 			append(to, -1 - out)
-			out += 1
+			out += room
 		}
 	}
-	came := 8 * out
+	came := (out + 7) & -8
 	frame := (came + 8 * min(n, 8) + 8 + 15) & -16
 	// The first store reaches the lowest word, with the stack pointer and x30 still as they came: a stack that is full
 	// shows there.
@@ -116,10 +184,13 @@ fn ac_c_call(g native.Gen, f tree.TFunc, slot int) native.Asm {
 		if to[k] >= 100 { d = to[k] - 100 }
 		am_mem(a, AL_D, d, AR_SP, from)
 		if t == tree.TY_F32 { ac_narrow(a, d) }
-		if to[k] < 0 { am_mem(a, AS_D, d, AR_SP, 8 * (-1 - to[k])) }
+		// From below upwards, so that an argument of 4 bytes or 1 may be written with 8.
+		if to[k] < 0 { _to_stack(a, d, -1 - to[k]) }
 	}
-	ac_zeros(a, AR_S0, g.out.slots + 8 * slot)
-	am_mem(a, AL_X, AR_S0, AR_S0, 0)
+	if g.p.mac { _import(a, AR_S0, slot) } else {
+		ac_zeros(a, AR_S0, g.out.slots + 8 * slot)
+		am_mem(a, AL_X, AR_S0, AR_S0, 0)
+	}
 	ac_blr(a, AR_S0)
 	if f.ret == tree.TY_F32 { ac_widen(a, 0) }
 	if ac_is_float(f.ret) { fmov_xd(a, 0, 0) }
@@ -147,9 +218,18 @@ fn am_ways(g native.Gen) {
 	}
 }
 
+// x9 has the address of the globals of this thread, or 0.
+fn _mine(a native.Asm, grec, prev, stray int) {
+	cbz(a, 9, false, false, stray)
+	mov(a, AR_GLOBALS, 9)
+	am_mem(a, AL_X, 9, AR_GLOBALS, grec)
+	am_mem(a, AS_X, 9, AR_SP, prev)
+	am_mem(a, AS_X, AR_ZR, AR_GLOBALS, grec)
+}
+
 // As x64.sysv_way: a thread that the program did not start has no globals, and ends it; no recover point beyond the
-// frames of C is in reach.
-fn ac_way(g native.Gen, f int, wide int) native.Asm {
+// frames of C is in reach. On macOS the globals are behind a key of pthread, so the arguments are put away first.
+fn ac_way(g native.Gen, f, wide int) native.Asm {
 	a := native.asm()
 	fun := g.p.cx.prog.funcs[f]
 	n := len(fun.ptys)
@@ -161,13 +241,11 @@ fn ac_way(g native.Gen, f int, wide int) native.Asm {
 	frame := (prev + 24 + 15) & -16
 	rri(a, AO_SUB, AR_SP, AR_SP, frame)
 	am_pair(a, AP_STORE, AR_GLOBALS, AR_LR, AR_SP, frame - 16)
-	ac_thread(a, 9)
-	am_mem(a, AL_X, 9, 9, _BLOCK)
-	cbz(a, 9, false, false, stray)
-	mov(a, AR_GLOBALS, 9)
-	am_mem(a, AL_X, 9, AR_GLOBALS, grec)
-	am_mem(a, AS_X, 9, AR_SP, prev)
-	am_mem(a, AS_X, AR_ZR, AR_GLOBALS, grec)
+	if !g.p.mac {
+		ac_thread(a, 9)
+		am_mem(a, AL_X, 9, 9, _BLOCK)
+		_mine(a, grec, prev, stray)
+	}
 	ints := 0
 	floats := 0
 	stack := 0
@@ -180,10 +258,20 @@ fn ac_way(g native.Gen, f int, wide int) native.Asm {
 			am_mem(a, AS_X, ints, AR_SP, at)
 			ints += 1
 		} else {
-			am_mem(a, AL_X, 9, AR_SP, frame + 8 * stack)
+			small := g.p.mac && wide >> k & 1 != 0
+			if !small { stack = (stack + 7) & -8 }
+			ac_from_stack(a, 9, frame + stack)
 			am_mem(a, AS_X, 9, AR_SP, at)
-			stack += 1
+			if small { stack += 4 } else { stack += 8 }
 		}
+	}
+	if g.p.mac {
+		ac_call(a, g.p.cx.index["__stop_word"])
+		am_mem(a, AL_X, 0, 0, 16)
+		_import(a, 9, g.slot_of[g.p.cx.index["__c_key_get"]])
+		ac_blr(a, 9)
+		mov(a, 9, 0)
+		_mine(a, grec, prev, stray)
 	}
 	for k in 0..n {
 		at := words + 8 * k

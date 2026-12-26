@@ -83,16 +83,16 @@ fn home(e Emit, v int) int {
 	return e.loc[v]
 }
 
-fn rv_op(e Emit, op int, d int, a int, b int, imm int) {
+fn rv_op(e Emit, op, d, a, b, imm int) {
 	put(e.out, op, d, a, b, imm)
 }
 
-fn fix(e Emit, kind int, to int, reg int) {
+fn fix(e Emit, kind, to, reg int) {
 	append(e.fixes, Fix{at: len(e.out), kind: kind, to: to, reg: reg})
 	append(e.fix_after, len(e.jumps))
 }
 
-fn jump_to(e Emit, op int, a int, b int, label int) {
+fn jump_to(e Emit, op, a, b, label int) {
 	append(e.jumps, Jump{at: len(e.out), op: op, a: a, b: b, label: label, size: 2})
 }
 
@@ -102,7 +102,7 @@ fn slot_at(e Emit, home int) int {
 	return 4 * (max(e.al.extra, 0) + home - SLOT)
 }
 
-fn load_frame(e Emit, r int, off int) {
+fn load_frame(e Emit, r, off int) {
 	if fits(off) {
 		rv_op(e, LW, r, 2, 0, off)
 		return
@@ -112,7 +112,7 @@ fn load_frame(e Emit, r int, off int) {
 	rv_op(e, LW, r, r, 0, 0)
 }
 
-fn store_frame(e Emit, r int, off int) {
+fn store_frame(e Emit, r, off int) {
 	if fits(off) {
 		rv_op(e, SW, 0, 2, r, off)
 		return
@@ -127,7 +127,7 @@ fn fits(v int) bool {
 }
 
 // The register that holds v, which may first come from the frame into scratch.
-fn rv_in(e Emit, v int, scratch int) int {
+fn rv_in(e Emit, v, scratch int) int {
 	h := home(e, v)
 	if h < 32 { return h }
 	load_frame(e, scratch, slot_at(e, h))
@@ -201,7 +201,7 @@ fn epilogue(e Emit) {
 // ---- moves ----
 
 // Moves between registers as if all at once.
-fn shuffle(e Emit, dst []int, src []int) {
+fn shuffle(e Emit, dst, src []int) {
 	while len(dst) > 0 {
 		done := false
 		for k in 0..len(dst) {

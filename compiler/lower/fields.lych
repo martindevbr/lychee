@@ -10,11 +10,17 @@
 // another thread. A struct whose address the library takes, or that comes from anywhere but the
 // program text, is left alone. LYCHEE_OPT=parts turns this off.
 //
+// What stands behind a condition on such a field goes, also where a function asks for it, as __db_is_wide of std/db
+// does; a call goes only if the function does nothing else. Then fewer functions are reached, which may have been the only ones to set another field: so it goes round
+// again, a few times at most.
+//
 // LYCHEE_OPT=fields checks it: every read stays, and stops the program when the field has another
 // value (unset). LYCHEE_OPT=fields,fields:Name#2 also takes field 2 of the struct Name for
 // unset, right or wrong, to show that the check finds that. tests/tools/unset_fields.py uses both.
 
 import "../tree"
+
+const _ROUNDS = 4
 
 struct Fields {
 	cx Cx
@@ -79,7 +85,7 @@ fn _empty(e tree.TE) bool {
 	}
 }
 
-fn _give(x Fields, n int, field int, v tree.TE) {
+fn _give(x Fields, n, field int, v tree.TE) {
 	if n < 0 || _empty(v) { return }
 	match v.k {
 		TeField(o, _, f) {
@@ -178,7 +184,10 @@ fn _replace(x Fields, e tree.TE) {
 			if at != x.planted && (x.open[n] || x.given[at]) { return }
 			tt := x.cx.prog.types
 			if x.check {
-				if e.ty == tree.TY_STR || e.ty == tree.TY_INT || e.ty == tree.TY_BOOL || tree.tt_is_opt(tt, e.ty) { e.k = tree.TeField(o, UNSET, f) }
+				if e.ty == tree.TY_STR || e.ty == tree.TY_INT || e.ty == tree.TY_BOOL || tree.tt_is_opt(tt, e.ty) {
+					e.k = tree.TeField(o, UNSET, f)
+					x.changed = true
+				}
 				return
 			}
 			if e.ty == tree.TY_STR { e.k = tree.TeStr("") } else if e.ty == tree.TY_INT { e.k = tree.TeInt(0) } else if e.ty == tree.TY_BOOL { e.k = tree.TeBool(false) } else if tree.tt_is_opt(tt, e.ty) { e.k = tree.TeNone } else { return }
@@ -210,10 +219,19 @@ fn _fold(x Fields, e tree.TE) {
 	}
 }
 
-// Replaces the reads in the functions that are marked in `live`.
-fn fields(cx Cx, live []bool) {
+// Replaces the reads in the functions that the program reaches.
+fn fields(cx Cx) {
 	if !on() { return }
+	for _ in 0.._ROUNDS {
+		if !_round(cx, reachable(cx)) { return }
+	}
+}
+
+// True when something went that may have set other fields.
+fn _round(cx Cx, live []bool) bool {
 	x := _fields_new(cx)
+	h := Here{name: system_name(cx), keyed: cx.prog.keyed, sure: {}, check: x.check}
+	sure := []
 	for i, f in cx.prog.funcs {
 		if live[i] { tree.walk(x, f.body, _gives_stmt, _gives_expr) }
 	}
@@ -224,6 +242,33 @@ fn fields(cx Cx, live []bool) {
 		if x.changed {
 			tree.walk(x, f.body, (c, s) => { }, _fold)
 			cx.named[i] = none
+			if v := _always(h, f) {
+				h.sure[f.name] = v
+				append(sure, i)
+			}
 		}
+	}
+	for i, f in cx.prog.funcs {
+		if !live[i] { continue }
+		if names := cx.named[i] {
+			if !any(sure, s => contains(names, s)) { continue }
+		}
+		settle(h, f.body)
+		cx.named[i] = none
+	}
+	return h.dropped
+}
+
+// What a function gives that only returns a condition which is known.
+fn _always(h Here, f tree.TFunc) ?bool {
+	if f.ret != tree.TY_BOOL || f.fallible || len(f.body) != 1 { return none }
+	match f.body[0].k {
+		TsReturn(r) {
+			e := r or return none
+			// The call goes with the answer, so what else the condition does must be nothing.
+			if !_silent(h, e) { return none }
+			return _known(h, e)
+		}
+		else { return none }
 	}
 }

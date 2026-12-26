@@ -28,13 +28,13 @@ fn __pin_check(pin int) {
 
 // Function 1 of a pad is the pin itself; bit 9 lets it read, bit 8 pulls it up, bits 10 and 11
 // are the strength.
-fn __pin_pad(pin int, bits int) {
+fn __pin_pad(pin, bits int) {
 	reg_write(__board_pad(pin), (1 << 12) | (2 << 10) | bits)
 }
 
 // Writes the bit of a pin to a register of pins 0 to 31, or to the one of the pins from 32 on,
 // 12 bytes after it.
-fn __pin_bit(reg int, pin int) {
+fn __pin_bit(reg, pin int) {
 	reg_write(__GPIO + reg + (pin >> 5) * 12, 1 << (pin & 31))
 }
 
@@ -68,7 +68,7 @@ fn pin_get(pin int) bool {
 // Colours of a light of the kind WS2812 at a pin, each 0 to 255: what many boards have as their
 // "RGB LED", often at pin 48 or 38 of an ESP32-S3 and pin 8 of an ESP32-C3. A bit is a pulse of
 // 0.35 or 0.75 microseconds in a step of 1.25, timed by counting cycles.
-fn rgb_led(pin int, red int, green int, blue int) {
+fn rgb_led(pin, red, green, blue int) {
 	pin_set(pin, false)
 	pin_out(pin)
 	whole := __board_span(200)
@@ -117,7 +117,7 @@ fn reg_read(addr int) int {
 }
 
 // Writes the low 32 bits of v to a register, once, in the order written.
-fn reg_write(addr int, v int) {
+fn reg_write(addr, v int) {
 	__reg_set(addr, v)
 }
 
@@ -152,7 +152,7 @@ fn __cleanup_chip() {
 	__event_sweep()
 }
 
-fn __event_add(kind int, id int, edge int, f fn()) int {
+fn __event_add(kind, id, edge int, f fn()) int {
 	if __has_threads() { __thr_main("a handler") }
 	__event_hold(true, (_a int, _b int) => __event_due())
 	run := (_a int, _b int) => {
@@ -185,7 +185,7 @@ fn __event_hold(step bool, f fn(int, int) int) int {
 }
 
 // Marks the handlers of a timer, of a pin, or with the kind 0 all; __event_sweep takes them out when none runs.
-fn __event_drop(kind int, id int) {
+fn __event_drop(kind, id int) {
 	e := __events
 	while e != 0 {
 		time := __ld(e + 8) == __ON_TIME
@@ -291,7 +291,7 @@ fn after(ms int, f fn()) int {
 	return __event_timer(max(ms, 0), 0, f)
 }
 
-fn __event_timer(ms int, step int, f fn()) int {
+fn __event_timer(ms, step int, f fn()) int {
 	__event_last += 1
 	e := __event_add(__ON_TIME, __event_last, 0, f)
 	__st(e + 40, __timer_ticks() + ms * 16000)
@@ -348,7 +348,7 @@ fn __event_due() int {
 }
 
 // Takes the oldest edge out of the block and runs what waits for it.
-fn __event_edge(block int, taken int) int {
+fn __event_edge(block, taken int) int {
 	at := block + 64 + (taken & 31) * 32
 	low := __reg_get(at)
 	low_level := __reg_get(at + 4)

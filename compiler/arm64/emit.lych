@@ -41,6 +41,9 @@ struct Emit {
 	idx int
 	scaled bool
 	off int
+	// the sum of two registers that AR_S0 has: the instruction that made it, or 0, and where the code went on
+	sum int
+	sum_at int
 	// a set of register writes to perform at once
 	to []int
 	from_kind []int
@@ -80,7 +83,7 @@ fn where(e Emit, v int) {
 }
 
 // A load or store at an offset from the stack pointer, of any size.
-fn frame_mem(e Emit, op int, t int, off int) {
+fn frame_mem(e Emit, op, t, off int) {
 	if fits(op, off) {
 		am_mem(e.a, op, t, AR_SP, off)
 		return
@@ -89,7 +92,7 @@ fn frame_mem(e Emit, op int, t int, off int) {
 	am_mem(e.a, op, t, AR_S1, 0)
 }
 
-fn fetch(e Emit, r int, kind int, val int) {
+fn fetch(e Emit, r, kind, val int) {
 	if kind == native.XS_REG {
 		mov(e.a, r, val)
 	} else if kind == native.XS_SLOT {
@@ -101,13 +104,13 @@ fn fetch(e Emit, r int, kind int, val int) {
 	}
 }
 
-fn into(e Emit, r int, v int) {
+fn into(e Emit, r, v int) {
 	where(e, v)
 	fetch(e, r, e.kind, e.val)
 }
 
 // A register holding the operand: its home, or the scratch register after loading it.
-fn src(e Emit, v int, scratch int) int {
+fn src(e Emit, v, scratch int) int {
 	r := reg_of(e, v)
 	if r >= 0 { return r }
 	if ir.is_reg(v) && e.al.loc[ir.num(v)] < 0 { return scratch }
@@ -116,13 +119,13 @@ fn src(e Emit, v int, scratch int) int {
 }
 
 // The same for instructions where register 31 is zero.
-fn src_z(e Emit, v int, scratch int) int {
+fn src_z(e Emit, v, scratch int) int {
 	if v == 0 { return AR_ZR }
 	return src(e, v, scratch)
 }
 
 // A float register holding the operand: its home, or the scratch register given.
-fn src_x(e Emit, v int, scratch int) int {
+fn src_x(e Emit, v, scratch int) int {
 	where(e, v)
 	if e.kind == native.XS_XMM { return e.val }
 	if e.kind == native.XS_REG {
@@ -139,14 +142,14 @@ fn src_x(e Emit, v int, scratch int) int {
 }
 
 // The register a result is computed in: its home, or the scratch register.
-fn dreg(e Emit, d int, scratch int) int {
+fn dreg(e Emit, d, scratch int) int {
 	l := e.al.loc[d]
 	if l >= 0 && l < AR_FLOAT { return l }
 	return scratch
 }
 
 // Stores a result computed in r when its home is another.
-fn fin(e Emit, d int, r int) {
+fn fin(e Emit, d, r int) {
 	l := e.al.loc[d]
 	if l < 0 { return }
 	if l < AR_FLOAT {
@@ -164,7 +167,7 @@ fn dreg_x(e Emit, d int) int {
 	return AR_FS0
 }
 
-fn fin_x(e Emit, d int, x int) {
+fn fin_x(e Emit, d, x int) {
 	l := e.al.loc[d]
 	if l < 0 { return }
 	if l < AR_FLOAT {
@@ -178,12 +181,12 @@ fn fin_x(e Emit, d int, x int) {
 
 // ---- register writes at once ----
 
-fn move(e Emit, r int, v int) {
+fn move(e Emit, r, v int) {
 	where(e, v)
 	move_from(e, r, e.kind, e.val)
 }
 
-fn move_from(e Emit, r int, kind int, val int) {
+fn move_from(e Emit, r, kind, val int) {
 	if kind == native.XS_REG && val == r { return }
 	append(e.to, r)
 	append(e.from_kind, kind)
@@ -244,7 +247,14 @@ fn ae_mem(e Emit, m ir.Inst, op int) {
 			e.idx = idx
 			e.scaled = shift != 0
 		} else {
-			rrr(e.a, AO_ADD, AR_S0, base, idx, shift)
+			if fits(op, off) && base != AR_S0 && idx != AR_S1 {
+				add := AO_ADD | (idx << 16) | (shift << 10) | (base << 5) | AR_S0
+				if e.sum != add || !_still(e, base, idx) {
+					w(e.a, add)
+					e.sum = add
+					e.sum_at = len(e.a.code)
+				}
+			} else { rrr(e.a, AO_ADD, AR_S0, base, idx, shift) }
 			base = AR_S0
 			if !fits(op, off) {
 				add_off(e.a, AR_S0, AR_S0, off, AR_S1)
@@ -256,13 +266,37 @@ fn ae_mem(e Emit, m ir.Inst, op int) {
 	e.off = off
 }
 
+// Whether AR_S0 still has the sum of x and y, as all instructions since then are of a few kinds and write none of the
+// three, and no jump arrives among them: a block starts there, or code that stands apart comes back.
+fn _still(e Emit, x, y int) bool {
+	at := e.sum_at
+	if len(e.a.code) - at > 256 { return false }
+	for l in e.blocks[0]..len(e.a.labels) {
+		if e.a.labels[l] >= at { return false }
+	}
+	while at < len(e.a.code) {
+		i := word(e.a.code, at)
+		at += 4
+		// b.cond
+		if i & 0xFF000010 == 0x54000000 { continue }
+		kind := i & 0x1F000000
+		// Sums, logic, products; a constant; a load or store with a distance or a second register.
+		plain := kind == 0x0B000000 || kind == 0x0A000000 || kind == 0x11000000 || kind == 0x1B000000 || i & 0x1F800000 == 0x12800000
+		near := i & 0x3B000000 == 0x39000000 || i & 0x3B200C00 == 0x38000000 || i & 0x3B200C00 == 0x38200800
+		if !plain && !near { return false }
+		d := i & 31
+		if d == AR_S0 || d == x || d == y { return false }
+	}
+	return true
+}
+
 // The load or store of register t at the place of ae_mem.
-fn access(e Emit, op int, t int) {
+fn access(e Emit, op, t int) {
 	if e.idx >= 0 { mem_x(e.a, op, t, e.base, e.idx, e.scaled) } else { am_mem(e.a, op, t, e.base, e.off) }
 }
 
 // Compares two operands, leaving the flags.
-fn ae_cmp(e Emit, a int, b int) {
+fn ae_cmp(e Emit, a, b int) {
 	n := src(e, a, AR_S0)
 	if !ir.is_reg(b) && imm12(b) {
 		rri(e.a, AO_SUBS, AR_ZR, n, b)
@@ -274,7 +308,7 @@ fn ae_cmp(e Emit, a int, b int) {
 }
 
 // To the label when a cc b holds.
-fn branch(e Emit, cc int, a int, b int, l int) {
+fn branch(e Emit, cc, a, b, l int) {
 	far := e.reach == AR_FAR
 	if b == 0 && ir.is_reg(a) {
 		r := src(e, a, AR_S0)

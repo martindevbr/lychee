@@ -60,7 +60,7 @@ fn __tls_message(t TlsState, sock int) ![]byte {
 
 // The ClientHello, with the key pub for a group: X25519 at first, P-256 when the server asks for
 // it. more is an extension to repeat for a server, whole, or empty.
-fn __tls_hello(t TlsState, random []byte, sid []byte, pub []byte, more []byte) []byte {
+fn __tls_hello(t TlsState, random, sid, pub, more []byte) []byte {
 	host := t.host
 	group := t.group
 	b := []
@@ -136,7 +136,7 @@ fn __tls_extensions(t TlsState, m []byte, at int, allowed []int) ![]int {
 // The suite and the server's key for the group from a ServerHello; fails on anything else. sid
 // is the session id of the ClientHello, which the server repeats. From a HelloRetryRequest it
 // gives the extension to repeat (a cookie) or [], and t.group is the group that it asks for.
-fn __tls_server_hello(t TlsState, m []byte, sid []byte) ![]byte {
+fn __tls_server_hello(t TlsState, m, sid []byte) ![]byte {
 	bad := "the server sent an invalid message"
 	if m[0] != 2 { __tls_bad(t, 10, bad)? }
 	if len(m) < 42 { __tls_bad(t, 50, bad)? }
@@ -233,7 +233,7 @@ fn __tls_has_version(m []byte, at int) bool {
 }
 
 // Makes the handshake for a host on a connected socket. alpn is the protocol to name, or "".
-fn __tls_open(sock int, host str, alpn str) !TlsState {
+fn __tls_open(sock int, host, alpn str) !TlsState {
 	t := TlsState{on: true, host: host, alpn: alpn, enc: [], hs: []}
 	__tls_handshake(t, sock) catch e {
 		__tls_abort(t, sock)

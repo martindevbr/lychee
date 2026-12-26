@@ -1,0 +1,109 @@
+// `for k, v in m` over the map itself.
+//
+// A loop over a map goes over the keys that were there when it began, whatever the body does to the map. Only
+// taking entries out moves the others or lets go of keys: a new entry comes behind them, and another value under a
+// key leaves the key. So where nothing that the body can reach takes an entry out of a map (cx.cuts), the loop holds
+// the map and reads its arrays, looking for them in each turn since they may have grown elsewhere. Otherwise it
+// goes over a copy of the keys (__map_keys, __key_words), and v is searched.
+
+import "../ir"
+import "../tree"
+
+// Where the address of the keys stands in a map, and that of the words of a list.
+const _KEYS = 8
+
+fn _stays(l Lower, body []tree.TS) bool {
+	if !l.cx.walks { return false }
+	fx := effects(l.cx, body, [], -1)
+	return !fx.unknown && !lw_any(fx.calls, l.cx.cuts)
+}
+
+// False when the loop is another one.
+fn map_walk(l Lower, e tree.TE, slots []int, body []tree.TS) bool {
+	of := _walked(e, "__map_keys") or return false
+	idx := slots[0]
+	item := slots[1]
+	coll := slots[2]
+	if l.plan.free[coll] || l.cx.bytes[e.ty] || !_stays(l, body) { return false }
+	mov(l, coll, lw_value(l, tree.TE{k: tree.TeCall("__map_walk", [of]), ty: e.ty, pos: e.pos}, false))
+	outer := len(l.owned)
+	append(l.owned, coll)
+	mov(l, idx, 0)
+	count := load(l, ir.reg(coll), LEN, ir.IS_LEN)
+	exit := block_new(l)
+	l.depth += 1
+	top := block_new(l)
+	next := block_new(l)
+	check := block_new(l)
+	jmp(l, check)
+	place(l, top)
+	kind := l.cx.counts[l.slot_types[item]]
+	size := ir.IS_Q8
+	if kind != PLAIN { size = ir.IS_REF }
+	elem := load_at(l, load(l, ir.reg(coll), _KEYS, ir.IS_Q8), ir.reg(idx), 8, 0, size)
+	// The map keeps the key.
+	if kind != PLAIN && (l.plan.free[item] || (l.cx.borrowing && !tree.assigns(body, item))) { kind = PLAIN }
+	if kind != PLAIN { retain(l, elem, kind) }
+	mov(l, item, elem)
+	mark := len(l.owned)
+	if kind != PLAIN { append(l.owned, item) }
+	loop_push(l, exit, next, mark)
+	lw_block(l, _with_value(l, of, slots, body))
+	loop_pop(l)
+	place(l, next)
+	drop_owned(l, mark)
+	emit(l, ir.Inst{op: ir.IR_BIN, sub: ir.IB_ADD, d: idx, a: ir.reg(idx), b: 1})
+	place(l, check)
+	br(l, ir.CC_ULT, ir.reg(idx), count, top, exit)
+	l.depth -= 1
+	place(l, exit)
+	drop_owned(l, outer)
+	return true
+}
+
+fn _walked(e tree.TE, by str) ?tree.TE {
+	match e.k {
+		TeCall(name, args) {
+			if name == by { return args[0] }
+			return none
+		}
+		else { return none }
+	}
+}
+
+// The body with `v := m[k]` at its start, which the second name of a loop is, as a look at the entry.
+fn _with_value(l Lower, of tree.TE, slots []int, body []tree.TS) []tree.TS {
+	if len(body) == 0 { return body }
+	match body[0].k {
+		TsLet(name, e, slot) {
+			match e.k {
+				TeCall(called, args) {
+					if called != "__map_get" || tree.local(args[1]) != slots[1] || !_same(args[0], of) { return body }
+					walked := tree.TE{k: tree.TeLocal(slots[2]), ty: of.ty, pos: e.pos}
+					i := tree.TE{k: tree.TeLocal(slots[0]), ty: tree.TY_INT, pos: e.pos}
+					get := tree.TeCall("__map_val_in", append(args[..], walked, i))
+					out := [tree.TS{k: tree.TsLet(name, tree.TE{k: get, ty: e.ty, pos: e.pos}, slot), pos: body[0].pos}]
+					append(out, body[1..]...)
+					return out
+				}
+				else { return body }
+			}
+		}
+		else { return body }
+	}
+}
+
+// The same for keys of plain words, whose loop compiler/check/keyed.lych wrote: `words := __key_words(m)` and a range.
+// The functions that read the keys tell a list from a map.
+fn key_walk(l Lower, body []tree.TS) []tree.TS {
+	if len(body) != 2 { return body }
+	match body[0].k {
+		TsLet(name, e, slot) {
+			of := _walked(e, "__key_words") or return body
+			if !_stays(l, body[1..]) { return body }
+			call := tree.TE{k: tree.TeCall("__map_walk", [of]), ty: e.ty, pos: e.pos}
+			return [tree.TS{k: tree.TsLet(name, call, slot), pos: body[0].pos}, body[1]]
+		}
+		else { return body }
+	}
+}

@@ -176,7 +176,7 @@ fn machine(g Fn) St {
 	return chain[0]
 }
 
-fn as_type(ty str, e str) str {
+fn as_type(ty, e str) str {
 	if ty == "bool" { return e }
 	return "${ty}(${e})"
 }
@@ -187,7 +187,7 @@ fn as_int(g Fn, v Name) str {
 }
 
 // x gets a value that depends on y.
-fn linked(g Fn, x Name, y Name) St {
+fn linked(g Fn, x, y Name) St {
 	c := random_float()
 	e := ""
 	if x.ty == "bool" {
@@ -264,7 +264,7 @@ fn stmt(g Fn, inner int) St {
 	return bump(g)
 }
 
-fn block(g Fn, inner int, n int) []St {
+fn block(g Fn, inner, n int) []St {
 	if inner == 0 && g.chain {
 		// The chain is made first: it must not use a name that a later statement declares.
 		chain := web
@@ -337,7 +337,7 @@ fn scan(g Fn) St {
 }
 
 // The statement with one more at the start or the end of its loop.
-fn with_step(s St, step St) St {
+fn with_step(s, step St) St {
 	match s {
 		Loop(head, body) { return Loop(head, either(chance(0.5), plus([step], body), plus(body, [step]))) }
 		Seq(b) { return Seq(plus(b[..len(b) - 1], [with_step(b[len(b) - 1], step)])) }
@@ -406,7 +406,7 @@ fn a_loop(g Fn) St {
 
 struct While { pre str  head str  body []St }
 
-fn while_loop(g Fn, i str, lo str, hi str, nst int) While {
+fn while_loop(g Fn, i, lo, hi str, nst int) While {
 	step := pick(["${i} += 1", "${i} += 1", "${i} += 1", "${i} = ${i} + 1", "${i} = 1 + ${i}", "${i} -= -1", "${i} += one", "${i} = ${i} - -1", "${i} += 2", "${i} -= 1"])
 	if contains(step, "one") && !g.one {
 		g.one = true

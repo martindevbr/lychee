@@ -93,6 +93,8 @@ struct __AppSeat {
 	ws Ws
 	who __AppSession
 	past __AppPast
+	// The commit with which the session was there.
+	good int
 	lives map[int]__AppQuestion
 	// what waits for the page, the least of it so far, and since when it has not become less
 	waits int
@@ -139,9 +141,13 @@ struct __AppHost {
 
 // ---- for programs ----
 
+// The struct T of functions from those of the program with the same names. Each has the parameters of its field, and before
+// them `db Db`, `user AppUser`, both or neither: `fn add(db Db, user AppUser, text str) ! { ... }`. The compiler puts them in.
+fn app_functions[T](db Db, user AppUser) T { return app_functions[T](db, user) }
+
 // Offers the functions that `api` gives for a user, the page beside them and accounts for both, on app.port, until
 // Ctrl+C.
-//	app_serve(App{name: "Shopping", db: db}, user => Shop{items: () => items(db, user), add: t => add(db, user, t)})?
+//	app_serve(App{name: "Shopping", db: db}, user => app_functions[Shop](db, user))?
 fn app_serve[T](app App, api fn(AppUser) T) ! {
 	db := app.db or fail "app_serve: give it a database: App{db: db_open(\"app.db\")?}"
 	__app_tables(db)?
@@ -278,7 +284,16 @@ fn __app_job[T](h __AppHost, api fn(AppUser) T, job __AppJob) {
 	send(job.done, 1)
 }
 
-fn __app_dismiss(h __AppHost, seat int, code int, why str) {
+// Whether the session of a page goes on. As long as nothing was committed it is there as it was.
+fn __app_there(h __AppHost, s __AppSeat) bool {
+	now := __app_commits(h.db)
+	if s.good == now { return s.who.until > unix_time() }
+	if !__app_still(h.db, s.who) { return false }
+	s.good = now
+	return true
+}
+
+fn __app_dismiss(h __AppHost, seat, code int, why str) {
 	if s := h.seats[seat] { ws_close(s.ws, code, why) }
 	delete(h.seats, seat)
 }
@@ -292,7 +307,7 @@ fn __app_said[T](h __AppHost, api fn(AppUser) T, seat int, s __AppSeat, m str) !
 		__app_tell(s, __wire_head(__APP_PONG, id))
 		return
 	}
-	if !__app_still(h.db, s.who) {
+	if !__app_there(h, s) {
 		__app_dismiss(h, seat, __APP_OVER, "signed out")
 		return
 	}
@@ -342,7 +357,7 @@ fn __app_said[T](h __AppHost, api fn(AppUser) T, seat int, s __AppSeat, m str) !
 
 // Runs function f for a user: the message with its result or its error. A change that waited comes from `page`, and is
 // done once for its number.
-fn __app_run[T](h __AppHost, api fn(AppUser) T, user AppUser, f int, args str, kind int, id int, page str) []byte {
+fn __app_run[T](h __AppHost, api fn(AppUser) T, user AppUser, f int, args str, kind, id int, page str) []byte {
 	why := [""]
 	again := [false]
 	__app_own_text = none
@@ -503,7 +518,7 @@ fn __app_round[T](h __AppHost, api fn(AppUser) T) {
 	if len(h.todo) == 0 { return }
 	seat := pop(h.todo)
 	s := h.seats[seat] or return
-	if !__app_still(h.db, s.who) {
+	if !__app_there(h, s) {
 		__app_dismiss(h, seat, __APP_OVER, "signed out")
 		return
 	}

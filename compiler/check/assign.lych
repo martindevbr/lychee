@@ -65,7 +65,7 @@ fn _is_place(u U) bool {
 	}
 }
 
-fn assign(c Ck, target U, value U, pos int) tree.TS {
+fn assign(c Ck, target, value U, pos int) tree.TS {
 	tt := c.tt
 	if _is_place(target) && has_call(target) {
 		match value.k {
@@ -199,20 +199,21 @@ fn assign(c Ck, target U, value U, pos int) tree.TS {
 	} else {
 		ck_want(c, e, t.ty, "assigned value")
 	}
-	return tree.TS{k: tree.TsAssign(t, e), pos: pos}
+	if !c.by_bind && (t.ty == tree.TY_INT || t.ty == tree.TY_FLOAT || tree.tt_is_named(tt, t.ty)) && has(c.sigs, "__ui_html") && !trusted(c) { append(c.puts, t) }
+	return tree.TS{k: tree.TsAssign(t, sift(c, t, e)), pos: pos}
 }
 
 // True when the value is a list change of the target itself, as in `xs = append(xs, v)`: the
 // list is stored where it already is. Only the call remains, in its statement form, and `xs`
 // is not assigned.
-fn same_change(e tree.TE, t tree.TE) bool {
+fn same_change(e, t tree.TE) bool {
 	match e.k {
 		TeCall(n, a) { return (in_place(n) != "" || starts_with(n, "__append_all")) && len(a) > 0 && te_same_place(t, a[0]) }
 		else { return false }
 	}
 }
 
-fn te_same_place(a tree.TE, b tree.TE) bool {
+fn te_same_place(a, b tree.TE) bool {
 	match a.k {
 		TeLocal(x) {
 			match b.k {

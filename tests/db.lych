@@ -114,6 +114,31 @@ test "keys with any bytes and long keys" {
 	cleanup(path)
 }
 
+// A key of 992 bytes and more leaves no room for a value under the limit of a cell, not even an empty one.
+test "the longest keys with short values" {
+	path := tmp_db("long")
+	db := db_open(path)?
+	sizes := [0, 1, 7, 8, 9]
+	for turn in 0..2 {
+		db_begin(db)
+		for k in 990..1000 {
+			for n, size in sizes { db_put(db, "${n}${repeat("k", k - 1)}", repeat("v", (size + turn) % 10))? }
+		}
+		db_commit(db)?
+		for k in 990..1000 {
+			for n, size in sizes {
+				assert (db_get(db, "${n}${repeat("k", k - 1)}") or "none") == repeat("v", (size + turn) % 10)
+			}
+		}
+		assert db_check(db) == []
+	}
+	for k in 990..1000 { db_delete(db, "0${repeat("k", k - 1)}")? }
+	assert len(db_scan(db, "", "", 0)) == 40
+	assert db_check(db) == []
+	db_close(db)
+	cleanup(path)
+}
+
 test "scans and prefixes in key order" {
 	path := tmp_db("scan")
 	db := db_open(path)?
@@ -370,7 +395,7 @@ fn crash_state(path str) !str {
 	return s
 }
 
-fn crash_files(c Crash, main str, log str) ! {
+fn crash_files(c Crash, main, log str) ! {
 	write_file(c.path, main)?
 	write_file("${c.path}-wal", log)?
 }
@@ -541,7 +566,7 @@ test "a file that is no database is left alone, and so is its log" {
 
 // ---- tables ----
 
-fn note(title str, user str, rank str) map[str]str {
+fn note(title, user, rank str) map[str]str {
 	return db_fields(["title", title, "user", user, "rank", rank])
 }
 
@@ -817,6 +842,9 @@ fn use_db(path str) ! {
 
 test "memory is freed" {
 	path := tmp_db("memory")
+	// What the library keeps from its first use on is there then, also when this test runs alone.
+	use_db(path)?
+	cleanup(path)
 	before := live_objects()
 	use_db(path)?
 	assert live_objects() == before
@@ -1032,11 +1060,11 @@ fn word(b []byte, at int) int {
 	return v
 }
 
-fn set_word(b []byte, at int, v int) {
+fn set_word(b []byte, at, v int) {
 	for i in 0..8 { b[at + i] = byte((v >> (i * 8)) & 255) }
 }
 
-fn sum_of(h int, b []byte, at int, n int) int {
+fn sum_of(h int, b []byte, at, n int) int {
 	i := at
 	while i < at + n {
 		h = wrapping_mul(h ^ word(b, i), 1099511628211)
@@ -1324,4 +1352,43 @@ test "a rollback forgets full leaves" {
 	assert db_check(db) == []
 	db_close(db)
 	cleanup(path)
+}
+
+enum TicketState {
+	Asked
+	Done
+}
+
+struct Ticket {
+	id int
+	state TicketState
+	before ?TicketState
+}
+
+struct TicketChange { state ?TicketState }
+
+test "enums without values in rows" {
+	dir := make_temp_dir()?
+	db := db_open("${dir}/a.db")?
+	db_insert(db, "tickets", Ticket{state: Done})?
+	db_insert(db, "tickets", Ticket{state: Asked, before: Done})?
+	db_update(db, "tickets", 1, TicketChange{state: Asked})?
+	assert db_select_as[Ticket](db, Query{table: "tickets", where: "state", eq: "${Asked}"})? == [Ticket{id: 1, state: Asked}, Ticket{id: 2, state: Asked, before: Done}]
+	assert (db_row(db, "tickets", 2) or {})["before"] == "Done"
+	db_insert(db, "tickets", db_fields(["state", "Gone"]))?
+	assert error_of(db_row_as[Ticket](db, "tickets", 3)) == "field \"state\": unknown variant \"Gone\", expected one of Asked, Done"
+	db_insert(db, "tickets", db_fields(["before", "Done"]))?
+	assert error_of(db_row_as[Ticket](db, "tickets", 4)) == "field \"state\": missing, expected TicketState"
+	db_close(db)
+	delete_tree(dir)?
+}
+
+test "rows in the order of a field with numbers, texts and zero bytes" {
+	dir := make_temp_dir()?
+	db := db_open("${dir}/a.db")?
+	for v in ["10", "9", "-3", "-0", "007", "", "a", "a\x00b", "a\x00", "9223372036854775807", "-9223372036854775808", "9223372036854775808", "2026-01-05", "2026-01-04", "9"] { db_insert(db, "t", {"v": v})? }
+	assert map(db_select(db, Query{table: "t", order: "v"}), r => parse_int(r["id"]) or 0) == [11, 3, 2, 15, 1, 10, 6, 4, 5, 14, 13, 12, 7, 9, 8]
+	assert map(db_select(db, Query{table: "t", where: "v", eq: "9", order: "v", desc: true}), r => r["id"]) == ["15", "2"]
+	db_close(db)
+	delete_tree(dir)?
 }

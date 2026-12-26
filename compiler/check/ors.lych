@@ -34,9 +34,9 @@ fn ck_or(c Ck, u U, expect int) tree.TE {
 				j := i - 1 - k
 				d = U{k: UOr(d, after[j]), pos: nodes[j].pos}
 			}
-			return or_one(c, e, d, pos)
+			return or_one(c, e, d, nodes[i])
 		}
-		if i > 0 && (is_lookup(e) || is_fallible_call(c, e)) && is_call(d) {
+		if i > 0 && (is_lookup(e) || is_fallible_call(c, e) || is_dyn(c, e.ty)) && is_call(d) {
 			// Where the second one can fail too, only the ones after it can handle that.
 			c.fok = true
 			if by_place(c, d) { c.expect = e.ty }
@@ -47,10 +47,10 @@ fn ck_or(c Ck, u U, expect int) tree.TE {
 					j := i - 1 - k
 					d = U{k: UOr(d, after[j]), pos: nodes[j].pos}
 				}
-				return or_one(c, e, d, pos)
+				return or_one(c, e, d, nodes[i])
 			}
 		}
-		e = or_one(c, e, d, pos)
+		e = or_one(c, e, d, nodes[i])
 		if i > 0 && c.recording { note(c, nodes[i], e) }
 		i -= 1
 	}
@@ -118,17 +118,20 @@ fn or_leave(c Ck, e tree.TE, st US, pos int) tree.TE {
 		}
 		else { }
 	}
-	if tree.tt_is_opt(c.tt, t) {
-		of := c.tt.a[t]
-		held := ck_held(c, of)
-		value := te_at(tree.TeOr(e, leave, false), held, pos)
-		if held != of { return te_at(tree.TeField(value, "v", 0), of, pos) }
-		return value
-	}
+	if tree.tt_is_opt(c.tt, t) { return or_value(c, e, leave) }
 	fix := "this value is always there: leave the `or` out"
 	if t == tree.TY_BOOL { fix = "test the condition with `if`" }
 	if t != tree.TY_ERR { error(c, pos, "E020", "`or` before a statement needs an optional, a map lookup or a fallible call on its left, got ${show(c, t)}", fix) }
 	return ck_bad(pos)
+}
+
+// The value in the optional e, or `leave`, which leaves this place.
+fn or_value(c Ck, e, leave tree.TE) tree.TE {
+	of := c.tt.a[e.ty]
+	held := ck_held(c, of)
+	value := te_at(tree.TeOr(e, leave, false), held, leave.pos)
+	if held != of { return te_at(tree.TeField(value, "v", 0), of, leave.pos) }
+	return value
 }
 
 // True for a comparison, and for `&&` and `||`.
@@ -139,10 +142,23 @@ fn is_condition(u U) bool {
 	}
 }
 
-// `e or dflt`, with e checked.
-fn or_one(c Ck, e tree.TE, dflt U, pos int) tree.TE {
+// `e or dflt`, with e checked; node is the `or` as it is written.
+fn or_one(c Ck, e tree.TE, dflt, node U) tree.TE {
 	tt := c.tt
-	if is_dyn(c, e.ty) { dflt = dyn_or(c, e, dflt) }
+	pos := node.pos
+	if is_dyn(c, e.ty) {
+		lost := is_lookup(e) || is_fallible_call(c, e)
+		match dflt.k {
+			// The statement is for a key that is not there and for an error; a null is a value.
+			ULeave(_) {
+				if !lost { dflt = dyn_or(c, e, dflt, node) }
+			}
+			else {
+				if lost && !trusted(c) { e = dyn_found(c, e) }
+				if !lost || !trusted(c) { dflt = dyn_or(c, e, dflt, node) }
+			}
+		}
+	}
 	t := e.ty
 	match dflt.k {
 		ULeave(st) { return or_leave(c, e, st, pos) }
@@ -154,7 +170,7 @@ fn or_one(c Ck, e tree.TE, dflt U, pos int) tree.TE {
 	}
 	d := ck_expr(c, dflt)
 	if d.ty == tree.TY_BOOL && t != tree.TY_BOOL && t != tree.TY_ERR && !(tree.tt_is_opt(tt, t) && tt.a[t] == tree.TY_BOOL) && is_condition(dflt) {
-		error(c, pos, "E012", "`or` takes all of the condition after it as its default", "put parentheses around it: `(value or default) == other`")
+		error(c, pos, "E012", "`or` takes all of the condition after it as its default", or_repair(node, dflt))
 		return ck_bad(pos)
 	}
 	match e.k {
@@ -169,6 +185,13 @@ fn or_one(c Ck, e tree.TE, dflt U, pos int) tree.TE {
 		else { }
 	}
 	if is_fallible_call(c, e) {
+		// With `none`, or with an optional as in `a() or b() or none`, the value is an optional.
+		if t != tree.TY_VOID && t != tree.TY_ERR && !tree.tt_is_opt(tt, t) && !is_dyn(c, t) && (d.ty == tree.TY_NONE || d.ty == tree.tt_opt(tt, t)) {
+			opt := tree.tt_opt(tt, t)
+			if d.ty == tree.TY_NONE { d = te_at(tree.TeNone, opt, d.pos) }
+			if box_of(t) != "" { e = boxed(c, e, opt) }
+			return te_at(tree.TeOr(e, d, true), opt, pos)
+		}
 		if t == tree.TY_VOID {
 			error(c, pos, "E020", "`or` needs a call that returns a value", "use `catch e { }` to handle the error of a call that returns nothing")
 		} else {
@@ -196,7 +219,9 @@ fn or_one(c Ck, e tree.TE, dflt U, pos int) tree.TE {
 		ck_want(c, d, tree.TY_BOOL, "right operand of 'or'")
 		return te_at(tree.TeBinary("||", e, d), tree.TY_BOOL, pos)
 	}
-	error(c, pos, "E020", "`or` needs an optional, a map lookup or a fallible call on its left, got ${show(c, t)}", "for booleans use `||`")
+	fix := "it gives a value for what is missing; ${show(c, t)} is always there, so leave the `or` out"
+	if t == tree.TY_STR { fix = "an empty text is not missing: `if s == \"\" { s = other }`" }
+	error(c, pos, "E020", "`or` needs an optional, a map lookup or a fallible call on its left, got ${show(c, t)}", fix)
 	return te_at(tree.TeOr(e, d, false), t, pos)
 }
 

@@ -54,9 +54,11 @@ import "std/db_spill"
 import "std/db_compact"
 import "std/db_check"
 import "std/db_group"
+import "std/db_decimal"
 import "std/db_rows"
 import "std/db_found"
 import "std/db_tables"
+import "std/db_test"
 
 const __DB_FRAMES = 4095
 const __DB_NODES = 1024
@@ -70,8 +72,10 @@ const __DB_LOG_LIMIT = 4194304
 // quarter of the memory of the machine, at 24 KB for a page and what else such a transaction
 // needs, and at least this many.
 const __DB_DIRTY = 32768
-// Entries of indexes that wait to be written in order (std/db_rows).
-const __DB_PENDING = 20000
+// Entries of indexes that wait to be written in order (std/db_rows): the more, the fuller their pages. So many at
+// most, and so many bytes: an entry has up to 820, and they come on top of the memory for pages.
+const __DB_PENDING = 100000
+const __DB_PENDING_BYTES = 33554432
 // How a record of the log starts: one written in one go, and one written page by page
 // (std/db_spill); and the last word of both.
 const __DB_RECORD = 4848196440093917516
@@ -100,6 +104,9 @@ struct DbNode {
 	// The page as it goes to the file, for a leaf that is full and probably done: its lists are empty then,
 	// until __db_cached fills them again. "" for all others.
 	image str
+	// Where the last key went into this leaf, and how many came right behind each other.
+	put int
+	run int
 }
 
 struct Db {
@@ -135,6 +142,7 @@ struct Db {
 	// What the transaction under way still has to write: entries of indexes, and the last id
 	// given in each table.
 	pend []str
+	pend_size int
 	seqs map[str]int
 	// The leaf that __db_set used last and the keys it may hold, from the first to before the
 	// second ("" for no end). None when the tree has changed otherwise.
@@ -399,7 +407,7 @@ fn __db_ukey(key str) !str {
 	return k
 }
 
-fn db_put(db Db, key str, value str) ! {
+fn db_put(db Db, key, value str) ! {
 	k := __db_ukey(key)?
 	db = __db_begin(db)?
 	__db_set(db, k, value)
@@ -423,7 +431,7 @@ fn db_delete(db Db, key str) !bool {
 	return found
 }
 
-fn __db_items(db Db, lo str, hi str, limit int) []DbItem {
+fn __db_items(db Db, lo, hi str, limit int) []DbItem {
 	db = __db_in(db)
 	items := __db_range(db, lo, hi, false, limit)
 	__db_out(db)
@@ -435,7 +443,7 @@ fn __db_items(db Db, lo str, hi str, limit int) []DbItem {
 }
 
 // Items with from <= key < to, in key order; to "" means no end. limit 0 means all.
-fn db_scan(db Db, from str, to str, limit int) []DbItem {
+fn db_scan(db Db, from, to str, limit int) []DbItem {
 	hi := "v"
 	if to != "" { hi = "u${to}" }
 	return __db_items(db, "u${from}", hi, limit)

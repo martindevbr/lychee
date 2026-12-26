@@ -188,7 +188,7 @@ fn _source(s Inputs, r int) ?ir.Inst {
 	return s.sources[r]
 }
 
-fn _set_kind(s Inputs, r int, kind int) {
+fn _set_kind(s Inputs, r, kind int) {
 	if s.kinds[r] == PI_INT { append(s.objects, r) }
 	s.kinds[r] = kind
 }
@@ -218,7 +218,7 @@ fn _note(s Inputs, i ir.Inst) {
 }
 
 // Register r is a place, and so is what it is made of in the loop.
-fn _note_place(s Inputs, r int, depth int) {
+fn _note_place(s Inputs, r, depth int) {
 	if s.is_place[r] || depth > 8 { return }
 	append(s.places, r)
 	s.is_place[r] = true
@@ -234,7 +234,7 @@ fn _note_place(s Inputs, r int, depth int) {
 }
 
 // The lists that the way to a value looks at.
-fn _note_value(s Inputs, v int, depth int) {
+fn _note_value(s Inputs, v, depth int) {
 	if !ir.is_reg(v) || depth > 12 { return }
 	if i := _source(s, ir.num(v)) {
 		if i.op == ir.IR_LOAD {
@@ -268,7 +268,7 @@ fn _root(s Inputs, r int) int {
 }
 
 // Whether register r is known for the address of elements, or something added to one.
-fn _elements(s Inputs, r int, depth int) bool {
+fn _elements(s Inputs, r, depth int) bool {
 	if depth > 12 { return false }
 	i := _source(s, r) or return s.kinds[r] == PI_ELEMENTS
 	if i.op == ir.IR_LOAD { return i.sub == ir.IS_BUF }
@@ -278,7 +278,7 @@ fn _elements(s Inputs, r int, depth int) bool {
 }
 
 // A number for which `it cc b` holds, where there is one.
-fn _such(s Inputs, cc int, b int) int {
+fn _such(s Inputs, cc, b int) int {
 	far := dice(s, 40)
 	k := dice(s, 4)
 	if k < 3 { far = k / 2 }
@@ -298,7 +298,7 @@ fn _such(s Inputs, cc int, b int) int {
 }
 
 // Chooses something on which v depends so that v becomes `to`. False when there is no simple way.
-fn _force(s Inputs, v int, to int, depth int) bool {
+fn _force(s Inputs, v, to, depth int) bool {
 	if !ir.is_reg(v) || depth > 8 { return false }
 	r := ir.num(v)
 	i := _source(s, r) or ir.Inst{op: -1}
@@ -434,7 +434,7 @@ fn made_again(s Inputs) ?Machine {
 	return m
 }
 
-fn set_value(s Inputs, r int, v int) {
+fn set_value(s Inputs, r, v int) {
 	s.value[r] = v
 	s.have[r] = true
 	if !s.in_got[r] {
@@ -451,7 +451,7 @@ fn _ask_again(s Inputs) {
 }
 
 // Lets register r begin with a number, unless what is known on the way to the loop says that it cannot.
-fn _begin(s Inputs, r int, to int) {
+fn _begin(s Inputs, r, to int) {
 	// What the program knows of a place it may know of the register that this one is a copy of. A counter that
 	// begins with the length of a list is one more number.
 	from := r
@@ -476,7 +476,7 @@ fn _begin(s Inputs, r int, to int) {
 }
 
 // Whether v is computed from register r before the loop.
-fn _depends(s Inputs, v int, r int, depth int) bool {
+fn _depends(s Inputs, v, r, depth int) bool {
 	if !ir.is_reg(v) || depth > 12 { return false }
 	if ir.num(v) == r { return true }
 	i := _source(s, ir.num(v)) or return false

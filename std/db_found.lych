@@ -16,7 +16,7 @@ fn __db_cut_end(w int) int {
 }
 
 // Keeps the row with the vn encoded bytes at vb.
-fn __db_keep(f DbFound, id int, vb int, vn int) {
+fn __db_keep(f DbFound, id, vb, vn int) {
 	__json_put_int(f.text, id)
 	b := __addr(f.text)
 	n := __ld(b)
@@ -35,7 +35,7 @@ fn __db_find_rows(db Db, q Query, maps bool) DbScan {
 	want := 0
 	if q.limit > 0 { want = q.limit + from }
 	f := DbFound{}
-	scan := DbScan{q: q, found: f, maps: maps, rows: [], leaf: make([]byte, 4096)}
+	scan := DbScan{q: q, found: f, maps: maps, rows: [], leaf: []}
 	in_order := __db_select_scan(db, q, scan, want)
 	if scan.direct { return scan }
 	n := len(f.ids)
@@ -43,9 +43,15 @@ fn __db_find_rows(db Db, q Query, maps bool) DbScan {
 	if !in_order {
 		// Through an index the rows come in the order of its values.
 		if scan.index { sort_by(f.picked, i => f.ids[i]) }
-		if q.order != "" && q.order != "id" {
+		// Rows that were asked for by one value have it all.
+		if q.order != "" && q.order != "id" && !(q.where == q.order && q.eq != none) {
 			keys := []
-			for k, i in f.picked { append(keys, "${__db_enc(__db_found_field(db, f, i, q.order), 1 << 40)}${__db_be64(k)}") }
+			for k, i in f.picked {
+				w := f.cuts[i]
+				b := __buf(__addr(f.text)) + (w >> 32)
+				at := __db_field_at(db, b, w & 4294967295, q.order)
+				if at < 0 { append(keys, __db_order_key(b, 0, k)) } else { append(keys, __db_order_key(b + (at >> 32), at & 4294967295, k)) }
+			}
 			sort_strs(keys)
 			// Rows with equal values keep their order.
 			was := f.picked
@@ -59,18 +65,36 @@ fn __db_find_rows(db Db, q Query, maps bool) DbScan {
 	return scan
 }
 
-fn __db_found_field(db Db, f DbFound, i int, name str) str {
-	w := f.cuts[i]
-	b := __buf(__addr(f.text)) + (w >> 32)
-	at := __db_field_at(db, b, w & 4294967295, name)
-	if at < 0 { return "" }
-	return __db_str(b + (at >> 32), at & 4294967295)
+// A text that sorts as __db_enc of the n bytes at p, and among equal ones by k, which is its last 8 bytes.
+// A program with std/decimal takes the one in std/db_decimal, as for __db_enc.
+fn __db_order_key(p, n, k int) str {
+	if n <= 18 && __db_digits(p, n) {
+		v := 0
+		for i in 0..n {
+			c := __ldb(p + i)
+			if c != '-' { v = v * 10 + c - 48 }
+		}
+		if __ldb(p) == '-' { v = -v }
+		r := __text(17)
+		__stb(r + 24, 1)
+		__st(r + 25, __db_swap(v ^ (1 << 63)))
+		__st(r + 33, __db_swap(k))
+		return __take_str(r)
+	}
+	if __db_digits(p, n) || __find_byte(p, 0, n, 0) < n { return "${__db_enc(__db_str(p, n), 1 << 40)}${__db_be64(k)}" }
+	r := __text(n + 11)
+	__stb(r + 24, 2)
+	__move(r + 25, p, n)
+	__stb(r + 25 + n, 0)
+	__stb(r + 26 + n, 1)
+	__st(r + 27 + n, __db_swap(k))
+	return __take_str(r)
 }
 
 // Sets the places of the fields of a struct in row.text, for the row whose id begins at `from` and
 // whose fields are at w. places has, for the fields of the row before this one, the number of
 // the field in the struct: most rows have the same fields in the same order.
-fn __db_places(db Db, row __Row, fields []str, places []int, from int, w int) {
+fn __db_places(db Db, row __Row, fields []str, places []int, from, w int) {
 	base := w >> 32
 	n := w & 4294967295
 	b := __buf(__addr(row.text)) + base
@@ -100,6 +124,6 @@ fn __db_places(db Db, row __Row, fields []str, places []int, from int, w int) {
 	}
 }
 
-fn __db_named(p int, n int, name str) bool {
+fn __db_named(p, n int, name str) bool {
 	return n == len(name) && __memeq(p, __buf(__addr(name)), n)
 }

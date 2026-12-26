@@ -97,7 +97,8 @@ global __ib int
 global __ip int
 global __ie int
 
-// Milliseconds since the system started. Use differences to measure time.
+// Milliseconds since the system started. Use differences to measure time. For the time of day in
+// milliseconds there is unix_ms() of std/time.
 fn time_ms() int {
 	return __os_ticks()
 }
@@ -189,6 +190,8 @@ struct RunOptions {
 	input str
 	// Variables added to its environment, or replaced there.
 	env map[str]str
+	// Variables of this program that it does not get.
+	without []str
 	// It uses the standard input and outputs of this program, and nothing is collected.
 	shared bool
 	// Milliseconds after which it is stopped, with what it started; 0 for no limit.
@@ -204,8 +207,10 @@ struct RunOptions {
 	// The most memory it may have, in bytes; 0 for no limit. On Windows it and all it starts have
 	// that much together, on Linux each of them.
 	memory int
-	// Only for proc_start of std/proc: it goes on when this program ends.
+	// Only for proc_start and pty_open of std/proc: it goes on when this program ends; of a terminal, what left it.
 	detached bool
+	// Only for proc_start and proc_open: what it has left running at its end goes on until this program ends.
+	leaves bool
 	// What it writes to its standard error goes where its output goes, in the order in which it comes.
 	joined bool
 	// Only for proc_open of std/proc: each message of the channels is a line, without its end.
@@ -252,11 +257,14 @@ fn __run_env_ok(o RunOptions) ! {
 	for k, v in o.env {
 		if k == "" || find(k, "=") >= 0 || find(k, "\0") >= 0 || find(v, "\0") >= 0 { fail "run: bad environment variable ${k}" }
 	}
+	for k in o.without {
+		if k == "" || find(k, "=") >= 0 || find(k, "\0") >= 0 { fail "run: bad environment variable ${k}" }
+	}
 }
 
 // Why a program could not be started. For a line of the shell only that it could not, unless
 // the directory may be the reason.
-fn __not_run(argv []str, name str, dir str) str {
+fn __not_run(argv []str, name, dir str) str {
 	why := __os_error()
 	if dir != "" { return "cannot run ${name} in ${dir}: ${why}" }
 	if argv[0] != name { return "cannot run ${name}" }
@@ -266,11 +274,14 @@ fn __not_run(argv []str, name str, dir str) str {
 fn __run_vars(o RunOptions) []str {
 	env := []
 	for k, v in o.env { append(env, "${k}=${v}") }
+	// A name alone takes one out (__os_run and __os_proc_start).
+	for k in o.without { append(env, k) }
 	return env
 }
 
 fn __run_as(argv []str, name str, o RunOptions) !RunResult {
 	if o.detached { fail "run waits for ${name}: start a detached program with proc_start of std/proc" }
+	if o.leaves { fail "run ends what ${name} leaves running: use proc_start or proc_open of std/proc" }
 	if o.lines { fail "run gives all the output at once: use lines(r.out), or proc_open of std/proc for lines as they come" }
 	if find(o.dir, "\0") >= 0 || find(o.output, "\0") >= 0 { fail "cannot run ${name}: a path has a zero byte" }
 	flush()
@@ -284,7 +295,7 @@ fn __run_as(argv []str, name str, o RunOptions) !RunResult {
 	return RunResult{code: code, out: __left_out(out, o.keep, st[0]), err: __left_out(err, o.keep, st[1]), timed_out: st[2] == 2}
 }
 
-fn __left_out(text []byte, keep int, n int) str {
+fn __left_out(text []byte, keep, n int) str {
 	s := __as_str(text)
 	if n == 0 { return s }
 	at := keep - keep / 4
@@ -292,7 +303,7 @@ fn __left_out(text []byte, keep int, n int) str {
 }
 
 // As run, with input on the program's standard input.
-fn run_input(cmd str, input str) !RunResult {
+fn run_input(cmd, input str) !RunResult {
 	return __run_with(cmd, RunOptions{input: input})
 }
 
@@ -302,7 +313,7 @@ fn __run_input_list(args []str, input str) !RunResult {
 
 // Shortens a buffer of more than `most` bytes to `keep`: the first three quarters of them and
 // the last. Returns how many it took out of the middle.
-fn __cut(buf []byte, keep int, most int) int {
+fn __cut(buf []byte, keep, most int) int {
 	b := __addr(buf)
 	n := __ld(b)
 	if n <= most { return 0 }

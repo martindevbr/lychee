@@ -181,7 +181,7 @@ fn __rec_unset(name str) int {
 
 // Maps `size` bytes of the file from `from` on, a multiple of 4096, in place of what was mapped. The
 // kernel keeps what is written there even when the program is killed.
-fn __rec_map(r int, from int, size int) int {
+fn __rec_map(r, from, size int) int {
 	fd := __ld(r + __R_FD)
 	// fallocate: a full disk is an answer here, and not a fault later.
 	k := -4
@@ -199,7 +199,7 @@ fn __rec_map(r int, from int, size int) int {
 	return 0
 }
 
-fn __rec_zeros(fd int, from int, to int) int {
+fn __rec_zeros(fd, from, to int) int {
 	zeros := __syscall(9, 0, 65536, 1, 34, -1, 0)
 	if zeros < 0 { return zeros }
 	k := 0
@@ -213,7 +213,7 @@ fn __rec_zeros(fd int, from int, to int) int {
 }
 
 // Makes room for n more bytes. False when nothing is written any more.
-fn __rec_room(r int, n int) bool {
+fn __rec_room(r, n int) bool {
 	if __ld(r + __R_MUTE) != 0 { return false }
 	at := __ld(r + __R_AT)
 	if at + n <= __ld(r + __R_END) { return true }
@@ -236,7 +236,7 @@ fn __rec_room(r int, n int) bool {
 	return true
 }
 
-fn __rec_num(r int, v int) {
+fn __rec_num(r, v int) {
 	at := __ld(r + __R_AT)
 	while v < 0 || v > 127 {
 		__stb(at, (v & 127) | 128)
@@ -247,11 +247,11 @@ fn __rec_num(r int, v int) {
 	__st(r + __R_AT, at + 1)
 }
 
-fn __rec_signed(r int, v int) {
+fn __rec_signed(r, v int) {
 	__rec_num(r, (v << 1) ^ (v >> 63))
 }
 
-fn __rec_text(r int, p int, n int) {
+fn __rec_text(r, p, n int) {
 	__rec_num(r, n)
 	__copy(__ld(r + __R_AT), p, n)
 	__st(r + __R_AT, __ld(r + __R_AT) + n)
@@ -277,7 +277,7 @@ fn __rec_same(r int) {
 }
 
 // Starts an event of this thread: its kind, and the thread when another one had the last.
-fn __rec_event(r int, kind int) {
+fn __rec_event(r, kind int) {
 	__rec_same(r)
 	// The program looks for a pause where it was, so nothing may stand before that.
 	if kind == __RE_YIELD {
@@ -292,7 +292,7 @@ fn __rec_event(r int, kind int) {
 	__rec_kind(r, kind)
 }
 
-fn __rec_kind(r int, kind int) {
+fn __rec_kind(r, kind int) {
 	if __ld(r + __R_LAST) == __rec_n {
 		__rec_num(r, kind * 2)
 		return
@@ -309,7 +309,7 @@ fn __rec_done(r int) {
 }
 
 // An event with one number.
-fn __rec_say(r int, kind int, v int) {
+fn __rec_say(r, kind, v int) {
 	if !__rec_room(r, 64) {
 		if __ld(r + __R_STOP) != 0 { __st(__stop_word(), 1) }
 		return
@@ -320,7 +320,7 @@ fn __rec_say(r int, kind int, v int) {
 }
 
 // A checksum of n bytes: 32 bits, the same as in compiler/interp/tape.lych.
-fn __rec_sum(p int, n int) int {
+fn __rec_sum(p, n int) int {
 	h := 1469598103934665603
 	end := p + (n & -8)
 	while p < end {
@@ -358,7 +358,7 @@ fn __rec_give(r int) {
 }
 
 // In place of __vdso_call: no answer, and so the system call, which is recorded.
-fn __rec_vdso(f int, a int, b int) int { return -1 }
+fn __rec_vdso(f, a, b int) int { return -1 }
 
 // In place of __pause: whoever waits for something that another thread has to do lets it.
 fn __rec_pause() {
@@ -397,7 +397,7 @@ fn __rec_stop_word() int {
 
 // Before a thread is started whose id the system writes to `tid`: the flags without
 // CLONE_CHILD_CLEARTID, because __rec_leave says when it ended.
-fn __rec_born(flags int, tid int) int {
+fn __rec_born(flags, tid int) int {
 	r := __rec
 	if r == 0 || __ld(r + __R_OFF) != 0 { return flags }
 	n := __ld(r + __R_COUNT)
@@ -424,7 +424,7 @@ fn __rec_born(flags int, tid int) int {
 }
 
 // The first thing that a new thread does once it has its globals.
-fn __rec_enter(r int, tid int) {
+fn __rec_enter(r, tid int) {
 	if r == 0 || __ld(r + __R_OFF) != 0 { return }
 	__rec = r
 	__rec_take(r)
@@ -451,7 +451,7 @@ fn __rec_leave(tid int) {
 	__rec_give(r)
 }
 
-fn __rec_wake(r int, p int, most int) int {
+fn __rec_wake(r, p, most int) int {
 	at := __ld(r + __R_THREADS)
 	woken := 0
 	// The oldest first, as in the interpreter.
@@ -467,7 +467,7 @@ fn __rec_wake(r int, p int, most int) int {
 	return woken
 }
 
-fn __rec_futex(r int, p int, op int, v int, limit int) int {
+fn __rec_futex(r, p, op, v, limit int) int {
 	if op == 1 { return __rec_wake(r, p, v) }
 	if __ld(p) & 4294967295 != v & 4294967295 { return -11 }
 	at := __rec_t

@@ -1,0 +1,52 @@
+// `s[a..b] == t` and `contains(xs, s[a..b])` without making a text of the slice: the library compares the bytes where
+// they are (__slice_is and __slice_in in std/prelude_lists.lych), after the same check of the bounds.
+
+import "../tree"
+
+// The arguments of a slice of a text in the program, or none.
+fn _slice(e tree.TE) ?[]tree.TE {
+	match e.k {
+		TeCall(n, args) {
+			if n == "__subtext" { return args }
+			return none
+		}
+		else { return none }
+	}
+}
+
+// Whether e gives the same before and after any other expression like it.
+fn _still(e tree.TE) bool {
+	match e.k {
+		TeLocal(_) { return true }
+		TeInt(_) { return true }
+		TeStr(_) { return true }
+		TeLen(x) { return _still(x) }
+		TeBinary(_, x, y) { return _still(x) && _still(y) }
+		else { return false }
+	}
+}
+
+// Whether two texts are the same. Two slices stay as they are: sort (order.lych) looks for a key on both sides.
+fn same_texts(c Ck, l, r tree.TE, pos int) tree.TE {
+	plain := te_call("__streq", [l, r], tree.TY_BOOL, pos)
+	if c.whole { return plain }
+	if args := _slice(l) {
+		if _slice(r) != none { return plain }
+		// The other text is read first now.
+		fixed := false
+		match r.k {
+			TeStr(_) { fixed = true }
+			TeLocal(_) { fixed = _still(args[0]) && _still(args[1]) && _still(args[2]) }
+			else { }
+		}
+		if !fixed { return plain }
+		return te_call("__slice_is", [r, args[0], args[1], args[2], args[3]], tree.TY_BOOL, pos)
+	}
+	if args := _slice(r) { return te_call("__slice_is", [l, args[0], args[1], args[2], args[3]], tree.TY_BOOL, pos) }
+	return plain
+}
+
+fn has_text(xs, v tree.TE, pos int) tree.TE {
+	if args := _slice(v) { return te_call("__slice_in", [xs, args[0], args[1], args[2], args[3]], tree.TY_BOOL, pos) }
+	return te_call("__has_text", [xs, v], tree.TY_BOOL, pos)
+}

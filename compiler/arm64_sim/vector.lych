@@ -71,6 +71,9 @@ const AD_DSCVTF = 153
 // one float: n when the condition imm holds, else m; and n * m + a, rounded once
 const AD_FCSEL = 154
 const AD_FMADD = 155
+// two ints; what goes over an end becomes that end
+const AD_DSQADD = 156
+const AD_DSQSUB = 157
 // ---- 16 lanes of one byte (bytes.lych)
 const AD_BADD = 160
 const AD_BSUB = 161
@@ -101,7 +104,7 @@ const AD_SHRN = 178
 
 // Codes of instructions with three registers, and with two.
 fn _threes() [][]int {
-	return [[0x4EE08400, AD_DADD], [0x6EE08400, AD_DSUB], [0x4EE03400, AD_DCMGT], [0x6EE08C00, AD_DCMEQ], [0x6EA01C00, AD_VBIT], [0x6EE01C00, AD_VBIF], [0x4E60D400, AD_DFADD], [0x4EE0D400, AD_DFSUB], [0x6E60DC00, AD_DFMUL], [0x6E60FC00, AD_DFDIV], [0x4E60CC00, AD_DFMLA], [0x6EE0E400, AD_DFCMGT], [0x4E60E400, AD_DFCMEQ]]
+	return [[0x4EE00C00, AD_DSQADD], [0x4EE02C00, AD_DSQSUB], [0x4EE08400, AD_DADD], [0x6EE08400, AD_DSUB], [0x4EE03400, AD_DCMGT], [0x6EE08C00, AD_DCMEQ], [0x6EA01C00, AD_VBIT], [0x6EE01C00, AD_VBIF], [0x4E60D400, AD_DFADD], [0x4EE0D400, AD_DFSUB], [0x6E60DC00, AD_DFMUL], [0x6E60FC00, AD_DFDIV], [0x4E60CC00, AD_DFMLA], [0x6EE0E400, AD_DFCMGT], [0x4E60E400, AD_DFCMEQ]]
 }
 
 fn _twos() [][]int {
@@ -110,7 +113,7 @@ fn _twos() [][]int {
 
 // ---- decoding ----
 
-fn _vector_bits(w int, hi int, lo int) int {
+fn _vector_bits(w, hi, lo int) int {
 	return (w >> lo) & ((1 << (hi - lo + 1)) - 1)
 }
 
@@ -200,7 +203,7 @@ fn av_decode(w int, i Inst) {
 }
 
 // Whether a processor with these bits of HWCAP has the instruction: AES is bit 3, PMULL 4, SHA2 6.
-fn av_has(op int, hwcap int) bool {
+fn av_has(op, hwcap int) bool {
 	if op == AD_AESE || op == AD_AESMC { return hwcap & 8 != 0 }
 	if op == AD_PMULL || op == AD_PMULL2 { return hwcap & 16 != 0 }
 	return op < AD_SHA256H || op >= AD_VSHL || hwcap & 64 != 0
@@ -208,7 +211,7 @@ fn av_has(op int, hwcap int) bool {
 
 // ---- parts ----
 
-fn _byte(lo int, hi int, k int) int {
+fn _byte(lo, hi, k int) int {
 	if k < 8 { return (lo >> (8 * k)) & 255 }
 	return (hi >> (8 * (k - 8))) & 255
 }
@@ -242,7 +245,7 @@ fn _set_words(t Thread, d int, w []int) {
 // ---- AES ----
 
 // The product in the field of AES.
-fn _times(a int, b int) int {
+fn _times(a, b int) int {
 	r := 0
 	for k in 0..8 {
 		if (b >> k) & 1 == 1 { r = r ^ a }
@@ -293,7 +296,7 @@ fn _aes(s Sim, t Thread, i Inst) {
 
 // ---- polynomials ----
 
-fn _polynomial(t Thread, d int, a int, b int) {
+fn _polynomial(t Thread, d, a, b int) {
 	lo := 0
 	hi := 0
 	for k in 0..64 {
@@ -308,12 +311,12 @@ fn _polynomial(t Thread, d int, a int, b int) {
 
 // ---- SHA-256 ----
 
-fn _ror(x int, n int) int {
+fn _ror(x, n int) int {
 	return ((x >> n) | (x << (32 - n))) & 0xFFFFFFFF
 }
 
 // SHA256hash of the manual: four rounds. x is the half a b c d and y the half e f g h.
-fn _rounds(x []int, y []int, w []int) {
+fn _rounds(x, y, w []int) {
 	for e in 0..4 {
 		choose := ((y[1] ^ y[2]) & y[0]) ^ y[2]
 		major := (x[0] & x[1]) | ((x[0] | x[1]) & x[2])
@@ -399,9 +402,17 @@ fn _ones(yes bool) int {
 }
 
 // One part of the result, from those of d, n and m.
-fn _double(op int, imm int, d int, n int, m int) int {
+fn _double(op, imm, d, n, m int) int {
 	if op == AD_DADD { return wrapping_add(n, m) }
 	if op == AD_DSUB { return wrapping_sub(n, m) }
+	if op == AD_DSQADD || op == AD_DSQSUB {
+		r := wrapping_add(n, m)
+		if op == AD_DSQSUB { r = wrapping_sub(n, m) }
+		up := (op == AD_DSQADD) == (m >= 0)
+		if up && r < n { return (1 << 63) ^ -1 }
+		if !up && r > n { return 1 << 63 }
+		return r
+	}
 	if op == AD_DSHL { return n << imm }
 	if op == AD_DUSHR { return (n >> imm) & ones(64 - imm) }
 	if op == AD_DCMGT { return _ones(n > m) }
@@ -426,7 +437,7 @@ fn _double(op int, imm int, d int, n int, m int) int {
 }
 
 // a * b + c, rounded once. The bits of a NaN that comes out are not those of the processor.
-fn av_fma(a int, b int, c int) int {
+fn av_fma(a, b, c int) int {
 	r := fma(float_from_bits(a), float_from_bits(b), float_from_bits(c))
 	if r != r { return 0x7FF8000000000000 }
 	return float_bits(r)
@@ -525,7 +536,7 @@ fn av_run(s Sim, t Thread, i Inst) {
 }
 
 // 16 bytes as two loads or stores of 8: the processor promises no more.
-fn memory(s Sim, t Thread, i Inst, p int, from int) {
+fn memory(s Sim, t Thread, i Inst, p, from int) {
 	if i.op == AD_LD1R {
 		v := load(s, t, p, 4, from, 33) & 0xFFFFFFFF
 		if s.fault == 0 { _set_words(t, i.rd, [v, v, v, v]) }

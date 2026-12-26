@@ -24,6 +24,7 @@ Which file to open for what. Read this page and then only the files it names: ev
 | the code that comes out | `compiler/lower`, `compiler/opt`, `compiler/back`, `compiler/x64`; [BACKEND.md](BACKEND.md) |
 | what a system has or lacks, WebAssembly | `compiler/load/target`, `compiler/lower/missing`, `compiler/wasm`, `std/os_wasm*`; [WASM.md](WASM.md) |
 | Linux on ARM64 | `compiler/arm64`, `std/os_linux_arm64`; [ARM64.md](ARM64.md) |
+| macOS | `compiler/arm64/macho`, `std/os_macos*`; [MACOS.md](MACOS.md) |
 | microcontrollers | `compiler/riscv`, `compiler/xtensa`, `std/os_chip*`, `std/chip`; [BACKEND.md](BACKEND.md#risc-v-for-chips) and [EMBEDDED.md](EMBEDDED.md) |
 | the executable file | `compiler/native/pe`, `compiler/native/elf` |
 | a command | `compiler/commands/commands`, and its own file there or in `compiler/server`: `lsp*`, `mcp`, `doc`, `summary`; `compiler/load/pkg` for `add` and `get`; `compiler/ask` for `context` and `edit`, whose page [EDITING.md](EDITING.md) is what `lychee spec edit` prints |
@@ -50,7 +51,9 @@ The directories of `compiler/` are packages ([REFERENCE.md](REFERENCE.md#directo
 | `back` | which functions and parts of the runtime are kept, then a home for every value (`regalloc`) |
 | `native` | what x86-64 and ARM64 share: the program in machine code, labels, the table for traces, PE and ELF files |
 | `x64`, `arm64`, `wasm`, `riscv`, `xtensa` | a generator each. `xtensa` takes the second form of `riscv` |
+| `proved` | when the compiler compiles itself: the loops of the library are compared (`proof`) once, and the compiler carries which comparisons found nothing wrong |
 | `hardware` | what a program for a chip does with pins, buses and memory, held against the chip and its board: `uses` follows the calls, `boards` is the table |
+| `powers` | what a program and each of its packages can do, held against the limits of `lychee.mod`: `doors` is the table of what the library reaches the system with, `look` follows the calls, `copies` makes the checks at run time know for which package they are |
 | `arm64_sim`, `chip_sim` | the simulators. They use no other package, so an error of an encoder is not repeated in them |
 | `interp` | runs the optimized form, and checks memory |
 | `server` | what answers questions about a program: the language server, `mcp`, `doc`, `summary` |
@@ -72,6 +75,7 @@ In `compiler/` itself stand the programs (`lyc`, the compiler; `stage1`, `playgr
 - `std/module.lych` is what programs import. `std/module_part.lych` is a part of it that no program imports: `lychee summary std/module` shows both together.
 - All files of the library share one set of names. Names that start with `__` cannot be used by programs, and they carry the prefix of their module (`__http_`, `__db_`), because nothing else keeps them apart.
 - A program pays only for what it uses: at each build the bodies of library functions are skipped, and only those that the program reaches are parsed, checked and compiled. So the length and the number of the files of `std/` do not slow programs down, and an error in a function that nobody calls stays hidden: `LYCHEE_CHECK=all lychee check file.lych` checks everything, and so does `compiler/check_tests.lych`.
+- Most of that is done before: the compiler carries the library also as data, with what each file defines and the checked bodies of most functions ([SELFHOST.md](SELFHOST.md#the-library-as-data)).
 - That skipping needs the canonical form: `fn` in column 1, `{` at the end of its line, and the closing `}` in column 1.
 
 ## Rules for new files

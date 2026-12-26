@@ -38,14 +38,14 @@ struct ByWayIn {
 	loop int
 }
 
-fn by_put(w ByWayIn, sub int, a int, b int) int {
+fn by_put(w ByWayIn, sub, a, b int) int {
 	d := reg(w.l.f)
 	append(w.insts, ir.Inst{op: ir.IR_BIN, sub: sub, d: d, a: a, b: b})
 	return ir.reg(d)
 }
 
 // Leads to the loop when a cc b holds.
-fn by_unless(w ByWayIn, cc int, a int, b int) {
+fn by_unless(w ByWayIn, cc, a, b int) {
 	if !ir.is_reg(a) && !ir.is_reg(b) && !ir.eval(cc, a, b) { return }
 	ov_unless(w.l.f, w.insts, w.depth, ir.Inst{op: ir.IR_BR, sub: cc, d: -1, a: a, b: b, x: w.loop})
 	w.insts = []
@@ -187,7 +187,7 @@ fn _one_flag(l ByLoop) bool {
 
 // Few turns get to the loop by a block of their own, right behind the question: states.lych gives it the first
 // test of the loop.
-fn _own_way(l ByLoop, w ByWayIn, first int, depth int) {
+fn _own_way(l ByLoop, w ByWayIn, first, depth int) {
 	short := len(l.f.blocks) + 1
 	by_block(w, ir.Inst{op: ir.IR_JMP, d: -1, x: short + 1})
 	by_block(w, ir.Inst{op: ir.IR_JMP, d: -1, x: w.loop})

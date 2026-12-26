@@ -37,9 +37,17 @@ fn loader_text(bytes []byte) str {
 
 // The parts of std/ui and std/app for a loader.
 fn page_text(bytes []byte) str {
-	if is_app(bytes) { return "${load.wasm_page()}${load.wasm_app()}" }
-	return load.wasm_page()
+	page := load.wasm_page()
+	if any(NUMBER, w => contains(str(bytes), w)) { page = "${load.wasm_number()}${page}" }
+	if any(AMOUNT, w => contains(str(bytes), w)) { page = "${load.wasm_amount()}${page}" }
+	if is_app(bytes) { return "${page}${load.wasm_app()}" }
+	return page
 }
+
+// The attributes of fields that are bound to a number, and to a Decimal: std/ui.js calls std/ui_number.js for those,
+// and that std/ui_amount.js for a Decimal.
+const NUMBER = ["+value", "+.value", "+.checked", "++checked"]
+const AMOUNT = ["++value", "++checked"]
 
 // Whether a module is the page of std/app.
 fn is_app(bytes []byte) bool { return contains(str(bytes), "\x06lychee\x03app") }

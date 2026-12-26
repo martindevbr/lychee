@@ -4,21 +4,21 @@ import "std/decimal"
 import "std/ui"
 import "../shared.lych"
 
-struct State { book Book  what str  amount str }
+struct State { book Book  what str  amount Decimal }
 
 fn money(d Decimal) str { return dec_fmt(d, 2) }
 
 fn add(s State, api Expenses) {
 	app_then(() => api.add(s.what, s.amount)?, () => {
 		s.what = ""
-		s.amount = ""
+		s.amount = 0
 	})
 }
 
 fn share(x Share) Html {
-	owes := dec_sign(x.back) < 0
+	owes := x.back < 0
 	return html("<li key=${x.name}><span>${x.name} <span class='soft'>paid ${money(x.paid)}</span></span>
-		<b>${when(owes, "owes ${money(dec_neg(x.back))}") or "gets back ${money(x.back)}"}</b></li>")
+		<b>${when(owes, "owes ${money(-x.back)}") or "gets back ${money(x.back)}"}</b></li>")
 }
 
 fn line(api Expenses, e Expense) Html {
@@ -29,19 +29,19 @@ fn line(api Expenses, e Expense) Html {
 fn view(s State, api Expenses) Html {
 	return html("<form class='card' onsubmit=${() => add(s, api)}>
 			<label>What for <input maxlength='100' required bind=${s.what}></label>
-			<label>Amount <input inputmode='decimal' placeholder='0.00' autocomplete='off' required bind=${s.amount}></label>
+			<label>Amount <input placeholder='0.00' autocomplete='off' required bind=${s.amount}></label>
 			<button>Add</button></form>
 		<h2>Total ${money(s.book.total)}</h2><ul class='rows'>${map(s.book.shares, share)}</ul>
 		${when(len(s.book.expenses) > 0, html("<h2>Expenses</h2><ul class='rows'>${map(s.book.expenses, e => line(api, e))}</ul>"))}")
 }
 
 fn main() {
-	s := State{book: Book{total: dec(0)}}
+	s := State{}
 	api := app_open[Expenses]()
 	app_live(() => api.book()?, b => { s.book = b })
 	app_show("Expenses", () => view(s, api))
 }
 
 test "a share" {
-	assert contains(html_text(share(Share{name: "Bob", paid: dec("0.1"), back: dec("-6.6")})), "owes 6.60")
+	assert contains(html_text(share(Share{name: "Bob", paid: 0.1, back: -6.6})), "owes 6.60")
 }

@@ -8,7 +8,7 @@ struct Dist {
 }
 
 // The bell curve around mu with the standard deviation sigma: norm_dist(0, 1)?.
-fn norm_dist(mu float, sigma float) !Dist {
+fn norm_dist(mu, sigma float) !Dist {
 	if __st_off(mu) || !(sigma > 0.0) || __st_off(sigma) { fail "norm_dist: mu is ${mu} and sigma ${sigma}; mu must be finite and sigma above 0" }
 	return Dist{name: "norm", a: mu, b: sigma}
 }
@@ -18,7 +18,7 @@ fn __st_off(x float) bool {
 }
 
 // Fails unless each of the parameters is finite and above 0.
-fn __st_above(who str, a float, b float) ! {
+fn __st_above(who str, a, b float) ! {
 	if !(a > 0.0 && b > 0.0) || __st_off(a + b) { fail "${who}: the parameters are ${a} and ${b}; they must be above 0 and finite" }
 }
 
@@ -35,13 +35,13 @@ fn chi2_dist(df float) !Dist {
 }
 
 // The quotient of two variances with df1 and df2 degrees of freedom.
-fn f_dist(df1 float, df2 float) !Dist {
+fn f_dist(df1, df2 float) !Dist {
 	__st_above("f_dist", df1, df2)?
 	return Dist{name: "f", a: df1, b: df2}
 }
 
 // The gamma distribution with shape a: its mean is a * scale.
-fn gamma_dist(a float, scale float) !Dist {
+fn gamma_dist(a, scale float) !Dist {
 	__st_above("gamma_dist", a, scale)?
 	return Dist{name: "gamma", a: a, b: scale}
 }
@@ -53,7 +53,7 @@ fn expon_dist(scale float) !Dist {
 }
 
 // The beta distribution, from 0 to 1.
-fn beta_dist(a float, b float) !Dist {
+fn beta_dist(a, b float) !Dist {
 	__st_above("beta_dist", a, b)?
 	return Dist{name: "beta", a: a, b: b}
 }
@@ -109,13 +109,13 @@ fn pdf(d Dist, x float) float {
 }
 
 // The density where the range ends: it goes to infinity, to at, or to 0.
-fn __st_corner(a float, at float) float {
+fn __st_corner(a, at float) float {
 	if a < 1.0 { return __sf_inf() }
 	if a == 1.0 { return at }
 	return 0.0
 }
 
-fn __st_beta_at(a float, b float, x float, y float) float {
+fn __st_beta_at(a, b, x, y float) float {
 	if x == 0.0 || y == 0.0 { return 0.0 }
 	off := a - (a + b) * x
 	if x > y { off = (a + b) * y - b }
@@ -196,7 +196,7 @@ fn __st_normal_low(z float) float {
 }
 
 // The chance of a t further from 0 than this one, on both sides.
-fn __st_t_both(t float, df float) float {
+fn __st_t_both(t, df float) float {
 	if is_inf(t) || abs(t) > 1e150 { t = 1e150 }
 	out := __SfParts{}
 	s := t * t
@@ -249,7 +249,7 @@ fn __st_normal_ppf(p float) float {
 }
 
 // The t above 0 with __st_t_both(t, df) = both.
-fn __st_t_far(both float, df float) float {
+fn __st_t_far(both, df float) float {
 	// With t^2 / df = y / x, x is beta distributed with df / 2 and 1 / 2.
 	if both <= 0.0 { return __sf_inf() }
 	if df < 1.0 || both >= 1.0 { return sqrt(df * __sf_inverse(0.5, df / 2.0, 1.0 - both, both)) }
@@ -257,7 +257,7 @@ fn __st_t_far(both float, df float) float {
 }
 
 // t^2 / n with about 6 digits (Hill, algorithm 396).
-fn __st_t_guess(both float, n float) float {
+fn __st_t_guess(both, n float) float {
 	a := 1.0 / (n - 0.5)
 	b := 48.0 / (a * a)
 	c := ((20700.0 * a / b - 98.0) * a - 16.0) * a + 96.36

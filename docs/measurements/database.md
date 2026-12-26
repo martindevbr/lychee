@@ -16,7 +16,18 @@ Called from C, SQLite is much faster than the tables below show, which include w
 | 10,000 rows read by id | 8 | 5 | 5 to 6 | 13 to 14 |
 | Query on a field without index | 5 | 4 | 2.9 | 3.7 |
 
-So SQLite is still ahead by 5 to 10% where rows go into an indexed table, by about a fifth in queries through an index, where std/db makes a map of texts for each row, and by about a quarter in a query that has to look at every row.
+Rows into an indexed table, counted for one of 100,000 in one transaction (26 December 2026, the same machine, busy; the rows are made by the program in both):
+
+| | std/db 0.47 | std/db after it | SQLite from C, 16 MB of cache |
+|---|---|---|---|
+| Instructions, without the system | 9,150 | 8,800 | 9,840 |
+| Bytes written, log and file | 261 | 225 | 119 |
+| System calls, all rows | 118 | 126 | 6,075 |
+| Time, all rows, best of 25 in turns | 117 ms | 113 ms | 122 ms |
+
+The two are level there. std/db writes more, since a row of its file has the names of its fields and an entry of an index the names of table and field. After 0.47 a page that keys fill in order stays full wherever it stands in the tree, not only at the end of it: files of tables are 14 to 32% smaller, and 14% larger with a million random values in an index.
+
+So SQLite was ahead by 5 to 10% on 25 December where rows go into an indexed table, by about a fifth in queries through an index, where std/db makes a map of texts for each row, and by about a quarter in a query that has to look at every row.
 
 With 0.35.0 on 24 December 2026, on a desktop with a Ryzen 5 5600GT and nothing else running, Linux (WSL 2), SQLite 3.46.1, medians of five runs in turns, in milliseconds:
 

@@ -1,0 +1,220 @@
+// Random programs with loops of a few turns, with and without writing them out (compiler/opt/turns.lych), and loops that
+// look for something, four turns at a time (compiler/opt/search.lych).
+//
+//     lychee run tests/tools/fuzz_turns.lych [--seed N] [--programs N] [--against interp|check|wasm|chip|board|arm]
+//
+// Loops over ranges, `while` loops that count up and down, by one and more, set before the loop around or inside it,
+// and loops over tables of numbers, texts and lists; in and after each other, with `break`, `continue`, `return`, checks that stop
+// the program, and counters and other names read after the loop.
+import "../../tools/kit.lych"
+import "gen.lych"
+import "ways.lych"
+import "std/args"
+import "std/fs"
+
+struct Opts { seed ?int  programs ?int  against ?str }
+
+struct Gen {
+	k int
+	// numbers that may be read, and those of them that may be written
+	xs []str
+	ws []str
+	ts []str
+	deep int
+	// a `continue` here would leave out the counting of a `while`
+	bare bool
+}
+
+fn _new(g Gen, p str) str {
+	g.k += 1
+	return "${p}${g.k}"
+}
+
+fn _value(g Gen, deep int) str {
+	x := pick(g.xs)
+	if deep > 2 { return pick([x, x, str(random(9)), "-${random(4)}"]) }
+	a := _value(g, deep + 1)
+	b := _value(g, deep + 1)
+	return pick([x, x, "(${a} + ${b})", "(${a} - ${b})", "(${a} * ${b}) % 1009", "(${a} & 7)", "xs[(${a}) & 7]", "len(${pick(g.ts)})", "min(${a}, ${b})", "int(flags[(${a}) & 3])"])
+}
+
+fn _test(g Gen) str {
+	a := _value(g, 2)
+	return pick(["${a} ${pick(["==", "!=", "<", ">", "<=", ">="])} ${_value(g, 2)}", "${a} % ${between(2, 4)} == 0", "${a} == 0 && ${_value(g, 2)} == 0", "flags[(${a}) & 3]"])
+}
+
+fn _block(g Gen, ind int, out []str) {
+	xs := g.xs[..]
+	ws := g.ws[..]
+	ts := g.ts[..]
+	for _ in 0..between(1, 4) { _stmt(g, ind, out) }
+	g.xs = xs
+	g.ws = ws
+	g.ts = ts
+}
+
+// One element of a table that is a list, and what is read of it.
+fn _table(g Gen, ind int, out []str) {
+	n := between(1, 6)
+	kind := random(4)
+	x := _new(g, "e")
+	items := []
+	for _ in 0..n {
+		append(items, pick(["${random(9)}", "-${random(9)}"]))
+	}
+	if kind == 1 { items = map(items, v => "[${v}, ${random(5)}]") }
+	if kind == 2 { items = map(items, v => "\"t${v}\"") }
+	if kind == 3 { items = map(items, v => "[\"${v}\", \"u${random(99)}\"]") }
+	put_line(out, ind, "for ${x} in [${join(items, ", ")}] {")
+	if kind == 0 { append(g.xs, x) }
+	if kind == 1 { append(g.xs, "${x}[0]", "${x}[1]") }
+	if kind == 2 { append(g.ts, x) }
+	if kind == 3 { append(g.ts, "${x}[1]") }
+}
+
+fn _loop(g Gen, ind int, out []str) {
+	xs := g.xs[..]
+	ts := g.ts[..]
+	bare := g.bare
+	g.deep += 1
+	g.bare = false
+	i := _new(g, "i")
+	k := random(6)
+	if k < 2 {
+		from := between(0, 3)
+		put_line(out, ind, "for ${i} in ${pick(["0", "-1", "-2", str(from)])}..${from + random(6)} {")
+		append(g.xs, i)
+		_block(g, ind + 1, out)
+	} else if k < 4 {
+		_table(g, ind, out)
+		_block(g, ind + 1, out)
+	} else {
+		// The counter may have been set before a loop around: then only its first round has turns.
+		step := between(1, 3)
+		up := random(2) == 0
+		put_line(out, pick([1, ind]), "")
+		put_line(out, ind, "${i} := ${if_text(up, "-${random(3)}", str(random(9)))}")
+		again := random(3) == 0
+		if again { put_line(out, ind, "for _ in 0..${between(1, 9)} {") }
+		put_line(out, ind, "while ${i} ${if_text(up, pick(["<", "<="]) + " ${random(8)}", pick([">", ">="]) + " ${random(3)}")} {")
+		append(g.xs, i)
+		g.bare = true
+		_block(g, ind + 1, out)
+		put_line(out, ind + 1, "${i} ${if_text(up, "+=", "-=")} ${step}")
+		if random(3) == 0 { put_line(out, ind + 1, "n += ${i}") }
+		if again { put_line(out, ind, "}\n\tn = (n * 7 + ${i}) % 100003") }
+		put_line(out, ind, "}")
+		if !again { put_line(out, ind, "n = (n * 3 + ${i}) % 100003") }
+		g.deep -= 1
+		g.xs = xs
+		g.ts = ts
+		g.bare = bare
+		return
+	}
+	put_line(out, ind, "}")
+	g.deep -= 1
+	g.xs = xs
+	g.ts = ts
+	g.bare = bare
+}
+
+// A loop that looks for something, which gets four turns at a time (compiler/opt/search.lych).
+fn _search(g Gen, ind int, out []str) {
+	put := (s str) => put_line(out, ind, s)
+	i := _new(g, "i")
+	x := _new(g, "x")
+	l := _new(g, "l")
+	put("${l} := ${pick(["xs[(${_value(g, 2)}) & 7..]", "xs", "some((${_value(g, 1)}) & 31, ${between(1, 9)})"])}")
+	asks := pick(["${x} == ${_value(g, 2)}", "${x} > ${_value(g, 2)}", "${x} & 3 == 2", "${x} != ${pick(["3", "0"])}", "${x} == ${i}", "${x} * 3 < ${_value(g, 2)}"])
+	found := pick(["n = ${i}", "n = n % 1000 + ${i} * ${x} % 1009", "return ${i}", "n = ${x} % 1009"])
+	k := random(3)
+	if k == 0 {
+		put("for ${i}, ${x} in ${l} { if ${asks} {\n${found}\nbreak\n} }")
+	} else if k == 1 {
+		put("${i} := ${pick(["0", "0", "1", "3", "9"])}\n${x} := 5")
+		put("while ${i} < len(${l}) {\n${x} = ${l}[${i}]\nif ${asks} { break }\n${i} += 1\n}\nn = (n * 7 + ${i} + ${x}) % 100003")
+	} else {
+		put("for ${i} in 0..min(len(${l}), ${between(0, 30)}) {\n${x} := ${l}[${i}]\nif ${asks} {\n${found}\nbreak\n}\n}")
+	}
+}
+
+fn if_text(yes bool, a, b str) str {
+	if yes { return a }
+	return b
+}
+
+fn _stmt(g Gen, ind int, out []str) {
+	put := (s str) => put_line(out, ind, s)
+	k := random(20)
+	if k < 5 {
+		put("${pick(g.ws)} = (${_value(g, 0)}) % 65521")
+	} else if k < 6 {
+		put("xs[(${_value(g, 1)}) & 7] = (${_value(g, 1)}) % 4099")
+	} else if k < 7 {
+		// a check that may stop the program
+		put(pick(["n = (n + xs[${_value(g, 2)}]) % 65521", "n = (n + 1000 / (${_value(g, 2)})) % 65521", "if ${_test(g)} { n = 9223372036854775800 + (${_value(g, 2)}) }"]))
+	} else if k < 8 {
+		x := _new(g, "v")
+		put("${x} := (${_value(g, 0)}) % 257")
+		append(g.xs, x)
+		append(g.ws, x)
+	} else if k < 9 {
+		put("t = ${pick(["t + ${pick(g.ts)}", pick(g.ts), "\"${random(99)}\"", "\"\${${_value(g, 2)}}\""])}")
+		put("if len(t) > 60 { t = t[len(t) - 9..] }")
+	} else if k < 12 {
+		put("if ${_test(g)} {")
+		_block(g, ind + 1, out)
+		if random(2) == 0 {
+			put("} else {")
+			_block(g, ind + 1, out)
+		}
+		put("}")
+	} else if k < 13 && g.deep > 0 {
+		put("if ${_test(g)} { ${pick(["break", if_text(g.bare, "break", "continue"), "return n"])} }")
+	} else if k < 14 {
+		_search(g, ind, out)
+	} else if k < 18 && g.deep < 3 {
+		_loop(g, ind, out)
+	} else {
+		put("n = (n * 31 + ${pick(g.xs)}) % 1000003")
+	}
+}
+
+fn _program(n int) str {
+	out := ["fn some(n int, by int) []int {\n\tout := make([]int, n)\n\tfor k in 0..n { out[k] = k * by % 23 }\n\treturn out\n}"]
+	for f in 0..n {
+		g := Gen{k: 0, xs: ["n", "a", "b"], ws: ["n", "a", "b"], ts: ["t"], deep: 0, bare: false}
+		append(out, "fn f${f}(a int, b int, xs []int, flags []bool) int {\n\tn := 1\n\tt := \"t\"")
+		for _ in 0..between(3, 7) { _stmt(g, 1, out) }
+		append(out, "\treturn (n * 31 + a * 7 + b + len(t) + xs[3]) % 1000003\n}")
+	}
+	append(out, "test \"all\" {\n\tfor k in 0..5 {\n\t\tbefore := live_objects()\n\t\tstops := run_all(k)\n\t\tassert stops > 0 || live_objects() == before\n\t}\n}\nfn run_all(k int) int {\n\tstops := 0")
+	for f in 0..n {
+		append(out, "\txs${f} := map([3, 1, 4, 1, 5, 9, 2, 6], x => x * k)")
+		append(out, "\tr${f} := attempt(() => f${f}(k, k * 3 - 4, xs${f}, [k == 1, true, k > 2, false])) catch e {\n\t\tstops += 1\n\t\tprintln(lines(e)[0])\n\t\t-1\n\t}\n\tprintln(${f}, r${f}, xs${f})")
+	}
+	append(out, "\treturn stops\n}")
+	return join(out, "\n") + "\n"
+}
+
+fn main() ! {
+	o := args_as[Opts]("fuzz_turns [--seed N] [--programs N] [--against interp|check|wasm|chip|board|arm]")
+	seeded(o.seed)
+	other := Against{way: Native("turns,unroll"), words: "with and without loops written out"}
+	if a := o.against { other = against(a)? }
+	dir := make_temp_dir()?
+	path := dir + "/p.lych"
+	count := o.programs or 100
+	told := 0
+	for _ in 0..count {
+		src := _program(8)
+		write_file(path, src)?
+		x := start(ready(Native(""), path, dir + "/a", true)?, [], 60)?
+		b := ready(other.way, path, dir + "/b", true)?
+		y := start(b, [], 600)?
+		if !same(x, y, b.joined) || x.code != 0 { fail "DIFFERENT: program in ${keep_program("fuzz_turns", src)?}: ${difference(x, y)}\n${readable(x.out[max(0, len(x.out) - 300)..] + x.err)}" }
+		told += len(lines(x.out))
+	}
+	delete_tree(dir)?
+	println("${count} programs, ${told} lines: the same ${other.words}")
+}

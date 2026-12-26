@@ -15,6 +15,12 @@ struct App {
 	internet bool
 	// it may show notifications
 	notes bool
+	// it speaks to servers whose certificate a person has accepted
+	peers bool
+	// its page may give files to the user
+	saves bool
+	// links that begin with this word and :// open the app; "" for none
+	link str
 	// where its own server is, as https://name or https://name:port; "" for a page that is all there is
 	server str
 	// 0xRRGGBB, behind the page and the bars of the system: by day, and at night, or -1 when the
@@ -28,9 +34,10 @@ struct App {
 
 // Reads the lines `app KEY VALUE` of lychee.mod, without their first word. The defaults come
 // from the name of the program and the version of the project.
-fn settings(program str, version str, lines_ []str) !App {
+fn settings(program, version str, lines_ []str) !App {
 	a := App{id: "lychee.app.${simple(program)}", label: program, version: version, color: 0xFFFFFF, night: -1}
 	if version == "" { a.version = "1" }
+	anywhere := false
 	for line in lines_ {
 		w := split(line, " ")
 		value := trim(line[len(w[0])..])
@@ -51,20 +58,37 @@ fn settings(program str, version str, lines_ []str) !App {
 			if len(parts) > 2 { fail "`app color` takes one colour, or two: for the day and for the night" }
 		} else if w[0] == "allow" && value == "internet" {
 			a.internet = true
+			anywhere = true
+		} else if w[0] == "allow" && value == "downloads" {
+			a.saves = true
+		} else if w[0] == "allow" && value == "peers" {
+			a.peers = true
+			a.internet = true
 		} else if w[0] == "allow" && value == "notifications" {
 			a.notes = true
+		} else if w[0] == "link" {
+			if !good_scheme(value) { fail "`app link ${value}`: write one word of small letters, digits, - and ., beginning with a letter, that no other program uses, as in shopping-example; links to shopping-example:// open the app then" }
+			a.link = value
 		} else if w[0] == "server" {
 			a.server = origin(value)?
 			a.internet = true
 		} else {
-			fail "`app ${line}` is not known; there are `app id`, `app name`, `app icon`, `app files`, `app color`, `app server`, `app allow internet` and `app allow notifications`"
+			fail "`app ${line}` is not known; there are `app id`, `app name`, `app icon`, `app files`, `app color`, `app server`, `app link`, `app allow internet`, `app allow notifications`, `app allow downloads` and `app allow peers`"
 		}
 	}
+	if a.peers && anywhere { fail "`app allow peers` and `app allow internet` do not go together: such an app speaks to servers whose certificate a person has accepted, and trusts nobody else" }
+	if a.peers && a.server != "" { fail "`app allow peers` and `app server` do not go together: the page of an accepted server could reach the server of the app too, by a WebSocket or a redirect, which the phone does not let the app refuse" }
 	version_code(a.version)?
 	return a
 }
 
 // The address of a server as the browser view writes it: the app compares it letter by letter.
+fn good_scheme(text str) bool {
+	others := ["http", "https", "file", "content", "data", "blob", "javascript", "about", "intent", "mailto", "tel", "sms", "geo", "market", "android-app", "ws", "wss", "ftp"]
+	if text == "" || !is_letter(text[0]) || contains(others, text) { return false }
+	return all(bytes(text), c => (c >= 'a' && c <= 'z') || is_digit(c) || c == '-' || c == '.')
+}
+
 fn origin(text str) !str {
 	wrong := "`app server ${text}`: write the address of the server without a path, as in https://shopping.example.com; it needs https, and for tries on this computer there is `lychee dev`"
 	if !starts_with(text, "https://") { fail wrong }
@@ -130,9 +154,18 @@ fn manifest(a App) !Tag {
 	first := Tag{name: "intent-filter", inside: [Tag{name: "action", attrs: [text_attr("name", "android.intent.action.MAIN")]}, Tag{name: "category", attrs: [text_attr("name", "android.intent.category.LAUNCHER")]}]}
 	// The page stays when the screen turns, changes its size or gets a keyboard: 0x40001FF0 are all of these.
 	screen := Tag{name: "activity", attrs: [text_attr("name", "lychee.app.Main"), yes("exported", true), attr("configChanges", FLAGS, 0x40001FF0), attr("windowSoftInputMode", FLAGS, 0x10)], inside: [first]}
+	if a.link != "" {
+		// 2: there is one screen of the app, and it gets the link
+		append(screen.attrs, attr("launchMode", NUMBER, 2))
+		all := [Tag{name: "action", attrs: [text_attr("name", "android.intent.action.VIEW")]}]
+		for c in ["DEFAULT", "BROWSABLE"] { append(all, Tag{name: "category", attrs: [text_attr("name", "android.intent.category.${c}")]}) }
+		append(all, Tag{name: "data", attrs: [text_attr("scheme", a.link)]})
+		append(screen.inside, Tag{name: "intent-filter", inside: all})
+	}
 	// The camera gets one file at a time from here (pick.lych); nobody else can ask.
 	photos := Tag{name: "provider", attrs: [text_attr("name", "lychee.app.Photos"), text_attr("authorities", "${a.id}.photos"), yes("exported", false), yes("grantUriPermissions", true)]}
-	app := Tag{name: "application", attrs: [attr("theme", REFERENCE, resource(KIND_STYLE, 0)), text_attr("label", a.label), attr("icon", REFERENCE, resource(KIND_ICON, 0)), yes("allowBackup", false), yes("supportsRtl", true), yes("usesCleartextTraffic", starts_with(a.server, "http://")), yes("enableOnBackInvokedCallback", false)], inside: [screen, photos]}
+	app := Tag{name: "application", attrs: [attr("theme", REFERENCE, resource(KIND_STYLE, 0)), text_attr("label", a.label), attr("icon", REFERENCE, resource(KIND_ICON, 0)), yes("allowBackup", false), attr("dataExtractionRules", REFERENCE, resource(KIND_XML, 0)), yes("supportsRtl", true), yes("usesCleartextTraffic", starts_with(a.server, "http://")), yes("enableOnBackInvokedCallback", false)], inside: [screen, photos]}
+	if a.peers { append(app.attrs, attr("networkSecurityConfig", REFERENCE, resource(KIND_XML, 1))) }
 	inside := [Tag{name: "uses-sdk", attrs: [attr("minSdkVersion", NUMBER, 24), attr("targetSdkVersion", NUMBER, 36)]}]
 	if a.internet { append(inside, Tag{name: "uses-permission", attrs: [text_attr("name", "android.permission.INTERNET")]}) }
 	if a.notes {
@@ -165,7 +198,33 @@ fn looks(a App) []Kind {
 	return [Kind{name: "mipmap", all: [Resource{name: "icon", variants: icon}, Resource{name: "picture", variants: picture}]},
 		Kind{name: "color", all: [Resource{name: "page", variants: colors}, Resource{name: "icon", variants: [colors[0]]}]},
 		Kind{name: "integer", all: [Resource{name: "signs", variants: signs}]},
-		Kind{name: "style", all: [Resource{name: "app", variants: style}]}]
+		Kind{name: "style", all: [Resource{name: "app", variants: style}]},
+		Kind{name: "xml", all: map(extras(a), x => Resource{name: x.name, variants: [Variant{value: file(x.path)}]})}]
+}
+
+struct Extra { name str  path str  root Tag }
+
+// The other files of XML, in the order of the numbers of KIND_XML.
+fn extras(a App) []Extra {
+	out := [Extra{name: "keep", path: "res/keep.xml", root: nothing_leaves()}]
+	if a.peers { append(out, Extra{name: "net", path: "res/net.xml", root: network()}) }
+	return out
+}
+
+// An attribute of these files, which have none of Android's numbers.
+fn plain(name, text str) Attr { return Attr{name: name, kind: TEXT, text: text} }
+
+// Since Android 12 allowBackup says nothing about moving to another phone, which would take the sessions along.
+fn nothing_leaves() Tag {
+	places := ["root", "file", "database", "sharedpref", "external", "device_root", "device_file", "device_database", "device_sharedpref"]
+	each := map(places, d => Tag{name: "exclude", attrs: [plain("domain", d), plain("path", ".")]})
+	return Tag{name: "data-extraction-rules", inside: [Tag{name: "cloud-backup", inside: each}, Tag{name: "device-transfer", inside: each}]}
+}
+
+// Whom an app with std/peer trusts by itself: nobody. Then the browser view asks about every certificate, also about one that an authority has signed.
+fn network() Tag {
+	base := Tag{name: "base-config", attrs: [Attr{name: "cleartextTrafficPermitted", kind: YES_NO}], inside: [Tag{name: "trust-anchors"}]}
+	return Tag{name: "network-security-config", inside: [base]}
 }
 
 fn file(path str) Attr {
@@ -199,7 +258,7 @@ fn page(a App, script str, evals bool) str {
 	if evals { scripts += " 'unsafe-eval'" }
 	other := ""
 	if a.internet { other = " https:" }
-	policy := "default-src 'self'${other}; script-src ${scripts}; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:${other}; worker-src 'self' blob:; object-src 'none'; base-uri 'none'"
+	policy := "default-src 'self'${other}; script-src ${scripts}; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:${other}; connect-src 'self' blob:${other}; worker-src 'self' blob:; object-src 'none'; base-uri 'none'"
 	scheme := ""
 	if a.night >= 0 { scheme = "\n<meta name=\"color-scheme\" content=\"light dark\">" }
 	return "<!doctype html>
@@ -252,7 +311,7 @@ fn _full(path str) !str {
 	return replace(full_path(path)?, "\\", "/")
 }
 
-fn _collect(root str, prefix str, mine []str, out Packed) ! {
+fn _collect(root, prefix str, mine []str, out Packed) ! {
 	for name in list_dir("${root}/${prefix}")? {
 		at := prefix + name
 		path := "${root}/${at}"
@@ -306,7 +365,7 @@ fn is_png(data str) bool {
 	return len(data) > 24 && starts_with(data, "\x89PNG\r\n\x1a\n")
 }
 
-fn png_part(table []int, name str, data str) []byte {
+fn png_part(table []int, name, data str) []byte {
 	out := []
 	be(out, len(data))
 	push(out, name)
@@ -316,7 +375,7 @@ fn png_part(table []int, name str, data str) []byte {
 }
 
 // How much of a dot of the picture lies in a circle: 0 to 1.
-fn cover(x int, y int, cx float, cy float, r float) float {
+fn cover(x, y int, cx, cy, r float) float {
 	dx := float(x) + 0.5 - cx
 	dy := float(y) + 0.5 - cy
 	return max(0.0, min(1.0, r - sqrt(dx * dx + dy * dy) + 0.5))
@@ -368,12 +427,13 @@ fn packed(files map[str]str) []str {
 fn apk(a App, files map[str]str, icon str, s Signer) ![]byte {
 	image := icon
 	if image == "" { image = picture() }
-	entries := [Entry{name: "AndroidManifest.xml", data: str(xml(manifest(a)?))}, Entry{name: "classes.dex", data: str(dex(shell(types(keys(files)), a.server, a.notes)))}]
+	entries := [Entry{name: "AndroidManifest.xml", data: str(xml(manifest(a)?))}, Entry{name: "classes.dex", data: str(dex(shell(types(keys(files)), a)))}]
 	// Android 11 wants this one as it is, at a round address.
 	append(entries, Entry{name: "resources.arsc", data: str(resources(a.id, looks(a))), round: 4})
 	append(entries, Entry{name: "res/icon.png", data: image, round: 4})
 	append(entries, Entry{name: "res/icon.xml", data: str(xml(layers()))})
 	append(entries, Entry{name: "assets/page/${OLD_PAGE}", data: old_page(a)})
+	for x in extras(a) { append(entries, Entry{name: x.path, data: str(xml(x.root))}) }
 	for n in packed(files) { append(entries, Entry{name: "assets/page/${n}", data: files[n]}) }
 	return sign(archive(entries), s)
 }

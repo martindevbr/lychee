@@ -51,14 +51,14 @@ fn __app_account(db Db, name str) !?__AppAccount {
 }
 
 // Makes an account, for programs that decide themselves who gets one (App.closed). Returns its number.
-fn app_add_user(db Db, name str, password str) !int { return __app_add(db, AppWords{}, name, password)? }
+fn app_add_user(db Db, name, password str) !int { return __app_add(db, AppWords{}, name, password)? }
 
 // Everybody who has an account, in the order in which they came.
 fn app_users(db Db) ![]AppUser {
-	return map(db_select_as[__AppAccount](db, Query{table: "app_users"})?, a => AppUser{id: a.id, name: a.name})
+	return db_select_as[AppUser](db, Query{table: "app_users"})
 }
 
-fn __app_add(db Db, w AppWords, name str, password str) !int {
+fn __app_add(db Db, w AppWords, name, password str) !int {
 	name = trim(name)
 	if name == "" || len(name) > 80 || any(bytes(name), b => b < 32 || b == 127) || !__is_utf8(name) { fail __app_word(w.name_rule, "Choose a name of 1 to 40 letters.") }
 	hash := __app_hash(w, password)?
@@ -101,7 +101,7 @@ fn __app_still(db Db, s __AppSession) bool {
 }
 
 // What a page has to know: the token for its forms, and who this is.
-fn __app_who(c Ctx, id int, mark str, name str) Response { return web_text(c, 200, "${c.csrf}\n${id}\n${mark}\n${name}") }
+fn __app_who(c Ctx, id int, mark, name str) Response { return web_text(c, 200, "${c.csrf}\n${id}\n${mark}\n${name}") }
 
 // Begins a session for whoever has given the password of account a: the answer is what /app/me gives, or none when that
 // is not the password any more.

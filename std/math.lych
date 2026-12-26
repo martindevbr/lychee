@@ -281,7 +281,7 @@ fn log10(x float) float {
 }
 
 // x to the power y. pow(x, 0.0) is 1; a negative x needs a whole y, else nan.
-fn pow(x float, y float) float {
+fn pow(x, y float) float {
 	bx := __float_bits(x)
 	by := __float_bits(y)
 	hx := bx >> 32
@@ -434,7 +434,7 @@ fn pow(x float, y float) float {
 }
 
 // sqrt(x*x + y*y) without overflow in the middle.
-fn hypot(x float, y float) float {
+fn hypot(x, y float) float {
 	a := __m_abs(x)
 	b := __m_abs(y)
 	if is_inf(a) || is_inf(b) { return __m_inf() }
@@ -495,14 +495,14 @@ fn cbrt(x float) float {
 }
 
 // x limited to the range lo..hi. Expects lo <= hi.
-fn clamp[T](x T, lo T, hi T) T {
+fn clamp[T](x, lo, hi T) T {
 	if x < lo { return lo }
 	if x > hi { return hi }
 	return x
 }
 
 // Same as clamp for floats.
-fn clamp_float(x float, lo float, hi float) float {
+fn clamp_float(x, lo, hi float) float {
 	if x < lo { return lo }
 	if x > hi { return hi }
 	return x

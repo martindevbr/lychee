@@ -12,14 +12,14 @@ struct Fit {
 // The parameters p that bring f(x, p) closest to the ys (least squares), from the first guess
 // p0: curve_fit((x, p) => p[0] * exp(-p[1] * x), xs, ys, [1, 0.5])?. An x may be a number or
 // a list, for several variables. A guess of the right size and sign helps most.
-fn curve_fit[X](f fn(X, []float) float, xs []X, ys []float, p0 []float) !Fit {
+fn curve_fit[X](f fn(X, []float) float, xs []X, ys, p0 []float) !Fit {
 	return curve_fit_sigma(f, xs, ys, p0, make([]float, len(ys), 1.0))?
 }
 
 // The same where ys[i] is known to about sigma[i]: a number with a smaller sigma counts more.
 // Only the sizes relative to each other matter, as in SciPy: the errors of the parameters
 // come from how well the curve fits.
-fn curve_fit_sigma[X](f fn(X, []float) float, xs []X, ys []float, p0 []float, sigma []float) !Fit {
+fn curve_fit_sigma[X](f fn(X, []float) float, xs []X, ys, p0, sigma []float) !Fit {
 	__sv_fit_ok(len(xs), ys, sigma)?
 	rest := (p []float) => {
 		out := make([]float, len(ys))
@@ -31,7 +31,7 @@ fn curve_fit_sigma[X](f fn(X, []float) float, xs []X, ys []float, p0 []float, si
 
 // curve_fit with the derivatives of f: df(x, p) gives one for each parameter. Faster, and it
 // finds the last digits. df is compared with f at p0, so a slip in it is an error.
-fn curve_fit_grad[X](f fn(X, []float) float, xs []X, ys []float, p0 []float, df fn(X, []float) []float) !Fit {
+fn curve_fit_grad[X](f fn(X, []float) float, xs []X, ys, p0 []float, df fn(X, []float) []float) !Fit {
 	m := len(ys)
 	n := len(p0)
 	__sv_fit_ok(len(xs), ys, make([]float, m, 1.0))?
@@ -60,7 +60,7 @@ fn curve_fit_grad[X](f fn(X, []float) float, xs []X, ys []float, p0 []float, df 
 	return __sv_fit(rest, slopes, p0, m)?
 }
 
-fn __sv_fit_ok(n int, ys []float, sigma []float) ! {
+fn __sv_fit_ok(n int, ys, sigma []float) ! {
 	if n != len(ys) || len(sigma) != len(ys) { fail "curve_fit: there are ${n} xs, ${len(ys)} ys and ${len(sigma)} sigma; they need the same count" }
 	for i, y in ys {
 		if __sv_bad(y) { fail "curve_fit: ys[${i}] is ${y}; leave out what is missing first" }
@@ -150,7 +150,7 @@ fn __sv_fit(f fn([]float) []float, slopes fn([]float, []float, bool) [][]float, 
 }
 
 // The derivatives of f, a list for each parameter: from both sides, or from r = f(p) and one.
-fn __sv_slopes(f fn([]float) []float, p []float, r []float, p0 []float, both bool) [][]float {
+fn __sv_slopes(f fn([]float) []float, p, r, p0 []float, both bool) [][]float {
 	out := []
 	for c in 0..len(p) {
 		h := max(abs(p[c]), 1e-3 * abs(p0[c]))
@@ -379,7 +379,7 @@ fn __sv_grad_in(f fn([]float) float, x []float, y float, s []float, bounds [][]f
 // The integral of f(y, x) over the area where x goes from a to b, and y from low(x) to
 // high(x). The inner variable y is the first argument of f, as in SciPy:
 // dblquad((y, x) => x * y, 0, 1, x => 0, x => x)?.
-fn dblquad(f fn(float, float) float, a float, b float, low fn(float) float, high fn(float) float) !float {
+fn dblquad(f fn(float, float) float, a, b float, low, high fn(float) float) !float {
 	errors := make([]str, 0)
 	out := quad(x => {
 		return quad(y => f(y, x), low(x), high(x)) catch e {

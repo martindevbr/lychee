@@ -54,7 +54,7 @@ fn __walk_func(pc int) int {
 }
 
 // file << 20 | line of the call that returns to pc in the function at entry e, or 0.
-fn __walk_place(e int, pc int) int {
+fn __walk_place(e, pc int) int {
 	t := __trace_table()
 	p := t + __word_get(e + 4)
 	p += 1 + __ldb(p)
@@ -79,7 +79,7 @@ fn __walk_more(n int, what str) {
 // return address of a function that calls nothing is still in the register ra. `place` is the
 // line of the first one when it is known. With `named`, prints the name of the first function
 // of the program and stops.
-fn __walk(sp int, pc int, ra int, fault bool, place int, named bool) {
+fn __walk(sp, pc, ra int, fault bool, place int, named bool) {
 	last_e := 0
 	last := -1
 	same := 0
@@ -138,7 +138,7 @@ fn __walk(sp int, pc int, ra int, fault bool, place int, named bool) {
 
 // Where a trap in the code goes (riscv/stubs.lych): the message, a packed place, the stack
 // pointer, an address in the function and the register ra.
-fn __trap_at(msg int, place int, sp int, pc int, ra int) {
+fn __trap_at(msg, place, sp, pc, ra int) {
 	if __grec != 0 {
 		t := __trace_table()
 		file := t + __word_get(t + __word_get(t + 4) + (place >> 20) * 4)
@@ -156,7 +156,7 @@ fn __trap_at(msg int, place int, sp int, pc int, ra int) {
 	__stop_chip(2)
 }
 
-fn __chip_trap(msg str, where str) {
+fn __chip_trap(msg, where str) {
 	if __grec != 0 {
 		__gerr = "trap: ${msg} at ${where}"
 		if __has_events() { __event_over() }
@@ -189,7 +189,7 @@ fn __chip_main_failed(e str) {
 
 // Stops with the name of the function when there is no place to tell. The heap may be full:
 // what a recover point gets then has no text of its own.
-fn __trap_in(what str, sp int, pc int, ra int, fault bool) {
+fn __trap_in(what str, sp, pc, ra int, fault bool) {
 	if fault && __lost_mode() != 0 { __lost_off = 1 }
 	if __cyc_fault(__grec, fault) != 0 {
 		__gerr = "trap"
@@ -317,7 +317,7 @@ fn __chip_lost_mark() int {
 }
 
 // After a failed call in it, with what the start said. rec is its recover point, which nobody needs any more.
-fn __chip_lost(rec int, before int) {
+fn __chip_lost(rec, before int) {
 	if __lost_mode() == 0 || __has_threads() || __heap_lists == 0 || __lost_off != 0 { return }
 	__lost_bytes += max(__lost_used() - before, 0)
 	if __lost_mode() == 1 && __lost_bytes < max((__heap_left() + __heap_free) >> 2, 1024) { return }
@@ -413,7 +413,7 @@ fn __lost_run(_ int) int {
 }
 
 // The start of the used block that the address x points to or into, as that of its payload, or 0.
-fn __lost_start(w int, x int) int {
+fn __lost_start(w, x int) int {
 	first := __reg_get(w)
 	if x <= first || x > __reg_get(w + 4) { return 0 }
 	k := (x - 8 - first) >> 4
@@ -430,7 +430,7 @@ fn __lost_start(w int, x int) int {
 
 // Marks the block whose payload is at p, when a used one starts there. With `plain` it is the memory of a text or
 // of a list of plain values: nothing in it leads on.
-fn __lost_meet(w int, p int, plain bool) {
+fn __lost_meet(w, p int, plain bool) {
 	first := __reg_get(w)
 	if p & 15 != 0 || p <= first || p >= __reg_get(w + 4) { return }
 	k := (p - 8 - first) >> 4
@@ -454,7 +454,7 @@ fn __lost_meet(w int, p int, plain bool) {
 // Meets all that the block at b leads to. A text or a list of plain values, type id 0 with a count, leads to its memory and to the
 // text that it is a part of. The arrays of a map that has grown have the type id 0 as well: only the map tells that its keys and
 // values are there.
-fn __lost_words(w int, b int) {
+fn __lost_words(w, b int) {
 	h := __ld(b)
 	__reg_set(b, h & (__LOST_OPEN ^ 0xFFFFFFFF))
 	t := (h >> 32) & __HEAP_FREE
@@ -473,7 +473,7 @@ fn __lost_words(w int, b int) {
 	}
 }
 
-fn __lost_block(w int, b int) {
+fn __lost_block(w, b int) {
 	p := b + 8
 	end := b + __heap_bytes(b)
 	while p < end {
@@ -522,7 +522,7 @@ fn __lost_sweep(first int) {
 }
 
 // A block that is held back still has the pattern, or somebody has used it.
-fn __lost_look(b int, size int) {
+fn __lost_look(b, size int) {
 	bad := __reg_get(b) != 0
 	for i in 2..size >> 2 {
 		if __word_get(b + i * 4) != __LOST_FILL { bad = true }

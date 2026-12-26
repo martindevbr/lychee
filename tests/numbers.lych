@@ -554,7 +554,7 @@ test "a count that does not fit stops" {
 
 // More values than there are registers live across the loop, so the addresses of the lists wait
 // in memory.
-fn crowded(a []float, b []float, c []float, d []float, k int) int {
+fn crowded(a, b, c, d []float, k int) int {
 	x1 := k + 1
 	x2 := k * 3
 	x3 := k ^ 5
@@ -577,7 +577,7 @@ fn crowded(a []float, b []float, c []float, d []float, k int) int {
 	return t + x1 + x2 + x3 + x4 + x5 + x6 + x7 + x8
 }
 
-fn crowded_inside(a []int, b []int, c []int, d []int, e []int, k []int) {
+fn crowded_inside(a, b, c, d, e, k []int) {
 	k1 := k[0]
 	k2 := k[1]
 	k3 := k[2]
@@ -685,7 +685,7 @@ fn scramble(xs []int, seed int) int {
 	return h
 }
 
-fn scramble_crowded(xs []int, a int, b int, c int, d int, e int, g int) int {
+fn scramble_crowded(xs []int, a, b, c, d, e, g int) int {
 	h := 1
 	t := a
 	for x in xs {
@@ -714,7 +714,7 @@ test "constants of 64 bits in loops" {
 }
 
 // x & m without the operation: bit by bit.
-fn masked(x int, m int) int {
+fn masked(x, m int) int {
 	out := 0
 	for k in 0..64 {
 		if x >> k & 1 == 1 && m >> k & 1 == 1 { out = out | (1 << k) }
@@ -728,7 +728,7 @@ fn signs(d int) int {
 }
 
 // The same by branches that do the mask and the comparison in one.
-fn by_branch(f fn(int) int, x int, d int) bool {
+fn by_branch(f fn(int) int, x, d int) bool {
 	return f(x) == signs(d)
 }
 
@@ -787,7 +787,7 @@ fn mask_32(x int) int {
 	return n
 }
 
-fn mask_any(x int, m int) int {
+fn mask_any(x, m int) int {
 	n := 0
 	if x & m == 0 { n += 1 }
 	if x & m != 0 { n += 2 }
@@ -810,14 +810,14 @@ test "a mask and a comparison with 0 in one" {
 	}
 }
 
-fn mask_then_index(xs []int, i int, x int) int {
+fn mask_then_index(xs []int, i, x int) int {
 	d := x & 6
 	_y := xs[i]
 	if d == 0 { return 100 }
 	return d
 }
 
-fn mask_then_divide(x int, y int) int {
+fn mask_then_divide(x, y int) int {
 	d := x | 1024
 	e := x ^ y
 	q := 1000 / y
@@ -841,13 +841,13 @@ test "what stands between a mask and its comparison does not matter" {
 	assert mask_then_call(8, xs) == 4 && mask_then_call(7, xs) == -5
 }
 
-fn past_list(n int, by int, again bool) int {
+fn past_list(n, by int, again bool) int {
 	xs := make([]bool, n + 1)
 	if again { n = by }
 	return n + by + len(xs)
 }
 
-fn past_loop(n int, by int) int {
+fn past_loop(n, by int) int {
 	t := 0
 	for turn in 0..2 {
 		xs := make([]bool, n)

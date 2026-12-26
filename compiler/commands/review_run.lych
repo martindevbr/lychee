@@ -1,0 +1,180 @@
+// Part of `lychee review`: the tests that reach a change, what they can do that they could not before, what they say,
+// and the new lines that none of them ran.
+
+import "std/fs"
+import "../load"
+import "../paths"
+
+const LATE = "not over in time"
+
+struct Ran {
+	path str
+	passed int
+	failed int
+	// what went wrong, or ""
+	why str
+	fails []str
+}
+
+// New powers that keep tests from running unasked: all but reading a file below the place where they run.
+fn _weighs(line str) bool {
+	w := split(split(line, "  // ")[0], " ")
+	k := _kind_at(line)
+	if w[k] != "read" { return true }
+	return any(w[k + 1..], t => t == "*" || contains(t, "..") || contains(t, ":") || contains(t, "\"") || contains(t, "\\") || starts_with(t, "/") || starts_with(t, "~"))
+}
+
+// Compiles a file with tests, runs those on the picked lines and adds what ran to `cover`.
+fn _run_tests(o Args, path, where, dir, cover str, left int, picked map[int]bool, library map[str]bool) Ran {
+	r := Ran{path: path, fails: []}
+	job := lyc_job(o, load.TEST)
+	job.tests = Options{coverage: true, picked: picked, picked_in: where, library: library}
+	heard := Heard{}
+	job.heard = heard
+	made := compile(where, job) or []
+	if len(made) == 0 {
+		r.why = "does not compile"
+		if len(heard.diags) > 0 { r.why += ": ${heard.diags[0].msg}" }
+		return r
+	}
+	exe := path_join(dir, "test-${random(1000000000)}")
+	if os_name() == "windows" { exe += ".exe" }
+	vars := {"LYCHEE_COVER": cover}
+	if env("LYCHEE_HOST") == none { vars["LYCHEE_HOST"] = "127.0.0.1" }
+	write_file(exe, str(made)) catch e {
+		r.why = "cannot write the program: ${e}"
+		return r
+	}
+	make_executable(exe)
+	got := run([exe], RunOptions{env: vars, timeout: max(left, 1000), keep: 400000}) catch e {
+		r.why = e
+		return r
+	}
+	delete_file(exe) catch e { }
+	said := false
+	for l in split(paths.lossy(got.out), "\n") {
+		if starts_with(l, "FAIL ") { append(r.fails, trim(l[5..])) }
+		if starts_with(l, "tests: ") && contains(l, " passed, ") {
+			w := split(l, " ")
+			r.passed = parse_int(w[1]) or 0
+			r.failed = parse_int(w[3]) or 0
+			said = true
+		}
+	}
+	if got.timed_out { r.why = LATE } else if !said || (got.code != 0 && r.failed == 0) { r.why = "ended with ${ended(got.code)}: ${trim(paths.lossy(got.err))}" }
+	return r
+}
+
+struct Covered {
+	// who runs the changed functions
+	by []str
+	// changed lines that no test ran, by function
+	dark []str
+}
+
+// Lines that only close or divide blocks.
+fn _bare_line(l str) bool {
+	return all(bytes(replace(replace(l, "else", ""), "defer", "")), c => c == '{' || c == '}' || c == ')' || c == '(' || c == ']' || c == ',' || c == ' ')
+}
+
+// What the tests that ran say of one changed function.
+struct Shown {
+	// some test that ran has the file
+	known bool
+	tests int
+	by []str
+	// the changed lines with code that no test ran; all of them when none called it
+	dark []int
+}
+
+// top: how the paths of the report begin.
+fn _cover_of(f Touched, files []CrFile, top str) ?CrFile {
+	for x in files {
+		p := paths.clean_path(x.path)
+		if p == f.path || (_in_std(f.path) && "${p}.lych" == f.path) || p == paths.clean_path(path_join(top, f.path)) { return x }
+	}
+	return none
+}
+
+fn _shown_by(f Touched, p Piece, cr ?CrFile) Shown {
+	// The lines that count: with code of their own, and not the head of the function.
+	lines := []
+	for l in p.line + 1..p.last + 1 {
+		if has(f.lines, l) && !_bare_line(f.code[l]) { append(lines, l) }
+	}
+	if p.line == p.last { append(lines, p.line) }
+	x := cr or return Shown{by: [], dark: lines}
+	at := -1
+	for i, n in x.names {
+		if n == p.name { at = i }
+	}
+	if at < 0 || !any(keys(x.ran[at]), k => x.ran[at][k]) { return Shown{known: true, by: [], dark: lines} }
+	ran := {}
+	for k, hit in x.ran[at] {
+		l := k >> 24
+		ran[l] = (ran[l] or true) && hit
+	}
+	starts := keys(ran)
+	sort_ints(starts)
+	dark := []
+	for l in lines {
+		// The statement that the line belongs to: the last one that begins there or before.
+		s := -1
+		for b in starts {
+			if b <= l { s = b }
+		}
+		if s < 0 || (s != l && ends_with(f.code[l], "{")) { continue }
+		if !ran[s] { append(dark, l) }
+	}
+	return Shown{known: true, tests: x.tests[at], by: x.by[at], dark: dark}
+}
+
+fn _covered(c Changed, files []CrFile, top str) Covered {
+	out := Covered{by: [], dark: []}
+	for f in c.files {
+		if f.tests || f.gone || f.bad != "" || _elsewhere(f.path) { continue }
+		cr := _cover_of(f, files, top)
+		for key, p in f.new {
+			if p.kind != "fn" || !_altered(c, f, key) { continue }
+			x := _shown_by(f, p, cr)
+			if x.tests == 1 { append(out.by, "${p.name}: 1 test: \"${x.by[0]}\"") } else if x.tests > 0 { append(out.by, "${p.name}: ${x.tests} tests") }
+			if len(x.dark) == 0 { continue }
+			why := ""
+			if x.tests == 0 {
+				why = ": no test calls it"
+				if !x.known { why = ": no test that ran has this file" }
+			}
+			append(out.dark, "${f.path}  ${p.name} ${_spans(f.code, x.dark)}${why}")
+		}
+	}
+	return out
+}
+
+// Whether a definition is new or has other code.
+fn _altered(c Changed, f Touched, key str) bool {
+	if o := _was(c, f, key) { return o.code != f.new[key].code }
+	return true
+}
+
+// A file of the library that is for another system or a chip, and never runs in a test here.
+fn _elsewhere(path str) bool {
+	if !_in_std(path) { return false }
+	here := os_name()
+	name := "_${replace(paths.px_base(path), ".lych", "")}_"
+	// The files for Linux are those of macOS too.
+	if contains(name, "_linux_") { return here == "windows" || (contains(name, "_arm64_") && !load.on_arm()) }
+	return any(["windows", "macos", "chip", "wasm", "web"], w => w != here && contains(name, "_${w}_"))
+}
+
+// Lines as `3-5 9`; between two of one span there are only lines without code of their own.
+fn _spans(code []str, lines []int) str {
+	out := []
+	i := 0
+	while i < len(lines) {
+		k := i
+		while k + 1 < len(lines) && all(code[lines[k] + 1..lines[k + 1]], l => _bare_line(l)) { k += 1 }
+		append(out, cr_span(lines[i], lines[k]))
+		i = k + 1
+	}
+	return join(out, " ")
+}

@@ -1,8 +1,17 @@
 // The standard library inside the compiler: each file of std/ as it is when the compiler is
 // built. LYCHEE_STD names a directory to read them from instead.
 
+// The same prepared, or "": prepare.lych fills it in when the compiler compiles itself.
+fn library_data() str {
+	return embed("library.dat")
+}
+
 // The source of a standard file by its name without the extension, or "" for no such file.
 fn std_source(name str) str {
+	return unsqueezed(_held(name))
+}
+
+fn _held(name str) str {
 	if name == "prelude_cycles_groups" { return embed("../../std/prelude_cycles_groups.lych") }
 	if name == "prelude_cycles_objects" { return embed("../../std/prelude_cycles_objects.lych") }
 	if name == "prelude_cycles_search" { return embed("../../std/prelude_cycles_search.lych") }
@@ -26,6 +35,7 @@ fn std_source(name str) str {
 	if name == "csv" { return embed("../../std/csv.lych") }
 	if name == "csv_read" { return embed("../../std/csv_read.lych") }
 	if name == "regex" { return embed("../../std/regex.lych") }
+	if name == "regex_full" { return embed("../../std/regex_full.lych") }
 	if name == "template" { return embed("../../std/template.lych") }
 	if name == "url" { return embed("../../std/url.lych") }
 	if name == "crypto" { return embed("../../std/crypto.lych") }
@@ -44,12 +54,18 @@ fn std_source(name str) str {
 	if name == "linalg" { return embed("../../std/linalg.lych") }
 	if name == "solve" { return embed("../../std/solve.lych") }
 	if name == "os_linux_arm64" { return embed("../../std/os_linux_arm64.lych") }
+	if name == "os_macos" { return embed("../../std/os_macos.lych") }
+	if name == "os_macos_calls" { return embed("../../std/os_macos_calls.lych") }
+	if name == "os_macos_net" { return embed("../../std/os_macos_net.lych") }
+	if name == "os_macos_lib" { return embed("../../std/os_macos_lib.lych") }
+	if name == "os_macos_proc" { return embed("../../std/os_macos_proc.lych") }
 	if name == "os_wasm" { return embed("../../std/os_wasm.lych") }
 	if name == "os_wasm_files" { return embed("../../std/os_wasm_files.lych") }
 	if name == "os_wasm_threads" { return embed("../../std/os_wasm_threads.lych") }
 	if name == "tls_wasm" { return embed("../../std/tls_wasm.lych") }
 	if name == "js" { return embed("../../std/js.lych") }
 	if name == "notify" { return embed("../../std/notify.lych") }
+	if name == "peer" { return embed("../../std/peer.lych") }
 	if name == "app" { return embed("../../std/app.lych") }
 	if name == "app_later" { return embed("../../std/app_later.lych") }
 	if name == "app_view" { return embed("../../std/app_view.lych") }
@@ -83,12 +99,14 @@ fn std_source(name str) str {
 	if name == "crypto_sign" { return embed("../../std/crypto_sign.lych") }
 	if name == "crypto_x25519" { return embed("../../std/crypto_x25519.lych") }
 	if name == "db_compact" { return embed("../../std/db_compact.lych") }
+	if name == "db_decimal" { return embed("../../std/db_decimal.lych") }
 	if name == "db_group" { return embed("../../std/db_group.lych") }
 	if name == "db_log" { return embed("../../std/db_log.lych") }
 	if name == "db_pages" { return embed("../../std/db_pages.lych") }
 	if name == "db_rows" { return embed("../../std/db_rows.lych") }
 	if name == "db_found" { return embed("../../std/db_found.lych") }
 	if name == "db_spill" { return embed("../../std/db_spill.lych") }
+	if name == "db_test" { return embed("../../std/db_test.lych") }
 	if name == "db_tables" { return embed("../../std/db_tables.lych") }
 	if name == "db_tree" { return embed("../../std/db_tree.lych") }
 	if name == "http_conn" { return embed("../../std/http_conn.lych") }
@@ -121,6 +139,7 @@ fn std_source(name str) str {
 	if name == "math_fma" { return embed("../../std/math_fma.lych") }
 	if name == "math_int" { return embed("../../std/math_int.lych") }
 	if name == "math_trig" { return embed("../../std/math_trig.lych") }
+	if name == "os_linux_dirs" { return embed("../../std/os_linux_dirs.lych") }
 	if name == "os_linux_files" { return embed("../../std/os_linux_files.lych") }
 	if name == "os_linux_net" { return embed("../../std/os_linux_net.lych") }
 	if name == "os_linux_run" { return embed("../../std/os_linux_run.lych") }
@@ -128,11 +147,13 @@ fn std_source(name str) str {
 	if name == "os_linux_lib" { return embed("../../std/os_linux_lib.lych") }
 	if name == "os_windows_lib" { return embed("../../std/os_windows_lib.lych") }
 	if name == "os_linux_clib" { return embed("../../std/os_linux_clib.lych") }
+	if name == "os_windows_dirs" { return embed("../../std/os_windows_dirs.lych") }
 	if name == "os_windows_files" { return embed("../../std/os_windows_files.lych") }
 	if name == "os_windows_net" { return embed("../../std/os_windows_net.lych") }
 	if name == "os_windows_run" { return embed("../../std/os_windows_run.lych") }
 	if name == "prelude_channels" { return embed("../../std/prelude_channels.lych") }
 	if name == "prelude_heap" { return embed("../../std/prelude_heap.lych") }
+	if name == "prelude_c" { return embed("../../std/prelude_c.lych") }
 	if name == "prelude_copies" { return embed("../../std/prelude_copies.lych") }
 	if name == "prelude_decimals" { return embed("../../std/prelude_decimals.lych") }
 	if name == "prelude_find" { return embed("../../std/prelude_find.lych") }
@@ -142,6 +163,9 @@ fn std_source(name str) str {
 	if name == "prelude_large" { return embed("../../std/prelude_large.lych") }
 	if name == "prelude_parallel" { return embed("../../std/prelude_parallel.lych") }
 	if name == "prelude_lists" { return embed("../../std/prelude_lists.lych") }
+	if name == "prelude_order" { return embed("../../std/prelude_order.lych") }
+	if name == "prelude_cuts" { return embed("../../std/prelude_cuts.lych") }
+	if name == "prelude_longer" { return embed("../../std/prelude_longer.lych") }
 	if name == "prelude_keys" { return embed("../../std/prelude_keys.lych") }
 	if name == "prelude_maps" { return embed("../../std/prelude_maps.lych") }
 	if name == "prelude_show" { return embed("../../std/prelude_show.lych") }
@@ -154,6 +178,7 @@ fn std_source(name str) str {
 	if name == "regex_parse" { return embed("../../std/regex_parse.lych") }
 	if name == "regex_run" { return embed("../../std/regex_run.lych") }
 	if name == "regex_quick" { return embed("../../std/regex_quick.lych") }
+	if name == "regex_back" { return embed("../../std/regex_back.lych") }
 	if name == "regex_letters" { return embed("../../std/regex_letters.lych") }
 	if name == "solve_calculus" { return embed("../../std/solve_calculus.lych") }
 	if name == "solve_minima" { return embed("../../std/solve_minima.lych") }
@@ -204,6 +229,7 @@ fn std_source(name str) str {
 	if name == "big_mod" { return embed("../../std/big_mod.lych") }
 	if name == "big_text" { return embed("../../std/big_text.lych") }
 	if name == "decimal" { return embed("../../std/decimal.lych") }
+	if name == "decimal_long" { return embed("../../std/decimal_long.lych") }
 	if name == "big_frac" { return embed("../../std/big_frac.lych") }
 	if name == "time_dates" { return embed("../../std/time_dates.lych") }
 	if name == "time_text" { return embed("../../std/time_text.lych") }
@@ -219,6 +245,7 @@ fn std_source(name str) str {
 	if name == "bus_linux" { return embed("../../std/bus_linux.lych") }
 	if name == "serial" { return embed("../../std/serial.lych") }
 	if name == "serial_linux" { return embed("../../std/serial_linux.lych") }
+	if name == "serial_macos" { return embed("../../std/serial_macos.lych") }
 	if name == "serial_none" { return embed("../../std/serial_none.lych") }
 	if name == "serial_windows" { return embed("../../std/serial_windows.lych") }
 	if name == "bus_none" { return embed("../../std/bus_none.lych") }
@@ -229,13 +256,16 @@ fn std_source(name str) str {
 	if name == "http_acme" { return embed("../../std/http_acme.lych") }
 	if name == "crypto_rsa_sign" { return embed("../../std/crypto_rsa_sign.lych") }
 	if name == "proc" { return embed("../../std/proc.lych") }
+	if name == "http_try" { return embed("../../std/http_try.lych") }
 	if name == "http_typed" { return embed("../../std/http_typed.lych") }
+	if name == "http_url" { return embed("../../std/http_url.lych") }
 	if name == "http_pieces" { return embed("../../std/http_pieces.lych") }
 	if name == "http_open" { return embed("../../std/http_open.lych") }
 	if name == "proc_open" { return embed("../../std/proc_open.lych") }
 	if name == "os_linux_proc" { return embed("../../std/os_linux_proc.lych") }
 	if name == "os_windows_proc" { return embed("../../std/os_windows_proc.lych") }
 	if name == "log" { return embed("../../std/log.lych") }
+	if name == "limits" { return embed("../../std/limits.lych") }
 	if name == "log_metrics" { return embed("../../std/log_metrics.lych") }
 	if name == "jobs" { return embed("../../std/jobs.lych") }
 	if name == "jobs_times" { return embed("../../std/jobs_times.lych") }
@@ -277,6 +307,7 @@ fn std_source(name str) str {
 	if name == "os_linux_record" { return embed("../../std/os_linux_record.lych") }
 	if name == "os_linux_record_calls" { return embed("../../std/os_linux_record_calls.lych") }
 	if name == "os_linux_profile" { return embed("../../std/os_linux_profile.lych") }
+	if name == "os_macos_profile" { return embed("../../std/os_macos_profile.lych") }
 	if name == "os_windows_profile" { return embed("../../std/os_windows_profile.lych") }
 	if name == "db_share" { return embed("../../std/db_share.lych") }
 	if name == "db_check" { return embed("../../std/db_check.lych") }
@@ -347,6 +378,15 @@ fn wasm_threads() str {
 // The part for a program with std/app, behind that of std/ui.
 fn wasm_app() str {
 	return embed("../../std/app.js")
+}
+
+// The part for fields that are bound to a Decimal.
+fn wasm_number() str {
+	return embed("../../std/ui_number.js")
+}
+
+fn wasm_amount() str {
+	return embed("../../std/ui_amount.js")
 }
 
 // The part for a program with std/ui, which goes into the loader.

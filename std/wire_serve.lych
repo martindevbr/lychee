@@ -269,7 +269,7 @@ fn __wire_message[T](h __WireHost, ws Ws, open map[int]__WireMore, quick __WireQ
 	}
 }
 
-fn __wire_begin[T](h __WireHost, ws Ws, open map[int]__WireMore, quick __WireQuick, account int, id int, r __WireIn) ! {
+fn __wire_begin[T](h __WireHost, ws Ws, open map[int]__WireMore, quick __WireQuick, account, id int, r __WireIn) ! {
 	__wire_sweep(open)
 	why := __ld(account + 24)
 	if why != 0 {
@@ -330,7 +330,7 @@ fn __wire_begin[T](h __WireHost, ws Ws, open map[int]__WireMore, quick __WireQui
 }
 
 // A call that holds n bytes, those of its message instead of what the message held.
-fn __wire_hold(account int, n int) !int {
+fn __wire_hold(account, n int) !int {
 	__held_message_end(account)
 	b := __held_new(account)
 	__held_call(b, n) catch e {
@@ -456,7 +456,7 @@ fn __wire_item_of[E](r __WireIn) !E {
 	return v
 }
 
-fn __wire_pump[E](s __WireMore, raw chan str, to chan E, id int, slot int) {
+fn __wire_pump[E](s __WireMore, raw chan str, to chan E, id, slot int) {
 	used := 0
 	held := s.held
 	// What each value took that the function has not done with: those in the channel, and the one before them.

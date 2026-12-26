@@ -53,6 +53,9 @@ struct Types {
 	params [][]int
 	name []str
 	index map[str]int
+	// with `asking`, every type that is asked for (check/ready_write.lych)
+	asking bool
+	asked []int
 }
 
 fn tt_new() Types {
@@ -61,9 +64,13 @@ fn tt_new() Types {
 	return tt
 }
 
-fn tt_add(tt Types, key str, kind int, a int, b int, fallible bool, params []int, name str) int {
-	if has(tt.index, key) { return tt.index[key] }
+fn tt_add(tt Types, key str, kind, a, b int, fallible bool, params []int, name str) int {
+	if has(tt.index, key) {
+		if tt.asking { append(tt.asked, tt.index[key]) }
+		return tt.index[key]
+	}
 	id := len(tt.kind)
+	if tt.asking { append(tt.asked, id) }
 	append(tt.kind, kind)
 	append(tt.a, a)
 	append(tt.b, b)
@@ -82,7 +89,7 @@ fn tt_opt(tt Types, e int) int {
 	return tt_add(tt, "O${e}", TYK_OPT, e, 0, false, [], "")
 }
 
-fn tt_map(tt Types, k int, v int) int {
+fn tt_map(tt Types, k, v int) int {
 	return tt_add(tt, "M${k},${v}", TYK_MAP, k, v, false, [], "")
 }
 
@@ -366,9 +373,11 @@ struct TProg {
 	trusted []bool
 	// some map has keys that are structs, enums, bools or bytes (check/keyed.lych)
 	keyed bool
+	// every function counts as reached, for what is made from the whole library (proved)
+	whole bool
 }
 
-fn pos(line int, col int) int {
+fn pos(line, col int) int {
 	return (line << 24) | col
 }
 

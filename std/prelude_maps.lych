@@ -40,7 +40,7 @@ fn __map_table(m int) {
 	if __ld(m + 24) != m + 224 { __release(__ld(m + 24)) }
 }
 
-fn __map_new(kind int, valref int) int {
+fn __map_new(kind, valref int) int {
 	if __keyed() && kind > 1 { return __key_map(kind, valref) }
 	if __hseed == 0 { __hseed = __hash_seed() }
 	if kind == 0 && __hmul == 0 { __hmul = __hash_mul() }
@@ -66,7 +66,7 @@ fn __map_new(kind int, valref int) int {
 // their highest bits would all start at the same place, and anybody can send such keys.
 
 // Hash of a text of n bytes, up to 7, that are all in the word w with zeros above them.
-fn __short_hash(w int, n int) int {
+fn __short_hash(w, n int) int {
 	h := (__hseed ^ w ^ (n << 56)) * -7046029254386353131
 	return (h ^ ((h >> 32) & 4294967295)) * 0xD6E8FEB86659FD93
 }
@@ -148,23 +148,23 @@ fn __map_remix(m int) {
 	}
 }
 
-fn __map_hash(m int, k int) int {
+fn __map_hash(m, k int) int {
 	if __ld(m + 48) == 0 { return __wmul(k, __ld(m + 80)) }
 	return __str_hash(k)
 }
 
-fn __map_keq(kind int, a int, b int) bool {
+fn __map_keq(kind, a, b int) bool {
 	if kind == 0 { return a == b }
 	return __ld(a) == __ld(b) && __texteq(__ld(a + 16), __ld(b + 16), __ld(a))
 }
 
 // Address of the value stored for k, or 0 when the key is absent.
-fn __map_slot(m int, k int) int {
+fn __map_slot(m, k int) int {
 	if __ld(m + 48) != 0 { return __map_slot_s(m, k) }
 	return __map_slot_i(m, k)
 }
 
-fn __map_slot_i(m int, k int) int {
+fn __map_slot_i(m, k int) int {
 	mask := __ld(m + 40) - 1
 	tab := __ld(m + 24)
 	keys := __ld(m + 8) - 8
@@ -182,7 +182,7 @@ fn __map_slot_i(m int, k int) int {
 }
 
 // The same for str keys. The bytes of a short one are compared as the word that was hashed.
-fn __map_slot_s(m int, k int) int {
+fn __map_slot_s(m, k int) int {
 	n := __ld(k)
 	if n >= 8 || n == 0 { return __map_slot_long(m, k) }
 	w := __tail(__ld(k + 16), n)
@@ -201,12 +201,12 @@ fn __map_slot_s(m int, k int) int {
 	}
 }
 
-fn __map_slot_long(m int, k int) int {
+fn __map_slot_long(m, k int) int {
 	return __map_slot_at(m, k, __str_hash(k))
 }
 
 // The same with the hash of the key.
-fn __map_slot_at(m int, k int, h int) int {
+fn __map_slot_at(m, k, h int) int {
 	n := __ld(k)
 	i := h >> __ld(m + 72)
 	while true {
@@ -223,7 +223,7 @@ fn __map_slot_at(m int, k int, h int) int {
 }
 
 // True when two texts of n bytes, given by the addresses of their first ones, are the same.
-fn __texteq(p int, q int, n int) bool {
+fn __texteq(p, q, n int) bool {
 	i := 0
 	while i + 8 <= n {
 		if __ld(p + i) != __ld(q + i) { return false }
@@ -233,12 +233,9 @@ fn __texteq(p int, q int, n int) bool {
 }
 
 // True when the n bytes at p and at q are the same.
-fn __memeq(p int, q int, n int) bool {
+fn __memeq(p, q, n int) bool {
+	if n >= 8 { return __slice_same(p, q, n) }
 	i := 0
-	while i + 8 <= n {
-		if __ld(p + i) != __ld(q + i) { return false }
-		i += 8
-	}
 	while i < n {
 		if __ldb(p + i) != __ldb(q + i) { return false }
 		i += 1
@@ -246,7 +243,7 @@ fn __memeq(p int, q int, n int) bool {
 	return true
 }
 
-fn __map_get(m int, k int, where str) int {
+fn __map_get(m, k int, where str) int {
 	p := __map_slot(m, k)
 	if p == 0 { __trap("key not found in map", where) }
 	v := __ld(p)
@@ -255,42 +252,42 @@ fn __map_get(m int, k int, where str) int {
 }
 
 // m[k] where an optional number or bool is expected (check.found_in).
-fn __found_int(m int, k int) ?int {
+fn __found_int(m, k int) ?int {
 	p := __map_slot(m, k)
 	if p == 0 { return none }
 	return __ld(p)
 }
 
-fn __found_float(m int, k int) ?float {
+fn __found_float(m, k int) ?float {
 	p := __map_slot(m, k)
 	if p == 0 { return none }
 	return __as_float(__ld(p))
 }
 
-fn __found_as_float(m int, k int) ?float {
+fn __found_as_float(m, k int) ?float {
 	p := __map_slot(m, k)
 	if p == 0 { return none }
 	return float(__ld(p))
 }
 
-fn __found_bool(m int, k int) ?bool {
+fn __found_bool(m, k int) ?bool {
 	p := __map_slot(m, k)
 	if p == 0 { return none }
 	return __ld(p) != 0
 }
 
-fn __found_byte(m int, k int) ?byte {
+fn __found_byte(m, k int) ?byte {
 	p := __map_slot(m, k)
 	if p == 0 { return none }
 	return byte(__ld(p))
 }
 
-fn __map_has(m int, k int) bool {
+fn __map_has(m, k int) bool {
 	return __map_slot(m, k) != 0
 }
 
 // Puts the entries of the table into a new one of tcap places, twice as many. The keys are not looked at.
-fn __map_rehash(m int, tcap int) {
+fn __map_rehash(m, tcap int) {
 	old := __ld(m + 24)
 	tab := __alloc(tcap * 8)
 	mask := tcap - 1
@@ -348,7 +345,7 @@ fn __map_compact(m int) {
 }
 
 // The map takes its own references on the key and the value it stores.
-fn __map_set(m int, k int, v int) {
+fn __map_set(m, k, v int) {
 	valref := __ld(m + 56)
 	// The hash of a long text is worth keeping for the place of a new key.
 	h := 0
@@ -412,7 +409,7 @@ fn __map_set(m int, k int, v int) {
 	if far > 200 && __ld(m + 48) == 0 && __ld(m + 88) < 4 { __map_remix(m) }
 }
 
-fn __map_del(m int, k int) {
+fn __map_del(m, k int) {
 	kind := __ld(m + 48)
 	mask := __ld(m + 40) - 1
 	tab := __ld(m + 24)
@@ -485,7 +482,7 @@ fn __map_whole(m int) int {
 	return out
 }
 
-fn __map_whole_end(m int, whole int) {
+fn __map_whole_end(m, whole int) {
 	if whole != m { __dec(whole) }
 }
 
@@ -500,6 +497,23 @@ fn __map_keys(of int) int {
 	}
 	__map_whole_end(of, m)
 	return p
+}
+
+// For a loop over a map that takes no entry out of any (compiler/lower/walk.lych): the map without holes, held by the
+// loop. Its entries stay where they are then, and new ones come behind them; the arrays may move.
+fn __map_walk(of int) int {
+	m := __map_whole(of)
+	if m == of { __inc(m) }
+	return m
+}
+
+// m[k] in such a loop over `walked`, where k is the key of entry i. m is another map when the program gave the place
+// one, and when the loop holds a copy without the holes of m (__map_whole).
+fn __map_val_in(m, k int, where str, walked, i int) int {
+	if m != walked { return __map_get(m, k, where) }
+	v := __ld(__ld(m + 16) + i * 8)
+	if __ld(m + 56) != 0 { __inc(v) }
+	return v
 }
 
 // {k: v, ...}: the pairs of a map literal, in order.

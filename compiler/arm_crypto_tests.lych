@@ -24,7 +24,7 @@ struct AyRun {
 	mem []byte
 }
 
-fn _place(k int, size int, at_end bool) int {
+fn _place(k, size int, at_end bool) int {
 	at := 65536 + k * 2 * AY_PAGE
 	if at_end { at += AY_PAGE - size }
 	return at
@@ -33,7 +33,7 @@ fn _place(k int, size int, at_end bool) int {
 // Runs a routine with the buffers at the start or at the end of their pages. In args, -1 stands for
 // the address of the first buffer, -2 for that of the second; with `packed` x0 points to a list
 // of them.
-fn _run(name str, buffers []AyBuffer, args []int, packed bool, at_end bool, seed int) AyRun {
+fn _run(name str, buffers []AyBuffer, args []int, packed, at_end bool, seed int) AyRun {
 	a := native.asm()
 	consts := make([]byte, 0)
 	if arm64.au_is(name) { arm64.au_stub(a, name) } else { arm64.aq_stub(a, name, consts) }

@@ -5,6 +5,7 @@
 // tests/lsp/test_lsp.py drives the whole server; tests/tools/compare_lsp.lych compares its
 // answers with the recorded ones or with those of another lychee.
 
+import "std/fs"
 import "check"
 import "load"
 import "paths"
@@ -20,7 +21,7 @@ fn _errors(a server.Check) str {
 	return join(map(a.diags, x => "${x.d.line}:${x.d.col} ${x.d.code}"), ", ")
 }
 
-fn _hover(a server.Check, line int, col int) str {
+fn _hover(a server.Check, line, col int) str {
 	if f := server.resolve(a, load.MAIN_FILE, line, col) { return server.hover(a, f.sym, "") or "" }
 	return ""
 }
@@ -121,7 +122,7 @@ test "a check for a normal build records nothing" {
 	assert len(c.rec.notes) == 0 && len(c.rec.decls) == 0
 }
 
-fn _refs(a server.Check, line int, col int) str {
+fn _refs(a server.Check, line, col int) str {
 	f := server.resolve(a, load.MAIN_FILE, line, col) or server.Found{sym: server.Sym{}, spot: server.Spot{}}
 	return join(map(server.references(a, f.sym), s => "${paths.px_base(a.prog.files[s.file])}:${tree.pos_line(s.pos)}"), " ")
 }
@@ -165,4 +166,60 @@ test "maps with structs as keys" {
 test "the main file follows the files of the core library" {
 	assert len(load.ld_base(load.of(0))) == load.MAIN_FILE
 	assert len(load.ld_base(load.of(load.LINUX))) == load.MAIN_FILE
+}
+
+test "a closed document leaves no parse behind" {
+	parses := make(map[str]load.Parse)
+	path := "tests/packages/shop/stock/item.lych"
+	a := server.check(path, read_file(path)?, {}, parses, "", true)
+	b := server.check("t.lych", "import \"tests/packages/shop/stock\"\nfn main() {}\n", {}, parses, "", false)
+	c := server.check("u.lych", "import \"std/json\"\nfn main() {}\n", {}, parses, "", false)
+	own := fn() []str { return filter(keys(parses), k => !parses[k].std) }
+	all_names := len(own())
+	server.let_go(parses, [b, c])
+	assert len(own()) < all_names && has(parses, "t.lych") && has(parses, path)
+	server.let_go(parses, [c])
+	assert own() == ["u.lych"] && has(parses, "std/json")
+	assert a.package
+}
+
+test "a file of the library is no part of a package" {
+	path := "std/json_text.lych"
+	src := read_file(path)?
+	a := server.check(path, src, {}, make(map[str]load.Parse), "", false)
+	assert !a.package && len(a.prog.files) < 60 && !contains(_errors(a), "E015")
+	// Only the real ones: another text at such a place is the program's own.
+	b := server.check("tests/std/json_text.lych", "fn main() {}\n", {}, make(map[str]load.Parse), "", false)
+	assert _errors(b) == ""
+}
+
+// The errors that `lychee check` shows for a program with errors of syntax.
+fn _all(src str) !str {
+	dir := make_temp_dir()?
+	defer { delete_tree(dir) catch _ { } }
+	path := path_join(dir, "t.lych")
+	write_file(path, src)?
+	return join(map(server.all_errors(path, load.CHECK, "")?, d => "${d.line} ${d.code} ${d.msg} | ${d.fix}"), "\n")
+}
+
+test "one mistake in the syntax does not hide the other errors" {
+	text := "fn main() {\n\tt := \"\\ufeff\"\n\tx := env(\"A\") or { return }\n\tif n := len(t) { }\n\ty := )\n\tz := nothing(y)\n}\n\nfn other(m map[str]str) str {\n\ta := m[\"a\"] or {\n\t\tprintln(\"none\")\n\t\treturn \"\"\n\t}\n\treturn fail_with(a)\n}\n"
+	assert split(_all(text)?, "\n") == [
+		"2 E001 unknown escape '\\u' | write its bytes, `\\xEF\\xBB\\xBF`",
+		"3 E001 a block cannot follow `or` | write `or return`, without the braces",
+		"4 E012 `if n := ...` needs an optional value, got int | write `n := len(t)` above it and `if n != 0 { }`",
+		"5 E001 expected an expression, found ')' | ",
+		"10 E001 a block cannot follow `or` | write `if value := ... { } else { ... }`, with the block after `else`",
+		"14 E011 unknown function 'fail_with' | `fail \"message\"` ends a function that is declared with `!` with an error; `eprintln(message)` and `exit(1)` end the program",
+	]
+}
+
+test "a variable with a type but without var" {
+	assert _all("fn main() {\n\tn ?int = none\n\tm int := 2\n\tk := ?int(none)\n\tif true { s str = \"a\" }\n}\n")? == "2 E001 a variable with its type starts with `var` | write `var n ?int = ...`\n3 E001 unexpected 'int' after statement | put each statement on its own line\n4 E001 expected an expression, found '?' | write `var k ?int = none`\n5 E001 a variable with its type starts with `var` | write `var s str = ...`"
+}
+
+test "what follows from an error of syntax is not one more" {
+	assert _all("fn main() {\n\tx := 1\n\tmatch x {\n\t\tcase 1: println(1)\n\t}\n}\n")? == "4 E001 an arm has no `case` | write `1 | 2 { ... }`, without `case` and `:`; the catch-all arm is `else { ... }`"
+	assert !contains(_all("fn main() {\n\tprintln(true ? 1 : 2)\n}\n")?, "E020")
+	assert !contains(_all("struct P { a int }\n\nfn (p P) twice() int { return p.a * 2 }\n\nfn main() { println(twice(P{a: 1})) }\n")?, "E011")
 }

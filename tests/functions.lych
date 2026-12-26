@@ -36,19 +36,19 @@ fn pick(name str) fn(int) int {
 	return square
 }
 
-fn by_age(a User, b User) bool {
+fn by_age(a, b User) bool {
 	return a.age < b.age
 }
 
-fn by_name_desc(a User, b User) bool {
+fn by_name_desc(a, b User) bool {
 	return a.name > b.name
 }
 
-fn descending(a int, b int) bool {
+fn descending(a, b int) bool {
 	return a > b
 }
 
-fn shorter(a str, b str) bool {
+fn shorter(a, b str) bool {
 	return len(a) < len(b)
 }
 
@@ -156,13 +156,13 @@ test "sorting large lists frees its memory" {
 
 // Parameters that are written before they are read: what the caller passed in them must not get
 // in the way of the others, which may use the same machine register before.
-fn late_first(a int, b int, c int) int {
+fn late_first(a, b, c int) int {
 	x := b * 7 + c
 	a = x * 3
 	return a - x
 }
 
-fn late_loop(a int, b int, c int) int {
+fn late_loop(a, b, c int) int {
 	x := b * 7
 	a = x + c
 	s := 0
@@ -173,7 +173,7 @@ fn late_loop(a int, b int, c int) int {
 	return s
 }
 
-fn late_middle(a int, b int, c int, d int) int {
+fn late_middle(a, b, c, d int) int {
 	x := a - c * d
 	b = x + d
 	c = b * b
@@ -181,7 +181,7 @@ fn late_middle(a int, b int, c int, d int) int {
 	return a * 2 + b
 }
 
-fn late_all(a int, b int, c int, d int, e int) int {
+fn late_all(a, b, c, d, e int) int {
 	s := e
 	for i in 0..3 {
 		a = s + i
@@ -260,4 +260,22 @@ test "a function literal where an optional function is expected" {
 	assert hooked(Hooks{may: n => n > 1, made: half_of_even}, 4) == "2"
 	assert hooked(Hooks{made: x => half_of_even(x)?}, 3) == "-1"
 	assert heard == ["n is 1"]
+}
+
+// Functions that begin with the end of their recursion, and swap what they were given.
+fn swapped(n, a, b int) int {
+	if n < 1 { return b }
+	return swapped(n - 1, b, a) * 2 + swapped(n - 2, a, n)
+}
+
+fn until(n, a int) !int {
+	if n <= 0 { return a }
+	if a > 50 { fail "too much at ${n}" }
+	return until(n - 1, a + n)? - until(n - 3, a)?
+}
+
+test "the last call of a recursion is answered from its arguments" {
+	assert [swapped(0, 3, 4), swapped(1, 3, 4), swapped(2, 3, 4), swapped(5, 3, 4)] == [4, 7, 20, 235]
+	assert until(4, 1)? == -13 && error_of(until(9, 30)) == "too much at 6"
+	assert error_of(until(2, 51)) == "too much at 2" && until(0, 99)? == 99
 }

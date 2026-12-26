@@ -3,6 +3,7 @@
 // Only what the shell of an app needs (shell.lych). The lines look like those that other tools
 // for this bytecode show, so they can be compared with what `dexdump -d` prints:
 //   .class NAME SUPERCLASS          types as the format writes them, Landroid/app/Activity;
+//   .implements INTERFACE           after .class, one line for each
 //   .field NAME TYPE
 //   .method direct|virtual NAME(TYPES)TYPE REGISTERS       public; `direct` for a constructor
 //   :label      .catch TYPE :from :to :handler             one for each method, after its code
@@ -33,17 +34,18 @@ struct Method {
 struct Class {
 	name str
 	parent str
+	interfaces []str
 	fields []str
 	methods []Method
 }
 
 // Appends the lowest n bytes of v, the lowest first.
-fn le(out []byte, v int, n int) {
+fn le(out []byte, v, n int) {
 	for i in 0..n { append(out, byte((v >> (i * 8)) & 255)) }
 }
 
 // Writes n bytes of v over those at `at`.
-fn put_le(out []byte, at int, v int, n int) {
+fn put_le(out []byte, at, v, n int) {
 	for i in 0..n { out[at + i] = byte((v >> (i * 8)) & 255) }
 }
 
@@ -90,6 +92,11 @@ fn type_list(text str) []str {
 
 fn params(proto str) []str {
 	return type_list(proto[1..find(proto, ")")])
+}
+
+// How many registers they take: a long number has two.
+fn places(types []str) int {
+	return len(types) + len(filter(types, t => t == "J" || t == "D"))
 }
 
 fn result(proto str) str {
@@ -161,7 +168,7 @@ fn method_at(d Dex, key str) int {
 }
 
 // Whether a comes before b in the table of signatures: by the result, then by the parameters.
-fn proto_less(a str, b str) bool {
+fn proto_less(a, b str) bool {
 	if result(a) != result(b) { return result(a) < result(b) }
 	x := params(a)
 	y := params(b)
@@ -171,7 +178,7 @@ fn proto_less(a str, b str) bool {
 	return len(x) < len(y)
 }
 
-fn member_less(a str, b str) bool {
+fn member_less(a, b str) bool {
 	x := member(a)
 	y := member(b)
 	if x.owner != y.owner { return x.owner < y.owner }
@@ -233,15 +240,23 @@ fn assemble(d Dex, m Method, line str) {
 		code := 0x54
 		if op == "iput-object" { code = 0x5B }
 		append(c, [code | (register(m, w[1]) << 8) | (register(m, w[2]) << 12), field_at(d, w[3])]...)
-	} else if op == "sget" {
-		append(c, [0x60 | (register(m, w[1]) << 8), field_at(d, w[2])]...)
+	} else if op == "sget" || op == "sget-object" {
+		code := 0x60
+		if op == "sget-object" { code = 0x62 }
+		append(c, [code | (register(m, w[1]) << 8), field_at(d, w[2])]...)
 	} else if op == "if-lt" {
 		append(c, [0x34 | (register(m, w[1]) << 8) | (register(m, w[2]) << 12), jump(d, m, w[3], at)]...)
+	} else if op == "if-ne" {
+		append(c, [0x33 | (register(m, w[1]) << 8) | (register(m, w[2]) << 12), jump(d, m, w[3], at)]...)
 	} else if op == "if-ge" {
 		append(c, [0x35 | (register(m, w[1]) << 8) | (register(m, w[2]) << 12), jump(d, m, w[3], at)]...)
 	} else if op == "aget-object" || op == "aput-object" {
 		code := 0x46
 		if op == "aput-object" { code = 0x4D }
+		append(c, [code | (register(m, w[1]) << 8), register(m, w[2]) | (register(m, w[3]) << 8)]...)
+	} else if op == "add-int" || op == "and-int" {
+		code := 0x90
+		if op == "and-int" { code = 0x95 }
 		append(c, [code | (register(m, w[1]) << 8), register(m, w[2]) | (register(m, w[3]) << 8)]...)
 	} else if op == "add-int/lit8" {
 		append(c, [0xD8 | (register(m, w[1]) << 8), register(m, w[2]) | ((parse_int(w[3]) or 0) << 8)]...)
@@ -257,11 +272,13 @@ fn assemble(d Dex, m Method, line str) {
 		append(c, [0x39 | (register(m, w[1]) << 8), jump(d, m, w[2], at)]...)
 	} else if op == "move-object" {
 		append(c, 0x07 | (register(m, w[1]) << 8) | (register(m, w[2]) << 12))
-	} else if op == "invoke-direct/range" {
+	} else if op == "invoke-direct/range" || op == "invoke-virtual/range" {
 		// the first register, how many, the method
 		n := parse_int(w[2]) or 0
 		m.outs = max(m.outs, n)
-		append(c, [0x76 | (n << 8), method_at(d, w[3]), register(m, w[1])]...)
+		code := 0x76
+		if op == "invoke-virtual/range" { code = 0x74 }
+		append(c, [code | (n << 8), method_at(d, w[3]), register(m, w[1])]...)
 	} else if contains(CALLS, op) {
 		regs := map(w[1..len(w) - 1], r => register(m, r))
 		n := len(regs)
@@ -271,7 +288,7 @@ fn assemble(d Dex, m Method, line str) {
 		while CALLS[kind] != op { kind += 1 }
 		append(c, [(0x6E + kind) | (regs[4] << 8) | (n << 12), method_at(d, w[len(w) - 1]), regs[0] | (regs[1] << 4) | (regs[2] << 8) | (regs[3] << 12)]...)
 	} else {
-		codes := {"move-result": 0x0A, "move-result-wide": 0x0B, "move-result-object": 0x0C, "move-exception": 0x0D, "return": 0x0F, "return-object": 0x11}
+		codes := {"move-result": 0x0A, "move-result-wide": 0x0B, "move-result-object": 0x0C, "move-exception": 0x0D, "throw": 0x27, "return": 0x0F, "return-object": 0x11}
 		append(c, codes[op] | (register(m, w[1]) << 8))
 	}
 }
@@ -290,6 +307,11 @@ fn read(d Dex, text str, before []Class) []Class {
 			continue
 		}
 		cls := out[len(out) - 1]
+		if w[0] == ".implements" {
+			type_at(d, w[1])
+			append(cls.interfaces, w[1])
+			continue
+		}
 		if w[0] == ".field" {
 			key := "${cls.name}->${w[1]}:${w[2]}"
 			field_at(d, key)
@@ -299,7 +321,7 @@ fn read(d Dex, text str, before []Class) []Class {
 		if w[0] == ".method" {
 			key := "${cls.name}->${w[2]}"
 			method_at(d, key)
-			m := Method{key: key, direct: w[1] == "direct", registers: parse_int(w[3]) or 0, ins: 1 + len(params(member(key).sort))}
+			m := Method{key: key, direct: w[1] == "direct", registers: parse_int(w[3]) or 0, ins: 1 + places(params(member(key).sort))}
 			if len(before) > 0 { m.labels = before[len(out) - 1].methods[len(cls.methods)].labels }
 			append(cls.methods, m)
 			continue
@@ -349,7 +371,7 @@ fn code_item(d Dex, m Method) []byte {
 	return out
 }
 
-fn members(d Dex, out []byte, keys_ []str, places map[str]int, code map[str]int) {
+fn members(d Dex, out []byte, keys_ []str, places, code map[str]int) {
 	last := 0
 	for k in keys_ {
 		uleb(out, places[k] - last)
@@ -362,6 +384,19 @@ fn members(d Dex, out []byte, keys_ []str, places map[str]int, code map[str]int)
 			uleb(out, 1)
 		}
 	}
+}
+
+// Writes a list of types, once for all that have the same, and its place at `at`. None has no place.
+fn put_types(d Dex, out []byte, lists map[str]int, given []str, at int) {
+	if len(given) == 0 { return }
+	row := join(given, "")
+	if !has(lists, row) {
+		pad_to(out, 4)
+		lists[row] = len(out)
+		le(out, len(given), 4)
+		for t in given { le(out, d.types[t], 2) }
+	}
+	put_le(out, at, lists[row], 4)
 }
 
 // The bytes of a classes.dex, version 035, which every Android reads. The texts are ASCII.
@@ -422,23 +457,14 @@ fn dex(text str) []byte {
 	}
 	parts[len(parts) - 1].count = len(codes)
 	lists := make(map[str]int)
-	for p in keys(d.protos) {
-		given := params(p)
-		if len(given) == 0 { continue }
-		row := join(given, "")
-		if !has(lists, row) {
-			pad_to(out, 4)
-			lists[row] = len(out)
-			le(out, len(given), 4)
-			for t in given { le(out, d.types[t], 2) }
-		}
-		put_le(out, protos_at + d.protos[p] * 12 + 8, lists[row], 4)
-	}
+	for p in keys(d.protos) { put_types(d, out, lists, params(p), protos_at + d.protos[p] * 12 + 8) }
+	for i, c in classes { put_types(d, out, lists, c.interfaces, classes_at + i * 32 + 12) }
 	if len(lists) > 0 { append(parts, Section{kind: 0x1001, count: len(lists), at: min_of(map(keys(lists), k => lists[k]))}) }
 	append(parts, Section{kind: 0x2002, count: len(d.strings), at: len(out)})
 	for s, i in d.strings {
 		put_le(out, strings_at + i * 4, len(out), 4)
-		uleb(out, len(s))
+		// its length counts signs and not bytes; none here is beyond the first 65536
+		uleb(out, len(filter(bytes(s), c => int(c) & 0xC0 != 0x80)))
 		push(out, s)
 		append(out, 0)
 	}
@@ -532,6 +558,6 @@ fn sha1(data []byte) []byte {
 	return out
 }
 
-fn turned(x int, n int) int {
+fn turned(x, n int) int {
 	return ((x << n) | (x >> (32 - n))) & 0xFFFFFFFF
 }

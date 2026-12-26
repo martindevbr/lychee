@@ -22,6 +22,14 @@ struct Options {
 	missed bool
 	// see record.lych
 	record bool
+	// only the tests of the file `picked_in` that begin on these lines, when there are any
+	picked map[int]bool
+	picked_in str
+	// coverage of these files of the library too
+	library map[str]bool
+	// `--changed COMMIT`: only the tests that reach what changed since, for so many seconds
+	changed str
+	within int
 }
 
 // Takes the options out of the words after `test`, wherever they stand, and leaves the files.
@@ -30,9 +38,17 @@ fn parse(words []str) !Options {
 	k := 0
 	while k < len(words) {
 		w := words[k]
-		if w == "--only" || w == "--seed" {
+		if contains(["--only", "--seed", "--changed", "--within"], w) {
 			if k + 1 == len(words) { fail "${w} needs a value" }
-			if w == "--only" { o.only = words[k + 1] } else { o.seed = words[k + 1] }
+			match w {
+				"--only" { o.only = words[k + 1] }
+				"--seed" { o.seed = words[k + 1] }
+				"--changed" { o.changed = words[k + 1] }
+				else {
+					o.within = parse_int(words[k + 1]) or 0
+					if o.within < 1 || o.within > 86400 { fail "--within takes a number of seconds" }
+				}
+			}
 			if w == "--seed" && (!is_digits(o.seed) || len(o.seed) > 18) { fail "--seed needs a number" }
 			remove(words, k + 1)
 		} else if w == "--slow" {
@@ -42,7 +58,7 @@ fn parse(words []str) !Options {
 		} else if w == "--coverage" {
 			o.coverage = true
 		} else if starts_with(w, "--") {
-			fail "unknown option '${w}'; lychee test takes --only TEXT, --slow, --coverage, --bench and --seed N"
+			fail "unknown option '${w}'; lychee test takes --only TEXT, --slow, --coverage, --bench, --seed N and --changed COMMIT"
 		} else {
 			k += 1
 			continue
@@ -50,6 +66,8 @@ fn parse(words []str) !Options {
 		remove(words, k)
 	}
 	if o.bench && o.coverage { fail "--bench measures and --coverage slows down: use one of them" }
+	if o.changed == "" && o.within > 0 { fail "--within belongs to --changed COMMIT" }
+	if o.changed != "" && (o.only != "" || o.slow || o.bench) { fail "--changed chooses the tests: --only, --slow and --bench do not go with it" }
 	return o
 }
 
@@ -61,6 +79,7 @@ fn entry(prog check.Program, o Options) ! {
 	file := len(prog.files) - 1
 	src := []
 	names := []
+	titles := []
 	chosen := 0
 	// Where programs can start others, and have files.
 	system := any(prog.funcs, f => f.name == "__os_setenv")
@@ -70,10 +89,13 @@ fn entry(prog check.Program, o Options) ! {
 	push(src, "}\n\t__test_watch(t)\n")
 	for f in prog.funcs {
 		if !f.is_test { continue }
+		if len(o.picked) > 0 && (prog.files[f.file] != o.picked_in || !has(o.picked, tree.pos_line(f.pos))) { continue }
 		append(names, f.test_name)
 		if !contains(lower(f.test_name), lower(o.only)) { continue }
 		chosen += 1
 		push(src, "\t__run_test(t, \"${load.escape_source(f.test_name)}\", ${f.name})\n")
+		if o.coverage { push(src, "\t__cover_next()\n") }
+		push(titles, load.escape_source(f.test_name) + "\\n")
 	}
 	if chosen == 0 && o.only != "" {
 		o.missed = true
@@ -94,7 +116,7 @@ fn entry(prog check.Program, o Options) ! {
 	start := ""
 	if any(prog.funcs, f => f.name == "__clib_start") { start = "\t__clib_start()\n" }
 	if o.record { start = "\t__rec_start()\n" }
-	if o.coverage { deep = "${deep}\t__cover_start()\n" }
+	if o.coverage { deep = "${deep}\t__cover_start(${chosen})\n" }
 	push(src, "\treturn t.failed\n}\nfn __entry() {\n\t__os_guard(true)\n${start}${deep}\t__memcheck = 1\n\tfailed := __run_tests()\n\t__cleanups()\n")
 	// Objects still alive after every test has returned were never released, in this thread or
 	// in the threads the tests started.
@@ -102,7 +124,7 @@ fn entry(prog check.Program, o Options) ! {
 	push(src, "\tprintln(\"tests: \${${chosen} - failed} passed, \${failed} failed\")\n")
 	if o.coverage { push(src, "\t__cover_done()\n") }
 	push(src, "\tif failed > 0 { exit(1) }\n\texit(0)\n}\n")
-	push(src, load.cleanups(prog))
+	push(src, load.cleanups(prog, true))
 	// What only a benchmark needs is not compiled into other tests.
 	timed := embed("test_run.txt")
 	if !o.bench { timed = replace(timed, "	if ok { __run_timed(name, f, ms) }\n", "") }
@@ -114,6 +136,7 @@ fn entry(prog check.Program, o Options) ! {
 	push(src, timed)
 	push(src, guard)
 	// Names of the program and of this code must not meet.
+	if o.coverage { push(src, "fn __cover_titles() str { return \"${str(titles)}\" }\n") }
 	if o.coverage { push(src, replace(replace(embed("test_cover.txt") + embed("cover_report.lych"), "cr_", "__cr_"), "CrFile", "__CrFile")) }
 	r := syntax.parse(str(src), "<entry>")
 	if len(r.diags) > 0 { fail "internal: ${syntax.diag_text(r.diags[0])}" }
@@ -125,7 +148,7 @@ fn entry(prog check.Program, o Options) ! {
 			ItFn(f) {
 				if b := f.body { append(prog.funcs, check.PFunc{name: f.name, tparams: f.tparams, params: map(f.params, p => p.name), ptys: map(f.params, p => p.ty), ret: f.ret, fallible: f.fallible, body: b, file: file, pos: pos, sym: f.name}) }
 			}
-			ItStruct(name, tps, ms, _) { append(prog.structs, check.PStruct{name: name, tparams: tps, fields: map(ms, m => m.name), ftys: map(ms, m => m.types[0]), file: file, pos: pos}) }
+			ItStruct(name, tps, ms, _, _) { append(prog.structs, check.PStruct{name: name, tparams: tps, fields: map(ms, m => m.name), ftys: map(ms, m => m.types[0]), file: file, pos: pos}) }
 			else { }
 		}
 	}
@@ -207,7 +230,8 @@ fn to_parts(p syntax.Parsed) []Part {
 		line := p.ids.lines[it.id]
 		match it.k {
 			ItFn(f) {
-				if b := f.body { append(out, Part{name: f.name, line: line, body: len(b.stmts) > 0}) }
+				// Of the library the bodies are read only when a program needs them.
+				if b := f.body { append(out, Part{name: f.name, line: line, body: len(b.stmts) > 0 || p.src != ""}) }
 			}
 			ItTest(n, _) { append(out, Part{name: n, line: line, is_test: true}) }
 			else { append(out, Part{line: line}) }
@@ -218,10 +242,11 @@ fn to_parts(p syntax.Parsed) []Part {
 
 // Marks the statements of the program's own files, and writes the table for the report: for
 // each file `F path`, for each function `N name` and then `line:column byte` for its statements.
-fn cover(prog check.Program, out tree.TProg) {
+fn cover(prog check.Program, out tree.TProg, library map[str]bool) {
+	seen := fn(file int) bool { return !out.trusted[file] || has(library, out.files[file]) }
 	cv := Cover{at: {}}
 	for f in out.funcs {
-		if out.trusted[f.file] || f.is_ext { continue }
+		if !seen(f.file) || f.is_ext { continue }
 		cv.file = f.file
 		mark(cv, f.body)
 		tree.walk(cv, f.body, (c, s) => mark_inside(c, s), (c, e) => mark_catch(c, e))
@@ -230,7 +255,7 @@ fn cover(prog check.Program, out tree.TProg) {
 	table := []
 	k := 0
 	for file, name in out.files {
-		if out.trusted[file] { continue }
+		if !seen(file) { continue }
 		push(table, "F ${name}\n")
 		parts := to_parts(prog.parses[file])
 		for i, part in parts {

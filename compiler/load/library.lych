@@ -289,7 +289,7 @@ fn __lib_out_${x.name}(__all []${x.name}, __n int) !int {
 }
 
 // Asks for the number of the function by halves.
-fn _choose(s []byte, lo int, hi int, tabs str) {
+fn _choose(s []byte, lo, hi int, tabs str) {
 	if hi - lo == 1 {
 		push(s, "${tabs}__lib_call_${lo}(__at)?\n")
 		return
@@ -313,7 +313,7 @@ fn _library_rest(l Loader) Loaded {
 	for x in shapes(all) { names[x.name] = [x.inner] }
 	append(prog.scopes, check.Scope{user: true, names: names, aliases: {}, links: []})
 	fault := ""
-	if starts_with(l.target.name, "linux") { fault = "\t__lib_fault(0, 0, 0)\n\t__lib_child(0)\n" }
-	ld_add(l, "<entry>", "fn __entry() {\n\t__lib_enter(0)\n\t__lib_leave(0)\n\t__lib_free(0)\n${fault}}\n${cleanups(prog)}", true, "")
+	if !starts_with(l.target.name, "windows") { fault = "\t__lib_fault(0, 0, 0)\n\t__lib_child(0)\n" }
+	ld_add(l, "<entry>", "fn __entry() {\n\t__lib_enter(0)\n\t__lib_leave(0)\n\t__lib_free(0)\n${fault}}\n${cleanups(prog, false)}", true, "")
 	return Loaded{prog: prog, diags: l.diags}
 }

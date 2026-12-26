@@ -46,6 +46,7 @@ The loader, the checker, the lowering and all the passes are the ones of the oth
 | `compiler/arm64/numbers.lych`, `arm64/x25519.lych` | products and sums modulo a prime or an RSA modulus; X25519 |
 | `compiler/arm64/chacha.lych` | ChaCha20 and Poly1305 |
 | `compiler/arm64/vec.lych`, `arm64/vec_bytes.lych` | loops over lists with vectors: words, and bytes |
+| `compiler/arm64/sums.lych` | the sum of a list of ints |
 | `compiler/arm64/sys.lych` | the numbers of the system calls |
 | `compiler/arm64/clib.lych` | calls of C libraries, and what they call back ([BACKEND.md](BACKEND.md#c-libraries-on-linux)) |
 | `std/os_linux_arm64.lych` | the few functions of the system layer that differ |
@@ -66,7 +67,15 @@ The loader, the checker, the lowering and all the passes are the ones of the oth
 
 **Long numbers.** A product changes no flags on this processor, so the products of a row stand between the additions of one chain of carries. Modulo the prime of P-256 the reduction is shifts and additions; for other moduli it is a second row. No branch depends on a number, not even the last subtraction of an RSA product. X25519 keeps numbers in four words below 2^256, not always in their smallest form. Counted in the simulator, a key exchange takes 276,000 instructions with X25519 and 1.26 million with P-256, a P-256 signature 438,000 and its check 776,000: between 12 and 37 times fewer than the code in Lychee.
 
-**Vectors.** Loops that the pass `opt/vec.lych` finds run two elements at a time. x86-64 asks before each such loop what the processor has; here all of it is always there, comparisons, the smaller and the larger of two and `fma` included, so there is one form and no question. `fma(a, b, c)` is one instruction. `compiler/arm_vec_tests.lych` runs random programs with every operation and compares each element with a plain reading of what the operations mean.
+**Sums.** The sum of a list of ints (`opt/sums.lych`) runs 32 numbers in a turn (`compiler/arm64/sums.lych`) as long as each is below 2^47 in size and the sum below 2^62, so that no overflow can be missed; what is left goes to the loop that traps.
+
+**Constants** that take two instructions or more stay in a register over a loop, if one is free there.
+
+**Vectors.** Loops that the pass `opt/vec.lych` finds run eight elements in a turn, in four registers, for as long as there are so many, and then two. Longer programs, and those that need more registers, take four, and the longest ones two. The pass promises only that lists are 32 bytes apart or the same; what eight elements need, 64, is asked before the loop. Whether a sum or a difference overflows is `sqadd` or `sqsub` compared with it, where only a check asks.
+
+**Small loops** without another one inside begin at a multiple of 64 bytes of the program (`am_loop`), for which its code does so too: one that crossed such a line took a quarter longer on a Neoverse N2.
+
+**Neighbors in a list**, `a[i + 1]` and `a[i + 2]`, share the instruction that adds list and index: `_still` in `emit.lych` looks whether anything has written the registers since. x86-64 asks before each such loop what the processor has; here all of it is always there, comparisons, the smaller and the larger of two and `fma` included, so there is one form and no question. `fma(a, b, c)` is one instruction. `compiler/arm_vec_tests.lych` runs random programs with every operation and compares each element with a plain reading of what the operations mean.
 
 Loops over bytes, texts and flags (`opt/bytes.lych`) run 32 elements in a turn, in two registers, for as long as there are so many, and then 16. Every value of the second half has a register of its own, 24 to 31 and those that the first half leaves free, so both halves are one group as with AVX2: all loads before all stores. A program with more than 16 operations in a turn, or without enough registers, takes 16 at a time.
 
@@ -107,6 +116,7 @@ lychee run tests/tools/fuzz_bytes.lych --ways arm   loops over bytes, against th
 lychee test compiler/arm_tests.lych         encodings, constants, arithmetic, copies, order of memory
 lychee test compiler/arm_crypto_tests.lych  ciphers and long numbers: one path for all keys, no step outside of the buffers
 lychee test compiler/arm_numbers_tests.lych long numbers against std/big, most of all where carries are rare
+lychee test compiler/arm_sum_tests.lych     sums of lists, with numbers and sums at the limits
 lychee run tests/tools/vector_pairs.lych --arm         every operation of vectors over all pairs of bytes
 lychee test compiler/arm_vec_tests.lych     vectors: random programs with every operation, on words and on bytes
 python3 tests/tools/arm.py --speed          on ARM64: ciphers and matrices, with the instructions for them and without
@@ -127,4 +137,4 @@ What was run is in the list below. Times are not among it: the simulator says no
 - **`lychee profile`.**
 - **Speed work for the processor**: the atomic instructions of ARMv8.1, which scale better with many cores; vectors for the kernels of `std/linalg` and `std/fourier`; SHA-512 with the instructions of ARMv8.2; `madd`; the return before the prologue that x86-64 has.
 - **The checking mode** of the interpreter (`LYCHEE_INTERP=check`) on ARM64: it makes the system calls of x86-64.
-- **Other systems on ARM64**: macOS and Windows.
+- **Windows on ARM64.** macOS has [a page of its own](MACOS.md).

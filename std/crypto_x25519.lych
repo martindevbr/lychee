@@ -10,7 +10,7 @@ fn __x_car(o []int) {
 }
 
 // Swaps p and q when b is 1, without a branch on b.
-fn __x_sel(p []int, q []int, b int) {
+fn __x_sel(p, q []int, b int) {
 	c := 0 - b
 	for i in 0..16 {
 		t := c & (p[i] ^ q[i])
@@ -19,17 +19,17 @@ fn __x_sel(p []int, q []int, b int) {
 	}
 }
 
-fn __x_add(o []int, a []int, b []int) {
+fn __x_add(o, a, b []int) {
 	for i in 0..16 { o[i] = a[i] + b[i] }
 }
 
-fn __x_sub(o []int, a []int, b []int) {
+fn __x_sub(o, a, b []int) {
 	for i in 0..16 { o[i] = a[i] - b[i] }
 }
 
 // o = a * b; t is room for 31 words. o may be a or b. The lists have fixed lengths, so
 // the words are read and written through their addresses.
-fn __x_mul(o []int, a []int, b []int, t []int) {
+fn __x_mul(o, a, b, t []int) {
 	tp := __buf(__addr(t))
 	ap := __buf(__addr(a))
 	bp := __buf(__addr(b))
@@ -72,7 +72,7 @@ fn __x_pack(n []int) []byte {
 }
 
 // The shared value of a 32-byte scalar and a 32-byte u-coordinate.
-fn x25519(scalar []byte, point []byte) []byte {
+fn x25519(scalar, point []byte) []byte {
 	z := scalar[..32]
 	z[31] = byte((z[31] & 127) | 64)
 	z[0] = byte(z[0] & 248)
@@ -90,7 +90,7 @@ fn x25519(scalar []byte, point []byte) []byte {
 
 // Writes the scalar at z times the point at u to out, 32 bytes each. Machine code; neither
 // form has a branch or an address that depends on the scalar.
-fn __x25519(out int, z int, u int) {
+fn __x25519(out, z, u int) {
 	x := make([]int, 16)
 	for i in 0..16 { x[i] = __ldb(u + 2 * i) + (__ldb(u + 2 * i + 1) << 8) }
 	a := make([]int, 16)
@@ -174,11 +174,11 @@ fn x25519_base(scalar []byte) []byte {
 // ---- the multiples of the base point ----
 
 // Machine code for processors with mulx, adcx and adox (__cpu() & 256).
-fn __x25519_adx(out int, z int, u int) { }
-fn __x25519_base_hw(out int, digits int, table int) { }
-fn __fe_mul_hw(o int, a int, b int) { }
-fn __fe_add_hw(o int, a int, b int) { }
-fn __fe_sub_hw(o int, a int, b int) { }
+fn __x25519_adx(out, z, u int) { }
+fn __x25519_base_hw(out, digits, table int) { }
+fn __fe_mul_hw(o, a, b int) { }
+fn __fe_add_hw(o, a, b int) { }
+fn __fe_sub_hw(o, a, b int) { }
 
 // How many public values this thread has made without the table.
 global __x_bases int
@@ -263,7 +263,7 @@ fn __x_table() int {
 
 // o = a + b for points as X, Y, Z and T with x = X/Z, y = Y/Z and xy = T/Z, for any two points
 // (Hisil, Wong, Carter and Dawson, 2008). o may be a or b; r is room for 8 numbers.
-fn __ed_add(o int, a int, b int, d2 int, r int) {
+fn __ed_add(o, a, b, d2, r int) {
 	__fe_sub_hw(r, a + 32, a)
 	__fe_sub_hw(r + 32, b + 32, b)
 	__fe_mul_hw(r, r, r + 32)

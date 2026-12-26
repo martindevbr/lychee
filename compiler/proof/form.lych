@@ -1,0 +1,223 @@
+// What a comparison is about as plain bytes: a function before and after a pass, and its loops.
+//
+// A thread gets these bytes and judges what it reads from them, and nothing else. So two comparisons with the
+// same bytes have the same answer, whatever programs they come from, and one that was made when the
+// compiler was built need not be made again (opt/proven.lych).
+//
+// Numbers that only have a meaning in one program get new ones here, in the order in which they come: places,
+// messages, and functions, globals and static data, which the comparison does not look at.
+
+import "../ir"
+
+struct _Out {
+	data []byte
+	places map[int]int
+	messages map[int]int
+}
+
+// Larger numbers follow as 2 or 8 bytes, and those of registers as 2 or 4.
+const _FM_SMALL = 250
+const _FM_16 = 250
+const _FM_64 = 251
+const _FM_REG = 252
+const _FM_REG_FAR = 253
+
+fn form(old, new ir.Func, loops []Subject) []byte {
+	w := _Out{places: {}, messages: {}}
+	_n(w, old.nv)
+	_n(w, new.nv)
+	_ns(w, old.params)
+	_n(w, len(old.blocks))
+	for b in old.blocks { _block(w, b) }
+	_n(w, len(new.blocks))
+	for k, b in new.blocks {
+		same := k < len(old.blocks) && _same(old.blocks[k], b)
+		_n(w, int(same))
+		if !same { _block(w, b) }
+	}
+	for f in [old, new] {
+		_n(w, len(f.vecs))
+		for v in f.vecs {
+			_ns(w, [v.bases, v.scalars, int(v.gathers), int(v.twice), int(v.bytes), int(v.finds), len(v.ops)])
+			for o in v.ops {
+				_n(w, o.op)
+				_n(w, o.a)
+				_n(w, o.b)
+				_n(w, o.c)
+			}
+		}
+	}
+	_n(w, len(loops))
+	for l in loops {
+		_n(w, l.head)
+		for b in 0..len(old.blocks) {
+			if l.inside[b] { _n(w, b) }
+		}
+		_n(w, len(old.blocks))
+	}
+	return w.data
+}
+
+fn _same(a, b ir.Block) bool {
+	if len(a.insts) != len(b.insts) { return false }
+	for k, x in a.insts {
+		y := b.insts[k]
+		if x.op != y.op || x.d != y.d || x.a != y.a || x.b != y.b || x.c != y.c || x.x != y.x || x.y != y.y || x.sub != y.sub { return false }
+		if x.args != y.args { return false }
+	}
+	return true
+}
+
+fn _n(w _Out, v int) {
+	if v >= 0 && v < _FM_SMALL {
+		push(w.data, byte(v))
+		return
+	}
+	if ir.is_reg(v) {
+		r := ir.num(v)
+		if r < 65536 {
+			push(w.data, _FM_REG)
+			_low(w, r, 2)
+		} else {
+			push(w.data, _FM_REG_FAR)
+			_low(w, r, 4)
+		}
+	} else if v >= 0 && v < 65536 {
+		push(w.data, _FM_16)
+		_low(w, v, 2)
+	} else {
+		push(w.data, _FM_64)
+		_low(w, v, 8)
+	}
+}
+
+fn _low(w _Out, v, n int) {
+	for k in 0..n { push(w.data, byte((v >> (8 * k)) & 255)) }
+}
+
+fn _ns(w _Out, vs []int) {
+	_n(w, len(vs))
+	for v in vs { _n(w, v) }
+}
+
+fn _numbered(m map[int]int, v int) int {
+	n := m[v] or len(m)
+	m[v] = n
+	return n
+}
+
+fn _block(w _Out, b ir.Block) {
+	_n(w, len(b.insts))
+	for i in b.insts {
+		op := i.op
+		sub := i.sub
+		x := i.x
+		y := i.y
+		if op == ir.IR_CALL {
+			if sub != ir.OP_VECTOR {
+				sub = 0
+				x = 0
+			}
+		} else if op == ir.IR_TRAP {
+			x = _numbered(w.messages, x)
+			y = _numbered(w.places, y)
+		} else if op == ir.IR_BIN {
+			if ir.unchecked(sub) >= 0 { x = _numbered(w.places, x) }
+		} else if op == ir.IR_LOADG || op == ir.IR_STOREG || op == ir.IR_STATIC || op == ir.IR_FNADDR {
+			x = 0
+			y = 0
+		}
+		_n(w, op)
+		_n(w, sub)
+		_n(w, i.d)
+		_n(w, i.a)
+		_n(w, i.b)
+		_n(w, i.c)
+		_n(w, x)
+		_n(w, y)
+		if args := i.args { _ns(w, args) } else { _n(w, -1) }
+	}
+}
+
+// ---- reading it ----
+
+struct _In {
+	data []byte
+	at int
+}
+
+struct Compared {
+	old ir.Func
+	new ir.Func
+	loops []Subject
+}
+
+fn read_form(data []byte) Compared {
+	r := _In{data: data}
+	old_nv := _next(r)
+	new_nv := _next(r)
+	params := _list(r, _next(r))
+	old := ir.Func{name: "", params: params, nv: old_nv}
+	new := ir.Func{name: "", params: params, nv: new_nv}
+	for _ in 0.._next(r) { append(old.blocks, _read_block(r)) }
+	for k in 0.._next(r) {
+		if _next(r) == 1 { append(new.blocks, old.blocks[k]) } else { append(new.blocks, _read_block(r)) }
+	}
+	for f in [old, new] {
+		for _ in 0.._next(r) {
+			h := _list(r, _next(r))
+			v := ir.Vec{ops: [], bases: h[0], scalars: h[1], gathers: h[2] == 1, twice: h[3] == 1, bytes: h[4] == 1, finds: h[5] == 1}
+			for _ in 0..h[6] {
+				o := _list(r, 4)
+				append(v.ops, ir.VecOp{op: o[0], a: o[1], b: o[2], c: o[3]})
+			}
+			append(f.vecs, v)
+		}
+	}
+	out := Compared{old: old, new: new, loops: []}
+	for _ in 0.._next(r) {
+		l := Subject{head: _next(r), inside: make([]bool, len(old.blocks))}
+		while true {
+			b := _next(r)
+			if b == len(old.blocks) { break }
+			l.inside[b] = true
+		}
+		append(out.loops, l)
+	}
+	assert r.at == len(data)
+	return out
+}
+
+fn _next(r _In) int {
+	k := int(r.data[r.at])
+	r.at += 1
+	if k < _FM_SMALL { return k }
+	if k == _FM_REG { return ir.reg(_read_low(r, 2)) }
+	if k == _FM_REG_FAR { return ir.reg(_read_low(r, 4)) }
+	if k == _FM_16 { return _read_low(r, 2) }
+	return _read_low(r, 8)
+}
+
+fn _read_low(r _In, n int) int {
+	v := 0
+	for k in 0..n { v = v | (int(r.data[r.at + k]) << (8 * k)) }
+	r.at += n
+	return v
+}
+
+fn _list(r _In, n int) []int {
+	out := []
+	for _ in 0..n { append(out, _next(r)) }
+	return out
+}
+
+fn _read_block(r _In) ir.Block {
+	insts := []
+	for _ in 0.._next(r) {
+		i := ir.Inst{op: _next(r), sub: _next(r), d: _next(r), a: _next(r), b: _next(r), c: _next(r), x: _next(r), y: _next(r)}
+		n := _next(r)
+		if n >= 0 { i.args = _list(r, n) }
+		append(insts, i)
+	}
+	return ir.Block{insts: insts}
+}

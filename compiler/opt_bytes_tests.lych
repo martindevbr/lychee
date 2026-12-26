@@ -26,11 +26,11 @@ fn _loop(body [][]ir.Inst, lists bool) ir.Func {
 	return f
 }
 
-fn _byte(d int, base int, off int) ir.Inst {
+fn _byte(d, base, off int) ir.Inst {
 	return ir.Inst{op: ir.IR_LOAD, sub: ir.IS_B1, d: d, a: ot_reg(base), b: ot_reg(3), x: 1, y: off}
 }
 
-fn _put(base int, off int, v int) ir.Inst {
+fn _put(base, off, v int) ir.Inst {
 	return ir.Inst{op: ir.IR_STORE, sub: ir.IS_B1, d: -1, a: ot_reg(base), b: ot_reg(3), x: 1, y: off, c: v}
 }
 
@@ -84,7 +84,7 @@ test "the loop behind the vectors takes four turns at a time when there are few"
 	remove(next.blocks[0].insts, 1)
 	assert opt.byte_loops(next, opt.Paths{}, opt.Check{})
 	n := len(next.blocks)
-	assert opt.unroll(next) && len(next.blocks) == n + 4
+	assert opt.unroll(next, false) && len(next.blocks) == n + 4
 }
 
 test "an index that the loop checks ends the vectors before the length" {

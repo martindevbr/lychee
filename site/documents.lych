@@ -104,7 +104,7 @@ fn doc_heading(h markdown.Heading) str {
 
 // The address on the site for a link in the document src: another page, a picture that is
 // copied, or a file on GitHub.
-fn doc_link(site Site, slugs map[str]str, src str, url str, picture bool) str {
+fn doc_link(site Site, slugs map[str]str, src, url str, picture bool) str {
 	if starts_with(url, "#") || starts_with(url, "//") || find(url, ":") > 0 && find(url, ":") < 10 { return url }
 	cut := find(url, "#")
 	path := url
@@ -135,7 +135,7 @@ fn stop(why str) {
 	exit(1)
 }
 
-fn doc_code(site Site, lang str, text str) str {
+fn doc_code(site Site, lang, text str) str {
 	code := markdown.trim_lines(text)
 	if lang == "" {
 		if html := noted(code, looks_like_calls(code) or false) { return html }

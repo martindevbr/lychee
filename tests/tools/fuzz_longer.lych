@@ -110,7 +110,7 @@ fn _longer(g Gen, a str) str {
 }
 
 // A block with a value that gives the place another text before.
-fn _changed(a str, t str) str {
+fn _changed(a, t str) str {
 	return "${pick(["${a} = ${t}", "${a} += \"!\"", "${a} = \"other \${k} text, longer\""])}\n${pick([a, "e + ${a}", "${a}[..len(${a}) / 2]", "${a} + \"?\""])}\n"
 }
 
@@ -214,7 +214,7 @@ fn main() ! {
 	count := o.programs or 100
 	told := 0
 	for _ in 0..count {
-		src := _program(6, o.against == none || o.against == "arm")
+		src := _program(6, o.against == none)
 		write_file(path, src)?
 		x := start(ready(Native(""), path, dir + "/a", true)?, [], 60)?
 		b := ready(other.way, path, dir + "/b", true)?

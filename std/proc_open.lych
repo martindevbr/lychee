@@ -18,12 +18,18 @@ struct ProcOpen {
 // How many pieces of output may wait to be received before the program has to wait, of up to 64 KB, or lines.
 const __PROC_PIECES = 256
 const __PROC_LINES = 16384
+// How long a program may take to end once its terminal has closed. Windows gives it 5 seconds, but does not
+// tell one that was still starting.
+const __PTY_MS = 6000
+// And how long one that has just started may take to reach it.
+const __PTY_NEW = 3000
 // The most bytes of a line; a longer one comes in parts.
 const __PROC_LINE = 1048576
 
 // Starts a program as proc_start does, with its input and outputs as channels: what it writes comes in
 // pieces as soon as it is there, whole letters only, or in lines with RunOptions{lines: true}. With joined
-// its errors come in c.out as well, and c.err has nothing. Takes dir, env, memory, joined and lines.
+// its errors come in c.out as well, and c.err has nothing. Takes dir, env, without,
+// memory, joined, lines and leaves; with that the outputs close when nothing has come for a moment after the end.
 fn proc_open(cmd []str, o RunOptions) !ProcOpen {
 	if o.output != "" { fail "proc_open gives the output as a channel: use proc_start for a file" }
 	if o.detached { fail "proc_open gives a program that ends with this one: use proc_start with a file for the output" }
@@ -36,27 +42,116 @@ fn proc_open(cmd []str, o RunOptions) !ProcOpen {
 		for h in near { __os_pipe_close(h) }
 		fail e
 	}
-	__os_proc_follow(p.state, near)
+	return __proc_channels(p, near, o, 0)
+}
+
+// Starts a program in a terminal of its own, `cols` letters wide and `rows` lines high, as a window with a shell
+// does: it sees a screen and a keyboard, so it uses colours, asks for passwords, draws. send(c.input, keys)
+// types: "\r" is Enter, "\x03" Ctrl+C, "\x1b[A" the arrow up. c.out has what the screen gets, with the
+// escape sequences that a terminal knows; c.err has nothing. close(c.input) closes the window. Takes dir, env, without, memory
+// and detached: with that, what has left the terminal stays when it closes.
+fn pty_open(cmd []str, cols, rows int, o RunOptions) !ProcOpen {
+	if o.output != "" || o.joined || o.lines || o.leaves { fail "pty_open takes no output, joined, lines or leaves: a terminal has one output, in pieces" }
+	__pty_fits("pty_open", cols, rows)?
+	__proc_reap()
+	__proc_check("pty_open", cmd, o)?
+	if os_name() != "windows" && !has(o.env, "TERM") {
+		vars := {"TERM": "xterm-256color"}
+		for k, v in o.env { vars[k] = v }
+		o = RunOptions{dir: o.dir, env: vars, without: o.without, memory: o.memory, detached: o.detached}
+	}
+	near := []
+	hold := []
+	far := __os_pty_open(cols, rows, near, hold)
+	if len(far) == 0 { fail "cannot make a terminal: ${__os_error()}" }
+	p := __proc_begin(cmd, o, far) catch e {
+		for h in near { __os_pipe_close(h) }
+		__os_pty_close(hold[0])
+		fail e
+	}
+	return __proc_channels(p, near, RunOptions{joined: true}, hold[0])
+}
+
+// Gives the terminal of a program from pty_open another size, and tells the program.
+fn pty_size(p Proc, cols, rows int) ! {
+	__pty_fits("pty_size", cols, rows)?
+	s := p.state
+	if len(s) <= __PROC_TERM || s[__PROC_TERM] != 1 { fail "pty_size takes a program from pty_open" }
+	r := __proc_enter(s)
+	if r == 0 { return }
+	__os_lock(r + 16)
+	if __ld(r + 24) != 0 { __os_pty_size(__ld(r + 24) - 1, cols, rows) }
+	__os_unlock(r + 16)
+	__proc_leave(r, s)
+}
+
+fn __pty_fits(name str, cols, rows int) ! {
+	if cols < 1 || rows < 1 || cols > 32767 || rows > 32767 { fail "${name}: a terminal of ${cols} by ${rows}; both are from 1 to 32767" }
+}
+
+// Closes the window of a terminal, or with `over` the terminal, after the program. The caller is in the record.
+fn __pty_end(r int, over bool) {
+	__os_lock(r + 16)
+	h := __ld(r + 24) - 1
+	if h < 0 {
+		__os_unlock(r + 16)
+		return
+	}
+	// On Windows both are one step, which waits until the output is read: not under the lock.
+	if over || __os_pty_hang(h, false) {
+		__st(r + 24, 0)
+		__os_unlock(r + 16)
+		__os_pty_close(h)
+		return
+	}
+	__os_pty_hang(h, true)
+	__os_unlock(r + 16)
+}
+
+// Closes the window so that the program is told, which on Windows it is only once it has reached its terminal.
+fn __pty_told(r int) {
+	end := __os_ticks() + __PTY_NEW
+	while os_name() == "windows" && __ld(r + 24) != 0 && __ld(r + 120) == 0 && __ld(r + 48) == 0 && __os_ticks() < end { __os_sleep(5) }
+	__pty_end(r, false)
+}
+
+// A thread of its own for proc_stop, which has entered the record for it.
+fn __pty_hang(r int) {
+	__pty_told(r)
+	__proc_leave(r, [])
+}
+
+// The threads of a program that runs, whose ends are in near; term is the handle of its terminal, or 0.
+fn __proc_channels(p Proc, near []int, o RunOptions, term int) ProcOpen {
 	most := __PROC_PIECES
 	if o.lines { most = __PROC_LINES }
 	// Nobody has to receive the errors: any number of them may wait.
 	c := ProcOpen{proc: p, input: make(chan str), out: make(chan str, most), err: make(chan str)}
 	gone := make(chan int)
-	word := __proc_word()
-	while len(p.state) < __PROC_WORD { append(p.state, 0) }
-	append(p.state, word)
+	r := __proc_at(p.state[__PROC_INDEX] - 1)
+	if term != 0 {
+		// Plus 1: a descriptor may be 0, and 0 says that there is none.
+		__st(r + 24, term + 1)
+		p.state[__PROC_TERM] = 1
+	}
+	// Then others may hold the outputs open after the end. On Windows a terminal ends for them too.
+	stays := p.state[5] != 0 && (term == 0 || os_name() != "windows")
 	__park = 1
-	spawn(__proc_carry_in, near[0], c.input, gone)
+	__proc_hold(r)
+	spawn(__proc_carry_in, near[0], c.input, gone, r, p.state)
 	__proc_run()
-	spawn(__proc_carry_out, near[1], c.out, o.lines, word)
+	__proc_hold(r)
+	spawn(__proc_carry_out, near[1], c.out, o.lines, r, stays)
 	__proc_run()
 	if o.joined {
 		close(c.err)
 	} else {
-		spawn(__proc_carry_out, near[2], c.err, o.lines, 0)
+		__proc_hold(r)
+		spawn(__proc_carry_out, near[2], c.err, o.lines, r, stays)
 		__proc_run()
 	}
-	spawn(__proc_end, near, gone)
+	__proc_hold(r)
+	spawn(__proc_end, p.state, gone, r)
 	__proc_run()
 	__park = 0
 	return c
@@ -69,38 +164,220 @@ fn __proc_run() {
 	if !__os_thread(t) { __trap("the system cannot start another thread", "std/proc") }
 }
 
-// ---- what the threads do ----
+// ---- the record of a program ----
 
-// The places of the state of a Proc: a word of shared memory, not 0 while proc_wait waits. Then the
-// output may take any room, or a program that nobody reads would never end.
-const __PROC_WORD = 12
-// In the process block: the records of threads that have ended, and words that nobody uses any more. They
-// are kept for the next program, never freed: a copy of a Proc may still name one.
+// All that threads share of a program that this one started, in memory that is never freed. The record owns what the
+// state names of the system (Windows: the handles of the process and of its job; Linux: the socket to the keeper)
+// and the terminal; the copies of a Proc only name the record. Who uses these is in it (__proc_enter), and who leaves
+// it last after the end gives them back. The pipes belong to the threads that carry, one each.
+//
+//     +0 how many wait for the end: then the output may take any room, or a program that nobody reads would never end
+//     +8 the next free one   +16 a lock for the rest   +24 the terminal plus 1, 0 for none   +32 which use of the record
+//     this is   +40 how many are in it   +48 1 once the end is known   +56 the exit code, the most memory, the
+//     processor time   +80 what +3, +4, +5 and +10 of the state are   +112 its number
+//     +120 1 once the terminal has shown anything: then the program has reached it
+const __PROC_RECORD = 128
+// The places of the state for all systems: 1 for a terminal, the number of the record plus 1, which use of it.
+const __PROC_TERM = 11
+const __PROC_INDEX = 12
+const __PROC_ROUND = 13
+// In the process block: the records of threads that have ended; the first and the last record that is free and how
+// many are; how many there are at all; and the pages with the addresses of their blocks, of 64, 128, 256 and so on.
 const __PROC_ENDED = 3200
-const __PROC_WORDS = 3208
+const __PROC_FREE = 3208
+const __PROC_LAST = 3216
+const __PROC_COUNT = 3224
+const __PROC_MADE = 3232
+const __PROC_BLOCKS = 3240
+// The records of programs that have ended and left others running (RunOptions.leaves), which have to stay open.
+const __PROC_LEFT = 3248
+// So many programs have to end before a copy of a Proc no longer finds the exit code.
+const __PROC_KEPT = 1000
 
-fn __proc_word() int {
+// The address of record k, 0 for none: the number may come from outside, in the JSON of a Proc.
+fn __proc_at(k int) int {
+	blocks := __ld(__proc_block() + __PROC_BLOCKS)
+	if blocks == 0 || k < 0 { return 0 }
+	size := 64
+	for part in 0..24 {
+		if k < size {
+			b := __ld(blocks + 8 * part)
+			if b == 0 { return 0 }
+			return b + k * __PROC_RECORD
+		}
+		k -= size
+		size *= 2
+	}
+	return 0
+}
+
+// A record for a program that has just started, named in its state.
+fn __proc_record(p []int) {
+	while len(p) <= __PROC_ROUND { append(p, 0) }
 	b := __proc_block()
 	__os_lock(b)
-	w := __ld(b + __PROC_WORDS)
-	if w != 0 { __st(b + __PROC_WORDS, __ld(w + 8)) }
+	r := 0
+	if __ld(b + __PROC_COUNT) > __PROC_KEPT {
+		r = __ld(b + __PROC_FREE)
+		__st(b + __PROC_FREE, __ld(r + 8))
+		__st(b + __PROC_COUNT, __ld(b + __PROC_COUNT) - 1)
+	} else {
+		k := __ld(b + __PROC_MADE)
+		if __ld(b + __PROC_BLOCKS) == 0 { __st(b + __PROC_BLOCKS, __proc_pages(4096)) }
+		size := 64
+		part := 0
+		first := 0
+		while k - first >= size {
+			first += size
+			size *= 2
+			part += 1
+		}
+		if k == first { __st(__ld(b + __PROC_BLOCKS) + 8 * part, __proc_pages(size * __PROC_RECORD)) }
+		__st(b + __PROC_MADE, k + 1)
+		r = __proc_at(k)
+		__st(r + 112, k)
+	}
 	__os_unlock(b)
-	if w == 0 { w = __salloc(16) }
-	return w
+	// A copy of an older Proc may look at it now.
+	__os_lock(r + 16)
+	round := __ld(r + 32) + 1
+	for at in [0, 8, 24, 40, 48, 56, 64, 72, 120] { __st(r + at, 0) }
+	__st(r + 32, round)
+	__st(r + 80, p[3])
+	__st(r + 88, p[4])
+	__st(r + 96, p[5])
+	__st(r + 104, p[10])
+	__os_unlock(r + 16)
+	p[__PROC_INDEX] = __ld(r + 112) + 1
+	p[__PROC_ROUND] = round
 }
 
-// Counts one more who waits for the end of p. Returns the word, to take that back, or 0.
-fn __proc_waits(p Proc) int {
-	if len(p.state) <= __PROC_WORD || p.state[6] == 1 || !__proc_ours(p.state) { return 0 }
-	__xadd(p.state[__PROC_WORD], 1)
-	return p.state[__PROC_WORD]
+fn __proc_pages(n int) int {
+	p := __os_pages(n)
+	if p == 0 { __no_memory(n) }
+	return p
 }
 
-fn __proc_waits_end(word int) {
-	if word != 0 { __xadd(word, -1) }
+// The record of a program that this one started and whose end nobody knows yet, with the caller in it until
+// __proc_leave; and brings the state up to date. 0 when it has ended, which +6 of the state then says, or when another
+// program started it.
+fn __proc_enter(p []int) int {
+	if p[6] == 1 || len(p) <= __PROC_ROUND || !__proc_ours(p) { return 0 }
+	r := __proc_at(p[__PROC_INDEX] - 1)
+	if r != 0 {
+		__os_lock(r + 16)
+		if __ld(r + 32) == p[__PROC_ROUND] {
+			__proc_copy(r, p)
+			over := p[6] == 1
+			if !over { __st(r + 40, __ld(r + 40) + 1) }
+			__os_unlock(r + 16)
+			if over { return 0 }
+			p[3] = __ld(r + 80)
+			p[4] = __ld(r + 88)
+			p[5] = __ld(r + 96)
+			p[10] = __ld(r + 104)
+			return r
+		}
+		__os_unlock(r + 16)
+	}
+	p[6] = 1
+	p[7] = -1
+	return 0
 }
 
-fn __proc_carry_in(pipe int, input chan str, gone chan int) {
+// One more in the record, for a thread that is about to start. The caller is in it, or has just made it.
+fn __proc_hold(r int) {
+	__os_lock(r + 16)
+	__st(r + 40, __ld(r + 40) + 1)
+	__os_unlock(r + 16)
+}
+
+// What the record and a state know of the end and of the use, each from the other. Under the lock.
+fn __proc_copy(r int, p []int) {
+	if __ld(r + 48) == 1 {
+		p[6] = 1
+		p[7] = __ld(r + 56)
+	}
+	for k in 8..10 {
+		p[k] = max(p[k], __ld(r + 8 * k))
+		__st(r + 8 * k, p[k])
+	}
+}
+
+// Whether it has ended within ms milliseconds, while the record, if there is one, says that somebody waits.
+fn __proc_over(r int, p []int, ms int) bool {
+	if r != 0 && ms != 0 { __xadd(r, 1) }
+	over := __os_proc_wait(p, ms)
+	if r != 0 && ms != 0 { __xadd(r, -1) }
+	return over
+}
+
+// The program has ended, as the caller, who is in the record, has seen: the first one asks for the exit code.
+fn __proc_done(r int, p []int) {
+	__os_lock(r + 16)
+	if __ld(r + 48) == 0 {
+		__os_proc_end(p)
+		__st(r + 56, p[7])
+		__st(r + 96, p[5])
+		__st(r + 48, 1)
+	}
+	__proc_copy(r, p)
+	__os_unlock(r + 16)
+}
+
+// Out of the record, with what p knows, or []. After the end nobody enters any more, so one is the last.
+fn __proc_leave(r int, p []int) {
+	__os_lock(r + 16)
+	if len(p) > 0 { __proc_copy(r, p) }
+	left := __ld(r + 40) - 1
+	__st(r + 40, left)
+	last := left == 0 && __ld(r + 48) == 1
+	__os_unlock(r + 16)
+	if !last { return }
+	if __ld(r + 96) == 2 { __proc_put_left(r) } else { __proc_free(r) }
+}
+
+// What the record owns, as the state that the system layer takes.
+fn __proc_owned(r int) []int { return [0, 0, 0, __ld(r + 80), __ld(r + 88), __ld(r + 96), 0, 0, 0, 0, __ld(r + 104)] }
+
+fn __proc_put_left(r int) {
+	b := __proc_block()
+	__os_lock(b)
+	__st(r + 8, __ld(b + __PROC_LEFT))
+	__st(b + __PROC_LEFT, r)
+	__os_unlock(b)
+}
+
+// Gives back what is held for programs whose leftovers have ended meanwhile. Before each start, so that their number
+// has no limit. The list is taken whole: of two threads that start at once only one has each record.
+fn __proc_look() {
+	b := __proc_block()
+	__os_lock(b)
+	r := __ld(b + __PROC_LEFT)
+	__st(b + __PROC_LEFT, 0)
+	__os_unlock(b)
+	while r != 0 {
+		next := __ld(r + 8)
+		if __os_proc_left(__proc_owned(r)) { __proc_put_left(r) } else { __proc_free(r) }
+		r = next
+	}
+}
+
+// Nobody is in the record any more, and nothing of the program is left.
+fn __proc_free(r int) {
+	__os_proc_let(__proc_owned(r))
+	__st(r + 8, 0)
+	b := __proc_block()
+	__os_lock(b)
+	if __ld(b + __PROC_COUNT) == 0 { __st(b + __PROC_FREE, r) } else { __st(__ld(b + __PROC_LAST) + 8, r) }
+	__st(b + __PROC_LAST, r)
+	__st(b + __PROC_COUNT, __ld(b + __PROC_COUNT) + 1)
+	__os_unlock(b)
+}
+
+// ---- what the threads do ----
+
+fn __proc_carry_in(pipe int, input chan str, gone chan int, r int, p []int) {
 	__os_pipe_quiet()
 	core := __ld(__addr(input))
 	while true {
@@ -112,47 +389,57 @@ fn __proc_carry_in(pipe int, input chan str, gone chan int) {
 		s := recv(input) catch e { break }
 		if !__os_pipe_write(pipe, s) { break }
 	}
+	__pty_told(r)
 	__os_pipe_close(pipe)
+	if p[__PROC_TERM] == 1 && !__os_proc_wait(p, __PTY_MS) {
+		if p[5] == 0 { __os_proc_kill(p) } else { __os_pty_over(p) }
+	}
+	__proc_leave(r, [])
 	__proc_ended()
 }
 
-fn __proc_carry_out(pipe int, out chan str, lines bool, word int) {
+fn __proc_carry_out(pipe int, out chan str, lines bool, r int, stays bool) {
 	core := __ld(__addr(out))
 	buf := []
 	most := __ld(core + 56)
-	while __os_pipe_read(pipe, buf) >= 0 {
+	while __proc_more(pipe, r, stays) && __os_pipe_read(pipe, buf) >= 0 {
+		__st(r + 120, 1)
 		// The last holder of the channel but this one is gone: the program goes on without a reader.
 		if __ld(core + 16) == 1 {
 			__proc_forget(buf, len(buf))
 			continue
 		}
-		if lines { __proc_lines(buf, out, core, word, most) } else {
+		if lines { __proc_lines(buf, out, core, r, most) } else {
 			n := __proc_whole(buf)
 			if n > 0 {
 				s := str(buf[..n])
 				__proc_forget(buf, n)
-				__proc_send(out, s, core, word, most)
+				__proc_send(out, s, core, r, most)
 			}
 		}
 	}
-	if len(buf) > 0 && __ld(core + 16) > 1 { __proc_send(out, str(buf), core, word, most) }
+	if len(buf) > 0 && __ld(core + 16) > 1 { __proc_send(out, str(buf), core, r, most) }
 	__os_pipe_close(pipe)
 	close(out)
-	if word != 0 {
-		b := __proc_block()
-		__os_lock(b)
-		__st(word + 8, __ld(b + __PROC_WORDS))
-		__st(b + __PROC_WORDS, word)
-		__os_unlock(b)
-	}
+	__proc_leave(r, [])
 	__proc_ended()
+}
+
+// False when nothing has come for a moment from a program that has ended while others may stay: these can hold
+// its outputs open.
+fn __proc_more(pipe, r int, stays bool) bool {
+	if !stays { return true }
+	while !__os_pipe_ready(pipe, 100) {
+		if __ld(r + 48) == 1 { return __os_pipe_ready(pipe, 300) }
+	}
+	return true
 }
 
 // Sends a piece, waiting for room for as long as somebody could receive it and nobody waits for the end of
 // the program.
-fn __proc_send(out chan str, s str, core int, word int, most int) {
+fn __proc_send(out chan str, s str, core, r, most int) {
 	if most > 0 {
-		while __ld(core + 16) > 1 && __ld(word) <= 0 && !__chan_room(__addr(out), 200) { }
+		while __ld(core + 16) > 1 && __ld(r) <= 0 && !__chan_room(__addr(out), 200) { }
 		// This is the only thread that sends here, so nobody else sees the limit.
 		__st(core + 56, 1 << 62)
 	}
@@ -161,7 +448,7 @@ fn __proc_send(out chan str, s str, core int, word int, most int) {
 }
 
 // Sends the whole lines in buf, and leaves the start of the next one.
-fn __proc_lines(buf []byte, out chan str, core int, word int, most int) {
+fn __proc_lines(buf []byte, out chan str, core, r, most int) {
 	p := __buf(__addr(buf))
 	n := len(buf)
 	from := 0
@@ -171,13 +458,13 @@ fn __proc_lines(buf []byte, out chan str, core int, word int, most int) {
 			if n - from < __PROC_LINE { break }
 			// Too long for one: a part of it, without half a letter.
 			k := __proc_whole(buf)
-			__proc_send(out, str(buf[from..k]), core, word, most)
+			__proc_send(out, str(buf[from..k]), core, r, most)
 			from = k
 			break
 		}
 		end := at
 		if end > from && buf[end - 1] == 13 { end -= 1 }
-		__proc_send(out, str(buf[from..end]), core, word, most)
+		__proc_send(out, str(buf[from..end]), core, r, most)
 		from = at + 1
 	}
 	__proc_forget(buf, from)
@@ -208,9 +495,12 @@ fn __proc_whole(buf []byte) int {
 }
 
 // Waits for the end of the program, and tells the thread of its input.
-fn __proc_end(near []int, gone chan int) {
-	__os_proc_over(near)
+fn __proc_end(p []int, gone chan int, r int) {
+	__os_proc_wait(p, -1)
+	__proc_done(r, p)
+	__pty_end(r, true)
 	close(gone)
+	__proc_leave(r, p)
 	__proc_ended()
 }
 

@@ -1,0 +1,106 @@
+// `Row{...e, mine: true}`: a new struct that takes from e every field it has with the same name and type and that is not
+// written. e runs once and its fields are read before the other values run, as in JavaScript.
+import "../syntax"
+import "../tree"
+
+fn struct_from(c Ck, name str, names []str, uvals []U, pos, expect int) tree.TE {
+	tt := c.tt
+	from := ck_expr(c, uvals[0])
+	if has(c.gstructs, name) {
+		// Pair{...p}: the type arguments are those of the place, or of p.
+		like := expected_inst(c, expect, name)
+		if like == "" && tree.tt_is_named(tt, from.ty) && starts_with(tt.name[from.ty], "${name}[") { like = tt.name[from.ty] }
+		if like == "" {
+			error(c, pos, "E018", "`...` does not tell the types of ${name}", "write them: `${name}[int]{...x}`")
+			return ck_bad(pos)
+		}
+		name = like
+	}
+	if from.ty == tree.TY_ERR || !has(c.structs, name) { return struct_lit(c, name, names[1..], uvals[1..], pos) }
+	if !tree.tt_is_named(tt, from.ty) || !has(c.structs, tt.name[from.ty]) {
+		fix := "write the fields"
+		if tree.tt_is_opt(tt, from.ty) { fix = "unwrap it first: `if v := x { ${name}{...v} }`" }
+		error(c, from.pos, "E012", "`...` takes the fields of a struct, not of ${show(c, from.ty)}", fix)
+		return ck_bad(pos)
+	}
+	source := tt.name[from.ty]
+	has_fields := c.s_fields[c.structs[source]]
+	has_types := c.s_ftys[c.structs[source]]
+	types := c.s_ftys[c.structs[name]]
+	plain := _read_again(from)
+	object := from
+	if !plain { object = te_at(tree.TeLocal(0), from.ty, from.pos) }
+	taken := []
+	values := []
+	for i, f in c.s_fields[c.structs[name]] {
+		if contains(names, f) { continue }
+		for k, g in has_fields {
+			if f != g { continue }
+			if types[i] != has_types[k] {
+				error(c, from.pos, "E012", "field '${f}' is ${show(c, types[i])} in ${name} and ${show(c, has_types[k])} in ${source}", "write it too: `${f}: value`")
+				return ck_bad(pos)
+			}
+			append(taken, f)
+			append(values, U{k: UDone(te_at(tree.TeField(object, g, k), types[i], from.pos)), pos: from.pos})
+		}
+	}
+	if len(taken) == 0 {
+		error(c, from.pos, "E022", "`...` takes nothing here: no field of ${source} is left for ${name}", "leave the `...` out")
+		return ck_bad(pos)
+	}
+	many := len(taken)
+	whole := struct_lit(c, name, append(taken, names[1..]...), append(values, uvals[1..]...), pos)
+	if plain { return whole }
+	match whole.k {
+		TeStruct(_, fields, idx, vals) { return _in_two(c, from, whole.ty, fields, idx, vals, many, many + len(names) - 1, pos) }
+		else { return whole }
+	}
+}
+
+// A variable, or a field in one: reading it again runs nothing.
+fn _read_again(e tree.TE) bool {
+	match e.k {
+		TeLocal(_) { return true }
+		TeField(x, _, _) { return _read_again(x) }
+		TeCast(x) { return _read_again(x) }
+		else { return false }
+	}
+}
+
+// The struct from a value that must run once: one function makes it from that value, another puts in what is written,
+// vals[many..written]. In between stand only objects that nothing else sees.
+fn _in_two(c Ck, from tree.TE, t int, fields []str, idx []int, vals []tree.TE, many, written, pos int) tree.TE {
+	tt := c.tt
+	places := append(idx[0..many], idx[written..]...)
+	take := "__take_${tt.name[from.ty]}_${tt.name[t]}_${join(map(places, x => "${x}"), "_")}"
+	if !has(c.sigs, take) {
+		// What is put in later is empty until then.
+		start := vals[..]
+		for i in many..written { start[i] = te_at(tree.TeNone, vals[i].ty, pos) }
+		made := te_at(tree.TeStruct(tt.name[t], fields, idx, start), t, pos)
+		_lift(c, take, [from.ty], t, [tree.TS{k: tree.TsReturn(made), pos: pos}], pos)
+	}
+	begun := te_call(take, [from], t, pos)
+	if written == many { return begun }
+	puts := idx[many..written]
+	put := "__put_${tt.name[t]}_${join(map(puts, x => "${x}"), "_")}"
+	if !has(c.sigs, put) {
+		types := [t]
+		body := []
+		object := te_at(tree.TeLocal(0), t, pos)
+		for i, x in puts {
+			ft := vals[many + i].ty
+			append(types, ft)
+			append(body, tree.TS{k: tree.TsAssign(te_at(tree.TeField(object, fields[many + i], x), ft, pos), te_at(tree.TeLocal(i + 1), ft, pos)), pos: pos})
+		}
+		append(body, tree.TS{k: tree.TsReturn(object), pos: pos})
+		_lift(c, put, types, t, body, pos)
+	}
+	return te_call(put, append([begun], vals[many..written]...), t, pos)
+}
+
+fn _lift(c Ck, name str, types []int, ret int, body []tree.TS, pos int) {
+	params := map(types, _ => "v")
+	c.sigs[name] = Sig{pnames: params, ptys: types, ret: ret, fallible: false, ext: false, tparams: []}
+	append(c.new_funcs, tree.TFunc{name: name, params: params, ptys: types, ret: ret, fallible: false, body: body, file: c.file, pos: pos, is_test: false, test_name: "", is_ext: false, dll: "", sym: name, nslots: len(types), slot_types: types[..], assigned: []})
+}

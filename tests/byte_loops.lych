@@ -53,14 +53,14 @@ fn total(xs []byte, start int) int {
 	return t
 }
 
-fn upper_to(xs []byte, out []byte) {
+fn upper_to(xs, out []byte) {
 	for i in 0..len(xs) {
 		c := xs[i]
 		if c >= 'a' && c <= 'z' { out[i] = byte(c - 32) } else { out[i] = c }
 	}
 }
 
-fn cover(xs []byte, from byte, to byte) {
+fn cover(xs []byte, from, to byte) {
 	for i in 0..len(xs) {
 		if xs[i] == from { xs[i] = to }
 	}
@@ -94,7 +94,7 @@ fn shifted(xs []byte, by int) {
 	for i in by..len(xs) { xs[i] = xs[i - by] }
 }
 
-fn sample(n int, k int) []byte {
+fn sample(n, k int) []byte {
 	out := make([]byte, n)
 	for i in 0..n { out[i] = "ab x \tz#\x80\xFF"[(i * i + k * 7 + i / 3) % 10] }
 	return out
@@ -173,7 +173,7 @@ fn sum_past(xs []byte, n int) int {
 	return t
 }
 
-fn copy_past(xs []byte, out []byte) int {
+fn copy_past(xs, out []byte) int {
 	for i in 0..len(xs) { out[i] = xs[i] }
 	return 0
 }
@@ -315,7 +315,7 @@ fn seen_after(xs []byte, seen int) int {
 	return seen
 }
 
-fn marked(xs []byte, out []byte) int {
+fn marked(xs, out []byte) int {
 	n := 0
 	for i in 0..len(xs) {
 		if xs[i] != 3 && n < 300 {

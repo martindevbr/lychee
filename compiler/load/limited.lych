@@ -1,0 +1,38 @@
+// The library for a program with limits: std/limits stands between it and the system.
+
+// The functions of the system layer that std/limits has as __lim_x.
+const _LIMITED = "open dir entries target exists is_dir dir_there kind file_info mode full open_excl create file_lock copy_into chmod delete rmdir delete_tree mkdir mkdir_private mkdir_like copy_link rename swap place run spawn proc_start env bind error"
+
+// Files that reach the system for themselves: the layer, the certificates of the system, the memory of the
+// process, and uploads, whose files the program has not seen yet.
+fn _unlimited(name str) bool {
+	return starts_with(name, "os_") || contains(["limits", "tls_linux", "tls_windows", "log_metrics", "http_upload", "profile", "replay"], name)
+}
+
+// The source of a library file with its calls of the system replaced; "" when a place is not there any more.
+fn limited(name, src str, dev bool) str {
+	if _unlimited(name) { return src }
+	for f in split(_LIMITED, " ") {
+		// Under `lychee dev` a server has another port than the one it asked for.
+		if !(dev && f == "bind") { src = replace(src, "__os_${f}(", "__lim_${f}(") }
+	}
+	heads := []
+	// No text is made then: there is no memory for one.
+	if name == "prelude_heap" { heads = ["__eprint(\"out of memory, MB asked for: \")", "__eprint(__lim_out_text())"] }
+	// What was printed so far, for the thread that ends the program when its time is over.
+	if name == "prelude" { heads = ["\t\t__on = 0\n", "\t\t__on = 0\n\t\t__lim_wrote()\n", "\t__on += n\n", "\t__on += n\n\t__lim_wrote()\n"] }
+	if len(heads) > 0 { return _puts(src, heads) }
+	if name == "net_conn" { heads = ["fn __net_open(host str, port, limit int) !NetConn {\n", "\t__lim_net(host, port)?\n"] }
+	// Also for a connection that is still open from before.
+	if name == "http_client" { heads = ["fn __hc_take(t HttpTarget, fresh bool) !HttpConn {\n", "\t__lim_net(t.host, t.port)?\n"] }
+	if name == "net_udp" { heads = ["\tto := filter(__net_resolve(host, port)", ""] }
+	if name == "serial" { heads = ["fn serial_open(name str, speed int) !Serial {\n", "\t__lim_use(name)?\n"] }
+	if name == "bus" { heads = ["fn i2c_open_dev(path str) !I2c {\n", "\t__lim_use(path)?\n", "fn spi_open_dev(path str, hz int) !Spi {\n", "\t__lim_use(path)?\n", "fn bus_pin(number int) !BusPin {\n", "\t__lim_use(str(number))?\n"] }
+	k := 0
+	while k < len(heads) {
+		if len(split(src, heads[k])) != 2 { return "" }
+		if name == "net_udp" { src = replace(src, heads[k], "\t__lim_net(host, port)?\n${heads[k]}") } else { src = replace(src, heads[k], heads[k] + heads[k + 1]) }
+		k += 2
+	}
+	return src
+}

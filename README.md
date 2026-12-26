@@ -12,13 +12,13 @@
 
 **[Try it in the browser](https://martindevbr.github.io/lychee/play/)** · [Website and documentation](https://martindevbr.github.io/lychee/)
 
-Lychee is a small compiled language designed to be written by AI coding agents. A model that has never seen it reads one short specification (about 1,500 tokens, printed by `lychee spec`) and writes working programs, and every compiler error says what to change. The compiler writes native Windows and Linux executables, and WebAssembly, by itself: no LLVM, no C compiler, no linker, no C runtime.
+Lychee is a small compiled language designed to be written by AI coding agents. A model that has never seen it reads one short specification (about 2,700 tokens, printed by `lychee spec`) and writes working programs, and every compiler error says what to change. The compiler writes native Windows and Linux executables, and WebAssembly, by itself: no LLVM, no C compiler, no linker, no C runtime.
 
 ![Where Lychee stands](docs/charts/summary.svg)
 
 Each row sets Lychee against the best other language or library measured for that task: blue where Lychee is ahead, orange where it is behind, gray within 10%. The speed rows were measured with versions 0.20 to 0.29 on one quiet desktop (AMD Ryzen 5 5600GT). They are small programs: across all of them Lychee is about level with C and Rust, not ahead of them in general. How each number was taken, and its limits: [docs/MEASUREMENTS.md](docs/MEASUREMENTS.md).
 
-**Status: version 0.46, an early base.** It is not faster than Rust in general, and a whole session of a small model costs [1.5 to 2 times](docs/measurements/models.md#whole-sessions-of-a-model) one in Python. Read [what works](docs/STATUS.md) and the [limits](docs/LIMITS.md) before using it.
+**Status: version 0.48, an early base.** It is not faster than Rust in general, and a whole session of a small model costs [1.5 to 2 times](docs/measurements/models.md#whole-sessions-of-a-model) one in Python. Read [what works](docs/STATUS.md) and the [limits](docs/LIMITS.md) before using it.
 
 ## A program
 
@@ -58,7 +58,7 @@ demo.lych:9:41 E020 the error of 'parse_int' is not handled | fix: add `?` to pa
 
 ## Install
 
-Windows (PowerShell, x86-64), then Linux (x86-64 or ARM64):
+Windows (PowerShell, x86-64), then Linux (x86-64 or ARM64) and macOS (Apple silicon):
 
 <!-- text -->
 ```
@@ -96,7 +96,7 @@ To use it with a coding agent, tell the agent: "Run `lychee spec` and read it. W
 | set up an editor or an agent | [Editors](editors/README.md), [AI agents](docs/AI-AGENTS.md) |
 | know what to expect | [What works and the roadmap](docs/STATUS.md), [limits](docs/LIMITS.md), [measurements](docs/MEASUREMENTS.md), [changelog](CHANGELOG.md), [what is missing](TODO.md) |
 | know the reasons | [Why another language](docs/WHY.md), [how models write code](docs/AI-STUDY.md), [research notes](docs/RESEARCH.md), [model trials](docs/trials/README.md) |
-| know the systems it runs on | [Linux](docs/LINUX.md), [Linux on ARM64](docs/ARM64.md), [WebAssembly](docs/WASM.md), [the browser playground](docs/PLAYGROUND.md), [microcontrollers](docs/EMBEDDED.md) |
+| know the systems it runs on | [Linux](docs/LINUX.md), [Linux on ARM64](docs/ARM64.md), [macOS](docs/MACOS.md), [WebAssembly](docs/WASM.md), [the browser playground](docs/PLAYGROUND.md), [microcontrollers](docs/EMBEDDED.md) |
 | understand or change the compiler | [How it works](docs/HOW-IT-WORKS.md), [repository map](docs/ARCHITECTURE.md), [code generator](docs/BACKEND.md), [the compiler in Lychee](docs/SELFHOST.md), [contributing](CONTRIBUTING.md) |
 
 The compiler, in `compiler/`, is written in Lychee and builds itself. The standard library in `std/` is written in Lychee. GitHub does not know `.lych` yet, so its language bar leaves that code out.

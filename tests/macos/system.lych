@@ -1,0 +1,136 @@
+// What only a Mac shows: functions of its libraries, a fault inside of one, and the certificates of the system.
+//   lychee test tests/macos/system.lych
+
+import "std/proc"
+import "std/fs"
+import "std/http"
+import "std/net"
+
+extern "libSystem.B.dylib" "getpid" fn getpid() i32
+extern "libSystem.B.dylib" "strlen" fn strlen(s int) int
+extern "libSystem.B.dylib" "snprintf" fn snprintf(out ptr, n int, format ptr, d, e, f, g, h int, a, b ptr) i32
+extern "libSystem.B.dylib" "pow" fn c_pow(x, y float) float
+extern "libSystem.B.dylib" "sqrtf" fn sqrtf(x f32) f32
+extern "libz.1.dylib" "crc32" fn crc32(crc int, p ptr, n int) int
+
+test "functions of libraries" {
+	assert os_name() == "macos"
+	assert getpid() > 1
+	assert crc32(0, bytes("123456789"), 9) == 0xCBF43926
+	assert c_pow(2.0, 10.0) == 1024.0 && sqrtf(6.25) == 2.5
+	b := make([]byte, 32)
+	// The arguments behind the format are on the stack, from the ninth on.
+	n := snprintf(b, 32, "%lld and %lld\0", 0, 0, 0, 0, 0, 1, 2)
+	assert str(b[..n]) == "1 and 2"
+}
+
+fn deep(n int) int { return deep(n + 1) + n }
+
+test "faults in the system, again and again, in every thread" {
+	done := make(chan int)
+	for _ in 0..4 { spawn(faults, done) }
+	faults(make(chan int, 1))
+	for _ in 0..4 { assert recv(done)? == 60 }
+}
+
+fn faults(done chan int) {
+	caught := 0
+	for k in 0..60 {
+		e := ""
+		attempt(() => {
+			if k % 3 == 0 { println(deep(0)) } else { println(strlen(16)) }
+		}) catch x { e = x }
+		// The trace begins with the function that called into the library.
+		if k % 3 != 0 { assert contains(e, "at faults") }
+		if contains(e, "stack overflow") || contains(e, "invalid memory access") { caught += 1 }
+	}
+	send(done, caught)
+}
+
+test "a server of the world, and its certificate" {
+	r := http_get("https://github.com/robots.txt")?
+	assert r.status == 200 && len(r.body) > 100
+}
+
+fn _nothing(c chan int) { send(c, 1) }
+
+// What a thread costs, for the log: one after the other, where the next takes over the system thread, and many at once.
+test "threads one after the other, and many at once" {
+	c := make(chan int, 200)
+	start := time_ms()
+	for _ in 0..5000 {
+		wait(spawn(_nothing, c))
+		recv(c)?
+	}
+	one := time_ms() - start
+	start = time_ms()
+	for _ in 0..25 {
+		ids := []
+		for _ in 0..200 { append(ids, spawn(_nothing, c)) }
+		for id in ids { wait(id) }
+		for _ in 0..200 { recv(c)? }
+	}
+	many := time_ms() - start
+	println("5000 threads one after the other: ${one} ms; 25 times 200 at once: ${many} ms")
+}
+
+fn _deep_then_done(c chan int) {
+	e := ""
+	attempt(() => { println(deep(0)) }) catch x { e = x }
+	send(c, int(contains(e, "stack overflow")))
+}
+
+test "a thread that takes over a system thread catches a full stack too" {
+	c := make(chan int, 1)
+	for _ in 0..40 {
+		wait(spawn(_deep_then_done, c))
+		assert recv(c)? == 1
+	}
+}
+
+test "a file of more than 2 GB, in one piece" {
+	n := 2200 << 20
+	b := make([]byte, n)
+	b[n - 1] = 'z'
+	file := "/tmp/lychee-large"
+	write_file(file, str(b))?
+	b = []
+	s := read_file(file)?
+	delete_file(file)?
+	assert len(s) == n && s[n - 1] == 'z'
+}
+
+fn _eats() int {
+	r := run(["perl", "-e", "my $x = 'a' x 400000000; sleep 3; print 'ate'"], RunOptions{memory: 100000000, timeout: 60000}) or RunResult{}
+	return r.code
+}
+
+test "a limit of memory holds after 1100 programs that nobody waits for" {
+	assert _eats() == -9
+	for _ in 0..1100 { proc_start(["/usr/bin/true"], RunOptions{detached: true})? }
+	assert _eats() == -9
+}
+
+fn _hello(req Request) !Response { return Response{body: "hello"} }
+
+fn _serves(s int) { http_serve(s, _hello) catch e { println(e) } }
+
+// Without SO_NOSIGPIPE the system would end this program here.
+test "writing to a connection that the other side has closed is an error" {
+	s := http_open("127.0.0.1", 0)?
+	spawn(_serves, s)
+	c := net_connect("127.0.0.1", http_port_of(s))?
+	net_write(c, "GET / HTTP/1.1\r\nHost: a\r\nConnection: close\r\n\r\n")?
+	assert net_read(c, 4)? == "HTTP"
+	sleep(100)
+	e := ""
+	for _ in 0..100 {
+		net_write(c, "more") catch x {
+			e = x
+			break
+		}
+		sleep(5)
+	}
+	net_close(c)
+	assert e != ""
+}

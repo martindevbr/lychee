@@ -21,7 +21,7 @@ fn units_in(r Rental, code str) int {
 }
 
 // Units held on a day by all rentals but the one with the number `except`.
-fn held_units(s Store, code str, day int, except int) int {
+fn held_units(s Store, code str, day, except int) int {
 	n := 0
 	for r in s.rentals {
 		if r.id != except && holds(s, r, day) { n += units_in(r, code) }
@@ -30,7 +30,7 @@ fn held_units(s Store, code str, day int, except int) int {
 }
 
 // The fewest free units on any day from start to end.
-fn free_units(s Store, it Item, start int, end int, except int) int {
+fn free_units(s Store, it Item, start, end, except int) int {
 	least := it.units
 	for day in start..end + 1 { least = min(least, it.units - held_units(s, it.code, day, except)) }
 	return least

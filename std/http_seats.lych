@@ -83,7 +83,7 @@ const __SEAT = 64
 const __PLACE = 64
 const __SEAT_THREADS = 512
 
-fn __seats_new(n int, room int) int {
+fn __seats_new(n, room int) int {
 	all := __salloc(__SEATS + n * __SEAT)
 	size := 2 * room + 8192
 	table := __os_pages(size * __PLACE)
@@ -150,7 +150,7 @@ fn __seats_end(w HttpWorker) bool {
 
 // Declares a seat free. The connections that its thread keeps leave the epoll set, which would
 // report them to the next one without end.
-fn __seat_free(all int, seat int) {
+fn __seat_free(all, seat int) {
 	__os_lock(all + 56)
 	for fd in 0..__ld(seat + 32) + 1 {
 		e := __ld(all + 8) + fd * __PLACE
@@ -206,7 +206,7 @@ fn __seat_next(w HttpWorker) bool {
 
 // After the handler for a connection: when this thread has lost its seat meanwhile, an epoll set of
 // its own with the connections that stay with it, else the one of the seat.
-fn __seat_leave(w HttpWorker, conns map[int]HttpServerConn, poll int, now int) int {
+fn __seat_leave(w HttpWorker, conns map[int]HttpServerConn, poll, now int) int {
 	if !w.relieved || w.slow != 0 { return poll }
 	w.slow = now
 	while __get_shared(w.seat + 16) == -2 { __pause() }
@@ -236,7 +236,7 @@ fn __seat_forget(cn HttpServerConn) {
 
 // A connection leaves this thread: it closes, or it waits for a request and goes back to the
 // seat that the thread has left.
-fn __seat_drop(w HttpWorker, conns map[int]HttpServerConn, poll int, fd int) {
+fn __seat_drop(w HttpWorker, conns map[int]HttpServerConn, poll, fd int) {
 	cn := conns[fd]
 	__os_poll_del(poll, fd)
 	delete(conns, fd)

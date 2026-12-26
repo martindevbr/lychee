@@ -6,11 +6,11 @@ fn paid_days(days int) int {
 	return days / 7 * 5 + min(days % 7, 5)
 }
 
-fn line_price(line Line, start int, end int) int {
+fn line_price(line Line, start, end int) int {
 	return line.units * line.rate * paid_days(end - start + 1)
 }
 
-fn rent_price(lines []Line, start int, end int) int {
+fn rent_price(lines []Line, start, end int) int {
 	return sum(map(lines, l => line_price(l, start, end)))
 }
 
@@ -32,7 +32,7 @@ fn discount(tier Tier, price int) int {
 }
 
 // Each day after the end costs one and a half days, without a discount.
-fn late_fee(lines []Line, end int, returned int) int {
+fn late_fee(lines []Line, end, returned int) int {
 	late := max(returned - end, 0)
 	per_day := sum(map(lines, l => l.units * l.rate))
 	return (per_day * late * 3 + 1) / 2

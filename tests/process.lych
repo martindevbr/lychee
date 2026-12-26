@@ -52,6 +52,12 @@ test "child process" {
 		exit(0)
 	}
 	if a[0] == "sleep" { sleep(60000) }
+	// 50 days: 100 ms for who takes only 32 bits.
+	if a[0] == "long" { sleep((1 << 32) + 100) }
+	if a[0] == "short" {
+		sleep(600)
+		exit(0)
+	}
 }
 
 fn clean(s str) str {
@@ -89,6 +95,14 @@ test "input, both outputs and the environment" {
 	assert env("LYCHEE_TEST_VAR") == none
 }
 
+test "times of more than 32 bits" {
+	for shared in [false, true] {
+		r := run([exe_path(), "short"], RunOptions{timeout: (1 << 32) + 100, shared: shared})?
+		assert !r.timed_out && r.code == 0
+	}
+	assert run([exe_path(), "long"], RunOptions{timeout: 1000})?.timed_out
+}
+
 test "a time limit and a limit on the output" {
 	t := time_ms()
 	r := run([exe_path(), "sleep"], RunOptions{timeout: 200})?
@@ -113,7 +127,7 @@ test "a program that does not exist" {
 }
 
 test "directories, full paths and reasons" {
-	assert os_name() == "windows" || os_name() == "linux"
+	assert os_name() == "windows" || os_name() == "linux" || os_name() == "macos"
 	name := "files_test_${unix_time()}_${random(1000000)}"
 	d := "target/${name}"
 	make_dir("target") catch e { }

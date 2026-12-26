@@ -72,3 +72,56 @@ test "JSON and database rows" {
 	db_close(db)
 	delete_file(path)?
 }
+
+struct Sold { price Decimal  n int }
+enum Paid { Coins(Decimal), Not }
+const RATES = [0.1, 0.25]
+const FEE = 1.50
+struct Till { total Decimal }
+fn sums(xs []Decimal) Decimal {
+	t := dec(0)
+	for x in xs { t += x }
+	return t
+}
+fn seven() Decimal { return 7 }
+test "literals and operators" {
+	xs := [Sold{price: 1.5, n: 2}, Sold{price: 0.25, n: 4}]
+	assert sum(map(xs, x => x.price * x.n)) == 4
+	assert len(filter(xs, x => x.price > 1)) == 1
+	assert sums(RATES) == 0.35 && dec(1) + FEE == 2.5
+	p := Coins(2.5)
+	match p {
+		Coins(x) { assert x - 0.5 == 2 }
+		Not { assert false }
+	}
+	a := Till{}
+	a.total += 1.1
+	a.total *= 3
+	a.total -= 0.3
+	assert a.total == 3 && str(a.total) == "3"
+	ys := [dec(1), 2, 3.5]
+	ys[1] += 0.5
+	assert ys == [1, 2.5, 3.5] && ys != [1, 2, 3.5]
+	q := json_decode[Sold]("{\"price\": 19.90, \"n\": 1}")?
+	assert q.price * 100 == 1990 && q.price == 19.90
+	var o ?Decimal = none
+	assert o == none && (o or 0) == 0
+	o = 5
+	assert o == 5
+	if v := o { assert v >= 5.0 }
+	assert dec(1) + 9007199254740993 == dec("9007199254740994") && dec(0) - 9223372036854775807 < 0
+	assert dec(2) * 0.123456789012345678901 == dec("0.246913578024691357802")
+	assert dec(0.12345678901234567890123) == dec("0.12345678901234567890123") && dec(dec(2)) == 2 && -dec(2.5) < -2
+	big := 9223372036854775807
+	assert str(dec(0) + big) == "9223372036854775807"
+	m := map[str]Decimal{"a": 1, "b": 2.5}
+	assert [0.5, 2, seven()] == [0.5, 2, 7]
+	assert (m["b"] or 0) == 2.5
+	assert sum(xs[..0].map(x => x.price)) == 0
+	zs := [Sold{price: 3}, Sold{price: -1.5}, Sold{price: 2, n: 1}, Sold{price: 2, n: 2}]
+	sort_by(zs, z => z.price)
+	assert map(zs, z => "${z.price}:${z.n}") == ["-1.5:0", "2:1", "2:2", "3:0"]
+	t := dec(0)
+	t = sum(parallel_map(zs, z => z.price))
+	assert t == 5.5
+}

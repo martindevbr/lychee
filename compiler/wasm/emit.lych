@@ -70,7 +70,7 @@ fn wx_op(e Emit, op int) {
 	append(e.out, byte(op))
 }
 
-fn conv(e Emit, from int, to int) {
+fn conv(e Emit, from, to int) {
 	if from == to { return }
 	if from == WT_F64 {
 		// i64.reinterpret_f64
@@ -86,7 +86,7 @@ fn conv(e Emit, from int, to int) {
 	if from == WT_I64 && to == WT_I32 { wx_op(e, 0xA7) }
 }
 
-fn wx_const(e Emit, v int, want int) {
+fn wx_const(e Emit, v, want int) {
 	if want == WT_F64 {
 		wx_op(e, 0x44)
 		word(e.out, v, 8)
@@ -100,7 +100,7 @@ fn wx_const(e Emit, v int, want int) {
 }
 
 // Pushes an operand as a value of type want.
-fn wx_val(e Emit, v int, want int) {
+fn wx_val(e Emit, v, want int) {
 	if !ir.is_reg(v) {
 		wx_const(e, v, want)
 		return
@@ -127,7 +127,7 @@ fn wx_val(e Emit, v int, want int) {
 
 // Pops a value of type have into register d. With keep it stays on the stack as well, in the
 // type of the register.
-fn wx_set(e Emit, d int, have int, keep bool) {
+fn wx_set(e Emit, d, have int, keep bool) {
 	if d < e.f.nv && e.uses[d] == 0 && !keep {
 		wx_op(e, 0x1A)
 		return
@@ -153,7 +153,7 @@ fn leb_size(v int) int {
 
 // An i64 operand that can be pushed several times, also after register d was written: v
 // itself, or temporary k, which receives its value now.
-fn hold(e Emit, v int, k int, d int) int {
+fn hold(e Emit, v, k, d int) int {
 	if !ir.is_reg(v) { return v }
 	r := ir.num(v)
 	if r >= e.f.nv || (!e.inl[r] && r != d && e.types[r] == WT_I64) { return v }
@@ -202,7 +202,7 @@ fn addr(e Emit, i ir.Inst) int {
 }
 
 // A memory instruction with its alignment hint and constant.
-fn mem(e Emit, op int, align int, disp int) {
+fn mem(e Emit, op, align, disp int) {
 	wx_op(e, op)
 	u(e.out, align)
 	u(e.out, disp)
@@ -220,10 +220,10 @@ fn small(e Emit, v int) bool {
 }
 
 // Pushes an i32 for a test: 0 when a cc b does not hold, and any other number when it does.
-fn wx_cond(e Emit, cc int, a int, b int) { compare(e, cc, a, b, false) }
+fn wx_cond(e Emit, cc, a, b int) { compare(e, cc, a, b, false) }
 
 // The same; with one, what is pushed when a cc b holds is 1, as a value of type bool needs.
-fn compare(e Emit, cc int, a int, b int, one bool) {
+fn compare(e Emit, cc, a, b int, one bool) {
 	if b == 0 && cc < 2 {
 		if small(e, a) {
 			i := e.made[ir.num(a)]

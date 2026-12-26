@@ -1,32 +1,32 @@
 // A program that calls the library of tests/tools/library.lych as a program in C would.
 
-extern "heads.dll|libheads.so" fn add(a int, b int) int
-extern "heads.dll|libheads.so" fn half(x float) float
-extern "heads.dll|libheads.so" fn even(x int) int
-extern "heads.dll|libheads.so" fn mix(a int, b float, c bool, d ptr, e ptr, e_size int, f float, g int, h ptr) int
-extern "heads.dll|libheads.so" "mix" fn mix_none(a int, b float, c bool, d int, e int, e_size int, f float, g int, h int) int
-extern "heads.dll|libheads.so" fn twice(b ptr, n int, size ptr) int
-extern "heads.dll|libheads.so" "twice" fn twice_at(b int, n int, size int) int
-extern "heads.dll|libheads.so" fn maybe(x int) int
-extern "heads.dll|libheads.so" fn root(x float) float
-extern "heads.dll|libheads.so" fn share(a int, b int) int
-extern "heads.dll|libheads.so" fn zero() int
-extern "heads.dll|libheads.so" fn too_deep(n int) int
-extern "heads.dll|libheads.so" fn leave()
-extern "heads.dll|libheads.so" fn say(s ptr)
-extern "heads.dll|libheads.so" fn sorted(n int, bad bool) int
-extern "heads.dll|libheads.so" fn threads(bad bool) int
-extern "heads.dll|libheads.so" fn work(n int) int
-extern "heads.dll|libheads.so" fn deep_in_c(n int) int
-extern "heads.dll|libheads.so" fn through(host fn(int, int) int) int
-extern "heads.dll|libheads.so" fn spawned(bad bool) int
-extern "heads.dll|libheads.so" fn thrown(in_c bool) int
-extern "heads.dll|libheads.so" fn heads_error() int
-extern "heads.dll|libheads.so" fn heads_free(p int)
-extern "msvcrt.dll|libc.so.6" fn strlen(p int) int
-extern "msvcrt.dll|libc.so.6" fn memcpy(to ptr, from int, n int) int
+extern "heads.dll|libheads.so|@executable_path/libheads.dylib" fn add(a, b int) int
+extern "heads.dll|libheads.so|@executable_path/libheads.dylib" fn half(x float) float
+extern "heads.dll|libheads.so|@executable_path/libheads.dylib" fn even(x int) int
+extern "heads.dll|libheads.so|@executable_path/libheads.dylib" fn mix(a int, b float, c bool, d, e ptr, e_size int, f float, g int, h ptr) int
+extern "heads.dll|libheads.so|@executable_path/libheads.dylib" "mix" fn mix_none(a int, b float, c bool, d, e, e_size int, f float, g, h int) int
+extern "heads.dll|libheads.so|@executable_path/libheads.dylib" fn twice(b ptr, n int, size ptr) int
+extern "heads.dll|libheads.so|@executable_path/libheads.dylib" "twice" fn twice_at(b, n, size int) int
+extern "heads.dll|libheads.so|@executable_path/libheads.dylib" fn maybe(x int) int
+extern "heads.dll|libheads.so|@executable_path/libheads.dylib" fn root(x float) float
+extern "heads.dll|libheads.so|@executable_path/libheads.dylib" fn share(a, b int) int
+extern "heads.dll|libheads.so|@executable_path/libheads.dylib" fn zero() int
+extern "heads.dll|libheads.so|@executable_path/libheads.dylib" fn too_deep(n int) int
+extern "heads.dll|libheads.so|@executable_path/libheads.dylib" fn leave()
+extern "heads.dll|libheads.so|@executable_path/libheads.dylib" fn say(s ptr)
+extern "heads.dll|libheads.so|@executable_path/libheads.dylib" fn sorted(n int, bad bool) int
+extern "heads.dll|libheads.so|@executable_path/libheads.dylib" fn threads(bad bool) int
+extern "heads.dll|libheads.so|@executable_path/libheads.dylib" fn work(n int) int
+extern "heads.dll|libheads.so|@executable_path/libheads.dylib" fn deep_in_c(n int) int
+extern "heads.dll|libheads.so|@executable_path/libheads.dylib" fn through(host fn(int, int) int) int
+extern "heads.dll|libheads.so|@executable_path/libheads.dylib" fn spawned(bad bool) int
+extern "heads.dll|libheads.so|@executable_path/libheads.dylib" fn thrown(in_c bool) int
+extern "heads.dll|libheads.so|@executable_path/libheads.dylib" fn heads_error() int
+extern "heads.dll|libheads.so|@executable_path/libheads.dylib" fn heads_free(p int)
+extern "msvcrt.dll|libc.so.6|libSystem.B.dylib" fn strlen(p int) int
+extern "msvcrt.dll|libc.so.6|libSystem.B.dylib" fn memcpy(to ptr, from, n int) int
 
-fn copied(p int, n int) str {
+fn copied(p, n int) str {
 	b := make([]byte, n)
 	memcpy(b, p, n)
 	return str(b)
@@ -58,7 +58,7 @@ fn many(k int) {
 }
 
 // Calls the library while the library waits for C: this call fails, and the outer one does not.
-fn inner(a int, b int) int {
+fn inner(a, b int) int {
 	assert share(1, 0) == 0
 	assert starts_with(problem(), "trap: division by zero")
 	return 0

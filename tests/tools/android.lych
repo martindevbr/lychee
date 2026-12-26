@@ -111,10 +111,12 @@ fn main() ! {
 	adb(["logcat", "-c"])
 	open(ID)
 	said(t, "kept [yes]")
-	// The launcher of an old image draws itself anew after an update of an app, and comes to the front.
 	sleep(5000)
-	open(ID)
+	ready(ID, "Choose")
 	files(t)
+	ready(ID, "Save it")
+	saved(t, "Save it", "made.csv", 5)
+	check(t, "with what the page wrote", adb(["shell", "cat", "/sdcard/Download/made.csv"]) == "ü;1\n", "it has something else")
 	// What bundletool made of the bundle, with another key, as Google Play has one.
 	if file_exists("target/universal.apk") {
 		adb(["uninstall", ID])
@@ -176,7 +178,7 @@ fn files(t Trial) {
 	adb(["shell", "cmd", "statusbar", "collapse"])
 }
 
-fn packages(t Trial, app str, other str) {
+fn packages(t Trial, app, other str) {
 	seen := adb(["install", "-r", other])
 	check(t, "another key cannot take its place", contains(seen, "INSTALL_FAILED_UPDATE_INCOMPATIBLE"), seen)
 	seen = adb(["install", "-r", app])

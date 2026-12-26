@@ -23,7 +23,7 @@ fn decide(e Emit, i ir.Inst, next int) {
 
 // Emits one instruction. pos is its position in the intervals, next the block placed after
 // this one, or -1.
-fn inst(e Emit, i ir.Inst, pos int, next int) {
+fn inst(e Emit, i ir.Inst, pos, next int) {
 	a := e.a
 	op := i.op
 	if op == ir.IR_MOV {
@@ -155,7 +155,7 @@ fn inst(e Emit, i ir.Inst, pos int, next int) {
 	}
 }
 
-fn inst_mov(e Emit, d int, v int) {
+fn inst_mov(e Emit, d, v int) {
 	l := loc(e, d)
 	if l < 0 { return }
 	if l < back.RA_XMM {
@@ -327,7 +327,7 @@ fn inst_call(e Emit, i ir.Inst) {
 }
 
 // A result of a call, in register r: stored in its home, or added to the set of writes.
-fn result(e Emit, v int, r int) {
+fn result(e Emit, v, r int) {
 	l := loc(e, v)
 	if l < 0 { return }
 	if l < back.RA_XMM {
@@ -341,7 +341,7 @@ fn result(e Emit, v int, r int) {
 
 // Compares the two floats of i and jumps. `ja` and `jae` are not taken when either is NaN,
 // and their opposites are, so a comparison with NaN is false both ways round.
-fn float_branch(e Emit, i ir.Inst, yes int, no int, next int) {
+fn float_branch(e Emit, i ir.Inst, yes, no, next int) {
 	xa := src_x(e, i.a, 0)
 	xb := src_x(e, i.b, 1)
 	if i.x == ir.CC_LT || i.x == ir.CC_LE { sse(e.a, 0x66, 0x2E, xb, xa) } else { sse(e.a, 0x66, 0x2E, xa, xb) }
@@ -358,7 +358,7 @@ fn float_branch(e Emit, i ir.Inst, yes int, no int, next int) {
 // The label of the stub that stops the program with this message and place, shared by every
 // check of the function that has both and belongs to the same copy. All stubs with one message
 // share the code that loads it.
-fn trap_entry(e Emit, msg int, place int) int {
+fn trap_entry(e Emit, msg, place int) int {
 	tail := e.tails[msg] or -1
 	if tail < 0 {
 		tail = len(e.uses)

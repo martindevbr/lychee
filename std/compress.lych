@@ -98,14 +98,14 @@ fn unpack_end(u Unpacker) ! {
 const __GZ_PIECE = 262144
 
 // Packs a file of any size into a .gz file, in pieces.
-fn gzip_file(from str, to str) ! {
+fn gzip_file(from, to str) ! {
 	p := packer("gzip")
 	__compress_file(from, to, piece => pack(p, piece), () => pack_end(p))?
 }
 
 // Unpacks a .gz file of any size; it may give max bytes at most. When it fails nothing is left
 // at `to`.
-fn gunzip_file(from str, to str, max int) ! {
+fn gunzip_file(from, to str, max int) ! {
 	u := unpacker("gzip")
 	u.max = max
 	__compress_file(from, to, piece => unpack(u, piece), () => {
@@ -114,7 +114,7 @@ fn gunzip_file(from str, to str, max int) ! {
 	})?
 }
 
-fn __compress_file(from str, to str, step fn(str) !str, last fn() !str) ! {
+fn __compress_file(from, to str, step fn(str) !str, last fn() !str) ! {
 	if __fx != 0 { __outside() }
 	h := __os_open(from, 0)
 	if h == -1 { fail "cannot open ${from}" }

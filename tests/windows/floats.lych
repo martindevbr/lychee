@@ -2,17 +2,17 @@
 // tests/linux/clib.lych has the same for Linux.
 // Run with: lychee test tests/windows/floats.lych
 
-extern "msvcrt.dll|libm.so.6" "pow" fn c_pow(x float, y float) float
-extern "ucrtbase.dll" "powf" fn c_powf(x f32, y f32) f32
+extern "msvcrt.dll|libm.so.6" "pow" fn c_pow(x, y float) float
+extern "ucrtbase.dll" "powf" fn c_powf(x, y f32) f32
 extern "ucrtbase.dll" "strtof" fn c_strtof(s ptr, end int) f32
-extern "msvcrt.dll" "_snprintf" fn format(to ptr, n int, form ptr, a float, b int, c float, d float) i32
+extern "msvcrt.dll" "_snprintf" fn format(to ptr, n int, form ptr, a float, b int, c, d float) i32
 extern "kernel32.dll" "EncodePointer" fn encoded(f fn(float, int, float, int, float, float) float) int
 extern "kernel32.dll" "EncodePointer" fn encoded_small(f fn(f32, int, f32, int, f32, f32) f32) int
 extern "kernel32.dll" "DecodePointer" fn decoded(p int) int
-extern "kernel32.dll" "VirtualAlloc" fn pages(at int, n int, kind int, access int) int
+extern "kernel32.dll" "VirtualAlloc" fn pages(at, n, kind, access int) int
 extern "kernel32.dll" "RtlMoveMemory" fn poke(to int, from ptr, n int)
-extern "user32.dll" "CallWindowProcW" fn call_at(address int, a int, b int, c int, d int) int
-extern "kernel32.dll" "RtlMoveMemory" fn peek(to ptr, from int, n int)
+extern "user32.dll" "CallWindowProcW" fn call_at(address, a, b, c, d int) int
+extern "kernel32.dll" "RtlMoveMemory" fn peek(to ptr, from, n int)
 
 test "floats in the first arguments and on the stack" {
 	assert c_pow(2, 0.5) * c_pow(2, 0.5) > 1.99
@@ -23,7 +23,7 @@ test "floats in the first arguments and on the stack" {
 	assert str(b)[..n] == "1.50 1099511627776 -0.25 100"
 }
 
-fn mixed(a float, b int, c float, d int, e float, f float) float {
+fn mixed(a float, b int, c float, d int, e, f float) float {
 	x := make([]float, 0)
 	for v in [a, float(b), c, float(d), e, f] { append(x, v) }
 	return x[0] + 10.0 * x[1] + 100.0 * x[2] + 1000.0 * x[3] + 10000.0 * x[4] + 100000.0 * x[5]

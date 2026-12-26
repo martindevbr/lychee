@@ -44,7 +44,7 @@ fn main() {
 }
 ```
 
-- **`==` and `!=` compare Bigs and Fracs**, since equal numbers have equal fields. `println(x)` and `"${x}"` show those fields: write `big_text(x)`, `frac_text(x)`.
+- **`==` and `!=` compare Bigs and Fracs**, since equal numbers have equal fields. `println(x)` and `"${x}"` give the number, as `big_text(x)` and `frac_text(x)` do.
 - No function changes the numbers it is given. Division by zero, a denominator of 0 and a power below 0 (of a Big) stop the program.
 - As a map key use `big_text(x)`.
 - **Not for secret keys:** the time depends on the numbers. std/crypto is made for that.

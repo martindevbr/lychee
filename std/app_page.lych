@@ -71,8 +71,6 @@ struct __AppPage {
 	busy bool
 	wrong str
 	said str
-	// the function of std/ui that hears what happens to the connection
-	ears int
 	next int
 	got int
 	calls map[int]__AppCall
@@ -123,6 +121,11 @@ fn app_open[T]() T {
 	__app_state = p
 	// A test in a native program looks at the views alone.
 	if __app_in_page() {
+		ears := __ui_call(text => {
+			__app_heard(p, text)
+			return ""
+		})
+		__app_js(13, "${ears}")
 		__app_recall(p)
 		__app_try(p)
 		every(__APP_LOOK, () => __app_look(p))
@@ -244,7 +247,7 @@ fn __app_result(link AppLink, f int, r __WireIn) !str {
 	return r.data[r.at..]
 }
 
-fn __app_send(p __AppPage, kind int, id int, more int, f int, args str) ! {
+fn __app_send(p __AppPage, kind, id, more, f int, args str) ! {
 	m := __wire_head(kind, id)
 	__wire_put_size(m, more)
 	if x := p.link.plan {
@@ -419,34 +422,29 @@ fn __app_met(p __AppPage, body str) {
 		p.starting = false
 		p.out = true
 		p.others = __app_js(11, "") != ""
+		// Somebody may have signed in in another page of this browser since the question.
+		__app_other(p)
 		return
 	}
 	p.me = AppUser{id: id, name: w[3]}
 	p.mark = w[2]
 	__app_later_load(p)
 	p.out = false
-	if p.ears == 0 {
-		p.ears = __ui_call(text => {
-			__app_heard(p, text)
-			return ""
-		})
-	}
-	__app_js(1, "${p.ears}")
+	__app_js(1, "")
 }
 
 fn __app_heard(p __AppPage, text str) {
 	kind := int(text[0])
 	if kind == 4 {
-		if !p.online && !p.out && !p.starting { __app_try(p) }
+		if !p.online && !p.out && !p.starting {
+			// The first try may still be too early: the next ones follow soon.
+			p.pause = 500
+			__app_try(p)
+		}
 		return
 	}
 	if kind == 5 {
-		// Another page of this browser has another user now: this one has to know too.
-		me := wire_decode[__AppMe](__app_js(5, "me")) or return
-		if (p.me.id != 0 || p.out) && me.id != 0 && me.mark != p.mark {
-			__app_later_look(p)
-			__app_js(7, "")
-		}
+		__app_other(p)
 		return
 	}
 	p.heard = time_ms()
@@ -465,6 +463,15 @@ fn __app_heard(p __AppPage, text str) {
 		__app_too_old(p)
 	} else {
 		__app_offline(p)
+	}
+}
+
+// Another page of this browser may have another user now: this one has to know too.
+fn __app_other(p __AppPage) {
+	me := wire_decode[__AppMe](__app_js(5, "me")) or return
+	if (p.me.id != 0 || p.out) && me.id != 0 && me.mark != p.mark {
+		__app_later_look(p)
+		__app_js(7, "")
 	}
 }
 
@@ -489,7 +496,7 @@ fn __app_offline(p __AppPage) {
 	__app_js(3, "")
 	// Not all at the same moment when the server comes back.
 	p.again = after(p.pause + random(p.pause), () => __app_try(p))
-	p.pause = min(p.pause * 2, 30000)
+	p.pause = min(p.pause * 2, 10000)
 }
 
 fn __app_look(p __AppPage) {

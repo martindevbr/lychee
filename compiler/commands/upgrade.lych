@@ -38,11 +38,17 @@ fn up_command(args []str) int {
 	return code
 }
 
-fn up_run(dir str, current str, force bool) !str {
+fn up_run(dir, current str, force bool) !str {
 	base := env("LYCHEE_RELEASE_URL") or "https://github.com/martindevbr/lychee/releases/latest/download"
 	while ends_with(base, "/") { base = base[..len(base) - 1] }
 	asset := "lychee-linux-x86_64.tar.gz"
 	if load.on_arm() { asset = "lychee-linux-arm64.tar.gz" }
+	list := "SHA256SUMS"
+	if load.on_mac() {
+		// It comes to a release a little later than the others, with its own sum.
+		asset = "lychee-macos-arm64.tar.gz"
+		list = "SHA256SUMS-macos-arm64"
+	}
 	exe := "lychee"
 	if windows() {
 		asset = "lychee-windows-x86_64.zip"
@@ -56,9 +62,12 @@ fn up_run(dir str, current str, force bool) !str {
 	order := compare(new, now)
 	if !force && order == 0 { return "lychee ${current} is the latest release" }
 	if !force && order < 0 { return "lychee ${current} is newer than the latest release, ${latest}; nothing to do" }
-	sums := fetch("${base}/SHA256SUMS", paths.px_join(dir, "SHA256SUMS"))?
+	sums := fetch("${base}/${list}", paths.px_join(dir, "SHA256SUMS")) catch e {
+		if load.on_mac() { fail "release ${latest} has no file for macOS yet; try again in an hour (${e})" }
+		fail e
+	}
 	want := up_sum(sums, asset)
-	if want == "" { fail "SHA256SUMS has no line for ${asset}" }
+	if want == "" { fail "${list} has no line for ${asset}" }
 	archive := paths.px_join(dir, asset)
 	download("${base}/${asset}", archive)?
 	data := read_file(archive) catch e { fail "cannot read ${archive}: ${last_error()}" }
@@ -87,7 +96,7 @@ fn numbers(s str) ![]int {
 }
 
 // Below 0 when a is older than b, 0 when they are the same.
-fn compare(a []int, b []int) int {
+fn compare(a, b []int) int {
 	for k in 0..min(len(a), len(b)) {
 		if a[k] < b[k] { return -1 }
 		if a[k] > b[k] { return 1 }
@@ -96,7 +105,7 @@ fn compare(a []int, b []int) int {
 }
 
 // The sum listed for `name` in a file written by sha256sum, or "".
-fn up_sum(sums str, name str) str {
+fn up_sum(sums, name str) str {
 	for line in paths.px_lines(sums) {
 		w := paths.words(line)
 		if len(w) < 2 || len(w[0]) != 64 { continue }
@@ -107,7 +116,7 @@ fn up_sum(sums str, name str) str {
 	return ""
 }
 
-fn fetch(url str, to str) !str {
+fn fetch(url, to str) !str {
 	download(url, to)?
 	return read_file(to) catch e { fail "cannot read ${to}: ${last_error()}" }
 }
@@ -126,7 +135,7 @@ fn powershell(script str) ! {
 	fail "PowerShell failed"
 }
 
-fn download(url str, to str) ! {
+fn download(url, to str) ! {
 	if windows() {
 		powershell("$ProgressPreference = 'SilentlyContinue'; [Net.ServicePointManager]::SecurityProtocol = [Net.ServicePointManager]::SecurityProtocol -bor 3072; Invoke-WebRequest -UseBasicParsing -Uri ${quote(url)} -OutFile ${quote(to)}") catch e { fail "cannot download ${url}: ${e}" }
 		return
@@ -144,7 +153,7 @@ fn download(url str, to str) ! {
 	fail "neither curl nor wget is installed"
 }
 
-fn extract(archive str, to str) ! {
+fn extract(archive, to str) ! {
 	if windows() {
 		powershell("Expand-Archive -LiteralPath ${quote(archive)} -DestinationPath ${quote(to)} -Force") catch e { fail "cannot unpack ${archive}: ${e}" }
 		return
@@ -154,7 +163,7 @@ fn extract(archive str, to str) ! {
 	if r.code != 0 { fail "cannot unpack ${archive}" }
 }
 
-fn up_copy(from str, to str) ! {
+fn up_copy(from, to str) ! {
 	write_file(to, read_file(from) catch e { fail last_error() }) catch e { fail last_error() }
 }
 
@@ -162,7 +171,7 @@ fn up_copy(from str, to str) ! {
 // the new one copied to its place; if the copy fails, the old one is put back. Linux: the new
 // file is written next to the old one and renamed over it, which replaces it in one step; the
 // running process keeps the old file until it exits.
-fn up_replace(exe str, new str) ! {
+fn up_replace(exe, new str) ! {
 	if windows() {
 		old := "${exe}.old.exe"
 		if ends_with(lower(exe), ".exe") { old = "${exe[..len(exe) - 4]}.old.exe" }

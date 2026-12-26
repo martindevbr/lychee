@@ -7,23 +7,23 @@ struct Frac {
 }
 
 // num / den, reduced: frac(6, -8) is -3/4.
-fn frac(num int, den int) Frac {
+fn frac(num, den int) Frac {
 	return frac_of(big(num), big(den))
 }
 
 // The same from two Bigs.
-fn frac_of(num Big, den Big) Frac {
+fn frac_of(num, den Big) Frac {
 	if len(den.limbs) == 0 { __trap("a fraction with denominator 0", "std/big") }
 	g := __big_gcdm(num.limbs, den.limbs)
 	return __frac_make(num.neg != den.neg, __big_exact(num.limbs, g), __big_exact(den.limbs, g))
 }
 
-fn __frac_make(neg bool, num []int, den []int) Frac {
+fn __frac_make(neg bool, num, den []int) Frac {
 	return Frac{num: __big_of(neg, num), den: Big{neg: false, limbs: den}}
 }
 
 // a / g, for a divisor g.
-fn __big_exact(a []int, g []int) []int {
+fn __big_exact(a, g []int) []int {
 	if len(g) == 1 && g[0] == 1 { return a }
 	return __big_divm(a, g).quo
 }
@@ -58,7 +58,7 @@ fn frac_neg(x Frac) Frac {
 	return Frac{num: big_neg(x.num), den: x.den}
 }
 
-fn frac_add(a Frac, b Frac) Frac {
+fn frac_add(a, b Frac) Frac {
 	if len(a.num.limbs) <= 1 && len(b.num.limbs) <= 1 && len(a.den.limbs) == 1 && len(b.den.limbs) == 1 {
 		x := __frac_small(a.num) * b.den.limbs[0] + __frac_small(b.num) * a.den.limbs[0]
 		y := a.den.limbs[0] * b.den.limbs[0]
@@ -79,11 +79,11 @@ fn __frac_small(x Big) int {
 	return x.limbs[0]
 }
 
-fn frac_sub(a Frac, b Frac) Frac {
+fn frac_sub(a, b Frac) Frac {
 	return frac_add(a, frac_neg(b))
 }
 
-fn frac_mul(a Frac, b Frac) Frac {
+fn frac_mul(a, b Frac) Frac {
 	g := __big_gcdm(a.num.limbs, b.den.limbs)
 	h := __big_gcdm(b.num.limbs, a.den.limbs)
 	num := __big_mulm(__big_exact(a.num.limbs, g), __big_exact(b.num.limbs, h))
@@ -92,7 +92,7 @@ fn frac_mul(a Frac, b Frac) Frac {
 }
 
 // a / b. Stops the program when b is 0.
-fn frac_div(a Frac, b Frac) Frac {
+fn frac_div(a, b Frac) Frac {
 	if len(b.num.limbs) == 0 { __trap("division by zero", "std/big") }
 	return frac_mul(a, __frac_make(b.num.neg, b.den.limbs, b.num.limbs))
 }
@@ -104,12 +104,12 @@ fn frac_pow(x Frac, n int) Frac {
 }
 
 // -1 for a < b, 0 for a == b, 1 for a > b.
-fn frac_cmp(a Frac, b Frac) int {
+fn frac_cmp(a, b Frac) int {
 	return big_cmp(big_mul(a.num, b.den), big_mul(b.num, a.den))
 }
 
 // a < b, for sort(xs, frac_less).
-fn frac_less(a Frac, b Frac) bool {
+fn frac_less(a, b Frac) bool {
 	return frac_cmp(a, b) < 0
 }
 
@@ -120,7 +120,7 @@ fn frac_floor(x Frac) Big {
 
 // The float nearest to num / den; of two as near, the even one. The quotient is taken with 60
 // bits, or as many as a float below 2^-1022 has, and the last bit says if something is left.
-fn __big_ratio(neg bool, num []int, den []int) float {
+fn __big_ratio(neg bool, num, den []int) float {
 	if len(num) == 0 { return 0.0 }
 	e := max(__big_len2(num) - __big_len2(den) - 60, -1076)
 	if e > 1000 { return __big_signed(neg, 1.0e308 * 10.0) }
@@ -164,3 +164,6 @@ fn __big_two(n int) float {
 	for i in 0..n { f *= 2.0 }
 	return f
 }
+
+// The text that str() gives.
+fn __show_Frac(x Frac) str { return frac_text(x) }

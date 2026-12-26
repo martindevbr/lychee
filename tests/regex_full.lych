@@ -1,0 +1,79 @@
+// std/regex_full. Run with: lychee test tests/regex_full.lych
+import "std/encoding"
+import "std/regex"
+import "std/regex_full"
+
+fn found(pattern, text str) str {
+	re := regex_full(pattern) catch e { return "error: ${e}" }
+	m := full_find(re, text) catch e { return "error: ${e}" }
+	if x := m { return x.text }
+	return "-"
+}
+
+test "what std/regex knows too" {
+	for x in [["a+b", "xaaab", "aaab"], ["a+?", "aaa", "a"], ["(ab|a)(bc)?", "abc", "ab"], ["a|bc|d*", "xbc", ""], ["x(a|bc|def)y", "xdefy", "xdefy"], ["(?mi)^b.*$", "a\nBc\nd", "Bc"], ["(?s)a.c", "a\nc", "a\nc"], ["a.c", "a\nc", "-"], ["^b", "a\nb", "-"], ["a{2,3}", "aaaa", "aaa"], ["a{,3}", "a{,3}", "a{,3}"], ["[^a-c]+", "abcxyzé", "xyzé"], ["((a)|b)+", "abab", "abab"], ["^\\s*$", "   ", "   "], ["(?:a|b)*c", "ababc", "ababc"], ["a*?b", "aab", "aab"], ["(a*)+$", "aab", ""], ["(?:a|(?:))*b", "aab", "aab"], ["é+", "aéé", "éé"], ["(?i)[A-C]+", "xabCd", "abC"]] { assert found(x[0], x[1]) == x[2] }
+}
+
+test "lookahead, lookbehind, groups again" {
+	for x in [["foo(?=bar)", "foo foobar", "foo"], ["foo(?!bar)\\w+", "foobar foobaz", "foobaz"], ["(?<=\\$)\\d+", "a1 $42", "42"], ["(?<!a)b", "ab cb", "b"], ["(?<=a|ab)c", "abc", "c"], ["(?<=a$)", "a", ""], ["(?<=^a)b", "ab", "b"], ["(?<=é{2})x", "éx ééx", "x"], ["(?<=x.*)b", "ab x b", "b"], ["(?<=(?=ab)a)b", "ab", "b"], ["(?=(a+))a*b\\1", "baaabac", "aba"], ["(?!(a)b)\\w\\1?", "abac", "b"], ["(\\w)\\1", "abccd", "cc"], ["(?i)(é)\\1", "xéÉ", "éÉ"], ["(?i)([a-zσς])\\1", "Σς", "Σς"], ["(a)|\\1b", "b", "-"], ["(?<q>['\"]).*?\\1", "x 'a\" b' y", "'a\" b'"], ["(?:(a)|b\\1)+", "aba", "aba"], ["(?=(.[ab]))\\1b", "xab", "xab"]] { assert found(x[0], x[1]) == x[2] }
+}
+
+test "letters, flags and numbers" {
+	for x in [["\\bação\\b", "reação, ação.", "ação"], ["(?i)AÇÃO", "fez a ação", "ação"], ["[\\p{L}\\d-]+", "_é-1 x", "é-1"], ["\\p{L}+", "12 é_", "é"], ["\\P{L}+", "é12_é", "12_"], ["b\\z", "b\nb", "b"], ["\\Ab", "ab", "-"], ["\\u00e9\\x41\\xe9\\x{e9}\\u{e9}", "éAééé", "éAééé"], ["[\\u00e0-\\u00ff\\b]+", "a\x08é", "\x08é"], ["\\w+", "ação 日本", "ação"], ["\\W+", "é ·é", " ·"], ["\\S+", "\xc2\xa0a\xe3\x80\x80", "a"], ["a(?i)b", "AB aB", "aB"], ["(a(?i)b)c", "aBC aBc", "aBc"], ["(?:(?i)a)b", "AB Ab", "Ab"], ["a(?s).", "a\n", "a\n"], [".", "\xff", "\xff"]] { assert found(x[0], x[1]) == x[2] }
+	word := regex_full("^\\w$")?
+	letter := regex_full("^\\p{L}$")?
+	edge := regex_full("^\\b")?
+	letters := [0xFE0F, 0xFE10, 0xFE6F, 0xFE70, 0xFEFF, 0xFF00, 0xFF0F, 0xFF10, 0xFF19, 0xFF1A, 0xFF20, 0xFF21, 0xFF3A, 0xFF3B, 0xFF3E, 0xFF3F, 0xFF5A, 0xFF5B, 0xFF65, 0xFF66, 0xFFEF, 0xFFF0, 0xFFFF, 0x10000, 0x1EFFF, 0x1F000, 0x1FAFF, 0x1FB00, 0x10FFFF]
+	for c in 128..0x3100 { append(letters, c) }
+	for c in letters {
+		t := from_code_points([c])
+		in_word := full_find(edge, t)? != none
+		assert (full_find(word, t)? != none) == in_word && (full_find(letter, t)? != none) == in_word
+	}
+}
+
+test "groups, places and replacing" {
+	re := regex_full("(?<name>\\w+)=(\\d+)?")?
+	m := full_find(re, "é: ação=12 b=")? or return
+	assert m.start == 4 && m.end == 13 && m.groups == ["ação", "12"] && re.names["name"] == 1
+	n := full_find_from(re, "é: ação=12 b=", 12)? or return
+	assert n.text == "b=" && n.groups == ["b", ""]
+	assert full_replace(re, "a=1 b=2", "\${2}:\${name}\${nope}\$\$ \$1\$9 \$x \${")? == "1:a\$ a \$x \${ 2:b\$ b \$x \${"
+	assert map(full_find_all(regex_full("(?=(\\w))")?, "aé")?, m => "${m.start}${m.groups[0]}") == ["0a", "1é"]
+	assert full_replace(regex_full("a*")?, "baac", "-")? == regex_replace(regex_compile("a*")?, "baac", "-")
+}
+
+test "patterns made to explode end with an error" {
+	a := repeat("a", 5000)
+	for p in ["(a*)*b", "(a|aa)+$", "(a|a)*b", "(?:a?){50}a{50}b", "(.*)(.*)(.*)(.*)x", "(?=(a+)+b)", "(?<=(a+)+b)c", "(a+)\\1+b", "(?:(?=a)(?:a|aa))*b", "(?i)(a+)\\1+b"] { assert contains(found(p, a + "c"), "too many ways") || found(p, a + "c") == "-" }
+	assert contains(found("(a|aa)+$", a + "c"), "steps") && contains(found("(a|a)*b", a + "c"), "-")
+	// what it remembers has a limit too
+	assert contains(found("(?:a|b)*(?=b)", repeat("a", 3000000)), "too much to remember")
+	assert len(found("(?s).*", repeat("a", 3000000))) == 3000000 && len(found("(?:ab)*", repeat("ab", 100000))) == 200000
+	// what lookaheads give on from one to the next, and what the results hold, are steps
+	big := repeat("a", 100000)
+	near := regex_full(repeat("(?=", 190) + "(?:(a)){3}" + repeat(")", 190) + "a[xy]")?
+	near.steps = 500000
+	assert contains(error_of(full_find(near, big[..1000])) or "", "more than 600000 steps")
+	assert contains(error_of(full_find(regex_full("(?=(.*))" + repeat("(?=(\\1))", 200))?, big)) or "", "hold too much")
+	assert contains(error_of(full_find_all(regex_full("a|" + repeat("(b)", 45))?, big)) or "", "hold too much")
+	assert contains(error_of(full_replace(regex_full("(.*)")?, big, repeat("$1", 200))) or "", "hold too much")
+	assert contains(error_of(full_replace(regex_full("a")?, big, repeat("z", 500))) or "", "hold too much")
+	assert contains(error_of(regex_full("(?:(?=${repeat("(?:)", 15000)})){9999}")) or "", "pattern too large")
+	assert len(full_replace(regex_full("(.*)")?, big, "$1$1$1")?) == 300000 && len(full_find_all(regex_full("(a)|(b)|(c)")?, big)?) == 100000
+	assert contains(found(repeat("|", 90000), "a"), "pattern too long") && contains(found(repeat("|", 60000), "a"), "pattern too large")
+	// more steps, more time
+	text := repeat("ab", 14)
+	re := regex_full("(?:a|b|ab)*(?=c|x)xd")?
+	re.steps = 100
+	assert error_of(full_find(re, text + "yxd")) != none
+	re.steps = 9223372036854775807
+	m := full_find(re, text + "yxd")? or return
+	assert m.text == "xd"
+	deep := repeat("(?=", 199) + "a" + repeat(")", 199)
+	assert found(deep, "a") == "" && contains(found(repeat("(?<=", 300), "a"), "nested too deeply")
+}
+
+test "wrong patterns" {
+	for x in [["(", "missing )"], ["(?=a", "missing ) for the group opened at position 0"], ["(?<=a)*", "nothing to repeat"], ["\\2", "\\2 has no group before it at position 0"], ["(?<a", "needs a >"], ["(?<1>a)", "letters, digits"], ["(?<a>x)(?<a>y)", "two groups have the name a"], ["\\x4", "\\x needs 2 hex digits"], ["\\ud800", "is no letter"], ["(?z)", "unsupported group syntax"], ["\\p{Lu}", "unknown escape \\p"], ["\\", "trailing backslash"], ["a{2}{3}", "nothing to repeat"], ["(?:a{9999}){9999}", "pattern too large"], ["[z-a]", "out of order"]] { assert contains(found(x[0], "x"), x[1]) }
+}

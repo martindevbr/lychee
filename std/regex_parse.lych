@@ -28,20 +28,20 @@ fn __rx_set_escape(ranges []int, e int) bool {
 	own := [int('0'), int('9')]
 	if lower == 'w' { own = [int('0'), int('9'), int('A'), int('Z'), int('_'), int('_'), int('a'), int('z')] }
 	if lower == 's' { own = [9, 13, 32, 32] }
-	if e != lower {
-		// What lies between them.
-		gaps := [0]
-		k := 0
-		while k < len(own) {
-			append(gaps, own[k] - 1)
-			append(gaps, own[k + 1] + 1)
-			k += 2
-		}
-		append(gaps, __RX_LAST)
-		own = gaps
-	}
-	for v in own { append(ranges, v) }
+	__rx_add_set(ranges, own, e != lower)
 	return true
+}
+
+// Adds the ranges of `own`, which are in order and apart, or what lies between them.
+fn __rx_add_set(ranges, own []int, not bool) {
+	if not { append(ranges, 0) }
+	k := 0
+	while k < len(own) {
+		append(ranges, own[k] - int(not))
+		append(ranges, own[k + 1] + int(not))
+		k += 2
+	}
+	if not { append(ranges, __RX_LAST) }
 }
 
 // The byte for \n \t \r \f \v, or -1.
@@ -59,8 +59,10 @@ fn __rx_byte_err(pos int, x str) str {
 }
 
 // A byte in the pattern that is no part of a letter is refused like \x80: "[\x80-\xff]" with single
-// backslashes reaches this module as such bytes, and as a class of letters it would find none.
+// backslashes reaches this module as such bytes, and as a class of letters it would find none. So is a pattern
+// that is too long: reading one takes up to 8 KB for each of its bytes.
 fn __rx_only_letters(pattern str) ! {
+	if len(pattern) > __RX_MAX_PATTERN { fail __rx_err(__RX_MAX_PATTERN, "pattern too long (limit ${__RX_MAX_PATTERN} bytes)") }
 	at := 0
 	while at < len(pattern) {
 		if pattern[at] < 128 {
@@ -78,7 +80,7 @@ fn __rx_only_letters(pattern str) ! {
 }
 
 // After "\x": two hex digits, or after "\u" a number in braces. p.at is behind the x or u, pos at the backslash.
-fn __rx_number(p RxParse, pos int, e int) !int {
+fn __rx_number(p RxParse, pos, e int) !int {
 	if e == 'x' {
 		if p.at + 2 > len(p.pat) { fail __rx_err(p.at, "\\x needs two hex digits") }
 		h := __rx_hexval(p.pat[p.at])
@@ -179,6 +181,9 @@ fn __rx_take(p RxParse) int {
 fn __rx_class_item(p RxParse, ranges []int) !int {
 	if p.pat[p.at] != '\\' { return __rx_take(p) }
 	pos := p.at
+	if other := p.other_item {
+		if c := other(p, ranges)? { return c }
+	}
 	p.at += 1
 	if p.at >= len(p.pat) { fail __rx_err(pos, "trailing backslash") }
 	e := __rx_take(p)
@@ -225,8 +230,11 @@ fn __rx_parse_class(p RxParse, open int) !RxNode {
 	return __rx_new_set(p, ranges, negate)
 }
 
-fn __rx_parse_escape(p RxParse) !RxNode {
+fn __rx_parse_escape(p RxParse, depth int) !RxNode {
 	pos := p.at
+	if other := p.other {
+		if node := other(p, depth)? { return node }
+	}
 	p.at += 1
 	if p.at >= len(p.pat) { fail __rx_err(pos, "trailing backslash") }
 	e := __rx_take(p)
@@ -257,7 +265,7 @@ fn __rx_flags(p RxParse) !int {
 		p.at += 1
 		return p.pat[p.at - 1]
 	}
-	if p.at < n && (p.pat[p.at] == '=' || p.pat[p.at] == '!') { fail __rx_err(pos, "lookahead is not supported") }
+	if p.at < n && (p.pat[p.at] == '=' || p.pat[p.at] == '!') { fail __rx_err(pos, "lookahead is only in std/regex_full") }
 	fail __rx_err(pos, "unsupported group syntax")
 }
 
@@ -277,6 +285,9 @@ fn __rx_parse_atom(p RxParse, depth int) !RxNode {
 		} else if p.at < len(p.pat) && p.pat[p.at] == '?' {
 			what := p.at
 			capture = false
+			if other := p.other {
+				if node := other(p, depth + 1)? { return node }
+			}
 			if __rx_flags(p)? == ')' { fail __rx_err(what, "flags belong at the start of the pattern, or in a group as (?i:...)") }
 		}
 		idx := 0
@@ -311,7 +322,7 @@ fn __rx_parse_atom(p RxParse, depth int) !RxNode {
 		p.at += 1
 		return RxEol(p.lines)
 	}
-	if c == '\\' { return __rx_parse_escape(p) }
+	if c == '\\' { return __rx_parse_escape(p, depth) }
 	if c == '*' || c == '+' || c == '?' { fail __rx_err(pos, "nothing to repeat") }
 	// A valid {n} where there is nothing before it, or right after another quantifier.
 	if c == '{' && len(__rx_brace(p)) > 0 { fail __rx_err(pos, "nothing to repeat") }
@@ -353,6 +364,7 @@ fn __rx_repeatable(node RxNode) bool {
 		RxBol(_) { return false }
 		RxEol(_) { return false }
 		RxEdge(_) { return false }
+		RxLook(_, _) { return false }
 		else { return true }
 	}
 }
@@ -378,7 +390,8 @@ fn __rx_parse_quant(p RxParse, atom RxNode) !RxNode {
 		lo = b[0]
 		hi = b[1]
 		p.at = b[2]
-		if lo > __RX_MAX_REPEAT || hi > __RX_MAX_REPEAT { fail __rx_err(pos, "repeat count too large (limit ${__RX_MAX_REPEAT})") }
+		most := max(p.most, __RX_MAX_REPEAT)
+		if lo > most || hi > most { fail __rx_err(pos, "repeat count too large (limit ${most})") }
 		if hi >= 0 && hi < lo { fail __rx_err(pos, "repeat range out of order") }
 	} else {
 		return atom
@@ -409,11 +422,17 @@ fn __rx_parse_cat(p RxParse, depth int) !RxNode {
 }
 
 fn __rx_parse_alt(p RxParse, depth int) !RxNode {
-	left := __rx_parse_cat(p, depth)?
+	ways := [__rx_parse_cat(p, depth)?]
 	while p.at < len(p.pat) && p.pat[p.at] == '|' {
 		p.at += 1
-		right := __rx_parse_cat(p, depth)?
-		left = RxAlt(left, right)
+		append(ways, __rx_parse_cat(p, depth)?)
 	}
-	return left
+	return __rx_either(ways, 0, len(ways))
+}
+
+// ways[from..to] as a tree that is as flat as it can be: what walks it calls itself.
+fn __rx_either(ways []RxNode, from, to int) RxNode {
+	if to - from == 1 { return ways[from] }
+	half := (from + to) / 2
+	return RxAlt(__rx_either(ways, from, half), __rx_either(ways, half, to))
 }

@@ -115,7 +115,7 @@ fn byte_program(e Emit, i ir.Inst, v ir.Vec) {
 const AB_LSR = 0x400000
 
 // The loop over whole groups: to `none_left` when there is none, and to `out` when a lane stops it.
-fn _groups(r Bytes, moves []int, none_left int, out int) {
+fn _groups(r Bytes, moves []int, none_left, out int) {
 	a := r.e.a
 	far := r.e.reach == AR_FAR
 	step := 16
@@ -124,6 +124,7 @@ fn _groups(r Bytes, moves []int, none_left int, out int) {
 	am_cmp(a, _BASE, _END)
 	bcond(a, am_cc(ir.CC_UGT), far, none_left)
 	again := native.label(a)
+	am_loop(a)
 	native.bind(a, again)
 	for k, o in r.ops { _bytes_turn(r, k, o, out) }
 	for b in moves { rri(a, AO_ADD, b, b, step) }
@@ -200,7 +201,7 @@ fn _twins(ops []ir.VecOp, numbers []int) []int {
 }
 
 // Every lane of d = the byte that v has eight times.
-fn _same_bytes(a native.Asm, d int, v int) {
+fn _same_bytes(a native.Asm, d, v int) {
 	x := v & 255
 	if v == 0 || v != wrapping_mul(x, 0x0101010101010101) {
 		_fill(a, d, v)
@@ -274,7 +275,7 @@ fn _bytes_step(a native.Asm, o ir.VecOp, d int, from []int) {
 }
 
 // 16 bytes at a register and any distance.
-fn _bytes_at(a native.Asm, load bool, t int, base int, off int) {
+fn _bytes_at(a native.Asm, load bool, t, base, off int) {
 	if off >= 0 && off < 65536 && off % 16 == 0 {
 		aq_mem(a, load, t, base, off)
 		return
@@ -311,7 +312,7 @@ fn _stop(r Bytes, o ir.VecOp, out int) {
 }
 
 // Takes the node k of a turn into d, which gathers.
-fn _bytes_gather(r Bytes, op int, d int, k int) {
+fn _bytes_gather(r Bytes, op, d, k int) {
 	a := r.e.a
 	x := r.regs[k]
 	if op == ir.VP_SUM8 || op == ir.VP_COUNT8 {
@@ -338,7 +339,7 @@ fn _byte_fold(op int) int {
 }
 
 // _END = what the lanes of v gathered together with the word of the frame at `to`.
-fn _bytes_together(e Emit, op int, v int, to int) {
+fn _bytes_together(e Emit, op, v, to int) {
 	a := e.a
 	if op == ir.VP_SUM8 || op == ir.VP_COUNT8 {
 		v2(a, AB_ADDP, v, v)

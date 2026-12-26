@@ -39,6 +39,8 @@ for line in db_check(db) { println(line) }      // page 47 is used twice, the se
 
 **Version 0.26.0** could damage a database when several threads shared it, one of them wrote inside `db_snapshot` after another had written, and the program went on after the runtime error that this gives, as a server does. `db_check` finds pages that are lost, used twice or wrongly free, and rows that an index lacks. It cannot find a commit that was lost with a whole and sound older state in its place. A damaged file is repaired by copying: read what can be read, with `db_scan` and `db_select`, into a new database.
 
+For a test, `db := db_for_test()?` opens a new, empty database in a directory of its own. `lychee test` closes and deletes it when all tests have run, whether they passed or failed. It stays, in the directory of the system for temporary files, when the program ends before that, with a runtime error or `exit`, and in a program that is no test.
+
 ## Keys and values
 
 ```
@@ -73,7 +75,7 @@ id := db_transaction(db, () => {
 })?
 ```
 
-`f` has to return a value, `true` when there is nothing to tell. A `db_transaction` inside another is part of it.
+What `f` returns is what `db_transaction` gives, also nothing. A `db_transaction` inside another is part of it.
 
 See [Several threads](#several-threads) for transactions of threads beside each other.
 
@@ -116,7 +118,7 @@ db_select_as[T](db Db, q Query) ![]T                the rows of a query as struc
 db_row_as[T](db Db, table str, id int) !?T          one row as a struct, or none
 ```
 
-`db_insert` and `db_update` also take a struct whose fields are int, float, bool, byte or str, or optionals of these (`?int`): each field becomes a row field, numbers and bools as their text, and a `none` field is left out. With a struct, `db_update` writes every field that is not `none`, zero values and empty texts included: to change only some fields, pass a map of them, or read the row with `db_row_as` first. `db_select_as` and `db_row_as` read rows back by field name, numbers and bools from their text; a field the row lacks is zero, or `none` for an optional, and text that is not a number fails with the field's name. Other field types are a compile error; store a list as `json_encode(list)` in a str field.
+`db_insert` and `db_update` also take a struct whose fields are int, float, bool, byte, str or an enum without values, or optionals of these (`?int`): each field becomes a row field, numbers and bools as their text, an enum as the name of its variant (`where: "status", eq: "${Asked}"`), and a `none` field is left out. With a struct, `db_update` writes every field that is not `none`, zero values and empty texts included: to change only some fields, pass a map of them, or read the row with `db_row_as` first. `db_select_as` and `db_row_as` read rows back by field name, numbers and bools from their text; a field the row lacks is zero, or `none` for an optional, and text that is not a number, or not a variant, fails with the field's name. An enum has no zero: the row must have it, or the field is optional. In a program with std/decimal a `Decimal` can be a field too, and is kept exactly. Other field types are a compile error; store a list as `json_encode(list)` in a str field.
 
 Tables need no declaration: a table exists once a row is inserted, and a query on a table without rows returns an empty list. Rows of one table may have different fields, and a missing field reads as `""`. Ids are never given twice in a table, even after a removal. An `"id"` in the row given to `db_insert` or in the changes of `db_update` is ignored. Table and field names must be non-empty, at most 200 bytes and free of zero bytes. Call `db_index` at start-up for the fields that queries test; it does nothing when the index exists.
 
@@ -169,11 +171,13 @@ db_select(db, Query{table: "orders", where: "paid", eq: "1", join: "customers", 
 db_select(db, Query{table: "orders", sum: "total"})[0]["sum"]
 ```
 
-Text that is not a number counts as zero. Whole numbers add up exactly; with fractions the sum is a float, so store money in cents. `db_count` gives the number of joined rows or of groups, `db_select_as` reads them into structs with these field names, and `db_remove_rows` refuses such queries. Without a join nothing but the groups is kept in memory; the rows of a join are, except with a `limit` in the order of the first table.
+Text that is not a number counts as zero. Whole numbers add up exactly; with fractions the sum is a float, but in a program with std/decimal it is exact: keep money in a `Decimal` field. `db_count` gives the number of joined rows or of groups, `db_select_as` reads them into structs with these field names, and `db_remove_rows` refuses such queries. Without a join nothing but the groups is kept in memory; the rows of a join are, except with a `limit` in the order of the first table.
 
 Fields left out of a `Query` literal are empty, zero or `none`, so a query names only what it needs: `Query{table: "posts", desc: true, limit: 20}` is the 20 newest posts. The tests on `where` that are given must all pass. Rows come sorted by `order`, and rows with equal values in id order (reversed with `desc`).
 
 **Order of values.** A value written the way `str(n)` writes a whole number (`"42"`, `"-7"`, not `"007"` or `"4.5"`) compares as that number, and before any other text. Other text compares by its bytes. This order is used by `min`, `max` and `order`. Store numbers as `str(n)` and they sort as numbers.
+
+In a program with [std/decimal](decimal.md) numbers with a point, as `str` writes a `Decimal` (`"4.5"`, `"-0.25"`), compare as numbers too, among the whole ones. The file is the same, and an index made before still serves: a range over such a field reads the numbers with a point in it and compares them. `eq` with a `Decimal`, `eq: price` or `eq: dec(100)`, finds the number however it is written, `100`, `100.0` and `100.00`. `eq` with a `str` compares texts, always, in every field: `eq: "100"` finds only `100`. (A number with an exponent is a text too.) `group` and `join` compare texts as well, except in `db_select_as[T]` when `T` has the field as a `Decimal`: then rows with the same number are one group. There `eq` with a `str` for such a field is an error of the compiler.
 
 **Speed.** A query whose `where` is `"id"` or a field with `db_index` reads only the matching rows; other queries read the whole table. A query in id order with a `limit` stops at the limit, so `Query{table: "posts", desc: true, limit: 20}` reads 20 rows whatever the size of the table. A `prefix` made of digits and `-` cannot use an index (numbers are not stored as text there) and reads the whole table.
 

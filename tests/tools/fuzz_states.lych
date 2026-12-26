@@ -46,7 +46,7 @@ fn sides(names str, grids bool) ![]Side {
 }
 
 // The functions of a program as they are after the passes, by name.
-fn functions(path str, opt str) !map[str]str {
+fn functions(path, opt str) !map[str]str {
 	code := run_within(120, [native_compiler()?, "opt", path], RunOptions{env: vars({"LYCHEE_OPT": opt})})?.out
 	out := make(map[str]str)
 	for m in regex_find_all(regex_compile("(?ms)^fn (case\\d+)\\(.*?\\{\n(.*?)^\\}")?, code) { out[m.groups[0]] = m.groups[1] }

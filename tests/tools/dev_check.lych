@@ -43,14 +43,14 @@ fn other() ! { http_serve(http_open(\"127.0.0.1\", OTHER)?, say)? }
 struct State { ok bool  ports []int  text str  version str  errors []Place }
 struct Place { line ?int  code ?str }
 
-fn waited(lychee str, site str) !RunResult {
+fn waited(lychee, site str) !RunResult {
 	r := run_for(60, [lychee, "--json", "dev", "--wait", site], RunOptions{})?
 	assert r.code == 0 || r.code == 1
 	return r
 }
 
 // Asks all the time, and gives how many answers were good, or -1 after a bad one.
-fn load(url str, stop chan int, out chan int) {
+fn load(url str, stop, out chan int) {
 	good := 0
 	while true {
 		if select(stop, 0) == 0 { break }
@@ -72,7 +72,7 @@ fn load(url str, stop chan int, out chan int) {
 }
 
 // The first line of the answer to a request with this name of the site, and all of it.
-fn asked(port int, path str, host str, more str) !str {
+fn asked(port int, path, host, more str) !str {
 	c := net_connect("127.0.0.1", port)?
 	net_write(c, "GET ${path} HTTP/1.1\r\nHost: ${host}\r\nConnection: close\r\n${more}\r\n")?
 	out := []
@@ -104,7 +104,7 @@ fn closed(port int) ! {
 }
 
 // A page without a server, beside a file that somebody wrote where its loader would go.
-fn pages(lychee str, left str) ! {
+fn pages(lychee, left str) ! {
 	dir := make_temp_dir()?
 	app := path_join(dir, "app.lych")
 	js := path_join(dir, "app.js")
@@ -136,7 +136,7 @@ fn pages(lychee str, left str) ! {
 }
 
 // The same, once that program is up.
-fn waited_long(lychee str, site str) !RunResult {
+fn waited_long(lychee, site str) !RunResult {
 	for _ in 0..200 {
 		r := run_for(60, [lychee, "--json", "dev", "--wait", site], RunOptions{})?
 		if r.code != 2 { return r }

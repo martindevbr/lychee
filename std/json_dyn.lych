@@ -3,7 +3,8 @@
 // The checker (compiler/check/dyn.lych) turns what is done with a Dyn into calls of the functions here:
 // `d.name` and `d["name"]` give the field, `d[0]` the item, and where a text, a number, a bool, a list or a
 // map is needed, the value is read as one. A field that is not there stops the program when it is used so,
-// with its name; `d.name or default` and `if v := d.name { }` allow for it.
+// with its name. `d.name or default` gives the default when it is not there, null or another kind of value, and
+// `if v := d.name { }` allows for a field that is not there.
 
 struct Dyn {
 	// one of __DYN_...
@@ -373,7 +374,7 @@ fn __dyn_to[T](v Dyn, name str) T {
 	return json_decode[T](__dyn_text(v)) catch e { __dyn_wrong[T](name, e) }
 }
 
-fn __dyn_wrong[T](name str, e str) T {
+fn __dyn_wrong[T](name, e str) T {
 	__trap("JSON: '${name}': ${e}", "std/json")
 	return __dyn_wrong[T](name, e)
 }
@@ -393,6 +394,44 @@ fn __dyn_opt(v Dyn) ?Dyn {
 	return v
 }
 
+// ---- before `or` ----
+// What `d.name or default` reads: none also for a value of another kind, since the default is what the program
+// wants whenever it has no use for the value. So a request that says 5 where a text belongs stops nothing.
+
+fn __dyn_or_str(v Dyn) ?str {
+	if v.kind != __DYN_TEXT { return none }
+	return v.text
+}
+
+fn __dyn_or_str_in(v Dyn, name str) ?str {
+	if m := v.fields {
+		if x := m[name] { return __dyn_or_str(x) }
+	}
+	return none
+}
+
+fn __dyn_or_bool(v Dyn) ?bool {
+	if v.kind != __DYN_BOOL { return none }
+	return v.text == "true"
+}
+
+fn __dyn_or_int(v Dyn) ?int {
+	if v.kind != __DYN_NUMBER { return none }
+	return parse_int(v.text) or return none
+}
+
+fn __dyn_or_float(v Dyn) ?float {
+	if v.kind != __DYN_NUMBER { return none }
+	return parse_float(v.text) or return none
+}
+
+fn __dyn_or_list(v Dyn) ?[]Dyn { return v.list }
+
+fn __dyn_or_map(v Dyn) ?map[str]Dyn { return v.fields }
+
+// Any other type, checked as json_decode does.
+fn __dyn_or_any[T](v Dyn) ?T { return json_decode[T](__dyn_text(v)) or return none }
+
 // As text: a text itself, anything else as in JSON.
 fn __dyn_show(v Dyn, name str) str {
 	__dyn_there(v, name)
@@ -406,9 +445,40 @@ fn __dyn_shown(v Dyn, name str) ?str {
 	return __dyn_show(v, name)
 }
 
-fn __dyn_is(v Dyn, kind int, text str) bool { return v.kind == kind && v.text == text }
+fn __dyn_is(v Dyn, kind int, text str) bool { return v.kind == kind && (v.text == text || kind == __DYN_NUMBER && __dyn_equal(v.text, text)) }
 
-fn __dyn_same(a Dyn, b Dyn) bool { return a.kind == b.kind && __dyn_text(a) == __dyn_text(b) }
+// Two numbers as they were written: 1.50 and 1.5 are the same, 1e3 and 1000 too.
+fn __dyn_equal(a, b str) bool {
+	x := parse_float(a) or return false
+	y := parse_float(b) or return false
+	if x != y { return false }
+	// Whole numbers that a float cannot tell apart.
+	m := parse_int(a) or return true
+	n := parse_int(b) or return true
+	return m == n
+}
+
+// Whether two values say the same: numbers by their value, the fields of an object in any order.
+fn __dyn_same(a, b Dyn) bool {
+	if a.kind == __DYN_LIST && b.kind == __DYN_LIST {
+		xs := a.list or []
+		ys := b.list or []
+		if len(xs) != len(ys) { return false }
+		for i, x in xs { if !__dyn_same(x, ys[i]) { return false } }
+		return true
+	}
+	if a.kind == __DYN_OBJECT && b.kind == __DYN_OBJECT {
+		xs := a.fields or {}
+		ys := b.fields or {}
+		if len(xs) != len(ys) { return false }
+		for k, x in xs {
+			y := ys[k] or return false
+			if !__dyn_same(x, y) { return false }
+		}
+		return true
+	}
+	return __dyn_is(a, b.kind, b.text)
+}
 
 fn __dyn_len(v Dyn, name str) int {
 	if v.kind == __DYN_TEXT { return len(v.text) }
@@ -416,7 +486,7 @@ fn __dyn_len(v Dyn, name str) int {
 	return len(__dyn_list(v, name))
 }
 
-fn __dyn_has(v Dyn, x Dyn, name str) bool {
+fn __dyn_has(v, x Dyn, name str) bool {
 	if v.kind == __DYN_TEXT { return find(v.text, __dyn_str(x, name)) >= 0 }
 	if v.kind == __DYN_OBJECT { return has(__dyn_map(v, name), x.text) }
 	for y in __dyn_list(v, name) {

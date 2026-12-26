@@ -1,5 +1,7 @@
 // Generic functions, structs and enums, compiled once per set of type arguments.
 
+import "std/db"
+
 struct Pair[A, B] {
 	a A
 	b B
@@ -185,4 +187,35 @@ test "a value for a type parameter that is an optional in the type of the place"
 	m := make(map[str]Two[?str, int])
 	m["k"] = Two{a: "v", b: 1}
 	assert m["k"].a == "v"
+}
+
+fn kept[T](f fn() !T) !T { return f()? }
+
+fn passed[T](n int, f fn(int) T) T { return f(n) }
+
+struct HeldBox[T] { v T }
+
+fn hold(b HeldBox[int]) { b.v += 1 }
+
+test "a function without a value where a generic one passes the value on" {
+	seen := [""]
+	s := "x"
+	kept(() => { append(seen, s + "y") })?
+	passed(3, n => { append(seen, "${n}") })
+	b := HeldBox{v: 1}
+	kept(() => hold(b))?
+	assert seen == ["", "xy", "3"] && b.v == 2
+	assert error_of(kept(() => { fail "no ${s}" })) == "no x"
+	kept(() => { fail "again" }) catch e { append(seen, e) }
+	assert len(seen) == 4
+	db := db_for_test()?
+	for i in 0..3 {
+		db_transaction(db, () => { db_insert(db, "a", {"n": str(i)})? })?
+	}
+	db_transaction(db, () => {
+		db_remove(db, "a", 1)?
+		fail "undo"
+	}) catch e { }
+	db_snapshot(db, () => { append(seen, str(db_count(db, Query{table: "a"}))) })?
+	assert seen[4] == "3"
 }

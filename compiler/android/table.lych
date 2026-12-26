@@ -15,6 +15,7 @@ struct Tag {
 	name str
 	attrs []Attr
 	inside []Tag
+	text str
 }
 
 const TEXT = 0x03
@@ -25,15 +26,15 @@ const YES_NO = 0x12
 
 // The names, as android.R.attr has them.
 fn attr_id(name str) int {
-	ids := {"theme": 0x01010000, "windowBackground": 0x01010054, "drawable": 0x01010199, "insetLeft": 0x010101B7, "insetRight": 0x010101B8, "insetTop": 0x010101B9, "insetBottom": 0x010101BA, "windowSplashScreenBackground": 0x0101062C, "label": 0x01010001, "icon": 0x01010002, "name": 0x01010003, "authorities": 0x01010018, "grantUriPermissions": 0x0101001B, "exported": 0x01010010, "configChanges": 0x0101001F, "minSdkVersion": 0x0101020C, "versionCode": 0x0101021B, "versionName": 0x0101021C, "windowSoftInputMode": 0x0101022B, "targetSdkVersion": 0x01010270, "allowBackup": 0x01010280, "supportsRtl": 0x010103AF, "usesCleartextTraffic": 0x010104EC, "enableOnBackInvokedCallback": 0x0101066C}
+	ids := {"theme": 0x01010000, "windowBackground": 0x01010054, "drawable": 0x01010199, "insetLeft": 0x010101B7, "insetRight": 0x010101B8, "insetTop": 0x010101B9, "insetBottom": 0x010101BA, "windowSplashScreenBackground": 0x0101062C, "label": 0x01010001, "icon": 0x01010002, "name": 0x01010003, "authorities": 0x01010018, "grantUriPermissions": 0x0101001B, "exported": 0x01010010, "launchMode": 0x0101001D, "scheme": 0x01010027, "configChanges": 0x0101001F, "minSdkVersion": 0x0101020C, "versionCode": 0x0101021B, "versionName": 0x0101021C, "windowSoftInputMode": 0x0101022B, "targetSdkVersion": 0x01010270, "allowBackup": 0x01010280, "supportsRtl": 0x010103AF, "usesCleartextTraffic": 0x010104EC, "networkSecurityConfig": 0x01010527, "dataExtractionRules": 0x0101063E, "enableOnBackInvokedCallback": 0x0101066C}
 	return ids[name]
 }
 
-fn text_attr(name str, text str) Attr {
+fn text_attr(name, text str) Attr {
 	return Attr{name: name, id: attr_id(name), kind: TEXT, text: text}
 }
 
-fn attr(name str, kind int, value int) Attr {
+fn attr(name str, kind, value int) Attr {
 	return Attr{name: name, id: attr_id(name), kind: kind, value: value}
 }
 
@@ -44,7 +45,7 @@ fn yes(name str, on bool) Attr {
 }
 
 // A part of these files: its kind, the rest of its head, what follows. The head tells both sizes.
-fn chunk(kind int, head []byte, body []byte) []byte {
+fn chunk(kind int, head, body []byte) []byte {
 	out := []
 	le(out, kind, 2)
 	le(out, 8 + len(head), 2)
@@ -131,6 +132,10 @@ fn write_tag(n Names, t Tag, out []byte) {
 	}
 	append(out, node(0x0102, values)...)
 	for x in t.inside { write_tag(n, x, out) }
+	if t.text != "" {
+		at := place(n, t.text)
+		append(out, node(0x0104, [at, 8 | (TEXT << 24), at])...)
+	}
 	append(out, node(0x0103, [NOTHING, place(n, t.name)])...)
 }
 
@@ -199,7 +204,7 @@ const COLOR = 0x1C
 const FRACTION = 0x06
 
 // How others name a resource: package 7F, the kind from 1 on, the entry from 0 on.
-fn resource(kind int, entry int) int {
+fn resource(kind, entry int) int {
 	return 0x7F000000 | (kind << 16) | entry
 }
 

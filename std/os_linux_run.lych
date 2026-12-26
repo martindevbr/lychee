@@ -39,7 +39,7 @@ fn __addresses(xs []str) []int {
 
 // The environment of this program with the variables of env ("NAME=value") added or replaced.
 fn __env_list(env []str) []int {
-	out := __addresses(env)
+	out := __addresses(filter(env, e => find(e, "=") >= 0))
 	remove(out, len(out) - 1)
 	p := __sp0 + 16 + __ld(__sp0) * 8
 	while __ld(p) != 0 {
@@ -47,7 +47,7 @@ fn __env_list(env []str) []int {
 		name := v[..find(v, "=") + 1]
 		replaced := false
 		for e in env {
-			if name != "" && starts_with(e, name) { replaced = true }
+			if name != "" && (starts_with(e, name) || e == name[..len(name) - 1]) { replaced = true }
 		}
 		if !replaced { append(out, __ld(p)) }
 		p += 8
@@ -58,7 +58,7 @@ fn __env_list(env []str) []int {
 
 // Sets a variable of this program's environment, which the programs it starts inherit: in a copy
 // of what the kernel left on the stack, with the pairs behind the variables.
-fn __os_setenv(name str, value str) {
+fn __os_setenv(name, value str) {
 	words := __env_list(["${name}=${value}"])
 	argc := __ld(__sp0)
 	p := __sp0 + 16 + argc * 8
@@ -93,7 +93,7 @@ fn __candidates(name str) []str {
 
 // The path of a program that starts in another directory: a relative one is meant from the
 // directory of this program, on Windows too.
-fn __from_here(name str, dir str) str {
+fn __from_here(name, dir str) str {
 	if dir == "" || !contains(name, "/") || name[0] == '/' { return name }
 	link := "/proc/self/cwd"
 	buf := make([]byte, 4096)
@@ -104,7 +104,7 @@ fn __from_here(name str, dir str) str {
 
 // In the child of a fork: goes to a directory ("" stays) and limits the memory (0 does not). If
 // there is no such directory, it writes why to the pipe and ends.
-fn __child_place(dir str, memory int, fault int) {
+fn __child_place(dir str, memory, fault int) {
 	if dir != "" {
 		r := __syscall(80, __buf(__addr(dir)), 0, 0, 0, 0, 0)
 		if r != 0 { __child_fails(0 - r, fault) }
@@ -124,7 +124,7 @@ fn __child_place(dir str, memory int, fault int) {
 	}
 }
 
-fn __child_fails(why int, fault int) {
+fn __child_fails(why, fault int) {
 	__st(__scratch(), why)
 	__syscall(1, fault, __scratch(), 8, 0, 0, 0)
 	__syscall(60, 127, 0, 0, 0, 0, 0)
@@ -132,7 +132,7 @@ fn __child_fails(why int, fault int) {
 
 // Becomes the first of the programs at paths that can run, in the child of a fork. If none can,
 // it writes why to the pipe and ends.
-fn __exec(paths []int, args []int, envp int, fault int) {
+fn __exec(paths, args []int, envp, fault int) {
 	why := 2
 	for k in 0..len(paths) - 1 {
 		r := 0 - __syscall(59, paths[k], __buf(__addr(args)), envp, 0, 0, 0)
@@ -174,7 +174,7 @@ fn __wait_pid(pid int) int {
 // output, and 1 when the program cannot be started, 2 when it was stopped at the time limit,
 // 3 when the file for its outputs cannot be made. Returns the exit code, or minus the signal
 // that ended it.
-fn __os_run(argv []str, env []str, o RunOptions, out []byte, err []byte, st []int) int {
+fn __os_run(argv, env []str, o RunOptions, out, err []byte, st []int) int {
 	input := o.input
 	ms := o.timeout
 	keep := o.keep
@@ -490,4 +490,12 @@ fn __os_exe() str {
 	n := __syscall(89, __buf(__addr("/proc/self/exe")), __buf(__addr(buf)), 4095, 0, 0, 0)
 	if n <= 0 { return "" }
 	return str(buf)[..n]
+}
+
+// ---- limits of the program itself (std/limits.lych) ----
+
+// prlimit64 with RLIMIT_DATA, as in __child_place, and for what it starts.
+fn __os_most_memory(n int) {
+	limit := [n, n]
+	__syscall(302, 0, 2, __buf(__addr(limit)), 0, 0, 0)
 }

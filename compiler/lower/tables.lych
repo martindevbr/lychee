@@ -80,13 +80,14 @@ fn _word(cx Cx, e tree.TE) int {
 
 // ---- the places ----
 
+// A walk that knows of each expression whether its value is only read. Everything is taken to change or to keep a list
+// except the few places that are named here: a place that nobody thought of costs a new list, and never shows one
+// that somebody changed.
 struct Reads {
 	cx Cx
 	slots []int
-	// per slot: nothing but reading happens to its lists, as far as is known
+	// per slot: its lists are only read, as far as is known; once false it stays so
 	keep []bool
-	// uses per slot, minus those that only read
-	uses []int
 	// lists of constants in a place that only reads become tables
 	mark bool
 }
@@ -96,76 +97,120 @@ fn _fixed(cx Cx, ty int) bool {
 	return cx.counts[ty] == PLAIN || ty == tree.TY_STR
 }
 
-fn _base(e tree.TE) tree.TE {
+fn _changes(w Reads, e tree.TE) {
 	match e.k {
-		TeIndex(o, _) { return _base(o) }
-		else { return e }
-	}
-}
-
-// The value of e is only read. For an element that nobody can change, `len(names[0])`, that says nothing new of the
-// list: it was read where its index was seen, and counting that twice would hide another use.
-fn _read(w Reads, e tree.TE) {
-	match e.k {
-		TeIndex(_, _) {
-			if _fixed(w.cx, e.ty) { return }
-		}
-		else { }
-	}
-	b := _base(e)
-	s := tree.local(b)
-	if s >= 0 { w.uses[s] -= 1 }
-	if !w.mark { return }
-	match b.k {
-		TeList(items) {
-			if len(items) > 0 && all(items, constant) { b.k = tree.TeTable(items) }
-		}
+		TeLocal(s) { w.keep[s] = false }
+		TeIndex(o, _) { _changes(w, o) }
 		else { }
 	}
 }
 
-fn _read_stmt(w Reads, s tree.TS) {
-	match s.k {
-		TsForEach(_, _, list, slots, _) {
-			if _fixed(w.cx, w.slots[slots[1]]) || w.keep[slots[1]] { _read(w, list) }
-		}
-		TsLet(_, e, slot) {
-			if w.keep[slot] { _read(w, e) }
-		}
-		TsAssign(t, e) {
-			slot := tree.local(t)
-			if slot >= 0 {
-				w.uses[slot] -= 1
-				if w.keep[slot] { _read(w, e) }
-			} else {
-				b := tree.local(_base(t))
-				if b >= 0 { w.keep[b] = false }
-			}
-		}
-		else { }
-	}
+fn _seen_each(w Reads, xs []tree.TE) {
+	for x in xs { _seen_as(w, x, false) }
 }
 
-fn _read_expr(w Reads, e tree.TE) {
+// Every kind has its line, so that a new one is not forgotten.
+fn _seen_as(w Reads, e tree.TE, reads bool) {
 	match e.k {
-		TeLocal(s) { w.uses[s] += 1 }
-		TeIndex(o, _) {
-			if _fixed(w.cx, e.ty) { _read(w, o) }
+		TeLocal(s) {
+			if !reads { w.keep[s] = false }
 		}
-		TeLen(x) { _read(w, x) }
+		TeIndex(o, i) {
+			_seen_as(w, o, reads || _fixed(w.cx, e.ty))
+			_seen_as(w, i, false)
+		}
+		TeLen(x) { _seen_as(w, x, true) }
 		TeCall(name, args) {
 			i := w.cx.index[name] or -1
-			if i < 0 { return }
-			for k, a in args {
-				if tree.tt_is_list(w.cx.prog.types, a.ty) && _only_reads(w.cx, i, k, a.ty) { _read(w, a) }
-			}
+			for k, a in args { _seen_as(w, a, i >= 0 && tree.tt_is_list(w.cx.prog.types, a.ty) && _only_reads(w.cx, i, k, a.ty)) }
 		}
-		else { }
+		TeList(items) {
+			if reads && w.mark && len(items) > 0 && all(items, constant) { e.k = tree.TeTable(items) } else { _seen_each(w, items) }
+		}
+		TeField(x, _, _) { _seen_as(w, x, false) }
+		TeBinary(_, a, b) { _seen_each(w, [a, b]) }
+		TeOr(a, b, _) { _seen_each(w, [a, b]) }
+		TeMapOr(a, b) { _seen_each(w, [a, b]) }
+		TeUnary(_, x) { _seen_as(w, x, false) }
+		TeTry(x) { _seen_as(w, x, false) }
+		TeCast(x) { _seen_as(w, x, false) }
+		TeDataPtr(x) { _seen_as(w, x, false) }
+		TeEnum(_, xs) { _seen_each(w, xs) }
+		TeStruct(_, _, _, xs) { _seen_each(w, xs) }
+		TeClosure(_, _, xs) { _seen_each(w, xs) }
+		TeCallValue(f, xs) {
+			_seen_as(w, f, false)
+			_seen_each(w, xs)
+		}
+		TeCatch(x, _, _, body) {
+			_seen_as(w, x, false)
+			_seen_body(w, body)
+		}
+		TeLeave(s) { _seen_body(w, [s]) }
+		TeInt(_) { }
+		TeFloat(_) { }
+		TeStr(_) { }
+		TeLayouts(_) { }
+		TeBool(_) { }
+		TeNone { }
+		TeGlobal(_) { }
+		TeFuncRef(_) { }
+		TeTable(_) { }
+	}
+}
+
+fn _seen_body(w Reads, body []tree.TS) {
+	for s in body {
+		match s.k {
+			TsForEach(_, _, list, slots, b) {
+				_seen_as(w, list, _fixed(w.cx, w.slots[slots[1]]) || w.keep[slots[1]])
+				_seen_body(w, b)
+			}
+			TsLet(_, e, slot) { _seen_as(w, e, w.keep[slot]) }
+			TsAssign(t, e) {
+				slot := tree.local(t)
+				if slot >= 0 { _seen_as(w, e, w.keep[slot]) } else {
+					_changes(w, t)
+					_seen_each(w, [t, e])
+				}
+			}
+			TsExpr(e) { _seen_as(w, e, false) }
+			TsFail(e) { _seen_as(w, e, false) }
+			TsReturn(r) {
+				if e := r { _seen_as(w, e, false) }
+			}
+			TsIf(x, a, b) {
+				_seen_as(w, x, false)
+				_seen_body(w, a)
+				_seen_body(w, b)
+			}
+			TsIfLet(_, _, x, a, b) {
+				_seen_as(w, x, false)
+				_seen_body(w, a)
+				_seen_body(w, b)
+			}
+			TsWhile(x, b) {
+				_seen_as(w, x, false)
+				_seen_body(w, b)
+			}
+			TsForRange(_, _, lo, hi, _, b) {
+				_seen_each(w, [lo, hi])
+				_seen_body(w, b)
+			}
+			TsMatch(e, arms, _, els, _) {
+				_seen_as(w, e, false)
+				for a in arms { _seen_body(w, a.body) }
+				_seen_body(w, els)
+			}
+			TsDefer(b, _) { _seen_body(w, b) }
+			TsBreak { }
+			TsContinue { }
+		}
 	}
 }
 
 // Whether function i does nothing but read the list, of type ty, that is its argument k.
-fn _only_reads(cx Cx, i int, k int, ty int) bool {
+fn _only_reads(cx Cx, i, k, ty int) bool {
 	if cx.flags[i] & LF_READS != 0 {
 		// A part of a list holds the same elements.
 		return cx.names[i] != "__subslicer" || _fixed(cx, cx.prog.types.a[ty])
@@ -184,14 +229,10 @@ fn _only_reads(cx Cx, i int, k int, ty int) bool {
 fn _slots_read(cx Cx, f tree.TFunc) []bool {
 	n := max(f.nslots, len(f.params))
 	keep := map(f.slot_types, t => tree.tt_is_list(cx.prog.types, t))
-	w := Reads{cx: cx, slots: f.slot_types, keep: keep, uses: [], mark: false}
+	w := Reads{cx: cx, slots: f.slot_types, keep: keep, mark: false}
 	left := len(filter(keep, k => k))
 	while left > 0 {
-		w.uses = make([]int, n)
-		tree.walk(w, f.body, _read_stmt, _read_expr)
-		for s, u in w.uses {
-			if u != 0 { keep[s] = false }
-		}
+		_seen_body(w, f.body)
 		// A slot that is out may have lent others its lists.
 		now := len(filter(keep, k => k))
 		if now == left { break }
@@ -204,5 +245,5 @@ fn _slots_read(cx Cx, f tree.TFunc) []bool {
 fn place_tables(cx Cx, f tree.TFunc, k int) {
 	keep := cx.reads[k] or _slots_read(cx, f)
 	cx.reads[k] = keep
-	tree.walk(Reads{cx: cx, slots: f.slot_types, keep: keep[..], uses: make([]int, len(keep)), mark: true}, f.body, _read_stmt, _read_expr)
+	_seen_body(Reads{cx: cx, slots: f.slot_types, keep: keep[..], mark: true}, f.body)
 }

@@ -7,7 +7,7 @@
 // alive as long as what it was read from, and what that was read from, up to a parameter or a
 // local that keeps its value: the root. When nothing the function can reach writes one of the
 // fields on the way or takes an element out of a list, a local that only ever receives such
-// values holds no reference at all (Plan.free). The root must live at least as long as the
+// values holds no reference at all (Plan.free); of `a or b` that is true of both. The root must live at least as long as the
 // local.
 //
 // Moving. The last use of a local that owns its value hands the reference on instead of taking
@@ -87,7 +87,7 @@ struct Leaving {
 const BW_FOREVER = 1152921504606846976
 
 // A use of a local by its slot and place. Lines and columns take 48 bits.
-fn bw_key(slot int, pos int) int {
+fn bw_key(slot, pos int) int {
 	return (slot << 48) ^ pos
 }
 
@@ -234,7 +234,7 @@ fn bw_stmt(w Scan, s tree.TS) {
 	}
 }
 
-fn used(w Scan, slot int, pos int) {
+fn used(w Scan, slot, pos int) {
 	key := bw_key(slot, pos)
 	w.seen[key] = (w.seen[key] or 0) + 1
 	if v := w.leaving {
@@ -352,6 +352,9 @@ fn bw_value(v Solve, e tree.TE, out []int) bool {
 		TeLocal(s) { return slot(v, s, out) }
 		TeField(o, _, _) { return keeps_field(v.tt, v.reach, e) && bw_value(v, o, out) }
 		TeIndex(o, _) { return !v.reach.drops && bw_value(v, o, out) }
+		// One of the two values; `or return` has none.
+		TeOr(a, b, fallible) { return !fallible && bw_value(v, a, out) && bw_value(v, b, out) }
+		TeLeave(_) { return true }
 		else { return false }
 	}
 }

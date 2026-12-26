@@ -27,7 +27,7 @@ fn log() str {
 }
 
 // Whether the app of this id broke down. Tools of the phone, such as uiautomator, do that at times too.
-fn crashed(all str, id str) bool {
+fn crashed(all, id str) bool {
 	return contains(all, "VerifyError") || contains(all, "Process: ${id},") || contains(all, "Process: ${id}.")
 }
 
@@ -36,7 +36,7 @@ fn picture(t Trial, name str) {
 	adb(["pull", "/data/local/tmp/s.png", path_join(t.out, "${name}.png")])
 }
 
-fn build(lychee str, key str, source str, out str) ! {
+fn build(lychee, key, source, out str) ! {
 	r := run_for(120, [lychee, "build", "--target", "android", source, "-o", out], RunOptions{env: {"LYCHEE_ANDROID_KEY": key}})?
 	print(r.out + r.err)
 	if r.code != 0 { fail "cannot build ${source}" }
@@ -50,17 +50,29 @@ fn screen() str {
 
 fn nodes() []str { return split(screen(), "<node ")[1..] }
 
-// Presses the middle of a node.
-fn press(node str) {
+// The middle of a node.
+fn middle(node str) []str {
 	// bounds="[0,63][1080,210]"
 	at := split(replace(replace(split(split(node, "bounds=\"")[1], "\"")[0], "][", ","), "[", ""), ",")
 	x := ((parse_int(at[0]) or 0) + (parse_int(at[2]) or 0)) / 2
 	y := ((parse_int(at[1]) or 0) + (parse_int(replace(at[3], "]", "")) or 0)) / 2
-	adb(["shell", "input", "tap", str(x), str(y)])
+	return [str(x), str(y)]
+}
+
+fn press(node str) {
+	at := middle(node)
+	adb(["shell", "input", "tap", at[0], at[1]])
 	sleep(2500)
 }
 
-fn _called(node str, name str) bool {
+// Presses it for a second.
+fn hold(node str) {
+	at := middle(node)
+	adb(["shell", "input", "swipe", at[0], at[1], at[0], at[1], "1000"])
+	sleep(1500)
+}
+
+fn _called(node, name str) bool {
 	return contains(node, "text=\"${name}\"") || contains(node, "content-desc=\"${name}\"") || contains(node, ":id/${name}\"")
 }
 
@@ -95,6 +107,47 @@ fn field(t Trial, n int) {
 	check(t, "a field number ${n + 1}", false, "there is none")
 }
 
+// Presses a link that gives a file, says yes to the place that the system offers, and waits for the file `name` of this many bytes.
+fn saved(t Trial, link, name str, size int) {
+	path := "/sdcard/Download/${name}"
+	adb(["shell", "rm", "-f", path])
+	tap(t, [link])
+	tap(t, ["SAVE", "Save"])
+	picture(t, "saved-${name}")
+	seen := ""
+	for _ in 0..30 {
+		seen = trim(adb(["shell", "stat", "-c", "%s", path]))
+		if seen == str(size) { break }
+		sleep(1000)
+	}
+	check(t, "the file ${name} is saved", seen == str(size), seen)
+	if seen != str(size) {
+		println(adb(["shell", "ls", "-la", "/sdcard/Download"]))
+		write_file(path_join(t.out, "saved-${name}.txt"), log()) catch e { }
+	}
+}
+
+// Puts a file of `before` bytes there, and lets a link give its file in the place of it.
+fn replaced(t Trial, link, name str, before int) {
+	adb(["shell", "head -c ${before} /dev/zero > /sdcard/Download/${name}"])
+	sleep(2000)
+	tap(t, [link])
+	sleep(2000)
+	for node in nodes() {
+		if contains(node, "text=\"${name}\"") && !contains(node, "EditText") {
+			press(node)
+			break
+		}
+	}
+	tap(t, ["SAVE", "Save"])
+	picture(t, "replace-${name}")
+	tap(t, ["OK"])
+	sleep(5000)
+	picture(t, "replaced-${name}")
+}
+
+fn size_of(name str) str { return trim(adb(["shell", "stat", "-c", "%s", "/sdcard/Download/${name}"])) }
+
 // Starts an app, or brings it to the front, and what `am` says. The launcher of a slow emulator sometimes comes back over it.
 fn open(id str) str {
 	seen := ""
@@ -104,6 +157,17 @@ fn open(id str) str {
 		if front(id) { break }
 	}
 	return seen
+}
+
+// Brings an app to the front until the screen shows this text: after an update of an app the launcher of an old image
+// draws itself anew and covers it, seconds later.
+fn ready(id, text str) {
+	for _ in 0..6 {
+		if contains(screen(), text) { return }
+		open(id)
+		sleep(5000)
+	}
+	println("        ${text} is not on the screen: ${join(filter(lines(adb(["shell", "dumpsys", "activity", "activities"])), l => contains(l, "Resumed")), " / ")}")
 }
 
 // Whether the app is the one that is used now.

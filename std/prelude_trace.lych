@@ -68,7 +68,7 @@ fn __try[T](f fn(T) int, a T) str {
 
 // What the abandoned frames held and nobody can come by any more: found on a chip (std/os_chip_trap.lych).
 fn __lost_mark() int { return 0 }
-fn __lost(rec int, before int) { }
+fn __lost(rec, before int) { }
 
 // 0 in a program without recover points, 2 in the checking mode (LYCHEE_LOST=check), otherwise 1. The compiler puts
 // the answer here.
@@ -228,7 +228,7 @@ fn __try_id() int {
 
 // A stack overflow, or a read or write of memory that does not exist, reported by the
 // system layer (__os_fault) with the stack pointer and the instruction that faulted.
-fn __fault(what str, sp int, pc int) {
+fn __fault(what str, sp, pc int) {
 	if __cyc_fault(__grec, true) != 0 {
 		if what != "invalid memory access" { __gso = 1 }
 		__gerr = __fault_text(what, sp, pc)
@@ -238,7 +238,7 @@ fn __fault(what str, sp int, pc int) {
 	__os_exit(2)
 }
 
-fn __fault_text(what str, sp int, pc int) str {
+fn __fault_text(what str, sp, pc int) str {
 	own := true
 	if __calls_dlls() && __trace_table() != 0 && !__in_code(pc) {
 		// Inside a DLL (the interpreter has no table and no stack to read): from the nearest word on the stack that is a return address to a call of the program.
@@ -269,9 +269,11 @@ fn __in_code(pc int) bool {
 	return __tr_func(__trace_table(), pc - __code_start()) != 0
 }
 
-// A failed `?` or `fail` in main: the error, the place and the calls that led there.
+// A failed `?` or `fail` in main: the error, and where the system says so, the place and the calls that led there.
 fn __main_failed(e str) {
-	__eprint(__trap_text("error: ", e, __trace(__sp(), __pc(), false)))
+	at := ""
+	if __os_main_place() { at = __trace(__sp(), __pc(), false) }
+	__eprint(__trap_text("error: ", e, at))
 	exit(1)
 }
 
@@ -289,7 +291,7 @@ fn __code_start() int { return 0 }
 fn __trace_table() int { return 0 }
 
 // A str copied from n bytes at the raw address p.
-fn __str_at(p int, n int) str {
+fn __str_at(p, n int) str {
 	r := __mk(n, 1, "", 0)
 	__copy(r + 24, p, n)
 	return __take_str(r)
@@ -324,7 +326,7 @@ fn __tr_next(at []int) int {
 }
 
 // The address of the entry of the function whose code holds offset off, or 0.
-fn __tr_func(t int, off int) int {
+fn __tr_func(t, off int) int {
 	lo := 0
 	hi := __tr_word(t) - 1
 	while lo <= hi {
@@ -337,7 +339,7 @@ fn __tr_func(t int, off int) int {
 	return e
 }
 
-fn __tr_text(t int, at int) str {
+fn __tr_text(t, at int) str {
 	p := t + __tr_word(t + 4) + at
 	n := __tr_num(p)
 	return __str_at(p + (n >> 56), n & __TR_VALUE)
@@ -347,7 +349,7 @@ fn __tr_text(t int, at int) str {
 // and the return address] [name of the function] [file] [line, 0 for not known] [copy it
 // stands in]. With fault it is an instruction that faulted, not the return address of a call:
 // inside the prologue only the steps done so far count. False outside of the program.
-fn __tr_look(t int, off int, fault bool, out []int, to int) bool {
+fn __tr_look(t, off int, fault bool, out []int, to int) bool {
 	e := __tr_func(t, off)
 	if e == 0 { return false }
 	rel := off - __tr_word(e)
@@ -403,7 +405,7 @@ fn __tr_look(t int, off int, fault bool, out []int, to int) bool {
 
 // "  at f (file:line)" for the function whose name is at a place of the texts, or "" for a
 // function of the runtime.
-fn __tr_line(t int, name int, file int, line int) str {
+fn __tr_line(t, name, file, line int) str {
 	if name == 0 { return "" }
 	if line == 0 { return "  at ${__tr_text(t, name)}" }
 	where := __tr_text(t, __tr_word(t + __tr_word(t + 12) + file * 4))
@@ -412,7 +414,7 @@ fn __tr_line(t int, name int, file int, line int) str {
 
 // "file:line" of the call that led to the function whose stack pointer is sp and that has pc in
 // its code.
-fn __trap_place(sp int, pc int) str {
+fn __trap_place(sp, pc int) str {
 	t := __trace_table()
 	at := make([]int, 5)
 	if !__tr_look(t, pc - __code_start(), false, at, 0) { return "?" }
@@ -433,7 +435,7 @@ fn __tr_more(out []byte, n int, what str) {
 // that repeat, as in a deep recursion, are counted instead of listed. A stack overflow has
 // millions of frames and few places: what the table says about a place is kept for the next
 // frame there, and a frame at the same place as the one before reuses its lines.
-fn __trace(sp int, pc int, fault bool) str {
+fn __trace(sp, pc int, fault bool) str {
 	t := __trace_table()
 	base := __code_start()
 	out := []

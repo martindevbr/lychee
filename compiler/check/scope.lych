@@ -62,7 +62,7 @@ fn not_found(pos int) tree.TE {
 	return tree.TE{k: tree.TeNone, ty: -1, pos: pos}
 }
 
-fn env_field(c Ck, f Frame, i int, name str, ty int, pos int) tree.TE {
+fn env_field(c Ck, f Frame, i int, name str, ty, pos int) tree.TE {
 	obj := te_at(tree.TeLocal(f.env), tree.tt_named(c.tt, f.env_name), pos)
 	return te_at(tree.TeField(obj, name, i), ty, pos)
 }
@@ -269,7 +269,7 @@ fn pop(c Ck) {
 	}
 }
 
-fn declare(c Ck, name str, ty int, pos int) int {
+fn declare(c Ck, name str, ty, pos int) int {
 	s := c.scopes
 	twice := false
 	for k in s.marks[len(s.marks) - 1]..len(s.names) {

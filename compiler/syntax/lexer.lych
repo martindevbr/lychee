@@ -145,12 +145,12 @@ fn shallow(lx Lexer) bool {
 	return lx.level_max <= DEPTH && lx.run_max <= CHAIN && lx.elses <= CHAIN
 }
 
-fn lexer_new(src str, line int, col int) Lexer {
+fn lexer_new(src str, line, col int) Lexer {
 	return Lexer{src: src, i: 0, line: line, col: col, toks: [], depth: [0]}
 }
 
 // Lexes a whole file. On an error the token list is incomplete and diags holds one entry.
-fn px_lex(src str, file str) LexOut {
+fn px_lex(src, file str) LexOut {
 	lx := lexer_new(src, 1, 1)
 	lx.internal = file == "<json>"
 	out := LexOut{toks: lx.toks, diags: []}
@@ -165,7 +165,7 @@ fn px_lex(src str, file str) LexOut {
 // `{` and `}` only. The library is written in the canonical form, where the body of a
 // function that starts with `fn` in column 1 ends at the first line that starts with `}`.
 // Comments are left out.
-fn lex_outline(src str, file str) LexOut {
+fn lex_outline(src, file str) LexOut {
 	lx := lexer_new(src, 1, 1)
 	lx.outline = true
 	lx.plain = true
@@ -181,7 +181,7 @@ fn lex_outline(src str, file str) LexOut {
 }
 
 // After the `{` at the end of a line that starts with `fn`: skips to the `}` in column 1.
-fn skip_body(lx Lexer, line int, col int) {
+fn skip_body(lx Lexer, line, col int) {
 	src := lx.src
 	open := lx.i - 1
 	head := open + 1 - col
@@ -203,7 +203,7 @@ fn skip_body(lx Lexer, line int, col int) {
 }
 
 // Records an error and returns its message, for `fail lex_fail(...)`.
-fn lex_fail(lx Lexer, line int, col int, msg str, fix str) str {
+fn lex_fail(lx Lexer, line, col int, msg, fix str) str {
 	lx.err_line = line
 	lx.err_col = col
 	lx.err_msg = msg
@@ -281,7 +281,7 @@ fn at(s str, i int) int {
 }
 
 // Length of the symbol starting with c, d: 2, 1, or 0 when c starts no symbol.
-fn sym_len(c int, d int) int {
+fn sym_len(c, d int) int {
 	if c == '+' {
 		if d == '+' || d == '=' { return 2 }
 		return 1
@@ -429,7 +429,7 @@ fn lex_run(lx Lexer) ! {
 	append(lx.toks, Tok{kind: TK_EOF, text: "", line: lx.line, col: lx.col})
 }
 
-fn lex_number(lx Lexer, line int, col int) ! {
+fn lex_number(lx Lexer, line, col int) ! {
 	src := lx.src
 	n := len(src)
 	start := lx.i

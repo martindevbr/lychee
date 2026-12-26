@@ -13,7 +13,7 @@ permissions:
 jobs:
   emulator:
     runs-on: ubuntu-latest
-    timeout-minutes: 30
+    timeout-minutes: 50
     strategy:
       fail-fast: false
       matrix:
@@ -35,6 +35,11 @@ jobs:
           T="$(ls -d "$ANDROID_HOME"/build-tools/* | sort -V | tail -1)"
           target/release/lychee build --target android tests/android/app.lych -o target/trial.apk
           "$T/apksigner" verify --verbose --print-certs --min-sdk-version 24 target/trial.apk
+          # and with an RSA key, as other tools make them
+          openssl req -x509 -newkey rsa:4096 -nodes -keyout target/rsa.pem -out target/rsa.crt -days 9000 -subj /CN=Other
+          cat target/rsa.crt >> target/rsa.pem
+          LYCHEE_ANDROID_KEY="$PWD/target/rsa.pem" target/release/lychee build --target android tests/android/app.lych -o target/rsa.apk
+          "$T/apksigner" verify --verbose --print-certs --min-sdk-version 24 target/rsa.apk
           "$T/zipalign" -c -v 4 target/trial.apk
           "$T/aapt2" dump badging target/trial.apk
           "$T/aapt2" dump resources target/trial.apk
@@ -83,6 +88,14 @@ jobs:
         if: ${{ !cancelled() && matrix.api >= 33 }}
         timeout-minutes: 12
         run: target/release/lychee run tests/tools/android_shopping.lych target/release/lychee target/shopping
+      - name: Servers that a person has accepted
+        if: ${{ !cancelled() && matrix.api >= 33 }}
+        timeout-minutes: 10
+        run: target/release/lychee run tests/tools/android_peers.lych target/release/lychee target/peers
+      - name: Hard cases, and a restart of the phone
+        if: ${{ !cancelled() && matrix.api >= 33 }}
+        timeout-minutes: 15
+        run: target/release/lychee run tests/tools/android_hard.lych target/release/lychee target/hard
       - name: What it wrote
         if: always()
         timeout-minutes: 1
@@ -101,3 +114,9 @@ jobs:
             target/shopping/*.png
             target/shopping/*.txt
             target/shopping/screen.xml
+            target/peers/*.png
+            target/peers/*.txt
+            target/peers/screen.xml
+            target/hard/*.png
+            target/hard/*.txt
+            target/hard/screen.xml

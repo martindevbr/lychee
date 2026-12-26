@@ -1,0 +1,266 @@
+// `xs = filter(xs, f)` in the list itself (compiler/check/sift.lych, __filter_own): nobody may see a difference from
+// a new list.
+
+struct Item { name str  n int }
+struct Box { items []Item  other []Item  seen int }
+
+struct Rule { ok fn(Item) bool }
+
+fn some(n int) []Item {
+	out := []
+	for i in 0..n { append(out, Item{name: "item number ${i}", n: i}) }
+	return out
+}
+
+fn numbers(xs []Item) []int { return map(xs, x => x.n) }
+
+// A chip has a few hundred kilobytes, and its simulator is slow.
+fn on_chip() bool {
+	return os_name() == "chip"
+}
+
+test "all lengths, all kinds of elements" {
+	before := live_objects()
+	for n in [0, 1, 2, 61, 62, 63, 64, 125, 300] {
+		for d in [1, 2, 3, 7, 1000] {
+			b := Box{items: some(n)}
+			ints := map(b.items, x => x.n)
+			small := map(b.items, x => byte(x.n % 256))
+			texts := map(b.items, x => x.name)
+			maybe := []
+			for x in b.items { append(maybe, opt(x)) }
+			want := []
+			for i in 0..n { if i % d == 0 { append(want, i) } }
+			b.items = filter(b.items, x => x.n % d == 0)
+			ints = filter(ints, x => x % d == 0)
+			small = filter(small, x => int(x) % 2 == 1)
+			texts = filter(texts, x => len(x) % 2 == 0)
+			maybe = filter(maybe, x => x == none)
+			assert numbers(b.items) == want && ints == want
+			assert small == map(filter(range(n), i => i % 256 % 2 == 1), i => byte(i % 256))
+			assert texts == map(filter(range(n), i => len("item number ${i}") % 2 == 0), i => "item number ${i}")
+			assert len(maybe) == (n + 2) / 3
+			append(b.items, Item{name: "last", n: -1})
+			append(ints, -1)
+			assert b.items[len(want)].name == "last" && ints[len(want)] == -1
+		}
+	}
+	assert live_objects() == before
+}
+
+fn opt(x Item) ?Item {
+	if x.n % 3 == 0 { return none }
+	return x
+}
+
+fn range(n int) []int {
+	out := []
+	for i in 0..n { append(out, i) }
+	return out
+}
+
+fn less(xs []Item) int {
+	xs = filter(xs, x => x.n > 1)
+	first := len(xs)
+	xs = filter(xs, x => x.n > 2)
+	return first * 10 + len(xs)
+}
+
+test "somebody else holds the list" {
+	b := Box{items: some(5)}
+	assert less(b.items) == 32 && len(b.items) == 5
+	xs := some(5)
+	assert less(xs) == 32 && len(xs) == 5
+	same := xs
+	xs = filter(xs, x => x.n % 2 == 0)
+	assert numbers(same) == [0, 1, 2, 3, 4] && numbers(xs) == [0, 2, 4]
+	b.other = b.items
+	b.items = filter(b.items, x => x.n > 3)
+	assert numbers(b.other) == [0, 1, 2, 3, 4] && numbers(b.items) == [4]
+	// The loop goes on over the list that it began with.
+	b = Box{items: some(5)}
+	seen := []
+	for x in b.items {
+		b.items = filter(b.items, y => y.n != 1 && y.n != 3)
+		append(seen, x.n)
+	}
+	assert seen == [0, 1, 2, 3, 4] && len(b.items) == 3
+	b = Box{items: some(3)}
+	first := b.items[0]
+	b.items = filter(b.items, y => y.n > 0)
+	assert first.name == "item number 0" && first.n == 0
+}
+
+fn put(b Box, x Item) bool {
+	b.items[0] = Item{name: "changed", n: 100 + x.n}
+	return true
+}
+
+fn grow(b Box, x Item) bool {
+	if len(b.items) < 6 { append(b.items, Item{name: "new", n: 50}) }
+	return x.n != 1
+}
+
+fn renew(b Box, x Item) bool {
+	b.items = []
+	return x.n != 1
+}
+
+test "the condition reads or changes the list" {
+	b := Box{items: some(4)}
+	b.items = filter(b.items, x => len(b.items) == 4 && b.items[3 - x.n].n > 0)
+	assert numbers(b.items) == [0, 1, 2]
+	b.items = some(3)
+	b.items = filter(b.items, x => put(b, x))
+	assert numbers(b.items) == [0, 1, 2]
+	b.items = some(3)
+	b.items = filter(b.items, x => grow(b, x))
+	assert numbers(b.items) == [0, 2]
+	b.items = some(3)
+	b.items = filter(b.items, x => renew(b, x))
+	assert numbers(b.items) == [0, 2]
+	// An element that the condition changes stays the same one.
+	b.items = some(3)
+	b.items = filter(b.items, x => raised(x))
+	assert numbers(b.items) == [11, 12]
+	c := make(chan []Item, 9)
+	b.items = some(3)
+	b.items = filter(b.items, x => told(c, b, x))
+	assert len(recv(c) or []) == 3 && len(recv(c) or []) == 3 && numbers(b.items) == [0, 2]
+	// Which function this is, only the running program knows.
+	rule := Rule{ok: x => put(b, x)}
+	b.items = some(3)
+	b.items = filter(b.items, x => rule.ok(x))
+	assert numbers(b.items) == [0, 1, 2]
+	b.items = some(3)
+	b.items = filter(b.items, rule.ok)
+	assert numbers(b.items) == [0, 1, 2]
+	f := (x Item) => x.n > 0
+	b.items = filter(b.items, f)
+	assert numbers(b.items) == [1, 2]
+}
+
+fn raised(x Item) bool {
+	x.n += 10
+	return x.n > 10
+}
+
+fn told(c chan []Item, b Box, x Item) bool {
+	send(c, b.items)
+	return x.n != 1
+}
+
+fn known(x Item) !bool {
+	if x.n == 2 { fail "two" }
+	return true
+}
+
+test "the condition stops halfway" {
+	b := Box{items: some(5)}
+	why := ""
+	attempt(() => { b.items = filter(b.items, x => 6 / (x.n - 3) != -3) }) catch e { why = e }
+	assert contains(why, "zero") && numbers(b.items) == [0, 1, 2, 3, 4]
+	b.items = filter(b.items, x => {
+		ok := known(x) or return false
+		return ok
+	})
+	assert numbers(b.items) == [0, 1, 3, 4]
+}
+
+// Goes down until the stack is full, which happens at any place of the filter.
+fn deeper(b Box, d int) int {
+	want := len(b.items) - 1
+	b.items = filter(b.items, x => x.n != d % 70)
+	if len(b.items) == want { append(b.items, Item{name: "item number ${d % 70}", n: d % 70}) }
+	return deeper(b, d + 1) * 3 % 97 + want
+}
+
+fn padded(b Box, k int) int {
+	if k > 0 { return padded(b, k - 1) + k }
+	return deeper(b, 0)
+}
+
+test "a stack that ends in the filter" {
+	// In a browser a full stack ends the program.
+	if os_name() == "wasm" { return }
+	many := 70
+	if on_chip() { many = 12 }
+	for n in [5, many] {
+		for k in 0..24 {
+			b := Box{items: some(n)}
+			assert (attempt(() => padded(b, k)) catch e { -1 }) == -1
+			seen := make([]int, 70)
+			for x in b.items {
+				assert x.name == "item number ${x.n}"
+				seen[x.n] += 1
+			}
+			assert all(seen, x => x < 2) && sum(seen) >= n - 1
+			// Only the last one that was put back may stand elsewhere than those before it.
+			breaks := 0
+			for i in 1..len(b.items) { if b.items[i].n < b.items[i - 1].n { breaks += 1 } }
+			assert breaks < 2
+		}
+	}
+}
+
+struct Held { n int  lists [][][][][][][][][][][][][][][][]str }
+struct Holder { items []Held }
+
+fn held(n int) []Held {
+	out := []
+	for i in 0..n { append(out, Held{n: i, lists: [[[[[[[[[[[[[[[["${i}"]]]]]]]]]]]]]]]]}) }
+	return out
+}
+
+fn halved(b Holder) int {
+	b.items = filter(b.items, x => x.n % 2 == 0)
+	return 0
+}
+
+fn stepped(b Holder, k, a int) int {
+	if k > 0 { return stepped(b, k - 1, a + 1) + k }
+	return halved(b)
+}
+
+// At each depth close to the end of the stack the list is the old one or the new one: the elements move only when
+// there is room for all that moving calls, and what goes is freed after the list is shorter.
+test "a stack that ends anywhere in the filter" {
+	if os_name() == "wasm" { return }
+	span := 300
+	// It counts calls, and is slow.
+	if on_chip() || (env("LYCHEE_INTERP") or "") != "" { span = 24 }
+	many := 70
+	if on_chip() { many = 12 }
+	for n in [6, many] {
+		lo := 0
+		hi := 4000000
+		while hi - lo > 1 {
+			m := (lo + hi) / 2
+			b := Holder{items: held(n)}
+			if (attempt(() => stepped(b, m, 0)) catch e { -1 }) == -1 { hi = m } else { lo = m }
+		}
+		old := map(held(n), x => x.n)
+		new := filter(old, k => k % 2 == 0)
+		for m in max(lo - span, 0)..lo + 4 {
+			b := Holder{items: held(n)}
+			attempt(() => stepped(b, m, 0)) catch e { -1 }
+			got := map(b.items, x => x.n)
+			assert got == old || got == new
+		}
+	}
+}
+
+test "on all processors" {
+	boxes := []
+	most := 200
+	if on_chip() { most = 20 }
+	for i in 0..most { append(boxes, Box{items: some(i % 70)}) }
+	kept := parallel_map(boxes, b => {
+		mine := some(len(b.items))
+		mine = filter(mine, x => x.n % 2 == 0)
+		theirs := b.items
+		theirs = filter(theirs, x => x.n % 2 == 0)
+		return len(mine) * 1000 + len(theirs)
+	})
+	for i, k in kept { assert k == (i % 70 + 1) / 2 * 1001 && len(boxes[i].items) == i % 70 }
+}

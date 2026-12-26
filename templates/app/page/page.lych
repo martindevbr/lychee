@@ -16,7 +16,7 @@ fn view(s State, api Notes) Html {
 		<button class='quiet' aria-label=${"Remove ${n.text}"} onclick=${() => app_do(() => api.drop(n.id)?)}>Remove</button></li>"))
 	return html("<form class='bar' onsubmit=${() => add(s, api)}>
 			<input aria-label='New note' placeholder='New note' maxlength='1000' required bind=${s.text}><button>Add</button></form>
-		${when(len(rows) > 0, html("<ul class='rows'>${rows}</ul>")) or html("<p class='card'>Nothing here yet.</p>")}")
+		${app_rows(rows, "Nothing here yet.")}")
 }
 
 fn main() {

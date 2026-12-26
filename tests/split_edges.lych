@@ -1,0 +1,75 @@
+// split by one byte, trim and parse_int (std/prelude_text.lych) at the lengths where their ways change, against the
+// plain way to do the same.
+
+fn plain_split(s str, c byte) []str {
+	out := []
+	from := 0
+	for i in 0..len(s) {
+		if s[i] == c {
+			append(out, s[from..i])
+			from = i + 1
+		}
+	}
+	append(out, s[from..])
+	return out
+}
+
+fn plain_trim(s str) str {
+	a := 0
+	b := len(s)
+	while a < b && is_space(s[a]) { a += 1 }
+	while b > a && is_space(s[b - 1]) { b -= 1 }
+	return s[a..b]
+}
+
+test "split and trim at every length" {
+	long := "  " + repeat("a b", 200) + " \n"
+	assert trim(long) == repeat("a b", 200) && trim("   ") == "" && trim("") == ""
+	before := live_objects()
+	x := 12345
+	for n in 0..140 {
+		for often in [1, 2, 3, 9, 40] {
+			b := make([]byte, n)
+			for i in 0..n {
+				x = (x * 1103515245 + 12345) & 2147483647
+				b[i] = byte((x >> 8) & 255)
+				if (x >> 17) % often == 0 { b[i] = ',' }
+			}
+			s := str(b)
+			parts := split(s, ",")
+			assert parts == plain_split(s, ',') && join(parts, ",") == s
+			// The list is one to go on with.
+			append(parts, "more")
+			assert parts[len(parts) - 1] == "more" && split(s, ",")[0] == parts[0]
+			t := repeat(" \t\n\r"[..x % 5], 1) + s + repeat(" ", (x >> 9) % 9)
+			assert trim(t) == plain_trim(t)
+			assert split(s, ",") == plain_split(s, ',')
+		}
+	}
+	assert live_objects() == before
+}
+
+fn num(s str) int { return parse_int(s) or 7 }
+fn says(s str) str { return error_of(parse_int(s)) or "" }
+
+test "numbers of every length" {
+	v := 0
+	digits := ""
+	for k in 1..19 {
+		v = v * 10 + k % 10
+		digits += str(k % 10)
+		assert num(digits) == v && num("-" + digits) == -v && num("0" + digits) == v
+		for i in 0..k {
+			for bad in ["/", ":", " ", "-", "\xff", "\x00"] {
+				s := digits[..i] + bad + digits[i + 1..]
+				if bad == "-" && i == 0 && k > 1 { continue }
+				assert says(s) == "not a number: '${s}'"
+			}
+		}
+	}
+	assert num("999999999999999999") == 999999999999999999 && num("-999999999999999999") == -999999999999999999
+	assert num("9223372036854775807") == 9223372036854775807 && num("-9223372036854775808") == -9223372036854775807 - 1
+	for s in ["9223372036854775808", "-9223372036854775809", "99999999999999999999"] { assert says(s) == "number out of range: '${s}'" }
+	for s in ["", "-", "+1", "1-"] { assert says(s) == "not a number: '${s}'" }
+	assert num("000000000000000000000012") == 12
+}

@@ -43,12 +43,12 @@ struct Subject {
 
 // Compares the loops of `old` with those of `new`, whose blocks have the same numbers, with others behind
 // them. For each loop "" or what is wrong.
-fn compare(old ir.Func, new ir.Func, loops []Subject) []str {
+fn compare(old, new ir.Func, loops []Subject) []str {
 	return compare_some(old, new, loops, 0, len(loops))
 }
 
 // The same for the loops from number `from` up to `to`.
-fn compare_some(old ir.Func, new ir.Func, loops []Subject, from int, to int) []str {
+fn compare_some(old, new ir.Func, loops []Subject, from, to int) []str {
 	living := living(old)
 	entries := map(loops, l => _entry(old, new, l))
 	out := []
@@ -62,7 +62,7 @@ fn _last(f ir.Func, b int) ir.Inst {
 }
 
 // The block that ways into the loop lead to now, or -1 when they differ.
-fn _entry(old ir.Func, new ir.Func, l Subject) int {
+fn _entry(old, new ir.Func, l Subject) int {
 	found := -1
 	for b in 0..len(old.blocks) {
 		if l.inside[b] { continue }
@@ -111,7 +111,7 @@ struct _Run {
 	runs int
 }
 
-fn _loop(old ir.Func, new ir.Func, l Subject, living Living, entries []int, loops []Subject, entry int) str {
+fn _loop(old, new ir.Func, l Subject, living Living, entries []int, loops []Subject, entry int) str {
 	if entry < 0 { return "its start is not found" }
 	size := 8
 	floats := false
@@ -245,7 +245,7 @@ fn _compared_on(r _Run, s Inputs, m Machine, other_end bool) str {
 }
 
 // The first word that differs, or -1. The bits of a NaN are nobody's business.
-fn _differs(a []byte, b []byte, floats bool) int {
+fn _differs(a, b []byte, floats bool) int {
 	if a == b { return -1 }
 	at := 0
 	while at + 8 <= len(a) {

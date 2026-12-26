@@ -1,0 +1,153 @@
+// Servers whose certificate a person has accepted, for an app with `app allow peers` (docs/ANDROID.md).
+// import "std/peer"
+//
+//   peer_look("https://192.168.0.9:8443", 5000, p => { s.print = p.print })      // show it, and ask the person
+//   peer_ask("https://192.168.0.9:8443/list", s.print, PeerAsk{wait: 5000}, p => { ... p.status, p.body })
+//   peer_open("https://192.168.0.9:8443/", s.print, p => { ... })                // its page, over that of the app
+//
+// The print is the SHA-256 of the certificate. A server that shows another one gets no byte of a request.
+// In a page of the web, and in an app without that line, every answer has the status 0 and says why.
+
+import "std/ui"
+import "std/url"
+
+// `ok` for a status of 200 to 299. Without an answer the status is 0 and `body` says why. `print` is what the server showed, as 64
+// digits, also when it was refused; "" when it did not come to that.
+struct Peer {
+	ok bool
+	status int
+	print str
+	body str
+}
+
+// Without a method it is GET. `wait` is in milliseconds, for the connection and then for each piece of the answer; 0 stands for 20 seconds.
+struct PeerAsk {
+	method str
+	headers map[str]str
+	body str
+	wait int
+}
+
+// Fetches the print of a server's certificate, and sends no request. Whether it is the right one only
+// a person can say, who compares it with what the server shows on its own screen.
+fn peer_look(url str, wait int, f fn(Peer)) {
+	__peer("look", url, "-", wait, [], f)
+}
+
+// Asks a server that shows the certificate with this print. No cookies go along, and an answer that
+// leads elsewhere (status 301 and its like) is given as it is.
+fn peer_ask(url, print str, a PeerAsk, f fn(Peer)) {
+	method := upper(a.method)
+	if method == "" { method = "GET" }
+	head := ""
+	for name, value in a.headers {
+		if name == "" || contains("${name}${value}", "\n") || contains("${name}${value}", "\r") {
+			__peer_no(f, "a header has a name, and no line break")
+			return
+		}
+		head += "\n${name}\n${value}"
+	}
+	if a.body != "" && (method == "GET" || method == "HEAD") {
+		__peer_no(f, "a ${method} has no body")
+		return
+	}
+	__peer("ask", url, print, a.wait, [method, head, a.body], f)
+}
+
+// Shows the page of a server in the place of the app's own, which stays alive under it. Back goes back in it, and from its first page
+// to the app. Its cookies and storage stay until the page of another server, address or print, is opened. Pictures, requests and
+// WebSockets to others are refused, WebRTC and WebTransport are not (docs/modules/peer.md). f hears when it has ended: `body` is
+// "" when the user or peer_close ended it, else the reason, as when the server shows another certificate.
+fn peer_open(url, print str, f fn(Peer)) {
+	u := url_parse(url) or Url{}
+	place := "https://${lower(u.host)}"
+	if u.port > 0 && u.port != 443 { place += ":${u.port}" }
+	__peer("open", url, print, 0, ["${place}/"], f)
+}
+
+// Ends the page that peer_open shows.
+fn peer_close() {
+	if __peer_can() { js_call("prompt", ["lychee:peer", "close;0"]) }
+}
+
+// A print as people write it, with colons, spaces or capitals, in the way that the functions here give it. "" when it is none.
+fn peer_print(text str) str {
+	s := lower(replace(replace(trim(text), ":", ""), " ", ""))
+	if len(s) != 64 || any(bytes(s), c => !contains("0123456789abcdef", chr(c))) { return "" }
+	return s
+}
+
+// Runs f when the user goes back while the page of peer_open is shown, in the place of what happens else. f decides:
+// peer_key("Escape") for the page, or peer_close().
+fn peer_back(f fn()) {
+	id := __ui_page().next
+	__peer_give(id, _ => f())
+	if __peer_can() { js_call("prompt", ["lychee:peer", "back;${id}"]) }
+}
+
+// Presses a key in the page of peer_open: Escape, Enter, Tab, or an arrow such as ArrowUp. Another name does nothing.
+fn peer_key(name str) {
+	keys := {"Escape": 111, "Enter": 66, "Tab": 61, "ArrowUp": 19, "ArrowDown": 20, "ArrowLeft": 21, "ArrowRight": 22}
+	code := keys[name] or 0
+	if code > 0 && __peer_can() { js_call("prompt", ["lychee:peer", "key;${code}"]) }
+}
+
+// Looks for servers in the networks of the phone: the addresses where something answers at this port, such as "192.168.0.9". It
+// tries the 254 that begin as the phone's own does and gives each `wait` milliseconds, 0 for 450; that takes about 3 seconds.
+fn peer_find(port, wait int, f fn([]str)) {
+	if !__peer_can() || port < 1 || port > 65535 {
+		after(0, () => f([]))
+		return
+	}
+	id := __ui_page().next
+	__peer_give(id, p => {
+		delete(__ui_page().calls, id)
+		f(filter(split(p.body, ","), x => x != ""))
+	})
+	if wait <= 0 { wait = 450 }
+	js_call("prompt", ["lychee:peer", "find;${id};${wait};;;${port}"])
+}
+
+fn __peer_can() bool {
+	return js_call("navigator.userAgent.includes", ["/LycheePeers"]) == "true"
+}
+
+// The function of the page that hears the answers of the number `id`, which has to be the next one.
+fn __peer_give(id int, f fn(Peer)) {
+	js_give("lychee.peer${id}", text => {
+		parts := split(text, ";")
+		status := parse_int(parts[0]) or 0
+		f(Peer{ok: status >= 200 && status < 300, status: status, print: parts[1], body: js_call("decodeURIComponent", [parts[2]])})
+		return ""
+	})
+}
+
+fn __peer_no(f fn(Peer), why str) {
+	after(0, () => f(Peer{body: why}))
+}
+
+fn __peer(kind, url, print str, wait int, more []str, f fn(Peer)) {
+	u := url_parse(url) or Url{}
+	if u.scheme != "https" || u.host == "" {
+		__peer_no(f, "not an address with https: ${url}")
+		return
+	}
+	want := peer_print(print)
+	if want == "" && kind != "look" {
+		__peer_no(f, "not the SHA-256 of a certificate: ${print}")
+		return
+	}
+	if !__peer_can() {
+		__peer_no(f, "only an app with `app allow peers` can do this")
+		return
+	}
+	id := __ui_page().next
+	__peer_give(id, p => {
+		delete(__ui_page().calls, id)
+		f(p)
+	})
+	if wait <= 0 { wait = 20000 }
+	order := [kind, "${id}", "${wait}", url, want]
+	append(order, more...)
+	js_call("prompt", ["lychee:peer", join(map(order, x => url_encode(x)), ";")])
+}

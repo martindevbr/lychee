@@ -41,7 +41,7 @@ fn make_temp_dir() !str {
 
 // Copies a file, piece by piece, over one that is there. A new file gets the permissions of the
 // old one. Links are followed on both sides. When it fails, `to` may have a part of the data.
-fn copy_file(from str, to str) ! {
+fn copy_file(from, to str) ! {
 	__name_ok(from)?
 	__name_ok(to)?
 	if __fx != 0 { __outside() }
@@ -49,7 +49,7 @@ fn copy_file(from str, to str) ! {
 }
 
 // With `whole`, a copy that fails half way is removed.
-fn __copy_data(from str, to str, whole bool) ! {
+fn __copy_data(from, to str, whole bool) ! {
 	h := __os_open(from, 0)
 	if h == -1 { fail "cannot open ${from}: ${__os_error()}" }
 	out := __os_copy_into(h, to)
@@ -81,7 +81,7 @@ fn __copy_data(from str, to str, whole bool) ! {
 // Copies what is in a directory, with all below it, into another one, which is made when it is
 // missing; files of the same names there are replaced, others stay. A link is copied as a link,
 // with the words it has. What is new gets the permissions of the old.
-fn copy_dir(from str, to str) ! {
+fn copy_dir(from, to str) ! {
 	__name_ok(from)?
 	__name_ok(to)?
 	if __fx != 0 { __outside() }
@@ -94,8 +94,8 @@ fn copy_dir(from str, to str) ! {
 	}
 	if !__os_dir_there(to) { fail "cannot copy ${from} to ${to}: that is no directory" }
 	for name in names {
-		a := path_join(from, name)
-		b := path_join(to, name)
+		a := __below(from, name)
+		b := __below(to, name)
 		kind := __os_kind(a)
 		there := __os_kind(b)
 		if kind == 2 {
@@ -110,14 +110,46 @@ fn copy_dir(from str, to str) ! {
 	}
 }
 
+// The path of something below a directory that is there. On Windows a part that ends in a dot or a space needs `\\?\`:
+// without it that is the entry beside it whose name has none.
+fn __below(dir, name str) str {
+	if __os_name() != "windows" || !any(split(name, "/"), x => ends_with(x, ".") || ends_with(x, " ")) { return path_join(dir, name) }
+	full := __os_full(dir)
+	if full == "" { return path_join(dir, name) }
+	if !starts_with(full, "\\\\") { full = "\\\\?\\${full}" }
+	return "${full}\\${replace(name, "/", "\\")}"
+}
+
 // The names of all that is in a directory, each directory before what is in it, as paths from it.
-fn __tree(dir str, below str, out []str) ! {
-	at := path_join(dir, below)
+fn __tree(dir, below str, out []str) ! {
+	at := __below(dir, below)
 	names := __os_dir(at) or fail "cannot list ${at}: ${__os_error()}"
 	for n in names {
 		name := path_join(below, n)
 		append(out, name)
-		if __os_kind(path_join(dir, name)) == 2 { __tree(dir, name, out)? }
+		if __os_kind(__below(dir, name)) == 2 { __tree(dir, name, out)? }
+	}
+}
+
+// The files in a directory and in all below it, sorted, as paths from it with `/`: "a.txt", "sub/b.txt". A link to a file
+// is one of them. A link to a directory, which could lead back up, is neither followed nor listed. On Windows a file whose path has a name that ends in a dot or a
+// space opens only with a dir of the form `\\?\C:\dir`.
+fn files_below(dir str) ![]str {
+	__name_ok(dir)?
+	out := []
+	__files(dir, "", out)?
+	sort_strs(out)
+	return out
+}
+
+fn __files(dir, below str, out []str) ! {
+	at := __below(dir, below)
+	names := __os_dir(at) or fail "cannot list ${at}: ${__os_error()}"
+	for n in names {
+		name := path_join(below, n)
+		path := __below(dir, name)
+		kind := __os_kind(path)
+		if kind == 2 { __files(dir, name, out)? } else if kind == 1 || (kind == 3 && __os_exists(path)) { append(out, name) }
 	}
 }
 

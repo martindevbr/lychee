@@ -92,7 +92,7 @@ fn der_number(b []byte) []byte {
 	return der(2, b)
 }
 
-fn rsa_text(p Big, q Big) !str {
+fn rsa_text(p, q Big) !str {
 	n := big_mul(p, q)
 	p1 := big_sub(p, big(1))
 	q1 := big_sub(q, big(1))
@@ -119,8 +119,7 @@ fn new_upload() !str {
 	text := rsa_text(p, q)?
 	key := pem_rsa_key(text)?
 	if k := key {
-		public := der(0x30, joined([rsa_kind(), der(3, joined([raw([0]), der(0x30, joined([der_number(k.n), der_number(k.e)]))]))]))
-		body := certificate_body(with_sha256(), "Android upload", public)
+		body := certificate_body(with_sha256(), "Android upload", rsa_public(k))
 		mark := rsa_sign(k, "sha256", sha256(body))?
 		return "${pem_encode("CERTIFICATE", der(0x30, joined([body, with_sha256(), der(3, joined([raw([0]), mark]))])))}${text}"
 	}
@@ -142,7 +141,7 @@ fn read_upload(text str) !Upload {
 // ---- the signature of a JAR file ----
 
 // One line, which goes on in the next after 70 bytes.
-fn jar_line(name str, value str) str {
+fn jar_line(name, value str) str {
 	left := "${name}: ${value}"
 	out := ""
 	while len(left) > 70 {

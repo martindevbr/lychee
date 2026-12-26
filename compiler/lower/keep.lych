@@ -27,6 +27,10 @@ fn keep(l Lower, e tree.TE, into int) Keep {
 		match root.k {
 			TeField(o, _, _) { next = o }
 			TeIndex(o, _) { next = o }
+			TeOr(a, b, fallible) {
+				if fallible || !_constant(b) { break }
+				next = a
+			}
 			else { break }
 		}
 		root = next
@@ -42,6 +46,15 @@ fn keep(l Lower, e tree.TE, into int) Keep {
 	k.fx.own = l.alone
 	k.call = false
 	return k
+}
+
+// Whether a value needs no reference whatever happens.
+fn _constant(e tree.TE) bool {
+	match e.k {
+		TeStr(_) { return true }
+		TeNone { return true }
+		else { return false }
+	}
 }
 
 fn keep_stmt(k Keep, s tree.TS) {
@@ -81,6 +94,7 @@ fn kept(l Lower, k Keep, e tree.TE) bool {
 				if reach.drops { return false }
 				next = o
 			}
+			TeOr(a, _, _) { next = a }
 			TeLocal(_) { return true }
 			else { return false }
 		}
@@ -139,6 +153,17 @@ fn lend(l Lower, e tree.TE) int {
 			unset(l, name, x, e)
 			return x
 		}
+		TeOr(a, b, _) {
+			r := new_reg(l)
+			mov(l, r, lend(l, a))
+			ok := block_new(l)
+			miss := block_new(l)
+			br(l, ir.CC_NE, ir.reg(r), 0, ok, miss)
+			place(l, miss)
+			mov(l, r, lend(l, b))
+			place(l, ok)
+			return ir.reg(r)
+		}
 		TeIndex(obj, idx) { return note(l, element(l, lend(l, obj), obj, idx, e.ty, e.pos), e.ty) }
 		else { return lw_expr(l, e) }
 	}
@@ -169,7 +194,7 @@ fn captured(l Lower, e tree.TE) ?int {
 }
 
 // The element of list o, the value of obj, without a reference.
-fn element(l Lower, o int, obj tree.TE, idx tree.TE, ty int, pos int) int {
+fn element(l Lower, o int, obj, idx tree.TE, ty, pos int) int {
 	i := lw_expr(l, idx)
 	// The length and the place of the elements of a table are known.
 	n := table_len(obj)

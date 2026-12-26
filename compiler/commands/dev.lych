@@ -102,7 +102,8 @@ fn dev_command(o Args) int {
 		}
 		return dev_wait(o.rest[1], o.json)
 	}
-	if o.chip || (o.linux && os_name() != "linux") || o.arm != load.on_arm() {
+	other := (o.linux && os_name() == "windows") || o.arm != load.on_arm() || o.mac != load.on_mac()
+	if o.chip || (other && !o.wasm) {
 		error("lychee dev runs programs for this system, and those of std/ui in the browser")
 		return 1
 	}
@@ -341,7 +342,7 @@ fn paths_name(path str) str {
 	return replace(replace(replace(name, "/", ""), "\\", ""), ".lych", "")
 }
 
-fn dev_say(d Dev, text str, errors str) {
+fn dev_say(d Dev, text, errors str) {
 	if d.text != text { d.serial += 1 }
 	d.text = text
 	d.errors = errors
@@ -363,7 +364,7 @@ fn dev_start(d Dev, exe str) {
 	d.code = none
 	line := [exe]
 	append(line, d.args...)
-	p := proc_open(line, RunOptions{env: {"LYCHEE_DEV": "${d.dir}|${d.free}", "LYCHEE_HOST": "127.0.0.1"}}) catch e {
+	p := proc_open(line, RunOptions{env: {"LYCHEE_DEV": "${d.dir}|${d.free}", "LYCHEE_HOST": "127.0.0.1", "LYCHEE_TRACE": "1"}}) catch e {
 		dev_say(d, "lychee dev: ${e}\n", "[]")
 		return
 	}
