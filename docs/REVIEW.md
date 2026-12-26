@@ -8,13 +8,13 @@ since 9c9ee338~1: 3 source files, +22 -7
 can reach: nothing new (compiler/lyc.lych)
 tests: 0 new, 1 altered, 0 removed
   altered  "nesting and program size limits"  // tests/regex.lych:465
-ran tests/regex.lych: 42 passed, 0 failed; examples/start/files.lych: 1 passed, 0 failed
-  __rx_only_letters: 43 tests; __rx_parse_alt: 43 tests; __rx_either: 42 tests
-  7 more tests in 3 files reach the change: lychee test --changed 9c9ee338~1
+ran tests/regex.lych: 42 passed, 0 failed; tests/parallel.lych: 2 passed, 0 failed; examples/start/files.lych: 1 passed, 0 failed
+  __rx_only_letters: 45 tests; __rx_parse_alt: 45 tests; __rx_either: 44 tests
+  8 more tests in 4 files reach the change: lychee test --changed 9c9ee338~1
 not looked at: CHANGELOG.md, docs/FILES.md, docs/modules/regex.md
 ```
 
-This is a change of our own library, looked at in 11 seconds. Every changed line ran; what is left for the reader is the altered test. Of another commit it said `_close 225-229: no test calls it`: the new function had a test, and its only call had none.
+This is a change of our own library, looked at in 16 seconds. Every changed line ran; what is left for the reader is the altered test. Of another commit it said `_close 225-229: no test calls it`: the new function had a test, and its only call had none.
 
 It compares the files as they lie here, also those that git does not know yet, with a commit, a tag or a branch. The file with `main` may be left out where it is clear. The repository and its index stay as they are.
 
