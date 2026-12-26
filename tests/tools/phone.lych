@@ -50,14 +50,26 @@ fn screen() str {
 
 fn nodes() []str { return split(screen(), "<node ")[1..] }
 
-// Presses the middle of a node.
-fn press(node str) {
+// The middle of a node.
+fn middle(node str) []str {
 	// bounds="[0,63][1080,210]"
 	at := split(replace(replace(split(split(node, "bounds=\"")[1], "\"")[0], "][", ","), "[", ""), ",")
 	x := ((parse_int(at[0]) or 0) + (parse_int(at[2]) or 0)) / 2
 	y := ((parse_int(at[1]) or 0) + (parse_int(replace(at[3], "]", "")) or 0)) / 2
-	adb(["shell", "input", "tap", str(x), str(y)])
+	return [str(x), str(y)]
+}
+
+fn press(node str) {
+	at := middle(node)
+	adb(["shell", "input", "tap", at[0], at[1]])
 	sleep(2500)
+}
+
+// Presses it for a second.
+fn hold(node str) {
+	at := middle(node)
+	adb(["shell", "input", "swipe", at[0], at[1], at[0], at[1], "1000"])
+	sleep(1500)
 }
 
 fn _called(node str, name str) bool {
