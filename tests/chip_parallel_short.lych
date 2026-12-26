@@ -1,0 +1,81 @@
+// Loops whose turns take more memory or stack than two threads of an ESP32-S3 have at the same time: the result is that of one
+// processor (std/os_chip_parallel.lych). Elsewhere these are loops like others.
+
+fn sum_of(kb int, seed int) int {
+	xs := make([]int, kb * 128)
+	for i in 0..len(xs) { xs[i] = i ^ seed }
+	sum := 0
+	for x in xs { sum += x }
+	return sum
+}
+
+fn deep(n int) int {
+	if n == 0 { return 0 }
+	return deep(n - 1) + (n ^ 3)
+}
+
+test "turns that take much memory" {
+	want := 0
+	for i in 0..12 { want += sum_of(180, i) }
+	for _ in 0..3 {
+		got := 0
+		out := make([]str, 12)
+		at := make([]int, 12)
+		parallel for i in 0..12 {
+			n := sum_of(180, i)
+			got += n
+			at[i] = n
+			out[i] = "turn ${i}"
+		}
+		assert got == want
+		for i in 0..12 { assert at[i] == sum_of(180, i) && out[i] == "turn ${i}" }
+	}
+}
+
+test "turns that take much stack" {
+	want := deep(1500)
+	bad := 0
+	parallel for i in 0..40 {
+		if deep(1500) != want { bad += 1 }
+	}
+	assert bad == 0
+}
+
+test "turns that change their own numbers" {
+	xs := make([]int, 12)
+	for r in 0..3 {
+		parallel for i in 0..12 { xs[i] = xs[i] * 2 + sum_of(180, i) % 1000 }
+	}
+	for i in 0..12 {
+		n := 0
+		for _ in 0..3 { n = n * 2 + sum_of(180, i) % 1000 }
+		assert xs[i] == n
+	}
+}
+
+fn first(at int) !int {
+	parallel for i in 0..12 {
+		if sum_of(180, i) < 0 { fail "never" }
+		if i == at { fail "turn ${i}" }
+	}
+	return 0
+}
+
+test "the first error" {
+	for at in 0..12 { assert error_of(first(at)) == "turn ${at}" }
+}
+
+fn failing(xs []int, names []str) int {
+	sum := 0
+	parallel for i in 0..40 { sum += xs[i] + len(names[i % 3]) }
+	return sum
+}
+
+test "a failed loop lets go of the lists that it read" {
+	xs := make([]int, 20)
+	names := make([]str, 200)
+	for i in 0..200 { names[i] = "name ${i}" }
+	before := live_objects()
+	for _ in 0..60 { assert (attempt(() => failing(xs, names[..])) catch e { -1 }) == -1 }
+	assert live_objects() < before + 300
+}

@@ -79,6 +79,7 @@ fn _block(s Spots, b syntax.Block, names []str) {
 				_expr(s, e, names)
 				for a in arms { _block(s, a.body, _with(names, a.binds)) }
 			}
+			StDefer(b, _, _) { _block(s, b, names) }
 			StReturn(e) {
 				if v := e { _expr(s, v, names) }
 			}

@@ -256,7 +256,7 @@ fn generic_call(c Ck, gname str, us []U, args []tree.TE, deferred []bool, pos in
 	gp := c.g_ptys[gname]
 	gr := c.g_ret[gname]
 	name := plain(gname)
-	if g.fallible && !fok { error(c, pos, "E020", "the error of '${name}' is not handled", "add `?` to pass it up, `or default` for a fallback value, or `catch e { ... }`: `${name}(...)?`") }
+	if g.fallible && !fok { error(c, pos, "E020", "the error of '${name}' is not handled", unhandled(c, name)) }
 	if len(us) != len(gp) {
 		ps := []
 		for k, p in g.params { append(ps, "${p} ${show(c, gp[k])}") }

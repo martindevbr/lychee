@@ -1,0 +1,134 @@
+// An app as an Android App Bundle (.aab), the form that Google Play takes, which makes the APKs of it.
+//
+// It holds what an APK holds, in other places, and the manifest, the resources and the XML files in
+// another form: Protocol Buffers with the numbers of Resources.proto and config.proto of Google's
+// aapt2 and bundletool. For Android a field is its number and the bytes; nothing else is needed here.
+
+import "std/hash"
+
+// ---- Protocol Buffers ----
+
+// A number in a field.
+fn pb_int(field int, v int) []byte {
+	out := []
+	uleb(out, field << 3)
+	uleb(out, v)
+	return out
+}
+
+// Bytes in a field: a text, or a message made of fields.
+fn pb(field int, body []byte) []byte {
+	out := []
+	uleb(out, (field << 3) | 2)
+	uleb(out, len(body))
+	append(out, body...)
+	return out
+}
+
+fn pb_text(field int, text str) []byte {
+	return pb(field, bytes(text))
+}
+
+// ---- values ----
+
+fn is_xml(path str) bool {
+	return ends_with(path, ".xml")
+}
+
+// An Item. `as_file` when a text is the path of a file of the app.
+fn pb_item(a Attr, as_file bool) []byte {
+	if a.kind == REFERENCE { return pb(1, pb_int(2, a.value)) }
+	if a.kind == TEXT && as_file {
+		kind := 1
+		if is_xml(a.text) { kind = 3 }
+		return pb(5, joined([pb_text(1, a.text), pb_int(2, kind)]))
+	}
+	if a.kind == TEXT { return pb(2, pb_text(1, a.text)) }
+	fields := {str(NUMBER): 6, str(FLAGS): 7, str(YES_NO): 8, str(COLOR): 9, str(FRACTION): 14}
+	v := a.value
+	if a.kind == YES_NO { v = v & 1 }
+	return pb(7, pb_int(fields[str(a.kind)], v))
+}
+
+fn pb_attr(a Attr) []byte {
+	out := []
+	if a.id != 0 { append(out, pb_text(1, SPACE)...) }
+	append(out, pb_text(2, a.name)...)
+	if a.kind == TEXT { append(out, pb_text(3, a.text)...) }
+	if a.id != 0 { append(out, pb_int(5, a.id)...) }
+	if a.kind != TEXT { append(out, pb(6, pb_item(a, false))...) }
+	return out
+}
+
+fn pb_tag(t Tag, first bool) []byte {
+	out := []
+	if first { append(out, pb(1, joined([pb_text(1, "android"), pb_text(2, SPACE)]))...) }
+	append(out, pb_text(3, t.name)...)
+	for a in t.attrs { append(out, pb(4, pb_attr(a))...) }
+	for x in t.inside { append(out, pb(5, pb_tag(x, false))...) }
+	return pb(1, out)
+}
+
+// A manifest or another XML file.
+fn pb_xml(root Tag) []byte {
+	return pb_tag(root, true)
+}
+
+fn pb_config(v Variant) []byte {
+	out := []
+	if v.night { append(out, pb_int(17, 1)...) }
+	if v.density > 0 { append(out, pb_int(18, v.density)...) }
+	if v.version > 0 { append(out, pb_int(24, v.version)...) }
+	return out
+}
+
+fn pb_value(v Variant) []byte {
+	if v.parent == 0 { return pb(4, pb_item(v.value, true)) }
+	style := pb(1, pb_int(2, v.parent))
+	for a in v.over { append(style, pb(3, joined([pb(3, pb_int(2, a.id)), pb(4, pb_item(a, false))]))...) }
+	return pb(5, pb(2, style))
+}
+
+// The table of resources.
+fn pb_resources(id str, kinds []Kind) []byte {
+	pack := joined([pb(1, pb_int(1, 0x7F)), pb_text(2, id)])
+	for k, kind in kinds {
+		body := joined([pb(1, pb_int(1, k + 1)), pb_text(2, kind.name)])
+		for i, r in kind.all {
+			entry := joined([pb(1, pb_int(1, i)), pb_text(2, r.name)])
+			for v in r.variants { append(entry, pb(6, joined([pb(1, pb_config(v)), pb(2, pb_value(v))]))...) }
+			append(body, pb(3, entry)...)
+		}
+		append(pack, pb(3, body)...)
+	}
+	return pb(2, pack)
+}
+
+// What bundletool shall do: one APK for all phones, because there is nothing to leave out for some.
+fn pb_bundle() []byte {
+	splits := []
+	for dimension in [1, 2, 3] { append(splits, pb(1, joined([pb_int(1, dimension), pb_int(2, 1)]))...) }
+	return joined([pb(1, pb_text(2, "1.18.0")), pb(2, pb(1, splits))])
+}
+
+// ---- all together ----
+
+// The bytes of the signed bundle, for the same app as apk().
+fn aab(a App, files map[str]str, icon str, u Upload) ![]byte {
+	image := icon
+	if image == "" { image = picture() }
+	entries := [
+		Entry{name: "BundleConfig.pb", data: str(pb_bundle())},
+		Entry{name: "base/manifest/AndroidManifest.xml", data: str(pb_xml(manifest(a)?))},
+		Entry{name: "base/dex/classes.dex", data: str(dex(shell(types(keys(files)), a.server, a.notes)))},
+		Entry{name: "base/resources.pb", data: str(pb_resources(a.id, looks(a)))},
+		Entry{name: "base/res/icon.png", data: image},
+		Entry{name: "base/res/icon.xml", data: str(pb_xml(layers()))},
+		Entry{name: "base/assets/page/${OLD_PAGE}", data: old_page(a)},
+	]
+	for n in packed(files) { append(entries, Entry{name: "base/assets/page/${n}", data: files[n]}) }
+	marks := jar_marks(entries, u)?
+	append(marks, entries...)
+	z := archive(marks)
+	return joined([z.files, z.list, ending(z, len(z.files))])
+}

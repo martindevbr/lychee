@@ -275,6 +275,14 @@ fn intrinsic(l Lower, id int, args []tree.TE, pos int) int {
 		f := l.cx.index["__os_spawn"] or return 0
 		return int(l.cx.live[f])
 	}
+	if id == LI_HANDS || id == LI_SPAWNS || id == LI_HELPS || id == LI_LOOPS {
+		name := "__par_set"
+		if id == LI_SPAWNS { name = "__spawn" }
+		if id == LI_HELPS { name = "__par_worker" }
+		if id == LI_LOOPS { name = "__par_run" }
+		f := l.cx.index[name] or return 0
+		return int(l.cx.live[f])
+	}
 	if id == LI_THREADS {
 		f := l.cx.index["__os_thread"] or return 0
 		return int(l.cx.live[f])

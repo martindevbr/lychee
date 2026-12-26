@@ -45,6 +45,7 @@ fn walk[C](c C, body []TS, on_s fn(C, TS), on_e fn(C, TE)) {
 				for a in arms { walk(c, a.body, on_s, on_e) }
 				walk(c, els, on_s, on_e)
 			}
+			TsDefer(b, _) { walk(c, b, on_s, on_e) }
 			TsBreak { }
 			TsContinue { }
 		}
@@ -98,6 +99,22 @@ fn walk_expr[C](c C, e TE, on_s fn(C, TS), on_e fn(C, TE)) {
 		TeLeave(s) { walk(c, [s], on_s, on_e) }
 		else { }
 	}
+}
+
+struct _Defers { found bool }
+
+fn _defers_stmt(w _Defers, s TS) {
+	match s.k {
+		TsDefer(_, _) { w.found = true }
+		else { }
+	}
+}
+
+// Whether a body has a `defer` in it.
+fn defers(body []TS) bool {
+	w := _Defers{}
+	walk(w, body, _defers_stmt, (c, e) => { })
+	return w.found
 }
 
 // The slot of a local, or -1 for any other expression.

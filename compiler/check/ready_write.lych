@@ -500,6 +500,11 @@ fn rw_put_stmt(w Writer, s tree.TS) {
 			rw_tag(w, RD_FAIL, s.pos)
 			rw_put(w, x)
 		}
+		TsDefer(b, only_error) {
+			rw_tag(w, RD_DEFER, s.pos)
+			rw_put_block(w, b)
+			rw_yes(w, only_error)
+		}
 		TsBreak { rw_tag(w, RD_BREAK, s.pos) }
 		TsContinue { rw_tag(w, RD_CONTINUE, s.pos) }
 		TsExpr(x) {

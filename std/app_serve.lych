@@ -209,7 +209,9 @@ fn __app_door(req Request, d __AppDoor) !Response {
 		who := __app_session(d.db, c) or return web_text(c, 401, "sign in first")
 		return ws_accept(req, __app_talk, __AppTalk{who: who, jobs: d.jobs, shape: d.shape})
 	}
-	return web_text(c, 404, "not found")
+	// Without a session: in the app for a phone nothing of the page comes from here, and the cookie of a picture that is
+	// not there would take the place of the one that belongs to the token of /app/me.
+	return Response{status: 404, type: "text/plain; charset=utf-8", body: "not found"}
 }
 
 struct __AppTalk { who __AppSession  jobs chan __AppJob  shape str }

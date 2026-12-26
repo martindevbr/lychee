@@ -67,6 +67,7 @@ const RD_BREAK = 10
 const RD_CONTINUE = 11
 const RD_EXPR = 12
 const RD_MATCH = 13
+const RD_DEFER = 14
 
 // Beside the kind of a node: it stands where the one before it stands; its type is written, since it is not
 // the one that rd_usual gives.
@@ -429,6 +430,10 @@ fn rd_statement(c Ck, r Ready, kind int) tree.Tsk {
 	if kind == RD_FAIL { return tree.TsFail(rd_expr(c, r)) }
 	if kind == RD_BREAK { return tree.TsBreak }
 	if kind == RD_CONTINUE { return tree.TsContinue }
+	if kind == RD_DEFER {
+		b := rd_block(c, r)
+		return tree.TsDefer(b, rd_num(r) == 1)
+	}
 	assert kind == RD_MATCH
 	x := rd_expr(c, r)
 	arms := []

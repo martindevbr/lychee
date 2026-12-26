@@ -1,0 +1,441 @@
+// `defer` and `errdefer`: every way out of a block, in which order, with which values, and that
+// nothing is freed twice or kept.
+
+struct Log { out []str }
+
+struct Box { name str  items []str }
+
+enum Shape { Circle(int), Named(str, []str), Dot }
+
+fn note(l Log, s str) { append(l.out, s) }
+
+fn said(l Log) str {
+	r := join(l.out, " ")
+	l.out = []
+	return r
+}
+
+fn may(l Log, s str, fails bool) !str {
+	note(l, s)
+	if fails { fail "no ${s}" }
+	return s + "!"
+}
+
+fn ways(l Log, how str) !str {
+	defer note(l, "a")
+	errdefer note(l, "undo")
+	if how == "early" { return "early" }
+	defer {
+		note(l, "b")
+		note(l, how)
+	}
+	if how == "fail" { fail "failed" }
+	x := may(l, "x", how == "try")?
+	if how == "late" { return x + how }
+	defer note(l, "c")
+	y := [x, may(l, "y", how == "middle")?]
+	return join(y, ",")
+}
+
+test "return, fail, ? and the end, last one first" {
+	l := Log{}
+	assert ways(l, "early")? == "early"
+	assert said(l) == "a"
+	assert error_of(ways(l, "fail")) == "failed"
+	assert said(l) == "b fail undo a"
+	assert error_of(ways(l, "try")) == "no x"
+	assert said(l) == "x b try undo a"
+	assert ways(l, "late")? == "x!late"
+	assert said(l) == "x b late a"
+	assert error_of(ways(l, "middle")) == "no y"
+	assert said(l) == "x y c b middle undo a"
+	assert ways(l, "all")? == "x!,y!"
+	assert said(l) == "x y c b all a"
+}
+
+fn plain(l Log, stop bool) {
+	defer note(l, "end")
+	if stop { return }
+	note(l, "body")
+}
+
+test "a function without a result" {
+	l := Log{}
+	plain(l, true)
+	assert said(l) == "end"
+	plain(l, false)
+	assert said(l) == "body end"
+}
+
+// The result is there before the deferred statements run.
+fn count(b Box) int {
+	defer append(b.items, "z")
+	return len(b.items)
+}
+
+fn whole(b Box) Box {
+	defer { b.name += "2" }
+	return b
+}
+
+fn list() []str {
+	xs := ["a"]
+	defer append(xs, "later")
+	return xs
+}
+
+fn number() int {
+	n := 1
+	defer { n = 7 }
+	return n
+}
+
+fn text() str {
+	t := "old" + str(1)
+	defer { t = "new" + str(2) }
+	return t
+}
+
+test "the result is computed first" {
+	b := Box{name: "b"}
+	assert count(b) == 0 && count(b) == 1 && len(b.items) == 2
+	// A list is shared, as everywhere.
+	assert list() == ["a", "later"]
+	assert number() == 1
+	assert text() == "old1"
+	assert whole(b).name == "b2"
+}
+
+fn rounds(l Log, n int) int {
+	sum := 0
+	for i in 0..n {
+		defer note(l, "d${i}")
+		if i == 1 { continue }
+		if i == 3 { break }
+		defer {
+			note(l, "e${i}")
+			for k in 0..3 {
+				if k == 1 { continue }
+				if k == 2 { break }
+				note(l, "k${k}")
+			}
+		}
+		sum += i
+		if i == 4 { return -1 }
+	}
+	return sum
+}
+
+test "every round of a loop" {
+	l := Log{}
+	assert rounds(l, 9) == 2
+	assert said(l) == "e0 k0 d0 d1 e2 k0 d2 d3"
+}
+
+fn while_loop(l Log) {
+	i := 0
+	while i < 5 {
+		i += 1
+		s := "w" + str(i)
+		defer note(l, s)
+		if i == 2 { continue }
+		if i == 4 { break }
+		note(l, ".")
+	}
+	for x in ["p", "q"] {
+		defer note(l, x + x)
+		note(l, x)
+	}
+	m := {"k": 1}
+	for k, v in m { defer note(l, "${k}${v}") }
+	for part in split("1,2", ",") { defer note(l, part) }
+}
+
+test "while, lists, maps and pieces" {
+	l := Log{}
+	while_loop(l)
+	assert said(l) == ". w1 w2 . w3 w4 p pp q qq k1 1 2"
+}
+
+fn shapes(l Log, s Shape) !int {
+	defer note(l, "out")
+	match s {
+		Circle(r) {
+			defer note(l, "circle ${r}")
+			if r == 0 { fail "zero" }
+			if r == 1 { return 1 }
+			note(l, "big")
+		}
+		Named(n, xs) {
+			defer note(l, "${n} ${len(xs)}")
+			append(xs, n)
+			return len(xs)
+		}
+		Dot { defer note(l, "dot") }
+	}
+	return 0
+}
+
+fn maybe(l Log, m map[str][]str, k str) int {
+	if xs := m[k] {
+		defer note(l, join(xs, "+"))
+		append(xs, "z")
+		if len(xs) > 2 { return len(xs) }
+	} else {
+		defer note(l, "none")
+	}
+	note(l, "on")
+	return 0
+}
+
+test "in match and if :=" {
+	l := Log{}
+	assert error_of(shapes(l, Circle(0))) == "zero"
+	assert shapes(l, Circle(1))? == 1
+	assert shapes(l, Circle(2))? == 0
+	assert said(l) == "circle 0 out circle 1 out big circle 2 out"
+	assert shapes(l, Named("n" + str(1), ["a"]))? == 2
+	assert shapes(l, Dot)? == 0
+	assert said(l) == "n1 2 out dot out"
+	m := {"one": ["a"], "two": ["a", "b"]}
+	assert maybe(l, m, "one") == 0 && maybe(l, m, "two") == 3 && maybe(l, m, "x") == 0
+	assert said(l) == "a+z on a+b+z none on"
+}
+
+fn caught(l Log, fails bool) str {
+	defer note(l, "end")
+	r := may(l, "m", fails) catch e {
+		defer note(l, "handled ${e}")
+		note(l, "in")
+		"instead " + e
+	}
+	s := r + (may(l, "n", fails) or return "left")
+	return s
+}
+
+test "in the block of a catch, and or return" {
+	l := Log{}
+	assert caught(l, false) == "m!n!"
+	assert said(l) == "m n end"
+	assert caught(l, true) == "left"
+	assert said(l) == "m in handled no m n end"
+}
+
+fn first[T](l Log, xs []T, bad bool) !T {
+	defer note(l, "had ${xs[0]}")
+	errdefer { note(l, "bad ${len(xs)}") }
+	if bad { fail "bad" }
+	return xs[0]
+}
+
+fn literals(l Log) int {
+	name := "cap" + str(1)
+	f := (n int) => {
+		defer note(l, "${name} ${n}")
+		return n * 2
+	}
+	defer {
+		g := (x int) => { note(l, "${name}-${x}") }
+		g(1)
+		g(2)
+	}
+	return f(2) + f(3)
+}
+
+test "generic functions and function literals" {
+	l := Log{}
+	assert first(l, [4, 5], false)? == 4
+	assert error_of(first(l, ["s"], true)) == "bad"
+	assert said(l) == "had 4 bad 1 had s"
+	assert literals(l) == 10
+	assert said(l) == "cap1 2 cap1 3 cap1-1 cap1-2"
+}
+
+// A long body stands once, whatever the ways out.
+fn long(l Log, how int) !str {
+	mine := ["m" + str(how)]
+	for i in 0..3 {
+		own := "o" + str(i)
+		defer {
+			note(l, own + "(")
+			for m in mine { note(l, m) }
+			if how > 3 { note(l, "many") } else { note(l, "few") }
+			note(l, ")")
+		}
+		errdefer {
+			note(l, "<" + own)
+			for m in mine { note(l, m + m) }
+			note(l, str(how) + own + ">")
+		}
+		late := [own, own]
+		if how == i { return join(late, "") }
+		if how == i + 10 { break }
+		if how == i + 20 { fail "long ${own}" }
+		may(l, "t", how == i + 30)?
+		if i == 0 { continue }
+		append(late, "x")
+	}
+	return join(mine, "")
+}
+
+test "long bodies" {
+	l := Log{}
+	assert long(l, 0)? == "o0o0"
+	assert said(l) == "o0( m0 few )"
+	assert long(l, 11)? == "m11"
+	assert said(l) == "t o0( m11 many ) o1( m11 many )"
+	assert error_of(long(l, 20)) == "long o0"
+	assert said(l) == "<o0 m20m20 20o0> o0( m20 many )"
+	assert error_of(long(l, 31)) == "no t"
+	assert said(l) == "t o0( m31 many ) t <o1 m31m31 31o1> o1( m31 many )"
+	assert long(l, 99)? == "m99"
+	assert said(l) == "t o0( m99 many ) t o1( m99 many ) t o2( m99 many )"
+}
+
+fn fields(l Log, b Box) {
+	defer note(l, b.name)
+	b.name = "changed" + b.name
+}
+
+fn nested(l Log) {
+	defer {
+		defer note(l, "inner")
+		note(l, "outer")
+	}
+	defer may(l, "f", true) catch e { note(l, e) }
+	defer may(l, "g", true) or ""
+}
+
+test "fields at the end, blocks in blocks, errors handled in it" {
+	l := Log{}
+	fields(l, Box{name: "n"})
+	assert said(l) == "changedn"
+	nested(l)
+	assert said(l) == "g f no f outer inner"
+}
+
+fn hold(l Log, s str) str {
+	defer note(l, s)
+	parts := ["<", s, may(l, "h", len(s) > 1) or return "short", ">"]
+	return join(parts, "")
+}
+
+test "values that wait while the block is left" {
+	l := Log{}
+	assert hold(l, "a") == "<ah!>"
+	assert hold(l, "ab") == "short"
+	assert said(l) == "h a h ab"
+}
+
+fn stops(l Log, xs []int) int {
+	defer note(l, "never")
+	return xs[3]
+}
+
+test "not after a runtime error" {
+	l := Log{}
+	e := attempt(() => str(stops(l, [1]))) catch e { "caught" }
+	assert e == "caught" && said(l) == ""
+}
+
+struct Ring { n int  next ?Ring }
+
+// Only the deferred statement closes the ring.
+fn ring() Ring {
+	a := Ring{n: 1}
+	b := Ring{n: 2, next: a}
+	defer { a.next = b }
+	return a
+}
+
+fn turn_ring() int {
+	r := ring()
+	if b := r.next { return b.n }
+	return 0
+}
+
+test "a ring closed at the end is found" {
+	turn_ring()
+	before := live_objects()
+	for _ in 0..50000 { assert turn_ring() == 2 }
+	assert live_objects() - before < 40000
+}
+
+// The name stays free.
+test "a variable named defer" {
+	defer := 2
+	defer += 1
+	assert defer == 3
+}
+
+// The end passes by the second one, which holds more than the first.
+fn unlucky(l Log, n int) ! {
+	defer note(l, "closed")
+	name := "file" + str(n)
+	errdefer {
+		note(l, name)
+		for i in 0..2 { note(l, "${name}.${i}") }
+		if n > 7 { note(l, "very many") }
+	}
+	may(l, name, n > 5)?
+	note(l, "done")
+}
+
+test "a long errdefer that the end of the block passes by" {
+	l := Log{}
+	assert error_of(unlucky(l, 3)) == none && l.out == ["file3", "done", "closed"]
+	l.out = []
+	assert error_of(unlucky(l, 9)) != none && l.out == ["file9", "file9", "file9.0", "file9.1", "very many", "closed"]
+}
+
+// Texts that grow in place: one handed over by the caller, one in a field that the deferred block makes longer.
+struct Page {
+	text str
+	marks int
+}
+
+fn grow(p Page, out str, n int) str {
+	defer { p.text += "<${n}>" }
+	if n == 0 { return out + "." }
+	out += "${n},"
+	p.text += out
+	if n == 2 { return out + "two" }
+	out = grow(p, out, n - 1)
+	return out
+}
+
+fn page(p Page) str {
+	defer { p.marks += len(p.text) }
+	p.text += "a" + str(p.marks)
+	out := p.text
+	out = grow(p, out, 1)
+	out = grow(p, out, 3)
+	return p.text
+}
+
+test "a text that grows and a defer" {
+	p := Page{}
+	assert page(p) == "a0a01,<0><1>a01,.3,a01,.3,2,<2><3>"
+	assert p.marks == 34 && p.text == "a0a01,<0><1>a01,.3,a01,.3,2,<2><3>"
+}
+
+test "nothing is kept or freed twice" {
+	l := Log{}
+	turn := () => {
+		for how in 0..40 { long(l, how) or "" }
+		for how in ["early", "fail", "try", "late", "middle", "all"] { ways(l, how) or "" }
+		caught(l, true)
+		caught(l, false)
+		literals(l)
+		while_loop(l)
+		hold(l, "ab")
+		shapes(l, Named("n" + str(1), ["a"])) or 0
+		text()
+		l.out = []
+		page(Page{})
+	}
+	turn()
+	before := live_objects()
+	for _ in 0..20 { turn() }
+	assert live_objects() == before
+}

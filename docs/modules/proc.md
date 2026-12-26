@@ -82,4 +82,5 @@ unlock_file(lock)                     the end of the program does it too
 
 - A lock holds between programs and between threads, for those that ask for it. Windows and WSL do not see each other's.
 - `replace_file` writes a new file beside the old one and gives it its name, so it needs the right to make files there. The permissions stay on Linux; on Windows the file gets those of its directory. A link still points to the file, which has the new contents. On Windows it waits up to 2 seconds for programs that have the old one open without sharing it.
+- `create_file` writes a new file beside, `.new-...`, and gives it the name only when nobody has it. The file is its user's alone on Linux; on Windows it has the permissions of its directory. When the program is killed on the way, the new file may stay, with all the data in it: the next `create_file` that makes this file removes it, and it reads the directory for that. In WebAssembly the look and the move are two steps, so two programs at once are not kept apart.
 - `read_file` reads the files of `/proc`, which say that they are empty.
