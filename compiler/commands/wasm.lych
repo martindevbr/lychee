@@ -2,6 +2,7 @@
 
 import "std/encoding"
 import "std/fs"
+import "std/proc"
 import "../ir"
 import "../load"
 import "../lower"
@@ -125,8 +126,8 @@ fn run_wasm(bytes []byte, args []str) !int {
 	write_wasm(bytes, "${base}.wasm")?
 	line := ["node", "--stack-size=3900", "${base}.js"]
 	append(line, args...)
-	r := run(line, RunOptions{shared: true}) catch e { fail "${e}; a WebAssembly program runs in node" }
+	code := proc_run(line, RunOptions{}) catch e { fail "${e}; a WebAssembly program runs in node" }
 	delete_file("${base}.wasm") catch e { }
 	delete_file("${base}.js") catch e { }
-	return r.code
+	return code
 }

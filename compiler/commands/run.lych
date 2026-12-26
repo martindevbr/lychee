@@ -2,6 +2,7 @@
 // temporary one
 
 import "std/fs"
+import "std/proc"
 import "../load"
 import "../paths"
 
@@ -146,16 +147,26 @@ fn run_exe(bytes []byte, args []str, linux bool, vars map[str]str, source str, l
 	if linux && here { line = ["wsl.exe", "-d", env("LYCHEE_WSL_DISTRO") or "parrot", "--exec", wsl_path(exe)] }
 	append(line, args...)
 	code := 1
-	r := run(line, RunOptions{env: vars, shared: true, timeout: limit}) catch e {
-		error(e)
-		RunResult{code: 1}
+	if limit > 0 {
+		r := run(line, RunOptions{env: vars, shared: true, timeout: limit}) catch e {
+			error(e)
+			RunResult{code: 1}
+		}
+		code = r.code
+	} else {
+		// The program ends with this one, whoever ends it: a server would keep its port.
+		code = proc_run(line, RunOptions{env: vars}) catch e {
+			error(e)
+			1
+		}
 	}
-	code = r.code
 	// The system ends a program that lacks a DLL, or a function of one, without a word.
-	if here && !linux && r.code & 0xFFFFFFFF == 0xC0000135 { error("this program needs a DLL that is not on this computer: see the names after `extern`") }
-	if here && !linux && r.code & 0xFFFFFFFF == 0xC0000139 { error("a DLL that this program calls has no function of that name: see the names after `extern`") }
-	// A program that a signal ended has no exit code of its own.
-	if !here && code < 0 { code = 1 }
+	if here && !linux && code & 0xFFFFFFFF == 0xC0000135 { error("this program needs a DLL that is not on this computer: see the names after `extern`") }
+	if here && !linux && code & 0xFFFFFFFF == 0xC0000139 { error("a DLL that this program calls has no function of that name: see the names after `extern`") }
+	// A program that a signal ended has no exit code of its own. After one that asks for the end it is that of a shell.
+	if !here && code < 0 {
+		if contains([-1, -2, -15], code) { code = 128 - code } else { code = 1 }
+	}
 	if exe != kept { delete_file(exe) catch e { } }
 	return code
 }

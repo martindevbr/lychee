@@ -169,6 +169,11 @@ fn or_one(c Ck, e tree.TE, dflt, node U) tree.TE {
 		if tree.tt_is_opt(tt, t) { c.expect = tt.a[t] }
 	}
 	d := ck_expr(c, dflt)
+	// `x or none` is x when that may be none already: one form for optionals and for calls that fail.
+	if d.ty == tree.TY_NONE && t != tree.TY_ERR && !is_fallible_call(c, e) && !is_dyn(c, t) {
+		if tree.tt_is_opt(tt, t) && !is_lookup(e) { return e }
+		if !tree.tt_is_opt(tt, t) { if v := found_in(c, e, t) { return v } }
+	}
 	if d.ty == tree.TY_BOOL && t != tree.TY_BOOL && t != tree.TY_ERR && !(tree.tt_is_opt(tt, t) && tt.a[t] == tree.TY_BOOL) && is_condition(dflt) {
 		error(c, pos, "E012", "`or` takes all of the condition after it as its default", or_repair(node, dflt))
 		return ck_bad(pos)
