@@ -320,18 +320,19 @@ b1:  ; depth 1
     v8 = load [v3 + 8]
     v9 = load ref [v8 + v2*8]
     v4 = v9
-    v10 = call __map_val(v3, v2)
-    v5 = v10
-    v11 = set(eq) v1, 0
-    if v11 Ne 0 then b3 else b2
+    v10 = static 0
+    v11 = call __map_val_in(v0, v4, v10, v3, v2)
+    v5 = v11
+    v12 = set(eq) v1, 0
+    if v12 Ne 0 then b3 else b2
 b2:  ; depth 1
     if v5 Gt 1 then b3 else b4
 b3:  ; depth 1
-    v12 = v4
-    retain v12
-    v13 = v1
-    v1 = v12
-    release? v13
+    v13 = v4
+    retain v13
+    v14 = v1
+    v1 = v13
+    release? v14
     jmp b4
 b4:  ; depth 1
     jmp b5

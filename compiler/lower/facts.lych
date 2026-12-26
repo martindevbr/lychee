@@ -278,6 +278,8 @@ struct Slots {
 	// uses that hand the list on, minus those that do not (see alone_slots)
 	shared []int
 	sign int
+	// deferred statements run after a `return`, which then allows nothing
+	defers bool
 }
 
 // True when the value given to a slot is a list that the slot then owns.
@@ -339,6 +341,7 @@ fn alone_stmt(w Slots, s tree.TS) {
 		TsForEach(_, _, coll, _, _) { allow(w, coll) }
 		TsReturn(r) {
 			// Takes back all that the walk counts inside the returned expression.
+			if w.defers { return }
 			if e := r {
 				w.sign = -w.sign
 				tree.walk_expr(w, e, alone_stmt, alone_expr)
@@ -379,6 +382,7 @@ fn alone_expr(w Slots, e tree.TE) {
 // takes 1 back.
 fn alone_slots(cx Cx, f tree.TFunc, alone []bool) []bool {
 	w := Slots{cx: cx, state: [], shared: make([]int, len(alone)), sign: 1}
+	if contains(alone, true) { w.defers = tree.defers(f.body) }
 	tree.walk(w, f.body, alone_stmt, alone_expr)
 	for k, n in w.shared {
 		if n != 0 { alone[k] = false }

@@ -70,6 +70,8 @@ enum Usk {
 	UsExpr(U)
 	// subject, arms, whether an else arm exists, the body of the last else arm
 	UsMatch(U, []UArm, bool, []US)
+	// whether only an error runs it
+	UsDefer([]US, bool)
 }
 
 // A further variant of an arm, with the places of its names.
@@ -362,6 +364,7 @@ fn cv_stmt(cv Conv, s syntax.Stmt) US {
 			}
 		}
 		StFail(e) { k = UsFail(cv_expr(cv, e)) }
+		StDefer(b, only_error, braces) { k = UsDefer(cv_block(cv, b), only_error) }
 		StBreak { k = UsBreak }
 		StContinue { k = UsContinue }
 		StAssert(e) { k = UsAssert(cv_expr(cv, e)) }

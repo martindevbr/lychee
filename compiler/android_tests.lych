@@ -90,11 +90,13 @@ test "the settings of lychee.mod" {
 	m := load.parse_manifest("name x\nversion 1.2.3\napp id br.com.x.notes\napp name My  notes\napp allow internet\napp color #102030\n")?
 	assert load.parse_manifest(load.write_manifest(m))? == m
 	a := android.settings("notes", m.version, m.app)?
-	assert a.id == "br.com.x.notes" && a.label == "My notes" && a.internet && a.color == 0x102030
+	assert a.id == "br.com.x.notes" && a.label == "My notes" && a.internet && a.color == 0x102030 && a.night == -1
+	both := android.settings("x", "", ["color #ffffff #101010"])?
+	assert both.color == 0xFFFFFF && both.night == 0x101010
 	assert android.version_code("1.2.3")? == 1002003 && android.version_code("0")? == 1
 	plain := android.settings("My app-2", "", [])?
 	assert plain.id == "lychee.app.my_app_2" && !plain.internet
-	for bad in ["id notes", "id br.2x", "color red", "allow camera", "nmae x"] {
+	for bad in ["id notes", "id br.2x", "color red", "color #fff #000 #111", "allow camera", "nmae x"] {
 		assert starts_with(error_of(android.settings("x", "", [bad])) or "", "`app ")
 	}
 	for v in ["1.2.3.4", "1.1000", "beta", "1.-2"] { assert error_of(android.version_code(v)) != "" }
@@ -104,6 +106,9 @@ test "no permission unless lychee.mod asks" {
 	asks := str(android.xml(android.manifest(android.settings("x", "", ["allow internet"])?)?))
 	assert contains(asks, "android.permission.INTERNET")
 	assert !contains(str(android.xml(android.manifest(android.settings("x", "", [])?)?)), "android.permission")
+	notes := str(android.xml(android.manifest(android.settings("x", "", ["allow notifications"])?)?))
+	assert contains(notes, "android.permission.POST_NOTIFICATIONS") && contains(notes, "lychee.app.Bell") && !contains(notes, "INTERNET")
+	assert !contains(android.shell([], "", false), "Bell")
 }
 
 test "keys and hidden files stay out of the app" {
@@ -111,7 +116,7 @@ test "keys and hidden files stay out of the app" {
 	make_dir(path_join(dir, "sub/.git"))?
 	for name in ["a.js", ".env", "web.key", "x.PEM", "sub/b.css", "sub/.git/c"] { write_file(path_join(dir, name), name)? }
 	out := android.Packed{files: {}}
-	android.collect(dir, "", out)?
+	android.collect(dir, [], out)?
 	delete_tree(dir)?
 	assert keys(out.files) == ["a.js", "sub/b.css"]
 	assert out.left == [".env", "sub/.git", "web.key", "x.PEM"]
@@ -128,7 +133,7 @@ test "a private key stays out under any name, and links do not lead out" {
 	write_file("${page}/mine.txt", "the key in use")?
 	write_file("${page}/a.js", "1")?
 	out := android.Packed{files: {}}
-	android.collect(page, "${page}/mine.txt", out)?
+	android.collect(page, ["${page}/mine.txt"], out)?
 	assert keys(out.files) == ["a.js"]
 	assert out.left == ["android.key.bak (a private key is in it)", "id_ecdsa (a private key is in it)", "mine.txt", "wide.txt (a private key is in it)"]
 	if os_name() == "linux" {
@@ -136,7 +141,7 @@ test "a private key stays out under any name, and links do not lead out" {
 		link := fn(to str) !str {
 			run(["ln", "-sfn", to, "${page}/link"])?
 			got := android.Packed{files: {}}
-			android.collect(page, "", got)?
+			android.collect(page, [], got)?
 			return got.files["link"] or ""
 		}
 		assert link("a.js")? == "1"
@@ -166,10 +171,34 @@ test "a key that is there is never replaced" {
 	delete_tree(dir)?
 }
 
+test "a bundle for Google Play" {
+	text := android.new_upload()?
+	u := android.read_upload(text)?
+	assert u.key.n[0] >= 128 && len(u.key.n) == 256
+	c := x509_parse(u.cert)?
+	assert x509_signed_by(c, c)
+	assert error_of(android.read_upload(android.signer_text(signer()?)?)) == "it needs an RSA key"
+	files := {"index.html": "x", "${repeat("long", 30)}.txt": "y"}
+	out := str(android.aab(android.settings("x", "1.0", [])?, files, "", u)?)
+	z := zip_from(out)?
+	list := zip_read(z, "META-INF/MANIFEST.MF")?
+	assert all(lines(list), l => len(l) <= 72) && contains(replace(list, "\r\n ", ""), "Name: base/assets/page/${repeat("long", 30)}.txt\r\n")
+	assert len(z.entries) == len(split(list, "Name: ")) - 1 + 3
+	assert contains(error_of(android.aab(android.settings("x", "1.0", [])?, {"a\nb.txt": ""}, "", u)) or "", "a\\nb.txt")
+	// The signature stands at the end of its block.
+	block := bytes(zip_read(z, "META-INF/UPLOAD.RSA")?)
+	assert rsa_verify(u.key.n, u.key.e, "sha256", sha256(bytes(zip_read(z, "META-INF/UPLOAD.SF")?)), block[len(block) - 256..])
+}
+
+test "a file that the build writes itself is in the app once" {
+	b := android.apk(android.settings("x", "1", [])?, {"index.html": "", android.OLD_PAGE: "mine"}, "", signer()?)?
+	assert len(split(str(b), "assets/page/${android.OLD_PAGE}")) == 3
+}
+
 test "the sums of the bytecode file" {
 	assert android.sha1(bytes("abc"))[..4] == map([0xA9, 0x99, 0x3E, 0x36], x => byte(x))
 	assert android.adler32(bytes("Wikipedia")) == 0x11E60398
-	d := android.dex(android.shell([], ""))
+	d := android.dex(android.shell([], "", true))
 	assert android.adler32(d[12..]) == word(d, 8) && word(d, 32) == len(d)
 }
 
@@ -180,6 +209,19 @@ test "the server of an app is one place, written one way" {
 		assert contains(error_of(android.settings("x", "", ["server ${bad}"])) or "", "without a path")
 	}
 	// The files of the APK belong to that place with its / behind the name: a.b.evil.com and a.b@evil.com are others.
-	code := android.shell([], "https://a.b")
+	code := android.shell([], "https://a.b", true)
 	assert contains(code, "const-string v2 https://a.b/\n") && !contains(code, "invalid") && !contains(code, "getHost")
+}
+
+test "lychee dev takes the loaders that lychee build wrote for its own" {
+	dir := make_temp_dir()?
+	js := path_join(dir, "page.js")
+	assert commands.dev_ours(js)
+	write_file(js, commands.page_files(bytes("\0asm\x01\0\0\0"), path_join(dir, "page.wasm"))[1][1])?
+	assert commands.dev_ours(js)
+	write_file(js, replace(read_file(js)?, "\n", "\r\n"))?
+	assert commands.dev_ours(js)
+	write_file(js, "(() => {\n\"use strict\";\n")?
+	assert !commands.dev_ours(js)
+	delete_tree(dir)?
 }

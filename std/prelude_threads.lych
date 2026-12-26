@@ -384,6 +384,11 @@ fn __thread_entry(t int) {
 	__os_thread_end(t)
 }
 
+// Whether the program calls spawn(). The compiler puts the answer here.
+fn __has_spawned() bool {
+	return true
+}
+
 // Whether the program calls start(). The compiler puts the answer here.
 fn __has_started() bool {
 	return false
@@ -421,7 +426,7 @@ fn __thread_run(t int) {
 	__proc = __ld(t + 64)
 	kind := __ld(t + 8)
 	arg := 0
-	if kind & 1 != 0 {
+	if __has_spawned() && kind & 1 != 0 {
 		node := __ld(t + 16)
 		arg = __unpack_node(node, __ld(t + 72), __ld(t + 104))
 		__sfree(node)
@@ -440,7 +445,7 @@ fn __thread_run(t int) {
 	// Idle connections and other library state of this thread.
 	__cleanups()
 	flush()
-	if __nkids > 0 { __threads_left() }
+	if __has_spawned() && __nkids > 0 { __threads_left() }
 	if __memcheck & 9 == 1 && live_objects() != 0 { __xadd(__proc + 32, __live) }
 	if __ld(t + 8) & 16 == 0 { __shelves_clear() }
 	// Nothing of this thread's heap is reachable from another thread: give it all back.

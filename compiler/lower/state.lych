@@ -53,6 +53,10 @@ const LI_TWIN = -31
 const LI_EVENTS = -32
 const LI_STARTS = -34
 const LI_THREADS = -33
+const LI_HANDS = -35
+const LI_SPAWNS = -36
+const LI_HELPS = -37
+const LI_LOOPS = -38
 
 // What is known about some functions of the prelude by their name, as bits.
 // changes the length or the buffer of the list it receives as first argument; nothing else
@@ -225,6 +229,8 @@ struct Loop {
 	break_mark int
 	cont_mark int
 	temps_mark int
+	// and the deferred statements above this one run
+	defers_mark int
 }
 
 struct Lower {
@@ -245,6 +251,12 @@ struct Lower {
 	// owned temporaries (operands) that are still waiting to be consumed
 	temps []int
 	loops []Loop
+	// the deferred statements of the blocks around, innermost last (defer.lych); the registers with
+	// the result and the error while they run, or -1; and whether new blocks are on the way of an error
+	defers []Defer
+	result int
+	error int
+	chill bool
 	// the value that the only map read in the expression being lowered gives, when `known`
 	// (map_update)
 	given int

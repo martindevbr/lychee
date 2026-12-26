@@ -15,7 +15,7 @@ Translate what the program does, not line by line. Take over its tests, or recor
 | `return a, b`; a tuple as a key | a struct, also as a key: `m[Cell{x: 1, y: 2}]` |
 | `None`, `null`, `undefined`, `Option<T>` | `?T`, `none`, `if v := x { }`, `x or default` |
 | `try`, `throw`, `if err != nil`, `Result` | `fn f() !T`, `fail "..."`, `f()?`, `f() catch e { }`. An error is a text; where the caller must tell kinds apart, return an enum |
-| `with`, `defer`, `finally` | nothing: files are read and written whole; close a `Db` at the end of `main` |
+| `with`, `defer`, `finally` | mostly nothing: files are read and written whole. Else `defer close(h)`, at the end of its block, not of the function; `errdefer` only after an error |
 | `-7 // 2`, `-7 % 3` of Python: -4, 2 | `-7 / 2` is -3, `-7 % 3` is -1; `mod(a, m)` of std/math is never negative |
 | ints that grow or wrap, `Decimal` | overflow stops the program: std/big, std/decimal; to wrap on purpose `wrapping_mul(a, b)` |
 | classes, methods, `impl` | a struct and functions; `x.f(1)` calls `f(x, 1)` |

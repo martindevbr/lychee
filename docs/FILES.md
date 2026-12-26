@@ -6,13 +6,17 @@ One line per file, from the first comment of each. [ARCHITECTURE.md](ARCHITECTUR
 
 | `compiler/` | Lines | What it is |
 |---|---|---|
-| android/app | 360 | An app for Android around a page: what lychee.mod says about it, its manifest, its page and its picture, put together and signed |
-| android/dex | 520 | A small assembler for Android's bytecode: classes written as lines of text to the bytes of a classes.dex |
+| android/app | 380 | An app for Android around a page: what lychee.mod says about it, its manifest, its page and its picture, put together and signed |
+| android/bundle | 130 | An app as an Android App Bundle (.aab), the form that Google Play takes, which makes the APKs of it |
+| android/dex | 540 | A small assembler for Android's bytecode: classes written as lines of text to the bytes of a classes.dex |
+| android/notes | 310 | Notifications of an app with `app allow notifications`: at once, or later with the app closed |
 | android/pack | 100 | The archive of an app: a zip whose plain files begin at round addresses, so that Android can use them where they are |
-| android/shell | 250 | The shell of an app: one screen with the browser view of the system, which gets its page from the APK itself |
-| android/sign | 160 | The signature of an app, APK Signature Scheme v2 (Android 7) and v3 (Android 9), and the key for it |
+| android/pick | 380 | What `<input type=file>` opens in an app: the choice of files that the phone has, and its camera |
+| android/shell | 280 | The shell of an app: one screen with the browser view of the system, which gets its page from the APK itself |
+| android/sign | 170 | The signature of an app, APK Signature Scheme v2 (Android 7) and v3 (Android 9), and the key for it |
 | android/table | 300 | The two binary forms that Android keeps its descriptions in: a table of texts, AndroidManifest.xml, and resources.arsc, which gives other values at night or ... |
-| android_tests | 190 | Tests of the apps for Android that the compiler writes, by reading them again without Android. lychee test compiler/android_tests.lych ... |
+| android/upload | 210 | The key for Google Play and the signature that it makes on a bundle: that of a JAR file |
+| android_tests | 230 | Tests of the apps for Android that the compiler writes, by reading them again without Android. lychee test compiler/android_tests.lych ... |
 | arm64/arm64 | 330 | Intermediate form to ARM64 machine code, for Linux |
 | arm64/asm | 420 | Encoding of ARM64 (AArch64) instructions, 4 bytes each, and the registers of that processor for the allocator |
 | arm64/chacha | 180 | ARM64 machine code for ChaCha20 with vectors, and for Poly1305 with numbers of 64 bits |
@@ -54,20 +58,21 @@ One line per file, from the first comment of each. [ARCHITECTURE.md](ARCHITECTUR
 | back/regalloc | 500 | Register allocation by linear scan over live ranges |
 | back/regalloc_live | 210 | Which virtual registers are live where: per block as sets of bits, and per register as the ranges of positions between its writes and the reads that need them |
 | back/texts | 200 | Constant texts that end the output of a program are written at once, by one call of the system, so that the buffer and the heap under it are not used |
-| back/twins | 170 | The second copy of the code that the helpers of a `parallel for` run (std/prelude_parallel.lych) |
+| back/twins | 250 | The second copy of the code that the helpers of a `parallel for` run (std/prelude_parallel.lych) |
 | beside_tests | 220 | Tests of the decision which sites may answer several requests at the same time (check/beside.lych): lychee test compiler/beside_tests.lych |
 | check/apart | 590 | Whether the turns of a `parallel for` may run at the same time: nothing that one turn changes may be seen by another. parallel_body.lych has looked at the ... |
 | check/apart_facts | 90 | Whether the lists of apart_says.lych tell the truth about the library: what they say of a function is worked out here from its body, down to the raw memory |
 | check/apart_flow | 90 | Where the values of a function come from, for apart.lych |
 | check/apart_says | 90 | What apart.lych knows of the library by name, and how it says why a loop cannot run on several threads |
-| check/assign | 220 | Checks assignments and the forms that change a value in place |
+| check/assign | 230 | Checks assignments and the forms that change a value in place |
 | check/beside | 250 | Which sites may answer several requests at the same time: `web_serve` of std/web |
 | check/call | 520 | Checks calls: the builtins, methods of other languages, and plain functions |
 | check/callbacks | 60 | Functions of a program that the system calls: what may be given to an `extern` function |
 | check/check | 450 | Name resolution and type checking |
 | check/consts | 160 | Checks the constants of a program: literals, and lists of literals and of other constants |
+| check/defer | 80 | `defer` and `errdefer` |
 | check/dyn | 310 | Dyn of std/json, a JSON value without a declared type: its fields, and what it becomes where another type is needed |
-| check/expr | 460 | Checks expressions: names, literals, indexing, error handling |
+| check/expr | 470 | Checks expressions: names, literals, indexing, error handling |
 | check/generic | 550 | Checks function literals and calls of generic functions, variants and structs |
 | check/hints | 210 | What to write in place of a slip that the checker finds: lists joined with `+`, a byte compared with a text, one list n times, `match` on a number, and a ... |
 | check/json | 580 | Calls with type arguments written, and the JSON and database conversions made for each type |
@@ -85,15 +90,15 @@ One line per file, from the first comment of each. [ARCHITECTURE.md](ARCHITECTUR
 | check/order | 170 | Finds the key in the function that `sort` gets |
 | check/ors | 220 | Checks `value or default`, `value or return` and `error_of(call)` |
 | check/page | 160 | Pages of std/template |
-| check/parallel | 350 | `parallel for`: from the loop as written to a function for a block of its turns and a call of __par_run (std/prelude_parallel.lych) |
-| check/parallel_body | 480 | The body of a `parallel for` as written: which numbers from outside its turns add to, which elements of lists they own, and errors for what turns that run ... |
+| check/parallel | 380 | `parallel for`: from the loop as written to a function for a block of its turns and a call of __par_run (std/prelude_parallel.lych) |
+| check/parallel_body | 490 | The body of a `parallel for` as written: which numbers from outside its turns add to, which elements of lists they own, and errors for what turns that run ... |
 | check/pieces | 100 | The pieces of split and lines without the list of them, where a program only walks, counts or picks them |
 | check/record | 260 | What a check records for the language server: every local declaration, every checked expression with its type and what its name refers to, and the types of ... |
 | check/schema | 90 | The JSON Schema of a type, for the descriptions of tools and answers in std/ai |
 | check/scope | 300 | Locals: scopes and slots, what function literals capture, and which values end up inside others |
 | check/shown | 100 | What the program needs to print and compare a value: the descriptor of its type and the layouts of the structs and enums in it, two texts for __show, __eq ... |
 | check/state | 390 | What the checker works on: the program before checking, the state of the checker, and errors |
-| check/stmt | 480 | Checks statements: blocks, conditions and loops, and which of them end a function |
+| check/stmt | 490 | Checks statements: blocks, conditions and loops, and which of them end a function |
 | check/threads | 290 | Checks what goes to other threads: `spawn`, channels, and the functions that the library runs on threads of its own |
 | check/tree | 370 | The parser's tree to the untyped tree that the checker reads |
 | check/types | 590 | Types as written to types of the table, and generic types: substitution, instances, unification |
@@ -112,13 +117,13 @@ One line per file, from the first comment of each. [ARCHITECTURE.md](ARCHITECTUR
 | chip_sim/xtensa | 490 | A simulator of the ESP32-S3 for tests without a board: one processor (the instructions of xtensa_decode.lych), its memories, and the devices of riscv.lych |
 | chip_sim/xtensa_decode | 320 | Decodes instructions of Xtensa LX7, for the simulator |
 | chip_stack_tests | 90 | How much stack the heap of a chip asks for before it changes anything (std/os_chip_heap.lych) was measured, and a change of the compiler can make its ... |
-| chip_threads_tests | 340 | Threads on the two processors of the simulated ESP32-S3 (std/os_chip_threads.lych, compiler/xtensa/threads.lych) |
-| commands/android | 130 | `build --target android`: the page of a program as an app for a phone, signed with the key of its maker |
+| chip_threads_tests | 500 | Threads on the two processors of the simulated ESP32-S3 (std/os_chip_threads.lych, compiler/xtensa/threads.lych) |
+| commands/android | 170 | `build --target android`: the page of a program as an app for a phone, signed with the key of its maker |
 | commands/ask | 60 | The commands `context` and `edit`: what a change needs to know, and the change, by name |
 | commands/chip | 160 | What `build`, `run` and `test` do with a program for a chip: an image or an ELF file, and the simulator |
 | commands/commands | 580 | The commands: what each word after `lychee` does, their options, and the way of a program through the stages |
 | commands/cover_report | 90 | The report of `lychee test --coverage`: from what test programs noted, the lines that did not run |
-| commands/dev | 520 | `lychee dev main.lych`: runs a program and starts it anew when its files change |
+| commands/dev | 530 | `lychee dev main.lych`: runs a program and starts it anew when its files change |
 | commands/externs | 40 | Which functions of C libraries a program may call on the system it is built for |
 | commands/flash | 260 | `lychee flash`: builds a program for a chip and writes it into the one on a serial port; `build` and `run` for chips |
 | commands/fmt | 200 | `fmt`: files in the canonical layout, in place, and `fmt --check` for CI |
@@ -185,10 +190,11 @@ One line per file, from the first comment of each. [ARCHITECTURE.md](ARCHITECTUR
 | load/std_files | 360 | The standard library inside the compiler: each file of std/ as it is when the compiler is built |
 | load/std_names | 20 | The names of the standard files: those that every program starts with, and the modules |
 | load/target | 340 | What the compiler knows about each system it builds for, besides the code generator itself. docs/BACKEND.md, "Adding a target", says what a new one must supply |
-| lower/borrow | 440 | Which references need no count of their own |
-| lower/call | 400 | Lowers calls and intrinsics |
-| lower/cycles | 560 | Which types of a program can form cycles of references, so that only these pay for finding them |
-| lower/emit | 280 | Writes blocks and instructions, and the reference counting of values |
+| lower/borrow | 450 | Which references need no count of their own |
+| lower/call | 410 | Lowers calls and intrinsics |
+| lower/cycles | 570 | Which types of a program can form cycles of references, so that only these pay for finding them |
+| lower/defer | 220 | `defer` and `errdefer`: what runs when a block is left |
+| lower/emit | 290 | Writes blocks and instructions, and the reference counting of values |
 | lower/expr | 490 | Lowers expressions |
 | lower/facts | 430 | Facts about the program that the lowering needs: reachable functions, what each may change, slots that own their value |
 | lower/fields | 230 | Fields that no program text ever gives another value than the empty one: a read of them is that value |
@@ -196,12 +202,12 @@ One line per file, from the first comment of each. [ARCHITECTURE.md](ARCHITECTUR
 | lower/lower | 190 | Typed tree to intermediate form |
 | lower/missing | 90 | What a program reaches that its target does not have: threads, files, a network |
 | lower/onto | 500 | `out += x` for texts: the longer text goes into the memory of the old one when nobody else holds that |
-| lower/state | 340 | What the lowering works on: constants, the state of a function, static objects |
-| lower/stmt | 510 | Lowers statements |
-| lower/systems | 180 | Code for another system |
+| lower/state | 350 | What the lowering works on: constants, the state of a function, static objects |
+| lower/stmt | 520 | Lowers statements |
+| lower/systems | 190 | Code for another system |
 | lower/table | 80 | What every generator and the interpreter put into a program besides its code: the table of its types, and the header of an object that is never freed |
-| lower/tables | 200 | Lists of constants that are only read: one object in the data of the program, for every use |
-| lower/walk | 120 | `for k, v in m` over the map itself |
+| lower/tables | 210 | Lists of constants that are only read: one object in the data of the program, for every use |
+| lower/walk | 110 | `for k, v in m` over the map itself |
 | lsp_tests | 170 | Tests of the language server written in Lychee: positions, parsing that goes on after errors, what the checker records, and the answers about a small document |
 | lyc | 20 | The Lychee compiler written in Lychee |
 | native/bytes | 120 | Machine code while it is written, for x86-64 and ARM64: its bytes, labels, and the places to fill in |
@@ -301,14 +307,14 @@ One line per file, from the first comment of each. [ARCHITECTURE.md](ARCHITECTUR
 | spec_tests | 140 | What `lychee spec` leaves out, and why that is safe |
 | stage1 | 40 | The first stage of a build from a released compiler (tools/build.lych): only `build`, for Windows and Linux |
 | start_tests | 100 | `lychee start`: which example it picks for a task, how long its answer is, and that every example compiles |
-| syntax/ast | 310 | Syntax tree of a Lychee file, as built by parser.lych and printed by printer.lych |
+| syntax/ast | 320 | Syntax tree of a Lychee file, as built by parser.lych and printed by printer.lych |
 | syntax/fixes | 310 | The fix of a diagnostic as changes to the text, where it is mechanical, and diagnostics as JSON |
 | syntax/lexer | 500 | Source text to tokens |
 | syntax/lexer_texts | 110 | Lexer of texts and characters: escapes, and the code inside `${ }` |
 | syntax/parser | 530 | Tokens to syntax tree, or error messages with fix hints |
 | syntax/parser_expr | 470 | Parser of expressions and calls |
 | syntax/parser_literal | 230 | Parser of the literals of structs and functions, and of the tokens that tell them apart |
-| syntax/parser_stmt | 370 | Parser of statements and blocks |
+| syntax/parser_stmt | 390 | Parser of statements and blocks |
 | syntax/parser_tokens | 310 | What the parser is made of: reading tokens, layout of bracketed items, node ids and comments |
 | syntax/printer | 530 | Syntax tree back to canonical Lychee source |
 | syntax/printer_items | 130 | Part of printer: functions, structs, enums, the other items of a file, and types |
@@ -316,8 +322,8 @@ One line per file, from the first comment of each. [ARCHITECTURE.md](ARCHITECTUR
 | syntax/words | 80 | The words and symbols of the language, for the lexer |
 | tests | 370 | Tests of the Lychee front end written in Lychee |
 | tools_tests | 120 | Tests of the commands fmt and doc and of the options of test |
-| tree/tast | 550 | The typed, lowered program that check/check.lych produces for the code generator |
-| tree/tast_walk | 160 | Walks over the typed tree |
+| tree/tast | 560 | The typed, lowered program that check/check.lych produces for the code generator |
+| tree/tast_walk | 180 | Walks over the typed tree |
 | wasm/cfg | 340 | The shape of a function's blocks as WebAssembly wants it: from a graph with jumps to nested blocks and loops |
 | wasm/code | 190 | What the generator of WebAssembly knows about the module: shapes of functions, numbers as bytes, static data |
 | wasm/emit | 420 | Pushes values in WebAssembly: operands, memory operands, conditions and instructions without effects |
@@ -425,7 +431,7 @@ One line per file, from the first comment of each. [ARCHITECTURE.md](ARCHITECTUR
 | fourier | 270 | The Fourier transform, convolution and spectra |
 | fourier_run | 490 | Part of std/fourier: the transform itself, on addresses |
 | fourier_signal | 130 | Part of std/fourier: windows, power spectra and filters |
-| fs | 250 | File access |
+| fs | 290 | File access |
 | fs_path | 110 | Part of std/fs: paths as text |
 | fs_tree | 150 | Part of std/fs: copies of files and directories, directories with all that is in them, and temporary ones |
 | hash | 140 | Hash functions |
@@ -485,18 +491,20 @@ One line per file, from the first comment of each. [ARCHITECTURE.md](ARCHITECTUR
 | net_bytes | 70 | Part of std/net: whole numbers of 2, 4 and 8 bytes inside binary data |
 | net_conn | 320 | Part of std/net: a connection from the inside, with or without TLS, and how long it may take |
 | net_udp | 100 | Part of std/net: datagrams over UDP |
+| notify | 50 | Notifications in an app for a phone, `lychee build --target android` with `app allow notifications` |
 | oauth | 230 | Sign in with others: any OpenID Connect provider (Google, Microsoft, Keycloak, Auth0 ...), GitHub, and passkeys |
 | oauth_fetch | 250 | Part of std/oauth: what is asked of the provider: its addresses, its keys, tokens |
 | oauth_token | 210 | Part of std/oauth: ID tokens (OpenID Connect Core 3.1.3.7, RFC 7515 to 7519) and the keys that sign them |
 | os_chip | 480 | System layer for a chip without an operating system: what the ESP32-C3 and the ESP32-S3 share |
-| os_chip_c3 | 180 | The ESP32-C3: its serial ports, pins and exceptions, for os_chip.lych and std/chip |
+| os_chip_c3 | 190 | The ESP32-C3: its serial ports, pins and exceptions, for os_chip.lych and std/chip |
 | os_chip_float | 320 | Floats of 64 bits without hardware (IEEE 754, to the nearest, ties to even), with the results of x86-64 |
-| os_chip_heap | 600 | The heap of a chip: a fixed piece of memory, blocks in steps of 16 bytes, neighbours joined when it is full |
+| os_chip_heap | 590 | The heap of a chip: a fixed piece of memory, blocks in steps of 16 bytes, neighbours joined when it is full |
 | os_chip_lacks | 90 | What a chip without an operating system does not have, for std modules that name it: files and sockets |
 | os_chip_math | 170 | Arithmetic that a 32-bit chip lacks: division of 64-bit numbers and checked products |
+| os_chip_parallel | 250 | `parallel for` on the two processors of the ESP32-S3; std/prelude_parallel.lych has the rest |
 | os_chip_s3 | 310 | The ESP32-S3: its serial ports, pins and exceptions, for os_chip.lych and std/chip |
 | os_chip_text | 150 | Text functions of the prelude for a chip of 32 bits, which reads words only at multiples of four |
-| os_chip_threads | 560 | Threads on the two processors of the ESP32-S3 |
+| os_chip_threads | 570 | Threads on the two processors of the ESP32-S3 |
 | os_chip_trap | 210 | The report of errors on a chip: the message, the line and the calls, sent to the serial port |
 | os_lib | 390 | Libraries made of Lychee (`lychee build --lib`): what stands between the program that loads one and its functions |
 | os_linux | 540 | Operating system layer for Linux x86-64 |
@@ -540,21 +548,21 @@ One line per file, from the first comment of each. [ARCHITECTURE.md](ARCHITECTUR
 | prelude_find | 220 | Core library: the place of a text inside another one, from the start and from the end |
 | prelude_floats | 530 | Core library: floats to text and back, exactly |
 | prelude_format | 300 | Core library: rounding, fmt, repeat and padding |
-| prelude_handover | 340 | Core library: what the helpers of a `parallel for` give to the thread that has the loop, and how that thread finds out that it had better run the loop alone |
+| prelude_handover | 350 | Core library: what the helpers of a `parallel for` give to the thread that has the loop, and how that thread finds out that it had better run the loop alone |
 | prelude_heap | 440 | Core library: the heap |
 | prelude_keys | 360 | Core library: maps whose keys are structs, enums, bools or bytes, stored as plain words |
 | prelude_large | 220 | Core library: large blocks of the heap, which grow in place |
 | prelude_lists | 510 | Core library: what the compiler calls for lists and texts: make, join, slice, grow, append, remove |
 | prelude_longer | 110 | Core library: `out += x` on texts, where the longer text goes into the memory of the old one (compiler/lower/onto.lych) |
-| prelude_maps | 540 | Core library: maps, an insertion-ordered hash table |
+| prelude_maps | 530 | Core library: maps, an insertion-ordered hash table |
 | prelude_order | 100 | Core library: `sort(xs, (a, b) => a.k < b.k)`, which the compiler sees to be a sort by a key (compiler/check/order.lych): the keys side by side are sorted ... |
-| prelude_parallel | 560 | Core library: `parallel for`, a loop whose turns run on all processors at the same time |
+| prelude_parallel | 590 | Core library: `parallel for`, a loop whose turns run on all processors at the same time |
 | prelude_show | 230 | Core library: text form and equality of any value, guided by type descriptors |
 | prelude_sort | 550 | Core library: map, filter, fold and sorting |
 | prelude_system | 360 | Core library: arguments, input, time, random numbers, environment and other programs |
 | prelude_text | 510 | Core library: functions over texts, and small ones over numbers and lists |
 | prelude_threads | 470 | Core library: threads, spawn and wait, and the memory that threads share |
-| prelude_trace | 410 | Core library: recover points and stack traces |
+| prelude_trace | 420 | Core library: recover points and stack traces |
 | proc | 100 | Programs that are started without waiting for them: how they are doing, what they use, and an end that reaches all they started |
 | proc_open | 240 | Part of std/proc: programs whose input and outputs are channels |
 | profile | 80 | What `lychee profile` puts into a program besides itself: samples of where it is, written to the file that LYCHEE_PROFILE names |

@@ -172,6 +172,9 @@ struct Frame {
 	closures []int
 	infer_ret bool
 	self_name str
+	// inside a `defer`, and the locals that those of the open blocks use (defer.lych)
+	deferring bool
+	deferred []Deferred
 }
 
 // An instance of a generic function, waiting to be checked.
@@ -255,6 +258,9 @@ struct Ck {
 	captured []int
 	infer_ret bool
 	self_name str
+	// inside a `defer`, and the locals that those of the open blocks use (defer.lych)
+	deferring bool
+	deferred []Deferred
 	outer []Frame
 	// the variable that the function literal checked next is bound to
 	binding str

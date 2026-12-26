@@ -37,7 +37,7 @@ r = http_post(url, "application/json", json_encode(NewIssue{title: "Crash", labe
 | enum | `"Variant"`, `{"Variant": value}`, `{"Variant": [a, b]}` |
 | `Json` | itself, for parts whose shape is not known |
 
-Reading skips keys the struct does not have and fails on a missing field whose type is not optional, on a value of the wrong kind, on an int outside 64 bits and on text after the value. The message names the field path: `field "items[2].price": expected float, found string`, `field "user.login": missing`, `json: expected ',' or '}' at position 41`. Generic types work (`json_decode[Page[User]](t)`), and so do recursive ones. Types that JSON cannot hold (functions, channels) are a compile error that names the field.
+Reading skips keys the struct does not have and fails on a missing field whose type is not optional, on a value of the wrong kind, on an int outside 64 bits and on text after the value. The message names the field path: `field "items[2].price": expected float, found string`, `field "user.login": missing, expected str`, `json: expected ',' or '}' at position 41`. Generic types work (`json_decode[Page[User]](t)`), and so do recursive ones. Types that JSON cannot hold (functions, channels) are a compile error that names the field.
 
 **JSON without declared types.** `Dyn` holds any JSON value. A field, an item and a key are read as in a struct, a list and a map, and the value is checked where it is used:
 
@@ -1033,6 +1033,29 @@ v := f() or g() or 0           // the first that has a value
 `return f()` in a fallible function passes the error of `f` up without needing `?`.
 
 `error_of(f())` is the error text as a `?str`, or `none` when the call succeeds; tests use it: `assert error_of(find("x")) == "no x"`.
+
+**What must happen at the end** stands where it was begun:
+
+```
+fn copy(from str, to str) !int {
+	h := open(from)?
+	defer close(h)                     // at the end of the block, however it is left
+	tmp := create(to)?
+	errdefer remove_file(tmp)          // only when an error leaves the block
+	defer {
+		flush(tmp) catch e { println(e) }
+		close(tmp)
+	}
+	return send_all(h, tmp)?
+}
+```
+
+- A `defer` takes a call or a block. It runs when the block around it ends, not the function as in Go: at its `}`, by `return`, `break` or `continue`, and by `?` or `fail`. In a loop it runs in every turn. `errdefer` runs only for `?` and `fail`. One that was not reached does not run.
+- The last one written runs first. The result is computed before they run.
+- Variables in it have the value that they have at the end; so that this is no other than the one at the `defer`, they cannot be assigned to after it. A field of a struct is read at the end.
+- An error in it cannot leave it: a call that can fail needs a `catch` or an `or`. Neither can `return`, `break`, `continue` and `fail`.
+- **After a runtime error it does not run**, not even when `attempt` or a server goes on, and neither after `exit`: Go would run it, so what it was to close or unlock stays as it is.
+- In `main` it runs before the message about the error is printed. In the turns of a `parallel for` it is not allowed; a function that the turn calls can have one.
 
 `fn main()` or `fn main() !` is the entry point. An error leaving `main` prints `error: message` and exits with code 1.
 

@@ -1,0 +1,49 @@
+// Notifications in an app for a phone, `lychee build --target android` with `app allow notifications`.
+// import "std/notify"
+//
+//   notify_ask(yes => { s.may = yes })                                 // the user decides, once
+//   notify_at("tea", unix_time() + 180, "Tea", "It is ready")          // also when the app is closed
+//
+// In a page of the web, and in an app without that line, notify_ask gives false and the others do nothing.
+
+import "std/ui"
+import "std/url"
+
+fn __in_app() bool {
+	return ends_with(js_call("navigator.userAgent.slice", ["-13"]), "/LycheeNotify")
+}
+
+// Asks the user whether the app may notify, and gives f the answer. Call it when somebody has
+// just wanted a notification. The question comes once or twice; later the settings of the phone decide.
+fn notify_ask(f fn(bool)) {
+	if !__in_app() {
+		f(false)
+		return
+	}
+	js_give("lychee.allowed", yes => {
+		f(yes == "yes")
+		return ""
+	})
+	answer := js_call("prompt", ["lychee:ask"])
+	if answer != "wait" { f(answer == "yes") }
+}
+
+// Shows a notification now. One with the same id is replaced.
+fn notify(id str, title str, text str) {
+	__notify(id, 0, title, text)
+}
+
+// Shows it at a time in seconds since 1970, also when the app is closed or the phone was started anew.
+// A sleeping phone may be some minutes late. A time that is over is now.
+fn notify_at(id str, unix int, title str, text str) {
+	__notify(id, max(unix, 1), title, text)
+}
+
+fn __notify(id str, unix int, title str, text str) {
+	if __in_app() { js_call("prompt", ["lychee:note", "${url_encode(id)};${unix * 1000};${url_encode(title)};${url_encode(text)}"]) }
+}
+
+// Takes one back, whether it is shown or still to come.
+fn notify_drop(id str) {
+	if __in_app() { js_call("prompt", ["lychee:drop", id]) }
+}

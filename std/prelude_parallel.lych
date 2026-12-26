@@ -171,6 +171,43 @@ fn __par_alone(n int, f int, each int) ! {
 // addresses of the helpers' copies of the body and of __par_worker, 0 where there are none; with `each` the body wants
 // every block by itself; with `alone` the turns may not run at the same time.
 fn __par_run(n int, f int, words int, code int, worker int, each int, alone int) ! {
+	if __grec == 0 {
+		__par_do(n, f, words, code, worker, each, alone)?
+		return
+	}
+	// attempt() gives up the frame that has the body, and with it all lists that the body captured.
+	node := __raw(16)
+	__st(node, __par_held)
+	__st(node + 8, f)
+	__par_held = node
+	__par_do(n, f, words, code, worker, each, alone) catch e {
+		__par_held = __ld(node)
+		__rawfree(node)
+		fail e
+	}
+	__par_held = __ld(node)
+	__rawfree(node)
+}
+
+// The bodies of the loops that this thread runs under a recover point: +0 the one around it, +8 the body.
+global __par_held int
+
+// Whether the program has a `parallel for`. The compiler puts the answer here.
+fn __has_loops() bool {
+	return true
+}
+
+// Lets go of the bodies of loops that a runtime error ended, down to `node`.
+fn __par_forget(node int) {
+	while __par_held != node {
+		at := __par_held
+		__par_held = __ld(at)
+		__dec(__ld(at + 8))
+		__rawfree(at)
+	}
+}
+
+fn __par_do(n int, f int, words int, code int, worker int, each int, alone int) ! {
 	if n <= 0 { return }
 	size := __par_size(n)
 	blocks := (n - 1) / size + 1
@@ -445,7 +482,7 @@ fn __par_call(want int) {
 		gone = next
 	}
 	for i in 0..new {
-		if !__par_start(pool) {
+		if __par_start(pool) == 0 {
 			// The system has no more threads: the loop goes on with those there are.
 			__xadd(pool + 24, i - new)
 			break
@@ -460,7 +497,8 @@ fn __par_more(want int, unused int) int {
 	return 0
 }
 
-fn __par_start(pool int) bool {
+// Its record, or 0 when there is no room for a thread.
+fn __par_start(pool int) int {
 	__threads = 1
 	t := __salloc(112)
 	// A function value is an object whose first word is the code.
@@ -471,10 +509,10 @@ fn __par_start(pool int) bool {
 	__st(t + 48, __tty)
 	__st(t + 56, __sp0)
 	__st(t + 64, __proc)
-	if __os_thread(t) { return true }
+	if __os_thread(t) { return t }
 	__sfree(__ld(t + 24))
 	__sfree(t)
-	return false
+	return 0
 }
 
 // The thread that has loop l waits for the helpers in it.
