@@ -108,6 +108,17 @@ fn __substr(s str, lo int, hi int, where str) str {
 	return __take_str(__part(__buf(__addr(s)), n, lo, hi - lo))
 }
 
+// b[lo..hi] of a []byte: a list like any other, with room of its own, since the program may append to it. It must
+// never be a __text7 or share the bytes of another, as the texts of __substr and __subtext do.
+fn __subbytes(b []byte, lo int, hi int, where str) []byte {
+	n := len(b)
+	if hi == 9223372036854775807 { hi = n }
+	if lo < 0 || hi > n || lo > hi { __trap("slice out of range", where) }
+	r := __mk(hi - lo, 1, where, 0)
+	__move(r + 24, __buf(__addr(b)) + lo, hi - lo)
+	return __take_bytes(r)
+}
+
 // s[lo..hi] in a program. The end of a long text shares its bytes: the new text holds the one that has them, and
 // says so in the word for the room, which is then below 0. It has at least half of what it keeps alive, or it
 // is a copy, so nothing small holds something large, and a text taken apart from the front, `rest = rest[n..]`,
@@ -121,10 +132,18 @@ fn __subtext(s str, lo int, hi int, where str) str {
 	return __substr(s, lo, hi, where)
 }
 
+// The room of a text for its bytes, counting those that LYCHEE_INTERP=check keeps apart behind a long one: it has
+// its own form of this function. Only the word of __tail may reach those.
+fn __text_room(s int) int {
+	return __ld(s + 8)
+}
+
 fn __end_of(s int, lo int, n int) int {
+	// Who reads the text reads words from its start on, and that may be anywhere.
+	if !__words_anywhere() { return 0 }
 	own := s
 	if __ld(s + 8) < 0 { own = __ld(s + 8) & 9223372036854775807 }
-	room := __ld(own + 8)
+	room := __text_room(own)
 	at := __ld(s + 16) + lo
 	// The last bytes of a text are read as a word (__tail), here from any place: 7 more must belong to the text.
 	if (n - lo) * 2 < room || __ld(own + 16) + room < at + n - lo + 7 { return 0 }

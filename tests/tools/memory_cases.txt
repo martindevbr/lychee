@@ -303,3 +303,34 @@ fn main() ! {
 	wait(t)
 	println(__ld(p))
 }
+
+=== the end of a long text, which shares its bytes, is compared and hashed
+fn main() {
+	s := repeat("abc", 150)
+	for k in 0..9 {
+		t := s[k..]
+		m := {t: k}
+		assert t == str(bytes(t)) && m[str(bytes(t))] == k
+	}
+}
+=== a read behind the zero of a long text
+> 1 byte
+fn main() {
+	s := repeat("ab", 150)
+	println(__ldb(__ld(__addr(s) + 16) + 301))
+}
+
+=== a copy that takes the zero of a long text and 7 more
+fn main() {
+	s := repeat("ab", 150)
+	b := make([]byte, 400)
+	__copy(__ld(__addr(b) + 16), __ld(__addr(s) + 16), 308)
+}
+> memory check
+
+=== a word behind the end of a long text
+> memory check
+fn main() {
+	s := repeat("ab", 152)
+	println(__ld(__ld(__addr(s) + 16) + 304))
+}
