@@ -54,6 +54,22 @@ fn __os_guard(main bool) {
 	}
 	__st(__scratch(), 65536)
 	__stack_guarantee(__scratch())
+	if !main { __os_slim() }
+}
+
+// The room for a report is memory that the system takes for each thread at once, 68 KB of pages that are to guard.
+// Most threads only wait and never come near. So this gives back what lies below the first pages of the stack and
+// puts one page there to guard. When a call reaches it, the system makes the room for a report below it, as whenever
+// a stack grows: how much that is, SetThreadStackGuarantee has told it.
+fn __os_slim() {
+	g := (__sp() & -4096) - 8192
+	// As __stack_end, without a block of the heap, which would be the first one.
+	info := __chunk(48)
+	__vquery(g, info, 48)
+	low := __ld(info + 8) + 4096
+	__virtual_free(low, g - low, 16384)
+	__vprotect(g, 4096, 260, __scratch() + 8)
+	__set_stack_limit(g + 4096)
 }
 
 // The lowest committed address of this thread's stack, StackLimit in the TEB, and its
@@ -232,9 +248,14 @@ fn __os_pages(size int) int {
 // a quarter of what it has. Pages that are never touched take no memory, but the system counts them as if
 // they did (the commit charge, which the Task Manager shows), and a server has many threads that wait.
 fn __os_chunk_size(have int) int {
+	// After the first piece of a thread that spawn made.
+	if have == 8192 { return 32768 }
 	if have < 1048576 { return max(have, 65536) }
 	return min(max((have >> 2) & -1048576, 1048576), 67108864)
 }
+
+// The first piece of a thread that spawn made.
+fn __os_chunk_first(size int) int { return 8192 }
 
 fn __os_chunk_round(n int) int { return (n + 65535) & -65536 }
 
@@ -384,6 +405,11 @@ fn __os_ticks() int {
 	return buf[0] / freq * 1000 + buf[0] % freq * 1000 / freq
 }
 
+// The time for __hash_seed.
+fn __os_moment() int {
+	return __os_ticks() ^ (__os_unix_time() << 32)
+}
+
 // Seconds since 1970-01-01 UTC.
 fn __os_unix_time() int {
 	ft := make([]int, 1)
@@ -504,6 +530,9 @@ fn __os_cond_wait(cv int, lock int) {
 }
 
 // The same, for ms at most.
+// A wait without time: only the chips have something to do then (std/os_chip.lych).
+fn __os_turn() { }
+
 fn __os_cond_wait_ms(cv int, lock int, ms int) {
 	__cv_sleep(cv, lock, min(ms, 0x7FFFFFFF), 0)
 }
@@ -558,36 +587,4 @@ fn __os_drop(p int, size int) bool {
 // A call of the Linux system by its number, for std/host; -38, "not supported", elsewhere.
 fn __os_syscall(n int, a int, b int, c int, d int, e int, f int) int {
 	return -38
-}
-
-// Runs f on each of the count jobs, the first at address jobs and each step bytes after the one
-// before, all at the same time, and waits for them. For std/linalg, whose f only computes, on
-// addresses: these threads have no heap and no globals of their own, which makes them quick to
-// start and leaves out what a program needs for spawn.
-fn __os_share(f fn(int), jobs int, step int, count int) {
-	// Of each thread: f, its job and its handle.
-	rs := make([]int, count * 3)
-	p := __buf(__addr(rs))
-	for i in 1..count {
-		r := p + i * 24
-		__st(r, __addr(f))
-		__st(r + 8, jobs + i * step)
-		__st(r + 16, __create_thread(0, 0, __share_entry, r, 0, 0))
-	}
-	f(jobs)
-	for i in 1..count {
-		h := rs[i * 3 + 2]
-		if h == 0 {
-			// The system had no thread for it.
-			f(jobs + i * step)
-			continue
-		}
-		__wait_handle(h, -1)
-		__close_handle(h)
-	}
-}
-
-fn __share_entry(r int) {
-	__call2(__ld(r), __ld(r + 8), 0)
-	__exit_thread(0)
 }

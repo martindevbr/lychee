@@ -22,10 +22,6 @@
 
 **In short:** `minimize_grad` and `curve_fit_grad` take the derivatives that the program gives, and check them. Missing is `gradient(f, x)`, where the compiler writes the derivative of a named function, as it writes the reader for `json_decode[T]`: some 500 to 800 lines, a guess.
 
-## 18.8 Parallel loops (P3, M)
-
-**In short:** a loop marked as independent splits over the cores, and the compiler checks that its turns do not write to the same data. Threads share nothing, so today each worker needs copies and a channel. Needs item 5.5.
-
 ## 18.9 The same last digits of std/linalg everywhere (P3, S)
 
 **In short:** `solve(mat([[5, 1], [1, 3]]), [1, 2])` differs in the last digit between x86-64 with FMA and everything else, since `__la_dot` fuses there (documented in [linalg](../modules/linalg.md)). One order of rounding for all would cost native 1.5 to 2 times in `solve` and up to 3 times in `matmul` from 100 rows on, or need the fused loops on ARM64 too.

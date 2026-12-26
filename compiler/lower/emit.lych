@@ -139,11 +139,11 @@ fn static_addr(l Lower, id int) int {
 	return ir.reg(d)
 }
 
-fn fn_addr(l Lower, name str, system bool) int {
+fn fn_addr(l Lower, name str, system bool, floats int) int {
 	d := new_reg(l)
 	kind := 0
 	if system { kind = ir.IF_SYSTEM }
-	emit(l, ir.Inst{op: ir.IR_FNADDR, sub: kind, d: d, x: l.cx.index[name]})
+	emit(l, ir.Inst{op: ir.IR_FNADDR, sub: kind, d: d, x: l.cx.index[name], y: floats})
 	return ir.reg(d)
 }
 

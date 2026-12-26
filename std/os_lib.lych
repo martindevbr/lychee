@@ -1,0 +1,379 @@
+// Libraries made of Lychee (`lychee build --lib`): what stands between the program that loads one and its functions.
+//
+// This file is only in such libraries (compiler/load/target.lych, LIB), with that of the system,
+// std/os_linux_lib.lych or std/os_windows_lib.lych. docs/BACKEND.md, "Libraries", has the reasons. A thread of the
+// host gets globals and a heap of its own at its first call, and keeps them until it ends.
+//
+// The machine code before a function (compiler/x64/lib.lych) puts the call into words, whose address is `at`:
+//   +0 the result   +24 what the register for globals held before   +32 the number of the function: from 1 on what the
+//   library gives, 0 its last error, -1 a function that C calls back   +40 and +48 for that one, its code and how
+//   many arguments it takes   +8 the error of this call, in memory of C, or 0   +56 the result after an error   +64 the arguments
+
+// The last error of this thread, one that a function called back left, both in memory of C or 0; how many
+// functions of the library run on this thread, one inside the other; what was in +24.
+global __lib_error int
+global __lib_late int
+global __lib_depth int
+global __lib_outer int
+// The last list that was lent to a function (__lib_lend), or 0.
+global __lib_lent int
+
+// Placeholders for machine code of the compiler (compiler/x64/lib.lych): words that all threads share, the table of
+// types, and the call of a function whose arguments are in words.
+// The words: +0 0 before the first call, 1 during it, 2 after   +8 the key of the blocks of the threads   +16 the
+// process block   +24 what __sp0 is   +32 1 when the C libraries are open   +48 the error of a thread that the
+// library started   +56 to +192 for the system layer
+fn __lib_state() int { return 0 }
+fn __lib_types() int { return 0 }
+fn __lib_apply(at int) int { return 0 }
+
+// Every call from outside comes here, on any thread. Before __lib_set there are no globals and no heap.
+fn __lib_enter(at int) {
+	s := __lib_state()
+	if __get_shared(s) != 2 { __lib_begin(s) }
+	b := __lib_mine(__ld(s + 8))
+	fresh := b == 0
+	if fresh { b = __os_pages((__gsize() + 4095) & -4096) }
+	__lib_base(at + 24)
+	__lib_set(b)
+	if fresh { __lib_open(s, b) }
+	__lib_run(at)
+	__lib_set(__ld(at + 24))
+}
+
+fn __lib_begin(s int) {
+	if __cas(s, 0, 1) != 0 {
+		while __get_shared(s) != 2 { __lib_pause() }
+		return
+	}
+	__st(s + 16, __os_pages(65536))
+	__lib_first(s)
+	__set_shared(s, 2)
+}
+
+fn __lib_open(s int, b int) {
+	__proc = __ld(s + 16)
+	__sp0 = __ld(s + 24)
+	__types = __lib_types()
+	__threads = 1
+	__hsize = 65536
+	__lib_keep(__ld(s + 8), b)
+	__lib_guard()
+}
+
+fn __lib_run(at int) {
+	k := __ld(at + 32)
+	__st(at, 0)
+	if k == 0 {
+		__st(at, __lib_error)
+		return
+	}
+	outer := __lib_outer
+	__lib_outer = __ld(at + 24)
+	if k > 0 { __lib_given(at, k) } else { __lib_try(at, k) }
+	flush()
+	__lib_outer = outer
+}
+
+// A function that the library gives. It may run inside another one, when C calls the host and the host the library:
+// each has only its own errors.
+fn __lib_given(at int, k int) {
+	__lib_say(0)
+	before := __lib_late
+	lent := __lib_lent
+	__lib_late = 0
+	__lib_depth += 1
+	__st(at + 8, 0)
+	__lib_try(at, k)
+	__lib_back(lent)
+	__lib_depth -= 1
+	late := __lib_late
+	__lib_late = before
+	if late == 0 { late = __xchg(__lib_state() + 48, 0) }
+	e := __ld(at + 8)
+	if e == 0 { e = late } else if late != 0 { __c_release(late) }
+	__lib_say(e)
+	if e != 0 { __st(at, __ld(at + 56)) }
+}
+
+// Sets what the function for the last error returns.
+fn __lib_say(e int) {
+	if __lib_error != 0 { __c_release(__lib_error) }
+	__lib_error = e
+}
+
+fn __lib_try(at int, k int) {
+	broken := __try(__lib_do, at)
+	if broken != "" { __lib_failed(at, k, trim_end(broken)) }
+}
+
+// Runs under __try. __lib_call is written by the compiler (compiler/load/library.lych).
+fn __lib_do(at int) int {
+	__lib_ready()
+	k := __ld(at + 32)
+	if k < 0 {
+		__st(at, __lib_apply(at))
+		return 0
+	}
+	__lib_call(k, at) catch e { __lib_failed(at, k, e) }
+	return 0
+}
+
+// An error under a function that C called back cannot go through the frames of C: C gets 0, and the function of
+// the library in which all this happens reports the error at its end. On a thread with no such function, as one that
+// the library or C has started, it is an error like those of __lib_thread.
+fn __lib_failed(at int, k int, e str) {
+	if k > 0 {
+		if __ld(at + 8) == 0 { __st(at + 8, __lib_hold(e)) }
+	} else if __lib_depth == 0 {
+		__lib_leave_error(e)
+	} else if __lib_late == 0 {
+		__lib_late = __lib_hold(e)
+	}
+}
+
+// Whether a fault at pc is one of the library: in its functions, or in what stands before them, the calls of C and
+// other pieces of machine code, while the globals of this thread are set. Not in the ways in, where they are not yet. The word at
+// `room` is written.
+fn __lib_own(pc int, room int) bool {
+	off := pc - __code_start()
+	if off < 0 || (off >= __tr_word(__trace_table() + 16) && !__in_code(pc)) { return false }
+	s := __lib_state()
+	if __get_shared(s) != 2 { return false }
+	__lib_base(room)
+	return __ld(room) != 0 && __ld(room) == __lib_mine(__ld(s + 8))
+}
+
+// ---- values ----
+
+// A copy of s in memory of C, with a zero behind it.
+fn __lib_hold(s str) int {
+	n := len(s)
+	p := __c_alloc(n + 1)
+	if p == 0 { __trap("no memory for a text of ${n} bytes", "") }
+	__copy(p, __buf(__addr(s)), n)
+	__stb(p + n, 0)
+	return p
+}
+
+fn __lib_text(p int, name str) !str {
+	if p == 0 { fail "${name} is NULL" }
+	return __cstr(p)
+}
+
+fn __lib_text_or(p int) ?str {
+	if p == 0 { return none }
+	return __cstr(p)
+}
+
+fn __lib_bytes(p int, n int, name str) ![]byte {
+	if n < 0 { fail "the length of ${name} is ${n}" }
+	if p == 0 && n > 0 { fail "${name} is NULL" }
+	out := make([]byte, n)
+	if n > 0 { __copy(__buf(__addr(out)), p, n) }
+	return out
+}
+
+// ---- lists of numbers ----
+//
+// They go in without a copy: for the time of the call the elements of the list are the memory of the caller, who sees
+// what the function changes there. The list holds one count of its own, so it lives until __lib_back. Its first
+// words, which are for elements, are free meanwhile: +24 the list lent before it   +32 the memory of the caller.
+
+fn __lib_lend(xs int, p int, n int) {
+	__inc(xs)
+	__st(xs + 24, __lib_lent)
+	__st(xs + 32, p)
+	__st(xs + 16, p)
+	__st(xs + 8, n)
+	__st(xs, n)
+	__lib_lent = xs
+}
+
+// The end of a call, also of one that failed: who still has such a list, as a function literal that C keeps, has an
+// empty one from now on.
+fn __lib_back(before int) {
+	while __lib_lent != before {
+		xs := __lib_lent
+		__lib_lent = __ld(xs + 24)
+		if __ld(xs + 16) == __ld(xs + 32) {
+			__st(xs, 0)
+			__st(xs + 8, 0)
+			__st(xs + 16, xs + 24)
+		}
+		__dec(xs)
+	}
+}
+
+// __grow calls this before it gives the old elements of a list back: those of the caller are not ours to give. The
+// list gets a copy, and what the function changes from then on is its own.
+fn __lib_moves(xs int) {
+	at := __lib_lent
+	while at != 0 && at != xs { at = __ld(at + 24) }
+	if at == 0 || __ld(xs + 16) != __ld(xs + 32) { return }
+	n := __ld(xs) * 8
+	own := __raw_unset(n + 8)
+	__copy(own, __ld(xs + 16), n)
+	__st(xs + 16, own)
+}
+
+// The address of n values from outside. No more than a list of ours can have (__mk): beyond that n * 8 may not fit.
+fn __lib_there(p int, n int, name str) !int {
+	if n < 0 || n > 17592186044416 { fail "the length of ${name} is ${n}" }
+	if p == 0 && n > 0 { fail "${name} is NULL" }
+	return p
+}
+
+fn __lib_ints(p int, n int, name str) ![]int {
+	out := make([]int, 0)
+	if __lib_there(p, n, name)? != 0 && n > 0 { __lib_lend(__addr(out), p, n) }
+	return out
+}
+
+fn __lib_floats(p int, n int, name str) ![]float {
+	out := make([]float, 0)
+	if __lib_there(p, n, name)? != 0 && n > 0 { __lib_lend(__addr(out), p, n) }
+	return out
+}
+
+fn __lib_give_ints(xs []int, out int) int { return __lib_words(__buf(__addr(xs)), len(xs), out) }
+
+fn __lib_give_floats(xs []float, out int) int { return __lib_words(__buf(__addr(xs)), len(xs), out) }
+
+fn __lib_words(from int, n int, out int) int {
+	if out != 0 { __st(out, n) }
+	p := __lib_room(n * 8)
+	__copy(p, from, n * 8)
+	return p
+}
+
+// Memory of C, zeros, for a result of n bytes.
+fn __lib_room(n int) int {
+	p := __c_alloc(n + 1)
+	if p == 0 { __trap("no memory for a result of ${n} bytes", "") }
+	__fill(p, n + 1, 0)
+	return p
+}
+
+// The texts in structs: how many bytes one takes, and one written to `tail`, whose address goes to `at`; the result
+// is where the next one goes.
+fn __lib_text_size(s str) !int {
+	at := find(s, "\0")
+	if at >= 0 { fail "a text of the result has a zero byte at ${at}" }
+	return len(s) + 1
+}
+
+fn __lib_text_put(at int, tail int, s str) int {
+	__copy(tail, __buf(__addr(s)), len(s))
+	__st(at, tail)
+	return tail + len(s) + 1
+}
+
+// C takes a text to end at its first zero, so one with a zero in it would arrive cut.
+fn __lib_give(s str) !int {
+	at := find(s, "\0")
+	if at >= 0 { fail "the text of the result has a zero byte at ${at}: such a function returns []byte" }
+	return __lib_hold(s)
+}
+
+fn __lib_give_or(s ?str) !int {
+	if t := s { return __lib_give(t)? }
+	return 0
+}
+
+fn __lib_give_bytes(b []byte, out int) int {
+	if out != 0 { __st(out, len(b)) }
+	return __lib_hold(__as_str(b))
+}
+
+// What gives the memory of a result back. It needs no globals.
+fn __lib_free(at int) {
+	p := __ld(at + 64)
+	if p != 0 { __c_release(p) }
+}
+
+// ---- the end of a thread ----
+
+// A thread of the host ends; its block is the argument.
+fn __lib_leave(at int) {
+	if __lib_ending() { return }
+	b := __ld(at + 64)
+	__lib_base(at + 24)
+	__lib_set(b)
+	__lib_part()
+	__lib_shut()
+	__lib_set(__ld(at + 24))
+	__os_unpages(b, (__gsize() + 4095) & -4096)
+}
+
+fn __lib_part() {
+	__lib_forget()
+	__lib_unguard()
+}
+
+// A thread of the library has such texts too, when it calls the host and the host the library.
+fn __lib_forget() {
+	if __lib_error != 0 { __c_release(__lib_error) }
+	if __lib_late != 0 { __c_release(__lib_late) }
+	__lib_error = 0
+	__lib_late = 0
+}
+
+// What std/prelude_threads does at the end of __thread_run.
+fn __lib_shut() {
+	__lib_clean()
+	if __nkids > 0 { __threads_left() }
+	if __shelf != 0 {
+		for c in 0..__SHELVES { __shelf_clear(c, 0) }
+	}
+	p := __chunks
+	while p != 0 {
+		next := __ld(p)
+		__os_unpages(p + 32 - __ld(p + 8), __ld(p + 8))
+		p = next
+	}
+	__large_end()
+}
+
+fn __lib_clean() {
+	e := __try(__lib_cleanups, 0)
+	if e != "" { __eprint(e) }
+	flush()
+}
+
+fn __lib_cleanups(unused int) int {
+	__cleanups()
+	return 0
+}
+
+// A thread that the library started, in the place of __thread_run. An error in it ends the thread and not the host:
+// it is written to the error output, and the next function of the library that ends reports it.
+fn __lib_thread(t int) {
+	// While it runs, its block is under the key like that of a thread of the host: so a fault is known as one of the
+	// library, and when C calls the host and the host the library, that has the same globals. Not at the end of the
+	// thread, since the block is not __lib_leave's to give back.
+	key := __ld(__lib_state() + 8)
+	__lib_keep(key, __ld(t + 24))
+	__lib_thread_try(t)
+	__lib_shut()
+	__lib_forget()
+	__lib_keep(key, 0)
+}
+
+fn __lib_thread_try(t int) {
+	e := __try(__lib_thread_run, t)
+	if e == "" { return }
+	__lib_leave_error(trim_end(e))
+}
+
+// Writes an error down for the next function that ends, on whatever thread, and to the error output.
+fn __lib_leave_error(e str) {
+	__eprint(e + "\n")
+	old := __xchg(__lib_state() + 48, __lib_hold(e))
+	if old != 0 { __c_release(old) }
+}
+
+fn __lib_thread_run(t int) int {
+	__thread_run(t)
+	return 0
+}

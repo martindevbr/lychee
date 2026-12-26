@@ -87,7 +87,7 @@ time_ms() unix_time() sleep(ms)   run(["git", "log"]) !RunResult   (.code .out .
 
 ## Modules
 
-`lychee spec http db` tells how to use modules, `lychee doc sort_by` what a function does. There are `json` (also of unknown shape), `fs`, `time`, `csv`, `args`, `regex`, `http`, `web` (sites with sessions and forms), `ws`, `wire` (functions of another program), `ui` (pages without JavaScript), `net`, `db` (a database in one file), `postgres`, `jobs`, `mail`, `ai`, `oauth`, `log`, `template`, `url`, `encoding`, `hash`, `crypto`, `compress`, `zip`, `xlsx`, `math`, `big`, `decimal` (money), `linalg`, `sparse`, `solve`, `special`, `stats`, `fourier`, `heap`, `deque`, `chip`, `bus`, `threads` (channels, `select`, signals), `proc`, `packages` (several files).
+`lychee spec http db` tells how to use modules, `lychee doc sort_by` what a function does. There are `json` (also of unknown shape), `fs`, `time`, `csv`, `args`, `regex`, `http`, `web` (sites with sessions and forms), `ws`, `wire` (functions of another program), `ui` (pages without JavaScript), `net`, `db` (a database in one file), `postgres`, `jobs`, `mail`, `ai`, `oauth`, `log`, `template`, `url`, `encoding`, `hash`, `crypto`, `compress`, `zip`, `xlsx`, `math`, `big`, `decimal` (money), `linalg`, `sparse`, `solve`, `special`, `stats`, `fourier`, `heap`, `deque`, `chip`, `bus`, `extern` (C libraries; libraries for C and Python), `threads` (channels, `select`, signals), `proc`, `packages` (several files).
 
 ## Modules in detail
 
@@ -107,6 +107,8 @@ close(c)
 for v in c { }         // until closed and empty
 cpus()                 // processors
 ```
+
+A loop on all processors, without copies: `parallel for i, x in xs { out[i] = work(x) }`, or `out := parallel_map(xs, x => work(x))`. A turn writes to `out[i]` or `out[i * w + j]`, adds with `total += v`, `best = min(best, v)`, and changes nothing else from outside: the compiler checks it.
 
 Return results through a channel that f gets. A runtime error in a thread ends the program; `attempt(() => work(job)) catch e { ... }` gives it as an error instead, here and anywhere, and the thread goes on.
 
@@ -128,7 +130,19 @@ Packages: `lychee add github.com/user/repo@v1.2.0` pins one in `lychee.mod` and 
 
 ### std/json
 
-`json_encode(v)` gives compact text of any value. `json_decode[Library](text)?`, also `json_decode[[]Book](text)?` or `json_decode[map[str]int](text)?`, reads text into declared types and checks it: a missing or null field fails unless its type is `?T`, a wrong type fails, also a fraction for an int, and unknown keys are skipped. This is all that known JSON needs; do not take it apart by hand. For JSON of unknown shape:
+`json_encode(v)` gives compact text of any value. `json_decode[Library](text)?`, also `json_decode[[]Book](text)?` or `json_decode[map[str]int](text)?`, reads text into declared types and checks it: a missing or null field fails unless its type is `?T`, a wrong type fails, also a fraction for an int, and unknown keys are skipped. This is all that known JSON needs; do not take it apart by hand.
+
+`Dyn` is JSON without declared types, checked where a value is used:
+
+```
+d := json_decode[Dyn](text)?             // also reply_as[Dyn](r)? of std/ui, json_decode[[]Dyn](text)?
+for r in d.rows { println(r.name, r["some key"]) }
+greet(d.name)   d.age + 1   if d.on { }  // read as what the place needs; int(d.x), str(d.x), float(d.x) say it
+d.size or 10    if v := d.note { }       // a field that may be missing or null; else a missing one stops the program
+send({"id": 5, "tags": ["a"], "deep": {"on": true}})     // fn send(body Dyn); json_encode(d) gives the text
+```
+
+As an enum, to walk through any JSON:
 
 ```
 enum Json { JNull, JBool(bool), JNum(float), JStr(str), JList([]Json), JObj(map[str]Json) }
@@ -245,7 +259,9 @@ Paths are written with `/` on every system. A name from outside: `path_name(x)`,
 
 Firmware for a microcontroller: `lychee build --target esp32s3 main.lych` (or `esp32c3`) writes `main.bin`; `check`, `test` and `run` take `--target` too. `run` simulates the chip: standard input and output are its serial port, pins and time are there, buses are not (std/bus: tapes). `read_line`, `println`, lists, maps, `sleep` and `time_ms` work as anywhere; there are no threads, files or network.
 
-`import "std/chip"`: `pin_out(pin)`, `pin_in(pin, pull_up)`, `pin_set(pin, on)`, `pin_get(pin) bool`, `rgb_led(pin, r, g, b)` (0 to 255), `time_us() int`, `reg_read(addr) int`, `reg_write(addr, v)`. When `main` ends the chip stops, so a device goes on in `while true { ... }`. The compiler checks pins, buses and memory (E053): name the board with `chip_board("cardputer")`, a pin with two jobs on purpose with `pin_allow(pin)`.
+`import "std/chip"`: `pin_out(pin)`, `pin_in(pin, pull_up)`, `pin_set(pin, on)`, `pin_get(pin) bool`, `rgb_led(pin, r, g, b)` (0 to 255), `time_us() int`, `reg_read(addr) int`, `reg_write(addr, v)`. Handlers: `on_pin(pin, "falling", () => { ... })` (or `"rising"`, `"change"`), `on_button(pin, f)`, `n := every(ms, f)`, `after(ms, f)`, `stop_timer(n)`, `off_pin(pin)`; they run only while the program waits, in `sleep`, `read_line`, `recv` or `wait_events()` (for ever), never at the same time as other code. `watchdog(3000)` starts the program anew when `watchdog_feed()` does not come in time. `deep_sleep(ms)` and `deep_sleep_pin(pin, high, ms)` do not return: the program starts anew with empty memory, and `woke_by()` says `"timer"`, `"pin"`, `"watchdog"` or `"power"`; `light_sleep(ms)` goes on after it. `chip_mhz(80)` saves current (160; ESP32-S3 also 240). When `main` ends the chip stops, so a device goes on in `while true { ... }` or `wait_events()`. The compiler checks pins, buses and memory (E053): name the board with `chip_board("cardputer")`, a pin with two jobs on purpose with `pin_allow(pin)`.
+
+`lychee flash main.lych` writes a program into the chip on a serial port and starts it; `--monitor` then shows what it prints (alone: `lychee monitor`) until it ends or for `--for 10` seconds.
 
 ### std/bus
 
@@ -458,6 +474,12 @@ w.limit = 5000  // ms per call
 
 `lychee wire release api.lych 1.0` keeps the types; later builds report E054 where old programs would not fit. `LYCHEE_WIRE=file` records, `lychee wire read file` shows.
 
+### extern
+
+`extern "winsqlite3.dll|libsqlite3.so.0" "sqlite3_libversion" fn version() int`: a function of a C library, for Windows and Linux; parameters `int float f32 ptr` (`ptr` takes a str, a list or an int) and functions `f fn(int, int) int`, results also `i32 bool`. A C pointer that comes back is an int.
+
+`lychee build --lib fruit.lych` makes `fruit.dll` or, with `--target linux`, `libfruit.so`, with `fruit.h` for C and `fruit_ctypes.py` for Python. It gives every public function of that file; they take and return `int float bool str ?str []byte []int []float`, structs of plain fields and lists of those. `[]int` and `[]float` arguments are the caller's own memory (NumPy), without a copy: what the function changes, the caller sees. After an error, also of a check, C gets 0 and `fruit_error()` the text; Python an exception. `fruit_free(p)` for every address that C got.
+
 ### std/log
 
 `import "std/log"`: `log_info("paid", {"order": "${id}"})` (or a struct, or `""`), `log_debug log_warn log_error`; `log_setup("debug", true)?` (level, JSON), `log_id(id)` per thread, `log_count("orders", "", 1)`, `log_time("mail", "", start)` with a `time_ms()`, `log_metrics()` for Prometheus.
@@ -487,6 +509,10 @@ l := net_listen(port)?  net_accept(l)?
 u := udp_open(0)?  udp_send(u, host, port, s)?  udp_recv(u, ms)?.data
 put_u32(buf, v)  get_u32(s, at)
 ```
+
+### std/serial
+
+`import "std/serial"`: `serial_ports()` (`.name .usb .text .number`), `p := serial_open("COM3", 115200)?` (or `"/dev/ttyUSB0"`, or a USB id `"10c4:ea60"`), then as std/net: `serial_write(p, data)?`, `serial_read_line(p)?`, `serial_read(p, n)?`, `serial_read_some(p)?`, `serial_wait(p, ms)? bool`, `serial_timeout(p, ms)?` (30000 at first), `serial_close(p)`. Also `serial_lines(p, dtr, rts)?`, `serial_speed(p, n)?`, `serial_clear(p)?`.
 
 ### std/math
 

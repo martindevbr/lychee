@@ -80,12 +80,25 @@ fn __os_close(h int) {
 	__close_handle(h)
 }
 
-// True when path is a file that can be opened for reading.
+// True when there is something at path that is no directory, also when it cannot be read.
 fn __os_exists(path str) bool {
-	h := __create_file(__wide_name(path), 0x80000000, 7, 0, 3, 128, 0)
-	if h == -1 { return false }
+	a := __attributes(__wide_name(path))
+	if a == -1 || a & 16 != 0 { return false }
+	if a & 1024 == 0 { return true }
+	// A link: what it leads to counts.
+	h := __create_file(__wide_name(path), 0, 7, 0, 3, 128, 0)
+	// ERROR_FILE_NOT_FOUND, ERROR_PATH_NOT_FOUND
+	if h == -1 { return __last_err() != 2 && __last_err() != 3 }
 	__close_handle(h)
 	return true
+}
+
+// The permission bits, or -1. Of those this system has only that the owner may write.
+fn __os_mode(path str) int {
+	a := __attributes(__wide_name(path))
+	if a == -1 { return -1 }
+	if a & 1 != 0 { return 256 }
+	return 384
 }
 
 fn __os_delete(path str) bool {
@@ -273,8 +286,9 @@ extern "kernel32.dll" "MoveFileExW" fn __move_file(from ptr, to ptr, flags int) 
 extern "kernel32.dll" "GetCurrentProcessId" fn __process_id() i32
 extern "kernel32.dll" "OpenProcess" fn __open_process(access int, inherit int, id int) int
 
-// Creates a file that does not exist yet, for writing. Returns its handle, or -1.
-fn __os_create(path str) int {
+// Creates a file that does not exist yet, for writing. Returns its handle, or -1. Its permissions
+// are those of its directory.
+fn __os_create(path str, mode int) int {
 	return __create_file(__wide_name(path), 0x40000000, 0, 0, 1, 128, 0)
 }
 
@@ -283,6 +297,15 @@ fn __os_create(path str) int {
 fn __os_rename(from str, to str) int {
 	// MOVEFILE_REPLACE_EXISTING | MOVEFILE_COPY_ALLOWED
 	if __move_file(__wide_name(from), __wide_name(to), 3) != 0 { return 0 }
+	return -1
+}
+
+// Gives a file a name that nobody has yet: 0 when done, 1 when something has it, -1 when it failed.
+fn __os_place(from str, to str) int {
+	// MOVEFILE_WRITE_THROUGH, and not that it may replace
+	if __move_file(__wide_name(from), __wide_name(to), 8) != 0 { return 0 }
+	// ERROR_FILE_EXISTS, ERROR_ALREADY_EXISTS
+	if __last_err() == 80 || __last_err() == 183 { return 1 }
 	return -1
 }
 

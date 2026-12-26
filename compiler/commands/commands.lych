@@ -18,37 +18,6 @@ import "../wasm"
 import "../x64"
 import "../xtensa"
 
-fn usage() str {
-	return "lychee <command> [file.lych] [options]
-  build <file> [-o out]       compile to a native executable
-  run <file> [args...]        compile and run; the arguments may stand after a --
-  dev <file> [args...]        run it, and anew after each change, with its errors in the page too; `lychee spec dev`
-  run --record <recording> <file> [args...]    the same, and write down all that comes from outside
-  replay <recording>          run it again exactly, touching nothing; --why, --at LINE EXPR, --changes LINE EXPR, --lines
-  profile <file> [args...]    run it and say which lines take the time; --memory: which make objects; --for SECONDS
-  test <file|dir...>          compile and run the test blocks; --only TEXT, --coverage, --slow, --bench, --seed N
-  check <file|dir...>         report errors without building; a directory is a package
-  fmt [--check] [path...]     put files and directories in the canonical layout; --check only reports
-  summary <file|dir|module>   print public signatures only: a file, a package, a std module, or core
-  doc <file|dir|module|name...>  the same with their comments; `doc sort_by` finds it in the library
-  context <name...>           what a change of these functions or types needs to know; --tokens 800
-  edit [file]                 change definitions by name, all or nothing: `lychee spec edit`; --test
-  add <path@version>          download a package and pin it in lychee.mod and lychee.lock;
-                              --from <git url or directory> when it is not https://<path>.git
-  get                         download the packages that lychee.lock pins (builds stay offline)
-  start <words...>            a tested example that fits the words of a task, with the signatures it needs
-  spec [module...|all|full]   print the short specification, the part of a module such as http, or the long reference
-  lsp                         language server for editors, on stdin and stdout
-  mcp                         the compiler as tools for a coding agent (Model Context Protocol)
-  wire <file>                 std/wire: whether released versions still fit; also `wire release` and `wire read`
-  version                     print the compiler version
-  new <template> <dir>        start a project: site, api, cli or worker
-  upgrade [--force]           replace this lychee with the latest release
-options, right after the command:
-  --json                      diagnostics as JSON lines
-  --target windows|linux|linux-arm64|wasm|esp32c3|esp32s3  the system; default: this one"
-}
-
 // ---- where things are ----
 
 // The directory of the standard library, or "" for the one inside this program.
@@ -82,22 +51,6 @@ fn report_time(c Clock) {
 	if (env("LYCHEE_TIME") or "") != "" { print_err("${join(c.steps, ", ")}\n") }
 }
 
-// Extern functions that a program for Linux reaches: there are no DLLs to link them from.
-fn linux_diags(cx lower.Cx) []syntax.Diag {
-	diags := []
-	prog := cx.prog
-	for i, f in prog.funcs {
-		if !cx.live[i] || !f.is_ext { continue }
-		for g in prog.funcs {
-			if g.is_ext && g.dll == f.dll && g.sym == f.sym {
-				append(diags, syntax.Diag{file: prog.files[g.file], line: tree.pos_line(g.pos), col: tree.pos_col(g.pos), code: "E051", msg: "extern function '${check.plain(g.name)}' of ${g.dll} cannot be used on Linux", fix: "use the standard library instead, or build with `--target windows`"})
-				break
-			}
-		}
-	}
-	return diags
-}
-
 // Writes diagnostics to standard error, one per line, or one JSON object per line.
 fn lyc_report(diags []syntax.Diag, json bool) {
 	if json {
@@ -124,11 +77,16 @@ struct LycJob {
 	last ?Held
 	// the machine code knows its lines, for `profile`
 	lines bool
+	// the file name of the library that `build --lib` makes
+	library str
+	// takes what that library gives, for the files beside it
+	gave ?Heard
 	// takes the errors and the files of the program, in place of the terminal
 	heard ?Heard
 }
 
 struct Heard {
+	gives []load.Exported
 	diags []syntax.Diag
 	files []str
 }
@@ -169,7 +127,7 @@ fn front(path str, job LycJob, clock Clock) ?lower.Cx {
 		if h := job.heard { append(h.files, keys(r.prog.embeds)...) }
 		step(clock, "check")
 		diags = out.diags
-		if mode & load.PACKAGE == 0 && load.needs_package(path, r.prog, diags) { return front(path, LycJob{mode: mode + load.PACKAGE, json: job.json, many: job.many, tests: job.tests, kept: job.kept, last: job.last, heard: job.heard}, clock) }
+		if mode & load.PACKAGE == 0 && load.needs_package(path, r.prog, diags) { return front(path, LycJob{mode: mode + load.PACKAGE, json: job.json, many: job.many, tests: job.tests, kept: job.kept, last: job.last, heard: job.heard, library: job.library, gave: job.gave}, clock) }
 		if len(diags) == 0 {
 			if o := job.tests {
 				if o.coverage { cover(r.prog, out.prog) }
@@ -182,7 +140,7 @@ fn front(path str, job LycJob, clock Clock) ?lower.Cx {
 			// A check has nothing left to find, unless something may be missing on the target.
 			if r.prog.errors_only || mode == load.CHECK || mode == load.CHECK + load.PACKAGE { return lower.Cx{prog: out.prog, index: {}, tids: {}, statics: lower.statics()} }
 			cx := lower.new(out.prog)
-			if mode & load.LINUX != 0 { diags = linux_diags(cx) }
+			if mode & (load.WASM + load.CHIP) == 0 { diags = extern_diags(cx, mode) }
 			if mode & (load.WASM + load.CHIP) != 0 { diags = lower.missing(cx, load.of(mode)) }
 			if mode & load.CHIP != 0 && job.tests == none {
 				found := hardware.look_at(cx, mode)
@@ -193,6 +151,13 @@ fn front(path str, job LycJob, clock Clock) ?lower.Cx {
 				}
 			}
 			if h := job.last { append(h.checked, cx) }
+			// Only now is it known that the program needs the C library.
+			if len(diags) == 0 && mode & load.LINUX != 0 && mode & load.CLIB == 0 && cx.outside { return front(path, LycJob{mode: mode + load.CLIB, json: job.json, many: job.many, tests: job.tests, last: job.last, lines: job.lines}, clock) }
+			cx.clib = mode & load.CLIB != 0
+			if mode & load.LIB != 0 {
+				cx.library = library_of(r.prog, path, job.library)
+				if h := job.gave { append(h.gives, load.exported(r.prog, [])...) }
+			}
 			if len(diags) == 0 { return cx }
 		}
 	}
@@ -230,46 +195,12 @@ fn compile(path str, job LycJob) ?[]byte {
 		}
 		step(clock, "alloc and emit")
 		var bytes []byte = []
-		if linux { bytes = native.el_build(g.out) } else { bytes = native.pe_build(g.out) }
+		if cx.clib { bytes = native.dyn_build(g.out) } else if linux { bytes = native.el_build(g.out) } else { bytes = native.pe_build(g.out) }
 		step(clock, "file")
 		report_time(clock)
 		return bytes
 	}
 	return none
-}
-
-// Builds a program for a chip: to the file `out`, or with "" to the simulator, which runs it.
-fn chip(path str, job LycJob, out str, args []str) int {
-	clock := lyc_clock()
-	if cx := front(path, job, clock) {
-		quiet := out == ""
-		if quiet { out = env("LYCHEE_EXE") or "" }
-		img := chip_image(cx, lower.program(cx), args, out)
-		most := chip_code(cx)
-		if img.code_end - img.code_at > most {
-			// A call reaches that far, and the table for traces counts that far.
-			error("the program needs ${img.code_end - img.code_at} bytes of code; this chip can have ${most}")
-			return 1
-		}
-		step(clock, "image")
-		report_time(clock)
-		if out == "" { return simulate(img) }
-		if img.heap_lo + 4096 + img.aside > img.heap_hi {
-			error("the program and its stack need ${img.heap_lo - img.heap_hi + 4096 + img.aside} bytes more RAM than the chip has")
-			return 1
-		}
-		write_file(out, str(chip_file(img, out))) catch e {
-			error("cannot write ${out}: ${last_error()}")
-			return 1
-		}
-		if !quiet {
-			println(chip_report(img, out))
-			if cx.pins != "" { println(cx.pins) }
-			println(stack_line(img))
-		}
-		return 0
-	}
-	return 1
 }
 
 // Prints the typed tree of the file's own functions; false when it has errors.
@@ -308,8 +239,12 @@ fn form(what str, path str, mode int) bool {
 				return true
 			}
 			if mode & load.WASM != 0 {
+				if what == "map" {
+					print(module(wasm.begin(wasm.prepare(cx, funcs))))
+					return true
+				}
 				if what != "opt" {
-					error("a program for WebAssembly has no homes, no machine code and no map; use `ir` or `opt`")
+					error("a program for WebAssembly has no homes and no machine code; use `ir`, `opt` or `map`")
 					return false
 				}
 				print(back.text(wasm.prepare(cx, funcs), make([]?back.Alloc, len(funcs)), []))
@@ -331,6 +266,7 @@ fn form(what str, path str, mode int) bool {
 			if what == "map" {
 				build := native.pe_build
 				if mode & load.LINUX != 0 { build = native.el_build }
+				if cx.clib { build = native.dyn_build }
 				print(text(x64.generate(p, false), build))
 				return true
 			}
@@ -354,6 +290,8 @@ struct Args {
 	cmd str
 	linux bool
 	wasm bool
+	// that module goes into an app for Android
+	android bool
 	chip bool
 	arm bool
 	// that chip is the ESP32-S3
@@ -373,7 +311,7 @@ fn lyc_args() Args {
 	k := 1
 	if len(all) > 0 && all[0] == "--json" { k += 1 }
 	if len(all) > k && all[k] == "--json" { k += 1 }
-	if k <= len(all) && contains(["build", "check", "test"], all[k - 1]) {
+	if k <= len(all) && contains(["build", "check", "test", "flash"], all[k - 1]) {
 		for i in k..len(all) {
 			if (all[i] == "--target" || starts_with(all[i], "--target=")) && all[i - 1] != "--only" && all[i - 1] != "-o" {
 				k = i
@@ -390,13 +328,14 @@ fn lyc_args() Args {
 			remove(all, k + 1)
 		}
 		remove(all, k)
-		if value != "windows" && value != "linux" && value != "linux-arm64" && value != "wasm" && value != "esp32c3" && value != "esp32s3" {
-			error("unknown target '${value}'; use `--target windows`, `--target linux`, `--target linux-arm64`, `--target wasm`, `--target esp32c3` or `--target esp32s3`")
+		if value != "windows" && value != "linux" && value != "linux-arm64" && value != "wasm" && value != "android" && value != "esp32c3" && value != "esp32s3" {
+			error("unknown target '${value}'; use `--target windows`, `--target linux`, `--target linux-arm64`, `--target wasm`, `--target android`, `--target esp32c3` or `--target esp32s3`")
 			exit(1)
 		}
 		o.arm = value == "linux-arm64"
 		o.linux = value == "linux" || o.arm
-		o.wasm = value == "wasm"
+		o.android = value == "android"
+		o.wasm = value == "wasm" || o.android
 		o.chip = starts_with(value, "esp32")
 		o.s3 = value == "esp32s3"
 	}
@@ -434,12 +373,19 @@ fn out_name(path str, o Args) str {
 	dot := len(name) - 1
 	while dot > 0 && name[dot] != '.' { dot -= 1 }
 	if dot > 0 { name = name[..dot] }
-	if o.wasm { name = "${name}.wasm" } else if o.chip { name = "${name}.bin" } else if !o.linux { name = "${name}.exe" }
+	if o.android { name = "${name}.apk" } else if o.wasm { name = "${name}.wasm" } else if o.chip { name = "${name}.bin" } else if !o.linux { name = "${name}.exe" }
 	return path[..at] + name
 }
 
 fn build(o Args) int {
 	mode := load.BUILD
+	library := o.rest[0] == "--lib"
+	if library {
+		if len(o.rest) < 2 || !can_library(o) { return 1 }
+		remove(o.rest, 0)
+		mode += load.LIB
+		if o.linux { mode += load.CLIB }
+	}
 	if o.rest[0] == "--record" {
 		if len(o.rest) < 2 || !rc_recordable(o) { return 1 }
 		remove(o.rest, 0)
@@ -447,6 +393,7 @@ fn build(o Args) int {
 	}
 	path := o.rest[0]
 	out := out_name(path, o)
+	if library { out = library_name(path, o) }
 	if len(o.rest) == 3 && o.rest[1] == "-o" {
 		out = o.rest[2]
 	} else if len(o.rest) > 1 {
@@ -456,7 +403,17 @@ fn build(o Args) int {
 	if o.chip { return chip(path, lyc_job(o, load.BUILD), out, []) }
 	job := lyc_job(o, mode)
 	job.last = Held{}
+	if library { return build_library(path, job, out) }
 	if bytes := compile(path, job) {
+		if o.android { return build_android(path, bytes, out) }
+		if o.wasm && is_page(bytes) {
+			size := write_page(bytes, out) catch e {
+				error(e)
+				return 1
+			}
+			println("${replace(out, "\\", "/")} and ${replace(loader_name(out), "\\", "/")} (${size} bytes together); ${replace(trace_name(out), "\\", "/")} is loaded only after an error")
+			return 0
+		}
 		if o.wasm {
 			write_wasm(bytes, out) catch e {
 				error(e)
@@ -502,7 +459,13 @@ fn interpret(path str, job LycJob, args []str) int {
 		rel := shell_quote(path)
 		again = "env \"LYCHEE_SELF=$0\" ${shell_quote(exe_path())} ${what} \"\$(if [ -e ${rel} ]; then echo ${rel}; else echo ${shell_quote(full_path(path) or path)}; fi)\"${first}"
 	}
-	if cx := front(path, job, lyc_clock()) { return interp.vm_run(cx, lower.program(cx), args, again) }
+	if cx := front(path, job, lyc_clock()) {
+		if cx.clib {
+			error("the interpreter cannot call C libraries")
+			return 1
+		}
+		return interp.vm_run(cx, lower.program(cx), args, again)
+	}
 	return 1
 }
 
@@ -564,6 +527,8 @@ fn lyc_main(o Args) int {
 	if o.cmd == "fmt" { return fm_command(o.rest, o.json) }
 	if o.cmd == "upgrade" { return up_command(o.rest) }
 	if o.cmd == "wire" { return wire_command(o) }
+	if o.cmd == "flash" { return flash_command(o) }
+	if o.cmd == "monitor" { return monitor_command(o.rest) }
 	if o.cmd == "new" { return nw_command(o.rest) }
 	if o.cmd == "add" || o.cmd == "get" { return load.command(o.cmd, o.rest) }
 	if !contains(["build", "run", "dev", "replay", "profile", "test", "check", "summary", "dump", "ir", "opt", "homes", "code", "map"], o.cmd) {
@@ -580,6 +545,10 @@ fn lyc_main(o Args) int {
 	if o.cmd == "dev" { return dev_command(o) }
 	if o.rest[0] == "--record" && (o.cmd == "run" || o.cmd == "test") { return rc_run(o) }
 	path := o.rest[0]
+	if o.android && (o.cmd == "run" || o.cmd == "test") {
+		error("an app runs on a phone: `lychee build --target android ${path}` writes it; `lychee ${o.cmd} --target wasm ${path}` runs the same program here")
+		return 1
+	}
 	if o.cmd == "summary" { return summary(o, path) }
 	if o.cmd == "build" { return build(o) }
 	if o.cmd == "run" {

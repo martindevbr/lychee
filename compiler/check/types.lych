@@ -17,6 +17,7 @@ fn type(c Ck, t syntax.Type) int {
 			if n == "str" { return tree.TY_STR }
 			if n == "ptr" { return tree.TY_PTR }
 			if n == "i32" { return tree.TY_I32 }
+			if n == "f32" { return tree.TY_F32 }
 			return tree.tt_named(c.tt, n)
 		}
 		TyList(e) { return tree.tt_list(c.tt, type(c, e)) }
@@ -528,20 +529,6 @@ fn expect_arg(c Ck, name str, args []tree.TE, i int) int {
 	return -1
 }
 
-// The function an argument certainly refers to: a named function, a function literal, or a
-// parameter of this instance that is bound to one; "" when unknown.
-fn known_fn(c Ck, e tree.TE) str {
-	match e.k {
-		TeFuncRef(n) { return n }
-		TeClosure(n, env, vals) { return n }
-		TeLocal(s) {
-			if has(c.known, s) { return c.known[s] }
-			return ""
-		}
-		else { return "" }
-	}
-}
-
 fn valid_type(c Ck, t int, pos int, ext bool) {
 	tt := c.tt
 	k := tt.kind[t]
@@ -557,8 +544,7 @@ fn valid_type(c Ck, t int, pos int, ext bool) {
 			valid_type(c, e, pos, false)
 		}
 	} else if k == tree.TYK_FN {
-		for p in tt.params[t] { valid_type(c, p, pos, false) }
-		if tt.a[t] != tree.TY_VOID { valid_type(c, tt.a[t], pos, false) }
+		for p in append(tt.params[t][..], tt.a[t]) { if p != tree.TY_VOID { valid_type(c, p, pos, ext && p == tree.TY_F32) } }
 	} else if k == tree.TYK_CHAN {
 		valid_type(c, tt.a[t], pos, false)
 	} else if k == tree.TYK_MAP {
@@ -594,7 +580,7 @@ fn valid_type(c Ck, t int, pos int, ext bool) {
 			}
 			unknown(c, pos, "E014", "type", n, fix)
 		}
-	} else if (t == tree.TY_PTR || t == tree.TY_I32) && !ext {
+	} else if (t == tree.TY_PTR || t == tree.TY_I32 || t == tree.TY_F32) && !ext {
 		error(c, pos, "E014", "type '${show(c, t)}' is only valid in extern declarations", "use `int`")
 	}
 }

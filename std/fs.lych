@@ -52,23 +52,7 @@ fn replace_file(path str, data str) ! {
 	__name_ok(path)?
 	place := __os_full(path)
 	if place == "" { place = path }
-	new := ""
-	h := -1
-	// Another thread, or a program that crashed, may have the first names.
-	for k in 0..100 {
-		new = "${place}.${__os_pid()}-${k}.new"
-		if __fx != 0 { __outside() }
-		h = __os_create(new)
-		if h != -1 { break }
-	}
-	if h == -1 { fail "cannot create ${new}: ${__os_error()}" }
-	put := __os_put(h, __buf(__addr(data)), len(data))
-	kept := put == len(data) && __os_sync(h)
-	__os_close(h)
-	if !kept {
-		__os_delete(new)
-		fail "cannot write ${new}: is the disk full?"
-	}
+	new := __fs_beside(place, data, 420)?
 	__os_same_mode(place, new)
 	// Windows refuses while somebody has the old one open, for as long as that takes.
 	end := __os_ticks() + 2000
@@ -82,6 +66,44 @@ fn replace_file(path str, data str) ! {
 		fail "cannot replace ${path}: ${why}"
 	}
 	__os_sync_dir(place)
+}
+
+// Makes a file that only this user can read, whole or not at all: true when it did, false when
+// there was something at that path already, which stays as it is. Of several programs that ask at once
+// one gets true, and the others read what that one wrote. For keys, and all that must be made once.
+fn create_file(path str, data str) !bool {
+	__name_ok(path)?
+	if path == "" { fail "cannot create a file without a name" }
+	if __os_kind(path) != 0 { return false }
+	new := __fs_beside(path, data, 384)?
+	r := __os_place(new, path)
+	why := __os_error()
+	if r != 0 { __os_delete(new) }
+	if r < 0 { fail "cannot create ${path}: ${why}" }
+	if r == 0 { __os_sync_dir(path) }
+	return r == 0
+}
+
+// Writes a new file beside `place`, down to the disk, and gives its name.
+fn __fs_beside(place str, data str, mode int) !str {
+	new := ""
+	h := -1
+	// Another thread, or a program that crashed, may have the first names.
+	for k in 0..100 {
+		new = "${place}.${__os_pid()}-${k}.new"
+		if __fx != 0 { __outside() }
+		h = __os_create(new, mode)
+		if h != -1 { break }
+	}
+	if h == -1 { fail "cannot create ${new}: ${__os_error()}" }
+	put := __os_put(h, __buf(__addr(data)), len(data))
+	kept := put == len(data) && __os_sync(h)
+	__os_close(h)
+	if !kept {
+		__os_delete(new)
+		fail "cannot write ${new}: is the disk full?"
+	}
+	return new
 }
 
 // The size in bytes, without reading the file.
@@ -122,6 +144,8 @@ fn unlock_file(lock int) {
 	__os_file_unlock(lock)
 }
 
+// True when there is a file at path, also one that cannot be read: then read_file fails, and
+// last_error() says why. False for a directory.
 fn file_exists(path str) bool {
 	return __os_exists(path)
 }
@@ -171,6 +195,11 @@ fn is_dir(path str) bool {
 	return __os_is_dir(path)
 }
 
+// What is at a path itself: "file", "dir", "link", "other" for a pipe or a device, "" for nothing.
+fn path_kind(path str) str {
+	return ["", "file", "dir", "link", "other"][__os_kind(path)]
+}
+
 // Removes an empty directory; delete_tree removes one with all that is in it.
 fn delete_dir(path str) ! {
 	__name_ok(path)?
@@ -198,6 +227,14 @@ fn current_dir() !str {
 fn chmod(path str, mode int) ! {
 	__name_ok(path)?
 	if !__os_chmod(path, mode) { fail "cannot change the permissions of ${path}" }
+}
+
+// The permission bits, as chmod sets them. Windows knows only whether the owner may write: 384 or 256.
+fn file_mode(path str) !int {
+	__name_ok(path)?
+	m := __os_mode(path)
+	if m < 0 { fail "cannot find ${path}: ${__os_error()}" }
+	return m
 }
 
 // Why the last call that failed did, in the words of the system, as in "No such file or

@@ -124,6 +124,14 @@ Requests per second of a small HTTP server: Lychee is ahead of a Rust server wri
 std/db against SQLite: faster on most operations; SQLite called from C is still ahead in tables with an index, by 5 to 20%.
 
 
+## Tried and given up
+
+- Small maps as one block that is filled with zeros as a whole (25 December 2026): the fill took all the time that the three saved blocks gave. Only the header and the table are cleared now.
+- The HTTP client against a minimal one in Rust, 5% behind (25 December 2026): the clock without system calls saves 0.4 us of 56 and does not show. The rest is the URL, the map of the headers and the offer of gzip, which the Rust program leaves out.
+- The HTTP server on small answers: a server in C that does nothing is 5 to 15% faster, all of it kernel time and 2 us of our own. On Windows the loopback connection is the limit for every server.
+- Five bodies in `floats`, 1.7 times as long as in Rust: there the compiler sees that there are always five, writes out all ten pairs and takes two square roots at once. With the number of bodies hidden from it, Rust is 5 to 12% ahead. The rest of `floats`, the Mandelbrot set and the matrix product, is within 5%.
+- Loops of whole numbers against gcc: the sieve (1.41 against 1.28 ns for each step) and the matrix product of ints (0.42 against 0.35). The loop of the sieve is a store, a step and a comparison; what is over is the check that the step does not overflow, which C leaves out. `find_near`, a search that ends after ten bytes, takes 2 ns longer in all.
+
 ## Parts
 
 Each part is a file of `docs/measurements/`; open only the one you need.

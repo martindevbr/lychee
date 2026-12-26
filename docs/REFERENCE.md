@@ -39,6 +39,23 @@ r = http_post(url, "application/json", json_encode(NewIssue{title: "Crash", labe
 
 Reading skips keys the struct does not have and fails on a missing field whose type is not optional, on a value of the wrong kind, on an int outside 64 bits and on text after the value. The message names the field path: `field "items[2].price": expected float, found string`, `field "user.login": missing`, `json: expected ',' or '}' at position 41`. Generic types work (`json_decode[Page[User]](t)`), and so do recursive ones. Types that JSON cannot hold (functions, channels) are a compile error that names the field.
 
+**JSON without declared types.** `Dyn` holds any JSON value. A field, an item and a key are read as in a struct, a list and a map, and the value is checked where it is used:
+
+```
+d := json_decode[Dyn](r.body)?
+println(d.user.name, len(d.items))
+for item in d.items { total += int(item.price) }
+d.seen = true                            // sets a field
+title := d.title or "none"               // for a field that is missing or null; also `if t := d.title { }`, `d.title == none`
+```
+
+- Where the type is known (an argument, an operand, a declared variable, `if`), the value becomes that type; elsewhere `str(x)`, `int(x)`, `float(x)` say it. One of another kind stops the program with the name of the field, and so does a field that is not there, except before `or`, in `if v := ...`, beside `== none` and as the source of a longer path, so `d.a.b or 0` is enough.
+- A list or map literal with values of several types is a `Dyn`: `{"id": 5, "tags": ["a"]}`. With values of one type it is a map, unless a `Dyn` is expected there.
+- Numbers keep the digits they came with, so large ints are exact. `json_encode` writes fields in their order; one that got a missing field is left out.
+- Comparing two `Dyn` compares their JSON text. `[]Dyn` and `map[str]Dyn` work in `map`, `filter`, `sort_by(rows, r => int(r.id))` and the like.
+
+A struct finds a wrong name when the program is compiled, `Dyn` only when that line runs: use structs for what a program keeps, `Dyn` for large answers of which it shows a part.
+
 `form_decode` reads `name=value&...` text (`req.body` of a form, or `req.query`) into a struct: values are URL-decoded, numbers and bools are read from the text (`on`, `1`, `yes` and `true` are true), and fields left out are zero, so an unchecked checkbox is false.
 
 **Type arguments in calls.** Any generic function may be called with its type arguments written: `json_decode[User](t)`, `empty[int]()`. They must all be given. A call whose result type is not fixed by its arguments takes it from where its value goes: a declared variable, a `return`, an argument of a known type, `append`, an assignment.
@@ -600,6 +617,38 @@ State that several threads need lives in one thread that owns it; the others sen
 
 `spawn`, `wait`, `send`, `recv` and `close` are builtins; a program may still define functions with these names, and its own then win. Other programs are started with `start` and waited for with `wait_proc` (see above).
 
+## Parallel loops
+
+`parallel` before a `for` runs the turns on all processors. The turns read what is around the loop where it is, without a copy, and the loop ends when all of them have.
+
+```
+fn mandelbrot(wide int, high int) []int {
+	out := make([]int, wide * high)
+	total := 0
+	parallel for y in 0..high {
+		for x in 0..wide {
+			n := steps(x, y)
+			out[y * wide + x] = n
+			total += n
+		}
+	}
+	println(total)
+	return out
+}
+```
+
+It goes over a range or a list: `parallel for i in lo..hi`, `parallel for x in xs`, `parallel for i, x in xs`. `parallel_map(xs, f)` gives `[f(xs[0]), f(xs[1]), ...]`.
+
+- **What a turn may change:** its own variables and what it made itself; `out[i]`, where `i` counts the turns; `out[i * w + j]`, where `w` stays the same and `j` lies in `0..w` (another `j` stops the program).
+- **What turns may put together:** `+=`, `-=`, `*=`, `x = min(x, v)`, `x = max(x, v)`, `ok = ok && v`, `ok = ok || v`, for an int, a float or a bool from outside. No turn can read that variable; it is there after the loop.
+- Everything else is a compile error that names the value: assigning to another variable from outside, changing a list, a map or a struct that comes from outside, also in a function that the turn calls; printing, channels, threads, databases, writing files, random numbers. Collect at `out[i]`, and do the rest in a plain loop after it.
+- A turn may call functions by name, and give them function literals. A function value that comes from a variable or a field cannot be followed, and is refused. So is `attempt` inside a turn: put it around the loop, which passes a runtime error on.
+- `continue` ends a turn. `break` and `return` cannot leave the loop. `?` and `fail` can: the loop ends with the error of the first turn, in their order, that fails, and so does a runtime error, with its usual report. All turns before that one are done then; of those after it, some are.
+- **The result does not depend on the machine.** Turns are cut into at most 512 blocks by their number alone, and a sum of floats is added up inside the blocks, then block by block. So it can differ in the last digits from the sum of a plain `for`, but is the same with 1 or 64 processors.
+- Short loops stay on one thread: the loop measures its turns. A loop inside a turn runs on the thread of the turn. So do all of them in WebAssembly and on microcontrollers, with the same results.
+- When the list that a loop writes to is also read under another name, which only shows while the program runs, the loop runs on one thread, in order.
+- Objects that turns leave at `out[i]` are made once more in the memory of the thread that has the loop. Numbers go there directly, so `out` as a list of numbers is the fastest. When a turn replaces an element (`xs[i] = ...`), the old one is freed after the loop, so both take memory until then.
+
 ## Lists are shared objects (0.9)
 
 A list is one object for as long as it lives. `append(xs, v)`, `remove(xs, i)`, `push(buf, s)` and the sort functions change that object, and every variable, field or parameter holding it sees the change, including the caller of a function that received the list. `append(xs, v)` as a statement is the normal form; `xs = append(xs, v)` still works and `ys := append(xs, v)` makes `ys` the same list as `xs`. Use `xs[..]` to get an independent copy.
@@ -1010,7 +1059,7 @@ Building long text: collect into `buf := make([]byte, 0)` with `push`, finish wi
 
 ```
 read_file(path str) !str      write_file(path str, data str) !
-file_exists(path str) bool    delete_file(path str) !
+file_exists(path str) bool    also true for one that cannot be read    delete_file(path str) !
 is_dir(path str) bool         false for a link to a directory     delete_dir(path str) !   an empty one
 make_dir(path str) !bool      with those above it; true when it made this one, false when it was there, also as a link
 copy_file(from str, to str) !      over one that is there, with the permissions of the old one when it is new
@@ -1025,6 +1074,9 @@ current_dir() !str            where the program was started; path_join(current_d
 chmod(path str, mode int) !   permission bits, 493 is rwxr-xr-x; on Windows only the owner's write bit (128) counts
 file_size(path str) !int      in bytes     file_time(path str) !int    of the last change, in ms since 1970
 replace_file(path str, data str) !     readers find the old contents or the new, never a part
+create_file(path str, data str) !bool  makes a file for this user alone, whole or not at all; false when something was there, which stays: for
+                              keys and all that must be made once, also with several programs at once
+path_kind(path str) str       "file", "dir", "link", "other" (a pipe, a device), "" for nothing       file_mode(path str) !int    as in chmod
 lock_file(path str, ms int) !int      for this program alone; fails when another has it for longer than ms     unlock_file(lock int)
 last_error() str              why the call that just failed did, in the system's words: "Permission denied (os error 13)"
 print_err(text str)           to standard error, as it is, without a line break
@@ -1182,7 +1234,22 @@ On Linux each worker has its own listening socket (SO_REUSEPORT) and serves all 
 
 The request body may be up to 16 MB, the request head up to 64 KB with at most 100 header lines; `http_max_body(path, bytes)` allows larger bodies below a path. `http_serve` answers a larger request with 413 or 431, one with `Transfer-Encoding` with 411 and one with two different `Content-Length` headers with 400, and closes the connection; [web.md](modules/web.md#limits-of-the-server) has every limit. A connection that sends nothing for 30 seconds is closed, and so is one that takes nothing of the answer for 30 seconds. Header values of a `Response` cannot break the answer: a value with line breaks becomes several header lines with the same name (several `Set-Cookie`), CR and NUL are dropped. A HEAD request gets the headers without the body.
 
-Calling a Windows DLL directly: `extern "kernel32.dll" fn Sleep(ms int)`. Parameter types are `int` or `ptr` (a str or list passes the address of its data; for a function that writes there, make the list first, `buf := make([]byte, 260)`: a text that stands in the program cannot be written), and functions, see below; the return type is `int`, `i32` or nothing. Give texts to functions whose names end in `W`, as UTF-16 with two zero bytes at the end; those in `A` read UTF-8 only while the program keeps the manifest that the compiler writes. The library does not depend on it.
+### C libraries
+
+`extern "kernel32.dll" fn Sleep(ms int)` declares a function of a C library: a DLL on Windows, a shared library on Linux. A program names both where it runs on both, and a second text is the name of the function in C when the program calls it otherwise:
+
+```
+extern "winsqlite3.dll|libsqlite3.so.0" "sqlite3_libversion" fn sqlite_version() int
+extern "msvcrt.dll|libm.so.6" "pow" fn c_pow(x float, y float) float
+```
+
+- **Parameters** are `int`, `float` (a double of C), `f32` (a float of C; a `float` in the program), `ptr` and functions, see below. A `ptr` takes a str or a list and passes the address of its data, or an `int`. For a function that writes there, make the list first, `buf := make([]byte, 260)`: a text that stands in the program cannot be written. Every str has a zero byte behind it.
+- **The result** is `int`, `i32` (an int of C, with its sign), `float`, `f32`, `bool` (of C, one byte, on Linux) or nothing. A pointer is an `int`; `memcpy` with a `ptr` and an `int` copies what is there into a list.
+- **Functions with `...`**, such as `snprintf`, are declared with the parameters that the call has, once for each kind of call.
+- **A structure** is a `[]byte` or `[]int` with its fields at the places that C gives them; one that is passed as a value of its own, not by its address, cannot be passed.
+- Give texts to functions of Windows whose names end in `W` as UTF-16 with two zero bytes at the end; those in `A` read UTF-8 only while the program keeps the manifest that the compiler writes.
+- **Where a library is looked for.** Beside the program, then where the system looks. On Linux a name with a `/` is a path. All libraries that the program reaches are opened before `main`; when one, or a function in it, is missing, the program says which and ends with code 127.
+- **On Linux** such a program is no longer a file that stands alone: it runs with the C library of the system, glibc or musl, whichever it finds, and its threads are threads of that library. Programs without `extern` stay as they are. The interpreter and `--record` cannot do it.
 
 **Functions that the system calls.** A parameter may also be a function, for `EnumWindows`, a window procedure, a timer:
 
@@ -1205,12 +1272,12 @@ fn main() {
 }
 ```
 
-- It takes any number of `int` and returns `int`, `bool` or nothing (E014). A pointer arrives as its address. Of an argument that has 32 bits in C only those are certain: `x & 0xFFFFFFFF`, and for one with a sign `((x & 0xFFFFFFFF) ^ 0x80000000) - 0x80000000`.
+- It takes any number of `int` and `float` and returns `int`, `float`, `bool` or nothing (E014). Where C has a `float` of 32 bits, the declaration says so, `extern "x.dll" fn each(f fn(f32, int) f32)`; the function itself has `float`. A pointer arrives as its address. Of an argument that has 32 bits in C only those are certain: `x & 0xFFFFFFFF`, and for one with a sign `((x & 0xFFFFFFFF) ^ 0x80000000) - 0x80000000`.
 - In the call stands the name of the function, or a literal that captures nothing. A variable, a parameter or a field that holds a function is an error (E012), since it may hold a literal with captured values, which the system cannot call.
 - It may do what any function may: make objects, send to channels, call the system again, which may call it again. What it needs beyond its numbers comes from the system (`SetWindowLongPtrW` keeps a number for a window), or from another thread over a channel.
-- **It runs on the thread that called the system**, inside that call. On a thread that the system made (timer queues, `CreateThread`, handlers for the console) it cannot run: the program ends with exit code 2 and says so. Start the thread with `spawn`, and call from there what calls back.
+- **It runs on the thread that called the system**, inside that call. On a thread that the system made (timer queues, `CreateThread`, `pthread_create`, handlers for the console) it cannot run: the program ends with exit code 2 and says so. Start the thread with `spawn`, and call from there what calls back.
 - **A runtime error inside ends the program**, with its trace, also below the handler of a server: going back over the frames of the system would leave its locks held. The trace ends where the system begins.
-- **A fault inside a DLL** ends the program with exit code 2: what was read or written at which address, in which DLL, and the trace of the calls that led there. A DLL that looks after the fault itself is left to do so. Some ends leave no time for a word, such as a damaged heap (0xC0000374) or `__fastfail` (0xC0000409).
+- **A fault inside a library** ends the program with exit code 2: what was read or written at which address, in which file, and the trace of the calls that led there. A DLL that looks after the fault itself is left to do so. Some ends leave no time for a word, such as a damaged heap (0xC0000374) or `__fastfail` (0xC0000409).
 - For a structure that holds the address of a function (`WNDCLASSEXW`, a table of COM), get it as a number: `EncodePointer` and `DecodePointer` of kernel32.dll, one after the other, give back what they get.
 
 ```
@@ -1218,6 +1285,53 @@ extern "kernel32.dll" "EncodePointer" fn encoded(f fn(int, int, int, int) int) i
 extern "kernel32.dll" "DecodePointer" fn decoded(p int) int
 address := decoded(encoded(window_proc))        // lpfnWndProc
 ```
+
+### Libraries for other languages
+
+`lychee build --lib fruit.lych` writes a library that C, Python and others load: `fruit.dll` on Windows, `libfruit.so` with `--target linux` (x86-64), or the name given with `-o`. Beside it stand `fruit.h` for C and `fruit_ctypes.py`, a module for Python that needs nothing else.
+
+```
+// fruit.lych
+import "std/json"
+
+struct Item { name str  price float }
+
+fn total(items str) !float {
+	sum := 0.0
+	for x in json_decode[[]Item](items)? { sum += x.price }
+	return sum
+}
+
+fn label(name str, n int) str { return "${_nice(name)}: ${n}" }
+
+fn _nice(s str) str { return upper(trim(s)) }
+```
+
+```python
+import fruit_ctypes as fruit
+print(fruit.label(" fig ", 3))        # FIG: 3
+fruit.total("[{}]")                   # raises fruit_ctypes.Error
+```
+
+```c
+#include "fruit.h"                    /* cc main.c -L. -lfruit */
+char *s = label(" fig ", 3);
+if (s) puts(s); else fprintf(stderr, "%s\n", fruit_error());
+fruit_free(s);
+```
+
+- **What is given:** every public function of that file. There is no word for it in the language: a name with `_` in front stays inside already, and so does all that the file imports. `main` and tests are left out. For a program whose public functions are not for others, write a file with those that are, which imports it.
+- **Types:** `int` (`int64_t`), `float` (`double`), `bool`, `str` and `?str` (`char *`, UTF-8 with a zero at the end; NULL is `none`), `[]byte`, `[]int` and `[]float` (an address and a length), structs whose fields are `int`, `float`, `bool`, `str` or `?str` (a struct of C with the same name, by its address), and lists of those structs. Others are an error (E014), and so are generic functions; pass them as JSON. A function cannot have a name that C uses (E015).
+- **Lists of numbers go in without a copy:** the function works in the memory of the caller, who sees what it changes there, so a function can fill or change an array that it is given. After an `append` that needs room the list is the function's own, and changes no longer show. A thread that it starts gets a copy, as always. Memory that cannot be written is fine as long as the function only reads.
+- **In Python** an `array.array` or NumPy array of 64-bit numbers without gaps goes in like that. Anything else, a list or an array of `float32`, is copied, and changes do not come back. Results are `array.array`, which `numpy.asarray` takes without a copy. A struct becomes a dataclass.
+- **Who frees:** what goes in stays with the caller, and the library copies all but lists of numbers. What comes out as an address belongs to the caller, who gives it back with `fruit_free`, on any thread, a list of structs with its texts at once. The Python module does that itself.
+- **Errors:** after `fail`, a failed check, an overflow or a stack that is full, the function returns 0, NULL, false or not a number, and `fruit_error()` has the text, until the next call on that thread. It is NULL when the call went well, so ask it wherever 0 is a result too. The host goes on. `exit` is such an error as well. Only memory that runs out ends the process. As with [`attempt`](#errors-that-the-program-survives), what a function held when a check failed is not freed before the thread ends; after `fail` it is.
+- **Threads:** any thread of the host may call, several at once. Each has global state and a heap of its own, made at its first call and gone with the thread: about a microsecond for a call, some 100 for the first. A thread that the library starts with `spawn` and that fails writes to standard error, and the next function that ends reports it, whichever thread that is on.
+- **Start and end:** nothing to call. The library stays in memory until the process ends, also after `dlclose` or `FreeLibrary`. What it prints is written when the function ends. `args()` is empty on Linux and has those of the host on Windows.
+- **Callbacks:** the library may call C with functions that C calls back, on any thread. After an error in one C gets 0, and the function of the library reports the error at its end; on a thread that is in no function of the library, it is like the error of a thread that the library started.
+- **A stack that is full** is caught where the library's own code finds it, not inside a C function that the library calls. On Linux that needs the handler for `SIGSEGV` that the library installs at its first call: a host that installs one of its own later (`faulthandler.enable()` in Python) takes its place, and then the process ends. Install it first; the library passes on what is not its own.
+- **A program in Lychee** loads it like any C library: `extern "fruit.dll|libfruit.so" fn label(name ptr, n int) int`. For parts of one program use `import`.
+- For Visual C++, which wants an import library, use `LoadLibrary` and `GetProcAddress`, or make one from the names in the header; gcc for Windows links the DLL itself.
 
 ## Files, imports and packages
 
@@ -1373,6 +1487,7 @@ lychee fmt [path...]        put files, or the .lych files of directories, in the
                             directory without a path, `-` for standard input to standard output
 lychee fmt --check          only report the files that are not, with the first line; exit code 1 if any
 lychee build file.lych      write file.exe
+lychee build --lib file.lych   write file.dll or libfile.so for other languages, with a header and a Python module
 lychee summary file.lych    public signatures of a file without bodies, with the names it passes on
 lychee summary std/http    signatures of a standard module: std/http, std/fs, core
 lychee summary github.com/user/repo   public signatures of a package

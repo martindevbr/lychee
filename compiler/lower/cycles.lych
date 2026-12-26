@@ -66,7 +66,7 @@ fn _link(x _Cycles, from int, to int) {
 // or 0.
 fn _puts(name str) int {
 	if name == "__putr" || name == "__appendr" { return 1 }
-	if name == "__map_set" { return 2 }
+	if name == "__map_set" || name == "__par_set" { return 2 }
 	return 0
 }
 
@@ -277,7 +277,7 @@ fn _seen(w _Seen, e tree.TE) {
 		}
 		TeBinary(op, a, b) {
 			_seen(w, a)
-			if op == "&&" || op == "||" { _seen_maybe(w, b) } else { _seen(w, b) }
+			if op == "&&" || op == "||" || op == "?" { _seen_maybe(w, b) } else { _seen(w, b) }
 		}
 		TeOr(a, b, _) {
 			_seen(w, a)
@@ -472,6 +472,26 @@ fn find_cycles(cx Cx, live []bool) {
 		for t in 0..n {
 			if cx.cyclic[t] { eprintln("cyclic ${tree.tt_show(cx.prog.types, t)}") }
 		}
+	}
+}
+
+// ---- pages ----
+
+// A page of std/ui has short forms of some functions of the library: __short_NAME of std/ui_heap.lych (the search for
+// cycles, whose names start with `of`) and std/ui_short.lych (the others) stands in for __NAME.
+fn stand_ins(cx Cx, of str) {
+	if !cx.page { return }
+	for name in keys(cx.index) {
+		if !starts_with(name, "__short_") || starts_with(name, "__short_cyc_") != (of == "cyc_") { continue }
+		short := cx.prog.funcs[cx.index[name]]
+		i := cx.index["__${name[8..]}"] or continue
+		f := cx.prog.funcs[i]
+		f.body = short.body
+		f.nslots = short.nslots
+		f.slot_types = short.slot_types
+		f.assigned = short.assigned
+		f.file = short.file
+		cx.named[i] = none
 	}
 }
 

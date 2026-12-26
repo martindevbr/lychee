@@ -375,8 +375,11 @@ fn static_addr(e Emit, r int, id int) {
 // `mov r11, gs:[0x28]` then `op reg, [r11 + 8 * g]`.
 fn tls(e Emit, op int, reg int, g int) {
 	a := e.a
-	if e.g.p.linux {
-		xm_b(a, 0x64)
+	if e.g.p.cx.library == none && e.g.p.cx.clib {
+		tls_c(a, op, reg, g, len(e.g.p.cx.prog.global_names))
+	} else if e.g.p.linux {
+		// In a library the GS base has them (std/os_linux_lib.lych).
+		if e.g.p.cx.library != none { xm_b(a, 0x65) } else { xm_b(a, 0x64) }
 		rex(a, 1, reg, 0, 0, false)
 		xm_b(a, op)
 		xm_b(a, ((reg & 7) << 3) | 4)

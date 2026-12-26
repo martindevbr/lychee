@@ -1,0 +1,452 @@
+// Part of std/json: Dyn, a JSON value without a declared type. `d := json_decode[Dyn](text)?`
+//
+// The checker (compiler/check/dyn.lych) turns what is done with a Dyn into calls of the functions here:
+// `d.name` and `d["name"]` give the field, `d[0]` the item, and where a text, a number, a bool, a list or a
+// map is needed, the value is read as one. A field that is not there stops the program when it is used so,
+// with its name; `d.name or default` and `if v := d.name { }` allow for it.
+
+struct Dyn {
+	// one of __DYN_...
+	kind int
+	// a number as it was written, a text, "true" or "false"
+	text str
+	list ?[]Dyn
+	fields ?map[str]Dyn
+}
+
+const __DYN_NULL = 0
+const __DYN_BOOL = 1
+const __DYN_NUMBER = 2
+const __DYN_TEXT = 3
+const __DYN_LIST = 4
+const __DYN_OBJECT = 5
+// A field that is not there.
+const __DYN_MISSING = 6
+
+// ---- reading ----
+
+struct __DynText {
+	s str
+	at int
+	depth int
+}
+
+fn __dyn_decode(text str) !Dyn {
+	r := __DynText{s: text}
+	v := __dyn_read(r) catch e { fail "json: ${e} at position ${r.at}" }
+	if __dyn_peek(r) != 0 { fail "json: unexpected text after the value at position ${r.at}" }
+	return v
+}
+
+fn __dyn_decode_list(text str) ![]Dyn {
+	v := __dyn_decode(text)?
+	return v.list or fail "json: expected a list"
+}
+
+fn __dyn_decode_map(text str) !map[str]Dyn {
+	v := __dyn_decode(text)?
+	return v.fields or fail "json: expected an object"
+}
+
+// The next byte that is no space, 0 at the end.
+fn __dyn_peek(r __DynText) int {
+	while r.at < len(r.s) {
+		c := int(r.s[r.at])
+		if c > 32 || (c != 32 && c != 10 && c != 13 && c != 9) { return max(c, 1) }
+		r.at += 1
+	}
+	return 0
+}
+
+fn __dyn_word(r __DynText, word str, kind int) !Dyn {
+	if !starts_with(r.s[r.at..min(r.at + len(word), len(r.s))], word) { fail "unexpected text" }
+	r.at += len(word)
+	return Dyn{kind: kind, text: word}
+}
+
+fn __dyn_read(r __DynText) !Dyn {
+	c := __dyn_peek(r)
+	if c == '"' { return Dyn{kind: __DYN_TEXT, text: __dyn_string(r)?} }
+	if c == '{' || c == '[' {
+		r.depth += 1
+		if r.depth > 500 { fail "nested too deeply" }
+		r.at += 1
+		v := __dyn_inside(r, c == '{')?
+		r.depth -= 1
+		return v
+	}
+	if c == 't' { return __dyn_word(r, "true", __DYN_BOOL)? }
+	if c == 'f' { return __dyn_word(r, "false", __DYN_BOOL)? }
+	if c == 'n' { return __dyn_word(r, "null", __DYN_NULL)? }
+	if c == 0 { fail "unexpected end" }
+	from := r.at
+	if c == '-' { r.at += 1 }
+	whole := r.at
+	__dyn_digits(r)?
+	if r.s[whole] == '0' && r.at > whole + 1 { fail "a number that starts with 0" }
+	end := r.at
+	if r.at < len(r.s) && r.s[r.at] == '.' {
+		r.at += 1
+		dot := r.at
+		__dyn_digits(r)?
+		// 2.0 is 2.
+		for k in dot..r.at {
+			if r.s[k] != '0' { end = r.at }
+		}
+	}
+	if r.at < len(r.s) && (r.s[r.at] == 'e' || r.s[r.at] == 'E') {
+		r.at += 1
+		if r.at < len(r.s) && (r.s[r.at] == '+' || r.s[r.at] == '-') { r.at += 1 }
+		__dyn_digits(r)?
+		end = r.at
+	}
+	return Dyn{kind: __DYN_NUMBER, text: r.s[from..end]}
+}
+
+fn __dyn_digits(r __DynText) ! {
+	from := r.at
+	while r.at < len(r.s) && r.s[r.at] >= '0' && r.s[r.at] <= '9' { r.at += 1 }
+	if r.at == from { fail "unexpected character" }
+}
+
+// What stands in an object or a list, behind its first bracket.
+fn __dyn_inside(r __DynText, object bool) !Dyn {
+	list := make([]Dyn, 0)
+	fields := make(map[str]Dyn)
+	v := Dyn{kind: __DYN_LIST}
+	end := int(']')
+	if object {
+		v = Dyn{kind: __DYN_OBJECT}
+		end = '}'
+	}
+	if __dyn_peek(r) == end { r.at += 1 } else {
+		while true {
+			if object {
+				if __dyn_peek(r) != '"' { fail "expected a field name" }
+				name := __dyn_string(r)?
+				if __dyn_peek(r) != ':' { fail "expected ':'" }
+				r.at += 1
+				fields[name] = __dyn_read(r)?
+			} else {
+				append(list, __dyn_read(r)?)
+			}
+			c := __dyn_peek(r)
+			if c != ',' && c != end { fail "expected ','" }
+			r.at += 1
+			if c == end { break }
+		}
+	}
+	if object { v.fields = fields } else { v.list = list }
+	return v
+}
+
+fn __dyn_string(r __DynText) !str {
+	r.at += 1
+	from := r.at
+	out := make([]byte, 0)
+	while r.at < len(r.s) {
+		c := int(r.s[r.at])
+		if c == '"' {
+			last := r.s[from..r.at]
+			r.at += 1
+			if len(out) == 0 { return last }
+			push(out, last)
+			return str(out)
+		}
+		if c < 32 { fail "a control character in a text" }
+		r.at += 1
+		if c != '\\' { continue }
+		push(out, r.s[from..r.at - 1])
+		if r.at == len(r.s) { break }
+		at := find("\"\\/bfnrtu", chr(r.s[r.at]))
+		r.at += 1
+		if at < 0 { fail "an unknown escape" }
+		if at < 8 { append(out, "\"\\/\x08\x0C\n\r\t"[at]) } else { __dyn_code(r, out)? }
+		from = r.at
+	}
+	fail "a text without its end"
+}
+
+// \uXXXX, with the second half behind it for a code above 65535.
+fn __dyn_code(r __DynText, out []byte) ! {
+	n := __dyn_hex(r)?
+	if n >= 0xD800 && n < 0xE000 {
+		if n >= 0xDC00 || r.s[r.at..min(r.at + 2, len(r.s))] != "\\u" { fail "half of a pair of codes" }
+		r.at += 2
+		low := __dyn_hex(r)?
+		if low < 0xDC00 || low >= 0xE000 { fail "half of a pair of codes" }
+		n = 65536 + ((n - 0xD800) << 10) + low - 0xDC00
+	}
+	// How many bytes follow the first one.
+	more := 0
+	if n >= 128 { more = 1 }
+	if n >= 2048 { more = 2 }
+	if n >= 65536 { more = 3 }
+	if more == 0 { append(out, byte(n)) } else { append(out, byte(((0xF0 << (3 - more)) & 255) | (n >> (6 * more)))) }
+	while more > 0 {
+		more -= 1
+		append(out, byte(128 | ((n >> (6 * more)) & 63)))
+	}
+}
+
+fn __dyn_hex(r __DynText) !int {
+	n := 0
+	for _ in 0..4 {
+		if r.at >= len(r.s) { fail "a code needs four digits" }
+		c := int(r.s[r.at])
+		// 32 more makes a small letter of a capital one.
+		at := -1
+		if c >= '0' { at = find("0123456789abcdef", chr(byte(c | 32))) }
+		if at < 0 { fail "a code needs four digits" }
+		n = n * 16 + at
+		r.at += 1
+	}
+	return n
+}
+
+// ---- writing ----
+
+fn __dyn_put(out []byte, v Dyn) {
+	if v.kind == __DYN_TEXT {
+		__dyn_quote(out, v.text)
+	} else if v.kind == __DYN_NUMBER || v.kind == __DYN_BOOL {
+		push(out, v.text)
+	} else if v.kind == __DYN_LIST {
+		append(out, '[')
+		for k, x in (v.list or []) {
+			if k > 0 { append(out, ',') }
+			__dyn_put(out, x)
+		}
+		append(out, ']')
+	} else if v.kind == __DYN_OBJECT {
+		fields := v.fields or make(map[str]Dyn)
+		append(out, '{')
+		any := false
+		for name in fields {
+			x := fields[name]
+			// A field that got one that is not there.
+			if x.kind == __DYN_MISSING { continue }
+			if any { append(out, ',') }
+			any = true
+			__dyn_quote(out, name)
+			append(out, ':')
+			__dyn_put(out, x)
+		}
+		append(out, '}')
+	} else {
+		push(out, "null")
+	}
+}
+
+fn __dyn_quote(out []byte, s str) {
+	append(out, '"')
+	from := 0
+	for k in 0..len(s) {
+		c := int(s[k])
+		if c >= 32 && c != '"' && c != '\\' { continue }
+		push(out, s[from..k])
+		from = k + 1
+		append(out, '\\')
+		if c >= 32 {
+			append(out, byte(c))
+		} else {
+			push(out, "u00")
+			append(out, "01"[c >> 4])
+			append(out, "0123456789abcdef"[c & 15])
+		}
+	}
+	push(out, s[from..])
+	append(out, '"')
+}
+
+fn __dyn_text(v Dyn) str {
+	out := make([]byte, 0)
+	__dyn_put(out, v)
+	return str(out)
+}
+
+// Inside a value that is read into declared types.
+fn __json_dec_dyn(r JsonReader) !Dyn {
+	from := r.at
+	__json_skip(r)?
+	return __dyn_decode(r.text[from..r.at])?
+}
+
+// ---- making ----
+
+fn __dyn_of(kind int, text str) Dyn { return Dyn{kind: kind, text: text} }
+
+fn __dyn_of_list(xs []Dyn) Dyn { return Dyn{kind: __DYN_LIST, list: xs} }
+
+fn __dyn_of_map(m map[str]Dyn) Dyn { return Dyn{kind: __DYN_OBJECT, fields: m} }
+
+fn __dyn_from_opt[T](v ?T) Dyn {
+	if x := v { return x }
+	return Dyn{}
+}
+
+fn __dyn_from_list[T](xs []T) Dyn {
+	out := make([]Dyn, 0)
+	for x in xs { append(out, x) }
+	return __dyn_of_list(out)
+}
+
+fn __dyn_from_map[T](m map[str]T) Dyn {
+	out := make(map[str]Dyn)
+	for k, x in m { out[k] = x }
+	return __dyn_of_map(out)
+}
+
+// Any other type, by its JSON.
+fn __dyn_from[T](v T) Dyn { return __dyn_decode(json_encode(v)) or Dyn{} }
+
+// ---- using ----
+
+fn __dyn_get(v Dyn, name str) Dyn {
+	if m := v.fields {
+		if x := m[name] { return x }
+	}
+	return Dyn{kind: __DYN_MISSING}
+}
+
+fn __dyn_at(v Dyn, k int, name str) Dyn { return __dyn_list(v, name)[k] }
+
+fn __dyn_set(v Dyn, name str, x Dyn) {
+	if v.kind == __DYN_NULL && v.fields == none {
+		v.kind = __DYN_OBJECT
+		v.fields = make(map[str]Dyn)
+	}
+	__dyn_map(v, "value")[name] = x
+}
+
+// Stops the program unless the value has the kind that its place needs.
+fn __dyn_need(v Dyn, kind int, name str) {
+	if v.kind == kind { return }
+	names := "null,a bool,a number,a text,a list,an object,missing"
+	__trap("JSON: '${name}' is ${split(names, ",")[v.kind]}, not ${split(names, ",")[kind]}", "std/json")
+}
+
+fn __dyn_str(v Dyn, name str) str {
+	__dyn_need(v, __DYN_TEXT, name)
+	return v.text
+}
+
+fn __dyn_bool(v Dyn, name str) bool {
+	__dyn_need(v, __DYN_BOOL, name)
+	return v.text == "true"
+}
+
+fn __dyn_int(v Dyn, name str) int {
+	__dyn_need(v, __DYN_NUMBER, name)
+	return parse_int(v.text) or __dyn_no_int(name)
+}
+
+fn __dyn_no_int(name str) int {
+	__trap("JSON: '${name}' is not a whole number of 64 bits", "std/json")
+	return 0
+}
+
+fn __dyn_float(v Dyn, name str) float {
+	__dyn_need(v, __DYN_NUMBER, name)
+	return parse_float(v.text) or 0.0
+}
+
+fn __dyn_list(v Dyn, name str) []Dyn {
+	__dyn_need(v, __DYN_LIST, name)
+	return v.list or []
+}
+
+fn __dyn_map(v Dyn, name str) map[str]Dyn {
+	__dyn_need(v, __DYN_OBJECT, name)
+	return v.fields or make(map[str]Dyn)
+}
+
+fn __dyn_strs(v Dyn, name str) []str {
+	out := make([]str, 0)
+	for x in __dyn_list(v, name) { append(out, __dyn_str(x, name)) }
+	return out
+}
+
+// Any other type, checked as json_decode does.
+fn __dyn_to[T](v Dyn, name str) T {
+	__dyn_there(v, name)
+	return json_decode[T](__dyn_text(v)) catch e { __dyn_wrong[T](name, e) }
+}
+
+fn __dyn_wrong[T](name str, e str) T {
+	__trap("JSON: '${name}': ${e}", "std/json")
+	return __dyn_wrong[T](name, e)
+}
+
+fn __dyn_there(v Dyn, name str) {
+	if v.kind == __DYN_MISSING { __dyn_need(v, __DYN_TEXT, name) }
+}
+
+fn __dyn_maybe[T](v ?Dyn, name str) ?T {
+	if x := v { return __dyn_as[T](x, name) }
+	return none
+}
+
+// none for null and for a field that is not there.
+fn __dyn_opt(v Dyn) ?Dyn {
+	if v.kind == __DYN_NULL || v.kind == __DYN_MISSING { return none }
+	return v
+}
+
+// As text: a text itself, anything else as in JSON.
+fn __dyn_show(v Dyn, name str) str {
+	__dyn_there(v, name)
+	if v.kind == __DYN_TEXT { return v.text }
+	return __dyn_text(v)
+}
+
+// The same for a place that shows nothing for null.
+fn __dyn_shown(v Dyn, name str) ?str {
+	if v.kind == __DYN_NULL { return none }
+	return __dyn_show(v, name)
+}
+
+fn __dyn_is(v Dyn, kind int, text str) bool { return v.kind == kind && v.text == text }
+
+fn __dyn_same(a Dyn, b Dyn) bool { return a.kind == b.kind && __dyn_text(a) == __dyn_text(b) }
+
+fn __dyn_len(v Dyn, name str) int {
+	if v.kind == __DYN_TEXT { return len(v.text) }
+	if v.kind == __DYN_OBJECT { return len(__dyn_map(v, name)) }
+	return len(__dyn_list(v, name))
+}
+
+fn __dyn_has(v Dyn, x Dyn, name str) bool {
+	if v.kind == __DYN_TEXT { return find(v.text, __dyn_str(x, name)) >= 0 }
+	if v.kind == __DYN_OBJECT { return has(__dyn_map(v, name), x.text) }
+	for y in __dyn_list(v, name) {
+		if __dyn_same(x, y) { return true }
+	}
+	return false
+}
+
+// ---- using a field ----
+// `d.name` and what is made of it, in one call (compiler/check/dyn.lych).
+
+fn __dyn_str_in(v Dyn, name str) str { return __dyn_str(__dyn_get(v, name), name) }
+
+fn __dyn_bool_in(v Dyn, name str) bool { return __dyn_bool(__dyn_get(v, name), name) }
+
+fn __dyn_int_in(v Dyn, name str) int { return __dyn_int(__dyn_get(v, name), name) }
+
+fn __dyn_list_in(v Dyn, name str) []Dyn { return __dyn_list(__dyn_get(v, name), name) }
+
+fn __dyn_len_in(v Dyn, name str) int { return __dyn_len(__dyn_get(v, name), name) }
+
+fn __dyn_show_in(v Dyn, name str) str { return __dyn_show(__dyn_get(v, name), name) }
+
+fn __dyn_shown_in(v Dyn, name str) ?str { return __dyn_shown(__dyn_get(v, name), name) }
+
+fn __dyn_opt_in(v Dyn, name str) ?Dyn { return __dyn_opt(__dyn_get(v, name)) }
+
+fn __dyn_maybe_in(v Dyn, name str) ?str {
+	if x := __dyn_opt(__dyn_get(v, name)) { return __dyn_str(x, name) }
+	return none
+}
+
+fn __dyn_is_in(v Dyn, name str, kind int, text str) bool { return __dyn_is(__dyn_get(v, name), kind, text) }

@@ -31,7 +31,7 @@ struct Use {
 	turn int
 }
 
-// A number given to a bus or for memory: "i2c", "spi", "address", "bytes".
+// A number given to a bus, for memory, for the clock or to wake: "i2c", "spi", "address", "bytes", "mhz", "wake".
 struct Amount { kind str  at Place }
 
 struct Found {
@@ -46,7 +46,13 @@ struct Found {
 	open bool
 	// a pin is chosen while the program runs
 	chosen bool
+	// the word given to on_pin
+	edges []Edge
+	// loops without an end in a program with handlers, in which it never waits
+	deaf []Place
 }
+
+struct Edge { word str  at Place }
 
 struct Walk {
 	cx lower.Cx
@@ -65,7 +71,7 @@ struct Walk {
 	left int
 }
 
-const NAMES_OF_PINS = ["pin_out", "pin_in", "pin_set", "pin_get", "rgb_led", "pin_allow", "chip_board", "i2c_open", "i2c_write", "i2c_read", "i2c_ask", "spi_open", "bus_pin", "reg_write", "__mk"]
+const NAMES_OF_PINS = ["pin_out", "pin_in", "pin_set", "pin_get", "rgb_led", "pin_allow", "chip_board", "i2c_open", "i2c_write", "i2c_read", "i2c_ask", "spi_open", "bus_pin", "reg_write", "on_pin", "on_button", "deep_sleep_pin", "chip_mhz", "__mk"]
 
 fn look(cx lower.Cx) Found {
 	n := len(cx.prog.funcs)
@@ -87,16 +93,8 @@ fn look(cx lower.Cx) Found {
 	for name in NAMES_OF_PINS {
 		if k := cx.index[name] { w.near[k] = cx.prog.trusted[cx.prog.funcs[k].file] }
 	}
-	again := true
-	while again {
-		again = false
-		for i in 0..n {
-			if !w.near[i] && any(calls[i], k => w.near[k]) {
-				w.near[i] = true
-				again = true
-			}
-		}
-	}
+	reach(calls, w.near)
+	if has(cx.index, "__event_add") && cx.live[cx.index["__event_add"]] { deaf_loops(w, calls) }
 	if main := cx.index["main"] { enter(w, main, []) }
 	if w.left <= 0 { w.found.open = true }
 	return w.found
@@ -394,6 +392,7 @@ fn part(v Val, i int) Val {
 fn unary(op str, v Val) Val {
 	match v {
 		Num(p) {
+			if op == "-" && p.n == 1 << 63 { return Dark }
 			if op == "-" { return Num(Place{n: 0 - p.n, file: p.file, pos: p.pos}) }
 		}
 		Yes(b) { return Yes(!b) }
@@ -424,7 +423,8 @@ fn reckon(op str, x Place, y Place) Val {
 	if op == "<=" { return Yes(a <= b) }
 	if op == ">" { return Yes(a > b) }
 	if op == ">=" { return Yes(a >= b) }
-	if abs(a) > 1 << 30 || abs(b) > 1 << 30 { return Dark }
+	most := 1 << 30
+	if a > most || a < -most || b > most || b < -most { return Dark }
 	n := 0
 	if op == "+" { n = a + b } else if op == "-" { n = a - b } else if op == "*" { n = a * b } else if op == "/" && b != 0 { n = a / b } else { return Dark }
 	return Num(Place{n: n, file: x.file, pos: x.pos})
@@ -468,7 +468,19 @@ fn call(w Walk, fr Frame, name str, args []Val, pos int) Val {
 		}
 	}
 	if name == "pin_out" || name == "bus_pin" { pins(w, args, ["out"]) }
-	if name == "pin_in" { pins(w, args, ["in"]) }
+	if name == "on_pin" {
+		pins(w, args, ["get"])
+		match args[1] {
+			Word(s) { append(f.edges, Edge{word: s, at: Place{file: fr.file, pos: pos}}) }
+			else { }
+		}
+	}
+	if name == "pin_in" || name == "on_button" { pins(w, args, ["in"]) }
+	if name == "deep_sleep_pin" {
+		pins(w, args, ["in"])
+		amount(w, "wake", args[0])
+	}
+	if name == "chip_mhz" { amount(w, "mhz", args[0]) }
 	if name == "pin_set" { pins(w, args, ["set"]) }
 	if name == "pin_get" { pins(w, args, ["get"]) }
 	if name == "rgb_led" { pins(w, args, ["light"]) }
@@ -534,7 +546,7 @@ fn name_at(w Walk, file int, pos int, n int) str {
 	if to <= from { return "" }
 	name := split(line[from..to], ".")
 	last := name[len(name) - 1]
-	if (w.consts[last] or n + 1) == n { return last }
+	if (w.consts[last] or n ^ 1) == n { return last }
 	return ""
 }
 

@@ -1,0 +1,106 @@
+// `lychee flash` against a false chip: who is it, what is written and what is not, and what disturbs.
+//   lychee test compiler/flash_tests.lych
+import "flash"
+
+fn some(n int, seed int) []byte {
+	out := []
+	x := seed
+	for i in 0..n {
+		x = (x * 1103515245 + 12345) & 0x7FFFFFFF
+		// Half of it packs well.
+		if i % 512 < 256 { append(out, byte(x >> 16 & 255)) } else { append(out, byte(i >> 9 & 255)) }
+	}
+	return out
+}
+
+fn quiet(n int) { }
+
+fn problem(f fn() !) str {
+	f() catch e { return e }
+	return "nothing"
+}
+
+test "both kinds of ports lead into the boot code and out again" {
+	for usb in [true, false] {
+		for id in [9, 5] {
+			c := flash.false_chip(id, usb)
+			r := flash.connect(flash.false_wire(c))?
+			assert c.mode == "boot" && r.id == id && r.mac == "f4:12:fa:01:02:03" && r.size == 1 << 20
+			assert flash.proper(r.chip) == ["ESP32-C3", "ESP32-S3"][id / 9]
+			c.regs[0x6000812C] = 3
+			flash.start_program(r)?
+			assert c.mode == "run"
+			if id == 9 { assert c.regs[0x6000812C] == 2 }
+		}
+	}
+}
+
+test "only what differs is written, and nothing beyond it is erased" {
+	c := flash.false_chip(9, true)
+	for i in 0..len(c.flash) { c.flash[i] = 0x5A }
+	image := some(200000, 7)
+	r := flash.connect(flash.false_wire(c))?
+	w := flash.write_image(r, image, 0, quiet)?
+	assert w.pieces == 4 && w.same == 0 && w.bytes == 200000 && w.again == 0
+	assert c.flash[..200000] == image
+	last := (200000 + 4095) & -4096
+	for i in last..len(c.flash) { assert c.flash[i] == 0x5A }
+	c.erased = []
+	image[70000] = byte(int(image[70000]) ^ 1)
+	w = flash.write_image(r, image, 0, quiet)?
+	assert w.pieces == 4 && w.same == 3 && w.bytes == 65536
+	assert c.erased == [[65536, 131072]] && c.flash[..200000] == image
+	assert flash.read_flash(r, 65500, 200)? == image[65500..65700]
+	assert starts_with(problem(() => {
+		flash.write_image(r, make([]byte, (1 << 20) + 1), 0, quiet)?
+	}), "the program has 1048577 bytes, and the flash memory of this chip 1048576")
+}
+
+test "lost bytes, lost answers, refused blocks and wrong sums" {
+	image := some(150000, 11)
+	for usb in [true, false] {
+		for k in 0..40 {
+			c := flash.false_chip(9, usb)
+			r := flash.connect(flash.false_wire(c))?
+			if !usb { flash.faster(r, 921600)? }
+			// A byte somewhere in the work, or at its marks.
+			c.lose_in = c.count_in + 1 + k * 1777
+			if k % 4 == 1 { c.lose_out = c.count_out + 1 + k * 2 }
+			if k % 4 == 2 { c.refuse = 2 }
+			if k % 4 == 3 { c.wrong = 2 }
+			w := flash.write_image(r, image, 0, quiet)?
+			assert c.flash[..150000] == image && w.bytes == 150000
+			assert w.again > 0 || k % 4 == 0
+		}
+	}
+	c := flash.false_chip(9, true)
+	r := flash.connect(flash.false_wire(c))?
+	c.wrong = 1000
+	assert problem(() => {
+		flash.write_image(r, image, 0, quiet)?
+	}) == "writing at 0 failed four times: the flash memory holds something else than what was sent"
+	c.deaf = true
+	assert starts_with(problem(() => {
+		flash.write_image(r, image, 0, quiet)?
+	}), "the chip does not answer any more (the chip did not answer command 19)")
+}
+
+test "chips that are not there, locked, or others" {
+	c := flash.false_chip(9, true)
+	c.deaf = true
+	assert starts_with(problem(() => {
+		flash.connect(flash.false_wire(c))?
+	}), "COM9: the chip waits for a program but does not hear us")
+	d := flash.false_chip(9, false)
+	d.flags = 1
+	assert problem(() => {
+		flash.connect(flash.false_wire(d))?
+	}) == "COM9: this ESP32-S3 is locked: it takes only programs that its owner signed or encrypted"
+	e := flash.false_chip(5, false)
+	e.crypt = 7
+	assert contains(problem(() => {
+		flash.connect(flash.false_wire(e))?
+	}), "this ESP32-C3 is locked")
+	assert flash.proper(flash.connect(flash.false_wire(flash.false_chip(0, false)))?.chip) == "ESP32"
+	assert flash.connect(flash.false_wire(flash.false_chip(13, true)))?.chip == "esp32c6"
+}

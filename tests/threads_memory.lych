@@ -1,0 +1,60 @@
+// What a thread that only waits takes of the memory of the machine, and that it still has all of its stack and heap.
+import "std/proc"
+
+fn idle(c chan int) { recv(c) or 0 }
+
+// The memory of this program in KB when it starts anew and `n` of its threads wait.
+fn waiting(n int) !int {
+	p := proc_start([exe_path()], RunOptions{env: {"THREADS_THAT_WAIT": str(n)}})?
+	sleep(900)
+	used := proc_use(p).memory / 1024
+	proc_stop(p, 0)
+	return used
+}
+
+test "a thread that waits takes less than 40 KB" {
+	if n := env("THREADS_THAT_WAIT") {
+		// Started by the lines below.
+		c := make(chan int)
+		for i in 0..parse_int(n)? { spawn(idle, c) }
+		sleep(20000)
+		return
+	}
+	// Under the interpreter a program has no file of its own, and other memory.
+	if (env("LYCHEE_INTERP") or "") != "" { return }
+	alone := waiting(0)?
+	many := waiting(40)?
+	assert many > alone && (many - alone) / 40 < 40
+}
+
+struct Leaf {
+	at int
+	name str
+}
+
+fn deep(n int) int {
+	if n == 0 { return 0 }
+	return deep(n - 1) + 1
+}
+
+// Small blocks first, which come from the short page, freed and taken again; then more of each size, and a deep call.
+fn busy(out chan int) {
+	sum := 0
+	for round in 0..50 {
+		xs := []
+		for i in 0..round * 7 { append(xs, Leaf{at: i, name: "leaf ${i} of ${round}"}) }
+		for i, x in xs {
+			assert x.at == i && x.name == "leaf ${i} of ${round}"
+			sum += 1
+		}
+		text := repeat("ab", round * 100)
+		assert len(text) == round * 200 && ends_with(text + "c", "c")
+	}
+	send(out, sum + deep(3000))
+}
+
+test "a thread that began small grows" {
+	out := make(chan int, 16)
+	for i in 0..16 { spawn(busy, out) }
+	for i in 0..16 { assert (recv(out) or 0) == 3000 + 7 * 1225 }
+}

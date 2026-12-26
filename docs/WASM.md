@@ -44,7 +44,7 @@ Programs that never call `spawn` have none of this: their modules are the same, 
 
 ## JavaScript
 
-For interactive pages there is [std/ui](modules/ui.md), which needs none. This section is for calls of the browser by hand.
+For interactive pages there is [std/ui](modules/ui.md), which needs none. Such a program gets a smaller loader (`std/ui_load.js`), short code (`compiler/wasm/keeps.lych`, `texts.lych`, `std/ui_short.lych`) and its names and lines in a file apart, `name.trace.js`. This section is for calls of the browser by hand.
 
 `import "std/js"` has two functions:
 
@@ -69,7 +69,7 @@ js_on("fetch(a[0]).then(r => r.text()).then(back)", ["/tasks"], text => show(app
 - An exception in the code stops the program with its text and the trace.
 - The code runs through `new Function`, which a page with a Content-Security-Policy without `unsafe-eval` forbids.
 
-[examples/browser](../examples/browser) is a page with a form, a timer and a request. An `extern "module" "name" fn f(x int) int` of any module that is not a DLL is an import: an `int` is a BigInt, a `ptr` (a number, or the address of a text's bytes) and an `i32` are numbers.
+[examples/browser](../examples/browser) is a page with a form, a timer and a request. An `extern "module" "name" fn f(x int) int` of any module that is not a DLL or a `.so` is an import: an `int` is a BigInt, a `ptr` (a number, or the address of a text's bytes) and an `i32` are numbers.
 
 Before the loader, a page or a worker may set `LYCHEE = { wasm, args, env, stdin, write, exit, imports }`: the address or the bytes of the module, a list, an object, a text, `write(fd, text)` for output (else it goes to the element with the id `output`, or the console), `exit(code)`, and the functions for `extern`. `wasi`, a function of `{ mem, bytes, base }`, returns calls of WASI that take the place of the ones in the loader; `site/static/files.js` is one, for files in memory. With `LYCHEE = { library: true }` the loader runs nothing by itself, and `LYCHEE.start(options)` runs a program, any number of times.
 

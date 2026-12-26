@@ -103,3 +103,28 @@ test "the board" {
 test "the line of the build" {
 	assert looked("fn main() ! { pin_out(LED); b := i2c_open(4, 5, 100000)?; println(b); pin_in(0, true) }\n", true)?.pins == "pins: 0 in (read at reset), 4 data I2C, 5 clock I2C, 8 LED"
 }
+
+test "the smallest and the largest number" {
+	body := "x := 0x8000000000000000\nprintln(\"${"\$"}{x}\")\nif x > 0 { pin_out(-x); pin_out(x - 1); pin_out(x * -1) }\npin_out(9223372036854775807)"
+	assert main_of(body)? == "7:9 the ESP32-S3 has no pin 9223372036854775807: 0 to 48"
+}
+
+test "handlers" {
+	assert main_of("on_pin(4, \"falling\", () => { pin_out(27) })")? == "2:38 pin 27 belongs to the flash memory of the ESP32-S3"
+	assert main_of("on_pin(27, \"rising\", () => { })")? == "2:8 pin 27 belongs to the flash memory of the ESP32-S3"
+	assert looked("fn main() { on_pin(4, \"pressed\", () => { }) }\n", true)?.diags[0].fix == "write \"falling\""
+	head := "fn main() {\n\ton_button(4, () => { println(\"x\") })\n"
+	cases := {"while true { }": 1, "while true { pin_set(5, pin_get(4)) }": 1, "while true { sleep(1) }": 0, "while true { if pin_get(4) { break } }": 0, "while true { work() }": 0, "while true { if time_ms() > 5 { println(\"y\") } }": 1, "wait_events()": 0, "while true { println(read_line() or \"\") }": 0}
+	for body, deaf in cases {
+		r := looked("${head}\tpin_out(5)\n\t${body}\n}\nfn work() { sleep(5) }\n", true)?
+		assert len(filter(r.warnings, w => contains(w, "never waits"))) == deaf
+	}
+	assert len(looked("fn main() { while true { } }\n", true)?.warnings) == 0
+}
+
+test "sleep and clocks" {
+	assert main_of("deep_sleep_pin(30, false, 0)")? == "2:16 pin 30 belongs to the flash memory of the ESP32-S3"
+	assert main_of("deep_sleep_pin(38, false, 0)")? == "2:16 pin 38 cannot wake the ESP32-S3 from deep sleep: 0 to 21"
+	assert main_of("chip_mhz(240)")? == ""
+	assert main_of("chip_mhz(200)")? == "2:10 the ESP32-S3 has no clock of 200 MHz here"
+}

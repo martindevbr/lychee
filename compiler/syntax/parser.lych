@@ -429,6 +429,7 @@ fn func(p Parser, is_extern bool, dll str, sym str) !Func {
 			continue
 		}
 		eat_at(p, ':')
+		p.c_types = is_extern
 		t := type(p)?
 		append(params, Param{name: pn, ty: t})
 		k := len(params) - 2
@@ -444,6 +445,7 @@ fn func(p Parser, is_extern bool, dll str, sym str) !Func {
 	fallible := eat_at(p, '!')
 	ret := TyVoid
 	if !(at_sym(p, '{') || kind(p) == TK_NL || kind(p) == TK_EOF) { ret = type(p)? }
+	p.c_types = false
 	f := Func{name: name, tparams: tparams, params: params, params_lay: lay, ret: ret, fallible: fallible, body: none, is_extern: is_extern, dll: dll, sym: sym}
 	if !is_extern { f.body = block(p)? }
 	return f
@@ -525,5 +527,6 @@ fn type(p Parser) !Type {
 		}
 		return TyGen(n, args)
 	}
+	if n == "f32" && p.c_types { return TyName(n) }
 	return TyName(type_name(n))
 }

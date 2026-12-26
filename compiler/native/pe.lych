@@ -107,6 +107,38 @@ fn group(dlls []str) []Dll {
 	return out
 }
 
+// Appends the table of what a DLL gives: the addresses of the functions, their names in the order of the
+// alphabet, by which they are found, and the number of each.
+fn _exports(rest []byte, rva int, p Output) {
+	n := len(p.exports)
+	names := p.exports[..]
+	sort_strs(names)
+	places := {}
+	for k, s in p.exports { places[s] = p.export_at[k] }
+	at := len(rest)
+	xm_zeros(rest, 40 + 10 * n)
+	texts := map(names, s => {
+		k := len(rest)
+		push(rest, s)
+		append(rest, 0)
+		return k
+	})
+	put(rest, at + 12, rva + len(rest), 4)
+	push(rest, p.shared)
+	append(rest, 0)
+	put(rest, at + 16, 1, 4)
+	put(rest, at + 20, n, 4)
+	put(rest, at + 24, n, 4)
+	put(rest, at + 28, rva + at + 40, 4)
+	put(rest, at + 32, rva + at + 40 + 4 * n, 4)
+	put(rest, at + 36, rva + at + 40 + 8 * n, 4)
+	for k, s in names {
+		put(rest, at + 40 + 4 * k, PE_TEXT_RVA + places[s], 4)
+		put(rest, at + 40 + 4 * n + 4 * k, rva + texts[k], 4)
+		put(rest, at + 40 + 8 * n + 2 * k, k, 2)
+	}
+}
+
 // The bytes of the executable. Uses up the code and data of p.
 fn pe_build(p Output) []byte {
 	code := p.code
@@ -161,8 +193,12 @@ fn pe_build(p Output) []byte {
 		append(rest, 0)
 	}
 	align8(rest)
+	exports_off := len(rest)
+	if p.shared != "" { _exports(rest, rest_rva, p) }
+	exports_size := len(rest) - exports_off
+	align8(rest)
 	res_off := len(rest)
-	if takes_text(p) { resources(rest, rest_rva + res_off) }
+	if p.shared == "" && takes_text(p) { resources(rest, rest_rva + res_off) }
 	res_size := len(rest) - res_off
 	align8(rest)
 	reloc_off := len(rest)
@@ -215,6 +251,7 @@ fn pe_build(p Output) []byte {
 	put(h, c + 16, 240, 2)
 	// Executable, large address aware.
 	put(h, c + 18, 0x0022, 2)
+	if p.shared != "" { put(h, c + 18, 0x2022, 2) }
 	o := c + 20
 	put(h, o, 0x20B, 2)
 	h[o + 2] = 1
@@ -242,6 +279,7 @@ fn pe_build(p Output) []byte {
 	put(h, o + 96, 0x1000, 8)
 	put(h, o + 108, 16, 4)
 	dirs := o + 112
+	if p.shared != "" { dir(h, dirs, rest_rva + exports_off, exports_size) }
 	dir(h, dirs + 8, rest_rva + dir_off, dir_size)
 	if res_size > 0 { dir(h, dirs + 16, rest_rva + res_off, res_size) }
 	dir(h, dirs + 40, rest_rva + reloc_off, reloc_size)

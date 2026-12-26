@@ -132,6 +132,7 @@ fn ck_stmt(c Ck, s US) tree.TS {
 		}
 		UsIfLet(name, u, a, b) {
 			e := if_found(c, ck_expr(c, u))
+			if is_dyn(c, e.ty) { dyn_into(c, e, tree.tt_opt(tt, e.ty)) }
 			inner := tree.TY_ERR
 			if tree.tt_is_opt(tt, e.ty) {
 				inner = tt.a[e.ty]
@@ -178,6 +179,7 @@ fn ck_stmt(c Ck, s US) tree.TS {
 			return tree.TS{k: tree.TsForRange(name, slot, lo, hi, hislot, b), pos: pos}
 		}
 		UsForEach(idx, var_name, u, body) { return for_each(c, idx, var_name, u, body, pos) }
+		UsParallel(x) { return parallel(c, x, pos) }
 		UsReturn(ue) {
 			if u := ue {
 				// `return f()` with a fallible f passes the error up, like `return f()?`.
@@ -291,6 +293,10 @@ fn for_each(c Ck, idx str, var_name str, u U, body []US, pos int) tree.TS {
 	tt := c.tt
 	e := ck_expr(c, u)
 	if e.ty == tree.TY_EMPTY { open_fails(c, e) }
+	if is_dyn(c, e.ty) {
+		dyn_each(c, e, idx != "")
+		u = U{k: UDone(e), pos: u.pos}
+	}
 	if tree.tt_is_chan(tt, e.ty) {
 		// `for v in c { body }` receives until the channel is closed and empty:
 		// `if true { ch := c; while true { v := recv(ch) catch e { break }; body } }`.
@@ -373,6 +379,7 @@ fn for_each(c Ck, idx str, var_name str, u U, body []US, pos int) tree.TS {
 	b := block_noscope(c, body)
 	c.loops -= 1
 	pop(c)
+	if walk := pieces_loop(c, var_name, e, slots, b) { return walk }
 	return tree.TS{k: tree.TsForEach(idx, var_name, e, slots, b), pos: pos}
 }
 

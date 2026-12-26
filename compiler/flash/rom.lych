@@ -1,0 +1,266 @@
+// The boot code in the ROM of the ESP32 chips, over a serial port: into it, who the chip is, its registers.
+// The protocol: docs.espressif.com/projects/esptool/en/latest/esp32s3/advanced-topics/serial-protocol.html
+
+import "std/net_bytes"
+
+struct Rom {
+	w Wire
+	frames Frames
+	// "esp32s3", and the number of the chip in the headers of its images.
+	chip str
+	id int
+	// The address that the chip has as a device, "f4:12:fa:00:00:01".
+	mac str
+	// The flash memory in bytes, 0 when it does not say.
+	size int
+}
+
+struct Answer {
+	value int
+	data []byte
+}
+
+const _SYNC = 0x08
+const _WRITE_REG = 0x09
+const _READ_REG = 0x0A
+const _SET_PARAMS = 0x0B
+const _ATTACH = 0x0D
+const _READ_SLOW = 0x0E
+const _SPEED = 0x0F
+const _SECURITY = 0x14
+
+fn _words(ws []int) []byte {
+	out := []
+	for w in ws { put_u32_le(out, w) }
+	return out
+}
+
+fn _reason(code int) str {
+	names := {5: "a damaged message", 6: "it could not do that", 7: "a wrong sum", 8: "writing the flash memory failed", 9: "reading the flash memory failed", 10: "a wrong length", 11: "damaged packed data"}
+	return names[code] or "error ${code}"
+}
+
+// Asks for one command and waits up to ms for its answer, whose data has `want` bytes before the state of the command.
+fn ask(r Rom, op int, data []byte, want int, ms int) !Answer {
+	return _asked(r, op, data, 0, want, ms)?
+}
+
+fn _asked(r Rom, op int, data []byte, sum int, want int, ms int) !Answer {
+	out := [byte(0), byte(op)]
+	put_u16_le(out, len(data))
+	put_u32_le(out, sum)
+	push(out, str(data))
+	r.w.say(framed(out))?
+	until := r.w.clock() + ms
+	while true {
+		// An answer to an earlier question, or half of one, is none.
+		if b := next_frame(r.frames, b => len(b) >= 10 && int(b[0]) == 1 && int(b[1]) == op && get_u16_le(b, 2) == len(b) - 8) {
+			got := b[8..]
+			at := want
+			if len(got) < want + 2 { at = 0 }
+			if int(got[at]) != 0 { fail "the chip refused command ${op}: ${_reason(int(got[at + 1]))}" }
+			if at != want { fail "the chip answered command ${op} with ${len(got)} bytes, not ${want + 4}" }
+			return Answer{value: get_u32_le(b, 4), data: got[..want]}
+		}
+		left := until - r.w.clock()
+		if left <= 0 { fail "the chip did not answer command ${op}" }
+		push(r.frames.buf, r.w.hear(min(left, 100))?)
+	}
+	fail "never"
+}
+
+fn read_reg(r Rom, addr int) !int {
+	return ask(r, _READ_REG, _words([addr]), 0, 3000)?.value
+}
+
+fn write_reg(r Rom, addr int, value int, mask int) ! {
+	ask(r, _WRITE_REG, _words([addr, value, mask, 0]), 0, 3000)?
+}
+
+// ---- resets ----
+
+// With RTS alone the chip stands still, and DTR pulls GPIO 0, which then means "wait for the serial port". The
+// USB port of the chip has no such wires and goes by the order of the two: DTR alone asks for the boot code, both
+// change nothing, and RTS alone starts again. (esptool, reset.py; "USB Serial/JTAG" in the reference manual.)
+fn into_boot(w Wire) ! {
+	if w.usb {
+		w.lines(false, false)?
+		w.rest(100)
+		w.lines(true, false)?
+		w.rest(100)
+		w.lines(true, true)?
+		w.lines(false, true)?
+		w.rest(100)
+		w.lines(false, false)?
+		return
+	}
+	w.lines(false, true)?
+	w.rest(100)
+	w.lines(true, false)?
+	w.rest(50)
+	w.lines(false, false)?
+}
+
+// Starts the program in the flash memory.
+fn into_program(w Wire) ! {
+	w.lines(false, false)?
+	if w.usb { w.rest(100) }
+	w.lines(false, true)?
+	w.rest(200)
+	w.lines(false, false)?
+}
+
+// ---- the start ----
+
+fn _synced(r Rom) bool {
+	hello := bytes("\x07\x07\x12\x20${repeat("U", 32)}")
+	for _ in 0..5 {
+		ask(r, _SYNC, hello, 0, 150) catch e { continue }
+		return true
+	}
+	return false
+}
+
+// Into the boot code. A port without the two lines may still have a chip that waits.
+fn connect(w Wire) !Rom {
+	r := Rom{w: w, frames: Frames{}, chip: "", mac: ""}
+	stuck := ""
+	for turn in 0..6 {
+		w.clear()?
+		r.frames = Frames{}
+		// The first time the chip may be there already, and one that does not hear needs a longer pause.
+		if stuck == "" { into_boot(w) catch e { stuck = e } }
+		w.rest(50 + turn / 2 * 400)
+		if _synced(r) {
+			// It answers the first word eight times.
+			quiet := 0
+			while quiet < 3 {
+				if w.hear(20)? == "" { quiet += 1 } else { quiet = 0 }
+			}
+			r.frames = Frames{}
+			_who(r)?
+			return r
+		}
+	}
+	said := str(r.frames.text)
+	hint := "hold its button BOOT (or G0) while you plug it in, and try again"
+	if contains(said, "waiting for download") { fail "${w.name}: the chip waits for a program but does not hear us: is the wire from TX to its RX in place?" }
+	if stuck != "" { fail "${w.name} cannot reset the chip (${stuck}); ${hint}" }
+	fail "${w.name}: no ESP32 answers; ${hint}"
+}
+
+fn chip_name(id int) str {
+	names := {0: "esp32", 2: "esp32s2", 5: "esp32c3", 9: "esp32s3", 12: "esp32c2", 13: "esp32c6", 16: "esp32h2", 18: "esp32p4", 20: "esp32c61", 23: "esp32c5"}
+	return names[id] or "chip number ${id}"
+}
+
+// ESP32-S3 for esp32s3.
+fn proper(chip str) str {
+	if len(chip) <= 5 || !starts_with(chip, "esp32") { return upper(chip) }
+	return "ESP32-${upper(chip[5..])}"
+}
+
+fn _who(r Rom) ! {
+	// 32 bits of flags, a count, 7 bytes, the number of the chip, the version of the ROM.
+	r.id = -1
+	flags := 0
+	count := 0
+	known := ask(r, _SECURITY, [], 20, 1000) catch e { Answer{data: []} }
+	if len(known.data) > 0 {
+		r.id = get_u32_le(known.data, 12)
+		flags = get_u32_le(known.data, 0)
+		count = int(known.data[4])
+	} else {
+		// Older ones do not know the question, but have a word of their own in the ROM.
+		word := read_reg(r, 0x40001000)?
+		if word == 0x00F01D83 { r.id = 0 } else if word == 0x000007C6 { r.id = 2 } else { fail "${r.w.name}: the chip does not say what it is (${word})" }
+	}
+	r.chip = chip_name(r.id)
+	if r.chip != "esp32s3" && r.chip != "esp32c3" { return }
+	bits := 0
+	for k in 0..8 { bits += (count >> k) & 1 }
+	if flags & 5 != 0 || bits % 2 == 1 { fail "${r.w.name}: this ${proper(r.chip)} is locked: it takes only programs that its owner signed or encrypted" }
+	efuse := 0x60007044
+	if r.chip == "esp32c3" { efuse = 0x60008844 }
+	low := read_reg(r, efuse)?
+	high := read_reg(r, efuse + 4)?
+	mac := []
+	put_u16(mac, high & 0xFFFF)
+	put_u32(mac, low)
+	r.mac = join(map(mac, b => hex_two(int(b))), ":")
+	if r.w.usb { _watchdogs(r)? }
+	// The pins of the flash memory, the usual ones.
+	ask(r, _ATTACH, _words([0, 0]), 0, 3000)?
+	r.size = _flash_size(r)?
+	size := r.size
+	// Unknown: 16 MB, the most that the ROM reaches.
+	if size == 0 { size = 1 << 24 }
+	ask(r, _SET_PARAMS, _words([0, size, 65536, 4096, 256, 0xFFFF]), 0, 3000)?
+}
+
+fn hex_two(v int) str {
+	digits := "0123456789abcdef"
+	return digits[v >> 4 & 15..][..1] + digits[v & 15..][..1]
+}
+
+// A reset over the USB port of the chip leaves the watchdogs of the program before it running, and they would start
+// the chip again in the middle of the work. Until the next reset.
+fn _watchdogs(r Rom) ! {
+	rtc := 0x60008000
+	at := [0x98, 0xB0, 0xB4, 0xB8]
+	if r.chip == "esp32c3" { at = [0x90, 0xA8, 0xAC, 0xB0] }
+	write_reg(r, rtc + at[1], 0x50D83AA1, 0xFFFFFFFF)?
+	write_reg(r, rtc + at[0], 0, 0xFFFFFFFF)?
+	write_reg(r, rtc + at[1], 0, 0xFFFFFFFF)?
+	write_reg(r, rtc + at[3], 0x8F1D312A, 0xFFFFFFFF)?
+	write_reg(r, rtc + at[2], read_reg(r, rtc + at[2])? | 1 << 31, 0xFFFFFFFF)?
+	write_reg(r, rtc + at[3], 0, 0xFFFFFFFF)?
+}
+
+// Asks the flash memory for its number (command 0x9F) through the registers of SPI1: the third byte is its size.
+fn _flash_size(r Rom) !int {
+	spi := 0x60002000
+	usr := read_reg(r, spi + 0x18)?
+	usr2 := read_reg(r, spi + 0x20)?
+	write_reg(r, spi + 0x28, 23, 0xFFFFFFFF)?
+	write_reg(r, spi + 0x18, 1 << 31 | 1 << 28, 0xFFFFFFFF)?
+	write_reg(r, spi + 0x20, 7 << 28 | 0x9F, 0xFFFFFFFF)?
+	write_reg(r, spi + 0x58, 0, 0xFFFFFFFF)?
+	write_reg(r, spi, 1 << 18, 0xFFFFFFFF)?
+	turns := 0
+	while read_reg(r, spi)? & 1 << 18 != 0 {
+		turns += 1
+		if turns > 10 { fail "${r.w.name}: the flash memory of the chip does not answer" }
+	}
+	id := read_reg(r, spi + 0x58)?
+	write_reg(r, spi + 0x18, usr, 0xFFFFFFFF)?
+	write_reg(r, spi + 0x20, usr2, 0xFFFFFFFF)?
+	if id & 0xFFFFFF == 0 || id & 0xFFFFFF == 0xFFFFFF { fail "${r.w.name}: the flash memory of the chip does not answer" }
+	k := id >> 16 & 0xFF
+	if k >= 0x32 && k <= 0x39 { k -= 0x20 }
+	if k >= 0x12 && k <= 0x19 { return 1 << k }
+	return 0
+}
+
+// Faster, where a converter sits in between: from now on both sides talk at this speed.
+fn faster(r Rom, speed int) ! {
+	if r.w.usb { return }
+	ask(r, _SPEED, _words([speed, 0]), 0, 3000)?
+	r.w.speed(speed)?
+	r.w.rest(50)
+	r.w.clear()?
+	r.frames = Frames{}
+}
+
+// n bytes of the flash memory. 64 with each question, so it is slow.
+fn read_flash(r Rom, at int, n int) ![]byte {
+	out := []
+	while len(out) < n {
+		a := ask(r, _READ_SLOW, _words([at + len(out), 64]), 64, 3000) catch e {
+			// Once more: reading twice does no harm.
+			ask(r, _READ_SLOW, _words([at + len(out), 64]), 64, 3000)?
+		}
+		push(out, str(a.data[..min(64, n - len(out))]))
+	}
+	return out
+}

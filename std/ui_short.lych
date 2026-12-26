@@ -1,0 +1,57 @@
+// Core of a page (std/ui): short forms of functions of the library that are long because they are quick for large
+// data. In a page __short_NAME stands in for __NAME (compiler/lower/cycles.lych, stand_ins).
+
+// Never called. It tells the checker that the functions below are needed.
+fn __page_short() ! {
+	__short_find(__short_dyn_decode("")?.kind, 0, 0, 0, 0)
+}
+
+// ---- texts ----
+
+fn __short_find(p int, n int, q int, m int, i int) int {
+	first := __ldb(q)
+	while i <= n - m {
+		if __ldb(p + i) == first && __memeq(p + i, q, m) { return i }
+		i += 1
+	}
+	return -1
+}
+
+// ---- JSON ----
+// The browser reads the text and says what is in it, one value after the other (`json` in std/ui.js): the digit of
+// its __DYN_..., the text of it, and a byte that comes in none of them. That byte is the first of the answer. Behind
+// a list or an object come its parts, for an object each behind its name, and then a value with the digit 6.
+
+fn __short_dyn_decode(text str) !Dyn {
+	// A 0 would end the text there, and __ui_ask leaves it out.
+	if contains(text, "\0") { fail "json: a control character" }
+	told := __ui_ask(["json", text])
+	if told[0] == '!' { fail "json: ${told[1..]}" }
+	return __short_dyn_next(__DynText{s: told, at: 1})
+}
+
+fn __short_dyn_next(r __DynText) Dyn {
+	from := r.at
+	while r.s[r.at] != r.s[0] { r.at += 1 }
+	v := Dyn{kind: int(r.s[from]) - 48, text: r.s[from + 1..r.at]}
+	r.at += 1
+	if v.kind == __DYN_LIST {
+		list := make([]Dyn, 0)
+		while true {
+			x := __short_dyn_next(r)
+			if x.kind == __DYN_MISSING { break }
+			append(list, x)
+		}
+		v.list = list
+	}
+	if v.kind == __DYN_OBJECT {
+		fields := make(map[str]Dyn)
+		while true {
+			name := __short_dyn_next(r)
+			if name.kind == __DYN_MISSING { break }
+			fields[name.text] = __short_dyn_next(r)
+		}
+		v.fields = fields
+	}
+	return v
+}

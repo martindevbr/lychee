@@ -222,6 +222,7 @@ fn crash3(what str) {
 	if what == "bytes" { assert text + "\xff" == "a\xc3" }
 	if what == "plain" { assert text + "b" == "ac" }
 	if what == "same" { assert text + "\t" != "a\t" }
+	if what == "clock" { println(ticking(0)) }
 	if starts_with(what, "once") { wrong(parse_int(what[4..]) or 0) catch e { eprintln("error", e) } }
 	exit(0)
 }
@@ -485,4 +486,12 @@ test "catch without a name" {
 		n += 1
 	}
 	assert n == 3
+}
+
+fn ticking(n int) int { return int(time_ms() > 0) + ticking(n + 1) }
+
+// On Linux the clock is code of the kernel, where the stack mostly ends.
+test "a stack overflow in the clock names the calls too" {
+	e := stderr_of("clock", 2)?
+	assert starts_with(e, "trap: stack overflow in t") && contains(e, "\n  at ticking (tests/errors.lych:")
 }

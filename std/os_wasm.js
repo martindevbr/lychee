@@ -36,13 +36,6 @@
     return { num, text, byte: () => b[at++] };
   }
 
-  // Of each module once: every thread asks.
-  const known = new WeakMap();
-  function sections(module) {
-    if (!known.has(module)) known.set(module, read(module));
-    return known.get(module);
-  }
-
   function read(module) {
     const names = new Map(), places = new Map();
     const [n] = WebAssembly.Module.customSections(module, "name");
@@ -68,6 +61,59 @@
     return { names, places };
   }
 
+  // The functions of the program in the text of a stack, innermost first: [name, offset].
+  function frames(info, stack) {
+    const out = [];
+    for (const m of String(stack).matchAll(/wasm-function\[(\d+)\](?::0x([0-9a-f]+))?/g)) {
+      out.push([info.names.get(+m[1]) || "?", m[2] ? parseInt(m[2], 16) : -1]);
+    }
+    return out;
+  }
+
+  // The lines that __trace of the prelude writes in a native program.
+  function trace(info, list) {
+    let out = "", last = "", same = 0, shown = 0, hidden = 0;
+    const more = (n, what) => { if (n) out += "  ... " + n + what; };
+    // One line for each call, those of the copies that a call stands in first.
+    const calls = [];
+    for (const [name, at] of list) {
+      const site = info.places.get(at);
+      // The call of a loop that the compiler made a function of its own.
+      if (site && !site.place && !site.copy) continue;
+      let place = site && site.place;
+      for (let c = site && site.copy; c; c = c.up) { calls.push([c.name, place]); place = c.place; }
+      calls.push([name, place]);
+    }
+    for (const [name, place] of calls) {
+      let line = "  at " + name.split("(")[0].replace(/'/g, "");
+      if (name.startsWith("__lambda")) line = "  at function literal";
+      else if (name.startsWith("__test_")) line = "  at test";
+      else if (name.startsWith("__")) continue;
+      if (place) line += " (" + place + ")";
+      if (shown === 40) hidden++;
+      else if (line === last) same++;
+      else {
+        more(same, " more frames of the line above\n");
+        same = 0;
+        last = line;
+        out += line + "\n";
+        shown++;
+      }
+    }
+    more(same, " more frames of the line above\n");
+    more(hidden, " more frames\n");
+    return out;
+  }
+
+  // ---- a program ----
+
+  // Of each module once: every thread asks.
+  const known = new WeakMap();
+  function sections(module) {
+    if (!known.has(module)) known.set(module, read(module));
+    return known.get(module);
+  }
+
   // One run of a program with the options `own`.
   function program(own, node) {
     let exports, info, callbacks = 0, ended = false, report;
@@ -76,55 +122,11 @@
     const mem = () => new DataView(exports.memory.buffer);
     const bytes = (p, n) => new Uint8Array(exports.memory.buffer, p >>> 0, n >>> 0);
 
-    // The functions of the program in the text of a stack, innermost first: [name, offset].
-    function frames(stack) {
-      const out = [];
-      for (const m of String(stack).matchAll(/wasm-function\[(\d+)\](?::0x([0-9a-f]+))?/g)) {
-        out.push([info.names.get(+m[1]) || "?", m[2] ? parseInt(m[2], 16) : -1]);
-      }
-      return out;
-    }
-
-    // The lines that __trace of the prelude writes in a native program.
-    function trace(list) {
-      let out = "", last = "", same = 0, shown = 0, hidden = 0;
-      const more = (n, what) => { if (n) out += "  ... " + n + what; };
-      // One line for each call, those of the copies that a call stands in first.
-      const calls = [];
-      for (const [name, at] of list) {
-        const site = info.places.get(at);
-        // The call of a loop that the compiler made a function of its own.
-        if (site && !site.place && !site.copy) continue;
-        let place = site && site.place;
-        for (let c = site && site.copy; c; c = c.up) { calls.push([c.name, place]); place = c.place; }
-        calls.push([name, place]);
-      }
-      for (const [name, place] of calls) {
-        let line = "  at " + name.split("(")[0].replace(/'/g, "");
-        if (name.startsWith("__lambda")) line = "  at function literal";
-        else if (name.startsWith("__test_")) line = "  at test";
-        else if (name.startsWith("__")) continue;
-        if (place) line += " (" + place + ")";
-        if (shown === 40) hidden++;
-        else if (line === last) same++;
-        else {
-          more(same, " more frames of the line above\n");
-          same = 0;
-          last = line;
-          out += line + "\n";
-          shown++;
-        }
-      }
-      more(same, " more frames of the line above\n");
-      more(hidden, " more frames\n");
-      return out;
-    }
-
     // proc_exit. After the report of an error comes the stack, which the program cannot see.
     function exit(code) {
-      const list = frames(new Error().stack);
+      const list = frames(info, new Error().stack);
       const from = list.findIndex(f => f[0] === "__trap" || f[0] === "__main_failed");
-      if (from >= 0) report(trace(list.slice(from + 1)));
+      if (from >= 0) report(trace(info, list.slice(from + 1)));
       // The end of main: only functions of the runtime are left, and they return. Then the program
       // stays while something of js_on may still call it.
       const over = !own.crew && code === 0 && list.every(f => f[0] === "exit" || f[0].startsWith("__"));
@@ -141,19 +143,30 @@
       } catch (e) {
         if (e instanceof Exit) return e.code;
         ended = true;
-        const list = frames(e && e.stack);
+        const list = frames(info, e && e.stack);
         let what = e instanceof RangeError ? "stack overflow" : "invalid memory access";
         if (!(e instanceof RangeError) && !(e instanceof WebAssembly.RuntimeError)) what = "JavaScript: " + e;
         try { exports.flush(); } catch { }
-        const inner = trace(list.slice(0, 1)) || trace(list);
-        report("trap: " + what + (inner ? " in " + inner.slice(5).split(/[\n ]/)[0] : "") + "\n" + trace(list));
+        const inner = trace(info, list.slice(0, 1)) || trace(info, list);
+        report("trap: " + what + (inner ? " in " + inner.slice(5).split(/[\n ]/)[0] : "") + "\n" + trace(info, list));
         return 2;
       }
+    }
+
+    // Something will call the program later: it stays after main.
+    const stays = () => { callbacks++; if (crew) crew.events(); };
+    // Enters the program again for that.
+    function again(f) {
+      const code = crew ? crew.called(unit, f) : enter(f);
+      if (code !== undefined) own.finish(code);
     }
 
     // ---- threads ----
 
     const uses = (module, name) => WebAssembly.Module.imports(module).some(i => i.name === name || i.module === name);
+
+    // Whether a program can ask for a file.
+    const files = module => WebAssembly.Module.imports(module).some(i => i.name.startsWith("path_"));
 
     // The imports for a program with threads, with `how` to run them when this instance is main.
     function threads(module, how) {
@@ -210,14 +223,11 @@
         if (!f) compiled.set(src, f = new Function("a", "back", src));
         let back;
         if (entry) {
-          callbacks++;
-          if (crew) crew.events();
+          stays();
           back = v => {
             if (ended) return;
             const n = keep(v);
-            const f = () => exports.table.get(entry)(BigInt(handler), BigInt(n), 0n);
-            const code = crew ? crew.called(unit, f) : enter(f);
-            if (code !== undefined) own.finish(code);
+            again(() => exports.table.get(entry)(BigInt(handler), BigInt(n), 0n));
           };
         }
         return keep(f(a, back));
@@ -290,7 +300,7 @@
         },
       };
       for (const n of ["fd_prestat_get", "fd_prestat_dir_name", "fd_close", "fd_fdstat_get", "fd_filestat_get", "fd_seek", "fd_sync", "fd_pread", "fd_pwrite", "fd_readdir", "fd_filestat_set_size"]) wasi[n] = () => EBADF;
-      for (const n of ["path_open", "path_unlink_file", "path_create_directory", "path_rename"]) wasi[n] = () => ENOSYS;
+      for (const n of ["path_open", "path_unlink_file", "path_create_directory", "path_remove_directory", "path_rename", "path_filestat_get"]) wasi[n] = () => ENOSYS;
       return Object.assign(wasi, own.wasi && own.wasi({ mem, bytes, base: { ...wasi } }));
     }
 
@@ -305,7 +315,7 @@
       if (!own.away) own.read = own.read || (b => { const part = some(b.length); b.set(part); return part.length; });
       const turns = threads(module, () => ({
         // Functions of the page cannot go to a worker, so files or `imports` of its own keep the threads here.
-        most: typeof Worker === "undefined" || own.imports || (own.wasi && uses(module, "path_open")) ? 0 : navigator.hardwareConcurrency - 1,
+        most: typeof Worker === "undefined" || own.imports || (own.wasi && files(module)) ? 0 : navigator.hardwareConcurrency - 1,
         cores: navigator.hardwareConcurrency,
         input: some,
       }));
@@ -370,7 +380,7 @@
     async function inNode() {
       const fs = await import("node:fs");
       // Threads without files: a WASI of node takes a millisecond to make.
-      if (own.crew && !uses(own.wasm, "path_open")) {
+      if (own.crew && !files(own.wasm)) {
         own.write = toNode(fs);
         own.env = process.env;
         own.read = fromNode(fs);

@@ -1,0 +1,118 @@
+// std/serial against a pseudo terminal, whose other end plays the device. Windows has nothing like it:
+// there only what needs no port is tested.
+import "std/host"
+import "std/serial"
+
+// The device: a new pseudo terminal, its side of the wire, and the name of the port.
+struct Device {
+	fd int
+	name str
+}
+
+fn device() Device {
+	mem := bytes("/dev/ptmx\0")
+	fd := host_call(2, [0, 0x102, 0, 0, 0, 0], mem, 1)
+	assert fd >= 0
+	n := make([]byte, 64)
+	assert host_call(16, [fd, 0x40045431, 0, 0, 0, 0], n, 4) == 0
+	assert host_call(16, [fd, 0x80045430, 0, 0, 0, 0], n, 4) == 0
+	return Device{fd: fd, name: "/dev/pts/${mem_get32(n, 0)}"}
+}
+
+fn say(d Device, text str) {
+	b := bytes(text)
+	assert host_call(1, [d.fd, 0, len(b), 0, 0, 0], b, 2) == len(b)
+}
+
+fn hear(d Device, n int) str {
+	b := make([]byte, 4096)
+	out := ""
+	while len(out) < n {
+		k := host_call(0, [d.fd, 0, 4096, 0, 0, 0], b, 2)
+		assert k > 0
+		out += str(b[..k])
+	}
+	return out
+}
+
+fn problem(f fn() !) str {
+	f() catch e { return e }
+	return "nothing"
+}
+
+fn elsewhere(p Serial, done chan str) {
+	send(done, serial_read_line(p) catch e { e })
+	serial_close(p)
+}
+
+test "a port that is not there, and one that nobody opened" {
+	if os_name() == "windows" || os_name() == "linux" {
+		assert starts_with(problem(() => {
+			serial_open("COM250", 9600)?
+		}), "there is no port COM250; ")
+		assert starts_with(problem(() => {
+			serial_open("0000:ffff", 9600)?
+		}), "there is no port of a USB device 0000:ffff; ")
+	} else {
+		assert contains(problem(() => {
+			serial_open("COM250", 9600)?
+		}), "no serial ports")
+	}
+	assert starts_with(problem(() => {
+		serial_open("COM250", 0)?
+	}), "bad speed 0")
+	assert problem(() => serial_write(Serial{}, "x")?) == "a Serial comes from serial_open"
+}
+
+test "bytes and lines both ways, and what came before a time limit is kept" {
+	if os_name() != "linux" { return }
+	d := device()
+	p := serial_open(d.name, 115200)?
+	serial_write(p, "AT\r\n")?
+	assert hear(d, 4) == "AT\r\n"
+	say(d, "OK\r\n\x00\xff\n")
+	assert serial_read_line(p)? == "OK"
+	assert serial_read(p, 2)? == "\x00\xff"
+	assert serial_read_some(p)? == "\n"
+	assert !serial_wait(p, 20)?
+	serial_timeout(p, 50)?
+	say(d, "hal")
+	assert problem(() => {
+		serial_read_line(p)?
+	}) == "timed out waiting for ${d.name}"
+	say(d, "f\nrest")
+	assert serial_read_line(p)? == "half"
+	assert serial_wait(p, 1000)?
+	serial_clear(p)?
+	assert !serial_wait(p, 20)?
+	serial_speed(p, 921600)?
+	// More than the system holds, while the other side reads it slowly.
+	big := repeat("0123456789", 3000)
+	serial_timeout(p, 5000)?
+	done := make(chan str)
+	t := spawn((d Device, done chan str) => send(done, hear(d, 30000)), d, done)
+	serial_write(p, bytes(big))?
+	assert recv(done, 5000)? == big
+	wait(t)
+	serial_close(p)
+	serial_close(p)
+	assert problem(() => {
+		serial_read(p, 1)?
+	}) == "the port ${d.name} is closed"
+}
+
+test "a port goes over to another thread, and one that vanishes is an error" {
+	if os_name() != "linux" { return }
+	d := device()
+	p := serial_open("${d.name[5..]}", 9600)?
+	say(d, "one\n")
+	done := make(chan str)
+	wait(spawn(elsewhere, p, done))
+	assert recv(done)? == "one"
+	assert problem(() => serial_write(p, "x")?) == "the port ${p.name} is closed"
+	q := serial_open(d.name, 9600)?
+	host_call(3, [d.fd, 0, 0, 0, 0, 0], [], 0)
+	assert problem(() => {
+		serial_read(q, 1)?
+	}) == "the port ${d.name} is gone: unplugged, or its device started again"
+}

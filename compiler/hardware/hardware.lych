@@ -37,6 +37,14 @@ fn look_at(cx lower.Cx, mode int) Report {
 	}
 	never_out(h)
 	for a in f.amounts { much(h, a) }
+	for e in f.edges {
+		if contains(["rising", "falling", "change"], e.word) { continue }
+		fix := "write \"change\" for both edges, \"falling\" for a button to ground"
+		if contains(["down", "low", "press", "pressed", "negedge"], lower(e.word)) || starts_with(lower(e.word), "fall") { fix = "write \"falling\"" }
+		if contains(["up", "high", "release", "released", "posedge"], lower(e.word)) || starts_with(lower(e.word), "ris") { fix = "write \"rising\"" }
+		wrong(h, e.at, "on_pin knows no edge \"${e.word}\"", fix)
+	}
+	for at in f.deaf { append(h.out.warnings, "${place(h, at)}: warning: this loop never waits, so no handler of on_pin, on_button, every or after runs; put sleep(1) into it, or wait_events() in its place") }
 	h.out.pins = pins_line(h)
 	return h.out
 }
@@ -213,6 +221,14 @@ fn much(h Held, a Amount) {
 		if n > 127 && n < 256 { fix = "that is the address with the bit for reading and writing behind it: write 0x${hex(n >> 1)}" }
 		wrong(h, a.at, "an I2C address has 7 bits, and ${n} needs more", fix)
 	}
+	last := 21
+	fast := 240
+	if h.chip.pins == 22 {
+		last = 5
+		fast = 160
+	}
+	if a.kind == "wake" && n > last { wrong(h, a.at, "pin ${n} cannot wake the ${h.chip.name} from deep sleep: 0 to ${last}", "use a pin from 0 to ${last}") }
+	if a.kind == "mhz" && n != 80 && n != 160 && n != fast { wrong(h, a.at, "the ${h.chip.name} has no clock of ${n} MHz here", "write ${min(max(n + 40, 80) / 80 * 80, fast)}") }
 	room := h.chip.ram - (riscv.setting("LYCHEE_STACK", riscv.STACK) & -16)
 	if a.kind == "bytes" && n > room { wrong(h, a.at, "this list takes ${n} bytes, and the ${h.chip.name} has at most ${room} for everything", "work on a piece at a time, or use []byte where 0 to 255 is enough") }
 }

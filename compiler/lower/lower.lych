@@ -27,18 +27,19 @@ fn new(prog tree.TProg) Cx {
 		append(cx.names, f.name)
 	}
 	cx.alloc = [cx.index["__new32"], cx.index["__new48"], cx.index["__alloc_as"]]
+	cx.page = has(cx.index, "__ui_page") && has(cx.index, "__wasm_release")
 	cx.main_failed = cx.index["__main_failed"] or -1
 	cx.trap = cx.index["__trap"] or -1
 	cx.grow = map(["__grow", "__grow8", "__grow1"], n => cx.index[n] or -1)
 	cx.putm = cx.index["__putm"] or -1
-	flag(cx, LF_MUTATOR, ["__put8", "__putr", "__putm", "__put1", "__del8", "__delr", "__del1", "__append8", "__appendr", "__append1", "__remove8", "__remover", "__remove1", "__pop8", "__popr", "__pop1", "__grow", "__grow8", "__grow1", "__pushs", "push"])
-	flag(cx, LF_DROPS, ["__delr", "__remover", "__popr"])
+	flag(cx, LF_MUTATOR, ["__put8", "__putr", "__putm", "__put1", "__del8", "__delr", "__del1", "__append8", "__appendr", "__append1", "__remove8", "__remover", "__remove1", "__pop8", "__popr", "__pop1", "__grow", "__grow8", "__grow1", "__pushs", "push", "__par_set"])
+	flag(cx, LF_DROPS, ["__delr", "__remover", "__popr", "__par_set"])
 	flag(cx, LF_STMT, ["__put8", "__putr", "__put1", "__del8", "__delr", "__del1", "__pushs", "__pop8", "__popr", "__pop1"])
-	flag(cx, LF_READS, ["__bstr", "join", "__show", "__eq", "__list_has", "__has_text", "__subslice", "__subslicer", "__substr"])
-	flag(cx, LF_PRIVATE, ["__mk", "__map_keys", "__subslice", "__subslicer", "__substr", "__bstr"])
+	flag(cx, LF_READS, ["__bstr", "join", "__show", "__eq", "__list_has", "__has_text", "__subslice", "__subslicer", "__substr", "__subbytes", "__subtext"])
+	flag(cx, LF_PRIVATE, ["__mk", "__map_keys", "__subslice", "__subslicer", "__substr", "__subbytes", "__subtext", "__bstr"])
 	flag(cx, LF_UNKNOWN, ["__guard"])
 	flag(cx, LF_MAKES, ["__mk"])
-	flag(cx, LF_FRESH, ["__subslice", "__subslicer", "__substr", "__cat3", "__cat7", "__itoa", "__bstr"])
+	flag(cx, LF_FRESH, ["__subslice", "__subslicer", "__substr", "__subbytes", "__subtext", "__cat3", "__cat7", "__itoa", "__bstr"])
 	intrinsics(cx.index)
 	tt := prog.types
 	for t in 0..len(tt.kind) {
@@ -53,10 +54,11 @@ fn new(prog tree.TProg) Cx {
 	}
 	for i, s in prog.structs { cx.tids[s.name] = FIRST_TID + i }
 	for i, e in prog.enums { cx.tids[e.name] = FIRST_TID + len(prog.structs) + i }
+	stand_ins(cx, "")
 	fields(cx, reachable(cx))
 	live := reachable(cx)
 	find_cycles(cx, live)
-	if !cx.cycles { without_cycles(cx, live) }
+	if cx.cycles { stand_ins(cx, "cyc_") } else { without_cycles(cx, live) }
 	summarize(cx)
 	cx.live = reachable(cx)
 	for i, f in prog.funcs {
@@ -103,6 +105,8 @@ fn intrinsics(m map[str]int) {
 	m["__called_back"] = LI_CALLED
 	m["__calls_dlls"] = LI_OUTSIDE
 	m["__deafens"] = LI_DEAFENS
+	m["__par_code"] = LI_TWIN
+	m["__has_events"] = LI_EVENTS
 }
 
 // ---- one function ----

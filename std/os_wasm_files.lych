@@ -164,7 +164,7 @@ fn __os_open(path str, mode int) int {
 	return fd
 }
 
-fn __os_create(path str) int {
+fn __os_create(path str, mode int) int {
 	return __wasm_open(path, 5, __WASM_WRITE, 0)
 }
 
@@ -260,12 +260,17 @@ fn __os_close(h int) {
 	__wasi_close(h)
 }
 
-// True when path is a file that can be opened for reading.
+// True when there is something at path that is no directory, also when it cannot be read.
 fn __os_exists(path str) bool {
-	fd := __os_open(path, 0)
-	if fd == -1 { return false }
-	__os_close(fd)
-	return true
+	text := []
+	v := __scratch()
+	return __wasm_at(path, text) && __ok(__wasi_path_stat(__wasm_dir, 1, __wasm_path, __wasm_plen, v)) && __ldb(v + 16) != 3
+}
+
+// The permission bits: this system has none, so those of a file of one's own.
+fn __os_mode(path str) int {
+	if __wasm_kind(path) < 0 { return -1 }
+	return 384
 }
 
 fn __os_delete(path str) bool {
@@ -357,6 +362,13 @@ fn __os_rename(from str, to str) int {
 	// EXDEV
 	if r == 75 { return -2 }
 	__ok(r)
+	return -1
+}
+
+// Gives a file a name that nobody has yet: 0 when done, 1 when something has it, -1 when it failed.
+fn __os_place(from str, to str) int {
+	if __os_kind(to) != 0 { return 1 }
+	if __os_rename(from, to) == 0 { return 0 }
 	return -1
 }
 

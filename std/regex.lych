@@ -391,7 +391,8 @@ fn __rx_longest(node RxNode) int {
 
 // Match number i of `spans`; its groups are left out unless `with_groups` is set. The first matches have theirs
 // in `known`.
-fn __rx_to_match(re Regex, text str, spans []int, i int, known []int, with_groups bool) Match {
+fn __rx_to_match(pattern Regex, text str, spans []int, i int, known []int, with_groups bool) Match {
+	re := __rx_mine(pattern)
 	groups := make([]str, 0)
 	start := spans[2 * i]
 	end := spans[2 * i + 1]

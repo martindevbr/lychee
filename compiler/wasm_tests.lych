@@ -44,7 +44,9 @@ fn wt_run(module []byte) !str {
 	base := "${env("TEMP") or "/tmp"}/lychee-wasm-test-${random(1000000000)}"
 	write_file("${base}.wasm", str(module))?
 	threads := wt_loader(module)?
-	write_file("${base}.js", "${threads}${read_file("std/os_wasm.js")?}")?
+	goes := "    // ---- a browser ----\n"
+	loader := replace(read_file("std/os_wasm.js")?, goes, "${read_file("std/ui.js")?}${goes}")
+	write_file("${base}.js", "${threads}${loader}")?
 	r := run("node \"${base}.js\"")?
 	delete_file("${base}.wasm")?
 	delete_file("${base}.js")?
@@ -210,6 +212,31 @@ test "hello world stays small" {
 	m := wt_module("fn main() {\n\tprintln(\"hello\")\n}\n")?
 	assert len(m) < 2500
 	assert wt_run(m)? == "hello\n"
+}
+
+// What the short code of a page does (compiler/wasm/keeps.lych and texts.lych, std/ui_short.lych) must be the same.
+test "tests of the language pass in the code of a page" {
+	for name in ["collections", "closures", "maps", "json", "json_dyn", "text_find", "optnum", "numbers", "values", "ui_cycles"] {
+		cx := wt_front("import \"std/ui\"\n${replace(read_file("tests/${name}.lych")?, "import \"std/ui\"\n", "")}", load.TEST + load.WASM)?
+		assert contains(wt_run(wasm.generate(wasm.prepare(cx, lower.program(cx))))?, " 0 failed")
+	}
+	// make gives something, which some calls use and most do not.
+	m := wt_module("import \"std/ui\"
+struct S { made []str }
+fn make_one(s S, name str) int {
+	append(s.made, name + \"!\")
+	return len(s.made)
+}
+fn main() {
+	s := S{}
+	n := parse_int(\"7\") or 0
+	make_one(s, \"a\${n}\")
+	make_one(s, \"b\${n}\")
+	make_one(s, \"c\${n}\")
+	println(make_one(s, \"d\${n}\"), s.made)
+}
+")?
+	assert wt_run(m)? == "4 [\"a7!\", \"b7!\", \"c7!\", \"d7!\"]\n"
 }
 
 test "what WebAssembly lacks is an error in the user's file" {

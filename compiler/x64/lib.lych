@@ -1,0 +1,119 @@
+// The ways into a library made of Lychee (`lychee build --lib`): from C and whatever speaks its language.
+//
+// Each packs the arguments of C into words on the stack, as std/os_lib.lych says, and calls one function of that
+// file, which does all the rest in Lychee.
+
+import "../back"
+import "../lower"
+import "../native"
+import "../tree"
+
+// Where the words start above rsp: behind the room that a call needs.
+const _AT = 32
+
+// A way in that calls `to`. `fun` is the function that C calls back, or -1; `narrow_out` when its result is a C
+// float of 32 bits, `floats` which of its arguments are.
+fn _from_c(g native.Gen, to int, x lower.Given, k int, fun int, floats int) native.Asm {
+	a := native.asm()
+	n := len(x.tys)
+	keep := (_AT + 64 + 8 * n + 15) / 16 * 16
+	frame := keep + 8
+	if !g.p.linux { frame += 160 }
+	alu_i(a, 5, back.RA_RSP, frame)
+	args := _AT + 64
+	if g.p.linux { _sysv_args(a, x.tys, args, frame + 8) } else {
+		// Windows wants xmm6 to xmm15 kept.
+		for r in 0..10 { _movaps(a, 0x0F29, r + 6, keep + 16 * r) }
+		for i, t in x.tys {
+			if i >= 4 {
+				load(a, back.RA_RAX, back.RA_RSP, frame + 8 + 8 * i)
+				store(a, back.RA_RSP, args + 8 * i, back.RA_RAX)
+			} else if is_float(t) { store_x(a, i, back.RA_RSP, -1, 1, args + 8 * i) } else { store(a, back.RA_RSP, args + 8 * i, back.arg_regs()[i]) }
+		}
+	}
+	for i in 0..n {
+		if floats >> i & 1 != 0 { wide_at(a, args + 8 * i) }
+	}
+	mov_i(a, back.RA_RAX, k)
+	store(a, back.RA_RSP, _AT + 32, back.RA_RAX)
+	if fun >= 0 {
+		append(a.call_at, rip(a, 0x8D, back.RA_RAX))
+		append(a.call_to, fun)
+		store(a, back.RA_RSP, _AT + 40, back.RA_RAX)
+		mov_i(a, back.RA_RAX, n)
+		store(a, back.RA_RSP, _AT + 48, back.RA_RAX)
+	}
+	mov_i(a, back.RA_RAX, x.bad)
+	store(a, back.RA_RSP, _AT + 56, back.RA_RAX)
+	// lea rcx, [rsp + 32]
+	native.hex(a.code, "488D4C24 20")
+	call_ref(a, to)
+	load(a, back.RA_RAX, back.RA_RSP, _AT)
+	if x.ret == tree.TY_FLOAT { movq_xr(a, 0, back.RA_RAX) }
+	if floats >> 62 != 0 { narrow(a, 0) }
+	if !g.p.linux {
+		for r in 0..10 { _movaps(a, 0x0F28, r + 6, keep + 16 * r) }
+	}
+	alu_i(a, 0, back.RA_RSP, frame)
+	xm_b(a, 0xC3)
+	resolve(a)
+	return a
+}
+
+// The way into function f of a library for C that calls it back, on whatever thread.
+fn lib_way(g native.Gen, f int, floats int) native.Asm {
+	fun := g.p.cx.prog.funcs[f]
+	return _from_c(g, g.p.cx.index["__lib_enter"], lower.Given{name: "", tys: fun.ptys, ret: fun.ret, bad: 0}, -1, f, floats)
+}
+
+// The functions that the library gives, in the order of their numbers, then its last error and what frees a result.
+fn lib_exports(g native.Gen, lib lower.Library) {
+	enter := g.p.cx.index["__lib_enter"]
+	for k, x in lib.gives { _export(g, x.name, _from_c(g, enter, x, k + 1, -1, 0)) }
+	_export(g, "${lib.name}_error", _from_c(g, enter, lower.Given{name: "", tys: [], ret: tree.TY_INT, bad: 0}, 0, -1, 0))
+	_export(g, "${lib.name}_free", _from_c(g, g.p.cx.index["__lib_free"], lower.Given{name: "", tys: [tree.TY_INT], ret: tree.TY_VOID, bad: 0}, 0, -1, 0))
+}
+
+fn _export(g native.Gen, name str, a native.Asm) {
+	out := g.out
+	while len(out.code) % 16 != 0 { append(out.code, 0xCC) }
+	append(out.exports, name)
+	append(out.export_at, len(out.code))
+	append(out.export_size, len(a.code))
+	native.xm_append(g, a)
+}
+
+// Machine code of one of the placeholders of std/os_*lib.lych that calls something, or none.
+fn lib_stub(g native.Gen, name str) ?native.Asm {
+	if name == "__lib_ended" { return _from_c(g, g.p.cx.index["__lib_leave"], lower.Given{name: "", tys: [tree.TY_INT], ret: tree.TY_VOID, bad: 0}, 0, -1, 0) }
+	if name != "__lib_signal" { return none }
+	a := native.asm()
+	// The kernel gives the signal, the information and the state of the thread in rdi, rsi and rdx.
+	// mov rcx, rdi; mov r8, rdx; mov rdx, rsi; sub rsp, 40; call; add rsp, 40; ret
+	native.hex(a.code, "4889F9 4989D0 4889F2 4883EC28")
+	call_ref(a, g.p.cx.index["__lib_fault"])
+	native.hex(a.code, "4883C428 C3")
+	return a
+}
+
+// The others, in hexadecimal.
+fn lib_code(name str, linux bool) str {
+	// rdgsbase rax; ret, and mov rax, gs:[0x28]; ret
+	if name == "__lib_gs" && linux { return "F3480FAEC8 C3" }
+	if name == "__lib_gs" { return "65 488B0425 28000000 C3" }
+	// wrgsbase rcx; ret
+	if name == "__lib_gs_set" { return "F3480FAED9 C3" }
+	// __setgb of a library for Linux, for the threads that it starts: arch_prctl(ARCH_SET_GS, rcx).
+	// push rsi; push rdi; mov rsi, rcx; mov edi, 0x1001; mov eax, 158; syscall; pop rdi; pop rsi; ret
+	if name == "__setgb" { return "56 57 4889CE BF01100000 B89E000000 0F05 5F 5E C3" }
+	// __lib_chain(f, a, b, c): calls f as C does. push rsi; push rdi; sub rsp, 8; mov rax, rcx; mov rdi, rdx;
+	// mov rsi, r8; mov rdx, r9; call rax; add rsp, 8; pop rdi; pop rsi; ret
+	if name == "__lib_chain" { return "56 57 4883EC08 4889C8 4889D7 4C89C6 4C89CA FFD0 4883C408 5F 5E C3" }
+	assert name == "__lib_apply"
+	// Calls the function at [at + 40] with the [at + 48] words from at + 64 on.
+	// push rbp; push rbx; mov rbp, rsp; mov rbx, rcx; mov rax, [rbx + 48]; lea rdx, [rax * 8 + 47]; sub rsp, rdx;
+	// and rsp, -16; next: test rax, rax; jz done; dec rax; mov r10, [rbx + rax * 8 + 64]; mov [rsp + rax * 8], r10;
+	// jmp next; done: mov rcx, [rsp]; mov rdx, [rsp + 8]; mov r8, [rsp + 16]; mov r9, [rsp + 24]; call [rbx + 40];
+	// mov rsp, rbp; pop rbx; pop rbp; ret
+	return "55 53 4889E5 4889CB 488B4330 488D14C52F000000 4829D4 4883E4F0 4885C0 740E 48FFC8 4C8B54C340 4C8914C4 EBED 488B0C24 488B542408 4C8B442410 4C8B4C2418 FF5328 4889EC 5B 5D C3"
+}

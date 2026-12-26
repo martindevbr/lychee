@@ -116,15 +116,13 @@ fn web_setup() !Web {
 		return Web{key: sha256(bytes(s))}
 	}
 	path := "web.key"
-	if file_exists(path) {
+	// Of several programs that start at once one makes it, and all read that one.
+	if file_exists(path) || !create_file(path, hex_encode(random_bytes(32)) + "\n")? {
 		k := hex_decode(trim(read_file(path)?)) catch e { fail "web.key is not a key; delete it to make a new one" }
 		if len(k) < 32 { fail "web.key is too short; delete it to make a new one" }
 		return Web{key: k}
 	}
-	k := random_bytes(32)
-	write_file(path, hex_encode(k) + "\n")?
-	__os_private(path)
-	return Web{key: k}
+	return Web{key: hex_decode(trim(read_file(path)?))?}
 }
 
 // ---- the request ----

@@ -1,0 +1,157 @@
+// Sleep on both simulated chips: the clock that goes on, deep sleep with what wakes from it, light sleep. As on the
+// chips, a deep sleep ends with a new start; the time between is left out.
+
+// Ticks of the slow clock, which has 136 kHz here.
+fn slow_time(m RvMachine) int { return time_now(m) * 17 / 2000 }
+
+fn awake_read(m RvMachine, addr int) int {
+	// How long 1024 ticks of the slow clock take, in those of the crystal; done at once.
+	if addr == 0x6001F068 { return (m.devices[addr] or 0) | 1 << 15 }
+	if addr == 0x6001F06C { return 301176 << 7 }
+	if addr == 0x60008010 { return slow_time(m) & 0xFFFFFFFF }
+	return slow_time(m) >> 32
+}
+
+// Registers of the part that stays awake: address, value when the power comes on, the bits that a light sleep needs, and
+// those of them that have to be the other way round then (the power of the flash memory in sleep).
+fn awake_at_start(c3 bool) [][]int {
+	if c3 {
+		return [
+			[0x60008000, 0x1C00A000, 1 << 13, 0],
+			[0x60008034, 0x00C40000, 3 << 23 | 1 << 18, 0],
+			[0x60008070, 0x11583218, 1 << 28 | 1 << 26 | 1 << 16, 0],
+			[0x60008078, 0x0AB0BE0A, 3 << 21, 1 << 21],
+			[0x6000807C, 0x00010800, 255 << 18 | 15 << 14, 0],
+			[0x60008080, 0xA0000000, 15 << 28, 0],
+			[0x60008088, 0x00555010, 31 << 27 | 0x7FF << 12, 0],
+			[0x6000808C, 0xAA805080, 0xFFC05000, 0],
+		]
+	}
+	return [
+		[0x60008000, 0x1C00A000, 1 << 13, 0],
+		[0x60008034, 0x00440000, 1 << 18, 0],
+		[0x60008074, 0x1158321C, 1 << 28 | 1 << 26 | 1 << 16, 0],
+		[0x6000807C, 0x0AB0BE0A, 3 << 21, 1 << 21],
+		[0x60008080, 0x00010800, 255 << 18 | 15 << 14, 0],
+		[0x60008084, 0xA0000000, 15 << 28, 0],
+		[0x60008088, 0x00000925, 0x3FFFFF, 0],
+		[0x60008090, 0x00545010, 15 << 28 | 0x7FF << 12, 0],
+		[0x60008094, 0xAA805080, 0xFFC05000, 0],
+	]
+}
+
+fn sleep_now(m RvMachine) {
+	d := m.devices
+	// That what was printed has gone out was asked before; nobody waits for input.
+	m.polls = 0
+	by := (d[0x6000803C] or 0) >> 15
+	now := time_now(m)
+	end := -1
+	if by & 8 != 0 && (d[0x60008008] or 0) & (1 << 16) != 0 {
+		at := ((d[0x60008008] or 0) & 0xFFFF) << 32 | (d[0x60008004] or 0)
+		// An alarm that is over never comes.
+		if at > slow_time(m) { end = (at * 2000 + 16) / 17 }
+	}
+	c3 := is_c3(m)
+	dig := 0x60008090
+	if c3 { dig = 0x60008088 }
+	if (d[dig] or 0) >> 31 == 0 {
+		for w in awake_at_start(c3) {
+			if ((d[w[0]] or 0) ^ w[1] ^ w[3]) & w[2] != 0 {
+				append(m.news, "a light sleep with parts of the chip turned off: register ${w[0]} has ${d[w[0]] or 0}")
+				m.stopped = true
+				return
+			}
+		}
+		// The timer of the system stands still meanwhile.
+		m.extra += max(end - now, 0)
+		m.born += max(end - now, 0)
+		d[0x60008044] = 1
+		if end < 0 { never(m) }
+		return
+	}
+	cause := 8
+	if pin := wake_pin(m, by, c3) {
+		at := level_at(m, pin[0], pin[1], now)
+		if at >= 0 && (end < 0 || at < end) {
+			end = at
+			cause = pin[2]
+		}
+	}
+	if end < 0 {
+		never(m)
+		return
+	}
+	m.extra += end - now
+	m.woken = cause
+	m.next = 0
+}
+
+fn woken_by(m RvMachine) str {
+	if m.woken == 8 { return "after deep sleep, the timer" }
+	return "after deep sleep, a pin"
+}
+
+fn never(m RvMachine) {
+	append(m.news, "the chip sleeps for ever: nothing wakes it")
+	m.stopped = true
+}
+
+// The pin that wakes, its level for that and the bit of its cause; none when a register for it is not as it has to be.
+fn wake_pin(m RvMachine, by int, c3 bool) ?[]int {
+	d := m.devices
+	if c3 {
+		how := d[0x60008110] or 0
+		if by & 4 == 0 || how & (1 << 7) == 0 { return none }
+		for p in 0..6 {
+			kind := (how >> (23 - 3 * p)) & 7
+			held := ((d[0x600080D0] or 0) >> p) & 1 == 1
+			if (how >> (31 - p)) & 1 == 1 && held && kind >= 4 { return [p, kind & 1, 4] }
+		}
+		return none
+	}
+	if by & 2 == 0 || (d[0x60008088] or 0) & (1 << 20) != 0 { return none }
+	for p in 0..22 {
+		pad := d[0x60008484 + 4 * p] or 0
+		if ((d[0x600080E0] or 0) >> p) & 1 == 1 && (pad >> 19) & 1 == 1 && (pad >> 13) & 1 == 1 { return [p, (d[0x60008064] or 0) >> 31, 2] }
+	}
+	return none
+}
+
+// When a pin has a level: now, when the outside changes it, or -1.
+fn level_at(m RvMachine, pin int, level int, now int) int {
+	up := 1 - level
+	if (m.given >> pin) & 1 == 1 { up = (m.outside >> pin) & 1 }
+	if up == level { return now }
+	for e in m.plan {
+		if e[1] == pin && e[2] == level { return max(e[0], now) }
+	}
+	return -1
+}
+
+// ---- the voltage regulators of the ESP32-S3 ----
+
+// What their registers have at the start: 20 in the lowest five bits.
+const VOLT = 0x94
+
+// The bus to them (__core_volt in std/os_chip_s3.lych), busy until it was asked once.
+fn volt_bus(m RvMachine, v int) {
+	d := m.devices
+	reg := (v >> 8) & 255
+	was := d[0x6D00 + reg] or VOLT
+	fine := v & 255 == 0x6D && v >> 24 & 6 == 4 && (d[0x6000E044] or 0) == 0xFFFFBFFF && (d[0x6000E048] or 0) & 0x1FFF0 == 0x1FF40
+	data := was
+	if v >> 24 & 1 == 1 { data = v >> 16 & 255 }
+	if !fine || (data ^ was) & 0xE0 != 0 {
+		append(m.news, "a wrong use of the bus to the voltage regulators: ${v}")
+		m.stopped = true
+	}
+	if m.bus_fault == 4 || m.bus_fault == 5 && reg == 6 { data = was }
+	d[0x6D00 + reg] = data
+	if m.bus_fault == 2 { data = 255 }
+	if m.bus_fault == 3 {
+		m.noise += 1
+		data = was ^ m.noise & 7
+	}
+	d[0x6000E000] = v & 0xFFFF | data << 16 | 1 << 25
+}

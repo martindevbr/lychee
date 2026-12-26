@@ -130,12 +130,18 @@ fn __os_close(h int) {
 	__syscall(3, h, 0, 0, 0, 0, 0)
 }
 
-// True when path is a file that can be opened for reading.
+// True when there is something at path that is no directory, also when it cannot be read.
 fn __os_exists(path str) bool {
-	fd := __os_open(path, 0)
-	if fd == -1 { return false }
-	__os_close(fd)
-	return true
+	st := __scratch()
+	if __ok(__syscall(4, __name(path), st, 0, 0, 0, 0)) != 0 { return false }
+	return __st_mode(st) & 61440 != 16384
+}
+
+// The permission bits, or -1.
+fn __os_mode(path str) int {
+	st := __scratch()
+	if __ok(__syscall(4, __name(path), st, 0, 0, 0, 0)) != 0 { return -1 }
+	return __st_mode(st) & 4095
 }
 
 fn __os_delete(path str) bool {
@@ -268,10 +274,11 @@ fn __os_truncate(h int, size int) bool {
 
 // ---- files of uploads, used by std/http ----
 
-// Creates a file that does not exist yet, for writing. Returns its descriptor, or -1.
-fn __os_create(path str) int {
+// Creates a file that does not exist yet, for writing, with these permission bits less those that
+// the user takes from every file. Returns its descriptor, or -1.
+fn __os_create(path str, mode int) int {
 	// O_WRONLY | O_CREAT | O_EXCL | O_CLOEXEC
-	return __ok(__syscall(2, __name(path), 524481, 420, 0, 0, 0))
+	return __ok(__syscall(2, __name(path), 524481, mode, 0, 0, 0))
 }
 
 // Gives a file another name, replacing a file that has it. 0 when done, -1 when it failed, -2
@@ -281,6 +288,25 @@ fn __os_rename(from str, to str) int {
 	if r == 0 { return 0 }
 	// EXDEV
 	if r == -18 { return -2 }
+	return __ok(r)
+}
+
+// Gives a file a name that nobody has yet: 0 when done, 1 when something has it, -1 when it failed.
+fn __os_place(from str, to str) int {
+	// link fails when there is something, and is one step for everybody who looks.
+	r := __syscall(86, __name(from), __name(to), 0, 0, 0, 0)
+	if r == 0 {
+		__os_delete(from)
+		return 0
+	}
+	// EEXIST
+	if r == -17 { return 1 }
+	// EPERM, ENOSYS, EOPNOTSUPP: a disk where a file has only one name. renameat2 with
+	// RENAME_NOREPLACE does the same there.
+	if r == -1 || r == -38 || r == -95 {
+		r = __syscall(316, -100, __name(from), -100, __name(to), 1, 0)
+		if r == -17 { return 1 }
+	}
 	return __ok(r)
 }
 

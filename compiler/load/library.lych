@@ -1,0 +1,319 @@
+// The functions that a library made by `lychee build --lib` gives to programs in other languages.
+//
+// Every public function of the file that is given: no word in the language says so, since a name with `_` in front
+// says the opposite already. Files that it imports give nothing, so a file of its own says what a library offers.
+
+import "../check"
+import "../syntax"
+import "../tree"
+
+// What can go in and out, by its number in Exported.
+const X_NOTHING = 0
+const X_INT = 1
+const X_FLOAT = 2
+const X_BOOL = 3
+const X_STR = 4
+// ?str, NULL for none
+const X_OPT_STR = 5
+const X_BYTES = 6
+const X_INTS = 7
+const X_FLOATS = 8
+// a struct of the program, and a list of them
+const X_STRUCT = 9
+const X_STRUCTS = 10
+
+// A struct whose fields C can have, with their kinds, where each stands in the struct of C, and how large that is.
+struct Shape {
+	name str
+	inner str
+	fields []str
+	kinds []int
+	at []int
+	size int
+}
+
+struct Exported {
+	name str
+	// its name inside the compiler
+	inner str
+	params []str
+	kinds []int
+	// for each parameter that is a struct or a list of them, which one
+	shapes []?Shape
+	ret int
+	ret_shape ?Shape
+	fallible bool
+}
+
+// Names of C, and of what every program for Linux has: a library that gives one of them would take its place.
+const _TAKEN = "auto break case char const continue default do double else enum extern float for goto if inline int long register restrict return short signed sizeof static struct switch typedef union unsigned void volatile while
+bool true false class new delete this template namespace try catch throw public private protected virtual operator using friend export
+malloc calloc realloc free abort exit atexit read write open close dup pipe fork wait kill sleep usleep time clock signal raise select poll send recv connect bind listen accept socket stat remove rename
+printf puts putchar getchar scanf memcpy memmove memset memcmp memchr strlen strcmp strcpy strcat strchr strstr strdup strtok index rindex abs labs div rand srand random sin cos tan exp log pow sqrt floor ceil round
+environ stdin stdout stderr errno getenv setenv system main"
+
+fn taken(n str) bool { return contains(split(replace(_TAKEN, "\n", " "), " "), n) }
+
+// What a type is outside, or -1, and the name of the struct in it, or "".
+struct _Kind { k int  of str }
+
+fn _kind(t syntax.Type) _Kind {
+	k := _plain_kind(t)
+	if k >= 0 { return _Kind{k: k} }
+	match t {
+		TyName(n) { return _Kind{k: X_STRUCT, of: n} }
+		TyList(e) {
+			match e {
+				TyName(n) { return _Kind{k: X_STRUCTS, of: n} }
+				else { }
+			}
+		}
+		else { }
+	}
+	return _Kind{k: -1}
+}
+
+fn _plain_kind(t syntax.Type) int {
+	if t == syntax.TyVoid { return X_NOTHING }
+	if t == syntax.TyName("int") { return X_INT }
+	if t == syntax.TyName("float") { return X_FLOAT }
+	if t == syntax.TyName("bool") { return X_BOOL }
+	if t == syntax.TyName("str") { return X_STR }
+	if t == syntax.TyOpt(syntax.TyName("str")) { return X_OPT_STR }
+	if t == syntax.TyList(syntax.TyName("byte")) { return X_BYTES }
+	if t == syntax.TyList(syntax.TyName("int")) { return X_INTS }
+	if t == syntax.TyList(syntax.TyName("float")) { return X_FLOATS }
+	return -1
+}
+
+// The struct that a name of the main file means, if C can have its like.
+fn _shape(prog check.Program, main int, name str) ?Shape {
+	inner := name
+	names := prog.scopes[main].names
+	if has(names, name) { inner = names[name][0] }
+	for s in prog.structs {
+		if s.name != inner || len(s.tparams) > 0 || len(s.fields) == 0 { continue }
+		out := Shape{name: check.written(s.name), inner: inner, fields: s.fields[..], kinds: [], at: [], size: 0}
+		all_small := true
+		for t in s.ftys {
+			k := _plain_kind(t)
+			if k <= X_NOTHING || k > X_OPT_STR { return none }
+			if k != X_BOOL {
+				all_small = false
+				out.size = (out.size + 7) & -8
+			}
+			append(out.kinds, k)
+			append(out.at, out.size)
+			if k == X_BOOL { out.size += 1 } else { out.size += 8 }
+		}
+		if !all_small { out.size = (out.size + 7) & -8 }
+		return out
+	}
+	return none
+}
+
+// Every struct that they take or give, once.
+fn shapes(all []Exported) []Shape {
+	out := make([]Shape, 0)
+	add := (s ?Shape) => {
+		if x := s {
+			if !any(out, o => o.inner == x.inner) { append(out, x) }
+		}
+	}
+	for x in all {
+		for s in x.shapes { add(s) }
+		add(x.ret_shape)
+	}
+	return out
+}
+
+// The functions of the main file, which is the first that is not of the library of Lychee; what is wrong with one
+// goes to diags.
+fn exported(prog check.Program, diags []syntax.Diag) []Exported {
+	main := 0
+	while main < len(prog.trusted) && prog.trusted[main] { main += 1 }
+	out := []
+	for f in prog.funcs {
+		if f.file != main || f.is_test || f.is_ext { continue }
+		name := check.written(f.name)
+		if starts_with(name, "_") || name == "main" { continue }
+		bad := (code str, msg str, fix str) => append(diags, syntax.Diag{file: prog.files[f.file], line: tree.pos_line(f.pos), col: tree.pos_col(f.pos), code: code, msg: msg, fix: fix})
+		private := "call it `_${name}` when it is not for other programs, or move it to a file that this one imports"
+		if taken(name) {
+			bad("E015", "a library cannot give a function '${name}': C has that name", "give it another name, or ${private}")
+			continue
+		}
+		if len(f.tparams) > 0 {
+			bad("E014", "a library cannot give the generic function '${name}'", private)
+			continue
+		}
+		x := Exported{name: name, inner: f.name, params: f.params, kinds: [], shapes: [], ret: 0, fallible: f.fallible}
+		r := _kind(f.ret)
+		x.ret = r.k
+		if r.of != "" { x.ret_shape = _shape(prog, main, r.of) }
+		fine := x.ret >= 0 && (r.of == "" || x.ret_shape != none)
+		for t in f.ptys {
+			k := _kind(t)
+			var shape ?Shape = none
+			if k.of != "" {
+				shape = _shape(prog, main, k.of)
+				if shape == none { fine = false }
+			}
+			if k.k <= X_NOTHING { fine = false }
+			append(x.kinds, k.k)
+			append(x.shapes, shape)
+		}
+		if !fine {
+			bad("E014", "'${name}' has a type that other languages cannot give or take", "a library takes and gives int, float, bool, str, ?str, []byte, []int, []float, structs of int, float, bool, str and ?str, and lists of those, others for example as JSON in a str; or ${private}")
+			continue
+		}
+		append(out, x)
+	}
+	names := make(map[str]bool)
+	for s in shapes(out) {
+		if has(names, s.name) || taken(s.name) || any(out, x => x.name == s.name) { append(diags, syntax.Diag{file: prog.files[main], line: 1, col: 1, code: "E015", msg: "a library cannot give the struct '${s.name}': there is that name already, in C or in this library", fix: "give it another name"}) }
+		names[s.name] = true
+	}
+	if len(out) == 0 && len(diags) == 0 { append(diags, syntax.Diag{file: prog.files[main], line: 1, col: 1, code: "E040", msg: "this file has no public function for a library to give", fix: "write one: `fn twice(x int) int { return x * 2 }`; names that start with `_` stay inside"}) }
+	return out
+}
+
+// A list goes in and out as an address and a length.
+fn is_list(kind int) bool { return kind == X_BYTES || kind == X_INTS || kind == X_FLOATS || kind == X_STRUCTS }
+
+// How many words of C a value takes as an argument.
+fn words(kind int) int {
+	if is_list(kind) { return 2 }
+	return 1
+}
+
+// The source of what calls them with the words of std/os_lib.lych. It sees each function under its own name.
+fn _calls(all []Exported) str {
+	s := []
+	for x in shapes(all) { _copies(s, x) }
+	for k, x in all {
+		at := 64
+		args := []
+		for i, kind in x.kinds {
+			word := "__ld(__at + ${at})"
+			quoted := "\"${x.params[i]}\""
+			if kind == X_INT { append(args, word) }
+			if kind == X_FLOAT { append(args, "__as_float(${word})") }
+			if kind == X_BOOL { append(args, "${word} & 255 != 0") }
+			if kind == X_STR { append(args, "__lib_text(${word}, ${quoted})?") }
+			if kind == X_OPT_STR { append(args, "__lib_text_or(${word})") }
+			if kind == X_BYTES { append(args, "__lib_bytes(${word}, __ld(__at + ${at + 8}), ${quoted})?") }
+			if kind == X_INTS { append(args, "__lib_ints(${word}, __ld(__at + ${at + 8}), ${quoted})?") }
+			if kind == X_FLOATS { append(args, "__lib_floats(${word}, __ld(__at + ${at + 8}), ${quoted})?") }
+			if shape := x.shapes[i] {
+				if kind == X_STRUCT { append(args, "__lib_in_${shape.name}(__lib_there(${word}, 1, ${quoted})?)?") } else { append(args, "__lib_all_${shape.name}(__lib_there(${word}, __ld(__at + ${at + 8}), ${quoted})?, __ld(__at + ${at + 8}))?") }
+			}
+			at += 8 * words(kind)
+		}
+		call := "${x.name}(${join(args, ", ")})"
+		if x.fallible { call = call + "?" }
+		if x.ret == X_INT { call = "__st(__at, ${call})" }
+		if x.ret == X_FLOAT { call = "__st(__at, __float_bits(${call}))" }
+		if x.ret == X_BOOL { call = "__st(__at, int(${call}))" }
+		if x.ret == X_STR { call = "__st(__at, __lib_give(${call})?)" }
+		if x.ret == X_OPT_STR { call = "__st(__at, __lib_give_or(${call})?)" }
+		if x.ret == X_BYTES { call = "__st(__at, __lib_give_bytes(${call}, __ld(__at + ${at})))" }
+		if x.ret == X_INTS { call = "__st(__at, __lib_give_ints(${call}, __ld(__at + ${at})))" }
+		if x.ret == X_FLOATS { call = "__st(__at, __lib_give_floats(${call}, __ld(__at + ${at})))" }
+		if shape := x.ret_shape {
+			if x.ret == X_STRUCT { call = "__st(__at, __lib_out_${shape.name}([${call}], 0)?)" } else { call = "__st(__at, __lib_out_${shape.name}(${call}, __ld(__at + ${at}))?)" }
+		}
+		push(s, "fn __lib_call_${k + 1}(__at int) ! {\n\t${call}\n}\n")
+	}
+	push(s, "fn __lib_call(__k int, __at int) ! {\n")
+	_choose(s, 1, len(all) + 1, "\t")
+	push(s, "}\n")
+	return str(s)
+}
+
+// What copies a struct in and out: one, and a list of them. The texts of a result stand behind the structs in the same
+// memory, so that all goes back at once.
+fn _copies(s []byte, x Shape) {
+	fields := []
+	sizes := []
+	stores := []
+	for i, f in x.fields {
+		k := x.kinds[i]
+		at := x.at[i]
+		word := "__ld(__p + ${at})"
+		if k == X_INT {
+			append(fields, "${f}: ${word}")
+			append(stores, "__st(__p + ${at}, __v.${f})")
+		} else if k == X_FLOAT {
+			append(fields, "${f}: __as_float(${word})")
+			append(stores, "__st(__p + ${at}, __float_bits(__v.${f}))")
+		} else if k == X_BOOL {
+			append(fields, "${f}: __ldb(__p + ${at}) != 0")
+			append(stores, "__stb(__p + ${at}, int(__v.${f}))")
+		} else if k == X_STR {
+			append(fields, "${f}: __lib_text(${word}, \"${x.name}.${f}\")?")
+			append(sizes, "__size += __lib_text_size(__v.${f})?")
+			append(stores, "__tail = __lib_text_put(__p + ${at}, __tail, __v.${f})")
+		} else {
+			append(fields, "${f}: __lib_text_or(${word})")
+			append(sizes, "__size += __lib_text_size(__v.${f} or \"\")?")
+			append(stores, "if __t := __v.${f} { __tail = __lib_text_put(__p + ${at}, __tail, __t) }")
+		}
+	}
+	push(s, "fn __lib_in_${x.name}(__p int) !${x.name} { return ${x.name}{${join(fields, ", ")}} }
+
+fn __lib_all_${x.name}(__p int, __n int) ![]${x.name} {
+	var __out []${x.name} = []
+	for __i in 0..__n { append(__out, __lib_in_${x.name}(__p + __i * ${x.size})?) }
+	return __out
+}
+
+fn __lib_out_${x.name}(__all []${x.name}, __n int) !int {
+	__size := len(__all) * ${x.size}
+	for __v in __all {
+		_ = __v
+		${join(sizes, "\n\t\t")}
+	}
+	__start := __lib_room(__size)
+	__tail := __start + len(__all) * ${x.size}
+	__p := __start
+	for __v in __all {
+		${join(stores, "\n\t\t")}
+		__p += ${x.size}
+	}
+	if __n != 0 { __st(__n, len(__all)) }
+	return __start
+}
+
+")
+}
+
+// Asks for the number of the function by halves.
+fn _choose(s []byte, lo int, hi int, tabs str) {
+	if hi - lo == 1 {
+		push(s, "${tabs}__lib_call_${lo}(__at)?\n")
+		return
+	}
+	mid := (lo + hi) / 2
+	push(s, "${tabs}if __k < ${mid} {\n")
+	_choose(s, lo, mid, tabs + "\t")
+	push(s, "${tabs}} else {\n")
+	_choose(s, mid, hi, tabs + "\t")
+	push(s, "${tabs}}\n")
+}
+
+// Adds the calls and the entry of a library to the program. Nothing runs that entry: it names what the machine code
+// calls, so that the passes over the whole program see it.
+fn _library_rest(l Loader) Loaded {
+	prog := l.prog
+	all := exported(prog, l.diags)
+	if len(l.diags) > 0 || !ld_add(l, "<library>", _calls(all), true, "") { return Loaded{prog: prog, diags: l.diags} }
+	names := {}
+	for x in all { names[x.name] = [x.inner] }
+	for x in shapes(all) { names[x.name] = [x.inner] }
+	append(prog.scopes, check.Scope{user: true, names: names, aliases: {}, links: []})
+	fault := ""
+	if l.target.name == "linux" { fault = "\t__lib_fault(0, 0, 0)\n" }
+	ld_add(l, "<entry>", "fn __entry() {\n\t__lib_enter(0)\n\t__lib_leave(0)\n\t__lib_free(0)\n${fault}}\n${cleanups(prog)}", true, "")
+	return Loaded{prog: prog, diags: l.diags}
+}
