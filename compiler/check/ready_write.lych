@@ -50,7 +50,7 @@ fn rw_look(l RwLook, e tree.TE) {
 	n := tree.named(e)
 	if n != "" && !has(l.r.index, n) && has(l.c.sigs, n) && !contains(n, "[") { l.good = false }
 	names := [n]
-	for x in tree.brings(n) { append(names, x) }
+	if more := tree.brings(n) { append(names, more...) }
 	for x in names {
 		if has(l.r.index, x) && !has(l.seen, x) {
 			l.seen[x] = true

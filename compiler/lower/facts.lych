@@ -32,7 +32,9 @@ fn reach_expr(r LwReach, e tree.TE) {
 		}
 		else { r.valued[i] = true }
 	}
-	for n in tree.comes_with(name) { append(r.work, r.index[n]) }
+	if more := tree.comes_with(name) {
+		for n in more { append(r.work, r.index[n]) }
+	}
 }
 
 // Appends to r.work what one body needs.

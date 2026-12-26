@@ -360,7 +360,9 @@ fn reach(r Reach, i int) {
 fn reach_expr(r Reach, e tree.TE) {
 	n := tree.named(e)
 	if n != "" { reach(r, r.index[n] or -1) }
-	for name in tree.brings(n) { reach(r, r.index[name] or -1) }
+	if more := tree.brings(n) {
+		for name in more { reach(r, r.index[name] or -1) }
+	}
 }
 
 // Parses the body of a function of the library that was left unread.

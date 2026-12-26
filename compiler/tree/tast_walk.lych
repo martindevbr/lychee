@@ -165,20 +165,21 @@ fn lw_roots() []str {
 		"__chip_feq", "__chip_flt", "__chip_fle", "__chip_i2f", "__chip_f2i", "__trap_at", "__chip_exception", "__stop_chip", "__clib_load", "__c_begin", "__lib_enter", "__lib_leave", "__lib_free", "__lib_fault", "__mac_globals"]
 }
 
-// What lowering calls besides `n` wherever a program calls it.
-fn comes_with(n str) []str {
+// What lowering calls besides `n` wherever a program calls it. For most there is nothing, and no list is made:
+// this is asked for every expression.
+fn comes_with(n str) ?[]str {
 	// The second where the list takes the reference over.
 	if n == "__putr" { return ["__putm"] }
 	// A loop over a map (lower/walk.lych).
 	if n == "__map_keys" || n == "__key_words" { return ["__map_walk", "__map_val_in"] }
 	// A recover point lets go of the literals of calls that it cut off (lower/call.lych).
 	if starts_with(n, "__try") { return ["__lit_hold", "__lit_drop"] }
-	return []
+	return none
 }
 
 // That, and what it may call there: whoever asks what a body needs, the bodies of the library that are made
 // ahead (check/ready_write.lych) too, asks here.
-fn brings(n str) []str {
+fn brings(n str) ?[]str {
 	// A join whose first part gets longer (lower/onto.lych, which knows where).
 	if n == "__concat" || n == "__cat3" || n == "__cat7" { return ["__onto", "__onto1", "__onto_chr"] }
 	return comes_with(n)
