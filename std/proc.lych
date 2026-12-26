@@ -8,7 +8,7 @@
 import "std/proc_open"
 
 // A program that was started. JSON takes it, so that another program can ask about it, or
-// end it, as well. Use it in one thread.
+// end it, as well. Every thread may wait for it, ask and end it, each with its own copy.
 struct Proc {
 	// Its process id, and when it started: see proc_born.
 	id int
@@ -50,6 +50,7 @@ fn __proc_begin(cmd []str, o RunOptions, far []int) !Proc {
 	p := __os_proc_start(cmd, __run_vars(o), o, far)
 	if len(p) == 0 { fail __not_run(cmd, cmd[0], o.dir) }
 	if len(p) == 1 { fail "cannot create ${o.output}: ${__os_error()}" }
+	__proc_record(p)
 	return Proc{id: p[0], born: p[1], state: p}
 }
 
@@ -58,17 +59,23 @@ fn __proc_begin(cmd []str, o RunOptions, far []int) !Proc {
 // proc_stop, and -1 when another program started it. What it has left running is ended with it,
 // unless it is detached.
 fn proc_wait(p Proc, ms int) ?int {
-	word := 0
-	if ms != 0 { word = __proc_waits(p) }
-	over := __os_proc_wait(p.state, ms)
-	__proc_waits_end(word)
-	if over { return p.state[7] }
+	s := p.state
+	r := __proc_enter(s)
+	if s[6] == 1 { return s[7] }
+	over := __proc_over(r, s, ms)
+	if r != 0 {
+		if over { __proc_done(r, s) }
+		__proc_leave(r, s)
+	}
+	if over || s[6] == 1 { return s[7] }
 	return none
 }
 
 // Also after its end; then memory is 0.
 fn proc_use(p Proc) ProcUse {
+	r := __proc_enter(p.state)
 	now := __os_proc_use(p.state)
+	if r != 0 { __proc_leave(r, p.state) }
 	return ProcUse{memory: now, peak: p.state[8], cpu_ms: p.state[9]}
 }
 
@@ -76,13 +83,30 @@ fn proc_use(p Proc) ProcUse {
 // program is asked first and has that long to end by itself, as `stopping()` sees it.
 fn proc_stop(p Proc, ms int) {
 	if __fx != 0 { __outside() }
-	if ms > 0 && len(p.state) > __PROC_ROUND && __proc_ours(p.state) {
-		// In a terminal: its window closes. Older versions of Windows wait there until the output is read.
-		spawn(__pty_end, p.state[__PROC_WORD], p.state[__PROC_ROUND], false)
-		if proc_wait(p, ms) != none { return }
-		ms = 0
+	s := p.state
+	r := __proc_enter(s)
+	if r == 0 {
+		__os_proc_stop(s, ms)
+		return
 	}
-	__os_proc_stop(p.state, ms)
+	over := false
+	if ms > 0 {
+		asked := s[__PROC_TERM] == 1
+		if asked {
+			// Its window closes. Older versions of Windows wait there until the output is read, so not here.
+			__proc_hold(r)
+			spawn(__pty_hang, r)
+		} else {
+			asked = __os_proc_wait(s, 0) || __os_proc_ask(s)
+		}
+		over = asked && __proc_over(r, s, ms)
+	}
+	if !over {
+		__os_proc_kill(s)
+		over = __os_proc_wait(s, 5000)
+	}
+	if over { __proc_done(r, s) }
+	__proc_leave(r, s)
 }
 
 // When the process with this id started, 0 when there is none. Ids are used again: a process is

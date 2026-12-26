@@ -395,17 +395,13 @@ fn __os_pipe_close(fd int) {
 	if fd >= 0 { __os_close(fd) }
 }
 
-// Adds to near what __os_proc_over needs: a copy of our end of the socket (F_DUPFD_CLOEXEC).
-fn __os_proc_follow(p []int, near []int) {
-	append(near, __syscall(72, p[4], 1030, 3, 0, 0, 0))
-}
+// Every program has been told that its terminal has closed: one that goes on is meant to.
+fn __os_pty_over(p []int) { }
 
-// Waits until the program has ended: then the keeper closes its end of the socket, after what the
-// program left running. near is the list of __os_proc_follow.
-fn __os_proc_over(near []int) {
-	fd := [near[3] & 0xFFFFFFFF]
-	while __poll(__buf(__addr(fd)), 1, -1) <= 0 { }
-	__os_close(near[3])
+// Whether a pipe has something to read, or has ended, within ms milliseconds.
+fn __os_pipe_ready(h int, ms int) bool {
+	fd := [(h & 0xFFFFFFFF) | (1 << 32)]
+	return __poll(__buf(__addr(fd)), 1, ms) != 0
 }
 
 // Starts a program. Returns its state, [] when it cannot be started, or [0] when the file for its
@@ -506,20 +502,36 @@ fn __os_proc_wait(p []int, ms int) bool {
 		left := -1
 		if ms >= 0 { left = min(max(end - __os_ticks(), 0), 1000000000) }
 		r := __poll(__buf(__addr(fd)), 1, left)
-		if r > 0 { break }
+		if r > 0 { return true }
 		if ms >= 0 && __os_ticks() >= end { return false }
 	}
+	return true
+}
+
+// What there is to know of one that has ended: +7 to +9. Once for each program, since it is told once.
+fn __os_proc_end(p []int) {
 	// Without a word when somebody ended the keeper, and the program with it.
 	last := [-9, 0, 0]
 	__os_read(p[4], __buf(__addr(last)), 24)
-	__os_close(p[4])
-	if p[5] == 0 { __wait_pid(p[3] & 4194303) }
-	p[6] = 1
 	p[7] = last[0]
 	p[8] = max(p[8], last[1])
 	p[9] = max(p[9], last[2])
+}
+
+// Gives back what the state holds of the system, after the end.
+fn __os_proc_let(p []int) {
+	__os_close(p[4])
+	if p[5] == 0 { __wait_pid(p[3] & 4194303) }
+}
+
+// Asks one of this program to end (SIGTERM).
+fn __os_proc_ask(p []int) bool {
+	__proc_tell(p[4], [15])
 	return true
 }
+
+// Ends one of this program and all that it started.
+fn __os_proc_kill(p []int) { __proc_tell(p[4], [9]) }
 
 // The bytes of memory that it and what it started use now; brings +8 and +9 up to date.
 fn __os_proc_use(p []int) int {
@@ -537,20 +549,10 @@ fn __os_proc_use(p []int) int {
 	return now
 }
 
-// Ends it and all that it started. With ms above 0 it is first asked to end (SIGTERM) and has
+// Ends one that another program started, or what a detached one has left running, and all that these started: the
+// keeper, as long as it is there, is above all of them. With ms above 0 it is first asked to end (SIGTERM) and has
 // that long to do so.
 fn __os_proc_stop(p []int, ms int) {
-	if p[6] == 0 && __proc_ours(p) {
-		if ms > 0 {
-			__proc_tell(p[4], [15])
-			if __os_proc_wait(p, ms) { return }
-		}
-		__proc_tell(p[4], [9])
-		__os_proc_wait(p, 5000)
-		return
-	}
-	// Started by another program, or a detached one that has ended and left others running: the
-	// keeper, as long as it is there, is above all of them.
 	keeper := p[3] & 4194303
 	end := __os_ticks() + ms
 	if ms > 0 && __os_proc_born(p[0]) == p[1] {

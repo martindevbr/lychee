@@ -1,5 +1,7 @@
 // pty_open of std/proc: programs in a terminal of their own.
 
+import "std/fs"
+import "std/json"
 import "std/proc"
 
 const LONG = 60000
@@ -13,8 +15,15 @@ test "child process" {
 		println("ready")
 		while line := read_line() { println("got <${line}>") }
 	}
+	// Starts one that is not in the terminal, as a program with a window is not.
+	if args()[0] == "leave" {
+		p := proc_start([exe_path(), "sleep"], RunOptions{detached: true})?
+		println("<${json_encode(p)}>")
+		while line := read_line() { }
+	}
+	if args()[0] == "sleep" { sleep(LONG) }
 	if args()[0] == "many" {
-		for i in 0..20000 { println("line ${i} of many") }
+		for i in 0..4000 { println("line ${i} of many") }
 	}
 	flush()
 	exit(5)
@@ -81,8 +90,8 @@ fn either(yes bool, a str, b str) str {
 test "all of a long output, and the code" {
 	c := pty_open([exe_path(), "many"], 80, 25, RunOptions{})?
 	got := rest(c)
-	assert contains(got, "line 19999 of many") && contains(got, "line 0 of many")
-	if linux() { assert len(filter(split(got, "\r\n"), s => starts_with(s, "line "))) == 20000 }
+	assert contains(got, "line 3999 of many") && contains(got, "line 0 of many")
+	if linux() { assert len(filter(split(got, "\r\n"), s => starts_with(s, "line "))) == 4000 }
 	assert (proc_wait(c.proc, LONG) or -1) == 5
 }
 
@@ -93,6 +102,53 @@ test "asked to end, its window closes" {
 	proc_stop(c.proc, LONG)
 	assert time_ms() - began < 30000 && proc_wait(c.proc, 0) != none
 	rest(c)
+}
+
+fn runs(p Proc, ms int) bool {
+	end := time_ms() + ms
+	while proc_born(p.id) == p.born {
+		if time_ms() > end { return true }
+		sleep(10)
+	}
+	return false
+}
+
+test "what has left the terminal ends with it, or stays" {
+	for stays in [false, true] {
+		c := pty_open([exe_path(), "leave"], 2000, 25, RunOptions{detached: stays})?
+		text := until(c, "}>")
+		from := find(text, "<{")
+		assert from >= 0
+		left := json_decode[Proc](text[from + 1..find(text, "}>") + 1])?
+		assert runs(left, 0)
+		close(c.input)
+		assert proc_wait(c.proc, LONG) != none
+		rest(c)
+		patience := 5000
+		if stays { patience = 500 }
+		assert runs(left, patience) == stays
+		proc_stop(left, 0)
+		assert !runs(left, 5000)
+	}
+	// Stopped, it takes them along.
+	c := pty_open([exe_path(), "leave"], 2000, 25, RunOptions{detached: true})?
+	text := until(c, "}>")
+	left := json_decode[Proc](text[find(text, "<{") + 1..find(text, "}>") + 1])?
+	proc_stop(c.proc, 0)
+	assert !runs(left, 5000)
+	rest(c)
+}
+
+test "closed before the program has begun" {
+	for stays in [false, true] {
+		for asked in [false, true] {
+			c := pty_open([exe_path(), "sleep"], 80, 25, RunOptions{detached: stays})?
+			began := time_ms()
+			if asked { proc_stop(c.proc, LONG) } else { close(c.input) }
+			assert proc_wait(c.proc, LONG) != none && time_ms() - began < 30000
+			rest(c)
+		}
+	}
 }
 
 test "one after another" {

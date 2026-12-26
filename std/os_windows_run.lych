@@ -180,14 +180,14 @@ fn __env_block(env []str) []byte {
 	text := make([]byte, 3 * n)
 	k := __from_wide(65001, 0, p, n, __buf(__addr(text)), 3 * n, 0, 0)
 	__environ_free(p)
-	vars := env[..]
+	vars := filter(env, e => find(e, "=") >= 0)
 	for v in split(str(text)[..k], "\0") {
 		if v == "" { continue }
 		// A name may start with `=`: the current directory of a drive.
 		name := upper(v[..max(find_from(v, "=", 1), 0) + 1])
 		replaced := false
 		for e in env {
-			if upper(e[..min(len(name), len(e))]) == name { replaced = true }
+			if upper(e[..min(len(name), len(e))]) == name || upper(e) == name[..len(name) - 1] { replaced = true }
 		}
 		if !replaced { append(vars, v) }
 	}

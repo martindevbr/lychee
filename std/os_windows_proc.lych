@@ -12,7 +12,6 @@
 
 extern "kernel32.dll" "OpenJobObjectW" fn __open_job(access int, inherit int, name ptr) int
 extern "kernel32.dll" "GetProcessTimes" fn __process_times(h int, made ptr, ended ptr, kernel ptr, user ptr) i32
-extern "kernel32.dll" "GetProcessId" fn __id_of(h int) i32
 extern "kernel32.dll" "K32GetProcessMemoryInfo" fn __process_memory(h int, out ptr, n int) i32
 extern "kernel32.dll" "GetConsoleCP" fn __console_page() i32
 extern "kernel32.dll" "CreatePseudoConsole" fn __pty_new(size int, input int, output int, flags int, h ptr) i32
@@ -207,6 +206,9 @@ fn __os_pty_hang(h int, now bool) bool {
 	return true
 }
 
+// Ends the program alone, long after its terminal has closed.
+fn __os_pty_over(p []int) { __terminate(p[4], -9) }
+
 // ---- pipes ----
 
 // What a pipe has now, waiting until it has something, at the end of buf: how much, or -1 at its end.
@@ -239,27 +241,12 @@ fn __os_pipe_close(h int) {
 	if h != 0 { __close_handle(h) }
 }
 
-// Adds to near what __os_proc_over needs: handles of its own for the thread that waits for the end.
-fn __os_proc_follow(p []int, near []int) {
-	for h in [p[4], p[10]] {
-		copy := [0]
-		__dup_handle(-1, h, -1, copy, 0, 0, 2)
-		append(near, copy[0])
-	}
-}
+// Whether a pipe has something to read, or has ended, within ms milliseconds. Here each ends with its terminal.
+fn __os_pipe_ready(h int, ms int) bool { return true }
 
-// Waits until the program has ended, and ends what it left running, which would hold its pipes open.
-// near is the list of __os_proc_follow.
-fn __os_proc_over(near []int) {
-	__wait_one(near[3], -1)
-	__job_end(near[4], -9)
-	__close_handle(near[3])
-	__close_handle(near[4])
-}
-
-// Whether the handles in the state are of this program, and not numbers from another one.
+// Whether this program has started it, and the handles are its own.
 fn __proc_ours(p []int) bool {
-	return p[6] == 0 && p[2] == __born_of(-1) && __id_of(p[4]) & 0xFFFFFFFF == p[0]
+	return p[2] == __born_of(-1)
 }
 
 fn __wait_until(h int, ms int) bool {
@@ -284,17 +271,23 @@ fn __os_proc_wait(p []int, ms int) bool {
 		__close_handle(h)
 		return ended
 	}
-	if !__wait_until(p[4], ms) { return false }
+	return __wait_until(p[4], ms)
+}
+
+// What there is to know of one that has ended: +7 to +9. What it left running ends with it, unless it was
+// started to stay. Once for each program.
+fn __os_proc_end(p []int) {
 	code := [0]
 	__exit_code(p[4], code)
 	p[7] = code[0] << 32 >> 32
-	// What it left running ends with it, unless it was started to stay.
 	if p[5] == 0 { __job_end(p[10], -9) }
 	__os_proc_use(p)
+}
+
+// Gives back what the state holds of the system, after the end.
+fn __os_proc_let(p []int) {
 	__close_handle(p[4])
 	__close_handle(p[10])
-	p[6] = 1
-	return true
 }
 
 // The bytes of memory that it and what it started use now; brings +8 and +9 up to date.
@@ -332,19 +325,22 @@ fn __proc_ask(p []int, ours bool) bool {
 	return asked
 }
 
-// Ends it and all that it started. With ms above 0 it is first asked to end and has that long
-// to do so.
+// Asks one of this program to end; false when it cannot be asked.
+fn __os_proc_ask(p []int) bool { return __proc_ask(p, true) }
+
+// Ends one of this program and all that it started.
+fn __os_proc_kill(p []int) { __job_end(p[10], -9) }
+
+// Ends one that another program started, and all that it started. With ms above 0 it is first asked to end
+// and has that long to do so.
 fn __os_proc_stop(p []int, ms int) {
 	if p[6] == 1 { return }
-	ours := __proc_ours(p)
-	job := p[10]
 	// JOB_OBJECT_TERMINATE | JOB_OBJECT_QUERY
-	if !ours { job = __open_job(12, 0, __wide_text(__job_name(p))) }
+	job := __open_job(12, 0, __wide_text(__job_name(p)))
 	if job == 0 { return }
-	if ms > 0 && !__os_proc_wait(p, 0) && __proc_ask(p, ours) { __os_proc_wait(p, ms) }
-	if ours && p[6] == 1 { return }
+	if ms > 0 && !__os_proc_wait(p, 0) && __proc_ask(p, false) { __os_proc_wait(p, ms) }
 	__job_end(job, -9)
-	if ours { __os_proc_wait(p, 5000) } else { __close_handle(job) }
+	__close_handle(job)
 }
 
 // Nanoseconds on the same clock, for short stretches: read before and after each loop on several threads.

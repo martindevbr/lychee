@@ -9,7 +9,7 @@ pty_size(p Proc, cols int, rows int) !             another size for that termina
 struct Proc { id int, born int, state []int }      JSON takes it
 struct ProcUse { memory int, peak int, cpu_ms int }
 
-proc_start(cmd []str, RunOptions{...}) !Proc       takes dir, env, output, memory, detached; no shell
+proc_start(cmd []str, RunOptions{...}) !Proc       takes dir, env, without, output, memory, joined, detached; no shell
 proc_wait(p, ms int) ?int                          its exit code, none while it runs; 0 only asks, -1 waits without a limit
 proc_use(p) ProcUse                                of it and all it started, in bytes and ms; also after its end
 proc_stop(p, ms int)                               ends it and all it started; with ms it is asked first and has that long
@@ -35,7 +35,7 @@ if code == none {
 - **Process ids are used again.** `proc_born(id) == born`, with a number noted before, says that it is still the same process. Compare the number, it is no date.
 - **Memory.** On Windows `memory` limits the program and all it starts together, and what `proc_use` counts is memory that belongs to them alone. On Linux the limit is for each process (RLIMIT_DATA; a limit of the sum needs special rights), `memory` is the sum of what they have in RAM, shared pages counted for each, and `peak` is the largest sum that `proc_use` saw or the most that one process had, whichever is more: for a true peak ask now and then. Allocating past the limit fails, so most programs end with an error of their own. When a Linux machine runs out of memory, programs with a limit are ended before others.
 - **Processor time** counts the program and all that ended or runs below it. On Linux it grows in steps of 10 ms while it runs.
-- Use a `Proc` in one thread. The program does not end with the thread that started it. (One of `start` does on Linux.)
+- **Threads.** Each thread may wait for a program, ask about it and stop it, with a copy of the `Proc` of its own (`spawn` and channels make one): all are told the same exit code, also when another thread stopped it. After the end of 1,000 more programs a copy that has not asked before gets -1. The program does not end with the thread that started it. (One of `start` does on Linux.)
 
 On Linux a small process stands between this program and each that it starts, named like this program in a list of processes. It is the parent of all that the program leaves behind, also of what starts a session of its own, which is how nothing is missed. It needs `/proc`. On Windows a job object does that.
 
@@ -54,7 +54,7 @@ for s in c.out { println(s) }          // until the program has ended
 code := proc_wait(c.proc, -1)
 ```
 
-`select(c.out, other, ms)` waits for a program and anything else at once. Of the options it takes `dir`, `env`, `memory` and these two:
+`select(c.out, other, ms)` waits for a program and anything else at once. Of the options it takes `dir`, `env`, `without`, `memory` and these two:
 
 - `lines: true` gives a line per message, without its line break. A line above 1 MB comes in parts.
 - `joined: true` sends its errors to `c.out` too, in the order in which it writes them; `c.err` then gives nothing. `run` and `proc_start` take `joined` as well.
@@ -63,7 +63,7 @@ Without `lines` a message is what the program has written so far, up to 64 KB. I
 
 - **Nothing waits for ever.** `send` never waits, whether the program reads or not, and writing everything before reading anything is fine. What was sent to a program that has ended is dropped. When 256 pieces (16,384 lines) of output wait to be received, the program has to wait, as with any pipe; not while `proc_wait` waits for its end, which then takes everything in. The errors may wait in any number: receive them, or join them, when a program writes many.
 - **The channels close with the program.** What it has left running ends then too, and does not hold them open. A program that itself runs on does so too when nobody has the channels any more: its input ends, its output is dropped.
-- **Threads.** The channels may go to other threads: one reads, another writes. `proc_wait`, `proc_use` and `proc_stop` stay in the thread that has the `Proc`; a thread that wants the end of the program closes its input or asks that one.
+- **Threads.** The channels may go to other threads: one reads, another writes, a third waits for the end or stops the program.
 - **Windows.** No console window opens in a program without a console. The arguments for `.cmd` and `.bat` files are written so that `cmd.exe` changes nothing in them.
 - Everything in the first list above holds here too: the program ends with this one, however that ends.
 
@@ -81,8 +81,9 @@ pty_size(c.proc, 100, 40)?             // the window has another size
 close(c.input)                         // closes the window: the program is told, and ends as a rule
 ```
 
-- `c.out` has the sequences of xterm, in pieces of whole letters; a program for a page gives them to xterm.js. `c.err` gives nothing, since a screen has one output. It takes `dir`, `env` and `memory`; on Linux `TERM` is `xterm-256color` unless `env` says otherwise.
+- `c.out` has the sequences of xterm, in pieces of whole letters; a program for a page gives them to xterm.js. `c.err` gives nothing, since a screen has one output. It takes `dir`, `env`, `without`, `memory` and `detached`; on Linux `TERM` is `xterm-256color` unless `env` says otherwise.
 - `proc_wait`, `proc_use` and `proc_stop` work as above; asked to end means here that its window closes. `pty_size` does nothing once the program has ended.
+- **What stays when it closes.** Nothing, as with every program of `proc_open`. With `detached: true` the programs stay that are no longer in the terminal: on Windows those with a window and those with a console of their own (`start notepad`), on Linux those that ignore SIGHUP or have a session of their own (`nohup`, `setsid`). The program itself and what still uses the terminal are told that it closes, and end as a rule. Without `detached` what still runs 6 seconds later is ended. `proc_stop` ends all of them in both cases, unless the time given to it was enough for the program to end by itself.
 - On Windows the system draws the screen anew from what the program does, so the output is not letter by letter what it wrote. That needs Windows 10 of October 2018 or later.
 
 ## Files
