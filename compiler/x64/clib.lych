@@ -95,6 +95,8 @@ fn c_call(g native.Gen, f tree.TFunc, slot int) native.Asm {
 	}
 	// A function with `...` reads in al how many float registers are in use.
 	mov_i(a, back.RA_RAX, floats)
+	// mov [rsp - 16384], r11
+	if g.p.cx.library != none { native.hex(a.code, "4C899C24 00C0FFFF") }
 	_call_slot(g, a, slot)
 	_c_result(g, a, f.ret)
 	alu_i(a, 0, back.RA_RSP, frame)
@@ -106,6 +108,9 @@ fn c_call(g native.Gen, f tree.TFunc, slot int) native.Asm {
 
 // On Windows the place of an argument alone says which register it is in, and a function with `...`
 // wants a float in both kinds.
+//
+// In a library a stack that is full is an error of the function when it shows in our code, and the end of the host
+// when it shows in C. So both kinds of call touch the stack some way down before C has it.
 fn _c_call_windows(g native.Gen, f tree.TFunc, slot int) native.Asm {
 	a := native.asm()
 	n := len(f.ptys)
@@ -137,6 +142,8 @@ fn _c_call_windows(g native.Gen, f tree.TFunc, slot int) native.Asm {
 		}
 	}
 	if swap {
+		// mov [rsp - 4096], r11: no further, since the system wants the pages of a stack one after the other.
+		native.hex(a.code, "4C899C24 00F0FFFF")
 		// mov r11, gs:[0x28]
 		native.hex(a.code, "65 4C8B1C25 28000000")
 		store(a, back.RA_RSP, mine, back.RA_R11)

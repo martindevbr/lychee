@@ -50,6 +50,28 @@ fn _same(a int, b int) int { return len("${a}") - len("${a}") }
 
 fn _broken(a int, b int) int { return a / (b - b) }
 
+// The recursion calls C, and the stack may be full at that call.
+extern "msvcrt.dll|libc.so.6" "abs" fn _abs(x int) i32
+
+fn deep_in_c(n int) int { return deep_in_c(n + _abs(-1)) + 1 }
+
+// C calls the host, and the host this library again.
+extern "msvcrt.dll|libc.so.6" "qsort" fn _sort_with(p ptr, n int, size int, f ptr)
+
+fn through(host int) int {
+	_sort_with([2, 1], 2, 8, host)
+	return 1007
+}
+
+// An error in a function that C calls back on a thread of the library.
+fn spawned(bad bool) int {
+	c := make(chan int, 1)
+	wait(spawn(_sort_there, c, bad))
+	return recv(c) or -1
+}
+
+fn _sort_there(c chan int, bad bool) { send(c, sorted(3, bad)) }
+
 // Threads of the library; an error in one is an error of the function.
 fn threads(bad bool) int {
 	c := make(chan int, 10)

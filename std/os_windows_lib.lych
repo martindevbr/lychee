@@ -34,12 +34,12 @@ fn __lib_first(s int) {
 	__lib_watch(1, __ld(__addr(__lib_seh)))
 }
 
-// Asked about every exception in the process, on any thread: only those in the code of this library are its
-// business, and there its globals are set.
+// Asked about every exception in the process, on any thread: only those of this library are its business.
 fn __lib_seh(p int) int {
 	code := __ld(__ld(p)) & 4294967295
 	if code != 3221225725 && code != 3221225477 { return 0 }
-	if !__in_code(__ld(__ld(p + 8) + 248)) { return 0 }
+	// The last of the 15 words about the exception, of which these two use two.
+	if !__lib_own(__ld(__ld(p + 8) + 248), __ld(p) + 144) { return 0 }
 	return __os_fault(p)
 }
 

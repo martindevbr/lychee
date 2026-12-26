@@ -272,7 +272,7 @@ One line per file, from the first comment of each. [ARCHITECTURE.md](ARCHITECTUR
 | x64/arith | 410 | Machine code of arithmetic: checked, integer, division, floats |
 | x64/asm | 330 | Encoding of x86-64 instructions, labels and jumps |
 | x64/callback | 90 | What stands between the system and a function of the program that it calls: the ways in for callbacks |
-| x64/clib | 340 | Calls of C functions through a piece of code of their own, which turns the convention of Lychee functions into that of the system; and the start of a ... |
+| x64/clib | 350 | Calls of C functions through a piece of code of their own, which turns the convention of Lychee functions into that of the system; and the start of a ... |
 | x64/crypto_code | 1110 | Written by tools/gen_stubs.py; do not edit |
 | x64/func | 420 | A function as a whole: prologue, epilogue, early returns, the code out of line, calls |
 | x64/inst | 390 | Instructions of the intermediate form to machine code |
@@ -424,12 +424,12 @@ One line per file, from the first comment of each. [ARCHITECTURE.md](ARCHITECTUR
 | os_chip_s3 | 150 | The ESP32-S3: its serial ports, pins and exceptions, for os_chip.lych and std/chip |
 | os_chip_text | 150 | Text functions of the prelude for a chip of 32 bits, which reads words only at multiples of four |
 | os_chip_trap | 200 | The report of errors on a chip: the message, the line and the calls, sent to the serial port |
-| os_lib | 240 | Libraries made of Lychee (`lychee build --lib`): what stands between the program that loads one and its functions |
+| os_lib | 270 | Libraries made of Lychee (`lychee build --lib`): what stands between the program that loads one and its functions |
 | os_linux | 430 | Operating system layer for Linux x86-64 |
 | os_linux_arm64 | 170 | Operating system layer for Linux on ARM64: what differs from x86-64 |
 | os_linux_clib | 300 | Programs for Linux that call C libraries: the loader is found, the libraries are opened, threads are made as C makes them |
 | os_linux_files | 490 | Operating system layer for Linux: files |
-| os_linux_lib | 110 | Libraries made of Lychee, for Linux: threads of the host, faults, the environment |
+| os_linux_lib | 120 | Libraries made of Lychee, for Linux: threads of the host, faults, the environment |
 | os_linux_net | 580 | Operating system layer for Linux: sockets, for std/http and its client |
 | os_linux_proc | 510 | Operating system layer for Linux: programs that std/proc starts, watches and ends |
 | os_linux_profile | 70 | Operating system layer for Linux: the clock of `lychee profile` where the counters of the kernel are forbidden, and its file (std/profile.lych) |

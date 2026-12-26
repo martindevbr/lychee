@@ -55,11 +55,12 @@ fn __lib_first(s int) {
 	__syscall(13, 7, act, s + 96, 8, 0, 0)
 }
 
-// A stack for the handler, when the thread has none.
+// A stack for the handler, when the thread has none or a small one: the report of an error takes some 20,000 bytes.
+// Handlers of the host run on it as well.
 fn __lib_guard() {
 	ss := __chunk(48)
 	__syscall(131, 0, ss + 24, 0, 0, 0, 0)
-	if __ld(ss + 32) & 2 == 0 { return }
+	if __ld(ss + 32) & 2 == 0 && __ld(ss + 40) >= 65536 { return }
 	__st(ss, __chunk(65536))
 	__st(ss + 8, 0)
 	__st(ss + 16, 65536)
@@ -69,6 +70,9 @@ fn __lib_guard() {
 
 fn __lib_unguard() {
 	if __lib_stack == 0 { return }
+	// The host may have given the thread another one since.
+	__syscall(131, 0, __lib_stack + 24, 0, 0, 0, 0)
+	if __ld(__lib_stack + 24) != __ld(__lib_stack) { return }
 	__st(__lib_stack + 8, 2)
 	__syscall(131, __lib_stack, 0, 0, 0, 0, 0)
 }
@@ -76,7 +80,8 @@ fn __lib_unguard() {
 // SIGSEGV and SIGBUS, for the whole process. One in the code of this library becomes an error of the function; all
 // others are for the handler that was there before, or the system.
 fn __lib_fault(sig int, info int, uc int) {
-	if __in_code(__ld(uc + 168)) { __os_fault(0, uc) }
+	// The end of the 128 bytes about the signal has nothing for this one.
+	if __lib_own(__ld(uc + 168), info + 120) { __os_fault(0, uc) }
 	old := __lib_state() + 64
 	if sig == 7 { old += 32 }
 	f := __ld(old)

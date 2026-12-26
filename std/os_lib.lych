@@ -7,7 +7,7 @@
 // The machine code before a function (compiler/x64/lib.lych) puts the call into words, whose address is `at`:
 //   +0 the result   +24 what the register for globals held before   +32 the number of the function: from 1 on what the
 //   library gives, 0 its last error, -1 a function that C calls back   +40 and +48 for that one, its code and how
-//   many arguments it takes   +56 the result after an error   +64 the arguments
+//   many arguments it takes   +8 the error of this call, in memory of C, or 0   +56 the result after an error   +64 the arguments
 
 // The last error of this thread, one that a function called back left, both in memory of C or 0; how many
 // functions of the library run on this thread, one inside the other; what was in +24.
@@ -68,29 +68,39 @@ fn __lib_run(at int) {
 	}
 	outer := __lib_outer
 	__lib_outer = __ld(at + 24)
-	if k > 0 {
-		if __lib_error != 0 { __c_release(__lib_error) }
-		__lib_error = 0
-		__lib_depth += 1
-	}
-	__lib_try(at, k)
-	if k > 0 {
-		__lib_depth -= 1
-		late := __lib_late
-		__lib_late = 0
-		if late == 0 { late = __xchg(__lib_state() + 48, 0) }
-		if late != 0 {
-			if __lib_error == 0 { __lib_error = late } else { __c_release(late) }
-		}
-		if __lib_error != 0 { __st(at, __ld(at + 56)) }
-	}
+	if k > 0 { __lib_given(at, k) } else { __lib_try(at, k) }
 	flush()
 	__lib_outer = outer
 }
 
+// A function that the library gives. It may run inside another one, when C calls the host and the host the library:
+// each has only its own errors.
+fn __lib_given(at int, k int) {
+	__lib_say(0)
+	before := __lib_late
+	__lib_late = 0
+	__lib_depth += 1
+	__st(at + 8, 0)
+	__lib_try(at, k)
+	__lib_depth -= 1
+	late := __lib_late
+	__lib_late = before
+	if late == 0 { late = __xchg(__lib_state() + 48, 0) }
+	e := __ld(at + 8)
+	if e == 0 { e = late } else if late != 0 { __c_release(late) }
+	__lib_say(e)
+	if e != 0 { __st(at, __ld(at + 56)) }
+}
+
+// Sets what the function for the last error returns.
+fn __lib_say(e int) {
+	if __lib_error != 0 { __c_release(__lib_error) }
+	__lib_error = e
+}
+
 fn __lib_try(at int, k int) {
 	broken := __try(__lib_do, at)
-	if broken != "" { __lib_failed(k, trim_end(broken)) }
+	if broken != "" { __lib_failed(at, k, trim_end(broken)) }
 }
 
 // Runs under __try. __lib_call is written by the compiler (compiler/load/library.lych).
@@ -101,20 +111,33 @@ fn __lib_do(at int) int {
 		__st(at, __lib_apply(at))
 		return 0
 	}
-	__lib_call(k, at) catch e { __lib_failed(k, e) }
+	__lib_call(k, at) catch e { __lib_failed(at, k, e) }
 	return 0
 }
 
 // An error under a function that C called back cannot go through the frames of C: C gets 0, and the function of
-// the library in which all this happens reports the error at its end.
-fn __lib_failed(k int, e str) {
+// the library in which all this happens reports the error at its end. On a thread with no such function, as one that
+// the library or C has started, it is an error like those of __lib_thread.
+fn __lib_failed(at int, k int, e str) {
 	if k > 0 {
-		if __lib_error == 0 { __lib_error = __lib_hold(e) }
+		if __ld(at + 8) == 0 { __st(at + 8, __lib_hold(e)) }
 	} else if __lib_depth == 0 {
-		__eprint(e + "\n")
+		__lib_leave_error(e)
 	} else if __lib_late == 0 {
 		__lib_late = __lib_hold(e)
 	}
+}
+
+// Whether a fault at pc is one of the library: in its functions, or in what stands before them, the calls of C and
+// other pieces of machine code, while the globals of this thread are set. Not in the ways in, where they are not yet. The word at
+// `room` is written.
+fn __lib_own(pc int, room int) bool {
+	off := pc - __code_start()
+	if off < 0 || (off >= __tr_word(__trace_table() + 16) && !__in_code(pc)) { return false }
+	s := __lib_state()
+	if __get_shared(s) != 2 { return false }
+	__lib_base(room)
+	return __ld(room) != 0 && __ld(room) == __lib_mine(__ld(s + 8))
 }
 
 // ---- values ----
@@ -227,8 +250,13 @@ fn __lib_thread(t int) {
 fn __lib_thread_try(t int) {
 	e := __try(__lib_thread_run, t)
 	if e == "" { return }
-	__eprint(e)
-	old := __xchg(__lib_state() + 48, __lib_hold(trim_end(e)))
+	__lib_leave_error(trim_end(e))
+}
+
+// Writes an error down for the next function that ends, on whatever thread, and to the error output.
+fn __lib_leave_error(e str) {
+	__eprint(e + "\n")
+	old := __xchg(__lib_state() + 48, __lib_hold(e))
 	if old != 0 { __c_release(old) }
 }
 

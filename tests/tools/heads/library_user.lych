@@ -17,6 +17,9 @@ extern "heads.dll|libheads.so" fn say(s ptr)
 extern "heads.dll|libheads.so" fn sorted(n int, bad bool) int
 extern "heads.dll|libheads.so" fn threads(bad bool) int
 extern "heads.dll|libheads.so" fn work(n int) int
+extern "heads.dll|libheads.so" fn deep_in_c(n int) int
+extern "heads.dll|libheads.so" fn through(host fn(int, int) int) int
+extern "heads.dll|libheads.so" fn spawned(bad bool) int
 extern "heads.dll|libheads.so" fn heads_error() int
 extern "heads.dll|libheads.so" fn heads_free(p int)
 extern "msvcrt.dll|libc.so.6" fn strlen(p int) int
@@ -53,6 +56,20 @@ fn many(k int) {
 	}
 }
 
+// Calls the library while the library waits for C: this call fails, and the outer one does not.
+fn inner(a int, b int) int {
+	assert share(1, 0) == 0
+	assert starts_with(problem(), "trap: division by zero")
+	return 0
+}
+
+// From many places on the stack, so that it is full at another instruction each time.
+fn from(depth int) int {
+	if depth > 0 { return from(depth - 1) + len("${depth}") - len("${depth}") }
+	deep_in_c(0)
+	return int(starts_with(problem(), "trap: stack overflow in "))
+}
+
 fn main() {
 	println(add(2, 3), half(5.0), even(4) & 255, even(3) & 255, problem())
 	println(text(mix(-1, 2.5, true, "maçã", "a\0b", 3, 7.25, 9, "opt")))
@@ -78,11 +95,22 @@ fn main() {
 	println(threads(false), problem())
 	println(threads(true), problem())
 	println(attempt(() => add(share(1, 1) / (even(3) & 255), 1)) or -1)
+	println(sum(starts()))
+	println(through(inner), problem())
+	println(spawned(false), problem())
+	println(spawned(true), problem())
+	println(add(1, 1), problem())
 	ts := []
 	for k in 0..6 { append(ts, spawn(many, k)) }
 	for t in ts { wait(t) }
 	flush()
 	say("the end")
+}
+
+fn starts() []int {
+	out := []
+	for i in 0..40 { append(out, from(i)) }
+	return out
 }
 
 fn json_quoted(s str) str { return replace(s, "\0", "0") }
