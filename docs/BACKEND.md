@@ -286,7 +286,7 @@ One emitter serves both systems. Only the file writers and the system layer of t
 
 **Recover points.** `__guard(rec, f, a)` pushes the callee-saved registers and `rec`, stores `rsp` in `rec`, and calls `f(a)`; `__unwind(rec)` restores `rsp` from `rec`, pops the registers and returns 0 from `__guard` with `rec[8] = 1`. `__try` of the prelude wraps them; `http_serve` runs each request through it.
 
-**Memory operands.** A 64-bit load whose only use is the next instruction becomes a memory operand of that instruction when it is an add, subtract, and, or, xor or a comparison: `cmp rdx, [rbx]`, `add rcx, [rbx+rdx*8+16]`.
+**Memory operands.** A 64-bit load that only the next instruction reads becomes a memory operand of that instruction when it is an add, subtract, multiplication, and, or, xor, a comparison, or + - * / of floats: `cmp rdx, [rbx]`, `add rcx, [rbx+rdx*8+16]`, `subsd xmm3, [rsi]`. So does a float that lives in a stack slot.
 
 **Fixed registers.** Arguments, results, `rep movsb`, `rep stosb` and `syscall` need values in given registers. The emitter performs these as parallel moves and breaks cycles with `xchg`.
 

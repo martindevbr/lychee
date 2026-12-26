@@ -233,7 +233,7 @@ One line per file, from the first comment of each. [ARCHITECTURE.md](ARCHITECTUR
 | opt/sums | 110 | Pass: sums of lists, many numbers at a time |
 | opt/thread | 160 | Pass: ways into a test that settle it go straight on to where it leads |
 | opt/unroll | 160 | Pass: four turns of a short loop at a time |
-| opt/values | 420 | Which values a register may hold at a place: what its writes allow, narrowed by the tests on the way |
+| opt/values | 480 | Which values a register may hold at a place: what its writes allow, narrowed by the tests on the way |
 | opt/vec | 590 | Pass: loops over lists, two or four turns at a time |
 | opt_bytes_tests | 110 | Tests of the pass for loops over bytes (opt/bytes.lych), on instructions written by hand like those of opt_tests.lych: which loops it takes, and what stands ... |
 | opt_loops_tests | 160 | Tests of the passes that change the shape of loops: opt/states.lych, opt/strides.lych and opt/unroll.lych |
@@ -320,15 +320,15 @@ One line per file, from the first comment of each. [ARCHITECTURE.md](ARCHITECTUR
 | wasm/waits | 220 | Functions that can wait, for WebAssembly programs with threads: code to leave them in the middle and to come back |
 | wasm/wasm | 580 | WebAssembly: from the optimized form (ir/ir.lych) to a module, encoded here byte by byte |
 | wasm_tests | 420 | Tests of the WebAssembly back end |
-| x64/arith | 410 | Machine code of arithmetic: checked, integer, division, floats |
-| x64/asm | 330 | Encoding of x86-64 instructions, labels and jumps |
+| x64/arith | 420 | Machine code of arithmetic: checked, integer, division, floats |
+| x64/asm | 340 | Encoding of x86-64 instructions, labels and jumps |
 | x64/callback | 80 | What stands between the system and a function of the program that it calls: the ways in for callbacks |
 | x64/clib | 320 | Calls of C functions through a piece of code of their own, which turns the convention of Lychee functions into that of the system; and the start of a ... |
 | x64/crypto_code | 1110 | Written by tools/gen_stubs.py; do not edit |
 | x64/func | 420 | A function as a whole: prologue, epilogue, early returns, the code out of line, calls |
 | x64/inst | 390 | Instructions of the intermediate form to machine code |
 | x64/lib | 120 | The ways into a library made of Lychee (`lychee build --lib`): from C and whatever speaks its language |
-| x64/operands | 360 | The state of the emitter of a function, and where its values are: registers, stack slots, memory |
+| x64/operands | 380 | The state of the emitter of a function, and where its values are: registers, stack slots, memory |
 | x64/shrink | 140 | Jumps in their short form: the code of a function as it would be if it had been written with them from the start |
 | x64/vec | 440 | Programs for vectors (ir/vectors.lych) to machine code: with AVX2 four lanes at a time, and with SSE2, which every processor has, two |
 | x64/vec_bytes | 130 | Programs for vectors over bytes (opt/bytes.lych) to machine code: 32 lanes with AVX2, then 16 with SSE2 for what is left, or for all where the processor has ... |

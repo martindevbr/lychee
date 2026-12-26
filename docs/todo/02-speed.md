@@ -8,7 +8,7 @@ Where it stands: [the scoreboard](../MEASUREMENTS.md#scoreboard), measured with 
 
 Since 0.30 a loop has a copy for each state of a flag that it carries, and a matrix product written with `i * n + j` steps its addresses.
 
-**What is missing:** `sieve` (1.1 times gcc), and `find` of a word that is a few letters away (1.9 times): what a call costs before the search begins. A flag set to an unknown value, as in `last = is_space(c)`, gets no copies. The table is in [BACKEND.md](../BACKEND.md).
+**What is missing:** `find` of a word that is a few letters away (1.9 times): what a call costs before the search begins. A flag set to an unknown value, as in `last = is_space(c)`, gets no copies. The table is in [BACKEND.md](../BACKEND.md).
 
 ## 2.3 Function literals without overhead (P3, M)
 
@@ -20,7 +20,7 @@ Measured (0.13): calls are not what separates `pipeline` from Rust, so do this o
 
 **In short:** loops over `[]float`, `[]int`, `[]byte`, texts and `[]bool` whose turns do not depend on each other use AVX2, SSE2 or NEON, and so do sums, counts and the smallest and largest of ints.
 
-**What is missing:** WebAssembly takes these loops one at a time. Elsewhere: lists filled by `append` or at an index that grows only in some turns, bytes mixed with ints or floats in one loop, products of ints, fields of structs (the five bodies of `floats`, 1.1 times Rust), and short rows without a call for each. `for c in bytes(s)` copies the text first.
+**What is missing:** WebAssembly takes these loops one at a time. Elsewhere: lists filled by `append` or at an index that grows only in some turns, bytes mixed with ints or floats in one loop, products of ints, fields of structs (2.7), and short rows without a call for each. `for c in bytes(s)` copies the text first.
 
 ## 2.5 Faster cryptography (P3, S)
 
@@ -33,3 +33,9 @@ Measured (0.13): calls are not what separates `pipeline` from Rust, so do this o
 ## 2.6 Better register allocation and instruction choice (P3, M)
 
 **In short:** values share a register in the gaps of each other. Left: splitting the life of a value, and addresses such as `[base + index*8 + disp]`. Look with `lychee profile` before choosing.
+
+## 2.7 Pairs of equal float operations (P3, L)
+
+**In short:** `dx = b.x - c.x` and `dy = b.y - c.y` could be one instruction for two floats, outside of loops over lists too.
+
+Measured on 25 December 2026 with models written by hand in Rust: simulations of bodies gain 10 to 13% from pairs within a turn, and 12 to 26% when the roots and divisions of two turns are paired as well. Five bodies stay behind Rust even then: Rust knows their number and writes out all ten pairs. With the number hidden, a pair takes 5.8 ns here and 5.25 in Rust, and with 40 bodies 5.35 and 4.67. It needs a pass, registers of 128 bits in the allocator and new instructions for x86-64 and ARM64. Worth it when a real program shows such code.

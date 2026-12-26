@@ -329,10 +329,20 @@ fn live_across(e Emit, pos int) int {
 	return set
 }
 
-// True when the 64-bit load m can become a memory operand of the instruction after it: its
-// register has no other use, and every register involved has a machine register as home.
-fn fusable(e Emit, m ir.Inst, next ir.Inst) bool {
-	if e.info.nuse[m.d] != 1 || e.info.ndef[m.d] != 1 { return false }
+fn _in_xmm(e Emit, v int) bool {
+	if !ir.is_reg(v) { return false }
+	l := loc(e, ir.num(v))
+	return l >= back.RA_XMM && l < back.RA_STACK
+}
+
+// True when the 64-bit load m can become a memory operand of the instruction after it, which is at `at`:
+// nothing else reads what it loads, and every register involved has a machine register as home.
+fn fusable(e Emit, m ir.Inst, next ir.Inst, at int) bool {
+	if e.info.nuse[m.d] != 1 || e.info.ndef[m.d] != 1 {
+		// Written several times, as in the turns of a loop that were written out: the value may end here
+		// even so. What a branch leaves alive is not in the ranges at its own place.
+		if next.op == ir.IR_BR || next.d == m.d || back.across(e.al.ranges, m.d, at) { return false }
+	}
 	t := ir.reg(m.d)
 	if m.a == t || m.b == t { return false }
 	base := reg_of(e, m.a)
@@ -340,8 +350,17 @@ fn fusable(e Emit, m ir.Inst, next ir.Inst) bool {
 	if base < 0 || (idx < 0 && ir.is_reg(m.b)) { return false }
 	if next.op == ir.IR_BIN {
 		s := next.sub
+		if s >= ir.IB_FADD && s <= ir.IB_FDIV {
+			// Only one operand can be in memory, and for - and / it is the second.
+			x := next.a
+			if next.b != t {
+				if next.a != t || s == ir.IB_FSUB || s == ir.IB_FDIV { return false }
+				x = next.b
+			}
+			return x != t && _in_xmm(e, x) && _in_xmm(e, ir.reg(next.d))
+		}
 		subtracts := s == ir.IB_SUB || s == ir.IB_SUBO
-		if !(subtracts || s == ir.IB_ADD || s == ir.IB_AND || s == ir.IB_OR || s == ir.IB_XOR || s == ir.IB_ADDO) { return false }
+		if !(subtracts || s == ir.IB_ADD || s == ir.IB_AND || s == ir.IB_OR || s == ir.IB_XOR || s == ir.IB_ADDO || s == ir.IB_MUL || s == ir.IB_MULO) { return false }
 		a := next.a
 		if next.b != t {
 			if next.a != t || subtracts { return false }

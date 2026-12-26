@@ -98,10 +98,17 @@ fn bin(e Emit, i ir.Inst) {
 		e.pending = none
 		x := i.a
 		if i.b != ir.reg(m.d) { x = i.b }
+		if op >= ir.IB_FADD {
+			mem(e, m)
+			xd := dreg_x(e, d)
+			movaps(a, xd, src_x(e, x, 0))
+			sse_rm(a, _float_code(op), xd, e.base, e.idx, e.scale, e.disp)
+			return
+		}
 		rd := reg_of(e, ir.reg(d))
 		mem(e, m)
 		mov(a, rd, reg_of(e, x))
-		xe_rm(e, 1, alu_op(plain) + 2, rd)
+		if plain == ir.IB_MUL { xe_rm(e, 1, 0x0FAF, rd) } else { xe_rm(e, 1, alu_op(plain) + 2, rd) }
 		if checked { jo(e, i.x) }
 		return
 	}
@@ -301,17 +308,29 @@ fn divide(e Emit, op int, d int, x int, y int) {
 	if op == ir.IB_DIV { fin(e, d, back.RA_RAX) } else { fin(e, d, back.RA_RDX) }
 }
 
+// The second byte of the instruction for one float.
+fn _float_code(op int) int {
+	if op == ir.IB_FADD { return 0x58 }
+	if op == ir.IB_FSUB { return 0x5C }
+	if op == ir.IB_FMUL { return 0x59 }
+	if op == ir.IB_FMIN { return 0x5D }
+	if op == ir.IB_FMAX { return 0x5F }
+	return 0x5E
+}
+
 fn xe_float(e Emit, op int, d int, x int, y int) {
 	a := e.a
 	xa := src_x(e, x, 0)
-	xb := src_x(e, y, 1)
 	xd := dreg_x(e, d)
-	code := 0x5E
-	if op == ir.IB_FADD { code = 0x58 }
-	if op == ir.IB_FSUB { code = 0x5C }
-	if op == ir.IB_FMUL { code = 0x59 }
-	if op == ir.IB_FMIN { code = 0x5D }
-	if op == ir.IB_FMAX { code = 0x5F }
+	code := _float_code(op)
+	where(e, y)
+	if e.kind == native.XS_SLOT {
+		movaps(a, xd, xa)
+		sse_rm(a, code, xd, back.RA_RSP, -1, 1, e.val)
+		fin_x(e, d, xd)
+		return
+	}
+	xb := src_x(e, y, 1)
 	if xd == xb && xd != xa {
 		if op == ir.IB_FADD || op == ir.IB_FMUL {
 			sse(a, 0xF2, code, xd, xa)
