@@ -261,21 +261,18 @@ fn __key_words(of int) int {
 
 // ---- text form, and copies for other threads ----
 
-// The text of a key from its words at p; its descriptor stands at place i (std/prelude_show.lych).
-struct __KeyAt {
-	p int
-}
-
-fn __key_show(at __KeyAt, d str, i int, defs str) str {
+// The text of a key from its words, the first at at[0], which goes on behind them; its descriptor stands at place i
+// (std/prelude_show.lych). A list and no struct: a struct would be in the table of types of every program.
+fn __key_show(at []int, d str, i int, defs str) str {
 	if d[i] != '@' {
-		at.p += 8
-		return __show(__ld(at.p - 8), d, i, defs)
+		at[0] += 8
+		return __show(__ld(at[0] - 8), d, i, defs)
 	}
 	p := __desc_at(d, i)
 	// The tag of an enum: its word is all of the object that __show looks at.
 	if defs[p] == 'E' {
-		at.p += 8
-		return __show(at.p - 8, d, i, defs)
+		at[0] += 8
+		return __show(at[0] - 8, d, i, defs)
 	}
 	p += 1
 	q := find_from(defs, "\n", p) + 1
@@ -292,7 +289,7 @@ fn __key_show(at __KeyAt, d str, i int, defs str) str {
 }
 
 fn __key_text(p int, d str, i int, defs str) str {
-	return __key_show(__KeyAt{p: p}, d, i, defs)
+	return __key_show([p], d, i, defs)
 }
 
 // Whether the descriptor of a key, at the raw address d, is one of these and no int or text.

@@ -25,14 +25,9 @@ fn __desc_end(d str, i int) int {
 	c := d[i]
 	if c == '@' { return i + 5 }
 	if c == '[' || c == '?' || c == 'B' { return __desc_end(d, i + 1) }
-	if c == '{' { return __desc_end(d, __val_desc(d, i)) }
+	if __keyed() && c == '{' { return __desc_end(d, __desc_end(d, i + 1)) }
+	if c == '{' { return __desc_end(d, i + 2) }
 	return i + 1
-}
-
-// The place of the descriptor of the values of a map, whose own is at place i. An int or a text is one letter.
-fn __val_desc(d str, i int) int {
-	if __keyed() { return __desc_end(d, i + 1) }
-	return i + 2
 }
 
 // The place of the layout that the descriptor at place i names.
@@ -70,13 +65,13 @@ fn __show(v int, d str, i int, defs str) str {
 		keys := __ld(m + 8)
 		vals := __ld(m + 16)
 		for k in 0..__ld(v) {
-			key := ""
 			if __keyed() && __ld(m + 48) > 1 {
-				key = __key_text(keys + k * 8 * __key_width(m), d, i + 1, defs)
-			} else {
-				key = __show(__ld(keys + k * 8), d, i + 1, defs)
+				name := __key_text(keys + k * 8 * __key_width(m), d, i + 1, defs)
+				parts = append(parts, "${name}: ${__show(__ld(vals + k * 8), d, __desc_end(d, i + 1), defs)}")
+				continue
 			}
-			parts = append(parts, "${key}: ${__show(__ld(vals + k * 8), d, __val_desc(d, i), defs)}")
+			key := __show(__ld(keys + k * 8), d, i + 1, defs)
+			parts = append(parts, "${key}: ${__show(__ld(vals + k * 8), d, i + 2, defs)}")
 		}
 		__map_whole_end(v, m)
 		return "{${join(parts, ", ")}}"
@@ -160,13 +155,14 @@ fn __eq(a int, b int, d str, i int, defs str) bool {
 		vals := __ld(m + 16)
 		same := true
 		for k in 0..n {
-			p := 0
 			if __keyed() && __ld(m + 48) > 1 {
-				p = __key_slot(b, keys + k * 8 * __key_width(m))
-			} else {
-				p = __map_slot(b, __ld(keys + k * 8))
+				q := __key_slot(b, keys + k * 8 * __key_width(m))
+				same = q != 0 && __eq(__ld(vals + k * 8), __ld(q), d, __desc_end(d, i + 1), defs)
+				if !same { break }
+				continue
 			}
-			if p == 0 || !__eq(__ld(vals + k * 8), __ld(p), d, __val_desc(d, i), defs) {
+			p := __map_slot(b, __ld(keys + k * 8))
+			if p == 0 || !__eq(__ld(vals + k * 8), __ld(p), d, i + 2, defs) {
 				same = false
 				break
 			}

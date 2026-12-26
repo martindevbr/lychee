@@ -55,7 +55,7 @@ fn _key_of(k Keyed, args []tree.TE) int {
 }
 
 fn _key_is_op(n str) bool {
-	return n == "__map_get" || n == "__map_slot" || n == "__map_has" || n == "__map_set" || n == "__map_del" || n == "__map_keys" || n == "__map_add" || starts_with(n, "__found_")
+	return n == "__map_get" || n == "__map_slot" || n == "__map_has" || n == "__map_set" || n == "__map_del" || n == "__map_keys" || n == "__map_add" || n == "__map_near" || starts_with(n, "__found_")
 }
 
 fn _key_find(k Keyed, e tree.TE) {
@@ -87,10 +87,26 @@ fn _key_loop(k Keyed, s tree.TS) {
 					from := _key_data(list, te_at(tree.TeLocal(at), tree.TY_INT, s.pos), 8 * w, s.pos)
 					turn := [tree.TS{k: tree.TsLet(name, _key_made(k, t, from, s.pos), slots[1]), pos: s.pos}]
 					append(turn, body...)
+					if len(turn) > 1 { _key_near(turn[1], slots[1], te_at(tree.TeLocal(at), tree.TY_INT, s.pos)) }
 					many := te_at(tree.TeBinary("/", te_at(tree.TeLen(list), tree.TY_INT, s.pos), te_int(w, s.pos)), tree.TY_INT, s.pos)
 					s.k = tree.TsIf(te_at(tree.TeBool(true), tree.TY_BOOL, s.pos), [
 						tree.TS{k: tree.TsLet("", te_call("__key_words", args, list.ty, s.pos), words), pos: s.pos},
 						tree.TS{k: tree.TsForRange("", at, te_int(0, s.pos), many, end, turn), pos: s.pos}], [])
+				}
+				else { }
+			}
+		}
+		else { }
+	}
+}
+
+// `v` in `for k, v in m`, the first statement of a turn: looks at entry `at` first.
+fn _key_near(s tree.TS, key int, at tree.TE) {
+	match s.k {
+		TsLet(_, e, _) {
+			match e.k {
+				TeCall(n, args) {
+					if n == "__map_get" && tree.local(args[1]) == key { e.k = tree.TeCall("__map_near", append(args[..], at)) }
 				}
 				else { }
 			}
@@ -455,7 +471,7 @@ fn _key_call(k Keyed, e tree.TE) {
 				return
 			}
 			op := ""
-			if n == "__map_get" { op = "read" } else if n == "__map_slot" { op = "at" } else if n == "__map_set" || n == "__map_add" { op = "put" } else if n == "__map_del" { op = "cut" } else { op = n[len("__found_")..] }
+			if n == "__map_get" { op = "read" } else if n == "__map_slot" { op = "at" } else if n == "__map_set" || n == "__map_add" { op = "put" } else if n == "__map_del" { op = "cut" } else if n == "__map_near" { op = "near" } else { op = n[len("__found_")..] }
 			e.k = tree.TeCall("__map_${op}_${form}", all)
 		}
 		else { }

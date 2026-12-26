@@ -159,6 +159,12 @@ fn _key_for_form(c Ck, form str) {
 	put := _key_search(form, "\n\t\t\t\t__key_change(m, __ld(m + 16) + n, v)\n\t\t\t\treturn\n\t\t\t", "break")
 	_key_add(c, "__map_put_${form}", append(key[..], "v"), _key_ints(n + 2), tree.TY_VOID, "${put}\tq := __key_room(m, h, v)\n${join(store, "")}")
 	_key_add(c, "__map_read_${form}", append(key[..], "where"), append(_key_ints(n + 1), tree.TY_STR), tree.TY_INT, "\treturn __key_got(m, __map_at_${form}(m, ${args}), where)\n")
+	// The value in a loop over the map: the key is most likely still entry `i`, which a map without holes shows.
+	if !contains(form, "s") {
+		same := []
+		for k in 0..n { append(same, "__ld(p + ${k * 8}) == a${k}") }
+		_key_add(c, "__map_near_${form}", append(key[..], "where", "i"), append(_key_ints(n + 1), tree.TY_STR, tree.TY_INT), tree.TY_INT, "\tif i < __ld(m) && __ld(m) == __ld(m + 64) {\n\t\tp := __ld(m + 8) + i * ${n * 8}\n\t\tif ${join(same, " && ")} { return __key_got(m, __ld(m + 16) + i * 8, where) }\n\t}\n\treturn __map_read_${form}(m, ${args}, where)\n")
+	}
 	_key_add(c, "__map_cut_${form}", key, _key_ints(n + 1), tree.TY_VOID, "\t__key_del(m, __map_at_${form}(m, ${args}))\n")
 	for f in _FOUND {
 		value := "__ld(p)"
@@ -188,7 +194,7 @@ fn _key_for_type(c Ck, t int) {
 		_key_add(c, "__map_${f}_t${t}", ["m", "k"], _key_ints(2), c.sigs["__map_${f}_${form}"].ret, "\treturn __map_${f}_${form}(m, ${args})\n")
 	}
 	_key_make(c, t)
-	_key_add(c, "__key_list_t${t}", ["of"], [int_], tree.tt_list(tt, t), "\tout := []${show(c, t)}{}\n\tm := __map_whole(of)\n\tfor k in 0..__ld(m) { append(out, __key_make_t${t}(__ld(m + 8) + k * ${len(form) * 8})) }\n\t__map_whole_end(of, m)\n\treturn out\n")
+	_key_add(c, "__key_list_t${t}", ["of"], [int_], tree.tt_list(tt, t), "\tout := []\n\tm := __map_whole(of)\n\tfor k in 0..__ld(m) { append(out, __key_make_t${t}(__ld(m + 8) + k * ${len(form) * 8})) }\n\t__map_whole_end(of, m)\n\treturn out\n")
 }
 
 // The function that makes a value of type t from its words at p.

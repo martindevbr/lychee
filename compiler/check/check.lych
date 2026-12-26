@@ -182,8 +182,13 @@ fn program(c Ck, prog Program) CheckOut {
 			append(out.enums, tree.TEnum{name: e.name, variants: e.variants, vtys: vtys, file: e.file, pos: e.pos})
 		}
 	}
-	for i, name in prog.global_names {
-		t := type(c, prog.global_tys[i])
+	// Last the one that only maps with keys of their own need, so that others can do without it (lower.new).
+	order := []
+	for i in 0..len(prog.global_names) { append(order, i) }
+	sort_by(order, i => prog.global_names[i] == "__ksecret")
+	for i, from in order {
+		name := prog.global_names[from]
+		t := type(c, prog.global_tys[from])
 		c.globals[name] = i
 		append(c.global_tys, t)
 		append(out.global_names, name)
