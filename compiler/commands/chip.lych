@@ -111,3 +111,16 @@ fn simulated(img riscv.Image, m chip_sim.RvMachine, step fn(chip_sim.RvMachine, 
 	}
 	return m.x[result]
 }
+
+// The most stack along the calls, as far as that can be told before the program runs, and a warning when the chip
+// gives less.
+fn stack_line(img riscv.Image) str {
+	d := img.deep
+	if d.again != "" { return "stack: no limit known, ${d.again} calls itself" }
+	more := ""
+	if d.nested { more = ", more for lists in lists" }
+	if d.open { more = "${more}, and what function values take" }
+	line := "stack: at most ${d.bytes} of ${img.stack}${more}: ${join(d.path, " > ")}"
+	if d.bytes > img.stack { return "${line}\nwarning: that is more than the stack has; LYCHEE_STACK=${(d.bytes + 1023) & -1024} gives it more" }
+	return line
+}

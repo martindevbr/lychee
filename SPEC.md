@@ -245,7 +245,7 @@ Paths are written with `/` on every system. A name from outside: `path_name(x)`,
 
 Firmware for a microcontroller: `lychee build --target esp32s3 main.lych` (or `esp32c3`) writes `main.bin`; `check`, `test` and `run` take `--target` too. `run` simulates the chip: standard input and output are its serial port, pins and time are there, buses are not (std/bus: tapes). `read_line`, `println`, lists, maps, `sleep` and `time_ms` work as anywhere; there are no threads, files or network.
 
-`import "std/chip"`: `pin_out(pin)`, `pin_in(pin, pull_up)`, `pin_set(pin, on)`, `pin_get(pin) bool`, `rgb_led(pin, r, g, b)` (0 to 255), `time_us() int`, `reg_read(addr) int`, `reg_write(addr, v)`. When `main` ends the chip stops, so a device goes on in `while true { ... }`.
+`import "std/chip"`: `pin_out(pin)`, `pin_in(pin, pull_up)`, `pin_set(pin, on)`, `pin_get(pin) bool`, `rgb_led(pin, r, g, b)` (0 to 255), `time_us() int`, `reg_read(addr) int`, `reg_write(addr, v)`. When `main` ends the chip stops, so a device goes on in `while true { ... }`. The compiler checks pins, buses and memory (E053): name the board with `chip_board("cardputer")`, a pin with two jobs on purpose with `pin_allow(pin)`.
 
 ### std/bus
 
