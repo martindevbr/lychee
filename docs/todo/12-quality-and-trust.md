@@ -12,8 +12,6 @@
 
 **In short:** thread-local globals on Windows use a reserved slot in the thread's system block (`gs:[0x28]`), which the Windows loader borrows while it maps a DLL. A test that loads DLLs from many threads would show whether it is safe. The fallback, `TlsAlloc`, costs about 4% on `trees`.
 
-**One case that may belong here:** on 26 December 2026 a program in CI that read a forbidden address inside a DLL, in a thread, ended with 0xC0000005 and without its report. 99,000 runs of the same program on the same kind of machine, and 96,000 of 0.46.0, all reported it, so the cause is unknown. The report asks the system for the name of the DLL, which may load another one, and the handler also runs on threads that the system made. A test should fault in threads while others load and free DLLs.
-
 ## 12.4 Stable language version (P3, S)
 
 **In short:** the language changes every version, so code written today may need edits later. At 1.0, freeze the syntax and the core library, and let `lychee` rewrite old code for every later change.
