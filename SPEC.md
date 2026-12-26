@@ -281,7 +281,7 @@ struct Note { id int  text str }
 struct Input { text str }
 struct State { next int  notes []Note }
 
-fn reply(conn int, status int, json str) { http_send(conn, status, "application/json", json) }    // sends and closes
+fn reply(conn, status int, json str) { http_send(conn, status, "application/json", json) }        // sends and closes
 
 fn handle(conn int, req Request, s State) {
 	if req.path == "/notes" && req.method == "POST" {
