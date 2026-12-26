@@ -59,6 +59,10 @@ test "child process" {
 	exit(0)
 }
 
+// Bounded, and far below the 6,400 MB that the largest attack asks for. How many of the answers are made at the same
+// moment differs from run to run: 0.44.0 took 796 to 1,052 MB for the same one.
+const MOST = 1600
+
 struct Server { p ProcOpen  port int }
 
 fn start(words []str) !Server {
@@ -131,7 +135,7 @@ fn attack(name str, f fn(Server) ![]Ws) ! {
 	if env("WIRE_SHOW") != none { println("${name}: ${before} MB before, ${most} MB at most") }
 	if env("WIRE_SHOW") != "only" {
 		others(s)?
-		assert most < 1200
+		assert most < MOST
 	}
 	proc_stop(s.p.proc, 0)
 	wait_end(s)
@@ -201,7 +205,7 @@ test "messages that never end" {
 	if env("WIRE_SHOW") != none { println("60 connections with 12 of 16 MB: ${most} MB at most") }
 	if env("WIRE_SHOW") != "only" {
 		others(s)?
-		assert most < 1200
+		assert most < MOST
 	}
 	assert len(all) == 60
 	proc_stop(s.p.proc, 0)

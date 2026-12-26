@@ -1,0 +1,337 @@
+// Threads on the two processors of the simulated ESP32-S3 (std/os_chip_threads.lych, compiler/xtensa/threads.lych). The
+// processors take turns whose lengths come from a seed, so a fault comes again with its seed.
+//   lychee test compiler/chip_threads_tests.lych
+//   LYCHEE_CHIP_SEEDS=300 lychee test compiler/chip_threads_tests.lych       more seeds for the last test
+
+import "check"
+import "chip_sim"
+import "commands"
+import "load"
+import "lower"
+import "riscv"
+import "syntax"
+
+fn image(src str, inside bool) !riscv.Image {
+	r := load.load_source("test.lych", src, load.BUILD + load.CHIP + load.S3, "")
+	if len(r.diags) > 0 { fail syntax.diag_text(r.diags[0]) }
+	// A program that may call what is the library's own.
+	if inside { for k in 0..len(r.prog.trusted) { r.prog.trusted[k] = true } }
+	checked := check.check(r.prog)
+	if len(checked.diags) > 0 { fail syntax.diag_text(checked.diags[0]) }
+	cx := lower.new(checked.prog)
+	return commands.chip_image(cx, lower.program(cx), [], "")
+}
+
+// What a program prints with a seed, its exit code, and what the simulator has against it.
+fn output(img riscv.Image, seed int) str {
+	x := commands.xtensa_machine(img)
+	commands.watch_report(img, x.m)
+	x.seed = seed
+	done := chip_sim.xr_run(x, 400000000)
+	out := str(x.m.out)
+	if x.m.broken != "" { out = "${out}[${x.m.broken}]" }
+	for n in x.m.news { out = "${out}[${n}]" }
+	if !done { out = "${out}[it does not end]" }
+	return "${out}code ${x.m.x[2]}"
+}
+
+fn says(src str, want str) ! {
+	img := image(src, false)?
+	for seed in 1..6 {
+		got := output(img, seed)
+		if got != want { fail "seed ${seed}: ${got}" }
+	}
+}
+
+// First, so that nothing else runs when the test below starts this program again.
+test "child process: all threads on one processor" {
+	if len(args()) != 1 || args()[0] != "one-processor" { return }
+	says("import \"std/chip\"
+
+fn slow(c chan int) {
+	sleep(5)
+	send(c, attempt(() => [1, 2][int(time_us() & 0) + 7]) catch e { len(e) })
+}
+
+fn spin(n int) { while true { n = n ^ 1 } }
+
+fn main() {
+	println(cpus())
+	c := make(chan int)
+	t := spawn(slow, c)
+	println((recv(c) or 0) > 9)
+	wait(t)
+	spawn(spin, 1)
+	spawn(spin, 2)
+	sleep(20)
+	println(\"end\")
+}
+", "1\ntrue\nend\ncode 0")?
+	says("fn one(c chan int) { println(recv(c) or 0) }
+
+fn main() {
+	c := make(chan int)
+	wait(spawn(one, c))
+}
+", "trap: every thread is waiting for another one (deadlock)\ncode 2")?
+	exit(0)
+}
+
+test "spawn, wait and channels" {
+	says("struct Job { n int  s str }
+
+fn worker(c chan Job, d chan str) {
+	for j in c { send(d, \"\${j.s} \${j.n * j.n}\") }
+	close(d)
+}
+
+fn both(p []chan int) { }
+
+struct Pipes { a chan Job  b chan str }
+
+fn run(p Pipes) { worker(p.a, p.b) }
+
+fn main() {
+	p := Pipes{a: make(chan Job), b: make(chan str, 2)}
+	t := spawn(run, p)
+	s := spawn(feed, p.a)
+	for x in p.b { println(x) }
+	wait(s)
+	wait(t)
+	println(cpus())
+}
+
+fn feed(c chan Job) {
+	for i in 0..4 { send(c, Job{n: i, s: \"job\"}) }
+	close(c)
+}
+", "job 0\njob 1\njob 4\njob 9\n2\ncode 0")?
+}
+
+test "a thousand threads leave no memory behind, and a big heap in one" {
+	says("fn small(p []str) {
+	m := make(map[str]int)
+	for s in p { m[s] = len(s) }
+	if len(m) != 3 { println(\"wrong\") }
+}
+
+fn big(n int) {
+	l := make([]int, 0)
+	for i in 0..n { append(l, i) }
+	parts := make([][]int, 0)
+	for i in 0..40 { append(parts, make([]int, 100, i)) }
+	sum := 0
+	for p in parts { sum += p[99] }
+	println(\"\${len(l)} \${l[n - 1]} \${sum}\")
+}
+
+fn main() {
+	for i in 0..1000 { wait(spawn(small, [\"a\", \"b\${i}\", \"ccc\"])) }
+	for _ in 0..3 { wait(spawn(big, 8000)) }
+	many := []
+	for i in 0..12 { append(many, spawn(small, [\"a\", \"b\${i}\", \"ccc\"])) }
+	for t in many { wait(t) }
+	println(\"end\")
+}
+", "8000 7999 780\n8000 7999 780\n8000 7999 780\nend\ncode 0")?
+}
+
+test "select with a time, and an error in a thread ends the program" {
+	says("fn a(c chan str) { sleep(5)
+	send(c, \"a\") }
+fn b(c chan str) { sleep(12)
+	send(c, \"b\") }
+fn main() {
+	x := make(chan str)
+	y := make(chan str)
+	s := spawn(a, x)
+	t := spawn(b, y)
+	got := []
+	late := 0
+	while len(got) < 2 {
+		k := select(x, y, 3)
+		if k == 0 { append(got, recv(x) or \"?\") }
+		if k == 1 { append(got, recv(y) or \"?\") }
+		if k < 0 { late += 1 }
+	}
+	println(\"\${join(got, \"\")} \${late > 1}\")
+	wait(s)
+	wait(t)
+	wait(spawn(bad, [1]))
+	println(\"after\")
+}
+fn bad(l []int) { println(l[len(l)]) }
+", "ab true\ntrap: index out of bounds at test.lych:24\n  at bad (test.lych:24)\ncode 2")?
+}
+
+test "a full stack, a full memory and a deadlock are said" {
+	says("fn deep(n int) int {
+	if n == 0 { return 0 }
+	return deep(n + 1) + n
+}
+fn one(n int) { println(deep(n)) }
+fn main() { wait(spawn(one, 1)) }
+", "trap: stack overflow in deep\n  at deep\n  at deep (test.lych:3)\n  ... 367 more frames of the line above\n  at one (test.lych:5)\ncode 2")?
+	says("fn one(c chan int) { println(recv(c) or 0) }
+fn main() { c := make(chan int)
+	wait(spawn(one, c)) }
+", "trap: every thread is waiting for another one (deadlock)\ncode 2")?
+	says("fn eat(n int) {
+	l := []
+	for i in 0..10000 { append(l, make([]int, 1000, i)) }
+	println(len(l))
+}
+fn main() { wait(spawn(eat, 1)) }
+", "trap: out of memory in eat\n  at eat (test.lych:3)\ncode 2")?
+}
+
+test "attempt in threads, also after a full stack" {
+	says("fn deep(n int) int {
+	if n == 0 { return 0 }
+	return deep(n + 1) + n
+}
+fn boom(n int) int {
+	a := [1, 2]
+	return a[n]
+}
+fn one(n int) {
+	for i in 0..20 {
+		r := attempt(() => boom(n + 5)) catch e { len(e) }
+		q := attempt(() => deep(1)) catch e { len(e) }
+		if i == 19 && (r != 40 || q != 20) { println(\"wrong \${r} \${q}\") }
+	}
+}
+fn main() {
+	ts := []
+	for k in 0..5 { append(ts, spawn(one, k)) }
+	r := attempt(() => boom(9)) catch e { 1 }
+	for t in ts { wait(t) }
+	println(\"end \${r}\")
+}
+", "end 1\ncode 0")?
+}
+
+test "the main thread ends the program, whatever the others do" {
+	says("fn spin(n int) { while true { n = n ^ 1 } }
+fn main() {
+	for i in 0..4 { spawn(spin, i) }
+	sleep(20)
+	println(\"main ends \${time_ms() < 60}\")
+}
+", "main ends true\ncode 0")?
+}
+
+test "the clock and light sleep stop the other processor first; handlers are for the main thread" {
+	says("import \"std/chip\"
+fn count(c chan int) {
+	n := 0
+	while true {
+		n += 1
+		if n % 100 == 0 { send(c, n) }
+		if n == 3000 { break }
+	}
+	close(c)
+}
+fn main() {
+	c := make(chan int)
+	t := spawn(count, c)
+	println(chip_mhz(240))
+	light_sleep(20)
+	println(chip_mhz(80))
+	n := 0
+	for x in c { n += x }
+	wait(t)
+	println(n)
+	deep := time_ms()
+	light_sleep(30)
+	println(time_ms() - deep >= 30)
+}
+", "240\n80\n46500\ntrue\ncode 0")?
+	says("import \"std/chip\"
+fn away(n int) { every(5, () => { println(\"x\") }) }
+fn main() { wait(spawn(away, 1)) }
+", "trap: a handler is for the main thread only at std/chip\n  at away (std/chip:286)\ncode 2")?
+}
+
+// The rules of std/os_chip_threads.lych about locks; the simulator watches them in all of these tests.
+test "the simulator finds a lock in the wrong order" {
+	start := "fn small(n int) { println(n) }\n\nfn main() {\n	wait(spawn(small, 1))\n	s := __thr_hold()\n"
+	inner := output(image("${start}	__thr_lock(__heap_lo() + 56)\n	__thr_leave(s)\n}\n", true)?, 1)
+	assert contains(inner, "takes another lock under the inner one")
+	twice := output(image("${start}	__thr_leave(__thr_hold() + s)\n}\n", true)?, 1)
+	assert contains(twice, "takes the inner lock that it has already")
+	level := output(image("${start}	__irq_back(0)\n	__thr_leave(s)\n}\n", true)?, 1)
+	assert contains(level, "lets the change of threads in while it has the inner lock")
+}
+
+test "the other processor stops again and again, with many seeds" {
+	img := image(read_file("tests/tools/chip_threads_race.lych")?, false)?
+	seeds := parse_int(env("LYCHEE_CHIP_SEEDS") or "") or 12
+	for seed in 1..seeds + 1 {
+		got := output(img, seed)
+		if got != "end\ncode 0" { fail "seed ${seed}: ${got}" }
+	}
+}
+
+test "after many threads the main one gets its memory back" {
+	says("fn chat(c chan str) {
+	for i in 0..40 { send(c, repeat(\"x\", i * 20)) }
+}
+
+fn burst() {
+	c := make(chan str, 200)
+	ts := []
+	for _ in 0..6 { append(ts, spawn(chat, c)) }
+	n := 0
+	for _ in 0..240 { n += len(recv(c) or \"\") }
+	for t in ts { wait(t) }
+	if n != 93600 { println(n) }
+}
+
+fn main() {
+	for _ in 0..5 { burst() }
+	l := make([]int, 36000)
+	println(len(l))
+}
+", "36000\ncode 0")?
+}
+
+test "with too little room for the start of the second processor" {
+	r := run([exe_path(), "one-processor"], RunOptions{env: {"LYCHEE_STACK": "362000", "LYCHEE_RAM": "425984"}})?
+	assert r.code == 0 && r.out == "" && r.err == ""
+}
+
+test "threads that nobody waits for make room for new ones" {
+	says("fn f(n int) { }
+
+fn main() {
+	mine := make([]int, 18000)
+	for i in 0..40 {
+		spawn(f, i)
+		sleep(10)
+	}
+	println(len(mine))
+}
+", "18000\ncode 0")?
+	// And for the main one.
+	says("fn f(n int) { }
+
+fn main() {
+	for i in 0..60 {
+		spawn(f, i)
+		if i % 6 == 5 { sleep(2) }
+	}
+	sleep(20)
+	println(len(make([]int, 22000)))
+}
+", "22000\ncode 0")?
+}
+
+test "everything at once, with many seeds" {
+	img := image(read_file("tests/tools/chip_threads_random.lych")?, false)?
+	seeds := parse_int(env("LYCHEE_CHIP_SEEDS") or "") or 5
+	for seed in 1..seeds + 1 {
+		got := output(img, seed)
+		if got != "180 edges, ticks true\ncode 0" { fail "seed ${seed}: ${got}" }
+	}
+}

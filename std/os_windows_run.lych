@@ -465,6 +465,9 @@ fn __os_spawn(argv []str) int {
 	return (job << 32) | pi[0]
 }
 
+// The job object ends a program that start() began, not the thread.
+fn __os_busy(s int) bool { return false }
+
 // Waits for a started program to end and returns its exit code.
 fn __os_wait(p int) int {
 	h := p & 0xFFFFFFFF

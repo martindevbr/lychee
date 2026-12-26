@@ -1,0 +1,57 @@
+// Maps whose keys are structs: the cells of a grid, two numbers, a pair of words.
+//
+//     lychee run examples/map_keys.lych
+
+struct Cell {
+	x int
+	y int
+}
+
+struct Pair {
+	a str
+	b str
+}
+
+// How many cells hang together with the one at x, y.
+fn area(rows []str, x int, y int) int {
+	seen := {Cell{x: x, y: y}: true}
+	todo := keys(seen)
+	while len(todo) > 0 {
+		c := pop(todo)
+		for d in [Cell{x: 1, y: 0}, Cell{x: -1, y: 0}, Cell{x: 0, y: 1}, Cell{x: 0, y: -1}] {
+			n := Cell{x: c.x + d.x, y: c.y + d.y}
+			if n.y < 0 || n.y >= len(rows) || n.x < 0 || n.x >= len(rows[n.y]) { continue }
+			if rows[n.y][n.x] == '#' || has(seen, n) { continue }
+			seen[n] = true
+			append(todo, n)
+		}
+	}
+	return len(seen)
+}
+
+// The ways from one corner of a grid to the other, each computed once.
+fn ways(x int, y int, memo map[Cell]int) int {
+	if x == 0 || y == 0 { return 1 }
+	if n := memo[Cell{x: x, y: y}] { return n }
+	n := ways(x - 1, y, memo) + ways(x, y - 1, memo)
+	memo[Cell{x: x, y: y}] = n
+	return n
+}
+
+fn pairs(text str) map[Pair]int {
+	words := split(text, " ")
+	count := {}
+	for i in 1..len(words) {
+		p := Pair{a: words[i - 1], b: words[i]}
+		count[p] = (count[p] or 0) + 1
+	}
+	return count
+}
+
+fn main() {
+	println(area(["..#..", ".##..", "...#.", "###.."], 0, 0))
+	println(ways(16, 16, {}))
+	for p, n in pairs("to be or not to be") {
+		if n > 1 { println("${p.a} ${p.b}: ${n}") }
+	}
+}

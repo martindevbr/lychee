@@ -64,6 +64,7 @@ fn __serial_get() int {
 // The end of a program, which nothing follows. The byte 4 and the exit code tell the computer
 // at the other end that it is over; a terminal shows neither.
 fn __stop_chip(code int) {
+	if __has_threads() { __thr_alone() }
 	__serial_byte(4)
 	__serial_byte(code & 255)
 	__serial_send()
@@ -125,6 +126,8 @@ global __chip_rate int
 
 // What cycles of 160 MHz are at the clock of now.
 fn __board_span(cycles int) int {
+	// Each thread has its own __chip_rate.
+	if __has_threads() { return cycles * ((__reg_get(0x600C0010) & 3) + 1) / 2 }
 	if __chip_rate == 0 { return cycles }
 	return cycles * __chip_rate / 160
 }
@@ -188,6 +191,17 @@ fn __volt_up() bool {
 }
 
 fn __board_clock(mhz int) int {
+	if __has_threads() {
+		__thr_main("chip_mhz")
+		__thr_alone()
+		got := __board_clock_now(mhz)
+		__thr_both()
+		return got
+	}
+	return __board_clock_now(mhz)
+}
+
+fn __board_clock_now(mhz int) int {
 	if __chip_rate == mhz { return mhz }
 	if mhz == 240 {
 		if !__volt_up() {

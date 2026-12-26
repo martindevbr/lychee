@@ -19,13 +19,13 @@
 | Function literals with captures, generic functions, structs and enums, `map` `filter` `fold` `any` `all` `sum` `sort_by` | Working, covered by [tests/closures.lych](../tests/closures.lych) and [tests/generics.lych](../tests/generics.lych) |
 | Text form of any value in `print`, `str` and interpolation: structs, enums, lists, maps, optionals | Working, covered by [tests/text.lych](../tests/text.lych) |
 | `std/fs`, `std/http`, `std/json`, calls of C libraries with `extern` | Working |
-| Libraries for C and Python, `lychee build --lib` | Working on Windows and Linux, x86-64 |
+| Libraries for C and Python, `lychee build --lib` | Working on Windows and Linux, on x86-64 and on Linux for ARM64 |
 | Typed JSON (`json_decode[T]`, `json_encode`), forms into structs, database rows as structs, with the conversions written by the compiler for each type | Working, covered by [tests/json.lych](../tests/json.lych) and [tests/db.lych](../tests/db.lych) |
 | Threads, channels with or without a limit, `select`, `recv` with a time limit, `http_serve` with keep-alive on every processor, and other requests answered beside slow ones | Working, covered by [tests/threads.lych](../tests/threads.lych) and [tests/http_serve.lych](../tests/http_serve.lych) on both systems |
 | HTTP client: `http_get`, `http_post`, `http_fetch`, `http_stream` for answers in pieces, chunked and gzip bodies, redirects, kept connections, time limits | Working, covered by [tests/http_client.lych](../tests/http_client.lych) against a local server |
 | Certificates by themselves (`http_tls_auto`, ACME) | Working against an authority written for the tests, [tests/acme.lych](../tests/acme.lych); not yet tried with Let's Encrypt |
 | https server (`http_tls`): TLS 1.3 in Lychee, the same on both systems | Working, covered by [tests/tls_server.lych](../tests/tls_server.lych) and [tests/tools/tls_check.py](../tests/tools/tls_check.py) against OpenSSL, SChannel and curl; not audited |
-| https client: SChannel on Windows, a TLS 1.3 client in Lychee with certificate checks on Linux | Working, covered by [tests/x509.lych](../tests/x509.lych) and, on Linux, [tests/tls.lych](../tests/tls.lych) against `openssl s_server` |
+| https client: SChannel on Windows, a client for TLS 1.3 and 1.2 in Lychee with certificate checks on Linux | Working, covered by [tests/x509.lych](../tests/x509.lych) and, on Linux, [tests/tls.lych](../tests/tls.lych) against `openssl s_server` |
 | Other programs: `run`, `run_input`, `start`, `wait_proc`, `kill`; `std/proc` watches and limits them | Working, covered by [tests/proc.lych](../tests/proc.lych) and [tests/process.lych](../tests/process.lych) |
 | `std/crypto`: SHA-2, HMAC, HKDF, ChaCha20-Poly1305, AES-GCM, X25519, ECDSA and RSA signatures and their checks | Working, covered by [tests/crypto.lych](../tests/crypto.lych) with the published test vectors; not audited |
 | Password hashing: scrypt, PBKDF2-HMAC-SHA256, `password_hash` and `password_check`, constant-time comparison | Working, covered by [tests/password.lych](../tests/password.lych) with the RFC 7914 vectors |

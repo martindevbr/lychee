@@ -44,7 +44,7 @@ struct Ws {
 // record, +168 rooms joined, +176 owner thread, +184 reader, +192 1 for a client, +200 close
 // code, +208 the thread of ws_messages, +216 the TLS side of the connection (std/tls13), or 0,
 // +224 the count of the open connections of its client address, or 0, +232 the function for the
-// TLS of a client (__ws_tls).
+// TLS of a client (__ws_tls), +240 while nothing goes, how much had arrived there a while ago, plus 1 (__ws_stuck).
 // The owner reads from it; whatever writes to it holds the lock.
 //
 // The reader, a raw block of the owner thread: +0 buffer, +8 its size, +16 first and +24 end
@@ -190,7 +190,7 @@ fn __ws_sha1(data []byte) []byte {
 fn __ws_new(req Request) Ws {
 	ws := Ws{req: req, link: make(chan int)}
 	// The channel gets a larger core.
-	core := __salloc(240)
+	core := __salloc(248)
 	__st(core + 16, 1)
 	__st(core + 56, -1)
 	w := __addr(ws.link)

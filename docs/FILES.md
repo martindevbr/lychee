@@ -64,21 +64,23 @@ One line per file, from the first comment of each. [ARCHITECTURE.md](ARCHITECTUR
 | check/beside | 250 | Which sites may answer several requests at the same time: `web_serve` of std/web |
 | check/call | 520 | Checks calls: the builtins, methods of other languages, and plain functions |
 | check/callbacks | 60 | Functions of a program that the system calls: what may be given to an `extern` function |
-| check/check | 430 | Name resolution and type checking |
+| check/check | 440 | Name resolution and type checking |
 | check/consts | 160 | Checks the constants of a program: literals, and lists of literals and of other constants |
 | check/dyn | 310 | Dyn of std/json, a JSON value without a declared type: its fields, and what it becomes where another type is needed |
 | check/expr | 460 | Checks expressions: names, literals, indexing, error handling |
 | check/generic | 550 | Checks function literals and calls of generic functions, variants and structs |
 | check/hints | 210 | What to write in place of a slip that the checker finds: lists joined with `+`, a byte compared with a text, one list n times, `match` on a number, and a ... |
-| check/json | 570 | Calls with type arguments written, and the JSON and database conversions made for each type |
+| check/json | 580 | Calls with type arguments written, and the JSON and database conversions made for each type |
+| check/key_types | 240 | Which types can be the key of a map, and the functions of the library that are written for each form of a key |
+| check/keyed | 480 | Maps whose keys are structs, enums, bools or bytes: their operations become calls of the functions that key_types.lych writes for each form of a key |
 | check/keys | 30 | Checks the key that sort_by orders by |
-| check/map_literal | 110 | Map literals: the types of their keys and values, and the literals whose values have several types, which are JSON values |
+| check/map_literal | 100 | Map literals: the types of their keys and values, and the literals whose values have several types, which are JSON values |
 | check/markup | 290 | The text of html("...") of std/ui: which elements it has, whether they are closed, and where each value stands. std/ui.lych says what a shape is |
 | check/markup_rules | 200 | Where HTML lets a tag stand |
 | check/match | 360 | Checks `match` and `assert`, with the text that a failed assert shows |
 | check/match_values | 120 | Checks `match` on a number or a text |
 | check/names | 400 | Which definition a name means in a file, private names, and `did you mean` |
-| check/open | 250 | `x := []` and `x := {}`: a variable whose type comes from the first use that shows it |
+| check/open | 260 | `x := []` and `x := {}`: a variable whose type comes from the first use that shows it |
 | check/ops | 340 | Checks `make`, fields, struct literals and operators |
 | check/ors | 220 | Checks `value or default`, `value or return` and `error_of(call)` |
 | check/page | 160 | Pages of std/template |
@@ -89,31 +91,33 @@ One line per file, from the first comment of each. [ARCHITECTURE.md](ARCHITECTUR
 | check/schema | 90 | The JSON Schema of a type, for the descriptions of tools and answers in std/ai |
 | check/scope | 300 | Locals: scopes and slots, what function literals capture, and which values end up inside others |
 | check/shown | 100 | What the program needs to print and compare a value: the descriptor of its type and the layouts of the structs and enums in it, two texts for __show, __eq ... |
-| check/state | 380 | What the checker works on: the program before checking, the state of the checker, and errors |
+| check/state | 390 | What the checker works on: the program before checking, the state of the checker, and errors |
 | check/stmt | 480 | Checks statements: blocks, conditions and loops, and which of them end a function |
 | check/threads | 290 | Checks what goes to other threads: `spawn`, channels, and the functions that the library runs on threads of its own |
 | check/tree | 370 | The parser's tree to the untyped tree that the checker reads |
 | check/types | 590 | Types as written to types of the table, and generic types: substitution, instances, unification |
 | check/ui | 260 | Calls of std/ui that the checker takes apart: html("..."), and when() |
 | check/values | 460 | Typed nodes, and conversions between types |
-| check/wire | 330 | The functions of std/wire that depend on a type: a value as bytes and back, the functions of an interface called by their number, and the struct through ... |
+| check/wire | 340 | The functions of std/wire that depend on a type: a value as bytes and back, the functions of an interface called by their number, and the struct through ... |
 | check/wire_kept | 200 | The types of an interface of std/wire as a text, and the versions of it that were released: a file beside the source, `files.wire` for files.lych, which ... |
 | check_cases | 1020 | Erroneous programs for check_tests.lych, each checked as t.lych, and the standard modules checked as user files |
 | check_tests | 340 | Tests of the type checker written in Lychee |
+| chip_sim/cores | 160 | The two processors of the simulated ESP32-S3 |
 | chip_sim/riscv | 530 | A simulator of the ESP32-C3 for tests: its processor (RV32IMC), its memories, and the few devices that std/os_chip.lych and std/chip.lych use |
 | chip_sim/riscv_bus | 120 | What hangs on the pins of the simulated chips, for tests of std/chip: a device with 256 registers on I2C (pins 8 and 9, address 0x50), and an SPI bus that ... |
 | chip_sim/riscv_decode | 220 | Decodes instructions of RV32IMC, for the simulator |
 | chip_sim/riscv_start | 80 | The time of the simulated chip, its watchdogs, and how it starts anew |
 | chip_sim/sleep | 160 | Sleep on both simulated chips: the clock that goes on, deep sleep with what wakes from it, light sleep |
-| chip_sim/xtensa | 410 | A simulator of the ESP32-S3 for tests without a board: one processor (the instructions of xtensa_decode.lych), its memories, and the devices of riscv.lych |
-| chip_sim/xtensa_decode | 300 | Decodes instructions of Xtensa LX7, for the simulator |
+| chip_sim/xtensa | 490 | A simulator of the ESP32-S3 for tests without a board: one processor (the instructions of xtensa_decode.lych), its memories, and the devices of riscv.lych |
+| chip_sim/xtensa_decode | 320 | Decodes instructions of Xtensa LX7, for the simulator |
 | chip_stack_tests | 90 | How much stack the heap of a chip asks for before it changes anything (std/os_chip_heap.lych) was measured, and a change of the compiler can make its ... |
+| chip_threads_tests | 340 | Threads on the two processors of the simulated ESP32-S3 (std/os_chip_threads.lych, compiler/xtensa/threads.lych) |
 | commands/android | 100 | `build --target android`: the page of a program as an app for a phone, signed with the key of its maker |
 | commands/ask | 60 | The commands `context` and `edit`: what a change needs to know, and the change, by name |
-| commands/chip | 150 | What `build`, `run` and `test` do with a program for a chip: an image or an ELF file, and the simulator |
+| commands/chip | 160 | What `build`, `run` and `test` do with a program for a chip: an image or an ELF file, and the simulator |
 | commands/commands | 580 | The commands: what each word after `lychee` does, their options, and the way of a program through the stages |
 | commands/cover_report | 90 | The report of `lychee test --coverage`: from what test programs noted, the lines that did not run |
-| commands/dev | 500 | `lychee dev main.lych`: runs a program and starts it anew when its files change |
+| commands/dev | 510 | `lychee dev main.lych`: runs a program and starts it anew when its files change |
 | commands/externs | 40 | Which functions of C libraries a program may call on the system it is built for |
 | commands/flash | 260 | `lychee flash`: builds a program for a chip and writes it into the one on a serial port; `build` and `run` for chips |
 | commands/fmt | 200 | `fmt`: files in the canonical layout, in place, and `fmt --check` for CI |
@@ -138,7 +142,7 @@ One line per file, from the first comment of each. [ARCHITECTURE.md](ARCHITECTUR
 | commands/wire | 150 | `lychee wire`: the released versions of the interfaces of std/wire, and the messages of a connection in words |
 | constants_tests | 100 | What stands in a program as a constant lies where nothing can write: the headers of the files say so, on every system. tests/windows/constants.lych tries it |
 | cycles_tests | 90 | Tests of which types can be part of a cycle of references (lower/cycles.lych): the types that it names, for small programs |
-| dev/files | 80 | The site of a program with std/ui that has no server of its own: the files beside it |
+| dev/files | 90 | The site of a program with std/ui that has no server of its own: the files beside it |
 | dev/front | 300 | The front of `lychee dev`: it has the ports that the program asks for, for as long as `lychee dev` runs, and passes each request on to the program, which ... |
 | dev/watch | 100 | What `lychee dev` watches: the files of the program, and below its directory those that a page is made of |
 | events_tests | 310 | Handlers for pins and times on the simulated chips: on_pin, on_button, every, after (std/chip.lych), and the machine code of their interrupt ... |
@@ -179,24 +183,24 @@ One line per file, from the first comment of each. [ARCHITECTURE.md](ARCHITECTUR
 | load/pkg_hash | 30 | The SHA-256 of the files of a package, which lychee.lock pins |
 | load/std_files | 340 | The standard library inside the compiler: each file of std/ as it is when the compiler is built |
 | load/std_names | 20 | The names of the standard files: those that every program starts with, and the modules |
-| load/target | 320 | What the compiler knows about each system it builds for, besides the code generator itself. docs/BACKEND.md, "Adding a target", says what a new one must supply |
+| load/target | 330 | What the compiler knows about each system it builds for, besides the code generator itself. docs/BACKEND.md, "Adding a target", says what a new one must supply |
 | lower/borrow | 440 | Which references need no count of their own |
-| lower/call | 390 | Lowers calls and intrinsics |
-| lower/cycles | 550 | Which types of a program can form cycles of references, so that only these pay for finding them |
+| lower/call | 400 | Lowers calls and intrinsics |
+| lower/cycles | 560 | Which types of a program can form cycles of references, so that only these pay for finding them |
 | lower/emit | 280 | Writes blocks and instructions, and the reference counting of values |
 | lower/expr | 490 | Lowers expressions |
 | lower/facts | 420 | Facts about the program that the lowering needs: reachable functions, what each may change, slots that own their value |
 | lower/fields | 230 | Fields that no program text ever gives another value than the empty one: a read of them is that value |
 | lower/keep | 170 | References that a function may borrow, because something else keeps them alive |
-| lower/lower | 170 | Typed tree to intermediate form |
+| lower/lower | 180 | Typed tree to intermediate form |
 | lower/missing | 90 | What a program reaches that its target does not have: threads, files, a network |
 | lower/onto | 470 | `out += x` for texts: the longer text goes into the memory of the old one when nobody else holds that |
-| lower/state | 330 | What the lowering works on: constants, the state of a function, static objects |
+| lower/state | 340 | What the lowering works on: constants, the state of a function, static objects |
 | lower/stmt | 510 | Lowers statements |
 | lower/systems | 180 | Code for another system |
 | lower/table | 80 | What every generator and the interpreter put into a program besides its code: the table of its types, and the header of an object that is never freed |
 | lower/tables | 200 | Lists of constants that are only read: one object in the data of the program, for every use |
-| lsp_tests | 160 | Tests of the language server written in Lychee: positions, parsing that goes on after errors, what the checker records, and the answers about a small document |
+| lsp_tests | 170 | Tests of the language server written in Lychee: positions, parsing that goes on after errors, what the checker records, and the answers about a small document |
 | lyc | 20 | The Lychee compiler written in Lychee |
 | native/bytes | 120 | Machine code while it is written, for x86-64 and ARM64: its bytes, labels, and the places to fill in |
 | native/c_table | 40 | What the back ends share for programs that call C libraries: the table that the start reads, and the list of the ways in |
@@ -267,7 +271,7 @@ One line per file, from the first comment of each. [ARCHITECTURE.md](ARCHITECTUR
 | riscv/flow | 220 | Which values of a RISC-V function are needed later, and what can go away because of it |
 | riscv/lir | 200 | Instructions of RISC-V (RV32IM) before registers are chosen: a flat list per function, on values of 32 bits |
 | riscv/range | 230 | Which values fit in 32 bits: ranges of every register, through the whole program, for chips of 32 bits |
-| riscv/riscv | 460 | RISC-V (RV32IMC) for chips without an operating system: from the lowered program to the image for the flash memory |
+| riscv/riscv | 480 | RISC-V (RV32IMC) for chips without an operating system: from the lowered program to the image for the flash memory |
 | riscv/select | 490 | From the optimized form to RISC-V instructions on halves of 32 bits: operands, control flow, memory and calls |
 | riscv/stubs | 420 | Machine code for a RISC-V chip that is not a function of the program: start, exceptions, and the primitives of std/os_chip*.lych |
 | riscv/trace | 60 | The table for stack traces on a chip, which std/os_chip_trap.lych reads and describes |
@@ -339,8 +343,9 @@ One line per file, from the first comment of each. [ARCHITECTURE.md](ARCHITECTUR
 | xtensa/enc | 290 | Encodes instructions of Xtensa LX7, the processor of the ESP32-S3: 3 bytes, or 2 where a short form exists |
 | xtensa/image | 40 | The file format that the boot code of the ESP32-S3 loads into RAM, from the serial port or from the start of the flash memory |
 | xtensa/legal | 360 | From the instructions that RISC-V and Xtensa share to those that Xtensa has: carries, constants, comparisons, addresses |
-| xtensa/stubs | 280 | Machine code for the ESP32-S3 that is not a function of the program: start, exceptions, and the primitives of std/os_chip*.lych |
-| xtensa/xtensa | 310 | Xtensa LX7 for the ESP32-S3: from the optimized program to the image for the flash memory or for RAM |
+| xtensa/stubs | 290 | Machine code for the ESP32-S3 that is not a function of the program: start, exceptions, and the primitives of std/os_chip*.lych |
+| xtensa/threads | 260 | Machine code for threads on the two processors of the ESP32-S3: std/os_chip_threads.lych says what is where in memory, and in which order the locks come |
+| xtensa/xtensa | 320 | Xtensa LX7 for the ESP32-S3: from the optimized program to the image for the flash memory or for RAM |
 
 | `std/` | Lines | What it is |
 |---|---|---|
@@ -363,7 +368,7 @@ One line per file, from the first comment of each. [ARCHITECTURE.md](ARCHITECTUR
 | bus_none | 30 | The wires of std/bus where a system has none for programs: Windows and WebAssembly |
 | bus_tape | 190 | Recordings of std/bus: what went over a bus as lines of text, and the same lines in the place of the device |
 | chip | 410 | The pins and device registers of a microcontroller, for programs built with --target esp32c3 or esp32s3 |
-| chip_sleep | 190 | Part of std/chip: the watchdog, sleep, and why the program started |
+| chip_sleep | 200 | Part of std/chip: the watchdog, sleep, and why the program started |
 | complex | 10 | The complex number that std/linalg and std/solve return |
 | compress | 150 | Compressed data: gzip, zlib and bare deflate, whole or in pieces |
 | compress_deflate | 540 | Part of std/compress: packing into deflate (RFC 1951), whole or in pieces |
@@ -408,7 +413,7 @@ One line per file, from the first comment of each. [ARCHITECTURE.md](ARCHITECTUR
 | fourier | 270 | The Fourier transform, convolution and spectra |
 | fourier_run | 490 | Part of std/fourier: the transform itself, on addresses |
 | fourier_signal | 130 | Part of std/fourier: windows, power spectra and filters |
-| fs | 230 | File access |
+| fs | 250 | File access |
 | fs_path | 110 | Part of std/fs: paths as text |
 | fs_tree | 150 | Part of std/fs: copies of files and directories, directories with all that is in them, and temporary ones |
 | hash | 140 | Hash functions |
@@ -470,34 +475,35 @@ One line per file, from the first comment of each. [ARCHITECTURE.md](ARCHITECTUR
 | oauth | 230 | Sign in with others: any OpenID Connect provider (Google, Microsoft, Keycloak, Auth0 ...), GitHub, and passkeys |
 | oauth_fetch | 250 | Part of std/oauth: what is asked of the provider: its addresses, its keys, tokens |
 | oauth_token | 210 | Part of std/oauth: ID tokens (OpenID Connect Core 3.1.3.7, RFC 7515 to 7519) and the keys that sign them |
-| os_chip | 360 | System layer for a chip without an operating system: what the ESP32-C3 and the ESP32-S3 share |
+| os_chip | 480 | System layer for a chip without an operating system: what the ESP32-C3 and the ESP32-S3 share |
 | os_chip_c3 | 180 | The ESP32-C3: its serial ports, pins and exceptions, for os_chip.lych and std/chip |
 | os_chip_float | 320 | Floats of 64 bits without hardware (IEEE 754, to the nearest, ties to even), with the results of x86-64 |
-| os_chip_heap | 470 | The heap of a chip: a fixed piece of memory, blocks in steps of 16 bytes, neighbours joined when it is full |
-| os_chip_lacks | 80 | What a chip without an operating system does not have, for std modules that name it: files and sockets |
+| os_chip_heap | 600 | The heap of a chip: a fixed piece of memory, blocks in steps of 16 bytes, neighbours joined when it is full |
+| os_chip_lacks | 90 | What a chip without an operating system does not have, for std modules that name it: files and sockets |
 | os_chip_math | 170 | Arithmetic that a 32-bit chip lacks: division of 64-bit numbers and checked products |
-| os_chip_s3 | 300 | The ESP32-S3: its serial ports, pins and exceptions, for os_chip.lych and std/chip |
+| os_chip_s3 | 310 | The ESP32-S3: its serial ports, pins and exceptions, for os_chip.lych and std/chip |
 | os_chip_text | 150 | Text functions of the prelude for a chip of 32 bits, which reads words only at multiples of four |
-| os_chip_trap | 200 | The report of errors on a chip: the message, the line and the calls, sent to the serial port |
-| os_lib | 380 | Libraries made of Lychee (`lychee build --lib`): what stands between the program that loads one and its functions |
-| os_linux | 500 | Operating system layer for Linux x86-64 |
+| os_chip_threads | 560 | Threads on the two processors of the ESP32-S3 |
+| os_chip_trap | 210 | The report of errors on a chip: the message, the line and the calls, sent to the serial port |
+| os_lib | 390 | Libraries made of Lychee (`lychee build --lib`): what stands between the program that loads one and its functions |
+| os_linux | 530 | Operating system layer for Linux x86-64 |
 | os_linux_arm64 | 190 | Operating system layer for Linux on ARM64: what differs from x86-64 |
 | os_linux_clib | 310 | Programs for Linux that call C libraries: the loader is found, the libraries are opened, threads are made as C makes them |
-| os_linux_files | 510 | Operating system layer for Linux: files |
-| os_linux_lib | 120 | Libraries made of Lychee, for Linux: threads of the host, faults, the environment |
+| os_linux_files | 520 | Operating system layer for Linux: files |
+| os_linux_lib | 140 | Libraries made of Lychee, for Linux: threads of the host, faults, the environment |
 | os_linux_net | 580 | Operating system layer for Linux: sockets, for std/http and its client |
 | os_linux_proc | 510 | Operating system layer for Linux: programs that std/proc starts, watches and ends |
 | os_linux_profile | 70 | Operating system layer for Linux: the clock of `lychee profile` where the counters of the kernel are forbidden, and its file (std/profile.lych) |
 | os_linux_record | 490 | Operating system layer for Linux: what a program built with --record adds to itself |
 | os_linux_record_calls | 260 | Part of os_linux_record: which system calls of a recorded program are written down, and how, and its environment |
-| os_linux_run | 400 | Operating system layer for Linux: running other programs |
-| os_wasm | 580 | Operating system layer for WebAssembly, over WASI preview 1: the process, memory, clocks and what WebAssembly lacks. std/os_windows.lych and ... |
+| os_linux_run | 480 | Operating system layer for Linux: running other programs |
+| os_wasm | 590 | Operating system layer for WebAssembly, over WASI preview 1: the process, memory, clocks and what WebAssembly lacks. std/os_windows.lych and ... |
 | os_wasm_files | 500 | Operating system layer for WebAssembly: files, for std/fs and std/db |
 | os_wasm_threads | 220 | Threads and channels for WebAssembly, for programs that call spawn: each thread is an instance of the module |
-| os_windows | 590 | Operating system layer for Windows |
+| os_windows | 600 | Operating system layer for Windows |
 | os_windows_files | 570 | Operating system layer for Windows: files |
 | os_windows_lib | 60 | Libraries made of Lychee, for Windows: threads of the host, faults, memory for results |
-| os_windows_net | 450 | Operating system layer for Windows: sockets, for std/http and its client |
+| os_windows_net | 460 | Operating system layer for Windows: sockets, for std/http and its client |
 | os_windows_proc | 300 | Operating system layer for Windows: programs that std/proc starts, watches and ends |
 | os_windows_profile | 150 | Operating system layer for Windows: the clock of `lychee profile` and its file (std/profile.lych) |
 | os_windows_run | 560 | Operating system layer for Windows: running other programs, and threads that only compute |
@@ -510,27 +516,29 @@ One line per file, from the first comment of each. [ARCHITECTURE.md](ARCHITECTUR
 | postgres_values | 190 | Part of std/postgres: values between the text of PostgreSQL and that of programs |
 | postgres_wire | 470 | Part of std/postgres: messages of the protocol (version 3.0), queries and their answers |
 | prelude | 420 | Lychee runtime and core library |
+| prelude_berths | 160 | Core library: system threads that wait for the next `spawn` |
 | prelude_channels | 350 | Core library: channels, and select over several of them |
-| prelude_copies | 290 | Core library: copies of values between threads |
+| prelude_copies | 310 | Core library: copies of values between threads |
 | prelude_cycles | 420 | Core library: values that refer to each other: the state of the search for them, and when it runs |
-| prelude_cycles_groups | 350 | Core library: steps 3 to 5 of the search for values that only refer to each other (its beginning is in std/prelude_cycles_search.lych): their groups, the ... |
+| prelude_cycles_groups | 360 | Core library: steps 3 to 5 of the search for values that only refer to each other (its beginning is in std/prelude_cycles_search.lych): their groups, the ... |
 | prelude_cycles_objects | 320 | Core library: what a search for cycles may know of the objects of the heap (std/prelude_cycles.lych says when there is one): how it goes through them, what ... |
 | prelude_cycles_search | 440 | Core library: the search for values that only refer to each other: its steps, and what is in use |
 | prelude_decimals | 340 | Core library: whole numbers of any length in base 10^9, for the exact text of floats |
 | prelude_find | 220 | Core library: the place of a text inside another one, from the start and from the end |
 | prelude_floats | 530 | Core library: floats to text and back, exactly |
 | prelude_format | 300 | Core library: rounding, fmt, repeat and padding |
-| prelude_handover | 320 | Core library: what the helpers of a `parallel for` give to the thread that has the loop, and how that thread finds out that it had better run the loop alone |
+| prelude_handover | 340 | Core library: what the helpers of a `parallel for` give to the thread that has the loop, and how that thread finds out that it had better run the loop alone |
 | prelude_heap | 440 | Core library: the heap |
+| prelude_keys | 340 | Core library: maps whose keys are structs, enums, bools or bytes, stored as plain words |
 | prelude_large | 220 | Core library: large blocks of the heap, which grow in place |
 | prelude_lists | 580 | Core library: what the compiler calls for lists and texts: make, join, slice, grow, append, remove |
 | prelude_maps | 510 | Core library: maps, an insertion-ordered hash table |
 | prelude_parallel | 520 | Core library: `parallel for`, a loop whose turns run on all processors at the same time |
-| prelude_show | 220 | Core library: text form and equality of any value, guided by type descriptors |
+| prelude_show | 230 | Core library: text form and equality of any value, guided by type descriptors |
 | prelude_sort | 550 | Core library: map, filter, fold and sorting |
 | prelude_system | 360 | Core library: arguments, input, time, random numbers, environment and other programs |
 | prelude_text | 510 | Core library: functions over texts, and small ones over numbers and lists |
-| prelude_threads | 440 | Core library: threads, spawn and wait, and the memory that threads share |
+| prelude_threads | 470 | Core library: threads, spawn and wait, and the memory that threads share |
 | prelude_trace | 400 | Core library: recover points and stack traces |
 | proc | 100 | Programs that are started without waiting for them: how they are doing, what they use, and an end that reaches all they started |
 | proc_open | 240 | Part of std/proc: programs whose input and outputs are channels |
@@ -570,11 +578,12 @@ One line per file, from the first comment of each. [ARCHITECTURE.md](ARCHITECTUR
 | time_text | 280 | Part of std/time: ISO 8601, RFC 2822, and dates in a form of your own |
 | time_zone | 100 | Part of std/time: time zones, and the calendar of a zone |
 | time_zone_data | 320 | Part of std/time: where the data of a time zone comes from |
-| tls13 | 340 | TLS 1.3 (RFC 8446): the server side for std/http, the same on both systems, and the pieces of the key schedule that the client for Linux (std/tls) shares |
+| tls12 | 240 | Part of std/tls on Linux: the client for servers that know no TLS 1.3, by TLS 1.2 (RFC 5246) |
+| tls13 | 350 | TLS 1.3 (RFC 8446): the server side for std/http, the same on both systems, and the pieces of the key schedule that the client for Linux (std/tls) shares |
 | tls13_handshake | 560 | Part of std/tls13: the handshake of the server, and session tickets |
-| tls13_records | 460 | Part of std/tls13: the block of a connection, and records in and out |
-| tls_client | 310 | Part of std/tls on Linux: the handshake of the TLS 1.3 client (RFC 8446) |
-| tls_linux | 350 | TLS 1.3 client for std/net and std/http_client on Linux, written in Lychee (RFC 8446): the state of a connection, records and data |
+| tls13_records | 540 | Part of std/tls13: the block of a connection, and records in and out |
+| tls_client | 350 | Part of std/tls on Linux: the handshake of the TLS 1.3 client (RFC 8446) |
+| tls_linux | 370 | TLS client (1.3, and 1.2 for older servers) for std/net and std/http_client on Linux, written in Lychee (RFC 8446): the state of a connection, records and data |
 | tls_trust | 100 | Part of std/tls: authorities that a program names itself for a host (net_trust of std/net) |
 | tls_wasm | 20 | std/tls for WebAssembly, which has no sockets (compiler/load/target.lych). std/http_client needs these names to compile; a program that reaches them is ... |
 | tls_windows | 350 | TLS for std/net and std/http_client on Windows, through SChannel |
@@ -601,11 +610,11 @@ One line per file, from the first comment of each. [ARCHITECTURE.md](ARCHITECTUR
 | ws | 330 | WebSockets (RFC 6455): the server side on top of http_serve, and a client for ws:// and wss:// |
 | ws_held | 120 | Part of std/ws: how much memory the connections hold whose other side is a stranger. std/wire keeps the count, and refuses what goes beyond it |
 | ws_receive | 400 | Part of std/ws: input, frames and their checks |
-| ws_send | 490 | Part of std/ws: output of a connection, and rooms |
-| x509 | 340 | X.509 certificates: DER parsing, signature checks and chain validation for https on Linux (std/tls), and the PEM files of servers (std/tls13) |
+| ws_send | 510 | Part of std/ws: output of a connection, and rooms |
+| x509 | 350 | X.509 certificates: DER parsing, signature checks and chain validation for https on Linux (std/tls), and the PEM files of servers (std/tls13) |
 | x509_pem | 120 | Part of std/x509: PEM files, certificates and private keys |
 | x509_request | 80 | Part of std/x509: writing keys as PEM, and requests for a certificate (PKCS #10) |
-| x509_verify | 170 | Part of std/x509: chains of certificates up to a root, and name constraints |
+| x509_verify | 240 | Part of std/x509: chains of certificates up to a root, and name constraints |
 | xlsx | 150 | Spreadsheets of Excel, LibreOffice and others: .xlsx files |
 | xlsx_read | 320 | Part of std/xlsx: from the archive to sheets of text |
 | xlsx_values | 150 | Part of std/xlsx: numbers, dates, and the formats that tell them apart |

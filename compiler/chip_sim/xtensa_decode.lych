@@ -74,6 +74,11 @@ const XD_SYSCALL = 82
 const XD_WAITI = 83
 const XD_XSR = 85
 const XD_RFI = 86
+const XD_RSIL = 88
+const XD_RFE = 89
+const XD_S32C1I = 90
+const XD_RUR = 91
+const XD_WUR = 92
 // memw, rsync and others without an effect here
 const XD_SYNC = 84
 const XD_NONE = 0
@@ -163,6 +168,12 @@ fn _qrst(w int, i XdInst) {
 			if r == 0 && t == 12 { i.op = XD_CALLX0 }
 			if r == 2 && s == 0 { i.op = XD_SYNC }
 			if r == 5 && s == 0 && t == 0 { i.op = XD_SYSCALL }
+			if r == 6 {
+				i.op = XD_RSIL
+				i.d = t
+				i.imm = s
+			}
+			if r == 3 && s == 0 && t == 0 { i.op = XD_RFE }
 			if r == 7 && t == 0 { i.op = XD_WAITI }
 			if r == 3 && s == 3 && t == 1 { i.op = XD_RFI }
 			return
@@ -217,7 +228,14 @@ fn _qrst(w int, i XdInst) {
 	} else if op1 == 2 {
 		i.op = [0, 0, 0, 0, 0, 0, 0, 0, XD_MULL, 0, XD_MULUH, XD_MULSH, XD_QUOU, XD_QUOS, XD_REMU, XD_REMS][op2]
 	} else if op1 == 3 {
-		i.op = [XD_RSR, XD_WSR, 0, 0, 0, 0, XD_MINU, 0, XD_MOVEQZ, XD_MOVNEZ, 0, 0, 0, 0, 0, 0][op2]
+		i.op = [XD_RSR, XD_WSR, 0, 0, 0, 0, XD_MINU, 0, XD_MOVEQZ, XD_MOVNEZ, 0, 0, 0, 0, XD_RUR, XD_WUR][op2]
+		// The only user register here is 231, THREADPTR.
+		if op2 == 14 && ((s << 4) | t) != 231 { i.op = -1 }
+		if op2 == 14 { i.d = r }
+		if op2 == 15 {
+			if ((r << 4) | s) != 231 { i.op = -1 }
+			i.a = t
+		}
 		if op2 <= 1 {
 			i.imm = (r << 4) | s
 			i.d = t
@@ -252,6 +270,10 @@ fn xd_decode(w int) XdInst {
 		i.imm = imm8
 		if r == 0 { i.op = XD_L8UI }
 		if r == 4 { i.op = XD_S8I }
+		if r == 14 {
+			i.op = XD_S32C1I
+			i.imm = imm8 * 4
+		}
 		if r == 2 || r == 6 {
 			i.op = [XD_L32I, XD_S32I][r >> 2]
 			i.imm = imm8 * 4

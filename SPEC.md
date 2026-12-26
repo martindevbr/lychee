@@ -65,7 +65,7 @@ test "parse" {
 - Structs, lists and maps are references: `b := a` is the same one, also for structs. `xs[a..b]` is a copy.
 - `m[k]` without the key stops the program, as an index out of range, a division by zero, an int overflow and a failed `assert` do (exit code 2). Write `m[k] or 0`, `if v := m[k] { }`, `has(m, k)`.
 - `s[i]` and `'a'` are bytes, and text takes a byte as its number: `t += chr(s[i])`. For long texts `push(buf, s)` on a `[]byte`, then `str(buf)`. `"${x}"` takes any value: floats as `1.0`, an optional text with quotes.
-- Maps keep the order of insertion. `==` compares lists and structs by content.
+- Maps keep the order of insertion. A key is an int, a str or a struct of such fields: `seen[Cell{x: 1, y: 2}] = true`. `==` compares lists and structs by content.
 - There are no globals but `const`, and one result per function: return a struct. `if` and `match` give no value.
 - Types: `int float byte bool str []T map[K]V ?T chan T fn(int) str`; generic `fn first[T](xs []T) ?T`, `struct Pair[A, B] { a A  b B }`.
 

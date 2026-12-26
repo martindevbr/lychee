@@ -73,6 +73,7 @@ fn prepare(cx lower.Cx, lowered []?ir.Func) back.Prog {
 	if has(cx.index, "__messages") {
 		append(stubs, "__messages")
 		append(stubs, "__cycles")
+		if used_in(cx, "__os_thread") { append(stubs, thread_stubs()...) }
 	}
 	for i, name in cx.names {
 		if starts_with(name, "__") && contains(stubs, check.plain(name)) { p.funcs[i] = none }
@@ -94,6 +95,12 @@ fn prepare(cx lower.Cx, lowered []?ir.Func) back.Prog {
 	if o.objects { o.shapes = back.shapes(cx, false) }
 	roots := [entry, cx.index["__chip_exception"]]
 	back.texts(p, roots)
+	// What stands behind __has_threads() and __has_events() goes first, or it would count as something that can fault.
+	for i, of in p.funcs {
+		if starts_with(cx.prog.files[cx.prog.funcs[i].file], "std/os_chip") {
+			if f := of { opt.simplify(f, o) }
+		}
+	}
 	back.calm(p)
 	opt.op_run(p.funcs, o)
 	p.keep = reached(p)
@@ -139,6 +146,11 @@ fn word_calls() []str {
 	return ["__free", "__trap_at", "__chip_exception", "__chip_copy", "__chip_fill"]
 }
 
+// Machine code of xtensa/threads.lych; the last two are of the library, which has them for every system.
+fn thread_stubs() []str {
+	return ["__cas32", "__irq_hold", "__irq_back", "__core", "__thr_switch", "__thr_turn", "__thr_ticks", "__thr_globals", "__thr_begin", "__thr_idle", "__setgb", "__gsize"]
+}
+
 fn kept(p back.Prog, name str) bool {
 	i := p.cx.index[name] or -1
 	return i >= 0 && p.keep[i]
@@ -177,6 +189,9 @@ fn reached(p back.Prog) []bool {
 					}
 				}
 			}
+		}
+		if k := index["__thr_switch"] {
+			if keep[k] && !contains(more, index["__thr_turn"]) { append(more, index["__thr_turn"]) }
 		}
 		if len(more) == len(roots) { return keep }
 		roots = more
@@ -310,9 +325,11 @@ fn board(p back.Prog) [][]int {
 }
 
 // Whether the program can come to a function, which may have been built into another.
-fn used(p back.Prog, name str) bool {
-	i := p.cx.index[name] or return false
-	return p.cx.live[i]
+fn used(p back.Prog, name str) bool { return used_in(p.cx, name) }
+
+fn used_in(cx lower.Cx, name str) bool {
+	i := cx.index[name] or return false
+	return cx.live[i]
 }
 
 fn functions(p back.Prog, h Host, out []Code, at []int, listing []str, want bool) {

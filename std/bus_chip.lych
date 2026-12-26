@@ -15,6 +15,12 @@ struct __Wire {
 }
 
 fn __i2c_wait(b __Wire) {
+	if __has_threads() {
+		// The thread may go on at the other processor, whose cycles are others. The timer, 16 MHz, is for both.
+		end := __timer_ticks() + b.half / 10 + 2
+		while __timer_ticks() < end { }
+		return
+	}
 	t := __board_cycles()
 	half := __board_span(b.half)
 	while (__board_cycles() - t) & 0xFFFFFFFF < half { }

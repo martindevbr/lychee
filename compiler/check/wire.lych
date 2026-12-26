@@ -11,7 +11,10 @@ fn _wire_bad(c Ck, t int, seen []int) str {
 	tt := c.tt
 	if t == tree.TY_INT || t == tree.TY_FLOAT || t == tree.TY_BOOL || t == tree.TY_BYTE || t == tree.TY_STR || t == tree.TY_ERR { return "" }
 	if tree.tt_is_list(tt, t) || tree.tt_is_opt(tt, t) { return _wire_bad(c, tt.a[t], seen) }
-	if tree.tt_is_map(tt, t) { return _wire_bad(c, tt.b[t], seen) }
+	if tree.tt_is_map(tt, t) {
+		if !key_simple(tt.a[t]) && tt.a[t] != tree.TY_ERR { return "it has ${show(c, t)}" }
+		return _wire_bad(c, tt.b[t], seen)
+	}
 	if !tree.tt_is_named(tt, t) || (!has(c.structs, tt.name[t]) && !has(c.enums, tt.name[t])) { return "it has ${show(c, t)}" }
 	if contains(seen, t) { return "" }
 	append(seen, t)

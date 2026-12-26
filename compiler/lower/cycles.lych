@@ -64,7 +64,9 @@ fn _link(x _Cycles, from int, to int) {
 
 // The list or map that a call puts a value into, by the place of the value among its arguments,
 // or 0.
-fn _puts(name str) int {
+fn _puts(name str, args []tree.TE) int {
+	// Keys that are taken apart come one word after the other (check/keyed.lych).
+	if starts_with(name, "__map_put_") { return len(args) - 1 }
 	if name == "__putr" || name == "__appendr" { return 1 }
 	if name == "__map_set" || name == "__par_set" { return 2 }
 	return 0
@@ -104,7 +106,7 @@ fn _writes_expr(x _Cycles, e tree.TE) {
 			if n >= 0 && n < len(x.env) { _link(x, e.ty, x.env[n]) }
 		}
 		TeCall(name, args) {
-			k := _puts(name)
+			k := _puts(name, args)
 			if k > 0 { _write(x, args[0].ty, args[k].ty) }
 		}
 		TeCast(v) {
@@ -258,7 +260,7 @@ fn _seen(w _Seen, e tree.TE) {
 		TeLen(o) { _look(w, o) }
 		TeCall(name, args) {
 			i := w.x.cx.index[name] or -1
-			k := _puts(name)
+			k := _puts(name, args)
 			if k > 0 {
 				_look(w, args[0])
 				for a in args[1..] { _seen(w, a) }
@@ -535,13 +537,17 @@ fn without_cycles(cx Cx, live []bool) {
 		tree.walk(0, f.body, _without_stmt, _without_expr)
 		cx.named[i] = none
 	}
-	// The numbers of the files are in the table for stack traces: as if these were not there.
+	without_files(cx, "std/prelude_cycles")
+}
+
+// The numbers of the files are in the table for stack traces: as if these were not there.
+fn without_files(cx Cx, start str) {
 	files := []
 	trusted := []
 	to := []
 	for i, n in cx.prog.files {
 		append(to, len(files))
-		if starts_with(n, "std/prelude_cycles") { continue }
+		if starts_with(n, start) { continue }
 		append(files, n)
 		append(trusted, cx.prog.trusted[i])
 	}

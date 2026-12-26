@@ -134,7 +134,8 @@ fn __http_left(cn HttpServerConn) bool {
 // Sends bytes of answers, as __os_send_nb, encrypted for https.
 fn __http_put(cn HttpServerConn, p int, n int) int {
 	if s := cn.tls { return __http_tls(3, s.t, cn.fd, p, n) }
-	return __os_send_nb(cn.fd, p, n)
+	// In pieces, as __send_raw: each that goes is a sign of life.
+	return __os_send_nb(cn.fd, p, min(n, 262144))
 }
 
 // Ends the sending side of the connection, with the last word of TLS before it.

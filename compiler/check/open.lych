@@ -71,7 +71,14 @@ fn settle_item(c Ck, e tree.TE, v tree.TE) bool { return _shows(v) && settle(c, 
 
 // A map that gets v under the key k.
 fn settle_pair(c Ck, e tree.TE, k tree.TE, v tree.TE) bool {
-	return _shows(v) && _is_key(k) && settle(c, e, tree.tt_map(c.tt, k.ty, v.ty))
+	if _shows(k) && !_is_key(c, k) {
+		// The wrong key is the error, and no word about the type that stays unknown.
+		o := open_of(c, e) or return false
+		if !o.map || !key_type_ok(c, k.ty, k.pos) { _lost(c.slot_types, o) } else { return false }
+		e.ty = tree.TY_ERR
+		return true
+	}
+	return _shows(v) && _is_key(c, k) && settle(c, e, tree.tt_map(c.tt, k.ty, v.ty))
 }
 
 fn _shows(v tree.TE) bool { return !contains([tree.TY_NONE, tree.TY_EMPTY, tree.TY_VOID, tree.TY_ERR, tree.TY_PTR, tree.TY_I32], v.ty) }
@@ -89,7 +96,7 @@ fn open_has(c Ck, name str, args []tree.TE, pos int) ?tree.TE {
 	if len(args) != 2 || !contains(["has", "delete", "contains", "includes", "contains_key", "has_key"], name) { return none }
 	o := open_of(c, args[0]) or return none
 	k := args[1]
-	if !o.map || !_is_key(k) || (name != "has" && name != "delete" && has(c.sigs, name)) { return none }
+	if !o.map || !_is_key(c, k) || (name != "has" && name != "delete" && has(c.sigs, name)) { return none }
 	remove(o.loose, len(o.loose) - 1)
 	append(o.lens, args[0])
 	append(o.keys, k)
@@ -119,7 +126,7 @@ fn open_or(c Ck, first U, d U) U {
 			m := ck_expr(c, obj)
 			k := ck_expr(c, idx)
 			if o := open_of(c, m) {
-				if o.map && _is_key(k) && settle(c, m, tree.tt_map(c.tt, k.ty, ty)) { o.by_int = ty == tree.TY_INT }
+				if o.map && _is_key(c, k) && settle(c, m, tree.tt_map(c.tt, k.ty, ty)) { o.by_int = ty == tree.TY_INT }
 			}
 			return U{k: UIndex(U{k: UDone(m), pos: obj.pos}, U{k: UDone(k), pos: idx.pos}), pos: first.pos}
 		}
@@ -127,7 +134,7 @@ fn open_or(c Ck, first U, d U) U {
 	}
 }
 
-fn _is_key(k tree.TE) bool { return k.ty == tree.TY_INT || k.ty == tree.TY_STR }
+fn _is_key(c Ck, k tree.TE) bool { return _shows(k) && key_bad(c, k.ty, []) == "" }
 
 // `m[k] = e` with a fraction, where only `m[k] or 0` said that m holds whole numbers: to drop the fraction is not the repair.
 fn open_whole(c Ck, m tree.TE, e tree.TE) bool {

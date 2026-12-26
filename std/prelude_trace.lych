@@ -146,8 +146,8 @@ fn __fault(what str, sp int, pc int) {
 
 fn __fault_text(what str, sp int, pc int) str {
 	own := true
-	if __calls_dlls() && !__in_code(pc) {
-		// Inside a DLL: from the nearest word on the stack that is a return address to a call of the program.
+	if __calls_dlls() && __trace_table() != 0 && !__in_code(pc) {
+		// Inside a DLL (the interpreter has no table and no stack to read): from the nearest word on the stack that is a return address to a call of the program.
 		at := make([]int, 5)
 		for k in 0..4096 {
 			w := __ld(sp + k * 8)

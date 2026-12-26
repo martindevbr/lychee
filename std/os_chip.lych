@@ -39,6 +39,11 @@ fn __has_events() bool {
 	return false
 }
 
+// Whether the program starts threads. The compiler puts the answer here.
+fn __has_threads() bool {
+	return false
+}
+
 // The function value that runs what is due: 1 when it ran a handler, 0 when nothing was due, -1 when nothing can come.
 global __event_step int
 // A handler runs, and the recover point that it runs under: when an error in it goes there, it runs no more.
@@ -63,16 +68,18 @@ fn __serial_text(s str) {
 }
 
 fn __os_write(fd int, p int, n int) {
+	if __has_threads() { __thr_lock(__heap_lo() + 56) }
 	__serial_put(p, n)
+	if __has_threads() { __thr_unlock(__heap_lo() + 56) }
 }
 
 // Output goes out at once: there is no buffer to flush.
 fn __chip_print(s str) {
-	__serial_text(s)
+	if __has_threads() { __os_write(1, __buf(__addr(s)), len(s)) } else { __serial_text(s) }
 }
 
 fn __chip_eprint(s str) {
-	__serial_text(s)
+	if __has_threads() { __os_write(2, __buf(__addr(s)), len(s)) } else { __serial_text(s) }
 }
 
 fn __chip_flush() { }
@@ -83,7 +90,9 @@ fn __os_tty() bool { return false }
 fn __os_stdin(p int, n int) int {
 	while true {
 		c := __serial_get()
-		if __has_events() && c < 0 { __event_turn() }
+		ran := 0
+		if __has_events() && c < 0 { ran = __event_turn() }
+		if __has_threads() && c < 0 && ran <= 0 { __thr_wait(0, __timer_ticks() + 16000, 0) }
 		if c == 4 { return 0 }
 		if c >= 0 {
 			__stb(p, c)
@@ -99,7 +108,9 @@ fn __chip_next() int {
 	if __chip_ended { return -1 }
 	while true {
 		c := __serial_get()
-		if __has_events() && c < 0 { __event_turn() }
+		ran := 0
+		if __has_events() && c < 0 { ran = __event_turn() }
+		if __has_threads() && c < 0 && ran <= 0 { __thr_wait(0, __timer_ticks() + 16000, 0) }
 		if c == 4 {
 			__chip_ended = true
 			return -1
@@ -141,6 +152,17 @@ fn __chip_read_all() str {
 const __TIMER = 0x60023000
 
 fn __timer_ticks() int {
+	if __has_threads() {
+		// One processor at a time: a value is first asked for and then read in two halves.
+		state := __thr_hold()
+		now := __timer_read()
+		__thr_leave(state)
+		return now
+	}
+	return __timer_read()
+}
+
+fn __timer_read() int {
 	// Asks for the value of unit 0 and waits until it is there.
 	__reg_set(__TIMER + 4, 1 << 30)
 	while __reg_get(__TIMER + 4) & (1 << 29) == 0 { }
@@ -167,6 +189,15 @@ fn __os_moment() int {
 
 fn __os_sleep(ms int) {
 	end := __timer_ticks() + ms * 16000
+	if __has_threads() {
+		ran := __event_turn()
+		if ms <= 0 { __thr_yield() }
+		while __timer_ticks() < end {
+			if ran <= 0 { __thr_wait(0, __thr_until(end), 0) }
+			ran = __event_turn()
+		}
+		return
+	}
 	if __has_events() {
 		__event_turn()
 		while __timer_ticks() < end { __event_turn() }
@@ -187,7 +218,11 @@ fn __os_exit(code int) {
 	__stop_chip(code)
 }
 
-fn __os_guard(main bool) { }
+fn __os_guard(main bool) {
+	if __has_threads() {
+		if main { __thr_start() } else { __thr_low = __reg_get(__ld(__me + 80) + 28) }
+	}
+}
 fn __os_on_stop() { }
 fn __os_restack() bool { return true }
 
@@ -210,7 +245,10 @@ fn __os_args() []str {
 
 fn __os_env(name str) ?str { return none }
 fn __os_exe() str { return "" }
-fn __os_cpus() int { return 1 }
+fn __os_cpus() int {
+	if __has_threads() && __reg_get(__heap_lo() + 36) == 2 { return 2 }
+	return 1
+}
 fn __os_error() str { return "not available on this chip" }
 
 // A starting point for random numbers and hashes, from the noise source of the chip.
@@ -223,18 +261,39 @@ fn __chip_hash_seed() int {
 // ---- one thread ----
 
 fn __chip_xchg(p int, v int) int {
+	if __has_threads() {
+		state := __thr_hold()
+		was := __ld(p)
+		__st(p, v)
+		__thr_leave(state)
+		return was
+	}
 	old := __ld(p)
 	__st(p, v)
 	return old
 }
 
 fn __chip_cas(p int, old int, new int) int {
+	if __has_threads() {
+		state := __thr_hold()
+		was := __ld(p)
+		if was == old { __st(p, new) }
+		__thr_leave(state)
+		return was
+	}
 	v := __ld(p)
 	if v == old { __st(p, new) }
 	return v
 }
 
 fn __chip_xadd(p int, v int) int {
+	if __has_threads() {
+		state := __thr_hold()
+		was := __ld(p)
+		__st(p, was + v)
+		__thr_leave(state)
+		return was
+	}
 	old := __ld(p)
 	__st(p, old + v)
 	return old
@@ -249,6 +308,8 @@ fn __chip_stop_word() int {
 
 // Shared memory is the heap.
 fn __os_pages(size int) int {
+	// For the block of the process, which asks for more than a chip has to spare.
+	if __has_threads() { return __thr_shared(min(size, 3400)) }
 	return __raw(size)
 }
 
@@ -268,21 +329,50 @@ fn __os_chunk_first(size int) int { return size }
 fn __os_chunk_round(n int) int { return n }
 
 fn __os_drop(p int, size int) bool { return false }
-fn __os_lock(p int) { }
-fn __os_unlock(p int) { }
-fn __os_wake(cv int) { }
-fn __os_wake_all(cv int) { }
+fn __os_lock(p int) {
+	if __has_threads() { __thr_lock(p) }
+}
+
+fn __os_unlock(p int) {
+	if __has_threads() { __thr_unlock(p) }
+}
+
+fn __os_wake(cv int) {
+	if __has_threads() { __thr_wake(cv, false) }
+}
+
+fn __os_wake_all(cv int) {
+	if __has_threads() { __thr_wake(cv, true) }
+}
 
 // Channels keep their messages in the same heap as everything else.
 fn __chip_salloc(n int) int {
+	if __has_threads() { return __thr_shared(n) }
 	return __raw(n)
 }
 
 fn __chip_sfree(q int) {
+	if __has_threads() {
+		__thr_unshared(q)
+		return
+	}
 	__rawfree(q)
 }
 
+// The end of a wait, at most a millisecond away for a thread that has handlers to run.
+fn __thr_until(end int) int {
+	if __has_events() && __event_step != 0 && !__event_busy {
+		soon := __timer_ticks() + 16000
+		if end == 0 || soon < end { return soon }
+	}
+	return end
+}
+
 fn __os_cond_wait(cv int, lock int) {
+	if __has_threads() {
+		__os_cond_until(cv, lock, 0)
+		return
+	}
 	if __has_events() {
 		while true {
 			ran := __event_turn()
@@ -294,6 +384,27 @@ fn __os_cond_wait(cv int, lock int) {
 	__stop_chip(2)
 }
 
+// This thread has just found that no handler can come.
+global __event_none bool
+
+// Who waits looks again after it, so it may come back for a handler too. A handler runs without the lock, and what is waited
+// for may come meanwhile: only a wait that ends by itself may follow without another look.
+fn __os_cond_until(cv int, lock int, end int) {
+	if __event_none { __event_none = false } else if __has_events() && __event_step != 0 && !__event_busy {
+		__thr_unlock(lock)
+		ran := __event_turn()
+		__thr_lock(lock)
+		if ran > 0 { return }
+		if ran < 0 {
+			__event_none = true
+			return
+		}
+		end = __thr_until(end)
+	}
+	__thr_wait(cv, end, lock)
+	__thr_lock(lock)
+}
+
 // A recv or select whose time is over at once: a loop of them runs handlers too.
 fn __os_turn() {
 	if __has_events() { __event_turn() }
@@ -302,6 +413,10 @@ fn __os_turn() {
 fn __os_cond_wait_ms(cv int, lock int, ms int) {
 	if ms > 1000000000000 {
 		__os_cond_wait(cv, lock)
+		return
+	}
+	if __has_threads() {
+		__os_cond_until(cv, lock, __timer_ticks() + ms * 16000)
 		return
 	}
 	if __has_events() {
@@ -322,10 +437,15 @@ fn __os_noise() int { return 0 }
 fn __os_random(p int, n int) bool { return false }
 fn __os_pid() int { return 1 }
 fn __os_alive(pid int) bool { return false }
-fn __os_thread(t int) bool { return false }
-fn __os_join(t int) { }
-fn __os_ended(t int) bool { return true }
-fn __os_thread_end(t int) { }
+fn __os_keeps() bool { return false }
+fn __os_rest(s int) bool { return false }
+fn __os_busy(s int) bool { return false }
+fn __os_guard_berth(s int) { }
+fn __os_doze(s int, lock int, ms int) bool { return false }
+fn __os_thread(t int) bool { return __thr_new(t) }
+fn __os_join(t int) { __thr_join(t) }
+fn __os_ended(t int) bool { return __thr_ended(t) }
+fn __os_thread_end(t int) { __thr_done(t) }
 fn __os_shell(cmd str) []str { return [cmd] }
 fn __os_shell_code(code int) int { return code }
 fn __os_run(argv []str, env []str, o RunOptions, out []byte, err []byte, st []int) int { return -1 }

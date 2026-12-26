@@ -61,6 +61,13 @@ fn new(prog tree.TProg) Cx {
 	live := reachable(cx)
 	find_cycles(cx, live)
 	if cx.cycles { stand_ins(cx, "cyc_") } else { without_cycles(cx, live) }
+	if !prog.keyed {
+		without_files(cx, "std/prelude_keys")
+		if len(prog.global_names) > 0 && prog.global_names[len(prog.global_names) - 1] == "__ksecret" {
+			pop(prog.global_names)
+			pop(prog.global_tys)
+		}
+	}
 	summarize(cx)
 	cx.live = reachable(cx)
 	take(cx)
@@ -110,6 +117,8 @@ fn intrinsics(m map[str]int) {
 	m["__deafens"] = LI_DEAFENS
 	m["__par_code"] = LI_TWIN
 	m["__has_events"] = LI_EVENTS
+	m["__has_started"] = LI_STARTS
+	m["__has_threads"] = LI_THREADS
 }
 
 // ---- one function ----

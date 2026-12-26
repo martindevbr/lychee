@@ -1,0 +1,93 @@
+// Programs that a thread begins with start(): they live as long as they like, and never longer than this program. On Linux
+// the kernel ties a child to the system thread that began it (std/os_linux_run.lych).
+import "std/fs"
+
+// What this program does when the tests start it: it is the first test, so that nothing else runs then.
+test "child process" {
+	a := args()
+	if len(a) == 0 { return }
+	if a[0] == "late" {
+		sleep(parse_int(a[1])?)
+		exit(7)
+	}
+	if a[0] == "beat" {
+		// Writes for ten seconds at most, should nobody end it.
+		for i in 0..200 {
+			write_file(a[1], str(i))?
+			sleep(50)
+		}
+		exit(0)
+	}
+	if a[0] == "parent" {
+		c := make(chan int, 1)
+		wait(spawn(_begin, ["beat", a[1]], c))
+		for _ in 0..100 {
+			if file_exists(a[1]) { break }
+			sleep(50)
+		}
+		// Longer than a system thread waits for the next thread.
+		sleep(900)
+		write_file("${a[1]}.ready", "x")?
+		if a[2] == "exit" { exit(0) }
+		sleep(20000)
+		exit(1)
+	}
+}
+
+fn _begin(line []str, c chan int) {
+	all := [exe_path()]
+	for x in line { append(all, x) }
+	send(c, start(all) or -1)
+}
+
+fn _none(n int) { }
+
+test "a program outlives the thread that began it" {
+	c := make(chan int, 20)
+	ps := []
+	for i in 0..20 { wait(spawn(_begin, ["late", str(1200 + i * 10)], c)) }
+	for _ in 0..20 { append(ps, recv(c)?) }
+	// Their system threads take others meanwhile.
+	for _ in 0..200 { wait(spawn(_none, 1)) }
+	for p in ps { assert wait_proc(p) == 7 }
+}
+
+test "another thread can end it" {
+	c := make(chan int, 1)
+	wait(spawn(_begin, ["late", "20000"], c))
+	t := time_ms()
+	kill(recv(c)?)
+	assert time_ms() - t < 5000
+}
+
+// Whether the program that writes to `path` has stopped.
+fn _silent(path str) !bool {
+	for _ in 0..20 {
+		was := read_file(path)?
+		sleep(300)
+		if read_file(path)? == was { return true }
+	}
+	return false
+}
+
+fn _ends(how str) ! {
+	path := "proc-threads-${how}-${random(1000000000)}.tmp"
+	p := start([exe_path(), "parent", path, how])?
+	for _ in 0..200 {
+		if file_exists("${path}.ready") { break }
+		sleep(50)
+	}
+	assert file_exists("${path}.ready")
+	if how == "exit" { assert wait_proc(p) == 0 } else { kill(p) }
+	assert _silent(path)?
+	delete_file(path)?
+	delete_file("${path}.ready")?
+}
+
+test "it ends with the program" {
+	_ends("exit")?
+}
+
+test "it ends with the program when somebody kills that one" {
+	_ends("kill")?
+}

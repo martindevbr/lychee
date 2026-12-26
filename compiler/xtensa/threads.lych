@@ -1,0 +1,259 @@
+// Machine code for threads on the two processors of the ESP32-S3: std/os_chip_threads.lych says what is where in memory,
+// and in which order the locks come. A program that starts no thread has none of this.
+
+import "../riscv"
+
+// The fields of the block of all threads and of one thread, as that file has them.
+const TH_NOW = 8
+const TH_PICK = 16
+const TH_TICK = 20
+const TH_REPORT = 108
+const TH_STACKS = 1152
+const TH_LOW = 28
+const TH_GLOBALS = 32
+const TH_REGS = 48
+const TH_PC = 112
+
+const XA_SCOMPARE1 = 12
+const XA_MISC0 = 244
+const XA_CCOMPARE0 = 240
+const XA_PRID = 235
+// Cycles between two ticks: a millisecond at 160 MHz.
+const TICK = 160000
+const FROM_CPU = 0x600C0030
+
+fn rur(reg int) int { return 0xE30E70 | ((reg & 15) << 12) }
+
+// The number of the processor: bit 13 of its name.
+fn core(s riscv.Stub, reg int) {
+	sr_get(s, reg, XA_PRID)
+	riscv.ru_imm(s, riscv.XT_BITS, reg, reg, 13 << 8 | 1)
+}
+
+// a = the thread that runs here, or 0; k = the block of all threads
+fn running(s riscv.Stub, a int, k int) {
+	riscv.address(s, k, riscv.RA_GLOBALS_END)
+	core(s, a)
+	riscv.ru_imm(s, riscv.SLLI, a, a, 2)
+	riscv.ru_op(s, riscv.ADD, a, a, k)
+	riscv.ru_load(s, a, a, TH_NOW)
+}
+
+// a1 = the end of the small stack of this processor; k has the block, t is free.
+fn small_stack(s riscv.Stub, k int, t int) {
+	core(s, t)
+	riscv.ru_imm(s, riscv.SLLI, t, t, 10)
+	riscv.ru_op(s, riscv.ADD, t, t, k)
+	riscv.ru_imm(s, riscv.ADDI, 1, t, TH_STACKS)
+}
+
+fn ps(s riscv.Stub, reg int, v int) {
+	riscv.ru_li(s, reg, v)
+	sr_set(s, XA_PS, reg)
+	riscv.raw(s, XA_RSYNC)
+}
+
+// The next tick, and no call of the other processor any more; changes a and b.
+fn answered(s riscv.Stub, a int, b int) {
+	sr_get(s, a, XA_CCOUNT)
+	riscv.ru_li(s, b, TICK)
+	riscv.ru_op(s, riscv.ADD, a, a, b)
+	sr_set(s, XA_CCOMPARE0, a)
+	core(s, a)
+	riscv.ru_imm(s, riscv.SLLI, a, a, 2)
+	riscv.ru_li(s, b, FROM_CPU)
+	riscv.ru_op(s, riscv.ADD, a, a, b)
+	riscv.ru_li(s, b, 0)
+	riscv.to_device(s, a, 0, b)
+	// The write has arrived when it was read back.
+	riscv.device(s, b, a, 0)
+	riscv.raw(s, XA_RSYNC)
+}
+
+// An exception. Cause 4 is an interrupt of level 1: the tick, or a call of the other processor. Everything that the
+// thread has goes into its record. What follows is the code for other causes.
+fn tick(s riscv.Stub, turn int) {
+	sr_set(s, XA_EXCSAVE1, 2)
+	sr_set(s, XA_MISC0, 3)
+	sr_get(s, 2, XA_EXCCAUSE)
+	riscv.ru_li(s, 3, 4)
+	riscv.ru_branch(s, riscv.BNE, 2, 3, 5)
+	running(s, 2, 3)
+	xs_branch(s, riscv.XT_BNEC, 2, 0, 6)
+	// Nobody ran: the processor was waiting in __thr_idle, and goes on there.
+	answered(s, 2, 3)
+	sr_get(s, 2, XA_EXCSAVE1)
+	sr_get(s, 3, XA_MISC0)
+	riscv.raw(s, 0x003000)
+	riscv.ru_label(s, 6)
+	riscv.ru_store(s, 2, TH_REGS, A0)
+	riscv.ru_store(s, 2, TH_REGS + 4, 1)
+	for k in 4..16 { riscv.ru_store(s, 2, TH_REGS + 4 * k, k) }
+	for k, sr in [XA_EXCSAVE1, XA_MISC0] {
+		sr_get(s, 4, sr)
+		riscv.ru_store(s, 2, TH_REGS + 8 + 4 * k, 4)
+	}
+	for k, sr in [XA_EPC1, XA_PS, XA_SAR, XA_SCOMPARE1] {
+		sr_get(s, 4, sr)
+		riscv.ru_store(s, 2, TH_PC + 4 * k, 4)
+	}
+	riscv.ru_li(s, 4, 1)
+	riscv.ru_store(s, 2, TH_PC + 16, 4)
+	answered(s, 4, 5)
+	small_stack(s, 3, 4)
+	ps(s, 4, 1)
+	riscv.ru_load(s, 2, 3, TH_TICK)
+	riscv.ru_call(s, turn)
+	riscv.ru_label(s, 5)
+}
+
+// Asks the function value in a2 for the next thread and goes on with it. The inner lock is held when it answers.
+fn turn() riscv.Stub {
+	s := riscv.new(0)
+	riscv.ru_load(s, 8, 2, 0)
+	for k in 2..6 { riscv.ru_li(s, k, 0) }
+	riscv.raw(s, callx0(8))
+	riscv.ru_load(s, 4, 2, TH_GLOBALS)
+	riscv.raw(s, 0xF3E700 | 4 << 4)
+	// The end of its stack is watched.
+	riscv.ru_load(s, 4, 2, TH_LOW)
+	sr_set(s, XA_DBREAKA, 4)
+	riscv.ru_imm(s, riscv.ADDI, 4, 4, 64)
+	sr_set(s, XA_DBREAKA + 1, 4)
+	riscv.raw(s, XA_RSYNC)
+	riscv.address(s, 3, riscv.RA_GLOBALS_END)
+	riscv.ru_li(s, 4, 0)
+	riscv.raw(s, XA_MEMW)
+	riscv.to_device(s, 3, 0, 4)
+	riscv.ru_load(s, 4, 2, TH_PC + 16)
+	riscv.ru_load(s, A0, 2, TH_REGS)
+	riscv.ru_load(s, 1, 2, TH_REGS + 4)
+	for k in 12..16 { riscv.ru_load(s, k, 2, TH_REGS + 4 * k) }
+	xs_branch(s, riscv.XT_BNEC, 4, 0, 0)
+	ret(s)
+	riscv.ru_label(s, 0)
+	// PS first: it has the bit that keeps interrupts away, so that nothing changes EPC1.
+	for k, sr in [XA_PS, XA_SAR, XA_SCOMPARE1] {
+		riscv.ru_load(s, 4, 2, TH_PC + 4 + 4 * k)
+		sr_set(s, sr, 4)
+	}
+	riscv.raw(s, XA_RSYNC)
+	riscv.ru_load(s, 4, 2, TH_PC)
+	sr_set(s, XA_EPC1, 4)
+	riscv.raw(s, XA_RSYNC)
+	for k in 3..12 { riscv.ru_load(s, k, 2, TH_REGS + 4 * k) }
+	riscv.ru_load(s, 2, 2, TH_REGS + 8)
+	riscv.raw(s, 0x003000)
+	return s
+}
+
+// What a function keeps for its caller is enough here.
+fn switch_thread(turn int) riscv.Stub {
+	s := riscv.new(0)
+	running(s, 9, 8)
+	riscv.ru_store(s, 9, TH_REGS, A0)
+	riscv.ru_store(s, 9, TH_REGS + 4, 1)
+	for k in 12..16 { riscv.ru_store(s, 9, TH_REGS + 4 * k, k) }
+	riscv.ru_li(s, 10, 0)
+	riscv.ru_store(s, 9, TH_PC + 16, 10)
+	small_stack(s, 8, 9)
+	riscv.ru_load(s, 2, 8, TH_PICK)
+	riscv.ru_call(s, turn)
+	return s
+}
+
+// At the start of the program, with its globals in a3: processor 0 goes on, processor 1 looks for a thread.
+fn which(s riscv.Stub, turn int) {
+	core(s, 4)
+	xs_branch(s, riscv.XT_BNEC, 4, 0, 4)
+	riscv.raw(s, 0xF3E700 | 3 << 4)
+	append(s.code, riscv.Inst{op: riscv.J, x: 3})
+	riscv.ru_label(s, 4)
+	riscv.address(s, 3, riscv.RA_GLOBALS_END)
+	small_stack(s, 3, 4)
+	answered(s, 4, 5)
+	ps(s, 4, 1)
+	riscv.ru_li(s, 4, 65)
+	sr_set(s, XA_INTENABLE, 4)
+	riscv.raw(s, XA_RSYNC)
+	riscv.ru_load(s, 2, 3, TH_TICK)
+	riscv.ru_call(s, turn)
+	riscv.ru_label(s, 3)
+}
+
+// The report of an error has one stack for both processors: the second one waits until the first has gone on in
+// __unwind, or for ever. The tick stays off meanwhile.
+fn report_lock(s riscv.Stub) {
+	riscv.address(s, 7, riscv.RA_GLOBALS_END)
+	core(s, 8)
+	riscv.ru_imm(s, riscv.ADDI, 8, 8, 1)
+	riscv.ru_li(s, 9, 0)
+	sr_set(s, XA_SCOMPARE1, 9)
+	riscv.ru_label(s, 7)
+	xs_mov(s, 9, 8)
+	riscv.raw(s, swap(9, 7, TH_REPORT))
+	xs_branch(s, riscv.XT_BEQC, 9, 0, 8)
+	// an error in the report itself
+	riscv.ru_branch(s, riscv.BNE, 9, 8, 7)
+	riscv.ru_label(s, 8)
+}
+
+fn report_free(s riscv.Stub) {
+	riscv.address(s, 8, riscv.RA_GLOBALS_END)
+	core(s, 10)
+	riscv.ru_imm(s, riscv.ADDI, 10, 10, 1)
+	riscv.ru_load(s, 9, 8, TH_REPORT)
+	riscv.ru_branch(s, riscv.BNE, 9, 10, 7)
+	riscv.ru_li(s, 9, 0)
+	riscv.raw(s, XA_MEMW)
+	riscv.to_device(s, 8, TH_REPORT, 9)
+	riscv.ru_label(s, 7)
+	ps(s, 9, 0)
+}
+
+// s32c1i: writes register t when memory has what SCOMPARE1 has; t gets what was there.
+fn swap(t int, base int, off int) int {
+	return 0x00E002 | base << 8 | t << 4 | off >> 2 << 16
+}
+
+fn thread_stub(name str, turn_at int) riscv.Stub {
+	if name == "__thr_turn" { return turn() }
+	if name == "__thr_switch" { return switch_thread(turn_at) }
+	s := riscv.new(0)
+	if name == "__cas32" {
+		sr_set(s, XA_SCOMPARE1, 3)
+		riscv.raw(s, XA_RSYNC)
+		riscv.raw(s, XA_MEMW)
+		riscv.raw(s, swap(4, 2, 0))
+		riscv.raw(s, XA_MEMW)
+		xs_mov(s, 2, 4)
+	}
+	if name == "__irq_hold" { riscv.raw(s, 0x006120) }
+	if name == "__irq_back" {
+		sr_set(s, XA_PS, 2)
+		riscv.raw(s, XA_RSYNC)
+	}
+	if name == "__core" { core(s, 2) }
+	if name == "__thr_ticks" {
+		answered(s, 4, 5)
+		sr_get(s, 4, XA_INTENABLE)
+		riscv.ru_li(s, 5, 65)
+		riscv.ru_op(s, riscv.OR, 4, 4, 5)
+		sr_set(s, XA_INTENABLE, 4)
+		riscv.raw(s, XA_RSYNC)
+	}
+	if name == "__thr_idle" {
+		riscv.raw(s, XA_WAITI)
+		riscv.raw(s, 0x006120)
+	}
+	if name == "__thr_globals" { riscv.address(s, 2, riscv.RA_DATA) }
+	if name == "__thr_begin" { riscv.address(s, 2, riscv.RA_START) }
+	if name == "__setgb" { riscv.raw(s, 0xF3E700 | 2 << 4) }
+	if name == "__gsize" {
+		riscv.address(s, 2, riscv.RA_GLOBALS_END)
+		riscv.address(s, 3, riscv.RA_DATA)
+		riscv.ru_op(s, riscv.SUB, 2, 2, 3)
+	}
+	ret(s)
+	return s
+}

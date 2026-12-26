@@ -6,13 +6,13 @@ import "../tree"
 // Where a program waits: only there do the handlers of std/chip run.
 const WAITS = ["__os_sleep", "__os_cond_wait", "__os_cond_wait_ms", "__os_stdin", "__chip_next", "__event_turn"]
 
-// Marks everything that can come to a function that is marked.
-fn reach(calls [][]int, marked []bool) {
+// Marks everything that can come to a function that is marked, but not by way of `but`.
+fn reach(calls [][]int, marked []bool, but int) {
 	again := true
 	while again {
 		again = false
 		for i, of in calls {
-			if !marked[i] && any(of, k => marked[k]) {
+			if i != but && !marked[i] && any(of, k => marked[k]) {
 				marked[i] = true
 				again = true
 			}
@@ -29,7 +29,8 @@ fn deaf_loops(w Walk, calls [][]int) {
 	for name in WAITS {
 		if k := w.cx.index[name] { waits[k] = true }
 	}
-	reach(calls, waits)
+	// When memory runs short it asks for threads that have ended, which is no wait.
+	reach(calls, waits, w.cx.index["__thr_spare"] or -1)
 	for i, f in w.cx.prog.funcs {
 		if !w.cx.live[i] || w.cx.prog.trusted[f.file] { continue }
 		tree.walk(w, f.body, (c, s) => {

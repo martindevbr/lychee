@@ -28,6 +28,19 @@ struct XrMachine {
 	watch []int
 	ctrl []int
 	other map[int]int
+	// the two processors (cores.lych): whether the second one runs, which one has its registers here, the other one,
+	// when the turn ends, what the turns come from, steps in a tick of the timer for one of them
+	both bool
+	core int
+	away XrCore
+	turn int
+	seed int
+	rate int
+	asleep bool
+	alarm int
+	// where the inner lock is, once it was taken, and who has it, or -1
+	inner int
+	holder int
 }
 
 // The image as the boot code leaves it: in the flash memory, or in RAM when data_base is there.
@@ -45,7 +58,7 @@ fn xr_new(image []byte, data_base int, code_base int, start int, ram int) XrMach
 	}
 	bytes := image[..]
 	for _ in 0..4 { append(bytes, 0) }
-	return XrMachine{m: m, base: code_base, code: make([]?XdInst, len(image)), bytes: bytes, other: {}, watch: [0, 0], ctrl: [0, 0]}
+	return XrMachine{m: m, base: code_base, code: make([]?XdInst, len(image)), bytes: bytes, other: {}, watch: [0, 0], ctrl: [0, 0], away: core_new(), seed: 1, rate: 10, alarm: -1, holder: -1}
 }
 
 fn xr_exception(r XrMachine, cause int, addr int) {
@@ -59,6 +72,7 @@ fn xr_exception(r XrMachine, cause int, addr int) {
 		r.m.x[2] = 3
 		return
 	}
+	r.other[XR_PS] = (r.other[XR_PS] or 0) | 16
 	r.m.pc = r.vecbase + 0x300
 }
 
@@ -127,13 +141,14 @@ fn xr_store(r XrMachine, i XdInst) {
 		if i.op == XD_S8I {
 			_store_bits(m, k, (v & 0xFF) << shift, 0xFF << shift)
 		} else if shift == 0 {
+			if addr == r.inner && r.holder == r.core && v == 0 { r.holder = -1 }
 			m.ram[k] = v
 		} else {
 			_store_bits(m, k, v << shift, (0xFFFFFFFF << shift) & 0xFFFFFFFF)
 			_store_bits(m, k + 1, v >> (32 - shift), 0xFFFFFFFF >> (32 - shift))
 		}
 		if addr > m.top { m.top = addr }
-		rm_stack(m, m.x[1], addr)
+		if r.both || r.inner != 0 { core_stack(r, addr) } else { rm_stack(m, m.x[1], addr) }
 	} else if addr >= RM_DEVICES && addr < RM_DEVICES + 0x100000 && shift == 0 && i.op == XD_S32I {
 		_device_write(m, addr, v)
 	} else {
@@ -151,6 +166,7 @@ fn _device_write(m RvMachine, addr int, v int) {
 		}
 	}
 	device_write(m, addr, v)
+	if addr == 0x600C0000 || addr == 0x600C0004 || addr == 0x600C0030 || addr == 0x600C0034 { m.next = 0 }
 	if addr == 0x6000E000 { volt_bus(m, v) }
 	if addr == 0x600C0010 {
 		set_rate(m, [5, 10, 15, 10][v & 3])
@@ -266,6 +282,27 @@ fn xr_system(r XrMachine, i XdInst) {
 		r.inside = false
 		return
 	}
+	if i.op == XD_S32C1I {
+		core_swap_word(r, i)
+		return
+	}
+	if i.op == XD_RSIL {
+		was := r.other[XR_PS] or 0
+		m.x[i.d] = was
+		core_level(r, (was & 0xFFFFFFF0) | i.imm)
+		m.pc += i.size
+		return
+	}
+	if i.op == XD_RFE {
+		core_level(r, (r.other[XR_PS] or 0) & 0xFFFFFFEF)
+		m.pc = r.epc1
+		return
+	}
+	if i.op == XD_RUR || i.op == XD_WUR {
+		if i.op == XD_RUR { m.x[i.d] = r.other[1231] or 0xDEADBEEF } else { r.other[1231] = m.x[i.a] }
+		m.pc += i.size
+		return
+	}
 	if i.op == XD_XSR {
 		v := r.other[sr] or 0
 		r.other[sr] = m.x[i.a]
@@ -273,7 +310,11 @@ fn xr_system(r XrMachine, i XdInst) {
 		m.pc += i.size
 		return
 	}
-	if i.op == XD_WAITI {
+	if i.op == XD_WAITI && (r.other[XR_ENABLE] or 0) & 65 != 0 {
+		core_level(r, (r.other[XR_PS] or 0) & 0xFFFFFFF0)
+		r.asleep = true
+		core_pace(r)
+	} else if i.op == XD_WAITI {
 		// Without interrupts nothing wakes it: the program is over, its code in a2. The two bytes
 		// that say so to a computer (__stop_chip) are no output.
 		m.stopped = true
@@ -284,17 +325,30 @@ fn xr_system(r XrMachine, i XdInst) {
 		return
 	} else if i.op == XD_RSR {
 		v := r.other[sr] or 0
+		if sr == 3 { v = r.sar }
 		if sr == 177 { v = r.epc1 }
 		if sr == 182 { v = r.epc6 }
 		if sr == 232 { v = r.cause }
 		if sr == 238 { v = r.vaddr }
-		if sr == 234 { v = m.count }
+		if sr == 234 {
+			v = m.count
+			if r.both { v = core_cycles(r) }
+		}
+		if sr == 235 { v = [0xCDCD, 0xABAB][r.core] }
 		m.x[i.d] = v & 0xFFFFFFFF
 	} else if i.op == XD_WSR {
 		v := m.x[i.a]
+		if sr == 3 { r.sar = v & 63 }
+		if sr == 177 { r.epc1 = v }
 		if sr == 231 { r.vecbase = v }
 		if sr == 160 || sr == 161 { r.ctrl[sr - 160] = v }
 		r.other[sr] = v
+		if sr == XR_PS { core_level(r, v) }
+		if sr == XR_ALARM {
+			now := m.count
+			if r.both { now = core_cycles(r) }
+			r.alarm = time_now(m) + ((v - now) & 0xFFFFFFFF) / r.rate
+		}
 		if sr == 228 && v != 0 { m.next = 0 }
 		for k in 0..2 {
 			// Only what the start writes: 64 bytes, watched for writes.
@@ -316,6 +370,12 @@ fn xr_anew(r XrMachine, why int, what str) {
 	r.watch = [0, 0]
 	r.ctrl = [0, 0]
 	r.other = {}
+	r.both = false
+	r.core = 0
+	r.asleep = false
+	r.alarm = -1
+	r.inner = 0
+	r.holder = -1
 	if len(m.flash) == 0 {
 		append(m.news, "the program was in RAM only")
 		m.stopped = true
@@ -334,9 +394,14 @@ fn xr_interrupted(r XrMachine) {
 		xr_anew(r, 5, woken_by(m))
 		return
 	}
+	if !r.both && (m.devices[0x600C0000] or 4) & 7 == 2 && (m.devices[0x600C0004] or 0) != 0 { core_start(r) }
+	if (r.other[XR_ENABLE] or 0) & 65 != 0 && core_interrupted(r) { return }
+	// The edges of pins go to the first one.
+	if r.core == 1 || (r.other[XR_PS] or 0) & 15 >= 3 { return }
 	if !pins_ask(m) || r.inside || (m.devices[0x600C2040] or 0) != 23 || (r.other[228] or 0) & (1 << 23) == 0 { return }
 	r.epc3 = m.pc
 	r.inside = true
+	r.asleep = false
 	m.pc = r.vecbase + 0x1C0
 }
 
@@ -369,6 +434,18 @@ fn xr_run(r XrMachine, limit int) bool {
 	while m.count < end && !m.stopped {
 		m.count += 1
 		if m.next >= 0 && m.count >= m.next { xr_interrupted(r) }
+		if r.both && m.count >= r.turn {
+			core_turn(r)
+			// Each looks for its own interrupts.
+			m.next = 0
+			continue
+		}
+		if r.asleep {
+			// The other one goes on with this turn; when both wait, only the time does.
+			if r.both && !r.away.asleep { core_swap(r) } else { m.count += 20 }
+			m.next = 0
+			continue
+		}
 		i := xr_fetch(r)
 		op := i.op
 		if op < 0 {

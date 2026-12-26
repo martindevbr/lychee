@@ -14,12 +14,12 @@ http_stream http_tls http_upload js json_text linalg linalg_deflate linalg_divid
 linalg_divide_svd linalg_eig linalg_eigen linalg_expm linalg_house linalg_loops
 linalg_qr linalg_schur linalg_solve linalg_svd linalg_waves log log_metrics net net_conn
 net_udp os_chip os_chip_c3 os_chip_heap os_chip_math os_chip_s3 os_chip_text
-os_chip_trap os_lib os_linux os_linux_arm64 os_linux_clib os_linux_files os_linux_lib os_linux_net os_linux_proc os_linux_profile os_linux_record os_linux_record_calls
+os_chip_threads os_chip_trap os_lib os_linux os_linux_arm64 os_linux_clib os_linux_files os_linux_lib os_linux_net os_linux_proc os_linux_profile os_linux_record os_linux_record_calls
 os_linux_run os_wasm os_wasm_files os_wasm_threads os_windows os_windows_files
-os_windows_lib os_windows_net os_windows_proc os_windows_profile os_windows_run postgres postgres_pool prelude prelude_channels prelude_copies
+os_windows_lib os_windows_net os_windows_proc os_windows_profile os_windows_run postgres postgres_pool prelude prelude_berths prelude_channels prelude_copies
 prelude_cycles prelude_cycles_groups prelude_cycles_objects prelude_cycles_search prelude_decimals prelude_find prelude_format prelude_handover
-prelude_heap prelude_large prelude_lists prelude_maps prelude_parallel prelude_show prelude_sort prelude_system prelude_text prelude_threads
-prelude_trace proc_open profile regex_quick serial_windows sparse_solve stats_sums tls13 tls13_handshake tls13_records tls_client tls_linux tls_trust
+prelude_heap prelude_keys prelude_large prelude_lists prelude_maps prelude_parallel prelude_show prelude_sort prelude_system prelude_text prelude_threads
+prelude_trace proc_open profile regex_quick serial_windows sparse_solve stats_sums tls12 tls13 tls13_handshake tls13_records tls_client tls_linux tls_trust
 tls_windows tls_windows_shared ui_heap ui_short ui_wires web_many wire wire_line wire_serve ws
 ws_held ws_receive ws_send zip_read zip_write"
 
@@ -106,7 +106,7 @@ test "a block has room for whole words" {
 // that has the name of another and is not on the list would be left out without a word, so each
 // of those is written down here as meant.
 test "a layer's function that has the name of another replaces it, or is meant to stand alone" {
-	apart := ["__thr_block", "__wasm_release", "__wasm_texts"]
+	apart := ["__thr_block", "__thr_pages", "__thr_piece", "__thr_start", "__thr_turn", "__wasm_release", "__wasm_texts"]
 	lists := read_file("compiler/load/target.lych")?
 	names := make(map[str]bool)
 	for f in list_dir("std")? {
@@ -135,7 +135,7 @@ test "a layer's function that has the name of another replaces it, or is meant t
 // whole. So a function of the runtime may not call one in the middle of a change. max, min and abs use no stack.
 // The others here are called where no object is half changed: they make texts, write them, tell the time or count processors.
 const ORDINARY = "abs max min __piece_end:find_from
-__recase_wide:bytes __main_failed:exit __run_args_ok:find __run_env_ok:find __run_as:find __show:find_from
+__recase_wide:bytes __main_failed:exit __run_args_ok:find __run_env_ok:find __run_as:find __show:find_from __key_show:find_from __key_show:join
 __print:flush __println:flush __eprint:flush __run_as:flush __start_list:flush __spawn:flush __thread_run:flush
 __show:join __run_as:lines __thread_run:live_objects __tr_more:push __trace:push __chip_read_all:read_bytes
 __fault_text:starts_with __chan_recv_ms:time_ms __sel_wait:time_ms __attempt_failed:trim_end __par_cpus:cpus __os_nap:sleep"

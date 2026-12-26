@@ -25,7 +25,7 @@ fn main() {
 }
 ```
 
-`std/chip` has the pins (`pin_out pin_in pin_set pin_get`) and any 32-bit register of the reference manual (`reg_read reg_write`, one access each, in the order written). The serial port is standard input and output, so `println` and `read_line` work, and so do `sleep`, `time_ms` (from the start), `random` and channels in one thread. I2C and SPI are in [std/bus](modules/bus.md), which was tried with devices on the ESP32-S3 only. The rest of the standard library works too when it needs only memory: text, maps, JSON, regular expressions, hashes, math. Threads, files, sockets, other programs, the date and secret random numbers are compile errors, `E051`, with a `fix:`.
+`std/chip` has the pins (`pin_out pin_in pin_set pin_get`) and any 32-bit register of the reference manual (`reg_read reg_write`, one access each, in the order written). The serial port is standard input and output, so `println` and `read_line` work, and so do `sleep`, `time_ms` (from the start), `random` and channels. I2C and SPI are in [std/bus](modules/bus.md), which was tried with devices on the ESP32-S3 only. The rest of the standard library works too when it needs only memory: text, maps, JSON, regular expressions, hashes, math. Threads, files, sockets, other programs, the date and secret random numbers are compile errors, `E051`, with a `fix:`.
 
 ### What the compiler checks
 
@@ -127,7 +127,7 @@ No program of `lychee flash` was ever written into a C3 either; see [below](#ont
 
 ### What is missing
 
-Radio (Wi-Fi and Bluetooth need the closed libraries of the maker and their system), the other devices as library functions (ADC, PWM: only through registers), threads, floats of 32 bits, lists with elements smaller than 8 bytes other than `byte` and `bool`, and other chips.
+Radio (Wi-Fi and Bluetooth need the closed libraries of the maker and their system), the other devices as library functions (ADC, PWM: only through registers), threads on the ESP32-C3, floats of 32 bits, lists with elements smaller than 8 bytes other than `byte` and `bool`, and other chips.
 
 ## Programs for the ESP32-S3
 
@@ -204,11 +204,19 @@ Facts tried on two ESP32-S3, a board with a serial converter and a Cardputer ADV
 
 `tests/tools/board.py` builds a program, loads it into RAM through the boot code (`tests/tools/rom_serial.py` speaks its protocol, without esptool), and compares output and exit code with the native program. It only touches the board whose port and MAC address are in `LYCHEE_BOARD`. The suites run there, without the test blocks that need more than the RAM of the chip; the fuzzers have `--board`, and `tests/tools/board/endure.lych` replaces and checks records for minutes. `chip.py --target esp32s3` does the same in the simulator (`compiler/chip_sim/xtensa.lych`), which is stricter than the chip beside the RAM, and counts instructions, not cycles.
 
+### Threads on two cores
+
+`spawn`, channels, `select` and `wait` work as on a PC (`std/os_chip_threads.lych`, `compiler/xtensa/threads.lych`); so far they have run in the simulator only. The main thread stays on core 0 with the handlers of pins and timers, the others run on either core, and a core changes to the next thread every millisecond or when its thread waits. A core without work sleeps until an interrupt.
+
+- **Memory.** A thread has a stack of about 12 KB, watched like the main one, and a heap of its own in pages of 4 KB, which all come back when it ends; the smallest thread takes 16 KB, about 12 of them for its stack. A program with threads is about 18 KB larger. One without them has nothing of this.
+- **Handlers** run in the main thread, so `on_pin`, `every` and the like are refused in others. While threads run, a handler may be up to a millisecond late.
+- **`light_sleep`, `deep_sleep` and `chip_mhz`** stop the other core first. An error in a thread ends the program with its trace, as everywhere.
+- **The simulator** gives the two cores turns whose lengths come from a seed: `LYCHEE_SIM="seed=7"` tries another order, and the same seed repeats a fault.
+
 ### What is missing there
 
 Radio, faster reading of the flash memory, floats of 32 bits, and:
 
-- **The second core.** It waits in reset. It needs a stack and a start of its own (its address goes into `SYSTEM_CORE_1_CONTROL_1`, then its clock and reset), and then `spawn` could use it: the reference counts, the heap and the channels must become safe for two cores (`s32c1i` exchanges a word in one step), where the chip layer has plain loads and stores today. Two threads and no scheduler would be a first step.
 - **The PSRAM** (8 MB on many boards). The controller must be told the timing of the memory, in the way of its kind (four or eight wires), and the pages of the cache mapped behind those of the flash memory. Then it could be a second part of the heap for large blocks. It is slower than the RAM, and pins 33 to 37 are gone with eight wires.
 
 The target is a board like the ESP32-S3: two 240 MHz cores, about 512 KB of internal RAM of which a large part is taken by the radio stack, and 4 to 16 MB of flash that the CPU can execute directly.

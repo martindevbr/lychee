@@ -356,6 +356,18 @@ fn __os_send_nb(s int, p int, n int) int {
 	return k
 }
 
+extern "ws2_32.dll" "WSAIoctl" fn __wsa_ioctl(s int, code int, input ptr, n int, out ptr, room int, got ptr, over int, done int) i32
+
+// How many bytes the other side has confirmed, or 0 where the system does not say (before Windows 10 1703).
+fn __os_arrived(s int) int {
+	version := [0]
+	got := [0]
+	// SIO_TCP_INFO: +28 bytes on their way, +48 all that were sent, +68 those sent again
+	info := make([]int, 16)
+	if __wsa_ioctl(s, 0xD8000027, version, 4, info, 128, got, 0, 0) != 0 { return 0 }
+	return max(info[6] - (info[3] >> 32) - (info[8] >> 32), 0)
+}
+
 fn __os_poll_close(p int) {
 	__rawfree(p)
 }
