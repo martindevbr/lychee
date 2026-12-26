@@ -12,6 +12,7 @@ Statically typed, compiled, close to Go, with `?` for errors and `match` on enum
 1. Write the whole file at once, after the pattern below. Do not weigh syntax or check it in your head: the compiler names every slip with its `fix:`, one line each.
 2. Try it with one command: `lychee test main.lych && printf 'input\n' | lychee run main.lych args`. Both compile first.
 3. Apply each `fix:` as written, all in one edit, and run again. Stop when the output is right.
+4. Before you hand over a change in a git project: `lychee can --since HEAD`. Each line is something that the program can reach now and could not before; name those you meant, take out the others.
 
 No `lychee` command: [setup.md](setup.md).
 

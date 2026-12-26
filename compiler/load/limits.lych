@@ -3,14 +3,18 @@
 //	allow net api.example.com
 //	allow read config.txt data       // main > load, main.lych:12
 //	allow github.com/user/csv nothing
+//	allow time 60s
+//	allow memory 500MB
+//
+// `lychee run --only "read data time 5s"` has the same words for one run.
 
 import "../paths"
 import "../syntax"
 
 struct Limit {
-	// the path of a package, or "" for the program
+	// the path of a package, "" for the program, or ONLY
 	who str
-	// one of LIMIT_KINDS, or "nothing"
+	// one of LIMIT_KINDS, "nothing", "time" or "memory"
 	kind str
 	// "*" alone for any
 	targets []str
@@ -19,10 +23,12 @@ struct Limit {
 }
 
 const LIMIT_KINDS = "read write net serve run env lib device"
+// What `lychee run --only` allows the program, beside what lychee.mod says.
+const ONLY = "--only"
 
 // A line `allow ...` without its first word. Fails with what is wrong with it.
 fn parse_limit(text str) !Limit {
-	w := _limit_words(text)?
+	w := _limit_words(text, [])?
 	l := Limit{line: trim(text), targets: []}
 	if len(w) > 0 && is_package(w[0]) {
 		l.who = w[0]
@@ -31,14 +37,65 @@ fn parse_limit(text str) !Limit {
 	if len(w) == 0 { fail "expected `allow kind target`, as in `allow net api.example.com`" }
 	l.kind = w[0]
 	if l.kind == "nothing" && len(w) == 1 { return l }
-	if !contains(split(LIMIT_KINDS, " "), l.kind) { fail "unknown kind '${l.kind}' behind `allow`: write read, write, net, serve, run, env, lib, device or nothing" }
+	if is_amount(l) {
+		if l.who != "" { fail "'${l.kind}' is for the whole program: `allow ${l.kind} ...` without a package" }
+		if len(w) != 2 { fail "expected one amount behind '${l.kind}', as in ${_AMOUNTS}" }
+		amount(l.kind, w[1])?
+		l.targets = [w[1]]
+		return l
+	}
+	if !contains(split(LIMIT_KINDS, " "), l.kind) { fail "unknown kind '${l.kind}' behind `allow`: write read, write, net, serve, run, env, lib, device, time, memory or nothing" }
 	for t in w[1..] { append(l.targets, _limit_target(l.kind, t)?) }
 	if len(l.targets) == 0 || contains(l.targets, "*") { l.targets = ["*"] }
 	return l
 }
 
-// The words of a line up to ` //`; quotes keep a name with spaces together.
-fn _limit_words(text str) ![]str {
+const _AMOUNTS = "`allow time 60s` or `allow memory 500MB`"
+
+// Whether it says how long or how large a program may get, and not what it may reach.
+fn is_amount(l Limit) bool { return l.kind == "time" || l.kind == "memory" }
+
+// The milliseconds or bytes of `60s` or `500MB`.
+fn amount(kind str, text str) !int {
+	units := {"ms": 1, "s": 1000, "m": 60000, "h": 3600000}
+	if kind == "memory" { units = {"KB": 1 << 10, "MB": 1 << 20, "GB": 1 << 30} }
+	at := 0
+	while at < len(text) && is_digit(text[at]) { at += 1 }
+	n := parse_int(text[..at]) or 0
+	unit := units[text[at..]] or 0
+	// As long as 30 years, or more than any machine has.
+	if n < 1 || n > 1000000 || unit == 0 { fail "'${text}' is no amount of ${kind}: ${_AMOUNTS}, with ${join(keys(units), ", ")}" }
+	return n * unit
+}
+
+// The limits of `--only "read . net api.example.com time 5s"`: each kind begins anew, and what is not named is
+// refused.
+fn parse_only(text str) ![]Limit {
+	quoted := make([]bool, 0)
+	w := _limit_words(text, quoted)?
+	out := [Limit{who: ONLY, kind: "nothing"}]
+	i := 0
+	while i < len(w) {
+		end := i + 1
+		while end < len(w) && (quoted[end] || !contains(split("${LIMIT_KINDS} time memory nothing", " "), w[end])) { end += 1 }
+		if w[i] != "nothing" && end == i + 1 { fail "'${w[i]}' has nothing behind it: name what it may be, or * for any" }
+		l := parse_limit(join(map(w[i..end], x => _word(x)), " "))?
+		l.who = ONLY
+		append(out, l)
+		i = end
+	}
+	if len(out) == 1 { fail "it names nothing: `--only nothing` allows nothing" }
+	return out
+}
+
+// A word as it stands in a line, in quotes when it has a space.
+fn _word(x str) str {
+	if x == "" || contains(x, " ") || contains(x, "\t") { return "\"${x}\"" }
+	return x
+}
+
+// The words of a line up to ` //`; quotes keep a name with spaces together, and `quoted` gets whether a word had some.
+fn _limit_words(text str, quoted []bool) ![]str {
 	out := make([]str, 0)
 	i := 0
 	while i < len(text) {
@@ -53,11 +110,13 @@ fn _limit_words(text str) ![]str {
 			while end < len(text) && text[end] != '"' { end += 1 }
 			if end == len(text) { fail "a quote has no end" }
 			append(out, text[i + 1..end])
+			append(quoted, true)
 			i = end + 1
 			continue
 		}
 		while end < len(text) && text[end] != ' ' && text[end] != '\t' { end += 1 }
 		append(out, text[i..end])
+		append(quoted, false)
 		i = end
 	}
 	return out

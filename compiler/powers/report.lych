@@ -136,12 +136,13 @@ fn _known(all []Reach, o Reach) bool {
 
 // What goes beyond the limits of the program (who "") or of a package, as errors.
 fn beyond(who str, all []Reach, limits []load.Limit, fold bool) []syntax.Diag {
-	own := filter(limits, l => l.who == who)
+	own := filter(limits, l => l.who == who && !load.is_amount(l))
 	out := make([]syntax.Diag, 0)
 	if len(own) == 0 { return out }
 	subject := "the program"
+	place := "lychee.mod: allow "
 	first := ""
-	if who != "" {
+	if who == load.ONLY { place = "--only: " } else if who != "" {
 		subject = "package ${who}"
 		first = who + " "
 	}
@@ -149,7 +150,7 @@ fn beyond(who str, all []Reach, limits []load.Limit, fold bool) []syntax.Diag {
 		if o.kind == CLOCK || o.kind == RANDOM || _allowed(own, o.kind, o.target, fold) != NO { continue }
 		t := _shown(o.kind, o.target)
 		word := KINDS[o.kind]
-		append(out, syntax.Diag{file: o.file, line: tree.pos_line(o.pos), col: tree.pos_col(o.pos), code: "E055", msg: "${subject} may not ${_verb(o.kind, t)}: ${o.chain}", fix: "leave the call out, or add to lychee.mod: allow ${first}${word} ${t}"})
+		append(out, syntax.Diag{file: o.file, line: tree.pos_line(o.pos), col: tree.pos_col(o.pos), code: "E055", msg: "${subject} may not ${_verb(o.kind, t)}: ${o.chain}", fix: "leave the call out, or add to ${place}${first}${word} ${t}"})
 	}
 	return out
 }

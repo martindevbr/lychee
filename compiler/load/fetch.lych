@@ -262,6 +262,24 @@ fn pk_add(root str, spec str, from str, cache str, look Look) ![]str {
 // the lock does not have yet. Gives a line for each download.
 fn pk_get(root str, cache str, look Look) ![]str {
 	p := load_project(root)?
+	lines := pk_locked(p, root, cache)?
+	missing := []
+	for r in p.manifest.requires {
+		if !any(p.lock, l => l.path == r.path && l.version == r.version) { append(missing, Require{path: r.path, version: r.version, from: source(root, r.from)}) }
+	}
+	if len(missing) > 0 {
+		old := p.lock[..]
+		for r in missing { p.lock = filter(p.lock, l => l.path != r.path) }
+		lock_tree(missing, p.lock, cache, lines)?
+		_look_at(p, old, cache, look, lines)?
+		save(p)?
+	}
+	return lines
+}
+
+// Downloads what a lock pins and is not in the cache, and checks it. `root` is where a source that is a directory
+// is meant from.
+fn pk_locked(p Project, root str, cache str) ![]str {
 	lines := []
 	for l in p.lock {
 		dir := pk_dir(cache, l.path, l.commit)
@@ -280,17 +298,6 @@ fn pk_get(root str, cache str, look Look) ![]str {
 			fail "${l.path} ${l.version} at commit ${l.commit} does not match the hash in lychee.lock; its history was rewritten or the lock was edited"
 		}
 		append(lines, "${l.path} ${l.version} ${l.commit[..min(12, len(l.commit))]}")
-	}
-	missing := []
-	for r in p.manifest.requires {
-		if !any(p.lock, l => l.path == r.path && l.version == r.version) { append(missing, Require{path: r.path, version: r.version, from: source(root, r.from)}) }
-	}
-	if len(missing) > 0 {
-		old := p.lock[..]
-		for r in missing { p.lock = filter(p.lock, l => l.path != r.path) }
-		lock_tree(missing, p.lock, cache, lines)?
-		_look_at(p, old, cache, look, lines)?
-		save(p)?
 	}
 	return lines
 }

@@ -83,6 +83,8 @@ struct LycJob {
 	gave ?Heard
 	// takes the errors and the files of the program, in place of the terminal
 	heard ?Heard
+	// what `run --only` allows
+	only []load.Limit
 }
 
 struct Heard {
@@ -104,7 +106,7 @@ fn again(job LycJob, more int) LycJob {
 	kept := job.kept
 	// The library is another one then, so what was read of it for other programs does not fit.
 	if more != load.PACKAGE { kept = {} }
-	return LycJob{mode: job.mode + more, json: job.json, many: job.many, tests: job.tests, kept: kept, last: job.last, lines: job.lines, library: job.library, gave: job.gave, heard: job.heard}
+	return LycJob{mode: job.mode + more, json: job.json, many: job.many, tests: job.tests, kept: kept, last: job.last, lines: job.lines, library: job.library, gave: job.gave, heard: job.heard, only: job.only}
 }
 
 // Loads and checks a program and gathers what the back end needs to know about it. Reports
@@ -316,6 +318,8 @@ struct Args {
 	tests bool
 	// the file and what follows it
 	rest []str
+	// of `run --only`
+	only []load.Limit
 }
 
 // Options stand right after the command: after the file, a word belongs to the program run. No program runs with
@@ -379,7 +383,7 @@ fn lyc_job(o Args, mode int) LycJob {
 	if o.wasm { mode += load.WASM }
 	if o.chip { mode += load.CHIP }
 	if o.s3 { mode += load.S3 }
-	return LycJob{mode: mode, json: o.json}
+	return LycJob{mode: mode, json: o.json, only: o.only}
 }
 
 // The name of the executable of a source file: another extension, or none for Linux.
@@ -489,15 +493,6 @@ fn shell_quote(s str) str {
 	return "'${replace(s, "'", "'\\''")}'"
 }
 
-// Runs what compile made, as run_exe does.
-fn run_bytes(o Args, bytes []byte, args []str, vars map[str]str, source str) int {
-	if !o.wasm { return run_exe(bytes, args, o.linux, vars, source, 0) }
-	return run_wasm(bytes, args) catch e {
-		error(e)
-		return 1
-	}
-}
-
 fn summary(o Args, path str) int {
 	s := server.SmState{}
 	text := server.summary(s, path)
@@ -560,6 +555,7 @@ fn lyc_main(o Args) int {
 	if o.cmd == "profile" { return profile(o) }
 	if o.cmd == "replay" { return replay(o) }
 	if o.cmd == "dev" { return dev_command(o) }
+	if o.cmd == "run" && o.rest[0] == "--only" && !run_only(o) { return 1 }
 	if o.rest[0] == "--record" && (o.cmd == "run" || o.cmd == "test") { return rc_run(o) }
 	path := o.rest[0]
 	if o.android && (o.cmd == "run" || o.cmd == "test") {
@@ -568,15 +564,7 @@ fn lyc_main(o Args) int {
 	}
 	if o.cmd == "summary" { return summary(o, path) }
 	if o.cmd == "build" { return build(o) }
-	if o.cmd == "run" {
-		words := program_args(o.rest)
-		if o.chip { return chip(path, lyc_job(o, load.BUILD), "", words) }
-		if interpreted(o) { return interpret(path, lyc_job(o, load.BUILD), words) }
-		job := lyc_job(o, load.BUILD)
-		job.last = Held{}
-		if bytes := compile(path, job) { exit(run_bytes(o, bytes, words, {}, path)) }
-		return 1
-	}
+	if o.cmd == "run" { return run_command(o, path) }
 	// A program that the interpreter runs has started itself again: these are its arguments.
 	if o.cmd == "test" && interpreted(o) && env("LYCHEE_SELF") != none {
 		job := lyc_job(o, load.TEST)

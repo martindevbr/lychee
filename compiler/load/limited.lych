@@ -17,6 +17,11 @@ fn limited(name str, src str, dev bool) str {
 		if !(dev && f == "bind") { src = replace(src, "__os_${f}(", "__lim_${f}(") }
 	}
 	heads := []
+	// No text is made then: there is no memory for one.
+	if name == "prelude_heap" { heads = ["__eprint(\"out of memory, MB asked for: \")", "__eprint(__lim_out_text())"] }
+	// What was printed so far, for the thread that ends the program when its time is over.
+	if name == "prelude" { heads = ["\t\t__on = 0\n", "\t\t__on = 0\n\t\t__lim_wrote()\n", "\t__on += n\n", "\t__on += n\n\t__lim_wrote()\n"] }
+	if len(heads) > 0 { return _puts(src, heads) }
 	if name == "net_conn" { heads = ["fn __net_open(host str, port int, limit int) !NetConn {\n", "\t__lim_net(host, port)?\n"] }
 	// Also for a connection that is still open from before.
 	if name == "http_client" { heads = ["fn __hc_take(t HttpTarget, key str) !HttpConn {\n", "\t__lim_net(t.host, t.port)?\n"] }

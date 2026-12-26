@@ -11,8 +11,16 @@ import "../tree"
 fn can_command(o Args) int {
 	every := contains(o.rest, "--all")
 	rest := filter(o.rest, w => w != "--all")
-	if len(rest) > 1 {
-		error("can takes one file: lychee can main.lych")
+	commit := ""
+	for i, w in rest {
+		if w == "--since" && i + 1 < len(rest) {
+			commit = rest[i + 1]
+			rest = append(rest[..i], rest[i + 2..]...)
+			break
+		}
+	}
+	if len(rest) > 1 || contains(rest, "--since") {
+		error("can takes one file: lychee can [--since COMMIT] main.lych")
 		return 1
 	}
 	path := ""
@@ -22,19 +30,23 @@ fn can_command(o Args) int {
 			return 1
 		}
 	}
-	job := lyc_job(o, load.CHECK)
-	r := load.load(path, job.mode, std())
+	if commit != "" { return can_since(o, path, commit) }
+	f := can_found(o, path) or return 1
+	print(powers.text(f, every))
+	return 0
+}
+
+// What a program can do, or none after reporting its errors.
+fn can_found(o Args, path str) ?powers.Found {
+	r := load.load(path, lyc_job(o, load.CHECK).mode, std())
 	diags := r.diags
 	if len(diags) == 0 {
 		out := check.check(r.prog)
 		diags = out.diags
-		if len(diags) == 0 {
-			print(powers.text(powers.found(out.prog, load.packages_of(r.prog.files, ""), false, !o.linux), every))
-			return 0
-		}
+		if len(diags) == 0 { return powers.found(out.prog, load.packages_of(r.prog.files, ""), false, !o.linux) }
 	}
 	lyc_report(diags, o.json)
-	return 1
+	return none
 }
 
 fn _can_path(root str, name str) str {
@@ -57,68 +69,6 @@ fn _can_main() !str {
 	}
 	if len(found) != 1 { fail "which program? The project has ${len(found)} files with `main` beside lychee.mod: lychee can FILE" }
 	return found[0]
-}
-
-// ---- limits, in every compilation of a project that sets some ----
-
-// What a program does against the limits of its project; the program itself, to be compiled again with
-// std/limits, when some of them have to be looked at while it runs.
-struct Bounds {
-	diags []syntax.Diag
-	again bool
-}
-
-fn limit_bounds(prog check.Program, typed tree.TProg, limits []load.Limit, mode int) Bounds {
-	tests := mode & 3 == load.TEST
-	f := powers.found(typed, load.packages_of(prog.files, ""), tests, mode & load.LINUX == 0)
-	bad := powers.excess(f, limits, tests)
-	if len(bad) > 0 || mode & 3 == load.CHECK { return Bounds{diags: bad} }
-	if mode & (load.WASM + load.CHIP) != 0 { return Bounds{diags: powers.unseen(f, limits, tests)} }
-	return Bounds{diags: [], again: powers.any_power(f)}
-}
-
-// Puts the limits into a program that has std/limits.
-fn bind_limits(prog check.Program, typed tree.TProg, limits []load.Limit, mode int) {
-	subjects := make([]str, 0)
-	table := ""
-	for l in limits {
-		if l.who != "" && !contains(subjects, l.who) { append(subjects, l.who) }
-	}
-	for l in limits {
-		who := 0
-		for i, s in subjects {
-			if s == l.who { who = min(i, 60) + 1 }
-		}
-		// The tests of a program may do what they like, its packages what is allowed them.
-		if who == 0 && mode & 3 == load.TEST { continue }
-		if l.kind == "nothing" { table += "${who}\tnothing\t*\n" }
-		for t in l.targets { table += "${who}\t${l.kind}\t${t}\n" }
-	}
-	for f in typed.funcs {
-		if f.name == "__lim_table" { constant(f, table) }
-	}
-	bits := make([]int, len(typed.files))
-	used := false
-	for i, p in load.packages_of(prog.files, "") {
-		for k, s in subjects {
-			if s != p { continue }
-			bits[i] = 1 << (min(k, 60) + 1)
-			used = true
-		}
-	}
-	if used { powers.copies(typed, bits) }
-}
-
-// The limits of the project that a program is in, or none after reporting what is wrong with lychee.mod.
-fn limits_for(path str, job LycJob) ?[]load.Limit {
-	place := path
-	if !is_dir(path) { place = paths.dir(path) }
-	p := load.limits_at(place) catch e {
-		lyc_report([load.project_diag(load.find_root(place), e)], job.json)
-		return none
-	}
-	if q := p { return q.manifest.limits }
-	return []
 }
 
 // ---- packages when they are added ----

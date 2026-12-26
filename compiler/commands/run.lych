@@ -139,3 +139,36 @@ fn run_exe(bytes []byte, args []str, linux bool, vars map[str]str, source str, l
 	if exe != kept { delete_file(exe) catch e { } }
 	return code
 }
+
+// Runs what compile made, as run_exe does.
+fn run_bytes(o Args, bytes []byte, args []str, vars map[str]str, source str) int {
+	if !o.wasm { return run_exe(bytes, args, o.linux, vars, source, 0) }
+	return run_wasm(bytes, args) catch e {
+		error(e)
+		return 1
+	}
+}
+
+fn run_command(o Args, path str) int {
+	words := program_args(o.rest)
+	if o.chip { return chip(path, lyc_job(o, load.BUILD), "", words) }
+	if interpreted(o) { return interpret(path, lyc_job(o, load.BUILD), words) }
+	job := lyc_job(o, load.BUILD)
+	job.last = Held{}
+	if bytes := compile(path, job) { exit(run_bytes(o, bytes, words, {}, path)) }
+	return 1
+}
+
+// Takes `--only LIMITS` from before the file: false after saying what is wrong.
+fn run_only(o Args) bool {
+	if len(o.rest) < 3 {
+		error("run --only takes limits and a file: lychee run --only \"read . net api.example.com time 5s\" main.lych")
+		return false
+	}
+	o.only = load.parse_only(o.rest[1]) catch e {
+		error("--only: ${e}")
+		return false
+	}
+	o.rest = o.rest[2..]
+	return true
+}

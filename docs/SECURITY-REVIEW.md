@@ -26,7 +26,8 @@ What they are for and what goes past them: [CAPABILITIES.md](CAPABILITIES.md#wha
 - **Where.** `compiler/load/limited.lych` replaces those calls in the text of the library by those of `std/limits.lych`. Left out are the system layer, the certificates of the system, `/proc/self`, recording, and the folder for uploads. A test holds every `__os_` function that the library uses against the table; a place that has gone from the text is an error of the build.
 - **Paths** are compared after the system resolved them. What cannot be resolved is refused: a link to nothing, on Windows `\\?\`, shares of other machines unless a limit names one (asking for it would already connect), streams (`a:b`), devices (`nul`, `com1`), and names that end in a dot or a space and do not exist yet. Within limits links are neither moved nor copied.
 - **Packages** have a copy of each function that they reach the system through, in which their number stands. Nothing is passed along or kept per thread, so no call can lose it.
-- **Known gaps:** a link changed between the look and the use, hard links, the addresses behind a name, the PATH under which a program is found.
+- **Time and memory** are ended by the system: a timer signal or thread that no code of the program can hold up, and the limit of the process or of its job.
+- **Known gaps:** a link changed between the look and the use, hard links, the addresses behind a name, the PATH under which a program is found, and a program started from another thread than the first, which may go on after `allow time` has ended this one.
 
 ## Raw memory
 

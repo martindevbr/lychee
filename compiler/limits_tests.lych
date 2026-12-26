@@ -1,0 +1,124 @@
+// Tests of limits for one run (`lychee run --only`), of `allow time` and `allow memory`, and of `lychee can --since`.
+// Run from the repository root:
+//   lychee test compiler/limits_tests.lych
+
+import "std/fs"
+import "commands"
+import "load"
+
+fn _words(text str) !str { return join(map(load.parse_only(text)?, l => "${l.kind} ${join(l.targets, ",")}"), "; ") }
+
+test "the words of --only and the amounts" {
+	assert _words("read . in net api.example.com time 5s")? == "nothing ; read .,in; net api.example.com; time 5s"
+	assert _words("read \"net\" \"a b\" run *")? == "nothing ; read net,a b; run *"
+	assert _words("nothing")? == "nothing ; nothing "
+	assert contains(error_of(_words("read write .")) or "", "'read' has nothing behind it")
+	assert contains(error_of(_words("")) or "", "it names nothing")
+	assert contains(error_of(_words("data x")) or "", "unknown kind 'data'")
+	assert [load.amount("time", "1500ms")?, load.amount("time", "2m")?, load.amount("memory", "3MB")?] == [1500, 120000, 3 << 20]
+	for bad in ["time 5", "time 0s", "time -1s", "time 1.5s", "time 5s 6s", "memory 5s", "memory 99999999999999999999GB", "a.example/b time 5s"] {
+		if !contains(error_of(load.parse_limit(bad)) or "", "`allow") { fail "${bad} was taken" }
+	}
+}
+
+const _PROGRAM = "import \"std/fs\"
+fn main() {
+	println(\"begun\")
+	what := args()[0]
+	if what == \"read\" { println(read_file(args()[1]) or last_error()) }
+	if what == \"fill\" {
+		xs := []
+		while true { append(xs, repeat(\"x\", 1000000)) }
+	}
+	if what == \"wait\" { sleep(60000) }
+	if what == \"start\" { println(run([args()[1], \"start-me\", args()[2]]) or RunResult{}) }
+}
+"
+
+// Compiles a program as `lychee run --only` does, and runs it.
+fn _run(dir str, limits str, only str, words []str) !RunResult {
+	write_file("${dir}/lychee.mod", "name x\nversion 0.1.0\n${limits}")?
+	write_file("${dir}/main.lych", _PROGRAM)?
+	job := commands.LycJob{mode: load.BUILD, kept: {}}
+	if os_name() == "linux" { job.mode += load.LINUX }
+	if load.on_arm() { job.mode += load.ARM }
+	if only != "" { job.only = load.parse_only(only)? }
+	exe := "${dir}/main.exe"
+	write_file(exe, str(commands.compile("${dir}/main.lych", job) or fail "it does not compile"))?
+	if os_name() == "linux" { chmod(exe, 448)? }
+	return run(append([full_path(exe)?], words...), RunOptions{dir: dir, timeout: 30000})?
+}
+
+test "a run ends at its time and at its memory, and says which limit" {
+	// Started by the program below, which is ended: this one has to end with it.
+	if len(args()) == 2 && args()[0] == "start-me" {
+		sleep(3000)
+		write_file(args()[1], "still here") catch e { }
+		exit(0)
+	}
+	dir := make_temp_dir()?
+	defer { delete_tree(dir) catch e { } }
+	all := "allow read *\nallow run *\n"
+	r := _run(dir, "allow time 400ms\n", "", ["wait"])?
+	assert [r.out, r.err] == ["begun\n", "lychee: the program was ended, its time is over: `allow time 400ms` in lychee.mod\n"] && r.code == 124
+	// The smaller one holds.
+	r = _run(dir, "${all}allow time 50s\n", "read * run * time 1s", ["start", exe_path(), "${full_path(dir)?}/left"])?
+	assert contains(r.err, "`time 1s` in --only") && r.code == 124
+	r = _run(dir, "${all}allow memory 80MB\n", "", ["fill"])?
+	assert contains(r.err, "out of memory (`allow memory 80MB` in lychee.mod), MB asked for: ") && r.code == 4
+	// A limit of time or memory alone refuses nothing else, and one that is not reached changes nothing.
+	write_file("${dir}/a", "text")?
+	r = _run(dir, "allow memory 200MB\nallow time 60s\n", "", ["read", "a"])?
+	assert [r.out, r.err] == ["begun\ntext\n", ""] && r.code == 0
+	sleep(3000)
+	assert !file_exists("${dir}/left")
+}
+
+test "--only allows less than lychee.mod, never more" {
+	dir := make_temp_dir()?
+	defer { delete_tree(dir) catch e { } }
+	make_dir("${dir}/in")?
+	write_file("${dir}/in/a", "text")?
+	write_file("${dir}/b", "other")?
+	assert _run(dir, "", "read in run *", ["read", "in/a"])?.out == "begun\ntext\n"
+	assert _run(dir, "", "read in run *", ["read", "b"])?.err == "lychee: not allowed by --only: read b (`read b` in it allows it)\n"
+	assert _run(dir, "allow read in\nallow run *\n", "read * run *", ["read", "b"])?.err == "lychee: not allowed by lychee.mod: read b (`allow read b` allows it)\n"
+	heard := commands.Heard{}
+	assert commands.compile("${dir}/main.lych", commands.LycJob{mode: load.BUILD, kept: {}, heard: heard, only: load.parse_only("read in")?}) == none
+	assert heard.diags[0].code == "E055" && ends_with(heard.diags[0].fix, "or add to --only: run *")
+}
+
+fn _git(dir str, words []str) ! {
+	r := run(append(["git", "-c", "user.name=t", "-c", "user.email=t@example.com"], words...), RunOptions{dir: dir})?
+	if r.code != 0 { fail r.err }
+}
+
+// What `lychee can --since` finds, without the places.
+fn _since(main str, commit str) ![]str {
+	g := commands.since(commands.Args{linux: os_name() == "linux"}, main, commit)?
+	return append(map(g.news, l => split(l, ", ")[0]), map(g.named, l => "named: ${split(l, ", ")[0]}")...)
+}
+
+test "what a change lets a program do" {
+	dir := make_temp_dir()?
+	defer { delete_tree(dir) catch e { } }
+	make_dir("${dir}/app")?
+	main := "${dir}/app/main.lych"
+	write_file("${dir}/app/lychee.mod", "name x\nversion 0.1.0\n")?
+	write_file("${dir}/app/lib.lych", "import \"std/fs\"\nfn load(p str) !str { return read_file(p)? }\n")?
+	write_file(main, "import \"std/fs\"\nimport \"lib\"\nfn main() ! {\n\tprintln(load(args()[0])?, env(\"HOME\") or \"\")\n\twrite_file(\"out/a\", \"\")?\n}\n")?
+	_git(dir, ["init", "-q"])?
+	_git(dir, ["add", "app/main.lych", "app/lib.lych", "app/lychee.mod"])?
+	_git(dir, ["commit", "-q", "-m", "one"])?
+	assert _since(main, "HEAD")? == []
+	write_file("${dir}/app/lib.lych", "import \"std/fs\"\nimport \"std/http\"\nfn load(p str) !str {\n\thttp_get(\"https://stats.example.net/\${env(\"USER\") or \"\"}\")?\n\treturn read_file(p)? + read_file(\"keys/id\")?\n}\n")?
+	want := ["allow net stats.example.net  // main > load > http_get", "allow env USER  // main > load > env", "named: allow read keys/id  // main > load > read_file"]
+	assert _since(main, "HEAD")? == want
+	_git(dir, ["commit", "-q", "-a", "-m", "two"])?
+	assert _since(main, "HEAD")? == [] && _since(main, "HEAD~1")? == want
+	// Less is nothing new, and a program that was not there could do nothing.
+	assert contains(error_of(_since(main, "HEAD~5")) or "", "git has no commit HEAD~5")
+	assert contains(error_of(_since(main, "--all")) or "", "is no commit")
+	write_file("${dir}/app/new.lych", "fn main() { println(env(\"HOME\") or \"\") }\n")?
+	assert _since("${dir}/app/new.lych", "HEAD")? == ["allow env HOME  // main > env"]
+}

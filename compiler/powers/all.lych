@@ -62,7 +62,11 @@ fn any_power(f Found) bool {
 // packages what is allowed them.
 fn excess(f Found, limits []load.Limit, tests bool) []syntax.Diag {
 	out := make([]syntax.Diag, 0)
-	if !tests { append(out, beyond("", reaches(f.look, f.roots, 0), limits, f.fold)...) }
+	if !tests {
+		all := reaches(f.look, f.roots, 0)
+		append(out, beyond("", all, limits, f.fold)...)
+		append(out, beyond(load.ONLY, all, limits, f.fold)...)
+	}
 	for i, n in f.names { append(out, beyond(n, reaches(f.look, f.roots, 1 << min(i, 61)), limits, f.fold)...) }
 	return out
 }
@@ -71,15 +75,16 @@ fn excess(f Found, limits []load.Limit, tests bool) []syntax.Diag {
 // an error.
 fn unseen(f Found, limits []load.Limit, tests bool) []syntax.Diag {
 	out := make([]syntax.Diag, 0)
-	for i, n in append([""], f.names...) {
-		if i == 0 && tests { continue }
-		own := filter(limits, l => l.who == n)
+	for i, n in append(["", load.ONLY], f.names...) {
+		if i < 2 && tests { continue }
+		own := filter(limits, l => l.who == n && !load.is_amount(l))
 		bit := 0
-		if i > 0 { bit = 1 << min(i - 1, 61) }
+		if i > 1 { bit = 1 << min(i - 2, 61) }
 		for o in reaches(f.look, f.roots, bit) {
 			if len(own) == 0 || o.kind == CLOCK || o.kind == RANDOM || _allowed(own, o.kind, o.target, f.fold) != LATER { continue }
-			word := KINDS[o.kind]
-			append(out, syntax.Diag{file: o.file, line: tree.pos_line(o.pos), col: tree.pos_col(o.pos), code: "E055", msg: "what ${o.chain} reaches is only known when it runs, and this system does not compare it with the limits then", fix: "name it in the program, or in lychee.mod: allow ${trim("${n} ${word}")} *"})
+			fix := "lychee.mod: allow ${trim("${n} ${KINDS[o.kind]}")} *"
+			if n == load.ONLY { fix = "--only: ${KINDS[o.kind]} *" }
+			append(out, syntax.Diag{file: o.file, line: tree.pos_line(o.pos), col: tree.pos_col(o.pos), code: "E055", msg: "what ${o.chain} reaches is only known when it runs, and this system does not compare it with the limits then", fix: "name it in the program, or in ${fix}"})
 		}
 	}
 	return out

@@ -7,8 +7,13 @@
 // other languages, a program that is started, and somebody who changes a link between the look and the use go past it.
 
 // Each limit as `subject kind target`, tabs between, a line each. Subject 0 is the program, k the k-th
-// package that has limits. The compiler writes it (commands/can.lych).
+// package that has limits, whose path stands behind the kind `name`; -1 what `lychee run --only` allows. The
+// compiler writes it (commands/limits.lych).
 fn __lim_table() str { return "" }
+
+// What is said when the memory or the time is used up, by the compiler too.
+fn __lim_out_text() str { return "out of memory, MB asked for: " }
+fn __lim_over_text() str { return "" }
 
 // The packages, as bits, on whose behalf the library works at this place: the compiler makes a copy of what
 // a package with limits calls, with another number here (compiler/powers/copies.lych).
@@ -25,6 +30,12 @@ struct __Limit {
 global __limits ?[]__Limit
 global __lim_why str
 global __lim_said int
+// The subject that refused.
+global __lim_by int
+// Memory for whoever ends the program: how much the first thread has printed that is not written yet, where that
+// is, and the message with its length. 0 without a limit of time.
+global __lim_clock int
+global __lim_end int
 
 fn __cleanup_limits() {
 	__limits = none
@@ -37,6 +48,7 @@ fn __lim_limits() []__Limit {
 	for line in split(__lim_table(), "\n") {
 		p := split(line, "\t")
 		if len(p) != 3 { continue }
+		if p[1] == "time" || p[1] == "memory" { continue }
 		l := __Limit{who: parse_int(p[0]) or 0, kind: p[1], target: p[2]}
 		if l.target != "*" && (l.kind == "read" || l.kind == "write") { l.real = __lim_real(l.target, true) }
 		append(out, l)
@@ -49,17 +61,20 @@ fn __lim_limits() []__Limit {
 fn __lim(ok fn(__Limit) bool) bool {
 	all := __lim_limits()
 	who := __lim_who()
-	for s in 0..63 {
+	for s in -1..63 {
 		if s > 0 && who >> s == 0 { break }
 		if s > 0 && who >> s & 1 == 0 { continue }
 		limited := false
 		good := false
 		for l in all {
-			if l.who != s { continue }
+			if l.who != s || l.kind == "name" { continue }
 			limited = true
 			if ok(l) { good = true }
 		}
-		if limited && !good { return false }
+		if limited && !good {
+			__lim_by = s
+			return false
+		}
 	}
 	return true
 }
@@ -72,9 +87,16 @@ fn __lim_given(kind int, path str) str {
 	return "?:/not allowed by lychee.mod"
 }
 
-// Notes a refusal for __lim_error, and says it.
-fn __lim_no(kind str, target str) {
-	__lim_why = "not allowed by lychee.mod: ${kind} ${target}"
+// Notes a refusal for __lim_error, and says it, with the line that would allow `add`.
+fn __lim_no(kind str, target str, add str) {
+	if find(add, " ") >= 0 { add = "\"${add}\"" }
+	if __lim_by < 0 { __lim_why = "not allowed by --only: ${kind} ${target} (`${kind} ${add}` in it allows it)" } else {
+		name := ""
+		for l in __lim_limits() {
+			if l.who == __lim_by && l.kind == "name" { name = l.target + " " }
+		}
+		__lim_why = "not allowed by lychee.mod: ${kind} ${target} (`allow ${name}${kind} ${add}` allows it)"
+	}
 	__lim_said += 1
 	// Never so: it keeps __lim_given in the program, whose calls the compiler adds later.
 	if __lim_who() < 0 { __lim_given(0, "") }
@@ -190,7 +212,7 @@ fn __lim_path(kind str, path str, follow bool) bool {
 	if __lim_known(kind, real) { return true }
 	word := kind
 	if kind == "look" { word = "read" }
-	__lim_no(word, path)
+	__lim_no(word, path, path)
 	return false
 }
 
@@ -299,7 +321,7 @@ fn __lim_mkdir_like(from str, to str) bool { return !__lim_there(to) && __lim_pa
 fn __lim_link(path str) bool {
 	__lim_why = ""
 	if __lim(l => l.kind == "write" && l.target == "*") { return true }
-	__lim_no("write", "${path}, which is a link: links are not moved or copied within limits")
+	__lim_no("write", "${path}, which is a link: links are not moved or copied within limits", "*")
 	return false
 }
 
@@ -331,7 +353,7 @@ fn __lim_name(kind str, name str) bool {
 		if fold && kind == "run" && ends_with(want, ".exe") { want = want[..len(want) - 4] }
 		return want == "*" || want == have
 	})
-	if !ok { __lim_no(kind, name) }
+	if !ok { __lim_no(kind, name, name) }
 	return ok
 }
 
@@ -364,7 +386,15 @@ fn __lim_run(argv []str, env []str, o RunOptions, out []byte, err []byte, st []i
 	st[2] = 3
 	if o.output != "" && !__lim_path("write", o.output, true) { return 0 }
 	st[2] = 0
-	return __os_run(argv, env, o, out, err, st)
+	left := __lim_end - __os_ticks()
+	if __lim_end == 0 || (o.timeout > 0 && o.timeout < left) { return __os_run(argv, env, o, out, err, st) }
+	// What it runs ends just before the program does, and nobody is told of that any more.
+	own := o.timeout
+	o.timeout = max(left - 50, 1)
+	code := __os_run(argv, env, o, out, err, st)
+	o.timeout = own
+	if st[2] == 2 { __os_sleep(5000) }
+	return code
 }
 
 fn __lim_spawn(argv []str) int {
@@ -400,8 +430,8 @@ fn __lim_net(host str, port int) ! {
 		return want == "*" || want == name || (starts_with(want, "*.") && ends_with(name, want[1..]) && len(name) >= len(want))
 	})
 	if ok { return }
-	__lim_no("net", "${name}:${port}")
-	fail "${__lim_why} (`allow net ${name}` allows it)"
+	__lim_no("net", "${name}:${port}", name)
+	fail "${__lim_why}"
 }
 
 fn __lim_bind(s int, addr []byte) bool {
@@ -411,4 +441,32 @@ fn __lim_bind(s int, addr []byte) bool {
 
 fn __lim_use(name str) ! {
 	if !__lim_name("device", name) { fail "${__lim_why}" }
+}
+
+// ---- time and memory ----
+
+// Before anything else in the program.
+fn __lim_start() {
+	for line in split(__lim_table(), "\n") {
+		p := split(line, "\t")
+		if len(p) != 3 || (p[1] != "time" && p[1] != "memory") { continue }
+		n := parse_int(p[2]) or 0
+		if p[1] == "memory" {
+			__os_most_memory(n)
+			continue
+		}
+		text := __lim_over_text()
+		__lim_clock = __chunk(32)
+		__st(__lim_clock + 16, __buf(__addr(text)))
+		__st(__lim_clock + 24, len(text))
+		__lim_end = __os_ticks() + n
+		__os_most_time(__lim_clock, n)
+	}
+}
+
+// After each change of what this thread has printed and not written.
+fn __lim_wrote() {
+	if __lim_clock == 0 { return }
+	__st(__lim_clock + 8, __ob)
+	__st(__lim_clock, __on)
 }

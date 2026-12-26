@@ -240,6 +240,7 @@ fn entered(mode int, entry str) str {
 	head := "__os_guard(true)\n"
 	if mode & PROFILE != 0 { entry = replace(entry, head, "${head}\t__profile_start()\n") }
 	if mode & CLIB != 0 { entry = replace(entry, head, "${head}\t__clib_start()\n") }
+	if mode & LIMIT != 0 { entry = replace(entry, head, "${head}\t__lim_start()\n") }
 	if mode & RECORD != 0 { return replace(entry, head, "${head}\t__rec_start()\n") }
 	return entry
 }

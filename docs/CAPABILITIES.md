@@ -40,6 +40,19 @@ What cannot be followed is `*`, never nothing: a value from a channel, a map or 
 
 Two things are not among the lines: files that `embed` puts into the program when it is compiled (a package can only take its own), and the hosts that a provider of std/oauth names in its own document, which `lychee can` cannot know and limits compare when they are called. What the library needs for itself is not listed either: the certificates and time zones of the system, `LYCHEE_HOST` and its like, directories of `make_temp_dir`, the folder where std/http keeps an upload.
 
+### What a change adds: `--since`
+
+```
+$ lychee can --since HEAD
+allow net stats.example.net  // main > say > http_post, lib.lych:5
+allow env USERNAME  // main > say > env, lib.lych:5
+// named only now, `read *` was there: allow read keys/id  // main > load > read_file, lib.lych:3
+```
+
+The program as it lies here, with what is not committed yet, against the same file at a commit, a tag or a branch: one line for each thing that it could not do then, for the program and for each package. The exit code is 1 when there is such a line, 0 when there is none, and 2 when it cannot be told: one of the two does not compile, or git has no such commit (a CI job needs more than the last one: `fetch-depth: 0`). The line behind `//` is no new power, since `*` was there before, and does not count for the exit code; it is worth a look all the same.
+
+The old files go into a temporary directory; the repository and its index stay as they are. Packages that the old `lychee.lock` pins and that are not here are downloaded and compared with their hash. A file that was not there could do nothing, so all it can do is new.
+
 ## `allow` in lychee.mod: what it may do
 
 ```
@@ -61,12 +74,35 @@ One `allow` line for the program limits the program: all that has no line is ref
   main.lych:14:2 E055 the program may not write log.txt: main > note > append_file | fix: leave the call out, or add to lychee.mod: allow write log.txt
   ```
 
-- **While it runs**, every path, host, port, program and variable is compared where the library calls the system. What is refused fails like any error of a file or a connection, and is told on standard error, the first 20 times: `lychee: not allowed by lychee.mod: read ../secrets`. Paths are compared as the system resolves them, with links and `..` followed; a host is compared again after a redirect, and for a connection that is still open from before.
+- **While it runs**, every path, host, port, program and variable is compared where the library calls the system. What is refused fails like any error of a file or a connection, and is told on standard error, the first 20 times: ``lychee: not allowed by lychee.mod: read ../secrets (`allow read ../secrets` allows it)``. Paths are compared as the system resolves them, with links and `..` followed; a host is compared again after a redirect, and for a connection that is still open from before.
 - **A package** answers for what its functions do, also when they do it through the library or another package. A function that the program gives to it, as in `sort_by(xs, f)`, works for the program. So a package that may do `nothing` can still be given a file that the program opened. A path that a package puts into a field which others open for it, `Response.file` or `RunOptions.output`, is compared with the limits of the package there.
 - **Tests** of the program may do what they like; the limits of packages hold in them.
 - **On WebAssembly and on chips** nothing is compared while a program runs, so there a target that is only known then is an error at once, unless a line allows `*`.
 
 A program without `allow` lines pays nothing: it is the same file, byte for byte. With limits it has about 18 KB more, and opening a file asks the system for its full path first (on Windows reading a small one takes about 0.18 ms in place of 0.13 ms).
+
+### Time and memory
+
+```
+allow time 60s
+allow memory 500MB
+```
+
+`ms`, `s`, `m`, `h` and `KB`, `MB`, `GB` (1024 KB) are the units. These two are for the whole program, never for a package, and alone they refuse nothing else. When the time is over the program is ended, with what it runs from its first thread; what that thread has printed is written first. The exit code is 124:
+
+```
+lychee: the program was ended, its time is over: `allow time 60s` in lychee.mod
+```
+
+When memory is used up, the program ends as it does when the machine has no more, with exit code 4 and `` out of memory (`allow memory 500MB` in lychee.mod), MB asked for: 0000064 ``. On Windows the limit is for the program and all that it starts together, on Linux for each process, where the stack of each thread counts with 8 MB. Tests, libraries, WebAssembly and chips have neither limit; a build for these says so.
+
+## `lychee run --only`: limits for one run
+
+```
+$ lychee run --only "read . net api.example.com time 5s" report.lych
+```
+
+The same words, nothing written anywhere, for a program that somebody else or a model has just made. Each kind begins anew, several targets may follow, and what is not named is refused: `--only nothing` lets it compute and print. It comes on top of `lychee.mod` and can only take away. Known excess is E055 before the program starts; the rest is refused while it runs: ``lychee: not allowed by --only: read ../a (`read ../a` in it allows it)``.
 
 ## `lychee.lock`
 
