@@ -66,13 +66,36 @@ fn mode() int {
 // is read with them, and at once when it was so before.
 fn check(path str, text str, open map[str]str, parses map[str]load.Parse, std_dir str, package bool) Check {
 	a := check_as(path, text, open, parses, std_dir, package)
-	if !package && load.needs_package(path, a.prog, map(a.diags, d => d.d)) { return check_as(path, text, open, parses, std_dir, true) }
+	if !package && !_of_library(path, text) && load.needs_package(path, a.prog, map(a.diags, d => d.d)) { return check_as(path, text, open, parses, std_dir, true) }
 	return a
+}
+
+// Whether a document is a file of the standard library, by its place and its first line. All of std/ is no
+// package, and such a file imports parts of modules, for which the prepared library does not stand.
+fn _of_library(path str, text str) bool {
+	parts := split(replace(path, "\\", "/"), "/")
+	n := len(parts)
+	if n < 2 || parts[n - 2] != "std" || !ends_with(path, ".lych") { return false }
+	src := load.std_source(parts[n - 1][..len(parts[n - 1]) - 5])
+	return src != "" && split(src, "\n")[0] == trim(split(text, "\n")[0])
+}
+
+// Drops the parses of the program's files that none of the checks has loaded: a document was closed.
+fn let_go(parses map[str]load.Parse, checks []Check) {
+	used := {}
+	for a in checks {
+		for f in a.prog.files { used[f] = true }
+	}
+	for name in keys(parses) {
+		if !parses[name].std && !has(used, name) { delete(parses, name) }
+	}
 }
 
 fn check_as(path str, text str, open map[str]str, parses map[str]load.Parse, std_dir str, package bool) Check {
 	ide := load.Ide{open: open, texts: [], parses: parses}
-	l := load.start_with(std_dir, mode(), ide, {})
+	m := mode()
+	if _of_library(path, text) { m += load.RAW }
+	l := load.start_with(std_dir, m, ide, {})
 	l.main_dir = paths.dir(path)
 	l.user_ids[load.ld_key(path)] = load.MAIN_FILE
 	load.ld_add(l, replace(path, "\\", "/"), text, false, paths.dir(path))

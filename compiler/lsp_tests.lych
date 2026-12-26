@@ -166,3 +166,28 @@ test "the main file follows the files of the core library" {
 	assert len(load.ld_base(load.of(0))) == load.MAIN_FILE
 	assert len(load.ld_base(load.of(load.LINUX))) == load.MAIN_FILE
 }
+
+test "a closed document leaves no parse behind" {
+	parses := make(map[str]load.Parse)
+	path := "tests/packages/shop/stock/item.lych"
+	a := server.check(path, read_file(path)?, {}, parses, "", true)
+	b := server.check("t.lych", "import \"tests/packages/shop/stock\"\nfn main() {}\n", {}, parses, "", false)
+	c := server.check("u.lych", "import \"std/json\"\nfn main() {}\n", {}, parses, "", false)
+	own := fn() []str { return filter(keys(parses), k => !parses[k].std) }
+	all_names := len(own())
+	server.let_go(parses, [b, c])
+	assert len(own()) < all_names && has(parses, "t.lych") && has(parses, path)
+	server.let_go(parses, [c])
+	assert own() == ["u.lych"] && has(parses, "std/json")
+	assert a.package
+}
+
+test "a file of the library is no part of a package" {
+	path := "std/json_text.lych"
+	src := read_file(path)?
+	a := server.check(path, src, {}, make(map[str]load.Parse), "", false)
+	assert !a.package && len(a.prog.files) < 60 && !contains(_errors(a), "E015")
+	// Only the real ones: another text at such a place is the program's own.
+	b := server.check("tests/std/json_text.lych", "fn main() {}\n", {}, make(map[str]load.Parse), "", false)
+	assert _errors(b) == ""
+}
