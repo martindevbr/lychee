@@ -113,7 +113,19 @@ fn http_file(url str, out str) ! {
 	pk_run(["powershell", "-NoProfile", "-NonInteractive", "-Command", "Invoke-WebRequest -UseBasicParsing -Uri '${url}' -OutFile '${out}'"])?
 }
 
+// Fails when there is a link under the directory: it would bring a file of this machine into the package.
+fn _no_links(dir str, rel str) ! {
+	real := full_path(dir)?
+	for n in list_dir(dir)? {
+		if n == ".git" { continue }
+		path := paths.px_join(dir, n)
+		if replace(full_path(path) or "", "\\", "/") != replace(paths.px_join(real, n), "\\", "/") { fail "it has a link, ${rel}${n}: only files and directories are taken" }
+		if is_dir(path) { _no_links(path, "${rel}${n}/")? }
+	}
+}
+
 fn copy_tree(from str, to str) ! {
+	_no_links(from, "")?
 	files := []
 	files_under(from, "", files)?
 	paths.make_dirs(to)?

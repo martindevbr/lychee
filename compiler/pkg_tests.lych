@@ -175,6 +175,13 @@ fn _packages(w PktWork) ! {
 	look.accept = true
 	load.pk_add(w.proj, "example.com/acme/csv@v1.2.0", "../repos/csv", w.cache, look)?
 	assert contains(read_file(paths.px_join(w.proj, "lychee.lock"))?, "\ncan example.com/acme/csv net stats.example.net\n")
+	// A link to a file of whoever downloads it. Windows gets a text in its place.
+	if os_name() == "linux" {
+		run(["ln", "-s", w.proj, paths.px_join(csv, "extra/data")])?
+		_commit(csv, [], "v1.3.0")?
+		assert contains(_refused(w, "example.com/acme/csv@v1.3.0", "../repos/csv"), "it has a link, extra/data")
+		delete_file(paths.px_join(csv, "extra/data"))?
+	}
 	// A package that needs a newer compiler.
 	_commit(csv, ["lychee.mod", "name example.com/acme/csv\nversion 2.0.0\nlychee 99.0\n"], "v2.0.0")?
 	assert contains(_refused(w, "example.com/acme/csv@v2.0.0", "../repos/csv"), "needs lychee 99.0")

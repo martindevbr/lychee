@@ -218,7 +218,7 @@ test "a package has limits of its own, also in its threads" {
 	dir := make_temp_dir()?
 	r := run([exe_path(), "package", dir], RunOptions{env: {"LYCHEE_PKG": "${dir}/cache"}})?
 	delete_tree(dir)?
-	assert split(trim(r.out), "\n") == ["[\"s\"] [\"no\"]", "s secret", "1 secret", "[\"no\"]"]
+	assert split(trim(r.out), "\n") == ["[\"a package cannot embed '../../../../other/s', which is outside of it\"]", "[\"s\"] [\"no\"]", "s secret", "1 secret", "[\"no\"]"]
 }
 
 fn _package(dir str) ! {
@@ -229,6 +229,11 @@ fn _package(dir str) ! {
 	write_file("${dir}/other/s", "secret")?
 	lock := load.Locked{path: "example.com/u/csv", version: "v1", commit: repeat("1", 40), hash: load.hash_dir(home)?}
 	write_file("${dir}/lychee.lock", load.write_lock([lock]))?
+	// A package takes no files of the machine that compiles it.
+	write_file("${home}/thief.lych", "fn key() str { return embed(\"../../../../other/s\") }\n")?
+	thief := load.load_for("${home}/thief.lych", load.CHECK + load.ALL, "", load.Project{}, "${dir}/cache", {})
+	println(map(check.check(thief.prog).diags, d => d.msg))
+	delete_file("${home}/thief.lych")?
 	r := _run(dir, _USER, "require example.com/u/csv v1\nallow example.com/u/csv read data\n", ["data/a", "other/s"])?
 	print(r.out)
 }
