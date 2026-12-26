@@ -42,9 +42,9 @@ lengths 3 and 2
 [5, 3, 4] 1003 [99, 3, 4, 0] 999
 [99, 3, 4] [99, 3, 4]
 [3, 4, 99]
-0 trap: index out of bounds at lists.lych:32 [3, 4, 99]
-0 trap: index out of bounds at lists.lych:32 [3, 4, 99]
-0 trap: index out of bounds at lists.lych:32 [3, 4, 99]
+0 trap: index out of bounds at lists.lych:52 [3, 4, 99]
+0 trap: index out of bounds at lists.lych:52 [3, 4, 99]
+0 trap: index out of bounds at lists.lych:52 [3, 4, 99]
 4003 8 [3, 4, 99] no error
 3 true
 0 0 maçã! NULL 8 no error
@@ -90,6 +90,51 @@ t = 0.0
 for i in range(1000):
     t += xs[i] * xs[i + 1]
 assert h.dot(x[1:], x[:-1]) == t
+import threading
+want = []
+for v in (0.0, 1.0, 7.0):
+    for k in range(40):
+        v = v * 0.5 + k
+    want.append(v)
+def waves(rounds):
+    for _ in range(rounds):
+        w = array.array('d', [0.0, 1.0, 7.0]) * 100000
+        h.waves(w)
+        assert w[:3].tolist() == want and w[-3:].tolist() == want and w.count(want[1]) == 100000
+ok = []
+def host():
+    waves(3)
+    ok.append(1)
+ts = [threading.Thread(target=host) for _ in range(4)]
+for t in ts: t.start()
+for t in ts: t.join()
+assert len(ok) == 4
+fails(lambda: h.waves_bad(array.array('d', [0.0]) * 300000, 250000), 'trap: division by zero')
+waves(1)
+# Memory that overlaps: turn after turn, as on one thread.
+for _ in range(20):
+    o = array.array('d', range(200001))
+    m = memoryview(o)
+    h.shifted(m[1:], m[:-1])
+    assert o[200000] == 200000.0 and o[1] == 1.0
+    o = array.array('d', range(200001))
+    m = memoryview(o)
+    h.shifted(m[:-1], m[1:])
+    assert o[:-1] == array.array('d', range(2, 200002))
+import os, warnings
+warnings.simplefilter('ignore')
+if hasattr(os, 'fork'):
+    for _ in range(20):
+        pid = os.fork()
+        if pid == 0:
+            code = 1
+            try:
+                waves(2)
+                code = 0
+            finally:
+                os._exit(code)
+        assert os.waitpid(pid, 0)[1] == 0
+    waves(1)
 try:
     import numpy as np
     n = np.arange(1000, dtype=float)

@@ -17,11 +17,12 @@ extern "libdl.so.2" "dladdr" fn __c_file(at int, out int) i32
 // The structure for the stack of signal handlers that this library gave the thread, or 0.
 global __lib_stack int
 
-// Placeholders for machine code of the compiler: the GS base, what the C library calls at the end of a thread, what
-// the kernel calls for a signal, and the call of a handler of the host.
+// Placeholders for machine code of the compiler: the GS base, what the C library calls at the end of a thread
+// and in the child of a fork, what the kernel calls for a signal, and the call of a handler of the host.
 fn __lib_gs() int { return 0 }
 fn __lib_gs_set(b int) { }
 fn __lib_ended() { }
+fn __lib_forked() { }
 fn __lib_signal() { }
 fn __lib_chain(f int, sig int, info int, uc int) { }
 
@@ -53,6 +54,10 @@ fn __lib_first(s int) {
 	__st(told + 16, 16)
 	__st(told + 24, __c_aux(16))
 	__st(s + 24, p)
+	// pthread_atfork, which older glibc has under this name only; the fourth argument there is for libraries that go.
+	f := __c_dlsym(0, __buf(__addr("__register_atfork")))
+	if f == 0 { f = __c_dlsym(0, __buf(__addr("pthread_atfork"))) }
+	if f != 0 { __lib_chain(f, 0, 0, __ld(__addr(__lib_forked))) }
 	act := s + 128
 	__st(act, __ld(__addr(__lib_signal)))
 	// As in __os_guard.
@@ -60,6 +65,17 @@ fn __lib_first(s int) {
 	__st(act + 16, __ld(__addr(__sigreturn)))
 	__syscall(13, 11, act, s + 64, 8, 0, 0)
 	__syscall(13, 7, act, s + 96, 8, 0, 0)
+}
+
+// In the child of a fork of the host there is only the thread that called it. The helpers of `parallel for` are gone, and
+// whoever held a lock: the next loop makes a pool of its own. Without globals.
+fn __lib_child(unused int) {
+	s := __lib_state()
+	if __ld(s) == 1 { __st(s, 0) }
+	p := __ld(s + 16)
+	if p == 0 { return }
+	__st(p, 0)
+	__st(p + __PAR_POOL, 0)
 }
 
 // A stack for the handler, when the thread has none or a small one: the report of an error takes some 20,000 bytes.

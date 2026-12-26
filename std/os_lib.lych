@@ -81,11 +81,13 @@ fn __lib_given(at int, k int) {
 	__lib_say(0)
 	before := __lib_late
 	lent := __lib_lent
+	alone := __par_in
 	__lib_late = 0
 	__lib_depth += 1
 	__st(at + 8, 0)
 	__lib_try(at, k)
 	__lib_back(lent)
+	__par_in = alone
 	__lib_depth -= 1
 	late := __lib_late
 	__lib_late = before
@@ -177,10 +179,20 @@ fn __lib_bytes(p int, n int, name str) ![]byte {
 // ---- lists of numbers ----
 //
 // They go in without a copy: for the time of the call the elements of the list are the memory of the caller, who sees
-// what the function changes there. The list holds one count of its own, so it lives until __lib_back. Its first
-// words, which are for elements, are free meanwhile: +24 the list lent before it   +32 the memory of the caller.
+// what the function changes there. The list holds one count of its own, so it lives until __lib_back. It is
+// made for three elements, and these words are free meanwhile: +24 the list lent before it   +32 the memory of the caller
+// +40 how many there are.
 
 fn __lib_lend(xs int, p int, n int) {
+	// Two lists of ours never have elements in common, and `parallel for` relies on that. When these do, the loops of
+	// this call run on this thread alone, as inside of another such loop.
+	at := __lib_lent
+	while at != 0 {
+		q := __ld(at + 32)
+		if p < q + __ld(at + 40) * 8 && q < p + n * 8 { __par_in = 1 }
+		at = __ld(at + 24)
+	}
+	__st(xs + 40, n)
 	__inc(xs)
 	__st(xs + 24, __lib_lent)
 	__st(xs + 32, p)
@@ -225,14 +237,16 @@ fn __lib_there(p int, n int, name str) !int {
 }
 
 fn __lib_ints(p int, n int, name str) ![]int {
-	out := make([]int, 0)
-	if __lib_there(p, n, name)? != 0 && n > 0 { __lib_lend(__addr(out), p, n) }
+	if __lib_there(p, n, name)? == 0 || n == 0 { return [] }
+	out := make([]int, 3)
+	__lib_lend(__addr(out), p, n)
 	return out
 }
 
 fn __lib_floats(p int, n int, name str) ![]float {
-	out := make([]float, 0)
-	if __lib_there(p, n, name)? != 0 && n > 0 { __lib_lend(__addr(out), p, n) }
+	if __lib_there(p, n, name)? == 0 || n == 0 { return [] }
+	out := make([]float, 3)
+	__lib_lend(__addr(out), p, n)
 	return out
 }
 
