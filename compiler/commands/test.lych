@@ -28,7 +28,7 @@ fn test_file(o Args, path str, job LycJob, cover str) int {
 		if env("LYCHEE_HOST") == none { vars["LYCHEE_HOST"] = "127.0.0.1" }
 		if cover != "" { vars["LYCHEE_COVER"] = cover }
 		note := paths.temp_name("lychee-test")
-		if !o.wasm && (!o.linux || os_name() == "linux") { vars["LYCHEE_TEST_NOTE"] = note }
+		if !o.wasm && o.linux == (os_name() != "windows") { vars["LYCHEE_TEST_NOTE"] = note }
 		code := run_bytes(o, bytes, [], vars, "")
 		name := split(read_file(note) or "", "\n")[0]
 		delete_file(note) catch e { }

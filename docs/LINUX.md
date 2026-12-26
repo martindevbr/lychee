@@ -75,7 +75,7 @@ The output of `build --target linux` has no extension, so the `*.exe` line of `.
 
 ## Known limits
 
-- No macOS.
+- Another system: macOS has [a page of its own](MACOS.md).
 - `lychee build --lib --target linux x.lych` makes a shared library ([REFERENCE.md](REFERENCE.md#libraries-for-other-languages)).
 - Programs that call C libraries, and libraries made by `build --lib`, run as the same files with musl (Alpine 3.12 and 3.20) and with glibc from 2.28 (Debian 10 to 13, Ubuntu 20.04, Fedora), also as an ordinary user without rights and where `clone3`, `rseq`, `membarrier`, `getrandom` and others are refused: `.github/workflows/c-libraries.yml` tries it. Programs for ARM64 that call C libraries ran there on a real processor, with Alpine 3.20, Debian 10, 12 and 13 and Ubuntu 24.04.
 - Ctrl+C and SIGTERM end the program without flushing buffered output, unless it has called `stopping()`, which `http_serve` does. Output to a terminal is flushed at every line, so this matters only for redirected output.

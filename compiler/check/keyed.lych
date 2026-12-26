@@ -65,10 +65,7 @@ fn _key_find(k Keyed, e tree.TE) {
 
 // ---- loops ----
 
-fn _key_data(words tree.TE, at tree.TE, bytes int, pos int) tree.TE {
-	first := te_call("__ld", [te_at(tree.TeBinary("+", te_call("__addr", [words], tree.TY_INT, pos), te_int(16, pos)), tree.TY_INT, pos)], tree.TY_INT, pos)
-	return te_at(tree.TeBinary("+", first, te_at(tree.TeBinary("*", at, te_int(bytes, pos)), tree.TY_INT, pos)), tree.TY_INT, pos)
-}
+fn _key_address(words tree.TE, pos int) tree.TE { return te_call("__addr", [words], tree.TY_INT, pos) }
 
 // `for k in m`: over a copy of the words, with the key made in each turn. Keys with texts are made before.
 fn _key_loop(k Keyed, s tree.TS) {
@@ -85,12 +82,12 @@ fn _key_loop(k Keyed, s tree.TS) {
 					at := _key_new_slot(k, tree.TY_INT)
 					end := _key_new_slot(k, tree.TY_INT)
 					list := te_at(tree.TeLocal(words), k.f.slot_types[words], s.pos)
-					from := _key_data(list, te_at(tree.TeLocal(at), tree.TY_INT, s.pos), 8 * w, s.pos)
+					from := te_call("__key_at", [_key_address(list, s.pos), te_at(tree.TeLocal(at), tree.TY_INT, s.pos), te_int(w, s.pos)], tree.TY_INT, s.pos)
 					turn := [tree.TS{k: tree.TsLet(name, _key_made(k, t, from, s.pos), slots[1]), pos: s.pos}]
-					if len(body) > 0 { _key_near(body[0], slots[1], te_at(tree.TeLocal(at), tree.TY_INT, s.pos)) }
+					if len(body) > 0 { _key_near(body[0], slots[1], te_at(tree.TeLocal(at), tree.TY_INT, s.pos), _key_address(list, s.pos)) }
 					if index != "" { append(turn, tree.TS{k: tree.TsLet(index, te_at(tree.TeLocal(at), tree.TY_INT, s.pos), slots[0]), pos: s.pos}) }
 					append(turn, body...)
-					many := te_at(tree.TeBinary("/", te_at(tree.TeLen(list), tree.TY_INT, s.pos), te_int(w, s.pos)), tree.TY_INT, s.pos)
+					many := te_call("__key_many", [_key_address(list, s.pos), te_int(w, s.pos)], tree.TY_INT, s.pos)
 					s.k = tree.TsIf(te_at(tree.TeBool(true), tree.TY_BOOL, s.pos), [
 						tree.TS{k: tree.TsLet("", te_call("__key_words", args, list.ty, s.pos), words), pos: s.pos},
 						tree.TS{k: tree.TsForRange("", at, te_int(0, s.pos), many, end, turn), pos: s.pos}], [])
@@ -103,12 +100,12 @@ fn _key_loop(k Keyed, s tree.TS) {
 }
 
 // `v` in `for k, v in m`, the first statement of a turn: looks at entry `at` first.
-fn _key_near(s tree.TS, key int, at tree.TE) {
+fn _key_near(s tree.TS, key int, at tree.TE, words tree.TE) {
 	match s.k {
 		TsLet(_, e, _) {
 			match e.k {
 				TeCall(n, args) {
-					if n == "__map_get" && tree.local(args[1]) == key { e.k = tree.TeCall("__map_near", append(args[..], at)) }
+					if n == "__map_get" && tree.local(args[1]) == key { e.k = tree.TeCall("__map_near", append(args[..], at, words)) }
 				}
 				else { }
 			}

@@ -129,16 +129,16 @@ fn split(s str, sep str) []str {
 	m := len(sep)
 	if m == 0 { return append(out, s) }
 	n := len(s)
-	start := 0
 	if m == 1 {
-		start = __split_byte(out, __buf(__addr(s)), n, sep[0])
-	} else {
-		while true {
-			i := find_from(s, sep, start)
-			if i < 0 { break }
-			append(out, __substr(s, start, i, ""))
-			start = i + m
-		}
+		__split_byte(out, __buf(__addr(s)), n, sep[0])
+		return out
+	}
+	start := 0
+	while true {
+		i := find_from(s, sep, start)
+		if i < 0 { break }
+		append(out, __substr(s, start, i, ""))
+		start = i + m
 	}
 	return append(out, __substr(s, start, n, ""))
 }
@@ -238,21 +238,24 @@ fn __zeros(x int) int {
 	return ((((x & 9187201950435737471) + 9187201950435737471) | x) ^ -1) & -9187201950435737472
 }
 
-// The pieces of the text of n bytes at p that end at the byte c. The answer is where the last
-// piece, which has no such byte after it, starts. A word is searched once for all the places in
-// it, first to count them: the list gets its size at once.
-fn __split_byte(out []str, p int, n int, c int) int {
+// Puts the pieces of the text of n bytes at p, between which the byte c stands, into the empty list out. A word is
+// searched once for all the places in it. In a long text they are counted before, so that the list gets its size at
+// once; the few of a short one mostly have room in it as it is.
+fn __split_byte(out []str, p int, n int, c int) {
 	pat := c * 72340172838076673
 	whole := n & -8
 	// The bytes after the last whole word, and c nowhere behind them.
 	rest := 0
 	if whole < n { rest = __zeros(__tail(p + whole, n - whole) ^ pat) & ((1 << ((n - whole) * 8)) - 1) }
-	k := __count_byte(p, n, c)
-	if k == 0 { return 0 }
 	list := __addr(out)
-	// And the last piece.
-	if k >= __ld(list + 8) { __grow(list, 8, k + 1) }
+	__settid(list, 1)
+	if n > 64 {
+		k := __count_byte(p, n, c)
+		if k >= __ld(list + 8) { __grow(list, 8, k + 1) }
+	}
+	room := __ld(list + 8)
 	to := __ld(list + 16)
+	k := 0
 	start := 0
 	i := 0
 	while i < n {
@@ -260,16 +263,22 @@ fn __split_byte(out []str, p int, n int, c int) int {
 		if i < whole { hit = __zeros(__ld(p + i) ^ pat) }
 		while hit != 0 {
 			at := i + __first_byte(hit)
-			__st(to, __part(p, n, start, at - start))
-			to += 8
+			// With room for the last piece too.
+			if k + 1 >= room {
+				__st(list, k)
+				__grow(list, 8, 2 * room)
+				room = __ld(list + 8)
+				to = __ld(list + 16)
+			}
+			__st(to + k * 8, __part(p, n, start, at - start))
+			k += 1
 			start = at + 1
 			hit = hit & (hit - 1)
 		}
 		i += 8
 	}
-	__st(list, k)
-	__settid(list, 1)
-	return start
+	__st(to + k * 8, __part(p, n, start, n - start))
+	__st(list, k + 1)
 }
 
 // The text of each element with sep between them. The elements may be of any type.
@@ -332,7 +341,9 @@ fn trim(s str) str {
 	while a < b && __is_space(__ldb(p + a)) { a += 1 }
 	while b > a && __is_space(__ldb(p + b - 1)) { b -= 1 }
 	if b - a == len(s) { return s }
-	return s[a..b]
+	// The end of a long text may share its bytes.
+	if b - a >= 256 { return s[a..b] }
+	return __take_str(__part(p, len(s), a, b - a))
 }
 
 // The text without the spaces, tabs and line breaks at its start.
@@ -498,6 +509,17 @@ fn parse_int(s str) !int {
 	if i == n { fail "not a number: '${s}'" }
 	// Built as a negative number, which reaches the smallest int too.
 	v := 0
+	// Up to 18 digits are always in range.
+	if n - i <= 18 {
+		while i < n {
+			c := int(s[i]) - 48
+			if c < 0 || c > 9 { fail "not a number: '${s}'" }
+			v = __wsub(v * 10, c)
+			i += 1
+		}
+		if neg { return v }
+		return 0 - v
+	}
 	while i < n {
 		c := s[i]
 		if c < 48 || c > 57 { fail "not a number: '${s}'" }

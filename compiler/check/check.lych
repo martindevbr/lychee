@@ -278,9 +278,33 @@ fn program(c Ck, prog Program) CheckOut {
 			}
 			c.redirect_pos = -1
 			if c.recording { note_func(c, i) }
+			if data := prog.ready {
+				if f.ready > 0 {
+					c.file = f.file
+					c.depth = 0
+					tf := unchecked(f, f.name, fptys[i], frets[i])
+					ready_body(c, data, f, tf, fptys[i], r)
+					bodies[i] = tf
+					continue
+				}
+			}
+			before := []
+			if n := prog.notes {
+				before = rw_marks(c)
+				n.instances = []
+				c.tt.asking = true
+				c.tt.asked = []
+			}
 			tf := ck_body(c, prog, f, f.name, fptys[i], frets[i], {}, {}, 0, show(c, frets[i]))
+			if n := prog.notes {
+				c.tt.asking = false
+				if prog.trusted[f.file] { rw_note(c, r, n, i, tf, before) }
+			}
 			bodies[i] = tf
 			tree.walk(r, tf.body, (x, s) => { }, reach_expr)
+		} else if prog.notes != none {
+			// Only the bodies of plain functions are wanted.
+			return CheckOut{prog: out, diags: c.diags, by: c}
 		} else if lifted < len(c.new_funcs) {
 			tree.walk(r, c.new_funcs[lifted].body, (x, s) => { }, reach_expr)
 			lifted += 1
@@ -299,7 +323,7 @@ fn program(c Ck, prog Program) CheckOut {
 			append(r.todo, left...)
 			left = []
 		} else if !c.recording && !prog.errors_only && len(c.diags) == 0 && key_functions(c) {
-			for n in ["__key_words", "__key_tag"] { reach(r, r.index[n]) }
+			for n in ["__key_words", "__key_tag", "__key_many", "__key_at", "__key_val"] { reach(r, r.index[n]) }
 		} else {
 			break
 		}
@@ -336,9 +360,18 @@ fn reach(r Reach, i int) {
 fn reach_expr(r Reach, e tree.TE) {
 	n := tree.named(e)
 	if n != "" { reach(r, r.index[n] or -1) }
-	if n == "__putr" { reach(r, r.index["__putm"] or -1) }
+	for name in brings(n) { reach(r, r.index[name] or -1) }
+}
+
+// What lowering may call where a program calls `n`: whoever asks what a body needs, the bodies of the library that are
+// made ahead (check/ready_write.lych) too, asks here.
+fn brings(n str) []str {
+	if n == "__putr" { return ["__putm"] }
+	// A loop over a map (lower/walk.lych).
+	if n == "__map_keys" || n == "__key_words" { return ["__map_walk", "__map_val_in"] }
 	// A join whose first part gets longer (lower/onto.lych).
-	if n == "__concat" || n == "__cat3" || n == "__cat7" { reach(r, r.index["__onto"] or -1) }
+	if n == "__concat" || n == "__cat3" || n == "__cat7" { return ["__onto", "__onto1", "__onto_chr"] }
+	return []
 }
 
 // Parses the body of a function of the library that was left unread.
@@ -409,11 +442,28 @@ fn find_nevers(c Ck, funcs []PFunc) {
 	}
 }
 
+// Whether a function gives the answer to a request in a program with a database. Asking puts the type into the table,
+// and what is in it decides about the numbers of the others: so ready_body asks as well, and rw_note is not told, for
+// it depends on the program.
+fn answers(c Ck, ret int) bool {
+	if !has(c.structs, "Db") { return false }
+	asking := c.tt.asking
+	c.tt.asking = false
+	at := tree.tt_named(c.tt, "Response")
+	c.tt.asking = asking
+	return ret == at
+}
+
+// A function whose body is still to come.
+fn unchecked(f PFunc, name str, ptys []int, ret int) tree.TFunc {
+	return tree.TFunc{name: name, params: f.params, ptys: ptys, ret: ret, fallible: f.fallible, body: [], file: f.file, pos: f.pos, is_test: f.is_test, test_name: f.test_name, is_ext: f.is_ext, dll: f.dll, sym: f.sym, nslots: len(f.params), slot_types: ptys, assigned: []}
+}
+
 // Checks the body of a function: a plain one, or an instance of a generic one with its type
 // arguments and the parameters bound to a known function.
 fn ck_body(c Ck, prog Program, f PFunc, name str, ptys []int, ret int, tenv map[str]int, known map[int]str, depth int, ret_text str) tree.TFunc {
 	c.file = f.file
-	tf := tree.TFunc{name: name, params: f.params, ptys: ptys, ret: ret, fallible: f.fallible, body: [], file: f.file, pos: f.pos, is_test: f.is_test, test_name: f.test_name, is_ext: f.is_ext, dll: f.dll, sym: f.sym, nslots: len(f.params), slot_types: ptys, assigned: []}
+	tf := unchecked(f, name, ptys, ret)
 	if f.is_ext { return tf }
 	fr := frame_new(tenv, known)
 	fr.ret = ret
@@ -430,7 +480,7 @@ fn ck_body(c Ck, prog Program, f PFunc, name str, ptys []int, ret int, tenv map[
 	body := block_noscope(c, block)
 	opens_end(c, 0)
 	if ret != tree.TY_VOID && !diverges(c, body) { error(c, f.pos, "E030", "function '${plain(name)}' must return ${ret_text} on every path", "end the function with `return value` or `fail \"message\"`") }
-	if has(c.structs, "Db") && ret == tree.tt_named(c.tt, "Response") { left_open(c, body) }
+	if answers(c, ret) { left_open(c, body) }
 	c.scopes = Locals{marks: [0]}
 	tf.body = body
 	tf.nslots = c.nslots

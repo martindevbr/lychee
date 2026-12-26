@@ -407,6 +407,7 @@ fn instance(c Ck, gname str, tenv map[str]int, ptys []int, ret int, known []str,
 		}
 	}
 	if any_known { name = "${name}(${join(ks, ", ")})" }
+	if n := c.notes { append(n.instances, Wanted{name: gname, targs: map(g.tparams, t => tenv[t]), ptys: ptys, ret: ret, known: known}) }
 	if has(c.sigs, name) { return name }
 	if c.depth >= 50 {
 		error(c, pos, "E018", "too many nested instances of '${plain(gname)}'", "a generic function must not call itself with larger and larger types")
