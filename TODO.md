@@ -101,7 +101,7 @@ Each part is a file of `docs/todo/`; open only the one you need.
 ### [12. Quality and trust](docs/todo/12-quality-and-trust.md)
 
 - 12.1 Much more code through the compiler (P1, M)
-- 12.3 Windows thread pointer risk (P3, S)
+- 12.3 Windows thread pointer risk (P2, S)
 - 12.4 Stable language version (P3, S)
 
 ### [13. Low level and interop](docs/todo/13-low-level-and-interop.md)
