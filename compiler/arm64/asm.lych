@@ -115,6 +115,16 @@ fn mov_sp(a native.Asm, d, s int) {
 	w(a, 0x91000000 | (s << 5) | d)
 }
 
+// Room before a loop, so that it begins at a multiple of 64 bytes, a line of the cache: the small loops that cross one
+// took a quarter longer on a Neoverse N2. As many as needed behind a jump, where nobody runs them, else a few at most.
+fn am_loop(a native.Asm) {
+	at := a.start + len(a.code)
+	n := ((64 - at % 64) % 64) >> 2
+	free := len(a.code) >= 4 && word(a.code, len(a.code) - 4) >> 26 == 5
+	if !free && n > 6 { return }
+	for _ in 0..n { w(a, 0xD503201F) }
+}
+
 fn am_cmp(a native.Asm, n, m int) {
 	rrr(a, AO_SUBS, AR_ZR, n, m, 0)
 }

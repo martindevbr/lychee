@@ -18,12 +18,12 @@ One line per file, from the first comment of each. [ARCHITECTURE.md](ARCHITECTUR
 | android/upload | 210 | The key for Google Play and the signature that it makes on a bundle: that of a JAR file |
 | android_tests | 230 | Tests of the apps for Android that the compiler writes, by reading them again without Android. lychee test compiler/android_tests.lych ... |
 | arm64/arm64 | 380 | Intermediate form to ARM64 machine code, for Linux and macOS |
-| arm64/asm | 460 | Encoding of ARM64 (AArch64) instructions, 4 bytes each, and the registers of that processor for the allocator |
+| arm64/asm | 470 | Encoding of ARM64 (AArch64) instructions, 4 bytes each, and the registers of that processor for the allocator |
 | arm64/chacha | 180 | ARM64 machine code for ChaCha20 with vectors, and for Poly1305 with numbers of 64 bits |
 | arm64/clib | 400 | C libraries on ARM64: calls of C functions, the ways in for callbacks, and the start of a program that has the C library |
 | arm64/crypto | 440 | ARM64 machine code for std/crypto and std/hash with the instructions for AES, for products of polynomials and for SHA-256 |
 | arm64/emit | 350 | The state of the ARM64 emitter of a function, and where its values are: registers, stack slots, memory |
-| arm64/func | 290 | An ARM64 function as a whole: its frame, the code out of line, calls |
+| arm64/func | 310 | An ARM64 function as a whole: its frame, the code out of line, calls |
 | arm64/inst | 470 | Instructions of the intermediate form as ARM64 instructions |
 | arm64/lib | 180 | The ways into a library made of Lychee (`lychee build --lib`) on ARM64, as compiler/x64/lib.lych has them |
 | arm64/macho | 420 | Writes a macOS executable or library for ARM64 (Mach-O) directly, without a linker, and signs it |

@@ -73,6 +73,8 @@ The loader, the checker, the lowering and all the passes are the ones of the oth
 
 **Vectors.** Loops that the pass `opt/vec.lych` finds run eight elements in a turn, in four registers, for as long as there are so many, and then two. Longer programs, and those that need more registers, take four, and the longest ones two. The pass promises only that lists are 32 bytes apart or the same; what eight elements need, 64, is asked before the loop. Whether a sum or a difference overflows is `sqadd` or `sqsub` compared with it, where only a check asks.
 
+**Small loops** without another one inside begin at a multiple of 64 bytes of the program (`am_loop`), for which its code does so too: one that crossed such a line took a quarter longer on a Neoverse N2.
+
 **Neighbors in a list**, `a[i + 1]` and `a[i + 2]`, share the instruction that adds list and index: `_still` in `emit.lych` looks whether anything has written the registers since. x86-64 asks before each such loop what the processor has; here all of it is always there, comparisons, the smaller and the larger of two and `fma` included, so there is one form and no question. `fma(a, b, c)` is one instruction. `compiler/arm_vec_tests.lych` runs random programs with every operation and compares each element with a plain reading of what the operations mean.
 
 Loops over bytes, texts and flags (`opt/bytes.lych`) run 32 elements in a turn, in two registers, for as long as there are so many, and then 16. Every value of the second half has a register of its own, 24 to 31 and those that the first half leaves free, so both halves are one group as with AVX2: all loads before all stores. A program with more than 16 operations in a turn, or without enough registers, takes 16 at a time.

@@ -274,7 +274,8 @@ fn _apart(p native.Output) bool { return len(p.data) > 0 || p.zeros > 0 }
 fn _text_at(p native.Output) int {
 	if p.shared != "" { return native.dyn_text(true) }
 	if p.tls > 0 { return native.dyn_text(false) }
-	if _apart(p) { return native.EL_EHDR + 4 * native.EL_PHDR }
+	// A multiple of 64, for am_loop: the last bytes before it are empty.
+	if _apart(p) { return 320 }
 	return native.EL_EHDR + 3 * native.EL_PHDR
 }
 

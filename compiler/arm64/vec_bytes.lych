@@ -124,6 +124,7 @@ fn _groups(r Bytes, moves []int, none_left, out int) {
 	am_cmp(a, _BASE, _END)
 	bcond(a, am_cc(ir.CC_UGT), far, none_left)
 	again := native.label(a)
+	am_loop(a)
 	native.bind(a, again)
 	for k, o in r.ops { _bytes_turn(r, k, o, out) }
 	for b in moves { rri(a, AO_ADD, b, b, step) }
