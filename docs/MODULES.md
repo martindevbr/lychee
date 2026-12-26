@@ -31,6 +31,7 @@ Each part is a file of `docs/modules/`; open only the one you need.
 | [std/xlsx](modules/xlsx.md) | Spreadsheets (.xlsx): read as text or structs, written with widths and formats. |
 | [std/args](modules/args.md) | Command-line arguments as a struct or an enum, with help and errors. |
 | [std/regex](modules/regex.md) | Regular expressions without backtracking blowup. |
+| [std/regex_full](modules/regex_full.md) | Regular expressions with everything, and with a limit of steps. |
 | [std/template](modules/template.md) | A small text template engine for HTML. |
 | [std/url](modules/url.md) | URLs, percent-encoding and query strings. |
 | [std/db](modules/db.md) | Embedded database in one file, with a write-ahead log. |

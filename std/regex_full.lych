@@ -1,0 +1,201 @@
+// Regular expressions with everything, and with a limit of steps. import "std/regex_full"
+//
+// Beside what std/regex knows: lookahead and lookbehind, \1, names for groups, \p{L}, and (?i) in the
+// middle. Two things differ from there: \w, \b and \s take the letters and spaces of all languages, and every
+// search can fail, because a pattern of this kind may need a time that grows without end. Running into the
+// limit is an error, never "no match".
+
+import "std/regex"
+import "std/regex_back"
+
+struct FullRegex {
+	re Regex
+	// The number of each group with a name.
+	names map[str]int
+	// The most steps of one call of the functions below; 100 more are allowed for each byte of its text.
+	steps int
+	// How many places a search keeps: two for each group, one for each loop.
+	slots int
+}
+
+// Compiles a pattern. For one that needs more time than the limit allows: `re.steps = 100000000`.
+fn regex_full(pattern str) !FullRegex {
+	__rx_only_letters(pattern)?
+	names := make(map[str]int)
+	p := RxParse{pat: pattern, most: 9999, other: (p, depth) => __rx_full_other(p, names, depth)?, other_item: __rx_full_item}
+	made := __rx_program(p, true)?
+	return FullRegex{re: made.re, names: names, steps: 2000000, slots: made.slots}
+}
+
+// The leftmost match, or none.
+fn full_find(re FullRegex, text str) !?Match { return full_find_from(re, text, 0)? }
+
+// The first match that starts at the byte `at` or behind it. What stands before `at` still counts for ^, \b and
+// lookbehind.
+fn full_find_from(re FullRegex, text str, at int) !?Match {
+	r := __rx_back_run(re.re, text, re.slots, re.steps)
+	if !__rx_back_find(r, max(at, 0))? { return none }
+	return __rx_back_match(r)
+}
+
+// All matches that do not overlap, left to right. After an empty match the search moves on by one letter.
+fn full_find_all(re FullRegex, text str) ![]Match {
+	r := __rx_back_run(re.re, text, re.slots, re.steps)
+	out := make([]Match, 0)
+	at := 0
+	while at <= len(text) && __rx_back_find(r, at)? {
+		m := __rx_back_match(r)
+		append(out, m)
+		at = m.end
+		if m.end == m.start { at = __rx_next(text, at) }
+	}
+	return out
+}
+
+// Replaces every match. In `replacement`, $0 is the whole match, $1 to $9 and ${12} are groups, ${name} is the group
+// with this name (nothing when there is none) and $$ is a dollar sign.
+fn full_replace(re FullRegex, text, replacement str) !str {
+	buf := make([]byte, 0)
+	last := 0
+	for m in full_find_all(re, text)? {
+		push(buf, text[last..m.start])
+		__rx_full_expand(buf, re, m, replacement)
+		last = m.end
+	}
+	push(buf, text[last..])
+	return str(buf)
+}
+
+fn __rx_full_expand(buf []byte, re FullRegex, m Match, repl str) {
+	i := 0
+	while i < len(repl) {
+		sign := find_from(repl, "$", i)
+		if sign < 0 || sign + 1 >= len(repl) { break }
+		push(buf, repl[i..sign])
+		i = sign + 2
+		c := repl[sign + 1]
+		if c == '$' {
+			append(buf, '$')
+		} else if is_digit(c) {
+			push(buf, __rx_full_group(m, int(c - '0')))
+		} else {
+			end := -1
+			if c == '{' { end = find_from(repl, "}", i) }
+			if end < 0 {
+				push(buf, repl[sign..i])
+				continue
+			}
+			name := repl[i..end]
+			push(buf, __rx_full_group(m, re.names[name] or (parse_int(name) or -1)))
+			i = end + 1
+		}
+	}
+	push(buf, repl[i..])
+}
+
+fn __rx_full_group(m Match, n int) str {
+	if n == 0 { return m.text }
+	if n < 0 || n > len(m.groups) { return "" }
+	return m.groups[n - 1]
+}
+
+// ---------- the syntax ----------
+
+// The letters of a word: those that \b takes for one (__rx_in_word).
+const __RX_WORD = ['0', '9', 'A', 'Z', '_', '_', 'a', 'z', 0xAA, 0xAA, 0xB5, 0xB5, 0xBA, 0xBA, 0xC0, 0xD6, 0xD8, 0xF6, 0xF8, 0x1FFF, 0x2C00, 0x2DFF, 0x2E80, 0x2FFF, 0x3005, 0x3007, 0x3021, 0xFE0F, 0xFE70, 0xFEFF, 0xFF10, 0xFF19, 0xFF21, 0xFF3A, 0xFF3F, 0xFF5A, 0xFF66, 0xFFEF, 0x10000, 0x1EFFF, 0x1FB00, 0x10FFFF]
+const __RX_SPACE = [9, 13, 32, 32, 0x85, 0x85, 0xA0, 0xA0, 0x1680, 0x1680, 0x2000, 0x200A, 0x2028, 0x2029, 0x202F, 0x202F, 0x205F, 0x205F, 0x3000, 0x3000]
+
+fn __rx_at(p RxParse, t str) bool {
+	if p.at + len(t) > len(p.pat) || p.pat[p.at..p.at + len(t)] != t { return false }
+	p.at += len(t)
+	return true
+}
+
+// At a backslash: \w \s \W \S \p{L} \P{L}, added to the ranges.
+fn __rx_full_set(p RxParse, ranges []int) bool {
+	for not in [false, true] {
+		if __rx_at(p, ["\\w", "\\W"][int(not)]) { __rx_add_set(ranges, __RX_WORD, not) } else if __rx_at(p, ["\\s", "\\S"][int(not)]) { __rx_add_set(ranges, __RX_SPACE, not) } else if __rx_at(p, ["\\p{L}", "\\P{L}"][int(not)]) {
+			// the letters of a word without the digits and _
+			own := [int('A'), int('Z')]
+			append(own, __RX_WORD[6..]...)
+			__rx_add_set(ranges, own, not)
+		} else { continue }
+		return true
+	}
+	return false
+}
+
+// At a backslash: a letter by its number, as \0, \xe9, \x{1f600} or \u00e9.
+fn __rx_full_letter(p RxParse) !?int {
+	pos := p.at
+	if __rx_at(p, "\\0") { return 0 }
+	size := 2
+	if __rx_at(p, "\\u") { size = 4 } else if !__rx_at(p, "\\x") { return none }
+	if p.at < len(p.pat) && p.pat[p.at] == '{' { return __rx_number(p, pos, 'u')? }
+	c := 0
+	for i in 0..size {
+		h := -1
+		if p.at < len(p.pat) { h = __rx_hexval(p.pat[p.at]) }
+		if h < 0 { fail __rx_err(pos, "${p.pat[pos..pos + 2]} needs ${size} hex digits") }
+		c = c * 16 + h
+		p.at += 1
+	}
+	if c >= 0xD800 && c < 0xE000 { fail __rx_err(pos, "${p.pat[pos..p.at]} is no letter") }
+	return c
+}
+
+fn __rx_full_item(p RxParse, ranges []int) !?int {
+	if __rx_full_set(p, ranges) { return -1 }
+	if __rx_at(p, "\\b") { return 8 }
+	return __rx_full_letter(p)?
+}
+
+// At a backslash, or at the ? behind a parenthesis.
+fn __rx_full_other(p RxParse, names map[str]int, depth int) !?RxNode {
+	pos := p.at
+	if p.pat[pos] == '\\' {
+		if __rx_at(p, "\\A") { return RxBol(false) }
+		if __rx_at(p, "\\z") { return RxEol(false) }
+		ranges := make([]int, 0)
+		if __rx_full_set(p, ranges) { return __rx_new_set(p, ranges, false) }
+		if c := __rx_full_letter(p)? { return __rx_char(p, c) }
+		if pos + 1 >= len(p.pat) || p.pat[pos + 1] < '1' || p.pat[pos + 1] > '9' { return none }
+		n := int(p.pat[pos + 1] - '0')
+		if n > p.groups { fail __rx_err(pos, "\\${n} has no group before it") }
+		p.at += 2
+		return RxBack(n, p.fold)
+	}
+	for kind, t in ["?=", "?!", "?<=", "?<!"] {
+		if __rx_at(p, t) { return RxLook(__rx_full_inner(p, pos - 1, depth)?, kind) }
+	}
+	if __rx_at(p, "?<") || __rx_at(p, "?P<") {
+		end := find_from(p.pat, ">", p.at)
+		if end < 0 { fail __rx_err(pos, "the name of the group needs a > behind it") }
+		name := p.pat[p.at..end]
+		if name == "" || is_digit(name[0]) || !all(bytes(name), c => __rx_is_word(int(c)) || c >= 128) { fail __rx_err(p.at, "the name of a group has letters, digits and _") }
+		if has(names, name) { fail __rx_err(p.at, "two groups have the name ${name}") }
+		p.at = end + 1
+		p.groups += 1
+		n := p.groups
+		names[name] = n
+		return RxGroup(__rx_full_inner(p, pos - 1, depth)?, n)
+	}
+	// (?i), (?m) and (?s): from here to the end of the group
+	end := pos + 1
+	while end < len(p.pat) && contains("ims", chr(p.pat[end])) { end += 1 }
+	if end == pos + 1 || end >= len(p.pat) || p.pat[end] != ')' { return none }
+	__rx_flags(p)?
+	return RxEmpty
+}
+
+fn __rx_full_inner(p RxParse, open, depth int) !RxNode {
+	fold := p.fold
+	lines := p.lines
+	dots := p.dots
+	inner := __rx_parse_alt(p, depth)?
+	if !__rx_at(p, ")") { fail __rx_err(open, "missing ) for the group opened") }
+	p.fold = fold
+	p.lines = lines
+	p.dots = dots
+	return inner
+}

@@ -60,6 +60,9 @@ enum RxNode {
 	RxAlt(RxNode, RxNode)
 	RxRep(RxNode, int, int, bool)
 	RxGroup(RxNode, int)
+	// Only of std/regex_full: what stands here (__RX_AHEAD, _BEHIND, _NOT), and group n again, in any case with true
+	RxLook(RxNode, int)
+	RxBack(int, bool)
 }
 
 struct RxParse {
@@ -75,6 +78,12 @@ struct RxParse {
 	// __rx_case_pairs once a class needs them, and the classes of single letters in any case.
 	pairs []int
 	folded map[int]int
+	// The most that {n} may say, where it is above __RX_MAX_REPEAT
+	most int
+	// What std/regex_full reads in its own way: at a backslash or behind a parenthesis, and in a class, where it gives
+	// the letter, or -1 when it added ranges. None: nothing special there.
+	other ?fn(RxParse, int) !?RxNode
+	other_item ?fn(RxParse, []int) !?int
 }
 
 // The working memory of a search, made once. A thread is an instruction that waits for a
@@ -117,6 +126,8 @@ struct RxProg {
 	ys []int
 	// How many nodes __rx_comp has seen: those without instructions, as (?:) or a{0}, take time too.
 	seen int
+	// Where std/regex_full keeps the start of each turn of a loop: the next free slot, or 0 in the plain mode.
+	marks int
 }
 
 const __RX_CHAR = 1
@@ -133,6 +144,13 @@ const __RX_BOL_LINE = 10
 const __RX_EOL_LINE = 11
 const __RX_EDGE = 12
 const __RX_NO_EDGE = 13
+// Of std/regex_full.
+const __RX_LOOK = 14
+const __RX_BACK = 15
+const __RX_MOVED = 16
+const __RX_AHEAD = 0
+const __RX_NOT = 1
+const __RX_BEHIND = 2
 
 const __RX_MAX_REPEAT = 1000
 const __RX_MAX_PROG = 100000
@@ -209,7 +227,10 @@ fn __rx_comp(pr RxProg, node RxNode) ! {
 			__rx_add(pr, __RX_SAVE, 2 * idx + 1, 0)
 		}
 		RxRep(inner, lo, hi, greedy) {
-			if hi < 0 && lo >= 1 {
+			if hi < 0 && pr.marks > 0 {
+				__rx_copies(pr, inner, lo)?
+				__rx_loop(pr, inner, greedy)?
+			} else if hi < 0 && lo >= 1 {
 				// x{n,}: n-1 copies, then a loop that runs the body once and may repeat.
 				__rx_copies(pr, inner, lo - 1)?
 				start := len(pr.ops)
@@ -234,7 +255,34 @@ fn __rx_comp(pr RxProg, node RxNode) ! {
 				}
 			}
 		}
+		RxLook(inner, kind) {
+			// The most bytes to look back, from bit 2 on; 0 there for any number.
+			sp := __rx_add(pr, __RX_LOOK, 0, kind | (__rx_longest(inner) + 1) << 2)
+			__rx_comp(pr, inner)?
+			__rx_add(pr, __RX_MATCH, 0, 0)
+			pr.xs[sp] = len(pr.ops)
+		}
+		RxBack(n, fold) { __rx_add(pr, __RX_BACK, n, int(fold)) }
 	}
+}
+
+// A loop for the run that goes back: a turn that used no text is not repeated.
+fn __rx_loop(pr RxProg, inner RxNode, greedy bool) ! {
+	sp := __rx_add(pr, __RX_SPLIT, 0, 0)
+	slot := pr.marks
+	letter := false
+	match inner {
+		RxChar(_) | RxAny(_) | RxSet(_) { letter = true }
+		else { }
+	}
+	if !letter {
+		pr.marks += 1
+		__rx_add(pr, __RX_SAVE, slot, 0)
+	}
+	__rx_comp(pr, inner)?
+	if !letter { __rx_add(pr, __RX_MOVED, slot, 0) }
+	__rx_add(pr, __RX_JMP, sp, 0)
+	__rx_split_to(pr, sp, greedy, sp + 1, len(pr.ops))
 }
 
 // What the threads that start at instruction 0 wait for, following the empty moves: the
@@ -254,14 +302,14 @@ fn __rx_start(pr RxProg, classes [][]bool, ranges []RxClass, bol bool, first []b
 		if seen[pc] { continue }
 		seen[pc] = true
 		op := pr.ops[pc]
-		if op == __RX_JMP {
+		if op == __RX_JMP || op == __RX_LOOK {
 			append(stack, pr.xs[pc])
 		} else if op == __RX_SPLIT {
 			append(stack, pr.xs[pc])
 			append(stack, pr.ys[pc])
-		} else if op == __RX_SAVE || op == __RX_EOL || op > __RX_MATCH || (op == __RX_BOL && bol) {
+		} else if op == __RX_SAVE || op == __RX_EOL || (op > __RX_MATCH && op != __RX_BACK) || (op == __RX_BOL && bol) {
 			append(stack, pc + 1)
-		} else if op == __RX_MATCH {
+		} else if op == __RX_MATCH || op == __RX_BACK {
 			found = found | 1
 		} else if op != __RX_BOL {
 			found = found | 2
@@ -296,10 +344,22 @@ fn regex_compile(pattern str) !Regex {
 		p = before
 		break
 	}
+	re := __rx_program(p, false)?.re
+	__rx_remember(re)
+	return re
+}
+
+// A compiled pattern and how many slots its groups and loops take.
+struct RxMade { re Regex  slots int }
+
+// Compiles the pattern of p from p.at on; `full` for std/regex_full.
+fn __rx_program(p RxParse, full bool) !RxMade {
+	pattern := p.pat
 	node := __rx_parse_alt(p, 0)?
 	if p.at < len(pattern) { fail __rx_err(p.at, "unmatched )") }
-	if p.groups > __RX_MAX_GROUPS { fail __rx_err(0, "more than ${__RX_MAX_GROUPS} groups (write (?:...) for one that is not needed)") }
+	if !full && p.groups > __RX_MAX_GROUPS { fail __rx_err(0, "more than ${__RX_MAX_GROUPS} groups (write (?:...) for one that is not needed)") }
 	pr := RxProg{ops: make([]int, 0), xs: make([]int, 0), ys: make([]int, 0)}
+	if full { pr.marks = 2 * p.groups + 2 }
 	__rx_add(pr, __RX_SAVE, 0, 0)
 	__rx_comp(pr, node)?
 	__rx_add(pr, __RX_SAVE, 1, 0)
@@ -319,9 +379,7 @@ fn regex_compile(pattern str) !Regex {
 	nd := RxNeed{text: make([]byte, 0)}
 	__rx_need(nd, node)
 	__rx_need_end(nd)
-	re := Regex{pattern: pattern, ops: pr.ops, xs: pr.xs, ys: pr.ys, classes: p.classes, ranges: p.ranges, groups: p.groups, first: first, anchored: anchored, only: only, need: nd.best, lead: nd.best_lead}
-	__rx_remember(re)
-	return re
+	return RxMade{slots: pr.marks, re: Regex{pattern: pattern, ops: pr.ops, xs: pr.xs, ys: pr.ys, classes: p.classes, ranges: p.ranges, groups: p.groups, first: first, anchored: anchored, only: only, need: nd.best, lead: nd.best_lead}}
 }
 
 // The longest text that every match must have, gathered from left to right.
@@ -396,6 +454,7 @@ fn __rx_longest(node RxNode) int {
 			return x * hi
 		}
 		RxGroup(inner, _) { return __rx_longest(inner) }
+		RxBack(_, _) { return -1 }
 		else { return 0 }
 	}
 }
