@@ -333,7 +333,7 @@ fn __sys_128(set, info, ts, d, e, f int) int {
 	return 0 - __c_sigwait(at, at + 8)
 }
 
-// A descriptor that can be read when a child has ended: a pipe, into which the handler of SIGCHLD writes.
+// A descriptor that can be read when a child has ended, or when SIGUSR2 has come: a pipe, into which the handler writes.
 fn __sys_289(fd, set, n, flags, e, f int) int {
 	p := __pipe()
 	if len(p) == 0 { return -1 }
@@ -344,12 +344,14 @@ fn __sys_289(fd, set, n, flags, e, f int) int {
 	__st(at, __ld(__addr(__mac_on_child)))
 	__st(at + 8, 2 << 32)
 	__c_sigaction(20, at, 0)
+	__c_sigaction(31, at, 0)
 	return p[0]
 }
 
 fn __mac_on_child(signal int) {
 	e := __c_error()
 	was := __mac_ld4(e)
+	if signal & 0xFFFFFFFF == 31 { __st(__stop_word() + 56, 1) }
 	__c_write(__ld(__stop_word() + 24), __stop_word() + 24, 1)
 	__mac_st4(e, was)
 }
