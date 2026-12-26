@@ -89,6 +89,18 @@ test "make_dir" {
 	assert !is_dir(d)
 }
 
+fn made(path str, out chan str) { send(out, error_of(make_dir(path)) or "") }
+
+test "directories made at once below a missing one" {
+	d := make_temp_dir()?
+	out := make(chan str, 8)
+	for i in 0..200 {
+		for j in 0..8 { spawn(made, "${d}/${i}/${j}", out) }
+		for _ in 0..8 { assert recv(out)? == "" }
+	}
+	delete_tree(d)?
+}
+
 test "temporary directories are different" {
 	a := make_temp_dir()?
 	b := make_temp_dir()?

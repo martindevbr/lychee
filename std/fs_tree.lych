@@ -16,8 +16,9 @@ fn make_dir(path str) !bool {
 		if __os_mkdir(path) { return true }
 		if __os_dir_there(path) { return false }
 		up := path_parent(path)
-		if up != path && up != "." && __os_kind(up) == 0 {
-			make_dir(up)?
+		if up != path && up != "." {
+			// somebody else may have made it since the first try, so that one is repeated either way
+			if __os_kind(up) == 0 { make_dir(up)? }
 			if __os_mkdir(path) { return true }
 			if __os_dir_there(path) { return false }
 		}
