@@ -74,6 +74,7 @@ One line per file, from the first comment of each. [ARCHITECTURE.md](ARCHITECTUR
 | check/defer | 80 | `defer` and `errdefer` |
 | check/dyn | 310 | Dyn of std/json, a JSON value without a declared type: its fields, and what it becomes where another type is needed |
 | check/expr | 470 | Checks expressions: names, literals, indexing, error handling |
+| check/fields_from | 110 | `Row{...e, mine: true}`: a new struct that takes from e every field it has with the same name and type and that is not written. e runs once and its fields ... |
 | check/generic | 550 | Checks function literals and calls of generic functions, variants and structs |
 | check/hints | 210 | What to write in place of a slip that the checker finds: lists joined with `+`, a byte compared with a text, one list n times, `match` on a number, and a ... |
 | check/json | 580 | Calls with type arguments written, and the JSON and database conversions made for each type |

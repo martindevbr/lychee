@@ -315,7 +315,7 @@ fn _three_dots(p Parser) bool {
 
 fn primary(p Parser) !Expr {
 	t := tok(p)
-	if _three_dots(p) { fail px_fail(p, "`...` stands behind a list, and only in `append(xs, ys...)`", "a new list of two is `append(xs[..], ys...)`") }
+	if _three_dots(p) { fail px_fail(p, "`...` stands behind a list, in `append(xs, ys...)`, or first in a struct literal, `Row{...old, b: 1}`", "a new list of two is `append(xs[..], ys...)`") }
 	at := p.i
 	next(p)
 	k := t.kind
