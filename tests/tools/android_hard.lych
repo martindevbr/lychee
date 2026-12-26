@@ -158,6 +158,12 @@ fn camera(t Trial) {
 	adb(["logcat", "-c"])
 	tap(t, ["Picture"])
 	tap(t, ["Camera"])
+	// Not before the camera covers it: an app that ends in front is not begun again.
+	for _ in 0..15 {
+		if !front(ID) { break }
+		sleep(1000)
+	}
+	sleep(5000)
 	pid := adb(["shell", "pidof", ID])
 	// `am kill` spares an app that waits for an answer, so this is as the system does it when memory is short.
 	seen := adb(["shell", "su", "0", "kill", "-9", trim(pid)])
