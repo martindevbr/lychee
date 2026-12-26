@@ -1,0 +1,15 @@
+// `parallel for` takes the length of its list from the language, whatever the program calls `len`.
+
+test "a variable called len changes nothing for parallel for" {
+	xs := [1, 2, 3, 4]
+	len := (ys []int) => 2
+	n := 0
+	parallel for x in xs { n += x }
+	assert n == 10 && len(xs) == 2
+	letters := 0
+	parallel for c in "abcd" { letters += 1 }
+	assert letters == 4
+	most := 0
+	parallel for x in xs { most = max(most, x) }
+	assert most == 4
+}

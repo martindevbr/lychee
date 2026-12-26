@@ -111,7 +111,7 @@ fn child(a []str) ! {
 		write_file(a[1], "${early} ${proc_wait(p, 0)} ${time_ms() - t < 10000}\n")?
 	}
 	if what == "not reading" { told(a[1]) }
-	if what == "handles" { println(len(list_dir("/proc/self/fd")?)) }
+	if what == "handles" { println(len(list_dir("/dev/fd")?)) }
 }
 
 struct Message { name str  back chan str }
@@ -364,7 +364,7 @@ test "a limit of memory" {
 
 // Handles or descriptors that this program has open.
 fn open_ones() !int {
-	if !on_windows() { return len(list_dir("/proc/self/fd")?) }
+	if !on_windows() { return len(list_dir("/dev/fd")?) }
 	return parse_int(trim(run(["powershell", "-NoProfile", "-Command", "(Get-Process -Id ${proc_id()}).HandleCount"])?.out))
 }
 
@@ -392,8 +392,8 @@ test "hundreds at once, and nothing left of them" {
 	after := open_ones()?
 	if on_windows() { assert after < before + 20 } else { assert after == before }
 	if !on_windows() {
-		// No process waits to be asked how it ended.
-		for d in list_dir("/proc")? {
+		// No process waits to be asked how it ended, as Linux shows it.
+		for d in (list_dir("/proc") or []) {
 			if !is_digits(d) { continue }
 			s := read_file("/proc/${d}/stat") or ""
 			assert !contains(s, ") Z ${proc_id()} ")
@@ -446,8 +446,10 @@ test "no handle of another one, and no end with the thread that started it" {
 	if !on_windows() && !checked() {
 		lock := lock_file("${at.dir}/lock", 0)?
 		assert proc_wait(proc_start(me(["handles"]), RunOptions{output: "${at.dir}/n"})?, LONG) == 0
-		// The three standard ones, and that of the listing.
-		assert trim(read_file("${at.dir}/n")?) == "4"
+		// The three standard ones, and that of the listing, which macOS reads through a copy.
+		most := "4"
+		if os_name() == "macos" { most = "5" }
+		assert trim(read_file("${at.dir}/n")?) == most
 		unlock_file(lock)
 	}
 	gone(at)?
@@ -534,6 +536,12 @@ fn read_pages(p Pages) {
 	send(p.bad, bad)
 }
 
+fn with(words []str, last str) []str {
+	all := words[..]
+	append(all, last)
+	return all
+}
+
 test "a file that is replaced is never half there" {
 	at := place("replace")?
 	file := "${at.dir}/page"
@@ -553,12 +561,15 @@ test "a file that is replaced is never half there" {
 	if !on_windows() {
 		// The permissions stay, and so does a link.
 		chmod(file, 384)?
-		mode := run(["stat", "-c", "%a %F", file])?.out
+		// The permissions and the kind of a file, in the words of the system.
+		how := ["stat", "-c", "%a %F"]
+		if os_name() == "macos" { how = ["stat", "-f", "%Lp %HT"] }
+		mode := run(with(how, file))?.out
 		run(["ln", "-s", "page", "${at.dir}/link"])?
 		replace_file("${at.dir}/link", "new")?
 		assert read_file(file)? == "new"
-		assert run(["stat", "-c", "%a %F", file])?.out == mode
-		assert trim(run(["stat", "-c", "%F", "${at.dir}/link"])?.out) == "symbolic link"
+		assert run(with(how, file))?.out == mode
+		assert ends_with(lower(trim(run(with(how, "${at.dir}/link"))?.out)), "symbolic link")
 	}
 	msg := ""
 	replace_file("no such dir/x", "x") catch e { msg = e }
@@ -568,8 +579,10 @@ test "a file that is replaced is never half there" {
 
 test "files that say that they are empty" {
 	if on_windows() { return }
-	assert contains(read_file("/proc/meminfo")?, "MemTotal:")
-	assert len(read_file("/proc/self/environ")?) > 0
+	if os_name() == "linux" {
+		assert contains(read_file("/proc/meminfo")?, "MemTotal:")
+		assert len(read_file("/proc/self/environ")?) > 0
+	}
 	assert read_file("/dev/null")? == ""
 	write_file("target/empty ${proc_id()}", "")?
 	assert read_file("target/empty ${proc_id()}")? == ""

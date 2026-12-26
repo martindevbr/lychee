@@ -18,12 +18,14 @@ import "../tree"
 fn new(prog tree.TProg) Cx {
 	borrow := true
 	longer := true
+	walks := true
 	for p in split(env("LYCHEE_OPT") or "", ",") {
 		n := trim(p)
 		if n == "borrow" || n == "0" || n == "none" { borrow = false }
+		if n == "walks" || n == "0" || n == "none" { walks = false }
 		if n == "onto" || n == "0" || n == "none" { longer = false }
 	}
-	cx := Cx{prog: prog, index: {}, names: [], flags: make([]int, len(prog.funcs)), tids: {}, named: make([]?[]int, len(prog.funcs)), listed: make([]bool, len(prog.funcs)), reads: make([]?[]bool, len(prog.funcs)), own: [], counts: [], bytes: [], statics: statics(), resizes: [], drops: [], fields: {}, sets: [], live: [], ovf: (env("LYCHEE_OVF") or "") != "0", borrowing: borrow, longer: longer, alloc: [], main_failed: -1, putm: -1, trap: -1, grow: [], cyclic: [], cyclic_ids: [], grown: [], handed: make([][]int, 0), valued: {}, takes: []}
+	cx := Cx{prog: prog, index: {}, names: [], flags: make([]int, len(prog.funcs)), tids: {}, named: make([]?[]int, len(prog.funcs)), listed: make([]bool, len(prog.funcs)), reads: make([]?[]bool, len(prog.funcs)), own: [], counts: [], bytes: [], statics: statics(), resizes: [], cuts: [], drops: [], fields: {}, sets: [], live: [], ovf: (env("LYCHEE_OVF") or "") != "0", borrowing: borrow, longer: longer, walks: walks, alloc: [], main_failed: -1, putm: -1, trap: -1, grow: [], cyclic: [], cyclic_ids: [], grown: [], handed: make([][]int, 0), valued: {}, takes: []}
 	for i, f in prog.funcs {
 		cx.index[f.name] = i
 		append(cx.names, f.name)
@@ -39,6 +41,7 @@ fn new(prog tree.TProg) Cx {
 	flag(cx, LF_STMT, ["__put8", "__putr", "__put1", "__del8", "__delr", "__del1", "__pushs", "__pop8", "__popr", "__pop1"])
 	flag(cx, LF_READS, ["__bstr", "join", "__show", "__eq", "__list_has", "__has_text", "__subslice", "__subslicer", "__substr", "__subbytes", "__subtext"])
 	flag(cx, LF_PRIVATE, ["__mk", "__map_keys", "__subslice", "__subslicer", "__substr", "__subbytes", "__subtext", "__bstr"])
+	flag(cx, LF_CUTS, ["__map_del", "__key_del"])
 	flag(cx, LF_UNKNOWN, ["__guard"])
 	flag(cx, LF_MAKES, ["__mk"])
 	flag(cx, LF_FRESH, ["__subslice", "__subslicer", "__substr", "__subbytes", "__subtext", "__cat3", "__cat7", "__itoa", "__bstr"])

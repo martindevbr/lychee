@@ -97,7 +97,8 @@ test "addresses" {
 	}
 	assert error_of(http_open("127.0.0.1", 65536)) == "no port 65536: ports are 0 to 65535"
 	assert error_of(http_open("127.0.0.1", -1)) == "no port -1: ports are 0 to 65535"
-	// Another address of this machine is another door.
+	// Another address of this machine is another door. macOS has only the one.
+	if os_name() == "macos" { return }
 	s := http_open("127.0.0.2", 0)?
 	done := make(chan str)
 	spawn(serve, s, "s", done)
@@ -172,8 +173,8 @@ test "many, one after the other and side by side" {
 		if i % 3 == 0 { assert http_get("http://127.0.0.1:${http_port_of(s)}/error")?.status == 500 }
 		http_shutdown(s)
 		assert recv(done, LONG)? == "s is over"
-		if os_name() == "linux" && !checked() {
-			now := len(list_dir("/proc/self/fd")?)
+		if os_name() != "windows" && !checked() {
+			now := len(list_dir("/dev/fd")?)
 			// The client keeps up to 16 connections.
 			if i == 20 { files = now }
 			if i > 20 { assert now <= files + 2 }

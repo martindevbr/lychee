@@ -150,9 +150,9 @@ fn whole(src str) str {
 // Every function that the check of parallel loops knows by name is looked at down to its raw memory: does it change
 // what it gets, give it back or write anything? A change of the library that breaks such a promise fails here.
 test "the library does what the lists for parallel loops say" {
-	modules := ["compress", "crypto", "crypto_password", "csv", "decimal", "encoding", "fs", "hash", "http", "json", "linalg", "math", "regex", "stats", "template", "time", "url"]
+	modules := ["compress", "crypto", "crypto_password", "csv", "decimal", "encoding", "fs", "hash", "heap", "http", "json", "linalg", "math", "regex", "stats", "template", "time", "url"]
 	src := join(map(modules, m => "import \"std/${m}\"\n"), "")
-	src += "struct P { n int }\nfn main() ! {\n\txs := [3, 1]\n\tsort_by(xs, x => -x)\n\tprintln(pop(xs), sum(xs), mean([1.0])?, dot([1.0], [2.0]), xs)\n"
+	src += "struct P { n int }\nfn main() ! {\n\txs := [3, 1]\n\tsort_by(xs, x => -x)\n\th := Heap[int, str]{}\n\theap_push(h, 1, \"a\")\n\tprintln(heap_pop(h), pop(xs), sum(xs), mean([1.0])?, dot([1.0], [2.0]), xs)\n"
 	src += "\tprintln(json_encode(P{n: 1}), json_decode[P](\"{}\")?.n, form_decode[P](\"n=1\")?.n, template_render(\"a\", P{n: 1})?)\n}\n"
 	r := load.load_source("t.lych", src, load.CHECK | load.ALL, "std")
 	assert map(r.diags, d => syntax.diag_text(d)) == []

@@ -1,0 +1,98 @@
+// Core library: `sort(xs, (a, b) => a.k < b.k)`, which the compiler sees to be a sort by a key
+// (compiler/check/order.lych): the keys side by side are sorted much faster than one comparison after the other.
+
+// Sorting by keys needs some 16 KB more, so a chip compares.
+// The order that `before` gives, which says that the key of its first argument is smaller, or with `down` larger.
+fn __sort_key[T, K](xs []T, key fn(T) K, down bool, before fn(T, T) bool) {
+	if __in_order(xs, before) { return }
+	if __os_name() == "chip" || len(xs) < 24 || __wide(xs) == 0 {
+		__msort(xs, before)
+		return
+	}
+	ks := __keys_of(xs, key)
+	if __any_nan(ks) { __msort(xs, before) } else { __order_words(__addr(xs), __addr(ks), __wide(ks), __ints(ks), down) }
+}
+
+// The same where a second key decides between elements whose first ones are equal.
+fn __sort_two[T, K, L](xs []T, key fn(T) K, down bool, second fn(T) L, less bool, before fn(T, T) bool) {
+	if __in_order(xs, before) { return }
+	if __os_name() == "chip" || len(xs) < 24 || __wide(xs) == 0 {
+		__msort(xs, before)
+		return
+	}
+	ks := __keys_of(xs, key)
+	ls := __keys_of(xs, second)
+	if __any_nan(ks) || __any_nan(ls) {
+		__msort(xs, before)
+		return
+	}
+	// Equal keys keep their order: so the last key goes first.
+	__order_words(__addr(xs), __addr(ls), __wide(ls), __ints(ls), less)
+	ks = __keys_of(xs, key)
+	__order_words(__addr(xs), __addr(ks), __wide(ks), __ints(ks), down)
+}
+
+fn __in_order[T](xs []T, before fn(T, T) bool) bool {
+	for i in 1..len(xs) {
+		if before(xs[i], xs[i - 1]) { return false }
+	}
+	return true
+}
+
+fn __keys_of[T, K](xs []T, key fn(T) K) []K {
+	ks := make([]K, 0)
+	for x in xs { append(ks, key(x)) }
+	return ks
+}
+
+// With a nan, `<` puts nothing in order, and what comes out depends on who is compared with whom.
+fn __any_nan[K](ks []K) bool {
+	if __wide(ks) == 0 || __ints(ks) != 0 || __tid(__addr(ks)) != 0 { return false }
+	from := __ld(__addr(ks) + 16)
+	for i in 0..len(ks) {
+		if __ld(from + i * 8) & 0x7FFFFFFFFFFFFFFF > 0x7FF0000000000000 { return true }
+	}
+	return false
+}
+
+// Sorts the list of words xs by the keys ks, as many. wide and ints say what is in ks (see sort_by).
+fn __order_words(xs int, ks int, wide int, ints int, down bool) {
+	n := __ld(xs)
+	ka := __raw(n * 8)
+	from := __ld(ks + 16)
+	if wide == 0 {
+		for i in 0..n { __st(ka + i * 8, __ldb(from + i)) }
+	} else {
+		__copy(ka, from, n * 8)
+		if ints == 0 && __tid(ks) == 0 { __float_keys(ka, n) }
+	}
+	to := __ld(xs + 16)
+	pa := __raw(n * 8)
+	__copy(pa, to, n * 8)
+	if __tid(ks) == 1 {
+		// Equal ones keep their order in the end if they are turned round before too.
+		if down {
+			__mirror_words(ka, n)
+			__mirror_words(pa, n)
+		}
+		__sort_texts(ka, pa, n)
+		if down { __mirror_words(pa, n) }
+	} else {
+		if down {
+			for i in 0..n { __st(ka + i * 8, -1 - __ld(ka + i * 8)) }
+		}
+		__sort_keys(ka, pa, n)
+	}
+	__copy(to, pa, n * 8)
+	__rawfree(ka)
+	__rawfree(pa)
+}
+
+fn __mirror_words(a int, n int) {
+	for i in 0..n / 2 {
+		j := n - 1 - i
+		x := __ld(a + i * 8)
+		__st(a + i * 8, __ld(a + j * 8))
+		__st(a + j * 8, x)
+	}
+}
