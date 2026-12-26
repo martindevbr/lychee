@@ -76,7 +76,7 @@ The compiler is written in Lychee, so building it from source starts from a rele
 
 <!-- text -->
 ```
-lychee new site mysite     start a project: site, api, cli or worker
+lychee new site mysite     start a project: app, site, api, cli or worker
 lychee run main.lych       compile and run
 lychee test main.lych      run the test blocks
 lychee check main.lych     report errors only

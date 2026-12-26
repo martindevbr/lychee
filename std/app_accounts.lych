@@ -1,0 +1,112 @@
+// Part of std/app: accounts with a name and a password, and the sessions of the devices.
+//
+// The cookie of std/web says which user and which session; the row of that session in the table app_sessions says that
+// it has not ended. So signing out on one device ends that session everywhere, also for a cookie that was copied.
+
+import "std/app"
+import "std/web"
+
+const __APP_DAYS = 90
+// Tries to sign in from one address in ten minutes, and accounts made from one in an hour.
+const __APP_TRIES = 20
+const __APP_NEW = 10
+
+struct __AppAccount { id int  name str  key str  password str }
+
+struct __AppSession {
+	user AppUser
+	// its row, and a random text that is in the cookie too
+	id int
+	key str
+	until int
+}
+
+struct __AppRow { user int  key str  until int }
+
+fn __app_tables(db Db) ! {
+	db_index(db, "app_users", "key")?
+	db_index(db, "app_sessions", "user")?
+	db_index(db, "app_sessions", "until")?
+}
+
+fn __app_account(db Db, name str) !?__AppAccount {
+	for a in db_select_as[__AppAccount](db, Query{table: "app_users", where: "key", eq: lower(trim(name))})? { return a }
+	return none
+}
+
+// Makes an account, for programs that decide themselves who gets one (App.closed). Returns its number.
+fn app_add_user(db Db, name str, password str) !int {
+	name = trim(name)
+	if name == "" || len(name) > 80 || any(bytes(name), b => b < 32 || b == 127) || !__is_utf8(name) { fail "Choose a name of 1 to 40 letters." }
+	if len(password) < 8 { fail "Choose a password of 8 letters or more." }
+	if len(password) > 1000 { fail "This password is too long." }
+	// Before the database is asked: it takes a tenth of a second, and nobody waits for it.
+	hash := password_hash(password)
+	return db_transaction(db, () => {
+		if __app_account(db, name)? != none { fail "This name is taken." }
+		return db_insert(db, "app_users", __AppAccount{name: name, key: lower(name), password: hash})?
+	})?
+}
+
+fn __app_session(db Db, c Ctx) ?__AppSession {
+	id := parse_int(c.session["app"] or "") or return none
+	row := (db_row_as[__AppRow](db, "app_sessions", id) or return none) or return none
+	if !same_text(row.key, c.session["key"] or "") || row.until < unix_time() { return none }
+	user := db_row(db, "app_users", row.user) or return none
+	return __AppSession{user: AppUser{id: row.user, name: user["name"] or ""}, id: id, key: row.key, until: row.until}
+}
+
+// The session of whoever opens the page. One that is used does not end: its time begins anew at half of it.
+fn __app_visit(db Db, c Ctx) !__AppSession {
+	s := __app_session(db, c) or return __AppSession{}
+	now := unix_time()
+	if s.until - now < __APP_DAYS * 43200 {
+		s.until = now + __APP_DAYS * 86400
+		db_update(db, "app_sessions", s.id, {"until": str(s.until)})?
+	}
+	return s
+}
+
+// Whether a session goes on, for a connection that is open.
+fn __app_still(db Db, s __AppSession) bool {
+	row := (db_row_as[__AppRow](db, "app_sessions", s.id) or return false) or return false
+	return s.until > unix_time() && row.user == s.user.id && same_text(row.key, s.key)
+}
+
+// Begins a session: the answer is what /app/me gives.
+fn __app_begin(db Db, c Ctx, id int, name str) !Response {
+	now := unix_time()
+	for old in db_select(db, Query{table: "app_sessions", where: "until", max: str(now), limit: 100}) { db_remove(db, "app_sessions", parse_int(old["id"])?)? }
+	key := hex_encode(random_bytes(16))
+	until := now + __APP_DAYS * 86400
+	session := db_insert(db, "app_sessions", __AppRow{user: id, key: key, until: until})?
+	web_login(c, str(id))
+	c.session["app"] = str(session)
+	c.session["key"] = key
+	return web_text(c, 200, "${c.csrf}\n${id}\n${name}")
+}
+
+fn __app_login(db Db, c Ctx) !Response {
+	if web_limit(c, "app login", __APP_TRIES, 600) { return web_text(c, 429, "Too many tries. Wait ten minutes.") }
+	a := __app_account(db, c.form["name"] or "")?
+	if x := a {
+		if password_check(c.form["password"] or "", x.password) { return __app_begin(db, c, x.id, x.name)? }
+	} else {
+		// A name that does not exist takes as long as a wrong password.
+		password_hash("")
+	}
+	return web_text(c, 403, "The name or the password is wrong.")
+}
+
+fn __app_join(db Db, c Ctx) !Response {
+	if web_limit(c, "app join", __APP_NEW, 3600) { return web_text(c, 429, "Too many new accounts from here. Wait an hour.") }
+	name := c.form["name"] or ""
+	id := app_add_user(db, name, c.form["password"] or "") catch e { return web_text(c, 403, e) }
+	return __app_begin(db, c, id, trim(name))?
+}
+
+fn __app_logout(db Db, c Ctx) !Response {
+	if s := __app_session(db, c) { db_remove(db, "app_sessions", s.id)? }
+	web_logout(c)
+	return web_text(c, 200, "")
+}

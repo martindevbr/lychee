@@ -512,7 +512,7 @@
   {"name": "example:hello", "mem": 250, "touch": ["examples/hello.lych"], "cmd": ["{lychee}", "run", "examples/hello.lych"]},
   {"name": "example:primes", "mem": 250, "touch": ["examples/primes.lych"], "cmd": ["{lychee}", "run", "examples/primes.lych"]},
   {"name": "example:shapes", "mem": 250, "touch": ["examples/shapes.lych"], "cmd": ["{lychee}", "run", "examples/shapes.lych"]},
-  {"name": "new:{name}", "mem": 250, "list": ["{python}", "-c", "print('site api cli worker'.replace(' ', '\\n'))"], "touch": ["tests/tools/try_projects.lych", "templates/{file}/*"], "cmd": ["{seed}", "run", "tests/tools/try_projects.lych", "{file}"]},
+  {"name": "new:{name}", "mem": 250, "list": ["{python}", "-c", "print('app site api cli worker'.replace(' ', '\\n'))"], "touch": ["tests/tools/try_projects.lych", "templates/{file}/*"], "cmd": ["{seed}", "run", "tests/tools/try_projects.lych", "{file}"]},
   {"name": "example:api", "mem": 250, "touch": ["tests/tools/try_projects.lych", "examples/api/*"], "cmd": ["{seed}", "run", "tests/tools/try_projects.lych", "server"]},
   {"name": "test_lsp", "mem": 200, "touch": ["tests/lsp/*", "compiler/server/*"], "cmd": ["{python}", "tests/lsp/test_lsp.py", "{lychee}"]},
   {"name": "test_mcp", "mem": 150, "touch": ["tests/mcp/*", "compiler/server/*", "compiler/ask/*"], "cmd": ["{python}", "-X", "utf8", "tests/mcp/test_mcp.py", "{lychee}"]},
@@ -628,6 +628,8 @@
   {"name": "wasm-waits", "mem": 200, "on": ["linux"], "env": ["LYC={tree}/{lychee}"], "touch": ["tests/tools/fuzz_waits.lych", "tests/tools/waits_program.lych", "tests/tools/ways.lych", "tests/tools/gen.lych", "tests/tools/heads/waits.lych", "compiler/wasm/*", "std/os_wasm*"], "cmd": ["{seed}", "run", "tests/tools/fuzz_waits.lych", "--seed", "12", "--programs", "40"]},
   {"name": "wasm-browser", "mem": 2250, "on": ["linux"], "env": ["LYC={tree}/{lychee}"], "touch": ["tests/tools/wasm_browser.py", "compiler/wasm/*", "std/os_wasm*", "tests/tools/wasm.py"], "cmd": ["{python}", "tests/tools/wasm_browser.py"]},
   {"name": "ui-browser", "on": ["linux"], "env": ["LYC={tree}/{lychee}"], "cmd": ["{python}", "tests/tools/ui_browser.py"]},
+  {"name": "app-browser", "mem": 1500, "on": ["linux"], "env": ["LYCHEE={tree}/{lychee}"], "touch": ["tests/tools/app_browser.lych", "tests/tools/browser.lych", "examples/shopping/*", "std/app*", "std/ui*", "std/wire*"], "cmd": ["{lychee}", "run", "tests/tools/app_browser.lych"]},
+  {"name": "app-many", "mem": 600, "on": ["linux"], "touch": ["tests/tools/app_many.lych", "std/app*", "std/wire*", "std/ws*", "std/db*"], "cmd": ["{lychee}", "run", "tests/tools/app_many.lych", "40", "30"]},
   {"name": "same-compiler", "mem": 450, "on": ["linux"], "touch": ["compiler/opt/*", "compiler/proof/*", "compiler/lower/*", "compiler/ir/*", "compiler/x64/*", "compiler/back/*", "compiler/native/*"], "cmd": ["sh", "-c", "\"$0\" build --target windows compiler/lyc.lych -o \"$TMPDIR/l.exe\" && cmp \"$TMPDIR/l.exe\" target/release/lychee.exe", "{lychee}"]}
  ]
 }

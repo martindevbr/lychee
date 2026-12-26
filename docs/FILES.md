@@ -6,13 +6,13 @@ One line per file, from the first comment of each. [ARCHITECTURE.md](ARCHITECTUR
 
 | `compiler/` | Lines | What it is |
 |---|---|---|
-| android/app | 340 | An app for Android around a page: what lychee.mod says about it, its manifest, its page and its picture, put together and signed |
+| android/app | 360 | An app for Android around a page: what lychee.mod says about it, its manifest, its page and its picture, put together and signed |
 | android/dex | 520 | A small assembler for Android's bytecode: classes written as lines of text to the bytes of a classes.dex |
 | android/pack | 100 | The archive of an app: a zip whose plain files begin at round addresses, so that Android can use them where they are |
 | android/shell | 250 | The shell of an app: one screen with the browser view of the system, which gets its page from the APK itself |
 | android/sign | 160 | The signature of an app, APK Signature Scheme v2 (Android 7) and v3 (Android 9), and the key for it |
 | android/table | 300 | The two binary forms that Android keeps its descriptions in: a table of texts, AndroidManifest.xml, and resources.arsc, which gives other values at night or ... |
-| android_tests | 170 | Tests of the apps for Android that the compiler writes, by reading them again without Android. lychee test compiler/android_tests.lych ... |
+| android_tests | 190 | Tests of the apps for Android that the compiler writes, by reading them again without Android. lychee test compiler/android_tests.lych ... |
 | arm64/arm64 | 330 | Intermediate form to ARM64 machine code, for Linux |
 | arm64/asm | 420 | Encoding of ARM64 (AArch64) instructions, 4 bytes each, and the registers of that processor for the allocator |
 | arm64/chacha | 180 | ARM64 machine code for ChaCha20 with vectors, and for Poly1305 with numbers of 64 bits |
@@ -96,7 +96,7 @@ One line per file, from the first comment of each. [ARCHITECTURE.md](ARCHITECTUR
 | check/types | 590 | Types as written to types of the table, and generic types: substitution, instances, unification |
 | check/ui | 260 | Calls of std/ui that the checker takes apart: html("..."), and when() |
 | check/values | 460 | Typed nodes, and conversions between types |
-| check/wire | 330 | The functions of std/wire that depend on a type: a value as bytes and back, the functions of an interface called by their number, and the struct through ... |
+| check/wire | 360 | The functions of std/wire that depend on a type: a value as bytes and back, the functions of an interface called by their number, and the struct through ... |
 | check/wire_kept | 200 | The types of an interface of std/wire as a text, and the versions of it that were released: a file beside the source, `files.wire` for files.lych, which ... |
 | check_cases | 1020 | Erroneous programs for check_tests.lych, each checked as t.lych, and the standard modules checked as user files |
 | check_tests | 340 | Tests of the type checker written in Lychee |
@@ -108,19 +108,19 @@ One line per file, from the first comment of each. [ARCHITECTURE.md](ARCHITECTUR
 | chip_sim/xtensa | 410 | A simulator of the ESP32-S3 for tests without a board: one processor (the instructions of xtensa_decode.lych), its memories, and the devices of riscv.lych |
 | chip_sim/xtensa_decode | 300 | Decodes instructions of Xtensa LX7, for the simulator |
 | chip_stack_tests | 90 | How much stack the heap of a chip asks for before it changes anything (std/os_chip_heap.lych) was measured, and a change of the compiler can make its ... |
-| commands/android | 100 | `build --target android`: the page of a program as an app for a phone, signed with the key of its maker |
+| commands/android | 130 | `build --target android`: the page of a program as an app for a phone, signed with the key of its maker |
 | commands/ask | 60 | The commands `context` and `edit`: what a change needs to know, and the change, by name |
 | commands/chip | 150 | What `build`, `run` and `test` do with a program for a chip: an image or an ELF file, and the simulator |
 | commands/commands | 580 | The commands: what each word after `lychee` does, their options, and the way of a program through the stages |
 | commands/cover_report | 90 | The report of `lychee test --coverage`: from what test programs noted, the lines that did not run |
-| commands/dev | 500 | `lychee dev main.lych`: runs a program and starts it anew when its files change |
+| commands/dev | 510 | `lychee dev main.lych`: runs a program and starts it anew when its files change |
 | commands/externs | 40 | Which functions of C libraries a program may call on the system it is built for |
 | commands/flash | 260 | `lychee flash`: builds a program for a chip and writes it into the one on a serial port; `build` and `run` for chips |
 | commands/fmt | 200 | `fmt`: files in the canonical layout, in place, and `fmt --check` for CI |
 | commands/library | 170 | `lychee build --lib`: a .dll or .so, with a header for C and a module for Python beside it |
 | commands/library_python | 210 | The module for Python that `lychee build --lib` writes beside a library: ctypes, and nothing to install |
 | commands/monitor | 110 | `lychee monitor`: shows what the program on a chip prints, sends it the lines that are typed, and says how it ended |
-| commands/new | 80 | `new <template> <dir>`: writes a working project from a template inside the compiler |
+| commands/new | 100 | `new <template> <dir>`: writes a working project from a template inside the compiler |
 | commands/profile | 100 | `lychee profile`: builds a program, runs it and says in which lines its time goes, or with --memory which lines make its objects |
 | commands/profile_perf | 200 | The counters of the Linux kernel for `lychee profile`: samples of a program from outside of it |
 | commands/profile_read | 450 | The samples of `lychee profile` (std/profile.lych says how they are written), and the report: the lines of the program's own files that cost most, with all ... |
@@ -134,7 +134,7 @@ One line per file, from the first comment of each. [ARCHITECTURE.md](ARCHITECTUR
 | commands/test_options | 250 | The options of `lychee test`: which tests run, how often, what they cost and which lines they leave out |
 | commands/upgrade | 190 | `upgrade`: replaces the running compiler with the latest GitHub release |
 | commands/usage | 40 | What `lychee` prints when it is called without a command, or with one that it does not know |
-| commands/wasm | 110 | What `build`, `run` and `test` do with a WebAssembly module: it is written with its loader and runs in node |
+| commands/wasm | 120 | What `build`, `run` and `test` do with a WebAssembly module: it is written with its loader and runs in node |
 | commands/wire | 150 | `lychee wire`: the released versions of the interfaces of std/wire, and the messages of a connection in words |
 | constants_tests | 100 | What stands in a program as a constant lies where nothing can write: the headers of the files say so, on every system. tests/windows/constants.lych tries it |
 | cycles_tests | 90 | Tests of which types can be part of a cycle of references (lower/cycles.lych): the types that it names, for small programs |
@@ -169,7 +169,7 @@ One line per file, from the first comment of each. [ARCHITECTURE.md](ARCHITECTUR
 | ir/ir | 410 | The intermediate form between the typed tree and machine code |
 | ir/vectors | 270 | Programs for vectors: their operations, and which register each value gets. opt/vec.lych makes them, x64/vec.lych writes them out |
 | ir_tests | 500 | Tests of the back end written in Lychee, from the lowering to the executable files |
-| layers_tests | 40 | Tests that the packages of the compiler are layers: each uses only those before it in the list. lychee test compiler/layers_tests.lych The language allows ... |
+| layers_tests | 50 | Tests that the packages of the compiler are layers: each uses only those before it in the list. lychee test compiler/layers_tests.lych The language allows ... |
 | load/dir | 200 | Directories as packages (docs/PACKAGES.md): which files belong to one, how it is loaded, and when a file given alone is read again with the files beside it |
 | load/library | 320 | The functions that a library made by `lychee build --lib` gives to programs in other languages |
 | load/load | 580 | The loader: it reads the main file, the prelude, the operating system layer and every import, and combines them into one program with the generated entry ... |
@@ -177,9 +177,9 @@ One line per file, from the first comment of each. [ARCHITECTURE.md](ARCHITECTUR
 | load/parse | 60 | Part of load: the parse of each file, which one command or the language server keeps for the next program |
 | load/pkg | 570 | Packages: libraries kept in git repositories |
 | load/pkg_hash | 30 | The SHA-256 of the files of a package, which lychee.lock pins |
-| load/std_files | 340 | The standard library inside the compiler: each file of std/ as it is when the compiler is built |
+| load/std_files | 350 | The standard library inside the compiler: each file of std/ as it is when the compiler is built |
 | load/std_names | 20 | The names of the standard files: those that every program starts with, and the modules |
-| load/target | 320 | What the compiler knows about each system it builds for, besides the code generator itself. docs/BACKEND.md, "Adding a target", says what a new one must supply |
+| load/target | 330 | What the compiler knows about each system it builds for, besides the code generator itself. docs/BACKEND.md, "Adding a target", says what a new one must supply |
 | lower/borrow | 430 | Which references need no count of their own |
 | lower/call | 380 | Lowers calls and intrinsics |
 | lower/cycles | 550 | Which types of a program can form cycles of references, so that only these pay for finding them |
@@ -345,6 +345,12 @@ One line per file, from the first comment of each. [ARCHITECTURE.md](ARCHITECTUR
 | ai_call | 240 | Part of std/ai: a request sent, waited for within its time, and sent again after errors that pass |
 | ai_read | 400 | Part of std/ai: an answer put together from the pieces in which it comes, in both forms |
 | ai_send | 230 | Part of std/ai: messages and tools, and the text of a request in both forms |
+| app | 40 | One project that is a server, a page and an app for phones |
+| app_accounts | 110 | Part of std/app: accounts with a name and a password, and the sessions of the devices |
+| app_files | 130 | Part of std/app: the page around a program, its look, and what makes it start without a network |
+| app_page | 550 | Part of std/app: the side of the page |
+| app_serve | 400 | Part of std/app: the side of the server: accounts, the files of the page, and the functions for it |
+| app_wires | 20 | Part of std/app: the way to std/app.js, which the loader of a page with std/app has |
 | args | 280 | Command-line arguments as a struct or an enum, read by the usage text that --help prints |
 | big | 220 | Whole numbers of any size, and exact fractions |
 | big_div | 280 | Part of std/big: division, square root and greatest common divisor of magnitudes |

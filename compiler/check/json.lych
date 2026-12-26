@@ -104,7 +104,7 @@ fn gen_call(c Ck, name str, ptargs []syntax.Type, us []U, pos int, fok bool, exp
 		if tree.tt_has_err(tt, t) || !db_flat(c, t, pos) { return ck_bad(pos) }
 		return te_call(db_generic(c, "__db_from_row", t, pos), args, t, pos)
 	}
-	if starts_with(name, "__wire_") && len(targs) == 1 && trusted(c) && !has(c.gfuncs, name) {
+	if (starts_with(name, "__wire_") || starts_with(name, "__app_")) && len(targs) == 1 && trusted(c) && !has(c.gfuncs, name) {
 		if e := wire_typed(c, name, targs[0], ck_list(c, us), pos) { return e }
 	}
 	rname := member

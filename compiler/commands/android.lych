@@ -1,6 +1,7 @@
 // `build --target android`: the page of a program as an app for a phone, signed with the key of its maker.
 
 import "std/fs"
+import "../../std/app_files"
 import "../android"
 import "../load"
 import "../paths"
@@ -73,6 +74,15 @@ fn app(path str, module []byte, report []str) ![]byte {
 	for own in ["${name}.js", "${name}.wasm", android.OLD_PAGE] {
 		if has(taken.files, own) { append(report, "${a.files}/${own} is not in the app: that name is the program's own") }
 	}
+	if is_app(module) {
+		if a.server == "" { fail "the page of std/app needs its server: `app server https://shopping.example.com` in lychee.mod" }
+		// The server sends the same files to a browser.
+		name = "page"
+		look := paths.px_join(paths.dir(path), "look.css")
+		taken.files["index.html"] = app_html(a.label, replace(app_csp(), "; frame-ancestors 'none'", ""), file_exists(look))
+		taken.files["app.css"] = app_css()
+		if file_exists(look) { taken.files["look.css"] = read_file(look)? }
+	}
 	taken.files["${name}.js"] = loader_text(module)
 	taken.files["${name}.wasm"] = str(module)
 	if !has(taken.files, "index.html") {
@@ -92,7 +102,26 @@ fn app(path str, module []byte, report []str) ![]byte {
 	return bytes
 }
 
+// The app of `lychee dev` for a phone at this computer's cable: it has no files of the page, so that all come from
+// http://localhost:PORT as they are now, and stands on the phone beside the real one. "" when lychee.mod names no server.
+fn dev_app(path str, port int) !str {
+	root := load.find_root(paths.dir(path))
+	if root == "" { return "" }
+	p := load.load_project(root)?
+	a := android.settings("page", p.manifest.version, p.manifest.app) catch e { fail "lychee.mod: ${e}" }
+	if a.server == "" { return "" }
+	a.server = "http://localhost:${port}"
+	a.id += ".dev"
+	a.label += " (dev)"
+	// A key of its own: nobody updates an app of others with it.
+	k := held_key("${key_file()}.dev")?
+	out := paths.px_join(root, "dev.apk")
+	write_file(out, str(android.apk(a, {}, "", k.signer)?))?
+	return out
+}
+
 fn may(a android.App) str {
+	if a.server != "" { return "talks to ${a.server}" }
 	if a.internet { return "may use the internet" }
 	return "no permissions"
 }

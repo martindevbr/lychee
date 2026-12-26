@@ -1,0 +1,32 @@
+// The page, in the browser and as an app for a phone.
+
+import "std/app"
+import "std/ui"
+import "../shared.lych"
+
+struct State { notes []Note  text str }
+
+fn add(s State, api Notes) {
+	text := s.text
+	app_then(() => api.add(text)?, () => { if s.text == text { s.text = "" } })
+}
+
+fn view(s State, api Notes) Html {
+	rows := map(s.notes, n => html("<li key=${n.id}><span>${n.text}</span>
+		<button class='quiet' aria-label=${"Remove ${n.text}"} onclick=${() => app_do(() => api.drop(n.id)?)}>Remove</button></li>"))
+	return html("<form class='bar' onsubmit=${() => add(s, api)}>
+			<input aria-label='New note' placeholder='New note' maxlength='1000' required bind=${s.text}><button>Add</button></form>
+		${when(len(rows) > 0, html("<ul class='rows'>${rows}</ul>")) or html("<p class='card'>Nothing here yet.</p>")}")
+}
+
+fn main() {
+	s := State{}
+	api := app_open[Notes]()
+	app_live(() => api.all()?, notes => { s.notes = notes })
+	app_show("Notes", () => view(s, api))
+}
+
+test "a note is shown as it was written" {
+	page := html_text(view(State{notes: [Note{id: 1, text: "<Milk>"}]}, app_open[Notes]()))
+	assert contains(page, "&lt;Milk&gt;")
+}

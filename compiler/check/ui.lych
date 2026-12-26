@@ -11,7 +11,7 @@ fn _of_ui(c Ck, name str) bool {
 // `when(c, x)` as what it means, `c ? x : none`, so that x is worked out only when it is needed and nothing is
 // called. None when the call is of another function, or gives one: `when(c, () => x)`.
 fn ui_when(c Ck, name str, us []U, pos int, expect int) ?tree.TE {
-	if name != "when" || len(us) != 2 || trusted(c) || !_of_ui(c, name) { return none }
+	if name != "when" || len(us) != 2 || !_of_ui(c, name) { return none }
 	match us[1].k {
 		ULambda(_, _, _, _, _, _, _) { return none }
 		else { }
@@ -36,7 +36,7 @@ fn ui_when(c Ck, name str, us []U, pos int, expect int) ?tree.TE {
 
 // html("..."): none when the call is of another function.
 fn ui_html(c Ck, name str, us []U, pos int) ?tree.TE {
-	if name != "html" || trusted(c) || !_of_ui(c, name) { return none }
+	if name != "html" || !_of_ui(c, name) { return none }
 	page := tree.tt_named(c.tt, "Html")
 	// The text with a mark for each value, and the values. A piece of text has the place of the literal.
 	text := make([]byte, 0)
