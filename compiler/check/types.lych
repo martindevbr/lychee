@@ -528,39 +528,6 @@ fn expect_arg(c Ck, name str, args []tree.TE, i int) int {
 	return -1
 }
 
-// The function an argument certainly refers to: a named function, a function literal, or a
-// parameter of this instance that is bound to one; "" when unknown.
-fn known_fn(c Ck, e tree.TE) str {
-	match e.k {
-		TeFuncRef(n) { return n }
-		TeClosure(n, env, vals) { return n }
-		TeLocal(s) {
-			if has(c.known, s) { return c.known[s] }
-			return ""
-		}
-		// A parameter that a function literal captured.
-		TeField(o, _, at) {
-			if c.env < 0 || te_local(o) != c.env { return "" }
-			v := c.cap_vals[at - 1]
-			k := len(c.outer) - 1
-			while k >= 0 {
-				f := c.outer[k]
-				match v.k {
-					TeLocal(s) { return f.known[s] or "" }
-					TeField(p, _, i) {
-						if te_local(p) != f.env { return "" }
-						v = f.cap_vals[i - 1]
-					}
-					else { return "" }
-				}
-				k -= 1
-			}
-			return ""
-		}
-		else { return "" }
-	}
-}
-
 fn valid_type(c Ck, t int, pos int, ext bool) {
 	tt := c.tt
 	k := tt.kind[t]

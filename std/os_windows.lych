@@ -383,19 +383,6 @@ fn __os_ticks() int {
 	return buf[0] / freq * 1000 + buf[0] % freq * 1000 / freq
 }
 
-// Nanoseconds on the same clock, for short stretches: read before and after each loop on several threads.
-global __nano int
-fn __os_nanos() int {
-	if __nano == 0 {
-		__nano = __cyc_quiet(16)
-		__perf_freq(__nano + 8)
-	}
-	__perf_count(__nano)
-	freq := __ld(__nano + 8)
-	if freq == 10000000 { return __ld(__nano) * 100 }
-	return __ld(__nano) / freq * 1000000000 + __ld(__nano) % freq * 1000000000 / freq
-}
-
 // Seconds since 1970-01-01 UTC.
 fn __os_unix_time() int {
 	ft := make([]int, 1)
