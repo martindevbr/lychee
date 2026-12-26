@@ -290,6 +290,8 @@ fn padded(p Deep, k int) int {
 }
 
 test "a stack that ends while a text gets longer leaves it as it was" {
+	// In a browser a full stack ends the program.
+	if os_name() == "wasm" { return }
 	for k in 0..30 {
 		p := Deep{s: ""}
 		attempt(() => padded(p, k)) catch e { 0 }

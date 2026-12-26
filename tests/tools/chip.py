@@ -139,7 +139,7 @@ def tight_tests(src, part):
 
 
 def suites():
-    return [f for f in wasm.suites() if os.path.basename(f)[:-5] not in SKIP | SLOW]
+    return [f for f in wasm.suites(False) if os.path.basename(f)[:-5] not in SKIP | SLOW]
 
 
 def programs():
