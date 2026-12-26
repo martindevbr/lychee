@@ -163,3 +163,10 @@ test "the library does what the lists for parallel loops say" {
 	fine := ["__del1: changes i", "__remove1: changes i", "__par_place: gives back j", "pop: not seen"]
 	assert join(filter(check.parallel_facts(c, out.prog), f => !contains(fine, f)), "\n") == ""
 }
+
+test "one clear error when a literal has no type yet" {
+	of := (body str) => whole("fn main() {\n\tf := (k int) => {\n\t\tparallel for i in 0..9 { ${body} }\n\t\treturn 1\n\t}\n\tprintln(f(1))\n}\n")
+	assert of("if i > k { return i }") == ""
+	assert contains(of("if i > k { return none }"), "E018") && contains(of("if i > k { return \"a\" }"), "E012")
+	assert contains(of("if i > k { return nope }"), "nope")
+}

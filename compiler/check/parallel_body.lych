@@ -447,9 +447,6 @@ fn _alike_place(u U, list str) bool {
 	}
 }
 
-// The error with which a turn ends the loop (std/prelude_parallel.lych knows it too).
-const PAR_LEFT = "\x00left"
-
 // `break` or `return x` of a turn, which ends the loop: it leaves what its block has added up, says in #ended how it ended,
 // and fails. The first turn that fails, in their order, ends the loop, so the first one that leaves does.
 fn _leave(b Body, how int, value ?U, pos int) US {
@@ -470,7 +467,7 @@ fn _leave(b Body, how int, value ?U, pos int) US {
 	place := (n str) => U{k: UIndex(id(n), id("#k")), pos: pos}
 	out := []
 	if x := value {
-		if c.ret == tree.TY_VOID && !c.infer_ret { error(c, pos, "E012", "this function returns nothing", "declare a return type: `fn f() int`") }
+		if c.ret == tree.TY_VOID { error(c, pos, "E012", "this function returns nothing", "declare a return type: `fn f() int`") }
 		append(out, US{k: UsAssign(place("#value"), _expr(b, passed_up(c, x))), pos: pos})
 	} else if how == 2 && c.ret != tree.TY_VOID {
 		error(c, pos, "E012", "missing return value of type ${show(c, c.ret)}", "write `return value`")
@@ -480,8 +477,7 @@ fn _leave(b Body, how int, value ?U, pos int) US {
 		append(out, US{k: UsAssign(place("#parts_${s.name}"), id(s.name)), pos: pos})
 	}
 	append(out, US{k: UsAssign(place("#ended"), U{k: UInt(how), pos: pos}), pos: pos})
-	fails := US{k: UsFail(U{k: UStr(PAR_LEFT), pos: pos}), pos: pos}
-	append(out, fails)
+	append(out, US{k: UsFail(U{k: UDone(te_call("__par_left", [], tree.TY_STR, pos)), pos: pos}), pos: pos})
 	// With an `else`, so that what follows is known not to run.
-	return US{k: UsIf(U{k: UBool(true), pos: pos}, out, [fails]), pos: pos}
+	return US{k: UsIf(U{k: UBool(true), pos: pos}, out, [US{k: UsFail(U{k: UStr(""), pos: pos}), pos: pos}]), pos: pos}
 }
