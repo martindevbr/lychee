@@ -181,6 +181,7 @@ fn run_noted(funcs []?ir.Func, o Opts, copies Copies) {
 				simplify(f, o)
 				funcs[i] = f
 			}
+			if o.inline && o.rounds > 0 && recursive && ask_first(f, i) { simplify(f, o) }
 			inlinable[i] = o.inline && !recursive && cost <= o.limit
 			quiet[i] = is_quiet(f)
 			// Shorter ones are copied into their callers anyway.

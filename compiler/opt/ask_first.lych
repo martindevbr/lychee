@@ -1,0 +1,88 @@
+// Pass: a function that calls itself asks its own first question before the call.
+//
+// Many such functions begin with the end of the recursion: `if n < 2 { return n }`, or `x := t or return 0` for a
+// tree. Then half of the calls or more do nothing else. Where the function begins with a comparison of its
+// parameters and one side of it only returns a constant or a parameter, each call of itself becomes
+//
+//     if ARG < 2 { result = ARG } else { result = the call }
+//
+// The call stays the one that it was, with its place for stack traces, and what it does is the same: the answer comes
+// from the arguments alone.
+
+import "../ir"
+
+struct _Asked {
+	params []int
+	args []int
+}
+
+// Whether v is known from the arguments of a call.
+fn _from_params(f ir.Func, v int) bool { return !ir.is_reg(v) || contains(f.params, ir.num(v)) }
+
+// What v is for the arguments of one call.
+fn _with_args(w _Asked, v int) int {
+	if ir.is_reg(v) {
+		for k, p in w.params {
+			if ir.reg(p) == v { return w.args[k] }
+		}
+	}
+	return v
+}
+
+fn ask_first(f ir.Func, me int) bool {
+	if len(f.blocks[0].insts) != 1 { return false }
+	asks := f.blocks[0].insts[0]
+	if asks.op != ir.IR_BR || asks.x == asks.y || !_from_params(f, asks.a) || !_from_params(f, asks.b) { return false }
+	ends := -1
+	for t in [asks.x, asks.y] {
+		insts := f.blocks[t].insts
+		if len(insts) == 1 && insts[0].op == ir.IR_RET && _from_params(f, insts[0].a) && _from_params(f, insts[0].b) { ends = t }
+	}
+	if ends < 0 { return false }
+	answer := f.blocks[ends].insts[0]
+	out := []
+	first := []
+	tails := []
+	for b in f.blocks {
+		append(first, len(out))
+		cur := ir.Block{insts: [], depth: b.depth, cold: b.cold}
+		for i in b.insts {
+			args := i.args or []
+			if i.op != ir.IR_CALL || i.x != me || b.cold || len(args) < len(f.params) {
+				append(cur.insts, i)
+				continue
+			}
+			w := _Asked{params: f.params, args: args}
+			at := len(out)
+			ask := ir.Inst{op: ir.IR_BR, sub: asks.sub, d: -1, a: _with_args(w, asks.a), b: _with_args(w, asks.b), x: at + 1, y: at + 2}
+			if ends == asks.y {
+				ask.x = at + 2
+				ask.y = at + 1
+			}
+			append(cur.insts, ask)
+			append(out, cur)
+			known := []
+			// The error first: the result may go where an argument was.
+			if i.y >= 0 { append(known, ir.Inst{op: ir.IR_MOV, d: i.y, a: _with_args(w, answer.b)}) }
+			if i.d >= 0 { append(known, ir.Inst{op: ir.IR_MOV, d: i.d, a: _with_args(w, answer.a)}) }
+			append(known, ir.Inst{op: ir.IR_JMP, d: -1, x: at + 3})
+			append(out, ir.Block{insts: known, depth: b.depth})
+			append(out, ir.Block{insts: [i, ir.Inst{op: ir.IR_JMP, d: -1, x: at + 3}], depth: b.depth})
+			cur = ir.Block{insts: [], depth: b.depth}
+		}
+		append(tails, len(out))
+		append(out, cur)
+	}
+	if len(out) == len(f.blocks) { return false }
+	for k in tails {
+		last := op_last(out[k])
+		if last.op == ir.IR_JMP {
+			last.x = first[last.x]
+		} else if last.op == ir.IR_BR {
+			last.x = first[last.x]
+			last.y = first[last.y]
+		}
+	}
+	f.blocks = out
+	return true
+}

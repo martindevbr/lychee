@@ -462,3 +462,21 @@ test "the length of a new list is known until the list or the number changes" {
 	assert !known(ot_mov(0, 1)) && !known(grow) && !known(ot_call(-1, [ot_reg(2)]))
 	assert !known(ir.Inst{op: ir.IR_STORE, sub: ir.IS_LEN, d: -1, a: ot_reg(2), c: 5})
 }
+
+test "a function asks its first question before it calls itself" {
+	// if v0 < 2 { return v1 }; return f(v1 - 1, v0) + 1
+	made := (cc, answer int) => {
+		f := ot_func([0, 1], 6, [[ot_br(cc, ot_reg(0), 2, 1, 2)], [ot_ret(answer)], [ot_bin(ir.IB_ADD, 2, ot_reg(1), -1), ot_call(3, [ot_reg(2), ot_reg(0)]), ot_bin(ir.IB_ADD, 4, ot_reg(3), 1), ot_ret(ot_reg(4))]])
+		f.blocks[2].insts[1].x = 7
+		return f
+	}
+	f := made(ir.CC_LT, ot_reg(1))
+	assert !opt.ask_first(f, 8) && opt.ask_first(f, 7) && len(f.blocks) == 6
+	// The question is about the arguments, and so is the answer.
+	asked := f.blocks[2].insts[1]
+	assert asked.op == ir.IR_BR && asked.a == ot_reg(2) && asked.b == 2
+	assert f.blocks[asked.x].insts[0].op == ir.IR_MOV && f.blocks[asked.x].insts[0].a == ot_reg(0)
+	assert f.blocks[asked.y].insts[0].op == ir.IR_CALL
+	// An answer that is worked out first is none.
+	assert !opt.ask_first(made(ir.CC_LT, ot_reg(5)), 7)
+}
