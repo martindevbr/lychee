@@ -345,6 +345,9 @@ fn __sys_289(fd, set, n, flags, e, f int) int {
 	__st(at + 8, 2 << 32)
 	__c_sigaction(20, at, 0)
 	__c_sigaction(31, at, 0)
+	// Who started this program may have blocked them, and that is inherited: SIG_UNBLOCK for both.
+	__st(at, 0x40080000)
+	__c_sigmask(2, at, 0)
 	return p[0]
 }
 
