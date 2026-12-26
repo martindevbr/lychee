@@ -80,6 +80,9 @@ struct Step {
 	// Its files for a time are in memory where the system has a place for that (Linux): it waits for a
 	// disk thousands of times, and what the disk does is no part of the test.
 	ram ?bool
+	// Systems where `cmd` runs a second time with the temporary directory of the user, as in the release: on Windows
+	// another disk than that of the repository, perhaps, and other rights.
+	user_temp ?[]str
 	// A command that says with its exit code whether this machine has what the step needs. Where it
 	// has not, the step is left out, and every report says so.
 	when ?[]str
@@ -118,6 +121,7 @@ struct Task {
 	// it asks for far more addresses than it uses memory: only what it uses is limited
 	vast bool
 	ram bool
+	twice bool
 	// The build: it runs in the copy of all files that the others come from.
 	inside bool
 	cmd []str
@@ -266,7 +270,8 @@ fn _with_sets(list []str, sets map[str][]str) []str {
 fn _task(st Step, words map[str]str, cmd []str, sets map[str][]str) Task {
 	t := Task{name: fill(st.name, words), named: st.named or false, vast: st.vast or false, ram: st.ram or false, cmd: cmd, env: _fill_all(st.env or [], words), dir: st.dir or ".", secs: st.secs or 900, mem: st.mem or 0, load: st.load or 0, must: st.must or [], never: st.never or []}
 	t.file = words["file"] or ""
-	t.what = [t.file, st.dir or "", str(st.cmd), str(st.make), str(st.env), str(st.must), str(st.never)]
+	t.twice = contains(st.user_temp or [], words["os"] or "")
+	t.what = [t.file, st.dir or "", str(st.cmd), str(st.make), str(st.env), str(st.must), str(st.never), str(t.twice)]
 	if r := st.reads { t.reads = _fill_all(_with_sets(r, sets), words) }
 	t.touch = _fill_all(_with_sets(st.touch or [], sets), words)
 	t.always = st.always or false

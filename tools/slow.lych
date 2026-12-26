@@ -1,0 +1,69 @@
+// Writes the seconds of each task into "slow" of check.json, from logs of the CI: by them `check --part` deals out
+// the tasks, and what a task needed a month ago makes one part last twice as long as another.
+//
+//	lychee run tools/slow.lych LOG...
+//
+// A log is what `gh run view --job ID --log` prints, or a directory of them. Take those of two or three green runs:
+// the middle one of the times counts.
+
+import "std/fs"
+import "std/json"
+
+struct Line { task str  state str  ms int }
+
+// Shorter ones make no difference.
+const LEAST = 4
+
+fn main() ! {
+	if len(args()) == 0 { fail "usage: lychee run tools/slow.lych LOG..." }
+	files := []
+	for a in args() {
+		if is_dir(a) { append(files, map(list_dir(a)?, n => path_join(a, n))...) } else { append(files, a) }
+	}
+	// By system and task.
+	times := {"linux": make(map[str][]int), "windows": make(map[str][]int)}
+	for f in files {
+		text := read_file(f)?
+		system := "linux"
+		if any(lines(text), l => contains(l, "windows: ") && contains(l, " passed, of ")) { system = "windows" }
+		for l in lines(text) {
+			at := find(l, "{\"task\":\"")
+			if at < 0 { continue }
+			x := json_decode[Line](l[at..]) or continue
+			if x.task == "" || x.state != "ok" { continue }
+			t := times[system] or {}
+			t[x.task] = append(t[x.task] or [], x.ms)
+			times[system] = t
+		}
+	}
+	out := make(map[str]int)
+	linux := _middle(times["linux"] or {})
+	windows := _middle(times["windows"] or {})
+	if len(linux) == 0 || len(windows) == 0 { fail "times of both systems are needed: ${len(linux)} tasks of Linux, ${len(windows)} of Windows" }
+	for name, s in linux { if s >= LEAST { out[name] = s } }
+	for name, s in windows {
+		// Without a line of its own it takes the number of Linux.
+		here := out[name] or 2
+		if s != here && max(s, here) >= LEAST { out["${name} (windows)"] = max(s, 1) }
+	}
+	names := keys(out)
+	sort_strs(names)
+	sort_by(names, n => -(out[n] or 0))
+	src := read_file("check.json")?
+	from := find(src, " \"slow\": {\n")
+	if from < 0 { fail "check.json has no \"slow\"" }
+	to := find_from(src, "\n },", from)
+	rows := join(map(names, n => "  ${json_encode(n)}: ${out[n] or 0}"), ",\n")
+	write_file("check.json", "${src[..from]} \"slow\": {\n${rows}${src[to..]}")?
+	println("${len(names)} tasks of ${LEAST} s or more, from ${len(files)} logs")
+}
+
+// Seconds, the middle one of the times of each task.
+fn _middle(times map[str][]int) map[str]int {
+	out := make(map[str]int)
+	for name, ms in times {
+		sort_by(ms, m => m)
+		out[name] = (ms[len(ms) / 2] + 500) / 1000
+	}
+	return out
+}
