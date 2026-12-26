@@ -1,0 +1,168 @@
+// Part of std/chip: the watchdog, sleep, and why the program started.
+//
+// The addresses from 0x60008000 on are the part of the chip that stays awake (RTC_CNTL in the manuals). Its clock is
+// slow, about 136 kHz, and differs from chip to chip by a tenth, so it is compared with the crystal before every sleep.
+
+import "std/chip"
+
+const __DOG = 0x6001F000
+const __AWAKE = 0x60008000
+
+// Starts a watchdog: when watchdog_feed() does not come for ms milliseconds, the chip starts the program anew, and
+// woke_by() says "watchdog". watchdog(0) ends it.
+fn watchdog(ms int) {
+	if ms < 0 || ms > 86400000 { __trap("watchdog takes 0 to 86400000 milliseconds", "std/chip") }
+	__reg_set(__DOG + 0x64, 0x50D83AA1)
+	__reg_set(__DOG + 0x48, __board_dog())
+	if ms > 0 {
+		// It counts half milliseconds.
+		__reg_set(__DOG + 0x4C, __board_dog_clock() << 16)
+		__reg_set(__DOG + 0x50, ms * 2)
+		__reg_set(__DOG + 0x60, 1)
+		// on; its first step starts the whole chip anew, with long signals
+		__reg_set(__DOG + 0x48, 1 << 31 | 3 << 29 | 7 << 18 | 7 << 15 | __board_dog())
+	}
+	__reg_set(__DOG + 0x64, 0)
+}
+
+// Tells the watchdog that the program is well.
+fn watchdog_feed() {
+	__reg_set(__DOG + 0x64, 0x50D83AA1)
+	__reg_set(__DOG + 0x60, 1)
+	__reg_set(__DOG + 0x64, 0)
+}
+
+// Why the program started: "timer" or "pin" after deep_sleep and deep_sleep_pin, "watchdog", or "power" for the power,
+// the reset button and a new program.
+fn woke_by() str {
+	why := __reg_get(__AWAKE + 0x38) & 63
+	if why == 5 {
+		if __reg_get(__AWAKE + __board_cause()) & 7 != 0 { return "pin" }
+		return "timer"
+	}
+	if why == 7 || why == 8 || why == 9 || why == 11 || why == 13 || why == 16 || why == 17 || why == 18 { return "watchdog" }
+	return "power"
+}
+
+// Turns nearly everything off for ms milliseconds. It does not return: the program starts anew then, with nothing in its
+// memory, and woke_by() says "timer".
+fn deep_sleep(ms int) {
+	if ms < 1 { __trap("deep_sleep takes at least 1 millisecond", "std/chip") }
+	__sleep_deep(ms, false)
+}
+
+// The same until a button or sensor brings the pin to 3.3 V (high) or to 0 V, or until ms milliseconds are over, with 0 for
+// no such time; woke_by() says "pin" or "timer". The pin is held at the other level meanwhile. Pins 0 to 21 of the ESP32-S3
+// and 0 to 5 of the ESP32-C3 can do it.
+fn deep_sleep_pin(pin int, high bool, ms int) {
+	if pin < 0 || pin > __board_wakes() { __trap("pin ${pin} cannot wake the chip, only 0 to ${__board_wakes()}", "std/chip") }
+	if ms < 0 { __trap("deep_sleep_pin takes 0 milliseconds or more", "std/chip") }
+	__wake_pin(pin, high)
+	__sleep_deep(ms, true)
+}
+
+// Stops the processor for ms milliseconds and goes on after it, with everything as it was. The oscillators go on, so
+// that nothing has to be set again. Edges at pins and what comes in through the serial port are missed meanwhile, handlers
+// for times are not: they come after it. The watchdog stops too.
+fn light_sleep(ms int) {
+	if ms < 1 { __trap("light_sleep takes at least 1 millisecond", "std/chip") }
+	dog := __reg_get(__DOG + 0x48)
+	watchdog(0)
+	wakes := __slow_ticks(ms)
+	__sleep_out()
+	options := __reg_get(__AWAKE)
+	clock := __board_crystal()
+	before := __timer_ticks()
+	slow := __slow_time()
+	__reg_set(__AWAKE, options | 1 << 11 | 1 << 9 | 1 << 7)
+	__sleep_go(wakes, 8)
+	limit := before + (ms + 1000) * 16000
+	while __reg_get(__AWAKE + 0x44) & 3 == 0 && __timer_ticks() < limit { }
+	slept := (__slow_time() - slow) * ms * 16000 / wakes
+	now := __timer_ticks()
+	// The timer of the chip may have stopped with the processor.
+	if now < before + slept {
+		now = before + slept
+		for unit in 0..2 {
+			__reg_set(__TIMER + 12 + 8 * unit, now >> 32)
+			__reg_set(__TIMER + 16 + 8 * unit, now)
+			__reg_set(__TIMER + 92 + 4 * unit, 1)
+		}
+	}
+	__board_crystal_off(clock)
+	__reg_set(__AWAKE, options)
+	if dog >> 31 == 0 { return }
+	__reg_set(__DOG + 0x64, 0x50D83AA1)
+	__reg_set(__DOG + 0x60, 1)
+	__reg_set(__DOG + 0x48, dog)
+	__reg_set(__DOG + 0x64, 0)
+}
+
+// How many ticks of the slow clock ms milliseconds are.
+fn __slow_ticks(ms int) int {
+	if ms > 10000000000 { __trap("a sleep of more than 10000000000 milliseconds", "std/chip") }
+	// How long 1024 of them take, in ticks of the 40 MHz of the crystal.
+	how := __DOG + 0x68
+	__reg_set(how, 1024 << 16)
+	__reg_set(how, 1024 << 16 | 1 << 31)
+	end := __timer_ticks() + 20 * 16000
+	while __reg_get(how) & (1 << 15) == 0 && __timer_ticks() < end { }
+	took := __reg_get(how + 4) >> 7
+	__reg_set(how, 1024 << 16)
+	// 90 to 200 kHz; else what the maker says it is
+	if took < 204800 || took > 455111 { took = 301176 }
+	return max(ms * 40000 * 1024 / took, 1)
+}
+
+fn __slow_time() int {
+	__reg_set(__AWAKE + 12, 1 << 31)
+	return (__reg_get(__AWAKE + 20) & 0xFFFF) << 32 | __reg_get(__AWAKE + 16)
+}
+
+// What was printed goes out first.
+fn __sleep_out() {
+	end := __timer_ticks() + 3 * 16000
+	while __timer_ticks() < end || (__reg_get(0x6000001C) >> 16) & 1023 != 0 { }
+}
+
+// Bits of a register: `off` become 0, `on` 1.
+fn __turn(reg int, off int, on int) {
+	__reg_set(reg, __reg_get(reg) & (off ^ 0xFFFFFFFF) | on)
+}
+
+// The chip sleeps after `ticks` of the slow clock are set as its alarm, or with 0 none; `by` says who wakes it: 8 the time, 4 or
+// 2 a pin.
+fn __sleep_go(ticks int, by int) {
+	__reg_set(__AWAKE + 0x4C, 0xFFFFFFFF)
+	__reg_set(__AWAKE + 0x68, 0)
+	__reg_set(__AWAKE + 0x3C, by << 15)
+	if ticks > 0 {
+		at := __slow_time() + ticks
+		__reg_set(__AWAKE + 4, at)
+		__reg_set(__AWAKE + 8, at >> 32)
+		__reg_set(__AWAKE + 8, at >> 32 | 1 << 16)
+	}
+	__turn(__AWAKE + 0x18, 0, 1 << 31)
+}
+
+fn __sleep_deep(ms int, pin bool) {
+	watchdog(0)
+	ticks := 0
+	by := 0
+	if ms > 0 {
+		ticks = __slow_ticks(ms)
+		by = 8
+	}
+	if pin { by = by | __board_wake_bit() }
+	__sleep_out()
+	__irq_off()
+	__board_crystal()
+	// Nothing is held on: the oscillators, the regulators, and then the parts of the chip (__board_dark).
+	__turn(__AWAKE, 1 << 13 | 1 << 11 | 1 << 9 | 1 << 7, 0)
+	__turn(__AWAKE + 0x34, 31 << 26 | 1 << 18, 0)
+	__board_dark(pin)
+	__sleep_go(ticks, by)
+	end := __timer_ticks() + 16000000
+	while __timer_ticks() < end { }
+	__trap("the chip did not go to sleep", "std/chip")
+}

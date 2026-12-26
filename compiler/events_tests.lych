@@ -219,3 +219,37 @@ fn main() {
 }
 ", join(levels, " "), "lost 1, presses 0\n1\n")?
 }
+
+test "deep sleep: the program starts anew and knows why" {
+	both("fn main() {
+	why := woke_by()
+	println(\"\${why} \${time_ms()}\")
+	if why == \"power\" { deep_sleep(5000) }
+	if why == \"timer\" { deep_sleep_pin(4, false, 0) }
+	pin_in(4, true)
+	println(pin_get(4))
+}
+", "4=0@7000 4=1@7200", "power 0\ntimer 0\npin 0\nfalse\n")?
+	// the time, when the pin does nothing
+	both("fn main() {
+	println(woke_by())
+	if woke_by() == \"power\" { deep_sleep_pin(5, true, 300) }
+}
+", "5=1@900", "power\ntimer\n")?
+}
+
+test "light sleep goes on, and times are right after it" {
+	both("fn main() {
+	n := [0]
+	every(400, () => { n[0] += 1 })
+	watchdog(200)
+	light_sleep(1000)
+	println((time_ms() + 5) / 10, n[0])
+	sleep(1)
+	println(n[0])
+	sleep(150)
+	watchdog_feed()
+	println((time_ms() + 5) / 10, woke_by())
+}
+", "", "100 0\n1\n115 power\n")?
+}

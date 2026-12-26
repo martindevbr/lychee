@@ -74,6 +74,8 @@ struct RvMachine {
 	news []str
 	// when the watchdog bites, or -1
 	dog int
+	// the cause for which a deep sleep ended: the chip starts anew before the next instruction
+	woken int
 }
 
 fn rm_new(image []byte, ram int) RvMachine {
@@ -127,6 +129,7 @@ fn device_read(m RvMachine, addr int) int {
 	if addr == 0x60023048 { return ticks(m) >> 32 }
 	if addr == 0x6002304C { return ticks(m) & 0xFFFFFFFF }
 	if addr == 0x60004044 { return m.edges }
+	if addr == 0x6001F068 || addr == 0x6001F06C || addr == 0x60008010 || addr == 0x60008014 { return awake_read(m, addr) }
 	if addr == 0x60023040 { return ticks(m) >> 32 }
 	if addr == 0x60023044 { return ticks(m) & 0xFFFFFFFF }
 	if addr == 0x600260B0 {
@@ -162,7 +165,13 @@ fn start_anew(m RvMachine, why int, what str) {
 	m.starts += 1
 	m.born = time_now(m)
 	m.csr = {}
+	// Four registers keep what they have (RTC_CNTL_STORE).
+	kept := map([0, 1, 2, 3], k => m.devices[0x60008050 + 4 * k] or 0)
 	m.devices = at_start(why)
+	for k, v in kept { m.devices[0x60008050 + 4 * k] = v }
+	m.devices[0x600080F8] = m.woken
+	m.devices[0x60008130] = m.woken
+	m.woken = 0
 	set_rate(m, 10)
 	for k in 0..len(m.ram) { m.ram[k] = 0xDEADBEEF }
 	for k in 0..len(m.x) { m.x[k] = 0 }
@@ -237,6 +246,13 @@ fn device_write(m RvMachine, addr int, v int) {
 
 fn device_set(m RvMachine, addr int, v int) {
 	if addr == 0x600C0008 { set_rate(m, [5, 10, 10, 10][v & 3]) }
+	if addr == 0x60008018 && v >> 31 == 1 {
+		m.devices[addr] = v & 0x7FFFFFFF
+		sleep_now(m)
+		return
+	}
+	// The timer of the system gets another time.
+	if addr == 0x6002305C { m.born = time_now(m) - ((m.devices[0x6002300C] or 0) << 32 | (m.devices[0x60023010] or 0)) }
 	if addr >= DOG + 0x48 && addr <= DOG + 0x60 {
 		dog_set(m, addr, v)
 		return
@@ -307,6 +323,10 @@ fn interrupted(m RvMachine) {
 	m.next = m.count + 50
 	if m.dog >= 0 && time_now(m) >= m.dog {
 		start_anew(m, 7, "the watchdog")
+		return
+	}
+	if m.woken != 0 {
+		start_anew(m, 5, woken_by(m))
 		return
 	}
 	if !pins_ask(m) { return }

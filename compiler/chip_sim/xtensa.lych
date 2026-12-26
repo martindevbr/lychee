@@ -349,6 +349,10 @@ fn xr_interrupted(r XrMachine) {
 		xr_anew(r, 7, "the watchdog")
 		return
 	}
+	if m.woken != 0 {
+		xr_anew(r, 5, woken_by(m))
+		return
+	}
 	if !pins_ask(m) || r.inside || (m.devices[0x600C2040] or 0) != 23 || (r.other[228] or 0) & (1 << 23) == 0 { return }
 	r.epc3 = m.pc
 	r.inside = true

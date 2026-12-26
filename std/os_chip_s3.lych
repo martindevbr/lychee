@@ -189,6 +189,48 @@ fn __board_edges() {
 fn __board_dog() int { return 0 }
 fn __board_dog_clock() int { return 40000 }
 
+// ---- sleep (std/chip_sleep.lych) ----
+
+// The pins that wake the chip are 0 to this one; the register with the cause, and the bit for a pin in it.
+fn __board_wakes() int { return 21 }
+fn __board_cause() int { return 0x130 }
+fn __board_wake_bit() int { return 2 }
+
+// The processor runs from the crystal; returns what __board_crystal_off puts back.
+fn __board_crystal() int {
+	was := __reg_get(0x600C0060)
+	__reg_set(0x600C0060, was & (0xFFF ^ 0xFFFFFFFF))
+	return was
+}
+
+fn __board_crystal_off(was int) { __reg_set(0x600C0060, was) }
+
+// The pin goes over to the part that stays awake, as an input with a pull; the start of the program ends that.
+fn __wake_pin(pin int, high bool) {
+	pull := 1 << 27
+	level := 0
+	if high {
+		pull = 1 << 28
+		level = 1 << 31
+	}
+	__turn(0x60008904, 0, 1 << 31)
+	__turn(0x60008484 + 4 * pin, 3 << 27 | 3 << 17, 1 << 19 | 1 << 13 | pull)
+	__turn(0x60008064, 1 << 31, level)
+	__reg_set(0x600080E0, 1 << pin | 1 << 22)
+	__reg_set(0x600080E0, 1 << pin)
+}
+
+fn __board_dark(pin bool) {
+	__turn(0x60008074, 1 << 28 | 1 << 26 | 1 << 16, 0)
+	__turn(0x60008080, 255 << 18, 15 << 18 | 15 << 14)
+	__turn(0x60008084, 1 << 31 | 1 << 29, 1 << 28)
+	__turn(0x6000807C, 1 << 22, 1 << 21)
+	// The part with the pins that wake keeps its power when one is asked for.
+	if pin { __turn(0x60008088, 1 << 20, 1 << 19) } else { __turn(0x60008088, 1 << 19 | 1 << 11 | 1 << 8 | 1 << 5 | 1 << 4 | 1 << 2 | 1, 1 << 20) }
+	__turn(0x60008094, 1 << 31 | 1 << 29 | 1 << 27 | 1 << 25 | 1 << 23 | 1 << 14 | 1 << 12, 0)
+	__turn(0x60008090, 1 << 22 | 1 << 20 | 1 << 18 | 1 << 14 | 1 << 12, 15 << 28)
+}
+
 // ---- the SPI controller ----
 
 // Its clock on, and all its registers as after a start.

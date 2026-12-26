@@ -105,7 +105,7 @@ The heap (`std/os_chip_heap.lych`) has blocks in steps of 16 bytes, with their s
 Everything about the board comes from the reference manual and from memory of how its boot code works, and only the simulator has seen it:
 
 - **The start.** The image begins with the two words `0xAEDB041D`, which the boot code of chips from revision 1.1 on takes as "run this from the flash memory" (direct boot): no second loader and no partition table. The code after it sets the stack, `gp`, the place for exceptions, and turns off the watchdogs of the timers and of the sleep clock (`riscv.board` in `compiler/riscv/riscv.lych`).
-- **The clock** stays as the boot code leaves it, probably at 40 MHz as on the ESP32-S3, where the chip can do 160.
+- **The clock** stays as the boot code leaves it until `chip_mhz`, probably at 40 MHz as on the ESP32-S3, where the chip can do 160.
 - **The serial port** is written on both UART0 and the USB of the chip, with the speed that the boot code has set.
 - **A full stack.** On the ESP32-S3 writing below the RAM does nothing and is no error, and the C3 may be the same. So a trigger of the processor watches the last 128 bytes of the stack, set up as the libraries of the maker do it, and the simulator loses writes below the RAM.
 - **Values that refer to each other** are found by a search in one go, when as much again is in use as after the last one, an eighth of the memory at least, and earlier where the search would need the rest: up to 1,280 bytes for each 2 KB with objects, and its lists. With too little memory or less than 1,536 bytes of stack the program goes on without it. A program with such types catches the errors of the search, so the 1,024 bytes of the next point are kept for it too.
@@ -127,7 +127,7 @@ Everything about the board comes from the reference manual and from memory of ho
 
 ### What is missing
 
-Radio (Wi-Fi and Bluetooth need the closed libraries of the maker and their system), sleep modes, setting the clock, the other devices as library functions (ADC, PWM: only through registers), threads, floats of 32 bits, lists with elements smaller than 8 bytes other than `byte` and `bool`, and other chips.
+Radio (Wi-Fi and Bluetooth need the closed libraries of the maker and their system), the other devices as library functions (ADC, PWM: only through registers), threads, floats of 32 bits, lists with elements smaller than 8 bytes other than `byte` and `bool`, and other chips.
 
 ## Programs for the ESP32-S3
 
@@ -165,7 +165,7 @@ Cycles at 160 MHz, measured on the board by its timer (`tests/tools/board.py --b
 Facts tried on two ESP32-S3, a board with a serial converter and a Cardputer ADV on its own USB port, some of them other than expected. The suites pass on both:
 
 - **Direct boot works**, and its marks are not where the C3 has them: the two words `0xAEDB041D` stand 1,024 bytes after the start of the flash memory, and the code follows them. The boot code reads the flash memory slowly then (20 MHz, one wire); programs whose loops fit into the 16 KB cache hardly notice.
-- **The boot code leaves the processor at 40 MHz** and has the oscillator of 480 MHz running, so the start only switches to 160 MHz. 240 MHz needs a higher voltage for the core first: switching without it stopped the chip until a reset.
+- **The boot code leaves the processor at 40 MHz** and has the oscillator of 480 MHz running, so the start only switches to 160 MHz. 240 MHz needs a higher voltage for the core first: switching without it stopped the chip until a reset. `chip_mhz(240)` sets that voltage through two functions in the ROM of the chip (`core_volt` in `compiler/xtensa/stubs.lych`); this has not run on a board yet.
 - **Addresses next to the RAM are no error**: reads give 0 and writes do nothing. So a full stack is found with the two watchpoints of the processor, which cover its last 128 bytes, and large frames write once every 128 bytes so that they cannot step over them. Address 0 is an error.
 - **Words may start at any address**, so there is no `memory access at an odd address` here.
 - **The cache takes the upper half of the last 64 KB of RAM** when code runs from the flash memory; a program in RAM has all of it.
@@ -186,7 +186,7 @@ Facts tried on two ESP32-S3, a board with a serial converter and a Cardputer ADV
 
 ### What is missing there
 
-Radio, sleep modes, 240 MHz, faster reading of the flash memory, floats of 32 bits, and:
+Radio, faster reading of the flash memory, floats of 32 bits, and:
 
 - **The second core.** It waits in reset. It needs a stack and a start of its own (its address goes into `SYSTEM_CORE_1_CONTROL_1`, then its clock and reset), and then `spawn` could use it: the reference counts, the heap and the channels must become safe for two cores (`s32c1i` exchanges a word in one step), where the chip layer has plain loads and stores today. Two threads and no scheduler would be a first step.
 - **The PSRAM** (8 MB on many boards). The controller must be told the timing of the memory, in the way of its kind (four or eight wires), and the pages of the cache mapped behind those of the flash memory. Then it could be a second part of the heap for large blocks. It is slower than the RAM, and pins 33 to 37 are gone with eight wires.

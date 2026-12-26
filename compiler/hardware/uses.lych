@@ -31,7 +31,7 @@ struct Use {
 	turn int
 }
 
-// A number given to a bus or for memory: "i2c", "spi", "address", "bytes".
+// A number given to a bus, for memory, for the clock or to wake: "i2c", "spi", "address", "bytes", "mhz", "wake".
 struct Amount { kind str  at Place }
 
 struct Found {
@@ -71,7 +71,7 @@ struct Walk {
 	left int
 }
 
-const NAMES_OF_PINS = ["pin_out", "pin_in", "pin_set", "pin_get", "rgb_led", "pin_allow", "chip_board", "i2c_open", "i2c_write", "i2c_read", "i2c_ask", "spi_open", "bus_pin", "reg_write", "on_pin", "on_button", "__mk"]
+const NAMES_OF_PINS = ["pin_out", "pin_in", "pin_set", "pin_get", "rgb_led", "pin_allow", "chip_board", "i2c_open", "i2c_write", "i2c_read", "i2c_ask", "spi_open", "bus_pin", "reg_write", "on_pin", "on_button", "deep_sleep_pin", "chip_mhz", "__mk"]
 
 // Where a program waits: only there do the handlers of std/chip run.
 const WAITS = ["__os_sleep", "__os_cond_wait", "__os_cond_wait_ms", "__os_stdin", "__chip_next", "__event_turn"]
@@ -547,6 +547,11 @@ fn call(w Walk, fr Frame, name str, args []Val, pos int) Val {
 		}
 	}
 	if name == "pin_in" || name == "on_button" { pins(w, args, ["in"]) }
+	if name == "deep_sleep_pin" {
+		pins(w, args, ["in"])
+		amount(w, "wake", args[0])
+	}
+	if name == "chip_mhz" { amount(w, "mhz", args[0]) }
 	if name == "pin_set" { pins(w, args, ["set"]) }
 	if name == "pin_get" { pins(w, args, ["get"]) }
 	if name == "rgb_led" { pins(w, args, ["light"]) }

@@ -12,8 +12,13 @@
 //   wait_events()                        waits for ever and lets them run; so do sleep, read_line and recv
 //   reg_write(0x60004008, 1) any register of the reference manual, 32 bits at a time
 //
+//   watchdog(3000)           starts the program anew when watchdog_feed() does not come for 3 seconds
+//   deep_sleep(60000)        nearly no current for a minute, then the program starts anew; woke_by() says "timer"
+//
 // sleep(ms), time_ms(), read_line() and println() of the core work as everywhere: the serial
 // port is standard input and output.
+
+import "std/chip_sleep"
 
 const __GPIO = 0x60004000
 
@@ -101,39 +106,6 @@ fn time_us() int {
 fn chip_mhz(mhz int) int {
 	if mhz != 80 && mhz != 160 && mhz != __board_mhz() { __trap("chip_mhz knows 80, 160 and on the ESP32-S3 240, not ${mhz}", "std/chip") }
 	return __board_clock(mhz)
-}
-
-const __DOG = 0x6001F000
-
-// Starts a watchdog: when watchdog_feed() does not come for ms milliseconds, the chip starts the program anew, and
-// woke_by() says "watchdog". watchdog(0) ends it.
-fn watchdog(ms int) {
-	if ms < 0 || ms > 86400000 { __trap("watchdog takes 0 to 86400000 milliseconds", "std/chip") }
-	__reg_set(__DOG + 0x64, 0x50D83AA1)
-	__reg_set(__DOG + 0x48, __board_dog())
-	if ms > 0 {
-		// It counts half milliseconds.
-		__reg_set(__DOG + 0x4C, __board_dog_clock() << 16)
-		__reg_set(__DOG + 0x50, ms * 2)
-		__reg_set(__DOG + 0x60, 1)
-		// on; its first step starts the whole chip anew, with long signals
-		__reg_set(__DOG + 0x48, 1 << 31 | 3 << 29 | 7 << 18 | 7 << 15 | __board_dog())
-	}
-	__reg_set(__DOG + 0x64, 0)
-}
-
-// Tells the watchdog that the program is well.
-fn watchdog_feed() {
-	__reg_set(__DOG + 0x64, 0x50D83AA1)
-	__reg_set(__DOG + 0x60, 1)
-	__reg_set(__DOG + 0x64, 0)
-}
-
-// Why the chip started: "watchdog", or "power" for the power, its reset button and a new program.
-fn woke_by() str {
-	why := __reg_get(0x60008038) & 63
-	if why == 7 || why == 8 || why == 9 || why == 11 || why == 13 || why == 16 || why == 17 || why == 18 { return "watchdog" }
-	return "power"
 }
 
 // Reads a register of 32 bits, once, in the order written.
