@@ -207,8 +207,10 @@ fn __web_csrf_error(c Ctx) str {
 }
 
 // The form fields as a struct: `f := web_form[Signup](c)?`. The rules of form_decode:
-// numbers and bools are read from the text, and fields left out are zero.
+// numbers and bools are read from the text, and fields left out are zero. A body of JSON is read as http_body does. What does
+// not fit answers 400 and names the field.
 fn web_form[T](c Ctx) !T {
+	if len(c.form) == 0 && c.req.body != "" && !__http_is_form(c.req) { return http_body[T](c.req)? }
 	buf := make([]byte, 0)
 	append(buf, '{')
 	first := true
@@ -220,7 +222,7 @@ fn web_form[T](c Ctx) !T {
 		__json_quote(buf, v)
 	}
 	append(buf, '}')
-	return __json_decode_loose[T](__as_str(buf))
+	return __json_decode_loose[T](__as_str(buf)) catch e { fail http_error(400, e) }
 }
 
 // Cookies of a Cookie header, decoded. The first of two with one name wins.
@@ -384,6 +386,7 @@ fn web_serve[T](port int, handler fn(Request, T) !Response, state T) ! {
 	spawn(__web_io, WebPipe{port: port, jobs: jobs, failed: failed})
 	for job in jobs {
 		__http_here = job.here
+		__http_unsaid()
 		resp := handler(job.req, state) catch e { __http_failed(job.req, e) }
 		if __http_left_open() { resp = __http_failed(job.req, __http_lost()) }
 		send(job.reply, resp)
