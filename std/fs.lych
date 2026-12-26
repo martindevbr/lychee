@@ -10,6 +10,7 @@ fn __name_ok(path str) ! {
 	if find(path, "\0") >= 0 { fail "the name of a file cannot have a zero byte: ${replace(path, "\0", "\\0")}" }
 }
 
+// The contents of a file, also while other programs have it open, unless they keep it for themselves.
 fn read_file(path str) !str {
 	__name_ok(path)?
 	h := __os_open(path, 0)
@@ -46,24 +47,28 @@ fn write_file(path str, data str) ! {
 }
 
 // Writes a file so that whoever reads it finds the old contents or the new, never a part, also
-// after a crash: into a new file beside it, which then takes its place. It needs the right to make
-// files there. A link stays a link.
+// after a crash or a power cut: into a new file beside it, which then takes its place, with the
+// permissions of the old one. It needs the right to make files there. A link stays a link. A program that is
+// killed meanwhile may leave a file with a name like `x.1234-0.new`.
 fn replace_file(path str, data str) ! {
 	__name_ok(path)?
-	place := __os_full(path)
-	if place == "" { place = path }
-	new := __fs_write_new("${place}.", ".new", data, 420)?
-	__os_same_mode(place, new)
+	why := []
+	place := __os_target(path, why)
+	if len(why) > 0 { fail "cannot replace ${path}: ${why[0]}" }
+	base := place
+	// The name of a file has at most 255 letters.
+	if len(path_name(place)) > 220 { base = path_join(path_parent(place), "lychee") }
+	new := __fs_write_new("${base}.", ".new", data, place)?
 	// Windows refuses while somebody has the old one open, for as long as that takes.
 	end := __os_ticks() + 2000
-	while __os_rename(new, place) != 0 {
+	while __os_swap(new, place) != 0 {
 		if __os_name() == "windows" && __os_ticks() < end {
 			__os_sleep(5)
 			continue
 		}
-		why := __os_error()
+		reason := __os_error()
 		__os_delete(new)
-		fail "cannot replace ${path}: ${why}"
+		fail "cannot replace ${path}: ${reason}"
 	}
 	__os_sync_dir(place)
 }
@@ -80,7 +85,7 @@ fn create_file(path str, data str) !bool {
 	start := path[..len(path) - len(path_name(path))] + name
 	end := __os_ticks() + 2000
 	while __os_kind(path) == 0 {
-		new := __fs_write_new(start, "", data, 384) catch e {
+		new := __fs_write_new(start, "", data, "") catch e {
 			if __os_kind(path) != 0 { return false }
 			fail e
 		}
@@ -120,8 +125,12 @@ fn __fs_clear(dir str, start str) {
 }
 
 // Writes a new file down to the disk and gives its name, which is `start`, this program, a number
-// and `tail`.
-fn __fs_write_new(start str, tail str, data str, mode int) !str {
+// and `tail`. It gets the permissions of the file `like`; with "" only this user may read it.
+fn __fs_write_new(start str, tail str, data str, like str) !str {
+	// Until it has them, nobody else may open it: who has it open could read what comes later.
+	mode := 384
+	old := like != "" && __os_exists(like)
+	if like != "" && !old { mode = 420 }
 	new := ""
 	h := -1
 	why := ""
@@ -135,6 +144,12 @@ fn __fs_write_new(start str, tail str, data str, mode int) !str {
 		if __os_kind(new) == 0 && k > 100 { break }
 	}
 	if h == -1 { fail "cannot create ${new}: ${why}" }
+	if old && !__os_same_mode(like, new, h) {
+		why = __os_error()
+		__os_close(h)
+		__os_delete(new)
+		fail "cannot give ${new} the permissions of ${like}: ${why}"
+	}
 	put := __os_put(h, __buf(__addr(data)), len(data))
 	kept := put == len(data) && __os_sync(h)
 	__os_close(h)
@@ -231,6 +246,27 @@ fn list_dir(path str) ![]str {
 	fail "cannot list ${path}"
 }
 
+// What read_dir tells of each entry. `kind` is that of path_kind, `size` is in bytes, 0 for a directory, and
+// `time` is that of the last change, in milliseconds since 1970. Those of a link are its own.
+struct DirEntry { name str  kind str  size int  time int }
+
+// The entries of a directory with what each is, its size and its time, by name. That is one question
+// to the system where Windows answers all at once; there the size of a file that somebody has open
+// for writing may be an older one, and file_size(path) has the present one.
+fn read_dir(path str) ![]DirEntry {
+	__name_ok(path)?
+	seen := []
+	names := __os_entries(path, seen) or fail "cannot list ${path}: ${__os_error()}"
+	out := []
+	for i, name in names {
+		append(out, DirEntry{name: name, kind: __KINDS[seen[3 * i]], size: seen[3 * i + 1], time: seen[3 * i + 2]})
+	}
+	sort_by(out, e => e.name)
+	return out
+}
+
+const __KINDS = ["", "file", "dir", "link", "other"]
+
 // True for a directory; false for a file, for nothing, and for a link to a directory.
 fn is_dir(path str) bool {
 	return __os_is_dir(path)
@@ -238,7 +274,7 @@ fn is_dir(path str) bool {
 
 // What is at a path itself: "file", "dir", "link", "other" for a pipe or a device, "" for nothing.
 fn path_kind(path str) str {
-	return ["", "file", "dir", "link", "other"][__os_kind(path)]
+	return __KINDS[__os_kind(path)]
 }
 
 // Removes an empty directory; delete_tree removes one with all that is in it.

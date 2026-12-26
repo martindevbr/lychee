@@ -85,7 +85,7 @@ struct Loaded {
 
 // Index of the main file in a program for Windows or Linux, which is what the language server
 // reads: it follows the files of ld_base. Loader.main_file has it for every target.
-const MAIN_FILE = 30
+const MAIN_FILE = 32
 
 fn diag(l Loader, file str, pos int, code str, msg str, fix str) {
 	append(l.diags, syntax.Diag{file: file, line: tree.pos_line(pos), col: tree.pos_col(pos), code: code, msg: msg, fix: fix})
@@ -155,9 +155,11 @@ fn add_parsed(l Loader, name str, src str, r syntax.Parsed, trusted bool, dir st
 				}
 				names := []
 				tys := []
+				outs := []
 				for p in f.params {
 					append(names, p.name)
-					append(tys, p.ty)
+					if p.out { append(tys, syntax.from_c(p.ty)) } else { append(tys, p.ty) }
+					append(outs, syntax.out_kind(p))
 				}
 				body := syntax.Block{stmts: [], inline: true, open: "", tail: []}
 				if b := f.body { body = b }
@@ -168,7 +170,7 @@ fn add_parsed(l Loader, name str, src str, r syntax.Parsed, trusted bool, dir st
 				}
 				sym := f.name
 				if f.sym != "" { sym = check.unescape(f.sym) }
-				append(prog.funcs, check.PFunc{name: fname, tparams: f.tparams, params: names, ptys: tys, ret: f.ret, fallible: f.fallible, body: body, unread: unread, file: file, pos: pos, is_test: false, test_name: "", is_ext: f.is_extern, dll: library(check.unescape(f.dll), l.target), sym: sym})
+				append(prog.funcs, check.PFunc{name: fname, tparams: f.tparams, params: names, outs: outs, ptys: tys, ret: f.ret, fallible: f.fallible, body: body, unread: unread, file: file, pos: pos, is_test: false, test_name: "", is_ext: f.is_extern, dll: library(check.unescape(f.dll), l.target), sym: sym})
 			}
 			ItTest(tname, body) {
 				fname := "__test_${len(l.tests)}"
@@ -181,14 +183,20 @@ fn add_parsed(l Loader, name str, src str, r syntax.Parsed, trusted bool, dir st
 	for it in r.unit.items {
 		pos := tree.pos(r.ids.lines[it.id], r.ids.cols[it.id])
 		match it.k {
-			ItStruct(sname, tps, ms, tail) {
+			ItStruct(sname, tps, ms, tail, c) {
 				names := []
 				tys := []
+				c_tys := []
 				for m in ms {
 					append(names, m.name)
-					append(tys, m.types[0])
+					if c {
+						append(c_tys, m.types[0])
+						append(tys, syntax.from_c(m.types[0]))
+					} else {
+						append(tys, m.types[0])
+					}
 				}
-				append(prog.structs, check.PStruct{name: sname, tparams: tps, fields: names, ftys: tys, file: file, pos: pos})
+				append(prog.structs, check.PStruct{name: sname, tparams: tps, fields: names, ftys: tys, is_c: c, c_tys: c_tys, file: file, pos: pos})
 			}
 			else { }
 		}

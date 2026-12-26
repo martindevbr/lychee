@@ -95,7 +95,15 @@ fn type_result(a Check, t int) str {
 fn func_label(a Check, i int) Label {
 	f := a.prog.funcs[i]
 	params := []
-	for k, p in f.params { append(params, "${p} ${type(a, a.rec.func_tys[i][k])}") }
+	for k, p in (a.rec.func_params[i] or f.params) { append(params, "${p} ${type(a, a.rec.func_tys[i][k])}") }
+	ret := a.rec.func_rets[i]
+	if tree.tt_is_named(a.tt, ret) && has(a.rec.results, a.tt.name[ret]) {
+		// The struct of the results of an extern function has no declaration to look at.
+		r := a.rec.results[a.tt.name[ret]]
+		fields := []
+		for k, n in r.fields { append(fields, "${n} ${type(a, r.ftys[k])}") }
+		return ls_label("fn ${check.written(f.name)}", params, " {${join(fields, ", ")}}")
+	}
 	return ls_label("fn ${check.written(f.name)}", params, result(type_result(a, a.rec.func_rets[i]), f.fallible))
 }
 
@@ -121,6 +129,9 @@ fn tag(a Check, en int, name str) int {
 // The type of a field, or "" when the struct has none of that name.
 fn field_type(a Check, struct_name str, field str) str {
 	t := ls_names(a)
+	if r := a.rec.results[struct_name] {
+		for k, f in r.fields { if f == field { return type(a, r.ftys[k]) } }
+	}
 	if !has(t.structs, struct_name) { return "" }
 	i := t.structs[struct_name]
 	for k, f in a.prog.structs[i].fields {

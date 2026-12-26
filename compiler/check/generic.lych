@@ -187,8 +187,9 @@ fn call_u(c Ck, name str, us []U, pos int, fok bool, expect int) tree.TE {
 				return open_lost(c, args, pos)
 			}
 		}
-		// `s.pop()` of a type with a pop of its own, which this file sees by the type alone.
-		if name == "pop" && via_method {
+		// `s.pop()` of a type with a pop of its own, which this file sees by the type alone; and names that came to
+		// the library later than to programs.
+		if via_method && len(args) > 0 && contains(["pop", "size_of", "struct_at", "struct_put"], name) {
 			home := method_home(c, written, args[0].ty)
 			if home != "" { name = home }
 		}

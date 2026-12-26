@@ -28,7 +28,7 @@ A program that has run must not be written over in place: macOS remembers its si
 - **The limit of memory** for a program that is run (`RunOptions`) is checked 50 times a second by the program that waits for it, for it and what it started together, and ends it with code -9. What it takes in between is not noticed.
 - **`http_serve` with several workers** takes connections from one shared socket; on Linux each worker has its own.
 - **A thread that waits** takes about 66 KB of memory, since pages have 16 KB; on Linux it is less than 40.
-- **Serial ports, I2C and SPI** (std/serial, std/bus) are not there; opening one is an error that says so.
+- **Serial ports** are `/dev/cu.NAME`; `/dev/tty.NAME` is the same port and opens as that. **I2C and SPI** (std/bus) are not there; opening one is an error that says so.
 - **`lychee build --lib`** writes `libNAME.dylib`. A C program that is linked with it needs to be told where it lies: `cc main.c -L. -lfruit -Wl,-rpath,@executable_path`. One in Lychee names the place itself: `extern "@executable_path/libfruit.dylib" fn ...`.
 - **`lychee profile`, `--record` and `replay` with native code** are not there. `lychee replay` of a recording made elsewhere works, for it interprets.
 - **The checking mode of the interpreter** (`LYCHEE_INTERP=check`) has a small system of its own in place of the real calls, as on Windows.

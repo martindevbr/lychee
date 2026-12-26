@@ -145,9 +145,12 @@ fn parse_as(toks []Tok, file str, recover bool, plain bool, shallow bool) Parsed
 	while true {
 		skip_nl(p)
 		if kind(p) == TK_EOF { break }
-		lead := take_lead(p, len(unit.items) == 0)
+		if group_end(p) { continue }
+		lead := take_lead(p, len(unit.items) == 0 || p.group_new)
+		if group_start(p, lead) { continue }
 		start := tok(p)
-		k := item(p) catch e {
+		k := item_or_part(p) catch e {
+			p.group = none
 			append(diags, Diag{file: file, line: p.err_line, col: p.err_col, code: "E001", msg: p.err_msg, fix: p.err_fix})
 			if len(diags) >= 10 { break }
 			p.no_struct = false
@@ -161,6 +164,7 @@ fn parse_as(toks []Tok, file str, recover bool, plain bool, shallow bool) Parsed
 		trail := take_trail(p)
 		append(unit.items, Item{id: id(p, start), k: k, lead: lead, trail: trail})
 	}
+	if g := p.group { append(diags, Diag{file: file, line: tok(p).line, col: tok(p).col, code: "E001", msg: "`extern \"${g.dll}\" {` is not closed", fix: "write `}` after its last function"}) }
 	unit.tail = take_tail(p, len(unit.items) == 0)
 	settle_methods(p, unit)
 	if len(p.skipped) > 0 {
@@ -206,7 +210,7 @@ fn settle_methods(p Parser, unit Unit) {
 			ItImport(path, alias) {
 				if alias != "" { aliases[alias] = true } else { aliases[package_name(path)] = true }
 			}
-			ItStruct(name, tps, ms, tail) {
+			ItStruct(name, tps, ms, tail, _) {
 				for m in ms {
 					match m.types[0] {
 						TyFn(ps, r, fl) { fields[m.name] = true }
@@ -242,46 +246,12 @@ fn settle_methods(p Parser, unit Unit) {
 fn item(p Parser) !Ik {
 	if eat_kw(p, "fn") { return ItFn(func(p, false, "", "")?) }
 	if eat_kw(p, "extern") {
+		if eat_kw(p, "struct") { return struct_item(p, true) }
+		no_layout(p)?
 		dll := plain_string(p, "a DLL name, like extern \"kernel32.dll\" fn Sleep(ms int)")?
-		// Optional second string: the exported symbol, when the local name differs.
-		sym := ""
-		if kind(p) == TK_STR { sym = plain_string(p, "a symbol name")? }
-		if !eat_kw(p, "fn") { fail px_fail(p, "expected 'fn' after the DLL name", "extern \"kernel32.dll\" fn Sleep(ms int)") }
-		return ItFn(func(p, true, dll, sym)?)
+		return extern_fn(p, dll)
 	}
-	if eat_kw(p, "struct") {
-		name := ident(p)?
-		tparams := px_tparams(p)?
-		expect_sym(p, "{")?
-		fields := []
-		tail := []
-		while true {
-			skip_members(p)
-			if at_sym(p, '}') {
-				tail = take_tail(p, len(fields) == 0)
-				next(p)
-				break
-			}
-			lead := take_lead(p, len(fields) == 0)
-			first := len(fields)
-			while true {
-				at := tok(p)
-				f := field_name(p, field_ahead(p))?
-				if !shares(p, "field", at, "")? {
-					append(fields, Member{name: f, types: [], lead: [], trail: ""})
-					break
-				}
-				append(fields, Member{name: f, types: [], shared: true, lead: [], trail: ""})
-				next(p)
-			}
-			eat_at(p, ':')
-			t := type(p)?
-			for f in fields[first..] { f.types = [t] }
-			fields[first].lead = lead
-			fields[len(fields) - 1].trail = take_trail(p)
-		}
-		return ItStruct(name, tparams, fields, tail)
-	}
+	if eat_kw(p, "struct") { return struct_item(p, false) }
 	if eat_kw(p, "enum") {
 		name := ident(p)?
 		tparams := px_tparams(p)?
@@ -421,6 +391,9 @@ fn func(p Parser, is_extern bool, dll str, sym str) !Func {
 	while !at_sym(p, ')') {
 		item_start(p, lay)
 		// `a int` is the Lychee form; `a: int` is accepted too.
+		out := is_ident(p, "out") && peek_at(p, 1).kind == TK_IDENT && peek_at(p, 2).kind == TK_IDENT && peek_at(p, 1).text != "chan"
+		if out && !is_extern { fail px_fail(p, "only parameters of extern functions can be `out`", "give several values back in a struct: `return Size{w: w, h: h}`") }
+		if out { next(p) }
 		at := tok(p)
 		pn := ident(p)?
 		if shares(p, "parameter", at, "")? {
@@ -430,8 +403,11 @@ fn func(p Parser, is_extern bool, dll str, sym str) !Func {
 		}
 		eat_at(p, ':')
 		p.c_types = is_extern
+		p.c_names = out
 		t := type(p)?
-		append(params, Param{name: pn, ty: t})
+		p.c_names = false
+		if out { c_type(p, at, t, true)? }
+		append(params, Param{name: pn, ty: t, out: out})
 		k := len(params) - 2
 		while k >= 0 && params[k].shared {
 			params[k].ty = t
@@ -480,6 +456,7 @@ fn type(p Parser) !Type {
 		return TyFn(params, ret, fallible)
 	}
 	if eat_at(p, '[') {
+		if p.c_names && kind(p) == TK_INT { return c_array(p) }
 		expect_sym(p, "]")?
 		return TyList(type(p)?)
 	}
@@ -527,6 +504,6 @@ fn type(p Parser) !Type {
 		}
 		return TyGen(n, args)
 	}
-	if n == "f32" && p.c_types { return TyName(n) }
+	if p.c_names || (n == "f32" && p.c_types) { return TyName(n) }
 	return TyName(type_name(n))
 }

@@ -113,13 +113,14 @@ fn __sys_257(fd int, path int, flags int, mode int, e int, f int) int {
 	return __mac_result(__c_openat(__mac_at(fd), path, __mac_flags(flags), 0, 0, 0, 0, 0, mode))
 }
 
-// struct stat at p as Linux has it: the disk, the file, the mode, the size, and the time of the last change.
+// struct stat at p as Linux has it: the disk, the file, the mode, the owner, the group, the size, and the time of the last change.
 fn __mac_stat(r int, p int) int {
 	if r != 0 { return __mac_result(r) }
 	st := __mac_own()
 	__st(p, __mac_ld4(st))
 	__st(p + 8, __ld(st + 8))
-	__st(p + 24, __ld(st + 4) & 0xFFFF)
+	__st(p + 24, __ld(st + 4) & 0xFFFF | __mac_ld4(st + 16) << 32)
+	__st(p + 32, __mac_ld4(st + 20))
 	__st(p + 48, __ld(st + 96))
 	__st(p + 88, __ld(st + 48))
 	__st(p + 96, __ld(st + 56))

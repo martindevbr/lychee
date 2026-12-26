@@ -9,6 +9,8 @@ struct PFunc {
 	name str
 	tparams []str
 	params []str
+	// of an extern function, for each parameter: the type of C of an `out`, "struct", or ""
+	outs []str
 	ptys []syntax.Type
 	ret syntax.Type
 	fallible bool
@@ -30,6 +32,9 @@ struct PStruct {
 	tparams []str
 	fields []str
 	ftys []syntax.Type
+	// an `extern struct`, and its types as C has them
+	is_c bool
+	c_tys []syntax.Type
 	file int
 	pos int
 }
@@ -287,6 +292,12 @@ struct Ck {
 	parses []syntax.Parsed
 	// types already found convertible to JSON
 	json_ok map[str]bool
+	// extern structs, and the extern functions that a wrapper calls (foreign.lych)
+	c_structs map[str]CStruct
+	c_fns map[str]CFn
+	// extern structs that have an error, which was reported
+	c_bad map[str]bool
+	c_names []str
 	// how many types have been asked whether they are maps with keys of their own (key_functions)
 	keyed int
 	nlambda int

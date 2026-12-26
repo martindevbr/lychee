@@ -74,13 +74,13 @@ What such programs need besides, in `std/fs`:
 ```
 file_size(path) !int                  bytes, without reading it
 file_time(path) !int                  the last change, in milliseconds since 1970; also of a directory
-replace_file(path, data) !            readers find the old contents or the new, never a part, also after a crash
+replace_file(path, data) !            readers find the old contents or the new, never a part, also after a crash or a power cut
 create_file(path, data) !bool         makes it once, for this user alone: false when something is there; of several at once one gets true
 lock_file(path, ms int) !int          for this program alone; waits for at most ms, then fails: "x is locked by another program"
 unlock_file(lock)                     the end of the program does it too
 ```
 
 - A lock holds between programs and between threads, for those that ask for it. Windows and WSL do not see each other's.
-- `replace_file` writes a new file beside the old one and gives it its name, so it needs the right to make files there. The permissions stay on Linux; on Windows the file gets those of its directory. A link still points to the file, which has the new contents. On Windows it waits up to 2 seconds for programs that have the old one open without sharing it.
+- `replace_file` writes a new file beside the old one and gives it its name, so it needs the right to make files there. The new file gets the permissions of the old one with its access list, on Linux its owner and group as far as this user may give them (a group that it cannot keep may do no more than everybody), on Windows its attributes and the time it was made; when that would let more people read it, the call fails and the old file stays. A link still points to the file, which has the new contents; on Linux one whose file is missing gets it. Pipes, devices and directories are refused. Who has the old file open goes on reading the old contents. On Windows that works only for programs that opened it so that it may be deleted: for others it waits up to 2 seconds, then fails. A program that is killed while it saves may leave its new file, `name.1234-0.new`.
 - `create_file` writes a new file beside, `.new-...`, and gives it the name only when nobody has it. The file is its user's alone on Linux; on Windows it has the permissions of its directory. When the program is killed on the way, the new file may stay, with all the data in it: the next `create_file` that makes this file removes it, and it reads the directory for that. In WebAssembly the look and the move are two steps, so two programs at once are not kept apart.
 - `read_file` reads the files of `/proc`, which say that they are empty.

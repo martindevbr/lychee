@@ -56,6 +56,10 @@ struct Record {
 	// types of the parameters and results of the functions, by their index in the program
 	func_tys [][]int
 	func_rets []int
+	// of extern functions with `out`, by their index: the parameters that a call gives
+	func_params map[int][]str
+	// the structs of their results, by internal name
+	results map[str]tree.TStruct
 	// types of the fields of every struct, and of the values of every variant of every enum
 	struct_tys [][]int
 	variant_tys [][]int
@@ -72,7 +76,7 @@ struct Record {
 }
 
 fn record_new() Record {
-	return Record{first: {}}
+	return Record{first: {}, func_params: {}, results: {}}
 }
 
 // Checks a program like check, and records what the language server needs in c.rec.

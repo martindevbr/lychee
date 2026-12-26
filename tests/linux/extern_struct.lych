@@ -1,0 +1,158 @@
+// Structs with the layout of C, `out` parameters and blocks of functions of one library, against functions
+// that every system has.
+
+// A point of the test, with gaps in it.
+extern struct Mixed {
+	a u8
+	b i16 // two bytes in
+	c u32
+	d i8
+	e int
+	f f32
+	g float
+	h bool
+	i [3]u16
+	j [6]char
+	k [5]wchar
+	l [3]byte
+	m Small
+	n [2]Small
+	o [2]f32
+}
+
+extern struct Small { x i32  y u8 }
+
+extern "msvcrt.dll|libc.so.6|libSystem.B.dylib" {
+	// Both copy n bytes and give the first address.
+	"memcpy" fn copy_mixed(out to Mixed, from ptr, n int) int
+	"memcpy" fn copy_small(to Small, from ptr, n int) int
+
+	"memcpy" fn copy_all(to []Small, from ptr, n int) int
+	"memcpy" fn copy_some(to ?Small, from ?Small, n int) int
+	"memcpy" fn bytes_of(to ptr, from Mixed, n int) int
+	"memcpy" fn out_two(out to int, from ptr, n int) int
+	"frexp" fn frexp(x float, out e i32) float
+	"modf" fn modf(x float, out whole float) float
+	fn malloc(n int) int
+	fn free(p int)
+}
+
+test "each field stands where C has it" {
+	assert size_of[Small]() == 8 && size_of[Mixed]() == 104
+	m := Mixed{a: 200, b: -2, c: 4000000000, d: -5, e: -7, f: 0.1, g: 0.1, h: true, i: [1, 65535], j: "açb", k: "é😀", l: [byte(1), byte(2)], m: Small{x: -9, y: 8}, n: [Small{x: 5}], o: [1.5]}
+	b := make([]byte, size_of[Mixed]())
+	bytes_of(b, m, len(b))
+	assert b[0] == 200 && b[2] == 254 && b[3] == 255 && b[7] == 238 && b[8] == 251 && b[16] == 249 && b[23] == 255
+	r := copy_mixed(b, len(b))
+	assert r.result != 0
+	x := r.to
+	assert x.a == 200 && x.b == -2 && x.c == 4000000000 && x.d == -5 && x.e == -7 && x.g == 0.1 && x.h
+	assert x.f == 0.10000000149011612 && x.i == [1, 65535, 0] && x.j == "açb" && x.k == "é😀" && x.l == [byte(1), 2, 0]
+	assert x.m == Small{x: -9, y: 8} && x.n == [Small{x: 5}, Small{}] && x.o == [1.5, 0.0]
+	assert "${x.m}" == "Small{x: -9, y: 8}"
+}
+
+test "a struct that a call gets is as C left it afterwards" {
+	b := make([]byte, 8)
+	b[0] = byte(7)
+	b[4] = byte(3)
+	s := Small{x: 1, y: 1}
+	copy_small(s, b, 8)
+	assert s == Small{x: 7, y: 3}
+	xs := [Small{x: 1}, Small{x: 2}]
+	copy_all(xs, b, 8)
+	assert xs == [Small{x: 7, y: 3}, Small{x: 2}]
+	copy_some(none, none, 0)
+	t := Small{}
+	copy_some(t, s, 8)
+	assert t == s
+}
+
+test "out" {
+	assert frexp(8.0).e == 4 && frexp(8.0).result == 0.5
+	assert frexp(0.25).e == -1
+	m := modf(-2.5)
+	assert m.whole == -2.0 && m.result == -0.5
+	assert "${m}" == "modf{result: -0.5, whole: -2.0}"
+	assert out_two([5], 8).to == 5
+}
+
+test "memory of a library" {
+	p := malloc(size_of[Small]())
+	struct_put(p, Small{x: 123456, y: 200})
+	assert struct_at[Small](p) == Small{x: 123456, y: 200}
+	free(p)
+}
+
+test "floats of 32 bits" {
+	p := malloc(size_of[Mixed]())
+	inf := 1e308 * 10.0
+	for pair in [[1.0, 1.0], [-0.0, -0.0], [1e39, inf], [-1e39, -inf], [1e-45, 1.401298464324817e-45], [1e-46, 0.0], [16777217.0, 16777216.0], [16777219.0, 16777220.0], [3.4028234663852886e38, 3.4028234663852886e38], [1.1754943508222875e-38, 1.1754943508222875e-38], [1.1754942106924411e-38, 1.1754942106924411e-38]] {
+		struct_put(p, Mixed{f: pair[0]})
+		x := struct_at[Mixed](p).f
+		assert "${x}" == "${pair[1]}"
+	}
+	struct_put(p, Mixed{f: inf - inf})
+	x := struct_at[Mixed](p).f
+	assert x != x
+	free(p)
+}
+
+extern struct Pair { a Small  b Small }
+
+extern "msvcrt.dll|libc.so.6|libSystem.B.dylib" {
+	"memcpy" fn move_small(to Small, from Small, n int) int
+	"memcpy" fn move_part(to Pair, from Small, n int) int
+	"memcpy" fn move_list(to []Small, from Small, n int) int
+	"memcpy" fn move_lists(to []Small, from []Small, n int) int
+	"memset" fn fill_part(to Small, value int, n int, whole Pair) int
+	"memset" fn fill_list(to []Small, value int, n int) int
+	"memcpy" fn read_tag(out to Tag, from ptr, n int) int
+	"memcpy" fn tag_bytes(to ptr, from Tag, n int) int
+	"labs" fn low_byte(n int) bool
+}
+
+extern struct Tag { name [4]char  wide [2]wchar }
+
+test "one struct has one address" {
+	s := Small{x: 1, y: 2}
+	t := Small{x: 5, y: 6}
+	move_small(s, s, 8)
+	assert s == Small{x: 1, y: 2}
+	move_small(s, t, 8)
+	assert s == t
+	p := Pair{a: Small{x: 1}, b: Small{x: 2}}
+	inner := p.b
+	// Fills the second part, by itself and as a part of the whole: what C left there counts.
+	fill_part(inner, 1, 4, p)
+	assert inner.x == 0x01010101 && p.b.x == 0x01010101 && p.a.x == 1
+	move_part(p, p.b, 8)
+	assert p.a == p.b && p.a.x == 0x01010101
+	xs := [Small{x: 1}, Small{x: 2}, Small{x: 3}]
+	move_list(xs, xs[2], 8)
+	assert xs == [Small{x: 3}, Small{x: 2}, Small{x: 3}]
+	move_lists(xs, xs, 24)
+	assert xs == [Small{x: 3}, Small{x: 2}, Small{x: 3}]
+}
+
+test "a struct twice in a list" {
+	s := Small{x: 1}
+	why := error_of(attempt(() => fill_list([s, s], 255, 16))) or ""
+	assert contains(why, "a list for C has a Small that stands in another place too")
+	p := Pair{a: s, b: s}
+	why = error_of(attempt(() => fill_part(s, 1, 4, p))) or ""
+	assert contains(why, "the same Small stands in two places of the arguments")
+	assert s.x == 1
+}
+
+test "a text that fills its field" {
+	r := read_tag("RIFFa\0b\0", 8).to
+	assert r.name == "RIFF" && r.wide == "ab"
+	b := make([]byte, 8)
+	tag_bytes(b, r, 8)
+	assert str(b) == "RIFFa\0b\0"
+}
+
+test "a bool is one byte" {
+	assert low_byte(1) && !low_byte(0) && !low_byte(256) && low_byte(257)
+}

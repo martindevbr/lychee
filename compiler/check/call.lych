@@ -396,6 +396,7 @@ fn call(c Ck, name str, args []tree.TE, pos int, fok bool) tree.TE {
 		}
 		return te_call(name, args, t, pos)
 	}
+	if (name == "__c_call" || name == "__c_give") && trusted(c) { return c_call(c, name, args, pos) }
 	if !has(c.sigs, name) {
 		fix := ""
 		if contains(["print_err", "print_error", "println_err", "eprint", "eputs", "warn"], name) {
@@ -517,5 +518,6 @@ fn call(c Ck, name str, args []tree.TE, pos int, fok bool) tree.TE {
 	}
 	page_check(c, name, out)
 	if sig.ext && !trusted(c) { callback_args(c, shown, sig, args) }
+	if sig.ext && has(c.c_fns, name) { name = c_wrapper(c, name) }
 	return te_call(name, out, ret, pos)
 }

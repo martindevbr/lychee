@@ -18,6 +18,12 @@ extern "libSystem.B.dylib" "pthread_exit" fn __c_thread_exit(v int)
 extern "libSystem.B.dylib" "pthread_self" fn __c_self() int
 extern "libSystem.B.dylib" "pthread_get_stackaddr_np" fn __c_stack_top(thread int) int
 extern "libSystem.B.dylib" "madvise" fn __c_madvise(p int, size int, what int) i32
+extern "libSystem.B.dylib" "fchown" fn __c_fchown(fd int, owner int, group int) i32
+extern "libSystem.B.dylib" "fchmod" fn __c_fchmod(fd int, mode int) i32
+extern "libSystem.B.dylib" "acl_get_file" fn __c_acl_get(path int, kind int) int
+extern "libSystem.B.dylib" "acl_init" fn __c_acl_new(n int) int
+extern "libSystem.B.dylib" "acl_set_fd" fn __c_acl_set(fd int, list int) i32
+extern "libSystem.B.dylib" "acl_free" fn __c_acl_free(list int) i32
 extern "libSystem.B.dylib" "sigaltstack" fn __c_sigaltstack(new int, old int) i32
 extern "libSystem.B.dylib" "sigaction" fn __c_sigaction(signal int, new int, old int) i32
 extern "libSystem.B.dylib" "__sigreturn" fn __c_sigreturn(uc int, how int, token int) i32
@@ -269,6 +275,37 @@ fn __mac_os_exe() str {
 	full := __os_full(path)
 	if full == "" { return path }
 	return full
+}
+
+// See __os_same_mode in std/os_linux_dirs.lych. The access lists of macOS may also forbid something, so without the
+// list of the old file the new one is not the same.
+fn __mac_os_same_mode(from str, to str, h int) bool {
+	st := __scratch()
+	if __ok(__sys_4(__name(from), st, 0, 0, 0, 0)) != 0 { return false }
+	mode := __st_mode(st) & 4095
+	owner := __st_owner(st)
+	group := __st_owner(st + 4)
+	// ACL_TYPE_EXTENDED
+	list := __c_acl_get(__name(from), 0x100)
+	had := list != 0
+	// One that came from the directory goes.
+	if !had { list = __c_acl_new(1) }
+	same_list := __c_acl_set(h, list) == 0 || !had
+	__c_acl_free(list)
+	if __sys_5(h, st, 0, 0, 0, 0) != 0 { return false }
+	if __st_owner(st) != owner || __st_owner(st + 4) != group {
+		if __c_fchown(h, owner, group) != 0 { __c_fchown(h, -1, group) }
+		__sys_5(h, st, 0, 0, 0, 0)
+	}
+	if __st_owner(st) != owner { mode = mode & (4095 ^ 2048) }
+	// The group of the new file may do what everybody may.
+	if __st_owner(st + 4) != group { mode = mode & (4095 ^ 1024) & (4095 ^ 56 | (mode & 7) << 3) }
+	r := __mac_result(__c_fchmod(h, mode))
+	if r == 0 { return same_list }
+	__sys_5(h, st, 0, 0, 0, 0)
+	now := __st_mode(st) & 511
+	__ok(r)
+	return same_list && now & mode == now
 }
 
 // The names in an open directory, whose descriptor stays with the caller.
