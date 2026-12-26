@@ -94,6 +94,12 @@ fn prepare(cx lower.Cx, lowered []?ir.Func) back.Prog {
 	o.select = false
 	roots := [entry, cx.index["__chip_exception"]]
 	back.texts(p, roots)
+	// What stands behind __has_threads() and __has_events() goes first, or it would count as something that can fault.
+	for i, of in p.funcs {
+		if starts_with(cx.prog.files[cx.prog.funcs[i].file], "std/os_chip") {
+			if f := of { opt.simplify(f, o) }
+		}
+	}
 	back.calm(p)
 	opt.op_run(p.funcs, o)
 	p.keep = reached(p)
