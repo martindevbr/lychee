@@ -142,6 +142,16 @@ fn main() ! {
 	said(t, "kept [yes]")
 	files(t)
 	expenses(t, lychee)?
+	// What bundletool made of the bundle, with another key, as Google Play has one.
+	if file_exists("target/universal.apk") {
+		adb(["uninstall", ID])
+		seen = adb(["install", "target/universal.apk"])
+		check(t, "the app out of the bundle installs", contains(seen, "Success"), seen)
+		adb(["logcat", "-c"])
+		adb(["shell", "am", "start", "-W", "-n", "${ID}/lychee.app.Main"])
+		said(t, "packed file 200 packed")
+		picture(t, "13-bundle")
+	}
 	finish(t)?
 }
 

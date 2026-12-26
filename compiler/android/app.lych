@@ -215,17 +215,17 @@ struct Packed {
 	left []str
 }
 
-// All files below a directory by their path in it. Hidden files and keys stay out, the key `mine`
-// wherever it lies. Links lead only to other files of the directory.
-fn collect(dir str, mine str, out Packed) ! {
-	_collect(_full(dir)?, "", _full(mine) or "", out)?
+// All files below a directory by their path in it. Hidden files and keys stay out, the keys `mine`
+// wherever they lie. Links lead only to other files of the directory.
+fn collect(dir str, mine []str, out Packed) ! {
+	_collect(_full(dir)?, "", map(mine, m => _full(m) or "?"), out)?
 }
 
 fn _full(path str) !str {
 	return replace(full_path(path)?, "\\", "/")
 }
 
-fn _collect(root str, prefix str, mine str, out Packed) ! {
+fn _collect(root str, prefix str, mine []str, out Packed) ! {
 	for name in list_dir("${root}/${prefix}")? {
 		at := prefix + name
 		path := "${root}/${at}"
@@ -239,7 +239,7 @@ fn _collect(root str, prefix str, mine str, out Packed) ! {
 			kind = path_kind(full)
 		}
 		// What a link leads to may be hidden too.
-		if _secret(at) || _secret(full[min(len(root), len(full))..]) || (full != "" && full == mine) {
+		if _secret(at) || _secret(full[min(len(root), len(full))..]) || contains(mine, full) {
 			append(out.left, at)
 		} else if kind == "dir" {
 			_collect(root, "${at}/", mine, out)?

@@ -46,7 +46,7 @@ The same program with the same key gives the same bytes. The signature is that o
 
 - **To try it out:** `adb install notes.apk`, with USB debugging turned on in the phone. This way stays open for every app.
 - **From a site of yours, or by message:** Since 30 September 2026 certified phones in Brazil, Indonesia, Singapore and Thailand ask that the maker of an app is [registered with Google](https://developer.android.com/developer-verification); more countries follow in 2027. An app of an unregistered maker installs there only with `adb`, or after a longer way through the settings with a day of waiting. No signature changes that: who gives apps to others registers, and names the `id` of the app and its key there. (As of 25 December 2026; read the page before you plan.)
-- **Google Play** takes new apps only as bundles (`.aab`), which Lychee does not write yet.
+- **Google Play** takes new apps only as bundles: `lychee build --target android notes.lych -o notes.aab`. Google makes the APKs of it and signs them with a key that it keeps. The bundle has the signature of another key, which has to be RSA: the first bundle makes it, `android-upload.key` beside the other one, or the file that `LYCHEE_UPLOAD_KEY` names. Google can exchange a lost one. A phone that has the app from your own APK cannot update it from Google Play, because the keys differ: remove it first. An account there costs once, and new personal accounts have to show a trial with some testers before the app is for everybody: see [Google's page](https://support.google.com/googleplay/android-developer/answer/9842756) and the console.
 
 ## What is not there yet
 

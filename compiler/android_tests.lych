@@ -116,7 +116,7 @@ test "keys and hidden files stay out of the app" {
 	make_dir(path_join(dir, "sub/.git"))?
 	for name in ["a.js", ".env", "web.key", "x.PEM", "sub/b.css", "sub/.git/c"] { write_file(path_join(dir, name), name)? }
 	out := android.Packed{files: {}}
-	android.collect(dir, "", out)?
+	android.collect(dir, [], out)?
 	delete_tree(dir)?
 	assert keys(out.files) == ["a.js", "sub/b.css"]
 	assert out.left == [".env", "sub/.git", "web.key", "x.PEM"]
@@ -133,7 +133,7 @@ test "a private key stays out under any name, and links do not lead out" {
 	write_file("${page}/mine.txt", "the key in use")?
 	write_file("${page}/a.js", "1")?
 	out := android.Packed{files: {}}
-	android.collect(page, "${page}/mine.txt", out)?
+	android.collect(page, ["${page}/mine.txt"], out)?
 	assert keys(out.files) == ["a.js"]
 	assert out.left == ["android.key.bak (a private key is in it)", "id_ecdsa (a private key is in it)", "mine.txt", "wide.txt (a private key is in it)"]
 	if os_name() == "linux" {
@@ -141,7 +141,7 @@ test "a private key stays out under any name, and links do not lead out" {
 		link := fn(to str) !str {
 			run(["ln", "-sfn", to, "${page}/link"])?
 			got := android.Packed{files: {}}
-			android.collect(page, "", got)?
+			android.collect(page, [], got)?
 			return got.files["link"] or ""
 		}
 		assert link("a.js")? == "1"
@@ -169,6 +169,24 @@ test "a key that is there is never replaced" {
 	assert list_dir("${dir}/new")? == ["c.key"]
 	if os_name() == "linux" { assert file_mode("${dir}/new/c.key")? == 384 }
 	delete_tree(dir)?
+}
+
+test "a bundle for Google Play" {
+	text := android.new_upload()?
+	u := android.read_upload(text)?
+	assert u.key.n[0] >= 128 && len(u.key.n) == 256
+	c := x509_parse(u.cert)?
+	assert x509_signed_by(c, c)
+	assert error_of(android.read_upload(android.signer_text(signer()?)?)) == "it needs an RSA key"
+	files := {"index.html": "x", "${repeat("long", 30)}.txt": "y"}
+	out := str(android.aab(android.settings("x", "1.0", [])?, files, "", u)?)
+	z := zip_from(out)?
+	list := zip_read(z, "META-INF/MANIFEST.MF")?
+	assert all(lines(list), l => len(l) <= 72) && contains(replace(list, "\r\n ", ""), "Name: base/assets/page/${repeat("long", 30)}.txt\r\n")
+	assert len(z.entries) == len(split(list, "Name: ")) - 1 + 3
+	// The signature stands at the end of its block.
+	block := bytes(zip_read(z, "META-INF/UPLOAD.RSA")?)
+	assert rsa_verify(u.key.n, u.key.e, "sha256", sha256(bytes(zip_read(z, "META-INF/UPLOAD.SF")?)), block[len(block) - 256..])
 }
 
 test "the sums of the bytecode file" {
