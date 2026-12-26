@@ -164,7 +164,7 @@ fn located(cmd []str, tree str) []str {
 	return out
 }
 
-fn words_of(p Project, system str, home str, tree str) map[str]str {
+fn words_of(p Project, system, home, tree str) map[str]str {
 	words := make(map[str]str)
 	own := p.words[system] or make(map[str]str)
 	for k, v in own { words[k] = v }
@@ -193,7 +193,7 @@ fn finish(s Sys, cmd []str, dir str, vars []str, log str) !RunResult {
 }
 
 // The tasks of the project for a system, in the order of the file. Its files are in `tree`.
-fn expand(s Sys, p Project, home str, tree str, lacking []str) ![]Task {
+fn expand(s Sys, p Project, home, tree str, lacking []str) ![]Task {
 	out := make([]Task, 0)
 	taken := make(map[str]bool)
 	sets := p.sets or make(map[str][]str)

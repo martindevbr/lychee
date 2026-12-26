@@ -131,7 +131,7 @@ fn __aes_sbox(q int) {
 }
 
 // The S-box of the four bytes of w, for the round keys. q is room for eight words.
-fn __aes_sub_key(w int, q int) int {
+fn __aes_sub_key(w, q int) int {
 	__fill(q, 64, 0)
 	__st(q, w)
 	__aes_ortho(q)
@@ -169,7 +169,7 @@ fn __aes_expand(key []byte) []int {
 }
 
 // The 16 bytes at p spread over the words at q0 and q1, one byte in two.
-fn __aes_spread(p int, q0 int, q1 int) {
+fn __aes_spread(p, q0, q1 int) {
 	for half in 0..2 {
 		x := __cr_le32(p + half * 4)
 		y := __cr_le32(p + half * 4 + 8)
@@ -245,7 +245,7 @@ fn __aes_four(sk []int, p int) {
 }
 
 // Encrypts the 16 bytes at src into dst.
-fn __aes_block(sk []int, src int, dst int) {
+fn __aes_block(sk []int, src, dst int) {
 	b := make([]byte, 64)
 	p := __cr_p(b)
 	__copy(p, src, 16)

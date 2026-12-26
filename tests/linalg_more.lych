@@ -3,13 +3,13 @@
 import "std/linalg"
 import "std/math"
 
-fn rand(rows int, cols int) Mat {
+fn rand(rows, cols int) Mat {
 	m := zeros(rows, cols)
 	for i in 0..rows * cols { m.data[i] = random_float() * 2 - 1 }
 	return m
 }
 
-fn far(a Mat, b Mat) float {
+fn far(a, b Mat) float {
 	assert a.rows == b.rows && a.cols == b.cols
 	return max_of(append_to(map(mat_sub(a, b).data, x => abs(x)), 0.0))
 }
@@ -141,7 +141,7 @@ test "expm" {
 }
 
 // Whether x is the best within its limits: at a limit the sum of squares falls only outside.
-fn best(a Mat, b []float, x []float, lo []float, hi []float) bool {
+fn best(a Mat, b, x, lo, hi []float) bool {
 	w := matvec(transpose(a), vec_sub(b, matvec(a, x)))
 	tol := 1e-12 * norm(a.data) * (norm(b) + norm(a.data) * norm(x))
 	for j, v in x {

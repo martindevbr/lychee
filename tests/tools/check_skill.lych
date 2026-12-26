@@ -78,9 +78,9 @@ fn check_blocks(s Skill, name str) !int {
 	return n
 }
 
-fn found(pattern str, text str) ![]Match { return regex_find_all(regex_compile(pattern)?, text) }
+fn found(pattern, text str) ![]Match { return regex_find_all(regex_compile(pattern)?, text) }
 
-fn check_commands(s Skill, name str, text str) ! {
+fn check_commands(s Skill, name, text str) ! {
 	for code in found("`([^`\\n]+)`", prose(text, false)?)? {
 		for m in found("\\blychee ([a-z]+)((?: [\\w./-]+)*)", code.groups[0])? {
 			words := split(m.text, " ")[1..]
@@ -97,7 +97,7 @@ fn check_commands(s Skill, name str, text str) ! {
 }
 
 // The functions named in the prose, without the first column of a table (code of other languages).
-fn check_names(s Skill, name str, text str) ! {
+fn check_names(s Skill, name, text str) ! {
 	own := map(found("(?m)^fn (\\w+)", text)?, m => m.groups[0])
 	p := regex_replace(regex_compile("(?m)^\\|(?:[^|`]|`[^`]*`)*\\|")?, prose(text, false)?, "")
 	// Its second column has the mistakes.
@@ -113,7 +113,7 @@ fn check_names(s Skill, name str, text str) ! {
 	}
 }
 
-fn check_links(s Skill, name str, text str, linked []str) ! {
+fn check_links(s Skill, name, text str, linked []str) ! {
 	for m in found("\\]\\(([^)]+)\\)", prose(text, true)?)? {
 		link := m.groups[0]
 		if contains(link, "://") { continue }

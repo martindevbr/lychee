@@ -81,7 +81,7 @@ fn by_always() int {
 	return 1
 }
 
-fn by_op(m ByMasks, op int, a int, b int) int {
+fn by_op(m ByMasks, op, a, b int) int {
 	return ir.ov_op(m.p, op, a, b, 0)
 }
 
@@ -120,11 +120,11 @@ fn by_not(a int) int {
 	return a ^ 1
 }
 
-fn by_or(m ByMasks, a int, b int) int {
+fn by_or(m ByMasks, a, b int) int {
 	return by_not(by_and(m, by_not(a), by_not(b)))
 }
 
-fn by_and(m ByMasks, a int, b int) int {
+fn by_and(m ByMasks, a, b int) int {
 	if a == by_never() || b == by_never() || a == by_not(b) { return by_never() }
 	if a == by_always() || a == b { return b }
 	if b == by_always() { return a }
@@ -161,7 +161,7 @@ fn by_and(m ByMasks, a int, b int) int {
 	return out
 }
 
-fn none_of(m ByMasks, a int, b int) ?int {
+fn none_of(m ByMasks, a, b int) ?int {
 	x := by_truth(m, a) or return none
 	y := by_truth(m, b) or return none
 	return x & y
@@ -178,7 +178,7 @@ fn by_narrow(m ByMasks, a int) int {
 }
 
 // Where node x is from lo to hi, for any two ints.
-fn by_span(m ByMasks, x int, lo int, hi int) int {
+fn by_span(m ByMasks, x, lo, hi int) int {
 	lo = max(lo, 0)
 	hi = min(hi, 255)
 	if lo > hi { return by_never() }
@@ -199,7 +199,7 @@ fn by_span(m ByMasks, x int, lo int, hi int) int {
 }
 
 // Node a where the mask holds, else node b.
-fn by_choose(m ByMasks, mask int, a int, b int) int {
+fn by_choose(m ByMasks, mask, a, b int) int {
 	if a == b || mask == by_always() { return a }
 	if mask == by_never() { return b }
 	if mask & 1 == 1 {
@@ -225,14 +225,14 @@ fn by_choose(m ByMasks, mask int, a int, b int) int {
 	return by_op(m, ir.VP_OR, by_op(m, ir.VP_AND, n, a), by_op(m, ir.VP_ANDN, n, b))
 }
 
-fn by_steps(m ByMasks, a int, b int) bool {
+fn by_steps(m ByMasks, a, b int) bool {
 	o := m.p.ops[a]
 	return (o.op == ir.VP_ADD8 || o.op == ir.VP_SUB8 || o.op == ir.VP_XOR) && o.a == b && by_known(m, o.b) >= 0
 }
 
 // ---- values ----
 
-fn by_byte(n int, lo int, hi int) ByValue {
+fn by_byte(n, lo, hi int) ByValue {
 	return ByValue{kind: BY_BYTE, a: n, lo: lo, hi: hi}
 }
 
@@ -311,7 +311,7 @@ fn by_mask(m ByMasks, v ByValue) ?int {
 }
 
 // The mask where a cc b holds, or none.
-fn by_compare(l ByLoop, cc int, a ByValue, b ByValue) ?int {
+fn by_compare(l ByLoop, cc int, a, b ByValue) ?int {
 	m := l.m
 	if a.kind == BY_OUTSIDE && !ir.is_reg(a.a) {
 		if k := by_number(b) {
@@ -369,7 +369,7 @@ fn by_within(m ByMasks, cc int, x ByValue, k int) ?int {
 }
 
 // The value that is b where the mask holds and a elsewhere.
-fn by_merge(l ByLoop, mask int, a ByValue, b ByValue) ByValue {
+fn by_merge(l ByLoop, mask int, a, b ByValue) ByValue {
 	if a == b { return a }
 	m := l.m
 	nothing := ByValue{}
@@ -404,7 +404,7 @@ fn by_merge(l ByLoop, mask int, a ByValue, b ByValue) ByValue {
 // ---- operations ----
 
 // The value of a sub b, for an operation of ints, or none.
-fn by_binary(l ByLoop, i ir.Inst, a ByValue, b ByValue) ?ByValue {
+fn by_binary(l ByLoop, i ir.Inst, a, b ByValue) ?ByValue {
 	m := l.m
 	s := i.sub
 	if s == ir.IB_SET { return by_flag(by_compare(l, i.x, a, b) or return none) }
@@ -479,7 +479,7 @@ fn by_binary(l ByLoop, i ir.Inst, a ByValue, b ByValue) ?ByValue {
 }
 
 // The low 8 bits of an operation that needs no others.
-fn _low_op(l ByLoop, op int, a ByValue, b ByValue) ?ByValue {
+fn _low_op(l ByLoop, op int, a, b ByValue) ?ByValue {
 	x := by_bits(l, a)
 	y := by_bits(l, b)
 	if x < 0 || y < 0 { return none }
@@ -487,7 +487,7 @@ fn _low_op(l ByLoop, op int, a ByValue, b ByValue) ?ByValue {
 }
 
 // a + b, where b is the value from outside if one is.
-fn by_add(l ByLoop, s int, a ByValue, b ByValue) ?ByValue {
+fn by_add(l ByLoop, s int, a, b ByValue) ?ByValue {
 	m := l.m
 	k := by_number(b) or 1 << 60
 	if a.kind == BY_INDEX {

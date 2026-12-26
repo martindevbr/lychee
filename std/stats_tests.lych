@@ -13,7 +13,7 @@ struct Interval {
 	high float
 }
 
-fn __st_t_result(who str, distance float, error float, df float) !TestResult {
+fn __st_t_result(who str, distance, error, df float) !TestResult {
 	if !(error > 0.0) { fail "${who}: the numbers do not vary, so the test has nothing to measure a difference against" }
 	t := distance / error
 	return TestResult{statistic: t, pvalue: __st_t_both(t, df), df: df}
@@ -165,7 +165,7 @@ fn mannwhitneyu[A, B](xs []A, ys []B) !TestResult {
 
 // The chance that U is at most u for samples of n and m, n being the smaller: the number of
 // ways is a coefficient of the product of (1 - q^(m + i)) / (1 - q^i) for i from 1 to n.
-fn __st_u_part(n int, m int, u int) float {
+fn __st_u_part(n, m, u int) float {
 	ways := make([]float, u + 1)
 	ways[0] = 1.0
 	total := 1.0
@@ -199,7 +199,7 @@ fn mean_ci[T](xs []T, confidence float) !Interval {
 }
 
 // The same for a share, when count of n had the property (Wilson).
-fn proportion_ci(count int, n int, confidence float) !Interval {
+fn proportion_ci(count, n int, confidence float) !Interval {
 	__st_confidence("proportion_ci", confidence)?
 	if n < 1 || count < 0 || count > n { fail "proportion_ci: ${count} of ${n}; count goes from 0 to n, and n is 1 or more" }
 	z := -__st_normal_ppf((1.0 - confidence) / 2.0)

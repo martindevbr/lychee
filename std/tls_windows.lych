@@ -6,15 +6,15 @@
 import "std/tls_trust"
 import "std/tls_windows_shared"
 
-extern "secur32.dll" "AcquireCredentialsHandleA" fn __acquire_cred(principal int, package ptr, use int, logon int, auth ptr, getkey int, arg int, cred ptr, expiry ptr) i32
-extern "secur32.dll" "InitializeSecurityContextA" fn __init_ctx(cred ptr, ctx int, target ptr, flags int, r1 int, rep int, input int, r2 int, newctx int, output ptr, attr ptr, expiry ptr) i32
+extern "secur32.dll" "AcquireCredentialsHandleA" fn __acquire_cred(principal int, package ptr, use, logon int, auth ptr, getkey, arg int, cred, expiry ptr) i32
+extern "secur32.dll" "InitializeSecurityContextA" fn __init_ctx(cred ptr, ctx int, target ptr, flags, r1, rep, input, r2, newctx int, output, attr, expiry ptr) i32
 extern "secur32.dll" "QueryContextAttributesA" fn __query_ctx(ctx ptr, attr int, buf ptr) i32
 extern "secur32.dll" "EncryptMessage" fn __encrypt(ctx ptr, qop int, desc ptr, seq int) i32
-extern "secur32.dll" "DecryptMessage" fn __decrypt(ctx ptr, desc ptr, seq int, qop int) i32
+extern "secur32.dll" "DecryptMessage" fn __decrypt(ctx, desc ptr, seq, qop int) i32
 extern "secur32.dll" "FreeContextBuffer" fn __free_ctx_buf(p int) i32
 extern "secur32.dll" "DeleteSecurityContext" fn __delete_ctx(ctx ptr) i32
-extern "secur32.dll" "ApplyControlToken" fn __apply_token(ctx ptr, desc ptr) i32
-extern "crypt32.dll" "CertEnumCertificatesInStore" fn __cert_next(store int, last int) int
+extern "secur32.dll" "ApplyControlToken" fn __apply_token(ctx, desc ptr) i32
+extern "crypt32.dll" "CertEnumCertificatesInStore" fn __cert_next(store, last int) int
 extern "crypt32.dll" "CertFreeCertificateContext" fn __cert_free(c int) i32
 
 struct TlsState {
@@ -179,7 +179,7 @@ fn __tls_reset(t TlsState) {
 
 // Makes the handshake for a host on a connected socket. alpn is not sent: SChannel's client
 // would refuse servers that do not know it.
-fn __tls_open(sock int, host str, alpn str) !TlsState {
+fn __tls_open(sock int, host, alpn str) !TlsState {
 	own := __tls_own(host) != ""
 	t := TlsState{on: true, cred: __tls_credentials(own)?, ctx: make([]byte, 16), host: host, enc: []}
 	__tls_handshake(t, sock, true) catch e {
@@ -241,7 +241,7 @@ fn __tls_drop(t TlsState) {
 }
 
 // Encrypts and sends n bytes from address from in records of at most t.max bytes. False when the connection failed.
-fn __tls_send(t TlsState, sock int, from int, size int) bool {
+fn __tls_send(t TlsState, sock, from, size int) bool {
 	bufs := make([]int, 8)
 	desc := make([]int, 2)
 	desc[0] = 4 << 32

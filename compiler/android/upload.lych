@@ -92,7 +92,7 @@ fn der_number(b []byte) []byte {
 	return der(2, b)
 }
 
-fn rsa_text(p Big, q Big) !str {
+fn rsa_text(p, q Big) !str {
 	n := big_mul(p, q)
 	p1 := big_sub(p, big(1))
 	q1 := big_sub(q, big(1))
@@ -142,7 +142,7 @@ fn read_upload(text str) !Upload {
 // ---- the signature of a JAR file ----
 
 // One line, which goes on in the next after 70 bytes.
-fn jar_line(name str, value str) str {
+fn jar_line(name, value str) str {
 	left := "${name}: ${value}"
 	out := ""
 	while len(left) > 70 {

@@ -23,7 +23,7 @@ struct Parse {
 }
 
 // The text of a standard file is read without the bodies of its functions.
-fn parse(l Loader, name str, src str, trusted bool) syntax.Parsed {
+fn parse(l Loader, name, src str, trusted bool) syntax.Parsed {
 	if ide := l.ide { return parse_again(ide, name, src, trusted) }
 	if !trusted || name == "<entry>" || l.prog.check_all { return syntax.parse_plain(src, name) }
 	if !has(l.kept, name) || l.kept[name].src != src { l.kept[name] = Parse{src: src, parsed: syntax.parse_outline(src, name)} }
@@ -32,7 +32,7 @@ fn parse(l Loader, name str, src str, trusted bool) syntax.Parsed {
 
 // The parse of a file for the language server, which goes on after errors. The one of the
 // check before is used when the text is the same.
-fn parse_again(ide Ide, name str, src str, trusted bool) syntax.Parsed {
+fn parse_again(ide Ide, name, src str, trusted bool) syntax.Parsed {
 	if name == "<entry>" { return syntax.parse(src, name) }
 	r := syntax.Parsed{file: name, unit: syntax.Unit{}, ids: syntax.Ids{}}
 	if has(ide.parses, name) && ide.parses[name].src == src {

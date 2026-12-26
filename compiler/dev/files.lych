@@ -30,7 +30,7 @@ fn is_here(host str, open bool) bool {
 	return len(parts) == 4 && all(parts, n => (parse_int(n) or -1) >= 0)
 }
 
-fn file_of(c NetConn, h Head, method str, path str, pages str, port int, asks chan Ask) ! {
+fn file_of(c NetConn, h Head, method, path, pages str, port int, asks chan Ask) ! {
 	// Not the files of before while a build is under way.
 	ready := make(chan int)
 	send(asks, Where(port, ready))

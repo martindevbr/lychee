@@ -101,7 +101,7 @@ fn _starts(f FalseChip, boot bool) {
 	}
 }
 
-fn _pulled(f FalseChip, dtr bool, rts bool) {
+fn _pulled(f FalseChip, dtr, rts bool) {
 	was := f.rts && !f.dtr
 	f.dtr = dtr
 	f.rts = rts
@@ -134,7 +134,7 @@ fn _hears(f FalseChip, data []byte) {
 	}
 }
 
-fn _answers(f FalseChip, op int, value int, data []byte) {
+fn _answers(f FalseChip, op, value int, data []byte) {
 	out := [byte(1), byte(op)]
 	put_u16_le(out, len(data) + 4)
 	put_u32_le(out, value)
@@ -150,11 +150,11 @@ fn _goes(f FalseChip, out []byte) {
 	push(f.out, str(framed(out)))
 }
 
-fn _refuses(f FalseChip, op int, why int) {
+fn _refuses(f FalseChip, op, why int) {
 	_goes(f, [byte(1), byte(op), 4, 0, 0, 0, 0, 0, 1, byte(why), 0, 0])
 }
 
-fn _does(f FalseChip, op int, sum int, d []byte) {
+fn _does(f FalseChip, op, sum int, d []byte) {
 	w := (k int) => get_u32_le(d, 4 * k)
 	if op == 0x08 {
 		for _ in 0..8 { _answers(f, op, 0x20120707, []) }
@@ -210,7 +210,7 @@ fn _does(f FalseChip, op int, sum int, d []byte) {
 	}
 }
 
-fn _block(f FalseChip, op int, sum int, n int, k int, part []byte) {
+fn _block(f FalseChip, op, sum, n, k int, part []byte) {
 	if f.refuse > 0 {
 		f.refuse -= 1
 		_refuses(f, op, 8)

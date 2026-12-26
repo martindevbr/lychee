@@ -16,7 +16,7 @@ fn __db_groups(q Query) DbGroups {
 	return DbGroups{field: q.group, sum: q.sum, at: {}, names: [], counts: [], ints: [], floats: []}
 }
 
-fn __db_group_add(g DbGroups, name str, v str) {
+fn __db_group_add(g DbGroups, name, v str) {
 	i := g.at[name] or -1
 	if i < 0 {
 		i = len(g.names)
@@ -31,11 +31,11 @@ fn __db_group_add(g DbGroups, name str, v str) {
 }
 
 // Adds the encoded row of a scan, without decoding it.
-fn __db_group_row(db Db, g DbGroups, id int, vb int, vn int) {
+fn __db_group_row(db Db, g DbGroups, id, vb, vn int) {
 	__db_group_add(g, __db_raw_field(db, g.field, id, vb, vn), __db_raw_field(db, g.sum, id, vb, vn))
 }
 
-fn __db_raw_field(db Db, name str, id int, vb int, vn int) str {
+fn __db_raw_field(db Db, name str, id, vb, vn int) str {
 	if name == "" { return "" }
 	if name == "id" { return str(id) }
 	f := __db_field_at(db, vb, vn, name)
@@ -69,7 +69,7 @@ fn __db_is_wide(q Query) bool {
 
 // Rows in the order of a field, or as they are when it is "", reversed with desc, then without
 // the first `offset` and at most `limit`. Rows with equal values keep their order.
-fn __db_ordered(rows []map[str]str, order str, desc bool, offset int, limit int) []map[str]str {
+fn __db_ordered(rows []map[str]str, order str, desc bool, offset, limit int) []map[str]str {
 	if order != "" || desc {
 		by := {}
 		for i, r in rows {
@@ -170,7 +170,7 @@ fn __db_join(db Db, q Query) DbJoin {
 }
 
 // The query q with the condition of c, on the field `where`, as one more.
-fn __db_and(q Query, c Query, where str) Query {
+fn __db_and(q, c Query, where str) Query {
 	out := Query{table: q.table, desc: q.desc, where: where, eq: c.eq, min: c.min, max: c.max, prefix: c.prefix}
 	if q.where != "" { out.also = q }
 	return out
@@ -196,6 +196,6 @@ fn __db_join_row(db Db, j DbJoin, r map[str]str, out []map[str]str) {
 
 // For std/db_decimal, which cannot import std/decimal, or each program with a database would have it: the numbers a and b
 // together. In a program with std/decimal the call goes to its __db_plus__exact.
-fn __db_together(a str, b str) str { return __db_plus(a, b) }
+fn __db_together(a, b str) str { return __db_plus(a, b) }
 
-fn __db_plus(a str, b str) str { return a }
+fn __db_plus(a, b str) str { return a }

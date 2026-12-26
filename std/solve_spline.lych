@@ -10,7 +10,7 @@ struct Spline {
 	d []float
 }
 
-fn __sv_points_ok(who str, xs []float, ys []float, least int) ! {
+fn __sv_points_ok(who str, xs, ys []float, least int) ! {
 	if len(xs) != len(ys) { fail "${who}: xs has ${len(xs)} numbers and ys ${len(ys)}; they need the same count" }
 	if len(xs) < least { fail "${who}: ${len(xs)} points; it needs ${least} or more" }
 	for i, x in xs {
@@ -21,7 +21,7 @@ fn __sv_points_ok(who str, xs []float, ys []float, least int) ! {
 
 // The value at x of the straight lines between the points; before the first and after the
 // last point the value there. xs must go up. As numpy.interp.
-fn interp(x float, xs []float, ys []float) !float {
+fn interp(x float, xs, ys []float) !float {
 	if len(xs) == 0 || len(xs) != len(ys) { fail "interp: xs has ${len(xs)} numbers and ys ${len(ys)}; it needs the same count, 1 or more" }
 	if x != x { return x }
 	n := len(xs)
@@ -47,7 +47,7 @@ fn __sv_place(xs []float, x float) int {
 // The smooth curve through the points, with a slope and a bend that never jump: the usual
 // spline. At the ends the first two and the last two pieces are one polynomial (not-a-knot),
 // as in SciPy's CubicSpline. It may swing beyond the points; pchip does not.
-fn cubic_spline(xs []float, ys []float) !Spline {
+fn cubic_spline(xs, ys []float) !Spline {
 	__sv_points_ok("cubic_spline", xs, ys, 2)?
 	n := len(xs)
 	h := make([]float, n - 1)
@@ -102,7 +102,7 @@ fn cubic_spline(xs []float, ys []float) !Spline {
 
 // The curve through the points that goes up only where they go up and never beyond them
 // (Fritsch and Butland); its bend may jump. As SciPy's PchipInterpolator.
-fn pchip(xs []float, ys []float) !Spline {
+fn pchip(xs, ys []float) !Spline {
 	__sv_points_ok("pchip", xs, ys, 2)?
 	n := len(xs)
 	m := make([]float, n - 1)
@@ -123,7 +123,7 @@ fn pchip(xs []float, ys []float) !Spline {
 	return __sv_hermite(xs, ys, b)
 }
 
-fn __sv_end_slope(h float, k float, m float, next float) float {
+fn __sv_end_slope(h, k, m, next float) float {
 	d := ((2.0 * h + k) * m - h * next) / (h + k)
 	if d * m <= 0.0 { return 0.0 }
 	if m * next <= 0.0 && abs(d) > 3.0 * abs(m) { return 3.0 * m }
@@ -131,7 +131,7 @@ fn __sv_end_slope(h float, k float, m float, next float) float {
 }
 
 // The curve with these values and slopes at the points.
-fn __sv_hermite(xs []float, ys []float, b []float) Spline {
+fn __sv_hermite(xs, ys, b []float) Spline {
 	n := len(xs)
 	s := Spline{x: xs[..], y: ys[..], b: b, c: make([]float, n), d: make([]float, n)}
 	for i in 0..n - 1 {
@@ -160,7 +160,7 @@ fn spline_slope(s Spline, x float) float {
 }
 
 // The area under the curve from a to b.
-fn spline_integral(s Spline, a float, b float) float {
+fn spline_integral(s Spline, a, b float) float {
 	if b < a { return -spline_integral(s, b, a) }
 	i := __sv_place(s.x, a)
 	j := __sv_place(s.x, b)

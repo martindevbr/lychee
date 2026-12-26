@@ -47,7 +47,7 @@ fn __db_enc__exact(v str, cut int) str {
 	return __db_number(v) or __db_enc(v, cut)
 }
 
-fn __db_vcmp__exact(a str, b str) int {
+fn __db_vcmp__exact(a, b str) int {
 	if __db_is_int(a) && __db_is_int(b) { return __db_vcmp(a, b) }
 	if __db_number(a) == none && __db_number(b) == none { return __strcmp(a, b) }
 	return __strcmp(__db_enc__exact(a, 1 << 40), __db_enc__exact(b, 1 << 40))
@@ -64,7 +64,7 @@ fn __db_beside(v ?str) ?int {
 }
 
 // A search in an index between two values: whole numbers lie there by value, and the others are looked through.
-fn __db_walk_rows__exact(db Db, p int, lo str, hi str, rev bool, s DbScan, depth int) bool {
+fn __db_walk_rows__exact(db Db, p int, lo, hi str, rev bool, s DbScan, depth int) bool {
 	q := s.q
 	if s.index && __db_one_number(q) { return __db_walk_equal(db, s, rev) }
 	if !s.index || q.eq != none || q.prefix != none || (q.min == none && q.max == none) { return __db_walk_rows(db, p, lo, hi, rev, s, depth) }
@@ -84,7 +84,7 @@ fn __db_walk_rows__exact(db Db, p int, lo str, hi str, rev bool, s DbScan, depth
 }
 
 // Tests the entries of an index with lo <= key < hi, whose values begin at `at`. True when the scan has enough rows.
-fn __db_among(db Db, s DbScan, lo str, hi str, at int) bool {
+fn __db_among(db Db, s DbScan, lo, hi str, at int) bool {
 	while true {
 		items := __db_range(db, lo, hi, false, 1000)
 		for it in items {
@@ -117,7 +117,7 @@ fn __db_match_value__exact(q Query, v str) bool {
 }
 
 // Sums are exact too. `names` has the sum of each group behind its name.
-fn __db_group_add__exact(g DbGroups, name str, v str) {
+fn __db_group_add__exact(g DbGroups, name, v str) {
 	i := g.at[name] or -1
 	if i < 0 {
 		i = len(g.counts)
@@ -204,7 +204,7 @@ fn __db_select_amounts[T](db Db, q Query) ![]T {
 	return out
 }
 
-fn __db_wide_amounts(db Db, q Query, named bool, joined bool) []map[str]str {
+fn __db_wide_amounts(db Db, q Query, named, joined bool) []map[str]str {
 	rows := []
 	if q.join == "" {
 		rows = __db_select(db, Query{table: q.table, where: q.where, eq: q.eq, min: q.min, max: q.max, prefix: q.prefix, also: q.also})

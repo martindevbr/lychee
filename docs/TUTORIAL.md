@@ -261,14 +261,14 @@ fn find_user(db Db, name str) !?User {
 	return users[0]
 }
 
-fn sign_up(db Db, name str, password str) ! {
+fn sign_up(db Db, name, password str) ! {
 	if len(name) < 2 { fail "A name has two letters or more." }
 	if len(password) < 8 { fail "A password has eight letters or more." }
 	if find_user(db, name)? != none { fail "That name is taken." }
 	db_insert(db, "users", User{name: name, hash: password_hash(password)})?
 }
 
-fn log_in(db Db, name str, password str) ! {
+fn log_in(db Db, name, password str) ! {
 	if user := find_user(db, name)? {
 		if password_check(password, user.hash) { return }
 	}

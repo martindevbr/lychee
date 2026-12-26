@@ -142,7 +142,7 @@ fn gone(p Place) ! {
 	delete_dir(p.dir)?
 }
 
-fn ends(id int, born int, ms int) bool {
+fn ends(id, born, ms int) bool {
 	end := time_ms() + ms
 	while proc_born(id) == born {
 		if time_ms() > end { return false }
@@ -175,6 +175,12 @@ test "directory, variables, file and arguments" {
 	assert replace(read_file(out)?, "\r", "") == "${full_path(at.dir)?}|none|true|5\nto errors\n"
 	r = run(me(["say"]), RunOptions{dir: at.dir})?
 	assert starts_with(r.out, "${full_path(at.dir)?}|") && trim(r.err) == "to errors"
+	r = run(me(["say"]), RunOptions{env: {"LYCHEE_PROC_TEST": "b"}, without: ["PATH"]})?
+	assert ends_with(trim(r.out), "|b|false|0")
+	p = proc_start(me(["say"]), RunOptions{output: out, without: ["PATH", "LYCHEE_NOT_THERE"]})?
+	assert proc_wait(p, LONG) == 0 && contains(read_file(out)?, "|none|false|0")
+	r = run(me(["say"]), RunOptions{without: ["A=B"]}) catch e { RunResult{out: e} }
+	assert r.out == "run: bad environment variable A=B"
 	r = run("echo hello", RunOptions{output: out, shared: true})?
 	assert trim(read_file(out)?) == "hello" && r.out == ""
 	// Much input for a program that reads none of it.
@@ -305,6 +311,33 @@ fn parent_of(child Proc, q int) !int {
 	if !on_windows() { return q }
 	r := run(["powershell", "-NoProfile", "-Command", "(Get-CimInstance Win32_Process -Filter 'ProcessId=${child.id}').ParentProcessId"])?
 	return parse_int(trim(r.out))
+}
+
+fn waits(p Proc, code chan int) { send(code, proc_wait(p, LONG) or 1000) }
+
+fn stops(p Proc, ms int) { proc_stop(p, ms) }
+
+test "waited for, asked and ended in several threads" {
+	for round in 0..20 {
+		p := proc_start(me(["sleep", str(LONG)]), RunOptions{})?
+		codes := make(chan int)
+		for i in 0..6 { spawn(waits, p, codes) }
+		assert proc_use(p).memory >= 0 && proc_wait(p, 0) == none
+		ending := [spawn(stops, p, 0), spawn(stops, p, 0)]
+		for i in 0..6 { assert recv(codes)? == -9 }
+		for t in ending { wait(t) }
+		copy := json_decode[Proc](json_encode(p))?
+		assert proc_wait(p, 0) == -9 && proc_wait(copy, 0) == -9
+		proc_stop(copy, 0)
+	}
+	// Long after the end a copy finds that it has ended, and never another program.
+	old := proc_start(me(["exit", "7"]), RunOptions{})?
+	copy := Proc{id: old.id, born: old.born, state: old.state[..]}
+	assert proc_wait(old, LONG) == 7
+	other := proc_start(me(["sleep", str(LONG)]), RunOptions{})?
+	proc_stop(copy, 0)
+	assert proc_wait(copy, 0) == 7 && proc_wait(other, 100) == none
+	proc_stop(other, 0)
 }
 
 test "an id that was given out again" {

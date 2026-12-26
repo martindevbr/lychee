@@ -57,7 +57,7 @@ struct TlsHello {
 
 // Finds a vector with a length of w bytes at at, ending at end at most: [first, end], or []
 // when it does not fit.
-fn __ts_vec(m []byte, at int, end int, w int) []int {
+fn __ts_vec(m []byte, at, end, w int) []int {
 	if at + w > end { return [] }
 	n := 0
 	for i in 0..w { n = n * 256 + m[at + i] }
@@ -315,7 +315,7 @@ fn __ts_sealed(s TlsServer, msgs []byte) {
 
 // A ServerHello, or a HelloRetryRequest when key is empty. psk is the number of the accepted
 // ticket, or -1.
-fn __ts_server_hello(h TlsHello, random []byte, key []byte, psk int) []byte {
+fn __ts_server_hello(h TlsHello, random, key []byte, psk int) []byte {
 	var b []byte = [3, 3]
 	__pushs(b, __as_str(random))
 	append(b, byte(len(h.sid)))

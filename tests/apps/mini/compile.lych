@@ -127,7 +127,7 @@ fn names_in(e Expr, inside bool, out map[str]bool) {
 	for p in parts { names_in(p, inside, out) }
 }
 
-fn emit(m Maker, op int, arg int) int {
+fn emit(m Maker, op, arg int) int {
 	append(m.code.ops, op)
 	append(m.code.args, arg)
 	append(m.code.lines, m.line)
@@ -285,7 +285,7 @@ fn statement_code(m Maker, s Stmt) ! {
 }
 
 // One of two operations: for a variable in a slot, or for one in a cell.
-fn emit_var(m Maker, v Var, plain int, boxed int) {
+fn emit_var(m Maker, v Var, plain, boxed int) {
 	op := plain
 	if v.cell { op = boxed }
 	emit(m, op, v.slot)

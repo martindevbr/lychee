@@ -3,7 +3,7 @@
 
 import "std/host"
 
-extern "kernel32.dll" "CreateFileW" fn __com_open(name ptr, access int, share int, sec int, disp int, flags int, tmpl int) int
+extern "kernel32.dll" "CreateFileW" fn __com_open(name ptr, access, share, sec, disp, flags, tmpl int) int
 extern "kernel32.dll" "CloseHandle" fn __com_close(h int) i32
 extern "kernel32.dll" "GetLastError" fn __com_error() i32
 extern "kernel32.dll" "ReadFile" fn __com_read(h int, buf ptr, n int, got ptr, ov int) i32
@@ -11,19 +11,19 @@ extern "kernel32.dll" "WriteFile" fn __com_write(h int, buf ptr, n int, got ptr,
 extern "kernel32.dll" "GetCommState" fn __com_state(h int, dcb ptr) i32
 extern "kernel32.dll" "SetCommState" fn __com_set(h int, dcb ptr) i32
 extern "kernel32.dll" "SetCommTimeouts" fn __com_times(h int, times ptr) i32
-extern "kernel32.dll" "SetupComm" fn __com_room(h int, into int, out int) i32
-extern "kernel32.dll" "EscapeCommFunction" fn __com_line(h int, what int) i32
-extern "kernel32.dll" "PurgeComm" fn __com_purge(h int, what int) i32
+extern "kernel32.dll" "SetupComm" fn __com_room(h, into, out int) i32
+extern "kernel32.dll" "EscapeCommFunction" fn __com_line(h, what int) i32
+extern "kernel32.dll" "PurgeComm" fn __com_purge(h, what int) i32
 extern "kernel32.dll" "FlushFileBuffers" fn __com_flush(h int) i32
 
-extern "cfgmgr32.dll" "CM_Get_Device_ID_List_SizeW" fn __dev_list_size(n ptr, only ptr, flags int) i32
-extern "cfgmgr32.dll" "CM_Get_Device_ID_ListW" fn __dev_list(only ptr, out ptr, n int, flags int) i32
-extern "cfgmgr32.dll" "CM_Locate_DevNodeW" fn __dev_find(node ptr, id ptr, flags int) i32
-extern "cfgmgr32.dll" "CM_Get_Parent" fn __dev_parent(up ptr, node int, flags int) i32
-extern "cfgmgr32.dll" "CM_Get_Device_IDW" fn __dev_id(node int, out ptr, n int, flags int) i32
-extern "cfgmgr32.dll" "CM_Get_DevNode_Registry_PropertyW" fn __dev_fact(node int, what int, kind ptr, out ptr, n ptr, flags int) i32
-extern "cfgmgr32.dll" "CM_Open_DevNode_Key" fn __dev_key(node int, access int, profile int, make int, key ptr, flags int) i32
-extern "advapi32.dll" "RegQueryValueExW" fn __key_value(key int, name ptr, zero int, kind ptr, out ptr, n ptr) i32
+extern "cfgmgr32.dll" "CM_Get_Device_ID_List_SizeW" fn __dev_list_size(n, only ptr, flags int) i32
+extern "cfgmgr32.dll" "CM_Get_Device_ID_ListW" fn __dev_list(only, out ptr, n, flags int) i32
+extern "cfgmgr32.dll" "CM_Locate_DevNodeW" fn __dev_find(node, id ptr, flags int) i32
+extern "cfgmgr32.dll" "CM_Get_Parent" fn __dev_parent(up ptr, node, flags int) i32
+extern "cfgmgr32.dll" "CM_Get_Device_IDW" fn __dev_id(node int, out ptr, n, flags int) i32
+extern "cfgmgr32.dll" "CM_Get_DevNode_Registry_PropertyW" fn __dev_fact(node, what int, kind, out, n ptr, flags int) i32
+extern "cfgmgr32.dll" "CM_Open_DevNode_Key" fn __dev_key(node, access, profile, make int, key ptr, flags int) i32
+extern "advapi32.dll" "RegQueryValueExW" fn __key_value(key int, name ptr, zero int, kind, out, n ptr) i32
 extern "advapi32.dll" "RegCloseKey" fn __key_close(key int) i32
 
 // How many units of UTF-16 stand before the next zero, or the end of the list.
@@ -38,7 +38,7 @@ fn __com_text(b []byte, at int) str {
 }
 
 // The four hex digits after a mark like "VID_".
-fn __dev_digits(id str, mark str) str {
+fn __dev_digits(id, mark str) str {
 	at := find(id, mark)
 	if at < 0 || at + len(mark) + 4 > len(id) { return "" }
 	return lower(id[at + len(mark)..at + len(mark) + 4])
@@ -130,7 +130,7 @@ fn __port_open(name str) int {
 	return h
 }
 
-fn __port_set(h int, speed int, dtr bool, rts bool) bool {
+fn __port_set(h, speed int, dtr, rts bool) bool {
 	// struct DCB, 28 bytes
 	d := make([]byte, 32)
 	mem_put32(d, 0, 28)
@@ -150,7 +150,7 @@ fn __port_set(h int, speed int, dtr bool, rts bool) bool {
 // One line after the other: the system has no call for both. A board resets at RTS on and DTR off, so
 // the way never leads over that. The driver for USB ports of Windows sends a change of DTR only with
 // the next word about RTS, so that comes last.
-fn __port_lines(h int, dtr bool, rts bool) bool {
+fn __port_lines(h int, dtr, rts bool) bool {
 	r := 4
 	if rts { r = 3 }
 	d := 6
@@ -160,7 +160,7 @@ fn __port_lines(h int, dtr bool, rts bool) bool {
 }
 
 // ms for a read and for a write: a read ends as soon as there is a byte.
-fn __com_wait(h int, read int, write int) {
+fn __com_wait(h, read, write int) {
 	t := make([]byte, 24)
 	mem_put32(t, 0, 0xFFFFFFFF)
 	mem_put32(t, 4, 0xFFFFFFFF)

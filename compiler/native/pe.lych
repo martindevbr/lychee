@@ -18,7 +18,7 @@ fn manifest() str {
 	return "<assembly xmlns=\"urn:schemas-microsoft-com:asm.v1\" manifestVersion=\"1.0\"><application><windowsSettings><activeCodePage xmlns=\"http://schemas.microsoft.com/SMI/2019/WindowsSettings\">UTF-8</activeCodePage></windowsSettings></application></assembly>"
 }
 
-fn align(v int, a int) int {
+fn align(v, a int) int {
 	return (v + a - 1) / a * a
 }
 
@@ -306,12 +306,12 @@ fn pe_build(p Output) []byte {
 	return h
 }
 
-fn dir(h []byte, at int, rva int, size int) {
+fn dir(h []byte, at, rva, size int) {
 	put(h, at, rva, 4)
 	put(h, at + 4, size, 4)
 }
 
-fn section(h []byte, at int, name str, size int, rva int, raw int, offset int, flags int) {
+fn section(h []byte, at int, name str, size, rva, raw, offset, flags int) {
 	for k, c in name { h[at + k] = c }
 	put(h, at + 8, size, 4)
 	put(h, at + 12, rva, 4)

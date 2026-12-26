@@ -1,0 +1,474 @@
+// `extern struct` and `out`: where C has each field, and the functions, written as source text, that
+// copy a struct into the memory of a C library and back. A library never sees memory of the program.
+
+import "../syntax"
+import "../tree"
+
+struct CField {
+	name str
+	// the type of one element as C names it, or "" for an extern struct
+	c str
+	// how many, or 0 for a field that is no array
+	n int
+	// the extern struct, by its internal name
+	of str
+	at int
+}
+
+struct CStruct {
+	size int
+	align int
+	fields []CField
+	// how many extern structs stand in each other
+	depth int
+}
+
+// An extern function that is called through a wrapper.
+struct CFn {
+	f PFunc
+	// what the library gets
+	raw Sig
+	// the name of the wrapper, once something calls it
+	made str
+	// the type of a call with several results, or "" where the call gives a value itself
+	result str
+}
+
+// ---- layout ----
+
+fn c_layouts(c Ck, prog Program) {
+	at := {}
+	for s in prog.structs { if s.is_c { at[s.name] = s } }
+	for s in prog.structs {
+		c.file = s.file
+		if s.is_c && _c_layout(c, at, s, []) == none { c.c_bad[s.name] = true }
+	}
+}
+
+fn _c_layout(c Ck, at map[str]PStruct, s PStruct, inside []str) ?CStruct {
+	if has(c.c_structs, s.name) { return c.c_structs[s.name] }
+	if contains(inside, s.name) {
+		error(c, s.pos, "E014", "extern struct '${written(s.name)}' contains itself", "C holds the address of the other one: write the field as `int`")
+		return none
+	}
+	if len(s.fields) == 0 {
+		error(c, s.pos, "E014", "extern struct '${written(s.name)}' has no fields", "give it the fields that C has; for something only known by its address use `int`")
+		return none
+	}
+	out := CStruct{align: 1, depth: 1}
+	for k, t in s.c_tys {
+		f := CField{name: s.fields[k]}
+		e := t
+		match t {
+			TyArray(n, x) {
+				f.n = n
+				e = x
+			}
+			else { }
+		}
+		size := 0
+		align := 0
+		match e {
+			TyName(n) {
+				size = abs(syntax.c_number(n))
+				if n == "wchar" { size = 2 }
+				if n == "char" { size = 1 }
+				if size > 0 { f.c = n }
+			}
+			else { }
+		}
+		align = size
+		if size == 0 {
+			// Its name as the file sees it stands in the type of the field.
+			ft := s.ftys[k]
+			match ft {
+				TyList(x) { ft = x }
+				else { }
+			}
+			match ft {
+				TyName(n) { f.of = n }
+				else { }
+			}
+			if !has(at, f.of) {
+				if has_type(c, f.of) { error(c, s.pos, "E014", "field '${f.name}' of ${written(s.name)}: '${written(f.of)}' is no extern struct", "write `extern struct ${written(f.of)} { ... }` where it is declared") }
+				return none
+			}
+			inner := _c_layout(c, at, at[f.of], append(inside[..], s.name)) or return none
+			size = inner.size
+			align = inner.align
+			out.depth = max(out.depth, inner.depth + 1)
+		}
+		f.at = _c_up(out.size, align)
+		out.size = f.at + size * max(f.n, 1)
+		out.align = max(out.align, align)
+		if out.size > 1 << 30 {
+			error(c, s.pos, "E014", "extern struct '${written(s.name)}' is larger than 1 GB", "give the address of a list instead")
+			return none
+		}
+		append(out.fields, f)
+	}
+	out.size = _c_up(out.size, out.align)
+	c.c_structs[s.name] = out
+	return out
+}
+
+fn _c_up(n, align int) int {
+	return (n + align - 1) / align * align
+}
+
+fn _c_struct(c Ck, t int) str {
+	if tree.tt_is_named(c.tt, t) && has(c.c_structs, c.tt.name[t]) { return c.tt.name[t] }
+	return ""
+}
+
+// ---- functions ----
+
+// The extern struct in the type of a parameter, `S`, `?S` or `[]S`, or "".
+fn _c_inside(c Ck, t int) str {
+	tt := c.tt
+	if tree.tt_is_opt(tt, t) || tree.tt_is_list(tt, t) { t = tt.a[t] }
+	return _c_struct(c, t)
+}
+
+// A struct or an enum of the program somewhere inside a type.
+fn _c_named(c Ck, t int) ?int {
+	tt := c.tt
+	if tree.tt_is_named(tt, t) {
+		if has_type(c, tt.name[t]) && !has(c.c_bad, tt.name[t]) { return t }
+		return none
+	}
+	if tree.tt_is_map(tt, t) { return _c_named(c, tt.b[t]) }
+	if tree.tt_is_opt(tt, t) || tree.tt_is_list(tt, t) { return _c_named(c, tt.a[t]) }
+	return none
+}
+
+// Takes note of an extern function of the program with `out` or with structs, and gives the signature that
+// its calls see; none for any other one. ptys are its types, from here on those that the library gets.
+fn c_function(c Ck, f PFunc, ptys []int, ret int, structs []tree.TStruct) ?Sig {
+	tt := c.tt
+	if trusted(c) { return none }
+	mine := false
+	if inner := _c_named(c, ret) { error(c, f.pos, "E014", "${written(f.name)} gives ${show(c, ret)}, which C has in another form", "where C fills a struct that it is given the address of, `out r ${show(c, inner)}`; where it gives an address, the result is `int`, and `struct_at[${show(c, inner)}](address)` reads it") }
+	for k, t in ptys {
+		if _c_inside(c, t) != "" || f.outs[k] != "" { mine = true }
+		inner := t
+		if tree.tt_is_opt(tt, t) || tree.tt_is_list(tt, t) { inner = tt.a[t] }
+		if !tree.tt_is_named(tt, inner) && !tree.tt_is_fn(tt, t) {
+			if deep := _c_named(c, inner) { error(c, f.pos, "E014", "parameter '${f.params[k]}' of ${written(f.name)}: C has no ${show(c, t)}", "`${show(c, deep)}`, `?${show(c, deep)}` and `[]${show(c, deep)}` give an address; a list of addresses is a `[]int`") }
+		}
+		if _c_inside(c, t) == "" && tree.tt_is_named(tt, inner) && has_type(c, tt.name[inner]) && !has(c.c_bad, tt.name[inner]) {
+			error(c, f.pos, "E014", "parameter '${f.params[k]}' of ${written(f.name)}: C does not know the type ${show(c, inner)}", "declare it as `extern struct ${show(c, inner)} { ... }`, with the fields and types that C has")
+		}
+	}
+	if !mine { return none }
+	sig := Sig{pnames: [], ptys: [], ret: ret, fallible: false, ext: true, tparams: []}
+	raw := Sig{pnames: f.params, ptys: ptys[..], ret: ret, fallible: false, ext: true, tparams: []}
+	names := []
+	tys := []
+	if ret != tree.TY_VOID {
+		names = ["result"]
+		tys = [_wide_of(ret)]
+	}
+	for k, t in ptys {
+		if tree.tt_is_fn(tt, t) { error(c, f.pos, "E014", "${written(f.name)} takes a function, and beside it an `out` or a struct", "declare those parameters as `ptr` and give a []byte with the fields at their places") }
+		if f.outs[k] == "" {
+			append(sig.pnames, f.params[k])
+			append(sig.ptys, t)
+		} else {
+			if contains(names, f.params[k]) { error(c, f.pos, "E017", "${written(f.name)} would give two values named '${f.params[k]}'", "rename the `out` parameter") }
+			append(names, f.params[k])
+			append(tys, t)
+		}
+		if _c_inside(c, t) != "" || f.outs[k] != "" { raw.ptys[k] = tree.TY_PTR }
+	}
+	for k in 0..len(ptys) { ptys[k] = raw.ptys[k] }
+	w := CFn{f: f, raw: raw}
+	if len(names) == 1 {
+		sig.ret = tys[0]
+	} else if len(names) > 1 {
+		w.result = "${f.name}@0"
+		put_struct(c, w.result, names, tys)
+		append(structs, tree.TStruct{name: w.result, fields: names, ftys: tys, file: f.file, pos: f.pos})
+		sig.ret = tree.tt_named(tt, w.result)
+	}
+	c.c_fns[f.name] = w
+	return sig
+}
+
+fn _wide_of(t int) int {
+	if t == tree.TY_I32 { return tree.TY_INT }
+	if t == tree.TY_F32 { return tree.TY_FLOAT }
+	return t
+}
+
+// The wrapper of an extern function, written at its first call.
+fn c_wrapper(c Ck, name str) str {
+	w := c.c_fns[name]
+	if w.made != "" { return w.made }
+	tt := c.tt
+	f := w.f
+	seen := c.sigs[name]
+	w.made = "__c_via[${name}]"
+	raw := len(c.c_names)
+	append(c.c_names, name)
+	ptys := map(seen.ptys, t => _plain_of(t))
+	pnames := []
+	for k in 0..len(ptys) { append(pnames, "a${k}") }
+	c.sigs[w.made] = Sig{pnames: pnames, ptys: ptys, ret: seen.ret, fallible: false, ext: false, tparams: []}
+	before := []
+	after := []
+	give := ["${raw}"]
+	results := []
+	outs := len(filter(f.outs, o => o != "" && o != "struct"))
+	if outs > 0 { push(before, "\to := __c_room(${8 * outs})\n") }
+	places := []
+	nth := 0
+	given := 0
+	for k, name in f.params {
+		if f.outs[k] == "struct" {
+			s := _out_struct(c, w, seen, name)
+			push(before, "\tb${k} := __c_room(${c.c_structs[s].size})\n")
+			append(give, "__c_at(b${k})")
+			append(results, "__c_make[${s}](__c_at(b${k}))")
+			continue
+		}
+		if f.outs[k] != "" {
+			append(give, "__c_at(o) + ${8 * nth}")
+			append(results, "${_c_read(CField{c: f.outs[k]}, "__c_at(o) + ${8 * nth}")}")
+			nth += 1
+			continue
+		}
+		t := seen.ptys[given]
+		a := "a${given}"
+		given += 1
+		s := _c_inside(c, t)
+		if s == "" {
+			append(give, a)
+			continue
+		}
+		append(places, CPlace{k: k, arg: a, of: s, list: tree.tt_is_list(tt, t), opt: tree.tt_is_opt(tt, t)})
+		append(give, "p${k}")
+	}
+	_c_places(c, places, before, after)
+	src := []
+	heads := []
+	for k, t in ptys { append(heads, "a${k} ${show(c, t)}") }
+	push(src, "fn __gen(${join(heads, ", ")}) {\n${str(before)}\t")
+	if w.raw.ret != tree.TY_VOID { push(src, "r := ") }
+	push(src, "__c_call(${join(give, ", ")})\n${str(after)}")
+	if w.result != "" {
+		// Its name is no name of a struct, so the parser cannot read a literal of it.
+		if w.raw.ret != tree.TY_VOID { results = append(["r"], results...) }
+		push(src, "\treturn __c_give(${raw}, ${join(results, ", ")})\n")
+	} else if len(results) == 1 {
+		push(src, "\treturn ${results[0]}\n")
+	} else if w.raw.ret != tree.TY_VOID {
+		push(src, "\treturn r\n")
+	}
+	push(src, "}\n")
+	json_add(c, w.made, str(src), seen.ret)
+	return w.made
+}
+
+// A parameter that gives C the address of a struct, or of several.
+struct CPlace {
+	k int
+	arg str
+	of str
+	list bool
+	opt bool
+}
+
+// Copies the structs into memory for C, and after the call back. As in C one struct has one address, also when it
+// stands in two arguments or inside of another one: the outer ones come first, and `seen` has the address of each.
+fn _c_places(c Ck, places []CPlace, before, after []byte) {
+	if len(places) == 0 { return }
+	all := len(places) > 1
+	watch := all || places[0].list
+	if watch { push(before, "\tseen := make(map[int]int)\n") }
+	order := places[..]
+	sort_by(order, x => {
+		n := -2 * c.c_structs[x.of].depth
+		if x.list { n -= 1 }
+		return n
+	})
+	for x in order {
+		k := x.k
+		s := x.of
+		size := c.c_structs[s].size
+		one := x.arg
+		if x.opt { one = "v" }
+		put := []
+		if x.list {
+			push(put, "\t\t\tb${k} = __c_room(${size} * len(${one}))\n\t\t\tp${k} = __c_at(b${k})\n")
+			push(put, "\t\t\tfor i, x in ${one} {\n\t\t\t\t__c_once(seen, __addr(x), \"${written(s)}\")\n\t\t\t\t__c_put[${s}](x, p${k} + ${size} * i)\n")
+			if all { push(put, "\t\t\t\t__c_note[${s}](x, p${k} + ${size} * i, seen)\n") } else { push(put, "\t\t\t\tseen[__addr(x)] = 1\n") }
+			push(put, "\t\t\t}\n")
+			if all { push(put, "\t\t\tseen[__addr(${one})] = p${k}\n") }
+		} else {
+			push(put, "\t\t\tb${k} = __c_room(${size})\n\t\t\tp${k} = __c_at(b${k})\n\t\t\t__c_put[${s}](${one}, p${k})\n")
+			if all { push(put, "\t\t\t__c_note[${s}](${one}, p${k}, seen)\n") }
+		}
+		text := str(put)
+		if all { text = "\t\tp${k} = __c_known(seen, __addr(${one}), \"${written(s)}\")\n\t\tif p${k} == 0 {\n${text}\t\t}\n" }
+		push(before, "\tb${k} := make([]byte, 0)\n\tp${k} := 0\n")
+		if x.opt { text = "\tif v := ${x.arg} {\n${text}\t}\n" }
+		push(before, text)
+		if x.list {
+			push(after, "\tfor i, x in ${x.arg} { __c_get[${s}](x, p${k} + ${size} * i) }\n")
+		} else if x.opt {
+			push(after, "\tif v := ${x.arg} { __c_get[${s}](v, p${k}) }\n")
+		} else {
+			push(after, "\t__c_get[${s}](${x.arg}, p${k})\n")
+		}
+	}
+}
+
+// What a pointer, and a float of 32 bits, are in the wrapper.
+fn _plain_of(t int) int {
+	if t == tree.TY_PTR || t == tree.TY_I32 { return tree.TY_INT }
+	if t == tree.TY_F32 { return tree.TY_FLOAT }
+	return t
+}
+
+fn _out_struct(c Ck, w CFn, seen Sig, name str) str {
+	t := seen.ret
+	if w.result != "" {
+		i := c.structs[w.result]
+		for k, n in c.s_fields[i] { if n == name { t = c.s_ftys[i][k] } }
+	}
+	return _c_struct(c, t)
+}
+
+// `__c_call(n, ...)` in a wrapper is the function of the library itself, and `__c_give(n, ...)` makes the
+// struct of its results.
+fn c_call(c Ck, name str, args []tree.TE, pos int) tree.TE {
+	n := 0
+	match args[0].k {
+		TeInt(v) { n = v }
+		else { }
+	}
+	w := c.c_fns[c.c_names[n]]
+	if name == "__c_call" { return te_call(c.c_names[n], args[1..], _wide_of(w.raw.ret), pos) }
+	idx := []
+	for k in 1..len(args) { append(idx, k - 1) }
+	return te_at(tree.TeStruct(w.result, c.s_fields[c.structs[w.result]], idx, args[1..]), tree.tt_named(c.tt, w.result), pos)
+}
+
+// ---- structs ----
+
+// `__c_size[S]()`, `__c_put[S](v, at)`, `__c_get[S](v, at)`, `__c_make[S](at)` and `__c_note[S](v, at, seen)` in
+// the library.
+fn c_typed(c Ck, name str, t int, args []tree.TE, pos int) tree.TE {
+	tt := c.tt
+	s := _c_struct(c, t)
+	if s == "" {
+		if !tree.tt_has_err(tt, t) { error(c, pos, "E012", "${show(c, t)} is no `extern struct`", "only those have places in memory that C knows: `extern struct Point { x i32  y i32 }`") }
+		return ck_bad(pos)
+	}
+	if name == "__c_size" { return te_int(c.c_structs[s].size, pos) }
+	ret := tree.TY_VOID
+	if name == "__c_make" { ret = t }
+	return te_call(_c_copy(c, name, s, t), args, ret, pos)
+}
+
+fn _c_copy(c Ck, kind, s str, t int) str {
+	name := "${kind}[${s}]"
+	if has(c.sigs, name) { return name }
+	src := []
+	if kind == "__c_make" {
+		c.sigs[name] = Sig{pnames: ["p"], ptys: [tree.TY_INT], ret: t, fallible: false, ext: false, tparams: []}
+		json_add(c, name, "fn __gen(p int) ${s} {\n\tv := ${s}{}\n\t__c_get[${s}](v, p)\n\treturn v\n}\n", t)
+		return name
+	}
+	if kind == "__c_note" {
+		seen := tree.tt_map(c.tt, tree.TY_INT, tree.TY_INT)
+		c.sigs[name] = Sig{pnames: ["v", "p", "seen"], ptys: [t, tree.TY_INT, seen], ret: tree.TY_VOID, fallible: false, ext: false, tparams: []}
+		push(src, "fn __gen(v ${s}, p int, seen map[int]int) {\n\t__c_mark(seen, __addr(v), p)\n")
+		for f in c.c_structs[s].fields {
+			if f.of == "" { continue }
+			if f.n == 0 { push(src, "\t__c_note[${f.of}](v.${f.name}, p + ${f.at}, seen)\n") } else { push(src, "\tfor i, x in v.${f.name} { __c_note[${f.of}](x, p + ${f.at} + i * ${c.c_structs[f.of].size}, seen) }\n") }
+		}
+		push(src, "}\n")
+		json_add(c, name, str(src), tree.TY_VOID)
+		return name
+	}
+	c.sigs[name] = Sig{pnames: ["v", "p"], ptys: [t, tree.TY_INT], ret: tree.TY_VOID, fallible: false, ext: false, tparams: []}
+	push(src, "fn __gen(v ${s}, p int) {\n")
+	for f in c.c_structs[s].fields {
+		at := "p + ${f.at}"
+		if kind == "__c_put" { push(src, _c_write(c, f, at, "${written(s)}.${f.name}")) } else { push(src, _c_fill(c, f, at)) }
+	}
+	push(src, "}\n")
+	json_add(c, name, str(src), tree.TY_VOID)
+	return name
+}
+
+fn _c_shape(c str) str {
+	n := syntax.c_number(c)
+	return "${abs(n)}, ${n < 0}"
+}
+
+// The expression that reads one number, float or bool.
+fn _c_read(f CField, at str) str {
+	if f.c == "f32" { return "__c_single(${at})" }
+	if f.c == "float" || f.c == "f64" { return "__c_float(${at})" }
+	if f.c == "bool" { return "__ldb(${at}) != 0" }
+	if f.c == "byte" { return "byte(__ldb(${at}))" }
+	return "__c_num(${at}, ${_c_shape(f.c)})"
+}
+
+fn _c_set(f CField, at, v, where str) str {
+	if f.c == "f32" { return "__c_set_single(${at}, ${v})" }
+	if f.c == "float" || f.c == "f64" { return "__c_set_float(${at}, ${v})" }
+	if f.c == "bool" { return "if ${v} { __stb(${at}, 1) } else { __stb(${at}, 0) }" }
+	if f.c == "byte" { return "__stb(${at}, int(${v}))" }
+	return "__c_set(${at}, ${_c_shape(f.c)}, ${v}, \"${where}\")"
+}
+
+fn _c_size_one(c Ck, f CField) int {
+	if f.of != "" { return c.c_structs[f.of].size }
+	return abs(syntax.c_number(f.c))
+}
+
+fn _c_write(c Ck, f CField, at, where str) str {
+	v := "v.${f.name}"
+	if f.n == 0 {
+		if f.of != "" { return "\t__c_put[${f.of}](${v}, ${at})\n" }
+		return "\t${_c_set(f, at, v, where)}\n"
+	}
+	if f.c == "wchar" { return "\t__c_set_wide(${at}, ${f.n}, ${v}, \"${where}\")\n" }
+	if f.c == "char" { return "\t__c_set_text(${at}, ${f.n}, ${v}, \"${where}\")\n" }
+	if f.c == "u8" || f.c == "byte" { return "\t__c_set_bytes(${at}, ${f.n}, ${v}, \"${where}\")\n" }
+	one := "${at} + i * ${_c_size_one(c, f)}"
+	each := ""
+	if f.of != "" {
+		each = "__c_put[${f.of}](x, ${one})"
+	} else if syntax.c_number(f.c) != 0 && !contains(["f32", "float", "f64", "bool"], f.c) {
+		return "\t__c_set_nums(${at}, ${f.n}, ${_c_shape(f.c)}, ${v}, \"${where}\")\n"
+	} else {
+		each = _c_set(f, one, "x", where)
+	}
+	return "\t__c_most(len(${v}), ${f.n}, \"${where}\")\n\tfor i, x in ${v} { ${each} }\n"
+}
+
+fn _c_fill(c Ck, f CField, at str) str {
+	v := "v.${f.name}"
+	if f.n == 0 {
+		if f.of != "" { return "\t${v} = __c_make[${f.of}](${at})\n" }
+		return "\t${v} = ${_c_read(f, at)}\n"
+	}
+	if f.c == "wchar" { return "\t${v} = __c_wide(${at}, ${f.n})\n" }
+	if f.c == "char" { return "\t${v} = __c_text(${at}, ${f.n})\n" }
+	if f.c == "u8" || f.c == "byte" { return "\t${v} = __c_bytes(${at}, ${f.n})\n" }
+	one := "${at} + i * ${_c_size_one(c, f)}"
+	each := ""
+	if f.of != "" {
+		each = "__c_make[${f.of}](${one})"
+	} else if contains(["f32", "float", "f64", "bool"], f.c) {
+		each = _c_read(f, one)
+	} else {
+		return "\t${v} = __c_nums(${at}, ${f.n}, ${_c_shape(f.c)})\n"
+	}
+	return "\t${v} = []\n\tfor i in 0..${f.n} { append(${v}, ${each}) }\n"
+}

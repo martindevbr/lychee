@@ -19,3 +19,7 @@
 ## 5.9 A slice kept in a `parallel for` is taken for the value itself (P3, S)
 
 **In short:** `ms[k] = accs[k].xs[..]` in an inner loop and then `ms[0][0] = 4` is refused as if `ms[0]` were part of `accs`, but a slice is a copy; `append(ms, accs[k].xs[..])` is refused in the same way.
+
+## 5.10 A question to a thread that owns state (P3, S)
+
+**In short:** `ask(inbox, reply => List(reply))` makes the channel for the answer, sends and receives, and says so when the thread fails instead of answering. One program of 355,000 tokens does that by hand at 19 places (581 tokens, and 342 more for the functions that answer after an error) and would lose about 650.

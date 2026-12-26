@@ -9,7 +9,7 @@ struct __BigParts {
 }
 
 // a / b. For numbers of middle size the remainder is not shifted back, which costs as much as a row of the division.
-fn __big_quom(a []int, b []int) []int {
+fn __big_quom(a, b []int) []int {
 	n := len(b)
 	if n < 2 || n >= __BIG_BZ || len(a) == 2 || __big_cmpm(a, b) < 0 { return __big_divm(a, b).quo }
 	s := 30 - __big_width(b[n - 1])
@@ -17,7 +17,7 @@ fn __big_quom(a []int, b []int) []int {
 }
 
 // a / b and a % b. b is not 0.
-fn __big_divm(a []int, b []int) __BigParts {
+fn __big_divm(a, b []int) __BigParts {
 	n := len(b)
 	if __big_cmpm(a, b) < 0 { return __BigParts{quo: [], rem: a} }
 	if n == 1 { return __big_div1(a, b[0]) }
@@ -58,7 +58,7 @@ fn __big_divm(a []int, b []int) __BigParts {
 }
 
 // hi * 2^(30 k) + lo, for lo of at most k limbs.
-fn __big_glue(hi []int, lo []int, k int) []int {
+fn __big_glue(hi, lo []int, k int) []int {
 	if len(hi) == 0 { return lo }
 	out := make([]int, k + len(hi))
 	__big_put(out, 0, lo)
@@ -88,13 +88,13 @@ fn __big_div1(a []int, d int) __BigParts {
 
 // The division of the schools, one limb of the quotient after the other. The top bit of b is
 // set, b has 2 limbs or more, u is not below b. The remainder takes the place of u.
-fn __big_knuth(u []int, b []int) __BigParts {
+fn __big_knuth(u, b []int) __BigParts {
 	quo := __big_knuthq(u, b)
 	__big_trim(u)
 	return __BigParts{quo: quo, rem: u}
 }
 
-fn __big_knuthq(u []int, b []int) []int {
+fn __big_knuthq(u, b []int) []int {
 	n := len(b)
 	append(u, 0)
 	m := len(u) - n
@@ -140,7 +140,7 @@ fn __big_knuthq(u []int, b []int) []int {
 
 // Burnikel and Ziegler: a of up to 2n limbs by b of n, for a below b * 2^(30n), as two
 // divisions of three halves by two.
-fn __big_half2(a []int, b []int, n int) __BigParts {
+fn __big_half2(a, b []int, n int) __BigParts {
 	if n % 2 == 1 || n < __BIG_BZ {
 		if __big_cmpm(a, b) < 0 { return __BigParts{quo: [], rem: a} }
 		return __big_knuth(a[..], b)
@@ -154,7 +154,7 @@ fn __big_half2(a []int, b []int, n int) __BigParts {
 }
 
 // a * 2^(30h) + low by b = b1 * 2^(30h) + b0, for a below b.
-fn __big_half3(a []int, low []int, b []int, b1 []int, b0 []int, h int) __BigParts {
+fn __big_half3(a, low, b, b1, b0 []int, h int) __BigParts {
 	quo := []
 	rem := []
 	if __big_cmpm(__big_part(a, h, 2 * h), b1) >= 0 {
@@ -194,7 +194,7 @@ fn __big_sqrtm(a []int) []int {
 	return x
 }
 
-fn __big_gcd1(x int, y int) int {
+fn __big_gcd1(x, y int) int {
 	while y != 0 {
 		t := x % y
 		x = y
@@ -205,7 +205,7 @@ fn __big_gcd1(x int, y int) int {
 
 // Lehmer's way: the steps of Euclid are found on the 60 top bits, as long as they are
 // certain, and made on the whole numbers at once.
-fn __big_gcdm(a []int, b []int) []int {
+fn __big_gcdm(a, b []int) []int {
 	if __big_cmpm(a, b) < 0 { return __big_gcdm(b, a) }
 	if len(a) > 2 {
 		a = a[..]
@@ -265,7 +265,7 @@ fn __big_low2(a []int) int {
 }
 
 // a, b = a p + b q, a r + b s, for lists of the same length. No result is below 0.
-fn __big_mix(a []int, b []int, p int, q int, r int, s int) {
+fn __big_mix(a, b []int, p, q, r, s int) {
 	c := 0
 	d := 0
 	for i in 0..len(a) {

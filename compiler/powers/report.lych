@@ -1,0 +1,185 @@
+// What a program can do, in lines for lychee.mod, and what of it goes beyond the limits there.
+
+import "../check"
+import "../load"
+import "../paths"
+import "../syntax"
+import "../tree"
+
+// A power of the whole program, or of one of its packages.
+struct Reach {
+	kind int
+	target Target
+	// the calls that lead there, and where the last one of them stands that is not in the library
+	chain str
+	file str
+	pos int
+}
+
+// The powers of what starts in one of the functions `roots`: those of the program when bit is 0, else
+// those of the package with that bit. Each target once, by its shortest way.
+fn reaches(c Look, roots []int, bit int) []Reach {
+	out := make([]Reach, 0)
+	seen := {}
+	for r in roots {
+		for p in c.powers[r] {
+			if p.packages & bit != bit || p.kind == OWN { continue }
+			for w in _ways(p) {
+				t := _target(w.how, w.target)
+				key := "${w.kind} ${t.whole} ${t.text}"
+				if t.text != "" && !has(seen, key) { append(out, _reach(c, w, t, bit)) }
+				seen[key] = true
+			}
+		}
+	}
+	return out
+}
+
+fn _reach(c Look, p Power, t Target, bit int) Reach {
+	names := make([]str, 0)
+	o := Reach{kind: p.kind, target: t}
+	var now ?Power = p
+	inside := bit == 0
+	while true {
+		q := now or break
+		f := c.prog.funcs[q.at]
+		name := check.plain(f.name)
+		if c.prog.trusted[f.file] {
+			// The entry of tests, and what the library calls by itself.
+			if name == "__entry" {
+				now = q.next
+				continue
+			}
+			if starts_with(name, "__run_") { name = "run" } else if name == "__start_list" { name = "start" } else if name == "__http_serve_with" { name = "http_serve" }
+			if inside { append(names, name) }
+			break
+		}
+		if !inside && c.bits[f.file] == bit { inside = true }
+		if inside {
+			if f.is_test { append(names, "test \"${f.test_name}\"") } else if starts_with(f.name, "__lambda") { append(names, "a function literal") } else if !starts_with(name, "__") { append(names, name) }
+		}
+		o.file = c.prog.files[f.file]
+		o.pos = q.pos
+		now = q.next
+	}
+	o.chain = join(names, " > ")
+	return o
+}
+
+fn _place(o Reach) str {
+	name := replace(o.file, "\\", "/")
+	at := find_last(name, "@")
+	// The place in a package from the last part of its path on.
+	if at >= 0 && contains(name[at..], "/") { name = paths.px_base(name[..at]) + name[at + find(name[at..], "/")..] }
+	return "${name}:${tree.pos_line(o.pos)}"
+}
+
+// The lines `allow ...` that fit what is reached. `who` is "" or the path of a package with a space.
+fn lines(who str, all []Reach, every bool) []str {
+	out := make([]str, 0)
+	kinds := [READ, WRITE, NET, SERVE, RUN, ENV, LIB, DEVICE]
+	if every { append(kinds, CLOCK, RANDOM) }
+	for kind in kinds {
+		found := filter(all, o => o.kind == kind || (kind == READ && o.kind == LOOK && !_known(all, o)) || (kind == RUN && o.kind == KILL && !any(all, x => x.kind == RUN)))
+		if len(found) == 0 { continue }
+		word := KINDS[kind]
+		if kind == CLOCK || kind == RANDOM {
+			append(out, "${who}${word}  // ${found[0].chain}, ${_place(found[0])}")
+			continue
+		}
+		var open ?Reach = none
+		for o in found {
+			if o.target.text == "*" && open == none { open = o }
+		}
+		if o := open {
+			named := make([]str, 0)
+			for x in found {
+				t := _shown(kind, x.target)
+				if t != "*" && !contains(named, t) && !_in_other(kind, x, found) { append(named, t) }
+			}
+			line := "allow ${who}${word} *  // ${o.chain}, ${_place(o)}"
+			if len(named) > 8 { named = append(named[..8], "${len(named) - 8} more") }
+			if len(named) > 0 { line += "; also ${join(named, ", ")}" }
+			append(out, line)
+			continue
+		}
+		if kind == ENV && len(found) > 1 {
+			names := map(found, o => o.target.text)
+			sort_by(names, n => n)
+			append(out, "allow ${who}env ${join(names, " ")}  // ${found[0].chain}, ${_place(found[0])}")
+			continue
+		}
+		done := {}
+		sort_by(found, o => _shown(kind, o.target))
+		for o in found {
+			t := _shown(kind, o.target)
+			if has(done, t) || _in_other(kind, o, found) { continue }
+			done[t] = true
+			note := ""
+			if !o.target.whole { note = " (a name in it is computed)" }
+			append(out, "allow ${who}${word} ${t}  // ${o.chain}, ${_place(o)}${note}")
+		}
+	}
+	if len(out) == 0 { append(out, "allow ${who}nothing") }
+	return out
+}
+
+// Whether another directory of the list has it.
+fn _in_other(kind int, o Reach, all []Reach) bool {
+	return kind <= WRITE && any(all, x => !x.target.whole && x.target.text != "*" && x.target.text != o.target.text && inside(o.target.text, x.target.text))
+}
+
+// Whether what a look sees is read or written as well.
+fn _known(all []Reach, o Reach) bool {
+	return any(all, x => (x.kind == READ || x.kind == WRITE) && (x.target.text == "*" || (o.target.text != "*" && inside(o.target.text, x.target.text))))
+}
+
+// What goes beyond the limits of the program (who "") or of a package, as errors.
+fn beyond(who str, all []Reach, limits []load.Limit, fold bool) []syntax.Diag {
+	own := filter(limits, l => l.who == who && !load.is_amount(l))
+	out := make([]syntax.Diag, 0)
+	if len(own) == 0 { return out }
+	subject := "the program"
+	place := "lychee.mod: allow "
+	first := ""
+	if who == load.ONLY { place = "--only: " } else if who != "" {
+		subject = "package ${who}"
+		first = who + " "
+	}
+	for o in all {
+		if o.kind == CLOCK || o.kind == RANDOM || _allowed(own, o.kind, o.target, fold) != NO { continue }
+		t := _shown(o.kind, o.target)
+		word := KINDS[o.kind]
+		append(out, syntax.Diag{file: o.file, line: tree.pos_line(o.pos), col: tree.pos_col(o.pos), code: "E055", msg: "${subject} may not ${_verb(o.kind, t)}: ${o.chain}", fix: "leave the call out, or add to ${place}${first}${word} ${t}"})
+	}
+	return out
+}
+
+fn _verb(kind int, t str) str {
+	if kind == READ || kind == LOOK { return "read ${_what(t, "files whose names are computed")}" }
+	if kind == WRITE { return "write ${_what(t, "files whose names are computed")}" }
+	if kind == NET { return "connect to ${_what(t, "hosts that are computed")}" }
+	if kind == SERVE { return "listen on ${_what(t, "a port that is computed")}" }
+	if kind == RUN || kind == KILL { return "start ${_what(t, "programs, or a line for the shell, that are computed")}" }
+	if kind == ENV { return "use the environment variable ${_what(t, "that is computed")}" }
+	if kind == LIB { return "call the library ${_what(t, "of the system")}" }
+	return "use the device ${_what(t, "that is computed")}"
+}
+
+fn _what(t, computed str) str {
+	if t == "*" { return computed }
+	return t
+}
+
+// A place for mail is a server or a directory.
+fn _ways(p Power) []Power {
+	if p.how != Mail { return [p] }
+	host := Power{kind: p.kind, how: Url, target: p.target, packages: p.packages, at: p.at, pos: p.pos, next: p.next}
+	dir := Power{kind: WRITE, how: Path, target: p.target, packages: p.packages, at: p.at, pos: p.pos, next: p.next}
+	if starts_with(p.target, "dir:") {
+		dir.target = p.target[4..]
+		return [dir]
+	}
+	if starts_with(p.target, "smtp") { return [host] }
+	return [host, dir]
+}

@@ -229,7 +229,7 @@ fn lambda_body(p Parser, lam Lambda, t Tok) !Expr {
 	return node(p, t, ExLambda(lam))
 }
 
-fn lambda_value(p Parser, lam Lambda, t Tok, at Tok, value Expr) Expr {
+fn lambda_value(p Parser, lam Lambda, t, at Tok, value Expr) Expr {
 	lam.body = Block{stmts: [Stmt{id: id(p, at), k: StExpr(value), lead: [], trail: ""}], inline: true, open: "", tail: []}
 	lam.expr_body = true
 	return node(p, t, ExLambda(lam))

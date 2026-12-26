@@ -12,7 +12,7 @@ import "std/fs"
 
 const WAYS = ["", "avx", "proof", "avx,proof", "bytes", "strides,unroll,states"]
 
-fn results(dir str, opt str) ![]str {
+fn results(dir, opt str) ![]str {
 	r := start(ready(Native(opt), "tests/tools/seams_run.lych", dir + "/seams", false)?, [], 600)?
 	if r.code != 0 { fail "LYCHEE_OPT=${opt}: exit code ${r.code}\n${r.err}" }
 	return lines(r.out)

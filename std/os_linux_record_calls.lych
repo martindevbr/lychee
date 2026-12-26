@@ -25,7 +25,7 @@ fn __rec_keeps(r int) bool {
 }
 
 // Whether a read, write, recvfrom, sendto or accept would not wait now.
-fn __rec_ready(r int, n int, fd int, size int, flags int) bool {
+fn __rec_ready(r, n, fd, size, flags int) bool {
 	if (n == 44 || n == 45) && flags & 64 != 0 { return true }
 	wants := 0
 	if n == 0 || n == 45 || n == 43 || n == 288 { wants = 1 }
@@ -36,7 +36,7 @@ fn __rec_ready(r int, n int, fd int, size int, flags int) bool {
 	return __syscall(7, p, 1, 0, 0, 0, 0) == 1
 }
 
-fn __rec_call(n int, a int, b int, c int, d int, e int, f int) int {
+fn __rec_call(n, a, b, c, d, e, f int) int {
 	r := __rec
 	if r == 0 || __ld(r + __R_OFF) != 0 || __rec_own(n) || (n == 302 && b == 9) { return __syscall(n, a, b, c, d, e, f) }
 	if n == 228 && (a == 0 || a == 1) { return __rec_clock(r, a, b) }
@@ -84,7 +84,7 @@ fn __rec_looks(r int) bool {
 // The clock. A look at a channel without waiting asks it too, so a thread that does so in a loop gives the turn
 // away here. Such a loop would write millions of events: when nothing else is asked between them, the time stands
 // still for a while, up to a millisecond, and only the number of these answers is written.
-fn __rec_clock(r int, a int, b int) int {
+fn __rec_clock(r, a, b int) int {
 	__syscall(228, a, b, 0, 0, 0, 0)
 	now := __ld(b) * 1000000000 + __ld(b + 8)
 	if __ld(r + __R_COUNT) > 1 {
@@ -117,7 +117,7 @@ fn __rec_clock(r int, a int, b int) int {
 }
 
 // Writes down the answer k of call n, and what the system put into the memory of the program.
-fn __rec_answer(r int, n int, k int, a int, b int, c int, d int, e int, f int) {
+fn __rec_answer(r, n, k, a, b, c, d, e, f int) {
 	if !__rec_room(r, 256) {
 		if __ld(r + __R_STOP) != 0 { __st(__stop_word(), 1) }
 		return
@@ -174,7 +174,7 @@ fn __rec_answer(r int, n int, k int, a int, b int, c int, d int, e int, f int) {
 
 // Argument `arg` was the address p of n bytes that the system filled: their number, how many come
 // before the zeros at their end, and those.
-fn __rec_got(r int, arg int, p int, n int) {
+fn __rec_got(r, arg, p, n int) {
 	m := n
 	while m > 0 && __ldb(p + m - 1) == 0 { m -= 1 }
 	if !__rec_room(r, m + 64) { return }
@@ -184,13 +184,13 @@ fn __rec_got(r int, arg int, p int, n int) {
 }
 
 // The same for argument arg with an address and the next one with the address of its size.
-fn __rec_pair(r int, arg int, p int, size int) {
+fn __rec_pair(r, arg, p, size int) {
 	__rec_got(r, arg, p, __ld(size) & 4294967295)
 	__rec_got(r, arg + 1, size, 4)
 }
 
 // Argument arg was the address p of n bytes that the program gave: their number and a checksum.
-fn __rec_given(r int, arg int, p int, n int) {
+fn __rec_given(r, arg, p, n int) {
 	__rec_num(r, arg + 9)
 	__rec_num(r, n)
 	__rec_num(r, __rec_sum(p, n))
@@ -200,7 +200,7 @@ fn __rec_given(r int, arg int, p int, n int) {
 
 // Whether the value of the variable at e, whose name has `at` bytes, may be written: when its name is one of those
 // that hold no secrets, or was given with --keep. A list of secret names would always miss one.
-fn __rec_plain(r int, e int, at int, n int) bool {
+fn __rec_plain(r, e, at, n int) bool {
 	keep := __ld(r + __R_KEEP)
 	if keep != 0 && __ldb(keep) == 42 { return true }
 	while keep != 0 && __ldb(keep) != 0 {

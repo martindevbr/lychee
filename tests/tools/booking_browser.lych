@@ -42,7 +42,7 @@ fn main() ! {
 }
 
 // The form with these values; a field of the browser for days or times takes no typed text.
-fn fill(t Tab, title str, room str, from str, to str) ! {
+fn fill(t Tab, title, room, from, to str) ! {
 	tab_until(t, "document.querySelector('input[type=date]')")?
 	set(t, "input[maxlength='100']", title)?
 	set(t, "select", room)?
@@ -52,11 +52,11 @@ fn fill(t Tab, title str, room str, from str, to str) ! {
 	tab_click(t, "Save")?
 }
 
-fn set(t Tab, selector str, value str) ! {
+fn set(t Tab, selector, value str) ! {
 	tab_js(t, "(() => { const e = document.querySelector(${json_quote(selector)}); e.value = ${json_quote(value)}; for (const n of ['input', 'change']) e.dispatchEvent(new Event(n, {bubbles: true})); })()")?
 }
 
-fn use(b Browser, url str, pics str) ! {
+fn use(b Browser, url, pics str) ! {
 	sleep(300)
 	ann := tab_open(b, url)?
 	tab_size(ann, 375, 760, false)?

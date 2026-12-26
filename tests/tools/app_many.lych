@@ -58,7 +58,7 @@ fn serve(db Db, dir str) {
 
 struct Page { c NetConn  cookie str  token str }
 
-fn ask(method str, path str, cookie str, token str, body str, from int) ![]str {
+fn ask(method, path, cookie, token, body str, from int) ![]str {
 	c := net_connect("127.0.0.1", PORT)?
 	net_write(c, "${method} ${path} HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\nX-Forwarded-For: 8.8.${from / 200}.${from % 200 + 1}\r\nX-CSRF-Token: ${token}\r\nCookie: ${cookie}\r\nContent-Type: application/x-www-form-urlencoded\r\nContent-Length: ${len(body)}\r\n\r\n${body}")?
 	all := ""
@@ -75,7 +75,7 @@ fn ask(method str, path str, cookie str, token str, body str, from int) ![]str {
 	return [split(parts[0], " ")[1], cookie, parts[1]]
 }
 
-fn signed(name str, password str, cookie str, from int) ![]str {
+fn signed(name, password, cookie str, from int) ![]str {
 	me := ask("GET", "/app/me", cookie, "", "", from)?
 	return ask("POST", "/app/login", "${me[1]}; ${cookie}", lines(me[2])[0], "name=${name}&password=${password}", from)?
 }
@@ -87,7 +87,7 @@ fn joined(name str, n int) !Page {
 	return Page{c: open(r[1], "page${n}")?, cookie: r[1], token: lines(r[2])[0]}
 }
 
-fn open(cookie str, client str) !NetConn {
+fn open(cookie, client str) !NetConn {
 	c := net_connect("127.0.0.1", PORT)?
 	net_timeout(c, 20000)?
 	net_write(c, "GET /app/wire HTTP/1.1\r\nHost: localhost\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Key: MDEyMzQ1Njc4OWFiY2RlZg==\r\nSec-WebSocket-Version: 13\r\nCookie: ${cookie}\r\n\r\n")?
@@ -119,7 +119,7 @@ fn hear(c NetConn) !str {
 	return m
 }
 
-fn when_int(c bool, a int, b int) int {
+fn when_int(c bool, a, b int) int {
 	if c { return a }
 	return b
 }
@@ -289,7 +289,7 @@ fn rules(db Db) ! {
 	println("a lost answer, another user, a sign-out: as it should be")
 }
 
-fn joins(from int, to int, step int, out chan Page) {
+fn joins(from, to, step int, out chan Page) {
 	i := from
 	while i < to {
 		send(out, joined("user${i}", i + 10) catch e {
@@ -301,7 +301,7 @@ fn joins(from int, to int, step int, out chan Page) {
 	}
 }
 
-fn many(db Db, count int, changes int) ! {
+fn many(db Db, count, changes int) ! {
 	made := make(chan Page, count)
 	for t in 0..8 { spawn(joins, t, count, 8, made) }
 	out := make(chan Seen, 1000)

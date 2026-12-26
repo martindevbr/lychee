@@ -124,11 +124,11 @@ struct Inst {
 	shift int
 }
 
-fn _bits(w int, hi int, lo int) int {
+fn _bits(w, hi, lo int) int {
 	return (w >> lo) & ((1 << (hi - lo + 1)) - 1)
 }
 
-fn _signed(v int, n int) int {
+fn _signed(v, n int) int {
 	return (v << (64 - n)) >> (64 - n)
 }
 
@@ -139,7 +139,7 @@ fn _sp(r int) int {
 }
 
 // The constant of a logical instruction from its 13 bits: DecodeBitMasks of the manual.
-fn bitmask(n int, immr int, imms int, size int) int {
+fn bitmask(n, immr, imms, size int) int {
 	v := (n << 6) | (imms ^ 63)
 	len_ := 6
 	while len_ > 0 && (v >> len_) & 1 == 0 { len_ -= 1 }

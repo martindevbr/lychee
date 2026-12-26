@@ -1,0 +1,127 @@
+// std/serial on macOS against a pseudo terminal, whose other end plays the device; and the ports of this Mac against
+// what the system lists. tests/serial.lych has the same for Linux.
+import "std/fs"
+import "std/host"
+import "std/serial"
+
+extern "libSystem.B.dylib" "posix_openpt" fn openpt(flags int) i32
+extern "libSystem.B.dylib" "grantpt" fn grantpt(fd int) i32
+extern "libSystem.B.dylib" "unlockpt" fn unlockpt(fd int) i32
+extern "libSystem.B.dylib" "ptsname_r" fn ptsname(fd int, out ptr, n int) i32
+
+struct Device {
+	fd int
+	name str
+}
+
+fn device() Device {
+	// O_RDWR | O_NOCTTY
+	fd := openpt(0x20002)
+	assert fd >= 0 && grantpt(fd) == 0 && unlockpt(fd) == 0
+	b := make([]byte, 128)
+	assert ptsname(fd, b, 128) == 0
+	name := split(str(b), "\0")[0]
+	println(name)
+	return Device{fd: fd, name: name}
+}
+
+fn say(d Device, text str) {
+	b := bytes(text)
+	assert host_call(1, [d.fd, 0, len(b), 0, 0, 0], b, 2) == len(b)
+}
+
+fn hear(d Device, n int) str {
+	b := make([]byte, 4096)
+	out := ""
+	while len(out) < n {
+		k := host_call(0, [d.fd, 0, 4096, 0, 0, 0], b, 2)
+		assert k > 0
+		out += str(b[..k])
+	}
+	return out
+}
+
+fn problem(f fn() !) str {
+	f() catch e { return e }
+	return "nothing"
+}
+
+fn elsewhere(p Serial, done chan str) {
+	send(done, serial_read_line(p) catch e { e })
+	serial_close(p)
+}
+
+test "the ports of this Mac are those in /dev" {
+	mine := map(serial_ports(), p => p.name)
+	for p in serial_ports() { println("${p.name} | ${p.usb} | ${p.text} | ${p.number}") }
+	theirs := map(filter(list_dir("/dev")?, n => starts_with(n, "cu.")), n => "/dev/${n}")
+	sort(mine, (a, b) => a < b)
+	sort(theirs, (a, b) => a < b)
+	assert mine == theirs
+}
+
+test "bytes both ways, and what came before a time limit is kept" {
+	d := device()
+	p := serial_open(d.name, 115200)?
+	println("lines: ${serial_has_lines(p)}")
+	serial_write(p, "AT\r\n")?
+	assert hear(d, 4) == "AT\r\n"
+	say(d, "OK\r\n\x00\xff\n")
+	assert serial_read_line(p)? == "OK"
+	assert serial_read(p, 2)? == "\x00\xff"
+	assert serial_read_some(p)? == "\n"
+	assert !serial_wait(p, 20)?
+	serial_timeout(p, 50)?
+	say(d, "hal")
+	assert problem(() => {
+		serial_read_line(p)?
+	}) == "timed out waiting for ${d.name}"
+	say(d, "f\nrest")
+	assert serial_read_line(p)? == "half"
+	assert serial_wait(p, 1000)?
+	serial_clear(p)?
+	assert !serial_wait(p, 20)?
+	serial_speed(p, 921600)?
+	serial_timeout(p, 5000)?
+	big := repeat("0123456789", 3000)
+	done := make(chan str)
+	t := spawn((d Device, done chan str) => send(done, hear(d, 30000)), d, done)
+	serial_write(p, bytes(big))?
+	assert recv(done, 5000)? == big
+	wait(t)
+	serial_close(p)
+	serial_close(p)
+	assert problem(() => {
+		serial_read(p, 1)?
+	}) == "the port ${d.name} is closed"
+}
+
+test "what was written just before the end still arrives" {
+	d := device()
+	p := serial_open(d.name, 9600)?
+	done := make(chan str)
+	t := spawn((d Device, done chan str) => {
+		sleep(200)
+		send(done, hear(d, 4))
+	}, d, done)
+	serial_write(p, "last")?
+	serial_close(p)
+	assert recv(done, 5000)? == "last"
+	wait(t)
+}
+
+test "a port goes over to another thread, is for one alone, and one that vanishes is an error" {
+	d := device()
+	p := serial_open(d.name[5..], 9600)?
+	say(d, "one\n")
+	done := make(chan str)
+	wait(spawn(elsewhere, p, done))
+	assert recv(done)? == "one"
+	assert problem(() => serial_write(p, "x")?) == "the port ${p.name} is closed"
+	d = device()
+	q := serial_open(d.name, 9600)?
+	host_call(3, [d.fd, 0, 0, 0, 0, 0], [], 0)
+	assert problem(() => {
+		serial_read(q, 1)?
+	}) == "the port ${d.name} is gone: unplugged, or its device started again"
+}

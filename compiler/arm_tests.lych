@@ -295,7 +295,7 @@ test "arithmetic at the edges" {
 	assert at_run_mulh(-9223372036854775807 - 1, 2) == -1 && at_run_mulh(-9223372036854775807 - 1, -9223372036854775807 - 1) == 0x4000000000000000
 }
 
-fn at_run_mulh(x int, y int) int {
+fn at_run_mulh(x, y int) int {
 	a := native.asm()
 	arm64.rrr(a, arm64.AO_SMULH, 2, 0, 1, 0)
 	return at_run(a, [x, y]).x[2]
@@ -363,7 +363,7 @@ test "copy and fill of any length, also over themselves" {
 // Two threads run the code given, each from its label, many times with other turns. Both get the
 // addresses of two words that hold 0 in x0 and x1, and 1 in x2. Returns how often the end was
 // `odd`, a question about the two threads.
-fn at_litmus(weak bool, one fn(native.Asm), two fn(native.Asm), odd fn(arm64_sim.Thread, arm64_sim.Thread) bool) int {
+fn at_litmus(weak bool, one, two fn(native.Asm), odd fn(arm64_sim.Thread, arm64_sim.Thread) bool) int {
 	seen := 0
 	for round in 0..1500 {
 		a := native.asm()
@@ -409,12 +409,12 @@ fn at_put(a native.Asm, r int) {
 	arm64.am_mem(a, arm64.AS_X, 2, r, 0)
 }
 
-fn at_get(a native.Asm, d int, r int) {
+fn at_get(a native.Asm, d, r int) {
 	arm64.am_mem(a, arm64.AL_X, d, r, 0)
 }
 
 // ldar and stlr
-fn at_get_shared(a native.Asm, d int, r int) {
+fn at_get_shared(a native.Asm, d, r int) {
 	arm64.w(a, 0xC8DFFC00 | (r << 5) | d)
 }
 

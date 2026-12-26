@@ -31,7 +31,7 @@ fn unseen(name str) bool {
 	return starts_with(name, "__") && !starts_with(name, "__lambda") && !starts_with(name, "__test_")
 }
 
-fn op_into(all Copies, call ir.Inst, caller str, callee str) Into {
+fn op_into(all Copies, call ir.Inst, caller, callee str) Into {
 	if !all.on { return Into{all: all} }
 	// Between two functions of the runtime there is nothing to show.
 	if unseen(caller) && unseen(callee) { return Into{all: all, own: ir.ir_copy(call.sub)} }
@@ -56,7 +56,7 @@ fn place_in(into Into, v int) int {
 	return ir.place(v) | ((len(into.all.funcs) - 1) << 32)
 }
 
-fn moved(v int, by int) int {
+fn moved(v, by int) int {
 	if ir.is_reg(v) { return v + by }
 	return v
 }
@@ -156,7 +156,7 @@ fn inline_also(f ir.Func, funcs []?ir.Func, inlinable []bool, also []int, copies
 }
 
 // A block of a callee as it stands in the caller, in place of `call` in block b.
-fn inline_block(cb ir.Block, b ir.Block, call ir.Inst, base int, entry int, after int, into Into) ir.Block {
+fn inline_block(cb, b ir.Block, call ir.Inst, base, entry, after int, into Into) ir.Block {
 	insts := []
 	for i in cb.insts {
 		if i.op == ir.IR_RET {

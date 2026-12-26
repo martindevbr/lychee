@@ -44,7 +44,7 @@ fn is_empty(r opt.Range) bool {
 }
 
 // The next wider range to try, so that the search ends.
-fn widen(old opt.Range, lo int, hi int) opt.Range {
+fn widen(old opt.Range, lo, hi int) opt.Range {
 	for r in [opt.Range{lo: 0, hi: 1}, opt.Range{lo: 0, hi: 255}, opt.Range{lo: 0, hi: 65535}, opt.Range{lo: 0, hi: 2147483647}, opt.Range{lo: -2147483648, hi: 2147483647}, opt.Range{lo: 0, hi: 4294967295}, opt.Range{lo: 0, hi: opt.MAX}] {
 		if lo >= r.lo && hi <= r.hi { return r }
 	}
@@ -52,14 +52,14 @@ fn widen(old opt.Range, lo int, hi int) opt.Range {
 }
 
 // The union of two ranges: exact at first, widened when it grows.
-fn rr_join(old opt.Range, new opt.Range) opt.Range {
+fn rr_join(old, new opt.Range) opt.Range {
 	if is_empty(new) { return old }
 	if is_empty(old) { return new }
 	if new.lo >= old.lo && new.hi <= old.hi { return old }
 	return widen(old, min(old.lo, new.lo), max(old.hi, new.hi))
 }
 
-fn same(a opt.Range, b opt.Range) bool {
+fn same(a, b opt.Range) bool {
 	return a.lo == b.lo && a.hi == b.hi
 }
 
@@ -85,7 +85,7 @@ fn known(r Prog, name str) opt.Range {
 	return opt.Range{lo: opt.MIN, hi: opt.MAX}
 }
 
-fn rr_call(r Prog, f RrFunc, i ir.Inst, b int, k int) {
+fn rr_call(r Prog, f RrFunc, i ir.Inst, b, k int) {
 	args := i.args or []
 	if i.x < 0 {
 		if i.d >= 0 { reg(r, f, i.d, f.ranges.full) }
@@ -107,7 +107,7 @@ fn rr_call(r Prog, f RrFunc, i ir.Inst, b int, k int) {
 	if i.y >= 0 { reg(r, f, i.y, r.word) }
 }
 
-fn rr_inst(r Prog, f RrFunc, fn_ ir.Func, i ir.Inst, b int, k int) {
+fn rr_inst(r Prog, f RrFunc, fn_ ir.Func, i ir.Inst, b, k int) {
 	op := i.op
 	if op == ir.IR_CALL {
 		rr_call(r, f, i, b, k)
@@ -143,7 +143,7 @@ fn rr_inst(r Prog, f RrFunc, fn_ ir.Func, i ir.Inst, b int, k int) {
 	}
 }
 
-fn note(r Prog, old opt.Range, new opt.Range) opt.Range {
+fn note(r Prog, old, new opt.Range) opt.Range {
 	j := rr_join(old, new)
 	if !same(old, j) { r.changed = true }
 	return j
@@ -151,7 +151,7 @@ fn note(r Prog, old opt.Range, new opt.Range) opt.Range {
 
 // The ranges of a program. `open` lists the functions that the generator calls with any
 // values, `words` those that machine code calls with words of 32 bits.
-fn program(p back.Prog, open []int, words []int) Prog {
+fn program(p back.Prog, open, words []int) Prog {
 	empty := opt.Range{lo: opt.MAX, hi: opt.MIN}
 	r := Prog{p: p, funcs: [], globals: [], empty: empty, word: opt.Range{lo: 0, hi: 4294967295}}
 	// Globals are 0 at the start.

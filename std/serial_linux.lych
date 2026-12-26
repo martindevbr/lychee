@@ -5,12 +5,12 @@ import "std/fs"
 import "std/host"
 
 // A call on a port with a place in mem.
-fn __port_call(h int, what int, mem []byte) int {
+fn __port_call(h, what int, mem []byte) int {
 	return host_call(16, [h, what, 0, 0, 0, 0], mem, 4)
 }
 
 // A call that takes a number.
-fn __port_do(h int, what int, n int) {
+fn __port_do(h, what, n int) {
 	host_call(16, [h, what, n, 0, 0, 0], [], 0)
 }
 
@@ -61,7 +61,7 @@ fn __port_open(name str) int {
 	return h
 }
 
-fn __port_set(h int, speed int, dtr bool, rts bool) bool {
+fn __port_set(h, speed int, dtr, rts bool) bool {
 	// struct termios2, 44 bytes: four words of flags, 20 bytes, the two speeds.
 	t := make([]byte, 64)
 	if __port_call(h, 0x802C542A, t) != 0 { return false }
@@ -76,7 +76,7 @@ fn __port_set(h int, speed int, dtr bool, rts bool) bool {
 	return __port_call(h, 0x402C542B, t) == 0
 }
 
-fn __port_lines(h int, dtr bool, rts bool) bool {
+fn __port_lines(h int, dtr, rts bool) bool {
 	m := make([]byte, 64)
 	if __port_call(h, 0x5415, m) != 0 { return false }
 	v := mem_get32(m, 0) & (6 ^ -1)

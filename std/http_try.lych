@@ -12,7 +12,7 @@ const __HTTP_LONGEST = 60000
 // What must not happen twice, a POST or PATCH, is sent again only when the connection could not be opened, or after a 429
 // or 503 with Retry-After, with which the server says that it did nothing. With a header Idempotency-Key, by which the
 // server knows a request that it already had, it is repeated like all others.
-fn http_try(tries int, method str, url str, headers map[str]str, body str) !Response {
+fn http_try(tries int, method, url str, headers map[str]str, body str) !Response {
 	method = upper(method)
 	n := 1
 	while true {
@@ -47,7 +47,7 @@ fn __http_passes(e str) bool {
 
 // Waits before the next try: as long as the server asked, in milliseconds, or, with -1, longer each time. The part left to
 // chance keeps programs that were sent away together from coming back together.
-fn __http_pause(n int, asked int) {
+fn __http_pause(n, asked int) {
 	if asked >= 0 {
 		sleep(asked + random(250))
 		return

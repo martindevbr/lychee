@@ -50,12 +50,12 @@ fn _reg(n int) int {
 	return n + 8
 }
 
-fn _dup(a native.Asm, d int, r int) {
+fn _dup(a native.Asm, d, r int) {
 	w(a, 0x4E080C00 | (r << 5) | d)
 }
 
 // r = lane k of v
-fn _lane(a native.Asm, r int, v int, k int) {
+fn _lane(a native.Asm, r, v, k int) {
 	w(a, 0x4E083C00 | (k << 20) | (v << 5) | r)
 }
 
@@ -129,14 +129,14 @@ fn vector(e Emit, i ir.Inst) {
 }
 
 // The home of d gets register r, together with the other result.
-fn _result(e Emit, d int, r int) {
+fn _result(e Emit, d, r int) {
 	if d < 0 { return }
 	l := e.al.loc[d]
 	if l >= 0 && l < AR_FLOAT { move_from(e, l, native.XS_REG, r) } else { fin(e, d, r) }
 }
 
 // Every lane of d = the word v.
-fn _fill(a native.Asm, d int, v int) {
+fn _fill(a native.Asm, d, v int) {
 	if v == 0 {
 		zero(a, d)
 		return
@@ -146,7 +146,7 @@ fn _fill(a native.Asm, d int, v int) {
 }
 
 // d = x where the lanes of v0 are ones, else y.
-fn _choose(a native.Asm, d int, x int, y int) {
+fn _choose(a native.Asm, d, x, y int) {
 	if d == x {
 		aq_v(a, AK_BIF, d, y, 0)
 		return
@@ -155,7 +155,7 @@ fn _choose(a native.Asm, d int, x int, y int) {
 	aq_v(a, AK_BIT, d, x, 0)
 }
 
-fn _access(e Emit, load bool, t int, base int, off int) {
+fn _access(e Emit, load bool, t, base, off int) {
 	a := e.a
 	far := AK_STORE
 	near := AK_STORE_NEAR
@@ -180,7 +180,7 @@ fn _access(e Emit, load bool, t int, base int, off int) {
 	w(a, near | ((off & 511) << 12) | (AR_S1 << 5) | t)
 }
 
-fn _turn(e Emit, o ir.VecOp, ops []ir.VecOp, regs []int, d int, out int) {
+fn _turn(e Emit, o ir.VecOp, ops []ir.VecOp, regs []int, d, out int) {
 	a := e.a
 	op := o.op
 	x := 0
@@ -253,7 +253,7 @@ fn _turn(e Emit, o ir.VecOp, ops []ir.VecOp, regs []int, d int, out int) {
 }
 
 // Puts what the two lanes of v gathered together in the word of the frame at `to`.
-fn _gather(e Emit, op int, v int, to int) {
+fn _gather(e Emit, op, v, to int) {
 	a := e.a
 	_lane(a, AR_S0, v, 0)
 	_lane(a, AR_S1, v, 1)

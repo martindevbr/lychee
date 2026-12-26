@@ -47,7 +47,7 @@ fn sieve(n int) int {
 	return count
 }
 
-fn matmul(a []int, b []int, c []int, n int) int {
+fn matmul(a, b, c []int, n int) int {
 	for i in 0..n {
 		for j in 0..n {
 			t := 0
@@ -96,7 +96,7 @@ fn grid_sum(g [][]int) int {
 	return t
 }
 
-fn blur(g [][]int, out [][]int, w int, h int) int {
+fn blur(g, out [][]int, w, h int) int {
 	for y in 1..h - 1 {
 		for x in 1..w - 1 {
 			out[y][x] = (g[y - 1][x] + g[y + 1][x] + g[y][x - 1] + g[y][x + 1]) / 4
@@ -105,18 +105,18 @@ fn blur(g [][]int, out [][]int, w int, h int) int {
 	return out[1][1]
 }
 
-fn dot(a []float, b []float) float {
+fn dot(a, b []float) float {
 	t := 0.0
 	for i in 0..len(a) { t += a[i] * b[i] }
 	return t
 }
 
-fn add_into(a []int, b []int) int {
+fn add_into(a, b []int) int {
 	for i in 0..min(len(a), len(b)) { a[i] = a[i] + b[i] }
 	return a[1]
 }
 
-fn running(xs []int, out []int) int {
+fn running(xs, out []int) int {
 	t := 0
 	for i, x in xs {
 		t += x
@@ -145,17 +145,17 @@ fn axpy(y []float, a float, x []float) float {
 	return y[7]
 }
 
-fn stencil(u []float, v []float, k float) float {
+fn stencil(u, v []float, k float) float {
 	for i in 1..len(u) - 1 { v[i] = u[i] + k * (u[i - 1] - 2.0 * u[i] + u[i + 1]) }
 	return v[7]
 }
 
-fn lengths(x []float, y []float, out []float) float {
+fn lengths(x, y, out []float) float {
 	for i in 0..len(x) { out[i] = sqrt(x[i] * x[i] + y[i] * y[i]) }
 	return out[7]
 }
 
-fn matmul_rows(a []float, b []float, c []float, n int) float {
+fn matmul_rows(a, b, c []float, n int) float {
 	for i in 0..n * n { c[i] = 0.0 }
 	for i in 0..n {
 		for k in 0..n {

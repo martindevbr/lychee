@@ -105,7 +105,7 @@ fn hex_way(url str) ! {
 	pg_close(db)
 }
 
-fn echo_way(url str, kind str) ! {
+fn echo_way(url, kind str) ! {
 	db := pg_open(url)?
 	for line in lines(read_all()) {
 		value := str(hex_decode(line)?)
@@ -171,7 +171,7 @@ fn twice(n int, url str, limit int) {
 	}
 }
 
-fn storm_way(url str, n int, seconds int) ! {
+fn storm_way(url str, n, seconds int) ! {
 	db := pg_open(url)?
 	pg_timeout(db, 5000)
 	out := make(chan Tally)

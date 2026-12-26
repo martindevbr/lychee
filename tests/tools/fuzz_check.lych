@@ -45,7 +45,7 @@ fn ask(cmd []str, dir str) !Said {
 
 struct Verdict { file str  code int  why str }
 
-fn judge(dir str, name str, tested str, other str) !Verdict {
+fn judge(dir, name, tested, other str) !Verdict {
 	diag := regex_compile("(?m)^.+?:\\d+:\\d+ E\\d{3} .+")?
 	said := ask([tested, "check", name], dir)?
 	v := Verdict{file: name, code: said.code}
@@ -75,7 +75,7 @@ fn judge(dir str, name str, tested str, other str) !Verdict {
 	return v
 }
 
-fn worker(dir str, names []str, tested str, other str, out chan Verdict) ! {
+fn worker(dir str, names []str, tested, other str, out chan Verdict) ! {
 	for name in names {
 		send(out, judge(dir + "/" + name, name + ".lych", tested, other) catch e { Verdict{file: name + ".lych", code: -2, why: e} })
 	}
@@ -96,7 +96,7 @@ fn texts() ![]str {
 	return out
 }
 
-fn fuzz(tested str, other str, files int, seed int, keep_going bool) ! {
+fn fuzz(tested, other str, files, seed int, keep_going bool) ! {
 	s := source(texts()?)?
 	dir := make_temp_dir()?
 	parts := map(upto(4), _ => make([]str, 0))

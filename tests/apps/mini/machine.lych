@@ -184,7 +184,7 @@ fn element(v Val, i int) !?Val {
 	}
 }
 
-fn binary(op int, a Val, b Val) !Val {
+fn binary(op int, a, b Val) !Val {
 	match a {
 		I(x) {
 			match b {
@@ -231,9 +231,9 @@ fn binary(op int, a Val, b Val) !Val {
 	return F(x - y * floor(x / y))
 }
 
-fn wrong(op int, a Val, b Val) !float { fail "cannot compute ${kind(a)} ${BINARY[op]} ${kind(b)}" }
+fn wrong(op int, a, b Val) !float { fail "cannot compute ${kind(a)} ${BINARY[op]} ${kind(b)}" }
 
-fn whole(op int, x int, y int) !Val {
+fn whole(op, x, y int) !Val {
 	if op == 0 { return I(wrapping_add(x, y)) }
 	if op == 1 { return I(wrapping_sub(x, y)) }
 	if op == 2 { return I(wrapping_mul(x, y)) }

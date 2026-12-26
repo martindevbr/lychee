@@ -241,7 +241,7 @@ fn _seen() Seen {
 
 const _KEEP = 4000
 
-fn _wants(s Seen, r interp.Repeat, thread int, k int) bool {
+fn _wants(s Seen, r interp.Repeat, thread, k int) bool {
 	if k < 0 {
 		append(s.ran, -1 - k)
 		if len(s.ran) >= 2 * _KEEP { s.ran = s.ran[_KEEP..] }
@@ -254,7 +254,7 @@ fn _wants(s Seen, r interp.Repeat, thread int, k int) bool {
 	return from > 0 && n >= from
 }
 
-fn _found(s Seen, r interp.Repeat, thread int, k int, text str) {
+fn _found(s Seen, r interp.Repeat, thread, k int, text str) {
 	// The value stands in a list, so that a text has its quotes.
 	if len(text) >= 2 && text[0] == '[' { text = text[1..len(text) - 1] }
 	s.bytes += len(text)
@@ -466,7 +466,7 @@ fn _changes(a Asked) !str {
 }
 
 // Two values without what they have in common at both ends, when that is long.
-fn _differ(old str, new str) str {
+fn _differ(old, new str) str {
 	if len(old) + len(new) <= _WIDE / 2 { return "${old} -> ${new}" }
 	a := 0
 	while a < min(len(old), len(new)) && old[a] == new[a] { a += 1 }
@@ -493,7 +493,7 @@ fn _line_text(a Asked, file str, line int) str {
 }
 
 // `FILE:LINE  text of the line`; the main file goes without its name.
-fn _shown(a Asked, file int, line int) str {
+fn _shown(a Asked, file, line int) str {
 	name := ""
 	if a.names[file] != a.t.files[0].name { name = "${a.names[file]}:" }
 	return "${name}${line}  ${_clip(_line_text(a, a.names[file], line))}"

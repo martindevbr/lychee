@@ -33,7 +33,7 @@ fn perf_none() Perf {
 }
 
 // perf_event_open for this thread on a processor; negative when the system refuses.
-fn _perf_event(kind int, period int, kernel bool, cpu int) int {
+fn _perf_event(kind, period int, kernel bool, cpu int) int {
 	a := make([]byte, 128)
 	mem_put32(a, 0, kind)
 	mem_put32(a, 4, 112)
@@ -81,7 +81,7 @@ fn perf_open() Perf {
 }
 
 // 0, or the error of the system.
-fn _perf_rings(p Perf, kind int, period int, kernel bool) int {
+fn _perf_rings(p Perf, kind, period int, kernel bool) int {
 	p.rings = []
 	p.size = 262144
 	fds := []

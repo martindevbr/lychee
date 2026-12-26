@@ -127,7 +127,7 @@ run(["prog", x], RunOptions{input: s, env: vars, timeout: 5000}) !RunResult    e
 
 `import "shop/stock"`, a directory, is a package: its files share their names without imports, and others write `stock.take(x)`, `stock.Item{...}`. `_names` stay in the package. A few files need no packages.
 
-Packages: `lychee add github.com/user/repo@v1.2.0` pins one in `lychee.mod` and `lychee.lock`; then `import "github.com/user/repo"` loads its `lib.lych`, `"github.com/user/repo/x"` its `x.lych`. `lychee summary github.com/user/repo` prints its public signatures.
+Packages: `lychee add github.com/user/repo@v1.2.0` pins one in `lychee.mod` and `lychee.lock`; then `import "github.com/user/repo"` loads its `lib.lych`, `"github.com/user/repo/x"` its `x.lych`. `lychee summary github.com/user/repo` prints its public signatures. `lychee can` prints what a program and its packages can do; such lines in `lychee.mod` (`allow net api.example.com`) are limits.
 
 ### std/json
 
@@ -139,7 +139,7 @@ Packages: `lychee add github.com/user/repo@v1.2.0` pins one in `lychee.mod` and 
 d := json_decode[Dyn](text)?             // also reply_as[Dyn](r)? of std/ui, json_decode[[]Dyn](text)?
 for r in d.rows { println(r.name, r["some key"]) }
 greet(d.name)   d.age + 1   if d.on { }  // read as what the place needs; int(d.x), str(d.x), float(d.x) say it
-d.size or 10    if v := d.note { }       // a field that may be missing or null; else a missing one stops the program
+d.size or 10    if v := d.note { }       // may be missing or null, before `or` also no number; else that stops the program
 send({"id": 5, "tags": ["a"], "deep": {"on": true}})     // fn send(body Dyn); json_encode(d) gives the text
 ```
 
@@ -281,7 +281,7 @@ struct Note { id int  text str }
 struct Input { text str }
 struct State { next int  notes []Note }
 
-fn reply(conn int, status int, json str) { http_send(conn, status, "application/json", json) }    // sends and closes
+fn reply(conn, status int, json str) { http_send(conn, status, "application/json", json) }        // sends and closes
 
 fn handle(conn int, req Request, s State) {
 	if req.path == "/notes" && req.method == "POST" {
@@ -498,7 +498,7 @@ w.limit = 5000  // ms per call
 
 ### extern
 
-`extern "winsqlite3.dll|libsqlite3.so.0" "sqlite3_libversion" fn version() int`: a function of a C library, for Windows and Linux; parameters `int float f32 ptr` (`ptr` takes a str, a list or an int) and functions `f fn(int, int) int`, results also `i32 bool`. A C pointer that comes back is an int.
+`extern "winsqlite3.dll|libsqlite3.so.0" "sqlite3_libversion" fn version() int`: a function of a C library, for Windows and Linux; parameters `int float f32 ptr` (`ptr` takes a str, a list or an int) and functions `f fn(int, int) int`, results also `i32 bool`. A C pointer that comes back is an int. `extern struct`, `out n u32` and `extern "x.dll" { fn ... }`: `lychee spec full`.
 
 `lychee build --lib fruit.lych` makes `fruit.dll` or, with `--target linux`, `libfruit.so`, with `fruit.h` for C and `fruit_ctypes.py` for Python. It gives every public function of that file; they take and return `int float bool str ?str []byte []int []float`, structs of plain fields and lists of those. `[]int` and `[]float` arguments are the caller's own memory (NumPy), without a copy: what the function changes, the caller sees. After an error, also of a check, C gets 0 and `fruit_error()` the text; Python an exception. `fruit_free(p)` for every address that C got.
 

@@ -108,7 +108,7 @@ fn __show(v int, d str, i int, defs str) str {
 }
 
 // The descriptors of variant t, of an enum whose first ones are at place p.
-fn __desc_variant(defs str, p int, t int) int {
+fn __desc_variant(defs str, p, t int) int {
 	while t > 0 {
 		if defs[p] == '|' {
 			p += 1
@@ -122,7 +122,7 @@ fn __desc_variant(defs str, p int, t int) int {
 
 // ---- equality by content, guided by the same descriptors ----
 
-fn __eq(a int, b int, d str, i int, defs str) bool {
+fn __eq(a, b int, d str, i int, defs str) bool {
 	c := d[i]
 	if c == 'i' || c == 'y' || c == 'b' || c == 'F' { return a == b }
 	if c == 'f' { return __as_float(a) == __as_float(b) }
@@ -196,7 +196,7 @@ fn __eq(a int, b int, d str, i int, defs str) bool {
 	return true
 }
 
-fn __list_has(xs int, v int, d str, defs str) bool {
+fn __list_has(xs, v int, d, defs str) bool {
 	p := __ld(xs + 16)
 	for k in 0..__ld(xs) {
 		if d[1] == 'y' || d[1] == 'b' {
