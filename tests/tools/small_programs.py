@@ -50,7 +50,8 @@ SIZES = [
     # which makes `spawn` a hundred times cheaper, and 0.6 KB for http_error and texts that grow in place.
     # And 0.5 KB on Windows for paths of more than 247 letters, which every program that opens a file takes.
     ("examples/server.lych", {"linux": 146432, "windows": 146432}),
-    ("examples/notes.lych", {"linux": 187000, "windows": 187900}),
+    # 26 December 2026: 4 KB for queries that prepare their condition once and for maps made from the row before.
+    ("examples/notes.lych", {"linux": 191500, "windows": 192000}),
 ]
 
 BORDER = {
