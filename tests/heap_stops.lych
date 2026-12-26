@@ -1,0 +1,103 @@
+// std/heap when `attempt` catches what stops it: every item is in the heap once afterwards.
+import "std/heap"
+
+struct Item { n int  s str }
+
+fn _fresh(n int) Heap[str, Item] {
+	h := Heap[str, Item]{}
+	for i in 0..n { heap_push(h, "key number ${(i * 7919) % 1000 + 1000}", Item{n: i, s: "item number ${i}"}) }
+	return h
+}
+
+// One item is outside of the heap between the two calls.
+fn _deeper(h Heap[str, Item], d int, x int) int {
+	it := heap_pop(h)
+	heap_push(h, "key number ${it.n % 900 + 1000}", it)
+	return _deeper(h, d + 1, x * 3 % 97) % 1000 + x
+}
+
+// Moves the place where the stack ends.
+fn _padded(h Heap[str, Item], k int) int {
+	if k > 0 { return _padded(h, k - 1) + k }
+	return _deeper(h, 0, 1)
+}
+
+test "a stack that ends in a push or a pop" {
+	// In a browser a full stack ends the program.
+	if os_name() == "wasm" { return }
+	for n in [1, 2, 3, 9, 40] {
+		for k in 0..24 {
+			h := _fresh(n)
+			assert (attempt(() => _padded(h, k)) catch e { -1 }) == -1
+			seen := make([]int, n)
+			for it in h.items {
+				assert it.s == "item number ${it.n}"
+				seen[it.n] += 1
+			}
+			assert all(seen, x => x < 2) && sum(seen) >= n - 1 && len(h.keys) == len(h.items)
+			last := ""
+			while heap_len(h) > 0 {
+				key := heap_key(h)
+				assert key >= last && starts_with(key, "key number ")
+				last = key
+				heap_pop(h)
+			}
+		}
+	}
+}
+
+fn _pop_at(h Heap[str, Item], d int) int {
+	if d > 0 { return _pop_at(h, d - 1) * 3 % 97 + 1 }
+	return heap_pop(h).n
+}
+
+fn _push_at(h Heap[str, Item], d int) int {
+	if d > 0 { return _push_at(h, d - 1) * 3 % 97 + 1 }
+	heap_push(h, "key number 0", Item{n: 9, s: "item number 9"})
+	return 0
+}
+
+fn _reaches(d int, push bool) bool {
+	h := _fresh(9)
+	got := -1
+	n := 8
+	if push {
+		n = 10
+		got = attempt(() => _push_at(h, d)) catch e { -1 }
+	} else { got = attempt(() => _pop_at(h, d)) catch e { -1 } }
+	if got == -1 { n = 9 }
+	seen := make([]int, 10)
+	for it in h.items { seen[it.n] += 1 }
+	assert len(h.items) == n && len(h.keys) == n && all(seen, x => x < 2)
+	return got != -1
+}
+
+test "a pop and a push at every depth near the end of the stack" {
+	if os_name() == "wasm" { return }
+	for push in [true, false] {
+		low := 0
+		high := 1000000
+		while high - low > 1 {
+			mid := (low + high) / 2
+			if _reaches(mid, push) { low = mid } else { high = mid }
+		}
+		for d in max(0, low - 2)..low + 12 { _reaches(d, push) }
+	}
+}
+
+test "a heap whose items the program took away" {
+	h := Heap[str, str]{}
+	for i in 0..6 { heap_push(h, "k${i}", "v${i}") }
+	remove(h.items, 5)
+	why := ""
+	attempt(() => heap_pop(h)) catch e {
+		why = e
+		""
+	}
+	assert contains(why, "a heap with fewer items than keys") && h.items == ["v0", "v1", "v2", "v3", "v4"] && len(h.keys) == 6
+	why = ""
+	attempt(() => {
+		heap_push(h, "k", "v")
+	}) catch e { why = e }
+	assert contains(why, "a heap with fewer items than keys")
+}

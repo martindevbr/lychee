@@ -299,7 +299,7 @@ fn program(c Ck, prog Program) CheckOut {
 			append(r.todo, left...)
 			left = []
 		} else if !c.recording && !prog.errors_only && len(c.diags) == 0 && key_functions(c) {
-			for n in ["__key_words", "__key_tag"] { reach(r, r.index[n]) }
+			for n in ["__key_words", "__key_tag", "__key_many", "__key_at", "__key_val"] { reach(r, r.index[n]) }
 		} else {
 			break
 		}
@@ -337,8 +337,14 @@ fn reach_expr(r Reach, e tree.TE) {
 	n := tree.named(e)
 	if n != "" { reach(r, r.index[n] or -1) }
 	if n == "__putr" { reach(r, r.index["__putm"] or -1) }
+	// A loop over a map (lower/walk.lych).
+	if n == "__map_keys" || n == "__key_words" {
+		for name in ["__map_walk", "__map_val_in"] { reach(r, r.index[name] or -1) }
+	}
 	// A join whose first part gets longer (lower/onto.lych).
-	if n == "__concat" || n == "__cat3" || n == "__cat7" { reach(r, r.index["__onto"] or -1) }
+	if n == "__concat" || n == "__cat3" || n == "__cat7" {
+		for name in ["__onto", "__onto1", "__onto_chr"] { reach(r, r.index[name] or -1) }
+	}
 }
 
 // Parses the body of a function of the library that was left unread.

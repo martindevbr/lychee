@@ -284,6 +284,9 @@ fn call(c Ck, name str, args []tree.TE, pos int, fok bool) tree.TE {
 			error(c, pos, "E012", "sort needs a list and a function fn(${elem}, ${elem}) bool, got ${show(c, xs.ty)} and ${show(c, f.ty)}", "write `fn before(a ${elem}, b ${elem}) bool { return a.key < b.key }` and call `sort(list, before)`; for plain lists use sort_ints or sort_strs")
 			return ck_bad(pos)
 		}
+		if !tree.tt_has_err(tt, xs.ty) {
+			if call := sort_key(c, xs, f, pos) { return call }
+		}
 		// A merge sort compiled for this element type and this function.
 		if has(c.gfuncs, "__msort") && tree.tt_is_list(tt, xs.ty) && !tree.tt_has_err(tt, f.ty) && !tree.tt_has_err(tt, xs.ty) {
 			tenv := {}

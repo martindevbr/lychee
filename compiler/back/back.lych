@@ -91,7 +91,15 @@ fn optimize(cx lower.Cx, lowered []?ir.Func, linux bool) Prog {
 
 // What the pass that takes objects apart knows of the program.
 fn shapes(cx lower.Cx, copies bool) opt.Shapes {
-	return opt.Shapes{news: cx.alloc[..], types: lower.type_table(cx), first: lower.FIRST_TID, bits: [], copies: copies}
+	tables := make(map[int][]int)
+	for id, kind in cx.statics.kinds {
+		if kind != lower.LS_LIST { continue }
+		t := cx.statics.tables[cx.statics.nums[id]]
+		words := [int(t.refs)]
+		append(words, t.words...)
+		tables[id] = words
+	}
+	return opt.Shapes{news: cx.alloc[..], types: lower.type_table(cx), first: lower.FIRST_TID, bits: [], copies: copies, tables: tables}
 }
 
 // The compiler is compiled by the compiler that it holds. The package that compares each loop with its form

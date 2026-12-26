@@ -77,7 +77,7 @@ fn lw_stmt(l Lower, s tree.TS) {
 			if len(b) == 0 {
 				lw_cond(l, c, then, end)
 				place(l, then)
-				lw_block(l, a)
+				lw_block(l, key_walk(l, a))
 			} else {
 				els := block_new(l)
 				lw_cond(l, c, then, els)
@@ -161,7 +161,7 @@ fn lw_stmt(l Lower, s tree.TS) {
 			l.depth -= 1
 			place(l, exit)
 		}
-		TsForEach(_, _, e, slots, body) { for_each(l, e, slots, body) }
+		TsForEach(_, _, e, slots, body) { if !map_walk(l, e, slots, body) { for_each(l, e, slots, body) } }
 		TsReturn(r) {
 			if e := r {
 				lw_return(l, e)
