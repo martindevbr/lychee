@@ -450,6 +450,21 @@ fn __order(a int, b int, i int) int {
 	return __ld(a) - __ld(b)
 }
 
+// The first place from i on, a multiple of 8, where one of the texts a and b has another byte; d if there is none before
+// it. b has at least d bytes.
+fn __same_to(a int, b int, i int, d int) int {
+	n := min(__ld(a), d)
+	p := __ld(a + 16)
+	q := __ld(b + 16)
+	while i < n {
+		x := 0
+		if i + 8 <= n { x = __ld(p + i) ^ __ld(q + i) } else { x = __tail(p + i, n - i) ^ __tail(q + i, n - i) }
+		if x != 0 { return i + __first_byte((((x & 9187201950435737471) + 9187201950435737471) | x) & -9187201950435737472) }
+		i += 8
+	}
+	return d
+}
+
 // remove(xs, i) as a statement.
 fn __del8(xs int, i int, where str) {
 	n := __ld(xs)

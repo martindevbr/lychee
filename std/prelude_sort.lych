@@ -100,7 +100,8 @@ fn sort_strs(xs []str) { __sort_texts(__buf(__addr(xs)), 0, len(xs)) }
 // Sorts the n texts at ka by byte order, and moves the n words at pa with them when pa is not 0.
 // Equal texts keep their order. Eight bytes of every text make a word that sorts like them,
 // the words are sorted, and only texts with the same word are looked at again, from the next
-// eight bytes on. So no byte is read more than once or twice, however alike the texts are.
+// eight bytes on, or from where they begin to differ. So no byte is read more than two or three times, however alike
+// the texts are.
 fn __sort_texts(ka int, pa int, n int) {
 	k := 1
 	while k < n && __order(__ld(ka + k * 8 - 8), __ld(ka + k * 8), 0) <= 0 { k += 1 }
@@ -130,17 +131,26 @@ fn __sort_texts(ka int, pa int, n int) {
 			if w != first { same = false }
 			if __ld(t) <= at { ended += 1 }
 		}
-		if ended > 0 {
-			// These differ from the others, and from each other, by zero bytes at the end alone.
-			for i in 0..size { __st(words + i * 8, min(__ld(__ld(ka + (lo + i) * 8)), at + 1)) }
-			__sort_words(words, ka + lo * 8, pa, lo, size)
+		if same && at == 0 && ended == 0 {
 			__rawfree(words)
-			if ended < size { __todo(todo, lo + ended, hi, at) }
+			__todo(todo, lo, hi, 8)
 			continue
 		}
-		if same {
+		if ended > 0 || same {
+			// Up to byte d all are beginnings of one text. Those that end there are in order by their length, and come first.
+			longest := __ld(ka + lo * 8)
+			for i in lo + 1..hi { if __ld(__ld(ka + i * 8)) > __ld(longest) { longest = __ld(ka + i * 8) } }
+			d := __ld(longest)
+			for i in lo..hi { d = __same_to(__ld(ka + i * 8), longest, at, d) }
+			ended = 0
+			for i in 0..size {
+				k := __ld(__ld(ka + (lo + i) * 8))
+				if k <= d { ended += 1 }
+				__st(words + i * 8, min(k, d + 1))
+			}
+			if ended > 0 { __sort_words(words, ka + lo * 8, pa, lo, size) }
 			__rawfree(words)
-			__todo(todo, lo, hi, at + 8)
+			if ended < size { __todo(todo, lo + ended, hi, d & -8) }
 			continue
 		}
 		__sort_words(words, ka + lo * 8, pa, lo, size)

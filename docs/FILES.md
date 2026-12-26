@@ -554,13 +554,13 @@ One line per file, from the first comment of each. [ARCHITECTURE.md](ARCHITECTUR
 | prelude_heap | 450 | Core library: the heap |
 | prelude_keys | 360 | Core library: maps whose keys are structs, enums, bools or bytes, stored as plain words |
 | prelude_large | 220 | Core library: large blocks of the heap, which grow in place |
-| prelude_lists | 560 | Core library: what the compiler calls for lists and texts: make, join, slice, grow, append, remove |
+| prelude_lists | 570 | Core library: what the compiler calls for lists and texts: make, join, slice, grow, append, remove |
 | prelude_longer | 110 | Core library: `out += x` on texts, where the longer text goes into the memory of the old one (compiler/lower/onto.lych) |
 | prelude_maps | 530 | Core library: maps, an insertion-ordered hash table |
 | prelude_order | 100 | Core library: `sort(xs, (a, b) => a.k < b.k)`, which the compiler sees to be a sort by a key (compiler/check/order.lych): the keys side by side are sorted ... |
 | prelude_parallel | 590 | Core library: `parallel for`, a loop whose turns run on all processors at the same time |
 | prelude_show | 230 | Core library: text form and equality of any value, guided by type descriptors |
-| prelude_sort | 590 | Core library: map, filter, fold and sorting |
+| prelude_sort | 600 | Core library: map, filter, fold and sorting |
 | prelude_system | 360 | Core library: arguments, input, time, random numbers, environment and other programs |
 | prelude_text | 530 | Core library: functions over texts, and small ones over numbers and lists |
 | prelude_threads | 470 | Core library: threads, spawn and wait, and the memory that threads share |
