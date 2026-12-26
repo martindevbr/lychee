@@ -60,6 +60,29 @@ test "another thread can end it" {
 	assert time_ms() - t < 5000
 }
 
+fn _code(p int, c chan int) { send(c, wait_proc(p)) }
+
+test "all that wait for a program get its exit code" {
+	c := make(chan int, 3)
+	for _ in 0..15 {
+		p := start([exe_path(), "late", "30"])?
+		ts := []
+		for _ in 0..3 { append(ts, spawn(_code, p, c)) }
+		for t in ts { wait(t) }
+		for _ in 0..3 { assert recv(c)? == 7 }
+		// And who asks later.
+		assert wait_proc(p) == 7
+	}
+	for _ in 0..15 {
+		p := start([exe_path(), "late", "20000"])?
+		t := spawn(_code, p, c)
+		sleep(5)
+		kill(p)
+		wait(t)
+		assert recv(c)? != 0
+	}
+}
+
 // Whether the program that writes to `path` has stopped.
 fn _silent(path str) !bool {
 	for _ in 0..20 {
