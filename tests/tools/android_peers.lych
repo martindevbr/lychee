@@ -89,6 +89,12 @@ fn back() {
 	sleep(2000)
 }
 
+// Opens a link as a browser does.
+fn link(url str) {
+	adb(["shell", "am", "start", "-W", "-a", "android.intent.action.VIEW", "-c", "android.intent.category.BROWSABLE", "-d", url])
+	sleep(3000)
+}
+
 fn asked(t Trial, name str, path str) bool {
 	return contains(read_file(path_join(t.out, "${name}.txt")) or "", "REQUEST ${path}")
 }
@@ -106,6 +112,7 @@ fn before(t Trial, app str, print str) ! {
 	said(t, "wrong 0 another certificate true")
 	said(t, "empty 0 not the SHA-256")
 	check(t, "whom it refuses gets no request", !asked(t, "first", "/secret"), "it got one")
+	said(t, "found true 1")
 	said(t, "far look 200 64")
 	said(t, "far ask 204")
 	said(t, "far wrong 0 another certificate")
@@ -154,6 +161,27 @@ fn before(t Trial, app str, print str) ! {
 	said(t, "kept")
 	tap(t, ["Open"])
 	said(t, "guest kept yes true")
+	back()
+	said(t, "ended 0 ")
+	tap(t, ["My own back"])
+	tap(t, ["Open"])
+	sees(t, "its page once more", "The page of the server")
+	back()
+	said(t, "back 1")
+	said(t, "guest key Escape")
+	sees(t, "the program decides what back does", "The page of the server")
+	back()
+	said(t, "back 2")
+	sees(t, "and ends the page", "Open wrong")
+
+	link("lychee-peers://add/one?x=%C3%BC")
+	said(t, "place [/add/one?x=%C3%BC]")
+	adb(["shell", "input", "keyevent", "HOME"])
+	adb(["shell", "am", "force-stop", ID])
+	adb(["logcat", "-c"])
+	link("lychee-peers://add/two")
+	said(t, "place [/add/two]")
+	tap(t, ["Open"])
 	sees(t, "its page again", "The page of the server")
 }
 
