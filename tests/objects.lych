@@ -1,0 +1,266 @@
+// Objects that never leave their function and live in registers (compiler/opt/objects.lych): each
+// test does with them what could let them out, change them or end them.
+
+struct V {
+	x float
+	y float
+}
+struct Named {
+	name str
+	parts []int
+	n int
+}
+struct Pair {
+	a V
+	b V
+}
+struct Link {
+	n int
+	next ?Link
+}
+struct Both[A, B] {
+	first A
+	second B
+}
+enum Shape {
+	Dot
+	Circle(float)
+	Text(str, int)
+}
+fn sum_of(a V, b V) V { return V{x: a.x + b.x, y: a.y + b.y} }
+fn scale(a V, k float) V { return V{x: a.x * k, y: a.y * k} }
+// A number and a text that the compiler does not know.
+fn num(s str) int { return parse_int(s) or 0 }
+fn text(n int) str { return "text number ${n} which is long enough for a block of its own" }
+
+test "a field changed on one way" {
+	for k in 0..4 {
+		v := V{x: float(num("3")), y: 1.0}
+		if k % 2 == num("1") { v.x = 7.0 } else if k == 2 { v.y = v.x }
+		assert v.x + 10.0 * v.y == [13.0, 17.0, 33.0, 17.0][k]
+	}
+}
+
+test "two names for one object" {
+	v := V{x: float(num("3")), y: 1.0}
+	w := v
+	w.x = 5.0
+	v.y = w.x + 1.0
+	assert v.x == 5.0 && w.y == 6.0
+	u := V{x: 1.0, y: 1.0}
+	if num("1") == 1 { u = v }
+	u.x = 9.0
+	assert v.x == 9.0 && w.x == 9.0
+	v.x = 2.0
+	assert u.x == 2.0
+}
+
+fn turns(n int) []float {
+	out := make([]float, 0)
+	sum := V{x: 0.0, y: 1.0}
+	var before ?V = none
+	for i in 0..n {
+		now := V{x: float(i), y: float(i * i)}
+		if b := before { append(out, b.x + 100.0 * b.y) }
+		sum = sum_of(sum, scale(now, 2.0))
+		before = now
+		if i == 2 { before = none }
+	}
+	append(out, sum.x)
+	append(out, sum.y)
+	return out
+}
+
+test "one alive over a turn, and one written anew in each" {
+	assert turns(num("5")) == [0.0, 101.0, 903.0, 20.0, 61.0]
+	assert turns(0) == [0.0, 1.0]
+	a := V{x: 1.0, y: 2.0}
+	b := V{x: 3.0, y: 4.0}
+	for _ in 0..num("3") {
+		t := a
+		a = b
+		b = t
+	}
+	assert a.x == 3.0 && b.y == 2.0
+}
+
+test "one that leaves" {
+	xs := make([]V, 0)
+	v := V{x: float(num("1")), y: 2.0}
+	append(xs, v)
+	v.x = 4.0
+	assert xs[0].x == 4.0
+	p := Pair{a: v, b: V{x: float(num("8")), y: 0.0}}
+	p.a.y = 5.0
+	assert v.y == 5.0 && p.b.x == 8.0
+	p.b = v
+	p.b.x = 1.0
+	assert p.a.x == 1.0
+	f := () => v.x
+	v.x = 6.0
+	assert f() == 6.0
+	c := make(chan V, 1)
+	send(c, V{x: float(num("2")), y: 3.0})
+	assert (recv(c) or V{x: 0.0, y: 0.0}).y == 3.0
+	m := {"a": V{x: 1.0, y: float(num("7"))}}
+	assert (m["a"] or v).y == 7.0
+}
+
+fn named(k int) !int {
+	a := Named{name: text(k), parts: [k, k + 1], n: k}
+	b := Named{name: "${a.name}!", parts: a.parts, n: a.n + 1}
+	if k == 1 { return len(b.name) }
+	append(b.parts, 9)
+	if k == 2 { fail "two of ${b.name}" }
+	a.name = text(k + 1)
+	b.name = a.name
+	digits := "5"
+	if k == 3 { digits = "x" }
+	n := parse_int(digits)?
+	return n + len(a.parts) + len(b.name) - len(text(k))
+}
+
+test "counted fields end on every way out" {
+	before := live_objects()
+	for k in 0..200 {
+		r := named(k % 5) catch e {
+			assert contains(e, "two of") == (k % 5 == 2)
+			-(k % 5)
+		}
+		assert r == [8, len(text(1)) + 1, -2, -3, 8][k % 5]
+	}
+	assert live_objects() == before
+}
+
+fn area(s Shape) float {
+	match s {
+		Dot { return 0.0 }
+		Circle(r) { return r * r }
+		Text(t, n) { return float(len(t) * n) }
+	}
+}
+
+test "values of an enum that are matched at once" {
+	before := live_objects()
+	total := 0.0
+	for k in 0..30 {
+		s := Dot
+		if k % 3 == 1 { s = Circle(float(k)) }
+		if k % 3 == 2 { s = Text(text(k), k) }
+		total += area(s) + area(Circle(1.0)) + area(Text(text(1), 1))
+	}
+	assert total > 1000.0
+	match Text(text(num("4")), 2) {
+		Text(t, n) { assert t == text(4) && n == 2 }
+		else { assert false }
+	}
+	assert live_objects() == before
+}
+
+fn chain(n int) int {
+	var first ?Link = none
+	for i in 0..n { first = Link{n: i, next: first} }
+	sum := 0
+	at := first
+	while true {
+		l := at or break
+		sum = sum * 10 + l.n
+		at = l.next
+	}
+	return sum
+}
+fn deep(n int, v V) float {
+	if n == 0 { return v.x - v.y }
+	w := V{x: v.x + 1.0, y: v.y * 0.5}
+	return deep(n - 1, w) + w.x
+}
+
+test "one that holds another, and recursion" {
+	assert chain(num("4")) == 3210
+	assert deep(num("3"), V{x: 1.0, y: 8.0}) == 2.0 + 3.0 + 4.0 + 3.0
+	p := Pair{a: V{x: float(num("1")), y: 2.0}, b: V{x: 3.0, y: 4.0}}
+	q := p.a
+	p.a = p.b
+	assert q.x + p.a.x * 10.0 + p.b.y * 100.0 == 431.0
+	n := Both{first: Named{name: text(num("1")), parts: [1], n: 1}, second: text(2)}
+	name := n.first.name
+	n.first = Named{name: "b", parts: [], n: 2}
+	assert name == text(1) && n.first.name == "b" && n.second == text(2)
+}
+
+fn swapped[A, B](p Both[A, B]) Both[B, A] { return Both{first: p.second, second: p.first} }
+
+test "equality, printing and generic code" {
+	v := V{x: float(num("1")), y: 2.0}
+	assert v == V{x: 1.0, y: 2.0} && "${v}" == "${V{x: 1.0, y: 2.0}}"
+	s := swapped(swapped(swapped(Both{first: text(1), second: num("5")})))
+	assert s.first == 5 && s.second == text(1)
+	assert swapped(Both{first: v, second: 1}).second.y == 2.0
+}
+
+fn stops(k int) int {
+	v := Named{name: text(k), parts: [1, 2, 3], n: k}
+	w := Named{name: v.name, parts: v.parts, n: v.n * 2}
+	return w.parts[w.n] + v.n
+}
+
+test "a stop in the middle, and threads" {
+	assert stops(num("1")) == 4
+	r := attempt(() => stops(num("2"))) catch e {
+		assert contains(e, "out of range") || contains(e, "index")
+		-1
+	}
+	assert r == -1
+	xs := [1.0, 2.0, 3.0, 4.0]
+	out := make([]float, 4)
+	parallel for i in 0..len(xs) {
+		v := scale(V{x: xs[i], y: 1.0}, 2.0)
+		out[i] = sum_of(v, v).x
+	}
+	assert out == [4.0, 8.0, 12.0, 16.0]
+}
+
+test "an object of zeros and one with more words" {
+	z := V{x: 0.0, y: -0.0}
+	if num("1") == 1 { z = V{x: -0.0, y: 0.0} }
+	assert "${z.x} ${z.y}" == "${-0.0} ${0.0}"
+}
+
+struct Moving {
+	at Pair2
+	by Pair2
+}
+struct Pair2 {
+	x float
+	y float
+}
+
+fn plus2(a Pair2, b Pair2) Pair2 { return Pair2{x: a.x + b.x, y: a.y + b.y} }
+
+fn moves(ms []Moving, n int) {
+	for _ in 0..n {
+		for m in ms { m.at = plus2(m.at, m.by) }
+	}
+}
+
+test "a new object takes the memory of the old one only when nothing else holds that" {
+	ms := make([]Moving, 0)
+	for i in 0..4 { append(ms, Moving{at: Pair2{x: float(i), y: 0.0}, by: Pair2{x: 1.0, y: 2.0}}) }
+	held := ms[1].at
+	ms[2].at = ms[3].by
+	ms[0].by = ms[0].at
+	before := live_objects()
+	moves(ms, 3)
+	// The three that had two names have one each now, and one new object.
+	assert live_objects() == before + 3
+	assert held.x == 1.0 && held.y == 0.0
+	assert ms[1].at.x == 4.0 && ms[1].at.y == 6.0
+	assert ms[2].at.x == 4.0 && ms[2].at.y == 8.0
+	assert ms[3].by.x == 1.0 && ms[3].by.y == 2.0
+	assert ms[0].by.x == 0.0 && ms[0].at.x == 0.0
+	m := ms[1]
+	m.at = Pair2{x: m.at.y, y: m.at.x}
+	assert m.at.x == 6.0 && m.at.y == 4.0
+	m.at = Pair2{y: m.at.x}
+	assert m.at.x == 0.0 && m.at.y == 6.0
+}
