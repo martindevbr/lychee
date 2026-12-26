@@ -200,7 +200,7 @@ One line per file, from the first comment of each. [ARCHITECTURE.md](ARCHITECTUR
 | load/prepare | 390 | Makes the data that prepared.lych reads, when the compiler compiles itself: library.dat beside this file is empty, and `prepare` puts the data in its place |
 | load/prepared | 240 | The standard library as the compiler holds it beside its source: what a file defines, without reading it, and the checked bodies of most functions ... |
 | load/squeeze | 140 | Makes the source of the standard library shorter inside the compiler, about half, and long again when something reads it, which prepared.lych makes rare |
-| load/std_files | 380 | The standard library inside the compiler: each file of std/ as it is when the compiler is built |
+| load/std_files | 390 | The standard library inside the compiler: each file of std/ as it is when the compiler is built |
 | load/std_names | 30 | The names of the standard files: those that every program starts with, and the modules |
 | load/target | 390 | What the compiler knows about each system it builds for, besides the code generator itself. docs/BACKEND.md, "Adding a target", says what a new one must supply |
 | lower/borrow | 450 | Which references need no count of their own |
@@ -462,7 +462,7 @@ One line per file, from the first comment of each. [ARCHITECTURE.md](ARCHITECTUR
 | host | 190 | What the interpreter of the compiler needs from the machine: words in a list of bytes, and on Linux the calls of the system with buffers in such a list |
 | http | 430 | Minimal blocking HTTP/1.1 server |
 | http_acme | 540 | Part of std/http: certificates asked for and renewed by the server itself, with ACME (RFC 8555) |
-| http_client | 550 | HTTP/1.1 client, loaded by import "std/http" |
+| http_client | 570 | HTTP/1.1 client, loaded by import "std/http" |
 | http_conn | 580 | Part of std/http: one connection of http_serve, from the bytes read to the answer sent |
 | http_dev | 20 | Part of std/http: what is otherwise for a server under `lychee dev`, which here is nothing |
 | http_dev_on | 40 | Part of std/http, for programs that `lychee dev` builds, in the place of std/http_dev: `lychee dev` has the port that the program asks for and passes on ... |
@@ -475,7 +475,7 @@ One line per file, from the first comment of each. [ARCHITECTURE.md](ARCHITECTUR
 | http_serve | 470 | Part of std/http: http_serve, its workers and the event loop |
 | http_stream | 220 | Part of std/http: answers that the client reads piece by piece, and server-sent events |
 | http_tls | 190 | Part of std/http: https for http_serve, and the redirect to it |
-| http_try | 110 | Part of std/http: a request that is sent again after an error that may pass (http_try) |
+| http_try | 80 | Part of std/http: a request that is sent again after an error that may pass (http_try) |
 | http_typed | 50 | Part of std/http: requests as values of a declared type, and errors that carry their status |
 | http_upload | 390 | Part of std/http: large uploads that go to files |
 | http_url | 80 | Part of std/http: the URL of a request, taken apart |
