@@ -51,17 +51,8 @@ fn irt_text(f ir.Func, names []str) str {
 	return check.shown(str(out))
 }
 
-// The functions of a program by their first line, which has the name and the parameters:
-// lowered, or optimized with the homes of the registers.
-fn irt_program(path str, optimize bool) !map[str]str {
-	cx := irt_lower(load.load(path, load.BUILD, "std"))?
-	funcs := lower.program(cx)
-	homes := make([]?back.Alloc, len(funcs))
-	if optimize {
-		p := back.optimize(cx, funcs, false)
-		funcs = p.funcs
-		homes = back.bk_allocate(p)
-	}
+// The functions by their first line, which has the name and the parameters, with their homes.
+fn irt_texts(cx lower.Cx, funcs []?ir.Func, homes []?back.Alloc) map[str]str {
 	got := make(map[str]str)
 	for i, of in funcs {
 		if f := of {
@@ -73,33 +64,34 @@ fn irt_program(path str, optimize bool) !map[str]str {
 	return got
 }
 
-// Compares the programs of tests/ir with the recorded files that end in `ext`.
-fn irt_compare(ext str) ! {
+// Compares functions with the recorded file.
+fn irt_compare(path str, got map[str]str) ! {
+	want := read_file(path)?
+	texts := split(replace("\n${want}", "\r\n", "\n"), "\nfn ")
+	assert len(texts) >= 5
+	for k, rest in texts {
+		if k == 0 { continue }
+		text := trim("fn ${rest}")
+		mine := got[text[..find(text, "\n")]] or "missing"
+		if mine != text { println("${path}\n--- want\n${text}\n--- got\n${mine}") }
+		assert mine == text
+	}
+}
+
+test "the functions of tests/ir are lowered, optimized and get homes as recorded" {
 	cases := 0
 	for name in list_dir("tests/ir")? {
 		if !ends_with(name, ".lych") { continue }
 		cases += 1
-		got := irt_program("tests/ir/${name}", ext == ".opt")?
-		want := read_file("tests/ir/${name[..len(name) - 5]}${ext}")?
-		texts := split(replace("\n${want}", "\r\n", "\n"), "\nfn ")
-		assert len(texts) >= 5
-		for k, rest in texts {
-			if k == 0 { continue }
-			text := trim("fn ${rest}")
-			mine := got[text[..find(text, "\n")]] or "missing"
-			if mine != text { println("${name}\n--- want\n${text}\n--- got\n${mine}") }
-			assert mine == text
-		}
+		path := "tests/ir/${name[..len(name) - 5]}"
+		// Read and checked once, and lowered twice: writing the text changes the numbers in the functions.
+		cx := irt_lower(load.load("${path}.lych", load.BUILD, "std"))?
+		funcs := lower.program(cx)
+		irt_compare("${path}.ir", irt_texts(cx, funcs, make([]?back.Alloc, len(funcs))))?
+		p := back.optimize(cx, lower.program(cx), false)
+		irt_compare("${path}.opt", irt_texts(cx, p.funcs, back.bk_allocate(p)))?
 	}
 	assert cases >= 3
-}
-
-test "the functions of tests/ir lower as recorded" {
-	irt_compare(".ir")?
-}
-
-test "the functions of tests/ir are optimized and get homes as recorded" {
-	irt_compare(".opt")?
 }
 
 fn irt_source(src str) !ir.Func {
