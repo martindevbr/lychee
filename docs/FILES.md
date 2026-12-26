@@ -573,7 +573,7 @@ One line per file, from the first comment of each. [ARCHITECTURE.md](ARCHITECTUR
 | os_macos_calls | 360 | Part of std/os_macos.lych: the system calls that std/os_linux*.lych make, by their numbers there, as functions of libSystem |
 | os_macos_lib | 110 | Libraries made of Lychee, for macOS: threads of the host, faults, the environment |
 | os_macos_net | 300 | Part of std/os_macos.lych: sockets, names of hosts, and waiting for many descriptors with kqueue |
-| os_macos_proc | 490 | Part of std/os_macos.lych: other programs, and what the system knows about them |
+| os_macos_proc | 500 | Part of std/os_macos.lych: other programs, and what the system knows about them |
 | os_macos_profile | 80 | Operating system layer for macOS: the clock of `lychee profile` and its file (std/profile.lych) |
 | os_wasm | 600 | Operating system layer for WebAssembly, over WASI preview 1: the process, memory, clocks and what WebAssembly lacks. std/os_windows.lych and ... |
 | os_wasm_files | 540 | Operating system layer for WebAssembly: files, for std/fs and std/db |
