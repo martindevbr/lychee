@@ -136,3 +136,154 @@ test "nobody who could send" {
 		assert contains(output("fn main() {\n\tch := make(chan int)\n\tafter(5, () => { println(\"x\") })\n\tprintln(str(recv(ch) or 0))\n}\n", "", s3)?, "x\ntrap: every thread is waiting")
 	}
 }
+
+test "the watchdog" {
+	both("fn main() {
+	println(woke_by())
+	watchdog(100)
+	for _ in 0..5 {
+		sleep(60)
+		watchdog_feed()
+	}
+	println(\"fed \${time_ms() / 10}\")
+	if woke_by() == \"watchdog\" {
+		watchdog(0)
+		sleep(500)
+		println(\"off\")
+		return
+	}
+	sleep(98)
+	println(\"almost\")
+	while true { }
+}
+", "", "power\nfed 30\nalmost\nwatchdog\nfed 30\noff\n")?
+}
+
+test "clocks: work takes as long as the clock says, and times stay right" {
+	src := "fn work() int {
+	start := time_us()
+	n := 1
+	for i in 0..20000 { n = (n * 31 + i) & 0xFFFF }
+	if n < 0 { println(\"no\") }
+	return time_us() - start
+}
+
+fn main() {
+	chip_mhz(160)
+	a := work()
+	println(\"\${chip_mhz(80)} \${(work() * 10 + a / 2) / a}\")
+	FAST
+	println(\"\${chip_mhz(160)} \${(work() * 10 + a / 2) / a}\")
+	t := time_ms()
+	sleep(50)
+	println(\"\${time_ms() - t}\")
+}
+"
+	assert output(replace(src, "FAST", ""), "", false)? == "80 20\n160 10\n50\n"
+	fast := "println(\"\${chip_mhz(240)} \${(work() * 10 + a / 2) / a}\")\n\trgb_led(48, 1, 2, 3)"
+	assert output(replace(src, "FAST", fast), "", true)? == "80 20\n240 7\n160 10\n50\n"
+}
+
+test "waits without time run handlers, and a button after lost edges" {
+	both("struct Seen { n int }
+fn main() {
+	seen := Seen{}
+	every(1, () => { seen.n += 1 })
+	c := make(chan int)
+	t := time_ms()
+	while time_ms() - t < 20 { sleep(0) }
+	a := seen.n
+	while time_ms() - t < 40 { recv(c, 0) or 0 }
+	b := seen.n
+	while time_ms() - t < 60 { select(c, 0) }
+	println(a > 15, b - a > 15, seen.n - b > 15)
+}
+", "", "true true true\n")?
+	// 33 edges at pin 4 fill what is kept; the button goes down before the last of them and up after it.
+	levels := []
+	for k in 0..31 { append(levels, "4=${k & 1}@${10 + k}") }
+	append(levels, "9=0@50")
+	append(levels, "9=1@52")
+	append(levels, "9=0@400")
+	append(levels, "9=1@450")
+	both("struct Seen { n int }
+fn main() {
+	seen := Seen{}
+	on_pin(4, \"change\", () => { })
+	on_button(9, () => { seen.n += 1 })
+	while time_ms() < 300 { }
+	sleep(80)
+	println(\"lost \${pins_lost()}, presses \${seen.n}\")
+	sleep(200)
+	println(seen.n)
+}
+", join(levels, " "), "lost 1, presses 0\n1\n")?
+}
+
+test "deep sleep: the program starts anew and knows why" {
+	both("fn main() {
+	why := woke_by()
+	println(\"\${why} \${time_ms()}\")
+	if why == \"power\" { deep_sleep(5000) }
+	if why == \"timer\" { deep_sleep_pin(4, false, 0) }
+	pin_in(4, true)
+	println(pin_get(4))
+}
+", "4=0@7000 4=1@7200", "power 0\ntimer 0\npin 0\nfalse\n")?
+	// the time, when the pin does nothing
+	both("fn main() {
+	println(woke_by())
+	if woke_by() == \"power\" { deep_sleep_pin(5, true, 300) }
+}
+", "5=1@900", "power\ntimer\n")?
+}
+
+test "light sleep goes on, and times are right after it" {
+	both("fn main() {
+	n := [0]
+	every(400, () => { n[0] += 1 })
+	watchdog(200)
+	light_sleep(1000)
+	println((time_ms() + 5) / 10, n[0])
+	sleep(1)
+	println(n[0])
+	sleep(150)
+	watchdog_feed()
+	println((time_ms() + 5) / 10, woke_by())
+}
+", "", "100 0\n1\n115 power\n")?
+}
+
+test "light sleep: long ones, after a deep one, and the watchdog goes on" {
+	both("fn main() {
+	if woke_by() == \"power\" { deep_sleep(1000) }
+	if woke_by() == \"watchdog\" {
+		println(\"bite\")
+		return
+	}
+	for m in [35, 100000] {
+		t := time_ms()
+		light_sleep(m * 60000)
+		println(\"\${m} \${abs(time_ms() - t - m * 60000) <= 5 + m / 1000}\")
+	}
+	watchdog(100)
+	attempt(() => {
+		light_sleep(10000000001)
+		return 0
+	}) catch e { println(e) }
+	watchdog_feed()
+	light_sleep(50)
+	sleep(500)
+	println(\"no bite\")
+}
+", "", "35 true\n100000 true\ntrap: a sleep of more than 10000000000 milliseconds at std/chip\nbite\n")?
+}
+
+test "240 MHz with a heap over the memory of the boot code" {
+	assert output("fn main() {
+	keep := []
+	for _ in 0..28 { append(keep, make([]byte, 10000, byte(7))) }
+	println(len(keep), chip_mhz(240), chip_mhz(160))
+}
+", "", true)? == "28 240 160\n"
+}

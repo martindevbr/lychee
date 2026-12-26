@@ -14,14 +14,15 @@ One line per file, from the first comment of each. [ARCHITECTURE.md](ARCHITECTUR
 | android/sign | 160 | The signature of an app, APK Signature Scheme v2 (Android 7) and v3 (Android 9), and the key for it |
 | android/table | 300 | The two binary forms that Android keeps its descriptions in: a table of texts, AndroidManifest.xml, and resources.arsc, which gives other values at night or ... |
 | android_tests | 180 | Tests of the apps for Android that the compiler writes, by reading them again without Android. lychee test compiler/android_tests.lych ... |
-| arm64/arm64 | 320 | Intermediate form to ARM64 machine code, for Linux |
+| arm64/arm64 | 330 | Intermediate form to ARM64 machine code, for Linux |
 | arm64/asm | 420 | Encoding of ARM64 (AArch64) instructions, 4 bytes each, and the registers of that processor for the allocator |
 | arm64/chacha | 180 | ARM64 machine code for ChaCha20 with vectors, and for Poly1305 with numbers of 64 bits |
-| arm64/clib | 300 | C libraries on ARM64: calls of C functions, the ways in for callbacks, and the start of a program that has the C library |
+| arm64/clib | 310 | C libraries on ARM64: calls of C functions, the ways in for callbacks, and the start of a program that has the C library |
 | arm64/crypto | 440 | ARM64 machine code for std/crypto and std/hash with the instructions for AES, for products of polynomials and for SHA-256 |
 | arm64/emit | 320 | The state of the ARM64 emitter of a function, and where its values are: registers, stack slots, memory |
 | arm64/func | 290 | An ARM64 function as a whole: its frame, the code out of line, calls |
 | arm64/inst | 470 | Instructions of the intermediate form as ARM64 instructions |
+| arm64/lib | 180 | The ways into a library made of Lychee (`lychee build --lib`) on ARM64, as compiler/x64/lib.lych has them |
 | arm64/numbers | 320 | ARM64 machine code for the long numbers of std/crypto: products and sums modulo a prime or an RSA modulus |
 | arm64/stubs | 240 | ARM64 machine code of the primitives that Lychee cannot express, on Linux |
 | arm64/sys | 90 | Linux system calls for ARM64: std/os_linux*.lych name them by their numbers on x86-64, and here those become the ones of ARM64 |
@@ -100,10 +101,12 @@ One line per file, from the first comment of each. [ARCHITECTURE.md](ARCHITECTUR
 | check/wire_kept | 200 | The types of an interface of std/wire as a text, and the versions of it that were released: a file beside the source, `files.wire` for files.lych, which ... |
 | check_cases | 1020 | Erroneous programs for check_tests.lych, each checked as t.lych, and the standard modules checked as user files |
 | check_tests | 330 | Tests of the type checker written in Lychee |
-| chip_sim/riscv | 490 | A simulator of the ESP32-C3 for tests: its processor (RV32IMC), its memories, and the few devices that std/os_chip.lych and std/chip.lych use |
+| chip_sim/riscv | 530 | A simulator of the ESP32-C3 for tests: its processor (RV32IMC), its memories, and the few devices that std/os_chip.lych and std/chip.lych use |
 | chip_sim/riscv_bus | 120 | What hangs on the pins of the simulated chips, for tests of std/chip: a device with 256 registers on I2C (pins 8 and 9, address 0x50), and an SPI bus that ... |
 | chip_sim/riscv_decode | 220 | Decodes instructions of RV32IMC, for the simulator |
-| chip_sim/xtensa | 370 | A simulator of the ESP32-S3 for tests without a board: one processor (the instructions of xtensa_decode.lych), its memories, and the devices of riscv.lych |
+| chip_sim/riscv_start | 80 | The time of the simulated chip, its watchdogs, and how it starts anew |
+| chip_sim/sleep | 130 | Sleep on both simulated chips: the clock that goes on, deep sleep with what wakes from it, light sleep |
+| chip_sim/xtensa | 410 | A simulator of the ESP32-S3 for tests without a board: one processor (the instructions of xtensa_decode.lych), its memories, and the devices of riscv.lych |
 | chip_sim/xtensa_decode | 300 | Decodes instructions of Xtensa LX7, for the simulator |
 | chip_stack_tests | 90 | How much stack the heap of a chip asks for before it changes anything (std/os_chip_heap.lych) was measured, and a change of the compiler can make its ... |
 | commands/android | 100 | `build --target android`: the page of a program as an app for a phone, signed with the key of its maker |
@@ -115,7 +118,8 @@ One line per file, from the first comment of each. [ARCHITECTURE.md](ARCHITECTUR
 | commands/externs | 40 | Which functions of C libraries a program may call on the system it is built for |
 | commands/flash | 260 | `lychee flash`: builds a program for a chip and writes it into the one on a serial port; `build` and `run` for chips |
 | commands/fmt | 200 | `fmt`: files in the canonical layout, in place, and `fmt --check` for CI |
-| commands/library | 250 | `lychee build --lib`: a .dll or .so, with a header for C and a module for Python beside it |
+| commands/library | 170 | `lychee build --lib`: a .dll or .so, with a header for C and a module for Python beside it |
+| commands/library_python | 210 | The module for Python that `lychee build --lib` writes beside a library: ctypes, and nothing to install |
 | commands/monitor | 110 | `lychee monitor`: shows what the program on a chip prints, sends it the lines that are typed, and says how it ended |
 | commands/new | 80 | `new <template> <dir>`: writes a working project from a template inside the compiler |
 | commands/profile | 100 | `lychee profile`: builds a program, runs it and says in which lines its time goes, or with --memory which lines make its objects |
@@ -138,7 +142,7 @@ One line per file, from the first comment of each. [ARCHITECTURE.md](ARCHITECTUR
 | dev/files | 80 | The site of a program with std/ui that has no server of its own: the files beside it |
 | dev/front | 300 | The front of `lychee dev`: it has the ports that the program asks for, for as long as `lychee dev` runs, and passes each request on to the program, which ... |
 | dev/watch | 100 | What `lychee dev` watches: the files of the program, and below its directory those that a page is made of |
-| events_tests | 140 | Handlers for pins and times on the simulated chips: on_pin, on_button, every, after (std/chip.lych), and the machine code of their interrupt ... |
+| events_tests | 290 | Handlers for pins and times on the simulated chips: on_pin, on_button, every, after (std/chip.lych), and the machine code of their interrupt ... |
 | flash/false_chip | 240 | A false chip for tests: the boot code of an ESP32 as far as `lychee flash` uses it, with a flash memory, the lines of a board, a clock that only it moves ... |
 | flash/ports | 40 | Which of the serial ports of this machine has a chip behind it |
 | flash/rom | 270 | The boot code in the ROM of the ESP32 chips, over a serial port: into it, who the chip is, its registers |
@@ -148,8 +152,8 @@ One line per file, from the first comment of each. [ARCHITECTURE.md](ARCHITECTUR
 | hardware/boards | 70 | What a chip and the boards with it have: which pins there are and what holds them |
 | hardware/deaf | 80 | Loops that never wait, in a program with handlers for pins and times |
 | hardware/hardware | 260 | What a program for a chip does with pins, buses and memory, held against what the chip and its board have. docs/EMBEDDED.md, "What the compiler checks" |
-| hardware/uses | 550 | What a program does with the hardware, found by following its calls from main with the constants that it passes on |
-| hardware_tests | 120 | Tests of what the compiler says about pins, buses and memory of a chip (compiler/hardware). lychee test compiler/hardware_tests.lych |
+| hardware/uses | 560 | What a program does with the hardware, found by following its calls from main with the constants that it passes on |
+| hardware_tests | 130 | Tests of what the compiler says about pins, buses and memory of a chip (compiler/hardware). lychee test compiler/hardware_tests.lych |
 | interp/call | 380 | Part of interp: calls, the functions that the interpreter answers itself, runtime errors and stack traces |
 | interp/check | 290 | Part of interp: the allocator of the checking mode, and how a program that it caught ends |
 | interp/code | 290 | Part of interp: the optimized form of a function as words that are quick to run |
@@ -168,15 +172,15 @@ One line per file, from the first comment of each. [ARCHITECTURE.md](ARCHITECTUR
 | ir_tests | 500 | Tests of the back end written in Lychee, from the lowering to the executable files |
 | layers_tests | 40 | Tests that the packages of the compiler are layers: each uses only those before it in the list. lychee test compiler/layers_tests.lych The language allows ... |
 | load/dir | 200 | Directories as packages (docs/PACKAGES.md): which files belong to one, how it is loaded, and when a file given alone is read again with the files beside it |
-| load/library | 150 | The functions that a library made by `lychee build --lib` gives to programs in other languages |
+| load/library | 320 | The functions that a library made by `lychee build --lib` gives to programs in other languages |
 | load/load | 580 | The loader: it reads the main file, the prelude, the operating system layer and every import, and combines them into one program with the generated entry ... |
 | load/names | 330 | The names each file sees: private names, clashes, `import as` |
 | load/parse | 60 | Part of load: the parse of each file, which one command or the language server keeps for the next program |
 | load/pkg | 570 | Packages: libraries kept in git repositories |
 | load/pkg_hash | 30 | The SHA-256 of the files of a package, which lychee.lock pins |
-| load/std_files | 330 | The standard library inside the compiler: each file of std/ as it is when the compiler is built |
+| load/std_files | 340 | The standard library inside the compiler: each file of std/ as it is when the compiler is built |
 | load/std_names | 20 | The names of the standard files: those that every program starts with, and the modules |
-| load/target | 310 | What the compiler knows about each system it builds for, besides the code generator itself. docs/BACKEND.md, "Adding a target", says what a new one must supply |
+| load/target | 320 | What the compiler knows about each system it builds for, besides the code generator itself. docs/BACKEND.md, "Adding a target", says what a new one must supply |
 | lower/borrow | 430 | Which references need no count of their own |
 | lower/call | 370 | Lowers calls and intrinsics |
 | lower/cycles | 550 | Which types of a program can form cycles of references, so that only these pay for finding them |
@@ -261,10 +265,10 @@ One line per file, from the first comment of each. [ARCHITECTURE.md](ARCHITECTUR
 | riscv/flow | 220 | Which values of a RISC-V function are needed later, and what can go away because of it |
 | riscv/lir | 200 | Instructions of RISC-V (RV32IM) before registers are chosen: a flat list per function, on values of 32 bits |
 | riscv/range | 230 | Which values fit in 32 bits: ranges of every register, through the whole program, for chips of 32 bits |
-| riscv/riscv | 450 | RISC-V (RV32IMC) for chips without an operating system: from the lowered program to the image for the flash memory |
+| riscv/riscv | 460 | RISC-V (RV32IMC) for chips without an operating system: from the lowered program to the image for the flash memory |
 | riscv/select | 490 | From the optimized form to RISC-V instructions on halves of 32 bits: operands, control flow, memory and calls |
 | riscv/stubs | 420 | Machine code for a RISC-V chip that is not a function of the program: start, exceptions, and the primitives of std/os_chip*.lych |
-| riscv/trace | 50 | The table for stack traces on a chip, which std/os_chip_trap.lych reads and describes |
+| riscv/trace | 60 | The table for stack traces on a chip, which std/os_chip_trap.lych reads and describes |
 | rv_tests | 490 | Tests of the RISC-V back end for chips, and of its simulator |
 | server/doc | 170 | `doc`: public names with the comments above them, as text: of a file, a package or a module, or of single functions of the library, wherever they are |
 | server/json | 60 | Reading and building the JSON messages of `mcp` and `lsp` |
@@ -356,7 +360,8 @@ One line per file, from the first comment of each. [ARCHITECTURE.md](ARCHITECTUR
 | bus_linux | 110 | The wires of std/bus on Linux: the devices /dev/i2c-* and /dev/spidev*, by calls of the system |
 | bus_none | 30 | The wires of std/bus where a system has none for programs: Windows and WebAssembly |
 | bus_tape | 190 | Recordings of std/bus: what went over a bus as lines of text, and the same lines in the place of the device |
-| chip | 390 | The pins and device registers of a microcontroller, for programs built with --target esp32c3 or esp32s3 |
+| chip | 410 | The pins and device registers of a microcontroller, for programs built with --target esp32c3 or esp32s3 |
+| chip_sleep | 190 | Part of std/chip: the watchdog, sleep, and why the program started |
 | complex | 10 | The complex number that std/linalg and std/solve return |
 | compress | 150 | Compressed data: gzip, zlib and bare deflate, whole or in pieces |
 | compress_deflate | 540 | Part of std/compress: packing into deflate (RFC 1951), whole or in pieces |
@@ -463,16 +468,16 @@ One line per file, from the first comment of each. [ARCHITECTURE.md](ARCHITECTUR
 | oauth | 230 | Sign in with others: any OpenID Connect provider (Google, Microsoft, Keycloak, Auth0 ...), GitHub, and passkeys |
 | oauth_fetch | 250 | Part of std/oauth: what is asked of the provider: its addresses, its keys, tokens |
 | oauth_token | 210 | Part of std/oauth: ID tokens (OpenID Connect Core 3.1.3.7, RFC 7515 to 7519) and the keys that sign them |
-| os_chip | 350 | System layer for a chip without an operating system: what the ESP32-C3 and the ESP32-S3 share |
-| os_chip_c3 | 100 | The ESP32-C3: its serial ports, pins and exceptions, for os_chip.lych and std/chip |
+| os_chip | 360 | System layer for a chip without an operating system: what the ESP32-C3 and the ESP32-S3 share |
+| os_chip_c3 | 170 | The ESP32-C3: its serial ports, pins and exceptions, for os_chip.lych and std/chip |
 | os_chip_float | 320 | Floats of 64 bits without hardware (IEEE 754, to the nearest, ties to even), with the results of x86-64 |
 | os_chip_heap | 470 | The heap of a chip: a fixed piece of memory, blocks in steps of 16 bytes, neighbours joined when it is full |
 | os_chip_lacks | 80 | What a chip without an operating system does not have, for std modules that name it: files and sockets |
 | os_chip_math | 170 | Arithmetic that a 32-bit chip lacks: division of 64-bit numbers and checked products |
-| os_chip_s3 | 160 | The ESP32-S3: its serial ports, pins and exceptions, for os_chip.lych and std/chip |
+| os_chip_s3 | 280 | The ESP32-S3: its serial ports, pins and exceptions, for os_chip.lych and std/chip |
 | os_chip_text | 150 | Text functions of the prelude for a chip of 32 bits, which reads words only at multiples of four |
 | os_chip_trap | 200 | The report of errors on a chip: the message, the line and the calls, sent to the serial port |
-| os_lib | 270 | Libraries made of Lychee (`lychee build --lib`): what stands between the program that loads one and its functions |
+| os_lib | 380 | Libraries made of Lychee (`lychee build --lib`): what stands between the program that loads one and its functions |
 | os_linux | 500 | Operating system layer for Linux x86-64 |
 | os_linux_arm64 | 190 | Operating system layer for Linux on ARM64: what differs from x86-64 |
 | os_linux_clib | 310 | Programs for Linux that call C libraries: the loader is found, the libraries are opened, threads are made as C makes them |

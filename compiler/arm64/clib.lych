@@ -93,6 +93,13 @@ fn ac_c_call(g native.Gen, f tree.TFunc, slot int) native.Asm {
 	frame := (came + 8 * min(n, 8) + 8 + 15) & -16
 	// The first store reaches the lowest word, with the stack pointer and x30 still as they came: a stack that is full
 	// shows there.
+	if g.p.cx.library != none {
+		// Page after page, as compiler/x64/clib.lych does it: a stack that is full in C is the end of the host.
+		for k in 1..5 {
+			rri(a, AO_SUB, AR_S0, AR_SP, 4096 * k)
+			am_mem(a, AS_X, AR_ZR, AR_S0, 0)
+		}
+	}
 	rri(a, AO_SUB, AR_S0, AR_SP, frame)
 	am_mem(a, AS_X, AR_ZR, AR_S0, 0)
 	mov_sp(a, AR_SP, AR_S0)
@@ -129,6 +136,10 @@ fn am_ways(g native.Gen) {
 	for k, f in g.ways_to {
 		ac_begin(g)
 		g.fn_off[g.ways_at + k] = len(g.out.code)
+		if g.p.cx.library != none {
+			native.xm_append(g, al_way(g, f, g.ways_f32[k]))
+			continue
+		}
 		a := ac_way(g, f, g.ways_f32[k])
 		ok := resolve(a)
 		assert ok

@@ -32,9 +32,9 @@ const CLUSTER = 200000
 
 // What the chip needs before the program runs: its watchdogs would restart it, and the boot
 // code leaves the processor at 40 MHz.
-fn board() [][]int {
+fn board(p back.Prog) [][]int {
 	unlock := 0x50D83AA1
-	return [
+	out := [
 		// the watchdog of the clock that runs in sleep, and the one that watches it
 		[0x600080B0, unlock],
 		[0x60008098, 0],
@@ -54,6 +54,11 @@ fn board() [][]int {
 		[0x600C0010, 3, 1],
 		[0x600C0060, 0xFFF, 1 << 10],
 	]
+	// The pin that woke the chip goes back from the part that stays awake.
+	if riscv.used(p, "__wake_pin") {
+		for n in 0..22 { append(out, [0x60008484 + 4 * n, 1 << 19, 0]) }
+	}
+	return out
 }
 
 fn functions(p back.Prog, h riscv.Host, out []riscv.Code, at []int, listing []str, want bool) {
@@ -215,7 +220,7 @@ fn generate(p back.Prog, args []str, want bool, ram bool) riscv.Image {
 	first := len(codes)
 	types_place := -1
 	if types_at >= 0 { types_place = riscv.rv_global(g, -1) }
-	append(codes, xs_emit(h, "__start", xs_start(board(), cx.index["__entry"], cx.index["__stop_chip"], types_place)))
+	append(codes, xs_emit(h, "__start", xs_start(board(p), cx.index["__entry"], cx.index["__stop_chip"], types_place)))
 	append(codes, xs_emit(h, "__retain", riscv.unless(riscv.kept(p, "__free"), retain())))
 	append(codes, xs_emit(h, "__release", riscv.unless(riscv.kept(p, "__free"), release(cx.index["__free"]))))
 	vector := len(codes)

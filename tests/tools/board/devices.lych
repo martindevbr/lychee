@@ -1,0 +1,357 @@
+// What only a real ESP32-S3 can say about interrupts, clocks, the watchdog and sleep (std/chip). It prints ok or FAIL for each
+// line, then the whole list again every three seconds, also for a serial port that was away while the chip slept.
+//   lychee build --target esp32s3 tests/tools/board/devices.lych -o devices.bin      then onto the board from address 0
+// No wires and no buttons are needed. It uses pins 1, 2 and 41, which are free or without harm on a Cardputer ADV and on
+// a DevKitC-1, shows a green light at 21 and 48, and asks the keyboard of the Cardputer ADV over I2C at 8 and 9. It never
+// touches the pins of the SD card (12, 14, 39, 40).
+// In the simulator lines 3, 5, 6, 9 and 12 say FAIL: it has no edges above pin 31, no PWM and no time for SPI.
+// If the board no longer answers: docs/EMBEDDED.md, "A board that no longer answers".
+// One line needs a hand: when it says so, pin 1 touches GND within 15 seconds. Without that it says "not tried".
+
+import "std/bus"
+import "std/chip"
+
+// Four registers that keep their value through sleep and the watchdog: which step is next, what was tried, what
+// was right, and the slow clock before a sleep.
+const STEP = 0x60008050
+const TRIED = 0x60008054
+const RIGHT = 0x60008058
+const SLOW = 0x6000805C
+const MARK = 0x1C7E0000
+
+const NAMES = [
+	"an output reports its own edges",
+	"pulses as short as the program can make them",
+	"edges at pin 41, above 31",
+	"the two timers go in step",
+	"PWM makes 2000 edges a second",
+	"a computation of 0.5 s under these interrupts is right, and every edge is counted",
+	"edges of two pins at the same time: none of the slower pin is missing",
+	"I2C under interrupts reads the same 200 times (Cardputer ADV)",
+	"SPI under interrupts takes the time it should",
+	"rgb_led under interrupts, and the light is green (look)",
+	"80, 160 and 240 MHz take the time they should",
+	"edges are counted at 240 MHz too",
+	"light_sleep(500): both clocks say 500 ms, and work goes on as fast",
+	"the watchdog starts the program anew, and woke_by() knows",
+	"deep_sleep(2000) lasts 2 seconds, and woke_by() says timer",
+	"deep_sleep_pin: pin 1 at GND wakes, and woke_by() says pin",
+	"light_sleep(500) after a deep sleep comes back, with the watchdog still on",
+]
+
+struct Count { a int  b int  c int }
+
+fn report(k int, good bool, more str) {
+	reg_write(TRIED, reg_read(TRIED) | (1 << k))
+	if good { reg_write(RIGHT, reg_read(RIGHT) | (1 << k)) }
+	println("${word(k)} ${k + 1}. ${NAMES[k]}: ${more}")
+}
+
+fn word(k int) str {
+	if (reg_read(TRIED) >> k) & 1 == 0 { return "not tried" }
+	if (reg_read(RIGHT) >> k) & 1 == 1 { return "ok  " }
+	return "FAIL"
+}
+
+fn slow_clock() int {
+	reg_write(0x6000800C, 1 << 31)
+	return reg_read(0x60008010)
+}
+
+fn step(n int) {
+	reg_write(SLOW, slow_clock())
+	reg_write(STEP, MARK | n)
+	println("... next step ${n}")
+	sleep(50)
+}
+
+// Microseconds for a fixed piece of work.
+fn work() int {
+	start := time_us()
+	n := 1
+	for i in 0..100000 { n = (n * 31 + i) & 0xFFFF }
+	if n < 0 { println(n) }
+	return time_us() - start
+}
+
+// Floats, texts and a map: any register or flag that an interrupt changes shows here.
+fn compute() str {
+	m := make(map[str]int)
+	x := 1.0
+	for i in 0..400 {
+		x = x * 1.01 + 1.0 / float(i + 3)
+		k := "k${i * 7919 % 97}"
+		m[k] = (m[k] or 0) + i
+	}
+	sum := 0
+	for k, v in m { sum = (sum * 31 + v * len(k)) & 0xFFFFFFFF }
+	return "${x} ${sum}"
+}
+
+// A square wave of 1 kHz at pin 2, made by the PWM of the chip without the processor.
+fn wave(on bool) {
+	pin_out(2)
+	reg_write(0x600C0018, reg_read(0x600C0018) | (1 << 11))
+	reg_write(0x600C0020, reg_read(0x600C0020) & 0xFFFFF7FF)
+	if !on {
+		reg_write(0x60019000, 0)
+		return
+	}
+	reg_write(0x600190D0, 1 << 31 | 3)
+	// 10 bits, 40 MHz / 39.0625
+	reg_write(0x600190A0, 10000 << 4 | 10)
+	reg_write(0x600190A0, 1 << 25 | 10000 << 4 | 10)
+	reg_write(0x60019004, 0)
+	reg_write(0x60019008, 512 << 4)
+	reg_write(0x6001900C, 1 << 31 | 1 << 30)
+	reg_write(0x60019000, 1 << 4 | 1 << 2)
+	// The pin takes the signal 73 of the PWM.
+	reg_write(0x60004554 + 2 * 4, 73)
+	sleep(5)
+}
+
+fn near(a int, b int, part int) bool { return abs(a - b) <= b * part / 100 }
+
+fn edges() {
+	c := Count{}
+	pin_out(1)
+	pin_set(1, false)
+	on_pin(1, "change", () => { c.a += 1 })
+	for i in 0..10 {
+		pin_set(1, i & 1 == 0)
+		sleep(2)
+	}
+	report(0, c.a == 10, "${c.a} of 10")
+	off_pin(1)
+	c.a = 0
+	c.b = 0
+	on_pin(1, "rising", () => { c.a += 1 })
+	on_pin(1, "falling", () => { c.b += 1 })
+	times := []
+	for _ in 0..20 {
+		start := time_us()
+		pin_set(1, true)
+		pin_set(1, false)
+		append(times, time_us() - start)
+		sleep(1)
+	}
+	// The first has its code still in the flash memory, not in the cache.
+	report(1, c.a == 20 && c.b == 20, "rising ${c.a}, falling ${c.b} of 20; the first with its interrupts ${times[0]} us, the last ${times[19]} us")
+	off_pin(1)
+	pin_out(41)
+	pin_set(41, false)
+	on_pin(41, "rising", () => { c.c += 1 })
+	for _ in 0..10 {
+		pin_set(41, true)
+		sleep(1)
+		pin_set(41, false)
+		sleep(1)
+	}
+	report(2, c.c == 10, "${c.c} of 10")
+	off_pin(41)
+	most := 0
+	for _ in 0..20 {
+		reg_write(0x60023004, 1 << 30)
+		reg_write(0x60023008, 1 << 30)
+		time_us()
+		most = max(most, abs(reg_read(0x6002304C) - reg_read(0x60023044)))
+		sleep(7)
+	}
+	report(3, most < 1600, "at most ${most} ticks of 1/16 us apart")
+}
+
+fn storm() {
+	c := Count{}
+	want := compute()
+	wave(true)
+	seen := 0
+	last := pin_get(2)
+	end := time_us() + 100000
+	while time_us() < end {
+		now := pin_get(2)
+		if now != last { seen += 1 }
+		last = now
+	}
+	report(4, near(seen, 200, 5), "${seen} in 0.1 s, 200 expected")
+	before := pins_lost()
+	on_pin(2, "change", () => { c.b += 1 })
+	start := time_us()
+	wrong := 0
+	rounds := 0
+	while time_us() - start < 500000 {
+		if compute() != want { wrong += 1 }
+		rounds += 1
+		sleep(0)
+	}
+	sleep(20)
+	took := time_us() - start
+	all := c.b + pins_lost() - before
+	report(5, wrong == 0 && near(all, took / 500, 2), "${wrong} of ${rounds} wrong; ${c.b} edges and ${pins_lost() - before} lost, ${took / 500} expected")
+	pin_out(1)
+	pin_set(1, false)
+	before = pins_lost()
+	on_pin(1, "change", () => { c.a += 1 })
+	for i in 0..1000 {
+		pin_set(1, i & 1 == 0)
+		wait := time_us() + 37 + i * 13 % 101
+		while time_us() < wait { }
+		if i & 7 == 7 { sleep(1) }
+	}
+	sleep(5)
+	report(6, c.a == 1000 && pins_lost() == before, "${c.a} of 1000, ${pins_lost() - before} lost")
+	off_pin(1)
+	keyboard()
+	spi()
+	t := time_us()
+	for _ in 0..100 {
+		rgb_led(21, 0, 20, 0)
+		rgb_led(48, 0, 20, 0)
+	}
+	report(9, true, "200 times in ${time_us() - t} us")
+	clocks(c)
+	off_pin(2)
+	wave(false)
+}
+
+// How many of 200 answers of the keyboard are the same as the first.
+fn ask() !int {
+	b := i2c_open(8, 9, 100000)?
+	first := i2c_ask(b, 0x34, [byte(1)], 1)?
+	same := 0
+	for _ in 0..200 {
+		if i2c_ask(b, 0x34, [byte(1)], 1)?[0] == first[0] { same += 1 }
+		sleep(0)
+	}
+	return same
+}
+
+fn keyboard() {
+	same := ask() catch why {
+		println("not tried 8. ${NAMES[7]}: ${why}")
+		return
+	}
+	report(7, same == 200, "${same} of 200")
+}
+
+fn send_much() !int {
+	s := spi_open(41, 1, -1, -1, 1000000)?
+	data := make([]byte, 4000)
+	start := time_us()
+	spi_send(s, data)?
+	return time_us() - start
+}
+
+fn spi() {
+	t := send_much() catch why {
+		report(8, false, why)
+		return
+	}
+	report(8, t > 31000 && t < 36000, "${t} us for 32000 bits at 1 MHz")
+}
+
+fn clocks(c Count) {
+	chip_mhz(160)
+	a := work()
+	got := chip_mhz(80)
+	println("    this line comes at ${got} MHz")
+	slow := work()
+	got = chip_mhz(240)
+	println("    this line comes at ${got} MHz")
+	fast := work()
+	report(10, got == 240 && near(slow, a * 2, 8) && near(fast, a * 2 / 3, 8), "${slow}, ${a} and ${fast} us")
+	sleep(10)
+	before := pins_lost()
+	c.b = 0
+	start := time_us()
+	while time_us() - start < 200000 {
+		compute()
+		sleep(0)
+	}
+	sleep(5)
+	want := (time_us() - start) / 500
+	all := c.b + pins_lost() - before
+	report(11, near(all, want, 3), "${all} edges, ${want} expected")
+	chip_mhz(160)
+}
+
+fn light() {
+	a := work()
+	slow := slow_clock()
+	t := time_ms()
+	light_sleep(500)
+	passed := time_ms() - t
+	ticks := slow_clock() - slow
+	b := work()
+	// The slow clock differs by a tenth from chip to chip.
+	report(12, passed >= 495 && passed <= 530 && near(ticks, 68000 * passed / 500, 15) && near(b, a, 5), "time_ms says ${passed}, the slow clock ${ticks} ticks, work took ${a} and ${b} us")
+}
+
+// The deep sleep before it has left registers behind that would turn this one into a deep sleep too. When that happens,
+// the program starts anew in step 4.
+fn light_again() {
+	step(4)
+	t := time_ms()
+	watchdog(3000)
+	light_sleep(500)
+	passed := time_ms() - t
+	on := reg_read(0x6001F048) >> 31 == 1
+	watchdog(0)
+	report(16, passed >= 495 && passed <= 530 && on, "time_ms says ${passed}, the watchdog is on: ${on}")
+}
+
+fn summary() {
+	c := Count{}
+	on_button(0, () => {
+		c.a += 1
+		println("the button at pin 0, ${c.a}")
+	})
+	every(3000, () => {
+		println("---- all of it ----")
+		for k in 0..len(NAMES) { println("${word(k)} ${k + 1}. ${NAMES[k]}") }
+	})
+	wait_events()
+}
+
+fn main() {
+	why := woke_by()
+	at := reg_read(STEP)
+	slept := (slow_clock() - reg_read(SLOW)) & 0xFFFFFFFF
+	n := 0
+	if at & 0xFFFF0000 == MARK && why != "power" { n = at & 0xFFFF }
+	// The computer needs a moment to see the port again.
+	sleep(1500)
+	println("devices, step ${n}: woke_by() says ${why}")
+	if n == 0 {
+		reg_write(TRIED, 0)
+		reg_write(RIGHT, 0)
+		edges()
+		storm()
+		light()
+		step(1)
+		watchdog(400)
+		for _ in 0..4 {
+			sleep(300)
+			watchdog_feed()
+		}
+		println("    fed for 1.2 s; now it is not")
+		sleep(2000)
+		report(13, false, "it did not come")
+		watchdog(0)
+	}
+	if n == 1 { report(13, why == "watchdog", why) }
+	if n < 2 {
+		step(2)
+		deep_sleep(2000)
+	}
+	if n == 2 {
+		report(14, why == "timer" && near(slept, 272000 + 6800, 15), "${why}, ${slept} ticks of the slow clock, about 272000 expected")
+		println(">>>> now pin 1 to GND within 15 seconds, or nothing for leaving it out")
+		step(3)
+		deep_sleep_pin(1, false, 15000)
+	}
+	if n == 3 && why == "pin" { report(15, true, why) }
+	if n == 3 { light_again() }
+	if n == 4 { report(16, false, "it started anew: ${why}") }
+	reg_write(STEP, 0)
+	summary()
+}

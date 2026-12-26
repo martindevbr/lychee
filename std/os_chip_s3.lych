@@ -120,6 +120,76 @@ fn __cycles() int { return 0 }
 
 fn __board_cycles() int { return __cycles() }
 
+// The clock that chip_mhz has set; 0 for the 160 MHz of the start.
+global __chip_rate int
+
+// What cycles of 160 MHz are at the clock of now.
+fn __board_span(cycles int) int {
+	if __chip_rate == 0 { return cycles }
+	return cycles * __chip_rate / 160
+}
+
+fn __board_mhz() int { return 240 }
+
+// Register 4 or 6 of the voltage regulators inside the chip, for the part that sleeps last and for the processor: sets its
+// lowest five bits to v, or with 255 nothing, and returns them, or -1 when nobody answers. The regulators (0x6D) are behind
+// a bus of their own with the controller at 0x6000E000: 24 is for writing, 25 says that it is busy. This does what the functions
+// rom_i2c_writeReg_Mask and rom_i2c_readReg_Mask in the ROM do, which cannot be called: they go through addresses in RAM
+// that the boot code left at 0x3FCEF3D4, where the heap is.
+fn __core_volt(reg int, v int) int {
+	__reg_set(0x6000E048, (__reg_get(0x6000E048) & 0xFFFE000F) | 0x1FF40)
+	was := __volt_bus(reg, 1 << 26)
+	if was < 0 { return -1 }
+	if v == 255 { return was & 31 }
+	__volt_bus(reg, 5 << 24 | ((was & 0xE0) | v) << 16)
+	now := __volt_bus(reg, 1 << 26)
+	if now < 0 { return -1 }
+	return now & 31
+}
+
+fn __volt_bus(reg int, what int) int {
+	bus := 0x6000E000
+	__reg_set(bus + 0x44, 0xFFFFBFFF)
+	if !__volt_free() { return -1 }
+	__reg_set(bus, what | reg << 8 | 0x6D)
+	if !__volt_free() { return -1 }
+	return (__reg_get(bus) >> 16) & 255
+}
+
+fn __volt_free() bool {
+	for _ in 0..10000 {
+		if __reg_get(0x6000E000) & (1 << 25) == 0 { return true }
+	}
+	return false
+}
+
+global __volt_4 int
+global __volt_6 int
+
+fn __board_clock(mhz int) int {
+	if __chip_rate == mhz { return mhz }
+	if mhz == 240 {
+		// This needs more voltage, the value that the maker's own start uses. If it is not taken, the clock stays.
+		__volt_4 = __core_volt(4, 255)
+		__volt_6 = __core_volt(6, 255)
+		if __volt_4 < 0 || __volt_6 < 0 || __core_volt(4, 28) != 28 || __core_volt(6, 28) != 28 {
+			if __volt_4 >= 0 { __core_volt(4, __volt_4) }
+			if __volt_6 >= 0 { __core_volt(6, __volt_6) }
+			if __chip_rate == 0 { return 160 }
+			return __chip_rate
+		}
+		end := __timer_ticks() + 800
+		while __timer_ticks() < end { }
+	}
+	__reg_set(0x600C0010, (__reg_get(0x600C0010) & (3 ^ 0xFFFFFFFF)) | (mhz / 80 - 1))
+	if __chip_rate == 240 {
+		__core_volt(4, __volt_4)
+		__core_volt(6, __volt_6)
+	}
+	__chip_rate = mhz
+	return mhz
+}
+
 // ---- the pins ----
 
 fn __board_pins() int { return 49 }
@@ -140,6 +210,59 @@ fn __board_input() int { return 128 }
 // Edges at the pins go to interrupt 23 of the processor, which has level 3.
 fn __board_edges() {
 	__reg_set(0x600C2040, 23)
+}
+
+// The watchdog counts the 80 MHz of the devices.
+fn __board_dog() int { return 0 }
+fn __board_dog_clock() int { return 40000 }
+
+// ---- sleep (std/chip_sleep.lych) ----
+
+// The pins that wake the chip are 0 to this one; the register with the cause, and the bit for a pin in it.
+fn __board_wakes() int { return 21 }
+fn __board_cause() int { return 0x130 }
+fn __board_wake_bit() int { return 2 }
+
+// The processor runs from the crystal; returns what __board_crystal_off puts back.
+fn __board_crystal() int {
+	was := __reg_get(0x600C0060)
+	__reg_set(0x600C0060, was & (0xFFF ^ 0xFFFFFFFF))
+	return was
+}
+
+fn __board_crystal_off(was int) { __reg_set(0x600C0060, was) }
+
+// The pin goes over to the part that stays awake, as an input with a pull; the start of the program ends that.
+fn __wake_pin(pin int, high bool) {
+	pull := 1 << 27
+	level := 0
+	if high {
+		pull = 1 << 28
+		level = 1 << 31
+	}
+	__turn(0x60008904, 0, 1 << 31)
+	__turn(0x60008484 + 4 * pin, 3 << 27 | 3 << 17, 1 << 19 | 1 << 13 | pull)
+	__turn(0x60008064, 1 << 31, level)
+	__reg_set(0x600080E0, 1 << pin | 1 << 22)
+	__reg_set(0x600080E0, 1 << pin)
+}
+
+// What a light sleep needs of the registers that __board_dark changes: no part loses its power, nor the flash memory.
+fn __board_lit() {
+	__turn(0x60008090, 15 << 28, 0)
+	__turn(0x60008088, 1 << 20, 0)
+	__turn(0x6000807C, 1 << 21, 0)
+}
+
+fn __board_dark(pin bool) {
+	__turn(0x60008074, 1 << 28 | 1 << 26 | 1 << 16, 0)
+	__turn(0x60008080, 255 << 18, 15 << 18 | 15 << 14)
+	__turn(0x60008084, 1 << 31 | 1 << 29, 1 << 28)
+	__turn(0x6000807C, 1 << 22, 1 << 21)
+	// The part with the pins that wake keeps its power when one is asked for.
+	if pin { __turn(0x60008088, 1 << 20, 1 << 19) } else { __turn(0x60008088, 1 << 19 | 1 << 11 | 1 << 8 | 1 << 5 | 1 << 4 | 1 << 2 | 1, 1 << 20) }
+	__turn(0x60008094, 1 << 31 | 1 << 29 | 1 << 27 | 1 << 25 | 1 << 23 | 1 << 14 | 1 << 12, 0)
+	__turn(0x60008090, 1 << 22 | 1 << 20 | 1 << 18 | 1 << 14 | 1 << 12, 15 << 28)
 }
 
 // ---- the SPI controller ----

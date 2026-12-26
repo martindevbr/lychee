@@ -165,6 +165,9 @@
 
     const uses = (module, name) => WebAssembly.Module.imports(module).some(i => i.name === name || i.module === name);
 
+    // Whether a program can ask for a file.
+    const files = module => WebAssembly.Module.imports(module).some(i => i.name.startsWith("path_"));
+
     // The imports for a program with threads, with `how` to run them when this instance is main.
     function threads(module, how) {
       if (!uses(module, "lychee_threads")) return {};
@@ -297,7 +300,7 @@
         },
       };
       for (const n of ["fd_prestat_get", "fd_prestat_dir_name", "fd_close", "fd_fdstat_get", "fd_filestat_get", "fd_seek", "fd_sync", "fd_pread", "fd_pwrite", "fd_readdir", "fd_filestat_set_size"]) wasi[n] = () => EBADF;
-      for (const n of ["path_open", "path_unlink_file", "path_create_directory", "path_rename"]) wasi[n] = () => ENOSYS;
+      for (const n of ["path_open", "path_unlink_file", "path_create_directory", "path_remove_directory", "path_rename", "path_filestat_get"]) wasi[n] = () => ENOSYS;
       return Object.assign(wasi, own.wasi && own.wasi({ mem, bytes, base: { ...wasi } }));
     }
 
@@ -312,7 +315,7 @@
       if (!own.away) own.read = own.read || (b => { const part = some(b.length); b.set(part); return part.length; });
       const turns = threads(module, () => ({
         // Functions of the page cannot go to a worker, so files or `imports` of its own keep the threads here.
-        most: typeof Worker === "undefined" || own.imports || (own.wasi && uses(module, "path_open")) ? 0 : navigator.hardwareConcurrency - 1,
+        most: typeof Worker === "undefined" || own.imports || (own.wasi && files(module)) ? 0 : navigator.hardwareConcurrency - 1,
         cores: navigator.hardwareConcurrency,
         input: some,
       }));
@@ -377,7 +380,7 @@
     async function inNode() {
       const fs = await import("node:fs");
       // Threads without files: a WASI of node takes a millisecond to make.
-      if (own.crew && !uses(own.wasm, "path_open")) {
+      if (own.crew && !files(own.wasm)) {
         own.write = toNode(fs);
         own.env = process.env;
         own.read = fromNode(fs);
