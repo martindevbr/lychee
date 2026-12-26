@@ -264,3 +264,36 @@ test "the first request of a new connection may come as the server ends" {
 	// One that says nothing does not hold up the end for long.
 	assert recv(done, LONG)? == "s is over" && net_read_some(silent)? == ""
 }
+
+// A byte of a request now and then, for 8 seconds or until nobody takes them.
+fn drip(c NetConn) {
+	for b in "GET /drip HTTP/1.1\r\nX: ${repeat("x", 140)}" {
+		net_write(c, chr(b)) catch e { return }
+		if net_wait(c, 50) catch e { true } { return }
+	}
+}
+
+test "a client that is slow with its first request does not hold up the end" {
+	if checked() { return }
+	done := make(chan str)
+	s := http_open("127.0.0.1", 0)?
+	spawn(serve, s, "s", done)
+	assert get(s, "/")? == "s /"
+	begun := net_connect("127.0.0.1", http_port_of(s))?
+	slow := net_connect("127.0.0.1", http_port_of(s))?
+	net_write(begun, "GET /begun HTTP/1.1\r\n")?
+	sleep(200)
+	t0 := time_ms()
+	http_shutdown(s)
+	drip(slow)
+	assert time_ms() - t0 < 5000
+	// A request that had begun before still has its time.
+	net_write(begun, "Host: x\r\n\r\n")?
+	got := ""
+	while !ends_with(got, "s /begun") {
+		more := net_read_some(begun)?
+		assert more != ""
+		got += more
+	}
+	assert recv(done, LONG)? == "s is over"
+}

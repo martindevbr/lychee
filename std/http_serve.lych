@@ -96,6 +96,9 @@ struct HttpServerConn {
 	last int
 	// It has sent something: until then its first request may be on the way.
 	heard bool
+	// time_ms() by which the whole first request must be here, handshake included, or 0: for a connection whose
+	// first bytes came after the server was asked to end.
+	late int
 	// The file being sent after out, or -1: its next byte and its end, then the raw block with
 	// the piece on its way and the part of that piece still to send.
 	file int
@@ -275,6 +278,7 @@ fn __http_start(w HttpWorker) ! {
 	if room < most && __ld(__proc_block() + 2088) != 0 { __eprint("http_serve: the system allows ${room} connections, not ${most} (see ulimit -n)\n") }
 	slots := room + __HTTP_OVER + 2 * n + 2
 	w.ctl = __salloc(48 + slots * 16 + __HTTP_SEATS * 8) + 16
+	__st(w.ctl - 8, w.record)
 	__st(w.ctl + 16, room)
 	__st(w.ctl + 24, slots)
 	__st(__proc_block() + 2360, w.ctl)
@@ -359,6 +363,13 @@ fn __http_bind(port int, nonblock bool, host int) !int {
 // Whether a server is to end: with the program, or alone, which __http_finish writes ahead of its block.
 fn __http_over(ctl int) bool {
 	return __get_shared(ctl - 16) != 0 || stopping()
+}
+
+// The same from the moment of http_shutdown on, which http_serve passes on a little later.
+fn __http_ending(ctl int) bool {
+	if __http_over(ctl) { return true }
+	record := __ld(ctl - 8)
+	return record != 0 && __get_shared(record + 32) != 0
 }
 
 fn __http_worker(w HttpWorker) {
@@ -472,5 +483,5 @@ fn __http_worker(w HttpWorker) {
 
 // Whether a connection of a server that is to end has nothing more to answer. Uploads end where they are.
 fn __http_done(cn HttpServerConn) bool {
-	return cn.load != none || (cn.end == cn.start && !__http_left(cn) && !__os_input(cn.fd))
+	return cn.load != none || (cn.end == cn.start && !__http_left(cn) && !__http_half(cn) && !__os_input(cn.fd))
 }
