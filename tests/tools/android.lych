@@ -4,6 +4,7 @@
 // It needs adb in the path, and LYCHEE_ANDROID_KEY, so that no key is made in the directory of
 // the user.
 
+import "../../tools/kit.lych"
 import "std/fs"
 import "std/json"
 import "std/time"
@@ -18,7 +19,7 @@ struct Trial { failed int  out str }
 fn adb(words []str) str {
 	line := ["adb"]
 	append(line, words...)
-	r := run(line, RunOptions{timeout: 120000}) or return ""
+	r := run_for(120, line, RunOptions{}) or return ""
 	return r.out + r.err
 }
 
@@ -53,7 +54,7 @@ fn picture(t Trial, name str) {
 }
 
 fn build(lychee str, key str, source str, out str) ! {
-	r := run([lychee, "build", "--target", "android", source, "-o", out], RunOptions{env: {"LYCHEE_ANDROID_KEY": key}})?
+	r := run_for(120, [lychee, "build", "--target", "android", source, "-o", out], RunOptions{env: {"LYCHEE_ANDROID_KEY": key}})?
 	print(r.out + r.err)
 	if r.code != 0 { fail "cannot build ${source}" }
 }

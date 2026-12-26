@@ -204,6 +204,45 @@ fn inline(e Emit) {
 	}
 }
 
+// In a page: calls whose result is read once, by the next instruction that writes code, stay on the stack until
+// then. What that one pushes before must be the same after the call.
+fn inline_calls(e Emit) {
+	for k in e.shape.order {
+		insts := e.f.blocks[k].insts
+		n := len(insts) - 1
+		while n > 0 {
+			n -= 1
+			i := insts[n]
+			d := i.d
+			if i.op != ir.IR_CALL || i.x < 0 || i.x >= len(e.g.p.funcs) || d < 0 || e.defs[d] != 1 || e.uses[d] != 1 || e.g.shapes[i.x].val == 0 { continue }
+			if i.y >= 0 && e.uses[i.y] > 0 { continue }
+			m := n + 1
+			while insts[m].d >= 0 && (e.inl[insts[m].d] || (e.uses[insts[m].d] == 0 && ir.pure(insts[m]))) { m += 1 }
+			j := insts[m]
+			order := []
+			if args := j.args { append(order, args...) }
+			append(order, [j.a, j.b, j.c]...)
+			v := ir.reg(d)
+			for x in order {
+				if x == v {
+					e.inl[d] = true
+					e.made[d] = i
+					break
+				}
+				if ir.is_reg(x) && e.inl[ir.num(x)] && _moves(e, e.made[ir.num(x)]) { break }
+			}
+		}
+	}
+}
+
+// Whether a value that is computed where it is read depends on memory, or is a call.
+fn _moves(e Emit, i ir.Inst) bool {
+	if i.op == ir.IR_CALL || i.op == ir.IR_LOAD || i.op == ir.IR_LOADG { return true }
+	ops := []
+	ir.uses(i, ops)
+	return any(ops, r => e.inl[r] && _moves(e, e.made[r]))
+}
+
 // Whether an instruction reads register d.
 fn wx_reads(i ir.Inst, d int) bool {
 	v := ir.reg(d)
@@ -223,7 +262,7 @@ fn wx_new(g Gen, me int, f ir.Func) Emit {
 	while len(types) < f.nv { append(types, WT_I64) }
 	append(types, [WT_I64, WT_I64, WT_I64, WT_I64, WT_I32, WT_I32]...)
 	nb := len(f.blocks)
-	e := Emit{g: g, f: f, me: me, shape: shape, types: types, uses: make([]int, f.nv), defs: make([]int, f.nv), inl: make([]bool, f.nv), local: make([]int, f.nv + WX_COUNT, -1), used_temp: make([]bool, WX_COUNT), end_of: make([]int, nb, -1), loop_of: make([]int, nb, -1), traps: {}}
+	e := Emit{g: g, f: f, me: me, shape: shape, types: types, uses: make([]int, f.nv), defs: make([]int, f.nv), inl: make([]bool, f.nv), local: make([]int, f.nv + WX_COUNT, -1), used_temp: make([]bool, WX_COUNT), gets: make([]int, f.nv + WX_COUNT), end_of: make([]int, nb, -1), loop_of: make([]int, nb, -1), traps: {}}
 	nothing := ir.Inst{d: -1}
 	for _ in 0..f.nv { append(e.made, nothing) }
 	read := []
@@ -284,9 +323,34 @@ fn locals(e Emit, params []int) []int {
 	return groups
 }
 
+// Takes out the writes to locals that nothing reads: their value went from the stack to where it is needed.
+fn drop_kept(e Emit) {
+	out := make([]byte, 0)
+	from := 0
+	site := 0
+	for k in 0..len(e.kept) / 2 {
+		at := e.kept[2 * k]
+		r := e.kept[2 * k + 1]
+		if e.gets[r] > 0 { continue }
+		while site < len(e.sites) && e.sites[site] < at {
+			e.sites[site] -= from - len(out)
+			site += 2
+		}
+		push(out, str(e.out[from..at]))
+		from = at + 1 + leb_size(e.local[r])
+	}
+	while site < len(e.sites) {
+		e.sites[site] -= from - len(out)
+		site += 2
+	}
+	push(out, str(e.out[from..]))
+	e.out = out
+}
+
 fn wm_function(g Gen, me int, f ir.Func) {
 	e := wx_new(g, me, f)
 	inline(e)
+	if g.page { inline_calls(e) }
 	params := wm_params(g.shapes[me])
 	groups := locals(e, params)
 	// Each trap at the end of the function is the code after a block that holds the rest.
@@ -306,6 +370,7 @@ fn wm_function(g Gen, me int, f ir.Func) {
 	if len(e.trap_list) == 0 { wx_op(e, 0x00) }
 	wx_op(e, 0x0B)
 
+	if len(e.kept) > 0 { drop_kept(e) }
 	last := WX_COUNT
 	while last > 0 && !e.used_temp[last - 1] { last -= 1 }
 	for k in 0..last {

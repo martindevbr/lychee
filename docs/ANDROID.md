@@ -7,7 +7,7 @@ lychee build --target android notes.lych       writes notes.apk, signed, ready t
 adb install notes.apk                          puts it on a phone that is connected for debugging
 ```
 
-Nothing else is needed: no Android SDK and no Java. A small app is about 45 KB. It needs Android 7 (2016), with a System WebView of version 97 (January 2022) or later, which phones get as an update. On an older one the app says so and links to the update.
+Nothing else is needed: no Android SDK and no Java. A small app is about 36 KB. It needs Android 7 (2016), with a System WebView of version 97 (January 2022) or later, which phones get as an update. On an older one the app says so and links to the update.
 
 [examples/android](../examples/android) is a whole one, the expenses of the month: a page and a picture of its own, colours for day and night, no permission.
 
@@ -30,6 +30,7 @@ app allow internet                may ask other servers; without this line an ap
 - **Files.** Only the directory that `app files` names goes into the app, with all below it. Names that begin with a dot, and `.key`, `.pem`, `.p12`, `.pfx`, `.jks`, `.keystore` and `.ppk`, stay out, and so does every file with a private key in it as PEM text, whatever its name, and the key of the app itself; the build says which. It does not know a key in another form, such as DER. A link may lead to a file of the same directory, not out of it. Everybody who has an app can read all that is in it: put no passwords there.
 - **A page of your own** needs `<div id="app"></div><script src="notes.js"></script>` and a line `<meta name="viewport" content="width=device-width, initial-scale=1">`. The page that Lychee writes in its place has a strict Content-Security-Policy. Write `prefers-color-scheme` rules for the night, which the phone sets. With `std/js` that allows `new Function`.
 - **Other places.** `request("GET", "data.json", ...)` reads a file of the app. A server elsewhere needs `app allow internet`, https, and an answer that allows other origins (`Access-Control-Allow-Origin: https://app.lychee.invalid`). A link to another site opens in the browser.
+- **Files and pictures.** `<input type='file'>` opens the choice of files of the phone; with `accept='image/*'` or `video/*` it offers the camera too, and with `capture` the camera at once. That needs no permission. `js_ask("box.files.0.text", [], r => ...)` reads what was chosen in the field with the id `box`. With endings in `accept`, as `.csv`, all files are shown.
 - **What it keeps.** `localStorage` stays when the app is closed and updated, and goes when it is removed. It is not part of the backup of the phone.
 
 ## The key

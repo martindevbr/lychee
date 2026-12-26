@@ -1,0 +1,310 @@
+// Dyn of std/json, a JSON value without a declared type: its fields, and what it becomes where another type is
+// needed. Each is a call of a function of std/json_dyn.lych, which checks the value when the program runs.
+
+import "../tree"
+
+const _DYN_BOOL = 1
+const _DYN_NUMBER = 2
+const _DYN_TEXT = 3
+
+fn is_dyn(c Ck, t int) bool { return t >= 0 && tree.tt_is_named(c.tt, t) && c.tt.name[t] == "Dyn" && has(c.sigs, "__dyn_get") }
+
+// What the messages of a running program call the value: its field or variable.
+fn _dyn_name(c Ck, e tree.TE) str {
+	match e.k {
+		TeCall(n, args) {
+			if n == "__dyn_get" {
+				match args[1].k {
+					TeStr(s) { return s }
+					else { }
+				}
+			}
+			if n == "__dyn_at" { return "${_dyn_name(c, args[0])}[...]" }
+		}
+		TeLocal(slot) {
+			if slot < len(c.slot_names) && is_word(c.slot_names[slot]) { return c.slot_names[slot] }
+		}
+		TeField(_, name, _) { return name }
+		else { }
+	}
+	return "value"
+}
+
+fn _dyn_call(c Ck, f str, e tree.TE, t int) tree.TE { return _dyn_use(c, f, e, te_str(_dyn_name(c, e), e.pos), t) }
+
+// The call f(e, name). For a field, `d.name`, one of f_in(d, "name") where the library has it: that is most of what
+// is done with a Dyn, and one short call in place of two and a release.
+fn _dyn_use(c Ck, f str, e tree.TE, name tree.TE, t int) tree.TE {
+	match e.k {
+		TeCall(n, args) {
+			if n == "__dyn_get" && !trusted(c) && has(c.sigs, "${f}_in") { return te_call("${f}_in", args, t, e.pos) }
+		}
+		else { }
+	}
+	return te_call(f, [e, name], t, e.pos)
+}
+
+// The function that reads a text into t, for a JSON value and a list or map of them; "" for any other type.
+fn dyn_reader(c Ck, t int) str {
+	tt := c.tt
+	if is_dyn(c, t) { return "__dyn_decode" }
+	if tree.tt_is_list(tt, t) && is_dyn(c, tt.a[t]) { return "__dyn_decode_list" }
+	if tree.tt_is_map(tt, t) && tt.a[t] == tree.TY_STR && is_dyn(c, tt.b[t]) { return "__dyn_decode_map" }
+	return ""
+}
+
+// `d.name`
+fn dyn_get(c Ck, d tree.TE, name tree.TE, pos int) tree.TE { return te_call("__dyn_get", [d, name], d.ty, pos) }
+
+// `d[x]`: an item for an int, a field for a text.
+fn dyn_index(c Ck, d tree.TE, x tree.TE, pos int) tree.TE {
+	if tree.tt_intlike(x.ty) { return te_call("__dyn_at", [d, x, te_str(_dyn_name(c, d), pos)], d.ty, pos) }
+	ck_want(c, x, tree.TY_STR, "name of a field")
+	return dyn_get(c, d, x, pos)
+}
+
+// `d.name = x` and `d["name"] = x`
+fn dyn_set(c Ck, d tree.TE, name tree.TE, x tree.TE, pos int) tree.TS {
+	ck_want(c, name, tree.TY_STR, "name of a field")
+	x = lit_to_float(c, x, d.ty)
+	ck_want(c, x, d.ty, "assigned value")
+	return tree.TS{k: tree.TsExpr(te_call("__dyn_set", [d, name, x], tree.TY_VOID, pos)), pos: pos}
+}
+
+// Whether a value may be a literal of JSON, which needs to know its place: `d.name = {"a": 1, "b": "x"}`.
+fn dyn_literal(c Ck, target U, value U) bool {
+	if !has(c.sigs, "__dyn_get") || trusted(c) { return false }
+	match target.k {
+		UField(_, _) { }
+		UIndex(obj, _) {
+			// `m := {}` takes its type from the value.
+			match obj.k {
+				UIdent(n) {
+					if var_type(c, n) == tree.TY_EMPTY { return false }
+				}
+				else { }
+			}
+		}
+		else { return false }
+	}
+	return _literal(value)
+}
+
+fn _literal(u U) bool {
+	match u.k {
+		UCall(n, _) { return n == "__map_of" }
+		UList(items) { return len(items) > 0 }
+		else { return false }
+	}
+}
+
+// Whether u is a literal for a parameter that takes a JSON value.
+fn dyn_argument(c Ck, u U, want int) bool { return is_dyn(c, want) && _literal(u) }
+
+// Makes a Dyn of the type t of e, or a value of another type of a Dyn. e itself becomes the conversion. False when
+// neither is a Dyn, or there is no way.
+fn dyn_into(c Ck, e tree.TE, t int) bool {
+	tt := c.tt
+	from := e.ty
+	if from == t { return false }
+	made := e
+	// The library's own functions move them as they are.
+	if trusted(c) && t >= 0 && tree.tt_is_opt(tt, t) && tt.a[t] == from { return false }
+	if is_dyn(c, from) {
+		if t < 0 || t == tree.TY_VOID || t == tree.TY_NONE || t == tree.TY_EMPTY || t == tree.TY_ERR || t == tree.TY_PTR || tree.tt_has_var(tt, t) || tree.tt_is_fn(tt, t) || tree.tt_is_chan(tt, t) { return false }
+		made = _dyn_as(c, _again(e), te_str(_dyn_name(c, e), e.pos), t)
+	} else if is_dyn(c, t) {
+		if from == tree.TY_ERR || from == tree.TY_VOID || from == tree.TY_PTR || tree.tt_is_fn(tt, from) || tree.tt_is_chan(tt, from) { return false }
+		made = _dyn_of(c, _again(e), t)
+	} else {
+		return false
+	}
+	e.k = made.k
+	e.ty = t
+	return true
+}
+
+fn _again(e tree.TE) tree.TE { return te_at(e.k, e.ty, e.pos) }
+
+// e as an optional: none for null and for a field that is not there.
+fn _dyn_some(c Ck, e tree.TE) tree.TE {
+	t := tree.tt_opt(c.tt, e.ty)
+	match e.k {
+		TeCall(n, args) {
+			if n == "__dyn_get" && !trusted(c) { return te_call("__dyn_opt_in", args, t, e.pos) }
+		}
+		else { }
+	}
+	return te_call("__dyn_opt", [e], t, e.pos)
+}
+
+// `__dyn_as[T](v, name)` of std/json_dyn: a T is made of v.
+fn dyn_as(c Ck, us []U, t int) tree.TE {
+	args := ck_list(c, us)
+	return _dyn_as(c, args[0], args[1], t)
+}
+
+fn _dyn_as(c Ck, e tree.TE, name tree.TE, t int) tree.TE {
+	tt := c.tt
+	as := (f str) => _dyn_use(c, f, e, name, t)
+	if t == e.ty { return e }
+	if t == tree.TY_STR { return as("__dyn_str") }
+	if t == tree.TY_BOOL { return as("__dyn_bool") }
+	if t == tree.TY_INT { return as("__dyn_int") }
+	if t == tree.TY_FLOAT { return as("__dyn_float") }
+	if tree.tt_is_opt(tt, t) {
+		// `if x := __dyn_opt(e) { x as T }`, as a call: the value is worked out once.
+		some := _dyn_some(c, e)
+		if tt.a[t] == e.ty { return some }
+		if tt.a[t] == tree.TY_STR {
+			match some.k {
+				TeCall(n, args) {
+					if n == "__dyn_opt_in" { return te_call("__dyn_maybe_in", args, t, e.pos) }
+				}
+				else { }
+			}
+		}
+		return _dyn_generic(c, "__dyn_maybe", [some, name], tt.a[t], e.pos)
+	}
+	if tree.tt_is_list(tt, t) && tt.a[t] == e.ty { return as("__dyn_list") }
+	if tree.tt_is_list(tt, t) && tt.a[t] == tree.TY_STR { return as("__dyn_strs") }
+	if tree.tt_is_map(tt, t) && tt.b[t] == e.ty && tt.a[t] == tree.TY_STR { return as("__dyn_map") }
+	return _dyn_generic(c, "__dyn_to", [e, name], t, e.pos)
+}
+
+fn _dyn_generic(c Ck, f str, args []tree.TE, t int, pos int) tree.TE {
+	return generic_call(c, f, map(args, a => U{k: UDone(a), pos: pos}), args, map(args, _ => false), pos, false, -1, [t])
+}
+
+fn _dyn_of(c Ck, e tree.TE, dyn int) tree.TE {
+	tt := c.tt
+	t := e.ty
+	kind := 0
+	text := e
+	if t == tree.TY_STR {
+		kind = _DYN_TEXT
+	} else if t == tree.TY_INT || t == tree.TY_BYTE {
+		kind = _DYN_NUMBER
+		text = ck_to_str(c, e)
+	} else if t == tree.TY_BOOL {
+		kind = _DYN_BOOL
+		text = ck_to_str(c, e)
+	} else if t == tree.TY_NONE {
+		text = te_str("", e.pos)
+	} else if t == tree.TY_EMPTY {
+		return te_call("__dyn_of_list", [te_at(tree.TeList([]), tree.tt_list(tt, dyn), e.pos)], dyn, e.pos)
+	} else if tree.tt_is_list(tt, t) && tt.a[t] == dyn {
+		return te_call("__dyn_of_list", [e], dyn, e.pos)
+	} else if tree.tt_is_map(tt, t) && tt.b[t] == dyn && tt.a[t] == tree.TY_STR {
+		return te_call("__dyn_of_map", [e], dyn, e.pos)
+	} else if tree.tt_is_opt(tt, t) {
+		return _dyn_generic(c, "__dyn_from_opt", [e], tt.a[t], e.pos)
+	} else if tree.tt_is_list(tt, t) {
+		return _dyn_generic(c, "__dyn_from_list", [e], tt.a[t], e.pos)
+	} else if tree.tt_is_map(tt, t) && tt.a[t] == tree.TY_STR {
+		return _dyn_generic(c, "__dyn_from_map", [e], tt.b[t], e.pos)
+	} else {
+		return _dyn_generic(c, "__dyn_from", [e], t, e.pos)
+	}
+	return te_call("__dyn_of", [te_int(kind, e.pos), text], dyn, e.pos)
+}
+
+// The value that `for` goes through: the items, or with two names the fields.
+fn dyn_each(c Ck, e tree.TE, pairs bool) {
+	t := tree.tt_list(c.tt, e.ty)
+	if pairs { t = tree.tt_map(c.tt, tree.TY_STR, e.ty) }
+	dyn_into(c, e, t)
+}
+
+// `d.name or x`: a value of the type of x, checked, and d.name as an optional of that type.
+fn dyn_or(c Ck, e tree.TE, dflt U) U {
+	match dflt.k {
+		ULeave(_) {
+			dyn_into(c, e, tree.tt_opt(c.tt, e.ty))
+			return dflt
+		}
+		else { }
+	}
+	is_map := no_pairs(dflt)
+	c.expect = -1
+	d := te_bad()
+	if is_map {
+		d = map_lit(c, [tree.TY_STR, e.ty], empty_pair(dflt.pos), dflt.pos, -1)
+	} else {
+		d = ck_expr(c, dflt)
+	}
+	t := d.ty
+	if t == tree.TY_BOOL && is_condition(dflt) {
+		error(c, dflt.pos, "E012", "`or` takes all of the condition after it as its default", "put parentheses around it: `(value or default) == other`")
+	}
+	if t == tree.TY_EMPTY {
+		t = tree.tt_list(c.tt, e.ty)
+		d = te_at(tree.TeList([]), t, d.pos)
+	}
+	if t == tree.TY_NONE { t = e.ty }
+	if t == tree.TY_BYTE { t = tree.TY_INT }
+	if !tree.tt_is_opt(c.tt, t) { t = tree.tt_opt(c.tt, t) }
+	dyn_into(c, e, t)
+	return U{k: UDone(d), pos: dflt.pos}
+}
+
+// `d.name == x`: false, and no error, when the value is another kind of thing.
+fn dyn_equal(c Ck, op str, l tree.TE, r tree.TE, pos int) tree.TE {
+	d := l
+	x := r
+	if !is_dyn(c, d.ty) {
+		d = r
+		x = l
+	}
+	same := te_bad()
+	kind := 0
+	if x.ty == tree.TY_STR { kind = _DYN_TEXT }
+	if x.ty == tree.TY_INT || x.ty == tree.TY_BYTE { kind = _DYN_NUMBER }
+	if x.ty == tree.TY_BOOL { kind = _DYN_BOOL }
+	if x.ty == tree.TY_NONE {
+		some := _dyn_some(c, d)
+		return te_at(tree.TeBinary(op, some, x), tree.TY_BOOL, pos)
+	} else if kind > 0 {
+		same = te_call("__dyn_is", [d, te_int(kind, pos), ck_to_str(c, x)], tree.TY_BOOL, pos)
+		match d.k {
+			TeCall(n, args) {
+				if n == "__dyn_get" { same = te_call("__dyn_is_in", [args[0], args[1], te_int(kind, pos), ck_to_str(c, x)], tree.TY_BOOL, pos) }
+			}
+			else { }
+		}
+	} else {
+		if !is_dyn(c, x.ty) && !dyn_into(c, x, d.ty) { return ck_bad(pos) }
+		same = te_call("__dyn_same", [d, x], tree.TY_BOOL, pos)
+	}
+	if op == "==" { return same }
+	return te_at(tree.TeUnary("!", same), tree.TY_BOOL, pos)
+}
+
+// The operands of any other operator: the side that is a Dyn becomes what the other is.
+fn dyn_operands(c Ck, op str, l tree.TE, r tree.TE, pos int) bool {
+	if op == "&&" || op == "||" { return true }
+	if is_dyn(c, l.ty) && is_dyn(c, r.ty) {
+		error(c, pos, "E012", "nothing says what these two JSON values are", "say it for one of them: `int(a) ${op} b`, `float(a)`, `str(a)`")
+		return false
+	}
+	if l.ty == tree.TY_STR && op == "+" { return true }
+	if r.ty == tree.TY_STR && op == "+" { return true }
+	if is_dyn(c, l.ty) { dyn_into(c, l, r.ty) } else { dyn_into(c, r, l.ty) }
+	return true
+}
+
+// Calls of what is built in, whose meaning depends on the type of the first argument.
+fn dyn_call(c Ck, name str, args []tree.TE, pos int) ?tree.TE {
+	d := args[0]
+	if name == "json_encode" && len(args) == 1 { return te_call("__dyn_text", [d], tree.TY_STR, pos) }
+	if name == "len" && len(args) == 1 { return _dyn_call(c, "__dyn_len", d, tree.TY_INT) }
+	if (name == "has" || name == "contains") && len(args) == 2 {
+		if !is_dyn(c, args[1].ty) { dyn_into(c, args[1], d.ty) }
+		return te_call("__dyn_has", [d, args[1], te_str(_dyn_name(c, d), pos)], tree.TY_BOOL, pos)
+	}
+	if name == "keys" { dyn_into(c, d, tree.tt_map(c.tt, tree.TY_STR, d.ty)) }
+	if name == "int" || name == "byte" { dyn_into(c, d, tree.TY_INT) }
+	if name == "float" || name == "sqrt" { dyn_into(c, d, tree.TY_FLOAT) }
+	if contains(["append", "remove", "pop"], name) { dyn_into(c, d, tree.tt_list(c.tt, d.ty)) }
+	return none
+}

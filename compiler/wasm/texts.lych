@@ -1,0 +1,76 @@
+// The texts of a page: they come without what every text object has in memory, which __wasm_texts of std/os_wasm.lych
+// adds before the program starts.
+
+import "../native"
+
+// Takes the text objects out of the data and puts them behind it, one after the other: how many there are, and for
+// each how many words lie between it and the one before, its length and its bytes. Returns the address.
+fn pack_texts(g Gen) int {
+	out := make([]byte, 0)
+	u(out, len(g.texts) / 2)
+	end := 0
+	for k in 0..len(g.texts) / 2 {
+		at := g.texts[2 * k]
+		n := g.texts[2 * k + 1]
+		u(out, (at - end) / 8)
+		u(out, n)
+		push(out, str(g.data[at - WM_BASE + 40..at - WM_BASE + 40 + n]))
+		for i in 0..40 + n { g.data[at - WM_BASE + i] = 0 }
+		end = (at + 41 + n + 7) & -8
+	}
+	at := WM_BASE + len(g.data)
+	push(g.data, str(out))
+	return at
+}
+
+// The data section of a page: the pieces between long runs of zeros, which memory starts with.
+fn pieces(g Gen, out []byte) {
+	b := []
+	count := 0
+	from := 0
+	zeros := 0
+	for k in 0..len(g.data) + 1 {
+		if k < len(g.data) && g.data[k] == 0 {
+			zeros += 1
+			continue
+		}
+		if k == len(g.data) || zeros > 32 {
+			if k - zeros > from {
+				count += 1
+				native.hex(b, "00 41")
+				wm_s(b, WM_BASE + from)
+				append(b, 0x0B)
+				u(b, k - zeros - from)
+				push(b, str(g.data[from..k - zeros]))
+			}
+			from = k
+		}
+		zeros = 0
+	}
+	n := []
+	u(n, count)
+	append(n, b...)
+	section(out, 11, n)
+}
+
+// How many bytes the sections of each number take in a module.
+fn section_sizes(bytes []byte) []int {
+	sizes := make([]int, 14)
+	at := 8
+	while at < len(bytes) {
+		from := at
+		size := 0
+		shift := 0
+		at += 1
+		while true {
+			b := int(bytes[at])
+			at += 1
+			size = size | ((b & 127) << shift)
+			shift += 7
+			if b < 128 { break }
+		}
+		at += size
+		sizes[bytes[from]] += at - from
+	}
+	return sizes
+}

@@ -2,7 +2,7 @@
     // The build puts this part into the loader of programs that import std/ui. std/ui_draw.lych says what the
     // letters mean.
 
-    const page = { entry: 0, event: null, busy: false, answer: "", bodies: [], nodes: new Map(), work: new Map(), late: [], fresh: [], selects: new Set() };
+    const page = { entry: 0, event: null, busy: false, answer: "", bodies: [], raw: new Map(), nodes: new Map(), work: new Map(), late: [], fresh: [], apart: [], selects: new Set() };
     let policy;
     const safe = (text, kind) => {
       if (globalThis.trustedTypes && !policy) policy = trustedTypes.createPolicy("lychee", { createHTML: s => s, createScriptURL: s => s });
@@ -42,8 +42,11 @@
       // What a part shows stands before its comment, so a node cannot begin with one.
       if (!body.firstChild || body.firstChild.nodeType === 8) body.prepend("");
       page.nodes.set(id, { first: body.firstChild, last: body.lastChild, parts });
-      spot(up, part, next).before(body);
+      const at = spot(up, part, next);
+      // What comes into the document comes whole, when it has all its parts.
+      if (at.isConnected) page.apart.push(() => at.before(body)); else at.before(body);
     }
+    const join = () => { for (const run of page.apart.splice(0)) run(); };
 
     // An address that would run code is not put into the page. std/ui.lych has the same rules for html_text.
     function address(n, name, v) {
@@ -103,8 +106,15 @@
             if (s.focus) page.fresh.push(page.nodes.get(id));
             break;
           }
-          case "R": add(num(), document.importNode(parsed(f[k++]), true), [], num(), num(), num()); break;
-          case "M": { const n = page.nodes.get(num()), at = spot(num(), num(), num()); each(n, e => at.before(e)); break; }
+          case "R": {
+            // Often the same, such as an icon in each line.
+            const id = num(), html = f[k++];
+            if (page.raw.size > 99) page.raw.clear();
+            if (!page.raw.has(html)) page.raw.set(html, parsed(html));
+            add(id, document.importNode(page.raw.get(html), true), [], num(), num(), num());
+            break;
+          }
+          case "M": { join(); const n = page.nodes.get(num()), at = spot(num(), num(), num()); each(n, e => at.before(e)); break; }
           case "D": { const id = num(); each(page.nodes.get(id), e => e.remove()); page.nodes.delete(id); break; }
           case "G": page.nodes.delete(num()); break;
           case "V": set(part(), f[k++]); break;
@@ -113,6 +123,7 @@
           case "E": listen(f[k], f[k + 1]); k += 2; break;
         }
       }
+      join();
       for (const run of page.late.splice(0)) run();
       // The options of a <select> may have come, gone or changed after its value.
       for (const n of page.selects) {
@@ -161,9 +172,8 @@
     // Calls __ui_event.
     function fire(id, v) {
       if (ended) return;
-      const n = keep(v), f = () => exports.table.get(page.entry)(BigInt(id), BigInt(n), 0n);
-      const code = crew ? crew.called(unit, f) : enter(f);
-      if (code !== undefined) own.finish(code);
+      const n = keep(v);
+      again(() => exports.table.get(page.entry)(BigInt(id), BigInt(n), 0n));
     }
 
     // `a.b.c` of the page: the object and the name in it. With `make`, objects on the way are made.
@@ -198,8 +208,7 @@
         if (!el) throw new Error("mount: no element matches " + place);
         el.replaceChildren(new Text(""), node);
         page.nodes.set(+id, { first: el.firstChild, last: node, parts: [{ node }] });
-        callbacks++;
-        if (crew) crew.events();
+        stays();
       },
       request([, id, method, url, body, stream, headers]) {
         work(+id, async (signal, piece) => {
@@ -220,7 +229,27 @@
       give([, id, name]) {
         const [at, last] = named(name, true);
         at[last] = v => { page.answer = ""; fire(-id, plain(v)); return page.answer; };
-        callbacks++;
+        stays();
+      },
+      // The parts of a JSON text for __short_dyn_decode of std/ui_short.lych. Numbers stay as they are written.
+      json([, text]) {
+        try {
+          JSON.parse(text);
+          const out = [""];
+          let deep = 0;
+          for (const [t] of text.matchAll(/"[^"\\]*(?:\\.[^"\\]*)*"|[[\]{}]|[^\s,:[\]{}"]+/g)) {
+            if (/^[[{]/.test(t) && ++deep > 500) throw new Error("nested too deeply");
+            if (/^[\]}]/.test(t)) deep--;
+            out.push(t[0] === '"' ? "3" + (t.includes("\\") ? JSON.parse(t) : t.slice(1, -1))
+              : { "[": 4, "{": 5, "]": 6, "}": 6, true: "1true", false: "1false", null: "0null" }[t] ?? "2" + t.replace(/\.0+$/, ""));
+          }
+          const all = out.join("");
+          let code = 0;
+          while (all.includes(String.fromCharCode(code))) code++;
+          if (code > 31 || /\p{Cs}/u.test(all)) throw new Error("a text with codes that are none");
+          out.push("");
+          return out.join(String.fromCharCode(code));
+        } catch (e) { return "!" + e.message; }
       },
       answer([, text]) { page.answer = text; },
       prevent() { if (page.event) page.event.preventDefault(); },

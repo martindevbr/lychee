@@ -18,7 +18,10 @@ fn trap_key(msg int, place int) int {
 
 fn call_trap(e Emit, msg int, place int) {
 	wx_const(e, static(e.g, msg), WT_I64)
-	wx_const(e, static(e.g, ir.place(place)), WT_I64)
+	// The trace has the place, so a page needs no text for each one.
+	at := ir.place(place)
+	if e.g.page { at = e.g.below }
+	wx_const(e, static(e.g, at), WT_I64)
 	site(e, (e.g.p.cx.statics.place_pos[ir.place(place)] or 0) | (ir.ir_copy(place) << 32))
 	wx_op(e, 0x10)
 	u(e.out, e.g.shapes[e.g.trap].index)
@@ -160,6 +163,14 @@ fn checked_mul(e Emit, i ir.Inst, a int, b int) {
 
 // Adds 1 to the count of the object at a, or takes 1 away and frees the object at 0.
 fn wx_count(e Emit, i ir.Inst) {
+	if e.g.page {
+		wx_val(e, i.a, WT_I64)
+		name := "__wasm_release"
+		if i.op == ir.IR_RETAIN { name = "__wasm_retain" }
+		wx_op(e, 0x10)
+		u(e.out, e.g.shapes[e.g.p.cx.index[name]].index)
+		return
+	}
 	p := temp(e, WX_P)
 	wx_val(e, i.a, WT_I32)
 	if i.sub == 1 {
@@ -220,6 +231,8 @@ fn call_loop(e Emit, i ir.Inst) {
 }
 
 fn call(e Emit, i ir.Inst) {
+	// Its result is pushed where it is read.
+	if i.d >= 0 && e.inl[i.d] { return }
 	if i.x >= len(e.g.p.funcs) {
 		call_loop(e, i)
 		return
@@ -257,6 +270,18 @@ fn call(e Emit, i ir.Inst) {
 		wx_const(e, 0, WT_I64)
 		wx_set(e, i.d, WT_I64, false)
 	}
+}
+
+// A call as a part of an expression: its value stays on the stack.
+fn call_value(e Emit, i ir.Inst) int {
+	s := e.g.shapes[i.x]
+	for k, a in (i.args or []) { wx_val(e, a, s.params[k]) }
+	if s.extra { wx_const(e, 0, WT_I64) }
+	site(e, i.sub)
+	wx_op(e, 0x10)
+	u(e.out, s.index)
+	if s.err { wx_op(e, 0x1A) }
+	return s.val
 }
 
 fn store(e Emit, i ir.Inst) {

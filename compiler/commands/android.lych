@@ -70,11 +70,13 @@ fn app(path str, module []byte, report []str) ![]byte {
 		append(report, "${len(taken.files)} files of ${a.files}")
 		if len(taken.left) > 0 { append(report, "left out: ${join(taken.left, ", ")}") }
 	}
-	for own in ["${name}.js", "${name}.wasm", android.OLD_PAGE] {
-		if has(taken.files, own) { append(report, "${a.files}/${own} is not in the app: that name is the program's own") }
+	program := [["${name}.wasm", str(module)], ["${name}.js", loader_text(module)]]
+	if is_page(module) { program = page_files(module, "${name}.wasm") }
+	for f in program {
+		if has(taken.files, f[0]) { append(report, "${a.files}/${f[0]} is not in the app: that name is the program's own") }
+		taken.files[f[0]] = f[1]
 	}
-	taken.files["${name}.js"] = loader_text(module)
-	taken.files["${name}.wasm"] = str(module)
+	if has(taken.files, android.OLD_PAGE) { append(report, "${a.files}/${android.OLD_PAGE} is not in the app: that name is the program's own") }
 	if !has(taken.files, "index.html") {
 		taken.files["index.html"] = android.page(a, "${name}.js", contains(str(module), "\x06lychee\x03run"))
 	}

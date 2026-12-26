@@ -100,6 +100,13 @@ fn _other_match(c Ck, x str, t int) str {
 fn ck_match(c Ck, u U, arms []UArm, has_else bool, els []US, pos int) tree.TS {
 	tt := c.tt
 	e := ck_expr(c, u)
+	if is_dyn(c, e.ty) {
+		// The first arm says whether it is a number.
+		like := tree.TY_STR
+		if len(arms) > 0 { like = ck_expr(c, arms[0].value).ty }
+		if like != tree.TY_INT { like = tree.TY_STR }
+		dyn_into(c, e, like)
+	}
 	t := e.ty
 	if t != tree.TY_ERR && (tree.tt_intlike(t) || t == tree.TY_STR) { return match_values(c, u, e, arms, has_else, els, pos) }
 	en := ""
