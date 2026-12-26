@@ -10,6 +10,12 @@ fn deep(n int) int {
 	return deep(n - 1) + 1
 }
 
+// How deep a thread can go: on a chip it has 8 KB of stack.
+fn far() int {
+	if os_name() == "chip" { return 100 }
+	return 5000
+}
+
 fn endless(n int) int { return endless(n + 1) + 1 }
 
 struct Job { n int  out chan str }
@@ -25,7 +31,7 @@ fn failing(j Job) {
 	a := attempt(() => endless(0)) catch e { len(e) }
 	list := make([]int, 100, j.n)
 	b := attempt(() => list[j.n + 100]) catch e { -1 }
-	send(j.out, "${a > 0} ${b} ${deep(5000)}")
+	send(j.out, "${a > 0} ${b} ${deep(far())}")
 }
 
 fn parent(j Job) {
@@ -62,7 +68,7 @@ test "random numbers start anew" {
 }
 
 test "after errors and a full stack" {
-	for _ in 0..5 { assert answers(failing, 4) == make([]str, 4, "true -1 5000") }
+	for _ in 0..5 { assert answers(failing, 4) == make([]str, 4, "true -1 ${far()}") }
 }
 
 test "more at once than wait for the next, and threads that start threads" {
@@ -123,8 +129,10 @@ fn work(j Task) {
 	if j.kind == 0 { send(j.out, tree(j.n, 3)) }
 	if j.kind == 1 {
 		t := 0
-		for x in make([]int, 40000, j.n) { t += x }
-		send(j.out, leaf(t / 40000))
+		many := 40000
+		if os_name() == "chip" { many = 400 }
+		for x in make([]int, many, j.n) { t += x }
+		send(j.out, leaf(t / many))
 	}
 	if j.kind == 2 {
 		e := attempt(() => endless(0)) catch e { len(e) }
@@ -139,7 +147,9 @@ fn work(j Task) {
 
 test "many rounds with pauses" {
 	x := 1
-	for r in 0..150 {
+	rounds := 150
+	if os_name() == "chip" { rounds = 15 }
+	for r in 0..rounds {
 		js := []
 		ts := []
 		x = (x * 1103515245 + 12345) & 0x7FFFFFFF
