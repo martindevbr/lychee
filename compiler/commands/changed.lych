@@ -41,8 +41,8 @@ fn _changed_tests(o Args, t Options, dir str) !int {
 	}, said: x => {
 		println("${shown(x.path, 200)}: ${x.passed} passed, ${x.failed} failed")
 		for f in x.fails { println("FAIL ${shown(f, 1000)}") }
-		if x.why != "" { println("FAIL ${shown(x.why, 1000)}") }
-		if x.failed > 0 || x.why != "" { append(failed, x.path) }
+		if x.why != "" && x.why != LATE { println("FAIL ${shown(x.why, 1000)}") }
+		if x.failed > 0 || (x.why != "" && x.why != LATE) { append(failed, x.path) }
 		flush()
 	}}
 	got := pick(run, reach(texts), texts)

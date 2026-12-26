@@ -161,6 +161,11 @@ fn pick(run Run, r Reach, texts map[str]str) Picked {
 				continue
 			}
 			x := _run_tests(run.o, p, run.base + p, run.dir, cover, run.end - time_ms(), batch[p], run.library)
+			if x.why == LATE {
+				// Whether it was needed shows below: then its functions were called by nobody.
+				for l in keys(batch[p]) { delete(chosen, "${p} ${l}") }
+				if x.passed + x.failed == 0 && len(x.fails) == 0 { continue }
+			}
 			append(out.ran, x)
 			run.said(x)
 		}

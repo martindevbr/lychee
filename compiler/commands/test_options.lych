@@ -227,7 +227,8 @@ fn to_parts(p syntax.Parsed) []Part {
 		line := p.ids.lines[it.id]
 		match it.k {
 			ItFn(f) {
-				if b := f.body { append(out, Part{name: f.name, line: line, body: len(b.stmts) > 0}) }
+				// Of the library the bodies are read only when a program needs them.
+				if b := f.body { append(out, Part{name: f.name, line: line, body: len(b.stmts) > 0 || p.src != ""}) }
 			}
 			ItTest(n, _) { append(out, Part{name: n, line: line, is_test: true}) }
 			else { append(out, Part{line: line}) }

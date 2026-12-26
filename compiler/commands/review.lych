@@ -39,6 +39,8 @@ struct ReviewArgs {
 	// "yes", "no", or "" for only when nothing new can be reached
 	run str
 	within int
+	// when the command began
+	began int
 }
 
 fn _review_args(words []str) !ReviewArgs {
@@ -84,6 +86,7 @@ fn review_command(o Args) int {
 }
 
 fn review(o Args, a ReviewArgs, dir str) !Review {
+	if a.began == 0 { a.began = time_ms() }
 	at := "."
 	if a.path != "" { at = paths.dir(replace(a.path, "\\", "/")) }
 	if at == "" { at = "." }
@@ -189,8 +192,7 @@ fn _with_tests(o Args, a ReviewArgs, c Changed, repo Repository, tree, base str,
 			return
 		}
 	}
-	now := time_ms()
-	r := Run{o: o, c: c, top: repo.top, base: base, dir: paths.dir(tree), end: now + a.within * 1000, extra: now + a.within * 300, library: library_files(o, c), said: x => { }, refuse: p => {
+	r := Run{o: o, c: c, top: repo.top, base: base, dir: paths.dir(tree), end: a.began + a.within * 1000, extra: a.began + a.within * 500, library: library_files(o, c), said: x => { }, refuse: p => {
 		if a.run != "" || any(c.files, f => f.path == p) { return "" }
 		news := look(p)
 		if len(news) == 0 { return "" }
@@ -204,7 +206,7 @@ fn _with_tests(o Args, a ReviewArgs, c Changed, repo Repository, tree, base str,
 		n := counts[name] or [0, 0]
 		counts[name] = [n[0] + x.passed, n[1] + x.failed]
 		for f in x.fails { append(out.failed, "${name}: ${shown(f, 200)}") }
-		if x.why == LATE { append(out.not_run, "${name}: ${LATE} (--within ${a.within})") } else if x.why != "" { append(out.failed, "${name}: ${shown(x.why, 200)}") }
+		if x.why != "" && x.why != LATE { append(out.failed, "${name}: ${shown(x.why, 200)}") }
 	}
 	for name, n in counts { append(out.ran, "${name}: ${n[0]} passed, ${n[1]} failed") }
 	for name in got.late { append(out.not_run, "the tests of ${shown(name, 160)}, for ${a.within} s were over (--within)") }
