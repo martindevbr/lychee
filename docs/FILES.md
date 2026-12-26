@@ -71,7 +71,7 @@ One line per file, from the first comment of each. [ARCHITECTURE.md](ARCHITECTUR
 | check/generic | 550 | Checks function literals and calls of generic functions, variants and structs |
 | check/hints | 210 | What to write in place of a slip that the checker finds: lists joined with `+`, a byte compared with a text, one list n times, `match` on a number, and a ... |
 | check/json | 580 | Calls with type arguments written, and the JSON and database conversions made for each type |
-| check/key_types | 240 | Which types can be the key of a map, and the functions of the library that are written for each form of a key |
+| check/key_types | 250 | Which types can be the key of a map, and the functions of the library that are written for each form of a key |
 | check/keyed | 510 | Maps whose keys are structs, enums, bools or bytes: their operations become calls of the functions that key_types.lych writes for each form of a key |
 | check/keys | 30 | Checks the key that sort_by orders by |
 | check/map_literal | 100 | Map literals: the types of their keys and values, and the literals whose values have several types, which are JSON values |
@@ -365,9 +365,9 @@ One line per file, from the first comment of each. [ARCHITECTURE.md](ARCHITECTUR
 | ai_read | 400 | Part of std/ai: an answer put together from the pieces in which it comes, in both forms |
 | ai_send | 230 | Part of std/ai: messages and tools, and the text of a request in both forms |
 | app | 100 | One project that is a server, a page and an app for phones |
-| app_accounts | 240 | Part of std/app: accounts with a name and a password, and the sessions of the devices |
+| app_accounts | 250 | Part of std/app: accounts with a name and a password, and the sessions of the devices |
 | app_files | 130 | Part of std/app: the page around a program, its look, and what makes it start without a network |
-| app_later | 210 | Part of std/app: changes that wait for a connection. app_later writes a change on the device and sends it when it can |
+| app_later | 220 | Part of std/app: changes that wait for a connection. app_later writes a change on the device and sends it when it can |
 | app_page | 580 | Part of std/app: the side of the page |
 | app_serve | 550 | Part of std/app: the side of the server: accounts, the files of the page, and the functions for it |
 | app_view | 100 | Part of std/app: what the user sees around the page of a program: the form for signing in, the head, and the words at the bottom |
@@ -438,7 +438,7 @@ One line per file, from the first comment of each. [ARCHITECTURE.md](ARCHITECTUR
 | hash | 140 | Hash functions |
 | heap | 70 | A priority queue: items come out smallest key first |
 | host | 190 | What the interpreter of the compiler needs from the machine: words in a list of bytes, and on Linux the calls of the system with buffers in such a list |
-| http | 420 | Minimal blocking HTTP/1.1 server |
+| http | 430 | Minimal blocking HTTP/1.1 server |
 | http_acme | 540 | Part of std/http: certificates asked for and renewed by the server itself, with ACME (RFC 8555) |
 | http_client | 580 | HTTP/1.1 client, loaded by import "std/http" |
 | http_conn | 580 | Part of std/http: one connection of http_serve, from the bytes read to the answer sent |
@@ -492,7 +492,7 @@ One line per file, from the first comment of each. [ARCHITECTURE.md](ARCHITECTUR
 | net | 290 | Connections over TCP and TLS, and datagrams over UDP, for programs that speak a protocol of their own |
 | net_bytes | 70 | Part of std/net: whole numbers of 2, 4 and 8 bytes inside binary data |
 | net_conn | 320 | Part of std/net: a connection from the inside, with or without TLS, and how long it may take |
-| net_udp | 90 | Part of std/net: datagrams over UDP |
+| net_udp | 100 | Part of std/net: datagrams over UDP |
 | oauth | 230 | Sign in with others: any OpenID Connect provider (Google, Microsoft, Keycloak, Auth0 ...), GitHub, and passkeys |
 | oauth_fetch | 250 | Part of std/oauth: what is asked of the provider: its addresses, its keys, tokens |
 | oauth_token | 210 | Part of std/oauth: ID tokens (OpenID Connect Core 3.1.3.7, RFC 7515 to 7519) and the keys that sign them |
@@ -507,7 +507,7 @@ One line per file, from the first comment of each. [ARCHITECTURE.md](ARCHITECTUR
 | os_chip_threads | 560 | Threads on the two processors of the ESP32-S3 |
 | os_chip_trap | 210 | The report of errors on a chip: the message, the line and the calls, sent to the serial port |
 | os_lib | 390 | Libraries made of Lychee (`lychee build --lib`): what stands between the program that loads one and its functions |
-| os_linux | 530 | Operating system layer for Linux x86-64 |
+| os_linux | 540 | Operating system layer for Linux x86-64 |
 | os_linux_arm64 | 190 | Operating system layer for Linux on ARM64: what differs from x86-64 |
 | os_linux_clib | 310 | Programs for Linux that call C libraries: the loader is found, the libraries are opened, threads are made as C makes them |
 | os_linux_files | 520 | Operating system layer for Linux: files |
@@ -560,7 +560,7 @@ One line per file, from the first comment of each. [ARCHITECTURE.md](ARCHITECTUR
 | prelude_system | 360 | Core library: arguments, input, time, random numbers, environment and other programs |
 | prelude_text | 510 | Core library: functions over texts, and small ones over numbers and lists |
 | prelude_threads | 470 | Core library: threads, spawn and wait, and the memory that threads share |
-| prelude_trace | 400 | Core library: recover points and stack traces |
+| prelude_trace | 410 | Core library: recover points and stack traces |
 | proc | 100 | Programs that are started without waiting for them: how they are doing, what they use, and an end that reaches all they started |
 | proc_open | 240 | Part of std/proc: programs whose input and outputs are channels |
 | profile | 80 | What `lychee profile` puts into a program besides itself: samples of where it is, written to the file that LYCHEE_PROFILE names |

@@ -18,6 +18,7 @@ struct UdpPacket {
 // Opens a UDP port for IPv4; 0 takes a free one. Like net_listen it is open to every interface,
 // or to this machine only when LYCHEE_HOST is 127.0.0.1.
 fn udp_open(port int) !Udp {
+	if __fx != 0 { __outside() }
 	if port < 0 || port > 65535 { fail "bad port ${port}: ports are 0 to 65535" }
 	if !__os_net_start() { fail "network startup failed" }
 	s := __os_udp()

@@ -43,6 +43,11 @@ fn sure(s str, k int) !str {
 	if k % 5 == 1 { fail \"no \${k}\" }
 	return s + \"?\"
 }
+fn risky(s str, k int) !str {
+	s += \"<\${k}\"
+	if k % 3 == 1 { fail \"no \${k}\" }
+	return s + \">\"
+}
 fn change(p P, k int) str {
 	p.s += \"c\${k}\"
 	p.xs[k % 3] += \"d\"
@@ -51,10 +56,14 @@ fn change(p P, k int) str {
 }
 fn tells(s str) str {
 	h := 7
+	assert slen(s) == len(s)
 	for c in s { h = (h * 31 + int(c)) % 1000003 }
 	return \"\${len(s)}:\${h}\"
 }
 "
+
+// What a function in C takes for the end of a text; only native programs can ask.
+const _SLEN = "extern \"msvcrt.dll|libc.so.6\" \"strlen\" fn slen(p ptr) int\n"
 
 struct Gen {
 	k int
@@ -82,7 +91,7 @@ fn _text(g Gen, deep int) str {
 	a := _place(g)
 	if deep > 1 { return a }
 	b := _text(g, deep + 1)
-	return pick([a, a, a, "str(${_int(g)})", "\"${repeat("lit", random(9))}\"", "\"\"", "\",\"", "\"\${${_int(g)}}:\${${b}};\"", "(${a} + ${b})", "${a}[len(${a}) / 2..]", "${a}[..len(${a}) / 3]", "plus(${a}, ${b})", "both(${a}, ${b})", "deep(${a}, ${random(5)}, ${b})", "held(${a}, ${pick(g.ps)})", "change(${pick(g.ps)}, k)", "sure(${a}, ${_int(g)})?", "(sure(${a}, ${_int(g)}) or ${b})", "repeat(${a}[..min(len(${a}), 9)], ${pick(["3", "20"])})", "chr(65 + k)"])
+	return pick([a, a, a, "str(${_int(g)})", "\"${repeat("lit", random(9))}\"", "\"\"", "\",\"", "\"\${${_int(g)}}:\${${b}};\"", "(${a} + ${b})", "${a}[len(${a}) / 2..]", "${a}[..len(${a}) / 3]", "plus(${a}, ${b})", "both(${a}, ${b})", "deep(${a}, ${random(5)}, ${b})", "held(${a}, ${pick(g.ps)})", "change(${pick(g.ps)}, k)", "as_value(${a}, ${b})", "(risky(${a}, ${_int(g)}) or ${b})", "sure(${a}, ${_int(g)})?", "(sure(${a}, ${_int(g)}) or ${b})", "repeat(${a}[..min(len(${a}), 9)], ${pick(["3", "20"])})", "chr(65 + k)"])
 }
 
 fn _block(g Gen, ind int, out []str) {
@@ -96,7 +105,13 @@ fn _block(g Gen, ind int, out []str) {
 fn _longer(g Gen, a str) str {
 	t := _text(g, 0)
 	return pick(["${a} += ${t}", "${a} += ${t}", "${a} += ${_text(g, 1)} + ${t} + ${_text(g, 1)}", "${a} = ${a} + ${t}", "${a} = \"\${${a}}\${${_int(g)}}\${${t}}\"", "${a} = ${a} + ${a} + ${t}", "${a} = ${t} + ${a}", "${a} += \"a\" + ${_text(g, 1)} + str(k) + \"b\" + ${_text(g, 1)} + str(${_int(g)}) + ${t} + \"c\" + ${a} + \"d\"",
-		"${a} = plus(${a}, ${t})", "${a} = both(${a}, ${t})", "${a} = both(${t}, ${a})", "${a} = deep(${a}, ${random(6)}, ${t})", "${a} = held(${a}, ${pick(g.ps)})"])
+		"${a} = plus(${a}, ${t})", "${a} = both(${a}, ${t})", "${a} = both(${t}, ${a})", "${a} = deep(${a}, ${random(6)}, ${t})", "${a} = held(${a}, ${pick(g.ps)})",
+		"${a} = as_value(${a}, ${t})", "${a} = risky(${a}, ${_int(g)}) or ${pick([a, t])}", "${a} = risky(${a}, ${_int(g)})?", "${a} = risky(${a}, ${_int(g)}) catch e { ${_changed(a, t)} }", "${a} += (risky(${t}, ${_int(g)}) catch e { ${_changed(a, _text(g, 1))} }) + ${a}", "${a} = ${a} + (sure(${a}, ${_int(g)}) catch e { ${_changed(a, t)} }) + ${a}"])
+}
+
+// A block with a value that gives the place another text before.
+fn _changed(a str, t str) str {
+	return "${pick(["${a} = ${t}", "${a} += \"!\"", "${a} = \"other \${k} text, longer\""])}\n${pick([a, "e + ${a}", "${a}[..len(${a}) / 2]", "${a} + \"?\""])}\n"
 }
 
 // Texts that double at each turn must not fill the memory.
@@ -158,7 +173,7 @@ fn _stmt(g Gen, ind int, out []str) {
 		g.loops -= 1
 		put("}")
 	} else if k == 23 {
-		put(pick(["if k == ${random(6)} { return ${_text(g, 0)} }", "if k == ${random(6)} { return ${pick(g.ss)} + ${_text(g, 1)} }", "if k == ${random(6)} { fail ${a} }"]))
+		put(pick(["if k == ${random(6)} { return ${_text(g, 0)} }", "if k == ${random(6)} { return ${pick(g.ss)} + ${_text(g, 1)} }", "if k == ${random(6)} { return ${a} + (risky(${a}, k + ${random(3)}) catch e { ${_changed(a, _text(g, 1))} }) + ${a} }", "if k == ${random(6)} { fail ${a} }"]))
 	} else if k == 24 && g.calls > 0 && g.loops == 0 {
 		x := pick(g.ss)
 		put("${x} += f${g.calls - 1}(${a}, k, ${pick(g.ps)}, all) catch e { ${pick(["e", "\"!\" + e", x])} }")
@@ -168,8 +183,10 @@ fn _stmt(g Gen, ind int, out []str) {
 	}
 }
 
-fn _program(n int) str {
+fn _program(n int, native bool) str {
 	out := [_HEAD]
+	if native { append(out, _SLEN) } else { append(out, "fn slen(s str) int { return len(s) }") }
+	append(out, "fn as_value(a str, b str) str {\n\tvar g fn(str, str) str = both\n\tif len(b) % 2 == 0 { g = plus }\n\ta = g(a, b)\n\treturn g(a, \"v\") + \"w\"\n}")
 	for f in 0..n {
 		g := Gen{k: 1, ss: ["a", "s1", "t1"], ps: ["p", "p1"], calls: f, loops: 0}
 		append(out, "fn f${f}(a str, k int, p P, all []str) !str {")
@@ -197,7 +214,7 @@ fn main() ! {
 	count := o.programs or 100
 	told := 0
 	for _ in 0..count {
-		src := _program(6)
+		src := _program(6, o.against == none || o.against == "arm")
 		write_file(path, src)?
 		x := start(ready(Native(""), path, dir + "/a", true)?, [], 60)?
 		b := ready(other.way, path, dir + "/b", true)?

@@ -203,3 +203,99 @@ test "a long text grows where it is" {
 	assert len(held) == 3072000 && ends_with(held, "f") && len(out) == 3072003 && ends_with(out, "fend")
 	for i in 0..3000 { assert out[i * 1024] == 48 && out[i * 1024 + 1023] == 102 }
 }
+
+fn grow(out str, n int) str {
+	if n == 0 { return out }
+	out += "${n}"
+	return grow(out, n - 1)
+}
+test "a function that takes over, as a value too" {
+	before := live_objects()
+	f := grow
+	for k in 0..50 {
+		s := "text ${k} long enough"
+		w := s
+		s = grow(s, 3)
+		s = f(s, 2)
+		s = f(s, 2)
+		assert s == w + "3212121" && w == "text ${k} long enough"
+	}
+	assert live_objects() == before
+}
+
+fn no(s str) !str {
+	if len(s) > 3 { fail "no" }
+	return s
+}
+fn last(k int) str {
+	s := "text ${k} long enough"
+	s += "1"
+	return s + (no(s) catch e {
+		s = "other ${k} text, longer"
+		s[..5]
+	}) + s
+}
+test "a part that gives the variable another text" {
+	before := live_objects()
+	for k in 0..5 {
+		s := "text ${k} long enough"
+		s += "0"
+		s += (no(s) catch e {
+			s = "other ${k} text, longer"
+			s += "!"
+			s[..5]
+		}) + s
+		assert s == "text ${k} long enough0other" + "other ${k} text, longer!"
+		assert last(k) == "text ${k} long enough1other" + "other ${k} text, longer"
+	}
+	assert live_objects() == before
+}
+
+fn tagged(out str, n int) !str {
+	out += "${n}"
+	if n == 2 { fail "two" }
+	return out + ";"
+}
+fn twice_tagged(k int) !str {
+	s := "text ${k} long enough"
+	s = tagged(s, 1)?
+	s = tagged(s, k)?
+	return s
+}
+fn keeps(k int) str {
+	s := "text ${k} long enough"
+	s = tagged(s, k) catch e { s + "!" }
+	s = tagged(s, k) or s
+	return s
+}
+test "a call that can fail" {
+	before := live_objects()
+	for k in 0..5 {
+		r := twice_tagged(k) catch e { e }
+		if k == 2 { assert r == "two" } else { assert r == "text ${k} long enough1;${k};" }
+		if k == 2 { assert keeps(k) == "text 2 long enough!" } else { assert keeps(k) == "text ${k} long enough${k};${k};" }
+	}
+	assert live_objects() == before
+}
+
+struct Deep { s str  n int }
+fn down(p Deep, d int, x int, y int) int {
+	p.n = d
+	p.s = "${p.s}${d % 10}x"
+	return down(p, d + 1, x * 3 % 97, (y + x) % 89) % 1000 + x * y
+}
+fn padded(p Deep, k int) int {
+	if k > 0 { return padded(p, k - 1) + k * p.n }
+	return down(p, 0, 1, 2)
+}
+
+test "a stack that ends while a text gets longer leaves it as it was" {
+	for k in 0..30 {
+		p := Deep{s: ""}
+		attempt(() => padded(p, k)) catch e { 0 }
+		assert len(p.s) >= p.n * 2
+		for i in max(0, len(p.s) - 40)..len(p.s) {
+			if i % 2 == 1 { assert p.s[i] == 'x' } else { assert int(p.s[i]) == 48 + i / 2 % 10 }
+		}
+	}
+}

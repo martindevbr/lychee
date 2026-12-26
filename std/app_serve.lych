@@ -368,7 +368,7 @@ fn __app_run[T](h __AppHost, api fn(AppUser) T, user AppUser, f int, args str, k
 		why[0] = e
 		true
 	}
-	if __fx > 3 { why[0] = "a live question only reads, and this function started a thread, sent something or wrote a file" }
+	if __fx > 3 && !contains(why[0], "a live question only reads") { why[0] = "a live question only reads, and this function wrote to a database or a file, sent something, or started or stopped a thread or a program" }
 	__db_only_reads(false)
 	if why[0] != "" && why[0] != (__app_own_text or "") {
 		// Not a word of the program for its user: it may have the path of a file.
