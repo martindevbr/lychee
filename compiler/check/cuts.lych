@@ -2,6 +2,8 @@
 //
 // p becomes the list of where the pieces end, and s is kept beside it. p[i] makes its text when it is asked for, and
 // parse_int(p[i]), parse_float(p[i]), p[i] == t, len(p[i]) and p[i][a..b] read it where it is (std/prelude_cuts.lych).
+// join(p[a..b], sep) with the sep of split is a part of s, `for w in p` makes one text each turn, and any other p[a..b]
+// a list of these pieces alone.
 // A program that uses p in another way, or would make the same text twice, keeps the list of texts.
 
 import "../tree"
@@ -18,6 +20,10 @@ struct _Cut {
 	// the constant numbers of the pieces whose texts are made: added by p[i], taken away again by a use that needs none
 	made map[int]int
 	other int
+	// how often many of them are made: by p[a..b] or a loop over p
+	many int
+	// the sep that split got, if it is written there
+	sep ?str
 	bad bool
 }
 
@@ -73,6 +79,28 @@ fn _light(w _Cuts, name str, args []tree.TE) int {
 	return -1
 }
 
+// The list that e is a part of, as p[a..b].
+fn _some(w _Cuts, e tree.TE) ?_Cut {
+	match e.k {
+		TeCall(name, args) {
+			if name == "__subslicer" { return w.of[tree.local(args[0])] }
+		}
+		else { }
+	}
+	return none
+}
+
+// Whether name(args) puts pieces of a list together as they stood in the text.
+fn _joins(w _Cuts, name str, args []tree.TE) bool {
+	if !starts_with(name, "join[") || len(args) != 2 || !has(w.c.m.std_names, "join") { return false }
+	p := _some(w, args[0]) or return false
+	sep := p.sep or return false
+	match args[1].k {
+		TeStr(t) { return t == sep && sep != "" }
+		else { return false }
+	}
+}
+
 fn _count_use(w _Cuts, e tree.TE) {
 	match e.k {
 		TeLocal(k) {
@@ -92,6 +120,13 @@ fn _count_use(w _Cuts, e tree.TE) {
 			}
 		}
 		TeCall(name, args) {
+			if p := _some(w, e) {
+				p.known += 1
+				p.many += 1
+			}
+			if _joins(w, name, args) {
+				if p := _some(w, args[0]) { p.many -= 1 }
+			}
 			k := _light(w, name, args)
 			if k >= 0 {
 				if p := _piece(w, args[k]) {
@@ -108,12 +143,22 @@ fn _count_use(w _Cuts, e tree.TE) {
 fn _count_in(w _Cuts, s tree.TS) {
 	match s.k {
 		TsAssign(to, _) { _spoil(w, to) }
+		TsForEach(_, _, xs, slots, b) {
+			if p := w.of[tree.local(xs)] {
+				p.known += 1
+				p.many += 1
+				// Such a body leaves out turns.
+				if tree.assigns(b, slots[0]) { p.bad = true }
+			}
+		}
 		else { }
 	}
 }
 
 // Whether no text of a piece is made twice, as far as one can see.
 fn _once(p _Cut) bool {
+	// One that is also among many is made twice, which costs less than the list.
+	if p.many > 1 || (p.many > 0 && p.other > 0) { return false }
 	n := p.other
 	for _, many in p.made {
 		if many > 1 || (many > 0 && p.other > 0) { return false }
@@ -137,7 +182,7 @@ fn _loops(w _Cuts, s tree.TS) {
 	tree.walk(inside, again, _count_in, _count_use)
 	tree.walk(inside, again, _leave_out, (x, e) => { })
 	for k, p in inside.of {
-		n := p.other
+		n := p.other + p.many
 		for _, many in p.made { n += many }
 		if n > 0 { w.of[k].bad = true }
 	}
@@ -153,10 +198,23 @@ fn _leave_out(w _Cuts, s tree.TS) {
 fn _find(w _Cuts, s tree.TS) {
 	match s.k {
 		TsLet(_, e, slot) {
-			if len(_args(w.c, e, "split") or []) == 2 && w.c.slot_types[slot] == e.ty { w.of[slot] = _Cut{slot: slot} }
+			if len(_args(w.c, e, "split") or []) == 2 && w.c.slot_types[slot] == e.ty { w.of[slot] = _Cut{slot: slot, sep: _written(e)} }
 		}
 		else { }
 	}
+}
+
+fn _written(e tree.TE) ?str {
+	match e.k {
+		TeCall(_, args) {
+			match args[1].k {
+				TeStr(t) { return t }
+				else { }
+			}
+		}
+		else { }
+	}
+	return none
 }
 
 // The arguments that say which piece is meant: the text, the ends, the length of sep, the number, the place in the program.
@@ -166,6 +224,65 @@ fn _which(w _Cuts, p _Cut, e tree.TE) []tree.TE {
 			return [te_at(tree.TeLocal(p.text), tree.TY_STR, e.pos), xs, te_at(tree.TeLocal(p.step), tree.TY_INT, e.pos), i, ck_here(w.c, e.pos)]
 		}
 		else { return [] }
+	}
+}
+
+// The same for p[a..b].
+fn _which_some(w _Cuts, p _Cut, e tree.TE) []tree.TE {
+	match e.k {
+		TeCall(_, args) {
+			return [te_at(tree.TeLocal(p.text), tree.TY_STR, e.pos), args[0], te_at(tree.TeLocal(p.step), tree.TY_INT, e.pos), args[1], args[2], args[3]]
+		}
+		else { return [] }
+	}
+}
+
+struct _Swap {
+	slot int
+	to tree.TE
+	found []tree.TE
+}
+
+// Puts p[i] in the place of w in the body of `for i, w in p`, if no use of w needs its text.
+fn _read_there(w _Cuts, body []tree.TS, slot int, it tree.TE) bool {
+	if tree.assigns(body, slot) { return false }
+	t := _Swap{slot: slot, to: it}
+	tree.walk(t, body, (x, s) => { }, (x, e) => {
+		match e.k {
+			TeLocal(k) {
+				if k == x.slot { append(x.found, e) }
+			}
+			else { }
+		}
+	})
+	for e in t.found { e.k = it.k }
+	p := _Cut{}
+	match it.k {
+		TeIndex(xs, _) { p.slot = tree.local(xs) }
+		else { }
+	}
+	tree.walk(_Cuts{c: w.c, of: {p.slot: p}}, body, _count_in, _count_use)
+	if p.other == 0 { return true }
+	for e in t.found { e.k = tree.TeLocal(slot) }
+	return false
+}
+
+// `for i, w in p { body }` counts, and makes w at the start of each turn if some use needs it.
+fn _rewrite_in(w _Cuts, s tree.TS) {
+	match s.k {
+		TsForEach(i, name, xs, slots, body) {
+			p := w.of[tree.local(xs)] or return
+			it := tree.TE{k: tree.TeIndex(xs, te_at(tree.TeLocal(slots[0]), tree.TY_INT, s.pos)), ty: tree.TY_STR, pos: s.pos}
+			size := te_at(tree.TeLen(te_at(tree.TeLocal(p.slot), xs.ty, s.pos)), tree.TY_INT, s.pos)
+			w.c.slot_types[slots[2]] = tree.TY_INT
+			if _read_there(w, body, slots[1], it) {
+				s.k = tree.TsForRange(i, slots[0], te_int(0, s.pos), size, slots[2], body)
+				return
+			}
+			first := tree.TS{k: tree.TsLet(name, te_call("__cut_text", _which(w, p, it), tree.TY_STR, s.pos), slots[1]), pos: s.pos}
+			s.k = tree.TsForRange(i, slots[0], te_int(0, s.pos), size, slots[2], append([first], body...))
+		}
+		else { }
 	}
 }
 
@@ -181,6 +298,14 @@ fn _rewrite(w _Cuts, e tree.TE) {
 			if p := _piece(w, e) { e.k = tree.TeCall("__cut_text", _which(w, p, e)) }
 		}
 		TeCall(name, args) {
+			if _joins(w, name, args) {
+				if p := _some(w, args[0]) { e.k = tree.TeCall("__cut_join", _which_some(w, p, args[0])) }
+				return
+			}
+			if p := _some(w, e) {
+				e.k = tree.TeCall("__cut_some", _which_some(w, p, e))
+				return
+			}
 			k := _light(w, name, args)
 			if k < 0 { return }
 			p := _piece(w, args[k]) or return
@@ -267,7 +392,7 @@ fn cut_lists(c Ck, body []tree.TS) {
 		p.text = _slot(c, tree.TY_STR)
 		p.step = _slot(c, tree.TY_INT)
 	}
-	tree.walk(w, body, (x, s) => { }, _rewrite)
+	tree.walk(w, body, _rewrite_in, _rewrite)
 	// The inner blocks first: what is put in is not looked at again.
 	tree.walk(w, body, _blocks, _blocks_in)
 	_make(w, body)

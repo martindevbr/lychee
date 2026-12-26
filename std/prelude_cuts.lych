@@ -89,6 +89,22 @@ fn __cut_part(s str, ends []int, step int, i int, where str, lo int, hi int, the
 	return __substr(s, at + lo, at + hi, there)
 }
 
+// Pieces lo to hi with what stood between them.
+fn __cut_join(s str, ends []int, step int, lo int, hi int, where str) str {
+	if hi == 9223372036854775807 { hi = len(ends) }
+	if lo < 0 || hi > len(ends) || lo > hi { __trap("slice out of range", where) }
+	if lo == hi { return "" }
+	return __piece(s, __cut_from(ends, step, lo, where), ends[hi - 1])
+}
+
+fn __cut_some(s str, ends []int, step int, lo int, hi int, where str) []str {
+	if hi == 9223372036854775807 { hi = len(ends) }
+	if lo < 0 || hi > len(ends) || lo > hi { __trap("slice out of range", where) }
+	out := make([]str, 0)
+	for i in lo..hi { append(out, __cut_text(s, ends, step, i, where)) }
+	return out
+}
+
 // What is not a plain number of up to 18 digits is left to the function for a text, with its errors.
 fn __cut_int(s str, ends []int, step int, i int, where str) !int {
 	at := __cut_from(ends, step, i, where)
