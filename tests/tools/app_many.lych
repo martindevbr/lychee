@@ -16,6 +16,8 @@ struct Api {
 	wait fn(int) !
 	half fn() !
 	leak fn() !str
+	thread fn() !
+	gate fn() !
 }
 
 // When an answer came, and the number of the last change in it.
@@ -38,6 +40,8 @@ fn api(db Db, user AppUser) Api {
 			db_insert(db, "items", Item{home: -1, text: "half"})?
 			fail "No, not this."
 		},
+		thread: () => { spawn(beside, db) },
+		gate: () => { if db_get(db, "gate") == none { fail "The gate is shut." } },
 		leak: () => read_file("C:/secret/place.txt")?,
 	}
 }
@@ -127,7 +131,11 @@ fn listen(c NetConn, out chan Seen) {
 	}
 }
 
+fn beside(db Db) { db_insert(db, "items", Item{home: -1, text: "half"}) catch e { return } }
+
 // ---- the tries ----
+
+fn change(db Db, user int) { app_set_password(db, user, "a third one") catch e { println(e) } }
 
 // What a page could do that is not ours.
 fn attacks(db Db) ! {
@@ -143,9 +151,22 @@ fn attacks(db Db) ! {
 	// The words of the program are for the user, the errors of the library for the log.
 	say(eve.c, [CALL, 2, 0, 4], "")?
 	assert contains(hear(eve.c)?, "The server could not do this.")
-	// A call of before, of which the server knows nothing: it does not guess.
-	say(eve.c, [AGAIN, 3, 0, 1, 4], "half")?
-	assert hear(eve.c)? == "\x08\x03" && count() == 0
+	// A thread would write after all.
+	say(eve.c, [LIVE, 2, 1, 5], "")?
+	assert contains(hear(eve.c)?, "The server could not do this.")
+	// A call of before, of which the server knows nothing: it does not guess, also when a connection broke in between.
+	net_close(open(eve.cookie, "lost")?)
+	sleep(100)
+	lost := open(eve.cookie, "lost")?
+	say(lost, [AGAIN, 3, 0, 1, 4], "half")?
+	assert hear(lost)? == "\x08\x03" && count() == 0
+	// A change that was refused stays refused, whoever sends it again and whatever has changed.
+	for i in 0..2 {
+		say(lost, [LATER, 1, 2], "p9\x06")?
+		assert hear(lost)? == "\x0d\x01\x11The gate is shut."
+		db_put(db, "gate", "open")?
+	}
+	net_close(lost)
 	for path in ["/tools/app_many.lych", "/tools/app_many.lyc%68", "/tools/app_many.LYCH"] { assert ask("GET", path, "", "", "", 3)?[0] == "404" }
 	// Somebody guesses at the account from many places: no new device gets in, and the one of eve does.
 	for i in 0..30 { assert signed("eve", "wrong+one", "", 100 + i)?[0] == "403" }
@@ -161,6 +182,18 @@ fn attacks(db Db) ! {
 	assert error_of(hear(line)) == "closed 4401"
 	say(eve.c, [CALL, 4, 0, 0], "")?
 	assert hear(eve.c)?[..2] == "\x06\x04"
+	// Who signs in with the old password while it is changed is out when that is done.
+	eve = Page{c: eve.c, cookie: known, token: eve.token}
+	changing := spawn(change, db, 3)
+	racing := []
+	for i in 0..3 {
+		r := signed("eve", "battery+staple", known, 160 + i)?
+		if r[0] == "200" { append(racing, r[1]) }
+	}
+	wait(changing)
+	for c in racing { assert lines(ask("GET", "/app/me", c, "", "", 170)?[2])[1] == "0" }
+	assert signed("eve", "battery+staple", known, 171)?[0] == "403"
+	eve = joined("eva", 172)?
 	// Fifty pages, and no more.
 	pages := []
 	for i in 0..49 { append(pages, open(eve.cookie, "p${i}")?) }
@@ -168,8 +201,8 @@ fn attacks(db Db) ! {
 	assert error_of(hear(more)) == "closed 1013"
 	for p in pages { net_close(p) }
 	// Whoever is no user any more writes nothing.
-	for u in db_select(db, Query{table: "app_users", where: "key", eq: "eve"}) { db_remove(db, "app_users", parse_int(u["id"])?)? }
-	say(eve.c, [CALL, 5, 0, 1, 4], "half")?
+	for u in db_select(db, Query{table: "app_users", where: "key", eq: "eva"}) { db_remove(db, "app_users", parse_int(u["id"])?)? }
+	say(eve.c, [CALL, 1, 0, 1, 4], "half")?
 	assert error_of(hear(eve.c)) == "closed 4401" && count() == 0
 	println("writes of a live question, guessed passwords, too many pages, a user who is gone: refused")
 }
@@ -238,7 +271,7 @@ fn many(db Db, count int, changes int) ! {
 	took := []
 	began_at := []
 	for n in 0..changes {
-		user := db_row(db, "app_users", 4 + n * together() % count) or fail "no user"
+		user := db_row(db, "app_users", 5 + n * together() % count) or fail "no user"
 		at := time_ms()
 		append(began_at, at)
 		db_insert(db, "items", Item{home: parse_int(user["id"])? / together(), text: "thing ${n}"})?

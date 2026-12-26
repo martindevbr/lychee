@@ -159,6 +159,7 @@ fn use(b Browser, dir str, servers []ProcOpen, pics str) ! {
 
 	waits(ann, bob, dir, servers, pics)?
 	devices(ann, bob, dir, servers, pics)?
+	order(ann, bob, dir, servers)?
 	versions(ann, bob, dir, servers, pics)?
 }
 
@@ -305,6 +306,37 @@ fn devices(ann Tab, bob Tab, dir str, servers []ProcOpen, pics str) ! {
 }
 
 // The page is older than the server.
+// Changes of two pages of one browser, with a clock that goes back between them, and a device without room.
+fn order(ann Tab, bob Tab, dir str, servers []ProcOpen) ! {
+	ended(dir, servers)?
+	says(ann, "Offline")?
+	write(ann, "A1")?
+	two := tab_beside(ann, "http://127.0.0.1:${PORT}/")?
+	says(two, "Waiting: 1")?
+	write(two, "B1")?
+	write(ann, "A2")?
+	tab_ask(ann, "Page.addScriptToEvaluateOnNewDocument", {"source": "const now = Date.now.bind(Date); Date.now = () => now() - 86400000;"})?
+	tab_ask(ann, "Page.reload", {})?
+	sleep(500)
+	says(ann, "Waiting: 3")?
+	write(ann, "C1")?
+	append(servers, site(dir)?)
+	online(ann)?
+	online(two)?
+	listed(bob, "C1")?
+	// Two pages may send at the same time, but each change once, and those of one page in their order.
+	all := listing(bob)?
+	for x in ["A1", "A2", "B1", "C1"] { assert len(split(all, x)) == 2 }
+	assert find(all, "A1") < find(all, "A2") && find(all, "A2") < find(all, "C1") && kept(ann, "later ")? == "0"
+	tab_ask(two, "Page.close", {}) catch e { }
+	tab_js(ann, "Storage.prototype.setItem = () => { throw new Error('full') }")?
+	write(ann, "D1")?
+	says(ann, "stay connected until they are sent")?
+	listed(bob, "D1")?
+	tab_ask(ann, "Page.reload", {})?
+	online(ann)?
+}
+
 fn versions(ann Tab, bob Tab, dir str, servers []ProcOpen, pics str) ! {
 	// The next version has a new field and a new order of the functions: the page of before goes on, what waited too.
 	ended(dir, servers)?
