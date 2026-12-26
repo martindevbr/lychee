@@ -29,6 +29,8 @@ fn __db_only_reads(on bool) {
 fn __db_may_read(db Db) ! { }
 
 fn __db_no_write(db Db) ! {
+	// Also when the function takes the error and goes on.
+	__fx = 4
 	fail "db: this function writes to ${db.path}, and a live question only reads: call it with app_do, app_then, app_ask or app_later"
 }
 

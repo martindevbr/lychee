@@ -431,7 +431,7 @@ def changed(what, side, server):
     counts, step = [], 1
     s = Listener(serve, server)
     k = Listener(between)
-    words = ["trust", "localhost", "root.pem", "limit", 300, "connect", "localhost", k.port, "tls", "localhost", "write", "x", "line", "close"]
+    words = ["trust", "localhost", "root.pem", "limit", 300 if SLOW == 1 else 5000, "connect", "localhost", k.port, "tls", "localhost", "write", "x", "line", "close"]
     say(*words)
     total = counts[0]
     step = 23 if SLOW > 1 else 1

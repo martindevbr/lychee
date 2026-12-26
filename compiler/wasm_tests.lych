@@ -398,6 +398,10 @@ fn main() {
 	assert contains(r, "trap: every thread is waiting for another one (deadlock)")
 }
 
+test "a text gets longer in a program without a join of many parts" {
+	assert wt_run(wt_module("fn main() {\n\tout := \"x\"\n\tfor a in args() { out += a }\n\tprint(out)\n}\n")?)? == "x"
+}
+
 // The functions of a layer that take the place of others are listed in load/target.lych: a list that does
 // not fit the library must not go unnoticed, and the name of a helper means nothing.
 test "what a system layer replaces fits the library" {
