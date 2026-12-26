@@ -80,7 +80,7 @@ One line per file, from the first comment of each. [ARCHITECTURE.md](ARCHITECTUR
 | check/foreign | 470 | `extern struct` and `out`: where C has each field, and the functions, written as source text, that copy a struct into the memory of a C library and back |
 | check/generic | 560 | Checks function literals and calls of generic functions, variants and structs |
 | check/hints | 210 | What to write in place of a slip that the checker finds: lists joined with `+`, a byte compared with a text, one list n times, `match` on a number, and a ... |
-| check/json | 600 | Calls with type arguments written, and the JSON and database conversions made for each type |
+| check/json | 530 | Calls with type arguments written, and the JSON and database conversions made for each type |
 | check/key_types | 250 | Which types can be the key of a map, and the functions of the library that are written for each form of a key |
 | check/keyed | 500 | Maps whose keys are structs, enums, bools or bytes: their operations become calls of the functions that key_types.lych writes for each form of a key |
 | check/keys | 30 | Checks the key that sort_by orders by |
@@ -102,6 +102,7 @@ One line per file, from the first comment of each. [ARCHITECTURE.md](ARCHITECTUR
 | check/ready | 470 | Bodies of library functions that were checked when the compiler was built: reads them from the data that ready_write.lych makes. load/prepared.lych says ... |
 | check/ready_write | 540 | Writes the checked bodies of library functions for ready.lych: when the compiler is built, for every function whose check leaves nothing behind but types ... |
 | check/record | 270 | What a check records for the language server: every local declaration, every checked expression with its type and what its name refers to, and the types of ... |
+| check/rows | 90 | The rows of a database read straight into structs: the functions that std/json_rows needs for each type |
 | check/schema | 90 | The JSON Schema of a type, for the descriptions of tools and answers in std/ai |
 | check/scope | 300 | Locals: scopes and slots, what function literals capture, and which values end up inside others |
 | check/shown | 100 | What the program needs to print and compare a value: the descriptor of its type and the layouts of the structs and enums in it, two texts for __show, __eq ... |
@@ -406,7 +407,7 @@ One line per file, from the first comment of each. [ARCHITECTURE.md](ARCHITECTUR
 | app_files | 130 | Part of std/app: the page around a program, its look, and what makes it start without a network |
 | app_later | 230 | Part of std/app: changes that wait for a connection. app_later writes a change on the device and sends it when it can |
 | app_page | 600 | Part of std/app: the side of the page |
-| app_serve | 550 | Part of std/app: the side of the server: accounts, the files of the page, and the functions for it |
+| app_serve | 560 | Part of std/app: the side of the server: accounts, the files of the page, and the functions for it |
 | app_view | 110 | Part of std/app: what the user sees around the page of a program: the form for signing in, the head, and the words at the bottom |
 | app_wires | 20 | Part of std/app: the way to std/app.js, which the loader of a page with std/app has |
 | args | 280 | Command-line arguments as a struct or an enum, read by the usage text that --help prints |
@@ -452,13 +453,13 @@ One line per file, from the first comment of each. [ARCHITECTURE.md](ARCHITECTUR
 | db_check | 150 | Part of std/db: whether a file is sound |
 | db_compact | 170 | Part of std/db: giving free pages back, by moving the last pages of the file into them |
 | db_decimal | 240 | Part of std/db: the order of values in a program that uses std/decimal, where 9.5 comes before 12.50 and both before any text |
-| db_found | 110 | Part of std/db: the rows that a query finds, kept as they are stored until it is known which of them are wanted, and read from there into structs |
+| db_found | 130 | Part of std/db: the rows that a query finds, kept as they are stored until it is known which of them are wanted, and read from there into structs |
 | db_group | 200 | Part of std/db: queries with `join`, `group` or `sum` |
 | db_holds | 120 | Part of std/db: the list of what a thread holds of the shared databases, turns and slots, so that a runtime error or the end of the thread can give all of ... |
 | db_log | 410 | Part of std/db: transactions, the write-ahead log and recovery |
 | db_pages | 550 | Part of std/db: bytes, the frame cache, pages and overflow values |
 | db_request | 300 | Part of std/db: the requests of a server that run beside each other on one database |
-| db_rows | 260 | Part of std/db: rows to bytes and back |
+| db_rows | 270 | Part of std/db: rows to bytes and back |
 | db_search | 120 | Part of std/db: finding a key in a page, decoded or as it lies in its image |
 | db_share | 600 | Part of std/db: one database, several threads |
 | db_spill | 180 | Part of std/db: transactions larger than memory, whose pages go to the log before the commit |
@@ -500,7 +501,7 @@ One line per file, from the first comment of each. [ARCHITECTURE.md](ARCHITECTUR
 | js | 60 | JavaScript around a program built with --target wasm: a page, or node |
 | json | 380 | JSON values, parsing and writing, and typed conversion |
 | json_dyn | 490 | Part of std/json: Dyn, a JSON value without a declared type |
-| json_rows | 200 | Part of std/json: rows of a database read straight into structs |
+| json_rows | 210 | Part of std/json: rows of a database read straight into structs |
 | json_text | 410 | Part of std/json: texts and whole numbers of JSON, eight bytes at a time |
 | json_typed | 590 | Part of std/json: json_decode, json_encode and form_decode for any type |
 | limits | 510 | The limits of a program (`allow` in its lychee.mod) while it runs |

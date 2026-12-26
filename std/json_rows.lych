@@ -128,8 +128,13 @@ fn __row_bool(r __Row, k int) bool {
 // Whether a value is this text, for the name of a variant.
 fn __row_is(r __Row, k int, name str) bool {
 	w := r.at[k]
-	n := len(name)
-	return w >= 0 && w & 0xFFFFFFFF == n && __memeq(__buf(__addr(r.text)) + (w >> 32), __buf(__addr(name)), n)
+	if w < 0 || w & 0xFFFFFFFF != len(name) { return false }
+	text := r.text
+	from := w >> 32
+	for i in 0..len(name) {
+		if text[from + i] != name[i] { return false }
+	}
+	return true
 }
 
 // A list, a map or a struct (nested) from the text of its JSON.
