@@ -334,6 +334,18 @@ test "replace_file keeps who may read the file" {
 	replace_file(p, "new")?
 	assert before != "" && rights() == before && read_file(p)? == "new"
 	assert list_dir(d)? == ["secret"]
+	if windows() {
+		// A file and a directory that let nobody delete: the save is refused, and leaves nothing.
+		me := env("USERNAME") or ""
+		low := "${d}/in"
+		make_dir(low)?
+		write_file(low + "/f", "old")?
+		assert run(["icacls", low + "/f", "/inheritance:r", "/grant:r", "${me}:(R,W)"])?.code == 0
+		assert run(["icacls", low, "/inheritance:r", "/grant:r", "${me}:(RX,W)"])?.code == 0
+		assert contains(error_of(replace_file(low + "/f", "new")) or "", "do not let this user delete it")
+		assert list_dir(low)? == ["f"] && read_file(low + "/f")? == "old"
+		assert run(["icacls", low, "/grant:r", "${me}:(OI)(CI)F"])?.code == 0
+	}
 	delete_tree(d)?
 }
 
@@ -350,6 +362,16 @@ test "replace_file through links, with long names, and what it refuses" {
 		for x in ["one", "two"] { replace_file("\\\\?\\${deep}\\file", x)? }
 		assert read_file(deep + "\\file")? == "two"
 		assert contains(error_of(replace_file("NUL", "x")) or "", "it is a device")
+		// Two files: without `\\?\` both names mean the first one.
+		write_file(deep + "\\plain", "mine")?
+		dot := "\\\\?\\${deep}\\plain."
+		write_file(dot, "old")?
+		replace_file(dot, "new")?
+		assert read_file(deep + "\\plain")? == "mine" && read_file(dot)? == "new" && read_file(full_path(dot)?)? == "new"
+		make_dir("\\\\?\\${deep}\\dir ")?
+		low := full_path("\\\\?\\${deep}\\dir ")?
+		replace_file(low + "/f", "in")?
+		assert list_dir(low)? == ["f"] && list_dir(deep)? == ["dir ", "file", "plain", "plain."]
 	} else {
 		assert run(["ln", "-s", "sub/none", "${d}/link"])?.code == 0
 		make_dir("${d}/sub")?

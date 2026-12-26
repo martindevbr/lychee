@@ -68,6 +68,17 @@ fn __os_copy_link(from str, to str) bool {
 	return __copy_file(__wide_name(from), __wide_name(to), 0, 0, 0, 2049) != 0
 }
 
+// The path of an entry. One that ends in a dot or a space needs `\\?\`: without it that is the entry beside it
+// whose name has none.
+fn __entry_of(dir, name str) str {
+	if ends_with(name, ".") || ends_with(name, " ") {
+		full := __os_full(dir)
+		if starts_with(full, "\\\\?\\") { return "${full}\\${name}" }
+		if full != "" && !starts_with(full, "\\\\") { return "\\\\?\\${full}\\${name}" }
+	}
+	return "${dir}/${name}"
+}
+
 // Removes a directory with all that is in it: "", or the path of what could not be removed.
 fn __os_delete_tree(path str) str {
 	// FILE_LIST_DIRECTORY, shared for reading and writing only: while the handle is open nobody can
@@ -84,7 +95,7 @@ fn __os_delete_tree(path str) str {
 	if __os_kind(path) != 2 { left = path }
 	if left == "" {
 		for name in (__os_dir(path) or []) {
-			at := "${path}/${name}"
+			at := __entry_of(path, name)
 			if __os_kind(at) == 2 { left = __os_delete_tree(at) } else if !__delete_name(at) { left = at }
 			if left != "" { break }
 		}
