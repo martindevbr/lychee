@@ -71,7 +71,8 @@ fn _app_field(c Ck, whole str, f str, ty int, own []int, pos int) ?U {
 		return none
 	}
 	real := resolve(c, f)
-	if !has(c.sigs, real) || c.sigs[real].ext {
+	// One of the library, such as delete_file, was never meant for the page.
+	if !has(c.sigs, real) || c.sigs[real].ext || has(c.m.std_names, real) {
 		error(c, pos, "E011", "${whole}.${f} needs a function '${f}'", fix)
 		return none
 	}
