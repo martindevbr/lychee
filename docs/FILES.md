@@ -108,7 +108,7 @@ One line per file, from the first comment of each. [ARCHITECTURE.md](ARCHITECTUR
 | check/wire | 360 | The functions of std/wire that depend on a type: a value as bytes and back, the functions of an interface called by their number, and the struct through ... |
 | check/wire_kept | 200 | The types of an interface of std/wire as a text, and the versions of it that were released: a file beside the source, `files.wire` for files.lych, which ... |
 | check_cases | 1040 | Erroneous programs for check_tests.lych, each checked as t.lych, and the standard modules checked as user files |
-| check_tests | 340 | Tests of the type checker written in Lychee |
+| check_tests | 350 | Tests of the type checker written in Lychee |
 | chip_sim/cores | 160 | The two processors of the simulated ESP32-S3 |
 | chip_sim/riscv | 530 | A simulator of the ESP32-C3 for tests: its processor (RV32IMC), its memories, and the few devices that std/os_chip.lych and std/chip.lych use |
 | chip_sim/riscv_bus | 120 | What hangs on the pins of the simulated chips, for tests of std/chip: a device with 256 registers on I2C (pins 8 and 9, address 0x50), and an SPI bus that ... |
@@ -122,7 +122,7 @@ One line per file, from the first comment of each. [ARCHITECTURE.md](ARCHITECTUR
 | commands/android | 170 | `build --target android`: the page of a program as an app for a phone, signed with the key of its maker |
 | commands/ask | 60 | The commands `context` and `edit`: what a change needs to know, and the change, by name |
 | commands/chip | 160 | What `build`, `run` and `test` do with a program for a chip: an image or an ELF file, and the simulator |
-| commands/commands | 590 | The commands: what each word after `lychee` does, their options, and the way of a program through the stages |
+| commands/commands | 600 | The commands: what each word after `lychee` does, their options, and the way of a program through the stages |
 | commands/cover_report | 90 | The report of `lychee test --coverage`: from what test programs noted, the lines that did not run |
 | commands/dev | 530 | `lychee dev main.lych`: runs a program and starts it anew when its files change |
 | commands/externs | 60 | Which functions of C libraries a program may call on the system it is built for |
@@ -134,7 +134,7 @@ One line per file, from the first comment of each. [ARCHITECTURE.md](ARCHITECTUR
 | commands/new | 100 | `new <template> <dir>`: writes a working project from a template inside the compiler |
 | commands/profile | 100 | `lychee profile`: builds a program, runs it and says in which lines its time goes, or with --memory which lines make its objects |
 | commands/profile_perf | 200 | The counters of the Linux kernel for `lychee profile`: samples of a program from outside of it |
-| commands/profile_read | 450 | The samples of `lychee profile` (std/profile.lych says how they are written), and the report: the lines of the program's own files that cost most, with all ... |
+| commands/profile_read | 490 | The samples of `lychee profile` (std/profile.lych says how they are written), and the report: the lines of the program's own files that cost most, with all ... |
 | commands/record | 140 | `--record` of run, test and build: a program that writes down all that comes from outside (std/os_linux_record.lych). replay.lych repeats it |
 | commands/replay | 560 | `lychee replay`: runs a program again from its recording (interp/repeat.lych), and answers questions about that run |
 | commands/replay_spots | 290 | The statements of a program's own files as places for questions (replay.lych), and the code that is put there: before a statement, or in the body of a loop, ... |
@@ -188,7 +188,7 @@ One line per file, from the first comment of each. [ARCHITECTURE.md](ARCHITECTUR
 | load/parse | 60 | Part of load: the parse of each file, which one command or the language server keeps for the next program |
 | load/pkg | 570 | Packages: libraries kept in git repositories |
 | load/pkg_hash | 30 | The SHA-256 of the files of a package, which lychee.lock pins |
-| load/std_files | 360 | The standard library inside the compiler: each file of std/ as it is when the compiler is built |
+| load/std_files | 370 | The standard library inside the compiler: each file of std/ as it is when the compiler is built |
 | load/std_names | 20 | The names of the standard files: those that every program starts with, and the modules |
 | load/target | 380 | What the compiler knows about each system it builds for, besides the code generator itself. docs/BACKEND.md, "Adding a target", says what a new one must supply |
 | lower/borrow | 450 | Which references need no count of their own |
@@ -524,6 +524,7 @@ One line per file, from the first comment of each. [ARCHITECTURE.md](ARCHITECTUR
 | os_macos_lib | 110 | Libraries made of Lychee, for macOS: threads of the host, faults, the environment |
 | os_macos_net | 270 | Part of std/os_macos.lych: sockets, names of hosts, and waiting for many descriptors with kqueue |
 | os_macos_proc | 340 | Part of std/os_macos.lych: other programs, and what the system knows about them |
+| os_macos_profile | 80 | Operating system layer for macOS: the clock of `lychee profile` and its file (std/profile.lych) |
 | os_wasm | 590 | Operating system layer for WebAssembly, over WASI preview 1: the process, memory, clocks and what WebAssembly lacks. std/os_windows.lych and ... |
 | os_wasm_files | 540 | Operating system layer for WebAssembly: files, for std/fs and std/db |
 | os_wasm_threads | 220 | Threads and channels for WebAssembly, for programs that call spawn: each thread is an instance of the module |

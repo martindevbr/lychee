@@ -92,6 +92,25 @@ fn _walk(g native.Gen, b []byte, at int, n int) []int {
 			if off <= pc - f.start { want = f.asm.bound_depth[k] / 8 }
 		}
 	}
+	// On ARM64 the return address is in x30 until the function has stored it, and in one that calls nothing always; the
+	// second note of a function says that it is stored (arm64/func.lych).
+	link := mem_get64(b, at + 40) - 1
+	if link >= 0 {
+		notes := 2
+		if i >= 0 { notes = len(filter(g.frames[i].asm.bound_at, off => off <= pc - g.frames[i].start)) }
+		j := _frame_at(g, link)
+		if (i < 0 || notes < 2) && j >= 0 {
+			site := _site(g.frames[j], link)
+			if site >= 0 {
+				append(out, link)
+				// Of a function of the system nobody knows how large its frame is.
+				up := -1
+				if notes == 1 { up = want }
+				want = -1
+				if i >= 0 { want = up + 1 + g.frames[j].depth / 8 + g.frames[j].asm.site_extra[site] }
+			}
+		}
+	}
 	for k in 8..n {
 		v := mem_get64(b, at + k * 8)
 		up := v >> 32
@@ -108,6 +127,8 @@ fn _walk(g native.Gen, b []byte, at int, n int) []int {
 			if want >= 0 { want = -1 }
 			continue
 		}
+		// Stored by the function of the system since.
+		if want < 0 && len(out) == 2 && off == link { continue }
 		site := _site(g.frames[j], off)
 		if site < 0 {
 			if want >= 0 && len(out) > 1 { break }
@@ -121,8 +142,19 @@ fn _walk(g native.Gen, b []byte, at int, n int) []int {
 }
 
 // The same where the frame of the innermost function is on its way out: from the first word that
-// is a return address.
+// is a return address, or on ARM64 from x30, which the function has loaded again.
 fn _loose(g native.Gen, b []byte, at int, n int, pc int) []int {
+	link := mem_get64(b, at + 40) - 1
+	if link >= 0 {
+		j := _frame_at(g, link)
+		if j >= 0 && j != _frame_at(g, pc) && _site(g.frames[j], link) >= 0 {
+			mem_put64(b, at + 16, -1)
+			out := _walk(g, b, at, n)
+			out[0] = pc
+			return out
+		}
+		mem_put64(b, at + 40, 0)
+	}
 	for k in 8..n {
 		off := mem_get64(b, at + k * 8) & 0xFFFFFFFF
 		j := _frame_at(g, off)

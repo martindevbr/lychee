@@ -182,7 +182,12 @@ fn compile(path str, job LycJob) ?[]byte {
 			return module
 		}
 		if job.mode & load.ARM != 0 {
-			g := arm64.generate(arm64.prepare(cx, funcs), false)
+			p := arm64.prepare(cx, funcs)
+			g := arm64.generate(p, false)
+			if h := job.last {
+				append(h.made, p)
+				append(h.code, g)
+			}
 			step(clock, "opt, alloc and emit")
 			if job.mode & load.MAC != 0 {
 				made := arm64.mo_file(g.out)

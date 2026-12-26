@@ -1,0 +1,76 @@
+// Operating system layer for macOS: the clock of `lychee profile` and its file (std/profile.lych).
+//
+// As on Linux where the counters of the kernel are forbidden: SIGPROF for each millisecond of processor time, which reaches
+// the thread that is running. A function that calls nothing keeps its return address in x30, so a
+// sample has that too, in the word at +40: one more than its place in the code, 0 for outside of it.
+
+extern "libSystem.B.dylib" "setitimer" fn __c_setitimer(which int, new int, old int) i32
+
+// O_WRONLY | O_CREAT | O_APPEND | O_CLOEXEC, by their numbers on Linux
+fn __profile_open(path str) int {
+	return __sys_2(__buf(__addr(path)), 525377, 384, 0, 0, 0)
+}
+
+// With the time of the processor so far: getrusage gives seconds and microseconds, for the program and for the system.
+fn __profile_write(s int) {
+	at := s + 64
+	if __c_getrusage(0, at) == 0 {
+		__st(s + 4096 + 24, __ld(at) * 1000000 + __mac_ld4(at + 8))
+		__st(s + 4096 + 32, __ld(at + 16) * 1000000 + __mac_ld4(at + 24))
+	}
+	__c_write(__ld(s + 8), s + 4096, __ld(s + 4096) * 8)
+}
+
+// The end of the stack that sp is in, or as far as a sample looks; sp itself when it is another stack.
+fn __profile_top(s int, sp int) int {
+	top := __c_stack_top(__c_self())
+	if sp >= top || sp < top - 8388608 { return sp }
+	return min(top, sp + __PROFILE_STACK)
+}
+
+// Nothing to do when a thread starts.
+fn __profile_enter() { }
+
+// Called at the end of a thread, before it gives its memory back, the stack for signals too:
+// from here on none may come (SIG_BLOCK, SIGPROF).
+fn __profile_leave() {
+	__st(__scratch(), 67108864)
+	__sys_14(0, __scratch(), 0, 0, 0, 0)
+}
+
+fn __profile_clock(s int) {
+	at := __mac_own()
+	// SA_ONSTACK | SA_RESTART | SA_SIGINFO
+	__st(at, __ld(__addr(__profile_tick)))
+	__st(at + 8, 0x43 << 32)
+	__c_sigaction(27, at, 0)
+	__st(at, 0)
+	__st(at + 8, 1000)
+	__st(at + 16, 0)
+	__st(at + 24, 1000)
+	// ITIMER_PROF
+	__c_setitimer(2, at, 0)
+}
+
+// uc is the ucontext, as in __mac_os_fault: the globals have to be found first, and a thread that has none yet, or
+// none any more, is left out. So is this sample while another thread writes one.
+fn __profile_tick(signal int, info int, uc int) {
+	g := __c_key_get(__ld(__stop_word() + 16))
+	if g == 0 { return }
+	__setgb(g)
+	if __proc == 0 { return }
+	s := __ld(__proc + 56)
+	if s == 0 || __cas(s, 0, 1) != 0 { return }
+	// The program that was interrupted may be about to look at the number of its last error.
+	e := __c_error()
+	was := __mac_ld4(e)
+	state := __ld(uc + 48)
+	sp := __ld(state + 264)
+	link := __ld(state + 256) - __ld(s + 16)
+	__st(s + 4096 + 40, 0)
+	if link >= 0 && link < __ld(s + 24) - __ld(s + 16) { __st(s + 4096 + 40, link + 1) }
+	__profile_take(s, __ld(state + 272), sp, __profile_top(s, sp), 1)
+	__profile_write(s)
+	__mac_st4(e, was)
+	__xchg(s, 0)
+}

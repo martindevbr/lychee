@@ -197,6 +197,7 @@ fn ae_stub(e Emit, s native.Stub) {
 		call(e, e.g.ovf_log)
 		site(e, place, words)
 	} else {
+		if s.place != 0 { native.note_line(a, s.place) }
 		mov(a, 0, s.reg)
 		call(e, e.g.free)
 		site(e, 0, words)
@@ -271,6 +272,7 @@ fn emit(g native.Gen, f ir.Func, al back.Alloc, info native.Info, reach int) Emi
 		k := 0
 		while k < len(b.insts) {
 			i := b.insts[k]
+			if i.at != 0 { native.note_line(a, i.at) }
 			if k + 1 < len(b.insts) && i.op == ir.IR_BIN && i.sub == ir.IB_FSET {
 				j := b.insts[k + 1]
 				if j.op == ir.IR_BR && j.sub <= ir.CC_NE && j.b == 0 && j.a == ir.reg(i.d) && info.nuse[i.d] == 1 {

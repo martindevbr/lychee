@@ -84,7 +84,7 @@ const DEV = 16384
 fn added(mode int, t Target) []str {
 	if mode & LIB != 0 { return append(added(mode - LIB, t), ["os_lib", "os_${replace(t.name, "-arm64", "")}_lib"]...) }
 	if mode & CLIB != 0 { return append(added(mode - CLIB, t), "os_linux_clib") }
-	if mode & PROFILE != 0 { return ["profile", "os_${t.name}_profile"] }
+	if mode & PROFILE != 0 { return ["profile", "os_${replace(t.name, "-arm64", "")}_profile"] }
 	if mode & RECORD != 0 { return ["os_${t.name}_record", "os_${t.name}_record_calls"] }
 	if mode & REPLAY != 0 { return ["replay"] }
 	return []

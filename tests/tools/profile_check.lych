@@ -3,7 +3,7 @@
 //     lychee run tests/tools/profile_check.lych [path of lychee]
 //
 // Time: by the counters of the Linux kernel, by the timer inside the program (Linux with
-// LYCHEE_PERF=0) and by the sampling thread on Windows. Where the kernel forbids its counters,
+// LYCHEE_PERF=0, and macOS) and by the sampling thread on Windows. Where the kernel forbids its counters,
 // the command takes the timer by itself, and the check says so. Objects: the counts are exact but
 // for the last few in a thousand.
 //
@@ -73,7 +73,7 @@ fn main() ! {
 	c := Checks{}
 	r := Run{c: c, lychee: tested(first(args()))?, what: "time"}
 	times(r)?
-	if os_name() != "windows" { times(Run{c: c, lychee: r.lychee, what: "timer", env: {"LYCHEE_PERF": "0"}})? }
+	if os_name() == "linux" { times(Run{c: c, lychee: r.lychee, what: "timer", env: {"LYCHEE_PERF": "0"}})? }
 	r.what = "objects"
 	objects := profile(r, "tests/tools/profiled/objects.lych", ["--memory"], [])?
 	ends(r, "", objects, 7, "300000\n")

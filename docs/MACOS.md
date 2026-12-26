@@ -30,7 +30,7 @@ A program that has run must not be written over in place: macOS remembers its si
 - **A thread that waits** takes about 66 KB of memory, since pages have 16 KB; on Linux it is less than 40.
 - **Serial ports** are `/dev/cu.NAME`; `/dev/tty.NAME` is the same port and opens as that. **I2C and SPI** (std/bus) are not there; opening one is an error that says so.
 - **`lychee build --lib`** writes `libNAME.dylib`. A C program that is linked with it needs to be told where it lies: `cc main.c -L. -lfruit -Wl,-rpath,@executable_path`. One in Lychee names the place itself: `extern "@executable_path/libfruit.dylib" fn ...`.
-- **`lychee profile`, `--record` and `replay` with native code** are not there. `lychee replay` of a recording made elsewhere works, for it interprets.
+- **`--record` and `replay` with native code** are not there. `lychee replay` of a recording made elsewhere works, for it interprets.
 - **The checking mode of the interpreter** (`LYCHEE_INTERP=check`) has a small system of its own in place of the real calls, as on Windows.
 - **Certificates** of authorities are read from `/etc/ssl/cert.pem`, which comes with the system. Those that somebody added to the keychain are not known; `SSL_CERT_FILE` names another file.
 
