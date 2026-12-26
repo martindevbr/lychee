@@ -79,7 +79,7 @@ fn prepare(cx lower.Cx, lowered []?ir.Func) back.Prog {
 		if starts_with(name, "__") && contains(stubs, check.plain(name)) { p.funcs[i] = none }
 	}
 	// The second processor of the ESP32-S3 helps with a `parallel for`.
-	if used_in(cx, "__par_worker") { back.twins(p) }
+	if used_in(cx, "__os_thread") { back.twins(p) }
 	entry := cx.index["__entry"]
 	main := cx.index["main"] or -1
 	if main >= 0 && !has(cx.statics.funcs, main) { opt.exit_releases(p.funcs, entry, main) }

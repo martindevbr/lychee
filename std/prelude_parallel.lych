@@ -445,7 +445,7 @@ fn __par_call(want int) {
 		gone = next
 	}
 	for i in 0..new {
-		if !__par_start(pool) {
+		if __par_start(pool) == 0 {
 			// The system has no more threads: the loop goes on with those there are.
 			__xadd(pool + 24, i - new)
 			break
@@ -460,7 +460,8 @@ fn __par_more(want int, unused int) int {
 	return 0
 }
 
-fn __par_start(pool int) bool {
+// Its record, or 0 when there is no room for a thread.
+fn __par_start(pool int) int {
 	__threads = 1
 	t := __salloc(112)
 	// A function value is an object whose first word is the code.
@@ -471,10 +472,10 @@ fn __par_start(pool int) bool {
 	__st(t + 48, __tty)
 	__st(t + 56, __sp0)
 	__st(t + 64, __proc)
-	if __os_thread(t) { return true }
+	if __os_thread(t) { return t }
 	__sfree(__ld(t + 24))
 	__sfree(t)
-	return false
+	return 0
 }
 
 // The thread that has loop l waits for the helpers in it.

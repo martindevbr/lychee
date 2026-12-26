@@ -268,13 +268,16 @@ fn of(mode int) Target {
 		name := "esp32c3"
 		// The ESP32-C3 has one processor, and std/os_chip_threads.lych is for two.
 		lonely := ["__os_thread"]
-		replaces := "par_run ${_CHIP}"
+		names := "par_run ${_CHIP}"
+		layer := ["os_chip", "os_chip_${name[5..]}", "os_chip_heap", "os_chip_trap", "os_chip_text", "os_chip_math", "os_chip_float", "os_chip_lacks", "os_chip_threads"]
 		if s3 {
 			name = "esp32s3"
 			lonely = []
-			replaces = _CHIP
+			names = "par_worker ${names}"
+			layer[1] = "os_chip_s3"
+			append(layer, "os_chip_parallel")
 		}
-		return Target{name: name, system: "the ${upper(name[..5])}-${upper(name[5..])}", layer: ["os_chip", "os_chip_${name[5..]}", "os_chip_heap", "os_chip_trap", "os_chip_text", "os_chip_math", "os_chip_float", "os_chip_lacks", "os_chip_threads"], tls: "tls_wasm", prefix: "__chip_", replaces: replaces, js: false, chip: true, dlls: false, lacks: [
+		return Target{name: name, system: "the ${upper(name[..5])}-${upper(name[5..])}", layer: layer, tls: "tls_wasm", prefix: "__chip_", replaces: names, js: false, chip: true, dlls: false, lacks: [
 			Lack{what: "threads", fix: "do the work in one loop, with time_ms() to see what is due, use an ESP32-S3, ${native}", funcs: lonely},
 			Lack{what: "other programs", fix: "do the work in this program, ${native}", funcs: ["__os_run", "__os_spawn", "__os_wait", "__os_kill", "__os_proc_start", "__os_proc_wait", "__os_proc_use", "__os_proc_stop", "__os_proc_born"]},
 			Lack{what: "the memory of a machine", fix: "use a size that fits the chip, ${native}", funcs: ["__os_memory_now"]},
