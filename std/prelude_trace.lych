@@ -251,9 +251,11 @@ fn __in_code(pc int) bool {
 	return __tr_func(__trace_table(), pc - __code_start()) != 0
 }
 
-// A failed `?` or `fail` in main: the error, the place and the calls that led there.
+// A failed `?` or `fail` in main: the error, and where the system says so, the place and the calls that led there.
 fn __main_failed(e str) {
-	__eprint(__trap_text("error: ", e, __trace(__sp(), __pc(), false)))
+	at := ""
+	if __os_main_place() { at = __trace(__sp(), __pc(), false) }
+	__eprint(__trap_text("error: ", e, at))
 	exit(1)
 }
 

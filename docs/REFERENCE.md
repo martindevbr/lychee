@@ -127,7 +127,7 @@ trap: stack overflow in walk
   at main (tree.lych:30)
 ```
 
-An error that `main() !` does not handle prints `error: message`, then where `main` received it, and exits with code 1. Assertions outside tests stop the program the same way.
+An error that `main() !` does not handle prints `error: message` and exits with code 1. Under `lychee run`, `lychee test` and `lychee dev` the lines below it say where `main` received it; for a built program `LYCHEE_TRACE=1` in the environment adds them (up to 0.48 it always printed them; a program for WebAssembly or a chip still does). Assertions outside tests stop the program the same way.
 
 The trace costs nothing while the program runs. The compiler writes a table into the executable (function code ranges, frame sizes, the line of each call) that only the error path reads; it adds about 4 KB to a hello world.
 

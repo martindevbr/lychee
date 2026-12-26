@@ -503,7 +503,7 @@ One line per file, from the first comment of each. [ARCHITECTURE.md](ARCHITECTUR
 | jobs_times | 90 | Part of std/jobs: jobs that come again and again |
 | js | 60 | JavaScript around a program built with --target wasm: a page, or node |
 | json | 380 | JSON values, parsing and writing, and typed conversion |
-| json_dyn | 490 | Part of std/json: Dyn, a JSON value without a declared type |
+| json_dyn | 520 | Part of std/json: Dyn, a JSON value without a declared type |
 | json_rows | 200 | Part of std/json: rows of a database read straight into structs |
 | json_text | 410 | Part of std/json: texts and whole numbers of JSON, eight bytes at a time |
 | json_typed | 590 | Part of std/json: json_decode, json_encode and form_decode for any type |

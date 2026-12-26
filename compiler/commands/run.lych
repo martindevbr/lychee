@@ -140,6 +140,8 @@ fn run_exe(bytes []byte, args []str, linux bool, vars map[str]str, source str, l
 	make_executable(exe)
 	// The firewall of Windows would ask about each new program that listens on every interface.
 	if !linux && env("LYCHEE_HOST") == none { vars["LYCHEE_HOST"] = "127.0.0.1" }
+	if env("LYCHEE_TRACE") == none { vars["LYCHEE_TRACE"] = "1" }
+	if linux && here { vars["WSLENV"] = "LYCHEE_TRACE:${vars["WSLENV"] or (env("WSLENV") or "")}" }
 	line := [exe]
 	if linux && here { line = ["wsl.exe", "-d", env("LYCHEE_WSL_DISTRO") or "parrot", "--exec", wsl_path(exe)] }
 	append(line, args...)

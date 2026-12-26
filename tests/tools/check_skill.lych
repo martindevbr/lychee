@@ -8,6 +8,8 @@
 //   exists: in the library, in a program of the same file, or in NAMED below.
 // - Relative links lead to files inside the folder and to headings in them, and every file is
 //   reachable from SKILL.md.
+// - SKILL.md is the first page of SPEC.md, what `lychee spec` prints, between a head and a table of its own. With
+//   `--write` this program puts the page there.
 // - The frontmatter follows the Agent Skills format.
 // - No file is larger than its limit in tokens, counted in letters (tokens.lych).
 import "../../tools/kit.lych"
@@ -17,12 +19,12 @@ import "std/regex"
 import "tokens.lych"
 
 const SKILL = "SKILLS/lychee"
-// SKILL.md is in the context of every session that uses the skill, in place of the specification
-// (2,650 tokens); the others are read on demand.
-const LIMIT_SKILL = 2300
+// SKILL.md is in the context of every session that uses the skill, in place of `lychee spec`; the others are read on
+// demand.
+const LIMIT_SKILL = 3500
 const LIMIT = 1900
 // Names in the text that are examples, or built into the compiler without a page of `lychee doc`.
-const NAMED = "f g p d fn name main A B P Dot take contains make spawn wait send recv close select rgb_led"
+const NAMED = "undo first work Add f g p d fn name main A B P Dot take contains make spawn wait send recv close select rgb_led"
 
 struct Skill {
 	c Checks
@@ -63,7 +65,11 @@ fn check_blocks(s Skill, name str) !int {
 	n := 0
 	for i, b in bs {
 		where := "${name}:${b.line}"
-		if b.lang == "lychee" || b.lang == "chip" {
+		// The page of SPEC.md: its first block is a program, the others are lists of names.
+		if name == "SKILL.md" {
+			if i == 0 { program(s, where, b, none)? }
+			n = 1
+		} else if b.lang == "lychee" || b.lang == "chip" {
 			var printed ?str = none
 			if i + 1 < len(bs) && bs[i + 1].lang == "text" { printed = bs[i + 1].code }
 			program(s, where, b, printed)?
@@ -135,13 +141,28 @@ fn check_front(s Skill) ! {
 	}
 }
 
+// SKILL.md with the first page of SPEC.md in it.
+fn with_page(text str) !str {
+	front := find_from(text, "\n---\n", 4) + 5
+	more := find(text, "\n## More\n")
+	if front < 5 || more < 0 { fail "SKILL.md needs a frontmatter and a section More" }
+	page := split(replace(read_file("SPEC.md")?, "\r\n", "\n"), "\n## Modules in detail\n")[0]
+	return "${text[..front]}\n${trim(page)}\n${text[more..]}"
+}
+
 fn main() ! {
+	own := path_join(SKILL, "SKILL.md")
+	if contains(args(), "--write") {
+		write_file(own, with_page(replace(read_file(own)?, "\r\n", "\n"))?)?
+		return
+	}
 	s := Skill{c: Checks{}, lychee: tested(first(args()))?, files: make(map[str]str), known: split(NAMED, " ")}
 	s.commands = map(found("(?m)^  ([a-z]+)", said(SKILL, [s.lychee])?.out)?, m => m.groups[0])
 	names := list_dir(SKILL)?
 	sort_strs(names)
 	for name in names { s.files[name] = replace(read_file(path_join(SKILL, name))?, "\r\n", "\n") }
 	check_front(s)?
+	expect(s.c, "SKILL.md", with_page(s.files["SKILL.md"])? == s.files["SKILL.md"], "not the first page of SPEC.md: `lychee run tests/tools/check_skill.lych --write`")
 	linked := ["SKILL.md"]
 	for name, text in s.files {
 		check_links(s, name, text, linked)?

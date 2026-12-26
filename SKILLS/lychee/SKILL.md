@@ -3,123 +3,137 @@ name: lychee
 description: Write, run, test, fix, port and debug programs in Lychee, the small compiled language of .lych files. Load it before the first line of Lychee, whenever a task names Lychee, touches a .lych file or a project with lychee.mod, or needs the `lychee` command, and for any question about the language. Models were not trained on Lychee, so do not write it from memory. Not for lychee the fruit.
 ---
 
-# Lychee
+# Lychee Lang
 
-Statically typed, compiled, close to Go, with `?` for errors and `match` on enums as in Rust. This page is enough for text, files and JSON; [More](#more) has the rest.
+A small compiled language, statically typed: Go without its ceremony. What is not said here works as in Go, or the compiler says what to write. Files end in `.lych`; `lychee run f.lych a b` compiles and runs, `lychee test f.lych` runs the `test` blocks.
 
-## Work loop
+This page is enough for most programs of one file: files, JSON, arguments, HTTP requests, a database, dates, CSV. Write the whole file and run it early on a sample input: every slip comes back in one line with its `fix:`, all of them in one round.
 
-1. Write the whole file at once, after the pattern below. Do not check syntax in your head: the compiler names every slip with its `fix:`.
-2. Try it with one command: `lychee test main.lych && printf 'input\n' | lychee run main.lych args`.
-3. Apply each `fix:` as written, all in one edit, and run again until the output is right.
-4. In a git project, before handover: `lychee can --since HEAD` prints what it can newly reach.
-
-No `lychee` command: [setup.md](setup.md).
-
-## The pattern
-
-```lychee
+```
 import "std/fs"
 import "std/json"
 
-enum Event { Arrive(int, str), Leave(int) }
+const FILE = "library.json"
 
-struct Parcel {
-	id int
-	city str
-	left bool
-	note ?str                                         // may be none
+struct Book { id int  title str  tags []str  reader ?str }    // ?str: a str or none
+
+struct Library { next int  books []Book }
+
+enum Order { Add(str), Lend(int, str) }
+
+fn load() !Library {                                      // `!`: may fail
+	if !file_exists(FILE) { return Library{next: 1} }     // fields left out are zero, "", [], none
+	return json_decode[Library](read_file(FILE)?)         // `?` passes the error up; a field missing in the text fails, unless it is ?T
 }
 
-struct Depot { day int  parcels []Parcel }
-
-fn load(path str) !Depot {                            // `!`: can fail
-	if !file_exists(path) { return Depot{day: 1} }    // fields left out are zero, "", [], none
-	return json_decode[Depot](read_file(path)?)       // `?` passes the error up; types are checked
-}
-
-fn parse(line str) !Event {
-	w := filter(split(line, " "), x => x != "")       // words
-	if len(w) == 3 && w[0] == "arrive" { return Arrive(parse_int(w[1])?, w[2]) }
-	if len(w) == 2 && w[0] == "leave" { return Leave(parse_int(w[1])?) }
+fn parse(line str) !Order {
+	w := split(trim(line), " ")
+	if w[0] == "add" && len(w) > 1 { return Add(join(w[1..], " ")) }
+	if w[0] == "lend" && len(w) == 3 { return Lend(parse_int(w[1])?, w[2]) }
 	fail "bad line: ${line}"
 }
 
-fn apply(d Depot, e Event) ! {                        // `!` alone: fails or returns nothing
-	match e {
-		Arrive(id, city) { append(d.parcels, Parcel{id: id, city: city}) }
-		Leave(id) {
-			for p in d.parcels {
-				if p.id == id {
-					p.left = true                     // changes the one in the list
-					return
-				}
-			}
-			fail "no parcel ${id}"
-		}
-	}
-}
-
-fn report(d Depot) []str {
-	count := {}
-	for p in d.parcels {
-		if !p.left { count[p.city] = (count[p.city] or 0) + 1 }
-	}
-	cities := keys(count)
-	sort_strs(cities)
-	sort_by(cities, c => -count[c])                   // stable: most first, ties by name
-	return map(cities, c => "${pad_right(c, 10)} ${count[c]}")
-}
-
-fn main() {
-	a := args()                                       // without the program name
-	if len(a) != 1 {
-		eprintln("usage: depot FILE < events")
-		exit(2)
-	}
-	d := load(a[0]) catch e {                         // e is the message; the block leaves or ends with a value
-		eprintln("error: ${e}")
-		exit(1)
-	}
-	for i, line in lines(read_all()) {                // standard input
-		event := parse(line) catch e {
-			eprintln("line ${i + 1}: ${e}")
+fn main() ! {                                             // an error leaves main: `error: ...` on stderr, exit code 1
+	lib := load()?
+	for line in lines(read_all()) {                       // all of stdin; args() are the arguments
+		order := parse(line) catch e {                    // or: `or default`, `or none`, `or return`, `or continue`
+			eprintln(e)
 			continue
 		}
-		apply(d, event) catch e { eprintln(e) }
+		match order {
+			Add(title) {
+				append(lib.books, Book{id: lib.next, title: title})
+				lib.next += 1
+			}
+			Lend(id, who) {
+				for b in lib.books { if b.id == id { b.reader = who } }    // changes the one in the list
+			}
+		}
 	}
-	for l in report(d) { println(l) }
-	write_file(a[0], json_encode(d)) catch e { eprintln(e) }
+	count := {}
+	for b in lib.books {
+		if r := b.reader { count[r] = (count[r] or 0) + 1 }
+	}
+	names := keys(count)
+	sort_by(names, n => [-count[n]])                      // changes names; most first, ties stay in order
+	for n in names { println("${pad_right(n, 10)} ${fmt(float(count[n]) / 7, 2)}") }
+	write_file(FILE, json_encode(lib))?
 }
 
-test "depot" {
-	d := Depot{}
-	apply(d, parse("arrive 7 Oslo")?)?                // `?` works in tests
-	assert report(d) == ["Oslo       1"]
-	assert error_of(parse("arrive")) == "bad line: arrive"
-	assert (parse_int("x") or 0) == 0
+test "parse" {
+	assert error_of(parse("x")) == "bad line: x"
 }
 ```
 
-## What may differ from what you expect
+## What would surprise you
 
-- `x := 1` declares, `x = 2` assigns; one statement per line. There are no ternaries, tuples, `a, b = b, a`, default arguments, globals, `try`, or methods inside structs (`x.f()` calls the function `f(x)`). `if` and `match` give no value. `match` takes enums, int, byte and str: `A(n) | B(n) { }`, `"a" | "b" { }`. Parameters and fields: `a, b int`.
-- Loops: `for x in xs`, `for i, x in xs`, `for k, v in m`, `for i in 0..n` (without n, no step), `while c`, `while line := read_line()`.
-- `if v := m[k] { } else { }` for a key or any `?T`. `x or y` gives a default; also `or return z`, `or continue`, `or fail "message"`. It takes in all that follows: `(m[k] or 0) + 1`.
-- These stop the program: `m[k]` without the key, also in `m[k] += 1` and `append(m[k], v)` (before it `if !has(m, k) { m[k] = [] }`); an index or slice out of range, so no `xs[-1]`, and `s[..min(9, len(s))]`; int overflow; division by zero.
-- Lists, maps and structs are references: `b := a` shares, `a[..]` copies a list. `make([]int, n, 0)` is n zeros; `map(make([]int, n), _ => make([]int, m, 0))` is n rows of them.
-- `s[i]` and `for c in s` give bytes: compare with `'a'`, back to text with `chr(c)`. Long texts: `b := []`, `push(b, t)`, `str(b)`; `s += t` in a loop is slow.
-- Begin with `m := {}`, `xs := []`: the first use shows the type. A set is a `map[str]bool`. Keys are str, int or a struct of these; the order is that of insertion.
-- `append(xs, v)`, `sort_by(xs, x => [-x.age, x.id])`, `sort(xs, (a, b) => a < b)`, `reverse(xs)` change the list. `pop(xs)` gives its last element.
-- `7 / 2` is 3. An int turns into a float by itself; back with `int(x)`, `round(x)`. `fmt(x, 2)` rounds to text. `"${x}"` and `text + x` take any value.
-- A function literal copies outer variables: keep what changes in a struct or list.
-- A struct literal has to give the fields that are enums, functions, channels, or structs with one. Variants of all enums and names of structs differ.
+- Structs, lists and maps are references: `b := a` is the same one. `S{...a, x: 1}` is new, with the other fields of a, of any struct. `xs[a..b]` is a copy.
+- `m[k]` without the key stops the program, as an index out of range, a division by zero, an int overflow and a failed `assert` do (exit code 2). Write `m[k] or 0`, `if v := m[k] { }`, `has(m, k)`.
+- `s[i]` and `'a'` are bytes, and text takes a byte as its number: `t += chr(s[i])`. For long texts `push(buf, s)` on a `[]byte`, then `str(buf)`. `"${x}"` takes any value: floats as `1.0`, an optional text with quotes.
+- Maps keep the order of insertion. A key is an int, a str or a struct of such fields: `seen[Cell{x: 1, y: 2}] = true`. `==` compares lists and structs by content.
+- There are no globals but `const`, and one result per function: return a struct. `if` and `match` give no value.
+- `defer close(h)` runs when its block (not the function) ends; `errdefer undo(h)` only on an error.
+- Types: `int float byte bool str []T map[K]V ?T chan T fn(int) str`; generic `fn first[T](xs []T) ?T`, `struct Pair[A, B] { a A  b B }`.
+- A default or an exit follows `or` without braces: `or 0`, `or none`, `or return`, `or continue`, `or fail "no ${x}"`. Several statements need `catch`: `x := f() catch e { eprintln(e); return }`, whose block leaves or ends with a value.
+- `if v := x { }` is only for a `?T`; for a call that may fail `if v := f() or none { }`. Before a comparison use parentheses: `(m["a"] or "") == s`.
+- A variable with its type: `var n ?int = none`, `var xs []Row = []`; `[]` and `{}` alone take their type from the first use.
+- `fail "text"` works only in a function declared with `!`. An error that leaves main prints `error: text` and exits with 1; for another code `work() catch e { eprintln(e); exit(3) }`.
+- Names of variants are global and differ from those of structs: `enum Command { Add(AddArgs), List }`.
 
-Core functions, no import: `len str int float byte min max abs sqrt floor ceil round random(n)`, `split(s, sep) join(xs, sep) trim trim_start trim_end lower upper replace(s, a, b) repeat contains starts_with ends_with find(s, t) find_last(s, t)` (-1 if absent), `pad_left(s, n) pad_right lines chr bytes`, `parse_int parse_float is_digits(s)`, `is_digit is_letter is_space` (of a byte), `remove(xs, i) swap(xs, i, j) sort_ints contains(xs, v) map filter fold(xs, init, (acc, x) => ...) any all sum min_of max_of`, `has keys delete(m, k)`, `print println eprintln read_all read_line args env(name) exit time_ms unix_time sleep`, `run(["git", "log"])?` with `.code .out .err`. std/fs: `read_file write_file append_file file_exists delete_file copy_file list_dir make_dir`; whole directories, paths: `lychee spec fs`.
+## Core functions
 
-`lychee doc NAME` explains any function, `lychee summary std/csv` lists a module, `lychee spec csv time` shows modules in use. `lychee spec` alone is the whole language: only for what this page leaves open.
+```
+print println eprintln (any values, a space between)   read_line() ?str   env(name) ?str   exit(code)
+parse_int(s) !int   parse_float(s) !float   fmt(x, decimals) str   int float byte str round floor ceil   random(n)
+is_digits(s)   is_digit is_letter is_space (c byte)   min max abs sqrt   sum min_of max_of (xs)
+append(xs, v)  append(xs, ys...)  remove(xs, i)  pop(xs)  reverse(xs)  swap(xs, i, j)  sort_ints(xs)  sort_strs(xs)
+sort_by(xs, x => x.key)  sort(xs, (a, b) => a < b)   map(xs, f) filter any all  fold(xs, init, (acc, x) => ...)
+make([]T, n, value)  make(map[K]V)  contains(xs, v)  bisect(sorted, v)   keys(m)  delete(m, k)
+split(s, sep) join(xs, sep) trim lower upper  replace(s, old, new) repeat(s, n) pad_left(s, width) or (s, width, "0") pad_right
+contains starts_with ends_with (s, part)  find(s, part) int, -1 if absent  find_from(s, part, start) find_last   bytes(s) []byte
+sleep(ms)
+```
+
+## The library in one look
+
+Each line needs `import "std/NAME"`; `?` and `!` say what may be missing or fail.
+
+```
+fs     read_file(path) !str   write_file(path, text) !   replace_file(path, text) ! (never half written)   append_file(path, text) !
+       file_exists is_dir (path) bool   file_size file_time (path) !int (ms)   list_dir(dir) ![]str
+       files_below(dir) ![]str (all, sorted, as "sub/b.txt")   make_dir(path) !bool (with those above; true when new)
+       delete_file(path) !   delete_tree(dir) !   copy_file move_file (from, to) !   make_temp_dir() !str
+       path_join(a, b)  path_parent(p)  path_name(p)  path_ext(p) ".txt"       `/` works in paths on every system
+json   json_encode(v) str   json_decode[Row](text) !Row, also [[]Row], [map[str]int]: checks the types; unknown keys are skipped
+       json_decode[Dyn](text)? for unknown shapes: d.name, d.items[0], for x in d.rows { }, d.size or 10; it encodes back as it was
+args   o := args_as[Opts]("wc FILES... [--out FILE] [--port N] [-v|--verbose]")      struct Opts { files []str  out ?str  port ?int  verbose bool }
+       match args_as[Command]("todo --db FILE add TEXT | todo --db FILE list") { Add(o) { } List(o) { } }     // struct AddArgs { db str  text str }
+       wrong arguments print what is wrong and exit with 2; each command names all its options
+http   http_get(url) !Response   http_fetch(method, url, headers map[str]str, body str) !Response      .status .body .headers["retry-after"]
+       any status is a result; http_try(5, method, url, headers, body) ! repeats after 429, 5xx and lost connections; http_timeout(ms)
+       a server: `lychee spec http`; sites: web
+url    url_encode(s) str   query_parse(query) map[str]str
+db     db := db_open(path)?     tables of structs with `id int` and int, float, bool, str, ?T of these:
+       db_insert(db, "jobs", job) !int (the id, from 1)   db_update(db, "jobs", id, job) !   db_remove(db, "jobs", id) !
+       db_row_as[Job](db, "jobs", id) !?Job   db_select_as[Job](db, Query{table: "jobs", where: "state", eq: "due", order: "at", limit: 9}) ![]Job
+       db_transaction(db, () => { ... }) !      kept as a whole or not at all, also when the process is killed
+time   unix_time() int (s)   unix_ms() int   time_ms() int (only for intervals)   d := date_from_unix(t) (UTC)   date_to_unix(d) int   .year .month .day .hour .minute .second
+       date_format(d, "%Y-%m-%dT%H:%M:%S") str   date_parse(s, "%d/%b/%Y:%H:%M:%S %z") !Date (UTC)   date_parse_iso("2026-01-05") !Date
+       iso_to_unix("2026-12-18T17:43:56Z") !int   date_add_days(d, n) Date
+csv    csv_parse(text) ![][]str   csv_text(rows [][]str) str (with quotes where needed)
+regex  re := regex_compile("^(\\S+) (\\d+)$")?     if m := regex_find(re, s) { m.groups[1] }     regex_replace(re, s, "$1")
+hash   sha256_hex(s) str      encoding   base64_encode(bytes(s)) str   base64_decode(s) ![]byte
+```
+
+Without an import: `run("cmd | more", RunOptions{input: "", timeout: 5000})?` goes through the shell, `run(["git", "log"])?` does not; `.code .out .err`.
+
+## Modules
+
+Only for what is not above: `lychee spec http db` tells the rest of modules, `lychee doc sort_by` what a function does, `lychee start "the task in a few words"` prints a tested program close to it. There are also `web` (sites with sessions and forms), `ws`, `wire` (functions of another program), `ui` (pages without JavaScript), `net`, `postgres`, `jobs`, `mail`, `ai`, `oauth`, `log`, `template`, `crypto`, `compress`, `zip`, `xlsx`, `math`, `big`, `decimal` (money), `linalg`, `sparse`, `solve`, `special`, `stats`, `fourier`, `heap`, `deque`, `chip`, `bus`, `extern` (C libraries; libraries for C and Python), `threads` (channels, `select`, signals), `proc`, `packages` (several files).
 
 ## More
+
+No `lychee` command: [setup.md](setup.md). In a git project, before handover: `lychee can --since HEAD` prints what the program can newly reach.
 
 | The task has | Open | Then, if needed |
 |---|---|---|
@@ -134,5 +148,3 @@ Core functions, no import: `len str int float byte min max abs sqrt floor ceil r
 | code to translate from another language | [porting.md](porting.md) | |
 | an error without a useful `fix:`, a trace, a slow program | [debugging.md](debugging.md) | |
 | a platform, protocol or library you are not sure of | [limits.md](limits.md) | |
-
-Also there: `regex`, `template`, `compress`, `zip`, `math`, `encoding`, `hash`, `crypto`, `url`, `heap`, `deque`, `ai` (language models), each with `lychee spec NAME`. Look before you call: the names are often the usual ones, the arguments not always.

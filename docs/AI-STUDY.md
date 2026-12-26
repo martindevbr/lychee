@@ -68,7 +68,7 @@ A language with no public code has no place in a model's training. The model wri
 | `for (i = 0; ...)` | write `for i in 0..n { }` |
 | a misspelled name | did you mean `count`? |
 
-- **The specification must fit in the prompt.** [SPEC.md](../SPEC.md) is about 1,650 tokens and opens with one complete program. The long form with every detail is [REFERENCE.md](REFERENCE.md).
+- **The specification must fit in the prompt.** [SPEC.md](../SPEC.md) is about 2,700 tokens and opens with one complete program. The long form with every detail is [REFERENCE.md](REFERENCE.md).
 
 ## 4. Local reasoning
 
