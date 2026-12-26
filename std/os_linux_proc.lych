@@ -147,7 +147,7 @@ fn __keeper(argv []str, files []str, env []str, dir str, memory int, stays bool,
 fn __keep(chunks int, larges int, argv []str, files []str, env []str, dir str, memory int, stays bool, sock int, fault int, input int, output int, errors int) {
 	while chunks != 0 {
 		next := __ld(chunks)
-		__os_unpages(chunks, __ld(chunks + 8))
+		__os_unpages(chunks + 32 - __ld(chunks + 8), __ld(chunks + 8))
 		chunks = next
 	}
 	while larges != 0 {
