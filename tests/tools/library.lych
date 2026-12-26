@@ -86,6 +86,12 @@ fn main() ! {
 	}
 	expect(c, "the end", got.code == 0, "code ${got.code}: ${got.err}")
 
+	copy_file("tests/tools/heads/library_ends.lych", dir + "/ends.lych")?
+	made := said(dir, [lychee, "build", "ends.lych", "-o", "ends" + exe()])?
+	if made.code != 0 { fail made.out }
+	ends := run_for(60, [dir + "/ends" + exe()], RunOptions{dir: dir, env: vars(make(map[str]str)), memory: 200000000})?
+	expect(c, "the memory of threads that ended goes back", ends.code == 0 && trim(ends.out) == "fine", "code ${ends.code}: ${ends.out}${ends.err}")
+
 	if os_name() == "linux" {
 		copy_file("tests/tools/heads/library_guard.lych", dir + "/guard.lych")?
 		built := said(dir, [lychee, "build", "guard.lych", "-o", "guard"])?

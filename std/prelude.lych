@@ -16,7 +16,8 @@ global __types int
 global __memcheck int
 // Linux: the stack pointer at process start, saved by the entry code (argc, argv, envp).
 global __sp0 int
-// The blocks of the system that hold this thread's heap, linked through their first word.
+// The blocks of the system that hold this thread's heap, linked through words at their ends: 32 bytes before the end
+// the next, then the size.
 global __chunks int
 // Their total size.
 global __heap int
@@ -24,6 +25,8 @@ global __heap int
 global __bump int
 global __bump_end int
 global __bump_used int
+// Where the one short page ends that a thread may begin with (prelude_heap), or 0.
+global __short_end int
 // Pages that began to wait since __free_lists was emptied into the pages.
 global __waits int
 // Size of those blocks: 0 lets the system layer choose. A thread that waits on one connection asks for less.

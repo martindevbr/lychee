@@ -44,17 +44,20 @@ fn __no_memory(n int) {
 fn __chunk_new(n int) int {
 	size := __hsize
 	if size == 0 { size = __os_chunk_size(__heap) } else { size = max(size, (__heap >> 2) & -65536) }
+	if __heap == 0 && __me != 0 { size = __os_chunk_first(size) }
 	own := n > size >> 1
 	if own { size = __os_chunk_round(n + 32) }
 	p := __os_chunk(size)
 	if p == 0 { __no_memory(size) }
 	__heap += size
-	__st(p, __chunks)
-	__st(p + 8, size)
-	__chunks = p
-	if own { return p + 32 }
-	__hp = p + 32
-	__hend = p + size
+	// At its end: a page of small blocks then fits at its start.
+	end := p + size - 32
+	__st(end, __chunks)
+	__st(end + 8, size)
+	__chunks = end
+	if own { return p }
+	__hp = p
+	__hend = end
 	return 0
 }
 
@@ -75,6 +78,7 @@ fn __chunk_new(n int) int {
 //   +0 a bit for each class for which it waits   +8 how many bytes were cut into blocks
 //   +16 to +56 for class 2 to 7 the first free block, +80 to +120 the next page that waits
 //   +64 how many bytes are in the free blocks
+// The first piece of a thread that spawn made may be smaller than a page. It is one all the same, a short one.
 // __free_lists has for each class the first free block, and from +256 on the first page that waits.
 
 const __PAGE = 16384
@@ -138,11 +142,16 @@ fn __page_next(c int) int {
 			page = (__hp + __PAGE - 1) & -__PAGE
 		}
 		__hp = page + __PAGE
+		if __hp > __hend {
+			__hp = __hend
+			__short_end = __hend
+		}
 	}
 	// Until it is cut up, no number of free bytes is all of them.
 	__st(page + 8, -1)
 	__bump = page + 128
 	__bump_end = page + __PAGE
+	if __short_end & -__PAGE == page { __bump_end = __short_end }
 	return __cyc_page(page, __bump_used)
 }
 
