@@ -256,8 +256,7 @@ fn __rx_comp(pr RxProg, node RxNode) ! {
 			}
 		}
 		RxLook(inner, kind) {
-			// The most bytes to look back, from bit 2 on; 0 there for any number.
-			sp := __rx_add(pr, __RX_LOOK, 0, kind | (__rx_longest(inner) + 1) << 2)
+			sp := __rx_add(pr, __RX_LOOK, 0, kind)
 			__rx_comp(pr, inner)?
 			__rx_add(pr, __RX_MATCH, 0, 0)
 			pr.xs[sp] = len(pr.ops)

@@ -72,6 +72,7 @@ fn full_replace(re FullRegex, text, replacement str) !str {
 }
 
 fn __rx_full_expand(r RxBackRun, buf []byte, names map[str]int, m Match, repl str) ! {
+	__rx_spend(r, len(repl))?
 	i := 0
 	while i < len(repl) {
 		sign := find_from(repl, "$", i)
@@ -173,7 +174,11 @@ fn __rx_full_other(p RxParse, names map[str]int, depth int) !?RxNode {
 		return RxBack(n, p.fold)
 	}
 	for kind, t in ["?=", "?!", "?<=", "?<!"] {
-		if __rx_at(p, t) { return RxLook(__rx_full_inner(p, pos - 1, depth)?, kind) }
+		if __rx_at(p, t) {
+			inner := __rx_full_inner(p, pos - 1, depth)?
+			// the most bytes to look back, from bit 2 on; 0 there for any number
+			return RxLook(inner, kind | (__rx_longest(inner) + 1) << 2)
+		}
 	}
 	if __rx_at(p, "?<") || __rx_at(p, "?P<") {
 		end := find_from(p.pat, ">", p.at)

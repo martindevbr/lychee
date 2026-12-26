@@ -58,6 +58,8 @@ test "patterns made to explode end with an error" {
 	assert contains(error_of(full_find(regex_full("(?=(.*))" + repeat("(?=(\\1))", 200))?, big)) or "", "hold too much")
 	assert contains(error_of(full_find_all(regex_full("a|" + repeat("(b)", 45))?, big)) or "", "hold too much")
 	assert contains(error_of(full_replace(regex_full("(.*)")?, big, repeat("$1", 200))) or "", "hold too much")
+	assert contains(error_of(full_replace(regex_full("a")?, big, repeat("z", 500))) or "", "hold too much")
+	assert contains(error_of(regex_full("(?:(?=${repeat("(?:)", 15000)})){9999}")) or "", "pattern too large")
 	assert len(full_replace(regex_full("(.*)")?, big, "$1$1$1")?) == 300000 && len(full_find_all(regex_full("(a)|(b)|(c)")?, big)?) == 100000
 	assert contains(found(repeat("|", 90000), "a"), "pattern too long") && contains(found(repeat("|", 60000), "a"), "pattern too large")
 	// more steps, more time
