@@ -1,4 +1,4 @@
-// `lychee test` names the test that ran when the program ended, whatever ended it.
+// `lychee test` names the test that ran when the program ended, whatever ended it; and what db_for_test leaves then.
 //
 //     lychee run tests/tools/test_dies.lych [target/release/lychee]
 import "../../tools/kit.lych"
@@ -14,6 +14,21 @@ test \"a \\\"bad\\\" one\" {
 }
 
 test \"never\" { println(\"never\") }
+"
+
+// A program that names a file of somebody else as its database, in the directory given to it.
+const DATABASES = "import \"std/db\"
+
+test \"another path\" {
+	db := db_for_test()?
+	db_put(db, \"k\", \"v\")?
+	db.path = \"keep/other.db\"
+}
+
+test \"fails\" {
+	db := db_for_test()?
+	assert db_get(db, \"k\") != none
+}
 "
 
 struct Way { body str  code int  words str }
@@ -53,6 +68,16 @@ fn main() ! {
 		r = go(leaves, ["--target", "wasm"], plain)
 		expect(c, "as WebAssembly", r.code == 1 && contains(r.err, "ended with code 0 in the test \"leaves\"") && !contains(r.out, "never"), str(r))
 	}
+	// The directories of db_for_test: its own go, also after an assert that fails, and nothing else does.
+	make_dir(dir + "/keep")?
+	make_dir(dir + "/temp")?
+	theirs := ["letter.txt", "other.db", "other.db-wal"]
+	for name in theirs { write_file("${dir}/keep/${name}", name)? }
+	temp := {"TEMP": dir + "/temp", "TMP": dir + "/temp", "TMPDIR": dir + "/temp"}
+	r = go(DATABASES, [], temp)
+	expect(c, "what db_for_test deletes", contains(r.out, "1 passed, 1 failed") && list_dir(dir + "/keep")? == theirs, str(list_dir(dir + "/keep")?))
+	left := filter(list_dir(dir + "/temp")?, n => is_dir("${dir}/temp/${n}"))
+	expect(c, "the directories of db_for_test", len(left) == 0, str(left))
 	delete_tree(dir)?
 	finish(c, "tests that die")
 }

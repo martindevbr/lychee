@@ -71,12 +71,12 @@ test "the file of a limited run is its own" {
 test "a time beyond 32 bits, a full pipe, and last_error before any refusal" {
 	dir := make_temp_dir()?
 	defer { delete_tree(dir) catch e { } }
-	r := _run(dir, "", "time 4294968s", ["short"])?
+	r := _run(dir, "", "read * run * time 693160h", ["short"])?
 	assert [r.out, r.err] == ["begun\n", ""] && r.code == 0
-	r = _run(dir, "", "read .", ["error"])?
+	r = _run(dir, "", "read . run *", ["error"])?
 	assert r.code == 0 && starts_with(r.out, "begun\n[") && r.err == ""
 	// Nobody reads what this one prints.
-	_run(dir, "", "time 500ms", ["error"])?
+	_run(dir, "", "read * run * time 500ms", ["error"])?
 	c := proc_open([full_path("${dir}/main.exe")?, "flood"], RunOptions{})?
 	tries := 0
 	while proc_wait(c.proc, 0) == none && tries < 80 {

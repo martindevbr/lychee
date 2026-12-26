@@ -1,0 +1,185 @@
+// A field bound to a Decimal in a browser without a window: what people type in two languages, key by key, and what
+// the field and the program make of it.   lychee run tests/tools/ui_amounts.lych
+
+import "std/fs"
+import "std/http"
+import "std/proc"
+import "../../tools/kit.lych"
+import "browser.lych"
+import "ports.lych"
+
+const PAGE = "import \"std/decimal\"
+import \"std/ui\"
+struct More { a Decimal  b int }
+struct State { more More  price Decimal  of Decimal  rate float  sum Decimal  other int  after Decimal  one Decimal  two int  three float  pick int  got str }
+fn main() {
+	s := State{price: 7.5, of: 1, rate: 1.5, after: dec(\"1234.5\")}
+	mount(\"#app\", () => html(\"<input id=a placeholder='0.00' bind=\${s.sum}><input id=b bind=\${s.after}><input id=c bind=\${s.other}>
+		<form onsubmit=\${() => { s.got = str(s.one) }}><input id=f bind=\${s.one}></form>
+		<form onsubmit=\${() => { s.got = str(s.two) }}><input id=g bind=\${s.two}></form>
+		<form onsubmit=\${() => { s.got = str(s.three) }}><input id=h bind=\${s.three}></form>
+		<select id=n bind=\${s.pick}><option value=''>none</option><option value=3>three</option></select><i>\${s.pick}</i>
+		<form onsubmit=\${() => {}}><input id=w bind=\${s.more.a}><input id=x bind=\${s.more.b}></form><select id=o bind=\${s.price}><option value='7.50'>x</option><option value='8.00'>y</option><option value='1.234'>z</option></select>
+		<input type=radio name=r id=r1 value='1.00' bind=\${s.of}><input type=radio name=r id=r2 value='2.50' bind=\${s.of}><input type=radio name=q id=q1 value='1.50' bind=\${s.rate}>
+		<button onclick=\${() => {
+			s.more.a = 0
+			s.more.b = 0
+		}}>Zero</button><button onclick=\${() => { s.more = More{} }}>New</button><button onclick=\${() => { s.pick += 1 }}>Other</button>
+		<button onclick=\${() => { if ui_valid(\"#w\") { s.got = \"valid\" } else { s.got = \"no\" } }}>Ask</button><u>\${s.more.a}|\${s.price}|\${s.of}</u>
+		<p>\${s.sum}|\${s.after}|\${s.other}|\${s.got}</p><button onclick=\${() => { s.sum = dec(0) }}>Clear</button><button onclick=\${() => { s.sum = dec(\"0.5\") }}>Half</button>\"))
+}
+"
+
+// Each case: what is typed, what the field shows when it is left, and the value.
+
+fn answer(r Request, dir str) !Response {
+	name := trim(r.path)[1..]
+	if name == "pt" || name == "en" {
+		lang := "en"
+		if name == "pt" { lang = "pt-BR" }
+		return Response{status: 200, type: "text/html; charset=utf-8", body: "<!doctype html><html lang=${lang}><body><div id=app></div><script src=page.js></script></body></html>"}
+	}
+	body := read_file("${dir}/${path_name(name)}") or return Response{status: 404}
+	kind := "text/javascript"
+	if ends_with(name, ".wasm") { kind = "application/wasm" }
+	return Response{status: 200, type: kind, body: body}
+}
+
+fn serve(port int, dir str) { http_serve(port, answer, dir) catch e { println(e) } }
+
+fn state(t Tab) !str { return tab_js(t, "document.querySelector('p').innerText")? }
+
+fn field(t Tab, id str) !str { return tab_js(t, "document.getElementById('${id}').value")? }
+
+fn typed(t Tab, id str, text str) ! {
+	tab_js(t, "document.getElementById('${id}').focus(); document.getElementById('${id}').select()")?
+	for c in text { tab_ask(t, "Input.insertText", {"text": chr(c)})? }
+}
+
+fn look(t Tab, cases [][]str) ! {
+	for c in cases {
+		typed(t, "a", c[0])?
+		assert field(t, "a")? == c[0]
+		tab_js(t, "document.activeElement.blur()")?
+		assert [c[0], field(t, "a")?, split(state(t)?, "|")[0]] == [c[0], c[1], c[2]]
+	}
+}
+
+// Types into a field and presses Enter. What the form got stands last in the state.
+fn send(t Tab, id str, text str) !str {
+	typed(t, id, text)?
+	if text == "" { tab_js(t, "document.getElementById('${id}').value=''; document.getElementById('${id}').dispatchEvent(new Event('input',{bubbles:true}))")? }
+	tab_js(t, "document.getElementById('${id}').form.requestSubmit()")?
+	return split(state(t)?, "|")[3]
+}
+
+fn sent(t Tab, id str, cases [][]str) ! {
+	for c in cases { assert [c[0], send(t, id, c[0])?] == [c[0], c[1]] }
+}
+
+fn refused(t Tab, id str, texts []str) ! {
+	before := send(t, id, "1")?
+	for text in texts {
+		assert [text, send(t, id, text)?, field(t, id)?] == [text, before, text]
+		assert tab_js(t, "(n => n.ariaInvalid + n.validationMessage)(document.getElementById('${id}'))")? == "trueThis is no number."
+	}
+	// Repaired, it is sent again and the mark is gone.
+	send(t, id, before)?
+	assert tab_js(t, "document.getElementById('${id}').hasAttribute('aria-invalid')")? == "false"
+}
+
+const LANGS = ["pt-BR", "pt-PT", "en", "en-IN", "de", "de-CH", "de-AT", "fr", "fr-CH", "es", "es-MX", "it", "pl", "sv", "nb", "ru", "tr", "hi", "bn", "mr", "ar-EG", "fa", "he", "ja", "vi", "et", "hu", "my", "ne", "xx-nothing", ""]
+
+// What Intl writes in a language is read back, and what the program shows; options are found by value; a click asks.
+fn look2(t Tab) ! {
+	wrong := tab_js(t, "(() => { const w = document.getElementById('w'), u = document.querySelector('u'), old = document.documentElement.lang, out = [];
+		const type = v => { w.value = v; w.dispatchEvent(new Event('input', { bubbles: true })); return u.innerText.split('|')[0]; };
+		for (const lang of [${join(map(LANGS, l => "'${l}'"), ",")}]) {
+			document.documentElement.lang = lang;
+			let f; try { f = new Intl.NumberFormat(lang || undefined, { maximumFractionDigits: 9 }); } catch { f = new Intl.NumberFormat('en', { maximumFractionDigits: 9 }); }
+			for (const v of [0.5, 7, 12.5, 999, 1000, 1234, 1234.5, 12345.678, 100000, 1234567.25, 1234567, 98765432.125, -3, -1234, -0.125, -1234567.5]) {
+				if (type(f.format(v)) !== String(v)) out.push(lang + ' ' + f.format(v) + ' ' + u.innerText);
+				type('0'); w.blur(); type(f.format(v)); const said = w.value; document.getElementById('x').focus(); document.getElementById('x').blur();
+				if (w.validationMessage) out.push('shown ' + lang + ' ' + said);
+			}
+			for (const v of ['12x', '1.2.3', '1,,2', '-', '1 23']) if (type(v) !== '0' || !w.validationMessage) out.push('taken ' + lang + ' ' + v + ' ' + u.innerText);
+			type('');
+		}
+		document.documentElement.lang = old; return out.join('; '); })()")?
+	assert wrong == ""
+	pick := (code str) => tab_js(t, "(() => { ${code}; return document.querySelector('u').innerText + '|' + document.getElementById('o').selectedIndex + '|' + [...document.querySelectorAll('[type=radio]')].map(r => +r.checked).join('') })()") or "failed"
+	set := "const o = document.getElementById('o'); o.selectedIndex ="
+	assert pick("") == "0|7.5|1|0|101"
+	assert pick("${set} 2; o.dispatchEvent(new Event('input', {bubbles: true}))") == "0|1.234|1|2|101"
+	assert pick("${set} 1; o.dispatchEvent(new Event('input', {bubbles: true}))") == "0|8|1|1|101"
+	assert pick("document.getElementById('r2').click()") == "0|8|2.5|1|011"
+	fields := () => tab_js(t, "document.activeElement.blur(), ['w', 'x'].map(k => document.getElementById(k)).map(n => n.value + (n.validationMessage ? '!' : '')).join(' ')") or "failed"
+	for clear in ["Zero", "New"] {
+		typed(t, "w", "12x")?
+		typed(t, "x", "1-")?
+		tab_click(t, "Other")?
+		assert fields() == "12x! 1-!"
+		tab_click(t, "Ask")?
+		assert split(state(t)?, "|")[3] == "no" && fields() == "12x! 1-!"
+		tab_click(t, clear)?
+		assert fields() == "0 0"
+		tab_click(t, "Ask")?
+		assert split(state(t)?, "|")[3] == "valid"
+	}
+}
+
+fn use(b Browser, port int) ! {
+	t := tab_open(b, "http://127.0.0.1:${port}/pt")?
+	tab_until(t, "document.querySelector('p')")?
+	assert field(t, "a")? == "" && field(t, "b")? == "1234,5" && field(t, "c")? == "0"
+	assert tab_js(t, "document.getElementById('a').inputMode")? == "decimal"
+	look(t, [["12,50", "12,50", "12.5"], ["1.234,56", "1.234,56", "1234.56"], ["1.234", "1.234", "1234"], ["1,234", "1,234", "1.234"], ["-0,5", "-0,5", "-0.5"], ["12.5", "12.5", "12.5"], ["1.234.567", "1.234.567", "1234567"]])?
+	// What is no number stays to be seen, and the program has 0, never the number before.
+	look(t, [["1.5", "1.5", "1.5"], ["7-", "7-", "0"], ["3..", "3..", "0"], ["12 50", "12 50", "0"], ["1 250", "1 250", "1250"]])?
+	sent(t, "f", [["1.234,56", "1234.56"], ["1.234", "1234"], ["1,234", "1.234"], ["-5", "-5"], ["", "0"], ["1.234.567,8", "1234567.8"]])?
+	refused(t, "f", ["1,50,000", "12,34,567", "1234.567,89", "1'234.50", "1..5", "12 50", "1e3", "5-", "10.50.", "R\$ 50", "0.125.300"])?
+	// The same for the fields of an int and of a float, and in a form with `novalidate`.
+	sent(t, "g", [["7", "7"], ["+007", "7"], ["", "0"]])?
+	refused(t, "g", ["-", "1.5", "1e3", "9223372036854775808", "12a"])?
+	sent(t, "h", [["1.5", "1.5"], [".5", "0.5"], ["2e3", "2000.0"], ["-3.", "-3.0"]])?
+	refused(t, "h", ["-", "1e", "12,5", "."])?
+	assert tab_js(t, "document.getElementById('h').value='12,5'; document.getElementById('h').dispatchEvent(new Event('input',{bubbles:true})); document.forms[2].noValidate=true; document.forms[2].requestSubmit(); document.querySelector('p').innerText.split('|')[3]")? == "1.0"
+	typed(t, "h", "2")?
+	assert tab_js(t, "document.forms[2].noValidate=false; document.getElementById('n').value")? == ""
+	assert tab_js(t, "document.getElementById('n').value='3'; document.getElementById('n').dispatchEvent(new Event('input',{bubbles:true})); document.getElementById('n').value='';document.getElementById('n').dispatchEvent(new Event('input',{bubbles:true})); document.getElementById('n').value + '|' + document.querySelector('i').innerText")? == "|0"
+	look2(t)?
+	tab_click(t, "Half")?
+	assert field(t, "a")? == "0,5"
+	typed(t, "a", "9,90")?
+	tab_js(t, "[...document.querySelectorAll('button')].find(x => x.innerText === 'Clear').click()")?
+	assert field(t, "a")? == "" && state(t)? == "0|1234.5|0|valid"
+	typed(t, "c", "42")?
+	assert state(t)? == "0|1234.5|42|valid"
+	e := tab_open(b, "http://127.0.0.1:${port}/en")?
+	tab_until(e, "document.querySelector('p')")?
+	assert field(e, "b")? == "1234.5"
+	look(e, [["12,50", "12,50", "12.5"], ["1,234.56", "1,234.56", "1234.56"], ["1.234", "1.234", "1.234"], ["1,234", "1,234", "1234"], ["0.10", "0.10", "0.1"], [".5", ".5", "0.5"]])?
+	sent(e, "f", [["1,234.56", "1234.56"], ["1.234", "1.234"], ["1,234", "1234"]])?
+	refused(e, "f", ["1,50,000", "1234.567,89", "1..5", "1.234,56,7"])?
+}
+
+fn main() ! {
+	only_here()?
+	if browser_path() == "" {
+		println("no browser found: nothing tested")
+		return
+	}
+	dir := make_temp_dir()?
+	write_file("${dir}/page.lych", PAGE)?
+	r := run_within(100, [env("LYCHEE") or "target/release/lychee.exe", "build", "--target", "wasm", "${dir}/page.lych", "-o", "${dir}/page.wasm"], RunOptions{})?
+	if r.code != 0 { fail r.err }
+	port := free_port()?
+	spawn(serve, port, dir)
+	wait_for(port)?
+	b := browser_open("${dir}/profile")?
+	why := ""
+	use(b, port) catch e { why = e }
+	browser_close(b)
+	if why != "" { fail why }
+	println("amounts as people type them: as it should be")
+}

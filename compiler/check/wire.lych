@@ -16,7 +16,7 @@ fn _wire_bad(c Ck, t int, seen []int) str {
 		return _wire_bad(c, tt.b[t], seen)
 	}
 	if !tree.tt_is_named(tt, t) || (!has(c.structs, tt.name[t]) && !has(c.enums, tt.name[t])) { return "it has ${show(c, t)}" }
-	if contains(seen, t) { return "" }
+	if contains(seen, t) || text_back(c, t) != "" { return "" }
 	append(seen, t)
 	for ts in _wire_members(c, tt.name[t]) {
 		for u in ts {
@@ -68,6 +68,7 @@ fn _wire_fn(c Ck, t int, dec bool, pos int) str {
 		return _wire_generic(c, "map", tt.b[t], t, dec, pos)
 	}
 	if tree.tt_is_opt(tt, t) { return _wire_generic(c, "opt", tt.a[t], t, dec, pos) }
+	if text_back(c, t) != "" { return wire_text_fn(c, t, dec) }
 	if tree.tt_is_named(tt, t) && (has(c.structs, tt.name[t]) || has(c.enums, tt.name[t])) { return _wire_named(c, tt.name[t], dec) }
 	// an unknown type, reported already
 	return "__wire_${way}_int"

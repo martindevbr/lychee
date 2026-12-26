@@ -13,14 +13,23 @@ struct LsDiag {
 	d syntax.Diag
 }
 
+// What a check leaves behind that no query reads. Letting go of it takes a sixth of the time of a
+// check, so that waits until the diagnostics are out.
+struct Rest {
+	l load.Loader
+	c check.Ck
+}
+
 struct Check {
+	rest ?Rest
 	prog check.Program
 	tt tree.Types
 	rec check.Record
 	// errors of every loaded file
 	diags []LsDiag
-	// the text of every file
+	// the text of every file, and the names in the library of those that have only a part of it there
 	srcs []str
+	short map[int]str
 	// what was loaded: standard modules and the keys of the imported files
 	deps []str
 	// made when a query first asks for them
@@ -76,7 +85,7 @@ fn check_as(path str, text str, open map[str]str, parses map[str]load.Parse, std
 	started := time_ms()
 	c := check.check_recorded(l.prog)
 	if (env("LYCHEE_TIME") or "") != "" { print_err("lychee lsp: check ${time_ms() - started} ms, ${len(c.rec.notes)} notes\n") }
-	a := Check{prog: l.prog, tt: c.tt, rec: c.rec, srcs: ide.texts, deps: l.seen, package: package, texts: {}, files: {}}
+	a := Check{rest: Rest{l: l, c: c}, prog: l.prog, tt: c.tt, rec: c.rec, srcs: ide.texts, short: l.short, deps: l.seen, package: package, texts: {}, files: {}}
 	a.diags = _shown_diags(a, l.diags, c.diags)
 	return a
 }
@@ -151,7 +160,7 @@ fn _lost_names(a Check) []str {
 fn file_text(a Check, file int) Text {
 	if !has(a.texts, file) {
 		src := ""
-		if file >= 0 && file < len(a.srcs) { src = a.srcs[file] }
+		if name := a.short[file] { src = load.std_source(name) } else if file >= 0 && file < len(a.srcs) { src = a.srcs[file] }
 		a.texts[file] = ls_text(src)
 	}
 	return a.texts[file]

@@ -9,6 +9,7 @@ import "../interp"
 import "../load"
 import "../lower"
 import "../native"
+import "../proved"
 import "../paths"
 import "../riscv"
 import "../server"
@@ -133,6 +134,7 @@ fn front(path str, job LycJob, clock Clock) ?lower.Cx {
 			}
 		}
 		load.prepare(r.prog, mode, false)
+		proved.mark(r.prog, mode)
 		r.prog.errors_only = std() == "" && len(limits) == 0 && load.errors_only(r.prog, mode)
 		out := check.check(r.prog)
 		if h := job.last { append(h.outs, out) }
@@ -201,7 +203,9 @@ fn compile(path str, job LycJob) ?[]byte {
 			return module
 		}
 		if job.mode & load.ARM != 0 {
-			g := arm64.generate(arm64.prepare(cx, funcs), false)
+			p := arm64.prepare(cx, funcs)
+			proved.fill(p, false)
+			g := arm64.generate(p, false)
 			step(clock, "opt, alloc and emit")
 			if job.mode & load.MAC != 0 {
 				made := arm64.mo_file(g.out)
@@ -212,6 +216,7 @@ fn compile(path str, job LycJob) ?[]byte {
 			return arm64.build(g.out)
 		}
 		p := back.optimize(cx, funcs, linux)
+		proved.fill(p, false)
 		step(clock, "opt")
 		g := x64.generate(p, false)
 		if h := job.last {

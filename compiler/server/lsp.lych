@@ -21,12 +21,13 @@ struct Doc {
 	key str
 	text str
 	check ?Check
-	parses map[str]load.Parse
 	dirty bool
 }
 
 struct Server {
 	docs []Doc
+	// the parse of every file of the checks before, which documents of one project share
+	parses map[str]load.Parse
 	std_dir str
 	shutdown bool
 	// the exit code, once the client has said `exit`
@@ -75,7 +76,7 @@ fn _read(out chan str) {
 // Runs the server until the client sends `exit` or closes standard input. Returns the exit
 // code. `std_dir` is the directory of the library, or "" for the one inside the compiler.
 fn ls_run(std_dir str) int {
-	s := Server{docs: [], std_dir: std_dir, exit: -1, snippets: true, std_funcs: []}
+	s := Server{docs: [], parses: {}, std_dir: std_dir, exit: -1, snippets: true, std_funcs: []}
 	input := make(chan str)
 	spawn(_read, input)
 	while true {
@@ -194,7 +195,7 @@ fn _changed(s Server, d Doc) {
 fn _open(s Server, uri str, text str) {
 	path := uri_path(uri)
 	s.docs = filter(s.docs, o => o.uri != uri)
-	d := Doc{uri: uri, path: path, key: load.ld_key(path), text: text, parses: {}}
+	d := Doc{uri: uri, path: path, key: load.ld_key(path), text: text}
 	append(s.docs, d)
 	_changed(s, d)
 }
@@ -238,10 +239,12 @@ fn _check(s Server, d Doc) {
 	// Once a document was read with its package it stays there.
 	package := false
 	if c := d.check { package = c.package }
-	a := check(d.path, d.text, open, d.parses, s.std_dir, package)
+	a := check(d.path, d.text, open, s.parses, s.std_dir, package)
 	d.check = a
 	if (env("LYCHEE_TIME") or "") != "" { print_err("lychee lsp: checked ${d.path} in ${time_ms() - started} ms\n") }
 	_notify("textDocument/publishDiagnostics", obj(["uri", syntax.quote(d.uri), "diagnostics", list(map(a.diags, x => diag(a, x)))]))
+	a.rest = none
+	a.rec.made = none
 }
 
 // ---- queries ----

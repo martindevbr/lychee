@@ -8,6 +8,7 @@ csv_open(path str) !CsvReader           a file, one row at a time
 csv_from(more fn() !?str) CsvReader     the same for any source: pieces cut anywhere, none at the end
 csv_row(c CsvReader) !?[]str            the next row, none after the last
 csv_row_as[T](c CsvReader) !?T          the next row as a struct; the first row names the columns
+csv_row_with[T](c CsvReader, decimal str) !?T   the same with the sign before the decimals: "1,234" is 1.234 with ","
 csv_close(c CsvReader)                  only to stop before the end, which closes the file by itself
 ```
 

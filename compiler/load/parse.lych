@@ -15,6 +15,8 @@ struct Ide {
 struct Parse {
 	src str
 	parsed syntax.Parsed
+	// where the functions begin in the data of the library, for a file that came from there; src is its name then
+	heads int
 }
 
 // The text of a standard file is read without the bodies of its functions.
@@ -36,11 +38,17 @@ fn parse_again(ide Ide, name str, src str, trusted bool) syntax.Parsed {
 		if trusted {
 			r = syntax.parse_outline(src, name)
 		} else {
-			lexed := []
-			r = syntax.parse_tokens(syntax.fx_lex(src, name, lexed), name, true)
-			append(lexed, r.diags...)
-			r.diags = lexed
-			syntax.slips(src, r.diags)
+			// Most files have no error, and then this gives the same tree in less time. Comments and lines are left
+			// out: the server reads them from the text.
+			r = syntax.parse_plain(src, name)
+			r.toks = []
+			if len(r.diags) > 0 {
+				lexed := []
+				r = syntax.parse_tokens(syntax.fx_lex(src, name, lexed), name, true)
+				append(lexed, r.diags...)
+				r.diags = lexed
+				syntax.slips(src, r.diags)
+			}
 		}
 		ide.parses[name] = Parse{src: src, parsed: r}
 	}
@@ -51,6 +59,10 @@ fn parse_again(ide Ide, name str, src str, trusted bool) syntax.Parsed {
 // next check starts from the same place.
 fn fresh(r syntax.Parsed) syntax.Parsed {
 	if len(r.unread) == 0 { return r }
+	return copied(r)
+}
+
+fn copied(r syntax.Parsed) syntax.Parsed {
 	notes := {}
 	for k, v in r.notes { notes[k] = v }
 	return syntax.Parsed{file: r.file, unit: r.unit, ids: syntax.Ids{lines: r.ids.lines[..], cols: r.ids.cols[..]}, diags: r.diags, notes: notes, src: r.src, unread: r.unread, enums: r.enums}

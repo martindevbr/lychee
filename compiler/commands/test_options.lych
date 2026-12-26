@@ -102,7 +102,7 @@ fn entry(prog check.Program, o Options) ! {
 	push(src, "\tprintln(\"tests: \${${chosen} - failed} passed, \${failed} failed\")\n")
 	if o.coverage { push(src, "\t__cover_done()\n") }
 	push(src, "\tif failed > 0 { exit(1) }\n\texit(0)\n}\n")
-	push(src, load.cleanups(prog))
+	push(src, load.cleanups(prog, true))
 	// What only a benchmark needs is not compiled into other tests.
 	timed := embed("test_run.txt")
 	if !o.bench { timed = replace(timed, "	if ok { __run_timed(name, f, ms) }\n", "") }

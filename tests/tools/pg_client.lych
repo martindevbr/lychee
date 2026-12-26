@@ -2,9 +2,11 @@
 //
 //	pg_client hex URL               each line of the input is a query; prints its rows, values in hex
 //	pg_client echo URL TYPE         each line is a value in hex, sent as $1; prints what $1::TYPE::text is
+//	pg_client amounts URL           each line is a numeric, read as a Decimal and sent back as one
 //	pg_client twice N URL MS        N times: opens, asks twice for its own number, closes
 //	pg_client storm URL THREADS SECONDS
 import "std/postgres"
+import "std/decimal"
 import "std/encoding"
 import "std/json"
 
@@ -129,6 +131,22 @@ fn pair(db Pg, mine str, structs bool) ![]map[str]str {
 	return out
 }
 
+struct Amount { sum Decimal  old ?Decimal  many []Decimal }
+
+fn amounts_way(url str) ! {
+	db := pg_open(url)?
+	while line := read_line() {
+		got := pg_query_as[Amount](db, "select $1::numeric as sum, null::numeric as old, array[$1::numeric, 0.10] as many", [line]) catch e {
+			println("error: ${e}")
+			continue
+		}
+		x := got[0]
+		back := pg_query(db, "select $1::numeric = $2::numeric as same", [str(x.sum), line])?
+		println(x.sum, x.old == none, x.many[0] == x.sum && x.many[1] == 0.1, back[0]["same"] or "")
+	}
+	pg_close(db)
+}
+
 fn twice(n int, url str, limit int) {
 	for i in 0..n {
 		t0 := time_ms()
@@ -178,6 +196,7 @@ fn main() ! {
 	a := args()
 	if a[0] == "hex" { hex_way(a[1])? }
 	if a[0] == "echo" { echo_way(a[1], a[2])? }
+	if a[0] == "amounts" { amounts_way(a[1])? }
 	if a[0] == "twice" { twice(parse_int(a[1])?, a[2], parse_int(a[3])?) }
 	if a[0] == "storm" { storm_way(a[1], parse_int(a[2])?, parse_int(a[3])?)? }
 }

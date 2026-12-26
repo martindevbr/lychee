@@ -1,0 +1,50 @@
+// app_functions[T](db, user) of std/app, and db_for_test of std/db.
+import "std/app"
+import "std/db"
+import "std/fs"
+
+struct Offers {
+	both fn(int, str) !str
+	of_db fn(str) !int
+	of_user fn() str
+	neither fn(int) !int
+	quiet fn(int)
+}
+
+fn both(db Db, user AppUser, n int, s str) !str {
+	if n < 0 { fail "less than nothing" }
+	return "${user.name} ${n} ${s} ${db_count(db, Query{table: "things"})}"
+}
+
+fn of_db(db Db, name str) !int { return db_insert(db, "things", {"name": name})? }
+
+fn of_user(user AppUser) str { return user.name }
+
+fn neither(n int) int { return n + 1 }
+
+fn quiet(db Db, n int) { db_set(db, n) }
+
+fn db_set(db Db, n int) { db_insert(db, "things", {"name": str(n)}) catch _ { } }
+
+fn counted(calls []int) AppUser {
+	append(calls, 1)
+	return AppUser{id: 1, name: "Ann"}
+}
+
+test "the functions of the program behind the struct" {
+	db := db_for_test()?
+	calls := []
+	o := app_functions[Offers](db, counted(calls))
+	assert o.of_db("a")? == 1 && o.of_user() == "Ann" && o.neither(4)? == 5
+	o.quiet(3)
+	assert o.both(7, "x")? == "Ann 7 x 2"
+	assert error_of(o.both(-1, "")) == "less than nothing"
+	assert len(calls) == 1
+}
+
+test "each test has a database of its own" {
+	a := db_for_test()?
+	b := db_for_test()?
+	db_put(a, "k", "1")?
+	assert db_get(b, "k") == none && db_get(a, "k") == "1" && a.path != b.path && file_exists(a.path)
+}
