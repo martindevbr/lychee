@@ -503,13 +503,13 @@ One line per file, from the first comment of each. [ARCHITECTURE.md](ARCHITECTUR
 | http_dev_on | 40 | Part of std/http, for programs that `lychee dev` builds, in the place of std/http_dev: `lychee dev` has the port that the program asks for and passes on ... |
 | http_file | 120 | Part of std/http: files as answers, ranges and content types |
 | http_gzip | 210 | Part of std/http: answers packed with gzip, when that is safe and pays, and the client that unpacks them |
-| http_loop | 170 | Part of std/http: the event loop of a worker of http_serve |
+| http_loop | 180 | Part of std/http: the event loop of a worker of http_serve |
 | http_open | 280 | Part of std/http: servers that are opened before they serve, on an address of their own, and that end alone; and the end of every server |
 | http_pieces | 290 | Part of std/http: answers that come bit by bit, and how a handler learns that its client has left |
 | http_seats | 280 | Part of std/http: the threads of http_serve, which change places when a handler takes long |
-| http_serve | 470 | Part of std/http: http_serve, its workers and the event loop |
+| http_serve | 490 | Part of std/http: http_serve, its workers and the event loop |
 | http_stream | 220 | Part of std/http: answers that the client reads piece by piece, and server-sent events |
-| http_tls | 190 | Part of std/http: https for http_serve, and the redirect to it |
+| http_tls | 230 | Part of std/http: https for http_serve, and the redirect to it |
 | http_try | 80 | Part of std/http: a request that is sent again after an error that may pass (http_try) |
 | http_typed | 50 | Part of std/http: requests as values of a declared type, and errors that carry their status |
 | http_upload | 390 | Part of std/http: large uploads that go to files |
