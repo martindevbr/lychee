@@ -258,7 +258,8 @@ fn dev_compile(path str, mode int, screens []str, out chan Built) {
 // Whether a loader may be written there: no file, or one that this program wrote.
 fn dev_ours(js str) bool {
 	if !file_exists(js) { return true }
-	text := read_file(js) or ""
+	// git may have given it the line ends of Windows
+	text := replace(read_file(js) or "", "\r\n", "\n")
 	return contains(text, LOADER) || starts_with(text, SMALL_LOADER)
 }
 

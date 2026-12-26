@@ -6,21 +6,27 @@ import "../android"
 import "../load"
 import "../paths"
 
-// Where the key is: $LYCHEE_ANDROID_KEY, else in the directory that Lychee has in the user's own.
-fn key_file() str {
+// Where the key is: $LYCHEE_ANDROID_KEY, else in the directory that Lychee has in the user's own. Without such a
+// directory it would come into the project.
+fn key_file() !str {
 	named := env("LYCHEE_ANDROID_KEY") or ""
 	if named != "" { return named }
 	if os_name() == "windows" {
-		if p := env("LOCALAPPDATA") { return paths.px_join(paths.px_join(p, "lychee"), "android.key") }
+		local := env("LOCALAPPDATA") or ""
+		if local != "" { return paths.px_join(paths.px_join(local, "lychee"), "android.key") }
 	}
-	return paths.px_join(paths.px_join(env("HOME") or (env("USERPROFILE") or "."), ".lychee"), "android.key")
+	for name in ["HOME", "USERPROFILE"] {
+		home := env(name) or ""
+		if home != "" { return paths.px_join(paths.px_join(home, ".lychee"), "android.key") }
+	}
+	fail "there is no home directory for the key of your apps (HOME is empty): name a file outside of the project with LYCHEE_ANDROID_KEY, and one with LYCHEE_UPLOAD_KEY for a bundle"
 }
 
 // The key for Google Play: $LYCHEE_UPLOAD_KEY, else beside the other one.
-fn upload_file() str {
+fn upload_file() !str {
 	named := env("LYCHEE_UPLOAD_KEY") or ""
 	if named != "" { return named }
-	return paths.px_join(paths.dir(key_file()), "android-upload.key")
+	return paths.px_join(paths.dir(key_file()?), "android-upload.key")
 }
 
 struct Key_text {
@@ -83,7 +89,7 @@ fn app(path str, module []byte, store bool, report []str) ![]byte {
 	if a.files != "" {
 		dir := paths.px_join(root, a.files)
 		if !is_dir(dir) { fail "lychee.mod: `app files ${a.files}` is not a directory" }
-		android.collect(dir, [key_file(), upload_file()], taken) catch e { fail "cannot read the files of ${dir}: ${e}" }
+		android.collect(dir, [key_file()?, upload_file()?], taken) catch e { fail "cannot read the files of ${dir}: ${e}" }
 		append(report, "${len(taken.files)} files of ${a.files}")
 		if len(taken.left) > 0 { append(report, "left out: ${join(taken.left, ", ")}") }
 	}
@@ -113,8 +119,9 @@ fn app(path str, module []byte, store bool, report []str) ![]byte {
 		icon = read_file(paths.px_join(root, a.icon)) catch e { fail "cannot read the icon ${a.icon}: ${last_error()}" }
 		if !android.is_png(icon) { fail "the icon ${a.icon} is not a PNG" }
 	}
-	file := key_file()
-	if store { file = upload_file() }
+	file := key_file()?
+	if store { file = upload_file()? }
+	if store && path_kind(file) == "" && (env("LYCHEE_UPLOAD_KEY") or "") != "" { fail "there is no file ${file}, which LYCHEE_UPLOAD_KEY names. To make a new key, build once without LYCHEE_UPLOAD_KEY and move the android-upload.key that it makes to this place" }
 	bytes := []
 	made := ""
 	if store {
@@ -150,7 +157,7 @@ fn dev_app(path str, port int) !str {
 	a.id += ".dev"
 	a.label += " (dev)"
 	// A key of its own: nobody updates an app of others with it.
-	k := held_key("${key_file()}.dev")?
+	k := held_key("${key_file()?}.dev")?
 	out := paths.px_join(root, "dev.apk")
 	write_file(out, str(android.apk(a, {}, "", k.signer)?))?
 	return out
