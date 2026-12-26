@@ -46,6 +46,13 @@ fn elsewhere(p Serial, done chan str) {
 }
 
 test "a port that is not there, and one that nobody opened" {
+	if os_name() != "windows" && os_name() != "linux" {
+		// Chips and WebAssembly: an error, and nothing worse.
+		assert problem(() => {
+			serial_open("COM250", 9600)?
+		}) != "nothing"
+		return
+	}
 	assert starts_with(problem(() => {
 		serial_open("COM250", 9600)?
 	}), "there is no port COM250; ")
