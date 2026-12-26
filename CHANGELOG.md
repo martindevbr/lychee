@@ -24,6 +24,7 @@ Faster:
 
 Repaired:
 
+- `parallel for` over a list went over too few elements where a variable of the program was called `len`.
 - A function that got a list of constants, changed it and also read the length of one of its texts kept the changes for its next call; in `parallel for` two threads could change the same list. Since 0.30.0.
 - Linux: a program begun with `start()` in a thread is no longer killed when that thread ends.
 - `xs[...] += v` and `m[...] += v` run a call inside a struct, a built text or a list in the place once, not twice.
