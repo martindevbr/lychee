@@ -238,7 +238,9 @@ def fuzz(_, wait=1):
         while k == b"Q":
             t.send(t.done)
             k, args = t.until(b"Q", b"S")
-        t.damage = damage
+        # A client whose first answer was right may still open another connection for its second question, since
+        # something was wrong behind that answer. The second is compared, so nothing happens to it.
+        t.damage = damage if args[0].endswith(b".0") else None
         t.send(answer(args[0]))
         t.damage = None
         t.serve()
