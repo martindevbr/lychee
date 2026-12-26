@@ -39,20 +39,23 @@ fn ck_cond(c Ck, u U) tree.TE {
 	return e
 }
 
-// True for a call or a method call, or an access through one.
+// Whether a call runs somewhere in u, so that u must not be worked out twice. Every kind of expression stands
+// here by its name, so that a new one cannot be forgotten.
 fn has_call(u U) bool {
 	match u.k {
-		UCall(n, a) { return true }
-		UMethod(r, n, a) { return true }
-		UField(o, n) { return has_call(o) }
-		UIndex(o, i) { return has_call(o) || has_call(i) }
-		UBinary(op, l, r) { return has_call(l) || has_call(r) }
-		UUnary(op, x) { return has_call(x) }
-		UGenCall(n, t, a) { return true }
-		UTry(x) { return true }
-		UCatch(x, n, b) { return true }
-		UOr(x, d) { return has_call(x) || has_call(d) }
-		else { return false }
+		UCall(_, _) | UMethod(_, _, _) | UGenCall(_, _, _) | UTry(_) | UCatch(_, _, _) | ULeave(_) | UDone(_) { return true }
+		UInt(_) | UChar(_) | UFloat(_) | UStr(_) | UBool(_) | UNone | UIdent(_) { return false }
+		// Making a function runs nothing of it.
+		ULambda(_, _, _, _, _, _, _) { return false }
+		UInterp(xs) | UList(xs) | UListOf(_, xs) | UStruct(_, _, xs, _) { return any(xs, has_call) }
+		UField(x, _) | UUnary(_, x) | UMake(_, x) { return has_call(x) }
+		UIndex(a, b) | UBinary(_, a, b) | UOr(a, b) { return has_call(a) || has_call(b) }
+		URange(o, lo, hi) {
+			if x := hi {
+				if has_call(x) { return true }
+			}
+			return has_call(o) || has_call(lo)
+		}
 	}
 }
 

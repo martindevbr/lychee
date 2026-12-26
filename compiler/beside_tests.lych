@@ -14,7 +14,7 @@ const SERVE = "fn serve(of ?App) ! {\n\tif app := of { web_serve(8080, handle, a
 // What the checker writes too and no handler is allowed by name: threads, programs, memory, loops on several
 // threads, what only a page has, and what stands only inside functions that the checker makes or looks at in another way.
 const APART = "
-__key_tag __key_words __map_keq __attempt_plain __cas __chan_close __chan_recv __chan_recv_ms __count __eprint __found_as_float __free __free_items
+__attempt_plain __cas __chan_close __chan_recv __chan_recv_ms __count __eprint __found_as_float __free __free_items
 __http_serve_with __os_exit __app_own __app __page_cycles __page_short __par_meets __par_run __par_set __par_worker __rawfree __release __row_bool __row_byte
 __row_float __row_int __row_json __row_str __run_input_list __run_list __run_list_with __run_with __rx_mine __sel_add
 __sel_wait __spawn __start_list __ui_dyn __ui_flag __ui_give __ui_html __ui_many __ui_one __ui_or __ui_run __ui_text
@@ -68,6 +68,15 @@ test "sites that may" {
 	expect("JSON of any shape", site("", "", "d := json_decode[Dyn](req.body)?\n\td.seen = true\n\tprintln(d.name, d.size + 1, len(d.tags), d.note or \"\", json_encode({\"id\": 5, \"who\": d.who}))"), "")
 	src := "${HEAD}fn handle(req Request, w Web) !Response { return web_text(web(req, w), 200, \"ok\") }\n\nfn main() ! {\n\tweb_serve(8080, handle, web_setup()?)?\n}\n"
 	expect("a Web alone", src, "")
+}
+
+// Such maps are rewritten after the question was answered, so `reason` cannot ask again here.
+test "a map with structs as keys in a handler" {
+	r := load.load_source("t.lych", site("", "enum Side { Left, Right }\n\nstruct Cell {\n\tx int\n\tat Side\n}\n", "m := {Cell{x: 1, at: Left}: 1}\n\tm[Cell{x: len(c.path), at: Right}] = 2\n\tfor i, k in keys(m) { println(i, k.x, m[k]) }\n\tif has(m, Cell{x: 1, at: Left}) { println(m) }"), load.CHECK, "std")
+	r.prog.errors_only = false
+	out := check.check(r.prog)
+	assert len(out.diags) == 0
+	assert any(out.prog.funcs, f => f.name == "__web_beside" && contains(tree.dump_func(out.prog.types, f), "true:bool"))
 }
 
 test "state that handlers change" {
