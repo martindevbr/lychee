@@ -219,6 +219,9 @@ fn attacks(db Db, dir str) ! {
 	for c in racing { assert lines(ask("GET", "/app/me", c, "", "", 170)?[2])[1] == "0" }
 	assert signed("eve", "battery+staple", known, 171)?[0] == "403"
 	eve = joined("eva", 172)?
+	// A file that is not there brings no session: its cookie would race with that of /app/me.
+	absent := ask("GET", "/icon.png", "", "", "", 175)?
+	assert absent[0] == "404" && absent[1] == ""
 	// Many right sign-ins elsewhere keep nobody from changing his password, nor from signing in on his own device.
 	stranger := ""
 	for i in 0..61 { stranger = signed("eva", "correct+horse", "", 300 + i)?[0] }
