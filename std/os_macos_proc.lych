@@ -70,6 +70,7 @@ fn __sys_293(fds int, flags int, c int, d int, e int, f int) int {
 
 fn __sys_57(a int, b int, c int, d int, e int, f int) int {
 	__mac_limits()
+	before := __os_unix_ms() / 10
 	lock := __mac_starting()
 	id := __mac_result(__c_fork())
 	if id == 0 {
@@ -84,7 +85,10 @@ fn __sys_57(a int, b int, c int, d int, e int, f int) int {
 	if __mac_kept != 0 {
 		__mac_kept = max(id, 1)
 		__mac_sid = __mac_kept
-		__mac_sid_born = __stat_number(__proc_stat(str(id)), 19)
+		// One that has ended already says nothing any more; all that it left started after `before`.
+		f := __proc_stat(str(id))
+		if len(f) > 0 { before = __stat_number(f, 19) }
+		__mac_sid_born = before
 	} else {
 		__mac_tty = ""
 	}
@@ -349,7 +353,7 @@ fn __mac_tty_drop() {
 fn __mac_os_proc_stop(p []int, ms int) {
 	keeper := p[3] & 4194303
 	end := __os_ticks() + ms
-	if ms > 0 && __os_proc_born(p[0]) == p[1] {
+	if ms > 0 && p[1] != 0 && __os_proc_born(p[0]) == p[1] {
 		__sys_62(0 - p[0], 15, 0, 0, 0, 0)
 		while __os_proc_born(p[0]) == p[1] && __os_ticks() < end { __os_sleep(10) }
 	}
