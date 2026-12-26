@@ -271,11 +271,11 @@ One line per file, from the first comment of each. [ARCHITECTURE.md](ARCHITECTUR
 | opt/sums | 110 | Pass: sums of lists, many numbers at a time |
 | opt/thread | 160 | Pass: ways into a test that settle it go straight on to where it leads |
 | opt/turns | 300 | Pass: a loop with a few turns, always as many, becomes its turns, one after the other |
-| opt/unroll | 160 | Pass: four turns of a short loop at a time |
+| opt/unroll | 190 | Pass: four turns of a short loop at a time |
 | opt/values | 510 | Which values a register may hold at a place: what its writes allow, narrowed by the tests on the way |
 | opt/vec | 590 | Pass: loops over lists, two or four turns at a time |
 | opt_bytes_tests | 110 | Tests of the pass for loops over bytes (opt/bytes.lych), on instructions written by hand like those of opt_tests.lych: which loops it takes, and what stands ... |
-| opt_loops_tests | 160 | Tests of the passes that change the shape of loops: opt/states.lych, opt/strides.lych and opt/unroll.lych |
+| opt_loops_tests | 180 | Tests of the passes that change the shape of loops: opt/states.lych, opt/strides.lych and opt/unroll.lych |
 | opt_make | 60 | Instructions and functions of the intermediate form in short, for the tests opt_*_tests.lych |
 | opt_ranges_tests | 200 | Tests of the pass that takes checks away because of what is known of the numbers (opt/ranges.lych, opt/values.lych), on instructions written by hand: which ... |
 | opt_tests | 460 | Tests of the passes over the intermediate form and of the register allocator, one at a time on instructions written by hand |
@@ -586,7 +586,7 @@ One line per file, from the first comment of each. [ARCHITECTURE.md](ARCHITECTUR
 | postgres_pool | 300 | Part of std/postgres: the pool of connections that threads share, and transactions |
 | postgres_values | 190 | Part of std/postgres: values between the text of PostgreSQL and that of programs |
 | postgres_wire | 470 | Part of std/postgres: messages of the protocol (version 3.0), queries and their answers |
-| prelude | 450 | Lychee runtime and core library |
+| prelude | 410 | Lychee runtime and core library |
 | prelude_berths | 160 | Core library: system threads that wait for the next `spawn` |
 | prelude_c | 240 | Core library: values of `extern struct` in the memory of a C library, and what `out` parameters bring back |
 | prelude_channels | 350 | Core library: channels, and select over several of them |
@@ -606,7 +606,7 @@ One line per file, from the first comment of each. [ARCHITECTURE.md](ARCHITECTUR
 | prelude_large | 220 | Core library: large blocks of the heap, which grow in place |
 | prelude_lists | 570 | Core library: what the compiler calls for lists and texts: make, join, slice, grow, append, remove |
 | prelude_longer | 110 | Core library: `out += x` on texts, where the longer text goes into the memory of the old one (compiler/lower/onto.lych) |
-| prelude_maps | 530 | Core library: maps, an insertion-ordered hash table |
+| prelude_maps | 520 | Core library: maps, an insertion-ordered hash table |
 | prelude_order | 140 | Core library: `sort(xs, (a, b) => a.k < b.k)`, which the compiler sees to be a sort by a key (compiler/check/order.lych): the keys side by side are sorted ... |
 | prelude_parallel | 580 | Core library: `parallel for`, a loop whose turns run on all processors at the same time |
 | prelude_show | 230 | Core library: text form and equality of any value, guided by type descriptors |
