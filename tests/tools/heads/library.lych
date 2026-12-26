@@ -1,0 +1,114 @@
+// A library that tests/tools/library.lych builds and calls.
+
+struct Box { name str  n int }
+
+extern "msvcrt.dll|libc.so.6" "qsort" fn c_sort(p ptr, n int, size int, f fn(int, int) int)
+
+fn add(a int, b int) int { return a + b }
+
+fn half(x float) float { return x / 2.0 }
+
+fn even(x int) bool { return x % 2 == 0 }
+
+// All kinds, more than there are registers for.
+fn mix(a int, b float, c bool, d str, e []byte, f float, g int, h ?str) str { return "${a} ${b} ${c} ${d} ${len(e)} ${f} ${g} ${h or "none"}" }
+
+fn twice(b []byte) []byte {
+	out := b[..]
+	append(out, b...)
+	return out
+}
+
+fn maybe(x int) ?str {
+	if x == 0 { return none }
+	return "got ${x}"
+}
+
+fn root(x float) !float {
+	if x < 0.0 { fail "no root of ${x}" }
+	return sqrt(x)
+}
+
+fn share(a int, b int) int { return a / b }
+
+fn zero() str { return "a\0b" }
+
+fn too_deep(n int) int { return too_deep(n + 1) + 1 }
+
+fn leave() { exit(3) }
+
+fn say(s str) { println("say ${s}") }
+
+// C calls back into the library.
+fn sorted(n int, bad bool) int {
+	xs := map(make([]int, n, 0), x => x)
+	if bad { c_sort(xs, n, 8, _broken) } else { c_sort(xs, n, 8, _same) }
+	return len(xs)
+}
+
+fn _same(a int, b int) int { return len("${a}") - len("${a}") }
+
+fn _broken(a int, b int) int { return a / (b - b) }
+
+// The recursion calls C, and the stack may be full at that call.
+extern "msvcrt.dll|libc.so.6" "abs" fn _abs(x int) i32
+
+fn deep_in_c(n int) int { return deep_in_c(n + _abs(-1)) + 1 }
+
+// C calls the host, and the host this library again.
+extern "msvcrt.dll|libc.so.6" "qsort" fn _sort_with(p ptr, n int, size int, f ptr)
+
+fn through(host int) int {
+	_sort_with([2, 1], 2, 8, host)
+	return 1007
+}
+
+// An error in a function that C calls back on a thread of the library.
+fn spawned(bad bool) int {
+	c := make(chan int, 1)
+	wait(spawn(_sort_there, c, bad))
+	return recv(c) or -1
+}
+
+fn _sort_there(c chan int, bad bool) { send(c, sorted(3, bad)) }
+
+// A full stack on a thread of the library, with and without a call of C.
+fn thrown(in_c bool) int {
+	wait(spawn(_overflow, in_c))
+	return 5
+}
+
+fn _overflow(in_c bool) {
+	if in_c { deep_in_c(0) } else { too_deep(0) }
+}
+
+// Calls C with the stack n frames down.
+fn down(n int) int {
+	if n == 0 { return _abs(-3) }
+	return down(n - 1) + 1
+}
+
+// Threads of the library; an error in one is an error of the function.
+fn threads(bad bool) int {
+	c := make(chan int, 10)
+	ts := []
+	for i in 0..3 { append(ts, spawn(_send, c, i)) }
+	for t in ts { wait(t) }
+	if bad { wait(spawn(_index, 5)) }
+	sum := 0
+	for i in 0..3 { sum += recv(c) or 0 }
+	return sum
+}
+
+fn _send(c chan int, i int) { send(c, i) }
+
+fn _index(i int) { println([1][i]) }
+
+// Globals and heap are of the thread that calls.
+fn work(n int) int {
+	m := {}
+	for i in 0..n { m["k${i % 100}"] = Box{name: "b${i}", n: i} }
+	return len(m)
+}
+
+test "a library may have tests" { assert add(1, 2) == 3 }

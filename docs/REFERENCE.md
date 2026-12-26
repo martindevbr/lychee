@@ -1182,7 +1182,22 @@ On Linux each worker has its own listening socket (SO_REUSEPORT) and serves all 
 
 The request body may be up to 16 MB, the request head up to 64 KB with at most 100 header lines; `http_max_body(path, bytes)` allows larger bodies below a path. `http_serve` answers a larger request with 413 or 431, one with `Transfer-Encoding` with 411 and one with two different `Content-Length` headers with 400, and closes the connection; [web.md](modules/web.md#limits-of-the-server) has every limit. A connection that sends nothing for 30 seconds is closed, and so is one that takes nothing of the answer for 30 seconds. Header values of a `Response` cannot break the answer: a value with line breaks becomes several header lines with the same name (several `Set-Cookie`), CR and NUL are dropped. A HEAD request gets the headers without the body.
 
-Calling a Windows DLL directly: `extern "kernel32.dll" fn Sleep(ms int)`. Parameter types are `int` or `ptr` (a str or list passes the address of its data; for a function that writes there, make the list first, `buf := make([]byte, 260)`: a text that stands in the program cannot be written), and functions, see below; the return type is `int`, `i32` or nothing. Give texts to functions whose names end in `W`, as UTF-16 with two zero bytes at the end; those in `A` read UTF-8 only while the program keeps the manifest that the compiler writes. The library does not depend on it.
+### C libraries
+
+`extern "kernel32.dll" fn Sleep(ms int)` declares a function of a C library: a DLL on Windows, a shared library on Linux. A program names both where it runs on both, and a second text is the name of the function in C when the program calls it otherwise:
+
+```
+extern "winsqlite3.dll|libsqlite3.so.0" "sqlite3_libversion" fn sqlite_version() int
+extern "msvcrt.dll|libm.so.6" "pow" fn c_pow(x float, y float) float
+```
+
+- **Parameters** are `int`, `float` (a double of C), `f32` (a float of C; a `float` in the program), `ptr` and functions, see below. A `ptr` takes a str or a list and passes the address of its data, or an `int`. For a function that writes there, make the list first, `buf := make([]byte, 260)`: a text that stands in the program cannot be written. Every str has a zero byte behind it.
+- **The result** is `int`, `i32` (an int of C, with its sign), `float`, `f32`, `bool` (of C, one byte, on Linux) or nothing. A pointer is an `int`; `memcpy` with a `ptr` and an `int` copies what is there into a list.
+- **Functions with `...`**, such as `snprintf`, are declared with the parameters that the call has, once for each kind of call.
+- **A structure** is a `[]byte` or `[]int` with its fields at the places that C gives them; one that is passed as a value of its own, not by its address, cannot be passed.
+- Give texts to functions of Windows whose names end in `W` as UTF-16 with two zero bytes at the end; those in `A` read UTF-8 only while the program keeps the manifest that the compiler writes.
+- **Where a library is looked for.** Beside the program, then where the system looks. On Linux a name with a `/` is a path. All libraries that the program reaches are opened before `main`; when one, or a function in it, is missing, the program says which and ends with code 127.
+- **On Linux** such a program is no longer a file that stands alone: it runs with the C library of the system, glibc or musl, whichever it finds, and its threads are threads of that library. Programs without `extern` stay as they are. The interpreter and `--record` cannot do it.
 
 **Functions that the system calls.** A parameter may also be a function, for `EnumWindows`, a window procedure, a timer:
 
@@ -1205,12 +1220,12 @@ fn main() {
 }
 ```
 
-- It takes any number of `int` and returns `int`, `bool` or nothing (E014). A pointer arrives as its address. Of an argument that has 32 bits in C only those are certain: `x & 0xFFFFFFFF`, and for one with a sign `((x & 0xFFFFFFFF) ^ 0x80000000) - 0x80000000`.
+- It takes any number of `int` and `float` and returns `int`, `float`, `bool` or nothing (E014). Where C has a `float` of 32 bits, the declaration says so, `extern "x.dll" fn each(f fn(f32, int) f32)`; the function itself has `float`. A pointer arrives as its address. Of an argument that has 32 bits in C only those are certain: `x & 0xFFFFFFFF`, and for one with a sign `((x & 0xFFFFFFFF) ^ 0x80000000) - 0x80000000`.
 - In the call stands the name of the function, or a literal that captures nothing. A variable, a parameter or a field that holds a function is an error (E012), since it may hold a literal with captured values, which the system cannot call.
 - It may do what any function may: make objects, send to channels, call the system again, which may call it again. What it needs beyond its numbers comes from the system (`SetWindowLongPtrW` keeps a number for a window), or from another thread over a channel.
-- **It runs on the thread that called the system**, inside that call. On a thread that the system made (timer queues, `CreateThread`, handlers for the console) it cannot run: the program ends with exit code 2 and says so. Start the thread with `spawn`, and call from there what calls back.
+- **It runs on the thread that called the system**, inside that call. On a thread that the system made (timer queues, `CreateThread`, `pthread_create`, handlers for the console) it cannot run: the program ends with exit code 2 and says so. Start the thread with `spawn`, and call from there what calls back.
 - **A runtime error inside ends the program**, with its trace, also below the handler of a server: going back over the frames of the system would leave its locks held. The trace ends where the system begins.
-- **A fault inside a DLL** ends the program with exit code 2: what was read or written at which address, in which DLL, and the trace of the calls that led there. A DLL that looks after the fault itself is left to do so. Some ends leave no time for a word, such as a damaged heap (0xC0000374) or `__fastfail` (0xC0000409).
+- **A fault inside a library** ends the program with exit code 2: what was read or written at which address, in which file, and the trace of the calls that led there. A DLL that looks after the fault itself is left to do so. Some ends leave no time for a word, such as a damaged heap (0xC0000374) or `__fastfail` (0xC0000409).
 - For a structure that holds the address of a function (`WNDCLASSEXW`, a table of COM), get it as a number: `EncodePointer` and `DecodePointer` of kernel32.dll, one after the other, give back what they get.
 
 ```
@@ -1218,6 +1233,51 @@ extern "kernel32.dll" "EncodePointer" fn encoded(f fn(int, int, int, int) int) i
 extern "kernel32.dll" "DecodePointer" fn decoded(p int) int
 address := decoded(encoded(window_proc))        // lpfnWndProc
 ```
+
+### Libraries for other languages
+
+`lychee build --lib fruit.lych` writes a library that C, Python and others load: `fruit.dll` on Windows, `libfruit.so` with `--target linux` (x86-64), or the name given with `-o`. Beside it stand `fruit.h` for C and `fruit_ctypes.py`, a module for Python that needs nothing else.
+
+```
+// fruit.lych
+import "std/json"
+
+struct Item { name str  price float }
+
+fn total(items str) !float {
+	sum := 0.0
+	for x in json_decode[[]Item](items)? { sum += x.price }
+	return sum
+}
+
+fn label(name str, n int) str { return "${_nice(name)}: ${n}" }
+
+fn _nice(s str) str { return upper(trim(s)) }
+```
+
+```python
+import fruit_ctypes as fruit
+print(fruit.label(" fig ", 3))        # FIG: 3
+fruit.total("[{}]")                   # raises fruit_ctypes.Error
+```
+
+```c
+#include "fruit.h"                    /* cc main.c -L. -lfruit */
+char *s = label(" fig ", 3);
+if (s) puts(s); else fprintf(stderr, "%s\n", fruit_error());
+fruit_free(s);
+```
+
+- **What is given:** every public function of that file. There is no word for it in the language: a name with `_` in front stays inside already, and so does all that the file imports. `main` and tests are left out. For a program whose public functions are not for others, write a file with those that are, which imports it.
+- **Types:** `int` (`int64_t`), `float` (`double`), `bool`, `str` and `?str` (`char *`, UTF-8 with a zero at the end; NULL is `none`), `[]byte` (an address and a length). Others are an error (E014), and so are generic functions; pass lists and structs as JSON. A function cannot have a name that C uses (E015).
+- **Who frees:** what goes in stays with the caller, and the library copies it. What comes out as `char *` or `uint8_t *` belongs to the caller, who gives it back with `fruit_free`, on any thread. The Python module does that itself.
+- **Errors:** after `fail`, a failed check, an overflow or a stack that is full, the function returns 0, NULL, false or not a number, and `fruit_error()` has the text, until the next call on that thread. It is NULL when the call went well, so ask it wherever 0 is a result too. The host goes on. `exit` is such an error as well. Only memory that runs out ends the process.
+- **Threads:** any thread of the host may call, several at once. Each has global state and a heap of its own, made at its first call and gone with the thread: about a microsecond for a call, some 100 for the first. A thread that the library starts with `spawn` and that fails writes to standard error, and the next function that ends reports it, whichever thread that is on.
+- **Start and end:** nothing to call. The library stays in memory until the process ends, also after `dlclose` or `FreeLibrary`. What it prints is written when the function ends. `args()` is empty on Linux and has those of the host on Windows.
+- **Callbacks:** the library may call C with functions that C calls back, on any thread. After an error in one C gets 0, and the function of the library reports the error at its end; on a thread that is in no function of the library, it is like the error of a thread that the library started.
+- **A stack that is full** is caught where the library's own code finds it, not inside a C function that the library calls. On Linux that needs the handler for `SIGSEGV` that the library installs at its first call: a host that installs one of its own later (`faulthandler.enable()` in Python) takes its place, and then the process ends. Install it first; the library passes on what is not its own.
+- **A program in Lychee** loads it like any C library: `extern "fruit.dll|libfruit.so" fn label(name ptr, n int) int`. For parts of one program use `import`.
+- For Visual C++, which wants an import library, use `LoadLibrary` and `GetProcAddress`, or make one from the names in the header; gcc for Windows links the DLL itself.
 
 ## Files, imports and packages
 
@@ -1373,6 +1433,7 @@ lychee fmt [path...]        put files, or the .lych files of directories, in the
                             directory without a path, `-` for standard input to standard output
 lychee fmt --check          only report the files that are not, with the first line; exit code 1 if any
 lychee build file.lych      write file.exe
+lychee build --lib file.lych   write file.dll or libfile.so for other languages, with a header and a Python module
 lychee summary file.lych    public signatures of a file without bodies, with the names it passes on
 lychee summary std/http    signatures of a standard module: std/http, std/fs, core
 lychee summary github.com/user/repo   public signatures of a package

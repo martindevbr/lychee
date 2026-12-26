@@ -1,0 +1,290 @@
+// Writes the files for Linux that the loader of a C library works on: programs that call C libraries, and shared libraries.
+//
+// As elf.lych, with what the loader reads: the names that the file wants and gives, and which
+// words it has to fill in or correct. Such a file has four segments: code; constants with those tables;
+// data with the dynamic section; and in a program the block of each thread. A program names no loader
+// (x64/clib.lych says why). A shared library has a table of sections too, which a linker of C asks for.
+
+struct _Dyn {
+	names []byte
+	syms []byte
+	// where each name is in `names`
+	at map[str]int
+}
+
+// The place of a name among the names.
+fn _name(d _Dyn, s str) int {
+	if at := d.at[s] { return at }
+	at := len(d.names)
+	d.at[s] = at
+	push(d.names, s)
+	append(d.names, 0)
+	return at
+}
+
+// One symbol: a function that is wanted (section 0) or given.
+fn _symbol(d _Dyn, name str, section int, value int, size int) {
+	le(d.syms, _name(d, name), 4)
+	// global, a function
+	append(d.syms, 0x12)
+	append(d.syms, 0)
+	le(d.syms, section, 2)
+	le(d.syms, value, 8)
+	le(d.syms, size, 8)
+}
+
+fn _elf_hash(s str) int {
+	h := 0
+	for c in s {
+		h = ((h << 4) + c) & 0xFFFFFFFF
+		g := h & 0xF0000000
+		if g != 0 { h = h ^ (g >> 24) }
+		h = h & (g ^ 0xFFFFFFFF)
+	}
+	return h
+}
+
+// The table by which the loader finds a name: DT_HASH.
+fn _hash(names []str) []byte {
+	n := len(names)
+	buckets := make([]int, max(n, 1))
+	chain := make([]int, n + 1)
+	for k, name in names {
+		b := _elf_hash(name) % len(buckets)
+		chain[k + 1] = buckets[b]
+		buckets[b] = k + 1
+	}
+	out := []
+	le(out, len(buckets), 4)
+	le(out, n + 1, 4)
+	for v in buckets { le(out, v, 4) }
+	for v in chain { le(out, v, 4) }
+	return out
+}
+
+fn _relocation(out []byte, at int, kind int, symbol int, add int) {
+	le(out, at, 8)
+	le(out, kind | (symbol << 32), 8)
+	le(out, add, 8)
+}
+
+struct _Section {
+	name str
+	kind int
+	flags int
+	addr int
+	off int
+	size int
+	link int
+	info int
+	align int
+	each int
+}
+
+fn _sections(h []byte, all []_Section) {
+	texts := make([]byte, 1)
+	at := []
+	for s in all {
+		append(at, len(texts))
+		push(texts, s.name)
+		append(texts, 0)
+	}
+	name := len(texts)
+	push(texts, ".shstrtab")
+	append(texts, 0)
+	off := len(h)
+	push(h, str(texts))
+	align_bytes(h)
+	table := len(h)
+	xm_zeros(h, 64)
+	append(at, name)
+	append(all, _Section{name: "", kind: 3, off: off, size: len(texts), align: 1})
+	for k, s in all {
+		le(h, at[k], 4)
+		le(h, s.kind, 4)
+		le(h, s.flags, 8)
+		le(h, s.addr, 8)
+		le(h, s.off, 8)
+		le(h, s.size, 8)
+		le(h, s.link, 4)
+		le(h, s.info, 4)
+		le(h, s.align, 8)
+		le(h, s.each, 8)
+	}
+	put(h, 40, table, 8)
+	put(h, 60, len(all) + 1, 2)
+	put(h, 62, len(all), 2)
+}
+
+// What differs between processors: the number of the processor in the file, how far apart segments are, the
+// numbers of the two corrections, the size of the code that `start` appends to correct words, and how an address is
+// written into the code, `fill(code, at, address of that place, address wanted)`.
+struct Kind {
+	machine int
+	page int
+	wanted int
+	relative int
+	stub int
+	fill fn([]byte, int, int, int)
+	start fn(Output, int, int, int)
+}
+
+fn _distance(code []byte, at int, from int, to int) { put(code, at, to - (from + 4), 4) }
+
+fn _start(p Output, start int, data_addr int, words int) {
+	relocate(p.code, start, dyn_text(false), words)
+	for at in p.data_at { le(p.code, data_addr + at, 4) }
+	for at in p.code_at { le(p.code, data_addr + at, 4) }
+}
+
+// The bytes of the file for x86-64. Uses up what p holds.
+fn dyn_build(p Output) []byte {
+	return dyn_file(p, Kind{machine: 0x3E, page: EL_PAGE, wanted: 6, relative: 8, stub: EL_STUB, fill: _distance, start: _start})
+}
+
+fn _dyn_segments(shared bool) int {
+	if shared { return 5 }
+	return 7
+}
+
+// Where the code starts, in the file and in memory.
+fn dyn_text(shared bool) int { return (EL_EHDR + _dyn_segments(shared) * EL_PHDR + EL_ALIGN - 1) / EL_ALIGN * EL_ALIGN }
+
+fn dyn_file(p Output, of Kind) []byte {
+	code := p.code
+	data := p.data
+	shared := p.shared != ""
+	segments := _dyn_segments(shared)
+	text_off := dyn_text(shared)
+	// ---- what the loader reads ----
+	d := _Dyn{names: make([]byte, 1), syms: make([]byte, 24), at: {}}
+	names := []
+	// slots that the loader fills in: the functions that the library of Lychee wants
+	wants := []
+	for k, own in p.trusted {
+		if !own { continue }
+		append(names, p.syms[k])
+		append(wants, k)
+		_symbol(d, p.syms[k], 0, 0, 0)
+	}
+	// libc.so.6 has them all since glibc 2.34; before, two other files had some. Musl takes each of these names for itself.
+	needs := map(["libc.so.6", "libdl.so.2", "libpthread.so.0"], n => _name(d, n))
+	soname := 0
+	if shared { soname = _name(d, p.shared) }
+	for k, name in p.exports {
+		append(names, name)
+		_symbol(d, name, 1, text_off + p.export_at[k], p.export_size[k])
+	}
+	hash := _hash(names)
+	align_bytes(hash)
+	align_bytes(d.names)
+	// ---- where everything is ----
+	start := text_off + len(code)
+	words := 0
+	if !shared { words = len(p.data_at) + len(p.code_at) }
+	size := len(code)
+	if words > 0 { size += of.stub + 4 * words }
+	const_off := (text_off + size + 15) / 16 * 16
+	const_addr := const_off + of.page
+	align_bytes(p.consts)
+	sym_at := len(p.consts)
+	hash_at := sym_at + len(d.syms)
+	rel_at := hash_at + len(hash)
+	rels := len(wants)
+	if shared { rels += len(p.data_at) + len(p.code_at) }
+	str_at := rel_at + 24 * rels
+	data_off := const_off + str_at + len(d.names)
+	data_addr := data_off + 2 * of.page
+	align_bytes(data)
+	dyn_at := len(data)
+	dyn := []
+	for n in needs { append(dyn, 1, n) }
+	if shared { append(dyn, 14, soname) }
+	append(dyn, 4, const_addr + hash_at)
+	append(dyn, 5, const_addr + str_at)
+	append(dyn, 6, const_addr + sym_at)
+	append(dyn, 10, len(d.names))
+	append(dyn, 11, 24)
+	append(dyn, 7, const_addr + rel_at)
+	append(dyn, 8, 24 * rels)
+	append(dyn, 9, 24)
+	// Everything is filled in at the start. A shared library stays where it is once it is there (NODELETE).
+	append(dyn, 30, 8)
+	if shared { append(dyn, 0x6FFFFFFB, 9) } else {
+		append(dyn, 0x6FFFFFFB, 0x8000001)
+		append(dyn, 21, 0)
+	}
+	append(dyn, 0, 0)
+	for v in dyn { le(data, v, 8) }
+	zero_addr := (data_addr + len(data) + 15) / 16 * 16
+	for k, at in p.data_at { put(data, at, word_to(p.data_to[k], data_addr, const_addr), 8) }
+	for k, at in p.code_at { put(data, at, text_off + p.code_to[k], 8) }
+	for k, at in p.fix_at {
+		assert p.fix_kind[k] != IAT
+		base := [data_addr, 0, const_addr, zero_addr][p.fix_kind[k]]
+		of.fill(code, at, text_off + at, base + p.fix_to[k])
+	}
+	rel := []
+	// GLOB_DAT and RELATIVE
+	for k, slot in wants { _relocation(rel, zero_addr + p.slots + 8 * slot, of.wanted, k + 1, 0) }
+	entry := 0
+	if shared {
+		for k, at in p.data_at { _relocation(rel, data_addr + at, of.relative, 0, word_to(p.data_to[k], data_addr, const_addr)) }
+		for k, at in p.code_at { _relocation(rel, data_addr + at, of.relative, 0, text_off + p.code_to[k]) }
+	} else {
+		entry = text_off
+	}
+	text_size := len(code)
+	if words > 0 {
+		// The words are corrected before the loader is there: what finds it uses some of them.
+		entry = start
+		of.start(p, start, data_addr, words)
+	}
+	while len(code) < const_off - text_off { append(code, 0xCC) }
+	// ---- the file ----
+	h := make([]byte, text_off)
+	for k, c in "\x7FELF\x02\x01\x01" { h[k] = c }
+	put(h, 16, 3, 2)
+	put(h, 18, of.machine, 2)
+	put(h, 20, 1, 4)
+	put(h, 24, entry, 8)
+	put(h, 32, EL_EHDR, 8)
+	put(h, 52, EL_EHDR, 2)
+	put(h, 54, EL_PHDR, 2)
+	put(h, 56, segments, 2)
+	put(h, 58, 64, 2)
+	push(h, str(code))
+	push(h, str(p.consts))
+	push(h, str(d.syms))
+	push(h, str(hash))
+	push(h, str(rel))
+	push(h, str(d.names))
+	assert len(h) == data_off
+	push(h, str(data))
+	k := 0
+	if !shared {
+		// PT_PHDR, first: by it the loader knows where the program is.
+		segment(h, 0, 6, 4, EL_EHDR, EL_EHDR, segments * EL_PHDR, segments * EL_PHDR, 8)
+		// PT_TLS: nothing in the file, zeros for each thread.
+		segment(h, 1, 7, 4, 0, zero_addr, 0, p.tls, 16)
+		k = 2
+	}
+	segment(h, k, 1, 5, 0, 0, const_off, const_off, of.page)
+	segment(h, k + 1, 1, 4, const_off, const_addr, data_off - const_off, data_off - const_off, of.page)
+	segment(h, k + 2, 1, 6, data_off, data_addr, len(data), zero_addr + p.zeros - data_addr, of.page)
+	// PT_DYNAMIC and PT_GNU_STACK
+	segment(h, k + 3, 2, 6, data_off + dyn_at, data_addr + dyn_at, len(data) - dyn_at, len(data) - dyn_at, 8)
+	segment(h, k + 4, 0x6474E551, 6, 0, 0, 0, 0, 16)
+	if shared {
+		align_bytes(h)
+		_sections(h, [
+			_Section{name: ".text", kind: 1, flags: 6, addr: text_off, off: text_off, size: text_size, align: 32},
+			_Section{name: ".dynsym", kind: 11, flags: 2, addr: const_addr + sym_at, off: const_off + sym_at, size: len(d.syms), link: 3, info: 1, align: 8, each: 24},
+			_Section{name: ".dynstr", kind: 3, flags: 2, addr: const_addr + str_at, off: const_off + str_at, size: len(d.names), align: 1},
+			_Section{name: ".hash", kind: 5, flags: 2, addr: const_addr + hash_at, off: const_off + hash_at, size: len(hash), link: 2, align: 8, each: 4},
+			_Section{name: ".rela.dyn", kind: 4, flags: 2, addr: const_addr + rel_at, off: const_off + rel_at, size: len(rel), link: 2, align: 8, each: 24},
+			_Section{name: ".dynamic", kind: 6, flags: 3, addr: data_addr + dyn_at, off: data_off + dyn_at, size: len(data) - dyn_at, link: 3, align: 8, each: 16},
+		])
+	}
+	return h
+}

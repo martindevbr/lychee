@@ -1,0 +1,49 @@
+// Calls the library of tests/tools/library.lych on threads with a small stack, deeper each time until the stack is
+// full, and then for as many frames as the four pages take that a call of C touches: behind the guard of the stack, one
+// page of 4 KB, nothing may be written.
+
+extern "libc.so.6" fn mmap(at int, n int, may int, flags int, fd int, off int) int
+extern "libc.so.6" fn mprotect(at int, n int, may int) i32
+extern "libc.so.6" fn memset(at int, c int, n int) int
+extern "libc.so.6" fn memcpy(to ptr, from int, n int) int
+extern "libpthread.so.0" fn pthread_attr_init(a ptr) i32
+extern "libpthread.so.0" fn pthread_attr_setstack(a ptr, at int, n int) i32
+extern "libpthread.so.0" fn pthread_create(out ptr, a ptr, start int, x int) i32
+extern "libpthread.so.0" fn pthread_join(t int, out ptr) i32
+extern "libdl.so.2" fn dlsym(lib int, name ptr) int
+extern "libheads.so" fn down(n int) int
+
+const UNDER = 65536
+const GUARD = 4096
+const STACK = 131072
+
+fn main() {
+	assert down(1) == 4
+	m := mmap(0, UNDER + GUARD + STACK, 3, 34, -1, 0)
+	mprotect(m + UNDER, GUARD, 0)
+	start := dlsym(0, "down")
+	assert m > 0 && start != 0
+	// Not zeros: one may be what is written.
+	clean := repeat("U", UNDER)
+	written := 0
+	// The depth at which the stack was full first; down gives n + 3, and 0 after an error.
+	full := 0
+	n := 0
+	while full == 0 || n < full + full / 4 {
+		memset(m, 85, UNDER)
+		attr := make([]int, 16)
+		pthread_attr_init(attr)
+		pthread_attr_setstack(attr, m + UNDER + GUARD, STACK)
+		t := [0]
+		assert pthread_create(t, attr, start, n) == 0
+		r := [0]
+		pthread_join(t[0], r)
+		if r[0] == 0 && full == 0 { full = n }
+		under := make([]byte, UNDER)
+		memcpy(under, m, UNDER)
+		if str(under) != clean { written += 1 }
+		if full == 0 { n += 200 } else { n += 20 }
+		assert n < 1000000
+	}
+	if written == 0 { println("fine") } else { println("written under the stack in ${written} calls") }
+}

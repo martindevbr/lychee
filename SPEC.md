@@ -87,7 +87,7 @@ time_ms() unix_time() sleep(ms)   run(["git", "log"]) !RunResult   (.code .out .
 
 ## Modules
 
-`lychee spec http db` tells how to use modules, `lychee doc sort_by` what a function does. There are `json` (also of unknown shape), `fs`, `time`, `csv`, `args`, `regex`, `http`, `web` (sites with sessions and forms), `ws`, `wire` (functions of another program), `ui` (pages without JavaScript), `net`, `db` (a database in one file), `postgres`, `jobs`, `mail`, `ai`, `oauth`, `log`, `template`, `url`, `encoding`, `hash`, `crypto`, `compress`, `zip`, `xlsx`, `math`, `big`, `decimal` (money), `linalg`, `sparse`, `solve`, `special`, `stats`, `fourier`, `heap`, `deque`, `chip`, `bus`, `threads` (channels, `select`, signals), `proc`, `packages` (several files).
+`lychee spec http db` tells how to use modules, `lychee doc sort_by` what a function does. There are `json` (also of unknown shape), `fs`, `time`, `csv`, `args`, `regex`, `http`, `web` (sites with sessions and forms), `ws`, `wire` (functions of another program), `ui` (pages without JavaScript), `net`, `db` (a database in one file), `postgres`, `jobs`, `mail`, `ai`, `oauth`, `log`, `template`, `url`, `encoding`, `hash`, `crypto`, `compress`, `zip`, `xlsx`, `math`, `big`, `decimal` (money), `linalg`, `sparse`, `solve`, `special`, `stats`, `fourier`, `heap`, `deque`, `chip`, `bus`, `extern` (C libraries; libraries for C and Python), `threads` (channels, `select`, signals), `proc`, `packages` (several files).
 
 ## Modules in detail
 
@@ -457,6 +457,12 @@ w.limit = 5000  // ms per call
 `wire_max_conn(bytes)`, `wire_max_all(bytes)` before the server: what calls under way may hold (128, 256 MB). Encrypt with `http_tls`.
 
 `lychee wire release api.lych 1.0` keeps the types; later builds report E054 where old programs would not fit. `LYCHEE_WIRE=file` records, `lychee wire read file` shows.
+
+### extern
+
+`extern "winsqlite3.dll|libsqlite3.so.0" "sqlite3_libversion" fn version() int`: a function of a C library, for Windows and Linux; parameters `int float f32 ptr` (`ptr` takes a str, a list or an int) and functions `f fn(int, int) int`, results also `i32 bool`. A C pointer that comes back is an int.
+
+`lychee build --lib fruit.lych` makes `fruit.dll` or, with `--target linux`, `libfruit.so`, with `fruit.h` for C and `fruit_ctypes.py` for Python. It gives every public function of that file; they take and return `int float bool str ?str []byte`. After an error, also of a check, C gets 0 and `fruit_error()` the text; Python an exception. `fruit_free(p)` for texts and bytes that C got.
 
 ### std/log
 

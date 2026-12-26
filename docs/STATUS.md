@@ -18,7 +18,8 @@
 | Functions as values, `sort` with a comparison function | Working, covered by [tests/functions.lych](../tests/functions.lych) |
 | Function literals with captures, generic functions, structs and enums, `map` `filter` `fold` `any` `all` `sum` `sort_by` | Working, covered by [tests/closures.lych](../tests/closures.lych) and [tests/generics.lych](../tests/generics.lych) |
 | Text form of any value in `print`, `str` and interpolation: structs, enums, lists, maps, optionals | Working, covered by [tests/text.lych](../tests/text.lych) |
-| `std/fs`, `std/http`, `std/json`, direct DLL calls with `extern` | Working |
+| `std/fs`, `std/http`, `std/json`, calls of C libraries with `extern` | Working |
+| Libraries for C and Python, `lychee build --lib` | Working on Windows and Linux, x86-64 |
 | Typed JSON (`json_decode[T]`, `json_encode`), forms into structs, database rows as structs, with the conversions written by the compiler for each type | Working, covered by [tests/json.lych](../tests/json.lych) and [tests/db.lych](../tests/db.lych) |
 | Threads, channels with or without a limit, `select`, `recv` with a time limit, `http_serve` with keep-alive on every processor, and other requests answered beside slow ones | Working, covered by [tests/threads.lych](../tests/threads.lych) and [tests/http_serve.lych](../tests/http_serve.lych) on both systems |
 | HTTP client: `http_get`, `http_post`, `http_fetch`, `http_stream` for answers in pieces, chunked and gzip bodies, redirects, kept connections, time limits | Working, covered by [tests/http_client.lych](../tests/http_client.lych) against a local server |

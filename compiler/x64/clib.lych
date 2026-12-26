@@ -1,0 +1,321 @@
+// Calls of C functions through a piece of code of their own, which turns the convention of Lychee functions into that of the system; and the start of a program for Linux that has the C library.
+//
+// On Linux every C function has one: its arguments go in other registers there, by their kind, and
+// rsi and rdi are not kept. On Windows only functions with floats need it, and those that a
+// library calls (lib.lych). So the rest of the generator knows one convention.
+
+import "../back"
+import "../ir"
+import "../lower"
+import "../native"
+import "../tree"
+
+// The registers of the System V convention for whole numbers: rdi, rsi, rdx, rcx, r8, r9.
+fn _sysv() []int { return [back.RA_RDI, back.RA_RSI, back.RA_RDX, back.RA_RCX, back.RA_R8, back.RA_R9] }
+
+fn is_float(t int) bool { return t == tree.TY_FLOAT || t == tree.TY_F32 }
+
+// Whether calls of the C function f go through c_call.
+fn by_code(g native.Gen, f tree.TFunc) bool {
+	return g.p.linux || (g.p.cx.library != none && !g.p.cx.prog.trusted[f.file]) || is_float(f.ret) || any(f.ptys, t => is_float(t))
+}
+
+// The program calls the C function whose address is in `slot`.
+fn _call_slot(g native.Gen, a native.Asm, slot int) {
+	native.hex(a.code, "FF15 00000000")
+	if g.p.linux { native.data_ref(a, len(a.code) - 4, native.ZEROS + g.out.slots + 8 * slot) } else {
+		append(a.iat_at, len(a.code) - 4)
+		append(a.iat_to, slot)
+	}
+}
+
+// cvtsd2ss x, x: the C float of a float; and back.
+fn narrow(a native.Asm, x int) { sse(a, 0xF2, 0x5A, x, x) }
+fn widen(a native.Asm, x int) { sse(a, 0xF3, 0x5A, x, x) }
+
+// The result of the C function, from where it leaves it to rax.
+fn _c_result(g native.Gen, a native.Asm, t int) {
+	if t == tree.TY_F32 { widen(a, 0) }
+	if is_float(t) { movq_rx(a, back.RA_RAX, 0) }
+	// movzx eax, al: a bool of C has only that byte.
+	if t == tree.TY_BOOL && g.p.linux { native.hex(a.code, "0FB6C0") }
+}
+
+// What stands between the program and the C function f.
+fn c_call(g native.Gen, f tree.TFunc, slot int) native.Asm {
+	if !g.p.linux { return _c_call_windows(g, f, slot) }
+	a := native.asm()
+	regs := _sysv()
+	// Where each argument goes: a register, 100 more for a float one, -1 for the stack.
+	to := []
+	ints := 0
+	floats := 0
+	words := 0
+	for t in f.ptys {
+		if is_float(t) && floats < 8 {
+			append(to, 100 + floats)
+			floats += 1
+		} else if !is_float(t) && ints < 6 {
+			append(to, regs[ints])
+			ints += 1
+		} else {
+			append(to, -1)
+			words += 1
+		}
+	}
+	xm_push(a, back.RA_RSI)
+	xm_push(a, back.RA_RDI)
+	frame := 8 * words + 8 * ((words + 1) % 2)
+	alu_i(a, 5, back.RA_RSP, frame)
+	from := back.arg_regs()
+	at := 0
+	for k, t in f.ptys {
+		if to[k] >= 0 { continue }
+		r := back.RA_RAX
+		if k < 4 { r = from[k] } else { load(a, r, back.RA_RSP, frame + 24 + 8 * k) }
+		if t == tree.TY_F32 {
+			movq_xr(a, 8, r)
+			narrow(a, 8)
+			movq_rx(a, back.RA_RAX, 8)
+			r = back.RA_RAX
+		}
+		store(a, back.RA_RSP, 8 * at, r)
+		at += 1
+	}
+	// The first three out of the way: rcx, rdx and r8 are written before they are read.
+	early := [S0, S1, back.RA_RAX, back.RA_R9]
+	for k in 0..min(len(to), 3) { mov(a, early[k], from[k]) }
+	for k, t in f.ptys {
+		r := to[k]
+		if r < 0 { continue }
+		if r >= 100 {
+			if k < 4 { movq_xr(a, r - 100, early[k]) } else { load_x(a, r - 100, back.RA_RSP, -1, 1, frame + 24 + 8 * k) }
+			if t == tree.TY_F32 { narrow(a, r - 100) }
+		} else if k < 4 { mov(a, r, early[k]) } else { load(a, r, back.RA_RSP, frame + 24 + 8 * k) }
+	}
+	// A function with `...` reads in al how many float registers are in use.
+	mov_i(a, back.RA_RAX, floats)
+	// mov [rsp - 4096], r11, and so on for four pages, in order: the page that guards the end of a stack is one of
+	// these, and what lies behind it is somebody else's.
+	if g.p.cx.library != none { native.hex(a.code, "4C899C24 00F0FFFF 4C899C24 00E0FFFF 4C899C24 00D0FFFF 4C899C24 00C0FFFF") }
+	_call_slot(g, a, slot)
+	_c_result(g, a, f.ret)
+	alu_i(a, 0, back.RA_RSP, frame)
+	pop(a, back.RA_RDI)
+	pop(a, back.RA_RSI)
+	xm_b(a, 0xC3)
+	return a
+}
+
+// On Windows the place of an argument alone says which register it is in, and a function with `...`
+// wants a float in both kinds.
+//
+// In a library a stack that is full is an error of the function when it shows in our code, and the end of the host
+// when it shows in C. So both kinds of call touch the stack some way down before C has it.
+fn _c_call_windows(g native.Gen, f tree.TFunc, slot int) native.Asm {
+	a := native.asm()
+	n := len(f.ptys)
+	regs := back.arg_regs()
+	frame := 8 * max(n + n % 2, 4) + 8
+	// The program that uses this library may be one in Lychee too, and C may call it back: what gs:[0x28] held
+	// when it called the library is there meanwhile.
+	swap := g.p.cx.library != none && !g.p.cx.prog.trusted[f.file]
+	mine := frame
+	if swap { frame += 16 }
+	alu_i(a, 5, back.RA_RSP, frame)
+	for k, t in f.ptys {
+		if k < 4 {
+			if !is_float(t) { continue }
+			movq_xr(a, k, regs[k])
+			if t == tree.TY_F32 {
+				narrow(a, k)
+				movq_rx(a, regs[k], k)
+			}
+			continue
+		}
+		if t == tree.TY_F32 {
+			load_x(a, 4, back.RA_RSP, -1, 1, frame + 8 + 8 * k)
+			narrow(a, 4)
+			store_x(a, 4, back.RA_RSP, -1, 1, 8 * k)
+		} else {
+			load(a, back.RA_RAX, back.RA_RSP, frame + 8 + 8 * k)
+			store(a, back.RA_RSP, 8 * k, back.RA_RAX)
+		}
+	}
+	if swap {
+		// mov [rsp - 4096], r11: no further, since the system wants the pages of a stack one after the other.
+		native.hex(a.code, "4C899C24 00F0FFFF")
+		// mov r11, gs:[0x28]
+		native.hex(a.code, "65 4C8B1C25 28000000")
+		store(a, back.RA_RSP, mine, back.RA_R11)
+		load(a, back.RA_R11, back.RA_R11, 8 * lower.xm_global(g.p.cx.prog, "__lib_outer"))
+		// mov gs:[0x28], r11
+		native.hex(a.code, "65 4C891C25 28000000")
+	}
+	_call_slot(g, a, slot)
+	if swap {
+		load(a, back.RA_R11, back.RA_RSP, mine)
+		native.hex(a.code, "65 4C891C25 28000000")
+	}
+	_c_result(g, a, f.ret)
+	alu_i(a, 0, back.RA_RSP, frame)
+	xm_b(a, 0xC3)
+	return a
+}
+
+// The code of all of them; it is what a call of the function calls.
+fn c_calls(g native.Gen) {
+	for i, f in g.p.cx.prog.funcs {
+		if g.slot_of[i] < 0 { continue }
+		g.fn_off[i] = len(g.out.code)
+		native.xm_append(g, c_call(g, f, g.slot_of[i]))
+	}
+}
+
+// The bytes of the thread-local block of a program with the C library: its globals.
+fn tls_size(nglobals int) int { return (8 * nglobals + 15) / 16 * 16 }
+
+// `op reg, [global x]` where the globals are in the thread-local block that the loader of the C
+// library makes for each thread, below the address in fs:[0].
+fn tls_c(a native.Asm, op int, reg int, x int, nglobals int) {
+	xm_b(a, 0x64)
+	rex(a, 1, reg, 0, 0, false)
+	xm_b(a, op)
+	xm_b(a, ((reg & 7) << 3) | 4)
+	xm_b(a, 0x25)
+	d32(a, 8 * x - tls_size(nglobals))
+}
+
+// Loads the address of a label of the same piece of code.
+fn _lea_label(a native.Asm, r int, l int) {
+	append(a.jump_at, rip(a, 0x8D, r))
+	append(a.jump_to, l)
+	append(a.jump_short, false)
+}
+
+// The start of a program that calls C libraries. The kernel starts it like a static one, since the
+// file names no loader: which one there is, is found out by __clib_load (std/os_linux_clib.lych), which
+// maps it and says where it starts. The loader does its work as if the kernel had started it,
+// and goes on at `start`; that a word it fills in is filled in shows it has been there.
+fn c_entry(g native.Gen, types_off int) native.Asm {
+	cx := g.p.cx
+	a := native.asm()
+	start := native.label(a)
+	main := native.label(a)
+	begin := g.out.slots + 8 * g.slot_of[cx.index["__c_begin"]]
+	// cmp qword [begin], 0
+	native.hex(a.code, "48833D 00000000 00")
+	native.data_ref(a, len(a.code) - 5, native.ZEROS + begin - 1)
+	jcc(a, ir.CC_NE, start)
+	mov(a, back.RA_RCX, back.RA_RSP)
+	_lea_label(a, back.RA_RDX, start)
+	alu_i(a, 5, back.RA_RSP, 32)
+	call_ref(a, cx.index["__clib_load"])
+	alu_i(a, 0, back.RA_RSP, 32)
+	// jmp rax
+	native.hex(a.code, "FFE0")
+	native.bind(a, start)
+	// __libc_start_main(main, argc, argv, 0, 0, rdx, rsp): the libraries are set up in there.
+	// xor ebp, ebp; mov r9, rdx; mov rsi, [rsp]; lea rdx, [rsp + 8]; and rsp, -16; push rax; push rsp;
+	// xor r8d, r8d; xor ecx, ecx
+	native.hex(a.code, "31ED 4989D1 488B3424 488D542408 4883E4F0 50 54 4531C0 31C9")
+	_lea_label(a, back.RA_RDI, main)
+	native.hex(a.code, "FF15 00000000")
+	native.data_ref(a, len(a.code) - 4, native.ZEROS + begin)
+	// hlt
+	xm_b(a, 0xF4)
+	native.bind(a, main)
+	alu_i(a, 5, back.RA_RSP, 0x28)
+	// What the kernel left on the stack begins one word before argv.
+	xm_rm(a, 1, 0x8D, back.RA_RAX, back.RA_RSI, -1, 1, -8)
+	native.data_ref(a, rip(a, 0x89, back.RA_RAX), native.ZEROS + 8 * lower.xm_global(cx.prog, "__sp0"))
+	if types_off >= 0 {
+		native.data_ref(a, rip(a, 0x8D, back.RA_RAX), native.CONSTS + types_off)
+		native.data_ref(a, rip(a, 0x89, back.RA_RAX), native.ZEROS + 8 * lower.xm_global(cx.prog, "__types"))
+	}
+	native.data_ref(a, rip(a, 0x8D, back.RA_RCX), native.ZEROS)
+	call_ref(a, cx.index["__setgb"])
+	call_ref(a, cx.index["__entry"])
+	xm_b(a, 0xCC)
+	resolve(a)
+	return a
+}
+
+// __setgb of such a program: copies the block at rcx to the globals of the thread, and notes that
+// they are set, which `sysv_way` asks.
+fn c_setgb(prog tree.TProg) str {
+	n := len(prog.global_names)
+	a := native.asm()
+	// push rsi; push rdi; mov rsi, rcx; mov rdi, fs:[0]; sub rdi, size
+	native.hex(a.code, "56 57 4889CE 6448 8B3C25 00000000")
+	alu_i(a, 5, back.RA_RDI, tls_size(n))
+	mov_i(a, back.RA_RCX, n)
+	// rep movsq; pop rdi; pop rsi
+	native.hex(a.code, "F348A5 5F 5E")
+	mov_i(a, back.RA_RAX, 1)
+	tls_c(a, 0x89, back.RA_RAX, lower.xm_global(prog, "__c_here"), n)
+	xm_b(a, 0xC3)
+	return native.hex_text(a.code)
+}
+
+// The way into function f for C on Linux, as _way of callback.lych is on Windows. The C side keeps none
+// of the float registers and all that Lychee functions keep.
+fn sysv_way(g native.Gen, f int, floats int) native.Asm {
+	a := native.asm()
+	fun := g.p.cx.prog.funcs[f]
+	n := len(fun.ptys)
+	globals := len(g.p.cx.prog.global_names)
+	grec := lower.xm_global(g.p.cx.prog, "__grec")
+	prev := 8 * max(n + n % 2, 4)
+	frame := prev + 8
+	stray := native.label(a)
+	alu_i(a, 5, back.RA_RSP, frame)
+	tls_c(a, 0x8B, back.RA_RAX, lower.xm_global(g.p.cx.prog, "__c_here"), globals)
+	alu(a, 0x85, back.RA_RAX, back.RA_RAX)
+	jcc(a, ir.CC_EQ, stray)
+	_sysv_args(a, fun.ptys, 0, frame + 8)
+	for k in 0..n {
+		if floats >> k & 1 != 0 { wide_at(a, 8 * k) }
+	}
+	tls_c(a, 0x8B, back.RA_RAX, grec, globals)
+	store(a, back.RA_RSP, prev, back.RA_RAX)
+	native.hex(a.code, "31C0")
+	tls_c(a, 0x89, back.RA_RAX, grec, globals)
+	for k, r in back.arg_regs() {
+		if k < n { load(a, r, back.RA_RSP, 8 * k) }
+	}
+	call_ref(a, f)
+	load(a, S0, back.RA_RSP, prev)
+	tls_c(a, 0x89, S0, grec, globals)
+	if fun.ret == tree.TY_FLOAT { movq_xr(a, 0, back.RA_RAX) }
+	if floats >> 62 != 0 { narrow(a, 0) }
+	alu_i(a, 0, back.RA_RSP, frame)
+	xm_b(a, 0xC3)
+	native.bind(a, stray)
+	call_ref(a, g.p.cx.index["__os_stray"])
+	xm_b(a, 0xCC)
+	resolve(a)
+	return a
+}
+
+// Stores the arguments that a C function got as words, one after the other, from rsp + `to` on. Those that
+// came on the stack start at rsp + `stack`.
+fn _sysv_args(a native.Asm, tys []int, to int, stack int) {
+	regs := _sysv()
+	ints := 0
+	floats := 0
+	words := 0
+	for k, t in tys {
+		if is_float(t) && floats < 8 {
+			store_x(a, floats, back.RA_RSP, -1, 1, to + 8 * k)
+			floats += 1
+		} else if !is_float(t) && ints < 6 {
+			store(a, back.RA_RSP, to + 8 * k, regs[ints])
+			ints += 1
+		} else {
+			load(a, back.RA_RAX, back.RA_RSP, stack + 8 * words)
+			store(a, back.RA_RSP, to + 8 * k, back.RA_RAX)
+			words += 1
+		}
+	}
+}

@@ -47,6 +47,7 @@ The loader, the checker, the lowering and all the passes are the ones of the oth
 | `compiler/arm64/chacha.lych` | ChaCha20 and Poly1305 |
 | `compiler/arm64/vec.lych`, `arm64/vec_bytes.lych` | loops over lists with vectors: words, and bytes |
 | `compiler/arm64/sys.lych` | the numbers of the system calls |
+| `compiler/arm64/clib.lych` | calls of C libraries, and what they call back ([BACKEND.md](BACKEND.md#c-libraries-on-linux)) |
 | `std/os_linux_arm64.lych` | the few functions of the system layer that differ |
 
 **Registers.** `x0` to `x7` carry arguments and `x0` and `x1` the result and the error; the ninth argument and the ones after it are on the stack. `x0` to `x15` hold values between calls, `x19` to `x27` and `x29` across them, `d8` to `d15` floats across calls. `x16`, `x17`, `d30` and `d31` are scratch. `x18` is left alone, since some systems use it. `x28` is the address of the globals of the running thread for all its life; the kernel keeps it in signal handlers and in the child of `clone`. A system call for the thread pointer is not needed.

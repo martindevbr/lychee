@@ -288,7 +288,7 @@ The standard library keeps its state in `global` variables: the heap pointers an
 
 **Access.** `LoadG` and `StoreG` reach the running thread's block through the thread's TLS, without a reserved register:
 
-- Linux: the FS base of each thread is its globals block, set with `arch_prctl(ARCH_SET_FS)`. A global is one instruction, `mov reg, fs:[8 * g]`.
+- Linux, for a program without C libraries: the FS base of each thread is its globals block, set with `arch_prctl(ARCH_SET_FS)`. A global is one instruction, `mov reg, fs:[8 * g]`.
 - Windows: the `ArbitraryUserPointer` word of the thread environment block, `gs:[0x28]`, holds the block address. A global is two instructions, `mov r11, gs:[0x28]` then `mov reg, [r11 + 8 * g]`. The system loader uses that word while it maps a DLL and restores it afterwards; Lychee code never runs inside the loader.
 
 `__setgb(block)` makes a block the globals of the running thread. The process entry calls it with the data section; `__thread_entry` calls it first thing in each new thread, before any global is read.
@@ -323,6 +323,41 @@ Reserving a register cost one of the eight callee-saved registers: the hot map l
 **Static objects are shared.** String literals and enum variants without payload live in the data section and every thread uses them. Their counts change without atomic instructions and can drift, which is harmless: a static object has no block size, so `__free` never releases it and only starts its count again.
 
 **Division.** A division or remainder by a variable now tests whether both operands fit in 32 bits without sign (`(a | b) >> 32 == 0`) and then uses the 32-bit unsigned divide, as LLVM does on x86-64. On the trial division benchmark this made Lychee as fast as Rust (1.28 s against 1.29 s on one thread, before 2.13 s).
+
+## C libraries on Linux
+
+A program for Linux makes its own threads and has the FS base for its globals. A C library cannot live with that: errno, the locks of `malloc` and all that a library keeps for a thread are found through the FS base, and glibc sets it up for the threads that it knows. So a program that reaches an `extern` function is built another way (`load.CLIB`), and only then: `commands.front` sees that it does, and loads it once more with `std/os_linux_clib.lych` and the few places of `load.target._with_c`. Every other program is the same file as before, byte for byte.
+
+**Globals** are in the block that the loader makes for each thread (`PT_TLS`, the local exec model): `mov reg, fs:[8 * g - size]`, an instruction as long as before. `__setgb` copies a block there. Another register was the other choice: the GS base is free on Linux, but a thread that a library makes inherits its value, and would have written into the globals of the thread that started it. Now such a thread has a block of its own, full of zeros, by which a callback sees that it cannot run there (`__c_here`).
+
+**Threads** come from `pthread_create`, detached, with a stack of 8 MB. The word by which `wait` sees the end of a thread is written by the thread itself, as its last act before it goes back into the C library. The threads of `__os_share` stay raw: they compute, call nothing, and share the block of the thread that waits for them.
+
+**The loader.** A file names its loader (`PT_INTERP`), and glibc and musl have different ones, so that file would run on one of them. This one names none. The kernel starts it like a static program; `__clib_load` maps the first loader that is there, as the kernel would, and changes the list that the kernel left behind the environment: `AT_BASE`, `AT_ENTRY`, and `AT_PHDR` to a copy of the headers with a `PT_INTERP`, which glibc insists on. Then it jumps there, and the loader finds all as it is used to. Starting the loader as a program with this one as its argument is the known way, and was not taken: `/proc/self/exe`, and what `ps` shows, would be the loader.
+`libc.so.6`, `libdl.so.2` and `libpthread.so.0` are the libraries that the file names: before 2.34 glibc had `dlopen` and `pthread_create` in the other two, and musl takes all three names for itself. The names of symbols carry no versions, for which glibc takes the oldest. `__libc_start_main` calls the program, since musl runs the constructors of the libraries in there.
+
+**The functions of the program** are not in the tables of the file: `__clib_start` opens the libraries with `dlopen` and asks for each function with `dlsym`, before `main`. So the program says itself what is missing, and `dlsym` gives the newest version of a function.
+
+**Calls** go through a piece of code for each C function (`x64/clib.lych`): Lychee functions keep the registers of the Windows convention, `rsi` and `rdi` among them, and hold floats in whole registers for a call; the piece moves the arguments, sets `al` for functions with `...` and keeps `rsi` and `rdi`. It costs a call and some moves, and nothing else of the compiler has to know a second convention. Windows uses it only for functions with floats. `sysv_way` is the other direction.
+
+**The end** is `exit` of C, for files of C that are not written out and for destructors; after a fault it is the system call.
+
+**Faults.** The handler for `SIGSEGV` is installed as always. For an address outside of the program's code, `__clib_fault` finds the file in `/proc/self/maps` and the call that led there on the stack. A stack that runs full inside a library ends the program, also under `attempt`: the library may hold a lock at that moment, and its frames cannot be left.
+
+**On ARM64** (`arm64/clib.lych`) the globals stay where they are, at the address in `x28`: C keeps that register for its caller. But C may hold something else there when it calls the program or when a fault comes, so the thread-local block has one word with the address, and the ways in, among them the handler for faults, read it. It is 0 on a thread of a library. All else is as above, with the names of the loaders there and pages of the size that the kernel tells.
+
+## Libraries (`build --lib`)
+
+A library is the same code as a program with other ways in (`load.LIB`). `compiler/load/library.lych` lists the public functions of the file and writes a function `__lib_call(k, at)` in Lychee that turns words into values and back. For each export `compiler/x64/lib.lych` writes a piece of code that packs the arguments of C into words on its stack and calls `__lib_enter` (`std/os_lib.lych`); that one finds the state of the thread, runs `__lib_call` under a recover point and puts everything back. A callback comes in by the same way, so it runs on any thread.
+
+**Globals on Windows** are found through `gs:[0x28]` as in a program. The host may be a program in Lychee that uses that word too, so each way in keeps the old value and puts it back, and a call out of the library gives the host its value for as long as it lasts.
+
+**Globals on Linux** are at the GS base. The FS base is the C library's, and the model with fixed places behind it, which programs with C libraries use, needs room that glibc keeps scarce for libraries that come late; the general model costs a call for each access. Nobody uses the GS base in user space on x86-64 Linux, apart from Wine and other libraries of ours, and each way in saves and restores it: with `rdgsbase` and `wrgsbase` where the kernel allows it (5.9, `AT_HWCAP2`), else with `arch_prctl`. That a new thread inherits the value does no harm here, since every way in sets it.
+
+**State of a thread** is made at its first call and kept under a key (`pthread_key_create`, `FlsAlloc`), whose destructor gives back heap, chunks and children at the end of the thread. `DllMain` does nothing: under the lock of the loader little is allowed. Since destructors point into the library, it cannot be unloaded (`DF_1_NODELETE`, `GetModuleHandleExW` with the flag to pin).
+
+**Faults.** On Windows a vectored handler, on Linux one for `SIGSEGV` and `SIGBUS` with a stack of its own where the thread has none. Both look at the address of the code first: only a fault in the library's own code becomes an error, and only while the thread has the library's globals; all others go to who was there before. A stack that runs full inside a C function is therefore the host's matter. So that it seldom does, the piece of code for a call of C touches the stack some way down first, page after page, so that none that guards its end is passed over (four pages on Linux, one on Windows).
+
+**Results** come from `malloc`, or the heap of the process on Windows, not from the heap of the thread: the caller may free them on another thread, or after this one has ended. An error in a callback cannot unwind through the frames of C, so C gets 0, and the error waits for the end of the export.
 
 ## Parts of the runtime (`compiler/back/parts.lych`)
 
@@ -788,6 +823,6 @@ A `[]Order` could hold the three words of each order side by side instead of the
 ## Things to know
 
 - **Static objects and counts.** A literal is not retained when it is bound to a local, but the local releases it when it goes out of scope, as in the old generator. The count of a static object starts at 2^30, so a loop that binds a literal a thousand million times used to bring it to zero and free static memory. `__free` now recognizes a static object by its missing block size and starts its count again.
-- **Deep recursion** ends with a stack overflow, reported as `stack overflow in f` with the trace: a vectored exception handler (Windows, with `SetThreadStackGuarantee` keeping 64 KB for it) or a SIGSEGV handler on an alternate stack (Linux) runs `__fault`. After one that was caught, Windows has no guard page on that stack any more: `__os_restack` puts it back 64 KB below the recover point, or closer near the end of the stack, and where not even 8 KB are left the error goes on to the next recover point outside. `__try` touches the stack that `__guard` needs before the recover point counts, because an overflow between the two would go back to a place that is not written yet. The executables carry no unwind tables.
+- **Deep recursion** ends with a stack overflow, reported as `stack overflow in f` with the trace: a vectored exception handler (Windows, with `SetThreadStackGuarantee` keeping 64 KB for it) or a SIGSEGV handler on an alternate stack (Linux) runs `__fault`. After one that was caught, Windows has no guard page on that stack any more: `__os_restack` puts it back 64 KB below the recover point, or closer near the end of the stack, and where not even 8 KB are left the error goes on to the next recover point outside. A thread that `spawn` starts gives the room for the report back at once and keeps 8 KB of stack and a guard page (`__os_slim`): the system makes that room again below the guard page when the stack grows past it. `__try` touches the stack that `__guard` needs before the recover point counts, because an overflow between the two would go back to a place that is not written yet. The executables carry no unwind tables.
 - **Evaluation order.** A plain local is read when the instruction that uses it runs, not when the expression mentions it. The only code that can tell the difference is an argument or operand whose `catch` block assigns to a local that an earlier operand of the same expression names.
 - **One home per register.** A local that is used in a hot loop and also across a far call gets a callee-saved register for its whole life, or a slot on the stack that every use reads again. `__recase` keeps its result there and loads it back right after storing it. Moving a value between homes would do better.

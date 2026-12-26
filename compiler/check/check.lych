@@ -223,7 +223,7 @@ fn program(c Ck, prog Program) CheckOut {
 		append(fptys, ptys)
 		append(frets, ret)
 		twice := has(c.sigs, f.name)
-		c.sigs[f.name] = Sig{pnames: f.params, ptys: ptys, ret: ret, fallible: f.fallible, ext: f.is_ext, tparams: f.tparams}
+		c.sigs[f.name] = Sig{pnames: f.params, ptys: callback_floats(c, ptys, f.is_ext), ret: ret, fallible: f.fallible, ext: f.is_ext, tparams: f.tparams}
 		if twice { error(c, f.pos, "E015", "function '${plain(f.name)}' is defined twice", "remove or rename one definition") }
 		if len(f.tparams) > 0 {
 			c.gfuncs[f.name] = f

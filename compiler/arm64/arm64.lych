@@ -20,7 +20,7 @@ import "../proof"
 
 // Whether the machine code of a function comes from the compiler.
 fn _is_code(name str) bool {
-	return is_stub(name) || aq_is(name) || au_is(name)
+	return is_stub(name) || am_is_stub(name) || aq_is(name) || au_is(name)
 }
 
 fn prepare(cx lower.Cx, lowered []?ir.Func) back.Prog {
@@ -41,7 +41,11 @@ fn prepare(cx lower.Cx, lowered []?ir.Func) back.Prog {
 	if o.check.on && !o.check.says && !contains(off, "threads") && cpus() > 1 { o.check.judges = proof.judges(min(cpus() - 1, 4)) }
 	back.plain_judge(p)
 	opt.run_noted(p.funcs, o, p.copies)
-	back.keep(p, [entry], o)
+	roots := [entry]
+	if cx.clib {
+		append(roots, map(["__setgb", "__clib_load", "__c_begin", "__c_signal", "__os_fault"], n => cx.index[n])...)
+	}
+	back.keep(p, roots, o)
 	// At the end: what comes before knows the calls of the system by their numbers on x86-64.
 	translate(p.funcs, p.keep)
 	return p
@@ -123,7 +127,7 @@ fn generate(p back.Prog, listing bool) native.Gen {
 	out := native.Output{}
 	log := -1
 	if (env("LYCHEE_OVF") or "") == "log" { log = cx.index["__ovf_note"] or -1 }
-	g := native.Gen{p: p, items_off: {}, out: out, import_of: make([]int, n, -1), fn_off: make([]int, n), trap: cx.index["__trap"], free: cx.index["__free"], ovf_msg: lower.static_str(cx.statics, "integer overflow"), ovf_log: log}
+	g := native.Gen{p: p, items_off: {}, out: out, import_of: make([]int, n, -1), fn_off: make([]int, n), slot_of: make([]int, n, -1), ways_at: n, trap: cx.index["__trap"], free: cx.index["__free"], ovf_msg: lower.static_str(cx.statics, "integer overflow"), ovf_log: log}
 	g.static_off = make([]int, len(cx.statics.kinds), -1)
 	if back.uses_globals(p) { out.zeros = 8 * len(prog.global_names) }
 	types_off := -1
@@ -132,7 +136,17 @@ fn generate(p back.Prog, listing bool) native.Gen {
 		for w in lower.type_table(cx) { native.le(out.consts, w, 8) }
 		g.types = len(out.consts)
 	}
-	first := _entry(g, types_off)
+	first := native.asm()
+	if cx.clib {
+		am_imports(g)
+		out.slots = out.zeros
+		out.zeros += 8 * len(out.dlls)
+		// The word of the thread-local block (clib.lych).
+		out.tls = 16
+		first = am_start(g, types_off)
+	} else {
+		first = _entry(g, types_off)
+	}
 	resolve(first)
 	native.xm_append(g, first)
 	table_at := -1
@@ -145,7 +159,9 @@ fn generate(p back.Prog, listing bool) native.Gen {
 		g.fn_off[i] = at
 		a := native.asm()
 		needs := AN_NONE
-		if aq_is(f.name) {
+		if cx.clib && (f.name == "__setgb" || am_is_stub(f.name)) {
+			am_stub(g, a, f.name)
+		} else if aq_is(f.name) {
 			aq_stub(a, f.name, out.consts)
 		} else if au_is(f.name) {
 			au_stub(a, f.name)
@@ -159,11 +175,13 @@ fn generate(p back.Prog, listing bool) native.Gen {
 		if needs == AN_TRACE { table_at = at }
 		if needs == AN_STOP { stop_at = at }
 	}
+	if cx.clib { am_calls(g) }
 	m := machine()
 	for i in 0..n {
 		if !p.keep[i] { continue }
 		if f := p.funcs[i] { _function(g, m, i, f, listing) }
 	}
+	if cx.clib { am_ways(g) }
 	if stop_at >= 0 {
 		native.fix(g, stop_at, native.ZERO, out.zeros)
 		out.zeros += 16
@@ -194,6 +212,7 @@ fn _apart(p native.Output) bool { return len(p.data) > 0 || p.zeros > 0 }
 
 // Where the code starts in the file, which is its address in the image: behind the headers.
 fn _text_at(p native.Output) int {
+	if p.tls > 0 { return native.dyn_text(false) }
 	if _apart(p) { return native.EL_EHDR + 4 * native.EL_PHDR }
 	return native.EL_EHDR + 3 * native.EL_PHDR
 }
@@ -203,6 +222,7 @@ fn _text_at(p native.Output) int {
 // few instructions that correct the addresses in the data for the place where the kernel has loaded the file.
 // Without data and globals the constants follow the code. Uses up the code and data of p.
 fn build(p native.Output) []byte {
+	if p.tls > 0 { return am_dyn(p) }
 	code := p.code
 	data := p.data
 	text := _text_at(p)

@@ -92,6 +92,7 @@ fn entry(prog check.Program, o Options) ! {
 		guard = embed("test_depth.txt")
 	}
 	start := ""
+	if any(prog.funcs, f => f.name == "__clib_start") { start = "\t__clib_start()\n" }
 	if o.record { start = "\t__rec_start()\n" }
 	if o.coverage { deep = "${deep}\t__cover_start()\n" }
 	push(src, "\treturn t.failed\n}\nfn __entry() {\n\t__os_guard(true)\n${start}${deep}\t__memcheck = 1\n\tfailed := __run_tests()\n\t__cleanups()\n")

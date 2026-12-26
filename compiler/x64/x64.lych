@@ -73,11 +73,11 @@ fn generate(p back.Prog, listing bool) native.Gen {
 	out := native.Output{}
 	log := -1
 	if (env("LYCHEE_OVF") or "") == "log" { log = cx.index["__ovf_note"] or -1 }
-	g := native.Gen{p: p, items_off: {}, out: out, import_of: make([]int, n, -1), fn_off: make([]int, n), ways_at: n, trap: cx.index["__trap"], free: cx.index["__free"], ovf_msg: lower.static_str(cx.statics, "integer overflow"), ovf_log: log, early: opt.opts(env("LYCHEE_OPT") or "").early, cpu_bits: cpu_bits(prog)}
+	g := native.Gen{p: p, items_off: {}, out: out, import_of: make([]int, n, -1), fn_off: make([]int, n), slot_of: make([]int, n, -1), ways_at: n, trap: cx.index["__trap"], free: cx.index["__free"], ovf_msg: lower.static_str(cx.statics, "integer overflow"), ovf_log: log, early: opt.opts(env("LYCHEE_OPT") or "").early, cpu_bits: cpu_bits(prog)}
 	g.static_off = make([]int, len(cx.statics.kinds), -1)
 	for i, f in prog.funcs {
 		if p.keep[i] && f.is_ext {
-			g.import_of[i] = len(out.dlls)
+			if by_code(g, f) { g.slot_of[i] = len(out.dlls) } else { g.import_of[i] = len(out.dlls) }
 			append(out.dlls, f.dll)
 			append(out.syms, f.sym)
 			append(out.trusted, prog.trusted[f.file])
@@ -85,16 +85,33 @@ fn generate(p back.Prog, listing bool) native.Gen {
 	}
 	// The globals block of the main thread starts the zeroed memory; each thread made by
 	// `spawn` gets one of the same size.
-	if back.uses_globals(p) { out.zeros = 8 * len(prog.global_names) }
+	if cx.library == none && back.uses_globals(p) { out.zeros = 8 * len(prog.global_names) }
 	types_off := -1
 	if back.reads(p, "__types") {
 		types_off = 0
 		for w in lower.type_table(cx) { native.le(out.consts, w, 8) }
 		g.types = len(out.consts)
 	}
-	native.xm_append(g, entry(g, types_off))
+	if cx.clib {
+		out.slots = out.zeros
+		out.zeros += 8 * len(out.dlls)
+	}
+	state_at := out.zeros
+	if lib := cx.library {
+		out.shared = lib.file
+		out.zeros += 256
+		// What Windows calls when a library comes and goes: mov eax, 1; ret
+		native.hex(out.code, "B801000000 C3")
+	} else if cx.clib {
+		out.tls = tls_size(len(prog.global_names))
+		native.xm_append(g, c_entry(g, types_off))
+	} else {
+		native.xm_append(g, entry(g, types_off))
+	}
 
 	table_at := -1
+	c_table_at := -1
+	slots_at := -1
 	stop_at := -1
 	sink_at := -1
 	room_at := -1
@@ -102,18 +119,31 @@ fn generate(p back.Prog, listing bool) native.Gen {
 		if !p.keep[i] || !back.is_stub(f.name, p.linux) { continue }
 		at := len(out.code)
 		g.fn_off[i] = at
-		native.hex(out.code, xm_stub(f.name, len(prog.global_names), p.linux))
+		if a := lib_stub(g, f.name) {
+			native.xm_append(g, a)
+			continue
+		}
+		if f.name == "__setgb" && cx.library != none && p.linux { native.hex(out.code, lib_code(f.name, true)) } else if f.name == "__setgb" && cx.clib { native.hex(out.code, c_setgb(prog)) } else { native.hex(out.code, xm_stub(f.name, len(prog.global_names), p.linux)) }
 		// lea rax, [rip - (offset + 7)]: the start of the code.
 		if f.name == "__code_start" { native.put(out.code, at + 3, -(at + 7), 4) }
 		if f.name == "__trace_table" { table_at = at + 3 }
 		if f.name == "__stop_word" { stop_at = at + 3 }
 		if f.name == "__sink" { sink_at = at + 3 }
 		if f.name == "__watch_room" { room_at = at + 3 }
+		if f.name == "__clib_table" { c_table_at = at + 3 }
+		if f.name == "__clib_slots" { slots_at = at + 3 }
+		if f.name == "__lib_state" { native.fix(g, at + 3, native.ZERO, state_at) }
+		if f.name == "__lib_types" { native.fix(g, at + 3, native.CONST, max(types_off, 0)) }
 	}
+	c_calls(g)
+	if c_table_at >= 0 { native.fix(g, c_table_at, native.CONST, native.c_table(g)) }
+	if slots_at >= 0 { native.fix(g, slots_at, native.ZERO, out.slots) }
 	for i in 0..n {
 		if !p.keep[i] { continue }
 		if f := p.funcs[i] { function(g, i, f, listing) }
 	}
+	// Behind the functions: a fault there is not one of the library (std/os_lib.lych, __lib_own).
+	if lib := cx.library { lib_exports(g, lib) }
 	callbacks(g)
 	for k, at in g.call_at { native.put(out.code, at, g.fn_off[g.call_to[k]] - (at + 4), 4) }
 	if stop_at >= 0 {
@@ -227,17 +257,21 @@ fn xm_stub(name str, nglobals int, linux bool) str {
 	if name == "__pc" { return "488B0424 C3" }
 	// lea rax, [rip + ...]: the start of the code, the stack trace table, the word of `stopping`
 	// and the word for what nobody reads, filled in by `generate`.
-	if name == "__code_start" || name == "__trace_table" || name == "__stop_word" || name == "__sink" || name == "__watch_room" { return "488D05 00000000 C3" }
+	if name == "__code_start" || name == "__trace_table" || name == "__stop_word" || name == "__sink" || name == "__watch_room" || name == "__clib_table" || name == "__clib_slots" || name == "__lib_state" || name == "__lib_types" { return "488D05 00000000 C3" }
 	// Linux clone(flags, stack, ptid, ctid, tls). The new thread starts on the given stack,
 	// whose first word is the thread record, and calls the entry function (r9) with it; that
 	// function never returns.
 	// mov rdi, rcx; mov rsi, rdx; mov rdx, r8; mov r10, r8; xor r8d, r8d; mov eax, 56;
 	// syscall; test rax, rax; jz child; ret; child: mov rcx, [rsp]; call r9; ud2
 	if name == "__clone" { return "4889CF 4889D6 4C89C2 4D89C2 4531C0 B838000000 0F05 4885C0 7401 C3 488B0C24 41FFD1 0F0B" }
+	// What pthread_create calls with the address of two words: a function, and what it gets.
+	// sub rsp, 8; mov rcx, [rdi + 8]; call [rdi]; xor eax, eax; add rsp, 8; ret
+	if name == "__c_thread" { return "4883EC08 488B4F08 FF17 31C0 4883C408 C3" }
 	// Linux: munmap(rcx, rdx), the stack of the running thread, then exit(0). Nothing touches
 	// the stack in between.
 	// mov rdi, rcx; mov rsi, rdx; mov eax, 11; syscall; xor edi, edi; mov eax, 60; syscall; ud2
 	if name == "__exit_thread" { return "4889CF 4889D6 B80B000000 0F05 31FF B83C000000 0F05 0F0B" }
+	if starts_with(name, "__lib_") { return lib_code(name, linux) }
 	// Crypto with the instructions made for it, written by tools/gen_stubs.py. The Lychee side
 	// asks __cpu_crypto first and has code of its own for older processors.
 	if name == "__cpu_crypto" { return XC_CPU_CRYPTO }
