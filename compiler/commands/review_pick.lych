@@ -166,9 +166,11 @@ fn pick(run Run, r Reach, texts map[str]str) Picked {
 				take(s.file, s.line)
 			}
 			// The others of these files that reach it cost little more now.
+			near := 0
+			if len(g.tests) > 0 { near = g.tests[0].far }
 			for x in g.tests {
 				s := r.spots[x.spot]
-				if n > 0 && contains(g.asked, s.file) && !has(refused, s.file) { take(s.file, s.line) }
+				if n > 0 && x.far <= near + 2 && contains(g.asked, s.file) && !has(refused, s.file) { take(s.file, s.line) }
 			}
 		}
 		if len(batch) == 0 {
@@ -180,11 +182,17 @@ fn pick(run Run, r Reach, texts map[str]str) Picked {
 		}
 		end := run.end
 		if more { end = run.extra }
-		// None takes the time of all others, but for the new and altered ones.
-		most := max((run.end - time_ms()) / 3, 3000)
-		if len(first) > 0 { most = run.end - time_ms() }
 		files := keys(batch)
-		sort_by(files, p => -len(batch[p]) - 1000 * int(contains(first, p)))
+		// The nearest first.
+		far := make(map[str]int)
+		for g in goals {
+			if g.done { continue }
+			for x in g.tests[..g.next] {
+				p := r.spots[x.spot].file
+				far[p] = min(far[p] or x.far, x.far)
+			}
+		}
+		sort_by(files, p => (far[p] or 99) * 1000 - len(batch[p]) - 1000000 * int(contains(first, p)))
 		for p in files {
 			lines := batch[p]
 			delete(batch, p)
@@ -195,6 +203,9 @@ fn pick(run Run, r Reach, texts map[str]str) Picked {
 				append(out.refused, "${shown(p, 120)}: ${why}")
 				continue
 			}
+			// None takes the time of all others, but for the new and altered ones.
+			most := max((run.end - time_ms()) / 3, 3000)
+			if contains(first, p) { most = run.end - time_ms() }
 			needed := more || contains(first, p) || any(goals, g => !g.done && contains(g.asked, p))
 			x := Ran{path: p, fails: [], why: LATE}
 			if needed && time_ms() < end { x = _run_tests(run.o, p, run.base + p, run.dir, cover, min(end - time_ms(), most), lines, run.library) }
