@@ -305,6 +305,13 @@ fn generic_call(c Ck, gname str, us []U, args []tree.TE, deferred []bool, pos in
 	if len(missing) > 0 {
 		if any_err(c, args) { return ck_bad(pos) }
 		if gname == "attempt" { return attempt_plain(c, args, pos) }
+		if at := gives_nothing(c, missing, gp, gr, args) {
+			args[at] = with_a_value(c, args[at], pos)
+			us[at] = U{k: UDone(args[at]), pos: us[at].pos}
+			deferred[at] = false
+			whole := generic_call(c, gname, us, args, deferred, pos, fok, -1, targs)
+			return te_at(whole.k, tree.TY_VOID, pos)
+		}
 		for k, a in args {
 			if a.ty == tree.TY_VOID {
 				mismatch(c, a, gp[k], "argument '${g.params[k]}' of ${name}")

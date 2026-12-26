@@ -32,13 +32,14 @@ extern "libSystem.B.dylib" "ptsname_r" fn __c_ptsname(fd, out, n int) i32
 // Not 0 in a keeper: 1, and then the program that it keeps.
 global __mac_kept int
 
-// The session of a kept program, which has its number, and when that program started: in a keeper, and in a program that ends
-// what is left of another one. 0 for none, or when nothing is left of the session.
+// The session of a kept program, which has its number, and when that program started: in a keeper. 0 for none, or when
+// nothing is left of the session.
 global __mac_sid int
 global __mac_sid_born int
 
-// The terminal of the program that this thread starts next, or that a keeper keeps, or "".
-global __mac_tty str
+// The terminal of the program that this thread starts next, or that a keeper keeps, as the number of its device, or 0.
+// Not its name: the memory that this has when a program is started is not there in the keeper.
+global __mac_tty int
 
 // In a keeper whose program has ended and left others running: nobody says when these end, so it looks once a second.
 global __mac_left bool
@@ -89,8 +90,13 @@ fn __sys_57(a, b, c, d, e, f int) int {
 		f := __proc_stat(str(id))
 		if len(f) > 0 { before = __stat_number(f, 19) }
 		__mac_sid_born = before
+		// SIGUSR2 asks a keeper to end all (__mac_os_proc_stop), and __sys_289 listens for it: until then it does nothing.
+		at := __mac_own()
+		__st(at, 1)
+		__st(at + 8, 0)
+		__c_sigaction(31, at, 0)
 	} else {
-		__mac_tty = ""
+		__mac_tty = 0
 	}
 	__mac_child = id
 	return id
@@ -311,6 +317,12 @@ fn __mac_keep_reap(id int, ended []int) bool {
 			ended[1] = __exit_status(st[0] & 0xFFFFFFFF)
 		}
 	}
+	asked := __stop_word() + 56
+	if __ld(asked) != 0 {
+		__st(asked, 0)
+		__keep_end(__c_getpid(), id, ended)
+		return __keep_reap(id, ended)
+	}
 	__mac_left = false
 	if r == 0 { return true }
 	__mac_left = ended[0] == 1 && len(__proc_tree(__c_getpid())) > 1
@@ -330,26 +342,34 @@ fn __mac_keep_end(me, id int, ended []int) {
 	end := __os_ticks() + 5000
 	while __keep_reap(id, ended) && __os_ticks() < end {
 		__proc_kill_tree(me)
-		if ended[0] == 0 && __mac_tty != "" { __mac_tty_drop() }
+		if ended[0] == 0 && __mac_tty != 0 { __mac_tty_drop(id) }
 		__os_sleep(2)
 	}
 }
 
-// Throws away what the terminal still has for its screen: the end of a program may wait until somebody has read that.
-fn __mac_tty_drop() {
-	name := "${__mac_tty}\0"
+// Throws away what the terminal of program id still has for its screen: the end of a program may wait until somebody has
+// read that. Not when the program has given it up, for then its number may be that of another window.
+fn __mac_tty_drop(id int) {
+	at := __mac_own()
+	// PROC_PIDTBSDINFO: the flags, of which 4 says that it is ending, and the terminal of its session at 108. Of one that is
+	// ending the system may say nothing; its number is still its own, for nobody but this keeper asks for its end.
+	if __c_pidinfo(id, 3, 0, at, 136) == 136 && __mac_ld4(at) & 4 == 0 && __mac_ld4(at + 108) != __mac_tty { return }
+	number := str(__mac_tty & 0xFFFFFF)
+	while len(number) < 3 { number = "0${number}" }
+	name := "/dev/ttys${number}\0"
 	// O_RDWR | O_NOCTTY | O_NONBLOCK | O_CLOEXEC, by their numbers on Linux
 	fd := __sys_2(__buf(__addr(name)), 526594, 0, 0, 0, 0)
 	if fd < 0 { return }
-	at := __mac_own()
-	// TIOCFLUSH, FWRITE
-	__st(at, 2)
-	__c_ioctl(fd, 0x80047410, 0, 0, 0, 0, 0, 0, at)
+	if __c_fstat(fd, at) == 0 && __mac_ld4(at + 24) == __mac_tty {
+		// TIOCFLUSH, FWRITE
+		__st(at, 2)
+		__c_ioctl(fd, 0x80047410, 0, 0, 0, 0, 0, 0, at)
+	}
 	__os_close(fd)
 }
 
-// See __os_proc_stop in std/os_linux_proc.lych. What the program has left in its session is found by that: the keeper is no
-// parent of it.
+// See __os_proc_stop in std/os_linux_proc.lych. The keeper does it: only it knows whether the session of the program still
+// has somebody. It may not listen yet, so it is asked again now and then.
 fn __mac_os_proc_stop(p []int, ms int) {
 	keeper := p[3] & 4194303
 	end := __os_ticks() + ms
@@ -358,16 +378,13 @@ fn __mac_os_proc_stop(p []int, ms int) {
 		while __os_proc_born(p[0]) == p[1] && __os_ticks() < end { __os_sleep(10) }
 	}
 	end = __os_ticks() + 5000
-	sid := __mac_sid
-	born := __mac_sid_born
-	__mac_sid = p[0]
-	__mac_sid_born = p[1]
+	turn := 0
 	while __os_proc_born(keeper) == p[3] >> 22 && __os_ticks() < end {
-		__proc_kill_tree(keeper)
+		// SIGUSR2
+		if turn % 40 == 0 { __sys_62(keeper, 12, 0, 0, 0, 0) }
+		turn += 1
 		__os_sleep(5)
 	}
-	__mac_sid = sid
-	__mac_sid_born = born
 }
 
 // ---- terminals ----
@@ -391,7 +408,7 @@ fn __mac_os_pty_open(cols, rows int, near, hold []int) []int {
 		__os_close(us)
 		return []
 	}
-	__mac_tty = __cstr(__buf(__addr(name)))
+	if __c_fstat(them, __mac_own()) == 0 { __mac_tty = __mac_ld4(__mac_own() + 24) }
 	// The size of one that nobody has open is not kept.
 	__os_pty_size(us, cols, rows)
 	append(near, us)

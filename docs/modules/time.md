@@ -32,8 +32,8 @@ iso_text(t, z) str                      2026-12-18T17:43:56-03:00; Z for UTC. is
 iso_to_unix(s) !int                     needs an offset or Z; also 20261218T204356Z and 2026-W51-5T20:43Z. iso_to_unix_ms(s) keeps milliseconds
 rfc2822_text(t, z) str                  Fri, 18 Dec 2026 17:43:56 -0300
 rfc2822_to_unix(s) !int                 also the Date of HTTP, years of two digits, EST and its like, comments
-date_format(d, pattern) str             date_format(d, "%d/%m/%Y %H:%M"); %Y %y %m %B %b %d %H %I %p %M %S %A %a %j %%
-date_parse(s, pattern) !Date            the same letters, of these: %Y %m %d %H %M %S %%
+date_format(d, pattern) str             date_format(d, "%d/%m/%Y %H:%M"); %Y %y %m %B %b %d %H %I %p %M %S %A %a %j %z %%
+date_parse(s, pattern) !Date            the same letters, of these: %Y %m %b %d %H %M %S %z %%; with %z it is the moment in UTC
 date_iso(d Date) str                    2026-12-18T20:43:56Z
 date_parse_iso(s str) !Date             2026-12-18, 2026-12-18T20:43:56 or with a final Z; a space may replace T; fields are checked
 weekday_name(weekday int) str           "Sunday" to "Saturday", "" when out of range

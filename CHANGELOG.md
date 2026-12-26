@@ -33,6 +33,7 @@ Repaired:
 
 - After `attempt` has caught an error, function literals written in a call and what only they captured are freed; a failed `parallel for` leaves nothing of its own behind.
 - `heap_push` and `heap_pop` were refused inside `parallel for`.
+- `std/regex`: patterns that are too long or too deep are an error.
 - On Windows, `sleep` and `RunOptions.timeout` ended early when they were longer than 49 days.
 
 ## 0.47.0

@@ -50,7 +50,7 @@ test "a program of the system that was left in the session of one that has ended
 		took := time_ms() - t
 		after := proc_born(left) == was && was != 0
 		println("2 alive before", was != 0, "proc_stop took ms", took, "alive after", after)
-		assert was != 0 && !after && took < 3000
+		assert was != 0 && !after && took < 800
 	}
 	delete_tree(dir)?
 }
@@ -63,6 +63,9 @@ test "a terminal full of output that nobody reads" {
 	took := time_ms() - t
 	after := proc_born(d.proc.id) == d.proc.born
 	println("4 proc_stop took ms", took, "alive after", after, "code", proc_wait(d.proc, 0) or -99)
+	// The keeper tells of these at the very end: the peak is 0 when it died on the way, which looks like the end that was asked for.
+	used := proc_use(d.proc)
+	println("4 the keeper said: peak", used.peak, "cpu ms", used.cpu_ms)
 	// Only for the log: how long the system itself holds one that is ended from outside.
 	e := pty_open(["yes"], 80, 24, RunOptions{})?
 	sleep(1500)
@@ -71,5 +74,5 @@ test "a terminal full of output that nobody reads" {
 	over := proc_wait(e.proc, 4000) != none
 	println("4 ended from outside: over", over, "after ms", time_ms() - t)
 	proc_stop(e.proc, 0)
-	assert !after && took < 3000
+	assert !after && took < 800 && used.peak > 0
 }

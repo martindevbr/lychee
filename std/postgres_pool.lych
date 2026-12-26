@@ -199,7 +199,7 @@ fn __pg_try[T](t PgTry[T]) int {
 //		pg_exec(db, "update stock set n = n - 1 where item = $1", [item])?
 //		return id
 //	})?
-// f returns a value, true when there is nothing to tell. One inside another keeps or loses its
+// It gives what f returns, also nothing. One inside another keeps or loses its
 // own part. Other threads, and other databases, are not part of it.
 fn pg_transaction[T](db Pg, f fn() !T) !T {
 	if h := __pg_held_of(db) { return __pg_inner(h, f) }

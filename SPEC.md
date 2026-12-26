@@ -164,10 +164,10 @@ z := zone_load("America/Sao_Paulo")?     // zone_local()?  zone_fixed(-10800)  z
 d := zone_date(z, t)                     // the Date there; in UTC date_from_unix(t)
 t = zone_unix(z, d)                      // and back, summer time included; in UTC date_to_unix(d)
 date_new(2026, 1, 5)  date_add_days(d, n)  date_add_months(d, n)  days_between(a, b)  months_between(a, b)    // t + 3600 is an hour later
-date_format(d, "%d/%m/%Y %H:%M")   date_parse("18/12/2026", "%d/%m/%Y")?   date_iso(d)   date_parse_iso("2026-01-05")?    // without a zone
+date_format(d, "%d/%m/%Y %H:%M")   date_parse("18/Dec/2026 +0200", "%d/%b/%Y %z")?   date_iso(d)   date_parse_iso("2026-01-05")?    // without a zone; with %z in UTC
 iso_text(t, z)   iso_to_unix("2026-12-18T17:43:56-03:00")?      // ISO 8601 with an offset
 rfc2822_text(t, z)   rfc2822_to_unix(s)?                        // mail, RSS, HTTP
-iso_week(d).week   day_of_year(d)   days_in_month(year, month)   is_leap_year(year)   weekday_name(n)   month_name(n)
+iso_week(d).week   day_of_year(d)   days_in_month(year, month)    weekday_name(n)   month_name(n)
 ```
 
 ### std/big
@@ -234,7 +234,7 @@ path_join("a", "b/c.txt")  path_parent(p)  path_name(p)  path_ext(p)    // a/b/c
 path_normalize("a/./b/../c")                          // a/c, on the text alone; full_path(p)? asks the disk
 ```
 
-Paths are written with `/` on every system. A name from outside: `path_name(x)`, refused when it is `""` or `".."`. For all files below a directory, call yourself again where `is_dir(path)`.
+Paths are written with `/` on every system. A name from outside: `path_name(x)`, refused when it is `""` or `".."`. `files_below(dir)?` lists all files, also those deeper: sorted paths from dir, `"sub/b.txt"`.
 
 ### std/csv
 
@@ -320,9 +320,10 @@ Client, http and https:
 r := http_get(url)?                          // r.status r.body r.type r.headers (lower-case names)
 r = http_post(url, "application/json", body)?
 r = http_fetch("PUT", url, headers, body)?   // headers map[str]str
+r = http_try(5, "GET", url, headers, body)?  // up to 5 times
 ```
 
-Any status is a result, not an error. Redirects are followed and connections reused. `http_timeout(ms)` sets the limit for each wait (default 30 s). `s := http_stream("POST", url, headers, body)?` gives the body as it comes: `while p := http_piece(s)? { }`, or `http_event(s)?` with `.name .data` for server-sent events; `http_stop(s)` cuts it off.
+Any status is a result, not an error. `http_try` repeats after network errors, 429 and 5xx, with growing pauses or those of `Retry-After` (60 s at most), and gives the last answer or error; a POST without an `Idempotency-Key` header only when it surely did nothing. `http_timeout(ms)` sets the limit for each wait (default 30 s). `s := http_stream("POST", url, headers, body)?` gives the body as it comes: `while p := http_piece(s)? { }`, or `http_event(s)?` with `.name .data` for server-sent events; `http_stop(s)` cuts it off.
 
 Parallel server with keep-alive, one worker per processor:
 

@@ -59,8 +59,10 @@ fn __rx_byte_err(pos int, x str) str {
 }
 
 // A byte in the pattern that is no part of a letter is refused like \x80: "[\x80-\xff]" with single
-// backslashes reaches this module as such bytes, and as a class of letters it would find none.
+// backslashes reaches this module as such bytes, and as a class of letters it would find none. So is a pattern
+// that is too long: reading one takes up to 8 KB for each of its bytes.
 fn __rx_only_letters(pattern str) ! {
+	if len(pattern) > __RX_MAX_PATTERN { fail __rx_err(__RX_MAX_PATTERN, "pattern too long (limit ${__RX_MAX_PATTERN} bytes)") }
 	at := 0
 	while at < len(pattern) {
 		if pattern[at] < 128 {
@@ -409,11 +411,17 @@ fn __rx_parse_cat(p RxParse, depth int) !RxNode {
 }
 
 fn __rx_parse_alt(p RxParse, depth int) !RxNode {
-	left := __rx_parse_cat(p, depth)?
+	ways := [__rx_parse_cat(p, depth)?]
 	while p.at < len(p.pat) && p.pat[p.at] == '|' {
 		p.at += 1
-		right := __rx_parse_cat(p, depth)?
-		left = RxAlt(left, right)
+		append(ways, __rx_parse_cat(p, depth)?)
 	}
-	return left
+	return __rx_either(ways, 0, len(ways))
+}
+
+// ways[from..to] as a tree that is as flat as it can be: what walks it calls itself.
+fn __rx_either(ways []RxNode, from, to int) RxNode {
+	if to - from == 1 { return ways[from] }
+	half := (from + to) / 2
+	return RxAlt(__rx_either(ways, from, half), __rx_either(ways, half, to))
 }

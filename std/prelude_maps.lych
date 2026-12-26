@@ -234,11 +234,8 @@ fn __texteq(p, q, n int) bool {
 
 // True when the n bytes at p and at q are the same.
 fn __memeq(p, q, n int) bool {
+	if n >= 8 { return __slice_same(p, q, n) }
 	i := 0
-	while i + 8 <= n {
-		if __ld(p + i) != __ld(q + i) { return false }
-		i += 8
-	}
 	while i < n {
 		if __ldb(p + i) != __ldb(q + i) { return false }
 		i += 1
