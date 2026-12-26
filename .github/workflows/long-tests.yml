@@ -37,3 +37,7 @@ jobs:
         run: |
           case "$RUNNER_OS" in Windows) on=windows ;; *) on=linux ;; esac
           sh tools/check/run.sh "$CHECK" jobs_kill --on "$on"
+      # The threads of a chip with 300 orders of its two processors; every push tries five.
+      - name: chip_threads
+        shell: bash
+        run: LYCHEE_CHIP_SEEDS=300 ./target/release/lychee test compiler/chip_threads_tests.lych

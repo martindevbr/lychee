@@ -1,0 +1,47 @@
+// The page of the expenses, in the browser and as an app for a phone.
+import "std/app"
+import "std/decimal"
+import "std/ui"
+import "../shared.lych"
+
+struct State { book Book  what str  amount str }
+
+fn money(d Decimal) str { return dec_fmt(d, 2) }
+
+fn add(s State, api Expenses) {
+	app_then(() => api.add(s.what, s.amount)?, () => {
+		s.what = ""
+		s.amount = ""
+	})
+}
+
+fn share(x Share) Html {
+	owes := dec_sign(x.back) < 0
+	return html("<li key=${x.name}><span>${x.name} <span class='soft'>paid ${money(x.paid)}</span></span>
+		<b>${when(owes, "owes ${money(dec_neg(x.back))}") or "gets back ${money(x.back)}"}</b></li>")
+}
+
+fn line(api Expenses, e Expense) Html {
+	return html("<li key=${e.id}><span>${e.what} <span class='soft'>${e.by}</span></span><b>${money(e.amount)}</b>
+		${when(e.mine, html("<button class='quiet' aria-label=${"Remove ${e.what}"} onclick=${() => app_do(() => api.drop(e.id)?)}>×</button>"))}</li>")
+}
+
+fn view(s State, api Expenses) Html {
+	return html("<form class='card' onsubmit=${() => add(s, api)}>
+			<label>What for <input maxlength='100' required bind=${s.what}></label>
+			<label>Amount <input inputmode='decimal' placeholder='0.00' autocomplete='off' required bind=${s.amount}></label>
+			<button>Add</button></form>
+		<h2>Total ${money(s.book.total)}</h2><ul class='rows'>${map(s.book.shares, share)}</ul>
+		${when(len(s.book.expenses) > 0, html("<h2>Expenses</h2><ul class='rows'>${map(s.book.expenses, e => line(api, e))}</ul>"))}")
+}
+
+fn main() {
+	s := State{book: Book{total: dec(0)}}
+	api := app_open[Expenses]()
+	app_live(() => api.book()?, b => { s.book = b })
+	app_show("Expenses", () => view(s, api))
+}
+
+test "a share" {
+	assert contains(html_text(share(Share{name: "Bob", paid: dec("0.1"), back: dec("-6.6")})), "owes 6.60")
+}

@@ -1,0 +1,325 @@
+// Maps whose keys are structs, enums without values, bools and bytes.
+
+struct Cell {
+	x int
+	y int
+}
+
+struct Name {
+	first str
+	id int
+	last str
+}
+
+enum Side { Left, Right, Up }
+
+struct Edge {
+	from Cell
+	to Cell
+	side Side
+	open bool
+	tag byte
+	label str
+}
+
+struct Pair[A, B] {
+	a A
+	b B
+}
+
+struct Board {
+	cells map[Cell]int
+	seen map[Cell]bool
+}
+
+fn edge(i int) Edge {
+	return Edge{from: Cell{x: i, y: -i}, to: Cell{x: i / 2, y: 7}, side: [Left, Right, Up][i % 3], open: i % 2 == 0, tag: byte(i % 200), label: "e${i % 10}"}
+}
+
+test "literal, update, has, delete, or, len" {
+	m := {Cell{x: 1, y: 2}: "a", Cell{x: 0, y: 0}: "b"}
+	assert len(m) == 2 && m[Cell{x: 1, y: 2}] == "a"
+	assert has(m, Cell{x: 0, y: 0}) && !has(m, Cell{x: 2, y: 1})
+	assert (m[Cell{x: 5, y: 5}] or "none") == "none"
+	delete(m, Cell{x: 1, y: 2})
+	delete(m, Cell{x: 1, y: 2})
+	assert len(m) == 1 && "${m}" == "{Cell{x: 0, y: 0}: \"b\"}"
+	m[Cell{y: 4, x: 3}] = "c"
+	assert keys(m) == [Cell{x: 0, y: 0}, Cell{x: 3, y: 4}]
+	if v := m[Cell{x: 3, y: 4}] { assert v == "c" } else { assert false }
+	if v := m[Cell{x: 4, y: 3}] { assert v == "" && false }
+}
+
+test "the type of an empty map comes from its first use" {
+	seen := {}
+	seen[Cell{x: 1, y: 1}] = true
+	assert has(seen, Cell{x: 1, y: 1})
+	count := {}
+	for w in ["a", "b", "a"] { count[Name{first: w, id: 1, last: w}] = (count[Name{first: w, id: 1, last: w}] or 0) + 1 }
+	assert count[Name{first: "a", id: 1, last: "a"}] == 2 && len(count) == 2
+}
+
+test "the map keeps its own copy of the key" {
+	m := make(map[Cell]int)
+	c := Cell{x: 1, y: 1}
+	m[c] = 10
+	c.x += 1
+	assert m[Cell{x: 1, y: 1}] == 10 && !has(m, c)
+	m[c] = 20
+	for k, v in m {
+		k.x = 100
+		k.y += v
+		assert k.x == 100
+	}
+	for k in keys(m) { k.x = 50 }
+	assert "${keys(m)}" == "[Cell{x: 1, y: 1}, Cell{x: 2, y: 1}]"
+	e := edge(4)
+	es := {e: 1}
+	e.from.x = 99
+	e.label = "other"
+	assert es[edge(4)] == 1 && !has(es, e)
+	for k in es { k.from.x = 1 }
+	assert has(es, edge(4))
+}
+
+test "updates find the key once and work on fields and lists" {
+	b := Board{cells: {}, seen: {}}
+	for i in 0..100 {
+		b.cells[Cell{x: i % 7, y: 0}] = (b.cells[Cell{x: i % 7, y: 0}] or 0) + i
+		b.cells[Cell{x: i % 7, y: 0}] += 1
+		b.seen[Cell{x: i, y: i}] = !(b.seen[Cell{x: i, y: i}] or false)
+	}
+	total := 0
+	for k, v in b.cells { total += v }
+	assert total == 5050 && len(b.cells) == 7 && len(b.seen) == 100
+	at := make(map[Cell][]int)
+	for i in 0..20 {
+		c := Cell{x: i % 3, y: 1}
+		xs := at[c] or []
+		append(xs, i)
+		at[c] = xs
+	}
+	assert at[Cell{x: 2, y: 1}] == [2, 5, 8, 11, 14, 17]
+	half := {Cell{x: 1, y: 1}: 0.5}
+	half[Cell{x: 1, y: 1}] *= 3
+	assert half[Cell{x: 1, y: 1}] == 1.5
+}
+
+fn missing() int {
+	m := {Cell{x: 1, y: 1}: 1}
+	m[Cell{x: 2, y: 1}] += 1
+	return 0
+}
+
+test "a key that is missing stops the program" {
+	why := ""
+	attempt(() => { missing() }) catch e { why = e }
+	assert contains(why, "key not found")
+}
+
+test "structs in structs, enums, bools, bytes and texts" {
+	m := {}
+	for i in 0..500 { m[edge(i)] = i }
+	assert len(m) == 500
+	for i in 0..500 { assert m[edge(i)] == i }
+	for i in 0..500 {
+		if i % 3 == 0 { delete(m, edge(i)) }
+	}
+	n := 0
+	for k, v in m {
+		assert k == edge(v) && v % 3 != 0
+		n += 1
+	}
+	assert n == len(m) && n == 333
+	assert "${Edge{from: Cell{x: 1, y: 2}, to: Cell{x: 3, y: 4}, side: Up, open: true, tag: 9, label: "z"}}" == "${keys({Edge{from: Cell{x: 1, y: 2}, to: Cell{x: 3, y: 4}, side: Up, open: true, tag: 9, label: "z"}: 1})[0]}"
+	assert "${{edge(1): 1}}" == "{${edge(1)}: 1}"
+}
+
+test "enums, bools and bytes alone" {
+	s := {Left: 1, Up: 3}
+	s[Right] = 2
+	s[Up] += 10
+	assert "${s}" == "{Left: 1, Up: 13, Right: 2}" && keys(s) == [Left, Up, Right]
+	side := Right
+	assert s[side] == 2
+	b := make(map[bool]str)
+	b[1 < 2] = "yes"
+	b[false] = "no"
+	assert b[true] == "yes" && keys(b) == [true, false]
+	c := make(map[byte]int)
+	for x in "hello" { c[x] = (c[x] or 0) + 1 }
+	assert c['l'] == 2 && str(keys(c)) == "helo"
+	for k, v in c { assert k != 'l' || v == 2 }
+}
+
+test "generic structs and functions" {
+	p := make(map[Pair[int, str]]float)
+	p[Pair[int, str]{a: 1, b: "x"}] = 1.5
+	assert p[Pair[int, str]{a: 1, b: "x"}] == 1.5
+	assert tally([Cell{x: 1, y: 1}, Cell{x: 2, y: 1}, Cell{x: 1, y: 1}]) == {Cell{x: 1, y: 1}: 2, Cell{x: 2, y: 1}: 1}
+	assert tally([Up, Up]) == {Up: 2}
+	assert tally(["a", "b"]) == {"a": 1, "b": 1}
+}
+
+fn tally[T](xs []T) map[T]int {
+	m := make(map[T]int)
+	for x in xs { m[x] = (m[x] or 0) + 1 }
+	return m
+}
+
+test "comparing, sorting, optional values" {
+	a := {Cell{x: 1, y: 1}: 1, Cell{x: 2, y: 2}: 2}
+	b := {Cell{x: 2, y: 2}: 2, Cell{x: 1, y: 1}: 1}
+	assert a == b
+	b[Cell{x: 2, y: 2}] = 3
+	assert a != b
+	ks := keys(b)
+	sort_by(ks, c => [-c.x, c.y])
+	assert ks[0].x == 2
+	assert perhaps(a[Cell{x: 2, y: 2}]) == 2 && perhaps(a[Cell{x: 3, y: 2}]) == -1
+	assert maybe(a[Cell{x: 2, y: 2}]) == 2.0
+	for c in a {
+		if c.x == 1 { continue }
+		assert (a[c] or break) == 2
+	}
+}
+
+fn perhaps(v ?int) int { return v or -1 }
+
+fn maybe(v ?float) float { return v or -1.0 }
+
+test "a loop goes over the keys that were there" {
+	m := {Cell{x: 0, y: 0}: 0}
+	for c, v in m { if v < 5 { m[Cell{x: c.x + 1, y: 0}] = v + 1 } }
+	assert len(m) == 2
+	for c in m { delete(m, c) }
+	assert len(m) == 0
+	m[Cell{x: 7, y: 7}] = 7
+	assert "${m}" == "{Cell{x: 7, y: 7}: 7}"
+}
+
+test "against a map of texts, with random changes" {
+	state := [5]
+	next := (n int) => {
+		state[0] = (state[0] * 1103515245 + 12345) % 2147483648
+		return (state[0] >> 8) % n
+	}
+	m := make(map[Name]int)
+	t := make(map[str]int)
+	for round in 0..30000 {
+		n := Name{first: ["", "ab", "a longer name than eight"][next(3)], id: next(21) - 10, last: "${next(6)}"}
+		k := "${n.first}|${n.id}|${n.last}"
+		what := next(10)
+		if what < 4 {
+			m[n] = round
+			t[k] = round
+		} else if what < 8 {
+			delete(m, n)
+			delete(t, k)
+		} else {
+			assert (m[n] or -1) == (t[k] or -1)
+			assert has(m, n) == has(t, k)
+		}
+	}
+	assert len(m) == len(t) && len(m) > 100
+	names := keys(t)
+	i := 0
+	for n, v in m {
+		assert "${n.first}|${n.id}|${n.last}" == names[i] && t[names[i]] == v
+		i += 1
+	}
+}
+
+test "nothing stays behind" {
+	before := live_objects()
+	round_trip()
+	assert live_objects() == before
+}
+
+fn round_trip() {
+	m := {}
+	for i in 0..300 { m[Name{first: "first ${i}", id: i, last: "last"}] = "value ${i}" }
+	for i in 0..200 { delete(m, Name{first: "first ${i}", id: i, last: "last"}) }
+	for i in 0..300 { m[Name{first: "first ${i}", id: i, last: "last"}] = "again ${i}" }
+	n := 0
+	for k in m { n += len(k.first) }
+	assert n > 0 && len("${m}") > 100
+}
+
+test "a loop over the keys counts them" {
+	m := {Cell{x: 1, y: 2}: 1, Cell{x: 2, y: 2}: 1, Cell{x: 3, y: 2}: 1}
+	ys := [10, 20, 30]
+	sum := 0
+	for i, k in keys(m) {
+		if k.x == 2 { continue }
+		sum += ys[i] * k.x
+	}
+	assert sum == 100
+	seen := []
+	for i, side in keys({Right: 1, Left: 2}) { append(seen, "${i}${side}") }
+	for i, k in keys({Edge{from: Cell{x: 1, y: 1}, to: Cell{x: 2, y: 2}, side: Up}: 1}) { append(seen, "${i}${k.to.x}") }
+	assert seen == ["0Right", "1Left", "02"]
+}
+
+// Counts how often it is asked.
+fn turn(asked []int) int {
+	asked[0] += 1
+	return asked[0]
+}
+
+test "a key or a place with a call in it is worked out once" {
+	asked := [0]
+	m := {Cell{x: 1, y: 0}: 10, Cell{x: 2, y: 0}: 20}
+	m[Cell{x: turn(asked), y: 0}] += 1
+	assert asked[0] == 1 && m[Cell{x: 1, y: 0}] == 11
+	xs := [0, 0, 0, 0, 0, 0, 0]
+	t := {"a2": 1, "a3": 1}
+	xs[Cell{x: turn(asked), y: 0}.y] += 1
+	t["a${turn(asked)}"] += 1
+	xs[[turn(asked)][0]] += 1
+	xs[[]int{turn(asked)}[0]] += 1
+	xs[[1, 2, 3, 4, 5, 6][turn(asked) - 1..][0]] += 1
+	assert asked[0] == 6 && xs == [1, 0, 0, 0, 1, 1, 1] && t["a3"] == 2
+	rows := [[1, 2], [3, 4]]
+	rows[turn(asked) - 6][Cell{x: 0, y: turn(asked) - 8}.y] *= 5
+	append(rows[[turn(asked) - 9][0]], 9)
+	assert asked[0] == 9 && rows == [[1, 2, 9], [15, 4]]
+}
+
+fn same(n Name) Name { return n }
+
+// Changes a key that is being used, and gives a number.
+fn move(n Name) int {
+	n.id += 10
+	n.first = "moved ${n.id}"
+	return n.id
+}
+
+test "the key is read before the value" {
+	c := Name{first: "one ${len("a")}", id: 1, last: ""}
+	m := {}
+	m[c] = move(c)
+	m[same(c)] = move(c)
+	e := {}
+	e[Pair[Name, int]{b: 2, a: same(c)}] = move(c)
+	assert keys(m) == [Name{first: "one 1", id: 1, last: ""}, Name{first: "moved 11", id: 11, last: ""}] && m[Name{first: "moved 11", id: 11, last: ""}] == 21
+	assert keys(e)[0].a.id == 21 && len(e) == 1
+}
+
+// The library names its type parameters K, V and T.
+struct K { z ?int }
+
+struct V { xs []int }
+
+fn first_of[T](m map[T]int) ?T {
+	for k in m { return k }
+	return none
+}
+
+struct T { f float }
+
+test "structs with the names of type parameters" {
+	m := {"a": K{z: 3}, "b": K{z: none}}
+	assert m["a"].z == 3 && len(m) == 2 && V{xs: [1]}.xs[0] == 1 && T{f: 0.5}.f == 0.5
+	assert (first_of({"x": 1}) or "") == "x"
+}

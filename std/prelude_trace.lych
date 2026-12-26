@@ -116,6 +116,19 @@ fn __attempt_run[T](a __Attempt[T]) int {
 	return 0
 }
 
+// For whoever must not be left half done when `attempt` catches a full stack: __os_stack() stops here and now when
+// there is not enough for the runtime's own functions, two or three deep. A page is larger, so none is passed over.
+// The interpreter has no address of a stack and counts calls.
+fn __touch_stack() {
+	at := __sp()
+	if at != 0 { __stb(at - 2048, 0) } else { __calls_deep(5) }
+}
+
+fn __calls_deep(n int) int {
+	if n == 0 { return 0 }
+	return __calls_deep(n - 1) + 1
+}
+
 // Every function of the library that does something outside of this thread asks this first:
 //     if __fx != 0 { __outside() }
 fn __outside() {

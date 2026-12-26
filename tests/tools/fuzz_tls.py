@@ -49,7 +49,7 @@ def case(rnd, i):
     chain = [tls_rules.leaf()] if rnd.randrange(2) else tls_rules.under(tls_rules.CA)
     # After a message cut short both sides wait for the other: not for long.
     how = {"timeout": 6}
-    kind = rnd.randrange(7)
+    kind = rnd.randrange(10)
 
     def edit(s, m):
         body = damage(rnd, m[4:])
@@ -81,6 +81,30 @@ def case(rnd, i):
             how["share"] = lambda s: damage(rnd, s.pub)
         else:
             how["edit_cv"] = edit
+    elif kind > 6:
+        # A server of TLS 1.2: damage in the clear, behind change_cipher_spec, and in the order.
+        how["old"] = True
+        what = rnd.randrange(4)
+        names = ["hello", "cert", "key", "request", "done"]
+        if rnd.randrange(3) == 0:
+            how["order"] = names[1:]
+        if rnd.randrange(3) == 0:
+            how["group"] = 0x17
+        if what == 0:
+            for name in rnd.sample(names, rnd.randrange(1, 3)):
+                how["edit_" + name] = edit
+        elif what == 1:
+            how["order"] = [rnd.choice(["cert", "key", "request", "done", "ticket", "status"]) for _ in range(rnd.randrange(1, 7))]
+        elif what == 2:
+            how["flight"] = lambda s, ms: s.sock.sendall(damage(rnd, b"".join(record(22, m) for m in ms)))
+        else:
+            which = rnd.choice(["change", "last", "app"])
+            if which == "change":
+                how["change"] = damage(rnd, record(20, b"\x01"))
+            elif which == "last":
+                how["last"] = lambda s: s.writer.seal(rnd.choice([20, 21, 22, 22, 22, 23]), damage(rnd, message(20, bytes(12))))
+            else:
+                how["app"] = lambda s: [s.sock.sendall(damage(rnd, s.writer.seal(rnd.choice([21, 22, 23]), answer("hello")))) for _ in range(3)]
     else:
         def app(s):
             for _ in range(rnd.randrange(1, 6)):

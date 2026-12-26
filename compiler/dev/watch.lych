@@ -80,7 +80,7 @@ fn changes(w Watch, all bool) Changes {
 	return out
 }
 
-// The programs for the browser below the directory: files with std/ui and a `main`.
+// The programs for the browser below the directory: files with std/ui or std/app and a `main`.
 fn screens(w Watch) []str {
 	out := []
 	for path, now in w.files {
@@ -91,7 +91,8 @@ fn screens(w Watch) []str {
 
 fn is_screen(path str) bool {
 	text := "\n${read_file(path) or ""}"
-	return contains(text, "\nimport \"std/ui\"") && contains(text, "\nfn main(") && contains(text, "mount(")
+	if !contains(text, "\nfn main(") { return false }
+	return (contains(text, "\nimport \"std/ui\"") && contains(text, "mount(")) || (contains(text, "\nimport \"std/app\"") && contains(text, "app_show("))
 }
 
 // This program has written the file: no change.

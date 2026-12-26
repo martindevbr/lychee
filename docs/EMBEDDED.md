@@ -25,7 +25,7 @@ fn main() {
 }
 ```
 
-`std/chip` has the pins (`pin_out pin_in pin_set pin_get`) and any 32-bit register of the reference manual (`reg_read reg_write`, one access each, in the order written). The serial port is standard input and output, so `println` and `read_line` work, and so do `sleep`, `time_ms` (from the start), `random` and channels in one thread. I2C and SPI are in [std/bus](modules/bus.md), which was tried with devices on the ESP32-S3 only. The rest of the standard library works too when it needs only memory: text, maps, JSON, regular expressions, hashes, math. Threads, files, sockets, other programs, the date and secret random numbers are compile errors, `E051`, with a `fix:`.
+`std/chip` has the pins (`pin_out pin_in pin_set pin_get`) and any 32-bit register of the reference manual (`reg_read reg_write`, one access each, in the order written). The serial port is standard input and output, so `println` and `read_line` work, and so do `sleep`, `time_ms` (from the start), `random` and channels. I2C and SPI are in [std/bus](modules/bus.md), which was tried with devices on the ESP32-S3 only. The rest of the standard library works too when it needs only memory: text, maps, JSON, regular expressions, hashes, math. Threads, files, sockets, other programs, the date and secret random numbers are compile errors, `E051`, with a `fix:`.
 
 ### What the compiler checks
 
@@ -109,7 +109,7 @@ Everything about the board comes from the reference manual and from memory of ho
 - **The serial port** is written on both UART0 and the USB of the chip, with the speed that the boot code has set.
 - **A full stack.** On the ESP32-S3 writing below the RAM does nothing and is no error, and the C3 may be the same. So a trigger of the processor watches the last 128 bytes of the stack, set up as the libraries of the maker do it, and the simulator loses writes below the RAM.
 - **Values that refer to each other** are found by a search in one go, when as much again is in use as after the last one, an eighth of the memory at least, and earlier where the search would need the rest: up to 1,280 bytes for each 2 KB with objects, and its lists. With too little memory or less than 1,536 bytes of stack the program goes on without it. A program with such types catches the errors of the search, so the 1,024 bytes of the next point are kept for it too.
-- **A full stack never ends a change of the heap half done.** Before the heap hands out memory it asks for 512 bytes of stack, and before a value is freed with what it leads to for 896; with less it reports the full stack and changes nothing. Lists and maps inside others wait to be freed while less than 704 are left. After `attempt` has caught a full stack, searches for rings go on, unless it ended in the middle of another function of the runtime.
+- **A full stack never ends a change of the heap half done.** Before the heap hands out memory it asks for 512 bytes of stack, and before a value is freed with what it leads to for 896; with less it reports the full stack and changes nothing. Lists and maps inside others wait to be freed while less than 704 are left. `out += x` on a text asks for 192 more than freeing does (`__ONTO_DEPTH`), since it frees the old text while the variable still names it. After `attempt` has caught a full stack, searches for rings go on, unless it ended in the middle of another function of the runtime.
 - **Interrupts for pins.** `on_pin` and `on_button` of std/chip turn on one interrupt: number 1 of the C3, number 23 (level 3) of the S3. Its code (`edge` in `compiler/riscv/stubs.lych`, the same for both chips) takes about 50 instructions, uses neither stack nor heap, and writes the pins, their levels and the time into a block of 1,088 bytes, 32 entries. The handlers run later, in the thread of the program, where it waits (`__event_due` in `std/chip.lych`). A program that uses none of this has no byte of it: its interrupts stay off. `compiler/events_tests.lych` runs 2,000 interrupts through a computation on both simulated chips and compares the results.
 - **The report of a trap** has its stack at the end of the memory, since that of the program may be full. A program that catches traps (`attempt`) goes on afterwards, so its heap ends 1,024 bytes earlier. The text of the error is made there, without a search for rings, which could need more; both simulators stop a program whose report goes below its 1,024 bytes, and `LYCHEE_SIM=report` tells how many it took. For other programs the heap has everything.
 - **Interrupts and sleep.** There are none: `sleep` and `read_line` wait by asking again.
@@ -127,7 +127,7 @@ No program of `lychee flash` was ever written into a C3 either; see [below](#ont
 
 ### What is missing
 
-Radio (Wi-Fi and Bluetooth need the closed libraries of the maker and their system), the other devices as library functions (ADC, PWM: only through registers), threads, floats of 32 bits, lists with elements smaller than 8 bytes other than `byte` and `bool`, and other chips.
+Radio (Wi-Fi and Bluetooth need the closed libraries of the maker and their system), the other devices as library functions (ADC, PWM: only through registers), threads on the ESP32-C3, floats of 32 bits, lists with elements smaller than 8 bytes other than `byte` and `bool`, and other chips.
 
 ## Programs for the ESP32-S3
 
@@ -204,11 +204,19 @@ Facts tried on two ESP32-S3, a board with a serial converter and a Cardputer ADV
 
 `tests/tools/board.py` builds a program, loads it into RAM through the boot code (`tests/tools/rom_serial.py` speaks its protocol, without esptool), and compares output and exit code with the native program. It only touches the board whose port and MAC address are in `LYCHEE_BOARD`. The suites run there, without the test blocks that need more than the RAM of the chip; the fuzzers have `--board`, and `tests/tools/board/endure.lych` replaces and checks records for minutes. `chip.py --target esp32s3` does the same in the simulator (`compiler/chip_sim/xtensa.lych`), which is stricter than the chip beside the RAM, and counts instructions, not cycles.
 
+### Threads on two cores
+
+`spawn`, channels, `select` and `wait` work as on a PC (`std/os_chip_threads.lych`, `compiler/xtensa/threads.lych`); so far they have run in the simulator only. The main thread stays on core 0 with the handlers of pins and timers, the others run on either core, and a core changes to the next thread every millisecond or when its thread waits. A core without work sleeps until an interrupt.
+
+- **Memory.** A thread has a stack of about 12 KB, watched like the main one, and a heap of its own in pages of 4 KB, which all come back when it ends; the smallest thread takes 16 KB, about 12 of them for its stack. A program with threads is about 18 KB larger. One without them has nothing of this.
+- **Handlers** run in the main thread, so `on_pin`, `every` and the like are refused in others. While threads run, a handler may be up to a millisecond late.
+- **`light_sleep`, `deep_sleep` and `chip_mhz`** stop the other core first. An error in a thread ends the program with its trace, as everywhere.
+- **The simulator** gives the two cores turns whose lengths come from a seed: `LYCHEE_SIM="seed=7"` tries another order, and the same seed repeats a fault.
+
 ### What is missing there
 
 Radio, faster reading of the flash memory, floats of 32 bits, and:
 
-- **The second core.** It waits in reset. It needs a stack and a start of its own (its address goes into `SYSTEM_CORE_1_CONTROL_1`, then its clock and reset), and then `spawn` could use it: the reference counts, the heap and the channels must become safe for two cores (`s32c1i` exchanges a word in one step), where the chip layer has plain loads and stores today. Two threads and no scheduler would be a first step.
 - **The PSRAM** (8 MB on many boards). The controller must be told the timing of the memory, in the way of its kind (four or eight wires), and the pages of the cache mapped behind those of the flash memory. Then it could be a second part of the heap for large blocks. It is slower than the RAM, and pins 33 to 37 are gone with eight wires.
 
 The target is a board like the ESP32-S3: two 240 MHz cores, about 512 KB of internal RAM of which a large part is taken by the radio stack, and 4 to 16 MB of flash that the CPU can execute directly.

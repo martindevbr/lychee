@@ -173,12 +173,11 @@ fn __http_redirect_https(cn HttpServerConn, path str, query str, headers map[str
 	}
 	host = host[..end]
 	if host == "" { return __http_reject(cn, 400, "bad request: no host") }
-	to := "https://${host}"
-	if cn.to_https != 443 { to += ":${cn.to_https}" }
+	port := ""
+	if cn.to_https != 443 { port = ":${cn.to_https}" }
 	if !starts_with(path, "/") { path = "/" }
-	to += path
-	if query != "" { to += "?${query}" }
-	push(cn.out, "HTTP/1.1 308 Permanent Redirect\r\nLocation: ${__http_clean(to)}\r\nContent-Length: 0\r\nConnection: close\r\n\r\n")
+	if query != "" { query = "?${query}" }
+	push(cn.out, "HTTP/1.1 308 Permanent Redirect\r\nLocation: ${__http_clean("https://${host}${port}${path}${query}")}\r\nContent-Length: 0\r\nConnection: close\r\n\r\n")
 	return __http_last(cn)
 }
 

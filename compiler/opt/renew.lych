@@ -1,0 +1,162 @@
+// Pass: a new object that takes the place of an old one uses its memory, when nothing else holds that.
+//
+// `p.v = add(p.v, a)` makes an object, fills it, stores it in the field and releases the one that was
+// there. Where that has a count of one, its block would be freed at once and be the next one to be
+// given out. So the program looks at the header of the old object: when it is just the one that the new
+// object would get (the same type and size, a count of one, not static), the new values go into the old
+// object. Otherwise all is as it was.
+//
+// What was written into the new object is written after everything that is still read, since that may be
+// the old one: `p.v = V{x: p.v.y, y: p.v.x}`. Only objects without counted fields.
+
+import "../ir"
+
+// Where the parts of such an assignment are in a block.
+struct _Place {
+	// the call that makes the object, and the instructions that store its fields
+	made int
+	fields []int
+	// the load of the old object, the store of the new one, and the release right behind it
+	old int
+	put int
+	// a check in between may stop the program: then the old object must stay as it is until there
+	// no program is known that shows the difference: a guard
+	checks bool
+	early bool
+	words int
+}
+
+fn _reads_reg(i ir.Inst, v int) bool {
+	r := ir.reg(v)
+	if i.a == r || i.b == r || i.c == r { return true }
+	if args := i.args { return contains(args, r) }
+	return false
+}
+
+// The assignment that the object made by instruction k belongs to.
+fn _place(b ir.Block, k int, words int) ?_Place {
+	new := b.insts[k].d
+	p := _Place{made: k, fields: [], old: -1, put: -1, checks: false, early: false, words: words}
+	held := make([]int, 0)
+	for j in k + 1..len(b.insts) - 1 {
+		i := b.insts[j]
+		if i.op == ir.IR_STORE && i.a == ir.reg(new) {
+			w := _word(i)
+			if w < 0 || w >= words || i.c == ir.reg(new) { return none }
+			append(p.fields, j)
+			append(held, i.c)
+			continue
+		}
+		if i.op == ir.IR_STORE {
+			// The end: the new object goes where the old one was read, which is released then.
+			next := b.insts[j + 1]
+			if i.c != ir.reg(new) || i.b == ir.reg(new) || i.sub != ir.IS_REF || next.op != ir.IR_RELEASE { return none }
+			p.old = j - 1
+			while p.old > k && ir.reg(b.insts[p.old].d) != next.a { p.old -= 1 }
+			o := b.insts[p.old]
+			if p.old == k || o.op != ir.IR_LOAD || o.sub != ir.IS_REF || o.a != i.a || o.b != i.b || o.x != i.x || o.y != i.y || i.a == next.a || i.b == next.a { return none }
+			read := false
+			for m in p.old + 1..j {
+				d := b.insts[m].d
+				if d >= 0 && (ir.reg(d) == i.a || ir.reg(d) == i.b) { return none }
+				if _reads_reg(b.insts[m], o.d) { read = true }
+			}
+			p.early = _early(b, p)
+			if read && !p.early { return none }
+			p.put = j
+			return p
+		}
+		if i.op == ir.IR_TRAP || (i.op == ir.IR_BIN && !ir.pure(i)) {
+			p.checks = true
+		} else if !ir.pure(i) {
+			return none
+		}
+		if _reads_reg(i, new) || i.d == new || (i.d >= 0 && contains(held, ir.reg(i.d))) { return none }
+	}
+	return none
+}
+
+// Whether the old object can be asked for already where the new one was made. The values that
+// were computed in between then need not wait while memory is asked for.
+fn _early(b ir.Block, p _Place) bool {
+	if p.checks { return false }
+	o := b.insts[p.old]
+	for m in p.made + 1..p.old {
+		i := b.insts[m]
+		if _reads_reg(i, o.d) || i.d == o.d { return false }
+		if i.d >= 0 && (ir.reg(i.d) == o.a || ir.reg(i.d) == o.b) { return false }
+	}
+	return true
+}
+
+fn _jump(to int) ir.Inst { return ir.Inst{op: ir.IR_JMP, d: -1, x: to} }
+
+// Writes the block anew as four or five: n is the number of the first new one.
+fn _renewed(f ir.Func, b ir.Block, p _Place) {
+	insts := b.insts
+	n := len(f.blocks)
+	call := insts[p.made]
+	old := insts[p.old]
+	gone := insts[p.put + 1]
+	head := (call.args or [])[0]
+	top := make([]ir.Inst, 0)
+	after := make([]ir.Inst, 0)
+	for j in 0..p.put {
+		if j == p.made || j == p.old || contains(p.fields, j) { continue }
+		if j < p.made || !p.early { append(top, insts[j]) } else { append(after, insts[j]) }
+	}
+	append(top, old)
+	found := ir.Block{insts: [], depth: b.depth, cold: b.cold}
+	have := f.nv
+	f.nv += 1
+	append(found.insts, ir.Inst{op: ir.IR_LOAD, sub: ir.IS_Q8, d: have, a: ir.reg(old.d), y: -8})
+	append(found.insts, ir.Inst{op: ir.IR_BR, sub: ir.CC_EQ, d: -1, a: ir.reg(have), b: head, x: n + 1, y: n + 2})
+	append(top, ir.Inst{op: ir.IR_BR, sub: ir.CC_NE, d: -1, a: ir.reg(old.d), b: 0, x: n, y: n + 2})
+	same := ir.Block{insts: [ir.Inst{op: ir.IR_MOV, d: call.d, a: ir.reg(old.d)}, _jump(n + 3)], depth: b.depth, cold: b.cold}
+	other := ir.Block{insts: [call, gone, _jump(n + 3)], depth: b.depth, cold: true}
+	written := make([]bool, p.words)
+	for j in p.fields {
+		append(after, insts[j])
+		written[_word(insts[j])] = true
+	}
+	for w, yes in written {
+		if !yes { append(after, ir.Inst{op: ir.IR_STORE, sub: ir.IS_OBJ, d: -1, a: ir.reg(call.d), y: w * 8}) }
+	}
+	append(after, insts[p.put])
+	append(after, insts[p.put + 2..]...)
+	b.insts = top
+	append(f.blocks, [found, same, other, ir.Block{insts: after, depth: b.depth, cold: b.cold}]...)
+}
+
+// True when there was one.
+fn renew(f ir.Func, s Shapes) bool {
+	if len(s.news) == 0 { return false }
+	some := false
+	order := make([]int, 0)
+	n := 0
+	for k in 0..len(f.blocks) {
+		append(order, k)
+		at := k
+		while true {
+			p := _first_place(f.blocks[at], s) or break
+			n = len(f.blocks)
+			_renewed(f, f.blocks[at], p)
+			append(order, [n, n + 1, n + 2, n + 3]...)
+			at = n + 3
+			some = true
+		}
+	}
+	if some { reorder(f, order) }
+	return some
+}
+
+fn _first_place(b ir.Block, s Shapes) ?_Place {
+	if b.cold { return none }
+	for k, i in b.insts {
+		if i.op != ir.IR_CALL || i.x < 0 { continue }
+		m := _made(s, i)
+		if m < 0 || i.x == s.news[2] || _counted(s, m & 4294967295, -1) != 0 { continue }
+		if p := _place(b, k, m >> 32) { return p }
+	}
+	return none
+}

@@ -840,3 +840,28 @@ test "what stands between a mask and its comparison does not matter" {
 	assert map([5, 7, -7], x => mask_then_divide(x, 5)) == [200, 2, -200]
 	assert mask_then_call(8, xs) == 4 && mask_then_call(7, xs) == -5
 }
+
+fn past_list(n int, by int, again bool) int {
+	xs := make([]bool, n + 1)
+	if again { n = by }
+	return n + by + len(xs)
+}
+
+fn past_loop(n int, by int) int {
+	t := 0
+	for turn in 0..2 {
+		xs := make([]bool, n)
+		t += len(xs)
+		n += by
+		t += n + by
+	}
+	return t
+}
+
+test "a list of n elements bounds n only while it is the same" {
+	big := parse_int("9223372036854775000") or 0
+	assert past_list(5, 7, false) == 18
+	assert contains(error_of(attempt(() => { println(past_list(5, big, true)) })) or "", "overflow")
+	assert contains(error_of(attempt(() => { println(past_loop(900, big)) })) or "", "overflow")
+	assert past_loop(3, 2) == 3 + 7 + 5 + 9
+}

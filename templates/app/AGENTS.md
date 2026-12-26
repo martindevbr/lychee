@@ -1,0 +1,2 @@
+
+The parts: `shared.lych` has the types and the functions that the server offers; `server.lych` has them written, over the database; `page/page.lych` is the page for browsers and phones; `page/look.css`, if there, changes its look. `lychee spec app ui db` is what they need. `lychee dev server.lych` builds and runs all of it and builds again after each change; `lychee dev --wait server.lych` tells you the errors. Before changing `shared.lych`, read "Older apps" in `lychee spec app`: apps on phones stay older than the server.

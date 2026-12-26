@@ -55,6 +55,7 @@ fn prepare(cx lower.Cx, lowered []?ir.Func) back.Prog {
 	// The engine turns a division by a constant into a multiplication itself, and has the high
 	// half of a product, which WebAssembly does not.
 	o.divide = false
+	if o.objects { o.shapes = back.shapes(cx, !is_page(cx)) }
 	if is_page(cx) { opt.short(o) }
 	// This one is not for inlining: its callers get the code around the call (waits.lych).
 	var held ?ir.Func = none

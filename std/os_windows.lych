@@ -57,9 +57,14 @@ fn __os_guard(main bool) {
 	if !main { __os_slim() }
 }
 
+// How far the pages to guard reach below the first one. At a fault the system writes all registers onto the stack of
+// the thread, in one piece: 1 KB on old processors, 12 KB on those with AMX. Where that went beyond the guard, the
+// process ended without a word.
+const __OS_GUARDS = 16384
+
 // The room for a report is memory that the system takes for each thread at once, 68 KB of pages that are to guard.
 // Most threads only wait and never come near. So this gives back what lies below the first pages of the stack and
-// puts one page there to guard. When a call reaches it, the system makes the room for a report below it, as whenever
+// puts a few pages there to guard. When a call reaches them, the system makes the room for a report below, as whenever
 // a stack grows: how much that is, SetThreadStackGuarantee has told it.
 fn __os_slim() {
 	g := (__sp() & -4096) - 8192
@@ -67,8 +72,8 @@ fn __os_slim() {
 	info := __chunk(48)
 	__vquery(g, info, 48)
 	low := __ld(info + 8) + 4096
-	__virtual_free(low, g - low, 16384)
-	__vprotect(g, 4096, 260, __scratch() + 8)
+	__virtual_free(low, g - __OS_GUARDS - low, 16384)
+	__vprotect(g - __OS_GUARDS, __OS_GUARDS + 4096, 260, __scratch() + 8)
 	__set_stack_limit(g + 4096)
 }
 
@@ -82,10 +87,12 @@ fn __set_stack_limit(p int) { }
 // process would die. Called after __unwind, on the stack of the recover point, this does what
 // the C runtime's _resetstkoflw does: it gives back the pages below this frame
 // (MEM_DECOMMIT), keeps 64 KB committed under it for the calls made from here, makes the
-// page below those a guard page (PAGE_READWRITE | PAGE_GUARD) and moves StackLimit above
+// pages below those guard pages (PAGE_READWRITE | PAGE_GUARD) and moves StackLimit above
 // it, as if the stack had only ever grown to here. The next overflow then finds the room that
 // SetThreadStackGuarantee asked for, as the first one did.
 //
+fn __os_stack() { __touch_stack() }
+
 // Near the end of the stack the guard page comes closer, and not below the 48 KB that a report needs. A
 // first overflow is noticed 64 KB above the end, so whoever catches it has 16 KB at least; where a later
 // one is caught with less than that, the answer is false and nothing is done.
@@ -96,8 +103,8 @@ fn __os_restack() bool {
 	g := max(at - 65536, low + 49152)
 	if at - g < 8192 { return false }
 	// So near the end the system would not commit them again for a report, only for a guard page at its own place.
-	if g > low + 49152 { __virtual_free(low, g - low, 16384) }
-	__vprotect(g, 4096, 260, __scratch() + 8)
+	if g > low + 49152 { __virtual_free(low, g - __OS_GUARDS - low, 16384) }
+	__vprotect(g - __OS_GUARDS, __OS_GUARDS + 4096, 260, __scratch() + 8)
 	__set_stack_limit(g + 4096)
 	return true
 }
@@ -176,13 +183,14 @@ fn __os_dll_fault(record int, sp int, ctx int, search int) int {
 	advice := ""
 	if code == 3221225477 {
 		kind := __ld(record + 32)
-		what = "access to memory that does not exist, "
+		what = "memory that does not exist"
 		if kind == 1 && __in_image(__ld(record + 40)) {
-			what = "access to a constant of the program, "
+			what = "a constant of the program"
 			advice = "; a text literal cannot be written into: use make([]byte, n)"
 		}
-		if kind == 0 { what = what + "reading" } else if kind == 1 { what = what + "writing" } else { what = what + "running" }
-		what = "${what} at 0x${__hex_text(__ld(record + 40))}"
+		doing := "running"
+		if kind == 0 { doing = "reading" } else if kind == 1 { doing = "writing" }
+		what = "access to ${what}, ${doing} at 0x${__hex_text(__ld(record + 40))}"
 	}
 	name := make([]byte, 1024)
 	n := max(__mapped_name(-1, at, name, 1024), 0)
@@ -491,8 +499,6 @@ extern "kernel32.dll" "ReleaseSRWLockExclusive" fn __srw_unlock(p int)
 extern "kernel32.dll" "SleepConditionVariableSRW" fn __cv_sleep(cv int, lock int, ms int, flags int) i32
 extern "kernel32.dll" "WakeConditionVariable" fn __cv_wake(cv int)
 extern "kernel32.dll" "WakeAllConditionVariable" fn __cv_wake_all(cv int)
-extern "kernel32.dll" "GetActiveProcessorCount" fn __cpu_count(group int) i32
-extern "kernel32.dll" "GetProcessAffinityMask" fn __cpu_masks(process int, own int, all int) i32
 extern "kernel32.dll" "VirtualFree" fn __virtual_free(p int, size int, kind int) int
 
 // Starts a thread at __thread_entry with the record t. The stack is the size of the main
@@ -508,6 +514,16 @@ fn __os_join(t int) {
 	__wait_handle(__ld(t + 80), -1)
 	__close_handle(__ld(t + 80))
 }
+
+// Whether a thread that has ended may leave its system thread to the next one: not where DLLs may keep something for it.
+fn __os_keeps() bool { return !__calls_dlls() }
+
+// Whether this one is fit for that: not with much of its stack in memory.
+fn __os_rest(s int) bool { return __sp() - __stack_limit() < 262144 }
+fn __os_guard_berth(s int) { __os_guard(false) }
+
+// Waits on the condition of s, at +32, for ms at most; false when they are over.
+fn __os_doze(s int, lock int, ms int) bool { return __cv_sleep(s + 32, lock, ms, 0) != 0 }
 
 fn __os_ended(t int) bool { return __wait_handle(__ld(t + 80), 0) == 0 }
 
@@ -543,19 +559,6 @@ fn __os_wake(cv int) {
 
 fn __os_wake_all(cv int) {
 	__cv_wake_all(cv)
-}
-
-fn __os_cpus() int {
-	// Where somebody has held the program to some processors, those; the masks do not reach
-	// beyond 64, so without that the count of the system.
-	masks := [0, 0]
-	p := __buf(__addr(masks))
-	if __cpu_masks(-1, p, p + 8) != 0 && masks[0] != masks[1] {
-		n := 0
-		for i in 0..64 { n += (masks[0] >> i) & 1 }
-		return n
-	}
-	return __cpu_count(65535)
 }
 
 // Gives back pages that __os_pages returned.

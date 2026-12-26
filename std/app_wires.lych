@@ -1,0 +1,17 @@
+// Part of std/app: the way to std/app.js, which the loader of a page with std/app has.
+
+import "std/js"
+
+extern "lychee" "app" fn __js_app(kind ptr, p ptr, n ptr) i32
+
+// 1 opens the connection; 2 sends; 3 closes it;
+// 4 keeps `key \0 value` and gives a byte when it could; 5 gives what is kept; 6 forgets everything but what waits
+// (keys that begin with "later "); 7 loads the page again; 8 the same, once until 9; 10 forgets one key; 11 gives the
+// keys of what waits, in lines; 12 sets the language of the page; 13 gives the events of the
+// connection and of the browser to the function with the number in `text`.
+fn __app_js(kind int, text str) str {
+	flush()
+	return __js_answer(__js_app(kind, text, len(text)))
+}
+
+fn __app_in_page() bool { return true }

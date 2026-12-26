@@ -1,0 +1,251 @@
+// Which types can be the key of a map, and the functions of the library that are written for each form of a key.
+//
+// An int or a text is a key as it is (std/prelude_maps.lych). Any other key is taken apart into its words, those of the
+// structs in it too, and the map holds these words (std/prelude_keys.lych). Looking for one compares registers, so the
+// compiler writes that search anew for each form: "is" is a number and a text. compiler/check/keyed.lych puts calls of
+// these functions into the program.
+
+import "../syntax"
+import "../tree"
+
+const _KEY_WORDS = 16
+
+// Whether t is an int or a text, the keys that every map can have.
+fn key_simple(t int) bool { return t == tree.TY_INT || t == tree.TY_STR }
+
+// What a program is told to write for a type that cannot be a key.
+const KEY_FIX = "a key is an int, str, bool, byte, an enum without values, or a struct with fields of these types"
+
+// Why a value of type t cannot be a key, or "". `on` holds the structs around it.
+fn key_bad(c Ck, t int, on []int) str {
+	tt := c.tt
+	if t == tree.TY_INT || t == tree.TY_STR || t == tree.TY_BOOL || t == tree.TY_BYTE || t == tree.TY_ERR { return "" }
+	// Its fields are looked at when it has become a struct, in key_functions.
+	if tt.kind[t] == tree.TYK_GEN { return "" }
+	if !tree.tt_is_named(tt, t) || is_dyn(c, t) { return "a ${show(c, t)} cannot be the key of a map" }
+	n := tt.name[t]
+	// An unknown type, reported where it is written.
+	if !has_type(c, n) { return "" }
+	if i := c.enums[n] {
+		for k, tys in c.e_tys[i] {
+			if len(tys) > 0 { return "'${n}' cannot be the key of a map: its variant '${c.e_names[i][k]}' holds a value" }
+		}
+		return ""
+	}
+	if contains(on, t) { return "'${n}' cannot be the key of a map: it holds itself" }
+	i := c.structs[n]
+	if len(c.s_ftys[i]) == 0 { return "'${n}' cannot be the key of a map: it has no fields" }
+	for k, ft in c.s_ftys[i] {
+		inner := key_bad(c, ft, append(on[..], t))
+		if inner == "" { continue }
+		// What is wrong with a struct in it says which of its fields it is.
+		if tree.tt_is_named(tt, ft) { return "'${n}' cannot be the key of a map: in its field '${c.s_fields[i][k]}', ${inner}" }
+		return "'${n}' cannot be the key of a map: its field '${c.s_fields[i][k]}' is a ${show(c, ft)}"
+	}
+	if len(on) == 0 && len(key_words(c, t, "")) > _KEY_WORDS { return "'${n}' cannot be the key of a map: it has more than ${_KEY_WORDS} fields, with those of the structs in it" }
+	return ""
+}
+
+// Reports a type that cannot be a key. True for one that can.
+fn key_type_ok(c Ck, t int, pos int) bool {
+	why := key_bad(c, t, [])
+	if why == "" { return true }
+	fix := KEY_FIX
+	if t == tree.TY_FLOAT { fix = "use a whole number, such as `int(x * 1000)`, or the text `\"\${x}\"`" }
+	if tree.tt_is_list(c.tt, t) { fix = "use a struct with a field for each part, or a text: `join(xs, \",\")`" }
+	if tree.tt_is_list(c.tt, t) && c.tt.a[t] == tree.TY_BYTE { fix = "use the text of the bytes: `str(key)`" }
+	if tree.tt_is_opt(c.tt, t) { fix = "leave out the entries without a key, or give them one of their own, such as -1 or \"\"" }
+	error(c, pos, "E014", why, fix)
+	return false
+}
+
+// One word of a key: how it is read from the object at the address `k` in the source, and what it holds.
+struct KeyWord {
+	load str
+	ty int
+}
+
+// The words of a value of type t whose word in the source is `from`.
+fn key_words(c Ck, t int, from str) []KeyWord {
+	tt := c.tt
+	// An unknown type has been reported.
+	if !tree.tt_is_named(tt, t) || !has_type(c, tt.name[t]) { return [KeyWord{load: from, ty: t}] }
+	n := tt.name[t]
+	if has(c.enums, n) { return [KeyWord{load: "__ld(${from})", ty: tree.TY_INT}] }
+	out := []
+	for k, ft in c.s_ftys[c.structs[n]] { append(out, key_words(c, ft, "__ld(${from} + ${k * 8})")...) }
+	return out
+}
+
+// i for a word that is compared as it is, s for a text.
+fn key_form(c Ck, t int) str {
+	return join(map(key_words(c, t, ""), w => {
+		if w.ty == tree.TY_STR { return "s" }
+		return "i"
+	}), "")
+}
+
+// The kind of a map with such keys (std/prelude_keys.lych).
+fn key_kind(c Ck, t int) int {
+	form := key_form(c, t)
+	texts := 0
+	for k, x in form {
+		if x == 's' { texts = texts | 1 << k }
+	}
+	return 2 | len(form) << 8 | texts << 16
+}
+
+// ---- the functions ----
+
+const _FOUND = ["int", "float", "bool", "byte", "as_float"]
+
+// Writes the functions for the keys of every map type that has come up since the last call. True when there were any.
+fn key_functions(c Ck) bool {
+	tt := c.tt
+	before := len(c.pending)
+	c.redirect_pos = -1
+	while c.keyed < len(tt.kind) {
+		t := c.keyed
+		c.keyed += 1
+		if !tree.tt_is_map(tt, t) { continue }
+		k := tt.a[t]
+		if key_simple(k) || (tree.tt_is_named(tt, k) && !has_type(c, tt.name[k])) || tree.tt_has_var(tt, k) || tree.tt_has_err(tt, k) { continue }
+		// `K` in the signature of a generic function is no type of the program, also when the program has a struct K.
+		// One that uses that struct as a key where it cannot be one has been told so there.
+		if tree.tt_is_named(tt, k) && _type_param(c, tt.name[k]) && key_bad(c, k, []) != "" { continue }
+		if !key_type_ok(c, k, 0) || has(c.sigs, "__key_list_t${k}") { continue }
+		_key_for_form(c, key_form(c, k))
+		_key_for_type(c, k)
+	}
+	return len(c.pending) > before
+}
+
+// Whether something generic has a type parameter of this name.
+fn _type_param(c Ck, n str) bool {
+	for _, f in c.gfuncs { if contains(f.tparams, n) { return true } }
+	for _, x in c.gstructs { if contains(x.tparams, n) { return true } }
+	for _, e in c.genums { if contains(e.tparams, n) { return true } }
+	return false
+}
+
+fn _key_add(c Ck, name str, params []str, ptys []int, ret int, body str) {
+	c.sigs[name] = Sig{pnames: params, ptys: ptys, ret: ret, fallible: false, ext: false, tparams: []}
+	tys := map(ptys, t => written(show(c, t)))
+	heads := []
+	for k, p in params { append(heads, "${p} ${tys[k]}") }
+	json_add(c, name, "fn __gen(${join(heads, ", ")}) {\n${body}}\n", ret)
+}
+
+fn _key_ints(n int) []int { return make([]int, n, tree.TY_INT) }
+
+// The search, with what happens at the end of it.
+fn _key_search(form str, hit str, miss str) str {
+	n := len(form)
+	s := ["\ts := __ld(m + 80)\n\th := __ld(s + 256)\n"]
+	same := []
+	for k, x in form {
+		w := "a${k}"
+		if x == 's' {
+			w = "t${k}"
+			append(s, "\t${w} := __str_hash(a${k})\n")
+			append(same, "__map_keq(1, __ld(p + ${k * 8}), a${k})")
+		} else {
+			append(same, "__ld(p + ${k * 8}) == a${k}")
+		}
+		append(s, "\th = h + (${w} & 4294967295) * __ld(s + ${k * 16}) + ((${w} >> 32) & 4294967295) * __ld(s + ${k * 16 + 8})\n")
+	}
+	append(s, "\th = (h ^ ((h >> 32) & 4294967295)) * __KEY_MIX\n\tmask := __ld(m + 40) - 1\n\ti := (h >> __ld(m + 72)) & mask\n\twhile true {\n\t\te := __ld(__ld(m + 24) + i * 8)\n\t\tif e == 0 { ${miss} }\n")
+	append(s, "\t\tif (e ^ h) >> 32 == 0 {\n\t\t\tn := (e & 4294967295) * 8 - 8\n\t\t\tp := __ld(m + 8) + n * ${n}\n\t\t\tif ${join(same, " && ")} { ${hit} }\n\t\t}\n\t\ti = (i + 1) & mask\n\t}\n")
+	return join(s, "")
+}
+
+// The functions that get the words of a key.
+fn _key_for_form(c Ck, form str) {
+	if has(c.sigs, "__map_at_${form}") { return }
+	n := len(form)
+	words := []
+	for k in 0..n { append(words, "a${k}") }
+	args := join(words, ", ")
+	key := append(["m"], words...)
+	_key_add(c, "__map_at_${form}", key, _key_ints(n + 1), tree.TY_INT, _key_search(form, "return __ld(m + 16) + n", "return 0"))
+	store := []
+	for k, x in form {
+		if x == 's' { append(store, "\t__inc(a${k})\n") }
+		append(store, "\t__st(q + ${k * 8}, a${k})\n")
+	}
+	put := _key_search(form, "\n\t\t\t\t__key_change(m, __ld(m + 16) + n, v)\n\t\t\t\treturn\n\t\t\t", "break")
+	_key_add(c, "__map_put_${form}", append(key[..], "v"), _key_ints(n + 2), tree.TY_VOID, "${put}\tq := __key_room(m, h, v)\n${join(store, "")}")
+	_key_add(c, "__map_read_${form}", append(key[..], "where"), append(_key_ints(n + 1), tree.TY_STR), tree.TY_INT, "\treturn __key_got(m, __map_at_${form}(m, ${args}), where)\n")
+	// The value in a loop over the map: the key is most likely still entry `i`, which a map without holes shows.
+	if !contains(form, "s") {
+		same := []
+		for k in 0..n { append(same, "__ld(p + ${k * 8}) == a${k}") }
+		_key_add(c, "__map_near_${form}", append(key[..], "where", "i"), append(_key_ints(n + 1), tree.TY_STR, tree.TY_INT), tree.TY_INT, "\tif i < __ld(m) && __ld(m) == __ld(m + 64) {\n\t\tp := __ld(m + 8) + i * ${n * 8}\n\t\tif ${join(same, " && ")} { return __key_got(m, __ld(m + 16) + i * 8, where) }\n\t}\n\treturn __map_read_${form}(m, ${args}, where)\n")
+	}
+	_key_add(c, "__map_cut_${form}", key, _key_ints(n + 1), tree.TY_VOID, "\t__key_del(m, __map_at_${form}(m, ${args}))\n")
+	for f in _FOUND {
+		value := "__ld(p)"
+		ty := tree.TY_INT
+		if f == "float" { value = "__as_float(__ld(p))" }
+		if f == "bool" { value = "__ld(p) != 0" }
+		if f == "byte" { value = "byte(__ld(p))" }
+		if f == "as_float" { value = "float(__ld(p))" }
+		if f == "float" || f == "as_float" { ty = tree.TY_FLOAT }
+		if f == "bool" { ty = tree.TY_BOOL }
+		if f == "byte" { ty = tree.TY_BYTE }
+		_key_add(c, "__map_${f}_${form}", key, _key_ints(n + 1), tree.tt_opt(c.tt, ty), "\tp := __map_at_${form}(m, ${args})\n\tif p == 0 { return none }\n\treturn ${value}\n")
+	}
+}
+
+// The functions that get the key as an object, for one that the program has anyway, and those that make such objects.
+fn _key_for_type(c Ck, t int) {
+	tt := c.tt
+	form := key_form(c, t)
+	args := join(map(key_words(c, t, "k"), w => w.load), ", ")
+	int_ := tree.TY_INT
+	_key_add(c, "__map_at_t${t}", ["m", "k"], _key_ints(2), int_, "\treturn __map_at_${form}(m, ${args})\n")
+	_key_add(c, "__map_put_t${t}", ["m", "k", "v"], _key_ints(3), tree.TY_VOID, "\t__map_put_${form}(m, ${args}, v)\n")
+	_key_add(c, "__map_read_t${t}", ["m", "k", "where"], [int_, int_, tree.TY_STR], int_, "\treturn __map_read_${form}(m, ${args}, where)\n")
+	_key_add(c, "__map_cut_t${t}", ["m", "k"], _key_ints(2), tree.TY_VOID, "\t__map_cut_${form}(m, ${args})\n")
+	for f in _FOUND {
+		_key_add(c, "__map_${f}_t${t}", ["m", "k"], _key_ints(2), c.sigs["__map_${f}_${form}"].ret, "\treturn __map_${f}_${form}(m, ${args})\n")
+	}
+	_key_make(c, t)
+	_key_add(c, "__key_list_t${t}", ["of"], [int_], tree.tt_list(tt, t), "\tout := []\n\tm := __map_whole(of)\n\tfor k in 0..__ld(m) { append(out, __key_make_t${t}(__ld(m + 8) + k * ${len(form) * 8})) }\n\t__map_whole_end(of, m)\n\treturn out\n")
+}
+
+// The function that makes a value of type t from its words at p.
+fn _key_make(c Ck, t int) {
+	name := "__key_make_t${t}"
+	if has(c.sigs, name) { return }
+	tt := c.tt
+	body := "\treturn ${_key_value(c, t, "p")}\n"
+	if tree.tt_is_named(tt, t) {
+		n := tt.name[t]
+		if i := c.enums[n] {
+			s := []
+			for k, v in c.e_names[i] { append(s, "\tif __ld(p) == ${k} { return ${v} }\n") }
+			append(s, "\t__trap(\"internal: a key that is no variant\", \"\")\n\treturn ${c.e_names[i][0]}\n")
+			body = join(s, "")
+		} else {
+			i := c.structs[n]
+			at := 0
+			parts := []
+			for k, ft in c.s_ftys[i] {
+				if tree.tt_is_named(tt, ft) { _key_make(c, ft) }
+				append(parts, "${c.s_fields[i][k]}: ${_key_value(c, ft, "p + ${at}")}")
+				at += 8 * len(key_words(c, ft, ""))
+			}
+			body = "\treturn ${n}{${join(parts, ", ")}}\n"
+		}
+	}
+	_key_add(c, name, ["p"], [tree.TY_INT], t, body)
+}
+
+fn _key_value(c Ck, t int, at str) str {
+	if t == tree.TY_STR { return "__as_str(__ld(${at}))" }
+	if t == tree.TY_BOOL { return "__ld(${at}) != 0" }
+	if t == tree.TY_BYTE { return "byte(__ld(${at}))" }
+	if t == tree.TY_INT { return "__ld(${at})" }
+	return "__key_make_t${t}(${at})"
+}

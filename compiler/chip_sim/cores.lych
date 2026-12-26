@@ -1,0 +1,162 @@
+// The two processors of the simulated ESP32-S3. They share the memories and devices and run in turns whose lengths come
+// from a seed, so a fault that depends on the order comes again with the same seed. The registers of the one that waits
+// for its turn are in an XrCore; those of the other are in the machine, where all instructions find them.
+//
+// Until a program starts the second one nothing here runs, and one instruction is one step as before.
+
+struct XrCore {
+	x []int
+	pc int
+	sar int
+	epc1 int
+	epc6 int
+	epc3 int
+	inside bool
+	cause int
+	vaddr int
+	vecbase int
+	watch []int
+	ctrl []int
+	other map[int]int
+	// waits in waiti
+	asleep bool
+	// when its own timer comes, in ticks since the first start, or -1
+	alarm int
+}
+
+// Special registers: the number that `s32c1i` compares with, and those that the program may not change unseen.
+const XR_SCOMPARE = 12
+const XR_PS = 230
+const XR_ENABLE = 228
+const XR_ALARM = 240
+// What the inner lock of std/os_chip_s3_threads.lych has in it while a processor holds it: 75, and 76 for the second one.
+const XR_INNER = 75
+
+fn core_new() XrCore {
+	return XrCore{x: make([]int, 16, 0xDEADBEEF), watch: [0, 0], ctrl: [0, 0], other: {}, alarm: -1}
+}
+
+fn core_swap(r XrMachine) {
+	m := r.m
+	c := r.away
+	r.away = XrCore{x: m.x, pc: m.pc, sar: r.sar, epc1: r.epc1, epc6: r.epc6, epc3: r.epc3, inside: r.inside, cause: r.cause, vaddr: r.vaddr, vecbase: r.vecbase, watch: r.watch, ctrl: r.ctrl, other: r.other, asleep: r.asleep, alarm: r.alarm}
+	m.x = c.x
+	m.pc = c.pc
+	r.sar = c.sar
+	r.epc1 = c.epc1
+	r.epc6 = c.epc6
+	r.epc3 = c.epc3
+	r.inside = c.inside
+	r.cause = c.cause
+	r.vaddr = c.vaddr
+	r.vecbase = c.vecbase
+	r.watch = c.watch
+	r.ctrl = c.ctrl
+	r.other = c.other
+	r.asleep = c.asleep
+	r.alarm = c.alarm
+	r.core = 1 - r.core
+}
+
+// The time goes on as if both ran at once: two steps of two processors take as long as one of one.
+fn core_pace(r XrMachine) {
+	n := 1
+	if r.both && !r.asleep && !r.away.asleep { n = 2 }
+	set_rate(r.m, r.rate * n)
+}
+
+// A turn is over. Most are short; some are long, so that one processor gets far ahead of the other.
+fn core_turn(r XrMachine) {
+	r.seed = (r.seed * 1103515245 + 12345) & 0x7FFFFFFF
+	n := r.seed >> 8
+	long := 40
+	if n & 15 == 0 { long = 3000 }
+	r.turn = r.m.count + 1 + (n >> 4) % long
+	core_swap(r)
+	core_pace(r)
+}
+
+fn core_start(r XrMachine) {
+	r.both = true
+	r.away = core_new()
+	r.away.pc = r.m.devices[0x600C0004] or 0
+	r.away.alarm = -1
+	r.turn = r.m.count
+	if r.m.next < 0 { r.m.next = 0 }
+	core_pace(r)
+}
+
+// What a processor is asked for at level 1: its timer (6) and the other processor (0).
+fn core_asked(r XrMachine) int {
+	m := r.m
+	bits := 0
+	if r.alarm >= 0 && time_now(m) >= r.alarm { bits = 1 << 6 }
+	// 0x600C2000 has the map of the first one, 0x600C2800 that of the second
+	map_at := 0x600C213C + r.core * 0x804
+	if (m.devices[0x600C0030 + 4 * r.core] or 0) & 1 == 1 && (m.devices[map_at] or 16) == 0 { bits = bits | 1 }
+	return bits & (r.other[XR_ENABLE] or 0)
+}
+
+// Goes to the exceptions with cause 4 when an interrupt of level 1 may come now.
+fn core_interrupted(r XrMachine) bool {
+	if core_asked(r) == 0 { return false }
+	r.asleep = false
+	ps := r.other[XR_PS] or 0
+	// The code for the edges of pins has level 3.
+	if ps & 31 != 0 || r.inside { return false }
+	xr_exception(r, 4, r.vaddr)
+	core_pace(r)
+	return true
+}
+
+fn core_wrong(r XrMachine, what str) {
+	if r.m.broken == "" { r.m.broken = "processor ${r.core} at ${r.m.pc}: ${what}" }
+	r.m.stopped = true
+}
+
+// s32c1i: writes d when the memory has what SCOMPARE1 has, and gives back what was there. The rules of the locks are
+// looked at here: the inner one is taken with interrupts of level 1 off, and nothing is locked under it.
+fn core_swap_word(r XrMachine, i XdInst) {
+	m := r.m
+	addr := (m.x[i.a] + i.imm) & 0xFFFFFFFF
+	k := (addr - XR_RAM) >> 2
+	if addr & 3 != 0 || k < 0 || k >= len(m.ram) {
+		xr_exception(r, 29, addr)
+		return
+	}
+	was := m.ram[k]
+	put := m.x[i.d]
+	if put != 0 && r.inner == addr && was == XR_INNER + r.core { core_wrong(r, "takes the inner lock that it has already") }
+	if was == (r.other[XR_SCOMPARE] or 0) {
+		if put == XR_INNER + r.core {
+			if (r.other[XR_PS] or 0) & 31 == 0 { core_wrong(r, "takes the inner lock while the change of threads may come") }
+			r.inner = addr
+			r.holder = r.core
+		} else if r.inner != 0 && r.holder == r.core && was == 0 {
+			core_wrong(r, "takes another lock under the inner one")
+		}
+		m.ram[k] = put
+	}
+	m.x[i.d] = was
+	m.pc += i.size
+}
+
+// A new level for interrupts, or waiting for them, with the inner lock held would let the change of threads in.
+fn core_level(r XrMachine, ps int) {
+	if r.inner != 0 && r.holder == r.core && ps & 31 == 0 { core_wrong(r, "lets the change of threads in while it has the inner lock") }
+	r.other[XR_PS] = ps
+	// What waited comes now.
+	if r.both { r.m.next = 0 }
+}
+
+// The stacks of threads are in pages below the last whole one, so what is between that and the end belongs to the report
+// of a trap. Each processor has 1024 bytes for the change of threads, the second one behind the first.
+fn core_stack(r XrMachine, addr int) {
+	m := r.m
+	sp := m.x[1]
+	if m.heap_end != 0 && sp >= m.heap_end & -4096 { rm_stack(m, sp, addr) }
+	if r.inner != 0 && sp >= r.inner && sp < r.inner + 128 + 1024 * r.core { core_wrong(r, "the change of threads needs more than its stack") }
+}
+
+// Each processor counts its own cycles, and the second one started later.
+fn core_cycles(r XrMachine) int { return time_now(r.m) * r.rate + r.core * 0x9ABCDEF1 }

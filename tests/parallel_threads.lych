@@ -36,7 +36,10 @@ fn up_to(n int) []int {
 // Long enough that a loop of some hundred turns gets helpers.
 fn slow(i int) int {
 	x := i
-	for k in 0..5000 { x = (x * 1103515 + k) % 1000003 }
+	steps := 5000
+	// A chip would take minutes.
+	if os_name() == "chip" { steps = 100 }
+	for k in 0..steps { x = (x * 1103515 + k) % 1000003 }
 	return x
 }
 

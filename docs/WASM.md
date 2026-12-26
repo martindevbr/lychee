@@ -21,7 +21,7 @@ Results, output, exit codes, integer overflow, bounds checks, reference counts a
 - **No other programs, no sockets.** `run`, `exec`, `start`, `http_serve`, `http_get` and what builds on them are compile errors that name the place: `app.lych:4:7 E051 'run' needs other programs, which a program for WebAssembly does not have | fix: ...`.
 - **[Threads](#threads)** work, at a higher price for each message. When every thread waits for another one, the program stops and says so.
 - **Files** go through the directories that the host gives. In node those are the current directory, and `/`, or on Windows the drives of the current directory, the temporary directory, the home directory and the arguments. A relative path cannot leave the current directory with `..`. In a page there are no files, unless the page gives some (option `wasi`, as the playground does): opening one fails like a missing file. `db_open` locks a file only against the same program. `chmod` always fails, and `full_path` only takes the `.` and `..` out of a path. `copy_dir` fails at a link. `last_error()` has the words and numbers of Linux.
-- **The stack is smaller.** A native program recurses some 500,000 calls deep, one in node about 10,000 (`node --stack-size=3900 app.js`, which `lychee run` uses, gives four times that). A page has what the browser gives. Going over it reads the same, `stack overflow in f`, but `__try`, the recover point of `http_serve`, does not catch it.
+- **The stack is smaller.** A native program recurses some 500,000 calls deep, one in node about 10,000 (`node --stack-size=3900 app.js`, which `lychee run` uses, gives four times that). A page has what the browser gives. Going over it reads the same, `stack overflow in f`, but `__try`, the recover point of `http_serve`, does not catch it. A page with a loader of its own must not call the module again after that `RangeError`: it may have ended the program in the middle of a change of its memory.
 - `exe_path()` is empty, `stopping()` is always false, `cpus()` is 1. `sleep` in a page blocks the page; use a timer.
 - The trace of an error needs the loader. Another WASI host prints the message and the line, not the calls.
 - `LYCHEE_OVF=log` has no effect.
@@ -95,7 +95,7 @@ Bytes of the module, with function names and the table for traces, against the W
 | `docs/bench/hello.lych` | 349 | 297 | 1,024 |
 | `docs/bench/trees.lych` | 10,348 | 5,126 | 22,016 |
 | `docs/bench/words.lych` | 26,251 | 11,620 | 36,352 |
-| the compiler of the playground, with the library as text | 4,219,145 | 1,298,854 | not built |
+| the compiler of the playground, with the library as text | 4,795,054 | 1,298,854 | not built |
 
 Time of the whole process in ms, before version 0.15, best of 9 runs taken in turns (2 for the interpreter) on a laptop that was not idle (Windows 11, node 24). Starting node takes 46 of them:
 

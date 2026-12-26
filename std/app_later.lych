@@ -1,0 +1,229 @@
+// Part of std/app: changes that wait for a connection. app_later writes a change on the device and sends it when it can.
+//
+// Each has the page that made it and its number there, and the server writes that number in the transaction that does
+// the change: so one that is sent again is done once, also after the server was started anew. One goes at a time, and the
+// next when the answer to it is there. So the order stays, and a number that the server knows says that all before it
+// are over. Another page of the same browser may send them as well, since the second time does nothing.
+
+import "std/ui"
+import "std/app"
+import "std/app_page"
+import "std/wire"
+
+struct __AppLater {
+	page str
+	no int
+	// its place among all that wait on this device: no clock, which may be set back
+	place int
+	// false when the device had no room for it
+	kept bool
+	// what it is, for the user
+	what str
+	f int
+	args str
+	// the types that the arguments are written in: the page may be another version when they are sent
+	shape str
+	// why the server does not want it; "" while it waits
+	why str
+	made int
+}
+
+// The same function with the same arguments within this many milliseconds is a second tap.
+const __APP_TAP = 700
+// How long after a change was saved the page takes the data of the server as they are.
+const __APP_SETTLE = 1500
+
+// Does a change now, or when there is a connection again: the user can go on, also when the page is closed meanwhile.
+// `what` names it for him while it waits, and when the server refuses it later. For functions whose change still makes
+// sense then. app_ahead shows it at once.
+//	app_later("Add ${text}", () => shop.add(text)?)
+fn app_later(what str, f fn() !) {
+	p := __app()
+	p.said = ""
+	__app_note(p.link, f) catch e {
+		app_say(e)
+		return
+	}
+	if p.me.id == 0 || p.old { return }
+	x := __AppLater{page: p.client, no: 1, what: what, f: p.link.f, args: p.link.args, shape: p.shape, made: time_ms(), place: __app_later_place(p)}
+	for o in p.later {
+		if o.page == x.page && o.f == x.f && o.args == x.args && o.why == "" && abs(x.made - o.made) < __APP_TAP { return }
+	}
+	// Before the first one: whether the storage is the one of before is known from here on.
+	__app_later_look(p)
+	x.no = p.changes + 1
+	x.kept = true
+	if __app_later_keep(p, x) == "" {
+		if !p.online {
+			app_say(__app_word(p.words.no_room, "This device has no room to keep the change: nothing was changed."))
+			return
+		}
+		x.kept = false
+		app_say(__app_word(p.words.little_room, "This device has no room to keep changes: stay connected until they are sent."))
+	}
+	p.changes = x.no
+	append(p.later, x)
+	__app_ahead_one(p, x)
+	__app_later_send(p)
+}
+
+// What the changes of app_later do to the state of the page, as far as the page can tell, until the server has answered:
+// at once, and again after each answer of the server and each start of the page for as long as they wait. Before app_show.
+//	app_ahead[Shop](now => { now.tick = (id, done) => set(s, id, done) })
+fn app_ahead[T](changes fn(T)) {
+	// A function that the program leaves as it is only notes that it was called.
+	link := AppLink{}
+	mine := __app_make[T](link)
+	changes(mine)
+	__app().ahead = (f, args) => {
+		link.asked = false
+		c := __WireCall{args: __WireIn{data: args}, out: [], say: m => { }, room: wait => 0, left: {}}
+		__wire_run[T](f, __wire_table[T](mine)[f].f, c) catch e {
+			if !link.asked { app_say(e) }
+		}
+	}
+}
+
+fn __app_ahead_one(p __AppPage, x __AppLater) {
+	f := p.ahead or return
+	// From a page with other types, whose change may not fit any more.
+	if x.shape != p.shape { x = __app_later_turn(x, p.shape) catch e { return } }
+	f(x.f, x.args)
+}
+
+// The last answers of the server again, and on them what still waits.
+fn __app_replay(p __AppPage) {
+	if p.ahead == none { return }
+	for l in p.lives {
+		if a := l.last { __app_play(p.link, l.play, a) catch e { app_say(e) } }
+	}
+	for x in p.later {
+		if x.why == "" { __app_ahead_one(p, x) }
+	}
+}
+
+fn __app_later_key(p __AppPage, x __AppLater) str { return "later ${p.mark} ${1000000000000 + x.place} ${x.page} ${x.no}" }
+
+// One more than the last one that waits, in any page of this browser and in this one.
+fn __app_later_place(p __AppPage) int {
+	last := 0
+	for k in lines(__app_js(11, "")) {
+		w := split(k, " ")
+		if len(w) == 5 { last = max(last, (parse_int(w[2]) or 0) - 1000000000000) }
+	}
+	for x in p.later { last = max(last, x.place) }
+	return last + 1
+}
+
+fn __app_later_keep(p __AppPage, x __AppLater) str { return __app_js(4, "${__app_later_key(p, x)}\0${wire_encode(x)}") }
+
+fn __app_later_drop(p __AppPage, x __AppLater) {
+	__app_js(10, __app_later_key(p, x))
+	p.later = filter(p.later, o => o.page != x.page || o.no != x.no)
+}
+
+// Reads what waits for this user, from this page and from those before it.
+fn __app_later_load(p __AppPage) {
+	__app_later_look(p)
+	names := filter(lines(__app_js(11, "")), k => starts_with(k, "later ${p.mark} "))
+	sort_strs(names)
+	for k in names {
+		x := wire_decode[__AppLater](__app_js(5, k)) or continue
+		if !any(p.later, o => o.page == x.page && o.no == x.no) { append(p.later, x) }
+	}
+}
+
+fn __app_unsent(p __AppPage) bool { return any(p.later, x => x.why == "") }
+
+fn __app_refused(p __AppPage) ?__AppLater {
+	for x in p.later {
+		if x.why != "" { return x }
+	}
+	return none
+}
+
+// Sends the first one that waits, unless one is under way.
+fn __app_later_send(p __AppPage) {
+	if !p.online || p.sent { return }
+	__app_later_look(p)
+	for x in p.later {
+		if x.why != "" { continue }
+		theirs := __app_word(p.theirs, p.shape)
+		f := x.f
+		args := x.args
+		if x.shape != theirs {
+			turned := __app_later_turn(x, theirs) catch e {
+				__app_later_refuse(p, x, __app_word(p.words.old_change, "This was changed with an older version of the app. Please do it again."))
+				continue
+			}
+			f = turned.f
+			args = turned.args
+		}
+		m := __wire_head(__APP_LATER, x.no)
+		__wire_put_str(m, x.page)
+		__wire_put_size(m, f)
+		push(m, args)
+		p.sent = true
+		__app_js(2, __as_str(m))
+		return
+	}
+	__app_go_on(p)
+}
+
+// The function and the arguments as the server has them now.
+fn __app_later_turn(x __AppLater, theirs str) !__AppLater {
+	plan := __wire_compare(x.shape, theirs)?
+	if plan.at[x.f] < 0 { fail "gone" }
+	return __AppLater{f: plan.at[x.f], args: __wire_turn_args(plan, x.f, x.args)?}
+}
+
+// What another page of this browser has done with the changes that this one has too. When somebody has deleted the data
+// of the browser they are written again: then "here" is gone, or another page has made a new one. A sign-out leaves it.
+// The server does none of them twice.
+fn __app_later_look(p __AppPage) {
+	here := __app_js(5, "here")
+	lost := here == "" || here != p.store
+	if here == "" {
+		here = "${p.client} ${time_ms()}"
+		__app_js(4, "here\0${here}")
+	}
+	p.store = here
+	again := false
+	for x in p.later {
+		if !x.kept { continue }
+		text := __app_js(5, __app_later_key(p, x))
+		if text != "" {
+			if x.why == "" { x.why = (wire_decode[__AppLater](text) or x).why }
+		} else if lost {
+			again = true
+			x.kept = __app_later_keep(p, x) != ""
+			if !x.kept { app_say(__app_word(p.words.little_room, "This device has no room to keep changes: stay connected until they are sent.")) }
+		} else if x.why == "" { p.later = filter(p.later, o => o.page != x.page || o.no != x.no) }
+	}
+	if again && p.said == "" { app_say(__app_word(p.words.cleared, "The data of this app were deleted on this device. What still waits is kept again.")) }
+}
+
+fn __app_later_refuse(p __AppPage, x __AppLater, why str) {
+	x.why = why
+	__app_later_keep(p, x)
+}
+
+// The answer to the one that is under way.
+fn __app_later_got(p __AppPage, no int, refused bool, r __WireIn) ! {
+	p.sent = false
+	for x in p.later {
+		if x.why != "" { continue }
+		if x.no != no { fail "app: an answer to another change" }
+		if refused {
+			__app_later_refuse(p, x, __wire_get_str(r)?)
+			__app_replay(p)
+		} else {
+			__app_later_look(p)
+			if x.why == "" { __app_later_drop(p, x) }
+			// The new data follow at once, unless the change made no difference to them.
+			after(__APP_SETTLE, () => __app_replay(p))
+		}
+		break
+	}
+	__app_later_send(p)
+}

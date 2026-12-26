@@ -68,6 +68,10 @@ fn deep_sleep_pin(pin int, high bool, ms int) {
 fn light_sleep(ms int) {
 	if ms < 1 { __trap("light_sleep takes at least 1 millisecond", "std/chip") }
 	__sleep_fits(ms)
+	if __has_threads() {
+		__thr_main("light_sleep")
+		__thr_alone()
+	}
 	dog := __reg_get(__DOG + 0x48)
 	watchdog(0)
 	took := __slow_took()
@@ -99,6 +103,7 @@ fn light_sleep(ms int) {
 	__board_crystal_off(clock)
 	__reg_set(__AWAKE, options)
 	__dog_back(dog)
+	if __has_threads() { __thr_both() }
 }
 
 // The watchdog goes on as it was set. The bits of __board_dog cannot all be read back.
@@ -166,6 +171,7 @@ fn __sleep_go(ticks int, by int) {
 
 fn __sleep_deep(ms int, pin bool) {
 	__sleep_fits(ms)
+	if __has_threads() { __thr_alone() }
 	dog := __reg_get(__DOG + 0x48)
 	watchdog(0)
 	ticks := 0

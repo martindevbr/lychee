@@ -59,6 +59,7 @@ fn ckt_check_noting(path str, clean map[str]bool, kept map[str]load.Parse) str {
 	for place in ["examples/chip/", "examples/start/chip.lych", "docs/trials/sessions/programs/embedded-", "tests/tools/board/devices.lych"] {
 		if starts_with(path, place) { mode += load.CHIP }
 	}
+	if starts_with(path, "tests/tools/chip_threads_") { mode += load.CHIP + load.S3 }
 	r := load.load_kept(path, mode, "std", kept)
 	if len(r.diags) > 0 { return ckt_text(r) }
 	r.prog.errors_only = load.errors_only(r.prog, mode)
@@ -100,6 +101,7 @@ test "the standard library inside the compiler is the one of std/" {
 		if n == "os_wasm_threads.js" { text = load.wasm_threads() }
 		if n == "ui.js" { text = load.wasm_page() }
 		if n == "ui_load.js" { text = load.wasm_page_loader() }
+		if n == "app.js" { text = load.wasm_app() }
 		if n == "ui_trace.js" { text = load.wasm_page_trace() }
 		if !ends_with(n, ".js") { text = load.std_source(n[..len(n) - 5]) }
 		assert text == read_file("std/${n}")?

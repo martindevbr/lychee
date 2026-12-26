@@ -438,7 +438,9 @@ fn _flow_call(a Apart, name str, args []tree.TE, e tree.TE) Flow {
 		_store(a, vs[0], vs[2])
 		return _none()
 	}
-	if name == "__par_run" {
+	// The error that ends the loop.
+	if name == "__par_left" { return _none() }
+	if name == "__par_run" || name == "__par_search" {
 		// A loop in a turn: its own turns are looked at by themselves, and here as a call.
 		match args[1].k {
 			TeClosure(n, _, _) { return _flow_call(a, n, [args[0], args[1]], e) }

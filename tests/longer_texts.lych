@@ -1,0 +1,279 @@
+// `out += x` on texts (compiler/lower/onto.lych, __onto in std/prelude_lists.lych): the longer text takes the memory
+// of the old one, and whoever else has the old one keeps it as it was.
+
+struct Page {
+	text str
+	parts []str
+	named map[str]str
+	inner ?Page
+}
+
+fn page(s str) Page { return Page{text: s, parts: [s, s], named: {"a": s}} }
+// A text that the compiler does not know, in a block of its own.
+fn text(n int) str { return "text ${n} " + repeat("ab", n) }
+
+test "who holds the old text keeps it" {
+	for n in [0, 1, 3, 11, 12, 40, 300, 5000] {
+		out := text(n)
+		was := text(n)
+		held := out
+		p := page(out)
+		out += "!"
+		more := out
+		out += "?${n}"
+		assert held == was && p.text == was && more == was + "!" && out == "${was}!?${n}"
+		p.text += "x"
+		p.parts[1] += "y"
+		p.named["a"] += "z"
+		assert held == was && p.parts[0] == was
+		assert p.text == was + "x" && p.parts[1] == was + "y" && p.named["a"] == was + "z"
+		all := [out]
+		out = out + "1" + "2"
+		append(all, out)
+		out = "${out}34"
+		assert all == ["${was}!?${n}", "${was}!?${n}12"] && out == "${was}!?${n}1234"
+	}
+}
+
+test "a text behind itself" {
+	out := "0123456789"
+	for _ in 0..12 { out += out }
+	assert len(out) == 40960
+	for i in 0..len(out) { assert out[i] == 48 + i % 10 }
+	s := text(9)
+	was := text(9)
+	s += "ab" + s + "c${len(s)}" + s
+	assert s == "${was}ab${was}c${len(was)}${was}"
+	p := page(text(20))
+	p.text += p.text
+	assert p.text == text(20) + text(20)
+	p.text += p.text[5..] + p.text[..3]
+	assert p.text == text(20) + text(20) + (text(20) + text(20))[5..] + "tex"
+}
+
+test "the loop reads the text that it makes longer" {
+	out := ""
+	numbers := make([]str, 0)
+	for i in 0..3000 {
+		append(numbers, str(i))
+		if len(out) > 0 && !ends_with(out, ",") { out += "," }
+		out += str(i)
+		if i % 100 == 0 { assert out[len(out) - len(str(i))..] == str(i) }
+	}
+	assert out == join(numbers, ",")
+}
+
+test "pieces of the text stay" {
+	out := repeat("0123456789", 60)
+	end := out[100..]
+	mid := out[20..30]
+	out += "abc"
+	assert end == repeat("0123456789", 50) && mid == "0123456789"
+	end += "x"
+	assert end == repeat("0123456789", 50) + "x" && out == repeat("0123456789", 60) + "abc"
+}
+
+// Changes the text of the page while the statement that reads it is under way.
+fn meddle(p Page, k int) str {
+	p.text = "other"
+	p.parts[0] += "+"
+	p.named["a"] += "-"
+	return "<${k}>"
+}
+
+test "the parts change the place" {
+	p := page(text(30))
+	p.text += meddle(p, 1)
+	assert p.text == text(30) + "<1>" && p.parts[0] == text(30) + "+" && p.named["a"] == text(30) + "-"
+	p.parts[0] += meddle(p, 2)
+	assert p.parts[0] == text(30) + "+<2>" && p.text == "other"
+	p.named["a"] += meddle(p, 3)
+	assert p.named["a"] == text(30) + "--<3>"
+	p.named["b"] = (p.named["b"] or "") + meddle(p, 4)
+	p.named["b"] = (p.named["b"] or "") + "5"
+	assert p.named["b"] == "<4>5"
+}
+
+struct Tree {
+	n int
+	left ?Tree
+	right ?Tree
+}
+
+fn tree(n int, deep int) Tree {
+	if deep == 0 { return Tree{n: n} }
+	return Tree{n: n, left: tree(n * 2, deep - 1), right: tree(n * 2 + 1, deep - 1)}
+}
+
+fn show(of ?Tree, out str) str {
+	t := of or return out
+	out += "(${t.n}"
+	out = show(t.left, out)
+	out = show(t.right, out)
+	return out + ")"
+}
+
+fn show_plain(of ?Tree) str {
+	t := of or return ""
+	return join(["(${t.n}", show_plain(t.left), show_plain(t.right), ")"], "")
+}
+
+fn twice(out str, s str) str {
+	if s == "" { return out }
+	return out + s + s
+}
+
+test "a function that gets the text and gives the longer one" {
+	t := tree(1, 8)
+	assert show(t, "") == show_plain(t)
+	first := text(12)
+	kept := show(t, first)
+	assert first == text(12) && kept == first + show_plain(t)
+	out := text(3)
+	was := out
+	for i in 0..50 { out = twice(out, pick_text(i)) }
+	assert was == text(3) && starts_with(out, was) && len(out) == len(was) + 66
+	out = twice(out, out)
+	assert len(out) == 3 * (len(was) + 66)
+}
+
+fn pick_text(i int) str {
+	if i % 3 == 0 { return "" }
+	return chr(65 + i % 26)
+}
+
+fn risky(k int) !str {
+	if k == 3 { fail "three" }
+	return "${k}"
+}
+
+fn until_three(p Page) !str {
+	out := text(15)
+	for k in 0..5 {
+		p.text += "a" + risky(k)?
+		out += "b" + risky(k)?
+	}
+	return out
+}
+
+test "an error in a part leaves the text as it was" {
+	before := live_objects()
+	for _ in 0..20 {
+		p := page(text(15))
+		said := until_three(p) catch e { e }
+		assert said == "three" && p.text == text(15) + "a0a1a2"
+	}
+	assert live_objects() == before
+}
+
+fn gather(c chan str, back chan str) {
+	out := ""
+	for s in c { out += s }
+	send(back, out)
+}
+
+test "threads and channels" {
+	c := make(chan str)
+	back := make(chan str)
+	t := spawn(gather, c, back)
+	mine := ""
+	for i in 0..500 {
+		mine += "${i},"
+		send(c, "${i},")
+		if i % 50 == 0 { send(c, mine[len(mine)..]) }
+	}
+	close(c)
+	assert recv(back)? == mine
+	wait(t)
+	parts := make([]str, 8)
+	parallel for i in 0..8 {
+		s := mine
+		for k in 0..200 { s += str(k % 10) }
+		parts[i] = s
+	}
+	for s in parts { assert s == mine + repeat("0123456789", 20) }
+}
+
+test "a long text grows where it is" {
+	out := ""
+	line := repeat("0123456789abcdef", 64)
+	for i in 0..3000 { out += line }
+	held := out
+	out += "end"
+	assert len(held) == 3072000 && ends_with(held, "f") && len(out) == 3072003 && ends_with(out, "fend")
+	for i in 0..3000 { assert out[i * 1024] == 48 && out[i * 1024 + 1023] == 102 }
+}
+
+fn grow(out str, n int) str {
+	if n == 0 { return out }
+	out += "${n}"
+	return grow(out, n - 1)
+}
+test "a function that takes over, as a value too" {
+	before := live_objects()
+	f := grow
+	for k in 0..50 {
+		s := "text ${k} long enough"
+		w := s
+		s = grow(s, 3)
+		s = f(s, 2)
+		s = f(s, 2)
+		assert s == w + "3212121" && w == "text ${k} long enough"
+	}
+	assert live_objects() == before
+}
+
+fn no(s str) !str {
+	if len(s) > 3 { fail "no" }
+	return s
+}
+fn last(k int) str {
+	s := "text ${k} long enough"
+	s += "1"
+	return s + (no(s) catch e {
+		s = "other ${k} text, longer"
+		s[..5]
+	}) + s
+}
+test "a part that gives the variable another text" {
+	before := live_objects()
+	for k in 0..5 {
+		s := "text ${k} long enough"
+		s += "0"
+		s += (no(s) catch e {
+			s = "other ${k} text, longer"
+			s += "!"
+			s[..5]
+		}) + s
+		assert s == "text ${k} long enough0other" + "other ${k} text, longer!"
+		assert last(k) == "text ${k} long enough1other" + "other ${k} text, longer"
+	}
+	assert live_objects() == before
+}
+
+fn tagged(out str, n int) !str {
+	out += "${n}"
+	if n == 2 { fail "two" }
+	return out + ";"
+}
+fn twice_tagged(k int) !str {
+	s := "text ${k} long enough"
+	s = tagged(s, 1)?
+	s = tagged(s, k)?
+	return s
+}
+fn keeps(k int) str {
+	s := "text ${k} long enough"
+	s = tagged(s, k) catch e { s + "!" }
+	s = tagged(s, k) or s
+	return s
+}
+test "a call that can fail" {
+	before := live_objects()
+	for k in 0..5 {
+		r := twice_tagged(k) catch e { e }
+		if k == 2 { assert r == "two" } else { assert r == "text ${k} long enough1;${k};" }
+		if k == 2 { assert keeps(k) == "text 2 long enough!" } else { assert keeps(k) == "text ${k} long enough${k};${k};" }
+	}
+	assert live_objects() == before
+}

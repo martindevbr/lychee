@@ -1,0 +1,595 @@
+// Part of std/app: the side of the page. It signs in, keeps the connection, and asks the server.
+//
+// A function of the server gives its answer at once as far as the program can see, and a page cannot wait. So what
+// is given to app_live and its like runs twice: the first time the function of the server only notes what is asked,
+// and fails; when the answer has come it runs again, and there the function gives that answer.
+
+import "std/ui"
+import "std/app"
+import "std/wire"
+
+// Milliseconds: between two looks at the connection; without a word from the server until it is asked, and until it
+// counts as gone; how long a call waits for another connection.
+const __APP_LOOK = 5000
+const __APP_QUIET = 25000
+const __APP_GONE = 35000
+const __APP_WAIT = 20000
+
+// What the functions of the server write into and read from.
+struct AppLink {
+	// the function that was asked last, its arguments, and whether there was one
+	f int
+	args str
+	asked bool
+	// the answer for the next one
+	given ?str
+	plan ?__WirePlan
+}
+
+struct __AppAsk { link AppLink  f int  args []byte }
+
+struct __AppCall {
+	f int
+	args str
+	// more than one when the same call was made again while it was under way
+	plays []fn() !
+	sent bool
+	since int
+}
+
+struct __AppLive {
+	play fn() !
+	f int
+	args str
+	asked bool
+	// the number of the question: an answer to the one before it may still be on its way
+	no int
+	// the last answer, for app_ahead
+	last ?str
+}
+
+struct __AppPage {
+	link AppLink
+	shape str
+	me AppUser
+	// the text that only this account has
+	mark str
+	csrf str
+	// the types of the server when they are others than here, and until when what is kept may be shown
+	theirs str
+	until int
+	client str
+	online bool
+	// the first try is not over
+	starting bool
+	// nobody has signed in
+	out bool
+	// the types do not fit
+	old bool
+	joining bool
+	changing bool
+	busy bool
+	wrong str
+	said str
+	next int
+	got int
+	calls map[int]__AppCall
+	lives []__AppLive
+	// Changes that wait (std/app_later): those of this user on this device, how many this page made, whether one is under way, and whether the
+	// live questions wait for them too.
+	later []__AppLater
+	changes int
+	sent bool
+	behind bool
+	// what the storage of the browser had under "here" when this page last looked: see __app_later_look
+	store str
+	// Does a change of the program in the state of this page (app_ahead).
+	ahead ?fn(int, str)
+	// somebody else has changes here
+	others bool
+	words AppWords
+	// how long until the next try, the timer for it, and the request or timer that a try has under way
+	pause int
+	again int
+	trying int
+	limit int
+	heard int
+	asked bool
+}
+
+global __app_state ?__AppPage
+
+global __app_say_in ?AppWords
+
+fn __cleanup_app_page() {
+	__app_state = none
+	__app_say_in = none
+}
+
+fn __app() __AppPage {
+	if p := __app_state { return p }
+	__trap("app_open comes first: shop := app_open[Shop]()", "std/app")
+	return __AppPage{link: AppLink{}}
+}
+
+// ---- for programs ----
+
+// The functions of the server. They are called inside of app_live, app_do, app_then and app_ask.
+fn app_open[T]() T {
+	link := AppLink{}
+	p := __AppPage{link: link, shape: __app_shape[T](), client: hex_encode(random_bytes(16)), starting: true, next: 1, pause: 500, words: __app_say_in or AppWords{}}
+	__app_state = p
+	// A test in a native program looks at the views alone.
+	if __app_in_page() {
+		ears := __ui_call(text => {
+			__app_heard(p, text)
+			return ""
+		})
+		__app_js(13, "${ears}")
+		__app_recall(p)
+		__app_try(p)
+		every(__APP_LOOK, () => __app_look(p))
+	}
+	return __app_make[T](link)
+}
+
+// Asks with f, which calls one function of the server, and gives the answer to got: now, and again each time when
+// the database of the server has changed and the answer with it. When f asks for something else than before, because
+// the state has changed, that is asked for from then on. Without a network got gets the last answer.
+//	app_live(() => shop.items(), items => { s.items = items })
+fn app_live[R](f fn() !R, got fn(R)) {
+	p := __app()
+	append(p.lives, __AppLive{play: fn() ! { got(f()?) }, f: -1})
+}
+
+// Calls one function of the server that gives nothing: `app_do(() => shop.add(name))`. An error is shown to the user.
+fn app_do(f fn() !) { __app_call(f) }
+
+// The same, and then runs done.
+fn app_then(f fn() !, done fn()) {
+	__app_call(fn() ! {
+		f()?
+		done()
+	})
+}
+
+// Calls one function of the server and gives what it returns to got, once.
+fn app_ask[R](f fn() !R, got fn(R)) { __app_call(fn() ! { got(f()?) }) }
+
+// The words of the program for what std/app says, before app_open: see AppWords.
+fn app_words(w AppWords) {
+	__app_say_in = w
+	if w.lang != "" && __app_in_page() { __app_js(12, w.lang) }
+}
+
+// Who has signed in; id 0 for nobody.
+fn app_user() AppUser { return __app().me }
+
+// Shows a text for some seconds, as an error of app_do is shown.
+fn app_say(text str) {
+	p := __app()
+	p.said = text
+	after(8000, () => { if p.said == text { p.said = "" } })
+}
+
+// Ends the session of this device, here and on the server, and forgets what was kept here.
+fn app_sign_out() {
+	p := __app()
+	if p.starting {
+		after(200, () => app_sign_out())
+		return
+	}
+	if !p.online {
+		app_say(__app_word(p.words.no_sign_out, "No connection: you are still signed in."))
+		return
+	}
+	if __app_unsent(p) {
+		app_say(__app_word(p.words.unsent, "Some changes are not sent yet. Try again in a moment."))
+		return
+	}
+	request_with(Ask{method: "POST", url: "/app/logout", headers: {"X-CSRF-Token": p.csrf}}, r => {
+		if r.ok { __app_leave() } else { app_say(__app_why(p, r)) }
+	})
+}
+
+// Asks for the old and the new password. The other sessions of the user end with the old one.
+fn app_change_password() { __app().changing = true }
+
+// Shows the view in the element with the id `app` under a head with the title and the user, and the form for
+// signing in while nobody has.
+fn app_show(title str, view fn() Html) {
+	p := __app()
+	mount("#app", () => {
+		__app_ask_live(p)
+		return __app_frame(p, title, view)
+	})
+}
+
+// ---- asking ----
+
+fn __app_ask_new(link AppLink, f int) __AppAsk { return __AppAsk{link: link, f: f} }
+
+// What a function of the server does in the page.
+fn __app_request(c __AppAsk) !__WireIn {
+	k := c.link
+	if a := k.given {
+		k.given = none
+		return __WireIn{data: a}
+	}
+	if k.asked { fail "app: one call at a time; make the second one when the first has its answer" }
+	k.f = c.f
+	k.args = __as_str(c.args)
+	k.asked = true
+	fail "app: call the functions of the server inside of app_live, app_do, app_then or app_ask"
+}
+
+// Runs what the program gave for the first time: whether it asks for something. Why not is in the error.
+fn __app_note(link AppLink, play fn() !) ! {
+	link.given = none
+	link.asked = false
+	play() catch e {
+		if !link.asked { fail e }
+		return
+	}
+	if !link.asked { fail "app: this function did not call one of the server" }
+}
+
+// Runs it with the answer of the server.
+fn __app_play(link AppLink, play fn() !, answer str) ! {
+	link.asked = false
+	link.given = answer
+	play()?
+}
+
+// The rest of r, the result of function f, in the types of this side.
+fn __app_result(link AppLink, f int, r __WireIn) !str {
+	if p := link.plan { return __wire_turn_out(p, f, -1, r)? }
+	return r.data[r.at..]
+}
+
+fn __app_send(p __AppPage, kind int, id int, more int, f int, args str) ! {
+	m := __wire_head(kind, id)
+	__wire_put_size(m, more)
+	if x := p.link.plan {
+		if x.at[f] < 0 { fail "Update the app to use this." }
+		__wire_put_size(m, x.at[f])
+		push(m, __wire_turn_args(x, f, args)?)
+	} else {
+		__wire_put_size(m, f)
+		push(m, args)
+	}
+	__app_js(2, __as_str(m))
+}
+
+fn __app_call(play fn() !) {
+	p := __app()
+	p.said = ""
+	__app_note(p.link, play) catch e {
+		app_say(e)
+		return
+	}
+	// A second tap on a button is the same call: it waits for the same answer.
+	for id, c in p.calls {
+		if c.f == p.link.f && c.args == p.link.args {
+			append(c.plays, play)
+			return
+		}
+	}
+	if !p.online && !p.starting {
+		app_say(__app_unchanged(p))
+		return
+	}
+	id := p.next
+	p.next += 1
+	p.calls[id] = __AppCall{f: p.link.f, args: p.link.args, plays: [play], since: time_ms()}
+	// What waits was done before this.
+	if p.online && !__app_unsent(p) { __app_send_call(p, id) }
+}
+
+fn __app_send_call(p __AppPage, id int) {
+	c := p.calls[id]
+	// One that went over the last connection may have been done: the server looks, or says that it does not know.
+	kind := __APP_CALL
+	if c.sent { kind = __APP_AGAIN }
+	c.sent = true
+	__app_send(p, kind, id, p.got, c.f, c.args) catch e { __app_failed(p, id, e) }
+}
+
+fn __app_failed(p __AppPage, id int, why str) {
+	delete(p.calls, id)
+	app_say(why)
+}
+
+fn __app_broke(p __AppPage) str { return __app_word(p.words.broke, "The connection broke. Look whether this was saved before you do it again.") }
+
+fn __app_unchanged(p __AppPage) str { return __app_word(p.words.unchanged, "No connection: nothing was changed.") }
+
+// The calls whose answer nobody can tell any more.
+fn __app_lost(p __AppPage) {
+	for id in keys(p.calls) {
+		why := __app_unchanged(p)
+		if p.calls[id].sent { why = __app_broke(p) }
+		__app_failed(p, id, why)
+	}
+}
+
+// Looks at what the live ones ask for, before each drawing of the page. What is new goes to the server; until its
+// answer comes, the last one that was kept is shown.
+fn __app_ask_live(p __AppPage) {
+	if p.me.id == 0 || p.old { return }
+	for id, l in p.lives {
+		__app_note(p.link, l.play) catch e { continue }
+		if l.asked && l.f == p.link.f && l.args == p.link.args { continue }
+		l.asked = true
+		l.no += 1
+		l.f = p.link.f
+		l.args = p.link.args
+		l.last = none
+		old := __app_js(5, __app_key(p, l))
+		if old != "" {
+			__app_live_got(p, l, __WireIn{data: old}) catch e { app_say(e) }
+		}
+		if p.online && !p.behind { __app_send_live(p, id) }
+	}
+}
+
+fn __app_send_live(p __AppPage, id int) {
+	l := p.lives[id]
+	if l.asked { __app_send(p, __APP_LIVE, id, l.no, l.f, l.args) catch e { app_say(e) } }
+}
+
+// With the user, since an old page of somebody else may still be open in this browser.
+fn __app_key(p __AppPage, l __AppLive) str { return "${p.mark} ${l.f} ${hex_encode(bytes(l.args))}" }
+
+fn __app_live_got(p __AppPage, l __AppLive, r __WireIn) ! {
+	answer := __app_result(p.link, l.f, r)?
+	if p.ahead != none {
+		l.last = answer
+		if __app_unsent(p) {
+			__app_replay(p)
+			return
+		}
+	}
+	__app_play(p.link, l.play, answer)?
+}
+
+// ---- what is kept on the device ----
+
+// The user and the types of the server, without which the answers cannot be read.
+struct __AppMe { mine int  id int  mark str  name str  until int  theirs str }
+
+fn __app_recall(p __AppPage) {
+	text := __app_js(5, "me")
+	if text == "" { return }
+	me := wire_decode[__AppMe](text) or __AppMe{}
+	if me.mine != __wire_hash(p.shape) || me.until < unix_time() {
+		__app_js(6, "")
+		return
+	}
+	if me.theirs != "" {
+		p.link.plan = __wire_compare(p.shape, me.theirs) catch e {
+			__app_js(6, "")
+			return
+		}
+	}
+	p.theirs = me.theirs
+	p.until = me.until
+	p.me = AppUser{id: me.id, name: me.name}
+	p.mark = me.mark
+	__app_later_load(p)
+}
+
+fn __app_keep(p __AppPage) {
+	__app_js(4, "me\0${wire_encode(__AppMe{mine: __wire_hash(p.shape), id: p.me.id, mark: p.mark, name: p.me.name, until: p.until, theirs: p.theirs})}")
+}
+
+// Nobody is signed in here any more: nothing of the last one stays, in the page neither.
+fn __app_leave() {
+	__app_later_look(__app())
+	__app_js(6, "")
+	__app_js(7, "")
+}
+
+// ---- the connection ----
+
+// Asks who this is, and connects.
+fn __app_try(p __AppPage) {
+	stop(p.again)
+	stop(p.limit)
+	stop(p.trying)
+	__app_js(3, "")
+	p.limit = after(10000, () => __app_offline(p))
+	p.trying = request("GET", "/app/me", "", r => {
+		if r.ok { __app_met(p, r.body) } else { __app_offline(p) }
+	})
+}
+
+// The answer of the server to who this is: the token for its forms, the number and the name of the user.
+fn __app_met(p __AppPage, body str) {
+	w := split(body, "\n")
+	if len(w) != 4 {
+		__app_offline(p)
+		return
+	}
+	p.csrf = w[0]
+	id := parse_int(w[1]) or 0
+	if p.me.id != 0 && p.mark != w[2] {
+		__app_leave()
+		return
+	}
+	if id == 0 {
+		stop(p.limit)
+		p.starting = false
+		p.out = true
+		p.others = __app_js(11, "") != ""
+		// Somebody may have signed in in another page of this browser since the question.
+		__app_other(p)
+		return
+	}
+	p.me = AppUser{id: id, name: w[3]}
+	p.mark = w[2]
+	__app_later_load(p)
+	p.out = false
+	__app_js(1, "")
+}
+
+fn __app_heard(p __AppPage, text str) {
+	kind := int(text[0])
+	if kind == 4 {
+		if !p.online && !p.out && !p.starting {
+			// The first try may still be too early: the next ones follow soon.
+			p.pause = 500
+			__app_try(p)
+		}
+		return
+	}
+	if kind == 5 {
+		__app_other(p)
+		return
+	}
+	p.heard = time_ms()
+	p.asked = false
+	if kind == 1 {
+		hello := bytes(__APP_HELLO)
+		__wire_put_word(hello, __wire_hash(p.shape))
+		__wire_put_str(hello, p.client)
+		__app_js(2, __as_str(hello))
+	} else if kind == 2 {
+		__app_message(p, text[1..]) catch e {
+			// It does not speak as this side does.
+			p.old = true
+		}
+	} else if text[1..] == str(__APP_OLD) {
+		__app_too_old(p)
+	} else {
+		__app_offline(p)
+	}
+}
+
+// Another page of this browser may have another user now: this one has to know too.
+fn __app_other(p __AppPage) {
+	me := wire_decode[__AppMe](__app_js(5, "me")) or return
+	if (p.me.id != 0 || p.out) && me.id != 0 && me.mark != p.mark {
+		__app_later_look(p)
+		__app_js(7, "")
+	}
+}
+
+fn __app_too_old(p __AppPage) {
+	p.old = true
+	p.online = false
+	stop(p.limit)
+	__app_later_look(p)
+	__app_js(6, "")
+	// A page may be older only because it was open for long.
+	__app_js(8, "")
+}
+
+fn __app_offline(p __AppPage) {
+	if p.online { p.pause = 250 }
+	p.online = false
+	p.sent = false
+	p.starting = false
+	stop(p.limit)
+	stop(p.trying)
+	stop(p.again)
+	__app_js(3, "")
+	// Not all at the same moment when the server comes back.
+	p.again = after(p.pause + random(p.pause), () => __app_try(p))
+	p.pause = min(p.pause * 2, 10000)
+}
+
+fn __app_look(p __AppPage) {
+	now := time_ms()
+	if p.online {
+		if now - p.heard > __APP_GONE { __app_offline(p) } else if now - p.heard > __APP_QUIET || (len(p.calls) > 0 && !p.asked) {
+			p.asked = true
+			__app_js(2, __as_str(__wire_head(__APP_PING, 0)))
+		}
+	}
+	if len(p.later) > 0 { __app_later_look(p) }
+	for id in keys(p.calls) {
+		if !p.online && now - p.calls[id].since > __APP_WAIT { __app_lost(p) }
+	}
+}
+
+fn __app_welcome(p __AppPage, m str) ! {
+	r := __WireIn{data: m, at: 3}
+	if !starts_with(m, __APP_HELLO) { fail "app: another version" }
+	__wire_get_word(r)?
+	theirs := __wire_get_str(r)?
+	until := __wire_get_int(r)?
+	mark := __wire_get_str(r)?
+	__wire_done(r)?
+	if mark != p.mark {
+		// Somebody else has signed in between the two questions: nothing of this one goes to him.
+		__app_leave()
+		return
+	}
+	if theirs == "" { p.link.plan = none } else {
+		p.link.plan = __wire_compare(p.shape, theirs) catch e {
+			__app_too_old(p)
+			return
+		}
+	}
+	if theirs != p.theirs { __app_js(6, "") }
+	p.theirs = theirs
+	p.until = until
+	__app_keep(p)
+	__app_js(9, "")
+	stop(p.limit)
+	p.online = true
+	p.starting = false
+	p.pause = 500
+	// First what waits, then the rest: nobody sees the state of before his own changes again.
+	p.behind = true
+	__app_later_send(p)
+}
+
+// Nothing waits any more.
+fn __app_go_on(p __AppPage) {
+	for id, c in p.calls {
+		if !c.sent || p.behind { __app_send_call(p, id) }
+	}
+	if p.behind {
+		for id, _ in p.lives { __app_send_live(p, id) }
+	}
+	p.behind = false
+}
+
+fn __app_message(p __AppPage, m str) ! {
+	if !p.online {
+		if !p.old { __app_welcome(p, m)? }
+		return
+	}
+	r := __WireIn{data: m, at: 1}
+	kind := int(m[0])
+	id := __wire_get_size(r)?
+	if kind == __APP_NOW || kind == __APP_NOT_NOW {
+		if id >= len(p.lives) { return }
+		l := p.lives[id]
+		if __wire_get_size(r)? != l.no { return }
+		if kind == __APP_NOT_NOW {
+			app_say(__wire_get_str(r)?)
+			return
+		}
+		__app_js(4, "${__app_key(p, l)}\0${m[r.at..]}")
+		__app_live_got(p, l, r)?
+		return
+	}
+	if kind == __APP_SAVED || kind == __APP_REFUSED {
+		__app_later_got(p, id, kind == __APP_REFUSED, r)?
+		return
+	}
+	c := p.calls[id] or return
+	delete(p.calls, id)
+	p.got = max(p.got, id)
+	if kind == __APP_FAILED {
+		app_say(__wire_get_str(r)?)
+	} else if kind == __APP_MAYBE {
+		app_say(__app_broke(p))
+	} else if kind == __APP_DONE {
+		answer := __app_result(p.link, c.f, r)?
+		for play in c.plays { __app_play(p.link, play, answer) catch e { app_say(e) } }
+	}
+}

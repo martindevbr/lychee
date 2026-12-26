@@ -234,6 +234,12 @@ fn load_x(a native.Asm, x int, base int, idx int, scale int, disp int) {
 	xm_rm(a, 0, 0x0F10, x, base, idx, scale, disp)
 }
 
+// An operation on one float, whose second operand is in memory.
+fn sse_rm(a native.Asm, op int, x int, base int, idx int, scale int, disp int) {
+	xm_b(a, 0xF2)
+	xm_rm(a, 0, 0x0F00 | op, x, base, idx, scale, disp)
+}
+
 // movsd [base + idx * scale + disp], xmm
 fn store_x(a native.Asm, x int, base int, idx int, scale int, disp int) {
 	xm_b(a, 0xF2)

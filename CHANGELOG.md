@@ -2,6 +2,38 @@
 
 Each release on GitHub takes its notes from the section of its version here. Before tagging `vX.Y.Z`, rename "Unreleased" to `X.Y.Z` and set the same version in `VERSION`.
 
+## Unreleased
+
+New:
+
+- `std/app`: server, page and Android app in one project, with typed calls, accounts, live data and changes that wait for a connection (`app_later`). examples/shopping is a household list in 2,100 tokens, examples/expenses has the money of a group in 1,570.
+- `http_body[T](req)?` reads JSON or a form into a struct, `http_query[T](req)?` the query; what does not fit answers 400 with the name of the field. `fail http_error(404, "...")` answers that status from any function below the handler.
+- On Linux, https, `wss://` and std/net also reach servers that speak only TLS 1.2 (ECDHE with AES-GCM or ChaCha20-Poly1305), and P-384 key exchange works. An incomplete certificate chain names the missing certificate and its address.
+- A key of a map may be a struct of plain fields, an enum without values, a bool or a byte: `seen[Cell{x: 1, y: 2}] = true`.
+- ESP32-S3: `spawn`, channels, `select` and `wait` use both cores. Tried in the simulator only.
+- Libraries in Lychee (`build --lib`) also for Linux on ARM64.
+- `break` and `return x` work in `parallel for`: the first turn that ends the loop counts, on any number of processors.
+
+Faster:
+
+- `out += text` in a loop takes time in proportion to the text, not to its square; also for fields, elements, keys and functions that get and return the text.
+- `spawn` and `wait` take about a microsecond when a thread has just ended, instead of 85: the next one takes over its system thread.
+- Small structs, optionals and enums that stay in their function live in registers: code with small vectors is up to 5 times as fast.
+- Float code with many constants keeps what it computes in float registers.
+- A struct of numbers that replaces another in a field or a list uses its memory when nothing else holds it.
+
+Repaired:
+
+- Windows on newer processors (with AMX): a thread that did something forbidden, or whose DLL did, could end the program without a word, also inside `attempt`. In 0.46.0 only. A thread that waits takes about 50 KB for it instead of 35.
+- `parallel for` over a list went over too few elements where a variable of the program was called `len`.
+- A function that got a list of constants, changed it and also read the length of one of its texts kept the changes for its next call; in `parallel for` two threads could change the same list. Since 0.30.0.
+- Linux: a program begun with `start()` in a thread is no longer killed when that thread ends.
+- `xs[...] += v` and `m[...] += v` run a call inside a struct, a built text or a list in the place once, not twice.
+- A `parallel for` that ends with an error no longer leaves that error's text in memory.
+- Linux: when several threads wait for one program, or one kills it, each `wait_proc` gives its exit code.
+- After `attempt` caught a stack overflow, a text that was being made longer could end in wrong bytes.
+- The editor showed an enum of another file with a number of the compiler behind its name.
+
 ## 0.46.0
 
 New:

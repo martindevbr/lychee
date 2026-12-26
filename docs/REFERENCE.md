@@ -31,7 +31,7 @@ r = http_post(url, "application/json", json_encode(NewIssue{title: "Crash", labe
 | int, byte, float | number; floats are written with the fewest digits that read back exactly, NaN and infinities as null |
 | bool, str | true/false, string with escapes; `\u` escapes and surrogate pairs are read. A raw line end or tab in a text, any other escape and a number such as `01` are no JSON and refused |
 | `[]T` | array (`[]byte` too) |
-| `map[str]V`, `map[int]V` | object; int keys are written as decimal text |
+| `map[str]V`, `map[int]V` | object; int keys are written as decimal text; a map with other keys is an error: write a list of structs with the key in a field |
 | `?T` | null when none; reading accepts null or a missing key |
 | struct | object with the fields in order; keys match field names exactly |
 | enum | `"Variant"`, `{"Variant": value}`, `{"Variant": [a, b]}` |
@@ -162,9 +162,21 @@ fn main() ! {
 
 Data in memory that handlers share lives in a thread of its own, which they ask through a channel. Closing the channel after `http_serve` ends the loop of that thread, and `main` waits for it with `wait(t)`.
 
+### Requests as structs
+
+```
+struct Note { title str  stars int  done ?bool }
+struct Search { word str  page ?int }
+
+n := http_body[Note](req)?          // JSON, or a form by its content type
+q := http_query[Search](req)?       // ?word=x&page=2
+```
+
+What does not fit answers 400 and names the field: `{"error": "field \"stars\": expected int, found string"}`. JSON follows the rules of `json_decode` (a field that may be missing is a `?T`), forms and queries those of `form_decode` (what is left out is zero). `web_form[T](c)` of std/web answers the same way and takes JSON too. In a server made with `http_accept` they fail with that text, and the answer is yours.
+
 ### An error in a request handler
 
-A handler may fail: an error that leaves it, through `?` or `fail`, answers `500 internal server error` and writes `http_serve: GET /report: the message` to stderr. The visitor never sees the message, because it may name files or data. What the visitor should read is an answer: `return web_text(c, 404, "no such report")`. A function that cannot fail may be written without the `!`.
+A handler may fail: an error that leaves it, through `?` or `fail`, answers `500 internal server error` and writes `http_serve: GET /report: the message` to stderr. The visitor never sees the message, because it may name files or data. What the visitor should read is an answer, `return web_text(c, 404, "no such report")`, or an error with its status, from any function below the handler: `fail http_error(404, "no such report")` answers 404 with `{"error": "no such report"}`, or with the plain text when a browser opens a page. Caught, it is its text; an error made from it, `fail "reading: ${e}"`, is an ordinary one. A function that cannot fail may be written without the `!`.
 
 A runtime error inside a handler of `http_serve` (index, division, overflow, missing key, assert, stack overflow) answers `500 Internal Server Error`, writes the request, the error and the trace to stderr, and the worker goes on with the next request:
 
@@ -236,7 +248,7 @@ struct RunResult { code int, out str, err str, timed_out bool }
 run(["git", "log", name]) !RunResult      runs a program with these arguments and waits for it
 run("git log | sort") !RunResult          gives a line to the shell and waits for it
 run_input(cmd, input str) !RunResult      either form, with input on its standard input
-start(cmd) !int                           either form, without waiting; returns a process number
+start(cmd) !int                           either form, without waiting; returns a process number, for any thread; it ends with this program
 wait_proc(p int) int                      waits for a started process; its exit code
 kill(p int)                               ends it and the processes it started
 exe_path() str                            path of this program's executable
@@ -527,7 +539,7 @@ cpus() int               number of processors the program may use
 - The process ends when `main` returns, even if other threads are still running. Their unflushed output is lost; `wait` for them first.
 - `wait` takes each number once. Waiting for a number that `spawn` did not return in this thread stops the program.
 - In `lychee test`, objects that a thread never freed are added to the `leaked:` count.
-- A thread costs a system thread and its own heap (about 200 KB together on Windows and less on Linux; given back when the thread ends). Start a few per processor, not one per item: split the work into slices and use a channel of jobs.
+- A thread costs a system thread and its own heap (about 200 KB together on Windows and less on Linux; given back when the thread ends). To start one takes about 0.1 ms, or a microsecond or two when another has just ended, whose system thread it gets. (Not in programs that call DLLs or C libraries, in libraries, under `profile`, `--record` and `replay`, and not in WebAssembly or on chips: there each one is new.) Start a few per processor, not one per item: split the work into slices and use a channel of jobs.
 
 ### Errors that the program survives
 
@@ -643,7 +655,7 @@ It goes over a range or a list: `parallel for i in lo..hi`, `parallel for x in x
 - **What turns may put together:** `+=`, `-=`, `*=`, `x = min(x, v)`, `x = max(x, v)`, `ok = ok && v`, `ok = ok || v`, for an int, a float or a bool from outside. No turn can read that variable; it is there after the loop.
 - Everything else is a compile error that names the value: assigning to another variable from outside, changing a list, a map or a struct that comes from outside, also in a function that the turn calls; printing, channels, threads, databases, writing files, random numbers. Collect at `out[i]`, and do the rest in a plain loop after it.
 - A turn may call functions by name, and give them function literals. A function value that comes from a variable or a field cannot be followed, and is refused. So is `attempt` inside a turn: put it around the loop, which passes a runtime error on.
-- `continue` ends a turn. `break` and `return` cannot leave the loop. `?` and `fail` can: the loop ends with the error of the first turn, in their order, that fails, and so does a runtime error, with its usual report. All turns before that one are done then; of those after it, some are.
+- `continue` ends a turn. `break`, `return x`, `?` and `fail` end the loop, and so does a runtime error, with its usual report. **The first turn that does, in their order, counts**, also when a later one was quicker: all turns before it are done in full, sums hold those and what that turn added before it, and errors and values of later turns are dropped. So `parallel for i, x in xs { if fits(x) { return i } }` finds the first that fits, as a plain `for` does. Turns after it may have run, and those that run already are waited for. A loop with `break` or `return` may not write to `out[i]`, and `return` cannot leave two parallel loops at once.
 - **The result does not depend on the machine.** Turns are cut into at most 512 blocks by their number alone, and a sum of floats is added up inside the blocks, then block by block. So it can differ in the last digits from the sum of a plain `for`, but is the same with 1 or 64 processors.
 - Short loops stay on one thread: the loop measures its turns. A loop inside a turn runs on the thread of the turn. So do all of them in WebAssembly and on microcontrollers, with the same results.
 - When the list that a loop writes to is also read under another name, which only shows while the program runs, the loop runs on one thread, in order.
@@ -694,7 +706,7 @@ The compiler removes an overflow check where it can prove the result fits (see [
 
 `json_encode` writes floats with the same shortest digits (in JavaScript's layout: `1e21`, `3` for 3.0) and `json_decode` reads them with the same correct rounding.
 
-A float is not a map key. `==` on floats is exact: compare with a tolerance where rounding matters.
+A float is not a map key, and neither is a struct with one in it. `==` on floats is exact: compare with a tolerance where rounding matters.
 
 `random(n)` gives each int from 0 to n-1 with the same probability (0 for n <= 0), from xorshift64* started differently in each run and in each thread; `random_seed(s)` makes the sequence repeat; `random_float()` is in [0, 1). None of it is for secrets: use `random_bytes` of std/crypto.
 
@@ -859,7 +871,7 @@ test "total" {
 | `str` | immutable byte string (UTF-8 text) | `"text"`, may span lines |
 | `[]T` | growable list | `[1, 2, 3]`, `[]`, `make([]T, n)` |
 | `?T` | optional | `none` or a plain `T` value. For int, float, byte and bool the value is a small object of its own, so a long list of `?int` takes more memory than one of int |
-| `map[K]V` | hash map, K is `str` or `int`, keeps insertion order | `{"a": 1}`, `make(map[str]int)` |
+| `map[K]V` | hash map, K is `str`, `int` or a [struct of plain fields](#structs-and-enums-as-keys), keeps insertion order | `{"a": 1}`, `make(map[str]int)` |
 | `chan T` | channel between threads, carries copies of `T` values | `make(chan T)` |
 | `Name` | struct, names start uppercase | `Name{field: value, ...}`; fields left out are zero, empty or `none`, an enum, a function or a channel must be given, and a struct that has one |
 | `Name` | enum: one of several variants | `Red`, `Circle(1.5)` |
@@ -953,6 +965,35 @@ delete(m, "a")
 for k, v in m { }              // insertion order; keys only: for k in m { }
 ks := keys(m)                  // []K
 ```
+
+### Structs and enums as keys
+
+```lychee
+struct Cell {
+	x int
+	y int
+}
+
+fn main() {
+	seen := {Cell{x: 0, y: 0}: 1}
+	seen[Cell{x: 2, y: 1}] = 5
+	seen[Cell{x: 2, y: 1}] += 1
+	c := Cell{x: 2, y: 1}
+	println(seen[c] or 0)          // 6
+	c.x += 1
+	println(has(seen, c))          // false: the map has a copy of the key
+	for k, v in seen { println("${k.x} ${k.y} ${v}") }
+}
+```
+
+- A key is an `int`, `str`, `bool`, `byte`, an enum without values, or a struct with fields of these types, also in structs inside of it, 16 in all at most. Anything else is an error (E014) that says which field it is: a float, a list, a map, an optional.
+- Two keys are the same when their contents are, as with `==`.
+- The map keeps the contents of the key, not the struct. Changing the struct afterwards does not move the entry, and what `for k in m` and `keys(m)` give are copies too.
+- `m[Cell{x: 2, y: 1}]` makes no object: the numbers go to the search as they are. Counting into 99,300 cells took 15 ns a step, 83 ns with the text `"${x},${y}"` as the key, and 5 ns with one `int`.
+- `sort_by(ks, k => [k.x, k.y])` puts the keys in order.
+- `json_encode`, `json_decode` and std/wire refuse such a map: names in JSON are texts.
+
+[examples/map_keys.lych](../examples/map_keys.lych) has a flood fill, a memo of two numbers and a count of pairs of words.
 
 ### An empty list or map without its type
 
@@ -1322,7 +1363,7 @@ fruit_free(s);
 
 - **What is given:** every public function of that file. There is no word for it in the language: a name with `_` in front stays inside already, and so does all that the file imports. `main` and tests are left out. For a program whose public functions are not for others, write a file with those that are, which imports it.
 - **Types:** `int` (`int64_t`), `float` (`double`), `bool`, `str` and `?str` (`char *`, UTF-8 with a zero at the end; NULL is `none`), `[]byte`, `[]int` and `[]float` (an address and a length), structs whose fields are `int`, `float`, `bool`, `str` or `?str` (a struct of C with the same name, by its address), and lists of those structs. Others are an error (E014), and so are generic functions; pass them as JSON. A function cannot have a name that C uses (E015).
-- **Lists of numbers go in without a copy:** the function works in the memory of the caller, who sees what it changes there, so a function can fill or change an array that it is given. After an `append` that needs room the list is the function's own, and changes no longer show. A thread that it starts gets a copy, as always. Memory that cannot be written is fine as long as the function only reads. Two arrays may overlap; a `parallel for` in that call then runs on one thread.
+- **Lists of numbers go in without a copy:** the function works in the memory of the caller, who sees what it changes there, so a function can fill or change an array that it is given. After an `append` that needs room the list is the function's own, and changes no longer show. A thread that it starts gets a copy, as always. Memory that cannot be written is fine as long as the function only reads. Two arrays may overlap: each step then reads what the steps before it wrote, also in loops that use vectors, and a `parallel for` in that call runs on one thread.
 - **In Python** an `array.array` or NumPy array of 64-bit numbers without gaps goes in like that. Anything else, a list or an array of `float32`, is copied, and changes do not come back. Results are `array.array`, which `numpy.asarray` takes without a copy. A struct becomes a dataclass.
 - **Who frees:** what goes in stays with the caller, and the library copies all but lists of numbers. What comes out as an address belongs to the caller, who gives it back with `fruit_free`, on any thread, a list of structs with its texts at once. The Python module does that itself.
 - **Errors:** after `fail`, a failed check, an overflow or a stack that is full, the function returns 0, NULL, false or not a number, and `fruit_error()` has the text, until the next call on that thread. It is NULL when the call went well, so ask it wherever 0 is a result too. The host goes on. `exit` is such an error as well. Only memory that runs out ends the process. As with [`attempt`](#errors-that-the-program-survives), what a function held when a check failed is not freed before the thread ends; after `fail` it is.
@@ -1500,12 +1541,12 @@ lychee doc file.lych [name...]        public names of a file with the comments a
 lychee add path@version     download a package and pin it in lychee.mod and lychee.lock
 lychee get                  download the packages lychee.lock pins
 lychee lsp                  language server for editors (LSP on stdin and stdout); setup in editors/README.md
-lychee new site mysite      start a project from a template: site, api, cli or worker
+lychee new site mysite      start a project from a template: app, site, api, cli or worker
 lychee version              print the version
 lychee upgrade              replace this lychee with the latest release
 ```
 
-`lychee new` writes `main.lych` (a working program with tests), `AGENTS.md` (how a coding agent should work on it, in about 150 tokens), `CLAUDE.md` (which points to `AGENTS.md`), `.mcp.json` (which offers `lychee mcp` to a client that reads it) and `.gitignore` into a new or empty directory. The templates: `site` is a page with a form stored in std/db and rendered with std/template; `api` is a JSON API over std/db; `cli` reads arguments and files; `worker` is a pool of threads fed by channels.
+`lychee new` writes `main.lych` (a working program with tests), `AGENTS.md` (how a coding agent should work on it, in about 150 tokens), `CLAUDE.md` (which points to `AGENTS.md`), `.mcp.json` (which offers `lychee mcp` to a client that reads it) and `.gitignore` into a new or empty directory. The templates: `app` is server, page and Android app in one ([std/app](modules/app.md)), in `shared.lych`, `server.lych` and `page/page.lych` in place of `main.lych`; `site` is a page with a form stored in std/db and rendered with std/template; `api` is a JSON API over std/db; `cli` reads arguments and files; `worker` is a pool of threads fed by channels.
 
 `lychee replay` answers questions about a run that was recorded, without a change to the program: the variables that led to its error, the values of an expression each time a line ran, the lines that changed a list. A recording holds what the program read. [RECORDING.md](RECORDING.md) has all of it.
 

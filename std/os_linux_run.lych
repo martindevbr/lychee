@@ -341,20 +341,112 @@ fn __os_run(argv []str, env []str, o RunOptions, out []byte, err []byte, st []in
 	return __wait_pid(pid)
 }
 
-// Raw table of 64 process groups started by __os_spawn, ended by __os_exit. Its name must
-// not be used in the prelude: the two files share one namespace of globals. Not an object, so
-// the leak report of tests does not count it.
-global __groups int
+// ---- start, wait_proc and kill ----
+//
+// A list in shared memory has the programs that start() began, for all threads: +0 the next, +8 the process, which is its
+// group too, +16 the system thread that began it, +24 1 once it has ended and been asked for its exit code, +32 that code, which
+// is there for all that wait, +40 how many do. An entry never goes, but another program gets it when that one is over. The
+// word after the head of the list is the lock for changes.
+//
+// The kernel ends each of them with that system thread (PR_SET_PDEATHSIG), which holds after kill -9 too. But a thread
+// may end long before the program does. So its system thread stays until then: a berth goes on taking threads
+// (std/prelude_berths.lych), and any other sleeps in __outlive.
 
-// Replaces the entry old of the table with new (0 is a free entry).
-fn __kid(old int, new int) {
-	if __groups == 0 { __groups = __chunk(512) }
-	for i in 0..64 {
-		if __ld(__groups + i * 8) == old {
-			__st(__groups + i * 8, new)
-			return
-		}
+fn __kid_add(pid int) {
+	me := __syscall(186, 0, 0, 0, 0, 0, 0)
+	at := __proc_block() + __BERTH_KIDS
+	__os_lock(at + 8)
+	k := __ld(at)
+	while k != 0 && (__ld(k + 24) == 0 || __ld(k + 40) != 0) { k = __ld(k) }
+	if k == 0 {
+		k = __salloc(48)
+		__st(k, __ld(at))
+		__st(k + 8, pid)
+		__st(k + 16, me)
+		__set_shared(at, k)
+	} else {
+		__st(k + 16, me)
+		__st(k + 8, pid)
+		__set_shared(k + 24, 0)
 	}
+	__os_unlock(at + 8)
+}
+
+// Waits for program pid, after a kill of its group with `ends`, and gives its exit code, or minus the signal that ended it;
+// -1 when there is no such program. One thread takes the code from the kernel, for all.
+fn __kid_code(pid int, ends bool) int {
+	at := __proc_block() + __BERTH_KIDS
+	__os_lock(at + 8)
+	k := __ld(at)
+	while k != 0 && __ld(k + 8) != pid { k = __ld(k) }
+	if k != 0 {
+		__st(k + 40, __ld(k + 40) + 1)
+		if ends && __ld(k + 24) == 0 { __syscall(62, 0 - pid, 9, 0, 0, 0, 0) }
+	}
+	__os_unlock(at + 8)
+	if k == 0 { return -1 }
+	if __get_shared(k + 24) == 0 { __kid_over(pid) }
+	__os_lock(at + 8)
+	if __ld(k + 24) == 0 {
+		// First, so that nobody takes another process for it.
+		__st(k + 24, 1)
+		__st(k + 32, __wait_pid(pid))
+	}
+	code := __ld(k + 32)
+	__st(k + 40, __ld(k + 40) - 1)
+	__os_unlock(at + 8)
+	return code
+}
+
+// At the end of the program: with them goes what they have started.
+fn __kids_end() {
+	k := __ld(__proc + __BERTH_KIDS)
+	while k != 0 {
+		if __ld(k + 24) == 0 { __syscall(62, 0 - __ld(k + 8), 9, 0, 0, 0, 0) }
+		k = __ld(k)
+	}
+}
+
+// Whether a program that this system thread began still runs. s is the record of its berth: the lowest bytes of the stack for
+// signals, which nothing reaches, take the answer of waitid (WNOHANG, WEXITED, WNOWAIT; struct siginfo, the process at +16).
+fn __os_busy(s int) bool {
+	me := __syscall(186, 0, 0, 0, 0, 0, 0)
+	info := __ld(s + 88)
+	k := __ld(__proc + __BERTH_KIDS)
+	while k != 0 {
+		pid := __ld(k + 8)
+		if __ld(k + 24) == 0 && __ld(k + 16) == me {
+			__st(info + 16, 0)
+			if __syscall(247, 1, pid, info, 0x1000005, 0, 0) == 0 && __ld(info + 16) & 0xFFFFFFFF == 0 { return true }
+		}
+		k = __ld(k)
+	}
+	return false
+}
+
+// Waits until program pid has ended, and leaves it to be asked for its exit code.
+fn __kid_over(pid int) {
+	while __syscall(247, 1, pid, 0, 0x1000004, 0, 0) == -4 { }
+}
+
+// The end of a thread without a berth. When programs that it began still run, whoever waits for the thread is told now, and
+// this returns, with true, once they are over. The record and the globals may be gone from then on.
+// `cleared` when the kernel would clear the word at +80 at the end (set_tid_address).
+fn __outlive(t int, cleared bool) bool {
+	if __proc == 0 { return false }
+	me := __syscall(186, 0, 0, 0, 0, 0, 0)
+	first := __ld(__proc + __BERTH_KIDS)
+	while first != 0 && (__ld(first + 24) != 0 || __ld(first + 16) != me) { first = __ld(first) }
+	if first == 0 { return false }
+	if cleared { __syscall(218, 0, 0, 0, 0, 0, 0) }
+	__set_shared(t + 80, 0)
+	__syscall(202, t + 80, 1, 2147483647, 0, 0, 0)
+	while first != 0 {
+		pid := __ld(first + 8)
+		if __ld(first + 24) == 0 && __ld(first + 16) == me { __kid_over(pid) }
+		first = __ld(first)
+	}
+	return true
 }
 
 // Starts cmd, as __os_run does, with this program's standard input and outputs, in a new
@@ -367,29 +459,29 @@ fn __os_spawn(argv []str) int {
 	files := __candidates(argv[0])
 	paths := __addresses(files)
 	envp := __sp0 + 16 + __ld(__sp0) * 8
+	me := __os_pid()
 	pid := __syscall(57, 0, 0, 0, 0, 0, 0)
 	if pid == 0 {
 		__syscall(109, 0, 0, 0, 0, 0, 0)
 		__syscall(157, 1, 9, 0, 0, 0, 0)
+		// It may have ended before that.
+		if __syscall(110, 0, 0, 0, 0, 0, 0) != me { __syscall(60, 127, 0, 0, 0, 0, 0) }
 		__exec(paths, args, envp, fault[1])
 	}
 	if __exec_failed(pid, fault) { return -1 }
 	__syscall(109, pid, pid, 0, 0, 0, 0)
-	__kid(0, pid)
+	__kid_add(pid)
 	return pid
 }
 
 // Waits for a started program to end and returns its exit code.
 fn __os_wait(p int) int {
-	__kid(p, 0)
-	return __os_shell_code(__wait_pid(p))
+	return __os_shell_code(__kid_code(p, false))
 }
 
 // Ends a started program and whatever it started (its process group).
 fn __os_kill(p int) {
-	__kid(p, 0)
-	__syscall(62, 0 - p, 9, 0, 0, 0, 0)
-	__wait_pid(p)
+	__kid_code(p, true)
 }
 
 // Path of this program's executable file.

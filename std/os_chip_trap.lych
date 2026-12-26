@@ -146,6 +146,7 @@ fn __trap_at(msg int, place int, sp int, pc int, ra int) {
 		if __has_events() { __event_over() }
 		__unwind(__grec)
 	}
+	if __has_threads() { __thr_alone() }
 	__serial_text("trap: ")
 	__serial_text(__as_str(msg))
 	__serial_text(" at ")
@@ -161,6 +162,7 @@ fn __chip_trap(msg str, where str) {
 		if __has_events() { __event_over() }
 		__unwind(__grec)
 	}
+	if __has_threads() { __thr_alone() }
 	__serial_text("trap: ")
 	__serial_text(msg)
 	__serial_text(" at ")
@@ -177,6 +179,7 @@ fn __chip_attempt_failed(e str) str {
 }
 
 fn __chip_main_failed(e str) {
+	if __has_threads() { __thr_alone() }
 	__serial_text("error: ")
 	__serial_text(e)
 	__serial_text("\n")
@@ -193,6 +196,7 @@ fn __trap_in(what str, sp int, pc int, ra int, fault bool) {
 		if __has_events() { __event_over() }
 		__unwind(__grec)
 	}
+	if __has_threads() { __thr_alone() }
 	__serial_text("trap: ")
 	__serial_text(what)
 	__serial_text(" in ")

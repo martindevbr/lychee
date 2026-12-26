@@ -1,0 +1,339 @@
+// Core library: maps whose keys are structs, enums, bools or bytes, stored as plain words.
+
+// Such a map has the header of every map (std/prelude_maps.lych) and one of its own kind: 2, the
+// number of words of a key above it (bits 8 to 15), and above that a bit for each word that is a
+// text. The array of the keys holds the words themselves, key after key, so a key is no object:
+// what the program does to its struct afterwards does not reach the map. The compiler writes the
+// functions that look for a key, one set for each form of a key (compiler/check/key_types.lych):
+// __map_at_is(m, a, b) for a number and a text. What is here works for all forms and gets the
+// address of the words. A program without such maps has none of it: `__keyed()` is false there.
+
+// Whether the program has such a map. The compiler puts the answer in place of the call
+// (compiler/lower/systems.lych).
+fn __keyed() bool {
+	return false
+}
+
+// The numbers that the words of keys are multiplied by, and one more: 33 random words.
+global __ksecret int
+
+const __KEY_MIX = 0xD6E8FEB86659FD93
+
+// Each half of a word is multiplied by a number of its own that nobody knows, and the products are
+// added: whatever two keys somebody chooses, the chance that the upper halves of the sums are the
+// same is 1 in 2^32. The last two steps spread the sum, so that keys in rows and columns do not
+// lie in rows in the table.
+fn __key_secret() int {
+	// The texts in keys are hashed with the secret of the other maps, which the first of those would only make later.
+	if __hseed == 0 { __hseed = __hash_seed() }
+	if __ksecret == 0 {
+		__ksecret = __raw(264)
+		x := __hash_seed()
+		for k in 0..33 {
+			x = __wadd(x, -7046029254386353131)
+			z := __wmul(x ^ ((x >> 30) & 17179869183), -4658895280553007687)
+			z = __wmul(z ^ ((z >> 27) & 137438953471), -7723592293110705685)
+			__st(__ksecret + k * 8, z ^ ((z >> 31) & 8589934591))
+		}
+	}
+	return __ksecret
+}
+
+fn __key_width(m int) int {
+	return (__ld(m + 48) >> 8) & 255
+}
+
+fn __key_texts(m int) int {
+	return __ld(m + 48) >> 16
+}
+
+// A new map of that kind. Keys of one or two words lie in the first block, as in other maps.
+fn __key_map(kind int, valref int) int {
+	w := (kind >> 8) & 255
+	room := 0
+	if w <= 2 { room = 64 }
+	m := __alloc_unset(__MAP_SMALL + room, 2)
+	__clear(m, 96)
+	__clear(m + 224, 128)
+	if w <= 2 {
+		__st(m + 8, m + 96)
+		__st(m + 16, m + __MAP_SMALL)
+	} else {
+		__st(m + 8, __alloc(64 * w))
+		__st(m + 16, __alloc(64))
+	}
+	__st(m + 24, m + 224)
+	__st(m + 32, 8)
+	__st(m + 40, 16)
+	__st(m + 48, kind)
+	__st(m + 56, valref)
+	__st(m + 72, 60)
+	__st(m + 80, __key_secret())
+	return m
+}
+
+// The hash of the words at p, the same that the written functions make.
+fn __key_hash(m int, p int) int {
+	s := __ld(m + 80)
+	texts := __key_texts(m)
+	h := __ld(s + 256)
+	for k in 0..__key_width(m) {
+		x := __ld(p + k * 8)
+		if (texts >> k) & 1 != 0 { x = __str_hash(x) }
+		h = h + (x & 4294967295) * __ld(s + k * 16) + ((x >> 32) & 4294967295) * __ld(s + k * 16 + 8)
+	}
+	return (h ^ ((h >> 32) & 4294967295)) * __KEY_MIX
+}
+
+// The place in the table of the key whose words are at p, or that of the zero where the search ended.
+fn __key_find(m int, p int, h int) int {
+	w := __key_width(m)
+	texts := __key_texts(m)
+	mask := __ld(m + 40) - 1
+	i := (h >> __ld(m + 72)) & mask
+	while true {
+		e := __ld(__ld(m + 24) + i * 8)
+		if e == 0 { return i }
+		if (e ^ h) >> 32 == 0 {
+			q := __ld(m + 8) + ((e & 4294967295) - 1) * 8 * w
+			k := 0
+			while k < w && __map_keq((texts >> k) & 1, __ld(q + k * 8), __ld(p + k * 8)) { k += 1 }
+			if k == w { return i }
+		}
+		i = (i + 1) & mask
+	}
+}
+
+// Address of the value stored for the key at p, or 0.
+fn __key_slot(m int, p int) int {
+	e := __ld(__ld(m + 24) + __key_find(m, p, __key_hash(m, p)) * 8)
+	if e == 0 { return 0 }
+	return __ld(m + 16) + ((e & 4294967295) - 1) * 8
+}
+
+fn __key_set(m int, p int, v int) {
+	at := __key_slot(m, p)
+	if at != 0 {
+		__key_change(m, at, v)
+		return
+	}
+	w := __key_width(m)
+	texts := __key_texts(m)
+	q := __key_room(m, __key_hash(m, p), v)
+	for k in 0..w {
+		x := __ld(p + k * 8)
+		if (texts >> k) & 1 != 0 { __inc(x) }
+		__st(q + k * 8, x)
+	}
+}
+
+// Another value for a key that is there.
+fn __key_change(m int, at int, v int) {
+	old := __ld(at)
+	if __ld(m + 56) != 0 {
+		__inc(v)
+		__st(at, v)
+		__dec(old)
+	} else {
+		__st(at, v)
+	}
+}
+
+// What m[k] gives, for the address of the value.
+fn __key_got(m int, at int, where str) int {
+	if at == 0 { __trap("key not found in map", where) }
+	v := __ld(at)
+	if __ld(m + 56) != 0 { __inc(v) }
+	return v
+}
+
+// The word that tells one variant of an enum without values from another.
+fn __key_tag(e int) int {
+	return __ld(e)
+}
+
+// Adds an entry with the value v under a key with the hash h that is not there. Gives the
+// address where the caller puts the words of the key.
+fn __key_room(m int, h int, v int) int {
+	w := __key_width(m)
+	n := __ld(m + 64)
+	room := __ld(m + 32)
+	if n == room {
+		__map_compact(m)
+		n = __ld(m)
+		if n * 2 > room {
+			if room >> 31 != 0 {
+				__eprint("a map holds at most 2147483648 entries\n")
+				__os_exit(4)
+			}
+			nk := __alloc(room * 16 * w)
+			nv := __alloc(room * 16)
+			__copy(nk, __ld(m + 8), n * 8 * w)
+			__copy(nv, __ld(m + 16), n * 8)
+			__map_arrays(m)
+			__st(m + 8, nk)
+			__st(m + 16, nv)
+			__st(m + 32, room * 2)
+			__map_rehash(m, room * 4)
+		}
+	}
+	if __ld(m + 56) != 0 { __inc(v) }
+	__st(__ld(m + 16) + n * 8, v)
+	__st(m, __ld(m) + 1)
+	__st(m + 64, n + 1)
+	mask := __ld(m + 40) - 1
+	tab := __ld(m + 24)
+	i := (h >> __ld(m + 72)) & mask
+	while __ld(tab + i * 8) != 0 { i = (i + 1) & mask }
+	__st(tab + i * 8, (h & -4294967296) | (n + 1))
+	return __ld(m + 8) + n * 8 * w
+}
+
+// Takes out the entry whose value is at `at`; nothing when that is 0.
+fn __key_del(m int, at int) {
+	if at == 0 { return }
+	w := __key_width(m)
+	texts := __key_texts(m)
+	q := __ld(m + 8) + (at - __ld(m + 16)) * w
+	i := __key_find(m, q, __key_hash(m, q))
+	val := __ld(at)
+	old := __raw(w * 8)
+	__copy(old, q, w * 8)
+	__fill(q, w * 8, 0)
+	__st(at, 0)
+	__key_unlink(m, i)
+	n := __ld(m) - 1
+	__st(m, n)
+	if n == 0 { __st(m + 64, 0) }
+	for k in 0..w {
+		if (texts >> k) & 1 != 0 { __dec(__ld(old + k * 8)) }
+	}
+	__rawfree(old)
+	if __ld(m + 56) != 0 { __dec(val) }
+}
+
+// Empties place i of the table: an entry further along the same run moves back into the gap unless
+// its own place lies after it.
+fn __key_unlink(m int, i int) {
+	mask := __ld(m + 40) - 1
+	tab := __ld(m + 24)
+	j := i
+	while true {
+		j = (j + 1) & mask
+		e := __ld(tab + j * 8)
+		if e == 0 { break }
+		from := (e >> __ld(m + 72)) & mask
+		// How far the entry is from its place, and how far the gap is.
+		if (j - from) & mask >= (j - i) & mask {
+			__st(tab + i * 8, e)
+			i = j
+		}
+	}
+	__st(tab + i * 8, 0)
+}
+
+// Squeezes the holes out of the keys while the map does it to the values: entry e goes to `to`.
+fn __key_move(m int, e int, to int) {
+	w := __key_width(m) * 8
+	keys := __ld(m + 8)
+	if e != to { __copy(keys + to * w, keys + e * w, w) }
+}
+
+// Lets go of the texts in the keys of a map that goes.
+fn __key_free(m int) {
+	texts := __key_texts(m)
+	if texts == 0 { return }
+	w := __key_width(m)
+	for e in 0..__ld(m + 64) {
+		for k in 0..w {
+			if (texts >> k) & 1 != 0 { __dec(__ld(__ld(m + 8) + (e * w + k) * 8)) }
+		}
+	}
+}
+
+// The words of all keys, for a loop over the map: what the loop does to the map does not change them.
+fn __key_words(of int) int {
+	m := __map_whole(of)
+	n := __ld(m) * __key_width(m)
+	p := __mk(n, 8, "", 0)
+	__copy(p + 24, __ld(m + 8), n * 8)
+	__map_whole_end(of, m)
+	return p
+}
+
+// ---- text form, and copies for other threads ----
+
+// The text of a key from its words, the first at at[0], which goes on behind them; its descriptor stands at place i
+// (std/prelude_show.lych). A list and no struct: a struct would be in the table of types of every program.
+fn __key_show(at []int, d str, i int, defs str) str {
+	if d[i] != '@' {
+		at[0] += 8
+		return __show(__ld(at[0] - 8), d, i, defs)
+	}
+	p := __desc_at(d, i)
+	// The tag of an enum: its word is all of the object that __show looks at.
+	if defs[p] == 'E' {
+		at[0] += 8
+		return __show(at[0] - 8, d, i, defs)
+	}
+	p += 1
+	q := find_from(defs, "\n", p) + 1
+	end := find_from(defs, "\t", q)
+	name := defs[q..end]
+	parts := []
+	while defs[p] != '\n' {
+		q = end + 1
+		end = find_from(defs, "\t", q)
+		append(parts, "${defs[q..end]}: ${__key_show(at, defs, p, defs)}")
+		p = __desc_end(defs, p)
+	}
+	return "${name}{${join(parts, ", ")}}"
+}
+
+fn __key_text(p int, d str, i int, defs str) str {
+	return __key_show([p], d, i, defs)
+}
+
+// Whether the descriptor of a key, at the raw address d, is one of these and no int or text.
+fn __key_desc(d int) bool {
+	c := __ldb(d)
+	return c == 64 || c == 98 || c == 121
+}
+
+fn __key_pack(m int, p int) {
+	texts := __key_texts(m)
+	for k in 0..__key_width(m) {
+		x := __ld(p + k * 8)
+		if (texts >> k) & 1 != 0 {
+			__pk8(__ld(x))
+			__pkput(__ld(x + 16), __ld(x))
+		} else {
+			__pk8(x)
+		}
+	}
+}
+
+// Reads what __key_pack wrote into the words at p.
+fn __key_unpack(m int, p int) {
+	texts := __key_texts(m)
+	for k in 0..__key_width(m) {
+		x := __un8()
+		if (texts >> k) & 1 != 0 {
+			t := __mk(x, 1, "", 0)
+			__copy(t + 24, __upc, x)
+			__upc += x
+			x = t
+		}
+		__st(p + k * 8, x)
+	}
+}
+
+// Puts the key at p and the value into the map, which takes references of its own, and lets go of the texts of the key.
+fn __key_unpacked(m int, p int, v int) {
+	__key_set(m, p, v)
+	texts := __key_texts(m)
+	for k in 0..__key_width(m) {
+		if (texts >> k) & 1 != 0 { __dec(__ld(p + k * 8)) }
+	}
+	if __ld(m + 56) != 0 { __dec(v) }
+}

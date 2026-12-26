@@ -1,0 +1,52 @@
+// Part of std/http: requests as values of a declared type, and errors that carry their status.
+import "std/json"
+
+// The last error of http_error in this thread, for the server that gets it back when the handler fails.
+global __http_said ?str
+global __http_says int
+
+// An error that a handler gives to the visitor: `fail http_error(404, "no such note")`. Leaving the handler, it answers that
+// status with {"error": "no such note"}, or as plain text to a browser that opens a page. Any other error answers 500, and its
+// text goes to stderr only. Caught, it is its text.
+fn http_error(status int, text str) str {
+	__http_said = text
+	__http_says = status
+	return text
+}
+
+// The body of a request as a struct: `n := http_body[Note](req)?`, or `var n Note = http_body(req)?`. JSON by the rules of
+// json_decode, and a form by those of form_decode. What does not fit answers 400 and names the field.
+fn http_body[T](req Request) !T {
+	if len(req.parts) > 0 { fail http_error(415, "a file came where text was expected") }
+	if __http_is_form(req) { return form_decode[T](req.body) catch e { fail http_error(400, e) } }
+	return json_decode[T](req.body) catch e { fail http_error(400, e) }
+}
+
+// The query of a request as a struct: `q := http_query[Search](req)?` for ?word=x&page=2. The rules of form_decode: what is left
+// out is zero, or none in a field like `page ?int`.
+fn http_query[T](req Request) !T { return form_decode[T](req.query) catch e { fail http_error(400, e) } }
+
+// curl -d calls everything a form, JSON too; a form never starts with a brace or a bracket.
+fn __http_is_form(req Request) bool {
+	if !starts_with(lower(req.headers["content-type"] or ""), "application/x-www-form-urlencoded") { return false }
+	t := trim(req.body)
+	return !starts_with(t, "{") && !starts_with(t, "[")
+}
+
+// Before a handler runs: what an earlier request said is over.
+fn __http_unsaid() {
+	__http_said = none
+	__http_says = 0
+}
+
+fn __cleanup_http_typed() { __http_unsaid() }
+
+// The answer to an error of http_error, none for any other.
+fn __http_refused(req Request, why str) ?Response {
+	said := __http_said or return none
+	status := __http_says
+	__http_unsaid()
+	if said != why || status < 400 || status > 599 { return none }
+	if contains(req.headers["accept"] or "", "text/html") { return Response{status: status, body: said + "\n"} }
+	return Response{status: status, type: "application/json", body: "{\"error\":${json_quote(said)}}"}
+}

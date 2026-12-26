@@ -352,7 +352,7 @@ class Server:
     def __init__(self, sock, chain, key, case):
         self.sock, self.chain, self.key, self.case = sock, chain, key, case
         self.alert = None
-        self.reader = self.writer = None
+        self.reader = self.writer = self.next_reader = None
         self.transcript = b""
 
     def recv(self, n):
@@ -562,6 +562,145 @@ class Server:
             pass
         finally:
             self.sock.close()
+
+
+def prf(secret, text, seed, n):
+    """The PRF of TLS 1.2 with SHA-256 (RFC 5246, section 5)."""
+    seed = text.encode() + seed
+    out, a = b"", seed
+    while len(out) < n:
+        a = hmac.new(secret, a, hashlib.sha256).digest()
+        out += hmac.new(secret, a + seed, hashlib.sha256).digest()
+    return out[:n]
+
+
+class Keys12:
+    """One direction of traffic of TLS 1.2 with ChaCha20-Poly1305 (RFC 7905)."""
+
+    def __init__(self, key, iv):
+        self.key, self.iv, self.seq = key, iv, 0
+
+    def step(self, kind, n):
+        nonce = (int.from_bytes(self.iv, "big") ^ self.seq).to_bytes(12, "big")
+        aad = struct.pack(">QBHH", self.seq, kind, 0x0303, n)
+        self.seq += 1
+        return nonce, aad
+
+    def seal(self, kind, data):
+        nonce, aad = self.step(kind, len(data))
+        c = chacha_xor(self.key, nonce, data)
+        return record(kind, c + tag_of(self.key, nonce, aad, c))
+
+    def open(self, head, body):
+        nonce, aad = self.step(head[0], len(body) - 16)
+        if tag_of(self.key, nonce, aad, body[:-16]) != body[-16:]:
+            raise ValueError("bad record from the client")
+        return head[0], chacha_xor(self.key, nonce, body[:-16])
+
+
+# The two extensions of a good ServerHello of TLS 1.2: secure renegotiation, extended master secret.
+RENEGOTIATION, EXTENDED = extension(0xFF01, b"\x00"), extension(23, b"")
+
+
+class Server12(Server):
+    """The same for TLS 1.2, with ECDHE and ChaCha20-Poly1305."""
+
+    def read(self):
+        while True:
+            head = self.recv(5)
+            body = self.recv(struct.unpack(">H", head[3:])[0])
+            kind = head[0]
+            if kind == 20:
+                self.reader = self.next_reader
+                continue
+            if self.reader:
+                kind, body = self.reader.open(head, body)
+            if kind == 21:
+                self.alert = tuple(body)
+                raise Closed()
+            return kind, body
+
+    def server_hello(self):
+        exts = b"".join(self.get("sh_exts", [RENEGOTIATION, EXTENDED]))
+        body = self.get("sh_version", b"\x03\x03") + self.random + bytes([len(self.get("sh_sid", b""))]) + self.get("sh_sid", b"")
+        body += self.get("sh_suite", b"\xcc\xa9" if self.key.scheme == 0x0403 else b"\xcc\xa8") + self.get("sh_compression", b"\x00")
+        return message(2, body + (struct.pack(">H", len(exts)) + exts if exts else b""))
+
+    def m_cert(self):
+        entries = b"".join(len(c).to_bytes(3, "big") + c for c in self.chain)
+        return message(11, len(entries).to_bytes(3, "big") + entries)
+
+    def m_key(self):
+        share = self.get("share", self.pub)
+        params = self.get("params", b"\x03" + struct.pack(">HB", self.group, len(share)) + share)
+        key = self.get("cv_key", self.key)
+        scheme = self.get("cv_scheme", key.scheme)
+        sig = key.sign(self.get("signed", self.hello[6:38] + self.random + params), scheme == 0x0804)
+        return message(12, params + struct.pack(">HH", scheme, len(sig)) + sig)
+
+    def m_request(self):
+        return message(13, b"\x01\x40\x00\x02\x04\x03\x00\x00")
+
+    def m_done(self):
+        return message(14, self.get("done", b""))
+
+    def m_ticket(self):
+        return message(4, bytes(4) + b"\x00\x03abc")
+
+    def m_status(self):
+        return message(22, b"\x01\x00\x00\x01a")
+
+    def handshake(self):
+        hello = self.read_hello()
+        if b"\x03\x03" not in self.offered[43] or 23 not in self.offered or self.offered[0xFF01] != b"\x00":
+            raise ValueError("the hello does not offer TLS 1.2")
+        self.random = self.get("sh_random", sha(b"server random"))
+        self.group = self.case.get("group", 0x1D)
+        priv = sha(b"server key")
+        d = int.from_bytes(priv, "big") % N
+        both = lambda p: p[0].to_bytes(32, "big") + p[1].to_bytes(32, "big")  # noqa: E731
+        self.pub = x25519(priv, b"\x09" + bytes(31)) if self.group == 0x1D else b"\x04" + both(ec_mul(d, G))
+        self.transcript = hello
+        pieces = []
+        for what in ["hello"] + self.case.get("order", ["cert", "key", "done"]):
+            m = self.server_hello() if what == "hello" else getattr(self, "m_" + what)()
+            if "edit_" + what in self.case:
+                m = self.case["edit_" + what](self, m)
+            pieces.append(m)
+            self.transcript += m
+        if "flight" in self.case:
+            self.case["flight"](self, pieces)
+        else:
+            self.sock.sendall(self.get("before", b"") + b"".join(record(22, m) for m in pieces))
+        # An empty certificate when one was asked for, then the key.
+        data = b""
+        while True:
+            data += self.read()[1]
+            if data[:1] == b"\x0b" and len(data) >= 7:
+                self.client_cert, data = data[:7], data[7:]
+                self.transcript += self.client_cert
+            if len(data) >= 5 and len(data) >= 5 + data[4]:
+                break
+        self.transcript += data
+        share = data[5:]
+        if self.group == 0x1D:
+            shared = x25519(priv, share)
+        else:
+            shared = both(ec_mul(d, (int.from_bytes(share[1:33], "big"), int.from_bytes(share[33:], "big"))))[:32]
+        if EXTENDED in self.get("sh_exts", [RENEGOTIATION, EXTENDED]):
+            master = prf(shared, "extended master secret", sha(self.transcript), 48)
+        else:
+            master = prf(shared, "master secret", hello[6:38] + self.random, 48)
+        block = prf(master, "key expansion", self.random + hello[6:38], 88)
+        self.next_reader = Keys12(block[:32], block[64:76])
+        kind, fin = self.read()
+        if fin != message(20, prf(master, "client finished", sha(self.transcript), 12)):
+            raise ValueError("the client's Finished is wrong")
+        self.transcript += fin
+        self.sock.sendall(self.get("change", record(20, b"\x01")))
+        self.writer = Keys12(block[32:64], block[76:])
+        good = message(20, prf(master, "server finished", sha(self.transcript), 12))
+        self.sock.sendall(self.get("last", lambda s: s.writer.seal(22, s.get("fin", good))))
 
 
 def answer(body, length=True, close=True):
