@@ -314,6 +314,6 @@ fn _library_rest(l Loader) Loaded {
 	append(prog.scopes, check.Scope{user: true, names: names, aliases: {}, links: []})
 	fault := ""
 	if !starts_with(l.target.name, "windows") { fault = "\t__lib_fault(0, 0, 0)\n\t__lib_child(0)\n" }
-	ld_add(l, "<entry>", "fn __entry() {\n\t__lib_enter(0)\n\t__lib_leave(0)\n\t__lib_free(0)\n${fault}}\n${cleanups(prog)}", true, "")
+	ld_add(l, "<entry>", "fn __entry() {\n\t__lib_enter(0)\n\t__lib_leave(0)\n\t__lib_free(0)\n${fault}}\n${cleanups(prog, false)}", true, "")
 	return Loaded{prog: prog, diags: l.diags}
 }

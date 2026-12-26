@@ -1,0 +1,29 @@
+// Part of std/db: a database for a test.
+import "std/db"
+import "std/fs"
+
+global __db_tests ?[]Db
+
+// A new, empty database with a file of its own, for a test: it is closed and deleted when the tests are over, also when
+// one of them fails. Only `lychee test` does that.
+//	test "a note is kept" {
+//		db := db_for_test()?
+//		assert add(db, "milk")? == 1
+//	}
+fn db_for_test() !Db {
+	dir := make_temp_dir()?
+	db := db_open("${dir}/test.db") catch e {
+		delete_tree(dir) catch _ { }
+		fail e
+	}
+	if open := __db_tests { append(open, db) } else { __db_tests = [db] }
+	return db
+}
+
+fn __cleanup_test_db() {
+	for db in (__db_tests or []) {
+		db_close(db)
+		delete_tree(path_parent(db.path)) catch _ { }
+	}
+	__db_tests = none
+}

@@ -39,6 +39,8 @@ for line in db_check(db) { println(line) }      // page 47 is used twice, the se
 
 **Version 0.26.0** could damage a database when several threads shared it, one of them wrote inside `db_snapshot` after another had written, and the program went on after the runtime error that this gives, as a server does. `db_check` finds pages that are lost, used twice or wrongly free, and rows that an index lacks. It cannot find a commit that was lost with a whole and sound older state in its place. A damaged file is repaired by copying: read what can be read, with `db_scan` and `db_select`, into a new database.
 
+For a test, `db := db_for_test()?` opens a new, empty database in a directory of its own. `lychee test` closes and deletes it when the tests are over, also when one fails; in another program it would stay.
+
 ## Keys and values
 
 ```
