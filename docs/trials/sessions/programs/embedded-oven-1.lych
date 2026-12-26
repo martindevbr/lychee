@@ -10,10 +10,10 @@ struct Oven {
 	fan bool
 	alarm bool
 	// button debounce
-	raw int        // current raw level
-	raw_since int  // time raw last changed
-	deb int        // debounced (stable) level
-	btn_due ?int   // when the debounced level will become `raw`
+	raw int // current raw level
+	raw_since int // time raw last changed
+	deb int // debounced (stable) level
+	btn_due ?int // when the debounced level will become `raw`
 	// oven state
 	running bool
 	fault bool
@@ -24,8 +24,8 @@ struct Oven {
 	// door
 	door_open bool
 	// timers
-	fault_due ?int  // no-temp fault, while running
-	runon_due ?int  // fan run-on deadline
+	fault_due ?int // no-temp fault, while running
+	runon_due ?int // fan run-on deadline
 	runon_active bool
 }
 
@@ -132,7 +132,7 @@ fn advance(o Oven, upto int) {
 	}
 }
 
-fn handle_button(o Oven, now int, lv int) {
+fn handle_button(o Oven, now, lv int) {
 	if lv != o.raw {
 		o.raw = lv
 		o.raw_since = now
@@ -144,7 +144,7 @@ fn handle_button(o Oven, now int, lv int) {
 	}
 }
 
-fn handle_temp(o Oven, now int, x int) {
+fn handle_temp(o Oven, now, x int) {
 	o.temp_known = true
 	o.temp_val = x
 	if x < 1795 {

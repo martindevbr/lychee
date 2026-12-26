@@ -12,18 +12,18 @@
 // The threads are in the block of the state from __PROFILE_THREADS on, four words for each: its
 // handle or 0 for a free place, and the lowest address and the end of its stack.
 
-extern "kernel32.dll" "CreateFileW" fn __profile_file(name ptr, access int, share int, sec int, disp int, flags int, tmpl int) int
-extern "kernel32.dll" "WriteFile" fn __profile_put(h int, buf int, n int, got int, ov int) int
-extern "kernel32.dll" "CreateWaitableTimerExW" fn __profile_timer(sec int, name int, flags int, access int) int
-extern "kernel32.dll" "SetWaitableTimer" fn __profile_due(h int, due int, period int, f int, arg int, resume int) i32
-extern "kernel32.dll" "SetThreadPriority" fn __profile_first(h int, p int) i32
+extern "kernel32.dll" "CreateFileW" fn __profile_file(name ptr, access, share, sec, disp, flags, tmpl int) int
+extern "kernel32.dll" "WriteFile" fn __profile_put(h, buf, n, got, ov int) int
+extern "kernel32.dll" "CreateWaitableTimerExW" fn __profile_timer(sec, name, flags, access int) int
+extern "kernel32.dll" "SetWaitableTimer" fn __profile_due(h, due, period, f, arg, resume int) i32
+extern "kernel32.dll" "SetThreadPriority" fn __profile_first(h, p int) i32
 extern "kernel32.dll" "GetCurrentThreadId" fn __profile_me() i32
-extern "kernel32.dll" "QueryThreadCycleTime" fn __profile_cycles(h int, out int) i32
+extern "kernel32.dll" "QueryThreadCycleTime" fn __profile_cycles(h, out int) i32
 extern "kernel32.dll" "SuspendThread" fn __profile_stop(h int) i32
 extern "kernel32.dll" "ResumeThread" fn __profile_go(h int) i32
-extern "kernel32.dll" "GetThreadContext" fn __profile_context(h int, ctx int) i32
-extern "kernel32.dll" "GetProcessTimes" fn __profile_times(h int, made int, ended int, kernel int, user int) i32
-extern "kernel32.dll" "OpenThread" fn __profile_thread_of(access int, inherit int, id int) int
+extern "kernel32.dll" "GetThreadContext" fn __profile_context(h, ctx int) i32
+extern "kernel32.dll" "GetProcessTimes" fn __profile_times(h, made, ended, kernel, user int) i32
+extern "kernel32.dll" "OpenThread" fn __profile_thread_of(access, inherit, id int) int
 
 const __PROFILE_THREADS = 32768
 // More threads at once than this are not seen.
@@ -43,7 +43,7 @@ fn __profile_write(s int) {
 }
 
 // The end of the stack that sp is in, or as far as a sample looks.
-fn __profile_top(s int, sp int) int {
+fn __profile_top(s, sp int) int {
 	// Address and size of the pages around it.
 	if __vquery(sp, s + 128, 48) == 0 { return sp }
 	return min(__ld(s + 128) + __ld(s + 128 + 24), sp + __PROFILE_STACK)
@@ -130,7 +130,7 @@ fn __profile_thread(s int) {
 }
 
 // A sample of the thread at a place of the list, if it runs right now.
-fn __profile_look(s int, at int) bool {
+fn __profile_look(s, at int) bool {
 	h := __ld(at)
 	// One that runs has more cycles when asked again; one that waits is let alone.
 	__profile_cycles(h, s + 120)

@@ -21,7 +21,7 @@ fn _fixed(number int) Seq {
 	return leaf(Node{op: N_INPUT, a: -1, b: -1, x: number, fact: F_FIXED})
 }
 
-fn _term(out []Term, op int, a Term, b Term) {
+fn _term(out []Term, op int, a, b Term) {
 	append(out, Term{seq: joined(op, 0, a.seq, b.seq), value: op_run(op, 0, a.value, b.value)})
 }
 
@@ -85,7 +85,7 @@ fn _with(s Seq, by map[int]Seq) Seq {
 }
 
 // The second form names nodes of the first one by number; these numbers change.
-fn _renamed(to Seq, from Seq, new Seq) Seq {
+fn _renamed(to, from, new Seq) Seq {
 	// The nodes that are no constants and no inputs keep their order.
 	place := make([]int, 0)
 	for k, n in new.nodes {
@@ -130,7 +130,7 @@ fn less_known(r Rule) Rule {
 	return r
 }
 
-fn _fact(s Seq, number int, fact int) Seq {
+fn _fact(s Seq, number, fact int) Seq {
 	out := Seq{asked: s.asked}
 	for n in s.nodes {
 		c := Node{op: n.op, a: n.a, b: n.b, x: n.x, fact: n.fact, shared: n.shared}
@@ -161,7 +161,7 @@ fn _tuple(n int) []int {
 }
 
 // Whether the rule holds for these constants on some values. The constants are the inputs from `first` on.
-fn _holds_for(r Rule, first int, tuple []int, known []int) bool {
+fn _holds_for(r Rule, first int, tuple, known []int) bool {
 	l := Look{from: r.from, facts: known}
 	for _ in 0..PER_TUPLE { add_look(l, _inputs(known, first, tuple)) }
 	return differs(l, r.to) < 0
@@ -263,7 +263,7 @@ fn numbers3() []int {
 	return [0, 1, 2]
 }
 
-fn _general_for(r Rule, values []int, mask int, first int) ?Rule {
+fn _general_for(r Rule, values []int, mask, first int) ?Rule {
 	own := make([]Term, 0)
 	by := make(map[int]Seq)
 	for k, v in values {

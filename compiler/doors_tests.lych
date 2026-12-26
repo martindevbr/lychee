@@ -1,0 +1,260 @@
+// Tests that `lychee can` knows every way out of the library (compiler/powers/doors.lych): a function of std/ that
+// calls the system, another language or an address and is no door fails here, unless the lists below say why it is none.
+// Run from the repository root:
+//   lychee test compiler/doors_tests.lych
+
+import "std/fs"
+import "powers"
+import "syntax"
+
+// What the library may call without a door, by the reason. Above all these are functions of the system layer,
+// __os_x here as x, and functions of other languages.
+const _SAFE = "It reaches nothing: no path, host, program or variable. `open` has its door in the walk itself, by its mode;
+`memory_now` reads what the system says of this process.
+: open memory_now accept accept_end accept_nb addresses alive args arrived block busy chunk chunk_first chunk_round chunk_size
+close commit cond_wait cond_wait_ms conns cpus doze drop ended error events exe exit fault file_unlock guard
+guard_berth huge input join keeps listen lock memory moment mtime name nanos nap net_start nodelay nonblock
+on_stop pages peer peer_gone pid pipe_close pipe_quiet pipe_read pipe_write poll_add poll_close poll_del
+poll_fd poll_new poll_out poll_wait pread proc_born proc_follow proc_over proc_pipes proc_use proc_wait put
+pwrite read recv recv_nb recvfrom reserve rest restack reuseport room send send_nb share shell shell_code
+shutdown shutdown_both size sleep sock_close sock_port sock_timeout socket stack stdin sync sync_data
+thread thread_end ticks timed_out truncate tty turn udp unlock unpages wait wake wake_all write zone
+zone_name zone_years
+It takes the path of a folder, but only makes lasting what a door above has just renamed or written in it.
+: sync_dir
+It opens a serial port by its name, only for __port_open, which serial_open calls with the name that its door saw.
+: __com_open
+The answer of JavaScript that ran before, whose door is where it was started.
+: __js_take
+Operations of std/ui.js and std/app.js that are fixed: drawing, timers, the connection to the server that the page
+came from. Those that run what the program names (js_call, js_ask, js_give, request) are doors.
+: __js_ui __js_app
+Windows on a serial port that serial_open opened, or listing them for serial_ports.
+: __com_wait __com_times __dev_fact __dev_find __dev_id __dev_key __dev_parent __key_close __key_value __com_purge
+__com_close __com_flush __com_line __dev_list __dev_list_size __com_error __com_room __com_read __com_set
+__com_state __com_write
+TLS of Windows on a connection that has a door already.
+: __apply_token __delete_ctx __free_ctx_buf __init_ctx __acquire_cred __query_ctx __decrypt __encrypt __cert_free __cert_next
+Work on memory, threads and processes of the program itself.
+: __from_utf16 __wide_text __proc_ours __read_into __setgb"
+
+// Functions for programs that reach the hardware of a chip, or an address, and are no door, by the reason.
+const _QUIET = "Time, sleep and the watchdog of the chip itself.
+: time_us chip_mhz watchdog watchdog_feed woke_by deep_sleep light_sleep every after stop_timer wait_events pins_lost
+A pin that on_pin, i2c_open or spi_open has opened, or a device on it.
+: off_pin i2c_read i2c_write i2c_ask i2c_scan spi_send spi_move bus_pin_set st7789_open st7789_draw st7789_fill
+bmi270_open bmi270_celsius bmi270_ticks bmi270_start bmi270_acceleration bmi270_rotation"
+
+// Functions that give a text they were given to one that has no door, by the reason why that text says no target, or
+// one that a door has seen.
+const _PASSED = "What is written or drawn, not where.
+: __app_js __ui_send __proc_carry_in
+A description in the list of the serial ports.
+: __dev_row
+The name of a time zone, for a file of the system.
+: __zone_system
+The name that the certificate of an open connection must have.
+: __net_secure
+The database that db_open opened.
+: __db_give_turn
+An address in Ai.url, Ask.url or OauthPlaces, whose fields are doors.
+: __ai_round __oauth_fetch_keys"
+
+// The names behind the reasons of a list.
+fn _names(list str) map[str]bool {
+	out := make(map[str]bool)
+	for part in split("\n" + list, "\n: ")[1..] {
+		// Up to the line where the next reason begins: with a capital letter.
+		for line in split(part, "\n") {
+			if line == "" || (line[0] >= 'A' && line[0] <= 'Z') { break }
+			for w in split(line, " ") { out[w] = true }
+		}
+	}
+	return out
+}
+
+struct _Fun {
+	name str
+	file str
+	names map[str]bool
+	// its parameters that are int, and those that are str
+	ints map[str]bool
+	strs map[str]bool
+	toks []syntax.Tok
+}
+
+struct _Library {
+	funs []_Fun
+	externs map[str]bool
+	// what the system layer has
+	layer map[str]bool
+	// file.name of each function
+	here map[str]bool
+}
+
+fn _library(files map[str]str) _Library {
+	l := _Library{funs: [], externs: {}, layer: {}, here: {}}
+	for file, text in files {
+		toks := filter(syntax.px_lex(text, "").toks, t => t.kind != syntax.TK_COMMENT)
+		starts := make([]int, 0)
+		for i, t in toks {
+			if t.col == 1 && contains(["fn", "extern", "global", "const", "struct", "enum", "import", "test"], t.text) { append(starts, i) }
+		}
+		append(starts, len(toks))
+		for k in 0..len(starts) - 1 {
+			at := starts[k]
+			end := starts[k + 1]
+			while toks[at].text == "extern" || toks[at].kind == syntax.TK_STR { at += 1 }
+			// `extern "x.dll" { fn a() fn b() }`
+			if at != starts[k] && toks[at].text == "{" {
+				for i in at..end - 1 {
+					if toks[i].text == "fn" { l.externs[toks[i + 1].text] = true }
+				}
+				continue
+			}
+			f := _Fun{name: toks[at + 1].text, file: file, toks: toks[at + 2..end], names: powers.names_in(toks[at + 2..end], 0, 1 << 40), ints: {}, strs: {}}
+			// Today no value of a global, a constant or a field calls a function; looked at in case one ever does.
+			if contains(["global", "const", "struct"], toks[at].text) {
+				append(l.funs, f)
+				continue
+			}
+			if toks[at].text != "fn" { continue }
+			if at != starts[k] {
+				l.externs[f.name] = true
+				continue
+			}
+			// `(a, b int, c str)`: names wait for the type.
+			waiting := make([]str, 0)
+			for i, t in f.toks {
+				if t.text == ")" { break }
+				if i > 0 && f.toks[i - 1].text != "[" && f.toks[i - 1].text != "]" {
+					if t.text == "int" {
+						for w in waiting { f.ints[w] = true }
+					}
+					if t.text == "str" {
+						for w in waiting { f.strs[w] = true }
+					}
+				}
+				if t.text == "," && i > 1 && f.toks[i - 2].text != "," && f.toks[i - 2].text != "(" { waiting = [] }
+				append(waiting, t.text)
+			}
+			append(l.funs, f)
+			l.here["${file}.${f.name}"] = true
+			if starts_with(file, "os_") { l.layer[f.name] = true }
+		}
+	}
+	return l
+}
+
+const _MEMORY = ["__ld", "__st", "__ldb", "__stb", "__copy", "__fill", "__get_shared", "__set_shared", "__cas", "__xadd", "__xchg", "__reg_get", "__reg_set", "__word_get"]
+
+// Whether a function uses a number that it is given, or one that is written there, as an address.
+fn _address(f _Fun) bool {
+	for i, t in f.toks {
+		if !contains(_MEMORY, t.text) || i + 2 >= len(f.toks) || f.toks[i + 1].text != "(" { continue }
+		first := f.toks[i + 2].text
+		if has(f.ints, first) || (first != "" && is_digit(first[0])) { return true }
+	}
+	return false
+}
+
+// The functions of `known` that a function gives a text it was given: a path, a host, a port.
+fn _aimed(f _Fun, known map[str]bool) []str {
+	out := make([]str, 0)
+	for i, t in f.toks {
+		if !has(known, t.text) || i + 1 >= len(f.toks) || f.toks[i + 1].text != "(" { continue }
+		deep := 0
+		for k in i + 1..len(f.toks) {
+			if f.toks[k].text == "(" { deep += 1 }
+			if f.toks[k].text == ")" { deep -= 1 }
+			if deep == 0 { break }
+			if any(keys(powers.names_in(f.toks[k..k + 1], 0, 1 << 40)), w => has(f.strs, w)) {
+				if !contains(out, t.text) { append(out, t.text) }
+				break
+			}
+		}
+	}
+	return out
+}
+
+// What is wrong with the library: ways out that nobody knows. A call of a computed address, as in __call2(p), is
+// not seen here.
+fn _unknown(files map[str]str) []str {
+	l := _library(files)
+	doors := powers.doors()
+	safe := _names(_SAFE)
+	quiet := _names(_QUIET)
+	passed := _names(_PASSED)
+	for w in powers.own() { safe[w] = true }
+	known := fn(name str) bool { return has(doors, name) || has(safe, name) || (starts_with(name, "__os_") && has(safe, name[5..])) }
+	// Those without a door that are given a text, which could say where they go.
+	takers := make(map[str]bool)
+	for f in l.funs {
+		// __os_open is a door of the walk itself: `powers` follows its path and its mode.
+		if f.name != "__os_open" && len(f.strs) > 0 && !has(doors, f.name) && (contains(powers.own(), f.name) || (starts_with(f.name, "__") && known(f.name))) { takers[f.name] = true }
+	}
+	for w in keys(l.externs) {
+		if has(safe, w) { takers[w] = true }
+	}
+	out := make([]str, 0)
+	// Functions that lead to hardware or an address, for those that programs call.
+	raw := make(map[str]bool)
+	for f in l.funs {
+		if starts_with(f.file, "os_") || contains(["limits", "replay", "profile"], f.file) { continue }
+		chip := starts_with(f.file, "chip") || f.file == "bus_chip"
+		for w in keys(f.names) {
+			if w == f.name || known(w) { continue }
+			hard := has(l.layer, w) && !has(l.here, "${f.file}.${w}")
+			if chip && hard {
+				raw[f.name] = true
+				continue
+			}
+			if w == "__syscall" || has(l.externs, w) || hard { append(out, "${f.file}: ${f.name} calls ${w}") }
+		}
+		if !starts_with(f.name, "_") && _address(f) { raw[f.name] = true }
+		if !known(f.name) && !has(passed, f.name) {
+			for w in _aimed(f, takers) { append(out, "${f.file}: ${f.name} gives ${w} its own text") }
+		}
+	}
+	more := true
+	while more {
+		more = false
+		for f in l.funs {
+			if has(raw, f.name) || has(doors, f.name) || starts_with(f.file, "os_") { continue }
+			if any(keys(f.names), w => has(raw, w) && !has(doors, w) && !has(quiet, w) && w != f.name && f.name != "main") {
+				raw[f.name] = true
+				more = true
+			}
+		}
+	}
+	for f in l.funs {
+		if has(raw, f.name) && !starts_with(f.name, "_") && !has(doors, f.name) && !has(quiet, f.name) { append(out, "${f.file}: ${f.name} reaches hardware or an address") }
+	}
+	for name in append(keys(doors), powers.own()...) {
+		if !any(l.funs, f => f.name == name) && !has(l.externs, name) { append(out, "doors.lych: ${name} is not in std/") }
+	}
+	return out
+}
+
+fn _files() !map[str]str {
+	files := make(map[str]str)
+	for name in list_dir("std")? {
+		if ends_with(name, ".lych") { files[name[..len(name) - 5]] = read_file("std/${name}")? }
+	}
+	return files
+}
+
+test "every way out of the library is a door, or has a reason" {
+	// A new one goes into compiler/powers/doors.lych, and into std/limits.lych when it has a path.
+	assert join(_unknown(_files()?), "\n") == ""
+}
+
+test "a new way out is noticed" {
+	files := _files()?
+	files["new"] = "extern \"x.dll\" fn __new_far(a int)\nfn a() { __new_far(1) }\nfn b(p str) { __os_syscall(1, 0, 0, 0, 0, 0, 0) }\nfn c() { println(\"\${__os_new()}\") }\nfn peek(at, n int) int { return __ld(at + n) }\nfn d() { __child_fails(1, 2) }\nextern \"y.dll\" {\n\tfn __new_near(a int) int\n}\nglobal __new_g = __new_near(1)\nconst __NEW = [__os_new()]\nstruct NewS {\n\tn int = __os_new()\n}\nfn e() { __os_twice() }\nfn g(host str) { __pg_conf(host) }\nfn h(a int, port str) { __port_open(\"\${port}\") }\n"
+	files["new2"] = "fn __os_twice() int { return 1 }\nfn i() { __os_twice() }\n"
+	files["os_new"] = "fn __os_new() int { return 1 }\nfn __os_twice() int { return 1 }\n"
+	files["chip_new"] = "fn _deep() { __reg_set(1610612736, 1) }\nfn lamp() { _deep() }\n"
+	files["http_get2"] = ""
+	assert _unknown(files) == ["new: a calls __new_far", "new: c calls __os_new", "new: d calls __child_fails", "new: __new_g calls __new_near", "new: __NEW calls __os_new", "new: NewS calls __os_new", "new: e calls __os_twice", "new: g gives __pg_conf its own text", "new: h gives __port_open its own text", "new: peek reaches hardware or an address", "chip_new: lamp reaches hardware or an address"]
+}

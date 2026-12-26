@@ -51,7 +51,7 @@ for f in (lambda: h.share(1, 0), lambda: h.root(-1.0)):
 }
 
 // What the compiler says about a file that cannot be a library.
-fn _refused(c Checks, lychee str, dir str, name str, text str, want str) ! {
+fn _refused(c Checks, lychee, dir, name, text, want str) ! {
 	write_file(dir + "/bad.lych", text)?
 	r := said(dir, [lychee, "build", "--lib", "bad.lych"])?
 	expect(c, name, r.code == 1 && contains(r.out, want), r.out)

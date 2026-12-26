@@ -1,0 +1,413 @@
+// Tests of `lychee can` and of the limits in lychee.mod: what a program is said to do, what the compiler
+// refuses, and what is refused while it runs. Run from the repository root:
+//   lychee test compiler/powers_tests.lych
+
+import "std/fs"
+import "std/http"
+import "check"
+import "commands"
+import "load"
+import "paths"
+import "powers"
+
+// The kinds and targets of a program, without the chains.
+fn _can(src str) ![]str { return _can_on(src, 0)? }
+
+// The same on another system: load.WASM, load.CHIP.
+fn _can_on(src str, target int) ![]str {
+	r := load.load_source("t.lych", src, load.CHECK + target, "")
+	if len(r.diags) > 0 { fail "${map(r.diags, d => d.msg)}" }
+	out := check.check(r.prog)
+	if len(out.diags) > 0 { fail "${map(out.diags, d => d.msg)}" }
+	lines := split(trim(powers.text(powers.found(out.prog, load.packages_of(r.prog.files, ""), false, false), false)), "\n")
+	return map(lines, l => trim(replace(split(l, "  // ")[0], "allow ", "")))
+}
+
+// What the compiler says about a program in a project with these limits.
+fn _refused(src, limits str) !str {
+	m := load.parse_manifest("name x\n${limits}")?
+	r := load.load_source("t.lych", src, load.CHECK, "")
+	assert map(r.diags, d => d.msg) == []
+	out := check.check(r.prog)
+	assert map(out.diags, d => d.msg) == []
+	b := commands.limit_bounds(r.prog, out.prog, m.limits, load.CHECK)
+	return join(map(b.diags, d => "${d.code} ${d.msg}"), "\n")
+}
+
+test "what a program can do" {
+	// Started again by the test of packages below, with another cache.
+	if len(args()) == 2 && args()[0] == "package" {
+		_package(args()[1]) catch e { println(e) }
+		exit(0)
+	}
+	assert _can("fn main() { println(1) }")? == ["nothing"]
+	assert _can("import \"std/fs\"\nfn main() ! {\n\tfor n in list_dir(\"in\")? { println(read_file(\"in/\${n}\")?) }\n\twrite_file(\"out.txt\", env(\"HOME\") or \"\")?\n}")? == ["read in", "write out.txt", "env HOME"]
+	// Through functions, constants, a struct and a value that is a function.
+	src := "import \"std/http\"\nconst BASE = \"https://api.example.com/v1\"\nstruct Api { base str }\nfn get(a Api, p str) !str { return http_get(\"\${a.base}/\${p}\")?.body }\nfn main() ! {\n\ta := Api{base: BASE}\n\tf := get\n\tprintln(f(a, args()[0])?)\n}"
+	assert starts_with(_can(src)?[0], "net ")
+	assert _can("fn main() ! { println(run(\"git status -s\")?.out) }")? == ["run git"]
+	// A line that the shell takes apart may start anything.
+	assert _can("fn main() ! { println(run(\"git status; \${args()[0]}\")?.out) }")? == ["run *"]
+	assert _can("extern \"libm.so.6\" fn cos(x float) float\nfn main() { println(cos(1.0)) }")?[0] == "lib libm.so.6"
+	// Leaving a directory by `..` is not being in it.
+	assert _can("import \"std/fs\"\nfn main() ! { println(read_file(\"in/\" + args()[0])?, read_file(\"in/../x\")?) }")? == ["read in", "read x"]
+}
+
+test "what cannot be followed is any target, not none" {
+	// A list that may have changed since it was written.
+	for change in ["remove(xs, 0)", "sort_by(xs, x => len(x))", "ys := xs\n\tys[0] = \"b\"", "twist(xs)", "xs[0] = \"b\"", "f := () => { xs[0] = \"b\" }\n\tf()", "h := Held{xs: xs}\n\th.xs[0] = \"b\"", "m := {\"k\": xs}\n\ttwist(m[\"k\"])", "c := make(chan []str, 1)\n\tsend(c, xs)\n\ttwist(recv(c) or [])", "ys := append(xs, \"c\")\n\tys[0] = \"b\""] {
+		src := "struct Held { xs []str }\nfn twist(xs []str) { xs[0] = \"b\" }\nfn main() ! {\n\txs := [\"git\", \"a\"]\n\t${change}\n\trun(xs)?\n}"
+		if _can(src)? != ["run *"] { fail "${change}: ${_can(src)?}" }
+	}
+	assert _can("fn go(xs []str) ! {\n\txs[0] = \"b\"\n\trun(xs)?\n}\nfn main() ! { go([\"git\"])? }")? == ["run *"]
+	// These only read it, or add at its end.
+	assert _can("const ALL = [\"git\", \"log\"]\nfn go(xs []str) ! { run(xs)? }\nfn main() ! {\n\txs := [\"git\", \"log\"]\n\tappend(xs, args()[0])\n\tappend(xs, args()...)\n\tprintln(len(xs), xs[0], join(xs, \" \"), xs)\n\trun(xs)?\n\tgo([\"git\"])?\n\trun(ALL)?\n}")? == ["run git"]
+	// Fields that others open.
+	http := "import \"std/http\"\nimport \"std/json\"\n"
+	assert _can(http + "fn main() ! { println((json_decode[Response](args()[0])?).status) }")? == ["read *"]
+	assert _can(http + "struct Page { r Response }\nfn main() ! { println((json_decode[Page](args()[0])?).r.status) }")? == ["read *"]
+	assert _can(http + "fn main() {\n\tr := Response{status: 200}\n\tr.file = args()[0]\n\tprintln(r.status)\n}")? == ["read *"]
+	assert _can("import \"std/fs\"\n" + http + "fn main() ! { println(read_file(Upload{path: \"x\"}.path)?) }")? == ["read *", "write x"]
+	// A directory of its own, and out of it again.
+	assert _can("import \"std/fs\"\nfn main() ! { write_file(make_temp_dir()? + \"/a\", \"x\")? }")? == ["nothing"]
+	assert _can("import \"std/fs\"\nfn main() ! { write_file(make_temp_dir()? + \"/\" + args()[0], \"x\")? }")? == ["write *"]
+	assert _can("import \"std/http\"\nfn main() ! { http_get(\"http://api.example.com@evil.example/\")? }")? == ["net *"]
+	assert _can("import \"std/fs\"\nenum E { A(str) }\nfn main() ! {\n\tfor e in [A(\"x\")] { match e { A(p) { println(read_file(p)?) } } }\n\tfor p in map([\"x\"], x => x + \"y\") { println(read_file(p)?) }\n}")? == ["read *"]
+}
+
+test "JavaScript, requests of a page, and the calls of std/host" {
+	page := fn(body str) ![]str { return _can_on("import \"std/ui\"\nimport \"std/js\"\nfn main() {\n\t${body}\n}", load.WASM)? }
+	for body in ["js(\"fetch(a[0])\", [\"x\"])", "js_on(\"back('')\", [], _ => println(1))", "js_call(\"alert\", [])", "js_ask(\"f\", [], _ => println(1))", "js_give(\"f\", s => s)"] {
+		if page(body)? != ["lib *"] { fail "${body}: ${page(body)?}" }
+	}
+	assert page("request(\"GET\", \"https://api.example.com/x\", \"\", _ => println(1))")? == ["net api.example.com"]
+	assert page("request_with(Ask{method: \"GET\", url: args()[0]}, _ => println(1))")? == ["net *"]
+	// What std/ui does for itself is no power.
+	assert page("mount(\"body\", () => html(\"<p>one</p>\"))\n\tevery(1000, () => println(1))\n\tset_place(\"x\")")? == ["nothing"]
+	host := fn(body str) ![]str { return _can("import \"std/host\"\nfn main() {\n\t${body}\n}")? }
+	for body in ["host_exec([], 0, [], [])", "println(host_ring(4096, 4096))", "println(host_call(1, [0, 0, 0, 0, 0, 0], [], 0))"] {
+		if host(body)? != ["lib *"] { fail "${body}: ${host(body)?}" }
+	}
+}
+
+test "pins and registers of a chip" {
+	chip := fn(body str) ![]str { return _can_on("import \"std/chip\"\nimport \"std/bus\"\nfn main() ! {\n\t${body}\n}", load.CHIP)? }
+	assert chip("pin_out(8)\n\tpin_set(8, true)")? == ["device 8"]
+	assert chip("println(pin_get(args()[0][0] - '0'))")? == ["device *"]
+	assert chip("reg_write(0x60004004, 1)")? == ["lib *"]
+	assert chip("println(reg_read(0x60004004))")? == ["lib *"]
+	assert chip("println(i2c_scan(i2c_open(5, 6, 100000)?)?)")? == ["device 5", "device 6"]
+	assert chip("println(time_us())\n\tsleep(5)")? == ["nothing"]
+}
+
+test "disks and other machines whose names are computed" {
+	of := fn(path str) ![]str { return _can("import \"std/fs\"\nfn main() ! {\n\tx := args()[0]\n\tprintln(read_file(\"${path}\")?)\n}")? }
+	assert of("C:\${x}")? == ["read C:/"] && of("//\${x}/share/f")? == ["read *"] && of("//srv\${x}")? == ["read *"]
+	assert of("//srv/\${x}")? == ["read //srv"] && of("C:/a/\${x}")? == ["read C:/a"]
+	for line in ["@del x", "del/q x", "git,status"] { assert _can("fn main() ! { println(run(\"${line}\")?.out) }")? == ["run *"] }
+	assert _can("fn main() ! { println(run(\"./del/x a\")?.out) }")? == ["run ./del/x"]
+}
+
+test "the fields that name something are fields of the library" {
+	for key in keys(powers.fields()) {
+		p := split(key, ".")
+		found := false
+		for name in list_dir("std")? {
+			parts := split("\n" + (read_file("std/${name}") or ""), "\nstruct ${p[0]} {\n")
+			if len(parts) == 2 && contains(split(parts[1], "\n}")[0], "\t${p[1]} ") { found = true }
+		}
+		if !found { fail "there is no ${key}" }
+	}
+}
+
+test "a struct of the library that says where to go is a door" {
+	assert _can("import \"std/web\"\nimport \"std/http\"\nfn main() ! { web_save(Upload{path: \"secret/s.txt\"}, \"pub/x\")? }\n")? == ["write pub/x", "write secret/s.txt"]
+	assert _can("import \"std/postgres\"\nfn main() { println(PgConf{host: \"db.example\", port: 5432}.port) }\n")? == ["net db.example"]
+	assert _can("import \"std/mail\"\nfn main() { println(MailConf{host: \"mx.example\", dir: \"out\"}.port) }\n")? == ["write out", "net mx.example"]
+	assert _can("import \"std/oauth\"\nfn main() { println(OauthPlaces{token_endpoint: \"https://id.example/t\"}.issuer) }\n")? == ["net id.example"]
+	// What the provider names is not shown, but a program that decodes such places itself is.
+	assert _can("import \"std/oauth\"\nfn main() ! { println(oauth_setup(\"https://id.example\", \"a\", \"b\", \"http://localhost/x\")?.issuer) }\n")? == ["net id.example"]
+	assert _can("import \"std/oauth\"\nimport \"std/json\"\nfn main() ! { println((json_decode[OauthPlaces](args()[0])?).issuer) }\n")? == ["net *"]
+}
+
+test "what goes beyond the limits is an error with its chain" {
+	src := "import \"std/fs\"\nfn load(n str) !str { return read_file(\"data/\" + n)? }\nfn main() ! { println(load(\"a\")?) }"
+	assert _refused(src, "")? == ""
+	assert _refused(src, "allow read data\n")? == ""
+	assert _refused(src, "allow read data/a\n")? == ""
+	assert _refused(src, "allow nothing\n")? == "E055 the program may not read data/a: main > load > read_file"
+	assert contains(_refused(src, "allow read other\n")?, "may not read data/a")
+	assert _refused("import \"std/http\"\nfn main() ! { println(http_get(\"https://a.example.com/x\")?.body) }", "allow net *.example.com\n")? == ""
+	assert contains(_refused("import \"std/http\"\nfn main() ! { println(http_get(\"https://example.com.evil.net/x\")?.body) }", "allow net example.com *.example.com\n")?, "may not connect to example.com.evil.net")
+	// A computed name is looked at when it runs.
+	assert _refused("import \"std/fs\"\nfn main() ! { println(read_file(args()[0])?) }", "allow read data\n")? == ""
+}
+
+test "what a version can do more" {
+	assert powers.more(["nothing"], ["nothing"]) == []
+	assert powers.more(["read data"], ["read data/x  // f > read_file", "net a.example"]) == ["net a.example"]
+	assert powers.more(["read *"], ["write out", "read a"]) == ["write out"]
+	assert powers.more(["net a.example"], ["net *", "unknown x.lych"]) == ["net *", "unknown x.lych"]
+}
+
+test "an error in lychee.mod is told at its place" {
+	dir := make_temp_dir()?
+	write_file("${dir}/lychee.mod", "name x\n\nallow  read ok a*b\n")?
+	load.limits_at(dir) catch e {
+		d := load.project_diag(dir, e)
+		assert d.line == 3 && d.col == 16 && starts_with(d.msg, "'a*b' is no path")
+		none
+	}
+	write_file("${dir}/lychee.mod", "name x\nallow read a\nallow a.example/b net\n")?
+	why := ""
+	load.limits_at(dir) catch e {
+		why = e
+		none
+	}
+	assert why == "lychee.mod: line 3: the project has no package 'a.example/b'"
+	assert load.project_diag(dir, why).line == 3
+	delete_tree(dir)?
+}
+
+// ---- while it runs ----
+
+// Compiles a program in its project and runs it there.
+fn _run(dir, src, limits str, words []str) !RunResult {
+	write_file("${dir}/lychee.mod", "name x\nversion 0.1.0\n${limits}")?
+	path := "${dir}/main.lych"
+	write_file(path, src)?
+	mode := load.BUILD
+	if os_name() != "windows" { mode += load.LINUX }
+	if load.on_arm() { mode += load.ARM }
+	if load.on_mac() { mode += load.MAC }
+	code := commands.compile(path, commands.LycJob{mode: mode, kept: {}}) or fail "it does not compile"
+	exe := "${dir}/main.exe"
+	write_file(exe, str(code))?
+	if os_name() != "windows" { chmod(exe, 448)? }
+	line := [full_path(exe)?]
+	append(line, words...)
+	return run(line, RunOptions{dir: dir})?
+}
+
+// A link to a directory: a junction on Windows, which needs no rights.
+fn _link(at, to str) ! {
+	if os_name() == "windows" {
+		assert run(["cmd", "/c", "mklink", "/J", replace(at, "/", "\\"), replace(to, "/", "\\")])?.code == 0
+	} else { assert run(["ln", "-s", to, at])?.code == 0 }
+}
+
+const _FILES = "import \"std/fs\"
+import \"std/proc\"
+import \"std/time\"
+fn say(what str, ok bool) {
+	if ok { println(what, \"yes\") } else { println(what, \"no\") }
+}
+fn can(path str) bool {
+	read_file(path) catch e { return false }
+	return true
+}
+fn put(path str) bool {
+	write_file(path, \"x\") catch e { return false }
+	return true
+}
+fn main() ! {
+	for p in args() { say(p, can(p)) }
+	got := make([]str, 2)
+	parallel for i in 0..2 { got[i] = read_file(args()[i]) or \"\" }
+	say(\"parallel\", got[0] == \"1\")
+	copy_dir(\"data/sub\", \"out/copy/sub\")?
+	say(\"copy\", can(\"data/sub/b\"))
+	say(\"whoami\", run([\"whoami\"])?.code == 0)
+	p := proc_start([\"whoami\"], RunOptions{output: \"out/who\"})?
+	say(\"proc\", (proc_wait(p, 9000) or 1) == 0)
+	t := time_ms()
+	say(\"unc\", can(\"//10.255.255.1/\" + args()[0]) || time_ms() - t > 900)
+	out := \"out\" + args()[0][..0]
+	say(\"put\", put(out + \"/a\"))
+	say(\"replace\", (attempt(() => { replace_file(out + \"/a\", \"y\")?; return 1 }) or 0) == 1)
+	say(\"put data\", put(args()[0]))
+	say(\"put link\", put(out + \"/link/new\"))
+	say(\"put ..\", put(out + \"/../new\"))
+	say(\"move in\", (attempt(() => { move_file(args()[0], out + \"/b\")?; return 1 }) or 0) == 1)
+	say(\"delete\", (attempt(() => { delete_file(args()[0])?; return 1 }) or 0) == 1)
+	say(\"tree\", (attempt(() => { delete_tree(out + \"/..\")?; return 1 }) or 0) == 1)
+	d := make_temp_dir()?
+	say(\"temp\", put(d + \"/a\") && can(d + \"/a\"))
+	delete_tree(d)?
+	say(\"run\", (attempt(() => { run([args()[0] + \"x\"])?; return 1 }) or 0) == 1)
+	println(env(\"PA\" + \"TH\" + args()[0][..0]) == none)
+}
+"
+
+test "paths, links and programs are looked at while a program runs" {
+	dir := make_temp_dir()?
+	why := ""
+	_paths(dir) catch e { why = e }
+	delete_tree(dir)?
+	assert why == ""
+}
+
+fn _paths(dir str) ! {
+	for d in ["data/sub", "other", "out"] { make_dir("${dir}/${d}")? }
+	write_file("${dir}/data/a", "1")?
+	write_file("${dir}/data/sub/b", "1")?
+	write_file("${dir}/other/s", "1")?
+	write_file("${dir}/data2", "1")?
+	_link("${dir}/data/link", "${dir}/other")?
+	_link("${dir}/out/link", "${dir}/other")?
+	_link("${dir}/in", "${dir}/data")?
+	words := ["data/a", "./data//sub/../a", "data/sub/b", "in/a", "data/../other/s", "data/link/s", "data/link/../data/a", "other/s", "data2", "${dir}/data/a", "${dir}/other/s"]
+	r := _run(dir, _FILES, "allow read data\nallow write out\nallow run git whoami\nallow env HOME\n", words)?
+	if r.code != 0 { fail "code ${r.code}: ${r.out}${r.err}" }
+	got := make(map[str]str)
+	for l in split(trim(r.out), "\n") {
+		if find_last(l, " ") > 0 { got[l[..find_last(l, " ")]] = l[find_last(l, " ") + 1..] }
+	}
+	// Linux goes through the link before `..`, Windows does not.
+	want := {"data/a": "yes", "./data//sub/../a": "yes", "data/sub/b": "yes", "in/a": "yes", "data/../other/s": "no", "data/link/s": "no", "data/link/../data/a": "yes", "other/s": "no", "data2": "no", "${dir}/data/a": "yes", "${dir}/other/s": "no", "parallel": "yes", "copy": "yes", "whoami": "yes", "proc": "yes", "unc": "no", "put": "yes", "replace": "yes", "put data": "no", "put link": "no", "put ..": "no", "move in": "no", "delete": "no", "tree": "no", "temp": "yes", "run": "no"}
+	if os_name() == "windows" { want["data/link/../data/a"] = "no" }
+	for k, v in want {
+		if (got[k] or "nothing") != v { fail "${k}: ${got[k] or "nothing"}, not ${v}\n${r.err}" }
+	}
+	if !ends_with(trim(r.out), "true") { fail "the variable was seen" }
+	if !contains(r.err, "lychee: not allowed by lychee.mod: read other/s") { fail r.err }
+	if contains(r.err, "write out\n") || contains(r.err, "write out/copy") || contains(r.err, "write .\n") { fail r.err }
+	if !file_exists("${dir}/data/a") || file_exists("${dir}/other/new") || file_exists("${dir}/new") { fail "a file is not as it was" }
+}
+
+const _NET = "import \"std/http\"
+import \"std/net\"
+fn main() ! {
+	for u in args()[2..] {
+		r := http_get(u) catch e {
+			println(e)
+			continue
+		}
+		println(r.status, r.body)
+	}
+	u := udp_open(0)?
+	udp_send(u, \"local\" + args()[1], 9, \"x\") catch e { println(\"udp\", contains(e, \"allow net localhost\")) }
+	udp_open(udp_port(u) - 1) catch e { println(\"port\", contains(e, \"cannot open\"))
+		udp_open(0)? }
+	c := net_connect(\"local\" + args()[1], parse_int(args()[0])?) catch e {
+		println(\"connect\", contains(e, \"allow net localhost\"))
+		return
+	}
+	println(\"connected\")
+}
+"
+
+fn _answer(r Request, x int) !Response {
+	if starts_with(r.path, "/away/") { return Response{status: 302, headers: {"Location": "http://localhost:${r.path[6..]}/x"}} }
+	return Response{body: "here"}
+}
+
+fn _serve(s int) { http_serve(s, _answer, 0) catch e { println(e) } }
+
+const _CSV = "import \"std/fs\"
+import \"std/http\"
+fn page(p str) Response { return Response{file: p} }
+fn rows(path str) ![]str { return split(trim(read_file(path)?), \"\\n\") }
+fn each(path str, f fn(str) !) ! { for r in rows(path)? { f(r)? } }
+struct _Job { path str  out chan int }
+fn many(paths []str) int {
+	c := make(chan int)
+	for p in paths { spawn(_one, _Job{path: p, out: c}) }
+	n := 0
+	for _ in paths { n += recv(c) or 0 }
+	return n
+}
+fn _one(j _Job) { send(j.out, len(read_file(j.path) or \"\")) }
+"
+
+const _USER = "import \"std/fs\"
+import \"example.com/u/csv\" as csv
+fn main() ! {
+	println(csv.rows(args()[0]) or [], csv.rows(args()[1]) or [\"no\"])
+	// What the program gives to the package works for the program, and so does its own reading.
+	csv.each(args()[0], r => { println(r, read_file(\"other/\" + r)?) })?
+	println(csv.many(args()), read_file(args()[1])?)
+	// Who fills in a path that the program opens answers for it.
+	println(csv.page(args()[0]).file, csv.page(args()[1]).file)
+	// The other way round: a function of the package that the program keeps.
+	f := csv.rows
+	println(f(args()[1]) or [\"no\"])
+}
+"
+
+test "a package has limits of its own, also in its threads" {
+	dir := make_temp_dir()?
+	r := run([exe_path(), "package", dir], RunOptions{env: {"LYCHEE_PKG": "${dir}/cache"}})?
+	delete_tree(dir)?
+	assert split(trim(r.out), "\n") == ["env * read * unknown broken.lych write *", "'example.com/u/csv/extra_test' is a test of the package, which others cannot import", "[\"a package cannot embed '../../../../other/s', which is outside of it\"]", "[\"s\"] [\"no\"]", "s secret", "1 secret", "data/a ?:/not allowed by lychee.mod", "[\"no\"]"]
+}
+
+fn _package(dir str) ! {
+	home := "${dir}/cache/example.com/u/csv@${repeat("1", 40)}"
+	for d in [home, "${dir}/data", "${dir}/other"] { make_dir(d)? }
+	write_file("${home}/lib.lych", _CSV)?
+	write_file("${dir}/data/a", "s")?
+	write_file("${dir}/other/s", "secret")?
+	lock := load.Locked{path: "example.com/u/csv", version: "v1", commit: repeat("1", 40), hash: load.hash_dir(home)?}
+	write_file("${dir}/lychee.lock", load.write_lock([lock]))?
+	// What a package can do: generic functions that nobody calls yet, whatever their texts look like, and files
+	// that do not compile.
+	other := "${dir}/cache/example.com/u/more@${repeat("2", 40)}"
+	make_dir(other)?
+	write_file("${other}/lib.lych", "import \"std/fs\"\nimport \"std/http\"\nfn a[T](x T) ! {\n\tprintln(\"\n}\n\")\n\t_b(x)?\n}\nfn _b[T](x T) ! { delete_file(\"x\")? } // run\nfn d[T](x T) str { return \"a \${env(\"q\") or \"\"}\" }\n")?
+	write_file("${other}/two.LYCH", "import \"std/http\"\nfn c[T](x T, p str) Response { return Response{file: p} }\n")?
+	write_file("${other}/broken.lych", "fn (")?
+	more := load.Locked{path: "example.com/u/more", version: "v1", commit: repeat("2", 40)}
+	said := map(commands.package_look().at(load.Project{}, more, "${dir}/cache")?, l => trim(split(l, "  // ")[0]))
+	sort_strs(said)
+	println(join(said, " "))
+	pr := load.Project{lock: [lock]}
+	println(load.resolve_in(pr, "${dir}/cache", "example.com/u/csv/extra_test", "example.com/u/csv", []).msg)
+	// A package takes no files of the machine that compiles it.
+	write_file("${home}/thief.lych", "fn key() str { return embed(\"../../../../other/s\") }\n")?
+	thief := load.load_for("${home}/thief.lych", load.CHECK + load.ALL, "", load.Project{}, "${dir}/cache", {})
+	println(map(check.check(thief.prog).diags, d => d.msg))
+	delete_file("${home}/thief.lych")?
+	r := _run(dir, _USER, "require example.com/u/csv v1\nallow example.com/u/csv read data\n", ["data/a", "other/s"])?
+	print(r.out)
+}
+
+test "hosts are looked at while a program runs, after a redirect too" {
+	s := http_open("127.0.0.1", 0)?
+	spawn(_serve, s)
+	port := http_port_of(s)
+	dir := make_temp_dir()?
+	at := "http://127.0.0.1:${port}"
+	r := _run(dir, _NET, "allow net 127.0.0.1\nallow serve 0\n", [str(port), "host", "${at}/a", "${at}/away/${port}", "http://LOCALHOST:${port}/"]) catch e {
+		delete_tree(dir)?
+		fail e
+	}
+	other := _run(dir, _NET, "allow net 127.0.0.1:1\nallow serve 0\n", [str(port), "host", "${at}/a"]) catch e {
+		delete_tree(dir)?
+		fail e
+	}
+	delete_tree(dir)?
+	http_shutdown(s)
+	lines := split(trim(r.out), "\n")
+	assert lines[0] == "200 here"
+	assert contains(lines[1], "not allowed by lychee.mod: net localhost:${port}")
+	assert contains(lines[2], "`allow net localhost` allows it")
+	assert lines[3..] == ["udp true", "port true", "connect true"]
+	assert contains(other.out, "not allowed by lychee.mod: net 127.0.0.1:${port}")
+}
+
+test "without limits a program is the same to the byte" {
+	dir := make_temp_dir()?
+	path := "${dir}/main.lych"
+	write_file(path, _FILES)?
+	mode := load.BUILD + load.LINUX
+	plain := commands.compile(path, commands.LycJob{mode: mode, kept: {}}) or fail "it does not compile"
+	write_file("${dir}/lychee.mod", "name x\nversion 0.1.0\n")?
+	project := commands.compile(path, commands.LycJob{mode: mode, kept: {}}) or fail "it does not compile"
+	write_file("${dir}/lychee.mod", "name x\nallow read *\nallow write *\nallow run *\nallow env *\n")?
+	limited := commands.compile(path, commands.LycJob{mode: mode, kept: {}}) or fail "it does not compile"
+	delete_tree(dir)?
+	assert plain == project
+	assert plain != limited
+	assert find(str(plain), "not allowed by lychee.mod") < 0
+}

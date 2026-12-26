@@ -51,7 +51,7 @@ fn state(t Tab) !str { return tab_js(t, "document.querySelector('p').innerText")
 
 fn field(t Tab, id str) !str { return tab_js(t, "document.getElementById('${id}').value")? }
 
-fn typed(t Tab, id str, text str) ! {
+fn typed(t Tab, id, text str) ! {
 	tab_js(t, "document.getElementById('${id}').focus(); document.getElementById('${id}').select()")?
 	for c in text { tab_ask(t, "Input.insertText", {"text": chr(c)})? }
 }
@@ -66,7 +66,7 @@ fn look(t Tab, cases [][]str) ! {
 }
 
 // Types into a field and presses Enter. What the form got stands last in the state.
-fn send(t Tab, id str, text str) !str {
+fn send(t Tab, id, text str) !str {
 	typed(t, id, text)?
 	if text == "" { tab_js(t, "document.getElementById('${id}').value=''; document.getElementById('${id}').dispatchEvent(new Event('input',{bubbles:true}))")? }
 	tab_js(t, "document.getElementById('${id}').form.requestSubmit()")?

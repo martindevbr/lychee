@@ -52,7 +52,7 @@ fn use(c chan str, q Q) {
 	put(c, q)
 	if rnd(3) > 0 { take(c, q) }
 }
-fn echo(c chan str, back chan str, n int) { for i in 0..n {
+fn echo(c, back chan str, n int) { for i in 0..n {
 	s := recv(c) or "x"
 	if rnd(4) == 0 { sleep(0) }
 	send(back, s)
@@ -68,7 +68,7 @@ fn pick(m map[str]chan str, k str) ?chan str {
 	return none
 }
 fn last(cs []chan str) chan str { return cs[len(cs) - 1] }
-fn step(seed int, rounds int) {
+fn step(seed, rounds int) {
 	cs := make([]chan str, 0)
 	qs := make([]Q, 0)
 	named := make(map[str]chan str)
@@ -191,7 +191,7 @@ fn step(seed int, rounds int) {
 	}
 }
 fn t0(c chan str) str { return "" }
-fn worker(seed int, rounds int, done chan int) {
+fn worker(seed, rounds int, done chan int) {
 	step(seed, rounds)
 	send(done, seed)
 }

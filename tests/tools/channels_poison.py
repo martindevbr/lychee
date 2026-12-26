@@ -20,7 +20,7 @@ import tempfile
 ROOT = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", ".."))
 EXE = ".exe" if os.name == "nt" else ""
 LYCHEE = os.path.join(ROOT, "target", "release", "lychee" + EXE)
-TESTS = ["channels", "threads", "proc_open", "http_open", "http_serve", "ws", "web", "jobs", "log", "db_threads", "postgres", "attempt", "acme", "acme_renew", "http_client", "net", "ai", "mail"]
+TESTS = ["channels", "threads", "proc_open", "http_open", "http_serve", "ws", "web", "jobs", "log", "db_threads", "postgres", "attempt", "proc_pty", "acme", "acme_renew", "http_client", "net", "ai", "mail"]
 TOOLS = [["web_threads.py"], ["web_beside.py"], ["db_storm.py"], ["db_threads.py"]]
 CHECK = r'''
 // Ends the program when the core of a channel is over, or was never one.

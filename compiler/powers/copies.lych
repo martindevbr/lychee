@@ -1,0 +1,190 @@
+// The limits of packages while the program runs. When a package with limits calls the library, the library
+// has to know for whom it works: so what such a package calls gets a copy of its own, in which
+// __lim_who (std/limits.lych) gives another number. No call says or keeps anything for it, a function
+// that a package was given goes on working for whoever wrote it, and threads need nothing.
+
+import "../tree"
+
+struct _Copies {
+	prog tree.TProg
+	index map[str]int
+	// per function: the bit of its package, whether it leads to __lim_who, whether it may be copied
+	own []int
+	leads []bool
+	whole []bool
+	made map[str]bool
+	fields map[str][]Door
+}
+
+struct _Called {
+	c _Copies
+	all []str
+}
+
+// bits: per file the bit of its package among those with limits, 0 for all others.
+fn copies(prog tree.TProg, bits []int) {
+	n := len(prog.funcs)
+	c := _Copies{prog: prog, index: {}, own: [], leads: make([]bool, n), whole: [], made: {}, fields: fields()}
+	names := make([][]str, 0)
+	for i, f in prog.funcs {
+		c.index[f.name] = i
+		append(c.own, bits[f.file])
+		append(c.whole, prog.trusted[f.file] && _machinery(prog.files[f.file]))
+		u := _Called{c: c, all: []}
+		tree.walk(u, f.body, (x, s) => {
+			match s.k {
+				TsAssign(to, _) {
+					match to.k {
+						TeField(o, name, _) {
+							if _opened(x.c, tree.tt_show(x.c.prog.types, o.ty), name) >= 0 { append(x.all, "__lim_given") }
+						}
+						else { }
+					}
+				}
+				else { }
+			}
+		}, (x, e) => {
+			if tree.named(e) != "" { append(x.all, tree.named(e)) }
+			match e.k {
+				TeStruct(n, names, _, xs) {
+					for i, v in xs {
+						if v.k != tree.TeStr("") && _opened(x.c, n, names[i]) >= 0 { append(x.all, "__lim_given") }
+					}
+				}
+				else { }
+			}
+		})
+		append(names, u.all)
+	}
+	c.leads[c.index["__lim_who"]] = true
+	changed := true
+	while changed {
+		changed = false
+		for i in 0..n {
+			if c.leads[i] || c.whole[i] { continue }
+			if any(names[i], x => has(c.index, x) && c.leads[c.index[x]]) {
+				c.leads[i] = true
+				changed = true
+			}
+		}
+	}
+	for i in 0..n {
+		if c.own[i] != 0 && c.leads[i] { prog.funcs[i].body = _body(c, prog.funcs[i].body, c.own[i]) }
+	}
+}
+
+// What starts threads and holds memory is there once.
+fn _machinery(file str) bool {
+	if starts_with(file, "std/os_") || starts_with(file, "std/prelude_cycles") || file == "<entry>" { return true }
+	return contains(["std/prelude_threads", "std/prelude_berths", "std/prelude_handover", "std/prelude_heap", "std/prelude_large", "std/prelude_copies", "std/prelude_channels", "std/prelude_parallel"], file)
+}
+
+// Whether others open the path in a field: 0 to read it, 1 to write it, else -1.
+fn _opened(c _Copies, struct_name, field str) int {
+	for d in (c.fields["${struct_name}.${field}"] or []) {
+		if d.kind == READ { return 0 }
+		if d.kind == WRITE { return 1 }
+	}
+	return -1
+}
+
+// The value for a field, looked at when others open what it names.
+fn _given(c _Copies, struct_name, field str, x tree.TE, w int) tree.TE {
+	new := _expression(c, x, w)
+	kind := _opened(c, struct_name, field)
+	if kind < 0 || x.k == tree.TeStr("") { return new }
+	return tree.TE{k: tree.TeCall(_copy(c, "__lim_given", w), [tree.TE{k: tree.TeInt(kind), ty: tree.TY_INT, pos: x.pos}, new]), ty: x.ty, pos: x.pos}
+}
+
+// The name of a function as somebody calls it who works for the packages `who`, after making it.
+fn _copy(c _Copies, name str, who int) str {
+	i := c.index[name] or -1
+	if i < 0 || !c.leads[i] { return name }
+	all := who | c.own[i]
+	if all == c.own[i] { return name }
+	new := "${name}@for${all}"
+	if has(c.made, new) { return new }
+	c.made[new] = true
+	f := c.prog.funcs[i]
+	g := tree.TFunc{name: new, params: f.params, ptys: f.ptys, ret: f.ret, fallible: f.fallible, body: [], file: f.file, pos: f.pos, is_test: false, test_name: "", is_ext: false, dll: "", sym: "", nslots: f.nslots, slot_types: f.slot_types[..], assigned: f.assigned[..]}
+	append(c.prog.funcs, g)
+	if name == "__lim_who" {
+		g.body = [tree.TS{k: tree.TsReturn(tree.TE{k: tree.TeInt(all), ty: tree.TY_INT, pos: f.pos}), pos: f.pos}]
+	} else {
+		g.body = _body(c, f.body, all)
+	}
+	return new
+}
+
+fn _body(c _Copies, body []tree.TS, who int) []tree.TS {
+	return map(body, s => _statement(c, s, who))
+}
+
+fn _statement(c _Copies, s tree.TS, w int) tree.TS {
+	k := s.k
+	match s.k {
+		TsLet(n, e, slot) { k = tree.TsLet(n, _expression(c, e, w), slot) }
+		TsAssign(a, b) {
+			value := _expression(c, b, w)
+			match a.k {
+				TeField(o, name, _) { value = _given(c, tree.tt_show(c.prog.types, o.ty), name, b, w) }
+				else { }
+			}
+			k = tree.TsAssign(_expression(c, a, w), value)
+		}
+		TsIf(x, a, b) { k = tree.TsIf(_expression(c, x, w), _body(c, a, w), _body(c, b, w)) }
+		TsIfLet(n, slot, x, a, b) { k = tree.TsIfLet(n, slot, _expression(c, x, w), _body(c, a, w), _body(c, b, w)) }
+		TsWhile(x, b) { k = tree.TsWhile(_expression(c, x, w), _body(c, b, w)) }
+		TsForRange(n, slot, lo, hi, top, b) { k = tree.TsForRange(n, slot, _expression(c, lo, w), _expression(c, hi, w), top, _body(c, b, w)) }
+		TsForEach(i, n, xs, slots, b) { k = tree.TsForEach(i, n, _expression(c, xs, w), slots, _body(c, b, w)) }
+		TsReturn(r) {
+			if e := r { k = tree.TsReturn(_expression(c, e, w)) }
+		}
+		TsFail(e) { k = tree.TsFail(_expression(c, e, w)) }
+		TsExpr(e) { k = tree.TsExpr(_expression(c, e, w)) }
+		TsMatch(x, arms, has_else, els, slot) {
+			new := map(arms, a => tree.TArm{variant: a.variant, tag: a.tag, binds: a.binds, slots: a.slots, also: a.also, body: _body(c, a.body, w), pos: a.pos})
+			k = tree.TsMatch(_expression(c, x, w), new, has_else, _body(c, els, w), slot)
+		}
+		TsDefer(b, only_error) { k = tree.TsDefer(_body(c, b, w), only_error) }
+		TsBreak { }
+		TsContinue { }
+	}
+	return tree.TS{k: k, pos: s.pos}
+}
+
+fn _list(c _Copies, xs []tree.TE, w int) []tree.TE {
+	return map(xs, x => _expression(c, x, w))
+}
+
+fn _expression(c _Copies, e tree.TE, w int) tree.TE {
+	k := e.k
+	match e.k {
+		TeCall(n, xs) { k = tree.TeCall(_copy(c, n, w), _list(c, xs, w)) }
+		TeFuncRef(n) { k = tree.TeFuncRef(_copy(c, n, w)) }
+		TeClosure(n, env, kept) { k = tree.TeClosure(_copy(c, n, w), env, _list(c, kept, w)) }
+		TeCallValue(f, xs) { k = tree.TeCallValue(_expression(c, f, w), _list(c, xs, w)) }
+		TeField(x, n, i) { k = tree.TeField(_expression(c, x, w), n, i) }
+		TeIndex(a, b) { k = tree.TeIndex(_expression(c, a, w), _expression(c, b, w)) }
+		TeStruct(n, names, at, xs) {
+			new := make([]tree.TE, 0)
+			for i, x in xs { append(new, _given(c, n, names[i], x, w)) }
+			k = tree.TeStruct(n, names, at, new)
+		}
+		TeList(xs) { k = tree.TeList(_list(c, xs, w)) }
+		TeTable(xs) { k = tree.TeTable(_list(c, xs, w)) }
+		TeUnary(o, x) { k = tree.TeUnary(o, _expression(c, x, w)) }
+		TeBinary(o, a, b) { k = tree.TeBinary(o, _expression(c, a, w), _expression(c, b, w)) }
+		TeTry(x) { k = tree.TeTry(_expression(c, x, w)) }
+		TeCatch(x, n, slot, body) { k = tree.TeCatch(_expression(c, x, w), n, slot, _body(c, body, w)) }
+		TeOr(a, b, f) { k = tree.TeOr(_expression(c, a, w), _expression(c, b, w), f) }
+		TeLeave(s) { k = tree.TeLeave(_statement(c, s, w)) }
+		TeEnum(tag, xs) { k = tree.TeEnum(tag, _list(c, xs, w)) }
+		TeMapOr(a, b) { k = tree.TeMapOr(_expression(c, a, w), _expression(c, b, w)) }
+		TeLen(x) { k = tree.TeLen(_expression(c, x, w)) }
+		TeCast(x) { k = tree.TeCast(_expression(c, x, w)) }
+		TeDataPtr(x) { k = tree.TeDataPtr(_expression(c, x, w)) }
+		else { }
+	}
+	return tree.TE{k: k, ty: e.ty, pos: e.pos}
+}

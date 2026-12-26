@@ -11,7 +11,7 @@ const VR_HEADER = 0x04040404
 
 // The slow way of a load, for what the quick look at the map did not allow: the value, or none
 // after a fault was reported to the program.
-fn _load(vm Vm, a int, size int) ?int {
+fn _load(vm Vm, a, size int) ?int {
 	how := VU_READ
 	if size == 1 { how = VU_BYTE }
 	i := may(vm, a, size, how)
@@ -24,7 +24,7 @@ fn _load(vm Vm, a int, size int) ?int {
 	return mem_get64(vm.mem, i)
 }
 
-fn _store(vm Vm, a int, size int, v int) {
+fn _store(vm Vm, a, size, v int) {
 	how := VU_WRITE
 	if size == 1 { how = VU_PUT_BYTE }
 	i := may(vm, a, size, how)
@@ -40,7 +40,7 @@ fn _store(vm Vm, a int, size int, v int) {
 }
 
 // The operations without a form of their own. Division by zero is looked at before.
-fn _other(op int, cc int, x int, y int) int {
+fn _other(op, cc, x, y int) int {
 	if op == ir.IB_DIV {
 		if y == -1 { return wrapping_sub(0, x) }
 		return x / y
@@ -73,7 +73,7 @@ fn _other(op int, cc int, x int, y int) int {
 	return 0
 }
 
-fn _unary(op int, x int) int {
+fn _unary(op, x int) int {
 	if op == ir.IU_NEG { return wrapping_sub(0, x) }
 	if op == ir.IU_NOT { return x ^ 1 }
 	if op == ir.IU_FNEG { return x ^ (1 << 63) }

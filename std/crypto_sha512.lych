@@ -16,12 +16,12 @@ fn __sha512_k() []int {
 }
 
 // Rotates a 64-bit value right by n (0 < n < 64).
-fn __rotr64(x int, n int) int {
+fn __rotr64(x, n int) int {
 	return ((x >> n) & __wsub(1 << (64 - n), 1)) | (x << (64 - n))
 }
 
 // One 128-byte block at address p into the state h.
-fn __sha512_block(h []int, k []int, w []int, p int) {
+fn __sha512_block(h, k, w []int, p int) {
 	for t in 0..16 { w[t] = __cr_be64(p + t * 8) }
 	for t in 16..80 {
 		x := w[t - 15]
@@ -67,7 +67,7 @@ fn __sha512_block(h []int, k []int, w []int, p int) {
 // Adds n blocks at p to the 8 words at st. In compiled programs machine code from
 // tools/gen_stubs.py takes the place of this body, as for the other functions marked "machine
 // code" below; the interpreter runs the body.
-fn __sha512_blocks(st int, p int, n int) {
+fn __sha512_blocks(st, p, n int) {
 	h := make([]int, 8)
 	hp := __buf(__addr(h))
 	__copy(hp, st, 64)

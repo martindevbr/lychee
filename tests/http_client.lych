@@ -9,7 +9,7 @@ struct Server {
 	base str
 }
 
-fn answer(conn int, status str, headers str, body str) {
+fn answer(conn int, status, headers, body str) {
 	http_write(conn, "HTTP/1.1 ${status}\r\nContent-Length: ${len(body)}\r\n${headers}\r\n${body}")
 }
 
@@ -256,7 +256,7 @@ test "errors" {
 }
 
 // What the client makes of an answer: its body, or the error without the name of the host.
-fn raw(s Server, path str, answer str) str {
+fn raw(s Server, path, answer str) str {
 	r := http_post("${s.base}${path}", "text/plain", answer) catch e { return replace(e, " from 127.0.0.1", "") }
 	return r.body
 }

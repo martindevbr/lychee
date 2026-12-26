@@ -53,7 +53,7 @@ fn opt_of(setting str) !str {
 	fail "no setting is called ${setting}"
 }
 
-fn build(r Run, src str, tag str, setting str) !Built {
+fn build(r Run, src, tag, setting str) !Built {
 	path := "${r.dir}/${tag}.lych"
 	write_file(path, src)?
 	exe := "${r.dir}/${tag}_${setting}.exe"
@@ -139,7 +139,7 @@ fn one_seed(r Run, seed int) !Result {
 }
 
 // The lines of the first text that are others in the second.
-fn differing(a str, b str) []str {
+fn differing(a, b str) []str {
 	y := lines(b)
 	out := make([]str, 0)
 	for k, l in lines(a) { if k < len(y) && y[k] != l { append(out, l) } }
@@ -159,7 +159,7 @@ fn work(r Run, seeds chan int, out chan Result) {
 }
 
 // Whether the function alone, with this body, still gives something else under the setting.
-fn still(r Run, m Made, body []St, tag str, setting str) !bool {
+fn still(r Run, m Made, body []St, tag, setting str) !bool {
 	f := Fn{name: m.f.name, limit: m.f.limit, base: m.f.base, body: body}
 	src := source([Made{f: f, rets: m.rets, at: m.at}], r.cases)?
 	a := build(r, src, tag, "none")?
@@ -172,7 +172,7 @@ fn still(r Run, m Made, body []St, tag str, setting str) !bool {
 }
 
 // The smallest function that still shows the difference, the lists before the call, and both results.
-fn reduce(r Run, seed int, setting str, name str) !str {
+fn reduce(r Run, seed int, setting, name str) !str {
 	at := parse_int(split(name, "_")[1])?
 	m := filter(random_functions(seed, r.functions * 6), x => x.f.name == split(name, "_")[0])[0]
 	m = Made{f: m.f, rets: [m.rets[at]], at: at}

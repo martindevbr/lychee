@@ -50,7 +50,7 @@ fn __os_accept(s int) int {
 }
 
 // Receives up to n bytes. Returns the count, 0 when the peer closed, negative on failure.
-fn __os_recv(s int, p int, n int) int {
+fn __os_recv(s, p, n int) int {
 	while true {
 		k := __syscall(45, s, p, n, 0, 0, 0)
 		if k != -4 { return k }
@@ -59,7 +59,7 @@ fn __os_recv(s int, p int, n int) int {
 
 // Sends up to n bytes. Returns the count sent, or a negative value.
 // MSG_NOSIGNAL: a peer that went away is an error, not a signal that ends the program.
-fn __os_send(s int, p int, n int) int {
+fn __os_send(s, p, n int) int {
 	while true {
 		k := __syscall(44, s, p, n, 16384, 0, 0)
 		if k != -4 { return k }
@@ -222,7 +222,7 @@ fn __dns_skip(m []byte, at int) int {
 
 // Sends one DNS question to a nameserver and collects the addresses of the answer.
 // Returns false when the server did not answer in time.
-fn __dns_ask(server []byte, host str, qtype int, port int, out [][]byte) bool {
+fn __dns_ask(server []byte, host str, qtype, port int, out [][]byte) bool {
 	// SOCK_DGRAM | SOCK_CLOEXEC
 	s := __syscall(41, server[0], 524290, 17, 0, 0, 0)
 	if s < 0 { return false }
@@ -377,7 +377,7 @@ fn __os_connect(addr []byte, timeout_ms int) int {
 }
 
 // Limits how long one receive or send may wait, in milliseconds; 0 waits for ever.
-fn __os_sock_timeout(s int, ms int) {
+fn __os_sock_timeout(s, ms int) {
 	tv := __scratch()
 	__st(tv, ms / 1000)
 	__st(tv + 8, ms % 1000 * 1000)
@@ -406,7 +406,7 @@ fn __os_udp() int {
 }
 
 // Sends one datagram to an address. Returns the count, -2 when it would wait, -1 on failure.
-fn __os_sendto(s int, p int, n int, addr []byte) int {
+fn __os_sendto(s, p, n int, addr []byte) int {
 	while true {
 		k := __syscall(44, s, p, n, 16384, __buf(__addr(addr)), len(addr))
 		if k == -4 { continue }
@@ -418,7 +418,7 @@ fn __os_sendto(s int, p int, n int, addr []byte) int {
 
 // Receives one datagram, and its sender into the 16 bytes of addr. Returns the count, -2 when
 // none is here, -1 on failure.
-fn __os_recvfrom(s int, p int, n int, addr []byte) int {
+fn __os_recvfrom(s, p, n int, addr []byte) int {
 	while true {
 		size := __scratch()
 		__st(size, 16)
@@ -446,7 +446,7 @@ fn __os_events() bool {
 }
 
 // Sleeps while the lower half of the word at p is `was`, until __os_wake(p), for ms at most.
-fn __os_nap(p int, was int, ms int) {
+fn __os_nap(p, was, ms int) {
 	tv := __scratch()
 	__st(tv, ms / 1000)
 	__st(tv + 8, ms % 1000 * 1000000)
@@ -477,7 +477,7 @@ fn __os_accept_nb(s int) int {
 	}
 }
 
-fn __os_recv_nb(s int, p int, n int) int {
+fn __os_recv_nb(s, p, n int) int {
 	while true {
 		k := __syscall(45, s, p, n, 0, 0, 0)
 		if k == -11 { return -2 }
@@ -485,7 +485,7 @@ fn __os_recv_nb(s int, p int, n int) int {
 	}
 }
 
-fn __os_send_nb(s int, p int, n int) int {
+fn __os_send_nb(s, p, n int) int {
 	while true {
 		k := __syscall(44, s, p, n, 16384, 0, 0)
 		if k == -11 { return -2 }
@@ -503,7 +503,7 @@ fn __os_poll_new() int {
 	return __syscall(291, 0, 0, 0, 0, 0, 0)
 }
 
-fn __os_poll_ctl(p int, op int, fd int, events int) {
+fn __os_poll_ctl(p, op, fd, events int) {
 	ev := __scratch()
 	// struct epoll_event is packed: 4 bytes of events, then the 8-byte data at offset 4.
 	__st(ev, events)
@@ -511,15 +511,15 @@ fn __os_poll_ctl(p int, op int, fd int, events int) {
 	__syscall(233, p, op, fd, ev, 0, 0)
 }
 
-fn __os_poll_add(p int, fd int) {
+fn __os_poll_add(p, fd int) {
 	__os_poll_ctl(p, 1, fd, 8193)
 }
 
-fn __os_poll_out(p int, fd int, on bool) {
+fn __os_poll_out(p, fd int, on bool) {
 	if on { __os_poll_ctl(p, 3, fd, 8197) } else { __os_poll_ctl(p, 3, fd, 8193) }
 }
 
-fn __os_poll_del(p int, fd int) {
+fn __os_poll_del(p, fd int) {
 	__os_poll_ctl(p, 2, fd, 0)
 }
 
@@ -531,7 +531,7 @@ fn __os_poll_close(p int) {
 	__syscall(3, p, 0, 0, 0, 0, 0)
 }
 
-fn __os_poll_wait(p int, ev int, max int, ms int) int {
+fn __os_poll_wait(p, ev, max, ms int) int {
 	n := __syscall(232, p, ev, max, ms, 0, 0)
 	if n < 0 { return 0 }
 	i := n - 1
@@ -576,6 +576,6 @@ fn __os_peer_gone(fd int) bool {
 }
 
 // Waits until one of n descriptors is ready, ms at most: poll of n records of 8 bytes.
-fn __poll(fds int, n int, ms int) int {
+fn __poll(fds, n, ms int) int {
 	return __syscall(7, fds, n, ms, 0, 0, 0)
 }

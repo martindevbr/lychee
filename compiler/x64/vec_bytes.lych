@@ -7,7 +7,7 @@ import "../native"
 
 // Writes the program out for r.wide, for as long as whole groups are left. When there is none it
 // goes to `few`, and to `done` with the turn that ends the loop when the program looks for it.
-fn byte_program(r Run, few int, done int) {
+fn byte_program(r Run, few, done int) {
 	a := r.e.a
 	ops := r.v.ops
 	regs := r.regs
@@ -54,7 +54,7 @@ fn byte_program(r Run, few int, done int) {
 	if r.wide { native.hex(a.code, "C5F877") }
 }
 
-fn _byte_turn(r Run, o ir.VecOp, d int, out int) {
+fn _byte_turn(r Run, o ir.VecOp, d, out int) {
 	a := r.e.a
 	op := o.op
 	if op == ir.VP_STOP {
@@ -89,7 +89,7 @@ fn _folds(op int) int {
 }
 
 // Puts the bytes in the first words of the frame together, and that with the word at `to`.
-fn _together(r Run, op int, to int) {
+fn _together(r Run, op, to int) {
 	a := r.e.a
 	fold := _folds(op)
 	// movupd xmm0, [first half]
@@ -126,7 +126,7 @@ fn _together(r Run, op int, to int) {
 }
 
 // movupd x, [the two words of the frame from k on]
-fn _half(r Run, x int, k int) {
+fn _half(r Run, x, k int) {
 	xm_b(r.e.a, 0x66)
 	xm_rm(r.e.a, 0, 0x0F10, x, back.RA_RSP, -1, 1, xv_slot(r, k))
 }

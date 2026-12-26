@@ -84,7 +84,7 @@ fn _scan(p Project, dir str, seen map[str]bool) ! {
 	}
 }
 
-fn add_file(p Project, path str, text str) int {
+fn add_file(p Project, path, text str) int {
 	key := load.ld_key(path)
 	if has(p.index, key) { return p.index[key] }
 	p.index[key] = len(p.files)
@@ -109,7 +109,7 @@ fn put(s Source, text str) {
 	s.read = false
 }
 
-fn _offset(s Source, line int, col int) int {
+fn _offset(s Source, line, col int) int {
 	if line - 1 >= len(s.starts) { return len(s.text) }
 	return min(s.starts[line - 1] + col - 1, len(s.text))
 }
@@ -297,7 +297,7 @@ fn _in_file(p Project, file int, name str) int {
 	return s.names[name] or -1
 }
 
-fn _in_dir(p Project, dir str, name str, but int) ?Place {
+fn _in_dir(p Project, dir, name str, but int) ?Place {
 	for i in (p.dirs[dir] or []) {
 		if i == but { continue }
 		k := _in_file(p, i, name)
@@ -328,7 +328,7 @@ fn _passed(p Project, file int, name str, seen []int) ?Place {
 }
 
 // The definition that `name`, or `alias.name`, means in a file, if it is one of the project.
-fn resolve(p Project, file int, alias str, name str) ?Place {
+fn resolve(p Project, file int, alias, name str) ?Place {
 	s := p.files[file]
 	if alias != "" {
 		for d in read(s) {

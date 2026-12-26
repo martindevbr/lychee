@@ -68,7 +68,7 @@ fn given[T, R](value ?T, f fn(T) R) ?R {
 
 // ---- called by what the compiler makes of html(...) ----
 
-fn __ui_html(shape str, key str, parts []UiPart) Html { return Html{shape: shape, key: key, parts: parts} }
+fn __ui_html(shape, key str, parts []UiPart) Html { return Html{shape: shape, key: key, parts: parts} }
 
 fn __ui_text(v str) UiPart { return UiText(v) }
 
@@ -167,13 +167,13 @@ fn __ui_write(out []byte, h Html) {
 }
 
 // A bound number has a stamp behind it (std/ui_draw.lych).
-fn __ui_unstamped(name str, v str) str {
+fn __ui_unstamped(name, v str) str {
 	if name[0] != '+' { return v }
 	return split(v, "\x01")[0]
 }
 
 // Whether the value of a radio button is the one of the state; for numbers 1.50 is 1.5.
-fn __ui_same_value(a str, b str, number bool) bool {
+fn __ui_same_value(a, b str, number bool) bool {
 	if !number || !contains(a, ".") && !contains(b, ".") { return a == b }
 	return a != "" && b != "" && __ui_bare(a) == __ui_bare(b)
 }

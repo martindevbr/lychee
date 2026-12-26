@@ -34,7 +34,7 @@ fn __page_cycles() {
 	__short_cyc_caught(__short_cyc_fault(0, __short_cyc_lasts()) + __short_cyc_counted())
 }
 
-fn __short_cyc_page(page int, used int) int {
+fn __short_cyc_page(page, used int) int {
 	if used == 0 {
 		__st(page + 72, __page_heap_last)
 		__page_heap_last = page
@@ -52,7 +52,7 @@ fn __short_cyc_point(n int) int {
 
 fn __short_cyc_again(n int) int { return n }
 
-fn __short_cyc_ask(slot int, c int) int { return slot }
+fn __short_cyc_ask(slot, c int) int { return slot }
 
 // An object of more than 1 KB is in no page. Whatever it refers to counts as held from outside.
 fn __short_cyc_apart(b int) int { return b }
@@ -134,7 +134,7 @@ fn __page_heap_walk(step int) int {
 fn __page_heap_made(q int) bool { return q != 0 && __ldb(q - 1) != 0 }
 
 // Adds n to the count of all that p refers to; with 1 only to what has no mark.
-fn __page_heap_count(p int, n int) {
+fn __page_heap_count(p, n int) {
 	d := __cyc_live(p)
 	for k in 0..__cyc_many(p, d) {
 		q := __ld(__cyc_slot(p, d, k))

@@ -2,11 +2,43 @@
 
 Each release on GitHub takes its notes from the section of its version here. Before tagging `vX.Y.Z`, rename "Unreleased" to `X.Y.Z` and set the same version in `VERSION`.
 
+## Unreleased
+
+New:
+
+- **Programs for macOS on Apple silicon:** `lychee build --target macos-arm64 main.lych`, from any system, without Xcode: the compiler writes the file and its signature. `lychee` itself runs there too. C libraries (`extern "libx.dylib"`), callbacks, `build --lib`, serial ports and `lychee profile` work there. New and little tried; docs/MACOS.md has what differs from Linux.
+- **Exact amounts:** a `Decimal` goes wherever a number goes: `b.total += r.amount`, `x > 0`, fields of database rows, JSON, forms and `bind` in pages, where people type `1.234,50` or `1,234.50` as their language writes it.
+- `T{...e, x: 1}` takes the other fields from e, a value of any struct.
+- Database rows hold enums without values. `db_for_test()?` is a database for one test.
+- `app_functions[Desk](db, user)` fills the functions of an app by their names, `app_rows(rows, "Nothing here yet.")` shows a list or a sentence. New: examples/booking.
+- `lychee can main.lych` says what a program and its packages can reach: files, network, programs, C code, pages and pins, each with its place. `lychee can --since COMMIT` says what a change added; it ends with code 1 if there is something new, 2 if it cannot tell.
+- Limits for a run: `lychee run --only "read data net api.example.com time 10s memory 200MB" main.lych`, or `allow` lines in lychee.mod. What the compiler can see is refused before the start (E055); otherwise the program stops at the first thing outside (code 4) or when the time is over (124). There is no limit of memory on macOS, in WebAssembly and on chips. See docs/CAPABILITIES.md for what they do not promise.
+- `extern struct` describes a struct of a C library, and `out` parameters bring values back.
+- `pty_open` starts a program in a terminal of its own; `RunOptions{leaves: true}` lets go of what a program leaves running.
+- Before `or`, a JSON value of another kind counts as missing: `d.title or ""` is a text whatever the sender wrote.
+- `html("...")` inside another may have several lines.
+- A map literal can be the value of a `catch` block: `f() catch e { {"a": 1} }`.
+- A `parallel for` inside a turn may read what all turns see. On the ESP32-S3 it uses both cores.
+
+Faster:
+
+- `check`, `build`, `run` and `test` start faster: the compiler carries the standard library already read and mostly checked. The first answers in an editor take about half the work.
+- Loops without the checks that a compiler can prove, and small loops written out: nested loops over lists and tables.
+- Walking tables by column, `xs = filter(xs, ...)`, comparing a slice of a text, sorting texts that begin alike or with a comparing function, loops over maps.
+- `split` by one character, `trim` and `parse_int`.
+- Sending structs and enums between threads, for values with many types several times.
+- Programs with `parallel for` are smaller.
+
+Repaired:
+
+- After `attempt` has caught an error, function literals written in a call and what only they captured are freed; a failed `parallel for` leaves nothing of its own behind.
+- `heap_push` and `heap_pop` were refused inside `parallel for`.
+- On Windows, `sleep` and `RunOptions.timeout` ended early when they were longer than 49 days.
+
 ## 0.47.0
 
 New:
 
-- **Programs for macOS on Apple silicon:** `lychee build --target macos-arm64 main.lych`, from any system, without Xcode: the compiler writes the file and its signature. `lychee` itself runs there too. C libraries (`extern "libx.dylib"`), callbacks and `build --lib` work there. New and little tried; docs/MACOS.md has what differs from Linux.
 - `std/app`: server, page and Android app in one project, with typed calls, accounts, live data and changes that wait for a connection (`app_later`). examples/shopping is a household list in 2,100 tokens, examples/expenses has the money of a group in 1,570.
 - `http_body[T](req)?` reads JSON or a form into a struct, `http_query[T](req)?` the query; what does not fit answers 400 with the name of the field. `fail http_error(404, "...")` answers that status from any function below the handler.
 - On Linux, https, `wss://` and std/net also reach servers that speak only TLS 1.2 (ECDHE with AES-GCM or ChaCha20-Poly1305), and P-384 key exchange works. An incomplete certificate chain names the missing certificate and its address.
@@ -34,6 +66,8 @@ Repaired:
 - Linux: when several threads wait for one program, or one kills it, each `wait_proc` gives its exit code.
 - After `attempt` caught a stack overflow, a text that was being made longer could end in wrong bytes.
 - The editor showed an enum of another file with a number of the compiler behind its name.
+- JSON without declared types: `d := json_decode[Dyn](text) or return` went on with null when the text was no JSON, `json_decode[Dyn](text) or "x"` and `m["key"] or "x"` on a `map[str]Dyn` stopped the program instead of giving the default (since 0.46.0, the first release with `Dyn`).
+- `d.title or ""` gives the default also when the title is a number or anything but a text, where it stopped the program (since 0.46.0): a request of any shape is read with a default for each field. So does `d.title or return` where a text is needed.
 
 ## 0.46.0
 

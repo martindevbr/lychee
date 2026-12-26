@@ -155,3 +155,25 @@ test "four turns of a short loop at a time" {
 	assert opt.unroll(k)
 	assert !any(k.blocks, b => any(b.insts, i => i.op == ir.IR_LOAD && i.y > 2147483647))
 }
+
+// What unroll makes of the loop, when the block before it ends with this branch: to the loop on `on`, else past it.
+fn _entered(cc, a, b int, on bool, step int) bool {
+	f := _summing()
+	opt.strides(f, opt.Paths{})
+	before := f.blocks[0].insts
+	remove(before, len(before) - 1)
+	append(before, ot_bin(ir.IB_ADD, 90, ot_reg(3), step))
+	if on { append(before, ir.Inst{op: ir.IR_BR, sub: cc, d: -1, a: a, b: b, x: 1, y: 3}) } else { append(before, ir.Inst{op: ir.IR_BR, sub: cc, d: -1, a: a, b: b, x: 3, y: 1}) }
+	f.nv = 100
+	return opt.unroll(f)
+}
+
+test "a loop with fewer than 8 turns left stays as it is" {
+	n := ot_reg(2)
+	// `k + 8 <= n` failed; with 16 up to 15 turns are left.
+	assert !_entered(ir.CC_LE, ot_reg(90), n, false, 8)
+	assert _entered(ir.CC_LE, ot_reg(90), n, false, 16)
+	assert _entered(ir.CC_LE, ot_reg(90), n, true, 8)
+	assert !_entered(ir.CC_LT, n, 8, true, 1) && _entered(ir.CC_LT, n, 9, true, 1)
+	assert !_entered(ir.CC_GE, n, 8, false, 1) && _entered(ir.CC_GE, n, 8, true, 1)
+}

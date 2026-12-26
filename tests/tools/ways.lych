@@ -42,7 +42,7 @@ fn _says(r RunResult) str {
 }
 
 // `build` or, for the test blocks of a file, `test` that leaves its program at out.
-fn _compile(lychee str, target []str, path str, out str, tests bool, opt str) ! {
+fn _compile(lychee str, target []str, path, out str, tests bool, opt str) ! {
 	env := vars({"LYCHEE_OPT": opt})
 	cmd := [lychee, "build"]
 	if tests {
@@ -78,7 +78,7 @@ fn _simulator() ![]str {
 }
 
 // Compiles the program at path, or its tests, for one way. `base` is where its files go.
-fn ready(way Way, path str, base str, tests bool) !Ready {
+fn ready(way Way, path, base str, tests bool) !Ready {
 	plain := make(map[str]str)
 	match way {
 		Native(opt) {
@@ -126,14 +126,14 @@ fn start(p Ready, words []str, seconds int) !Out {
 }
 
 // Whether two runs ended and say the same; one output with both texts when one of them has no other.
-fn same(a Out, b Out, joined bool) bool {
+fn same(a, b Out, joined bool) bool {
 	if a.late || b.late { return false }
 	if joined { return a.code == b.code && a.out + a.err == b.out + b.err }
 	return a.code == b.code && a.out == b.out && a.err == b.err
 }
 
 // The first line that differs, of both.
-fn difference(a Out, b Out) str {
+fn difference(a, b Out) str {
 	x := lines(a.out + a.err)
 	y := lines(b.out + b.err)
 	k := 0

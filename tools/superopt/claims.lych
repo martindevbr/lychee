@@ -38,7 +38,7 @@ fn settle(c Claim, funcs []?ir.Func) !Verdict {
 // ---- words and ranges ----
 
 // lo <= x <= hi
-fn _in(b Bits, x []int, lo []int, hi []int) int {
+fn _in(b Bits, x, lo, hi []int) int {
 	return both(b, less(b, x, lo) ^ 1, less(b, hi, x) ^ 1)
 }
 
@@ -49,7 +49,7 @@ struct Span {
 	hi []int
 }
 
-fn _span(w Follow, lo []int, hi []int) Span {
+fn _span(w Follow, lo, hi []int) Span {
 	must(w.bits, [less(w.bits, hi, lo) ^ 1])
 	return Span{at: object(w, [lo, hi]), lo: lo, hi: hi}
 }
@@ -81,12 +81,12 @@ fn _ranges(w Follow) ![]int {
 }
 
 // x + y with a bit more than both, which is always exact.
-fn _exact(b Bits, x []int, y []int, carry int) []int {
+fn _exact(b Bits, x, y []int, carry int) []int {
 	return sum_of(b, wide_word(x, len(x) + 1), wide_word(y, len(x) + 1), carry)
 }
 
 // x < y for words of any one length.
-fn _smaller(b Bits, x []int, y []int) int {
+fn _smaller(b Bits, x, y []int) int {
 	n := len(x) - 1
 	x = x[..]
 	y = y[..]
@@ -98,7 +98,7 @@ fn _smaller(b Bits, x []int, y []int) int {
 // ---- the claims ----
 
 // The result of an operation, or a stop, is where of_two says; and of_two itself does not stop.
-fn _two(op int, cc int) fn(Follow) !int {
+fn _two(op, cc int) fn(Follow) !int {
 	return fn(w Follow) !int {
 		c := _ranges(w)?
 		x := _any_span(w)
@@ -113,14 +113,14 @@ fn _two(op int, cc int) fn(Follow) !int {
 	}
 }
 
-fn _escapes(w Follow, c []int, op int, x Span, y Span, m Made) !int {
+fn _escapes(w Follow, c []int, op int, x, y Span, m Made) !int {
 	r := ask(w, "of_two", [c, word_of(op), x.at, y.at])?
 	fine := _in(w.bits, m.word, cell(w, r, 0)?, cell(w, r, 8)?)
 	return either(w.bits, w.stops, both(w.bits, m.stops ^ 1, fine ^ 1))
 }
 
 // Steps of the proof: exact sums of rising words rise.
-fn _climb(b Bits, xs [][]int, ys [][]int, carry int) ! {
+fn _climb(b Bits, xs, ys [][]int, carry int) ! {
 	for k in 0..2 {
 		low := _exact(b, xs[k], ys[k], carry)
 		mid := _exact(b, xs[k + 1], ys[k], carry)
@@ -131,13 +131,13 @@ fn _climb(b Bits, xs [][]int, ys [][]int, carry int) ! {
 }
 
 // Steps of the proof: when the bits of x from n on are below those of y, x is below y.
-fn _same_order(b Bits, x []int, y []int, n int) ! {
+fn _same_order(b Bits, x, y []int, n int) ! {
 	whole := rising(b, x, y)
 	for k, l in rising(b, x[n..], y[n..]) { step(b, either(b, l ^ 1, whole[k + n]))? }
 }
 
 // Shifts, one amount at a time: by n, or for n = 64 by any that is not from 0 to 63 or not known.
-fn _shifted(op int, n int) fn(Follow) !int {
+fn _shifted(op, n int) fn(Follow) !int {
 	return fn(w Follow) !int {
 		b := w.bits
 		c := _ranges(w)?
@@ -267,7 +267,7 @@ fn _length_made(w Follow) !int {
 }
 
 // Steps of the proof, from the lowest bit on: x + off is a + next + n.
-fn _same_sum(b Bits, x []int, off []int, a []int, next []int, n []int) ! {
+fn _same_sum(b Bits, x, off, a, next, n []int) ! {
 	left := wide_word(_exact(b, x, off, FALSE), 66)
 	right := _exact(b, _exact(b, a, next, FALSE), wide_word(n, 65), FALSE)
 	for k in 0..66 { step(b, xor_of(b, left[k], right[k]) ^ 1)? }
@@ -302,7 +302,7 @@ fn _unsigned(n int) fn(Follow) !int {
 }
 
 // By a power of two it is a shift, and the remainder a mask (opt/ranges.lych).
-fn _shifts(op int, k int) fn(Follow) !int {
+fn _shifts(op, k int) fn(Follow) !int {
 	return fn(w Follow) !int {
 		x := fresh_word(w.bits)
 		must(w.bits, [x[63] ^ 1])
@@ -313,7 +313,7 @@ fn _shifts(op int, k int) fn(Follow) !int {
 	}
 }
 
-fn _divides(op int, n int, x int) ir.Func {
+fn _divides(op, n, x int) ir.Func {
 	i := ir.Inst{op: ir.IR_BIN, sub: op, d: 1, a: ir.reg(0), b: n, x: x}
 	f := ir.Func{name: "divides", params: [0], nv: 2, kinds: [], vecs: []}
 	f.blocks = [ir.Block{insts: [i, ir.Inst{op: ir.IR_RET, d: -1, a: ir.reg(1)}]}]

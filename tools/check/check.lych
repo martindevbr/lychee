@@ -46,7 +46,7 @@ fn _git(root str, words []str, index str) !str {
 
 // The files as they are now, committed or not, as a tree of git; ignored ones are left out.
 // The index of the person is copied, not used.
-fn _snapshot(root str, index str) !str {
+fn _snapshot(root, index str) !str {
 	own := _git(root, ["rev-parse", "--git-path", "index"], "")?
 	if find(own, ":") < 0 && !starts_with(own, "/") { own = "${root}/${own}" }
 	if file_exists(own) { copy_file(own, index)? }
@@ -55,7 +55,7 @@ fn _snapshot(root str, index str) !str {
 }
 
 // The files that differ between the tree and where the branch left that of the project file, or `since`.
-fn _changed(root str, project Project, tree str, since str) ![]str {
+fn _changed(root str, project Project, tree, since str) ![]str {
 	from := since
 	if from == "" {
 		base := project.base or ""
@@ -71,7 +71,7 @@ fn maybe_changed(root str, project Project, tree str) ?[]str {
 	return _changed(root, project, tree, "") catch e { return none }
 }
 
-fn _start_run(s Sys, home str, what []str, systems []str, fresh bool, part str, only bool, since str) !Run {
+fn _start_run(s Sys, home str, what, systems []str, fresh bool, part str, only bool, since str) !Run {
 	root := slashes(_git(".", ["rev-parse", "--show-toplevel"], "")?)
 	project := load_project("${root}/check.json")?
 	make_dirs("${home}/queue")
@@ -153,7 +153,7 @@ fn _wait(s Sys, home str, run Run, seconds int) int {
 }
 
 // Returns once no task runs. Tasks that wait start again when the time is over.
-fn _quiet(s Sys, home str, who str, minutes int) {
+fn _quiet(s Sys, home, who str, minutes int) {
 	start := time_ms()
 	told := ""
 	me := Entry{run: "none", system: s.name}

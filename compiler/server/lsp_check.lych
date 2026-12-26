@@ -64,15 +64,38 @@ fn mode() int {
 // Checks a document. `open` holds the text of the other open documents by their key, and
 // `parses` what the check before left for this one. A document that needs the files beside it
 // is read with them, and at once when it was so before.
-fn check(path str, text str, open map[str]str, parses map[str]load.Parse, std_dir str, package bool) Check {
+fn check(path, text str, open map[str]str, parses map[str]load.Parse, std_dir str, package bool) Check {
 	a := check_as(path, text, open, parses, std_dir, package)
-	if !package && load.needs_package(path, a.prog, map(a.diags, d => d.d)) { return check_as(path, text, open, parses, std_dir, true) }
+	if !package && !_of_library(path, text) && load.needs_package(path, a.prog, map(a.diags, d => d.d)) { return check_as(path, text, open, parses, std_dir, true) }
 	return a
 }
 
-fn check_as(path str, text str, open map[str]str, parses map[str]load.Parse, std_dir str, package bool) Check {
+// Whether a document is a file of the standard library, by its place and its first line. All of std/ is no
+// package, and such a file imports parts of modules, for which the prepared library does not stand.
+fn _of_library(path, text str) bool {
+	parts := split(replace(path, "\\", "/"), "/")
+	n := len(parts)
+	if n < 2 || parts[n - 2] != "std" || !ends_with(path, ".lych") { return false }
+	src := load.std_source(parts[n - 1][..len(parts[n - 1]) - 5])
+	return src != "" && split(src, "\n")[0] == trim(split(text, "\n")[0])
+}
+
+// Drops the parses of the program's files that none of the checks has loaded: a document was closed.
+fn let_go(parses map[str]load.Parse, checks []Check) {
+	used := {}
+	for a in checks {
+		for f in a.prog.files { used[f] = true }
+	}
+	for name in keys(parses) {
+		if !parses[name].std && !has(used, name) { delete(parses, name) }
+	}
+}
+
+fn check_as(path, text str, open map[str]str, parses map[str]load.Parse, std_dir str, package bool) Check {
 	ide := load.Ide{open: open, texts: [], parses: parses}
-	l := load.start_with(std_dir, mode(), ide, {})
+	m := mode()
+	if _of_library(path, text) { m += load.RAW }
+	l := load.start_with(std_dir, m, ide, {})
 	l.main_dir = paths.dir(path)
 	l.user_ids[load.ld_key(path)] = load.MAIN_FILE
 	load.ld_add(l, replace(path, "\\", "/"), text, false, paths.dir(path))
@@ -91,7 +114,7 @@ fn check_as(path str, text str, open map[str]str, parses map[str]load.Parse, std
 }
 
 // The start of the function that a position is in, or -1.
-fn _func_start(a Check, file int, pos int) int {
+fn _func_start(a Check, file, pos int) int {
 	best := -1
 	for f in a.prog.funcs {
 		if f.file == file && f.pos <= pos && f.pos > best { best = f.pos }
@@ -103,7 +126,7 @@ fn _func_start(a Check, file int, pos int) int {
 // after one leaves names undeclared and paths without a return, so later errors in that
 // function wait until the syntax is fixed. Uses of a definition that did not parse at all
 // are not reported either.
-fn _shown_diags(a Check, unread []syntax.Diag, checked []syntax.Diag) []LsDiag {
+fn _shown_diags(a Check, unread, checked []syntax.Diag) []LsDiag {
 	index := make(map[str]int)
 	for i, f in a.prog.files {
 		if !has(index, f) { index[f] = i }
@@ -177,7 +200,7 @@ fn ls_toks(a Check, file int) []syntax.Tok {
 	return ls_file(a, file).toks
 }
 
-fn _place(file int, pos int) int {
+fn _place(file, pos int) int {
 	return (file << 48) | pos
 }
 
@@ -215,7 +238,7 @@ fn ls_names(a Check) Names {
 }
 
 // The notes at a place, in the order the checker made them.
-fn notes_at(a Check, file int, pos int) []check.Note {
+fn notes_at(a Check, file, pos int) []check.Note {
 	n := ls_names(a)
 	out := []
 	i := n.first[_place(file, pos)] or -1
@@ -232,7 +255,7 @@ fn is_user(a Check, file int) bool {
 }
 
 // The type lists of the values of an enum's variants start here in check.Record.variant_tys.
-fn variant_types(a Check, en int, tag int) []int {
+fn variant_types(a Check, en, tag int) []int {
 	return a.rec.variant_tys[ls_names(a).enum_from[en] + tag]
 }
 

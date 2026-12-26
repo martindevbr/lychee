@@ -22,7 +22,7 @@ enum E {
 	Two(E, N, E)
 }
 fn node(v int) N { return N{v: v, name: "n${v}", kids: []} }
-fn nodes(n int, k int) []N {
+fn nodes(n, k int) []N {
 	xs := make([]N, 0)
 	for i in 0..n { append(xs, node(i * k + 1)) }
 	return xs
@@ -66,7 +66,7 @@ fn gone(x N, xs []N) str {
 	while len(xs) > 0 { remove(xs, 0) }
 	return "${x.name}${x.v}"
 }
-fn shed(x B, b B) str {
+fn shed(x, b B) str {
 	b.up = none
 	return "${x.id.name}${depth(x)}"
 }
@@ -80,7 +80,7 @@ fn kick(h H) int {
 	return 0
 }
 fn both(x N, t str) str { return x.name + t }
-fn two(a N, b N) []N { return [a, b] }
+fn two(a, b N) []N { return [a, b] }
 fn wrap(n N) B { return B{id: n, low: none, up: none} }
 fn over(n N, b B) B { return B{id: n, low: b, up: none} }
 fn hang(b B, v int) int {

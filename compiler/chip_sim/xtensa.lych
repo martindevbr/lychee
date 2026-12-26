@@ -44,7 +44,7 @@ struct XrMachine {
 }
 
 // The image as the boot code leaves it: in the flash memory, or in RAM when data_base is there.
-fn xr_new(image []byte, data_base int, code_base int, start int, ram int) XrMachine {
+fn xr_new(image []byte, data_base, code_base, start, ram int) XrMachine {
 	m := rm_new(image, ram)
 	m.x = make([]int, 16, 0xDEADBEEF)
 	m.pc = start
@@ -61,7 +61,7 @@ fn xr_new(image []byte, data_base int, code_base int, start int, ram int) XrMach
 	return XrMachine{m: m, base: code_base, code: make([]?XdInst, len(image)), bytes: bytes, other: {}, watch: [0, 0], ctrl: [0, 0], away: core_new(), seed: 1, rate: 10, alarm: -1, holder: -1}
 }
 
-fn xr_exception(r XrMachine, cause int, addr int) {
+fn xr_exception(r XrMachine, cause, addr int) {
 	r.epc1 = r.m.pc
 	r.cause = cause
 	r.vaddr = addr & 0xFFFFFFFF
@@ -122,7 +122,7 @@ fn xr_load(r XrMachine, i XdInst) {
 	m.pc += i.size
 }
 
-fn _store_bits(m RvMachine, k int, v int, mask int) {
+fn _store_bits(m RvMachine, k, v, mask int) {
 	m.ram[k] = (m.ram[k] & (mask ^ 0xFFFFFFFF)) | (v & mask)
 }
 
@@ -161,7 +161,7 @@ fn xr_store(r XrMachine, i XdInst) {
 }
 
 // The pins from 32 on, which the ESP32-C3 does not have, are only shown.
-fn _device_write(m RvMachine, addr int, v int) {
+fn _device_write(m RvMachine, addr, v int) {
 	if (addr == 0x60004014 || addr == 0x60004018) && m.watch {
 		for p in 0..32 {
 			if v & (1 << p) != 0 { append(m.pins, "${32 + p}=${int_of(addr == 0x60004014)} at ${time_now(m) / 16000} ms") }
@@ -194,7 +194,7 @@ fn _clz(v int) int {
 	return n
 }
 
-fn _quotient(r XrMachine, op int, a int, b int) int {
+fn _quotient(r XrMachine, op, a, b int) int {
 	if b == 0 {
 		xr_exception(r, 6, 0)
 		return -1
@@ -242,7 +242,7 @@ fn xr_alu(r XrMachine, i XdInst) int {
 	return _quotient(r, op, a, b)
 }
 
-fn xr_branch(op int, a int, b int, c int) bool {
+fn xr_branch(op, a, b, c int) bool {
 	if op == XD_BEQ { return a == b }
 	if op == XD_BNE { return a != b }
 	if op == XD_BLTU { return a < b }

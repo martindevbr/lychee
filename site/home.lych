@@ -121,7 +121,7 @@ fn build_home(site Site) ! {
 }
 
 // A function in a file of Lychee, with the remark above it.
-fn function_of(text str, name str) str {
+fn function_of(text, name str) str {
 	at := find(text, "\nfn ${name}(")
 	from := at
 	while from > 0 && starts_with(text[find_last(text[..from], "\n") + 1..], "//") { from = find_last(text[..from], "\n") }
@@ -132,25 +132,25 @@ fn source(name str) !str {
 	return markdown.trim_lines(read_file("site/home/${name}")?)
 }
 
-fn output(site Site, dir str, name str) !str {
+fn output(site Site, dir, name str) !str {
 	return markdown.trim_lines(call([site.lychee, "run", name], dir, 0)?.out)
 }
 
 // The error as `lychee run` prints it, and the first of its remedies.
-fn refused(site Site, dir str, name str) !Refusal {
+fn refused(site Site, dir, name str) !Refusal {
 	said := split(lines(call([site.lychee, "run", name], dir, 1)?.err)[0], " | fix: ")
 	return Refusal{error: said[0], fix: split(said[1], ", ")[0] + "."}
 }
 
 // A program with a Run button. Without JavaScript it is the program and what it printed.
-fn runner(name str, label str, printed str) !str {
+fn runner(name, label, printed str) !str {
 	code := source(name)?
 	r := Runner{label: label, link: play_link("", code + "\n"), code: highlight(code), printed: printed}
 	return markdown.trim_lines(template_render(embed("templates/runner.html"), r)?)
 }
 
 // Applies the edits of the compiler to a program of site/home/. notes: its messages too.
-fn correct(site Site, dir str, name str, notes bool) !Corrected {
+fn correct(site Site, dir, name str, notes bool) !Corrected {
 	said := make([]Mistake, 0)
 	for line in lines(call([site.lychee, "check", "--json", name], dir, 1)?.err) {
 		if starts_with(line, "{") { append(said, json_decode[Mistake](line)?) }

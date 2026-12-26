@@ -131,7 +131,7 @@ fn __acme_name(name str) ! {
 }
 
 // Where a request goes. Only https, or plain http for an authority on this machine, for tests.
-fn __acme_target(ca str, url str) !HttpTarget {
+fn __acme_target(ca, url str) !HttpTarget {
 	t := __hc_parse(url)?
 	if !t.secure && !(starts_with(ca, "http://127.0.0.1:") && t.host == "127.0.0.1") { fail "the address ${__acme_clean(url)} is not https" }
 	return t
@@ -275,7 +275,7 @@ fn __acme_attempt(s AcmeSite) {
 
 // Writes a file of the folder: readable by this user only from its first byte, and there whole
 // or not at all.
-fn __acme_save(s AcmeSite, name str, text str) ! {
+fn __acme_save(s AcmeSite, name, text str) ! {
 	tmp := "${s.dir}/.new-${hex_encode(random_bytes(8))}"
 	__os_mkdir_private(tmp)
 	h := __os_create("${tmp}/f", 384)
@@ -353,7 +353,7 @@ fn __acme_plain(s str) bool {
 }
 
 // One request, at most a minute and a megabyte. Redirects are not followed.
-fn __acme_fetch(a Acme, method str, url str, body str) !Response {
+fn __acme_fetch(a Acme, method, url, body str) !Response {
 	t := __acme_target(a.ca, url)?
 	h := make(map[str]str)
 	// Not packed: a small answer could unpack into a huge one.
@@ -382,7 +382,7 @@ fn __acme_refused(status int, body str) str {
 }
 
 // A signed request (RFC 7515, flattened JSON, ES256). An empty payload reads a resource.
-fn __acme_post(a Acme, url str, payload str) !Response {
+fn __acme_post(a Acme, url, payload str) !Response {
 	turn := 0
 	while true {
 		turn += 1
@@ -417,7 +417,7 @@ fn __acme_raw(sig []byte) []byte {
 
 // Reads a resource until its status is one of done: every half a second at first, or as often
 // as the authority says, for five minutes.
-fn __acme_poll(a Acme, url str, what str, done []str) !AcmeState {
+fn __acme_poll(a Acme, url, what str, done []str) !AcmeState {
 	limit := time_ms() + 300000
 	pause := 500
 	while true {

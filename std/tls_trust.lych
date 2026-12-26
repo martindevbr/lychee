@@ -31,7 +31,7 @@ fn __tls_own_name(host str) str {
 	return h
 }
 
-fn __tls_trust(host str, pem str) ! {
+fn __tls_trust(host, pem str) ! {
 	good := 0
 	for der in pem_certificates(pem) {
 		x509_parse(der) catch e { fail "net_trust: a certificate that cannot be read: ${e}" }

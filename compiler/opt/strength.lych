@@ -10,12 +10,12 @@ struct Magic {
 }
 
 // Unsigned a < b.
-fn below(a int, b int) bool {
+fn below(a, b int) bool {
 	return (a ^ MIN) < (b ^ MIN)
 }
 
 // Unsigned a / b, for b above 0.
-fn udiv(a int, b int) int {
+fn udiv(a, b int) int {
 	if a >= 0 { return a / b }
 	q := (shr(a, 1) / b) << 1
 	if !below(wrapping_sub(a, wrapping_mul(q, b)), b) { q += 1 }
@@ -59,7 +59,7 @@ struct Out {
 }
 
 // Appends d = a op b. With d == -1 the result goes to a new register. Returns it as an operand.
-fn put(o Out, op int, d int, a int, b int) int {
+fn put(o Out, op, d, a, b int) int {
 	if d < 0 {
 		d = o.f.nv
 		o.f.nv += 1

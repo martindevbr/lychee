@@ -45,12 +45,12 @@ fn _variant_tag(c Ck, m _Match, variant str, binds []str, pos int) int {
 }
 
 // The type of value k of a variant.
-fn _value_type(m _Match, tag int, k int) int {
+fn _value_type(m _Match, tag, k int) int {
 	if tag < 0 || k >= len(m.tys[tag]) { return tree.TY_ERR }
 	return m.tys[tag][k]
 }
 
-fn _not_shared(c Ck, pos int, variant str, name str) {
+fn _not_shared(c Ck, pos int, variant, name str) {
 	error(c, pos, "E013", "'${variant}' gives no value '${name}'", "variants that share an arm name the same values: use '${name}' in each, write _ for it, or write an arm for each variant")
 }
 
@@ -239,7 +239,7 @@ fn keep(c Ck, a Assert, e tree.TE) tree.TE {
 
 // The two operands of a part, evaluated once: when one of them may do something, both are kept
 // in slots, in their order, for the comparison and for the message.
-fn keep_both(c Ck, a Assert, l tree.TE, r tree.TE) []tree.TE {
+fn keep_both(c Ck, a Assert, l, r tree.TE) []tree.TE {
 	if repeatable(l) && repeatable(r) { return [l, r] }
 	s := te_local(l)
 	if s >= 0 && contains(c.assigned, s) && tree.changes([r], s) {

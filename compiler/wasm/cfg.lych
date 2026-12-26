@@ -80,13 +80,13 @@ fn order(f ir.Func) []int {
 	return post
 }
 
-fn dominates(s WcShape, a int, b int) bool {
+fn dominates(s WcShape, a, b int) bool {
 	while s.rank[b] > s.rank[a] { b = s.idom[b] }
 	return a == b
 }
 
 // Whether block b belongs to the loop of header h.
-fn in_loop(s WcShape, b int, h int) bool {
+fn in_loop(s WcShape, b, h int) bool {
 	l := b
 	if !s.header[b] { l = s.loop[b] }
 	while l != -1 {
@@ -265,7 +265,7 @@ fn circles(f ir.Func, on []bool) [][]int {
 	return out
 }
 
-fn retarget(i ir.Inst, from int, to int) {
+fn retarget(i ir.Inst, from, to int) {
 	if i.op == ir.IR_JMP || i.op == ir.IR_BR {
 		if i.x == from { i.x = to }
 	}

@@ -8,6 +8,12 @@ struct Parser {
 	no_struct bool
 	// true in an `extern` declaration, where f32 is a float of C and no other way to write float
 	c_types bool
+	// the types of C by their own names: in an `extern struct` and after `out`
+	c_names bool
+	// inside of `extern "x.dll" { ... }`, and before its first function
+	group ?Group
+	group_new bool
+	groups int
 	file str
 	// comments, and for each token the range of comments just before it
 	cmts []Tok
@@ -211,12 +217,12 @@ fn after_fix(p Parser) str {
 	return "put each statement on its own line"
 }
 
-fn px_fail(p Parser, msg str, fix str) str {
+fn px_fail(p Parser, msg, fix str) str {
 	t := p.toks[p.i]
 	return fail_at(p, t.line, t.col, msg, fix)
 }
 
-fn fail_at(p Parser, line int, col int, msg str, fix str) str {
+fn fail_at(p Parser, line, col int, msg, fix str) str {
 	p.err_line = line
 	p.err_col = col
 	p.err_msg = msg

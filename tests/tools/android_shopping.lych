@@ -57,7 +57,7 @@ fn answers(t Trial) {
 }
 
 // The app as people get it, but with a server that has no certificate.
-fn real(t Trial, lychee str, dir str) !str {
+fn real(t Trial, lychee, dir str) !str {
 	first := path_join(t.out, "https.apk")
 	build(lychee, env("LYCHEE_ANDROID_KEY") or "", "${dir}/page/page.lych", first)?
 	parts := path_join(t.out, "parts")
@@ -81,10 +81,10 @@ fn typed(text str) {
 	sleep(1000)
 }
 
-fn sees(t Trial, what str, text str) { waits(t, what, text, () => contains(screen(), text)) }
+fn sees(t Trial, what, text str) { waits(t, what, text, () => contains(screen(), text)) }
 
 // An entry of the list, and not what stands in the field.
-fn listed(t Trial, what str, text str) {
+fn listed(t Trial, what, text str) {
 	waits(t, what, text, () => any(nodes(), n => contains(n, "text=\"${text}\"") && !contains(n, "EditText")))
 }
 
@@ -97,7 +97,7 @@ fn entries() []str {
 	return out
 }
 
-fn waits(t Trial, what str, text str, there fn() bool) {
+fn waits(t Trial, what, text str, there fn() bool) {
 	// After some failures the rest only shows more of the same.
 	tries := 25
 	if t.failed > 3 { tries = 1 }
@@ -123,12 +123,12 @@ fn sign(t Trial, new bool) {
 	key("ENTER")
 }
 
-fn if_new(new bool, a str, b str) str {
+fn if_new(new bool, a, b str) str {
 	if new { return a }
 	return b
 }
 
-fn use(t Trial, lychee str, dir str) ! {
+fn use(t Trial, lychee, dir str) ! {
 	app := real(t, lychee, dir)?
 	adb(["shell", "settings", "put", "secure", "show_ime_with_hard_keyboard", "1"])
 	adb(["shell", "settings", "put", "system", "accelerometer_rotation", "0"])

@@ -1,10 +1,10 @@
 // Text functions of the prelude for a chip of 32 bits, which reads words only at multiples of four.
 
-fn __chip_move(d int, s int, n int) {
+fn __chip_move(d, s, n int) {
 	if n > 0 { __copy(d, s, n) }
 }
 
-fn __chip_memeq(p int, q int, n int) bool {
+fn __chip_memeq(p, q, n int) bool {
 	end := p + n
 	if (p | q) & 3 == 0 {
 		while p + 4 <= end {
@@ -28,7 +28,7 @@ fn __chip_text(n int) int {
 }
 
 // The prelude reads and stores up to 7 bytes as one word of 8, wherever it starts.
-fn __chip_spread(d int, n int, c int) {
+fn __chip_spread(d, n, c int) {
 	__fill(d, n, c)
 }
 
@@ -44,13 +44,22 @@ fn __chip_pages() bool {
 	return false
 }
 
-fn __chip_part(p int, n int, i int, m int) int {
+fn __chip_part(p, n, i, m int) int {
 	r := __text(m)
 	__move(r + 24, p + i, m)
 	return r
 }
 
-fn __chip_cat_put(end int, int_ int, x int) int {
+// A slice begins anywhere, so its bytes are read one by one.
+fn __chip_part7(p, n, i, m int) int {
+	w := 0
+	for k in 0..m { w = w | (__ldb(p + i + k) << (k * 8)) }
+	return w
+}
+
+fn __chip_slice_same(p, q, m int) bool { return __memeq(p, q, m) }
+
+fn __chip_cat_put(end, int_, x int) int {
 	if int_ != 0 { return __digits_put(end, x) }
 	if x == 0 { return end }
 	n := __ld(x)
@@ -59,13 +68,13 @@ fn __chip_cat_put(end int, int_ int, x int) int {
 }
 
 // In steps, which take a third of the flash of __cat7.
-fn __chip_cat7(ints int, a int, b int, c int, d int, e int, f int, g int) str {
+fn __chip_cat7(ints, a, b, c, d, e, f, g int) str {
 	head := __cat3(ints & 7, a, b, c)
 	tail := __cat3((ints >> 3) & 7, d, e, f)
 	return __cat3((ints >> 4) & 4, __addr(head), __addr(tail), g)
 }
 
-fn __chip_text7(w int, n int) int {
+fn __chip_text7(w, n int) int {
 	r := __text(n)
 	for k in 0..n { __stb(r + 24 + k, (w >> (k * 8)) & 255) }
 	return r
@@ -75,16 +84,16 @@ fn __chip_raw_unset(n int) int {
 	return __raw(n)
 }
 
-fn __chip_texteq(p int, q int, n int) bool {
+fn __chip_texteq(p, q, n int) bool {
 	return __memeq(p, q, n)
 }
 
-fn __chip_find_byte(p int, i int, n int, c int) int {
+fn __chip_find_byte(p, i, n, c int) int {
 	while i < n && __ldb(p + i) != c { i += 1 }
 	return i
 }
 
-fn __chip_find_ends(p int, n int, q int, m int, i int) int {
+fn __chip_find_ends(p, n, q, m, i int) int {
 	stop := n - m + 1
 	wasted := 0
 	from := i
@@ -101,7 +110,7 @@ fn __chip_find_ends(p int, n int, q int, m int, i int) int {
 
 // The prelude hashes a short key without __str_hash, in words of 64 bits: here every key goes the
 // way of the long ones, so that a search and __map_set take the same hash.
-fn __chip_map_slot_s(m int, k int) int {
+fn __chip_map_slot_s(m, k int) int {
 	return __map_slot_long(m, k)
 }
 

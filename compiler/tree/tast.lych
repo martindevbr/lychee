@@ -64,7 +64,7 @@ fn tt_new() Types {
 	return tt
 }
 
-fn tt_add(tt Types, key str, kind int, a int, b int, fallible bool, params []int, name str) int {
+fn tt_add(tt Types, key str, kind, a, b int, fallible bool, params []int, name str) int {
 	if has(tt.index, key) {
 		if tt.asking { append(tt.asked, tt.index[key]) }
 		return tt.index[key]
@@ -89,7 +89,7 @@ fn tt_opt(tt Types, e int) int {
 	return tt_add(tt, "O${e}", TYK_OPT, e, 0, false, [], "")
 }
 
-fn tt_map(tt Types, k int, v int) int {
+fn tt_map(tt Types, k, v int) int {
 	return tt_add(tt, "M${k},${v}", TYK_MAP, k, v, false, [], "")
 }
 
@@ -377,7 +377,7 @@ struct TProg {
 	whole bool
 }
 
-fn pos(line int, col int) int {
+fn pos(line, col int) int {
 	return (line << 24) | col
 }
 

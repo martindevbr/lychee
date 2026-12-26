@@ -1,7 +1,7 @@
 // Core library: the pieces of a text that a program only looks at (compiler/check/cuts.lych): `p := split(s, sep)` as the
 // list of where the pieces end. step is the length of sep, or 1 if that is empty.
 
-fn __cuts(s str, sep str) int {
+fn __cuts(s, sep str) int {
 	n := len(s)
 	// Four fit into the smallest block of a list, and eleven into one of 128 bytes.
 	want := 3
@@ -59,29 +59,29 @@ fn __cuts(s str, sep str) int {
 }
 
 // Where piece i begins, and that there is one.
-fn __cut_from(ends []int, step int, i int, where str) int {
+fn __cut_from(ends []int, step, i int, where str) int {
 	if i < 0 || i >= len(ends) { __trap("index out of bounds", where) }
 	if i == 0 { return 0 }
 	return ends[i - 1] + step
 }
 
-fn __cut_text(s str, ends []int, step int, i int, where str) str {
+fn __cut_text(s str, ends []int, step, i int, where str) str {
 	at := __cut_from(ends, step, i, where)
 	return __piece(s, at, ends[i])
 }
 
-fn __cut_len(s str, ends []int, step int, i int, where str) int {
+fn __cut_len(s str, ends []int, step, i int, where str) int {
 	at := __cut_from(ends, step, i, where)
 	return ends[i] - at
 }
 
-fn __cut_is(t str, s str, ends []int, step int, i int, where str) bool {
+fn __cut_is(t, s str, ends []int, step, i int, where str) bool {
 	at := __cut_from(ends, step, i, where)
 	return __slice_is(t, s, at, ends[i], where)
 }
 
 // The piece from lo to hi, at `there` in the program.
-fn __cut_part(s str, ends []int, step int, i int, where str, lo int, hi int, there str) str {
+fn __cut_part(s str, ends []int, step, i int, where str, lo, hi int, there str) str {
 	at := __cut_from(ends, step, i, where)
 	n := ends[i] - at
 	if hi == 9223372036854775807 { hi = n }
@@ -106,7 +106,7 @@ fn __cut_some(s str, ends []int, step int, lo int, hi int, where str) []str {
 }
 
 // What is not a plain number of up to 18 digits is left to the function for a text, with its errors.
-fn __cut_int(s str, ends []int, step int, i int, where str) !int {
+fn __cut_int(s str, ends []int, step, i int, where str) !int {
 	at := __cut_from(ends, step, i, where)
 	end := ends[i]
 	k := at
@@ -124,7 +124,7 @@ fn __cut_int(s str, ends []int, step int, i int, where str) !int {
 	return v
 }
 
-fn __cut_float(s str, ends []int, step int, i int, where str) !float {
+fn __cut_float(s str, ends []int, step, i int, where str) !float {
 	at := __cut_from(ends, step, i, where)
 	return __float_scan(s, at, ends[i], false) catch e {
 		fail "not a number: '${__piece(s, at, ends[i])}'"

@@ -77,7 +77,7 @@ fn create(store Store, body str) Reply {
 	return reply(201, task_json(t))
 }
 
-fn move(store Store, idtext str, query str) Reply {
+fn move(store Store, idtext, query str) Reply {
 	to := query_get(query, "to") or ""
 	st := parse_state(to)
 	if st == none { return err(400, "unknown state: ${to}") }
@@ -91,7 +91,7 @@ fn move(store Store, idtext str, query str) Reply {
 	return err(404, "no task with id ${idtext}")
 }
 
-fn route(store Store, method str, path str, query str, body str) Reply {
+fn route(store Store, method, path, query, body str) Reply {
 	parts := split(path, "/")
 	if path == "/tasks" && method == "POST" { return create(store, body) }
 	if path == "/tasks" && method == "GET" {

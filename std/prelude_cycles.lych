@@ -128,7 +128,7 @@ fn __cyc_start() int {
 // Where the link of a free block of class c goes, whose header is at b. Where objects can form
 // cycles the header stays, with a count of 0, so that a search can go through a page from block to
 // block, and the link stands behind it. Elsewhere the link takes the place of the header.
-fn __free_link(b int, c int) int {
+fn __free_link(b, c int) int {
 	if __cyclic() {
 		__st(b, c << 56)
 		return b + 8
@@ -276,7 +276,7 @@ fn __cyc_due(s int) {
 // its start which this one found to be, with 64 bytes for each.
 // That is mostly what this one freed, so the heap does not grow. A search goes through all pages, also
 // the free ones that are left from a time with more: a quarter of them has to be worth it.
-fn __cyc_plan(s int, freed int, met int) {
+fn __cyc_plan(s, freed, met int) {
 	taken := __ld(s + __CS_TAKEN)
 	rare := __ld(s + __CS_RARE)
 	__st(s + __CS_DUE, taken + max(__cyc_little(), taken >> 1))
@@ -306,7 +306,7 @@ fn __cyc_again(n int) int {
 
 // The heap looks for a free block of class c at slot. One that lies in no page is handed out again by
 // itself, not with a page (__cyc_again), so it is counted here.
-fn __cyc_ask(slot int, c int) int {
+fn __cyc_ask(slot, c int) int {
 	if __cyclic() {
 		s := __cyc_state()
 		if c > __PAGED && s != 0 && __ld(slot) != 0 {
@@ -339,7 +339,7 @@ fn __cyc_apart(b int) int {
 
 // Puts a page or a block on its list. That may grow, and then it asks the heap for one block: no search
 // runs meanwhile, which would ask for others and look at the list.
-fn __cyc_note(s int, list int, b int) {
+fn __cyc_note(s, list, b int) {
 	busy := __ld(s + __CS_BUSY)
 	if busy == __CYC_NEVER { return }
 	__st(s + __CS_BUSY, 1)
@@ -366,7 +366,7 @@ fn __cyc_took(n int) int {
 }
 
 // A large block got more memory where it is: `more` bytes instead of `have`.
-fn __cyc_grown(more int, have int) int {
+fn __cyc_grown(more, have int) int {
 	if __cyclic() { __cyc_again(__cyc_took(more - have)) }
 	return more
 }

@@ -5,7 +5,7 @@
 // key the private key: P-256, P-384 or RSA. TLS 1.3 only. A second call adds the certificate of
 // another site, chosen by the name that the client asks for. The files are looked at every few
 // seconds, and a renewed certificate is used without a restart.
-fn http_tls(cert str, key str) ! {
+fn http_tls(cert, key str) ! {
 	__ts_site(cert, key) catch e { fail "http_tls: ${e}" }
 	__http_tls_on()
 }
@@ -32,7 +32,7 @@ struct HttpTls {
 	auto fn()
 }
 
-fn __http_no_op(op int, t int, fd int, p int, n int) int { return -1 }
+fn __http_no_op(op, t, fd, p, n int) int { return -1 }
 fn __http_no_hs(s TlsServer) int { return -1 }
 fn __http_no_auto() { }
 
@@ -48,14 +48,14 @@ fn __http_ways() HttpTls {
 }
 
 // An operation of __ts_op.
-fn __http_tls(op int, t int, fd int, p int, n int) int {
+fn __http_tls(op, t, fd, p, n int) int {
 	h := __http_ways()
 	return h.op(op, t, fd, p, n)
 }
 
 // Receives from the socket. A blocking worker shows the connection in its slot while it waits
 // between two requests or for the rest of an upload, so that the end of the program can close it.
-fn __http_sock(cn HttpServerConn, p int, n int) int {
+fn __http_sock(cn HttpServerConn, p, n int) int {
 	if cn.slot == 0 || !cn.idle { return __os_recv_nb(cn.fd, p, n) }
 	__st(cn.slot, cn.fd)
 	k := __os_recv_nb(cn.fd, p, n)
@@ -72,7 +72,7 @@ fn __http_sock(cn HttpServerConn, p int, n int) int {
 // Receives up to n bytes of requests to p, decrypted: their count, 0 when the client has ended,
 // -1 on failure, -2 when none are here now, -4 when the connection has something to say and
 // then ends (cn.keep is false). dry takes only what is here already, without the socket.
-fn __http_recv(cn HttpServerConn, p int, n int, dry bool) int {
+fn __http_recv(cn HttpServerConn, p, n int, dry bool) int {
 	if s := cn.tls {
 		// What a client drops into a connection that is over is not read as TLS.
 		if cn.linger > 1 { return __http_sock(cn, p, n) }
@@ -132,7 +132,7 @@ fn __http_left(cn HttpServerConn) bool {
 }
 
 // Sends bytes of answers, as __os_send_nb, encrypted for https.
-fn __http_put(cn HttpServerConn, p int, n int) int {
+fn __http_put(cn HttpServerConn, p, n int) int {
 	if s := cn.tls { return __http_tls(3, s.t, cn.fd, p, n) }
 	// In pieces, as __send_raw: each that goes is a sign of life.
 	return __os_send_nb(cn.fd, p, min(n, 262144))
@@ -152,7 +152,7 @@ const __HTTP_PROOF = "/.well-known/acme-challenge/"
 
 // Answers a plain request with the https address of the same page, or with that proof. Returns
 // false, as __http_step does when the connection closes.
-fn __http_redirect_https(cn HttpServerConn, path str, query str, headers map[str]str) bool {
+fn __http_redirect_https(cn HttpServerConn, path, query str, headers map[str]str) bool {
 	// The word at +2256 is the text of http_tls_auto: the token of now, a line, the answer.
 	proof := __ld(__proc_block() + 2256)
 	if proof != 0 && starts_with(path, __HTTP_PROOF) {

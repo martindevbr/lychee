@@ -19,7 +19,7 @@ fn mem_get64(b []byte, at int) int {
 	return __ld(__ld(p + 16) + at)
 }
 
-fn mem_put64(b []byte, at int, v int) {
+fn mem_put64(b []byte, at, v int) {
 	p := __addr(b)
 	if at < 0 || at + 8 > __ld(p) { _mem_bad(at) }
 	__st(__ld(p + 16) + at, v)
@@ -30,21 +30,21 @@ fn mem_get32(b []byte, at int) int {
 	return int(b[at]) | int(b[at + 1]) << 8 | int(b[at + 2]) << 16 | int(b[at + 3]) << 24
 }
 
-fn mem_put32(b []byte, at int, v int) {
+fn mem_put32(b []byte, at, v int) {
 	b[at] = byte(v)
 	b[at + 1] = byte(v >> 8)
 	b[at + 2] = byte(v >> 16)
 	b[at + 3] = byte(v >> 24)
 }
 
-fn mem_fill(b []byte, at int, n int, v int) {
+fn mem_fill(b []byte, at, n, v int) {
 	if n <= 0 { return }
 	if at < 0 || at > len(b) - n { _mem_bad(at) }
 	__fill(__ld(__addr(b) + 16) + at, n, v)
 }
 
 // Copies n bytes between two lists, or to a place before the bytes in the same one.
-fn mem_copy(to []byte, at int, from []byte, start int, n int) {
+fn mem_copy(to []byte, at int, from []byte, start, n int) {
 	if n <= 0 { return }
 	if at < 0 || at > len(to) - n { _mem_bad(at) }
 	if start < 0 || start > len(from) - n { _mem_bad(start) }
@@ -105,7 +105,7 @@ fn host_more(b []byte, n int) []byte {
 }
 
 // Makes n bytes zero. Many at once give their memory back until they are written again.
-fn host_clear(b []byte, at int, n int) {
+fn host_clear(b []byte, at, n int) {
 	if n <= 0 { return }
 	if at < 0 || at > len(b) - n { _mem_bad(at) }
 	if n >= 262144 && _in_place(b) {
@@ -158,7 +158,7 @@ fn host_call(n int, a []int, mem []byte, places int) int {
 
 // Runs the program at the text `path` in place of this one, with the texts at the places in
 // args and vars. Returns only when that fails.
-fn host_exec(mem []byte, path int, args []int, vars []int) int {
+fn host_exec(mem []byte, path int, args, vars []int) int {
 	flush()
 	base := __ld(__addr(mem) + 16)
 	lists := [make([]int, 0), make([]int, 0)]
@@ -170,7 +170,7 @@ fn host_exec(mem []byte, path int, args []int, vars []int) int {
 
 // What has come into a ring of samples of the kernel (perf_event_open), mapped at `at` with one
 // page in front of `size` bytes, a power of two; the kernel may then use their place again.
-fn host_ring(at int, size int) []byte {
+fn host_ring(at, size int) []byte {
 	head := __ld(at + 1024)
 	tail := __ld(at + 1032)
 	b := make([]byte, head - tail)

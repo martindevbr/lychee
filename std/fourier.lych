@@ -27,7 +27,7 @@ fn __fo_stop(msg str) {
 }
 
 // The pairs of a and b, with zeros up to n.
-fn __fo_join(a []float, b []float, n int) []float {
+fn __fo_join(a, b []float, n int) []float {
 	out := make([]float, 2 * n)
 	p := __fo_p(out)
 	x := __fo_p(a)
@@ -232,7 +232,7 @@ fn fftfreq(n int, d float) []float {
 
 // The product of two polynomials, or a list smoothed by the weights of the other: number k is
 // the sum of a[j] b[k - j]. It has len(a) + len(b) - 1 numbers.
-fn convolve(a []float, b []float) []float {
+fn convolve(a, b []float) []float {
 	if len(a) < len(b) { return convolve(b, a) }
 	if len(b) == 0 { return [] }
 	n := len(a) + len(b) - 1
@@ -262,7 +262,7 @@ fn convolve(a []float, b []float) []float {
 
 // How well b fits onto a at each shift: number k is the sum of a[j + k - (len(b) - 1)] b[j],
 // so the fit without a shift is at len(b) - 1. As numpy.correlate with mode "full".
-fn correlate(a []float, b []float) []float {
+fn correlate(a, b []float) []float {
 	back := b[..]
 	reverse(back)
 	return convolve(a, back)

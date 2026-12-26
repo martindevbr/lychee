@@ -159,7 +159,7 @@ fn keep(fr Frame, slot int, v Val) {
 }
 
 // Goes into one way and comes back.
-fn way(w Walk, fr Frame, pos int, which int, f fn() bool) bool {
+fn way(w Walk, fr Frame, pos, which int, f fn() bool) bool {
 	append(w.ways, Way{file: fr.file, pos: pos, way: which})
 	left := f()
 	pop(w.ways)
@@ -256,7 +256,7 @@ fn statement(w Walk, fr Frame, s tree.TS) int {
 	return 0
 }
 
-fn two(w Walk, fr Frame, pos int, a []tree.TS, b []tree.TS) int {
+fn two(w Walk, fr Frame, pos int, a, b []tree.TS) int {
 	first := way(w, fr, pos, 1, () => block(w, fr, a))
 	second := way(w, fr, pos, 2, () => block(w, fr, b))
 	if first && second { return 1 }
@@ -266,7 +266,7 @@ fn two(w Walk, fr Frame, pos int, a []tree.TS, b []tree.TS) int {
 }
 
 // The values that a loop goes through; one that is not known when there are too many or it cannot be told.
-fn between(from Val, to Val) []Val {
+fn between(from, to Val) []Val {
 	match from {
 		Num(a) {
 			match to {
@@ -402,7 +402,7 @@ fn unary(op str, v Val) Val {
 	return Dark
 }
 
-fn binary(op str, a Val, b Val) Val {
+fn binary(op str, a, b Val) Val {
 	match a {
 		Num(x) {
 			match b {
@@ -415,7 +415,7 @@ fn binary(op str, a Val, b Val) Val {
 	return Dark
 }
 
-fn reckon(op str, x Place, y Place) Val {
+fn reckon(op str, x, y Place) Val {
 	a := x.n
 	b := y.n
 	if op == "==" { return Yes(a == b) }
@@ -535,7 +535,7 @@ fn pins(w Walk, args []Val, roles []str) {
 }
 
 // The name of the constant that stands at a place with the value n, or "".
-fn name_at(w Walk, file int, pos int, n int) str {
+fn name_at(w Walk, file, pos, n int) str {
 	if w.cx.prog.trusted[file] { return "" }
 	if !has(w.lines, file) { w.lines[file] = split(read_file(w.cx.prog.files[file]) or "", "\n") }
 	at := tree.pos_line(pos) - 1

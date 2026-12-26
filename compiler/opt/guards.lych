@@ -76,7 +76,7 @@ fn small_const(c int) bool {
 	return c >= 0 && c <= SMALL
 }
 
-fn add_forms(x Form, y Form, minus bool) ?Form {
+fn add_forms(x, y Form, minus bool) ?Form {
 	if (minus && (y.a != 0 || y.b != 0)) || (x.a != 0 && y.a != 0) || (x.b != 0 && y.b != 0) { return none }
 	c := x.c + y.c
 	if minus { c = x.c - y.c }
@@ -84,7 +84,7 @@ fn add_forms(x Form, y Form, minus bool) ?Form {
 	return Form{a: x.a | y.a, b: x.b | y.b, c: c}
 }
 
-fn mul_forms(x Form, y Form) ?Form {
+fn mul_forms(x, y Form) ?Form {
 	// Only k itself times something.
 	k := Form{a: 1, b: 0, c: 0}
 	by := y
@@ -147,7 +147,7 @@ fn test_smalls(g Guard) {
 	g.tested = len(g.smalls)
 }
 
-fn need(g Guard, cc int, a int, b int) {
+fn need(g Guard, cc, a, b int) {
 	for s in g.steps {
 		if s.op == ir.IR_BR && s.sub == cc && s.a == a && s.b == b { return }
 	}
@@ -155,7 +155,7 @@ fn need(g Guard, cc int, a int, b int) {
 }
 
 // `x op y` before the loop.
-fn calc(g Guard, op int, x int, y int) int {
+fn calc(g Guard, op, x, y int) int {
 	if !ir.is_reg(x) && !ir.is_reg(y) {
 		c := eval(op, 0, x, y)
 		if !ir.is_reg(c) { return c }
@@ -396,7 +396,7 @@ fn og_loop(f ir.Func, l Loops, o Loop, ndef []int, buf []bool, after [][]int) bo
 	return false
 }
 
-fn scan(g Guard, i ir.Inst, b int, n int) {
+fn scan(g Guard, i ir.Inst, b, n int) {
 	op := i.op
 	if op == ir.IR_MOV && g.ndef[i.d] == 1 {
 		if form := og_form(g, i.a) { append(g.forms, FormOf{v: i.d, form: form, plain: og_plain(g, i.a)}) }
@@ -421,7 +421,7 @@ fn whole(v int, form Form) bool {
 	return form.a == 0 && form.b == v && form.c == 0
 }
 
-fn scan_bin(g Guard, i ir.Inst, b int, n int) {
+fn scan_bin(g Guard, i ir.Inst, b, n int) {
 	if p := og_form(g, i.a) {
 		if q := og_form(g, i.b) {
 			op := i.sub
@@ -445,7 +445,7 @@ fn scan_bin(g Guard, i ir.Inst, b int, n int) {
 }
 
 // The check that x is below size.
-fn scan_check(g Guard, x int, size int, b int, n int) {
+fn scan_check(g Guard, x, size, b, n int) {
 	form := og_form(g, x)
 	known := false
 	if y := form {
@@ -499,7 +499,7 @@ fn look(g Guard, form Form, size int) bool {
 	return true
 }
 
-fn scan_load(g Guard, i ir.Inst, b int, n int) {
+fn scan_load(g Guard, i ir.Inst, b, n int) {
 	if !from(g, i.a) { return }
 	row := ir.is_reg(i.a) && g.buf[ir.num(i.a)]
 	i = copy_inst(i, 0)
@@ -533,7 +533,7 @@ fn scan_load(g Guard, i ir.Inst, b int, n int) {
 }
 
 // The list that a register written once is the length or the element address of, or 0.
-fn list_of(g Guard, v int, sub int) int {
+fn list_of(g Guard, v, sub int) int {
 	if !ir.is_reg(v) || g.ndef[ir.num(v)] != 1 { return 0 }
 	for b in g.f.blocks {
 		for i in b.insts {
@@ -543,7 +543,7 @@ fn list_of(g Guard, v int, sub int) int {
 	return 0
 }
 
-fn same_list(g Guard, size int, buf int) bool {
+fn same_list(g Guard, size, buf int) bool {
 	list := list_of(g, size, ir.IS_LEN)
 	return list != 0 && list == list_of(g, buf, ir.IS_BUF)
 }

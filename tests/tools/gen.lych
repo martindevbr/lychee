@@ -5,16 +5,16 @@ import "../../tools/kit.lych"
 fn pick[T](xs []T) T { return xs[random(len(xs))] }
 
 // From a up to, not including, b.
-fn between(a int, b int) int { return a + random(b - a) }
+fn between(a, b int) int { return a + random(b - a) }
 
 fn chance(p float) bool { return random_float() < p }
 
-fn either[T](yes bool, a T, b T) T {
+fn either[T](yes bool, a, b T) T {
 	if yes { return a }
 	return b
 }
 
-fn plus[T](a []T, b []T) []T {
+fn plus[T](a, b []T) []T {
 	out := a[..]
 	append(out, b...)
 	return out
@@ -51,7 +51,7 @@ fn repeated[T](xs []T, n int) []T {
 
 fn upto(n int) []int { return span(0, n) }
 
-fn span(a int, b int) []int {
+fn span(a, b int) []int {
 	out := make([]int, 0)
 	for i in a..b { append(out, i) }
 	return out
@@ -70,7 +70,7 @@ fn seeded(given ?int) int {
 }
 
 // A program that shows a mistake stays, for whoever looks for it.
-fn keep_program(tool str, src str) !str {
+fn keep_program(tool, src str) !str {
 	path := "target/${tool}_fail.lych"
 	write_file(path, src)?
 	return path

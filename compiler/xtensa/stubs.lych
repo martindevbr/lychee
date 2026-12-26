@@ -8,19 +8,19 @@ import "../riscv"
 // The RAM for data, from its first address on the stack.
 const RAM = 0x3FC88000
 
-fn sr_set(s riscv.Stub, sr int, reg int) {
+fn sr_set(s riscv.Stub, sr, reg int) {
 	riscv.raw(s, 0x130000 | (sr << 8) | ((reg & 15) << 4))
 }
 
-fn sr_get(s riscv.Stub, reg int, sr int) {
+fn sr_get(s riscv.Stub, reg, sr int) {
 	riscv.raw(s, 0x030000 | (sr << 8) | ((reg & 15) << 4))
 }
 
-fn xs_mov(s riscv.Stub, d int, a int) {
+fn xs_mov(s riscv.Stub, d, a int) {
 	riscv.ru_op(s, riscv.MV, d, a, 0)
 }
 
-fn xs_branch(s riscv.Stub, op int, a int, imm int, l int) {
+fn xs_branch(s riscv.Stub, op, a, imm, l int) {
 	append(s.code, riscv.Inst{op: op, a: a, imm: imm, x: l})
 }
 
@@ -30,7 +30,7 @@ fn ret(s riscv.Stub) {
 
 // The first instructions: registers, memory, the watchdogs, the clock, then the program.
 // `types` is the place of the global __types, or -1.
-fn xs_start(board [][]int, entry int, stop int, types int, turn int) riscv.Stub {
+fn xs_start(board [][]int, entry, stop, types, turn int) riscv.Stub {
 	s := riscv.new(0)
 	// No interrupts, no window of registers, no loop that the boot code left behind.
 	riscv.ru_li(s, 2, 0)
@@ -114,7 +114,7 @@ fn watch(report int, calm bool, turn int) riscv.Stub {
 
 // `cause` is the register of the cause, or 0 for a full stack. A program that
 // cannot fault (calm) only stops here. `turn` is __thr_turn in a program with threads, else -1.
-fn xs_report(report int, calm bool, cause int, epc int, turn int) riscv.Stub {
+fn xs_report(report int, calm bool, cause, epc, turn int) riscv.Stub {
 	s := riscv.new(0)
 	if turn >= 0 && cause != 0 { tick(s, turn) }
 	if calm {

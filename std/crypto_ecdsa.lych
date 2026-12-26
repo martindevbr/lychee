@@ -74,12 +74,12 @@ fn __curve_make(name str) int {
 
 // Whole steps in machine code, for P-256 on a processor with mulx, adcx and adox: such a curve
 // has 3 at +16. The bodies below do the same.
-fn __p256_double_hw(o int, a int, n int) { }
-fn __p256_add_hw(o int, a int, b int, neg int) int { return 0 }
+fn __p256_double_hw(o, a, n int) { }
+fn __p256_add_hw(o, a, b, neg int) int { return 0 }
 fn __ec_fast(m int) bool { return __ld(m + 16) == 3 }
 
 // o = 2a. o may be a, and m is the curve.
-fn __ec_double(m int, o int, a int) {
+fn __ec_double(m, o, a int) {
 	if __ec_fast(m) {
 		__p256_double_hw(o, a, 1)
 		return
@@ -123,7 +123,7 @@ fn __ec_double(m int, o int, a int) {
 }
 
 // o = a + b, or a - b when neg is true. o may be a.
-fn __ec_add(m int, o int, a int, b int, neg bool) {
+fn __ec_add(m, o, a, b int, neg bool) {
 	k := __ld(m + 8)
 	s := k * 8
 	t := __c_t(m)
@@ -192,7 +192,7 @@ fn __ec_add(m int, o int, a int, b int, neg bool) {
 }
 
 // Fills the n points at tab with P, 3P, 5P and so on; the first is there already.
-fn __ec_odd(c int, tab int, n int) {
+fn __ec_odd(c, tab, n int) {
 	size := __ld(c + 8) * 24
 	two := __c_t(c) + __ld(c + 8) * 19 * 8
 	__ec_double(c, two, tab)
@@ -218,7 +218,7 @@ fn __wnaf(x []int, w int, out []int) {
 }
 
 // n bits of x from bit i on, 0 beyond the end.
-fn __bits_at(x []int, i int, n int) int {
+fn __bits_at(x []int, i, n int) int {
 	l := i / 64
 	s := i % 64
 	if l >= len(x) { return 0 }
@@ -293,12 +293,12 @@ fn __der_int(b []byte, at int, out []int) ?[]byte {
 
 // Checks an ECDSA signature (DER: SEQUENCE of r and s) over a digest. curve is "P-256" or
 // "P-384"; key is the uncompressed public point.
-fn ecdsa_verify(curve str, key []byte, digest []byte, sig []byte) bool {
+fn ecdsa_verify(curve str, key, digest, sig []byte) bool {
 	c := __curve(curve)
 	return c != 0 && __ecdsa(c, key, digest, sig)
 }
 
-fn __ecdsa(c int, key []byte, digest []byte, sig []byte) bool {
+fn __ecdsa(c int, key, digest, sig []byte) bool {
 	k := __ld(c + 8)
 	size := k * 8
 	// The odd multiples of the key, up to 15 times.

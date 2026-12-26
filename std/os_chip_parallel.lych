@@ -20,7 +20,7 @@ global __par_out int
 global __par_lent int
 
 // Takes the place of __par_do.
-fn __chip_par_do(n int, f int, words int, code int, worker int, each int, alone int) ! {
+fn __chip_par_do(n, f, words, code, worker, each, alone int) ! {
 	if n <= 1 || code == 0 || alone != 0 || __par_in != 0 || __os_cpus() == 1 {
 		__par_alone(n, f, each)?
 		return
@@ -171,7 +171,7 @@ fn __par_lend() {
 }
 
 // The helper: takes blocks of the loop until none is left.
-fn __chip_par_worker(a int, b int) int {
+fn __chip_par_worker(a, b int) int {
 	__par_in = 1
 	l := __ld(__ld(__proc + __PAR_POOL) + 72)
 	__hseed = __ld(l + 112)
@@ -224,7 +224,7 @@ fn __par_since(begun int) int { return (__cycles() - begun) & 0xFFFFFFFF }
 
 // Remembers what `turns` turns took. Each processor counts for itself, so a thread that went over to the other one meanwhile
 // gets a wrong number; it is measured again after 64 loops at the latest, and only the time depends on it.
-fn __par_learned(at int, code int, turns int, begun int) int {
+fn __par_learned(at, code, turns, begun int) int {
 	least := min(__PAR_LEAST * min(turns, 1 << 40) / (__par_since(begun) + 1) + 1, 1 << 24)
 	__reg_set(at, code)
 	__reg_set(at + 4, least)

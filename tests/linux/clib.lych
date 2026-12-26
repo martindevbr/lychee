@@ -4,23 +4,23 @@
 
 extern "libc.so.6" fn strlen(s ptr) int
 extern "libc.so.6" "snprintf" fn format1(to ptr, n int, form ptr, a int, x float, b int, y float) i32
-extern "libc.so.6" "snprintf" fn format2(to ptr, n int, form ptr, a int, b int, c int, d int, e int, x float) i32
-extern "libc.so.6" "snprintf" fn format3(to ptr, n int, form ptr, a float, b float, c float, d float, e float, f float, g float, h float, i float, k int, l int, m int, o int, j float) i32
+extern "libc.so.6" "snprintf" fn format2(to ptr, n int, form ptr, a, b, c, d, e int, x float) i32
+extern "libc.so.6" "snprintf" fn format3(to ptr, n int, form ptr, a, b, c, d, e, f, g, h, i float, k, l, m, o int, j float) i32
 extern "libc.so.6" fn strtod(s ptr, end int) float
 extern "libc.so.6" fn strtof(s ptr, end int) f32
 extern "libc.so.6" "__errno_location" fn errno_at() int
 extern "libc.so.6" "close" fn c_close(fd int) i32
-extern "libc.so.6" "memcpy" fn peek(to ptr, from int, n int) int
-extern "libc.so.6" fn qsort(p ptr, n int, size int, f fn(int, int) int)
+extern "libc.so.6" "memcpy" fn peek(to ptr, from, n int) int
+extern "libc.so.6" fn qsort(p ptr, n, size int, f fn(int, int) int)
 extern "libc.so.6" "malloc" fn c_malloc(n int) int
 extern "libc.so.6" "free" fn c_free(p int)
 extern "libc.so.6" fn getenv(name ptr) int
-extern "libm.so.6" "pow" fn c_pow(x float, y float) float
-extern "libm.so.6" "powf" fn c_powf(x f32, y f32) f32
+extern "libm.so.6" "pow" fn c_pow(x, y float) float
+extern "libm.so.6" "powf" fn c_powf(x, y f32) f32
 extern "msvcrt.dll|libm.so.6" "cos" fn c_cos(x float) float
 extern "libpthread.so.0" "pthread_self" fn self() int
 extern "libpthread.so.0" "pthread_create" fn c_thread(out ptr, attr int, f fn(int) int, x int) i32
-extern "libpthread.so.0" "pthread_join" fn c_join(t int, out int) i32
+extern "libpthread.so.0" "pthread_join" fn c_join(t, out int) i32
 
 fn number_at(p int) int {
 	b := [0]
@@ -72,9 +72,9 @@ test "errno, a result of 32 bits, memory of C" {
 	assert getenv("NO_SUCH_VARIABLE_HERE") == 0
 }
 
-fn by_value(a int, b int) int { return number_at(a) - number_at(b) }
+fn by_value(a, b int) int { return number_at(a) - number_at(b) }
 
-fn by_text(a int, b int) int {
+fn by_text(a, b int) int {
 	x := [3, 1, 2]
 	qsort(x, 3, 8, by_value)
 	assert x == [1, 2, 3]

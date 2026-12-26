@@ -29,17 +29,17 @@ fn notify_ask(f fn(bool)) {
 }
 
 // Shows a notification now. One with the same id is replaced.
-fn notify(id str, title str, text str) {
+fn notify(id, title, text str) {
 	__notify(id, 0, title, text)
 }
 
 // Shows it at a time in seconds since 1970, also when the app is closed or the phone was started anew.
 // A sleeping phone may be some minutes late. A time that is over is now.
-fn notify_at(id str, unix int, title str, text str) {
+fn notify_at(id str, unix int, title, text str) {
 	__notify(id, max(unix, 1), title, text)
 }
 
-fn __notify(id str, unix int, title str, text str) {
+fn __notify(id str, unix int, title, text str) {
 	if __in_app() { js_call("prompt", ["lychee:note", "${url_encode(id)};${unix * 1000};${url_encode(title)};${url_encode(text)}"]) }
 }
 

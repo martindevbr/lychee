@@ -10,7 +10,7 @@ fn __db_swap(w int) int {
 // Where among the n keys of a page a key probably is, given the last 8 bytes of the page's first key,
 // of its last key and of the key itself. In the keys of rows these are ids, which mostly follow each
 // other without holes: the place is then right or next to it. -1 when nothing can be said.
-fn __db_guess(from int, to int, k int, n int) int {
+fn __db_guess(from, to, k, n int) int {
 	from = __db_swap(from)
 	to = __db_swap(to)
 	k = __db_swap(k)
@@ -69,18 +69,18 @@ fn __db_search(keys []str, k str, than int) int {
 }
 
 // In the image of a leaf at b with count cells, the index of the first key >= k.
-fn __db_raw_lower(db Db, b int, count int, k str) int {
+fn __db_raw_lower(db Db, b, count int, k str) int {
 	return __db_raw_search(db, b, 8, count, k, 0)
 }
 
 // In the image of a branch at a with count keys, the index of the first key > k: that of the
 // child that holds k.
-fn __db_raw_upper(db Db, a int, count int, k str) int {
+fn __db_raw_upper(db Db, a, count int, k str) int {
 	return __db_raw_search(db, a, 12, count, k, 1)
 }
 
 // The slots of the page at a begin at `first`: 8 in a leaf and 12 in a branch.
-fn __db_raw_search(db Db, a int, first int, count int, k str, than int) int {
+fn __db_raw_search(db Db, a, first, count int, k str, than int) int {
 	__db_slots(db, a, first, count)
 	kb := __buf(__addr(k))
 	kl := len(k)

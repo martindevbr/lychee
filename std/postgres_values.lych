@@ -38,7 +38,7 @@ fn __pg_name(name str) str {
 }
 
 // The fields of a JSON object as names and values.
-fn __pg_fields(text str, names []str, args []str) ! {
+fn __pg_fields(text str, names, args []str) ! {
 	r := JsonReader{text: text}
 	if __json_peek(r) != '{' { fail "postgres: pg_insert takes a struct or a map" }
 	r.at += 1
@@ -92,7 +92,7 @@ fn __pg_is_number(oid int) bool {
 }
 
 // What programs get for the text of a value.
-fn __pg_value(oid int, elem int, text str) !str {
+fn __pg_value(oid, elem int, text str) !str {
 	if elem != 0 { return __pg_list(elem, text) }
 	if oid == __PG_BOOL {
 		if text == "t" { return "true" }

@@ -12,14 +12,14 @@ fn slow(i int) int {
 	return x
 }
 
-fn first_of(n int, small int) int {
+fn first_of(n, small int) int {
 	parallel for i in 0..n {
 		if slow(i) % 1000 < small { return i }
 	}
 	return -1
 }
 
-fn plain_first(n int, small int) int {
+fn plain_first(n, small int) int {
 	for i in 0..n {
 		if slow(i) % 1000 < small { return i }
 	}
@@ -34,7 +34,7 @@ test "the first turn that returns counts" {
 	}
 }
 
-fn added(n int, stop int) str {
+fn added(n, stop int) str {
 	total := 0
 	halves := 0.0
 	best := 1 << 40
@@ -49,7 +49,7 @@ fn added(n int, stop int) str {
 	return "${total} ${halves} ${best} ${all}"
 }
 
-fn plain_added(n int, stop int) str {
+fn plain_added(n, stop int) str {
 	total := 0
 	halves := 0.0
 	best := 1 << 40
@@ -101,7 +101,7 @@ test "values of every kind come back" {
 	assert hs[700].names == ["changed"]
 }
 
-fn checked(n int, fails int, traps int, ends int) !int {
+fn checked(n, fails, traps, ends int) !int {
 	xs := [1, 2, 3]
 	parallel for i in 0..n {
 		slow(i)
@@ -112,7 +112,7 @@ fn checked(n int, fails int, traps int, ends int) !int {
 	return -1
 }
 
-fn said(fails int, traps int, ends int) str {
+fn said(fails, traps, ends int) str {
 	n := attempt(() => checked(2000, fails, traps, ends)?) catch e { return split(e, "\n")[0] }
 	return str(n)
 }
@@ -157,12 +157,12 @@ test "after `or`, in inner loops, without a value, and with errors passed on" {
 	ends(3)
 }
 
-fn _hit(n int, stop int) Hit {
+fn _hit(n, stop int) Hit {
 	parallel for i in 0..n { if slow(i) >= 0 && i >= stop { return Hit{at: i, names: ["n${i}"]} } }
 	return Hit{}
 }
 
-fn _fails(n int, stop int) ! {
+fn _fails(n, stop int) ! {
 	parallel for i in 0..n { if slow(i) >= 0 && i >= stop { fail "at ${i}" } }
 }
 
@@ -197,7 +197,7 @@ test "in literals whose type is written nowhere" {
 	g(100)
 }
 
-fn _any_text(n int, at int, text str) !int {
+fn _any_text(n, at int, text str) !int {
 	parallel for i in 0..n {
 		if slow(i) >= 0 && i == at { fail text }
 		if i == at + 200 { return i }
