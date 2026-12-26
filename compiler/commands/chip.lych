@@ -43,10 +43,12 @@ fn chip_report(img riscv.Image, out str) str {
 
 // Runs an image in the simulator and returns its exit code. With LYCHEE_SIM=report, prints on
 // standard error what it took; a number is the most instructions to run, "1000 report"
-// both; with LYCHEE_SIM=pins, prints every change of a pin.
+// both; with LYCHEE_SIM=pins, prints every change of a pin. 9=0@100 is a level that comes from outside: pin 9 is at
+// 0 V from 100 ms on, as when somebody presses a button.
 fn simulate(img riscv.Image) int {
 	mode := env("LYCHEE_SIM") or ""
-	limit := parse_int(split(mode, " ")[0]) or 1 << 60
+	limit := 1 << 60
+	for w in split(mode, " ") { limit = parse_int(w) or limit }
 	base := chip_sim.RM_RAM
 	step := chip_sim.rm_run
 	result := 10
@@ -78,8 +80,30 @@ fn watch_report(img riscv.Image, m chip_sim.RvMachine) {
 	m.aside = img.aside
 }
 
+// The words "PIN=LEVEL@MILLISECONDS" as time in ticks, pin and level.
+fn outer_level(w str) ?[]int {
+	a := split(w, "=")
+	if len(a) != 2 { return none }
+	b := split(a[1], "@")
+	if len(b) != 2 { return none }
+	pin := parse_int(a[0]) or return none
+	level := parse_int(b[0]) or return none
+	at := parse_int(b[1]) or return none
+	if pin < 0 || pin > 21 || level < 0 || level > 1 { return none }
+	return [at * 16000, pin, level]
+}
+
+fn outer_levels(m chip_sim.RvMachine, words str) {
+	for w in split(words, " ") {
+		if one := outer_level(w) { append(m.plan, one) }
+	}
+	sort(m.plan, (a, b) => a[0] < b[0])
+	m.next = 0
+}
+
 fn simulated(img riscv.Image, m chip_sim.RvMachine, step fn(chip_sim.RvMachine, int) bool, mode str, limit int, base int, result int) int {
-	m.watch = mode == "pins"
+	m.watch = contains(split(mode, " "), "pins")
+	outer_levels(m, mode)
 	watch_report(img, m)
 	while !m.stopped && m.count < limit {
 		step(m, min(2000000, limit - m.count))
@@ -96,6 +120,8 @@ fn simulated(img riscv.Image, m chip_sim.RvMachine, step fn(chip_sim.RvMachine, 
 		}
 		for p in m.pins { print_err("pin ${p}\n") }
 		m.pins = []
+		for n in m.news { print_err("simulator: ${n}\n") }
+		m.news = []
 	}
 	if ends_with(mode, "report") {
 		if m.report > 0 { print_err("report of a trap: ${m.report} of ${img.aside} bytes\n") }

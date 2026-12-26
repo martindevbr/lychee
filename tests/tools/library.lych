@@ -1,0 +1,125 @@
+// Libraries made by `lychee build --lib`: one is built, and a program calls it as C would.
+//
+//     lychee run tests/tools/library.lych [target/release/lychee.exe]
+//
+// On Windows and on Linux for x86-64. With Python on the path, its module file is tried too.
+import "../../tools/kit.lych"
+import "checks.lych"
+import "std/fs"
+
+fn _expected() str {
+	return "5 2.5 1 0 no error
+-1 2.5 true maçã 3 7.25 9 opt
+NULL d is NULL
+a0ba0b 6
+0 b is NULL
+NULL got 7 no error
+true no root of -4.0
+3.0 no error
+0 trap: division by zero at heads.lych:32
+0 trap: integer overflow at heads.lych:7
+0 the text of the result has a zero byte at 1: such a function returns []byte
+0 trap: stack overflow in too_deep
+0 trap: stack overflow in too_deep
+trap: exit(3) was called in a library, which cannot end the program that uses it
+5 no error
+0 trap: division by zero at heads.lych:51
+3 no error
+0 trap: index out of bounds at heads.lych:105
+-1
+40
+1007 no error
+3 no error
+0 trap: division by zero at heads.lych:51
+2 no error
+0 trap: stack overflow in too_deep
+0 trap: stack overflow in deep_in_c
+0 trap: stack overflow in too_deep
+say the end"
+}
+
+fn _python() str {
+	return "import heads_ctypes as h
+print(h.add(2, 3), h.half(5.0), h.even(4), h.even(3), h.maybe(0), h.maybe(7), h.twice(b'a\\0b'))
+print(h.mix(-1, 2.5, True, 'x', b'ab', 7.25, 9, None))
+for f in (lambda: h.share(1, 0), lambda: h.root(-1.0)):
+    try:
+        f()
+    except h.Error as e:
+        print(str(e).splitlines()[0])
+"
+}
+
+// What the compiler says about a file that cannot be a library.
+fn _refused(c Checks, lychee str, dir str, name str, text str, want str) ! {
+	write_file(dir + "/bad.lych", text)?
+	r := said(dir, [lychee, "build", "--lib", "bad.lych"])?
+	expect(c, name, r.code == 1 && contains(r.out, want), r.out)
+}
+
+fn main() ! {
+	lychee := tested(first(args()))?
+	c := Checks{}
+	dir := make_temp_dir()?
+	copy_file("tests/tools/heads/library.lych", dir + "/heads.lych")?
+	copy_file("tests/tools/heads/library_user.lych", dir + "/user.lych")?
+	r := said(dir, [lychee, "build", "--lib", "heads.lych"])?
+	if r.code != 0 { fail r.out }
+	again := said(dir, [lychee, "build", "--lib", "heads.lych"])?
+	expect(c, "again over its own files", again.code == 0, again.out)
+	make_dir(dir + "/sub")?
+	below := said(dir, [lychee, "build", "--lib", "heads.lych", "-o", "sub/libother-1.dll"])?
+	expect(c, "another directory", below.code == 0 && contains(read_file(dir + "/sub/other_1.h") or "", "other_1_error") && contains(read_file(dir + "/sub/other_1_ctypes.py") or "", "\"libother-1.dll\""), below.out)
+	user := said(dir, [lychee, "build", "user.lych", "-o", "user" + exe()])?
+	if user.code != 0 { fail user.out }
+	got := run_for(60, [dir + "/user" + exe()], RunOptions{dir: dir, env: vars(make(map[str]str))})?
+	out := []
+	for line in split(trim(replace(got.out, "\r\n", "\n")), "\n") {
+		// The place in the library of Lychee is no matter here.
+		at := find(line, " at std/")
+		if at >= 0 { append(out, line[..at]) } else { append(out, line) }
+	}
+	want := split(_expected(), "\n")
+	expect(c, "lines", len(out) == len(want), "${got.code}\n${got.out}\n${got.err}")
+	for i, line in want {
+		if i < len(out) { expect(c, "line ${i + 1}", out[i] == line, "${out[i]}, not ${line}") }
+	}
+	expect(c, "the end", got.code == 0, "code ${got.code}: ${got.err}")
+
+	copy_file("tests/tools/heads/library_ends.lych", dir + "/ends.lych")?
+	made := said(dir, [lychee, "build", "ends.lych", "-o", "ends" + exe()])?
+	if made.code != 0 { fail made.out }
+	ends := run_for(60, [dir + "/ends" + exe()], RunOptions{dir: dir, env: vars(make(map[str]str)), memory: 200000000})?
+	expect(c, "the memory of threads that ended goes back", ends.code == 0 && trim(ends.out) == "fine", "code ${ends.code}: ${ends.out}${ends.err}")
+
+	if os_name() == "linux" {
+		copy_file("tests/tools/heads/library_guard.lych", dir + "/guard.lych")?
+		built := said(dir, [lychee, "build", "guard.lych", "-o", "guard"])?
+		if built.code != 0 { fail built.out }
+		guard := said(dir, [dir + "/guard"])?
+		expect(c, "nothing is written below the guard of a stack", guard.code == 0 && guard.out == "fine\n", guard.out)
+	}
+
+	header := read_file(dir + "/heads.h")?
+	for line in ["int64_t add(int64_t a, int64_t b);", "char *mix(int64_t a, double b, bool c, const char *d, const uint8_t *e, int64_t e_size, double f, int64_t g, const char *h);", "uint8_t *twice(const uint8_t *b, int64_t b_size, int64_t *size);", "char *zero(void);", "void say(const char *s);", "const char *heads_error(void);"] { expect(c, "header", contains(header, "\n${line}\n"), "no ${line}") }
+	expect(c, "private names", !contains(header, "_same") && !contains(header, "_broken"), header)
+
+	write_file(dir + "/t.py", _python())?
+	python := "python3"
+	if exe() != "" { python = "python" }
+	p := said(dir, [python, "t.py"]) or Said{code: -1, out: ""}
+	if p.code < 0 { println("no Python here") } else { expect(c, "Python", p.code == 0 && p.out == "5 2.5 True False None got 7 b'a\\x00ba\\x00b'\n-1 2.5 true x 2 7.25 9 none\ntrap: division by zero at heads.lych:32\nno root of -1.0\n", p.out) }
+
+	_refused(c, lychee, dir, "a type", "fn f(xs [][]int) int { return len(xs) }", "bad.lych:1:1 E014 'f' has a type")?
+	_refused(c, lychee, dir, "generic", "fn f[T](x T) int { return 1 }", "E014 a library cannot give the generic function")?
+	_refused(c, lychee, dir, "a name of C", "fn free(x int) int { return x }", "E015 a library cannot give a function 'free'")?
+	_refused(c, lychee, dir, "nothing", "fn _f(x int) int { return x }", "E040 this file has no public function")?
+	write_file(dir + "/mine.h", "int x;")?
+	write_file(dir + "/mine.lych", "fn f(x int) int { return x }")?
+	mine := said(dir, [lychee, "build", "--lib", "mine.lych"])?
+	expect(c, "a header of someone else", mine.code == 1 && read_file(dir + "/mine.h")? == "int x;", mine.out)
+	arm := said(dir, [lychee, "build", "--lib", "--target", "wasm", "mine.lych"])?
+	expect(c, "wasm", arm.code == 1 && contains(arm.out, "--lib makes libraries for"), arm.out)
+	delete_tree(dir)?
+	finish(c, "library")
+}

@@ -17,6 +17,8 @@ fn rc_calls(cx lower.Cx, funcs []?ir.Func) {
 	born := cx.index["__rec_born"]
 	// The recorder reaches these two itself, and a program without threads no __clone.
 	other := {cx.index["__pause"]: cx.index["__rec_pause"], cx.index["__stop_word"]: cx.index["__rec_stop_word"]}
+	// The clock without a system call would not be seen.
+	if clock := cx.index["__vdso_call"] { other[clock] = cx.index["__rec_vdso"] }
 	clone := cx.index["__clone"] or -2
 	for k, of in funcs {
 		f := of or continue

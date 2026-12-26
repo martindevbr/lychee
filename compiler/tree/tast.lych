@@ -25,6 +25,8 @@ const TY_NONE = 8
 const TY_EMPTY = 9
 // poison type after an error
 const TY_ERR = 10
+// a C float, in extern declarations only: a float everywhere else
+const TY_F32 = 11
 
 // Kinds of types.
 const TYK_BASE = 0
@@ -55,7 +57,7 @@ struct Types {
 
 fn tt_new() Types {
 	tt := Types{kind: [], a: [], b: [], fallible: [], params: [], name: [], index: {}}
-	for n in ["int", "float", "byte", "bool", "str", "nothing", "ptr", "i32", "none", "[]", "?"] { tt_add(tt, n, TYK_BASE, 0, 0, false, [], n) }
+	for n in ["int", "float", "byte", "bool", "str", "nothing", "ptr", "i32", "none", "[]", "?", "f32"] { tt_add(tt, n, TYK_BASE, 0, 0, false, [], n) }
 	return tt
 }
 
@@ -243,6 +245,7 @@ enum Tk {
 	// its start (lower/tables.lych)
 	TeTable([]TE)
 	TeUnary(str, TE)
+	// operator and operands; "?" is the second when the first holds, else none
 	TeBinary(str, TE, TE)
 	TeTry(TE)
 	// call, error name, its slot, block

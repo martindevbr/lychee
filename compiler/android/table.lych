@@ -1,0 +1,297 @@
+// The two binary forms that Android keeps its descriptions in: a table of texts, AndroidManifest.xml,
+// and resources.arsc, which gives other values at night or on a newer Android.
+
+// One attribute of the manifest: the number that Android knows its name by (0 for `package`,
+// which has none), and a value.
+struct Attr {
+	name str
+	id int
+	kind int
+	value int
+	text str
+}
+
+struct Tag {
+	name str
+	attrs []Attr
+	inside []Tag
+}
+
+const TEXT = 0x03
+const REFERENCE = 0x01
+const NUMBER = 0x10
+const FLAGS = 0x11
+const YES_NO = 0x12
+
+// The names, as android.R.attr has them.
+fn attr_id(name str) int {
+	ids := {"theme": 0x01010000, "windowBackground": 0x01010054, "drawable": 0x01010199, "insetLeft": 0x010101B7, "insetRight": 0x010101B8, "insetTop": 0x010101B9, "insetBottom": 0x010101BA, "windowSplashScreenBackground": 0x0101062C, "label": 0x01010001, "icon": 0x01010002, "name": 0x01010003, "exported": 0x01010010, "configChanges": 0x0101001F, "minSdkVersion": 0x0101020C, "versionCode": 0x0101021B, "versionName": 0x0101021C, "windowSoftInputMode": 0x0101022B, "targetSdkVersion": 0x01010270, "allowBackup": 0x01010280, "supportsRtl": 0x010103AF, "usesCleartextTraffic": 0x010104EC, "enableOnBackInvokedCallback": 0x0101066C}
+	return ids[name]
+}
+
+fn text_attr(name str, text str) Attr {
+	return Attr{name: name, id: attr_id(name), kind: TEXT, text: text}
+}
+
+fn attr(name str, kind int, value int) Attr {
+	return Attr{name: name, id: attr_id(name), kind: kind, value: value}
+}
+
+fn yes(name str, on bool) Attr {
+	v := 0
+	if on { v = 0xFFFFFFFF }
+	return attr(name, YES_NO, v)
+}
+
+// A part of these files: its kind, the rest of its head, what follows. The head tells both sizes.
+fn chunk(kind int, head []byte, body []byte) []byte {
+	out := []
+	le(out, kind, 2)
+	le(out, 8 + len(head), 2)
+	le(out, 8 + len(head) + len(body), 4)
+	append(out, head...)
+	append(out, body...)
+	return out
+}
+
+// How many units of 16 bits a text has.
+fn units(s str) int {
+	n := 0
+	for b in bytes(s) {
+		if b & 0xC0 != 0x80 { n += 1 }
+		if b >= 0xF0 { n += 1 }
+	}
+	return n
+}
+
+fn pool_size(out []byte, n int) {
+	if n > 127 { append(out, byte((n >> 8) | 128)) }
+	append(out, byte(n & 255))
+}
+
+// A table of texts in UTF-8.
+fn pool(texts []str) []byte {
+	places := []
+	data := []
+	for t in texts {
+		le(places, len(data), 4)
+		pool_size(data, units(t))
+		pool_size(data, len(t))
+		push(data, t)
+		append(data, 0)
+	}
+	pad_to(data, 4)
+	head := []
+	for v in [len(texts), 0, 0x100, 28 + len(places), 0] { le(head, v, 4) }
+	append(places, data...)
+	return chunk(0x0001, head, places)
+}
+
+// ---- the manifest ----
+
+struct Names {
+	texts []str
+	places map[str]int
+}
+
+fn place(n Names, text str) int {
+	if at := n.places[text] { return at }
+	append(n.texts, text)
+	n.places[text] = len(n.texts) - 1
+	return len(n.texts) - 1
+}
+
+const SPACE = "http://schemas.android.com/apk/res/android"
+const NOTHING = 0xFFFFFFFF
+
+fn node(kind int, values []int) []byte {
+	head := []
+	le(head, 1, 4)
+	le(head, NOTHING, 4)
+	body := []
+	for v in values { le(body, v, 4) }
+	return chunk(kind, head, body)
+}
+
+fn write_tag(n Names, t Tag, out []byte) {
+	attrs := t.attrs[..]
+	// Android looks for them in the order of their numbers; one without a number comes last.
+	sort_by(attrs, a => [when_zero(a.id)])
+	values := [NOTHING, place(n, t.name), 0x00140014, len(attrs), 0]
+	for a in attrs {
+		space := NOTHING
+		if a.id != 0 { space = place(n, SPACE) }
+		raw := NOTHING
+		value := a.value
+		if a.kind == TEXT {
+			raw = place(n, a.text)
+			value = raw
+		}
+		append(values, [space, place(n, a.name), raw, 8 | (a.kind << 24), value]...)
+	}
+	append(out, node(0x0102, values)...)
+	for x in t.inside { write_tag(n, x, out) }
+	append(out, node(0x0103, [NOTHING, place(n, t.name)])...)
+}
+
+fn when_zero(id int) int {
+	if id == 0 { return 1 << 40 }
+	return id
+}
+
+fn known(t Tag, ids map[str]int) {
+	for a in t.attrs { if a.id != 0 { ids[a.name] = a.id } }
+	for x in t.inside { known(x, ids) }
+}
+
+// The binary form of a manifest.
+fn xml(root Tag) []byte {
+	// The names with numbers come first in the table, beside a list of the numbers.
+	ids := {}
+	known(root, ids)
+	n := Names{places: {}}
+	numbers := []
+	for name in ordered(ids) {
+		place(n, name)
+		le(numbers, ids[name], 4)
+	}
+	space := [place(n, "android"), place(n, SPACE)]
+	body := []
+	append(body, node(0x0100, space)...)
+	write_tag(n, root, body)
+	append(body, node(0x0101, space)...)
+	all := pool(n.texts)
+	append(all, chunk(0x0180, [], numbers)...)
+	append(all, body...)
+	return chunk(0x0003, [], all)
+}
+
+fn ordered(ids map[str]int) []str {
+	names := keys(ids)
+	sort_by(names, k => [ids[k]])
+	return names
+}
+
+// ---- the table of resources ----
+
+// What a resource is on phones of one sort: at night, with a density, from a version of Android on
+// (0 for all). It is a value like that of an attribute, or a style: a parent with attributes over it.
+struct Variant {
+	night bool
+	density int
+	version int
+	value Attr
+	parent int
+	over []Attr
+}
+
+struct Resource {
+	name str
+	variants []Variant
+}
+
+struct Kind {
+	name str
+	all []Resource
+}
+
+const COLOR = 0x1C
+const FRACTION = 0x06
+
+// How others name a resource: package 7F, the kind from 1 on, the entry from 0 on.
+fn resource(kind int, entry int) int {
+	return 0x7F000000 | (kind << 16) | entry
+}
+
+fn config(v Variant) []byte {
+	out := []
+	le(out, 64, 4)
+	zeros(out, 10)
+	le(out, v.density, 2)
+	zeros(out, 8)
+	le(out, v.version, 2)
+	zeros(out, 3)
+	// the bits for the night
+	if v.night { append(out, 0x20) } else { append(out, 0) }
+	zeros(out, 34)
+	return out
+}
+
+// Its bytes in the table. Texts go to the table of all texts.
+fn value(a Attr, texts Names) []byte {
+	out := []
+	le(out, 8 | (a.kind << 24), 4)
+	if a.kind == TEXT { le(out, place(texts, a.text), 4) } else { le(out, a.value, 4) }
+	return out
+}
+
+// The bytes of resources.arsc.
+fn resources(id str, kinds []Kind) []byte {
+	head := []
+	le(head, 0x7F, 4)
+	for i in 0..128 {
+		c := 0
+		if i < min(len(id), 127) { c = int(id[i]) }
+		le(head, c, 2)
+	}
+	names := Names{places: {}}
+	texts := Names{places: {}}
+	parts := []
+	for k, kind in kinds {
+		variants := make([][]byte, 0)
+		flags := []
+		for r in kind.all {
+			place(names, r.name)
+			f := 0
+			for v in r.variants {
+				if v.night { f = f | 0x0200 }
+				if v.density > 0 { f = f | 0x0100 }
+				if v.version > 0 { f = f | 0x0400 }
+				c := config(v)
+				if !contains(variants, c) { append(variants, c) }
+			}
+			le(flags, f, 4)
+		}
+		top := []
+		for v in [k + 1, len(kind.all)] { le(top, v, 4) }
+		append(parts, chunk(0x0202, top, flags)...)
+		for c in variants {
+			places := []
+			body := []
+			for r in kind.all {
+				found := filter(r.variants, v => config(v) == c)
+				if len(found) == 0 {
+					le(places, NOTHING, 4)
+					continue
+				}
+				v := found[0]
+				le(places, len(body), 4)
+				if v.parent == 0 {
+					le(body, 8, 4)
+					le(body, place(names, r.name), 4)
+					append(body, value(v.value, texts)...)
+				} else {
+					for x in [16 | (1 << 16), place(names, r.name), v.parent, len(v.over)] { le(body, x, 4) }
+					for a in v.over {
+						le(body, a.id, 4)
+						append(body, value(a, texts)...)
+					}
+				}
+			}
+			top := []
+			for v in [k + 1, len(kind.all), 20 + 64 + len(places)] { le(top, v, 4) }
+			append(top, c...)
+			append(places, body...)
+			append(parts, chunk(0x0201, top, places)...)
+		}
+	}
+	body := pool(map(kinds, k => k.name))
+	for v in [288, len(kinds), 288 + len(body), len(names.texts), 0] { le(head, v, 4) }
+	append(body, pool(names.texts)...)
+	append(body, parts...)
+	top := []
+	le(top, 1, 4)
+	all := pool(texts.texts)
+	append(all, chunk(0x0200, head, body)...)
+	return chunk(0x0002, top, all)
+}

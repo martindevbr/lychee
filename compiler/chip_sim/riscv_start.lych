@@ -1,0 +1,81 @@
+// The time of the simulated chip, its watchdogs, and how it starts anew.
+
+// Since the first start, and what the timer of the chip has.
+fn time_now(m RvMachine) int { return m.past + (m.count - m.mark) / m.rate + m.extra }
+
+// Another clock of the processor, which the timer does not notice.
+fn set_rate(m RvMachine, rate int) {
+	m.past += (m.count - m.mark) / m.rate
+	m.mark = m.count
+	m.rate = rate
+}
+
+// What the registers have when the chip starts: why it did, and that the fast oscillator runs. Those of the part that stays
+// awake have what the header files of the maker say.
+fn at_start(why int, c3 bool) map[int]int {
+	d := {0x60008038: why, 0x6000E040: 1 << 24}
+	for w in awake_at_start(c3) { d[w[0]] = w[1] }
+	return d
+}
+
+fn is_c3(m RvMachine) bool { return m.start == RM_IROM + 8 }
+
+// The first watchdog runs when the boot code starts a program, for 26000000 ticks of 80 MHz.
+fn boot_dog(m RvMachine) {
+	m.dog = time_now(m) + 5200000
+	m.next = max(m.next, 0)
+}
+
+fn ticks(m RvMachine) int { return time_now(m) - m.born }
+
+// The chip starts anew: nothing stays but the memory of the program and what the outside does. The number says why,
+// as RTC_CNTL_RESET_STATE has it.
+fn start_anew(m RvMachine, why int, what str) {
+	append(m.news, "${what} starts the chip anew at ${time_now(m) / 16000} ms")
+	m.starts += 1
+	m.born = time_now(m)
+	m.csr = {}
+	// The part that stays awake keeps all that it has, whatever starts the chip anew.
+	old := m.devices
+	m.devices = at_start(why, is_c3(m))
+	for k, v in old {
+		if k >= 0x60008000 && k < 0x60009000 && k != 0x60008038 { m.devices[k] = v }
+	}
+	m.devices[0x600080F8] = m.woken
+	m.devices[0x60008130] = m.woken
+	m.woken = 0
+	set_rate(m, 10)
+	for k in 0..len(m.ram) { m.ram[k] = 0xDEADBEEF }
+	for k in 0..len(m.x) { m.x[k] = 0 }
+	m.pc = m.start
+	m.guard = -1
+	m.levels = 0
+	m.edges = 0
+	m.seen = pin_levels(m)
+	m.bus = rb_new()
+	m.dog = -1
+	if is_c3(m) { boot_dog(m) }
+	m.heap_end = 0
+}
+
+const DOG = 0x6001F000
+
+// The first step of a watchdog, when it is unlocked. The C3 takes over what was set only at a write with bit 22, which
+// reads as 0.
+fn dog_set(m RvMachine, addr int, v int) {
+	if (m.devices[DOG + 0x64] or 0x50D83AA1) != 0x50D83AA1 { return }
+	m.devices[addr] = v
+	if addr == DOG + 0x48 { m.devices[addr] = v & (1 << 22 ^ 0xFFFFFFFF) }
+	if is_c3(m) {
+		if addr == DOG + 0x60 && m.dog < 0 { return }
+		if addr != DOG + 0x60 && (addr != DOG + 0x48 || v & (1 << 22) == 0) { return }
+	}
+	how := m.devices[DOG + 0x48] or 0
+	if how >> 29 & 7 != 7 {
+		m.dog = -1
+		return
+	}
+	mhz := 80
+	if how & (1 << 21) != 0 { mhz = 40 }
+	m.dog = time_now(m) + (m.devices[DOG + 0x50] or 0) * ((m.devices[DOG + 0x4C] or 0) >> 16) * 16 / mhz
+}

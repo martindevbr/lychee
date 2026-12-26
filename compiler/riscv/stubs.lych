@@ -169,6 +169,98 @@ fn exception(report int, calm bool) Stub {
 	return s
 }
 
+// What an edge at a pin does: the registers that it needs are kept in the block of __irq_on (std/os_chip.lych), whose
+// address is in r[0]. It touches neither the stack nor the heap, so it may come between any two instructions.
+fn edge(s Stub, r []int, two bool) {
+	block := r[0]
+	for k in 1..6 { ru_store(s, block, 4 * k - 4, r[k]) }
+	at := r[1]
+	low := r[2]
+	high := r[3]
+	entry := r[4]
+	n := r[5]
+	ru_li(s, at, 0x60004000)
+	device(s, low, at, 0x44)
+	to_device(s, at, 0x4C, low)
+	if two {
+		device(s, high, at, 0x50)
+		to_device(s, at, 0x58, high)
+		ru_op(s, OR, n, low, high)
+	} else {
+		ru_op(s, MV, n, low, 0)
+	}
+	none_there(s, n, two, 2)
+	// Is there room?
+	device(s, n, block, 24)
+	device(s, entry, block, 32)
+	ru_op(s, SUB, entry, n, entry)
+	ru_li(s, at, 32)
+	ru_branch(s, BLTU, entry, at, 0)
+	ru_load(s, n, block, 40)
+	ru_imm(s, ADDI, n, n, 1)
+	ru_store(s, block, 40, n)
+	append(s.code, Inst{op: J, x: 2})
+	ru_label(s, 0)
+	ru_imm(s, SLLI, entry, n, 27)
+	ru_imm(s, SRLI, entry, entry, 22)
+	ru_op(s, ADD, entry, entry, block)
+	ru_store(s, entry, 64, low)
+	ru_li(s, at, 0x60004000)
+	device(s, low, at, 0x3C)
+	ru_store(s, entry, 68, low)
+	if two {
+		ru_store(s, entry, 72, high)
+		device(s, high, at, 0x40)
+		ru_store(s, entry, 76, high)
+	}
+	// Unit 1 of the system timer: the program may be reading unit 0 just now.
+	ru_li(s, at, 0x60023000)
+	ru_li(s, low, 1 << 30)
+	to_device(s, at, 8, low)
+	ru_li(s, low, 1 << 29)
+	ru_label(s, 1)
+	device(s, high, at, 8)
+	if two { ru_branch(s, XT_BNONE, high, low, 1) } else {
+		ru_op(s, AND, high, high, low)
+		ru_branch(s, BEQ, high, 0, 1)
+	}
+	device(s, high, at, 0x4C)
+	ru_store(s, entry, 80, high)
+	ru_imm(s, ADDI, n, n, 1)
+	to_device(s, block, 24, n)
+	ru_label(s, 2)
+	for k in 1..6 { ru_load(s, r[k], block, 4 * k - 4) }
+}
+
+fn device(s Stub, d int, a int, off int) { ru_imm(s, LWV, d, a, off) }
+
+fn to_device(s Stub, a int, off int, v int) { append(s.code, Inst{op: SW, a: a, b: v, imm: off, x: 1}) }
+
+fn none_there(s Stub, v int, xtensa bool, l int) {
+	if xtensa { append(s.code, Inst{op: XT_BEQC, a: v, imm: 0, x: l}) } else { ru_branch(s, BEQ, v, 0, l) }
+}
+
+// csrrw a5, mscratch, a5 changes the register with the address of the block; mret goes back.
+fn edges() Stub {
+	s := new(0)
+	raw(s, 0x340797F3)
+	edge(s, [15, 10, 11, 12, 13, 14], false)
+	raw(s, 0x340797F3)
+	raw(s, 0x30200073)
+	return s
+}
+
+// The processor goes to the start of this code on an exception and 4 bytes behind it on interrupt 1.
+fn with_edges(e Code, i Code) Code {
+	out := []
+	word(out, jal(0, 4 + len(i.bytes)))
+	push(out, str(i.bytes))
+	for f in e.fixes { f.at += len(out) }
+	push(out, str(e.bytes))
+	e.bytes = out
+	return e
+}
+
 // The short helpers, called with `jal t0` and the object in t6; they change t5 and t6 only.
 // Objects are at and above gp; below are 0 and the constants in the flash memory, which are
 // not counted.
@@ -275,7 +367,7 @@ fn unwind() Stub {
 // The names of the functions made here. Some never have a call, because select.lych puts
 // the instruction itself in its place.
 fn names() []str {
-	return ["__guard", "__unwind", "__heap_lo", "__heap_hi", "__boot_args", "__halt", "__sp", "__pc", "__code_start", "__trace_table", "__reg_get", "__reg_set", "__word_get", "__divu32", "__remu32"]
+	return ["__guard", "__unwind", "__heap_lo", "__heap_hi", "__boot_args", "__halt", "__sp", "__pc", "__code_start", "__trace_table", "__reg_get", "__reg_set", "__word_get", "__divu32", "__remu32", "__irq_on", "__irq_off"]
 }
 
 fn ru_function(name str) Stub {
@@ -287,6 +379,12 @@ fn ru_function(name str) Stub {
 		return s
 	}
 	if name == "__sp" { ru_op(s, MV, 10, 2, 0) }
+	if name == "__irq_on" {
+		csr_set(s, 0x340, 10)
+		// csrrsi and csrrci x0, mstatus, 8: the bit that lets interrupts through
+		raw(s, 0x30046073)
+	}
+	if name == "__irq_off" { raw(s, 0x30047073) }
 	if name == "__pc" { ru_op(s, MV, 10, 1, 0) }
 	if name == "__heap_lo" { address(s, 10, RA_GLOBALS_END) }
 	if name == "__heap_hi" { address(s, 10, RA_HEAP_END) }

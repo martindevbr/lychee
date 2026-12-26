@@ -36,14 +36,14 @@ struct Target {
 	lacks []Lack
 }
 
-const _WASM = "cas pages stop_word trace trap_place xadd xchg"
+const _WASM = "cas pages par_run stop_word trace trap_place xadd xchg"
 
 const _CHIP = "grow1 grow8 pushs attempt_failed alloc_as alloc_unset cas cat7 cat_put chunk class class_size cyc_grain cyc_keep cyc_parts cyc_state cyc_walk eprint find_byte find_ends flush free free_items
-float_near hash_seed main_failed map_slot_s memeq move narrow new32 new48 pages part pk8 print quick raw raw_unset rawfree
+float_near hash_seed main_failed map_slot_s memeq move narrow new32 new48 pages par_run part pk8 print quick raw raw_unset rawfree
 read_all read_bytes read_line salloc sfree spread stop_word str_hash text text7 texteq trap un8 words_anywhere xadd
 xchg"
 
-const _ARM = "cpu_crypto fault_text os_fault* os_poll_ctl os_poll_wait os_syscall page_size poll st_mode"
+const _ARM = "cpu_crypto fault_text os_fault* os_poll_ctl os_poll_wait os_syscall page_size poll st_mode vdso_find"
 
 // The functions __thr_NAME of std/os_wasm_threads.lych, which take their places only in programs
 // with threads (wasm.ww_threads).
@@ -65,11 +65,17 @@ const OBJECTS = 2048
 // that the interpreter repeats: the library is the same but for what writes the recording.
 const RECORD = 4096
 const REPLAY = 8192
+// The program for Linux calls C libraries (std/os_linux_clib.lych).
+const CLIB = 32768
+// The program is a library for other languages (std/os_lib.lych), on Linux always with CLIB.
+const LIB = 65536
 // The program runs under `lychee dev`: std/http has std/http_dev_on.
 const DEV = 16384
 
 // The files of std/ that a mode adds to those of every program.
 fn added(mode int, t Target) []str {
+	if mode & LIB != 0 { return append(added(mode - LIB, t), ["os_lib", "os_${replace(t.name, "-arm64", "")}_lib"]...) }
+	if mode & CLIB != 0 { return append(added(mode - CLIB, t), "os_linux_clib") }
 	if mode & PROFILE != 0 { return ["profile", "os_${t.name}_profile"] }
 	if mode & RECORD != 0 { return ["os_${t.name}_record", "os_${t.name}_record_calls"] }
 	if mode & REPLAY != 0 { return ["replay"] }
@@ -86,7 +92,86 @@ fn changed(mode int, name str, src str) str {
 	// The interpreter keeps the calls of a thread elsewhere: a thousand stacks of 8 MB would fill its memory.
 	if mode & REPLAY != 0 && name == "os_linux" { src = _puts(src, ["\tsize := 8388608\n", "\tsize := 65536\n"]) }
 	if mode & RECORD != 0 && src != "" { src = _puts(src, _recorded(name)) }
+	if mode & CLIB != 0 && src != "" { src = _puts(src, _with_c(name)) }
+	if mode & CLIB != 0 && mode & ARM != 0 && src != "" { src = _puts(src, _with_c_on_arm(name)) }
+	if mode & LIB != 0 && src != "" { src = _puts(src, _as_library(name)) }
 	return src
+}
+
+// Where the system layer for Linux does something the way of the C library when that is there.
+fn _with_c(name str) []str {
+	if name == "prelude_threads" { return ["\t__fill(__ld(t + 24), __gsize(), 0)\n", "\t__fill(__ld(t + 24), __gsize(), 0)\n\t__setgb(__ld(t + 24))\n"] }
+	if name == "os_linux_run" { return ["\twords := __env_list([\"\${name}=\${value}\"])\n", "\t__clib_setenv(name, value)\n\twords := __env_list([\"\${name}=\${value}\"])\n"] }
+	if name != "os_linux" { return [] }
+	thread := "fn __os_thread(t int) bool {\n"
+	fault := "fn __os_fault(unused int, uc int) {\n"
+	return [
+		"\t__syscall(231, code, 0, 0, 0, 0, 0)\n", "\t__clib_exit(code)\n",
+		thread, "${thread}\tif t != 0 { return __clib_thread(t) }\n",
+		"\t__exit_thread(__ld(t + 88), __ld(t + 96))\n", "\t__clib_thread_end(t)\n",
+		fault, "${fault}\t__clib_fault(uc)\n",
+	]
+}
+
+// Where the kernel keeps the state of a thread on ARM64, and what the loaders are called there.
+fn _with_c_on_arm(name str) []str {
+	if name == "os_linux" { return ["__st(act, __ld(__addr(__os_fault)))", "__st(act, __ld(__addr(__c_signal)))"] }
+	if name == "os_linux_arm64" {
+		none_of := "\tif e == 0 {\n\t\t// A function without a frame.\n"
+		return ["\t__arm_link = __ld(uc + 424)\n", "\t__arm_link = __ld(uc + 424)\n\t__clib_fault(uc)\n", none_of, "\tfrom := __arm_from_c(sp, pc)\n\tif from != 0 {\n\t\ttext = __trace(from + 8, __ld(from), false)\n\t} else if e == 0 {\n\t\t// A function without a frame.\n"]
+	}
+	if name == "os_linux_lib" {
+		base := "if __ld(__lib_state() + 56) != 0 { __st(p, __lib_gs()) } else { __syscall(158, 0x1004, p, 0, 0, 0, 0) }"
+		set := "if __ld(__lib_state() + 56) != 0 { __lib_gs_set(b) } else { __syscall(158, 0x1001, b, 0, 0, 0, 0) }"
+		return [base, "__st(p, __lib_gs())", set, "__lib_gs_set(b)", "__lib_own(__ld(uc + 168), info + 120) { __os_fault(0, uc) }", "__lib_own(__ld(uc + 440), info + 120) { __os_fault(0, 0, uc) }"]
+	}
+	if name != "os_linux_clib" { return [] }
+	return [
+		"name := \"/lib64/ld-linux-x86-64.so.2\"", "name := \"/lib/ld-linux-aarch64.so.1\"",
+		"name = \"/lib/ld-musl-x86_64.so.1\"", "name = \"/lib/ld-musl-aarch64.so.1\"",
+		"(/lib64/ld-linux-x86-64.so.2 or /lib/ld-musl-x86_64.so.1)", "(/lib/ld-linux-aarch64.so.1 or /lib/ld-musl-aarch64.so.1)",
+		"sp := __ld(uc + 160)", "sp := __ld(uc + 432)",
+		"pc := __ld(uc + 168)", "pc := __ld(uc + 440)",
+		"to := __ld(uc + 216)", "to := __ld(uc + 176)",
+		// Behind the registers for floats the kernel puts the word that says what kind of fault it was.
+		"if __ld(uc + 192) & 2 != 0 {", "if __ld(uc + 992) & 0xFFFFFFFF == 0x45535201 && __ld(uc + 1000) & 64 != 0 {",
+	]
+}
+
+// What a library does otherwise than a program: it does not end the process, and an error in a thread that it
+// started is one of the library.
+fn _as_library(name str) []str {
+	if name == "prelude" {
+		head := "fn exit(code int) {\n"
+		return [head, "${head}\t__trap(\"exit(\${code}) was called in a library, which cannot end the program that uses it\", __as_str(0))\n"]
+	}
+	if name == "prelude_threads" {
+		rest := "\t// Idle connections and other library state of this thread.\n"
+		return ["\t__thread_run(t)\n", "\t__lib_thread(t)\n", rest, "\tif __lib_state() != 0 { return }\n${rest}"]
+	}
+	if name == "prelude_lists" {
+		head := "fn __grow(xs int, es int, want int) {\n"
+		return [head, "${head}\tif __lib_lent != 0 { __lib_moves(xs) }\n"]
+	}
+	if name == "os_linux" {
+		head := "fn __os_env(name str) ?str {\n"
+		return [head, "${head}\tif __sp0 != 0 {\n\t\tv := __c_getenv(__buf(__addr(name)))\n\t\tif v == 0 { return none }\n\t\treturn __cstr(v)\n\t}\n"]
+	}
+	if name == "os_linux_clib" {
+		head := "fn __clib_stop(why str) {\n"
+		return [head, "${head}\tif __grec != 0 { __lib_lacks(why) }\n", "exe := __os_exe()", "exe := __lib_file()"]
+	}
+	return []
+}
+
+// The library that `extern "a.dll|liba.so.1"` means on a system: the first of the names that fits it.
+fn library(names str, dlls bool) str {
+	all := split(names, "|")
+	for n in all {
+		so := ends_with(n, ".so") || contains(n, ".so.")
+		if dlls && !so || !dlls && !ends_with(lower(n), ".dll") { return n }
+	}
+	return all[0]
 }
 
 // What a program that is recorded or repeated has otherwise. Its threads take turns, so none looks
@@ -145,7 +230,8 @@ fn _puts(src str, puts []str) str {
 // The entry function with what a mode adds to it.
 fn entered(mode int, entry str) str {
 	head := "__os_guard(true)\n"
-	if mode & PROFILE != 0 { return replace(entry, head, "${head}\t__profile_start()\n") }
+	if mode & PROFILE != 0 { entry = replace(entry, head, "${head}\t__profile_start()\n") }
+	if mode & CLIB != 0 { entry = replace(entry, head, "${head}\t__clib_start()\n") }
 	if mode & RECORD != 0 { return replace(entry, head, "${head}\t__rec_start()\n") }
 	return entry
 }
@@ -183,7 +269,7 @@ fn of(mode int) Target {
 			Lack{what: "threads", fix: "do the work in one loop, with time_ms() to see what is due, ${native}", funcs: ["__os_thread"]},
 			Lack{what: "other programs", fix: "do the work in this program, ${native}", funcs: ["__os_run", "__os_spawn", "__os_wait", "__os_kill", "__os_proc_start", "__os_proc_wait", "__os_proc_use", "__os_proc_stop", "__os_proc_born"]},
 			Lack{what: "the memory of a machine", fix: "use a size that fits the chip, ${native}", funcs: ["__os_memory_now"]},
-			Lack{what: "files", fix: "keep the data in a constant, or send it over the serial port with println, ${native}", funcs: ["__os_open", "__os_open_excl", "__os_create", "__os_exists", "__os_delete", "__os_mkdir", "__os_dir", "__os_is_dir", "__os_rmdir", "__os_full", "__os_chmod", "__os_rename", "__os_file_info", "__os_file_lock", "__os_kind", "__os_copy_into", "__os_delete_tree", "__os_mkdir_private"]},
+			Lack{what: "files", fix: "keep the data in a constant, or send it over the serial port with println, ${native}", funcs: ["__os_open", "__os_open_excl", "__os_create", "__os_exists", "__os_delete", "__os_mkdir", "__os_dir", "__os_is_dir", "__os_rmdir", "__os_full", "__os_chmod", "__os_rename", "__os_file_info", "__os_file_lock", "__os_kind", "__os_mode", "__os_place", "__os_copy_into", "__os_delete_tree", "__os_mkdir_private"]},
 			Lack{what: "a network", fix: "send the data over the serial port with println, ${native}", funcs: ["__os_socket", "__os_net_start", "__os_accept", "__os_resolve", "__os_connect", "__os_poll_new"]},
 			Lack{what: "the date", fix: "count from the start with time_ms(), ${native}", funcs: ["__os_unix_time", "__os_unix_ms"]},
 			Lack{what: "std/compress", fix: "send the data as it is: a window of 32 KB is a large part of the memory of the chip, ${native}", funcs: ["__def_new", "__inf_new"]},
@@ -213,6 +299,11 @@ fn stands_for(t Target, key str) str {
 	if key == "std/wire_link" {
 		if t.js { return "wire_page" }
 		return "wire_net"
+	}
+	if key == "std/serial_wires" {
+		if t.chip || t.js { return "serial_none" }
+		if t.dlls { return "serial_windows" }
+		return "serial_linux"
 	}
 	if t.chip { return "bus_chip" }
 	if t.name == "linux" || t.name == "linux-arm64" { return "bus_linux" }

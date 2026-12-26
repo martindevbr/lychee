@@ -1,0 +1,169 @@
+// `lychee build --lib`: a .dll or .so, with a header for C and a module for Python beside it.
+
+import "std/fs"
+import "../check"
+import "../load"
+import "../lower"
+import "../tree"
+
+const _MARK = "Written by lychee build --lib"
+
+// Whether there are libraries for the system.
+fn can_library(o Args) bool {
+	if !o.wasm && !o.chip { return true }
+	error("--lib makes libraries for `--target windows`, `--target linux` and `--target linux-arm64`; for a page, `lychee spec js` has functions that JavaScript calls")
+	return false
+}
+
+// `dir/x.dll`, or `dir/libx.so`, which a C compiler finds with -lx.
+fn library_name(path str, o Args) str {
+	name := "${_stem(path)}.dll"
+	if o.linux { name = "lib${_stem(path)}.so" }
+	return _folder(path) + name
+}
+
+// The directory in front of a name, with its slash, or "".
+fn _folder(path str) str { return path[..find_last(replace(path, "\\", "/"), "/") + 1] }
+
+fn _stem(path str) str {
+	name := path[len(_folder(path))..]
+	dot := find(name, ".")
+	if dot > 0 { name = name[..dot] }
+	return name
+}
+
+// The name of the library in those of its own two functions, from that of its file: libfruit-1.so is fruit_1. A
+// `lib` at the start is no part of it, unless the source begins with it as well.
+fn _plain_name(out str, path str) str {
+	name := _stem(out)
+	if name != _stem(path) && starts_with(name, "lib") && len(name) > 3 { name = name[3..] }
+	b := []
+	for c in name {
+		if is_letter(c) || is_digit(c) { append(b, c) } else { append(b, '_') }
+	}
+	if len(b) == 0 || is_digit(b[0]) { return "_" + str(b) }
+	return str(b)
+}
+
+// What the code generator has to know.
+fn library_of(prog check.Program, path str, out str) lower.Library {
+	lib := lower.Library{name: _plain_name(out, path), file: out[len(_folder(out))..], gives: []}
+	for x in load.exported(prog, []) {
+		g := lower.Given{name: x.name, tys: [], ret: tree.TY_INT, bad: 0}
+		for k in x.kinds {
+			if k == load.X_FLOAT { append(g.tys, tree.TY_FLOAT) } else { append(g.tys, tree.TY_INT) }
+			if load.words(k) == 2 { append(g.tys, tree.TY_INT) }
+		}
+		if load.is_list(x.ret) { append(g.tys, tree.TY_INT) }
+		if x.ret == load.X_FLOAT {
+			g.ret = tree.TY_FLOAT
+			// Not a number.
+			g.bad = 0x7FF8000000000000
+		}
+		append(lib.gives, g)
+	}
+	return lib
+}
+
+fn build_library(path str, job LycJob, out str) int {
+	job.library = replace(out, "\\", "/")
+	name := _plain_name(job.library, path)
+	base := _folder(job.library) + name
+	heard := Heard{}
+	job.gave = heard
+	bytes := compile(path, job) or return 1
+	texts := {"${base}.h": _header(name, heard.gives), "${base}_ctypes.py": _module(name, job.library[len(_folder(job.library))..], heard.gives)}
+	for file, text in texts {
+		if file_exists(file) && !contains(read_file(file) or "", _MARK) {
+			error("${file} is there already, and is not one that lychee wrote: move it away, or give the library another name with -o")
+			return 1
+		}
+	}
+	write_program(out, str(bytes)) catch e {
+		error("cannot write ${out}: ${last_error()}")
+		return 1
+	}
+	for file, text in texts {
+		write_file(file, text) catch e {
+			error("cannot write ${file}: ${last_error()}")
+			return 1
+		}
+	}
+	println("${job.library} (${len(bytes)} bytes), ${base}.h, ${base}_ctypes.py")
+	return 0
+}
+
+fn _type(kind int, of ?load.Shape) str {
+	name := ""
+	if s := of { name = s.name }
+	return ["", "int", "float", "bool", "str", "?str", "[]byte", "[]int", "[]float", name, "[]" + name][kind]
+}
+
+// The function as it stands in the program.
+fn _signature(x load.Exported) str {
+	ps := []
+	for i, k in x.kinds { append(ps, "${x.params[i]} ${_type(k, x.shapes[i])}") }
+	ret := _type(x.ret, x.ret_shape)
+	if x.fallible { ret = "!" + ret }
+	return trim_end("fn ${x.name}(${join(ps, ", ")}) ${ret}")
+}
+
+// ---- C ----
+
+fn _c_name(n str) str {
+	if load.taken(n) || n == "size" { return "${n}_" }
+	return n
+}
+
+fn _header(name str, gives []load.Exported) str {
+	params := ["", "int64_t ", "double ", "bool ", "const char *", "const char *", "const uint8_t *", "int64_t *", "double *"]
+	rets := ["void ", "int64_t ", "double ", "bool ", "char *", "char *", "uint8_t *", "int64_t *", "double *"]
+	guard := "${upper(name)}_H"
+	s := []
+	push(s, "/* ${_MARK}: the functions of the library ${name}, written in Lychee.
+
+   Texts are UTF-8 and end with a zero. A list is an address and a length; as a result, the length goes
+   to *size, unless that is NULL. What you pass stays yours. The library copies it, but not a []int or a
+   []float: the function works in your memory, and what it changes there you see. What you get as an
+   address is yours too: give it back with ${name}_free(), a struct or a list of them with its texts at once.
+   After an error a function returns 0, NULL, false or not a number, and ${name}_error() says what it was.
+   Every function may be called on any thread. */
+
+#ifndef ${guard}
+#define ${guard}
+
+#include <stdbool.h>
+#include <stdint.h>
+
+#ifdef __cplusplus
+extern \"C\" {
+#endif
+
+/* The error of the last call on this thread, or NULL when it had none. The text is the library's and
+   lasts until the next call on this thread. */
+const char *${name}_error(void);
+
+/* Gives back the memory of a result. NULL is fine. */
+void ${name}_free(void *result);
+")
+	for x in load.shapes(gives) {
+		push(s, "\ntypedef struct ${x.name} {\n")
+		for i, f in x.fields { push(s, "    ${params[x.kinds[i]]}${_c_name(f)};\n") }
+		push(s, "} ${x.name};\n")
+	}
+	for x in gives {
+		ps := []
+		for i, k in x.kinds {
+			n := _c_name(x.params[i])
+			if shape := x.shapes[i] { append(ps, "const ${shape.name} *${n}") } else { append(ps, params[k] + n) }
+			if load.is_list(k) { append(ps, "int64_t ${n}_size") }
+		}
+		if load.is_list(x.ret) { append(ps, "int64_t *size") }
+		ret := ""
+		if shape := x.ret_shape { ret = shape.name + " *" } else { ret = rets[x.ret] }
+		if len(ps) == 0 { append(ps, "void") }
+		push(s, "\n/* ${_signature(x)} */\n${ret}${x.name}(${join(ps, ", ")});\n")
+	}
+	push(s, "\n#ifdef __cplusplus\n}\n#endif\n\n#endif\n")
+	return str(s)
+}

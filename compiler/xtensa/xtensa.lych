@@ -25,14 +25,16 @@ const HOLE = 0x400
 // of a table at a multiple of 1024.
 const VECTOR = 0x280
 const VECTOR_2 = 0x300
+// ... and on an interrupt of level 3, for programs that ask for the edges of pins.
+const VECTOR_3 = 0x1C0
 // The code that shares one table of constants, for which `l32r` reaches 256 KB back.
 const CLUSTER = 200000
 
 // What the chip needs before the program runs: its watchdogs would restart it, and the boot
 // code leaves the processor at 40 MHz.
-fn board() [][]int {
+fn board(p back.Prog) [][]int {
 	unlock := 0x50D83AA1
-	return [
+	out := [
 		// the watchdog of the clock that runs in sleep, and the one that watches it
 		[0x600080B0, unlock],
 		[0x60008098, 0],
@@ -52,6 +54,11 @@ fn board() [][]int {
 		[0x600C0010, 3, 1],
 		[0x600C0060, 0xFFF, 1 << 10],
 	]
+	// The pin that woke the chip goes back from the part that stays awake.
+	if riscv.used(p, "__wake_pin") {
+		for n in 0..22 { append(out, [0x60008484 + 4 * n, 1 << 19, 0]) }
+	}
+	return out
 }
 
 fn functions(p back.Prog, h riscv.Host, out []riscv.Code, at []int, listing []str, want bool) {
@@ -92,11 +99,12 @@ fn homes(al riscv.Alloc) []str {
 	return out
 }
 
-// The two pieces of code of the vectors as one, the second at its distance from the first.
-fn vectors(a riscv.Code, b riscv.Code) riscv.Code {
-	while len(a.bytes) < VECTOR_2 - VECTOR { append(a.bytes, 0) }
+// Two pieces of code of the vectors as one, the second at its distance from the first.
+fn vectors(a riscv.Code, b riscv.Code, far int) riscv.Code {
+	assert len(a.bytes) <= far
+	while len(a.bytes) < far { append(a.bytes, 0) }
 	for f in b.fixes {
-		f.at += VECTOR_2 - VECTOR
+		f.at += far
 		if f.kind == RX_LIT { f.to += len(a.lits) }
 		append(a.fixes, f)
 	}
@@ -128,8 +136,8 @@ fn _up(n int, to int) int {
 }
 
 // Lays out the functions from offset `from` of the image on. Function `vector` must stand at an
-// address that is VECTOR above a multiple of 1024; `base` is the address of offset 0.
-fn layout(codes []riscv.Code, from int, base int, vector int) Places {
+// address that is `above` a multiple of 1024; `base` is the address of offset 0.
+fn layout(codes []riscv.Code, from int, base int, vector int, above int) Places {
 	x := Places{order: [], starts: make([]int, len(codes)), pool: make([]int, len(codes)), pool_at: [], pools: [], known: [], end: 0}
 	// Which functions share a table.
 	size := CLUSTER
@@ -161,7 +169,7 @@ fn layout(codes []riscv.Code, from int, base int, vector int) Places {
 			pc += 4 * len(x.pools[last])
 		}
 		pc = _up(pc, 4)
-		slot := _up(base + pc - VECTOR, 1024) + VECTOR - base
+		slot := _up(base + pc - above, 1024) + above - base
 		if !placed && (pc + len(c.bytes) > slot) {
 			pc = put_vector(x, codes, vector, slot, last)
 			placed = true
@@ -170,7 +178,7 @@ fn layout(codes []riscv.Code, from int, base int, vector int) Places {
 		x.starts[k] = pc
 		pc += len(c.bytes)
 	}
-	if !placed { pc = put_vector(x, codes, vector, _up(base + pc - VECTOR, 1024) + VECTOR - base, last) }
+	if !placed { pc = put_vector(x, codes, vector, _up(base + pc - above, 1024) + above - base, last) }
 	x.end = pc
 	return x
 }
@@ -212,11 +220,17 @@ fn generate(p back.Prog, args []str, want bool, ram bool) riscv.Image {
 	first := len(codes)
 	types_place := -1
 	if types_at >= 0 { types_place = riscv.rv_global(g, -1) }
-	append(codes, xs_emit(h, "__start", xs_start(board(), cx.index["__entry"], cx.index["__stop_chip"], types_place)))
+	append(codes, xs_emit(h, "__start", xs_start(board(p), cx.index["__entry"], cx.index["__stop_chip"], types_place)))
 	append(codes, xs_emit(h, "__retain", riscv.unless(riscv.kept(p, "__free"), retain())))
 	append(codes, xs_emit(h, "__release", riscv.unless(riscv.kept(p, "__free"), release(cx.index["__free"]))))
 	vector := len(codes)
-	append(codes, vectors(xs_emit(h, "__exception", watch(cx.index["__chip_exception"], p.calm)), xs_emit(h, "", exception(cx.index["__chip_exception"], p.calm))))
+	above := VECTOR
+	faults := vectors(xs_emit(h, "__exception", watch(cx.index["__chip_exception"], p.calm)), xs_emit(h, "", exception(cx.index["__chip_exception"], p.calm)), VECTOR_2 - VECTOR)
+	if riscv.kept(p, "__irq_on") {
+		above = VECTOR_3
+		faults = vectors(xs_emit(h, "__exception", edges()), faults, VECTOR - VECTOR_3)
+	}
+	append(codes, faults)
 	helpers := [first + 1, first + 2]
 	messages := map(g.messages, m => riscv.static(g, m))
 	riscv.room(g, 4 * len(messages))
@@ -224,7 +238,7 @@ fn generate(p back.Prog, args []str, want bool, ram bool) riscv.Image {
 	for m in messages { riscv.word(g.data, m) }
 	if len(g.data) < hole + 16 { riscv.room(g, hole + 16) }
 
-	x := layout(codes, len(g.data), img.code_base, vector)
+	x := layout(codes, len(g.data), img.code_base, vector, above)
 	img.code_at = x.pool_at[0]
 	img.code_end = x.end
 	trace_at := _up(x.end, 4)
@@ -239,7 +253,7 @@ fn generate(p back.Prog, args []str, want bool, ram bool) riscv.Image {
 	img.heap_hi = RAM + riscv.setting("LYCHEE_RAM", size)
 	img.aside = riscv.aside(p)
 	img.deep = riscv.deepest(codes, at, at[cx.index["__entry"]])
-	places := [globals_at, img.heap_lo, img.heap_hi, img.data_base + types_at, img.data_base, img.code_base + img.code_at, img.data_base + trace_at, img.data_base + messages_at, img.code_base + x.starts[vector] - VECTOR, RAM + stack, img.heap_hi - img.aside]
+	places := [globals_at, img.heap_lo, img.heap_hi, img.data_base + types_at, img.data_base, img.code_base + img.code_at, img.data_base + trace_at, img.data_base + messages_at, img.code_base + x.starts[vector] - above, RAM + stack, img.heap_hi - img.aside]
 	func_at := (f int) => img.code_base + x.starts[at[f]]
 	value := (l riscv.Lit) => {
 		if l.kind == 0 { return l.v }

@@ -169,6 +169,7 @@ fn __chan_recv_ms(w int, ms int, d str, defs str) !int {
 		}
 		left := ms - (time_ms() - start)
 		if left <= 0 {
+			__os_turn()
 			__os_unlock(core)
 			fail "timeout"
 		}
@@ -281,7 +282,10 @@ fn __sel_wait(set int, ms int) int {
 		}
 		if got >= 0 { break }
 		if b == 0 {
-			if ms <= 0 { break }
+			if ms <= 0 {
+				__os_turn()
+				break
+			}
 			b = __salloc(24 + n * 16)
 			continue
 		}

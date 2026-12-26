@@ -2,7 +2,25 @@
 
 Threads share nothing: `spawn(f, a, b)` and channels copy what they carry, so there are no locks and no races, and a struct or map changed in a thread changes there only. `f` is a named function, or a literal that captures nothing; it returns nothing, so it sends its result.
 
-Split the work into jobs, let `cpus()` workers take them from one channel, and collect from another. Send indexes, ranges or paths rather than large lists. An error cannot leave a thread by itself: make it part of the result.
+For a loop whose turns do not need each other, take `parallel for`: it runs on all processors, copies nothing, and the compiler checks that the turns share nothing they change.
+
+```lychee
+fn score(s str) int { return len(split(s, " ")) }
+
+fn main() {
+	texts := ["a b", "c", "d e f"]
+	out := make([]int, len(texts))
+	total := 0
+	parallel for i, t in texts {
+		out[i] = score(t)      // an element of its own
+		total += out[i]        // also -=, *=, min, max, &&, ||
+	}
+	lens := parallel_map(texts, t => len(t))
+	println(out, total, lens)
+}
+```
+
+For work that goes on beside the rest, split it into jobs, let `cpus()` workers take them from one channel, and collect from another. Send indexes, ranges or paths rather than large lists. An error cannot leave a thread by itself: make it part of the result.
 
 ```lychee
 struct Job { lo int  hi int }

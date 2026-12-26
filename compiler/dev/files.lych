@@ -9,11 +9,20 @@ const TYPES = [["html", "text/html; charset=utf-8"], ["css", "text/css; charset=
 // Whether the request is for this machine by a name that nobody else can give out: a page from elsewhere whose name
 // leads here would read everything as its own. When the ports are open for other devices (LYCHEE_HOST), these are also
 // any address of numbers, a name without a dot and those of the local network.
-fn here(h Head) bool { return is_here(field(h, "host"), env("LYCHEE_HOST") != "127.0.0.1") }
+fn here(h Head) bool {
+	// Of two names the program behind this one might take the other.
+	names := filter(h.lines, line => lower(trim(split(line, ":")[0])) == "host")
+	return len(names) == 1 && is_here(field(h, "host"), env("LYCHEE_HOST") != "127.0.0.1")
+}
 
 fn is_here(host str, open bool) bool {
-	if starts_with(host, "[") { return open || starts_with(host, "[::1]") }
 	name := lower(split(host, ":")[0])
+	if starts_with(host, "[") && !contains(host, "]") { return false }
+	if starts_with(host, "[") { name = "${split(host, "]")[0]}]" }
+	// Behind the name nothing but a port.
+	rest := host[len(name)..]
+	if rest != "" && (rest[0] != ':' || !all(bytes(rest[1..]), c => c >= '0' && c <= '9')) { return false }
+	if starts_with(name, "[") { return name == "[::1]" || open && all(bytes(name[1..len(name) - 1]), c => contains("0123456789abcdefABCDEF:.", str([c]))) }
 	if name == "localhost" || name == "127.0.0.1" || ends_with(name, ".localhost") { return true }
 	if !open || name == "" { return false }
 	parts := split(name, ".")

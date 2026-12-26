@@ -77,7 +77,7 @@ fn inst(e Emit, i ir.Inst, pos int, next int) {
 	} else if op == ir.IR_FNADDR {
 		rd := dreg(e, i.d, AR_S0)
 		append(a.call_at, len(a.code))
-		append(a.call_to, i.x)
+		if i.sub == ir.IF_SYSTEM && e.g.p.cx.clib { append(a.call_to, native.way_in(e.g, i.x, i.y)) } else { append(a.call_to, i.x) }
 		address(a, rd)
 		fin(e, i.d, rd)
 	} else if op == ir.IR_COPY || op == ir.IR_FILL {

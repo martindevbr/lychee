@@ -1,0 +1,308 @@
+// Handlers for pins and times on the simulated chips: on_pin, on_button, every, after (std/chip.lych), and the machine
+// code of their interrupt (compiler/riscv/stubs.lych).
+//   lychee test compiler/events_tests.lych
+
+import "check"
+import "chip_sim"
+import "commands"
+import "load"
+import "lower"
+import "syntax"
+
+// "storm": pin 4 changes 2000 times, 3000 instructions apart.
+fn outside(m chip_sim.RvMachine, levels str) {
+	commands.outer_levels(m, levels)
+	if levels == "storm" {
+		for k in 1..2001 { append(m.plan, [k * 300, 4, k & 1]) }
+	}
+}
+
+// What the program prints, with levels that come from outside: "pin=level@milliseconds".
+fn output(src str, levels str, s3 bool) !str {
+	mode := load.BUILD + load.CHIP
+	if s3 { mode += load.S3 }
+	r := load.load_source("test.lych", "import \"std/chip\"\n${src}", mode, "")
+	if len(r.diags) > 0 { fail syntax.diag_text(r.diags[0]) }
+	checked := check.check(r.prog)
+	if len(checked.diags) > 0 { fail syntax.diag_text(checked.diags[0]) }
+	cx := lower.new(checked.prog)
+	img := commands.chip_image(cx, lower.program(cx), [], "")
+	if s3 {
+		x := commands.xtensa_machine(img)
+		if starts_with(levels, "bus=") { x.m.bus_fault = parse_int(levels[4..]) or 0 }
+		outside(x.m, levels)
+		assert chip_sim.xr_run(x, 300000000)
+		// Below 240 MHz the regulators have what they had.
+		volts := map([0x6D04, 0x6D06], k => x.m.devices[k] or chip_sim.VOLT)
+		if (x.m.devices[0x600C0010] or 0) & 3 != 2 { assert volts == [chip_sim.VOLT, chip_sim.VOLT] }
+		return str(x.m.out)
+	}
+	m := chip_sim.rm_new(img.bytes, img.heap_hi - chip_sim.RM_RAM)
+	outside(m, levels)
+	assert chip_sim.rm_run(m, 300000000)
+	return str(m.out)
+}
+
+fn both(src str, levels str, want str) ! {
+	assert output(src, levels, false)? == want
+	assert output(src, levels, true)? == want
+}
+
+test "edges, a button that bounces, and times" {
+	both("struct Seen { n int }
+fn main() {
+	seen := Seen{}
+	ch := make(chan int)
+	on_pin(4, \"falling\", () => { println(\"fall \${time_ms()} \${pin_get(4)}\") })
+	on_pin(4, \"rising\", () => { println(\"rise \${time_ms()}\") })
+	on_button(9, () => {
+		seen.n += 1
+		println(\"button \${time_ms()}\")
+		send(ch, seen.n)
+	})
+	pin_out(5)
+	on_pin(5, \"change\", () => { println(\"own \${pin_get(5)}\") })
+	id := every(100, () => { println(\"tick \${time_ms()}\") })
+	after(250, () => {
+		stop_timer(id)
+		pin_set(5, true)
+	})
+	sleep(400)
+	println(\"got \${recv(ch) or 0}\")
+	off_pin(4)
+	off_pin(5)
+	off_pin(9)
+	wait_events()
+	println(\"lost \${pins_lost()}\")
+}
+", "4=0@30 4=1@60 9=0@500 9=1@501 9=0@503 9=1@650 9=0@651 9=1@652", "fall 30 false\nrise 60\ntick 100\ntick 200\nown true\nbutton 523\ngot 1\nlost 0\n")?
+}
+
+test "a press while the program works counts, and a second one after it was let go" {
+	both("fn main() {
+	on_button(9, () => { println(\"pressed\") })
+	while time_ms() < 300 { }
+	println(\"waits\")
+	sleep(50)
+}
+", "9=0@50 9=1@51 9=0@52 9=1@120 9=0@200", "waits\npressed\npressed\n")?
+}
+
+// Between any two instructions: the results stay the same.
+test "interrupts change nothing in what they interrupt" {
+	work := "fn main() {
+	EDGES
+	m := make(map[str]int)
+	xs := []
+	x := 7
+	for i in 0..1500 {
+		x = (x * 1103515245 + 12345) & 0x7FFFFFFF
+		append(xs, x)
+		m[\"k\${x % 97}\"] = (m[\"k\${x % 97}\"] or 0) + x / (i + 1)
+	}
+	sort(xs, (a, b) => a < b)
+	sum := 0.0
+	for i, v in xs { sum += float(v) / float(i + 1) }
+	names := keys(m)
+	sort(names, (a, b) => a < b)
+	for n in names { sum += float(m[n]) }
+	println(\"\${sum} \${xs[700]} \${len(names)}\")
+	println(\"\${pins_lost() > 1000}\")
+}
+"
+	for s3 in [false, true] {
+		plain := output(replace(work, "EDGES", ""), "", s3)?
+		assert output(replace(work, "EDGES", "on_pin(4, \"change\", () => { println(\"never\") })"), "storm", s3)? == replace(plain, "false", "true")
+	}
+}
+
+test "a handler that fails inside attempt, and one that waits" {
+	both("fn main() {
+	xs := [1, 2]
+	attempt(() => {
+		after(1, () => { println(str(xs[len(xs) + 3])) })
+		sleep(20)
+	}) catch e { println(e) }
+	after(5, () => {
+		attempt(() => { println(str(xs[len(xs)])) }) catch e { println(\"inside\") }
+		after(1, () => { println(\"later\") })
+		sleep(10)
+		println(\"first\")
+	})
+	sleep(40)
+	every(10, () => { println(\"never\") })
+}
+", "", "trap: index out of bounds at test.lych:5\ninside\nfirst\nlater\n")?
+}
+
+test "nobody who could send" {
+	for s3 in [false, true] {
+		assert contains(output("fn main() {\n\tch := make(chan int)\n\tafter(5, () => { println(\"x\") })\n\tprintln(str(recv(ch) or 0))\n}\n", "", s3)?, "x\ntrap: every thread is waiting")
+	}
+}
+
+test "the watchdog" {
+	both("fn main() {
+	println(woke_by())
+	watchdog(100)
+	for _ in 0..5 {
+		sleep(60)
+		watchdog_feed()
+	}
+	println(\"fed \${time_ms() / 10}\")
+	if woke_by() == \"watchdog\" {
+		watchdog(0)
+		sleep(500)
+		println(\"off\")
+		return
+	}
+	sleep(98)
+	println(\"almost\")
+	while true { }
+}
+", "", "power\nfed 30\nalmost\nwatchdog\nfed 30\noff\n")?
+}
+
+test "clocks: work takes as long as the clock says, and times stay right" {
+	src := "fn work() int {
+	start := time_us()
+	n := 1
+	for i in 0..20000 { n = (n * 31 + i) & 0xFFFF }
+	if n < 0 { println(\"no\") }
+	return time_us() - start
+}
+
+fn main() {
+	chip_mhz(160)
+	a := work()
+	println(\"\${chip_mhz(80)} \${(work() * 10 + a / 2) / a}\")
+	FAST
+	println(\"\${chip_mhz(160)} \${(work() * 10 + a / 2) / a}\")
+	t := time_ms()
+	sleep(50)
+	println(\"\${time_ms() - t}\")
+}
+"
+	assert output(replace(src, "FAST", ""), "", false)? == "80 20\n160 10\n50\n"
+	fast := "println(\"\${chip_mhz(240)} \${(work() * 10 + a / 2) / a}\")\n\trgb_led(48, 1, 2, 3)"
+	assert output(replace(src, "FAST", fast), "", true)? == "80 20\n240 7\n160 10\n50\n"
+}
+
+test "waits without time run handlers, and a button after lost edges" {
+	both("struct Seen { n int }
+fn main() {
+	seen := Seen{}
+	every(1, () => { seen.n += 1 })
+	c := make(chan int)
+	t := time_ms()
+	while time_ms() - t < 20 { sleep(0) }
+	a := seen.n
+	while time_ms() - t < 40 { recv(c, 0) or 0 }
+	b := seen.n
+	while time_ms() - t < 60 { select(c, 0) }
+	println(a > 15, b - a > 15, seen.n - b > 15)
+}
+", "", "true true true\n")?
+	// 33 edges at pin 4 fill what is kept; the button goes down before the last of them and up after it.
+	levels := []
+	for k in 0..31 { append(levels, "4=${k & 1}@${10 + k}") }
+	append(levels, "9=0@50")
+	append(levels, "9=1@52")
+	append(levels, "9=0@400")
+	append(levels, "9=1@450")
+	both("struct Seen { n int }
+fn main() {
+	seen := Seen{}
+	on_pin(4, \"change\", () => { })
+	on_button(9, () => { seen.n += 1 })
+	while time_ms() < 300 { }
+	sleep(80)
+	println(\"lost \${pins_lost()}, presses \${seen.n}\")
+	sleep(200)
+	println(seen.n)
+}
+", join(levels, " "), "lost 1, presses 0\n1\n")?
+}
+
+test "deep sleep: the program starts anew and knows why" {
+	both("fn main() {
+	why := woke_by()
+	println(\"\${why} \${time_ms()}\")
+	if why == \"power\" { deep_sleep(5000) }
+	if why == \"timer\" { deep_sleep_pin(4, false, 0) }
+	pin_in(4, true)
+	println(pin_get(4))
+}
+", "4=0@7000 4=1@7200", "power 0\ntimer 0\npin 0\nfalse\n")?
+	// the time, when the pin does nothing
+	both("fn main() {
+	println(woke_by())
+	if woke_by() == \"power\" { deep_sleep_pin(5, true, 300) }
+}
+", "5=1@900", "power\ntimer\n")?
+}
+
+test "light sleep goes on, and times are right after it" {
+	both("fn main() {
+	n := [0]
+	every(400, () => { n[0] += 1 })
+	watchdog(200)
+	light_sleep(1000)
+	println((time_ms() + 5) / 10, n[0])
+	sleep(1)
+	println(n[0])
+	sleep(150)
+	watchdog_feed()
+	println((time_ms() + 5) / 10, woke_by())
+}
+", "", "100 0\n1\n115 power\n")?
+}
+
+test "light sleep: long ones, after a deep one, and the watchdog goes on" {
+	both("fn main() {
+	if woke_by() == \"power\" { deep_sleep(1000) }
+	if woke_by() == \"timer\" && time_ms() < 500 && reg_read(0x60008050) == 0 {
+		reg_write(0x60008050, 1)
+		deep_sleep_pin(4, false, 1000)
+	}
+	if woke_by() == \"watchdog\" {
+		println(\"bite\")
+		return
+	}
+	for m in [35, 100000] {
+		t := time_ms()
+		light_sleep(m * 60000)
+		println(\"\${m} \${abs(time_ms() - t - m * 60000) <= 5 + m / 1000}\")
+	}
+	watchdog(100)
+	attempt(() => {
+		light_sleep(10000000001)
+		return 0
+	}) catch e { println(e) }
+	watchdog_feed()
+	light_sleep(50)
+	sleep(500)
+	println(\"no bite\")
+}
+", "", "35 true\n100000 true\ntrap: a sleep of more than 10000000000 milliseconds at std/chip\nbite\n")?
+}
+
+test "240 MHz with a heap over the memory of the boot code" {
+	assert output("fn main() {
+	keep := []
+	for _ in 0..28 { append(keep, make([]byte, 10000, byte(7))) }
+	println(len(keep), chip_mhz(240), chip_mhz(160))
+}
+", "", true)? == "28 240 160\n"
+}
+
+test "240 MHz is refused when the bus to the regulators has a fault" {
+	for fault in 1..6 {
+		got := output("fn main() {
+	println(chip_mhz(240), chip_mhz(80), chip_mhz(240), chip_mhz(160))
+	light_sleep(10)
+}
+", "bus=${fault}", true)?
+		assert got == "160 80 80 160\n"
+	}
+}

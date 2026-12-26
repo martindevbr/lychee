@@ -99,6 +99,10 @@ fn stmt_kind(p Parser) !Sk {
 		return StWhile(bind, c, block(p)?)
 	}
 	if eat_kw(p, "for") { return px_for(p)? }
+	if is_ident(p, "parallel") && peek_at(p, 1).kind == TK_KW && peek_at(p, 1).text == "for" {
+		next(p)
+		return StParallel(stmt(p)?)
+	}
 	if eat_kw(p, "match") { return px_match(p)? }
 	if eat_kw(p, "return") {
 		if return_ends(p) { return StReturn(none) }

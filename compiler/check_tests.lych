@@ -56,7 +56,9 @@ fn ckt_check_noting(path str, clean map[str]bool, kept map[str]load.Parse) str {
 	mode := load.CHECK
 	// Programs for a page import std/js.
 	if starts_with(path, "examples/browser/") { mode += load.WASM }
-	if starts_with(path, "examples/chip/") || path == "examples/start/chip.lych" || starts_with(path, "docs/trials/sessions/programs/embedded-") { mode += load.CHIP }
+	for place in ["examples/chip/", "examples/start/chip.lych", "docs/trials/sessions/programs/embedded-", "tests/tools/board/devices.lych"] {
+		if starts_with(path, place) { mode += load.CHIP }
+	}
 	r := load.load_kept(path, mode, "std", kept)
 	if len(r.diags) > 0 { return ckt_text(r) }
 	r.prog.errors_only = load.errors_only(r.prog, mode)
@@ -97,6 +99,8 @@ test "the standard library inside the compiler is the one of std/" {
 		text := load.wasm_loader()
 		if n == "os_wasm_threads.js" { text = load.wasm_threads() }
 		if n == "ui.js" { text = load.wasm_page() }
+		if n == "ui_load.js" { text = load.wasm_page_loader() }
+		if n == "ui_trace.js" { text = load.wasm_page_trace() }
 		if !ends_with(n, ".js") { text = load.std_source(n[..len(n) - 5]) }
 		assert text == read_file("std/${n}")?
 	}

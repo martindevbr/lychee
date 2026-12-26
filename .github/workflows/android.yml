@@ -1,0 +1,79 @@
+name: Android
+
+# An app that `lychee build --target android` wrote, on emulators: the tools of Android read it, the
+# system installs it, and tests/tools/android.lych uses it. By hand, or by a push to a branch android/...
+on:
+  workflow_dispatch:
+  push:
+    branches: ["android/**"]
+
+permissions:
+  contents: read
+
+jobs:
+  emulator:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        # the oldest whose own browser view knows what WebAssembly from Lychee needs, and the newest
+        api: [33, 36]
+    env:
+      LYCHEE_HOST: 127.0.0.1
+      # avdmanager and the emulator look in different places without it
+      ANDROID_AVD_HOME: /home/runner/.android/avd
+      LYCHEE_ANDROID_KEY: ${{ github.workspace }}/target/trial.key
+    steps:
+      - uses: actions/checkout@v4
+      - uses: ./.github/actions/seed
+      - name: The compiler
+        run: '"$LYCHEE_SEED" run tools/build.lych'
+      - name: What the tools of Android say
+        run: |
+          set -e
+          T="$(ls -d "$ANDROID_HOME"/build-tools/* | sort -V | tail -1)"
+          target/release/lychee build --target android tests/android/app.lych -o target/trial.apk
+          "$T/apksigner" verify --verbose --print-certs --min-sdk-version 24 target/trial.apk
+          "$T/zipalign" -c -v 4 target/trial.apk
+          "$T/aapt2" dump badging target/trial.apk
+          "$T/aapt2" dump resources target/trial.apk
+          unzip -o -q target/trial.apk classes.dex -d target
+          "$T/dexdump" -d target/classes.dex | tail -40
+      - name: An emulator
+        run: |
+          set -e
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+          mkdir -p "$ANDROID_AVD_HOME"
+          S="$ANDROID_HOME/cmdline-tools/latest/bin"
+          image="system-images;android-${{ matrix.api }};google_apis;x86_64"
+          yes | "$S/sdkmanager" --install platform-tools emulator "$image" > /dev/null || true
+          echo no | "$S/avdmanager" create avd -n trial -k "$image" -d pixel_6
+          echo "$ANDROID_HOME/platform-tools" >> "$GITHUB_PATH"
+          nohup "$ANDROID_HOME/emulator/emulator" -avd trial -no-window -no-audio -no-boot-anim -no-snapshot -gpu swiftshader_indirect > target/emulator.txt 2>&1 &
+          for i in $(seq 1 150); do
+            kill -0 $! || { cat target/emulator.txt; exit 1; }
+            [ "$(timeout 5 "$ANDROID_HOME/platform-tools/adb" shell getprop sys.boot_completed 2> /dev/null)" = 1 ] && exit 0
+            sleep 2
+          done
+          tail -40 target/emulator.txt
+          exit 1
+      - name: The app
+        run: target/release/lychee run tests/tools/android.lych target/release/lychee target/trial
+      - name: What it wrote
+        if: always()
+        timeout-minutes: 1
+        run: |
+          tail -20 target/emulator.txt
+          timeout 20 adb logcat -d | grep -i "lychee\|chromium\|AndroidRuntime" | tail -60
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: android-${{ matrix.api }}
+          retention-days: 7
+          path: |
+            target/trial/*.png
+            target/trial/log.txt
+            target/trial/trial.apk

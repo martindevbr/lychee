@@ -1,0 +1,163 @@
+// The signature of an app, APK Signature Scheme v2 (Android 7) and v3 (Android 9), and the key for it.
+
+import "std/crypto"
+import "std/encoding"
+import "std/hash"
+import "std/x509"
+
+// A key and the certificate that names it. Android knows the maker of an app by these bytes of
+// the certificate, so they are kept with the key and never made anew.
+struct Signer {
+	key EcKey
+	cert []byte
+}
+
+// ---- the key ----
+
+fn der(tag int, body []byte) []byte {
+	out := []
+	append(out, byte(tag))
+	n := len(body)
+	if n < 128 {
+		append(out, byte(n))
+	} else if n < 256 {
+		append(out, raw([0x81, n])...)
+	} else {
+		append(out, raw([0x82, n >> 8, n & 255])...)
+	}
+	append(out, body...)
+	return out
+}
+
+fn joined(parts [][]byte) []byte {
+	out := []
+	for p in parts { append(out, p...) }
+	return out
+}
+
+fn code(hex str) []byte {
+	return der(6, hex_decode(hex) or [])
+}
+
+// The public half of a P-256 key as other programs exchange it (SubjectPublicKeyInfo).
+fn public_key(key EcKey) ![]byte {
+	kind := der(0x30, joined([code("2a8648ce3d0201"), code("2a8648ce3d030107")]))
+	return der(0x30, joined([kind, der(3, joined([raw([0]), ecdsa_public("P-256", key.key)?]))]))
+}
+
+// A new key with a certificate for it, signed by itself. It names nobody, and is valid from 2026 to 2076.
+fn new_signer() !Signer {
+	key := EcKey{curve: "P-256", key: random_bytes(32)}
+	// A number that is no key of the curve is as rare as guessing one.
+	while (ecdsa_public("P-256", key.key) or []) == [] { key.key = random_bytes(32) }
+	serial := random_bytes(16)
+	serial[0] = byte((serial[0] & 0x7F) | 0x40)
+	alg := der(0x30, code("2a8648ce3d040302"))
+	name := der(0x30, der(0x31, der(0x30, joined([code("550403"), der(12, bytes("Android app"))]))))
+	valid := der(0x30, joined([der(0x17, bytes("260101000000Z")), der(0x18, bytes("20760101000000Z"))]))
+	body := der(0x30, joined([der(0xA0, der(2, raw([2]))), der(2, serial), alg, name, valid, name, public_key(key)?]))
+	mark := ecdsa_sign("P-256", key.key, sha256(body))?
+	return Signer{key: key, cert: der(0x30, joined([body, alg, der(3, joined([raw([0]), mark]))]))}
+}
+
+fn signer_text(s Signer) !str {
+	return "${pem_encode("CERTIFICATE", s.cert)}${pem_key(s.key)?}"
+}
+
+// Reads what signer_text wrote, or a certificate and a P-256 key from elsewhere. The errors
+// say nothing of what is in the file.
+fn read_signer(text str) !Signer {
+	certs := pem_certificates(text)
+	if len(certs) == 0 { fail "it has no certificate" }
+	key := pem_private_key(text)?
+	if key.curve != "P-256" { fail "it needs a P-256 key" }
+	parsed := x509_parse(certs[0]) catch e { fail "its certificate cannot be read" }
+	if !contains(str(certs[0]), str(ecdsa_public("P-256", key.key)?)) { fail "its key does not belong to its certificate" }
+	return Signer{key: key, cert: certs[0]}
+}
+
+// The fingerprint by which Google and others know the maker of an app.
+fn fingerprint(s Signer) str {
+	return join(map(sha256(s.cert), b => upper(hex_encode([b]))), ":")
+}
+
+// ---- the block in the archive ----
+
+// A piece with its length before it.
+fn sized(b []byte) []byte {
+	out := []
+	le(out, len(b), 4)
+	append(out, b...)
+	return out
+}
+
+fn number(v int) []byte {
+	out := []
+	le(out, v, 4)
+	return out
+}
+
+// ECDSA with SHA-256 over pieces of a megabyte.
+const ALGORITHM = 0x0201
+
+// The digest of the file: of its three parts, in pieces of a megabyte.
+fn digest(parts [][]byte) []byte {
+	list := []
+	count := 0
+	for p in parts {
+		at := 0
+		while at < len(p) {
+			piece := p[at..min(at + 1048576, len(p))]
+			block := raw([0xA5])
+			le(block, len(piece), 4)
+			append(block, piece...)
+			append(list, sha256(block)...)
+			count += 1
+			at += 1048576
+		}
+	}
+	top := raw([0x5A])
+	le(top, count, 4)
+	append(top, list...)
+	return sha256(top)
+}
+
+fn signed(s Signer, data []byte) ![]byte {
+	mark := ecdsa_sign("P-256", s.key.key, sha256(data))?
+	return sized(sized(joined([number(ALGORITHM), sized(mark)])))
+}
+
+// One entry of the block: a length, what it is, the bytes.
+fn pair(out []byte, id int, value []byte) {
+	le(out, len(value) + 4, 8)
+	le(out, id, 4)
+	append(out, value...)
+}
+
+// The versions of Android that v3 is for.
+const FIRST_V3 = 28
+const LAST = 0x7FFFFFFF
+
+// The archive with its signatures, which stand between the files and the list.
+fn sign(a Archive, s Signer) ![]byte {
+	at := len(a.files)
+	sums := sized(sized(joined([number(ALGORITHM), sized(digest([a.files, a.list, ending(a, at)]))])))
+	certs := sized(sized(s.cert))
+	public := sized(public_key(s.key)?)
+
+	// v2 says that there is a v3, so that nobody can take that one away unseen.
+	note := sized(sized(joined([number(0xBEEFF00D), number(3)])))
+	v2 := joined([sums, certs, note])
+	two := sized(sized(joined([sized(v2), signed(s, v2)?, public])))
+	range := joined([number(FIRST_V3), number(LAST)])
+	v3 := joined([sums, certs, range, sized([])])
+	three := sized(sized(joined([sized(v3), range, signed(s, v3)?, public])))
+
+	pairs := []
+	pair(pairs, 0x7109871A, two)
+	pair(pairs, 0xF05368C0, three)
+	size := []
+	le(size, len(pairs) + 24, 8)
+	block := joined([size, pairs, size, bytes("APK Sig Block 42")])
+	return joined([a.files, block, a.list, ending(a, at + len(block))])
+}

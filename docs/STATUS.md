@@ -18,7 +18,8 @@
 | Functions as values, `sort` with a comparison function | Working, covered by [tests/functions.lych](../tests/functions.lych) |
 | Function literals with captures, generic functions, structs and enums, `map` `filter` `fold` `any` `all` `sum` `sort_by` | Working, covered by [tests/closures.lych](../tests/closures.lych) and [tests/generics.lych](../tests/generics.lych) |
 | Text form of any value in `print`, `str` and interpolation: structs, enums, lists, maps, optionals | Working, covered by [tests/text.lych](../tests/text.lych) |
-| `std/fs`, `std/http`, `std/json`, direct DLL calls with `extern` | Working |
+| `std/fs`, `std/http`, `std/json`, calls of C libraries with `extern` | Working |
+| Libraries for C and Python, `lychee build --lib` | Working on Windows and Linux, on x86-64 and on Linux for ARM64 |
 | Typed JSON (`json_decode[T]`, `json_encode`), forms into structs, database rows as structs, with the conversions written by the compiler for each type | Working, covered by [tests/json.lych](../tests/json.lych) and [tests/db.lych](../tests/db.lych) |
 | Threads, channels with or without a limit, `select`, `recv` with a time limit, `http_serve` with keep-alive on every processor, and other requests answered beside slow ones | Working, covered by [tests/threads.lych](../tests/threads.lych) and [tests/http_serve.lych](../tests/http_serve.lych) on both systems |
 | HTTP client: `http_get`, `http_post`, `http_fetch`, `http_stream` for answers in pieces, chunked and gzip bodies, redirects, kept connections, time limits | Working, covered by [tests/http_client.lych](../tests/http_client.lych) against a local server |
@@ -46,6 +47,7 @@
 | `std/big`, `std/decimal`: whole numbers of any size, exact fractions, decimals for money | Working, covered by [tests/big.lych](../tests/big.lych), [tests/decimal.lych](../tests/decimal.lych) and comparisons with Python |
 | `std/linalg`, `std/sparse`, `std/solve`: matrices, equations, integrals, minima, linear programming, curve fitting | Working, covered by [tests/linalg.lych](../tests/linalg.lych), [tests/solve.lych](../tests/solve.lych) and comparisons with NumPy and SciPy |
 | `std/stats`, `std/special`, `std/fourier`: statistics, distributions, Fourier transforms | Working, covered by comparisons with NumPy and SciPy; see [MODULES.md](MODULES.md) |
+| `std/serial`: serial ports; `lychee flash` and `lychee monitor` for the ESP32-S3 and ESP32-C3 | Working on Windows and Linux; covered by [tests/serial.lych](../tests/serial.lych), and against a false chip by [compiler/flash_tests.lych](../compiler/flash_tests.lych) and [tests/tools/false_board.lych](../tests/tools/false_board.lych); not yet seen by a real chip |
 | `std/net`: connections over TCP and TLS, UDP, for any protocol | Working, covered by [tests/net.lych](../tests/net.lych) and comparisons with Python and OpenSSL; see [its page](modules/net.md) |
 | `std/ws`: WebSockets with rooms, on the port of the server; a client for `ws://` and `wss://` | Working, covered by [tests/ws.lych](../tests/ws.lych) and [tests/tools/ws_frames.py](../tests/tools/ws_frames.py) |
 | `std/compress`, `std/zip`, `std/args`: gzip, zlib, deflate and zip archives with limits on what unpacks; command-line arguments as a struct or an enum; packed answers of `http_serve` | Working, covered by [tests/compress.lych](../tests/compress.lych), [tests/zip.lych](../tests/zip.lych), [tests/args.lych](../tests/args.lych), [tests/http_gzip.lych](../tests/http_gzip.lych) and comparisons with Python; see [MODULES.md](MODULES.md) |

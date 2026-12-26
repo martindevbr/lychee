@@ -170,6 +170,10 @@ fn stmt_text(pr Pr, k Sk) {
 			push(pr.buf, " ")
 			block_text(pr, body)
 		}
+		StParallel(s) {
+			push(pr.buf, "parallel ")
+			stmt_text(pr, s.k)
+		}
 		StForEach(idx, name, coll, body) {
 			push(pr.buf, "for ")
 			if idx != "" { w(pr, "${idx}, ") }

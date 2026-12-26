@@ -1,0 +1,87 @@
+// The search for cycles of a page (std/ui_heap.lych): rings of objects that hang together in every way there is, most
+// of them garbage. `lychee test --target wasm tests/ui_cycles.lych` runs it; a native program has the other search.
+import "std/ui"
+
+enum Link { Nothing, One(Node), Two(Node, str) }
+
+struct Node { id int  name str  next ?Node  many []Node  by map[str]Node  link Link  run ?fn() int  tags []str  back ?Node }
+
+fn node(k int) Node { return Node{id: k, name: "node ${k}", link: Nothing, tags: ["tag ${k}", "x"]} }
+
+// A ring that hangs together in each of the ways there are.
+fn ring(k int, n int) Node {
+	all := make([]Node, 0)
+	for i in 0..n { append(all, node(k * 1000 + i)) }
+	for i, a in all {
+		b := all[(i + 1) % n]
+		way := (k + i) % 6
+		if way == 0 { a.next = b }
+		if way == 1 { append(a.many, b, b) }
+		if way == 2 { a.by["to ${b.id}"] = b }
+		if way == 3 { a.link = One(b) }
+		if way == 4 { a.link = Two(b, "text of ${b.id}") }
+		if way == 5 { a.run = () => b.id }
+		b.back = a
+	}
+	return all[0]
+}
+
+fn check(first Node, k int, n int) {
+	for i in 0..n {
+		a := follow(first, k, i)
+		assert a.id == k * 1000 + i && a.name == "node ${a.id}" && a.tags == ["tag ${a.id}", "x"]
+	}
+}
+
+fn follow(first Node, k int, steps int) Node {
+	a := first
+	for i in 0..steps {
+		way := (k + i) % 6
+		if way == 0 { a = a.next or a }
+		if way == 1 { a = a.many[1] }
+		if way == 2 { a = a.by["to ${a.id + 1}"] }
+		if way == 5 {
+			if f := a.run { a = behind(a, f()) }
+		}
+		match a.link {
+			One(b) {
+				if way == 3 { a = b }
+			}
+			Two(b, t) {
+				if way == 4 {
+					assert t == "text of ${b.id}"
+					a = b
+				}
+			}
+			else { }
+		}
+	}
+	return a
+}
+
+fn behind(a Node, id int) Node {
+	x := a
+	while x.id != id { x = x.back or x }
+	return x
+}
+
+test "rings of objects are freed, and those in use stay whole" {
+	kept := make(map[int]Node)
+	shared := node(-1)
+	most := 0
+	for k in 0..60000 {
+		n := 2 + k % 7
+		r := ring(k, n)
+		// garbage that holds a value in use, and a text of its own
+		r.many = [shared, shared]
+		if k % 1000 == 7 {
+			kept[k] = r
+			r.many = []
+			if k % 6 == 1 { append(r.many, behind(r, r.id + 1), behind(r, r.id + 1)) }
+		}
+		if k % 5000 == 0 { most = max(most, live_objects()) }
+	}
+	for k, r in kept { check(r, k, 2 + k % 7) }
+	assert shared.name == "node -1" && len(shared.tags) == 2
+	assert most > 1000 && most < 100000
+}

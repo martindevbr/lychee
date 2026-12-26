@@ -1,0 +1,208 @@
+// The module for Python that `lychee build --lib` writes beside a library: ctypes, and nothing to install.
+
+import "../load"
+
+fn _py_name(n str) str {
+	if contains(["and", "as", "assert", "async", "await", "class", "def", "del", "elif", "except", "finally", "from", "global", "import", "is", "lambda", "nonlocal", "not", "or", "pass", "raise", "try", "while", "with", "yield", "None", "True", "False", "ctypes", "os", "array", "dataclasses"], n) { return "${n}_" }
+	return n
+}
+
+// What ctypes calls the kinds, up to X_FLOATS.
+const _PY_TYPES = ["None", "ctypes.c_int64", "ctypes.c_double", "ctypes.c_bool", "ctypes.c_char_p", "ctypes.c_char_p", "ctypes.c_char_p", "ctypes.c_void_p", "ctypes.c_void_p"]
+
+fn _py_hint(kind int, of ?load.Shape) str {
+	name := ""
+	if s := of { name = s.name }
+	return ["None", "int", "float", "bool", "str", "str | None", "bytes", "array.array", "array.array", name, "list[${name}]"][kind]
+}
+
+// The words of a value for ctypes.
+fn _py_in(kind int, v str) str {
+	if kind == load.X_INT { return "_int(${v})" }
+	if kind == load.X_STR { return "_text(${v})" }
+	if kind == load.X_OPT_STR { return "None if ${v} is None else _text(${v})" }
+	return v
+}
+
+fn _py_text(kind int, v str) str {
+	if kind == load.X_STR { return "${v}.decode(\"utf-8\", \"replace\")" }
+	if kind == load.X_OPT_STR { return "None if ${v} is None else ${v}.decode(\"utf-8\", \"replace\")" }
+	return v
+}
+
+// A class for the program, and the struct of C for ctypes.
+fn _py_struct(s []byte, x load.Shape) {
+	push(s, "\n\n@dataclasses.dataclass\nclass ${x.name}:\n")
+	for i, f in x.fields { push(s, "    ${_py_name(f)}: ${_py_hint(x.kinds[i], none)}\n") }
+	words := []
+	into := []
+	from := []
+	for i, f in x.fields {
+		append(words, "(\"f${i}\", ${_PY_TYPES[x.kinds[i]]})")
+		append(into, _py_in(x.kinds[i], "v.${_py_name(f)}"))
+		append(from, _py_text(x.kinds[i], "c.f${i}"))
+	}
+	push(s, "
+
+class _C_${x.name}(ctypes.Structure):
+    _fields_ = [${join(words, ", ")}]
+
+    @staticmethod
+    def of(v):
+        return _C_${x.name}(${join(into, ", ")})
+
+    @staticmethod
+    def value(c):
+        return ${x.name}(${join(from, ", ")})
+")
+}
+
+fn _module(name str, file str, gives []load.Exported) str {
+	// The same module for both systems, when the libraries have the names that they get without -o.
+	dll := file
+	so := file
+	if ends_with(file, ".dll") { so = "lib${_stem(file)}.so" } else { dll = "${name}.dll" }
+	s := []
+	push(s, "# ${_MARK}: the functions of the library ${name}, written in Lychee.
+# After an error they raise ${name}_ctypes.Error with its text.
+from __future__ import annotations
+
+import array
+import ctypes
+import dataclasses
+import os
+
+_lib = ctypes.CDLL(os.path.join(os.path.dirname(os.path.abspath(__file__)), \"${dll}\" if os.name == \"nt\" else \"${so}\"))
+_lib.${name}_error.restype = ctypes.c_char_p
+_lib.${name}_error.argtypes = []
+_lib.${name}_free.restype = None
+_lib.${name}_free.argtypes = [ctypes.c_void_p]
+
+
+class Error(Exception):
+    pass
+
+
+def _check():
+    e = _lib.${name}_error()
+    if e is not None:
+        raise Error(e.decode(\"utf-8\", \"replace\"))
+
+
+def _int(v):
+    if not -(1 << 63) <= v < 1 << 63:
+        raise OverflowError(\"the number does not fit in 64 bits\")
+    return v
+
+
+def _text(s):
+    b = s.encode(\"utf-8\")
+    if 0 in b:
+        raise ValueError(\"a text with a zero character cannot be passed\")
+    return b
+
+
+def _take(p, n=None):
+    # Copies a result and gives its memory back.
+    if p is None:
+        return None
+    try:
+        return ctypes.string_at(p) if n is None else ctypes.string_at(p, n)
+    finally:
+        _lib.${name}_free(p)
+
+
+def _numbers(v, code, t):
+    # An array.array or a NumPy array of 64 bits goes in as it is, without a copy, and the function may change it.
+    # Everything else is copied: a list, and an array that is read-only, of other numbers or with gaps.
+    try:
+        m = memoryview(v)
+    except TypeError:
+        m = None
+    if m is None or m.readonly or m.ndim != 1 or m.itemsize != 8 or not m.c_contiguous or m.format not in ((\"d\",) if code == \"d\" else (\"q\", \"l\")):
+        m = memoryview(array.array(code, v))
+    n = len(m)
+    return ((t * n).from_buffer(m) if n else None), n
+
+
+def _take_numbers(p, n, code):
+    try:
+        a = array.array(code, [0]) * n
+        ctypes.memmove(a.buffer_info()[0], p, n * 8)
+        return a
+    finally:
+        _lib.${name}_free(p)
+
+
+def _structs(c, vs):
+    vs = [c.of(v) for v in vs]
+    return (c * len(vs))(*vs)
+
+
+def _take_structs(c, p, n):
+    try:
+        return [c.value(x) for x in (c * n).from_address(p)]
+    finally:
+        _lib.${name}_free(p)
+")
+	for x in load.shapes(gives) { _py_struct(s, x) }
+	for x in gives {
+		ps := []
+		args := []
+		argtypes := []
+		s_ := []
+		for i, k in x.kinds {
+			n := _py_name(x.params[i])
+			hint := _py_hint(k, x.shapes[i])
+			if shape := x.shapes[i] {
+				append(argtypes, "ctypes.c_void_p")
+				if k == load.X_STRUCT { append(args, "ctypes.byref(_C_${shape.name}.of(${n}))") } else {
+					push(s_, "    ${n}_ = _structs(_C_${shape.name}, ${n})\n")
+					append(args, "${n}_")
+					append(args, "len(${n}_)")
+				}
+			} else if k == load.X_INTS || k == load.X_FLOATS {
+				append(argtypes, _PY_TYPES[k])
+				if k == load.X_INTS {
+					hint = "array.array | list[int]"
+					push(s_, "    ${n}_, ${n}_n_ = _numbers(${n}, \"q\", ctypes.c_int64)\n")
+				} else {
+					hint = "array.array | list[float]"
+					push(s_, "    ${n}_, ${n}_n_ = _numbers(${n}, \"d\", ctypes.c_double)\n")
+				}
+				append(args, "${n}_")
+				append(args, "${n}_n_")
+			} else {
+				append(argtypes, _PY_TYPES[k])
+				if k == load.X_BYTES {
+					append(args, "bytes(${n})")
+					append(args, "len(${n})")
+				} else {
+					append(args, _py_in(k, n))
+				}
+			}
+			append(ps, "${n}: ${hint}")
+			if load.is_list(k) { append(argtypes, "ctypes.c_int64") }
+		}
+		ret := "ctypes.c_void_p"
+		if x.ret < load.X_STR { ret = _PY_TYPES[x.ret] }
+		if load.is_list(x.ret) {
+			append(argtypes, "ctypes.POINTER(ctypes.c_int64)")
+			append(args, "ctypes.byref(size_)")
+		}
+		call := "getattr(_lib, \"${x.name}\")"
+		push(s, "\n\n${call}.restype = ${ret}\n${call}.argtypes = [${join(argtypes, ", ")}]\n\n\ndef ${_py_name(x.name)}(${join(ps, ", ")}) -> ${_py_hint(x.ret, x.ret_shape)}:\n${str(s_)}")
+		if load.is_list(x.ret) { push(s, "    size_ = ctypes.c_int64()\n") }
+		push(s, "    r_ = ${call}(${join(args, ", ")})\n    _check()\n")
+		if x.ret == load.X_STR { push(s, "    return _take(r_).decode(\"utf-8\", \"replace\")\n") }
+		if x.ret == load.X_OPT_STR { push(s, "    b_ = _take(r_)\n    return None if b_ is None else b_.decode(\"utf-8\", \"replace\")\n") }
+		if x.ret == load.X_BYTES { push(s, "    return _take(r_, size_.value)\n") }
+		if x.ret == load.X_INTS { push(s, "    return _take_numbers(r_, size_.value, \"q\")\n") }
+		if x.ret == load.X_FLOATS { push(s, "    return _take_numbers(r_, size_.value, \"d\")\n") }
+		if shape := x.ret_shape {
+			if x.ret == load.X_STRUCT { push(s, "    return _take_structs(_C_${shape.name}, r_, 1)[0]\n") } else { push(s, "    return _take_structs(_C_${shape.name}, r_, size_.value)\n") }
+		}
+		if x.ret > load.X_NOTHING && x.ret < load.X_STR { push(s, "    return r_\n") }
+	}
+	return str(s)
+}

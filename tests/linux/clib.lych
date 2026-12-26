@@ -1,0 +1,116 @@
+// C libraries called by a program for Linux: whole numbers, floats, more arguments than registers, `...`,
+// callbacks, threads, errno. Only for Linux.
+// Run with: lychee test tests/linux/clib.lych
+
+extern "libc.so.6" fn strlen(s ptr) int
+extern "libc.so.6" "snprintf" fn format1(to ptr, n int, form ptr, a int, x float, b int, y float) i32
+extern "libc.so.6" "snprintf" fn format2(to ptr, n int, form ptr, a int, b int, c int, d int, e int, x float) i32
+extern "libc.so.6" "snprintf" fn format3(to ptr, n int, form ptr, a float, b float, c float, d float, e float, f float, g float, h float, i float, k int, l int, m int, o int, j float) i32
+extern "libc.so.6" fn strtod(s ptr, end int) float
+extern "libc.so.6" fn strtof(s ptr, end int) f32
+extern "libc.so.6" "__errno_location" fn errno_at() int
+extern "libc.so.6" "close" fn c_close(fd int) i32
+extern "libc.so.6" "memcpy" fn peek(to ptr, from int, n int) int
+extern "libc.so.6" fn qsort(p ptr, n int, size int, f fn(int, int) int)
+extern "libc.so.6" "malloc" fn c_malloc(n int) int
+extern "libc.so.6" "free" fn c_free(p int)
+extern "libc.so.6" fn getenv(name ptr) int
+extern "libm.so.6" "pow" fn c_pow(x float, y float) float
+extern "libm.so.6" "powf" fn c_powf(x f32, y f32) f32
+extern "msvcrt.dll|libm.so.6" "cos" fn c_cos(x float) float
+extern "libpthread.so.0" "pthread_self" fn self() int
+extern "libpthread.so.0" "pthread_create" fn c_thread(out ptr, attr int, f fn(int) int, x int) i32
+extern "libpthread.so.0" "pthread_join" fn c_join(t int, out int) i32
+
+fn number_at(p int) int {
+	b := [0]
+	peek(b, p, 8)
+	return b[0]
+}
+
+fn text_at(p int) str {
+	b := make([]byte, strlen_at(p))
+	peek(b, p, len(b))
+	return str(b)
+}
+
+extern "libc.so.6" "strlen" fn strlen_at(p int) int
+
+fn upto(n int) []int {
+	out := []
+	for i in 0..n { append(out, i) }
+	return out
+}
+
+fn until_zero(b []byte) str { return str(b)[..find(str(b), "\0")] }
+
+test "whole numbers, floats and more arguments than registers" {
+	assert strlen("hello") == 5
+	b := make([]byte, 200)
+	assert format1(b, 200, "%ld %.3f %ld %.2f", -7, 1.5, 1 << 40, -2.25) == 28
+	assert until_zero(b) == "-7 1.500 1099511627776 -2.25"
+	format2(b, 200, "%ld %ld %ld %ld %ld %g", 1, 2, 3, 4, 5, 0.5)
+	assert until_zero(b) == "1 2 3 4 5 0.5"
+	format3(b, 200, "%g %g %g %g %g %g %g %g %g %ld %ld %ld %ld %g", 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14)
+	assert until_zero(b) == "1 2 3 4 5 6 7 8 9 10 11 12 13 14"
+}
+
+test "floats as results, and those of 32 bits" {
+	assert strtod("2.5e3", 0) == 2500.0
+	assert strtof("0.1", 0) != 0.1 && abs(strtof("0.1", 0) - 0.1) < 0.00000001
+	assert c_pow(2, 10) == 1024.0
+	assert c_powf(1.5, 2) == 2.25
+	assert c_cos(0) == 1.0
+}
+
+test "errno, a result of 32 bits, memory of C" {
+	assert c_close(-1) == -1
+	assert number_at(errno_at()) & 0xFFFFFFFF == 9
+	p := c_malloc(100000)
+	assert p != 0
+	c_free(p)
+	assert getenv("NO_SUCH_VARIABLE_HERE") == 0
+}
+
+fn by_value(a int, b int) int { return number_at(a) - number_at(b) }
+
+fn by_text(a int, b int) int {
+	x := [3, 1, 2]
+	qsort(x, 3, 8, by_value)
+	assert x == [1, 2, 3]
+	if "${number_at(a)}" < "${number_at(b)}" { return -1 }
+	return int("${number_at(a)}" > "${number_at(b)}")
+}
+
+test "C calls functions of the program, also inside each other" {
+	xs := map(upto(500), i => (i * 7919) % 1009)
+	ys := xs[..]
+	qsort(xs, len(xs), 8, by_value)
+	sort_ints(ys)
+	assert xs == ys
+	zs := [10, 9, 100, 2]
+	qsort(zs, 4, 8, by_text)
+	assert zs == [10, 100, 2, 9]
+}
+
+fn worker(c chan int) {
+	assert c_close(-1) == -1
+	xs := map(upto(2000), i => (i * 7919) % 2003)
+	for _ in 0..20 {
+		ys := xs[..]
+		qsort(ys, len(ys), 8, by_value)
+		assert ys[0] == 0 && ys[1999] >= 1999
+	}
+	send(c, self())
+}
+
+test "threads of the program are threads of the C library" {
+	c := make(chan int)
+	ts := map(upto(8), i => spawn(worker, c))
+	seen := make(map[int]bool)
+	for _ in 0..8 { seen[recv(c) or 0] = true }
+	for t in ts { wait(t) }
+	assert len(seen) == 8 && !has(seen, self()) && !has(seen, 0)
+	r := run(["echo", "hi"])?
+	assert r.out == "hi\n"
+}

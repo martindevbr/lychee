@@ -143,6 +143,7 @@ fn __trap_at(msg int, place int, sp int, pc int, ra int) {
 		t := __trace_table()
 		file := t + __word_get(t + __word_get(t + 4) + (place >> 20) * 4)
 		__gerr = "trap: ${__as_str(msg)} at ${__str_at(file + 1, __ldb(file))}:${place & 0xFFFFF}"
+		if __has_events() { __event_over() }
 		__unwind(__grec)
 	}
 	__serial_text("trap: ")
@@ -157,6 +158,7 @@ fn __trap_at(msg int, place int, sp int, pc int, ra int) {
 fn __chip_trap(msg str, where str) {
 	if __grec != 0 {
 		__gerr = "trap: ${msg} at ${where}"
+		if __has_events() { __event_over() }
 		__unwind(__grec)
 	}
 	__serial_text("trap: ")
@@ -188,6 +190,7 @@ fn __trap_in(what str, sp int, pc int, ra int, fault bool) {
 	if __cyc_fault(__grec, fault) != 0 {
 		__gerr = "trap"
 		if fault { __gerr = "trap: ${what}" }
+		if __has_events() { __event_over() }
 		__unwind(__grec)
 	}
 	__serial_text("trap: ")

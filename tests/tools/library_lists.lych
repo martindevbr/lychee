@@ -1,0 +1,150 @@
+// Lists of numbers and structs in libraries of `lychee build --lib`, called from Lychee and from Python.
+//
+//     lychee run tests/tools/library_lists.lych [lychee]
+
+import "../../tools/kit.lych"
+import "checks.lych"
+import "std/fs"
+
+fn main() ! {
+	lychee := tested(first(args()))?
+	c := Checks{}
+	dir := make_temp_dir()?
+	copy_file("tests/tools/heads/library_lists.lych", dir + "/lists.lych")?
+	copy_file("tests/tools/heads/library_lists_user.lych", dir + "/user.lych")?
+	r := said(dir, [lychee, "build", "--lib", "lists.lych"])?
+	if r.code != 0 { fail r.out }
+	user := said(dir, [lychee, "build", "user.lych", "-o", "user" + exe()])?
+	if user.code != 0 { fail user.out }
+	got := run_for(60, [dir + "/user" + exe()], RunOptions{dir: dir, env: vars(make(map[str]str)), memory: 200000000})?
+	out := split(trim(replace(got.out, "\r\n", "\n")), "\n")
+	want := split(_expected(), "\n")
+	expect(c, "lines", got.code == 0 && len(out) == len(want), "${got.code}\n${got.out}\n${got.err}")
+	for i, line in want {
+		if i < len(out) { expect(c, "line ${i + 1}", out[i] == line, "${out[i]}, not ${line}") }
+	}
+	write_file(dir + "/t.py", _python())?
+	python := "python3"
+	if exe() != "" { python = "python" }
+	p := said(dir, [python, "t.py"]) or Said{code: -1, out: ""}
+	if p.code < 0 { println("no Python here") } else { expect(c, "Python", p.code == 0 && trim(p.out) == "fine", p.out) }
+	delete_tree(dir)?
+	finish(c, "library_lists")
+}
+
+fn _expected() str {
+	return "[2.0, 4.0, 6.0] 12.0 0.0 no error
+xs is NULL
+the length of xs is -1
+0 the length of xs is 2305843009213693952
+56.0 no error
+lengths 3 and 2
+[5, 3, 4] 1003 [99, 3, 4, 0] 999
+[99, 3, 4] [99, 3, 4]
+[3, 4, 99]
+0 trap: index out of bounds at lists.lych:52 [3, 4, 99]
+0 trap: index out of bounds at lists.lych:52 [3, 4, 99]
+0 trap: index out of bounds at lists.lych:52 [3, 4, 99]
+4003 8 [3, 4, 99] no error
+3 true
+0 0 maçã! NULL 8 no error
+0 Point.name is NULL
+0 p is NULL
+0 a text of the result has a zero byte at 1
+2 4607182418800017408 1 maçã maçã 2 / 4607182418800017408 0 maçã NULL 3
+0 true
+0 1
+done"
+}
+
+fn _python() str {
+	return "import array, ctypes, mmap
+import lists_ctypes as h
+
+def fails(f, want):
+    try:
+        f()
+    except h.Error as e:
+        assert str(e).startswith(want), e
+    else:
+        assert False, want
+
+a = array.array('d', [1.0, 2.0, 3.0])
+h.scale(a, 2.0)
+assert list(a) == [2.0, 4.0, 6.0] and h.total(a) == 12.0 and h.total([1, 2]) == 3.0 and h.total([]) == 0.0
+b = array.array('q', [5, 3, 4])
+g = h.grown(b, 1000)
+assert list(b) == [5, 3, 4] and len(g) == 1003 and g[0] == 99 and g[-1] == 999
+h.order(b)
+assert list(b) == [3, 4, 5] and h.threads(b) == 4003 and h.held(b) == 8 and list(b) == [3, 4, 5]
+fails(lambda: h.beyond(b, 5), 'trap: index out of bounds')
+fails(lambda: h.dot([1.0], []), 'lengths 1 and 0')
+fails(lambda: h.cut(), 'a text of the result has a zero byte')
+P = h.Point
+assert h.moved(P(1.0, 2.0, True, 'ma\\u00e7\\u00e3', None, 7), 0.5) == P(1.5, 2.0, False, 'ma\\u00e7\\u00e3!', None, 8)
+assert h.far([P(1.0, 0, False, 'a', 'x', 1), P(3.0, 0, True, 'b', None, 2), P(4.0, 0, True, '', '', 3)], 2.0) == [P(3.0, 0, True, 'b', None, 2), P(4.0, 0, True, '', '', 3)]
+assert h.far([], 1.0) == [] and h.flip(h.Flags(True, False)) == h.Flags(False, True) and list(h.made(3)) == [0.5] * 3
+xs = array.array('d', [i * 0.37 for i in range(1001)])
+x = memoryview(xs)
+t = 0.0
+for i in range(1000):
+    t += xs[i] * xs[i + 1]
+assert h.dot(x[1:], x[:-1]) == t
+import threading
+want = []
+for v in (0.0, 1.0, 7.0):
+    for k in range(40):
+        v = v * 0.5 + k
+    want.append(v)
+def waves(rounds):
+    for _ in range(rounds):
+        w = array.array('d', [0.0, 1.0, 7.0]) * 100000
+        h.waves(w)
+        assert w[:3].tolist() == want and w[-3:].tolist() == want and w.count(want[1]) == 100000
+ok = []
+def host():
+    waves(3)
+    ok.append(1)
+ts = [threading.Thread(target=host) for _ in range(4)]
+for t in ts: t.start()
+for t in ts: t.join()
+assert len(ok) == 4
+fails(lambda: h.waves_bad(array.array('d', [0.0]) * 300000, 250000), 'trap: division by zero')
+waves(1)
+# Memory that overlaps: turn after turn, as on one thread.
+for _ in range(20):
+    o = array.array('d', range(200001))
+    m = memoryview(o)
+    h.shifted(m[1:], m[:-1])
+    assert o[200000] == 200000.0 and o[1] == 1.0
+    o = array.array('d', range(200001))
+    m = memoryview(o)
+    h.shifted(m[:-1], m[1:])
+    assert o[:-1] == array.array('d', range(2, 200002))
+import os, warnings
+warnings.simplefilter('ignore')
+if hasattr(os, 'fork'):
+    for _ in range(20):
+        pid = os.fork()
+        if pid == 0:
+            code = 1
+            try:
+                waves(2)
+                code = 0
+            finally:
+                os._exit(code)
+        assert os.waitpid(pid, 0)[1] == 0
+    waves(1)
+try:
+    import numpy as np
+    n = np.arange(1000, dtype=float)
+    h.scale(n, 2.0)
+    assert n[-1] == 1998.0 and np.asarray(h.made(3)).dtype == np.float64
+    i = np.arange(5, dtype=np.int64)
+    h.grown(i, 0)
+    assert i[0] == 99 and h.total(np.ones(4, np.float32)) == 4.0 and h.total(n[::100]) == 9000.0
+except ImportError:
+    pass
+print('fine')
+"
+}

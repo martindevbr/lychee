@@ -1,0 +1,199 @@
+// Core of a page (std/ui): the search for values that refer to each other, in few bytes.
+//
+// Every other program has the one of std/prelude_cycles.lych, which works in small steps beside the program. A page
+// that loads has to be short, and its heap is small, so here all of it happens at once, when the heap is larger than 4 MB
+// and about twice as large as what was in use after the last search. Where a page has types that can form cycles,
+// the lowering puts __short_cyc_NAME in the place of __cyc_NAME (compiler/lower/cycles.lych).
+//
+// It works in the counts themselves. Each object that can be part of a cycle gets a mark in its count, and
+// gives back the references it has to others: what still has a count then is held from outside. From there on the
+// references are counted again, and the marks go. The objects that keep theirs are garbage.
+// It runs where the heap needs another page or a large block, as the other one does, and allocates only between
+// two objects, so what that says about objects being whole holds here too.
+
+// Far above any count, and inside of its 4 bytes.
+const __PAGE_HEAP_MARK = 1073741824
+const __PAGE_HEAP_COUNT = 1073741823
+
+// The page made last; each has the address of the one before at +72.
+global __page_heap_last int
+// The size of the heap from which on the next search comes. It waits until half of the objects that the last one
+// freed are there again, or until this many bytes were handed out: otherwise there is nothing new to find.
+global __page_heap_due int
+global __page_heap_live int
+global __page_heap_given int
+// Bytes in all pages
+global __page_heap_size int
+// The list of the objects whose references are to be counted again, as __cyc_push has it
+global __page_heap_way int
+
+// Never called. It tells the checker that the functions below are needed.
+fn __page_cycles() {
+	__short_cyc_all()
+	__short_cyc_again(__short_cyc_page(0, 0) + __short_cyc_point(0) + __short_cyc_ask(0, 0) + __short_cyc_apart(0))
+	__short_cyc_caught(__short_cyc_fault(0, __short_cyc_lasts()) + __short_cyc_counted())
+}
+
+fn __short_cyc_page(page int, used int) int {
+	if used == 0 {
+		__st(page + 72, __page_heap_last)
+		__page_heap_last = page
+		__page_heap_size += __PAGE
+	}
+	return 0
+}
+
+fn __short_cyc_point(n int) int {
+	__page_heap_given += n
+	if n == 0 { __page_heap_given += __PAGE }
+	if __page_heap_size > max(__page_heap_due, 4194304) && (__live > __page_heap_live || __page_heap_given > __page_heap_size >> 3) { __page_heap_search() }
+	return n
+}
+
+fn __short_cyc_again(n int) int { return n }
+
+fn __short_cyc_ask(slot int, c int) int { return slot }
+
+// An object of more than 1 KB is in no page. Whatever it refers to counts as held from outside.
+fn __short_cyc_apart(b int) int { return b }
+
+fn __short_cyc_lasts() bool { return false }
+
+// Objects may be freed by half from now on: no search follows those.
+fn __short_cyc_fault(rec int, real bool) int {
+	if real && rec != 0 { __page_heap_due = 1 << 60 }
+	return rec
+}
+
+fn __short_cyc_caught(failed int) int { return failed }
+
+// Without a search first, so that a test sees whether they come by themselves.
+fn __short_cyc_counted() int { return __live }
+
+// A test is over, and what is left will be counted. What goes may let go of another ring.
+fn __short_cyc_all() {
+	before := -1
+	while before != __live {
+		before = __live
+		__page_heap_search()
+	}
+}
+
+fn __page_heap_search() {
+	// What is allocated below begins no other search.
+	__page_heap_due = 1 << 60
+	live := __live
+	if __page_heap_way == 0 { __page_heap_way = __chunk(24) }
+	used := 0
+	for step in 0..6 { used = __page_heap_walk(step) }
+	__cyc_clear(__page_heap_way)
+	__page_heap_given = 0
+	__page_heap_due = used * 2
+	__page_heap_live = (live + __live) >> 1
+}
+
+// Goes through all objects that can be part of a cycle, or are lists or maps of such: marks them, takes back their
+// references, counts again from those that are held, and then the garbage: counts what it holds that is none, lets go
+// of that, and gives the blocks back. Returns how many bytes are in use.
+fn __page_heap_walk(step int) int {
+	used := 0
+	page := __page_heap_last
+	while page != 0 {
+		b := page + 128
+		end := __cyc_page_end(page)
+		while b < end {
+			h := __ld(b)
+			p := b + 8
+			b += __class_size((h >> 56) & 255)
+			if h & 4294967295 == 0 { continue }
+			used += b - p
+			if __cyc_live(p) == 0 { continue }
+			if step == 0 {
+				__st(p - 8, h | __PAGE_HEAP_MARK)
+			} else if h & __PAGE_HEAP_MARK != 0 {
+				if step == 1 {
+					__page_heap_count(p, -1)
+				} else if step == 2 {
+					if h & __PAGE_HEAP_COUNT != 0 { __page_heap_held(p) }
+				} else if step == 3 {
+					__page_heap_count(p, 1)
+				} else if step == 4 {
+					__page_heap_empty(p)
+				} else {
+					used -= b - p
+					__release(p)
+				}
+			}
+		}
+		page = __ld(page + 72)
+	}
+	return used
+}
+
+// Whether there is an object, and it was made by the program: the count of a static one says nothing.
+fn __page_heap_made(q int) bool { return q != 0 && __ldb(q - 1) != 0 }
+
+// Adds n to the count of all that p refers to; with 1 only to what has no mark.
+fn __page_heap_count(p int, n int) {
+	d := __cyc_live(p)
+	for k in 0..__cyc_many(p, d) {
+		q := __ld(__cyc_slot(p, d, k))
+		if __page_heap_made(q) && (n < 0 || __ld(q - 8) & __PAGE_HEAP_MARK == 0) { __st(q - 8, __ld(q - 8) + n) }
+	}
+}
+
+// p is in use, and all that it leads to.
+fn __page_heap_held(p int) {
+	__st(p - 8, __ld(p - 8) ^ __PAGE_HEAP_MARK)
+	__cyc_push(__page_heap_way, p)
+	while __ld(__page_heap_way + 8) > 0 {
+		p = __cyc_pop(__page_heap_way)
+		d := __cyc_live(p)
+		for k in 0..__cyc_many(p, d) {
+			q := __ld(__cyc_slot(p, d, k))
+			if !__page_heap_made(q) { continue }
+			h := __ld(q - 8) + 1
+			if h & __PAGE_HEAP_MARK != 0 {
+				h = h ^ __PAGE_HEAP_MARK
+				__cyc_push(__page_heap_way, q)
+			}
+			__st(q - 8, h)
+		}
+	}
+}
+
+// Lets go of all that garbage refers to and that is none, as __cyc_empty does.
+fn __page_heap_empty(p int) {
+	t := __tid(p)
+	len := __cyc_len(p)
+	if t >= 4 {
+		d := __types + __ld(__types + t * 8) * 8 + 8
+		f := p
+		if __ld(d - 8) == 3 {
+			d = __types + __ld(d + __ld(p) * 8) * 8
+			f = p + 8
+		}
+		for w in 0..__ld(d) {
+			mask := __ld(d + 8 + w * 8)
+			g := f + w * 512
+			while mask != 0 {
+				if mask & 1 == 1 { __page_heap_drop(__ld(g)) }
+				mask = (mask >> 1) & 9223372036854775807
+				g += 8
+			}
+		}
+	} else if t < 2 {
+		buf := __ld(p + 16)
+		for k in 0..len { __page_heap_drop(__ld(buf + k * 8)) }
+		if buf != p + 24 { __rawfree(buf) }
+	} else {
+		if __ld(p + 48) == 1 { __free_items(__ld(p + 8), __ld(p + 64)) }
+		for k in 0..len { __page_heap_drop(__ld(__ld(p + 16) + k * 8)) }
+		__map_arrays(p)
+		__map_table(p)
+	}
+}
+
+fn __page_heap_drop(q int) {
+	if q != 0 && (!__page_heap_made(q) || __ld(q - 8) & __PAGE_HEAP_MARK == 0) { __dec(q) }
+}

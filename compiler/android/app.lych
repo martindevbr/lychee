@@ -1,0 +1,336 @@
+// An app for Android around a page: what lychee.mod says about it, its manifest, its page and its picture, put together and signed.
+
+import "std/compress"
+import "std/fs"
+import "../paths"
+
+// What an app is called and may do. Everything but `label` has a value that works.
+struct App {
+	// the name that Android knows it by, which never changes, as in br.com.example.notes
+	id str
+	label str
+	version str
+	// the page may ask other servers
+	internet bool
+	// 0xRRGGBB, behind the page and the bars of the system: by day, and at night, or -1 when the
+	// page has no other colours for the night
+	color int
+	night int
+	// files of lychee.mod's directory, "" for none
+	icon str
+	files str
+}
+
+// Reads the lines `app KEY VALUE` of lychee.mod, without their first word. The defaults come
+// from the name of the program and the version of the project.
+fn settings(program str, version str, lines_ []str) !App {
+	a := App{id: "lychee.app.${simple(program)}", label: program, version: version, color: 0xFFFFFF, night: -1}
+	if version == "" { a.version = "1" }
+	for line in lines_ {
+		w := split(line, " ")
+		value := trim(line[len(w[0])..])
+		if value == "" { fail "`app ${w[0]}` needs a value" }
+		if w[0] == "id" {
+			if !good_id(value) { fail "`app id ${value}`: write two or more words of letters, digits and _ with dots between them, each beginning with a letter, as in br.com.example.notes" }
+			a.id = value
+		} else if w[0] == "name" {
+			a.label = value
+		} else if w[0] == "icon" {
+			a.icon = value
+		} else if w[0] == "files" {
+			a.files = value
+		} else if w[0] == "color" {
+			parts := split(value, " ")
+			a.color = color(parts[0])?
+			if len(parts) == 2 { a.night = color(parts[1])? }
+			if len(parts) > 2 { fail "`app color` takes one colour, or two: for the day and for the night" }
+		} else if w[0] == "allow" && value == "internet" {
+			a.internet = true
+		} else {
+			fail "`app ${line}` is not known; there are `app id`, `app name`, `app icon`, `app files`, `app color` and `app allow internet`"
+		}
+	}
+	version_code(a.version)?
+	return a
+}
+
+fn simple(name str) str {
+	out := ""
+	for c in bytes(lower(name)) {
+		if is_letter(c) || is_digit(c) { out += chr(c) } else { out += "_" }
+	}
+	if out == "" || !is_letter(out[0]) { return "a${out}" }
+	return out
+}
+
+fn good_id(id str) bool {
+	words := split(id, ".")
+	return len(words) > 1 && len(id) < 120 && all(words, w => w != "" && is_letter(w[0]) && all(bytes(w), c => is_letter(c) || is_digit(c) || c == '_'))
+}
+
+fn color(text str) !int {
+	digits := "0123456789abcdef"
+	v := 0
+	if len(text) == 7 && text[0] == '#' {
+		for c in lower(text)[1..] {
+			at := find(digits, chr(c))
+			if at < 0 { fail "`app color ${text}`: write it as #rrggbb" }
+			v = v * 16 + at
+		}
+		return v
+	}
+	fail "`app color ${text}`: write it as #rrggbb"
+}
+
+// The number that must grow with each version: 1.2.3 gives 1002003.
+fn version_code(version str) !int {
+	parts := split(version, ".")
+	v := 0
+	for i in 0..3 {
+		n := 0
+		if i < len(parts) { n = parse_int(parts[i]) or -1 }
+		if n < 0 || (i > 0 && n > 999) || n > 2000 || len(parts) > 3 { fail "`version ${version}`: an app needs up to three numbers, as in 1.2.3, the second and third below 1000" }
+		v = v * 1000 + n
+	}
+	return max(v, 1)
+}
+
+fn manifest(a App) !Tag {
+	first := Tag{name: "intent-filter", inside: [Tag{name: "action", attrs: [text_attr("name", "android.intent.action.MAIN")]}, Tag{name: "category", attrs: [text_attr("name", "android.intent.category.LAUNCHER")]}]}
+	// The page stays when the screen turns, changes its size or gets a keyboard: 0x40001FF0 are all of these.
+	screen := Tag{name: "activity", attrs: [text_attr("name", "lychee.app.Main"), yes("exported", true), attr("configChanges", FLAGS, 0x40001FF0), attr("windowSoftInputMode", FLAGS, 0x10)], inside: [first]}
+	app := Tag{name: "application", attrs: [attr("theme", REFERENCE, resource(KIND_STYLE, 0)), text_attr("label", a.label), attr("icon", REFERENCE, resource(KIND_ICON, 0)), yes("allowBackup", false), yes("supportsRtl", true), yes("usesCleartextTraffic", false), yes("enableOnBackInvokedCallback", false)], inside: [screen]}
+	inside := [Tag{name: "uses-sdk", attrs: [attr("minSdkVersion", NUMBER, 24), attr("targetSdkVersion", NUMBER, 36)]}]
+	if a.internet { append(inside, Tag{name: "uses-permission", attrs: [text_attr("name", "android.permission.INTERNET")]}) }
+	append(inside, app)
+	return Tag{name: "manifest", attrs: [Attr{name: "package", kind: TEXT, text: a.id}, attr("versionCode", NUMBER, version_code(a.version)?), text_attr("versionName", a.version)], inside: inside}
+}
+
+// The resources in the order of the numbers in shell.lych.
+fn looks(a App) []Kind {
+	ground := attr("windowBackground", REFERENCE, resource(KIND_COLOR, 0))
+	// Android 12 and later show the picture of the app on this colour while it starts.
+	first := attr("windowSplashScreenBackground", REFERENCE, resource(KIND_COLOR, 0))
+	// DeviceDefault.Light.NoActionBar and DeviceDefault.NoActionBar. The page learns from the second
+	// that it is night (prefers-color-scheme).
+	style := [Variant{parent: 0x0103012C, over: [ground, first]}]
+	colors := [Variant{value: Attr{kind: COLOR, value: 0xFF000000 | a.color}}]
+	signs := [Variant{value: Attr{kind: NUMBER, value: signs_on(a.color)}}]
+	if a.night >= 0 {
+		append(style, Variant{night: true, parent: 0x01030129, over: [ground, first]})
+		append(colors, Variant{night: true, value: Attr{kind: COLOR, value: 0xFF000000 | a.night}})
+		append(signs, Variant{night: true, value: Attr{kind: NUMBER, value: signs_on(a.night)}})
+	}
+	// Since Android 8 a launcher cuts the picture to its own shape, from two layers.
+	icon := [Variant{density: 640, value: file("res/icon.png")}, Variant{version: 26, value: file("res/icon.xml")}]
+	picture := [Variant{density: 640, value: file("res/icon.png")}]
+	return [Kind{name: "mipmap", all: [Resource{name: "icon", variants: icon}, Resource{name: "picture", variants: picture}]},
+		Kind{name: "color", all: [Resource{name: "page", variants: colors}, Resource{name: "icon", variants: [colors[0]]}]},
+		Kind{name: "integer", all: [Resource{name: "signs", variants: signs}]},
+		Kind{name: "style", all: [Resource{name: "app", variants: style}]}]
+}
+
+fn file(path str) Attr {
+	return Attr{kind: TEXT, text: path}
+}
+
+fn signs_on(color int) int {
+	if is_light(color) { return DARK_SIGNS }
+	return 0
+}
+
+// The two layers: the colour of the day, and the picture on the two thirds that every launcher shows.
+fn layers() Tag {
+	// a sixth, as a fraction of 23 bits
+	sixth := (1398101 << 8) | 0x30
+	sides := map(["insetLeft", "insetRight", "insetTop", "insetBottom"], n => attr(n, FRACTION, sixth))
+	append(sides, attr("drawable", REFERENCE, resource(KIND_ICON, 1)))
+	back := Tag{name: "background", attrs: [attr("drawable", REFERENCE, resource(KIND_COLOR, 1))]}
+	return Tag{name: "adaptive-icon", inside: [back, Tag{name: "foreground", inside: [Tag{name: "inset", attrs: sides}]}]}
+}
+
+// ---- the page ----
+
+fn escaped(s str) str {
+	return replace(replace(replace(s, "&", "&amp;"), "<", "&lt;"), "\"", "&quot;")
+}
+
+// The page of an app that brings none. What the program prints goes to #output.
+fn page(a App, script str, evals bool) str {
+	scripts := "'self' 'wasm-unsafe-eval'"
+	if evals { scripts += " 'unsafe-eval'" }
+	other := ""
+	if a.internet { other = " https:" }
+	policy := "default-src 'self'${other}; script-src ${scripts}; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:${other}; worker-src 'self' blob:; object-src 'none'; base-uri 'none'"
+	scheme := ""
+	if a.night >= 0 { scheme = "\n<meta name=\"color-scheme\" content=\"light dark\">" }
+	return "<!doctype html>
+<meta charset=\"utf-8\">
+<meta name=\"viewport\" content=\"width=device-width, initial-scale=1\">${scheme}
+<meta http-equiv=\"Content-Security-Policy\" content=\"${policy}\">
+<title>${escaped(a.label)}</title>
+<style>body { font: 16px/1.5 system-ui, sans-serif; margin: 1rem; } #output { white-space: pre-wrap; }</style>
+<div id=\"app\"></div>
+<div id=\"output\"></div>
+<script src=\"${escaped(script)}\"></script>
+"
+}
+
+// What a phone shows whose browser view is too old, in the language of the phone. It has to work in the
+// oldest one, so its script is JavaScript of 2009.
+fn old_page(a App) str {
+	links := "<p><a href='https://play.google.com/store/apps/details?id=com.google.android.webview'>Android System WebView</a></p><p><a href='https://play.google.com/store/apps/details?id=com.android.chrome'>Google Chrome</a></p>"
+	return "<!doctype html>
+<meta charset='utf-8'><meta name='viewport' content='width=device-width, initial-scale=1'>
+<title>${escaped(a.label)}</title>
+<style>body { font: 18px/1.5 sans-serif; margin: 24px; color: #222; background: #fff; } a { color: #06c; }</style>
+<h2>${escaped(a.label)}</h2>
+<p id='text'>This app needs a newer browser component than this phone has. Please update these two apps in the Play Store, then open this one again:</p>
+${links}
+<script>
+var words = {
+  pt: 'Este aplicativo precisa de um componente de navegador mais novo do que o deste celular. Atualize estes dois aplicativos na Play Store e abra este de novo:',
+  es: 'Esta aplicación necesita un componente de navegador más nuevo que el de este teléfono. Actualice estas dos aplicaciones en Play Store y vuelva a abrir esta:'
+}, own = words[(navigator.language || '').slice(0, 2)];
+if (own) document.getElementById('text').textContent = own;
+console.log('lychee: the browser view of this phone is too old');
+</script>
+"
+}
+
+struct Packed {
+	files map[str]str
+	// what was not taken, and why nobody should miss it
+	left []str
+}
+
+// All files below a directory by their path in it. Hidden files and keys stay out, the key `mine`
+// wherever it lies. Links lead only to other files of the directory.
+fn collect(dir str, mine str, out Packed) ! {
+	_collect(_full(dir)?, "", _full(mine) or "", out)?
+}
+
+fn _full(path str) !str {
+	return replace(full_path(path)?, "\\", "/")
+}
+
+fn _collect(root str, prefix str, mine str, out Packed) ! {
+	for name in list_dir("${root}/${prefix}")? {
+		at := prefix + name
+		path := "${root}/${at}"
+		if !paths.is_utf8(at) { fail "the name ${json_quote(at)} is not UTF-8" }
+		kind := path_kind(path)
+		full := _full(path) catch e { "" }
+		if kind == "link" {
+			if full == "" { fail "the link ${at} leads nowhere" }
+			if !starts_with(full, "${root}/") { fail "the link ${at} leads out of the directory: copy the file" }
+			if is_dir(full) { fail "the link ${at} leads to a directory: only links to files are taken" }
+			kind = path_kind(full)
+		}
+		// What a link leads to may be hidden too.
+		if _secret(at) || _secret(full[min(len(root), len(full))..]) || (full != "" && full == mine) {
+			append(out.left, at)
+		} else if kind == "dir" {
+			_collect(root, "${at}/", mine, out)?
+		} else if kind == "file" {
+			data := read_file(path)?
+			if _has_key(data) {
+				append(out.left, "${at} (a private key is in it)")
+			} else {
+				out.files[at] = data
+			}
+		} else {
+			fail "${at} is no file: a pipe or a device cannot be in an app"
+		}
+	}
+}
+
+fn _secret(path str) bool {
+	ext := lower(path_ext(path))
+	return any(split(path, "/"), n => starts_with(n, ".")) || contains([".key", ".pem", ".p12", ".pfx", ".jks", ".ppk", ".keystore"], ext)
+}
+
+// A private key as PEM, also in a text of two bytes for each letter, as Windows writes some.
+fn _has_key(data str) bool {
+	mark := "PRIVATE KEY-----"
+	return contains(data, mark) || contains(data, join(map(bytes(mark), c => chr(int(c))), "\0"))
+}
+
+// The endings of the files with their types, for the shell.
+fn types(names []str) [][]str {
+	all_ := [["html", "text/html"], ["js", "text/javascript"], ["mjs", "text/javascript"], ["wasm", "application/wasm"], ["css", "text/css"], ["json", "application/json"], ["txt", "text/plain"], ["csv", "text/csv"], ["svg", "image/svg+xml"], ["png", "image/png"], ["jpg", "image/jpeg"], ["jpeg", "image/jpeg"], ["gif", "image/gif"], ["webp", "image/webp"], ["avif", "image/avif"], ["ico", "image/x-icon"], ["woff2", "font/woff2"], ["woff", "font/woff"], ["ttf", "font/ttf"], ["otf", "font/otf"], ["mp3", "audio/mpeg"], ["ogg", "audio/ogg"], ["wav", "audio/wav"], ["mp4", "video/mp4"], ["webm", "video/webm"], ["pdf", "application/pdf"]]
+	return filter(all_, t => any(names, n => ends_with(n, ".${t[0]}")))
+}
+
+// ---- the picture ----
+
+fn is_png(data str) bool {
+	return len(data) > 24 && starts_with(data, "\x89PNG\r\n\x1a\n")
+}
+
+fn png_part(table []int, name str, data str) []byte {
+	out := []
+	be(out, len(data))
+	push(out, name)
+	push(out, data)
+	be(out, crc32(table, name + data))
+	return out
+}
+
+// How much of a dot of the picture lies in a circle: 0 to 1.
+fn cover(x int, y int, cx float, cy float, r float) float {
+	dx := float(x) + 0.5 - cx
+	dy := float(y) + 0.5 - cy
+	return max(0.0, min(1.0, r - sqrt(dx * dx + dy * dy) + 0.5))
+}
+
+const SIDE = 192
+
+// The picture of an app that brings none: a lychee, 192 by 192.
+fn picture() str {
+	rows := make([]byte, 0)
+	for y in 0..SIDE {
+		append(rows, 0)
+		for x in 0..SIDE {
+			red := 214.0
+			green := 48.0
+			blue := 79.0
+			fruit := cover(x, y, 96.0, 106.0, 76.0)
+			// The leaf lies where two circles cross.
+			leaf := min(cover(x, y, 104.0, 60.0, 50.0), cover(x, y, 152.0, 6.0, 50.0))
+			light := cover(x, y, 70.0, 82.0, 13.0)
+			red += (244.0 - red) * light
+			green += (140.0 - green) * light
+			blue += (150.0 - blue) * light
+			red += (58.0 - red) * leaf
+			green += (145.0 - green) * leaf
+			blue += (72.0 - blue) * leaf
+			append(rows, map([red, green, blue, 255.0 * max(fruit, leaf)], v => byte(int(v)))...)
+		}
+	}
+	table := crc_table()
+	out := []
+	push(out, "\x89PNG\r\n\x1a\n")
+	append(out, png_part(table, "IHDR", "\x00\x00\x00${chr(SIDE)}\x00\x00\x00${chr(SIDE)}\x08\x06\x00\x00\x00")...)
+	append(out, png_part(table, "IDAT", zlib_compress(str(rows)))...)
+	append(out, png_part(table, "IEND", "")...)
+	return str(out)
+}
+
+// ---- all together ----
+
+// The bytes of the signed app. `files` are those of the page, `icon` is a PNG or "".
+fn apk(a App, files map[str]str, icon str, s Signer) ![]byte {
+	image := icon
+	if image == "" { image = picture() }
+	entries := [Entry{name: "AndroidManifest.xml", data: str(xml(manifest(a)?))}, Entry{name: "classes.dex", data: str(dex(shell(types(keys(files)))))}]
+	// Android 11 wants this one as it is, at a round address.
+	append(entries, Entry{name: "resources.arsc", data: str(resources(a.id, looks(a))), round: 4})
+	append(entries, Entry{name: "res/icon.png", data: image, round: 4})
+	append(entries, Entry{name: "res/icon.xml", data: str(xml(layers()))})
+	append(entries, Entry{name: "assets/page/${OLD_PAGE}", data: old_page(a)})
+	names := keys(files)
+	sort_strs(names)
+	for n in names { append(entries, Entry{name: "assets/page/${n}", data: files[n]}) }
+	return sign(archive(entries), s)
+}

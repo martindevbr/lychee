@@ -19,10 +19,7 @@ fn lambda(c Ck, names []str, types []?syntax.Type, full bool, ret_t syntax.Type,
 		wr = tt.a[expect]
 		wf = tt.fallible[expect]
 	}
-	untyped := false
-	for t in types {
-		if t == none { untyped = true }
-	}
+	untyped := any(types, t => t == none)
 	arity_ok := true
 	if has_want && len(wps) != len(names) && untyped {
 		arity_ok = false
@@ -136,8 +133,9 @@ fn lambda(c Ck, names []str, types []?syntax.Type, full bool, ret_t syntax.Type,
 // A call: function literals and the variants of generic enums take their type from the
 // parameter, so they are checked after the other arguments.
 fn call_u(c Ck, name str, us []U, pos int, fok bool, expect int) tree.TE {
+	if starts_with(name, "#par_") { return turn_call(c, "__${name[1..]}", us, pos) }
 	if e := ui_html(c, name, us, pos) { return e }
-	us = when_args(c, name, us)
+	if e := ui_when(c, name, us, pos, expect) { return e }
 	tt := c.tt
 	qualified := c.m.qualified
 	via_method := c.m.via_method
@@ -150,7 +148,7 @@ fn call_u(c Ck, name str, us []U, pos int, fok bool, expect int) tree.TE {
 		want := -1
 		if k < len(wants) { want = wants[k] }
 		if k == 1 && len(us) == 3 && name == "http_serve" { want = expect_arg(c, name, [te_bad(), te_bad(), te_bad()], k) }
-		d := by_place(c, u) || lifts(c, u, want)
+		d := by_place(c, u) || lifts(c, u, want) || dyn_argument(c, u, want)
 		append(deferred, d)
 		if d {
 			append(args, te_bad())
@@ -249,60 +247,6 @@ fn is_call(u U) bool {
 	}
 }
 
-fn map_key(c Ck, keys tree.TE) bool {
-	k := c.tt.a[keys.ty]
-	if k == tree.TY_INT || k == tree.TY_STR { return true }
-	error(c, keys.pos, "E014", "map keys must be int or str, not ${show(c, k)}", "use `map[str]V` or `map[int]V`")
-	return false
-}
-
-// A map literal: a call of `__map_of` with the list of keys and the list of values. The types
-// are those written, or those of the map that is expected here, or come from the pairs.
-fn map_lit(c Ck, written []int, us []U, pos int, expect int) tree.TE {
-	tt := c.tt
-	types := written
-	if len(types) == 0 && expect >= 0 {
-		want := expect
-		if tree.tt_is_opt(tt, want) { want = tt.a[want] }
-		if tree.tt_is_map(tt, want) { types = [tt.a[want], tt.b[want]] }
-	}
-	if len(types) == 0 && empty_map(us) {
-		error(c, pos, "E018", "an empty map needs its types", "write `make(map[str]int)`")
-		return ck_bad(pos)
-	}
-	if len(types) == 2 && empty_map(us) { return map_new(c, types[0], types[1], tree.tt_map(tt, types[0], types[1]), pos) }
-	args := []
-	for i, u in us {
-		if len(types) == 0 {
-			if i == 1 && nested_empty(u) {
-				if any_err(c, args) || !map_key(c, args[0]) { return ck_bad(pos) }
-				error(c, pos, "E018", "nothing tells the type of the values of this map", "write it: `map[${show(c, tt.a[args[0].ty])}][]int{...}`")
-				return ck_bad(pos)
-			}
-			append(args, ck_expr(c, u))
-		} else {
-			t := tree.tt_list(tt, types[i])
-			c.expect = t
-			append(args, lit_to_float(c, ck_expr(c, u), t))
-		}
-	}
-	if any_err(c, args) { return ck_bad(pos) }
-	if len(types) == 0 {
-		if !map_key(c, args[0]) { return ck_bad(pos) }
-		k := tt.a[args[0].ty]
-		if tt.a[args[1].ty] == tree.TY_NONE {
-			error(c, pos, "E018", "nothing tells the type of the values of this map", "write it: `map[${show(c, k)}][]int{...}`")
-			return ck_bad(pos)
-		}
-	} else {
-		before := len(c.diags)
-		ck_want(c, args[0], tree.tt_list(tt, types[0]), "map keys")
-		ck_want(c, args[1], tree.tt_list(tt, types[1]), "map values")
-		if len(c.diags) > before { return ck_bad(pos) }
-	}
-	return generic_call(c, "__map_of", us, args, [false, false], pos, false, -1, types)
-}
-
 // A call of a generic function: its type arguments come from the arguments, then from the
 // expected type; function literals and other deferred arguments are checked last, with
 // what is known by then.
@@ -324,6 +268,8 @@ fn generic_call(c Ck, gname str, us []U, args []tree.TE, deferred []bool, pos in
 	b := {}
 	for k, t in targs { b[tps[k]] = t }
 	for k, a in args {
+		// A list or a map is needed here: a JSON value is one.
+		if !deferred[k] && is_dyn(c, a.ty) && (tree.tt_is_list(c.tt, gp[k]) || tree.tt_is_map(c.tt, gp[k])) { dyn_each(c, a, tree.tt_is_map(c.tt, gp[k])) }
 		if !deferred[k] { unify(c, gp[k], a.ty, tps, b) }
 	}
 	if len(targs) == 0 {

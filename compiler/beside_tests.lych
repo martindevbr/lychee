@@ -11,6 +11,16 @@ const HEAD = "import \"std/web\"\nimport \"std/fs\"\nimport \"std/log\"\nimport 
 // Without a state: what one looks like does not matter here.
 const SERVE = "fn serve(of ?App) ! {\n\tif app := of { web_serve(8080, handle, app)? }\n}\n\nfn main() ! { serve(none)? }\n"
 
+// What the checker writes too and no handler is allowed by name: threads, programs, memory, loops on several
+// threads, what only a page has, and what stands only inside functions that the checker makes or looks at in another way.
+const APART = "
+__attempt_plain __cas __chan_close __chan_recv __chan_recv_ms __count __eprint __found_as_float __free __free_items
+__http_serve_with __os_exit __page_cycles __page_short __par_meets __par_run __par_set __par_worker __rawfree __release __row_bool __row_byte
+__row_float __row_int __row_json __row_str __run_input_list __run_list __run_list_with __run_with __rx_mine __sel_add
+__sel_wait __spawn __start_list __ui_dyn __ui_flag __ui_give __ui_html __ui_many __ui_one __ui_or __ui_run __ui_text
+__ui_text_or __wait __xadd __xchg
+"
+
 fn reason(out check.CheckOut) str {
 	if c := out.by { return check.beside_why(c, out.prog) }
 	return "not checked"
@@ -55,6 +65,7 @@ test "sites that may" {
 	expect("a generic function of the program", site("", "fn twice[T](x T, f fn(T) T) T { return f(f(x)) }\n", "println(twice(1, x => x * 2))"), "")
 	expect("a page", site("", "struct Page {\n\ttitle str\n\trows []map[str]str\n}\n", "return web_page(c, \"<p>{{title}}</p>{{#rows}}{{id}}{{/rows}}\", Page{title: \"a\", rows: db_select(app.db, Query{table: \"t\"})})"), "")
 	expect("a form", site("", "struct Form {\n\tname str\n\tage ?int\n}\n", "f := web_form[Form](c)?\n\tprintln(json_encode(f))"), "")
+	expect("JSON of any shape", site("", "", "d := json_decode[Dyn](req.body)?\n\td.seen = true\n\tprintln(d.name, d.size + 1, len(d.tags), d.note or \"\", json_encode({\"id\": 5, \"who\": d.who}))"), "")
 	src := "${HEAD}fn handle(req Request, w Web) !Response { return web_text(web(req, w), 200, \"ok\") }\n\nfn main() ! {\n\tweb_serve(8080, handle, web_setup()?)?\n}\n"
 	expect("a Web alone", src, "")
 }
@@ -63,6 +74,7 @@ test "state that handlers change" {
 	expect("a counter", site("hits int", "", "app.hits += 1"), "it sets hits of a App")
 	expect("a text", site("last str", "", "app.last = c.path"), "it sets last of a App")
 	expect("an optional", site("last ?str", "", "app.last = c.path"), "it sets last of a App")
+	expect("JSON", site("last Dyn", "", "app.last.x = c.path"), "the state has a Dyn")
 	expect("a list", site("seen []str", "", "append(app.seen, c.path)"), "the state has a []str")
 	expect("a list nobody changes", site("seen []str", "", ""), "the state has a []str")
 	expect("a map", site("seen map[str]int", "", "app.seen[c.path] = 1"), "the state has a map[str]int")
@@ -93,6 +105,13 @@ test "state that handlers change" {
 	expect("inside the database", site("", "", "app.db.path = \"x\""), "it uses path of a Db")
 	expect("a tree", site("top Node", "struct Node {\n\tn int\n\tnext ?Node\n}\n", ""), "the state has a Node inside another one")
 	expect("a function", site("f fn(int) int", "", "println(app.f(1))"), "the state has a fn(int) int")
+}
+
+test "pieces of texts in a handler" {
+	for body in ["for w in split(req.path, \"/\") { assert w != \"q\" }", "for l in lines(req.path) { assert l != \"q\" }",
+		"assert len(split(req.path, \"/\")) > 0", "assert split(req.path, \"/\")[0] == \"\"", "assert req.path[1..] != \"q\"", "assert len(bytes(req.path)[1..]) < 9"] {
+		expect(body, site("n int", "", body), "")
+	}
 }
 
 test "the request" {
@@ -166,6 +185,19 @@ test "the lists name functions of the library" {
 		if !known { println("not in the checker: ${n}") }
 		assert known
 	}
+	// And the other way: a function of the library that the checker puts into programs is in a list, or is one of
+	// those that a handler may not use or that are looked at elsewhere.
+	missing := []
+	listed := split(replace("${check.BESIDE_INNER} ${APART}", "\n", " "), " ")
+	parts := split(written, "\"__")
+	for i in 1..len(parts) {
+		end := 0
+		while end < len(parts[i]) && (is_letter(parts[i][end]) || is_digit(parts[i][end]) || parts[i][end] == '_') { end += 1 }
+		n := "__${parts[i][..end]}"
+		if has(defined, n) && !contains(listed, n) && !contains(missing, n) { append(missing, n) }
+	}
+	if len(missing) > 0 { println("in no list of beside.lych, nor in APART here: ${join(missing, " ")}") }
+	assert len(missing) == 0
 }
 
 test "the examples" {
