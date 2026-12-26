@@ -1143,7 +1143,9 @@ read_dir(path str) ![]DirEntry         what list_dir names, each with its kind (
                               one question to Windows, where file_time for each name takes a hundred times as long; on Linux
                               all are `other` with size 0 where the directory may be listed but not entered
 replace_file(path str, data str) !     readers find the old contents or the new, never a part, also after a power cut; the new file has the
-                              permissions of the old, on Windows also its attributes and the time it was made
+                              permissions of the old, on Windows also its attributes and the time it was made. Who opens the file on
+                              Windows in the very moment of the change may be told that there is none (os error 2): ask again before
+                              taking it as missing
 create_file(path str, data str) !bool  makes a file for this user alone, whole or not at all; false when something was there, which stays: for
                               keys and all that must be made once, also with several programs at once
 path_kind(path str) str       "file", "dir", "link", "other" (a pipe, a device), "" for nothing       file_mode(path str) !int    as in chmod

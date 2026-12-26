@@ -38,12 +38,26 @@ fn __wide_name(path str) []byte {
 
 extern "kernel32.dll" "GetFullPathNameW" fn __full_name(path ptr, n, out, part int) i32
 
+// Opens what is there. While a new file takes the place of another, the system refuses for a moment
+// (ERROR_ACCESS_DENIED), as it does for good where the permissions forbid it.
+fn __open_there(name []byte, access, flags int) int {
+	for k in 0..5 {
+		h := __create_file(name, access, 7, 0, 3, flags, 0)
+		if h != -1 || __last_err() != 5 { return h }
+		a := __attributes(name)
+		if a != -1 && a & 16 != 0 { break }
+		if k < 4 { __os_sleep(min(k, 1)) }
+	}
+	__set_last_err(5)
+	return -1
+}
+
 // Opens a file and returns its handle, or -1. Mode 0 reads, 1 creates or truncates
 // for writing, 2 writes at the end and creates the file when missing.
 fn __os_open(path str, mode int) int {
 	// Others may have the file open, as on Linux, and who reads it does not keep another from
 	// putting a new one in its place.
-	if mode == 0 { return __create_file(__wide_name(path), 0x80000000, 7, 0, 3, 128, 0) }
+	if mode == 0 { return __open_there(__wide_name(path), 0x80000000, 128) }
 	if mode == 1 { return __create_file(__wide_name(path), 0x40000000, 3, 0, 2, 128, 0) }
 	// FILE_APPEND_DATA | SYNCHRONIZE: every write goes to the end, wherever that is by then.
 	return __create_file(__wide_name(path), 0x100004, 3, 0, 4, 128, 0)
@@ -201,14 +215,21 @@ fn __os_chmod(path str, mode int) bool {
 // The full path with links and `..` resolved, or "". With `\\?\` in front when it means another place without that:
 // then the system drops dots and spaces at the end of a name, and `nul` is a device.
 fn __os_full(path str) str {
-	// FILE_FLAG_BACKUP_SEMANTICS opens directories too.
-	h := __create_file(__wide_name(path), 0, 7, 0, 3, 33554432, 0)
-	if h == -1 { return "" }
 	buf := make([]byte, 65536)
-	n := __final_path(h, buf, 32768, 0)
-	__close_handle(h)
-	if n <= 0 || n >= 32768 { return "" }
-	s := __from_utf16(__buf(__addr(buf)), n)
+	n := 0
+	s := ""
+	for k in 0..200 {
+		// FILE_FLAG_BACKUP_SEMANTICS opens directories too.
+		h := __open_there(__wide_name(path), 0, 33554432)
+		if h == -1 { return "" }
+		n = __final_path(h, buf, 32768, 0)
+		if n > 0 && n < 32768 { s = __from_utf16(__buf(__addr(buf)), n) }
+		good := s != "" && __leads_to(s, h, k == 199)
+		__close_handle(h)
+		if good { break }
+		if s == "" || k == 199 { return "" }
+		__os_sleep(min(k / 8, 1))
+	}
 	if !starts_with(s, "\\\\?\\") || starts_with(s, "\\\\?\\UNC") { return s }
 	n = __full_name(__wide_text(s[4..]), 32768, __buf(__addr(buf)), 0)
 	if n <= 0 || n >= 32768 || __from_utf16(__buf(__addr(buf)), n) != s[4..] { return s }
@@ -319,7 +340,7 @@ fn __rights(path str) []byte {
 // Where replace_file writes: the file that a path leads to through all links. Or behind `why` the reason that it
 // cannot.
 fn __os_target(path str, why []str) str {
-	h := __create_file(__wide_name(path), 0, 7, 0, 3, 33554432, 0)
+	h := __open_there(__wide_name(path), 0, 33554432)
 	if h == -1 {
 		if __os_kind(path) == 3 { append(why, "it is a link to something that is missing") }
 		return path
@@ -329,7 +350,10 @@ fn __os_target(path str, why []str) str {
 	__close_handle(h)
 	if kind != 1 { append(why, "it is ${{2: "a device", 3: "a pipe"}[kind] or "something else"}, no file") } else if __os_dir_there(path) { append(why, "it is a directory, no file") }
 	p := __os_full(path)
-	if p == "" { p = path }
+	if p == "" {
+		if __os_kind(path) == 3 { append(why, "it is a link, and what it leads to is not there now") }
+		p = path
+	}
 	if len(why) > 0 { return p }
 	// DELETE: the new file gets the same permissions, so without this right it could not be removed either when the
 	// system refuses. ERROR_ACCESS_DENIED is also the answer while another save takes the place.
@@ -421,11 +445,12 @@ fn __os_swap(from, to str) int {
 	// That is refused while somebody has the old one open. If they let it be deleted, FileRenameInfoEx does it, on
 	// disks that have it: FILE_RENAME_FLAG_REPLACE_IF_EXISTS | FILE_RENAME_FLAG_POSIX_SEMANTICS.
 	why := __last_err()
-	name := __wide_name(__os_full(to))
+	full := __os_full(to)
+	name := __wide_name(full)
 	// DELETE | SYNCHRONIZE; FILE_FLAG_WRITE_THROUGH
 	h := __create_file(__wide_name(from), 0x110000, 7, 0, 3, 0x80000000, 0)
 	done := false
-	if h != -1 {
+	if h != -1 && full == "" { __close_handle(h) } else if h != -1 {
 		info := make([]byte, 20 + len(name))
 		p := __buf(__addr(info))
 		__st(p, 3)

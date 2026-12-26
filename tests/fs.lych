@@ -407,6 +407,39 @@ test "two that save the same file" {
 	delete_tree(d)?
 }
 
+fn look_often(p str, stop chan int, done chan str) {
+	odd := ""
+	want := lower(replace(p, "\\", "/"))
+	while error_of(recv(stop, 0)) == "timeout" {
+		t := read_file(p) catch e {
+			// Windows may say for a moment that there is none.
+			if !windows() || !contains(last_error(), "error 2)") { odd = "${e}: ${last_error()}" }
+			continue
+		}
+		if t != repeat(t[..1], 20000) { odd = "a part" }
+		full := full_path(p) or continue
+		if lower(replace(full, "\\", "/")) != want { odd = full }
+	}
+	send(done, odd)
+}
+
+test "three that save the same file while one reads it" {
+	if os_name() == "wasm" || exe_path() == "" { return }
+	d := make_temp_dir()?
+	p := full_path(d)? + "/race"
+	write_file(p, repeat("0", 20000))?
+	bad := make(chan int, 3)
+	stop := make(chan int)
+	done := make(chan str, 1)
+	spawn(look_often, p, stop, done)
+	for w in ["a", "b", "c"] { spawn(save_often, p, repeat(w, 20000), bad) }
+	for _ in 0..3 { assert recv(bad)? == 0 }
+	close(stop)
+	assert recv(done)? == ""
+	assert list_dir(d)? == ["race"]
+	delete_tree(d)?
+}
+
 fn read_often(p str, stop, done chan int) {
 	torn := 0
 	while error_of(recv(stop, 0)) == "timeout" {
