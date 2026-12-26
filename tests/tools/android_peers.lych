@@ -13,6 +13,8 @@ import "std/time"
 import "phone.lych"
 
 const ID = "org.lychee.peers"
+// a camera in the upper edge of the screen
+const HOLE = "com.android.internal.display.cutout.emulation.tall"
 
 fn main() ! {
 	if env("LYCHEE_ANDROID_KEY") == none { fail "set LYCHEE_ANDROID_KEY to a file for the trial" }
@@ -41,6 +43,8 @@ fn main() ! {
 	}
 	proc_stop(other, 5000)
 	proc_stop(twin, 5000)
+	adb(["shell", "cmd", "overlay", "disable", HOLE])
+	adb(["shell", "settings", "put", "system", "font_scale", "1.0"])
 	write_file(path_join(t.out, "peers.txt"), log())?
 	for name in ["first", "second", "other", "twin"] { print(read_file(path_join(t.out, "${name}.txt")) or "") }
 	if why != "" { fail why }
@@ -114,6 +118,8 @@ fn before(t Trial, app, print str) ! {
 	adb(["shell", "settings", "put", "secure", "autofill_service", "null"])
 	adb(["uninstall", ID])
 	adb(["logcat", "-c"])
+	// Begun before the app, which starts anew when the shape of the screen changes.
+	adb(["shell", "cmd", "overlay", "enable", HOLE])
 	// Larger letters in the whole phone, which `app text fixed` keeps out.
 	adb(["shell", "settings", "put", "system", "font_scale", "1.3"])
 	seen := adb(["install", app])
@@ -284,17 +290,13 @@ fn hears(t Trial) {
 // The page of a server when the phone turns, with a camera in the screen, and with the keyboard: it stays, and nothing covers it.
 fn turns(t Trial) {
 	asks := len(split(read_file(path_join(t.out, "first.txt")) or "", "REQUEST /\n"))
-	hole := "com.android.internal.display.cutout.emulation.tall"
-	adb(["shell", "cmd", "overlay", "enable", hole])
-	sleep(3000)
 	adb(["shell", "settings", "put", "system", "accelerometer_rotation", "0"])
 	adb(["shell", "settings", "put", "system", "user_rotation", "1"])
 	sleep(4000)
 	picture(t, "43-turned")
-	seen := filter(nodes(), n => contains(n, "class=\"android.webkit.WebView\""))
+	seen := filter(nodes(), n => contains(n, "class=\"android.webkit.WebView\"") && contains(n, ID))
 	check(t, "beside the camera", len(seen) > 0 && !contains(seen[len(seen) - 1], "bounds=\"[0,"), join(seen, " / "))
 	adb(["shell", "settings", "put", "system", "user_rotation", "0"])
-	adb(["shell", "cmd", "overlay", "disable", hole])
 	sleep(3000)
 	check(t, "the page is not asked for again", len(split(read_file(path_join(t.out, "first.txt")) or "", "REQUEST /\n")) == asks, "it is")
 	adb(["shell", "settings", "put", "secure", "show_ime_with_hard_keyboard", "1"])
