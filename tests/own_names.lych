@@ -1,8 +1,7 @@
 // A program with functions of its own for every name of the library that is there without an import. The code that the
 // compiler itself writes, for loops, texts, lists and maps, must not call one of them: min and max of a program once
-// worked out the turns of its `parallel for`.
+// worked out the turns of its `parallel for`. tests/std_rules.lych looks whether a name is missing here.
 
-import "std/fs"
 import "std/json"
 
 fn wrong(name str) int {
@@ -184,24 +183,6 @@ fn first(xs []int, most int) ?int {
 		if x > most { return x }
 	}
 	return none
-}
-
-test "all names are taken" {
-	own := read_file("tests/own_names.lych")?
-	for f in list_dir("std")? {
-		if len(f) < 7 || f[..7] != "prelude" { continue }
-		text := read_file("std/${f}")?
-		from := 0
-		for at in 0..len(text) {
-			if text[at] != '\n' { continue }
-			line := text[from..at]
-			from = at + 1
-			if len(line) < 4 || line[..3] != "fn " || line[3] == '_' { continue }
-			end := 3
-			while line[end] != '(' && line[end] != '[' { end += 1 }
-			assert contains(own, "\nfn ${line[3..end]}(own int)")
-		}
-	}
 }
 
 test "loops on all processors" {
