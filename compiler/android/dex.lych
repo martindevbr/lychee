@@ -461,7 +461,8 @@ fn dex(text str) []byte {
 	append(parts, Section{kind: 0x2002, count: len(d.strings), at: len(out)})
 	for s, i in d.strings {
 		put_le(out, strings_at + i * 4, len(out), 4)
-		uleb(out, len(s))
+		// its length counts signs and not bytes; none here is beyond the first 65536
+		uleb(out, len(filter(bytes(s), c => int(c) & 0xC0 != 0x80)))
 		push(out, s)
 		append(out, 0)
 	}

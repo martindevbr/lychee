@@ -235,6 +235,9 @@ test "the sums of the bytecode file" {
 	assert android.sha1(bytes("abc"))[..4] == map([0xA9, 0x99, 0x3E, 0x36], x => byte(x))
 	assert android.adler32(bytes("Wikipedia")) == 0x11E60398
 	d := android.dex(android.shell([], android.App{notes: true, peers: true}))
+	// The length of a text counts signs: two here, in six bytes.
+	saves := str(android.dex(android.shell([], android.App{saves: true})))
+	assert contains(saves, "\x02\xE2\x9C\x93\xC2\xA0\0")
 	assert android.adler32(d[12..]) == word(d, 8) && word(d, 32) == len(d)
 }
 
