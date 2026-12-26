@@ -63,7 +63,8 @@ fn main() {
 		peer_ask("${HERE}/secret", WRONG, PeerAsk{}, r => say("wrong ${short(r)} ${r.print == p.print}"))
 		peer_ask("${HERE}/secret", "", PeerAsk{}, r => say("empty ${short(r)}"))
 	})
-	peer_find(8443, 0, found => say("found ${contains(found, "10.0.2.2")} ${len(found)}"))
+	began := time_ms()
+	peer_find(8443, 0, found => say("found ${contains(found, "10.0.2.2")} ${len(found)} in ${time_ms() - began} ms"))
 	// A server with a certificate that every phone trusts, and this app does not.
 	peer_look("https://www.google.com/", 20000, p => {
 		say("far look ${p.status} ${len(p.print)}")

@@ -15,7 +15,7 @@ One line per file, from the first comment of each. [ARCHITECTURE.md](ARCHITECTUR
 | android/pack | 100 | The archive of an app: a zip whose plain files begin at round addresses, so that Android can use them where they are |
 | android/peer | 540 | Servers whose certificate a person has accepted, in an app with `app allow peers` (std/peer): what one shows, a request to it, and its page in full screen |
 | android/pick | 380 | What `<input type=file>` opens in an app: the choice of files that the phone has, and its camera |
-| android/save | 470 | Files that a page gives to the user, in an app with `app allow downloads`: <a download> with a data: or blob: address, and what its server sends as a file |
+| android/save | 490 | Files that a page gives to the user, in an app with `app allow downloads`: <a download> with a data: or blob: address, and what its server sends as a file |
 | android/shell | 370 | The shell of an app: one screen with the browser view of the system, which gets its page from the APK itself |
 | android/sign | 190 | The signature of an app, APK Signature Scheme v2 (Android 7) and v3 (Android 9), and the key for it |
 | android/table | 300 | The two binary forms that Android keeps its descriptions in: a table of texts, AndroidManifest.xml, and resources.arsc, which gives other values at night or ... |
@@ -530,7 +530,7 @@ One line per file, from the first comment of each. [ARCHITECTURE.md](ARCHITECTUR
 | os_windows_run | 580 | Operating system layer for Windows: running other programs, and threads that only compute |
 | passkey | 200 | Part of std/oauth: passkeys (WebAuthn Level 2): signing in with the lock of a phone or computer |
 | passkey_read | 160 | Part of std/oauth: what an authenticator says: CBOR (RFC 8949), COSE keys (RFC 9053) and its data (WebAuthn 6.1) |
-| peer | 160 | Servers whose certificate a person has accepted, for an app with `app allow peers` (docs/ANDROID.md) |
+| peer | 150 | Servers whose certificate a person has accepted, for an app with `app allow peers` (docs/ANDROID.md) |
 | postgres | 160 | A client for PostgreSQL |
 | postgres_conn | 340 | Part of std/postgres: the address of a database, opening a connection, and who is who |
 | postgres_md5 | 70 | Part of std/postgres: MD5 (RFC 1321), which only old servers ask for, and the boot code of chips (host_md5 of std/host) |

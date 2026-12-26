@@ -19,7 +19,23 @@ fn saving() str {
 	invoke-direct v0 v1 Landroid/content/Intent;-><init>(Ljava/lang/String;)V
 	const-string v1 android.intent.category.OPENABLE
 	invoke-virtual v0 v1 Landroid/content/Intent;->addCategory(Ljava/lang/String;)Landroid/content/Intent;
-	iget-object v1 p1 Llychee/app/Save;->type:Ljava/lang/String;
+	# The type comes from the name: with another one the system puts a second ending behind it, as in list.bin.txt.
+	iget-object v1 p1 Llychee/app/Save;->name:Ljava/lang/String;
+	const-string v2 .
+	invoke-virtual v1 v2 Ljava/lang/String;->lastIndexOf(Ljava/lang/String;)I
+	move-result v2
+	add-int/lit8 v2 v2 1
+	invoke-virtual v1 v2 Ljava/lang/String;->substring(I)Ljava/lang/String;
+	move-result-object v1
+	invoke-virtual v1 Ljava/lang/String;->toLowerCase()Ljava/lang/String;
+	move-result-object v1
+	invoke-static Landroid/webkit/MimeTypeMap;->getSingleton()Landroid/webkit/MimeTypeMap;
+	move-result-object v2
+	invoke-virtual v2 v1 Landroid/webkit/MimeTypeMap;->getMimeTypeFromExtension(Ljava/lang/String;)Ljava/lang/String;
+	move-result-object v1
+	if-nez v1 :typed
+	const-string v1 application/octet-stream
+	:typed
 	invoke-virtual v0 v1 Landroid/content/Intent;->setType(Ljava/lang/String;)Landroid/content/Intent;
 	const-string v1 android.intent.extra.TITLE
 	iget-object v2 p1 Llychee/app/Save;->name:Ljava/lang/String;
@@ -111,7 +127,6 @@ fn saving_class(home str, peers bool) str {
 .field view Landroid/webkit/WebView;
 .field url Ljava/lang/String;
 .field name Ljava/lang/String;
-.field type Ljava/lang/String;
 # the place and the print of the server, of the time when the file was asked for
 .field place Ljava/lang/String;
 .field print Ljava/lang/String;
@@ -154,7 +169,6 @@ fn saving_class(home str, peers bool) str {
 	if-eqz v3 :typed
 	move-object v1 v2
 	:typed
-	iput-object v1 v0 Llychee/app/Save;->type:Ljava/lang/String;
 	# A made address has no name in it.
 	const-string v2 https:
 	invoke-virtual p1 v2 Ljava/lang/String;->startsWith(Ljava/lang/String;)Z

@@ -101,12 +101,7 @@ fn peer_find(port int, wait int, f fn([]str)) {
 	id := __ui_page().next
 	__peer_give(id, p => {
 		delete(__ui_page().calls, id)
-		// A phone that is twice in the same network finds everybody twice.
-		found := []
-		for x in split(p.body, ",") {
-			if x != "" && !contains(found, x) { append(found, x) }
-		}
-		f(found)
+		f(filter(split(p.body, ","), x => x != ""))
 	})
 	if wait <= 0 { wait = 450 }
 	js_call("prompt", ["lychee:peer", "find;${id};${wait};;;${port}"])

@@ -18,10 +18,12 @@ fn main() ! {
 	app := path_join(t.out, "hard.apk")
 	build(args()[0], env("LYCHEE_ANDROID_KEY") or "", "tests/android/hard/app.lych", app)?
 	picker := path_join(t.out, "picker.apk")
-	write_file(picker, str(givers()?))?
+	empty := path_join(t.out, "empty.apk")
+	write_file(picker, str(giver("File", "Gives a file")?))?
+	write_file(empty, str(giver("Nothing", "Gives nothing")?))?
 	adb(["logcat", "-c"])
-	for id in [ID, "org.lychee.picker"] { adb(["uninstall", id]) }
-	for file in [app, picker] {
+	for id in [ID, "org.lychee.file", "org.lychee.nothing"] { adb(["uninstall", id]) }
+	for file in [app, picker, empty] {
 		seen := adb(["install", file])
 		check(t, "${path_name(file)} installs", contains(seen, "Success"), seen)
 	}
@@ -157,9 +159,10 @@ fn camera(t Trial) {
 	tap(t, ["Picture"])
 	tap(t, ["Camera"])
 	pid := adb(["shell", "pidof", ID])
-	adb(["shell", "am", "kill", ID])
+	// `am kill` spares an app that waits for an answer, so this is as the system does it when memory is short.
+	seen := adb(["shell", "su", "0", "kill", "-9", trim(pid)])
 	sleep(2000)
-	check(t, "the system ends the app while the camera is open", adb(["shell", "pidof", ID]) != pid, "it lives")
+	check(t, "the system ends the app while the camera is open", adb(["shell", "pidof", ID]) != pid, "it lives: ${seen}")
 	shoot(t)
 	said(t, "begins")
 	check(t, "the app is there again", front(ID), "it is not")
@@ -182,8 +185,9 @@ fn restart(t Trial) {
 	picture(t, "54-restarted")
 }
 
-// Two programs that offer files: one answers with a file of the app that asks, as file://, the other says yes and gives nothing.
-fn givers() ![]byte {
+// A program that offers files, with one of two screens: File answers with a file of the app that asks, as file://, and Nothing says yes
+// and gives nothing.
+fn giver(screen str, label str) ![]byte {
 	code := "
 .class Lpicker/File; Landroid/app/Activity;
 .method direct <init>()V 1
@@ -215,18 +219,16 @@ fn givers() ![]byte {
 	invoke-virtual p0 Landroid/app/Activity;->finish()V
 	return-void
 "
-	screens := map([["picker.File", "Gives a file"], ["picker.Nothing", "Gives nothing"]], s => {
-		filter_ := android.Tag{name: "intent-filter", inside: [
-			android.Tag{name: "action", attrs: [android.text_attr("name", "android.intent.action.GET_CONTENT")]},
-			android.Tag{name: "category", attrs: [android.text_attr("name", "android.intent.category.DEFAULT")]},
-			android.Tag{name: "category", attrs: [android.text_attr("name", "android.intent.category.OPENABLE")]},
-			android.Tag{name: "data", attrs: [android.Attr{name: "mimeType", id: 0x01010026, kind: android.TEXT, text: "*/*"}]},
-		]}
-		return android.Tag{name: "activity", attrs: [android.text_attr("name", s[0]), android.text_attr("label", s[1]), android.yes("exported", true)], inside: [filter_]}
-	})
+	offers := android.Tag{name: "intent-filter", inside: [
+		android.Tag{name: "action", attrs: [android.text_attr("name", "android.intent.action.GET_CONTENT")]},
+		android.Tag{name: "category", attrs: [android.text_attr("name", "android.intent.category.DEFAULT")]},
+		android.Tag{name: "category", attrs: [android.text_attr("name", "android.intent.category.OPENABLE")]},
+		android.Tag{name: "data", attrs: [android.Attr{name: "mimeType", id: 0x01010026, kind: android.TEXT, text: "*/*"}]},
+	]}
+	shown := android.Tag{name: "activity", attrs: [android.text_attr("name", "picker.${screen}"), android.text_attr("label", label), android.yes("exported", true)], inside: [offers]}
 	sdk := android.Tag{name: "uses-sdk", attrs: [android.attr("minSdkVersion", android.NUMBER, 24), android.attr("targetSdkVersion", android.NUMBER, 33)]}
-	program := android.Tag{name: "application", attrs: [android.text_attr("label", "Picker")], inside: screens}
-	root := android.Tag{name: "manifest", attrs: [android.Attr{name: "package", kind: android.TEXT, text: "org.lychee.picker"}, android.attr("versionCode", android.NUMBER, 1)], inside: [sdk, program]}
+	program := android.Tag{name: "application", attrs: [android.text_attr("label", label)], inside: [shown]}
+	root := android.Tag{name: "manifest", attrs: [android.Attr{name: "package", kind: android.TEXT, text: "org.lychee.${lower(screen)}"}, android.attr("versionCode", android.NUMBER, 1)], inside: [sdk, program]}
 	entries := [android.Entry{name: "AndroidManifest.xml", data: str(android.xml(root))}, android.Entry{name: "classes.dex", data: str(android.dex(code))}]
 	return android.sign(android.archive(entries), android.new_signer()?)?
 }
