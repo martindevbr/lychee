@@ -18,19 +18,20 @@ fn part(s str, sep str, i int, lo int, hi int) str {
 }
 
 test "pieces, their lengths and their number" {
-	for sep in ["-", ", ", "", "\n", "é", "--"] {
-		for s in ["", "-", "a", "2026-01-05", "a, b, , c", "--a--", "---", repeat("é, --\n", 9), repeat("word-", 40), repeat("-", 30), "ends in 8-"] {
+	for sep in ["-", ", ", "", "\n", "é", "--", "\x00"] {
+		for s in ["", "-", "a", "2026-01-05", "a, b, , c", "--a--", "---", repeat("é, --\n", 9), repeat("word-", 40), repeat("-", 30), "ends in 8-", "a\x00bc"] {
 			want := kept(s, sep)
 			for i in 0..len(want) {
 				p := split(s, sep)
+				// Not in the assert, which needs the text for its message.
+				same := p[i] == want[i]
+				other := p[i] == want[i] + "x"
+				assert same && !other
 				q := split(s, sep)
-				assert len(p) == len(want)
-				assert p[i] == want[i]
-				assert len(q[i]) == len(want[i])
-				assert q[i] != want[i] + "x"
-				text := split(s, sep)
-				once := text[i]
-				assert once == want[i]
+				many := len(q)
+				size := len(q[i])
+				once := q[i]
+				assert many == len(want) && size == len(want[i]) && once == want[i]
 				assert part(s, sep, i, 0, len(want[i])) == want[i]
 			}
 		}
@@ -87,6 +88,11 @@ fn changed(s str) str {
 	p[0] = "new"
 	return "${p[0]} ${len(p)}"
 }
+fn changed_one(s str) str {
+	p := split(s, " ")
+	p[0] = "7"
+	return str(parse_int(p[0]) or 0) + p[1]
+}
 fn captured(s str) str {
 	p := split(s, " ")
 	f := (i int) => p[i] + "!"
@@ -105,7 +111,7 @@ fn stored(s str) [][]str {
 }
 
 test "other uses" {
-	assert changed("a b c") == "new 3" && captured("a b") == "b!a!" && walked("a b") == "aabaab"
+	assert changed("a b c") == "new 3" && changed_one("5 b") == "7b" && captured("a b") == "b!a!" && walked("a b") == "aabaab"
 	assert stored("a b") == [["a", "b"], ["a", "b"]]
 }
 
