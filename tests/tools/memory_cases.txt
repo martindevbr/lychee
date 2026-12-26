@@ -334,3 +334,43 @@ fn main() {
 	s := repeat("ab", 152)
 	println(__ld(__ld(__addr(s) + 16) + 304))
 }
+=== texts of 0 to 7 bytes, compared and used as keys
+fn main() {
+	for n in 0..8 {
+		s := "abcdefgh"[..n]
+		m := {s: n}
+		assert s == str(bytes(s)) && m[str(bytes(s))] == n && s + "x" > s && upper(s) != "q" && str(n) == "${n}"
+	}
+}
+=== a read behind the zero of an empty text
+> read of 1 byte
+fn main() {
+	s := "abc"[1..args_none()]
+	println(len(s), __ldb(__ld(__addr(s) + 16) + 1))
+}
+fn args_none() int { return len(args()) + 1 }
+=== a word read in a text of 3 bytes
+> read of 8 bytes
+fn main() {
+	s := "abcdef"[..len(args()) + 3]
+	println(__ld(__ld(__addr(s) + 16)))
+}
+=== a copy that takes 4 bytes behind the zero of a text of 3
+> memory check
+fn main() {
+	s := "abcdef"[..len(args()) + 3]
+	b := make([]byte, 40)
+	__copy(__ld(__addr(b) + 16), __ld(__addr(s) + 16), 8)
+}
+=== a read behind the zero of a text of 7 bytes
+> read of 1 byte
+fn main() {
+	s := "abcdefgh"[..len(args()) + 7]
+	println(__ldb(__ld(__addr(s) + 16) + 8))
+}
+=== a word read at the end of a text of 7 bytes
+> read of 8 bytes
+fn main() {
+	s := "abcdefgh"[..len(args()) + 7]
+	println(__ld(__ld(__addr(s) + 16) + 7))
+}

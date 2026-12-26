@@ -145,6 +145,8 @@ fn allows(s Shadow, i int, n int, how int) bool {
 		n -= 8
 	}
 	for k in i..i + n {
+		// A header is read as it stands, not by a word that begins before it.
+		if n == 8 && i & 7 != 0 && int(s.map[k]) & 127 == VS_HEAD { return false }
 		if !_allowed(s.map[k], how) { return false }
 	}
 	return true

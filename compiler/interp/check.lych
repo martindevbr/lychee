@@ -207,6 +207,18 @@ fn checked_native(vm Vm, kind int, args []int, dst int) {
 		k := vs_find(vm.shadow, vm.mem, a - BASE)
 		if k < 0 || !live(vm.shadow, k) { stop_bad(vm, "the size of ${hex(a)}, where no live block starts", k) }
 		give(th, dst, vs_size(vm.shadow, k))
+	} else if kind == VN_TEXT7 {
+		// __text7 of the prelude: up to 7 bytes in the word before the one with their address. What the word has
+		// behind them and their zero is spare too, and the address behind that can only be read whole.
+		n := args[1]
+		if n < 0 || n > 7 { stop_bad(vm, "a text of ${n} bytes, where only 0 to 7 are right", -1) }
+		p := _make(vm, VK_OBJECT, 24)
+		put(vm, p, n)
+		put(vm, p + 8, a & ((1 << (n * 8)) - 1))
+		put(vm, p + 16, p + 8)
+		if n < 7 { mem_fill(vm.shadow.map, p - BASE + 9 + n, 7 - n, VS_SPARE) }
+		mem_fill(vm.shadow.map, p - BASE + 16, 8, VS_HEAD)
+		give(th, dst, p)
 	} else if kind == VN_TEXT_ROOM {
 		i := word(vm, a + 16) - BASE + word(vm, a)
 		give(th, dst, word(vm, a + 8) + _spare(vm, i + 1))
