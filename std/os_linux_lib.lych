@@ -1,7 +1,8 @@
 // Libraries made of Lychee, for Linux: threads of the host, faults, the environment.
 //
-// Globals are at the GS base there: the FS base belongs to the C library, and room in its thread-local block is
-// scarce for a library that is loaded late. Each way in sets the GS base and puts back what was there.
+// On x86-64 globals are at the GS base there: the FS base belongs to the C library, and room in its thread-local block
+// is scarce for a library that is loaded late. Each way in sets the GS base and puts back what was there. On ARM64 it
+// is the same with x28, which a function of C keeps; compiler/load/target.lych changes the lines for that.
 
 extern "libc.so.6" "malloc" fn __c_alloc(n int) int
 extern "libc.so.6" "free" fn __c_release(p int)
@@ -43,8 +44,14 @@ fn __lib_first(s int) {
 	if list != 0 { list = __ld(list) }
 	n := 0
 	while list != 0 && __ld(list + n * 8) != 0 { n += 1 }
-	p := __os_pages((n * 8 + 64 + 4095) & -4096)
+	p := __os_pages((n * 8 + 128 + 4095) & -4096)
 	if n > 0 { __copy(p + 16, list, n * 8) }
+	// Behind that, what it says about the machine, in pairs: AT_PAGESZ and AT_HWCAP.
+	told := p + n * 8 + 24
+	__st(told, 6)
+	__st(told + 8, __c_aux(6))
+	__st(told + 16, 16)
+	__st(told + 24, __c_aux(16))
 	__st(s + 24, p)
 	act := s + 128
 	__st(act, __ld(__addr(__lib_signal)))

@@ -35,6 +35,10 @@ fn xr_new(image []byte, data_base int, code_base int, start int, ram int) XrMach
 	m := rm_new(image, ram)
 	m.x = make([]int, 16, 0xDEADBEEF)
 	m.pc = start
+	m.start = start
+	m.dog = -1
+	m.next = -1
+	m.devices = at_start(1, false)
 	if data_base >= XR_RAM {
 		for k, w in m.flash { m.ram[(data_base - XR_RAM) / 4 + k] = w }
 		m.flash = []
@@ -143,10 +147,18 @@ fn xr_store(r XrMachine, i XdInst) {
 fn _device_write(m RvMachine, addr int, v int) {
 	if (addr == 0x60004014 || addr == 0x60004018) && m.watch {
 		for p in 0..32 {
-			if v & (1 << p) != 0 { append(m.pins, "${32 + p}=${int_of(addr == 0x60004014)} at ${(m.count / 10 + m.extra) / 16000} ms") }
+			if v & (1 << p) != 0 { append(m.pins, "${32 + p}=${int_of(addr == 0x60004014)} at ${time_now(m) / 16000} ms") }
 		}
 	}
 	device_write(m, addr, v)
+	if addr == 0x6000E000 { volt_bus(m, v) }
+	if addr == 0x600C0010 {
+		set_rate(m, [5, 10, 15, 10][v & 3])
+		if v & 3 == 2 && ((m.devices[0x6D04] or VOLT) & 31 < 28 || (m.devices[0x6D06] or VOLT) & 31 < 28) {
+			append(m.news, "240 MHz without the voltage for it")
+			m.stopped = true
+		}
+	}
 }
 
 // ---- instructions ----
@@ -295,10 +307,33 @@ fn xr_system(r XrMachine, i XdInst) {
 	m.pc += i.size
 }
 
+// A program that was loaded into RAM is gone then.
+fn xr_anew(r XrMachine, why int, what str) {
+	m := r.m
+	start_anew(m, why, what)
+	r.vecbase = 0
+	r.inside = false
+	r.watch = [0, 0]
+	r.ctrl = [0, 0]
+	r.other = {}
+	if len(m.flash) == 0 {
+		append(m.news, "the program was in RAM only")
+		m.stopped = true
+	}
+}
+
 // Interrupt 23 of level 3, for the edges of pins.
 fn xr_interrupted(r XrMachine) {
 	m := r.m
 	m.next = m.count + 50
+	if m.dog >= 0 && time_now(m) >= m.dog {
+		xr_anew(r, 7, "the watchdog")
+		return
+	}
+	if m.woken != 0 {
+		xr_anew(r, 5, woken_by(m))
+		return
+	}
 	if !pins_ask(m) || r.inside || (m.devices[0x600C2040] or 0) != 23 || (r.other[228] or 0) & (1 << 23) == 0 { return }
 	r.epc3 = m.pc
 	r.inside = true

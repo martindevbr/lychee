@@ -27,8 +27,15 @@ jobs:
           LYCHEE_EXE="$PWD/out/serve" "$L" test tests/linux/clib_net.lych
           cp tests/tools/heads/library.lych out/heads.lych
           cp tests/tools/heads/library_user.lych out/user.lych
+          cp tests/tools/heads/library_guard.lych out/guard.lych
+          cp tests/tools/heads/library_ends.lych out/ends.lych
+          cp tests/tools/heads/library_lists.lych out/lists.lych
+          cp tests/tools/heads/library_lists_user.lych out/lists_user.lych
           cd out
           "$L" build --lib heads.lych
+          "$L" build --lib lists.lych
+          for p in guard ends lists_user; do "$L" build $p.lych -o $p; done
+          ./lists_user > expected_lists.txt
           "$L" build user.lych -o user
           echo 'extern "libnowhere.so.1" fn f() int
           fn main() { println(f()) }' > missing.lych
@@ -58,6 +65,7 @@ jobs:
           P
           cat > all.sh <<'S'
           cd /out
+          export LD_LIBRARY_PATH=/out
           bad=0
           (ldd --version 2>&1 || true) | head -2
           say() { if [ "$2" = 0 ]; then echo "ok   $1"; else echo "FAIL $1 (code $2)"; bad=1; fi; }
@@ -66,6 +74,10 @@ jobs:
           ./user > /tmp/got.txt 2>/tmp/err.txt; say "a library of ours" $?
           test "$(cat expected.txt)" = "$(cat /tmp/got.txt)"; say "what it says" $?
           tail -3 /tmp/err.txt
+          ./lists_user > /tmp/lists.txt; say "lists and structs" $?
+          test "$(cat expected_lists.txt)" = "$(cat /tmp/lists.txt)"; say "what they say" $?
+          test "$(./guard)" = fine; say "nothing is written below a stack" $?
+          test "$(./ends)" = fine; say "6,000 threads" $?
           ./missing; test $? = 127; say "a library that is missing" $?
           if command -v python3 > /dev/null; then python3 try.py; say "from Python" $?; fi
           exit $bad
@@ -79,7 +91,10 @@ jobs:
           for t in clib clib_net; do
             LYCHEE_EXE="$PWD/arm64/$t" "$L" test --target linux-arm64 ../tests/linux/$t.lych
           done
-          "$L" build --target linux-arm64 missing.lych -o arm64/missing
+          for p in missing user guard ends lists_user; do "$L" build --target linux-arm64 $p.lych -o arm64/$p; done
+          for p in heads lists; do "$L" build --lib --target linux-arm64 $p.lych -o arm64/lib$p.so; done
+          cp expected.txt expected_lists.txt try.py arm64/
+          LYCHEE_STD="$PWD/../std" "$L" build --target linux-arm64 ../compiler/lyc.lych -o arm64/lychee
           chmod a+x arm64/*
       - uses: actions/upload-artifact@v4
         with:
@@ -111,6 +126,7 @@ jobs:
     runs-on: ubuntu-24.04-arm
     timeout-minutes: 15
     steps:
+      - uses: actions/checkout@v4
       - uses: actions/download-artifact@v4
         with:
           name: c-libraries-arm64
@@ -120,18 +136,34 @@ jobs:
           chmod a+x out/*
           cat > out/all.sh <<'S'
           cd /out
+          export LD_LIBRARY_PATH=/out
           bad=0
           (ldd --version 2>&1 || true) | head -2
           say() { if [ "$2" = 0 ]; then echo "ok   $1"; else echo "FAIL $1 (code $2)"; bad=1; fi; }
           ./clib; say "the C library" $?
           ./clib_net; say "threads and a server" $?
+          ./user > /tmp/got.txt 2>/tmp/err.txt; say "a library of ours" $?
+          test "$(cat expected.txt)" = "$(cat /tmp/got.txt)"; say "what it says" $? || diff expected.txt /tmp/got.txt
+          tail -3 /tmp/err.txt
+          ./lists_user > /tmp/lists.txt; say "lists and structs" $?
+          test "$(cat expected_lists.txt)" = "$(cat /tmp/lists.txt)"; say "what they say" $?
+          test "$(./guard)" = fine; say "nothing is written below a stack" $?
+          test "$(./ends)" = fine; say "6,000 threads" $?
+          if command -v python3 > /dev/null; then python3 try.py; say "from Python" $?; fi
           ./missing; test $? = 127; say "a library that is missing" $?
           exit $bad
           S
           bad=0
-          for image in alpine:3.20 debian:10 debian:12 debian:13 ubuntu:24.04; do
+          for image in alpine:3.20 debian:10 debian:12 debian:13 ubuntu:24.04 python:3.12-alpine python:3.12-bookworm; do
             echo "::group::$image"
             timeout 200 docker run --rm --init -v "$PWD/out:/out:ro" $image sh /out/all.sh || { echo "::error::failed: $image"; bad=1; }
             echo "::endgroup::"
           done
+          exit $bad
+      - name: The tests of libraries, with the compiler for ARM64
+        if: ${{ !cancelled() }}
+        run: |
+          export LYCHEE_STD="$PWD/std"
+          bad=0
+          for t in library library_lists; do out/lychee run tests/tools/$t.lych "$PWD/out/lychee" || bad=1; done
           exit $bad

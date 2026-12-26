@@ -286,9 +286,9 @@ fn setting(name str, usual int) int {
 // ---- the program ----
 
 // What the chip needs before the program runs: its watchdogs would restart it.
-fn board() [][]int {
+fn board(p back.Prog) [][]int {
 	unlock := 0x50D83AA1
-	return [
+	out := [
 		// the watchdog of the clock that runs in sleep, and the one that watches it
 		[0x600080A8, unlock],
 		[0x60008090, 0],
@@ -296,14 +296,23 @@ fn board() [][]int {
 		[0x600080B0, 0x8F1D312A],
 		[0x600080AC, 0, 1 << 31],
 		[0x600080B0, 0],
-		// the watchdogs of the two groups of timers
+		// the watchdogs of the two groups of timers; bit 22 takes over what is written there
 		[0x6001F064, unlock],
-		[0x6001F048, 0],
+		[0x6001F048, 1 << 22],
 		[0x6001F064, 0],
 		[0x60020064, unlock],
-		[0x60020048, 0],
+		[0x60020048, 1 << 22],
 		[0x60020064, 0],
 	]
+	// The pin that woke the chip is held no more.
+	if used(p, "__wake_pin") { append(out, [0x600080D0, 0]) }
+	return out
+}
+
+// Whether the program can come to a function, which may have been built into another.
+fn used(p back.Prog, name str) bool {
+	i := p.cx.index[name] or return false
+	return p.cx.live[i]
 }
 
 fn functions(p back.Prog, h Host, out []Code, at []int, listing []str, want bool) {
@@ -384,7 +393,7 @@ fn generate(p back.Prog, args []str, want bool) Image {
 	functions(p, h, codes, at, img.listing, want)
 	// The code of the machine: the start first.
 	first := len(codes)
-	append(codes, ru_emit(h, "__start", ru_start(board(), cx.index["__entry"], types_at >= 0)))
+	append(codes, ru_emit(h, "__start", ru_start(board(p), cx.index["__entry"], types_at >= 0)))
 	fault := ru_emit(h, "__exception", exception(cx.index["__chip_exception"], p.calm))
 	if kept(p, "__irq_on") { fault = with_edges(fault, ru_emit(h, "", edges())) }
 	append(codes, fault)
