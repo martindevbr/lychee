@@ -32,20 +32,29 @@ fn act_in_place(c Ck, e tree.TE, pos int) tree.TE {
 // `if true { i := f(x); m[i] = m[i] + v }`.
 fn assign_once(c Ck, target U, op str, value U, pos int) tree.TS {
 	lets := make([]US, 0)
-	keep := (u U, name str) => {
-		if !has_call(u) { return u }
+	keep := (u U, name str, always bool) => {
+		if !always && !has_call(u) { return u }
 		append(lets, US{k: UsLet(name, none, u), pos: pos})
 		return U{k: UIdent(name), pos: u.pos}
 	}
 	at := target.k
 	match target.k {
-		UIndex(o, i) { at = UIndex(keep(o, "#of"), keep(i, "#at")) }
-		UField(o, n) { at = UField(keep(o, "#of"), n) }
+		// The index may put another list or map where this one is: like `=`, the change goes to the one that was there.
+		// A variable stays what it is, for a call cannot assign to it.
+		UIndex(o, i) { at = UIndex(keep(o, "#of", has_call(i) && !_is_variable(o)), keep(i, "#at", false)) }
+		UField(o, n) { at = UField(keep(o, "#of", false), n) }
 		else { }
 	}
 	place := U{k: at, pos: target.pos}
 	append(lets, US{k: UsAssign(place, U{k: UBinary(op, place, value), pos: pos}), pos: pos})
 	return ck_stmt(c, US{k: UsIf(U{k: UBool(true), pos: pos}, lets, []), pos: pos})
+}
+
+fn _is_variable(u U) bool {
+	match u.k {
+		UIdent(_) { return true }
+		else { return false }
+	}
 }
 
 // An element or a field: what assign_once can take the calls out of. Anything else is refused below.

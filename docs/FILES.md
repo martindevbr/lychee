@@ -64,7 +64,7 @@ One line per file, from the first comment of each. [ARCHITECTURE.md](ARCHITECTUR
 | check/apart_facts | 90 | Whether the lists of apart_says.lych tell the truth about the library: what they say of a function is worked out here from its body, down to the raw memory |
 | check/apart_flow | 90 | Where the values of a function come from, for apart.lych |
 | check/apart_says | 90 | What apart.lych knows of the library by name, and how it says why a loop cannot run on several threads |
-| check/assign | 220 | Checks assignments and the forms that change a value in place |
+| check/assign | 230 | Checks assignments and the forms that change a value in place |
 | check/beside | 250 | Which sites may answer several requests at the same time: `web_serve` of std/web |
 | check/call | 520 | Checks calls: the builtins, methods of other languages, and plain functions |
 | check/callbacks | 60 | Functions of a program that the system calls: what may be given to an `extern` function |
