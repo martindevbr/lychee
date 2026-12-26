@@ -3,7 +3,7 @@
 // The first position from i up to n (not included) where the byte at p is a quote, a backslash or,
 // with controls, below 32; n when there is none. In the word of a byte that is found, the bits
 // above the lowest one may be wrong, so only that one counts.
-fn __json_plain(p int, i int, n int, controls bool) int {
+fn __json_plain(p, i, n int, controls bool) int {
 	ones := 72340172838076673
 	low := 0
 	if controls { low = 32 * ones }
@@ -26,7 +26,7 @@ fn __json_plain(p int, i int, n int, controls bool) int {
 }
 
 // Appends the bytes of s from a to before b.
-fn __json_part(out []byte, s str, a int, b int) {
+fn __json_part(out []byte, s str, a, b int) {
 	if a < 0 || b < a || b > len(s) { __trap("bytes outside of the text", "std/json") }
 	o := __addr(out)
 	n := __ld(o)
@@ -45,7 +45,7 @@ fn __json_run(s str, i int) int {
 
 // Whether the n bytes at a and at b are the same. Eight bytes may be read at b, and at a when
 // `room` is 8 or more, the bytes that there are from a on.
-fn __json_same(a int, b int, n int, room int) bool {
+fn __json_same(a, b, n, room int) bool {
 	i := 0
 	if __words_anywhere() {
 		while i + 8 <= n {
@@ -100,7 +100,7 @@ fn __json_field(r JsonReader, names str, last int) !int {
 }
 
 // The same for any text that JSON allows.
-fn __json_field_any(r JsonReader, b int, at int, first bool) !int {
+fn __json_field_any(r JsonReader, b, at int, first bool) !int {
 	if first {
 		if __json_empty(r, '}') { return -2 << 32 }
 	} else if !__json_next(r, '}')? {
@@ -310,7 +310,7 @@ fn __json_quote(buf []byte, s str) []byte {
 }
 
 // Room for n more bytes in the list at o.
-fn __json_room(o int, n int) {
+fn __json_room(o, n int) {
 	n += __ld(o)
 	if n > __ld(o + 8) { __grow(o, 1, n * 2) }
 }
@@ -368,7 +368,7 @@ fn __json_put_int(buf []byte, v int) {
 }
 
 // Appends m / 10^d, for m > 0 and d from 1 to 31.
-fn __json_put_decimal(buf []byte, m int, d int) {
+fn __json_put_decimal(buf []byte, m, d int) {
 	o := __addr(buf)
 	n := __ld(o)
 	if n + 52 > __ld(o + 8) { __grow(o, 1, (n + 52) * 2) }
@@ -402,7 +402,7 @@ fn __json_width(x int) int {
 }
 
 // Writes the digits of x <= 0 so that they end before the address `end`.
-fn __json_digits(end int, x int) {
+fn __json_digits(end, x int) {
 	while x <= -10 {
 		y := x / 10
 		end -= 1

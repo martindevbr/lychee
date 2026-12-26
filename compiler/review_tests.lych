@@ -14,6 +14,7 @@ fn price(n int) int {
 	}
 	return n
 }
+fn both(a str, b str) int { return len(a + b) }
 fn stock(name str) !int { return parse_int(read_file(name)?)? }
 fn _twice(n int) int { return n * 2 }
 fn old(n int) int { return _twice(n) }
@@ -39,7 +40,7 @@ fn _shop(dir str) ! {
 	_git(dir, ["commit", "-q", "-m", "one"])?
 }
 
-fn _review(dir str, run str) !commands.Review {
+fn _review(dir, run str) !commands.Review {
 	o := commands.Args{linux: os_name() != "windows", arm: load.on_arm(), mac: load.on_mac()}
 	work := make_temp_dir()?
 	defer { delete_tree(work) catch e { } }
@@ -57,6 +58,7 @@ test "what a change needs a look at" {
 
 	lib := replace(replace(_LIB, "n * 9 / 10", "n * 8 / 10"), "{ name str }", "{ name str  count int }")
 	lib = replace(replace(lib, "fn _twice(n int) int { return n * 2 }", "// Twice.\nfn _twice(n int) int { return n + n }"), "fn old(n int) int {", "fn old(n int) !int {")
+	lib = replace(lib, "a str, b str", "a, b str")
 	write_file("${dir}/lib.lych", lib + "fn half(n int) int { return n / 2 }\n")?
 	write_file("${dir}/lib_tests.lych", replace(replace(_TESTS, "assert old(2) == 4", "assert old(2)? == 4"), "test \"to go\" { assert true }\n", "") + "test \"no\\nhalf\" { fail \"red\\x1b[31m\" }\n")?
 	write_file("${dir}/main.lych", "import \"lib\"\nfn main() ! { println(price(200), stock(args()[0])?, old(1)?) }\n")?
@@ -67,7 +69,7 @@ test "what a change needs a look at" {
 	assert _bare(r.altered_tests) == ["altered  \"twice\"", "removed  \"to go\""]
 	assert r.ran == ["lib_tests.lych: 2 passed, 1 failed"]
 	assert len(r.failed) == 1 && contains(r.failed[0], "red?[31m")
-	assert r.untested == ["lib.lych  price 5", "lib.lych  half 13: no test calls it", "main.lych  main 2: no test that ran has this file"]
+	assert r.untested == ["lib.lych  price 5", "lib.lych  both 9: no test calls it", "lib.lych  half 14: no test calls it", "main.lych  main 2: no test that ran has this file"]
 	assert contains(r.tested_by, "_twice: 1 test: \"twice\"")
 	assert r.not_looked_at == ["notes.txt"]
 	assert !contains(commands.review_text(r), "\x1b")

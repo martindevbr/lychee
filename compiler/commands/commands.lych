@@ -209,6 +209,10 @@ fn compile(path str, job LycJob) ?[]byte {
 			p := arm64.prepare(cx, funcs)
 			proved.fill(p, false)
 			g := arm64.generate(p, false)
+			if h := job.last {
+				append(h.made, p)
+				append(h.code, g)
+			}
 			step(clock, "opt, alloc and emit")
 			if job.mode & load.MAC != 0 {
 				made := arm64.mo_file(g.out)
@@ -250,7 +254,7 @@ fn dump(path str, mode int) bool {
 
 // Prints a form of a program: "ir" the lowered one, "opt" the optimized one, "homes" that and
 // the homes of its registers, "code" that and the machine code. False when it has errors.
-fn form(what str, path str, mode int) bool {
+fn form(what, path str, mode int) bool {
 	clock := lyc_clock()
 	if cx := front(path, LycJob{mode: mode}, clock) {
 		funcs := lower.program(cx)
@@ -507,10 +511,6 @@ fn interpret(path str, job LycJob, args []str) int {
 		return interp.vm_run(cx, lower.program(cx), args, again)
 	}
 	return 1
-}
-
-fn shell_quote(s str) str {
-	return "'${replace(s, "'", "'\\''")}'"
 }
 
 // The exit code of the command.

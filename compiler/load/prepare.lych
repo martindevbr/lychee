@@ -174,7 +174,8 @@ fn _checked(mode int, std_dir str) Bodies {
 	// Programs for ARM64 take the bodies for Linux (pp_target). There these functions have other parameters.
 	other := map(filter(names(_ARM), n => ends_with(n, "*")), n => "__${n[..len(n) - 1]}")
 	for n in notes.done {
-		if any(n.reaches, f => contains(other, f)) { continue }
+		// Which one a function calls, __db_x or __db_x__exact, depends on whether the program has std/decimal.
+		if any(n.reaches, f => contains(other, f) || ends_with(f, "__exact")) { continue }
 		f := r.prog.funcs[n.func]
 		b.noted["std/${b.files[f.file]}:${tree.pos_line(f.pos)}"] = n
 	}
@@ -372,6 +373,8 @@ fn _written_number(w check.Writer, t syntax.Type, written map[str]int) int {
 			for a in args { append(parts, _written_number(w, a, written)) }
 		}
 		TyVoid { }
+		// Only in an `extern struct`, and no function of the library takes one.
+		TyArray(_, _) { assert false }
 	}
 	out := w.out
 	w.out = []

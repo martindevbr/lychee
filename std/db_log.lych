@@ -184,7 +184,7 @@ fn __db_commit_whole(db Db) ! {
 
 // Takes what is behind `size` out of the log: the record of a transaction that failed must not be
 // there after a crash. A record without its head is none.
-fn __db_cut_log(wal int, size int) bool {
+fn __db_cut_log(wal, size int) bool {
 	if __os_truncate(wal, size) { return true }
 	zeros := make([]byte, 32)
 	return __os_pwrite(wal, __buf(__addr(zeros)), 32, size)
@@ -264,7 +264,7 @@ fn __db_main_epoch(db Db) int {
 // sure: only writes them again where they are, and syncs that. A program that was killed may have left them only in
 // the cache of the system, and after a sync that failed they stay there for good. If the power goes while such a
 // record is being copied into the main file, neither of the two is whole.
-fn __db_replay(db Db, old bool, sure bool) !bool {
+fn __db_replay(db Db, old, sure bool) !bool {
 	size := __os_size(db.wal)
 	buf := make([]byte, 255 * 4104)
 	b := __buf(__addr(buf))

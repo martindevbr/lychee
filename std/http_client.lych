@@ -86,7 +86,7 @@ fn http_get(url str) !Response {
 }
 
 // POST a body with the given content type.
-fn http_post(url str, ctype str, body str) !Response {
+fn http_post(url, ctype, body str) !Response {
 	h := make(map[str]str)
 	h["content-type"] = ctype
 	return __hc_fetch("POST", url, h, body)
@@ -94,7 +94,7 @@ fn http_post(url str, ctype str, body str) !Response {
 
 // Any method, with extra request headers. Redirects are followed, up to 10; to another host, port
 // or scheme without the headers that may hold a secret, which are all but the usual harmless ones.
-fn http_fetch(method str, url str, headers map[str]str, body str) !Response {
+fn http_fetch(method, url str, headers map[str]str, body str) !Response {
 	return __hc_fetch(upper(method), url, headers, body)
 }
 
@@ -356,7 +356,7 @@ fn __hc_body_chunked(c HttpConn, host str) !str {
 	return __as_str(body)
 }
 
-fn __hc_chunk_size(line str, host str) !int {
+fn __hc_chunk_size(line, host str) !int {
 	semi := find(line, ";")
 	if semi >= 0 { line = line[..semi] }
 	size := 0
@@ -389,7 +389,7 @@ fn __hc_hex(c int) int {
 }
 
 // Reads one response.
-fn __hc_response(c HttpConn, method str, host str) !Response {
+fn __hc_response(c HttpConn, method, host str) !Response {
 	res := __hc_head(c, method, host)?
 	res.body = __hc_body(c, host)?
 	return res
@@ -397,7 +397,7 @@ fn __hc_response(c HttpConn, method str, host str) !Response {
 
 // Reads the status and the headers of a response, and finds out how its body ends. When the
 // connection cannot be used again, the headers of the result say "connection: close".
-fn __hc_head(c HttpConn, method str, host str) !Response {
+fn __hc_head(c HttpConn, method, host str) !Response {
 	headers := make(map[str]str)
 	status := 0
 	ver := ""
@@ -535,7 +535,7 @@ fn __hc_once(method str, t HttpTarget, headers map[str]str, body str) !Response 
 	return __hc_whole(__hc_start(method, t, headers, body)?, headers, t.host)
 }
 
-fn __hc_fetch(method str, url str, headers map[str]str, body str) !Response {
+fn __hc_fetch(method, url str, headers map[str]str, body str) !Response {
 	hs := make(map[str]str)
 	for k, v in headers { hs[lower(k)] = v }
 	c := __hc_follow(method, url, hs, body)?
@@ -548,7 +548,7 @@ const __HTTP_HARMLESS = " accept accept-charset accept-encoding accept-language 
 
 // A request and the answer to it after redirects, of which only the headers are read. hs, the
 // headers with names in lower case, loses what may not go to another server.
-fn __hc_follow(method str, url str, hs map[str]str, body str) !HttpConn {
+fn __hc_follow(method, url str, hs map[str]str, body str) !HttpConn {
 	__hc_check(method, hs)?
 	t := __hc_parse(url)?
 	hops := 0

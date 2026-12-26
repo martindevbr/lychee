@@ -15,7 +15,7 @@ struct Built {
 	file str
 }
 
-fn build(lychee str, dir str, target str, vars map[str]str) !Built {
+fn build(lychee, dir, target str, vars map[str]str) !Built {
 	out := dir + "/program"
 	if file_exists(out) { delete_file(out)? }
 	r := run_within(120, [lychee, "build", "--target", target, dir + "/program.lych", "-o", out], RunOptions{env: vars})?
@@ -24,7 +24,7 @@ fn build(lychee str, dir str, target str, vars map[str]str) !Built {
 	return b
 }
 
-fn program(name str, src str) str {
+fn program(name, src str) str {
 	uses := []
 	for l in lines(src) {
 		if !starts_with(l, "fn ") || starts_with(l, "fn _") { continue }

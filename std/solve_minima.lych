@@ -3,7 +3,7 @@
 // The x between a and b where f is lowest: exact when f only goes down and then up in
 // between, otherwise some low point. x has about 8 good digits, as many as the values of f
 // can tell. Brent's method.
-fn minimize_scalar(f fn(float) float, a float, b float) !float {
+fn minimize_scalar(f fn(float) float, a, b float) !float {
 	if __sv_bad(a) || __sv_bad(b) || a > b { fail "minimize_scalar: the range is ${a} to ${b}; it must be finite and go up" }
 	golden := 0.3819660112501051
 	x := a + golden * (b - a)
@@ -78,14 +78,14 @@ fn minimize_scalar(f fn(float) float, a float, b float) !float {
 
 // The variables of minimize are the ones of f divided by their sizes at the start, so that
 // one of a million and one of a millionth count the same.
-fn __sv_times(u []float, s []float) []float {
+fn __sv_times(u, s []float) []float {
 	out := make([]float, len(u))
 	for i, v in u { out[i] = v * s[i] }
 	return out
 }
 
 // The derivatives of f, from its values on both sides of u.
-fn __sv_grad(f fn([]float) float, u []float, s []float) []float {
+fn __sv_grad(f fn([]float) float, u, s []float) []float {
 	g := make([]float, len(u))
 	for i in 0..len(u) {
 		p := u[..]
@@ -118,7 +118,7 @@ fn minimize_grad(f fn([]float) float, x0 []float, df fn([]float) []float) ![]flo
 }
 
 // Fails when the derivatives g are not those that the values of f show, near x.
-fn __sv_same_slopes(who str, g []float, h []float, x []float) ! {
+fn __sv_same_slopes(who str, g, h, x []float) ! {
 	size := norm(h)
 	for i, v in g {
 		if !(abs(v - h[i]) <= 1e-3 * (abs(h[i]) + 1e-3 * size) + 1e-7) && !__sv_bad(h[i]) { fail "${who} ${v} as derivative ${i} at ${x}, and the values of f show ${h[i]}; check its formula" }

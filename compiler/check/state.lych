@@ -9,6 +9,8 @@ struct PFunc {
 	name str
 	tparams []str
 	params []str
+	// of an extern function, for each parameter: the type of C of an `out`, "struct", or ""
+	outs []str
 	ptys []syntax.Type
 	ret syntax.Type
 	fallible bool
@@ -32,6 +34,9 @@ struct PStruct {
 	tparams []str
 	fields []str
 	ftys []syntax.Type
+	// an `extern struct`, and its types as C has them
+	is_c bool
+	c_tys []syntax.Type
 	file int
 	pos int
 }
@@ -292,12 +297,20 @@ struct Ck {
 	turns []Turns
 	// the assignments `xs = filter(xs, f)` that were met (sift.lych)
 	sifts []Sift
+	// whether the function has a list made by split (cuts.lych)
+	splits bool
 	// in an `assert`: a slice that is compared stays a text (slices.lych)
 	whole bool
 	// the parse of every file, shared with the program; generated code adds files
 	parses []syntax.Parsed
 	// types already found convertible to JSON
 	json_ok map[str]bool
+	// extern structs, and the extern functions that a wrapper calls (foreign.lych)
+	c_structs map[str]CStruct
+	c_fns map[str]CFn
+	// extern structs that have an error, which was reported
+	c_bad map[str]bool
+	c_names []str
 	// for `bind` of numbers (ui.lych): the places `Struct.field` that are bound and the function that notes a change of
 	// them, and all assignments to numbers in fields
 	bound map[str]str
@@ -352,7 +365,7 @@ fn intrinsics() []str {
 	return ["__ld", "__st", "__ldb", "__stb", "__copy", "__addr", "__id", "__as_str", "__as_bytes", "__as_float", "__float_bits", "__take_str", "__take_bytes", "__inc", "__dec", "__tid", "__settid", "__fill", "__call2", "__callf", "__syscall", "__wide", "__ints", "__rotl32", "__wadd", "__wsub", "__wmul"]
 }
 
-fn error(c Ck, pos int, code str, msg str, fix str) {
+fn error(c Ck, pos int, code, msg, fix str) {
 	if len(c.diags) >= 20 { return }
 	// Internal names of clashing definitions are shown as written.
 	msg = shown(msg)

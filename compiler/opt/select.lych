@@ -65,7 +65,7 @@ fn op_select(f ir.Func, floats bool) bool {
 
 // The same for floats, in a block that ends with `t = x < y; if t`: where both ways lead, with
 // the operations to put in made, or -1. A comparison with <= gives the other one of two zeros.
-fn op_floats(f ir.Func, blk ir.Block, yes ?ir.Block, no ?ir.Block, made []ir.Inst) int {
+fn op_floats(f ir.Func, blk ir.Block, yes, no ?ir.Block, made []ir.Inst) int {
 	n := len(blk.insts)
 	br := blk.insts[n - 1]
 	if n < 2 || br.sub > ir.CC_NE || br.b != 0 { return -1 }
@@ -123,7 +123,7 @@ fn op_floats(f ir.Func, blk ir.Block, yes ?ir.Block, no ?ir.Block, made []ir.Ins
 // `if x < y { d = v + 1 } else { d = v }` for floats x and y, as in floor: d = v + t, where t is 0
 // or 1. Which way it goes is seldom a habit of the numbers. Without the else, d is v; that is left
 // alone outside loops, like the count of one.
-fn steps(f ir.Func, blk ir.Block, yes ?ir.Block, no ?ir.Block, made []ir.Inst) int {
+fn steps(f ir.Func, blk ir.Block, yes, no ?ir.Block, made []ir.Inst) int {
 	n := len(blk.insts)
 	br := blk.insts[n - 1]
 	if n < 2 || br.sub > ir.CC_NE || br.b != 0 { return -1 }
@@ -189,7 +189,7 @@ fn source(blk ir.Block, v int) int {
 
 // Block t when only the test at the end of block b leads to it and it has one instruction
 // and a jump.
-fn arm(f ir.Func, t int, b int, npred []int) ?ir.Block {
+fn arm(f ir.Func, t, b int, npred []int) ?ir.Block {
 	blk := f.blocks[t]
 	if npred[t] != 1 || t == b || len(blk.insts) != 2 || op_last(blk).op != ir.IR_JMP { return none }
 	return blk
@@ -211,7 +211,7 @@ fn picks(cc int, a bool) int {
 
 // What does the same as the test br and instruction i, which runs only when it goes one way;
 // cc is the condition of that way, and yes tells that it is the first one.
-fn one(f ir.Func, br ir.Inst, i ir.Inst, cc int, yes bool, depth int, made []ir.Inst) bool {
+fn one(f ir.Func, br, i ir.Inst, cc int, yes bool, depth int, made []ir.Inst) bool {
 	if i.op == ir.IR_MOV {
 		// if x < d { d = x }
 		d := ir.reg(i.d)

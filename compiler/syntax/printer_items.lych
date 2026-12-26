@@ -3,7 +3,8 @@
 fn item_text(pr Pr, k Ik, flat bool) {
 	match k {
 		ItFn(f) { func_text(pr, f) }
-		ItStruct(name, tps, fields, tail) {
+		ItStruct(name, tps, fields, tail, c) {
+			if c { w(pr, "extern ") }
 			w(pr, "struct ${name}${tparams_text(tps)} ")
 			if flat { flat_members(pr, fields, true) } else { members(pr, fields, tail, true) }
 		}
@@ -29,7 +30,7 @@ fn item_text(pr Pr, k Ik, flat bool) {
 
 fn func_text(pr Pr, f Func) {
 	if f.is_extern {
-		w(pr, "extern \"${f.dll}\" ")
+		if f.group == none { w(pr, "extern \"${f.dll}\" ") }
 		if f.sym != "" { w(pr, "\"${f.sym}\" ") }
 	}
 	w(pr, "fn ${f.name}${tparams_text(f.tparams)}(")
@@ -52,7 +53,9 @@ fn func_text(pr Pr, f Func) {
 // `a int`, or `a` alone when the type stands behind the next name.
 fn param_text(p Param) str {
 	if p.shared { return p.name }
-	return "${p.name} ${type_text(p.ty)}"
+	s := "${p.name} ${type_text(p.ty)}"
+	if p.out { return "out " + s }
+	return s
 }
 
 // Type parameters: `[T, U]`, or nothing.
@@ -119,6 +122,7 @@ fn type_text(t Type) str {
 			return "fn(${join(ts, ", ")})${result_text(r, fallible)}"
 		}
 		TyVoid { return "" }
+		TyArray(n, e) { return "[${n}]${type_text(e)}" }
 		TyGen(n, args) {
 			ts := map(args, a => type_text(a))
 			return "${n}[${join(ts, ", ")}]"
@@ -131,4 +135,27 @@ fn result_text(r Type, fallible bool) str {
 	if fallible { return " !${type_text(r)}" }
 	if r == TyVoid { return "" }
 	return " ${type_text(r)}"
+}
+
+// ---- `extern "x.dll" { ... }` ----
+
+fn _group(k Ik) ?Group {
+	match k {
+		ItFn(f) { return f.group }
+		else { return none }
+	}
+}
+
+fn _group_start(pr Pr, g Group) {
+	px_lead(pr, g.lead)
+	w(pr, "extern \"${g.dll}\" {")
+	trail(pr, g.trail)
+	push(pr.buf, "\n")
+	pr.ind += 1
+}
+
+fn _group_end(pr Pr, g Group) {
+	px_lead(pr, g.tail)
+	pr.ind -= 1
+	push(pr.buf, "}\n")
 }

@@ -1,0 +1,75 @@
+// What std/proc does in another way than on Linux: signals by their numbers, what is left in the session of a program that
+// has ended, the first terminal of a program without one, and a terminal that nobody reads. Runs on Linux too. It prints
+// what it found, for the log.
+import "std/fs"
+import "std/proc"
+
+test "a program without a terminal, first of its session, opens one for another" {
+	if len(args()) > 0 {
+		c := pty_open(["sh", "-c", "(echo x > /dev/tty) 2>/dev/null && echo has || echo has-not"], 80, 24, RunOptions{})?
+		out := ""
+		for s in c.out { out += s }
+		println("its terminal:", replace(replace(trim(out), "\r", ""), "\n", " "))
+		flush()
+		sleep(60000)
+		exit(0)
+	}
+	dir := make_temp_dir()?
+	q := proc_start([exe_path(), "free"], RunOptions{detached: true, output: "${dir}/three"})?
+	sleep(2500)
+	said := trim(read_file("${dir}/three")?)
+	runs := proc_wait(q, 0) == none
+	println("3", said, "| still runs:", runs)
+	proc_stop(q, 0)
+	delete_tree(dir)?
+	assert said == "its terminal: x has" && runs
+}
+
+test "closing the window wakes a stopped program and does not stop it" {
+	dir := make_temp_dir()?
+	c := pty_open(["sh", "-c", "trap '' HUP; trap 'echo cont >> ${dir}/one' CONT; trap 'echo tstp >> ${dir}/one' TSTP; echo up; while :; do sleep 0.1; done"], 80, 24, RunOptions{})?
+	recv(c.out, 5000)?
+	close(c.input)
+	sleep(1000)
+	came := trim(read_file("${dir}/one") or "nothing")
+	println("1 after SIGHUP came:", came)
+	proc_stop(c.proc, 0)
+	delete_tree(dir)?
+	assert came == "cont"
+}
+
+test "a program of the system that was left in the session of one that has ended" {
+	dir := make_temp_dir()?
+	for how in [RunOptions{leaves: true}, RunOptions{detached: true}] {
+		p := proc_start(["sh", "-c", "/bin/sleep 60 & echo $! > ${dir}/two"], how)?
+		proc_wait(p, 5000)
+		left := parse_int(trim(read_file("${dir}/two")?))?
+		was := proc_born(left)
+		t := time_ms()
+		proc_stop(p, 0)
+		took := time_ms() - t
+		after := proc_born(left) == was && was != 0
+		println("2 alive before", was != 0, "proc_stop took ms", took, "alive after", after)
+		assert was != 0 && !after && took < 3000
+	}
+	delete_tree(dir)?
+}
+
+test "a terminal full of output that nobody reads" {
+	d := pty_open(["sh", "-c", "yes"], 80, 24, RunOptions{})?
+	sleep(1500)
+	t := time_ms()
+	proc_stop(d.proc, 0)
+	took := time_ms() - t
+	after := proc_born(d.proc.id) == d.proc.born
+	println("4 proc_stop took ms", took, "alive after", after, "code", proc_wait(d.proc, 0) or -99)
+	// Only for the log: how long the system itself holds one that is ended from outside.
+	e := pty_open(["yes"], 80, 24, RunOptions{})?
+	sleep(1500)
+	t = time_ms()
+	run(["kill", "-KILL", str(e.proc.id)])?
+	over := proc_wait(e.proc, 4000) != none
+	println("4 ended from outside: over", over, "after ms", time_ms() - t)
+	proc_stop(e.proc, 0)
+	assert !after && took < 3000
+}

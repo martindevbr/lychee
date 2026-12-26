@@ -100,7 +100,7 @@ struct Tree {
 	right ?Tree
 }
 
-fn tree(n int, deep int) Tree {
+fn tree(n, deep int) Tree {
 	if deep == 0 { return Tree{n: n} }
 	return Tree{n: n, left: tree(n * 2, deep - 1), right: tree(n * 2 + 1, deep - 1)}
 }
@@ -118,7 +118,7 @@ fn show_plain(of ?Tree) str {
 	return join(["(${t.n}", show_plain(t.left), show_plain(t.right), ")"], "")
 }
 
-fn twice(out str, s str) str {
+fn twice(out, s str) str {
 	if s == "" { return out }
 	return out + s + s
 }
@@ -166,7 +166,7 @@ test "an error in a part leaves the text as it was" {
 	assert live_objects() == before
 }
 
-fn gather(c chan str, back chan str) {
+fn gather(c, back chan str) {
 	out := ""
 	for s in c { out += s }
 	send(back, out)

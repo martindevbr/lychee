@@ -72,7 +72,7 @@ fn _index(names []str, name str) int {
 
 // Calls function f in the current thread: a native answers at once, any other function gets a
 // new frame. dst and err are registers of the caller, or -1.
-fn call(vm Vm, f int, args []int, dst int, err int, guard int) {
+fn call(vm Vm, f int, args []int, dst, err, guard int) {
 	th := vm_me(vm)
 	kind := vm.natives[f]
 	if kind >= VN_NEW {
@@ -106,7 +106,7 @@ fn call(vm Vm, f int, args []int, dst int, err int, guard int) {
 	_frame(vm, th, f, args, dst, err, guard)
 }
 
-fn _frame(vm Vm, th Thread, f int, args []int, dst int, err int, guard int) {
+fn _frame(vm Vm, th Thread, f int, args []int, dst, err, guard int) {
 	if vm.starts[f] < 0 { decode(vm, f) }
 	code := vm.code
 	start := vm.starts[f]
@@ -129,7 +129,7 @@ fn _frame(vm Vm, th Thread, f int, args []int, dst int, err int, guard int) {
 
 // The current function returns the values in registers v and e, or -1 for none: the cases that
 // the main loop leaves out, the end of a thread and of what `__guard` started.
-fn vm_return(vm Vm, v int, e int) {
+fn vm_return(vm Vm, v, e int) {
 	th := vm_me(vm)
 	base := top(th, VF_BASE)
 	guard := top(th, VF_GUARD)
@@ -164,7 +164,7 @@ fn end_thread(vm Vm) {
 }
 
 // Wakes at most n threads that sleep on a word; how many.
-fn wake(vm Vm, a int, n int) int {
+fn wake(vm Vm, a, n int) int {
 	k := 0
 	for t in vm.alive {
 		if k < n && t.wait == a {
@@ -176,7 +176,7 @@ fn wake(vm Vm, a int, n int) int {
 	return k
 }
 
-fn _native(vm Vm, th Thread, kind int, args []int, dst int, err int) {
+fn _native(vm Vm, th Thread, kind int, args []int, dst, err int) {
 	a := 0
 	b := 0
 	c := 0
@@ -241,7 +241,7 @@ fn _native(vm Vm, th Thread, kind int, args []int, dst int, err int) {
 }
 
 // __pause, and the probes of questions: replay_wants(k) and replay_found(k, text).
-fn _repeats(vm Vm, r Repeat, kind int, a int, b int, dst int) {
+fn _repeats(vm Vm, r Repeat, kind, a, b, dst int) {
 	if kind == VN_PAUSE {
 		repeat_pause(vm, r)
 		return
@@ -291,7 +291,7 @@ fn vm_count(vm Vm, p int, drop bool) {
 }
 
 // Copies `c` bytes to a from b, or fills `b` bytes at a with c.
-fn vm_block(vm Vm, copy bool, a int, b int, c int) {
+fn vm_block(vm Vm, copy bool, a, b, c int) {
 	n := b
 	if copy { n = c }
 	if n <= 0 { return }
@@ -310,7 +310,7 @@ fn vm_block(vm Vm, copy bool, a int, b int, c int) {
 
 // Stops the current thread with a runtime error, `__trap(message, place)`, given by the numbers
 // of their static texts.
-fn trap(vm Vm, msg int, place int) {
+fn trap(vm Vm, msg, place int) {
 	at := vm.cx.statics.place_pos[ir.place(place)] or 0
 	set_top(vm_me(vm), VF_AT, at | (ir.ir_copy(place) << 32))
 	call(vm, vm.trap, [vm.statics[msg], vm.statics[ir.place(place)]], -1, -1, 0)

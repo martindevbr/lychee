@@ -36,7 +36,7 @@ fn ck_or(c Ck, u U, expect int) tree.TE {
 			}
 			return or_one(c, e, d, pos)
 		}
-		if i > 0 && (is_lookup(e) || is_fallible_call(c, e)) && is_call(d) {
+		if i > 0 && (is_lookup(e) || is_fallible_call(c, e) || is_dyn(c, e.ty)) && is_call(d) {
 			// Where the second one can fail too, only the ones after it can handle that.
 			c.fok = true
 			if by_place(c, d) { c.expect = e.ty }
@@ -118,17 +118,20 @@ fn or_leave(c Ck, e tree.TE, st US, pos int) tree.TE {
 		}
 		else { }
 	}
-	if tree.tt_is_opt(c.tt, t) {
-		of := c.tt.a[t]
-		held := ck_held(c, of)
-		value := te_at(tree.TeOr(e, leave, false), held, pos)
-		if held != of { return te_at(tree.TeField(value, "v", 0), of, pos) }
-		return value
-	}
+	if tree.tt_is_opt(c.tt, t) { return or_value(c, e, leave) }
 	fix := "this value is always there: leave the `or` out"
 	if t == tree.TY_BOOL { fix = "test the condition with `if`" }
 	if t != tree.TY_ERR { error(c, pos, "E020", "`or` before a statement needs an optional, a map lookup or a fallible call on its left, got ${show(c, t)}", fix) }
 	return ck_bad(pos)
+}
+
+// The value in the optional e, or `leave`, which leaves this place.
+fn or_value(c Ck, e, leave tree.TE) tree.TE {
+	of := c.tt.a[e.ty]
+	held := ck_held(c, of)
+	value := te_at(tree.TeOr(e, leave, false), held, leave.pos)
+	if held != of { return te_at(tree.TeField(value, "v", 0), of, leave.pos) }
+	return value
 }
 
 // True for a comparison, and for `&&` and `||`.
@@ -142,7 +145,19 @@ fn is_condition(u U) bool {
 // `e or dflt`, with e checked.
 fn or_one(c Ck, e tree.TE, dflt U, pos int) tree.TE {
 	tt := c.tt
-	if is_dyn(c, e.ty) { dflt = dyn_or(c, e, dflt) }
+	if is_dyn(c, e.ty) {
+		lost := is_lookup(e) || is_fallible_call(c, e)
+		match dflt.k {
+			// The statement is for a key that is not there and for an error; a null is a value.
+			ULeave(_) {
+				if !lost { dflt = dyn_or(c, e, dflt) }
+			}
+			else {
+				if lost && !trusted(c) { e = dyn_found(c, e) }
+				if !lost || !trusted(c) { dflt = dyn_or(c, e, dflt) }
+			}
+		}
+	}
 	t := e.ty
 	match dflt.k {
 		ULeave(st) { return or_leave(c, e, st, pos) }

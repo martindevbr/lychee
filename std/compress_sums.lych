@@ -22,7 +22,7 @@ fn __crc_tables() int {
 }
 
 // The CRC-32 of n more bytes at p after those that gave crc (0 at the start).
-fn __crc32(crc int, p int, n int) int {
+fn __crc32(crc, p, n int) int {
 	if __crc_tab == 0 { __crc_tab = __crc_tables() }
 	t := __crc_tab
 	c := crc ^ 0xFFFFFFFF
@@ -40,7 +40,7 @@ fn __crc32(crc int, p int, n int) int {
 }
 
 // The Adler-32 of n more bytes at p after those that gave sum (1 at the start).
-fn __adler32(sum int, p int, n int) int {
+fn __adler32(sum, p, n int) int {
 	a := sum & 0xFFFF
 	b := sum >> 16
 	i := 0

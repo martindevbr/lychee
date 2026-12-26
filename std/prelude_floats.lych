@@ -254,7 +254,7 @@ fn __ftoa(x float) str {
 
 // The error of the float product p = a * b: a * b - p exactly (Dekker). The factors are
 // cut in two halves whose products need no rounding.
-fn __mul_err(a float, b float, p float) float {
+fn __mul_err(a, b, p float) float {
 	c := 134217729.0 * a
 	ah := c - (c - a)
 	al := a - ah
@@ -266,7 +266,7 @@ fn __mul_err(a float, b float, p float) float {
 
 // m * 10^exp as the nearest float, for m from 0 to below 10^18, or -1.0 when only the exact way
 // of __digits_float can tell.
-fn __short_float(m int, exp int) float {
+fn __short_float(m, exp int) float {
 	if exp < -22 || exp > 22 { return -1.0 }
 	d := __pow10(abs(exp))
 	mh := float(m)
@@ -373,7 +373,7 @@ fn __digits_float(digits []byte, exp int) float {
 }
 
 // The sign of digits * 10^exp - m * 2^e.
-fn __dec_cmp_mid(digits []int, exp int, m int, e int) int {
+fn __dec_cmp_mid(digits []int, exp, m, e int) int {
 	left := __dec_copy(digits)
 	right := __dec_of(m)
 	if exp >= 0 {
@@ -391,7 +391,7 @@ fn __dec_cmp_mid(digits []int, exp int, m int, e int) int {
 
 // The number text[a..b] when it is the usual kind: at most 18 digits, with or without a point and an exponent.
 // -1.0 for every other text.
-fn __float_plain(text str, a int, b int) float {
+fn __float_plain(text str, a, b int) float {
 	m := 0
 	i := a
 	while i < b {
@@ -442,7 +442,7 @@ fn __float_plain(text str, a int, b int) float {
 // The number text[a..b] as the nearest float: digits with an optional point and an optional
 // exponent. `strict` is the JSON form: no `+`, digits on both sides of the point, no inf or
 // nan. Fails with an empty message when the text is not a number.
-fn __float_scan(text str, a int, b int, strict bool) !float {
+fn __float_scan(text str, a, b int, strict bool) !float {
 	i := a
 	neg := false
 	if i < b && (text[i] == '-' || (text[i] == '+' && !strict)) {

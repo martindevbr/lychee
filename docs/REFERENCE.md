@@ -47,10 +47,12 @@ d := json_decode[Dyn](r.body)?
 println(d.user.name, len(d.items))
 for item in d.items { total += int(item.price) }
 d.seen = true                            // sets a field
-title := d.title or "none"               // for a field that is missing or null; also `if t := d.title { }`, `d.title == none`
+title := d.title or "none"               // for a field that is missing, null or no text; also `if t := d.title { }`, `d.title == none`
 ```
 
 - Where the type is known (an argument, an operand, a declared variable, `if`), the value becomes that type; elsewhere `str(x)`, `int(x)`, `float(x)` say it. One of another kind stops the program with the name of the field, and so does a field that is not there, except before `or`, in `if v := ...`, beside `== none` and as the source of a longer path, so `d.a.b or 0` is enough.
+- **Before `or`, a value of another kind counts as missing**: `d.title or ""` is a text whatever the sender wrote, `d.size or 10` is 10 for `"big"`, for 2.5 and for a number that no int holds, and `d.items or []` is a list. So a request of any shape is read with a default for each field, and nothing in it stops the program. To tell a value of another kind from a missing one, ask without `or`: `if v := d.title { }` runs for a value of any kind, and `d.title == none` is true only for a field that is missing or null.
+- Before `or return`, `or fail`, `or continue` and `or break` the same holds where the place says the type: `greet(d.title or fail "no title")` and `var s str = d.title or return` leave for a title that is no text. In `t := d.title or return` nothing says one, so `t` is whatever is there. In `d.title or d.name or ""` the last default gives the type for all before it. A null field leaves, `d.a or return`, while a null in a map is a value: `m["a"] or return` leaves only when the key is missing. `catch` is about the call alone: after `d := json_decode[Dyn](text) catch e { return }`, valid JSON of another shape still stops the program where a type is needed without `or`.
 - A list or map literal with values of several types is a `Dyn`: `{"id": 5, "tags": ["a"]}`. With values of one type it is a map, unless a `Dyn` is expected there.
 - Numbers keep the digits they came with, so large ints are exact. `json_encode` writes fields in their order; one that got a missing field is left out.
 - Comparing two `Dyn` compares their JSON text. `[]Dyn` and `map[str]Dyn` work in `map`, `filter`, `sort_by(rows, r => int(r.id))` and the like.
@@ -265,13 +267,15 @@ A text goes to the shell: `cmd.exe /d /s /c` on Windows, `/bin/sh -c` on Linux, 
 struct RunOptions {                       every field may be left out
 	input str                             its standard input
 	env map[str]str                       variables added to its environment, or replaced
+	without []str                         variables of this program that it does not get
 	shared bool                           it uses this program's input and outputs; nothing is collected
 	timeout int                           milliseconds until it is stopped; 0 for no limit
 	keep int                              bytes of each output that are kept; 0 keeps all
 	dir str                               the directory it runs in; "" is this one
 	output str                            a file for both outputs, in place of collecting them
 	memory int                            the most bytes of memory; 0 for no limit
-	detached bool                         only for proc_start of std/proc
+	detached bool                         only for proc_start and pty_open of std/proc
+	leaves bool                           only for proc_start and proc_open: what it leaves running goes on until this program ends
 	joined bool                           its errors come where its output goes, in order
 	lines bool                            only for proc_open of std/proc: a line per message
 }
@@ -635,7 +639,7 @@ State that several threads need lives in one thread that owns it; the others sen
 `parallel` before a `for` runs the turns on all processors. The turns read what is around the loop where it is, without a copy, and the loop ends when all of them have.
 
 ```
-fn mandelbrot(wide int, high int) []int {
+fn mandelbrot(wide, high int) []int {
 	out := make([]int, wide * high)
 	total := 0
 	parallel for y in 0..high {
@@ -745,7 +749,7 @@ read_all() str                all that is left of standard input
 read_bytes(n int) []byte      the next n bytes of standard input, as a protocol with lengths needs; fewer only at its end
 eprintln(a, b)                like println, to standard error
 env(name str) ?str            environment variable
-time_ms() int                 milliseconds since system start, for measuring
+time_ms() int                 milliseconds since system start, for measuring; unix_ms() of std/time is the time of day
 unix_time() int               seconds since 1970-01-01 UTC
 sleep(ms int)
 random(n int) int             0 to n-1, not for cryptography
@@ -877,7 +881,7 @@ test "total" {
 | `Name` | struct, names start uppercase | `Name{field: value, ...}`; fields left out are zero, empty or `none`, an enum, a function or a channel must be given, and a struct that has one |
 | `Name` | enum: one of several variants | `Red`, `Circle(1.5)` |
 
-Names in a row may share the type behind the last of them, in the parameters of functions and function literals and in the fields of a struct: `fn area(w, h int, unit str) str`, `(a, b int) => a * b`, `struct Point { x, y int }`. They stand on one line, so a name whose type was forgotten is an error at that name. A function type lists types only: `fn(int, int) int`.
+Names in a row may share the type behind the last of them, in the parameters of functions and function literals and in the fields of a struct: `fn area(w, h int, unit str) str`, `(a, b int) => a * b`, `struct Point { x, y int }`. `lychee fmt` writes the parameters of functions so. They stand on one line, so a name whose type was forgotten is an error at that name. A function type lists types only: `fn(int, int) int`.
 
 A field may be named like a keyword, as fields in the JSON of others are: `struct Rule { for str  in int }`, `Rule{for: "a", in: 1}`, `r.for`. Other names may not.
 
@@ -1038,7 +1042,7 @@ v := f() or g() or 0           // the first that has a value
 **What must happen at the end** stands where it was begun:
 
 ```
-fn copy(from str, to str) !int {
+fn copy(from, to str) !int {
 	h := open(from)?
 	defer close(h)                     // at the end of the block, however it is left
 	tmp := create(to)?
@@ -1138,7 +1142,13 @@ full_path(path str) !str      with links and `..` resolved; the path_ functions 
 current_dir() !str            where the program was started; path_join(current_dir()?, p) for a p that is not there yet
 chmod(path str, mode int) !   permission bits, 493 is rwxr-xr-x; on Windows only the owner's write bit (128) counts
 file_size(path str) !int      in bytes     file_time(path str) !int    of the last change, in ms since 1970
-replace_file(path str, data str) !     readers find the old contents or the new, never a part
+read_dir(path str) ![]DirEntry         what list_dir names, each with its kind (as path_kind), size and time: `for e in read_dir(p)? { println(e.name, e.size) }`;
+                              one question to Windows, where file_time for each name takes a hundred times as long; on Linux
+                              all are `other` with size 0 where the directory may be listed but not entered
+replace_file(path str, data str) !     readers find the old contents or the new, never a part, also after a power cut; the new file has the
+                              permissions of the old, on Windows also its attributes and the time it was made. Who opens the file on
+                              Windows in the very moment of the change may be told that there is none (os error 2): ask again before
+                              taking it as missing
 create_file(path str, data str) !bool  makes a file for this user alone, whole or not at all; false when something was there, which stays: for
                               keys and all that must be made once, also with several programs at once
 path_kind(path str) str       "file", "dir", "link", "other" (a pipe, a device), "" for nothing       file_mode(path str) !int    as in chmod
@@ -1311,11 +1321,50 @@ extern "msvcrt.dll|libm.so.6" "pow" fn c_pow(x float, y float) float
 - **Parameters** are `int`, `i32` (an int of C, which matters only on macOS from the ninth parameter on), `float` (a double of C), `f32` (a float of C; a `float` in the program), `ptr` and functions, see below. A `ptr` takes a str or a list and passes the address of its data, or an `int`. For a function that writes there, make the list first, `buf := make([]byte, 260)`: a text that stands in the program cannot be written. Every str has a zero byte behind it.
 - **The result** is `int`, `i32` (an int of C, with its sign), `float`, `f32`, `bool` (of C, one byte, on Linux) or nothing. A pointer is an `int`; `memcpy` with a `ptr` and an `int` copies what is there into a list.
 - **Functions with `...`**, such as `snprintf`, are declared with the parameters that the call has, once for each kind of call.
-- **A structure** is a `[]byte` or `[]int` with its fields at the places that C gives them; one that is passed as a value of its own, not by its address, cannot be passed.
+- **A structure** is an `extern struct`, see below; one that C takes as a value of its own, not by its address, cannot be passed.
+- **Several functions of one library** stand in a block that names it once: `extern "kernel32.dll" { fn GetTickCount64() int  "Sleep" fn pause(ms int) }`, each on its line.
 - Give texts to functions of Windows whose names end in `W` as UTF-16 with two zero bytes at the end; those in `A` read UTF-8 only while the program keeps the manifest that the compiler writes.
 - **Where a library is looked for.** Beside the program, then where the system looks. On Linux a name with a `/` is a path. All libraries that the program reaches are opened before `main`; when one, or a function in it, is missing, the program says which and ends with code 127.
-- **On macOS** (`libz.1.dylib`, `libSystem.B.dylib` for the C library) functions of the program cannot be called back, one with `...` is declared otherwise, and the system itself reports a library that is missing: [MACOS.md](MACOS.md).
+- **On macOS** (`libz.1.dylib`, `libSystem.B.dylib` for the C library) functions of the program can be called back like elsewhere, one with `...` is declared otherwise, and the system itself reports a library that is missing: [MACOS.md](MACOS.md).
 - **On Linux** such a program is no longer a file that stands alone: it runs with the C library of the system, glibc or musl, whichever it finds, and its threads are threads of that library. Programs without `extern` stay as they are. The interpreter and `--record` cannot do it.
+
+**Structures and `out`.** An `extern struct` has its fields where C has them, gaps included. An `out` parameter is one that the function only writes:
+
+```
+extern struct SYSTEMTIME { year, month, weekday, day, hour, minute, second, ms u16 }
+extern struct ENTRY {
+	size u32
+	usage u32
+	id u32
+	heap int
+	module, threads, parent u32
+	priority i32
+	flags u32
+	name [260]wchar
+}
+
+extern "kernel32.dll" {
+	fn GetLocalTime(out now SYSTEMTIME)
+	fn CreatePipe(out read int, out write int, security ptr, size int) i32
+	fn CreateToolhelp32Snapshot(flags, id int) int
+	fn Process32FirstW(snapshot int, entry ENTRY) i32
+}
+
+fn main() {
+	println(GetLocalTime().year)
+	p := CreatePipe(0, 0)
+	println(p.result, p.read, p.write)
+	e := ENTRY{size: size_of[ENTRY]()}
+	if Process32FirstW(CreateToolhelp32Snapshot(2, 0), e) != 0 { println(e.name) }
+}
+```
+
+- **Fields** are `u8 i8 u16 i16 u32 i32 int bool f32 float`, in the program an `int`, `bool` or `float`. `int` has 64 bits and is also what holds an address; C's `long` has 32 bits on Windows and 64 on Linux. `bool` is the one byte of C's `bool`, also as a result; the `BOOL` of Windows is an `i32`. `[8]u32` is an array, a `[]int` in the program, and `[16]u8` a `[]byte`. `[260]wchar` (UTF-16, as Windows has it) and `[64]char` are a str, up to its zero, or all of it where a text fills the field, like the tag `RIFF`. The name of another `extern struct` stands for all its fields.
+- In the program it is a struct like any other. A number that does not fit into its field, a list or a text too long for it end the call with a trap; a shorter one is filled up with zeros. After a call or a read, arrays have their full length.
+- **As a parameter**, `entry ENTRY` gives C the address of a copy, and after the call the struct has what C left there. `?ENTRY` takes `none` for a null pointer, `[]ENTRY` passes one behind the other. A struct has one address also when it stands in the call twice, by itself and inside of another one, so `IntersectRect(r, r, s)` does what it does in C; the same struct twice in a list is a trap, and so is one that two lists of the call share. A struct inside of another one is a new one after the call. C must not keep the address: for what it reads after the call, use memory that the library gave, or a `[]byte` that lives long enough.
+- **`out n T`**, with a number, `bool`, `float` or an `extern struct`, is not given in the call, but comes back from it: a function with a result, or with several `out`, gives a struct with `result` and the names of the parameters; one with a single `out` and no result gives the value itself. It starts as zero, so where C wants to find a size in it, use a plain parameter.
+- `size_of[ENTRY]()` is the size in bytes, `struct_at[ENTRY](address)` reads one from an address that C gave, `struct_put(address, e)` writes one there. Both believe the address.
+- Not for these: structures packed without gaps, unions and fields of single bits. They stay a `[]byte` with the fields at their places. In a function that also takes a function (below), structures are `ptr` too.
 
 **Functions that the system calls.** A parameter may also be a function, for `EnumWindows`, a window procedure, a timer:
 
@@ -1329,7 +1378,7 @@ fn number_at(p int) int {
 	return b[0]
 }
 
-fn by_value(a int, b int) int { return number_at(a) - number_at(b) }
+fn by_value(a, b int) int { return number_at(a) - number_at(b) }
 
 fn main() {
 	xs := [5, 3, 9]

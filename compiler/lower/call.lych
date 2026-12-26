@@ -13,7 +13,7 @@ fn lent(a tree.TE) tree.TE {
 
 // How often e reads the place m[k] of a map, for two locals. At least 2 stands for anything
 // that is not arithmetic on locals, constants and that place.
-fn reads_place(e tree.TE, m int, k int) int {
+fn reads_place(e tree.TE, m, k int) int {
 	match e.k {
 		TeInt(_) { return 0 }
 		TeFloat(_) { return 0 }
@@ -217,6 +217,8 @@ fn call(l Lower, idx int, args []tree.TE, value int, callee ?tree.TE) int {
 	res := 0
 	if i.d >= 0 { res = note(l, ir.reg(i.d), ret) }
 	if ret == tree.TY_I32 { res = un(l, ir.IU_SEXT32, res) }
+	// A bool of C is one byte, and what the register has above it is left from before.
+	if ret == tree.TY_BOOL && idx >= 0 && cx.prog.funcs[idx].is_ext { res = bin(l, ir.IB_AND, 0, res, 255) }
 	addr := res
 	if value >= 0 {
 		r := new_reg(l)
@@ -421,7 +423,7 @@ fn intrinsic(l Lower, id int, args []tree.TE, pos int) int {
 }
 
 // Which floats of the function that C gets as argument k of function idx have 32 bits there, for ir.IR_FNADDR.
-fn _c_floats(prog tree.TProg, idx int, k int) int {
+fn _c_floats(prog tree.TProg, idx, k int) int {
 	if !prog.funcs[idx].is_ext { return 0 }
 	t := prog.funcs[idx].ptys[k]
 	if !tree.tt_is_fn(prog.types, t) { return 0 }

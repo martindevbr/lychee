@@ -38,7 +38,7 @@ struct __SvStiff {
 // y at each time of ts for y' = f(t, y), as solve_ivp, for stiff equations: where some part
 // changes far faster than the rest (chemistry, electronics, heat). The steps follow the slow
 // part. tol is again relative for numbers above 1 and absolute below.
-fn solve_ivp_stiff(f fn(float, []float) []float, ts []float, y0 []float, tol float) ![][]float {
+fn solve_ivp_stiff(f fn(float, []float) []float, ts, y0 []float, tol float) ![][]float {
 	if len(ts) == 0 { return [] }
 	__sv_times_ok(ts, tol, "solve_ivp_stiff")?
 	out := [y0[..]]
@@ -73,7 +73,7 @@ struct Event {
 
 // Solves y' = f(t, y) from t0 until event(t, y) changes its sign, but not beyond t1: when does
 // the ball touch the ground? event may be 0 at the start. For stiff equations and others.
-fn solve_ivp_event(f fn(float, []float) []float, t0 float, t1 float, y0 []float, tol float, event fn(float, []float) float) !Event {
+fn solve_ivp_event(f fn(float, []float) []float, t0, t1 float, y0 []float, tol float, event fn(float, []float) float) !Event {
 	__sv_times_ok([t0, t1], tol, "solve_ivp_event")?
 	if t0 == t1 { return Event{t: t0, y: y0[..]} }
 	s := __sv_stiff(f, t0, t1, y0, tol, "solve_ivp_event")?
@@ -101,7 +101,7 @@ fn solve_ivp_event(f fn(float, []float) []float, t0 float, t1 float, y0 []float,
 
 // The event between the parts low and high of the last step. The curve gives a first place;
 // steps that end right there correct it.
-fn __sv_pin(s __SvStiff, event fn(float, []float) float, low float, high float) !Event {
+fn __sv_pin(s __SvStiff, event fn(float, []float) float, low, high float) !Event {
 	g := (x float) => event(s.t_old + x * s.h_old, __sv_curve(s, x))
 	x := brentq(g, low, high) catch e { (low + high) / 2.0 }
 	d := 1e-4 * (high - low)
@@ -134,7 +134,7 @@ fn __sv_curve(s __SvStiff, x float) []float {
 	return out
 }
 
-fn __sv_stiff(f fn(float, []float) []float, t float, end float, y0 []float, tol float, who str) !__SvStiff {
+fn __sv_stiff(f fn(float, []float) []float, t, end float, y0 []float, tol float, who str) !__SvStiff {
 	n := len(y0)
 	rate := f(t, y0[..])
 	if len(rate) != n { fail "${who}: f returns ${len(rate)} numbers and y has ${n}; it needs the rate of change of each" }
@@ -150,7 +150,7 @@ fn __sv_stiff(f fn(float, []float) []float, t float, end float, y0 []float, tol 
 }
 
 // The root of the mean of (v / w)^2, where w is the error allowed in y or z.
-fn __sv_size(s __SvStiff, v []float, z []float) float {
+fn __sv_size(s __SvStiff, v, z []float) float {
 	sum := 0.0
 	for i, x in v {
 		q := x / (s.tol * (1.0 + max(abs(s.y[i]), abs(z[i]))))

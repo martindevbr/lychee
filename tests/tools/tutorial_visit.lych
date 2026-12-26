@@ -15,13 +15,13 @@ fn _token(b Browser, action str) !str {
 }
 
 // Sends the form that goes to `form` to `path`.
-fn _send(b Browser, path str, form str, fields map[str]str) !str {
+fn _send(b Browser, path, form str, fields map[str]str) !str {
 	fields["csrf"] = _token(b, form)?
 	browse(b, "POST", path, "application/x-www-form-urlencoded", join(map(keys(fields), k => "${k}=${url_encode(fields[k])}"), "&"))?
 	return b.page
 }
 
-fn _photo(b Browser, id int, name str, type str, data str) !str {
+fn _photo(b Browser, id int, name, type, data str) !str {
 	line := "\r\n--xBOUNDARYx"
 	body := "--xBOUNDARYx\r\nContent-Disposition: form-data; name=\"csrf\"\r\n\r\n" + _token(b, "/photo/${id}")? + line
 	body += "\r\nContent-Disposition: form-data; name=\"photo\"; filename=\"${name}\"\r\nContent-Type: ${type}\r\n\r\n" + data + line + "--\r\n"
@@ -35,7 +35,7 @@ fn _check(v _Visit, ok bool, text str) { expect(v.c, v.where, ok, "step ${v.step
 
 fn _news(v _Visit, live Live, text str) ! { _check(v, live_frame(live)? == Frame{fin: true, code: 1, data: "changed"}, text) }
 
-fn visit(c Checks, where str, step int, port int) ! {
+fn visit(c Checks, where str, step, port int) ! {
 	v := _Visit{c: c, where: where, step: step}
 	a := Browser{port: port}
 	_get(a, "/")?
@@ -89,7 +89,7 @@ fn _accounts(v _Visit, a Browser) ! {
 	_check(v, contains(_get(a, "/")?, "Password"), "and stay out")
 }
 
-fn _photos(v _Visit, a Browser, b Browser, n int, live Live) ! {
+fn _photos(v _Visit, a, b Browser, n int, live Live) ! {
 	jpg := str(map(make([]byte, 3000000), _ => byte(random(256))))
 	_check(v, contains(_photo(b, n, "../../x.jpg", "image/jpeg", jpg)?, "<img src=\"/photo/${n}\" alt=\"plums\""), "the photo is on the page")
 	_check(v, _get(a, "/photo/${n}")? == jpg && a.type == "image/jpeg", "the photo itself")

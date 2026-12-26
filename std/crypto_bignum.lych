@@ -22,12 +22,12 @@ fn __bn_bytes(a []int, n int) []byte {
 }
 
 // a < b as unsigned words.
-fn __ult(a int, b int) bool {
+fn __ult(a, b int) bool {
 	return (a ^ (1 << 63)) < (b ^ (1 << 63))
 }
 
 // a < b, for numbers of the same length.
-fn __bn_less(a []int, b []int) bool {
+fn __bn_less(a, b []int) bool {
 	i := len(a) - 1
 	while i >= 0 {
 		if a[i] != b[i] { return __ult(a[i], b[i]) }
@@ -37,7 +37,7 @@ fn __bn_less(a []int, b []int) bool {
 }
 
 // a -= b, for b not above a.
-fn __bn_sub(a []int, b []int) {
+fn __bn_sub(a, b []int) {
 	borrow := 0
 	for i in 0..len(a) {
 		x := a[i]
@@ -50,7 +50,7 @@ fn __bn_sub(a []int, b []int) {
 }
 
 // a += b; returns the carry.
-fn __bn_add(a []int, b []int) int {
+fn __bn_add(a, b []int) int {
 	c := 0
 	for i in 0..len(a) {
 		s := __wadd(a[i], b[i])
@@ -81,13 +81,13 @@ fn __bn_bits(a []int) int {
 }
 
 // True when the k words at p are zero.
-fn __w_zero(p int, k int) bool {
+fn __w_zero(p, k int) bool {
 	d := 0
 	for i in 0..k { d = d | __ld(p + i * 8) }
 	return d == 0
 }
 
-fn __w_same(p int, q int, k int) bool {
+fn __w_same(p, q, k int) bool {
 	d := 0
 	for i in 0..k { d = d | (__ld(p + i * 8) ^ __ld(q + i * 8)) }
 	return d == 0
@@ -112,7 +112,7 @@ fn __wp(a []int) int {
 }
 
 // r = 2r mod n, for r below n.
-fn __bn_double(r []int, n []int) {
+fn __bn_double(r, n []int) {
 	c := 0
 	for j in 0..len(r) {
 		v := r[j]
@@ -152,14 +152,14 @@ fn __mont(m int, n []int) {
 }
 
 // Half j, of 32 bits, of the words at p.
-fn __half(p int, j int) int {
+fn __half(p, j int) int {
 	return (__ld(p + (j >> 1) * 8) >> (32 * (j & 1))) & 0xFFFFFFFF
 }
 
 // Writes a * b / R mod n to o; all are addresses, m from __mont. One of a and b is below n, the other
 // may be any k words: signing with RSA relies on that. o may be a or b. Machine code; this body works
 // on halves of 32 bits.
-fn __mont_mul(o int, a int, b int, m int) {
+fn __mont_mul(o, a, b, m int) {
 	k := __ld(m + 8) * 2
 	np := m + 40
 	ninv := __ld(m) & 0xFFFFFFFF
@@ -194,7 +194,7 @@ fn __mont_mul(o int, a int, b int, m int) {
 
 // o -= n when the number at o, with the carry c above it, is not below n. Without a branch on
 // the numbers, which may be secret.
-fn __mod_cut(o int, c int, m int) {
+fn __mod_cut(o, c, m int) {
 	k := __ld(m + 8)
 	borrow := 0
 	for i in 0..2 * k { borrow = ((__half(o, i) - __half(m + 40, i) - borrow) >> 32) & 1 }
@@ -210,7 +210,7 @@ fn __mod_cut(o int, c int, m int) {
 }
 
 // o = a - b over k words; returns the borrow.
-fn __w_sub(o int, a int, b int, k int) int {
+fn __w_sub(o, a, b, k int) int {
 	borrow := 0
 	for i in 0..2 * k {
 		d := __half(a, i) - __half(b, i) - borrow
@@ -225,7 +225,7 @@ fn __w_sub(o int, a int, b int, k int) int {
 }
 
 // o = a + b mod n and o = a - b mod n, for k of 4 or 6. Machine code.
-fn __mod_add(o int, a int, b int, m int) {
+fn __mod_add(o, a, b, m int) {
 	k := __ld(m + 8)
 	c := 0
 	for i in 0..k {
@@ -237,7 +237,7 @@ fn __mod_add(o int, a int, b int, m int) {
 	__mod_cut(o, c, m)
 }
 
-fn __mod_sub(o int, a int, b int, m int) {
+fn __mod_sub(o, a, b, m int) {
 	k := __ld(m + 8)
 	add := 0 - __w_sub(o, a, b, k)
 	c := 0

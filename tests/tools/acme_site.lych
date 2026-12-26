@@ -31,7 +31,7 @@ fn serve_site(n int) {
 	http_serve(0, hello) catch e { println(e) }
 }
 
-fn ask(url str, host str) !Response {
+fn ask(url, host str) !Response {
 	h := make(map[str]str)
 	h["Host"] = host
 	return http_fetch("GET", url, h, "")
@@ -46,13 +46,13 @@ fn until(ms int, f fn() bool) bool {
 	return false
 }
 
-fn asked(ca str, what str) int {
+fn asked(ca, what str) int {
 	r := http_get("${ca}/seen?${what}") or Response{}
 	return parse_int(r.body) or 0
 }
 
 // A chain with its key, as the server keeps it.
-fn good(path str, name str, root X509Cert) bool {
+fn good(path, name str, root X509Cert) bool {
 	text := read_file(path) catch e { return false }
 	ders := pem_certificates(text)
 	if len(ders) == 0 { return false }

@@ -59,7 +59,7 @@ fn finish(resp []byte) {
 	println(tohex(resp))
 }
 
-fn err(a int, fc int, code int) {
+fn err(a, fc, code int) {
 	resp := make([]byte, 0)
 	append(resp, byte(a))
 	append(resp, byte((fc + 128) & 0xFF))
@@ -73,7 +73,7 @@ fn process(regs []int, payload []byte, bc bool) {
 	fc := int(payload[1])
 
 	if fc == 3 {
-		if bc { return }                                   // reads not done on broadcast
+		if bc { return } // reads not done on broadcast
 		if len(payload) != 6 {
 			err(a, fc, 3)
 			return

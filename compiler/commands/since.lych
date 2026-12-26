@@ -14,7 +14,7 @@ fn _git(dir str, words []str, vars map[str]str) !str {
 
 // The program as it is now against that of a commit: 0 when it can do nothing more, 1 when it can, 2 when that
 // cannot be told.
-fn can_since(o Args, path str, commit str) int {
+fn can_since(o Args, path, commit str) int {
 	g := since(o, path, commit) catch e {
 		error(e)
 		return 2
@@ -32,7 +32,7 @@ fn _kind_at(line str) int {
 	return 2
 }
 
-fn since(o Args, path str, commit str) !powers.Grown {
+fn since(o Args, path, commit str) !powers.Grown {
 	now := can_found(o, path) or fail "the program has errors"
 	at := paths.dir(replace(path, "\\", "/"))
 	if at == "" { at = "." }
@@ -57,7 +57,7 @@ struct Repository {
 	id str
 }
 
-fn _repository(at str, commit str) !Repository {
+fn _repository(at, commit str) !Repository {
 	if commit == "" || starts_with(commit, "-") { fail "'${commit}' is no commit" }
 	top := _git(at, ["rev-parse", "--show-toplevel"], {})?
 	below := _git(at, ["rev-parse", "--show-prefix"], {})?
@@ -75,12 +75,12 @@ fn _old_tree(r Repository, dir str) !str {
 	return "${here}/tree"
 }
 
-fn _at_commit(o Args, r Repository, dir str, file str, tests bool) !?powers.Found {
+fn _at_commit(o Args, r Repository, dir, file str, tests bool) !?powers.Found {
 	return _found_in(o, r, _old_tree(r, dir)?, file, tests)?
 }
 
 // What the program, or its tests, could do at the commit whose files are in `tree`. None when it had no such file.
-fn _found_in(o Args, r Repository, tree str, file str, tests bool) !?powers.Found {
+fn _found_in(o Args, r Repository, tree, file str, tests bool) !?powers.Found {
 	path := "${tree}/${file}"
 	if !file_exists(path) { return none }
 	root := load.find_root(paths.dir(path))

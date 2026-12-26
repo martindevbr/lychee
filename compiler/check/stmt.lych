@@ -123,6 +123,9 @@ fn ck_stmt(c Ck, s US) tree.TS {
 			if ty == tree.TY_EMPTY { open_new(c, name, slot, e, is_map, pos) }
 			match e.k {
 				TeClosure(n, env, vals) { append(c.closures, slot) }
+				TeCall(n, _) {
+					if n == "split" { c.splits = true }
+				}
 				else { }
 			}
 			return tree.TS{k: tree.TsLet(name, e, slot), pos: pos}
@@ -303,7 +306,7 @@ fn passed_up(c Ck, u U) U {
 	return u
 }
 
-fn for_each(c Ck, idx str, var_name str, u U, body []US, pos int) tree.TS {
+fn for_each(c Ck, idx, var_name str, u U, body []US, pos int) tree.TS {
 	tt := c.tt
 	e := ck_expr(c, u)
 	if e.ty == tree.TY_EMPTY { open_fails(c, e) }

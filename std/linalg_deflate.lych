@@ -11,7 +11,7 @@ struct __LaDeflated {
 // that window is a Schur form, the one element that ties it to the rest becomes a column, the
 // spike; an eigenvalue whose part of the spike is nothing is finished. The others go up, so that
 // each has its turn at the end, and what is left becomes Hessenberg again.
-fn __la_deflate(h int, ld int, n int, lo int, hi int, k int, z int, lz int, w int, tiny float, who str) !__LaDeflated {
+fn __la_deflate(h, ld, n, lo, hi, k, z, lz, w int, tiny float, who str) !__LaDeflated {
 	ws := hi - k
 	corner := h + ws * ld + ws * 8
 	tie := 0.0
@@ -103,7 +103,7 @@ fn __la_unspike(t []float, u Mat, r int) float {
 // Exchanges the blocks of p and q rows (1 or 2) that begin at row j of the Schur form of k rows
 // at t, by an orthogonal change of basis that the rows at u follow. False, with nothing changed,
 // when their eigenvalues are too close for that.
-fn __la_swap(t int, k int, u int, j int, p int, q int) bool {
+fn __la_swap(t, k, u, j, p, q int) bool {
 	m := p + q
 	d := make([]float, m * m)
 	most := 0.0
@@ -163,7 +163,7 @@ fn __la_swap(t int, k int, u int, j int, p int, q int) bool {
 }
 
 // The reflection of m rows of w numbers.
-fn __la_reflect_rows(p int, k int, m int, w int, v int, tau float) {
+fn __la_reflect_rows(p, k, m, w, v int, tau float) {
 	sums := make([]float, w)
 	sp := __la_p(sums)
 	for r in 0..m { __la_axpy(sp, p + r * k * 8, w, __la_g(v + r * 8)) }
@@ -171,7 +171,7 @@ fn __la_reflect_rows(p int, k int, m int, w int, v int, tau float) {
 }
 
 // Gives the 2x2 block at row j the form of a Schur matrix.
-fn __la_settle(t int, k int, u int, j int) {
+fn __la_settle(t, k, u, j int) {
 	cs := [1.0, 0.0]
 	p := t + (j * k + j) * 8
 	__la_two(p, k * 8, cs)

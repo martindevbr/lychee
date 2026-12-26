@@ -58,7 +58,7 @@ fn _type_kids(x _Cycles, t int) []int {
 	return out
 }
 
-fn _link(x _Cycles, from int, to int) {
+fn _link(x _Cycles, from, to int) {
 	if !contains(x.kids[from], to) { append(x.kids[from], to) }
 }
 
@@ -79,7 +79,7 @@ fn _harmless(name str) bool {
 	return contains(["swap", "reverse", "__tpl_run", "__db_settle", "__fo_bluestein", "__ai_block_event", "__ai_chunk", "__ai_finish", "__ai_joined"], split(name, "[")[0])
 }
 
-fn _write(x _Cycles, from int, to int) {
+fn _write(x _Cycles, from, to int) {
 	if x.calm { return }
 	// Whether the two are in one component is only known when all functions have been walked: what the
 	// values of a function type hold is seen where the literals stand.
@@ -212,7 +212,7 @@ fn _new(cx Cx, e tree.TE) bool {
 }
 
 // A write of v into the object that `into` gives, once both have been evaluated.
-fn _closes(w _Seen, into tree.TE, v tree.TE) {
+fn _closes(w _Seen, into, v tree.TE) {
 	from := w.x.part[into.ty]
 	if from != w.x.part[v.ty] || w.found[from] || _new(w.x.cx, v) { return }
 	s := tree.local(into)
@@ -315,7 +315,7 @@ fn _give_local(w _Seen, s int, e tree.TE) {
 	w.mine[s] = same || _makes(w.x.cx, e)
 }
 
-fn _two(w _Seen, a []tree.TS, b []tree.TS) {
+fn _two(w _Seen, a, b []tree.TS) {
 	before := w.mine[..]
 	_seen_block(w, a)
 	after := w.mine

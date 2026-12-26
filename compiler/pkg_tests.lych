@@ -57,7 +57,7 @@ struct PktWork {
 	proj str
 }
 
-fn _write(path str, text str) ! {
+fn _write(path, text str) ! {
 	paths.make_dirs(paths.dir(path))?
 	write_file(path, text)?
 }
@@ -90,7 +90,7 @@ fn _check(w PktWork, file str) !str {
 }
 
 // Why `add` fails, or "".
-fn _refused(w PktWork, spec str, from str) str {
+fn _refused(w PktWork, spec, from str) str {
 	load.pk_add(w.proj, spec, from, w.cache, _plain()) catch e { return e }
 	return ""
 }

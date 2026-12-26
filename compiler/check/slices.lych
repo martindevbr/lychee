@@ -27,7 +27,7 @@ fn _still(e tree.TE) bool {
 }
 
 // Whether two texts are the same. Two slices stay as they are: sort (order.lych) looks for a key on both sides.
-fn same_texts(c Ck, l tree.TE, r tree.TE, pos int) tree.TE {
+fn same_texts(c Ck, l, r tree.TE, pos int) tree.TE {
 	plain := te_call("__streq", [l, r], tree.TY_BOOL, pos)
 	if c.whole { return plain }
 	if args := _slice(l) {
@@ -46,7 +46,7 @@ fn same_texts(c Ck, l tree.TE, r tree.TE, pos int) tree.TE {
 	return plain
 }
 
-fn has_text(xs tree.TE, v tree.TE, pos int) tree.TE {
+fn has_text(xs, v tree.TE, pos int) tree.TE {
 	if args := _slice(v) { return te_call("__slice_in", [xs, args[0], args[1], args[2], args[3]], tree.TY_BOOL, pos) }
 	return te_call("__has_text", [xs, v], tree.TY_BOOL, pos)
 }

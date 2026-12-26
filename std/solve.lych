@@ -38,7 +38,7 @@ fn __sv_bad(x float) bool {
 
 // The x between a and b where f is 0. f(a) and f(b) must have different signs. Brent's
 // method: never slower than halving the interval by much, and exact to the last digits.
-fn brentq(f fn(float) float, a float, b float) !float {
+fn brentq(f fn(float) float, a, b float) !float {
 	fa := f(a)
 	fb := f(b)
 	if __sv_bad(a) || __sv_bad(b) || __sv_bad(fa) || __sv_bad(fb) { fail "brentq: f(${a}) is ${fa} and f(${b}) is ${fb}; the ends and the values there must be finite" }
@@ -205,7 +205,7 @@ fn fsolve(f fn([]float) []float, x0 []float) ![]float {
 
 // ---- polynomials
 
-fn __sv_abs(re float, im float) float {
+fn __sv_abs(re, im float) float {
 	return hypot(re, im)
 }
 
@@ -276,7 +276,7 @@ fn roots(c []float) ![]Complex {
 }
 
 // What x * y lost when it was rounded to p (Dekker).
-fn __sv_low(x float, y float, p float) float {
+fn __sv_low(x, y, p float) float {
 	s := 134217729.0
 	xh := x * s - (x * s - x)
 	yh := y * s - (y * s - y)
@@ -295,7 +295,7 @@ struct __SvAt {
 	size float
 }
 
-fn __sv_horner(a []float, re float, im float, out __SvAt) {
+fn __sv_horner(a []float, re, im float, out __SvAt) {
 	r := __sv_abs(re, im)
 	pr := 0.0
 	pi := 0.0

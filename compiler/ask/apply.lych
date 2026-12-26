@@ -288,7 +288,7 @@ fn _compare(w Work, file int, before []Def, old str) {
 }
 
 // The text of a file after the lines of a step have changed the part from..end of it.
-fn _change(src Source, from int, end int, s Step, what str) !str {
+fn _change(src Source, from, end int, s Step, what str) !str {
 	e := _eol(src.text)
 	part := map(split(src.text[from..end], "\n"), l => _bare(l))
 	if all(s.lines, l => starts_with(l, "+")) {
@@ -376,13 +376,13 @@ fn _old(l str) str {
 	return l[1..]
 }
 
-fn _same(a str, b str, loose int) bool {
+fn _same(a, b str, loose int) bool {
 	if loose == 0 { return a == b }
 	return trim(a) == trim(b)
 }
 
 // Where some lines stand in a part.
-fn _places(part []str, old []str, loose int) []int {
+fn _places(part, old []str, loose int) []int {
 	out := []
 	for k in 0..max(len(part) - len(old) + 1, 0) {
 		same := true
@@ -404,7 +404,7 @@ fn _indent(l str) str {
 }
 
 // The lines of a place with the new ones and without the old ones.
-fn _swapped(part []str, g []str, at int, loose bool) []str {
+fn _swapped(part, g []str, at int, loose bool) []str {
 	out := []
 	k := at
 	asked := ""

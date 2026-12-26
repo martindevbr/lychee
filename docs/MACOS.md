@@ -23,14 +23,14 @@ A program that has run must not be written over in place: macOS remembers its si
 
 ## What differs from Linux
 
-- **What a program leaves behind.** On Linux `proc_stop` and the end of a program end everything that a program has started, however it hides. Here they find it by its parents, its session and a variable `LYCHEE_KEEPERS` in its environment. What makes a session of its own, loses its parent and is a program of macOS itself (such as `/bin/sleep`), whose variables the system hides, goes on.
+- **What a program leaves behind.** On Linux `proc_stop` and the end of a program end everything that a program has started, however it hides. Here they find it by its parents, its session and a variable `LYCHEE_KEEPERS` in its environment. What makes a session of its own, loses its parent and is a program of macOS itself (such as `/bin/sleep`), whose variables the system hides, goes on. That goes for `leaves` too: the end of what a program left running is noticed within a second.
 - **A program killed** with a signal that cannot be caught ends what it had started with `std/proc`, as on Linux. One started with `start` goes on: Linux ends it, and macOS has nothing like that.
 - **The limit of memory** for a program that is run (`RunOptions`) is checked 50 times a second by the program that waits for it, for it and what it started together, and ends it with code -9. What it takes in between is not noticed.
 - **`http_serve` with several workers** takes connections from one shared socket; on Linux each worker has its own.
 - **A thread that waits** takes about 66 KB of memory, since pages have 16 KB; on Linux it is less than 40.
-- **Serial ports, I2C and SPI** (std/serial, std/bus) are not there; opening one is an error that says so.
+- **Serial ports** are `/dev/cu.NAME`; `/dev/tty.NAME` is the same port and opens as that. **I2C and SPI** (std/bus) are not there; opening one is an error that says so.
 - **`lychee build --lib`** writes `libNAME.dylib`. A C program that is linked with it needs to be told where it lies: `cc main.c -L. -lfruit -Wl,-rpath,@executable_path`. One in Lychee names the place itself: `extern "@executable_path/libfruit.dylib" fn ...`.
-- **`lychee profile`, `--record` and `replay` with native code** are not there. `lychee replay` of a recording made elsewhere works, for it interprets.
+- **`--record` and `replay` with native code** are not there. `lychee replay` of a recording made elsewhere works, for it interprets.
 - **The checking mode of the interpreter** (`LYCHEE_INTERP=check`) has a small system of its own in place of the real calls, as on Windows.
 - **Certificates** of authorities are read from `/etc/ssl/cert.pem`, which comes with the system. Those that somebody added to the keychain are not known; `SSL_CERT_FILE` names another file.
 

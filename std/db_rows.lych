@@ -1,6 +1,6 @@
 // Part of std/db: rows to bytes and back.
 
-fn __db_name(what str, name str) ! {
+fn __db_name(what, name str) ! {
 	if name == "" || find(name, "\x00") >= 0 || len(name) > 200 { fail "db: bad ${what} name '${name}'" }
 }
 
@@ -43,7 +43,7 @@ fn __db_put_text(p int, s str) int {
 
 // Reads a length at b + at, in 7-bit groups, low first. Returns (length << 32) | the
 // position after it, and checks that the bytes it counts are inside the n bytes at b.
-fn __db_uvar(db Db, b int, at int, n int) int {
+fn __db_uvar(db Db, b, at, n int) int {
 	l := 0
 	shift := 0
 	while at < n && __ldb(b + at) >= 128 {
@@ -63,7 +63,7 @@ fn __db_dec_row(db Db, id int, s str) map[str]str {
 }
 
 // The row with this id from the n encoded bytes at b.
-fn __db_dec_row_at(db Db, id int, b int, n int) map[str]str {
+fn __db_dec_row_at(db Db, id, b, n int) map[str]str {
 	row := {}
 	row["id"] = str(id)
 	at := 0
@@ -87,7 +87,7 @@ fn __db_dec_row_at(db Db, id int, b int, n int) map[str]str {
 
 // Where one field's value lies in the n encoded bytes of a row at b, as
 // (offset << 32) | length, or -1 when the row does not have the field.
-fn __db_field_at(db Db, b int, n int, name str) int {
+fn __db_field_at(db Db, b, n int, name str) int {
 	at := 0
 	nb := __buf(__addr(name))
 	while at < n {
@@ -144,7 +144,7 @@ fn __db_enc(v str, cut int) str {
 }
 
 // Compares two values in the order of __db_enc_val, without its cut of long text.
-fn __db_vcmp(a str, b str) int {
+fn __db_vcmp(a, b str) int {
 	ai := __db_is_int(a)
 	bi := __db_is_int(b)
 	if ai && bi {
@@ -163,7 +163,7 @@ fn __db_rkey(table str, id int) str {
 	return "r${table}\x00${__db_be64(id)}"
 }
 
-fn __db_ikey(table str, field str, value str, id int) str {
+fn __db_ikey(table, field, value str, id int) str {
 	return "i${table}\x00${field}\x00${__db_enc_val(value)}${__db_be64(id)}"
 }
 

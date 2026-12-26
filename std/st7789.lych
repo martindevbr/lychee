@@ -19,7 +19,7 @@ struct St7789 {
 }
 
 // 5 bits of red, 6 of green and 5 of blue, from 0 to 255 each.
-fn st7789_colour(red int, green int, blue int) int {
+fn st7789_colour(red, green, blue int) int {
 	return (red & 248) << 8 | (green & 252) << 3 | (blue & 255) >> 3
 }
 
@@ -33,7 +33,7 @@ fn __st7789_command(s St7789, c int, data []byte) ! {
 // Starts the controller. `dc` is its pin for command or data. left and top say where the glass
 // begins in the memory, `lying` turns the picture by a quarter. The screen shows what the
 // memory holds from before until something is drawn: fill it first, then light it.
-fn st7789_open(bus Spi, dc BusPin, reset BusPin, width int, height int, left int, top int, lying bool) !St7789 {
+fn st7789_open(bus Spi, dc, reset BusPin, width, height, left, top int, lying bool) !St7789 {
 	s := St7789{bus: bus, dc: dc, width: width, height: height, left: left, top: top}
 	bus_pin_set(reset, false)?
 	sleep(10)
@@ -55,7 +55,7 @@ fn st7789_open(bus Spi, dc BusPin, reset BusPin, width int, height int, left int
 }
 
 // Opens a part of the memory for dots.
-fn __st7789_window(s St7789, x int, y int, w int, h int) ! {
+fn __st7789_window(s St7789, x, y, w, h int) ! {
 	if x < 0 || y < 0 || w < 1 || h < 1 || x + w > s.width || y + h > s.height { fail "${w} by ${h} dots at ${x}, ${y} are outside the screen of ${s.width} by ${s.height}" }
 	for t in [[0x2A, x + s.left, w], [0x2B, y + s.top, h]] {
 		last := t[1] + t[2] - 1
@@ -64,14 +64,14 @@ fn __st7789_window(s St7789, x int, y int, w int, h int) ! {
 }
 
 // Draws w by h dots, row after row, at x, y.
-fn st7789_draw(s St7789, x int, y int, w int, h int, dots []byte) ! {
+fn st7789_draw(s St7789, x, y, w, h int, dots []byte) ! {
 	if len(dots) != w * h * 2 { fail "${w} by ${h} dots are ${w * h * 2} bytes, not ${len(dots)}" }
 	__st7789_window(s, x, y, w, h)?
 	__st7789_command(s, 0x2C, dots)?
 }
 
 // Fills a part with one colour, without a picture of it in memory.
-fn st7789_fill(s St7789, x int, y int, w int, h int, colour int) ! {
+fn st7789_fill(s St7789, x, y, w, h, colour int) ! {
 	__st7789_window(s, x, y, w, h)?
 	row := []
 	left := w * h

@@ -36,7 +36,7 @@ fn __tls_share(t TlsState) int {
 }
 
 // The operations on it, numbered as in __ts_op of std/tls13_records.
-fn __tls_common(op int, t int, fd int, p int, n int) int {
+fn __tls_common(op, t, fd, p, n int) int {
 	if op == 1 { return __sc_take(t, p, n) }
 	if op == 2 { return __sc_room(t) }
 	if op == 3 { return __sc_send(t, fd, p, n) }
@@ -67,7 +67,7 @@ fn __sc_room(t int) int {
 
 // Takes up to n decrypted bytes to p: their count, 0 at the end, -1 on failure, -2 when more
 // input is needed.
-fn __sc_take(t int, p int, n int) int {
+fn __sc_take(t, p, n int) int {
 	bufs := make([]int, 8)
 	desc := [4 << 32, 0]
 	desc[1] = __buf(__addr(bufs))
@@ -171,7 +171,7 @@ fn __sc_step(t int) int {
 
 // Sends what waits in the output: 1 when nothing is left, 0 when the socket is full, -1 when
 // the connection is broken.
-fn __sc_flush(t int, fd int) int {
+fn __sc_flush(t, fd int) int {
 	if __fx != 0 { __outside() }
 	while __ld(t + 896) < __ld(t + 888) {
 		k := __os_send_nb(fd, __ld(t + 880) + __ld(t + 896), __ld(t + 888) - __ld(t + 896))
@@ -202,14 +202,14 @@ fn __sc_words(t int) {
 
 // Encrypts up to n bytes at p and sends them: the count that went out, -1 when the connection
 // is broken, -2 when the socket is full. After -2 the caller must come back with the same bytes.
-fn __sc_send(t int, fd int, p int, n int) int {
+fn __sc_send(t, fd, p, n int) int {
 	__os_lock(t + 8)
 	r := __sc_put(t, fd, p, n)
 	__os_unlock(t + 8)
 	return r
 }
 
-fn __sc_put(t int, fd int, p int, n int) int {
+fn __sc_put(t, fd, p, n int) int {
 	if __ld(t) == 3 { return -1 }
 	while true {
 		r := __sc_flush(t, fd)
@@ -240,7 +240,7 @@ fn __sc_put(t int, fd int, p int, n int) int {
 }
 
 // Says close_notify, once, as far as the socket takes it.
-fn __sc_close(t int, fd int) {
+fn __sc_close(t, fd int) {
 	__os_lock(t + 8)
 	if __ld(t) != 3 && __sc_flush(t, fd) == 1 {
 		kind := [1]

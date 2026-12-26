@@ -54,7 +54,7 @@ struct Macho {
 	sign int
 }
 
-fn mo_round(v int, by int) int { return (v + by - 1) & (0 - by) }
+fn mo_round(v, by int) int { return (v + by - 1) & (0 - by) }
 
 fn _uleb(out []byte, v int) {
 	while v > 127 {
@@ -134,21 +134,21 @@ struct Commands {
 }
 
 // Starts a command of `size` bytes.
-fn mo_command(c Commands, kind int, size int) []byte {
+fn mo_command(c Commands, kind, size int) []byte {
 	c.count += 1
 	native.le(c.out, kind, 4)
 	native.le(c.out, size, 4)
 	return c.out
 }
 
-fn mo_segment(c Commands, name str, addr int, memory int, off int, size int, rights int, sections int) {
+fn mo_segment(c Commands, name str, addr, memory, off, size, rights, sections int) {
 	o := mo_command(c, 0x19, 72 + 80 * sections)
 	_fixed(o, name, 16)
 	for v in [addr, memory, off, size] { native.le(o, v, 8) }
 	for v in [rights, rights, sections, 0] { native.le(o, v, 4) }
 }
 
-fn mo_section(c Commands, base int, name str, segment str, addr int, size int, off int, flags int) {
+fn mo_section(c Commands, base int, name, segment str, addr, size, off, flags int) {
 	o := c.out
 	_fixed(o, name, 16)
 	_fixed(o, segment, 16)
@@ -236,7 +236,7 @@ fn mo_headers(m Macho, libraries []str, uuid []byte) []byte {
 
 // ---- the signature: its numbers have the highest byte first ----
 
-fn _be(out []byte, v int, n int) {
+fn _be(out []byte, v, n int) {
 	for k in 0..n { append(out, byte(v >> (8 * (n - 1 - k)))) }
 }
 
@@ -283,7 +283,7 @@ struct _Node {
 }
 
 // How many of the first letters all names from lo to hi have, which are sorted.
-fn _common(names []str, lo int, hi int) int {
+fn _common(names []str, lo, hi int) int {
 	a := names[lo]
 	b := names[hi - 1]
 	n := 0

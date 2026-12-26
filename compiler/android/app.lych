@@ -28,7 +28,7 @@ struct App {
 
 // Reads the lines `app KEY VALUE` of lychee.mod, without their first word. The defaults come
 // from the name of the program and the version of the project.
-fn settings(program str, version str, lines_ []str) !App {
+fn settings(program, version str, lines_ []str) !App {
 	a := App{id: "lychee.app.${simple(program)}", label: program, version: version, color: 0xFFFFFF, night: -1}
 	if version == "" { a.version = "1" }
 	for line in lines_ {
@@ -252,7 +252,7 @@ fn _full(path str) !str {
 	return replace(full_path(path)?, "\\", "/")
 }
 
-fn _collect(root str, prefix str, mine []str, out Packed) ! {
+fn _collect(root, prefix str, mine []str, out Packed) ! {
 	for name in list_dir("${root}/${prefix}")? {
 		at := prefix + name
 		path := "${root}/${at}"
@@ -306,7 +306,7 @@ fn is_png(data str) bool {
 	return len(data) > 24 && starts_with(data, "\x89PNG\r\n\x1a\n")
 }
 
-fn png_part(table []int, name str, data str) []byte {
+fn png_part(table []int, name, data str) []byte {
 	out := []
 	be(out, len(data))
 	push(out, name)
@@ -316,7 +316,7 @@ fn png_part(table []int, name str, data str) []byte {
 }
 
 // How much of a dot of the picture lies in a circle: 0 to 1.
-fn cover(x int, y int, cx float, cy float, r float) float {
+fn cover(x, y int, cx, cy, r float) float {
 	dx := float(x) + 0.5 - cx
 	dy := float(y) + 0.5 - cy
 	return max(0.0, min(1.0, r - sqrt(dx * dx + dy * dy) + 0.5))

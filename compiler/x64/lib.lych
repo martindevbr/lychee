@@ -13,7 +13,7 @@ const _AT = 32
 
 // A way in that calls `to`. `fun` is the function that C calls back, or -1; `narrow_out` when its result is a C
 // float of 32 bits, `floats` which of its arguments are.
-fn _from_c(g native.Gen, to int, x lower.Given, k int, fun int, floats int) native.Asm {
+fn _from_c(g native.Gen, to int, x lower.Given, k, fun, floats int) native.Asm {
 	a := native.asm()
 	n := len(x.tys)
 	keep := (_AT + 64 + 8 * n + 15) / 16 * 16
@@ -61,7 +61,7 @@ fn _from_c(g native.Gen, to int, x lower.Given, k int, fun int, floats int) nati
 }
 
 // The way into function f of a library for C that calls it back, on whatever thread.
-fn lib_way(g native.Gen, f int, floats int) native.Asm {
+fn lib_way(g native.Gen, f, floats int) native.Asm {
 	fun := g.p.cx.prog.funcs[f]
 	return _from_c(g, g.p.cx.index["__lib_enter"], lower.Given{name: "", tys: fun.ptys, ret: fun.ret, bad: 0}, -1, f, floats)
 }

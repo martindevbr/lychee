@@ -118,7 +118,7 @@ fn __pg_conf(url str) !PgConf {
 	return c
 }
 
-fn __pg_count(name str, v str) !int {
+fn __pg_count(name, v str) !int {
 	if !is_digits(v) || len(v) > 5 { fail __pg_url_error("${name} is a whole number") }
 	return parse_int(v)?
 }
@@ -237,7 +237,7 @@ fn __pg_prove(conf PgConf, p PgConn) ! {
 	}
 }
 
-fn __pg_refuse(p PgConn, what str, way str) ! {
+fn __pg_refuse(p PgConn, what, way str) ! {
 	more := ""
 	if way != "" { more = "; require_auth=${way} in the URL allows it" }
 	__pg_broken(p, "the server ${p.net.host} was refused: ${what}${more}", "28000")?

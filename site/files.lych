@@ -2,7 +2,7 @@
 
 import "std/fs"
 
-fn copy_file(from str, to str) ! {
+fn copy_file(from, to str) ! {
 	write_file(to, read_file(from)?)?
 }
 
@@ -14,7 +14,7 @@ fn make_dirs(path str) ! {
 	make_dir(path)?
 }
 
-fn copy_dir(from str, to str) ! {
+fn copy_dir(from, to str) ! {
 	make_dirs(to)?
 	for name in list_dir(from)? {
 		if is_dir("${from}/${name}") { copy_dir("${from}/${name}", "${to}/${name}")? } else { copy_file("${from}/${name}", "${to}/${name}")? }
@@ -31,14 +31,14 @@ fn remove_dir(path str) ! {
 }
 
 // Writes a file and makes the directories above it.
-fn put_file(path str, data str) ! {
+fn put_file(path, data str) ! {
 	parts := split(path, "/")
 	make_dirs(join(parts[..len(parts) - 1], "/"))?
 	write_file(path, data)?
 }
 
 // The names in a directory that end in `ending`, without it, in order.
-fn names_in(path str, ending str) ![]str {
+fn names_in(path, ending str) ![]str {
 	found := filter(list_dir(path)?, n => ends_with(n, ending))
 	return map(found, n => n[..len(n) - len(ending)])
 }

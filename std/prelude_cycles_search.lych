@@ -46,7 +46,7 @@ const __CW_BACK = 1073741824
 const __CW_SELF = 2147483648
 
 // With `sign` there are signs of garbage.
-fn __cyc_begin(s int, sign int) {
+fn __cyc_begin(s, sign int) {
 	__st(s + __CS_SIGN, sign)
 	__st(s + __CS_LIVE, __live)
 	for w in [__CS_MET, __CS_USED, __CS_FREED] { __st(s + w, 0) }
@@ -70,14 +70,14 @@ fn __cyc_end(s int) {
 
 // Does about n references of the search. What it frees goes to the pages: so the next ones come from
 // there page by page, and the search after this one hears of it.
-fn __cyc_work(s int, n int) {
+fn __cyc_work(s, n int) {
 	many := __pages() && __memcheck & 4 == 0
 	if many { __memcheck = __memcheck | 4 }
 	__cyc_steps(s, n)
 	if many { __many_end() }
 }
 
-fn __cyc_steps(s int, n int) {
+fn __cyc_steps(s, n int) {
 	while n > 0 && __ld(s + __CS_STEP) != 0 {
 		step := __ld(s + __CS_STEP)
 		if step == 1 {
@@ -106,7 +106,7 @@ fn __cyc_steps(s int, n int) {
 // Most of the time of a search that finds nothing goes into steps 1 and 2, so they go through a page at
 // once, with what they need at hand.
 
-fn __cyc_count(s int, n int) int {
+fn __cyc_count(s, n int) int {
 	while n > 0 {
 		// Lists are known by who refers to them, since they do not say what they hold.
 		k := __ld(s + __CS_LIST)
@@ -150,7 +150,7 @@ fn __cyc_count(s int, n int) int {
 }
 
 // Counts the references of all objects of a page. How much work it was.
-fn __cyc_count_page(s int, page int) int {
+fn __cyc_count_page(s, page int) int {
 	types := __types
 	b := page + 128
 	end := __cyc_page_end(page)
@@ -201,7 +201,7 @@ fn __cyc_count_page(s int, page int) int {
 }
 
 // One more reference to q, from p.
-fn __cyc_meet(s int, p int, q int) {
+fn __cyc_meet(s, p, q int) {
 	if q == 0 || __ldb(q - 1) == 0 { return }
 	e := __cyc_make(s, q)
 	w := __ld(e)
@@ -225,14 +225,14 @@ fn __cyc_own(p int) int {
 	return __cyc_name(__ld(part), p)
 }
 
-fn __cyc_name(page int, p int) int {
+fn __cyc_name(page, p int) int {
 	if page <= 0 || page >= 1 << 22 { return 0 }
 	return (page << 42) | (((p & (__PAGE - 1)) >> 4) << 32)
 }
 
 // The entry of the object that is named in the upper half of w, or 0 when it is not known. It is found
 // by the list of pages alone, and lies in the entries of that page, whatever w is.
-fn __cyc_owner(s int, w int) int {
+fn __cyc_owner(s, w int) int {
 	page := (w >> 42) & 4194303
 	if page == 0 || page > __ld(s + __CS_LAST) { return 0 }
 	part := __cyc_page_part(__ld(__ld(s + __CS_PAGES) + (page - 1) * 8))
@@ -241,7 +241,7 @@ fn __cyc_owner(s int, w int) int {
 }
 
 // The object whose entry that is.
-fn __cyc_owner_at(s int, w int) int {
+fn __cyc_owner_at(s, w int) int {
 	page := (w >> 42) & 4194303
 	return __ld(__ld(s + __CS_PAGES) + (page - 1) * 8) + ((w >> 32) & 1023) * 16 + 8
 }
@@ -302,7 +302,7 @@ fn __cyc_held(s int) bool {
 
 // ---- 2: what is in use ----
 
-fn __cyc_use(s int, n int) int {
+fn __cyc_use(s, n int) int {
 	while n > 0 {
 		if __ld(s + __CS_WAY + 8) > 0 {
 			n = __cyc_lead(s, n)
@@ -336,7 +336,7 @@ fn __cyc_use(s int, n int) int {
 }
 
 // The objects of a page that have a reference from outside.
-fn __cyc_use_page(s int, page int) int {
+fn __cyc_use_page(s, page int) int {
 	types := __types
 	b := page + 128
 	end := __cyc_page_end(page)
@@ -359,7 +359,7 @@ fn __cyc_use_page(s int, page int) int {
 }
 
 // Puts an object on the list when it has more references than were found, or other than those.
-fn __cyc_look(s int, p int) {
+fn __cyc_look(s, p int) {
 	e := __cyc_entry(s, p)
 	w := 0
 	if e != 0 { w = __ld(e) }
@@ -373,7 +373,7 @@ fn __cyc_look(s int, p int) {
 
 // What the objects on the list refer to is in use too, and goes on the list. A long list goes on later:
 // then the place in it, as an odd number, stands on top of it.
-fn __cyc_lead(s int, n int) int {
+fn __cyc_lead(s, n int) int {
 	way := s + __CS_WAY
 	used := 0
 	last := 0

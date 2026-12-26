@@ -1,0 +1,92 @@
+name: Release for macOS
+
+# The part of a release that needs a Mac: tests the compiler for macOS, packs it, and installs what was packed. release.yml
+# calls it after everybody else's files are out, and macos-release-try.yml calls it to try the same without a release.
+# It publishes nothing: the file and its sum are the artifact macos-dist. The artifact bin has the compilers.
+
+on:
+  workflow_call:
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    runs-on: macos-latest
+    timeout-minutes: 40
+    env:
+      LYCHEE_HOST: 127.0.0.1
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: bin
+          path: bin
+      - name: The released compiler writes itself, and the one for x86-64
+        run: |
+          set -e
+          mkdir -p target
+          chmod 755 bin/lychee-macos
+          bin/lychee-macos build compiler/lyc.lych -o target/again-macos
+          bin/lychee-macos build --target linux compiler/lyc.lych -o target/again
+          cmp bin/lychee-macos target/again-macos
+          cmp bin/lychee target/again
+      - name: Test
+        run: |
+          set -e
+          mkdir -p target/release
+          cp bin/lychee-macos target/release/lychee
+          for f in tests/*.lych compiler/tests.lych compiler/*_tests.lych; do
+            target/release/lychee test "$f"
+          done
+      - name: Install script and upgrade, against a local fake release
+        run: sh tests/install/test_install.sh bin/lychee-macos
+
+  pack:
+    needs: test
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: bin
+          path: bin
+      - name: Pack, with a sum of its own
+        run: |
+          set -e
+          mkdir -p dist pack
+          cp bin/lychee-macos pack/lychee
+          chmod 755 pack/lychee
+          cp LICENSE pack/
+          printf 'Lychee %s\nhttps://github.com/martindevbr/lychee\n\nPut the lychee executable in a directory on your PATH, then run: lychee spec\ninstall.sh in the repository does this for you.\n' "$(cat VERSION)" > pack/README.txt
+          tar -czf dist/lychee-macos-arm64.tar.gz --owner=0 --group=0 -C pack lychee LICENSE README.txt
+          (cd dist && sha256sum lychee-macos-arm64.tar.gz > SHA256SUMS-macos-arm64)
+          cat dist/SHA256SUMS-macos-arm64
+      - uses: actions/upload-artifact@v4
+        with:
+          name: macos-packed
+          path: dist
+
+  install:
+    needs: pack
+    runs-on: macos-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: bin
+          path: bin
+      - uses: actions/download-artifact@v4
+        with:
+          name: macos-packed
+          path: dist
+      - name: install.sh and lychee upgrade take the packed file
+        run: sh tests/install/test_packed.sh dist bin/lychee-macos
+      # Under its last name only now, when it is known to be good.
+      - uses: actions/upload-artifact@v4
+        with:
+          name: macos-dist
+          path: |
+            dist/lychee-macos-arm64.tar.gz
+            dist/SHA256SUMS-macos-arm64

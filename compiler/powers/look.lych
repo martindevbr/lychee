@@ -78,7 +78,7 @@ fn look(prog tree.TProg, bits []int) Look {
 	}
 	library := own()
 	for i, f in prog.funcs {
-		if prog.trusted[f.file] && (has(c.doors, f.name) || contains(library, f.name)) { continue }
+		if prog.trusted[f.file] && (has(c.doors, _base_name(f.name)) || contains(library, f.name)) { continue }
 		c.now = i
 		tree.walk(c, f.body, _stmt, _expr)
 	}
@@ -86,8 +86,8 @@ fn look(prog tree.TProg, bits []int) Look {
 		c.now = i
 		if f.is_ext && !prog.trusted[f.file] { _add(c, Power{kind: LIB, how: Name, target: f.dll, at: i, pos: f.pos}) }
 		if prog.trusted[f.file] && contains(library, f.name) { _add(c, Power{kind: OWN, how: Any, target: _DARK, at: i, pos: f.pos}) }
-		if !prog.trusted[f.file] || !has(c.doors, f.name) { continue }
-		for d in c.doors[f.name] {
+		if !prog.trusted[f.file] || !has(c.doors, _base_name(f.name)) { continue }
+		for d in c.doors[_base_name(f.name)] {
 			target := _DARK
 			if d.how != Any { target = _hole(d.arg) }
 			if d.how == Host { target += ":" + _hole(d.arg + 1) }
@@ -98,7 +98,7 @@ fn look(prog tree.TProg, bits []int) Look {
 	// The fields need the locals of their functions, and those are known only now.
 	for i, f in prog.funcs {
 		c.now = i
-		closed := prog.trusted[f.file] && (has(c.doors, f.name) || contains(library, f.name))
+		closed := prog.trusted[f.file] && (has(c.doors, _base_name(f.name)) || contains(library, f.name))
 		if !closed { tree.walk(c, f.body, _field_stmt, _field_expr) }
 	}
 	// First come, first served: so the way that is kept is the shortest.
@@ -112,6 +112,9 @@ fn look(prog tree.TProg, bits []int) Look {
 	}
 	return c
 }
+
+// `struct_at[POINT]` is struct_at, for every type.
+fn _base_name(name str) str { return split(name, "[")[0] }
 
 fn _hole(i int) str { return _HOLE + chr(33 + i) }
 
@@ -134,7 +137,7 @@ fn _add(c Look, p Power) {
 
 // ---- reading the functions ----
 
-fn _site(c Look, name str, args []tree.TE, kept []tree.TE, pos int, value bool) {
+fn _site(c Look, name str, args, kept []tree.TE, pos int, value bool) {
 	to := c.index[name] or -1
 	if to < 0 { return }
 	// A test function and the entry have no places.
@@ -226,7 +229,7 @@ fn _asked(c Look, fn_at int, seen map[int]bool) bool {
 	return any(c.callers[fn_at], s => _asked(c, s.from, seen))
 }
 
-fn _field(c Look, name str, field str, e tree.TE, pos int) {
+fn _field(c Look, name, field str, e tree.TE, pos int) {
 	for d in (c.fields["${name}.${field}"] or []) {
 		for v in _eval(c, c.now, e) {
 			if v == "" || (!_made(c) && (v == _DARK || ends_with(v, _DARK))) { continue }
@@ -302,7 +305,7 @@ fn _through(c Look, p Power, s _Site) []_Known {
 }
 
 // Each text of the first list with each of the second behind it.
-fn _cat(a []str, b []str) []str {
+fn _cat(a, b []str) []str {
 	out := make([]str, 0)
 	for x in a {
 		if ends_with(x, _DARK) {
@@ -334,7 +337,7 @@ struct _Uses {
 
 // Whether a list keeps its first element: every use of the local is one that reads it, starts a program with it or
 // adds at its end. Another name for the list, a call that gets it, a closure: each could change it.
-fn _steady(c Look, f int, slot int) bool {
+fn _steady(c Look, f, slot int) bool {
 	u := _Uses{slot: slot, c: c}
 	tree.walk(u, c.prog.funcs[f].body, (u, s) => {
 		match s.k {

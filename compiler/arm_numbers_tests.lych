@@ -46,7 +46,7 @@ fn _run(c AzCode, args int) {
 	assert c.t.pc == AZ_BASE + 65536
 }
 
-fn _put(c AzCode, k int, off int, x Big, words int) {
+fn _put(c AzCode, k, off int, x Big, words int) {
 	low := big_shl(big(1), 32)
 	for j in 0..2 * words {
 		q := big_divmod(x, low)
@@ -55,7 +55,7 @@ fn _put(c AzCode, k int, off int, x Big, words int) {
 	}
 }
 
-fn _get(c AzCode, k int, words int) Big {
+fn _get(c AzCode, k, words int) Big {
 	x := big(0)
 	for j in 0..2 * words { x = big_add(big_shl(x, 32), big(mem_get32(c.s.mem, _at(k) + 4 * (2 * words - 1 - j)))) }
 	return x
@@ -137,7 +137,7 @@ test "products and sums modulo n" {
 }
 
 // The ladder of RFC 7748 as it stands there.
-fn _ladder(z Big, u Big) Big {
+fn _ladder(z, u Big) Big {
 	p := big_sub(big_shl(big(1), 255), big(19))
 	xs := [big(1), u]
 	zs := [big(0), big(1)]

@@ -101,12 +101,15 @@ fn _pieces(src str, code []str, path str) !map[str]Piece {
 			ItFn(f) {
 				c.kind = "fn"
 				c.name = f.name
+				// `a, b str` and `a str, b str` are the same.
+				for x in f.params { x.shared = false }
 				c.sig = trim(server.function(f))
 			}
-			ItStruct(n, tps, ms, _) {
+			ItStruct(n, tps, ms, _, outside) {
 				c.kind = "struct"
 				c.name = n
 				c.sig = "struct ${n}${syntax.tparams_text(tps)}"
+				if outside { c.sig = "extern ${c.sig}" }
 				c.members = map(ms, m => "${m.name} ${syntax.type_text(m.types[0])}")
 			}
 			ItEnum(n, tps, ms, _) {
@@ -159,7 +162,7 @@ fn _new_lines(diff str) map[int]bool {
 const _DIFF = ["-c", "core.quotepath=off", "diff", "--no-ext-diff", "--no-textconv", "--no-renames", "--no-color"]
 
 // What lies in the working tree against a commit, whose files are in `tree`.
-fn _change(top str, id str, tree str) !Changed {
+fn _change(top, id, tree str) !Changed {
 	c := Changed{files: [], others: []}
 	names := split(_git(top, append(_DIFF[..], "--name-only", "-z", id, "--"), {})?, "\0")
 	new_ones := split(_git(top, ["-c", "core.quotepath=off", "ls-files", "--others", "--exclude-standard", "-z"], {})?, "\0")

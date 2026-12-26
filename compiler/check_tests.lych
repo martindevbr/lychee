@@ -186,7 +186,7 @@ fn ckt_bodies(p syntax.Parsed) []CktBody {
 // the table of child process groups were one, so a Linux program that had used spawn sent
 // SIGKILL to other processes when it ended.
 test "every global of the library has one owner" {
-	for target in [0, load.LINUX, load.WASM] {
+	for target in [0, load.LINUX, load.LINUX + load.ARM, load.LINUX + load.ARM + load.MAC, load.WASM] {
 		layer := load.of(target).layer
 		owner := make(map[str]str)
 		for n in list_dir("std")? {
@@ -201,6 +201,21 @@ test "every global of the library has one owner" {
 			}
 		}
 		assert len(owner) > 10
+	}
+}
+
+// A function of the system that a module calls and that one of the layers does not have shows only in a program for
+// that system that uses it: here all of the library is checked for each, macOS too, whose calls of Linux
+// (load.named_calls) are functions in std/os_macos_calls.lych.
+test "every system has all that the library calls" {
+	src := "${join(map(load.std_modules(), m => "import \"${m}\"\n"), "")}\nfn twice(x int) int { return x * 2 }\nfn main() { }\n"
+	mac := load.LINUX + load.ARM + load.MAC
+	// For `lychee profile` and libraries too, which have files of their own.
+	more := [load.PROFILE, load.LINUX + load.PROFILE, mac + load.PROFILE, load.LIB, load.LINUX + load.CLIB + load.LIB, mac + load.LIB]
+	for target in append([0, load.LINUX, load.LINUX + load.ARM, mac, load.WASM], more...) {
+		got := ckt_text(load.load_source("all.lych", src, target + load.CHECK + load.ALL, ""))
+		if got != "ok" { println("${load.of(target).name}:\n${got}") }
+		assert got == "ok"
 	}
 }
 

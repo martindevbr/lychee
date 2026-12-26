@@ -31,7 +31,7 @@ fn __rx_run(re Regex, spans bool) RxRun {
 // `base` or more: a thread of higher priority waits there. At the end of the program it
 // sets `hit` and stops, as the rest has a lower priority than this match. A chain of moves
 // is followed in place; only the second branch of a split waits on the stack.
-fn __rx_follow(re Regex, run RxRun, text str, pos int, pcs []int, count int, pc0 int, base int) int {
+fn __rx_follow(re Regex, run RxRun, text str, pos int, pcs []int, count, pc0, base int) int {
 	ops := re.ops
 	xs := re.xs
 	mark := run.mark
@@ -115,7 +115,7 @@ fn __rx_skip(re Regex, q RxQuick, text str, p int) int {
 }
 
 // Writes match number `k` over whatever a dropped path had found from there on.
-fn __rx_put(out []int, k int, start int, end int) {
+fn __rx_put(out []int, k, start, end int) {
 	if 2 * k < len(out) {
 		out[2 * k] = start
 		out[2 * k + 1] = end
@@ -366,7 +366,7 @@ fn __rx_trace(re Regex) RxTrace {
 }
 
 // Adds a thread to the notes.
-fn __rx_note(tr RxTrace, pc int, from int) {
+fn __rx_note(tr RxTrace, pc, from int) {
 	if tr.used < len(tr.pcs) {
 		tr.pcs[tr.used] = pc
 		tr.froms[tr.used] = from
@@ -379,7 +379,7 @@ fn __rx_note(tr RxTrace, pc int, from int) {
 
 // __rx_follow for the notes: the end of the program is noted like an instruction that
 // waits for a byte.
-fn __rx_note_all(re Regex, tr RxTrace, text str, pos int, pc0 int, from int) {
+fn __rx_note_all(re Regex, tr RxTrace, text str, pos, pc0, from int) {
 	ops := re.ops
 	xs := re.xs
 	mark := tr.mark
@@ -414,7 +414,7 @@ fn __rx_note_all(re Regex, tr RxTrace, text str, pos int, pc0 int, from int) {
 
 // Runs from p0, whose threads are the only notes, over `size` letters or to p1. The threads of position
 // __rx_place(tr, i) are the notes from at[i] to at[i + 1].
-fn __rx_block(re Regex, tr RxTrace, text str, p0 int, p1 int, size int) {
+fn __rx_block(re Regex, tr RxTrace, text str, p0, p1, size int) {
 	ops := re.ops
 	xs := re.xs
 	tr.at = [0, tr.used]
@@ -473,7 +473,7 @@ fn __rx_place(tr RxTrace, k int) int {
 
 // Finds the empty moves that led from pc0 to `goal` at position `pos`, and writes the
 // slots passed on the way that have no value yet.
-fn __rx_way(re Regex, tr RxTrace, text str, pos int, pc0 int, goal int, slots []int) {
+fn __rx_way(re Regex, tr RxTrace, text str, pos, pc0, goal int, slots []int) {
 	if pc0 == goal { return }
 	ops := re.ops
 	xs := re.xs
@@ -523,7 +523,7 @@ fn __rx_way(re Regex, tr RxTrace, text str, pos int, pc0 int, goal int, slots []
 
 // The slots of the match from `start` to `end`: 2g and 2g + 1 are the start and the end
 // of group g, or -1.
-fn __rx_slots(re Regex, tr RxTrace, text str, start int, end int) []int {
+fn __rx_slots(re Regex, tr RxTrace, text str, start, end int) []int {
 	slots := make([]int, 2 * (re.groups + 1), -1)
 	size := 256
 	while size * size < end - start { size *= 2 }

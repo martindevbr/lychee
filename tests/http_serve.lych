@@ -162,7 +162,7 @@ fn start_server(mode str) !Server {
 
 // The same, with the server's stderr going to a file when log is not empty, and a word for
 // the shell before the command.
-fn start_logged(mode str, log str, before str) !Server {
+fn start_logged(mode, log, before str) !Server {
 	serve_if_asked()?
 	file := "${exe_path()}-port-${random(1000000000)}"
 	to := ""
@@ -325,7 +325,7 @@ fn take_log(log str) !str {
 }
 
 // A GET that, when it fails, prints what the server wrote to its log.
-fn logged_get(s Server, log str, path str) !Response {
+fn logged_get(s Server, log, path str) !Response {
 	r := http_get("${s.base}${path}") catch e {
 		text := read_file(log) catch x { "" }
 		fail "GET ${path}: ${e}; server log: ${text}"
@@ -489,7 +489,7 @@ test "slow handlers do not hold up other connections" {
 }
 
 // The value of a line of log_metrics.
-fn metric(text str, name str) int {
+fn metric(text, name str) int {
 	for l in split(text, "\n") {
 		if starts_with(l, "${name} ") { return parse_int(l[len(name) + 1..]) or -1 }
 	}

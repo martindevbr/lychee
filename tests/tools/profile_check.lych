@@ -3,7 +3,7 @@
 //     lychee run tests/tools/profile_check.lych [path of lychee]
 //
 // Time: by the counters of the Linux kernel, by the timer inside the program (Linux with
-// LYCHEE_PERF=0) and by the sampling thread on Windows. Where the kernel forbids its counters,
+// LYCHEE_PERF=0, and macOS) and by the sampling thread on Windows. Where the kernel forbids its counters,
 // the command takes the timer by itself, and the check says so. Objects: the counts are exact but
 // for the last few in a thousand.
 //
@@ -24,7 +24,7 @@ struct Run {
 	env map[str]str
 }
 
-fn profile(r Run, program str, options []str, args []str) !RunResult {
+fn profile(r Run, program str, options, args []str) !RunResult {
 	cmd := [r.lychee, "profile"]
 	append(cmd, options...)
 	append(cmd, program)
@@ -33,7 +33,7 @@ fn profile(r Run, program str, options []str, args []str) !RunResult {
 	return RunResult{code: got.code, out: replace(got.out, "\r\n", "\n"), err: replace(got.err, "\r\n", "\n")}
 }
 
-fn matches(pattern str, text str) !bool { return regex_match(regex_compile("(?m)" + pattern)?, text) }
+fn matches(pattern, text str) !bool { return regex_match(regex_compile("(?m)" + pattern)?, text) }
 
 // The program's own exit code and output, each named when it is wrong.
 fn ends(r Run, what str, got RunResult, code int, out str) {
@@ -42,7 +42,7 @@ fn ends(r Run, what str, got RunResult, code int, out str) {
 }
 
 // The share of a line of the report, in percent, is about what it should be.
-fn near(r Run, what str, got RunResult, pattern str, want float, by float) ! {
+fn near(r Run, what str, got RunResult, pattern str, want, by float) ! {
 	m := regex_find(regex_compile("(?m)^ *([0-9.]+)%  " + pattern)?, got.err)
 	share := -1.0
 	if x := m { share = parse_float(x.groups[0])? }
@@ -73,7 +73,7 @@ fn main() ! {
 	c := Checks{}
 	r := Run{c: c, lychee: tested(first(args()))?, what: "time"}
 	times(r)?
-	if os_name() != "windows" { times(Run{c: c, lychee: r.lychee, what: "timer", env: {"LYCHEE_PERF": "0"}})? }
+	if os_name() == "linux" { times(Run{c: c, lychee: r.lychee, what: "timer", env: {"LYCHEE_PERF": "0"}})? }
 	r.what = "objects"
 	objects := profile(r, "tests/tools/profiled/objects.lych", ["--memory"], [])?
 	ends(r, "", objects, 7, "300000\n")

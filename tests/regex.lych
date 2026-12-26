@@ -14,13 +14,13 @@ fn fm(r Regex, text str) Match {
 	return regex_find(r, text) or Match{start: -1, end: -1, text: "", groups: []}
 }
 
-fn found(p str, text str) str {
+fn found(p, text str) str {
 	r := regex_compile(p) catch e { return "BAD PATTERN: ${e}" }
 	if m := regex_find(r, text) { return m.text }
 	return "<none>"
 }
 
-fn groups_of(p str, text str) []str {
+fn groups_of(p, text str) []str {
 	r := regex_compile(p) catch e { return ["BAD PATTERN: ${e}"] }
 	if m := regex_find(r, text) { return m.groups }
 	return ["<none>"]
@@ -32,19 +32,19 @@ fn compile_error(p str) str {
 	return msg
 }
 
-fn all_texts(p str, text str) []str {
+fn all_texts(p, text str) []str {
 	out := make([]str, 0)
 	r := regex_compile(p) catch e { return ["BAD PATTERN: ${e}"] }
 	for m in regex_find_all(r, text) { append(out, m.text) }
 	return out
 }
 
-fn replaced(p str, text str, repl str) str {
+fn replaced(p, text, repl str) str {
 	r := regex_compile(p) catch e { return "BAD PATTERN: ${e}" }
 	return regex_replace(r, text, repl)
 }
 
-fn pieces(p str, text str) []str {
+fn pieces(p, text str) []str {
 	r := regex_compile(p) catch e { return ["BAD PATTERN: ${e}"] }
 	return regex_split(r, text)
 }
@@ -296,7 +296,7 @@ test "pathological patterns finish at once" {
 }
 
 // Matches as "start:end".
-fn spans(p str, text str) []str {
+fn spans(p, text str) []str {
 	out := make([]str, 0)
 	for m in regex_find_all(re(p), text) { append(out, "${m.start}:${m.end}") }
 	return out

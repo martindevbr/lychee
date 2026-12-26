@@ -1,7 +1,7 @@
 // Part of std/big: powers and inverses modulo a number.
 
 // b^e mod m, for b below m.
-fn __big_pow_mod(b []int, e []int, m []int) []int {
+fn __big_pow_mod(b, e, m []int) []int {
 	if len(m) == 1 && m[0] == 1 { return [] }
 	if len(e) == 0 { return [1] }
 	if len(b) == 0 { return [] }
@@ -53,7 +53,7 @@ fn __big_minus_inv(x int) int {
 
 // a mod m, or a / 2^(30 n) mod m for the inv of an odd m of n limbs. a is below m * 2^(30 n);
 // its list is used up.
-fn __big_red(a []int, m []int, inv int) []int {
+fn __big_red(a, m []int, inv int) []int {
 	if inv == 0 { return __big_divm(a, m).rem }
 	n := len(m)
 	for i in len(a)..2 * n + 2 { append(a, 0) }
@@ -100,7 +100,7 @@ fn __big_red(a []int, m []int, inv int) []int {
 }
 
 // 1 / a mod m by the steps of Euclid, or 0; a is from 0 to m - 1.
-fn __big_inverse(a Big, m Big) Big {
+fn __big_inverse(a, m Big) Big {
 	r0 := m
 	r1 := a
 	t0 := Big{}

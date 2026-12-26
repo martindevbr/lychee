@@ -28,7 +28,7 @@ fn follow(b Bits, funcs []?ir.Func) Follow {
 
 // x / y as any number, but that by the same y above 0 a larger x never gives less. This is the one fact that nothing here
 // proves: rounding toward zero keeps the order.
-fn quotient(w Follow, x []int, y []int) []int {
+fn quotient(w Follow, x, y []int) []int {
 	b := w.bits
 	q := fresh_word(b)
 	positive := less(b, word_of(0), y)
@@ -60,7 +60,7 @@ fn cell(w Follow, at []int, offset int) ![]int {
 	return out or fail "reads what nobody wrote, at ${offset}"
 }
 
-fn picked(b Bits, c int, x []int, y []int) []int {
+fn picked(b Bits, c int, x, y []int) []int {
 	out := make([]int, len(x))
 	for k in 0..len(x) { out[k] = pick(b, c, x[k], y[k]) }
 	return out
@@ -164,7 +164,7 @@ fn _next(b ir.Block) []int {
 	return []
 }
 
-fn _stop(w Follow, e _Frame, b int, when int) {
+fn _stop(w Follow, e _Frame, b, when int) {
 	fires := both(w.bits, e.runs[b], when)
 	w.stops = either(w.bits, w.stops, fires)
 	e.runs[b] = both(w.bits, e.runs[b], fires ^ 1)

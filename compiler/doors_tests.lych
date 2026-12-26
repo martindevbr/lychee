@@ -4,6 +4,7 @@
 //   lychee test compiler/doors_tests.lych
 
 import "std/fs"
+import "load"
 import "powers"
 import "syntax"
 
@@ -24,6 +25,12 @@ It takes the path of a folder, but only makes lasting what a door above has just
 : sync_dir
 It opens a serial port by its name, only for __port_open, which serial_open calls with the name that its door saw.
 : __com_open
+The terminal and the outputs of a program that proc_start, proc_open or pty_open has started, and what is known of
+its end. What it left running ends with it.
+: pty_open pty_close pty_size pty_hang pty_over proc_end proc_left proc_let pipe_ready
+macOS on a serial port that serial_open opened, or listing them for serial_ports.
+: __tty_get __tty_set __tty_speed __tty_flush __tty_drain __tty_do __tty_select __io_kind __io_all __io_next
+__io_release __io_fact __cf_name __cf_text __cf_number __cf_kind __cf_texts __cf_numbers __cf_release
 The answer of JavaScript that ran before, whose door is where it was started.
 : __js_take
 Operations of std/ui.js and std/app.js that are fixed: drawing, timers, the connection to the server that the page
@@ -247,6 +254,18 @@ fn _files() !map[str]str {
 test "every way out of the library is a door, or has a reason" {
 	// A new one goes into compiler/powers/doors.lych, and into std/limits.lych when it has a path.
 	assert join(_unknown(_files()?), "\n") == ""
+}
+
+test "a function of the system that takes a path has its limit" {
+	files := _files()?
+	for name, ds in powers.doors() {
+		if !starts_with(name, "__os_") || !any(ds, d => d.how == powers.Path || d.kind == powers.LOOK) { continue }
+		own := replace(name, "__os_", "__lim_")
+		// Permissions go from one file, looked at by then, to another that is open.
+		if contains(["__os_same_mode", "__os_private"], name) { continue }
+		assert load.limited("x", "${name}(", false) == "${own}(" && contains(files["limits"], "fn ${own}(")
+	}
+	for name, src in files { assert load.limited(name, src, false) != "" || src == "" }
 }
 
 test "a new way out is noticed" {

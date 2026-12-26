@@ -8,7 +8,7 @@ fn h_low(b byte) byte {
 }
 fn h_at(p []byte, i int) byte { return p[i] }
 fn h_word(b byte) bool { return is_letter(b) || h_digit(b) || b == '_' }
-fn h_pick(c bool, a int, b int) int {
+fn h_pick(c bool, a, b int) int {
 	if c { return a }
 	return b
 }
@@ -18,7 +18,7 @@ fn h_clip(a int) int {
 	return a
 }
 fn h_put(p []byte, i int, b byte) { p[i] = b }
-fn h_add(a int, b int) int { return a + b }
+fn h_add(a, b int) int { return a + b }
 fn h_sq(a float) float { return a * a }
 fn h_class(b byte) int {
 	if b == ' ' || b == '\n' { return 0 }
@@ -38,7 +38,7 @@ fn rnd(r Rng, n int) int {
 	r.s = x
 	return ((x >> 8) & 0xFFFFFFFFFFFF) % n
 }
-fn mkb(r Rng, n int, mode int, c byte) []byte {
+fn mkb(r Rng, n, mode int, c byte) []byte {
 	xs := make([]byte, 0)
 	rare := rnd(r, n + 1)
 	while len(xs) < n {
@@ -64,13 +64,13 @@ fn text_byte(r Rng) int {
 	if rnd(r, 30) == 0 { return 10 }
 	return 97 + rnd(r, 26)
 }
-fn mkf(r Rng, n int, mode int) []bool {
+fn mkf(r Rng, n, mode int) []bool {
 	xs := make([]bool, 0)
 	rare := rnd(r, n + 1)
 	while len(xs) < n { append(xs, (mode == 0 && rnd(r, 2) == 0) || mode == 1 || (mode == 2 && len(xs) == rare) || (mode == 3 && len(xs) != rare)) }
 	return xs
 }
-fn mki(r Rng, n int, mode int) []int {
+fn mki(r Rng, n, mode int) []int {
 	xs := make([]int, 0)
 	while len(xs) < n {
 		v := rnd(r, 21) - 10
@@ -88,7 +88,7 @@ fn pick_f(r Rng) float {
 	zero := float(rnd(r, 1))
 	return [0.0, zero * -1.0, 1.0, -1.0, 0.1, 1.0e308, -1.0e308, 5.0e-324, 1.0 / zero, -1.0 / zero, zero / zero, 9007199254740993.0, 0.5, 3.75][rnd(r, 14)]
 }
-fn mkd(r Rng, n int, mode int) []float {
+fn mkd(r Rng, n, mode int) []float {
 	xs := make([]float, 0)
 	zero := float(rnd(r, 1))
 	while len(xs) < n {
@@ -205,7 +205,7 @@ fn int_of(b bool) int {
 	if b { return 1 }
 	return 0
 }
-fn drive(name str, f fn(Env) int, limit bool, cases int, base int, uses int) {
+fn drive(name str, f fn(Env) int, limit bool, cases, base, uses int) {
 	a := args()
 	if len(a) > 0 && a[0] != name { return }
 	h := Hash{h: 17}

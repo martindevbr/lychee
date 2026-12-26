@@ -22,7 +22,7 @@ const _FM_64 = 251
 const _FM_REG = 252
 const _FM_REG_FAR = 253
 
-fn form(old ir.Func, new ir.Func, loops []Subject) []byte {
+fn form(old, new ir.Func, loops []Subject) []byte {
 	w := _Out{places: {}, messages: {}}
 	_n(w, old.nv)
 	_n(w, new.nv)
@@ -58,7 +58,7 @@ fn form(old ir.Func, new ir.Func, loops []Subject) []byte {
 	return w.data
 }
 
-fn _same(a ir.Block, b ir.Block) bool {
+fn _same(a, b ir.Block) bool {
 	if len(a.insts) != len(b.insts) { return false }
 	for k, x in a.insts {
 		y := b.insts[k]
@@ -91,7 +91,7 @@ fn _n(w _Out, v int) {
 	}
 }
 
-fn _low(w _Out, v int, n int) {
+fn _low(w _Out, v, n int) {
 	for k in 0..n { push(w.data, byte((v >> (8 * k)) & 255)) }
 }
 

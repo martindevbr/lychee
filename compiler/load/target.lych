@@ -39,16 +39,16 @@ struct Target {
 const _WASM = "cas pages par_do stop_word trace trap_place xadd xchg"
 
 const _CHIP = "grow1 grow8 pushs attempt_failed alloc_as alloc_unset cas cat7 cat_put chunk class class_size cyc_grain cyc_keep cyc_parts cyc_state cyc_walk eprint find_byte find_ends flush free free_items
-float_near hash_seed main_failed map_slot_s memeq move narrow new32 new48 pages par_do part pk8 print quick raw raw_unset rawfree
-read_all read_bytes read_line salloc sfree spread stop_word str_hash text text7 texteq trap un8 words_anywhere xadd
+float_near hash_seed main_failed map_slot_s memeq move narrow new32 new48 pages par_do part part7 pk8 print quick raw raw_unset rawfree
+read_all read_bytes read_line salloc sfree slice_same spread stop_word str_hash text text7 texteq trap un8 words_anywhere xadd
 xchg"
 
-const _ARM = "cpu_crypto fault_text os_fault* os_poll_ctl os_poll_wait os_syscall page_size poll st_mode vdso_find"
+const _ARM = "cpu_crypto fault_text os_fault* os_poll_ctl os_poll_wait os_syscall page_size poll st_mode st_owner vdso_find"
 
 // What macOS has otherwise than Linux (std/os_macos*.lych). With the ARM64 Linux it shares the traces of
 // faults, whose __arm_fault_text takes its place first.
-const _MAC = "child_place close_others cpu_crypto from_here keep_end names os_busy os_cpus os_error os_exe os_fault* os_full os_guard os_guard_berth os_memory os_memory_now
-os_name os_poll_add os_poll_del os_poll_new os_poll_out os_poll_wait os_resolve os_rest os_reuseport os_share os_syscall os_thread os_thread_end
+const _MAC = "child_place close_others cpu_crypto from_here keep_end keep_reap names os_busy os_cpus os_error os_exe os_fault* os_full os_guard os_guard_berth os_memory os_memory_now
+os_name os_poll_add os_poll_del os_poll_new os_poll_out os_poll_wait os_proc_left os_proc_stop os_pty_open os_resolve os_rest os_reuseport os_same_mode os_share os_syscall os_thread os_thread_end
 page_size proc_stat proc_tree scratch vdso_find"
 
 // The functions __thr_NAME of std/os_wasm_threads.lych, which take their places only in programs
@@ -87,7 +87,7 @@ fn added(mode int, t Target) []str {
 	if mode & LIMIT != 0 { return append(added(mode - LIMIT, t), "limits") }
 	if mode & LIB != 0 { return append(added(mode - LIB, t), ["os_lib", "os_${replace(t.name, "-arm64", "")}_lib"]...) }
 	if mode & CLIB != 0 { return append(added(mode - CLIB, t), "os_linux_clib") }
-	if mode & PROFILE != 0 { return ["profile", "os_${t.name}_profile"] }
+	if mode & PROFILE != 0 { return ["profile", "os_${replace(t.name, "-arm64", "")}_profile"] }
 	if mode & RECORD != 0 { return ["os_${t.name}_record", "os_${t.name}_record_calls"] }
 	if mode & REPLAY != 0 { return ["replay"] }
 	return []
@@ -95,7 +95,7 @@ fn added(mode int, t Target) []str {
 
 // The source of a library file as a mode needs it, or "" when a place that it changes is not
 // there any more.
-fn changed(mode int, name str, src str) str {
+fn changed(mode int, name, src str) str {
 	if mode & MAC != 0 && starts_with(name, "os_linux") && name != "os_linux_arm64" { src = named_calls(src) }
 	if mode & MAC != 0 && name == "os_linux_arm64" { src = _puts(src, _faults_in_c()) }
 	// No chip runs a server, whose questions may not reach outside (__outside). The line stays, for the traces.
@@ -136,7 +136,7 @@ fn _with_c(name str) []str {
 	if name == "os_linux_run" { return ["\twords := __env_list([\"\${name}=\${value}\"])\n", "\t__clib_setenv(name, value)\n\twords := __env_list([\"\${name}=\${value}\"])\n"] }
 	if name != "os_linux" { return [] }
 	thread := "fn __os_thread(t int) bool {\n"
-	fault := "fn __os_fault(unused int, uc int) {\n"
+	fault := "fn __os_fault(unused, uc int) {\n"
 	return [
 		"\t__syscall(231, code, 0, 0, 0, 0, 0)\n", "\t__clib_exit(code)\n",
 		thread, "${thread}\tif t != 0 { return __clib_thread(t) }\n",
@@ -187,7 +187,7 @@ fn _as_library(name str) []str {
 		return ["\t__thread_run(t)\n", "\t__lib_thread(t)\n", rest, "\tif __lib_state() != 0 { return }\n${rest}"]
 	}
 	if name == "prelude_lists" {
-		head := "fn __grow(xs int, es int, want int) {\n"
+		head := "fn __grow(xs, es, want int) {\n"
 		return [head, "${head}\tif __lib_lent != 0 { __lib_moves(xs) }\n"]
 	}
 	if name == "os_linux" {
@@ -233,7 +233,7 @@ fn _repeated(name str) []str {
 	}
 	if name == "prelude_maps" { return [" ^ __hp ^ (__sp() << 20)", ""] }
 	if name == "os_linux" {
-		head := "fn __os_share(f fn(int), jobs int, step int, count int) {\n"
+		head := "fn __os_share(f fn(int), jobs, step, count int) {\n"
 		return [head, "${head}\tif count > 0 {\n\t\tfor i in 0..count { f(jobs + i * step) }\n\t\treturn\n\t}\n"]
 	}
 	return []
@@ -283,7 +283,7 @@ fn entered(mode int, entry str) str {
 // The source of a library file as `lychee profile` needs it: threads sign on and off with the
 // sampler, and on Windows it is stopped before the program ends (std/os_*_profile.lych). "" when
 // a place is not there any more.
-fn sampled(name str, src str) str {
+fn sampled(name, src str) str {
 	puts := []
 	if name == "prelude_threads" {
 		puts = ["\tkind := __ld(t + 8)\n\targ := 0\n", "\t__profile_enter()\n\tkind := __ld(t + 8)\n\targ := 0\n", "\n\t// Nothing of this thread's heap is reachable", "\n\t__profile_leave()\n\t// Nothing of this thread's heap is reachable"]
@@ -295,7 +295,7 @@ fn sampled(name str, src str) str {
 
 // The source of a library file with the objects it makes counted. "" when the heap has no such place any more: `sampled`
 // leaves that as it is, and the loader says it.
-fn counted(name str, src str) str {
+fn counted(name, src str) str {
 	out := replace(src, "\t__live += 1\n", "\t__live += 1\n\t__profile_object()\n")
 	if name == "prelude_heap" && out == src { return "" }
 	return out
@@ -303,8 +303,8 @@ fn counted(name str, src str) str {
 
 // The target of a mode of load (LINUX, WASM, CHIP, S3 of load.lych, ARM).
 fn of(mode int) Target {
-	if mode & MAC != 0 { return Target{name: "macos-arm64", system: "macOS", layer: ["os_linux", "os_linux_files", "os_linux_net", "os_linux_run", "os_linux_proc", "os_linux_arm64", "os_macos", "os_macos_calls", "os_macos_net", "os_macos_proc"], tls: "tls_linux", prefix: "__mac_", replaces: _MAC, js: false, dlls: true, lacks: []} }
-	if mode & ARM != 0 { return Target{name: "linux-arm64", system: "Linux on ARM64", layer: ["os_linux", "os_linux_files", "os_linux_net", "os_linux_run", "os_linux_proc", "os_linux_arm64"], tls: "tls_linux", prefix: "__arm_", replaces: _ARM, js: false, dlls: false, lacks: []} }
+	if mode & MAC != 0 { return Target{name: "macos-arm64", system: "macOS", layer: ["os_linux", "os_linux_files", "os_linux_dirs", "os_linux_net", "os_linux_run", "os_linux_proc", "os_linux_arm64", "os_macos", "os_macos_calls", "os_macos_net", "os_macos_proc"], tls: "tls_linux", prefix: "__mac_", replaces: _MAC, js: false, dlls: true, lacks: []} }
+	if mode & ARM != 0 { return Target{name: "linux-arm64", system: "Linux on ARM64", layer: ["os_linux", "os_linux_files", "os_linux_dirs", "os_linux_net", "os_linux_run", "os_linux_proc", "os_linux_arm64"], tls: "tls_linux", prefix: "__arm_", replaces: _ARM, js: false, dlls: false, lacks: []} }
 	if mode & 32 != 0 {
 		native := "or build a native program with `--target windows` or `--target linux`"
 		s3 := mode & 256 != 0
@@ -341,8 +341,8 @@ fn of(mode int) Target {
 			Lack{what: "sockets", fix: "in a browser use `fetch` through std/js, ${native}", funcs: ["__os_socket", "__os_net_start", "__os_accept", "__os_resolve", "__os_connect", "__os_poll_new"]},
 		]}
 	}
-	if mode & 4 != 0 { return Target{name: "linux", system: "Linux", layer: ["os_linux", "os_linux_files", "os_linux_net", "os_linux_run", "os_linux_proc"], tls: "tls_linux", js: false, dlls: false, lacks: []} }
-	return Target{name: "windows", system: "Windows", layer: ["os_windows", "os_windows_files", "os_windows_net", "os_windows_run", "os_windows_proc"], tls: "tls_windows", js: false, dlls: true, lacks: []}
+	if mode & 4 != 0 { return Target{name: "linux", system: "Linux", layer: ["os_linux", "os_linux_files", "os_linux_dirs", "os_linux_net", "os_linux_run", "os_linux_proc"], tls: "tls_linux", js: false, dlls: false, lacks: []} }
+	return Target{name: "windows", system: "Windows", layer: ["os_windows", "os_windows_files", "os_windows_dirs", "os_windows_net", "os_windows_run", "os_windows_proc"], tls: "tls_windows", js: false, dlls: true, lacks: []}
 }
 
 // The file of std/ behind the name of a module, without the extension.
@@ -368,7 +368,8 @@ fn stands_for(t Target, key str) str {
 		return "wire_net"
 	}
 	if key == "std/serial_wires" {
-		if t.chip || t.js || t.name == "macos-arm64" { return "serial_none" }
+		if t.chip || t.js { return "serial_none" }
+		if t.name == "macos-arm64" { return "serial_macos" }
 		if t.dlls { return "serial_windows" }
 		return "serial_linux"
 	}

@@ -82,7 +82,7 @@ import "std/fs"
 
 struct Account { id int  owner str  cents int }
 
-fn move(db Db, from int, to int, cents int) ! {
+fn move(db Db, from, to, cents int) ! {
 	db_transaction(db, () => {                        // all or nothing
 		a := db_row_as[Account](db, "accounts", from)? or fail "no account ${from}"
 		b := db_row_as[Account](db, "accounts", to)? or fail "no account ${to}"

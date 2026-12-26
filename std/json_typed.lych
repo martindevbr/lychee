@@ -127,12 +127,12 @@ fn __json_error(e str) str {
 }
 
 // An error from inside the value at `seg` (".name" or "[3]") of the current one.
-fn __json_at(seg str, e str) str {
+fn __json_at(seg, e str) str {
 	if find(e, "\x01") >= 0 { return seg + e }
 	return "${seg}\x01${e}"
 }
 
-fn __json_missing(seg str, expected str) str {
+fn __json_missing(seg, expected str) str {
 	return "${seg}\x01missing, expected ${expected}"
 }
 

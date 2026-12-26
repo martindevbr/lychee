@@ -86,7 +86,7 @@ test "aes-gcm, test cases of the GCM specification" {
 	assert (aes_gcm_open(k, iv, a, c4) or []) == []
 }
 
-fn cat_bytes(a []byte, b []byte) []byte {
+fn cat_bytes(a, b []byte) []byte {
 	out := a[..]
 	for x in b { append(out, x) }
 	return out
@@ -164,7 +164,7 @@ fn even_hex(s str) []byte {
 }
 
 // True when the signature checks and fails once the digest or the signature changes.
-fn check_ec(curve str, key str, digest str, sig str) bool {
+fn check_ec(curve, key, digest, sig str) bool {
 	d := hx(digest)
 	s := hx(sig)
 	if !ecdsa_verify(curve, hx(key), d, s) { return false }
@@ -175,7 +175,7 @@ fn check_ec(curve str, key str, digest str, sig str) bool {
 	return !ecdsa_verify(curve, hx(key), d, s)
 }
 
-fn check_rsa(hash str, n str, digest str, sig str) bool {
+fn check_rsa(hash, n, digest, sig str) bool {
 	d := hx(digest)
 	e := hx("010001")
 	if !rsa_verify(even_hex(n), e, hash, d, hx(sig)) { return false }
@@ -184,7 +184,7 @@ fn check_rsa(hash str, n str, digest str, sig str) bool {
 	return !rsa_verify(even_hex(n), e, hash, d, hx(sig))
 }
 
-fn check_pss(hash str, n str, digest str, sig str) bool {
+fn check_pss(hash, n, digest, sig str) bool {
 	d := hx(digest)
 	e := hx("010001")
 	if !rsa_pss_verify(even_hex(n), e, hash, d, hx(sig)) { return false }
@@ -246,7 +246,7 @@ fn rs(sig []byte, n int) str {
 	return out
 }
 
-fn signs(curve str, key []byte, digest []byte, want str) ! {
+fn signs(curve str, key, digest []byte, want str) ! {
 	sig := ecdsa_sign(curve, key, digest)?
 	assert rs(sig, len(key)) == replace(want, " ", "")
 	assert ecdsa_verify(curve, ecdsa_public(curve, key)?, digest, sig)

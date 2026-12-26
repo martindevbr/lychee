@@ -33,7 +33,7 @@ fn _word(data []byte, v int) {
 	for k in 0..8 { append(data, byte(v >> (8 * k))) }
 }
 
-fn _image(cx lower.Cx, args []str, vars []str) Image {
+fn _image(cx lower.Cx, args, vars []str) Image {
 	im := Image{data: make([]byte, len(cx.prog.global_names) * 8)}
 	data := im.data
 	im.types = len(data)
@@ -123,7 +123,7 @@ fn vm_run(cx lower.Cx, lowered []?ir.Func, args []str, again str) int {
 }
 
 // A program in memory, at its start: its arguments, with its name, and its environment.
-fn machine(cx lower.Cx, lowered []?ir.Func, natives []int, words []str, vars []str, check bool) Vm {
+fn machine(cx lower.Cx, lowered []?ir.Func, natives []int, words, vars []str, check bool) Vm {
 	for i in 0..len(lowered) {
 		if natives[i] != 0 { lowered[i] = none }
 	}

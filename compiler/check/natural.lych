@@ -178,7 +178,7 @@ fn to_number(c Ck, e tree.TE, t int) tree.TE {
 
 // `a + b`, `price * 3` and `x < 0.5` with such a number on one side; none when there is no such number, or for == and
 // texts, which work as for other types once both sides are of one type.
-fn number_op(c Ck, op str, l tree.TE, r tree.TE, pos int) ?tree.TE {
+fn number_op(c Ck, op str, l, r tree.TE, pos int) ?tree.TE {
 	t := l.ty
 	if !is_number(c, t) { t = r.ty }
 	n := c.tt.name[t]
@@ -230,7 +230,7 @@ fn query_text(c Ck, e tree.TE, want int) tree.TE {
 }
 
 // `Query{where: "price", eq: price}` with a Decimal means the number, however a row writes it: from price to price.
-fn equal_value(c Ck, q tree.TE, price tree.TE, names []str) tree.TE {
+fn equal_value(c Ck, q, price tree.TE, names []str) tree.TE {
 	for n in ["min", "max", "prefix"] {
 		if contains(names, n) { error(c, price.pos, "E012", "`eq` of a Decimal stands alone", "put the other condition into `also: Query{where: ..., ${n}: ...}`") }
 	}

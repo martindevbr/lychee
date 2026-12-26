@@ -98,6 +98,7 @@ fn review(o Args, a ReviewArgs, dir str) !Review {
 	// What it can reach.
 	main := a.path
 	if main == "" { main = _can_main() or "" }
+	if main == "" && file_exists("main.lych") { main = "main.lych" }
 	weighs := false
 	if main != "" {
 		out.program = shown(main, 200)
@@ -133,7 +134,7 @@ fn review(o Args, a ReviewArgs, dir str) !Review {
 	return out
 }
 
-fn _grown(o Args, repo Repository, tree str, path str, file str, tests bool) !powers.Grown {
+fn _grown(o Args, repo Repository, tree, path, file str, tests bool) !powers.Grown {
 	diags := []
 	now := can_look(o, path, tests, diags) or fail "${path} has errors: ${diags[0].msg} (${replace(diags[0].file, "\\", "/")}:${diags[0].line})"
 	was := _found_in(o, repo, tree, file, tests)?
@@ -141,7 +142,7 @@ fn _grown(o Args, repo Repository, tree str, path str, file str, tests bool) !po
 }
 
 // Runs the tests, when they may, and says what they reached.
-fn _with_tests(o Args, a ReviewArgs, c Changed, repo Repository, tree str, base str, texts map[str]str, weighs bool, out Review) {
+fn _with_tests(o Args, a ReviewArgs, c Changed, repo Repository, tree, base str, texts map[str]str, weighs bool, out Review) {
 	files := _reaching(c, texts)
 	changed := filter(files, p => any(c.files, f => f.path == p))
 	look := fn(p str) []str {
@@ -191,7 +192,7 @@ fn _with_tests(o Args, a ReviewArgs, c Changed, repo Repository, tree str, base 
 }
 
 // New, altered and dropped packages, and the limits of lychee.mod, wherever one changed.
-fn _packages(c Changed, top str, tree str) []str {
+fn _packages(c Changed, top, tree str) []str {
 	out := []
 	for path in c.others {
 		name := paths.px_base(path)
@@ -249,7 +250,7 @@ fn _project(root str) ?load.Project {
 // ---- the text ----
 
 // At most `most` of the lines, and how many are left out.
-fn _some(out []str, lines []str, most int) {
+fn _some(out, lines []str, most int) {
 	k := len(lines)
 	if k > most { k = most - 1 }
 	for l in lines[..k] { append(out, "  ${l}") }

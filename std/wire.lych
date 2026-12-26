@@ -177,7 +177,7 @@ fn __wire_end(w Wire, why str) str {
 	return why
 }
 
-fn __wire_agree(w Wire, mine str, answer str) ! {
+fn __wire_agree(w Wire, mine, answer str) ! {
 	r := __WireIn{data: answer, at: 3}
 	if len(answer) < 3 || answer[..3] != __WIRE_HELLO { fail "wire: the other side does not speak this protocol, or another version of it" }
 	hash := __wire_get_word(r)?
@@ -190,7 +190,7 @@ fn __wire_agree(w Wire, mine str, answer str) ! {
 	} else if text != "" { fail "wire: a greeting that contradicts itself" }
 }
 
-fn __wire_compare(mine str, text str) !__WirePlan {
+fn __wire_compare(mine, text str) !__WirePlan {
 	a := __wire_parse(mine)?
 	b := __wire_parse(text) catch e { fail "wire: the types of the other side cannot be read: ${e}" }
 	bad := __wire_fits(b, a, false)
@@ -225,7 +225,7 @@ fn __wire_ask_new(w Wire, f int) __WireAsk {
 	return __WireAsk{w: w, f: f}
 }
 
-fn __wire_head(kind int, id int) []byte {
+fn __wire_head(kind, id int) []byte {
 	out := make([]byte, 0)
 	append(out, byte(kind))
 	__wire_put_size(out, id)
@@ -280,7 +280,7 @@ fn __wire_request(c __WireAsk) !__WireIn {
 	return r
 }
 
-fn __wire_follow(c __WireAsk, id int, until int) !__WireIn {
+fn __wire_follow(c __WireAsk, id, until int) !__WireIn {
 	w := c.w
 	at := 0
 	last := time_ms()
@@ -436,7 +436,7 @@ fn __wire_got(c __WireAsk, id int, m str) !?__WireIn {
 	fail __wire_end(w, "wire: a value for a stream that does not exist")
 }
 
-fn __wire_more(id int, slot int, n int) []byte {
+fn __wire_more(id, slot, n int) []byte {
 	m := __wire_head(__WIRE_MORE, id)
 	__wire_put_size(m, slot)
 	__wire_put_size(m, n)
@@ -476,14 +476,14 @@ fn __wire_turn_args(p __WirePlan, f int, args str) !str {
 	return __as_str(out)
 }
 
-fn __wire_turn_in(p __WirePlan, f int, slot int, item str) !str {
+fn __wire_turn_in(p __WirePlan, f, slot int, item str) !str {
 	out := make([]byte, 0)
 	__wire_turn(p.mine, __wire_parts(p.mine, f)[slot].of[0], p.theirs, __wire_parts(p.theirs, p.at[f])[slot].of[0], __WireBytes{data: item}, out, 0) catch e { fail __wire_says(e) }
 	return __as_str(out)
 }
 
 // The rest of r, a value for the function in place slot, or the result with -1.
-fn __wire_turn_out(p __WirePlan, f int, slot int, r __WireIn) !str {
+fn __wire_turn_out(p __WirePlan, f, slot int, r __WireIn) !str {
 	from := __wire_parts(p.theirs, p.at[f])
 	to := __wire_parts(p.mine, f)
 	b := __WireBytes{data: r.data, at: r.at}

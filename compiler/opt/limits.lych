@@ -10,13 +10,13 @@ struct Range {
 	hi int
 }
 
-fn range(c Ranges, lo int, hi int) Range {
+fn range(c Ranges, lo, hi int) Range {
 	if lo == MIN && hi == MAX { return c.full }
 	return Range{lo: lo, hi: hi}
 }
 
 // Exact bounds of `a op b` for ir.IB_ADD, ir.IB_SUB and ir.IB_MUL, into c.lo and the rest.
-fn bounds(c Ranges, op int, a Range, b Range) {
+fn bounds(c Ranges, op int, a, b Range) {
 	if op == ir.IB_MUL {
 		bounds_mul(c, a, b)
 		return
@@ -36,20 +36,20 @@ fn bounds(c Ranges, op int, a Range, b Range) {
 	}
 }
 
-fn add_out(a int, b int, r int) int {
+fn add_out(a, b, r int) int {
 	if (a ^ r) & (b ^ r) >= 0 { return 0 }
 	if a < 0 { return -1 }
 	return 1
 }
 
-fn sub_out(a int, b int, r int) int {
+fn sub_out(a, b, r int) int {
 	if (a ^ b) & (a ^ r) >= 0 { return 0 }
 	if a < 0 { return -1 }
 	return 1
 }
 
 // A product is between those of the ends: along each factor it only rises or only falls.
-fn bounds_mul(c Ranges, a Range, b Range) {
+fn bounds_mul(c Ranges, a, b Range) {
 	h := mulh(a.lo, b.lo)
 	l := wrapping_mul(a.lo, b.lo)
 	c.lo = l
@@ -64,7 +64,7 @@ fn bounds_mul(c Ranges, a Range, b Range) {
 }
 
 // Widens the bounds to x * y; until the last one, c.lo_out and c.hi_out are their high words.
-fn _corner(c Ranges, x int, y int) {
+fn _corner(c Ranges, x, y int) {
 	h := mulh(x, y)
 	l := wrapping_mul(x, y)
 	if h < c.lo_out || h == c.lo_out && below(l, c.lo) {
@@ -77,7 +77,7 @@ fn _corner(c Ranges, x int, y int) {
 	}
 }
 
-fn mul_out(h int, l int) int {
+fn mul_out(h, l int) int {
 	if h == l >> 63 { return 0 }
 	if h < 0 { return -1 }
 	return 1
@@ -96,7 +96,7 @@ fn of_one(c Ranges, op int, x Range) Range {
 }
 
 // What `x op y` may be, unless it stops the program.
-fn of_two(c Ranges, op int, x Range, y Range) Range {
+fn of_two(c Ranges, op int, x, y Range) Range {
 	if op <= ir.IB_MUL {
 		bounds(c, op, x, y)
 		if bounds_fit(c) { return range(c, c.lo, c.hi) }
@@ -157,7 +157,7 @@ fn of_two(c Ranges, op int, x Range, y Range) Range {
 }
 
 // The least value that v can have when `v cc w` holds for a w of lo to hi, or MIN when that says nothing.
-fn least(cc int, lo int, hi int) int {
+fn least(cc, lo, hi int) int {
 	if cc == ir.CC_GT && lo < MAX { return lo + 1 }
 	if cc == ir.CC_GE || cc == ir.CC_EQ { return lo }
 	if cc == ir.CC_ULT && lo >= 0 && hi > 0 || cc == ir.CC_ULE && lo >= 0 { return 0 }
@@ -165,7 +165,7 @@ fn least(cc int, lo int, hi int) int {
 }
 
 // The same for the largest one, or MAX.
-fn most(cc int, lo int, hi int) int {
+fn most(cc, lo, hi int) int {
 	if cc == ir.CC_LT && hi > MIN || cc == ir.CC_ULT && lo >= 0 && hi > 0 { return hi - 1 }
 	if cc == ir.CC_LE || cc == ir.CC_EQ || cc == ir.CC_ULE && lo >= 0 { return hi }
 	return MAX
@@ -192,7 +192,7 @@ fn settled(cc int, r Range, c int) int {
 }
 
 // h + off < l, exactly.
-fn sum_below(h int, off int, l int) bool {
+fn sum_below(h, off, l int) bool {
 	s := wrapping_add(h, off)
 	if off > 0 && s < h { return false }
 	if off < 0 && s > h { return true }
