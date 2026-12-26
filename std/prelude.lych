@@ -233,7 +233,7 @@ fn __free_items(buf, n int) {
 }
 
 // Frees q, of class c, whose last reference is gone, if it is a text of a block of 32 or 64 bytes with its bytes in it.
-fn __free_short(q int, c int) bool {
+fn __free_short(q, c int) bool {
 	if (c != 2 && c != 4) || __tid(q) != 0 || __ld(q + 16) != q + c * 8 - 8 { return false }
 	if __quick() {
 		slot := __free_lists + c * 8
