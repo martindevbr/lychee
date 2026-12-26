@@ -78,7 +78,7 @@ struct Opts {
 }
 
 fn op_all(on bool) Opts {
-	return Opts{consts: on, copies: on, dce: on, rc: on, inline: on, strength: on, divide: on, addr: on, peep: on, early: on, ranges: on, reuse: on, thread: on, guards: on, states: on, strides: on, unroll: on, turns: on, select: on, sums: on, vectors: false, check: Check{on: on}, bytes: false, floats: false, ints: 0, large: large, objects: on, renew: on, shapes: Shapes{news: [], types: [], first: 0, bits: [], copies: false, tables: {}}, sum_run: -1, fma: -1, rounds: 3, limit: INLINE_LIMIT}
+	return Opts{consts: on, copies: on, dce: on, rc: on, inline: on, strength: on, divide: on, addr: on, peep: on, early: on, ranges: on, reuse: on, thread: on, guards: on, states: on, strides: on, unroll: on, turns: on, select: on, sums: on, vectors: false, check: Check{on: on}, bytes: false, floats: false, ints: 0, large: large, objects: on, renew: on, shapes: Shapes{news: [], types: [], first: 0, bits: [], copies: false, tables: {}}, sum_run: -1, fma: -1, rounds: 4, limit: INLINE_LIMIT}
 }
 
 // The passes to run for a value of LYCHEE_OPT: "0" turns every pass off, otherwise it is a
@@ -135,7 +135,7 @@ const INLINE_LIMIT = 16
 // The same for a function that calls itself and is expanded into itself, and how much of it
 // there may be then.
 const RECURSIVE_LIMIT = 24
-const RECURSIVE_ROOM = 180
+const RECURSIVE_ROOM = 400
 
 // How often a function of that size is expanded into itself: each time, every call left in it
 // becomes a copy of the function as it was written.
@@ -146,7 +146,7 @@ fn op_rounds(f ir.Func, me, cost int) int {
 	rounds := 0
 	copies := 1
 	leaves := calls
-	while rounds < 3 {
+	while rounds < 4 {
 		copies += leaves
 		leaves *= calls
 		if own * copies + 5 * leaves > RECURSIVE_ROOM { break }
@@ -175,7 +175,7 @@ fn run_noted(funcs []?ir.Func, o Opts, copies Copies) {
 			cost := op_cost(f)
 			if o.inline && recursive && cost <= RECURSIVE_LIMIT {
 				// A small function that calls itself receives a copy of its own body at each
-				// of those calls, up to three deep: those levels then run without a call.
+				// of those calls, up to four deep: those levels then run without a call.
 				funcs[i] = op_copy(f)
 				inlinable[i] = true
 				for _ in 0..min(op_rounds(f, i, cost), o.rounds) { inline(f, funcs, inlinable, copies) }
@@ -183,6 +183,7 @@ fn run_noted(funcs []?ir.Func, o Opts, copies Copies) {
 				simplify(f, o)
 				funcs[i] = f
 			}
+			if o.inline && o.rounds > 0 && recursive && ask_first(f, i) { simplify(f, o) }
 			inlinable[i] = o.inline && !recursive && cost <= o.limit
 			quiet[i] = is_quiet(f)
 			// Shorter ones are copied into their callers anyway.
