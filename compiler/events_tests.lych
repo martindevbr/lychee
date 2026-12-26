@@ -183,3 +183,39 @@ fn main() {
 	fast := "println(\"\${chip_mhz(240)} \${(work() * 10 + a / 2) / a}\")\n\trgb_led(48, 1, 2, 3)"
 	assert output(replace(src, "FAST", fast), "", true)? == "80 20\n240 7\n160 10\n50\n"
 }
+
+test "waits without time run handlers, and a button after lost edges" {
+	both("struct Seen { n int }
+fn main() {
+	seen := Seen{}
+	every(1, () => { seen.n += 1 })
+	c := make(chan int)
+	t := time_ms()
+	while time_ms() - t < 20 { sleep(0) }
+	a := seen.n
+	while time_ms() - t < 40 { recv(c, 0) or 0 }
+	b := seen.n
+	while time_ms() - t < 60 { select(c, 0) }
+	println(a > 15, b - a > 15, seen.n - b > 15)
+}
+", "", "true true true\n")?
+	// 33 edges at pin 4 fill what is kept; the button goes down before the last of them and up after it.
+	levels := []
+	for k in 0..31 { append(levels, "4=${k & 1}@${10 + k}") }
+	append(levels, "9=0@50")
+	append(levels, "9=1@52")
+	append(levels, "9=0@400")
+	append(levels, "9=1@450")
+	both("struct Seen { n int }
+fn main() {
+	seen := Seen{}
+	on_pin(4, \"change\", () => { })
+	on_button(9, () => { seen.n += 1 })
+	while time_ms() < 300 { }
+	sleep(80)
+	println(\"lost \${pins_lost()}, presses \${seen.n}\")
+	sleep(200)
+	println(seen.n)
+}
+", join(levels, " "), "lost 1, presses 0\n1\n")?
+}

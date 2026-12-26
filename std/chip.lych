@@ -361,7 +361,7 @@ fn __event_due() int {
 		e = __ld(e)
 	}
 	if first == 0 { return 0 }
-	if __ld(first + 8) == __ON_BUTTON { return __event_still(first) }
+	if __ld(first + 8) == __ON_BUTTON { return __event_look(first) }
 	step := __ld(first + 48)
 	if step == 0 { __event_drop(__ON_TIME, __ld(first + 24)) } else {
 		due := __ld(first + 40)
@@ -413,6 +413,17 @@ fn __event_edge(block int, taken int) int {
 		e = __ld(e)
 	}
 	return ran
+}
+
+// The time of a button is over and no edge waits. Its level is that of the last edge, unless edges after it were lost:
+// then it has to keep the new one for a while too.
+fn __event_look(e int) int {
+	up := 0
+	if pin_get(__ld(e + 24)) { up = 1 }
+	if up == __ld(e + 56) { return __event_still(e) }
+	__st(e + 56, up)
+	__st(e + 40, __timer_ticks() + __STILL)
+	return 0
 }
 
 // A button has kept its level for a while.
