@@ -125,8 +125,14 @@ fn __row_bool(r __Row, k int) bool {
 	return false
 }
 
-// A list, a map or a struct (nested) from the text of its JSON, or an enum, for which the value is
-// a text whatever is in it.
+// Whether a value is this text, for the name of a variant.
+fn __row_is(r __Row, k int, name str) bool {
+	w := r.at[k]
+	n := len(name)
+	return w >= 0 && w & 0xFFFFFFFF == n && __memeq(__buf(__addr(r.text)) + (w >> 32), __buf(__addr(name)), n)
+}
+
+// A list, a map or a struct (nested) from the text of its JSON.
 fn __row_json[T](r __Row, k int, nested bool) !T {
 	w := r.at[k]
 	// __json_decode_loose takes no list out of a text.

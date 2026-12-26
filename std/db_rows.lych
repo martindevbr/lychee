@@ -44,6 +44,15 @@ fn __db_put_text(p int, s str) int {
 // Reads a length at b + at, in 7-bit groups, low first. Returns (length << 32) | the
 // position after it, and checks that the bytes it counts are inside the n bytes at b.
 fn __db_uvar(db Db, b, at, n int) int {
+	if at < n {
+		// Nearly every name and value is shorter than 128 bytes.
+		l := __ldb(b + at)
+		if l < 128 && at + 1 + l <= n { return (l << 32) | (at + 1) }
+	}
+	return __db_uvar_on(db, b, at, n)
+}
+
+fn __db_uvar_on(db Db, b, at, n int) int {
 	l := 0
 	shift := 0
 	while at < n && __ldb(b + at) >= 128 {

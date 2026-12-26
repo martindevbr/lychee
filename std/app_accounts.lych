@@ -55,7 +55,7 @@ fn app_add_user(db Db, name, password str) !int { return __app_add(db, AppWords{
 
 // Everybody who has an account, in the order in which they came.
 fn app_users(db Db) ![]AppUser {
-	return map(db_select_as[__AppAccount](db, Query{table: "app_users"})?, a => AppUser{id: a.id, name: a.name})
+	return db_select_as[AppUser](db, Query{table: "app_users"})
 }
 
 fn __app_add(db Db, w AppWords, name, password str) !int {
