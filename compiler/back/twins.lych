@@ -6,6 +6,7 @@
 //   - __stamp() is 2147483648, which every object made there has in its count: bit 31;
 //   - a retain or a release first looks at that bit, and does nothing where it is clear;
 //   - calls and addresses of functions lead to twins.
+// A function for which none of this makes a difference has no twin.
 // Ordinary code stays as it is and pays nothing. Machine code of the compiler (stubs) counts nothing and
 // has no twin. The code of the compiler that stops a program (__trap) is the ordinary one: it makes objects that no
 // twin counts, and the helper ends after it.
@@ -27,6 +28,76 @@ struct _Twins {
 	stamp int
 	// functions whose first argument is the header of the object that they make
 	heads []int
+	leads [][]int
+	// whether the twin of a function would be another one
+	differs []bool
+}
+
+// What the functions of the program lead to: the functions they call or name.
+fn _leads(p Prog) [][]int {
+	leads := make([][]int, 0)
+	for of in p.funcs {
+		to := []
+		if f := of {
+			for b in f.blocks {
+				for i in b.insts {
+					if i.op == ir.IR_CALL && i.x >= 0 {
+						append(to, i.x)
+					} else if i.op == ir.IR_FNADDR && i.sub != ir.IF_SYSTEM {
+						append(to, i.x)
+					} else if i.op == ir.IR_STATIC {
+						st := p.cx.statics
+						if st.kinds[i.x] == lower.LS_FUNC { append(to, st.nums[i.x]) }
+					}
+				}
+			}
+		}
+		append(leads, to)
+	}
+	return leads
+}
+
+// Which functions count objects or make them, or lead to one that does. All others are the same in both copies: one is enough.
+fn _differ(t _Twins) []bool {
+	p := t.p
+	out := make([]bool, len(p.funcs))
+	chip := has(p.cx.index, "__chip_exception")
+	for k, of in p.funcs {
+		if f := of {
+			for b in f.blocks {
+				if any(b.insts, i => i.op == ir.IR_RETAIN || i.op == ir.IR_RELEASE) { out[k] = true }
+			}
+		}
+		if chip && (starts_with(p.cx.names[k], "__trap") || p.cx.names[k] == "__stack_full") { out[k] = false }
+		if any(t.leads[k], x => x == t.stamp || contains(t.heads, x)) { out[k] = true }
+	}
+	more := true
+	while more {
+		more = false
+		for k, to in t.leads {
+			if out[k] || !any(to, x => out[x]) { continue }
+			// On a chip the way to a report is the ordinary one: the helper ends after it. Else the whole heap would be there twice.
+			if chip && (starts_with(p.cx.names[k], "__trap") || p.cx.names[k] == "__stack_full") { continue }
+			out[k] = true
+			more = true
+		}
+	}
+	return out
+}
+
+// Whether function k may take memory or stack without a bound. The way to the report of an error does not count.
+fn _takes(t _Twins, k int, on []int, done []bool) bool {
+	if contains(on, k) { return true }
+	name := t.p.cx.names[k]
+	if done[k] || starts_with(name, "__trap") { return false }
+	if name == "__heap_block" || name == "__thr_shared" { return true }
+	append(on, k)
+	for x in t.leads[k] {
+		if _takes(t, x, on, done) { return true }
+	}
+	pop(on)
+	done[k] = true
+	return false
 }
 
 // A constant that names a function whose twin is asked for (lower.LI_TWIN).
@@ -36,12 +107,21 @@ fn _asks_twin(i ir.Inst) bool {
 
 // Makes the twins that the program asks for. Without a `parallel for` in it there are none.
 fn twins(p Prog) {
-	t := _Twins{p: p, of: {}, work: [], stamp: p.cx.index["__stamp"] or -1, heads: filter([p.cx.index["__new32"] or -1, p.cx.index["__new48"] or -1], i => i >= 0)}
+	t := _Twins{p: p, of: {}, work: [], stamp: p.cx.index["__stamp"] or -1, heads: filter([p.cx.index["__new32"] or -1, p.cx.index["__new48"] or -1], i => i >= 0), leads: make([][]int, 0), differs: []}
 	for f in p.funcs[..] {
 		if g := f {
 			for b in g.blocks {
 				for i in b.insts {
 					if !_asks_twin(i) { continue }
+					if len(t.differs) == 0 {
+						t.leads = _leads(p)
+						t.differs = _differ(t)
+					}
+					// A helper on a chip that lacks memory leaves its turns to another thread, which begins them again.
+					if p.cx.prog.funcs[i.x - 1].once && has(p.cx.index, "__chip_exception") && _takes(t, i.x - 1, [], make([]bool, len(p.funcs))) {
+						opt.to_mov(i, 0)
+						continue
+					}
 					to := _twin(t, i.x - 1)
 					opt.to_mov(i, 0)
 					i.op = ir.IR_FNADDR
@@ -65,6 +145,8 @@ fn twins(p Prog) {
 
 fn _twin(t _Twins, k int) int {
 	if n := t.of[k] { return n }
+	// The address of a twin is met again where a loop stands in the turns of another one.
+	if k < 0 || k >= len(t.differs) || !t.differs[k] { return k }
 	p := t.p
 	f := p.funcs[k] or return k
 	n := len(p.funcs)

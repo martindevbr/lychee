@@ -145,9 +145,14 @@ fn __ho_pack(v int, d int, seen __HoSeen) {
 	}
 }
 
+// Whether some loop makes values with references. The compiler puts the answer here.
+fn __par_hands() bool {
+	return true
+}
+
 // Leaves what the last blocks made at the loop.
 fn __par_hand(l int) {
-	if __pkn == 0 { return }
+	if !__par_hands() || __pkn == 0 { return }
 	node := __salloc(16 + __pkn)
 	__st(node + 8, __pkn)
 	__copy(node + 16, __pkb, __pkn)
@@ -162,6 +167,7 @@ fn __par_hand(l int) {
 // Puts what helpers have left at loop l where it belongs. What was there before stays for now (__par_gone): a later
 // result of the same turn can refer to it too.
 fn __par_take(l int) {
+	if !__par_hands() { return }
 	node := __xchg(l + 96, 0)
 	while node != 0 {
 		__upc = node + 16

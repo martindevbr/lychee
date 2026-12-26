@@ -105,6 +105,7 @@ fn __chip_exception(cause int, addr int, sp int, pc int, ra int) {
 	if cause == 0 { what = "invalid instruction" }
 	if cause == 6 { what = "division by zero" }
 	if cause == 64 { what = "stack overflow" }
+	if cause == 64 && __has_helper() { __par_lend() }
 	if cause == 64 && whole { __stack_full() }
 	__trap_in(what, sp, pc, ra, true)
 }
