@@ -36,7 +36,7 @@ fn ck_or(c Ck, u U, expect int) tree.TE {
 			}
 			return or_one(c, e, d, pos)
 		}
-		if i > 0 && (is_lookup(e) || is_fallible_call(c, e)) && is_call(d) {
+		if i > 0 && (is_lookup(e) || is_fallible_call(c, e) || is_dyn(c, e.ty)) && is_call(d) {
 			// Where the second one can fail too, only the ones after it can handle that.
 			c.fok = true
 			if by_place(c, d) { c.expect = e.ty }
