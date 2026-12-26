@@ -176,7 +176,8 @@ fn run_noted(funcs []?ir.Func, o Opts, copies Copies) {
 			}
 			inlinable[i] = o.inline && !recursive && cost <= o.limit
 			quiet[i] = is_quiet(f)
-			if o.inline && !recursive { _object_bits(f, i, o.shapes, cost) }
+			// Shorter ones are copied into their callers anyway.
+			if o.inline && !recursive && !inlinable[i] { _object_bits(f, i, o.shapes, cost) }
 		}
 	}
 	// At the end, since it makes functions longer and copies of them would cost more.

@@ -30,6 +30,8 @@ const _REGISTERS = 400
 // function may grow by such copies.
 const WANTS_LIMIT = 40
 const WANTS_ROOM = 300
+// Largest size outside of loops.
+const WANTS_ONCE = 24
 
 // The registers of a function that hold only objects made in it, in groups that copies connect.
 struct Group {
@@ -426,25 +428,38 @@ fn _object_bits(f ir.Func, n int, s Shapes, cost int) {
 	s.bits[n] = bits
 }
 
+// Whether some call gives a new object or only looks at one: most functions end here.
+fn _may_want(f ir.Func, s Shapes) bool {
+	for b in f.blocks {
+		if b.cold { continue }
+		for i in b.insts {
+			if i.op == ir.IR_CALL && i.x >= 0 && s.bits[i.x] > OB_WANTS { return true }
+		}
+	}
+	return false
+}
+
 // The calls in f that are to be replaced by a copy because an object then stays in f: its result, or an
 // argument. Each as block << 32 | index; empty when there are none.
 fn _wanted_objects(f ir.Func, funcs []?ir.Func, s Shapes) []int {
 	out := make([]int, 0)
 	room := WANTS_ROOM
-	if len(s.news) == 0 || !any(f.blocks, b => any(b.insts, i => i.op == ir.IR_CALL && i.x >= 0 && s.bits[i.x] & OB_WANTS != 0)) { return out }
+	if len(s.news) == 0 || !_may_want(f, s) { return out }
 	g := _groups(f, s, true)
 	if g.empty { return out }
 	for n, b in f.blocks {
 		if b.cold { continue }
 		for j, i in b.insts {
 			if i.op != ir.IR_CALL || i.x < 0 || s.bits[i.x] & OB_WANTS == 0 { continue }
-			good := s.bits[i.x] & OB_GIVES != 0 && i.d >= 0 && g.on[i.d] && !g.bad[_top(g, i.d)]
+			good := s.bits[i.x] & OB_GIVES != 0 && i.d >= 0 && g.on[i.d] && _fits(g, _top(g, i.d))
 			for k, a in (i.args or []) {
-				if k < 32 && s.bits[i.x] & (OB_TAKES << k) != 0 && _is_on(g, a) && !g.bad[_top(g, ir.num(a))] { good = true }
+				if k < 32 && s.bits[i.x] & (OB_TAKES << k) != 0 && _is_on(g, a) && _fits(g, _top(g, ir.num(a))) { good = true }
 			}
 			if !good { continue }
 			if callee := funcs[i.x] {
-				room -= op_cost(callee)
+				cost := op_cost(callee)
+				if cost > WANTS_ONCE && b.depth == 0 { continue }
+				room -= cost
 				if room < 0 { return out }
 				append(out, (n << 32) | j)
 			}
