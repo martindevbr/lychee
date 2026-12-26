@@ -1,5 +1,6 @@
 // Drives a browser without a window, for tests of pages: over the DevTools protocol, with a profile of its own.
 
+import "../../tools/kit.lych"
 import "std/encoding"
 import "std/fs"
 import "std/http"
@@ -23,7 +24,7 @@ fn browser_path() str {
 // Starts it; dir gets its profile and is deleted at the end.
 fn browser_open(dir str) !Browser {
 	make_dir(dir)?
-	p := proc_open([browser_path(), "--headless=new", "--no-first-run", "--no-sandbox", "--disable-gpu", "--disable-extensions", "--disable-background-networking", "--disable-sync", "--remote-debugging-address=127.0.0.1", "--remote-debugging-port=0", "--user-data-dir=${full_path(dir)?}", "about:blank"], RunOptions{lines: true, joined: true})?
+	p := talk([browser_path(), "--headless=new", "--no-first-run", "--no-sandbox", "--disable-gpu", "--disable-extensions", "--disable-background-networking", "--disable-sync", "--remote-debugging-address=127.0.0.1", "--remote-debugging-port=0", "--user-data-dir=${full_path(dir)?}", "about:blank"], RunOptions{lines: true, joined: true})?
 	while true {
 		line := recv(p.out, 20000) catch e { fail "the browser does not start: ${e}" }
 		at := find(line, "ws://")

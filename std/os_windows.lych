@@ -86,6 +86,8 @@ fn __set_stack_limit(p int) { }
 // it, as if the stack had only ever grown to here. The next overflow then finds the room that
 // SetThreadStackGuarantee asked for, as the first one did.
 //
+fn __os_stack() { __touch_stack() }
+
 // Near the end of the stack the guard page comes closer, and not below the 48 KB that a report needs. A
 // first overflow is noticed 64 KB above the end, so whoever catches it has 16 KB at least; where a later
 // one is caught with less than that, the answer is false and nothing is done.
@@ -492,8 +494,6 @@ extern "kernel32.dll" "ReleaseSRWLockExclusive" fn __srw_unlock(p int)
 extern "kernel32.dll" "SleepConditionVariableSRW" fn __cv_sleep(cv int, lock int, ms int, flags int) i32
 extern "kernel32.dll" "WakeConditionVariable" fn __cv_wake(cv int)
 extern "kernel32.dll" "WakeAllConditionVariable" fn __cv_wake_all(cv int)
-extern "kernel32.dll" "GetActiveProcessorCount" fn __cpu_count(group int) i32
-extern "kernel32.dll" "GetProcessAffinityMask" fn __cpu_masks(process int, own int, all int) i32
 extern "kernel32.dll" "VirtualFree" fn __virtual_free(p int, size int, kind int) int
 
 // Starts a thread at __thread_entry with the record t. The stack is the size of the main
@@ -554,19 +554,6 @@ fn __os_wake(cv int) {
 
 fn __os_wake_all(cv int) {
 	__cv_wake_all(cv)
-}
-
-fn __os_cpus() int {
-	// Where somebody has held the program to some processors, those; the masks do not reach
-	// beyond 64, so without that the count of the system.
-	masks := [0, 0]
-	p := __buf(__addr(masks))
-	if __cpu_masks(-1, p, p + 8) != 0 && masks[0] != masks[1] {
-		n := 0
-		for i in 0..64 { n += (masks[0] >> i) & 1 }
-		return n
-	}
-	return __cpu_count(65535)
 }
 
 // Gives back pages that __os_pages returned.

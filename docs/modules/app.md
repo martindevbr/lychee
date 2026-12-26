@@ -124,4 +124,10 @@ The app has the files of the page in it and asks this server for everything else
 
 Light and dark, for a phone first, with room for a thumb and for the keyboard. Plain elements look right by themselves: headings, forms, lists, buttons, `<dialog>`. Classes: `bar` (a row of a field and a button), `rows` (a list with lines between), `card`, `soft` (less important), `done`, and `button.quiet`. `page/look.css` comes after it, best with other values for the variables `--accent`, `--on-accent`, `--back`, `--card`, `--text`, `--soft`, `--line`. `page/index.html` replaces the whole page around it; `page/icon.png` is its picture.
 
+`app_change_password()` in the page opens the form for the old and the new password.
+
+## Your own server
+
+`app_serve` gives out these files; a server of your own can give the same ones: `app_html`, `app_csp` (the header that keeps foreign scripts out), `app_css`, `app_manifest` and `app_offline` (the service worker).
+
 The example is [examples/shopping](../../examples/shopping): a list for a household, in 2,100 tokens and four files. [examples/expenses](../../examples/expenses) has the money of a group, in 1,570.
