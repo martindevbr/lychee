@@ -8,7 +8,7 @@ name: Release
 #
 # The compiler is built by the release pinned in tools/seed.json. tools/build.lych builds it again
 # with the result until two builds in a row are the same file, so what is released was written
-# by itself. The jobs that test it repeat the proof: the released file for each system, run
+# by itself. The file for macOS has a job after the release, with a file of sums of its own. The jobs that test it repeat the proof: the released file for each system, run
 # there, writes both released files byte by byte.
 
 on:
@@ -35,6 +35,7 @@ jobs:
           set -e
           "$LYCHEE_SEED" run tools/build.lych --target both
           target/release/lychee build --target linux-arm64 compiler/lyc.lych -o target/release/lychee-arm64
+          target/release/lychee build --target macos-arm64 compiler/lyc.lych -o target/release/lychee-macos
           file target/release/lychee | grep -Eq "static(ally|-pie) linked"
           test "$(target/release/lychee version)" = "lychee $(cat VERSION)"
           (cd target/release && sha256sum lychee lychee.exe)
@@ -45,6 +46,7 @@ jobs:
             target/release/lychee
             target/release/lychee.exe
             target/release/lychee-arm64
+            target/release/lychee-macos
 
   windows:
     needs: build
@@ -185,3 +187,64 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: gh release create "$GITHUB_REF_NAME" dist/* --title "Lychee $VERSION" --notes-file notes.md --verify-tag
+
+  # The file for macOS comes to the release when it is there already: nothing waits for a Mac, and a release without this file
+  # is whole for everybody else. When GitHub had no Mac, or a test failed: "Re-run failed jobs".
+  macos-arm64:
+    needs: publish
+    runs-on: macos-latest
+    timeout-minutes: 40
+    env:
+      LYCHEE_HOST: 127.0.0.1
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: bin
+          path: bin
+      - name: The released compiler writes itself, and the one for x86-64
+        run: |
+          set -e
+          mkdir -p target
+          chmod 755 bin/lychee-macos
+          bin/lychee-macos build compiler/lyc.lych -o target/again-macos
+          bin/lychee-macos build --target linux compiler/lyc.lych -o target/again
+          cmp bin/lychee-macos target/again-macos
+          cmp bin/lychee target/again
+      - name: Test
+        run: |
+          set -e
+          mkdir -p target/release
+          cp bin/lychee-macos target/release/lychee
+          for f in tests/*.lych compiler/tests.lych compiler/*_tests.lych; do
+            target/release/lychee test "$f"
+          done
+      - name: Install script and upgrade, against a local fake release
+        run: sh tests/install/test_install.sh bin/lychee-macos
+
+  macos-publish:
+    needs: macos-arm64
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: bin
+          path: bin
+      - name: Pack, with a sum of its own, and add both to the release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -e
+          mkdir -p dist pack
+          cp bin/lychee-macos pack/lychee
+          chmod 755 pack/lychee
+          cp LICENSE pack/
+          printf 'Lychee %s\nhttps://github.com/martindevbr/lychee\n\nPut the lychee executable in a directory on your PATH, then run: lychee spec\ninstall.sh in the repository does this for you.\n' "$(cat VERSION)" > pack/README.txt
+          tar -czf dist/lychee-macos-arm64.tar.gz --owner=0 --group=0 -C pack lychee LICENSE README.txt
+          (cd dist && sha256sum lychee-macos-arm64.tar.gz > SHA256SUMS-macos-arm64)
+          # The sum last: who finds it finds the file too.
+          gh release upload "$GITHUB_REF_NAME" dist/lychee-macos-arm64.tar.gz --clobber
+          gh release upload "$GITHUB_REF_NAME" dist/SHA256SUMS-macos-arm64 --clobber

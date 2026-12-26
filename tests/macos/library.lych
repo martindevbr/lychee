@@ -1,0 +1,72 @@
+// Libraries of `lychee build --lib` as C uses them on a Mac: linked by clang, with more arguments than there are registers for,
+// on threads of C, and after dlclose. Needs clang.
+//   lychee test tests/macos/library.lych
+
+import "std/fs"
+
+const _LIBRARY = "fn many(a int, b int, c int, d int, e int, f int, g int, h int, i bool, j bool, k int, l bool, m str) str {
+	return \"\${a} \${b} \${c} \${d} \${e} \${f} \${g} \${h} \${i} \${j} \${k} \${l} \${m}\"
+}
+fn reals(a float, b float, c float, d float, e float, f float, g float, h float, i float, j bool, k float) float {
+	if !j { return 0.0 }
+	return a + b + c + d + e + f + g + h + i * 10.0 + k * 100.0
+}
+fn man() int { return 5 }
+fn sum(n int) int {
+	out := make([]int, n)
+	parallel for i in 0..n { out[i] = i }
+	t := 0
+	for x in out { t += x }
+	return t
+}
+fn deep(n int) int { return deep(n + 1) + 1 }
+"
+
+const _USER = "#include \"lib.h\"
+#include <dlfcn.h>
+#include <pthread.h>
+#include <stdio.h>
+#include <string.h>
+#include <unistd.h>
+static void *work(void *x) {
+    for (int k = 0; k < 200; k++) if (sum(1000) != 499500) puts(\"wrong\");
+    deep(0);
+    if (!lib_error() || !strstr(lib_error(), \"stack overflow\")) puts(\"no overflow\");
+    return 0;
+}
+static void *once(void *path) {
+    void *l = dlopen(path, RTLD_NOW);
+    if (!l) { puts(dlerror()); return 0; }
+    printf(\"%ld\\n\", (long)((int64_t (*)(void))dlsym(l, \"man\"))());
+    dlclose(l);
+    return 0;
+}
+int main(int n, char **args) {
+    char *s = many(1, 2, 3, 4, 5, 6, 7, 8, true, false, 1L << 40, true, \"end\");
+    puts(s); lib_free(s);
+    printf(\"%g\\n\", reals(1, 1, 1, 1, 1, 1, 1, 1, 2, true, 3));
+    pthread_t t[6];
+    for (int k = 0; k < 6; k++) pthread_create(&t[k], 0, work, 0);
+    for (int k = 0; k < 6; k++) pthread_join(t[k], 0);
+    pthread_create(&t[0], 0, once, args[1]); pthread_join(t[0], 0);
+    printf(\"%ld\\n\", (long)sum(100));
+    return 0;
+}
+"
+
+test "clang links a library, and C calls it" {
+	lychee := full_path("target/release/lychee")?
+	dir := make_temp_dir()?
+	write_file(dir + "/lib.lych", _LIBRARY)?
+	write_file(dir + "/user.c", _USER)?
+	write_file(dir + "/other.lych", "fn man() int { return 7 }")?
+	for command in [[lychee, "build", "--lib", "lib.lych"], [lychee, "build", "--lib", "other.lych"], ["clang", "-O1", "-o", "user", "user.c", "-L.", "-llib", "-Wl,-rpath,@executable_path"], ["codesign", "-v", "liblib.dylib"]] {
+		r := run(command, RunOptions{dir: dir})?
+		if r.code != 0 { fail "${join(command, " ")}: ${r.out}${r.err}" }
+	}
+	r := run(["sh", "tests/macos/run.sh", "60", dir + "/user", dir + "/libother.dylib"])?
+	if r.code != 0 || r.err != "" { println("code ${r.code}\n${r.out}\n${r.err}") }
+	assert r.err == "" && r.code == 0
+	assert r.out == "1 2 3 4 5 6 7 8 true false 1099511627776 true end\n328\n7\n4950\n"
+	delete_tree(dir)?
+}

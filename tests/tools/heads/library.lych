@@ -2,7 +2,7 @@
 
 struct Box { name str  n int }
 
-extern "msvcrt.dll|libc.so.6" "qsort" fn c_sort(p ptr, n int, size int, f fn(int, int) int)
+extern "msvcrt.dll|libc.so.6|libSystem.B.dylib" "qsort" fn c_sort(p ptr, n int, size int, f fn(int, int) int)
 
 fn add(a int, b int) int { return a + b }
 
@@ -51,12 +51,12 @@ fn _same(a int, b int) int { return len("${a}") - len("${a}") }
 fn _broken(a int, b int) int { return a / (b - b) }
 
 // The recursion calls C, and the stack may be full at that call.
-extern "msvcrt.dll|libc.so.6" "abs" fn _abs(x int) i32
+extern "msvcrt.dll|libc.so.6|libSystem.B.dylib" "abs" fn _abs(x int) i32
 
 fn deep_in_c(n int) int { return deep_in_c(n + _abs(-1)) + 1 }
 
 // C calls the host, and the host this library again.
-extern "msvcrt.dll|libc.so.6" "qsort" fn _sort_with(p ptr, n int, size int, f ptr)
+extern "msvcrt.dll|libc.so.6|libSystem.B.dylib" "qsort" fn _sort_with(p ptr, n int, size int, f ptr)
 
 fn through(host int) int {
 	_sort_with([2, 1], 2, 8, host)
