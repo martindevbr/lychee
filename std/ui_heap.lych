@@ -29,8 +29,9 @@ global __page_heap_way int
 
 // Never called. It tells the checker that the functions below are needed.
 fn __page_cycles() {
+	__short_cyc_all()
 	__short_cyc_again(__short_cyc_page(0, 0) + __short_cyc_point(0) + __short_cyc_ask(0, 0) + __short_cyc_apart(0))
-	__short_cyc_caught(__short_cyc_fault(0, __short_cyc_lasts()))
+	__short_cyc_caught(__short_cyc_fault(0, __short_cyc_lasts()) + __short_cyc_counted())
 }
 
 fn __short_cyc_page(page int, used int) int {
@@ -65,6 +66,18 @@ fn __short_cyc_fault(rec int, real bool) int {
 }
 
 fn __short_cyc_caught(failed int) int { return failed }
+
+// Without a search first, so that a test sees whether they come by themselves.
+fn __short_cyc_counted() int { return __live }
+
+// A test is over, and what is left will be counted. What goes may let go of another ring.
+fn __short_cyc_all() {
+	before := -1
+	while before != __live {
+		before = __live
+		__page_heap_search()
+	}
+}
 
 fn __page_heap_search() {
 	// What is allocated below begins no other search.

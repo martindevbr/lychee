@@ -12,6 +12,34 @@ fn awake_read(m RvMachine, addr int) int {
 	return slow_time(m) >> 32
 }
 
+// Registers of the part that stays awake: address, value when the power comes on, the bits that a light sleep needs, and
+// those of them that have to be the other way round then (the power of the flash memory in sleep).
+fn awake_at_start(c3 bool) [][]int {
+	if c3 {
+		return [
+			[0x60008000, 0x1C00A000, 1 << 13, 0],
+			[0x60008034, 0x00C40000, 3 << 23 | 1 << 18, 0],
+			[0x60008070, 0x11583218, 1 << 28 | 1 << 26 | 1 << 16, 0],
+			[0x60008078, 0x0AB0BE0A, 3 << 21, 1 << 21],
+			[0x6000807C, 0x00010800, 255 << 18 | 15 << 14, 0],
+			[0x60008080, 0xA0000000, 15 << 28, 0],
+			[0x60008088, 0x00555010, 31 << 27 | 0x7FF << 12, 0],
+			[0x6000808C, 0xAA805080, 0xFFC05000, 0],
+		]
+	}
+	return [
+		[0x60008000, 0x1C00A000, 1 << 13, 0],
+		[0x60008034, 0x00440000, 1 << 18, 0],
+		[0x60008074, 0x1158321C, 1 << 28 | 1 << 26 | 1 << 16, 0],
+		[0x6000807C, 0x0AB0BE0A, 3 << 21, 1 << 21],
+		[0x60008080, 0x00010800, 255 << 18 | 15 << 14, 0],
+		[0x60008084, 0xA0000000, 15 << 28, 0],
+		[0x60008088, 0x00000925, 0x3FFFFF, 0],
+		[0x60008090, 0x00545010, 15 << 28 | 0x7FF << 12, 0],
+		[0x60008094, 0xAA805080, 0xFFC05000, 0],
+	]
+}
+
 fn sleep_now(m RvMachine) {
 	d := m.devices
 	// That what was printed has gone out was asked before; nobody waits for input.
@@ -26,16 +54,14 @@ fn sleep_now(m RvMachine) {
 	}
 	c3 := is_c3(m)
 	dig := 0x60008090
-	flash := 0x6000807C
-	if c3 {
-		dig = 0x60008088
-		flash = 0x60008078
-	}
+	if c3 { dig = 0x60008088 }
 	if (d[dig] or 0) >> 31 == 0 {
-		if (d[dig] or 0) >> 27 != 0 || (d[flash] or 0) & (1 << 21) != 0 {
-			append(m.news, "a light sleep that takes the power from parts of the chip")
-			m.stopped = true
-			return
+		for w in awake_at_start(c3) {
+			if ((d[w[0]] or 0) ^ w[1] ^ w[3]) & w[2] != 0 {
+				append(m.news, "a light sleep with parts of the chip turned off: register ${w[0]} has ${d[w[0]] or 0}")
+				m.stopped = true
+				return
+			}
 		}
 		// The timer of the system stands still meanwhile.
 		m.extra += max(end - now, 0)
@@ -120,6 +146,12 @@ fn volt_bus(m RvMachine, v int) {
 		append(m.news, "a wrong use of the bus to the voltage regulators: ${v}")
 		m.stopped = true
 	}
+	if m.bus_fault == 4 || m.bus_fault == 5 && reg == 6 { data = was }
 	d[0x6D00 + reg] = data
+	if m.bus_fault == 2 { data = 255 }
+	if m.bus_fault == 3 {
+		m.noise += 1
+		data = was ^ m.noise & 7
+	}
 	d[0x6000E000] = v & 0xFFFF | data << 16 | 1 << 25
 }

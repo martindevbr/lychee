@@ -1,0 +1,199 @@
+// The shopping list of examples/shopping in a browser without a window, as two people and a third device use it: signing
+// in, changes that reach the others, a start without a network, a server that starts anew, a second tap, signing out.
+//
+//   lychee run tests/tools/app_browser.lych [DIR]      DIR gets pictures from 375 to 1280 points, by day and by night
+
+import "std/fs"
+import "std/proc"
+import "browser.lych"
+
+const PORT = "18232"
+const PASSWORD = "correct horse"
+
+fn site(dir str) !ProcOpen {
+	p := proc_open([full_path("${dir}/server.exe")?], RunOptions{lines: true, joined: true, dir: dir, env: {"LYCHEE_HOST": "127.0.0.1"}})?
+	return p
+}
+
+fn built(line []str) ! {
+	all := [exe_lychee(), "build"]
+	append(all, line...)
+	r := run(all)?
+	if r.code != 0 { fail r.err }
+}
+
+fn exe_lychee() str { return env("LYCHEE") or "target/release/lychee.exe" }
+
+fn says(t Tab, text str) ! { tab_until(t, "document.body.innerText.includes(${"\""}${text}${"\""})")? }
+
+fn sign(t Tab, name str, new bool) ! {
+	tab_until(t, "document.querySelector('[name=name]')")?
+	if new { tab_click(t, "I am new")? }
+	tab_type(t, "[name=name]", name)?
+	tab_type(t, "[name=password]", PASSWORD)?
+	tab_key(t, "Enter")?
+	tab_until(t, "document.querySelector('.app-head')")?
+}
+
+fn add(t Tab, text str) ! {
+	tab_type(t, ".bar input", text)?
+	tab_key(t, "Enter")?
+	tab_until(t, "!document.querySelector('.bar input').value")?
+	listed(t, text)?
+}
+
+fn listed(t Tab, text str) ! { tab_until(t, "document.querySelector('.rows')?.innerText.includes('${text}')")? }
+
+fn lines_of(t Tab) !str { return tab_js(t, "document.querySelectorAll('.rows li').length")? }
+
+fn pictures(t Tab, dir str, name str) ! {
+	if dir == "" { return }
+	for w in [375, 768, 816, 1024, 1280] {
+		for dark in [false, true] {
+			tab_size(t, w, 760, dark)?
+			sleep(60)
+			wide := tab_js(t, "document.documentElement.scrollWidth")?
+			assert parse_int(wide)? <= w
+			tab_picture(t, "${dir}/${name}-${w}${dark_name(dark)}.png")?
+		}
+	}
+	tab_size(t, 375, 760, false)?
+}
+
+fn dark_name(dark bool) str {
+	if dark { return "-dark" }
+	return ""
+}
+
+fn main() ! {
+	pics := ""
+	if len(args()) > 0 {
+		pics = args()[0]
+		make_dir(pics)?
+	}
+	if browser_path() == "" {
+		println("no browser found: nothing tested")
+		return
+	}
+	dir := make_temp_dir()?
+	newer(dir, "", "", "", "")?
+	make_dir("${dir}/page")?
+	built(["--target", "wasm", "examples/shopping/page/page.lych", "-o", "${dir}/page/page.wasm"])?
+	b := browser_open("${dir}/profile")?
+	servers := [site(dir)?]
+	why := ""
+	use(b, dir, servers, pics) catch e { why = e }
+	browser_close(b)
+	for s in servers {
+		proc_stop(s.proc, 2000)
+		while true { eprintln("server:", recv(s.out, 50) or break) }
+	}
+	delete_tree(dir) catch e { }
+	if why != "" { fail why }
+	println("two people, three devices, one list: all as it should be")
+}
+
+// Builds the server, with changes of shared.lych and of its own text that the page does not have.
+fn newer(dir str, from str, to str, from2 str, to2 str) ! {
+	make_dir("${dir}/new") catch e { }
+	shared := read_file("examples/shopping/shared.lych")?
+	server := split(read_file("examples/shopping/server.lych")?, "\ntest ")[0]
+	assert contains(shared, from) && contains(server, from2)
+	write_file("${dir}/new/shared.lych", replace(shared, from, to))?
+	write_file("${dir}/new/server.lych", replace(replace(server, from2, to2), "db: db}", "db: db, port: ${PORT}}"))?
+	built(["${dir}/new/server.lych", "-o", "${dir}/server.exe"])?
+}
+
+fn use(b Browser, dir str, servers []ProcOpen, pics str) ! {
+	url := "http://127.0.0.1:${PORT}/"
+	sleep(300)
+	ann := tab_open(b, url)?
+	tab_size(ann, 375, 760, false)?
+	tab_until(ann, "document.querySelector('form')")?
+	pictures(ann, pics, "sign-in")?
+	tab_type(ann, "[name=name]", "Ann")?
+	tab_type(ann, "[name=password]", "wrong pass")?
+	tab_key(ann, "Enter")?
+	says(ann, "The name or the password is wrong.")?
+	tab_js(ann, "document.querySelectorAll('input').forEach(i => i.value = '')")?
+	sign(ann, "Ann", true)?
+	says(ann, "New household")?
+	pictures(ann, pics, "start")?
+	tab_click(ann, "Start a list")?
+	tab_until(ann, "document.querySelector('.bar')")?
+	for x in ["Milk", "Bread", "Coffee, the dark one from the shop at the corner"] { add(ann, x)? }
+	code := tab_js(ann, "document.querySelector('.soft b').textContent")?
+
+	// The second one sees what the first one does, and the other way round.
+	bob := tab_open(b, url)?
+	tab_size(bob, 375, 760, false)?
+	sign(bob, "Bob", true)?
+	tab_until(bob, "document.querySelector('form.card input')")?
+	tab_type(bob, "form.card input", "nonsense")?
+	tab_key(bob, "Enter")?
+	says(bob, "No household has this code.")?
+	tab_js(bob, "document.querySelector('form.card input').select()")?
+	tab_type(bob, "form.card input", lower(code))?
+	tab_key(bob, "Enter")?
+	listed(bob, "Bread")?
+	tab_click(bob, "Bread")?
+	tab_until(ann, "document.querySelector('.done')?.textContent === 'Bread'")?
+	// What is typed stays while the list changes, and the page does not move.
+	tab_type(ann, ".bar input", "half a wo")?
+	add(bob, "Tea")?
+	listed(ann, "Tea")?
+	assert tab_js(ann, "document.querySelector('.bar input').value + ' ' + (document.activeElement === document.querySelector('.bar input'))")? == "half a wo true"
+	tab_js(ann, "document.querySelector('.bar input').select()")?
+	pictures(ann, pics, "list")?
+
+	// Two taps are one.
+	tab_type(ann, ".bar input", "Salt")?
+	tab_js(ann, "(() => { const b = document.querySelector('.bar button'); b.click(); b.click(); })()")?
+	listed(bob, "Salt")?
+	sleep(300)
+	assert lines_of(bob)? == "5"
+
+	// Without a network the list is there, and nobody believes that something was saved.
+	tab_until(ann, "navigator.serviceWorker.controller")?
+	sleep(300)
+	proc_stop(servers[0].proc, 2000)
+	says(ann, "Offline")?
+	tab_ask(ann, "Page.reload", {})?
+	sleep(300)
+	listed(ann, "Salt")?
+	says(ann, "Offline")?
+	tab_type(ann, ".bar input", "Sugar")?
+	tab_key(ann, "Enter")?
+	says(ann, "nothing was changed")?
+	assert lines_of(ann)? == "5" && tab_js(ann, "document.querySelector('.bar input').value")? == "Sugar"
+	pictures(ann, pics, "offline")?
+	append(servers, site(dir)?)
+	tab_until(ann, "!document.querySelector('.app-net').textContent")?
+	tab_key(ann, "Enter")?
+	listed(bob, "Sugar")?
+
+	// A session that ends takes what was kept with it, on every page that it had.
+	tab_js(ann, "document.querySelector('summary').click()")?
+	tab_click(ann, "Sign out")?
+	tab_until(ann, "document.querySelector('[name=password]')")?
+	assert tab_js(ann, "Object.keys(localStorage).filter(k => k.startsWith('lychee ')).length + document.body.innerText.includes('Milk')")? == "0"
+	assert tab_js(bob, "Object.keys(localStorage).filter(k => k.startsWith('lychee ')).length > 1")? == "true"
+	sign(ann, "ann", false)?
+	listed(ann, "Sugar")?
+
+	// The next version of the server has a new field and a new function: the page of before goes on.
+	proc_stop(servers[1].proc, 2000)
+	says(ann, "Offline")?
+	newer(dir, "text str  done bool", "text str  shop str  done bool", "text: e.text,", "text: e.text, shop: \"Corner\",")?
+	append(servers, site(dir)?)
+	tab_until(ann, "!document.querySelector('.app-net').textContent")?
+	add(ann, "Rice")?
+	listed(bob, "Rice")?
+	// In the one after it a field has another type: the page says so, and shows nothing wrong.
+	proc_stop(servers[2].proc, 2000)
+	newer(dir, "done bool  by", "done str  by", "done: e.done,", "done: str(e.done),")?
+	append(servers, site(dir)?)
+	says(ann, "older than its server")?
+	assert lines_of(ann)? == "0"
+	pictures(ann, pics, "old")?
+}

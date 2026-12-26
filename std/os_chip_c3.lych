@@ -143,10 +143,15 @@ fn __wake_pin(pin int, high bool) {
 	__reg_set(0x60008110, how)
 }
 
-// What a light sleep needs of the registers that __board_dark changes: no part loses its power, nor the flash memory.
+// Everything that __sleep_deep and __board_dark change goes back to what it is after the power came on: these registers
+// keep it when the program starts anew. Only the power of the flash memory stays on in sleep, which it does not then.
 fn __board_lit() {
-	__turn(0x60008088, 31 << 27, 0)
-	__turn(0x60008078, 1 << 21, 0)
+	__turn(0x60008088, 31 << 27, 1 << 22 | 1 << 20 | 1 << 18 | 1 << 16 | 1 << 14 | 1 << 12)
+	__turn(0x60008080, 1 << 28, 1 << 31 | 1 << 29)
+	__turn(0x6000808C, 0, 1 << 31 | 1 << 29 | 1 << 27 | 1 << 25 | 1 << 23 | 1 << 14 | 1 << 12)
+	__turn(0x60008070, 0, 1 << 28)
+	__turn(0x6000807C, 255 << 18 | 15 << 14, 1 << 16)
+	__turn(0x60008078, 3 << 21, 0)
 }
 
 fn __board_dark(_pin bool) {

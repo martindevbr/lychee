@@ -1,0 +1,56 @@
+    // ---- std/app ----
+    // The build puts this part behind std/ui.js in programs that import std/app. std/app_wires.lych has the numbers.
+
+    const app = { to: 0, socket: null };
+    // To the function of the program: what happened, and the bytes of a message.
+    const heard = (kind, data = new Uint8Array(0)) => {
+      if (ended || !app.to) return;
+      answer = new Uint8Array(data.length + 1);
+      answer[0] = kind;
+      answer.set(data, 1);
+      again(() => exports.table.get(page.entry)(BigInt(-app.to), BigInt(answer.length), 0n));
+    };
+    // localStorage holds texts: a letter for each byte.
+    const letters = b => { let s = ""; for (let i = 0; i < b.length; i += 8192) s += String.fromCharCode(...b.subarray(i, i + 8192)); return s; };
+    const kept = "lychee ";
+    const forget = but => { for (const k of Object.keys(localStorage)) if (k.startsWith(kept) && k !== but) localStorage.removeItem(k); };
+    const app_does = {
+      1(b) {
+        app.to = +letters(b);
+        const s = app.socket = new WebSocket(location.origin.replace(/^http/, "ws") + "/app/wire");
+        s.binaryType = "arraybuffer";
+        const mine = (kind, data) => { if (app.socket === s) heard(kind, data); };
+        s.onopen = () => mine(1);
+        s.onmessage = e => mine(2, new Uint8Array(e.data));
+        s.onclose = e => mine(3, encoder.encode(e.code));
+        if (!app.back) {
+          app.back = () => { if (!document.hidden) heard(4); };
+          addEventListener("online", app.back);
+          document.addEventListener("visibilitychange", app.back);
+        }
+      },
+      2(b) { if (app.socket.readyState === 1) app.socket.send(b); },
+      3() { const s = app.socket; app.socket = null; if (s) s.close(); },
+      4(b) {
+        const at = b.indexOf(0), put = () => localStorage.setItem(kept + letters(b.subarray(0, at)), letters(b.subarray(at + 1)));
+        try { put(); } catch { try { forget(kept + "me"); put(); } catch { /* no room, or no storage: then nothing is there without a network */ } }
+      },
+      5(b) {
+        let s = null;
+        try { s = localStorage.getItem(kept + letters(b)); } catch { /* no storage */ }
+        return s === null ? undefined : Uint8Array.from(s, c => c.charCodeAt(0));
+      },
+      6() { try { forget(); } catch { /* no storage */ } },
+      7() { app_does[3](); location.reload(); },
+      8() { try { if (!sessionStorage.lychee) { sessionStorage.lychee = 1; app_does[7](); } } catch { /* no storage */ } },
+      9() {
+        try { sessionStorage.removeItem("lychee"); } catch { /* no storage */ }
+        // The files of the page for a start without a network. An app for a phone has them already, and no manifest.
+        if (navigator.serviceWorker && document.querySelector("link[rel=manifest]")) navigator.serviceWorker.register("/app.js").catch(() => {});
+      },
+    };
+    js.app = (kind, p, n) => {
+      answer = app_does[kind](bytes(p, n).slice()) || new Uint8Array(0);
+      return answer.length;
+    };
+

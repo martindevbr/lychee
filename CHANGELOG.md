@@ -6,10 +6,32 @@ Each release on GitHub takes its notes from the section of its version here. Bef
 
 New:
 
+- `parallel for` and `parallel_map`: loops on all processors without copies; the compiler refuses data races. Sums of floats are the same on any number of processors.
+- `lychee build --target android` makes a signed Android app of a program with `std/ui` or `std/js`, about 45 KB for a small one, without the Android SDK or Java. Its name, picture, colour, files and internet access are `app` lines in `lychee.mod`; by default it has no permissions. Tried on emulators, not on a phone; `lychee spec android` has the rest.
+- Programs for Linux (x86-64 and ARM64) call C libraries with `extern "libx.so.1" fn ...`, with glibc or musl. One declaration may name the library of each system. Programs without `extern` stay static. `f32` works in `extern` declarations and in the callbacks they take.
+- `lychee build --lib x.lych` makes a `.dll` or `.so` for C and Python, with a header and a ctypes module. Its functions take and give numbers, texts, bytes, lists of numbers, structs of plain fields and lists of those.
+- `std/serial`: serial ports on Windows and Linux. `lychee flash` and `lychee monitor` put programs onto an ESP32-S3 or ESP32-C3 without esptool and show what they print; so far tried against a simulated chip only. A chip with a program that is not from Lychee is left alone unless told otherwise.
+- Chips: `on_pin`, `on_button`, `every`, `after` and `wait_events` run functions while the program waits, and the compiler warns of a loop that never lets them. A watchdog, deep and light sleep, `woke_by`, and `chip_mhz` up to 240 MHz on the ESP32-S3. All of this was tried in the simulator only.
 - `Dyn` of `std/json`: JSON without declared types. `d := json_decode[Dyn](text)?`, then `d.user.name`, `d.rows[0]`, `d.size or 10`; each value is checked where it is used. `{"id": 5, "tags": ["a"]}` makes one.
-- Pages of `std/ui` load a third to a half less: a small loader of their own, traces in a file that is fetched only after an error, shorter code, and JSON read by the browser. `bind` works on fields of a `Dyn`.
 - `a or b`, where b is an optional too, gives the first that has a value: `when(x, "a") or when(y, "b") or "c"`.
+- `create_file(path, data)` of `std/fs` makes a file only if nothing is there, in one step also with many programs at once, and only for this user on Linux. `path_kind` and `file_mode` say what is at a path.
 - `lychee map --target wasm FILE` says which functions take the bytes of a module.
+
+Changed:
+
+- Loops over `split` and `lines` make no list, short texts take half the memory, and cutting a long text from the front no longer copies the rest each time: counting the words of many files on all processors is about twice as fast.
+- Writing JSON takes a third of the time.
+- A thread that waits takes about 32 KB of private memory on Windows, where it took 160.
+- Pages of `std/ui` load a third to a half less: a small loader of their own, traces in a file that is fetched only after an error, shorter code, and JSON read by the browser. `bind` works on fields of a `Dyn`.
+- On Linux x86-64 reading the clock needs no system call.
+- Freeing trees of small objects and dividing large numbers of `std/big` are faster.
+- `file_exists` is true for a file that is there and cannot be read. It was false, so that a program could write over it.
+- The smallest programs for Windows are 1 KB larger.
+
+Corrected:
+
+- `std/web`: two servers that started together for the first time could each make a key for sessions, and a key that could not be read was replaced.
+- Chips: the watchdogs of the boot code are really turned off on the ESP32-C3.
 
 ## 0.45.0
 

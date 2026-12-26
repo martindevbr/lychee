@@ -1,0 +1,57 @@
+// The page of the shopping list, in the browser and as an app for a phone.
+import "std/app"
+import "std/ui"
+import "../shared.lych"
+
+struct State { home ?Home  asked bool  text str  code str }
+
+fn add(s State, shop Shop) {
+	text := s.text
+	if trim(text) == "" { return }
+	app_then(() => shop.add(text)?, () => { if s.text == text { s.text = "" } })
+}
+
+fn row(shop Shop, i Item) Html {
+	return html("<li key=${i.id}>
+		<label><input type='checkbox' checked=${i.done} onchange=${() => app_do(() => shop.tick(i.id, !i.done)?)}>
+			<span class=${when(i.done, "done")}>${i.text}</span></label>
+		<span class='soft'>${i.by}</span></li>")
+}
+
+fn list(s State, shop Shop, h Home) Html {
+	done := filter(h.items, i => i.done)
+	return html("<form class='bar' onsubmit=${() => add(s, shop)}>
+			<input aria-label='What to buy' placeholder='What to buy' maxlength='200' enterkeyhint='done' bind=${s.text}><button>Add</button></form>
+		${when(len(h.items) > 0, html("<ul class='rows'>${map(h.items, i => row(shop, i))}</ul>")) or html("<p class='card'>Nothing to buy.</p>")}
+		${when(len(done) > 0, html("<button class='quiet' onclick=${() => app_do(() => shop.tidy()?)}>Remove what is done (${len(done)})</button>"))}
+		<p class='soft'>${join(h.people, ", ")}. Others join with the code <b>${h.code}</b>.</p>")
+}
+
+fn welcome(s State, shop Shop) Html {
+	return html("<section class='card'><h2>New household</h2><p>Start a list, then invite the others.</p>
+			<button onclick=${() => app_do(() => shop.start()?)}>Start a list</button></section>
+		<form class='card' onsubmit=${() => app_do(() => shop.join(s.code)?)}><h2>Join one</h2>
+			<label>Code from somebody at home <input autocapitalize='characters' autocomplete='off' required bind=${s.code}></label>
+			<button>Join</button></form>")
+}
+
+fn view(s State, shop Shop) Html {
+	if h := s.home { return list(s, shop, h) }
+	return html("${when(s.asked, welcome(s, shop))}")
+}
+
+fn main() {
+	s := State{}
+	shop := app_open[Shop]()
+	app_live(() => shop.home()?, h => {
+		s.home = h
+		s.asked = true
+	})
+	app_show("Shopping", () => view(s, shop))
+}
+
+test "the list" {
+	s := State{home: Home{code: "AB12", people: ["Ann"], items: [Item{id: 1, text: "<Milk>", done: true, by: "Ann"}]}}
+	page := html_text(view(s, app_open[Shop]()))
+	assert contains(page, "&lt;Milk&gt;") && contains(page, "Remove what is done (1)") && contains(page, "AB12")
+}

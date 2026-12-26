@@ -237,7 +237,7 @@ fn picking() str {
 
 // The classes Chrome, which the browser view asks for files, and Photos, which holds the pictures of
 // the camera until the app begins again.
-fn picking_classes(notes bool) str {
+fn picking_classes(home str, notes bool) str {
 	return "
 .class Llychee/app/Chrome; Landroid/webkit/WebChromeClient;
 .field main Llychee/app/Main;
@@ -255,7 +255,7 @@ fn picking_classes(notes bool) str {
 
 # A prompt that begins with lychee: in our own page is a question to the app; every other one is for the user.
 .method virtual onJsPrompt(Landroid/webkit/WebView;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Landroid/webkit/JsPromptResult;)Z 9
-	const-string v0 https://${HOST}/
+	const-string v0 ${home}/
 	invoke-virtual p2 v0 Ljava/lang/String;->startsWith(Ljava/lang/String;)Z
 	move-result v0
 	if-eqz v0 :user

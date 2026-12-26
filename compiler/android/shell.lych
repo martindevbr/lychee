@@ -1,8 +1,11 @@
 // The shell of an app: one screen with the browser view of the system, which gets its page from the APK itself.
 
-// The place of the page. A name under .invalid can never be somebody's server (RFC 2606), and
-// https makes it a page of its own with storage, as file:// would not.
-const HOST = "app.lychee.invalid"
+// The place of the page, unless the app has a server. A name under .invalid can never be somebody's server
+// (RFC 2606), and https makes it a page of its own with storage, as file:// would not.
+const HOME = "https://app.lychee.invalid"
+
+// The end of the name of the browser view in an app that can notify; std/notify looks for it.
+const CAN_NOTIFY = "LycheeNotify"
 
 // The page that a browser view shows which is too old for WebAssembly as Lychee writes it.
 const OLD_PAGE = "lychee-old.html"
@@ -26,17 +29,45 @@ fn is_light(color int) bool {
 	return ((color >> 16) & 255) * 299 + ((color >> 8) & 255) * 587 + (color & 255) * 114 > 140000
 }
 
-// The text of the classes, for packed files with these endings and types, with notifications or without.
-fn shell(types [][]str, notes bool) str {
+// The text of the classes, for packed files with these endings and types. The page stands at `home`, the scheme, the
+// name and the port of a server, with nothing behind; "" for an app without one. Then the APK answers for its own files
+// at exactly that place, and the server for all others. With `notes` it can show
+// notifications, and says so to std/notify at the end of the name of the browser view.
+fn shell(types [][]str, server str, notes bool) str {
 	asks := ""
 	rings := ""
 	again := ""
+	called := ""
 	if notes {
 		asks = asking()
 		rings = bell()
 		// Those that the system forgot, because the user had stopped the app.
 		again = "new-instance v1 Llychee/app/Bell;\ninvoke-direct v1 Llychee/app/Bell;-><init>()V\ninvoke-virtual v1 p0 Llychee/app/Bell;->all(Landroid/content/Context;)V\n"
+		called = "invoke-virtual v2 Landroid/webkit/WebSettings;->getUserAgentString()Ljava/lang/String;\nmove-result-object v3\nconst-string v4 /${CAN_NOTIFY}\ninvoke-virtual v3 v4 Ljava/lang/String;->concat(Ljava/lang/String;)Ljava/lang/String;\nmove-result-object v3\ninvoke-virtual v2 v3 Landroid/webkit/WebSettings;->setUserAgentString(Ljava/lang/String;)V\n"
 	}
+	home := HOME
+	absent := "new-instance v0 Landroid/webkit/WebResourceResponse;
+	const-string v1 text/plain
+	const-string v2 utf-8
+	const v3 404
+	const-string v4 Not Found
+	invoke-static Ljava/util/Collections;->emptyMap()Ljava/util/Map;
+	move-result-object v5
+	new-instance v6 Ljava/io/ByteArrayInputStream;
+	const/4 v7 0
+	new-array v7 v7 [B
+	invoke-direct v6 v7 Ljava/io/ByteArrayInputStream;-><init>([B)V
+	invoke-direct/range v0 7 Landroid/webkit/WebResourceResponse;-><init>(Ljava/lang/String;Ljava/lang/String;ILjava/lang/String;Ljava/util/Map;Ljava/io/InputStream;)V"
+	if server != "" {
+		home = server
+		absent = "const/4 v0 0"
+	}
+	// The browser view writes an address with small letters, without a usual port, and with a / after the name.
+	ours := "invoke-virtual v0 Ljava/lang/Object;->toString()Ljava/lang/String;
+	move-result-object v1
+	const-string v2 ${home}/
+	invoke-virtual v1 v2 Ljava/lang/String;->startsWith(Ljava/lang/String;)Z
+	move-result v1"
 	kinds := ""
 	for i, t in types {
 		encoding := "const/4 v3 0"
@@ -87,10 +118,10 @@ fn shell(types [][]str, notes bool) str {
 	invoke-virtual p0 v1 Landroid/app/Activity;->setContentView(Landroid/view/View;)V
 	invoke-virtual p0 Llychee/app/Main;->paint()V
 	${again}# The version stands in the name by which the view calls itself: ... Chrome/85.0.4183.81 Mobile ...
-	const-string v1 https://${HOST}/
+	const-string v1 ${home}/
 	invoke-virtual v0 Landroid/webkit/WebView;->getSettings()Landroid/webkit/WebSettings;
 	move-result-object v2
-	invoke-virtual v2 Landroid/webkit/WebSettings;->getUserAgentString()Ljava/lang/String;
+	${called}invoke-virtual v2 Landroid/webkit/WebSettings;->getUserAgentString()Ljava/lang/String;
 	move-result-object v2
 	const-string v3 ^.*Chrome/
 	const-string v4
@@ -107,7 +138,7 @@ fn shell(types [][]str, notes bool) str {
 	if-lt v2 v3 :old
 	goto :load
 	:old
-	const-string v1 https://${HOST}/${OLD_PAGE}
+	const-string v1 ${home}/${OLD_PAGE}
 	:load
 	invoke-virtual v0 v1 Landroid/webkit/WebView;->loadUrl(Ljava/lang/String;)V
 	return-void
@@ -163,7 +194,7 @@ fn shell(types [][]str, notes bool) str {
 	invoke-super p0 Landroid/app/Activity;->onDestroy()V
 	return-void
 
-${picking()}${asks}${picking_classes(notes)}${rings}
+${picking()}${asks}${picking_classes(home, notes)}${rings}
 .class Llychee/app/Page; Landroid/webkit/WebViewClient;
 
 .method direct <init>()V 1
@@ -174,11 +205,7 @@ ${picking()}${asks}${picking_classes(notes)}${rings}
 .method virtual shouldInterceptRequest(Landroid/webkit/WebView;Landroid/webkit/WebResourceRequest;)Landroid/webkit/WebResourceResponse; 11
 	invoke-interface p2 Landroid/webkit/WebResourceRequest;->getUrl()Landroid/net/Uri;
 	move-result-object v0
-	invoke-virtual v0 Landroid/net/Uri;->getHost()Ljava/lang/String;
-	move-result-object v1
-	const-string v2 ${HOST}
-	invoke-virtual v2 v1 Ljava/lang/String;->equals(Ljava/lang/Object;)Z
-	move-result v1
+	${ours}
 	if-nez v1 :ours
 	const/4 v0 0
 	return-object v0
@@ -211,18 +238,7 @@ ${picking()}${asks}${picking_classes(notes)}${rings}
 	invoke-direct v0 v2 v3 v4 Landroid/webkit/WebResourceResponse;-><init>(Ljava/lang/String;Ljava/lang/String;Ljava/io/InputStream;)V
 	return-object v0
 	:absent
-	new-instance v0 Landroid/webkit/WebResourceResponse;
-	const-string v1 text/plain
-	const-string v2 utf-8
-	const v3 404
-	const-string v4 Not Found
-	invoke-static Ljava/util/Collections;->emptyMap()Ljava/util/Map;
-	move-result-object v5
-	new-instance v6 Ljava/io/ByteArrayInputStream;
-	const/4 v7 0
-	new-array v7 v7 [B
-	invoke-direct v6 v7 Ljava/io/ByteArrayInputStream;-><init>([B)V
-	invoke-direct/range v0 7 Landroid/webkit/WebResourceResponse;-><init>(Ljava/lang/String;Ljava/lang/String;ILjava/lang/String;Ljava/util/Map;Ljava/io/InputStream;)V
+	${absent}
 	return-object v0
 	.catch Ljava/io/IOException; :open :opened :absent
 
@@ -230,11 +246,7 @@ ${picking()}${asks}${picking_classes(notes)}${rings}
 .method virtual shouldOverrideUrlLoading(Landroid/webkit/WebView;Landroid/webkit/WebResourceRequest;)Z 8
 	invoke-interface p2 Landroid/webkit/WebResourceRequest;->getUrl()Landroid/net/Uri;
 	move-result-object v0
-	invoke-virtual v0 Landroid/net/Uri;->getHost()Ljava/lang/String;
-	move-result-object v1
-	const-string v2 ${HOST}
-	invoke-virtual v2 v1 Ljava/lang/String;->equals(Ljava/lang/Object;)Z
-	move-result v1
+	${ours}
 	if-eqz v1 :away
 	const/4 v0 0
 	return v0

@@ -1,0 +1,85 @@
+# std/app
+
+One project that is server, page and Android app: accounts, functions of the server called from the page like one's own, live data on every device, and the last data without a network.
+
+```
+lychee new app notes                              shared.lych, server.lych, page/page.lych, lychee.mod
+lychee dev server.lych                            runs all of it at http://localhost:8080, and builds again after each change
+lychee build --target android page/page.lych      the app for the server that lychee.mod names
+```
+
+## The parts
+
+`shared.lych` has the types and one struct of functions, which server and page import. `server.lych` writes them for the user who has signed in:
+
+```
+struct Shop { home fn() !?Home  add fn(str) !  tick fn(int, bool) ! }          // shared.lych
+
+app_serve(App{name: "Shopping", db: db}, user => Shop{                          // server.lych, in main
+	home: () => home(db, user)?, add: text => add(db, user, text)?, tick: (id, done) => tick(db, user, id, done)?,
+})?
+```
+
+`user.id` and `user.name` come from the session, never from the page. Everything else does come from a page that anybody can change, so check in each function that what it touches belongs to the user. The text of `fail` is shown to the user.
+
+The page:
+
+```
+fn main() {
+	s := State{}
+	shop := app_open[Shop]()
+	app_live(() => shop.home()?, h => { s.home = h })
+	app_show("Shopping", () => view(s, shop))
+}
+```
+
+| | |
+|---|---|
+| `app_open[T]() T` | the functions of the server. Call them only in the function literals given to the following ones |
+| `app_live(() => f(x)?, got)` | calls `got` with the result now and whenever it is another one, whoever changed it. The arguments may come from the state: a changed one asks anew |
+| `app_do(() => f(x)?)` | calls it once, for a button; its error is shown at the bottom of the page |
+| `app_then(() => f(x)?, () => ...)` | then does something, such as emptying a field |
+| `app_ask(() => f(x)?, got)` | then gets the result |
+| `app_show(title, view)` | the page with its header, the form to sign in, and "Offline" when it is |
+| `app_user() AppUser`, `app_say(text)`, `app_sign_out()` | who is here; a word at the bottom; the end of the session |
+
+Changing data needs no message to the others: after each commit of the database, whoever made it, the live functions are asked again. In a test of the page `app_open[T]()` gives functions to build the view with; those of the server are tested as they are, with an `AppUser` made by hand.
+
+`App` has `name`, `db`, `port` (8080), `dir` (`"page"`), `closed` (nobody makes an account but `app_add_user(db, name, password)?`) and `web`, the settings of [std/web](web.md): `https: true` behind a proxy, `rate`, `csp`. `http_tls` serves https without a proxy. The tables `app_users` and `app_sessions` are in your database.
+
+## What to rely on
+
+- **One at a time.** The functions run one after another in the thread of `app_serve`, each in a transaction: when it fails, nothing of it is written. So they need no locks, and **one slow function makes everybody wait**. Mail, AI and other servers belong into a thread: write what is to be done into the database, let the thread do it with the `db` that it was given, and write the result there; the commit brings it to the pages by itself.
+- **Live functions only read.** They run in a snapshot, often. Changes that come within a tenth of a second go out together, and only a page whose answer has changed hears of it. Every user's functions are asked for that user, so nobody hears of what he may not see.
+- **Once.** A second tap while the first is on its way is the same call. When the connection breaks, the page asks again with the number of the call, and the server gives the answer that it had: nothing is done twice. Only when the server itself was started anew in between does nobody know, and the page says "The connection broke. Look whether this was saved before you do it again."
+- **Without a network** the page starts (from the APK, or in a browser from its own store once it was open there) and shows the last answers of the live functions. A change is refused with "No connection: nothing was changed.": there is no queue. What is kept belongs to one user, and goes when he signs out here, when his session ends on the server, or when another one signs in.
+- **Sessions** last 90 days since the last use. Signing out ends the session for every copy of its cookie. Pages that are open notice at once. Twenty tries to sign in are allowed in ten minutes from one address, and ten new accounts in an hour.
+
+## Older apps
+
+A phone keeps an app that is older than your server. Page and server compare their types when they connect, by name, so these changes of `shared.lych` keep old apps working:
+
+- a new function; a new field in what the server gives; a field in a struct that the page sends, when it is `?T`;
+- a new last parameter of a function, when it is `?T`;
+- functions, fields and variants in another order; types with other names.
+
+Everything else, such as another type for a field, a function that is gone or has another name, or a new variant of an enum that has no `Unknown`, makes the old app say "This app is older than its server. Update the app to go on." and nothing is decoded wrongly. A browser loads the new page by itself. Instead of changing a function, add another one and keep the old until the apps are gone.
+
+`lychee wire release shared.lych 1.0` writes the types of a version that people have into `shared.wire`; from then on the compiler refuses a change that would lock them out (E054), with its line.
+
+## On a phone
+
+`lychee.mod` names the app and its server:
+
+```
+app id br.com.example.shopping
+app server https://shopping.example.com
+```
+
+The app has the files of the page in it and asks this server for everything else. Its page counts as one of that place, `https://name` or `https://name:port` exactly; other places get nothing of it. Only https is taken. `lychee dev` writes `dev.apk` beside it, which has another name on the phone, takes its page from `http://localhost:8080` as it is at the moment, and needs `adb reverse tcp:8080 tcp:8080`. More in [ANDROID.md](../ANDROID.md).
+
+## The look
+
+Light and dark, for a phone first, with room for a thumb and for the keyboard. Plain elements look right by themselves: headings, forms, lists, buttons, `<dialog>`. Classes: `bar` (a row of a field and a button), `rows` (a list with lines between), `card`, `soft` (less important), `done`, and `button.quiet`. `page/look.css` comes after it, best with other values for the variables `--accent`, `--on-accent`, `--back`, `--card`, `--text`, `--soft`, `--line`. `page/index.html` replaces the whole page around it; `page/icon.png` is its picture.
+
+The example is [examples/shopping](../../examples/shopping): a list for a household, in 1,940 tokens and four files.

@@ -12,7 +12,7 @@ Other instruction sets (RISC-V of 64 bits, ARM Thumb-2 for the many Cortex-M boa
 
 ## 10.2 Microcontrollers: clock, interrupts, sleep (P2, L)
 
-**In short:** programs run on the ESP32-S3 without an operating system. Missing beside the devices of chapter 20: interrupts declared as functions, sleep modes, a first test of the ESP32-C3 on a board, and `lychee flash` and `lychee monitor`, which need serial ports on Windows and Linux ([LIBRARIES.md](../LIBRARIES.md), number 10). The design is in [EMBEDDED.md](../EMBEDDED.md).
+**In short:** programs run on the ESP32-S3 without an operating system. Handlers of pins and times, sleep, the watchdog, 240 MHz, `lychee flash` and `lychee monitor` are written and have only met a simulator: `tests/tools/board/devices.lych` asks a real board. Missing beside the devices of chapter 20: a first test of the ESP32-C3 on a board, and both cores of the ESP32-S3. The design is in [EMBEDDED.md](../EMBEDDED.md).
 
 ## 10.3 Web browsers: a UI library (P2, L)
 
@@ -29,4 +29,4 @@ Other instruction sets (RISC-V of 64 bits, ARM Thumb-2 for the many Cortex-M boa
 
 ## 10.5 Phones (P3, L)
 
-**In short:** Android and iOS apps. A site or a WebAssembly page works on phones today. A native app needs a library that a Java, Kotlin or Swift shell calls (item 13.2). In doubt whether it is worth it beside the web page.
+**In short:** programs with `std/ui` are signed Android apps ([ANDROID.md](../ANDROID.md)). Missing: a run on a real phone, notifications, files and the camera, bundles for Google Play, and iOS, which needs a Mac and an account with Apple.

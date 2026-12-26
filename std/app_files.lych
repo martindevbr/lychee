@@ -1,0 +1,126 @@
+// Part of std/app: the page around a program, its look, and what makes it start without a network. The server sends
+// them, and `lychee build --target android` puts the same ones into the app. No line of a text here may begin with },
+// which is where a function of the library ends.
+
+// The page. `policy` is for one that no server sends with its headers.
+fn app_html(name str, policy str, look bool) str {
+	title := replace(replace(replace(name, "&", "&amp;"), "<", "&lt;"), "\"", "&quot;")
+	first := "<link rel=\"manifest\" href=\"/app.json\">\n"
+	if policy != "" { first = "<meta http-equiv=\"Content-Security-Policy\" content=\"${policy}\">\n" }
+	more := ""
+	if look { more = "<link rel=\"stylesheet\" href=\"/look.css\">\n" }
+	return "<!doctype html>
+<html>
+<meta charset=\"utf-8\">
+<meta name=\"viewport\" content=\"width=device-width, initial-scale=1, viewport-fit=cover, interactive-widget=resizes-content\">
+<meta name=\"color-scheme\" content=\"light dark\">
+<meta name=\"theme-color\" media=\"(prefers-color-scheme: light)\" content=\"#f5f6f4\">
+<meta name=\"theme-color\" media=\"(prefers-color-scheme: dark)\" content=\"#141715\">
+${first}<title>${title}</title>
+<link rel=\"icon\" href=\"/icon.png\">
+<link rel=\"stylesheet\" href=\"/app.css\">
+${more}<div id=\"app\"></div>
+<script src=\"/page.js\"></script>
+"
+}
+
+fn app_csp() str {
+	return "default-src 'self'; script-src 'self' 'wasm-unsafe-eval'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; object-src 'none'; base-uri 'none'; form-action 'self'; frame-ancestors 'none'"
+}
+
+// What a browser asks for to put the page beside the other apps.
+fn app_manifest(name str, icon bool) str {
+	icons := ""
+	if icon { icons = "{\"src\":\"/icon.png\",\"sizes\":\"192x192\",\"type\":\"image/png\"}" }
+	title := replace(replace(name, "\\", ""), "\"", "'")
+	return "{\"name\":\"${title}\",\"start_url\":\"/\",\"display\":\"standalone\",\"background_color\":\"#f5f6f4\",\"theme_color\":\"#f5f6f4\",\"icons\":[${icons}]}"
+}
+
+// The service worker: the files of the page come from the server, and from their copies when it does not answer.
+// What the server says about a user never goes through it.
+fn app_offline(look bool) str {
+	more := ""
+	if look { more = ", \"/look.css\"" }
+	return "const files = [\"/\", \"/page.js\", \"/page.wasm\", \"/app.css\"${more}];
+self.addEventListener(\"install\", e => { self.skipWaiting(); e.waitUntil(caches.open(\"app\").then(c => c.addAll(files))); });
+self.addEventListener(\"activate\", e => e.waitUntil(self.clients.claim()));
+self.addEventListener(\"fetch\", e => {
+  const to = new URL(e.request.url);
+  if (e.request.method !== \"GET\" || to.origin !== location.origin || !files.includes(to.pathname)) return;
+  e.respondWith(fetch(e.request).then(r => {
+    if (!r.ok) return r;
+    const copy = r.clone();
+    e.waitUntil(caches.open(\"app\").then(c => c.put(to.pathname, copy)));
+    return r;
+  }).catch(() => caches.match(to.pathname).then(r => r || Response.error()))); });
+"
+}
+
+// The look of every app: by day and by night, for a thumb first. A page changes it in look.css, best by the variables.
+fn app_css() str {
+	return ":root {
+  color-scheme: light dark;
+  --back: #f5f6f4; --card: #ffffff; --text: #1b1f1c; --soft: #5c655f; --line: #d9ddd9; --edge: #858d87;
+  --accent: #0b6b4f; --on-accent: #ffffff; --bad: #b3261e; --say: #1b1f1c; --on-say: #ffffff; }
+@media (prefers-color-scheme: dark) {
+  :root {
+    --back: #141715; --card: #1e2220; --text: #e6e9e6; --soft: #a3aba5; --line: #333935; --edge: #7b847d;
+    --accent: #6fd3ae; --on-accent: #07281d; --bad: #ff9b92; --say: #e6e9e6; --on-say: #1b1f1c; } }
+*, ::before, ::after { box-sizing: border-box; }
+html { -webkit-text-size-adjust: 100%; scrollbar-gutter: stable; }
+body { margin: 0; background: var(--back); color: var(--text); font: 1rem/1.5 system-ui, sans-serif; overflow-wrap: anywhere; }
+#app { max-width: 40rem; margin: 0 auto; padding: 0 max(1rem, env(safe-area-inset-right)) calc(5rem + env(safe-area-inset-bottom)) max(1rem, env(safe-area-inset-left)); }
+h1 { font-size: 1.375rem; line-height: 1.25; margin: 0; }
+h2 { font-size: 1.0625rem; margin: 1.5rem 0 .5rem; }
+dialog { width: min(28rem, calc(100vw - 2rem)); padding: 1.25rem; border: 1px solid var(--line); border-radius: 12px; background: var(--card); color: var(--text); }
+dialog::backdrop { background: rgb(0 0 0 / .5); }
+.card > :first-child { margin-top: 0; }
+.card > :last-child { margin-bottom: 0; }
+p { margin: .5rem 0; }
+.soft { color: var(--soft); font-size: .875rem; }
+.card { background: var(--card); border: 1px solid var(--line); border-radius: .75rem; padding: 1rem; margin: 0 0 1rem; }
+
+label { display: block; margin: .75rem 0; font-weight: 600; }
+label > input, label > select, label > textarea { display: block; margin-top: .25rem; font-weight: 400; }
+input, select, textarea, button { font: inherit; color: inherit; }
+input:not([type=checkbox], [type=radio]), select, textarea { width: 100%; min-height: 2.75rem; padding: .5rem .75rem; background: var(--card); border: 1px solid var(--edge); border-radius: .5rem; }
+input[type=checkbox], input[type=radio] { width: 1.375rem; height: 1.375rem; margin: 0; flex: none; accent-color: var(--accent); }
+::placeholder { color: var(--soft); opacity: 1; }
+button { min-height: 2.75rem; min-width: 2.75rem; padding: .5rem 1rem; border: 1px solid transparent; border-radius: .5rem; background: var(--accent); color: var(--on-accent); font-weight: 600; cursor: pointer; }
+button.quiet { background: none; color: var(--accent); }
+button.bad { color: var(--bad); }
+button:disabled { opacity: .6; cursor: default; }
+button:hover:not(:disabled) { filter: brightness(1.1); }
+button.quiet:hover:not(:disabled) { filter: none; background: color-mix(in srgb, var(--accent) 12%, transparent); }
+:focus-visible { outline: 3px solid var(--accent); outline-offset: 2px; }
+a { color: var(--accent); }
+
+/* A field and its button in one line. */
+.bar { display: flex; gap: .5rem; margin: 0 0 1rem; }
+.bar > input { flex: 1; min-width: 0; }
+.bar > button { flex: none; }
+/* A list whose lines have a box or a text, and buttons at the end. */
+.rows { list-style: none; margin: 0 0 1rem; padding: 0; background: var(--card); border: 1px solid var(--line); border-radius: .75rem; }
+.rows > li { display: flex; align-items: center; gap: .5rem; min-height: 3.25rem; padding: .25rem .5rem .25rem 1rem; }
+.rows > li + li { border-top: 1px solid var(--line); }
+.rows label { display: flex; align-items: center; gap: .75rem; flex: 1; min-width: 0; min-height: 2.75rem; margin: 0; font-weight: 400; cursor: pointer; }
+.done { color: var(--soft); text-decoration: line-through; }
+
+.app-head { position: sticky; top: 0; z-index: 2; display: flex; align-items: center; gap: .75rem; min-height: 4rem; padding-top: env(safe-area-inset-top); margin-bottom: .5rem; background: var(--back); }
+.app-head h1 { flex: 1; min-width: 0; }
+.app-net { color: var(--soft); font-size: .875rem; }
+.app-menu { position: relative; }
+.app-menu summary { display: flex; align-items: center; min-height: 2.75rem; max-width: 10rem; padding: 0 .75rem; border: 1px solid var(--line); border-radius: .5rem; background: var(--card); cursor: pointer; }
+.app-menu summary::after { content: \"\"; flex: none; width: .45rem; height: .45rem; margin: -.2rem 0 0 .6rem; border: solid; border-width: 0 2px 2px 0; transform: rotate(45deg); }
+.app-menu summary::-webkit-details-marker { display: none; }
+.app-menu button { position: absolute; right: 0; top: calc(100% + .25rem); white-space: nowrap; background: var(--card); border-color: var(--line); box-shadow: 0 4px 16px #0003; }
+.app-menu button.quiet:hover:not(:disabled) { background: var(--back); }
+.app-sign { display: block; max-width: 24rem; margin: max(1.5rem, 12vh) auto 0; padding: 1.5rem; }
+.app-sign button { width: 100%; margin-top: .5rem; }
+.app-wrong { min-height: 1.5rem; margin: 0; color: var(--bad); }
+.app-say { position: fixed; z-index: 3; left: 1rem; right: 1rem; bottom: calc(1rem + env(safe-area-inset-bottom)); display: flex; justify-content: center; pointer-events: none; }
+.app-say p { display: flex; align-items: center; gap: .5rem; max-width: 36rem; margin: 0; padding: .25rem .25rem .25rem 1rem; border-radius: .75rem; background: var(--say); color: var(--on-say); box-shadow: 0 4px 16px #0004; pointer-events: auto; }
+.app-say button.quiet { color: inherit; }
+@media (prefers-reduced-motion: no-preference) { button { transition: background-color .15s, filter .15s; } }
+"
+}

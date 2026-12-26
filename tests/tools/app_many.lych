@@ -1,0 +1,204 @@
+// The server side of std/app without a browser: what a lost answer, a sign-out and another user get, and then 200 open
+// pages in 50 households with a change in ten different ones each second, or as many as the arguments say.
+//
+//   lychee run tests/tools/app_many.lych [PAGES CHANGES [PEOPLE IN A HOUSEHOLD]]
+
+import "std/app"
+import "std/db"
+import "std/fs"
+import "std/net"
+
+struct Item { id int  home int  text str }
+
+struct Api { items fn() ![]Item  add fn(str) !int  wait fn(int) ! }
+
+// When an answer came, and the number of the last change in it.
+struct Seen { at int  change int }
+
+const PORT = 18231
+
+fn together() int {
+	if len(args()) < 3 { return 4 }
+	return max(parse_int(args()[2]) or 4, 1)
+}
+
+fn api(db Db, user AppUser) Api {
+	home := user.id / together()
+	return Api{
+		items: () => db_select_as[Item](db, Query{table: "items", where: "home", eq: str(home)})?,
+		add: text => db_insert(db, "items", Item{home: home, text: text})?,
+		wait: ms => sleep(ms),
+	}
+}
+
+fn serve(db Db) { app_serve(App{name: "Many", db: db, port: PORT, dir: "tests"}, user => api(db, user)) catch e { eprintln(e) } }
+
+// ---- a page, by hand ----
+
+struct Page { c NetConn  cookie str  token str }
+
+fn ask(method str, path str, cookie str, token str, body str, from int) ![]str {
+	c := net_connect("127.0.0.1", PORT)?
+	net_write(c, "${method} ${path} HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\nX-Forwarded-For: 8.8.${from / 200}.${from % 200 + 1}\r\nX-CSRF-Token: ${token}\r\nCookie: ${cookie}\r\nContent-Type: application/x-www-form-urlencoded\r\nContent-Length: ${len(body)}\r\n\r\n${body}")?
+	all := ""
+	while true {
+		piece := net_read_some(c)?
+		if piece == "" { break }
+		all += piece
+	}
+	net_close(c)
+	parts := split(all, "\r\n\r\n")
+	for l in split(parts[0], "\r\n") {
+		if starts_with(lower(l), "set-cookie: ") { cookie = split(l[12..], ";")[0] }
+	}
+	return [split(parts[0], " ")[1], cookie, parts[1]]
+}
+
+fn joined(name str, n int) !Page {
+	me := ask("GET", "/app/me", "", "", "", n)?
+	r := ask("POST", "/app/join", me[1], lines(me[2])[0], "name=${name}&password=correct+horse", n)?
+	if r[0] != "200" { fail r[2] }
+	return Page{c: open(r[1], "page${n}")?, cookie: r[1], token: lines(r[2])[0]}
+}
+
+fn open(cookie str, client str) !NetConn {
+	c := net_connect("127.0.0.1", PORT)?
+	net_timeout(c, 20000)?
+	net_write(c, "GET /app/wire HTTP/1.1\r\nHost: localhost\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Key: MDEyMzQ1Njc4OWFiY2RlZg==\r\nSec-WebSocket-Version: 13\r\nCookie: ${cookie}\r\n\r\n")?
+	first := net_read_line(c)?
+	if !contains(first, "101") { fail first }
+	while net_read_line(c)? != "" { }
+	say(c, [76, 65, 1, 0, 0, 0, 0, 0, 0, 0, 0, len(client)], client)?
+	hear(c)?
+	return c
+}
+
+fn say(c NetConn, head []int, rest str) ! {
+	m := str(map(head, x => byte(x))) + rest
+	assert len(m) < 126
+	net_write(c, "\x82${str([byte(128 + len(m))])}\0\0\0\0${m}")?
+}
+
+// The next message; one that begins with \x88 is the end, with its number.
+fn hear(c NetConn) !str {
+	h := net_read(c, 2)?
+	n := int(h[1])
+	if n > 125 {
+		size := net_read(c, when_int(n == 126, 2, 8))?
+		n = 0
+		for b in bytes(size) { n = n << 8 | b }
+	}
+	m := net_read(c, n)?
+	if h[0] == 0x88 { fail "closed ${int(m[0]) << 8 | m[1]}" }
+	return m
+}
+
+fn when_int(c bool, a int, b int) int {
+	if c { return a }
+	return b
+}
+
+const CALL = 1
+const LIVE = 2
+
+fn listen(c NetConn, out chan Seen) {
+	while true {
+		m := hear(c) catch e { return }
+		words := split(m, "thing ")
+		send(out, Seen{at: time_ms(), change: parse_int(words[len(words) - 1]) or -1})
+	}
+}
+
+// ---- the tries ----
+
+fn rules(db Db) ! {
+	ann := joined("ann", 1)?
+	say(ann.c, [CALL, 1, 0, 1, 4], "Milk")?
+	assert hear(ann.c)? == "\x06\x01\x02"
+	// The answer was lost: asked again it is the same one, and the thing is there once.
+	c := open(ann.cookie, "page1")?
+	say(c, [CALL, 1, 0, 1, 4], "Milk")?
+	assert hear(c)? == "\x06\x01\x02"
+	assert len(db_select(db, Query{table: "items"})) == 1
+	// Another user with the same name for his page has calls of his own.
+	bob := joined("bob", 2)?
+	other := open(bob.cookie, "page1")?
+	say(other, [CALL, 1, 0, 1, 3], "Tea")?
+	assert hear(other)? == "\x06\x01\x04"
+	// A copy of the cookie is worth nothing once its owner has signed out, on lines that are open neither.
+	assert ask("POST", "/app/logout", ann.cookie, ann.token, "", 1)?[0] == "200"
+	say(c, [CALL, 2, 0, 1, 3], "Tea")?
+	assert error_of(hear(c)) == "closed 4401"
+	assert error_of(hear(ann.c)) == "closed 4401"
+	assert contains(error_of(open(ann.cookie, "x")) or "", "401")
+	// What is no message ends the connection, and no other.
+	say(bob.c, [9, 9], "")?
+	assert starts_with(error_of(hear(bob.c)) or "", "closed")
+	say(other, [CALL, 2, 1, 7], "")?
+	assert contains(hear(other)?, "There is no such function.")
+	println("a lost answer, another user, a sign-out: as it should be")
+}
+
+fn joins(from int, to int, step int, out chan Page) {
+	i := from
+	while i < to {
+		send(out, joined("user${i}", i + 10) catch e {
+			eprintln(e)
+			exit(1)
+			Page{c: net_connect("", 0) or return}
+		})
+		i += step
+	}
+}
+
+fn many(db Db, count int, changes int) ! {
+	made := make(chan Page, count)
+	for t in 0..8 { spawn(joins, t, count, 8, made) }
+	out := make(chan Seen, 1000)
+	pages := []
+	for i in 0..count {
+		p := recv(made)?
+		append(pages, p)
+		say(p.c, [LIVE, 0, 1, 0], "")?
+		spawn(listen, p.c, out)
+		recv(out)?
+	}
+	began := time_ms()
+	took := []
+	began_at := []
+	for n in 0..changes {
+		user := db_row(db, "app_users", 3 + n * together() % count) or fail "no user"
+		at := time_ms()
+		append(began_at, at)
+		db_insert(db, "items", Item{home: parse_int(user["id"])? / together(), text: "thing ${n}"})?
+		while time_ms() < at + 100 {
+			s := recv(out, max(at + 100 - time_ms(), 1)) or break
+			append(took, s.at - began_at[s.change])
+		}
+	}
+	while true {
+		s := recv(out, 500) or break
+		append(took, s.at - began_at[s.change])
+	}
+	sort_ints(took)
+	println("${count} pages, ${changes} changes in ${time_ms() - began - 500} ms: ${len(took)} answers; from the change to the page ${took[len(took) / 2]} ms, 95 of 100 within ${took[len(took) * 95 / 100]} ms, at most ${took[len(took) - 1]} ms")
+}
+
+fn main() ! {
+	a := args()
+	dir := make_temp_dir()?
+	db := db_open("${dir}/many.db")?
+	db_index(db, "items", "home")?
+	spawn(serve, db)
+	sleep(300)
+	rules(db)?
+	count := 200
+	changes := 50
+	if len(a) > 1 {
+		count = parse_int(a[0])?
+		changes = parse_int(a[1])?
+	}
+	many(db, count, changes)?
+	delete_tree(dir) catch e { }
+	exit(0)
+}

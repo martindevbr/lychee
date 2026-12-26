@@ -14,6 +14,8 @@ struct App {
 	internet bool
 	// it may show notifications
 	notes bool
+	// where its own server is, as https://name or https://name:port; "" for a page that is all there is
+	server str
 	// 0xRRGGBB, behind the page and the bars of the system: by day, and at night, or -1 when the
 	// page has no other colours for the night
 	color int
@@ -50,12 +52,36 @@ fn settings(program str, version str, lines_ []str) !App {
 			a.internet = true
 		} else if w[0] == "allow" && value == "notifications" {
 			a.notes = true
+		} else if w[0] == "server" {
+			a.server = origin(value)?
+			a.internet = true
 		} else {
-			fail "`app ${line}` is not known; there are `app id`, `app name`, `app icon`, `app files`, `app color`, `app allow internet` and `app allow notifications`"
+			fail "`app ${line}` is not known; there are `app id`, `app name`, `app icon`, `app files`, `app color`, `app server`, `app allow internet` and `app allow notifications`"
 		}
 	}
 	version_code(a.version)?
 	return a
+}
+
+// The address of a server as the browser view writes it: the app compares it letter by letter.
+fn origin(text str) !str {
+	wrong := "`app server ${text}`: write the address of the server without a path, as in https://shopping.example.com; it needs https, and for tries on this computer there is `lychee dev`"
+	if !starts_with(text, "https://") { fail wrong }
+	rest := lower(text[8..])
+	if ends_with(rest, "/") { rest = rest[..len(rest) - 1] }
+	parts := split(rest, ":")
+	name := parts[0]
+	if len(parts) > 2 || name == "" || len(name) > 253 { fail wrong }
+	words := split(name, ".")
+	if any(words, w => w == "" || w[0] == '-' || w[len(w) - 1] == '-' || any(bytes(w), c => !is_letter(c) && !is_digit(c) && c != '-')) { fail wrong }
+	// A number at the end makes an address of the internet, which has several ways to be written.
+	last := words[len(words) - 1]
+	if is_digit(last[0]) && (len(words) != 4 || any(words, w => str(parse_int(w) or -1) != w || len(w) > 3 || (parse_int(w) or 256) > 255)) { fail wrong }
+	if len(parts) == 1 { return "https://${name}" }
+	port := parse_int(parts[1]) or 0
+	if port < 1 || port > 65535 || str(port) != parts[1] { fail wrong }
+	if port == 443 { return "https://${name}" }
+	return "https://${name}:${port}"
 }
 
 fn simple(name str) str {
@@ -105,7 +131,7 @@ fn manifest(a App) !Tag {
 	screen := Tag{name: "activity", attrs: [text_attr("name", "lychee.app.Main"), yes("exported", true), attr("configChanges", FLAGS, 0x40001FF0), attr("windowSoftInputMode", FLAGS, 0x10)], inside: [first]}
 	// The camera gets one file at a time from here (pick.lych); nobody else can ask.
 	photos := Tag{name: "provider", attrs: [text_attr("name", "lychee.app.Photos"), text_attr("authorities", "${a.id}.photos"), yes("exported", false), yes("grantUriPermissions", true)]}
-	app := Tag{name: "application", attrs: [attr("theme", REFERENCE, resource(KIND_STYLE, 0)), text_attr("label", a.label), attr("icon", REFERENCE, resource(KIND_ICON, 0)), yes("allowBackup", false), yes("supportsRtl", true), yes("usesCleartextTraffic", false), yes("enableOnBackInvokedCallback", false)], inside: [screen, photos]}
+	app := Tag{name: "application", attrs: [attr("theme", REFERENCE, resource(KIND_STYLE, 0)), text_attr("label", a.label), attr("icon", REFERENCE, resource(KIND_ICON, 0)), yes("allowBackup", false), yes("supportsRtl", true), yes("usesCleartextTraffic", starts_with(a.server, "http://")), yes("enableOnBackInvokedCallback", false)], inside: [screen, photos]}
 	inside := [Tag{name: "uses-sdk", attrs: [attr("minSdkVersion", NUMBER, 24), attr("targetSdkVersion", NUMBER, 36)]}]
 	if a.internet { append(inside, Tag{name: "uses-permission", attrs: [text_attr("name", "android.permission.INTERNET")]}) }
 	if a.notes {
@@ -334,7 +360,7 @@ fn picture() str {
 fn apk(a App, files map[str]str, icon str, s Signer) ![]byte {
 	image := icon
 	if image == "" { image = picture() }
-	entries := [Entry{name: "AndroidManifest.xml", data: str(xml(manifest(a)?))}, Entry{name: "classes.dex", data: str(dex(shell(types(keys(files)), a.notes)))}]
+	entries := [Entry{name: "AndroidManifest.xml", data: str(xml(manifest(a)?))}, Entry{name: "classes.dex", data: str(dex(shell(types(keys(files)), a.server, a.notes)))}]
 	// Android 11 wants this one as it is, at a round address.
 	append(entries, Entry{name: "resources.arsc", data: str(resources(a.id, looks(a))), round: 4})
 	append(entries, Entry{name: "res/icon.png", data: image, round: 4})

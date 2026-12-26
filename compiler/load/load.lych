@@ -303,7 +303,7 @@ fn ld_import(l Loader, path str, from str, pos int, dir str, aliased bool) int {
 		if !contains(l.seen, key) {
 			append(l.seen, key)
 			file := key[4..]
-			if contains(["std/tls", "std/bus_wires", "std/serial_wires", "std/ui_wires", "std/wire_link"], key) { file = stands_for(l.target, key) }
+			if contains(["std/tls", "std/bus_wires", "std/serial_wires", "std/ui_wires", "std/app_sides", "std/wire_link"], key) { file = stands_for(l.target, key) }
 			src := std_text(l, file) catch e {
 				diag(l, from, pos, "E002", "cannot read the standard module '${key}' from ${l.std_dir}", "run from the repository root")
 				return -2

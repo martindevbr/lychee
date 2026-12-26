@@ -1,6 +1,7 @@
 // `build --target android`: the page of a program as an app for a phone, signed with the key of its maker.
 
 import "std/fs"
+import "../../std/app_files"
 import "../android"
 import "../load"
 import "../paths"
@@ -86,6 +87,7 @@ fn app(path str, module []byte, store bool, report []str) ![]byte {
 		append(report, "${len(taken.files)} files of ${a.files}")
 		if len(taken.left) > 0 { append(report, "left out: ${join(taken.left, ", ")}") }
 	}
+	if is_app(module) { name = "page" }
 	program := [["${name}.wasm", str(module)], ["${name}.js", loader_text(module)]]
 	if is_page(module) { program = page_files(module, "${name}.wasm") }
 	for f in program {
@@ -93,6 +95,14 @@ fn app(path str, module []byte, store bool, report []str) ![]byte {
 		taken.files[f[0]] = f[1]
 	}
 	if has(taken.files, android.OLD_PAGE) { append(report, "${a.files}/${android.OLD_PAGE} is not in the app: that name is the program's own") }
+	if is_app(module) {
+		if a.server == "" { fail "the page of std/app needs its server: `app server https://shopping.example.com` in lychee.mod" }
+		// The server sends the same files to a browser.
+		look := paths.px_join(paths.dir(path), "look.css")
+		taken.files["index.html"] = app_html(a.label, replace(app_csp(), "; frame-ancestors 'none'", ""), file_exists(look))
+		taken.files["app.css"] = app_css()
+		if file_exists(look) { taken.files["look.css"] = read_file(look)? }
+	}
 	if !has(taken.files, "index.html") {
 		taken.files["index.html"] = android.page(a, "${name}.js", contains(str(module), "\x06lychee\x03run"))
 	}
@@ -127,9 +137,27 @@ fn app(path str, module []byte, store bool, report []str) ![]byte {
 	return bytes
 }
 
+// The app of `lychee dev` for a phone at this computer's cable: it has no files of the page, so that all come from
+// http://localhost:PORT as they are now, and stands on the phone beside the real one. "" when lychee.mod names no server.
+fn dev_app(path str, port int) !str {
+	root := load.find_root(paths.dir(path))
+	if root == "" { return "" }
+	p := load.load_project(root)?
+	a := android.settings("page", p.manifest.version, p.manifest.app) catch e { fail "lychee.mod: ${e}" }
+	if a.server == "" { return "" }
+	a.server = "http://localhost:${port}"
+	a.id += ".dev"
+	a.label += " (dev)"
+	// A key of its own: nobody updates an app of others with it.
+	k := held_key("${key_file()}.dev")?
+	out := paths.px_join(root, "dev.apk")
+	write_file(out, str(android.apk(a, {}, "", k.signer)?))?
+	return out
+}
+
 fn may(a android.App) str {
 	out := []
-	if a.internet { append(out, "may use the internet") }
+	if a.server != "" { append(out, "talks to ${a.server}") } else if a.internet { append(out, "may use the internet") }
 	if a.notes { append(out, "may notify when the user agrees") }
 	if len(out) == 0 { return "no permissions" }
 	return join(out, ", ")

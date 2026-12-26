@@ -24,6 +24,7 @@ app name My notes                 what stands below the picture
 app icon icon.png                 a PNG, 192 by 192; without it a lychee
 app color #fff4e0 #20180c         behind the page and the bars of the system, by day and at night; one colour is for both, without it white
 app files page                    a directory that goes into the app; index.html in it is the page
+app server https://example.com    the server of a page of std/app
 app allow internet                may ask other servers
 app allow notifications           may show notifications, with [std/notify](modules/notify.md), when the user agrees
 ```
@@ -34,6 +35,7 @@ Without the two lines `app allow` an app has no permission at all.
 - **A page of your own** needs `<div id="app"></div><script src="notes.js"></script>` and a line `<meta name="viewport" content="width=device-width, initial-scale=1">`. The page that Lychee writes in its place has a strict Content-Security-Policy. Write `prefers-color-scheme` rules for the night, which the phone sets. With `std/js` that allows `new Function`.
 - **Other places.** `request("GET", "data.json", ...)` reads a file of the app. A server elsewhere needs `app allow internet`, https, and an answer that allows other origins (`Access-Control-Allow-Origin: https://app.lychee.invalid`). A link to another site opens in the browser.
 - **Files and pictures.** `<input type='file'>` opens the choice of files of the phone; with `accept='image/*'` or `video/*` it offers the camera too, and with `capture` the camera at once. That needs no permission. `js_ask("box.files.0.text", [], r => ...)` reads what was chosen in the field with the id `box`; ask `box.files.length` before, because who leaves without a choice empties the field. With endings in `accept`, as `.csv`, all files are shown.
+- **A server of its own** ([std/app](modules/app.md)). With `app server` the page stands at the address of the server: the app answers for the files that it has, and the server for all others, with its cookies. `lychee dev` writes `dev.apk`, the same app for `http://localhost`, to try it on a phone at the cable.
 - **What it keeps.** `localStorage` stays when the app is closed and updated, and goes when it is removed. It is not part of the backup of the phone.
 
 ## The key

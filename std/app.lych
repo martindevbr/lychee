@@ -1,0 +1,38 @@
+// One project that is a server, a page and an app for phones. import "std/app"
+//
+//   struct Shop { items fn() ![]Item  add fn(str) ! }                              shared.lych: what the server can do
+//
+//   app_serve(App{name: "Shopping", port: 8080, db: db}, user => shop(db, user))?  server.lych
+//
+//   shop := app_open[Shop]()                                                       page/page.lych
+//   app_live(() => shop.items(), items => { s.items = items })
+//   app_show("Shopping", () => view(s, shop))
+//
+// The functions of the server are called with std/wire's bytes over one WebSocket, each with the user who has
+// signed in. std/app_serve is the side of the server, std/app_page that of the page, std/app.js its browser part.
+
+import "std/wire"
+import "std/app_page"
+import "std/app_sides"
+
+// Who has signed in.
+struct AppUser { id int  name str }
+
+// How the two sides begin: letters and the version of what follows.
+const __APP_HELLO = "LA\x01"
+// From the page: a call has its number, up to which number answers have come, the function and its arguments; a live
+// one its own number, function and arguments.
+const __APP_CALL = 1
+const __APP_LIVE = 2
+const __APP_PING = 3
+// From the server: the answer or the error of a call; a call that may have run and whose answer is gone; what a
+// live one gives now, or its error.
+const __APP_DONE = 6
+const __APP_FAILED = 7
+const __APP_MAYBE = 8
+const __APP_NOW = 9
+const __APP_NOT_NOW = 10
+const __APP_PONG = 11
+// Codes of the end of a connection: the session is over; the two sides do not speak the same version.
+const __APP_OVER = 4401
+const __APP_OLD = 4400

@@ -8,6 +8,7 @@ fn nw_about(template str) str {
 	if template == "site" { return "A website with a form: std/http, std/db and std/template." }
 	if template == "api" { return "A JSON API over std/http that keeps items in std/db." }
 	if template == "cli" { return "A command-line tool that reads arguments and files." }
+	if template == "app" { return "Server, page and Android app in one: std/app with accounts and live data." }
 	return "A pool of threads fed by channels."
 }
 
@@ -19,7 +20,7 @@ fn nw_main(template str) str {
 }
 
 fn templates() []str {
-	return ["site", "api", "cli", "worker"]
+	return ["app", "site", "api", "cli", "worker"]
 }
 
 struct NwFile {
@@ -31,14 +32,31 @@ struct NwFile {
 fn nw_files(template str) []NwFile {
 	about := nw_about(template)
 	agents := replace(embed("../../templates/AGENTS.md"), "{{about}}", "This project is ${lower(about[..1])}${about[1..]}")
-	return [
-		NwFile{name: "main.lych", text: nw_main(template)},
+	program := [NwFile{name: "main.lych", text: nw_main(template)}]
+	built := ""
+	if template == "app" {
+		agents = replace(replace(agents, "lychee run main.lych", "lychee test page/page.lych"), "main.lych", "server.lych")
+		agents += embed("../../templates/app/AGENTS.md")
+		program = [
+			NwFile{name: "shared.lych", text: embed("../../templates/app/shared.lych")},
+			NwFile{name: "server.lych", text: embed("../../templates/app/server.lych")},
+			NwFile{name: "page/page.lych", text: embed("../../templates/app/page/page.lych")},
+			NwFile{name: "lychee.mod", text: embed("../../templates/app/lychee.mod.txt")},
+		]
+		built = "*.apk\npage/*.js\npage/*.wasm\n"
+	}
+	return concat_files(program, [
 		NwFile{name: "AGENTS.md", text: agents},
 		NwFile{name: "CLAUDE.md", text: "@AGENTS.md\n"},
 		// Project configuration that Claude Code and other clients read; they ask before using it.
 		NwFile{name: ".mcp.json", text: "{\n  \"mcpServers\": {\n    \"lychee\": { \"command\": \"lychee\", \"args\": [\"mcp\"] }\n  }\n}\n"},
-		NwFile{name: ".gitignore", text: "*.exe\n*.db\n*.db-wal\nweb.key\n.uploads\n"},
-	]
+		NwFile{name: ".gitignore", text: "*.exe\n*.db\n*.db-wal\nweb.key\n.uploads\n${built}"},
+	])
+}
+
+fn concat_files(a []NwFile, b []NwFile) []NwFile {
+	append(a, b...)
+	return a
 }
 
 fn list() str {
@@ -67,12 +85,20 @@ fn nw_command(args []str) int {
 	}
 	for f in nw_files(template) {
 		path := paths.px_join(dir, f.name)
+		paths.make_dirs(paths.dir(path)) catch e {
+			print_err("lychee: cannot create ${paths.dir(path)}: ${e}\n")
+			return 1
+		}
 		write_file(path, f.text) catch e {
 			print_err("lychee: cannot write ${path}: ${last_error()}\n")
 			return 1
 		}
 	}
 	shown := replace(dir, "\\", "/")
+	if template == "app" {
+		println("created ${shown} from the app template\n  cd ${shown}\n  lychee dev server.lych                            the server with its page at http://localhost:8080\n  lychee build --target android page/page.lych      the app, for the server named in lychee.mod")
+		return 0
+	}
 	println("created ${shown} from the ${template} template\n  cd ${shown}\n  lychee test main.lych\n  lychee run main.lych")
 	return 0
 }
