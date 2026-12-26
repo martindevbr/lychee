@@ -49,29 +49,15 @@ fn peers_fields() str {
 .field place Ljava/lang/String;
 .field print Ljava/lang/String;
 .field caller Ljava/lang/String;
+# whose storage it is as long as the app runs, and who may write that down
+.field mine Ljava/lang/String;
+.field fresh Llychee/app/Guest;
 "
 }
 
 fn peers_main() str {
 	return "
-# Whose cookies, cache and storage the views have: the print and the place of the server whose page was shown last.
-.method virtual owner()Landroid/content/SharedPreferences; 3
-	const-string v0 peers
-	const/4 v1 0
-	invoke-virtual p0 v0 v1 Landroid/content/Context;->getSharedPreferences(Ljava/lang/String;I)Landroid/content/SharedPreferences;
-	move-result-object v0
-	return-object v0
-
-.method virtual own(Ljava/lang/String;)V 4
-	invoke-virtual p0 Llychee/app/Main;->owner()Landroid/content/SharedPreferences;
-	move-result-object v0
-	invoke-interface v0 Landroid/content/SharedPreferences;->edit()Landroid/content/SharedPreferences$Editor;
-	move-result-object v0
-	const-string v1 owner
-	invoke-interface v0 v1 p1 Landroid/content/SharedPreferences$Editor;->putString(Ljava/lang/String;Ljava/lang/String;)Landroid/content/SharedPreferences$Editor;
-	invoke-interface v0 Landroid/content/SharedPreferences$Editor;->commit()Z
-	return-void
-
+${guest_owner()}
 # Gives the page an answer: the number of the order, and the text.
 .method virtual tell(Ljava/lang/String;Ljava/lang/String;)V 6
 	const-string v0 lychee.peer
@@ -136,21 +122,28 @@ fn peers_main() str {
 	iget-object v4 p0 Llychee/app/Main;->place:Ljava/lang/String;
 	invoke-virtual v3 v4 Ljava/lang/String;->concat(Ljava/lang/String;)Ljava/lang/String;
 	move-result-object v3
+	iget-object v1 p0 Llychee/app/Main;->mine:Ljava/lang/String;
+	invoke-virtual v3 v1 Ljava/lang/String;->equals(Ljava/lang/Object;)Z
+	move-result v1
+	const/4 v6 0
+	if-nez v1 :same
 	invoke-virtual p0 Llychee/app/Main;->owner()Landroid/content/SharedPreferences;
 	move-result-object v1
 	const-string v4 owner
-	const/4 v6 0
 	invoke-interface v1 v4 v6 Landroid/content/SharedPreferences;->getString(Ljava/lang/String;Ljava/lang/String;)Ljava/lang/String;
 	move-result-object v1
 	invoke-virtual v3 v1 Ljava/lang/String;->equals(Ljava/lang/Object;)Z
 	move-result v1
 	if-eqz v1 :another
+	:same
 	invoke-virtual v0 v2 Landroid/webkit/WebView;->loadUrl(Ljava/lang/String;)V
 	return-void
 	# Another server than the last one, or the same place with another certificate: nothing of the last one stays. Cookies count for all ports
 	# of a computer, so they always go. Until the first request to the new one all this belongs to nobody.
 	:another
 	invoke-virtual p0 v6 Llychee/app/Main;->own(Ljava/lang/String;)V
+	iput-object v6 p0 Llychee/app/Main;->mine:Ljava/lang/String;
+	iput-object v5 p0 Llychee/app/Main;->fresh:Llychee/app/Guest;
 	iput-object v3 v5 Llychee/app/Guest;->fresh:Ljava/lang/String;
 	iput-object v2 v5 Llychee/app/Guest;->url:Ljava/lang/String;
 	iput-object v0 v5 Llychee/app/Guest;->view:Landroid/webkit/WebView;

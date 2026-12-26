@@ -102,15 +102,44 @@ const SWEEP = "<!DOCTYPE html><meta name=viewport content='width=device-width'><
 
 const SWEPT = "'))})().catch(e=>{document.body.textContent='What another server has stored at this address cannot be removed: '+e})</script>"
 
+// After how many milliseconds it is written down whose storage it is. The view writes localStorage to the disk some seconds later and
+// has no way to hasten that: if the app ended before, the storage of the server before would come back.
+const SETTLED = 20000
+
+// Methods of lychee.app.Main.
+fn guest_owner() str {
+	return "
+# Whose cookies, cache and storage the views have: the print and the place of the server whose page was shown last.
+.method virtual owner()Landroid/content/SharedPreferences; 3
+	const-string v0 peers
+	const/4 v1 0
+	invoke-virtual p0 v0 v1 Landroid/content/Context;->getSharedPreferences(Ljava/lang/String;I)Landroid/content/SharedPreferences;
+	move-result-object v0
+	return-object v0
+
+.method virtual own(Ljava/lang/String;)V 4
+	invoke-virtual p0 Llychee/app/Main;->owner()Landroid/content/SharedPreferences;
+	move-result-object v0
+	invoke-interface v0 Landroid/content/SharedPreferences;->edit()Landroid/content/SharedPreferences$Editor;
+	move-result-object v0
+	const-string v1 owner
+	invoke-interface v0 v1 p1 Landroid/content/SharedPreferences$Editor;->putString(Ljava/lang/String;Ljava/lang/String;)Landroid/content/SharedPreferences$Editor;
+	invoke-interface v0 Landroid/content/SharedPreferences$Editor;->commit()Z
+	return-void
+"
+}
+
 // `away` is the end of shouldOverrideUrlLoading in the class Page: a link to somewhere else.
 fn guest_class(away str) str {
 	return "
 # The page of the server.
 .class Llychee/app/Guest; Landroid/webkit/WebViewClient;
 .implements Landroid/webkit/ValueCallback;
+.implements Ljava/lang/Runnable;
 .field main Llychee/app/Main;
 # for a server that is new here: whose storage it is from the first request on, the page to open, and its view
 .field fresh Ljava/lang/String;
+.field owner Ljava/lang/String;
 .field url Ljava/lang/String;
 .field view Landroid/webkit/WebView;
 
@@ -119,7 +148,19 @@ fn guest_class(away str) str {
 	iput-object p1 p0 Llychee/app/Guest;->main:Llychee/app/Main;
 	return-void
 
-# The cookies are gone; now the storage.
+# The storage has settled: it belongs to this server also after the end of the app, unless another one has come.
+.method virtual run()V 4
+	iget-object v0 p0 Llychee/app/Guest;->main:Llychee/app/Main;
+	iget-object v1 v0 Llychee/app/Main;->fresh:Llychee/app/Guest;
+	invoke-virtual p0 v1 Ljava/lang/Object;->equals(Ljava/lang/Object;)Z
+	move-result v1
+	if-eqz v1 :late
+	iget-object v1 p0 Llychee/app/Guest;->owner:Ljava/lang/String;
+	invoke-virtual v0 v1 Llychee/app/Main;->own(Ljava/lang/String;)V
+	:late
+	return-void
+
+# The cookies are gone, on the disk too; now the storage.
 .method virtual onReceiveValue(Ljava/lang/Object;)V 9
 	iget-object v0 p0 Llychee/app/Guest;->view:Landroid/webkit/WebView;
 	iget-object v1 p0 Llychee/app/Guest;->main:Llychee/app/Main;
@@ -127,6 +168,9 @@ fn guest_class(away str) str {
 	invoke-virtual v0 v2 Ljava/lang/Object;->equals(Ljava/lang/Object;)Z
 	move-result v2
 	if-eqz v2 :late
+	invoke-static Landroid/webkit/CookieManager;->getInstance()Landroid/webkit/CookieManager;
+	move-result-object v2
+	invoke-virtual v2 Landroid/webkit/CookieManager;->flush()V
 	iget-object v1 v1 Llychee/app/Main;->place:Ljava/lang/String;
 	iget-object v2 p0 Llychee/app/Guest;->url:Ljava/lang/String;
 	invoke-static v2 Landroid/net/Uri;->encode(Ljava/lang/String;)Ljava/lang/String;
@@ -169,16 +213,27 @@ fn guest_class(away str) str {
 	invoke-virtual v0 v1 Ljava/lang/String;->startsWith(Ljava/lang/String;)Z
 	move-result v1
 	if-eqz v1 :good
+	:refuse
 	${refusal(403, "Forbidden")}
 	return-object v0
-	# The first request to a server that is new here: from now on the storage is its own.
+	# The first request for the page of a server that is new here: from now on the storage is its own. What the view asks for before that,
+	# such as a favicon, is not fetched.
 	:ours
 	iget-object v1 p0 Llychee/app/Guest;->fresh:Ljava/lang/String;
 	if-eqz v1 :good
+	invoke-interface p2 Landroid/webkit/WebResourceRequest;->isForMainFrame()Z
+	move-result v2
+	if-eqz v2 :refuse
 	const/4 v2 0
 	iput-object v2 p0 Llychee/app/Guest;->fresh:Ljava/lang/String;
+	iput-object v1 p0 Llychee/app/Guest;->owner:Ljava/lang/String;
 	iget-object v2 p0 Llychee/app/Guest;->main:Llychee/app/Main;
-	invoke-virtual v2 v1 Llychee/app/Main;->own(Ljava/lang/String;)V
+	iput-object v1 v2 Llychee/app/Main;->mine:Ljava/lang/String;
+	iget-object v2 v2 Llychee/app/Main;->frame:Landroid/widget/FrameLayout;
+	const-string v1 ${SETTLED}
+	invoke-static v1 Ljava/lang/Long;->parseLong(Ljava/lang/String;)J
+	move-result-wide v4
+	invoke-virtual v2 p0 v4 v5 Landroid/view/View;->postDelayed(Ljava/lang/Runnable;J)Z
 	:good
 	const/4 v0 0
 	return-object v0
