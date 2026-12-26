@@ -11,7 +11,7 @@
 // program text, is left alone. LYCHEE_OPT=parts turns this off.
 //
 // What stands behind a condition on such a field goes, also where a function asks for it, as __db_is_wide of std/db
-// does. Then fewer functions are reached, which may have been the only ones to set another field: so it goes round
+// does; a call goes only if the function does nothing else. Then fewer functions are reached, which may have been the only ones to set another field: so it goes round
 // again, a few times at most.
 //
 // LYCHEE_OPT=fields checks it: every read stays, and stops the program when the field has another
@@ -265,6 +265,8 @@ fn _always(h Here, f tree.TFunc) ?bool {
 	match f.body[0].k {
 		TsReturn(r) {
 			e := r or return none
+			// The call goes with the answer, so what else the condition does must be nothing.
+			if !_silent(h, e) { return none }
 			return _known(h, e)
 		}
 		else { return none }
