@@ -375,8 +375,12 @@ test "replace_file keeps who may read the file" {
 		low := "${d}/in"
 		make_dir(low)?
 		write_file(low + "/f", "old")?
-		assert run(["icacls", low + "/f", "/inheritance:r", "/grant:r", "${me}:(R,W)"])?.code == 0
-		assert run(["icacls", low, "/inheritance:r", "/grant:r", "${me}:(RX,W)"])?.code == 0
+		// Rights of the user, the administrators and the system may stand there by themselves, not inherited.
+		for x in [["${low}/f", "(R,W)"], [low, "(RX,W)"]] {
+			assert run(["icacls", x[0], "/inheritance:r"])?.code == 0
+			assert run(["icacls", x[0], "/remove:g", me, "*S-1-5-18", "*S-1-5-32-544"])?.code == 0
+			assert run(["icacls", x[0], "/grant", "${me}:${x[1]}"])?.code == 0
+		}
 		assert contains(error_of(replace_file(low + "/f", "new")) or "", "do not let this user delete it")
 		assert list_dir(low)? == ["f"] && read_file(low + "/f")? == "old"
 		assert run(["icacls", low, "/grant:r", "${me}:(OI)(CI)F"])?.code == 0
