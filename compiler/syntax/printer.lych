@@ -225,6 +225,11 @@ fn stmt_text(pr Pr, k Sk) {
 			push(pr.buf, "fail ")
 			expr_text(pr, e)
 		}
+		StDefer(b, only_error, braces) {
+			if only_error { push(pr.buf, "err") }
+			push(pr.buf, "defer ")
+			if braces { block_text(pr, b) } else { stmt_text(pr, b.stmts[0].k) }
+		}
 		StBreak { push(pr.buf, "break") }
 		StContinue { push(pr.buf, "continue") }
 		StAssert(e) {

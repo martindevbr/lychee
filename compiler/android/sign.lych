@@ -45,17 +45,22 @@ fn public_key(key EcKey) ![]byte {
 	return der(0x30, joined([kind, der(3, joined([raw([0]), ecdsa_public("P-256", key.key)?]))]))
 }
 
+// What a certificate says that its own key signs: a random number, no name of anybody, valid from 2026 to 2076.
+fn certificate_body(alg []byte, title str, public []byte) []byte {
+	serial := random_bytes(16)
+	serial[0] = byte((serial[0] & 0x7F) | 0x40)
+	name := der(0x30, der(0x31, der(0x30, joined([code("550403"), der(12, bytes(title))]))))
+	valid := der(0x30, joined([der(0x17, bytes("260101000000Z")), der(0x18, bytes("20760101000000Z"))]))
+	return der(0x30, joined([der(0xA0, der(2, raw([2]))), der(2, serial), alg, name, valid, name, public]))
+}
+
 // A new key with a certificate for it, signed by itself. It names nobody, and is valid from 2026 to 2076.
 fn new_signer() !Signer {
 	key := EcKey{curve: "P-256", key: random_bytes(32)}
 	// A number that is no key of the curve is as rare as guessing one.
 	while (ecdsa_public("P-256", key.key) or []) == [] { key.key = random_bytes(32) }
-	serial := random_bytes(16)
-	serial[0] = byte((serial[0] & 0x7F) | 0x40)
 	alg := der(0x30, code("2a8648ce3d040302"))
-	name := der(0x30, der(0x31, der(0x30, joined([code("550403"), der(12, bytes("Android app"))]))))
-	valid := der(0x30, joined([der(0x17, bytes("260101000000Z")), der(0x18, bytes("20760101000000Z"))]))
-	body := der(0x30, joined([der(0xA0, der(2, raw([2]))), der(2, serial), alg, name, valid, name, public_key(key)?]))
+	body := certificate_body(alg, "Android app", public_key(key)?)
 	mark := ecdsa_sign("P-256", key.key, sha256(body))?
 	return Signer{key: key, cert: der(0x30, joined([body, alg, der(3, joined([raw([0]), mark]))]))}
 }

@@ -104,10 +104,10 @@ test "optional fields may be missing or null; others may not" {
 	a := json_decode[Addr]("{\"city\": \"Rio\"}")?
 	assert a.zip == none
 	assert json_decode[Addr]("{\"city\": \"Rio\", \"zip\": null}")?.zip == none
-	assert decode_error("{\"name\": \"x\"}") == "field \"age\": missing"
+	assert decode_error("{\"name\": \"x\"}") == "field \"age\": missing, expected int"
 	msg := ""
 	json_decode[Addr]("{\"zip\": \"1\"}") catch e { msg = e }
-	assert msg == "field \"city\": missing"
+	assert msg == "field \"city\": missing, expected str"
 }
 
 test "errors name the path" {
@@ -436,7 +436,7 @@ test "keys in any order and form, and a text that ends anywhere" {
 	// The last of two, and keys that begin like others.
 	assert json_decode[Names]("{\"a\":7,\"abcde\":0,${text[1..]}")? == want
 	assert json_decode[Names]("{${text[1..len(text) - 1]},\"a\":1,\"\":[{}],\"zz\":0}")? == want
-	wrong := {"{\"a\":1 \"abcd\":\"x\"}": "expected ',' or '}' at position 7", "{,\"a\":1}": "expected a key at position 1", "{\"a\":1,}": "expected a key at position 7", "{\"a\"1}": "expected ':' at position 4", "{\"a\":1,\"abcd\":\"x\"}": "field \"abcdefgh\": missing"}
+	wrong := {"{\"a\":1 \"abcd\":\"x\"}": "expected ',' or '}' at position 7", "{,\"a\":1}": "expected a key at position 1", "{\"a\":1,}": "expected a key at position 7", "{\"a\"1}": "expected ':' at position 4", "{\"a\":1,\"abcd\":\"x\"}": "field \"abcdefgh\": missing, expected int"}
 	for bad, why in wrong {
 		json_decode[Names](bad) catch e {
 			assert ends_with(e, why)

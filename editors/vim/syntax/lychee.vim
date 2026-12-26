@@ -17,6 +17,7 @@ syn keyword lycheeConditional if else match
 syn keyword lycheeRepeat      while for in
 syn match   lycheeRepeat      "\<parallel\ze\s\+for\>"
 syn keyword lycheeStatement   return break continue assert
+syn match   lycheeStatement   "\<\%(err\)\?defer\ze\s\+[A-Za-z_{]"
 syn keyword lycheeException   fail catch or
 syn keyword lycheeStructure   struct enum
 syn keyword lycheeKeyword     fn const global var extern

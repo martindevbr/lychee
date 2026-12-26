@@ -1,0 +1,245 @@
+// `parallel for` on the two processors of the ESP32-S3; std/prelude_parallel.lych has the rest.
+//
+// Nothing here is as cheap as on a PC: a helper takes 58 microseconds from start to end, 16 KB for its stack and heap, and
+// the timer has a lock. So there is one helper at most, which ends with the loop and gives its memory back, and a loop
+// remembers from how many turns on help is worth it. With fewer it runs as a plain one, without a look at any clock.
+
+// Two threads need more memory than one, and a loop that one processor can do must not fail for that. So a helper that finds
+// no memory or no stack for a turn leaves its block to the thread that has the loop, which does it once more when the helper
+// has ended; and that thread waits for the end of the helper before it says that there is no memory. Turns that would give
+// something else the second time and may take memory have no helper (compiler/back/twins.lych).
+
+// Cycles of work that are worth a helper, 200 microseconds at 160 MHz.
+const __PAR_LEAST = 32000
+
+// What this thread knows of 16 loops, 16 bytes each: +0 the code  +4 from how many turns on it helps  +8 how many turns may go
+// by until it is measured again
+global __par_known int
+// In a helper, the recover point outside of all turns, and whether it has gone there for want of memory.
+global __par_out int
+global __par_lent int
+
+// Takes the place of __par_do.
+fn __chip_par_do(n int, f int, words int, code int, worker int, each int, alone int) ! {
+	if n <= 1 || code == 0 || alone != 0 || __par_in != 0 || __os_cpus() == 1 {
+		__par_alone(n, f, each)?
+		return
+	}
+	if __par_known == 0 { __par_known = __cyc_quiet(256) }
+	at := __par_known + ((code >> 4) & 15) * 16
+	least := 0
+	if __reg_get(at) == code { least = __reg_get(at + 4) }
+	if n < least {
+		left := __reg_get(at + 8) - n
+		if left > 0 {
+			__reg_set(at + 8, left)
+			__par_rest(f, n, each, 0)?
+			return
+		}
+	}
+	if __par_at == 0 { __par_at = __cyc_quiet(32) }
+	begun := __cycles()
+	size := __par_size(n)
+	blocks := (n - 1) / size + 1
+	done := 0
+	if least == 0 || n < least {
+		// Measured while it runs: the first turns may be shorter than the others.
+		next := 1
+		while done < blocks {
+			e := __par_span(f, n, size, each, done, next)
+			if e != 0 {
+				text := __as_str(e)
+				__dec(e)
+				fail text
+			}
+			spent := __par_since(begun)
+			done = next
+			if spent * (blocks - done) >= __PAR_LEAST * done { break }
+			next = min(done * 2, blocks)
+		}
+		least = __par_learned(at, code, min(done * size, n), begun)
+		if done == blocks { return }
+	}
+	// A loop that takes less than 2 ms does not wait for a processor that has something else to do.
+	if __reg_get(__heap_lo() + 12 - 4 * __core()) != 0 && n - done * size < 10 * least {
+		__par_rest(f, n, each, done)?
+		return
+	}
+	// Room for the helper and what it makes. Without it the loop goes on alone, as in a program near the end of the memory.
+	room := __thr_pages(32768)
+	if room == 0 {
+		__par_rest(f, n, each, done)?
+		return
+	}
+	__thr_unpages(room, 32768)
+	pool := __par_only(worker)
+	if __cas(pool + 24, 0, 1) != 0 {
+		__par_rest(f, n, each, done)?
+		return
+	}
+	l := __salloc(__PAR_LOOP)
+	__st(l + 8, done)
+	__st(l + 16, blocks)
+	// Where to go on when a helper stopped early, and 1 + the block that it left.
+	__st(l + 72, blocks)
+	__st(l + 104, 0)
+	__st(l + 24, n)
+	__st(l + 32, size)
+	// One claim takes about 12 microseconds, and the last one does not keep the other waiting.
+	__st(l + 40, max(1, min(least / 16 / size, (blocks - done) / 16)))
+	__st(l + 48, each)
+	__st(l + 56, f)
+	twin := __salloc(words * 8 + 8) + 8
+	__copy(twin, f, words * 8)
+	__st(twin, code)
+	__st(l + 64, twin)
+	if __hseed == 0 { __hseed = __hash_seed() }
+	__st(l + 112, __hseed)
+	__st(pool + 72, l)
+	gone := make([]int, 0)
+	__par_gone = __addr(gone)
+	begun = __cycles()
+	__par_with = __par_start(pool)
+	__par_in = 1
+	__par_try(l)
+	if __par_done > 0 { __par_learned(at, code, min(__par_done, n), begun) }
+	// The helper has ended when this returns, and its memory is free.
+	__par_alone_now()
+	left := __ld(l + 104) - 1
+	failed := __ld(l + 88)
+	if left >= 0 && (failed == 0 || left < __ld(failed)) {
+		__st(l + 8, left)
+		__st(l + 16, min(left + __ld(l + 40), blocks))
+		__par_try(l)
+	}
+	if __ld(l + 88) == 0 && __ld(l + 72) < blocks {
+		__st(l + 8, __ld(l + 72))
+		__st(l + 16, blocks)
+		__par_try(l)
+	}
+	__st(pool + 24, 0)
+	__par_take(l)
+	__par_in = 0
+	__par_gone = 0
+	for old in gone { __dec(old) }
+	failed = __ld(l + 88)
+	__sfree(twin - 8)
+	__sfree(l)
+	if failed != 0 {
+		if __ld(failed + 8) != 0 { __par_stop(failed) }
+		fail __par_noted_text(failed)
+	}
+}
+
+// Waits for the end of the helper. Whether there was one.
+fn __par_alone_now() bool {
+	t := __par_with
+	if t == 0 { return false }
+	__par_with = 0
+	__thread_free(t)
+	return true
+}
+
+// Where memory is over: true when there is more now. A helper does not come back from here.
+fn __par_short() bool {
+	__par_lend()
+	if __par_with == 0 { return false }
+	l := __ld(__ld(__proc + __PAR_POOL) + 72)
+	blocks := __ld(l + 16)
+	// No further blocks for the helper; afterwards this thread goes on with them.
+	next := __xadd(l + 8, blocks)
+	__par_alone_now()
+	if __ld(l + 88) == 0 {
+		__st(l + 8, min(next, __ld(l + 72)))
+		__st(l + 72, blocks)
+	}
+	return true
+}
+
+// In a helper, goes back to where the turns began, past every attempt() in them.
+fn __par_lend() {
+	if __par_out == 0 { return }
+	__par_lent = 1
+	// All objects of this thread go together.
+	__par_held = 0
+	__grec = __par_out
+	__unwind(__grec)
+}
+
+// The helper: takes blocks of the loop until none is left.
+fn __chip_par_worker(a int, b int) int {
+	__par_in = 1
+	l := __ld(__ld(__proc + __PAR_POOL) + 72)
+	__hseed = __ld(l + 112)
+	__par_at = __cyc_quiet(32)
+	__st(__par_at + 24, -1)
+	var turns fn(int) int = __par_helped
+	broken := __try(turns, l)
+	__par_out = 0
+	if broken != "" {
+		claim := __ld(__par_at + 24)
+		if __par_lent != 0 {
+			__pkn = 0
+			next := __xadd(l + 8, __ld(l + 16))
+			if next < __ld(l + 72) { __st(l + 72, next) }
+			__st(l + 104, claim + 1)
+		} else {
+			__par_note(l, claim, 1, broken)
+		}
+	}
+	if __par_lent == 0 && (broken != "" || __ld(__par_at + 24) < 0) {
+		// The turns before the one with the error are done, and what they made counts.
+		__pkn = __par_whole
+		__par_hand(l)
+	}
+	__pkn = 0
+	// What a failed turn leaves behind goes with the heap of this thread.
+	__memcheck = 0
+	return 0
+}
+
+fn __par_helped(l int) int {
+	__par_out = __grec
+	return __par_noted(l)
+}
+
+// Ends as a trap does, for a runtime error of which a turn has made the report.
+fn __chip_par_stop(node int) {
+	if __grec != 0 {
+		__gerr = __par_noted_text(node)
+		__unwind(__grec)
+	}
+	__thr_alone()
+	__serial_text(__par_noted_text(node))
+	__serial_text("\n")
+	__walk(__sp(), __pc(), 0, false, 0, false)
+	__stop_chip(2)
+}
+
+fn __par_since(begun int) int { return (__cycles() - begun) & 0xFFFFFFFF }
+
+// Remembers what `turns` turns took. Each processor counts for itself, so a thread that went over to the other one meanwhile
+// gets a wrong number; it is measured again after 64 loops at the latest, and only the time depends on it.
+fn __par_learned(at int, code int, turns int, begun int) int {
+	least := min(__PAR_LEAST * min(turns, 1 << 40) / (__par_since(begun) + 1) + 1, 1 << 24)
+	__reg_set(at, code)
+	__reg_set(at + 4, least)
+	__reg_set(at + 8, min(16 * least, 64 * min(turns, 1 << 24)))
+	return least
+}
+
+// The record that std/prelude_parallel.lych calls the pool: +0 the lock for errors, +24 1 while there is a helper, +64 the
+// function value with its code, +72 its loop.
+fn __par_only(worker int) int {
+	p := __proc_block()
+	pool := __ld(p + __PAR_POOL)
+	if pool != 0 { return pool }
+	pool = __salloc(80)
+	__st(pool + 64, worker)
+	was := __cas(p + __PAR_POOL, 0, pool)
+	if was != 0 {
+		__sfree(pool)
+		return was
+	}
+	return pool
+}

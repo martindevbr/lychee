@@ -1,0 +1,356 @@
+// Questions 18 to 32 of devices.lych, about threads and `parallel for` on both cores of the ESP32-S3. The simulator has answered
+// them (30 needs the PWM of the chip), but it gives each core whole instructions in turn and knows no waits for flash and memory.
+
+import "std/chip"
+
+const CORES = [
+	"two threads of work take as long as one",
+	"4000 numbers go through channels to the other core and back, in order",
+	"six threads make texts and maps at the same time: all right, nothing left behind",
+	"ten threads sleep 50 ms while the main one works",
+	"400 caught errors in five threads under 2000 interrupts a second, half of them full stacks with small and large frames",
+	"a thread moves pin 1 while both cores work: the main one counts every edge",
+	"light_sleep(300) while a thread works: it stops and goes on",
+	"80 and 240 MHz while a thread works: its answer is right, and parallel for is as much faster there",
+	"parallel for over a computation: right, and at least 1.6 times as fast",
+	"parallel for reads and writes 40 KB of memory: right (how fast is only told)",
+	"parallel for with 5 small turns costs less than 30 us more than for (what a thread costs is only told)",
+	"the error, `break` and `return` of the first turn count, 60 times",
+	"parallel loops of 0.5 s under 2000 interrupts a second: right, and every edge is counted",
+	"8 seconds of threads, parallel loops, errors and edges together",
+	"after a deep sleep the second core works again",
+]
+
+struct Answer { good bool  more str }
+
+struct Job { n int  c chan int }
+
+struct Pair { to chan int  back chan int  n int }
+
+struct Count { a int }
+
+fn mix(i int, rounds int) int {
+	x := (i + 1) & 0xFFFF
+	for k in 0..rounds { x = (x * 31 + k) & 0xFFFF }
+	return x
+}
+
+// Floats, texts and a map.
+fn compute(seed int) int {
+	m := make(map[str]int)
+	x := 1.0
+	for i in 0..60 {
+		x = x * 1.01 + 1.0 / float(i + 3)
+		k := "k${(i * 7919 + seed) % 23}"
+		m[k] = (m[k] or 0) + i
+	}
+	sum := len("${x}")
+	for k, v in m { sum = (sum * 31 + v * len(k)) & 0xFFFFFF }
+	return sum
+}
+
+fn worker(j Job) { send(j.c, mix(j.n, 300000)) }
+
+fn maker(j Job) {
+	want := compute(j.n)
+	bad := 0
+	for _ in 0..30 { if compute(j.n) != want { bad += 1 } }
+	send(j.c, bad)
+}
+
+fn sleeper(j Job) {
+	t := time_ms()
+	sleep(50)
+	send(j.c, time_ms() - t)
+}
+
+fn echo(p Pair) {
+	for _ in 0..p.n { send(p.back, (recv(p.to) or -1) + 1) }
+}
+
+fn deep(n int) int {
+	if n < 0 { return 0 }
+	return deep(n + 1) + n
+}
+
+// Its frame has room for many numbers that live across the call.
+fn wide(n int, a int, b int, c int) int {
+	if n < 0 { return 0 }
+	d := a * 3 + n
+	e := b * 5 + d
+	f := c * 7 + e
+	g := d ^ a + 11
+	h := e ^ b + 13
+	i := f ^ c + 17
+	j := g + h * 3
+	k := h + i * 5
+	x := wide(n + 1, j & 255, k & 255, i & 255)
+	return (x + a + b + c + d + e + f + g + h + i + j + k) & 0xFFFF
+}
+
+fn pick(i int) int {
+	xs := [1, 2, 3]
+	return xs[i]
+}
+
+fn failing(j Job) {
+	bad := 0
+	for i in 0..40 {
+		a := attempt(() => pick(i + 3)) catch e { -len(e) }
+		b := attempt(() => {
+			if i & 1 == 0 { return deep(i + 1) }
+			return wide(i, 1, 2, 3)
+		}) catch e { -len(e) }
+		if a > -30 || b != -20 { bad += 1 }
+	}
+	send(j.c, bad)
+}
+
+// Changes pin 1 n times.
+fn mover(j Job) {
+	for i in 0..j.n {
+		pin_set(1, i & 1 == 0)
+		// In the simulator each look at the clock takes 10 us, in which the other core does next to nothing.
+		wait := time_us() + 1000 + i * 13 % 101
+		while time_us() < wait { }
+		if i & 15 == 15 { sleep(1) }
+	}
+	send(j.c, 0)
+}
+
+// The sum of what n threads of f answer.
+fn all(f fn(Job), n int, size int) int {
+	c := make(chan int, n)
+	ts := []
+	for i in 0..n { append(ts, spawn(f, Job{n: size + i, c: c})) }
+	sum := 0
+	for _ in 0..n { sum += recv(c) or 1000000 }
+	for t in ts { wait(t) }
+	return sum
+}
+
+// The speed of a parallel loop in percent of a plain one, 0 when its sum is wrong.
+fn factor() int {
+	t := time_us()
+	a := 0
+	for i in 0..1600 { a += mix(i, 300) }
+	one := time_us() - t
+	t = time_us()
+	b := 0
+	parallel for i in 0..1600 { b += mix(i, 300) }
+	two := time_us() - t
+	if a != b { return 0 }
+	return one * 100 / two
+}
+
+fn nothing(n int) { }
+
+fn first_at(n int, at int, how int) !int {
+	parallel for i in 0..n {
+		if mix(i, 40) < 0 { fail "never" }
+		if i == at && how == 0 { return i }
+		if i == at && how == 1 { fail "turn ${i}" }
+		if i == at + 7 { fail "later" }
+	}
+	return -1
+}
+
+// What the answers are, in the order of CORES.
+fn ask_cores(k int) !Answer {
+	if k == 0 {
+		t := time_us()
+		one := all(worker, 1, 5)
+		a := time_us() - t
+		t = time_us()
+		two := all(worker, 2, 5)
+		b := time_us() - t
+		return Answer{good: cpus() == 2 && two == one + mix(6, 300000) && b * 10 < a * 13, more: "${cpus()} cores, ${a} and ${b} us"}
+	}
+	if k == 1 {
+		p := Pair{to: make(chan int, 4), back: make(chan int, 4), n: 4000}
+		w := spawn(echo, p)
+		bad := 0
+		t := time_us()
+		for i in 0..4000 {
+			send(p.to, i)
+			if recv(p.back)? != i + 1 { bad += 1 }
+		}
+		t = time_us() - t
+		wait(w)
+		return Answer{good: bad == 0, more: "${bad} wrong, ${t / 4000} us for each there and back"}
+	}
+	if k == 2 {
+		all(maker, 6, 0)
+		before := live_objects()
+		bad := all(maker, 6, 0)
+		return Answer{good: bad == 0 && live_objects() - before < 3, more: "${bad} of 180 wrong, ${live_objects() - before} left"}
+	}
+	if k == 3 {
+		c := make(chan int, 10)
+		for i in 0..10 { spawn(sleeper, Job{n: i, c: c}) }
+		mix(1, 300000)
+		most := 0
+		least := 1000
+		for _ in 0..10 {
+			ms := recv(c)?
+			most = max(most, ms)
+			least = min(least, ms)
+		}
+		return Answer{good: least >= 49 && most < 70, more: "${least} to ${most} ms"}
+	}
+	if k == 4 {
+		c := Count{}
+		on_pin(2, "change", () => { c.a += 1 })
+		bad := all(failing, 5, 0)
+		off_pin(2)
+		return Answer{good: bad == 0, more: "${bad} of 200 pairs wrong"}
+	}
+	if k == 5 { return moved(600) }
+	if k == 6 {
+		c := make(chan int, 1)
+		w := spawn(maker, Job{n: 3, c: c})
+		t := time_ms()
+		light_sleep(300)
+		took := time_ms() - t
+		bad := recv(c)?
+		wait(w)
+		return Answer{good: bad == 0 && took >= 295 && took < 340, more: "${took} ms, ${bad} of 30 wrong"}
+	}
+	if k == 7 {
+		c := make(chan int, 1)
+		w := spawn(maker, Job{n: 4, c: c})
+		got := []
+		for mhz in [80, 240, 80, 240, 160] {
+			append(got, chip_mhz(mhz))
+			sleep(3)
+		}
+		bad := recv(c)?
+		wait(w)
+		factors := []
+		for mhz in [80, 240, 160] {
+			chip_mhz(mhz)
+			append(factors, factor())
+		}
+		return Answer{good: bad == 0 && got == [80, 240, 80, 240, 160] && !any(factors, f => f < 160), more: "${got}, ${bad} of 30 wrong, ${factors}% of the speed of one core"}
+	}
+	if k == 8 {
+		f := factor()
+		return Answer{good: f >= 160, more: "${f}% of the speed of one core"}
+	}
+	if k == 9 {
+		xs := make([]int, 5000)
+		for i in 0..5000 { xs[i] = i * 7 }
+		t := time_us()
+		a := 0
+		for r in 0..40 { for i in 0..5000 { a += xs[i] ^ r } }
+		one := time_us() - t
+		t = time_us()
+		b := 0
+		parallel for r in 0..40 { for i in 0..5000 { b += xs[i] ^ r } }
+		two := time_us() - t
+		bad := 0
+		for r in 0..20 {
+			parallel for i in 0..5000 { xs[i] = mix(i, 3) + r }
+			for i, x in xs { if x != mix(i, 3) + r { bad += 1 } }
+		}
+		return Answer{good: a == b && bad == 0, more: "${bad} wrong; reading ${one} and ${two} us, ${one * 100 / two}% of the speed of one core"}
+	}
+	if k == 10 {
+		a := 0
+		t := time_us()
+		for r in 0..500 { for i in 0..5 { a += i ^ r } }
+		one := time_us() - t
+		b := 0
+		t = time_us()
+		for r in 0..500 { parallel for i in 0..5 { b += i ^ r } }
+		two := time_us() - t
+		t = time_us()
+		for i in 0..100 { wait(spawn(nothing, i)) }
+		return Answer{good: a == b && two - one < 500 * 30, more: "${(two - one) / 500} us more; a thread from start to end ${(time_us() - t) / 100} us"}
+	}
+	if k == 11 {
+		bad := 0
+		for r in 0..20 {
+			at := r * 53 % 700
+			if first_at(900, at, 0)? != at { bad += 1 }
+			if error_of(first_at(900, at, 1)) != "turn ${at}" { bad += 1 }
+			n := 0
+			parallel for i in 0..900 {
+				if mix(i, 40) < 0 || i == at { break }
+				n += 1
+			}
+			if n != at { bad += 1 }
+		}
+		return Answer{good: bad == 0, more: "${bad} of 60 wrong"}
+	}
+	if k == 12 { return stormy() }
+	if k == 13 { return together() }
+	one := all(worker, 1, 5)
+	two := all(worker, 2, 5)
+	f := factor()
+	return Answer{good: two == one + mix(6, 300000) && f >= 160, more: "${f}% of the speed of one core"}
+}
+
+fn moved(n int) !Answer {
+	c := Count{}
+	lost := pins_lost()
+	pin_out(1)
+	pin_set(1, false)
+	on_pin(1, "change", () => { c.a += 1 })
+	done := make(chan int, 3)
+	ts := [spawn(mover, Job{n: n, c: done}), spawn(maker, Job{n: 1, c: done}), spawn(maker, Job{n: 2, c: done})]
+	bad := 0
+	for _ in 0..3 { bad += recv(done)? }
+	for t in ts { wait(t) }
+	sleep(5)
+	off_pin(1)
+	return Answer{good: c.a == n && bad == 0, more: "${c.a} of ${n}, ${pins_lost() - lost} lost, ${bad} answers wrong"}
+}
+
+// Pin 2 has 2000 edges a second from the PWM of the chip (devices.lych).
+fn stormy() !Answer {
+	c := Count{}
+	lost := pins_lost()
+	want := 0
+	for i in 0..400 { want += mix(i, 300) }
+	on_pin(2, "change", () => { c.a += 1 })
+	start := time_us()
+	bad := 0
+	rounds := 0
+	while time_us() - start < 500000 {
+		sum := 0
+		parallel for i in 0..400 { sum += mix(i, 300) }
+		if sum != want { bad += 1 }
+		rounds += 1
+		sleep(0)
+	}
+	sleep(5)
+	expected := (time_us() - start) / 500
+	off_pin(2)
+	edges := c.a + pins_lost() - lost
+	return Answer{good: bad == 0 && abs(edges - expected) * 50 <= expected, more: "${bad} of ${rounds} wrong, ${edges} edges, ${expected} expected"}
+}
+
+fn together() !Answer {
+	end := time_ms() + 8000
+	before := live_objects()
+	rounds := 0
+	bad := 0
+	want := 0
+	for i in 0..300 { want += mix(i, 100) }
+	while time_ms() < end {
+		c := make(chan int, 2)
+		w := spawn(failing, Job{n: rounds, c: c})
+		u := spawn(maker, Job{n: rounds, c: c})
+		sum := 0
+		parallel for i in 0..300 { sum += mix(i, 100) }
+		if sum != want { bad += 1 }
+		m := moved(40)?
+		if !m.good { bad += 1 }
+		bad += recv(c)? + recv(c)?
+		wait(w)
+		wait(u)
+		rounds += 1
+	}
+	return Answer{good: bad == 0, more: "${rounds} rounds, ${bad} wrong, ${live_objects() - before} objects more"}
+}

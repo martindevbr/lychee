@@ -323,3 +323,35 @@ test "structs with the names of type parameters" {
 	assert m["a"].z == 3 && len(m) == 2 && V{xs: [1]}.xs[0] == 1 && T{f: 0.5}.f == 0.5
 	assert (first_of({"x": 1}) or "") == "x"
 }
+
+struct Held {
+	xs []int
+	m map[Cell]int
+	n map[int]int
+}
+
+// Puts other containers into h.
+fn renew(h Held) int {
+	h.xs = [100, 200]
+	h.m = {Cell{x: 1, y: 0}: 50}
+	h.n = {1: 60}
+	return 1
+}
+
+test "an index that replaces the container changes the one that was there" {
+	h := Held{xs: [1, 2], m: {Cell{x: 1, y: 0}: 5}, n: {1: 6}}
+	xs := h.xs
+	h.xs[renew(h)] += 9
+	assert xs == [1, 11] && h.xs == [100, 200]
+	h.xs = xs
+	h.xs[renew(h)] = 9
+	assert xs == [1, 9] && h.xs == [100, 200]
+	h = Held{xs: [], m: {Cell{x: 1, y: 0}: 5}, n: {1: 6}}
+	m := h.m
+	n := h.n
+	h.m[Cell{x: renew(h), y: 0}] += 9
+	assert m[Cell{x: 1, y: 0}] == 14 && h.m[Cell{x: 1, y: 0}] == 50
+	h.n = n
+	h.n[renew(h)] -= 1
+	assert n[1] == 5 && h.n[1] == 60
+}

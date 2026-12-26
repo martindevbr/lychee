@@ -231,6 +231,7 @@ fn _run(c Ck, b Body, f tree.TE, pos int) tree.TS {
 		turns.site_file = c.redirect_file
 	}
 	append(c.turns, turns)
+	made.once = _reads_own(c, made, lists)
 	if b.leaves & 2 != 0 { _set_elements(c, made, append(lists[..], "#value")) } else { _set_elements(c, made, lists) }
 	alone := te_int(0, pos)
 	names := []
@@ -316,6 +317,29 @@ fn _set_elements(c Ck, f tree.TFunc, lists []str) {
 			else { }
 		}
 	}
+}
+
+// Whether turns do anything but write with a list of numbers whose elements they change. Results with references
+// arrive only when a block of turns is whole.
+fn _reads_own(c Ck, f tree.TFunc, lists []str) bool {
+	written := []
+	for s in _statements(f.body) {
+		match s.k {
+			TsAssign(to, _) {
+				match to.k {
+					TeIndex(o, _) { if contains(lists, turn_list(f, o)) && !tree.tt_counted(c.tt, to.ty) { append(written, turn_list(f, o)) } }
+					else { }
+				}
+			}
+			else { }
+		}
+	}
+	met := []
+	tree.walk(met, f.body, (all []str, s) => { }, (all, e) => {
+		name := turn_list(f, e)
+		if name != "" { append(all, name) }
+	})
+	return any(written, n => len(filter(met, m => m == n)) > len(filter(written, m => m == n)))
 }
 
 fn _statements(body []tree.TS) []tree.TS {

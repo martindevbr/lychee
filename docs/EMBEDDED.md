@@ -1,6 +1,6 @@
 # Lychee on microcontrollers
 
-Status: native programs without an operating system for two chips. `--target esp32s3` (two Xtensa LX7 cores, of which one is used) **was tested on a real board**; `--target esp32c3` (RISC-V, RV32IMC) works in a simulator and **has never run on a chip**: see [Not tested on hardware](#not-tested-on-hardware). `lychee run` uses a simulator for both. The first sections describe what exists. From [The strategy](#the-strategy-let-the-compiler-see-everything) on, the page is the plan and the reasoning behind it; what is open is in [the list](todo/20-devices-and-radio.md).
+Status: native programs without an operating system for two chips. `--target esp32s3` (two Xtensa LX7 cores) **was tested on a real board**, its second core only in the simulator so far; `--target esp32c3` (RISC-V, RV32IMC) works in a simulator and **has never run on a chip**: see [Not tested on hardware](#not-tested-on-hardware). `lychee run` uses a simulator for both. The first sections describe what exists. From [The strategy](#the-strategy-let-the-compiler-see-everything) on, the page is the plan and the reasoning behind it; what is open is in [the list](todo/20-devices-and-radio.md).
 
 ## Programs for the ESP32-C3
 
@@ -206,9 +206,10 @@ Facts tried on two ESP32-S3, a board with a serial converter and a Cardputer ADV
 
 ### Threads on two cores
 
-`spawn`, channels, `select` and `wait` work as on a PC (`std/os_chip_threads.lych`, `compiler/xtensa/threads.lych`); so far they have run in the simulator only. The main thread stays on core 0 with the handlers of pins and timers, the others run on either core, and a core changes to the next thread every millisecond or when its thread waits. A core without work sleeps until an interrupt.
+`spawn`, channels, `select` and `wait` work as on a PC (`std/os_chip_threads.lych`, `compiler/xtensa/threads.lych`); so far they have run in the simulator only; `tests/tools/board/devices.lych` asks a board about them (questions 18 to 32). The main thread stays on core 0 with the handlers of pins and timers, the others run on either core, and a core changes to the next thread every millisecond or when its thread waits. A core without work sleeps until an interrupt.
 
 - **Memory.** A thread has a stack of about 12 KB, watched like the main one, and a heap of its own in pages of 4 KB, which all come back when it ends; the smallest thread takes 16 KB, about 12 of them for its stack. A program with threads is about 18 KB larger. One without them has nothing of this.
+- **`parallel for`** runs on both cores (`std/os_chip_parallel.lych`), with the results, errors and first `break` of a plain loop. In the simulator a fractal takes half the time. A helper costs 58 microseconds and 16 KB, both only while the loop runs, so a loop with less than about 200 microseconds of work stays on its core, as does one for which 32 KB in one piece are not free. A loop that one core can do never fails for the second one: turns for which the helper lacks memory or stack are done again by the thread that has the loop, when the helper has ended. Turns that change numbers of a list by their old value (`xs[i] = xs[i] * 2`) could not be repeated, so where they also need memory or call themselves the loop stays on its core. Handlers of `every`, `on_pin` and the like wait while a loop has a helper. The first such loop makes a program about 17 KB larger, threads included. On the ESP32-C3 the turns run one after the other.
 - **Handlers** run in the main thread, so `on_pin`, `every` and the like are refused in others. While threads run, a handler may be up to a millisecond late.
 - **`light_sleep`, `deep_sleep` and `chip_mhz`** stop the other core first. An error in a thread ends the program with its trace, as everywhere.
 - **The simulator** gives the two cores turns whose lengths come from a seed: `LYCHEE_SIM="seed=7"` tries another order, and the same seed repeats a fault.
