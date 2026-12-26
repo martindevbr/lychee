@@ -153,132 +153,166 @@ b3:
     v13 = fmul v12, v12
     ret v13
 b4:
-    if v10 Eq 2 then b5 else b39
+    if v10 Eq 2 then b5 else b49
 b5:
     v15 = load [v0 + 8]
     v5 = 0
     v6 = 0
     v17 = load len [v15]
     v18 = load buf [v15 + 16]
-    jmp b37
+    jmp b47
 b6:  ; depth 1
     v19 = load ref [v18 + v6*8]
     v32 = load [v19]
     if v32 Eq 0 then b7 else b8
 b7:  ; depth 1
     v20 = 0
-    jmp b36
+    jmp b46
 b8:  ; depth 1
     if v32 Eq 1 then b9 else b10
 b9:  ; depth 1
     v34 = load [v19 + 8]
     v20 = fmul v34, v34
-    jmp b36
+    jmp b46
 b10:  ; depth 1
-    if v32 Eq 2 then b11 else b35
+    if v32 Eq 2 then b11 else b45
 b11:  ; depth 1
     v37 = load [v19 + 8]
     v27 = 0
     v28 = 0
     v39 = load len [v37]
     v40 = load buf [v37 + 16]
-    jmp b33
+    jmp b43
 b12:  ; depth 2
     v41 = load ref [v40 + v28*8]
     v54 = load [v41]
     if v54 Eq 0 then b13 else b14
 b13:  ; depth 2
     v42 = 0
-    jmp b32
+    jmp b42
 b14:  ; depth 2
     if v54 Eq 1 then b15 else b16
 b15:  ; depth 2
     v56 = load [v41 + 8]
     v42 = fmul v56, v56
-    jmp b32
+    jmp b42
 b16:  ; depth 2
-    if v54 Eq 2 then b17 else b31
+    if v54 Eq 2 then b17 else b41
 b17:  ; depth 2
     v59 = load [v41 + 8]
     v49 = 0
     v50 = 0
     v61 = load len [v59]
     v62 = load buf [v59 + 16]
-    jmp b29
+    jmp b39
 b18:  ; depth 3
     v63 = load ref [v62 + v50*8]
     v76 = load [v63]
     if v76 Eq 0 then b19 else b20
 b19:  ; depth 3
     v64 = 0
-    jmp b28
+    jmp b38
 b20:  ; depth 3
     if v76 Eq 1 then b21 else b22
 b21:  ; depth 3
     v78 = load [v63 + 8]
     v64 = fmul v78, v78
-    jmp b28
+    jmp b38
 b22:  ; depth 3
-    if v76 Eq 2 then b23 else b27
+    if v76 Eq 2 then b23 else b37
 b23:  ; depth 3
     v81 = load [v63 + 8]
     v71 = 0
     v72 = 0
     v83 = load len [v81]
     v84 = load buf [v81 + 16]
-    jmp b25
+    jmp b35
 b24:  ; depth 4
     v85 = load ref [v84 + v72*8]
-    v86 = call area(v85)
+    v98 = load [v85]
+    if v98 Eq 0 then b25 else b26
+b25:  ; depth 4
+    v86 = 0
+    jmp b34
+b26:  ; depth 4
+    if v98 Eq 1 then b27 else b28
+b27:  ; depth 4
+    v100 = load [v85 + 8]
+    v86 = fmul v100, v100
+    jmp b34
+b28:  ; depth 4
+    if v98 Eq 2 then b29 else b33
+b29:  ; depth 4
+    v103 = load [v85 + 8]
+    v93 = 0
+    v94 = 0
+    v105 = load len [v103]
+    v106 = load buf [v103 + 16]
+    jmp b31
+b30:  ; depth 5
+    v107 = load ref [v106 + v94*8]
+    v108 = call area(v107)
+    v93 = fadd v93, v108
+    v94 = add v94, 1
+    jmp b31
+b31:  ; depth 5
+    if v94 Ult v105 then b30 else b32
+b32:  ; depth 4
+    v86 = v93
+    jmp b34
+b33:  ; depth 4
+    v86 = 0
+    jmp b34
+b34:  ; depth 4
     v71 = fadd v71, v86
     v72 = add v72, 1
-    jmp b25
-b25:  ; depth 4
-    if v72 Ult v83 then b24 else b26
-b26:  ; depth 3
+    jmp b35
+b35:  ; depth 4
+    if v72 Ult v83 then b24 else b36
+b36:  ; depth 3
     v64 = v71
-    jmp b28
-b27:  ; depth 3
+    jmp b38
+b37:  ; depth 3
     v64 = 0
-    jmp b28
-b28:  ; depth 3
+    jmp b38
+b38:  ; depth 3
     v49 = fadd v49, v64
     v50 = add v50, 1
-    jmp b29
-b29:  ; depth 3
-    if v50 Ult v61 then b18 else b30
-b30:  ; depth 2
+    jmp b39
+b39:  ; depth 3
+    if v50 Ult v61 then b18 else b40
+b40:  ; depth 2
     v42 = v49
-    jmp b32
-b31:  ; depth 2
+    jmp b42
+b41:  ; depth 2
     v42 = 0
-    jmp b32
-b32:  ; depth 2
+    jmp b42
+b42:  ; depth 2
     v27 = fadd v27, v42
     v28 = add v28, 1
-    jmp b33
-b33:  ; depth 2
-    if v28 Ult v39 then b12 else b34
-b34:  ; depth 1
+    jmp b43
+b43:  ; depth 2
+    if v28 Ult v39 then b12 else b44
+b44:  ; depth 1
     v20 = v27
-    jmp b36
-b35:  ; depth 1
+    jmp b46
+b45:  ; depth 1
     v20 = 0
-    jmp b36
-b36:  ; depth 1
+    jmp b46
+b46:  ; depth 1
     v5 = fadd v5, v20
     v6 = add v6, 1
-    jmp b37
-b37:  ; depth 1
-    if v6 Ult v17 then b6 else b38
-b38:
+    jmp b47
+b47:  ; depth 1
+    if v6 Ult v17 then b6 else b48
+b48:
     ret v5
-b39:
+b49:
     ret
 }
 
-; homes: v0=rcx v10=rax v12=xmm2 v13=xmm2 v15=rax v5=[2] v6=[3] v17=[1] v18=[0] v19=rax v32=rcx v20=xmm2 v34=xmm2 v37=rax v27=[6] v28=[7] v39=[4] v40=[5] v41=rax v54=rcx v42=xmm2 v56=xmm2 v59=rax v49=rbp v50=rdi v61=rbx v62=rsi v63=rax v76=rcx v64=xmm2 v78=xmm2 v81=rax v71=r14 v72=r15 v83=r12 v84=r13 v85=rcx v86=xmm2
-; stack slots: 8
+; homes: v0=rcx v10=rax v12=xmm2 v13=xmm2 v15=rax v5=[2] v6=[3] v17=[1] v18=[0] v19=rax v32=rcx v20=xmm2 v34=xmm2 v37=rax v27=[6] v28=[7] v39=[4] v40=[5] v41=rax v54=rcx v42=xmm2 v56=xmm2 v59=rax v49=[10] v50=[11] v61=[8] v62=[9] v63=rax v76=rcx v64=xmm2 v78=xmm2 v81=rax v71=r14 v72=r15 v83=r12 v84=r13 v85=rax v98=rcx v86=xmm2 v100=xmm2 v103=rax v93=rbx v94=rsi v105=rbp v106=rdi v107=rcx v108=xmm2
+; stack slots: 12
 
 fn swap_name(v0, v1) {
 b0:
