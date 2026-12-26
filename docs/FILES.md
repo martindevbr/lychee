@@ -194,7 +194,7 @@ One line per file, from the first comment of each. [ARCHITECTURE.md](ARCHITECTUR
 | lower/keep | 170 | References that a function may borrow, because something else keeps them alive |
 | lower/lower | 180 | Typed tree to intermediate form |
 | lower/missing | 90 | What a program reaches that its target does not have: threads, files, a network |
-| lower/onto | 470 | `out += x` for texts: the longer text goes into the memory of the old one when nobody else holds that |
+| lower/onto | 500 | `out += x` for texts: the longer text goes into the memory of the old one when nobody else holds that |
 | lower/state | 340 | What the lowering works on: constants, the state of a function, static objects |
 | lower/stmt | 510 | Lowers statements |
 | lower/systems | 180 | Code for another system |
@@ -225,7 +225,7 @@ One line per file, from the first comment of each. [ARCHITECTURE.md](ARCHITECTUR
 | opt/inline | 180 | Pass: inlining |
 | opt/limits | 200 | What the ends of operands say about a result, and a test about its operands |
 | opt/objects | 500 | Pass: objects that never leave their function live in registers, one for each field |
-| opt/opt | 460 | Passes over the intermediate form |
+| opt/opt | 480 | Passes over the intermediate form |
 | opt/proven | 70 | The check of loops that got another form: proof.compare runs both, and a loop that differs is made again without that form |
 | opt/ranges | 340 | Pass: overflow and bounds checks that the values prove unnecessary |
 | opt/rc | 90 | Pass: reference counts that cancel out |
@@ -237,6 +237,7 @@ One line per file, from the first comment of each. [ARCHITECTURE.md](ARCHITECTUR
 | opt/strides | 260 | Pass: addresses that a loop steps instead of adding them up in each turn |
 | opt/sums | 110 | Pass: sums of lists, many numbers at a time |
 | opt/thread | 160 | Pass: ways into a test that settle it go straight on to where it leads |
+| opt/turns | 290 | Pass: a loop with a few turns, always as many, becomes its turns, one after the other |
 | opt/unroll | 160 | Pass: four turns of a short loop at a time |
 | opt/values | 480 | Which values a register may hold at a place: what its writes allow, narrowed by the tests on the way |
 | opt/vec | 590 | Pass: loops over lists, two or four turns at a time |
@@ -425,7 +426,7 @@ One line per file, from the first comment of each. [ARCHITECTURE.md](ARCHITECTUR
 | fs_path | 110 | Part of std/fs: paths as text |
 | fs_tree | 150 | Part of std/fs: copies of files and directories, directories with all that is in them, and temporary ones |
 | hash | 140 | Hash functions |
-| heap | 70 | A priority queue: items come out smallest key first |
+| heap | 100 | A priority queue: items come out smallest key first |
 | host | 190 | What the interpreter of the compiler needs from the machine: words in a list of bytes, and on Linux the calls of the system with buffers in such a list |
 | http | 420 | Minimal blocking HTTP/1.1 server |
 | http_acme | 540 | Part of std/http: certificates asked for and renewed by the server itself, with ACME (RFC 8555) |
@@ -540,7 +541,8 @@ One line per file, from the first comment of each. [ARCHITECTURE.md](ARCHITECTUR
 | prelude_heap | 440 | Core library: the heap |
 | prelude_keys | 340 | Core library: maps whose keys are structs, enums, bools or bytes, stored as plain words |
 | prelude_large | 220 | Core library: large blocks of the heap, which grow in place |
-| prelude_lists | 580 | Core library: what the compiler calls for lists and texts: make, join, slice, grow, append, remove |
+| prelude_lists | 510 | Core library: what the compiler calls for lists and texts: make, join, slice, grow, append, remove |
+| prelude_longer | 110 | Core library: `out += x` on texts, where the longer text goes into the memory of the old one (compiler/lower/onto.lych) |
 | prelude_maps | 510 | Core library: maps, an insertion-ordered hash table |
 | prelude_parallel | 550 | Core library: `parallel for`, a loop whose turns run on all processors at the same time |
 | prelude_show | 230 | Core library: text form and equality of any value, guided by type descriptors |
