@@ -44,6 +44,15 @@ fn __db_put_text(p int, s str) int {
 // Reads a length at b + at, in 7-bit groups, low first. Returns (length << 32) | the
 // position after it, and checks that the bytes it counts are inside the n bytes at b.
 fn __db_uvar(db Db, b, at, n int) int {
+	if at < n {
+		// Nearly every name and value is shorter than 128 bytes.
+		l := __ldb(b + at)
+		if l < 128 && at + 1 + l <= n { return (l << 32) | (at + 1) }
+	}
+	return __db_uvar_on(db, b, at, n)
+}
+
+fn __db_uvar_on(db Db, b, at, n int) int {
 	l := 0
 	shift := 0
 	while at < n && __ldb(b + at) >= 128 {
@@ -107,14 +116,20 @@ fn __db_field_at(db Db, b, n int, name str) int {
 fn __db_is_int(s str) bool {
 	n := len(s)
 	if n == 0 || n > 20 { return false }
-	i := 0
-	if s[0] == '-' { i = 1 }
-	if i == n || (s[i] == '0' && n > 1) { return false }
-	for j in i..n {
-		if s[j] < '0' || s[j] > '9' { return false }
-	}
 	// So few digits always fit an int.
-	return n <= 18 || str(parse_int(s) or 0) == s
+	return __db_digits(__buf(__addr(s)), n) && (n <= 18 || str(parse_int(s) or 0) == s)
+}
+
+// Whether the n bytes at p are digits as str(int) writes them, perhaps behind a minus.
+fn __db_digits(p, n int) bool {
+	i := 0
+	if n > 0 && __ldb(p) == '-' { i = 1 }
+	if i == n || (__ldb(p + i) == '0' && n > 1) { return false }
+	while i < n {
+		if __ldb(p + i) < '0' || __ldb(p + i) > '9' { return false }
+		i += 1
+	}
+	return true
 }
 
 // Values in the order of queries: whole numbers by value and before any text, then text

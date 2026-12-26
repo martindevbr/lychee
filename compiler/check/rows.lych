@@ -1,0 +1,85 @@
+// The rows of a database read straight into structs: the functions that std/json_rows needs for each type.
+
+import "../tree"
+
+// The fields of T when it is a struct, for the rows of std/json_rows.
+fn row_struct(c Ck, t int) int {
+	tt := c.tt
+	if tree.tt_is_named(tt, t) && has(c.structs, tt.name[t]) { return c.structs[tt.name[t]] }
+	return -1
+}
+
+// __row_names[T]: the names of the fields of struct T, and nothing for any other type.
+fn row_names(c Ck, t int) str {
+	name := "__row_names[${show(c, t)}]"
+	if has(c.sigs, name) { return name }
+	c.sigs[name] = Sig{pnames: [], ptys: [], ret: tree.tt_list(c.tt, tree.TY_STR), fallible: false, ext: false, tparams: []}
+	names := []
+	i := row_struct(c, t)
+	if i >= 0 {
+		for f in c.s_fields[i] { append(names, "\"${f}\"") }
+	}
+	json_add(c, name, "fn __gen() []str {\n\treturn [${join(names, ", ")}]\n}\n", tree.tt_list(c.tt, tree.TY_STR))
+	return name
+}
+
+// __row_dec[T]: reads struct T from a row whose values are in the order of its fields. It fails,
+// without a message, when there is anything to complain about.
+fn row_dec(c Ck, t int) str {
+	tt := c.tt
+	ty := show(c, t)
+	name := "__row_dec[${ty}]"
+	if has(c.sigs, name) { return name }
+	c.sigs[name] = Sig{pnames: ["r"], ptys: [tree.tt_named(tt, "__Row")], ret: t, fallible: true, ext: false, tparams: []}
+	s := []
+	push(s, "fn __gen(r __Row) !${ty} {\n")
+	i := row_struct(c, t)
+	if i < 0 {
+		push(s, "\tfail \"\"\n}\n")
+		json_add(c, name, str(s), t)
+		return name
+	}
+	vals := []
+	for k, ft in c.s_ftys[i] {
+		if tree.tt_is_opt(tt, ft) {
+			e := tt.a[ft]
+			push(s, "\tvar f${k} ?${show(c, e)} = none\n\tif __row_has(r, ${k}, ${e == tree.TY_INT || e == tree.TY_FLOAT || e == tree.TY_BOOL || e == tree.TY_BYTE || text_back(c, e) != ""}) { f${k} = ${row_value(c, e, k)} }\n")
+		} else {
+			push(s, "\tf${k} := ${row_value(c, ft, k)}\n")
+		}
+		append(vals, "${c.s_fields[i][k]}: f${k}")
+	}
+	push(s, "\tif r.bad { fail \"\" }\n\treturn ${ty}{${join(vals, ", ")}}\n}\n")
+	json_add(c, name, str(s), t)
+	return name
+}
+
+// The expression that reads value k of a row as type t.
+fn row_value(c Ck, t, k int) str {
+	if t == tree.TY_INT { return "__row_int(r, ${k})" }
+	if t == tree.TY_FLOAT { return "__row_float(r, ${k})" }
+	if t == tree.TY_BOOL { return "__row_bool(r, ${k})" }
+	if t == tree.TY_BYTE { return "__row_byte(r, ${k})" }
+	if t == tree.TY_STR { return "__row_str(r, ${k})" }
+	if text_back(c, t) != "" { return "${text_back(c, t)}(__row_own(r, ${k}))?" }
+	if tree.tt_is_named(c.tt, t) && has(c.enums, c.tt.name[t]) && c.tt.name[t] != "Json" { return "${row_enum(c, t)}(r, ${k})?" }
+	nested := tree.tt_is_list(c.tt, t) || tree.tt_is_map(c.tt, t) || row_struct(c, t) >= 0
+	return "__row_json[${show(c, t)}](r, ${k}, ${nested})?"
+}
+
+// __row_enum[E]: the variant whose name is the text of a value. One with values is never written as a text alone.
+fn row_enum(c Ck, t int) str {
+	ty := show(c, t)
+	name := "__row_enum[${ty}]"
+	if has(c.sigs, name) { return name }
+	c.sigs[name] = Sig{pnames: ["r", "k"], ptys: [tree.tt_named(c.tt, "__Row"), tree.TY_INT], ret: t, fallible: true, ext: false, tparams: []}
+	s := []
+	push(s, "fn __gen(r __Row, k int) !${ty} {\n")
+	i := c.enums[c.tt.name[t]]
+	for j, v in c.e_names[i] {
+		if len(c.e_tys[i][j]) == 0 { push(s, "\tif __row_is(r, k, \"${written(v)}\") { return ${v} }\n") }
+	}
+	push(s, "\tfail \"\"\n}\n")
+	json_add(c, name, str(s), t)
+	return name
+}

@@ -93,6 +93,8 @@ struct __AppSeat {
 	ws Ws
 	who __AppSession
 	past __AppPast
+	// The commit with which the session was there.
+	good int
 	lives map[int]__AppQuestion
 	// what waits for the page, the least of it so far, and since when it has not become less
 	waits int
@@ -282,6 +284,15 @@ fn __app_job[T](h __AppHost, api fn(AppUser) T, job __AppJob) {
 	send(job.done, 1)
 }
 
+// Whether the session of a page goes on. As long as nothing was committed it is there as it was.
+fn __app_there(h __AppHost, s __AppSeat) bool {
+	now := __app_commits(h.db)
+	if s.good == now { return s.who.until > unix_time() }
+	if !__app_still(h.db, s.who) { return false }
+	s.good = now
+	return true
+}
+
 fn __app_dismiss(h __AppHost, seat, code int, why str) {
 	if s := h.seats[seat] { ws_close(s.ws, code, why) }
 	delete(h.seats, seat)
@@ -296,7 +307,7 @@ fn __app_said[T](h __AppHost, api fn(AppUser) T, seat int, s __AppSeat, m str) !
 		__app_tell(s, __wire_head(__APP_PONG, id))
 		return
 	}
-	if !__app_still(h.db, s.who) {
+	if !__app_there(h, s) {
 		__app_dismiss(h, seat, __APP_OVER, "signed out")
 		return
 	}
@@ -507,7 +518,7 @@ fn __app_round[T](h __AppHost, api fn(AppUser) T) {
 	if len(h.todo) == 0 { return }
 	seat := pop(h.todo)
 	s := h.seats[seat] or return
-	if !__app_still(h.db, s.who) {
+	if !__app_there(h, s) {
 		__app_dismiss(h, seat, __APP_OVER, "signed out")
 		return
 	}
