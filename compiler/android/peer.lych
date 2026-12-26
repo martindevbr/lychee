@@ -54,6 +54,24 @@ fn peers_fields() str {
 
 fn peers_main() str {
 	return "
+# Whose cookies, cache and storage the views have: the print and the place of the server whose page was shown last.
+.method virtual owner()Landroid/content/SharedPreferences; 3
+	const-string v0 peers
+	const/4 v1 0
+	invoke-virtual p0 v0 v1 Landroid/content/Context;->getSharedPreferences(Ljava/lang/String;I)Landroid/content/SharedPreferences;
+	move-result-object v0
+	return-object v0
+
+.method virtual own(Ljava/lang/String;)V 4
+	invoke-virtual p0 Llychee/app/Main;->owner()Landroid/content/SharedPreferences;
+	move-result-object v0
+	invoke-interface v0 Landroid/content/SharedPreferences;->edit()Landroid/content/SharedPreferences$Editor;
+	move-result-object v0
+	const-string v1 owner
+	invoke-interface v0 v1 p1 Landroid/content/SharedPreferences$Editor;->putString(Ljava/lang/String;Ljava/lang/String;)Landroid/content/SharedPreferences$Editor;
+	invoke-interface v0 Landroid/content/SharedPreferences$Editor;->commit()Z
+	return-void
+
 # Gives the page an answer: the number of the order, and the text.
 .method virtual tell(Ljava/lang/String;Ljava/lang/String;)V 6
 	const-string v0 lychee.peer
@@ -73,7 +91,7 @@ fn peers_main() str {
 	return-void
 
 # Shows the page of a server over our own: a view of its own, which has none of our files and cannot ask us anything.
-.method virtual visit([Ljava/lang/String;)V 8
+.method virtual visit([Ljava/lang/String;)V 9
 	const/4 v0 0
 	const-string v1 0;;
 	invoke-virtual p0 v0 v1 Llychee/app/Main;->leave(Landroid/webkit/WebView;Ljava/lang/String;)V
@@ -98,9 +116,9 @@ fn peers_main() str {
 	invoke-virtual v1 v3 Landroid/webkit/WebSettings;->setAllowFileAccess(Z)V
 	invoke-virtual v1 v3 Landroid/webkit/WebSettings;->setAllowContentAccess(Z)V
 	invoke-virtual v1 v2 Landroid/webkit/WebSettings;->setMixedContentMode(I)V
-	new-instance v1 Llychee/app/Guest;
-	invoke-direct v1 p0 Llychee/app/Guest;-><init>(Llychee/app/Main;)V
-	invoke-virtual v0 v1 Landroid/webkit/WebView;->setWebViewClient(Landroid/webkit/WebViewClient;)V
+	new-instance v5 Llychee/app/Guest;
+	invoke-direct v5 p0 Llychee/app/Guest;-><init>(Llychee/app/Main;)V
+	invoke-virtual v0 v5 Landroid/webkit/WebView;->setWebViewClient(Landroid/webkit/WebViewClient;)V
 	new-instance v1 Llychee/app/Chrome;
 	invoke-direct v1 p0 Llychee/app/Chrome;-><init>(Llychee/app/Main;)V
 	invoke-virtual v0 v1 Landroid/webkit/WebView;->setWebChromeClient(Landroid/webkit/WebChromeClient;)V
@@ -114,7 +132,37 @@ fn peers_main() str {
 	invoke-virtual v0 Landroid/view/View;->requestFocus()Z
 	const/4 v1 3
 	aget-object v2 p1 v1
+	iget-object v3 p0 Llychee/app/Main;->print:Ljava/lang/String;
+	iget-object v4 p0 Llychee/app/Main;->place:Ljava/lang/String;
+	invoke-virtual v3 v4 Ljava/lang/String;->concat(Ljava/lang/String;)Ljava/lang/String;
+	move-result-object v3
+	invoke-virtual p0 Llychee/app/Main;->owner()Landroid/content/SharedPreferences;
+	move-result-object v1
+	const-string v4 owner
+	const/4 v6 0
+	invoke-interface v1 v4 v6 Landroid/content/SharedPreferences;->getString(Ljava/lang/String;Ljava/lang/String;)Ljava/lang/String;
+	move-result-object v1
+	invoke-virtual v3 v1 Ljava/lang/String;->equals(Ljava/lang/Object;)Z
+	move-result v1
+	if-eqz v1 :another
 	invoke-virtual v0 v2 Landroid/webkit/WebView;->loadUrl(Ljava/lang/String;)V
+	return-void
+	# Another server than the last one, or the same place with another certificate: nothing of the last one stays. Cookies count for all ports
+	# of a computer, so they always go. Until the first request to the new one all this belongs to nobody.
+	:another
+	invoke-virtual p0 v6 Llychee/app/Main;->own(Ljava/lang/String;)V
+	iput-object v3 v5 Llychee/app/Guest;->fresh:Ljava/lang/String;
+	iput-object v2 v5 Llychee/app/Guest;->url:Ljava/lang/String;
+	iput-object v0 v5 Llychee/app/Guest;->view:Landroid/webkit/WebView;
+	const/4 v1 1
+	invoke-virtual v0 v1 Landroid/webkit/WebView;->clearCache(Z)V
+	invoke-static Landroid/webkit/WebStorage;->getInstance()Landroid/webkit/WebStorage;
+	move-result-object v1
+	iget-object v2 p0 Llychee/app/Main;->place:Ljava/lang/String;
+	invoke-virtual v1 v2 Landroid/webkit/WebStorage;->deleteOrigin(Ljava/lang/String;)V
+	invoke-static Landroid/webkit/CookieManager;->getInstance()Landroid/webkit/CookieManager;
+	move-result-object v1
+	invoke-virtual v1 v5 Landroid/webkit/CookieManager;->removeAllCookies(Landroid/webkit/ValueCallback;)V
 	return-void
 
 # Ends the page of the server and tells the caller why. A view that is not the one shown any more ends nothing; none stands for whichever is shown.

@@ -96,16 +96,56 @@ fn guard_class() str {
 "
 }
 
+// A page at the place of a server that is new there, before the first request to it: it takes away what an earlier one has stored under
+// this address, and goes on to the server's own page only when all is gone. localStorage has no other way than a page of its place.
+const SWEEP = "<!DOCTYPE html><meta name=viewport content='width=device-width'><body><script>(async()=>{if(!isSecureContext)throw 'no secure context';localStorage.clear();for(const d of await indexedDB.databases())await new Promise((y,n)=>{const r=indexedDB.deleteDatabase(d.name);r.onsuccess=y;r.onerror=()=>n(r.error)});for(const k of await caches.keys())await caches.delete(k);const s=navigator.storage;if(s.getDirectory){const d=await s.getDirectory();for await(const k of d.keys())await d.removeEntry(k,{recursive:true})}const b=navigator.storageBuckets;if(b)for(const k of await b.keys())await b.delete(k);location.replace(decodeURIComponent('"
+
+const SWEPT = "'))})().catch(e=>{document.body.textContent='What another server has stored at this address cannot be removed: '+e})</script>"
+
 // `away` is the end of shouldOverrideUrlLoading in the class Page: a link to somewhere else.
 fn guest_class(away str) str {
 	return "
 # The page of the server.
 .class Llychee/app/Guest; Landroid/webkit/WebViewClient;
+.implements Landroid/webkit/ValueCallback;
 .field main Llychee/app/Main;
+# for a server that is new here: whose storage it is from the first request on, the page to open, and its view
+.field fresh Ljava/lang/String;
+.field url Ljava/lang/String;
+.field view Landroid/webkit/WebView;
 
 .method direct <init>(Llychee/app/Main;)V 2
 	invoke-direct p0 Landroid/webkit/WebViewClient;-><init>()V
 	iput-object p1 p0 Llychee/app/Guest;->main:Llychee/app/Main;
+	return-void
+
+# The cookies are gone; now the storage.
+.method virtual onReceiveValue(Ljava/lang/Object;)V 9
+	iget-object v0 p0 Llychee/app/Guest;->view:Landroid/webkit/WebView;
+	iget-object v1 p0 Llychee/app/Guest;->main:Llychee/app/Main;
+	iget-object v2 v1 Llychee/app/Main;->guest:Landroid/webkit/WebView;
+	invoke-virtual v0 v2 Ljava/lang/Object;->equals(Ljava/lang/Object;)Z
+	move-result v2
+	if-eqz v2 :late
+	iget-object v1 v1 Llychee/app/Main;->place:Ljava/lang/String;
+	iget-object v2 p0 Llychee/app/Guest;->url:Ljava/lang/String;
+	invoke-static v2 Landroid/net/Uri;->encode(Ljava/lang/String;)Ljava/lang/String;
+	move-result-object v2
+	const-string v3 '
+	const-string v4 %27
+	invoke-virtual v2 v3 v4 Ljava/lang/String;->replace(Ljava/lang/CharSequence;Ljava/lang/CharSequence;)Ljava/lang/String;
+	move-result-object v2
+	const-string v3 ${SWEEP}
+	invoke-virtual v3 v2 Ljava/lang/String;->concat(Ljava/lang/String;)Ljava/lang/String;
+	move-result-object v2
+	const-string v3 ${SWEPT}
+	invoke-virtual v2 v3 Ljava/lang/String;->concat(Ljava/lang/String;)Ljava/lang/String;
+	move-result-object v2
+	const-string v3 text/html
+	const-string v4 utf-8
+	const/4 v5 0
+	invoke-virtual/range v0 6 Landroid/webkit/WebView;->loadDataWithBaseURL(Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;)V
+	:late
 	return-void
 
 .method virtual ours(Ljava/lang/String;)Z 4
@@ -123,13 +163,21 @@ fn guest_class(away str) str {
 	move-result-object v0
 	invoke-virtual p0 v0 Llychee/app/Guest;->ours(Ljava/lang/String;)Z
 	move-result v1
-	if-nez v1 :good
+	if-nez v1 :ours
 	const-string v1 http
 	invoke-virtual v0 v1 Ljava/lang/String;->startsWith(Ljava/lang/String;)Z
 	move-result v1
 	if-eqz v1 :good
 	${refusal(403, "Forbidden")}
 	return-object v0
+	# The first request to a server that is new here: from now on the storage is its own.
+	:ours
+	iget-object v1 p0 Llychee/app/Guest;->fresh:Ljava/lang/String;
+	if-eqz v1 :good
+	const/4 v2 0
+	iput-object v2 p0 Llychee/app/Guest;->fresh:Ljava/lang/String;
+	iget-object v2 p0 Llychee/app/Guest;->main:Llychee/app/Main;
+	invoke-virtual v2 v1 Llychee/app/Main;->own(Ljava/lang/String;)V
 	:good
 	const/4 v0 0
 	return-object v0
