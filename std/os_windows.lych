@@ -86,6 +86,8 @@ fn __set_stack_limit(p int) { }
 // it, as if the stack had only ever grown to here. The next overflow then finds the room that
 // SetThreadStackGuarantee asked for, as the first one did.
 //
+fn __os_stack() { __touch_stack() }
+
 // Near the end of the stack the guard page comes closer, and not below the 48 KB that a report needs. A
 // first overflow is noticed 64 KB above the end, so whoever catches it has 16 KB at least; where a later
 // one is caught with less than that, the answer is false and nothing is done.
