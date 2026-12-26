@@ -488,9 +488,9 @@ fn json_struct_src(c Ck, n str, fields []str, ftys []int, dec bool) str {
 	for i, f in fields {
 		t := ftys[i]
 		if tree.tt_is_named(tt, t) {
-			push(s, "\tif f${i} == none { fail __json_missing(\".${f}\") }\n")
+			push(s, "\tif f${i} == none { fail __json_missing(\".${f}\", \"${shown(show(c, t))}\") }\n")
 		} else if !tree.tt_is_opt(tt, t) {
-			push(s, "\tif !s${i} && !r.loose { fail __json_missing(\".${f}\") }\n")
+			push(s, "\tif !s${i} && !r.loose { fail __json_missing(\".${f}\", \"${shown(show(c, t))}\") }\n")
 		}
 	}
 	open := 0

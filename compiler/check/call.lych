@@ -10,7 +10,7 @@ fn call_value(c Ck, callee tree.TE, args []tree.TE, pos int, fok bool) tree.TE {
 	ft := callee.ty
 	if !tree.tt_is_fn(tt, ft) { return te_at(tree.TeInt(0), tree.TY_ERR, pos) }
 	params := tt.params[ft]
-	if tt.fallible[ft] && !fok { error(c, pos, "E020", "the error of this call is not handled", "add `?` to pass it up, `or default` for a fallback value, or `catch e { ... }`") }
+	if tt.fallible[ft] && !fok { error(c, pos, "E020", "the error of this call is not handled", unhandled(c, "")) }
 	if len(args) != len(params) {
 		error(c, pos, "E013", "this function takes ${len(params)} argument(s), got ${len(args)}", "its type is ${show(c, ft)}")
 		return te_at(tree.TeInt(0), tree.TY_ERR, pos)
@@ -494,7 +494,7 @@ fn call(c Ck, name str, args []tree.TE, pos int, fok bool) tree.TE {
 	ret := sig.ret
 	if ret == tree.TY_I32 { ret = tree.TY_INT }
 	if ret == tree.TY_F32 { ret = tree.TY_FLOAT }
-	if sig.fallible && !fok { error(c, pos, "E020", "the error of '${shown}' is not handled", "add `?` to pass it up, `or default` for a fallback value, or `catch e { ... }`: `${shown}(...)?`") }
+	if sig.fallible && !fok { error(c, pos, "E020", "the error of '${shown}' is not handled", unhandled(c, shown)) }
 	if n != len(sig.ptys) {
 		ps := []
 		for k, p in sig.pnames { append(ps, "${p} ${show(c, sig.ptys[k])}") }

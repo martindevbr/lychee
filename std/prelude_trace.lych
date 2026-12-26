@@ -29,6 +29,8 @@ fn __unwind(rec int) { }
 fn __try[T](f fn(T) int, a T) str {
 	rec := __raw(24)
 	prev := __grec
+	held := 0
+	if __has_loops() { held = __par_held }
 	__gtry += 1
 	__st(rec + 16, __gtry)
 	// Until __guard has saved the registers, rec leads nowhere. The stack that it takes for that is touched
@@ -43,6 +45,7 @@ fn __try[T](f fn(T) int, a T) str {
 	__rawfree(rec)
 	if !failed { return "" }
 	__free_ended()
+	if __has_loops() { __par_forget(held) }
 	if __gso != 0 {
 		if !__os_restack() { __pass_on() }
 		__gso = 0

@@ -43,7 +43,7 @@ test "a body as a struct" {
 	js := "application/json"
 	assert _ask("POST", "/notes", js, "{\"title\":\"a\",\"stars\":2,\"tags\":[\"x\"]}") == "201 {\"title\":\"a\",\"stars\":2,\"done\":null,\"tags\":[\"x\"]}"
 	assert _ask("POST", "/notes", js, "{\"title\":\"a\",\"stars\":\"2\",\"tags\":[]}") == "400 {\"error\":\"field \\\"stars\\\": expected int, found string\"}"
-	assert _ask("POST", "/notes", js, "{\"title\":\"a\",\"tags\":[]}") == "400 {\"error\":\"field \\\"stars\\\": missing\"}"
+	assert _ask("POST", "/notes", js, "{\"title\":\"a\",\"tags\":[]}") == "400 {\"error\":\"field \\\"stars\\\": missing, expected int\"}"
 	assert starts_with(_ask("POST", "/notes", js, "{\"title\":"), "400 {\"error\":")
 	assert starts_with(_ask("POST", "/notes", js, ""), "400 {\"error\":")
 	form := "application/x-www-form-urlencoded"

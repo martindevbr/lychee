@@ -1,0 +1,83 @@
+// Maps with structs that hold texts as keys, in the order that shows whether the secrets of the hashes are there in time:
+// the first map of the program is such a map, and threads and parallel loops use it before they have made one. So this
+// is a file of its own: a test before it in the same program would make an ordinary map first.
+
+struct K { name str  n int }
+
+// How much is done: a chip has little memory.
+fn much(n int) int {
+	if os_name() == "chip" { return n / 10 }
+	return n
+}
+
+fn fill(k int) map[K]str {
+	m := make(map[K]str)
+	for i in 0..much(300) { m[K{name: "thread ${k} key ${i}", n: i}] = "v${i}" }
+	return m
+}
+
+fn good(m map[K]str, k int) bool {
+	if len(m) != much(300) { return false }
+	for i in 0..much(300) { if (m[K{name: "thread ${k} key ${i}", n: i}] or "") != "v${i}" { return false } }
+	return !has(m, K{name: "no", n: 1})
+}
+
+fn work(got map[K]str, words map[str]int, out chan map[K]str, texts chan map[str]int, k int) {
+	assert good(got, 99)
+	for i in 0..much(500) { assert words["word ${i}"] == i && (words["w${i}"] or -1) == -1 }
+	words["more ${k}"] = k
+	m := fill(k)
+	send(out, m)
+	m[K{name: "later", n: 0}] = "x"
+	send(texts, words)
+}
+
+test "the first map has structs as keys, and threads and parallel loops look into it" {
+	exchange()?
+}
+
+test "the same after an ordinary map" {
+	first := {"a": 1}
+	assert len(first) == 1
+	exchange()?
+}
+
+fn exchange() ! {
+	mine := fill(99)
+	words := make(map[str]int)
+	for i in 0..much(500) { words["word ${i}"] = i }
+	for round in 0..3 {
+		out := make(chan map[K]str)
+		texts := make(chan map[str]int)
+		ts := []
+		for k in 0..4 { append(ts, spawn(work, mine, words, out, texts, k)) }
+		for _ in 0..4 {
+			m := recv(out)?
+			which := -1
+			for k in 0..4 { if good(m, k) { which = k } }
+			assert which >= 0
+			m[K{name: "thread ${which} key 7", n: 7}] = "changed"
+			assert len(m) == much(300)
+			w := recv(texts)?
+			assert len(w) == much(500) + 1 && w["word 7"] == 7
+			w["word 7"] += 1
+			assert len(w) == much(500) + 1
+		}
+		for t in ts { wait(t) }
+		seen := make([]bool, much(400))
+		parallel for i in 0..much(400) {
+			own := fill(i % 5)
+			w := {"a": i}
+			w["word ${i}"] = i
+			seen[i] = good(mine, 99) && good(own, i % 5) && words["word ${i}"] == i && w["a"] == i && !has(mine, K{name: "word ${i}", n: 0})
+		}
+		assert all(seen, x => x)
+		made := parallel_map([0, 1, 2, 3, 4, 5], k => fill(k))
+		for k, m in made {
+			assert good(m, k)
+			m[K{name: "thread ${k} key 5", n: 5}] = "v5"
+			assert good(m, k)
+		}
+		assert good(mine, 99)
+	}
+}

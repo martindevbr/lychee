@@ -184,6 +184,7 @@ fn ck_stmt(c Ck, s US) tree.TS {
 		UsForEach(idx, var_name, u, body) { return for_each(c, idx, var_name, u, body, pos) }
 		UsParallel(x) { return parallel(c, x, pos) }
 		UsReturn(ue) {
+			if c.deferring { return _stays(c, "return", pos) }
 			if u := ue {
 				u = passed_up(c, u)
 				if !c.infer_ret && c.ret != tree.TY_VOID { c.expect = c.ret }
@@ -221,6 +222,7 @@ fn ck_stmt(c Ck, s US) tree.TS {
 			return tree.TS{k: tree.TsReturn(none), pos: pos}
 		}
 		UsFail(u) {
+			if c.deferring { return _stays(c, "fail", pos) }
 			e := ck_expr(c, u)
 			ck_want(c, e, tree.TY_STR, "error message")
 			if !c.fallible { error(c, pos, "E021", "`fail` needs a fallible function", "mark the return type with '!': `fn f() !int`") }
@@ -229,10 +231,12 @@ fn ck_stmt(c Ck, s US) tree.TS {
 			return tree.TS{k: tree.TsFail(e), pos: pos}
 		}
 		UsBreak {
+			if c.deferring && c.loops == 0 { return _stays(c, "break", pos) }
 			if c.loops == 0 { error(c, pos, "E019", "break/continue outside of a loop", "") }
 			return tree.TS{k: tree.TsBreak, pos: pos}
 		}
 		UsContinue {
+			if c.deferring && c.loops == 0 { return _stays(c, "continue", pos) }
 			if c.loops == 0 { error(c, pos, "E019", "break/continue outside of a loop", "") }
 			return tree.TS{k: tree.TsContinue, pos: pos}
 		}
@@ -251,7 +255,7 @@ fn ck_stmt(c Ck, s US) tree.TS {
 				if total > 1 && detail == none { detail = te_str(": part ${i + 1} of ${total}", pos) }
 				here := ck_here(c, pos)
 				failure := tree.TsBreak
-				if c.is_test {
+				if c.is_test && !c.deferring {
 					msg := te_join(te_str("assert failed at ", pos), here, pos)
 					if d := detail { msg = te_join(msg, d, pos) }
 					failure = tree.TsFail(msg)
@@ -277,6 +281,7 @@ fn ck_stmt(c Ck, s US) tree.TS {
 			c.discard = true
 			return tree.TS{k: tree.TsExpr(act_in_place(c, ck_expr(c, u), pos)), pos: pos}
 		}
+		UsDefer(body, only_error) { return defer(c, body, only_error, pos) }
 		UsMatch(u, arms, has_else, els) { return ck_match(c, u, arms, has_else, els, pos) }
 	}
 }
@@ -441,6 +446,7 @@ fn breaks(s tree.TS) bool {
 	match s.k {
 		TsBreak { return true }
 		TsContinue { return false }
+		TsDefer(b, only_error) { return false }
 		TsIf(cond, a, b) { return expr_breaks(cond) || has_break(a) || has_break(b) }
 		TsIfLet(n, slot, e, a, b) { return expr_breaks(e) || has_break(a) || has_break(b) }
 		TsMatch(e, arms, has_else, els, slot) { return expr_breaks(e) || any(arms, a => has_break(a.body)) || (has_else && has_break(els)) }

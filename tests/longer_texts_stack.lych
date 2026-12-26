@@ -1,0 +1,25 @@
+// Alone in this file, since the checking mode keeps every text that was given back: gigabytes here.
+
+struct Deep { s str  n int }
+fn down(p Deep, d int, x int, y int) int {
+	p.n = d
+	p.s = "${p.s}${d % 10}x"
+	return down(p, d + 1, x * 3 % 97, (y + x) % 89) % 1000 + x * y
+}
+fn padded(p Deep, k int) int {
+	if k > 0 { return padded(p, k - 1) + k * p.n }
+	return down(p, 0, 1, 2)
+}
+
+test "a stack that ends while a text gets longer leaves it as it was" {
+	// In a browser a full stack ends the program.
+	if os_name() == "wasm" { return }
+	for k in 0..30 {
+		p := Deep{s: ""}
+		attempt(() => padded(p, k)) catch e { 0 }
+		assert len(p.s) >= p.n * 2
+		for i in max(0, len(p.s) - 40)..len(p.s) {
+			if i % 2 == 1 { assert p.s[i] == 'x' } else { assert int(p.s[i]) == 48 + i / 2 % 10 }
+		}
+	}
+}
