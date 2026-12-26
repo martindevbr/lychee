@@ -1,0 +1,44 @@
+// The stack ends while a text gets longer (`p.s += x`, __onto in std/prelude_lists.lych), and attempt catches it: the text
+// is one that the program had. "fine", or BAD where it was freed already:
+//   lychee run --target esp32c3 tests/tools/chip_longer_near_stack_end.lych
+//
+// Most programs miss that: the stack must be enough for the question of __onto and too little for the one that freeing
+// the old text asks from further down, a window of some 60 bytes that only a text which has to move can meet. So the
+// text moves in every call, and the first calls take a different amount of stack each time.
+
+struct P { s str  n int }
+
+fn deeper(p P, d int, x int) int {
+	p.n = d
+	p.s = "old text ${d % 10}"
+	p.s += ", with so much behind it that it has to move to another block, whatever room it had"
+	return deeper(p, d + 1, x * 3 % 97) % 1000 + x
+}
+
+fn padded(p P, k int) int {
+	if k > 0 { return padded(p, k - 1) + k * p.n }
+	return deeper(p, 0, 1)
+}
+
+fn right(s str) bool {
+	return starts_with(s, "old text ") && (len(s) == 10 || (len(s) == 93 && ends_with(s, "whatever room it had")))
+}
+
+fn main() {
+	bad := 0
+	for k in 0..40 {
+		p := P{s: ""}
+		attempt(() => padded(p, k)) catch e { 0 }
+		// A text that __onto had given up goes with the next one who lets go of it, and others get its memory.
+		held := [p.s]
+		held = []
+		others := []
+		for i in 0..20 { append(others, "another ${i}") }
+		if !right(p.s) || len(others) != 20 {
+			bad += 1
+			println("BAD", k, p.n, len(p.s))
+			break
+		}
+	}
+	if bad == 0 { println("fine") }
+}

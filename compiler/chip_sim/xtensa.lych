@@ -135,6 +135,8 @@ fn xr_store(r XrMachine, i XdInst) {
 	if k >= 0 && (k < len(m.ram) - 1 || (k == len(m.ram) - 1 && (shift == 0 || i.op == XD_S8I))) {
 		if addr & -64 == r.watch[0] || addr & -64 == r.watch[1] {
 			r.epc6 = m.pc
+			// Level 6, at which nothing else comes: not the tick either.
+			r.other[XR_PS] = (r.other[XR_PS] or 0) & 0xFFFFFFE0 | 0x16
 			m.pc = r.vecbase + 0x280
 			return
 		}

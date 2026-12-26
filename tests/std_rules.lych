@@ -135,7 +135,7 @@ test "a layer's function that has the name of another replaces it, or is meant t
 const OUTWARD = "__os_bind __os_chmod __os_connect __os_copy_into __os_copy_link __os_create __os_delete __os_delete_tree __os_exit __os_file_lock
 __os_file_unlock __os_kill __os_listen __os_mkdir __os_mkdir_like __os_mkdir_private __os_open_excl __os_pipe_write __os_proc_start
 __os_proc_stop __os_put __os_pwrite __os_rename __os_rmdir __os_run __os_send __os_send_nb __os_sendto __os_setenv __os_spawn
-__os_thread __os_truncate"
+__os_thread __os_truncate __port_lines __port_open __port_set __port_write"
 
 // These do not, and why: a rule of the database looks at every write; who calls them has said it, or runs outside of any
 // request; they end a program that cannot go on; or they tidy up what the same function made.
@@ -143,8 +143,8 @@ const ASKED = "__db_close_files __db_commit_spilled __db_commit_whole __db_creat
 __db_recover __db_replay __db_shrink __db_spill __db_spill_page __db_wal_header
 __acme_attempt __acme_save __acme_setup __berth_start __compress_piece __copy_data __http_bind __http_drop_temps __http_part_data __http_part_open
 __http_put __http_spawn __http_sweep __http_upgrade __http_write __par_start __proc_begin __proc_carry_in __proc_run __remove_name
-__sc_close __send_all __web_pool_more __web_serve_many __zip_abandon __zip_end __zip_write http_gone
-__fault __fs_clear __key_room __map_set __no_memory __par_stop __pass_on __pg_again __trap create_file replace_file"
+__sc_close __send_all __web_pool_more __web_serve_many __zip_abandon http_gone
+__fault __fs_clear __key_room __map_set __port_close __no_memory __par_stop __pass_on __pg_again __trap create_file replace_file"
 
 test "what reaches out of a program says so" {
 	outward := words(OUTWARD)
@@ -154,7 +154,7 @@ test "what reaches out of a program says so" {
 		if !ends_with(f, ".lych") || starts_with(f, "os_") || starts_with(f, "chip") { continue }
 		for body in split(read_file("std/${f}")?, "\nfn ")[1..] {
 			code := join(map(lines(split(body, "\n}\n")[0]), l => split(l, "// ")[0]), "\n")
-			if !any(outward, o => contains(code, "${o}(")) || contains(code, "__outside()") { continue }
+			if !any(outward, o => contains(code[find(code, "(")..], "${o}(")) || contains(code, "__outside()") { continue }
 			name := split(split(body, "(")[0], "[")[0]
 			append(seen, name)
 			if !contains(words(ASKED), name) { append(fresh, "std/${f}: ${name}") }

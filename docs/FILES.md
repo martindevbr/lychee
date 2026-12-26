@@ -191,7 +191,7 @@ One line per file, from the first comment of each. [ARCHITECTURE.md](ARCHITECTUR
 | load/pkg_hash | 30 | The SHA-256 of the files of a package, which lychee.lock pins |
 | load/std_files | 360 | The standard library inside the compiler: each file of std/ as it is when the compiler is built |
 | load/std_names | 20 | The names of the standard files: those that every program starts with, and the modules |
-| load/target | 330 | What the compiler knows about each system it builds for, besides the code generator itself. docs/BACKEND.md, "Adding a target", says what a new one must supply |
+| load/target | 340 | What the compiler knows about each system it builds for, besides the code generator itself. docs/BACKEND.md, "Adding a target", says what a new one must supply |
 | lower/borrow | 440 | Which references need no count of their own |
 | lower/call | 400 | Lowers calls and intrinsics |
 | lower/cycles | 560 | Which types of a program can form cycles of references, so that only these pay for finding them |
@@ -364,8 +364,8 @@ One line per file, from the first comment of each. [ARCHITECTURE.md](ARCHITECTUR
 | app | 100 | One project that is a server, a page and an app for phones |
 | app_accounts | 250 | Part of std/app: accounts with a name and a password, and the sessions of the devices |
 | app_files | 130 | Part of std/app: the page around a program, its look, and what makes it start without a network |
-| app_later | 220 | Part of std/app: changes that wait for a connection. app_later writes a change on the device and sends it when it can |
-| app_page | 580 | Part of std/app: the side of the page |
+| app_later | 230 | Part of std/app: changes that wait for a connection. app_later writes a change on the device and sends it when it can |
+| app_page | 590 | Part of std/app: the side of the page |
 | app_serve | 550 | Part of std/app: the side of the server: accounts, the files of the page, and the functions for it |
 | app_view | 100 | Part of std/app: what the user sees around the page of a program: the form for signing in, the head, and the words at the bottom |
 | app_wires | 20 | Part of std/app: the way to std/app.js, which the loader of a page with std/app has |
