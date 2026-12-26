@@ -74,6 +74,7 @@ fn __db_dec_row(db Db, id int, s str) map[str]str {
 // The row with this id from the n encoded bytes at b.
 fn __db_dec_row_at(db Db, id, b, n int) map[str]str {
 	row := {}
+	if __db_row_like(db, row, id, b, n) { return row }
 	row["id"] = str(id)
 	at := 0
 	i := 0
@@ -91,7 +92,54 @@ fn __db_dec_row_at(db Db, id, b, n int) map[str]str {
 		row[k] = __db_str(b + at, r >> 32)
 		at += r >> 32
 	}
+	__db_learn(db, row)
 	return row
+}
+
+// Rows of a table mostly have the same fields in the same order. The map of such a row is the one
+// of the row before with other values: nothing is hashed. db.like is that map, without values and
+// never given away. Fills the new map `row` and returns true when the row at b has just its keys.
+fn __db_row_like(db Db, row map[str]str, id, b, n int) bool {
+	like := __addr(db.like)
+	count := __ld(like)
+	if count == 0 { return false }
+	keys := __ld(like + 8)
+	at := 0
+	i := 1
+	while at < n {
+		r := __db_uvar(db, b, at, n)
+		at = r & 4294967295
+		if i >= count || !__db_named(b + at, r >> 32, __as_str(__ld(keys + i * 8))) { return false }
+		r = __db_uvar(db, b, at + (r >> 32), n)
+		at = (r & 4294967295) + (r >> 32)
+		i += 1
+	}
+	if i != count { return false }
+	vals := __map_like(__addr(row), like)
+	s := str(id)
+	__inc(__addr(s))
+	__st(vals, __addr(s))
+	at = 0
+	i = 1
+	while at < n {
+		r := __db_uvar(db, b, at, n)
+		r = __db_uvar(db, b, (r & 4294967295) + (r >> 32), n)
+		at = r & 4294967295
+		t := __text(r >> 32)
+		__move(t + 24, b + at, r >> 32)
+		__st(vals + i * 8, t)
+		at += r >> 32
+		i += 1
+	}
+	return true
+}
+
+// Rows that differ all the time would cost more this way: after 8 that did, only one in 64 is learned from.
+fn __db_learn(db Db, row map[str]str) {
+	db.unlike += 1
+	if len(row) > 8 || (db.unlike > 8 && db.unlike & 63 != 0) { return }
+	db.like = {}
+	for k, _ in row { db.like[k] = "" }
 }
 
 // Where one field's value lies in the n encoded bytes of a row at b, as

@@ -202,6 +202,9 @@ struct Db {
 	// The names of the fields of the row that was read last. Most rows of a table have the same ones,
 	// and share these texts.
 	names []str
+	// The map of a row with these fields and no values, and how many rows had others (__db_row_like).
+	like map[str]str
+	unlike int
 	// How many frames it may have.
 	most int
 }
@@ -262,7 +265,7 @@ fn db_open(path str) !Db {
 		__os_close(fd)
 		fail "db: cannot open ${path}-wal: ${why}"
 	}
-	db := Db{path: path, fd: fd, wal: wal, nodes: [], dirty: [], snap: [0, 0, 0, 0], fblocks: [], fpage: [], fslot: [], fref: [], idx: {}, pend: [], seqs: {}, over: {}, room: max(__os_memory() / 98304, __DB_DIRTY), slots: [], sums: [], marks: [], names: [], slot: make([]byte, 4104), page: make([]byte, 4096), open: true, most: __DB_FRAMES, drops: __db_drops}
+	db := Db{path: path, fd: fd, wal: wal, nodes: [], dirty: [], snap: [0, 0, 0, 0], fblocks: [], fpage: [], fslot: [], fref: [], idx: {}, pend: [], seqs: {}, over: {}, like: {}, room: max(__os_memory() / 98304, __DB_DIRTY), slots: [], sums: [], marks: [], names: [], slot: make([]byte, 4104), page: make([]byte, 4096), open: true, most: __DB_FRAMES, drops: __db_drops}
 	__db_share_new(db)
 	__db_known(db)
 	__db_take(db)
