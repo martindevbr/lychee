@@ -88,6 +88,8 @@ test "speeds, addresses and memory" {
 	assert r.diags[0].fix == "that is the address with the bit for reading and writing behind it: write 0x68"
 	assert contains(main_of("x := make([]int, 100000); println(len(x))")?, "this list takes 800000 bytes")
 	assert main_of("x := make([]byte, 100000); println(len(x))")? == ""
+	// To see what happens then.
+	assert main_of("attempt(() => { println(len(make([]int, 100000))) }) catch e { println(e) }")? == ""
 }
 
 test "the board" {

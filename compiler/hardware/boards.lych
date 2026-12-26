@@ -1,4 +1,11 @@
-// What a chip and the boards with it have: which pins there are and what holds them.
+// What a chip and the boards with it have: which pins there are and what holds them. Read on 25 December 2026:
+//   pins, flash memory, USB    docs.espressif.com/projects/esp-idf/en/stable/{esp32s3,esp32c3}/api-reference/peripherals/gpio.html
+//   read at reset, serial port docs.espressif.com/projects/esp-hardware-design-guidelines/en/latest/{esp32s3,esp32c3}/schematic-checklist.html
+//   esp32-s3-devkitc-1-*       docs.espressif.com/projects/esp-dev-kits/en/latest/esp32s3/esp32-s3-devkitc-1/user_guide_v1.0.html and _v1.1
+//   esp32-c3-devkitm-1         docs.espressif.com/projects/esp-dev-kits/en/latest/esp32c3/esp32-c3-devkitm-1/user_guide.html
+//   cardputer, cardputer-adv   docs.m5stack.com/en/core/Cardputer and Cardputer-Adv
+//   xiao-esp32s3, -sense       wiki.seeedstudio.com/xiao_esp32s3_getting_started/
+//   xiao-esp32c3               wiki.seeedstudio.com/XIAO_ESP32C3_Getting_Started/
 
 // Pins that something has, and what.
 struct Taken { pins []int  by str }
@@ -41,27 +48,24 @@ fn chip_of(name str, ram int) Chip {
 	return Chip{name: "ESP32-S3", pins: 49, flash: span(22, 32), usb: [19, 20], serial: [43, 44], reset: [0, 3, 45, 46], ram: ram}
 }
 
-const NAMES = ["cardputer", "cardputer-adv", "esp32-c3-devkitm-1", "esp32-c3-supermini", "esp32-s3-devkitc-1-n8", "esp32-s3-devkitc-1-n8r8", "esp32-s3-devkitc-1-n16r8", "xiao-esp32c3", "xiao-esp32s3", "xiao-esp32s3-sense"]
+const NAMES = ["cardputer", "cardputer-adv", "esp32-c3-devkitm-1", "esp32-s3-devkitc-1-n8", "esp32-s3-devkitc-1-n8r2", "esp32-s3-devkitc-1-n8r8", "esp32-s3-devkitc-1-n16r8", "esp32-s3-devkitc-1-n32r16v", "xiao-esp32c3", "xiao-esp32s3", "xiao-esp32s3-sense"]
 
 fn board_of(name str) ?Board {
 	if name == "cardputer" || name == "cardputer-adv" {
 		keys := Taken{pins: [8, 9, 11], by: "the keyboard"}
 		if name == "cardputer" { keys = Taken{pins: [3, 4, 5, 6, 7, 8, 9, 11, 13, 15], by: "the keyboard"} }
-		return Board{chip: "esp32s3", out: [], taken: [keys, Taken{pins: span(33, 38), by: "the screen"}]}
+		return Board{chip: "esp32s3", out: [], taken: [keys, Taken{pins: span(33, 38), by: "the screen"}, Taken{pins: [12, 14, 39, 40], by: "the memory card"}, Taken{pins: [41, 42, 43, 46], by: "the sound"}, Taken{pins: [44], by: "the infrared light"}, Taken{pins: [10], by: "the battery"}]}
 	}
-	if name == "esp32-c3-devkitm-1" { return Board{chip: "esp32c3", out: both(span(0, 10), span(18, 21)), taken: [Taken{pins: [8], by: "the coloured light"}, Taken{pins: [9], by: "the BOOT button"}]} }
-	if name == "esp32-c3-supermini" { return Board{chip: "esp32c3", out: both(span(0, 10), span(18, 21)), taken: [Taken{pins: [8], by: "the light"}, Taken{pins: [9], by: "the BOOT button"}]} }
-	if starts_with(name, "esp32-s3-devkitc-1-n") {
-		b := Board{chip: "esp32s3", out: both(span(0, 21), span(35, 48)), taken: [Taken{pins: [0], by: "the BOOT button"}, Taken{pins: [38, 48], by: "the coloured light"}]}
-		if name == "esp32-s3-devkitc-1-n8" { return b }
-		if name == "esp32-s3-devkitc-1-n8r8" || name == "esp32-s3-devkitc-1-n16r8" {
-			append(b.taken, Taken{pins: span(35, 37), by: MEMORY})
-			return b
-		}
+	if name == "esp32-c3-devkitm-1" { return Board{chip: "esp32c3", out: both(span(0, 10), span(18, 21)), taken: [Taken{pins: [8], by: "the coloured light"}]} }
+	if starts_with(name, "esp32-s3-devkitc-1-") && contains(NAMES, name) {
+		// The light is at 48 on version 1.0 and at 38 on version 1.1.
+		b := Board{chip: "esp32s3", out: both(span(0, 21), span(35, 48)), taken: [Taken{pins: [38, 48], by: "the coloured light"}]}
+		if !ends_with(name, "-n8") && !ends_with(name, "-n8r2") { append(b.taken, Taken{pins: span(35, 37), by: MEMORY}) }
+		return b
 	}
-	if name == "xiao-esp32c3" { return Board{chip: "esp32c3", out: both(span(2, 10), span(18, 21)), taken: []} }
-	if name == "xiao-esp32s3" { return Board{chip: "esp32s3", out: both(span(1, 9), [19, 20, 21, 43, 44]), taken: [Taken{pins: [21], by: "the light"}]} }
-	if name == "xiao-esp32s3-sense" { return Board{chip: "esp32s3", out: both(span(1, 21), both(span(38, 44), [47, 48])), taken: [Taken{pins: both(span(10, 18), [38, 39, 40, 47, 48]), by: "the camera"}, Taken{pins: [41, 42], by: "the microphone"}, Taken{pins: [21], by: "the light"}]} }
+	if name == "xiao-esp32c3" { return Board{chip: "esp32c3", out: both(span(2, 10), [20, 21]), taken: []} }
+	if name == "xiao-esp32s3" { return Board{chip: "esp32s3", out: both(span(1, 9), both([21], span(39, 44))), taken: [Taken{pins: [21], by: "the light"}]} }
+	if name == "xiao-esp32s3-sense" { return Board{chip: "esp32s3", out: both(span(1, 18), both([21], both(span(38, 44), [47, 48]))), taken: [Taken{pins: both(span(10, 18), [38, 39, 40, 47, 48]), by: "the camera"}, Taken{pins: [41, 42], by: "the microphone"}, Taken{pins: [21], by: "the light and the memory card"}]} }
 	return none
 }
 

@@ -6,11 +6,19 @@ import "std/net"
 
 const TYPES = [["html", "text/html; charset=utf-8"], ["css", "text/css; charset=utf-8"], ["js", "text/javascript; charset=utf-8"], ["wasm", "application/wasm"], ["svg", "image/svg+xml"], ["png", "image/png"], ["jpg", "image/jpeg"], ["jpeg", "image/jpeg"], ["gif", "image/gif"], ["webp", "image/webp"], ["ico", "image/x-icon"], ["woff2", "font/woff2"], ["json", "application/json"], ["txt", "text/plain; charset=utf-8"]]
 
-// A name in the address of this machine: a page from elsewhere that has another name lead here gets nothing.
-fn here(h Head) bool {
-	if env("LYCHEE_HOST") != "127.0.0.1" { return true }
-	name := split(lower(field(h, "host")), ":")[0]
-	return name == "localhost" || name == "127.0.0.1" || ends_with(name, ".localhost")
+// Whether the request is for this machine by a name that nobody else can give out: a page from elsewhere whose name
+// leads here would read everything as its own. When the ports are open for other devices (LYCHEE_HOST), these are also
+// any address of numbers, a name without a dot and those of the local network.
+fn here(h Head) bool { return is_here(field(h, "host"), env("LYCHEE_HOST") != "127.0.0.1") }
+
+fn is_here(host str, open bool) bool {
+	if starts_with(host, "[") { return open || starts_with(host, "[::1]") }
+	name := lower(split(host, ":")[0])
+	if name == "localhost" || name == "127.0.0.1" || ends_with(name, ".localhost") { return true }
+	if !open || name == "" { return false }
+	parts := split(name, ".")
+	if len(parts) == 1 || ends_with(name, ".local") { return true }
+	return len(parts) == 4 && all(parts, n => (parse_int(n) or -1) >= 0)
 }
 
 fn file_of(c NetConn, h Head, method str, path str, pages str, port int, asks chan Ask) ! {
@@ -18,14 +26,15 @@ fn file_of(c NetConn, h Head, method str, path str, pages str, port int, asks ch
 	ready := make(chan int)
 	send(asks, Where(port, ready))
 	recv(ready)?
-	if (method != "GET" && method != "HEAD") || !here(h) {
+	if method != "GET" && method != "HEAD" {
 		answer(c, "404 Not Found", "text/plain", "there is no server behind this page: lychee dev serves its files only\n")?
 		return
 	}
 	at := trim_start_slash(url_decode(path))
 	if at == "" || ends_with(at, "/") { at = "${at}index.html" }
 	kind := filter(TYPES, t => ends_with(at, ".${t[0]}"))
-	safe := all(split(at, "/"), part => part != "" && part[0] != '.' && !contains(part, "\\") && !contains(part, ":"))
+	// A 0 in the middle would end the name for the system, after the kind was looked at.
+	safe := !unprintable(at) && all(split(at, "/"), part => part != "" && part[0] != '.' && !contains(part, "\\") && !contains(part, ":"))
 	found := false
 	text := ""
 	if safe && len(kind) > 0 {
@@ -50,6 +59,13 @@ fn file_of(c NetConn, h Head, method str, path str, pages str, port int, asks ch
 		text = "${text}${script(recv(version)?)}"
 	}
 	answer(c, "200 OK", kind[0][1], text)?
+}
+
+fn unprintable(s str) bool {
+	for c in s {
+		if c < 32 { return true }
+	}
+	return false
 }
 
 fn read(path str) ?str {
