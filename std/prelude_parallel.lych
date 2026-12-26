@@ -71,9 +71,9 @@ fn __par_blocks(n int) int {
 	return (n - 1) / __par_size(n) + 1
 }
 
-// The place i * w + j of a list in which each turn i has w places of its own.
+// The place i * w + j of a list in which each turn i has w places of its own. The compiler writes this and the check
+// 0 <= j < w where it is used (LI_PLACE).
 fn __par_place(i int, w int, j int) int {
-	if j < 0 || j >= w { __trap("index ${j} is outside of the ${w} places that a turn of `parallel for` has for itself", "") }
 	return i * w + j
 }
 
@@ -152,13 +152,18 @@ fn __par_last(ended []int) int {
 	return len(ended) - 1
 }
 
+// What the code of a loop calls: min and max may be the program's own there.
 fn __par_least(a int, b int) int {
 	return min(a, b)
 }
 
+fn __par_larger(a int, b int) int {
+	return max(a, b)
+}
+
 // __par_run for a loop that turns can end.
-fn __par_search(n int, f int, words int, code int, worker int, each int, alone int) ! {
-	__par_run(n, f, words, code, worker, each, alone) catch e {
+fn __par_search(n int, f int, words int, code int, worker int, each int, alone int, own int) ! {
+	__par_run(n, f, words, code, worker, each, alone, own) catch e {
 		if e != __par_left() { fail e }
 	}
 }
@@ -169,8 +174,25 @@ fn __par_alone(n int, f int, each int) ! {
 
 // Runs the n turns of a loop. f is the body, an object of `words` words; code and worker are the
 // addresses of the helpers' copies of the body and of __par_worker, 0 where there are none; with `each` the body wants
-// every block by itself; with `alone` the turns may not run at the same time.
-fn __par_run(n int, f int, words int, code int, worker int, each int, alone int) ! {
+// every block by itself; with `alone` the turns may not run at the same time. `own` are the words of f, as bits, with lists that
+// the loop itself made: the frame around it has one reference to each.
+fn __par_run(n int, f int, words int, code int, worker int, each int, alone int, own int) ! {
+	if own == 0 || !__has_tries() || __grec == 0 {
+		__par_do(n, f, words, code, worker, each, alone)?
+		return
+	}
+	first := __lit_count()
+	for k in 1..words {
+		if (own >> k) & 1 != 0 { __lit_hold(__ld(f + k * 8)) }
+	}
+	__par_do(n, f, words, code, worker, each, alone) catch e {
+		__lit_drop(first)
+		fail e
+	}
+	__lit_drop(first)
+}
+
+fn __par_do(n int, f int, words int, code int, worker int, each int, alone int) ! {
 	if n <= 0 { return }
 	size := __par_size(n)
 	blocks := (n - 1) / size + 1
@@ -236,7 +258,11 @@ fn __par_run(n int, f int, words int, code int, worker int, each int, alone int)
 	__sfree(twin - 8)
 	__sfree(l)
 	if failed != 0 {
-		if __ld(failed + 8) != 0 { __par_stop(failed) }
+		if __ld(failed + 8) != 0 {
+			// Nothing comes back from there to let go of it.
+			__dec(__addr(gone))
+			__par_stop(failed)
+		}
 		fail __par_noted_text(failed)
 	}
 	if __par_done > 0 { __par_learn(code, __par_measured(busy, n)) }
@@ -445,7 +471,7 @@ fn __par_call(want int) {
 		gone = next
 	}
 	for i in 0..new {
-		if !__par_start(pool) {
+		if __par_start(pool) == 0 {
 			// The system has no more threads: the loop goes on with those there are.
 			__xadd(pool + 24, i - new)
 			break
@@ -460,7 +486,8 @@ fn __par_more(want int, unused int) int {
 	return 0
 }
 
-fn __par_start(pool int) bool {
+// Its record, or 0 when there is no room for a thread.
+fn __par_start(pool int) int {
 	__threads = 1
 	t := __salloc(112)
 	// A function value is an object whose first word is the code.
@@ -471,10 +498,10 @@ fn __par_start(pool int) bool {
 	__st(t + 48, __tty)
 	__st(t + 56, __sp0)
 	__st(t + 64, __proc)
-	if __os_thread(t) { return true }
+	if __os_thread(t) { return t }
 	__sfree(__ld(t + 24))
 	__sfree(t)
-	return false
+	return 0
 }
 
 // The thread that has loop l waits for the helpers in it.

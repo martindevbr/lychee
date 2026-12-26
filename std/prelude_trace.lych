@@ -5,7 +5,8 @@
 // an overflow, a missing map key, an assert, a stack overflow), its report comes back
 // instead and the program goes on: __trap and __fault jump back with __unwind, which
 // restores the stack pointer and the registers that __guard saved. The objects that the
-// abandoned frames held are not freed. http_serve runs each request this way.
+// abandoned frames held are not freed, but for the function literals that they had given to a call, with what these had
+// captured. http_serve runs each request this way.
 
 global __grec int
 global __gerr ?str
@@ -29,6 +30,7 @@ fn __unwind(rec int) { }
 fn __try[T](f fn(T) int, a T) str {
 	rec := __raw(24)
 	prev := __grec
+	held := __lit_count()
 	__gtry += 1
 	__st(rec + 16, __gtry)
 	// Until __guard has saved the registers, rec leads nowhere. The stack that it takes for that is touched
@@ -43,6 +45,7 @@ fn __try[T](f fn(T) int, a T) str {
 	__rawfree(rec)
 	if !failed { return "" }
 	__free_ended()
+	__lit_forget(held)
 	if __gso != 0 {
 		if !__os_restack() { __pass_on() }
 		__gso = 0
@@ -58,6 +61,66 @@ fn __pass_on() {
 	if __grec != 0 { __unwind(__grec) }
 	__eprint(__gerr or "")
 	__os_exit(2)
+}
+
+// ---- function literals under a recover point ----
+// `map(xs, x => ...)`: the function that writes the literal has the one reference to it that nobody else counts, from before the
+// call to after it. The compiler puts __lit_hold and __lit_drop right around the call (lower/call.lych), so what stands here
+// when __try finds an error belongs to frames that are gone. Nothing else is written down: whoever kept the literal has a
+// reference of its own.
+
+// 0, or the table: +0 how many objects are in it, +8 the room for them, +16 the objects.
+global __lit_at int
+
+// Writes down that this frame holds the object f. The place, or -1 where nothing catches errors.
+fn __lit_hold(f int) int {
+	if __grec == 0 { return -1 }
+	return __lit_note(f)
+}
+
+fn __lit_note(f int) int {
+	at := __lit_at
+	n := 0
+	room := 0
+	if at != 0 {
+		n = __ld(at)
+		room = __ld(at + 8)
+	}
+	if n == room {
+		// A copy, so that an error on the way leaves the table as it was.
+		new := __cyc_quiet(2 * n * 8 + 144)
+		if n > 0 { __copy(new, at, 16 + n * 8) }
+		__st(new + 8, 2 * n + 16)
+		__lit_at = new
+		if at != 0 { __rawfree(at) }
+		at = new
+	}
+	__st(at + 16 + n * 8, f)
+	__st(at, n + 1)
+	return n
+}
+
+fn __lit_drop(n int) {
+	if n >= 0 { __st(__lit_at, n) }
+}
+
+fn __lit_count() int {
+	if __lit_at == 0 { return 0 }
+	return __ld(__lit_at)
+}
+
+// Lets go of all from place n on, the last one first. Each is taken out before, so that no error on the way finds it again.
+fn __lit_forget(n int) {
+	while __lit_count() > n {
+		k := __ld(__lit_at) - 1
+		__st(__lit_at, k)
+		__dec(__ld(__lit_at + 16 + k * 8))
+	}
+}
+
+// Whether the program has recover points. The compiler puts the answer here.
+fn __has_tries() bool {
+	return true
 }
 
 struct __Attempt[T] {

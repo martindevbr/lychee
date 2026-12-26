@@ -69,9 +69,9 @@ fn trace_name(out str) str { return "${loader_name(out)[..len(loader_name(out)) 
 
 const TRACES = "  // ---- stack traces ----\n"
 
-// Writes the program of a page: the module without the sections that only traces need, its loader, and the file
-// that has the rest. Returns the bytes that a visitor loads.
-fn write_page(bytes []byte, out str) !int {
+// The program of a page as files with their contents: the module without the sections that only traces need, its
+// loader, and the file that has the rest.
+fn page_files(bytes []byte, out str) [][]str {
 	lean := bytes[..8]
 	rest := bytes[..8]
 	at := 8
@@ -93,10 +93,16 @@ fn write_page(bytes []byte, out str) !int {
 	whole := load.wasm_loader()
 	traces := split(split(whole, TRACES)[1], "  // ---- a program ----\n")[0]
 	js := _bare(replace(load.wasm_page_loader(), PAGE_GOES, "${page_text(bytes)}${PAGE_GOES}"))
-	for f in [[out, str(lean)], [loader_name(out), js], [trace_name(out), "${_bare(traces)}${_bare(load.wasm_page_trace())}const sections = \"${base64_encode(rest)}\";\n"]] {
+	return [[out, str(lean)], [loader_name(out), js], [trace_name(out), "${_bare(traces)}${_bare(load.wasm_page_trace())}const sections = \"${base64_encode(rest)}\";\n"]]
+}
+
+// Writes the program of a page. Returns the bytes that a visitor loads.
+fn write_page(bytes []byte, out str) !int {
+	files := page_files(bytes, out)
+	for f in files {
 		write_file(f[0], f[1]) catch e { fail "cannot write ${f[0]}: ${last_error()}" }
 	}
-	return len(lean) + len(js)
+	return len(files[0][1]) + len(files[1][1])
 }
 
 // Runs a module with node, from a temporary file, and returns its exit code. The stack is the

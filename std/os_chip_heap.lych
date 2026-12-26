@@ -83,14 +83,6 @@ fn __heap_piece(n int) int {
 	return __heap_piece_at(p, bytes)
 }
 
-// The one that __thr_new has taken.
-fn __heap_first_piece() int {
-	r := __ld(__me + 80)
-	p := __reg_get(r + 40)
-	__reg_set(r + 40, 0)
-	return __heap_piece_at(p, 4096)
-}
-
 fn __heap_piece_at(p int, bytes int) int {
 	__reg_set(p, __thr_pieces)
 	__reg_set(p + 4, bytes)
@@ -119,7 +111,8 @@ fn __heap_more(size int) bool {
 	want := (max(size + 48, min(__heap_span(), 65536)) + 4095) & -4096
 	if __thr_low == 0 {
 		if __heap_main(want) { return true }
-		want = (size + 48 + 4095) & -4096
+		// The end of the stretch may be free already.
+		want = (size + 48 - ((__hend - __hp) & 4294967295) + 4095) & -4096
 		if __heap_main(want) { return true }
 		__thr_spare()
 		return __heap_main(want)
@@ -324,7 +317,7 @@ fn __heap_take(c int) int {
 		if b != 0 { return b }
 		if round == 0 { __heap_join() }
 	}
-	if __has_threads() && __heap_more(size) { return __heap_take(c) }
+	if (__has_threads() && __heap_more(size)) || (__has_helper() && __par_short()) { return __heap_take(c) }
 	// A list that grows takes what there is.
 	if __heap_least != 0 && c > __heap_least { return __heap_take(c - 1) }
 	__heap_least = 0 // attempt may catch it: the next request gets the size that it asks for
@@ -364,7 +357,7 @@ const __HEAP_STACK = 512
 // which waits when there is less (__free_held).
 const __FREE_STACK = 896
 const __HELD_STACK = 704
-// From __onto (std/prelude_lists.lych) down to __chip_free. __onto asks for both together first (__os_stack): stopped
+// From __onto (std/prelude_longer.lych) down to __chip_free. __onto asks for both together first (__os_stack): stopped
 // where it gives up the old text, it would leave a freed one to the variable.
 const __ONTO_DEPTH = 192
 
@@ -383,6 +376,7 @@ fn __stack_whole(pc int) bool {
 
 // Nothing is left half done: after `attempt` searches for rings go on.
 fn __stack_full() {
+	if __has_helper() { __par_lend() }
 	if __grec != 0 {
 		__heap_least = 0 // a list may be about to grow, see __heap_grow
 		__gerr = "trap: stack overflow"
@@ -409,7 +403,7 @@ fn __heap_block(n int) int {
 
 fn __chip_alloc_as(n int, tid int) int {
 	b := __heap_block(__cyc_fresh(n))
-	__st(b, 1 | (tid << 32) | (__ldb(b + 7) << 56))
+	__st(b, (1 + __stamp()) | (tid << 32) | (__ldb(b + 7) << 56))
 	__live += 1
 	return (b + 8) & 4294967295
 }

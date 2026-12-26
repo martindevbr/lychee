@@ -339,3 +339,166 @@ test "everything at once, with many seeds" {
 		if got != "180 edges, ticks true\ncode 0" { fail "seed ${seed}: ${got}" }
 	}
 }
+
+test "parallel for on both processors" {
+	says("struct Hit { at int  names []str }
+
+fn slow(i int) int {
+	x := i
+	for k in 0..20 { x = (x * 1103515 + k) % 1000003 }
+	return x
+}
+
+fn work(n int) int {
+	t := 0
+	parallel for i in 0..n { t += slow(i) }
+	return t
+}
+
+fn find(xs []str, at int) !Hit {
+	parallel for i, x in xs {
+		if slow(i) < 0 { fail \"never\" }
+		if i == at { return Hit{at: i, names: [x, \"n\${i}\"]} }
+		if i == at + 9 { fail \"later\" }
+	}
+	fail \"none of \${len(xs)}\"
+}
+
+fn wrong(n int, at int) int {
+	xs := [1, 2, 3]
+	t := 0
+	parallel for i in 0..n { if i >= at { t += xs[slow(i) + 3] } else { t += slow(i) } }
+	return t
+}
+
+struct Job { n int  c chan int }
+
+fn job(j Job) { send(j.c, work(j.n)) }
+
+fn main() ! {
+	want := 0
+	for i in 0..700 { want += slow(i) }
+	xs := map(make([]int, 400, 7), x => \"x\${x}\")
+	find(xs, 1)?
+	before := live_objects()
+	for k in 0..6 {
+		out := make([]str, 400)
+		parallel for i in 0..400 { out[i] = \"\${slow(i)}\" }
+		for i, s in out { assert s == str(slow(i)) }
+		h := find(xs, k * 60)?
+		assert h.at == k * 60 && h.names == [\"x7\", \"n\${k * 60}\"]
+		assert error_of(find(xs, 1000)) == \"none of 400\"
+	}
+	println(\"left \${live_objects() - before}\")
+	for k in [0, 5, 399] { println(error_of(attempt(() => wrong(400, k))) or \"none\") }
+	c := make(chan int, 3)
+	for _ in 0..3 { spawn(job, Job{n: 700, c: c}) }
+	assert work(700) == want
+	for _ in 0..3 { assert recv(c)? == want }
+	// No room for a helper: the loop goes on alone.
+	hold := []
+	while true { append(hold, attempt(() => make([]int, 500)) catch e { break }) }
+	for _ in 0..4 { pop(hold) }
+	assert work(700) == want
+	println(\"end \${len(hold) > 50}\")
+}
+", "left 0\ntrap: index out of bounds at test.lych:27\ntrap: index out of bounds at test.lych:27\ntrap: index out of bounds at test.lych:27\nend true\ncode 0")?
+	says("import \"std/chip\"
+
+fn slow(i int) int {
+	x := i
+	for k in 0..300 { x = (x * 1103515 + k) % 1000003 }
+	return x
+}
+
+fn main() {
+	a := time_us()
+	s := 0
+	for i in 0..200 { s += slow(i) }
+	b := time_us()
+	p := 0
+	parallel for i in 0..200 { p += slow(i) }
+	c := time_us()
+	println(\"\${s == p} \${(c - b) * 10 < (b - a) * 7}\")
+	// Too little work for a helper, which takes 58 us to come and go.
+	t := 0
+	for k in 0..100 { parallel for i in 0..5 { t += i } }
+	println(\"\${t} \${time_us() - c < 3000}\")
+}
+", "true true\n1000 true\ncode 0")?
+}
+
+test "parallel for in a full heap, and handlers wait for the helper" {
+	says_in("import \"std/chip\"
+
+struct State { xs []str  n int  during int }
+
+fn slow(i int) int {
+	x := i
+	for k in 0..60 { x = (x * 1103515 + k) % 1000003 }
+	return x
+}
+
+fn sum_of(n int) int {
+	t := 0
+	parallel for i in 0..n { t += slow(i) }
+	return t
+}
+
+fn use(s State, i int) int {
+	t := 0
+	for k in 0..100 { t += len(s.xs[(i + k) % len(s.xs)]) }
+	if i % 8 == 0 { sleep(1) }
+	return t
+}
+
+fn main() {
+	hold := make([][]byte, 0)
+	while true { append(hold, attempt(() => make([]byte, 4000)) catch e { break }) }
+	while len(hold) > 0 { pop(hold) }
+	println(sum_of(300))
+	s := State{xs: map(make([]int, 50, 7), x => \"a\${x}\")}
+	every(1, () => {
+		s.n += 1
+		s.xs = map(make([]int, 50, s.n), x => \"b\${x % 10}\")
+	})
+	bad := 0
+	for _ in 0..5 {
+		t := 0
+		parallel for i in 0..64 { t += use(s, i) }
+		if t != 64 * 200 { bad += 1 }
+	}
+	println(\"\${bad} \${s.n > 0}\")
+}
+", "145653789\n0 true\ncode 0", 12)?
+}
+
+test "a thread moves a pin while the others are changed" {
+	says_in("import \"std/chip\"
+
+struct Count { a int }
+
+fn work(c chan int) {
+	x := 0
+	for i in 0..60000 { x = (x * 31 + i) & 0xFFFF }
+	send(c, x)
+}
+
+fn move(c chan int) {
+	for i in 0..20000 { pin_set(1, i & 1 == 0) }
+	send(c, 0)
+}
+
+fn main() {
+	n := Count{}
+	pin_out(1)
+	on_pin(1, \"change\", () => { n.a += 1 })
+	c := make(chan int, 3)
+	ts := [spawn(move, c), spawn(work, c), spawn(work, c)]
+	sum := 0
+	for _ in ts { sum += recv(c) or 0 }
+	for t in ts { wait(t) }
+	println(sum, n.a + pins_lost() > 0)
+}
+", "10848 true\ncode 0", 30)?
+}

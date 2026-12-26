@@ -192,7 +192,8 @@ fn numbered(m map[str]int, less fn(str, str) bool) map[str]int {
 
 fn register(m Method, word str) int {
 	n := parse_int(word[1..]) or -1
-	if starts_with(word, "p") { n += m.registers - m.ins }
+	// The last registers are the parameters. A v that is one of them means that the method has too few.
+	if starts_with(word, "p") { n += m.registers - m.ins } else { assert n < m.registers - m.ins }
 	assert n >= 0 && n < m.registers
 	return n
 }
@@ -222,6 +223,10 @@ fn assemble(d Dex, m Method, line str) {
 		append(c, [0x1A | (register(m, w[1]) << 8), string_at(d, join(w[2..], " "))]...)
 	} else if op == "new-instance" {
 		append(c, [0x22 | (register(m, w[1]) << 8), type_at(d, w[2])]...)
+	} else if op == "const-class" || op == "check-cast" {
+		code := 0x1C
+		if op == "check-cast" { code = 0x1F }
+		append(c, [code | (register(m, w[1]) << 8), type_at(d, w[2])]...)
 	} else if op == "new-array" {
 		append(c, [0x23 | (register(m, w[1]) << 8) | (register(m, w[2]) << 12), type_at(d, w[3])]...)
 	} else if op == "iget-object" || op == "iput-object" {
@@ -232,6 +237,18 @@ fn assemble(d Dex, m Method, line str) {
 		append(c, [0x60 | (register(m, w[1]) << 8), field_at(d, w[2])]...)
 	} else if op == "if-lt" {
 		append(c, [0x34 | (register(m, w[1]) << 8) | (register(m, w[2]) << 12), jump(d, m, w[3], at)]...)
+	} else if op == "if-ge" {
+		append(c, [0x35 | (register(m, w[1]) << 8) | (register(m, w[2]) << 12), jump(d, m, w[3], at)]...)
+	} else if op == "aget-object" || op == "aput-object" {
+		code := 0x46
+		if op == "aput-object" { code = 0x4D }
+		append(c, [code | (register(m, w[1]) << 8), register(m, w[2]) | (register(m, w[3]) << 8)]...)
+	} else if op == "add-int/lit8" {
+		append(c, [0xD8 | (register(m, w[1]) << 8), register(m, w[2]) | ((parse_int(w[3]) or 0) << 8)]...)
+	} else if op == "array-length" || op == "long-to-int" {
+		code := 0x21
+		if op == "long-to-int" { code = 0x84 }
+		append(c, code | (register(m, w[1]) << 8) | (register(m, w[2]) << 12))
 	} else if op == "goto" {
 		append(c, [0x29, jump(d, m, w[1], at)]...)
 	} else if op == "if-eqz" {
@@ -254,7 +271,7 @@ fn assemble(d Dex, m Method, line str) {
 		while CALLS[kind] != op { kind += 1 }
 		append(c, [(0x6E + kind) | (regs[4] << 8) | (n << 12), method_at(d, w[len(w) - 1]), regs[0] | (regs[1] << 4) | (regs[2] << 8) | (regs[3] << 12)]...)
 	} else {
-		codes := {"move-result": 0x0A, "move-result-object": 0x0C, "move-exception": 0x0D, "return": 0x0F, "return-object": 0x11}
+		codes := {"move-result": 0x0A, "move-result-wide": 0x0B, "move-result-object": 0x0C, "move-exception": 0x0D, "return": 0x0F, "return-object": 0x11}
 		append(c, codes[op] | (register(m, w[1]) << 8))
 	}
 }

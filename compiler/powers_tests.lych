@@ -131,12 +131,13 @@ fn _run(dir str, src str, limits str, words []str) !RunResult {
 	path := "${dir}/main.lych"
 	write_file(path, src)?
 	mode := load.BUILD
-	if os_name() == "linux" { mode += load.LINUX }
+	if os_name() != "windows" { mode += load.LINUX }
 	if load.on_arm() { mode += load.ARM }
+	if load.on_mac() { mode += load.MAC }
 	code := commands.compile(path, commands.LycJob{mode: mode, kept: {}}) or fail "it does not compile"
 	exe := "${dir}/main.exe"
 	write_file(exe, str(code))?
-	if os_name() == "linux" { chmod(exe, 448)? }
+	if os_name() != "windows" { chmod(exe, 448)? }
 	line := [full_path(exe)?]
 	append(line, words...)
 	return run(line, RunOptions{dir: dir})?

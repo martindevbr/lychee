@@ -9,6 +9,7 @@ set -u
 # The archive for this processor, as install.sh chooses it.
 asset=lychee-linux-x86_64.tar.gz
 case "$(uname -m)" in aarch64 | arm64) asset=lychee-linux-arm64.tar.gz ;; esac
+[ "$(uname -s)" != Darwin ] || asset=lychee-macos-arm64.tar.gz
 root="$(cd "$(dirname "$0")/../.." && pwd)"
 exe="${1:-$root/target/release/lychee}"
 case "$exe" in
@@ -32,10 +33,15 @@ check() {
 	if [ "$1" = 0 ]; then echo "ok   $2"; else echo "FAIL $2"; failures=$((failures + 1)); fi
 }
 
-hash() { sha256sum "$1" | cut -d ' ' -f 1; }
+hash() {
+	if command -v sha256sum > /dev/null 2>&1; then sha256sum "$1"; else shasum -a 256 "$1"; fi | cut -d ' ' -f 1
+}
+
+sums=SHA256SUMS
+[ "$asset" = lychee-macos-arm64.tar.gz ] && sums=SHA256SUMS-macos-arm64
 
 sums() {
-	printf "%s  $asset\n0000000000000000000000000000000000000000000000000000000000000000  lychee-windows-x86_64.zip\n" "$1" > "$release/SHA256SUMS"
+	printf "%s  $asset\n0000000000000000000000000000000000000000000000000000000000000000  lychee-windows-x86_64.zip\n" "$1" > "$release/$sums"
 }
 
 # A release whose lychee is the given compiler with $2 appended, so that each release is a

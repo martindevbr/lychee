@@ -1,5 +1,6 @@
 // Which functions of C libraries a program may call on the system it is built for.
 
+import "../arm64"
 import "../check"
 import "../load"
 import "../lower"
@@ -11,11 +12,16 @@ import "../tree"
 fn extern_diags(cx lower.Cx, mode int) []syntax.Diag {
 	diags := []
 	prog := cx.prog
+	if mode & load.MAC != 0 { return _mac_diags(cx) }
 	linux := mode & load.LINUX != 0
 	for i, f in prog.funcs {
 		if !cx.live[i] || !f.is_ext || prog.trusted[f.file] { continue }
 		dll := ends_with(lower(f.dll), ".dll")
 		so := ends_with(f.dll, ".so") || contains(f.dll, ".so.")
+		if load.for_mac(f.dll) {
+			dll = true
+			so = true
+		}
 		if !linux && !so { continue }
 		msg := "extern function '${check.plain(f.name)}' of ${f.dll} cannot be used on "
 		fix := "name the library of each system: `extern \"x.dll|libx.so.1\" fn ...`, or put the call behind `if os_name() == \"linux\"`"
@@ -31,6 +37,28 @@ fn extern_diags(cx lower.Cx, mode int) []syntax.Diag {
 		append(diags, syntax.Diag{file: prog.files[f.file], line: tree.pos_line(f.pos), col: tree.pos_col(f.pos), code: "E051", msg: msg, fix: fix})
 		// Once is enough for what holds for all of them.
 		if mode & (load.RECORD + load.REPLAY) != 0 { break }
+	}
+	return diags
+}
+
+// The same for macOS, where dyld loads the libraries.
+fn _mac_diags(cx lower.Cx) []syntax.Diag {
+	diags := []
+	prog := cx.prog
+	for i, f in prog.funcs {
+		if !cx.live[i] || !f.is_ext || prog.trusted[f.file] { continue }
+		msg := "extern function '${check.plain(f.name)}' of ${f.dll} cannot be used on macOS"
+		fix := "name its library there too: `extern \"x.dll|libx.so.1|libx.dylib\" fn ...`, or put the call behind `if os_name() == \"windows\"`"
+		if load.for_mac(f.dll) {
+			if any(f.ptys, t => tree.tt_is_fn(prog.types, t) && arm64.ac_unclear(prog.types.params[t])) {
+				msg = "extern function '${check.plain(f.name)}' takes a function with an `int` beyond the eighth, and on macOS its size in C decides where the arguments lie"
+				fix = "let C call one with at most eight whole numbers, or give it the address of a structure"
+			} else if arm64.ac_unclear(f.ptys) {
+				msg = "extern function '${check.plain(f.name)}' has an `int` beyond the eighth, and on macOS its size in C decides where the arguments lie"
+				fix = "write `i32` for each parameter that is an int of C, and `ptr` for one of 64 bits (long, size_t, a pointer)"
+			} else { continue }
+		}
+		append(diags, syntax.Diag{file: prog.files[f.file], line: tree.pos_line(f.pos), col: tree.pos_col(f.pos), code: "E051", msg: msg, fix: fix})
 	}
 	return diags
 }

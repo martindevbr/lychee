@@ -146,6 +146,7 @@ fn _statement(c _Copies, s tree.TS, w int) tree.TS {
 			new := map(arms, a => tree.TArm{variant: a.variant, tag: a.tag, binds: a.binds, slots: a.slots, also: a.also, body: _body(c, a.body, w), pos: a.pos})
 			k = tree.TsMatch(_expression(c, x, w), new, has_else, _body(c, els, w), slot)
 		}
+		TsDefer(b, only_error) { k = tree.TsDefer(_body(c, b, w), only_error) }
 		TsBreak { }
 		TsContinue { }
 	}

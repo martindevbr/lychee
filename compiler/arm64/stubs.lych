@@ -15,7 +15,7 @@ const AN_STOP = 3
 fn is_stub(name str) bool {
 	at := find(name, "[")
 	if at >= 0 { name = name[..at] }
-	return contains(["__setgb", "__gsize", "__xchg", "__cas", "__xadd", "__pause", "__guard", "__unwind", "__sp", "__pc", "__code_start", "__trace_table", "__stop_word", "__sigreturn", "__clone", "__exit_thread", "__arm_copy", "__arm_fill", "__get_shared", "__set_shared"], name)
+	return contains(["__setgb", "__gsize", "__xchg", "__cas", "__xadd", "__pause", "__guard", "__unwind", "__sp", "__pc", "__code_start", "__trace_table", "__stop_word", "__sigreturn", "__clone", "__exit_thread", "__arm_copy", "__arm_fill", "__get_shared", "__set_shared", "__mac_globals"], name)
 }
 
 const DMB_ISH = 0xD5033BBF
@@ -151,6 +151,9 @@ fn an_stub(a native.Asm, name str, nglobals int) int {
 	}
 	if name == "__setgb" {
 		mov(a, AR_GLOBALS, 0)
+		an_ret(a)
+	} else if name == "__mac_globals" {
+		mov(a, 0, AR_GLOBALS)
 		an_ret(a)
 	} else if name == "__gsize" {
 		mov_i(a, 0, nglobals * 8)

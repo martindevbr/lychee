@@ -6,7 +6,7 @@ import "../tree"
 // ---- one function ----
 
 fn block_new(l Lower) int {
-	append(l.f.blocks, ir.Block{insts: [], depth: l.depth, cold: false})
+	append(l.f.blocks, ir.Block{insts: [], depth: l.depth, cold: l.chill})
 	return len(l.f.blocks) - 1
 }
 
@@ -219,6 +219,22 @@ fn eval_ref(l Lower, e tree.TE) int {
 		l.fresh = false
 		return ir.reg(s)
 	}
+	// The body of the loop holds it, as a caller holds what it passes.
+	if x := captured(l, e) {
+		l.fresh = false
+		return x
+	}
+	// So does whoever calls a function literal hold what it captured, and nothing changes that.
+	match e.k {
+		TeField(o, _, _) {
+			if l.env >= 0 && tree.local(o) == l.env {
+				v := lend(l, e)
+				l.fresh = false
+				return v
+			}
+		}
+		else { }
+	}
 	v := lw_expr(l, e)
 	l.fresh = l.cx.counts[e.ty] != PLAIN && !borrowed(e)
 	return v
@@ -265,14 +281,23 @@ fn main_failed(l Lower, err int, pos int) {
 	if l.cx.main_failed >= 0 { emit(l, ir.Inst{op: ir.IR_CALL, sub: l.at, d: -1, x: l.cx.main_failed, y: -1, args: [err]}) }
 }
 
-// Leaves the function with an error.
-fn leave_err(l Lower, err int) {
+// Leaves the function with an error that comes from `pos`.
+fn leave_err(l Lower, err int, pos int) {
+	if deferred(l, 0, true) {
+		defer_error(l, err, pos)
+		return
+	}
+	if l.main { main_failed(l, err, pos) }
 	release_range(l, 0, 0)
 	lw_ret(l, 0, false, err, true)
 }
 
 fn exit_loop(l Lower, is_break bool) {
 	lp := l.loops[len(l.loops) - 1]
+	if deferred(l, lp.defers_mark, false) {
+		if is_break { defer_jump(l, lp.brk, lp.break_mark, lp) } else { defer_jump(l, lp.cont, lp.cont_mark, lp) }
+		return
+	}
 	if is_break {
 		release_range(l, lp.break_mark, lp.temps_mark)
 		jmp(l, lp.brk)

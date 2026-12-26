@@ -1,0 +1,272 @@
+// Random functions with `defer` and `errdefer`, for fuzz_refs.lych. Each is written twice: as it is, and
+// with everything that is deferred written out at every way out of its block. Both must log the same.
+import "gen.lych"
+
+struct Late { text str  only_error bool }
+struct Scope { late []Late  loop bool }
+
+struct Two {
+	k int
+	scopes []Scope
+	// locals of type N, and those that a deferred block uses, which keep their value
+	ns []str
+	kept map[str]bool
+	fallible bool
+	// inside a deferred block: no way out leaves it
+	late bool
+	loops int
+	left int
+	// the functions before this one: those that can fail, and the others
+	may []str
+	sure []str
+}
+
+// The same statements as written and written out.
+struct Text {
+	a str
+	b str
+	// nothing can come behind them
+	ends bool
+}
+
+fn both(t Text, s str) {
+	t.a += s + "\n"
+	t.b += s + "\n"
+}
+
+// What runs on the way out through the blocks from number `from` on.
+fn leaving(g Two, from int, error bool) str {
+	out := ""
+	for i in 0..len(g.scopes) - from {
+		late := g.scopes[len(g.scopes) - 1 - i].late
+		for k in 0..len(late) {
+			d := late[len(late) - 1 - k]
+			if error || !d.only_error { out += "if yes() {\n${d.text}}\n" }
+		}
+	}
+	return out
+}
+
+fn loop_at(g Two) int {
+	at := len(g.scopes) - 1
+	while at > 0 && !g.scopes[at].loop { at -= 1 }
+	return at
+}
+
+fn use(g Two) str {
+	n := pick(g.ns)
+	if g.late { g.kept[n] = true }
+	return n
+}
+
+fn a_node(g Two) str {
+	n := use(g)
+	return pick([n, n, "h.top", "node(${random(30)})", "(h.last or ${n})", "two(${n}, h.top)[${random(2)}]"])
+}
+
+fn condition() str {
+	m := between(2, 6)
+	return "tick(h) % ${m} == ${random(m)}"
+}
+
+// A block in braces, whose own deferred statements run at its end.
+fn block(g Two, n int, loop bool) Text {
+	names := len(g.ns)
+	append(g.scopes, Scope{late: [], loop: loop})
+	t := Text{}
+	ends := false
+	for _ in 0..n {
+		if g.left <= 0 || ends { break }
+		g.left -= 1
+		ends = statement(g, t)
+	}
+	if !ends {
+		both(t, "say(h, \"${chr(between(97, 123))}\")")
+		t.b += leaving(g, len(g.scopes) - 1, false)
+	}
+	t.ends = ends
+	pop(g.scopes)
+	while len(g.ns) > names { pop(g.ns) }
+	return t
+}
+
+fn deferred(g Two, t Text) {
+	error := g.fallible && !g.late && chance(0.4)
+	was := [g.late, g.fallible]
+	scopes := g.scopes
+	loops := g.loops
+	left := g.left
+	g.late = true
+	g.fallible = false
+	g.scopes = []
+	g.loops = 0
+	g.left = min(left, pick([1, 6, 12]))
+	word := either(error, "errdefer", "defer")
+	body := ""
+	if chance(0.3) {
+		n := use(g)
+		body = pick(["say(h, ${n}.name)", "say(h, other(h) + ${n}.name)", "append(${n}.kids, node(3))"]) + "\n"
+		t.a += "${word} ${body}"
+	} else {
+		b := block(g, pick([1, 4, 8]), false)
+		t.a += "${word} {\n${b.a}}\n"
+		body = b.b
+	}
+	g.late = was[0]
+	g.fallible = was[1]
+	g.scopes = scopes
+	g.loops = loops
+	g.left = left - 1
+	append(g.scopes[len(g.scopes) - 1].late, Late{text: body, only_error: error})
+}
+
+fn local(g Two, t Text) {
+	g.k += 1
+	both(t, "v${g.k} := ${a_node(g)}\nsay(h, v${g.k}.name)")
+	append(g.ns, "v${g.k}")
+}
+
+// True when nothing can come behind it.
+fn statement(g Two, t Text) bool {
+	k := random(30)
+	// Several ways out of the same loop, and loops to have them.
+	if g.loops > 0 && chance(0.5) { k = pick([0, 29, 29]) } else if g.loops == 0 && chance(0.15) { k = 17 }
+	if k < 7 {
+		// What is held grows between two of them, and then something fails.
+		if chance(0.5) { local(g, t) }
+		deferred(g, t)
+		if chance(0.5) { return call(g, t) }
+	} else if k < 9 {
+		both(t, "say(h, ${use(g)}.name)")
+	} else if k < 11 {
+		n := use(g)
+		both(t, pick(["${n}.v += 1", "${n}.name += \"!\"", "h.top = ${n}", "h.last = ${n}", "append(${n}.kids, node(1))\nif len(${n}.kids) > 3 { ${n}.kids = [] }"]))
+	} else if k < 14 {
+		local(g, t)
+	} else if k < 16 {
+		n := pick(g.ns)
+		if n != "n" && !g.late && !has(g.kept, n) { both(t, "${n} = ${a_node(g)}") }
+	} else if k < 19 && g.loops < 2 {
+		g.k += 1
+		g.loops += 1
+		x := "x${g.k}"
+		walks := chance(0.4)
+		head := either(walks, "for ${x} in [${a_node(g)}, ${a_node(g)}] {\n", "for ${x} in 0..3 {\n")
+		if walks { append(g.ns, x) }
+		// What assigns to the variable of a loop changes nothing outside.
+		g.kept[x] = true
+		b := block(g, between(4, 10), true)
+		if walks { pop(g.ns) }
+		g.loops -= 1
+		t.a += "${head}${b.a}}\n"
+		t.b += "${head}${b.b}}\n"
+	} else if k < 21 {
+		c := condition()
+		x := block(g, between(1, 5), false)
+		y := block(g, between(1, 4), false)
+		t.a += "if ${c} {\n${x.a}} else {\n${y.a}}\n"
+		t.b += "if ${c} {\n${x.b}} else {\n${y.b}}\n"
+	} else if k < 24 {
+		return call(g, t)
+	} else {
+		return leave(g, t)
+	}
+	return false
+}
+
+fn call(g Two, t Text) bool {
+	g.k += 1
+	v := "v${g.k}"
+	if len(g.may) == 0 { return false }
+	if len(g.sure) > 0 && chance(0.3) {
+		f := pick(g.sure)
+		x := a_node(g)
+		t.a += "${v} := a${f}(h, ${x})\n"
+		t.b += "${v} := b${f}(h, ${x})\n"
+		append(g.ns, v)
+		return false
+	}
+	f := pick(g.may)
+	x := a_node(g)
+	y := a_node(g)
+	t.a += "${v} := a${f}(h, ${x})"
+	t.b += "${v} := b${f}(h, ${x})"
+	if g.fallible && chance(0.7) {
+		t.a += "?\n"
+		t.b += " catch e {\n${leaving(g, 0, true)}fail e\n}\n"
+	} else if g.loops > 0 && chance(0.5) {
+		w := pick(["break", "continue"])
+		t.a += " or ${w}\n"
+		t.b += " catch e {\n${leaving(g, loop_at(g), false)}${w}\n}\n"
+	} else {
+		t.a += " or ${y}\n"
+		t.b += " or ${y}\n"
+	}
+	append(g.ns, v)
+	return false
+}
+
+// `break`, `continue`, `return` or `fail`, mostly behind a condition.
+fn leave(g Two, t Text) bool {
+	a := ""
+	b := ""
+	if g.loops > 0 && chance(0.7) {
+		a = pick(["break", "continue"])
+		b = "${leaving(g, loop_at(g), false)}${a}"
+	} else if g.late {
+		return false
+	} else if g.fallible && chance(0.5) {
+		n := use(g)
+		a = "fail \"no \${${n}.v}\""
+		b = "e := \"no \${${n}.v}\"\n${leaving(g, 0, true)}fail e"
+	} else {
+		x := a_node(g)
+		a = "return ${x}"
+		b = "r := ${x}\n${leaving(g, 0, false)}return r"
+	}
+	always := chance(0.15)
+	c := either(always, "", "if ${condition()} {\n")
+	t.a += "${c}${a}\n"
+	t.b += "${c}${b}\n"
+	if !always { both(t, "}") }
+	return always
+}
+
+const _HEAD = "
+struct Log { top N  last ?N  out []str  steps int }
+fn say(h Log, s str) { if len(h.out) < 3000 { append(h.out, s[..min(len(s), 40)]) } }
+fn tick(h Log) int {
+	h.steps += 1
+	return h.steps
+}
+fn other(h Log) str {
+	t := h.top
+	h.top = node(t.v + 1)
+	h.last = none
+	return t.name
+}
+fn yes() bool { return true }
+"
+
+// `n` functions, each calling those before it, and a test that compares them with their twins.
+fn defers(n int) str {
+	out := _HEAD
+	may := make([]str, 0)
+	sure := make([]str, 0)
+	runs := ""
+	for i in 0..n {
+		g := Two{ns: ["n"], fallible: chance(0.7), left: 50, may: may[max(0, len(may) - 3)..], sure: sure[max(0, len(sure) - 2)..]}
+		t := block(g, between(4, 10), false)
+		// A block that ends before its function does, or one that ends with a value.
+		if chance(0.6) { t = Text{a: "if yes() {\n${t.a}}\n", b: "if yes() {\n${t.b}}\n"} }
+		name := "late${i}"
+		kind := either(g.fallible, "!N", "N")
+		ends := either(t.ends, "", "return node(${i})\n")
+		out += "fn a${name}(h Log, n N) ${kind} {\nif h.steps > 5000 { return n }\n${t.a}${ends}}\n"
+		out += "fn b${name}(h Log, n N) ${kind} {\nif h.steps > 5000 { return n }\n${t.b}${ends}}\n"
+		append(either(g.fallible, may, sure), name)
+		caught := either(g.fallible, " catch e { node(len(e)) }", "")
+		runs += "for i in 0..6 {\nx := Log{top: node(1), steps: i}\ny := Log{top: node(1), steps: i}\nr := a${name}(x, node(i))${caught}\ns := b${name}(y, node(i))${caught}\nif r.name != s.name || x.steps != y.steps || x.out != y.out { println(\"BROKEN DEFER ${i}\", i) }\nprintln(r.name, x.steps, len(x.out))\n}\n"
+	}
+	return out + "test \"defer\" {\n${runs}}\n"
+}

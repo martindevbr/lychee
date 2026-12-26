@@ -110,6 +110,10 @@ fn lw_expr(l Lower, e tree.TE) int {
 			return call(l, i, args, -1, none)
 		}
 		TeField(obj, name, idx) {
+			if x := captured(l, e) {
+				if l.cx.counts[e.ty] != PLAIN { retain(l, x, l.cx.counts[e.ty]) }
+				return x
+			}
 			o := eval_ref(l, obj)
 			fresh := l.fresh
 			x := note(l, load(l, o, 8 * idx, field_size(l.cx, e.ty)), e.ty)
@@ -192,8 +196,7 @@ fn lw_expr(l Lower, e tree.TE) int {
 			br(l, ir.CC_EQ, err, 0, ok, bad)
 			// Pass the error up.
 			place(l, bad)
-			if l.main { main_failed(l, err, e.pos) }
-			leave_err(l, err)
+			leave_err(l, err, e.pos)
 			place(l, ok)
 			return v
 		}
@@ -376,6 +379,7 @@ fn lw_catch(l Lower, inner tree.TE, slot int, body []tree.TS, ty int) int {
 	place(l, handler)
 	mov(l, slot, err)
 	mark := len(l.owned)
+	defers := len(l.defers)
 	append(l.owned, slot)
 	// The block may end with an expression whose value replaces the failed result.
 	x := 0
@@ -392,6 +396,11 @@ fn lw_catch(l Lower, inner tree.TE, slot int, body []tree.TS, ty int) int {
 			}
 		}
 		lw_stmt(l, s)
+	}
+	if len(l.defers) > defers {
+		if !l.dead { mov(l, r, x) }
+		x = ir.reg(r)
+		defer_end(l, defers)
 	}
 	drop_owned(l, mark)
 	mov(l, r, x)

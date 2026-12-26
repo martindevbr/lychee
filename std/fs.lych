@@ -52,7 +52,7 @@ fn replace_file(path str, data str) ! {
 	__name_ok(path)?
 	place := __os_full(path)
 	if place == "" { place = path }
-	new := __fs_beside(place, data, 420)?
+	new := __fs_write_new("${place}.", ".new", data, 420)?
 	__os_same_mode(place, new)
 	// Windows refuses while somebody has the old one open, for as long as that takes.
 	end := __os_ticks() + 2000
@@ -71,31 +71,70 @@ fn replace_file(path str, data str) ! {
 // Makes a file that only this user can read, whole or not at all: true when it did, false when
 // there was something at that path already, which stays as it is. Of several programs that ask at once
 // one gets true, and the others read what that one wrote. For keys, and all that must be made once.
+// On Windows it gets the permissions of its directory. A program that is killed on the way may leave
+// `.new-...` beside it with the data; the next one that makes this file removes that.
 fn create_file(path str, data str) !bool {
 	__name_ok(path)?
 	if path == "" { fail "cannot create a file without a name" }
-	if __os_kind(path) != 0 { return false }
-	new := __fs_beside(path, data, 384)?
-	r := __os_place(new, path)
-	why := __os_error()
-	if r != 0 { __os_delete(new) }
-	if r < 0 { fail "cannot create ${path}: ${why}" }
-	if r == 0 { __os_sync_dir(path) }
-	return r == 0
+	name := ".new-${__fs_sum(path_name(path))}-"
+	start := path[..len(path) - len(path_name(path))] + name
+	end := __os_ticks() + 2000
+	while __os_kind(path) == 0 {
+		new := __fs_write_new(start, "", data, 384) catch e {
+			if __os_kind(path) != 0 { return false }
+			fail e
+		}
+		r := __os_place(new, path)
+		why := __os_error()
+		if r != 0 { __os_delete(new) }
+		if r == 0 {
+			__os_sync_dir(path)
+			__fs_clear(path_parent(path), name)
+			return true
+		}
+		if r == 1 { break }
+		// On Windows a virus scanner may hold the new file for a moment.
+		if __os_name() != "windows" || __os_ticks() >= end {
+			if __os_kind(path) != 0 { break }
+			fail "cannot create ${path}: ${why}"
+		}
+		__os_sleep(5)
+	}
+	return false
 }
 
-// Writes a new file beside `place`, down to the disk, and gives its name.
-fn __fs_beside(place str, data str, mode int) !str {
+// A number of 32 bits for a name (FNV-1a).
+fn __fs_sum(s str) int {
+	h := 2166136261
+	for c in bytes(s) { h = ((h ^ int(c)) * 16777619) & 0xFFFFFFFF }
+	return h
+}
+
+// Removes what create_file began in programs that are gone.
+fn __fs_clear(dir str, start str) {
+	for n in (__os_dir(dir) or []) {
+		if !starts_with(n, start) { continue }
+		pid := parse_int(split(n[len(start)..], "-")[0]) or 0
+		if pid > 0 && !__os_alive(pid) { __os_delete("${dir}/${n}") }
+	}
+}
+
+// Writes a new file down to the disk and gives its name, which is `start`, this program, a number
+// and `tail`.
+fn __fs_write_new(start str, tail str, data str, mode int) !str {
 	new := ""
 	h := -1
+	why := ""
 	// Another thread, or a program that crashed, may have the first names.
-	for k in 0..100 {
-		new = "${place}.${__os_pid()}-${k}.new"
+	for k in 0..10000 {
+		new = "${start}${__os_pid()}-${k}${tail}"
 		if __fx != 0 { __outside() }
 		h = __os_create(new, mode)
 		if h != -1 { break }
+		why = __os_error()
+		if __os_kind(new) == 0 && k > 100 { break }
 	}
-	if h == -1 { fail "cannot create ${new}: ${__os_error()}" }
+	if h == -1 { fail "cannot create ${new}: ${why}" }
 	put := __os_put(h, __buf(__addr(data)), len(data))
 	kept := put == len(data) && __os_sync(h)
 	__os_close(h)

@@ -1,0 +1,341 @@
+// Part of std/os_macos.lych: other programs, and what the system knows about them.
+//
+// Linux gives the keeper of a program (std/os_linux_proc.lych) everything that the program leaves behind. Here
+// the first process of the system gets that. What the keeper still knows is the session, since a program is started
+// in one of its own, and a mark: the program gets a variable LYCHEE_KEEPERS with the keeper in it, and so does all
+// that it starts. The system shows the variables of one's own processes, but not those of its own programs.
+
+extern "libSystem.B.dylib" "fork" fn __c_fork() i32
+extern "libSystem.B.dylib" "execve" fn __c_execve(path int, args int, env int) i32
+extern "libSystem.B.dylib" "_exit" fn __c_exit(code int)
+extern "libSystem.B.dylib" "wait4" fn __c_wait4(pid int, status int, how int, usage int) i32
+extern "libSystem.B.dylib" "waitid" fn __c_waitid(kind int, pid int, info int, how int) i32
+extern "libSystem.B.dylib" "kill" fn __c_kill(pid int, signal int) i32
+extern "libSystem.B.dylib" "getpid" fn __c_getpid() i32
+extern "libSystem.B.dylib" "getppid" fn __c_getppid() i32
+extern "libSystem.B.dylib" "setsid" fn __c_setsid() i32
+extern "libSystem.B.dylib" "getsid" fn __c_getsid(pid int) i32
+extern "libSystem.B.dylib" "setpgid" fn __c_setpgid(pid int, group int) i32
+extern "libSystem.B.dylib" "dup2" fn __c_dup2(from int, to int) i32
+extern "libSystem.B.dylib" "pipe" fn __c_pipe(out int) i32
+extern "libSystem.B.dylib" "getrusage" fn __c_getrusage(who int, out int) i32
+extern "libSystem.B.dylib" "proc_listallpids" fn __c_pids(out int, size int) i32
+extern "libSystem.B.dylib" "proc_pidinfo" fn __c_pidinfo(pid int, kind int, arg int, out int, size int) i32
+
+extern "libSystem.B.dylib" "sysctl" fn __c_sysctl_at(name int, count int, out int, size int, new int, n int) i32
+
+// Not 0 in a keeper: 1, and then the program that it keeps.
+global __mac_kept int
+
+// The program that this thread started last, until it has ended, and when __mac_measure looked at it.
+global __mac_child int
+global __mac_measured int
+
+// ---- starting ----
+
+// Between the pipe and the mark that a started program does not get it, no other thread may start one.
+fn __sys_293(fds int, flags int, c int, d int, e int, f int) int {
+	lock := __stop_word() + 32
+	__os_lock(lock)
+	r := __mac_result(__c_pipe(fds))
+	if r == 0 {
+		__c_fcntl(__mac_ld4(fds), 2, 0, 0, 0, 0, 0, 0, 1)
+		__c_fcntl(__mac_ld4(fds + 4), 2, 0, 0, 0, 0, 0, 0, 1)
+	}
+	__os_unlock(lock)
+	return r
+}
+
+fn __sys_57(a int, b int, c int, d int, e int, f int) int {
+	__mac_limits()
+	lock := __stop_word() + 32
+	__os_lock(lock)
+	id := __mac_result(__c_fork())
+	if id == 0 {
+		// The threads that may wait for it are not in this process.
+		__st(lock, 0)
+		// Somebody else's, who had this number before.
+		at := __mac_entry(__c_getpid())
+		if at != 0 { __st(at, 0) }
+		return 0
+	}
+	__os_unlock(lock)
+	if __mac_kept != 0 { __mac_kept = max(id, 1) }
+	__mac_child = id
+	return id
+}
+
+fn __sys_59(path int, args int, vars int, d int, e int, f int) int {
+	if __mac_entry(__c_getpid()) == 0 { __mac_limit(0) }
+	if __mac_kept != 1 { return __mac_result(__c_execve(path, args, vars)) }
+	keeper := __c_getppid()
+	mark := "LYCHEE_KEEPERS=${env("LYCHEE_KEEPERS") or ":"}${__mac_mark(keeper, __stat_number(__proc_stat(str(keeper)), 19))}"
+	all := [__buf(__addr(mark))]
+	p := vars
+	while __ld(p) != 0 {
+		if !starts_with(__cstr(__ld(p)), "LYCHEE_KEEPERS=") { append(all, __ld(p)) }
+		p += 8
+	}
+	append(all, 0)
+	return __mac_result(__c_execve(path, args, __buf(__addr(all))))
+}
+
+fn __mac_mark(keeper int, born int) str { return "${keeper}-${born}:" }
+
+// Whether a process has the mark in its variables, which are behind its arguments: KERN_PROCARGS2.
+fn __mac_marked(pid int, mark str, buf []byte) bool {
+	at := __mac_own()
+	__st(at, 1 | (49 << 32))
+	__st(at + 8, pid)
+	__st(at + 16, len(buf))
+	if __c_sysctl_at(at, 3, __buf(__addr(buf)), at + 16, 0, 0) != 0 { return false }
+	return contains(str(buf[..min(__ld(at + 16), len(buf))]), mark)
+}
+
+fn __sys_60(code int, b int, c int, d int, e int, f int) int {
+	__c_exit(code)
+	return 0
+}
+
+fn __sys_231(code int, b int, c int, d int, e int, f int) int { return __sys_60(code, 0, 0, 0, 0, 0) }
+
+fn __sys_61(pid int, status int, how int, usage int, e int, f int) int {
+	while true {
+		slice := how
+		if __mac_watched() { slice = 1 }
+		r := __mac_result(__c_wait4(pid, status, slice, usage))
+		if r > 0 {
+			at := __mac_entry(r)
+			if at != 0 { __st(at, 0) }
+			if r == __mac_child { __mac_child = 0 }
+		}
+		if r != 0 { return r }
+		__mac_measure()
+		if how != 0 { return 0 }
+		__mac_sleep(5)
+	}
+	return 0
+}
+
+fn __sys_62(pid int, signal int, c int, d int, e int, f int) int { return __mac_result(__c_kill(pid, __mac_signal(signal))) }
+fn __sys_33(from int, to int, c int, d int, e int, f int) int { return __mac_result(__c_dup2(from, to)) }
+fn __sys_39(a int, b int, c int, d int, e int, f int) int { return __c_getpid() }
+// Only for what Linux does with the end of a thread, which has no meaning here (__mac_os_busy).
+fn __sys_186(a int, b int, c int, d int, e int, f int) int { return __c_getpid() }
+fn __sys_218(a int, b int, c int, d int, e int, f int) int { return 0 }
+
+// waitid with P_PID, WEXITED and WNOWAIT (0x20 here): waits, and leaves the program to be asked for its exit code.
+fn __sys_247(kind int, pid int, info int, how int, e int, f int) int {
+	what := how & 5
+	if how & 0x1000000 != 0 { what = what | 0x20 }
+	if info == 0 { info = __mac_own() }
+	return __mac_result(__c_waitid(kind, pid, info, what))
+}
+
+fn __sys_110(a int, b int, c int, d int, e int, f int) int { return __c_getppid() }
+fn __sys_109(pid int, group int, c int, d int, e int, f int) int { return __mac_result(__c_setpgid(pid, group)) }
+fn __sys_112(a int, b int, c int, d int, e int, f int) int { return __mac_result(__c_setsid()) }
+
+// prctl. PR_SET_CHILD_SUBREAPER, which a keeper asks for: from here on this process is one. There is nothing like
+// PR_SET_PDEATHSIG.
+fn __sys_157(what int, b int, c int, d int, e int, f int) int {
+	if what == 36 {
+		__mac_kept = 1
+		// Whoever waits for the keeper has nothing to measure.
+		__mac_limit(0)
+	}
+	return 0
+}
+
+// Seconds and microseconds, twice, and the most memory, which Linux gives in kilobytes.
+fn __sys_98(who int, out int, c int, d int, e int, f int) int {
+	r := __mac_result(__c_getrusage(who, out))
+	if r != 0 { return r }
+	__st(out + 8, __mac_ld4(out + 8))
+	__st(out + 24, __mac_ld4(out + 24))
+	__st(out + 32, __ld(out + 32) / 1024)
+	return 0
+}
+
+// Closes every descriptor from `least` on but one.
+fn __mac_close_others(least int, but int) {
+	fds := make([]int, 10240)
+	p := __buf(__addr(fds))
+	// PROC_PIDLISTFDS: the number and the kind, four bytes each.
+	n := __c_pidinfo(__c_getpid(), 1, 0, p, len(fds) * 8)
+	for k in 0..n / 8 {
+		fd := __mac_ld4(p + k * 8)
+		if fd >= least && fd != but { __os_close(fd) }
+	}
+}
+
+// ---- what the system knows ----
+
+// The fields of /proc/ID/stat on Linux that Lychee reads: the state, the parent, the times of the processor in
+// hundredths of a second, when it started and its pages of memory; [] for no process.
+fn __mac_proc_stat(id str) []str {
+	pid := parse_int(id) or 0
+	at := __mac_own()
+	// PROC_PIDTBSDINFO; 5 is a zombie
+	if __c_pidinfo(pid, 3, 0, at, 136) != 136 { return [] }
+	out := make([]str, 22, "0")
+	out[0] = "R"
+	if __mac_ld4(at + 4) == 5 { out[0] = "Z" }
+	out[1] = str(__mac_ld4(at + 16))
+	out[19] = str(__ld(at + 120) * 100 + __ld(at + 128) / 10000)
+	// PROC_PIDTASKINFO: memory at 8; times at 16 and 24, in ticks of 125/3 ns.
+	if __c_pidinfo(pid, 4, 0, at, 96) == 96 {
+		out[21] = str(__ld(at + 8) / 16384)
+		out[11] = str(__ld(at + 16) / 240000)
+		out[12] = str(__ld(at + 24) / 240000)
+	}
+	return out
+}
+
+// See __proc_tree in std/os_linux_proc.lych. What a process has left behind is found by its session or its mark.
+fn __mac_proc_tree(root int) [][]int {
+	ids := make([]int, 16384)
+	p := __buf(__addr(ids))
+	n := __c_pids(p, len(ids) * 8)
+	all := []
+	parents := []
+	sessions := []
+	born := []
+	for k in 0..n {
+		pid := __mac_ld4(p + k * 4)
+		if pid == 0 { continue }
+		f := __proc_stat(str(pid))
+		if len(f) == 0 { continue }
+		cpu := (__stat_number(f, 11) + __stat_number(f, 12)) * 10
+		append(all, [pid, __stat_number(f, 21) * __page_size(), cpu])
+		append(parents, __stat_number(f, 1))
+		append(sessions, __c_getsid(pid))
+		append(born, __stat_number(f, 19))
+	}
+	out := []
+	inside := {}
+	mark := ""
+	since := 0
+	if __mac_kept > 1 && root == __c_getpid() { inside[__mac_kept] = true }
+	for k, q in all {
+		if q[0] == root {
+			append(out, q)
+			inside[root] = true
+			mark = __mac_mark(root, born[k])
+			since = born[k]
+		}
+	}
+	buf := []
+	for k, q in all {
+		// Those whose parent has gone, and that are not older.
+		if mark == "" || parents[k] != 1 || born[k] < since { continue }
+		if len(buf) == 0 { buf = make([]byte, 1048576) }
+		if __mac_marked(q[0], mark, buf) { inside[q[0]] = true }
+	}
+	taken := {root: true}
+	found := len(out) > 0
+	while found {
+		found = false
+		for k, q in all {
+			if !has(taken, q[0]) && (has(inside, q[0]) || has(inside, parents[k]) || has(inside, sessions[k])) {
+				taken[q[0]] = true
+				inside[q[0]] = true
+				append(out, q)
+				found = true
+			}
+		}
+	}
+	return out
+}
+
+// Ends what a keeper has below it. Linux counts what lost its parent among the children of the keeper; here only
+// a look at all processes finds that.
+fn __mac_keep_end(me int, id int, ended []int) {
+	end := __os_ticks() + 5000
+	while (__keep_reap(id, ended) || len(__proc_tree(me)) > 1) && __os_ticks() < end {
+		__proc_kill_tree(me)
+		__os_sleep(2)
+	}
+}
+
+// ---- a limit of memory ----
+
+// The system has none that holds, so whoever waits for a program looks after it. Before the program starts, the child
+// writes the limit, or 0, into a table that this process shares with it: 1024 pairs of a process and its bytes.
+fn __mac_limits() int {
+	at := __stop_word() + 40
+	if __ld(at) == 0 {
+		// MAP_SHARED | MAP_ANON
+		p := __c_mmap(0, 16384, 3, 0x1001, -1, 0)
+		if p == -1 { return 0 }
+		if __cas(at, 0, p) != 0 { __c_munmap(p, 16384) }
+	}
+	return __ld(at)
+}
+
+// The pair of a process, or 0.
+fn __mac_entry(pid int) int {
+	p := __ld(__stop_word() + 40)
+	if p == 0 { return 0 }
+	for k in 0..1024 {
+		if __get_shared(p + k * 16) == pid { return p + k * 16 }
+	}
+	return 0
+}
+
+// Writes the limit of this process down. Programs that nobody waits for leave theirs behind: when there is no room, the places
+// of those that are over are given again. False when there is no room even then.
+fn __mac_limit(most int) bool {
+	p := __mac_limits()
+	if p == 0 { return false }
+	at := __mac_entry(__c_getpid())
+	if at != 0 {
+		__st(at + 8, most)
+		return true
+	}
+	for again in [true, false] {
+		for k in 0..1024 {
+			// First taken by a number that no process has, so that nobody finds it without its limit.
+			if __cas(p + k * 16, 0, -1) == 0 {
+				__st(p + k * 16 + 8, most)
+				__set_shared(p + k * 16, __c_getpid())
+				return true
+			}
+		}
+		if again {
+			for k in 0..1024 {
+				q := __get_shared(p + k * 16)
+				// ESRCH
+				if q > 0 && __c_kill(q, 0) != 0 && __mac_ld4(__c_error()) == 3 { __cas(p + k * 16, q, 0) }
+			}
+		}
+	}
+	return false
+}
+
+// Before a program starts. Whoever waits for it watches over the limit, so without a place for that it does not start: ENOMEM.
+fn __mac_child_place(dir str, memory int, fault int) {
+	if dir != "" {
+		r := __sys_80(__buf(__addr(dir)), 0, 0, 0, 0, 0)
+		if r != 0 { __child_fails(0 - r, fault) }
+	}
+	if memory > 0 && !__mac_limit(memory) { __child_fails(12, fault) }
+}
+
+// Whether the last program that this thread started has a limit, or has not said yet.
+fn __mac_watched() bool {
+	if __mac_child <= 0 { return false }
+	at := __mac_entry(__mac_child)
+	return at == 0 || __ld(at + 8) != 0
+}
+
+// Ends that program when it and what it started use more, 50 times a second at most.
+fn __mac_measure() {
+	if __mac_child <= 0 || __mac_ticks() - __mac_measured < 20 { return }
+	at := __mac_entry(__mac_child)
+	if at == 0 || __ld(at + 8) == 0 { return }
+	__mac_measured = __mac_ticks()
+	total := 0
+	for q in __proc_tree(__mac_child) { total += q[1] }
+	if total > __ld(at + 8) { __c_kill(__mac_child, 9) }
+}

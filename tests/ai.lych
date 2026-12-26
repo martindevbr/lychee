@@ -364,10 +364,10 @@ test "what a model asks for reaches a tool only when it fits and is allowed" {
 		tools := [ai_tool("weather", "", weather)]
 		o := AiOptions{tools: tools}
 		assert told(f, path, "weather", "{\"city\":\"Atlantis\"}", o)? == "error: no such city"
-		assert told(f, path, "weather", "{\"town\":\"Rome\"}", o)? == "not run: the arguments do not fit: field \"city\": missing"
+		assert told(f, path, "weather", "{\"town\":\"Rome\"}", o)? == "not run: the arguments do not fit: field \"city\": missing, expected str"
 		assert told(f, path, "weather", "{\"city\":7}", o)? == "not run: the arguments do not fit: field \"city\": expected str, found number 7"
-		assert told(f, path, "weather", "{\"city\":", o)? == "not run: the arguments do not fit: field \"city\": missing"
-		assert told(f, path, "weather", "[1]", o)? == "not run: the arguments do not fit: field \"city\": missing"
+		assert told(f, path, "weather", "{\"city\":", o)? == "not run: the arguments do not fit: field \"city\": missing, expected str"
+		assert told(f, path, "weather", "[1]", o)? == "not run: the arguments do not fit: field \"city\": missing, expected str"
 		assert told(f, path, "delete_all", "{}", o)? == "not run: there is no such tool"
 		asked := make([]str, 0)
 		careful := AiOptions{tools: tools, allow: call => {

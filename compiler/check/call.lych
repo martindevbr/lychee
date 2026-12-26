@@ -10,7 +10,7 @@ fn call_value(c Ck, callee tree.TE, args []tree.TE, pos int, fok bool) tree.TE {
 	ft := callee.ty
 	if !tree.tt_is_fn(tt, ft) { return te_at(tree.TeInt(0), tree.TY_ERR, pos) }
 	params := tt.params[ft]
-	if tt.fallible[ft] && !fok { error(c, pos, "E020", "the error of this call is not handled", "add `?` to pass it up, `or default` for a fallback value, or `catch e { ... }`") }
+	if tt.fallible[ft] && !fok { error(c, pos, "E020", "the error of this call is not handled", unhandled(c, "")) }
 	if len(args) != len(params) {
 		error(c, pos, "E013", "this function takes ${len(params)} argument(s), got ${len(args)}", "its type is ${show(c, ft)}")
 		return te_at(tree.TeInt(0), tree.TY_ERR, pos)
@@ -304,6 +304,9 @@ fn call(c Ck, name str, args []tree.TE, pos int, fok bool) tree.TE {
 			error(c, pos, "E012", "sort needs a list and a function fn(${elem}, ${elem}) bool, got ${show(c, xs.ty)} and ${show(c, f.ty)}", "write `fn before(a ${elem}, b ${elem}) bool { return a.key < b.key }` and call `sort(list, before)`; for plain lists use sort_ints or sort_strs")
 			return ck_bad(pos)
 		}
+		if !tree.tt_has_err(tt, xs.ty) {
+			if call := sort_key(c, xs, f, pos) { return call }
+		}
 		// A merge sort compiled for this element type and this function.
 		if has(c.gfuncs, "__msort") && tree.tt_is_list(tt, xs.ty) && !tree.tt_has_err(tt, f.ty) && !tree.tt_has_err(tt, xs.ty) {
 			tenv := {}
@@ -514,7 +517,7 @@ fn call(c Ck, name str, args []tree.TE, pos int, fok bool) tree.TE {
 	ret := sig.ret
 	if ret == tree.TY_I32 { ret = tree.TY_INT }
 	if ret == tree.TY_F32 { ret = tree.TY_FLOAT }
-	if sig.fallible && !fok { error(c, pos, "E020", "the error of '${shown}' is not handled", "add `?` to pass it up, `or default` for a fallback value, or `catch e { ... }`: `${shown}(...)?`") }
+	if sig.fallible && !fok { error(c, pos, "E020", "the error of '${shown}' is not handled", unhandled(c, shown)) }
 	if n != len(sig.ptys) {
 		ps := []
 		for k, p in sig.pnames { append(ps, "${p} ${show(c, sig.ptys[k])}") }
@@ -525,6 +528,7 @@ fn call(c Ck, name str, args []tree.TE, pos int, fok bool) tree.TE {
 	for k, a in args {
 		pt := sig.ptys[k]
 		if pt == tree.TY_F32 { pt = tree.TY_FLOAT }
+		if pt == tree.TY_I32 { pt = tree.TY_INT }
 		a = lit_to_float(c, a, pt)
 		if a.ty != pt { ck_want(c, a, pt, "argument '${sig.pnames[k]}' of ${shown}") }
 		if tree.tt_is_fn(tt, pt) { goes_alone(c, name, k, a) }

@@ -502,6 +502,23 @@ fn __map_keys(of int) int {
 	return p
 }
 
+// For a loop over a map that takes no entry out of any (compiler/lower/walk.lych): the map without holes, held by the
+// loop. Its entries stay where they are then, and new ones come behind them; the arrays may move.
+fn __map_walk(of int) int {
+	m := __map_whole(of)
+	if m == of { __inc(m) }
+	return m
+}
+
+// m[k] in such a loop over `walked`, where k is the key of entry i. m is another map when the program gave the place
+// one, and when the loop holds a copy without the holes of m (__map_whole).
+fn __map_val_in(m int, k int, where str, walked int, i int) int {
+	if m != walked { return __map_get(m, k, where) }
+	v := __ld(__ld(m + 16) + i * 8)
+	if __ld(m + 56) != 0 { __inc(v) }
+	return v
+}
+
 // {k: v, ...}: the pairs of a map literal, in order.
 fn __map_of[K, V](ks []K, vs []V) map[K]V {
 	m := make(map[K]V)

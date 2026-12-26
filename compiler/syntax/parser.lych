@@ -530,3 +530,28 @@ fn type(p Parser) !Type {
 	if n == "f32" && p.c_types { return TyName(n) }
 	return TyName(type_name(n))
 }
+
+// A part of a file that holds whole items: where it begins and ends, and the line it begins on.
+struct Piece {
+	start int
+	end int
+	line int
+}
+
+// Parses only these parts of a file of the library: all but its functions, which are known.
+fn parse_pieces(src str, file str, pieces []Piece) Parsed {
+	toks := []
+	for x in pieces {
+		lx := lexer_new(src[x.start..x.end], x.line, 1)
+		lx.plain = true
+		lex_run(lx) catch e { return Parsed{file: file, unit: Unit{items: [], tail: []}, ids: Ids{lines: [], cols: []}, diags: [Diag{file: file, line: lx.err_line, col: lx.err_col, code: "E001", msg: lx.err_msg, fix: lx.err_fix}]} }
+		// Without the end of the part.
+		remove(lx.toks, len(lx.toks) - 1)
+		append(toks, lx.toks...)
+	}
+	append(toks, Tok{kind: TK_EOF, text: "", line: 1, col: 1})
+	r := parse_as(toks, file, false, true, true)
+	r.src = src
+	r.toks = [toks]
+	return r
+}

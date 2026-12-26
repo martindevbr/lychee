@@ -53,6 +53,12 @@ const LI_TWIN = -31
 const LI_EVENTS = -32
 const LI_STARTS = -34
 const LI_THREADS = -33
+const LI_HANDS = -35
+const LI_SPAWNS = -36
+const LI_HELPS = -37
+const LI_TRIES = -38
+const LI_PLACE = -39
+const OUTSIDE = "index outside of the places that a turn of `parallel for` has for itself"
 
 // What is known about some functions of the prelude by their name, as bits.
 // changes the length or the buffer of the list it receives as first argument; nothing else
@@ -72,6 +78,8 @@ const LF_UNKNOWN = 32
 const LF_MAKES = 64
 // makes a text or a list of what it is given, and writes only to that new memory
 const LF_FRESH = 128
+// takes an entry out of a map
+const LF_CUTS = 256
 
 // The name of a field in a read that must find it empty (fields.lych).
 const UNSET = "?unset"
@@ -159,6 +167,8 @@ struct Cx {
 	statics Statics
 	// `s += x` may use the memory of s (onto.lych); LYCHEE_OPT=onto turns that off
 	longer bool
+	// loops over maps go over the map itself (walk.lych)
+	walks bool
 	// per function, as bits: the slots below 62 that `s += x` makes longer, and the parameters whose reference
 	// the caller hands over (onto.lych)
 	grown []int
@@ -170,6 +180,8 @@ struct Cx {
 	// per function: true when calling it may change the length or the buffer of a list
 	// that existed before the call
 	resizes []bool
+	// functions that may take an entry out of a map
+	cuts []bool
 	// per function: may make a list give up an element
 	drops []bool
 	// the fields that some assignment writes (field), numbered, and per function the ones
@@ -190,6 +202,9 @@ struct Cx {
 	// __grow, __grow8 and __grow1
 	grow []int
 	putm int
+	// __lit_hold and __lit_drop, -1 in a program without recover points
+	lit_hold int
+	lit_drop int
 	// Whether the system may call functions of the program (x64/callback.lych).
 	called bool
 	// Whether the program calls functions of a DLL by itself.
@@ -219,6 +234,8 @@ struct Loop {
 	break_mark int
 	cont_mark int
 	temps_mark int
+	// and the deferred statements above this one run
+	defers_mark int
 }
 
 struct Lower {
@@ -239,9 +256,19 @@ struct Lower {
 	// owned temporaries (operands) that are still waiting to be consumed
 	temps []int
 	loops []Loop
+	// the deferred statements of the blocks around, innermost last (defer.lych); the registers with
+	// the result and the error while they run, or -1; and whether new blocks are on the way of an error
+	defers []Defer
+	result int
+	error int
+	chill bool
 	// the value that the only map read in the expression being lowered gives, when `known`
 	// (map_update)
 	given int
+	// in the turns of a `parallel for`, the registers with what their function captured, by field
+	held map[int]int
+	// the parameter with what this function literal captured, or -1
+	env int
 	known bool
 	// error register of the fallible call lowered last, or -1
 	last_err int

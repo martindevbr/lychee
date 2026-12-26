@@ -43,6 +43,12 @@ fn up_run(dir str, current str, force bool) !str {
 	while ends_with(base, "/") { base = base[..len(base) - 1] }
 	asset := "lychee-linux-x86_64.tar.gz"
 	if load.on_arm() { asset = "lychee-linux-arm64.tar.gz" }
+	list := "SHA256SUMS"
+	if load.on_mac() {
+		// It comes to a release a little later than the others, with its own sum.
+		asset = "lychee-macos-arm64.tar.gz"
+		list = "SHA256SUMS-macos-arm64"
+	}
 	exe := "lychee"
 	if windows() {
 		asset = "lychee-windows-x86_64.zip"
@@ -56,9 +62,12 @@ fn up_run(dir str, current str, force bool) !str {
 	order := compare(new, now)
 	if !force && order == 0 { return "lychee ${current} is the latest release" }
 	if !force && order < 0 { return "lychee ${current} is newer than the latest release, ${latest}; nothing to do" }
-	sums := fetch("${base}/SHA256SUMS", paths.px_join(dir, "SHA256SUMS"))?
+	sums := fetch("${base}/${list}", paths.px_join(dir, "SHA256SUMS")) catch e {
+		if load.on_mac() { fail "release ${latest} has no file for macOS yet; try again in an hour (${e})" }
+		fail e
+	}
 	want := up_sum(sums, asset)
-	if want == "" { fail "SHA256SUMS has no line for ${asset}" }
+	if want == "" { fail "${list} has no line for ${asset}" }
 	archive := paths.px_join(dir, asset)
 	download("${base}/${asset}", archive)?
 	data := read_file(archive) catch e { fail "cannot read ${archive}: ${last_error()}" }

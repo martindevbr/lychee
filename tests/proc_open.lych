@@ -354,18 +354,21 @@ test "what cannot be" {
 	assert contains(error_of(run(me(["say"]), RunOptions{lines: true})) or "", "proc_open")
 }
 
-// Handles, on Linux where they can be counted, and threads.
+// The threads of this program, where the system says so in a file.
+fn tasks() int { return len(list_dir("/proc/self/task") or []) }
+
+// Handles, on Linux and macOS where they can be counted, and threads.
 test "nothing is left of hundreds" {
-	if os_name() != "linux" || checked() { return }
+	if os_name() == "windows" || checked() { return }
 	round()?
 	sleep(200)
-	before := len(list_dir("/proc/self/fd")?)
-	threads := len(list_dir("/proc/self/task")?)
+	before := len(list_dir("/dev/fd")?)
+	threads := tasks()
 	for i in 0..200 { round()? }
 	end := time_ms() + 10000
-	while (len(list_dir("/proc/self/fd")?) > before || len(list_dir("/proc/self/task")?) > threads) && time_ms() < end { sleep(20) }
-	assert len(list_dir("/proc/self/fd")?) <= before
-	assert len(list_dir("/proc/self/task")?) <= threads
+	while (len(list_dir("/dev/fd")?) > before || tasks() > threads) && time_ms() < end { sleep(20) }
+	assert len(list_dir("/dev/fd")?) <= before
+	assert tasks() <= threads
 }
 
 fn round() ! {

@@ -59,6 +59,9 @@ struct Apart {
 	names []str
 	owned []str
 	at Turns
+	// whether a loop in a turn was met, and whether turns were found to put something new into their lists
+	inner bool
+	put bool
 }
 
 const _READ = 1
@@ -69,7 +72,7 @@ const _ANY = "calls a function value, which could be any function"
 const _NAMED = "call the function by its name, or write the literal where it is given to a function: then the compiler knows which one it is"
 
 fn apart_new(c Ck, out tree.TProg) Apart {
-	a := Apart{c: c, out: out, index: {}, lists: {}, of: {}, order: [], f: out.funcs[0], now: _nothing(0), self: [], deep: [], head: [], names: [], owned: [], at: Turns{name: "", lists: [], site: -2}}
+	a := Apart{c: c, out: out, index: {}, lists: {}, of: {}, order: [], f: out.funcs[0], now: _nothing(0), self: [], deep: [], head: [], names: [], owned: [], at: Turns{name: "", lists: [], names: [], puts: [], site: -2}}
 	for i, f in out.funcs { a.index[f.name] = i }
 	for k, list in [_READS, _CHANGES, _TAKES] {
 		for n in split(replace(list, "\n", " "), " ") {
@@ -81,20 +84,29 @@ fn apart_new(c Ck, out tree.TProg) Apart {
 
 fn apart(c Ck, out tree.TProg) {
 	a := apart_new(c, out)
-	for t in c.turns {
-		i := a.index[t.name] or continue
-		// Until nothing new is learned about the functions that it reaches.
-		a.more = true
-		while a.more {
-			a.more = false
-			_turn(a, t, out.funcs[i], false)
-			k := 0
-			while k < len(a.order) {
-				_function(a, a.order[k])
-				k += 1
+	// Once more when a loop in a turn was met and one has put more into its lists than was known.
+	again := true
+	while again {
+		a.inner = false
+		a.put = false
+		for t in c.turns {
+			i := a.index[t.name] or continue
+			// Until nothing new is learned about the functions that it reaches.
+			a.more = true
+			while a.more {
+				a.more = false
+				_turn(a, t, out.funcs[i], false)
+				k := 0
+				while k < len(a.order) {
+					_function(a, a.order[k])
+					k += 1
+				}
 			}
 		}
-		_turn(a, t, out.funcs[i], true)
+		again = a.inner && a.put
+	}
+	for t in c.turns {
+		if i := a.index[t.name] { _turn(a, t, out.funcs[i], true) }
 	}
 }
 
@@ -160,7 +172,7 @@ fn _turn(a Apart, t Turns, f tree.TFunc, says bool) {
 	_start(a, f)
 	a.now = _nothing(len(f.params))
 	if !says {
-		a.at = Turns{name: "", lists: t.lists, site: -2}
+		a.at = Turns{name: "", lists: t.lists, names: [], puts: t.puts, site: -2}
 	}
 	_settle(a)
 	if says { return }
@@ -260,6 +272,7 @@ fn _statement(a Apart, s tree.TS) {
 			}
 		}
 		TsFail(e) { _flow(a, e) }
+		TsDefer(p, _) { _walk(a, p) }
 		TsBreak { }
 		TsContinue { }
 		TsExpr(e) { _flow(a, e) }
@@ -299,9 +312,11 @@ fn _assign(a Apart, to tree.TE, v Flow, pos int) {
 // ---- expressions ----
 
 fn _all_flows(a Apart, xs []tree.TE) []Flow {
+	// Only in the library may an int be the address of something.
+	address := a.raw || a.out.trusted[a.f.file]
 	return map(xs, x => {
 		v := _flow(a, x)
-		if !_matters(a, x.ty) && x.ty != tree.TY_INT { return _none() }
+		if !_matters(a, x.ty) && (x.ty != tree.TY_INT || !address) { return _none() }
 		return v
 	})
 }
@@ -433,24 +448,31 @@ fn _flow_call(a Apart, name str, args []tree.TE, e tree.TE) Flow {
 	}
 	if name == "__par_set" {
 		// `out[i] = v`: the place has been looked at, and the value goes over as a copy.
-		if a.turn && contains(a.owned, turn_list(a.f, args[0])) { return _none() }
+		if a.turn && contains(a.owned, turn_list(a.f, args[0])) {
+			_note_puts(a, vs[2])
+			return _none()
+		}
 		_changed(a, vs[0].self, e.pos, "")
 		_store(a, vs[0], vs[2])
 		return _none()
 	}
-	// The error that ends the loop.
-	if name == "__par_left" { return _none() }
+	// The error that ends the loop, and the look for a list that another value holds: with variables that each thread has.
+	if name == "__par_left" || name == "__par_meets" { return _none() }
 	if name == "__par_run" || name == "__par_search" {
 		// A loop in a turn: its own turns are looked at by themselves, and here as a call.
 		match args[1].k {
-			TeClosure(n, _, _) { return _flow_call(a, n, [args[0], args[1]], e) }
+			TeClosure(n, _, vals) {
+				for t in a.c.turns {
+					if t.name == n && !a.raw { return _inner_loop(a, t, vals, e) }
+				}
+				return _flow_call(a, n, [args[0], args[1]], e)
+			}
 			TeFuncRef(n) { return _flow_call(a, n, [args[0]], e) }
 			else { return _none() }
 		}
 	}
 	kind := 0
 	if !a.raw && (i < 0 || a.out.trusted[a.out.funcs[i].file]) { kind = a.lists[base] or 0 }
-	if i < 0 && kind == 0 && starts_with(base, "__par_meets") { kind = _READ }
 	// A list is only asked about what cannot be followed.
 	if kind == _READ && i >= 0 && _effects(a, i).bad == "" { kind = 0 }
 	if kind != 0 {
@@ -482,8 +504,7 @@ fn _flow_call(a Apart, name str, args []tree.TE, e tree.TE) Flow {
 		return _merged(vs)
 	}
 	known := _effects(a, i)
-	if known.loud != "" { _loud(a, known.loud, base, e.pos) }
-	if known.bad != "" { _refuse(a, _through(a, i, known.bad), _fix(base), e.pos) }
+	_said(a, i, known, base, e)
 	for k, called in known.calls {
 		if called && k < len(args) { _calls_with(a, args[k], vs, e) }
 	}
@@ -491,13 +512,9 @@ fn _flow_call(a Apart, name str, args []tree.TE, e tree.TE) Flow {
 	return Flow{self: _origins(known.self, vs), deep: _origins(known.deep, vs), roots: _merged(vs).roots}
 }
 
-fn _effects(a Apart, i int) Effects {
-	if known := a.of[i] { return known }
-	known := _nothing(len(a.out.funcs[i].params))
-	a.of[i] = known
-	append(a.order, i)
-	a.more = true
-	return known
+fn _said(a Apart, i int, known Effects, base str, e tree.TE) {
+	if known.loud != "" { _loud(a, known.loud, base, e.pos) }
+	if known.bad != "" { _refuse(a, _through(a, i, known.bad), _fix(base), e.pos) }
 }
 
 // Origins of a function in terms of the arguments of a call.
@@ -518,11 +535,6 @@ fn _apply(a Apart, known Effects, vs []Flow, e tree.TE, by str) {
 			if bits & (_bit(2 * j) | _bit(2 * j + 1)) != 0 { _store(a, vs[k], vs[j]) }
 		}
 	}
-}
-
-// Whether local k is a parameter that still is what the caller gave.
-fn _given(a Apart, k int) bool {
-	return !a.turn && k < len(a.f.params) && a.self[k] == _bit(2 * k) && !tree.assigns(a.f.body, k)
 }
 
 // The function of an argument is called by the function that gets it, with anything that hangs on the arguments.

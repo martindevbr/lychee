@@ -60,6 +60,9 @@ fn build(compiler str, target str, out str, source str, std str) ?str {
 	}
 	data := read_file(out) catch e { return e }
 	println("  ${path_name(out)}, ${sha256_hex(data)[..16]}, ${len(data)} bytes, ${fmt(float(time_ms() - started) / 1000, 1)} s")
+	for l in lines(r.err) {
+		if starts_with(l, "note: ") { println("  ${l}") }
+	}
 	return none
 }
 

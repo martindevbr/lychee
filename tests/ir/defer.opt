@@ -1,0 +1,253 @@
+fn w(v0, v1) {
+b0:
+    v2 = 0
+    jmp b28
+b1:  ; depth 1
+    if v0 Eq 11 then b2 else b3
+b2:  ; depth 1
+    v9 = 1
+    v8 = 0
+    jmp b16
+b3:  ; depth 1
+    if v0 Eq 12 then b4 else b5
+b4:  ; depth 1
+    v9 = 2
+    v8 = 0
+    jmp b16
+b5:  ; depth 1
+    if v0 Eq 13 then b6 else b7
+b6:  ; depth 1
+    v8 = 1
+    jmp b16
+b7:  ; depth 1
+    if v0 Eq 14 then b8 else b9
+b8:  ; depth 1
+    v8 = 2
+    jmp b16
+b9:  ; depth 1
+    if v0 Eq 15 then b10 else b11
+b10:  ; depth 1
+    v11 = static 0
+    v8 = 3
+    jmp b16
+b11:  ; depth 1
+    if v0 Eq 16 then b12 else b13
+b12:  ; depth 1
+    v11 = static 1
+    v8 = 3
+    jmp b16
+b13:  ; depth 1
+    v13 = load len [v1]
+    trap if v2 Uge v13 (static 2, 3)
+    v14 = load buf [v1 + 16]
+    v15 = load [v14 + v2*8]
+    if v15 Eq 17 then b14 else b15
+b14:  ; depth 1
+    v9 = 9
+    v8 = 0
+    jmp b16
+b15:  ; depth 1
+    v8 = 4
+    jmp b16
+b16:  ; depth 1
+    v4 = 0
+    v5 = 0
+    v17 = load len [v1]
+    v18 = load buf [v1 + 16]
+    v33 = sub v17, v5
+    if v33 Lt 48 then b19 else b17
+b17:  ; depth 1
+    v34 = shl v5, 3
+    v35 = add v34, v18
+    v4, err v36 = call __sum_run(v35, v33, v4)
+    v5 = sub v17, v36
+    jmp b19
+b18:  ; depth 2
+    v19 = load [v18 + v5*8]
+    v4 = addo(4) v4, v19
+    v5 = add v5, 1
+    jmp b19
+b19:  ; depth 2
+    if v5 Ult v17 then b18 else b20
+b20:  ; depth 1
+    if v4 Gt 1000 then b21 else b22
+b21:  ; depth 1
+    v21 = static 5
+    v22 = static 6
+    v29 = call __cat3(0, v21, v22, 0)
+    v24 = call __itoa(v4)
+    v32 = call __cat3(0, v29, v24, 0)
+    release? v29
+    release? v24
+    call __println(v32)
+    release? v32
+    jmp b22
+b22:  ; depth 1
+    v26 = call __itoa(v4)
+    call __println(v26)
+    release? v26
+    if v8 Eq 0 then b23 else b24
+b23:  ; depth 1
+    ret v9 err 0
+b24:  ; depth 1
+    if v8 Eq 1 then b29 else b25
+b25:  ; depth 1
+    if v8 Eq 2 then b27 else b26
+b26:  ; depth 1
+    if v8 Eq 3 then b30 else b27
+b27:  ; depth 1
+    v2 = add v2, 1
+    jmp b28
+b28:  ; depth 1
+    if v2 Lt v0 then b1 else b29
+b29:
+    ret 0 err 0
+b30:  ; depth 1  ; cold
+    ret err v11
+}
+
+; homes: v0=rbx v1=rsi v9=rdi v11=rbp v2=r12 v8=r13 v13=rax v14=rax v15=rax v4=r14 v5=rax v17=rcx v18=r8 v33=rdx v34=rax v35=rax v36=rdx v19=rdx v21=rdx v22=r8 v29=r15 v24=[0] v32=[1] v26=r14
+; stack slots: 2
+
+fn main() {
+b0:
+    v0 = static 0
+    v1, err v2 = call w(3, v0)
+    if v2 Eq 0 then b1 else b3
+b1:
+    v3 = call __itoa(v1)
+    v4 = static 1
+    v20 = call __cat3(0, v3, v4, 0)
+    release? v3
+    v6, err v7 = call short(1)
+    if v7 Eq 0 then b2 else b4
+b2:
+    v8 = call __itoa(v6)
+    v23 = call __cat3(0, v20, v8, 0)
+    release? v20
+    release? v8
+    v10 = static 1
+    v26 = call __cat3(0, v23, v10, 0)
+    release? v23
+    v12 = call __new48(216172786408751105)
+    store [v12], 1
+    store [v12 + 8], 2
+    v13 = add v12, 24
+    store [v12 + 16], v13
+    v14 = static 2
+    store [v12 + 24], v14
+    v15 = call last(v12, 0)
+    release? v12
+    v29 = call __cat3(0, v26, v15, 0)
+    release? v26
+    release? v15
+    call __println(v29)
+    release? v29
+    v17 = static 3
+    call turns(v17)
+    ret err 0
+b3:  ; cold
+    call __main_failed(v2)
+    ret err v2
+b4:  ; cold
+    call __main_failed(v7)
+    ret err v7
+}
+
+; homes: v0=rdx v1=rax v2=rbx v3=rbx v4=r8 v20=rsi v6=rax v7=rbx v8=rbx v23=rdi v10=r8 v26=rbx v12=rsi v13=rax v14=rax v15=rdi v29=rsi v17=rcx
+; stack slots: 0
+
+fn short(v0) {
+b0:
+    if v0 Eq 1 then b1 else b2
+b1:
+    v2 = static 0
+    call __println(v2)
+    ret 5 err 0
+b2:
+    v3 = call __new48(216172782113783809)
+    store [v3], 1
+    store [v3 + 8], 2
+    v4 = add v3, 24
+    store [v3 + 16], v4
+    store [v3 + 24], v0
+    v5, err v6 = call w(v0, v3)
+    release? v3
+    if v6 Eq 0 then b3 else b4
+b3:
+    v10 = static 0
+    call __println(v10)
+    ret v5 err 0
+b4:  ; cold
+    v8 = static 1
+    call __println(v8)
+    v9 = static 0
+    call __println(v9)
+    ret err v6
+}
+
+; homes: v0=rbx v2=rcx v3=rsi v4=rax v5=rbx v6=rdi v10=rcx v8=rcx v9=rcx
+; stack slots: 0
+
+fn last(v0, v1) {
+b0:
+    v4 = load len [v0]
+    trap if v1 Uge v4 (static 0, 1)
+    v5 = load buf [v0 + 16]
+    v6 = load ref [v5 + v1*8]
+    v7 = static 2
+    v13 = call __cat3(0, v6, v7, 0)
+    retain v13
+    v17 = load [v0]
+    v19 = load [v0 + 8]
+    if v17 Eq v19 then b1 else b2
+b1:
+    v27 = shl v17, 1
+    call __grow(v0, 8, v27)
+    jmp b2
+b2:
+    retain? v13
+    v21 = load [v0 + 16]
+    store [v21 + v17*8], v13
+    v24 = add v17, 1
+    store [v0], v24
+    store8 [v0 - 4], 1
+    release? v13
+    ret v13
+}
+
+; homes: v1=rdx v0=rbx v4=rax v5=rax v6=rdx v7=r8 v13=rsi v17=rdi v19=rax v27=r8 v21=rax v24=rdi
+; stack slots: 0
+
+fn turns(v0) {
+b0:
+    v1 = 0
+    v5 = load len [v0]
+    jmp b4
+b1:  ; depth 1
+    v6 = load buf [v0 + 16]
+    v7 = load [v6 + v1*8]
+    if v7 Eq 3 then b2 else b3
+b2:  ; depth 1
+    v8 = call __itoa(v7)
+    call __println(v8)
+    release? v8
+    ret
+b3:  ; depth 1
+    v9 = call __itoa(v7)
+    call __println(v9)
+    release? v9
+    v1 = add v1, 1
+    jmp b4
+b4:  ; depth 1
+    if v1 Ult v5 then b5 else b6
+b5:  ; depth 1
+    v10 = load len [v0]
+    if v1 Ult v10 then b1 else b6
+b6:
+    ret
+}
+
+; homes: v0=rbx v1=rsi v5=rdi v6=rax v7=rcx v8=rbx v9=rbp v10=rax
+; stack slots: 0
+
