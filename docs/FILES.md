@@ -60,7 +60,7 @@ One line per file, from the first comment of each. [ARCHITECTURE.md](ARCHITECTUR
 | back/regalloc_live | 210 | Which virtual registers are live where: per block as sets of bits, and per register as the ranges of positions between its writes and the reads that need them |
 | back/texts | 200 | Constant texts that end the output of a program are written at once, by one call of the system, so that the buffer and the heap under it are not used |
 | back/twins | 250 | The second copy of the code that the helpers of a `parallel for` run (std/prelude_parallel.lych) |
-| beside_tests | 220 | Tests of the decision which sites may answer several requests at the same time (check/beside.lych): lychee test compiler/beside_tests.lych |
+| beside_tests | 230 | Tests of the decision which sites may answer several requests at the same time (check/beside.lych): lychee test compiler/beside_tests.lych |
 | check/apart | 600 | Whether the turns of a `parallel for` may run at the same time: nothing that one turn changes may be seen by another. parallel_body.lych has looked at the ... |
 | check/apart_facts | 90 | Whether the lists of apart_says.lych tell the truth about the library: what they say of a function is worked out here from its body, down to the raw memory |
 | check/apart_flow | 130 | Where the values of a function come from, for apart.lych |
@@ -284,7 +284,7 @@ One line per file, from the first comment of each. [ARCHITECTURE.md](ARCHITECTUR
 | powers/since | 50 | What a program and its packages can do that an earlier version of it could not |
 | powers/targets | 170 | The targets of powers in words, and whether the limits of lychee.mod cover them |
 | powers_tests | 400 | Tests of `lychee can` and of the limits in lychee.mod: what a program is said to do, what the compiler refuses, and what is refused while it runs |
-| prepared_tests | 150 | Tests of the library as data (load/prepared.lych): what the compiler makes with it is what it makes from the source, for each target, and the data is there ... |
+| prepared_tests | 170 | Tests of the library as data (load/prepared.lych): what the compiler makes with it is what it makes from the source, for each target, and the data is there ... |
 | proof/aims | 230 | What a loop compares and changes, and the inputs that are aimed at that (inputs.lych): every number that turns begin with against every element that ... |
 | proof/cover | 180 | What a comparison has shown: which way each condition of the loop went in turns that the vectors made, and which of them needs more inputs, made for it by ... |
 | proof/facts | 250 | What is known about the registers of a function before a loop, read from its instructions: where each one is written, which blocks every way to the loop ... |

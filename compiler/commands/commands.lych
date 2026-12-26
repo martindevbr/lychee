@@ -132,6 +132,7 @@ fn front(path str, job LycJob, clock Clock) ?lower.Cx {
 				return none
 			}
 		}
+		load.prepare(r.prog, mode, false)
 		r.prog.errors_only = std() == "" && len(limits) == 0 && load.errors_only(r.prog, mode)
 		out := check.check(r.prog)
 		if h := job.last { append(h.outs, out) }
