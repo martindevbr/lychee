@@ -354,9 +354,9 @@ fn __os_join(t int) {
 	}
 }
 
-// Whether a thread that has ended may leave its system thread to the next one: not where libraries of others may keep something
-// for it.
-fn __os_keeps() bool { return !__calls_dlls() }
+// Whether a thread that has ended may leave its system thread to the next one. Not where libraries of others may keep something
+// for it: compiler/load/target.lych sees to that.
+fn __os_keeps() bool { return true }
 
 // Makes this one fit for that: the memory of its stack goes back, but for the last 64 KB (madvise, MADV_DONTNEED).
 fn __os_rest(s int) bool {

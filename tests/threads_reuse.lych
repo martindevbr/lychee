@@ -1,0 +1,100 @@
+// A thread that has ended leaves its system thread to the next `spawn` (std/prelude_threads.lych, "system threads that
+// wait"). Nothing of the old thread may be there.
+
+import "std/fs"
+
+fn nothing(n int) { }
+
+fn deep(n int) int {
+	if n == 0 { return 0 }
+	return deep(n - 1) + 1
+}
+
+fn endless(n int) int { return endless(n + 1) + 1 }
+
+struct Job { n int  out chan str }
+
+fn seeded(j Job) {
+	random_seed(7)
+	send(j.out, "${random(1 << 50)}")
+}
+
+fn unseeded(j Job) { send(j.out, "${random(1 << 50)}") }
+
+fn failing(j Job) {
+	a := attempt(() => endless(0)) catch e { len(e) }
+	list := make([]int, 100, j.n)
+	b := attempt(() => list[j.n + 100]) catch e { -1 }
+	send(j.out, "${a > 0} ${b} ${deep(5000)}")
+}
+
+fn parent(j Job) {
+	// These may end after this one.
+	for i in 0..3 { spawn(nothing, i) }
+	t := spawn(child, j)
+	if j.n % 2 == 0 { wait(t) }
+}
+
+fn child(j Job) {
+	words := make(map[str]int)
+	for i in 0..200 { words["w${i}"] = i + j.n }
+	sum := 0
+	for _, v in words { sum += v }
+	send(j.out, str(sum - 200 * j.n))
+}
+
+fn answers(f fn(Job), n int) []str {
+	out := make(chan str, 4)
+	ts := []
+	for i in 0..n { append(ts, spawn(f, Job{n: i, out: out})) }
+	got := []
+	for _ in 0..n { append(got, recv(out) or "") }
+	for t in ts { wait(t) }
+	return got
+}
+
+test "random numbers start anew" {
+	assert answers(seeded, 1) == answers(seeded, 1)
+	first := answers(seeded, 1)[0]
+	for _ in 0..20 { assert answers(unseeded, 1)[0] != first }
+	a := answers(unseeded, 1)[0]
+	assert a != answers(unseeded, 1)[0]
+}
+
+test "after errors and a full stack" {
+	for _ in 0..5 { assert answers(failing, 4) == make([]str, 4, "true -1 5000") }
+}
+
+test "more at once than wait for the next, and threads that start threads" {
+	for n in [1, 5, 60] { assert answers(child, n) == make([]str, n, "19900") }
+	for _ in 0..20 { assert answers(parent, 7) == make([]str, 7, "19900") }
+}
+
+test "each number of a thread is good for one wait" {
+	for _ in 0..200 {
+		t := spawn(nothing, 1)
+		wait(t)
+		assert contains(attempt(() => wait_for(t)) catch e { e }, "not a running thread")
+	}
+}
+
+fn wait_for(t int) str {
+	wait(t)
+	return ""
+}
+
+fn threads() int {
+	for l in lines(read_file("/proc/self/status") or "Threads: 1") {
+		if starts_with(l, "Threads:") { return parse_int(trim(l[8..])) or 0 }
+	}
+	return 0
+}
+
+test "they end when nobody wants them" {
+	assert len(answers(child, 30)) == 30
+	sleep(100)
+	assert threads() <= 17
+	sleep(1500)
+	assert threads() == 1
+	assert answers(child, 2) == ["19900", "19900"]
+}
