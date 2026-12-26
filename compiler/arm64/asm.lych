@@ -53,6 +53,8 @@ fn am_args() []int {
 fn clobbers(i ir.Inst) int {
 	// A program for vectors: x8 to x15, and all float registers that a call may change.
 	if i.op == ir.IR_CALL && i.sub == ir.OP_VECTOR { return 0xFF00 }
+	// __sum_run: x0 to x5, and float registers.
+	if i.op == ir.IR_CALL && i.sub == ir.OP_LEAF { return 0x803F }
 	if i.op == ir.IR_CALL { return AR_CALLER_SAVED }
 	if i.op == ir.IR_COPY || i.op == ir.IR_FILL { return 127 }
 	if i.op == ir.IR_SYSCALL { return 0x13F }
@@ -81,6 +83,7 @@ const AO_SUBS = 0xEB000000
 const AO_AND = 0x8A000000
 const AO_ORR = 0xAA000000
 const AO_EOR = 0xCA000000
+const AO_ANDS = 0xEA000000
 const AO_MUL = 0x9B007C00
 const AO_SMULH = 0x9B407C00
 const AO_SDIV = 0x9AC00C00
@@ -201,6 +204,30 @@ fn logic_i(a native.Asm, op int, d int, n int, bits int) {
 	w(a, ((op & 0x60000000) | 0x92000000) | (bits << 10) | (n << 5) | d)
 }
 
+// Which operand of an instruction is a constant that it cannot hold (opt.Opts.large): 0 for none, 1 for b, 2 for c.
+fn am_large(i ir.Inst) int {
+	if i.op == ir.IR_STORE { return 2 * int(!ir.is_reg(i.c) && i.c != 0) }
+	if ir.is_reg(i.b) || i.b == 0 || !ir.is_reg(i.a) { return 0 }
+	op := i.sub
+	compares := i.op == ir.IR_BR || i.op == ir.IR_TRAP
+	if !compares && (i.op != ir.IR_BIN || op >= ir.IB_FADD || op == ir.IB_SHL || op == ir.IB_SAR || op == ir.IB_SHR || op == ir.IB_ROL32) { return 0 }
+	if !compares && (op == ir.IB_AND || op == ir.IB_OR || op == ir.IB_XOR) { return int(bitmask(i.b) < 0) }
+	if compares || op == ir.IB_ADD || op == ir.IB_SUB || op == ir.IB_ADDO || op == ir.IB_SUBO || op == ir.IB_SET { return int(!imm12(i.b) && (i.b == 1 << 63 || !imm12(-i.b))) }
+	return 1
+}
+
+// For a constant of four different parts, such as that for a division by 10: the part that has to be put into what
+// `bitmask` can name, with the constant that this is; or [].
+fn _nearly(v int) []int {
+	for k in 0..4 {
+		for j in 0..4 {
+			u := (v & ((0xFFFF << (16 * k)) ^ -1)) | (((v >> (16 * j)) & 0xFFFF) << (16 * k))
+			if j != k && bitmask(u) >= 0 { return [k, u] }
+		}
+	}
+	return []
+}
+
 fn mov_i(a native.Asm, d int, v int) {
 	if v == 0 || v == -1 {
 		op := 0xD2800000
@@ -219,6 +246,14 @@ fn mov_i(a native.Asm, d int, v int) {
 	if bits >= 0 && zeros < 3 && ones < 3 {
 		logic_i(a, AO_ORR, d, AR_ZR, bits)
 		return
+	}
+	if zeros < 2 && ones < 2 {
+		near := _nearly(v)
+		if len(near) > 0 {
+			logic_i(a, AO_ORR, d, AR_ZR, bitmask(near[1]))
+			w(a, 0xF2800000 | (near[0] << 21) | (((v >> (16 * near[0])) & 0xFFFF) << 5) | d)
+			return
+		}
 	}
 	// movz clears the rest and movn sets it; movk fills in what differs.
 	rest := 0

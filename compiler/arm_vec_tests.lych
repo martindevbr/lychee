@@ -52,7 +52,12 @@ fn _program(last int) ir.Vec {
 	} else if last >= ir.VP_LEAST {
 		append(ops, ir.VecOp{op: last, a: random(2) * int(last >= ir.VP_FLEAST), b: n - 1 - random(3)})
 	}
-	if last == ir.VP_STORE || random(2) == 0 { append(ops, ir.VecOp{op: ir.VP_STORE, a: 3, b: 8 * (random(5) - 2), c: n - 1}) }
+	if last == ir.VP_STORE || random(2) == 0 {
+		what := n - 1
+		// Something that is the same in every turn.
+		if random(6) == 0 { what = 3 + random(3) }
+		append(ops, ir.VecOp{op: ir.VP_STORE, a: 3, b: 8 * (random(5) - 2), c: what})
+	}
 	return ir.Vec{ops: ir.needed(ops, true), bases: 4, scalars: 2, gathers: last >= ir.VP_LEAST}
 }
 

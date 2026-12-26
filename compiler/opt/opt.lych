@@ -59,8 +59,10 @@ struct Opts {
 	bytes bool
 	// float constants of loops in registers, and the smaller and the larger float without a jump
 	floats bool
-	// ints of more than 32 bits stay in registers over a loop (hold)
-	ints bool
+	// ints that an instruction cannot hold stay in registers over a loop (hold): how many registers the target has for
+	// what lives as long as a loop, 0 for no such thing, and which operand is one, 0 for none, 1 for b, 2 for c
+	ints int
+	large fn(ir.Inst) int
 	// objects that stay in their function live in registers
 	objects bool
 	// a new object takes the memory of the one whose place it gets
@@ -76,7 +78,7 @@ struct Opts {
 }
 
 fn op_all(on bool) Opts {
-	return Opts{consts: on, copies: on, dce: on, rc: on, inline: on, strength: on, divide: on, addr: on, peep: on, early: on, ranges: on, reuse: on, thread: on, guards: on, states: on, strides: on, unroll: on, turns: on, select: on, sums: on, vectors: false, check: Check{on: on}, bytes: false, floats: false, ints: false, objects: on, renew: on, shapes: Shapes{news: [], types: [], first: 0, bits: [], copies: false, tables: {}}, sum_run: -1, fma: -1, rounds: 3, limit: INLINE_LIMIT}
+	return Opts{consts: on, copies: on, dce: on, rc: on, inline: on, strength: on, divide: on, addr: on, peep: on, early: on, ranges: on, reuse: on, thread: on, guards: on, states: on, strides: on, unroll: on, turns: on, select: on, sums: on, vectors: false, check: Check{on: on}, bytes: false, floats: false, ints: 0, large: large, objects: on, renew: on, shapes: Shapes{news: [], types: [], first: 0, bits: [], copies: false, tables: {}}, sum_run: -1, fma: -1, rounds: 3, limit: INLINE_LIMIT}
 }
 
 // The passes to run for a value of LYCHEE_OPT: "0" turns every pass off, otherwise it is a
@@ -234,7 +236,7 @@ fn _loop_forms(f ir.Func, n int, o Opts, first int, changed bool) {
 		cleanup(f)
 	}
 	if split && tails(f) { cleanup(f) }
-	if o.floats { hold(f, o.ints, paths) }
+	if o.floats { hold(f, o.ints, o.large, paths) }
 }
 
 // Hears what threads found wrong while the passes went on. Such a function goes back to what it was and is made
