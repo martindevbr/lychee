@@ -1,0 +1,124 @@
+// JSON without declared types: Dyn of std/json. Run with: lychee test tests/json_dyn.lych
+import "std/json"
+import "std/ui"
+
+const TEXT = "{\"name\": \"Ana\", \"age\": 41, \"size\": 1.75, \"on\": true, \"none\": null, \"tags\": [\"a\", \"b\"], \"rows\": [{\"id\": 1, \"text\": \"x\"}, {\"id\": 2, \"text\": \"y\", \"last\": 7}], \"grants\": {\"p\": {\"use\": true}, \"q\": {\"use\": false}}}"
+
+struct State { data Dyn  picked ?Dyn  count int }
+
+fn greet(name str, times int) str { return repeat("hi ${name} ", times) }
+
+fn when_some(n int) ?int { return n }
+
+fn action(a Dyn) str { return "${a.name}>${a.to}" }
+
+fn names(rows []Dyn) []str { return map(rows, r => str(r.text)) }
+
+test "a value is read as what its place needs" {
+	d := json_decode[Dyn](TEXT)?
+	assert greet(d.name, 2) == "hi Ana hi Ana "
+	assert d.name == "Ana" && d.age == 41 && d.on == true && d.name != 5 && d.nope != "x"
+	assert d.age + 1 == 42 && 2 * d.age == 82 && d.age > 40 && d.size * 2.0 == 3.5 && float(d.size) == 1.75 && int(d.age) == 41
+	assert "${d.name} is ${d.age}, ${d.size}, ${d.on}, ${d.tags}" == "Ana is 41, 1.75, true, [\"a\",\"b\"]"
+	assert upper(d.name) + "!" == "ANA!" && d["name"] == "Ana" && d.rows[1].text == "y" && len(d.rows) == 2 && len(d.name) == 3
+	if d.on { d.age = 42 }
+	assert !(d.grants.q.use) && d.age == 42
+	var tags []str = d.tags
+	assert tags == ["a", "b"] && contains(d.tags, "b") && !contains(d.tags, "c") && has(d, "age") && !has(d, "nope")
+	n := 0
+	match d.name {
+		"Ana" { n = 1 }
+		else { }
+	}
+	match d.rows[0].id {
+		1 { n += 1 }
+		else { }
+	}
+	assert n == 2
+}
+
+test "lists and objects" {
+	d := json_decode[Dyn](TEXT)?
+	assert names(d.rows) == ["x", "y"] && names(filter(d.rows, r => r.id == 2)) == ["y"]
+	assert any(d.rows, r => r.text == "y") && !all(d.rows, r => r.id > 1) && join(d.tags, "+") == "a+b" && join(map(d.rows, r => r.text), "") == "xy"
+	seen := []
+	for r in d.rows { append(seen, int(r.id)) }
+	for id, g in d.grants {
+		if g.use { append(seen, len(id)) }
+	}
+	assert seen == [1, 2, 1] && keys(d.grants) == ["p", "q"] && filter(keys(d.grants), id => d.grants[id].use) == ["p"]
+	rows := d.rows[..1]
+	sort_by(rows, r => int(r.id))
+	assert len(rows) == 1 && len(d.rows[..min(60, len(d.rows))]) == 2
+}
+
+test "what may be missing" {
+	d := json_decode[Dyn](TEXT)?
+	assert (d.nope or "no") == "no" && (d.none or 3) == 3 && (d.name or "no") == "Ana" && (d.a.b.c or false) == false
+	assert len(d.nope or []) == 0 && len(d.tags or []) == 2 && (d.rows[0].last or 0) + (d.rows[1].last or 0) == 7
+	assert (d.nope or d.name or "") == "Ana" && len(d.nope or {}) == 0
+	assert d.nope == none && d.none == none && d.age != none
+	if x := d.nope { assert x == 1 }
+	last := given(d.rows[1].last, x => "last ${x}") or "none"
+	assert last == "last 7"
+	pick := (r Dyn) => {
+		x := r.last or return 0
+		return int(x)
+	}
+	assert pick(d.rows[0]) == 0 && pick(d.rows[1]) == 7
+	s := State{}
+	assert s.data.rows == none && len(s.data.rows or []) == 0 && s.picked == none
+	s.data = d
+	s.count = d.age
+	s.picked = d.rows[0]
+	assert s.data.name == "Ana" && s.count == 41
+}
+
+test "values for JSON" {
+	n := 5
+	d := json_decode[Dyn]("{}")?
+	d.name = "a \"b\"\n"
+	d.list = [1, 2]
+	d.more = {"on": true, "n": n, "none": none, "size": 1.5, "in": [1, "x", {"y": []}]}
+	assert json_encode(d) == "{\"name\":\"a \\\"b\\\"\\u000a\",\"list\":[1,2],\"more\":{\"on\":true,\"n\":5,\"none\":null,\"size\":1.5,\"in\":[1,\"x\",{\"y\":[]}]}}"
+	var e Dyn = {"action": "edit", "id": n}
+	assert e.id == 5 && json_encode(e) == "{\"action\":\"edit\",\"id\":5}" && json_encode(json_decode[Dyn](json_encode(d))?) == json_encode(d)
+	var o ?int = none
+	d = json_decode[Dyn]("{}")?
+	d.a = o
+	d.b = when_some(3)
+	d.c = ["x", "y"]
+	d.d = [[1], []]
+	d.e = {"k": [true]}
+	assert json_encode(d) == "{\"a\":null,\"b\":3,\"c\":[\"x\",\"y\"],\"d\":[[1],[]],\"e\":{\"k\":[true]}}"
+	assert len(json_decode[[]Dyn]("[1, {}]")?) == 2 && json_decode[map[str]Dyn]("{\"a\": 1}")?["a"] == 1
+	assert error_of(json_decode[[]Dyn]("{}")) == "json: expected a list"
+	// several types in one literal make it JSON
+	made := map([1, 2], k => {"id": k, "name": "n${k}", "at": none, "in": {}})
+	assert json_encode(made) == "[{\"id\":1,\"name\":\"n1\",\"at\":null,\"in\":{}},{\"id\":2,\"name\":\"n2\",\"at\":null,\"in\":{}}]"
+	assert action({"name": "x", "to": "y"}) == "x>y" && action({"name": "x", "to": n}) == "x>5"
+	// inside declared types
+	s := State{data: e, count: 1}
+	assert json_encode(s) == "{\"data\":{\"action\":\"edit\",\"id\":5},\"picked\":null,\"count\":1}"
+	assert json_decode[State]("{\"data\": {\"a\": [1]}, \"count\": 2}")?.data.a[0] == 1
+	var back State = json_decode[Dyn](json_encode(s))?
+	assert back.data.id == 5
+}
+
+test "texts and numbers as JSON has them" {
+	assert json_decode[Dyn]("\"\\u00e9\\ud83d\\ude00\\t\\/\"")? == "é😀\t/"
+	assert map(json_decode[Dyn]("[-1, 2.0, 1e3, 0.50, -0]")? or [], x => str(x)) == ["-1", "2", "1e3", "0.50", "-0"]
+	for wrong in ["", "[1,]", "{\"a\" 1}", "01", "1.", "-", "\"a", "\"\\x\"", "\"\\ud83d\"", "tru", "[1] 2", "{1: 2}", "\"\n\"", "[1", "\"\\u12g4\"", "+1", ".5", "1e", repeat("[", 600)] {
+		if error_of(json_decode[Dyn](wrong)) == none { println("read: ${wrong}") }
+		assert error_of(json_decode[Dyn](wrong)) != none
+	}
+	// In a page the words are those of the browser.
+	e := error_of(json_decode[Dyn]("[1 2]")) or ""
+	assert starts_with(e, "json: ") && contains(e, "at position 3")
+}
+
+test "in a page" {
+	d := json_decode[Dyn](TEXT)?
+	assert html_text(html("<p class='a ${d.name}' title=${d.name} hidden=${d.on} data-on=${d.on}>${d.age} ${d.none} ${d.tags[0]}</p>")) == "<p class=\"a Ana\" title=\"Ana\" hidden data-on=\"true\">41  a</p>"
+	assert html_text(html("${map(d.rows, r => html("<li key=${r.id}>${r.text}${when((r.last or 0) > 0, "!")}</li>"))}")) == "<li>x</li><li>y!</li>"
+}

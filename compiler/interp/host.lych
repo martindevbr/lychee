@@ -175,6 +175,8 @@ fn _real(vm Vm, w []int) int {
 		if !_pointer(vm, c, 1, 8, VU_READ_MANY) { return VE_FAULT }
 		return _do(vm, c)
 	}
+	// TCSBRK, TCFLSH, TIOCEXCL and TIOCNXCL of a serial port take a number and no place.
+	if n == 16 && contains([0x5409, 0x540B, 0x540C, 0x540D], a[1]) { return _do(vm, c) }
 	buf := _buffer(n)
 	if len(buf) > 0 {
 		size := -buf[1]
@@ -214,9 +216,14 @@ fn _real(vm Vm, w []int) int {
 		if !_path(vm, c, 1) { return VE_FAULT }
 		return _do(vm, c)
 	}
-	// rename, symlink
-	if n == 82 || n == 88 {
+	// rename, link, symlink
+	if n == 82 || n == 86 || n == 88 {
 		if !_path(vm, c, 0) || !_path(vm, c, 1) { return VE_FAULT }
+		return _do(vm, c)
+	}
+	// renameat2
+	if n == 316 {
+		if !_path(vm, c, 1) || !_path(vm, c, 3) { return VE_FAULT }
 		return _do(vm, c)
 	}
 	if n == 4 || n == 6 {

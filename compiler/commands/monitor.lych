@@ -1,0 +1,109 @@
+// `lychee monitor`: shows what the program on a chip prints, sends it the lines that are typed, and says how it ended.
+// Errors come with file and line from the chip itself (std/os_chip_trap.lych), so nothing has to be looked up here.
+
+import "std/serial"
+import "../flash"
+
+struct Monitor {
+	name str
+	port Serial
+	wire flash.Wire
+	open bool
+	seconds int
+	// Bytes that may be the end of the program: 4 and its exit code, with nothing after them.
+	held []byte
+}
+
+fn monitor_command(rest []str) int {
+	c := _chip_options(rest, _MONITOR_HOW, true) catch e {
+		error(e)
+		return 1
+	}
+	return _monitor(c) catch e {
+		error(e)
+		return 1
+	}
+}
+
+fn _monitor(c ChipOptions) !int {
+	p := flash.open(c.port)?
+	if c.speed > 0 { serial_speed(p, c.speed)? }
+	return watch_chip(Monitor{name: p.name, port: p, wire: flash.wire(p, false), open: true, seconds: c.seconds})?
+}
+
+fn _typed(lines chan str) {
+	while true {
+		if line := read_line() { send(lines, line) } else { return }
+	}
+}
+
+// What of the bytes that came can be shown now. The rest is held: a 4 and one byte more at the end.
+fn shown_now(held []byte, came str) str {
+	push(held, came)
+	n := len(held)
+	keep := 0
+	if n > 0 && int(held[n - 1]) == 4 { keep = 1 }
+	if n > 1 && int(held[n - 2]) == 4 { keep = 2 }
+	out := str(held[..n - keep])
+	rest := held[n - keep..]
+	while len(held) > 0 { pop(held) }
+	push(held, str(rest))
+	return out
+}
+
+// Until Ctrl+C, the end of the program or the time that was asked for. The exit code is that of the program.
+fn watch_chip(m Monitor) !int {
+	stopping()
+	print_err("${m.name}: Ctrl+C ends this\n")
+	lines := make(chan str)
+	spawn(_typed, lines)
+	until := 0
+	if m.seconds > 0 { until = time_ms() + m.seconds * 1000 }
+	quiet := 0
+	while !stopping() && (until == 0 || time_ms() < until) {
+		if !m.open {
+			_again(m)
+			continue
+		}
+		while select(lines, 0) == 0 {
+			line := recv(lines) catch e { break }
+			m.wire.say(bytes("${line}\n")) catch e { _gone(m) }
+		}
+		came := m.wire.hear(100) catch e {
+			_gone(m)
+			continue
+		}
+		if came != "" {
+			print(shown_now(m.held, came))
+			flush()
+			quiet = 0
+			continue
+		}
+		quiet += 1
+		if quiet >= 3 && len(m.held) == 2 {
+			code := int(m.held[1])
+			serial_close(m.port)
+			print_err("the program ended with code ${code}\n")
+			return code
+		}
+	}
+	serial_close(m.port)
+	return 0
+}
+
+// The USB port of a chip goes away when it starts again, or somebody pulled the cable.
+fn _gone(m Monitor) {
+	if !m.open { return }
+	m.open = false
+	serial_close(m.port)
+	print_err("${m.name} is gone: waiting for it\n")
+}
+
+fn _again(m Monitor) {
+	sleep(100)
+	p := flash.open(m.name) catch e { return }
+	m.port = p
+	m.wire = flash.wire(p, m.wire.usb)
+	m.open = true
+	m.held = []
+}

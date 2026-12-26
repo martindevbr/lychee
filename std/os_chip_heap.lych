@@ -11,7 +11,7 @@
 // free blocks are joined each time that half of the memory in use was given back since the last
 // time; the lists are in the order of the addresses then, and the lowest block is taken first.
 
-// Lists of free blocks: one word per class up to 16, and in word 0 all the larger ones.
+// Lists of free blocks: one word per class up to __HEAP_SMALL, and in word 0 all the larger ones.
 global __heap_lists int
 // Bytes in the lists, and bytes given back since the neighbours were joined.
 global __heap_free int
@@ -19,7 +19,9 @@ global __heap_loose int
 // The least class that would do for the list that grows now, or 0.
 global __heap_least int
 // Memory from __hp to __hend was never used.
-const __HEAP_SMALL = 16
+// Blocks of up to 384 bytes. A small map (__MAP_SMALL) is one of them: a larger block looks for its place among all
+// the free ones of its list, which takes long where there are thousands.
+const __HEAP_SMALL = 24
 const __HEAP_FREE = 0xFFFFFF
 
 fn __chip_class(n int) int {

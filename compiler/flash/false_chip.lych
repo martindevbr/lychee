@@ -1,0 +1,241 @@
+// A false chip for tests: the boot code of an ESP32 as far as `lychee flash` uses it, with a flash memory, the
+// lines of a board, a clock that only it moves on, and disturbances to order.
+
+import "std/compress"
+import "std/host"
+import "std/net_bytes"
+
+struct FalseChip {
+	id int
+	usb bool
+	mac []int
+	flash []byte
+	// Its registers, by address.
+	regs map[int]int
+	// What it answers for the flags and the count of its fuses.
+	flags int
+	crypt int
+	// "boot", "run", or "off" while it is held in reset.
+	mode str
+	dtr bool
+	rts bool
+	// DTR alone was seen on the USB port: the next reset leads into the boot code.
+	asked bool
+	resets int
+	speed int
+	// The speed of the port on this side.
+	port int
+	now int
+	// What is on its way to us, and what came and is no whole frame yet.
+	out []byte
+	frames Frames
+	// The packed data under way: where it goes, how much, the next number.
+	at int
+	want int
+	left int
+	next int
+	packed []byte
+	// Each piece that was erased: start and end.
+	erased [][]int
+	attached bool
+	said int
+	// Disturbances: the byte with this number on its way is lost, 0 for none; the answer with this number too; so many
+	// wrong MD5 sums to come; so many blocks refused; text of the program at its start.
+	lose_in int
+	lose_out int
+	wrong int
+	refuse int
+	deaf bool
+	hello str
+	count_in int
+	count_out int
+}
+
+fn false_chip(id int, usb bool) FalseChip {
+	f := FalseChip{id: id, usb: usb, mac: [0xF4, 0x12, 0xFA, 1, 2, 3], flash: [], regs: {}, mode: "run", speed: 115200, port: 115200, out: [], frames: Frames{}, packed: [], erased: [], hello: ""}
+	f.flash = make([]byte, 1 << 20)
+	for i in 0..len(f.flash) { f.flash[i] = byte(0xFF) }
+	efuse := 0x60007044
+	if id == 5 { efuse = 0x60008844 }
+	m := f.mac
+	f.regs[efuse] = m[2] << 24 | m[3] << 16 | m[4] << 8 | m[5]
+	f.regs[efuse + 4] = m[0] << 8 | m[1]
+	if id == 0 { f.regs[0x40001000] = 0x00F01D83 }
+	return f
+}
+
+fn false_wire(f FalseChip) Wire {
+	return Wire{
+		name: "COM9", usb: f.usb,
+		say: (data []byte) => _hears(f, data),
+		hear: (ms int) => {
+			f.now += max(ms, 1)
+			if len(f.out) == 0 { return "" }
+			// In pieces, as they come.
+			n := min(len(f.out), 700)
+			got := str(f.out[..n])
+			f.out = f.out[n..]
+			return got
+		},
+		lines: (dtr bool, rts bool) => _pulled(f, dtr, rts),
+		speed: (n int) => { f.port = n },
+		clear: () => { f.out = [] },
+		rest: (ms int) => { f.now += ms },
+		clock: () => f.now,
+	}
+}
+
+fn _starts(f FalseChip, boot bool) {
+	f.resets += 1
+	f.speed = 115200
+	f.frames = Frames{}
+	f.packed = []
+	f.left = 0
+	f.attached = false
+	if boot {
+		f.mode = "boot"
+		push(f.out, "ESP-ROM:esp32s3-20210327\r\nrst:0x15 (USB_UART_CHIP_RESET),boot:0x0 (DOWNLOAD(USB/UART0))\r\nwaiting for download\r\n")
+	} else {
+		f.mode = "run"
+		push(f.out, f.hello)
+	}
+}
+
+fn _pulled(f FalseChip, dtr bool, rts bool) {
+	was := f.rts && !f.dtr
+	f.dtr = dtr
+	f.rts = rts
+	if f.usb {
+		if dtr && !rts { f.asked = true }
+		if !dtr && !rts { f.asked = false }
+		if rts && !dtr && !was { _starts(f, f.asked) }
+		return
+	}
+	if rts && !dtr {
+		f.mode = "off"
+	} else if was {
+		_starts(f, dtr && !rts)
+	}
+}
+
+fn _hears(f FalseChip, data []byte) {
+	if f.mode != "boot" || f.deaf { return }
+	for b in data {
+		f.count_in += 1
+		if f.lose_in > 0 && f.count_in == f.lose_in { continue }
+		// Another speed: only nonsense arrives.
+		if f.port != f.speed { b = byte(int(b) ^ 0x55) }
+		append(f.frames.buf, b)
+	}
+	while true {
+		q := next_frame(f.frames, b => len(b) >= 8 && int(b[0]) == 0 && get_u16_le(b, 2) == len(b) - 8) or []
+		if len(q) == 0 { break }
+		_does(f, int(q[1]), get_u32_le(q, 4), q[8..])
+	}
+}
+
+fn _answers(f FalseChip, op int, value int, data []byte) {
+	out := [byte(1), byte(op)]
+	put_u16_le(out, len(data) + 4)
+	put_u32_le(out, value)
+	push(out, str(data))
+	for _ in 0..4 { append(out, 0) }
+	_goes(f, out)
+}
+
+fn _goes(f FalseChip, out []byte) {
+	f.count_out += 1
+	f.said += 1
+	if f.count_out == f.lose_out { return }
+	push(f.out, str(framed(out)))
+}
+
+fn _refuses(f FalseChip, op int, why int) {
+	_goes(f, [byte(1), byte(op), 4, 0, 0, 0, 0, 0, 1, byte(why), 0, 0])
+}
+
+fn _does(f FalseChip, op int, sum int, d []byte) {
+	w := (k int) => get_u32_le(d, 4 * k)
+	if op == 0x08 {
+		for _ in 0..8 { _answers(f, op, 0x20120707, []) }
+	} else if op == 0x0A {
+		_answers(f, op, f.regs[w(0)] or 0, [])
+	} else if op == 0x09 {
+		old := f.regs[w(0)] or 0
+		f.regs[w(0)] = (old & (w(2) ^ 0xFFFFFFFF)) | (w(1) & w(2))
+		// The flash memory says who it is: 1 MB.
+		if w(0) == 0x60002000 && w(1) == 1 << 18 {
+			f.regs[0x60002000] = 0
+			f.regs[0x60002058] = 0x1440EF
+		}
+		_answers(f, op, 0, [])
+	} else if op == 0x14 && f.id != 0 {
+		out := []
+		put_u32_le(out, f.flags)
+		append(out, byte(f.crypt))
+		for _ in 0..7 { append(out, 0) }
+		put_u32_le(out, f.id)
+		put_u32_le(out, 0)
+		_answers(f, op, 0, out)
+	} else if op == 0x0D || op == 0x0B {
+		f.attached = true
+		_answers(f, op, 0, [])
+	} else if op == 0x0F {
+		_answers(f, op, 0, [])
+		f.speed = w(0)
+	} else if op == 0x0E && f.attached {
+		_answers(f, op, 0, f.flash[w(0)..w(0) + 64])
+	} else if op == 0x10 && f.attached {
+		f.left = w(0)
+		f.want = w(1)
+		f.at = w(3)
+		f.next = 0
+		f.packed = []
+		from := f.at & -4096
+		to := min((f.at + f.left + 4095) & -4096, len(f.flash))
+		append(f.erased, [from, to])
+		for i in from..to { f.flash[i] = byte(0xFF) }
+		_answers(f, op, 0, [])
+	} else if op == 0x11 && f.left > 0 {
+		_block(f, op, sum, w(0), w(1), d[16..])
+	} else if op == 0x13 && f.attached {
+		good := host_md5(f.flash[w(0)..w(0) + w(1)])
+		if f.wrong > 0 {
+			f.wrong -= 1
+			good = repeat("0", 32)
+		}
+		_answers(f, op, 0, bytes(good))
+	} else {
+		_refuses(f, op, 5)
+	}
+}
+
+fn _block(f FalseChip, op int, sum int, n int, k int, part []byte) {
+	if f.refuse > 0 {
+		f.refuse -= 1
+		_refuses(f, op, 8)
+		return
+	}
+	s := 0xEF
+	for b in part { s = s ^ int(b) }
+	if n != len(part) || s != sum {
+		_refuses(f, op, 7)
+		return
+	}
+	if k != f.next {
+		_refuses(f, op, 6)
+		return
+	}
+	push(f.packed, str(part))
+	f.next += 1
+	if f.next == f.want {
+		text := zlib_decompress(str(f.packed)) catch e {
+			_refuses(f, op, 11)
+			return
+		}
+		// A flash memory can only turn ones into zeros.
+		for i in 0..len(text) { f.flash[f.at + i] = byte(int(f.flash[f.at + i]) & int(text[i])) }
+		f.left = 0
+	}
+	_answers(f, op, 0, [])
+}

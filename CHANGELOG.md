@@ -6,6 +6,15 @@ Each release on GitHub takes its notes from the section of its version here. Bef
 
 New:
 
+- `Dyn` of `std/json`: JSON without declared types. `d := json_decode[Dyn](text)?`, then `d.user.name`, `d.rows[0]`, `d.size or 10`; each value is checked where it is used. `{"id": 5, "tags": ["a"]}` makes one.
+- Pages of `std/ui` load a third to a half less: a small loader of their own, traces in a file that is fetched only after an error, shorter code, and JSON read by the browser. `bind` works on fields of a `Dyn`.
+- `a or b`, where b is an optional too, gives the first that has a value: `when(x, "a") or when(y, "b") or "c"`.
+- `lychee map --target wasm FILE` says which functions take the bytes of a module.
+
+## 0.45.0
+
+New:
+
 - The compiler checks pins, buses, memory and the board of a chip before anything is flashed (`E053`): a pin used for two things, one the flash memory needs, a bus speed that cannot be. `build` names the pins and the deepest stack. New: `chip_board`, `pin_allow`; none of it adds a byte.
 - `lychee start "words of a task"` prints a tested example close to it, with the signatures it needs, in at most about 500 tokens. `lychee spec` is 46% shorter: what a clear error teaches anyway is left to the error. Whether whole sessions cost less has not been measured yet.
 - `lychee dev main.lych` runs a program and starts it anew when its files change: requests wait instead of failing, the last good version goes on while there is an error, and pages load again by themselves and show the error. `lychee dev --wait` tells scripts and agents when a change is built, with its errors. Programs with `std/ui` are built and served too. It answers only under localhost (other devices: `LYCHEE_HOST`) and never overwrites a `NAME.js` that it did not write.

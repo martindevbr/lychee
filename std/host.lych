@@ -5,6 +5,8 @@
 // system call is not: whoever makes one says which arguments are places in the buffer, and
 // has to see to it that the system stays inside.
 
+import "std/postgres_md5"
+
 fn _mem_bad(at int) {
 	println("std/host: place ${at} is outside the bytes")
 	exit(2)
@@ -179,4 +181,9 @@ fn host_ring(at int, size int) []byte {
 	__copy(to + n, at + 4096, head - tail - n)
 	__st(at + 1032, head)
 	return b
+}
+
+// The MD5 of some bytes, 32 hex digits, for chips whose boot code checks with it. It protects from nobody.
+fn host_md5(data []byte) str {
+	return __pg_md5(data)
 }

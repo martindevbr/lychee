@@ -12,7 +12,9 @@ fn __ui_send(fields str) str {
 }
 
 fn __ui_ask(fields []str) str {
-	return __ui_send(join(map(fields, f => "${replace(f, "\0", "")}\0"), ""))
+	out := make([]byte, 0)
+	for f in fields { __ui_field(out, f) }
+	return __ui_send(str(out))
 }
 
 // The text that comes with an event.

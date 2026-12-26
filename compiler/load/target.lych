@@ -260,7 +260,7 @@ fn of(mode int) Target {
 			Lack{what: "threads", fix: "do the work in one loop, with time_ms() to see what is due, ${native}", funcs: ["__os_thread"]},
 			Lack{what: "other programs", fix: "do the work in this program, ${native}", funcs: ["__os_run", "__os_spawn", "__os_wait", "__os_kill", "__os_proc_start", "__os_proc_wait", "__os_proc_use", "__os_proc_stop", "__os_proc_born"]},
 			Lack{what: "the memory of a machine", fix: "use a size that fits the chip, ${native}", funcs: ["__os_memory_now"]},
-			Lack{what: "files", fix: "keep the data in a constant, or send it over the serial port with println, ${native}", funcs: ["__os_open", "__os_open_excl", "__os_create", "__os_exists", "__os_delete", "__os_mkdir", "__os_dir", "__os_is_dir", "__os_rmdir", "__os_full", "__os_chmod", "__os_rename", "__os_file_info", "__os_file_lock", "__os_kind", "__os_copy_into", "__os_delete_tree", "__os_mkdir_private"]},
+			Lack{what: "files", fix: "keep the data in a constant, or send it over the serial port with println, ${native}", funcs: ["__os_open", "__os_open_excl", "__os_create", "__os_exists", "__os_delete", "__os_mkdir", "__os_dir", "__os_is_dir", "__os_rmdir", "__os_full", "__os_chmod", "__os_rename", "__os_file_info", "__os_file_lock", "__os_kind", "__os_mode", "__os_place", "__os_copy_into", "__os_delete_tree", "__os_mkdir_private"]},
 			Lack{what: "a network", fix: "send the data over the serial port with println, ${native}", funcs: ["__os_socket", "__os_net_start", "__os_accept", "__os_resolve", "__os_connect", "__os_poll_new"]},
 			Lack{what: "the date", fix: "count from the start with time_ms(), ${native}", funcs: ["__os_unix_time", "__os_unix_ms"]},
 			Lack{what: "std/compress", fix: "send the data as it is: a window of 32 KB is a large part of the memory of the chip, ${native}", funcs: ["__def_new", "__inf_new"]},
@@ -290,6 +290,11 @@ fn stands_for(t Target, key str) str {
 	if key == "std/wire_link" {
 		if t.js { return "wire_page" }
 		return "wire_net"
+	}
+	if key == "std/serial_wires" {
+		if t.chip || t.js { return "serial_none" }
+		if t.dlls { return "serial_windows" }
+		return "serial_linux"
 	}
 	if t.chip { return "bus_chip" }
 	if t.name == "linux" || t.name == "linux-arm64" { return "bus_linux" }

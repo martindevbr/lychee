@@ -17,6 +17,8 @@
 import "std/json"
 import "std/template"
 import "std/ui_draw"
+import "std/ui_heap"
+import "std/ui_short"
 
 // A piece of a page. shape is its text with a mark for each value, the byte 1 and the number of its part: in a
 // comment for one between tags, and in a tag in the attribute `ly`, with the name of the attribute, `0:class`;
@@ -94,7 +96,11 @@ fn __ui_many_or(v ?[]Html) UiPart {
 	return UiNone
 }
 
-fn __ui_or(v ?str) str { return v or "" }
+// A JSON value in an attribute: a bool says whether it is there.
+fn __ui_dyn(v Dyn, name str) UiPart {
+	if v.kind == __DYN_BOOL { return UiFlag(v.text == "true") }
+	return __ui_text_or(__dyn_shown(v, name))
+}
 
 // What stands in an attribute that holds an address: "#blocked" for one that would run code. std/ui.js has the
 // same rules for the page.
