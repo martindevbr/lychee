@@ -167,6 +167,8 @@ test "errors in errors, and calls that end in every way" {
 }
 
 test "a full stack in the middle of literals" {
+	// WebAssembly ends there.
+	if os_name() == "wasm" { return }
 	ns := names()
 	for n in 0..6 {
 		x := attempt(() => endless(v => len(ns) + v, n)) or -7
