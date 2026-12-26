@@ -368,6 +368,26 @@ test "a variable named defer" {
 	assert defer == 3
 }
 
+// The end passes by the second one, which holds more than the first.
+fn unlucky(l Log, n int) ! {
+	defer note(l, "closed")
+	name := "file" + str(n)
+	errdefer {
+		note(l, name)
+		for i in 0..2 { note(l, "${name}.${i}") }
+		if n > 7 { note(l, "very many") }
+	}
+	may(l, name, n > 5)?
+	note(l, "done")
+}
+
+test "a long errdefer that the end of the block passes by" {
+	l := Log{}
+	assert error_of(unlucky(l, 3)) == none && l.out == ["file3", "done", "closed"]
+	l.out = []
+	assert error_of(unlucky(l, 9)) != none && l.out == ["file9", "file9", "file9.0", "file9.1", "very many", "closed"]
+}
+
 // Texts that grow in place: one handed over by the caller, one in a field that the deferred block makes longer.
 struct Page {
 	text str

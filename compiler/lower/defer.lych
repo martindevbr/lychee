@@ -173,7 +173,8 @@ fn defer_end(l Lower, from int) {
 	temps := l.defers[from].temps
 	end := block_new(l)
 	used := !l.dead
-	if used { _go(l, Way{kind: WAY_END, target: end, owned: owned, temps: temps, defers: from}, len(l.defers)) }
+	// The bodies below need all that was held when they were reached, also those that this way passes by.
+	if used { _leave_by(l, Way{kind: WAY_END, target: end, owned: owned, temps: temps, defers: from}) }
 	// The long bodies, the last one first: how it goes on can add a way to those before it.
 	k := len(l.defers) - 1
 	while k >= from {
@@ -204,6 +205,7 @@ fn defer_end(l Lower, from int) {
 	}
 	while len(l.defers) > from { pop(l.defers) }
 	truncate(l.owned, owned)
+	truncate(l.temps, temps)
 	if used { place(l, end) }
 }
 

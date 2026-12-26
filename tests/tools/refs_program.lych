@@ -1,5 +1,6 @@
 // Random programs over lists of objects, for fuzz_refs.lych.
 import "../../tools/kit.lych"
+import "defers_program.lych" as late
 import "gen.lych"
 import "std/fs"
 
@@ -325,5 +326,6 @@ fn program(n int) !str {
 		append(src, "fn case${i}(a0 []N, b0 []N) {\n\ta := a0\n\tb := b0\n\th := H{xs: nodes(3, 5), last: none, top: node(40)}\n\tseed := node(100)\n\tp1 := over(node(61), over(node(62), wrap(node(63))))\n\tp2 := wrap(seed)\n\tq1 := Two(One(node(71)), node(72), Two(Nil, seed, One(node(73))))\n\tcount := 0\n" + join(out, "\n") + "\n\tprintln(show(a), show(b), show(h.xs), count)\n}\n")
 		append(src, "test \"case ${i}\" {\n\tprintln(\"case ${i}\")\n\txs := nodes(${between(1, 6)}, 2)\n\tcase${i}(xs, nodes(3, 1))\n\tprintln(show(xs))\n\tcase${i}(xs, xs)\n\tprintln(show(xs))\n}\n")
 	}
+	append(src, late.defers(12))
 	return join(src, "\n")
 }
