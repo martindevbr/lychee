@@ -318,9 +318,12 @@ test "what a turn pushes out of a list stays until no helper can hold on to it" 
 	watched("what a turn pushes out of a list stays until no helper can hold on to it", () => {
 		pad := repeat("x", 3000)
 		before := live_objects()
+		n := 20000
+		// The interpreter takes some fifty times as long.
+		if (env("LYCHEE_INTERP") or "") != "" { n = 200 }
 		for round in 0..3 {
 			pats := []
-			for i in 0..20000 { append(pats, "a${i}b+${pad}") }
+			for i in 0..n { append(pats, "a${i}b+${pad}") }
 			parallel for i, p in pats {
 				ok := regex_match(regex_compile(p)?, "a${i}bb${pad}")
 				pats[i] = "${ok} ${i} ${pad}"

@@ -46,12 +46,18 @@ fn elsewhere(p Serial, done chan str) {
 }
 
 test "a port that is not there, and one that nobody opened" {
-	assert starts_with(problem(() => {
-		serial_open("COM250", 9600)?
-	}), "there is no port COM250; ")
-	assert starts_with(problem(() => {
-		serial_open("0000:ffff", 9600)?
-	}), "there is no port of a USB device 0000:ffff; ")
+	if os_name() == "windows" || os_name() == "linux" {
+		assert starts_with(problem(() => {
+			serial_open("COM250", 9600)?
+		}), "there is no port COM250; ")
+		assert starts_with(problem(() => {
+			serial_open("0000:ffff", 9600)?
+		}), "there is no port of a USB device 0000:ffff; ")
+	} else {
+		assert contains(problem(() => {
+			serial_open("COM250", 9600)?
+		}), "no serial ports")
+	}
 	assert starts_with(problem(() => {
 		serial_open("COM250", 0)?
 	}), "bad speed 0")
