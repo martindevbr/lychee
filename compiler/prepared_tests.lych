@@ -88,6 +88,11 @@ test "modes that change the library read its source" {
 	}
 }
 
+test "the file in the repository stays empty, and every target has its bodies" {
+	assert read_file("compiler/load/library.dat")? == ""
+	assert load.library_made("std", 1).missing == []
+}
+
 test "the short form of a file gives the file again" {
 	for s in ["", "a", "abcabcabcabcabc", repeat("x", 5000), str(make([]byte, 700, byte(200))), read_file("std/prelude.lych")?, read_file("std/db.lych")?] {
 		short := load.squeeze(s)

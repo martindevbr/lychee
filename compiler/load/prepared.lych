@@ -44,9 +44,12 @@ struct Prepared {
 // The bit of a target in the data, or 0 for one that has no bodies there.
 fn pp_target(mode int) int {
 	if mode & (PROFILE + OBJECTS + RECORD + REPLAY + CLIB + LIB + RAW + ALL + CHIP) != 0 { return 0 }
-	if mode & WASM != 0 { return 8 }
-	if mode & LINUX != 0 { return 2 }
-	return 1
+	// By name, so that a new system has none until prepare.lych makes some for it.
+	name := of(mode).name
+	if name == "windows" { return 1 }
+	if name == "linux" || name == "linux-arm64" { return 2 }
+	if name == "wasm" { return 8 }
+	return 0
 }
 
 // The data for a program, or none when this compiler has none.

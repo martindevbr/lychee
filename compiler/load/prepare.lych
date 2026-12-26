@@ -61,10 +61,12 @@ fn prepare(prog check.Program, mode int, same bool) {
 		check.rw_u32(alone, print & 0xFFFFFFFF)
 		check.rw_u32(alone, print >> 32)
 		prog.embeds[paths.px_join(dir, "library.dat")] = str(alone)
+		print_err("note: this compiler starts slower, for one with another parser or checker built it; the next build with it repairs that\n")
 		return
 	}
 	std_dir := paths.px_join(dir, "../../std")
 	made := library_made(std_dir, print)
+	for w in made.missing { print_err("note: this compiler starts slower for ${w}\n") }
 	prog.embeds[paths.px_join(dir, "library.dat")] = made.data
 	// They stay until the command ends, which does not free them one by one.
 	prog.hold = made.hold
@@ -76,6 +78,8 @@ fn prepare(prog check.Program, mode int, same bool) {
 
 struct Made {
 	data str
+	// targets without bodies, since the library has an error there, which may be in a function that no program calls
+	missing []str
 	// what it was made from
 	hold fn() int
 }
@@ -98,7 +102,11 @@ fn library_made(std_dir str, print int) Made {
 	_data(w, files, bodies, print)
 	sorted := check.rw_sorted(w)
 	out := _data(sorted, files, bodies, print)
-	return Made{data: str(out), hold: () => len(files) + len(bodies) + len(w.list) + len(sorted.list)}
+	missing := []
+	for b in bodies {
+		if b.why != "" { append(missing, b.why) }
+	}
+	return Made{data: str(out), missing: missing, hold: () => len(files) + len(bodies) + len(w.list) + len(sorted.list)}
 }
 
 // The parts of a file that hold no functions.
@@ -135,6 +143,8 @@ struct Bodies {
 	out check.CheckOut
 	// the files of the library by their own names: std/tls_linux, which that program calls std/tls
 	files []str
+	// the first error, or ""
+	why str
 	// by file and line
 	noted map[str]check.Noted
 }
@@ -148,12 +158,17 @@ fn _checked(mode int, std_dir str) Bodies {
 	src := "${join(lines, "")}\nfn main() {\n}\n"
 	r := load_source("<library>", src, mode, std_dir)
 	b := Bodies{target: pp_target(mode), prog: r.prog, out: check.CheckOut{prog: tree.TProg{types: tree.tt_new()}, diags: []}, files: map(r.prog.files, f => std_file(of(mode), f)), noted: {}}
+	b.why = "${of(mode).name}, because of ${join(map(r.diags[..min(1, len(r.diags))], d => syntax.diag_text(d)), "")}"
 	if len(r.diags) > 0 { return b }
 	r.prog.check_all = true
 	notes := check.Notes{}
 	r.prog.notes = notes
 	out := check.check(r.prog)
-	if len(out.diags) > 0 { return b }
+	if len(out.diags) > 0 {
+		b.why = "${of(mode).name}, because of ${syntax.diag_text(out.diags[0])}"
+		return b
+	}
+	b.why = ""
 	b.out = out
 	// Programs for ARM64 take the bodies for Linux (pp_target). There these functions have other parameters.
 	other := map(filter(names(_ARM), n => ends_with(n, "*")), n => "__${n[..len(n) - 1]}")
