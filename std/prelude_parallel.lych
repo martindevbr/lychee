@@ -132,6 +132,13 @@ fn parallel_map[T, R](xs []T, f fn(T) R) []R {
 // `break` and `return x` in a turn: compiler/check/parallel_body.lych makes an error of them, after the turn has said how its
 // block ended. So the first turn, in their order, that ends the loop or fails is the one that counts.
 
+// The error of a turn that ends its loop. No program can fail with it, or see it: it has the secret of the maps, which the
+// helpers of a loop share with its thread.
+fn __par_left() str {
+	if __hseed == 0 { __hseed = __hash_seed() }
+	return "\x00left${__hseed}"
+}
+
 // Room for the values of `return`, one for each block.
 fn __par_places[T](like []T, n int) []T {
 	return __par_room[T](n)
@@ -149,10 +156,10 @@ fn __par_least(a int, b int) int {
 	return min(a, b)
 }
 
-// __par_run for a loop whose turns pass errors up too.
+// __par_run for a loop that turns can end.
 fn __par_search(n int, f int, words int, code int, worker int, each int, alone int) ! {
 	__par_run(n, f, words, code, worker, each, alone) catch e {
-		if e != "\x00left" { fail e }
+		if e != __par_left() { fail e }
 	}
 }
 
