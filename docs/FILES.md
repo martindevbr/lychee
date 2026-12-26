@@ -431,7 +431,7 @@ One line per file, from the first comment of each. [ARCHITECTURE.md](ARCHITECTUR
 | fourier_signal | 130 | Part of std/fourier: windows, power spectra and filters |
 | fs | 330 | File access |
 | fs_path | 110 | Part of std/fs: paths as text |
-| fs_tree | 150 | Part of std/fs: copies of files and directories, directories with all that is in them, and temporary ones |
+| fs_tree | 160 | Part of std/fs: copies of files and directories, directories with all that is in them, and temporary ones |
 | hash | 140 | Hash functions |
 | heap | 70 | A priority queue: items come out smallest key first |
 | host | 190 | What the interpreter of the compiler needs from the machine: words in a list of bytes, and on Linux the calls of the system with buffers in such a list |
@@ -522,7 +522,7 @@ One line per file, from the first comment of each. [ARCHITECTURE.md](ARCHITECTUR
 | os_wasm_threads | 220 | Threads and channels for WebAssembly, for programs that call spawn: each thread is an instance of the module |
 | os_windows | 590 | Operating system layer for Windows |
 | os_windows_dirs | 170 | Operating system layer for Windows: what a path is, whole directories, processes and memory |
-| os_windows_files | 550 | Operating system layer for Windows: files |
+| os_windows_files | 570 | Operating system layer for Windows: files |
 | os_windows_lib | 60 | Libraries made of Lychee, for Windows: threads of the host, faults, memory for results |
 | os_windows_net | 460 | Operating system layer for Windows: sockets, for std/http and its client |
 | os_windows_proc | 370 | Operating system layer for Windows: programs that std/proc starts, watches and ends |
