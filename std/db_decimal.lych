@@ -47,6 +47,8 @@ fn __db_enc__exact(v str, cut int) str {
 	return __db_number(v) or __db_enc(v, cut)
 }
 
+fn __db_order_key__exact(p, n, k int) str { return "${__db_enc__exact(__db_str(p, n), 1 << 40)}${__db_be64(k)}" }
+
 fn __db_vcmp__exact(a, b str) int {
 	if __db_is_int(a) && __db_is_int(b) { return __db_vcmp(a, b) }
 	if __db_number(a) == none && __db_number(b) == none { return __strcmp(a, b) }

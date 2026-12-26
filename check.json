@@ -68,7 +68,7 @@
  ],
  "copies": {
   "tests/tools/interpreter.sh": "f285d86a93d3623426b4cce66aa47e63c2e3aed92d5b7d4a518d71abaeda5e09",
-  ".github/workflows/ci.yml": "e120a4594c8246f0c6e051f5679131065fd41aae3f9bde5a100921eb48eae77b"
+  ".github/workflows/ci.yml": "51dab7a919e048f9093aaef8c11349e4ce21d581517ce7d7bacc940a10d0e618"
  },
  "blocked": [
   "os error 225",
@@ -568,6 +568,7 @@
   {"name": "app:{name}", "mem": 150, "each": ["tests/apps/*.lych"], "secs": 300, "must": ["passed, 0 failed"], "never": ["leaked"], "touch": ["{file}^"], "cmd": ["{lychee}", "test", "{file}"]},
   {"name": "interp-app:{name}", "mem": 350, "each": ["tests/apps/*.lych"], "on": ["linux"], "env": ["LYCHEE_INTERP=check"], "secs": 600, "must": ["passed, 0 failed"], "touch": ["{file}^"], "cmd": ["{lychee}", "test", "{file}"]},
   {"name": "check_apps", "mem": 150, "touch": ["tests/apps/*"], "cmd": ["{python}", "tests/apps/check_apps.py", "--cases", "100", "{lychee}"]},
+  {"name": "amounts", "mem": 250, "must": ["passed, 0 failed"], "touch": ["tests/amounts.lych", "std/db*", "std/decimal.lych"], "always": ["std/db_found.lych", "std/db_rows.lych", "std/db_tables.lych", "std/db_group.lych", "std/db_decimal.lych"], "cmd": ["{lychee}", "test", "tests/amounts.lych"]},
   {"name": "db_model", "mem": 150, "ram": true, "touch": ["tests/tools/db_model.py", "std/db*"], "cmd": ["{python}", "tests/tools/db_model.py", "--seeds", "5"]},
   {"name": "profile_check", "mem": 100, "secs": 300, "must": [", 0 failed"], "touch": ["tests/tools/profile_check.lych", "compiler/commands/profile*", "std/profile.lych", "std/os_{os}_profile*"], "cmd": ["{seed}", "run", "tests/tools/profile_check.lych", "{lychee}"]},
   {"name": "kit_check", "mem": 100, "touch": ["tests/tools/*.lych", "tools/kit.lych"], "cmd": ["{seed}", "run", "tests/tools/kit_check.lych"]},
