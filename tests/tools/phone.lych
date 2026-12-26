@@ -113,6 +113,7 @@ fn saved(t Trial, link str, name str, size int) {
 	adb(["shell", "rm", "-f", path])
 	tap(t, [link])
 	tap(t, ["SAVE", "Save"])
+	picture(t, "saved-${name}")
 	seen := ""
 	for _ in 0..30 {
 		seen = trim(adb(["shell", "stat", "-c", "%s", path]))
@@ -120,7 +121,10 @@ fn saved(t Trial, link str, name str, size int) {
 		sleep(1000)
 	}
 	check(t, "the file ${name} is saved", seen == str(size), seen)
-	if seen != str(size) { picture(t, "failed-${t.failed}") }
+	if seen != str(size) {
+		println(adb(["shell", "ls", "-la", "/sdcard/Download"]))
+		write_file(path_join(t.out, "saved-${name}.txt"), log()) catch e { }
+	}
 }
 
 // Starts an app, or brings it to the front, and what `am` says. The launcher of a slow emulator sometimes comes back over it.
