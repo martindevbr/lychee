@@ -1,0 +1,50 @@
+// A list of constants is an object of the program where it is only read (compiler/lower/tables.lych), and a new one
+// each time where something changes or keeps it.
+
+struct Keep { xs []str }
+
+fn longer(xs []str) int {
+	append(xs, "x")
+	return len(xs) * 100 + len(xs[0])
+}
+
+fn letters(xs []str) int {
+	n := 0
+	for c in xs[0] { n += int(c) }
+	xs[0] = "changed"
+	append(xs, "more")
+	return n * 10 + len(xs)
+}
+
+fn kept(k Keep, xs []str) int {
+	n := len(xs[1])
+	k.xs = xs
+	return n
+}
+
+fn row(rows [][]str) int {
+	append(rows[0], "x")
+	return len(rows[0]) * 10 + len(rows[0][0])
+}
+
+fn counts(xs []str, words []str) int {
+	n := 0
+	for w in words { n += len(w) + len(xs[0]) }
+	return n
+}
+
+test "a list that something changes is a new one each time" {
+	before := live_objects()
+	for _ in 0..3 {
+		assert longer(["first"]) == 205
+		assert letters(["ab"]) == 1952
+		a := Keep{xs: []}
+		assert kept(a, ["one", "three"]) == 5
+		append(a.xs, "own")
+		assert len(a.xs) == 3
+		assert row([["first"], ["second"]]) == 25
+		assert counts(["one", "two"], ["a", "bc"]) == 9
+		assert parallel_map([1, 2, 3], x => longer(["first"])) == [205, 205, 205]
+	}
+	assert live_objects() == before
+}
