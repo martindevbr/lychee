@@ -1,0 +1,103 @@
+// Tests of loops with a few turns, always as many, which the compiler writes out (compiler/opt/turns.lych), and of
+// tables of constants that it reads itself.
+
+fn around(grid [][]bool, r int, c int) int {
+	n := 0
+	for dr in -1..2 {
+		for dc in -1..2 {
+			if dr == 0 && dc == 0 { continue }
+			if r + dr >= 0 && r + dr < len(grid) && c + dc >= 0 && c + dc < len(grid[0]) && grid[r + dr][c + dc] { n += 1 }
+		}
+	}
+	return n
+}
+
+test "neighbours in a grid" {
+	grid := [[true, false, true], [false, true, false], [true, true, false]]
+	out := []
+	for r in 0..3 {
+		for c in 0..3 { append(out, around(grid, r, c)) }
+	}
+	assert out == [1, 3, 1, 4, 4, 3, 2, 2, 2]
+}
+
+fn steps(x int, y int) str {
+	out := ""
+	for d in [[0, 1], [1, 0], [0, -1], [-1, 0]] { out += "${x + d[0]},${y + d[1]} " }
+	return out
+}
+
+fn named(n int) str {
+	for pair in [["one", "un"], ["two", "deux"], ["three", "trois"]] {
+		if len(pair[0]) == n { return pair[1] }
+	}
+	return "?"
+}
+
+test "tables of numbers and of texts" {
+	assert steps(5, -5) == "5,-4 6,-5 5,-6 4,-5 "
+	assert named(3) == "un" && named(5) == "trois" && named(4) == "?"
+}
+
+// The counter is set once, outside of the loop around: only the first round has turns.
+fn left_over(rounds int) int {
+	i := 0
+	n := 0
+	for r in 0..rounds {
+		while i < 3 {
+			n += 10 + r
+			i += 1
+		}
+		n += i
+	}
+	return n
+}
+
+// What the loop leaves behind: the counter, and a value from the turn that ended it.
+fn found(xs []int, x int) str {
+	at := -1
+	k := 0
+	last := 0
+	while k < 4 {
+		last = xs[k] * 2
+		if xs[k] == x {
+			at = k
+			break
+		}
+		k += 1
+	}
+	return "${at} ${k} ${last}"
+}
+
+fn down(xs []int) int {
+	n := 0
+	k := 6
+	while k > 0 {
+		k -= 2
+		n = n * 10 + xs[k]
+		if k == 2 { continue }
+		n += k
+	}
+	return n * 100 + k
+}
+
+test "counters that go on, go down and are read after the loop" {
+	assert left_over(3) == 39
+	assert found([4, 5, 6, 7], 6) == "2 2 12" && found([4, 5, 6, 7], 9) == "-1 4 14"
+	assert down([1, 2, 3, 4, 5, 6]) == 93100
+}
+
+fn sum_first(xs []int) int {
+	n := 0
+	for k in 0..5 { n += xs[k] }
+	return n
+}
+
+fn stops(xs []int) bool {
+	return (attempt(() => sum_first(xs)) or -1) == -1
+}
+
+test "checks stay in every turn" {
+	assert sum_first([1, 2, 3, 4, 5]) == 15
+	assert stops([1, 2, 3, 4]) && stops([9223372036854775807, 0, 0, 0, 1])
+}
