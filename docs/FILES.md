@@ -229,7 +229,7 @@ One line per file, from the first comment of each. [ARCHITECTURE.md](ARCHITECTUR
 | lower/emit | 310 | Writes blocks and instructions, and the reference counting of values |
 | lower/expr | 480 | Lowers expressions |
 | lower/facts | 440 | Facts about the program that the lowering needs: reachable functions, what each may change, slots that own their value |
-| lower/fields | 270 | Fields that no program text ever gives another value than the empty one: a read of them is that value |
+| lower/fields | 280 | Fields that no program text ever gives another value than the empty one: a read of them is that value |
 | lower/keep | 220 | References that a function may borrow, because something else keeps them alive |
 | lower/layouts | 80 | The text that says how the structs and enums of a copied value are laid out (check.copy_defs), as the program has it: with places instead of names, so that ... |
 | lower/lower | 220 | Typed tree to intermediate form |
@@ -515,7 +515,7 @@ One line per file, from the first comment of each. [ARCHITECTURE.md](ARCHITECTUR
 | json | 380 | JSON values, parsing and writing, and typed conversion |
 | json_dyn | 490 | Part of std/json: Dyn, a JSON value without a declared type |
 | json_rows | 210 | Part of std/json: rows of a database read straight into structs |
-| json_text | 410 | Part of std/json: texts and whole numbers of JSON, eight bytes at a time |
+| json_text | 430 | Part of std/json: texts and whole numbers of JSON, eight bytes at a time |
 | json_typed | 590 | Part of std/json: json_decode, json_encode and form_decode for any type |
 | limits | 510 | The limits of a program (`allow` in its lychee.mod) while it runs |
 | linalg | 250 | Vectors and matrices of floats |
@@ -692,7 +692,7 @@ One line per file, from the first comment of each. [ARCHITECTURE.md](ARCHITECTUR
 | web_answer | 290 | Part of std/web: answers, forms with files and static files |
 | web_guest | 140 | Part of std/web: a visitor for tests, who talks to the handler of a site without a server |
 | web_many | 490 | Part of std/web: web_serve with a handler that answers many requests at once |
-| web_session | 210 | Part of std/web: sessions, logins and cookies |
+| web_session | 250 | Part of std/web: sessions, logins and cookies |
 | wire | 500 | Functions of another program called like one's own, with types that the compiler checks |
 | wire_bytes | 240 | Part of std/wire: values as bytes, as docs/WIRE.md says |
 | wire_line | 250 | Part of std/wire: messages as lines of a serial port or a pipe, and the side that offers functions there, in one thread: what a microcontroller needs |
