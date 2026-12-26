@@ -77,7 +77,7 @@ The output of `build --target linux` has no extension, so the `*.exe` line of `.
 
 - No macOS.
 - `lychee build --lib --target linux x.lych` makes a shared library ([REFERENCE.md](REFERENCE.md#libraries-for-other-languages)).
-- A program that calls C libraries was tested with glibc 2.41 alone. It is made to run with musl and with older versions of glibc too ([BACKEND.md](BACKEND.md#c-libraries-on-linux)), which nobody has tried.
+- Programs that call C libraries, and libraries made by `build --lib`, run as the same files with musl (Alpine 3.12 and 3.20) and with glibc from 2.28 (Debian 10 to 13, Ubuntu 20.04, Fedora), also as an ordinary user without rights and where `clone3`, `rseq`, `membarrier`, `getrandom` and others are refused: `.github/workflows/c-libraries.yml` tries it.
 - Ctrl+C and SIGTERM end the program without flushing buffered output, unless it has called `stopping()`, which `http_serve` does. Output to a terminal is flushed at every line, so this matters only for redirected output.
 - Addresses are not memory: a list of 3 MB reserves 192 MB of them, so that it can grow in place, and `VmPeak` (`VIRT` in top) is then large while `RES` is what is used. Containers count what is used, and so does `vm.overcommit_memory=2`, where reserved pages without access are free. Only `ulimit -v` counts addresses, and under it much less is reserved.
 - A program that the system gives no memory ends with exit code 4 and `out of memory, MB asked for: 0000514` on standard error.

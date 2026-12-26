@@ -1,0 +1,94 @@
+name: C libraries on other systems
+
+# Programs that call C libraries, and libraries made by `lychee build --lib`, where the C library is not that of
+# the runner: musl (Alpine) and glibc 2.31, as an ordinary user with few rights, and with system calls refused as
+# older kernels and strict sandboxes do. The programs are built once, on Ubuntu, and are the same files everywhere.
+# By hand: Actions, C libraries on other systems, Run workflow; a push to a branch clib/... starts it too.
+on:
+  workflow_dispatch:
+  push:
+    branches: ["clib/**"]
+
+jobs:
+  run:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: ./.github/actions/seed
+      - name: The compiler and the programs
+        run: |
+          set -e
+          "$LYCHEE_SEED" run tools/build.lych
+          L="$PWD/target/release/lychee"
+          mkdir -p out
+          LYCHEE_EXE="$PWD/out/clib" "$L" test tests/linux/clib.lych
+          LYCHEE_EXE="$PWD/out/serve" "$L" test tests/linux/clib_net.lych
+          cp tests/tools/heads/library.lych out/heads.lych
+          cp tests/tools/heads/library_user.lych out/user.lych
+          cd out
+          "$L" build --lib heads.lych
+          "$L" build user.lych -o user
+          echo 'extern "libnowhere.so.1" fn f() int
+          fn main() { println(f()) }' > missing.lych
+          "$L" build missing.lych -o missing
+          ./user > expected.txt
+          cat > try.py <<'P'
+          import heads_ctypes as h, threading
+          def bad(f, *a):
+              try:
+                  f(*a)
+              except h.Error as e:
+                  return str(e).splitlines()[0]
+          assert h.mix(-1, 2.5, True, "x", b"ab", 7.25, 9, None) == "-1 2.5 true x 2 7.25 9 none"
+          assert h.sorted(5, False) == 5 and h.threads(False) == 3
+          wrong = []
+          def many(k):
+              for i in range(500):
+                  if h.add(i, k) != i + k or h.work(50) != 50: wrong.append(i)
+                  if bad(h.share, 1, 0) != "trap: division by zero at heads.lych:32": wrong.append(i)
+              if not bad(h.too_deep, 0).startswith("trap: stack overflow in too_deep"): wrong.append("deep")
+          for n in range(20):
+              ts = [threading.Thread(target=many, args=(k,)) for k in range(6)]
+              for t in ts: t.start()
+              for t in ts: t.join()
+          assert not wrong, wrong[:5]
+          print("Python and the library: fine")
+          P
+          cat > all.sh <<'S'
+          cd /out
+          bad=0
+          (ldd --version 2>&1 || true) | head -2
+          say() { if [ "$2" = 0 ]; then echo "ok   $1"; else echo "FAIL $1 (code $2)"; bad=1; fi; }
+          ./clib; say "the C library" $?
+          ./serve; say "threads and a server" $?
+          ./user > /tmp/got.txt 2>/tmp/err.txt; say "a library of ours" $?
+          test "$(cat expected.txt)" = "$(cat /tmp/got.txt)"; say "what it says" $?
+          tail -3 /tmp/err.txt
+          ./missing; test $? = 127; say "a library that is missing" $?
+          if command -v python3 > /dev/null; then python3 try.py; say "from Python" $?; fi
+          exit $bad
+          S
+          cat > strict.json <<'J'
+          {"defaultAction": "SCMP_ACT_ALLOW", "syscalls": [{"names": ["clone3", "rseq", "membarrier", "memfd_create", "perf_event_open", "userfaultfd", "io_uring_setup", "sched_getaffinity", "epoll_pwait2", "getrandom"], "action": "SCMP_ACT_ERRNO", "errnoRet": 38}]}
+          J
+          chmod -R a+rX .
+          chmod a+x clib serve
+      - name: On each system
+        run: |
+          bad=0
+          try() {
+            echo "::group::$*"
+            timeout 200 docker run --rm --init -v "$PWD/out:/out:ro" "$@" sh /out/all.sh || { echo "::error::failed: $*"; bad=1; }
+            echo "::endgroup::"
+          }
+          less="--read-only --tmpfs /tmp:noexec --user 1000:1000 --cap-drop ALL --security-opt no-new-privileges"
+          strict="--security-opt seccomp=$PWD/out/strict.json"
+          for image in alpine:3.20 alpine:3.12 ubuntu:20.04 debian:10 debian:11 debian:12 debian:13 fedora:latest python:3.12-alpine python:3.9-bullseye; do
+            try $image
+          done
+          for image in python:3.12-alpine python:3.9-bullseye python:3.12-bookworm; do
+            try $less $image
+            try $less $strict $image
+          done
+          exit $bad
