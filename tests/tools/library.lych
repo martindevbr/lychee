@@ -110,7 +110,7 @@ fn main() ! {
 	p := said(dir, [python, "t.py"]) or Said{code: -1, out: ""}
 	if p.code < 0 { println("no Python here") } else { expect(c, "Python", p.code == 0 && p.out == "5 2.5 True False None got 7 b'a\\x00ba\\x00b'\n-1 2.5 true x 2 7.25 9 none\ntrap: division by zero at heads.lych:32\nno root of -1.0\n", p.out) }
 
-	_refused(c, lychee, dir, "a type", "fn f(xs []int) int { return len(xs) }", "bad.lych:1:1 E014 'f' has a type")?
+	_refused(c, lychee, dir, "a type", "fn f(xs [][]int) int { return len(xs) }", "bad.lych:1:1 E014 'f' has a type")?
 	_refused(c, lychee, dir, "generic", "fn f[T](x T) int { return 1 }", "E014 a library cannot give the generic function")?
 	_refused(c, lychee, dir, "a name of C", "fn free(x int) int { return x }", "E015 a library cannot give a function 'free'")?
 	_refused(c, lychee, dir, "nothing", "fn _f(x int) int { return x }", "E040 this file has no public function")?

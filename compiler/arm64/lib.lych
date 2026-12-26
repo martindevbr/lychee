@@ -1,0 +1,176 @@
+// The ways into a library made of Lychee (`lychee build --lib`) on ARM64, as compiler/x64/lib.lych has them.
+//
+// The register for globals, x28, is one that a function of C has to keep. So a way in needs no other place for the
+// globals of the thread: std/os_lib.lych sets x28 at its start and puts back what the host had there.
+
+import "../lower"
+import "../native"
+import "../tree"
+
+// A way in that calls `to`. `fun` is the function that C calls back, or -1; bit 62 of `floats` says that its result is a
+// C float of 32 bits, the others which of its arguments are.
+fn _from_c(g native.Gen, to int, x lower.Given, k int, fun int, floats int) native.Asm {
+	a := native.asm()
+	n := len(x.tys)
+	// The words of std/os_lib.lych from the stack pointer up, then x30.
+	keep := 64 + 8 * n
+	frame := (keep + 8 + 15) & -16
+	rri(a, AO_SUB, AR_SP, AR_SP, frame)
+	am_mem(a, AS_X, AR_LR, AR_SP, keep)
+	ints := 0
+	reals := 0
+	stack := 0
+	for i, t in x.tys {
+		at := 64 + 8 * i
+		if ac_is_float(t) && reals < 8 {
+			am_mem(a, AS_D, reals, AR_SP, at)
+			reals += 1
+		} else if !ac_is_float(t) && ints < 8 {
+			am_mem(a, AS_X, ints, AR_SP, at)
+			ints += 1
+		} else {
+			am_mem(a, AL_X, 9, AR_SP, frame + 8 * stack)
+			am_mem(a, AS_X, 9, AR_SP, at)
+			stack += 1
+		}
+	}
+	for i in 0..n {
+		if floats >> i & 1 != 0 {
+			am_mem(a, AL_D, AR_FS1, AR_SP, 64 + 8 * i)
+			ac_widen(a, AR_FS1)
+			am_mem(a, AS_D, AR_FS1, AR_SP, 64 + 8 * i)
+		}
+	}
+	mov_i(a, 9, k)
+	am_mem(a, AS_X, 9, AR_SP, 32)
+	if fun >= 0 {
+		append(a.call_at, len(a.code))
+		append(a.call_to, fun)
+		address(a, 9)
+		am_mem(a, AS_X, 9, AR_SP, 40)
+		mov_i(a, 9, n)
+		am_mem(a, AS_X, 9, AR_SP, 48)
+	}
+	mov_i(a, 9, x.bad)
+	am_mem(a, AS_X, 9, AR_SP, 56)
+	mov_sp(a, 0, AR_SP)
+	ac_call(a, to)
+	am_mem(a, AL_X, 0, AR_SP, 0)
+	if x.ret == tree.TY_FLOAT { fmov_dx(a, 0, 0) }
+	if floats >> 62 != 0 { ac_narrow(a, 0) }
+	am_mem(a, AL_X, AR_LR, AR_SP, keep)
+	rri(a, AO_ADD, AR_SP, AR_SP, frame)
+	an_ret(a)
+	ok := resolve(a)
+	assert ok
+	return a
+}
+
+// The way into function f of a library for C that calls it back, on whatever thread.
+fn al_way(g native.Gen, f int, floats int) native.Asm {
+	fun := g.p.cx.prog.funcs[f]
+	return _from_c(g, g.p.cx.index["__lib_enter"], lower.Given{name: "", tys: fun.ptys, ret: fun.ret, bad: 0}, -1, f, floats)
+}
+
+// The functions that the library gives, in the order of their numbers, then its last error and what frees a result.
+fn al_exports(g native.Gen, lib lower.Library) {
+	enter := g.p.cx.index["__lib_enter"]
+	for k, x in lib.gives { _export(g, x.name, _from_c(g, enter, x, k + 1, -1, 0)) }
+	_export(g, "${lib.name}_error", _from_c(g, enter, lower.Given{name: "", tys: [], ret: tree.TY_INT, bad: 0}, 0, -1, 0))
+	_export(g, "${lib.name}_free", _from_c(g, g.p.cx.index["__lib_free"], lower.Given{name: "", tys: [tree.TY_INT], ret: tree.TY_VOID, bad: 0}, 0, -1, 0))
+}
+
+fn _export(g native.Gen, name str, a native.Asm) {
+	ac_begin(g)
+	append(g.out.exports, name)
+	append(g.out.export_at, len(g.out.code))
+	append(g.out.export_size, len(a.code))
+	native.xm_append(g, a)
+}
+
+fn al_is_stub(name str) bool { return contains(["__lib_state", "__lib_types", "__lib_apply", "__lib_gs", "__lib_gs_set", "__lib_ended", "__lib_signal", "__lib_chain", "__c_thread"], name) }
+
+// The machine code of one of the placeholders of std/os_lib.lych and std/os_linux_lib.lych; `state` is where the words
+// that all threads share are in the zeroed memory, `types` where the table of types is among the constants.
+fn al_stub(g native.Gen, name str, state int, types int) native.Asm {
+	a := native.asm()
+	if name == "__lib_ended" { return _from_c(g, g.p.cx.index["__lib_leave"], lower.Given{name: "", tys: [tree.TY_INT], ret: tree.TY_VOID, bad: 0}, 0, -1, 0) }
+	if name == "__lib_state" {
+		ac_zeros(a, 0, state)
+		an_ret(a)
+	} else if name == "__lib_types" {
+		native.data_ref(a, 0, native.CONSTS + types)
+		address(a, 0)
+		an_ret(a)
+	} else if name == "__lib_gs" {
+		mov(a, 0, AR_GLOBALS)
+		an_ret(a)
+	} else if name == "__lib_gs_set" {
+		mov(a, AR_GLOBALS, 0)
+		an_ret(a)
+	} else if name == "__lib_signal" {
+		// The kernel gives the signal, the information and the state of the thread in x0 to x2, and x28 is still that
+		// of the place of the fault.
+		append(a.call_at, 0)
+		append(a.call_to, g.p.cx.index["__lib_fault"])
+		w(a, 0x14000000)
+	} else if name == "__lib_chain" {
+		// __lib_chain(f, a, b, c): calls f as C does.
+		mov(a, 9, 0)
+		mov(a, 0, 1)
+		mov(a, 1, 2)
+		mov(a, 2, 3)
+		// br x9
+		w(a, 0xD61F0120)
+	} else if name == "__c_thread" {
+		// What pthread_create starts, with the address of two words: a function, and its argument. That one sets x28.
+		rri(a, AO_SUB, AR_SP, AR_SP, 16)
+		am_pair(a, AP_STORE, AR_GLOBALS, AR_LR, AR_SP, 0)
+		am_mem(a, AL_X, 9, 0, 0)
+		am_mem(a, AL_X, 0, 0, 8)
+		ac_blr(a, 9)
+		mov_i(a, 0, 0)
+		am_pair(a, AP_LOAD, AR_GLOBALS, AR_LR, AR_SP, 0)
+		rri(a, AO_ADD, AR_SP, AR_SP, 16)
+		an_ret(a)
+	} else {
+		assert name == "__lib_apply"
+		// Calls the function at [at + 40] with the [at + 48] words from at + 64 on: eight in registers, the others at
+		// the stack pointer. x29 keeps where that was.
+		next := native.label(a)
+		done := native.label(a)
+		rri(a, AO_SUB, AR_SP, AR_SP, 16)
+		am_pair(a, AP_STORE, 29, AR_LR, AR_SP, 0)
+		mov_sp(a, 29, AR_SP)
+		mov(a, 9, 0)
+		am_mem(a, AL_X, 10, 9, 48)
+		// Room for all of them, a multiple of 16: x11 = (n * 8 + 15) & -16, sp = x29 - x11.
+		rri(a, AO_ADD, 11, 10, 1)
+		// lsr x11, x11, 1; lsl x11, x11, 4
+		w(a, 0xD341FD6B)
+		w(a, 0xD37CED6B)
+		rrr(a, AO_SUB, 11, 29, 11, 0)
+		mov_sp(a, AR_SP, 11)
+		// x10 = how many go there, x12 = the ninth word, x13 = where to.
+		rri(a, AO_ADD, 12, 9, 128)
+		mov(a, 13, 11)
+		mov_i(a, 15, 8)
+		native.bind(a, next)
+		am_cmp(a, 10, 15)
+		bcond(a, 13, false, done)
+		mem_post(a, AL_X, 14, 12, 8)
+		mem_post(a, AS_X, 14, 13, 8)
+		rri(a, AO_SUB, 10, 10, 1)
+		b(a, next)
+		native.bind(a, done)
+		// What is behind the last argument is no matter.
+		for k in 0..8 { am_mem(a, AL_X, k, 9, 64 + 8 * k) }
+		am_mem(a, AL_X, 9, 9, 40)
+		ac_blr(a, 9)
+		mov_sp(a, AR_SP, 29)
+		am_pair(a, AP_LOAD, 29, AR_LR, AR_SP, 0)
+		rri(a, AO_ADD, AR_SP, AR_SP, 16)
+		an_ret(a)
+	}
+	return a
+}
