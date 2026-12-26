@@ -135,7 +135,7 @@ fn _wire_named(c Ck, n str, dec bool) str {
 			push(s, "\ta${k} := __wire_dec[${show(c, members[k][0])}](r)?\n")
 			append(vals, "${f}: a${k}")
 		}
-		if len(members) == 0 { push(s, "\t__wire_get_byte(r)?\n") }
+		if len(members) == 0 { push(s, "\t__wire_get_empty(r)?\n") }
 		push(s, "\treturn ${n}{${join(vals, ", ")}}\n}\n")
 	}
 	json_add(c, name, str(s), ty)
@@ -272,7 +272,9 @@ fn _wire_run(c Ck, t int, full str) str {
 		}
 		push(s, "\t\t__wire_taken(c)?\n${str(after)}\t\tvar g ${show(c, ft)} = __wire_fn(f)?\n")
 		call := "g(${join(_wire_names("a", len(tt.params[ft])), ", ")})?"
-		if tt.a[ft] == tree.TY_VOID { push(s, "\t\t${call}\n") } else { push(s, "\t\tv := ${call}\n\t\t__wire_enc(c.out, v)\n") }
+		count := ""
+		if any(tt.params[ft], p => tree.tt_is_fn(tt, p)) { count = "\t\t__wire_put_size(c.out, c.sent)\n" }
+		if tt.a[ft] == tree.TY_VOID { push(s, "\t\t${call}\n${count}") } else { push(s, "\t\tv := ${call}\n${count}\t\t__wire_enc(c.out, v)\n") }
 		push(s, "\t\treturn\n\t}\n")
 	}
 	push(s, "}\n")

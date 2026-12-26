@@ -45,7 +45,7 @@ The bytes of a value have no names and no types in them.
 | struct | its fields in their order; one byte 0 when it has none | `P{x: 1}` `0200`, `P{x: 1, y: "z"}` `0201017a`, `Empty{}` `00` |
 | enum | the number of the variant from 0, as a size, then its values | for `enum E { A B(int, str) }`: `A` `00`, `B(5, "q")` `010a0171` |
 
-A value has exactly one form, and a reader refuses the others: a number with a needless last byte 0 or with more than 64 bits, a `bool` that is neither 0 nor 1, a key that comes twice, a variant that does not exist, bytes that are left over. Every item takes at least one byte, so a reader refuses a count larger than the bytes that are left **before** it reserves memory. Values may be 64 deep inside each other.
+A value has exactly one form, and a reader refuses the others: a number with a needless last byte 0 or with more than 64 bits, a `bool` that is neither 0 nor 1, a key that comes twice, a variant that does not exist, bytes that are left over. Every item takes at least one byte, so a reader refuses a count larger than the bytes that are left **before** it reserves memory. A struct without fields is that one byte and no other. Values may be 64 deep inside each other, where lists, maps, optionals and variants with values count; between two versions there may be 1000 structs around a value besides.
 
 ## Messages
 
@@ -58,22 +58,24 @@ After that each message begins with a byte for its kind and a size `id`, the num
 | | Kind | From | After kind and id |
 |---|---|---|---|
 | call | 1 | caller | size: the function; size: milliseconds until nobody waits any more, or 0; the parameters in their order, without those that are functions or channels |
-| item | 2 | both | size: the parameter, from 0; the values that the function is called with, or the value for the channel |
-| end | 3 | caller | size: the parameter, a channel that is closed |
+| item | 2 | both | size: the parameter, from 0; size: its number; the values that the function is called with, or the value for the channel |
+| end | 3 | caller | size: the parameter, a channel that is closed; size: its number |
 | cancel | 4 | caller | nothing: nobody waits for this call any more |
 | more | 5 | both | size: the parameter; size: the bytes that there is room for again |
-| done | 6 | offers | the result, or nothing when the function has none |
+| done | 6 | offers | when the function takes functions, size: how many items it sent; the result, or nothing when the function has none |
 | failed | 7 | offers | the error, as a `str` |
+
+**Numbers.** The items of a call count from 0, all its streams together, in each direction by itself; an *end* counts like an item. A number that does not follow means that a value was lost: the caller ends the call with an error and a *cancel*, as he does when *done* tells another count than he has got, and the side that offers ends the connection.
 
 Every call ends with one *done* or *failed*, unless it was cancelled; what still comes for a cancelled call is dropped. Calls may overlap, and answers come in any order. A message of a kind that is not listed, for a function that does not exist, or with a wrong form ends the connection; a function that is left out is answered with *failed*.
 
-**Room.** Each function or channel among the parameters is a stream with room for 65536 bytes at first. An item takes the length of its whole message and 32 more. While the room is above 0 an item may be sent, whatever its size, so the room can fall below 0; otherwise the sender waits. The receiver gives room back with *more* for what has been used, best when half of it is. Whoever sends an item without room is cut off.
+**Room.** Each function or channel among the parameters is a stream with room for 65536 bytes at first. An item takes the length of its whole message and 32 more. While the room is above 0 an item may be sent, whatever its size, so the room can fall below 0; otherwise the sender waits. The receiver gives room back with *more* for what has been used, best when half of it is, and always all that was used, which after a large item is far more than 65536. The room never rises above 65536, whatever *more* says. Whoever sends an item without room is cut off.
 
 ## Lines
 
 On a serial port, and between programs that have each other's standard input and output, a message is a line: the byte 2, the message and its checksum with some bytes replaced, a line feed. The checksum is CRC-16/CCITT-FALSE (polynomial 0x1021, start 0xFFFF, `123456789` gives 0x29B1) over the message, its high byte first. In message and checksum the bytes 2, 4, 10, 13 and 16 are sent as two: 16 and the byte plus 64. The greeting for the interface above is `024c5701cbbb9c2364520e5a4eff0a`.
 
-A line without a byte 2 is text for people, so a device may still print. Text before the last byte 2 of a line is ignored. A line with a wrong checksum is ignored too: a call whose line was damaged ends by its time limit.
+A line without a byte 2 is text for people, so a device may still print. Text before the last byte 2 of a line is ignored. A line with a wrong checksum is ignored too. So a message can be lost: a value is missed by its number, and a call or an answer by the limits of the caller, one for a call without streams and one for how long nothing may come for a call with streams. He then sends *cancel*, and again before each of his next calls, three times at most, until *done* or *failed* comes for it: a device that waits for room would wait for ever if the first one was lost.
 
 ## Other versions
 
