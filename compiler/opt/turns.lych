@@ -91,11 +91,17 @@ fn _few_turns(f ir.Func, l Loops, o Loop, ndef []int) ?_Count {
 		c.enter = ends.y
 	}
 	if c.enter == o.head || any(f.blocks[o.head].insts, i => i.d == v) { return none }
+	step := 0
 	for n, i in f.blocks[c.block].insts {
-		if i.d == v {
-			if i.op != ir.IR_BIN || (i.sub != ir.IB_ADD && i.sub != ir.IB_ADDO) || i.a != ends.a || ir.is_reg(i.b) { return none }
-			c.at = n
+		if i.d != v { continue }
+		sum := i
+		if i.op == ir.IR_MOV && ir.is_reg(i.a) && ndef[ir.num(i.a)] == 1 {
+			// `t = k + 1; k = t`, where t is read as well.
+			for was in f.blocks[c.block].insts[..n] { if was.d == ir.num(i.a) { sum = was } }
 		}
+		if sum.op != ir.IR_BIN || (sum.sub != ir.IB_ADD && sum.sub != ir.IB_ADDO) || sum.a != ends.a || ir.is_reg(sum.b) { return none }
+		step = sum.b
+		c.at = n
 	}
 	if c.at < 0 { return none }
 	x := 0
@@ -111,7 +117,6 @@ fn _few_turns(f ir.Func, l Loops, o Loop, ndef []int) ?_Count {
 			found = true
 		}
 	}
-	step := f.blocks[c.block].insts[c.at].b
 	// Small ones, so that nothing here or there overflows.
 	if !found || abs(x) > SMALL || abs(step) > SMALL || abs(ends.b) > SMALL { return none }
 	while ir.eval(ends.sub, x, ends.b) == (c.enter == ends.x) {
