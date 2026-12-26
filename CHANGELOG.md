@@ -6,7 +6,7 @@ Each release on GitHub takes its notes from the section of its version here. Bef
 
 New:
 
-- `lychee dev main.lych` runs a program and starts it anew when its files change: requests wait instead of failing, the last good version goes on while there is an error, and pages load again by themselves and show the error. `lychee dev --wait` tells scripts and agents when a change is built, with its errors.
+- `lychee dev main.lych` runs a program and starts it anew when its files change: requests wait instead of failing, the last good version goes on while there is an error, and pages load again by themselves and show the error. `lychee dev --wait` tells scripts and agents when a change is built, with its errors. Programs with `std/ui` are built and served too.
 - **`std/ui`, interactive pages without JavaScript,** for programs built with `--target wasm`. A view is a function of the state, written as HTML with values in it: `html("<button onclick=${() => { s.count += 1 }}>${s.count}</button>")`. The compiler checks the tags, the places of the values and the types of the handlers; texts are escaped; after an event only what changed goes into the page. With requests, streams, timers and calls to and from JavaScript, under a Content-Security-Policy without `unsafe-eval`. `lychee spec ui`, `examples/ui`.
 - `lychee run --record FILE` (also `test` and `build`) writes down all that a Linux program gets from outside; `lychee replay FILE` repeats the run exactly, on any system, without its files or network. On Windows the program runs in WSL. A recorded server is 3 to 6 times slower, since its threads take turns.
 - `lychee replay` answers questions about that run: `--why`, `--at LINE EXPR`, `--changes LINE NAME`, `--lines`, `--last N`; `--edited` tries changed files on it. A recording holds what the program read: treat it as secret. Values of environment variables are left out unless the name is known to be harmless; `--keep NAME` records them, and `replay` names what is missing.
@@ -23,6 +23,7 @@ Changed:
 
 Corrected:
 
+- Windows: a second stack overflow near the end of the stack no longer ends the program silently on processors with AVX-512 or AMX, nor in a function called by a DLL.
 - After `attempt` had caught a stack overflow near the end of the stack, the next one could end a program on Windows without a message, or leave one on Linux running for ever. Also in earlier versions.
 - `[]` inside a constant list, and beside elements that show its type.
 - `dec_of_units` with negative places.
