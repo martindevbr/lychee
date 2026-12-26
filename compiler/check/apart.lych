@@ -30,6 +30,8 @@ struct Effects {
 	calls []bool
 	// why it cannot run on several threads, or ""
 	bad str
+	// what it does that others can see, such as printing, or "": no list makes that right
+	loud str
 }
 
 struct Apart {
@@ -44,6 +46,10 @@ struct Apart {
 	// the function looked at
 	f tree.TFunc
 	now Effects
+	// whether it ends the program
+	ends bool
+	// apart_facts.lych follows the library through raw memory, to see that the lists are right
+	raw bool
 	self []int
 	deep []int
 	// the local that stands for all whose objects hang on each other
@@ -62,12 +68,19 @@ const _TAKE = 3
 const _ANY = "calls a function value, which could be any function"
 const _NAMED = "call the function by its name, or write the literal where it is given to a function: then the compiler knows which one it is"
 
-fn apart(c Ck, out tree.TProg) {
-	a := Apart{c: c, out: out, index: {}, lists: {}, of: {}, order: [], f: out.funcs[0], now: _nothing(0), self: [], deep: [], head: [], names: [], owned: [], at: c.turns[0]}
+fn apart_new(c Ck, out tree.TProg) Apart {
+	a := Apart{c: c, out: out, index: {}, lists: {}, of: {}, order: [], f: out.funcs[0], now: _nothing(0), self: [], deep: [], head: [], names: [], owned: [], at: Turns{name: "", lists: [], site: -2}}
 	for i, f in out.funcs { a.index[f.name] = i }
 	for k, list in [_READS, _CHANGES, _TAKES] {
-		for n in split(replace(list, "\n", " "), " ") { a.lists[n] = k + 1 }
+		for n in split(replace(list, "\n", " "), " ") {
+			if n != "" { a.lists[n] = k + 1 }
+		}
 	}
+	return a
+}
+
+fn apart(c Ck, out tree.TProg) {
+	a := apart_new(c, out)
 	for t in c.turns {
 		i := a.index[t.name] or continue
 		// Until nothing new is learned about the functions that it reaches.
@@ -86,7 +99,7 @@ fn apart(c Ck, out tree.TProg) {
 }
 
 fn _nothing(params int) Effects {
-	return Effects{takes: make([]int, params), calls: make([]bool, params), bad: ""}
+	return Effects{takes: make([]int, params), calls: make([]bool, params), bad: "", loud: ""}
 }
 
 fn _start(a Apart, f tree.TFunc) {
@@ -107,6 +120,7 @@ fn _function(a Apart, i int) {
 	a.turn = false
 	_start(a, f)
 	a.now = _nothing(len(f.params))
+	a.ends = false
 	// The bits do not reach for more.
 	if len(f.params) > 30 { a.now.bad = "has more than 30 parameters" }
 	for k in 0..len(f.params) {
@@ -115,6 +129,8 @@ fn _function(a Apart, i int) {
 	}
 	_settle(a)
 	now := a.now
+	// What it writes are the last words of the program, or were printed before the loop.
+	if a.ends || f.name == "flush" { now.loud = "" }
 	for k in 0..len(f.params) { now.takes[k] = _deep(a, k) & (-1 ^ (_bit(2 * k) | _bit(2 * k + 1))) }
 	old := a.of[i]
 	// The first way found stays: through a function that calls itself there is a longer one each time.
@@ -171,6 +187,15 @@ fn _refuse(a Apart, why str, fix str, pos int) {
 	error(c, pos, "E019", "the turns of `parallel for` run at the same time, and this ${why}", fix)
 }
 
+// The turn, or the function looked at, does something that others can see.
+fn _loud(a Apart, why str, by str, pos int) {
+	does := _does(by)
+	if does != "" { why = does }
+	if a.now.loud == "" { a.now.loud = why }
+	if does == "" && !starts_with(by, "__") { why = "calls ${plain(by)}, which ${why}" }
+	if a.turn { _refuse(a, why, _fix(by), pos) }
+}
+
 // Something with these origins is changed.
 fn _changed(a Apart, bits int, pos int, by str) {
 	if bits != 0 && a.now.how == "" { a.now.how = by }
@@ -202,7 +227,7 @@ fn _statement(a Apart, s tree.TS) {
 		}
 		TsIf(x, p, q) {
 			_flow(a, x)
-			_walk(a, p)
+			if !a.raw || !only_alone(a, x) { _walk(a, p) }
 			_walk(a, q)
 		}
 		TsIfLet(_, slot, x, p, q) {
@@ -331,7 +356,7 @@ fn _flow(a Apart, e tree.TE) Flow {
 				}
 				TeLocal(k) {
 					// A parameter: whoever calls this function knows which one it is.
-					if !a.turn && k < len(a.f.params) && a.self[k] == _bit(2 * k) {
+					if _given(a, k) {
 						a.now.calls[k] = true
 						mine := _flow(a, f)
 						for v in vs { _store(a, v, mine) }
@@ -351,9 +376,10 @@ fn _flow(a Apart, e tree.TE) Flow {
 			_flow(a, x)
 			return _none()
 		}
-		TeBinary(_, x, y) {
-			_flow(a, x)
-			_flow(a, y)
+		TeBinary(op, x, y) {
+			p := _flow(a, x)
+			q := _flow(a, y)
+			if a.raw && op == "+" { return _both(p, q) }
 			return _none()
 		}
 		TeTry(x) { return _flow(a, x) }
@@ -400,6 +426,11 @@ fn _flow_call(a Apart, name str, args []tree.TE, e tree.TE) Flow {
 	vs := _all_flows(a, args)
 	i := a.index[name] or -1
 	base := _base(name)
+	if base == "__os_exit" { a.ends = true }
+	if a.raw {
+		if i < 0 { return raw_flow(a, base, args, vs, e) }
+		if base == "__rx_mine" || contains(_COUNTS, base) { return _none() }
+	}
 	if name == "__par_set" {
 		// `out[i] = v`: the place has been looked at, and the value goes over as a copy.
 		if a.turn && contains(a.owned, turn_list(a.f, args[0])) { return _none() }
@@ -416,10 +447,19 @@ fn _flow_call(a Apart, name str, args []tree.TE, e tree.TE) Flow {
 		}
 	}
 	kind := 0
-	if i < 0 || a.out.trusted[a.out.funcs[i].file] { kind = a.lists[base] or 0 }
+	if !a.raw && (i < 0 || a.out.trusted[a.out.funcs[i].file]) { kind = a.lists[base] or 0 }
 	if i < 0 && kind == 0 && starts_with(base, "__par_meets") { kind = _READ }
+	// A list is only asked about what cannot be followed.
+	if kind == _READ && i >= 0 && _effects(a, i).bad == "" { kind = 0 }
 	if kind != 0 {
-		if i >= 0 { _calls_back(a, i, args, vs, e) }
+		own := 0
+		if i >= 0 {
+			_calls_back(a, i, args, vs, e)
+			known := _effects(a, i)
+			if known.loud != "" { _loud(a, known.loud, base, e.pos) }
+			// Some give back what they got.
+			own = _origins(known.self, vs)
+		}
 		// The list says that raw memory in it is no danger; what else it changes is looked at all the same, such as
 		// the working memory that a compiled pattern once kept in itself.
 		if i >= 0 && kind == _READ { _changed(a, _origins(_effects(a, i).changes, vs), e.pos, _by(a, i)) }
@@ -428,17 +468,19 @@ fn _flow_call(a Apart, name str, args []tree.TE, e tree.TE) Flow {
 		all := _merged(vs)
 		// These put the value itself into the list; others only what hangs on it.
 		if kind == _READ && base == "__filled" { return _wrapped(all) }
-		if kind == _READ { return Flow{self: 0, deep: all.deep, roots: all.roots} }
+		if kind == _READ { return Flow{self: own, deep: all.deep, roots: all.roots} }
 		if kind == _TAKE { return _inside(vs[0]) }
 		_changed(a, vs[0].self, e.pos, "")
 		_store(a, vs[0], _merged(vs[1..]))
 		return _both(vs[0], _inside(all))
 	}
 	if i < 0 || a.out.funcs[i].is_ext {
+		if does := _seen(base) { _loud(a, does, base, e.pos) }
 		_refuse(a, _reason(name), _fix(base), e.pos)
 		return _merged(vs)
 	}
 	known := _effects(a, i)
+	if known.loud != "" { _loud(a, known.loud, base, e.pos) }
 	if known.bad != "" { _refuse(a, _through(a, i, known.bad), _fix(base), e.pos) }
 	for k, called in known.calls {
 		if called && k < len(args) { _calls_with(a, args[k], vs, e) }
@@ -476,6 +518,11 @@ fn _apply(a Apart, known Effects, vs []Flow, e tree.TE, by str) {
 	}
 }
 
+// Whether local k is a parameter that still is what the caller gave.
+fn _given(a Apart, k int) bool {
+	return !a.turn && k < len(a.f.params) && a.self[k] == _bit(2 * k) && !tree.assigns(a.f.body, k)
+}
+
 // The function of an argument is called by the function that gets it, with anything that hangs on the arguments.
 fn _calls_with(a Apart, f tree.TE, vs []Flow, e tree.TE) {
 	name := ""
@@ -483,7 +530,7 @@ fn _calls_with(a Apart, f tree.TE, vs []Flow, e tree.TE) {
 		TeFuncRef(n) { name = n }
 		TeClosure(n, _, _) { name = n }
 		TeLocal(k) {
-			if !a.turn && k < len(a.f.params) && a.self[k] == _bit(2 * k) {
+			if _given(a, k) {
 				a.now.calls[k] = true
 				return
 			}
