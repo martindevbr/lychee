@@ -71,7 +71,7 @@ One line per file, from the first comment of each. [ARCHITECTURE.md](ARCHITECTUR
 | check/check | 450 | Name resolution and type checking |
 | check/consts | 160 | Checks the constants of a program: literals, and lists of literals and of other constants |
 | check/defer | 80 | `defer` and `errdefer` |
-| check/dyn | 310 | Dyn of std/json, a JSON value without a declared type: its fields, and what it becomes where another type is needed |
+| check/dyn | 330 | Dyn of std/json, a JSON value without a declared type: its fields, and what it becomes where another type is needed |
 | check/expr | 470 | Checks expressions: names, literals, indexing, error handling |
 | check/foreign | 470 | `extern struct` and `out`: where C has each field, and the functions, written as source text, that copy a struct into the memory of a C library and back |
 | check/generic | 550 | Checks function literals and calls of generic functions, variants and structs |
@@ -456,7 +456,7 @@ One line per file, from the first comment of each. [ARCHITECTURE.md](ARCHITECTUR
 | jobs_times | 90 | Part of std/jobs: jobs that come again and again |
 | js | 60 | JavaScript around a program built with --target wasm: a page, or node |
 | json | 380 | JSON values, parsing and writing, and typed conversion |
-| json_dyn | 450 | Part of std/json: Dyn, a JSON value without a declared type |
+| json_dyn | 490 | Part of std/json: Dyn, a JSON value without a declared type |
 | json_rows | 150 | Part of std/json: rows of a database read straight into structs |
 | json_text | 410 | Part of std/json: texts and whole numbers of JSON, eight bytes at a time |
 | json_typed | 590 | Part of std/json: json_decode, json_encode and form_decode for any type |

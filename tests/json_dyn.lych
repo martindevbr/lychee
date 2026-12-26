@@ -74,6 +74,20 @@ test "what may be missing" {
 	assert s.data.name == "Ana" && s.count == 41
 }
 
+test "a value of another kind before or" {
+	d := json_decode[Dyn](TEXT)?
+	assert (d.age or "no") == "no" && (d.name or 3) == 3 && (d.size or 7) == 7 && (d.size or 7.0) == 1.75 && (d.age or 1.5) == 41.0
+	assert !(d.name or false) && (d.on or false) && len(d.name or []) == 0 && len(d.tags or {}) == 0 && len(d.rows or []) == 2
+	assert (d.tags[1] or "") == "b" && (d.tags[1] or 0) == 0 && (d or "x") == "x" && (d.name.deep or "x") == "x"
+	var tags []str = d.tags or ["x"]
+	var rows []str = d.rows or ["x"]
+	assert tags == ["a", "b"] && rows == ["x"]
+	var ids map[str]int = json_decode[Dyn]("{\"m\":{\"a\":1,\"b\":2},\"n\":{\"a\":\"x\"}}")?.m or {"z": 0}
+	assert ids == {"a": 1, "b": 2}
+	n := json_decode[Dyn]("[12345678901234567890, 1e2, null]")?
+	assert (n[0] or 5) == 5 && (n[0] or 0.0) > 1e19 && (n[1] or 5) == 5 && (n[2] or "null") == "null"
+}
+
 test "values for JSON" {
 	n := 5
 	d := json_decode[Dyn]("{}")?

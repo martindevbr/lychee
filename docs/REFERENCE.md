@@ -46,10 +46,11 @@ d := json_decode[Dyn](r.body)?
 println(d.user.name, len(d.items))
 for item in d.items { total += int(item.price) }
 d.seen = true                            // sets a field
-title := d.title or "none"               // for a field that is missing or null; also `if t := d.title { }`, `d.title == none`
+title := d.title or "none"               // for a field that is missing, null or no text; also `if t := d.title { }`, `d.title == none`
 ```
 
 - Where the type is known (an argument, an operand, a declared variable, `if`), the value becomes that type; elsewhere `str(x)`, `int(x)`, `float(x)` say it. One of another kind stops the program with the name of the field, and so does a field that is not there, except before `or`, in `if v := ...`, beside `== none` and as the source of a longer path, so `d.a.b or 0` is enough.
+- **Before `or`, a value of another kind counts as missing**: `d.title or ""` is a text whatever the sender wrote, `d.size or 10` is 10 for `"big"` and for 2.5, and `d.items or []` is a list. So a request of any shape is read with a default for each field, and nothing in it stops the program. `if v := d.title` gives what is there, of any kind.
 - A list or map literal with values of several types is a `Dyn`: `{"id": 5, "tags": ["a"]}`. With values of one type it is a map, unless a `Dyn` is expected there.
 - Numbers keep the digits they came with, so large ints are exact. `json_encode` writes fields in their order; one that got a missing field is left out.
 - Comparing two `Dyn` compares their JSON text. `[]Dyn` and `map[str]Dyn` work in `map`, `filter`, `sort_by(rows, r => int(r.id))` and the like.

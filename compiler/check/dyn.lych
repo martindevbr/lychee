@@ -216,7 +216,7 @@ fn dyn_each(c Ck, e tree.TE, pairs bool) {
 	dyn_into(c, e, t)
 }
 
-// `d.name or x`: a value of the type of x, checked, and d.name as an optional of that type.
+// `d.name or x`: a value of the type of x. When d.name is not there, null or of another kind, it is x.
 fn dyn_or(c Ck, e tree.TE, dflt U) U {
 	match dflt.k {
 		ULeave(_) {
@@ -243,9 +243,33 @@ fn dyn_or(c Ck, e tree.TE, dflt U) U {
 	}
 	if t == tree.TY_NONE { t = e.ty }
 	if t == tree.TY_BYTE { t = tree.TY_INT }
-	if !tree.tt_is_opt(c.tt, t) { t = tree.tt_opt(c.tt, t) }
-	dyn_into(c, e, t)
+	if tree.tt_is_opt(c.tt, t) { t = c.tt.a[t] }
+	if t == e.ty { dyn_into(c, e, tree.tt_opt(c.tt, t)) } else { _or_into(c, e, t) }
 	return U{k: UDone(d), pos: dflt.pos}
+}
+
+// Makes the optional of e that `or` reads.
+fn _or_into(c Ck, e tree.TE, t int) {
+	tt := c.tt
+	f := ""
+	if t == tree.TY_STR { f = "__dyn_or_str" }
+	if t == tree.TY_BOOL { f = "__dyn_or_bool" }
+	if t == tree.TY_INT { f = "__dyn_or_int" }
+	if t == tree.TY_FLOAT { f = "__dyn_or_float" }
+	if tree.tt_is_list(tt, t) && tt.a[t] == e.ty { f = "__dyn_or_list" }
+	if tree.tt_is_map(tt, t) && tt.b[t] == e.ty && tt.a[t] == tree.TY_STR { f = "__dyn_or_map" }
+	opt := tree.tt_opt(tt, t)
+	from := _again(e)
+	made := te_bad()
+	if f == "" { made = _dyn_generic(c, "__dyn_or_any", [from], t, e.pos) } else { made = te_call(f, [from], opt, e.pos) }
+	match from.k {
+		TeCall(n, args) {
+			if n == "__dyn_get" && t == tree.TY_STR && !trusted(c) { made = te_call("__dyn_or_str_in", args, opt, e.pos) }
+		}
+		else { }
+	}
+	e.k = made.k
+	e.ty = opt
 }
 
 // `d.name == x`: false, and no error, when the value is another kind of thing.
