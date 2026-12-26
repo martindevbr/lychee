@@ -90,6 +90,22 @@ fn field(t Trial, n int) {
 	check(t, "a field number ${n + 1}", false, "there is none")
 }
 
+// Presses a link that gives a file, says yes to the place that the system offers, and waits for the file `name` of this many bytes.
+fn saved(t Trial, link str, name str, size int) {
+	path := "/sdcard/Download/${name}"
+	adb(["shell", "rm", "-f", path])
+	tap(t, [link])
+	tap(t, ["SAVE", "Save"])
+	seen := ""
+	for _ in 0..30 {
+		seen = trim(adb(["shell", "stat", "-c", "%s", path]))
+		if seen == str(size) { break }
+		sleep(1000)
+	}
+	check(t, "the file ${name} is saved", seen == str(size), seen)
+	if seen != str(size) { picture(t, "failed-${t.failed}") }
+}
+
 // Starts an app, or brings it to the front, and what `am` says. The launcher of a slow emulator sometimes comes back over it.
 fn open(id str) str {
 	seen := ""

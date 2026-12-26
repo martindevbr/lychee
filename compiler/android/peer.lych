@@ -52,7 +52,9 @@ fn peers_fields() str {
 "
 }
 
-fn peers_main() str {
+fn peers_main(saves bool) str {
+	save := ""
+	if saves { save = saving_view("p0") }
 	return "
 # Gives the page an answer: the number of the order, and the text.
 .method virtual tell(Ljava/lang/String;Ljava/lang/String;)V 6
@@ -104,7 +106,7 @@ fn peers_main() str {
 	new-instance v1 Llychee/app/Chrome;
 	invoke-direct v1 p0 Llychee/app/Chrome;-><init>(Llychee/app/Main;)V
 	invoke-virtual v0 v1 Landroid/webkit/WebView;->setWebChromeClient(Landroid/webkit/WebChromeClient;)V
-	const v1 ${resource(KIND_COLOR, 0)}
+	${save}const v1 ${resource(KIND_COLOR, 0)}
 	invoke-virtual p0 v1 Landroid/content/Context;->getColor(I)I
 	move-result v1
 	invoke-virtual v0 v1 Landroid/webkit/WebView;->setBackgroundColor(I)V

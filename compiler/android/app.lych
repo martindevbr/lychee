@@ -16,6 +16,8 @@ struct App {
 	notes bool
 	// it speaks to servers whose certificate a person has accepted
 	peers bool
+	// its page may give files to the user
+	saves bool
 	// where its own server is, as https://name or https://name:port; "" for a page that is all there is
 	server str
 	// 0xRRGGBB, behind the page and the bars of the system: by day, and at night, or -1 when the
@@ -54,6 +56,8 @@ fn settings(program str, version str, lines_ []str) !App {
 		} else if w[0] == "allow" && value == "internet" {
 			a.internet = true
 			anywhere = true
+		} else if w[0] == "allow" && value == "downloads" {
+			a.saves = true
 		} else if w[0] == "allow" && value == "peers" {
 			a.peers = true
 			a.internet = true
@@ -63,7 +67,7 @@ fn settings(program str, version str, lines_ []str) !App {
 			a.server = origin(value)?
 			a.internet = true
 		} else {
-			fail "`app ${line}` is not known; there are `app id`, `app name`, `app icon`, `app files`, `app color`, `app server`, `app allow internet`, `app allow notifications` and `app allow peers`"
+			fail "`app ${line}` is not known; there are `app id`, `app name`, `app icon`, `app files`, `app color`, `app server`, `app allow internet`, `app allow notifications`, `app allow downloads` and `app allow peers`"
 		}
 	}
 	if a.peers && anywhere { fail "`app allow peers` and `app allow internet` do not go together: such an app speaks to servers whose certificate a person has accepted, and to `app server`, and trusts nobody else" }
@@ -241,7 +245,7 @@ fn page(a App, script str, evals bool) str {
 	if evals { scripts += " 'unsafe-eval'" }
 	other := ""
 	if a.internet { other = " https:" }
-	policy := "default-src 'self'${other}; script-src ${scripts}; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:${other}; worker-src 'self' blob:; object-src 'none'; base-uri 'none'"
+	policy := "default-src 'self'${other}; script-src ${scripts}; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:${other}; connect-src 'self' blob:${other}; worker-src 'self' blob:; object-src 'none'; base-uri 'none'"
 	scheme := ""
 	if a.night >= 0 { scheme = "\n<meta name=\"color-scheme\" content=\"light dark\">" }
 	return "<!doctype html>

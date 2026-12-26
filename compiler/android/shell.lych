@@ -67,14 +67,19 @@ fn shell(types [][]str, a App) str {
 	}
 	if a.peers {
 		can += "/${CAN_PEERS}"
-		fields = peers_fields()
-		asks += peers_main()
+		fields += peers_fields()
+		asks += peers_main(a.saves)
 		back = peers_back()
 		ends = "const/4 v0 0\nconst-string v1 0;;\ninvoke-virtual p0 v0 v1 Llychee/app/Main;->leave(Landroid/webkit/WebView;Ljava/lang/String;)V\n"
 	}
 	called := ""
 	if can != "" {
 		called = "invoke-virtual v2 Landroid/webkit/WebSettings;->getUserAgentString()Ljava/lang/String;\nmove-result-object v3\nconst-string v4 ${can}\ninvoke-virtual v3 v4 Ljava/lang/String;->concat(Ljava/lang/String;)Ljava/lang/String;\nmove-result-object v3\ninvoke-virtual v2 v3 Landroid/webkit/WebSettings;->setUserAgentString(Ljava/lang/String;)V\n"
+	}
+	if a.saves {
+		begins += saving_view("p0")
+		fields += ".field save Llychee/app/Save;\n"
+		asks += saving()
 	}
 	home := HOME
 	absent := refusal(404, "Not Found")
@@ -121,6 +126,7 @@ fn shell(types [][]str, a App) str {
 "
 	classes := ""
 	if a.peers { classes = peers_classes(away) }
+	if a.saves { classes += saving_class(home, a.peers) }
 	return "
 .class Llychee/app/Main; Landroid/app/Activity;
 .field web Landroid/webkit/WebView;
@@ -245,7 +251,7 @@ ${fields}
 	invoke-super p0 Landroid/app/Activity;->onDestroy()V
 	return-void
 
-${picking()}${asks}${picking_classes(home, a)}${rings}${classes}
+${picking(a.saves)}${asks}${picking_classes(home, a)}${rings}${classes}
 .class Llychee/app/Page; Landroid/webkit/WebViewClient;
 
 .method direct <init>()V 1

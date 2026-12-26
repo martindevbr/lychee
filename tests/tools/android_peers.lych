@@ -130,6 +130,13 @@ fn before(t Trial, app str, print str) ! {
 	picture(t, "41-question")
 	tap(t, ["Cancel", "CANCEL"])
 	tap(t, ["OK"])
+	saved(t, "Large file", "large.bin", 16 << 20)
+	saved(t, "Made file", "made.bin", 1300000)
+	adb(["pull", "/sdcard/Download/made.bin", path_join(t.out, "made.bin")])
+	made := bytes(read_file(path_join(t.out, "made.bin")) or "")
+	wrong := 0
+	for i, b in made { if int(b) != i % 251 { wrong += 1 } }
+	check(t, "byte for byte", len(made) == 1300000 && wrong == 0, "${wrong} of ${len(made)} are wrong")
 	tap(t, ["Second page"])
 	sees(t, "its second page", "The second page")
 	back()

@@ -122,6 +122,10 @@ test "an app that speaks to accepted servers trusts no authority, except for its
 	assert starts_with(error_of(android.settings("x", "", ["allow internet", "allow peers"])) or "", "`app allow peers` and")
 	without := android.settings("x", "", [])?
 	assert !contains(str(android.xml(android.manifest(without)?)), "networkSecurityConfig") && !contains(android.shell([], without), "lychee:peer") && !contains(android.shell([], without), "Guard")
+	// Files that the page gives to the user need a line too, and no permission.
+	saves := android.settings("x", "", ["allow downloads"])?
+	assert contains(android.shell([], saves), "Llychee/app/Save;") && !contains(android.shell([], without), "Llychee/app/Save;")
+	assert android.dex(android.shell([], saves)) != [] && !contains(str(android.xml(android.manifest(saves)?)), "android.permission")
 	// The sessions stay on this phone, in every app.
 	assert contains(str(android.xml(android.manifest(without)?)), "dataExtractionRules")
 	assert map(android.nothing_leaves().inside, t => len(t.inside)) == [9, 9]

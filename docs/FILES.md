@@ -6,15 +6,16 @@ One line per file, from the first comment of each. [ARCHITECTURE.md](ARCHITECTUR
 
 | `compiler/` | Lines | What it is |
 |---|---|---|
-| android/app | 420 | An app for Android around a page: what lychee.mod says about it, its manifest, its page and its picture, put together and signed |
+| android/app | 430 | An app for Android around a page: what lychee.mod says about it, its manifest, its page and its picture, put together and signed |
 | android/bundle | 140 | An app as an Android App Bundle (.aab), the form that Google Play takes, which makes the APKs of it |
-| android/dex | 550 | A small assembler for Android's bytecode: classes written as lines of text to the bytes of a classes.dex |
+| android/dex | 560 | A small assembler for Android's bytecode: classes written as lines of text to the bytes of a classes.dex |
 | android/guest | 220 | Whom an app with std/peer (peer.lych) may speak to: the class Guard for its own connections, and Guest for the page of a server |
 | android/notes | 300 | Notifications of an app with `app allow notifications`: at once, or later with the app closed |
 | android/pack | 100 | The archive of an app: a zip whose plain files begin at round addresses, so that Android can use them where they are |
 | android/peer | 460 | Servers whose certificate a person has accepted, in an app with `app allow peers` (std/peer): what one shows, a request to it, and its page in full screen |
 | android/pick | 380 | What `<input type=file>` opens in an app: the choice of files that the phone has, and its camera |
-| android/shell | 300 | The shell of an app: one screen with the browser view of the system, which gets its page from the APK itself |
+| android/save | 470 | Files that a page gives to the user, in an app with `app allow downloads`: <a download> with a data: or blob: address, and what its server sends as a file |
+| android/shell | 310 | The shell of an app: one screen with the browser view of the system, which gets its page from the APK itself |
 | android/sign | 170 | The signature of an app, APK Signature Scheme v2 (Android 7) and v3 (Android 9), and the key for it |
 | android/table | 300 | The two binary forms that Android keeps its descriptions in: a table of texts, AndroidManifest.xml, and resources.arsc, which gives other values at night or ... |
 | android/upload | 200 | The key for Google Play and the signature that it makes on a bundle: that of a JAR file |

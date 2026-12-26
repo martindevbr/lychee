@@ -6,12 +6,14 @@ import "std/ws"
 const PAGE = "<!DOCTYPE html><meta name=viewport content='width=device-width'><title>Guest</title><body style='background: #dfd'>
 <h1>The page of the server</h1><p><button onclick='location = \"/second\"'>Second page</button> <button onclick='location.reload()'>Reload</button></p>
 <p><button onclick='alert(prompt(\"lychee:peer\", \"look;9;5000;https%3A%2F%2F10.0.2.2%3A8443;\"))'>Try the app</button></p>
+<p><a href=/big>Large file</a> <a id=made download=made.bin>Made file</a></p>
 <img src=/near.svg onload='say(\"near good\")' onerror='say(\"near bad\")'>
 <img src=https://www.google.com/favicon.ico onload='say(\"outside good\")' onerror='say(\"outside refused\")'>
 <script>
 function say(x) { console.log('TRIAL guest ' + x) }
 say('kept ' + localStorage.kept + ' ' + /kept=yes/.test(document.cookie))
 localStorage.kept = 'yes'
+made.href = URL.createObjectURL(new Blob([new Uint8Array(1300000).map((_, i) => i % 251)]))
 say('agent ' + /Lychee/.test(navigator.userAgent))
 fetch('https://app.lychee.invalid/index.html', {mode: 'no-cors'}).then(r => r.blob()).then(b => say('app ' + b.size), e => say('app 0'))
 const w = new WebSocket('wss://' + location.host + '/ws')
@@ -31,6 +33,10 @@ fn handle(req Request) !Response {
 	if req.path == "/near.svg" { return Response{status: 200, type: "image/svg+xml", body: "<svg xmlns='http://www.w3.org/2000/svg' width='20' height='20'><circle cx='10' cy='10' r='9'/></svg>"} }
 	if req.path == "/echo" { return Response{status: 200, type: "text/plain", body: "${req.method} ${req.headers["x-trial"] or ""} ${req.body}"} }
 	if req.path == "/moved" { return Response{status: 302, type: "text/plain", headers: {"Location": "/secret"}, body: "elsewhere"} }
+	if req.path == "/big" {
+		if !contains(req.headers["cookie"] or "", "kept=yes") { return Response{status: 403, type: "text/plain", body: "no cookie"} }
+		return Response{status: 200, type: "application/octet-stream", headers: {"Content-Disposition": "attachment; filename=\"large.bin\""}, body: repeat("0123456789abcdef", 1 << 20)}
+	}
 	if req.path == "/ws" { return ws_accept(req, greet, "you") }
 	return Response{status: 404, type: "text/plain", body: "nothing here"}
 }
