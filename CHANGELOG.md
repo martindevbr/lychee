@@ -7,6 +7,7 @@ Each release on GitHub takes its notes from the section of its version here. Bef
 New:
 
 - On Linux, https, `wss://` and std/net also reach servers that speak only TLS 1.2 (ECDHE with AES-GCM or ChaCha20-Poly1305), and P-384 key exchange works. An incomplete certificate chain names the missing certificate and its address.
+- A key of a map may be a struct of plain fields, an enum without values, a bool or a byte: `seen[Cell{x: 1, y: 2}] = true`.
 - ESP32-S3: `spawn`, channels, `select` and `wait` use both cores. Tried in the simulator only.
 - Libraries in Lychee (`build --lib`) also for Linux on ARM64.
 

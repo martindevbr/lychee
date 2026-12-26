@@ -156,6 +156,12 @@ test "fields named like keywords" {
 	if f := server.resolve(a, load.MAIN_FILE, 7, 12) { assert len(server.references(a, f.sym)) == 3 } else { assert false }
 }
 
+test "maps with structs as keys" {
+	a := _checked("struct Cell { x int  y int }\nfn main() {\n\tseen := {}\n\tseen[Cell{x: 1, y: 2}] = true\n\tfor c, v in seen { println(c.x, v) }\n}\n")
+	assert _errors(a) == ""
+	assert contains(_hover(a, 3, 2), "map[Cell]bool") && contains(_hover(a, 5, 6), "c Cell") && contains(_hover(a, 5, 31), "x int")
+}
+
 test "the main file follows the files of the core library" {
 	assert len(load.ld_base(load.of(0))) == load.MAIN_FILE
 	assert len(load.ld_base(load.of(load.LINUX))) == load.MAIN_FILE

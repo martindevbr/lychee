@@ -41,6 +41,7 @@ fn __map_table(m int) {
 }
 
 fn __map_new(kind int, valref int) int {
+	if __keyed() && kind > 1 { return __key_map(kind, valref) }
 	if __hseed == 0 { __hseed = __hash_seed() }
 	if kind == 0 && __hmul == 0 { __hmul = __hash_mul() }
 	// The arrays of a small map lie behind its header, in the same block. Zeros are needed in the
@@ -327,14 +328,15 @@ fn __map_compact(m int) {
 	w := 0
 	for e in 0..used {
 		if __ld(to + e * 8) != 0 {
-			__st(keys + w * 8, __ld(keys + e * 8))
+			if __keyed() && __ld(m + 48) > 1 { __key_move(m, e, w) } else { __st(keys + w * 8, __ld(keys + e * 8)) }
 			__st(vals + w * 8, __ld(vals + e * 8))
 			w += 1
 			__st(to + e * 8, w)
 		}
 	}
+	if __keyed() && __ld(m + 48) > 1 { __fill(keys + w * 8 * __key_width(m), (used - w) * 8 * __key_width(m), 0) }
 	for e in w..used {
-		__st(keys + e * 8, 0)
+		if !__keyed() || __ld(m + 48) < 2 { __st(keys + e * 8, 0) }
 		__st(vals + e * 8, 0)
 	}
 	for i in 0..tcap {
@@ -476,7 +478,8 @@ fn __map_whole(m int) int {
 	}
 	out := __map_new(__ld(m + 48), __ld(m + 56))
 	for e in 0..used {
-		if __ld(there + e * 8) != 0 { __map_set(out, __ld(__ld(m + 8) + e * 8), __ld(__ld(m + 16) + e * 8)) }
+		if __ld(there + e * 8) == 0 { continue }
+		if __keyed() && __ld(m + 48) > 1 { __key_set(out, __ld(m + 8) + e * 8 * __key_width(m), __ld(__ld(m + 16) + e * 8)) } else { __map_set(out, __ld(__ld(m + 8) + e * 8), __ld(__ld(m + 16) + e * 8)) }
 	}
 	__rawfree(there)
 	return out

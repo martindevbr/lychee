@@ -59,6 +59,13 @@ fn new(prog tree.TProg) Cx {
 	live := reachable(cx)
 	find_cycles(cx, live)
 	if cx.cycles { stand_ins(cx, "cyc_") } else { without_cycles(cx, live) }
+	if !prog.keyed {
+		without_files(cx, "std/prelude_keys")
+		if len(prog.global_names) > 0 && prog.global_names[len(prog.global_names) - 1] == "__ksecret" {
+			pop(prog.global_names)
+			pop(prog.global_tys)
+		}
+	}
 	summarize(cx)
 	cx.live = reachable(cx)
 	for i, f in prog.funcs {
