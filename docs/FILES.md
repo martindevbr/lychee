@@ -181,7 +181,7 @@ One line per file, from the first comment of each. [ARCHITECTURE.md](ARCHITECTUR
 | load/std_names | 20 | The names of the standard files: those that every program starts with, and the modules |
 | load/target | 320 | What the compiler knows about each system it builds for, besides the code generator itself. docs/BACKEND.md, "Adding a target", says what a new one must supply |
 | lower/borrow | 430 | Which references need no count of their own |
-| lower/call | 370 | Lowers calls and intrinsics |
+| lower/call | 380 | Lowers calls and intrinsics |
 | lower/cycles | 550 | Which types of a program can form cycles of references, so that only these pay for finding them |
 | lower/emit | 280 | Writes blocks and instructions, and the reference counting of values |
 | lower/expr | 490 | Lowers expressions |
