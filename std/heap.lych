@@ -53,6 +53,9 @@ fn __hq_climb[K, T](keys []K, items []T, i int, last int) {
 
 // Moves the first entry behind the n others, which are a heap again then.
 fn __hq_sink[K, T](keys []K, items []T, n int) {
+	// A full stack stops here or not at all, also for what heap_pop does afterwards: in the middle, an entry would be
+	// in the heap twice.
+	__os_stack()
 	if len(items) <= n { __trap("a heap with fewer items than keys", "std/heap") }
 	ks := __ld(__addr(keys) + 16)
 	vs := __ld(__addr(items) + 16)
@@ -75,6 +78,7 @@ fn __hq_sink[K, T](keys []K, items []T, n int) {
 }
 
 fn heap_push[K, T](h Heap[K, T], key K, item T) {
+	__os_stack()
 	append(h.keys, key)
 	append(h.items, item)
 	n := len(h.keys) - 1
@@ -95,7 +99,7 @@ fn heap_peek[K, T](h Heap[K, T]) T {
 fn heap_pop[K, T](h Heap[K, T]) T {
 	top := h.items[0]
 	n := len(h.keys) - 1
-	if n > 0 { __hq_sink(h.keys, h.items, n) }
+	__hq_sink(h.keys, h.items, n)
 	remove(h.keys, n)
 	remove(h.items, n)
 	return top

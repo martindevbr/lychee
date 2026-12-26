@@ -13,3 +13,42 @@ test "the end for C" {
 		}
 	}
 }
+
+// A byte or a short text goes behind as one word, which brings its own zeros.
+test "the end for C behind single bytes" {
+	for n in 8..40 {
+		old := repeat("#", 200)
+		old = ""
+		s := repeat("s", n)
+		for k in 0..60 {
+			// Of a number that is no byte, chr takes the lowest one.
+			s += chr([65, 321, -200, 66][k % 4])
+			assert slen(s) == len(s) && s[len(s) - 1] == ['A', 'A', '8', 'B'][k % 4]
+			s += ","
+			assert slen(s) == len(s)
+			s += "seven c"
+			assert slen(s) == len(s)
+			s += "eight ch"
+			assert slen(s) == len(s)
+		}
+	}
+}
+
+// Two pieces at once count on the zeros that one short piece left behind itself.
+test "the end for C behind short pieces and pairs of them" {
+	for n in 8..24 {
+		for k in 1..8 {
+			for j in 1..7 {
+				one := "abcdefg"[..k]
+				two := "ABCDEFG"[..j]
+				s := repeat("s", n) + "${n}"
+				for _ in 0..6 {
+					s += one
+					assert slen(s) == len(s)
+					s += two + "."
+					assert slen(s) == len(s)
+				}
+			}
+		}
+	}
+}

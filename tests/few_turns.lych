@@ -87,6 +87,35 @@ test "counters that go on, go down and are read after the loop" {
 	assert down([1, 2, 3, 4, 5, 6]) == 93100
 }
 
+// What the turn worked out is used where the loop is over.
+fn first_over(xs []int, most int) int {
+	for i in 0..5 {
+		y := xs[i] * 3 + i
+		if y > most { return y * 10 + i }
+	}
+	return -1
+}
+
+fn row_over(rows [][]int, most int) str {
+	out := ""
+	for xs in rows {
+		for i in 0..4 {
+			y := xs[i] * 7
+			if y > most {
+				out += "${y} ${i},"
+				break
+			}
+		}
+	}
+	return out
+}
+
+test "a value of the turn that ended the loop" {
+	xs := [5, 9, 3, 8, 6]
+	assert first_over(xs, 20) == 281 && first_over(xs, 0) == 150 && first_over([1, 2, 3, 4, 5], 15) == 194 && first_over(xs, 99) == -1
+	assert row_over([xs, [1, 1, 1, 1], [0, 1, 2, 9]], 30) == "35 0,63 3,"
+}
+
 fn sum_first(xs []int) int {
 	n := 0
 	for k in 0..5 { n += xs[k] }
