@@ -71,6 +71,13 @@ fn settle_item(c Ck, e tree.TE, v tree.TE) bool { return _shows(v) && settle(c, 
 
 // A map that gets v under the key k.
 fn settle_pair(c Ck, e tree.TE, k tree.TE, v tree.TE) bool {
+	if _shows(k) && !_is_key(c, k) {
+		// The wrong key is the error, and no word about the type that stays unknown.
+		o := open_of(c, e) or return false
+		if !o.map || !key_type_ok(c, k.ty, k.pos) { _lost(c.slot_types, o) } else { return false }
+		e.ty = tree.TY_ERR
+		return true
+	}
 	return _shows(v) && _is_key(c, k) && settle(c, e, tree.tt_map(c.tt, k.ty, v.ty))
 }
 

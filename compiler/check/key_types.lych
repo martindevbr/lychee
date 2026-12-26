@@ -36,7 +36,11 @@ fn key_bad(c Ck, t int, on []int) str {
 	i := c.structs[n]
 	if len(c.s_ftys[i]) == 0 { return "'${n}' cannot be the key of a map: it has no fields" }
 	for k, ft in c.s_ftys[i] {
-		if key_bad(c, ft, append(on[..], t)) != "" { return "'${n}' cannot be the key of a map: its field '${c.s_fields[i][k]}' is a ${show(c, ft)}" }
+		inner := key_bad(c, ft, append(on[..], t))
+		if inner == "" { continue }
+		// What is wrong with a struct in it says which of its fields it is.
+		if tree.tt_is_named(tt, ft) { return "'${n}' cannot be the key of a map: in its field '${c.s_fields[i][k]}', ${inner}" }
+		return "'${n}' cannot be the key of a map: its field '${c.s_fields[i][k]}' is a ${show(c, ft)}"
 	}
 	if len(on) == 0 && len(key_words(c, t, "")) > _KEY_WORDS { return "'${n}' cannot be the key of a map: it has more than ${_KEY_WORDS} fields, with those of the structs in it" }
 	return ""
@@ -49,6 +53,7 @@ fn key_type_ok(c Ck, t int, pos int) bool {
 	fix := KEY_FIX
 	if t == tree.TY_FLOAT { fix = "use a whole number, such as `int(x * 1000)`, or the text `\"\${x}\"`" }
 	if tree.tt_is_list(c.tt, t) { fix = "use a struct with a field for each part, or a text: `join(xs, \",\")`" }
+	if tree.tt_is_list(c.tt, t) && c.tt.a[t] == tree.TY_BYTE { fix = "use the text of the bytes: `str(key)`" }
 	if tree.tt_is_opt(c.tt, t) { fix = "leave out the entries without a key, or give them one of their own, such as -1 or \"\"" }
 	error(c, pos, "E014", why, fix)
 	return false
@@ -63,7 +68,8 @@ struct KeyWord {
 // The words of a value of type t whose word in the source is `from`.
 fn key_words(c Ck, t int, from str) []KeyWord {
 	tt := c.tt
-	if !tree.tt_is_named(tt, t) { return [KeyWord{load: from, ty: t}] }
+	// An unknown type has been reported.
+	if !tree.tt_is_named(tt, t) || !has_type(c, tt.name[t]) { return [KeyWord{load: from, ty: t}] }
 	n := tt.name[t]
 	if has(c.enums, n) { return [KeyWord{load: "__ld(${from})", ty: tree.TY_INT}] }
 	out := []

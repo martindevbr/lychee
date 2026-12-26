@@ -190,6 +190,10 @@ fn json_check(c Ck, t int, pos int) bool {
 		if b.what == "" { return false }
 		msg := "cannot convert ${key} to JSON"
 		if b.inside { msg = "${msg}: ${b.what}" }
+		if find(b.what, "map[") >= 0 {
+			error(c, pos, "E012", msg, "JSON has only texts as names: give it a list of structs, with the key in a field")
+			return false
+		}
 		error(c, pos, "E012", msg, "JSON holds int, float, bool, byte, str, lists, maps with str or int keys, optionals, structs and enums; leave the other values out of the type")
 		return false
 	}

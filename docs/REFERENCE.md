@@ -31,7 +31,7 @@ r = http_post(url, "application/json", json_encode(NewIssue{title: "Crash", labe
 | int, byte, float | number; floats are written with the fewest digits that read back exactly, NaN and infinities as null |
 | bool, str | true/false, string with escapes; `\u` escapes and surrogate pairs are read. A raw line end or tab in a text, any other escape and a number such as `01` are no JSON and refused |
 | `[]T` | array (`[]byte` too) |
-| `map[str]V`, `map[int]V` | object; int keys are written as decimal text |
+| `map[str]V`, `map[int]V` | object; int keys are written as decimal text; a map with other keys is an error: write a list of structs with the key in a field |
 | `?T` | null when none; reading accepts null or a missing key |
 | struct | object with the fields in order; keys match field names exactly |
 | enum | `"Variant"`, `{"Variant": value}`, `{"Variant": [a, b]}` |
@@ -694,7 +694,7 @@ The compiler removes an overflow check where it can prove the result fits (see [
 
 `json_encode` writes floats with the same shortest digits (in JavaScript's layout: `1e21`, `3` for 3.0) and `json_decode` reads them with the same correct rounding.
 
-A float is not a map key. `==` on floats is exact: compare with a tolerance where rounding matters.
+A float is not a map key, and neither is a struct with one in it. `==` on floats is exact: compare with a tolerance where rounding matters.
 
 `random(n)` gives each int from 0 to n-1 with the same probability (0 for n <= 0), from xorshift64* started differently in each run and in each thread; `random_seed(s)` makes the sequence repeat; `random_float()` is in [0, 1). None of it is for secrets: use `random_bytes` of std/crypto.
 
@@ -859,7 +859,7 @@ test "total" {
 | `str` | immutable byte string (UTF-8 text) | `"text"`, may span lines |
 | `[]T` | growable list | `[1, 2, 3]`, `[]`, `make([]T, n)` |
 | `?T` | optional | `none` or a plain `T` value. For int, float, byte and bool the value is a small object of its own, so a long list of `?int` takes more memory than one of int |
-| `map[K]V` | hash map, K is `str` or `int`, keeps insertion order | `{"a": 1}`, `make(map[str]int)` |
+| `map[K]V` | hash map, K is `str`, `int` or a [struct of plain fields](#structs-and-enums-as-keys), keeps insertion order | `{"a": 1}`, `make(map[str]int)` |
 | `chan T` | channel between threads, carries copies of `T` values | `make(chan T)` |
 | `Name` | struct, names start uppercase | `Name{field: value, ...}`; fields left out are zero, empty or `none`, an enum, a function or a channel must be given, and a struct that has one |
 | `Name` | enum: one of several variants | `Red`, `Circle(1.5)` |
@@ -953,6 +953,35 @@ delete(m, "a")
 for k, v in m { }              // insertion order; keys only: for k in m { }
 ks := keys(m)                  // []K
 ```
+
+### Structs and enums as keys
+
+```lychee
+struct Cell {
+	x int
+	y int
+}
+
+fn main() {
+	seen := {Cell{x: 0, y: 0}: 1}
+	seen[Cell{x: 2, y: 1}] = 5
+	seen[Cell{x: 2, y: 1}] += 1
+	c := Cell{x: 2, y: 1}
+	println(seen[c] or 0)          // 6
+	c.x += 1
+	println(has(seen, c))          // false: the map has a copy of the key
+	for k, v in seen { println("${k.x} ${k.y} ${v}") }
+}
+```
+
+- A key is an `int`, `str`, `bool`, `byte`, an enum without values, or a struct with fields of these types, also in structs inside of it, 16 in all at most. Anything else is an error (E014) that says which field it is: a float, a list, a map, an optional.
+- Two keys are the same when their contents are, as with `==`.
+- The map keeps the contents of the key, not the struct. Changing the struct afterwards does not move the entry, and what `for k in m` and `keys(m)` give are copies too.
+- `m[Cell{x: 2, y: 1}]` makes no object: the numbers go to the search as they are. Counting into 99,300 cells took 15 ns a step, 83 ns with the text `"${x},${y}"` as the key, and 5 ns with one `int`.
+- `sort_by(ks, k => [k.x, k.y])` puts the keys in order.
+- `json_encode`, `json_decode` and std/wire refuse such a map: names in JSON are texts.
+
+[examples/map_keys.lych](../examples/map_keys.lych) has a flood fill, a memo of two numbers and a count of pairs of words.
 
 ### An empty list or map without its type
 
