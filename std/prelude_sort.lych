@@ -117,10 +117,6 @@ fn __sort_texts(ka int, pa int, n int) {
 			__insert_texts(ka, pa, lo, hi, at)
 			continue
 		}
-		if at >= 256 {
-			__merge_texts(ka, pa, lo, hi, at)
-			continue
-		}
 		// The word at k is that of text lo + k. Zeros stand for the bytes behind the end of a text.
 		size := hi - lo
 		words := __raw(size * 8)
@@ -158,51 +154,6 @@ fn __sort_texts(ka int, pa int, n int) {
 		}
 		__rawfree(words)
 	}
-}
-
-// For texts that begin alike for long, where each word of each text would be one more look at memory far away:
-// runs of 24 are merged, comparing two texts at a time from byte `at` on.
-fn __merge_texts(ka int, pa int, lo int, hi int, at int) {
-	n := hi - lo
-	i := lo
-	while i < hi {
-		__insert_texts(ka, pa, i, min(i + 24, hi), at)
-		i += 24
-	}
-	a := ka + lo * 8
-	order := __raw(n * 8)
-	next := __raw(n * 8)
-	for j in 0..n { __st(order + j * 8, j) }
-	width := 24
-	while width < n {
-		from := 0
-		while from < n {
-			mid := min(from + width, n)
-			end := min(mid + width, n)
-			x := from
-			y := mid
-			for to in from..end {
-				left := y == end
-				if !left && x < mid { left = __order(__ld(a + __ld(order + x * 8) * 8), __ld(a + __ld(order + y * 8) * 8), at) <= 0 }
-				if left {
-					__st(next + to * 8, __ld(order + x * 8))
-					x += 1
-				} else {
-					__st(next + to * 8, __ld(order + y * 8))
-					y += 1
-				}
-			}
-			from = end
-		}
-		t := order
-		order = next
-		next = t
-		width *= 2
-	}
-	__permute(a, order, n)
-	if pa != 0 { __permute(pa + lo * 8, order, n) }
-	__rawfree(order)
-	__rawfree(next)
 }
 
 fn __todo(todo []int, lo int, hi int, at int) {
