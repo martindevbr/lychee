@@ -223,6 +223,11 @@ fn xm_stub(name str, nglobals int, linux bool) str {
 	if name == "__sigreturn" { return "B80F000000 0F05" }
 	// The stack pointer of the caller's body: lea rax, [rsp + 8]
 	if name == "__sp" { return "488D442408 C3" }
+	// __vdso_call(f, a, b): the C function f(a, b) of Linux, which may change rsi and rdi and wants
+	// a stack at a multiple of 16.
+	// push rbp; mov rbp, rsp; push rsi; push rdi; mov rdi, rdx; mov rsi, r8; and rsp, -16; call rcx;
+	// mov rsi, [rbp - 8]; mov rdi, [rbp - 16]; movsxd rax, eax; leave; ret
+	if name == "__vdso_call" { return "55 4889E5 56 57 4889D7 4C89C6 4883E4F0 FFD1 488B75F8 488B7DF0 4863C0 C9 C3" }
 	// The return address of this call, an address in the caller: mov rax, [rsp]
 	if name == "__pc" { return "488B0424 C3" }
 	// lea rax, [rip + ...]: the start of the code, the stack trace table, the word of `stopping`

@@ -383,6 +383,11 @@ fn __os_ticks() int {
 	return buf[0] / freq * 1000 + buf[0] % freq * 1000 / freq
 }
 
+// The time for __hash_seed.
+fn __os_moment() int {
+	return __os_ticks() ^ (__os_unix_time() << 32)
+}
+
 // Seconds since 1970-01-01 UTC.
 fn __os_unix_time() int {
 	ft := make([]int, 1)

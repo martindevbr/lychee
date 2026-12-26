@@ -145,6 +145,7 @@ fn __rec_start() {
 	// The compiler calls these by their names.
 	if r == 1 { __rec_call(0, __rec_stop_word(), __rec_born(0, 0), 0, 0, 0, 0) }
 	if r == 1 { __rec_pause() }
+	if r == 1 { __rec_vdso(0, 0, 0) }
 }
 
 fn __rec_refuse(path str, why int) {
@@ -355,6 +356,9 @@ fn __rec_give(r int) {
 	now := __xadd(r + __R_TURN, 1) + 1
 	if __get_shared(r + __R_NEXT) != now { __syscall(202, r + __R_TURN, 129, 2147483647, 0, 0, 0) }
 }
+
+// In place of __vdso_call: no answer, and so the system call, which is recorded.
+fn __rec_vdso(f int, a int, b int) int { return -1 }
 
 // In place of __pause: whoever waits for something that another thread has to do lets it.
 fn __rec_pause() {

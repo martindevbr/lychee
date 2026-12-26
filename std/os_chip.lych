@@ -118,6 +118,11 @@ fn __os_ticks() int {
 	return __timer_ticks() / 16000
 }
 
+// The time for __hash_seed.
+fn __os_moment() int {
+	return __os_ticks() ^ (__os_unix_time() << 32)
+}
+
 fn __os_sleep(ms int) {
 	end := __timer_ticks() + ms * 16000
 	while __timer_ticks() < end { }
