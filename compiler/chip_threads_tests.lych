@@ -35,9 +35,12 @@ fn output(img riscv.Image, seed int) str {
 	return "${out}code ${x.m.x[2]}"
 }
 
-fn says(src str, want str) ! {
+fn says(src str, want str) ! { says_in(src, want, 5)? }
+
+// The same in so many orders of the threads.
+fn says_in(src str, want str, orders int) ! {
 	img := image(src, false)?
-	for seed in 1..6 {
+	for seed in 1..orders + 1 {
 		got := output(img, seed)
 		if got != want { fail "seed ${seed}: ${got}" }
 	}
@@ -186,7 +189,8 @@ fn main() { wait(spawn(eat, 1)) }
 }
 
 test "attempt in threads, also after a full stack" {
-	says("fn deep(n int) int {
+	// The tick once stopped the handler of a full stack before it had the lock for reports: one order in ten.
+	says_in("fn deep(n int) int {
 	if n == 0 { return 0 }
 	return deep(n + 1) + n
 }
@@ -208,7 +212,7 @@ fn main() {
 	for t in ts { wait(t) }
 	println(\"end \${r}\")
 }
-", "end 1\ncode 0")?
+", "end 1\ncode 0", 40)?
 }
 
 test "the main thread ends the program, whatever the others do" {

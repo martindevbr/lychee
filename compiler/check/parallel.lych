@@ -115,6 +115,16 @@ fn parallel(c Ck, s US, pos int) tree.TS {
 	b := Body{c: c, index: names[0], sums: [], lists: [], own: names[..], counters: [], changed: [], looks: true, loops: 0, inside: 0, fails: false, leaves: 0, deep: 0}
 	before := len(c.diags)
 	_block(b, body)
+	if b.leaves & 2 != 0 && c.infer_ret && len(c.diags) == before {
+		// An arrow literal whose type comes from this `return`: found by checking the turns once as those of a plain `for`.
+		held := c.captured[..]
+		mark := len(c.turns)
+		plain := head[..]
+		append(plain, body...)
+		ck_stmt(c, US{k: UsForRange(index, lo, _plus(lo, _id("#n", pos)), plain), pos: pos})
+		c.captured = held
+		c.turns = c.turns[..mark]
+	}
 	b.looks = false
 	if len(c.diags) == before { body = _block(b, body) }
 	if len(c.diags) > before {

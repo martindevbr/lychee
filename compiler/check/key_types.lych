@@ -110,11 +110,22 @@ fn key_functions(c Ck) bool {
 		if !tree.tt_is_map(tt, t) { continue }
 		k := tt.a[t]
 		if key_simple(k) || (tree.tt_is_named(tt, k) && !has_type(c, tt.name[k])) || tree.tt_has_var(tt, k) || tree.tt_has_err(tt, k) { continue }
+		// `K` in the signature of a generic function is no type of the program, also when the program has a struct K.
+		// One that uses that struct as a key where it cannot be one has been told so there.
+		if tree.tt_is_named(tt, k) && _type_param(c, tt.name[k]) && key_bad(c, k, []) != "" { continue }
 		if !key_type_ok(c, k, 0) || has(c.sigs, "__key_list_t${k}") { continue }
 		_key_for_form(c, key_form(c, k))
 		_key_for_type(c, k)
 	}
 	return len(c.pending) > before
+}
+
+// Whether something generic has a type parameter of this name.
+fn _type_param(c Ck, n str) bool {
+	for _, f in c.gfuncs { if contains(f.tparams, n) { return true } }
+	for _, x in c.gstructs { if contains(x.tparams, n) { return true } }
+	for _, e in c.genums { if contains(e.tparams, n) { return true } }
+	return false
 }
 
 fn _key_add(c Ck, name str, params []str, ptys []int, ret int, body str) {

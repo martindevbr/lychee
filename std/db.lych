@@ -243,6 +243,8 @@ fn db_fields(pairs []str) map[str]str {
 // path-wal next to it. Only one program at a time can have a database open; all threads of the
 // program can use the Db, each a copy that spawn, a channel or http_serve makes.
 fn db_open(path str) !Db {
+	// Of the files that are there it may make the log.
+	if __fx >= 3 { __outside() }
 	fd := __db_open_file(path)
 	if fd == -1 { fail "db: cannot open ${path} (the directory is missing, or it is open already, in another program or here: the threads of a program share the Db of one db_open): ${__os_error()}" }
 	wal := __db_open_file("${path}-wal")

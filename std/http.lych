@@ -54,6 +54,7 @@ struct Upload {
 
 // Opens a listening socket on all interfaces. Returns the server handle.
 fn http_listen(port int) !int {
+	if __fx != 0 { __outside() }
 	if !__os_net_start() { fail "network startup failed" }
 	s := __os_socket()
 	if s == -1 { fail "cannot create socket" }

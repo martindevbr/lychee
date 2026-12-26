@@ -70,6 +70,7 @@ fn net_trust(host str, pem str) ! {
 // this machine only when LYCHEE_HOST is 127.0.0.1.
 fn net_listen(port int) !NetListener {
 	if port < 0 || port > 65535 { fail "bad port ${port}: ports are 0 to 65535" }
+	if __fx != 0 { __outside() }
 	if !__os_net_start() { fail "network startup failed" }
 	s := __os_socket()
 	if s == -1 { fail "cannot open socket" }

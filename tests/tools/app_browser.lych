@@ -7,11 +7,15 @@
 import "../../tools/kit.lych"
 import "std/db"
 import "std/fs"
+import "std/net"
 import "std/proc"
 import "browser.lych"
+import "ports.lych"
 
-const PORT = "18232"
 const PASSWORD = "correct horse"
+
+// One that was free when this program started: several of them may run side by side.
+fn port(dir str) str { return read_file("${dir}/port") or "" }
 
 fn site(dir str) !ProcOpen {
 	p := talk([full_path("${dir}/server.exe")?], RunOptions{lines: true, joined: true, dir: dir, env: {"LYCHEE_HOST": "127.0.0.1"}})?
@@ -69,6 +73,7 @@ fn dark_name(dark bool) str {
 }
 
 fn main() ! {
+	only_here()?
 	pics := ""
 	if len(args()) > 0 {
 		pics = args()[0]
@@ -79,6 +84,9 @@ fn main() ! {
 		return
 	}
 	dir := make_temp_dir()?
+	l := net_listen(0)?
+	write_file("${dir}/port", str(net_port(l)))?
+	net_stop(l)
 	newer(dir, "", "", "", "")?
 	make_dir("${dir}/page")?
 	built(["--target", "wasm", "examples/shopping/page/page.lych", "-o", "${dir}/page/page.wasm"])?
@@ -103,12 +111,12 @@ fn newer(dir str, from str, to str, from2 str, to2 str) ! {
 	server := split(read_file("examples/shopping/server.lych")?, "\ntest ")[0]
 	assert contains(shared, from) && contains(server, from2)
 	write_file("${dir}/new/shared.lych", replace(shared, from, to))?
-	write_file("${dir}/new/server.lych", replace(replace(server, from2, to2), "db: db}", "db: db, port: ${PORT}, words: AppWords{wrong: \"Senha errada.\"}}"))?
+	write_file("${dir}/new/server.lych", replace(replace(server, from2, to2), "db: db}", "db: db, port: ${port(dir)}, words: AppWords{wrong: \"Senha errada.\"}}"))?
 	built(["${dir}/new/server.lych", "-o", "${dir}/server.exe"])?
 }
 
 fn use(b Browser, dir str, servers []ProcOpen, pics str) ! {
-	url := "http://127.0.0.1:${PORT}/"
+	url := "http://127.0.0.1:${port(dir)}/"
 	sleep(300)
 	ann := tab_open(b, url)?
 	tab_size(ann, 375, 760, false)?
@@ -275,7 +283,8 @@ fn devices(ann Tab, bob Tab, dir str, servers []ProcOpen, pics str) ! {
 	})?
 	append(servers, site(dir)?)
 	says(ann, "Changes of another user wait on this device.")?
-	assert kept(ann, "")? == "1" && shown(ann, "Secret")? == "false" && shown(ann, "Ann")? == "false"
+	// What waits, and the mark that the storage is still the same one.
+	assert kept(ann, "")? == "2" && kept(ann, "later ")? == "1" && kept(ann, "here")? == "1" && shown(ann, "Secret")? == "false" && shown(ann, "Ann")? == "false"
 	pictures(ann, pics, "others")?
 	sign(ann, "Cid", true)?
 	says(ann, "New household")?
@@ -295,7 +304,7 @@ fn devices(ann Tab, bob Tab, dir str, servers []ProcOpen, pics str) ! {
 	append(servers, site(dir)?)
 	online(ann)?
 	// In a second page of this browser Cid goes and Ann comes back: the first page follows, and her change is sent.
-	second := tab_beside(ann, "http://127.0.0.1:${PORT}/")?
+	second := tab_beside(ann, "http://127.0.0.1:${port(dir)}/")?
 	listed(second, "Paint")?
 	sign_out(second)?
 	sign(second, "Ann", false)?
@@ -306,13 +315,12 @@ fn devices(ann Tab, bob Tab, dir str, servers []ProcOpen, pics str) ! {
 	tab_ask(second, "Page.close", {}) catch e { }
 }
 
-// The page is older than the server.
 // Changes of two pages of one browser, with a clock that goes back between them, and a device without room.
 fn order(ann Tab, bob Tab, dir str, servers []ProcOpen) ! {
 	ended(dir, servers)?
 	says(ann, "Offline")?
 	write(ann, "A1")?
-	two := tab_beside(ann, "http://127.0.0.1:${PORT}/")?
+	two := tab_beside(ann, "http://127.0.0.1:${port(dir)}/")?
 	says(two, "Waiting: 1")?
 	write(two, "B1")?
 	write(ann, "A2")?
@@ -330,6 +338,44 @@ fn order(ann Tab, bob Tab, dir str, servers []ProcOpen) ! {
 	for x in ["A1", "A2", "B1", "C1"] { assert len(split(all, x)) == 2 }
 	assert find(all, "A1") < find(all, "A2") && find(all, "A2") < find(all, "C1") && kept(ann, "later ")? == "0"
 	tab_ask(two, "Page.close", {}) catch e { }
+	// Somebody deletes the data of the browser while a change waits.
+	ended(dir, servers)?
+	says(ann, "Offline")?
+	write(ann, "E1")?
+	tab_js(ann, "localStorage.clear()")?
+	says(ann, "were deleted on this device")?
+	assert kept(ann, "later ")? == "1"
+	append(servers, site(dir)?)
+	online(ann)?
+	listed(bob, "E1")?
+	// The same, and the page learns at once that nobody is signed in any more.
+	ended(dir, servers)?
+	says(ann, "Offline")?
+	write(ann, "E2")?
+	tab_js(ann, "localStorage.clear()")?
+	tab_ask(ann, "Network.clearBrowserCookies", {})?
+	append(servers, site(dir)?)
+	sleep(300)
+	tab_js(ann, "dispatchEvent(new Event('online'))")?
+	sign(ann, "Ann", false)?
+	listed(bob, "E2")?
+	// Another page sends the change and signs out, while this one sleeps: it does not keep the change again.
+	ended(dir, servers)?
+	says(ann, "Offline")?
+	write(ann, "E3")?
+	two = tab_beside(ann, "http://127.0.0.1:${port(dir)}/")?
+	says(two, "Waiting: 1")?
+	tab_ask(ann, "Page.setWebLifecycleState", {"state": "frozen"})?
+	append(servers, site(dir)?)
+	online(two)?
+	listed(bob, "E3")?
+	tab_until(two, "!Object.keys(localStorage).some(k => k.startsWith('lychee later '))")?
+	sign_out(two)?
+	tab_ask(ann, "Page.setWebLifecycleState", {"state": "active"})?
+	tab_until(ann, "document.querySelector('[name=password]')")?
+	assert kept(ann, "later ")? == "0" && kept(ann, "me")? == "0"
+	tab_ask(two, "Page.close", {}) catch e { }
+	sign(ann, "Ann", false)?
 	tab_js(ann, "Storage.prototype.setItem = () => { throw new Error('full') }")?
 	write(ann, "D1")?
 	says(ann, "stay connected until they are sent")?
@@ -338,6 +384,7 @@ fn order(ann Tab, bob Tab, dir str, servers []ProcOpen) ! {
 	online(ann)?
 }
 
+// The page is older than the server.
 fn versions(ann Tab, bob Tab, dir str, servers []ProcOpen, pics str) ! {
 	// The next version has a new field and a new order of the functions: the page of before goes on, what waited too.
 	ended(dir, servers)?
