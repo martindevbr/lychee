@@ -11,6 +11,8 @@ New:
 - `T{...e, x: 1}` takes the other fields from e, a value of any struct.
 - Database rows hold enums without values. `db_for_test()?` is a database for one test.
 - `app_functions[Desk](db, user)` fills the functions of an app by their names, `app_rows(rows, "Nothing here yet.")` shows a list or a sentence. New: examples/booking.
+- `lychee can main.lych` says what a program and its packages can reach: files, network, programs, C code, pages and pins, each with its place. `lychee can --since COMMIT` says what a change added; it ends with code 1 if there is something new, 2 if it cannot tell.
+- Limits for a run: `lychee run --only "read data net api.example.com time 10s memory 200MB" main.lych`, or `allow` lines in lychee.mod. The program stops at the first thing outside (code 4) or when the time is over (124). There is no limit of memory on macOS, in WebAssembly and on chips. See docs/CAPABILITIES.md for what they do not promise.
 - `html("...")` inside another may have several lines.
 - A map literal can be the value of a `catch` block: `f() catch e { {"a": 1} }`.
 - A `parallel for` inside a turn may read what all turns see. On the ESP32-S3 it uses both cores.
@@ -28,6 +30,7 @@ Repaired:
 
 - After `attempt` has caught an error, function literals written in a call and what only they captured are freed; a failed `parallel for` leaves nothing of its own behind.
 - `heap_push` and `heap_pop` were refused inside `parallel for`.
+- On Windows, `sleep` and `RunOptions.timeout` ended early when they were longer than 49 days.
 
 ## 0.47.0
 
