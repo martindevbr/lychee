@@ -15,3 +15,7 @@
 ## 5.8 Threads of others that have ended, on a chip (P3, S)
 
 **In short:** when memory runs short on an ESP32-S3, a thread gives back those of its own threads that have ended. Those that another thread started, which still runs, keep their 16 KB until that one asks.
+
+## 5.10 A question to a thread that owns state (P3, S)
+
+**In short:** `ask(inbox, reply => List(reply))` makes the channel for the answer, sends and receives, and says so when the thread fails instead of answering. One program of 355,000 tokens does that by hand at 19 places (581 tokens, and 342 more for the functions that answer after an error) and would lose about 650.
