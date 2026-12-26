@@ -238,7 +238,7 @@ One line per file, from the first comment of each. [ARCHITECTURE.md](ARCHITECTUR
 | opt/strides | 260 | Pass: addresses that a loop steps instead of adding them up in each turn |
 | opt/sums | 110 | Pass: sums of lists, many numbers at a time |
 | opt/thread | 160 | Pass: ways into a test that settle it go straight on to where it leads |
-| opt/turns | 290 | Pass: a loop with a few turns, always as many, becomes its turns, one after the other |
+| opt/turns | 300 | Pass: a loop with a few turns, always as many, becomes its turns, one after the other |
 | opt/unroll | 160 | Pass: four turns of a short loop at a time |
 | opt/values | 480 | Which values a register may hold at a place: what its writes allow, narrowed by the tests on the way |
 | opt/vec | 590 | Pass: loops over lists, two or four turns at a time |
