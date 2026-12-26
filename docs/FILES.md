@@ -325,7 +325,7 @@ One line per file, from the first comment of each. [ARCHITECTURE.md](ARCHITECTUR
 | syntax/lexer_texts | 110 | Lexer of texts and characters: escapes, and the code inside `${ }` |
 | syntax/parser | 560 | Tokens to syntax tree, or error messages with fix hints |
 | syntax/parser_expr | 470 | Parser of expressions and calls |
-| syntax/parser_literal | 230 | Parser of the literals of structs and functions, and of the tokens that tell them apart |
+| syntax/parser_literal | 260 | Parser of the literals of structs and functions, and of the tokens that tell them apart |
 | syntax/parser_stmt | 390 | Parser of statements and blocks |
 | syntax/parser_tokens | 310 | What the parser is made of: reading tokens, layout of bracketed items, node ids and comments |
 | syntax/printer | 530 | Syntax tree back to canonical Lychee source |

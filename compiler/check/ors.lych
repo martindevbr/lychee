@@ -196,7 +196,9 @@ fn or_one(c Ck, e tree.TE, dflt U, pos int) tree.TE {
 		ck_want(c, d, tree.TY_BOOL, "right operand of 'or'")
 		return te_at(tree.TeBinary("||", e, d), tree.TY_BOOL, pos)
 	}
-	error(c, pos, "E020", "`or` needs an optional, a map lookup or a fallible call on its left, got ${show(c, t)}", "for booleans use `||`")
+	fix := "it gives a value for what is missing; ${show(c, t)} is always there, so leave the `or` out"
+	if t == tree.TY_STR { fix = "an empty text is not missing: `if s == \"\" { s = other }`" }
+	error(c, pos, "E020", "`or` needs an optional, a map lookup or a fallible call on its left, got ${show(c, t)}", fix)
 	return te_at(tree.TeOr(e, d, false), t, pos)
 }
 
