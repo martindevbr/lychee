@@ -1,5 +1,6 @@
 // What `build`, `run` and `test` do with a WebAssembly module: it is written with its loader and runs in node.
 
+import "std/encoding"
 import "std/fs"
 import "../ir"
 import "../load"
@@ -34,6 +35,54 @@ fn write_wasm(bytes []byte, out str) ! {
 	if contains(str(bytes), "\x06lychee\x02ui") { loader = replace(loader, PAGE_GOES, "${load.wasm_page()}${PAGE_GOES}") }
 	if has_threads(bytes) { loader = "${load.wasm_threads()}${loader}" }
 	write_file(js, loader) catch e { fail "cannot write ${js}: ${last_error()}" }
+}
+
+// Whether a module draws a page (std/ui) and nothing keeps it from the small loader.
+fn is_page(bytes []byte) bool { return contains(str(bytes), "\x06lychee\x02ui") && !has_threads(bytes) }
+
+// JavaScript without its comments and indents.
+fn _bare(js str) str {
+	out := make([]byte, 0)
+	for line in lines(js) {
+		t := trim(line)
+		if t != "" && !starts_with(t, "//") { push(out, "${t}\n") }
+	}
+	return str(out)
+}
+
+// The name of the file with the names and lines of a page's program, which the loader fetches after an error.
+fn trace_name(out str) str { return "${loader_name(out)[..len(loader_name(out)) - 3]}.trace.js" }
+
+const TRACES = "  // ---- stack traces ----\n"
+
+// Writes the program of a page: the module without the sections that only traces need, its loader, and the file
+// that has the rest. Returns the bytes that a visitor loads.
+fn write_page(bytes []byte, out str) !int {
+	lean := bytes[..8]
+	rest := bytes[..8]
+	at := 8
+	while at < len(bytes) {
+		from := at
+		size := 0
+		shift := 0
+		at += 1
+		while true {
+			b := int(bytes[at])
+			at += 1
+			size = size | ((b & 127) << shift)
+			shift += 7
+			if b < 128 { break }
+		}
+		at += size
+		if bytes[from] == 0 { append(rest, bytes[from..at]...) } else { append(lean, bytes[from..at]...) }
+	}
+	whole := load.wasm_loader()
+	traces := split(split(whole, TRACES)[1], "  // ---- a program ----\n")[0]
+	js := _bare(replace(load.wasm_page_loader(), PAGE_GOES, "${load.wasm_page()}${PAGE_GOES}"))
+	for f in [[out, str(lean)], [loader_name(out), js], [trace_name(out), "${_bare(traces)}${_bare(load.wasm_page_trace())}const sections = \"${base64_encode(rest)}\";\n"]] {
+		write_file(f[0], f[1]) catch e { fail "cannot write ${f[0]}: ${last_error()}" }
+	}
+	return len(lean) + len(js)
 }
 
 // Runs a module with node, from a temporary file, and returns its exit code. The stack is the

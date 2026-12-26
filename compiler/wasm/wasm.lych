@@ -32,8 +32,12 @@ fn section(out []byte, id int, body []byte) {
 
 // Functions whose code is written here (stub): their Lychee body is a placeholder.
 fn is_stub(name str) bool {
-	return contains(["__guard", "__unwind", "__mem_grow"], check.plain(name))
+	return contains(["__guard", "__unwind", "__mem_grow", "__wasm_retain", "__wasm_release"], check.plain(name))
 }
+
+// Whether the program draws a page (std/ui). Its visitors wait for every byte, so its code is made short, and the
+// names and places for stack traces go into a file of their own (commands/wasm.lych).
+fn is_page(cx lower.Cx) bool { return has(cx.index, "__ui_page") }
 
 // Optimizes a lowered program for this target, as back.optimize does for the others.
 fn prepare(cx lower.Cx, lowered []?ir.Func) back.Prog {
@@ -51,6 +55,7 @@ fn prepare(cx lower.Cx, lowered []?ir.Func) back.Prog {
 	// The engine turns a division by a constant into a multiplication itself, and has the high
 	// half of a product, which WebAssembly does not.
 	o.divide = false
+	if is_page(cx) { opt.short(o) }
 	// This one is not for inlining: its callers get the code around the call (waits.lych).
 	var held ?ir.Func = none
 	if threads {
@@ -59,6 +64,7 @@ fn prepare(cx lower.Cx, lowered []?ir.Func) back.Prog {
 	}
 	// flush is exported: the host calls it when the engine stops the program.
 	roots := [entry, cx.index["flush"]]
+	if is_page(cx) { append(roots, map(["__wasm_retain", "__wasm_release", "__wasm_texts"], n => cx.index[n])...) }
 	if !threads { back.texts(p, roots) }
 	opt.run_noted(p.funcs, o, p.copies)
 	if !threads {
@@ -75,6 +81,7 @@ fn prepare(cx lower.Cx, lowered []?ir.Func) back.Prog {
 		for n in ["__thr_main", "__thr_inbox", "__thr_push", "__thr_pop", "__thr_block"] { append(roots, cx.index[n]) }
 	}
 	p.keep = back.reached(p, roots)
+	if is_page(cx) { take_over(p) }
 	if threads { transform(p) }
 	return p
 }
@@ -241,6 +248,14 @@ fn stub(g Gen, name str) {
 	if name == "__mem_grow" {
 		// memory.grow of the argument, sign extended
 		native.hex(b, "00 2000 A7 4000 AC 0B")
+	} else if name == "__wasm_retain" {
+		// Adds 1 to the count at p - 8, unless p is 0.
+		native.hex(b, "01 01 7F 2000 A7 22 01 04 40 2001 4108 6B 22 01 2001 280200 4101 6A 360200 0B 0B")
+	} else if name == "__wasm_release" {
+		// Takes 1 away from it, and frees the object at 0.
+		native.hex(b, "01 02 7F 2000 A7 22 01 04 40 2001 4108 6B 22 01 2001 280200 4101 6B 22 02 360200 2002 45 04 40 2000 10")
+		u(b, g.shapes[g.free].index)
+		native.hex(b, "0B 0B 0B")
 	} else if name == "__unwind" {
 		// throw tag 0 with the recover point
 		g.tag = true
@@ -266,15 +281,17 @@ fn stub(g Gen, name str) {
 fn wm_new(p back.Prog, split bool) Gen {
 	cx := p.cx
 	ovf := lower.static_str(cx.statics, "integer overflow")
-	g := Gen{p: p, shapes: [], types: {}, type_list: [], data: [], static_at: make([]int, len(cx.statics.kinds), -1), globals: make([]int, len(cx.prog.global_names), -1), nglobals: 0, ovf_msg: ovf, trap: cx.index["__trap"], free: cx.index["__free"], tag: false, bodies: [], sites: [], loops: [], split: split}
+	below := 0
+	if is_page(cx) { below = lower.static_str(cx.statics, "the first line below") }
+	g := Gen{p: p, below: below, shapes: [], types: {}, type_list: [], data: [], static_at: make([]int, len(cx.statics.kinds), -1), globals: make([]int, len(cx.prog.global_names), -1), nglobals: 0, ovf_msg: ovf, trap: cx.index["__trap"], free: cx.index["__free"], page: is_page(cx), tag: false, bodies: [], sites: [], loops: [], split: split}
 	shapes(g)
 	return g
 }
 
 // The module of a program. LYCHEE_OPT=outline leaves every loop in its function.
-fn generate(p back.Prog) []byte {
-	return finish(wm_new(p, !contains(split(env("LYCHEE_OPT") or "", ","), "outline")))
-}
+fn generate(p back.Prog) []byte { return finish(begin(p)) }
+
+fn begin(p back.Prog) Gen { return wm_new(p, !is_page(p.cx) && !contains(split(env("LYCHEE_OPT") or "", ","), "outline")) }
 
 fn finish(g Gen) []byte {
 	p := g.p
@@ -313,6 +330,12 @@ fn finish(g Gen) []byte {
 		if i >= len(prog.funcs) { wm_function(g, i, g.loops[i - len(prog.funcs)].f) } else if f := p.funcs[i] { wm_function(g, i, f) } else { stub(g, check.plain(prog.funcs[i].name)) }
 	}
 
+	texts_at := 0
+	texts_global := -1
+	if g.page {
+		texts_at = pack_texts(g)
+		texts_global = ww_global(p, "__wasm_packed")
+	}
 	out := []
 	native.hex(out, "00 61 73 6D 01 00 00 00")
 	tag_type := 0
@@ -369,7 +392,7 @@ fn finish(g Gen) []byte {
 		}
 		for k in order {
 			native.hex(b, "7E 01 42")
-			if k == types_global { wm_s(b, WM_BASE) } else { append(b, 0) }
+			if k == types_global { wm_s(b, WM_BASE) } else if k == texts_global { wm_s(b, texts_at) } else { append(b, 0) }
 			append(b, 0x0B)
 		}
 		section(out, 6, b)
@@ -403,6 +426,12 @@ fn finish(g Gen) []byte {
 		u(b, wm_global(g, ww_global(p, "__thr_state")))
 	}
 	section(out, 7, b)
+	// It runs before anything else.
+	if g.page {
+		b = []
+		u(b, g.shapes[cx.index["__wasm_texts"]].index)
+		section(out, 8, b)
+	}
 	if len(slots) > 0 {
 		b = []
 		native.hex(b, "01 00 41 01 0B")
@@ -422,16 +451,20 @@ fn finish(g Gen) []byte {
 	u(size, len(b))
 	code_at := len(out) + 1 + len(size)
 	section(out, 10, b)
-	b = []
-	native.hex(b, "01 00 41")
-	wm_s(b, WM_BASE)
-	append(b, 0x0B)
-	// Memory starts as zeros.
-	filled := len(g.data)
-	while filled > 0 && g.data[filled - 1] == 0 { filled -= 1 }
-	u(b, filled)
-	push(b, str(g.data[..filled]))
-	if filled > 0 { section(out, 11, b) }
+	if g.page {
+		pieces(g, out)
+	} else {
+		b = []
+		native.hex(b, "01 00 41")
+		wm_s(b, WM_BASE)
+		append(b, 0x0B)
+		// Memory starts as zeros.
+		filled := len(g.data)
+		while filled > 0 && g.data[filled - 1] == 0 { filled -= 1 }
+		u(b, filled)
+		push(b, str(g.data[..filled]))
+		if filled > 0 { section(out, 11, b) }
+	}
 	wm_names(g, out, imports, defined)
 	if !p.calm { wm_sites(g, out, len(imports), map(starts, s => s + code_at)) }
 	return out

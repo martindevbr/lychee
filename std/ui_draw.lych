@@ -37,6 +37,9 @@ struct UiPage {
 	calls map[int]fn(str) str
 	out []byte
 	drawing bool
+	// a handler runs; and it has mounted something that is not drawn yet
+	busy bool
+	waits bool
 }
 
 global __ui_state ?UiPage
@@ -63,10 +66,12 @@ fn __ui_num(u UiPage, n int) {
 }
 
 // A text cannot hold the byte that ends a field, nor can HTML.
-fn __ui_str(u UiPage, s str) {
+fn __ui_str(u UiPage, s str) { __ui_field(u.out, s) }
+
+fn __ui_field(out []byte, s str) {
 	if find(s, "\0") >= 0 { s = replace(s, "\0", "") }
-	push(u.out, s)
-	append(u.out, 0)
+	push(out, s)
+	append(out, 0)
 }
 
 fn __ui_op(u UiPage, op str, id int) {
@@ -82,6 +87,7 @@ fn redraw() {
 	u := __ui_page()
 	if u.drawing { return }
 	u.drawing = true
+	u.waits = false
 	push(u.out, "patch\0")
 	for r in u.roots[..] {
 		__ui_kids(u, r.node, 0, [r.view()])
@@ -292,6 +298,7 @@ fn __ui_drop(u UiPage, n UiNode, op str) {
 fn __ui_event(id int, n int) {
 	text := __ui_told(n)
 	u := __ui_page()
+	u.busy = true
 	if id < 0 {
 		if f := u.calls[-id] { __ui_answer(f(text)) }
 	} else if node := u.nodes[id / 1024] {
@@ -301,6 +308,7 @@ fn __ui_event(id int, n int) {
 			else { }
 		}
 	}
+	u.busy = false
 	redraw()
 	flush()
 }
@@ -308,7 +316,8 @@ fn __ui_event(id int, n int) {
 // ---- for programs ----
 
 // Shows the view in the element that the CSS selector names, in place of what it holds, and keeps it up to
-// date. Mounting in the same place again starts anew, also when the element is another one now.
+// date. Mounting in the same place again starts anew, also when the element is another one now. A handler that
+// mounts something draws it at its end, or before it calls a function of the page.
 fn mount(place str, view fn() Html) {
 	unmount(place)
 	u := __ui_page()
@@ -316,7 +325,8 @@ fn mount(place str, view fn() Html) {
 	__ui_ask(["mount", "${n.id}", place])
 	u.nodes[n.id] = n
 	append(u.roots, UiRoot{place: place, node: n, view: view})
-	redraw()
+	u.waits = true
+	if !u.busy { redraw() }
 }
 
 // Takes a view out of the page again.
@@ -365,6 +375,7 @@ fn request_with(a Ask, f fn(Reply)) int {
 fn js_ask(name str, args []str, f fn(Reply)) int {
 	fields := ["ask", "", name]
 	append(fields, args...)
+	__ui_ready()
 	return __ui_wait(fields, f, none)
 }
 
@@ -421,7 +432,13 @@ fn stop(id int) {
 fn js_call(name str, args []str) str {
 	fields := ["call", name]
 	append(fields, args...)
+	__ui_ready()
 	return __ui_ask(fields)
+}
+
+// What was mounted is there when a function of the page runs.
+fn __ui_ready() {
+	if __ui_page().waits { redraw() }
 }
 
 // Gives the page a function under a name: `js_give("app.open", id => { ... return "" })`. What JavaScript

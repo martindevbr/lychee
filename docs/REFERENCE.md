@@ -39,6 +39,23 @@ r = http_post(url, "application/json", json_encode(NewIssue{title: "Crash", labe
 
 Reading skips keys the struct does not have and fails on a missing field whose type is not optional, on a value of the wrong kind, on an int outside 64 bits and on text after the value. The message names the field path: `field "items[2].price": expected float, found string`, `field "user.login": missing`, `json: expected ',' or '}' at position 41`. Generic types work (`json_decode[Page[User]](t)`), and so do recursive ones. Types that JSON cannot hold (functions, channels) are a compile error that names the field.
 
+**JSON without declared types.** `Dyn` holds any JSON value. A field, an item and a key are read as in a struct, a list and a map, and the value is checked where it is used:
+
+```
+d := json_decode[Dyn](r.body)?
+println(d.user.name, len(d.items))
+for item in d.items { total += int(item.price) }
+d.seen = true                            // sets a field
+title := d.title or "none"               // for a field that is missing or null; also `if t := d.title { }`, `d.title == none`
+```
+
+- Where the type is known (an argument, an operand, a declared variable, `if`), the value becomes that type; elsewhere `str(x)`, `int(x)`, `float(x)` say it. One of another kind stops the program with the name of the field, and so does a field that is not there, except before `or`, in `if v := ...`, beside `== none` and as the source of a longer path, so `d.a.b or 0` is enough.
+- A list or map literal with values of several types is a `Dyn`: `{"id": 5, "tags": ["a"]}`. With values of one type it is a map, unless a `Dyn` is expected there.
+- Numbers keep the digits they came with, so large ints are exact. `json_encode` writes fields in their order; one that got a missing field is left out.
+- Comparing two `Dyn` compares their JSON text. `[]Dyn` and `map[str]Dyn` work in `map`, `filter`, `sort_by(rows, r => int(r.id))` and the like.
+
+A struct finds a wrong name when the program is compiled, `Dyn` only when that line runs: use structs for what a program keeps, `Dyn` for large answers of which it shows a part.
+
 `form_decode` reads `name=value&...` text (`req.body` of a form, or `req.query`) into a struct: values are URL-decoded, numbers and bools are read from the text (`on`, `1`, `yes` and `true` are true), and fields left out are zero, so an unchecked checkbox is false.
 
 **Type arguments in calls.** Any generic function may be called with its type arguments written: `json_decode[User](t)`, `empty[int]()`. They must all be given. A call whose result type is not fixed by its arguments takes it from where its value goes: a declared variable, a `return`, an argument of a known type, `append`, an assignment.

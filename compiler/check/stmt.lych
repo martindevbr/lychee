@@ -132,6 +132,7 @@ fn ck_stmt(c Ck, s US) tree.TS {
 		}
 		UsIfLet(name, u, a, b) {
 			e := if_found(c, ck_expr(c, u))
+			if is_dyn(c, e.ty) { dyn_into(c, e, tree.tt_opt(tt, e.ty)) }
 			inner := tree.TY_ERR
 			if tree.tt_is_opt(tt, e.ty) {
 				inner = tt.a[e.ty]
@@ -292,6 +293,10 @@ fn for_each(c Ck, idx str, var_name str, u U, body []US, pos int) tree.TS {
 	tt := c.tt
 	e := ck_expr(c, u)
 	if e.ty == tree.TY_EMPTY { open_fails(c, e) }
+	if is_dyn(c, e.ty) {
+		dyn_each(c, e, idx != "")
+		u = U{k: UDone(e), pos: u.pos}
+	}
 	if tree.tt_is_chan(tt, e.ty) {
 		// `for v in c { body }` receives until the channel is closed and empty:
 		// `if true { ch := c; while true { v := recv(ch) catch e { break }; body } }`.
