@@ -38,6 +38,23 @@ fn map_lit(p Parser, t Tok, types []Type) !Expr {
 	return node(p, t, ExMap(ks, vs, lay, types))
 }
 
+// At `{` where a statement starts: true for a map literal, `{key: ...`. It can be the value of a `catch` block.
+fn map_ahead(p Parser) bool {
+	k := 1
+	while peek_at(p, k).kind == TK_NL { k += 1 }
+	depth := 0
+	while true {
+		t := peek_at(p, k)
+		if t.kind == TK_NL || t.kind == TK_EOF { return false }
+		if t.sym == '(' || t.sym == '[' || t.sym == '{' { depth += 1 }
+		if t.sym == ')' || t.sym == ']' || t.sym == '}' { depth -= 1 }
+		if depth < 0 { return false }
+		if depth == 0 && t.sym == ':' { return true }
+		k += 1
+	}
+	return false
+}
+
 // After `[`: true when `]T{` follows.
 fn list_literal_ahead(p Parser) bool {
 	if !at_sym(p, ']') { return false }
