@@ -85,6 +85,12 @@ def long_chain(n):
     return [leaf(issuer=issuer, signer=signer)] + out
 
 
+def access(address):
+    """The authority information access: an OCSP responder, then the address of the issuer."""
+    return ext("1.3.6.1.5.5.7.1.1", seq(seq(oid("1.3.6.1.5.5.7.48.1"), tlv(0x86, b"http://ocsp.example")), seq(oid("1.3.6.1.5.5.7.48.2"), tlv(0x86, address))))
+
+
+ACCESS = access(b"http://ca.example/mid.crt")
 UNTRUSTED = "not from a trusted authority"
 HOST = "for another host name"
 EXPIRED = "expired or is not valid yet"
@@ -114,7 +120,13 @@ CERTS = [
     ("broken signature", lambda: [broken_signature()], UNTRUSTED, 46),
     ("signed by a stranger with the name of the root", lambda: [leaf(signer=OTHER_KEY)], UNTRUSTED, 46),
     ("self-signed", lambda: [cert(LEAF_NAME, LEAF_NAME, LEAF_KEY, LEAF_KEY, GOOD)], UNTRUSTED),
-    ("the intermediate is missing", lambda: under(CA)[:1], UNTRUSTED),
+    ("the intermediate is missing", lambda: under(CA)[:1], 'the certificate of "Test Intermediate" is missing, neither sent by the server nor among the trusted ones', 46),
+    ("the intermediate is missing, with its address", lambda: [leaf(GOOD + [ACCESS], issuer=MID_NAME, signer=MID_KEY)], "the trusted ones; it says to be at http://ca.example/mid.crt", 46),
+    ("the second intermediate is missing", lambda: long_chain(2)[:2], 'the certificate of "Step 0" is missing'),
+    ("a name of a missing one with an escape in it", lambda: [leaf(issuer=name("a\x1b[2Jb\nc"), signer=MID_KEY)], 'the certificate of "a?[2Jb?c" is missing'),
+    ("an address of a missing one that is no web address", lambda: [leaf(GOOD + [access(b"file:///etc/x")], issuer=MID_NAME, signer=MID_KEY)], "trusted ones"),
+    ("an authority information access that cannot be read", lambda: [leaf(GOOD + [ext("1.3.6.1.5.5.7.1.1", b"\x30\x50ab")])], OK),
+    ("the same without its authority", lambda: [leaf(GOOD + [ext("1.3.6.1.5.5.7.1.1", b"\x30\x50ab")], issuer=MID_NAME, signer=MID_KEY)], "trusted ones"),
     ("two different signature algorithms (4.1.1.2)", lambda: [leaf(inner_alg=TWO_ALGS)], UNREADABLE, 42),
     ("an RSA key of 1024 bits in the leaf", lambda: [leaf(key=SMALL_RSA)], KEY, None, "localhost", SMALL_RSA),
     ("an RSA key of 1024 bits in an authority", lambda: [leaf(issuer=MID_NAME, signer=SMALL_RSA), mid(key=SMALL_RSA)], KEY),
@@ -261,7 +273,7 @@ def flipped(s, ms):
 
 TICKET = message(4, bytes(8) + b"\x01a" + b"\x00\x03xyz" + b"\x00\x00")
 HALF = len(answer("hello")) - 3
-OLD = "does not offer TLS 1.3"
+WEAKER = "asked the server for an older TLS version"
 CLOSED = "connection closed"
 
 HANDSHAKE = [
@@ -292,9 +304,9 @@ HANDSHAKE = [
     ("no session id", {"sh_sid": b""}, INVALID, 47),
     ("a compression method", {"sh_compression": b"\x01"}, INVALID, 47),
     ("a cipher that was not offered", {"sh_suite": b"\x13\x02"}, "cipher in common", 47),
-    ("an old server: no supported_versions (downgrade)", {"sh_exts": lambda s: s.hello_extensions()[1:]}, OLD, 70),
-    ("an old server with the mark of a downgrade", {"sh_exts": [], "sh_random": bytes(24) + b"DOWNGRD\x01"}, OLD, 70),
-    ("TLS 1.2 in supported_versions", {"sh_exts": lambda s: [extension(43, b"\x03\x03"), s.hello_extensions()[1]]}, OLD, 47),
+    ("an old server: no supported_versions (downgrade)", {"sh_exts": lambda s: s.hello_extensions()[1:]}, INVALID, 47),
+    ("an old server with the mark of a downgrade", {"sh_exts": [], "sh_random": bytes(24) + b"DOWNGRD\x01"}, WEAKER, 47),
+    ("TLS 1.2 in supported_versions", {"sh_exts": lambda s: [extension(43, b"\x03\x03"), s.hello_extensions()[1]]}, "went on without it", 47),
     ("no key share", {"sh_exts": lambda s: s.hello_extensions()[:1]}, "no key exchange", 109),
     ("a key share of another group", {"sh_exts": lambda s: [s.hello_extensions()[0], extension(51, b"\x00\x17\x00\x20" + s.pub)]}, "no key exchange", 47),
     ("a key share of a wrong length", {"sh_exts": lambda s: [s.hello_extensions()[0], extension(51, b"\x00\x1d\x00\x1f" + s.pub[:31])]}, "no key exchange", 47),
@@ -306,7 +318,8 @@ HANDSHAKE = [
     ("a server that wants P-256", {"retry": RETRY_P256}, OK),
     ("a server that wants P-256, with a cookie", {"retry": RETRY_P256 + [extension(44, b"\x00\x05hello")]}, OK),
     ("a server that only wants its cookie back", {"retry": RETRY_P256[:1] + [extension(44, b"\x00\x05hello")]}, OK),
-    ("a request for P-384, which was not offered", {"retry": [RETRY_P256[0], extension(51, b"\x00\x18")]}, "asks for another group", 47),
+    ("a hello without a version after a request", {"retry": RETRY_P256, "sh_exts": lambda s: s.hello_extensions()[1:]}, "went on without it", 70),
+    ("a request for P-521, which was not offered", {"retry": [RETRY_P256[0], extension(51, b"\x00\x19")]}, "asks for another group", 47),
     ("a request for X25519, which has its key", {"retry": [RETRY_P256[0], extension(51, b"\x00\x1d")]}, "asks for another group", 47),
     ("a request that changes nothing", {"retry": RETRY_P256[:1]}, INVALID, 47),
     ("a request with a key in it", {"retry": [RETRY_P256[0], extension(51, b"\x00\x17\x00\x01x")]}, INVALID, 50),
@@ -388,6 +401,97 @@ HANDSHAKE = [
 ]
 
 
+def ext12(*more):
+    return {"sh_exts": [RENEGOTIATION, EXTENDED] + list(more)}
+
+
+UNEXPECTED = "unexpected message"
+SIGNATURE = "signature does not match"
+REQUEST12 = message(0, b"")
+
+# The same for a server of TLS 1.2 (RFC 5246).
+HANDSHAKE12 = [
+    ("a plain handshake", {}, OK),
+    ("the flight in one record", {"flight": lambda s, ms: s.sock.sendall(record(22, b"".join(ms)))}, OK),
+    ("the flight in tiny records", {"flight": lambda s, ms: [s.sock.sendall(record(22, b"".join(ms)[i:i + 7])) for i in range(0, len(b"".join(ms)), 7)]}, OK),
+    ("P-256", {"group": 0x17}, OK),
+    ("a request for a client certificate", {"order": ["cert", "key", "request", "done"]}, OK),
+    ("a warning that the name is not known (RFC 6066)", {"before": record(21, b"\x01\x70")}, OK),
+    ("the same warning twice", {"before": record(21, b"\x01\x70") * 2}, "sent alert 112"),
+    # ServerHello (7.4.1.3), versions (RFC 8446, 4.1.3)
+    ("without the extended master secret (RFC 7627)", {"sh_exts": [RENEGOTIATION]}, OK),
+    ("point formats, server name and protocol", ext12(extension(11, b"\x03\x00\x01\x02"), extension(0, b""), extension(16, b"\x00\x09\x08http/1.1")), OK),
+    ("no secure renegotiation (RFC 5746)", {"sh_exts": [EXTENDED]}, "secure renegotiation", 40),
+    ("no extensions at all", {"sh_exts": []}, "secure renegotiation", 40),
+    ("renegotiation info of a second handshake", {"sh_exts": [extension(0xFF01, b"\x0c" + bytes(12)), EXTENDED]}, INVALID, 40),
+    ("the mark of a downgrade from 1.3", {"sh_random": bytes(24) + b"DOWNGRD\x01"}, WEAKER, 47),
+    ("the mark of a downgrade from 1.2", {"sh_random": bytes(24) + b"DOWNGRD\x00"}, WEAKER, 47),
+    ("TLS 1.1", {"sh_version": b"\x03\x02"}, "only TLS 1.1 or older", 70),
+    ("SSL 3", {"sh_version": b"\x03\x00"}, "only TLS 1.1 or older", 70),
+    ("our session id, as if to resume", {"sh_sid": lambda s: s.sid}, INVALID, 47),
+    ("a session id of its own", {"sh_sid": bytes(32)}, OK),
+    ("a session id of 33 bytes", {"sh_sid": bytes(33)}, INVALID, 50),
+    ("a compression method", {"sh_compression": b"\x01"}, INVALID, 47),
+    ("CBC", {"sh_suite": b"\xc0\x23"}, "cipher in common", 47),
+    ("RSA key exchange", {"sh_suite": b"\x00\x9c"}, "cipher in common", 47),
+    ("no cipher at all", {"sh_suite": b"\x00\x00"}, "cipher in common", 47),
+    ("a cipher of TLS 1.3", {"sh_suite": b"\x13\x03"}, "cipher in common", 47),
+    ("a session ticket that was not asked for", ext12(extension(35, b"")), INVALID, 110),
+    ("an extension twice", ext12(EXTENDED), INVALID, 47),
+    ("an extended master secret with something in it", {"sh_exts": [RENEGOTIATION, extension(23, b"a")]}, INVALID, 50),
+    ("point formats without the plain one", ext12(extension(11, b"\x01\x01")), INVALID, 47),
+    ("point formats of a wrong length", ext12(extension(11, b"\x05\x00")), INVALID, 50),
+    ("a protocol that was not offered", ext12(extension(16, b"\x00\x03\x02h2")), INVALID, 47),
+    # Certificate and ServerKeyExchange (RFC 8422, 5.4)
+    ("a cipher for the other kind of key", {"sh_suite": b"\xcc\xa8"}, "does not fit the cipher", 47),
+    ("an empty list of certificates", {"edit_cert": lambda s, m: message(11, bytes(3))}, "no certificate", 46),
+    ("a certificate longer than its message", {"edit_cert": lambda s, m: message(11, b"\x00\x00\x05\x00\x01\x00ab")}, INVALID, 50),
+    ("the signature of another key", {"cv_key": OTHER_KEY}, SIGNATURE, 51),
+    ("a signature over other randoms", {"signed": lambda s: bytes(64) + b"\x03\x00\x1d\x20" + s.pub}, SIGNATURE, 51),
+    ("a scheme that was not offered (SHA-1)", {"cv_scheme": 0x0203}, SIGNATURE, 51),
+    ("the scheme of another key", {"cv_scheme": 0x0401}, SIGNATURE, 51),
+    ("a curve that was not offered (P-521)", {"params": b"\x03\x00\x19\x85" + bytes(133)}, "no key exchange in common", 47),
+    ("a curve written out", {"params": b"\x01" + bytes(60)}, "no key exchange in common", 47),
+    ("a key of a wrong length", {"params": lambda s: b"\x03\x00\x1d\x1f" + s.pub[:31]}, INVALID, 50),
+    ("a key of zeros", {"share": bytes(32)}, "invalid key", 47),
+    ("a point that is not on the curve", {"group": 0x17, "share": lambda s: s.pub[:64] + bytes([s.pub[64] ^ 1])}, "invalid key", 47),
+    ("bytes after the signature", {"edit_key": lambda s, m: message(12, m[4:] + b"a")}, INVALID, 50),
+    ("a ServerKeyExchange of one byte", {"edit_key": lambda s, m: message(12, b"\x03")}, INVALID, 50),
+    # The order of messages, and change_cipher_spec (7.1; CVE-2014-0224)
+    ("no certificate", {"order": ["key", "done"]}, UNEXPECTED, 10),
+    ("no key", {"order": ["cert", "done"]}, UNEXPECTED, 10),
+    ("the key first", {"order": ["key", "cert", "done"]}, UNEXPECTED, 10),
+    ("two certificates messages", {"order": ["cert", "cert", "key", "done"]}, UNEXPECTED, 10),
+    ("a request before the key", {"order": ["cert", "request", "key", "done"]}, UNEXPECTED, 10),
+    ("a certificate status that was not asked for", {"order": ["cert", "status", "key", "done"]}, UNEXPECTED, 10),
+    ("a ServerHelloDone with something in it", {"done": b"a"}, INVALID, 50),
+    ("a message after ServerHelloDone", {"flight": lambda s, ms: s.sock.sendall(record(22, b"".join(ms) + REQUEST12))}, INVALID, 50),
+    ("change_cipher_spec before the hello", {"before": record(20, b"\x01")}, UNEXPECTED, 10),
+    ("change_cipher_spec before the key", {"flight": lambda s, ms: s.sock.sendall(record(22, ms[0]) + record(20, b"\x01") + record(22, b"".join(ms[1:])))}, UNEXPECTED, 10),
+    ("no change_cipher_spec", {"change": b""}, UNEXPECTED, 10),
+    ("no change_cipher_spec, Finished in plain", {"change": b"", "last": lambda s: record(22, message(20, bytes(12)))}, UNEXPECTED, 10),
+    ("two of them", {"change": record(20, b"\x01") * 2}, INVALID, 10),
+    ("another content of it", {"change": record(20, b"\x02")}, INVALID, 10),
+    ("a ticket that was not asked for", {"change": lambda s: record(22, s.m_ticket()) + record(20, b"\x01")}, UNEXPECTED, 10),
+    ("a wrong Finished", {"fin": message(20, bytes(12))}, "Finished message is wrong", 51),
+    ("a short Finished", {"fin": message(20, b"")}, "Finished message is wrong", 51),
+    ("data before Finished", {"last": lambda s: s.writer.seal(23, b"a")}, INVALID, 10),
+    ("Finished in plain after the change", {"last": record(22, message(20, bytes(12)))}, INVALID, 20),
+    # Records (6.2.1, 6.2.3) and what comes later
+    ("a record of another version", {"change": record(20, b"\x01", 0x0302)}, INVALID, 70),
+    ("application data in plain", {"flight": lambda s, ms: s.sock.sendall(record(22, ms[0]) + record(23, b"a"))}, INVALID, 10),
+    ("the answer in two records, one of them empty", {"app": app(data(b""), data(answer("hello")[:9]), data(answer("hello")[9:]), close_notify)}, OK),
+    ("a changed record", {"app": app(raw(record(23, bytes(40))), data(answer("hello")))}, CLOSED, 20),
+    ("a record too short for its tag", {"app": app(raw(record(23, bytes(15))), data(answer("hello")))}, CLOSED, 20),
+    ("a content longer than 2^14", {"app": app(data(bytes(16385)))}, CLOSED, 22),
+    ("a request for a second handshake", {"app": app(lambda s: s.send(22, REQUEST12), data(answer("hello")))}, CLOSED, 100),
+    ("a KeyUpdate, which only TLS 1.3 has", {"app": app(lambda s: s.send(22, message(24, b"\x00")), data(answer("hello")))}, CLOSED, 10),
+    ("a second change_cipher_spec", {"app": app(raw(record(20, b"\x01")), data(answer("hello")))}, CLOSED, 10),
+    ("a body that ends with close_notify", {"app": app(data(answer("hello", False)), close_notify)}, OK),
+    ("a body that ends with the connection", {"app": app(data(answer("hello", False)))}, CLOSED),
+]
+
+
 def run_client(cases, lychee, check):
     """Runs the client once against a server per case: (name, chain, key, overrides, host, ...).
     Returns its lines, its exit code, its errors, and the alert and the error of each server."""
@@ -400,7 +504,7 @@ def run_client(cases, lychee, check):
                 conn, _ = sock.accept()
             except OSError:
                 return
-            s = Server(conn, c[1], c[2], c[3])
+            s = (Server12 if c[3].get("old") else Server)(conn, c[1], c[2], c[3])
             err = None
             try:
                 s.run()
@@ -462,6 +566,14 @@ def main():
         cases.append((c[0], c[1], c[5] or LEAF_KEY, {}, c[4] or "localhost", c[2], c[3]))
     for c in HANDSHAKE:
         cases.append((c[0], lambda: [leaf()], LEAF_KEY, c[1], "localhost", c[2], c[3] if len(c) > 3 else None))
+    for c in HANDSHAKE12:
+        cases.append(("1.2: " + c[0], lambda: [leaf()], LEAF_KEY, dict(c[1], old=True), "localhost", c[2], c[3] if len(c) > 3 else None))
+    for scheme in (0x0401, 0x0804):
+        cases.append(("1.2: RSA, scheme %04x" % scheme, lambda: [leaf(key=BIG_RSA)], BIG_RSA, {"old": True, "cv_scheme": scheme}, "localhost", OK, None))
+    for c in CERTS:
+        # The checks of certificates are the same code: a few, to see that they are reached.
+        if c[0] in ("a chain with an intermediate", "broken signature", "expired", "another host", "the intermediate is missing", "no certificate at all"):
+            cases.append(("1.2: " + c[0], c[1], LEAF_KEY, {"old": True}, "localhost", c[2], c[3] if len(c) > 3 else None))
     cases = [(n, chain(), k, o, h, w, al) for n, chain, k, o, h, w, al in cases if a.only in n]
     failed = run_cases(cases, os.path.abspath(a.lychee), a.check)
     print("tls rules: %d cases, %d failed" % (len(cases), failed))

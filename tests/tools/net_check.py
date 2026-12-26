@@ -145,10 +145,17 @@ def certificates():
     write("forged.pem", M.pem(leaf(signer=OTHER_KEY)))
 
 
-def context(cert="good.pem", **kw):
+def context(cert="good.pem", cipher=None):
     c = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
     c.load_cert_chain(os.path.join(TMP, cert), os.path.join(TMP, "key.pem"))
+    if cipher:
+        # TLS 1.2, which Linux speaks with servers that know no better.
+        c.maximum_version = ssl.TLSVersion.TLSv1_2
+        c.set_ciphers(cipher)
     return c
+
+
+CIPHERS12 = ["ECDHE-ECDSA-AES128-GCM-SHA256", "ECDHE-ECDSA-AES256-GCM-SHA384", "ECDHE-ECDSA-CHACHA20-POLY1305"]
 
 
 # ---- the parts ----
@@ -277,6 +284,12 @@ class Cutter:
 
 
 def tls_cut():
+    cut_with(context())
+    if os.name != "nt":
+        cut_with(context(cipher=CIPHERS12[0]))
+
+
+def cut_with(server):
     def serve(c, i):
         c.sendall(b"hello\n")
         c.sendall(b"x" * 50)
@@ -284,7 +297,7 @@ def tls_cut():
             c.unwrap()
         except OSError:
             pass
-    s = Listener(serve, context())
+    s = Listener(serve, server)
     words = ["trust", "localhost", "root.pem", "limit", 5000, "connect", "localhost", 0, "tls", "localhost", "line", "all", "close"]
     # How long the whole is: the second connection gets all of it.
     k = Cutter(s.port, 1 << 30)
@@ -367,6 +380,80 @@ def slow():
         x.close()
 
 
+def tls_changed():
+    """One bit of every byte changed on the way, those of the client and those of the server: nothing
+    of that may pass for a good answer."""
+    if os.name == "nt":
+        return
+    for what, server in (("1.3", context()), ("1.2, AES", context(cipher=CIPHERS12[1])), ("1.2, ChaCha20", context(cipher=CIPHERS12[2]))):
+        for side in ("server", "client"):
+            changed(what, side, server)
+
+
+def changed(what, side, server):
+    def serve(c, i):
+        c.recv(100)
+        c.sendall(b"hello\n")
+        c.unwrap()
+
+    def between(c, i):
+        # The first connection passes whole and is counted.
+        up = socket.create_connection(("127.0.0.1", s.port), 20)
+        up.setsockopt(socket.IPPROTO_TCP, socket.TCP_NODELAY, 1)
+
+        def pump(a, b, mine):
+            at = 0
+            try:
+                while True:
+                    d = a.recv(65536)
+                    if not d:
+                        break
+                    k = i * step - 1 - at
+                    if mine and i and 0 <= k < len(d):
+                        d = d[:k] + bytes([d[k] ^ 1 << i % 8]) + d[k + 1:]
+                        c.settimeout(3)
+                    at += len(d)
+                    b.sendall(d)
+            except OSError:
+                pass
+            if mine:
+                counts.append(at)
+            for x in (a, b):
+                try:
+                    x.shutdown(socket.SHUT_RDWR)
+                except OSError:
+                    pass
+        t = threading.Thread(target=pump, args=(c, up, side == "client"), daemon=True)
+        t.start()
+        pump(up, c, side == "server")
+        t.join(5)
+        up.close()
+    counts, step = [], 1
+    s = Listener(serve, server)
+    k = Listener(between)
+    words = ["trust", "localhost", "root.pem", "limit", 300, "connect", "localhost", k.port, "tls", "localhost", "write", "x", "line", "close"]
+    say(*words)
+    total = counts[0]
+    step = 23 if SLOW > 1 else 1
+    k.close()
+    k = Listener(between)
+    words[7] = k.port
+    n = total // step + 1
+    out, _ = say("times", n, *words, timeout=900)
+    rows = [out[i:i + 7] for i in range(0, len(out), 7)]
+    good = [i * step - 1 for i, r in enumerate(rows) if i and len(r) == 7 and r[5] == "line hello"]
+    # The minor version of a record means nothing in TLS 1.3, nor before the version is agreed on.
+    # The last records are the close, behind the answer: 24 or 31 bytes.
+    odd = [b for b in good if b > 2 and b < total - 40]
+    if what == "1.3" and len(odd) < 4:
+        odd = []
+    check("TLS %s, the %s's bytes changed one by one" % (what, side), len(rows) == n and rows[0][5] == "line hello" and not odd, (len(rows), n, odd, rows[0]))
+    check("TLS %s, the %s's bytes changed: errors" % (what, side), not any("exit" in x for r in rows for x in r), rows[-1])
+    print("TLS %s: %d bytes of the %s changed, %s made no difference" % (what, n - 1, side, good))
+    s.close()
+    k.close()
+
+
 def openssl_server(cert, *more):
     with socket.socket() as s:
         s.bind(("127.0.0.1", 0))
@@ -402,11 +489,11 @@ def tls():
         ("good.pem", None, "localhost", ca),
         ("expired.pem", None, "localhost", "TLS with localhost: the certificate"),
     ]
-    versions = [["-tls1_3"], ["-tls1_3", "-ciphersuites", "TLS_CHACHA20_POLY1305_SHA256"], ["-tls1_3", "-groups", "P-256"]]
+    versions = [["-tls1_3"], ["-tls1_3", "-ciphersuites", "TLS_CHACHA20_POLY1305_SHA256"], ["-tls1_3", "-groups", "P-256"], ["-tls1_3", "-groups", "P-384"], ["-tls1_2"]]
     if os.name == "nt":
         versions = [["-tls1_3"], ["-tls1_2"]]
     for v, more in enumerate(versions):
-        for cert, ca_file, host, want in cases if v == 0 or os.name == "nt" else cases[:1]:
+        for cert, ca_file, host, want in cases if more in (["-tls1_3"], ["-tls1_2"]) else cases[:1]:
             p, port = openssl_server(cert, *more)
             try:
                 trust = ["trust", host, ca_file] if ca_file else []
@@ -477,13 +564,14 @@ def wss():
         assert op == 0x88, op
         got.append(digest(data))
         c.sendall(frame(8, data2))
-    for tls in (False, True):
+    for cipher in [None, ""] + (CIPHERS12 if os.name != "nt" else []):
         got = []
-        s = Listener(serve, context() if tls else None)
+        tls = cipher is not None
+        s = Listener(serve, context(cipher=cipher) if tls else None)
         url = "%s://localhost:%d/chat" % ("wss" if tls else "ws", s.port)
         out, ms = say("trust", "localhost", "root.pem", "limit", 20000, "ws", url, "ws_text", "ws_send", "hello", "ws_text", "ws_fill", size, "ws_read", "ws_close")
-        check(url[:4] + " against Python", out[2:7] == ["ws", "ws_text first", "ws_send", "ws_text hello", "ws_fill"] and out[7:] == ["ws_read " + (got or ["?"])[0], "ws_close"] and not s.errors, (out, s.errors))
-        print("%s: %d MB there and back in %d ms" % (url[:3], size // 1000000, sum(ms)))
+        check(url[:4] + " against Python " + (cipher or ""), out[2:7] == ["ws", "ws_text first", "ws_send", "ws_text hello", "ws_fill"] and out[7:] == ["ws_read " + (got or ["?"])[0], "ws_close"] and not s.errors, (out, s.errors))
+        print("%s %s: %d MB there and back in %d ms" % (url[:3], cipher or "", size // 1000000, sum(ms)))
         out, _ = say("trust", "localhost", "root.pem", "limit", 20000, "ws", url, "ws_text", "ws_text")
         check(url[:4] + " cut inside a message", out[2:] == ["ws", "ws_text first", "error: websocket closed (1006)"], out)
         s.close()
@@ -533,9 +621,17 @@ def odd_wss():
         "a record that is none": (lambda s: s.sock.sendall(b"HTTP/1.1 400 Bad\r\n\r\n"), False),
         "a damaged record": (lambda s: s.sock.sendall(s.writer.seal(23, frame(1, b"x"))[:-1] + b"\0"), False),
     }
-    for name, (do, good) in cases.items():
+    old = {
+        "1.2: nothing more": (lambda s: None, True),
+        "1.2: a request for a second handshake": (lambda s: s.send(22, M.message(0, b"")), False),
+        "1.2: a ticket": (lambda s: s.send(22, M.message(4, b"t" * 40)), False),
+        "1.2: a second change_cipher_spec": (lambda s: s.sock.sendall(M.record(20, b"\1")), False),
+        "1.2: a record of another version": (lambda s: s.sock.sendall(M.record(23, b"a" * 40, 0x0302)), False),
+        "1.2: a record too short for its tag": (lambda s: s.sock.sendall(M.record(23, b"a" * 9)), False),
+    }
+    for name, (do, good) in {**cases, **old}.items():
         def serve(c, i):
-            s = M.Server(c, [leaf()], LEAF_KEY, {})
+            s = (M.Server12 if name in old else M.Server)(c, [leaf()], LEAF_KEY, {})
             s.handshake()
             if do == "early":
                 tickets(s)
@@ -580,7 +676,7 @@ def damaged_wss():
         return bytes(b)
 
     def serve(c, i):
-        s = M.Server(c, [leaf()], LEAF_KEY, {})
+        s = (M.Server12 if i % 2 else M.Server)(c, [leaf()], LEAF_KEY, {})
         s.handshake()
         s.send(23, ws_accept(s.request()))
         body = [(23, frame(1, b"text")), (22, M.message(4, b"t" * 40)), (22, M.message(24, b"\1")), (21, b"\1\0")]
@@ -648,7 +744,7 @@ def udp():
     s.close()
 
 
-PARTS = {f.__name__: f for f in (big, served, cut, tls_cut, slow, tls, wss, streams, udp)}
+PARTS = {f.__name__: f for f in (big, served, cut, tls_cut, tls_changed, slow, tls, wss, streams, udp)}
 
 
 def main():

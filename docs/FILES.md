@@ -109,7 +109,7 @@ One line per file, from the first comment of each. [ARCHITECTURE.md](ARCHITECTUR
 | chip_sim/xtensa | 490 | A simulator of the ESP32-S3 for tests without a board: one processor (the instructions of xtensa_decode.lych), its memories, and the devices of riscv.lych |
 | chip_sim/xtensa_decode | 320 | Decodes instructions of Xtensa LX7, for the simulator |
 | chip_stack_tests | 90 | How much stack the heap of a chip asks for before it changes anything (std/os_chip_heap.lych) was measured, and a change of the compiler can make its ... |
-| chip_threads_tests | 270 | Threads on the two processors of the simulated ESP32-S3 (std/os_chip_threads.lych, compiler/xtensa/threads.lych) |
+| chip_threads_tests | 340 | Threads on the two processors of the simulated ESP32-S3 (std/os_chip_threads.lych, compiler/xtensa/threads.lych) |
 | commands/android | 130 | `build --target android`: the page of a program as an app for a phone, signed with the key of its maker |
 | commands/ask | 60 | The commands `context` and `edit`: what a change needs to know, and the change, by name |
 | commands/chip | 160 | What `build`, `run` and `test` do with a program for a chip: an image or an ELF file, and the simulator |
@@ -351,11 +351,11 @@ One line per file, from the first comment of each. [ARCHITECTURE.md](ARCHITECTUR
 | ai_read | 400 | Part of std/ai: an answer put together from the pieces in which it comes, in both forms |
 | ai_send | 230 | Part of std/ai: messages and tools, and the text of a request in both forms |
 | app | 100 | One project that is a server, a page and an app for phones |
-| app_accounts | 240 | Part of std/app: accounts with a name and a password, and the sessions of the devices |
+| app_accounts | 200 | Part of std/app: accounts with a name and a password, and the sessions of the devices |
 | app_files | 130 | Part of std/app: the page around a program, its look, and what makes it start without a network |
-| app_later | 210 | Part of std/app: changes that wait for a connection. app_later writes a change on the device and sends it when it can |
+| app_later | 180 | Part of std/app: changes that wait for a connection. app_later writes a change on the device and sends it when it can |
 | app_page | 580 | Part of std/app: the side of the page |
-| app_serve | 550 | Part of std/app: the side of the server: accounts, the files of the page, and the functions for it |
+| app_serve | 520 | Part of std/app: the side of the server: accounts, the files of the page, and the functions for it |
 | app_view | 100 | Part of std/app: what the user sees around the page of a program: the form for signing in, the head, and the words at the bottom |
 | app_wires | 20 | Part of std/app: the way to std/app.js, which the loader of a page with std/app has |
 | args | 280 | Command-line arguments as a struct or an enum, read by the usage text that --help prints |
@@ -397,7 +397,7 @@ One line per file, from the first comment of each. [ARCHITECTURE.md](ARCHITECTUR
 | csv_read | 370 | Part of std/csv: rows read one at a time, from a file or from any source of pieces |
 | db | 450 | Embedded database in one file, with a write-ahead log |
 | db_again | 160 | Part of std/db: a database that an error of the system has closed is opened again, for a site that goes on (std/web_many) |
-| db_aside | 420 | Part of std/db: pages as they were for readers of an older state, and the shared block of an open database (std/db_share) |
+| db_aside | 410 | Part of std/db: pages as they were for readers of an older state, and the shared block of an open database (std/db_share) |
 | db_check | 150 | Part of std/db: whether a file is sound |
 | db_compact | 170 | Part of std/db: giving free pages back, by moving the last pages of the file into them |
 | db_found | 110 | Part of std/db: the rows that a query finds, kept as they are stored until it is known which of them are wanted, and read from there into structs |
@@ -483,12 +483,12 @@ One line per file, from the first comment of each. [ARCHITECTURE.md](ARCHITECTUR
 | os_chip | 480 | System layer for a chip without an operating system: what the ESP32-C3 and the ESP32-S3 share |
 | os_chip_c3 | 180 | The ESP32-C3: its serial ports, pins and exceptions, for os_chip.lych and std/chip |
 | os_chip_float | 320 | Floats of 64 bits without hardware (IEEE 754, to the nearest, ties to even), with the results of x86-64 |
-| os_chip_heap | 590 | The heap of a chip: a fixed piece of memory, blocks in steps of 16 bytes, neighbours joined when it is full |
+| os_chip_heap | 600 | The heap of a chip: a fixed piece of memory, blocks in steps of 16 bytes, neighbours joined when it is full |
 | os_chip_lacks | 90 | What a chip without an operating system does not have, for std modules that name it: files and sockets |
 | os_chip_math | 170 | Arithmetic that a 32-bit chip lacks: division of 64-bit numbers and checked products |
 | os_chip_s3 | 310 | The ESP32-S3: its serial ports, pins and exceptions, for os_chip.lych and std/chip |
 | os_chip_text | 150 | Text functions of the prelude for a chip of 32 bits, which reads words only at multiples of four |
-| os_chip_threads | 540 | Threads on the two processors of the ESP32-S3 |
+| os_chip_threads | 560 | Threads on the two processors of the ESP32-S3 |
 | os_chip_trap | 210 | The report of errors on a chip: the message, the line and the calls, sent to the serial port |
 | os_lib | 390 | Libraries made of Lychee (`lychee build --lib`): what stands between the program that loads one and its functions |
 | os_linux | 530 | Operating system layer for Linux x86-64 |
@@ -501,7 +501,7 @@ One line per file, from the first comment of each. [ARCHITECTURE.md](ARCHITECTUR
 | os_linux_profile | 70 | Operating system layer for Linux: the clock of `lychee profile` where the counters of the kernel are forbidden, and its file (std/profile.lych) |
 | os_linux_record | 490 | Operating system layer for Linux: what a program built with --record adds to itself |
 | os_linux_record_calls | 260 | Part of os_linux_record: which system calls of a recorded program are written down, and how, and its environment |
-| os_linux_run | 400 | Operating system layer for Linux: running other programs |
+| os_linux_run | 480 | Operating system layer for Linux: running other programs |
 | os_wasm | 590 | Operating system layer for WebAssembly, over WASI preview 1: the process, memory, clocks and what WebAssembly lacks. std/os_windows.lych and ... |
 | os_wasm_files | 500 | Operating system layer for WebAssembly: files, for std/fs and std/db |
 | os_wasm_threads | 220 | Threads and channels for WebAssembly, for programs that call spawn: each thread is an instance of the module |
@@ -521,7 +521,7 @@ One line per file, from the first comment of each. [ARCHITECTURE.md](ARCHITECTUR
 | postgres_values | 190 | Part of std/postgres: values between the text of PostgreSQL and that of programs |
 | postgres_wire | 470 | Part of std/postgres: messages of the protocol (version 3.0), queries and their answers |
 | prelude | 420 | Lychee runtime and core library |
-| prelude_berths | 150 | Core library: system threads that wait for the next `spawn` |
+| prelude_berths | 160 | Core library: system threads that wait for the next `spawn` |
 | prelude_channels | 350 | Core library: channels, and select over several of them |
 | prelude_copies | 290 | Core library: copies of values between threads |
 | prelude_cycles | 420 | Core library: values that refer to each other: the state of the search for them, and when it runs |
@@ -542,7 +542,7 @@ One line per file, from the first comment of each. [ARCHITECTURE.md](ARCHITECTUR
 | prelude_sort | 550 | Core library: map, filter, fold and sorting |
 | prelude_system | 360 | Core library: arguments, input, time, random numbers, environment and other programs |
 | prelude_text | 510 | Core library: functions over texts, and small ones over numbers and lists |
-| prelude_threads | 460 | Core library: threads, spawn and wait, and the memory that threads share |
+| prelude_threads | 470 | Core library: threads, spawn and wait, and the memory that threads share |
 | prelude_trace | 400 | Core library: recover points and stack traces |
 | proc | 100 | Programs that are started without waiting for them: how they are doing, what they use, and an end that reaches all they started |
 | proc_open | 240 | Part of std/proc: programs whose input and outputs are channels |
@@ -582,11 +582,12 @@ One line per file, from the first comment of each. [ARCHITECTURE.md](ARCHITECTUR
 | time_text | 280 | Part of std/time: ISO 8601, RFC 2822, and dates in a form of your own |
 | time_zone | 100 | Part of std/time: time zones, and the calendar of a zone |
 | time_zone_data | 320 | Part of std/time: where the data of a time zone comes from |
-| tls13 | 340 | TLS 1.3 (RFC 8446): the server side for std/http, the same on both systems, and the pieces of the key schedule that the client for Linux (std/tls) shares |
+| tls12 | 240 | Part of std/tls on Linux: the client for servers that know no TLS 1.3, by TLS 1.2 (RFC 5246) |
+| tls13 | 350 | TLS 1.3 (RFC 8446): the server side for std/http, the same on both systems, and the pieces of the key schedule that the client for Linux (std/tls) shares |
 | tls13_handshake | 560 | Part of std/tls13: the handshake of the server, and session tickets |
-| tls13_records | 460 | Part of std/tls13: the block of a connection, and records in and out |
-| tls_client | 310 | Part of std/tls on Linux: the handshake of the TLS 1.3 client (RFC 8446) |
-| tls_linux | 350 | TLS 1.3 client for std/net and std/http_client on Linux, written in Lychee (RFC 8446): the state of a connection, records and data |
+| tls13_records | 540 | Part of std/tls13: the block of a connection, and records in and out |
+| tls_client | 350 | Part of std/tls on Linux: the handshake of the TLS 1.3 client (RFC 8446) |
+| tls_linux | 370 | TLS client (1.3, and 1.2 for older servers) for std/net and std/http_client on Linux, written in Lychee (RFC 8446): the state of a connection, records and data |
 | tls_trust | 100 | Part of std/tls: authorities that a program names itself for a host (net_trust of std/net) |
 | tls_wasm | 20 | std/tls for WebAssembly, which has no sockets (compiler/load/target.lych). std/http_client needs these names to compile; a program that reaches them is ... |
 | tls_windows | 350 | TLS for std/net and std/http_client on Windows, through SChannel |
@@ -614,10 +615,10 @@ One line per file, from the first comment of each. [ARCHITECTURE.md](ARCHITECTUR
 | ws_held | 120 | Part of std/ws: how much memory the connections hold whose other side is a stranger. std/wire keeps the count, and refuses what goes beyond it |
 | ws_receive | 400 | Part of std/ws: input, frames and their checks |
 | ws_send | 510 | Part of std/ws: output of a connection, and rooms |
-| x509 | 340 | X.509 certificates: DER parsing, signature checks and chain validation for https on Linux (std/tls), and the PEM files of servers (std/tls13) |
+| x509 | 350 | X.509 certificates: DER parsing, signature checks and chain validation for https on Linux (std/tls), and the PEM files of servers (std/tls13) |
 | x509_pem | 120 | Part of std/x509: PEM files, certificates and private keys |
 | x509_request | 80 | Part of std/x509: writing keys as PEM, and requests for a certificate (PKCS #10) |
-| x509_verify | 170 | Part of std/x509: chains of certificates up to a root, and name constraints |
+| x509_verify | 240 | Part of std/x509: chains of certificates up to a root, and name constraints |
 | xlsx | 150 | Spreadsheets of Excel, LibreOffice and others: .xlsx files |
 | xlsx_read | 320 | Part of std/xlsx: from the archive to sheets of text |
 | xlsx_values | 150 | Part of std/xlsx: numbers, dates, and the formats that tell them apart |

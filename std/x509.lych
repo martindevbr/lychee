@@ -35,7 +35,7 @@ struct X509Cert {
 	server_ok bool
 	// False when a key usage is present without certificate signing.
 	sign_ok bool
-	// False when a key usage is present without digital signatures, which TLS 1.3 needs.
+	// False when a key usage is present without digital signatures, which every handshake here needs.
 	use_ok bool
 	// How many certificates may follow this authority before the last one, or -1.
 	path_len int
@@ -43,6 +43,8 @@ struct X509Cert {
 	// certificate that are neither DNS names nor addresses.
 	subtrees []X509Subtree
 	other_names []int
+	// The authority information access, as DER: where the certificate of the issuer is.
+	access []byte
 	// A critical extension is there that this module does not know: the certificate is refused.
 	strange bool
 }
@@ -285,6 +287,10 @@ fn __x509_ext(c X509Cert, id str, der []byte, val DerItem) !bool {
 				append(c.subtrees, X509Subtree{excluded: list.tag == 0xa1, kind: g.tag, base: der[g.at..g.end]})
 			}
 		}
+	} else if id == "2b06010505070101" {
+		// Read only to explain a chain that does not hold.
+		c.access = der[val.at..val.end]
+		return false
 	} else {
 		// Policies, 551d20, and 551d36, which limits them: any policy is accepted here.
 		return id == "551d20" || id == "551d36"

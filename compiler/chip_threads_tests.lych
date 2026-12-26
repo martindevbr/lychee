@@ -43,6 +43,40 @@ fn says(src str, want str) ! {
 	}
 }
 
+// First, so that nothing else runs when the test below starts this program again.
+test "child process: all threads on one processor" {
+	if len(args()) != 1 || args()[0] != "one-processor" { return }
+	says("import \"std/chip\"
+
+fn slow(c chan int) {
+	sleep(5)
+	send(c, attempt(() => [1, 2][int(time_us() & 0) + 7]) catch e { len(e) })
+}
+
+fn spin(n int) { while true { n = n ^ 1 } }
+
+fn main() {
+	println(cpus())
+	c := make(chan int)
+	t := spawn(slow, c)
+	println((recv(c) or 0) > 9)
+	wait(t)
+	spawn(spin, 1)
+	spawn(spin, 2)
+	sleep(20)
+	println(\"end\")
+}
+", "1\ntrue\nend\ncode 0")?
+	says("fn one(c chan int) { println(recv(c) or 0) }
+
+fn main() {
+	c := make(chan int)
+	wait(spawn(one, c))
+}
+", "trap: every thread is waiting for another one (deadlock)\ncode 2")?
+	exit(0)
+}
+
 test "spawn, wait and channels" {
 	says("struct Job { n int  s str }
 
@@ -260,6 +294,37 @@ fn main() {
 	println(len(l))
 }
 ", "36000\ncode 0")?
+}
+
+test "with too little room for the start of the second processor" {
+	r := run([exe_path(), "one-processor"], RunOptions{env: {"LYCHEE_STACK": "362000", "LYCHEE_RAM": "425984"}})?
+	assert r.code == 0 && r.out == "" && r.err == ""
+}
+
+test "threads that nobody waits for make room for new ones" {
+	says("fn f(n int) { }
+
+fn main() {
+	mine := make([]int, 18000)
+	for i in 0..40 {
+		spawn(f, i)
+		sleep(10)
+	}
+	println(len(mine))
+}
+", "18000\ncode 0")?
+	// And for the main one.
+	says("fn f(n int) { }
+
+fn main() {
+	for i in 0..60 {
+		spawn(f, i)
+		if i % 6 == 5 { sleep(2) }
+	}
+	sleep(20)
+	println(len(make([]int, 22000)))
+}
+", "22000\ncode 0")?
 }
 
 test "everything at once, with many seeds" {

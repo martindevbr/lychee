@@ -236,7 +236,7 @@ struct RunResult { code int, out str, err str, timed_out bool }
 run(["git", "log", name]) !RunResult      runs a program with these arguments and waits for it
 run("git log | sort") !RunResult          gives a line to the shell and waits for it
 run_input(cmd, input str) !RunResult      either form, with input on its standard input
-start(cmd) !int                           either form, without waiting; returns a process number
+start(cmd) !int                           either form, without waiting; returns a process number, for any thread; it ends with this program
 wait_proc(p int) int                      waits for a started process; its exit code
 kill(p int)                               ends it and the processes it started
 exe_path() str                            path of this program's executable
@@ -527,7 +527,7 @@ cpus() int               number of processors the program may use
 - The process ends when `main` returns, even if other threads are still running. Their unflushed output is lost; `wait` for them first.
 - `wait` takes each number once. Waiting for a number that `spawn` did not return in this thread stops the program.
 - In `lychee test`, objects that a thread never freed are added to the `leaked:` count.
-- A thread costs a system thread and its own heap (about 200 KB together on Windows and less on Linux; given back when the thread ends). To start one takes about 0.1 ms, or a microsecond or two when another has just ended, whose system thread it gets. Start a few per processor, not one per item: split the work into slices and use a channel of jobs.
+- A thread costs a system thread and its own heap (about 200 KB together on Windows and less on Linux; given back when the thread ends). To start one takes about 0.1 ms, or a microsecond or two when another has just ended, whose system thread it gets. (Not in programs that call DLLs or C libraries, in libraries, under `profile`, `--record` and `replay`, and not in WebAssembly or on chips: there each one is new.) Start a few per processor, not one per item: split the work into slices and use a channel of jobs.
 
 ### Errors that the program survives
 

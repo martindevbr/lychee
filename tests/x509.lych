@@ -60,10 +60,10 @@ test "chains against the roots" {
 	x509_verify(gh, roots, "github.com", 1801094400) catch e { msg = e }
 	assert msg == "the certificate has expired or is not valid yet"
 	x509_verify(gh, roots[1..], "github.com", NOW) catch e { msg = e }
-	assert msg == "the certificate is not from a trusted authority"
+	assert msg == "the certificate is not from a trusted authority: the certificate of \"USERTrust ECC Certification Authority\" is missing, neither sent by the server nor among the trusted ones"
 	// Without its intermediate the leaf leads nowhere.
 	x509_verify([gh[0]], roots, "github.com", NOW) catch e { msg = e }
-	assert msg == "the certificate is not from a trusted authority"
+	assert starts_with(msg, "the certificate is not from a trusted authority: the certificate of \"") && contains(msg, "it says to be at http://") && ends_with(msg, ".crt")
 	// A changed byte in the signed part breaks the signature.
 	der := pem_certificates(github_chain())[0]
 	der[200] = byte(der[200] ^ 1)
