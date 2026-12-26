@@ -31,7 +31,7 @@ Without a file, in a project, it takes its `main.lych`, or the only file beside 
 | `serve` | ports that it opens | the number; 0 is a free one |
 | `run` | other programs | the name of the program |
 | `env` | variables of the environment | the name |
-| `lib` | functions of other languages: `extern`, `host_call`, JavaScript (`js`, `js_call`), registers and addresses (`reg_write`) | the library, or `*` |
+| `lib` | functions of other languages: `extern`, `host_call`, JavaScript (`js`, `js_call`), registers and addresses (`reg_write`, `struct_at`, `struct_put`) | the library, or `*` |
 | `device` | serial ports, I2C, SPI, pins | its name |
 
 `*` as a target means any. It is what you see when the compiler does not know the target, because it comes from an argument, a file or the user: `allow read *  // main > read_file, main.lych:4; also prices.csv`. A path that begins with a known directory, as in `"orders/${name}"`, counts as that directory, although `name` could lead out of it with `..`: only limits, which compare while the program runs, notice that. A line for the shell that does more than start one program is `run *`. The clock and random numbers are only shown with `--all`, and cannot be limited.
