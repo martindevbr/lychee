@@ -1,0 +1,43 @@
+// Work on many things at once: threads that take jobs from one channel and give results on another.
+// Words: threads parallel concurrent workers channel jobs pool faster processors spawn async background queue simultaneous
+
+struct Job { id int  n int }
+
+struct Done { id int  text str }
+
+// Threads share nothing: values that go through a channel are copied.
+fn worker(jobs chan Job, results chan Done) {
+	for j in jobs { // ends when jobs is closed and empty
+		text := attempt(() => work(j.n)) catch e { "failed: ${e}" }
+		send(results, Done{id: j.id, text: text})
+	}
+}
+
+fn work(n int) str {
+	assert n >= 0
+	total := 0
+	for i in 0..n { total += i * i }
+	return str(total)
+}
+
+fn all_of(ns []int) []str {
+	jobs := make(chan Job)
+	results := make(chan Done)
+	for _ in 0..min(cpus(), len(ns)) { spawn(worker, jobs, results) }
+	for i, n in ns { send(jobs, Job{id: i, n: n}) }
+	close(jobs)
+	out := make([]str, len(ns), "")
+	for _ in ns {
+		d := recv(results) or break
+		out[d.id] = d.text // in the order of the input
+	}
+	return out
+}
+
+fn main() ! {
+	for line in all_of(map(args(), a => parse_int(a) or 0)) { println(line) }
+}
+
+test "all_of" {
+	assert all_of([3, 1, 4]) == ["5", "0", "14"]
+}

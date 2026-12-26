@@ -1,0 +1,33 @@
+// Reads a CSV file by the names of its columns and writes totals for each month and category as CSV.
+// Words: csv table columns header rows spreadsheet import export expenses money amount month category date totals quotes comma
+
+import "std/csv"
+import "std/decimal"
+import "std/fs"
+import "std/time"
+
+fn totals(text str) ![][]str {
+	rows := csv_parse(text)?
+	col := {}
+	for i, name in rows[0] { col[trim(name)] = i }
+	for name in ["date", "kind", "amount"] { if !has(col, name) { fail "no column ${name}" } }
+	sums := make(map[str]Decimal)
+	for i, r in rows[1..] {
+		if len(r) != len(rows[0]) { fail "line ${i + 2}: ${len(r)} fields" }
+		date_parse_iso(r[col["date"]]) catch e { fail "line ${i + 2}: ${e}" }
+		key := r[col["date"]][..7] + "," + r[col["kind"]]
+		sums[key] = dec_add(sums[key] or dec(0), dec_parse(r[col["amount"]])?) // exact, unlike float
+	}
+	names := keys(sums)
+	sort_strs(names)
+	out := [["month", "kind", "total"]]
+	for k in names { append(out, append(split(k, ","), dec_fmt(sums[k], 2))) }
+	return out
+}
+
+fn main() ! { print(csv_text(totals(read_file(args()[0])?)?)) }
+
+test "totals" {
+	t := totals("date,kind,amount,note\n2026-01-05,food,12.5,\"a, b\"\n2026-01-09,food,-0.25,x\n")?
+	assert t[1] == ["2026-01", "food", "12.25"]
+}

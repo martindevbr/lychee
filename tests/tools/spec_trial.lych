@@ -1,0 +1,257 @@
+// A trial of two compilers with a language model: does a session cost less with the specification of the new one?
+// IT COSTS MONEY with --pay, and only the owner of the project decides that. Without --pay it starts no model: it
+// prints the plan and what it would cost.
+//
+//     lychee run tests/tools/spec_trial.lych --old OLD/lychee --new NEW/lychee [--rounds 1] [--model haiku] [--pay]
+//
+// OLD is a build of de9ec82a, the last state before the shorter specification. Every session is `claude -p` in an
+// empty directory, with the same words for both compilers, and its program is judged by cases that it does not see.
+// Four of the eight tasks have an example of `lychee start` near them and four have none; none was used to write them.
+// Within one task the cost of a session varies by 17% (94 sessions of December 2026, standard deviation of the
+// logarithm). So one round, 16 sessions, can show a saving of 20%, two rounds 15% and four 10%, in 8 of 10 trials.
+// The rows go to target/trial/rows.jsonl after each session, and what is there already is not paid for again.
+
+import "../../tools/kit.lych"
+import "std/args"
+import "std/fs"
+import "std/json"
+import "std/math"
+import "std/stats"
+import "tokens.lych"
+
+struct Opts {
+	old str
+	new str
+	rounds ?int
+	model ?str
+	// the program that runs a session: `claude`, or its whole path
+	claude ?str
+	pay bool
+}
+
+struct Task {
+	name str
+	near bool
+	text str
+	cases [][]str
+}
+
+struct Row {
+	arm str
+	task str
+	round int
+	model str
+	usd float
+	out int
+	think int
+	turns int
+	right bool
+}
+
+// The average price of a session with Claude Haiku in December 2026, in dollars.
+const PRICE = 0.0087
+
+const ROWS = "target/trial/rows.jsonl"
+
+const SYSTEM = "You are a programmer. Work in the current directory with the tools you have. Do the task, check that it works, and stop. End with one short sentence."
+
+const HOW = "Write it in Lychee, in the file main.lych. Lychee is a small compiled language that you have not seen before: run `lychee spec` first and read it. The command is `lychee run main.lych [args]`."
+
+fn tasks() []Task {
+	return [
+		Task{
+			name: "stations",
+			near: true,
+			text: "Read lines from standard input. A valid line is a name of letters, one space and a whole number of degrees, which may be negative, like `Oslo -3`. Ignore empty lines and count the other invalid ones. For each name print `NAME LOWEST MEAN HIGHEST`, the mean with one decimal; highest temperature first, ties by name. At the end print `skipped N`.",
+			cases: [["Oslo -3\nRome 21\nOslo 4\n\nRome 18\nbad line\nLima 21\nOslo x\n", "Lima 21 21.0 21\nRome 18 19.5 21\nOslo -3 0.5 4\nskipped 2"], ["", "skipped 0"], ["A 1\n", "A 1 1.0 1\nskipped 0"]],
+		},
+		Task{
+			name: "bank",
+			near: true,
+			text: "Read CSV from standard input. The first line names the columns, in any order; `date` (2026-01-30) and `amount` (like 100, -12.50) are used, and fields may be quoted. For each month print `2026-01 in A out B`, the sums of the positive and of the negative amounts, both without a sign and with two decimals, exact to the cent; months in order.",
+			cases: [["date,amount,note\n2026-02-03,-12.50,\"rent, part\"\n2026-01-30,100,pay\n2026-02-09,0.30,x\n2026-02-10,-0.20,\"a \"\"b\"\"\"\n", "2026-01 in 100.00 out 0.00\n2026-02 in 0.30 out 12.70"], ["note,date,amount\nx,2025-12-31,-7.05\n", "2025-12 in 0.00 out 7.05"]],
+		},
+		Task{
+			name: "robot",
+			near: true,
+			text: "The first line of standard input has the width and height of a field, the second the moves of a robot: F one step forward, L and R a quarter turn. It starts at 0 0, the bottom left, and looks north, where y grows. A step that would leave the field is not made and counts as a bump. Print `at X Y D` with D one of N E S W, then `bumps N`, then `visited N`, the number of different places where it has been, with the first.",
+			cases: [["4 3\nFFFRFFLLF", "at 1 2 W\nbumps 1\nvisited 5"], ["1 1\nFRFLLF", "at 0 0 W\nbumps 3\nvisited 1"], ["5 5\nRFFLFFLFRFFF", "at 1 4 N\nbumps 1\nvisited 8"]],
+		},
+		Task{
+			name: "invoices",
+			near: true,
+			text: "Read a JSON array of invoices from standard input: {\"id\": 1, \"to\": \"Ann\", \"lines\": [{\"qty\": 2, \"cents\": 150}], \"total\": 300, \"paid\": \"2026-01-02\"}; `paid` may be missing or null. An invoice whose total is not the sum of qty * cents is wrong and counts nowhere else. Print, without spaces, {\"open\":[{\"to\":...,\"cents\":...}],\"wrong\":[ids in the order of the input]}: for each customer with invoices that are not paid what is open, most first, ties by name.",
+			cases: [["[{\"id\":1,\"to\":\"Ann\",\"lines\":[{\"qty\":2,\"cents\":150}],\"total\":300},{\"id\":2,\"to\":\"Bob\",\"lines\":[{\"qty\":1,\"cents\":999}],\"total\":998,\"paid\":null},{\"id\":3,\"to\":\"Cy\",\"lines\":[{\"qty\":3,\"cents\":100}],\"total\":300,\"paid\":null},{\"id\":4,\"to\":\"Ann\",\"lines\":[],\"total\":0,\"paid\":\"2026-01-02\"}]", "{\"open\":[{\"to\":\"Ann\",\"cents\":300},{\"to\":\"Cy\",\"cents\":300}],\"wrong\":[2]}"], ["[]", "{\"open\":[],\"wrong\":[]}"]],
+		},
+		Task{
+			name: "intervals",
+			near: false,
+			text: "Each line of standard input is a time range of one day like `09:00-10:30`. Join ranges that overlap or touch. Print a line `busy 09:00-11:00` for each joined range in order, then a line `free 11:00-13:00` for each gap between two of them, then `total N`, the busy minutes.",
+			cases: [["09:00-10:30\n13:00-14:00\n10:15-11:00\n14:00-14:30\n08:00-08:45\n", "busy 08:00-08:45\nbusy 09:00-11:00\nbusy 13:00-14:30\nfree 08:45-09:00\nfree 11:00-13:00\ntotal 255"], ["00:00-23:59\n10:00-11:00\n", "busy 00:00-23:59\ntotal 1439"]],
+		},
+		Task{
+			name: "roman",
+			near: false,
+			text: "For each line of standard input that is not empty print one line: a number from 1 to 3999 as a Roman numeral, and a Roman numeral in capitals as a number. Only the usual shortest form is right (`IV`, not `IIII`). For anything else print `invalid`.",
+			cases: [["14\nMCMXCIV\nIIII\n3999\n0\n4000\nIX\nVX\nabc\n2026\n", "XIV\n1994\ninvalid\nMMMCMXCIX\ninvalid\ninvalid\n9\ninvalid\ninvalid\nMMXXVI"]],
+		},
+		Task{
+			name: "order",
+			near: false,
+			text: "Each line of standard input is `task: needed needed ...`, the tasks that must be done before it, perhaps none. A task may be named only as needed. Print all tasks, one on each line, in an order that respects this; whenever several are possible take the first by alphabet. If some can never be done print, after those that can, `cycle: ` and the rest in order of the alphabet with a space between.",
+			cases: [["cake: flour eggs\neggs: shop\nflour: shop\nplates:\n", "plates\nshop\neggs\nflour\ncake"], ["a: b\nb: c\nc: a\nd:\n", "d\ncycle: a b c"]],
+		},
+		Task{
+			name: "table",
+			near: false,
+			text: "Each line of standard input is a row with cells between `|`, the first one the header; spaces around cells do not count, and short rows get empty cells. Print the table with ` | ` between columns that are all as wide as their widest cell, and below the header a line of `-` as wide as each column, with `-+-` between. Columns whose cells below the header are all numbers are aligned to the right, the others to the left. No spaces at the ends of lines.",
+			cases: [["name | qty | note\nbolt|12|big\nwasher | 7\nnut|105|x y\n", "name   | qty | note\n-------+-----+-----\nbolt   |  12 | big\nwasher |   7 |\nnut    | 105 | x y"], ["a|b\n", "a | b\n--+--"]],
+		},
+	]
+}
+
+fn number(j Json, key str) float {
+	match json_get(j, key) or JNull {
+		JNum(x) { return x }
+		else { return 0 }
+	}
+}
+
+// Reads the last line of a session, which has its price and its tokens.
+fn read_session(text str, row Row) ! {
+	for line in lines(text) {
+		j := json_parse(line) or continue
+		if json_text(json_get(j, "type") or JNull) != "\"result\"" { continue }
+		row.usd = number(j, "total_cost_usd")
+		row.turns = int(number(j, "num_turns"))
+		match json_get(j, "modelUsage") or JNull {
+			JObj(models) {
+				for _, m in models {
+					row.out += int(number(m, "outputTokens"))
+					row.think += int(number(m, "thinkingTokens"))
+				}
+			}
+			else { }
+		}
+		return
+	}
+	fail "the session has no result: ${text[max(0, len(text) - 300)..]}"
+}
+
+fn is_right(lychee str, dir str, t Task) bool {
+	exe := path_join(dir, "judged.exe")
+	b := run([lychee, "build", path_join(dir, "main.lych"), "-o", exe]) or return false
+	if b.code != 0 { return false }
+	for c in t.cases {
+		r := run([exe], RunOptions{input: c[0], timeout: 20000}) or return false
+		if r.code != 0 || trim_end(replace(r.out, "\r", "")) != trim_end(c[1]) { return false }
+	}
+	return true
+}
+
+fn session(claude str, lychee str, t Task, row Row) ! {
+	dir := make_temp_dir()?
+	bin := path_join(dir, "bin")
+	work := path_join(dir, "work")
+	make_dir(bin)?
+	make_dir(work)?
+	name := "lychee"
+	sep := ":"
+	if os_name() == "windows" {
+		name = "lychee.exe"
+		sep = ";"
+	}
+	copy_file(lychee, path_join(bin, name))?
+	if os_name() != "windows" { run(["chmod", "+x", path_join(bin, name)])? }
+	tools := "Bash,Read,Write,Edit"
+	cmd := [claude, "-p", "${t.text}\n\n${HOW}", "--model", row.model, "--system-prompt", SYSTEM, "--setting-sources", "project", "--strict-mcp-config", "--disable-slash-commands", "--tools", tools, "--allowedTools", tools, "--disallowedTools", "Bash(taskkill *),Bash(pkill *),Bash(killall *),Bash(*Stop-Process*)", "--no-session-persistence", "--output-format", "stream-json", "--verbose"]
+	path := "${bin}${sep}${env("PATH") or ""}"
+	r := run(cmd, RunOptions{dir: work, env: {"PATH": path, "LYCHEE_HOST": "127.0.0.1"}, timeout: 900000})?
+	write_file("target/trial/${row.arm}-${t.name}-${row.round}.jsonl", r.out)?
+	read_session(r.out, row)?
+	row.right = is_right(lychee, work, t)
+	delete_tree(dir) catch e { eprintln(e) }
+}
+
+fn saved() ![]Row {
+	if !file_exists(ROWS) { return [] }
+	out := []
+	for line in lines(read_file(ROWS)?) { append(out, json_decode[Row](line)?) }
+	return out
+}
+
+// New against old, task by task in pairs: the ratio, and where it lies with 90%.
+fn ratio(rows []Row, value fn(Row) float) !str {
+	logs := []
+	for a in rows {
+		if a.arm != "new" { continue }
+		for b in rows {
+			if b.arm == "old" && b.task == a.task && b.round == a.round && value(a) > 0 && value(b) > 0 { append(logs, ln(value(a) / value(b))) }
+		}
+	}
+	if len(logs) < 3 { return "too few pairs" }
+	m := mean_ci(logs, 0.9)?
+	return "${fmt(exp(mean(logs)?), 2)} (${fmt(exp(m.low), 2)} to ${fmt(exp(m.high), 2)}), ${len(logs)} pairs"
+}
+
+fn report(rows []Row) ! {
+	for arm in ["old", "new"] {
+		mine := filter(rows, r => r.arm == arm)
+		if len(mine) == 0 { continue }
+		println("${arm}: ${len(filter(mine, r => r.right))} of ${len(mine)} right, ${fmt(mean(map(mine, r => r.usd))? * 100, 2)} cents, ${round(mean(map(mine, r => r.out))?)} tokens written, ${round(mean(map(mine, r => r.think))?)} of them reasoning")
+	}
+	println("new / old, price:     ${ratio(rows, r => r.usd)?}")
+	println("new / old, reasoning: ${ratio(rows, r => float(r.think))?}")
+	near := map(filter(tasks(), t => t.near), t => t.name)
+	println("  tasks near an example: ${ratio(filter(rows, r => contains(near, r.task)), r => r.usd)?}")
+	println("  tasks without one:     ${ratio(filter(rows, r => !contains(near, r.task)), r => r.usd)?}")
+}
+
+fn main() ! {
+	o := args_as[Opts]("spec_trial --old PATH --new PATH [--rounds N] [--model NAME] [--claude PATH] [--pay]")
+	rounds := o.rounds or 1
+	model := o.model or "haiku"
+	paths := {"old": full_path(o.old)?, "new": full_path(o.new)?}
+	for arm, p in paths {
+		r := run([p, "spec"])?
+		println("${arm}: ${trim(run([p, "version"])?.out)}, lychee spec about ${tokens(r.out)} tokens")
+	}
+	rows := filter(saved()?, r => r.model == model)
+	todo := []
+	for n in 1..rounds + 1 {
+		for t in tasks() {
+			for arm in ["old", "new"] {
+				if !any(rows, r => r.arm == arm && r.task == t.name && r.round == n) { append(todo, Row{arm: arm, task: t.name, round: n, model: model}) }
+			}
+		}
+	}
+	println("${len(todo)} sessions of ${model} to run, ${len(rows)} there already; with Haiku about \$${fmt(float(len(todo)) * PRICE, 2)} at the prices of December 2026")
+	if !o.pay {
+		println("nothing was started: --pay runs them, one after the other")
+		if len(rows) > 0 { report(rows)? }
+		return
+	}
+	if env("CLAUDECODE") != none { fail "this is a session of an agent; the owner starts the trial from a terminal of their own" }
+	make_dir("target/trial")?
+	for row in todo {
+		t := filter(tasks(), x => x.name == row.task)[0]
+		session(o.claude or "claude", paths[row.arm], t, row)?
+		append_file(ROWS, json_encode(row) + "\n")?
+		append(rows, row)
+		println("${row.arm} ${row.task} ${row.round}: ${fmt(row.usd * 100, 2)} cents, ${row.think} reasoning, right: ${row.right}")
+		flush()
+	}
+	report(rows)?
+}
+
+test "reading a session and comparing" {
+	r := Row{}
+	read_session("{\"type\":\"result\",\"total_cost_usd\":0.01,\"num_turns\":3,\"modelUsage\":{\"m\":{\"outputTokens\":50,\"thinkingTokens\":20}}}\n", r)?
+	assert r.usd == 0.01 && r.out == 50 && r.think == 20 && r.turns == 3
+	rows := []
+	for i, t in tasks() {
+		append(rows, Row{arm: "old", task: t.name, round: 1, usd: 1.0 + float(i)})
+		append(rows, Row{arm: "new", task: t.name, round: 1, usd: (1.0 + float(i)) * 0.5})
+	}
+	assert starts_with(ratio(rows, x => x.usd)?, "0.50 (0.50 to 0.50), 8 pairs")
+}

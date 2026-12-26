@@ -3,6 +3,7 @@
 //   lychee test compiler/ask_tests.lych
 
 import "ask"
+import "server"
 
 const SHOP = "// The shop.
 import \"money.lych\"
@@ -147,5 +148,5 @@ test "context" {
 	s = ask.context(p, ask.named(p, "total"), 50)
 	assert ends_with(s, "}\n// left out: 1 types, 1 users, 1 tests\n")
 	assert len(ask.named(p, "shop.total")) == 1 && len(ask.named(p, "money.total")) == 0
-	assert ask.tokens("fn add(a int, b int) int {") >= 10
+	assert server.tokens("fn add(a int, b int) int {") >= 10
 }

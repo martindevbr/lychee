@@ -1,0 +1,57 @@
+// An HTTP server with a JSON API over items in memory: create, list with a filter, read, change, delete, 404.
+// Words: http server api rest json endpoint route get post put delete status 404 400 201 204 port in memory service crud query
+
+import "std/http"
+import "std/json"
+
+struct Note { id int  text str }
+
+struct Input { text str }
+
+struct State { next int  notes []Note }
+
+fn json(status int, v str) Response { return Response{status: status, type: "application/json", body: v} }
+
+fn answer(s State, req Request) Response {
+	none_here := json(404, json_encode({"error": "not found"}))
+	p := split(req.path, "/") // "/notes/3" is "", "notes", "3"
+	if p[1] != "notes" || len(p) > 3 { return none_here }
+	input := Input{}
+	if req.method == "POST" || req.method == "PUT" {
+		input = json_decode[Input](req.body) catch e { return json(400, json_encode({"error": e})) }
+	}
+	if len(p) == 2 && req.method == "POST" {
+		note := Note{id: s.next, text: input.text}
+		append(s.notes, note)
+		s.next += 1
+		return json(201, json_encode(note))
+	}
+	word := query_get(req.query, "word") or ""
+	if len(p) == 2 { return json(200, json_encode(filter(s.notes, n => contains(n.text, word)))) }
+	for i, n in s.notes {
+		if str(n.id) != p[2] { continue }
+		if req.method == "DELETE" {
+			remove(s.notes, i)
+			return Response{status: 204}
+		}
+		if req.method == "PUT" { n.text = input.text }
+		return json(200, json_encode(n))
+	}
+	return none_here
+}
+
+fn main() ! {
+	server := http_listen(parse_int(args()[0])?)?
+	s := State{next: 1}
+	while true { // one request at a time, so the state needs no locks
+		conn := http_accept(server)?
+		req := http_read(conn) catch e { continue }
+		r := answer(s, req)
+		http_send(conn, r.status, r.type, r.body)
+	}
+}
+
+test "answer" {
+	s := State{next: 1}
+	assert answer(s, Request{method: "POST", path: "/notes", body: "{\"text\": \"a\"}"}).status == 201
+}

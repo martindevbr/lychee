@@ -1,0 +1,28 @@
+// Dates: reads them, counts days between them, goes from month to month and writes them.
+// Words: date dates time calendar days between weekday month year birthday age deadline schedule timezone format week holiday interval
+
+import "std/time"
+
+// The dates of n monthly payments from the first one on, moved from a weekend to Monday.
+fn payments(first str, n int) ![]str {
+	d := date_parse_iso(first)?
+	out := []
+	for i in 0..n {
+		day := date_add_months(d, i) // 31 January and a month: 28 February
+		while day.weekday == 0 || day.weekday == 6 { day = date_add_days(day, 1) } // 0 is Sunday
+		append(out, "${date_format(day, "%Y-%m-%d")} ${weekday_name(day.weekday)}")
+	}
+	return out
+}
+
+fn main() ! {
+	a := args()
+	if len(a) != 2 { fail "usage: payments 2026-01-31 N" }
+	for line in payments(a[0], parse_int(a[1])?)? { println(line) }
+	today := date_from_unix(unix_time())
+	println("days until the first: ${days_between(today, date_parse_iso(a[0])?)}")
+}
+
+test "payments" {
+	assert payments("2026-01-31", 2)? == ["2026-02-02 Monday", "2026-03-02 Monday"]
+}
