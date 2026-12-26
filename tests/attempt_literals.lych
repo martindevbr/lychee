@@ -1,0 +1,198 @@
+// What a function literal has captured is let go when attempt() catches an error in the call that got the literal, and
+// never twice: every way in which something else still has the literal, or in which the call ended before.
+
+struct Keep {
+	f ?fn(int) int
+	fs []fn(int) int
+}
+
+fn at(xs []int, i int) int { return xs[i] }
+
+fn each(xs []int, f fn(int) int) int {
+	t := 0
+	for x in xs { t += f(x) }
+	return t
+}
+
+fn through(xs []int, f fn(int) int) int { return each(xs, x => f(x) + 1) }
+
+fn sorted(xs []int, key fn(int) int) int {
+	ys := xs[..]
+	sort_by(ys, key)
+	return len(ys)
+}
+
+fn kept(k Keep, f fn(int) int, xs []int, i int) int {
+	k.f = f
+	append(k.fs, f, f)
+	return xs[i]
+}
+
+fn given(f fn(int) int, xs []int, i int) fn(int) int {
+	if xs[i] < 0 { return x => x }
+	return f
+}
+
+fn both(f fn(int) int, g fn(int) int, x int) int { return f(x) + g(x) }
+
+fn deep(f fn(int) int, n int) int {
+	if n == 0 { return f(0) }
+	return deep(x => f(x) + n, n - 1) + 1
+}
+
+fn endless(f fn(int) int, n int) int { return endless(x => f(x) + n, n + 1) + 1 }
+
+fn failing(f fn(int) int) !int {
+	if f(1) > 0 { fail "no" }
+	return 1
+}
+
+// Objects that stay behind for each of 50 errors, after some that fill what is kept for good.
+fn left(f fn(int) int) int {
+	run := () => {
+		x := attempt(() => f(100)) or -7
+		assert x == -7
+	}
+	for _ in 0..3 { run() }
+	before := live_objects()
+	for _ in 0..50 { run() }
+	return (live_objects() - before) / 50
+}
+
+fn names() []str {
+	out := []
+	for i in 0..30 { append(out, "name ${i}") }
+	return out
+}
+
+test "the captured values of literals are let go" {
+	xs := [3, 1, 2]
+	// A list of texts that only the literal has.
+	assert left(i => {
+		ns := names()
+		return each(xs, x => at(xs, i) + len(ns))
+	}) <= 1
+	assert left(i => {
+		ns := names()
+		return len(map(xs, x => at(xs, i) + len(ns)))
+	}) <= 2
+	assert left(i => {
+		ns := names()
+		return len(filter(xs, x => at(xs, i) > len(ns)))
+	}) <= 2
+	assert left(i => {
+		ns := names()
+		return sorted(xs, x => at(xs, i) + len(ns))
+	}) <= 4
+	assert left(i => {
+		ns := names()
+		return through(xs, x => at(xs, i) + len(ns))
+	}) <= 1
+	assert left(i => {
+		ns := names()
+		return sum(map(xs, x => sum(map(xs, y => at(xs, i) + len(ns) + x))))
+	}) <= 3
+	assert left(i => {
+		ns := names()
+		return deep(x => at(xs, i) + len(ns), 20)
+	}) <= 1
+	assert left(i => {
+		ns := names()
+		return both(x => len(xs) + i, x => at(xs, i) + len(ns), 1)
+	}) <= 1
+	ns := names()
+	assert left(i => {
+		t := 0
+		parallel for k in 0..300 { t += at(xs, i + k) + len(ns) }
+		return t
+	}) == 0
+	// Also when the turns end the loop, or give an error of their own.
+	assert left(i => {
+		t := 0
+		parallel for k in 0..300 {
+			if k == 250 { break }
+			t += at(xs, i + k) + len(ns)
+		}
+		return t
+	}) == 0
+}
+
+test "whoever keeps the literal still has it" {
+	xs := [3, 1, 2]
+	k := Keep{f: none, fs: []}
+	for n in 0..200 {
+		ns := names()
+		append(ns, "last ${n}")
+		x := attempt(() => kept(k, v => len(ns) * v + len(ns[30]), xs, 5 + n)) or -7
+		assert x == -7
+		f := k.f or (v => 0)
+		assert f(2) == 62 + len("last ${n}")
+	}
+	assert len(k.fs) == 400
+	for n, f in k.fs { assert f(1) == 31 + len("last ${n / 2}") }
+	// One that comes back, and one that a call ended with an error before another one failed.
+	for n in 0..100 {
+		ns := names()
+		got := make([]fn(int) int, 0)
+		x := attempt(() => {
+			g := given(v => len(ns) + v + n, xs, 0)
+			append(got, g)
+			failing(v => len(ns) + g(v)) catch e { append(got, (v int) => len(e) + n) }
+			h := given(v => at(xs, v) + len(ns), xs, 3)
+			return h(1)
+		}) or -7
+		assert x == -7 && len(got) == 2 && got[0](1) == 31 + n && got[1](0) == 2 + n
+	}
+}
+
+test "errors in errors, and calls that end in every way" {
+	xs := [3, 1, 2]
+	total := [0]
+	for n in 0..200 {
+		ns := names()
+		// The inner error is caught while the outer calls go on; then the outer ones end or fail.
+		x := attempt(() => {
+			return each(xs, a => {
+				y := attempt(() => each(xs, b => at(xs, b + n % 3) + len(ns))) or 1
+				z := failing(c => len(ns) - 30 + n % 2) or 2
+				if n % 5 == 4 && a == 2 { return at(xs, 9) + len(ns) }
+				total[0] += y + z
+				return y + z + len(ns)
+			})
+		}) or -7
+		if n % 5 == 4 { assert x == -7 } else { assert x > 90 }
+		assert len(ns) == 30 && ns[29] == "name 29"
+	}
+	assert total[0] > 0
+}
+
+test "a full stack in the middle of literals" {
+	ns := names()
+	for n in 0..6 {
+		x := attempt(() => endless(v => len(ns) + v, n)) or -7
+		assert x == -7
+		y := attempt(() => each([1, 2, 3], v => endless(w => len(ns) + w + v, n))) or -7
+		assert y == -7 && len(ns) == 30 && ns[7] == "name 7"
+	}
+}
+
+test "loops in literals in loops" {
+	xs := [3, 1, 2]
+	for n in 0..60 {
+		ns := names()
+		out := make([]str, 40)
+		x := attempt(() => {
+			t := 0
+			parallel for i in 0..40 {
+				u := each(xs, v => len(ns[v]) + i)
+				out[i] = "${u}${ns[i % 30]}"
+				w := 0
+				parallel for k in 0..3 { w += at(xs, k + (i + n) / 45) + len(ns) }
+				t += w + sum(map(xs, v => at(xs, v - 1) + len(ns)))
+			}
+			return t
+		}) or -7
+		assert (x == -7) == (n > 5)
+		for i, s in out { assert s == "" || s == "${18 + 3 * i}${ns[i % 30]}" }
+	}
+}

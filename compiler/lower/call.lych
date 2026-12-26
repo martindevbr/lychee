@@ -109,6 +109,8 @@ fn call(l Lower, idx int, args []tree.TE, value int, callee ?tree.TE) int {
 	native := false
 	callback := false
 	pointers := []
+	// function literals with captured values that live as long as the call
+	literals := []
 	// the places in l.temps of what the function takes over
 	taken := []
 	i := ir.Inst{op: ir.IR_CALL, sub: l.at, d: -1, x: idx, y: -1}
@@ -172,7 +174,10 @@ fn call(l Lower, idx int, args []tree.TE, value int, callee ?tree.TE) int {
 		inner := lent(a)
 		if is_ptr || cx.counts[inner.ty] != PLAIN {
 			v = operand_ref(l, inner, args[k + 1..])
-			if l.fresh { hold(l, v) }
+			if l.fresh {
+				hold(l, v)
+				if cx.lit_hold >= 0 && !native && _captures(inner) { append(literals, v) }
+			}
 		} else {
 			v = operand(l, a, args[k + 1..])
 		}
@@ -192,7 +197,16 @@ fn call(l Lower, idx int, args []tree.TE, value int, callee ?tree.TE) int {
 		if cx.flags[idx] & LF_MAKES != 0 { i.b = ir.IR_QUIET | ir.IR_NEW_LIST }
 		if contains(cx.grow, idx) { i.b = ir.IR_GROWS }
 	}
+	// An error in the call that attempt() catches gives up this frame, and then these are let go for it. Nothing that can
+	// leave the function stands between.
+	mark := 0
+	for k, v in literals {
+		m := new_reg(l)
+		emit(l, ir.Inst{op: ir.IR_CALL, sub: l.at, d: m, x: cx.lit_hold, y: -1, b: ir.IR_QUIET, args: [v]})
+		if k == 0 { mark = ir.reg(m) }
+	}
 	emit(l, i)
+	if len(literals) > 0 { emit(l, ir.Inst{op: ir.IR_CALL, sub: l.at, d: -1, x: cx.lit_drop, y: -1, b: ir.IR_QUIET, args: [mark]}) }
 	if idx >= 0 && idx == cx.trap {
 		// It never returns: a way that ends here leads into no loop and changes nothing for what
 		// follows.
@@ -225,6 +239,13 @@ fn call(l Lower, idx int, args []tree.TE, value int, callee ?tree.TE) int {
 	l.last_err = i.y
 	l.addr = addr
 	return res
+}
+
+fn _captures(e tree.TE) bool {
+	match e.k {
+		TeClosure(_, _, vals) { return len(vals) > 0 }
+		else { return false }
+	}
 }
 
 // The error of the fallible call just lowered, as an operand.
@@ -275,11 +296,11 @@ fn intrinsic(l Lower, id int, args []tree.TE, pos int) int {
 		f := l.cx.index["__os_spawn"] or return 0
 		return int(l.cx.live[f])
 	}
-	if id == LI_HANDS || id == LI_SPAWNS || id == LI_HELPS || id == LI_LOOPS {
+	if id == LI_TRIES { return int(l.cx.lit_hold >= 0) }
+	if id == LI_HANDS || id == LI_SPAWNS || id == LI_HELPS {
 		name := "__par_set"
 		if id == LI_SPAWNS { name = "__spawn" }
 		if id == LI_HELPS { name = "__par_worker" }
-		if id == LI_LOOPS { name = "__par_run" }
 		f := l.cx.index[name] or return 0
 		return int(l.cx.live[f])
 	}
@@ -369,6 +390,12 @@ fn intrinsic(l Lower, id int, args []tree.TE, pos int) int {
 		return ir.reg(d)
 	}
 	// Arithmetic that wraps around instead of stopping on overflow.
+	if id == LI_PLACE {
+		// i * w + j with 0 <= j < w: the places of turn i. A negative w has none.
+		trap_if(l, ir.CC_UGE, c, b, OUTSIDE, pos)
+		if ir.is_reg(b) || b < 0 { trap_if(l, ir.CC_LT, b, 0, OUTSIDE, pos) }
+		return arith(l, ir.IB_ADD, arith(l, ir.IB_MUL, a, b, pos), c, pos)
+	}
 	if id == LI_WADD { return bin(l, ir.IB_ADD, 0, a, b) }
 	if id == LI_WSUB { return bin(l, ir.IB_SUB, 0, a, b) }
 	if id == LI_WMUL { return bin(l, ir.IB_MUL, 0, a, b) }

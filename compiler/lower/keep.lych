@@ -134,12 +134,37 @@ fn lend(l Lower, e tree.TE) int {
 			return ir.reg(t)
 		}
 		TeField(obj, name, idx) {
+			if x := captured(l, e) { return x }
 			x := note(l, load(l, lend(l, obj), 8 * idx, field_size(l.cx, e.ty)), e.ty)
 			unset(l, name, x, e)
 			return x
 		}
 		TeIndex(obj, idx) { return note(l, element(l, lend(l, obj), obj, idx, e.ty, e.pos), e.ty) }
 		else { return lw_expr(l, e) }
+	}
+}
+
+// Loads what the turns of a `parallel for` read from outside once, before the first of them, as the plain loop has it in its
+// variables. Nothing changes these fields.
+fn hold_captured(l Lower, f tree.TFunc) {
+	tree.walk(l, f.body, (l Lower, s) => { }, (l, e) => {
+		match e.k {
+			TeField(obj, _, idx) {
+				if tree.local(obj) == 1 && !has(l.held, idx) { l.held[idx] = note(l, load(l, ir.reg(1), 8 * idx, field_size(l.cx, e.ty)), e.ty) }
+			}
+			else { }
+		}
+	})
+}
+
+// The register with the captured value that e reads, in the turns of a `parallel for`.
+fn captured(l Lower, e tree.TE) ?int {
+	match e.k {
+		TeField(obj, _, idx) {
+			if tree.local(obj) != 1 { return none }
+			return l.held[idx]
+		}
+		else { return none }
 	}
 }
 
