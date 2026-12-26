@@ -1097,6 +1097,7 @@ sqrt(x float) float   parse_float(s str) !float
 floor(x float) int   ceil(x float) int   round(x float) int     round: a half goes away from zero
 fmt(x float, decimals int) str      fixed decimals: fmt(3.14159, 2) is "3.14"
 random(n int) int                   0 to n-1, each as likely     random_float() float in [0, 1)     random_seed(n int)
+call or none                        an optional: `if n := parse_int(s) or none { }`; a ?T stays a ?T
 error_of(call) ?str                 the message of the error of a call, or none
 has(m, key) bool   delete(m, key)   keys(m) []K     maps
 bytes(s str) []byte                 mutable copy of a string
@@ -1695,5 +1696,5 @@ Forms of other languages with one obvious meaning are accepted; [the table](#cha
 | `xs + ys` on lists | `for y in ys { append(xs, y) }`, on a copy `xs[..]` when xs has to stay as it is |
 | `make([][]int, n, row)` | `map(make([]int, n), _ => row[..])`: a list for each place, not one n times |
 | `x := 1` twice in one block | second time `x = 2` |
-| ignoring a fallible call | add `?`, `or default`, or `catch e { }` |
+| ignoring a fallible call | add `?`, `or default`, `or none`, or `catch e { }` |
 | `maybe?` on an optional | `maybe or default`, or `if v := maybe { }` |
