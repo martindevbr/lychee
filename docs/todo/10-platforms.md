@@ -18,6 +18,9 @@ Other instruction sets (RISC-V of 64 bits, ARM Thumb-2 for the many Cortex-M boa
 
 **In short:** programs run in the browser through WebAssembly and `std/js` ([WASM.md](../WASM.md)), threads included. Interactive pages: [std/ui](../modules/ui.md). Open there: an html(...) with only shapes of an `<svg>`, HTML from `raw_html` that a browser rearranges, less code for reading JSON, and tests in Firefox and Safari.
 
+**Single screens of a JavaScript application are not converted.** Two were tried in BlueScreen (the vault, the plugin store): words, markup and pictures cost the same in both languages, and most of a screen is those.
+Lychee gains where page and server share their types.
+
 ## 10.4 macOS, and WebAssembly outside the browser (P2, L)
 
 **In short:** what many developers sit in front of, and cannot use.

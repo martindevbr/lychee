@@ -381,6 +381,8 @@ fn brings(n str) []str {
 	if n == "__putr" { return ["__putm"] }
 	// A loop over a map (lower/walk.lych).
 	if n == "__map_keys" || n == "__key_words" { return ["__map_walk", "__map_val_in"] }
+	// A recover point lets go of the literals of calls that it cut off (lower/call.lych).
+	if starts_with(n, "__try") { return ["__lit_hold", "__lit_drop"] }
 	// A join whose first part gets longer (lower/onto.lych).
 	if n == "__concat" || n == "__cat3" || n == "__cat7" { return ["__onto", "__onto1", "__onto_chr"] }
 	return []

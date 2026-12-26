@@ -35,6 +35,8 @@ fn reach_expr(r LwReach, e tree.TE) {
 	if name == "__map_keys" || name == "__key_words" { for n in WALKS { append(r.work, r.index[n]) } }
 	// Lowering calls the second where the list takes the reference over.
 	if name == "__putr" { append(r.work, r.index["__putm"]) }
+	// And these around calls that get function literals.
+	if starts_with(name, "__try") { append(r.work, r.index["__lit_hold"], r.index["__lit_drop"]) }
 }
 
 // Marks the functions the program can reach from its entry point.
