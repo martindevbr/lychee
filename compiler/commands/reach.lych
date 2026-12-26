@@ -1,0 +1,180 @@
+// Which tests reach a changed function, by the names in the sources: for `lychee review` and `lychee test --changed`.
+// Nothing is checked or compiled for it. A name may lead to more functions than it means (two methods of one name),
+// never to fewer, but for what the compiler calls by itself; what a test really ran says its coverage then.
+
+import "../load"
+import "../paths"
+import "../syntax"
+
+// A definition with code: a function, a test, a constant or a global.
+struct Holder {
+	name str
+	file str
+	// "fn", "test", "const" or "global"
+	kind str
+	line int
+}
+
+struct Reach {
+	spots []Holder
+	// the spots that name something, by the name
+	uses map[str][]int
+	// what a file imports of the repository, by file; of std/ also through other modules
+	sees map[str]map[str]bool
+	tests map[str]bool
+	at map[str]int
+}
+
+// A test, and over how many calls it reaches the definition.
+struct Reacher {
+	spot int
+	far int
+}
+
+struct _Lexed {
+	file str
+	toks []syntax.Tok
+	// where the definitions begin, and the end
+	starts []int
+}
+
+const _HEADS = ["fn", "test", "const", "global", "extern", "struct", "enum", "import"]
+
+fn reach(texts map[str]str) Reach {
+	r := Reach{spots: [], uses: {}, sees: _imports(texts), tests: {}, at: {}}
+	all := []
+	defined := {}
+	for file, text in texts {
+		x := _Lexed{file: file, toks: filter(syntax.px_lex(text, "").toks, t => t.kind != syntax.TK_COMMENT && t.kind != syntax.TK_NL), starts: []}
+		for i, t in x.toks {
+			if t.col == 1 && contains(_HEADS, t.text) {
+				append(x.starts, i)
+				if t.text != "test" && i + 1 < len(x.toks) { defined[x.toks[i + 1].text] = true }
+			}
+		}
+		append(x.starts, len(x.toks))
+		append(all, x)
+	}
+	for x in all { _holders(r, x, defined) }
+	return r
+}
+
+fn _holders(r Reach, x _Lexed, defined map[str]bool) {
+	for k in 0..len(x.starts) - 1 {
+		at := x.starts[k]
+		kind := x.toks[at].text
+		if !contains(["fn", "test", "const", "global"], kind) || at + 1 >= len(x.toks) { continue }
+		toks := x.toks[at + 2..max(x.starts[k + 1], at + 2)]
+		s := Holder{name: x.toks[at + 1].text, file: x.file, kind: kind, line: x.toks[at].line}
+		if kind == "test" { r.tests[x.file] = true }
+		me := len(r.spots)
+		append(r.spots, s)
+		r.at["${x.file} ${kind} ${s.name}"] = me
+		// A variable that has the name of a function is no call of it.
+		own := {}
+		for i, t in toks {
+			if t.kind == syntax.TK_IDENT && i + 1 < len(toks) && toks[i + 1].text == ":=" { own[t.text] = true }
+		}
+		if kind == "fn" {
+			for i, t in toks {
+				if t.text == ")" { break }
+				if t.kind == syntax.TK_IDENT && i > 0 && (toks[i - 1].text == "(" || toks[i - 1].text == ",") { own[t.text] = true }
+			}
+		}
+		_uses(r, me, toks, own, defined, {})
+	}
+}
+
+fn _uses(r Reach, me int, toks []syntax.Tok, own, defined, said map[str]bool) {
+	for i, t in toks {
+		if t.kind == syntax.TK_STR {
+			for p in syntax.tok_parts(t) { _uses(r, me, p.toks, own, defined, said) }
+			continue
+		}
+		if t.kind != syntax.TK_IDENT || !has(defined, t.text) || has(said, t.text) { continue }
+		if has(own, t.text) && (i + 1 >= len(toks) || toks[i + 1].text != "(") { continue }
+		said[t.text] = true
+		if !has(r.uses, t.text) { r.uses[t.text] = [] }
+		append(r.uses[t.text], me)
+	}
+}
+
+fn _in_std(path str) bool { return starts_with(path, "std/") }
+
+fn _imports(texts map[str]str) map[str]map[str]bool {
+	dirs := make(map[str][]str)
+	for path in keys(texts) {
+		d := paths.dir(path)
+		if !has(dirs, d) { dirs[d] = [] }
+		append(dirs[d], path)
+	}
+	out := make(map[str]map[str]bool)
+	for path, text in texts {
+		mine := make(map[str]bool)
+		for l in split(text, "\n") {
+			if !starts_with(l, "import \"") { continue }
+			end := find(l[8..], "\"")
+			if end < 0 { continue }
+			q := l[8..8 + end]
+			at := q
+			if !starts_with(q, "std/") {
+				if load.is_package(q) { continue }
+				at = paths.clean_path(paths.px_join(paths.dir(path), q))
+			}
+			if has(texts, at) { mine[at] = true } else if has(texts, "${at}.lych") { mine["${at}.lych"] = true } else {
+				for p in (dirs[at] or []) { mine[p] = true }
+			}
+		}
+		out[path] = mine
+	}
+	// Modules of the library stand for the files that they import.
+	for path, mine in out {
+		work := filter(keys(mine), p => _in_std(p))
+		k := 0
+		while k < len(work) {
+			for p in keys(out[work[k]] or {}) {
+				if _in_std(p) && !has(mine, p) {
+					mine[p] = true
+					append(work, p)
+				}
+			}
+			k += 1
+		}
+	}
+	return out
+}
+
+// Whether a file can mean the definition with a name that stands in it.
+fn _meant(r Reach, from str, s Holder) bool {
+	if from == s.file { return true }
+	if starts_with(s.file, "std/prelude") || (_in_std(s.file) && starts_with(s.name, "__")) { return true }
+	if has(r.sees[from] or {}, s.file) { return true }
+	// The files of a package have their names in common.
+	return !_in_std(s.file) && !_for_tests(s.file) && paths.dir(from) == paths.dir(s.file)
+}
+
+// The tests that reach a definition, the nearest first; of those behind the first `most` some may be missing.
+fn reachers(r Reach, spot, most int) []Reacher {
+	far := {spot: 0}
+	work := [spot]
+	out := []
+	k := 0
+	while k < len(work) && len(out) < most {
+		at := work[k]
+		k += 1
+		s := r.spots[at]
+		for u in (r.uses[s.name] or []) {
+			if has(far, u) || !_meant(r, r.spots[u].file, s) { continue }
+			far[u] = far[at] + 1
+			if r.spots[u].kind == "test" { append(out, Reacher{spot: u, far: far[u]}) } else { append(work, u) }
+		}
+	}
+	return out
+}
+
+// The files with tests that are about a file of the library by their names, for what the compiler calls by itself:
+// tests/maps.lych for std/prelude_maps.lych.
+fn _about(r Reach, path str) []str {
+	words := filter(split(replace(paths.px_base(path), ".lych", ""), "_"), w => len(w) > 2 && w != "prelude")
+	return filter(keys(r.tests), p => any(split(replace(paths.px_base(p), ".lych", ""), "_"), w => contains(words, w)))
+}

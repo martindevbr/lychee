@@ -25,7 +25,12 @@ fn __cover_next() {
 	__st(p - 16, done)
 }
 
-fn __cover_hit(k int) { __stb(__ld(__proc + 8) + k, 1) }
+// Functions of the library run before there is a block, and after the tests.
+fn __cover_hit(k int) {
+	if __proc == 0 { return }
+	p := __ld(__proc + 8)
+	if p != 0 { __stb(p + k, 1) }
+}
 
 // `T count`, and `W title` for the first three.
 fn __cover_by(out []byte, by []bool, titles []str) {
@@ -48,6 +53,7 @@ fn __cover_done() {
 	// Never so: the calls are put in after the program is checked, and only what is called is.
 	if __memcheck == 0 { __cover_hit(0) }
 	hits := __ld(__proc + 8)
+	__st(__proc + 8, 0)
 	n := parse_int(__cover_count()) or 0
 	done := __ld(hits - 16)
 	titles := split(__cover_titles(), "\n")

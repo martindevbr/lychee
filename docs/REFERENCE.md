@@ -1583,6 +1583,7 @@ What goes beyond is E055 when the program is compiled, and an error of the call 
 `lychee test main.lych` runs the tests of the file and of the files it imports, `lychee test shop/stock` those of a package. An operand of an `assert` is evaluated once, and the message shows the value that was compared. Options, before or after the files and directories:
 
 - `--only TEXT` runs the tests whose name contains the text, in upper or lower case, and compiles only what they reach.
+- `--changed COMMIT` runs the tests that reach what changed since a commit, the nearest first, and names the changed functions that no test reaches. No file is needed; those given limit the choice. It takes up to 60 seconds, or `--within N`, and ends with 1 when a test failed or a function had no time for any of its tests, and with 2 when there is no such commit. More: [REVIEW.md](REVIEW.md).
 - `--coverage` ends with the lines that no test ran, by function, and the functions that were never called:
 
   ```

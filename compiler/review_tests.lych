@@ -86,7 +86,7 @@ test "what can reach something new is not run unasked" {
 	assert r.code == 1 && r.reach == [] && r.ran == [] && !file_exists(left)
 	assert starts_with(r.not_run[0], "nothing was run") && contains(r.not_run[1], "allow write ")
 	assert _review(dir, "no")?.ran == [] && !file_exists(left)
-	assert _review(dir, "yes")?.ran == ["lib_tests.lych: 3 passed, 0 failed"] && file_exists(left)
+	assert _review(dir, "yes")?.ran == ["lib_tests.lych: 1 passed, 0 failed"] && file_exists(left)
 	// The program, through a file whose tests are as before.
 	_git(dir, ["checkout", "-q", "lib_tests.lych"])?
 	write_file("${dir}/lib.lych", replace(_LIB, "{ return n * 2 }", "{\n\trun([\"tool\"]) catch e { }\n\treturn n * 2\n}"))?
@@ -111,4 +111,62 @@ test "the text stays short, and its names are plain" {
 	assert len(split(trim(text), "\n")) <= 40 && contains(text, "... and 85 more")
 	assert commands.shown("a\nb\x1b[2J\xE2\x80\xAEc\xE2\x80\x8B\xF3\xA0\x81\x81\x7f\xff é", 99) == "a?b?[2J?c???\xEF\xBF\xBD é"
 	assert commands.shown("ééé", 2) == "éé..."
+}
+
+test "the tests that reach a change, by the names in the sources" {
+	texts := {
+		"a.lych": "fn deep(n int) int { return n }\nfn mid() int { return deep(1) }\nfn other() int { return 2 }\nconst MOST = 3\n",
+		"b.lych": "import \"a\" as a\nfn top() str { return \"\${a.mid()}\" }\nfn alone() { deep := 1 }\n",
+		"c.lych": "import \"b\"\ntest \"far\" { top() }\ntest \"none\" { alone() }\n",
+		"d.lych": "import \"a\"\ntest \"near\" { deep(MOST) }\ntest \"text\" { println(\"deep(1)\") }\n",
+		"sub/e.lych": "fn deep() { }\ntest \"another deep\" { deep() }\n",
+	}
+	r := commands.reach(texts)
+	of := fn(key str) []str { return map(commands.reachers(r, r.at[key], 50), x => "${x.far} ${r.spots[x.spot].file}:${r.spots[x.spot].line}") }
+	assert of("a.lych fn deep") == ["1 d.lych:2", "3 c.lych:2"]
+	assert of("a.lych const MOST") == ["1 d.lych:2"] && of("a.lych fn other") == [] && of("b.lych fn alone") == ["1 c.lych:3"]
+	assert of("sub/e.lych fn deep") == ["1 sub/e.lych:2"]
+}
+
+// The library itself, where a change is followed below its doors.
+test "a change of the library" {
+	dir := make_temp_dir()?
+	defer { delete_tree(dir) catch e { } }
+	copy_dir("std", "${dir}/std")?
+	make_dir("${dir}/compiler")?
+	make_dir("${dir}/tests")?
+	write_file("${dir}/compiler/lyc.lych", "fn main() { println(1) }\n")?
+	write_file("${dir}/tests/csv.lych", "import \"std/csv\"\ntest \"rows\" { assert len(csv_parse(\"a,b\\n\")?) == 1 }\n")?
+	_git(dir, ["init", "-q"])?
+	_git(dir, ["add", "std", "compiler", "tests"])?
+	_git(dir, ["commit", "-q", "-m", "one"])?
+	path := "${dir}/std/csv.lych"
+	src := read_file(path)?
+	at := find(src, "\nfn csv_parse(")
+	head := find_from(src, "{\n", at) + 2
+	review := fn(more str) !commands.Review {
+		write_file(path, src[..head] + more + src[head..])?
+		o := commands.Args{linux: os_name() != "windows", arm: load.on_arm(), mac: load.on_mac()}
+		work := make_temp_dir()?
+		defer { delete_tree(work) catch e { } }
+		return commands.review(o, commands.ReviewArgs{commit: "HEAD", path: "${dir}/compiler/lyc.lych", within: 60}, work)?
+	}
+	r := review("\tif args() == [\"no\"] {\n\t\tprintln(2)\n\t}\n")?
+	line := len(split(src[..head], "\n"))
+	assert r.untested == ["std/csv.lych  csv_parse ${line + 1}"] && r.tested_by == ["csv_parse: 1 test: \"rows\""] && r.failed == [] && r.code == 1
+	assert review("\ttoday := 1\n\tprintln(today)\n")?.code == 0
+	// A test that passes only behind another one of its file has not failed.
+	more := "import \"std/csv\"\nimport \"std/fs\"\ntest \"one\" { write_file(\"${replace(dir, "\\", "/")}/one\", \"\")? }\ntest \"rows\" { assert file_exists(\"${replace(dir, "\\", "/")}/one\") && len(csv_parse(\"a\")?) == 1 }\n"
+	write_file("${dir}/tests/csv.lych", more)?
+	_git(dir, ["add", "tests"])?
+	_git(dir, ["commit", "-q", "-m", "two"])?
+	r = review("\ttoday := 1\n\tprintln(today)\n")?
+	assert r.failed == [] && r.ran == ["tests/csv.lych: 2 passed, 0 failed"]
+	// Through its door csv_parse can do nothing.
+	r = review("\trun([\"tool\"]) catch e { fail e }\n")?
+	assert r.ran == [] && len(r.not_run) == 1 && contains(r.not_run[0], "reach something new: allow run ")
+	// In the layer to the system nobody can tell.
+	write_file("${dir}/std/os_linux_dirs.lych", read_file("${dir}/std/os_linux_dirs.lych")? + "\nfn __os_more() { }\n")?
+	r = review("")?
+	assert r.ran == [] && contains(r.not_run[1], "std/os_linux_dirs.lych is the layer to the system")
 }

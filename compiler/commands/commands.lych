@@ -26,6 +26,11 @@ fn std() str {
 	return env("LYCHEE_STD") or ""
 }
 
+fn std_or(at str) str {
+	if at != "" { return at }
+	return std()
+}
+
 fn error(text str) {
 	print_err("lychee: ${text}\n")
 }
@@ -86,6 +91,8 @@ struct LycJob {
 	heard ?Heard
 	// what `run --only` allows
 	only []load.Limit
+	// where the library is, or "" for that of the compiler
+	std_at str
 }
 
 struct Heard {
@@ -109,7 +116,7 @@ fn again(job LycJob, more int) LycJob {
 	kept := job.kept
 	// The library is another one then, so what was read of it for other programs does not fit.
 	if more != load.PACKAGE { kept = {} }
-	return LycJob{mode: job.mode + more, json: job.json, many: job.many, tests: job.tests, kept: kept, last: job.last, lines: job.lines, library: job.library, gave: job.gave, heard: job.heard, only: job.only}
+	return LycJob{mode: job.mode + more, json: job.json, many: job.many, tests: job.tests, kept: kept, last: job.last, lines: job.lines, library: job.library, gave: job.gave, heard: job.heard, only: job.only, std_at: job.std_at}
 }
 
 // Loads and checks a program and gathers what the back end needs to know about it. Reports
@@ -118,7 +125,7 @@ fn front(path str, job LycJob, clock Clock) ?lower.Cx {
 	mode := job.mode
 	limits := limits_for(path, job) or return none
 	if h := job.last { h.limited = len(limits) > 0 }
-	r := load.load_kept(path, mode, std(), job.kept)
+	r := load.load_kept(path, mode, std_or(job.std_at), job.kept)
 	if h := job.last { append(h.loaded, r) }
 	step(clock, "load")
 	if h := job.heard {
@@ -138,7 +145,7 @@ fn front(path str, job LycJob, clock Clock) ?lower.Cx {
 		}
 		load.prepare(r.prog, mode, false)
 		proved.mark(r.prog, mode)
-		r.prog.errors_only = std() == "" && len(limits) == 0 && load.errors_only(r.prog, mode)
+		r.prog.errors_only = std_or(job.std_at) == "" && len(limits) == 0 && load.errors_only(r.prog, mode)
 		out := check.check(r.prog)
 		if h := job.last { append(h.outs, out) }
 		if h := job.heard { append(h.files, keys(r.prog.embeds)...) }
@@ -154,7 +161,7 @@ fn front(path str, job LycJob, clock Clock) ?lower.Cx {
 		}
 		if len(diags) == 0 {
 			if o := job.tests {
-				if o.coverage { cover(r.prog, out.prog) }
+				if o.coverage { cover(r.prog, out.prog, o.library) }
 			}
 			if mode & load.RECORD != 0 {
 				for f in out.prog.funcs {
@@ -343,6 +350,10 @@ struct Args {
 	rest []str
 	// of `run --only`
 	only []load.Limit
+	// `powers` looks into the library too, since a change is there
+	deep bool
+	// where the library is read from, when a review is of the library itself
+	std_at str
 }
 
 // Options stand right after the command: after the file, a word belongs to the program run. No program runs with
@@ -408,18 +419,7 @@ fn lyc_job(o Args, mode int) LycJob {
 	if o.wasm { mode += load.WASM }
 	if o.chip { mode += load.CHIP }
 	if o.s3 { mode += load.S3 }
-	return LycJob{mode: mode, json: o.json, only: o.only}
-}
-
-// The name of the executable of a source file: another extension, or none for Linux.
-fn out_name(path str, o Args) str {
-	at := len(paths.dir(path))
-	name := path[at..]
-	dot := len(name) - 1
-	while dot > 0 && name[dot] != '.' { dot -= 1 }
-	if dot > 0 { name = name[..dot] }
-	if o.android { name = "${name}.apk" } else if o.wasm { name = "${name}.wasm" } else if o.chip { name = "${name}.bin" } else if !o.linux { name = "${name}.exe" }
-	return path[..at] + name
+	return LycJob{mode: mode, json: o.json, only: o.only, std_at: o.std_at}
 }
 
 fn build(o Args) int {
