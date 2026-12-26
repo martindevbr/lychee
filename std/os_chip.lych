@@ -160,6 +160,11 @@ fn __chip_par_run(n int, f int, words int, code int, worker int, each int, alone
 	__par_alone(n, f, each)?
 }
 
+// The time for __hash_seed.
+fn __os_moment() int {
+	return __os_ticks() ^ (__os_unix_time() << 32)
+}
+
 fn __os_sleep(ms int) {
 	end := __timer_ticks() + ms * 16000
 	if __has_events() {

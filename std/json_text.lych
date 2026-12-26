@@ -237,7 +237,85 @@ fn __json_short(r JsonReader) float {
 	return x
 }
 
+// Appends s in quotes, with escapes for what JSON does not take as it is. The bytes are copied while they are
+// looked at, eight at a time, so an escape costs no new start of a search and of a copy.
 fn __json_quote(buf []byte, s str) []byte {
+	if !__words_anywhere() { return __json_quote_bytes(buf, s) }
+	n := len(s)
+	o := __addr(buf)
+	__json_room(o, n + 32)
+	d := __buf(o) + __ld(o)
+	// Up to there the rest of the text may go without looking for room: always 24 bytes less than there is.
+	stop := __buf(o) + __ld(o + 8) - 24
+	__stb(d, '"')
+	d += 1
+	i := 0
+	p := __buf(__addr(s))
+	// The last 8 bytes of the text, or all of a shorter one at the upper end of the word.
+	last := 0
+	if n >= 8 { last = __ld(p + n - 8) } else if n > 0 { last = __tail(p, n) << (64 - n * 8) }
+	while i < n {
+		x := 0
+		mask := -9187201950435737472
+		if i + 8 <= n {
+			x = __ld(p + i)
+		} else {
+			out := (8 - (n - i)) * 8
+			x = (last >> out) & ((1 << (64 - out)) - 1)
+			mask = mask & ((1 << (64 - out)) - 1)
+		}
+		q := x ^ 2459565876494606882
+		b := x ^ 6655295901103053916
+		hit := (((q - 72340172838076673) & (q ^ -1)) | ((b - 72340172838076673) & (b ^ -1)) | ((x - 2314885530818453536) & (x ^ -1))) & mask
+		__st(d, x)
+		if hit == 0 {
+			k := min(n - i, 8)
+			i += k
+			d += k
+			continue
+		}
+		k := __first_byte(hit)
+		c := (x >> (k * 8)) & 255
+		d += k
+		i += k + 1
+		if c >= 32 {
+			__st(d, 92 | (c << 8))
+			d += 2
+		} else if c == 10 || c == 13 || c == 9 {
+			e := 'n'
+			if c == 13 { e = 'r' } else if c == 9 { e = 't' }
+			__st(d, 92 | (e << 8))
+			d += 2
+		} else {
+			low := c & 15
+			if low > 9 { low += 39 }
+			// \u00 and two digits
+			__st(d, 0x3030755C | ((48 + (c >> 4)) << 32) | ((48 + low) << 40))
+			d += 6
+		}
+		if d + (n - i) > stop {
+			__st(o, d - __buf(o))
+			__json_room(o, n - i + 32)
+			d = __buf(o) + __ld(o)
+			stop = __buf(o) + __ld(o + 8) - 24
+			// It may be made of the same bytes as buf.
+			p = __buf(__addr(s))
+		}
+	}
+	__stb(d, '"')
+	// Behind the bytes of a list there are zeros, and the last word may have gone beyond them.
+	__st(d + 1, 0)
+	__st(o, d + 1 - __buf(o))
+	return buf
+}
+
+// Room for n more bytes in the list at o.
+fn __json_room(o int, n int) {
+	n += __ld(o)
+	if n > __ld(o + 8) { __grow(o, 1, n * 2) }
+}
+
+fn __json_quote_bytes(buf []byte, s str) []byte {
 	append(buf, '"')
 	n := len(s)
 	i := 0

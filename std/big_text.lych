@@ -69,6 +69,25 @@ fn __big_text_plain(out []byte, a []int, width int) {
 	// Digits of base 10^9, the lowest first.
 	ds := make([]int, 0)
 	i := len(a) - 1
+	// Two limbs in one turn: their carries do not wait for each other.
+	while i >= 1 {
+		c := a[i]
+		e := a[i - 1]
+		for j in 0..len(ds) {
+			t := __wadd(ds[j] << 30, c)
+			c = t / 1000000000
+			t = __wadd(__wsub(t, __wmul(c, 1000000000)) << 30, e)
+			e = t / 1000000000
+			ds[j] = __wsub(t, __wmul(e, 1000000000))
+		}
+		while c > 0 || e > 0 {
+			t := ((c % 1000000000) << 30) + e
+			c /= 1000000000
+			append(ds, t % 1000000000)
+			e = t / 1000000000
+		}
+		i -= 2
+	}
 	while i >= 0 {
 		c := a[i]
 		for j in 0..len(ds) {
@@ -91,11 +110,18 @@ fn __big_text_plain(out []byte, a []int, width int) {
 	i = len(ds) - 2
 	while i >= 0 {
 		x := ds[i]
-		p := 100000000
-		while p > 0 {
-			append(out, byte(48 + x / p % 10))
-			p /= 10
+		push(out, "000000000")
+		at := len(out) - 1
+		// Two digits in one turn.
+		while x > 9 {
+			q := x / 100
+			r := x - q * 100
+			out[at] = byte(48 + r % 10)
+			out[at - 1] = byte(48 + r / 10)
+			x = q
+			at -= 2
 		}
+		if x > 0 { out[at] = byte(48 + x) }
 		i -= 1
 	}
 }

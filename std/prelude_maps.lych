@@ -21,7 +21,7 @@ global __hmul int
 // 64 random bits from the system or the processor, each time others: the secret of the maps and the start
 // of random() tell nothing about each other. The time and the addresses are for systems that give none.
 fn __hash_seed() int {
-	x := __os_noise() ^ (__wmul(__os_ticks() ^ __hp ^ (__sp() << 20), 6364136223846793005) + unix_time())
+	x := __os_noise() ^ __wmul(__os_moment() ^ __hp ^ (__sp() << 20), 6364136223846793005)
 	x = x ^ ((x >> 31) & 8589934591)
 	x = __wmul(x, -7046029254386353131)
 	return x | 1

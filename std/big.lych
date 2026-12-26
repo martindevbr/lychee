@@ -142,12 +142,14 @@ fn big_divmod(a Big, b Big) BigDivmod {
 
 // a / b rounded toward zero, as `/` does on ints.
 fn big_div(a Big, b Big) Big {
-	return big_divmod(a, b).quo
+	if len(b.limbs) == 0 { __trap("division by zero", "std/big") }
+	return __big_of(a.neg != b.neg, __big_quom(a.limbs, b.limbs))
 }
 
 // The remainder with the sign of a, as `%` gives on ints.
 fn big_rem(a Big, b Big) Big {
-	return big_divmod(a, b).rem
+	if len(b.limbs) == 0 { __trap("division by zero", "std/big") }
+	return __big_of(a.neg, __big_divm(a.limbs, b.limbs).rem)
 }
 
 // The remainder with the sign of m, as mod() of std/math: from 0 to m - 1 for m > 0.
