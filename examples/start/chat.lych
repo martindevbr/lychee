@@ -1,0 +1,32 @@
+// A chat over WebSockets: what one sends, all in the room get.
+// Words: websocket websockets chat realtime live push broadcast room messages socket events notify
+
+import "std/http"
+import "std/ws"
+
+const PAGE = "<!doctype html><title>Chat</title><ul id=l></ul><form id=f><input id=t autofocus></form>
+<script>
+const w = new WebSocket('ws://' + location.host + '/ws')
+w.onmessage = e => { const li = document.createElement('li'); li.textContent = e.data; l.append(li) }
+f.onsubmit = e => { e.preventDefault(); w.send(t.value); t.value = '' }
+</script>"
+
+fn chat(ws Ws, name str) ! { // a thread of its own for each visitor
+	ws_join(ws, "all")
+	while true {
+		text := trim(ws_read(ws)?) // fails when the visitor has gone
+		if text != "" { ws_broadcast("all", "${name}: ${text}") }
+	}
+}
+
+fn handle(req Request) !Response {
+	if req.path == "/ws" { return ws_accept(req, chat, query_get(req.query, "name") or "guest") }
+	if req.path == "/" { return Response{status: 200, type: "text/html", body: PAGE} }
+	return Response{status: 404, body: "not found"}
+}
+
+fn main() ! { http_serve(parse_int(args()[0])?, handle)? }
+
+test "pages" {
+	assert handle(Request{method: "GET", path: "/x"})?.status == 404
+}

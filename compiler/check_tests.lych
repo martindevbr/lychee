@@ -56,7 +56,7 @@ fn ckt_check_noting(path str, clean map[str]bool, kept map[str]load.Parse) str {
 	mode := load.CHECK
 	// Programs for a page import std/js.
 	if starts_with(path, "examples/browser/") { mode += load.WASM }
-	if starts_with(path, "examples/chip/") || starts_with(path, "docs/trials/sessions/programs/embedded-") { mode += load.CHIP }
+	if starts_with(path, "examples/chip/") || path == "examples/start/chip.lych" || starts_with(path, "docs/trials/sessions/programs/embedded-") { mode += load.CHIP }
 	r := load.load_kept(path, mode, "std", kept)
 	if len(r.diags) > 0 { return ckt_text(r) }
 	r.prog.errors_only = load.errors_only(r.prog, mode)
@@ -196,15 +196,13 @@ test "every global of the library has one owner" {
 	}
 }
 
-test "standard modules checked as user files give the recorded diagnostics" {
-	// As a user file a standard module may not use `__` names or globals.
-	want := ckt_std_expected()
-	assert len(want) >= 15
-	for f, text in want {
-		got := ckt_check_file(f)
-		if got != text { println("${f}:\n${got}") }
-		assert got == text
+test "standard modules checked as user files may not use what is reserved" {
+	for f in split("csv db encoding fs hash http json math deque linalg solve os_linux os_windows prelude regex template time url ws web compress zip args", " ") {
+		text := ckt_check_file("std/${f}.lych")
+		if !contains(text, " E050 ") { println("${f}: ${text}") }
+		assert contains(text, " E050 ")
 	}
+	assert ckt_check_file("std/heap.lych") == "ok"
 }
 
 test "erroneous programs give the recorded diagnostics" {

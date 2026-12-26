@@ -20,8 +20,23 @@ fn __db_find(db Db, k str) ?str {
 	return __db_look(db, k)
 }
 
-// The value of key k in the tree. Pages that are not decoded are searched where they lie.
+// The value of key k in the tree.
 fn __db_look(db Db, k str) ?str {
+	a := __db_spot(db, k)
+	if a == 0 { return none }
+	if db.spot_text != "" {
+		v := db.spot_text
+		db.spot_text = ""
+		return v
+	}
+	return __db_str(a, db.spot_len)
+}
+
+// The address of the first of the db.spot_len bytes of the value of key k in the tree, 0 when there is
+// none. It is good until the next page is read or changed. Pages that are not decoded are searched
+// where they lie, and the value stays there; one that is a text of its own is in db.spot_text.
+fn __db_spot(db Db, k str) int {
+	db.spot_text = ""
 	kb := __buf(__addr(k))
 	kl := len(k)
 	p := db.root
@@ -32,8 +47,8 @@ fn __db_look(db Db, k str) ?str {
 				p = c.kids[__db_upper(c.keys, k)]
 			} else {
 				i := __db_lower(c.keys, k)
-				if i < len(c.keys) && c.keys[i] == k { return __db_value(db, c, i) }
-				return none
+				if i < len(c.keys) && c.keys[i] == k { return __db_spot_in(db, __db_value(db, c, i)) }
+				return 0
 			}
 		} else {
 			a := __db_frame(db, p)
@@ -43,41 +58,32 @@ fn __db_look(db Db, k str) ?str {
 				p = __db_raw_kid(db, a, __db_raw_upper(db, a, count, k))
 			} else if kind == 1 {
 				lo := __db_raw_lower(db, a, count, k)
-				if lo == count { return none }
+				if lo == count { return 0 }
 				at := a + __db_cell(db, a, 8, lo)
 				n := __db_r16(at)
 				if at - a + 6 + n > 4096 { __db_die(db, "damaged page ${p}") }
-				if __db_cmp(at + 6, n, kb, kl) != 0 { return none }
+				if __db_cmp(at + 6, n, kb, kl) != 0 { return 0 }
 				vl := __db_r32(at + 2)
 				if vl & 2147483648 != 0 && at - a + 14 + n > 4096 { __db_die(db, "damaged page ${p}") }
-				if vl & 2147483648 != 0 { return __db_ovf_read(db, (__db_r32(at + 6 + n) << 32) | __db_r32(at + 10 + n)) }
+				if vl & 2147483648 != 0 { return __db_spot_in(db, __db_ovf_read(db, (__db_r32(at + 6 + n) << 32) | __db_r32(at + 10 + n))) }
 				if at - a + 6 + n + vl > 4096 { __db_die(db, "damaged page ${p}") }
-				return __db_str(at + 6 + n, vl)
+				db.spot_len = vl
+				return at + 6 + n
 			} else {
 				__db_die(db, "damaged page ${p}")
 			}
 		}
 	}
 	__db_die(db, "damaged tree")
-	return none
+	return 0
 }
 
-// In the image of a branch at a with count keys, the index of the first key > k: that of the
-// child that holds k.
-fn __db_raw_upper(db Db, a int, count int, k str) int {
-	__db_slots(db, a, 12, count)
-	kb := __buf(__addr(k))
-	kl := len(k)
-	lo := 0
-	hi := count
-	while lo < hi {
-		mid := (lo + hi) >> 1
-		at := a + __db_cell(db, a, 12, mid)
-		n := __db_r16(at)
-		if at - a + 6 + n > 4096 { __db_die(db, "damaged page") }
-		if __db_cmp(at + 2, n, kb, kl) <= 0 { lo = mid + 1 } else { hi = mid }
-	}
-	return lo
+fn __db_spot_in(db Db, v str) int {
+	db.spot_text = v
+	db.spot_len = len(v)
+	// An empty one has no bytes to look at.
+	if v == "" { return 1 }
+	return __buf(__addr(v))
 }
 
 // The page of child i of the branch at a, whose slots are checked.
@@ -111,7 +117,7 @@ fn __db_put_now(db Db, k str, v str) {
 		// way down to it, below.
 		if __strcmp(k, db.near_lo) >= 0 && (db.near_hi == "" || __strcmp(k, db.near_hi) < 0) && near.size + len(k) + len(v) + 8 <= 4096 && len(k) + len(v) + 8 <= __DB_MAX_KEY {
 			__db_touch(db, near)
-			__db_put_leaf(db, near, k, v)
+			db.near_at = __db_put_leaf(db, near, k, v)
 			return
 		}
 	}
@@ -133,14 +139,19 @@ fn __db_put_now(db Db, k str, v str) {
 	}
 	if n.kind != 1 { __db_die(db, "damaged tree") }
 	__db_touch(db, n)
+	// In a leaf that another key led to, nothing is known.
+	db.near_at = -1
 	i := __db_put_leaf(db, n, k, v)
 	if n.size > 4096 {
 		db.near = none
-		__db_split(db, path, idxs, n, rightmost && i == len(n.keys) - 1)
+		at_end := rightmost && i == len(n.keys) - 1
+		__db_split(db, path, idxs, n, at_end)
+		if at_end && n.size <= 4096 { __db_pack(n) }
 	} else {
 		db.near = n
 		db.near_lo = lo
 		db.near_hi = hi
+		db.near_at = i
 	}
 }
 
@@ -152,7 +163,9 @@ fn __db_put_leaf(db Db, n DbNode, k str, v str) int {
 		o = __db_ovf_write(db, v)
 		vv = ""
 	}
-	i := __db_lower(n.keys, k)
+	// Most keys come in order: then this one goes right behind the last one, or near it.
+	i := db.near_at + 1
+	if i == 0 || i > len(n.keys) || __strcmp(n.keys[i - 1], k) >= 0 || (i < len(n.keys) && __strcmp(n.keys[i], k) < 0) { i = __db_lower(n.keys, k) }
 	if i < len(n.keys) && n.keys[i] == k {
 		old := n.ovf[i]
 		n.size -= __db_leaf_cell(len(k), len(n.vals[i]), old)

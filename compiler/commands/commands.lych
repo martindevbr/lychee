@@ -4,6 +4,7 @@ import "std/fs"
 import "../arm64"
 import "../back"
 import "../check"
+import "../hardware"
 import "../interp"
 import "../load"
 import "../lower"
@@ -16,37 +17,6 @@ import "../tree"
 import "../wasm"
 import "../x64"
 import "../xtensa"
-
-fn usage() str {
-	return "lychee <command> [file.lych] [options]
-  build <file> [-o out]       compile to a native executable
-  build --lib <file> [-o out] a .dll or .so with its public functions for C, Python and others: `lychee spec extern`
-  run <file> [args...]        compile and run; the arguments may stand after a --
-  dev <file> [args...]        run it, and anew after each change, with its errors in the page too: `lychee spec dev`
-  run --record <recording> <file> [args...]    the same, and write down all that comes from outside
-  replay <recording>          run it again exactly, touching nothing; --why, --at LINE EXPR, --changes LINE EXPR, --lines
-  profile <file> [args...]    run it and say which lines take the time; --memory: which make objects; --for SECONDS
-  test <file|dir...>          compile and run the test blocks; --only TEXT, --coverage, --slow, --bench, --seed N
-  check <file|dir...>         report errors without building; a directory is a package
-  fmt [--check] [path...]     put files and directories in the canonical layout; --check only reports
-  summary <file|dir|module>   print public signatures only: a file, a package, a std module, or core
-  doc <file|dir|module|name...>  the same with their comments; `doc sort_by` finds it in the library
-  context <name...>           what a change of these functions or types needs to know; --tokens 800
-  edit [file]                 change definitions by name, all or nothing: `lychee spec edit`; --test
-  add <path@version>          download a package and pin it in lychee.mod and lychee.lock;
-                              --from <git url or directory> when it is not https://<path>.git
-  get                         download the packages that lychee.lock pins (builds stay offline)
-  spec [module...|all|full]   print the short specification, the part of a module such as http, or the long reference
-  lsp                         language server for editors, on stdin and stdout
-  mcp                         the compiler as tools for a coding agent (Model Context Protocol)
-  wire <file>                 std/wire: whether released versions still fit; also `wire release` and `wire read`
-  version                     print the compiler version
-  new <template> <dir>        start a project: site, api, cli or worker
-  upgrade [--force]           replace this lychee with the latest release
-options, right after the command:
-  --json                      diagnostics as JSON lines
-  --target windows|linux|linux-arm64|wasm|esp32c3|esp32s3  the system; default: this one"
-}
 
 // ---- where things are ----
 
@@ -172,6 +142,14 @@ fn front(path str, job LycJob, clock Clock) ?lower.Cx {
 			cx := lower.new(out.prog)
 			if mode & (load.WASM + load.CHIP) == 0 { diags = extern_diags(cx, mode) }
 			if mode & (load.WASM + load.CHIP) != 0 { diags = lower.missing(cx, load.of(mode)) }
+			if mode & load.CHIP != 0 && job.tests == none {
+				found := hardware.look_at(cx, mode)
+				append(diags, found.diags...)
+				cx.pins = found.pins
+				if !job.json {
+					for w in found.warnings { print_err("${w}\n") }
+				}
+			}
 			if h := job.last { append(h.checked, cx) }
 			// Only now is it known that the program needs the C library.
 			if len(diags) == 0 && mode & load.LINUX != 0 && mode & load.CLIB == 0 && cx.outside { return front(path, LycJob{mode: mode + load.CLIB, json: job.json, many: job.many, tests: job.tests, last: job.last, lines: job.lines}, clock) }
@@ -249,15 +227,19 @@ fn chip(path str, job LycJob, out str, args []str) int {
 			error("cannot write ${out}: ${last_error()}")
 			return 1
 		}
-		if !quiet { println(chip_report(img, out)) }
+		if !quiet {
+			println(chip_report(img, out))
+			if cx.pins != "" { println(cx.pins) }
+			println(stack_line(img))
+		}
 		return 0
 	}
 	return 1
 }
 
 // Prints the typed tree of the file's own functions; false when it has errors.
-fn dump(path str) bool {
-	if cx := front(path, LycJob{mode: load.CHECK}, lyc_clock()) {
+fn dump(path str, mode int) bool {
+	if cx := front(path, LycJob{mode: mode}, lyc_clock()) {
 		p := cx.prog
 		for f in p.funcs {
 			if !p.trusted[f.file] { print("${tree.dump_func(p.types, f)}\n") }
@@ -543,6 +525,18 @@ fn lyc_main(o Args) int {
 		print(text)
 		return 0
 	}
+	if o.cmd == "start" {
+		if len(o.rest) == 0 {
+			error("start needs the words of a task: lychee start \"count the words of a text\"")
+			return 1
+		}
+		text := server.start_text(o.rest) catch e {
+			error(e)
+			return 1
+		}
+		print(text)
+		return 0
+	}
 	if o.cmd == "mcp" { return server.mc_run() }
 	if o.cmd == "lsp" { return server.ls_run(std()) }
 	if o.cmd == "doc" { return server.command(o.rest) }
@@ -588,7 +582,7 @@ fn lyc_main(o Args) int {
 	ok := false
 	mode := load.BUILD
 	if o.tests { mode = load.TEST }
-	if o.cmd == "dump" { ok = dump(path) } else { ok = form(o.cmd, path, lyc_job(o, mode).mode) }
+	if o.cmd == "dump" { ok = dump(path, lyc_job(o, load.CHECK).mode) } else { ok = form(o.cmd, path, lyc_job(o, mode).mode) }
 	if ok { return 0 }
 	return 1
 }

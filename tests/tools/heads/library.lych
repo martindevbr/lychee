@@ -72,6 +72,22 @@ fn spawned(bad bool) int {
 
 fn _sort_there(c chan int, bad bool) { send(c, sorted(3, bad)) }
 
+// A full stack on a thread of the library, with and without a call of C.
+fn thrown(in_c bool) int {
+	wait(spawn(_overflow, in_c))
+	return 5
+}
+
+fn _overflow(in_c bool) {
+	if in_c { deep_in_c(0) } else { too_deep(0) }
+}
+
+// Calls C with the stack n frames down.
+fn down(n int) int {
+	if n == 0 { return _abs(-3) }
+	return down(n - 1) + 1
+}
+
 // Threads of the library; an error in one is an error of the function.
 fn threads(bad bool) int {
 	c := make(chan int, 10)

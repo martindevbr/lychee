@@ -1,0 +1,30 @@
+// A page in the browser without JavaScript: state, a form, a list.
+// Words: browser frontend page ui button input click component webassembly wasm interactive spa client side render counter
+// Target: wasm
+
+import "std/ui"
+
+struct Item { id int  name str  done bool }
+
+struct State { items []Item  name str }
+
+fn add(s State) {
+	if trim(s.name) == "" { return }
+	append(s.items, Item{id: len(s.items) + 1, name: trim(s.name)})
+	s.name = ""
+}
+
+fn row(i Item) Html {
+	return html("<li key=${i.id}><input type=checkbox bind=${i.done}> ${i.name}</li>")
+}
+
+fn view(s State) Html { // runs again after every event
+	left := len(filter(s.items, i => !i.done))
+	return html("<form onsubmit=${() => add(s)}><input bind=${s.name}><button>Add</button></form>
+		<ul>${map(s.items, i => row(i))}</ul><p>${left} left</p>")
+}
+
+fn main() {
+	s := State{}
+	mount("#app", () => view(s)) // <div id="app"></div><script src="app.js"></script>
+}

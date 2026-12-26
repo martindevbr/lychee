@@ -28,14 +28,15 @@ fn http_open(host str, port int) !int {
 	if !__os_net_start() { fail "network startup failed" }
 	if __fx != 0 { __outside() }
 	p := __proc_block()
-	if __os_events() && port != 0 {
+	secure := __ld(p + 2232) != 0
+	own := __dev_takes(port, secure)
+	if __os_events() && own != 0 {
 		// The workers of an event loop share a port, and then the system would let another server have it too.
-		probe := __http_bind(port, false, at)?
+		probe := __http_bind(own, false, at)?
 		__os_sock_close(probe)
 	}
-	secure := __ld(p + 2232) != 0
-	s := __http_bind(__dev_takes(port, secure), __os_events(), at)?
-	__dev_open(port, __os_sock_port(s), secure)
+	s := __http_bind(own, __os_events(), at)?
+	__dev_says(port, s, secure)
 	way := HttpOpened{ask: __http_asked, end: __http_free}
 	__st(p + __HTTP_OPENED, __ld(__addr(way)))
 	__st(p + __HTTP_OPENED + 8, __ld(__addr(way) + 8))

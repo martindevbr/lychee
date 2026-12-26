@@ -84,11 +84,7 @@ fn __db_spill(db Db) bool {
 		while m < 64 && i + m < len(pages) && __db_slot_of(db, pages[i + m]) == first + m {
 			p := pages[i + m]
 			a := b + m * 4104
-			if c := __db_cached(db, p) {
-				__db_encode(c, a + 8)
-			} else {
-				__db_die(db, "changed page ${p} left the cache")
-			}
+			if !__db_image(db, p, a + 8) { __db_die(db, "changed page ${p} left the cache") }
 			__st(a, p)
 			db.sums[first + m] = __db_slot_sum(first + m, a)
 			__db_frame_update(db, p, a + 8)
@@ -99,7 +95,7 @@ fn __db_spill(db Db) bool {
 			return false
 		}
 		for p in pages[i..i + m] {
-			if c := __db_cached(db, p) { c.dirty = false }
+			if c := db.nodes[p] { c.dirty = false }
 		}
 		i += m
 	}

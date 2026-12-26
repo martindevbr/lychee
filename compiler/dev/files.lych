@@ -1,0 +1,79 @@
+// The site of a program with std/ui that has no server of its own: the files beside it.
+
+import "std/fs"
+import "std/http"
+import "std/net"
+
+const TYPES = [["html", "text/html; charset=utf-8"], ["css", "text/css; charset=utf-8"], ["js", "text/javascript; charset=utf-8"], ["wasm", "application/wasm"], ["svg", "image/svg+xml"], ["png", "image/png"], ["jpg", "image/jpeg"], ["jpeg", "image/jpeg"], ["gif", "image/gif"], ["webp", "image/webp"], ["ico", "image/x-icon"], ["woff2", "font/woff2"], ["json", "application/json"], ["txt", "text/plain; charset=utf-8"]]
+
+// Whether the request is for this machine by a name that nobody else can give out: a page from elsewhere whose name
+// leads here would read everything as its own. When the ports are open for other devices (LYCHEE_HOST), these are also
+// any address of numbers, a name without a dot and those of the local network.
+fn here(h Head) bool { return is_here(field(h, "host"), env("LYCHEE_HOST") != "127.0.0.1") }
+
+fn is_here(host str, open bool) bool {
+	if starts_with(host, "[") { return open || starts_with(host, "[::1]") }
+	name := lower(split(host, ":")[0])
+	if name == "localhost" || name == "127.0.0.1" || ends_with(name, ".localhost") { return true }
+	if !open || name == "" { return false }
+	parts := split(name, ".")
+	if len(parts) == 1 || ends_with(name, ".local") { return true }
+	return len(parts) == 4 && all(parts, n => (parse_int(n) or -1) >= 0)
+}
+
+fn file_of(c NetConn, h Head, method str, path str, pages str, port int, asks chan Ask) ! {
+	// Not the files of before while a build is under way.
+	ready := make(chan int)
+	send(asks, Where(port, ready))
+	recv(ready)?
+	if method != "GET" && method != "HEAD" {
+		answer(c, "404 Not Found", "text/plain", "there is no server behind this page: lychee dev serves its files only\n")?
+		return
+	}
+	at := trim_start_slash(url_decode(path))
+	if at == "" || ends_with(at, "/") { at = "${at}index.html" }
+	kind := filter(TYPES, t => ends_with(at, ".${t[0]}"))
+	// A 0 in the middle would end the name for the system, after the kind was looked at.
+	safe := !unprintable(at) && all(split(at, "/"), part => part != "" && part[0] != '.' && !contains(part, "\\") && !contains(part, ":"))
+	found := false
+	text := ""
+	if safe && len(kind) > 0 {
+		if s := read(path_join(path_parent(pages), at)) {
+			found = true
+			text = s
+		}
+	}
+	if !found && at == "index.html" {
+		// A program without a page of its own gets the smallest one.
+		name := path_name(pages)
+		found = true
+		text = "<!doctype html>\n<meta charset=\"utf-8\">\n<title>${name}</title>\n<div id=\"app\"></div>\n<script src=\"${name[..len(name) - 5]}.js\"></script>\n"
+	}
+	if !found {
+		answer(c, "404 Not Found", "text/plain", "no file ${at}\n")?
+		return
+	}
+	if kind[0][0] == "html" && opened(h) {
+		version := make(chan str)
+		send(asks, Version(version))
+		text = "${text}${script(recv(version)?)}"
+	}
+	answer(c, "200 OK", kind[0][1], text)?
+}
+
+fn unprintable(s str) bool {
+	for c in s {
+		if c < 32 { return true }
+	}
+	return false
+}
+
+fn read(path str) ?str {
+	if !file_exists(path) { return none }
+	return read_file(path) or ""
+}
+
+fn trim_start_slash(s str) str {
+	if starts_with(s, "/") { return s[1..] }
+	return s
+}

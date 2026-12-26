@@ -25,13 +25,16 @@ trap: exit(3) was called in a library, which cannot end the program that uses it
 5 no error
 0 trap: division by zero at heads.lych:51
 3 no error
-0 trap: index out of bounds at heads.lych:89
+0 trap: index out of bounds at heads.lych:105
 -1
 40
 1007 no error
 3 no error
 0 trap: division by zero at heads.lych:51
 2 no error
+0 trap: stack overflow in too_deep
+0 trap: stack overflow in deep_in_c
+0 trap: stack overflow in too_deep
 say the end"
 }
 
@@ -82,6 +85,14 @@ fn main() ! {
 		if i < len(out) { expect(c, "line ${i + 1}", out[i] == line, "${out[i]}, not ${line}") }
 	}
 	expect(c, "the end", got.code == 0, "code ${got.code}: ${got.err}")
+
+	if os_name() == "linux" {
+		copy_file("tests/tools/heads/library_guard.lych", dir + "/guard.lych")?
+		built := said(dir, [lychee, "build", "guard.lych", "-o", "guard"])?
+		if built.code != 0 { fail built.out }
+		guard := said(dir, [dir + "/guard"])?
+		expect(c, "nothing is written below the guard of a stack", guard.code == 0 && guard.out == "fine\n", guard.out)
+	}
 
 	header := read_file(dir + "/heads.h")?
 	for line in ["int64_t add(int64_t a, int64_t b);", "char *mix(int64_t a, double b, bool c, const char *d, const uint8_t *e, int64_t e_size, double f, int64_t g, const char *h);", "uint8_t *twice(const uint8_t *b, int64_t b_size, int64_t *size);", "char *zero(void);", "void say(const char *s);", "const char *heads_error(void);"] { expect(c, "header", contains(header, "\n${line}\n"), "no ${line}") }

@@ -95,8 +95,9 @@ fn c_call(g native.Gen, f tree.TFunc, slot int) native.Asm {
 	}
 	// A function with `...` reads in al how many float registers are in use.
 	mov_i(a, back.RA_RAX, floats)
-	// mov [rsp - 16384], r11
-	if g.p.cx.library != none { native.hex(a.code, "4C899C24 00C0FFFF") }
+	// mov [rsp - 4096], r11, and so on for four pages, in order: the page that guards the end of a stack is one of
+	// these, and what lies behind it is somebody else's.
+	if g.p.cx.library != none { native.hex(a.code, "4C899C24 00F0FFFF 4C899C24 00E0FFFF 4C899C24 00D0FFFF 4C899C24 00C0FFFF") }
 	_call_slot(g, a, slot)
 	_c_result(g, a, f.ret)
 	alu_i(a, 0, back.RA_RSP, frame)

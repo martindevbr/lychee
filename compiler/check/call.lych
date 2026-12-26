@@ -431,6 +431,8 @@ fn call(c Ck, name str, args []tree.TE, pos int, fok bool) tree.TE {
 			fix = "use `len(x)`"
 		} else if name == "index_of" || name == "indexOf" {
 			fix = "use `find(s, sub)`, which returns -1 when absent"
+			// No function gives the place of an element.
+			if len(args) > 0 && tree.tt_is_list(c.tt, args[0].ty) { fix = "go through it: `for i, x in xs { if x == v { return i } }`; `contains(xs, v)` says whether it is there" }
 		} else if contains(["rfind", "rindex", "last_index", "last_index_of", "lastIndexOf"], name) {
 			// In these words, because `check --json` makes an edit of them.
 			fix = "did you mean `find_last`?"

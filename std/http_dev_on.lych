@@ -25,6 +25,10 @@ fn __dev_open(port int, got int, tls bool) int {
 	return port
 }
 
+fn __dev_says(port int, s int, tls bool) {
+	__dev_open(port, __os_sock_port(s), tls)
+}
+
 // In the browser, what the terminal says.
 fn __dev_failed(why str) Response {
 	return Response{status: 500, type: "text/html; charset=utf-8", body: "<!doctype html><title>500</title><pre style=\"font: 15px/1.5 monospace; white-space: pre-wrap; margin: 2rem\">${html_escape(why)}</pre>\n"}

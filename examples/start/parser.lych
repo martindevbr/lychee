@@ -1,0 +1,69 @@
+// Reads formulas of numbers, names, signs and parentheses by recursive descent and gives their value.
+// Words: calculator expression formula evaluate parser tokenizer lexer syntax precedence parentheses variable operator grammar recursive arithmetic
+
+struct Parser { text str  at int  vars map[str]float }
+
+// The next sign without spaces, 0 at the end.
+fn peek(p Parser) byte {
+	while p.at < len(p.text) && is_space(p.text[p.at]) { p.at += 1 }
+	if p.at == len(p.text) { return 0 }
+	return p.text[p.at]
+}
+
+fn sum_of(p Parser) !float {
+	x := product(p)?
+	while peek(p) == '+' || peek(p) == '-' {
+		op := peek(p)
+		p.at += 1
+		y := product(p)?
+		if op == '+' { x += y } else { x -= y }
+	}
+	return x
+}
+
+fn product(p Parser) !float {
+	x := atom(p)?
+	while peek(p) == '*' {
+		p.at += 1
+		x *= atom(p)?
+	}
+	return x
+}
+
+fn atom(p Parser) !float {
+	c := peek(p)
+	from := p.at
+	p.at += 1
+	if c == '-' { return -atom(p)? }
+	if c == '(' {
+		x := sum_of(p)?
+		if peek(p) != ')' { fail "syntax" }
+		p.at += 1
+		return x
+	}
+	while p.at < len(p.text) && (is_digit(p.text[p.at]) || is_letter(p.text[p.at]) || p.text[p.at] == '.') { p.at += 1 }
+	if is_digit(c) { return parse_float(p.text[from..p.at]) or fail "syntax" }
+	if is_letter(c) { return p.vars[p.text[from..p.at]] or fail "unknown name" }
+	fail "syntax"
+}
+
+fn value(text str, vars map[str]float) !float {
+	p := Parser{text: text, vars: vars}
+	x := sum_of(p)?
+	if peek(p) != 0 { fail "syntax" }
+	return x
+}
+
+fn main() {
+	for line in lines(read_all()) {
+		x := value(line, {"pi": 3.14}) catch e {
+			println("error: ${e}")
+			continue
+		}
+		println(fmt(x, 4))
+	}
+}
+
+test "value" {
+	assert value("2 * (x + 1) - -3", {"x": 4.0})? == 13 && error_of(value("1 2", {"x": 0.0})) == "syntax"
+}

@@ -79,7 +79,8 @@ fn __os_restack() bool {
 	at := __sp() & -4096
 	g := max(at - 65536, low + 49152)
 	if at - g < 8192 { return false }
-	__virtual_free(low, g - low, 16384)
+	// So near the end the system would not commit them again for a report, only for a guard page at its own place.
+	if g > low + 49152 { __virtual_free(low, g - low, 16384) }
 	__vprotect(g, 4096, 260, __scratch() + 8)
 	__set_stack_limit(g + 4096)
 	return true

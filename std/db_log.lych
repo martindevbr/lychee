@@ -135,7 +135,7 @@ fn __db_commit_whole(db Db) ! {
 		} else {
 			p := pages[k - 1]
 			__st(b + at, p)
-			if c := __db_cached(db, p) { __db_encode(c, b + at + 8) } else { __db_die(db, "changed page ${p} left the cache") }
+			if !__db_image(db, p, b + at + 8) { __db_die(db, "changed page ${p} left the cache") }
 		}
 		at += 4104
 	}
@@ -163,8 +163,8 @@ fn __db_commit_whole(db Db) ! {
 		start := pages[k]
 		run := 0
 		while k < len(pages) && run < chunk && pages[k] == start + run {
-			if c := __db_cached(db, pages[k]) {
-				if kept { __copy(b + run * 4096, b + 40 + (k + 1) * 4104, 4096) } else { __db_encode(c, b + run * 4096) }
+			if c := db.nodes[pages[k]] {
+				if kept { __copy(b + run * 4096, b + 40 + (k + 1) * 4104, 4096) } else { __db_image(db, pages[k], b + run * 4096) }
 				__db_frame_update(db, pages[k], b + run * 4096)
 				c.dirty = false
 			}

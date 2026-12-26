@@ -1,0 +1,73 @@
+// What a chip and the boards with it have: which pins there are and what holds them. Read on 25 December 2026:
+//   pins, flash memory, USB    docs.espressif.com/projects/esp-idf/en/stable/{esp32s3,esp32c3}/api-reference/peripherals/gpio.html
+//   read at reset, serial port docs.espressif.com/projects/esp-hardware-design-guidelines/en/latest/{esp32s3,esp32c3}/schematic-checklist.html
+//   esp32-s3-devkitc-1-*       docs.espressif.com/projects/esp-dev-kits/en/latest/esp32s3/esp32-s3-devkitc-1/user_guide_v1.0.html and _v1.1
+//   esp32-c3-devkitm-1         docs.espressif.com/projects/esp-dev-kits/en/latest/esp32c3/esp32-c3-devkitm-1/user_guide.html
+//   cardputer, cardputer-adv   docs.m5stack.com/en/core/Cardputer and Cardputer-Adv
+//   xiao-esp32s3, -sense       wiki.seeedstudio.com/xiao_esp32s3_getting_started/
+//   xiao-esp32c3               wiki.seeedstudio.com/XIAO_ESP32C3_Getting_Started/
+
+// Pins that something has, and what.
+struct Taken { pins []int  by str }
+
+struct Chip {
+	name str
+	pins int
+	// between which there are none, or which the flash memory has
+	flash []int
+	usb []int
+	// the pins of println when no computer is at the USB port
+	serial []int
+	// read once at reset, to decide how the chip starts
+	reset []int
+	// bytes of RAM for everything
+	ram int
+}
+
+struct Board {
+	chip str
+	// the pins that it leads out, or [] when that is not known here
+	out []int
+	taken []Taken
+}
+
+fn span(from int, to int) []int {
+	out := []
+	for k in from..to + 1 { append(out, k) }
+	return out
+}
+
+fn both(a []int, b []int) []int {
+	out := a[..]
+	append(out, b...)
+	return out
+}
+
+fn chip_of(name str, ram int) Chip {
+	if name == "esp32c3" { return Chip{name: "ESP32-C3", pins: 22, flash: span(12, 17), usb: [18, 19], serial: [20, 21], reset: [2, 8, 9], ram: ram} }
+	return Chip{name: "ESP32-S3", pins: 49, flash: span(22, 32), usb: [19, 20], serial: [43, 44], reset: [0, 3, 45, 46], ram: ram}
+}
+
+const NAMES = ["cardputer", "cardputer-adv", "esp32-c3-devkitm-1", "esp32-s3-devkitc-1-n8", "esp32-s3-devkitc-1-n8r2", "esp32-s3-devkitc-1-n8r8", "esp32-s3-devkitc-1-n16r8", "esp32-s3-devkitc-1-n32r16v", "xiao-esp32c3", "xiao-esp32s3", "xiao-esp32s3-sense"]
+
+fn board_of(name str) ?Board {
+	if name == "cardputer" || name == "cardputer-adv" {
+		keys := Taken{pins: [8, 9, 11], by: "the keyboard"}
+		if name == "cardputer" { keys = Taken{pins: [3, 4, 5, 6, 7, 8, 9, 11, 13, 15], by: "the keyboard"} }
+		return Board{chip: "esp32s3", out: [], taken: [keys, Taken{pins: span(33, 38), by: "the screen"}, Taken{pins: [12, 14, 39, 40], by: "the memory card"}, Taken{pins: [41, 42, 43, 46], by: "the sound"}, Taken{pins: [44], by: "the infrared light"}, Taken{pins: [10], by: "the battery"}]}
+	}
+	if name == "esp32-c3-devkitm-1" { return Board{chip: "esp32c3", out: both(span(0, 10), span(18, 21)), taken: [Taken{pins: [8], by: "the coloured light"}]} }
+	if starts_with(name, "esp32-s3-devkitc-1-") && contains(NAMES, name) {
+		// The light is at 48 on version 1.0 and at 38 on version 1.1.
+		b := Board{chip: "esp32s3", out: both(span(0, 21), span(35, 48)), taken: [Taken{pins: [38, 48], by: "the coloured light"}]}
+		if !ends_with(name, "-n8") && !ends_with(name, "-n8r2") { append(b.taken, Taken{pins: span(35, 37), by: MEMORY}) }
+		return b
+	}
+	if name == "xiao-esp32c3" { return Board{chip: "esp32c3", out: both(span(2, 10), [20, 21]), taken: []} }
+	if name == "xiao-esp32s3" { return Board{chip: "esp32s3", out: both(span(1, 9), both([21], span(39, 44))), taken: [Taken{pins: [21], by: "the light"}]} }
+	if name == "xiao-esp32s3-sense" { return Board{chip: "esp32s3", out: both(span(1, 18), both([21], both(span(38, 44), [47, 48]))), taken: [Taken{pins: both(span(10, 18), [38, 39, 40, 47, 48]), by: "the camera"}, Taken{pins: [41, 42], by: "the microphone"}, Taken{pins: [21], by: "the light and the memory card"}]} }
+	return none
+}
+
+// What nothing else can share, unlike a light or a screen, which the program is there to use.
+const MEMORY = "the extra memory"

@@ -1244,3 +1244,84 @@ fn sorted_by_place(rows []map[str]str) []map[str]str {
 	sort_by(out, r => parse_int(r["place"]) or 0)
 	return out
 }
+
+// Ids with and without holes: the search for a row guesses from the first and the last id of a page.
+test "rows are found whatever holes their ids have" {
+	path := tmp_db("holes")
+	db := db_open(path)?
+	db_index(db, "t", "k")?
+	db_begin(db)
+	for i in 1..3001 { db_insert(db, "t", {"k": "k${i % 7}", "v": "value ${i}"})? }
+	// Leaves that were full and done are changed again inside the same transaction.
+	for i in 1..3001 {
+		if i % 3 == 0 || (i > 500 && i < 1200) || i * i % 11 == 4 { assert db_remove(db, "t", i)? }
+	}
+	assert db_update(db, "t", 1, {"v": "longer than it was ${repeat("x", 300)}"})?
+	db_commit(db)?
+	for round in 0..2 {
+		left := 0
+		for i in 0..3010 {
+			gone := i == 0 || i > 3000 || i % 3 == 0 || (i > 500 && i < 1200) || i * i % 11 == 4
+			row := db_row(db, "t", i)
+			assert (row == none) == gone
+			if r := row {
+				left += 1
+				assert r["id"] == str(i) && r["k"] == "k${i % 7}"
+				if i > 1 { assert r["v"] == "value ${i}" }
+			}
+		}
+		n := 0
+		for k in 0..7 {
+			rows := db_select(db, Query{table: "t", where: "k", eq: "k${k}"})
+			for r in rows { assert (parse_int(r["id"])?) % 7 == k }
+			n += len(rows)
+		}
+		assert n == left
+		assert db_check(db) == []
+		db_close(db)
+		db = db_open(path)?
+	}
+	db_close(db)
+	cleanup(path)
+}
+
+test "rows with other fields than the row before" {
+	path := tmp_db("fields")
+	db := db_open(path)?
+	db_index(db, "t", "k")?
+	db_insert(db, "t", {"k": "a", "long_name": "1", "b": ""})?
+	db_insert(db, "t", {"b": "2", "k": "a"})?
+	db_insert(db, "t", {"k": "a", "long_nama": "3"})?
+	many := {"k": "a"}
+	for i in 0..200 { many["f${i}"] = str(i) }
+	db_insert(db, "t", many)?
+	rows := db_select(db, Query{table: "t", where: "k", eq: "a"})
+	assert rows[0] == {"id": "1", "k": "a", "long_name": "1", "b": ""}
+	assert rows[1] == {"id": "2", "b": "2", "k": "a"}
+	assert rows[2] == {"id": "3", "k": "a", "long_nama": "3"}
+	many["id"] = "4"
+	assert rows[3] == many
+	db_close(db)
+	cleanup(path)
+}
+
+test "a rollback forgets full leaves" {
+	path := tmp_db("undo")
+	db := db_open(path)?
+	db_begin(db)
+	for i in 0..100 { db_insert(db, "t", {"v": "a${i}"})? }
+	db_commit(db)?
+	db_begin(db)
+	for i in 0..2000 { db_insert(db, "t", {"v": "b${i}"})? }
+	db_rollback(db)
+	assert db_count(db, Query{table: "t"}) == 100
+	db_begin(db)
+	for i in 0..2000 { db_insert(db, "t", {"v": "c${i}"})? }
+	assert (db_row(db, "t", 700) or {})["v"] == "c599"
+	db_commit(db)?
+	row := db_row(db, "t", 1500) or {}
+	assert row["v"] == "c1399"
+	assert db_check(db) == []
+	db_close(db)
+	cleanup(path)
+}

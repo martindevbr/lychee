@@ -1,8 +1,8 @@
 # Lychee Lang
 
-A small compiled language, statically typed. It reads like Go without its ceremony: what is not described here works as you expect from Go. Files end in `.lych`. `lychee run f.lych a b` compiles and runs with the arguments `a b`; `lychee test f.lych` runs the `test` blocks. Both check first, so one command that runs the program on a sample input is enough. `lychee profile f.lych a b` names the lines that take the time, `--memory` those that make objects.
+A small compiled language, statically typed: Go without its ceremony. What is not said here works as in Go, or the compiler says what to write. Files end in `.lych`; `lychee run f.lych a b` compiles and runs, `lychee test f.lych` runs the `test` blocks.
 
-Do not draft or verify a program in your head: write the file straight away and run it. The compiler finds every slip at once, each with a `fix:` to apply, so a wrong guess costs one line.
+First `lychee start "the task in a few words"`: it prints a tested program close to it, with the signatures it needs. Then write the whole file straight away after that pattern and run it on a sample input. Do not draft or check it in your head: every slip comes back in one line with its `fix:`.
 
 ```
 import "std/fs"
@@ -10,126 +10,84 @@ import "std/json"
 
 const FILE = "library.json"
 
-struct Reader { name str  phone ?str }
-
-struct Book {
-	id int
-	title str
-	pages int
-	reader ?Reader
-}
+struct Book { id int  title str  tags []str  reader ?str }    // ?str: a str or none
 
 struct Library { next int  books []Book }
 
-fn load() !Library {
-	if !file_exists(FILE) { return Library{next: 1} }    // fields left out are zero, "", [], none
-	return json_decode[Library](read_file(FILE)?)        // whole state in one call; json_encode writes it
+enum Order { Add(str), Lend(int, str) }
+
+fn load() !Library {                                      // `!`: may fail
+	if !file_exists(FILE) { return Library{next: 1} }     // fields left out are zero, "", [], none
+	return json_decode[Library](read_file(FILE)?)         // `?` passes the error up; a field missing in the text fails, unless it is ?T
 }
 
-fn lookup(lib Library, id int) !Book {
-	for b in lib.books {
-		if b.id == id { return b }
-	}
-	fail "no book ${id}"
+fn parse(line str) !Order {
+	w := split(trim(line), " ")
+	if w[0] == "add" && len(w) > 1 { return Add(join(w[1..], " ")) }
+	if w[0] == "lend" && len(w) == 3 { return Lend(parse_int(w[1])?, w[2]) }
+	fail "bad line: ${line}"
 }
 
-fn main() ! {
+fn main() ! {                                             // an error that leaves main: `error: ...` on stderr, exit code 1
 	lib := load()?
-	pages := {}
-	for line in lines(read_all()) {
-		w := split(trim(line), " ")
-		if w[0] == "add" && len(w) > 2 && is_digits(w[1]) {
-			append(lib.books, Book{id: lib.next, title: join(w[2..], " "), pages: parse_int(w[1])?})
-			lib.next += 1
-		} else if w[0] == "lend" && len(w) == 3 {
-			b := lookup(lib, parse_int(w[1]) or 0) catch e {
-				eprintln("error: ${e}")
-				exit(1)
+	for line in lines(read_all()) {                       // all of standard input; args() are the arguments
+		order := parse(line) catch e {                    // or `parse(line) or default`, `or return`, `or continue`
+			eprintln(e)
+			continue
+		}
+		match order {
+			Add(title) {
+				append(lib.books, Book{id: lib.next, title: title})
+				lib.next += 1
 			}
-			b.reader = Reader{name: w[2]}                // changes the book in the list
-		} else {
-			println("skipped:", line)
+			Lend(id, who) {
+				for b in lib.books { if b.id == id { b.reader = who } }    // changes the one in the list
+			}
 		}
 	}
+	count := {}
 	for b in lib.books {
-		name := "nobody"
-		if r := b.reader { name = r.name }
-		pages[name] = (pages[name] or 0) + b.pages
+		if r := b.reader { count[r] = (count[r] or 0) + 1 }
 	}
-	names := keys(pages)
-	sort_strs(names)
-	sort_by(names, n => -pages[n])                       // stable: most pages first, ties by name
-	for n in names { println("${n} ${pages[n]} ${fmt(float(pages[n]) / 7, 2)}") }
+	names := keys(count)
+	sort_by(names, n => [-count[n]])                      // changes names; most first, ties stay in order
+	for n in names { println("${pad_right(n, 10)} ${fmt(float(count[n]) / 7, 2)}") }
 	write_file(FILE, json_encode(lib))?
 }
 
-test "lookup" {
-	lib := Library{next: 2, books: [Book{id: 1, title: "Emma"}]}
-	assert lookup(lib, 1)?.title == "Emma"
+test "parse" {
+	assert error_of(parse("x")) == "bad line: x"
 }
 ```
 
-## Where it differs
+## What would surprise you
 
-- Types: `int` (64-bit) `float` `byte` `bool` `str` `[]T` `map[K]V` (K is str or int) `?T` `chan T`, structs, enums. No null, classes, exceptions, globals (only `const`, also of a list), multiple return values, or `a, b = b, a`.
-- `x := v` declares, `x = v` assigns, `var x T = v` declares with a type. A struct literal may leave out fields, except an enum, a function, a channel, or a struct with one. `{"a": 1, "b": 2}` is a map. Begin with `xs := []` and `m := {}`: the first use shows the type (`append(xs, v)`, `m[k] = v`, `m[k] or 0`); `len` and `has` may come before. Where none does: `make([]T, 0)`, `make(map[str]int)`. There is no `+` on lists and no step in `for`.
-- Structs, lists and maps are references: nothing is copied by assigning or passing them. `xs[..]` copies a list. Memory is freed automatically, cycles of references too.
-- `if c { } else { }`, `while c { }`, `for i in 0..n { }` (n not included), `for x in xs { }`, `for i, x in xs { }`, `for k, v in m { }`, `break`, `continue`. `if` and `match` are statements, not values.
-- Strings are immutable UTF-8 and may span lines. `s[i]` is a byte: `s[i] == 'a'`, `'\n'`, `'\\'`. `s[a..b]`, `s[a..]`, `s[..b]` take a part (b not included). `"${expr}"` inserts any value (`"\${"` is the plain characters), and `+` joins text with anything.
-- `==` compares any two values of the same type by content. `/` on int rounds toward zero. An int goes where a float is expected; back with `int(x)`, `floor(x)`, `ceil(x)`, `round(x)`.
-- A missing key in `m[k]` (none where a `?T` is expected), an index or slice out of range (`xs[-1]` too), division by zero, int overflow and a failed `assert` stop the program (exit code 2) with the line.
-- Functions are values: `x => x * 2`, `(a, b) => a < b`, `x => { ... }`, `fn(x int) int { ... }`; the type is `fn(int) int`. A literal copies the outer variables it uses; to change shared state, use a struct or a list.
-- Enums carry values: `enum Shape { Dot, Circle(float), Rect(float, float) }`, made with `Circle(2.0)`. `match s { Circle(w) | Rect(w, _) { } else { } }`; also on int, byte and str: `match w { "a" | "b" { } else { } }`.
-- Generics: `fn first[T](xs []T) ?T`, `struct Pair[A, B] { a A  b B }`. Types are inferred; write them where nothing tells them: `Stack[int]{}`. Names may share a type: `fn f(a, b int)`, `struct P { x, y int }`.
-
-## Errors and optionals
-
-A function whose return type starts with `!` (`!int`, or `!` alone) can `fail "message"`. A call to it is always handled:
-
-```
-v := f()?                    // pass the error up, in a function with `!` or a test
-v := f() or 0                // a default; also `or break`, `or continue`, `or return x`, `or fail "message"`
-v := f() catch e { return }  // e is the message; the block leaves (return, fail, continue, exit) or ends with a value
-```
-
-`error_of(f(x))` is the message, or `none` when f succeeds: `assert error_of(f("x")) == "bad x"`. An error that leaves `main() !` prints `error: message` to standard error with exit code 1. `?T` is a `T` or `none`: `if v := maybe { }`, `while v := maybe { }`, `maybe or default`, `maybe == none`. A plain value goes where a `?T` is expected.
+- Structs, lists and maps are references: `b := a` is the same one, also for structs. `xs[a..b]` is a copy.
+- `m[k]` without the key stops the program, as an index out of range, a division by zero, an int overflow and a failed `assert` do (exit code 2). Write `m[k] or 0`, `if v := m[k] { }`, `has(m, k)`.
+- `s[i]` and `'a'` are bytes, and text takes a byte as its number: `t += chr(s[i])`. For long texts `push(buf, s)` on a `[]byte`, then `str(buf)`. `"${x}"` takes any value: floats as `1.0`, an optional text with quotes.
+- Maps keep the order of insertion. `==` compares lists and structs by content.
+- There are no globals but `const`, and one result per function: return a struct. `if` and `match` give no value.
+- Types: `int float byte bool str []T map[K]V ?T chan T fn(int) str`; generic `fn first[T](xs []T) ?T`, `struct Pair[A, B] { a A  b B }`.
 
 ## Core functions
 
 ```
-print(a, b)  println(a, b)  eprintln(a, b)    any values, a space between
-read_all() str    all of standard input       read_line() ?str
-lines(s) []str    of a text, without endings  args() []str    without the program name
-env(name) ?str    exit(code)
-
-len(x)  str(x)  int(x)  float(x)  byte(x)
-parse_int(s) !int    digits, perhaps after a -     parse_float(s) !float     fmt(x, decimals) str
-is_digits(s)    one or more digits, nothing else   is_digit(c) is_letter(c) is_space(c)    of a byte
-min(a, b) max(a, b) abs(a)    min_of(xs) max_of(xs) sum(xs)    sqrt(x)    random(n) int    random_float()
-
-append(xs, v)  append(xs, ys...)  remove(xs, i)  reverse(xs)  swap(xs, i, j)  sort_ints(xs)  sort_strs(xs)     change xs, return nothing
-sort_by(xs, x => x.age)   sort_by(xs, x => [-x.age, x.id])   sort(xs, (a, b) => a.age < b.age)     the same, stable
-[]  [1, 2]  make([]T, n, value)  contains(xs, v)  bisect(sorted, v)  pop(xs) T    removes the last and gives it
-map(xs, f)  filter(xs, f)  fold(xs, init, (acc, x) => acc + x)  any(xs, f)  all(xs, f)
-
-{}  {"a": 1}  m[k] = v  m[k] or default  if v := m[k] { }  has(m, k)  delete(m, k)  keys(m)     in order of insertion
-
-split(s, sep)    keeps empty pieces     join(xs, sep)    any elements     trim(s) trim_start trim_end  lower(s) upper(s)
-replace(s, old, new)  repeat(s, n)  pad_left(s, width)  pad_right(s, width)
-contains(s, sub)  starts_with(s, p)  ends_with(s, p)  find(s, sub) int    -1 if absent     find_from(s, sub, start)  find_last(s, sub)
-chr(b) str  bytes(s) []byte    push(buf, s) adds text to a []byte, str(buf) at the end: for long texts, where s += t is slow
-time_ms()  unix_time()  sleep(ms)
-embed("file.txt") str    read when the program is compiled
-run(["git", "log", x]) !RunResult    a program, no shell; r.code r.out r.err     run("a | b")    a line for the shell
+print println eprintln (any values, a space between)   read_line() ?str   env(name) ?str   exit(code)
+parse_int(s) !int   parse_float(s) !float   fmt(x, decimals) str   int float byte str round floor ceil   random(n)
+is_digits(s)   is_digit is_letter is_space (c byte)   min max abs sqrt   sum min_of max_of (xs)
+append(xs, v)  append(xs, ys...)  remove(xs, i)  pop(xs)  reverse(xs)  swap(xs, i, j)  sort_ints(xs)  sort_strs(xs)
+sort_by(xs, x => x.key)  sort(xs, (a, b) => a < b)   map(xs, f) filter any all  fold(xs, init, (acc, x) => ...)
+make([]T, n, value)  make(map[K]V)  contains(xs, v)  bisect(sorted, v)   keys(m)  delete(m, k)
+split(s, sep) join(xs, sep) trim lower upper  replace(s, old, new) repeat(s, n) pad_left(s, width) pad_right
+contains starts_with ends_with (s, part)  find(s, part) int, -1 if absent  find_from(s, part, start) find_last   bytes(s) []byte
+time_ms() unix_time() sleep(ms)   run(["git", "log"]) !RunResult   (.code .out .err)
 ```
+
+`std/fs`: `read_file(path)? write_file(path, text)? append_file file_exists delete_file(path)? list_dir(path)? make_dir(path)?`
 
 ## Modules
 
-`import "std/fs"`: `read_file(path) !str`, `write_file(path, data) !`, `append_file(path, data) !`, `file_exists(path) bool`, `delete_file(path) !`, `copy_file(from, to) !`, `move_file(from, to) !`, `list_dir(path) ![]str`, `make_dir(path) !` (with those above it; fine when it is there). Whole directories, paths: `lychee spec fs`.
-
-`import "std/json"`: `json_encode(v)` gives compact text of any value. `json_decode[T](text)?` reads text into declared types, also `json_decode[[]Book](text)?`, and checks it: a missing or null field fails unless its type is `?T`, a wrong type fails, also a fraction for an int, and unknown keys are skipped. This is all that known JSON needs; for JSON of unknown shape see `lychee spec json`.
-
-`lychee spec http csv` prints how to use a module, several at a time. There are `http` (servers and clients), `web` (sites with sessions and forms), `oauth`, `ws`, `ui` (pages in the browser without JavaScript), `wire` (functions of another program), `net` (TCP, TLS, UDP), `log` (logs, metrics), `db` (a database in one file), `jobs` (work for later), `postgres`, `mail`, `ai` (language models), `time` (dates, time zones), `csv`, `regex`, `args` (options and commands of a tool), `compress` (gzip), `zip`, `xlsx` (spreadsheets), `encoding`, `hash`, `crypto`, `template`, `url`, `math`, `big` (ints of any size, fractions), `decimal` (money), `linalg`, `solve`, `special`, `stats`, `fourier`, `heap`, `deque`, `bus` (I2C, SPI), `extern` (C libraries; libraries for C and Python), `threads` (threads, channels, `select`, child processes, signals), `proc` (programs in the background, limits, file locks), `packages` (several files, packages). `lychee doc sort_by` says what a library function does.
+`lychee spec http db` tells how to use modules, `lychee doc sort_by` what a function does. There are `json` (also of unknown shape), `fs`, `time`, `csv`, `args`, `regex`, `http`, `web` (sites with sessions and forms), `ws`, `wire` (functions of another program), `ui` (pages without JavaScript), `net`, `db` (a database in one file), `postgres`, `jobs`, `mail`, `ai`, `oauth`, `log`, `template`, `url`, `encoding`, `hash`, `crypto`, `compress`, `zip`, `xlsx`, `math`, `big`, `decimal` (money), `linalg`, `sparse`, `solve`, `special`, `stats`, `fourier`, `heap`, `deque`, `chip`, `bus`, `extern` (C libraries; libraries for C and Python), `threads` (channels, `select`, signals), `proc`, `packages` (several files).
 
 ## Modules in detail
 
@@ -170,7 +128,7 @@ Packages: `lychee add github.com/user/repo@v1.2.0` pins one in `lychee.mod` and 
 
 ### std/json
 
-For JSON of unknown shape; known shapes are read with `json_decode[T]`.
+`json_encode(v)` gives compact text of any value. `json_decode[Library](text)?`, also `json_decode[[]Book](text)?` or `json_decode[map[str]int](text)?`, reads text into declared types and checks it: a missing or null field fails unless its type is `?T`, a wrong type fails, also a fraction for an int, and unknown keys are skipped. This is all that known JSON needs; do not take it apart by hand. For JSON of unknown shape:
 
 ```
 enum Json { JNull, JBool(bool), JNum(float), JStr(str), JList([]Json), JObj(map[str]Json) }
@@ -251,7 +209,8 @@ memory_total()   memory_free()
 ```
 import "std/fs"
 is_dir(path)  file_size(path)?  file_time(path)?      // file_exists is for files; time in ms since 1970
-if make_dir(path)? { }                                // true when it was not there; of several at once one gets true
+if make_dir(path)? { }                                // with those above it; true when it was not there; of several at once one gets true
+copy_file(from, to)?   move_file(from, to)?   append_file(path, data)?
 copy_dir(from, to)?    delete_tree(path)?             // with all below; links are copied and removed as links
 delete_dir(path)?      d := make_temp_dir()?          // an empty one; a new one, which stays until delete_tree(d)?
 replace_file(path, data)?                             // never half written
@@ -286,7 +245,7 @@ Paths are written with `/` on every system. A name from outside: `path_name(x)`,
 
 Firmware for a microcontroller: `lychee build --target esp32s3 main.lych` (or `esp32c3`) writes `main.bin`; `check`, `test` and `run` take `--target` too. `run` simulates the chip: standard input and output are its serial port, pins and time are there, buses are not (std/bus: tapes). `read_line`, `println`, lists, maps, `sleep` and `time_ms` work as anywhere; there are no threads, files or network.
 
-`import "std/chip"`: `pin_out(pin)`, `pin_in(pin, pull_up)`, `pin_set(pin, on)`, `pin_get(pin) bool`, `rgb_led(pin, r, g, b)` (0 to 255), `time_us() int`, `reg_read(addr) int`, `reg_write(addr, v)`. When `main` ends the chip stops, so a device goes on in `while true { ... }`.
+`import "std/chip"`: `pin_out(pin)`, `pin_in(pin, pull_up)`, `pin_set(pin, on)`, `pin_get(pin) bool`, `rgb_led(pin, r, g, b)` (0 to 255), `time_us() int`, `reg_read(addr) int`, `reg_write(addr, v)`. When `main` ends the chip stops, so a device goes on in `while true { ... }`. The compiler checks pins, buses and memory (E053): name the board with `chip_board("cardputer")`, a pin with two jobs on purpose with `pin_allow(pin)`.
 
 ### std/bus
 

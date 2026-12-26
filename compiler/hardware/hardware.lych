@@ -1,0 +1,248 @@
+// What a program for a chip does with pins, buses and memory, held against what the chip and its board have.
+// docs/EMBEDDED.md, "What the compiler checks".
+
+import "../load"
+import "../lower"
+import "../riscv"
+import "../syntax"
+import "../tree"
+
+struct Report {
+	diags []syntax.Diag
+	// for the terminal: warnings, and one line about the pins, or ""
+	warnings []str
+	pins str
+}
+
+struct Held {
+	cx lower.Cx
+	found Found
+	chip Chip
+	board ?Board
+	out Report
+	// pins that have their error: one is enough
+	told map[int]bool
+}
+
+// Everything that is wrong, for a program from lower.new and a mode with load.CHIP.
+fn look_at(cx lower.Cx, mode int) Report {
+	t := load.of(mode)
+	h := Held{cx: cx, found: look(cx), chip: chip_of(t.name, riscv.setting("LYCHEE_RAM", ram(t.name))), out: Report{}}
+	f := h.found
+	if at := f.board { known(h, at, t.name) }
+	for u in f.uses { pin(h, u) }
+	for c in f.calls { one_call(h, c) }
+	for i, b in f.uses {
+		for a in f.uses[..i] { two_uses(h, a, b) }
+	}
+	never_out(h)
+	for a in f.amounts { much(h, a) }
+	h.out.pins = pins_line(h)
+	return h.out
+}
+
+// The most RAM that a program can have, stack and all; the ESP32-S3 has it for a .ram file.
+fn ram(name str) int {
+	if name == "esp32s3" { return 0x78000 }
+	return riscv.RAM_SIZE
+}
+
+fn wrong(h Held, at Place, msg str, fix str) {
+	d := syntax.Diag{file: h.cx.prog.files[at.file], line: tree.pos_line(at.pos), col: tree.pos_col(at.pos), code: "E053", msg: msg, fix: fix}
+	if !any(h.out.diags, o => o.line == d.line && o.col == d.col && o.file == d.file) { append(h.out.diags, d) }
+}
+
+fn known(h Held, at Place, target str) {
+	name := h.found.board_name
+	if b := board_of(name) {
+		if b.chip != target {
+			wrong(h, at, "the board ${name} has the ${chip_of(b.chip, 0).name}, and this program is for the ${h.chip.name}", "build with `--target ${b.chip}`")
+			return
+		}
+		h.board = b
+		return
+	}
+	wrong(h, at, "no board '${name}' is known", "one of ${join(NAMES, ", ")}, or leave the line out")
+}
+
+// ---- one pin ----
+
+fn pin(h Held, u Use) {
+	n := u.at.n
+	c := h.chip
+	if has(h.told, n) { return }
+	before := len(h.out.diags)
+	pin_alone(h, u, n, c)
+	if len(h.out.diags) > before { h.told[n] = true }
+}
+
+fn pin_alone(h Held, u Use, n int, c Chip) {
+	if n < 0 || n >= c.pins {
+		wrong(h, u.at, "the ${c.name} has no pin ${n}: 0 to ${c.pins - 1}", "use a free pin: ${free(h)}")
+		return
+	}
+	if contains(c.flash, n) {
+		why := "belongs to the flash memory of the ${c.name}"
+		if c.pins == 49 && n < 26 { why = "does not exist on the ${c.name}" }
+		wrong(h, u.at, "pin ${n} ${why}", "use a free pin: ${free(h)}")
+		return
+	}
+	if contains(c.usb, n) && !contains(h.found.allowed, n) {
+		wrong(h, u.at, "pin ${n} is the USB port of the ${c.name}, for println and for writing the next program", "use a free pin: ${free(h)}; on purpose: pin_allow(${n})")
+		return
+	}
+	if b := h.board {
+		for t in b.taken {
+			if t.by == MEMORY && contains(t.pins, n) {
+				wrong(h, u.at, "pin ${n} belongs to ${t.by} of the board", "use a free pin: ${free(h)}")
+				return
+			}
+		}
+		if len(b.out) > 0 && !contains(b.out, n) && !contains(h.found.allowed, n) { wrong(h, u.at, "the board ${h.found.board_name} does not lead out pin ${n}", "use a free pin: ${free(h)}") }
+	}
+}
+
+// Three pins that nothing has.
+fn free(h Held) str {
+	c := h.chip
+	out := []
+	for n in both(span(4, c.pins - 1), span(0, 3)) {
+		if contains(c.flash, n) || contains(c.usb, n) || contains(c.serial, n) || contains(c.reset, n) || any(h.found.uses, u => u.at.n == n) { continue }
+		if b := h.board {
+			if len(b.out) > 0 && !contains(b.out, n) { continue }
+			if any(b.taken, t => contains(t.pins, n)) { continue }
+		}
+		append(out, str(n))
+		if len(out) == 3 { break }
+	}
+	return join(out, ", ")
+}
+
+// ---- two uses of one pin ----
+
+fn is_bus(role str) bool { return starts_with(role, "the ") }
+
+fn one_call(h Held, c []Use) {
+	for i, b in c {
+		for a in c[..i] {
+			if a.at.n == b.at.n { wrong(h, b.at, "pin ${b.at.n} is ${a.role} and also ${b.role}", "use a free pin for one of them: ${free(h)}") }
+		}
+	}
+}
+
+// Whether two uses are in different ways of one `if`, so that only one of them happens.
+fn apart(a Use, b Use) bool {
+	return any(a.ways, x => any(b.ways, y => x.file == y.file && x.pos == y.pos && x.way != y.way))
+}
+
+// What a pin moved by hand is for: a coloured light, an input, an output, or "" for reading, which any pin can.
+fn kind(role str) str {
+	if role == "get" { return "" }
+	if role == "set" { return "out" }
+	return role
+}
+
+fn two_uses(h Held, a Use, b Use) {
+	if a.at.n != b.at.n || a.role == b.role && a.at.name == b.at.name || contains(h.found.allowed, a.at.n) || apart(a, b) { return }
+	if is_bus(a.role) && is_bus(b.role) {
+		if a.role != b.role { both_are(h, a, b) }
+		return
+	}
+	if is_bus(a.role) || is_bus(b.role) {
+		bus := a
+		hand := b
+		if is_bus(b.role) {
+			bus = b
+			hand = a
+		}
+		// Before the bus is opened its wires may be moved by hand, to free a device that hangs. A select pin is
+		// an output like any other, and to look at a wire disturbs nobody.
+		if hand.turn < bus.turn || bus.role == SELECT && kind(hand.role) == "out" || hand.role == "get" { return }
+		both_are(h, bus, hand)
+		return
+	}
+	if a.at.name == "" || b.at.name == "" || a.at.name == b.at.name { return }
+	if kind(a.role) != kind(b.role) && kind(a.role) != "" && kind(b.role) != "" {
+		both_are(h, a, b)
+		return
+	}
+	line := "${place(h, b.at)}: warning: pin ${b.at.n} has two names, ${a.at.name} and ${b.at.name}"
+	if !any(h.out.warnings, w => ends_with(w, "two names, ${a.at.name} and ${b.at.name}") || ends_with(w, "two names, ${b.at.name} and ${a.at.name}")) { append(h.out.warnings, line) }
+}
+
+fn both_are(h Held, a Use, b Use) {
+	n := b.at.n
+	if has(h.told, n) { return }
+	h.told[n] = true
+	wrong(h, b.at, "pin ${n} is ${called(a)} (${near_by(h, a.at, b.at)}) and also ${called(b)}", "move one of them to a free pin: ${free(h)}; on purpose: pin_allow(${n})")
+}
+
+fn called(u Use) str {
+	what := u.role
+	if what == "in" { what = "an input" }
+	if what == "out" || what == "set" { what = "an output" }
+	if what == "light" { what = "a coloured light" }
+	if u.at.name == "" { return what }
+	return "${u.at.name}, ${what}"
+}
+
+fn near_by(h Held, a Place, b Place) str {
+	if a.file == b.file { return "line ${tree.pos_line(a.pos)}" }
+	return place(h, a)
+}
+
+fn place(h Held, a Place) str { return "${h.cx.prog.files[a.file]}:${tree.pos_line(a.pos)}" }
+
+// A pin that is set and is no output anywhere, when every pin that becomes one is known.
+fn never_out(h Held) {
+	if h.found.open { return }
+	for u in h.found.uses {
+		if u.role != "set" || any(h.found.uses, o => o.at.n == u.at.n && (o.role == "out" || o.role == "light" || is_bus(o.role))) { continue }
+		wrong(h, u.at, "pin ${u.at.n} is set and never made an output", "call pin_out(${u.at.n}) first")
+	}
+}
+
+// ---- amounts ----
+
+fn much(h Held, a Amount) {
+	n := a.at.n
+	if a.kind == "i2c" && (n < 1000 || n > 400000) { wrong(h, a.at, "I2C cannot run at ${n} clocks a second here: 1000 to 400000", "write ${min(max(n, 1000), 400000)}") }
+	if a.kind == "spi" && (n < 10000 || n > 80000000) { wrong(h, a.at, "SPI cannot run at ${n} clocks a second here: 10000 to 80000000", "write ${min(max(n, 10000), 80000000)}") }
+	if a.kind == "address" && (n < 0 || n > 127) {
+		fix := "an address is 0 to 127"
+		if n > 127 && n < 256 { fix = "that is the address with the bit for reading and writing behind it: write 0x${hex(n >> 1)}" }
+		wrong(h, a.at, "an I2C address has 7 bits, and ${n} needs more", fix)
+	}
+	room := h.chip.ram - (riscv.setting("LYCHEE_STACK", riscv.STACK) & -16)
+	if a.kind == "bytes" && n > room { wrong(h, a.at, "this list takes ${n} bytes, and the ${h.chip.name} has at most ${room} for everything", "work on a piece at a time, or use []byte where 0 to 255 is enough") }
+}
+
+fn hex(n int) str {
+	digits := "0123456789ABCDEF"
+	return "${digits[(n >> 4) & 15..((n >> 4) & 15) + 1]}${digits[n & 15..(n & 15) + 1]}"
+}
+
+// ---- the line of the build ----
+
+fn pins_line(h Held) str {
+	names := make(map[int][]str)
+	for u in h.found.uses {
+		what := u.role
+		if is_bus(what) { what = replace(replace(what[4..], " pin of", ""), "pin for what ", "") } else if u.at.name != "" { what = u.at.name }
+		if what == "set" || what == "get" { continue }
+		if !has(names, u.at.n) { names[u.at.n] = [] }
+		if !contains(names[u.at.n], what) { append(names[u.at.n], what) }
+	}
+	parts := []
+	numbers := keys(names)
+	sort(numbers, (a, b) => a < b)
+	for n in numbers {
+		text := "${n} ${join(names[n], " and ")}"
+		if contains(h.chip.reset, n) { text = "${text} (read at reset)" }
+		append(parts, text)
+	}
+	if len(parts) == 0 { return "" }
+	more := ""
+	if h.found.chosen { more = "; others are chosen while it runs" }
+	return "pins: ${join(parts, ", ")}${more}"
+}

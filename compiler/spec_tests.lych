@@ -1,0 +1,144 @@
+// What `lychee spec` leaves out, and why that is safe. Each sentence that was taken out of SPEC.md is of one of three
+// kinds: it works as somebody who knows Go expects (a program that runs), an error says it in one line (a program and
+// its fix), or the part of a module says it (the part and the words). What would silently do something else stays in.
+// Run from the repository root: lychee test compiler/spec_tests.lych
+
+import "check"
+import "interp"
+import "load"
+import "lower"
+import "server"
+import "syntax"
+
+enum Why {
+	// a body of main that runs to its end
+	Works(str)
+	// a body of main, or a program with one, and words of the error with its fix
+	Error(str, str)
+	// a section, and words in it
+	Part(str, str)
+}
+
+struct Left { sentence str  why Why }
+
+fn left_out() []Left {
+	return [
+		// Types and declarations
+		Left{sentence: "no null", why: Works("var x ?str = nil\nassert x == none")},
+		Left{sentence: "no exceptions", why: Error("try { println(1) } catch e { println(e) }", "there is no `try`")},
+		Left{sentence: "no globals", why: Error("fn main() { println(n) }\nvar n int = 0", "top level allows")},
+		Left{sentence: "no multiple return values", why: Error("fn f() (int, str) { return 1, \"a\" }\nfn main() { f() }", "return a struct or a list")},
+		Left{sentence: "no a, b = b, a", why: Error("a := 1\nb := 2\na, b = b, a", "exchange two values through a third")},
+		Left{sentence: "x := v declares, x = v assigns, var x T = v", why: Works("x := 1\nx = 2\nvar y int = x\nassert y == 2")},
+		Left{sentence: "a struct literal may not leave out an enum", why: Error("enum E { A, B }\nstruct S { e E  n int }\nfn main() { println(S{n: 1}) }", "needs a value for: e")},
+		Left{sentence: "{\"a\": 1} is a map", why: Works("m := {\"a\": 1}\nassert m[\"a\"] == 1")},
+		Left{sentence: "begin with [], the first use shows the type", why: Error("xs := []\nprintln(len(xs))", "write `make([]T, 0)` with the type of its items")},
+		Left{sentence: "[]int{} and map[str]int{}", why: Works("xs := []int{}\nappend(xs, 1)\nm := map[str]int{}\nm[\"a\"] = 1\nassert len(xs) == len(m)")},
+		Left{sentence: "no + on lists", why: Error("println([1] + [2])", "'+' does not join lists")},
+		Left{sentence: "no step in for", why: Error("for i in 0..10 step 2 { println(i) }", "use `while i < n")},
+		// Statements
+		Left{sentence: "if, while, for i in 0..n, for i, x in xs, for k, v in m, break, continue", why: Works("n := 0\nm := {\"a\": 1}\nfor i in 0..3 { n += i }\nfor i, x in [5, 6] { n += i * x }\nfor k, v in m { n += len(k) + v }\nwhile true { break }\nassert n == 11")},
+		Left{sentence: "range, as in Go", why: Works("n := 0\nfor i, x := range [5, 6] { n += i * x }\nassert n == 6")},
+		Left{sentence: "if is a statement", why: Error("x := if 1 < 2 { \"a\" } else { \"b\" }\nprintln(x)", "`if` is a statement and gives no value")},
+		Left{sentence: "match is a statement", why: Error("x := match 3 { 3 { \"a\" } else { \"b\" } }\nprintln(x)", "`if` and `match` are statements")},
+		Left{sentence: "no c ? a : b", why: Error("x := 1 < 2 ? 1 : 2\nprintln(x)", "there is no `c ? a : b`")},
+		Left{sentence: "match on int and str", why: Works("n := 0\nmatch \"b\" { \"a\" | \"b\" { n = 1 } else { } }\nassert n == 1")},
+		Left{sentence: "match takes no arrows", why: Error("match 1 { 1 => { println(1) } else { } }", "no arrow or colon after the pattern")},
+		Left{sentence: "match covers every variant", why: Error("enum E { A, B }\nfn main() { match A { A { println(1) } } }", "add an arm for each, or a final `else { }` arm")},
+		// Texts and numbers
+		Left{sentence: "strings are immutable", why: Error("s := \"abc\"\ns[0] = 'x'", "E")},
+		Left{sentence: "s[i] == 'a', '\\n', '\\\\'", why: Works("s := \"a\\\\\\n\"\nassert s[0] == 'a' && s[1] == '\\\\' && s[2] == '\\n'")},
+		Left{sentence: "a byte is not compared with a text", why: Error("s := \"a#\"\nprintln(s[1] == \"#\")", "write the byte in single quotes")},
+		Left{sentence: "s[a..b], s[a..], s[..b]", why: Error("println(\"hello\"[1:3])", "write `s[a..b]`")},
+		Left{sentence: "\"\\\${\" is the plain characters", why: Works("assert len(\"\\\${x}\") == 4")},
+		Left{sentence: "/ rounds toward zero, % has the sign of the left", why: Works("assert -7 / 2 == -3 && -7 % 3 == -1 && 1 << 2 + 1 == 5")},
+		Left{sentence: "an int goes where a float is expected, back with int(x)", why: Error("var z int = 1.5\nprintln(z)", "convert with `int(x)`")},
+		Left{sentence: "int(text)", why: Error("println(int(\"12\"))", "use `parse_int(s)?`")},
+		// Functions
+		Left{sentence: "a literal copies the outer variables", why: Error("n := 0\nf := () => { n += 1 }\nf()\nprintln(n)", "keep the value in a struct field or a list")},
+		Left{sentence: "functions are values", why: Works("f := fn(x int) int { return x + 1 }\nxs := [2, 1]\nsort(xs, (a, b) => a < b)\nassert f(1) == 2 && xs[0] == 1")},
+		Left{sentence: "types of generics are inferred", why: Works("assert max(1, 2) == 2 && len(map([1], x => x * 2)) == 1")},
+		// Errors
+		Left{sentence: "a call to a function with ! is always handled", why: Error("x := parse_int(\"1\")\nprintln(x)", "add `?` to pass it up, `or default` for a fallback value, or `catch e { ... }`")},
+		Left{sentence: "or break, or continue, or return x, or fail", why: Works("for x in [\"a\"] {\n\tn := parse_int(x) or continue\n\tprintln(n)\n\tassert false\n}")},
+		Left{sentence: "if v := maybe, while v := maybe, maybe or default", why: Works("var m ?int = 3\nif v := m { assert v == 3 }\nassert (m or 0) == 3")},
+		Left{sentence: "a plain value goes where a ?T is expected", why: Works("var m ?int = 3\nassert m != none")},
+		// The library
+		Left{sentence: "sort_strs changes the list and returns nothing", why: Error("println(sort_strs([\"b\", \"a\"]))", "E")},
+		Left{sentence: "sorted", why: Error("println(sorted([2, 1]))", "use `sort(xs, less)`")},
+		Left{sentence: "append changes the list", why: Works("xs := [1]\nxs = append(xs, 2)\nappend(xs, 3)\nassert len(xs) == 3")},
+		Left{sentence: "split keeps empty pieces", why: Works("assert len(split(\"a  b\", \" \")) == 3")},
+		Left{sentence: "lines gives texts without endings", why: Works("assert lines(\"a\\r\\nb\\n\") == [\"a\", \"b\"]")},
+		Left{sentence: "format strings", why: Error("printf(\"%d\", 3)", "with interpolation")},
+		Left{sentence: "run(\"a | b\"), copy_file, move_file, make_dir with those above it", why: Part("fs", "copy_file(from, to)?")},
+		// Modules
+		Left{sentence: "json_decode checks: null, wrong types, fractions, unknown keys", why: Part("json", "unknown keys are skipped")},
+		Left{sentence: "json_decode of a list", why: Part("json", "json_decode[[]Book](text)?")},
+		Left{sentence: "attempt gives a runtime error as an error", why: Part("threads", "attempt(")},
+	]
+}
+
+fn program(body str) str {
+	if contains(body, "fn main()") { return body + "\n" }
+	return "fn main() ! {\n\t${replace(body, "\n", "\n\t")}\n}\n"
+}
+
+fn errors_of(src str) []str {
+	r := load.load_source("t.lych", src, load.CHECK, "")
+	if len(r.diags) > 0 { return map(r.diags, d => syntax.diag_text(d)) }
+	return map(check.check(r.prog).diags, d => syntax.diag_text(d))
+}
+
+fn runs(src str) !int {
+	r := load.load_source("t.lych", src, load.BUILD + load.LINUX, "")
+	for d in r.diags { fail syntax.diag_text(d) }
+	out := check.check(r.prog)
+	for d in out.diags { fail syntax.diag_text(d) }
+	cx := lower.new(out.prog)
+	return interp.vm_run(cx, lower.program(cx), [], "")
+}
+
+test "what the specification leaves out" {
+	bad := 0
+	for x in left_out() {
+		why := ""
+		match x.why {
+			Works(p) {
+				code := runs(program(p)) catch e {
+					why = e
+					0
+				}
+				if code != 0 { why = "ends with ${code}" }
+			}
+			Error(p, words) {
+				found := join(errors_of(program(p)), "\n")
+				if !contains(found, words) { why = "the error is: ${found}" }
+			}
+			Part(name, words) {
+				if !contains(server.sm_spec([name])?, words) { why = "not in lychee spec ${name}" }
+			}
+		}
+		if why != "" {
+			println("${x.sentence}: ${why}")
+			bad += 1
+		}
+	}
+	assert bad == 0
+}
+
+// The program of the specification is one that compiles, and passes its test.
+test "the example of the specification" {
+	spec := server.sm_spec([])?
+	from := find(spec, "```\nimport")
+	end := find_from(spec, "\n```", from + 4)
+	assert from > 0 && errors_of(spec[from + 4..end + 1]) == make([]str, 0)
+}
+
+// What would silently do something else than expected, and therefore stays in the text.
+test "what surprises" {
+	spec := server.sm_spec([])?
+	assert runs(program("a := [1]\nb := a\nb[0] = 2\nassert a[0] == 2\nc := a[0..1]\nc[0] = 3\nassert a[0] == 2"))? == 0
+	assert runs(program("t := \"a\"\nt += \"xyz\"[1]\nassert t == \"a121\""))? == 0
+	assert runs(program("var o ?str = \"x\"\nassert \"\${o} \${1.0}\" == \"\\\"x\\\" 1.0\""))? == 0
+	for words in ["is a copy", "takes a byte as its number", "an optional text with quotes", "order of insertion"] { assert contains(spec, words) }
+}

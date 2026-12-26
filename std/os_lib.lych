@@ -243,8 +243,14 @@ fn __lib_cleanups(unused int) int {
 // A thread that the library started, in the place of __thread_run. An error in it ends the thread and not the host:
 // it is written to the error output, and the next function of the library that ends reports it.
 fn __lib_thread(t int) {
+	// While it runs, its block is under the key like that of a thread of the host: so a fault is known as one of the
+	// library, and when C calls the host and the host the library, that has the same globals. Not at the end of the
+	// thread, since the block is not __lib_leave's to give back.
+	key := __ld(__lib_state() + 8)
+	__lib_keep(key, __ld(t + 24))
 	__lib_thread_try(t)
 	__lib_shut()
+	__lib_keep(key, 0)
 }
 
 fn __lib_thread_try(t int) {

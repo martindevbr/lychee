@@ -1,0 +1,101 @@
+// `lychee start`: which example it picks for a task, how long its answer is, and that every example compiles.
+// Run from the repository root: lychee test compiler/start_tests.lych
+
+import "std/fs"
+import "check"
+import "load"
+import "server"
+import "syntax"
+
+// Tasks that the search was adjusted with.
+fn known() [][]str {
+	return [
+		["count failed logins per user in a log file", "lines"],
+		["read log lines from standard input and print a report with the average duration per component", "lines"],
+		["calculator with variables and parentheses", "parser"],
+		["evaluate boolean expressions like a and not b", "parser"],
+		["command line todo list that keeps its data in a file", "state"],
+		["keep a list of contacts between runs, add, remove and find", "state"],
+		["read a JSON array of orders and print totals per customer", "json"],
+		["convert JSON from one shape into another", "json"],
+		["HTTP server that keeps items in memory with POST GET PUT DELETE", "api"],
+		["REST service for bookings", "api"],
+		["fetch all pages of a web API and retry on 503", "client"],
+		["download users from an api and print teams", "client"],
+		["monthly report of expenses from a CSV file", "csv"],
+		["sum a column of a table exported from a spreadsheet", "csv"],
+		["minesweeper on a board of characters", "grid"],
+		["game of life", "grid"],
+		["stack based language interpreter", "machine"],
+		["simulate a small cpu with jumps", "machine"],
+		["shortest route between two cities", "graph"],
+		["find duplicate files in a directory tree", "files"],
+		["read an ini file and merge defaults", "config"],
+		["site where people sign up and write posts", "site"],
+		["process many jobs in parallel", "threads"],
+		["live chat in the browser", "chat"],
+	]
+}
+
+// Tasks written down before, and never used to adjust it: they say how well it does with others.
+fn fresh() [][]str {
+	return [
+		["summarize temperatures by station, highest mean first", "lines"],
+		["word frequency of a text", "lines"],
+		["parse and simplify arithmetic formulas", "parser"],
+		["inventory tool with add, sell and list commands saved to disk", "state"],
+		["validate a JSON document of invoices and list the bad ones", "json"],
+		["small web service that shortens links", "api"],
+		["check the status of a list of urls", "client"],
+		["import bank transactions from csv and group them by month", "csv"],
+		["robot walks through a maze", "grid"],
+		["tiny virtual machine with registers and conditional jumps", "machine"],
+		["order tasks by their dependencies", "graph"],
+		["rename all files that match a pattern", "files"],
+		["parse key value settings with sections", "config"],
+		["blog with user accounts and a login form", "site"],
+		["use all processors to hash many inputs", "threads"],
+		["push notifications to every connected client over a websocket", "chat"],
+		["how many working days between two dates", "dates"],
+		["run the test commands of a project and report which fail", "process"],
+		["caesar cipher and run length encoding", "text"],
+		["blink a led when a button is pressed on an esp32", "chip"],
+		["interactive counter page without javascript", "page"],
+	]
+}
+
+fn picked(task str) str {
+	fit := server.start_find(server.start_words(task))
+	if len(fit) == 0 { return "" }
+	return fit[0].name
+}
+
+test "the example for a task" {
+	for t in known() { assert picked(t[0]) == t[1] }
+	right := len(filter(fresh(), t => picked(t[0]) == t[1]))
+	println("${right} of ${len(fresh())} tasks that it was not adjusted with")
+	assert right >= 18
+}
+
+test "the length of an answer" {
+	for p in server.start_patterns() {
+		text := server.start_text([p.name])?
+		// The estimate is on the high side: 590 of the longest are 509 by o200k_base.
+		assert starts_with(text, lines(p.text)[0]) && server.tokens(text) <= 590
+	}
+	assert contains(server.start_text(["expenses", "csv"])?, "csv_parse(text str) ![][]str")
+	assert starts_with(server.start_text(["zzz"])?, "no example has these words")
+}
+
+test "every example is in the list and compiles" {
+	names := list_dir("examples/start")?
+	assert len(names) == len(server.start_patterns())
+	for n in names {
+		mode := load.CHECK
+		if n == "page.lych" { mode += load.WASM }
+		if n == "chip.lych" { mode += load.CHIP }
+		r := load.load_source(n, read_file("examples/start/${n}")?, mode, "")
+		assert len(r.diags) == 0
+		assert map(check.check(r.prog).diags, d => syntax.diag_text(d)) == make([]str, 0)
+	}
+}

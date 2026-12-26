@@ -20,6 +20,7 @@ extern "heads.dll|libheads.so" fn work(n int) int
 extern "heads.dll|libheads.so" fn deep_in_c(n int) int
 extern "heads.dll|libheads.so" fn through(host fn(int, int) int) int
 extern "heads.dll|libheads.so" fn spawned(bad bool) int
+extern "heads.dll|libheads.so" fn thrown(in_c bool) int
 extern "heads.dll|libheads.so" fn heads_error() int
 extern "heads.dll|libheads.so" fn heads_free(p int)
 extern "msvcrt.dll|libc.so.6" fn strlen(p int) int
@@ -100,6 +101,7 @@ fn main() {
 	println(spawned(false), problem())
 	println(spawned(true), problem())
 	println(add(1, 1), problem())
+	for in_c in [false, true, false] { println(thrown(in_c), problem()) }
 	ts := []
 	for k in 0..6 { append(ts, spawn(many, k)) }
 	for t in ts { wait(t) }
