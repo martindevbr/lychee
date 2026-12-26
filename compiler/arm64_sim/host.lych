@@ -447,6 +447,24 @@ fn call(s Sim, t Thread, same map[int]int) int {
 		if r == 0 { return AH_AGAIN }
 		return r
 	}
+	// waitid, whose answer goes to a buffer of our own first
+	if n == 95 {
+		if a[2] != 0 && place(s, a[2], 128, AX_WRITE) < 0 { return -14 }
+		info := make([]byte, 128)
+		opts := a[3]
+		if running(s) > 1 { opts = opts | 1 }
+		r := host_call(247, [a[0], a[1], 0, opts, 0, 0], info, 4)
+		if r != 0 { return r }
+		if mem_get32(info, 16) == 0 && a[3] & 1 == 0 { return AH_AGAIN }
+		if a[2] != 0 { mem_copy(s.mem, a[2] - s.base, info, 0, 128) }
+		return 0
+	}
+	// gettid; set_tid_address with 0
+	if n == 178 { return host_call(39, a, [], 0) + t.id }
+	if n == 96 && a[0] == 0 {
+		t.clear = 0
+		return t.id
+	}
 	if n == 221 { return _exec(s, a) }
 	if n == 261 && a[1] == 2 && a[2] != 0 {
 		// The simulator needs more memory than the program may have: it keeps the limit itself.

@@ -29,8 +29,8 @@ fn deaf_loops(w Walk, calls [][]int) {
 	for name in WAITS {
 		if k := w.cx.index[name] { waits[k] = true }
 	}
-	// When memory runs short it asks for threads that have ended, which is no wait.
-	reach(calls, waits, w.cx.index["__thr_spare"] or -1)
+	// `spawn`, `wait` and memory that runs short lead to it, but no chip has berths (std/prelude_berths.lych).
+	reach(calls, waits, w.cx.index["__berth_wait"] or -1)
 	for i, f in w.cx.prog.funcs {
 		if !w.cx.live[i] || w.cx.prog.trusted[f.file] { continue }
 		tree.walk(w, f.body, (c, s) => {
