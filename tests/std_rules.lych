@@ -18,9 +18,9 @@ os_chip_trap os_lib os_linux os_linux_arm64 os_linux_clib os_linux_files os_linu
 os_linux_run os_wasm os_wasm_files os_wasm_threads os_windows os_windows_files
 os_windows_lib os_windows_net os_windows_proc os_windows_profile os_windows_run postgres postgres_pool prelude prelude_channels prelude_copies
 prelude_cycles prelude_cycles_groups prelude_cycles_objects prelude_cycles_search prelude_decimals prelude_find prelude_format prelude_handover
-prelude_heap prelude_large prelude_lists prelude_maps prelude_parallel prelude_show prelude_sort prelude_system
-prelude_text prelude_threads prelude_trace proc_open profile regex_quick sparse_solve stats_sums tls13 tls13_handshake
-tls13_records tls_client tls_linux tls_trust tls_windows tls_windows_shared ui_wires web_many wire wire_line wire_serve ws
+prelude_heap prelude_large prelude_lists prelude_maps prelude_parallel prelude_show prelude_sort prelude_system prelude_text prelude_threads
+prelude_trace proc_open profile regex_quick serial_windows sparse_solve stats_sums tls13 tls13_handshake tls13_records tls_client tls_linux tls_trust
+tls_windows tls_windows_shared ui_heap ui_short ui_wires web_many wire wire_line wire_serve ws
 ws_held ws_receive ws_send zip_read zip_write"
 
 // Intrinsics that take or give an address, and functions of the library that do.
@@ -106,7 +106,7 @@ test "a block has room for whole words" {
 // that has the name of another and is not on the list would be left out without a word, so each
 // of those is written down here as meant.
 test "a layer's function that has the name of another replaces it, or is meant to stand alone" {
-	apart := ["__thr_block"]
+	apart := ["__thr_block", "__wasm_release", "__wasm_texts"]
 	lists := read_file("compiler/load/target.lych")?
 	names := make(map[str]bool)
 	for f in list_dir("std")? {

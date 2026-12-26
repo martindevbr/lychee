@@ -63,6 +63,22 @@ struct RvMachine {
 	seen int
 	edges int
 	next int
+	// when the chip was started, in ticks, and where; how often anew, and since when that has to be said
+	born int
+	// instructions in a tick of the timer, since the one with this number, which was at this time
+	rate int
+	mark int
+	past int
+	start int
+	starts int
+	news []str
+	// when the watchdog bites, or -1
+	dog int
+	// what is wrong with the bus to the voltage regulators: 1 busy for ever, 2 all ones, 3 a new value at each reading,
+	// 4 nothing is written, 5 not to the second register
+	bus_fault int
+	// the cause for which a deep sleep ended: the chip starts anew before the next instruction
+	woken int
 }
 
 fn rm_new(image []byte, ram int) RvMachine {
@@ -74,7 +90,8 @@ fn rm_new(image []byte, ram int) RvMachine {
 		}
 		append(words, w)
 	}
-	m := RvMachine{x: make([]int, 32), pc: RM_IROM + 8, ram: make([]int, ram / 4, 0xDEADBEEF), flash: words, code: make([]?RdInst, len(words) * 2), csr: {}, devices: {}, low_sp: 1 << 40, noise: 12345, guard: -1, bus: rb_new(), seen: 0x3FFFFF, next: -1}
+	m := RvMachine{x: make([]int, 32), pc: RM_IROM + 8, ram: make([]int, ram / 4, 0xDEADBEEF), flash: words, code: make([]?RdInst, len(words) * 2), csr: {}, low_sp: 1 << 40, noise: 12345, guard: -1, bus: rb_new(), seen: 0x3FFFFF, next: -1, start: RM_IROM + 8, dog: -1, rate: 10, devices: at_start(1, true)}
+	boot_dog(m)
 	return m
 }
 
@@ -116,20 +133,24 @@ fn device_read(m RvMachine, addr int) int {
 	if addr == 0x60023048 { return ticks(m) >> 32 }
 	if addr == 0x6002304C { return ticks(m) & 0xFFFFFFFF }
 	if addr == 0x60004044 { return m.edges }
-	if addr == 0x60023040 { return (m.count / 10 + m.extra) >> 32 }
-	if addr == 0x60023044 { return (m.count / 10 + m.extra) & 0xFFFFFFFF }
+	if addr == 0x6001F068 || addr == 0x6001F06C || addr == 0x60008010 || addr == 0x60008014 { return awake_read(m, addr) }
+	if addr == 0x60023040 { return ticks(m) >> 32 }
+	if addr == 0x60023044 { return ticks(m) & 0xFFFFFFFF }
 	if addr == 0x600260B0 {
 		m.noise = (m.noise * 1103515245 + 12345) & 0x7FFFFFFF
 		return m.noise ^ (m.noise >> 15)
 	}
 	// The pins: what the program drives; a pin that is an input reads high.
 	if addr == 0x6000403C { return pin_levels(m) }
+	if addr == 0x6000E000 {
+		v := m.devices[addr] or 0
+		if m.bus_fault != 1 { m.devices[addr] = v & (1 << 25 ^ 0xFFFFFFFF) }
+		return v
+	}
 	// The SPI controller is always done.
 	if addr == 0x60024000 { return 0 }
 	return m.devices[addr] or 0
 }
-
-fn ticks(m RvMachine) int { return m.count / 10 + m.extra }
 
 fn pin_levels(m RvMachine) int {
 	drives := m.devices[0x60004020] or 0
@@ -141,7 +162,7 @@ fn pin_levels(m RvMachine) int {
 // Levels from outside whose time has come, and the edges that the pins note. True when the processor is to be
 // interrupted, if it allows that.
 fn pins_ask(m RvMachine) bool {
-	while len(m.plan) > 0 && m.plan[0][0] <= ticks(m) {
+	while len(m.plan) > 0 && m.plan[0][0] <= time_now(m) {
 		p := m.plan[0]
 		remove(m.plan, 0)
 		bit := 1 << p[1]
@@ -175,6 +196,18 @@ fn device_write(m RvMachine, addr int, v int) {
 }
 
 fn device_set(m RvMachine, addr int, v int) {
+	if addr == 0x600C0008 { set_rate(m, [5, 10, 10, 10][v & 3]) }
+	if addr == 0x60008018 && v >> 31 == 1 {
+		m.devices[addr] = v & 0x7FFFFFFF
+		sleep_now(m)
+		return
+	}
+	// The timer of the system gets another time.
+	if addr == 0x6002305C { m.born = time_now(m) - ((m.devices[0x6002300C] or 0) << 32 | (m.devices[0x60023010] or 0)) }
+	if addr >= DOG + 0x48 && addr <= DOG + 0x60 {
+		dog_set(m, addr, v)
+		return
+	}
 	if addr == 0x6000404C {
 		m.edges = m.edges & (v ^ 0xFFFFFFFF)
 		return
@@ -189,7 +222,7 @@ fn device_set(m RvMachine, addr int, v int) {
 		if addr == 0x60004008 { m.levels = m.levels | v } else { m.levels = m.levels & (v ^ 0xFFFFFFFF) }
 		if m.watch {
 			for p in 0..22 {
-				if (old ^ m.levels) & (1 << p) != 0 { append(m.pins, "${p}=${(m.levels >> p) & 1} at ${(m.count / 10 + m.extra) / 16000} ms") }
+				if (old ^ m.levels) & (1 << p) != 0 { append(m.pins, "${p}=${(m.levels >> p) & 1} at ${time_now(m) / 16000} ms") }
 			}
 		}
 		return
@@ -239,6 +272,14 @@ fn rm_exception(m RvMachine, cause int, addr int) {
 // of the same table.
 fn interrupted(m RvMachine) {
 	m.next = m.count + 50
+	if m.dog >= 0 && time_now(m) >= m.dog {
+		start_anew(m, 7, "the watchdog")
+		return
+	}
+	if m.woken != 0 {
+		start_anew(m, 5, woken_by(m))
+		return
+	}
 	if !pins_ask(m) { return }
 	state := m.csr[0x300] or 0
 	if state & 8 == 0 || (m.devices[0x600C2040] or 0) != 1 || (m.devices[0x600C2104] or 0) & 2 == 0 { return }

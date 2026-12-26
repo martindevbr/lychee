@@ -39,6 +39,23 @@ r = http_post(url, "application/json", json_encode(NewIssue{title: "Crash", labe
 
 Reading skips keys the struct does not have and fails on a missing field whose type is not optional, on a value of the wrong kind, on an int outside 64 bits and on text after the value. The message names the field path: `field "items[2].price": expected float, found string`, `field "user.login": missing`, `json: expected ',' or '}' at position 41`. Generic types work (`json_decode[Page[User]](t)`), and so do recursive ones. Types that JSON cannot hold (functions, channels) are a compile error that names the field.
 
+**JSON without declared types.** `Dyn` holds any JSON value. A field, an item and a key are read as in a struct, a list and a map, and the value is checked where it is used:
+
+```
+d := json_decode[Dyn](r.body)?
+println(d.user.name, len(d.items))
+for item in d.items { total += int(item.price) }
+d.seen = true                            // sets a field
+title := d.title or "none"               // for a field that is missing or null; also `if t := d.title { }`, `d.title == none`
+```
+
+- Where the type is known (an argument, an operand, a declared variable, `if`), the value becomes that type; elsewhere `str(x)`, `int(x)`, `float(x)` say it. One of another kind stops the program with the name of the field, and so does a field that is not there, except before `or`, in `if v := ...`, beside `== none` and as the source of a longer path, so `d.a.b or 0` is enough.
+- A list or map literal with values of several types is a `Dyn`: `{"id": 5, "tags": ["a"]}`. With values of one type it is a map, unless a `Dyn` is expected there.
+- Numbers keep the digits they came with, so large ints are exact. `json_encode` writes fields in their order; one that got a missing field is left out.
+- Comparing two `Dyn` compares their JSON text. `[]Dyn` and `map[str]Dyn` work in `map`, `filter`, `sort_by(rows, r => int(r.id))` and the like.
+
+A struct finds a wrong name when the program is compiled, `Dyn` only when that line runs: use structs for what a program keeps, `Dyn` for large answers of which it shows a part.
+
 `form_decode` reads `name=value&...` text (`req.body` of a form, or `req.query`) into a struct: values are URL-decoded, numbers and bools are read from the text (`on`, `1`, `yes` and `true` are true), and fields left out are zero, so an unchecked checkbox is false.
 
 **Type arguments in calls.** Any generic function may be called with its type arguments written: `json_decode[User](t)`, `empty[int]()`. They must all be given. A call whose result type is not fixed by its arguments takes it from where its value goes: a declared variable, a `return`, an argument of a known type, `append`, an assignment.
@@ -1042,7 +1059,7 @@ Building long text: collect into `buf := make([]byte, 0)` with `push`, finish wi
 
 ```
 read_file(path str) !str      write_file(path str, data str) !
-file_exists(path str) bool    delete_file(path str) !
+file_exists(path str) bool    also true for one that cannot be read    delete_file(path str) !
 is_dir(path str) bool         false for a link to a directory     delete_dir(path str) !   an empty one
 make_dir(path str) !bool      with those above it; true when it made this one, false when it was there, also as a link
 copy_file(from str, to str) !      over one that is there, with the permissions of the old one when it is new
@@ -1057,6 +1074,9 @@ current_dir() !str            where the program was started; path_join(current_d
 chmod(path str, mode int) !   permission bits, 493 is rwxr-xr-x; on Windows only the owner's write bit (128) counts
 file_size(path str) !int      in bytes     file_time(path str) !int    of the last change, in ms since 1970
 replace_file(path str, data str) !     readers find the old contents or the new, never a part
+create_file(path str, data str) !bool  makes a file for this user alone, whole or not at all; false when something was there, which stays: for
+                              keys and all that must be made once, also with several programs at once
+path_kind(path str) str       "file", "dir", "link", "other" (a pipe, a device), "" for nothing       file_mode(path str) !int    as in chmod
 lock_file(path str, ms int) !int      for this program alone; fails when another has it for longer than ms     unlock_file(lock int)
 last_error() str              why the call that just failed did, in the system's words: "Permission denied (os error 13)"
 print_err(text str)           to standard error, as it is, without a line break

@@ -1,6 +1,6 @@
 # TODO
 
-What Lychee still lacks to reach its goals, checked against the code on 22 December 2026 (0.44.0). The goals are five: an AI agent can build a whole website or system in Lychee, the programs are as fast as the fastest languages, a model spends fewer tokens in Lychee than in any other language, the same language runs everywhere, from microcontrollers to browsers and servers, and it is the safest language to write software in, with no loss of speed.
+What Lychee still lacks to reach its goals, checked against the code on 22 December 2026 (0.45.0). The goals are five: an AI agent can build a whole website or system in Lychee, the programs are as fast as the fastest languages, a model spends fewer tokens in Lychee than in any other language, the same language runs everywhere, from microcontrollers to browsers and servers, and it is the safest language to write software in, with no loss of speed.
 
 Which libraries come next and why: [docs/LIBRARIES.md](docs/LIBRARIES.md). Who does what, in which order: [docs/todo/PLAN.md](docs/todo/PLAN.md).
 
@@ -103,8 +103,6 @@ Each part is a file of `docs/todo/`; open only the one you need.
 
 ### [13. Low level and interop](docs/todo/13-low-level-and-interop.md)
 
-- 13.1 Calling C libraries on Linux (P2, L)
-- 13.2 Producing libraries (P3, M)
 - 13.3 Raw memory for systems code (P3, M)
 
 ### [14. Data and other services](docs/todo/14-data-and-other-services.md)
@@ -128,7 +126,6 @@ Each part is a file of `docs/todo/`; open only the one you need.
 - 18.2 Larger matrices (P3, S)
 - 18.3 Equations: what is left (P3, S)
 - 18.4 Exact derivatives (P3, M)
-- 18.8 Parallel loops (P3, M)
 - 18.9 The same last digits of std/linalg everywhere (P3, S)
 
 ### [19. Security](docs/todo/19-security.md)

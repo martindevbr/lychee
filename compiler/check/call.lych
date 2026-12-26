@@ -139,6 +139,10 @@ fn call(c Ck, name str, args []tree.TE, pos int, fok bool) tree.TE {
 	first := -1
 	if n > 0 { first = args[0].ty }
 	known := has(c.sigs, name)
+	if is_dyn(c, first) && !known {
+		if e := dyn_call(c, name, args, pos) { return e }
+		first = args[0].ty
+	}
 	if first == tree.TY_EMPTY {
 		if e := open_has(c, name, args, pos) { return e }
 	}

@@ -68,7 +68,7 @@ fn assign(c Ck, target U, value U, pos int) tree.TS {
 	}
 	// A function literal or a variant of a generic enum takes its type from the target,
 	// which is then checked first.
-	late := by_place(c, value)
+	late := by_place(c, value) || dyn_literal(c, target, value)
 	e := te_bad()
 	if !late { e = ck_expr(c, value) }
 	if e.ty == tree.TY_ERR { grows(c, target, value) }
@@ -107,6 +107,18 @@ fn assign(c Ck, target U, value U, pos int) tree.TS {
 		}
 		UField(o, n) {
 			t = ck_expr(c, target)
+			match t.k {
+				TeCall(f, args) {
+					if f == "__dyn_get" {
+						if late {
+							c.expect = args[0].ty
+							e = ck_expr(c, value)
+						}
+						return dyn_set(c, args[0], args[1], e, pos)
+					}
+				}
+				else { }
+			}
 			if late {
 				c.expect = t.ty
 				e = ck_expr(c, value)
@@ -125,6 +137,13 @@ fn assign(c Ck, target U, value U, pos int) tree.TS {
 			idx := ck_expr(c, ui)
 			if obj.ty == tree.TY_EMPTY && !settle_pair(c, obj, idx, e) { open_fails(c, obj) }
 			ot := obj.ty
+			if is_dyn(c, ot) {
+				if late {
+					c.expect = ot
+					e = ck_expr(c, value)
+				}
+				return dyn_set(c, obj, idx, e, pos)
+			}
 			if late {
 				c.expect = -1
 				if tree.tt_is_map(tt, ot) {

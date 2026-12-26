@@ -530,6 +530,9 @@ fn __os_cond_wait(cv int, lock int) {
 }
 
 // The same, for ms at most.
+// A wait without time: only the chips have something to do then (std/os_chip.lych).
+fn __os_turn() { }
+
 fn __os_cond_wait_ms(cv int, lock int, ms int) {
 	__cv_sleep(cv, lock, min(ms, 0x7FFFFFFF), 0)
 }

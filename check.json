@@ -29,6 +29,7 @@
    "compiler",
    "std",
    "templates",
+   "docs/ANDROID.md",
    "docs/REFERENCE.md",
    "docs/DEV.md",
    "docs/EDITING.md",
@@ -67,7 +68,7 @@
  ],
  "copies": {
   "tests/tools/interpreter.sh": "f285d86a93d3623426b4cce66aa47e63c2e3aed92d5b7d4a518d71abaeda5e09",
-  ".github/workflows/ci.yml": "eac877ed886e219d1fed2e98a46375858a17fb3255314b5ff093306f15cb2b7a"
+  ".github/workflows/ci.yml": "e120a4594c8246f0c6e051f5679131065fd41aae3f9bde5a100921eb48eae77b"
  },
  "blocked": [
   "os error 225",
@@ -130,6 +131,7 @@
    "docs/EDITING.md",
    "VERSION",
    "SPEC.md",
+   "docs/ANDROID.md",
    "docs/REFERENCE.md"
   ],
   "sources": [
@@ -139,6 +141,7 @@
    "templates/*",
    "VERSION",
    "SPEC.md",
+   "docs/ANDROID.md",
    "docs/REFERENCE.md",
    "LICENSE"
   ]
@@ -464,6 +467,7 @@
   {"name": "interp-plain:{name}", "mem": 450, "list": ["sh", "-c", "sed -n 's/^for t in \\(.*\\); do$/\\1/p' tests/tools/interpreter.sh | tr ' ' '\\n'"], "on": ["linux"], "env": ["LYCHEE_INTERP=1"], "secs": 900, "must": ["passed, 0 failed"], "never": ["leaked"], "touch": ["tests/{file}.lych^", "compiler/interp/*"], "cmd": ["{lychee}", "test", "tests/{file}.lych"]},
   {"name": "interp:{name}", "mem": 1450, "each": ["tests/*.lych", "compiler/ir_tests.lych", "compiler/lsp_tests.lych", "compiler/interp_tests.lych"], "on": ["linux"], "env": ["LYCHEE_INTERP=check"], "secs": 1800, "must": ["passed, 0 failed"], "touch": ["{file}^", "compiler/interp/*"], "cmd": ["{lychee}", "test", "{file}"]},
   {"name": "memory_check", "mem": 250, "on": ["linux"], "touch": ["tests/tools/memory_c*", "compiler/interp/*", "std/prelude*"], "cmd": ["{seed}", "run", "tests/tools/memory_check.lych", "{lychee}"]},
+  {"name": "false_board", "mem": 250, "on": ["linux"], "secs": 120, "touch": ["tests/tools/false_board.lych", "compiler/flash/*", "compiler/commands/flash.lych", "compiler/commands/monitor.lych", "std/serial*"], "cmd": ["{lychee}", "run", "tests/tools/false_board.lych", "{lychee}"]},
   {"name": "fuzz_parsers:{name}", "mem": 400, "list": ["{seed}", "run", "tests/tools/fuzz_parsers.lych", "--list"], "on": ["linux"], "touch": ["tests/tools/fuzz_parsers.lych", "std/{file}*", "tests/fuzz/*"], "cmd": ["{seed}", "run", "tests/tools/fuzz_parsers.lych", "--seed", "12", "--cases", "80", "--only", "{file}", "{lychee}"]},
   {"name": "tls_rules-check", "mem": 250, "on": ["linux"], "touch": ["tests/tools/tls_rules.py", "std/tls*", "std/x509*", "std/crypto*"], "cmd": ["{python}", "tests/tools/tls_rules.py", "--check", "{lychee}"]},
   {"name": "fuzz_tls", "mem": 200, "on": ["linux"], "touch": ["tests/tools/fuzz_tls.py", "std/tls*", "std/x509*", "std/crypto*"], "cmd": ["{python}", "tests/tools/fuzz_tls.py", "--seed", "12", "--cases", "60", "{lychee}"]},

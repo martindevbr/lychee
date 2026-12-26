@@ -130,7 +130,19 @@ Packages: `lychee add github.com/user/repo@v1.2.0` pins one in `lychee.mod` and 
 
 ### std/json
 
-`json_encode(v)` gives compact text of any value. `json_decode[Library](text)?`, also `json_decode[[]Book](text)?` or `json_decode[map[str]int](text)?`, reads text into declared types and checks it: a missing or null field fails unless its type is `?T`, a wrong type fails, also a fraction for an int, and unknown keys are skipped. This is all that known JSON needs; do not take it apart by hand. For JSON of unknown shape:
+`json_encode(v)` gives compact text of any value. `json_decode[Library](text)?`, also `json_decode[[]Book](text)?` or `json_decode[map[str]int](text)?`, reads text into declared types and checks it: a missing or null field fails unless its type is `?T`, a wrong type fails, also a fraction for an int, and unknown keys are skipped. This is all that known JSON needs; do not take it apart by hand.
+
+`Dyn` is JSON without declared types, checked where a value is used:
+
+```
+d := json_decode[Dyn](text)?             // also reply_as[Dyn](r)? of std/ui, json_decode[[]Dyn](text)?
+for r in d.rows { println(r.name, r["some key"]) }
+greet(d.name)   d.age + 1   if d.on { }  // read as what the place needs; int(d.x), str(d.x), float(d.x) say it
+d.size or 10    if v := d.note { }       // a field that may be missing or null; else a missing one stops the program
+send({"id": 5, "tags": ["a"], "deep": {"on": true}})     // fn send(body Dyn); json_encode(d) gives the text
+```
+
+As an enum, to walk through any JSON:
 
 ```
 enum Json { JNull, JBool(bool), JNum(float), JStr(str), JList([]Json), JObj(map[str]Json) }
@@ -247,7 +259,9 @@ Paths are written with `/` on every system. A name from outside: `path_name(x)`,
 
 Firmware for a microcontroller: `lychee build --target esp32s3 main.lych` (or `esp32c3`) writes `main.bin`; `check`, `test` and `run` take `--target` too. `run` simulates the chip: standard input and output are its serial port, pins and time are there, buses are not (std/bus: tapes). `read_line`, `println`, lists, maps, `sleep` and `time_ms` work as anywhere; there are no threads, files or network.
 
-`import "std/chip"`: `pin_out(pin)`, `pin_in(pin, pull_up)`, `pin_set(pin, on)`, `pin_get(pin) bool`, `rgb_led(pin, r, g, b)` (0 to 255), `time_us() int`, `reg_read(addr) int`, `reg_write(addr, v)`. Handlers: `on_pin(pin, "falling", () => { ... })` (or `"rising"`, `"change"`), `on_button(pin, f)`, `n := every(ms, f)`, `after(ms, f)`, `stop_timer(n)`, `off_pin(pin)`; they run only while the program waits, in `sleep`, `read_line`, `recv` or `wait_events()` (for ever), never at the same time as other code. When `main` ends the chip stops, so a device goes on in `while true { ... }` or `wait_events()`. The compiler checks pins, buses and memory (E053): name the board with `chip_board("cardputer")`, a pin with two jobs on purpose with `pin_allow(pin)`.
+`import "std/chip"`: `pin_out(pin)`, `pin_in(pin, pull_up)`, `pin_set(pin, on)`, `pin_get(pin) bool`, `rgb_led(pin, r, g, b)` (0 to 255), `time_us() int`, `reg_read(addr) int`, `reg_write(addr, v)`. Handlers: `on_pin(pin, "falling", () => { ... })` (or `"rising"`, `"change"`), `on_button(pin, f)`, `n := every(ms, f)`, `after(ms, f)`, `stop_timer(n)`, `off_pin(pin)`; they run only while the program waits, in `sleep`, `read_line`, `recv` or `wait_events()` (for ever), never at the same time as other code. `watchdog(3000)` starts the program anew when `watchdog_feed()` does not come in time. `deep_sleep(ms)` and `deep_sleep_pin(pin, high, ms)` do not return: the program starts anew with empty memory, and `woke_by()` says `"timer"`, `"pin"`, `"watchdog"` or `"power"`; `light_sleep(ms)` goes on after it. `chip_mhz(80)` saves current (160; ESP32-S3 also 240). When `main` ends the chip stops, so a device goes on in `while true { ... }` or `wait_events()`. The compiler checks pins, buses and memory (E053): name the board with `chip_board("cardputer")`, a pin with two jobs on purpose with `pin_allow(pin)`.
+
+`lychee flash main.lych` writes a program into the chip on a serial port and starts it; `--monitor` then shows what it prints (alone: `lychee monitor`) until it ends or for `--for 10` seconds.
 
 ### std/bus
 
@@ -495,6 +509,10 @@ l := net_listen(port)?  net_accept(l)?
 u := udp_open(0)?  udp_send(u, host, port, s)?  udp_recv(u, ms)?.data
 put_u32(buf, v)  get_u32(s, at)
 ```
+
+### std/serial
+
+`import "std/serial"`: `serial_ports()` (`.name .usb .text .number`), `p := serial_open("COM3", 115200)?` (or `"/dev/ttyUSB0"`, or a USB id `"10c4:ea60"`), then as std/net: `serial_write(p, data)?`, `serial_read_line(p)?`, `serial_read(p, n)?`, `serial_read_some(p)?`, `serial_wait(p, ms)? bool`, `serial_timeout(p, ms)?` (30000 at first), `serial_close(p)`. Also `serial_lines(p, dtr, rts)?`, `serial_speed(p, n)?`, `serial_clear(p)?`.
 
 ### std/math
 

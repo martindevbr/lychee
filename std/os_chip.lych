@@ -168,6 +168,7 @@ fn __os_moment() int {
 fn __os_sleep(ms int) {
 	end := __timer_ticks() + ms * 16000
 	if __has_events() {
+		__event_turn()
 		while __timer_ticks() < end { __event_turn() }
 		return
 	}
@@ -291,6 +292,11 @@ fn __os_cond_wait(cv int, lock int) {
 	}
 	__serial_text("trap: every thread is waiting for another one (deadlock)\n")
 	__stop_chip(2)
+}
+
+// A recv or select whose time is over at once: a loop of them runs handlers too.
+fn __os_turn() {
+	if __has_events() { __event_turn() }
 }
 
 fn __os_cond_wait_ms(cv int, lock int, ms int) {

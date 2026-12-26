@@ -1,37 +1,30 @@
 // What a thread that only waits takes of the memory of the machine, and that it still has all of its stack and heap.
-import "std/fs"
 import "std/proc"
 
-const WAITING = "import \"std/proc\"
 fn idle(c chan int) { recv(c) or 0 }
-fn main() ! {
-	if len(args()) == 1 {
-		c := make(chan int)
-		for i in 0..parse_int(args()[0])? { spawn(idle, c) }
-		sleep(20000)
-	}
-	used := []
-	for n in [0, 40] {
-		p := proc_start([exe_path(), str(n)], RunOptions{})?
-		sleep(600)
-		append(used, proc_use(p).memory / 1024)
-		proc_stop(p, 0)
-	}
-	println((used[1] - used[0]) / 40)
+
+// The memory of this program in KB when it starts anew and `n` of its threads wait.
+fn waiting(n int) !int {
+	p := proc_start([exe_path()], RunOptions{env: {"THREADS_THAT_WAIT": str(n)}})?
+	sleep(900)
+	used := proc_use(p).memory / 1024
+	proc_stop(p, 0)
+	return used
 }
-"
 
 test "a thread that waits takes less than 40 KB" {
-	dir := make_temp_dir()?
-	write_file("${dir}/w.lych", WAITING)?
-	made := "${dir}/w.exe"
-	name := "target/release/lychee"
-	if os_name() == "windows" { name = "target/release/lychee.exe" }
-	built := run([name, "build", "${dir}/w.lych", "-o", made])?
-	assert built.err == "" && built.code == 0
-	each := parse_int(trim(run([made])?.out))?
-	assert each > 0 && each < 40
-	delete_tree(dir)?
+	if n := env("THREADS_THAT_WAIT") {
+		// Started by the lines below.
+		c := make(chan int)
+		for i in 0..parse_int(n)? { spawn(idle, c) }
+		sleep(20000)
+		return
+	}
+	// Under the interpreter a program has no file of its own, and other memory.
+	if (env("LYCHEE_INTERP") or "") != "" { return }
+	alone := waiting(0)?
+	many := waiting(40)?
+	assert many > alone && (many - alone) / 40 < 40
 }
 
 struct Leaf {

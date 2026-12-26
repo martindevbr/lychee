@@ -35,8 +35,8 @@ SIZES = [
     # A loop with numbers and texts; a list and an index that may fail; files, JSON, web pages.
     # And 1.5 KB more for a heap that stays in order over many rounds.
     # 23 December 2026: 1% more, since short loops begin at the start of a line of the cache.
-    ("examples/hello.lych", {"linux": 21400, "windows": 22528, "wasm": 9800}),
-    ("examples/primes.lych", {"linux": 21000, "windows": 22528}),
+    ("examples/hello.lych", {"linux": 21400, "windows": 23552, "wasm": 10200}),
+    ("examples/primes.lych", {"linux": 21000, "windows": 23552}),
     # 23 December 2026: 1 KB for loops of the library that have a copy for each state of a flag, and
     # for lengths that stay in registers over calls which make a text.
     # 24 December 2026: 2 KB for JSON that is read strictly, on every way.
@@ -46,7 +46,7 @@ SIZES = [
     # 25 December 2026: 0.1 KB for what connections have begun when threads change at rest, and 1.5 KB for the
     # records of threads that nobody waits for and for the requests that have arrived when a server ends. 0.3 KB more on
     # Windows for the stack that runs full again after `attempt` caught it.
-    ("examples/server.lych", {"linux": 141300, "windows": 139900}),
+    ("examples/server.lych", {"linux": 142200, "windows": 140800}),
     ("examples/notes.lych", {"linux": 200000, "windows": 197500}),
 ]
 

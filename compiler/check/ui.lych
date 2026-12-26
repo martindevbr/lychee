@@ -1,4 +1,4 @@
-// Calls of std/ui that the checker takes apart: html("..."), and the second value of when().
+// Calls of std/ui that the checker takes apart: html("..."), and when().
 
 import "../syntax"
 import "../tree"
@@ -8,15 +8,30 @@ fn _of_ui(c Ck, name str) bool {
 	return has(c.sigs, "__ui_html") && has(c.m.std_names, name) && var_type(c, name) < 0 && resolve(c, name) == name
 }
 
-// `when(c, x)` as `when(c, () => x)`: x is worked out only when it is needed.
-fn when_args(c Ck, name str, us []U) []U {
-	if name != "when" || len(us) != 2 || trusted(c) || !_of_ui(c, name) { return us }
+// `when(c, x)` as what it means, `c ? x : none`, so that x is worked out only when it is needed and nothing is
+// called. None when the call is of another function, or gives one: `when(c, () => x)`.
+fn ui_when(c Ck, name str, us []U, pos int, expect int) ?tree.TE {
+	if name != "when" || len(us) != 2 || trusted(c) || !_of_ui(c, name) { return none }
 	match us[1].k {
-		ULambda(_, _, _, _, _, _, _) { return us }
+		ULambda(_, _, _, _, _, _, _) { return none }
 		else { }
 	}
-	x := us[1]
-	return [us[0], U{k: ULambda([], [], false, syntax.TyName(""), false, true, [US{k: UsExpr(x), pos: x.pos}]), pos: x.pos}]
+	tt := c.tt
+	cond := ck_expr(c, us[0])
+	ck_want(c, cond, tree.TY_BOOL, "condition of when")
+	if by_place(c, us[1]) && expect >= 0 && tree.tt_is_opt(tt, expect) { c.expect = tt.a[expect] }
+	x := ck_expr(c, us[1])
+	t := x.ty
+	if cond.ty == tree.TY_ERR || t == tree.TY_ERR { return ck_bad(pos) }
+	if t == tree.TY_VOID || t == tree.TY_NONE || t == tree.TY_EMPTY {
+		error(c, us[1].pos, "E012", "the second value of when() has no type of its own", "give a value: `when(open, \"less\")`; to do something use `if`")
+		return ck_bad(pos)
+	}
+	if !tree.tt_is_opt(tt, t) {
+		t = tree.tt_opt(tt, t)
+		if box_of(x.ty) != "" { x = boxed(c, x, t) }
+	}
+	return te_at(tree.TeBinary("?", cond, x), t, pos)
 }
 
 // html("..."): none when the call is of another function.
@@ -113,6 +128,7 @@ fn _value(c Ck, u U) tree.TE {
 // A value between tags.
 fn _shown(c Ck, u U) tree.TE {
 	e := _value(c, u)
+	if is_dyn(c, e.ty) { e = _dyn_call(c, "__dyn_shown", e, tree.tt_opt(c.tt, tree.TY_STR)) }
 	tt := c.tt
 	t := e.ty
 	opt := tree.tt_is_opt(tt, t)
@@ -145,7 +161,8 @@ fn _joined(c Ck, s Slot, us []U, pos int) tree.TE {
 	acc := te_str(before[0], pos)
 	for k, u in us {
 		e := _value(c, u)
-		if tree.tt_is_opt(c.tt, e.ty) && c.tt.a[e.ty] == tree.TY_STR { e = te_call("__ui_or", [e], tree.TY_STR, e.pos) } else if !_ui_plain(e.ty) {
+		if is_dyn(c, e.ty) { e = _dyn_call(c, "__dyn_shown", e, tree.tt_opt(c.tt, tree.TY_STR)) }
+		if tree.tt_is_opt(c.tt, e.ty) && c.tt.a[e.ty] == tree.TY_STR { e = te_at(tree.TeOr(e, te_str("", e.pos), false), tree.TY_STR, e.pos) } else if !_ui_plain(e.ty) {
 			error(c, u.pos, "E012", "'${s.attr}' needs a text, got ${show(c, e.ty)}", _text_fix(c, e.ty))
 			e = te_str("", u.pos)
 		}
@@ -170,6 +187,7 @@ fn _attribute(c Ck, s Slot, us []U, pos int) tree.TE {
 	if tree.tt_is_opt(c.tt, e.ty) && c.tt.a[e.ty] == tree.TY_STR { return _part(c, "__ui_text_or", e) }
 	// These say "true" and "false"; others are there or not.
 	words := starts_with(name, "aria-") || starts_with(name, "data-") || contains(["draggable", "contenteditable", "spellcheck", "writingsuggestions", "focusable"], name)
+	if is_dyn(c, e.ty) && !words { return _dyn_call(c, "__ui_dyn", e, tree.tt_named(c.tt, "UiPart")) }
 	if e.ty == tree.TY_BOOL && !words { return _part(c, "__ui_flag", e) }
 	return _part(c, "__ui_text", _joined(c, s, [U{k: UDone(e), pos: e.pos}], pos))
 }
@@ -203,6 +221,12 @@ fn _bind(c Ck, u U, field str, parts []tree.TE) str {
 	}
 	if !fine { error(c, pos, "E012", "`bind` needs a place that can be changed", "write a field of the state: `bind=\${state.name}`") }
 	e := ck_expr(c, u)
+	if is_dyn(c, e.ty) {
+		// A field that is missing is an empty text or an empty box.
+		empty := UStr("")
+		if field == "checkbox" { empty = UBool(false) }
+		e = ck_expr(c, U{k: UOr(u, U{k: empty, pos: pos}), pos: pos})
+	}
 	t := e.ty
 	v := U{k: UIdent("#v"), pos: pos}
 	value := v

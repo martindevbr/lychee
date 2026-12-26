@@ -31,7 +31,7 @@ json_parse json_text json_quote json_get json_encode json_decode form_decode csv
 template_render template_render_list escape_attr escape_js safe_url
 regex_compile regex_match regex_find regex_find_all regex_replace regex_split
 gzip gunzip gunzip_max zlib_compress zlib_decompress deflate inflate
-read_file file_exists file_size file_time is_dir list_dir full_path current_dir
+read_file file_exists path_kind file_mode file_size file_time is_dir list_dir full_path current_dir
 time_ms unix_time unix_ms sleep random random_float env args os_name cpus flush
 is_leap_year days_in_month weekday_name month_name date_from_unix date_to_unix date_iso date_parse_iso
 date_new weekday_of date_add_seconds date_add_days date_add_months days_between months_between day_of_year iso_week date_of_week
@@ -48,11 +48,16 @@ gcd lcm mod ipow isqrt mul_mod pow_mod inv_mod is_prime choose sin cos tan atan 
 heap_len heap_push heap_key heap_peek heap_pop deque_len push_back push_front pop_back pop_front deque_get
 "
 
-// What the checker itself puts into a program for its operators, text, lists, maps, print, conversions and send.
+// What the checker itself puts into a program for its operators, text, lists, maps, print, conversions and send. The
+// __dyn_ ones work on a Dyn that the handler has made, since no state holds one.
 const BESIDE_INNER = "
 __append1 __append8 __append_all __appendr __as_bytes __as_float __as_str __astr __bstr __btoa __cat3 __cat7 __chan_new
-__chan_send __clip __concat __db_from_row __db_row __db_row_of __db_struct __del1 __del8 __delr __eprintln
-__eq __f2i __filled __float_bits __ftoa __has_text __i2f __itoa __json_dec __json_enc __json_put_json
+__chan_send __clip __concat __db_from_row __db_row __db_row_of __db_struct __del1 __del8 __delr
+__dyn_at __dyn_bool __dyn_decode __dyn_decode_list __dyn_decode_map __dyn_float __dyn_from __dyn_from_list __dyn_from_map
+__dyn_from_opt __dyn_get __dyn_has __dyn_int __dyn_is __dyn_is_in __dyn_len __dyn_list __dyn_map __dyn_maybe __dyn_maybe_in
+__dyn_of __dyn_of_list __dyn_of_map __dyn_opt __dyn_opt_in __dyn_put __dyn_same __dyn_set __dyn_show __dyn_shown __dyn_str
+__dyn_strs __dyn_text __dyn_to __eprintln
+__eq __f2i __filled __float_bits __ftoa __has_text __i2f __itoa __json_dec __json_dec_dyn __json_enc __json_put_json
 __json_schema __json_value __list_has __map_del __map_get __map_has __map_keys __map_new __map_of __map_set __map_slot
 __line __line_end __mk __msort __pop1 __pop8 __popr __print __println __pushs __put1 __put8 __putm __putr __remove __remove1 __remove8 __remover __row_dec
 __piece __piece_at __piece_count __piece_end __piece_step
@@ -198,6 +203,8 @@ fn beside_call(b Beside, n str) {
 fn beside_base(n str) str {
 	at := find(n, "[")
 	if at > 0 { return n[..at] }
+	// `d.name` as a text in one call is __dyn_str_in, the two functions __dyn_get and __dyn_str.
+	if starts_with(n, "__dyn_") && ends_with(n, "_in") { return n[..len(n) - 3] }
 	return n
 }
 

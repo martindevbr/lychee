@@ -16,7 +16,8 @@ struct __Wire {
 
 fn __i2c_wait(b __Wire) {
 	t := __board_cycles()
-	while (__board_cycles() - t) & 0xFFFFFFFF < b.half { }
+	half := __board_span(b.half)
+	while (__board_cycles() - t) & 0xFFFFFFFF < half { }
 }
 
 fn __i2c_pull(pin int) { __pin_bit(0x24, pin) }

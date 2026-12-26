@@ -140,10 +140,10 @@ fn read_session(text str, row Row) ! {
 
 fn is_right(lychee str, dir str, t Task) bool {
 	exe := path_join(dir, "judged.exe")
-	b := run([lychee, "build", path_join(dir, "main.lych"), "-o", exe]) or return false
+	b := run_for(120, [lychee, "build", path_join(dir, "main.lych"), "-o", exe], RunOptions{}) or return false
 	if b.code != 0 { return false }
 	for c in t.cases {
-		r := run([exe], RunOptions{input: c[0], timeout: 20000}) or return false
+		r := run_for(20, [exe], RunOptions{input: c[0]}) or return false
 		if r.code != 0 || trim_end(replace(r.out, "\r", "")) != trim_end(c[1]) { return false }
 	}
 	return true
@@ -162,11 +162,11 @@ fn session(claude str, lychee str, t Task, row Row) ! {
 		sep = ";"
 	}
 	copy_file(lychee, path_join(bin, name))?
-	if os_name() != "windows" { run(["chmod", "+x", path_join(bin, name)])? }
+	if os_name() != "windows" { must_run(["chmod", "+x", path_join(bin, name)])? }
 	tools := "Bash,Read,Write,Edit"
 	cmd := [claude, "-p", "${t.text}\n\n${HOW}", "--model", row.model, "--system-prompt", SYSTEM, "--setting-sources", "project", "--strict-mcp-config", "--disable-slash-commands", "--tools", tools, "--allowedTools", tools, "--disallowedTools", "Bash(taskkill *),Bash(pkill *),Bash(killall *),Bash(*Stop-Process*)", "--no-session-persistence", "--output-format", "stream-json", "--verbose"]
 	path := "${bin}${sep}${env("PATH") or ""}"
-	r := run(cmd, RunOptions{dir: work, env: {"PATH": path, "LYCHEE_HOST": "127.0.0.1"}, timeout: 900000})?
+	r := run_for(900, cmd, RunOptions{dir: work, env: {"PATH": path, "LYCHEE_HOST": "127.0.0.1"}})?
 	write_file("target/trial/${row.arm}-${t.name}-${row.round}.jsonl", r.out)?
 	read_session(r.out, row)?
 	row.right = is_right(lychee, work, t)
@@ -213,8 +213,8 @@ fn main() ! {
 	model := o.model or "haiku"
 	paths := {"old": full_path(o.old)?, "new": full_path(o.new)?}
 	for arm, p in paths {
-		r := run([p, "spec"])?
-		println("${arm}: ${trim(run([p, "version"])?.out)}, lychee spec about ${tokens(r.out)} tokens")
+		spec := must_run([p, "spec"])?
+		println("${arm}: ${trim(must_run([p, "version"])?)}, lychee spec about ${tokens(spec)} tokens")
 	}
 	rows := filter(saved()?, r => r.model == model)
 	todo := []

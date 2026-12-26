@@ -64,8 +64,23 @@ fn __chip_exception(cause int, addr int, sp int, pc int, ra int) {
 	__trap_in(what, sp, pc, ra, true)
 }
 
-// Cycles at 160 MHz, in steps of ten, from the timer.
+// Cycles at 160 MHz, in steps of ten, from the timer, whatever the clock of the processor is.
 fn __board_cycles() int { return (__timer_ticks() * 10) & 0xFFFFFFFF }
+
+fn __board_span(cycles int) int { return cycles }
+
+fn __board_mhz() int { return 160 }
+
+fn __board_clock(mhz int) int {
+	// The oscillator for it has its power, which the boot code gives: the bits that take it away are 0.
+	if __reg_get(0x60008000) & 0x540 != 0 { return 40 }
+	// A serial port at the clock of the devices, which goes from 40 to 80 MHz, gets the crystal with its 40.
+	port := __reg_get(0x60000078)
+	if (port >> 20) & 3 == 1 { __reg_set(0x60000078, port | (3 << 20)) }
+	__reg_set(0x600C0008, (__reg_get(0x600C0008) & (3 ^ 0xFFFFFFFF)) | (mhz / 80 - 1))
+	__reg_set(0x600C0058, (__reg_get(0x600C0058) & (0xFFF ^ 0xFFFFFFFF)) | (1 << 10))
+	return mhz
+}
 
 // ---- the pins ----
 
@@ -88,6 +103,65 @@ fn __board_edges() {
 	__reg_set(0x600C2118, 1)
 	__reg_set(0x600C2194, 1)
 	__reg_set(0x600C2104, 2)
+}
+
+// Bits for the watchdog: it counts the crystal (21), whose 40 MHz do not depend on the clock of the processor, and takes
+// over what was set (22), a bit that reads as 0.
+fn __board_dog() int { return 1 << 21 | 1 << 22 }
+fn __board_dog_clock() int { return 20000 }
+
+// ---- sleep (std/chip_sleep.lych) ----
+
+// The pins that wake the chip are 0 to this one; the register with the cause, and the bit for a pin in it.
+fn __board_wakes() int { return 5 }
+fn __board_cause() int { return 0xF8 }
+fn __board_wake_bit() int { return 4 }
+
+// The processor runs from the crystal; returns what __board_crystal_off puts back.
+fn __board_crystal() int {
+	was := __reg_get(0x600C0058)
+	__reg_set(0x600C0058, was & (0xFFF ^ 0xFFFFFFFF))
+	return was
+}
+
+fn __board_crystal_off(was int) { __reg_set(0x600C0058, was) }
+
+// The pin stays an input with its pull while the rest is dark; the start of the program ends that.
+fn __wake_pin(pin int, high bool) {
+	pull := 1 << 8
+	level := 4
+	if high {
+		pull = 1 << 7
+		level = 5
+	}
+	__reg_set(0x60004028, 1 << pin)
+	pad := 0x60009004 + 4 * pin
+	__reg_set(pad, (__reg_get(pad) & ((7 << 12 | 3 << 7) ^ 0xFFFFFFFF)) | 1 << 12 | 1 << 9 | pull)
+	__reg_set(0x600080D0, 1 << pin)
+	how := 1 << (31 - pin) | level << (23 - 3 * pin) | 1 << 7
+	__reg_set(0x60008110, how | 1 << 6)
+	__reg_set(0x60008110, how)
+}
+
+// Everything that __sleep_deep and __board_dark change goes back to what it is after the power came on: these registers
+// keep it when the program starts anew. Only the power of the flash memory stays on in sleep, which it does not then.
+fn __board_lit() {
+	__turn(0x60008088, 31 << 27, 1 << 22 | 1 << 20 | 1 << 18 | 1 << 16 | 1 << 14 | 1 << 12)
+	__turn(0x60008080, 1 << 28, 1 << 31 | 1 << 29)
+	__turn(0x6000808C, 0, 1 << 31 | 1 << 29 | 1 << 27 | 1 << 25 | 1 << 23 | 1 << 14 | 1 << 12)
+	__turn(0x60008070, 0, 1 << 28)
+	__turn(0x6000807C, 255 << 18 | 15 << 14, 1 << 16)
+	__turn(0x60008078, 3 << 21, 0)
+}
+
+fn __board_dark(_pin bool) {
+	__turn(0x60008070, 1 << 28 | 1 << 26 | 1 << 16, 0)
+	__turn(0x60008034, 1 << 24, 1 << 23)
+	__turn(0x6000807C, 1 << 17 | 1 << 15 | 255 << 18, 15 << 18 | 1 << 16 | 1 << 14)
+	__turn(0x60008080, 1 << 31 | 1 << 29, 1 << 28)
+	__turn(0x60008078, 1 << 22, 1 << 21)
+	__turn(0x6000808C, 1 << 31 | 1 << 29 | 1 << 27 | 1 << 25 | 1 << 23 | 1 << 14 | 1 << 12, 0)
+	__turn(0x60008088, 1 << 22 | 1 << 20 | 1 << 18 | 1 << 16 | 1 << 14 | 1 << 12, 31 << 27)
 }
 
 // ---- the SPI controller ----

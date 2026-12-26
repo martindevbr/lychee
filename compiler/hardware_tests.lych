@@ -121,3 +121,10 @@ test "handlers" {
 	}
 	assert len(looked("fn main() { while true { } }\n", true)?.warnings) == 0
 }
+
+test "sleep and clocks" {
+	assert main_of("deep_sleep_pin(30, false, 0)")? == "2:16 pin 30 belongs to the flash memory of the ESP32-S3"
+	assert main_of("deep_sleep_pin(38, false, 0)")? == "2:16 pin 38 cannot wake the ESP32-S3 from deep sleep: 0 to 21"
+	assert main_of("chip_mhz(240)")? == ""
+	assert main_of("chip_mhz(200)")? == "2:10 the ESP32-S3 has no clock of 200 MHz here"
+}
