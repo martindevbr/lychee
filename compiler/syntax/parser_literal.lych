@@ -38,9 +38,15 @@ fn map_lit(p Parser, t Tok, types []Type) !Expr {
 	return node(p, t, ExMap(ks, vs, lay, types))
 }
 
-// At `{` where a statement starts: true for a map literal, `{key: ...`. It can be the value of a `catch` block.
+// At `{` where a statement starts: true for a map literal, `{key: ...`, or `{}` as the last of its block. It can be the
+// value of a `catch` block.
 fn map_ahead(p Parser) bool {
 	k := 1
+	if peek_at(p, 1).sym == '}' {
+		k = 2
+		while peek_at(p, k).kind == TK_NL { k += 1 }
+		return peek_at(p, k).sym == '}'
+	}
 	while peek_at(p, k).kind == TK_NL { k += 1 }
 	depth := 0
 	while true {
