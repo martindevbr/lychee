@@ -54,7 +54,7 @@ lychee get                         download the packages lychee.lock pins; build
 lychee fmt                         put the files of a directory in the canonical layout
 lychee context NAME                what a change of a function or type needs to know
 lychee edit                        change definitions by name (lychee spec edit)
-lychee doc sort_by                 what a function of the library does
+lychee doc sort_by csv redirect    how to use functions, modules and what fits a word, in one answer
 lychee spec                        print the language specification
 lychee spec http csv               how to use modules
 lychee mcp                         the compiler as tools for a coding agent

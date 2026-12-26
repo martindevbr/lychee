@@ -227,6 +227,7 @@ One line per file, from the first comment of each. [ARCHITECTURE.md](ARCHITECTUR
 | load/std_files | 400 | The standard library inside the compiler: each file of std/ as it is when the compiler is built |
 | load/std_names | 30 | The names of the standard files: those that every program starts with, and the modules |
 | load/target | 390 | What the compiler knows about each system it builds for, besides the code generator itself. docs/BACKEND.md, "Adding a target", says what a new one must supply |
+| lookup_tests | 60 | `lychee doc` with all that a task needs: what it finds for names, modules and plain words, and how long it is |
 | lower/borrow | 450 | Which references need no count of their own |
 | lower/call | 440 | Lowers calls and intrinsics |
 | lower/cycles | 570 | Which types of a program can form cycles of references, so that only these pay for finding them |
@@ -340,8 +341,9 @@ One line per file, from the first comment of each. [ARCHITECTURE.md](ARCHITECTUR
 | riscv/stubs | 420 | Machine code for a RISC-V chip that is not a function of the program: start, exceptions, and the primitives of std/os_chip*.lych |
 | riscv/trace | 60 | The table for stack traces on a chip, which std/os_chip_trap.lych reads and describes |
 | rv_tests | 490 | Tests of the RISC-V back end for chips, and of its simulator |
-| server/doc | 170 | `doc`: public names with the comments above them, as text: of a file, a package or a module, or of single functions of the library, wherever they are |
+| server/doc | 190 | `doc`: public names with the comments above them, as text: of a file, a package or a module, or of single functions of the library, wherever they are |
 | server/json | 60 | Reading and building the JSON messages of `mcp` and `lsp` |
+| server/lookup | 450 | `doc` for all that a task needs in one call: names, modules and plain words such as "child process" |
 | server/lsp | 400 | The language server: `lychee lsp` speaks the Language Server Protocol 3.17 on standard input and output |
 | server/lsp_check | 320 | Part of lsp: one check of a document with everything it imports, and the tables that the queries read |
 | server/lsp_complete | 500 | Part of lsp: what can be written at a cursor: completion, and the help on the call around it |
@@ -349,7 +351,7 @@ One line per file, from the first comment of each. [ARCHITECTURE.md](ARCHITECTUR
 | server/lsp_refs | 170 | Part of lsp: where a symbol is defined and every place it is written, for "go to definition", "find references" and "rename" |
 | server/lsp_show | 410 | Part of lsp: a symbol as text: the labels of functions, the page of a hover, the diagnostics and the outline of a document |
 | server/lsp_text | 160 | Part of lsp: positions, ranges and addresses of files as the protocol writes them |
-| server/mcp | 380 | `mcp`: the compiler as a Model Context Protocol server on stdin and stdout, one JSON-RPC message per line |
+| server/mcp | 390 | `mcp`: the compiler as a Model Context Protocol server on stdin and stdout, one JSON-RPC message per line |
 | server/start | 230 | `start`: for the words of a task, the example that fits best and the signatures of the library that go with it, to follow instead of working out how a ... |
 | server/summary | 280 | `summary <file\|dir\|module>`: the public signatures of a file, a package, a standard module or the core library |
 | shape/fit | 180 | Whether a program with one set of types can talk to a program with another: the rule for released versions, used when a program is compiled and when a ... |

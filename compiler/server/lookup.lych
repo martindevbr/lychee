@@ -1,0 +1,448 @@
+// `doc` for all that a task needs in one call: names, modules and plain words such as "child process". For each the heads,
+// what they say of errors and limits, and a line that uses them, nothing twice and within a length. It searches what is
+// there already: the comments of the library, SPEC.md, docs/REFERENCE.md and examples/start/.
+
+import "../check"
+import "../load"
+
+const LOOKUP_TOKENS = 1800
+
+// A public name of the library with the words to find it by.
+struct Known {
+	name str
+	module str
+	// the comment as one line, and the lines after it
+	about str
+	// the comment as it stands, when it has a layout of its own
+	drawn str
+	head str
+	// the words of its name with those of its module, and of its comment
+	names []str
+	words []str
+}
+
+struct Rule { text str  words []str }
+
+struct Lookup {
+	known []Known
+	// name of a module, without std/ -> its section of SPEC.md
+	sections map[str]str
+	// sentences of the reference, by line
+	rules [][]Rule
+	uses []str
+	// what is in the answer already
+	seen map[str]bool
+	imports map[str]bool
+	out []str
+	left int
+	// the words of the topic under way
+	words []str
+}
+
+// Words for things whose functions say it in others.
+fn lookup_also() map[str]str {
+	return {
+		"child process": "run proc_start",
+		"subprocess": "run proc_start",
+		"shell": "run",
+		"utf": "code_points from_code_points",
+		"unicode": "code_points from_code_points",
+		"binary": "read_file read_bytes bytes",
+		"redirect": "http_fetch",
+		"header": "http_fetch",
+		"retry": "http_try",
+		"lock": "lock_file",
+		"checksum": "sha256_hex",
+		"stdin": "read_line read_all read_bytes",
+		"flag": "args_as",
+		"option": "args_as",
+		"command line": "args args_as",
+		"date": "date_parse date_format",
+		"timestamp": "date_from_unix date_parse_iso",
+		"timezone": "date_parse",
+		"environment": "env",
+		"temporary": "make_temp_dir",
+		"atomic": "replace_file",
+		"parallel": "parallel_map",
+		"sqlite": "db_open db_insert db_select_as",
+		"time limit": "RunOptions http_timeout",
+		"timeout": "RunOptions http_timeout",
+		"http server": "http_serve Request",
+		"substring": "contains find",
+		"uppercase": "upper",
+		"lowercase": "lower",
+		"sort descending": "sort_by",
+		"sort order": "sort_by",
+		"list files": "list_dir files_below",
+		"list directory": "list_dir read_dir",
+		"download": "http_get",
+		"signal": "stopping",
+		"exception": "attempt",
+		"mutex": "spawn send recv",
+		"read text": "read_file",
+		"write text": "write_file",
+		"server sent event": "http_event http_pieces",
+		"async": "spawn send recv",
+		"days between dates": "days_between",
+	}
+}
+
+fn lookup_new(budget int) Lookup {
+	l := Lookup{left: budget}
+	reference := embed("../../docs/REFERENCE.md")
+	spec := embed("../../SPEC.md")
+	// Public in the source is not always meant for programs: what the documents never name stays out.
+	told := {}
+	for w in lookup_idents(reference + spec) { told[w] = true }
+	for m in do_modules() {
+		for e in (module(m) or continue) {
+			rows := split(trim_end(e.text), "\n")
+			k := 0
+			while k < len(rows) && starts_with(rows[k], "//") { k += 1 }
+			about := join(filter(map(rows[..k], r => trim(r[2..])), r => r != ""), " ")
+			names := start_words(replace(e.name, "_", " "))
+			if m != "core" { append(names, start_words(m[4..])...) }
+			if !has(told, e.name) { names = [] }
+			append(l.known, Known{name: e.name, module: m, about: about, drawn: lookup_drawn(rows[..k]), head: join(rows[k..], "\n"), names: names, words: start_words(about)})
+		}
+	}
+	at := find(spec, "\n### ")
+	for part in split(spec[at + 1..], "\n### ") {
+		end := find(part, "\n")
+		name := trim(replace(part[..end], "### ", ""))
+		if starts_with(name, "std/") { name = name[4..] }
+		l.sections[name] = trim(part[end..])
+	}
+	code := false
+	for line in split(reference, "\n") {
+		if starts_with(line, "```") {
+			code = !code
+			continue
+		}
+		if code { append(l.uses, trim(line)) } else if len(line) > 40 && line[0] != '#' && line[0] != '|' {
+			if starts_with(line, "- ") { line = line[2..] }
+			append(l.rules, map(lookup_sentences(line), s => Rule{text: s, words: start_words(s)}))
+		}
+	}
+	for name, text in start_sources() { append(l.uses, map(split(text, "\n"), x => trim(x))...) }
+	append(l.uses, map(split(spec, "\n"), x => trim(x))...)
+	return l
+}
+
+fn lookup_drawn(rows []str) str {
+	if any(rows, r => starts_with(r, "//\t")) { return join(rows, "\n") + "\n" }
+	return ""
+}
+
+fn lookup_idents(text str) []str {
+	out := []
+	i := 0
+	while i < len(text) {
+		from := i
+		while i < len(text) && (is_letter(text[i]) || text[i] == '_' || (i > from && is_digit(text[i]))) { i += 1 }
+		if i == from { i += 1 } else { append(out, text[from..i]) }
+	}
+	return out
+}
+
+// Sentences end with a point before a space and a capital or a `.
+fn lookup_sentences(text str) []str {
+	out := []
+	from := 0
+	for i in 0..len(text) - 2 {
+		c := text[i + 2]
+		if text[i] == '.' && text[i + 1] == ' ' && ((c >= 'A' && c <= 'Z') || c == '`') && i + 2 > from {
+			append(out, text[from..i + 1])
+			from = i + 2
+		}
+	}
+	append(out, text[from..])
+	return out
+}
+
+// Whether the sentence is one that a program can fail by.
+fn lookup_limits(s str) bool {
+	t := lower(s)
+	return any([" fail", "error", "none", "most", "only", "never", "not ", "must", "until", "unless", "limit", "ends the program", "empty", "missing"], w => contains(t, w))
+}
+
+// A comment within `most` tokens: its first sentence, then those with errors and limits, then the others.
+fn lookup_about(about str, most int) str {
+	if tokens(about) <= most { return about }
+	all := lookup_sentences(about)
+	take := map(all, s => false)
+	take[0] = true
+	left := most - tokens(all[0])
+	for turn in 0..2 {
+		for i, s in all {
+			if take[i] || (turn == 0 && !lookup_limits(s)) || tokens(s) > left { continue }
+			take[i] = true
+			left -= tokens(s)
+		}
+	}
+	out := []
+	for i, s in all { if take[i] { append(out, s) } }
+	return join(out, " ")
+}
+
+// The shortest line of the documents and examples that calls the function, "" when there is none.
+fn lookup_use(l Lookup, name str) str {
+	best := ""
+	for whole in l.uses {
+		line := split(split(whole, "   ")[0], "  //")[0]
+		at := find(line, "${name}(")
+		if at < 0 || starts_with(line, "//") || starts_with(line, "fn ") || starts_with(line, "test ") { continue }
+		if at > 0 && (is_letter(line[at - 1]) || line[at - 1] == '_' || is_digit(line[at - 1])) { continue }
+		if len(line) > 150 { continue }
+		rest := line[at + len(name)..]
+		// The head of a function in a list of them, not a use.
+		if any([" str,", " str)", " int,", " int)", " fn(", " []", " bool)", " Request)", ") !", ") ?", ") str", ") int", ") bool", ") float", ") map["], w => contains(rest, w)) { continue }
+		if !contains(line, ":=") && !contains(line, "=") && at > 0 && !contains(line, "{") { continue }
+		if best == "" || len(line) < len(best) { best = line }
+	}
+	if ends_with(best, " {") { best += " ... }" }
+	return best
+}
+
+// A struct with only the comments that have a word of the topic.
+fn lookup_fields(head str, words []str) str {
+	out := ""
+	said := ""
+	for row in split(head, "\n") {
+		r := trim(row)
+		if starts_with(r, "//") {
+			said += r + "\n\t"
+			continue
+		}
+		if any(start_words(said), w => contains(words, w)) { out = trim_end(out) + "\n\t${said}${r}\n\t" } else if ends_with(r, "{") { out += r + " " } else if r == "}" { out = trim_end(out) + "\n}" } else { out += r + "  " }
+		said = ""
+	}
+	return out
+}
+
+// Adds a part when there is room for it.
+fn lookup_put(l Lookup, text str, most int) int {
+	n := tokens(text)
+	if n > most || n > l.left { return 0 }
+	append(l.out, text)
+	l.left -= n
+	return max(n, 1)
+}
+
+fn lookup_known(l Lookup, k Known, most, about int) int {
+	if has(l.seen, k.name) { return 0 }
+	text := ""
+	if k.module != "core" && !has(l.imports, k.module) { text = "import \"${k.module}\"\n" }
+	head := k.head
+	// The fields of a large struct without what they mean.
+	if tokens(head) > 100 { head = lookup_fields(head, l.words) }
+	room := min(about, min(most, l.left) - tokens(text + head) - 30)
+	said := lookup_about(k.about, max(room, 0))
+	if k.drawn != "" && tokens(k.drawn) <= room { text += k.drawn } else if said != "" && tokens(said) <= room { text += "// ${said}\n" }
+	text += head
+	if starts_with(k.head, "fn ") {
+		use := lookup_use(l, k.name)
+		if use != "" { text += "\n\t${use}" }
+	}
+	n := lookup_put(l, text, most)
+	if n > 0 {
+		l.seen[k.name] = true
+		l.imports[k.module] = true
+	}
+	return n
+}
+
+// How well a name fits the words, 0 when a word is in neither its name nor its comment.
+fn lookup_score(k Known, words []str) float {
+	total := 0.0
+	for w in words {
+		if contains(k.names, w) { total += 3 } else if contains(k.words[..min(len(k.words), 12)], w) { total += 1.5 } else if contains(k.words, w) { total += 0.5 } else { return 0.0 }
+	}
+	// Said in passing only.
+	if total < 1.2 * float(len(words)) { return 0.0 }
+	if !starts_with(k.head, "fn ") { total *= 0.7 }
+	// Of two that fit, the one with the plainer name.
+	return total / (1 + 0.1 * float(len(k.names)))
+}
+
+// The sentences of the reference that say most about the words, with what follows them there.
+fn lookup_rule(l Lookup, words []str, most int) int {
+	best := 0.0
+	line := []
+	from := 0
+	for r in l.rules {
+		for i, s in r {
+			if !all(words, w => contains(s.words, w)) { continue }
+			// One that begins with something else only mentions it.
+			if len(s.words) == 0 || !contains(words, s.words[0]) || ends_with(s.text, ":") { continue }
+			score := 10 / (10 + float(i)) + 5 / (5 + float(len(s.words)))
+			if lookup_limits(s.text) { score += 0.3 }
+			if score > best && !has(l.seen, s.text) {
+				best = score
+				line = r
+				from = i
+			}
+		}
+	}
+	if best == 0 { return 0 }
+	text := ""
+	for s in line[from..] {
+		if tokens(text) + tokens(s.text) > min(most, 130) { break }
+		l.seen[s.text] = true
+		if text != "" { text += " " }
+		text += s.text
+	}
+	if text == "" { return 0 }
+	return lookup_put(l, "- ${text}", most)
+}
+
+// The section of a module, or as many of its parts as there is room for.
+fn lookup_section(l Lookup, name str, most int) {
+	text := l.sections[name] or ""
+	if text == "" {
+		heads := []
+		for k in l.known { if k.module == "std/${name}" && len(k.names) > 0 { append(heads, k.head) } }
+		text = "`import \"std/${name}\"`\n```\n${join(heads, "\n")}\n```"
+	}
+	if has(l.seen, "### ${name}") { return }
+	l.seen["### ${name}"] = true
+	full := "### ${name}\n${text}"
+	if lookup_put(l, full, most) > 0 { return }
+	kept := "### ${name}\n"
+	code := false
+	for row in split(text, "\n") {
+		if tokens(kept) + tokens(row) > min(most, l.left) - 25 { break }
+		if starts_with(row, "```") { code = !code }
+		kept += row + "\n"
+	}
+	if code { kept += "```\n" }
+	if kept == "### ${name}\n" { kept = "### ${name}: `lychee spec ${name}`" } else { kept += "(cut; all of it: `lychee spec ${name}`)" }
+	lookup_put(l, kept, most)
+}
+
+// One word or group of words, for at most `most` tokens. False when nothing has them.
+fn lookup_topic(l Lookup, topic str, most int) bool {
+	name := topic
+	if starts_with(name, "std/") { name = name[4..] }
+	found := false
+	start := l.left
+	words := start_words(replace(topic, "_", " "))
+	l.words = words
+	for k in l.known {
+		if k.name != topic { continue }
+		found = true
+		lookup_known(l, k, most, 260)
+	}
+	if has(l.sections, name) || contains(load.std_modules(), "std/${name}") {
+		lookup_section(l, name, most - (start - l.left))
+		return true
+	}
+	if found { return true }
+	if len(words) == 0 { return false }
+	picked := []
+	for key, names in lookup_also() {
+		if start_words(key) != words && !(len(words) > 1 && len(start_words(key)) == 1 && contains(words, start_words(key)[0])) { continue }
+		for n in split(names, " ") { append(picked, filter(l.known, k => k.name == n)...) }
+	}
+	scores := {}
+	for k in l.known { if len(k.names) > 0 { scores[k.name] = lookup_score(k, words) } }
+	fit := filter(l.known, k => (scores[k.name] or 0) > 0)
+	sort_by(fit, k => [-scores[k.name]])
+	top := 0.0
+	if len(fit) > 0 { top = scores[fit[0].name] }
+	// Where the words have functions of their own, only a name that has them all counts beside those.
+	if len(picked) > 0 { top = max(top, 3 * float(len(words))) }
+	append(picked, filter(fit, k => scores[k.name] >= top * 0.7)...)
+	n := 0
+	done := {}
+	for k in picked {
+		if n == 3 || has(done, k.name) { continue }
+		done[k.name] = true
+		found = true
+		n += 1
+		lookup_known(l, k, most - (start - l.left), 70)
+	}
+	if lookup_rule(l, words, most - (start - l.left)) > 0 { found = true }
+	if !found {
+		// A module among several words.
+		for w in split(lower(topic), " ") {
+			if !found && has(l.sections, w) {
+				lookup_section(l, w, most)
+				found = true
+			}
+		}
+	}
+	return found
+}
+
+// The most that one may take when all of them together have `budget`.
+fn lookup_share(needs []int, budget int) int {
+	most := budget
+	while most > 60 {
+		total := 0
+		for n in needs { total += min(n, most) }
+		if total <= budget { break }
+		most -= 10
+	}
+	return most
+}
+
+// What `lychee doc` prints for topics of any kind, about `budget` tokens at most. Fails when nothing is there for any.
+fn lookup(asked []str, budget int) !str {
+	topics := filter(asked, t => trim(t) != "")
+	if len(topics) == 0 { fail "nothing to look up" }
+	l := lookup_new(100000)
+	// Once without a limit, to see what each needs; then the room is shared so that only the largest are cut.
+	needs := []
+	for t in topics {
+		before := l.left
+		lookup_topic(l, t, l.left)
+		append(needs, before - l.left)
+	}
+	part := lookup_share(needs, budget)
+	l.left = budget
+	l.out = []
+	l.seen = {}
+	l.imports = {}
+	missing := []
+	good := 0
+	for i, t in topics {
+		before := len(l.out)
+		// What the ones before left over goes to those that need it.
+		later := 0
+		for n in needs[i + 1..] { later += min(n, part) }
+		most := max(part, l.left - later)
+		// Something written as a name that is none: rather a slip than words.
+		near := ""
+		known := any(l.known, k => k.name == t)
+		if !known && (contains(t, "_") || len(t) > 5) {
+			near = check.nearest(t, map(l.known, k => k.name))
+			if near != "" && near[0] != t[0] { near = "" }
+		}
+		if contains(t, "_") && !known {
+			if near != "" {
+				append(l.out, "no `${t}`; the nearest name:")
+				for k in l.known { if k.name == near { lookup_known(l, k, most, 70) } }
+				good += 1
+				continue
+			}
+			append(l.out, "no `${t}`; what fits its words:")
+		}
+		if lookup_topic(l, t, most) {
+			good += 1
+			if len(l.out) == before && l.left < 60 { append(missing, "`${t}`: no room left; ask for it alone or with --tokens ${budget * 2}") }
+			continue
+		}
+		l.out = l.out[..before]
+		if near == "" {
+			append(missing, "nothing about `${t}`")
+			continue
+		}
+		append(l.out, "no `${t}`; the nearest name:")
+		for k in l.known { if k.name == near { lookup_known(l, k, most, 70) } }
+		good += 1
+	}
+	if good == 0 { fail "${join(missing, "; ")} in the library: try other words, or `lychee spec` for the names of the modules" }
+	append(l.out, missing...)
+	return join(l.out, "\n\n") + "\n"
+}
