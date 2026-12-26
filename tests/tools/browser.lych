@@ -99,17 +99,28 @@ fn tab_js(t Tab, code str) !str {
 	return ""
 }
 
-// Waits until the JavaScript gives true.
+// Waits until the JavaScript gives true. An error is a "not yet" too: a page that loads again has no body for a moment.
 fn tab_until(t Tab, code str) ! {
 	end := time_ms() + 10000
-	while tab_js(t, "!!(${code})")? != "true" {
-		if time_ms() > end { fail "this does not come: ${code}\n${tab_js(t, "document.body.innerText")?}" }
+	why := ""
+	while true {
+		got := tab_js(t, "!!(${code})") catch e {
+			why = e
+			""
+		}
+		if got == "true" { return }
+		if got != "" { why = "" }
+		if time_ms() > end {
+			if why == "" { why = tab_js(t, "document.body.innerText") catch e { e } }
+			fail "this does not come: ${code}\n${why}"
+		}
 		sleep(20)
 	}
 }
 
-// Types into the element, as fingers do.
+// Types into the element, as fingers do, when it is there.
 fn tab_type(t Tab, selector str, text str) ! {
+	tab_until(t, "document.querySelector(${json_quote(selector)})")?
 	tab_js(t, "document.querySelector(${json_quote(selector)}).focus()")?
 	tab_ask(t, "Input.insertText", {"text": text})?
 }
