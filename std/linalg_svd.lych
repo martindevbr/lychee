@@ -132,7 +132,7 @@ fn null_space(a Mat) !Mat {
 //
 // Those of a panel are kept apart: the matrix after some of them is
 // a - sum of v y^T + x u^T, and that sum is subtracted once per panel.
-fn __la_bidiagonal(a int, n int, d []float, e []float, left Mat, tau []float, right Mat, tau2 []float) {
+fn __la_bidiagonal(a, n int, d, e []float, left Mat, tau []float, right Mat, tau2 []float) {
 	la := n * 8
 	beta := [0.0]
 	c := make([]float, n)
@@ -211,7 +211,7 @@ fn __la_bidiagonal(a int, n int, d []float, e []float, left Mat, tau []float, ri
 }
 
 // The rotation with c f + s g = r and c g - s f = 0; g becomes c, s, r.
-fn __la_rotation(f float, g float, out []float) {
+fn __la_rotation(f, g float, out []float) {
 	if g == 0.0 {
 		out[0] = 1.0
 		out[1] = 0.0
@@ -227,7 +227,7 @@ fn __la_rotation(f float, g float, out []float) {
 }
 
 // The smaller singular value of ((f, g), (0, h)), as in LAPACK's dlas2.
-fn __la_least(f float, g float, h float) float {
+fn __la_least(f, g, h float) float {
 	low := min(abs(f), abs(h))
 	high := max(abs(f), abs(h))
 	if low == 0.0 { return 0.0 }
@@ -246,7 +246,7 @@ fn __la_least(f float, g float, h float) float {
 // The singular values of the bidiagonal matrix d, e: the QR method without forming products, and
 // without a shift where that would cost small values their digits (Demmel and Kahan; dbdsqr of
 // LAPACK). The rows of x and y, the vectors on the left and right, follow.
-fn __la_bidiagonal_qr(d []float, e []float, x __LaWaves, y __LaWaves, who str) ! {
+fn __la_bidiagonal_qr(d, e []float, x, y __LaWaves, who str) ! {
 	n := len(d)
 	if n == 0 { return }
 	tol := 16.0 * __LA_EPS
@@ -346,7 +346,7 @@ fn __la_bidiagonal_qr(d []float, e []float, x __LaWaves, y __LaWaves, who str) !
 }
 
 // One step of the QR method from row lo down to row hi.
-fn __la_down(d []float, e []float, lo int, hi int, shift float, x __LaWaves, y __LaWaves, cs []float) {
+fn __la_down(d, e []float, lo, hi int, shift float, x, y __LaWaves, cs []float) {
 	if shift == 0.0 {
 		c := 1.0
 		c1 := 1.0
@@ -399,7 +399,7 @@ fn __la_down(d []float, e []float, lo int, hi int, shift float, x __LaWaves, y _
 }
 
 // The same from row hi up to row lo.
-fn __la_up(d []float, e []float, lo int, hi int, shift float, x __LaWaves, y __LaWaves, cs []float) {
+fn __la_up(d, e []float, lo, hi int, shift float, x, y __LaWaves, cs []float) {
 	if shift == 0.0 {
 		c := 1.0
 		c1 := 1.0

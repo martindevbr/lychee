@@ -1,7 +1,7 @@
 name: Android
 
 # An app that `lychee build --target android` wrote, on emulators: the tools of Android read it, the
-# system installs it, and tests/tools/android.lych uses it. By hand, or by a push to a branch android/...
+# system installs it, and tests/tools/android*.lych use them. By hand, or by a push to a branch android/...
 on:
   workflow_dispatch:
   push:
@@ -13,12 +13,12 @@ permissions:
 jobs:
   emulator:
     runs-on: ubuntu-latest
-    timeout-minutes: 30
+    timeout-minutes: 50
     strategy:
       fail-fast: false
       matrix:
-        # the oldest whose own browser view knows what WebAssembly from Lychee needs, and the newest
-        api: [33, 36]
+        # Android 7 and 10, whose images have an old browser view, so that the app can only say so; 13 and 16
+        api: [24, 29, 33, 36]
     env:
       LYCHEE_HOST: 127.0.0.1
       # avdmanager and the emulator look in different places without it
@@ -35,11 +35,32 @@ jobs:
           T="$(ls -d "$ANDROID_HOME"/build-tools/* | sort -V | tail -1)"
           target/release/lychee build --target android tests/android/app.lych -o target/trial.apk
           "$T/apksigner" verify --verbose --print-certs --min-sdk-version 24 target/trial.apk
+          # and with an RSA key, as other tools make them
+          openssl req -x509 -newkey rsa:4096 -nodes -keyout target/rsa.pem -out target/rsa.crt -days 9000 -subj /CN=Other
+          cat target/rsa.crt >> target/rsa.pem
+          LYCHEE_ANDROID_KEY="$PWD/target/rsa.pem" target/release/lychee build --target android tests/android/app.lych -o target/rsa.apk
+          "$T/apksigner" verify --verbose --print-certs --min-sdk-version 24 target/rsa.apk
           "$T/zipalign" -c -v 4 target/trial.apk
           "$T/aapt2" dump badging target/trial.apk
           "$T/aapt2" dump resources target/trial.apk
           unzip -o -q target/trial.apk classes.dex -d target
           "$T/dexdump" -d target/classes.dex | tail -40
+      # The program with which Google Play makes the APKs, and the check of a JAR's signature by Java
+      - name: A bundle for Google Play
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -e
+          target/release/lychee build --target android tests/android/app.lych -o target/trial.aab
+          jarsigner -verify -verbose -certs target/trial.aab | tail -30
+          jarsigner -verify target/trial.aab | grep "jar verified"
+          gh release download 1.18.3 -R google/bundletool -p 'bundletool-all-*.jar' -O target/bundletool.jar
+          java -jar target/bundletool.jar validate --bundle target/trial.aab
+          java -jar target/bundletool.jar dump manifest --bundle target/trial.aab
+          java -jar target/bundletool.jar dump resources --bundle target/trial.aab --values
+          keytool -genkeypair -keystore target/play.jks -storepass trial-trial -alias play -keyalg RSA -keysize 2048 -dname CN=Play
+          java -jar target/bundletool.jar build-apks --mode=universal --bundle target/trial.aab --output target/trial.apks --ks target/play.jks --ks-pass pass:trial-trial --ks-key-alias play
+          unzip -o -q target/trial.apks universal.apk -d target
       - name: An emulator
         run: |
           set -e
@@ -62,6 +83,19 @@ jobs:
           exit 1
       - name: The app
         run: target/release/lychee run tests/tools/android.lych target/release/lychee target/trial
+      # The older images have a browser view that cannot run it
+      - name: A server, its page and its app
+        if: ${{ !cancelled() && matrix.api >= 33 }}
+        timeout-minutes: 12
+        run: target/release/lychee run tests/tools/android_shopping.lych target/release/lychee target/shopping
+      - name: Servers that a person has accepted
+        if: ${{ !cancelled() && matrix.api >= 33 }}
+        timeout-minutes: 10
+        run: target/release/lychee run tests/tools/android_peers.lych target/release/lychee target/peers
+      - name: Hard cases, and a restart of the phone
+        if: ${{ !cancelled() && matrix.api >= 33 }}
+        timeout-minutes: 15
+        run: target/release/lychee run tests/tools/android_hard.lych target/release/lychee target/hard
       - name: What it wrote
         if: always()
         timeout-minutes: 1
@@ -77,3 +111,12 @@ jobs:
             target/trial/*.png
             target/trial/log.txt
             target/trial/trial.apk
+            target/shopping/*.png
+            target/shopping/*.txt
+            target/shopping/screen.xml
+            target/peers/*.png
+            target/peers/*.txt
+            target/peers/screen.xml
+            target/hard/*.png
+            target/hard/*.txt
+            target/hard/screen.xml

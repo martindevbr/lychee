@@ -103,7 +103,7 @@ fn __ai_headers(q AiRequest, messages bool) !map[str]str {
 	if name == "authorization" { value = "Bearer ${q.key}" }
 	for k, v in q.headers { hs[lower(k)] = v }
 	if q.key != "" { hs[name] = value }
-	__hc_check("POST", hs) catch e { fail __ai_error("a header has a line break or a character that is not allowed", "request") }
+	__hc_check("POST", hs, q.body) catch e { fail __ai_error(e, "request") }
 	return hs
 }
 
@@ -196,7 +196,7 @@ fn __ai_try(q AiRequest, place AiPlace, hs map[str]str, r AiReader, text ?fn(str
 }
 
 // The rest of the body, most bytes at most.
-fn __ai_all(s HttpStream, until int, most int) !str {
+fn __ai_all(s HttpStream, until, most int) !str {
 	out := []
 	while true {
 		piece := __ai_within(until, () => http_piece(s))?

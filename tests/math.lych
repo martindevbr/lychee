@@ -2,7 +2,7 @@
 import "std/math"
 
 // True when a and b agree to 1e-9, relative for values above 1.
-fn near(a float, b float) bool {
+fn near(a, b float) bool {
 	d := a - b
 	if d < 0.0 { d = -d }
 	scale := b
@@ -188,7 +188,7 @@ test "math frees its memory" {
 	assert live_objects() == before
 }
 
-fn divmod(a int, b int) []int {
+fn divmod(a, b int) []int {
 	return [a / b, a % b]
 }
 
@@ -202,7 +202,7 @@ test "division by a variable, small, large and negative" {
 	assert divmod(100, 4294967296) == [0, 100]
 }
 
-fn bits_apart(a float, b float) int {
+fn bits_apart(a, b float) int {
 	return abs(float_bits(a) - float_bits(b))
 }
 

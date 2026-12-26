@@ -3,14 +3,13 @@ import "std/app"
 import "std/crypto"
 import "std/db"
 import "std/encoding"
-import "std/fs"
 import "shared.lych"
 
 struct Member { user int  name str  home int }
 
 struct Entry { id int  home int  text str  done bool  by str }
 
-fn members(db Db, field str, value str) ![]Member {
+fn members(db Db, field, value str) ![]Member {
 	return db_select_as[Member](db, Query{table: "members", where: field, eq: value})?
 }
 
@@ -32,8 +31,12 @@ fn home(db Db, user AppUser) !?Home {
 	id := home_of(db, user) or return none
 	row := db_row(db, "homes", id) or return none
 	people := map(members(db, "home", str(id))?, m => m.name)
-	items := map(entries(db, id)?, e => Item{id: e.id, text: e.text, done: e.done, by: e.by})
+	items := map(entries(db, id)?, e => Item{...e})
 	return Home{code: row["code"], people: people, items: items}
+}
+
+fn start(db Db, user AppUser) ! {
+	enter(db, user, db_insert(db, "homes", {"code": upper(hex_encode(random_bytes(5)))})?)?
 }
 
 fn join_home(db Db, user AppUser, code str) ! {
@@ -61,16 +64,7 @@ fn tidy(db Db, user AppUser) ! {
 	}
 }
 
-fn shop(db Db, user AppUser) Shop {
-	return Shop{
-		home: () => home(db, user)?,
-		start: () => enter(db, user, db_insert(db, "homes", {"code": upper(hex_encode(random_bytes(5)))})?)?,
-		join: code => join_home(db, user, code)?,
-		add: text => add(db, user, text)?,
-		tick: (id, done) => tick(db, user, id, done)?,
-		tidy: () => tidy(db, user)?,
-	}
-}
+fn shop(db Db, user AppUser) Shop { return app_functions[Shop](db, user) }
 
 fn main() ! {
 	db := db_open("shopping.db")?
@@ -82,8 +76,7 @@ fn main() ! {
 }
 
 test "a household sees its own list" {
-	dir := make_temp_dir()?
-	db := db_open("${dir}/test.db")?
+	db := db_for_test()?
 	ann := shop(db, AppUser{id: 1, name: "Ann"})
 	bob := shop(db, AppUser{id: 2, name: "Bob"})
 	ann.start()?
@@ -91,12 +84,10 @@ test "a household sees its own list" {
 	assert error_of(bob.add("Bread")) == "Join a household first." && bob.home()? == none
 	assert error_of(bob.tick(1, true)) == "Join a household first."
 	h := ann.home()? or fail "no household"
-	bob.join(lower(h.code))?
+	bob.join_home(lower(h.code))?
 	bob.tick(1, true)?
 	seen := ann.home()? or fail "no household"
 	assert seen.people == ["Ann", "Bob"] && seen.items == [Item{id: 1, text: "Milk", done: true, by: "Ann"}]
 	ann.tidy()?
 	assert (bob.home()? or fail "no household").items == []
-	db_close(db)
-	delete_tree(dir)?
 }

@@ -1,0 +1,344 @@
+// Operating system layer for macOS on Apple silicon: what differs from Linux. The rest is std/os_linux*.lych.
+//
+// The function __mac_NAME takes the place of __NAME, by the list in compiler/load/target.lych, and each system
+// call of the files for Linux is a function __sys_NUMBER of std/os_macos_calls.lych. Nothing here calls the
+// kernel: Apple keeps only the functions of libSystem as they are. They take their arguments where Lychee has
+// them. One with a variable number of them (open, fcntl) wants those on the stack, and that is where the ninth
+// argument is.
+
+extern "libSystem.B.dylib" "pthread_key_create" fn __c_key_create(key, end int) i32
+extern "libSystem.B.dylib" "pthread_setspecific" fn __c_key_set(key, v int) i32
+extern "libSystem.B.dylib" "pthread_getspecific" fn __c_key_get(key int) int
+extern "libSystem.B.dylib" "pthread_attr_init" fn __c_attr_init(attr int) i32
+extern "libSystem.B.dylib" "pthread_attr_setdetachstate" fn __c_attr_detached(attr, v int) i32
+extern "libSystem.B.dylib" "pthread_attr_setstacksize" fn __c_attr_stack(attr, size int) i32
+extern "libSystem.B.dylib" "pthread_attr_destroy" fn __c_attr_end(attr int) i32
+extern "libSystem.B.dylib" "pthread_create" fn __c_pthread(id, attr, code, arg int) i32
+extern "libSystem.B.dylib" "pthread_exit" fn __c_thread_exit(v int)
+extern "libSystem.B.dylib" "pthread_self" fn __c_self() int
+extern "libSystem.B.dylib" "pthread_get_stackaddr_np" fn __c_stack_top(thread int) int
+extern "libSystem.B.dylib" "madvise" fn __c_madvise(p, size, what int) i32
+extern "libSystem.B.dylib" "fchown" fn __c_fchown(fd, owner, group int) i32
+extern "libSystem.B.dylib" "fchmod" fn __c_fchmod(fd, mode int) i32
+extern "libSystem.B.dylib" "acl_get_file" fn __c_acl_get(path, kind int) int
+extern "libSystem.B.dylib" "acl_init" fn __c_acl_new(n int) int
+extern "libSystem.B.dylib" "acl_set_fd" fn __c_acl_set(fd, list int) i32
+extern "libSystem.B.dylib" "acl_free" fn __c_acl_free(list int) i32
+extern "libSystem.B.dylib" "sigaltstack" fn __c_sigaltstack(new, old int) i32
+extern "libSystem.B.dylib" "sigaction" fn __c_sigaction(signal, new, old int) i32
+extern "libSystem.B.dylib" "__sigreturn" fn __c_sigreturn(uc, how, token int) i32
+extern "libSystem.B.dylib" "sysconf" fn __c_sysconf(name int) int
+extern "libSystem.B.dylib" "sysctlbyname" fn __c_sysctl(name, out, size, new, n int) i32
+extern "libSystem.B.dylib" "mach_host_self" fn __c_host() i32
+extern "libSystem.B.dylib" "host_statistics64" fn __c_host_statistics(host, kind, out, count int) i32
+extern "libSystem.B.dylib" "strerror" fn __c_strerror(n int) int
+extern "libSystem.B.dylib" "realpath" fn __c_realpath(path, out int) int
+extern "libSystem.B.dylib" "getcwd" fn __c_getcwd(out, n int) int
+extern "libSystem.B.dylib" "_NSGetExecutablePath" fn __c_exe(out, size int) i32
+extern "libSystem.B.dylib" "fdopendir" fn __c_fdopendir(fd int) int
+extern "libSystem.B.dylib" "readdir" fn __c_readdir(dir int) int
+extern "libSystem.B.dylib" "closedir" fn __c_closedir(dir int) i32
+
+fn __mac_os_name() str {
+	return "macos"
+}
+
+// ---- memory of its own ----
+
+// The block of __scratch and behind it, from 512 on, one for the functions of this layer: their callers keep
+// records in the first.
+fn __mac_scratch() int {
+	if __scr == 0 { __scr = __chunk(2048) }
+	return __scr
+}
+
+fn __mac_own() int { return __scratch() + 512 }
+
+// The four bytes at p, from 0 on, and written there.
+fn __mac_ld4(p int) int { return __ld(p) & 0xFFFFFFFF }
+
+fn __mac_st4(p, v int) {
+	for k in 0..4 { __stb(p + k, (v >> (8 * k)) & 255) }
+}
+
+// Words that all threads share, behind the two of __stop_word: +16 the key under which each thread has the address of
+// its globals, +24 where the end of a child is written to (__sys_289), +32 a lock around the start of
+// a program (__sys_57), +40 the limits of memory of other programs, +48 the globals of the main thread,
+// +56 not 0 when a keeper is to end all that it keeps (__mac_os_proc_stop).
+
+// ---- faults ----
+
+// The address of the globals of this thread: machine code of the compiler.
+fn __mac_globals() int { return 0 }
+
+// Notes for this thread where its globals are, and gives it the 64 KB at p as the stack for signals.
+fn __mac_fault_stack(p int) {
+	__c_key_set(__ld(__stop_word() + 16), __mac_globals())
+	// stack_t: address, size, flags
+	at := __mac_own()
+	__st(at, p)
+	__st(at + 8, 65536)
+	__st(at + 16, 0)
+	__c_sigaltstack(at, 0)
+}
+
+// For the berth of record s (std/prelude_berths.lych): not in the heap, which goes when a thread ends.
+fn __mac_os_guard_berth(s int) {
+	p := __os_pages(65536)
+	if p == 0 { __no_memory(65536) }
+	__st(s + 88, p)
+	__st(s + 96, __c_stack_top(__c_self()) - 8388608)
+	__mac_fault_stack(p)
+}
+
+fn __mac_os_guard(main bool) {
+	if main {
+		__c_key_create(__stop_word() + 16, 0)
+		__st(__stop_word() + 48, __mac_globals())
+	}
+	__mac_fault_stack(__chunk(65536))
+	if main {
+		at := __mac_own()
+		// struct sigaction: handler, mask, flags (SA_SIGINFO | SA_ONSTACK | SA_NODEFER); SIGSEGV, SIGBUS
+		__st(at, __ld(__addr(__os_fault)))
+		__st(at + 8, 0x51 << 32)
+		__c_sigaction(11, at, 0)
+		__c_sigaction(10, at, 0)
+	}
+}
+
+// The system calls this with the signal, a siginfo, which has the address at 24, and a ucontext, which has the
+// address of the machine state at 48. There x0 is at 16, x30 at 256, the stack pointer at 264 and the instruction
+// at 272. x28 is that of whatever was interrupted, which may be a function of the system.
+fn __mac_os_fault(signal, info, uc int) {
+	// A thread that the system made has none.
+	g := __c_key_get(__ld(__stop_word() + 16))
+	if g == 0 { g = __ld(__stop_word() + 48) }
+	__setgb(g)
+	state := __ld(uc + 48)
+	sp := __ld(state + 264)
+	pc := __ld(state + 272)
+	__arm_link = __ld(state + 256)
+	// A recover point leaves the handler without a return: the system has to know that the other stack is free
+	// again (UC_RESET_ALT_STACK), as longjmp tells it.
+	if __grec != 0 { __c_sigreturn(0, 0x80000000, 0) }
+	d := __ld(info + 24) - sp
+	if d > -65536 && d < 65536 { __fault("stack overflow", sp, pc) }
+	__fault("invalid memory access", sp, pc)
+}
+
+// ---- threads ----
+
+fn __mac_new_thread(size int, f fn(int), arg int) bool {
+	at := __mac_own()
+	__c_attr_init(at)
+	__c_attr_detached(at, 2)
+	__c_attr_stack(at, size)
+	r := __c_pthread(at + 128, at, __ld(__addr(f)), arg)
+	__c_attr_end(at)
+	return r == 0
+}
+
+// The word at +80 of the record is not 0 while the thread runs, as Linux has it.
+fn __mac_os_thread(t int) bool {
+	__st(t + 80, 1)
+	__st(t + 88, 0)
+	if __mac_new_thread(8388608, __thread_entry, t) { return true }
+	__st(t + 80, 0)
+	return false
+}
+
+// The heap of the thread is gone, and after the first line its globals may be too.
+fn __mac_os_thread_end(t int) {
+	p := __ld(t + 88)
+	if p != 0 {
+		// SS_DISABLE; the call reads the record from the stack that goes.
+		__st(p + 16, 4)
+		__c_sigaltstack(p, 0)
+		__c_munmap(p, 65536)
+	}
+	// What C calls from now on would find no heap (__os_stray).
+	__c_key_set(__ld(__stop_word() + 16), 0)
+	__mac_over(t + 80)
+	__c_thread_exit(0)
+}
+
+// C has called a function of the program on a thread that a library made, where it has no heap.
+fn __os_stray() {
+	s := "trap: a C library called a function of this program on a thread of its own, where it cannot run\n"
+	__sys_1(2, __buf(__addr(s)), len(s), 0, 0, 0)
+	__sys_60(2, 0, 0, 0, 0, 0)
+}
+
+// Makes this system thread fit for the next thread: the memory of its stack goes back, but for the last 64 KB
+// (MADV_FREE_REUSABLE, as the heap of the system does it).
+fn __mac_os_rest(s int) bool {
+	low := __ld(s + 96)
+	__c_madvise(low, ((__sp() & -16384) - 65536) - low, 7)
+	return true
+}
+
+// Here a program that was started does not end with the thread that started it.
+fn __mac_os_busy(s int) bool { return false }
+
+fn __mac_over(p int) {
+	__set_shared(p, 0)
+	__c_wake(__ULOCK_ALL, p, 0)
+}
+
+// See __os_share in std/os_linux.lych.
+fn __mac_os_share(f fn(int), jobs, step, count int) {
+	rs := make([]int, count * 4)
+	p := __buf(__addr(rs))
+	for i in 1..count {
+		r := p + i * 32
+		__st(r, __addr(f))
+		__st(r + 8, jobs + i * step)
+		__st(r + 16, 1)
+		__st(r + 24, 1)
+		if !__mac_new_thread(524288, __mac_share_run, r) { __st(r + 24, 0) }
+	}
+	f(jobs)
+	for i in 1..count {
+		if rs[i * 4 + 3] == 0 { f(jobs + i * step) } else { __os_join(p + i * 32 - 64) }
+	}
+}
+
+fn __mac_share_run(r int) {
+	__call2(__ld(r), __ld(r + 8), 0)
+	__mac_over(r + 16)
+	__c_thread_exit(0)
+}
+
+// ---- the machine ----
+
+fn __mac_page_size() int { return 16384 }
+
+// clock_gettime of the system is as quick as a call into the vDSO of Linux.
+fn __mac_vdso_find() int { return 1 }
+
+// Every processor of Apple has the instructions for AES, products of polynomials and SHA-256: see __arm_cpu_crypto.
+fn __mac_cpu_crypto() int { return 15 }
+
+fn __mac_os_cpus() int {
+	// _SC_NPROCESSORS_ONLN
+	return __c_sysconf(58)
+}
+
+fn __mac_os_memory() int {
+	at := __mac_own()
+	__st(at, 0)
+	__st(at + 8, 8)
+	__c_sysctl(__buf(__addr("hw.memsize")), at, at + 8, 0, 0)
+	return __ld(at)
+}
+
+// What is free, what was not used for long, and what programs have said may be taken.
+fn __mac_os_memory_now() []int {
+	at := __mac_own()
+	__fill(at, 160, 0)
+	__st(at + 160, 38)
+	__c_host_statistics(__c_host(), 4, at, at + 160)
+	pages := __mac_ld4(at) + __mac_ld4(at + 8) + __mac_ld4(at + 88)
+	return [__os_memory(), pages * 16384]
+}
+
+// ---- files ----
+
+// The words of the system for the last thing that failed in this thread, with its number there.
+fn __mac_os_error() str {
+	n := __mac_errno(__oserr, true)
+	return "${__cstr(__c_strerror(n))} (os error ${n})"
+}
+
+fn __mac_os_full(path str) str {
+	buf := make([]byte, 1025)
+	if __c_realpath(__name(path), __buf(__addr(buf))) == 0 {
+		__ok(__mac_result(-1))
+		return ""
+	}
+	return __cstr(__buf(__addr(buf)))
+}
+
+fn __mac_from_here(name, dir str) str {
+	if dir == "" || !contains(name, "/") || name[0] == '/' { return name }
+	buf := make([]byte, 1025)
+	if __c_getcwd(__buf(__addr(buf)), 1024) == 0 { return name }
+	return "${__cstr(__buf(__addr(buf)))}/${name}"
+}
+
+fn __mac_os_exe() str {
+	buf := make([]byte, 4097)
+	at := __mac_own()
+	__st(at, 4096)
+	if __c_exe(__buf(__addr(buf)), at) != 0 { return "" }
+	path := __cstr(__buf(__addr(buf)))
+	full := __os_full(path)
+	if full == "" { return path }
+	return full
+}
+
+// See __os_same_mode in std/os_linux_dirs.lych. The access lists of macOS may also forbid something, so without the
+// list of the old file the new one is not the same.
+fn __mac_os_same_mode(from, to str, h int) bool {
+	st := __scratch()
+	if __ok(__sys_4(__name(from), st, 0, 0, 0, 0)) != 0 { return false }
+	mode := __st_mode(st) & 4095
+	owner := __st_owner(st)
+	group := __st_owner(st + 4)
+	// ACL_TYPE_EXTENDED
+	list := __c_acl_get(__name(from), 0x100)
+	had := list != 0
+	// One that came from the directory goes.
+	if !had { list = __c_acl_new(1) }
+	same_list := __c_acl_set(h, list) == 0 || !had
+	__c_acl_free(list)
+	if __sys_5(h, st, 0, 0, 0, 0) != 0 { return false }
+	if __st_owner(st) != owner || __st_owner(st + 4) != group {
+		if __c_fchown(h, owner, group) != 0 { __c_fchown(h, -1, group) }
+		__sys_5(h, st, 0, 0, 0, 0)
+	}
+	if __st_owner(st) != owner { mode = mode & (4095 ^ 2048) }
+	// The group of the new file may do what everybody may.
+	if __st_owner(st + 4) != group { mode = mode & (4095 ^ 1024) & (4095 ^ 56 | (mode & 7) << 3) }
+	r := __mac_result(__c_fchmod(h, mode))
+	if r == 0 { return same_list }
+	__sys_5(h, st, 0, 0, 0, 0)
+	now := __st_mode(st) & 511
+	__ok(r)
+	return same_list && now & mode == now
+}
+
+// The names in an open directory, whose descriptor stays with the caller.
+fn __mac_names(fd int) []str {
+	out := []
+	// F_DUPFD_CLOEXEC
+	own := __sys_72(fd, 1030, 3, 0, 0, 0)
+	if own < 0 { return out }
+	dir := __c_fdopendir(own)
+	if dir == 0 {
+		__os_close(own)
+		return out
+	}
+	while true {
+		e := __c_readdir(dir)
+		if e == 0 { break }
+		// struct dirent: the name is at 21.
+		s := __cstr(e + 21)
+		if s != "." && s != ".." { append(out, s) }
+	}
+	__c_closedir(dir)
+	return out
+}
+
+// A call of Linux by its number, for std/host: those that the compiler makes on every system.
+fn __mac_os_syscall(n, a, b, c, d, e, f int) int {
+	if n == 0 { return __sys_0(a, b, c, 0, 0, 0) }
+	if n == 1 { return __sys_1(a, b, c, 0, 0, 0) }
+	if n == 2 { return __sys_2(a, b, c, 0, 0, 0) }
+	if n == 3 { return __sys_3(a, 0, 0, 0, 0, 0) }
+	if n == 35 { return __sys_35(a, b, 0, 0, 0, 0) }
+	if n == 39 { return __sys_39(0, 0, 0, 0, 0, 0) }
+	if n == 228 { return __sys_228(a, b, 0, 0, 0, 0) }
+	return -38
+}

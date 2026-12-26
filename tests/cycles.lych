@@ -13,7 +13,7 @@ struct List {
 	len int
 }
 
-fn set_prev(n Node, to Node) { n.prev = to }
+fn set_prev(n, to Node) { n.prev = to }
 
 fn add_node(l List, id int) {
 	n := Node{id: id}
@@ -63,7 +63,7 @@ struct Tree {
 	kids []Tree
 }
 
-fn adopt(t Tree, k Tree) { append(t.kids, k) }
+fn adopt(t, k Tree) { append(t.kids, k) }
 
 fn child(t Tree, name str) Tree {
 	k := Tree{name: name, parent: t}
@@ -207,7 +207,7 @@ struct Ring {
 	out chan int
 }
 
-fn set_mate(a Ring, b Ring) { a.mate = b }
+fn set_mate(a, b Ring) { a.mate = b }
 
 fn ring(id int, on ?Ring, shared []str, out chan int) Ring {
 	a := Ring{id: id, on: on, shared: shared, out: out}
@@ -267,7 +267,7 @@ struct Own {
 	chain ?Chain
 }
 
-fn set_me(a Own, b Own) { a.me = b }
+fn set_me(a, b Own) { a.me = b }
 
 test "a long chain that hangs on a cycle" {
 	before := live_objects()
@@ -285,7 +285,7 @@ struct Task {
 	rank int
 }
 
-fn need(a Task, b Task) { append(a.needs, b) }
+fn need(a, b Task) { append(a.needs, b) }
 
 fn rank(t Task) int {
 	// Leaves cycles behind while the list that calls it is being sorted.
@@ -362,7 +362,7 @@ struct Words {
 	more ?Words
 }
 
-fn set_more(a Words, b Words) { a.more = b }
+fn set_more(a, b Words) { a.more = b }
 
 test "a long list of constant texts beside cycles" {
 	before := live_objects()
@@ -424,7 +424,7 @@ struct Wide {
 	name str
 }
 
-fn wave(n int, kind int) []Small {
+fn wave(n, kind int) []Small {
 	kept := make([]Small, 0)
 	for i in 0..n {
 		x := Small{id: i}
@@ -546,7 +546,7 @@ test "waves of objects of other sizes" {
 
 // Chains without a cycle, though their types could have one: they are freed at once, whole pages of
 // them, also while a search goes through the heap.
-fn chain(n int, kind int) Small {
+fn chain(n, kind int) Small {
 	x := Small{id: 0}
 	for i in 1..n {
 		if (i + kind) % 5 < kind {
@@ -574,7 +574,7 @@ fn length(x Small) int {
 }
 
 // A broad tree without a cycle.
-fn broad(n int, kind int) Task {
+fn broad(n, kind int) Task {
 	root := Task{id: n}
 	for i in 0..n {
 		t := Task{id: i}

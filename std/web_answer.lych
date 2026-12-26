@@ -74,7 +74,7 @@ fn web_done(c Ctx, r Response) Response {
 	return __web_finish(c, r, false)
 }
 
-fn __web_set_default(h map[str]str, name str, value str) {
+fn __web_set_default(h map[str]str, name, value str) {
 	for k, v in h {
 		if lower(k) == lower(name) { return }
 	}
@@ -121,7 +121,7 @@ fn __web_finish(c Ctx, r Response, static bool) Response {
 
 // Adds the hidden csrf field after each <form ...> tag whose method is post and whose
 // action stays on this site, unless the page already has a field named csrf.
-fn __web_inject(html str, field str) str {
+fn __web_inject(html, field str) str {
 	if contains(html, "name=\"csrf\"") { return html }
 	low := lower(html)
 	if !contains(low, "<form") { return html }
@@ -153,7 +153,7 @@ fn __web_inject(html str, field str) str {
 }
 
 // The value of an attribute in the text of a tag (lower case), or "".
-fn __web_attr(tag str, name str) str {
+fn __web_attr(tag, name str) str {
 	at := 0
 	while true {
 		k := find_from(tag, name, at)
@@ -217,7 +217,7 @@ fn content_type(path str) str {
 // (double encoding), names that start with a dot (.env, .git) or end with a dot or space,
 // and the Windows device names (CON, NUL, COM1...). The path is decoded once first, so
 // %2e%2e and %2f are caught too.
-fn web_safe_path(dir str, url_path str) ?str {
+fn web_safe_path(dir, url_path str) ?str {
 	if !starts_with(url_path, "/") { return none }
 	p := __web_unpercent(url_path[1..])
 	if p == "" || contains(p, "%") { return none }

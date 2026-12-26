@@ -36,13 +36,13 @@ fn __held_new(c int) int {
 }
 
 // Adds n bytes that are there in any case.
-fn __held_put(c int, n int) {
+fn __held_put(c, n int) {
 	__xadd(c + 8, n)
 	__xadd(__proc_block() + __HELD, n)
 }
 
 // Adds n bytes if there is room: 0, or 1 when the connection holds too much, 2 when all of them do.
-fn __held_add(c int, n int) int {
+fn __held_add(c, n int) int {
 	mine := __xadd(c + 8, n) + n
 	all := __xadd(__proc_block() + __HELD, n) + n
 	why := 0
@@ -74,7 +74,7 @@ fn __held_drop(c int) {
 // ---- calls ----
 
 // n more bytes for a call, or fewer. Fails, and stops the call, when there is no room.
-fn __held_call(b int, n int) ! {
+fn __held_call(b, n int) ! {
 	c := __ld(b + 16)
 	if n > 0 {
 		why := __held_add(c, n)
@@ -107,7 +107,7 @@ fn __held_user_end(b int) {
 // ---- messages ----
 
 // Room for a message that grows from one size to another one while it comes in.
-fn __held_message(c int, n int) bool {
+fn __held_message(c, n int) bool {
 	why := __held_add(c, n)
 	if why == 0 { __st(c + 16, __ld(c + 16) + n) } else { __st(c + 24, why) }
 	return why == 0

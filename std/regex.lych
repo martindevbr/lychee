@@ -115,6 +115,8 @@ struct RxProg {
 	ops []int
 	xs []int
 	ys []int
+	// How many nodes __rx_comp has seen: those without instructions, as (?:) or a{0}, take time too.
+	seen int
 }
 
 const __RX_CHAR = 1
@@ -134,9 +136,12 @@ const __RX_NO_EDGE = 13
 
 const __RX_MAX_REPEAT = 1000
 const __RX_MAX_PROG = 100000
+const __RX_MAX_NODES = 5000000
+const __RX_MAX_GROUPS = 100
+const __RX_MAX_PATTERN = 65536
 const __RX_MAX_DEPTH = 200
 
-fn __rx_add(pr RxProg, op int, x int, y int) int {
+fn __rx_add(pr RxProg, op, x, y int) int {
 	append(pr.ops, op)
 	append(pr.xs, x)
 	append(pr.ys, y)
@@ -144,7 +149,7 @@ fn __rx_add(pr RxProg, op int, x int, y int) int {
 }
 
 // Points the two branches of the split at `at`: first = the preferred branch.
-fn __rx_split_to(pr RxProg, sp int, greedy bool, body int, after int) {
+fn __rx_split_to(pr RxProg, sp int, greedy bool, body, after int) {
 	if greedy {
 		pr.xs[sp] = body
 		pr.ys[sp] = after
@@ -165,6 +170,8 @@ fn __rx_copies(pr RxProg, node RxNode, n int) ! {
 }
 
 fn __rx_comp(pr RxProg, node RxNode) ! {
+	pr.seen += 1
+	if pr.seen > __RX_MAX_NODES { fail "regex: pattern too large (more than ${__RX_MAX_NODES} parts, counted as often as {n} repeats them) at position 0" }
 	if len(pr.ops) > __RX_MAX_PROG { fail "regex: pattern too large (more than ${__RX_MAX_PROG} instructions) at position 0" }
 	match node {
 		RxEmpty { }
@@ -236,6 +243,8 @@ fn __rx_comp(pr RxProg, node RxNode) ! {
 // `bol` is set; `$`, \b and what looks at lines always do.
 fn __rx_start(pr RxProg, classes [][]bool, ranges []RxClass, bol bool, first []bool) int {
 	seen := make([]bool, len(pr.ops))
+	// a class counts once, however often {n} has copied it
+	done := make([]bool, len(classes))
 	stack := [0]
 	found := 0
 	while len(stack) > 0 {
@@ -262,7 +271,8 @@ fn __rx_start(pr RxProg, classes [][]bool, ranges []RxClass, bol bool, first []b
 				for c in 0..256 {
 					if c != pr.xs[pc] { first[c] = true }
 				}
-			} else {
+			} else if !done[pr.xs[pc]] {
+				done[pr.xs[pc]] = true
 				__rx_class_starts(ranges[pr.xs[pc]], classes[pr.xs[pc]], first)
 			}
 		}
@@ -288,6 +298,7 @@ fn regex_compile(pattern str) !Regex {
 	}
 	node := __rx_parse_alt(p, 0)?
 	if p.at < len(pattern) { fail __rx_err(p.at, "unmatched )") }
+	if p.groups > __RX_MAX_GROUPS { fail __rx_err(0, "more than ${__RX_MAX_GROUPS} groups (write (?:...) for one that is not needed)") }
 	pr := RxProg{ops: make([]int, 0), xs: make([]int, 0), ys: make([]int, 0)}
 	__rx_add(pr, __RX_SAVE, 0, 0)
 	__rx_comp(pr, node)?
@@ -350,17 +361,17 @@ fn __rx_need(nd RxNeed, node RxNode) {
 				__rx_need(nd, inner)
 			}
 			__rx_need_end(nd)
-			nd.lead = __rx_sum(nd.lead, __rx_longest(node))
+			if nd.lead >= 0 { nd.lead = __rx_sum(nd.lead, __rx_longest(node)) }
 		}
 		else {
 			__rx_need_end(nd)
-			nd.lead = __rx_sum(nd.lead, __rx_longest(node))
+			if nd.lead >= 0 { nd.lead = __rx_sum(nd.lead, __rx_longest(node)) }
 		}
 	}
 }
 
 // Sums of lengths where -1 stands for any length, as does more than a million.
-fn __rx_sum(a int, b int) int {
+fn __rx_sum(a, b int) int {
 	if a < 0 || b < 0 || a + b > 1000000 { return -1 }
 	return a + b
 }
@@ -471,7 +482,7 @@ fn __rx_expand(buf []byte, m Match, repl str) []byte {
 
 // Replaces every match. In `replacement`, $0 is the whole match, $1 to $9 are groups
 // (nothing when the group does not exist or did not take part) and $$ is a dollar sign.
-fn regex_replace(re Regex, text str, replacement str) str {
+fn regex_replace(re Regex, text, replacement str) str {
 	buf := make([]byte, 0)
 	last := 0
 	known := make([]int, 0)

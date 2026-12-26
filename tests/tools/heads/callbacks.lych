@@ -1,24 +1,24 @@
 // Goes wrong in functions that the system calls and in DLLs, one way for each word: callbacks.lych.
 import "std/http"
 
-extern "msvcrt.dll" "qsort" fn qsort(p ptr, n int, size int, f fn(int, int) int)
-extern "kernel32.dll" "RtlMoveMemory" fn peek(to ptr, from int, n int)
+extern "msvcrt.dll" "qsort" fn qsort(p ptr, n, size int, f fn(int, int) int)
+extern "kernel32.dll" "RtlMoveMemory" fn peek(to ptr, from, n int)
 extern "kernel32.dll" "RtlMoveMemory" fn copy_to(to int, from ptr, n int)
-extern "kernel32.dll" "CreateThread" fn thread(a int, b int, f fn(int) int, x int, y int, z int) int
-extern "kernel32.dll" "WaitForSingleObject" fn wait_for(h int, ms int) int
+extern "kernel32.dll" "CreateThread" fn thread(a, b int, f fn(int) int, x, y, z int) int
+extern "kernel32.dll" "WaitForSingleObject" fn wait_for(h, ms int) int
 
-extern "kernel32.dll" "RaiseException" fn raise(code int, flags int, n int, p int)
+extern "kernel32.dll" "RaiseException" fn raise(code, flags, n, p int)
 extern "kernel32.dll" "lstrlenA" fn length(p int) i32
 
 extern "kernel32.dll" "FlsAlloc" fn local_slot(f fn(int)) i32
-extern "kernel32.dll" "FlsSetValue" fn set_local(slot int, v int) i32
+extern "kernel32.dll" "FlsSetValue" fn set_local(slot, v int) i32
 
 fn over(v int) {
 	println("over ${v}")
 	print("and out")
 }
 
-fn down(a int, b int) int {
+fn down(a, b int) int {
 	qsort([1, 2], 2, 8, down)
 	return 0
 }
@@ -34,14 +34,14 @@ fn deep(n int) int {
 	return deep(n + 1) + 1
 }
 
-fn wrong(a int, b int) int {
+fn wrong(a, b int) int {
 	xs := [1, 2]
 	return xs[at(a) + 5]
 }
 
-fn too_deep(a int, b int) int { return deep(0) }
+fn too_deep(a, b int) int { return deep(0) }
 
-fn ends(a int, b int) int {
+fn ends(a, b int) int {
 	println("bye")
 	exit(7)
 }

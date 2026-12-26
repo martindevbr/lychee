@@ -12,7 +12,7 @@ fn waiting(n int) !int {
 	return used
 }
 
-test "a thread that waits takes less than 56 KB" {
+test "a thread that waits takes less than 40 KB, more where the system wants it" {
 	if n := env("THREADS_THAT_WAIT") {
 		// Started by the lines below.
 		c := make(chan int)
@@ -24,7 +24,12 @@ test "a thread that waits takes less than 56 KB" {
 	if (env("LYCHEE_INTERP") or "") != "" { return }
 	alone := waiting(0)?
 	many := waiting(40)?
-	assert many > alone && (many - alone) / 40 < 56
+	most := 40
+	// 20 KB of the stack are to guard, so that the registers of a fault fit there.
+	if os_name() == "windows" { most = 56 }
+	// Pages of 16 KB: the stack, the globals, the stack for faults and the heap begin one each, which makes 66 KB.
+	if os_name() == "macos" { most = 80 }
+	assert many > alone && (many - alone) / 40 < most
 }
 
 struct Leaf {

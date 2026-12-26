@@ -3,7 +3,7 @@
 // which is where a function of the library ends.
 
 // The page. `policy` is for one that no server sends with its headers.
-fn app_html(name str, policy str, look bool) str {
+fn app_html(name, policy str, look bool) str {
 	title := replace(replace(replace(name, "&", "&amp;"), "<", "&lt;"), "\"", "&quot;")
 	first := "<link rel=\"manifest\" href=\"/app.json\">\n"
 	if policy != "" { first = "<meta http-equiv=\"Content-Security-Policy\" content=\"${policy}\">\n" }
@@ -25,7 +25,7 @@ ${more}<div id=\"app\"></div>
 }
 
 fn app_csp() str {
-	return "default-src 'self'; script-src 'self' 'wasm-unsafe-eval'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; object-src 'none'; base-uri 'none'; form-action 'self'; frame-ancestors 'none'"
+	return "default-src 'self'; script-src 'self' 'wasm-unsafe-eval'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; connect-src 'self' blob:; object-src 'none'; base-uri 'none'; form-action 'self'; frame-ancestors 'none'"
 }
 
 // What a browser asks for to put the page beside the other apps.
@@ -85,6 +85,7 @@ label > input, label > select, label > textarea { display: block; margin-top: .2
 input, select, textarea, button { font: inherit; color: inherit; }
 input:not([type=checkbox], [type=radio]), select, textarea { width: 100%; min-height: 2.75rem; padding: .5rem .75rem; background: var(--card); border: 1px solid var(--edge); border-radius: .5rem; }
 input[type=checkbox], input[type=radio] { width: 1.375rem; height: 1.375rem; margin: 0; flex: none; accent-color: var(--accent); }
+[aria-invalid=true]:is(input, select, textarea) { border-color: var(--bad); box-shadow: inset 0 0 0 1px var(--bad); }
 ::placeholder { color: var(--soft); opacity: 1; }
 button { min-height: 2.75rem; min-width: 2.75rem; padding: .5rem 1rem; border: 1px solid transparent; border-radius: .5rem; background: var(--accent); color: var(--on-accent); font-weight: 600; cursor: pointer; }
 button.quiet { background: none; color: var(--accent); }

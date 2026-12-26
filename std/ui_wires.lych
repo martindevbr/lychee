@@ -3,13 +3,15 @@
 
 import "std/js"
 
-extern "lychee" "ui" fn __js_ui(p ptr, n ptr, entry ptr) i32
+extern "lychee" "ui" fn __js_ui(p, n, entry ptr) i32
 
 // Sends fields that end with a zero byte. What comes back is a text.
 fn __ui_send(fields str) str {
 	flush()
 	return __js_answer(__js_ui(fields, len(fields), __ld(__addr(__ui_event))))
 }
+
+fn __ui_valid(place str) bool { return __ui_ask(["valid", place]) == "1" }
 
 fn __ui_ask(fields []str) str {
 	out := make([]byte, 0)
@@ -22,4 +24,19 @@ fn __ui_told(n int) str { return __js_answer(n) }
 
 fn __ui_answer(text str) {
 	if text != "" { __ui_ask(["answer", text]) }
+}
+
+// Behind the text of a bound number: which field of which value it is, and how often the program has written it.
+fn __ui_stamped[T](x T, field int, text str) str {
+	at := __addr(x) * 1024 + field
+	return "${text}\x01${at}.${__ui_page().puts[at] or 0}"
+}
+
+// The program writes a field of x that is bound (compiler/check/ui.lych).
+fn __ui_put[T](x T, field int) T {
+	u := __ui_page()
+	at := __addr(x) * 1024 + field
+	if len(u.puts) > 4096 { u.puts = make(map[int]int) }
+	u.puts[at] = (u.puts[at] or 0) + 1
+	return x
 }

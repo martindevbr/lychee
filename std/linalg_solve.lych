@@ -13,7 +13,7 @@ struct __LuFac {
 
 // Factors columns j0 to j0 + nc of the rows from j0 on; the left half first, then the rest
 // with a matrix product (Toledo's recursive LU).
-fn __la_lu_rec(f __LuFac, j0 int, nc int) {
+fn __la_lu_rec(f __LuFac, j0, nc int) {
 	n := f.n
 	d := __la_p(f.d)
 	ld := n * 8
@@ -158,7 +158,7 @@ fn __la_rcond(a Mat, f __LuFac, by_row bool) float {
 }
 
 // M^T x = diag(w) A^-T D x, for __la_rcond.
-fn __la_mt(f __LuFac, x []float, cols []float, w []float) []float {
+fn __la_mt(f __LuFac, x, cols, w []float) []float {
 	n := f.n
 	d := __la_p(f.d)
 	y := make([]float, n)
@@ -188,7 +188,7 @@ fn __la_lu_apply(f __LuFac, b []float) []float {
 }
 
 // x becomes the solution of T y = x, for the triangle of __la_trsm.
-fn __la_tri(lower bool, n int, t int, x []float) {
+fn __la_tri(lower bool, n, t int, x []float) {
 	xp := __la_p(x)
 	if lower {
 		for i in 1..n { x[i] -= __la_dot(t + i * n * 8, xp, i) }
@@ -231,11 +231,11 @@ fn solve(a Mat, b []float) ![]float {
 }
 
 // The matrix x with a x = b: one system for each column of b.
-fn solve_mat(a Mat, b Mat) !Mat {
+fn solve_mat(a, b Mat) !Mat {
 	return __la_solve_mat(a, b, "solve_mat")?
 }
 
-fn __la_solve_mat(a Mat, b Mat, who str) !Mat {
+fn __la_solve_mat(a, b Mat, who str) !Mat {
 	__la_ok(b, who)
 	f := __la_lu(a, who)?
 	if b.rows != a.rows { fail "${who}: a is ${__la_size(a)} and b is ${__la_size(b)}; they need the same number of rows" }
@@ -336,7 +336,7 @@ fn cholesky(a Mat) !Mat {
 // Factors the n rows at a, of which only the part on and above the diagonal is read, and leaves
 // l below it; the result is the row where a root of a number not above 0 is needed, or -1.
 // Halves, as in __la_lu_rec, with l also kept transposed above the diagonal.
-fn __la_chol(a int, la int, n int) int {
+fn __la_chol(a, la, n int) int {
 	if n > 24 {
 		h := n - max(n / 24, 1) * 12
 		up := a + h * 8
@@ -365,7 +365,7 @@ fn __la_chol(a int, la int, n int) int {
 
 // C -= A B for a product that is symmetric: only the part of C on and above the diagonal, and
 // some more, is right afterwards.
-fn __la_mm_upper(n int, k int, a int, la int, b int, lb int, c int, lc int) {
+fn __la_mm_upper(n, k, a, la, b, lb, c, lc int) {
 	if n <= 48 {
 		__la_mm(true, n, n, k, a, la, b, lb, c, lc)
 		return

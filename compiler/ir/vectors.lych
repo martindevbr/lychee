@@ -116,7 +116,7 @@ fn program() Program {
 }
 
 // Adds an operation, or finds the same one. What reads or changes memory is never the same.
-fn ov_op(p Program, op int, a int, b int, c int) int {
+fn ov_op(p Program, op, a, b, c int) int {
 	x := VecOp{op: op, a: a, b: b, c: c}
 	if op != VP_LOAD && op != VP_STORE && op != VP_CHECK && op != VP_STOP {
 		for k, o in p.ops {
@@ -131,7 +131,7 @@ fn ov_const(p Program, v int) int {
 	return ov_op(p, VP_CONST, v, 0, 0)
 }
 
-fn shift(p Program, s int, a int, n int) int {
+fn shift(p Program, s, a, n int) int {
 	if n == 0 { return a }
 	if s == IB_SHL { return ov_op(p, VP_SHL, a, n, 0) }
 	x := ov_op(p, VP_SHR, a, n, 0)

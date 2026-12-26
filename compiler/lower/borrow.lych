@@ -74,6 +74,8 @@ struct Scan {
 	seen map[int]int
 	// uses that may move whatever comes after them, as bw_key
 	moves []int
+	// deferred statements use locals after their last use in the text: nothing is moved
+	defers bool
 }
 
 struct Leaving {
@@ -85,7 +87,7 @@ struct Leaving {
 const BW_FOREVER = 1152921504606846976
 
 // A use of a local by its slot and place. Lines and columns take 48 bits.
-fn bw_key(slot int, pos int) int {
+fn bw_key(slot, pos int) int {
 	return (slot << 48) ^ pos
 }
 
@@ -225,10 +227,14 @@ fn bw_stmt(w Scan, s tree.TS) {
 		}
 		TsBreak { }
 		TsContinue { }
+		TsDefer(b, _) {
+			w.defers = true
+			bw_block(w, b)
+		}
 	}
 }
 
-fn used(w Scan, slot int, pos int) {
+fn used(w Scan, slot, pos int) {
 	key := bw_key(slot, pos)
 	w.seen[key] = (w.seen[key] or 0) + 1
 	if v := w.leaving {
@@ -431,6 +437,7 @@ fn bw_plan(tt tree.Types, counts []int, f tree.TFunc, reach BwReach, takes int) 
 		if w.last[s] >= 0 && w.times[s] == 1 && w.sure[s] { append(w.moves, bw_key(s, w.place[s])) }
 	}
 	p := Plan{free: free, moves: {}}
+	if w.defers { return p }
 	for key in w.moves {
 		s := key >> 48
 		// The place names the use only when no other use shares it.

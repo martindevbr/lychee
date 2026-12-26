@@ -8,6 +8,8 @@ lychee dev server.lych                            runs all of it at http://local
 lychee build --target android page/page.lych      the app for the server that lychee.mod names
 ```
 
+![The shopping list of examples/shopping on a phone: an entry is typed; and started without a network, with three changes that wait](app-phone.png)
+
 ## The parts
 
 `shared.lych` has the types and one struct of functions, which server and page import. `server.lych` writes them for the user who has signed in:
@@ -15,10 +17,12 @@ lychee build --target android page/page.lych      the app for the server that ly
 ```
 struct Shop { home fn() !?Home  add fn(str) !  tick fn(int, bool) ! }          // shared.lych
 
-app_serve(App{name: "Shopping", db: db}, user => Shop{                          // server.lych, in main
-	home: () => home(db, user)?, add: text => add(db, user, text)?, tick: (id, done) => tick(db, user, id, done)?,
-})?
+fn add(db Db, user AppUser, text str) ! { ... }                                 // server.lych, and so on for each field
+
+app_serve(App{name: "Shopping", db: db}, user => app_functions[Shop](db, user))?   // in main
 ```
+
+`app_functions[Shop](db, user)` takes for each field of the struct the function of the program with its name. Before the parameters of the field that function has `db Db`, `user AppUser`, both or neither. One that is missing or does not fit is a compile error with the line to write. The struct can also be written by hand: `Shop{home: () => home(db, user)?, ...}`.
 
 `user.id` and `user.name` come from the session, never from the page. Everything else does come from a page that anybody can change, so check in each function that what it touches belongs to the user. The text of `fail` is shown to the user.
 
@@ -45,7 +49,7 @@ fn main() {
 | `app_words(AppWords{...})` | first of all: what std/app says, in the language of the program |
 | `app_user() AppUser`, `app_say(text)`, `app_sign_out()` | who is here; a word at the bottom; the end of the session |
 
-Changing data needs no message to the others: after each commit of the database, whoever made it, the live functions are asked again. In a test of the page `app_open[T]()` gives functions to build the view with; those of the server are tested as they are, with an `AppUser` made by hand.
+Changing data needs no message to the others: after each commit of the database, whoever made it, the live functions are asked again. In a test of the page `app_open[T]()` gives functions to build the view with; those of the server are tested as they are, with an `AppUser` made by hand and a `db_for_test()?` ([std/db](db.md)).
 
 `App` has `name`, `db`, `port` (8080), `dir` (`"page"`), `closed` (nobody makes an account but `app_add_user(db, name, password)?`), `words` and `web`, the settings of [std/web](web.md): `https: true` behind a proxy, `rate`, `csp`. `http_tls` serves https without a proxy. The tables `app_users`, `app_sessions` and `app_changes` are in your database; `app_users(db)?` gives everybody.
 
@@ -59,7 +63,7 @@ Changing data needs no message to the others: after each commit of the database,
 - **Guessing passwords.** In ten minutes: 20 tries from one address, 30 wrong ones for one account from everywhere. Right ones are limited to 60 on devices that are new to him, and to 60 on each device that knows him; changing the password with an open session never is. A device where the user has signed in before (the last five users of it) has a count of its own, so strangers who guess lock him out only on a device that is new to him. An address can make ten accounts in an hour.
 - **Errors.** The user reads the text that your code gives to `fail`. What a function of the library reports with `?` may have paths in it: it goes to the log, and the user reads "The server could not do this." To show such an error, catch it and `fail` with words of your own.
 - **Limits.** 50 open pages for a user; a page that reads nothing for 30 seconds is disconnected, and the fullest ones when 64 MB wait for all together. They connect again by themselves.
-- **Values from the page have their types, and nothing more.** A `Decimal` or a `Big` made by hand can have parts that no function of the library would give: take an amount as text and read it with `dec_parse` on the server ([examples/expenses](../../examples/expenses)). Keep it in the database with `dec_text`.
+- **Values from the page have their types, and nothing more.** A `Decimal` is checked: it is always a number ([examples/expenses](../../examples/expenses)). Whether it may be below zero, or have three places, is for your function to say. A `Big` made by hand can have parts that no function of the library would give: take it as text and read it with `big_parse` on the server.
 
 ## Changes that wait
 
@@ -122,7 +126,7 @@ The app has the files of the page in it and asks this server for everything else
 
 ## The look
 
-Light and dark, for a phone first, with room for a thumb and for the keyboard. Plain elements look right by themselves: headings, forms, lists, buttons, `<dialog>`. Classes: `bar` (a row of a field and a button), `rows` (a list with lines between), `card`, `soft` (less important), `done`, and `button.quiet`. `page/look.css` comes after it, best with other values for the variables `--accent`, `--on-accent`, `--back`, `--card`, `--text`, `--soft`, `--line`. `page/index.html` replaces the whole page around it; `page/icon.png` is its picture.
+Light and dark, for a phone first, with room for a thumb and for the keyboard. Plain elements look right by themselves: headings, forms, lists, buttons, `<dialog>`. Classes: `bar` (a row of a field and a button), `rows` (a list with lines between), `card`, `soft` (less important), `done`, and `button.quiet`. `app_rows(map(s.notes, row), "Nothing here yet.")` is a list of class `rows`, or the text in a card when it is empty. `page/look.css` comes after it, best with other values for the variables `--accent`, `--on-accent`, `--back`, `--card`, `--text`, `--soft`, `--line`. `page/index.html` replaces the whole page around it; `page/icon.png` is its picture.
 
 `app_change_password()` in the page opens the form for the old and the new password.
 
@@ -130,4 +134,4 @@ Light and dark, for a phone first, with room for a thumb and for the keyboard. P
 
 `app_serve` gives out these files; a server of your own can give the same ones: `app_html`, `app_csp` (the header that keeps foreign scripts out), `app_css`, `app_manifest` and `app_offline` (the service worker).
 
-The example is [examples/shopping](../../examples/shopping): a list for a household, in 2,100 tokens and four files. [examples/expenses](../../examples/expenses) has the money of a group, in 1,570.
+The example is [examples/shopping](../../examples/shopping): a list for a household, in 1,940 tokens and four files. [examples/expenses](../../examples/expenses) has the money of a group, in 1,470, and [examples/booking](../../examples/booking) the rooms of a house with a filter, a form and a screen for each booking, in 3,520.

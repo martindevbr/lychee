@@ -113,7 +113,7 @@ fn freer(kind int) str {
 	return ["__release", "__rawfree", "__sfree", "the end of a thread"][kind]
 }
 
-fn vs_mark(s Shadow, i int, n int, state int) {
+fn vs_mark(s Shadow, i, n, state int) {
 	mem_fill(s.map, i, n, state)
 }
 
@@ -126,7 +126,7 @@ fn _writes(how int) bool {
 	return how == VU_WRITE || how == VU_PUT_BYTE || how == VU_WRITE_MANY
 }
 
-fn _allowed(state int, how int) bool {
+fn _allowed(state, how int) bool {
 	state = state & 127
 	if state == VS_RW { return true }
 	if state == VS_RO { return !_writes(how) }
@@ -138,7 +138,7 @@ fn _allowed(state int, how int) bool {
 }
 
 // Whether the n bytes from place i on, inside the memory, may be used this way.
-fn allows(s Shadow, i int, n int, how int) bool {
+fn allows(s Shadow, i, n, how int) bool {
 	// Eight at a time while they are plain memory.
 	while n >= 8 && mem_get64(s.map, i) == 0x0101010101010101 {
 		i += 8
@@ -152,7 +152,7 @@ fn allows(s Shadow, i int, n int, how int) bool {
 	return true
 }
 
-fn secret(s Shadow, i int, n int) bool {
+fn secret(s Shadow, i, n int) bool {
 	if i < 0 || n < 0 || i > len(s.map) - n { return false }
 	for k in i..i + n {
 		if s.map[k] >= VS_SECRET { return true }
@@ -160,7 +160,7 @@ fn secret(s Shadow, i int, n int) bool {
 	return false
 }
 
-fn set_secret(s Shadow, i int, n int, on bool) {
+fn set_secret(s Shadow, i, n int, on bool) {
 	if i < 0 || n < 0 || i > len(s.map) - n { return }
 	for k in i..i + n {
 		if on { s.map[k] = byte(s.map[k] | VS_SECRET) } else { s.map[k] = byte(s.map[k] & 127) }
@@ -190,13 +190,13 @@ fn _shadow_bin(total int) int {
 	return at + total / step
 }
 
-fn _hash(a int, b int, c int) int {
+fn _hash(a, b, c int) int {
 	m := 0x9E3779B97F4A7C15
 	return wrapping_mul(wrapping_add(wrapping_mul(wrapping_add(wrapping_mul(a, m), b), m), c), m) >> 32
 }
 
 // The number of a call stack, given as three words.
-fn stack(s Shadow, a int, b int, c int) int {
+fn stack(s Shadow, a, b, c int) int {
 	mask := len(s.slots) - 1
 	at := _hash(a, b, c) & mask
 	while s.slots[at] != 0 {
@@ -231,25 +231,25 @@ fn stack_of(s Shadow, n int) []int {
 	return out
 }
 
-fn _low(s Shadow, k int, word int) int {
+fn _low(s Shadow, k, word int) int {
 	return mem_get64(s.table, k * VS_RECORD + word) & VS_LOW
 }
 
-fn _high(s Shadow, k int, word int) int {
+fn _high(s Shadow, k, word int) int {
 	return (mem_get64(s.table, k * VS_RECORD + word) >> 32) & VS_LOW
 }
 
-fn _set_low(s Shadow, k int, word int, v int) {
+fn _set_low(s Shadow, k, word, v int) {
 	mem_put64(s.table, k * VS_RECORD + word, _high(s, k, word) << 32 | v)
 }
 
-fn _set_high(s Shadow, k int, word int, v int) {
+fn _set_high(s Shadow, k, word, v int) {
 	mem_put64(s.table, k * VS_RECORD + word, v << 32 | _low(s, k, word))
 }
 
 // A new block of n bytes, in memory that was free or at place i when that is not 0; its
 // number, or 0 when there is no free memory for it.
-fn enter(s Shadow, i int, n int, kind int, owner int, made int) int {
+fn enter(s Shadow, i, n, kind, owner, made int) int {
 	k := 0
 	if i == 0 {
 		bin := _shadow_bin(vs_total(n))
@@ -292,7 +292,7 @@ fn live(s Shadow, k int) bool {
 }
 
 // Whether block k is a live one of the thread with these globals.
-fn is_of(s Shadow, k int, owner int) bool {
+fn is_of(s Shadow, k, owner int) bool {
 	return vs_size(s, k) > 0 && _low(s, k, 16) & -4 == (owner & 0xFFFFFFF8) | VS_LIVE
 }
 
@@ -301,7 +301,7 @@ fn vs_block(s Shadow, k int) Block {
 }
 
 // Block k was freed: puts it at the end of those that wait, and lets the oldest go.
-fn retire(s Shadow, mem []byte, k int, freed int) {
+fn retire(s Shadow, mem []byte, k, freed int) {
 	_set_low(s, k, 16, _low(s, k, 16) ^ VS_LIVE)
 	_set_high(s, k, 16, 0)
 	_set_high(s, k, 8, freed)

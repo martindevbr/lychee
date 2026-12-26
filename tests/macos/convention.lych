@@ -1,0 +1,120 @@
+// The convention of C on Apple silicon, against functions that clang has made (convention.c, whose first lines say how).
+//   lychee test tests/macos/convention.lych
+
+extern "/tmp/libconvention.dylib" "mix" fn mix(a, b, c, d, e, f, g, h, i, j f32, k float, l f32) float
+extern "/tmp/libconvention.dylib" "both" fn both(a int, x float, b, c, d, e, f, g, h int, i ptr, y f32, j i32) float
+extern "/tmp/libconvention.dylib" "small" fn small(a, b, c, d, e, f, g, h, i, j i32, k ptr, l i32, m ptr) int
+extern "/tmp/libconvention.dylib" "half" fn half(x f32) f32
+extern "/tmp/libconvention.dylib" "odd" fn odd(x int) bool
+extern "/tmp/libconvention.dylib" "write_at" fn write_at(p int, x float) float
+
+extern "/tmp/libconvention.dylib" "bytes" fn bytes_of(a, b, c, d, e, f, g, h int, i, j bool, k byte, l i32, m bool, n ptr) int
+extern "/tmp/libconvention.dylib" "calls" fn calls(f fn(int, float, f32, int, int, int, int, int, int, int, float, float, float, float, float, float, f32, f32, int) f32) f32
+extern "/tmp/libconvention.dylib" "truth" fn truth(f fn(int) bool, x int) int
+extern "/tmp/libconvention.dylib" "elsewhere" fn elsewhere(f fn(int) int)
+extern "libSystem.B.dylib" fn qsort(p ptr, n, size int, f fn(int, int) int)
+extern "libSystem.B.dylib" "memcpy" fn peek(to ptr, from, n int) int
+
+test "floats of 32 bits beyond the eighth are packed, others are not" {
+	assert mix(1.0, 2.0, 3.0, 4.0, 5.0, 6.0, 7.0, 8.0, 9.0, 10.0, 0.25, 11.0) == 1.0 + 2.0 * 2.0 + 9.0 * 9.0 + 100.0 + 0.25 + 121.0
+}
+
+test "whole numbers and floats are counted apart" {
+	assert both(1, 0.5, 2, 3, 4, 5, 6, 7, 8, 9, 1.5, 10) == 12345678910.0 + 2.0
+}
+
+test "ints of C are packed, and a long is not" {
+	assert small(1, 1, 1, 1, 1, 1, 1, 1, -2, 3, 5000000000, -7, 11) == 8 - 2 * 10 + 3 * 100 + 5000000000 * 1000 - 7 * 10000 + 11 * 100000
+}
+
+test "a bool and a byte have one byte there" {
+	assert bytes_of(1, 1, 1, 1, 1, 1, 1, 1, false, true, 200, 7, true, 3) == 8 + 100 + 200000 + 7000000 + 100000000 + 3000000000
+}
+
+test "results" {
+	assert half(5.0) == 2.5
+	assert odd(3) && !odd(4)
+}
+
+fn _calls_it(p int) float { return write_at(p, 1.0) + 1.0 }
+
+test "a fault in C behind a call with floats names the caller" {
+	e := ""
+	attempt(() => { println(_calls_it(16)) }) catch x { e = x }
+	assert contains(e, "invalid memory access") && contains(e, "at _calls_it")
+	x := [0.0]
+	assert len(x) == 1
+}
+
+fn _all(a int, x, y float, b, c, d, e, f, g, h int, x3, x4, x5, x6, x7, x8, y9, y10 float, i int) float {
+	assert "${a} ${b} ${c} ${d} ${e} ${f} ${g} ${h} ${i}" == "-1 2 3 4 5 6 7 8 9"
+	assert [x, y, x3, x4, x5, x6, x7, x8, y9, y10] == [0.5, 1.5, 3.0, 4.0, 5.0, 6.0, 7.0, 8.0, 9.25, 10.75]
+	return y9 + y10
+}
+
+fn _is_big(x int) bool { return x > 10 }
+
+fn _number_at(p int) int {
+	b := [0]
+	peek(b, p, 8)
+	return b[0]
+}
+
+fn _by_value(a, b int) int { return _number_at(a) - _number_at(b) }
+
+fn _by_text(a, b int) int {
+	x := [3, 1, 2]
+	qsort(x, 3, 8, _by_value)
+	assert x == [1, 2, 3]
+	if "${_number_at(a)}" < "${_number_at(b)}" { return -1 }
+	return int("${_number_at(a)}" > "${_number_at(b)}")
+}
+
+test "C calls functions of the program, also inside each other" {
+	assert calls(_all) == 20.0
+	assert truth(_is_big, 11) == 1 && truth(_is_big, 10) == 0
+	zs := [10, 9, 100, 2]
+	qsort(zs, 4, 8, _by_text)
+	assert zs == [10, 100, 2, 9]
+}
+
+fn _sorts(c chan int) {
+	for k in 0..20 {
+		ys := []
+		for i in 0..2000 { append(ys, (i * 7919 + k) % 2003) }
+		qsort(ys, len(ys), 8, _by_value)
+		for i in 1..2000 { assert ys[i - 1] <= ys[i] }
+	}
+	send(c, 1)
+}
+
+test "on threads of the program too" {
+	c := make(chan int, 8)
+	for _ in 0..3 {
+		ids := []
+		for _ in 0..8 { append(ids, spawn(_sorts, c)) }
+		for id in ids { wait(id) }
+		for _ in 0..8 { assert recv(c)? == 1 }
+	}
+}
+
+fn _same(x int) int { return x + len("${x}") }
+
+fn _bad(a, b int) int { return [1][1 + (a & 7)] + b }
+
+fn main() {
+	if args() == ["elsewhere"] { elsewhere(_same) }
+	x := [2, 1]
+	if args() == ["bad"] { qsort(x, 2, 8, _bad) }
+	println("went on")
+}
+
+test "on a thread of C, and an error inside, the program ends and says why" {
+	file := "/tmp/lychee-convention"
+	r := run(["target/release/lychee", "build", "tests/macos/convention.lych", "-o", file])?
+	assert r.code == 0
+	r = run([file, "elsewhere"])?
+	assert r.code == 2 && contains(r.err, "on a thread of its own")
+	r = run([file, "bad"])?
+	assert r.code == 2 && contains(r.err, "out of bounds") && contains(r.err, "at _bad")
+}

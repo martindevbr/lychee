@@ -21,7 +21,7 @@ fn __ho_own(p int) bool {
 }
 
 // xs[i] = v for a list of references, in a turn.
-fn __par_set(xs int, i int, v int, d str, defs str, where str) {
+fn __par_set(xs, i, v int, d, defs, where str) {
 	if i < 0 || i >= __ld(xs) { __trap("index out of bounds", where) }
 	if __stamp() == 0 || __ho_own(xs) {
 		at := __ld(xs + 16) + i * 8
@@ -57,7 +57,7 @@ fn __ho_number(seen __HoSeen, v int) int {
 	return n
 }
 
-fn __ho_pack(v int, d int, seen __HoSeen) {
+fn __ho_pack(v, d int, seen __HoSeen) {
 	c := __ldb(d)
 	if !__dref(d) && c != 70 {
 		__pk8(v)
@@ -145,9 +145,14 @@ fn __ho_pack(v int, d int, seen __HoSeen) {
 	}
 }
 
+// Whether some loop makes values with references. The compiler puts the answer here.
+fn __par_hands() bool {
+	return true
+}
+
 // Leaves what the last blocks made at the loop.
 fn __par_hand(l int) {
-	if __pkn == 0 { return }
+	if !__par_hands() || __pkn == 0 { return }
 	node := __salloc(16 + __pkn)
 	__st(node + 8, __pkn)
 	__copy(node + 16, __pkb, __pkn)
@@ -162,6 +167,7 @@ fn __par_hand(l int) {
 // Puts what helpers have left at loop l where it belongs. What was there before stays for now (__par_gone): a later
 // result of the same turn can refer to it too.
 fn __par_take(l int) {
+	if !__par_hands() { return }
 	node := __xchg(l + 96, 0)
 	while node != 0 {
 		__upc = node + 16
@@ -285,13 +291,13 @@ global __ho_steps int
 // 1 when the list xs, which turns write to, is also v or somewhere inside of v, which they read; and when
 // v is so large or so deep that looking costs too much. Such a loop runs on one thread, as if `parallel` were not
 // there. The compiler asks only for a v whose type can hold such a list.
-fn __par_meets(xs int, v int, d str, defs str) int {
+fn __par_meets(xs, v int, d, defs str) int {
 	__pkdefs = __buf(__addr(defs))
 	__ho_steps = 100000 + 4 * __ld(xs)
 	return __ho_meets(xs, v, __buf(__addr(d)), 0)
 }
 
-fn __ho_meets(xs int, v int, d int, deep int) int {
+fn __ho_meets(xs, v, d, deep int) int {
 	if v == xs { return 1 }
 	c := __ldb(d)
 	if v == 0 || c == 115 || c == 99 || !__dref(d) && c != 70 { return 0 }

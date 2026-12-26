@@ -6,39 +6,61 @@ import "../android"
 import "../load"
 import "../paths"
 
-// Where the key is: $LYCHEE_ANDROID_KEY, else in the directory that Lychee has in the user's own.
-fn key_file() str {
+// Where the key is: $LYCHEE_ANDROID_KEY, else in the directory that Lychee has in the user's own. Without such a
+// directory it would come into the project.
+fn key_file() !str {
 	named := env("LYCHEE_ANDROID_KEY") or ""
 	if named != "" { return named }
 	if os_name() == "windows" {
-		if p := env("LOCALAPPDATA") { return paths.px_join(paths.px_join(p, "lychee"), "android.key") }
+		local := env("LOCALAPPDATA") or ""
+		if local != "" { return paths.px_join(paths.px_join(local, "lychee"), "android.key") }
 	}
-	return paths.px_join(paths.px_join(env("HOME") or (env("USERPROFILE") or "."), ".lychee"), "android.key")
+	for name in ["HOME", "USERPROFILE"] {
+		home := env(name) or ""
+		if home != "" { return paths.px_join(paths.px_join(home, ".lychee"), "android.key") }
+	}
+	fail "there is no home directory for the key of your apps (HOME is empty): name a file outside of the project with LYCHEE_ANDROID_KEY, and one with LYCHEE_UPLOAD_KEY for a bundle"
 }
 
-struct Held_key {
-	signer android.Signer
+// The key for Google Play: $LYCHEE_UPLOAD_KEY, else beside the other one.
+fn upload_file() !str {
+	named := env("LYCHEE_UPLOAD_KEY") or ""
+	if named != "" { return named }
+	return paths.px_join(paths.dir(key_file()?), "android-upload.key")
+}
+
+struct Key_text {
+	text str
 	// where it was written just now, "" when it was there before
 	made str
 }
 
-// The key at `path`, made when there is nothing at all. A key that is there and cannot be read is an
+struct Held_key {
+	signer android.Signer
+	made str
+}
+
+// The text of the key at `path`, made when there is nothing at all. A key that is there and cannot be read is an
 // error and never replaced: a new one could not update the apps that the old one signed.
-fn held_key(path str) !Held_key {
+fn key_text(path str, new fn() !str) !Key_text {
 	made := ""
 	if path_kind(path) == "" {
 		paths.make_dirs(paths.dir(path)) catch e { fail "cannot make the directory of the key ${path}: ${e}" }
 		// Of several builds at once one makes it; all of them, this one too, sign with what is there then.
-		if create_file(path, android.signer_text(android.new_signer()?)?) catch e { fail "cannot write the key: ${e}" } { made = path }
+		if create_file(path, new()?) catch e { fail "cannot write the key: ${e}" } { made = path }
 	}
-	text := read_file(path) catch e { fail "cannot read the key ${path}, and does not replace it: ${last_error()}" }
-	return Held_key{signer: android.read_signer(text) catch e { fail "the key ${path} cannot be used: ${e}" }, made: made}
+	return Key_text{text: read_file(path) catch e { fail "cannot read the key ${path}, and does not replace it: ${last_error()}" }, made: made}
+}
+
+fn held_key(path str) !Held_key {
+	k := key_text(path, () => { return android.signer_text(android.new_signer()?)? })?
+	return Held_key{signer: android.read_signer(k.text) catch e { fail "the key ${path} cannot be used: ${e}" }, made: k.made}
 }
 
 // Puts the module into an app. Returns the exit code.
 fn build_android(path str, module []byte, out str) int {
 	report := []
-	bytes := app(path, module, report) catch e {
+	bytes := app(path, module, ends_with(out, ".aab"), report) catch e {
 		error(e)
 		return 1
 	}
@@ -51,7 +73,7 @@ fn build_android(path str, module []byte, out str) int {
 	return 0
 }
 
-fn app(path str, module []byte, report []str) ![]byte {
+fn app(path str, module []byte, store bool, report []str) ![]byte {
 	name := paths.px_base(path)
 	if ends_with(name, ".lych") { name = name[..len(name) - 5] }
 	root := load.find_root(paths.dir(path))
@@ -67,38 +89,59 @@ fn app(path str, module []byte, report []str) ![]byte {
 	if a.files != "" {
 		dir := paths.px_join(root, a.files)
 		if !is_dir(dir) { fail "lychee.mod: `app files ${a.files}` is not a directory" }
-		android.collect(dir, key_file(), taken) catch e { fail "cannot read the files of ${dir}: ${e}" }
+		android.collect(dir, [key_file()?, upload_file()?], taken) catch e { fail "cannot read the files of ${dir}: ${e}" }
 		append(report, "${len(taken.files)} files of ${a.files}")
 		if len(taken.left) > 0 { append(report, "left out: ${join(taken.left, ", ")}") }
 	}
-	for own in ["${name}.js", "${name}.wasm", android.OLD_PAGE] {
-		if has(taken.files, own) { append(report, "${a.files}/${own} is not in the app: that name is the program's own") }
+	if is_app(module) { name = "page" }
+	program := [["${name}.wasm", str(module)], ["${name}.js", loader_text(module)]]
+	if is_page(module) { program = page_files(module, "${name}.wasm") }
+	for f in program {
+		if has(taken.files, f[0]) { append(report, "${a.files}/${f[0]} is not in the app: that name is the program's own") }
+		taken.files[f[0]] = f[1]
 	}
+	if has(taken.files, android.OLD_PAGE) { append(report, "${a.files}/${android.OLD_PAGE} is not in the app: that name is the program's own") }
 	if is_app(module) {
 		if a.server == "" { fail "the page of std/app needs its server: `app server https://shopping.example.com` in lychee.mod" }
 		// The server sends the same files to a browser.
-		name = "page"
 		look := paths.px_join(paths.dir(path), "look.css")
 		taken.files["index.html"] = app_html(a.label, replace(app_csp(), "; frame-ancestors 'none'", ""), file_exists(look))
 		taken.files["app.css"] = app_css()
 		if file_exists(look) { taken.files["look.css"] = read_file(look)? }
 	}
-	taken.files["${name}.js"] = loader_text(module)
-	taken.files["${name}.wasm"] = str(module)
 	if !has(taken.files, "index.html") {
 		taken.files["index.html"] = android.page(a, "${name}.js", contains(str(module), "\x06lychee\x03run"))
 	}
+	if !a.notes && contains(str(module), "lychee:note") { append(report, "it uses std/notify, which does nothing without `app allow notifications` in lychee.mod") }
+	if !a.peers && contains(str(module), "lychee:peer") { append(report, "it uses std/peer, which reaches nobody without `app allow peers` in lychee.mod") }
 	icon := ""
 	if a.icon != "" {
 		icon = read_file(paths.px_join(root, a.icon)) catch e { fail "cannot read the icon ${a.icon}: ${last_error()}" }
 		if !android.is_png(icon) { fail "the icon ${a.icon} is not a PNG" }
 	}
-	k := held_key(key_file())?
-	bytes := android.apk(a, taken.files, icon, k.signer)?
+	file := key_file()?
+	if store { file = upload_file()? }
+	if store && path_kind(file) == "" && (env("LYCHEE_UPLOAD_KEY") or "") != "" { fail "there is no file ${file}, which LYCHEE_UPLOAD_KEY names. To make a new key, build once without LYCHEE_UPLOAD_KEY and move the android-upload.key that it makes to this place" }
+	bytes := []
+	made := ""
+	if store {
+		k := key_text(file, android.new_upload)?
+		made = k.made
+		u := android.read_upload(k.text) catch e { fail "the key ${file} cannot be used: ${e}" }
+		bytes = android.aab(a, taken.files, icon, u)?
+	} else {
+		k := held_key(file)?
+		made = k.made
+		bytes = android.apk(a, taken.files, icon, k.signer)?
+	}
 	append(report, "${a.id}, version ${a.version}, ${may(a)}")
 	if !any(lines_, l => starts_with(l, "id ")) { append(report, "give it a name of its own before others get it: `app id br.com.example.${name}` in lychee.mod; it can never change") }
-	if os_name() != "windows" && (file_mode(key_file()) or 0) & 63 != 0 { append(report, "others on this computer can read your key: `chmod 600 ${key_file()}`") }
-	if k.made != "" { append(report, "made your key ${replace(k.made, "\\", "/")}: keep a copy, because without it nobody can update the app") }
+	if os_name() != "windows" && (file_mode(file) or 0) & 63 != 0 { append(report, "others on this computer can read your key: `chmod 600 ${file}`") }
+	if made != "" {
+		why := "without it nobody can update the app"
+		if store { why = "Google Play knows you by it, and it takes days to exchange a lost one" }
+		append(report, "made your key ${replace(made, "\\", "/")}: keep a copy, because ${why}")
+	}
 	return bytes
 }
 
@@ -114,14 +157,18 @@ fn dev_app(path str, port int) !str {
 	a.id += ".dev"
 	a.label += " (dev)"
 	// A key of its own: nobody updates an app of others with it.
-	k := held_key("${key_file()}.dev")?
+	k := held_key("${key_file()?}.dev")?
 	out := paths.px_join(root, "dev.apk")
 	write_file(out, str(android.apk(a, {}, "", k.signer)?))?
 	return out
 }
 
 fn may(a android.App) str {
-	if a.server != "" { return "talks to ${a.server}" }
-	if a.internet { return "may use the internet" }
-	return "no permissions"
+	out := []
+	if a.server != "" { append(out, "talks to ${a.server}") } else if a.internet && !a.peers { append(out, "may use the internet") }
+	if a.saves { append(out, "gives files to the user") }
+	if a.peers { append(out, "talks to servers that the user accepts") }
+	if a.notes { append(out, "may notify when the user agrees") }
+	if len(out) == 0 { return "no permissions" }
+	return join(out, ", ")
 }

@@ -5,7 +5,7 @@
 // to a room is one block for all its connections.
 
 // A frame with n bytes at p. The client masks what it sends.
-fn __ws_frame(op int, p int, n int, client bool) int {
+fn __ws_frame(op, p, n int, client bool) int {
 	head := 2
 	if n > 65535 {
 		head = 10
@@ -47,7 +47,7 @@ fn __ws_drop(f int) {
 
 // Puts a frame in the queue of a connection. False when the connection is over, or when a
 // client does not take what other threads send it (own is false). closing marks the last.
-fn __ws_put(core int, f int, closing bool, own bool) bool {
+fn __ws_put(core, f int, closing, own bool) bool {
 	if __fx != 0 { __outside() }
 	node := __salloc(16)
 	__os_lock(core)
@@ -156,7 +156,7 @@ fn __ws_stuck(core int) bool {
 
 // For a thread that waits until less is ahead: waits up to ms for the socket and sends. False when the connection is
 // over, or ends because nothing went for __WS_PING_MS.
-fn __ws_push(core int, ms int) bool {
+fn __ws_push(core, ms int) bool {
 	if __ws_stuck(core) { __ws_end(core) }
 	if __get_shared(core + 64) == 2 { return false }
 	__os_poll_fd(__ld(core + 56), true, ms)
@@ -164,7 +164,7 @@ fn __ws_push(core int, ms int) bool {
 }
 
 // Waits until a channel has room, or the connection is over, and sends meanwhile what other threads left.
-fn __ws_room(core int, c int) {
+fn __ws_room(core, c int) {
 	while !__chan_room(c, 0) && __get_shared(core + 64) == 0 {
 		if __get_shared(core + 88) > 0 { __ws_push(core, 20) } else { __chan_room(c, 250) }
 	}
@@ -181,7 +181,7 @@ fn __ws_kill(core int) {
 }
 
 // Receives up to n bytes to p, as __os_recv_nb, decrypted for wss.
-fn __ws_recv(core int, p int, n int) int {
+fn __ws_recv(core, p, n int) int {
 	t := __ld(core + 216)
 	fd := __ld(core + 56)
 	if t == 0 { return __os_recv_nb(fd, p, n) }
@@ -206,7 +206,7 @@ struct WsTls {
 	op fn(int, int, int, int, int) int
 }
 
-fn __ws_tls(core int, op int, t int, fd int, p int, n int) int {
+fn __ws_tls(core, op, t, fd, p, n int) int {
 	f := __ld(core + 232)
 	if f == 0 { return __http_tls(op, t, fd, p, n) }
 	w := WsTls{op: __http_no_op}
@@ -282,7 +282,7 @@ fn ws_close(ws Ws, code int, reason str) {
 }
 
 // Queues a close frame. The first one counts.
-fn __ws_say_close(core int, code int, reason str) {
+fn __ws_say_close(core, code int, reason str) {
 	if !__ws_code_ok(code) { __trap("ws_close: the code must be 1000 to 1014 (not 1004 to 1006) or 3000 to 4999, got ${code}", "std/ws") }
 	text := reason
 	// A control frame has at most 125 bytes, and the reason is UTF-8.
@@ -326,7 +326,7 @@ fn __ws_hash(name str) int {
 
 // The word that points to a room, under the lock of the hub; its value is 0 when there is no
 // such room and the word is the end of the list.
-fn __ws_find(hub int, h int, name str) int {
+fn __ws_find(hub, h int, name str) int {
 	at := hub + 16 + (h & 1023) * 8
 	while true {
 		room := __ld(at)
@@ -430,7 +430,7 @@ fn __ws_leave_all(core int) {
 }
 
 // Removes a connection from a room, and the room when it was the last, under the lock.
-fn __ws_part(hub int, r int, core int) {
+fn __ws_part(hub, r, core int) {
 	list := __ld(r + 24)
 	n := __ld(r + 32)
 	i := 0
@@ -463,13 +463,13 @@ fn ws_count(room str) int {
 // Sends one text message to every connection in a room, from any thread. Everyone in the room
 // gets the messages in the same order. It never waits: a client with more than 4 MB waiting
 // is dropped.
-fn ws_broadcast(room str, text str) {
+fn ws_broadcast(room, text str) {
 	if !__is_utf8(text) { __trap("ws_broadcast: the text is not UTF-8; use ws_broadcast_binary", "std/ws") }
 	__ws_cast(room, 1, text)
 }
 
 // The same with a binary message.
-fn ws_broadcast_binary(room str, data str) {
+fn ws_broadcast_binary(room, data str) {
 	__ws_cast(room, 2, data)
 }
 

@@ -1,0 +1,104 @@
+// Pass: four turns at a time of a loop that looks for something.
+//
+//     for i, x in xs { if x == v { return i } }
+//
+// Such a loop has two blocks: one that ends with the way out, and one that counts. Four copies of the first follow
+// each other without the test of the end; the loop as it was does the rest (see unroll.lych). The way out of a copy
+// sets the counter first, for whoever reads it there.
+
+import "../ir"
+
+// Instructions of the block with the way out.
+const _LOOK_MOST = 6
+
+fn searches(f ir.Func) bool {
+	if unseen(f.name) { return false }
+	n := len(f.blocks)
+	preds := make([][]int, 0)
+	order := []
+	changed := false
+	for h in 0..n {
+		blk := f.blocks[h]
+		ends := op_last(blk)
+		if blk.depth > 0 && !blk.cold && len(blk.insts) == 1 && ends.op == ir.IR_BR && (ends.sub == ir.CC_LT || ends.sub == ir.CC_ULT) && ir.is_reg(ends.a) && ir.is_reg(ends.b) && ends.a != ends.b {
+			if len(preds) == 0 { preds = op_preds(f) }
+			if _search(f, h, ends, preds, order) {
+				changed = true
+				// The next loop may follow this one, whose blocks are new.
+				preds = []
+			}
+		}
+		append(order, h)
+	}
+	if changed { reorder(f, order) }
+	return changed
+}
+
+fn _search(f ir.Func, h int, ends ir.Inst, preds [][]int, order []int) bool {
+	b := ends.x
+	if b == h || ends.y == b || len(preds[h]) != 2 || len(preds[b]) != 1 { return false }
+	look := f.blocks[b].insts
+	leaves := op_last(f.blocks[b])
+	if leaves.op != ir.IR_BR || len(look) > _LOOK_MOST { return false }
+	// The block that counts, and the way out.
+	c := leaves.y
+	out := leaves.x
+	if !_counts(f, c, h, ends.a) {
+		c = leaves.x
+		out = leaves.y
+		if !_counts(f, c, h, ends.a) { return false }
+	}
+	if out == c || out == b || out == h || len(preds[c]) != 1 || !contains(preds[h], c) { return false }
+	for i in look {
+		op := i.op
+		if op != ir.IR_LOAD && op != ir.IR_BIN && op != ir.IR_UN && op != ir.IR_MOV && op != ir.IR_BR { return false }
+		if i.d >= 0 && (ir.reg(i.d) == ends.a || ir.reg(i.d) == ends.b) { return false }
+		if reads(i, ends.a) && !(op == ir.IR_LOAD && i.b == ends.a && i.a != i.b && fits32(i.y + 4 * i.x)) { return false }
+	}
+	before := preds[h][0]
+	if before == c { before = preds[h][1] }
+	k := ir.num(ends.a)
+	end := f.nv
+	f.nv += 1
+	depth := f.blocks[before].depth
+	inner := f.blocks[b].depth
+	first := len(f.blocks)
+	append(f.blocks, ir.Block{insts: [ir.Inst{op: ir.IR_BR, sub: ir.CC_GT, d: -1, a: ends.b, b: 3, x: first + 1, y: h}], depth: depth})
+	append(f.blocks, ir.Block{insts: [ir.Inst{op: ir.IR_BIN, sub: ir.IB_ADD, d: end, a: ends.b, b: -3}, ir.Inst{op: ir.IR_BR, sub: ends.sub, d: -1, a: ends.a, b: ir.reg(end), x: first + 2, y: h}], depth: depth})
+	for t in 0..4 {
+		insts := []
+		for i in look {
+			j := copy_inst(i, 0)
+			if reads(j, ends.a) { j.y += t * j.x }
+			append(insts, j)
+		}
+		last := insts[len(insts) - 1]
+		away := out
+		if t > 0 { away = first + 6 + t }
+		if last.x == c {
+			last.x = first + 3 + t
+			last.y = away
+		} else {
+			last.x = away
+			last.y = first + 3 + t
+		}
+		append(f.blocks, ir.Block{insts: insts, depth: inner})
+	}
+	append(f.blocks, ir.Block{insts: [ir.Inst{op: ir.IR_BIN, sub: ir.IB_ADD, d: k, a: ends.a, b: 4}, ir.Inst{op: ir.IR_BR, sub: ends.sub, d: -1, a: ends.a, b: ir.reg(end), x: first + 2, y: h}], depth: inner})
+	for t in 1..4 {
+		append(f.blocks, ir.Block{insts: [ir.Inst{op: ir.IR_BIN, sub: ir.IB_ADD, d: k, a: ends.a, b: t}, ir.Inst{op: ir.IR_JMP, d: -1, x: out}], depth: depth})
+	}
+	last := op_last(f.blocks[before])
+	if last.x == h { last.x = first }
+	if last.op == ir.IR_BR && last.y == h { last.y = first }
+	for x in first..first + 10 { append(order, x) }
+	return true
+}
+
+// Whether block c only adds 1 to k and goes back to h.
+fn _counts(f ir.Func, c, h, k int) bool {
+	insts := f.blocks[c].insts
+	if len(insts) != 2 || insts[1].op != ir.IR_JMP || insts[1].x != h { return false }
+	i := insts[0]
+	return i.op == ir.IR_BIN && i.sub == ir.IB_ADD && ir.reg(i.d) == k && i.a == k && i.b == 1
+}

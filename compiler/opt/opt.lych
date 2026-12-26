@@ -45,6 +45,8 @@ struct Opts {
 	strides bool
 	// four turns of a short loop at a time
 	unroll bool
+	// loops of a few turns that are always as many are written out
+	turns bool
 	// smaller, larger and counted values without a jump
 	select bool
 	// sums of lists with vectors, by the routine at index sum_run; -1 for a target without it
@@ -74,7 +76,7 @@ struct Opts {
 }
 
 fn op_all(on bool) Opts {
-	return Opts{consts: on, copies: on, dce: on, rc: on, inline: on, strength: on, divide: on, addr: on, peep: on, early: on, ranges: on, reuse: on, thread: on, guards: on, states: on, strides: on, unroll: on, select: on, sums: on, vectors: false, check: Check{on: on}, bytes: false, floats: false, ints: false, objects: on, renew: on, shapes: Shapes{news: [], types: [], first: 0, bits: [], copies: false}, sum_run: -1, fma: -1, rounds: 3, limit: INLINE_LIMIT}
+	return Opts{consts: on, copies: on, dce: on, rc: on, inline: on, strength: on, divide: on, addr: on, peep: on, early: on, ranges: on, reuse: on, thread: on, guards: on, states: on, strides: on, unroll: on, turns: on, select: on, sums: on, vectors: false, check: Check{on: on}, bytes: false, floats: false, ints: false, objects: on, renew: on, shapes: Shapes{news: [], types: [], first: 0, bits: [], copies: false, tables: {}}, sum_run: -1, fma: -1, rounds: 3, limit: INLINE_LIMIT}
 }
 
 // The passes to run for a value of LYCHEE_OPT: "0" turns every pass off, otherwise it is a
@@ -100,6 +102,7 @@ fn opts(text str) Opts {
 		if n == "states" { o.states = false }
 		if n == "strides" { o.strides = false }
 		if n == "unroll" { o.unroll = false }
+		if n == "turns" { o.turns = false }
 		if n == "select" { o.select = false }
 		if n == "sums" { o.sums = false }
 		if n == "vectors" { o.vectors = false }
@@ -122,6 +125,7 @@ fn short(o Opts) {
 	o.states = false
 	o.strides = false
 	o.unroll = false
+	o.turns = false
 }
 
 // Largest weighted size of a function that is copied into its callers.
@@ -133,7 +137,7 @@ const RECURSIVE_ROOM = 180
 
 // How often a function of that size is expanded into itself: each time, every call left in it
 // becomes a copy of the function as it was written.
-fn op_rounds(f ir.Func, me int, cost int) int {
+fn op_rounds(f ir.Func, me, cost int) int {
 	calls := 0
 	for b in f.blocks { calls += len(filter(b.insts, i => i.op == ir.IR_CALL && i.x == me)) }
 	own := cost - 5 * calls
@@ -213,6 +217,10 @@ fn _loop_forms(f ir.Func, n int, o Opts, first int, changed bool) {
 		if made { changed = true }
 	}
 	if o.strides && strides(f, paths) { changed = true }
+	if o.unroll && searches(f) {
+		changed = true
+		paths.known = false
+	}
 	if o.unroll && unroll(f) {
 		changed = true
 		paths.known = false
@@ -235,13 +243,17 @@ fn unproven(funcs []?ir.Func, o Opts) {
 	j := o.check.judges or return
 	o.check.judges = none
 	again := []
-	for w in j.hear() {
-		g := o.check.given[w.n]
+	wrong := j.hear()
+	for n, g in o.check.given {
+		if !contains(wrong, n) { append(o.check.passed, g.name) }
+	}
+	for n in wrong {
+		g := o.check.given[n]
 		f := funcs[g.func] or continue
 		// What came after the first wrong form is made again with it.
 		if contains(again, g.func) { continue }
 		append(again, g.func)
-		go_back(f, w.old)
+		go_back(f, g.old)
 		f.nv = g.nv
 		_loop_forms(f, g.func, o, g.pass, g.changed)
 	}
@@ -274,7 +286,7 @@ fn op_fma(funcs []?ir.Func, routine int) {
 // at once with the rest of the memory. Drops the releases right before its returns, unless
 // something besides `entry` can call it. Objects have no finalizers, so nothing is skipped
 // but the work of freeing them one by one.
-fn exit_releases(funcs []?ir.Func, entry int, main int) {
+fn exit_releases(funcs []?ir.Func, entry, main int) {
 	from_entry := false
 	for k, of in funcs {
 		if f := of {
@@ -336,6 +348,14 @@ fn _simplify_clean(f ir.Func, o Opts) {
 	// An object may have held another.
 	for _ in 0..3 {
 		if !objects(f, o.shapes, o.rc) { break }
+		rounds_left = _settled(f, o)
+	}
+	// Loops inside loops: the inner one first.
+	for _ in 0..4 {
+		if !o.turns { break }
+		if tables(f, o.shapes.tables) { _settled(f, o) }
+		if !turns(f, o.shapes.tables) { break }
+		cleanup(f)
 		rounds_left = _settled(f, o)
 	}
 	if o.thread && thread(f) {

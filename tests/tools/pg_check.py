@@ -151,6 +151,11 @@ def values(s):
         check("%s sent" % k, out == [w.encode().hex() for w in want], (str(out)[:300], str(want)[:300], err))
     code, out, err = client("hex", s.url(), text="select null::int as a, null::text as b, '' as c")
     check("NULL is no entry", out == ["c="], out)
+    # A Decimal, there and back.
+    sums = ["12.50", "-0.05", "0.00", "100", "123456789012345678901234567890.123456789", "1e-20"]
+    code, out, err = client("amounts", s.url(), text="\n".join(sums + ["NaN"]))
+    plain = ["12.5", "-0.05", "0", "100", sums[4], "0.00000000000000000001"]
+    check("numeric as a Decimal", out[:-1] == [p + " true true true" for p in plain] and "error: " in out[-1], (out, err))
     # Arrays against to_json of the server.
     code, out, err = client("hex", s.url(), text="\n".join("select %s::%s as v" % (literal(v), k) for k, v in ARRAYS))
     check("arrays: as many as asked", len(out) == len(ARRAYS), err)

@@ -1,0 +1,205 @@
+// The key for Google Play and the signature that it makes on a bundle: that of a JAR file.
+//
+// Google Play signs the APKs itself, with a key that it keeps. This one only says that a bundle comes
+// from the same maker as the one before, and Google can exchange it when it is lost. It has to be RSA of
+// 2048 bits or more, where the key of an APK is P-256 (sign.lych), so it is another one.
+
+import "std/big"
+import "std/crypto"
+import "std/encoding"
+import "std/hash"
+import "std/json"
+import "std/x509"
+
+struct Upload {
+	key RsaKey
+	cert []byte
+}
+
+// ---- making a key ----
+
+fn big_of_bytes(b []byte) Big {
+	out := big(0)
+	for c in b { out = big_add(big_shl(out, 8), big(int(c))) }
+	return out
+}
+
+// The bytes of a number, the highest first, without zeros in front.
+fn big_bytes(x Big) []byte {
+	out := make([]byte, 0)
+	left := x
+	while big_sign(left) > 0 {
+		append(out, byte(big_int(big_rem(left, big(256))) or 0))
+		left = big_shr(left, 8)
+	}
+	reverse(out)
+	return out
+}
+
+fn small_primes() []int {
+	out := [3]
+	for n in 5..2000 {
+		if n % 2 == 1 && all(out, p => n % p != 0) { append(out, n) }
+	}
+	return out
+}
+
+// Whether an odd number is prime: Miller-Rabin with random bases (FIPS 186-5 wants 5 for this length).
+fn probably_prime(n Big) bool {
+	less := big_sub(n, big(1))
+	twos := 0
+	odd := less
+	while big_sign(big_rem(odd, big(2))) == 0 {
+		odd = big_shr(odd, 1)
+		twos += 1
+	}
+	for _ in 0..8 {
+		base := big_add(big_mod(big_of_bytes(random_bytes(len(big_bytes(n)) + 8)), big_sub(n, big(3))), big(2))
+		x := big_pow_mod(base, odd, n)
+		if big_cmp(x, big(1)) == 0 || big_cmp(x, less) == 0 { continue }
+		found := false
+		for _ in 1..twos {
+			x = big_pow_mod(x, big(2), n)
+			if big_cmp(x, less) == 0 {
+				found = true
+				break
+			}
+		}
+		if !found { return false }
+	}
+	return true
+}
+
+const EXPONENT = 65537
+
+// A random prime of so many bytes whose two highest bits are set, so that two of them give a
+// number of the whole length, and one that goes with the exponent.
+fn new_prime(size int, small []int) Big {
+	while true {
+		b := random_bytes(size)
+		b[0] = byte(int(b[0]) | 0xC0)
+		b[size - 1] = byte(int(b[size - 1]) | 1)
+		n := big_of_bytes(b)
+		if any(small, p => big_sign(big_rem(n, big(p))) == 0) { continue }
+		if (big_int(big_rem(n, big(EXPONENT))) or 0) == 1 { continue }
+		if probably_prime(n) { return n }
+	}
+	return big(0)
+}
+
+fn der_number(b []byte) []byte {
+	if len(b) == 0 || b[0] >= 128 { return der(2, joined([raw([0]), b])) }
+	return der(2, b)
+}
+
+fn rsa_text(p, q Big) !str {
+	n := big_mul(p, q)
+	p1 := big_sub(p, big(1))
+	q1 := big_sub(q, big(1))
+	d := big_inv_mod(big(EXPONENT), big_mul(p1, q1))
+	numbers := map([big(0), n, big(EXPONENT), d, p, q, big_rem(d, p1), big_rem(d, q1), big_inv_mod(q, p)], x => der_number(big_bytes(x)))
+	key := der(0x30, joined(numbers))
+	return pem_encode("PRIVATE KEY", der(0x30, joined([der(2, raw([0])), rsa_kind(), der(4, key)])))
+}
+
+fn rsa_kind() []byte {
+	return der(0x30, joined([code("2a864886f70d010101"), der(5, [])]))
+}
+
+fn with_sha256() []byte {
+	return der(0x30, joined([code("2a864886f70d01010b"), der(5, [])]))
+}
+
+// A new key and its certificate, as the text of the key file.
+fn new_upload() !str {
+	small := small_primes()
+	p := new_prime(128, small)
+	q := new_prime(128, small)
+	while big_cmp(p, q) == 0 { q = new_prime(128, small) }
+	text := rsa_text(p, q)?
+	key := pem_rsa_key(text)?
+	if k := key {
+		body := certificate_body(with_sha256(), "Android upload", rsa_public(k))
+		mark := rsa_sign(k, "sha256", sha256(body))?
+		return "${pem_encode("CERTIFICATE", der(0x30, joined([body, with_sha256(), der(3, joined([raw([0]), mark]))])))}${text}"
+	}
+	fail "the new key cannot be read"
+}
+
+// Reads what new_upload wrote, or a certificate and an RSA key from elsewhere.
+fn read_upload(text str) !Upload {
+	certs := pem_certificates(text)
+	if len(certs) == 0 { fail "it has no certificate" }
+	key := pem_rsa_key(text)?
+	if k := key {
+		if !contains(str(certs[0]), str(k.n)) { fail "its key does not belong to its certificate" }
+		return Upload{key: k, cert: certs[0]}
+	}
+	fail "it needs an RSA key"
+}
+
+// ---- the signature of a JAR file ----
+
+// One line, which goes on in the next after 70 bytes.
+fn jar_line(name, value str) str {
+	left := "${name}: ${value}"
+	out := ""
+	while len(left) > 70 {
+		out += "${left[..70]}\r\n"
+		left = " ${left[70..]}"
+	}
+	return "${out}${left}\r\n"
+}
+
+fn sum64(text str) str {
+	return base64_encode(sha256(bytes(text)))
+}
+
+// Where the piece of DER at `at` ends, and where its inside begins.
+fn der_piece(b []byte, at int) ![]int {
+	if at + 2 > len(b) { fail "its certificate cannot be read" }
+	size := int(b[at + 1])
+	from := at + 2
+	if size > 127 {
+		count := size & 127
+		if count > 2 || from + count > len(b) { fail "its certificate cannot be read" }
+		size = 0
+		for i in 0..count { size = size * 256 + int(b[from + i]) }
+		from += count
+	}
+	if from + size > len(b) { fail "its certificate cannot be read" }
+	return [from, from + size]
+}
+
+// The issuer and the number of a certificate, by which a signature names it.
+fn cert_name(cert []byte) ![]byte {
+	at := der_piece(cert, der_piece(cert, 0)?[0])?[0]
+	// The version, when it is there.
+	if cert[at] == 0xA0 { at = der_piece(cert, at)?[1] }
+	number_end := der_piece(cert, at)?[1]
+	serial := cert[at..number_end]
+	issuer := der_piece(cert, number_end)?[1]
+	return der(0x30, joined([cert[issuer..der_piece(cert, issuer)?[1]], serial]))
+}
+
+// The three files of META-INF for these entries: their sums, the sums of those, and the signature (PKCS #7).
+fn jar_marks(entries []Entry, u Upload) ![]Entry {
+	top := "${jar_line("Manifest-Version", "1.0")}${jar_line("Created-By", "Lychee")}\r\n"
+	list := top
+	sums := ""
+	for e in entries {
+		// A line break in it would end the name, and the file would have no signature.
+		if any(bytes(e.name), c => c < 32 || c == 127) { fail "the name of the file ${json_encode(e.name)} has a control character: rename it" }
+		part := "${jar_line("Name", e.name)}${jar_line("SHA-256-Digest", sum64(e.data))}\r\n"
+		list += part
+		sums += "${jar_line("Name", e.name)}${jar_line("SHA-256-Digest", sum64(part))}\r\n"
+	}
+	signed_ := "${jar_line("Signature-Version", "1.0")}${jar_line("Created-By", "Lychee")}${jar_line("SHA-256-Digest-Manifest", sum64(list))}${jar_line("SHA-256-Digest-Manifest-Main-Attributes", sum64(top))}\r\n${sums}"
+	mark := rsa_sign(u.key, "sha256", sha256(bytes(signed_)))?
+	hash := der(0x30, joined([code("608648016503040201"), der(5, [])]))
+	one := der(2, raw([1]))
+	who := der(0x30, joined([one, cert_name(u.cert)?, hash, rsa_kind(), der(4, mark)]))
+	body := der(0x30, joined([one, der(0x31, hash), der(0x30, code("2a864886f70d010701")), der(0xA0, u.cert), der(0x31, who)]))
+	block := der(0x30, joined([code("2a864886f70d010702"), der(0xA0, body)]))
+	return [Entry{name: "META-INF/MANIFEST.MF", data: list}, Entry{name: "META-INF/UPLOAD.SF", data: signed_}, Entry{name: "META-INF/UPLOAD.RSA", data: str(block)}]
+}

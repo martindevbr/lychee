@@ -15,12 +15,12 @@ fn __hash_k() []int {
 }
 
 // Rotates a 32-bit value right.
-fn __hash_rotr(x int, n int) int {
+fn __hash_rotr(x, n int) int {
 	return __rotl32(x, 32 - n)
 }
 
 // One 64-byte block at address p into the state h. w is room for 64 words.
-fn __sha256_block(h []int, k []int, w []int, p int) {
+fn __sha256_block(h, k, w []int, p int) {
 	for t in 0..16 {
 		j := p + t * 4
 		w[t] = (__ldb(j) << 24) | (__ldb(j + 1) << 16) | (__ldb(j + 2) << 8) | __ldb(j + 3)
@@ -67,10 +67,10 @@ fn __sha256_block(h []int, k []int, w []int, p int) {
 }
 
 // Placeholder for machine code; see __cpu in the prelude.
-fn __sha256_hw(st int, p int, n int) { }
+fn __sha256_hw(st, p, n int) { }
 
 // Adds n blocks of 64 bytes at p to the state h.
-fn __sha256_blocks(h []int, p int, n int) {
+fn __sha256_blocks(h []int, p, n int) {
 	if __cpu() & 2 != 0 {
 		st := make([]byte, 32)
 		sp := __buf(__addr(st))

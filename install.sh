@@ -1,5 +1,5 @@
 #!/bin/sh
-# Installs the latest Lychee release for the current user, on Linux, x86-64 or ARM64:
+# Installs the latest Lychee release for the current user, on Linux, x86-64 or ARM64, and on macOS on Apple silicon:
 #   curl -fsSL https://raw.githubusercontent.com/martindevbr/lychee/main/install.sh | sh
 # The compiler goes to ~/.local/bin; LYCHEE_INSTALL_DIR chooses another directory.
 # LYCHEE_RELEASE_URL downloads from another address that has the same files.
@@ -17,7 +17,8 @@ fail() {
 case "$(uname -s)-$(uname -m)" in
 	Linux-x86_64 | Linux-amd64) asset=lychee-linux-x86_64.tar.gz ;;
 	Linux-aarch64 | Linux-arm64) asset=lychee-linux-arm64.tar.gz ;;
-	*) fail "there are releases for Linux on x86-64 and ARM64 and for Windows on x86-64 only; elsewhere build from source (see the README)" ;;
+	Darwin-arm64) asset=lychee-macos-arm64.tar.gz ;;
+	*) fail "there are releases for Linux on x86-64 and ARM64, macOS on Apple silicon and Windows on x86-64 only; elsewhere build from source (see the README)" ;;
 esac
 
 fetch() {
@@ -41,9 +42,12 @@ sum() {
 tmp="$(mktemp -d)"
 trap 'rm -rf "$tmp"' EXIT
 
-fetch "$base/SHA256SUMS" "$tmp/SHA256SUMS"
+# The file for macOS comes to a release a little later than the others, with its own sum.
+sums=SHA256SUMS
+if [ "$asset" = lychee-macos-arm64.tar.gz ]; then sums=SHA256SUMS-macos-arm64; fi
+(fetch "$base/$sums" "$tmp/SHA256SUMS") || fail "the latest release has no $sums; if it is new, try again in an hour"
 want="$(awk -v a="$asset" '{ f = $2; sub(/^\*/, "", f); if (f == a) { print tolower($1); exit } }' "$tmp/SHA256SUMS")"
-[ -n "$want" ] || fail "SHA256SUMS has no line for $asset"
+[ -n "$want" ] || fail "$sums has no line for $asset"
 fetch "$base/$asset" "$tmp/$asset"
 got="$(sum "$tmp/$asset")"
 [ "$got" = "$want" ] || fail "$asset has SHA-256 $got, but the release lists $want"
@@ -58,5 +62,9 @@ echo "installed $("$dir/lychee" version) in $dir/lychee"
 
 case ":$PATH:" in
 	*":$dir:"*) ;;
-	*) echo "$dir is not on your PATH; add it with: echo 'export PATH=\"$dir:\$PATH\"' >> ~/.profile" ;;
+	*)
+		profile=.profile
+		[ "$(uname -s)" != Darwin ] || profile=.zprofile
+		echo "$dir is not on your PATH; add it with: echo 'export PATH=\"$dir:\$PATH\"' >> ~/$profile"
+		;;
 esac

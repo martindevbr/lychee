@@ -1,7 +1,9 @@
-// The commands `context` and `edit`: what a change needs to know, and the change, by name.
+// The commands `summary`, `context` and `edit`: what a change needs to know, and the change, by name.
 
 import "std/fs"
 import "../ask"
+import "../server"
+import "../load"
 
 fn context(words []str) int {
 	budget := 800
@@ -58,5 +60,16 @@ fn edit(words []str) int {
 	}
 	println(join(filter(split(a.text, "\n"), l => !contains(l, ": lychee test ")), "\n"))
 	flush()
-	return each(Args{cmd: "test", linux: os_name() == "linux", rest: a.tests})
+	return each(Args{cmd: "test", linux: os_name() != "windows", arm: load.on_arm(), mac: load.on_mac(), rest: a.tests})
+}
+
+fn summary(o Args, path str) int {
+	s := server.SmState{}
+	text := server.summary(s, path)
+	if len(s.diags) == 0 {
+		print(text)
+		return 0
+	}
+	lyc_report(s.diags, o.json)
+	return 1
 }

@@ -1,0 +1,388 @@
+// Makes the data that prepared.lych reads, when the compiler compiles itself: library.dat beside this file is
+// empty, and `prepare` puts the data in its place.
+//
+// The data comes from the parser and the checker of the compiler that runs. It is only right for the one that is
+// compiled when both have the same: so it carries a fingerprint of these sources, and a compiler that was made from
+// others gets the fingerprint alone. Then the new one reads the library from its source, as with LYCHEE_STD, and
+// takes longer. tools/build.lych builds in steps, so that what comes out has the data.
+
+import "std/fs"
+import "../check"
+import "../paths"
+import "../syntax"
+import "../tree"
+
+// A file of the library with what its functions came to.
+struct Outline {
+	name str
+	src str
+	parsed syntax.Parsed
+	pieces []syntax.Piece
+}
+
+// A number for the sources of some packages of the compiler that a program is.
+fn print_of(prog check.Program, parts []str) int {
+	names := {}
+	for i, f in prog.files {
+		path := replace(f, "\\", "/")
+		for part in parts {
+			at := find(path, "compiler/${part}/")
+			if at >= 0 && ends_with(path, ".lych") { names[path[at..]] = i }
+		}
+	}
+	h := 7
+	order := keys(names)
+	sort_strs(order)
+	for n in order {
+		for b in bytes("${n}\n${prog.texts[names[n]]}") { h = ((h & 0xFFFFFFFFFFFFF) * 1031) ^ b }
+	}
+	return h & 0xFFFFFFFFFFFFF
+}
+
+// Gives a program that is this compiler its library.dat. `same` says that the running one was made from the same
+// sources, for the first stage, which has no data that would tell.
+fn prepare(prog check.Program, mode int, same bool) {
+	if mode & (WASM + CHIP) != 0 || mode & 3 == CHECK { return }
+	at := -1
+	wanted := false
+	for i, f in prog.files {
+		path := replace(f, "\\", "/")
+		if ends_with(path, "compiler/load/std_files.lych") { at = i }
+		// Other programs that hold parts of the compiler, such as its tests, do without: it takes a second.
+		if ends_with(path, "compiler/lyc.lych") || ends_with(path, "compiler/prepared_tests.lych") { wanted = true }
+	}
+	if at < 0 || !wanted { return }
+	// These decide what the data says.
+	print := print_of(prog, ["syntax", "check", "tree", "load", "paths"])
+	data := library_data()
+	dir := paths.dir(prog.files[at])
+	if !same && (len(data) < PP_TEXTS || check.rd_u32(data, PP_PRINT) | (check.rd_u32(data, PP_PRINT + 4) << 32) != print) {
+		// The fingerprint alone: with it the compiler that comes out can make the data for the next one.
+		alone := bytes(PP_NONE)
+		check.rw_u32(alone, print & 0xFFFFFFFF)
+		check.rw_u32(alone, print >> 32)
+		prog.embeds[paths.px_join(dir, "library.dat")] = str(alone)
+		print_err("note: this compiler starts slower, for one with another parser or checker built it; the next build with it repairs that\n")
+		return
+	}
+	std_dir := paths.px_join(dir, "../../std")
+	made := library_made(std_dir, print)
+	for w in made.missing { print_err("note: this compiler starts slower for ${w}\n") }
+	prog.embeds[paths.px_join(dir, "library.dat")] = made.data
+	// They stay until the command ends, which does not free them one by one.
+	prog.hold = made.hold
+	for n in dir_names(std_dir) {
+		path := paths.px_join(dir, "../../std/${n}")
+		prog.embeds[path] = squeeze(read_file(path) or "")
+	}
+}
+
+struct Made {
+	data str
+	// targets without bodies, since the library has an error there, which may be in a function that no program calls
+	missing []str
+	// what it was made from
+	hold fn() int
+}
+
+// The data for the library in a directory.
+fn library_made(std_dir str, print int) Made {
+	files := []
+	for n in dir_names(std_dir) {
+		src := read_file("${std_dir}/${n}") or ""
+		p := syntax.parse_outline(src, "std/${n}")
+		if len(p.diags) > 0 { continue }
+		append(files, Outline{name: n[..len(n) - 5], src: src, parsed: p, pieces: _pieces(src, p)})
+	}
+	sort(files, (a, b) => a.name < b.name)
+	bodies := []
+	for mode in [BUILD, LINUX, WASM] { append(bodies, _checked(mode, std_dir)) }
+	// Written twice: the second time the texts used most have short numbers.
+	w := check.writer()
+	w.counts = true
+	_data(w, files, bodies, print)
+	sorted := check.rw_sorted(w)
+	out := _data(sorted, files, bodies, print)
+	missing := []
+	for b in bodies {
+		if b.why != "" { append(missing, b.why) }
+	}
+	return Made{data: str(out), missing: missing, hold: () => len(files) + len(bodies) + len(w.list) + len(sorted.list)}
+}
+
+// The parts of a file that hold no functions.
+fn _pieces(src str, p syntax.Parsed) []syntax.Piece {
+	starts := [0]
+	for i, c in bytes(src) {
+		if c == '\n' { append(starts, i + 1) }
+	}
+	out := []
+	items := p.unit.items
+	for i, it in items {
+		if _is_head(p, it) { continue }
+		line := p.ids.lines[it.id]
+		end := len(src)
+		if i + 1 < len(items) { end = starts[p.ids.lines[items[i + 1].id] - 1] }
+		append(out, syntax.Piece{start: starts[line - 1], end: end, line: line})
+	}
+	return out
+}
+
+// Whether an item is a function that the data describes: an extern one, or one whose body was left unread. A
+// function on one line is read with the other items.
+fn _is_head(p syntax.Parsed, it syntax.Item) bool {
+	match it.k {
+		ItFn(f) { return f.is_extern || any(p.unread, u => u.line == p.ids.lines[it.id]) }
+		else { return false }
+	}
+}
+
+// What the check of the whole library for a target came to.
+struct Bodies {
+	target int
+	prog check.Program
+	out check.CheckOut
+	// the files of the library by their own names: std/tls_linux, which that program calls std/tls
+	files []str
+	// the first error, or ""
+	why str
+	// by file and line
+	noted map[str]check.Noted
+}
+
+fn _checked(mode int, std_dir str) Bodies {
+	lines := []
+	for m in std_modules() {
+		// Only for a chip.
+		if m != "std/bmi270" && m != "std/st7789" { append(lines, "import \"${m}\"\n") }
+	}
+	src := "${join(lines, "")}\nfn main() {\n}\n"
+	r := load_source("<library>", src, mode, std_dir)
+	b := Bodies{target: pp_target(mode), prog: r.prog, out: check.CheckOut{prog: tree.TProg{types: tree.tt_new()}, diags: []}, files: map(r.prog.files, f => std_file(of(mode), f)), noted: {}}
+	b.why = "${of(mode).name}, because of ${join(map(r.diags[..min(1, len(r.diags))], d => syntax.diag_text(d)), "")}"
+	if len(r.diags) > 0 { return b }
+	r.prog.check_all = true
+	notes := check.Notes{}
+	r.prog.notes = notes
+	out := check.check(r.prog)
+	if len(out.diags) > 0 {
+		b.why = "${of(mode).name}, because of ${syntax.diag_text(out.diags[0])}"
+		return b
+	}
+	b.why = ""
+	b.out = out
+	// Programs for ARM64 take the bodies for Linux (pp_target). There these functions have other parameters.
+	other := map(filter(names(_ARM), n => ends_with(n, "*")), n => "__${n[..len(n) - 1]}")
+	for n in notes.done {
+		// Which one a function calls, __db_x or __db_x__exact, depends on whether the program has std/decimal.
+		if any(n.reaches, f => contains(other, f) || ends_with(f, "__exact")) { continue }
+		f := r.prog.funcs[n.func]
+		b.noted["std/${b.files[f.file]}:${tree.pos_line(f.pos)}"] = n
+	}
+	return b
+}
+
+fn _data(w check.Writer, files []Outline, all []Bodies, print int) []byte {
+	// Per function its bodies, each with its targets and its place.
+	placed := {}
+	blob := []
+	for b in all {
+		by := b.out.by or continue
+		check.rw_program(w, by, b.out.prog)
+		for f in files {
+			for it in f.parsed.unit.items {
+				match it.k {
+					ItFn(_) {
+						key := "std/${f.name}:${f.parsed.ids.lines[it.id]}"
+						if has(b.noted, key) {
+							n := b.noted[key]
+							_place_body(placed, blob, key, b.target, check.rw_body(w, n, len(n.tf.params)))
+						}
+					}
+					else { }
+				}
+			}
+		}
+	}
+	written := {}
+	records := []
+	for f in files {
+		targets := 0
+		for b in all {
+			if contains(b.files, f.name) && len(b.noted) > 0 { targets += b.target }
+		}
+		append(records, _file_record(w, f, targets, placed, written))
+	}
+	out := bytes(PP_MARK)
+	texts := PP_BODIES + len(blob)
+	types := texts + _table_size(w.list)
+	marks := types + _table_size(w.type_list)
+	check.rw_u32(out, print & 0xFFFFFFFF)
+	check.rw_u32(out, print >> 32)
+	check.rw_u32(out, texts)
+	check.rw_u32(out, types)
+	check.rw_u32(out, marks)
+	check.rw_u32(out, marks + _table_size(keys(written)))
+	append(out, blob...)
+	check.rw_table(out, w.list)
+	check.rw_table(out, w.type_list)
+	check.rw_table(out, keys(written))
+	check.rw_table(out, records)
+	return out
+}
+
+fn _table_size(records []str) int {
+	n := 8 + 4 * len(records)
+	for r in records { n += len(r) }
+	return n
+}
+
+struct Placed {
+	targets int
+	at int
+	body str
+}
+
+fn _place_body(placed map[str][]Placed, blob []byte, key str, target int, body str) {
+	if !has(placed, key) { placed[key] = [] }
+	for p in placed[key] {
+		if p.body == body {
+			p.targets = p.targets | target
+			return
+		}
+	}
+	append(placed[key], Placed{targets: target, at: PP_BODIES + len(blob), body: body})
+	append(blob, bytes(body)...)
+}
+
+fn _file_record(w check.Writer, f Outline, targets int, placed map[str][]Placed, written map[str]int) str {
+	w.out = []
+	check.rw_text(w, f.name)
+	check.rw_num(w, targets)
+	// The parts one behind the other, and then the bodies that some target has no data for.
+	text := []
+	check.rw_num(w, len(f.pieces))
+	for p in f.pieces {
+		check.rw_num(w, 0)
+		check.rw_num(w, p.end - p.start)
+		check.rw_num(w, p.line)
+		push(text, f.src[p.start..p.end])
+	}
+	first := len(text)
+	for u in f.parsed.unread {
+		if _all_ready(placed["std/${f.name}:${u.line}"] or [], targets) { continue }
+		push(text, f.src[u.start..u.end])
+	}
+	short := ""
+	if !w.counts { short = squeeze(str(text)) }
+	check.rw_num(w, len(short))
+	push(w.out, short)
+	fns := []
+	for it in f.parsed.unit.items {
+		if _is_head(f.parsed, it) { append(fns, it) }
+	}
+	check.rw_num(w, first)
+	check.rw_num(w, len(fns))
+	line := 1
+	nth := 0
+	for it in fns {
+		match it.k {
+			ItFn(x) {
+				here := f.parsed.ids.lines[it.id]
+				assert f.parsed.ids.cols[it.id] == 1
+				check.rw_text(w, x.name)
+				flags := 0
+				if x.fallible { flags = 1 }
+				if x.is_extern { flags += 2 }
+				check.rw_num(w, flags)
+				check.rw_texts(w, x.tparams)
+				check.rw_texts(w, map(x.params, p => p.name))
+				for p in x.params { check.rw_num(w, _written_number(w, p.ty, written)) }
+				check.rw_num(w, _written_number(w, x.ret, written))
+				check.rw_num(w, here - line)
+				line = here
+				if x.is_extern {
+					sym := x.name
+					if x.sym != "" { sym = check.unescape(x.sym) }
+					check.rw_text(w, check.unescape(x.dll))
+					check.rw_text(w, sym)
+					continue
+				}
+				u := f.parsed.unread[nth]
+				nth += 1
+				assert u.line == here
+				check.rw_num(w, u.col)
+				bodies := placed["std/${f.name}:${here}"] or []
+				if _all_ready(bodies, targets) { check.rw_num(w, 0) } else { check.rw_num(w, u.end - u.start) }
+				check.rw_num(w, len(bodies))
+				for b in bodies {
+					check.rw_num(w, b.targets)
+					check.rw_num(w, b.at)
+				}
+			}
+			else { }
+		}
+	}
+	return str(w.out)
+}
+
+// Whether every target that has the file has the body of a function.
+fn _all_ready(bodies []Placed, targets int) bool {
+	have := 0
+	for b in bodies { have = have | b.targets }
+	return targets != 0 && have == targets
+}
+
+// The number of a type as it is written, among those met so far.
+fn _written_number(w check.Writer, t syntax.Type, written map[str]int) int {
+	parts := []
+	name := ""
+	kind := PW_VOID
+	yes := 0
+	match t {
+		TyName(n) {
+			kind = PW_NAME
+			name = n
+		}
+		TyList(e) {
+			kind = PW_LIST
+			parts = [_written_number(w, e, written)]
+		}
+		TyOpt(e) {
+			kind = PW_OPT
+			parts = [_written_number(w, e, written)]
+		}
+		TyChan(e) {
+			kind = PW_CHAN
+			parts = [_written_number(w, e, written)]
+		}
+		TyMap(k, v) {
+			kind = PW_MAP
+			parts = [_written_number(w, k, written), _written_number(w, v, written)]
+		}
+		TyFn(ps, r, fallible) {
+			kind = PW_FN
+			if fallible { yes = 1 }
+			parts = [yes, _written_number(w, r, written), len(ps)]
+			for p in ps { append(parts, _written_number(w, p, written)) }
+		}
+		TyGen(n, args) {
+			kind = PW_GEN
+			name = n
+			parts = [len(args)]
+			for a in args { append(parts, _written_number(w, a, written)) }
+		}
+		TyVoid { }
+		// Only in an `extern struct`, and no function of the library takes one.
+		TyArray(_, _) { assert false }
+	}
+	out := w.out
+	w.out = []
+	check.rw_num(w, kind)
+	if kind == PW_NAME || kind == PW_GEN { check.rw_text(w, name) }
+	for p in parts { check.rw_num(w, p) }
+	key := str(w.out)
+	w.out = out
+	if !has(written, key) { written[key] = len(written) }
+	return written[key]
+}

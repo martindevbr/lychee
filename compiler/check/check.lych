@@ -158,6 +158,7 @@ fn program(c Ck, prog Program) CheckOut {
 			append(out.structs, tree.TStruct{name: s.name, fields: s.fields, ftys: ftys, file: s.file, pos: s.pos})
 		}
 	}
+	c_layouts(c, prog)
 	for e in prog.enums {
 		c.file = e.file
 		poison := ck_poison(c, e.name, e.tparams)
@@ -225,10 +226,13 @@ fn program(c Ck, prog Program) CheckOut {
 			ptys = raw
 			ret = rret
 		}
+		var mine ?Sig = none
+		if f.is_ext { mine = c_function(c, f, ptys, ret, out.structs) }
 		append(fptys, ptys)
 		append(frets, ret)
 		twice := has(c.sigs, f.name)
 		c.sigs[f.name] = Sig{pnames: f.params, ptys: callback_floats(c, ptys, f.is_ext), ret: ret, fallible: f.fallible, ext: f.is_ext, tparams: f.tparams}
+		if s := mine { c.sigs[f.name] = s }
 		if twice { error(c, f.pos, "E015", "function '${plain(f.name)}' is defined twice", "remove or rename one definition") }
 		if len(f.tparams) > 0 {
 			c.gfuncs[f.name] = f
@@ -237,8 +241,16 @@ fn program(c Ck, prog Program) CheckOut {
 		}
 	}
 	if c.recording {
-		c.rec.func_tys = fptys
-		c.rec.func_rets = frets
+		c.rec.func_tys = fptys[..]
+		c.rec.func_rets = frets[..]
+		for i, f in prog.funcs {
+			if !has(c.c_fns, f.name) { continue }
+			s := c.sigs[f.name]
+			c.rec.func_tys[i] = s.ptys
+			c.rec.func_rets[i] = s.ret
+			c.rec.func_params[i] = s.pnames
+		}
+		for x in out.structs { if ends_with(x.name, "@0") && has(c.c_fns, x.name[..len(x.name) - 2]) { c.rec.results[x.name] = x } }
 		c.rec.consts = out.const_vals
 	}
 	find_nevers(c, prog.funcs)
@@ -278,9 +290,33 @@ fn program(c Ck, prog Program) CheckOut {
 			}
 			c.redirect_pos = -1
 			if c.recording { note_func(c, i) }
+			if data := prog.ready {
+				if f.ready > 0 {
+					c.file = f.file
+					c.depth = 0
+					tf := unchecked(f, f.name, fptys[i], frets[i])
+					ready_body(c, data, f, tf, fptys[i], r)
+					bodies[i] = tf
+					continue
+				}
+			}
+			before := []
+			if n := prog.notes {
+				before = rw_marks(c)
+				n.instances = []
+				c.tt.asking = true
+				c.tt.asked = []
+			}
 			tf := ck_body(c, prog, f, f.name, fptys[i], frets[i], {}, {}, 0, show(c, frets[i]))
+			if n := prog.notes {
+				c.tt.asking = false
+				if prog.trusted[f.file] { rw_note(c, r, n, i, tf, before) }
+			}
 			bodies[i] = tf
 			tree.walk(r, tf.body, (x, s) => { }, reach_expr)
+		} else if prog.notes != none {
+			// Only the bodies of plain functions are wanted.
+			return CheckOut{prog: out, diags: c.diags, by: c}
 		} else if lifted < len(c.new_funcs) {
 			tree.walk(r, c.new_funcs[lifted].body, (x, s) => { }, reach_expr)
 			lifted += 1
@@ -299,7 +335,7 @@ fn program(c Ck, prog Program) CheckOut {
 			append(r.todo, left...)
 			left = []
 		} else if !c.recording && !prog.errors_only && len(c.diags) == 0 && key_functions(c) {
-			for n in ["__key_words", "__key_tag"] { reach(r, r.index[n]) }
+			for n in ["__key_words", "__key_tag", "__key_many", "__key_at", "__key_val"] { reach(r, r.index[n]) }
 		} else {
 			break
 		}
@@ -314,8 +350,14 @@ fn program(c Ck, prog Program) CheckOut {
 	append(out.structs, c.new_structs...)
 	append(out.enums, c.new_enums...)
 	wire_kept(c, prog)
-	if len(c.diags) == 0 && len(c.turns) > 0 && !c.recording { apart(c, out) }
-	if len(c.diags) == 0 { beside(c, out) }
+	// With std/limits in it the program has been checked before, without: what that writes about a refusal is nothing
+	// that a turn does.
+	if len(c.diags) == 0 && len(c.turns) > 0 && !c.recording && !contains(prog.files, "std/limits") { apart(c, out) }
+	if len(c.diags) == 0 && len(c.sifts) > 0 && !c.recording && !prog.errors_only { sifted(c, out) }
+	if len(c.diags) == 0 {
+		ui_puts(c)
+		beside(c, out)
+	}
 	if len(c.diags) == 0 && !c.recording { out.keyed = keyed_maps(c, out) }
 	return CheckOut{prog: out, diags: c.diags, by: c}
 }
@@ -336,9 +378,9 @@ fn reach(r Reach, i int) {
 fn reach_expr(r Reach, e tree.TE) {
 	n := tree.named(e)
 	if n != "" { reach(r, r.index[n] or -1) }
-	if n == "__putr" { reach(r, r.index["__putm"] or -1) }
-	// A join whose first part gets longer (lower/onto.lych).
-	if n == "__concat" || n == "__cat3" || n == "__cat7" { reach(r, r.index["__onto"] or -1) }
+	if more := tree.brings(n) {
+		for name in more { reach(r, r.index[name] or -1) }
+	}
 }
 
 // Parses the body of a function of the library that was left unread.
@@ -409,11 +451,28 @@ fn find_nevers(c Ck, funcs []PFunc) {
 	}
 }
 
+// Whether a function gives the answer to a request in a program with a database. Asking puts the type into the table,
+// and what is in it decides about the numbers of the others: so ready_body asks as well, and rw_note is not told, for
+// it depends on the program.
+fn answers(c Ck, ret int) bool {
+	if !has(c.structs, "Db") { return false }
+	asking := c.tt.asking
+	c.tt.asking = false
+	at := tree.tt_named(c.tt, "Response")
+	c.tt.asking = asking
+	return ret == at
+}
+
+// A function whose body is still to come.
+fn unchecked(f PFunc, name str, ptys []int, ret int) tree.TFunc {
+	return tree.TFunc{name: name, params: f.params, ptys: ptys, ret: ret, fallible: f.fallible, body: [], file: f.file, pos: f.pos, is_test: f.is_test, test_name: f.test_name, is_ext: f.is_ext, dll: f.dll, sym: f.sym, nslots: len(f.params), slot_types: ptys, assigned: []}
+}
+
 // Checks the body of a function: a plain one, or an instance of a generic one with its type
 // arguments and the parameters bound to a known function.
 fn ck_body(c Ck, prog Program, f PFunc, name str, ptys []int, ret int, tenv map[str]int, known map[int]str, depth int, ret_text str) tree.TFunc {
 	c.file = f.file
-	tf := tree.TFunc{name: name, params: f.params, ptys: ptys, ret: ret, fallible: f.fallible, body: [], file: f.file, pos: f.pos, is_test: f.is_test, test_name: f.test_name, is_ext: f.is_ext, dll: f.dll, sym: f.sym, nslots: len(f.params), slot_types: ptys, assigned: []}
+	tf := unchecked(f, name, ptys, ret)
 	if f.is_ext { return tf }
 	fr := frame_new(tenv, known)
 	fr.ret = ret
@@ -430,8 +489,10 @@ fn ck_body(c Ck, prog Program, f PFunc, name str, ptys []int, ret int, tenv map[
 	body := block_noscope(c, block)
 	opens_end(c, 0)
 	if ret != tree.TY_VOID && !diverges(c, body) { error(c, f.pos, "E030", "function '${plain(name)}' must return ${ret_text} on every path", "end the function with `return value` or `fail \"message\"`") }
-	if has(c.structs, "Db") && ret == tree.tt_named(c.tt, "Response") { left_open(c, body) }
+	if answers(c, ret) { left_open(c, body) }
 	c.scopes = Locals{marks: [0]}
+	cut_lists(c, body)
+	c.splits = false
 	tf.body = body
 	tf.nslots = c.nslots
 	tf.slot_types = c.slot_types

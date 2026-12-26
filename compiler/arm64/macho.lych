@@ -1,0 +1,424 @@
+// Writes a macOS executable or library for ARM64 (Mach-O) directly, without a linker, and signs it.
+//
+// A library (`lychee build --lib`) is the same file without a start, with a table of the functions that it gives.
+//
+// Layout: 4 GB of addresses that nobody may touch, as the system wants it; then headers, code and
+// constants in __TEXT, which can be read and run; the addresses of the imported functions, the
+// data and the memory that starts as zeros in __DATA; and in __LINKEDIT what the loader of the system,
+// dyld, reads: which words hold an address of the program, for it goes to a random place, which
+// functions of which libraries it wants, and the signature.
+//
+// There are no system calls: Apple keeps only the functions of libSystem the same from version to version.
+// Every program must have a signature, or the processor refuses to run it. This one names nobody
+// ("ad hoc", as linkers make it): the SHA-256 of each 4 KB of the file, and what they are for.
+// The numbers are those of mach-o/loader.h and of cs_blobs.h of xnu.
+
+import "std/hash"
+import "../native"
+
+// Pages of the processor, and those of the signature.
+const MO_PAGE = 16384
+const MO_SIGNED = 4096
+const MO_BASE = 0x100000000
+// Where the code starts in the file: the commands have room before it.
+const MO_TEXT = 4096
+const MO_NAME = "lychee"
+
+// The sizes and places that the commands name. Addresses count from MO_BASE.
+struct Macho {
+	text int
+	code int
+	consts int
+	// of the file, for each segment, and where the next one starts
+	text_size int
+	data_file int
+	data_memory int
+	// inside of __DATA: the imports come first
+	slots int
+	data int
+	zeros int
+	memory int
+	link int
+	// where the first byte of the file is meant to be: a library starts at 0
+	base int
+	// the name of a library, or ""
+	shared str
+	// bytes in __LINKEDIT, one behind the other
+	rebase int
+	bind int
+	trie int
+	// the names of the functions of a library, for linkers: 16 bytes for each, and the texts
+	names int
+	texts int
+	sign_at int
+	sign int
+}
+
+fn mo_round(v, by int) int { return (v + by - 1) & (0 - by) }
+
+fn _uleb(out []byte, v int) {
+	while v > 127 {
+		append(out, byte(128 | (v & 127)))
+		v = v >> 7
+	}
+	append(out, byte(v))
+}
+
+fn _fixed(out []byte, s str, n int) {
+	push(out, s)
+	native.xm_zeros(out, n - len(s))
+}
+
+// The path that dyld knows a library by. A bare name is one of the system.
+fn _library(name str) str {
+	if contains(name, "/") { return name }
+	return "/usr/lib/${name}"
+}
+
+// The libraries of the imports, each once, that of the system first: every program needs it.
+fn _libraries(p native.Output) []str {
+	out := ["/usr/lib/libSystem.B.dylib"]
+	for d in p.dlls {
+		if !contains(out, _library(d)) { append(out, _library(d)) }
+	}
+	return out
+}
+
+// Which words of __DATA hold an address of the program: dyld adds to each what it moved the program by.
+fn _rebases(words []int, segment int) []byte {
+	out := []
+	if len(words) == 0 { return out }
+	sort_ints(words)
+	// The words are addresses, from the start of the segment.
+	append(out, 0x11)
+	append(out, byte(0x20 | segment))
+	_uleb(out, words[0])
+	for k, at in words {
+		if k + 1 == len(words) {
+			append(out, 0x51)
+		} else if words[k + 1] == at + 8 {
+			append(out, 0x51)
+		} else {
+			// One, and then so far on.
+			append(out, 0x70)
+			_uleb(out, words[k + 1] - at - 8)
+		}
+	}
+	append(out, 0)
+	return out
+}
+
+// Which function goes into which word, the first of __DATA one after the other.
+fn _binds(p native.Output, libraries []str, segment int) []byte {
+	out := []
+	if len(p.syms) == 0 { return out }
+	numbers := {}
+	for k, l in libraries { numbers[l] = k + 1 }
+	append(out, 0x51)
+	append(out, byte(0x70 | segment))
+	append(out, 0)
+	for k, name in p.syms {
+		append(out, 0x20)
+		_uleb(out, numbers[_library(p.dlls[k])])
+		append(out, 0x40)
+		push(out, "_${name}\0")
+		append(out, 0x90)
+	}
+	append(out, 0)
+	return out
+}
+
+struct Commands {
+	out []byte
+	count int
+}
+
+// Starts a command of `size` bytes.
+fn mo_command(c Commands, kind, size int) []byte {
+	c.count += 1
+	native.le(c.out, kind, 4)
+	native.le(c.out, size, 4)
+	return c.out
+}
+
+fn mo_segment(c Commands, name str, addr, memory, off, size, rights, sections int) {
+	o := mo_command(c, 0x19, 72 + 80 * sections)
+	_fixed(o, name, 16)
+	for v in [addr, memory, off, size] { native.le(o, v, 8) }
+	for v in [rights, rights, sections, 0] { native.le(o, v, 4) }
+}
+
+fn mo_section(c Commands, base int, name, segment str, addr, size, off, flags int) {
+	o := c.out
+	_fixed(o, name, 16)
+	_fixed(o, segment, 16)
+	native.le(o, base + addr, 8)
+	native.le(o, size, 8)
+	for v in [off, 3, 0, 0, flags, 0, 0, 0] { native.le(o, v, 4) }
+}
+
+fn _dylib(c Commands, kind int, name str) {
+	size := mo_round(24 + len(name) + 1, 8)
+	o := mo_command(c, kind, size)
+	for v in [24, 2, 0x10000, 0x10000] { native.le(o, v, 4) }
+	_fixed(o, name, size - 24)
+}
+
+// The header and the commands, MO_TEXT bytes.
+fn mo_headers(m Macho, libraries []str, uuid []byte) []byte {
+	c := Commands{}
+	link := m.sign_at + m.sign - m.link
+	program := m.shared == ""
+	if program { mo_segment(c, "__PAGEZERO", 0, MO_BASE, 0, 0, 0, 0) }
+	mo_segment(c, "__TEXT", m.base, m.text_size, 0, m.text_size, 5, 2)
+	mo_section(c, m.base, "__text", "__TEXT", m.text, m.code, m.text, 0x80000400)
+	mo_section(c, m.base, "__const", "__TEXT", m.text + m.code, m.consts, m.text + m.code, 0)
+	mo_segment(c, "__DATA", m.base + m.text_size, m.data_memory, m.text_size, m.data_file, 3, 3)
+	mo_section(c, m.base, "__got", "__DATA", m.text_size, m.slots, m.text_size, 0)
+	mo_section(c, m.base, "__data", "__DATA", m.data, m.zeros - m.data, m.data, 0)
+	mo_section(c, m.base, "__bss", "__DATA", m.zeros, m.memory, 0, 1)
+	mo_segment(c, "__LINKEDIT", m.base + m.text_size + m.data_memory, mo_round(link, MO_PAGE), m.link, link, 1, 0)
+	if !program {
+		// A program that is linked with -lNAME looks for it where its own -rpath says.
+		_dylib(c, 0xD, "@rpath/${m.shared}")
+	}
+	// What dyld corrects and what it looks up; nothing that binds late; what others may look up.
+	o := mo_command(c, 0x80000022, 48)
+	trie_at := m.link + m.rebase + m.bind
+	for v in [m.link, m.rebase, m.link + m.rebase, m.bind, 0, 0, 0, 0, trie_at, m.trie] { native.le(o, v, 4) }
+	names := trie_at + m.trie
+	count := m.names / 16
+	if count == 0 { native.put(o, len(o) - 8, 0, 4) }
+	o = mo_command(c, 2, 24)
+	for v in [names, count, names + m.names, m.texts] { native.le(o, v, 4) }
+	// No names of its own, and then those for others.
+	o = mo_command(c, 0xB, 80)
+	for v in [0, 0, 0, count, count, 0] { native.le(o, v, 4) }
+	native.xm_zeros(o, 48)
+	if program {
+		o = mo_command(c, 0xE, 32)
+		native.le(o, 12, 4)
+		_fixed(o, "/usr/lib/dyld", 20)
+	}
+	o = mo_command(c, 0x1B, 24)
+	push(o, str(uuid))
+	// For macOS from version 11, the first on this processor, as if made with the headers of 14.
+	o = mo_command(c, 0x32, 24)
+	for v in [1, 11 << 16, 14 << 16, 0] { native.le(o, v, 4) }
+	if program {
+		o = mo_command(c, 0x80000028, 24)
+		native.le(o, m.text, 8)
+		native.le(o, 0, 8)
+	}
+	for name in libraries { _dylib(c, 0xC, name) }
+	o = mo_command(c, 0x1D, 16)
+	native.le(o, m.sign_at, 4)
+	native.le(o, m.sign, 4)
+
+	h := []
+	// 64 bits, ARM64; position independent, two-level names, for dyld, nothing undefined.
+	kind := 2
+	flags := 0x200085
+	if !program {
+		// A library, which gives nothing of other libraries.
+		kind = 6
+		flags = 0x100085
+	}
+	for v in [0xFEEDFACF, 0x0100000C, 0, kind, c.count, len(c.out), flags, 0] { native.le(h, v, 4) }
+	push(h, str(c.out))
+	if len(h) > MO_TEXT {
+		println("the program names too many libraries for the headers of a macOS program")
+		exit(1)
+	}
+	native.xm_zeros(h, MO_TEXT - len(h))
+	return h
+}
+
+// ---- the signature: its numbers have the highest byte first ----
+
+fn _be(out []byte, v, n int) {
+	for k in 0..n { append(out, byte(v >> (8 * (n - 1 - k)))) }
+}
+
+const MO_DIRECTORY = 88
+
+// The bytes of a signature for `size` bytes of a file.
+fn _signature_size(size int) int {
+	return 20 + MO_DIRECTORY + len(MO_NAME) + 1 + 32 * (mo_round(size, MO_SIGNED) / MO_SIGNED)
+}
+
+// The signature of all that the file has so far; `text` is the size of the segment that runs.
+fn _signature(file []byte, text int, program bool) []byte {
+	size := len(file)
+	pages := mo_round(size, MO_SIGNED) / MO_SIGNED
+	hashes := MO_DIRECTORY + len(MO_NAME) + 1
+	whole := hashes + 32 * pages
+	out := []
+	// A collection of one: a list of hashes.
+	for v in [0xFADE0CC0, 20 + whole, 1, 0, 20] { _be(out, v, 4) }
+	// Version 2.4; made by a linker, for nobody; no hashes of other things.
+	for v in [0xFADE0C02, whole, 0x20400, 0x20002, hashes, MO_DIRECTORY, 0, pages, size] { _be(out, v, 4) }
+	// SHA-256 with 32 bytes, for any system, pages of 2^12.
+	for v in [32, 2, 0, 12] { append(out, byte(v)) }
+	for _ in 0..4 { _be(out, 0, 4) }
+	_be(out, 0, 8)
+	// The segment that runs, which is that of a program or not.
+	for v in [0, text, int(program)] { _be(out, v, 8) }
+	push(out, "${MO_NAME}\0")
+	for k in 0..pages { append(out, sha256(file[k * MO_SIGNED..min(size, (k + 1) * MO_SIGNED)])...) }
+	return out
+}
+
+// ---- the functions of a library ----
+
+// A place in the table of names, which is a tree: the names from lo to hi have their first `depth` letters in common,
+// and those led here.
+struct _Node {
+	lo int
+	hi int
+	depth int
+	// where it is in the table, and where those behind it are in the list
+	at int
+	next []int
+}
+
+// How many of the first letters all names from lo to hi have, which are sorted.
+fn _common(names []str, lo, hi int) int {
+	a := names[lo]
+	b := names[hi - 1]
+	n := 0
+	while n < len(a) && n < len(b) && a[n] == b[n] { n += 1 }
+	return n
+}
+
+// The table in which dyld looks a function up: each name with its place in the file.
+fn mo_trie(names []str, places map[str]int) []byte {
+	if len(names) == 0 { return [] }
+	nodes := [_Node{lo: 0, hi: len(names)}]
+	k := 0
+	while k < len(nodes) {
+		x := nodes[k]
+		lo := x.lo
+		if len(names[lo]) == x.depth { lo += 1 }
+		while lo < x.hi {
+			hi := lo + 1
+			while hi < x.hi && names[hi][x.depth] == names[lo][x.depth] { hi += 1 }
+			append(x.next, len(nodes))
+			append(nodes, _Node{lo: lo, hi: hi, depth: _common(names, lo, hi)})
+			lo = hi
+		}
+		k += 1
+	}
+	// A place has as many bytes as it needs, which moves what is behind it: until nothing moves any more.
+	out := make([]byte, 0)
+	moved := true
+	while moved {
+		moved = false
+		out = []
+		for x in nodes {
+			if x.at != len(out) {
+				x.at = len(out)
+				moved = true
+			}
+			if len(names[x.lo]) == x.depth {
+				what := [byte(0)]
+				_uleb(what, places[names[x.lo]])
+				_uleb(out, len(what))
+				append(out, what...)
+			} else { append(out, 0) }
+			append(out, byte(len(x.next)))
+			for n in x.next {
+				to := nodes[n]
+				push(out, "${names[to.lo][x.depth..to.depth]}\0")
+				_uleb(out, to.at)
+			}
+		}
+	}
+	return out
+}
+
+// The bytes of the executable or the library. Uses up the code and data of p, whose code will be at MO_TEXT.
+fn mo_file(p native.Output) []byte {
+	m := Macho{text: MO_TEXT, base: MO_BASE, shared: p.shared}
+	if p.shared != "" { m.base = 0 }
+	code := p.code
+	while len(code) % 16 != 0 { append(code, 0) }
+	m.code = len(code)
+	m.consts = len(p.consts)
+	m.text_size = mo_round(m.text + m.code + m.consts, MO_PAGE)
+	m.slots = 8 * len(p.syms)
+	m.data = mo_round(m.text_size + m.slots, 16)
+	native.align_bytes(p.data)
+	m.zeros = mo_round(m.data + len(p.data), 16)
+	m.memory = p.zeros
+	m.data_file = mo_round(m.zeros - m.text_size, MO_PAGE)
+	m.data_memory = mo_round(m.zeros - m.text_size + p.zeros, MO_PAGE)
+	m.data_memory = max(m.data_memory, MO_PAGE)
+	m.data_file = max(m.data_file, MO_PAGE)
+	m.link = m.text_size + m.data_file
+
+	consts := m.text + m.code
+	for k, at in p.data_at { native.put(p.data, at, m.base + native.word_to(p.data_to[k], m.data, consts), 8) }
+	for k, at in p.code_at { native.put(p.data, at, m.base + m.text + p.code_to[k], 8) }
+	for k, at in p.fix_at {
+		to := p.fix_to[k]
+		if p.fix_kind[k] == native.IAT { to *= 8 }
+		put_address(code, at, m.text + at, [m.data, m.text_size, consts, m.zeros][p.fix_kind[k]] + to)
+	}
+
+	words := []
+	for at in p.data_at { append(words, m.data - m.text_size + at) }
+	for at in p.code_at { append(words, m.data - m.text_size + at) }
+	libraries := _libraries(p)
+	// The number of __DATA. A library has no __PAGEZERO.
+	segment := 2
+	if p.shared != "" { segment = 1 }
+	rebase := _rebases(words, segment)
+	while len(rebase) % 8 != 0 { append(rebase, 0) }
+	bind := _binds(p, libraries, segment)
+	while len(bind) % 8 != 0 { append(bind, 0) }
+	places := {}
+	for k, name in p.exports { places["_${name}"] = m.text + p.export_at[k] }
+	given := keys(places)
+	sort_strs(given)
+	trie := mo_trie(given, places)
+	while len(trie) % 8 != 0 { append(trie, 0) }
+	names := []
+	texts := [byte(0)]
+	for name in given {
+		native.le(names, len(texts), 4)
+		// Defined in the first section, for others.
+		append(names, 0x0F)
+		append(names, 1)
+		native.le(names, 0, 2)
+		native.le(names, places[name], 8)
+		push(texts, "${name}\0")
+	}
+	while len(texts) % 8 != 0 { append(texts, 0) }
+	m.rebase = len(rebase)
+	m.bind = len(bind)
+	m.trie = len(trie)
+	m.names = len(names)
+	m.texts = len(texts)
+	m.sign_at = mo_round(m.link + m.rebase + m.bind + m.trie + m.names + m.texts, 16)
+	m.sign = _signature_size(m.sign_at)
+
+	body := code
+	push(body, str(p.consts))
+	native.xm_zeros(body, m.text_size - m.text - len(body))
+	native.xm_zeros(body, m.data - m.text_size)
+	push(body, str(p.data))
+	native.xm_zeros(body, m.link - m.text - len(body))
+	push(body, str(rebase))
+	push(body, str(bind))
+	for part in [trie, names, texts] { append(body, part...) }
+	native.xm_zeros(body, m.sign_at - m.text - len(body))
+	// The number that tells programs apart, for reports of crashes: the same for the same program.
+	uuid := sha256(body)[..16]
+	uuid[6] = byte(uuid[6] & 15 | 0x50)
+	uuid[8] = byte(uuid[8] & 63 | 128)
+	file := mo_headers(m, libraries, uuid)
+	push(file, str(body))
+	append(file, _signature(file, m.text_size, p.shared == "")...)
+	return file
+}

@@ -1,0 +1,173 @@
+// Tests of the library as data (load/prepared.lych): what the compiler makes with it is what it makes from the
+// source, for each target, and the data is there and used.
+
+import "std/fs"
+import "back"
+import "check"
+import "load"
+import "lower"
+import "powers"
+import "syntax"
+import "tree"
+
+// The optimized form of a program, from the data or from the files in std/, and how many of its functions came as
+// checked bodies.
+struct Form {
+	text str
+	ready int
+	diags []str
+}
+
+fn form(src str, mode int, std_dir str) Form {
+	r := load.load_source("t.lych", src, mode, std_dir)
+	if len(r.diags) > 0 { return Form{text: "", ready: 0, diags: map(r.diags, d => syntax.diag_text(d))} }
+	ready := len(filter(r.prog.funcs, f => f.ready > 0))
+	out := check.check(r.prog)
+	if len(out.diags) > 0 { return Form{text: "", ready: ready, diags: map(out.diags, d => syntax.diag_text(d))} }
+	cx := lower.new(out.prog)
+	// The numbers of the types too: they go into the program.
+	types := out.prog.types
+	names := []
+	for t in 0..len(types.kind) { append(names, tree.tt_show(types, t)) }
+	return Form{text: "${join(names, "\n")}\n${lower.text(cx, lower.program(cx))}", ready: ready, diags: []}
+}
+
+const PROGRAMS = [
+	"fn main() {\n\tprintln(\"hello\")\n}\n",
+	"import \"std/json\"\nimport \"std/fs\"\nimport \"std/regex\"\nstruct P { name str  age int }\nfn main() ! {\n\tps := json_decode[[]P](read_file(\"x\")?)?\n\tsort_by(ps, p => p.age)\n\tm := {}\n\tfor p in ps { m[p.name] = p.age }\n\tprintln(json_encode(ps), m, regex_find(\"a+\", \"baa\")?)\n}\n",
+	"import \"std/web\"\nimport \"std/http\"\nimport \"std/db\"\nstruct Note { id int  text str }\nfn main() ! {\n\tdb := db_open(\"n.db\")?\n\tt := db_table[Note](db, \"notes\")?\n\tdb_insert(t, Note{text: \"a\"})?\n\tprintln(len(db_all(t)?))\n}\n",
+	// Sums and orders of a database, without std/decimal and with it: they call other functions then.
+	"import \"std/db\"\nfn main() ! {\n\tdb := db_open(\"n.db\")?\n\tprintln(db_select(db, Query{table: \"o\", join: \"c\", on: \"c\", group: \"c\", sum: \"p\", min: \"2\"}))\n}\n",
+	"import \"std/db\"\nimport \"std/decimal\"\nfn main() ! {\n\tdb := db_open(\"n.db\")?\n\tprintln(dec(\"1.5\"), db_select(db, Query{table: \"o\", join: \"c\", on: \"c\", group: \"c\", sum: \"p\", min: \"2\"}))\n}\n",
+	// A body of the library that goes over a map, in a program that has no map of its own.
+	"import \"std/proc\"\nfn main() ! {\n\tr := run([\"x\", \"y\"])?\n\tprintln(r.code, r.err)\n}\n",
+	"import \"std/linalg\"\nimport \"std/decimal\"\nimport \"std/time\"\nfn main() {\n\tt := spawn(work, 3)\n\twait(t)\n\tprintln(dot([1.0, 2.0], [3.0, 4.0]))\n}\nfn work(n int) { println(n) }\n",
+]
+
+test "programs are the same with the data as from the source" {
+	for src in PROGRAMS {
+		for mode in [load.BUILD, load.LINUX, load.LINUX + load.ARM, load.WASM, load.TEST, load.LINUX + load.TEST] {
+			a := form(src, mode, "")
+			b := form(src, mode, "std")
+			assert a.diags == b.diags && a.text == b.text
+			assert b.ready == 0
+			// Without its data this compiler was not built from these sources: tools/build.lych.
+			// A program with an error, or for a target without threads, says the same both ways.
+			if len(a.diags) == 0 { assert a.ready > 400 }
+		}
+	}
+}
+
+// What a program can do (compiler/powers), and how many of its functions came as checked bodies.
+fn powers_of(src str, mode int, std_dir str) Form {
+	r := load.load_source("t.lych", src, mode, std_dir)
+	ready := len(filter(r.prog.funcs, f => f.ready > 0))
+	out := check.check(r.prog)
+	assert len(r.diags) + len(out.diags) == 0
+	return Form{text: powers.text(powers.found(out.prog, load.packages_of(r.prog.files, ""), false, mode & load.LINUX == 0), true), ready: ready, diags: []}
+}
+
+test "what a program can do is the same with the data as from the source" {
+	src := "import \"std/web\"\nimport \"std/http\"\nimport \"std/fs\"\nimport \"std/proc\"\nfn main() ! {\n\tprintln(http_get(\"https://a.example/x\")?.status, run([\"git\", \"status\"])?.code, list_dir(\"data\")?)\n\twrite_file(\"out.txt\", env(\"HOME\") or \"\")?\n}\n"
+	for mode in [load.BUILD, load.LINUX] {
+		a := powers_of(src, mode, "")
+		b := powers_of(src, mode, "std")
+		assert a.text == b.text && a.ready > 400 && b.ready == 0
+		for w in ["net a.example", "run git", "read data", "write out.txt", "env HOME"] { assert contains(a.text, w) }
+	}
+}
+
+// Every function of the library as a typed tree, and the types in the order of their numbers.
+fn whole(mode int, std_dir str) str {
+	lines := []
+	for m in load.std_modules() {
+		if m != "std/bmi270" && m != "std/st7789" { append(lines, "import \"${m}\"") }
+	}
+	r := load.load_source("t.lych", "${join(lines, "\n")}\nfn main() { }\n", mode, std_dir)
+	assert len(r.diags) == 0
+	r.prog.check_all = true
+	out := check.check(r.prog)
+	assert len(out.diags) == 0
+	types := out.prog.types
+	parts := []
+	for t in 0..len(types.kind) { append(parts, tree.tt_show(types, t)) }
+	for f in out.prog.funcs { append(parts, "${tree.dump_func(types, f)} ${f.slot_types} ${f.assigned} ${f.pos}") }
+	return join(parts, "\n")
+}
+
+test "the whole library is the same, function by function" {
+	for mode in [load.BUILD, load.LINUX, load.LINUX + load.ARM, load.WASM] { assert whole(mode, "") == whole(mode, "std") }
+}
+
+// What the check says of a program, or its typed form.
+fn checked(src str, mode int, std_dir str) str {
+	r := load.load_source("t.lych", src, mode, std_dir)
+	if len(r.diags) > 0 { return join(map(r.diags, d => syntax.diag_text(d)), "\n") }
+	out := check.check(r.prog)
+	if len(out.diags) > 0 { return join(map(out.diags, d => syntax.diag_text(d)), "\n") }
+	return join(map(out.prog.funcs, f => tree.dump_func(out.prog.types, f)), "\n")
+}
+
+test "the data names every function that lowering looks up for a body" {
+	lines := map(filter(load.std_modules(), m => m != "std/bmi270" && m != "std/st7789"), m => "import \"${m}\"\n")
+	for mode in [load.BUILD, load.LINUX, load.WASM] {
+		r := load.load_source("t.lych", "${join(lines, "")}fn main() { }\n", mode, "std")
+		assert len(r.diags) == 0
+		r.prog.check_all = true
+		notes := check.Notes{}
+		r.prog.notes = notes
+		check.check(r.prog)
+		index := {}
+		for i, f in r.prog.funcs { index[f.name] = i }
+		// Generic instances have no number there.
+		for n in notes.done {
+			for i in lower.needs(index, n.tf.body) {
+				if i >= 0 && !contains(n.reaches, r.prog.funcs[i].name) { fail "${n.tf.name} needs ${r.prog.funcs[i].name}, and its body in the data does not say so (tree.brings)" }
+			}
+		}
+		assert len(notes.done) > 2000
+	}
+}
+
+test "a part of a module that is imported alone gives what its source gives" {
+	// Every file of the library: tests/tools/std_files_alone.lych.
+	trig := "import \"std/math_trig\"\nfn main() { println(sin(1.0), tan(0.5)) }\n"
+	for src in [trig, "import \"std/math\"\n${trig}", replace(trig, "\nfn", "\nimport \"std/math\"\nfn"), "import \"std/http_client\"\nfn main() { println(http_get(\"x\") catch \"\") }\n", "import \"std/ui_short\"\nfn main() { }\n", "import \"std/fs_path\"\nfn main() { println(path_name(\"a/b\")) }\n"] {
+		for mode in [load.BUILD, load.WASM] { assert checked(src, mode, "") == checked(src, mode, "std") }
+	}
+	assert find(checked(trig, load.LINUX, ""), "unknown function '__m_ix'") >= 0
+	assert load.is_part("std/math_trig.lych") && !load.is_part("std/host") && !load.is_part("std/math")
+}
+
+test "every name of the library has its file" {
+	// On some target, as std/chip on a chip; what stands behind std/tls is another file on each.
+	for name in append(load.std_modules(), load.std_hidden()...) { assert any([load.BUILD, load.LINUX, load.WASM, load.CHIP], m => load.std_source(load.std_file(load.of(m), name)) != "") }
+	assert starts_with(checked("import \"std/chip_i2c\"\nfn main() { }\n", load.LINUX, ""), "t.lych:1:1 E002 unknown standard module 'std/chip_i2c'")
+}
+
+test "errors of a program are the same, and so are their places" {
+	for src in ["import \"std/fs\"\nfn main() {\n\tread_file(3)\n}\n", "fn main() {\n\tsort_by([1], x => nothing_here)\n}\n", "import \"std/json\"\nfn main() ! {\n\tx := json_decode[int](\"1\")\n\tprintln(len(x))\n}\n", "fn main() {\n\tprintln(undefined_name)\n}\n"] {
+		a := form(src, load.LINUX, "")
+		assert len(a.diags) > 0 && a.diags == form(src, load.LINUX, "std").diags
+	}
+}
+
+test "modes that change the library read its source" {
+	for mode in [load.LINUX + load.PROFILE, load.LINUX + load.RECORD, load.LINUX + load.CLIB, load.CHIP, load.CHIP + load.S3] {
+		a := form(PROGRAMS[0], mode, "")
+		assert a.ready == 0 && a.text == form(PROGRAMS[0], mode, "std").text
+	}
+}
+
+test "the file in the repository stays empty, and every target has its bodies" {
+	assert read_file("compiler/load/library.dat")? == ""
+	assert load.library_made("std", 1).missing == []
+}
+
+test "the short form of a file gives the file again" {
+	for s in ["", "a", "abcabcabcabcabc", repeat("x", 5000), str(make([]byte, 700, byte(200))), read_file("std/prelude.lych")?, read_file("std/db.lych")?] {
+		short := load.squeeze(s)
+		assert load.unsqueezed(short) == s && load.unsqueezed(s) == s
+	}
+	for n in ["prelude", "http", "linalg_svd", "app"] { assert load.std_source(n) == read_file("std/${n}.lych")? }
+}

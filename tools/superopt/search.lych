@@ -120,7 +120,7 @@ fn _enter(p Pool, s Seq, cost int, values []int) {
 }
 
 // The two sequences and one operation over them; equal inputs become one node.
-fn joined(op int, x int, a Seq, b ?Seq) Seq {
+fn joined(op, x int, a Seq, b ?Seq) Seq {
 	s := Seq{}
 	left := _copy(s, a)
 	right := -1
@@ -129,7 +129,7 @@ fn joined(op int, x int, a Seq, b ?Seq) Seq {
 	return s
 }
 
-fn _copy(s Seq, from Seq) int {
+fn _copy(s, from Seq) int {
 	at := make([]int, 0)
 	for n in from.nodes {
 		m := Node{op: n.op, a: n.a, b: n.b, x: n.x, fact: n.fact}
@@ -220,7 +220,7 @@ fn cheaper(from Seq, l Look) []Found {
 
 // Tries every operation over an entry from..to and one of the first `basis`, both ways round, and enters what is new
 // while from is 0.
-fn _level(p Pool, l Look, from Seq, want []int, first int, to int, basis int, most int, traps bool, out []Found) {
+fn _level(p Pool, l Look, from Seq, want []int, first, to, basis, most int, traps bool, out []Found) {
 	v := make([]int, LOOKS)
 	ops := make([]int, 0)
 	ccs := make([]int, 0)
@@ -332,7 +332,7 @@ fn best(from Seq) Best {
 	return out
 }
 
-fn _place(l Look, inputs []int, kept []int, stops bool) {
+fn _place(l Look, inputs, kept []int, stops bool) {
 	at := random(LOOKS)
 	l.inputs[at] = inputs
 	l.kept[at] = kept

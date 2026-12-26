@@ -37,7 +37,7 @@ struct Api {
 }
 
 // n bytes that repeat only after 50021, a prime number, so that mixed, lost and doubled pieces are seen.
-fn text(n int, seed int) str {
+fn text(n, seed int) str {
 	out := make([]byte, 0)
 	x := seed * 7919 + 1
 	while len(out) < min(n, 50021) {
@@ -103,7 +103,7 @@ fn gate(l NetListener, g Gate) {
 	}
 }
 
-fn pass(from NetConn, to NetConn, way str, up int, back int) !int {
+fn pass(from, to NetConn, way str, up, back int) !int {
 	s := net_read_some(from)?
 	if s == "" { fail "over" }
 	began := time_ms()
@@ -131,7 +131,7 @@ fn in_time(what str, f fn() !) ! {
 	if env("WIRE_SHOW") != none { println(what, time_ms() - from, "ms") }
 }
 
-fn ways(kind str, what str, g Gate, f fn(Api, Wire) !) ! {
+fn ways(kind, what str, g Gate, f fn(Api, Wire) !) ! {
 	server := http_open("127.0.0.1", 0)?
 	spawn((s int) => {
 		seen := [0]
@@ -154,7 +154,7 @@ fn ways(kind str, what str, g Gate, f fn(Api, Wire) !) ! {
 	})?
 }
 
-fn feed(c chan str, n int, size int) {
+fn feed(c chan str, n, size int) {
 	for _ in 0..n { send(c, text(size, 1)) }
 	close(c)
 }

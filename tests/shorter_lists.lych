@@ -1,0 +1,47 @@
+// Lists that get shorter in a call while a loop goes over them: their length is read anew behind it, and the checks stay.
+
+fn chop(xs []int, d int) int {
+	if len(xs) <= 2 { return d }
+	pop(xs)
+	return chop(xs, d + 1) * 3 % 7 + chop(xs, d)
+}
+fn walk(xs []int, at int) int {
+	t := 0
+	for i in 0..len(xs) {
+		if i == at { t += chop(xs, 0) }
+		t += xs[i]
+	}
+	return t
+}
+fn after(xs []int, i int) int {
+	if i < 0 || i >= len(xs) { return -1 }
+	t := chop(xs, 1)
+	return xs[i] + t
+}
+fn swapped(rows [][]int, i int) int {
+	t := 0
+	xs := rows[0]
+	if i < 0 || i >= len(xs) { return -1 }
+	for r in 0..len(rows) {
+		xs = rows[r]
+		t += xs[i]
+	}
+	return t
+}
+fn read(xs, ys []int, i int) int {
+	t := 0
+	for k in i..len(xs) { t += ys[k] + xs[k] }
+	return t
+}
+
+test "a call may change how long a list is" {
+	want := [-99, 10, 9, -99, -99, 10, 10, -99, -99, -99, 11, -99, -99, -99, -99, -99, -99, -99, -99, -99, -99, -99, -99, -99, -99, -99, -99, -99, -99, -99, -99, -99, -99, -99, -99, -99]
+	k := 0
+	for i in 0..9 {
+		for f in [walk, after, (xs []int, i int) => swapped([xs, [1, 2, 3], xs], i), (xs []int, i int) => read(xs, [1, 2, 3, 4], i)] {
+			r := attempt(() => f(make([]int, 9, 4), i)) or -99
+			assert r == want[k]
+			k += 1
+		}
+	}
+}

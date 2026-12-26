@@ -14,13 +14,13 @@ fn fm(r Regex, text str) Match {
 	return regex_find(r, text) or Match{start: -1, end: -1, text: "", groups: []}
 }
 
-fn found(p str, text str) str {
+fn found(p, text str) str {
 	r := regex_compile(p) catch e { return "BAD PATTERN: ${e}" }
 	if m := regex_find(r, text) { return m.text }
 	return "<none>"
 }
 
-fn groups_of(p str, text str) []str {
+fn groups_of(p, text str) []str {
 	r := regex_compile(p) catch e { return ["BAD PATTERN: ${e}"] }
 	if m := regex_find(r, text) { return m.groups }
 	return ["<none>"]
@@ -32,19 +32,19 @@ fn compile_error(p str) str {
 	return msg
 }
 
-fn all_texts(p str, text str) []str {
+fn all_texts(p, text str) []str {
 	out := make([]str, 0)
 	r := regex_compile(p) catch e { return ["BAD PATTERN: ${e}"] }
 	for m in regex_find_all(r, text) { append(out, m.text) }
 	return out
 }
 
-fn replaced(p str, text str, repl str) str {
+fn replaced(p, text, repl str) str {
 	r := regex_compile(p) catch e { return "BAD PATTERN: ${e}" }
 	return regex_replace(r, text, repl)
 }
 
-fn pieces(p str, text str) []str {
+fn pieces(p, text str) []str {
 	r := regex_compile(p) catch e { return ["BAD PATTERN: ${e}"] }
 	return regex_split(r, text)
 }
@@ -296,7 +296,7 @@ test "pathological patterns finish at once" {
 }
 
 // Matches as "start:end".
-fn spans(p str, text str) []str {
+fn spans(p, text str) []str {
 	out := make([]str, 0)
 	for m in regex_find_all(re(p), text) { append(out, "${m.start}:${m.end}") }
 	return out
@@ -335,9 +335,10 @@ test "groups of a long match" {
 		m = fm(re("(a{20})(a*)(a{30})c"), text)
 		assert len(m.groups[0]) == 20 && len(m.groups[1]) == n - 50 && len(m.groups[2]) == 30
 	}
-	many := regex_compile(repeat("(a?)", 1000))?
-	m := fm(many, repeat("a", 600))
-	assert m.end == 600 && len(m.groups) == 1000 && m.groups[599] == "a" && m.groups[600] == ""
+	many := regex_compile(repeat("(a?)", 100))?
+	m := fm(many, repeat("a", 60))
+	assert m.end == 60 && len(m.groups) == 100 && m.groups[59] == "a" && m.groups[60] == ""
+	assert compile_error(repeat("()", 101)) == "regex: more than 100 groups (write (?:...) for one that is not needed) at position 0"
 }
 
 test "repeats of nothing" {
@@ -465,6 +466,18 @@ test "skipping to where a match can start" {
 test "nesting and program size limits" {
 	deep := repeat("(", 300) + "a" + repeat(")", 300)
 	assert starts_with(compile_error(deep), "regex: groups nested too deeply at position 200")
+	// alternatives are no depth, and a pattern has a length
+	ways := re(repeat("a|", 20000) + "b")
+	assert fm(ways, "xb").start == 1 && fm(re("x(?:|a|ab|b|abc)(c|$)"), "xabc").groups == ["c"]
+	assert compile_error(repeat("|", 60000)) == "regex: pattern too large (more than 100000 instructions) at position 0"
+	assert compile_error(repeat("|", 90000)) == "regex: pattern too long (limit 65536 bytes) at position 65536"
+	// what takes time without an instruction, and a large class that is copied often
+	assert starts_with(compile_error("(?:(?:a${repeat("(?:)", 16000)}){1000}){90}"), "regex: pattern too large")
+	assert starts_with(compile_error("(?:(?:a${repeat("b{0}", 16000)}){1000}){90}"), "regex: pattern too large")
+	letters := []
+	for i in 0..10000 { push(letters, from_code_points([0x3400 + 2 * i])) }
+	start := time_ms()
+	assert regex_match(re("^(?:(?:[${str(letters)}]?){1000}){45}$"), "") && time_ms() - start < 3000
 	ok := repeat("(", 100) + "a" + repeat(")", 100)
 	assert regex_match(re(ok), "a")
 	assert starts_with(compile_error("((a{1000}){1000}){1000}"), "regex: pattern too large")

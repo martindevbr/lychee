@@ -38,7 +38,7 @@ struct AiTool {
 	run fn(str) !str
 }
 
-fn __ai_error(what str, code str) str {
+fn __ai_error(what, code str) str {
 	return "ai: ${what} (${code})"
 }
 
@@ -89,7 +89,7 @@ fn __ai_utf8(s str, at int) int {
 }
 
 // The body of a request. schema is that of the wanted answer, or "".
-fn __ai_body(messages bool, model str, system str, chat []AiMessage, tools []AiTool, schema str, most int, extra str) !str {
+fn __ai_body(messages bool, model, system str, chat []AiMessage, tools []AiTool, schema str, most int, extra str) !str {
 	f := {}
 	f["model"] = __ai_quote(model)
 	if most > 0 { f["max_tokens"] = str(most) }

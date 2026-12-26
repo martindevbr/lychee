@@ -4,6 +4,7 @@
 
 import "std/web"
 import "std/fs"
+import "std/net"
 
 // Names of files for this run only: the test program has a name of its own in the temporary
 // directory, and two runs at once do not meet. A server started again from it has the same.
@@ -263,7 +264,7 @@ fn hdrs(pairs []str) map[str]str {
 	return h
 }
 
-fn form_post(base str, path str, cookie str, body str) !Response {
+fn form_post(base, path, cookie, body str) !Response {
 	return http_fetch("POST", base + path, hdrs(["Cookie", cookie, "Content-Type", "application/x-www-form-urlencoded"]), body)
 }
 
@@ -283,7 +284,7 @@ fn visit(base str) !Visit {
 
 // ---- without a server ----
 
-fn req(method str, path str) Request {
+fn req(method, path str) Request {
 	return Request{method: method, path: path, headers: make(map[str]str)}
 }
 
@@ -852,8 +853,10 @@ test "request limits in the server" {
 	r := http_fetch("GET", "${s.base}/me", many, "")?
 	assert r.status == 431
 	// Request bodies with Transfer-Encoding are refused.
-	t := http_fetch("POST", "${s.base}/api/ping", hdrs(["Transfer-Encoding", "chunked"]), "0\r\n\r\n")?
-	assert t.status == 411
+	c := net_connect("127.0.0.1", s.port)?
+	net_write(c, "POST /api/ping HTTP/1.1\r\nHost: a.test\r\nTransfer-Encoding: chunked\r\n\r\n0\r\n\r\n")?
+	assert contains(net_read_line(c)?, " 411 ")
+	net_close(c)
 	// The server still answers.
 	assert http_get("${s.base}/me")?.status == 200
 	stop_server(s)

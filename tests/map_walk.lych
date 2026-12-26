@@ -1,0 +1,200 @@
+// Loops over maps whose bodies change maps (compiler/lower/walk.lych): the keys are those that were there when the
+// loop began, a value is the one of now, whether the loop goes over the map itself or over a copy of its keys.
+
+struct Cell { x int  y int }
+struct Box { m map[str][]int  n int }
+
+fn some(n int) map[str]int {
+	m := make(map[str]int)
+	for i in 0..n { m["key number ${i}"] = i }
+	return m
+}
+
+test "entries that the body adds are not visited, and may move the arrays" {
+	before := live_objects()
+	for n in [1, 7, 8, 9, 40] {
+		m := some(n)
+		seen := []
+		for k, v in m {
+			append(seen, k)
+			for j in 0..5 { m["${k} ${j}"] = v * 10 + j }
+			assert m[k] == v
+		}
+		assert len(seen) == n && len(m) == n * 6 && seen[n - 1] == "key number ${n - 1}"
+		cells := make(map[Cell]str)
+		for i in 0..n { cells[Cell{x: i, y: -i}] = "c${i}" }
+		t := 0
+		for c, v in cells {
+			assert v == "c${c.x}"
+			cells[Cell{x: c.x + 1000, y: t}] = "more"
+			t += c.x - c.y
+		}
+		assert t == n * (n - 1) && len(cells) == 2 * n
+	}
+	assert live_objects() == before
+}
+
+test "a value is read when its turn comes" {
+	m := {"a": 1, "b": 2, "c": 3}
+	out := []
+	for k, v in m {
+		append(out, v)
+		m["b"] = 20
+		m["c"] += 1
+	}
+	assert out == [1, 20, 5]
+	p := Box{m: {"a": [1], "b": [2], "c": [3]}}
+	got := []
+	for k, v in p.m {
+		append(got, v[0])
+		if k == "a" { p.m = {"c": [30], "b": [20], "a": [10]} }
+	}
+	assert got == [1, 20, 30]
+}
+
+fn cut(m map[str]int, k str) { delete(m, k) }
+fn told(f fn(str), k str) { f(k) }
+
+test "entries that go away while the loop runs" {
+	before := live_objects()
+	for way in 0..3 {
+		m := some(20)
+		for i in 0..5 { delete(m, "key number ${i * 3}") }
+		f := (k str) => cut(m, k)
+		seen := ""
+		for k in m {
+			seen += k[11..] + " "
+			if way == 0 { delete(m, k) } else if way == 1 { cut(m, k) } else { f(k) }
+			m["new ${k}"] = 1
+			assert len(k) > 11
+		}
+		assert seen == "1 2 4 5 7 8 10 11 13 14 15 16 17 18 19 " && len(m) == 15
+	}
+	assert live_objects() == before
+	m := {"a": 1, "b": 2}
+	why := ""
+	attempt(() => {
+		for k, v in m { delete(m, "b") }
+	}) catch e { why = e }
+	assert len(m) == 1 && contains(why, "key not found")
+}
+
+// A loop goes over the keys that were there at its start. One way in each loop: what is noticed about one of them
+// must not cover for another.
+test "a single way to take entries away in each loop" {
+	cells := make(map[Cell]int)
+	for i in 1..6 { cells[Cell{x: i, y: 7}] = i }
+	seen := []
+	for k in cells {
+		append(seen, k.x)
+		delete(cells, Cell{x: 3, y: 7})
+	}
+	assert seen == [1, 2, 3, 4, 5]
+	m := {"a": 1, "b": 2, "c": 3, "d": 4}
+	names := ""
+	for k in m {
+		names += k
+		delete(m, "b")
+	}
+	assert names == "abcd"
+	m = {"a": 1, "b": 2, "c": 3, "d": 4}
+	names = ""
+	for k in m {
+		names += k
+		cut(m, "b")
+	}
+	assert names == "abcd"
+	m = {"a": 1, "b": 2, "c": 3, "d": 4}
+	names = ""
+	f := (k str) => cut(m, k)
+	for k in m {
+		names += k
+		f("b")
+	}
+	assert names == "abcd"
+	n := {"a": 1, "b": 2, "c": 3, "d": 4}
+	names = ""
+	g := (k str) => cut(n, k)
+	for k in n {
+		names += k
+		told(g, "b")
+	}
+	assert names == "abcd"
+}
+
+fn first_long(m map[str][]int, n int) str {
+	for k, v in m {
+		for other, w in m {
+			if len(w) > n && other != k { return other + k }
+		}
+	}
+	return "none"
+}
+
+test "the map goes away or is walked twice, and the loop ends early" {
+	before := live_objects()
+	for _ in 0..3 {
+		p := Box{m: {"first key": [1], "second key": [2, 3], "third key": [4, 5, 6]}}
+		keep := []
+		for k, v in p.m {
+			p.m = {}
+			append(keep, "${k}")
+			p.n += len(v)
+			if p.n > 0 { break }
+		}
+		assert keep == ["first key"] && p.n == 1
+		n := 0
+		for k in p.m { n += 1 }
+		m := {"first key": [1], "second key": [2, 3], "third key": [4, 5, 6]}
+		assert n == 0 && first_long(m, 2) == "third keyfirst key" && first_long(m, 3) == "none"
+		last := ""
+		for k, v in some(30) {
+			last = k
+			k = "other"
+			if v == 12 { break }
+		}
+		assert last == "key number 12"
+	}
+	assert live_objects() == before
+}
+
+struct Cells { m map[Cell]int }
+
+fn with_holes() str {
+	out := ""
+	m := {"a": 1, "b": 2, "c": 3}
+	delete(m, "a")
+	for k, v in m {
+		out += "${k}${v} "
+		m["c"] = 100
+	}
+	t := {1: "one", 2: "two", 3: "three"}
+	delete(t, 1)
+	for k, v in t {
+		out += "${k}${v} "
+		t[3] = "new"
+	}
+	b := Box{m: {"a": [1], "b": [2], "c": [3]}}
+	delete(b.m, "a")
+	for k, v in b.m {
+		out += "${k}${v} "
+		b.m["c"] = [100]
+	}
+	c := Cells{m: {Cell{x: 1, y: 1}: 1, Cell{x: 2, y: 1}: 2, Cell{x: 3, y: 1}: 3}}
+	delete(c.m, Cell{x: 1, y: 1})
+	for k, v in c.m {
+		out += "${k.x}${v} "
+		c.m[Cell{x: 3, y: 1}] = 100
+	}
+	return out
+}
+
+// In a turn the loop goes over a copy without the holes, and the values are still those of the map.
+test "a map with holes in a turn of a parallel loop" {
+	want := "b2 c100 2two 3new b[2] c[100] 22 3100 "
+	assert with_holes() == want
+	outs := make([]str, 4)
+	parallel for i in 0..4 { outs[i] = with_holes() }
+	assert outs == [want, want, want, want]
+	assert parallel_map([1, 2, 3], x => with_holes()) == [want, want, want]
+}

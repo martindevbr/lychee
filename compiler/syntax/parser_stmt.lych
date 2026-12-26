@@ -90,6 +90,25 @@ fn return_ends(p Parser) bool {
 	return t.kind == TK_SYM && (contains(["}", ";", ")", "]", ",", ":"], t.text) || (t.text == "{" && p.no_struct))
 }
 
+// After `defer`: true when a call or a block follows, so that the name stays free for variables.
+fn _deferred(p Parser) bool {
+	t := peek_at(p, 1)
+	return t.kind == TK_IDENT || t.kind == TK_KW || t.sym == '{'
+}
+
+fn _defer(p Parser) !Sk {
+	word := next(p).text
+	if at_sym(p, '{') { return StDefer(block(p)?, word == "errdefer", true) }
+	start := tok(p)
+	if is_ident(p, "func") || is_kw(p, "fn") { fail px_fail(p, "`${word}` takes a call or a block, not a function literal", "write `${word} { ... }`") }
+	if start.kind == TK_KW { fail px_fail(p, "expected a call or a block after `${word}`", "write `${word} { ... }`") }
+	e := expr(p)?
+	t := tok(p)
+	if t.kind == TK_SYM && !(t.text == ";" || t.text == "}") { fail px_fail(p, "expected a call or a block after `${word}`", "write `${word} { ... }`") }
+	st := Stmt{id: id(p, start), k: StExpr(e), lead: p.no_lines, trail: ""}
+	return StDefer(Block{stmts: [st], inline: true, open: "", tail: p.no_lines}, word == "errdefer", false)
+}
+
 fn stmt_kind(p Parser) !Sk {
 	start := tok(p)
 	if eat_kw(p, "if") { return px_if(p)? }
@@ -103,6 +122,7 @@ fn stmt_kind(p Parser) !Sk {
 		next(p)
 		return StParallel(stmt(p)?)
 	}
+	if (is_ident(p, "defer") || is_ident(p, "errdefer")) && _deferred(p) { return _defer(p)? }
 	if eat_kw(p, "match") { return px_match(p)? }
 	if eat_kw(p, "return") {
 		if return_ends(p) { return StReturn(none) }
@@ -147,7 +167,7 @@ fn stmt_kind(p Parser) !Sk {
 		if !(n.sym == '=' || tok_is_sym(n, ":=") || n.sym == '(') { fail px_fail(p, "there is no switch", "write `match value { A | B { ... } else { ... } }`, for enums, numbers and texts") }
 	}
 	if is_kw(p, "else") { fail px_fail(p, "`else` without a matching `if`", "put `else` on the same line as the closing '}' of the if block") }
-	if at_sym(p, '{') { fail px_fail(p, "expected a statement, found '{'", "a block belongs to an `if`, a loop, a function or a `match` arm") }
+	if at_sym(p, '{') && !map_ahead(p) { fail px_fail(p, "expected a statement, found '{'", "a block belongs to an `if`, a loop, a function or a `match` arm") }
 	e := expr(p)?
 	if eat_sym(p, ":=") {
 		// Parentheses around the name are dropped.

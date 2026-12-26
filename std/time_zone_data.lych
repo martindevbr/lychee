@@ -98,7 +98,7 @@ fn __zone_add_year(z Zone, year int, row []int, after int) {
 }
 
 // n bytes at `at` as a number with sign, or 0 beyond the end.
-fn __zone_int(s str, at int, n int) int {
+fn __zone_int(s str, at, n int) int {
 	if at < 0 || at + n > len(s) { return 0 }
 	v := 0
 	for i in at..at + n { v = (v << 8) | s[i] }
@@ -158,7 +158,7 @@ fn zone_parse(data str) !Zone {
 }
 
 // The length of a block of a TZif file after its header, whose counts are checked.
-fn __zone_block(s str, at int, wide int) !int {
+fn __zone_block(s str, at, wide int) !int {
 	c := []
 	for i in 0..6 { append(c, __zone_int(s, at + 20 + 4 * i, 4)) }
 	// isutcnt, isstdcnt, leapcnt, timecnt, typecnt, charcnt

@@ -49,7 +49,7 @@ fn __serial_send() {
 	__reg_set(__USB_CONF, 1)
 }
 
-fn __serial_put(p int, n int) {
+fn __serial_put(p, n int) {
 	for i in 0..n { __serial_byte(__ldb(p + i)) }
 	__serial_send()
 }
@@ -91,7 +91,7 @@ fn __messages() int { return 0 }
 // Where an exception of the processor goes, with its stack at the end of the memory: the cause,
 // the address it is about, and the registers of the place. The instruction `syscall` is a trap
 // of the program: after its 3 bytes come the number of the message (2) and the place (4).
-fn __chip_exception(cause int, addr int, sp int, pc int, ra int) {
+fn __chip_exception(cause, addr, sp, pc, ra int) {
 	whole := __stack_whole(pc)
 	__freeing = 0
 	__heap_least = 0 // the stack may end while a list grows, see __heap_grow
@@ -105,6 +105,7 @@ fn __chip_exception(cause int, addr int, sp int, pc int, ra int) {
 	if cause == 0 { what = "invalid instruction" }
 	if cause == 6 { what = "division by zero" }
 	if cause == 64 { what = "stack overflow" }
+	if cause == 64 && __has_helper() { __par_lend() }
 	if cause == 64 && whole { __stack_full() }
 	__trap_in(what, sp, pc, ra, true)
 }
@@ -143,7 +144,7 @@ fn __board_mhz() int { return 240 }
 fn __volt_get(reg int) int { return __volt_bus(reg, 1 << 26) }
 
 // Writes it, and says whether it is there then.
-fn __volt_set(reg int, v int) bool {
+fn __volt_set(reg, v int) bool {
 	__volt_bus(reg, 5 << 24 | v << 16)
 	return __volt_get(reg) == v
 }
@@ -155,7 +156,7 @@ fn __volt_sure(reg int) int {
 	return v
 }
 
-fn __volt_bus(reg int, what int) int {
+fn __volt_bus(reg, what int) int {
 	bus := 0x6000E000
 	__reg_set(bus + 0x48, (__reg_get(bus + 0x48) & 0xFFFE000F) | 0x1FF40)
 	__reg_set(bus + 0x44, 0xFFFFBFFF)

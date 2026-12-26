@@ -1,0 +1,158 @@
+name: macOS
+
+# Programs for macOS on Apple silicon (docs/MACOS.md). They are made on Linux, as `lychee build --target macos-arm64`
+# makes them everywhere, and run on a Mac. There the compiler, a program like any other, builds itself again: it has
+# to come out as the same file.
+
+# A run of its own, not a job of ci.yml: when GitHub has no Mac to spare, nothing else waits for it.
+on:
+  push:
+    branches: ["macos/**", "!macos/release-**", develop, "release/**"]
+
+concurrency:
+  group: macos-programs-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    env:
+      LYCHEE_HOST: 127.0.0.1
+    steps:
+      - uses: actions/checkout@v4
+      - uses: ./.github/actions/seed
+      - name: The compiler, and with it the one for macOS and some programs
+        run: |
+          set -e
+          "$LYCHEE_SEED" run tools/build.lych
+          mkdir -p macos/examples
+          target/release/lychee build --target macos-arm64 compiler/lyc.lych -o macos/lychee
+          target/release/lychee build --target linux compiler/lyc.lych -o macos/lychee-linux
+          target/release/lychee build --target macos-arm64 examples/hello.lych -o macos/hello
+          for f in site/examples/*.lych; do
+            n=$(basename "$f" .lych)
+            target/release/lychee build --target macos-arm64 "$f" -o "macos/examples/$n" > /dev/null || continue
+            code=0
+            echo "7 8" | timeout 20 target/release/lychee run "$f" > "macos/examples/$n.out" 2> "macos/examples/$n.err" || code=$?
+            echo $code > "macos/examples/$n.code"
+          done
+          ls -l macos macos/examples
+      - uses: actions/upload-artifact@v4
+        with:
+          name: lychee-macos
+          retention-days: 3
+          path: macos
+
+  macos:
+    needs: build
+    runs-on: macos-latest
+    timeout-minutes: 40
+    env:
+      LYCHEE_HOST: 127.0.0.1
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: lychee-macos
+          path: macos
+      - name: The system, and the first program
+        run: |
+          uname -a; sw_vers; sysctl hw.pagesize hw.logicalcpu hw.memsize
+          chmod +x macos/hello macos/lychee macos/examples/*
+          codesign -v --verbose=4 macos/hello; otool -l macos/hello | head -60; dyld_info -fixups macos/hello | head -30
+          sh tests/macos/run.sh 20 macos/hello
+      - name: Examples give what they give on Linux
+        if: ${{ !cancelled() }}
+        run: |
+          failed=""
+          for c in macos/examples/*.code; do
+            p="${c%.code}"
+            code=0
+            echo "7 8" | sh tests/macos/run.sh 30 "$p" > out.txt 2> err.txt || code=$?
+            if [ $code != "$(cat "$c")" ] || ! cmp -s out.txt "$p.out" || ! cmp -s err.txt "$p.err"; then
+              echo "== $p: code $code, on Linux $(cat "$c")"
+              diff "$p.out" out.txt | head -40; diff "$p.err" err.txt | head -150
+              failed="$failed $(basename "$p")"
+            fi
+          done
+          test -z "$failed" || { echo "::error::differ:$failed"; exit 1; }
+      - name: The compiler builds itself, the same file as on Linux
+        if: ${{ !cancelled() }}
+        run: |
+          set -e
+          mkdir -p target/release
+          sh tests/macos/run.sh 20 macos/lychee version
+          time sh tests/macos/run.sh 120 macos/lychee build compiler/lyc.lych -o target/release/lychee
+          cmp target/release/lychee macos/lychee
+          target/release/lychee build --target linux compiler/lyc.lych -o target/lychee-linux
+          cmp target/lychee-linux macos/lychee-linux
+          target/release/lychee run examples/hello.lych
+      # Each tests/macos/NAME.lych, with NAME.c beside it as /tmp/libNAME.dylib. What Apple's tools make and say stays
+      # in target/apple, which is kept as an artifact: beside our hello one of clang, to compare.
+      - name: What only a Mac shows
+        if: ${{ !cancelled() }}
+        run: |
+          mkdir -p target/release target/apple; cp macos/lychee target/release/lychee; chmod +x target/release/lychee
+          cp macos/hello target/apple/hello-lychee
+          printf '#include <stdio.h>\nint main(void) { puts("hello"); return 0; }\n' > target/apple/hello.c
+          clang -O1 -o target/apple/hello-clang target/apple/hello.c
+          for c in tests/macos/*.c; do
+            n=$(basename "$c" .c)
+            clang -dynamiclib -O1 -o "/tmp/lib$n.dylib" "$c"
+            clang -O1 -S -o "target/apple/$n.s" "$c"
+            cp "/tmp/lib$n.dylib" target/apple/
+          done
+          for p in hello-lychee hello-clang; do
+            { otool -l "target/apple/$p"; dyld_info -fixups "target/apple/$p"; codesign -d --verbose=6 "target/apple/$p"; } > "target/apple/$p.txt" 2>&1 || true
+          done
+          failed=""
+          for f in tests/macos/*.lych tests/linux/extern_struct.lych; do
+            sh tests/macos/run.sh 200 target/release/lychee test "$f" > log.txt 2>&1 || failed="$failed $f"
+            echo "== $f"; tail -400 log.txt
+          done
+          for f in library library_lists false_board profile_check; do
+            sh tests/macos/run.sh 200 target/release/lychee run "tests/tools/$f.lych" target/release/lychee > log.txt 2>&1 || failed="$failed $f"
+            echo "== $f"; tail -60 log.txt
+          done
+          target/release/lychee build --lib tests/tools/heads/library.lych -o target/apple/libheads.dylib || true
+          { otool -l target/apple/libheads.dylib; dyld_info -exports -fixups target/apple/libheads.dylib; codesign -v --verbose=6 target/apple/libheads.dylib; } > target/apple/libheads.txt 2>&1 || true
+          test -z "$failed" || { echo "::error::failed:$failed"; exit 1; }
+      - uses: actions/upload-artifact@v4
+        if: ${{ !cancelled() }}
+        with:
+          name: apple-tools
+          retention-days: 7
+          path: target/apple
+      # A branch macos/try-... stops here: for trying a program of one's own in a few minutes.
+      - name: Test suites
+        if: ${{ !cancelled() && !startsWith(github.ref, 'refs/heads/macos/try-') }}
+        run: |
+          mkdir -p target/release; cp macos/lychee target/release/lychee; chmod +x target/release/lychee
+          failed=""
+          for f in tests/*.lych compiler/tests.lych compiler/*_tests.lych; do
+            started=$(date +%s)
+            sh tests/macos/run.sh 200 target/release/lychee test "$f" > log.txt 2>&1 || failed="$failed $f"
+            echo "$f: $(($(date +%s) - started)) s: $(tail -1 log.txt)"
+            case "$failed" in *"$f") echo "::group::$f"; tail -60 log.txt; echo "::endgroup::" ;; esac
+          done
+          test -z "$failed" || { echo "::error::failed:$failed"; exit 1; }
+      - name: lychee dev
+        if: ${{ !cancelled() && !startsWith(github.ref, 'refs/heads/macos/try-') }}
+        run: |
+          mkdir -p target/release; cp macos/lychee target/release/lychee; chmod +x target/release/lychee
+          sh tests/macos/run.sh 200 target/release/lychee run tests/tools/dev_check.lych
+      - name: Install script and upgrade, against a local fake release
+        if: ${{ !cancelled() && !startsWith(github.ref, 'refs/heads/macos/try-') }}
+        run: chmod +x macos/lychee; sh tests/install/test_install.sh macos/lychee
+      - name: Threads, processes and servers, again and again
+        if: ${{ !cancelled() && !startsWith(github.ref, 'refs/heads/macos/try-') }}
+        run: |
+          failed=""
+          for k in $(seq ${{ startsWith(github.ref, 'refs/heads/macos/') && 15 || 1 }}); do
+            for f in threads channels parallel parallel_threads proc_open process http_open; do
+              sh tests/macos/run.sh 100 macos/lychee test tests/$f.lych > log.txt 2>&1 || { failed="$failed $f"; grep -v 'http_serve: GET\|  at ' log.txt | tail -40; }
+            done
+            echo "round $k: failed so far:$failed"
+          done
+          test -z "$failed" || { echo "::error::failed:$failed"; exit 1; }

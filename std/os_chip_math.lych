@@ -1,8 +1,8 @@
 // Arithmetic that a 32-bit chip lacks: division of 64-bit numbers and checked products.
 
 // Machine code of the compiler: unsigned division of numbers below 2^32.
-fn __divu32(a int, b int) int { return 0 }
-fn __remu32(a int, b int) int { return 0 }
+fn __divu32(a, b int) int { return 0 }
+fn __remu32(a, b int) int { return 0 }
 
 // Zero bits above the highest one of a number below 2^32.
 fn __clz32(x int) int {
@@ -36,7 +36,7 @@ fn __clz64(x int) int {
 
 // (u1 * 2^32 + u0) / v for u1 < v, all below 2^32: two digits of 16 bits, after Knuth and
 // Warren ("Hacker's Delight", 9-4).
-fn __divlu(u1 int, u0 int, v int) int {
+fn __divlu(u1, u0, v int) int {
 	s := __clz32(v)
 	v = v << s
 	vh := (v >> 16) & 0xFFFF
@@ -64,7 +64,7 @@ fn __divlu(u1 int, u0 int, v int) int {
 }
 
 // n / d for numbers of 64 bits without sign.
-fn __udiv64(n int, d int) int {
+fn __udiv64(n, d int) int {
 	n1 := (n >> 32) & 0xFFFFFFFF
 	n0 := n & 0xFFFFFFFF
 	d1 := (d >> 32) & 0xFFFFFFFF
@@ -89,7 +89,7 @@ fn __udiv64(n int, d int) int {
 
 // The compiler calls these for / and % when a number may need more than 32 bits. b is not 0;
 // for -1 the quotient wraps around.
-fn __chip_div(a int, b int) int {
+fn __chip_div(a, b int) int {
 	x := a
 	y := b
 	if x < 0 { x = 0 - x }
@@ -99,12 +99,12 @@ fn __chip_div(a int, b int) int {
 	return q
 }
 
-fn __chip_rem(a int, b int) int {
+fn __chip_rem(a, b int) int {
 	return a - __chip_div(a, b) * b
 }
 
 // The high 64 bits of the signed 128-bit product.
-fn __chip_mulh(a int, b int) int {
+fn __chip_mulh(a, b int) int {
 	al := a & 0xFFFFFFFF
 	ah := a >> 32
 	bl := b & 0xFFFFFFFF
@@ -115,7 +115,7 @@ fn __chip_mulh(a int, b int) int {
 }
 
 // a * b, which fails when it does not fit in 64 bits.
-fn __chip_mulo(a int, b int) !int {
+fn __chip_mulo(a, b int) !int {
 	r := a * b
 	// Two numbers of 32 bits, signed.
 	if ((a + 0x80000000) | (b + 0x80000000)) >> 32 == 0 { return r }
@@ -125,7 +125,7 @@ fn __chip_mulo(a int, b int) !int {
 
 // Copies n bytes forward, word by word when both ends allow it. Addresses stay below 2^32 here
 // and in os_chip_heap.lych, which saves a register and the carry: hence the masks.
-fn __chip_copy(d int, s int, n int) {
+fn __chip_copy(d, s, n int) {
 	if (d | s) & 3 == 0 {
 		k := n >> 3
 		while k != 0 {
@@ -144,7 +144,7 @@ fn __chip_copy(d int, s int, n int) {
 	}
 }
 
-fn __chip_fill(d int, n int, v int) {
+fn __chip_fill(d, n, v int) {
 	if d & 3 == 0 {
 		w := v & 255
 		w = w | w << 8

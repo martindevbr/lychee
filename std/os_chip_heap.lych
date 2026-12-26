@@ -83,15 +83,7 @@ fn __heap_piece(n int) int {
 	return __heap_piece_at(p, bytes)
 }
 
-// The one that __thr_new has taken.
-fn __heap_first_piece() int {
-	r := __ld(__me + 80)
-	p := __reg_get(r + 40)
-	__reg_set(r + 40, 0)
-	return __heap_piece_at(p, 4096)
-}
-
-fn __heap_piece_at(p int, bytes int) int {
+fn __heap_piece_at(p, bytes int) int {
 	__reg_set(p, __thr_pieces)
 	__reg_set(p + 4, bytes)
 	__thr_pieces = p
@@ -119,7 +111,8 @@ fn __heap_more(size int) bool {
 	want := (max(size + 48, min(__heap_span(), 65536)) + 4095) & -4096
 	if __thr_low == 0 {
 		if __heap_main(want) { return true }
-		want = (size + 48 + 4095) & -4096
+		// The end of the stretch may be free already.
+		want = (size + 48 - ((__hend - __hp) & 4294967295) + 4095) & -4096
 		if __heap_main(want) { return true }
 		__thr_spare()
 		return __heap_main(want)
@@ -140,7 +133,7 @@ fn __heap_more(size int) bool {
 }
 
 // The block after that at b with its size, in the next piece when this one is over.
-fn __heap_after(b int, size int) int {
+fn __heap_after(b, size int) int {
 	n := (b + size) & 4294967295
 	if __has_threads() && n != __hp && (__ld(n) >> 32) & __HEAP_FREE == __HEAP_WAY { return __ld(n + 8) }
 	return n
@@ -179,7 +172,7 @@ fn __heap_list(c int) int {
 }
 
 // Puts a free block of class c in front of its list, or a large one at its place by address.
-fn __heap_put(b int, c int, size int) {
+fn __heap_put(b, c, size int) {
 	slot := __heap_list(c)
 	if c > __HEAP_SMALL {
 		next := __ld(slot) & 4294967295
@@ -195,7 +188,7 @@ fn __heap_put(b int, c int, size int) {
 }
 
 // The same at the end of the list.
-fn __heap_put_last(b int, c int, size int) {
+fn __heap_put_last(b, c, size int) {
 	slot := __heap_list(c)
 	last := (slot + (__HEAP_SMALL + 1) * 8) & 4294967295
 	__st(b, (__HEAP_FREE << 32) | (c << 56))
@@ -206,7 +199,7 @@ fn __heap_put_last(b int, c int, size int) {
 }
 
 // Gives the bytes from b on to the lists, as one block or several.
-fn __heap_give(b int, bytes int, last bool) {
+fn __heap_give(b, bytes int, last bool) {
 	while bytes >= 32 {
 		c := bytes >> 4
 		if c > 64 {
@@ -227,7 +220,7 @@ fn __heap_give(b int, bytes int, last bool) {
 
 // A free block of at least the size of class c, taken from the list at slot, or 0. What it has
 // too much goes back when it is enough for a block.
-fn __heap_from(slot int, size int) int {
+fn __heap_from(slot, size int) int {
 	prev := slot
 	b := __ld(slot) & 4294967295
 	while b != 0 {
@@ -282,7 +275,7 @@ fn __heap_join() {
 }
 
 // A part of a larger free block, or 0.
-fn __heap_split(c int, size int) int {
+fn __heap_split(c, size int) int {
 	for k in c + 1..__HEAP_SMALL + 1 {
 		b := __heap_from(__heap_list(k), size)
 		if b != 0 { return b }
@@ -324,7 +317,7 @@ fn __heap_take(c int) int {
 		if b != 0 { return b }
 		if round == 0 { __heap_join() }
 	}
-	if __has_threads() && __heap_more(size) { return __heap_take(c) }
+	if (__has_threads() && __heap_more(size)) || (__has_helper() && __par_short()) { return __heap_take(c) }
 	// A list that grows takes what there is.
 	if __heap_least != 0 && c > __heap_least { return __heap_take(c - 1) }
 	__heap_least = 0 // attempt may catch it: the next request gets the size that it asks for
@@ -333,7 +326,7 @@ fn __heap_take(c int) int {
 }
 
 // Room in a list for `need` elements, or for `want` where the memory has a block for them.
-fn __heap_grow(xs int, es int, need int, want int) {
+fn __heap_grow(xs, es, need, want int) {
 	__heap_least = __class(need * es + 1)
 	__grow(xs, es, want)
 	__heap_least = 0
@@ -364,7 +357,7 @@ const __HEAP_STACK = 512
 // which waits when there is less (__free_held).
 const __FREE_STACK = 896
 const __HELD_STACK = 704
-// From __onto (std/prelude_lists.lych) down to __chip_free. __onto asks for both together first (__os_stack): stopped
+// From __onto (std/prelude_longer.lych) down to __chip_free. __onto asks for both together first (__os_stack): stopped
 // where it gives up the old text, it would leave a freed one to the variable.
 const __ONTO_DEPTH = 192
 
@@ -383,6 +376,7 @@ fn __stack_whole(pc int) bool {
 
 // Nothing is left half done: after `attempt` searches for rings go on.
 fn __stack_full() {
+	if __has_helper() { __par_lend() }
 	if __grec != 0 {
 		__heap_least = 0 // a list may be about to grow, see __heap_grow
 		__gerr = "trap: stack overflow"
@@ -407,14 +401,14 @@ fn __heap_block(n int) int {
 	return b
 }
 
-fn __chip_alloc_as(n int, tid int) int {
+fn __chip_alloc_as(n, tid int) int {
 	b := __heap_block(__cyc_fresh(n))
-	__st(b, 1 | (tid << 32) | (__ldb(b + 7) << 56))
+	__st(b, (1 + __stamp()) | (tid << 32) | (__ldb(b + 7) << 56))
 	__live += 1
 	return (b + 8) & 4294967295
 }
 
-fn __chip_alloc_unset(n int, tid int) int {
+fn __chip_alloc_unset(n, tid int) int {
 	return __alloc_as(n, tid)
 }
 
@@ -461,7 +455,7 @@ fn __chip_free(p int) {
 // 1 while a value is freed with what it leads to.
 global __freeing int
 
-fn __chip_free_items(buf int, n int) {
+fn __chip_free_items(buf, n int) {
 	for k in 0..n { __dec(__ld(buf + k * 8)) }
 }
 

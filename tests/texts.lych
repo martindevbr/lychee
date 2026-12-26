@@ -9,7 +9,7 @@ fn lcg(x int) int {
 }
 
 // n letters out of the first k from 'a' on, and what the next numbers start from.
-fn letters(seed int, n int, k int) str {
+fn letters(seed, n, k int) str {
 	b := make([]byte, 0)
 	for _ in 0..n {
 		seed = lcg(seed)
@@ -63,5 +63,19 @@ test "a text that grew ends with a zero byte, as the system wants names" {
 		write_file(replace(name, "target-", "target/"), "x")?
 		assert file_exists("target/texts-test-${repeat("n", round)}-tmp")
 		delete_file("target/texts-test-${repeat("n", round)}-tmp")?
+	}
+}
+
+test "starts_with and ends_with see a difference at every place" {
+	long := "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrs"
+	for n in 0..41 {
+		for from in 0..4 {
+			piece := long[from..from + n]
+			assert starts_with(long[from..], piece) && ends_with(long[..from + n], piece)
+			for at in 0..n {
+				other := "${piece[..at]}#${piece[at + 1..]}"
+				assert !starts_with(long[from..], other) && !ends_with(long[..from + n], other)
+			}
+		}
 	}
 }

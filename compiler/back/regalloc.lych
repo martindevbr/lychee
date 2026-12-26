@@ -185,14 +185,14 @@ fn new(f ir.Func, m Machine) Scan {
 	return Scan{f: f, m: m, ranges: ranges(f, liveness(f)), weight: make([]int, n), hint_reg: make([]int, n, -1), hint_v: make([]int, n, -1), hint_op: make([]int, n, -1), points: [], masks: [], used: 0, loc: make([]int, n, RA_NOWHERE), slots: []}
 }
 
-fn read(s Scan, v int, w int) {
+fn read(s Scan, v, w int) {
 	if !ir.is_reg(v) { return }
 	x := ir.num(v)
 	s.weight[x] += w
 }
 
 // The first wish of a register for a machine register counts.
-fn wish(s Scan, v int, r int) {
+fn wish(s Scan, v, r int) {
 	if ir.is_reg(v) && s.hint_reg[ir.num(v)] < 0 { s.hint_reg[ir.num(v)] = r }
 }
 
@@ -303,7 +303,7 @@ fn first(order []int, set int) int {
 }
 
 // The machine register of u when it is one of a set, or -1.
-fn _near(s Scan, u int, allowed int) int {
+fn _near(s Scan, u, allowed int) int {
 	if u < 0 { return -1 }
 	r := s.loc[u]
 	if r >= 0 && r < s.m.float_base && (allowed >> r) & 1 != 0 { return r }
@@ -311,7 +311,7 @@ fn _near(s Scan, u int, allowed int) int {
 }
 
 // The machine register for v out of a set of free ones, or -1.
-fn pick(s Scan, v int, allowed int, caller []int, callee []int) int {
+fn pick(s Scan, v, allowed int, caller, callee []int) int {
 	if allowed == 0 { return -1 }
 	h := s.hint_reg[v]
 	if h >= 0 && (allowed >> h) & 1 != 0 { return h }
@@ -351,7 +351,7 @@ fn _length(r Ranges, v int) int {
 // No float register of the set can take v: the one whose values are read and written least for the
 // time that they fill it gives them up to the stack. A constant that a loop only reads makes room for
 // what the loop computes that way. -1 when v itself is the one with the least.
-fn _crowded(s Scan, v int, allowed int, active []int) int {
+fn _crowded(s Scan, v, allowed int, active []int) int {
 	base := s.m.float_base
 	n := s.m.stack_base - base
 	weight := make([]int, n)

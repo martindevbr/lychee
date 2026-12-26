@@ -28,11 +28,11 @@ struct Answer {
 
 // ---- the tools ----
 
-fn prop(kind str, about str) str {
+fn prop(kind, about str) str {
 	return obj(["type", syntax.quote(kind), "description", syntax.quote(about)])
 }
 
-fn tool(name str, about str, read_only bool, props []str, required str) str {
+fn tool(name, about str, read_only bool, props []str, required str) str {
 	schema := ["type", "\"object\"", "properties", obj(props)]
 	if required != "" {
 		append(schema, "required")
@@ -84,7 +84,7 @@ struct Build {
 }
 
 // Runs this compiler with a command on a file. With `exe`, the program is written there.
-fn compile(cmd str, path str, exe str) Build {
+fn compile(cmd, path, exe str) Build {
 	return compile_with(cmd, [path], exe)
 }
 
@@ -182,7 +182,7 @@ fn execute(exe str, words []str, stdin str, seconds float, test_run bool) Answer
 		limit := str(seconds)
 		if ends_with(limit, ".0") { limit = limit[..len(limit) - 2] }
 		end = "stopped after ${limit} seconds; `timeout` allows more"
-	} else if r.code < 0 && os_name() == "linux" {
+	} else if r.code < 0 && os_name() != "windows" {
 		end = "exit code unknown (stopped by a signal)"
 	} else if r.code != 0 {
 		end = "exit code ${r.code}"
@@ -290,7 +290,7 @@ fn call(st McState, name str, args Json) !Answer {
 
 // ---- messages ----
 
-fn reply(id str, key str, value str) str {
+fn reply(id, key, value str) str {
 	return obj(["jsonrpc", "\"2.0\"", "id", id, key, value])
 }
 

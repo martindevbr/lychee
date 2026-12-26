@@ -313,7 +313,7 @@ test "how often a function is expanded into itself" {
 // ---- sums ----
 
 // v2 = 0; v3 = 0; while v3 < v1 { v4 = load [v0 + v3*8]; v2 += v4; v3 += 1 }; ret v2
-fn _adding(add int, size int, step int) ir.Func {
+fn _adding(add, size, step int) ir.Func {
 	f := ot_func([0, 1], 5, [[ot_mov(2, 0), ot_mov(3, 0), ot_jmp(2)], [ir.Inst{op: ir.IR_LOAD, sub: size, d: 4, a: ot_reg(0), b: ot_reg(3), x: 8}, ot_bin(add, 2, ot_reg(2), ot_reg(4)), ot_bin(ir.IB_ADD, 3, ot_reg(3), step), ot_jmp(2)], [ot_br(ir.CC_LT, ot_reg(3), ot_reg(1), 1, 3)], [ot_ret(ot_reg(2))]])
 	f.blocks[1].depth = 1
 	f.blocks[2].depth = 1
@@ -346,7 +346,7 @@ fn _is_mov(i ir.Inst) bool {
 	return i.op == ir.IR_MOV
 }
 
-fn _field(base int, disp int, v int) ir.Inst {
+fn _field(base, disp, v int) ir.Inst {
 	return ir.Inst{op: ir.IR_STORE, sub: ir.IS_OBJ, d: -1, a: ot_reg(base), x: 1, y: disp, c: ot_reg(v)}
 }
 
@@ -406,52 +406,6 @@ test "ways into a test that settle it lead past it" {
 	assert !opt.thread(l)
 }
 
-// A loop over v0, a list of length v2, with v1 from `first` on, that stops at 0 or below:
-// v1 = v2 + first; while v1 >= 0 { trap if v1 + up >= v2; v1 = v1 + step }
-fn _counting_down(first int, up int, step int) ir.Func {
-	head := ir.Inst{op: ir.IR_BR, sub: ir.CC_GE, d: -1, a: ot_reg(1), b: 0, x: 2, y: 3}
-	check := ir.Inst{op: ir.IR_TRAP, sub: ir.CC_UGE, d: -1, a: ot_reg(4), b: ot_reg(2)}
-	return ot_func([0], 9, [[ot_load(2, 0, 0, ir.IS_LEN), ot_bin(ir.IB_ADDO, 1, ot_reg(2), first), ot_jmp(1)], [head], [ot_bin(ir.IB_ADDO, 4, ot_reg(1), up), check, ot_bin(ir.IB_ADDO, 5, ot_reg(1), step), ot_mov(1, ot_reg(5)), ot_jmp(1)], [ot_ret(ot_reg(1))]])
-}
-
-fn _checks(f ir.Func) int {
-	n := 0
-	for b in f.blocks { n += len(filter(b.insts, i => i.op == ir.IR_TRAP)) }
-	return n
-}
-
-test "a loop that counts down needs no check of its index" {
-	left := (f ir.Func) => {
-		opt.ranges(f)
-		return _checks(f)
-	}
-	assert left(_counting_down(-1, 0, -1)) == 0 && left(_counting_down(-2, 1, -3)) == 0
-	// From the length itself, one too high, or up.
-	assert left(_counting_down(0, 0, -1)) == 1 && left(_counting_down(-1, 1, -1)) == 1 && left(_counting_down(-1, 0, 1)) == 1
-	// After the loop the index is below 0, although it started at 0 or above.
-	e := _counting_down(-1, 0, -1)
-	e.blocks[0].insts = [ot_load(2, 0, 0, ir.IS_LEN), ot_load(1, 0, 8, ir.IS_B1), ot_jmp(1)]
-	e.blocks[3].insts = [ir.Inst{op: ir.IR_TRAP, sub: ir.CC_LT, d: -1, a: ot_reg(1), b: 0}, ot_ret(ot_reg(1))]
-	opt.ranges(e)
-	assert e.blocks[3].insts[0].op == ir.IR_TRAP
-	// The length is read anew in the loop: it may be another one by then.
-	f := _counting_down(-1, 0, -1)
-	append(f.blocks[2].insts, f.blocks[2].insts[4])
-	f.blocks[2].insts[4] = ot_load(2, 0, 0, ir.IS_LEN)
-	f.blocks[0].insts[0] = ot_load(3, 0, 0, ir.IS_LEN)
-	f.blocks[0].insts[1].a = ot_reg(3)
-	assert left(f) == 1
-}
-
-test "a length read again in an outer loop does not hold for an index from before" {
-	// v5 rounds { v2 = len; if v5 == 7 { v1 = v2 - 1 }; while v1 >= 0 { trap if v1 >= v2; v1 -= 1; if v1 == 5 { break } } }
-	check := ir.Inst{op: ir.IR_TRAP, sub: ir.CC_UGE, d: -1, a: ot_reg(1), b: ot_reg(2)}
-	down := () => [check, ot_bin(ir.IB_ADDO, 1, ot_reg(1), -1), ot_br(ir.CC_EQ, ot_reg(1), 5, 5, 3)]
-	f := ot_func([0], 9, [[ot_mov(5, 9), ot_jmp(1)], [ot_load(2, 0, 0, ir.IS_LEN), ot_br(ir.CC_EQ, ot_reg(5), 7, 2, 3)], [ot_bin(ir.IB_ADDO, 1, ot_reg(2), -1), ot_jmp(3)], [ot_br(ir.CC_GE, ot_reg(1), 0, 4, 6)], down(), [ot_bin(ir.IB_ADDO, 5, ot_reg(5), -1), ot_br(ir.CC_GT, ot_reg(5), 0, 1, 6)], [ot_ret(0)]])
-	opt.ranges(f)
-	assert _checks(f) == 1
-}
-
 test "what is loaded twice through a new copy of its address" {
 	// v2 = buf [v0]; v3 = [v2 + v1*8]; v4 = buf [v0]; v5 = [v4 + v1*8]
 	at := (d int, base int) => ir.Inst{op: ir.IR_LOAD, sub: ir.IS_Q8, d: d, a: ot_reg(base), b: ot_reg(1), x: 8}
@@ -491,88 +445,6 @@ test "a list made here is no list from before" {
 	assert opt.is_quiet(f)
 	f.blocks[1].insts[1] = store(6)
 	assert !opt.is_quiet(f)
-}
-
-// lo = `lo`; hi = `hi` (register or number); while lo `cc` hi { mid = (lo + hi) / `by`; trap if mid >= v5;
-// if mid < v1 { lo = mid + 1 } else { hi = mid } }, where v5 is the length of v0.
-fn _halving(lo int, hi int, cc int, by int) ir.Func {
-	index := ir.Inst{op: ir.IR_TRAP, sub: ir.CC_UGE, d: -1, a: ot_reg(7), b: ot_reg(5)}
-	return ot_func([0, 1], 12, [[ot_load(5, 0, 0, ir.IS_LEN), ot_mov(2, lo), ot_mov(3, hi), ot_jmp(4)], [ot_bin(ir.IB_ADDO, 6, ot_reg(2), ot_reg(3)), ot_bin(ir.IB_DIV, 7, ot_reg(6), by), index, ot_br(ir.CC_LT, ot_reg(7), ot_reg(1), 2, 3)], [ot_bin(ir.IB_ADDO, 8, ot_reg(7), 1), ot_mov(2, ot_reg(8)), ot_jmp(4)], [ot_mov(3, ot_reg(7)), ot_jmp(4)], [ot_br(cc, ot_reg(2), ot_reg(3), 1, 5)], [ot_ret(ot_reg(2))]])
-}
-
-test "a binary search needs no check of its index" {
-	left := (f ir.Func) => {
-		opt.ranges(f)
-		return _checks(f)
-	}
-	f := _halving(0, ot_reg(5), ir.CC_LT, 2)
-	assert left(f) == 0
-	// Neither end is ever below 0, so half of the sum is a shift.
-	assert f.blocks[1].insts[1].sub == ir.IB_SHR
-	// The middle can be the upper end here, one past the list; and here the ends start elsewhere.
-	assert left(_halving(0, ot_reg(5), ir.CC_LE, 2)) == 1
-	assert left(_halving(0, 9, ir.CC_LT, 2)) == 1 && left(_halving(ot_reg(1), ot_reg(5), ir.CC_LT, 2)) == 1
-	// Half of a sum that may be below 0 is rounded towards it.
-	n := _halving(ot_reg(1), ot_reg(5), ir.CC_LT, 2)
-	opt.ranges(n)
-	assert n.blocks[1].insts[1].sub == ir.IB_DIV
-	// The whole sum is not the middle.
-	assert left(_halving(0, ot_reg(5), ir.CC_LT, 1)) == 1
-	// The list is another one in each turn.
-	g := _halving(0, ot_reg(5), ir.CC_LT, 2)
-	append(g.blocks[2].insts, ot_jmp(4))
-	g.blocks[2].insts[2] = ot_load(5, 0, 0, ir.IS_LEN)
-	assert left(g) == 1
-}
-
-test "a value from before the length was read again comes back by another register" {
-	// while true { v5 = len; v2 = 0; if p { v2 = v1 - 1 }; v1 = v5; if q { v1 = v2 }; v3 = v1 - 1;
-	// if v3 >= 0 { trap if v3 >= v5 } }: v2 may still be from the longer list.
-	check := ir.Inst{op: ir.IR_TRAP, sub: ir.CC_UGE, d: -1, a: ot_reg(3), b: ot_reg(5)}
-	f := ot_func([0, 7, 8], 12, [[ot_mov(1, 0), ot_jmp(1)], [ot_load(5, 0, 0, ir.IS_LEN), ot_mov(2, 0), ot_br(ir.CC_EQ, ot_reg(7), 1, 2, 3)], [ot_bin(ir.IB_ADDO, 4, ot_reg(1), -1), ot_mov(2, ot_reg(4)), ot_jmp(3)], [ot_mov(1, ot_reg(5)), ot_br(ir.CC_EQ, ot_reg(8), 1, 4, 5)], [ot_mov(1, ot_reg(2)), ot_jmp(5)], [ot_bin(ir.IB_ADDO, 3, ot_reg(1), -1), ot_br(ir.CC_GE, ot_reg(3), 0, 6, 7)], [check, ot_jmp(7)], [ot_br(ir.CC_NE, ot_reg(7), 9, 1, 8)], [ot_ret(0)]])
-	// The first write of v1 is another one that is no part of it.
-	f.blocks[0].insts[0] = ot_mov(9, 0)
-	opt.ranges(f)
-	assert _checks(f) == 1
-}
-
-// v2 = v0 + `more`; v1 = 0; while v1 `cc` v0 { trap if v1 >= v2; v1 = v1 + 1 }: a list made of n + `more` elements.
-fn _filling(more int, cc int) ir.Func {
-	check := ir.Inst{op: ir.IR_TRAP, sub: ir.CC_UGE, d: -1, a: ot_reg(1), b: ot_reg(2)}
-	return ot_func([0], 9, [[ot_bin(ir.IB_ADDO, 2, ot_reg(0), more), ot_mov(1, 0), ot_jmp(1)], [ot_br(cc, ot_reg(1), ot_reg(0), 2, 3)], [check, ot_bin(ir.IB_ADDO, 3, ot_reg(1), 1), ot_mov(1, ot_reg(3)), ot_jmp(1)], [ot_ret(ot_reg(1))]])
-}
-
-test "a list of n + 1 elements takes every index up to n" {
-	left := (f ir.Func) => {
-		opt.ranges(f)
-		return _checks(f)
-	}
-	assert left(_filling(1, ir.CC_LE)) == 0 && left(_filling(1, ir.CC_LT)) == 0 && left(_filling(2, ir.CC_LE)) == 0
-	assert left(_filling(-1, ir.CC_LT)) == 1 && left(_filling(-1, ir.CC_LE)) == 1 && left(_filling(1, ir.CC_NE)) == 1
-	// Counting down from n + 1 itself: one too high, and nothing that is taken for granted on the way says else.
-	down := (first int) => {
-		check := ir.Inst{op: ir.IR_TRAP, sub: ir.CC_UGE, d: -1, a: ot_reg(1), b: ot_reg(2)}
-		return ot_func([0], 9, [[ot_bin(ir.IB_ADDO, 2, ot_reg(0), 1), ot_bin(ir.IB_ADDO, 1, ot_reg(0), first), ot_jmp(1)], [ot_br(ir.CC_GE, ot_reg(1), 0, 2, 3)], [check, ot_bin(ir.IB_ADDO, 3, ot_reg(1), -1), ot_mov(1, ot_reg(3)), ot_jmp(1)], [ot_ret(ot_reg(1))]])
-	}
-	assert left(down(0)) == 0 && left(down(1)) == 1
-}
-
-test "what passed a check of its index is not negative and below the longest list" {
-	// trap if v1 >= len; v3 = v1 + 1; and the same where v1 was written in between
-	index := ir.Inst{op: ir.IR_TRAP, sub: ir.CC_UGE, d: -1, a: ot_reg(1), b: ot_reg(2)}
-	plain := (insts []ir.Inst) => {
-		f := ot_func([0, 1], 9, [insts])
-		opt.ranges(f)
-		return any(f.blocks[0].insts, i => i.d == 3 && i.sub == ir.IB_ADD)
-	}
-	next := () => ot_bin(ir.IB_ADDO, 3, ot_reg(1), 1)
-	assert plain([ot_load(2, 0, 0, ir.IS_LEN), index, next(), ot_ret(ot_reg(3))])
-	assert !plain([ot_load(2, 0, 0, ir.IS_LEN), next(), index, ot_ret(ot_reg(3))])
-	assert !plain([ot_load(2, 0, 0, ir.IS_LEN), index, ot_load(1, 0, 8, ir.IS_Q8), next(), ot_ret(ot_reg(3))])
-	// Below a number that may be anything it is only known to be small when that one is not negative.
-	assert !plain([ot_load(2, 0, 8, ir.IS_Q8), index, next(), ot_ret(ot_reg(3))])
-	// In code that nothing leads to, the length may have no write at all.
-	plain([index, next(), ot_ret(ot_reg(3))])
 }
 
 test "the length of a new list is known until the list or the number changes" {

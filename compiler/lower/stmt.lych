@@ -6,7 +6,9 @@ import "../tree"
 // A block owns the locals declared in it and releases them at its end.
 fn lw_block(l Lower, body []tree.TS) {
 	mark := len(l.owned)
+	defers := len(l.defers)
 	for s in body { lw_stmt(l, s) }
+	defer_end(l, defers)
 	drop_owned(l, mark)
 }
 
@@ -22,7 +24,7 @@ fn lw_cc(op str) int {
 }
 
 // Jumps to t when c is true and to e when it is false.
-fn lw_cond(l Lower, c tree.TE, t int, e int) {
+fn lw_cond(l Lower, c tree.TE, t, e int) {
 	match c.k {
 		TeBool(b) {
 			if b { jmp(l, t) } else { jmp(l, e) }
@@ -56,8 +58,8 @@ fn lw_cond(l Lower, c tree.TE, t int, e int) {
 	br(l, ir.CC_NE, v, 0, t, e)
 }
 
-fn loop_push(l Lower, brk int, cont int, break_mark int) {
-	append(l.loops, Loop{brk: brk, cont: cont, break_mark: break_mark, cont_mark: len(l.owned), temps_mark: len(l.temps)})
+fn loop_push(l Lower, brk, cont, break_mark int) {
+	append(l.loops, Loop{brk: brk, cont: cont, break_mark: break_mark, cont_mark: len(l.owned), temps_mark: len(l.temps), defers_mark: len(l.defers)})
 }
 
 fn loop_pop(l Lower) {
@@ -75,7 +77,7 @@ fn lw_stmt(l Lower, s tree.TS) {
 			if len(b) == 0 {
 				lw_cond(l, c, then, end)
 				place(l, then)
-				lw_block(l, a)
+				lw_block(l, key_walk(l, a))
 			} else {
 				els := block_new(l)
 				lw_cond(l, c, then, els)
@@ -159,10 +161,12 @@ fn lw_stmt(l Lower, s tree.TS) {
 			l.depth -= 1
 			place(l, exit)
 		}
-		TsForEach(_, _, e, slots, body) { for_each(l, e, slots, body) }
+		TsForEach(_, _, e, slots, body) { if !map_walk(l, e, slots, body) { for_each(l, e, slots, body) } }
 		TsReturn(r) {
 			if e := r {
 				lw_return(l, e)
+			} else if deferred(l, 0, false) {
+				defer_return(l, 0)
 			} else {
 				release_range(l, 0, 0)
 				lw_ret(l, 0, false, 0, l.fallible)
@@ -171,8 +175,7 @@ fn lw_stmt(l Lower, s tree.TS) {
 		TsFail(e) {
 			held := l.owned[..]
 			v := lw_expr(l, e)
-			if l.main { main_failed(l, v, s.pos) }
-			leave_err(l, v)
+			leave_err(l, v, s.pos)
 			l.owned = held
 		}
 		TsBreak { exit_loop(l, true) }
@@ -183,6 +186,7 @@ fn lw_stmt(l Lower, s tree.TS) {
 			if l.cx.counts[e.ty] != PLAIN { release(l, v) }
 		}
 		TsMatch(e, arms, _, els, tmp) { lw_match(l, e, arms, els, tmp) }
+		TsDefer(body, only_error) { defer_new(l, body, only_error) }
 	}
 }
 
@@ -205,7 +209,7 @@ fn lw_let(l Lower, e tree.TE, slot int) {
 	if !lent && l.cx.counts[l.slot_types[slot]] != PLAIN { append(l.owned, slot) }
 }
 
-fn assign(l Lower, target tree.TE, e tree.TE, pos int) {
+fn assign(l Lower, target, e tree.TE, pos int) {
 	if onto(l, target, e) { return }
 	counted := l.cx.counts[target.ty] != PLAIN
 	match target.k {
@@ -372,6 +376,11 @@ fn private(cx Cx, e tree.TE) bool {
 }
 
 fn lw_return(l Lower, e tree.TE) {
+	if deferred(l, 0, false) {
+		// The result has its own reference: the deferred statements may still use the local.
+		defer_return(l, lw_expr(l, e))
+		return
+	}
 	// Returning a local that owns its value hands that reference to the caller, instead of
 	// taking a new one and releasing the local's.
 	held := l.owned[..]
@@ -450,6 +459,7 @@ fn lw_match(l Lower, e tree.TE, arms []tree.TArm, els []tree.TS, tmp int) {
 			place(l, other)
 		}
 		mark := len(l.owned)
+		defers := len(l.defers)
 		if len(arm.also) > 0 && named {
 			first := block_new(l)
 			br(l, ir.CC_EQ, tag, arm.tag, first, next)
@@ -467,6 +477,7 @@ fn lw_match(l Lower, e tree.TE, arms []tree.TArm, els []tree.TS, tmp int) {
 			if name != "_" && lw_holds(l, slot) { append(l.owned, slot) }
 		}
 		for s in arm.body { lw_stmt(l, s) }
+		defer_end(l, defers)
 		drop_owned(l, mark)
 		jmp(l, end)
 		place(l, next)
@@ -478,7 +489,7 @@ fn lw_match(l Lower, e tree.TE, arms []tree.TArm, els []tree.TS, tmp int) {
 
 // `if v := m[k] { } else { }` where the values are no references: tests the address of the value
 // that __map_slot gives.
-fn lw_if_found(l Lower, slot int, e tree.TE, a []tree.TS, b []tree.TS) {
+fn lw_if_found(l Lower, slot int, e tree.TE, a, b []tree.TS) {
 	match e.k {
 		TeMapOr(place_of, _) {
 			match place_of.k {

@@ -32,20 +32,29 @@ fn act_in_place(c Ck, e tree.TE, pos int) tree.TE {
 // `if true { i := f(x); m[i] = m[i] + v }`.
 fn assign_once(c Ck, target U, op str, value U, pos int) tree.TS {
 	lets := make([]US, 0)
-	keep := (u U, name str) => {
-		if !has_call(u) { return u }
+	keep := (u U, name str, always bool) => {
+		if !always && !has_call(u) { return u }
 		append(lets, US{k: UsLet(name, none, u), pos: pos})
 		return U{k: UIdent(name), pos: u.pos}
 	}
 	at := target.k
 	match target.k {
-		UIndex(o, i) { at = UIndex(keep(o, "#of"), keep(i, "#at")) }
-		UField(o, n) { at = UField(keep(o, "#of"), n) }
+		// The index may put another list or map where this one is: like `=`, the change goes to the one that was there.
+		// A variable stays what it is, for a call cannot assign to it.
+		UIndex(o, i) { at = UIndex(keep(o, "#of", has_call(i) && !_is_variable(o)), keep(i, "#at", false)) }
+		UField(o, n) { at = UField(keep(o, "#of", false), n) }
 		else { }
 	}
 	place := U{k: at, pos: target.pos}
 	append(lets, US{k: UsAssign(place, U{k: UBinary(op, place, value), pos: pos}), pos: pos})
 	return ck_stmt(c, US{k: UsIf(U{k: UBool(true), pos: pos}, lets, []), pos: pos})
+}
+
+fn _is_variable(u U) bool {
+	match u.k {
+		UIdent(_) { return true }
+		else { return false }
+	}
 }
 
 // An element or a field: what assign_once can take the calls out of. Anything else is refused below.
@@ -56,7 +65,7 @@ fn _is_place(u U) bool {
 	}
 }
 
-fn assign(c Ck, target U, value U, pos int) tree.TS {
+fn assign(c Ck, target, value U, pos int) tree.TS {
 	tt := c.tt
 	if _is_place(target) && has_call(target) {
 		match value.k {
@@ -104,6 +113,7 @@ fn assign(c Ck, target U, value U, pos int) tree.TS {
 				error(c, pos, "E019", "cannot assign to '${sn}' after a function literal captured it: the literal keeps the value it had", "assign it before the literal, or keep the value in a struct field or a list, which the literal shares")
 			}
 			if s >= 0 { append(c.assigned, s) }
+			if len(c.deferred) > 0 { defers_assign(c, s, pos) }
 		}
 		UField(o, n) {
 			t = ck_expr(c, target)
@@ -130,6 +140,7 @@ fn assign(c Ck, target U, value U, pos int) tree.TS {
 			}
 			s := te_local(t)
 			if s >= 0 { append(c.assigned, s) }
+			if len(c.deferred) > 0 { defers_assign(c, s, pos) }
 		}
 		UIndex(uo, ui) {
 			obj := ck_expr(c, uo)
@@ -188,20 +199,21 @@ fn assign(c Ck, target U, value U, pos int) tree.TS {
 	} else {
 		ck_want(c, e, t.ty, "assigned value")
 	}
-	return tree.TS{k: tree.TsAssign(t, e), pos: pos}
+	if !c.by_bind && (t.ty == tree.TY_INT || t.ty == tree.TY_FLOAT || tree.tt_is_named(tt, t.ty)) && has(c.sigs, "__ui_html") && !trusted(c) { append(c.puts, t) }
+	return tree.TS{k: tree.TsAssign(t, sift(c, t, e)), pos: pos}
 }
 
 // True when the value is a list change of the target itself, as in `xs = append(xs, v)`: the
 // list is stored where it already is. Only the call remains, in its statement form, and `xs`
 // is not assigned.
-fn same_change(e tree.TE, t tree.TE) bool {
+fn same_change(e, t tree.TE) bool {
 	match e.k {
 		TeCall(n, a) { return (in_place(n) != "" || starts_with(n, "__append_all")) && len(a) > 0 && te_same_place(t, a[0]) }
 		else { return false }
 	}
 }
 
-fn te_same_place(a tree.TE, b tree.TE) bool {
+fn te_same_place(a, b tree.TE) bool {
 	match a.k {
 		TeLocal(x) {
 			match b.k {

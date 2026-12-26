@@ -45,7 +45,7 @@ struct Cut {
 	checks []Check
 }
 
-fn _within(c Cut, w []int, lo int, hi int) {
+fn _within(c Cut, w []int, lo, hi int) {
 	if lo == opt.MIN && hi == opt.MAX { return }
 	must(c.bits, [less(c.bits, w, word_of(lo)) ^ 1])
 	must(c.bits, [less(c.bits, word_of(hi), w) ^ 1])
@@ -68,7 +68,7 @@ fn _read(c Cut, env []?[]int, v int) []int {
 }
 
 // The condition under which the way from p to b is taken, at the end of p.
-fn _edge(c Cut, p int, b int) int {
+fn _edge(c Cut, p, b int) int {
 	last := c.f.blocks[p].insts[len(c.f.blocks[p].insts) - 1]
 	run := c.runs[p]
 	if last.op != ir.IR_BR || last.x == last.y { return run }
@@ -105,7 +105,7 @@ fn _merge(c Cut, from []int, b int) []?[]int {
 	return out
 }
 
-fn _instruction(c Cut, env []?[]int, b int, k int, i ir.Inst) {
+fn _instruction(c Cut, env []?[]int, b, k int, i ir.Inst) {
 	bs := c.bits
 	if i.op == ir.IR_TRAP {
 		fires := both(bs, c.runs[b], holds(bs, i.sub, _read(c, env, i.a), _read(c, env, i.b)))
@@ -177,7 +177,7 @@ fn _holds_in(c Cut, g Guess, env []?[]int) int {
 
 // Crosses out those of `asked` that an edge breaks while `known` hold, until none is left to cross out; false when
 // the solver gives up.
-fn _drop(c Cut, known []Guess, asked []Guess, entry bool) bool {
+fn _drop(c Cut, known, asked []Guess, entry bool) bool {
 	s := c.bits.s
 	while true {
 		asked = filter(asked, g => g.alive)

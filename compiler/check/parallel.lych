@@ -11,7 +11,7 @@
 //     #parts_total := [0, 0, ...]                         one for each block
 //     __par_run(#n, (#at) => {
 //         total := 0
-//         for i in #lo + first(#at)..#lo + end(#at) { total += f(i); out[i] = g(i) }
+//         for i in min(max(#lo + first(#at), lo), hi)..min(#lo + end(#at), hi) { total += f(i); out[i] = g(i) }
 //         #parts_total[block(#at)] = total
 //     }, ...)
 //     for #part in #parts_total { total = total + #part }
@@ -28,6 +28,9 @@ struct Turns {
 	// the function made of it
 	name str
 	lists []str
+	// the values that the function captured, and those that the turns put into their lists (apart_flow.lych)
+	names []str
+	puts []str
 	// where to report, when the loop stands in the library
 	site int
 	site_file int
@@ -43,11 +46,13 @@ fn _id(name str, pos int) U {
 	return U{k: UIdent(name), pos: pos}
 }
 
+// A call in the code that the compiler writes. No name of the library stands here, as the program may have a function or a
+// variable of that name: `#par_x` is __par_x of the library, for ints (turn_call), and `#len` the length.
 fn _uses(name str, args []U, pos int) U {
 	return U{k: UCall(name, args), pos: pos}
 }
 
-fn _plus(a U, b U) U {
+fn _plus(a, b U) U {
 	return U{k: UBinary("+", a, b), pos: a.pos}
 }
 
@@ -63,9 +68,26 @@ fn _zero(c Ck, s Sum) U {
 	return U{k: k, pos: s.pos}
 }
 
-fn _join(op str, a U, b U) U {
+fn _join(op str, a, b U) U {
+	// These are the library's: parallel_body.lych has looked whether the program has its own.
 	if op == "min" || op == "max" { return _uses(op, [a, b], a.pos) }
 	return U{k: UBinary(op, a, b), pos: a.pos}
+}
+
+// A bound of the loop as it is written, where the turns can work it out themselves: a number or the length of a list, which
+// says more than the variable that holds it.
+fn _bound(c Ck, x, held U) U {
+	match x.k {
+		UInt(_) { return x }
+		UCall(name, args) {
+			// Not a variable of that name with a function in it.
+			if name != "len" || len(args) != 1 || _named(args[0]) == "" || var_type(c, name) >= 0 { return held }
+			t := var_type(c, _named(args[0]))
+			if t == tree.TY_STR || (t >= 0 && tree.tt_is_list(c.tt, t)) { return _uses("#len", args, x.pos) }
+		}
+		else { }
+	}
+	return held
 }
 
 // The statement `parallel for`, whose loop is s.
@@ -74,6 +96,9 @@ fn parallel(c Ck, s US, pos int) tree.TS {
 	out := []
 	index := ""
 	lo := U{k: UInt(0), pos: pos}
+	// Between these are all turns, whatever the block: what the code of a turn knows of its index, as that of a plain loop does.
+	least := lo
+	most := lo
 	names := []
 	head := []
 	body := []
@@ -84,7 +109,10 @@ fn parallel(c Ck, s US, pos int) tree.TS {
 			body = turns
 			append(out, ck_stmt(c, _let("#lo", from, pos)))
 			lo = _id("#lo", pos)
-			append(out, ck_stmt(c, _let("#n", _uses("#par_count", [lo, to], pos), pos)))
+			append(out, ck_stmt(c, _let("#hi", to, pos)))
+			append(out, ck_stmt(c, _let("#n", _uses("#par_count", [lo, _id("#hi", pos)], pos), pos)))
+			least = _bound(c, from, lo)
+			most = _bound(c, to, _id("#hi", pos))
 		}
 		UsForEach(idx, name, xs, turns) {
 			index = idx
@@ -102,7 +130,8 @@ fn parallel(c Ck, s US, pos int) tree.TS {
 				pop(c)
 				return tree.TS{k: tree.TsBreak, pos: pos}
 			}
-			append(out, ck_stmt(c, _let("#n", _uses("#len", [list], pos), pos)))
+			most = _uses("#len", [list], pos)
+			append(out, ck_stmt(c, _let("#n", most, pos)))
 			if index == "" { index = "#i" }
 			append(head, _let(name, U{k: UIndex(list, _id(index, pos)), pos: pos}, pos))
 		}
@@ -150,7 +179,11 @@ fn parallel(c Ck, s US, pos int) tree.TS {
 	// The function for a block of turns.
 	at := _id("#at", pos)
 	word := (k int) => _uses("#par_word", [at, U{k: UInt(k), pos: pos}], pos)
-	code := [_let("#from", _plus(lo, word(0)), pos), _let("#to", _plus(lo, word(1)), pos)]
+	// In steps with a name each, as chips have no instruction for min and max: what is known of a name stays known.
+	// The largest last, so that all of them fit 32 bits where the length of a list does.
+	step := (name str, op str, was str, limit U) => _let(name, _uses(op, [_id(was, pos), limit], pos), pos)
+	code := [_let("#f1", _plus(lo, word(0)), pos), step("#f2", "#par_larger", "#f1", least), step("#from", "#par_least", "#f2", most)]
+	append(code, _let("#t1", _plus(lo, word(1)), pos), step("#t2", "#par_larger", "#t1", _id("#from", pos)), step("#to", "#par_least", "#t2", most))
 	if len(b.sums) > 0 || b.leaves != 0 { append(code, _let("#k", word(2), pos)) }
 	for x in b.sums {
 		start := _zero(c, x)
@@ -225,16 +258,19 @@ fn _run(c Ck, b Body, f tree.TE, pos int) tree.TS {
 	owned := lists[..]
 	for x in b.sums { append(owned, "#parts_${x.name}") }
 	if b.leaves != 0 { append(owned, "#ended", "#value") }
-	turns := Turns{name: made.name, lists: owned, site: -1, site_file: 0}
+	turns := Turns{name: made.name, lists: owned, names: [], puts: [], site: -1, site_file: 0}
 	if c.redirect_pos >= 0 {
 		turns.site = c.redirect_pos
 		turns.site_file = c.redirect_file
 	}
 	append(c.turns, turns)
+	made.turns = true
+	made.once = _reads_own(c, made, lists)
 	if b.leaves & 2 != 0 { _set_elements(c, made, append(lists[..], "#value")) } else { _set_elements(c, made, lists) }
 	alone := te_int(0, pos)
 	names := []
 	if len(vals) > 0 { names = c.new_structs[len(c.new_structs) - 1].fields[1..] }
+	turns.names = names
 	for i, n in names {
 		if !contains(lists, n) { continue }
 		for j, v in vals {
@@ -255,7 +291,11 @@ fn _run(c Ck, b Body, f tree.TE, pos int) tree.TS {
 	each := te_int(min(len(b.sums) + b.leaves, 1), pos)
 	runs := "__par_run"
 	if b.leaves != 0 && b.fails { runs = "__par_search" }
-	call := te_call(runs, [te_at(tree.TeLocal(lookup(c, "#n")), tree.TY_INT, pos), f, te_int(len(vals) + 1, pos), code, worker, each, alone], tree.TY_VOID, pos)
+	own := 0
+	for i, n in names {
+		if i < 60 && (starts_with(n, "#parts_") || n == "#ended" || n == "#value") { own = own | (2 << i) }
+	}
+	call := te_call(runs, [te_at(tree.TeLocal(lookup(c, "#n")), tree.TY_INT, pos), f, te_int(len(vals) + 1, pos), code, worker, each, alone, te_int(own, pos)], tree.TY_VOID, pos)
 	if !b.fails {
 		// Its body gives no error, so neither does the loop: at most the one of a turn that ended it.
 		slot := fresh(c)
@@ -283,7 +323,7 @@ fn _env_type(c Ck, name str) int {
 }
 
 // Whether a value of type t can hold, or be, a list of type list.
-fn _may_hold(c Ck, t int, list int, on []int) bool {
+fn _may_hold(c Ck, t, list int, on []int) bool {
 	if t == list { return true }
 	if contains(on, t) { return false }
 	append(on, t)
@@ -316,6 +356,38 @@ fn _set_elements(c Ck, f tree.TFunc, lists []str) {
 			else { }
 		}
 	}
+}
+
+// Whether turns do anything but write (and ask how long it is) with a list of numbers whose elements they change. Results with references
+// arrive only when a block of turns is whole.
+fn _reads_own(c Ck, f tree.TFunc, lists []str) bool {
+	written := []
+	for s in _statements(f.body) {
+		match s.k {
+			TsAssign(to, _) {
+				match to.k {
+					TeIndex(o, _) { if contains(lists, turn_list(f, o)) && !tree.tt_counted(c.tt, to.ty) { append(written, turn_list(f, o)) } }
+					else { }
+				}
+			}
+			else { }
+		}
+	}
+	met := []
+	// How long a list is does not change in a loop.
+	asked := []
+	tree.walk(met, f.body, (all []str, s) => { }, (all, e) => {
+		name := turn_list(f, e)
+		if name != "" { append(all, name) }
+	})
+	tree.walk(asked, f.body, (all []str, s) => { }, (all, e) => {
+		match e.k {
+			TeLen(x) { append(all, turn_list(f, x)) }
+			else { }
+		}
+	})
+	times := (all []str, name str) => len(filter(all, m => m == name))
+	return any(written, n => times(met, n) - times(asked, n) > times(written, n))
 }
 
 fn _statements(body []tree.TS) []tree.TS {

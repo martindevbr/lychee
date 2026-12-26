@@ -74,7 +74,7 @@ fn __oauth_key(k OauthJwk) ?OauthKey {
 }
 
 // A point in the uncompressed form.
-fn __oauth_point(x []byte, y []byte) []byte {
+fn __oauth_point(x, y []byte) []byte {
 	p := [byte(4)]
 	append(p, x...)
 	append(p, y...)
@@ -83,7 +83,7 @@ fn __oauth_point(x []byte, y []byte) []byte {
 
 // Whether sig is the signature of a key over data. raw: an ES256 signature is two numbers of 32
 // bytes, as in tokens, and not DER, as in passkeys.
-fn __oauth_signed(key OauthKey, data []byte, sig []byte, raw bool) bool {
+fn __oauth_signed(key OauthKey, data, sig []byte, raw bool) bool {
 	digest := sha256(data)
 	if key.alg == "RS256" { return rsa_verify(key.n, key.e, "sha256", digest, sig) }
 	if key.alg != "ES256" { return false }
@@ -130,7 +130,7 @@ fn __oauth_claims(o Oauth, token str, now int) !Json {
 }
 
 // Tries the key with the name that the token gives, or without a name each of the kind.
-fn __oauth_by(keys []OauthKey, alg str, kid str, data []byte, sig []byte) bool {
+fn __oauth_by(keys []OauthKey, alg, kid str, data, sig []byte) bool {
 	tried := 0
 	for k in keys {
 		if k.alg != alg || (kid != "" && k.kid != kid) { continue }

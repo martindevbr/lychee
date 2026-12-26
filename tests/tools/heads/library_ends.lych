@@ -1,9 +1,9 @@
 // Calls the library of tests/tools/library.lych from 6,000 threads, one after the other: what the library had for a
 // thread must go when the thread ends, or the memory that the test allows is not enough.
 
-extern "heads.dll|libheads.so" fn share(a int, b int) int
-extern "heads.dll|libheads.so" fn work(n int) int
-extern "heads.dll|libheads.so" fn heads_error() int
+extern "heads.dll|libheads.so|@executable_path/libheads.dylib" fn share(a, b int) int
+extern "heads.dll|libheads.so|@executable_path/libheads.dylib" fn work(n int) int
+extern "heads.dll|libheads.so|@executable_path/libheads.dylib" fn heads_error() int
 
 fn once(k int) {
 	assert work(k % 90 + 1) == k % 90 + 1

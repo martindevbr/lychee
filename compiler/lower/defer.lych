@@ -1,0 +1,220 @@
+// `defer` and `errdefer`: what runs when a block is left.
+//
+// Every way out of a block runs the statements deferred in it so far, the last one first, before
+// the references of the block are dropped: its end, `return`, `break`, `continue`, and `?` and
+// `fail`, which alone run those of `errdefer`. The result or the error stands in a register of
+// its own by then.
+//
+// A short body is written out at every way out. A long one stands once, at the end of the block:
+// each way out puts its number in a register and jumps there, and the number says how it goes on.
+// That works because the references held there are the same on every way: what was added since the
+// `defer` is dropped before the jump. A function with a `defer` hands no reference on at the last
+// use of a local (bw_plan), so none of the older ones can be missing.
+
+import "../ir"
+import "../tree"
+
+// The statements and expressions of a body that is written out at every way out.
+const DEFER_SHORT = 16
+
+const WAY_END = 0
+const WAY_RETURN = 1
+const WAY_ERROR = 2
+const WAY_JUMP = 3
+
+// Where control goes once the deferred statements have run.
+struct Way {
+	kind int
+	// the block for WAY_END and WAY_JUMP
+	target int
+	// in `main`, the place of the error
+	pos int
+	// what it leaves alone: the first owned slots, temporaries and deferred statements
+	owned int
+	temps int
+	defers int
+}
+
+struct Defer {
+	body []tree.TS
+	only_error bool
+	// what was held when it was reached
+	owned int
+	temps int
+	// of a long body: its block, the register with the number of the way, and the ways
+	block int
+	pick int
+	ways []Way
+}
+
+struct _Size { n int }
+
+fn _long(body []tree.TS) bool {
+	size := _Size{}
+	tree.walk(size, body, (z, s) => { z.n += 1 }, (z, e) => { z.n += 1 })
+	return size.n > DEFER_SHORT
+}
+
+fn defer_new(l Lower, body []tree.TS, only_error bool) {
+	d := Defer{body: body, only_error: only_error, owned: len(l.owned), temps: len(l.temps), block: -1, pick: -1, ways: []}
+	if _long(body) {
+		d.block = block_new(l)
+		d.pick = new_reg(l)
+	}
+	append(l.defers, d)
+}
+
+// Whether leaving with deferred statements above `from` runs any.
+fn deferred(l Lower, from int, error bool) bool {
+	return len(l.defers) > from && any(l.defers[from..], d => error || !d.only_error)
+}
+
+fn _drop_to(l Lower, owned, temps int) {
+	release_range(l, owned, temps)
+	truncate(l.owned, owned)
+	truncate(l.temps, temps)
+}
+
+// The body of deferred statement k, with those before it still waiting.
+fn _run(l Lower, k int) {
+	all := l.defers
+	at := l.at
+	l.defers = all[..k]
+	lw_block(l, all[k].body)
+	l.defers = all
+	l.at = at
+}
+
+// Runs the deferred statements below number `from` that the way passes, and goes on. The marks of
+// what is held change with it.
+fn _go(l Lower, way Way, from int) {
+	k := from - 1
+	while k >= way.defers {
+		d := l.defers[k]
+		if d.only_error && way.kind != WAY_ERROR {
+			k -= 1
+			continue
+		}
+		_drop_to(l, d.owned, d.temps)
+		if d.block >= 0 {
+			n := find_way(d.ways, way)
+			if n < 0 {
+				n = len(d.ways)
+				append(d.ways, way)
+			}
+			mov(l, d.pick, n)
+			jmp(l, d.block)
+			return
+		}
+		_run(l, k)
+		k -= 1
+	}
+	if way.kind != WAY_ERROR || !l.main { _drop_to(l, way.owned, way.temps) }
+	if way.kind == WAY_RETURN {
+		lw_ret(l, ir.reg(l.result), !l.void, 0, l.fallible)
+	} else if way.kind == WAY_ERROR {
+		if l.main {
+			main_failed(l, ir.reg(l.error), way.pos)
+			_drop_to(l, way.owned, way.temps)
+		}
+		lw_ret(l, 0, false, ir.reg(l.error), true)
+	} else {
+		jmp(l, way.target)
+	}
+}
+
+fn find_way(ways []Way, way Way) int {
+	for i, w in ways {
+		if w.kind == way.kind && w.target == way.target && w.pos == way.pos { return i }
+	}
+	return -1
+}
+
+// Leaves from the middle of a block: the code after it still has all that is held.
+fn _leave_by(l Lower, way Way) {
+	owned := l.owned
+	temps := l.temps
+	chill := l.chill
+	l.owned = owned[..]
+	l.temps = temps[..]
+	if way.kind == WAY_ERROR { l.chill = true }
+	_go(l, way, len(l.defers))
+	l.owned = owned
+	l.temps = temps
+	l.chill = chill
+}
+
+// The register that keeps the result or the error on all ways out.
+fn _kept(l Lower, reg, v int) int {
+	if reg < 0 { reg = new_reg(l) }
+	mov(l, reg, v)
+	return reg
+}
+
+fn defer_return(l Lower, v int) {
+	if !l.void { l.result = _kept(l, l.result, v) }
+	_leave_by(l, Way{kind: WAY_RETURN, target: -1})
+}
+
+fn defer_error(l Lower, err, pos int) {
+	l.error = _kept(l, l.error, err)
+	if !l.main { pos = 0 }
+	_leave_by(l, Way{kind: WAY_ERROR, target: -1, pos: pos})
+}
+
+fn defer_jump(l Lower, target, owned int, lp Loop) {
+	_leave_by(l, Way{kind: WAY_JUMP, target: target, owned: owned, temps: lp.temps_mark, defers: lp.defers_mark})
+}
+
+// The end of a block whose deferred statements are those from `from` on.
+fn defer_end(l Lower, from int) {
+	if len(l.defers) == from { return }
+	owned := l.defers[from].owned
+	temps := l.defers[from].temps
+	end := block_new(l)
+	used := !l.dead
+	// The bodies below need all that was held when they were reached, also those that this way passes by.
+	if used { _leave_by(l, Way{kind: WAY_END, target: end, owned: owned, temps: temps, defers: from}) }
+	// The long bodies, the last one first: how it goes on can add a way to those before it.
+	k := len(l.defers) - 1
+	while k >= from {
+		d := l.defers[k]
+		if len(d.ways) > 0 {
+			held := l.owned
+			waiting := l.temps
+			l.owned = held[..d.owned]
+			l.temps = waiting[..d.temps]
+			place(l, d.block)
+			_run(l, k)
+			for i, way in d.ways {
+				next := -1
+				if i < len(d.ways) - 1 {
+					here := block_new(l)
+					l.f.blocks[here].cold = way.kind == WAY_ERROR
+					next = block_new(l)
+					br(l, ir.CC_EQ, ir.reg(d.pick), i, here, next)
+					place(l, here)
+				}
+				_leave_from(l, way, k)
+				if next >= 0 { place(l, next) }
+			}
+			l.owned = held
+			l.temps = waiting
+		}
+		k -= 1
+	}
+	while len(l.defers) > from { pop(l.defers) }
+	truncate(l.owned, owned)
+	truncate(l.temps, temps)
+	if used { place(l, end) }
+}
+
+fn _leave_from(l Lower, way Way, k int) {
+	owned := l.owned
+	temps := l.temps
+	l.owned = owned[..]
+	l.temps = temps[..]
+	_go(l, way, k)
+	l.owned = owned
+	l.temps = temps
+}

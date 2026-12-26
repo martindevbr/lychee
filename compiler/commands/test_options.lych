@@ -102,7 +102,7 @@ fn entry(prog check.Program, o Options) ! {
 	push(src, "\tprintln(\"tests: \${${chosen} - failed} passed, \${failed} failed\")\n")
 	if o.coverage { push(src, "\t__cover_done()\n") }
 	push(src, "\tif failed > 0 { exit(1) }\n\texit(0)\n}\n")
-	push(src, load.cleanups(prog))
+	push(src, load.cleanups(prog, true))
 	// What only a benchmark needs is not compiled into other tests.
 	timed := embed("test_run.txt")
 	if !o.bench { timed = replace(timed, "	if ok { __run_timed(name, f, ms) }\n", "") }
@@ -122,7 +122,7 @@ fn entry(prog check.Program, o Options) ! {
 			ItFn(f) {
 				if b := f.body { append(prog.funcs, check.PFunc{name: f.name, tparams: f.tparams, params: map(f.params, p => p.name), ptys: map(f.params, p => p.ty), ret: f.ret, fallible: f.fallible, body: b, file: file, pos: pos, sym: f.name}) }
 			}
-			ItStruct(name, tps, ms, _) { append(prog.structs, check.PStruct{name: name, tparams: tps, fields: map(ms, m => m.name), ftys: map(ms, m => m.types[0]), file: file, pos: pos}) }
+			ItStruct(name, tps, ms, _, _) { append(prog.structs, check.PStruct{name: name, tparams: tps, fields: map(ms, m => m.name), ftys: map(ms, m => m.types[0]), file: file, pos: pos}) }
 			else { }
 		}
 	}
@@ -177,6 +177,7 @@ fn mark_inside(cv Cover, s tree.TS) {
 			for a in arms { mark(cv, a.body) }
 			mark(cv, els)
 		}
+		TsDefer(b, _) { mark(cv, b) }
 		else { }
 	}
 }

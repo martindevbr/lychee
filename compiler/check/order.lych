@@ -1,0 +1,168 @@
+// Finds the key in the function that `sort` gets.
+//
+//     sort(xs, (a, b) => a.k < b.k)
+//     sort(xs, (a, b) => a.k > b.k || (a.k == b.k && a.l < b.l))
+//     sort(xs, (a, b) => {
+//         if a.k != b.k { return a.k > b.k }
+//         return a.l < b.l
+//     })
+//
+// Both sides look at the same fields, one of each argument. Reading fields changes nothing and cannot stop, so
+// nobody sees how often it happens, and the library may sort by the keys (std/prelude_order.lych) instead of asking
+// the function about two elements at a time.
+
+import "../tree"
+
+struct _Way {
+	key tree.TE
+	down bool
+}
+
+// The call for `sort(xs, f)`, or none where f is something else.
+fn sort_key(c Ck, xs, f tree.TE, pos int) ?tree.TE {
+	if !has(c.gfuncs, "__sort_key") { return none }
+	name := ""
+	match f.k {
+		TeFuncRef(n) { name = n }
+		else { return none }
+	}
+	at := len(c.new_funcs) - 1
+	while at >= 0 && c.new_funcs[at].name != name { at -= 1 }
+	if at < 0 || len(c.new_funcs[at].params) != 2 { return none }
+	fun := c.new_funcs[at]
+	ways := _ways(fun.body) or return none
+	g := "__sort_key"
+	if len(ways) == 2 { g = "__sort_two" }
+	tps := c.gfuncs[g].tparams
+	elem := c.tt.a[xs.ty]
+	tenv := {}
+	tenv[tps[0]] = elem
+	ptys := [xs.ty]
+	known := [""]
+	args := [xs]
+	for k, w in ways {
+		tenv[tps[k + 1]] = w.key.ty
+		id := c.nlambda
+		c.nlambda += 1
+		lifted := "__lambda${id}"
+		c.sigs[lifted] = Sig{pnames: [fun.params[0]], ptys: [elem], ret: w.key.ty, fallible: false, ext: false, tparams: []}
+		body := [tree.TS{k: tree.TsReturn(w.key), pos: w.key.pos}]
+		append(c.new_funcs, tree.TFunc{name: lifted, params: [fun.params[0]], ptys: [elem], ret: w.key.ty, fallible: false, body: body, file: fun.file, pos: fun.pos, is_test: false, test_name: "", is_ext: false, dll: "", sym: lifted, nslots: 1, slot_types: [elem], assigned: []})
+		fty := tree.tt_fn(c.tt, [elem], w.key.ty, false)
+		append(ptys, fty, tree.TY_BOOL)
+		append(known, lifted, "")
+		append(args, te_at(tree.TeFuncRef(lifted), fty, pos), te_at(tree.TeBool(w.down), tree.TY_BOOL, pos))
+	}
+	append(ptys, f.ty)
+	append(known, name)
+	append(args, f)
+	return te_call(instance(c, g, tenv, ptys, tree.TY_VOID, known, pos), args, tree.TY_VOID, pos)
+}
+
+// One key or two.
+fn _ways(body []tree.TS) ?[]_Way {
+	if len(body) == 1 {
+		e := _returned(body[0]) or return none
+		if one := _way(e) { return [one] }
+		match e.k {
+			TeBinary(op, x, y) {
+				if op != "||" { return none }
+				first := _way(x) or return none
+				match y.k {
+					TeBinary(and, same, z) {
+						if and != "&&" || !_compares(same, "==", first.key) { return none }
+						return [first, _way(z) or return none]
+					}
+					else { return none }
+				}
+			}
+			else { return none }
+		}
+	}
+	if len(body) != 2 { return none }
+	match body[0].k {
+		TsIf(differ, then, other) {
+			if len(then) != 1 || len(other) > 0 { return none }
+			first := _way(_returned(then[0]) or return none) or return none
+			if !_compares(differ, "!=", first.key) { return none }
+			return [first, _way(_returned(body[1]) or return none) or return none]
+		}
+		else { return none }
+	}
+}
+
+fn _returned(s tree.TS) ?tree.TE {
+	match s.k {
+		TsReturn(e) { return e }
+		else { return none }
+	}
+}
+
+// A comparison of two texts is a call by now (ops.lych); here it is one with an operator again.
+fn _op_of(e tree.TE) tree.TE {
+	match e.k {
+		TeUnary(op, x) {
+			match _op_of(x).k {
+				TeBinary(o, l, r) {
+					if op == "!" && o == "==" { return te_at(tree.TeBinary("!=", l, r), e.ty, e.pos) }
+				}
+				else { }
+			}
+		}
+		TeCall(n, args) {
+			if n == "__streq" { return te_at(tree.TeBinary("==", args[0], args[1]), e.ty, e.pos) }
+		}
+		TeBinary(op, x, y) {
+			match x.k {
+				TeCall(n, args) {
+					if n == "__strcmp" && is_zero(y) { return te_at(tree.TeBinary(op, args[0], args[1]), e.ty, e.pos) }
+				}
+				else { }
+			}
+		}
+		else { }
+	}
+	return e
+}
+
+// `E(a) < E(b)`, either way round.
+fn _way(e tree.TE) ?_Way {
+	match _op_of(e).k {
+		TeBinary(op, x, y) {
+			if (op != "<" && op != ">") || x.ty != y.ty || !key_type(x.ty) || x.ty == tree.TY_ERR { return none }
+			p := _path(x) or return none
+			q := _path(y) or return none
+			if p[0] == '0' && q == "1${p[1..]}" { return _Way{key: x, down: op == ">"} }
+			if p[0] == '1' && q == "0${p[1..]}" { return _Way{key: y, down: op == "<"} }
+			return none
+		}
+		else { return none }
+	}
+}
+
+// Whether e is `key(a) op key(b)`, either way round.
+fn _compares(e tree.TE, op str, key tree.TE) bool {
+	match _op_of(e).k {
+		TeBinary(o, x, y) {
+			if o != op { return false }
+			p := _path(x) or return false
+			q := _path(y) or return false
+			k := _path(key) or return false
+			return (p == k && q == "1${k[1..]}") || (q == k && p == "1${k[1..]}")
+		}
+		else { return false }
+	}
+}
+
+// The argument and the fields that e reads from it, and `#` for a length.
+fn _path(e tree.TE) ?str {
+	match e.k {
+		TeLocal(s) {
+			if s == 0 || s == 1 { return str(s) }
+			return none
+		}
+		TeField(o, _, i) { return "${_path(o) or return none}.${i}" }
+		TeLen(o) { return "${_path(o) or return none}#" }
+		else { return none }
+	}
+}

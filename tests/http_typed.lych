@@ -32,7 +32,7 @@ fn handle(req Request, w Web) !Response {
 
 fn _find() !str { fail http_error(404, "no such note") }
 
-fn _ask(method str, path str, type str, body str) str {
+fn _ask(method, path, type, body str) str {
 	w := Web{key: bytes("0123456789abcdef0123456789abcdef"), no_csrf: ["/"]}
 	g := guest(handle, w, w)
 	r := guest_send(g, Request{method: method, path: path, body: body, headers: {"content-type": type}})
@@ -43,7 +43,7 @@ test "a body as a struct" {
 	js := "application/json"
 	assert _ask("POST", "/notes", js, "{\"title\":\"a\",\"stars\":2,\"tags\":[\"x\"]}") == "201 {\"title\":\"a\",\"stars\":2,\"done\":null,\"tags\":[\"x\"]}"
 	assert _ask("POST", "/notes", js, "{\"title\":\"a\",\"stars\":\"2\",\"tags\":[]}") == "400 {\"error\":\"field \\\"stars\\\": expected int, found string\"}"
-	assert _ask("POST", "/notes", js, "{\"title\":\"a\",\"tags\":[]}") == "400 {\"error\":\"field \\\"stars\\\": missing\"}"
+	assert _ask("POST", "/notes", js, "{\"title\":\"a\",\"tags\":[]}") == "400 {\"error\":\"field \\\"stars\\\": missing, expected int\"}"
 	assert starts_with(_ask("POST", "/notes", js, "{\"title\":"), "400 {\"error\":")
 	assert starts_with(_ask("POST", "/notes", js, ""), "400 {\"error\":")
 	form := "application/x-www-form-urlencoded"

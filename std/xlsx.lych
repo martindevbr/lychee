@@ -99,7 +99,7 @@ fn xlsx_sheet[T](name str, rows []T) Sheet {
 				append(head, f.name)
 				append(sheet.formats, "")
 			}
-			if f.kind == '"' { sheet.formats[place[f.name]] = "text" }
+			if f.kind == '"' && !__row_own_field[T](f.name) { sheet.formats[place[f.name]] = "text" }
 		}
 	}
 	append(sheet.rows, head)

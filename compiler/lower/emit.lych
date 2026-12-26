@@ -6,7 +6,7 @@ import "../tree"
 // ---- one function ----
 
 fn block_new(l Lower) int {
-	append(l.f.blocks, ir.Block{insts: [], depth: l.depth, cold: false})
+	append(l.f.blocks, ir.Block{insts: [], depth: l.depth, cold: l.chill})
 	return len(l.f.blocks) - 1
 }
 
@@ -34,7 +34,7 @@ fn jmp(l Lower, b int) {
 	l.dead = true
 }
 
-fn br(l Lower, cc int, a int, b int, t int, e int) {
+fn br(l Lower, cc, a, b, t, e int) {
 	emit(l, ir.Inst{op: ir.IR_BR, sub: cc, d: -1, a: a, b: b, x: t, y: e})
 	l.dead = true
 }
@@ -87,7 +87,7 @@ fn new_reg(l Lower) int {
 }
 
 // Notes in the function that a value has a type of which some back end can make use.
-fn note(l Lower, v int, ty int) int {
+fn note(l Lower, v, ty int) int {
 	if !ir.is_reg(v) { return v }
 	kind := ir.IK_ANY
 	if l.cx.counts[ty] != PLAIN { kind = ir.IK_ADDRESS }
@@ -99,37 +99,37 @@ fn note(l Lower, v int, ty int) int {
 	return v
 }
 
-fn mov(l Lower, d int, s int) {
+fn mov(l Lower, d, s int) {
 	emit(l, ir.Inst{op: ir.IR_MOV, d: d, a: s})
 }
 
-fn bin(l Lower, op int, x int, a int, b int) int {
+fn bin(l Lower, op, x, a, b int) int {
 	d := new_reg(l)
 	emit(l, ir.Inst{op: ir.IR_BIN, sub: op, d: d, a: a, b: b, x: x})
 	return ir.reg(d)
 }
 
-fn un(l Lower, op int, a int) int {
+fn un(l Lower, op, a int) int {
 	d := new_reg(l)
 	emit(l, ir.Inst{op: ir.IR_UN, sub: op, d: d, a: a})
 	return ir.reg(d)
 }
 
-fn load(l Lower, base int, disp int, sz int) int {
+fn load(l Lower, base, disp, sz int) int {
 	return load_at(l, base, 0, 1, disp, sz)
 }
 
-fn load_at(l Lower, base int, idx int, scale int, disp int, sz int) int {
+fn load_at(l Lower, base, idx, scale, disp, sz int) int {
 	d := new_reg(l)
 	emit(l, ir.Inst{op: ir.IR_LOAD, sub: sz, d: d, a: base, b: idx, x: scale, y: disp})
 	return ir.reg(d)
 }
 
-fn store(l Lower, base int, disp int, v int, sz int) {
+fn store(l Lower, base, disp, v, sz int) {
 	store_at(l, base, 0, 1, disp, v, sz)
 }
 
-fn store_at(l Lower, base int, idx int, scale int, disp int, v int, sz int) {
+fn store_at(l Lower, base, idx, scale, disp, v, sz int) {
 	emit(l, ir.Inst{op: ir.IR_STORE, sub: sz, d: -1, a: base, b: idx, c: v, x: scale, y: disp})
 }
 
@@ -157,7 +157,7 @@ fn lw_const(l Lower, v int) int {
 // ---- reference counts ----
 
 // Adds a reference; `kind` is COUNTED or NULLABLE.
-fn retain(l Lower, v int, kind int) {
+fn retain(l Lower, v, kind int) {
 	emit(l, ir.Inst{op: ir.IR_RETAIN, sub: kind - COUNTED, d: -1, a: v})
 }
 
@@ -179,7 +179,7 @@ fn truncate(xs []int, n int) {
 
 // Releases pending temporaries and owned slots above the given marks. State is not changed,
 // because the code after an early exit still needs them on the normal path.
-fn release_range(l Lower, owned_from int, temps_from int) {
+fn release_range(l Lower, owned_from, temps_from int) {
 	k := len(l.temps) - 1
 	while k >= temps_from {
 		release(l, l.temps[k])
@@ -219,6 +219,22 @@ fn eval_ref(l Lower, e tree.TE) int {
 		l.fresh = false
 		return ir.reg(s)
 	}
+	// The body of the loop holds it, as a caller holds what it passes.
+	if x := captured(l, e) {
+		l.fresh = false
+		return x
+	}
+	// So does whoever calls a function literal hold what it captured, and nothing changes that.
+	match e.k {
+		TeField(o, _, _) {
+			if l.env >= 0 && tree.local(o) == l.env {
+				v := lend(l, e)
+				l.fresh = false
+				return v
+			}
+		}
+		else { }
+	}
 	v := lw_expr(l, e)
 	l.fresh = l.cx.counts[e.ty] != PLAIN && !borrowed(e)
 	return v
@@ -239,7 +255,7 @@ fn where(l Lower, pos int) int {
 }
 
 // Stops the program with a message when the condition holds.
-fn trap_if(l Lower, cc int, a int, b int, msg str, pos int) {
+fn trap_if(l Lower, cc, a, b int, msg str, pos int) {
 	m := static_str(l.cx.statics, msg)
 	w := where(l, pos)
 	emit(l, ir.Inst{op: ir.IR_TRAP, sub: cc, d: -1, a: a, b: b, x: m, y: w})
@@ -254,25 +270,34 @@ fn unset(l Lower, name str, x int, e tree.TE) {
 }
 
 // `+ - *` on int (ir.IB_ADD, ir.IB_SUB, ir.IB_MUL): checked unless the checks are turned off.
-fn arith(l Lower, op int, a int, b int, pos int) int {
+fn arith(l Lower, op, a, b, pos int) int {
 	if !l.ovf { return bin(l, op, 0, a, b) }
 	return bin(l, op + ir.IB_ADDO, where(l, pos), a, b)
 }
 
 // In `main`: prints the error with the place and the calls that led there, and exits.
-fn main_failed(l Lower, err int, pos int) {
+fn main_failed(l Lower, err, pos int) {
 	l.at = lw_pack(l.file, tree.pos_line(pos))
 	if l.cx.main_failed >= 0 { emit(l, ir.Inst{op: ir.IR_CALL, sub: l.at, d: -1, x: l.cx.main_failed, y: -1, args: [err]}) }
 }
 
-// Leaves the function with an error.
-fn leave_err(l Lower, err int) {
+// Leaves the function with an error that comes from `pos`.
+fn leave_err(l Lower, err, pos int) {
+	if deferred(l, 0, true) {
+		defer_error(l, err, pos)
+		return
+	}
+	if l.main { main_failed(l, err, pos) }
 	release_range(l, 0, 0)
 	lw_ret(l, 0, false, err, true)
 }
 
 fn exit_loop(l Lower, is_break bool) {
 	lp := l.loops[len(l.loops) - 1]
+	if deferred(l, lp.defers_mark, false) {
+		if is_break { defer_jump(l, lp.brk, lp.break_mark, lp) } else { defer_jump(l, lp.cont, lp.cont_mark, lp) }
+		return
+	}
 	if is_break {
 		release_range(l, lp.break_mark, lp.temps_mark)
 		jmp(l, lp.brk)

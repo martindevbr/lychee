@@ -9,10 +9,10 @@ extern "libc.so.6" "free" fn __c_release(p int)
 extern "libc.so.6" "getauxval" fn __c_aux(kind int) int
 extern "libc.so.6" "getenv" fn __c_getenv(name int) int
 extern "libc.so.6" "sched_yield" fn __lib_pause() i32
-extern "libpthread.so.0" "pthread_key_create" fn __c_key(out int, ended int) i32
+extern "libpthread.so.0" "pthread_key_create" fn __c_key(out, ended int) i32
 extern "libpthread.so.0" "pthread_getspecific" fn __lib_mine(key int) int
-extern "libpthread.so.0" "pthread_setspecific" fn __lib_keep(key int, v int) i32
-extern "libdl.so.2" "dladdr" fn __c_file(at int, out int) i32
+extern "libpthread.so.0" "pthread_setspecific" fn __lib_keep(key, v int) i32
+extern "libdl.so.2" "dladdr" fn __c_file(at, out int) i32
 
 // The structure for the stack of signal handlers that this library gave the thread, or 0.
 global __lib_stack int
@@ -24,7 +24,7 @@ fn __lib_gs_set(b int) { }
 fn __lib_ended() { }
 fn __lib_forked() { }
 fn __lib_signal() { }
-fn __lib_chain(f int, sig int, info int, uc int) { }
+fn __lib_chain(f, sig, info, uc int) { }
 
 // The processor has instructions for the GS base; the kernel says whether they may be used, since 5.9.
 fn __lib_base(p int) {
@@ -102,7 +102,7 @@ fn __lib_unguard() {
 
 // SIGSEGV and SIGBUS, for the whole process. One in the code of this library becomes an error of the function; all
 // others are for the handler that was there before, or the system.
-fn __lib_fault(sig int, info int, uc int) {
+fn __lib_fault(sig, info, uc int) {
 	// The end of the 128 bytes about the signal has nothing for this one.
 	if __lib_own(__ld(uc + 168), info + 120) { __os_fault(0, uc) }
 	old := __lib_state() + 64

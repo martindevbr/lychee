@@ -15,7 +15,7 @@ struct Bits {
 	data []int
 }
 
-fn bits(rows int, n int) Bits {
+fn bits(rows, n int) Bits {
 	words := (n + 63) / 64
 	return Bits{words: words, data: make([]int, rows * words)}
 }
@@ -26,7 +26,7 @@ struct Live {
 	out Bits
 }
 
-fn use(uses Bits, defs Bits, row int, v int) {
+fn use(uses, defs Bits, row, v int) {
 	if !ir.is_reg(v) { return }
 	x := ir.num(v)
 	at := row + x / 64
@@ -34,7 +34,7 @@ fn use(uses Bits, defs Bits, row int, v int) {
 	if defs.data[at] & bit == 0 { uses.data[at] = uses.data[at] | bit }
 }
 
-fn def(defs Bits, row int, d int) {
+fn def(defs Bits, row, d int) {
 	at := row + d / 64
 	defs.data[at] = defs.data[at] | (1 << (d & 63))
 }
@@ -107,7 +107,7 @@ const RA_NEVER = 4294967295
 
 // Register v holds a value that is read, from one position to another. Called from the last
 // position to the first, so that a range only grows at the front of the list.
-fn cover(r Ranges, v int, from int, to int) {
+fn cover(r Ranges, v, from, to int) {
 	h := r.first[v]
 	if h >= 0 && to + 1 >= r.from[h] {
 		r.from[h] = min(r.from[h], from)
@@ -121,12 +121,12 @@ fn cover(r Ranges, v int, from int, to int) {
 }
 
 // Register v is written at position p: before it, its value does not matter.
-fn begin(r Ranges, v int, p int) {
+fn begin(r Ranges, v, p int) {
 	h := r.first[v]
 	if h >= 0 && r.from[h] <= p { r.from[h] = p } else { cover(r, v, p, p) }
 }
 
-fn cover_read(r Ranges, v int, from int, p int) {
+fn cover_read(r Ranges, v, from, p int) {
 	if ir.is_reg(v) { cover(r, ir.num(v), from, p) }
 }
 
@@ -188,7 +188,7 @@ fn ranges(f ir.Func, live Live) Ranges {
 }
 
 // True when registers v and u hold values at the same time.
-fn meet(r Ranges, v int, u int) bool {
+fn meet(r Ranges, v, u int) bool {
 	a := r.first[v]
 	b := r.first[u]
 	while a >= 0 && b >= 0 {
@@ -204,7 +204,7 @@ fn meet(r Ranges, v int, u int) bool {
 }
 
 // True when register v holds a value from before the instruction at p to after it.
-fn across(r Ranges, v int, p int) bool {
+fn across(r Ranges, v, p int) bool {
 	h := r.first[v]
 	while h >= 0 && r.to[h] < p + 2 { h = r.next[h] }
 	return h >= 0 && r.from[h] <= p

@@ -33,7 +33,7 @@ fn _quarters(a native.Asm, qs [][]int) {
 }
 
 // v = the two halves in x and y.
-fn _halves(a native.Asm, v int, x int, y int) {
+fn _halves(a native.Asm, v, x, y int) {
 	w(a, 0x4E081C00 | (x << 5) | v)
 	w(a, 0x4E181C00 | (y << 5) | v)
 }
@@ -110,7 +110,7 @@ fn chacha(a native.Asm) {
 }
 
 // v = four times the word at x0 + off.
-fn _spread(a native.Asm, v int, off int) {
+fn _spread(a native.Asm, v, off int) {
 	rri(a, AO_ADD, 10, 0, off)
 	// ld1r
 	w(a, 0x4D40C800 | (10 << 5) | v)

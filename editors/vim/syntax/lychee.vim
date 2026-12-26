@@ -17,6 +17,7 @@ syn keyword lycheeConditional if else match
 syn keyword lycheeRepeat      while for in
 syn match   lycheeRepeat      "\<parallel\ze\s\+for\>"
 syn keyword lycheeStatement   return break continue assert
+syn match   lycheeStatement   "\<\%(err\)\?defer\ze\s\+[A-Za-z_{]"
 syn keyword lycheeException   fail catch or
 syn keyword lycheeStructure   struct enum
 syn keyword lycheeKeyword     fn const global var extern
@@ -25,7 +26,7 @@ syn keyword lycheeBoolean     true false
 syn keyword lycheeNone        none
 
 " Types and built-in functions ---------------------------------------------
-syn keyword lycheeType int float byte bool str ptr i32 map
+syn keyword lycheeType int float byte bool str ptr i32 f32 u8 i8 u16 i16 u32 wchar map
 syn keyword lycheeBuiltin print println len parse_int parse_float sqrt min max abs
 syn keyword lycheeBuiltin floor ceil round fmt random append remove contains make
 syn keyword lycheeBuiltin sort_ints sort_strs sort has delete keys split join trim

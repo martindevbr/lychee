@@ -9,7 +9,7 @@ fn ring(k int) {
 	append(r.kids, [k])
 }
 
-fn down(k int, w int, keep [][]int) int {
+fn down(k, w int, keep [][]int) int {
 	a := make([]int, (k * 7 + w) % 9)
 	for q in 0..3 { ring(q) }
 	if (k + w) % 3 == 0 { keep[(k * 5 + w) % 8] = make([]int, (k * 11 + w) % 90, -1) }
@@ -18,7 +18,7 @@ fn down(k int, w int, keep [][]int) int {
 	return down(k + 1, w, keep) + len(a)
 }
 
-fn pad(n int, w int, keep [][]int) int {
+fn pad(n, w int, keep [][]int) int {
 	if n == 0 { return down(0, w, keep) }
 	return pad(n - 1, w, keep) + n
 }

@@ -1,15 +1,16 @@
-// What only a real ESP32-S3 can say about interrupts, clocks, the watchdog and sleep (std/chip). It prints ok or FAIL for each
+// What only a real ESP32-S3 can say about interrupts, clocks, the watchdog, sleep (std/chip) and both cores (cores.lych). It prints ok or FAIL for each
 // line, then the whole list again every three seconds, also for a serial port that was away while the chip slept.
 //   lychee build --target esp32s3 tests/tools/board/devices.lych -o devices.bin      then onto the board from address 0
 // No wires and no buttons are needed. It uses pins 1, 2 and 41, which are free or without harm on a Cardputer ADV and on
 // a DevKitC-1, shows a green light at 21 and 48, and asks the keyboard of the Cardputer ADV over I2C at 8 and 9. It never
 // touches the pins of the SD card (12, 14, 39, 40).
-// In the simulator lines 3, 5, 6, 9 and 12 say FAIL: it has no edges above pin 31, no PWM and no time for SPI.
+// In the simulator lines 3, 5, 6, 9, 11, 12 and 30 say FAIL: it has no edges above pin 31, no PWM, no time for SPI and one clock.
 // If the board no longer answers: docs/EMBEDDED.md, "A board that no longer answers".
 // One line needs a hand: when it says so, pin 1 touches GND within 15 seconds. Without that it says "not tried".
 
 import "std/bus"
 import "std/chip"
+import "cores.lych" as cores
 
 // Four registers that keep their value through sleep and the watchdog: which step is next, what was tried, what
 // was right, and the slow clock before a sleep.
@@ -44,7 +45,26 @@ struct Count { a int  b int  c int }
 fn report(k int, good bool, more str) {
 	reg_write(TRIED, reg_read(TRIED) | (1 << k))
 	if good { reg_write(RIGHT, reg_read(RIGHT) | (1 << k)) }
-	println("${word(k)} ${k + 1}. ${NAMES[k]}: ${more}")
+	println("${word(k)} ${k + 1}. ${name(k)}: ${more}")
+}
+
+fn name(k int) str {
+	if k < len(NAMES) { return NAMES[k] }
+	return cores.CORES[k - len(NAMES)]
+}
+
+fn both_cores() {
+	wave(true)
+	for k in 0..len(cores.CORES) - 1 {
+		println("... ${len(NAMES) + k + 1}")
+		ask(k)
+	}
+	wave(false)
+}
+
+fn ask(k int) {
+	x := attempt(() => cores.ask_cores(k)?) catch e { cores.Answer{good: false, more: e} }
+	report(len(NAMES) + k, x.good, x.more)
 }
 
 fn word(k int) str {
@@ -110,7 +130,7 @@ fn wave(on bool) {
 	sleep(5)
 }
 
-fn near(a int, b int, part int) bool { return abs(a - b) <= b * part / 100 }
+fn near(a, b, part int) bool { return abs(a - b) <= b * part / 100 }
 
 fn edges() {
 	c := Count{}
@@ -214,7 +234,7 @@ fn storm() {
 }
 
 // How many of 200 answers of the keyboard are the same as the first.
-fn ask() !int {
+fn keyboard_reads() !int {
 	b := i2c_open(8, 9, 100000)?
 	first := i2c_ask(b, 0x34, [byte(1)], 1)?
 	same := 0
@@ -226,7 +246,7 @@ fn ask() !int {
 }
 
 fn keyboard() {
-	same := ask() catch why {
+	same := keyboard_reads() catch why {
 		println("not tried 8. ${NAMES[7]}: ${why}")
 		return
 	}
@@ -307,7 +327,7 @@ fn summary() {
 	})
 	every(3000, () => {
 		println("---- all of it ----")
-		for k in 0..len(NAMES) { println("${word(k)} ${k + 1}. ${NAMES[k]}") }
+		for k in 0..len(NAMES) + len(cores.CORES) { println("${word(k)} ${k + 1}. ${name(k)}") }
 	})
 	wait_events()
 }
@@ -326,6 +346,7 @@ fn main() {
 		reg_write(RIGHT, 0)
 		edges()
 		storm()
+		both_cores()
 		light()
 		step(1)
 		watchdog(400)
@@ -345,6 +366,7 @@ fn main() {
 	}
 	if n == 2 {
 		report(14, why == "timer" && near(slept, 272000 + 6800, 15), "${why}, ${slept} ticks of the slow clock, about 272000 expected")
+		ask(len(cores.CORES) - 1)
 		println(">>>> now pin 1 to GND within 15 seconds, or nothing for leaving it out")
 		step(3)
 		deep_sleep_pin(1, false, 15000)

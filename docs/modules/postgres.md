@@ -45,7 +45,7 @@ SQL with a value pasted into it (`"... where name = '${name}'"`) does not run: t
 
 | Column | Value |
 |---|---|
-| numbers, `numeric`, `text`, `uuid`, `date`, `interval`, `json`, enums and all others | as PostgreSQL writes it. `dec(r["price"])` of std/decimal computes with a `numeric` exactly |
+| numbers, `numeric`, `text`, `uuid`, `date`, `interval`, `json`, enums and all others | as PostgreSQL writes it. a `Decimal` field of std/decimal, or `dec(r["price"])`, takes a `numeric` exactly |
 | `bool` | `true` or `false` |
 | `bytea` | the bytes. To send: `pg_bytes(data)` |
 | `timestamptz`, `timestamp` | ISO 8601, `2026-01-05T10:00:00.5+00:00`, always in UTC, and without an offset for `timestamp`: `iso_to_unix(r["at"])?`. To send: the same, for instance `iso_text(t, zone)`. `infinity` and years outside of 1 to 9999 stay as they are |
@@ -71,7 +71,7 @@ Codes that begin with `08` mean that the connection failed; then nobody knows wh
 
 ## Transactions
 
-`pg_transaction(db, f)` works like `db_transaction`: `f` uses the same `db`, returns a value (`true` when there is nothing to tell), and everything is undone when it fails, or stops with a runtime error in a handler of `http_serve`. One inside another keeps or loses its own part. When `f` hides the error of a statement and returns, the transaction fails all the same (`25P02`), since PostgreSQL has undone it. `PG_SERIALIZATION` and `PG_DEADLOCK` mean: run it again. `begin` by hand is refused.
+`pg_transaction(db, f)` works like `db_transaction`: `f` uses the same `db`, gives what `f` returns, and everything is undone when it fails, or stops with a runtime error in a handler of `http_serve`. One inside another keeps or loses its own part. When `f` hides the error of a statement and returns, the transaction fails all the same (`25P02`), since PostgreSQL has undone it. `PG_SERIALIZATION` and `PG_DEADLOCK` mean: run it again. `begin` by hand is refused.
 
 ## The pool
 

@@ -11,7 +11,7 @@
 
 // w[j] is g to the power of j with its bits reversed, for a root g of order 2^k: the factor of
 // block j at every level of a transform. w[n / 2 + j] is its q.
-fn __big_roots(p int, g int, n int) []int {
+fn __big_roots(p, g, n int) []int {
 	half := n / 2
 	w := make([]int, 2 * half)
 	w[0] = 1
@@ -25,7 +25,7 @@ fn __big_roots(p int, g int, n int) []int {
 	return w
 }
 
-fn __big_powmod1(b int, e int, p int) int {
+fn __big_powmod1(b, e, p int) int {
 	r := 1
 	while e > 0 {
 		if e & 1 == 1 { r = r * b % p }
@@ -157,7 +157,7 @@ fn __big_backward(x []int, n int, w []int, p int) {
 }
 
 // The coefficients of the product modulo p, each from 0 to p - 1, in a list of n.
-fn __big_coefs(a []int, ao int, la int, b []int, bo int, lb int, sqr bool, n int, p int, g int) []int {
+fn __big_coefs(a []int, ao, la int, b []int, bo, lb int, sqr bool, n, p, g int) []int {
 	w := __big_roots(p, g, n)
 	x := make([]int, n)
 	for i in 0..la { x[i] = a[ao + i] % p }
@@ -182,7 +182,7 @@ fn __big_coefs(a []int, ao int, la int, b []int, bo int, lb int, sqr bool, n int
 }
 
 // r[ro..ro + la + lb] = a[ao..ao + la] * b[bo..bo + lb]; sqr says that both are the same.
-fn __big_ntt(r []int, ro int, a []int, ao int, la int, b []int, bo int, lb int, sqr bool) {
+fn __big_ntt(r []int, ro int, a []int, ao, la int, b []int, bo, lb int, sqr bool) {
 	n := 8
 	while n < la + lb { n *= 2 }
 	c1 := __big_coefs(a, ao, la, b, bo, lb, sqr, n, 469762049, 3)

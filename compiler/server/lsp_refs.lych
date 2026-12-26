@@ -10,13 +10,13 @@ fn _spot(file int, t syntax.Tok, name str) Spot {
 }
 
 // The place of a name at or after a position.
-fn _named(a Check, file int, pos int, name str) ?Spot {
+fn _named(a Check, file, pos int, name str) ?Spot {
 	p := name_after(a, file, pos, name)
 	if p < 0 { return none }
 	return Spot{file: file, pos: p, size: len(name)}
 }
 
-fn _member(a Check, file int, def int, name str) ?Spot {
+fn _member(a Check, file, def int, name str) ?Spot {
 	for m in ls_members(a, file, def) {
 		if m.text == name { return _spot(file, m, name) }
 	}

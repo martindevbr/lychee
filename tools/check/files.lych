@@ -65,7 +65,7 @@ fn read_json[T](path str, none_yet T) T {
 // On Windows a file cannot be opened for writing while anybody reads it, and somebody does all the
 // time: those who wait for the run. So writing and reading are tried again for a while. False when
 // it could not be done; what must not be lost is kept by the caller then.
-fn put_file(path str, text str, more bool, ms int) bool {
+fn put_file(path, text str, more bool, ms int) bool {
 	end := time_ms() + ms
 	while true {
 		failed := error_of(write_or_add(path, text, more))
@@ -76,7 +76,7 @@ fn put_file(path str, text str, more bool, ms int) bool {
 	return false
 }
 
-fn write_or_add(path str, text str, more bool) ! {
+fn write_or_add(path, text str, more bool) ! {
 	if more { append_file(path, text)? } else { write_file(path, text)? }
 }
 
@@ -95,7 +95,7 @@ fn maybe_file(path str) ?str {
 }
 
 // Whether `text` is what `pattern` says, where each * stands for any characters.
-fn matches(pattern str, text str) bool {
+fn matches(pattern, text str) bool {
 	parts := split(pattern, "*")
 	if len(parts) == 1 { return pattern == text }
 	if !starts_with(text, parts[0]) { return false }
@@ -110,7 +110,7 @@ fn matches(pattern str, text str) bool {
 }
 
 // The files of a directory tree that a pattern names; a * in it stands for part of one name.
-fn glob(root str, pattern str) []str {
+fn glob(root, pattern str) []str {
 	found := [""]
 	for part in split(pattern, "/") {
 		next := make([]str, 0)

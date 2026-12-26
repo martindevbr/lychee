@@ -95,7 +95,15 @@ fn type_result(a Check, t int) str {
 fn func_label(a Check, i int) Label {
 	f := a.prog.funcs[i]
 	params := []
-	for k, p in f.params { append(params, "${p} ${type(a, a.rec.func_tys[i][k])}") }
+	for k, p in (a.rec.func_params[i] or f.params) { append(params, "${p} ${type(a, a.rec.func_tys[i][k])}") }
+	ret := a.rec.func_rets[i]
+	if tree.tt_is_named(a.tt, ret) && has(a.rec.results, a.tt.name[ret]) {
+		// The struct of the results of an extern function has no declaration to look at.
+		r := a.rec.results[a.tt.name[ret]]
+		fields := []
+		for k, n in r.fields { append(fields, "${n} ${type(a, r.ftys[k])}") }
+		return ls_label("fn ${check.written(f.name)}", params, " {${join(fields, ", ")}}")
+	}
 	return ls_label("fn ${check.written(f.name)}", params, result(type_result(a, a.rec.func_rets[i]), f.fallible))
 }
 
@@ -104,7 +112,7 @@ fn builtin_label(b Builtin) Label {
 }
 
 // `Circle(float)`, for a variant by its enum and its place in it.
-fn variant_label(a Check, name str, en int, tag int) str {
+fn variant_label(a Check, name str, en, tag int) str {
 	tys := variant_types(a, en, tag)
 	if len(tys) == 0 { return name }
 	return ls_label(name, map(tys, t => type(a, t)), "").text
@@ -119,8 +127,11 @@ fn tag(a Check, en int, name str) int {
 }
 
 // The type of a field, or "" when the struct has none of that name.
-fn field_type(a Check, struct_name str, field str) str {
+fn field_type(a Check, struct_name, field str) str {
 	t := ls_names(a)
+	if r := a.rec.results[struct_name] {
+		for k, f in r.fields { if f == field { return type(a, r.ftys[k]) } }
+	}
 	if !has(t.structs, struct_name) { return "" }
 	i := t.structs[struct_name]
 	for k, f in a.prog.structs[i].fields {
@@ -132,7 +143,7 @@ fn field_type(a Check, struct_name str, field str) str {
 // ---- hover ----
 
 // The `//` lines right above a line.
-fn ls_doc(a Check, file int, line int) str {
+fn ls_doc(a Check, file, line int) str {
 	t := file_text(a, file)
 	lines := []
 	while line > 1 {
@@ -151,7 +162,7 @@ fn _code(s str) str {
 	return "```lychee\n${s}\n```"
 }
 
-fn _with_doc(s str, doc str) str {
+fn _with_doc(s, doc str) str {
 	if doc == "" { return s }
 	return "${s}\n\n${doc}"
 }
@@ -244,7 +255,7 @@ fn _plain_float(s str) str {
 }
 
 // The public names of a module, given by its path as an import in `dir` writes it.
-fn _module_page(path str, dir str) ?str {
+fn _module_page(path, dir str) ?str {
 	key := path
 	if !starts_with(path, "std/") {
 		if load.is_package(path) { key = package_file(dir, path) } else { key = import_file(dir, path) }
@@ -257,7 +268,7 @@ fn _module_page(path str, dir str) ?str {
 }
 
 // The file or directory that an import names in a document in `dir`.
-fn import_file(dir str, path str) str {
+fn import_file(dir, path str) str {
 	full := paths.px_join(dir, path)
 	file := paths.source_path(full)
 	if !file_exists(file) && is_dir(full) { return full }
@@ -265,7 +276,7 @@ fn import_file(dir str, path str) str {
 }
 
 // The file of a package that a document in `dir` imports, or "".
-fn package_file(dir str, path str) str {
+fn package_file(dir, path str) str {
 	root := load.find_root(dir)
 	if root == "" { return "" }
 	project := load.load_project(root) catch e { return "" }
@@ -319,7 +330,7 @@ fn str_text(t syntax.Tok) str {
 
 // ---- the outline ----
 
-fn _symbol(name str, detail str, kind int, range str, sel str, children []str) str {
+fn _symbol(name, detail str, kind int, range, sel str, children []str) str {
 	members := ["name", syntax.quote(name), "detail", syntax.quote(check.shown(detail)), "kind", str(kind), "range", range, "selectionRange", sel]
 	if len(children) > 0 {
 		append(members, "children")
@@ -382,7 +393,7 @@ fn outline(a Check) []str {
 }
 
 // A struct with its fields, or an enum with its variants.
-fn _type_symbol(a Check, t Text, start syntax.Tok, name syntax.Tok, range str, sel str) str {
+fn _type_symbol(a Check, t Text, start, name syntax.Tok, range, sel str) str {
 	children := []
 	for m in ls_members(a, load.MAIN_FILE, ls_pos(start)) {
 		r := ls_range(t, m.line, m.col, len(m.text))

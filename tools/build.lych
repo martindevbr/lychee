@@ -47,7 +47,7 @@ fn name(target str) str { return if_windows(target, "lychee.exe", "lychee") }
 fn digest(path str) !str { return sha256_hex(read_file(path)?) }
 
 // Why `compiler` cannot build `source`, or none. The first stage has no commands.
-fn build(compiler str, target str, out str, source str, std str) ?str {
+fn build(compiler, target, out, source, std str) ?str {
 	// What changes the output of a build has no place here.
 	vars := {"LYCHEE_OPT": "", "LYCHEE_OVF": "", "LYCHEE_STD": std, "LYCHEE_IR": "", "LYCHEE_IR_ONLY": ""}
 	words := [compiler, "build", "--target", target, source, "-o", out]
@@ -60,6 +60,9 @@ fn build(compiler str, target str, out str, source str, std str) ?str {
 	}
 	data := read_file(out) catch e { return e }
 	println("  ${path_name(out)}, ${sha256_hex(data)[..16]}, ${len(data)} bytes, ${fmt(float(time_ms() - started) / 1000, 1)} s")
+	for l in lines(r.err) {
+		if starts_with(l, "note: ") { println("  ${l}") }
+	}
 	return none
 }
 
@@ -111,7 +114,7 @@ fn fixed_point(seed str) !?str {
 
 // Puts an executable in its place. What is there is taken away first and not written over: it may
 // be running, and on Windows such a file cannot be removed, but it can be renamed.
-fn install(built str, out str) ! {
+fn install(built, out str) ! {
 	make_dir(path_parent(out))?
 	old := out + ".old"
 	if file_exists(old) { delete_file(old) catch e { old += ".${unix_time()}" } }

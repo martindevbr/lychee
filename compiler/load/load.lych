@@ -66,6 +66,11 @@ struct Loader {
 	ide ?Ide
 	// the parses of library files, by name, for the next program that the same command loads
 	kept map[str]Parse
+	// the library as data, and where in it the functions of the file begin that is added next, or 0
+	prepared ?Prepared
+	// the files that came from it: where they stand in the program, and their names in the library
+	short map[int]str
+	heads int
 }
 
 // Packages: the project of the main file, read at the first package import, and the cache.
@@ -85,20 +90,22 @@ struct Loaded {
 
 // Index of the main file in a program for Windows or Linux, which is what the language server
 // reads: it follows the files of ld_base. Loader.main_file has it for every target.
-const MAIN_FILE = 30
+const MAIN_FILE = 35
 
-fn diag(l Loader, file str, pos int, code str, msg str, fix str) {
+fn diag(l Loader, file str, pos int, code, msg, fix str) {
 	append(l.diags, syntax.Diag{file: file, line: tree.pos_line(pos), col: tree.pos_col(pos), code: code, msg: msg, fix: fix})
 }
 
 // Adds one file. False when it, or a file it imports, has errors (then in l.diags) that stop
 // loading, which none does for the language server.
-fn ld_add(l Loader, name str, src str, trusted bool, dir str) bool {
+fn ld_add(l Loader, name, src str, trusted bool, dir str) bool {
 	return add_parsed(l, name, src, parse(l, name, src, trusted), trusted, dir)
 }
 
-fn add_parsed(l Loader, name str, src str, r syntax.Parsed, trusted bool, dir str) bool {
+fn add_parsed(l Loader, name, src str, r syntax.Parsed, trusted bool, dir str) bool {
 	if ide := l.ide { append(ide.texts, src) }
+	heads := l.heads
+	l.heads = 0
 	prog := l.prog
 	append(prog.texts, src)
 	file := len(prog.files)
@@ -120,6 +127,7 @@ fn add_parsed(l Loader, name str, src str, r syntax.Parsed, trusted bool, dir st
 					if l.ide == none { return false }
 					continue
 				}
+				if !trusted && is_part(check.unescape(path)) { pp_none(l) }
 				g := ld_import(l, check.unescape(path), name, pos, dir, alias != "")
 				if g == -2 && l.ide == none { return false }
 				if g < 0 { continue }
@@ -140,6 +148,11 @@ fn add_parsed(l Loader, name str, src str, r syntax.Parsed, trusted bool, dir st
 		diag(l, name, tree.pos(1, 1), "E050", "`global` is reserved for the standard library", "pass state through parameters or struct fields")
 		if l.ide == none { return false }
 	}
+	first := len(prog.funcs)
+	if p := l.prepared {
+		if heads > 0 { pp_functions(p, l, file, heads) }
+	}
+	known := len(prog.funcs)
 	nth := 0
 	for it in r.unit.items {
 		pos := tree.pos(r.ids.lines[it.id], r.ids.cols[it.id])
@@ -155,9 +168,11 @@ fn add_parsed(l Loader, name str, src str, r syntax.Parsed, trusted bool, dir st
 				}
 				names := []
 				tys := []
+				outs := []
 				for p in f.params {
 					append(names, p.name)
-					append(tys, p.ty)
+					if p.out { append(tys, syntax.from_c(p.ty)) } else { append(tys, p.ty) }
+					append(outs, syntax.out_kind(p))
 				}
 				body := syntax.Block{stmts: [], inline: true, open: "", tail: []}
 				if b := f.body { body = b }
@@ -168,7 +183,7 @@ fn add_parsed(l Loader, name str, src str, r syntax.Parsed, trusted bool, dir st
 				}
 				sym := f.name
 				if f.sym != "" { sym = check.unescape(f.sym) }
-				append(prog.funcs, check.PFunc{name: fname, tparams: f.tparams, params: names, ptys: tys, ret: f.ret, fallible: f.fallible, body: body, unread: unread, file: file, pos: pos, is_test: false, test_name: "", is_ext: f.is_extern, dll: library(check.unescape(f.dll), l.target.dlls), sym: sym})
+				append(prog.funcs, check.PFunc{name: fname, tparams: f.tparams, params: names, outs: outs, ptys: tys, ret: f.ret, fallible: f.fallible, body: body, unread: unread, file: file, pos: pos, is_test: false, test_name: "", is_ext: f.is_extern, dll: library(check.unescape(f.dll), l.target), sym: sym})
 			}
 			ItTest(tname, body) {
 				fname := "__test_${len(l.tests)}"
@@ -178,17 +193,24 @@ fn add_parsed(l Loader, name str, src str, r syntax.Parsed, trusted bool, dir st
 			else { }
 		}
 	}
+	if known > first && len(prog.funcs) > known { in_order(prog.funcs, first) }
 	for it in r.unit.items {
 		pos := tree.pos(r.ids.lines[it.id], r.ids.cols[it.id])
 		match it.k {
-			ItStruct(sname, tps, ms, tail) {
+			ItStruct(sname, tps, ms, tail, c) {
 				names := []
 				tys := []
+				c_tys := []
 				for m in ms {
 					append(names, m.name)
-					append(tys, m.types[0])
+					if c {
+						append(c_tys, m.types[0])
+						append(tys, syntax.from_c(m.types[0]))
+					} else {
+						append(tys, m.types[0])
+					}
 				}
-				append(prog.structs, check.PStruct{name: sname, tparams: tps, fields: names, ftys: tys, file: file, pos: pos})
+				append(prog.structs, check.PStruct{name: sname, tparams: tps, fields: names, ftys: tys, is_c: c, c_tys: c_tys, file: file, pos: pos})
 			}
 			else { }
 		}
@@ -258,13 +280,6 @@ fn ld_clean(p str) str {
 	return join(out, "/")
 }
 
-// The source of a standard file, by its name without the extension.
-fn std_text(l Loader, name str) !str {
-	if name == "http_dev" && l.mode & DEV != 0 { name = "http_dev_on" }
-	if l.std_dir != "" { return read_file("${l.std_dir}/${name}.lych")? }
-	return std_source(name)
-}
-
 // The text of a source file. Fails with the reason alone.
 fn ld_read(path str) !str {
 	text := read_file(path) catch e { fail last_error() }
@@ -273,7 +288,7 @@ fn ld_read(path str) !str {
 }
 
 // The text of a user file: that of the open document, or that on disk.
-fn open_text(l Loader, id str, path str) !str {
+fn open_text(l Loader, id, path str) !str {
 	if ide := l.ide {
 		if has(ide.open, id) { return ide.open[id] }
 	}
@@ -281,9 +296,15 @@ fn open_text(l Loader, id str, path str) !str {
 	return ld_read(path)?
 }
 
+// Whether an import names a file of the library that belongs to a module and may need its other files.
+fn is_part(path str) bool {
+	while ends_with(path, ".lych") { path = path[..len(path) - 5] }
+	return contains(std_hidden(), path) && !contains(std_alone(), path)
+}
+
 // Loads an import unless it is loaded already: the file index of a user file, -1 for a
 // standard module, -2 after an error (then in l.diags).
-fn ld_import(l Loader, path str, from str, pos int, dir str, aliased bool) int {
+fn ld_import(l Loader, path, from str, pos int, dir str, aliased bool) int {
 	key := path
 	while ends_with(key, ".lych") { key = key[..len(key) - 5] }
 	mods := std_modules()
@@ -302,13 +323,11 @@ fn ld_import(l Loader, path str, from str, pos int, dir str, aliased bool) int {
 		}
 		if !contains(l.seen, key) {
 			append(l.seen, key)
-			file := key[4..]
-			if contains(["std/tls", "std/bus_wires", "std/serial_wires", "std/ui_wires", "std/app_sides", "std/wire_link"], key) { file = stands_for(l.target, key) }
-			src := std_text(l, file) catch e {
+			good := ld_std(l, key, std_file(l.target, key)) catch e {
 				diag(l, from, pos, "E002", "cannot read the standard module '${key}' from ${l.std_dir}", "run from the repository root")
 				return -2
 			}
-			if !ld_add(l, key, changed(l.mode, file, src), true, "") { return -2 }
+			if !good { return -2 }
 		}
 		return -1
 	}
@@ -353,7 +372,7 @@ fn ld_import(l Loader, path str, from str, pos int, dir str, aliased bool) int {
 // ---- packages from git ----
 
 // The file of a package import, from the cache, checked against lychee.lock; "" after an error.
-fn package_file(l Loader, path str, from str, pos int) str {
+fn package_file(l Loader, path, from str, pos int) str {
 	pk := l.pkg
 	if !pk.read {
 		pk.read = true
@@ -361,7 +380,7 @@ fn package_file(l Loader, path str, from str, pos int) str {
 		if root != "" {
 			pk.project = load_project(root) catch e {
 				pk.read = false
-				diag(l, from, pos, "E002", e, "fix lychee.mod")
+				append(l.diags, project_diag(root, e))
 				return ""
 			}
 		}
@@ -372,59 +391,6 @@ fn package_file(l Loader, path str, from str, pos int) str {
 	return r.file
 }
 
-fn escape_source(s str) str {
-	return replace(replace(replace(replace(s, "\\", "\\\\"), "\"", "\\\""), "$", "\\$"), "\n", " ")
-}
-
-// The process entry function as Lychee source, and __cleanups, which lets go of the state
-// that libraries keep between calls; "" with l.diags set on an error.
-fn ld_entry(l Loader, mode int) str {
-	s := entry_main(l, mode)
-	if s == "" { return "" }
-	return s + cleanups(l.prog)
-}
-
-// The function that calls all __cleanup_ functions. That for cycles comes last: the others let go
-// of values.
-fn cleanups(prog check.Program) str {
-	s := "fn __cleanups() {\n"
-	for f in prog.funcs {
-		if starts_with(f.name, "__cleanup_") && f.name != "__cleanup_cycles" { s = "${s}\t${f.name}()\n" }
-	}
-	return "${s}\t__cleanup_cycles()\n}\n"
-}
-
-fn entry_main(l Loader, mode int) str {
-	if mode == TEST {
-		s := "fn __entry() {\n\t__os_guard(true)\n\t__memcheck = 1\n\tfailed := 0\n"
-		for i, name in l.tests { s = "${s}\t__test_${i}() catch e {\n\t\tfailed += 1\n\t\tprintln(\"FAIL ${escape_source(name)}: \${e}\")\n\t}\n" }
-		// Library state kept between calls is let go before counting.
-		s = "${s}\t__cleanups()\n"
-		// Objects still alive after every test has returned were never released, in this
-		// thread or in the threads the tests started.
-		s = "${s}\tleaked := live_objects() + __thread_leaks()\n\tif leaked != 0 && __memcheck & 8 == 0 { println(\"leaked: \${leaked} objects\") }\n"
-		s = "${s}\tprintln(\"tests: \${${len(l.tests)} - failed} passed, \${failed} failed\")\n"
-		return "${s}\tif failed > 0 { exit(1) }\n\texit(0)\n}\n"
-	}
-	// A page (std/ui) stays when main is over, for its events; `exit` ends it.
-	over := "exit(0)"
-	if l.target.js && mode == BUILD && any(l.prog.funcs, f => f.name == "__ui_page") { over = "flush()" }
-	for f in l.prog.funcs {
-		if f.name == "main" {
-			if len(f.params) > 0 || f.ret != syntax.TyVoid {
-				diag(l, l.prog.files[f.file], f.pos, "E040", "main takes no parameters and returns nothing", "write `fn main() { ... }` or `fn main() ! { ... }`")
-				return ""
-			}
-			if f.fallible { return "fn __entry() {\n\t__os_guard(true)\n\tmain() catch e {\n\t\t__eprint(\"error: \${e}\\n\")\n\t\texit(1)\n\t}\n\t${over}\n}\n" }
-			return "fn __entry() {\n\t__os_guard(true)\n\tmain()\n\t${over}\n}\n"
-		}
-	}
-	// A file of functions for other files to import can be checked without a main.
-	if mode == CHECK { return "fn __entry() {\n\texit(0)\n}\n" }
-	diag(l, l.prog.files[l.main_file], tree.pos(1, 1), "E040", "missing `fn main()`", "add `fn main() { ... }`, or use `lychee test` to run only the tests")
-	return ""
-}
-
 // The loader with the prelude and the operating system layer added.
 fn ld_start(std_dir str, mode int) Loader {
 	return start_with(std_dir, mode, none, {})
@@ -433,19 +399,22 @@ fn ld_start(std_dir str, mode int) Loader {
 fn start_with(std_dir str, mode int, ide ?Ide, kept map[str]Parse) Loader {
 	prog := check.Program{funcs: [], structs: [], enums: [], const_names: [], const_vals: [], const_files: [], global_names: [], global_tys: [], files: [], trusted: [], parses: [], scopes: [], exports: [], homes: {}, packages: [], programs: [], package_of: {}, embeds: {}, library: (n, type) => module_with(std_dir, of(mode).js, n, type)}
 	prog.check_all = mode & ALL != 0 || (env("LYCHEE_CHECK") or "") == "all"
-	l := Loader{prog: prog, mode: mode, seen: [], tests: [], core: {}, std_dir: std_dir, target: of(mode), diags: [], links: [], user_ids: {}, dirs: {}, pkg: Pkg{}, ide: ide, kept: kept, given: {}, given_names: {}}
+	l := Loader{prog: prog, mode: mode, seen: [], tests: [], core: {}, std_dir: std_dir, target: of(mode), diags: [], links: [], user_ids: {}, dirs: {}, pkg: Pkg{}, ide: ide, kept: kept, given: {}, given_names: {}, short: {}}
+	if std_dir == "" && !prog.check_all {
+		l.prepared = prepared(mode)
+		if p := l.prepared { prog.ready = p.r }
+	}
 	base := ld_base(l.target)
 	append(base, added(mode, l.target)...)
 	l.main_file = len(base)
 	for name in base {
-		src := std_text(l, name) catch e {
+		good := ld_std(l, "std/${name}", name) catch e {
 			diag(l, "std/${name}", tree.pos(1, 1), "E002", "cannot read ${std_dir}/${name}.lych", "run from the repository root")
 			return l
 		}
-		src = changed(mode, name, src)
-		if src == "" { _bad_layer(l, "std/${name} has changed where lychee profile or --record adds to it") }
-		if !ld_add(l, "std/${name}", src, true, "") { return l }
+		if !good { return l }
 	}
+	if mode & MAC != 0 { ld_replace(l, "__arm_", "fault_text", true) }
 	if l.target.prefix != "" { ld_replace(l, l.target.prefix, l.target.replaces, true) }
 	// Only looked at here: they take their places later, if at all.
 	if l.target.name == "wasm" { ld_replace(l, "__thr_", TG_THREADS, false) }
@@ -456,7 +425,7 @@ fn start_with(std_dir str, mode int, ide ?Ide, kept map[str]Parse) Loader {
 // `now` false only sees whether that will do. A list that does not fit the library is an error in
 // every program: without one, a function renamed in the library would lose its replacement
 // without a word, and a new one with the name of a helper would get it.
-fn ld_replace(l Loader, prefix str, list str, now bool) {
+fn ld_replace(l Loader, prefix, list str, now bool) {
 	prog := l.prog
 	at := {}
 	for i, f in prog.funcs { at[f.name] = i }
@@ -517,7 +486,7 @@ fn load_kept(path str, mode int, std_dir str, kept map[str]Parse) Loaded {
 }
 
 // Loads a program whose main file has the given text, as load does.
-fn load_source(path str, src str, mode int, std_dir str) Loaded {
+fn load_source(path, src str, mode int, std_dir str) Loaded {
 	l := ld_start(std_dir, mode)
 	if len(l.diags) > 0 { return Loaded{prog: l.prog, diags: l.diags} }
 	return ld_main(l, path, src, mode)
@@ -525,12 +494,27 @@ fn load_source(path str, src str, mode int, std_dir str) Loaded {
 
 // Loads a program whose main file has the given text, with packages from the cache directory
 // given, as load_source does.
-fn load_source_in(path str, src str, mode int, std_dir str, cache str) Loaded {
+fn load_source_in(path, src str, mode int, std_dir, cache str) Loaded {
 	return load_source_kept(path, src, mode, std_dir, cache, {})
 }
 
+// Loads a file of a package as part of a project, whose lock says which other packages it gets.
+fn load_for(path str, mode int, std_dir str, p Project, cache str, kept map[str]Parse) Loaded {
+	l := start_with(std_dir, mode, none, kept)
+	l.pkg.read = true
+	l.pkg.project = p
+	l.pkg.cache = cache
+	if len(l.diags) > 0 { return Loaded{prog: l.prog, diags: l.diags} }
+	src := ld_read(path) catch e {
+		append(l.prog.files, path)
+		diag(l, path, tree.pos(1, 1), "E002", "cannot read file: ${e}", "")
+		return Loaded{prog: l.prog, diags: l.diags}
+	}
+	return ld_main(l, path, src, mode)
+}
+
 // The same for one of several programs, which share the parses of the library in `kept`.
-fn load_source_kept(path str, src str, mode int, std_dir str, cache str, kept map[str]Parse) Loaded {
+fn load_source_kept(path, src str, mode int, std_dir, cache str, kept map[str]Parse) Loaded {
 	l := start_with(std_dir, mode, none, kept)
 	l.pkg.cache = cache
 	if len(l.diags) > 0 { return Loaded{prog: l.prog, diags: l.diags} }
@@ -546,26 +530,13 @@ fn errors_only(prog check.Program, mode int) bool {
 	return !any(prog.funcs, f => f.is_ext && !prog.trusted[f.file])
 }
 
-fn ld_main(l Loader, path str, src str, mode int) Loaded {
+fn ld_main(l Loader, path, src str, mode int) Loaded {
 	prog := l.prog
 	l.main_dir = paths.dir(path)
 	// The main file is known by its path like any other: a file that it imports can import it back.
 	l.user_ids[ld_key(path)] = l.main_file
 	if !ld_add(l, replace(path, "\\", "/"), src, false, paths.dir(path)) { return Loaded{prog: prog, diags: l.diags} }
 	if mode & PACKAGE != 0 { beside_main(l, path, false) }
-	return main_rest(l, mode)
-}
-
-// A directory given to a command: its package with the tests.
-fn dir_main(l Loader, dir str, mode int) Loaded {
-	prog := l.prog
-	shown := replace(dir, "\\", "/")
-	if mode & 3 == BUILD {
-		diag(l, shown, tree.pos(1, 1), "E002", "'${shown}' is a directory", "give the file that has `main`; `check`, `test` and `summary` take a directory")
-		return Loaded{prog: prog, diags: l.diags}
-	}
-	l.main_dir = dir
-	if package(l, dir, true) == -3 { diag(l, shown, tree.pos(1, 1), "E002", "the directory '${shown}' has no files for a package", "a package is the .lych files of a directory without `main`") }
 	return main_rest(l, mode)
 }
 

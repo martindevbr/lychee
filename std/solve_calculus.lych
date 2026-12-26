@@ -22,7 +22,7 @@ struct __SvPart {
 
 // The integral of f from a to b, where either may be infinite (1.0 / 0.0). The error is about
 // 1e-10 of the integral of |f| or less. f is never evaluated at a or b.
-fn quad(f fn(float) float, a float, b float) !float {
+fn quad(f fn(float) float, a, b float) !float {
 	if a != a || b != b { fail "quad: a limit is nan" }
 	inf := 1.0 / 0.0
 	if a == b { return 0.0 }
@@ -33,7 +33,7 @@ fn quad(f fn(float) float, a float, b float) !float {
 	return __sv_quad(f, a, b)?
 }
 
-fn __sv_quad(f fn(float) float, a float, b float) !float {
+fn __sv_quad(f fn(float) float, a, b float) !float {
 	rule := __sv_gk()
 	parts := [__sv_part(f, a, b, rule)?]
 	while true {
@@ -59,7 +59,7 @@ fn __sv_quad(f fn(float) float, a float, b float) !float {
 	return 0.0
 }
 
-fn __sv_part(f fn(float) float, a float, b float, rule [][]float) !__SvPart {
+fn __sv_part(f fn(float) float, a, b float, rule [][]float) !__SvPart {
 	mid := a + (b - a) / 2.0
 	half := (b - a) / 2.0
 	x := rule[0]
@@ -108,7 +108,7 @@ fn __sv_part(f fn(float) float, a float, b float, rule [][]float) !__SvPart {
 // tol is the error allowed in each step, relative for numbers above 1 and absolute below:
 // 1e-6 is a good start, and 1e-12 about the smallest that makes sense. The method is the pair
 // of Dormand and Prince of orders 5 and 4, which chooses its steps by itself.
-fn solve_ivp(f fn(float, []float) []float, ts []float, y0 []float, tol float) ![][]float {
+fn solve_ivp(f fn(float, []float) []float, ts, y0 []float, tol float) ![][]float {
 	if len(ts) == 0 { return [] }
 	__sv_times_ok(ts, tol, "solve_ivp")?
 	up := ts[len(ts) - 1] >= ts[0]
@@ -190,7 +190,7 @@ fn __sv_go(y []float, s float, w []float, ks [][]float) []float {
 }
 
 // A first step from the size of y, of its rate and of the change of that rate (Hairer).
-fn __sv_first_step(f fn(float, []float) []float, t float, y []float, k []float, dir float, tol float) !float {
+fn __sv_first_step(f fn(float, []float) []float, t float, y, k []float, dir, tol float) !float {
 	n := len(y)
 	d0 := 0.0
 	d1 := 0.0

@@ -6,7 +6,7 @@ import "../tree"
 // Checks a function literal. Its body becomes a function of its own; what it reads from the
 // functions around it is captured by value into an environment object that is created where
 // the literal stands. A literal that captures nothing is a plain function.
-fn lambda(c Ck, names []str, types []?syntax.Type, full bool, ret_t syntax.Type, fallible bool, expr_body bool, body []US, pos int, expect int) tree.TE {
+fn lambda(c Ck, names []str, types []?syntax.Type, full bool, ret_t syntax.Type, fallible, expr_body bool, body []US, pos, expect int) tree.TE {
 	tt := c.tt
 	// Where a ?fn(...) is expected, the literal is that function.
 	if expect >= 0 && tree.tt_is_opt(tt, expect) { expect = tt.a[expect] }
@@ -100,6 +100,7 @@ fn lambda(c Ck, names []str, types []?syntax.Type, full bool, ret_t syntax.Type,
 	if c.infer_ret { fret = tree.TY_VOID }
 	if fret != tree.TY_VOID && fret != tree.TY_ERR && !diverges(c, b) { error(c, pos, "E030", "this function literal must return ${show(c, fret)} on every path", "end it with `return value`") }
 	if has(c.structs, "Db") && fret == tree.tt_named(tt, "Response") { left_open(c, b) }
+	cut_lists(c, b)
 	inner := save(c)
 	k := len(c.outer) - 1
 	cur := c.outer[k]
@@ -133,7 +134,6 @@ fn lambda(c Ck, names []str, types []?syntax.Type, full bool, ret_t syntax.Type,
 // A call: function literals and the variants of generic enums take their type from the
 // parameter, so they are checked after the other arguments.
 fn call_u(c Ck, name str, us []U, pos int, fok bool, expect int) tree.TE {
-	// The length for `parallel for`, also where the program has a function or a variable called `len`.
 	if name == "#len" { return te_at(tree.TeLen(ck_expr(c, us[0])), tree.TY_INT, pos) }
 	if starts_with(name, "#par_") { return turn_call(c, "__${name[1..]}", us, pos) }
 	if e := ui_html(c, name, us, pos) { return e }
@@ -187,8 +187,9 @@ fn call_u(c Ck, name str, us []U, pos int, fok bool, expect int) tree.TE {
 				return open_lost(c, args, pos)
 			}
 		}
-		// `s.pop()` of a type with a pop of its own, which this file sees by the type alone.
-		if name == "pop" && via_method {
+		// `s.pop()` of a type with a pop of its own, which this file sees by the type alone; and names that came to
+		// the library later than to programs.
+		if via_method && len(args) > 0 && contains(["pop", "size_of", "struct_at", "struct_put"], name) {
 			home := method_home(c, written, args[0].ty)
 			if home != "" { name = home }
 		}
@@ -258,7 +259,7 @@ fn generic_call(c Ck, gname str, us []U, args []tree.TE, deferred []bool, pos in
 	gp := c.g_ptys[gname]
 	gr := c.g_ret[gname]
 	name := plain(gname)
-	if g.fallible && !fok { error(c, pos, "E020", "the error of '${name}' is not handled", "add `?` to pass it up, `or default` for a fallback value, or `catch e { ... }`: `${name}(...)?`") }
+	if g.fallible && !fok { error(c, pos, "E020", "the error of '${name}' is not handled", unhandled(c, name)) }
 	if len(us) != len(gp) {
 		ps := []
 		for k, p in g.params { append(ps, "${p} ${show(c, gp[k])}") }
@@ -304,6 +305,13 @@ fn generic_call(c Ck, gname str, us []U, args []tree.TE, deferred []bool, pos in
 	if len(missing) > 0 {
 		if any_err(c, args) { return ck_bad(pos) }
 		if gname == "attempt" { return attempt_plain(c, args, pos) }
+		if at := gives_nothing(c, missing, gp, gr, args) {
+			args[at] = with_a_value(c, args[at], pos)
+			us[at] = U{k: UDone(args[at]), pos: us[at].pos}
+			deferred[at] = false
+			whole := generic_call(c, gname, us, args, deferred, pos, fok, -1, targs)
+			return te_at(whole.k, tree.TY_VOID, pos)
+		}
 		for k, a in args {
 			if a.ty == tree.TY_VOID {
 				mismatch(c, a, gp[k], "argument '${g.params[k]}' of ${name}")
@@ -314,6 +322,17 @@ fn generic_call(c Ck, gname str, us []U, args []tree.TE, deferred []bool, pos in
 		error(c, pos, "E018", "cannot infer ${join(missing, ", ")} for '${name}'", "write the types: `${name}[${join(tps, ", ")}](...)`, or declare the result with its type: `var x ${show(c, r)} = ${name}(...)`")
 		return ck_bad(pos)
 	}
+	// The digits of `dec(0.1234567890123456789)` as they are written.
+	if gname == "dec" && is_number(c, gr) && args[0].ty == tree.TY_FLOAT { args[0] = to_number(c, args[0], gr) }
+	if gname == "dec" && args[0].ty == gr { return args[0] }
+	if gname == "db_select_as" && !trusted(c) {
+		t := b[tps[0]]
+		text_for_amount(c, args[1], t)
+		if tree.tt_is_named(c.tt, t) && has(c.structs, c.tt.name[t]) && any(c.s_fields[c.structs[c.tt.name[t]]], f => amount_in(c, t, f)) { return generic_call(c, "__db_select_amounts", us, args, map(args, a => false), pos, true, expect, targs) }
+	}
+	form := number_form(c, gname, b, tps)
+	if form == "__sum_${show(c, b[tps[0]])}" { return te_call(form, args, b[tps[0]], pos) }
+	if form != "" { return generic_call(c, form, us, args, map(args, a => false), pos, fok, expect, []) }
 	if gname == "sort_by" {
 		if any_err(c, args) { return ck_bad(pos) }
 		if !key_type(b[tps[1]]) { return sort_lists(c, args, b[tps[1]], pos) }
@@ -349,6 +368,7 @@ fn start_from(c Ck, before int, gp []int, args []tree.TE, deferred []bool, tps [
 			TeInt(v) {
 				for d in c.diags[before..] {
 					if d.msg == "return value: expected int, got float" { d.fix = "start from `${v}.0` instead of `${v}`" }
+					if d.msg == "return value: expected int, got Decimal" { d.fix = "start from `dec(${v})` instead of `${v}`" }
 				}
 				return
 			}
@@ -366,7 +386,7 @@ fn wrapped(f str, n int) str {
 }
 
 // A generic function used as a value where a function type is expected.
-fn generic_ref(c Ck, gname str, pos int, expect int) tree.TE {
+fn generic_ref(c Ck, gname str, pos, expect int) tree.TE {
 	g := c.gfuncs[gname]
 	gp := c.g_ptys[gname]
 	gr := c.g_ret[gname]
@@ -407,6 +427,7 @@ fn instance(c Ck, gname str, tenv map[str]int, ptys []int, ret int, known []str,
 		}
 	}
 	if any_known { name = "${name}(${join(ks, ", ")})" }
+	if n := c.notes { append(n.instances, Wanted{name: gname, targs: map(g.tparams, t => tenv[t]), ptys: ptys, ret: ret, known: known}) }
 	if has(c.sigs, name) { return name }
 	if c.depth >= 50 {
 		error(c, pos, "E018", "too many nested instances of '${plain(gname)}'", "a generic function must not call itself with larger and larger types")
@@ -432,7 +453,7 @@ fn instance(c Ck, gname str, tenv map[str]int, ptys []int, ret int, known []str,
 
 // A variant with values of a generic enum: its type arguments come from the values and the
 // expected type.
-fn generic_variant(c Ck, vname str, us []U, args []tree.TE, deferred []bool, pos int, expect int) tree.TE {
+fn generic_variant(c Ck, vname str, us []U, args []tree.TE, deferred []bool, pos, expect int) tree.TE {
 	v := c.variants[vname]
 	en := v.en
 	tys := v.tys
@@ -488,7 +509,7 @@ fn generic_variant(c Ck, vname str, us []U, args []tree.TE, deferred []bool, pos
 
 // A literal of a generic struct: the type arguments come from the field values and the
 // expected type.
-fn generic_struct_lit(c Ck, name str, names []str, uvals []U, pos int, expect int) tree.TE {
+fn generic_struct_lit(c Ck, name str, names []str, uvals []U, pos, expect int) tree.TE {
 	def := c.gstructs[name]
 	pats := c.gs_ftys[name]
 	tps := def.tparams

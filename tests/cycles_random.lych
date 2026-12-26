@@ -93,7 +93,7 @@ struct Wall {
 	c6 int
 }
 
-fn junk(kind int, n int) Junk {
+fn junk(kind, n int) Junk {
 	if kind == 0 { return J4(n) }
 	if kind == 1 { return J5(n, n) }
 	if kind == 2 { return J6(n, n, n) }
@@ -250,21 +250,21 @@ fn set_next(a Node, b ?Node) { a.next = b }
 
 fn set_prev(a Node, b ?Node) { a.prev = b }
 
-fn set_kids(a Node, b Node) { a.kids = b.kids }
+fn set_kids(a, b Node) { a.kids = b.kids }
 
 fn add(xs []Node, b Node) { append(xs, b) }
 
 fn put(m map[int]Node, k int, b Node) { m[k] = b }
 
-fn set_one(a Node, b Node) { a.alt = One(b) }
+fn set_one(a, b Node) { a.alt = One(b) }
 
-fn set_two(a Node, b Node, c Node) { a.alt = Two(b, c.kids) }
+fn set_two(a, b, c Node) { a.alt = Two(b, c.kids) }
 
-fn set_act(a Node, b Node) { a.act = reader(b) }
+fn set_act(a, b Node) { a.act = reader(b) }
 
-fn set_pair(a Node, b Node, c ?Node) { a.pair = Pair[Node]{a: b, b: c} }
+fn set_pair(a, b Node, c ?Node) { a.pair = Pair[Node]{a: b, b: c} }
 
-fn add_deep(a Node, b Node) { append(a.deep, b.kids) }
+fn add_deep(a, b Node) { append(a.deep, b.kids) }
 
 // A pair that only the two of it know, made in the middle of something else.
 fn litter(k int) int {
@@ -277,7 +277,7 @@ fn litter(k int) int {
 	return k
 }
 
-fn swap_refs(xs []int, i int, j int) {
+fn swap_refs(xs []int, i, j int) {
 	t := xs[i]
 	xs[i] = xs[j]
 	xs[j] = t
@@ -285,7 +285,7 @@ fn swap_refs(xs []int, i int, j int) {
 
 // The only reference that the program has to an object goes into the graph, and out of it again at
 // another place. For a search that saw half of that the object has no reference from outside.
-fn shuffle(w World, i int, j int) {
+fn shuffle(w World, i, j int) {
 	if w.ids[i] == 0 || w.ids[j] == 0 || i == j { return }
 	a := node(w, i)
 	b := node(w, j)
@@ -604,7 +604,7 @@ fn objects_made(w World) int {
 }
 
 // Runs a world. Everything that it made is gone at the end.
-fn run_world(seed int, steps int, wide int) int {
+fn run_world(seed, steps, wide int) int {
 	base := live_objects()
 	w := World{seed: seed, all: [], held: [], ids: [], junk: make([]Junk, 60, J2), big: []}
 	entity(w, AsList, [], 0)

@@ -10,6 +10,8 @@ import "../proof"
 struct Prog {
 	cx lower.Cx
 	linux bool
+	// for macOS, which is linux too but for the system calls (std/os_macos.lych)
+	mac bool
 	// per function of the program: its form, or none for one that is not lowered (not
 	// reached, or extern) or whose machine code the compiler supplies
 	funcs []?ir.Func
@@ -32,6 +34,8 @@ struct Prog {
 	// Functions that helpers of a `parallel for` run (twins.lych), and the one among them that frees an object.
 	twins []int
 	free_twin int
+	// the names of the comparisons of loops that found nothing wrong (opt.Check)
+	passed []str
 }
 
 const COPY = 0
@@ -80,6 +84,7 @@ fn optimize(cx lower.Cx, lowered []?ir.Func, linux bool) Prog {
 	if o.check.on && !o.check.says && !contains(off, "threads") && cpus() > 1 { o.check.judges = proof.judges(min(cpus() - 1, 4)) }
 	plain_judge(p)
 	opt.run_noted(p.funcs, o, p.copies)
+	p.passed = o.check.passed
 	count_twins(p)
 	keep(p, roots, o)
 	// Without globals there is no block of them to set up.
@@ -89,7 +94,15 @@ fn optimize(cx lower.Cx, lowered []?ir.Func, linux bool) Prog {
 
 // What the pass that takes objects apart knows of the program.
 fn shapes(cx lower.Cx, copies bool) opt.Shapes {
-	return opt.Shapes{news: cx.alloc[..], types: lower.type_table(cx), first: lower.FIRST_TID, bits: [], copies: copies}
+	tables := make(map[int][]int)
+	for id, kind in cx.statics.kinds {
+		if kind != lower.LS_LIST { continue }
+		t := cx.statics.tables[cx.statics.nums[id]]
+		words := [int(t.refs)]
+		append(words, t.words...)
+		tables[id] = words
+	}
+	return opt.Shapes{news: cx.alloc[..], types: lower.type_table(cx), first: lower.FIRST_TID, bits: [], copies: copies, tables: tables}
 }
 
 // The compiler is compiled by the compiler that it holds. The package that compares each loop with its form

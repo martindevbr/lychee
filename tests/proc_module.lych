@@ -111,7 +111,7 @@ fn child(a []str) ! {
 		write_file(a[1], "${early} ${proc_wait(p, 0)} ${time_ms() - t < 10000}\n")?
 	}
 	if what == "not reading" { told(a[1]) }
-	if what == "handles" { println(len(list_dir("/proc/self/fd")?)) }
+	if what == "handles" { println(len(list_dir("/dev/fd")?)) }
 }
 
 struct Message { name str  back chan str }
@@ -142,7 +142,7 @@ fn gone(p Place) ! {
 	delete_dir(p.dir)?
 }
 
-fn ends(id int, born int, ms int) bool {
+fn ends(id, born, ms int) bool {
 	end := time_ms() + ms
 	while proc_born(id) == born {
 		if time_ms() > end { return false }
@@ -175,6 +175,12 @@ test "directory, variables, file and arguments" {
 	assert replace(read_file(out)?, "\r", "") == "${full_path(at.dir)?}|none|true|5\nto errors\n"
 	r = run(me(["say"]), RunOptions{dir: at.dir})?
 	assert starts_with(r.out, "${full_path(at.dir)?}|") && trim(r.err) == "to errors"
+	r = run(me(["say"]), RunOptions{env: {"LYCHEE_PROC_TEST": "b"}, without: ["PATH"]})?
+	assert ends_with(trim(r.out), "|b|false|0")
+	p = proc_start(me(["say"]), RunOptions{output: out, without: ["PATH", "LYCHEE_NOT_THERE"]})?
+	assert proc_wait(p, LONG) == 0 && contains(read_file(out)?, "|none|false|0")
+	r = run(me(["say"]), RunOptions{without: ["A=B"]}) catch e { RunResult{out: e} }
+	assert r.out == "run: bad environment variable A=B"
 	r = run("echo hello", RunOptions{output: out, shared: true})?
 	assert trim(read_file(out)?) == "hello" && r.out == ""
 	// Much input for a program that reads none of it.
@@ -307,6 +313,33 @@ fn parent_of(child Proc, q int) !int {
 	return parse_int(trim(r.out))
 }
 
+fn waits(p Proc, code chan int) { send(code, proc_wait(p, LONG) or 1000) }
+
+fn stops(p Proc, ms int) { proc_stop(p, ms) }
+
+test "waited for, asked and ended in several threads" {
+	for round in 0..20 {
+		p := proc_start(me(["sleep", str(LONG)]), RunOptions{})?
+		codes := make(chan int)
+		for i in 0..6 { spawn(waits, p, codes) }
+		assert proc_use(p).memory >= 0 && proc_wait(p, 0) == none
+		ending := [spawn(stops, p, 0), spawn(stops, p, 0)]
+		for i in 0..6 { assert recv(codes)? == -9 }
+		for t in ending { wait(t) }
+		copy := json_decode[Proc](json_encode(p))?
+		assert proc_wait(p, 0) == -9 && proc_wait(copy, 0) == -9
+		proc_stop(copy, 0)
+	}
+	// Long after the end a copy finds that it has ended, and never another program.
+	old := proc_start(me(["exit", "7"]), RunOptions{})?
+	copy := Proc{id: old.id, born: old.born, state: old.state[..]}
+	assert proc_wait(old, LONG) == 7
+	other := proc_start(me(["sleep", str(LONG)]), RunOptions{})?
+	proc_stop(copy, 0)
+	assert proc_wait(copy, 0) == 7 && proc_wait(other, 100) == none
+	proc_stop(other, 0)
+}
+
 test "an id that was given out again" {
 	p := proc_start(me(["sleep", str(LONG)]), RunOptions{})?
 	assert proc_born(p.id) == p.born && proc_born(p.id) == p.born
@@ -364,7 +397,7 @@ test "a limit of memory" {
 
 // Handles or descriptors that this program has open.
 fn open_ones() !int {
-	if !on_windows() { return len(list_dir("/proc/self/fd")?) }
+	if !on_windows() { return len(list_dir("/dev/fd")?) }
 	return parse_int(trim(run(["powershell", "-NoProfile", "-Command", "(Get-Process -Id ${proc_id()}).HandleCount"])?.out))
 }
 
@@ -392,8 +425,8 @@ test "hundreds at once, and nothing left of them" {
 	after := open_ones()?
 	if on_windows() { assert after < before + 20 } else { assert after == before }
 	if !on_windows() {
-		// No process waits to be asked how it ended.
-		for d in list_dir("/proc")? {
+		// No process waits to be asked how it ended, as Linux shows it.
+		for d in (list_dir("/proc") or []) {
 			if !is_digits(d) { continue }
 			s := read_file("/proc/${d}/stat") or ""
 			assert !contains(s, ") Z ${proc_id()} ")
@@ -446,8 +479,10 @@ test "no handle of another one, and no end with the thread that started it" {
 	if !on_windows() && !checked() {
 		lock := lock_file("${at.dir}/lock", 0)?
 		assert proc_wait(proc_start(me(["handles"]), RunOptions{output: "${at.dir}/n"})?, LONG) == 0
-		// The three standard ones, and that of the listing.
-		assert trim(read_file("${at.dir}/n")?) == "4"
+		// The three standard ones, and that of the listing, which macOS reads through a copy.
+		most := "4"
+		if os_name() == "macos" { most = "5" }
+		assert trim(read_file("${at.dir}/n")?) == most
 		unlock_file(lock)
 	}
 	gone(at)?
@@ -534,6 +569,12 @@ fn read_pages(p Pages) {
 	send(p.bad, bad)
 }
 
+fn with(words []str, last str) []str {
+	all := words[..]
+	append(all, last)
+	return all
+}
+
 test "a file that is replaced is never half there" {
 	at := place("replace")?
 	file := "${at.dir}/page"
@@ -553,12 +594,15 @@ test "a file that is replaced is never half there" {
 	if !on_windows() {
 		// The permissions stay, and so does a link.
 		chmod(file, 384)?
-		mode := run(["stat", "-c", "%a %F", file])?.out
+		// The permissions and the kind of a file, in the words of the system.
+		how := ["stat", "-c", "%a %F"]
+		if os_name() == "macos" { how = ["stat", "-f", "%Lp %HT"] }
+		mode := run(with(how, file))?.out
 		run(["ln", "-s", "page", "${at.dir}/link"])?
 		replace_file("${at.dir}/link", "new")?
 		assert read_file(file)? == "new"
-		assert run(["stat", "-c", "%a %F", file])?.out == mode
-		assert trim(run(["stat", "-c", "%F", "${at.dir}/link"])?.out) == "symbolic link"
+		assert run(with(how, file))?.out == mode
+		assert ends_with(lower(trim(run(with(how, "${at.dir}/link"))?.out)), "symbolic link")
 	}
 	msg := ""
 	replace_file("no such dir/x", "x") catch e { msg = e }
@@ -568,8 +612,10 @@ test "a file that is replaced is never half there" {
 
 test "files that say that they are empty" {
 	if on_windows() { return }
-	assert contains(read_file("/proc/meminfo")?, "MemTotal:")
-	assert len(read_file("/proc/self/environ")?) > 0
+	if os_name() == "linux" {
+		assert contains(read_file("/proc/meminfo")?, "MemTotal:")
+		assert len(read_file("/proc/self/environ")?) > 0
+	}
 	assert read_file("/dev/null")? == ""
 	write_file("target/empty ${proc_id()}", "")?
 	assert read_file("target/empty ${proc_id()}")? == ""

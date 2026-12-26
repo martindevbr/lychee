@@ -10,7 +10,7 @@ fn deep(n int) int {
 	return deep(n - 1) + 1
 }
 
-// How deep a thread can go: on a chip it has 8 KB of stack.
+// How deep a thread can go: on a chip it has 12 KB of stack.
 fn far() int {
 	if os_name() == "chip" { return 100 }
 	return 5000
@@ -113,7 +113,7 @@ struct Tree { n int  name str  kids []Tree  m map[str]int }
 
 struct Task { n int  kind int  out chan Tree }
 
-fn tree(n int, d int) Tree {
+fn tree(n, d int) Tree {
 	v := Tree{n: n, name: "v${n}", kids: [], m: {"k${n}": n}}
 	if d > 0 { for i in 0..3 { append(v.kids, tree(n + i, d - 1)) } }
 	return v

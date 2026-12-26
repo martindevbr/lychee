@@ -40,7 +40,7 @@ fn ls_pos(t syntax.Tok) int {
 	return tree.pos(t.line, t.col)
 }
 
-fn _token(a Check, file int, pos int) int {
+fn _token(a Check, file, pos int) int {
 	return syntax.fx_index(ls_toks(a, file), tree.pos_line(pos), tree.pos_col(pos))
 }
 
@@ -63,7 +63,7 @@ fn _closes(t syntax.Tok) bool {
 
 // The token under a position, or -1. A name wins over other tokens, and a cursor right after
 // a name counts as on it.
-fn _token_under(toks []syntax.Tok, line int, col int) int {
+fn _token_under(toks []syntax.Tok, line, col int) int {
 	best := -1
 	rank := 0
 	for i in syntax.from(toks, line, 0)..len(toks) {
@@ -86,7 +86,7 @@ fn _token_under(toks []syntax.Tok, line int, col int) int {
 }
 
 // Where the name `name` first stands at or after a position, or -1.
-fn name_after(a Check, file int, pos int, name str) int {
+fn name_after(a Check, file, pos int, name str) int {
 	toks := ls_toks(a, file)
 	k := syntax.name_after(toks, tree.pos_line(pos), tree.pos_col(pos), name)
 	if k < 0 { return -1 }
@@ -100,7 +100,7 @@ fn decl_pos(a Check, d check.Decl) int {
 	return p
 }
 
-fn local(a Check, func int, slot int) ?check.Decl {
+fn local(a Check, func, slot int) ?check.Decl {
 	for d in a.rec.decls {
 		if d.func == func && d.slot == slot { return d }
 	}
@@ -147,7 +147,7 @@ fn ls_called(a Check, file int, name str) int {
 
 // The file of the import alias written at token i, or -1 when it is none, or when a local has
 // that name there.
-fn alias_at(a Check, file int, i int) int {
+fn alias_at(a Check, file, i int) int {
 	toks := ls_toks(a, file)
 	x := _name_at(toks, i)
 	if x == "" || _sym_at(toks, i - 1, ".") || !_sym_at(toks, i + 1, ".") { return -1 }
@@ -169,7 +169,7 @@ fn sym_of(a Check, n str) ?Sym {
 // ---- locals in scope ----
 
 // Locals and parameters that can be named at a position, the innermost last.
-fn visible(a Check, file int, at int) []check.Decl {
+fn visible(a Check, file, at int) []check.Decl {
 	func := -1
 	best := -1
 	for i, f in a.prog.funcs {
@@ -245,7 +245,7 @@ fn _scope_end(a Check, d check.Decl, name int) int {
 }
 
 // The type of a local named at a position, or -1.
-fn local_type(a Check, file int, at int, name str) int {
+fn local_type(a Check, file, at int, name str) int {
 	ty := -1
 	for d in visible(a, file, at) {
 		if d.name == name { ty = d.ty }
@@ -256,7 +256,7 @@ fn local_type(a Check, file int, at int, name str) int {
 // ---- what the tokens say ----
 
 // The tokens that name the fields or variants inside the braces of the definition at `def`.
-fn ls_members(a Check, file int, def int) []syntax.Tok {
+fn ls_members(a Check, file, def int) []syntax.Tok {
 	toks := ls_toks(a, file)
 	out := []
 	start := _token(a, file, def)
@@ -282,7 +282,7 @@ fn ls_members(a Check, file int, def int) []syntax.Tok {
 }
 
 // For a name followed by `:` inside `Name{ }`: the struct, or "".
-fn _literal_struct(a Check, file int, i int) str {
+fn _literal_struct(a Check, file, i int) str {
 	toks := ls_toks(a, file)
 	if !_sym_at(toks, i + 1, ":") { return "" }
 	depth := 0
@@ -309,7 +309,7 @@ fn _literal_struct(a Check, file int, i int) str {
 }
 
 // The keys written in the struct literal whose name is at `pos`.
-fn literal_keys(a Check, file int, pos int) []syntax.Tok {
+fn literal_keys(a Check, file, pos int) []syntax.Tok {
 	toks := ls_toks(a, file)
 	out := []
 	k := _token(a, file, pos)
@@ -330,7 +330,7 @@ fn literal_keys(a Check, file int, pos int) []syntax.Tok {
 }
 
 // A definition written at token i: a function, struct, enum, field, variant or constant.
-fn def_at(a Check, file int, i int) ?Sym {
+fn def_at(a Check, file, i int) ?Sym {
 	toks := ls_toks(a, file)
 	at := ls_pos(toks[i])
 	name := _name_at(toks, i)
@@ -358,7 +358,7 @@ fn def_at(a Check, file int, i int) ?Sym {
 
 // True when a match arm starts at a position. Arms inside function literals and `catch`
 // blocks are not looked for.
-fn _is_arm(a Check, file int, pos int) bool {
+fn _is_arm(a Check, file, pos int) bool {
 	ids := a.prog.parses[file].ids
 	return any(a.prog.funcs, f => f.file == file && _arm_in(ids, f.body, pos))
 }
@@ -381,6 +381,7 @@ fn _arm_in_stmt(ids syntax.Ids, s syntax.Stmt, pos int) bool {
 		StForRange(_, _, _, b) { return _arm_in(ids, b, pos) }
 		StForEach(_, _, _, b) { return _arm_in(ids, b, pos) }
 		StParallel(x) { return _arm_in_stmt(ids, x, pos) }
+		StDefer(b, _, _) { return _arm_in(ids, b, pos) }
 		StMatch(_, arms, _) {
 			for x in arms {
 				if !x.is_else && tree.pos(ids.lines[x.id], ids.cols[x.id]) == pos { return true }
@@ -414,7 +415,7 @@ fn _noted(a Check, n check.Note) ?Sym {
 }
 
 // What the name at token i refers to.
-fn sym_at(a Check, file int, i int) ?Sym {
+fn sym_at(a Check, file, i int) ?Sym {
 	toks := ls_toks(a, file)
 	at := ls_pos(toks[i])
 	name := _name_at(toks, i)
@@ -471,7 +472,7 @@ fn sym_at(a Check, file int, i int) ?Sym {
 }
 
 // The symbol under a cursor and the place of its name.
-fn resolve(a Check, file int, line int, col int) ?Found {
+fn resolve(a Check, file, line, col int) ?Found {
 	l := ls_line(file_text(a, file), line)
 	quote := find(l, "\"")
 	if starts_with(trim(l), "import") && quote >= 0 && find_from(l, "\"", quote + 1) >= 0 {

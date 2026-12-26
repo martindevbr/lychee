@@ -11,15 +11,15 @@ struct __Line {
 	hz int
 }
 
-fn __wire_pins(sda int, scl int, hz int) !__Wire {
+fn __wire_pins(sda, scl, hz int) !__Wire {
 	fail "I2C: Linux has the bus by name and not by pins: i2c_open_dev(\"/dev/i2c-1\")"
 }
 
-fn __line_pins(sck int, mosi int, miso int, cs int, hz int) !__Line {
+fn __line_pins(sck, mosi, miso, cs, hz int) !__Line {
 	fail "SPI: Linux has the bus by name and not by pins: spi_open_dev(\"/dev/spidev0.0\", ${hz})"
 }
 
-fn __bus_open(kind str, path str) !int {
+fn __bus_open(kind, path str) !int {
 	name := "${path}\0"
 	fd := __os_syscall(2, __ld(__addr(name) + 16), 2, 0, 0, 0, 0)
 	if fd == -13 { fail "${kind}: no right to use ${path}; its group is often i2c, spi or gpio" }
@@ -35,7 +35,7 @@ fn __bus_place(b []byte) int { return __ld(__addr(b) + 16) }
 
 // The messages for I2C_RDWR: 16 bytes each, with the address, 1 for reading, the length and
 // where the bytes are.
-fn __wire_messages(addr int, data []byte, room []byte) []byte {
+fn __wire_messages(addr int, data, room []byte) []byte {
 	m := []
 	if len(data) > 0 || len(room) == 0 { m = make([]byte, 16) }
 	if len(m) > 0 {
@@ -53,7 +53,7 @@ fn __wire_messages(addr int, data []byte, room []byte) []byte {
 	return m
 }
 
-fn __wire_ask(b __Wire, addr int, data []byte, out []byte, n int) !bool {
+fn __wire_ask(b __Wire, addr int, data, out []byte, n int) !bool {
 	if len(data) > 8192 || n > 8192 { fail "I2C: Linux takes at most 8192 bytes at once" }
 	for _ in 0..n { append(out, 0) }
 	m := __wire_messages(addr, data, out)
@@ -76,7 +76,7 @@ fn __line_dev(path str, hz int) !__Line {
 
 // One transfer for SPI_IOC_MESSAGE: the two places, the length, the speed and the
 // bits of a word. `out` is empty when nobody wants what comes in.
-fn __line_transfer(data []byte, at int, out []byte, n int, hz int) []byte {
+fn __line_transfer(data []byte, at int, out []byte, n, hz int) []byte {
 	// 32 bytes, and room as in __wire_ask
 	t := make([]byte, 64)
 	mem_put64(t, 0, __bus_place(data) + at)
@@ -87,7 +87,7 @@ fn __line_transfer(data []byte, at int, out []byte, n int, hz int) []byte {
 	return t
 }
 
-fn __line_move(s __Line, data []byte, out []byte, both bool) ! {
+fn __line_move(s __Line, data, out []byte, both bool) ! {
 	if both { for _ in 0..len(data) { append(out, 0) } }
 	at := 0
 	while at < len(data) {

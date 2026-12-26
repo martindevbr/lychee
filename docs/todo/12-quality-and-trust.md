@@ -8,7 +8,7 @@
 
 **What is missing:** larger applications. The examples are small, and only the compiler itself is a large program. Whole random programs that mix features run in every way since 0.27 (`tests/tools/fuzz_programs.py`); they do not yet have `select`, `recv` with a time limit, `import ... as`, NaN and infinity. For everything that keeps data: errors of the system injected at each call, with the program going on afterwards.
 
-## 12.3 Windows thread pointer risk (P3, S)
+## 12.3 Windows thread pointer risk (P2, S)
 
 **In short:** thread-local globals on Windows use a reserved slot in the thread's system block (`gs:[0x28]`), which the Windows loader borrows while it maps a DLL. A test that loads DLLs from many threads would show whether it is safe. The fallback, `TlsAlloc`, costs about 4% on `trees`.
 

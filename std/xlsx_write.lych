@@ -49,7 +49,7 @@ fn xlsx_text(sheets []Sheet) !str {
 	return zip_files(files) catch e { fail "xlsx: ${e}" }
 }
 
-fn __xlsx_link(id int, kind str, target str) str {
+fn __xlsx_link(id int, kind, target str) str {
 	return "<Relationship Id=\"rId${id}\" Type=\"${__XLSX_KINDS}/${kind}\" Target=\"${target}\"/>"
 }
 
@@ -97,7 +97,7 @@ fn __xlsx_page(sheet Sheet, looks XlsxLooks) !str {
 }
 
 // The rest of a cell, after its place.
-fn __xlsx_cell(out []byte, looks XlsxLooks, cell str, format str, head bool) ! {
+fn __xlsx_cell(out []byte, looks XlsxLooks, cell, format str, head bool) ! {
 	if !head && format != "text" {
 		if cell == "true" || cell == "false" {
 			n := "0"

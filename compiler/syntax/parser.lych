@@ -6,7 +6,7 @@
 // in column 1.
 
 // Lexes and parses one file.
-fn parse(src str, file str) Parsed {
+fn parse(src, file str) Parsed {
 	lx := px_lex(src, file)
 	if len(lx.diags) > 0 {
 		slips(src, lx.diags)
@@ -19,7 +19,7 @@ fn parse(src str, file str) Parsed {
 
 // The same for a file that is only compiled: without its comments, and without how the items of
 // calls and lists are laid out, which is what printing a tree needs.
-fn parse_plain(src str, file str) Parsed {
+fn parse_plain(src, file str) Parsed {
 	lx := lexer_new(src, 1, 1)
 	lx.internal = file == "<json>"
 	lx.plain = true
@@ -35,7 +35,7 @@ fn parse_plain(src str, file str) Parsed {
 }
 
 // Lexes and parses a file of the library without the bodies of its functions.
-fn parse_outline(src str, file str) Parsed {
+fn parse_outline(src, file str) Parsed {
 	lx := lex_outline(src, file)
 	if len(lx.diags) > 0 { return Parsed{file: file, unit: Unit{items: [], tail: []}, ids: Ids{lines: [], cols: []}, diags: lx.diags} }
 	r := parse_as(lx.toks, file, false, true, lx.shallow)
@@ -72,7 +72,7 @@ fn deep(t Tok, file str) Diag {
 	return Diag{file: file, line: t.line, col: t.col, code: "E001", msg: "nested more than ${DEPTH} levels deep", fix: "move the inner part into a function or a variable"}
 }
 
-fn long(t Tok, file str, what str) Diag {
+fn long(t Tok, file, what str) Diag {
 	return Diag{file: file, line: t.line, col: t.col, code: "E001", msg: "more than ${CHAIN} ${what}", fix: "split it with variables, a list or a function"}
 }
 
@@ -128,7 +128,7 @@ fn parse_tokens(toks []Tok, file str, recover bool) Parsed {
 	return parse_as(toks, file, recover, false, false)
 }
 
-fn parse_as(toks []Tok, file str, recover bool, plain bool, shallow bool) Parsed {
+fn parse_as(toks []Tok, file str, recover, plain, shallow bool) Parsed {
 	if !shallow {
 		if d := too_deep(toks, file, 0) { return Parsed{file: file, unit: Unit{items: [], tail: []}, ids: Ids{lines: [], cols: []}, diags: [d]} }
 	}
@@ -145,9 +145,12 @@ fn parse_as(toks []Tok, file str, recover bool, plain bool, shallow bool) Parsed
 	while true {
 		skip_nl(p)
 		if kind(p) == TK_EOF { break }
-		lead := take_lead(p, len(unit.items) == 0)
+		if group_end(p) { continue }
+		lead := take_lead(p, len(unit.items) == 0 || p.group_new)
+		if group_start(p, lead) { continue }
 		start := tok(p)
-		k := item(p) catch e {
+		k := item_or_part(p) catch e {
+			p.group = none
 			append(diags, Diag{file: file, line: p.err_line, col: p.err_col, code: "E001", msg: p.err_msg, fix: p.err_fix})
 			if len(diags) >= 10 { break }
 			p.no_struct = false
@@ -161,6 +164,7 @@ fn parse_as(toks []Tok, file str, recover bool, plain bool, shallow bool) Parsed
 		trail := take_trail(p)
 		append(unit.items, Item{id: id(p, start), k: k, lead: lead, trail: trail})
 	}
+	if g := p.group { append(diags, Diag{file: file, line: tok(p).line, col: tok(p).col, code: "E001", msg: "`extern \"${g.dll}\" {` is not closed", fix: "write `}` after its last function"}) }
 	unit.tail = take_tail(p, len(unit.items) == 0)
 	settle_methods(p, unit)
 	if len(p.skipped) > 0 {
@@ -206,7 +210,7 @@ fn settle_methods(p Parser, unit Unit) {
 			ItImport(path, alias) {
 				if alias != "" { aliases[alias] = true } else { aliases[package_name(path)] = true }
 			}
-			ItStruct(name, tps, ms, tail) {
+			ItStruct(name, tps, ms, tail, _) {
 				for m in ms {
 					match m.types[0] {
 						TyFn(ps, r, fl) { fields[m.name] = true }
@@ -242,46 +246,12 @@ fn settle_methods(p Parser, unit Unit) {
 fn item(p Parser) !Ik {
 	if eat_kw(p, "fn") { return ItFn(func(p, false, "", "")?) }
 	if eat_kw(p, "extern") {
+		if eat_kw(p, "struct") { return struct_item(p, true) }
+		no_layout(p)?
 		dll := plain_string(p, "a DLL name, like extern \"kernel32.dll\" fn Sleep(ms int)")?
-		// Optional second string: the exported symbol, when the local name differs.
-		sym := ""
-		if kind(p) == TK_STR { sym = plain_string(p, "a symbol name")? }
-		if !eat_kw(p, "fn") { fail px_fail(p, "expected 'fn' after the DLL name", "extern \"kernel32.dll\" fn Sleep(ms int)") }
-		return ItFn(func(p, true, dll, sym)?)
+		return extern_fn(p, dll)
 	}
-	if eat_kw(p, "struct") {
-		name := ident(p)?
-		tparams := px_tparams(p)?
-		expect_sym(p, "{")?
-		fields := []
-		tail := []
-		while true {
-			skip_members(p)
-			if at_sym(p, '}') {
-				tail = take_tail(p, len(fields) == 0)
-				next(p)
-				break
-			}
-			lead := take_lead(p, len(fields) == 0)
-			first := len(fields)
-			while true {
-				at := tok(p)
-				f := field_name(p, field_ahead(p))?
-				if !shares(p, "field", at, "")? {
-					append(fields, Member{name: f, types: [], lead: [], trail: ""})
-					break
-				}
-				append(fields, Member{name: f, types: [], shared: true, lead: [], trail: ""})
-				next(p)
-			}
-			eat_at(p, ':')
-			t := type(p)?
-			for f in fields[first..] { f.types = [t] }
-			fields[first].lead = lead
-			fields[len(fields) - 1].trail = take_trail(p)
-		}
-		return ItStruct(name, tparams, fields, tail)
-	}
+	if eat_kw(p, "struct") { return struct_item(p, false) }
 	if eat_kw(p, "enum") {
 		name := ident(p)?
 		tparams := px_tparams(p)?
@@ -412,7 +382,7 @@ fn shares(p Parser, what str, t Tok, hint str) !bool {
 }
 
 // Parses a function after `fn`: `name(a int, b str) !int { ... }`.
-fn func(p Parser, is_extern bool, dll str, sym str) !Func {
+fn func(p Parser, is_extern bool, dll, sym str) !Func {
 	name := ident(p)?
 	tparams := px_tparams(p)?
 	expect_sym(p, "(")?
@@ -421,6 +391,9 @@ fn func(p Parser, is_extern bool, dll str, sym str) !Func {
 	while !at_sym(p, ')') {
 		item_start(p, lay)
 		// `a int` is the Lychee form; `a: int` is accepted too.
+		out := is_ident(p, "out") && peek_at(p, 1).kind == TK_IDENT && peek_at(p, 2).kind == TK_IDENT && peek_at(p, 1).text != "chan"
+		if out && !is_extern { fail px_fail(p, "only parameters of extern functions can be `out`", "give several values back in a struct: `return Size{w: w, h: h}`") }
+		if out { next(p) }
 		at := tok(p)
 		pn := ident(p)?
 		if shares(p, "parameter", at, "")? {
@@ -430,8 +403,11 @@ fn func(p Parser, is_extern bool, dll str, sym str) !Func {
 		}
 		eat_at(p, ':')
 		p.c_types = is_extern
+		p.c_names = out
 		t := type(p)?
-		append(params, Param{name: pn, ty: t})
+		p.c_names = false
+		if out { c_type(p, at, t, true)? }
+		append(params, Param{name: pn, ty: t, out: out})
 		k := len(params) - 2
 		while k >= 0 && params[k].shared {
 			params[k].ty = t
@@ -480,6 +456,7 @@ fn type(p Parser) !Type {
 		return TyFn(params, ret, fallible)
 	}
 	if eat_at(p, '[') {
+		if p.c_names && kind(p) == TK_INT { return c_array(p) }
 		expect_sym(p, "]")?
 		return TyList(type(p)?)
 	}
@@ -527,6 +504,31 @@ fn type(p Parser) !Type {
 		}
 		return TyGen(n, args)
 	}
-	if n == "f32" && p.c_types { return TyName(n) }
+	if p.c_names || (n == "f32" && p.c_types) { return TyName(n) }
 	return TyName(type_name(n))
+}
+
+// A part of a file that holds whole items: where it begins and ends, and the line it begins on.
+struct Piece {
+	start int
+	end int
+	line int
+}
+
+// Parses only these parts of a file of the library: all but its functions, which are known.
+fn parse_pieces(src, file str, pieces []Piece) Parsed {
+	toks := []
+	for x in pieces {
+		lx := lexer_new(src[x.start..x.end], x.line, 1)
+		lx.plain = true
+		lex_run(lx) catch e { return Parsed{file: file, unit: Unit{items: [], tail: []}, ids: Ids{lines: [], cols: []}, diags: [Diag{file: file, line: lx.err_line, col: lx.err_col, code: "E001", msg: lx.err_msg, fix: lx.err_fix}]} }
+		// Without the end of the part.
+		remove(lx.toks, len(lx.toks) - 1)
+		append(toks, lx.toks...)
+	}
+	append(toks, Tok{kind: TK_EOF, text: "", line: 1, col: 1})
+	r := parse_as(toks, file, false, true, true)
+	r.src = src
+	r.toks = [toks]
+	return r
 }

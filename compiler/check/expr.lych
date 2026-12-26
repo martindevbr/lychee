@@ -26,7 +26,7 @@ fn ck_expr(c Ck, u U) tree.TE {
 	return e
 }
 
-fn kind(c Ck, u U, fok bool, discard bool, expect int) tree.TE {
+fn kind(c Ck, u U, fok, discard bool, expect int) tree.TE {
 	pos := u.pos
 	tt := c.tt
 	match u.k {
@@ -181,7 +181,10 @@ fn kind(c Ck, u U, fok bool, discard bool, expect int) tree.TE {
 		UStruct(name, names, vals, targs) {
 			if len(targs) > 0 {
 				t := type_written(c, syntax.TyGen(name, targs), pos)
-				if tree.tt_is_named(tt, t) && (has(c.structs, tt.name[t]) || !has(c.enums, tt.name[t])) { return struct_lit(c, tt.name[t], names, vals, pos) }
+				if tree.tt_is_named(tt, t) && (has(c.structs, tt.name[t]) || !has(c.enums, tt.name[t])) {
+					if len(names) > 0 && names[0] == "..." { return struct_from(c, tt.name[t], names, vals, pos, expect) }
+					return struct_lit(c, tt.name[t], names, vals, pos)
+				}
 				if tree.tt_is_named(tt, t) {
 					error(c, pos, "E014", "'${tt.name[t]}' is an enum, not a struct", "write one of its variants")
 				}
@@ -189,6 +192,7 @@ fn kind(c Ck, u U, fok bool, discard bool, expect int) tree.TE {
 			}
 			name = type_name(c, name, pos, "struct")
 			if name == "" { return ck_bad(pos) }
+			if len(names) > 0 && names[0] == "..." { return struct_from(c, name, names, vals, pos, expect) }
 			if has(c.gstructs, name) { return generic_struct_lit(c, name, names, vals, pos, expect) }
 			return struct_lit(c, name, names, vals, pos)
 		}
@@ -242,7 +246,7 @@ fn kind(c Ck, u U, fok bool, discard bool, expect int) tree.TE {
 					ck_want(c, e, elem, "list element")
 				} else if i == 0 {
 					// Where a list of floats is expected, `[1, 2.5]` is one.
-					if want_elem == tree.TY_FLOAT { e = lit_to_float(c, e, tree.TY_FLOAT) }
+					if want_elem == tree.TY_FLOAT || is_number(c, want_elem) { e = lit_to_float(c, e, want_elem) }
 					elem = e.ty
 					if elem == tree.TY_NONE || elem == tree.TY_VOID {
 						error(c, e.pos, "E018", "cannot infer the element type", "start from `make([]?Type, 0)` and append")
@@ -256,6 +260,12 @@ fn kind(c Ck, u U, fok bool, discard bool, expect int) tree.TE {
 						// One float makes floats of the ints before it: `[1, 2.5]`.
 						elem = e.ty
 						for k, b in out { out[k] = lit_to_float(c, b, elem) }
+					} else if (elem == tree.TY_INT || elem == tree.TY_FLOAT) && want_elem != elem && is_number(c, e.ty) {
+						for k, b in out {
+							out[k] = lit_to_float(c, b, e.ty)
+							ck_want(c, out[k], e.ty, "list element")
+						}
+						elem = e.ty
 					}
 					e = lit_to_float(c, e, elem)
 					ck_want(c, e, elem, "list element")
@@ -270,6 +280,7 @@ fn kind(c Ck, u U, fok bool, discard bool, expect int) tree.TE {
 		}
 		UUnary(op, x) {
 			e := ck_expr(c, x)
+			if op == "-" && is_number(c, e.ty) { return te_call("__neg_${tt.name[e.ty]}", [e], e.ty, pos) }
 			if op == "-" && e.ty == tree.TY_FLOAT { return te_at(tree.TeUnary(op, e), tree.TY_FLOAT, pos) }
 			t := tree.TY_BOOL
 			what := "operand of '!'"
@@ -354,7 +365,7 @@ fn has_fn_field(c Ck, t int, name str) bool {
 	return false
 }
 
-fn try(c Ck, inner U, pos int, expect int) tree.TE {
+fn try(c Ck, inner U, pos, expect int) tree.TE {
 	c.fok = true
 	c.expect = expect
 	e := ck_expr(c, inner)
@@ -363,6 +374,8 @@ fn try(c Ck, inner U, pos int, expect int) tree.TE {
 		error(c, pos, "E020", "'?' is for errors, and this value is an optional", "unwrap it with `if v := value { ... }` or `value or default`")
 	} else if t != tree.TY_ERR && !is_fallible_call(c, e) {
 		error(c, pos, "E020", "'?' applies only to a call of a fallible function", "remove the '?'")
+	} else if c.deferring {
+		error(c, pos, "E021", "'?' cannot leave a `defer`", "handle the error in it: `catch e { }` or `or default`")
 	} else if !c.fallible {
 		error(c, pos, "E021", "'?' needs a fallible function around it", "mark this function's return type with '!' (for example `fn main() !`), or handle the error with `or default` / `catch e { }`")
 	}
@@ -384,7 +397,7 @@ fn builtin_literal(name str) str {
 	return ""
 }
 
-fn ident(c Ck, name str, pos int, expect int) tree.TE {
+fn ident(c Ck, name str, pos, expect int) tree.TE {
 	qualified := c.m.qualified
 	c.m.qualified = false
 	if !qualified {

@@ -11,6 +11,7 @@ json_encode(v T) str
 json_encode_some(v T) str               without the fields that are none
 json_decode[T](text str) !T
 form_decode[T](text str) !T          form or query text: name=Ann&age=31
+form_decode_with[T](text str, decimal str) !T   the same with "," or "." before the decimals of a Decimal field
 ```
 
 ```
@@ -37,7 +38,7 @@ r = http_post(url, "application/json", json_encode(NewIssue{title: "Crash", labe
 | enum | `"Variant"`, `{"Variant": value}`, `{"Variant": [a, b]}` |
 | `Json` | itself, for parts whose shape is not known |
 
-Reading skips keys the struct does not have and fails on a missing field whose type is not optional, on a value of the wrong kind, on an int outside 64 bits and on text after the value. The message names the field path: `field "items[2].price": expected float, found string`, `field "user.login": missing`, `json: expected ',' or '}' at position 41`. Generic types work (`json_decode[Page[User]](t)`), and so do recursive ones. Types that JSON cannot hold (functions, channels) are a compile error that names the field.
+Reading skips keys the struct does not have and fails on a missing field whose type is not optional, on a value of the wrong kind, on an int outside 64 bits and on text after the value. The message names the field path: `field "items[2].price": expected float, found string`, `field "user.login": missing, expected str`, `json: expected ',' or '}' at position 41`. Generic types work (`json_decode[Page[User]](t)`), and so do recursive ones. Types that JSON cannot hold (functions, channels) are a compile error that names the field.
 
 **JSON without declared types.** `Dyn` holds any JSON value. A field, an item and a key are read as in a struct, a list and a map, and the value is checked where it is used:
 
@@ -46,10 +47,12 @@ d := json_decode[Dyn](r.body)?
 println(d.user.name, len(d.items))
 for item in d.items { total += int(item.price) }
 d.seen = true                            // sets a field
-title := d.title or "none"               // for a field that is missing or null; also `if t := d.title { }`, `d.title == none`
+title := d.title or "none"               // for a field that is missing, null or no text; also `if t := d.title { }`, `d.title == none`
 ```
 
 - Where the type is known (an argument, an operand, a declared variable, `if`), the value becomes that type; elsewhere `str(x)`, `int(x)`, `float(x)` say it. One of another kind stops the program with the name of the field, and so does a field that is not there, except before `or`, in `if v := ...`, beside `== none` and as the source of a longer path, so `d.a.b or 0` is enough.
+- **Before `or`, a value of another kind counts as missing**: `d.title or ""` is a text whatever the sender wrote, `d.size or 10` is 10 for `"big"`, for 2.5 and for a number that no int holds, and `d.items or []` is a list. So a request of any shape is read with a default for each field, and nothing in it stops the program. To tell a value of another kind from a missing one, ask without `or`: `if v := d.title { }` runs for a value of any kind, and `d.title == none` is true only for a field that is missing or null.
+- Before `or return`, `or fail`, `or continue` and `or break` the same holds where the place says the type: `greet(d.title or fail "no title")` and `var s str = d.title or return` leave for a title that is no text. In `t := d.title or return` nothing says one, so `t` is whatever is there. In `d.title or d.name or ""` the last default gives the type for all before it. A null field leaves, `d.a or return`, while a null in a map is a value: `m["a"] or return` leaves only when the key is missing. `catch` is about the call alone: after `d := json_decode[Dyn](text) catch e { return }`, valid JSON of another shape still stops the program where a type is needed without `or`.
 - A list or map literal with values of several types is a `Dyn`: `{"id": 5, "tags": ["a"]}`. With values of one type it is a map, unless a `Dyn` is expected there.
 - Numbers keep the digits they came with, so large ints are exact. `json_encode` writes fields in their order; one that got a missing field is left out.
 - Comparing two `Dyn` compares their JSON text. `[]Dyn` and `map[str]Dyn` work in `map`, `filter`, `sort_by(rows, r => int(r.id))` and the like.
@@ -60,7 +63,7 @@ A struct finds a wrong name when the program is compiled, `Dyn` only when that l
 
 **Type arguments in calls.** Any generic function may be called with its type arguments written: `json_decode[User](t)`, `empty[int]()`. They must all be given. A call whose result type is not fixed by its arguments takes it from where its value goes: a declared variable, a `return`, an argument of a known type, `append`, an assignment.
 
-**Database rows.** `db_insert` and `db_update` take a struct as well as a `map[str]str`; `db_select_as[T](db, q) ![]T` and `db_row_as[T](db, table, id) !?T` read rows as structs. Fields are matched by name, numbers and bools are read from their text, and fields the row lacks are zero, or `none` for an optional. Only structs of int, float, bool, byte and str fields, and optionals of these such as `?int`, can be rows; for a list, store `json_encode(list)` in a str field.
+**Database rows.** `db_insert` and `db_update` take a struct as well as a `map[str]str`; `db_select_as[T](db, q) ![]T` and `db_row_as[T](db, table, id) !?T` read rows as structs. Fields are matched by name, numbers and bools are read from their text, and fields the row lacks are zero, or `none` for an optional. Only structs of int, float, bool, byte, str and `Decimal` (std/decimal) fields, and optionals of these such as `?int`, can be rows; for a list, store `json_encode(list)` in a str field.
 
 ```
 struct Note {
@@ -199,6 +202,7 @@ struct Response { status int, body str, type str, headers map[str]str }
 http_get(url str) !Response
 http_post(url str, content_type str, body str) !Response
 http_fetch(method str, url str, headers map[str]str, body str) !Response
+http_try(tries int, method str, url str, headers map[str]str, body str) !Response    http_fetch, again after an error that may pass
 http_timeout(ms int)                      limit for connecting, for the headers of an answer, and for each wait for data after them
 
 http_stream(method str, url str, headers map[str]str, body str) !HttpStream    .status .type .headers, the body still to come
@@ -218,10 +222,11 @@ r = http_fetch("DELETE", "https://api.example.com/items/7", h, "")?
 
 - Every status is a `Response`. The call fails only when there is no answer: the name cannot be resolved, the connection is refused or breaks, the time limit passes, the answer is not HTTP, or the TLS handshake or the certificate check fails. The message says which, for example `cannot resolve host example.invalid`, `cannot connect to 127.0.0.1:1`, `timed out waiting for example.com`, `TLS with example.com: the certificate has expired or is not valid yet`.
 - `headers` of the response has lower-case names. A header that appears more than once has its values joined with `, `. `type` is the `Content-Type` header, `""` when there is none. The same struct is what an `http_serve` handler returns.
-- `http_fetch` takes the method in any case and header names in any case. The client adds `Host`, `User-Agent: lychee`, `Accept: */*` and `Content-Length` unless the map has them. `http_post` sets `Content-Type`.
+- `http_fetch` takes the method in any case and header names in any case. The client adds `Host`, `User-Agent: lychee`, `Accept: */*` and `Content-Length` unless the map has them. It refuses a `Content-Length` that does not fit the body, and `Transfer-Encoding`. `http_post` sets `Content-Type`.
+- `http_try` repeats after an error of the network, 429, 500, 502, 503 and 504. It waits half a second, then about twice as long each time up to 20 s, partly by chance, or as long as `Retry-After` says, in seconds or as a date; when that is more than 60 s it does not wait and gives the answer. The last answer or error is the result. A POST or PATCH without a header `Idempotency-Key` is repeated only when no connection could be opened, or after 429 or 503 with `Retry-After`. An empty key is none. Errors of the certificate and of the request itself are not repeated.
 - Bodies come with `Content-Length`, chunked transfer encoding, or up to the end of the connection. `HEAD`, 204 and 304 answers have no body. 1xx answers before the real one are skipped.
 - Redirects (301, 302, 303, 307, 308) are followed up to 10 times; then the call fails with `too many redirects`. A 303, and a 301 or 302 answer to a POST, continue as a GET without a body. When the host, the port or the scheme changes, only these headers of the program go along: `Accept` and `Accept-*`, `Cache-Control`, `Pragma`, `Content-Type`, `-Length`, `-Encoding`, `-Language`, `Range`, `User-Agent`. All others (`Authorization`, `Cookie`, `X-Api-Key`, ...) may hold a secret and stay behind; the body goes along with a 307 or 308.
-- Connections are kept open after a response and used again by the next request to the same scheme, host and port; up to 16 stay open. A kept connection that the server closed in the meantime is replaced without an error. Resolved names are kept for a minute.
+- Connections are kept open after a response and used again by the next request to the same scheme, host and port; up to 16 stay open. A kept connection that the server closed in the meantime is replaced without an error. A `POST`, a `PATCH` or another method that must not arrive twice, without a header `Idempotency-Key`, is never sent again by the client itself and takes a new connection each time, also after a redirect. A kept connection with unread bytes is not used again. Resolved names are kept for a minute.
 - The default time limit is 30 seconds. `http_timeout(0)` waits without a limit.
 - `https` checks the server's certificate: on Windows SChannel does it against the system's trusted roots; on Linux the client in std/tls does it against the system's bundle (see [LINUX.md](LINUX.md)).
 - The client asks for gzip and unpacks it, 100 MB at most; `content-encoding` and `content-length` are then gone from `headers`. A request that sets `Accept-Encoding` or `Range` itself gets the bytes as they came.
@@ -264,13 +269,15 @@ A text goes to the shell: `cmd.exe /d /s /c` on Windows, `/bin/sh -c` on Linux, 
 struct RunOptions {                       every field may be left out
 	input str                             its standard input
 	env map[str]str                       variables added to its environment, or replaced
+	without []str                         variables of this program that it does not get
 	shared bool                           it uses this program's input and outputs; nothing is collected
 	timeout int                           milliseconds until it is stopped; 0 for no limit
 	keep int                              bytes of each output that are kept; 0 keeps all
 	dir str                               the directory it runs in; "" is this one
 	output str                            a file for both outputs, in place of collecting them
 	memory int                            the most bytes of memory; 0 for no limit
-	detached bool                         only for proc_start of std/proc
+	detached bool                         only for proc_start and pty_open of std/proc
+	leaves bool                           only for proc_start and proc_open: what it leaves running goes on until this program ends
 	joined bool                           its errors come where its output goes, in order
 	lines bool                            only for proc_open of std/proc: a line per message
 }
@@ -283,7 +290,7 @@ struct RunOptions {                       every field may be left out
 - With `shared`, Ctrl+C reaches both programs, as with a program started from a script.
 - For a list, `code` is a signed 32-bit number, minus the number of the signal when one ended the program on Linux, and the error has the reason of the system: `cannot run gti: No such file or directory (os error 2)`.
 
-`os_name()` gives the system the program was built for: `"windows"`, `"linux"`, `"wasm"` or `"chip"`. The answer is known when the program is built, so what stands behind it for other systems is left out, after it was checked like the rest: `if os_name() == "windows" { dll_call() }` may be in a program for every system, and so may everything after `if os_name() != "windows" { fail "for Windows only" }`. That goes for `==` and `!=` with a text, with `!`, `&&` and `||` around them, in `if`, `else` and `while` and as a value; not for a name kept in a variable first.
+`os_name()` gives the system the program was built for: `"windows"`, `"linux"`, `"macos"`, `"wasm"` or `"chip"`. The answer is known when the program is built, so what stands behind it for other systems is left out, after it was checked like the rest: `if os_name() == "windows" { dll_call() }` may be in a program for every system, and so may everything after `if os_name() != "windows" { fail "for Windows only" }`. That goes for `==` and `!=` with a text, with `!`, `&&` and `||` around them, in `if`, `else` and `while` and as a value; not for a name kept in a variable first.
 
 To write to a program and read its output while it runs, to ask how it is doing, what it uses, or to leave one running, see [std/proc](modules/proc.md).
 
@@ -560,7 +567,7 @@ fn worker(jobs chan Job, out chan str) {
 - `f` takes nothing and returns anything or nothing: write a literal around the call. An error that `f` returns comes as it is; that of a runtime error starts with `trap: ` and has the trace, as the program would have printed it: `split(e, "\n")[0]` is its first line.
 - It covers indexes, slices, missing keys, division by zero, overflow, `assert` and stack overflow (the last not in WebAssembly). It does not cover `exit`, a lack of memory, a fault inside a DLL, and an error in a function that the system calls, unless `attempt` stands in that function. On a chip it covers a lack of memory as well, but with a heap that is completely full it cannot start: an `attempt` around it catches that.
 - **What others see stays as it was at that moment.** A list or struct that `f` was changing is half changed; channels stay open, and nobody who waits for a message is told: send one in the `catch`. A database transaction is rolled back.
-- What `f` held in memory is not freed before the thread ends. Where many attempts fail, run them on threads that end.
+- What `f` held in its variables is not freed before the thread ends; function literals that stand in a call, as in `map(xs, x => ...)`, are, with what only they captured. Where many attempts fail, run them on threads that end.
 - Without an error it costs some 50 ns.
 
 `http_serve` and std/jobs do the same around each handler.
@@ -634,7 +641,7 @@ State that several threads need lives in one thread that owns it; the others sen
 `parallel` before a `for` runs the turns on all processors. The turns read what is around the loop where it is, without a copy, and the loop ends when all of them have.
 
 ```
-fn mandelbrot(wide int, high int) []int {
+fn mandelbrot(wide, high int) []int {
 	out := make([]int, wide * high)
 	total := 0
 	parallel for y in 0..high {
@@ -744,7 +751,7 @@ read_all() str                all that is left of standard input
 read_bytes(n int) []byte      the next n bytes of standard input, as a protocol with lengths needs; fewer only at its end
 eprintln(a, b)                like println, to standard error
 env(name str) ?str            environment variable
-time_ms() int                 milliseconds since system start, for measuring
+time_ms() int                 milliseconds since system start, for measuring; unix_ms() of std/time is the time of day
 unix_time() int               seconds since 1970-01-01 UTC
 sleep(ms int)
 random(n int) int             0 to n-1, not for cryptography
@@ -876,7 +883,7 @@ test "total" {
 | `Name` | struct, names start uppercase | `Name{field: value, ...}`; fields left out are zero, empty or `none`, an enum, a function or a channel must be given, and a struct that has one |
 | `Name` | enum: one of several variants | `Red`, `Circle(1.5)` |
 
-Names in a row may share the type behind the last of them, in the parameters of functions and function literals and in the fields of a struct: `fn area(w, h int, unit str) str`, `(a, b int) => a * b`, `struct Point { x, y int }`. They stand on one line, so a name whose type was forgotten is an error at that name. A function type lists types only: `fn(int, int) int`.
+Names in a row may share the type behind the last of them, in the parameters of functions and function literals and in the fields of a struct: `fn area(w, h int, unit str) str`, `(a, b int) => a * b`, `struct Point { x, y int }`. `lychee fmt` writes the parameters of functions so. They stand on one line, so a name whose type was forgotten is an error at that name. A function type lists types only: `fn(int, int) int`.
 
 A field may be named like a keyword, as fields in the JSON of others are: `struct Rule { for str  in int }`, `Rule{for: "a", in: 1}`, `r.for`. Other names may not.
 
@@ -1034,6 +1041,29 @@ v := f() or g() or 0           // the first that has a value
 
 `error_of(f())` is the error text as a `?str`, or `none` when the call succeeds; tests use it: `assert error_of(find("x")) == "no x"`.
 
+**What must happen at the end** stands where it was begun:
+
+```
+fn copy(from, to str) !int {
+	h := open(from)?
+	defer close(h)                     // at the end of the block, however it is left
+	tmp := create(to)?
+	errdefer remove_file(tmp)          // only when an error leaves the block
+	defer {
+		flush(tmp) catch e { println(e) }
+		close(tmp)
+	}
+	return send_all(h, tmp)?
+}
+```
+
+- A `defer` takes a call or a block. It runs when the block around it ends, not the function as in Go: at its `}`, by `return`, `break` or `continue`, and by `?` or `fail`. In a loop it runs in every turn. `errdefer` runs only for `?` and `fail`. One that was not reached does not run.
+- The last one written runs first. The result is computed before they run.
+- Variables in it have the value that they have at the end; so that this is no other than the one at the `defer`, they cannot be assigned to after it. A field of a struct is read at the end.
+- An error in it cannot leave it: a call that can fail needs a `catch` or an `or`. Neither can `return`, `break`, `continue` and `fail`.
+- **After a runtime error it does not run**, not even when `attempt` or a server goes on, and neither after `exit`: Go would run it, so what it was to close or unlock stays as it is.
+- In `main` it runs before the message about the error is printed. In the turns of a `parallel for` it is not allowed; a function that the turn calls can have one.
+
 `fn main()` or `fn main() !` is the entry point. An error leaving `main` prints `error: message` and exits with code 1.
 
 ## Optionals
@@ -1105,6 +1135,8 @@ is_dir(path str) bool         false for a link to a directory     delete_dir(pat
 make_dir(path str) !bool      with those above it; true when it made this one, false when it was there, also as a link
 copy_file(from str, to str) !      over one that is there, with the permissions of the old one when it is new
 copy_dir(from str, to str) !       all that is in it, into a directory that is made when missing; links stay links
+files_below(dir str) ![]str        the files in it and below, sorted, as paths from it with `/`; links to directories are not followed
+                                   on Windows a path with a name that ends in a dot or a space opens only when dir is `\\?\C:\dir`
 delete_tree(path str) !       a directory with all that is in it; links in it go, what they lead to stays; no error when
                               there is none; refuses a root, "", `.`, `..` and a link
 make_temp_dir() !str          a new directory for this user alone, in TMPDIR or /tmp, on Windows in TEMP
@@ -1114,7 +1146,13 @@ full_path(path str) !str      with links and `..` resolved; the path_ functions 
 current_dir() !str            where the program was started; path_join(current_dir()?, p) for a p that is not there yet
 chmod(path str, mode int) !   permission bits, 493 is rwxr-xr-x; on Windows only the owner's write bit (128) counts
 file_size(path str) !int      in bytes     file_time(path str) !int    of the last change, in ms since 1970
-replace_file(path str, data str) !     readers find the old contents or the new, never a part
+read_dir(path str) ![]DirEntry         what list_dir names, each with its kind (as path_kind), size and time: `for e in read_dir(p)? { println(e.name, e.size) }`;
+                              one question to Windows, where file_time for each name takes a hundred times as long; on Linux
+                              all are `other` with size 0 where the directory may be listed but not entered
+replace_file(path str, data str) !     readers find the old contents or the new, never a part, also after a power cut; the new file has the
+                              permissions of the old, on Windows also its attributes and the time it was made. Who opens the file on
+                              Windows in the very moment of the change may be told that there is none (os error 2): ask again before
+                              taking it as missing
 create_file(path str, data str) !bool  makes a file for this user alone, whole or not at all; false when something was there, which stays: for
                               keys and all that must be made once, also with several programs at once
 path_kind(path str) str       "file", "dir", "link", "other" (a pipe, a device), "" for nothing       file_mode(path str) !int    as in chmod
@@ -1277,20 +1315,60 @@ The request body may be up to 16 MB, the request head up to 64 KB with at most 1
 
 ### C libraries
 
-`extern "kernel32.dll" fn Sleep(ms int)` declares a function of a C library: a DLL on Windows, a shared library on Linux. A program names both where it runs on both, and a second text is the name of the function in C when the program calls it otherwise:
+`extern "kernel32.dll" fn Sleep(ms int)` declares a function of a C library: a DLL on Windows, a shared library on Linux, a `.dylib` on macOS. A program names each where it runs on more than one, and a second text is the name of the function in C when the program calls it otherwise:
 
 ```
 extern "winsqlite3.dll|libsqlite3.so.0" "sqlite3_libversion" fn sqlite_version() int
 extern "msvcrt.dll|libm.so.6" "pow" fn c_pow(x float, y float) float
 ```
 
-- **Parameters** are `int`, `float` (a double of C), `f32` (a float of C; a `float` in the program), `ptr` and functions, see below. A `ptr` takes a str or a list and passes the address of its data, or an `int`. For a function that writes there, make the list first, `buf := make([]byte, 260)`: a text that stands in the program cannot be written. Every str has a zero byte behind it.
+- **Parameters** are `int`, `i32` (an int of C, which matters only on macOS from the ninth parameter on), `float` (a double of C), `f32` (a float of C; a `float` in the program), `ptr` and functions, see below. A `ptr` takes a str or a list and passes the address of its data, or an `int`. For a function that writes there, make the list first, `buf := make([]byte, 260)`: a text that stands in the program cannot be written. Every str has a zero byte behind it.
 - **The result** is `int`, `i32` (an int of C, with its sign), `float`, `f32`, `bool` (of C, one byte, on Linux) or nothing. A pointer is an `int`; `memcpy` with a `ptr` and an `int` copies what is there into a list.
 - **Functions with `...`**, such as `snprintf`, are declared with the parameters that the call has, once for each kind of call.
-- **A structure** is a `[]byte` or `[]int` with its fields at the places that C gives them; one that is passed as a value of its own, not by its address, cannot be passed.
+- **A structure** is an `extern struct`, see below; one that C takes as a value of its own, not by its address, cannot be passed.
+- **Several functions of one library** stand in a block that names it once: `extern "kernel32.dll" { fn GetTickCount64() int  "Sleep" fn pause(ms int) }`, each on its line.
 - Give texts to functions of Windows whose names end in `W` as UTF-16 with two zero bytes at the end; those in `A` read UTF-8 only while the program keeps the manifest that the compiler writes.
 - **Where a library is looked for.** Beside the program, then where the system looks. On Linux a name with a `/` is a path. All libraries that the program reaches are opened before `main`; when one, or a function in it, is missing, the program says which and ends with code 127.
+- **On macOS** (`libz.1.dylib`, `libSystem.B.dylib` for the C library) functions of the program can be called back like elsewhere, one with `...` is declared otherwise, and the system itself reports a library that is missing: [MACOS.md](MACOS.md).
 - **On Linux** such a program is no longer a file that stands alone: it runs with the C library of the system, glibc or musl, whichever it finds, and its threads are threads of that library. Programs without `extern` stay as they are. The interpreter and `--record` cannot do it.
+
+**Structures and `out`.** An `extern struct` has its fields where C has them, gaps included. An `out` parameter is one that the function only writes:
+
+```
+extern struct SYSTEMTIME { year, month, weekday, day, hour, minute, second, ms u16 }
+extern struct ENTRY {
+	size u32
+	usage u32
+	id u32
+	heap int
+	module, threads, parent u32
+	priority i32
+	flags u32
+	name [260]wchar
+}
+
+extern "kernel32.dll" {
+	fn GetLocalTime(out now SYSTEMTIME)
+	fn CreatePipe(out read int, out write int, security ptr, size int) i32
+	fn CreateToolhelp32Snapshot(flags, id int) int
+	fn Process32FirstW(snapshot int, entry ENTRY) i32
+}
+
+fn main() {
+	println(GetLocalTime().year)
+	p := CreatePipe(0, 0)
+	println(p.result, p.read, p.write)
+	e := ENTRY{size: size_of[ENTRY]()}
+	if Process32FirstW(CreateToolhelp32Snapshot(2, 0), e) != 0 { println(e.name) }
+}
+```
+
+- **Fields** are `u8 i8 u16 i16 u32 i32 int bool f32 float`, in the program an `int`, `bool` or `float`. `int` has 64 bits and is also what holds an address; C's `long` has 32 bits on Windows and 64 on Linux. `bool` is the one byte of C's `bool`, also as a result; the `BOOL` of Windows is an `i32`. `[8]u32` is an array, a `[]int` in the program, and `[16]u8` a `[]byte`. `[260]wchar` (UTF-16, as Windows has it) and `[64]char` are a str, up to its zero, or all of it where a text fills the field, like the tag `RIFF`. The name of another `extern struct` stands for all its fields.
+- In the program it is a struct like any other. A number that does not fit into its field, a list or a text too long for it end the call with a trap; a shorter one is filled up with zeros. After a call or a read, arrays have their full length.
+- **As a parameter**, `entry ENTRY` gives C the address of a copy, and after the call the struct has what C left there. `?ENTRY` takes `none` for a null pointer, `[]ENTRY` passes one behind the other. A struct has one address also when it stands in the call twice, by itself and inside of another one, so `IntersectRect(r, r, s)` does what it does in C; the same struct twice in a list is a trap, and so is one that two lists of the call share. A struct inside of another one is a new one after the call. C must not keep the address: for what it reads after the call, use memory that the library gave, or a `[]byte` that lives long enough.
+- **`out n T`**, with a number, `bool`, `float` or an `extern struct`, is not given in the call, but comes back from it: a function with a result, or with several `out`, gives a struct with `result` and the names of the parameters; one with a single `out` and no result gives the value itself. It starts as zero, so where C wants to find a size in it, use a plain parameter.
+- `size_of[ENTRY]()` is the size in bytes, `struct_at[ENTRY](address)` reads one from an address that C gave, `struct_put(address, e)` writes one there. Both believe the address.
+- Not for these: structures packed without gaps, unions and fields of single bits. They stay a `[]byte` with the fields at their places. In a function that also takes a function (below), structures are `ptr` too.
 
 **Functions that the system calls.** A parameter may also be a function, for `EnumWindows`, a window procedure, a timer:
 
@@ -1304,7 +1382,7 @@ fn number_at(p int) int {
 	return b[0]
 }
 
-fn by_value(a int, b int) int { return number_at(a) - number_at(b) }
+fn by_value(a, b int) int { return number_at(a) - number_at(b) }
 
 fn main() {
 	xs := [5, 3, 9]
@@ -1329,7 +1407,7 @@ address := decoded(encoded(window_proc))        // lpfnWndProc
 
 ### Libraries for other languages
 
-`lychee build --lib fruit.lych` writes a library that C, Python and others load: `fruit.dll` on Windows, `libfruit.so` with `--target linux` or `--target linux-arm64`, or the name given with `-o`. Beside it stand `fruit.h` for C and `fruit_ctypes.py`, a module for Python that needs nothing else.
+`lychee build --lib fruit.lych` writes a library that C, Python and others load: `fruit.dll` on Windows, `libfruit.so` with `--target linux` or `--target linux-arm64`, `libfruit.dylib` with `--target macos-arm64` ([MACOS.md](MACOS.md) says how a program finds it), or the name given with `-o`. Beside it stand `fruit.h` for C and `fruit_ctypes.py`, a module for Python that needs nothing else.
 
 ```
 // fruit.lych
@@ -1371,7 +1449,7 @@ fruit_free(s);
 - **`parallel for`** works as in a program, also from several threads of the host at once. The threads that help stay asleep between calls. In the child of a `fork` new ones are started.
 - **Start and end:** nothing to call. The library stays in memory until the process ends, also after `dlclose` or `FreeLibrary`. What it prints is written when the function ends. `args()` is empty on Linux and has those of the host on Windows.
 - **Callbacks:** the library may call C with functions that C calls back, on any thread. After an error in one C gets 0, and the function of the library reports the error at its end; on a thread that is in no function of the library, it is like the error of a thread that the library started.
-- **A stack that is full** is caught where the library's own code finds it, not inside a C function that the library calls. On Linux that needs the handler for `SIGSEGV` that the library installs at its first call: a host that installs one of its own later (`faulthandler.enable()` in Python) takes its place, and then the process ends. Install it first; the library passes on what is not its own.
+- **A stack that is full** is caught where the library's own code finds it, not inside a C function that the library calls. On Linux and macOS that needs the handler for `SIGSEGV` that the library installs at its first call: a host that installs one of its own later (`faulthandler.enable()` in Python) takes its place, and then the process ends. Install it first; the library passes on what is not its own.
 - **A program in Lychee** loads it like any C library: `extern "fruit.dll|libfruit.so" fn label(name ptr, n int) int`. For parts of one program use `import`.
 - For Visual C++, which wants an import library, use `LoadLibrary` and `GetProcAddress`, or make one from the names in the header; gcc for Windows links the DLL itself.
 
@@ -1485,6 +1563,18 @@ The version is a tag, a branch or a commit; the lock records the exact commit an
 
 Packages are kept in a cache: `%LOCALAPPDATA%\lychee\pkg` on Windows, `~/.lychee/pkg` elsewhere, or `$LYCHEE_PKG`. Only `add` and `get` use the network: with `git` when it is installed, otherwise, for github.com, as an archive over HTTPS with curl or PowerShell. Nothing in a package runs when it is downloaded. A build reads only the cache and checks the hash of every package it imports, so it is the same on every machine; a package that is missing or was changed gives E002 with the fix `lychee get`.
 
+### What a program and its packages may do
+
+`lychee can main.lych` prints what a program can do at all, and each package in it: files, network, programs, variables of the environment, libraries of other languages. The lines go into `lychee.mod` as they are, and then they are limits:
+
+```
+allow read data                               the program: files in data, no others
+allow net api.example.com *.example.org
+allow github.com/user/repo nothing            this package
+```
+
+What goes beyond is E055 when the program is compiled, and an error of the call when a path or a host is only known while it runs. `lychee add` of a version that can do more than the one before says what and changes nothing, unless it gets `--accept`. `allow time 60s` and `allow memory 500MB` end the program. `lychee run --only "read . time 5s" main.lych` sets such limits for one run, and `lychee can --since HEAD` prints what a change lets the program do that it could not before (exit code 1). [CAPABILITIES.md](CAPABILITIES.md) has the words, the rules, and what this does not protect from.
+
 ## Tests
 
 `test "name" { ... }` blocks sit next to the code. `assert cond` fails the test; `?` is allowed inside. Outside tests, a failed `assert` stops the program. A failed comparison shows both values; for `assert a && b` the message names the part that failed (with its values if it is a comparison), and two texts that print alike but differ are shown with escapes (`\r`, `\t`, `\xff`).
@@ -1529,7 +1619,7 @@ lychee fmt [path...]        put files, or the .lych files of directories, in the
                             directory without a path, `-` for standard input to standard output
 lychee fmt --check          only report the files that are not, with the first line; exit code 1 if any
 lychee build file.lych      write file.exe
-lychee build --lib file.lych   write file.dll or libfile.so for other languages, with a header and a Python module
+lychee build --lib file.lych   write file.dll, libfile.so or libfile.dylib for other languages, with a header and a Python module
 lychee summary file.lych    public signatures of a file without bodies, with the names it passes on
 lychee summary std/http    signatures of a standard module: std/http, std/fs, core
 lychee summary github.com/user/repo   public signatures of a package

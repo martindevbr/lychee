@@ -370,7 +370,7 @@ fn crash_state(path str) !str {
 	return s
 }
 
-fn crash_files(c Crash, main str, log str) ! {
+fn crash_files(c Crash, main, log str) ! {
 	write_file(c.path, main)?
 	write_file("${c.path}-wal", log)?
 }
@@ -541,7 +541,7 @@ test "a file that is no database is left alone, and so is its log" {
 
 // ---- tables ----
 
-fn note(title str, user str, rank str) map[str]str {
+fn note(title, user, rank str) map[str]str {
 	return db_fields(["title", title, "user", user, "rank", rank])
 }
 
@@ -1032,11 +1032,11 @@ fn word(b []byte, at int) int {
 	return v
 }
 
-fn set_word(b []byte, at int, v int) {
+fn set_word(b []byte, at, v int) {
 	for i in 0..8 { b[at + i] = byte((v >> (i * 8)) & 255) }
 }
 
-fn sum_of(h int, b []byte, at int, n int) int {
+fn sum_of(h int, b []byte, at, n int) int {
 	i := at
 	while i < at + n {
 		h = wrapping_mul(h ^ word(b, i), 1099511628211)
@@ -1324,4 +1324,33 @@ test "a rollback forgets full leaves" {
 	assert db_check(db) == []
 	db_close(db)
 	cleanup(path)
+}
+
+enum TicketState {
+	Asked
+	Done
+}
+
+struct Ticket {
+	id int
+	state TicketState
+	before ?TicketState
+}
+
+struct TicketChange { state ?TicketState }
+
+test "enums without values in rows" {
+	dir := make_temp_dir()?
+	db := db_open("${dir}/a.db")?
+	db_insert(db, "tickets", Ticket{state: Done})?
+	db_insert(db, "tickets", Ticket{state: Asked, before: Done})?
+	db_update(db, "tickets", 1, TicketChange{state: Asked})?
+	assert db_select_as[Ticket](db, Query{table: "tickets", where: "state", eq: "${Asked}"})? == [Ticket{id: 1, state: Asked}, Ticket{id: 2, state: Asked, before: Done}]
+	assert (db_row(db, "tickets", 2) or {})["before"] == "Done"
+	db_insert(db, "tickets", db_fields(["state", "Gone"]))?
+	assert error_of(db_row_as[Ticket](db, "tickets", 3)) == "field \"state\": unknown variant \"Gone\", expected one of Asked, Done"
+	db_insert(db, "tickets", db_fields(["before", "Done"]))?
+	assert error_of(db_row_as[Ticket](db, "tickets", 4)) == "field \"state\": missing, expected TicketState"
+	db_close(db)
+	delete_tree(dir)?
 }

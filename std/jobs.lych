@@ -87,7 +87,7 @@ fn job_add_at[T](db Db, kind str, data T, at int) !int {
 	return __job_put(db, kind, json_encode(data), at, -1)
 }
 
-fn __job_put(db Db, kind str, data str, at int, now int) !int {
+fn __job_put(db Db, kind, data str, at, now int) !int {
 	set := ""
 	if now >= 0 { set = str(now) }
 	return db_insert(db, "jobs", {"kind": kind, "data": data, "at": str(at), "due": str(at), "set": set, "try": "0", "error": ""})

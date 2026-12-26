@@ -59,7 +59,7 @@ fn by_ends(l ByLoop, regs map[int]ByValue) bool {
 
 // 1 when flag r becomes a constant in the lanes of a mask and else stays as it was, 0 when its
 // value at the end of a turn has nothing to do with that before, -1 for anything else.
-fn by_latched(l ByLoop, r int, mask int) int {
+fn by_latched(l ByLoop, r, mask int) int {
 	m := l.m
 	p := ir.ov_op(m.p, ir.VP_PREV, r, 0, 0)
 	t := by_truth(m, mask) or return -1
@@ -167,7 +167,7 @@ fn by_back(l ByLoop, regs map[int]ByValue) bool {
 }
 
 // Register r is to have node n, or where flag is 1 that mask, of the last turn of the vectors.
-fn by_hand(l ByLoop, r int, n int, flag int) {
+fn by_hand(l ByLoop, r, n, flag int) {
 	append(l.hands, r)
 	append(l.hand_nodes, n)
 	append(l.flags, flag)

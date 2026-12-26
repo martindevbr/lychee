@@ -146,9 +146,10 @@ exit code 0
 stderr
   lychee <command> [file.lych] [options]
     build <file> [-o out]       compile to a native executable
-    build --lib <file> [-o out] a .dll or .so with its public functions for C, Python and others: `lychee spec extern`
+    build --lib <file> [-o out] a .dll, .so or .dylib with its public functions for C, Python and others: `lychee spec extern`
     run <file> [args...]        compile and run; the arguments may stand after a --
     dev <file> [args...]        run it, and anew after each change, with its errors in the page too; `lychee spec dev`
+    run --only <limits> <file>  run it with nothing else allowed: --only 'read . net api.example.com time 5s'
     run --record <recording> <file> [args...]    the same, and write down all that comes from outside
     replay <recording>          run it again exactly, touching nothing; --why, --at LINE EXPR, --changes LINE EXPR, --lines
     flash [file]                write a program into a chip on a USB or serial port: --port COM3, --monitor; `lychee spec chip`
@@ -159,6 +160,8 @@ stderr
     fmt [--check] [path...]     put files and directories in the canonical layout; --check only reports
     summary <file|dir|module>   print public signatures only: a file, a package, a std module, or core
     doc <file|dir|module|name...>  the same with their comments; `doc sort_by` finds it in the library
+    can [file]                  what a program and its packages can do: files, network, programs, as lines for lychee.mod
+    can --since <commit> [file]  what it can do that it could not at that git commit; exit code 1 when there is something
     context <name...>           what a change of these functions or types needs to know; --tokens 800
     edit [file]                 change definitions by name, all or nothing: `lychee spec edit`; --test
     add <path@version>          download a package and pin it in lychee.mod and lychee.lock;
@@ -174,7 +177,7 @@ stderr
     upgrade [--force]           replace this lychee with the latest release
   options, right after the command:
     --json                      diagnostics as JSON lines
-    --target windows|linux|linux-arm64|wasm|android|esp32c3|esp32s3  the system; default: this one; `lychee spec android`
+    --target windows|linux|linux-arm64|macos-arm64|wasm|android|esp32c3|esp32s3  the system; default: this one; `lychee spec android`
 === version
 exit code 0
 stdout
@@ -188,9 +191,10 @@ exit code 0
 stderr
   lychee <command> [file.lych] [options]
     build <file> [-o out]       compile to a native executable
-    build --lib <file> [-o out] a .dll or .so with its public functions for C, Python and others: `lychee spec extern`
+    build --lib <file> [-o out] a .dll, .so or .dylib with its public functions for C, Python and others: `lychee spec extern`
     run <file> [args...]        compile and run; the arguments may stand after a --
     dev <file> [args...]        run it, and anew after each change, with its errors in the page too; `lychee spec dev`
+    run --only <limits> <file>  run it with nothing else allowed: --only 'read . net api.example.com time 5s'
     run --record <recording> <file> [args...]    the same, and write down all that comes from outside
     replay <recording>          run it again exactly, touching nothing; --why, --at LINE EXPR, --changes LINE EXPR, --lines
     flash [file]                write a program into a chip on a USB or serial port: --port COM3, --monitor; `lychee spec chip`
@@ -201,6 +205,8 @@ stderr
     fmt [--check] [path...]     put files and directories in the canonical layout; --check only reports
     summary <file|dir|module>   print public signatures only: a file, a package, a std module, or core
     doc <file|dir|module|name...>  the same with their comments; `doc sort_by` finds it in the library
+    can [file]                  what a program and its packages can do: files, network, programs, as lines for lychee.mod
+    can --since <commit> [file]  what it can do that it could not at that git commit; exit code 1 when there is something
     context <name...>           what a change of these functions or types needs to know; --tokens 800
     edit [file]                 change definitions by name, all or nothing: `lychee spec edit`; --test
     add <path@version>          download a package and pin it in lychee.mod and lychee.lock;
@@ -216,15 +222,16 @@ stderr
     upgrade [--force]           replace this lychee with the latest release
   options, right after the command:
     --json                      diagnostics as JSON lines
-    --target windows|linux|linux-arm64|wasm|android|esp32c3|esp32s3  the system; default: this one; `lychee spec android`
+    --target windows|linux|linux-arm64|macos-arm64|wasm|android|esp32c3|esp32s3  the system; default: this one; `lychee spec android`
 === --help
 exit code 0
 stderr
   lychee <command> [file.lych] [options]
     build <file> [-o out]       compile to a native executable
-    build --lib <file> [-o out] a .dll or .so with its public functions for C, Python and others: `lychee spec extern`
+    build --lib <file> [-o out] a .dll, .so or .dylib with its public functions for C, Python and others: `lychee spec extern`
     run <file> [args...]        compile and run; the arguments may stand after a --
     dev <file> [args...]        run it, and anew after each change, with its errors in the page too; `lychee spec dev`
+    run --only <limits> <file>  run it with nothing else allowed: --only 'read . net api.example.com time 5s'
     run --record <recording> <file> [args...]    the same, and write down all that comes from outside
     replay <recording>          run it again exactly, touching nothing; --why, --at LINE EXPR, --changes LINE EXPR, --lines
     flash [file]                write a program into a chip on a USB or serial port: --port COM3, --monitor; `lychee spec chip`
@@ -235,6 +242,8 @@ stderr
     fmt [--check] [path...]     put files and directories in the canonical layout; --check only reports
     summary <file|dir|module>   print public signatures only: a file, a package, a std module, or core
     doc <file|dir|module|name...>  the same with their comments; `doc sort_by` finds it in the library
+    can [file]                  what a program and its packages can do: files, network, programs, as lines for lychee.mod
+    can --since <commit> [file]  what it can do that it could not at that git commit; exit code 1 when there is something
     context <name...>           what a change of these functions or types needs to know; --tokens 800
     edit [file]                 change definitions by name, all or nothing: `lychee spec edit`; --test
     add <path@version>          download a package and pin it in lychee.mod and lychee.lock;
@@ -250,15 +259,16 @@ stderr
     upgrade [--force]           replace this lychee with the latest release
   options, right after the command:
     --json                      diagnostics as JSON lines
-    --target windows|linux|linux-arm64|wasm|android|esp32c3|esp32s3  the system; default: this one; `lychee spec android`
+    --target windows|linux|linux-arm64|macos-arm64|wasm|android|esp32c3|esp32s3  the system; default: this one; `lychee spec android`
 === nothing
 exit code 1
 stderr
   lychee <command> [file.lych] [options]
     build <file> [-o out]       compile to a native executable
-    build --lib <file> [-o out] a .dll or .so with its public functions for C, Python and others: `lychee spec extern`
+    build --lib <file> [-o out] a .dll, .so or .dylib with its public functions for C, Python and others: `lychee spec extern`
     run <file> [args...]        compile and run; the arguments may stand after a --
     dev <file> [args...]        run it, and anew after each change, with its errors in the page too; `lychee spec dev`
+    run --only <limits> <file>  run it with nothing else allowed: --only 'read . net api.example.com time 5s'
     run --record <recording> <file> [args...]    the same, and write down all that comes from outside
     replay <recording>          run it again exactly, touching nothing; --why, --at LINE EXPR, --changes LINE EXPR, --lines
     flash [file]                write a program into a chip on a USB or serial port: --port COM3, --monitor; `lychee spec chip`
@@ -269,6 +279,8 @@ stderr
     fmt [--check] [path...]     put files and directories in the canonical layout; --check only reports
     summary <file|dir|module>   print public signatures only: a file, a package, a std module, or core
     doc <file|dir|module|name...>  the same with their comments; `doc sort_by` finds it in the library
+    can [file]                  what a program and its packages can do: files, network, programs, as lines for lychee.mod
+    can --since <commit> [file]  what it can do that it could not at that git commit; exit code 1 when there is something
     context <name...>           what a change of these functions or types needs to know; --tokens 800
     edit [file]                 change definitions by name, all or nothing: `lychee spec edit`; --test
     add <path@version>          download a package and pin it in lychee.mod and lychee.lock;
@@ -284,15 +296,16 @@ stderr
     upgrade [--force]           replace this lychee with the latest release
   options, right after the command:
     --json                      diagnostics as JSON lines
-    --target windows|linux|linux-arm64|wasm|android|esp32c3|esp32s3  the system; default: this one; `lychee spec android`
+    --target windows|linux|linux-arm64|macos-arm64|wasm|android|esp32c3|esp32s3  the system; default: this one; `lychee spec android`
 === (no arguments)
 exit code 0
 stderr
   lychee <command> [file.lych] [options]
     build <file> [-o out]       compile to a native executable
-    build --lib <file> [-o out] a .dll or .so with its public functions for C, Python and others: `lychee spec extern`
+    build --lib <file> [-o out] a .dll, .so or .dylib with its public functions for C, Python and others: `lychee spec extern`
     run <file> [args...]        compile and run; the arguments may stand after a --
     dev <file> [args...]        run it, and anew after each change, with its errors in the page too; `lychee spec dev`
+    run --only <limits> <file>  run it with nothing else allowed: --only 'read . net api.example.com time 5s'
     run --record <recording> <file> [args...]    the same, and write down all that comes from outside
     replay <recording>          run it again exactly, touching nothing; --why, --at LINE EXPR, --changes LINE EXPR, --lines
     flash [file]                write a program into a chip on a USB or serial port: --port COM3, --monitor; `lychee spec chip`
@@ -303,6 +316,8 @@ stderr
     fmt [--check] [path...]     put files and directories in the canonical layout; --check only reports
     summary <file|dir|module>   print public signatures only: a file, a package, a std module, or core
     doc <file|dir|module|name...>  the same with their comments; `doc sort_by` finds it in the library
+    can [file]                  what a program and its packages can do: files, network, programs, as lines for lychee.mod
+    can --since <commit> [file]  what it can do that it could not at that git commit; exit code 1 when there is something
     context <name...>           what a change of these functions or types needs to know; --tokens 800
     edit [file]                 change definitions by name, all or nothing: `lychee spec edit`; --test
     add <path@version>          download a package and pin it in lychee.mod and lychee.lock;
@@ -318,7 +333,7 @@ stderr
     upgrade [--force]           replace this lychee with the latest release
   options, right after the command:
     --json                      diagnostics as JSON lines
-    --target windows|linux|linux-arm64|wasm|android|esp32c3|esp32s3  the system; default: this one; `lychee spec android`
+    --target windows|linux|linux-arm64|macos-arm64|wasm|android|esp32c3|esp32s3  the system; default: this one; `lychee spec android`
 === spec
 exit code 0
 stdout
@@ -412,12 +427,12 @@ stdout
 === summary std/fs
 exit code 0
 stdout
-  fn read_file(path str) !str
+  struct DirEntry { name str, kind str, size int, time int }
   (more)
 === summary std/fs.lych
 exit code 0
 stdout
-  fn read_file(path str) !str
+  struct DirEntry { name str, kind str, size int, time int }
   (more)
 === summary std/json
 exit code 0
@@ -636,9 +651,10 @@ stderr
   lychee: missing file
   lychee <command> [file.lych] [options]
     build <file> [-o out]       compile to a native executable
-    build --lib <file> [-o out] a .dll or .so with its public functions for C, Python and others: `lychee spec extern`
+    build --lib <file> [-o out] a .dll, .so or .dylib with its public functions for C, Python and others: `lychee spec extern`
     run <file> [args...]        compile and run; the arguments may stand after a --
     dev <file> [args...]        run it, and anew after each change, with its errors in the page too; `lychee spec dev`
+    run --only <limits> <file>  run it with nothing else allowed: --only 'read . net api.example.com time 5s'
     run --record <recording> <file> [args...]    the same, and write down all that comes from outside
     replay <recording>          run it again exactly, touching nothing; --why, --at LINE EXPR, --changes LINE EXPR, --lines
     flash [file]                write a program into a chip on a USB or serial port: --port COM3, --monitor; `lychee spec chip`
@@ -649,6 +665,8 @@ stderr
     fmt [--check] [path...]     put files and directories in the canonical layout; --check only reports
     summary <file|dir|module>   print public signatures only: a file, a package, a std module, or core
     doc <file|dir|module|name...>  the same with their comments; `doc sort_by` finds it in the library
+    can [file]                  what a program and its packages can do: files, network, programs, as lines for lychee.mod
+    can --since <commit> [file]  what it can do that it could not at that git commit; exit code 1 when there is something
     context <name...>           what a change of these functions or types needs to know; --tokens 800
     edit [file]                 change definitions by name, all or nothing: `lychee spec edit`; --test
     add <path@version>          download a package and pin it in lychee.mod and lychee.lock;
@@ -664,7 +682,7 @@ stderr
     upgrade [--force]           replace this lychee with the latest release
   options, right after the command:
     --json                      diagnostics as JSON lines
-    --target windows|linux|linux-arm64|wasm|android|esp32c3|esp32s3  the system; default: this one; `lychee spec android`
+    --target windows|linux|linux-arm64|macos-arm64|wasm|android|esp32c3|esp32s3  the system; default: this one; `lychee spec android`
 === new
 exit code 1
 stderr
@@ -767,9 +785,10 @@ stderr
   lychee: missing file
   lychee <command> [file.lych] [options]
     build <file> [-o out]       compile to a native executable
-    build --lib <file> [-o out] a .dll or .so with its public functions for C, Python and others: `lychee spec extern`
+    build --lib <file> [-o out] a .dll, .so or .dylib with its public functions for C, Python and others: `lychee spec extern`
     run <file> [args...]        compile and run; the arguments may stand after a --
     dev <file> [args...]        run it, and anew after each change, with its errors in the page too; `lychee spec dev`
+    run --only <limits> <file>  run it with nothing else allowed: --only 'read . net api.example.com time 5s'
     run --record <recording> <file> [args...]    the same, and write down all that comes from outside
     replay <recording>          run it again exactly, touching nothing; --why, --at LINE EXPR, --changes LINE EXPR, --lines
     flash [file]                write a program into a chip on a USB or serial port: --port COM3, --monitor; `lychee spec chip`
@@ -780,6 +799,8 @@ stderr
     fmt [--check] [path...]     put files and directories in the canonical layout; --check only reports
     summary <file|dir|module>   print public signatures only: a file, a package, a std module, or core
     doc <file|dir|module|name...>  the same with their comments; `doc sort_by` finds it in the library
+    can [file]                  what a program and its packages can do: files, network, programs, as lines for lychee.mod
+    can --since <commit> [file]  what it can do that it could not at that git commit; exit code 1 when there is something
     context <name...>           what a change of these functions or types needs to know; --tokens 800
     edit [file]                 change definitions by name, all or nothing: `lychee spec edit`; --test
     add <path@version>          download a package and pin it in lychee.mod and lychee.lock;
@@ -795,11 +816,11 @@ stderr
     upgrade [--force]           replace this lychee with the latest release
   options, right after the command:
     --json                      diagnostics as JSON lines
-    --target windows|linux|linux-arm64|wasm|android|esp32c3|esp32s3  the system; default: this one; `lychee spec android`
+    --target windows|linux|linux-arm64|macos-arm64|wasm|android|esp32c3|esp32s3  the system; default: this one; `lychee spec android`
 === check --target mac main.lych
 exit code 1
 stderr
-  lychee: unknown target 'mac'; use `--target windows`, `--target linux`, `--target linux-arm64`, `--target wasm`, `--target android`, `--target esp32c3` or `--target esp32s3`
+  lychee: unknown target 'mac'; use `--target windows`, `--target linux`, `--target linux-arm64`, `--target macos-arm64`, `--target wasm`, `--target android`, `--target esp32c3` or `--target esp32s3`
 === check --target=linux names.lych
 exit code 0
 stdout
@@ -1225,11 +1246,15 @@ exit code 0
 stdout
   downloaded example.com/acme/csv v1.0.0 (commit)
   downloaded example.com/acme/util v0.1.0 (commit)
+  example.com/acme/csv can nothing
+  example.com/acme/util can nothing
   ok
 file lychee.lock
-  // Written by `lychee add` and `lychee get`: the exact commit and the SHA-256 of every package.
+  // Written by `lychee add` and `lychee get`: the exact commit and the SHA-256 of every package, and what it can do.
   example.com/acme/csv v1.0.0 (commit) sha256-(hash)
+  can example.com/acme/csv nothing
   example.com/acme/util v0.1.0 (commit) sha256-(hash) from file://(work)/repos/util
+  can example.com/acme/util nothing
 file lychee.mod
   name proj
   version 0.1.0
@@ -1240,9 +1265,11 @@ exit code 0
 stdout
   ok
 file lychee.lock
-  // Written by `lychee add` and `lychee get`: the exact commit and the SHA-256 of every package.
+  // Written by `lychee add` and `lychee get`: the exact commit and the SHA-256 of every package, and what it can do.
   example.com/acme/csv v1.0.0 (commit) sha256-(hash)
+  can example.com/acme/csv nothing
   example.com/acme/util v0.1.0 (commit) sha256-(hash) from file://(work)/repos/util
+  can example.com/acme/util nothing
 file lychee.mod
   name proj
   version 0.1.0
@@ -1253,9 +1280,11 @@ exit code 0
 stdout
   ok
 file lychee.lock
-  // Written by `lychee add` and `lychee get`: the exact commit and the SHA-256 of every package.
+  // Written by `lychee add` and `lychee get`: the exact commit and the SHA-256 of every package, and what it can do.
   example.com/acme/csv v1.0.0 (commit) sha256-(hash)
+  can example.com/acme/csv nothing
   example.com/acme/util v0.1.0 (commit) sha256-(hash) from file://(work)/repos/util
+  can example.com/acme/util nothing
 file lychee.mod
   name proj
   version 0.1.0
@@ -1266,9 +1295,11 @@ exit code 1
 stderr
   bad.lych:2:1 E002 package 'example.com/nobody/x' is not in lychee.mod | fix: run `lychee add example.com/nobody/x@<version>`
 file lychee.lock
-  // Written by `lychee add` and `lychee get`: the exact commit and the SHA-256 of every package.
+  // Written by `lychee add` and `lychee get`: the exact commit and the SHA-256 of every package, and what it can do.
   example.com/acme/csv v1.0.0 (commit) sha256-(hash)
+  can example.com/acme/csv nothing
   example.com/acme/util v0.1.0 (commit) sha256-(hash) from file://(work)/repos/util
+  can example.com/acme/util nothing
 file lychee.mod
   name proj
   version 0.1.0
@@ -1279,9 +1310,11 @@ exit code 1
 stderr
   {"file":"bad.lych","line":2,"col":1,"code":"E002","message":"package 'example.com/nobody/x' is not in lychee.mod","fix":"run `lychee add example.com/nobody/x@<version>`"}
 file lychee.lock
-  // Written by `lychee add` and `lychee get`: the exact commit and the SHA-256 of every package.
+  // Written by `lychee add` and `lychee get`: the exact commit and the SHA-256 of every package, and what it can do.
   example.com/acme/csv v1.0.0 (commit) sha256-(hash)
+  can example.com/acme/csv nothing
   example.com/acme/util v0.1.0 (commit) sha256-(hash) from file://(work)/repos/util
+  can example.com/acme/util nothing
 file lychee.mod
   name proj
   version 0.1.0
@@ -1293,9 +1326,11 @@ stderr
   own.lych:2:13 E052 '_own' is private to "example.com/acme/csv" | fix: names starting with `_` are seen only in their own file; use a public name of "example.com/acme/csv", or rename it there without `_`
   own.lych:2:21 E011 unknown function 'shouted' | fix: did you mean `shout`?
 file lychee.lock
-  // Written by `lychee add` and `lychee get`: the exact commit and the SHA-256 of every package.
+  // Written by `lychee add` and `lychee get`: the exact commit and the SHA-256 of every package, and what it can do.
   example.com/acme/csv v1.0.0 (commit) sha256-(hash)
+  can example.com/acme/csv nothing
   example.com/acme/util v0.1.0 (commit) sha256-(hash) from file://(work)/repos/util
+  can example.com/acme/util nothing
 file lychee.mod
   name proj
   version 0.1.0
@@ -1307,9 +1342,11 @@ stderr
   {"file":"own.lych","line":2,"col":13,"code":"E052","message":"'_own' is private to \"example.com/acme/csv\"","fix":"names starting with `_` are seen only in their own file; use a public name of \"example.com/acme/csv\", or rename it there without `_`"}
   {"file":"own.lych","line":2,"col":21,"code":"E011","message":"unknown function 'shouted'","fix":"did you mean `shout`?","edits":[{"line":2,"col":21,"end_line":2,"end_col":28,"text":"shout"}]}
 file lychee.lock
-  // Written by `lychee add` and `lychee get`: the exact commit and the SHA-256 of every package.
+  // Written by `lychee add` and `lychee get`: the exact commit and the SHA-256 of every package, and what it can do.
   example.com/acme/csv v1.0.0 (commit) sha256-(hash)
+  can example.com/acme/csv nothing
   example.com/acme/util v0.1.0 (commit) sha256-(hash) from file://(work)/repos/util
+  can example.com/acme/util nothing
 file lychee.mod
   name proj
   version 0.1.0
@@ -1320,9 +1357,11 @@ exit code 0
 stdout
   ["a", "b"] HI! 3
 file lychee.lock
-  // Written by `lychee add` and `lychee get`: the exact commit and the SHA-256 of every package.
+  // Written by `lychee add` and `lychee get`: the exact commit and the SHA-256 of every package, and what it can do.
   example.com/acme/csv v1.0.0 (commit) sha256-(hash)
+  can example.com/acme/csv nothing
   example.com/acme/util v0.1.0 (commit) sha256-(hash) from file://(work)/repos/util
+  can example.com/acme/util nothing
 file lychee.mod
   name proj
   version 0.1.0
@@ -1335,9 +1374,11 @@ stdout
   fn loud(s str) str
   fn shout(s str) str
 file lychee.lock
-  // Written by `lychee add` and `lychee get`: the exact commit and the SHA-256 of every package.
+  // Written by `lychee add` and `lychee get`: the exact commit and the SHA-256 of every package, and what it can do.
   example.com/acme/csv v1.0.0 (commit) sha256-(hash)
+  can example.com/acme/csv nothing
   example.com/acme/util v0.1.0 (commit) sha256-(hash) from file://(work)/repos/util
+  can example.com/acme/util nothing
 file lychee.mod
   name proj
   version 0.1.0
@@ -1349,9 +1390,11 @@ stdout
   fn main()
   fn count(s str) int
 file lychee.lock
-  // Written by `lychee add` and `lychee get`: the exact commit and the SHA-256 of every package.
+  // Written by `lychee add` and `lychee get`: the exact commit and the SHA-256 of every package, and what it can do.
   example.com/acme/csv v1.0.0 (commit) sha256-(hash)
+  can example.com/acme/csv nothing
   example.com/acme/util v0.1.0 (commit) sha256-(hash) from file://(work)/repos/util
+  can example.com/acme/util nothing
 file lychee.mod
   name proj
   version 0.1.0
@@ -1362,9 +1405,11 @@ exit code 1
 stderr
   example.com/acme/csv/extra/none:1:1 E002 package 'example.com/acme/csv' v1.0.0 has no file 'extra/none.lych' | fix: the path after the package names a file or a directory in its repository
 file lychee.lock
-  // Written by `lychee add` and `lychee get`: the exact commit and the SHA-256 of every package.
+  // Written by `lychee add` and `lychee get`: the exact commit and the SHA-256 of every package, and what it can do.
   example.com/acme/csv v1.0.0 (commit) sha256-(hash)
+  can example.com/acme/csv nothing
   example.com/acme/util v0.1.0 (commit) sha256-(hash) from file://(work)/repos/util
+  can example.com/acme/util nothing
 file lychee.mod
   name proj
   version 0.1.0
@@ -1375,76 +1420,11 @@ exit code 0
 stdout
   ok
 file lychee.lock
-  // Written by `lychee add` and `lychee get`: the exact commit and the SHA-256 of every package.
+  // Written by `lychee add` and `lychee get`: the exact commit and the SHA-256 of every package, and what it can do.
   example.com/acme/csv v1.0.0 (commit) sha256-(hash)
+  can example.com/acme/csv nothing
   example.com/acme/util v0.1.0 (commit) sha256-(hash) from file://(work)/repos/util
-file lychee.mod
-  name proj
-  version 0.1.0
-  lychee (version)
-  require example.com/acme/csv v1.0.0 from ../repos/csv
-=== packages: check main.lych (3)
-exit code 1
-stderr
-  main.lych:1:1 E002 package 'example.com/acme/csv' v1.0.0 in the cache does not match lychee.lock | fix: run `lychee get` to download it again
-file lychee.lock
-  // Written by `lychee add` and `lychee get`: the exact commit and the SHA-256 of every package.
-  example.com/acme/csv v1.0.0 (commit) sha256-(hash)
-  example.com/acme/util v0.1.0 (commit) sha256-(hash) from file://(work)/repos/util
-file lychee.mod
-  name proj
-  version 0.1.0
-  lychee (version)
-  require example.com/acme/csv v1.0.0 from ../repos/csv
-=== packages: get (3)
-exit code 0
-stdout
-  downloaded example.com/acme/csv v1.0.0 (commit)
-  ok
-file lychee.lock
-  // Written by `lychee add` and `lychee get`: the exact commit and the SHA-256 of every package.
-  example.com/acme/csv v1.0.0 (commit) sha256-(hash)
-  example.com/acme/util v0.1.0 (commit) sha256-(hash) from file://(work)/repos/util
-file lychee.mod
-  name proj
-  version 0.1.0
-  lychee (version)
-  require example.com/acme/csv v1.0.0 from ../repos/csv
-=== packages: check main.lych (4)
-exit code 1
-stderr
-  (work)/cache/example.com/acme/csv@(commit)/lib.lych:1:1 E002 package 'example.com/acme/util' v0.1.0 is not downloaded | fix: run `lychee get`
-file lychee.lock
-  // Written by `lychee add` and `lychee get`: the exact commit and the SHA-256 of every package.
-  example.com/acme/csv v1.0.0 (commit) sha256-(hash)
-  example.com/acme/util v0.1.0 (commit) sha256-(hash) from file://(work)/repos/util
-file lychee.mod
-  name proj
-  version 0.1.0
-  lychee (version)
-  require example.com/acme/csv v1.0.0 from ../repos/csv
-=== packages: get (4)
-exit code 0
-stdout
-  downloaded example.com/acme/util v0.1.0 (commit)
-  ok
-file lychee.lock
-  // Written by `lychee add` and `lychee get`: the exact commit and the SHA-256 of every package.
-  example.com/acme/csv v1.0.0 (commit) sha256-(hash)
-  example.com/acme/util v0.1.0 (commit) sha256-(hash) from file://(work)/repos/util
-file lychee.mod
-  name proj
-  version 0.1.0
-  lychee (version)
-  require example.com/acme/csv v1.0.0 from ../repos/csv
-=== packages: check main.lych (5)
-exit code 0
-stdout
-  ok
-file lychee.lock
-  // Written by `lychee add` and `lychee get`: the exact commit and the SHA-256 of every package.
-  example.com/acme/csv v1.0.0 (commit) sha256-(hash)
-  example.com/acme/util v0.1.0 (commit) sha256-(hash) from file://(work)/repos/util
+  can example.com/acme/util nothing
 file lychee.mod
   name proj
   version 0.1.0
@@ -1455,11 +1435,15 @@ exit code 0
 stdout
   downloaded example.com/acme/csv v1.10.0 (commit)
   downloaded example.com/acme/util v0.2.0 (commit)
+  example.com/acme/util can nothing
+  example.com/acme/csv can nothing
   ok
 file lychee.lock
-  // Written by `lychee add` and `lychee get`: the exact commit and the SHA-256 of every package.
+  // Written by `lychee add` and `lychee get`: the exact commit and the SHA-256 of every package, and what it can do.
   example.com/acme/csv v1.10.0 (commit) sha256-(hash)
+  can example.com/acme/csv nothing
   example.com/acme/util v0.2.0 (commit) sha256-(hash) from file://(work)/repos/util
+  can example.com/acme/util nothing
 file lychee.mod
   name proj
   version 0.1.0
@@ -1470,9 +1454,11 @@ exit code 0
 stdout
   ["a", "b"] HI!! 3
 file lychee.lock
-  // Written by `lychee add` and `lychee get`: the exact commit and the SHA-256 of every package.
+  // Written by `lychee add` and `lychee get`: the exact commit and the SHA-256 of every package, and what it can do.
   example.com/acme/csv v1.10.0 (commit) sha256-(hash)
+  can example.com/acme/csv nothing
   example.com/acme/util v0.2.0 (commit) sha256-(hash) from file://(work)/repos/util
+  can example.com/acme/util nothing
 file lychee.mod
   name proj
   version 0.1.0
@@ -1482,11 +1468,14 @@ file lychee.mod
 exit code 0
 stdout
   downloaded example.com/acme/csv v1.0.0 (commit)
+  example.com/acme/csv can nothing
   ok
 file lychee.lock
-  // Written by `lychee add` and `lychee get`: the exact commit and the SHA-256 of every package.
+  // Written by `lychee add` and `lychee get`: the exact commit and the SHA-256 of every package, and what it can do.
   example.com/acme/csv v1.0.0 (commit) sha256-(hash)
+  can example.com/acme/csv nothing
   example.com/acme/util v0.2.0 (commit) sha256-(hash) from file://(work)/repos/util
+  can example.com/acme/util nothing
 file lychee.mod
   name proj
   version 0.1.0
@@ -1497,9 +1486,11 @@ exit code 1
 stderr
   lychee: example.com/acme/csv v2.0.0 needs lychee 99.0 or newer; this is (version)
 file lychee.lock
-  // Written by `lychee add` and `lychee get`: the exact commit and the SHA-256 of every package.
+  // Written by `lychee add` and `lychee get`: the exact commit and the SHA-256 of every package, and what it can do.
   example.com/acme/csv v1.0.0 (commit) sha256-(hash)
+  can example.com/acme/csv nothing
   example.com/acme/util v0.2.0 (commit) sha256-(hash) from file://(work)/repos/util
+  can example.com/acme/util nothing
 file lychee.mod
   name proj
   version 0.1.0
@@ -1508,60 +1499,80 @@ file lychee.mod
 === packages: add example.com/acme/csv@v3.0.0 --from ../repos/csv
 exit code 1
 stderr
-  lychee: lychee.mod of example.com/acme/csv: line 1: expected `name x`, `version x`, `lychee x`, `app key value` or `require path version [from source]`
+  lychee: lychee.mod of example.com/acme/csv: line 1: expected `name x`, `version x`, `lychee x`, `app key value`, `allow kind target` or `require path version [from source]`
 file lychee.lock
-  // Written by `lychee add` and `lychee get`: the exact commit and the SHA-256 of every package.
+  // Written by `lychee add` and `lychee get`: the exact commit and the SHA-256 of every package, and what it can do.
   example.com/acme/csv v1.0.0 (commit) sha256-(hash)
+  can example.com/acme/csv nothing
   example.com/acme/util v0.2.0 (commit) sha256-(hash) from file://(work)/repos/util
+  can example.com/acme/util nothing
 file lychee.mod
   name proj
   version 0.1.0
   lychee (version)
   require example.com/acme/csv v1.0.0 from ../repos/csv
-=== packages: check main.lych (6)
+=== packages: check main.lych (3)
 exit code 1
 stderr
   main.lych:1:1 E002 lychee.lock has example.com/acme/csv v0.9.0 but lychee.mod asks for v1.0.0 | fix: run `lychee get`
 file lychee.lock
-  // Written by `lychee add` and `lychee get`: the exact commit and the SHA-256 of every package.
+  // Written by `lychee add` and `lychee get`: the exact commit and the SHA-256 of every package, and what it can do.
   example.com/acme/csv v0.9.0 (commit) sha256-(hash)
+  can example.com/acme/csv nothing
   example.com/acme/util v0.2.0 (commit) sha256-(hash) from file://(work)/repos/util
+  can example.com/acme/util nothing
+file lychee.mod
+  name proj
+  version 0.1.0
+  lychee (version)
+  require example.com/acme/csv v1.0.0 from ../repos/csv
+=== packages: get (3)
+exit code 0
+stdout
+  downloaded example.com/acme/csv v1.0.0 (commit)
+  example.com/acme/csv can nothing
+  ok
+file lychee.lock
+  // Written by `lychee add` and `lychee get`: the exact commit and the SHA-256 of every package, and what it can do.
+  example.com/acme/csv v1.0.0 (commit) sha256-(hash)
+  can example.com/acme/csv nothing
+  example.com/acme/util v0.2.0 (commit) sha256-(hash) from file://(work)/repos/util
+  can example.com/acme/util nothing
+file lychee.mod
+  name proj
+  version 0.1.0
+  lychee (version)
+  require example.com/acme/csv v1.0.0 from ../repos/csv
+=== packages: get (4)
+exit code 1
+stderr
+  lychee: example.com/acme/csv v1.0.0 at commit (commit) does not match the hash in lychee.lock; its history was rewritten or the lock was edited
+file lychee.lock
+  // Written by `lychee add` and `lychee get`: the exact commit and the SHA-256 of every package, and what it can do.
+  example.com/acme/csv v1.0.0 (commit) sha256-(hash)
+  can example.com/acme/csv nothing
+  example.com/acme/util v0.2.0 (commit) sha256-(hash) from file://(work)/repos/util
+  can example.com/acme/util nothing
+file lychee.mod
+  name proj
+  version 0.1.0
+  lychee (version)
+  require example.com/acme/csv v1.0.0 from ../repos/csv
+=== packages: check main.lych (4)
+exit code 1
+stderr
+  lychee.lock:1:1 E002 expected `path version commit hash [from url]` or `can path kind target` | fix: run `lychee get`, or take the file from the version control again
+file lychee.lock
+  one two
 file lychee.mod
   name proj
   version 0.1.0
   lychee (version)
   require example.com/acme/csv v1.0.0 from ../repos/csv
 === packages: get (5)
-exit code 0
-stdout
-  downloaded example.com/acme/csv v1.0.0 (commit)
-  ok
-file lychee.lock
-  // Written by `lychee add` and `lychee get`: the exact commit and the SHA-256 of every package.
-  example.com/acme/csv v1.0.0 (commit) sha256-(hash)
-  example.com/acme/util v0.2.0 (commit) sha256-(hash) from file://(work)/repos/util
-file lychee.mod
-  name proj
-  version 0.1.0
-  lychee (version)
-  require example.com/acme/csv v1.0.0 from ../repos/csv
-=== packages: get (6)
 exit code 1
 stderr
-  lychee: example.com/acme/csv v1.0.0 at commit (commit) does not match the hash in lychee.lock; its history was rewritten or the lock was edited
-file lychee.lock
-  // Written by `lychee add` and `lychee get`: the exact commit and the SHA-256 of every package.
-  example.com/acme/csv v1.0.0 (commit) sha256-(hash)
-  example.com/acme/util v0.2.0 (commit) sha256-(hash) from file://(work)/repos/util
-file lychee.mod
-  name proj
-  version 0.1.0
-  lychee (version)
-  require example.com/acme/csv v1.0.0 from ../repos/csv
-=== packages: check main.lych (7)
-exit code 1
-stderr
-  main.lych:1:1 E002 lychee.lock: line 1: expected `path version commit hash [from url]` | fix: fix lychee.mod
+  lychee: lychee.lock: line 1: expected `path version commit hash [from url]` or `can path kind target`
 file lychee.lock
   one two
 file lychee.mod
@@ -1569,18 +1580,7 @@ file lychee.mod
   version 0.1.0
   lychee (version)
   require example.com/acme/csv v1.0.0 from ../repos/csv
-=== packages: get (7)
-exit code 1
-stderr
-  lychee: lychee.lock: line 1: expected `path version commit hash [from url]`
-file lychee.lock
-  one two
-file lychee.mod
-  name proj
-  version 0.1.0
-  lychee (version)
-  require example.com/acme/csv v1.0.0 from ../repos/csv
-=== packages: check main.lych (8)
+=== packages: check main.lych (5)
 exit code 1
 stderr
   main.lych:1:1 E002 package 'example.com/acme/csv' is not in lychee.lock | fix: run `lychee get`
@@ -1591,51 +1591,61 @@ file lychee.mod
   version 0.1.0
   lychee (version)
   require example.com/acme/csv v1.0.0 from ../repos/csv
-=== packages: get (8)
+=== packages: get (6)
 exit code 0
 stdout
   downloaded example.com/acme/csv v1.0.0 (commit)
   downloaded example.com/acme/util v0.1.0 (commit)
+  example.com/acme/csv can nothing
+  example.com/acme/util can nothing
   ok
 file lychee.lock
-  // Written by `lychee add` and `lychee get`: the exact commit and the SHA-256 of every package.
+  // Written by `lychee add` and `lychee get`: the exact commit and the SHA-256 of every package, and what it can do.
   example.com/acme/csv v1.0.0 (commit) sha256-(hash)
+  can example.com/acme/csv nothing
   example.com/acme/util v0.1.0 (commit) sha256-(hash) from file://(work)/repos/util
+  can example.com/acme/util nothing
 file lychee.mod
   name proj
   version 0.1.0
   lychee (version)
   require example.com/acme/csv v1.0.0 from ../repos/csv
-=== packages: check main.lych (9)
+=== packages: check main.lych (6)
 exit code 1
 stderr
-  main.lych:1:1 E002 lychee.mod: line 2: expected `name x`, `version x`, `lychee x`, `app key value` or `require path version [from source]` | fix: fix lychee.mod
+  lychee.mod:2:1 E002 expected `name x`, `version x`, `lychee x`, `app key value`, `allow kind target` or `require path version [from source]` | fix: correct that line
 file lychee.lock
-  // Written by `lychee add` and `lychee get`: the exact commit and the SHA-256 of every package.
+  // Written by `lychee add` and `lychee get`: the exact commit and the SHA-256 of every package, and what it can do.
   example.com/acme/csv v1.0.0 (commit) sha256-(hash)
+  can example.com/acme/csv nothing
   example.com/acme/util v0.1.0 (commit) sha256-(hash) from file://(work)/repos/util
+  can example.com/acme/util nothing
 file lychee.mod
   name x
   require a
 === packages: summary main.lych (2)
 exit code 1
 stderr
-  main.lych:1:1 E002 lychee.mod: line 2: expected `name x`, `version x`, `lychee x`, `app key value` or `require path version [from source]`
+  main.lych:1:1 E002 lychee.mod: line 2: expected `name x`, `version x`, `lychee x`, `app key value`, `allow kind target` or `require path version [from source]`
 file lychee.lock
-  // Written by `lychee add` and `lychee get`: the exact commit and the SHA-256 of every package.
+  // Written by `lychee add` and `lychee get`: the exact commit and the SHA-256 of every package, and what it can do.
   example.com/acme/csv v1.0.0 (commit) sha256-(hash)
+  can example.com/acme/csv nothing
   example.com/acme/util v0.1.0 (commit) sha256-(hash) from file://(work)/repos/util
+  can example.com/acme/util nothing
 file lychee.mod
   name x
   require a
-=== packages: get (9)
+=== packages: get (7)
 exit code 1
 stderr
-  lychee: lychee.mod: line 2: expected `name x`, `version x`, `lychee x`, `app key value` or `require path version [from source]`
+  lychee: lychee.mod: line 2: expected `name x`, `version x`, `lychee x`, `app key value`, `allow kind target` or `require path version [from source]`
 file lychee.lock
-  // Written by `lychee add` and `lychee get`: the exact commit and the SHA-256 of every package.
+  // Written by `lychee add` and `lychee get`: the exact commit and the SHA-256 of every package, and what it can do.
   example.com/acme/csv v1.0.0 (commit) sha256-(hash)
+  can example.com/acme/csv nothing
   example.com/acme/util v0.1.0 (commit) sha256-(hash) from file://(work)/repos/util
+  can example.com/acme/util nothing
 file lychee.mod
   name x
   require a
@@ -1707,7 +1717,7 @@ stdout
 === mcp: answer 10
 exit code 0
 stdout
-  {"jsonrpc":"2.0","id":1,"result":{"content":[{"type":"text","text":"# Lychee Lang\n\nA small compiled language, statically typed: Go without its ceremony. What is not said here works as in Go, or the compiler says what to write. Files end in `.lych`; `lychee run f.lych a b` compiles and runs, `lychee test f.lych` runs the `test` blocks.\n\nFirst `lychee start \"the task in a few words\"`: it prints a tested program close to it, with the signatures it needs. Then write the whole file straight away after that pattern and run it on a sample input. Do not draft or check it in your head: every slip comes back in one line with its `fix:`.\n\n```\nimport \"std/fs\"\nimport \"std/json\"\n\nconst FILE = \"library.json\"\n\nstruct Book { id int  title str  tags []str  reader ?str }    // ?str: a str or none\n\nstruct Library { next int  books []Book }\n\nenum Order { Add(str), Lend(int, str) }\n\nfn load() !Library {                                      // `!`: may fail\n\tif !file_exists(FILE) { return Library{next: 1} }     // fields left out are zero, \"\", [], none\n\treturn json_decode[Library](read_file(FILE)?)         // `?` passes the error up; a field missing in the text fails, unless it is ?T\n}\n\nfn parse(line str) !Order {\n\tw := split(trim(line), \" \")\n\tif w[0] == \"add\" && len(w) > 1 { return Add(join(w[1..], \" \")) }\n\tif w[0] == \"lend\" && len(w) == 3 { return Lend(parse_int(w[1])?, w[2]) }\n\tfail \"bad line: ${line}\"\n}\n\nfn main() ! {                                             // an error that leaves main: `error: ...` on stderr, exit code 1\n\tlib := load()?\n\tfor line in lines(read_all()) {                       // all of standard input; args() are the arguments\n\t\torder := parse(line) catch e {                    // or `parse(line) or default`, `or return`, `or continue`\n\t\t\teprintln(e)\n\t\t\tcontinue\n\t\t}\n\t\tmatch order {\n\t\t\tAdd(title) {\n\t\t\t\tappend(lib.books, Book{id: lib.next, title: title})\n\t\t\t\tlib.next += 1\n\t\t\t}\n\t\t\tLend(id, who) {\n\t\t\t\tfor b in lib.books { if b.id == id { b.reader = who } }    // changes the one in the list\n\t\t\t}\n\t\t}\n\t}\n\tcount := {}\n\tfor b in lib.books {\n\t\tif r := b.reader { count[r] = (count[r] or 0) + 1 }\n\t}\n\tnames := keys(count)\n\tsort_by(names, n => [-count[n]])                      // changes names; most first, ties stay in order\n\tfor n in names { println(\"${pad_right(n, 10)} ${fmt(float(count[n]) / 7, 2)}\") }\n\twrite_file(FILE, json_encode(lib))?\n}\n\ntest \"parse\" {\n\tassert error_of(parse(\"x\")) == \"bad line: x\"\n}\n```\n\n## What would surprise you\n\n- Structs, lists and maps are references: `b := a` is the same one, also for structs. `xs[a..b]` is a copy.\n- `m[k]` without the key stops the program, as an index out of range, a division by zero, an int overflow and a failed `assert` do (exit code 2). Write `m[k] or 0`, `if v := m[k] { }`, `has(m, k)`.\n- `s[i]` and `'a'` are bytes, and text takes a byte as its number: `t += chr(s[i])`. For long texts `push(buf, s)` on a `[]byte`, then `str(buf)`. `\"${x}\"` takes any value: floats as `1.0`, an optional text with quotes.\n- Maps keep the order of insertion. A key is an int, a str or a struct of such fields: `seen[Cell{x: 1, y: 2}] = true`. `==` compares lists and structs by content.\n- There are no globals but `const`, and one result per function: return a struct. `if` and `match` give no value.\n- Types: `int float byte bool str []T map[K]V ?T chan T fn(int) str`; generic `fn first[T](xs []T) ?T`, `struct Pair[A, B] { a A  b B }`.\n\n## Core functions\n\n```\nprint println eprintln (any values, a space between)   read_line() ?str   env(name) ?str   exit(code)\nparse_int(s) !int   parse_float(s) !float   fmt(x, decimals) str   int float byte str round floor ceil   random(n)\nis_digits(s)   is_digit is_letter is_space (c byte)   min max abs sqrt   sum min_of max_of (xs)\nappend(xs, v)  append(xs, ys...)  remove(xs, i)  pop(xs)  reverse(xs)  swap(xs, i, j)  sort_ints(xs)  sort_strs(xs)\nsort_by(xs, x => x.key)  sort(xs, (a, b) => a < b)   map(xs, f) filter any all  fold(xs, init, (acc, x) => ...)\nmake([]T, n, value)  make(map[K]V)  contains(xs, v)  bisect(sorted, v)   keys(m)  delete(m, k)\nsplit(s, sep) join(xs, sep) trim lower upper  replace(s, old, new) repeat(s, n) pad_left(s, width) pad_right\ncontains starts_with ends_with (s, part)  find(s, part) int, -1 if absent  find_from(s, part, start) find_last   bytes(s) []byte\ntime_ms() unix_time() sleep(ms)   run([\"git\", \"log\"]) !RunResult   (.code .out .err)\n```\n\n`std/fs`: `read_file(path)? write_file(path, text)? append_file file_exists delete_file(path)? list_dir(path)? make_dir(path)?`\n\n## Modules\n\n`lychee spec http db` tells how to use modules, `lychee doc sort_by` what a function does. There are `json` (also of unknown shape), `fs`, `time`, `csv`, `args`, `regex`, `http`, `web` (sites with sessions and forms), `ws`, `wire` (functions of another program), `ui` (pages without JavaScript), `net`, `db` (a database in one file), `postgres`, `jobs`, `mail`, `ai`, `oauth`, `log`, `template`, `url`, `encoding`, `hash`, `crypto`, `compress`, `zip`, `xlsx`, `math`, `big`, `decimal` (money), `linalg`, `sparse`, `solve`, `special`, `stats`, `fourier`, `heap`, `deque`, `chip`, `bus`, `extern` (C libraries; libraries for C and Python), `threads` (channels, `select`, signals), `proc`, `packages` (several files).\n"}],"isError":false}}
+  {"jsonrpc":"2.0","id":1,"result":{"content":[{"type":"text","text":"# Lychee Lang\n\nA small compiled language, statically typed: Go without its ceremony. What is not said here works as in Go, or the compiler says what to write. Files end in `.lych`; `lychee run f.lych a b` compiles and runs, `lychee test f.lych` runs the `test` blocks.\n\nFirst `lychee start \"the task in a few words\"`: it prints a tested program close to it, with the signatures it needs. Then write the whole file straight away after that pattern and run it on a sample input. Do not draft or check it in your head: every slip comes back in one line with its `fix:`.\n\n```\nimport \"std/fs\"\nimport \"std/json\"\n\nconst FILE = \"library.json\"\n\nstruct Book { id int  title str  tags []str  reader ?str }    // ?str: a str or none\n\nstruct Library { next int  books []Book }\n\nenum Order { Add(str), Lend(int, str) }\n\nfn load() !Library {                                      // `!`: may fail\n\tif !file_exists(FILE) { return Library{next: 1} }     // fields left out are zero, \"\", [], none\n\treturn json_decode[Library](read_file(FILE)?)         // `?` passes the error up; a field missing in the text fails, unless it is ?T\n}\n\nfn parse(line str) !Order {\n\tw := split(trim(line), \" \")\n\tif w[0] == \"add\" && len(w) > 1 { return Add(join(w[1..], \" \")) }\n\tif w[0] == \"lend\" && len(w) == 3 { return Lend(parse_int(w[1])?, w[2]) }\n\tfail \"bad line: ${line}\"\n}\n\nfn main() ! {                                             // an error that leaves main: `error: ...` on stderr, exit code 1\n\tlib := load()?\n\tfor line in lines(read_all()) {                       // all of standard input; args() are the arguments\n\t\torder := parse(line) catch e {                    // or `parse(line) or default`, `or return`, `or continue`\n\t\t\teprintln(e)\n\t\t\tcontinue\n\t\t}\n\t\tmatch order {\n\t\t\tAdd(title) {\n\t\t\t\tappend(lib.books, Book{id: lib.next, title: title})\n\t\t\t\tlib.next += 1\n\t\t\t}\n\t\t\tLend(id, who) {\n\t\t\t\tfor b in lib.books { if b.id == id { b.reader = who } }    // changes the one in the list\n\t\t\t}\n\t\t}\n\t}\n\tcount := {}\n\tfor b in lib.books {\n\t\tif r := b.reader { count[r] = (count[r] or 0) + 1 }\n\t}\n\tnames := keys(count)\n\tsort_by(names, n => [-count[n]])                      // changes names; most first, ties stay in order\n\tfor n in names { println(\"${pad_right(n, 10)} ${fmt(float(count[n]) / 7, 2)}\") }\n\twrite_file(FILE, json_encode(lib))?\n}\n\ntest \"parse\" {\n\tassert error_of(parse(\"x\")) == \"bad line: x\"\n}\n```\n\n## What would surprise you\n\n- Structs, lists and maps are references: `b := a` is the same one. `S{...a, x: 1}` is new, with the other fields of a, of any struct. `xs[a..b]` is a copy.\n- `m[k]` without the key stops the program, as an index out of range, a division by zero, an int overflow and a failed `assert` do (exit code 2). Write `m[k] or 0`, `if v := m[k] { }`, `has(m, k)`.\n- `s[i]` and `'a'` are bytes, and text takes a byte as its number: `t += chr(s[i])`. For long texts `push(buf, s)` on a `[]byte`, then `str(buf)`. `\"${x}\"` takes any value: floats as `1.0`, an optional text with quotes.\n- Maps keep the order of insertion. A key is an int, a str or a struct of such fields: `seen[Cell{x: 1, y: 2}] = true`. `==` compares lists and structs by content.\n- There are no globals but `const`, and one result per function: return a struct. `if` and `match` give no value.\n- `defer close(h)` runs when its block (not the function) ends; `errdefer undo(h)` only on an error.\n- Types: `int float byte bool str []T map[K]V ?T chan T fn(int) str`; generic `fn first[T](xs []T) ?T`, `struct Pair[A, B] { a A  b B }`.\n\n## Core functions\n\n```\nprint println eprintln (any values, a space between)   read_line() ?str   env(name) ?str   exit(code)\nparse_int(s) !int   parse_float(s) !float   fmt(x, decimals) str   int float byte str round floor ceil   random(n)\nis_digits(s)   is_digit is_letter is_space (c byte)   min max abs sqrt   sum min_of max_of (xs)\nappend(xs, v)  append(xs, ys...)  remove(xs, i)  pop(xs)  reverse(xs)  swap(xs, i, j)  sort_ints(xs)  sort_strs(xs)\nsort_by(xs, x => x.key)  sort(xs, (a, b) => a < b)   map(xs, f) filter any all  fold(xs, init, (acc, x) => ...)\nmake([]T, n, value)  make(map[K]V)  contains(xs, v)  bisect(sorted, v)   keys(m)  delete(m, k)\nsplit(s, sep) join(xs, sep) trim lower upper  replace(s, old, new) repeat(s, n) pad_left(s, width) pad_right\ncontains starts_with ends_with (s, part)  find(s, part) int, -1 if absent  find_from(s, part, start) find_last   bytes(s) []byte\ntime_ms() unix_time() sleep(ms)   run([\"git\", \"log\"]) !RunResult   (.code .out .err)\n```\n\n`std/fs`: `read_file(path)? write_file(path, text)? append_file file_exists delete_file(path)? list_dir(path)? make_dir(path)?`\n\n## Modules\n\n`lychee spec http db` tells how to use modules, `lychee doc sort_by` what a function does. There are `json` (also of unknown shape), `fs`, `time`, `csv`, `args`, `regex`, `http`, `web` (sites with sessions and forms), `ws`, `wire` (functions of another program), `ui` (pages without JavaScript), `net`, `db` (a database in one file), `postgres`, `jobs`, `mail`, `ai`, `oauth`, `log`, `template`, `url`, `encoding`, `hash`, `crypto`, `compress`, `zip`, `xlsx`, `math`, `big`, `decimal` (money), `linalg`, `sparse`, `solve`, `special`, `stats`, `fourier`, `heap`, `deque`, `chip`, `bus`, `extern` (C libraries; libraries for C and Python), `threads` (channels, `select`, signals), `proc`, `packages` (several files).\n"}],"isError":false}}
 === mcp: answer 11
 exit code 0
 stdout
@@ -1716,7 +1726,7 @@ stdout
 === mcp: answer 12
 exit code 0
 stdout
-  {"jsonrpc":"2.0","id":1,"result":{"content":[{"type":"text","text":"### http\n\n`import \"std/http\"`. A server with state in memory, one request at a time:\n\n```\nstruct Note { id int  text str }\nstruct Input { text str }\nstruct State { next int  notes []Note }\n\nfn reply(conn int, status int, json str) { http_send(conn, status, \"application/json\", json) }    // sends and closes\n\nfn handle(conn int, req Request, s State) {\n\tif req.path == \"/notes\" && req.method == \"POST\" {\n\t\tgot := json_decode[Input](req.body) catch e {\n\t\t\treply(conn, 400, json_encode({\"error\": e}))\n\t\t\treturn\n\t\t}\n\t\tnote := Note{id: s.next, text: got.text}\n\t\tappend(s.notes, note)\n\t\ts.next += 1\n\t\treply(conn, 201, json_encode(note))\n\t} else if req.path == \"/notes\" && req.method == \"GET\" {\n\t\tword := query_get(req.query, \"word\") or \"\"        // ?word=x, decoded\n\t\treply(conn, 200, json_encode(filter(s.notes, n => contains(n.text, word))))\n\t} else {\n\t\treply(conn, 404, json_encode({\"error\": \"not found\"}))\n\t}\n}\n\nfn main() ! {\n\tserver := http_listen(8080)?\n\ts := State{next: 1}\n\twhile true {\n\t\tconn := http_accept(server)?\n\t\treq := http_read(conn) catch e { continue }\n\t\thandle(conn, req, s)\n\t}\n}\n```\n\n`req.method`, `req.path` (without the query), `req.query` (`\"\"` if none), `req.body`, `req.headers` (a map with lower-case names). Also `http_redirect(conn, url)`, `html_escape(s)`, `url_decode(s)`, and `query_get` for a form body. `http_serve` below gives each worker its own copy of the state, so data in memory needs this loop.\n\nClient, http and https:\n\n```\nr := http_get(url)?                          // r.status r.body r.type r.headers (lower-case names)\nr = http_post(url, \"application/json\", body)?\nr = http_fetch(\"PUT\", url, headers, body)?   // headers map[str]str\n```\n\nAny status is a result, not an error. Redirects are followed and connections reused. `http_timeout(ms)` sets the limit for each wait (default 30 s). `s := http_stream(\"POST\", url, headers, body)?` gives the body as it comes: `while p := http_piece(s)? { }`, or `http_event(s)?` with `.name .data` for server-sent events; `http_stop(s)` cuts it off.\n\nParallel server with keep-alive, one worker per processor:\n\n```\nfn handle(req Request) !Response {\n\treturn Response{status: 200, type: \"text/html\", body: \"<h1>hi</h1>\"}   // type defaults to text/plain; also headers map[str]str\n}\nhttp_serve(8080, handle)?                 // returns after Ctrl+C or SIGTERM\nhttp_serve(8080, handle2, state)?         // handle2(req Request, s T) !Response; each worker gets a copy of state\n```\n\n`http_tls(\"fullchain.pem\", \"key.pem\")?` before it (or `web_serve`) serves https, TLS 1.3 with a P-256 key; `http_to_https(80)` also sends plain http there. `http_tls_auto(AutoTls{names: [\"example.com\"], agree_terms: true})?` in their place gets and renews the certificate from Let's Encrypt by itself and opens port 80 too; ask the owner of the site before agreeing to its terms.\n\n`s := http_open(\"127.0.0.1\", 8080)?` opens a server for this machine only; `http_serve(s, handle)?` takes it in place of the port, `http_shutdown(s)` ends it from any thread, `http_port_of(s)` is its port. A program may have several.\n\nAn answer bit by bit (events, the words of a model): `c := make(chan str, 100)`, `spawn(work, c, http_gone(req))`, `return http_pieces(\"text/event-stream\", c)`; `work` sends `\"data: ${x}\\n\\n\"` to c and closes it at the end. `http_gone(req) chan int` closes when the client has left: `select(gone, 0) == 0`.\n\nPort 0 takes a free port; `http_port()?` returns it once the server, running on another thread, accepts connections.\n\n`n := http_body[Note](req)?` reads JSON or a form into a struct and `http_query[Search](req)?` the query; what does not fit answers 400 naming the field. `fail http_error(404, \"no such note\")` answers that status with `{\"error\": ...}`. Any other error that leaves a handler answers 500 and goes to stderr; so does a runtime error, and the server goes on. After `http_serve` has ended, `db_close(db)`.\n\n### db\n\n`import \"std/db\"`: a crash-safe database in one file. `db := db_open(\"app.db\")?`, `db_put(db, k, v)?`, `db_get(db, k) ?str`, `db_delete(db, k)?`, `db_prefix(db, p, 0) []DbItem` (`.key .value`). Rows are `map[str]str` with an `\"id\"`: `id := db_insert(db, \"notes\", db_fields([\"title\", t]))?`, `db_row(db, \"notes\", id) ?map[str]str`, `db_update(db, \"notes\", id, changes)?`, `db_remove(db, \"notes\", id)?`, `db_index(db, \"notes\", \"user\")?`, `db_select(db, Query{table: \"notes\", where: \"user\", eq: u, desc: true, limit: 20}) []map[str]str` (also `min max prefix order offset`, one more condition as `also: Query{where: \"done\", eq: \"false\"}`, a second table as `join: \"users\", on: \"user\"`, which adds its fields as `users_name`, and `group: \"user\", sum: \"total\"`, which gives rows with `count` and `sum`). Structs of int, float, bool, str fields and optionals of them work as rows: `db_insert(db, \"notes\", note)?`, `db_select_as[Note](db, q)? []Note`, `db_row_as[Note](db, \"notes\", id)? ?Note`. `db_transaction(db, () => { ...; return id })?` keeps all of its changes or none.\n"}],"isError":false}}
+  {"jsonrpc":"2.0","id":1,"result":{"content":[{"type":"text","text":"### http\n\n`import \"std/http\"`. A server with state in memory, one request at a time:\n\n```\nstruct Note { id int  text str }\nstruct Input { text str }\nstruct State { next int  notes []Note }\n\nfn reply(conn, status int, json str) { http_send(conn, status, \"application/json\", json) }        // sends and closes\n\nfn handle(conn int, req Request, s State) {\n\tif req.path == \"/notes\" && req.method == \"POST\" {\n\t\tgot := json_decode[Input](req.body) catch e {\n\t\t\treply(conn, 400, json_encode({\"error\": e}))\n\t\t\treturn\n\t\t}\n\t\tnote := Note{id: s.next, text: got.text}\n\t\tappend(s.notes, note)\n\t\ts.next += 1\n\t\treply(conn, 201, json_encode(note))\n\t} else if req.path == \"/notes\" && req.method == \"GET\" {\n\t\tword := query_get(req.query, \"word\") or \"\"        // ?word=x, decoded\n\t\treply(conn, 200, json_encode(filter(s.notes, n => contains(n.text, word))))\n\t} else {\n\t\treply(conn, 404, json_encode({\"error\": \"not found\"}))\n\t}\n}\n\nfn main() ! {\n\tserver := http_listen(8080)?\n\ts := State{next: 1}\n\twhile true {\n\t\tconn := http_accept(server)?\n\t\treq := http_read(conn) catch e { continue }\n\t\thandle(conn, req, s)\n\t}\n}\n```\n\n`req.method`, `req.path` (without the query), `req.query` (`\"\"` if none), `req.body`, `req.headers` (a map with lower-case names). Also `http_redirect(conn, url)`, `html_escape(s)`, `url_decode(s)`, and `query_get` for a form body. `http_serve` below gives each worker its own copy of the state, so data in memory needs this loop.\n\nClient, http and https:\n\n```\nr := http_get(url)?                          // r.status r.body r.type r.headers (lower-case names)\nr = http_post(url, \"application/json\", body)?\nr = http_fetch(\"PUT\", url, headers, body)?   // headers map[str]str\nr = http_try(5, \"GET\", url, headers, body)?  // up to 5 times\n```\n\nAny status is a result, not an error. `http_try` repeats after network errors, 429 and 5xx, with growing pauses or those of `Retry-After` (60 s at most), and gives the last answer or error; a POST without an `Idempotency-Key` header only when it surely did nothing. `http_timeout(ms)` sets the limit for each wait (default 30 s). `s := http_stream(\"POST\", url, headers, body)?` gives the body as it comes: `while p := http_piece(s)? { }`, or `http_event(s)?` with `.name .data` for server-sent events; `http_stop(s)` cuts it off.\n\nParallel server with keep-alive, one worker per processor:\n\n```\nfn handle(req Request) !Response {\n\treturn Response{status: 200, type: \"text/html\", body: \"<h1>hi</h1>\"}   // type defaults to text/plain; also headers map[str]str\n}\nhttp_serve(8080, handle)?                 // returns after Ctrl+C or SIGTERM\nhttp_serve(8080, handle2, state)?         // handle2(req Request, s T) !Response; each worker gets a copy of state\n```\n\n`http_tls(\"fullchain.pem\", \"key.pem\")?` before it (or `web_serve`) serves https, TLS 1.3 with a P-256 key; `http_to_https(80)` also sends plain http there. `http_tls_auto(AutoTls{names: [\"example.com\"], agree_terms: true})?` in their place gets and renews the certificate from Let's Encrypt by itself and opens port 80 too; ask the owner of the site before agreeing to its terms.\n\n`s := http_open(\"127.0.0.1\", 8080)?` opens a server for this machine only; `http_serve(s, handle)?` takes it in place of the port, `http_shutdown(s)` ends it from any thread, `http_port_of(s)` is its port. A program may have several.\n\nAn answer bit by bit (events, the words of a model): `c := make(chan str, 100)`, `spawn(work, c, http_gone(req))`, `return http_pieces(\"text/event-stream\", c)`; `work` sends `\"data: ${x}\\n\\n\"` to c and closes it at the end. `http_gone(req) chan int` closes when the client has left: `select(gone, 0) == 0`.\n\nPort 0 takes a free port; `http_port()?` returns it once the server, running on another thread, accepts connections.\n\n`n := http_body[Note](req)?` reads JSON or a form into a struct and `http_query[Search](req)?` the query; what does not fit answers 400 naming the field. `fail http_error(404, \"no such note\")` answers that status with `{\"error\": ...}`. Any other error that leaves a handler answers 500 and goes to stderr; so does a runtime error, and the server goes on. After `http_serve` has ended, `db_close(db)`.\n\n### db\n\n`import \"std/db\"`: a crash-safe database in one file. `db := db_open(\"app.db\")?`, `db_put(db, k, v)?`, `db_get(db, k) ?str`, `db_delete(db, k)?`, `db_prefix(db, p, 0) []DbItem` (`.key .value`). Rows are `map[str]str` with an `\"id\"`: `id := db_insert(db, \"notes\", db_fields([\"title\", t]))?`, `db_row(db, \"notes\", id) ?map[str]str`, `db_update(db, \"notes\", id, changes)?`, `db_remove(db, \"notes\", id)?`, `db_index(db, \"notes\", \"user\")?`, `db_select(db, Query{table: \"notes\", where: \"user\", eq: u, desc: true, limit: 20}) []map[str]str` (also `min max prefix order offset`, one more condition as `also: Query{where: \"done\", eq: \"false\"}`, a second table as `join: \"users\", on: \"user\"`, which adds its fields as `users_name`, and `group: \"user\", sum: \"total\"`, which gives rows with `count` and `sum`). Structs of int, float, bool, str, enums without values and optionals of them work as rows: `db_insert(db, \"notes\", note)?`, `db_select_as[Note](db, q)? []Note`, `db_row_as[Note](db, \"notes\", id)? ?Note`. `db_transaction(db, () => { ...; return id })?` keeps all of its changes or none. In a test `db := db_for_test()?` is an empty one that is deleted after the tests.\n"}],"isError":false}}
 === mcp: answer 13
 exit code 0
 stdout
@@ -1725,15 +1735,15 @@ stdout
 === mcp: answer 14
 exit code 0
 stdout
-  {"jsonrpc":"2.0","id":1,"result":{"content":[{"type":"text","text":"# Lychee Lang\n\nA small compiled language, statically typed: Go without its ceremony. What is not said here works as in Go, or the compiler says what to write. Files end in `.lych`; `lychee run f.lych a b` compiles and runs, `lychee test f.lych` runs the `test` blocks.\n\nFirst `lychee start \"the task in a few words\"`: it prints a tested program close to it, with the signatures it needs. Then write the whole file straight away after that pattern and run it on a sample input. Do not draft or check it in your head: every slip comes back in one line with its `fix:`.\n\n```\nimport \"std/fs\"\nimport \"std/json\"\n\nconst FILE = \"library.json\"\n\nstruct Book { id int  title str  tags []str  reader ?str }    // ?str: a str or none\n\nstruct Library { next int  books []Book }\n\nenum Order { Add(str), Lend(int, str) }\n\nfn load() !Library {                                      // `!`: may fail\n\tif !file_exists(FILE) { return Library{next: 1} }     // fields left out are zero, \"\", [], none\n\treturn json_decode[Library](read_file(FILE)?)         // `?` passes the error up; a field missing in the text fails, unless it is ?T\n}\n\nfn parse(line str) !Order {\n\tw := split(trim(line), \" \")\n\tif w[0] == \"add\" && len(w) > 1 { return Add(join(w[1..], \" \")) }\n\tif w[0] == \"lend\" && len(w) == 3 { return Lend(parse_int(w[1])?, w[2]) }\n\tfail \"bad line: ${line}\"\n}\n\nfn main() ! {                                             // an error that leaves main: `error: ...` on stderr, exit code 1\n\tlib := load()?\n\tfor line in lines(read_all()) {                       // all of standard input; args() are the arguments\n\t\torder := parse(line) catch e {                    // or `parse(line) or default`, `or return`, `or continue`\n\t\t\teprintln(e)\n\t\t\tcontinue\n\t\t}\n\t\tmatch order {\n\t\t\tAdd(title) {\n\t\t\t\tappend(lib.books, Book{id: lib.next, title: title})\n\t\t\t\tlib.next += 1\n\t\t\t}\n\t\t\tLend(id, who) {\n\t\t\t\tfor b in lib.books { if b.id == id { b.reader = who } }    // changes the one in the list\n\t\t\t}\n\t\t}\n\t}\n\tcount := {}\n\tfor b in lib.books {\n\t\tif r := b.reader { count[r] = (count[r] or 0) + 1 }\n\t}\n\tnames := keys(count)\n\tsort_by(names, n => [-count[n]])                      // changes names; most first, ties stay in order\n\tfor n in names { println(\"${pad_right(n, 10)} ${fmt(float(count[n]) / 7, 2)}\") }\n\twrite_file(FILE, json_encode(lib))?\n}\n\ntest \"parse\" {\n\tassert error_of(parse(\"x\")) == \"bad line: x\"\n}\n```\n\n## What would surprise you\n\n- Structs, lists and maps are references: `b := a` is the same one, also for structs. `xs[a..b]` is a copy.\n- `m[k]` without the key stops the program, as an index out of range, a division by zero, an int overflow and a failed `assert` do (exit code 2). Write `m[k] or 0`, `if v := m[k] { }`, `has(m, k)`.\n- `s[i]` and `'a'` are bytes, and text takes a byte as its number: `t += chr(s[i])`. For long texts `push(buf, s)` on a `[]byte`, then `str(buf)`. `\"${x}\"` takes any value: floats as `1.0`, an optional text with quotes.\n- Maps keep the order of insertion. A key is an int, a str or a struct of such fields: `seen[Cell{x: 1, y: 2}] = true`. `==` compares lists and structs by content.\n- There are no globals but `const`, and one result per function: return a struct. `if` and `match` give no value.\n- Types: `int float byte bool str []T map[K]V ?T chan T fn(int) str`; generic `fn first[T](xs []T) ?T`, `struct Pair[A, B] { a A  b B }`.\n\n## Core functions\n\n```\nprint println eprintln (any values, a space between)   read_line() ?str   env(name) ?str   exit(code)\nparse_int(s) !int   parse_float(s) !float   fmt(x, decimals) str   int float byte str round floor ceil   random(n)\nis_digits(s)   is_digit is_letter is_space (c byte)   min max abs sqrt   sum min_of max_of (xs)\nappend(xs, v)  append(xs, ys...)  remove(xs, i)  pop(xs)  reverse(xs)  swap(xs, i, j)  sort_ints(xs)  sort_strs(xs)\nsort_by(xs, x => x.key)  sort(xs, (a, b) => a < b)   map(xs, f) filter any all  fold(xs, init, (acc, x) => ...)\nmake([]T, n, value)  make(map[K]V)  contains(xs, v)  bisect(sorted, v)   keys(m)  delete(m, k)\nsplit(s, sep) join(xs, sep) trim lower upper  replace(s, old, new) repeat(s, n) pad_left(s, width) pad_right\ncontains starts_with ends_with (s, part)  find(s, part) int, -1 if absent  find_from(s, part, start) find_last   bytes(s) []byte\ntime_ms() unix_time() sleep(ms)   run([\"git\", \"log\"]) !RunResult   (.code .out .err)\n```\n\n`std/fs`: `read_file(path)? write_file(path, text)? append_file file_exists delete_file(path)? list_dir(path)? make_dir(path)?`\n\n## Modules\n\n`lychee spec http db` tells how to use modules, `lychee doc sort_by` what a function does. There are `json` (also of unknown shape), `fs`, `time`, `csv`, `args`, `regex`, `http`, `web` (sites with sessions and forms), `ws`, `wire` (functions of another program), `ui` (pages without JavaScript), `net`, `db` (a database in one file), `postgres`, `jobs`, `mail`, `ai`, `oauth`, `log`, `template`, `url`, `encoding`, `hash`, `crypto`, `compress`, `zip`, `xlsx`, `math`, `big`, `decimal` (money), `linalg`, `sparse`, `solve`, `special`, `stats`, `fourier`, `heap`, `deque`, `chip`, `bus`, `extern` (C libraries; libraries for C and Python), `threads` (channels, `select`, signals), `proc`, `packages` (several files).\n"}],"isError":false}}
+  {"jsonrpc":"2.0","id":1,"result":{"content":[{"type":"text","text":"# Lychee Lang\n\nA small compiled language, statically typed: Go without its ceremony. What is not said here works as in Go, or the compiler says what to write. Files end in `.lych`; `lychee run f.lych a b` compiles and runs, `lychee test f.lych` runs the `test` blocks.\n\nFirst `lychee start \"the task in a few words\"`: it prints a tested program close to it, with the signatures it needs. Then write the whole file straight away after that pattern and run it on a sample input. Do not draft or check it in your head: every slip comes back in one line with its `fix:`.\n\n```\nimport \"std/fs\"\nimport \"std/json\"\n\nconst FILE = \"library.json\"\n\nstruct Book { id int  title str  tags []str  reader ?str }    // ?str: a str or none\n\nstruct Library { next int  books []Book }\n\nenum Order { Add(str), Lend(int, str) }\n\nfn load() !Library {                                      // `!`: may fail\n\tif !file_exists(FILE) { return Library{next: 1} }     // fields left out are zero, \"\", [], none\n\treturn json_decode[Library](read_file(FILE)?)         // `?` passes the error up; a field missing in the text fails, unless it is ?T\n}\n\nfn parse(line str) !Order {\n\tw := split(trim(line), \" \")\n\tif w[0] == \"add\" && len(w) > 1 { return Add(join(w[1..], \" \")) }\n\tif w[0] == \"lend\" && len(w) == 3 { return Lend(parse_int(w[1])?, w[2]) }\n\tfail \"bad line: ${line}\"\n}\n\nfn main() ! {                                             // an error that leaves main: `error: ...` on stderr, exit code 1\n\tlib := load()?\n\tfor line in lines(read_all()) {                       // all of standard input; args() are the arguments\n\t\torder := parse(line) catch e {                    // or `parse(line) or default`, `or return`, `or continue`\n\t\t\teprintln(e)\n\t\t\tcontinue\n\t\t}\n\t\tmatch order {\n\t\t\tAdd(title) {\n\t\t\t\tappend(lib.books, Book{id: lib.next, title: title})\n\t\t\t\tlib.next += 1\n\t\t\t}\n\t\t\tLend(id, who) {\n\t\t\t\tfor b in lib.books { if b.id == id { b.reader = who } }    // changes the one in the list\n\t\t\t}\n\t\t}\n\t}\n\tcount := {}\n\tfor b in lib.books {\n\t\tif r := b.reader { count[r] = (count[r] or 0) + 1 }\n\t}\n\tnames := keys(count)\n\tsort_by(names, n => [-count[n]])                      // changes names; most first, ties stay in order\n\tfor n in names { println(\"${pad_right(n, 10)} ${fmt(float(count[n]) / 7, 2)}\") }\n\twrite_file(FILE, json_encode(lib))?\n}\n\ntest \"parse\" {\n\tassert error_of(parse(\"x\")) == \"bad line: x\"\n}\n```\n\n## What would surprise you\n\n- Structs, lists and maps are references: `b := a` is the same one. `S{...a, x: 1}` is new, with the other fields of a, of any struct. `xs[a..b]` is a copy.\n- `m[k]` without the key stops the program, as an index out of range, a division by zero, an int overflow and a failed `assert` do (exit code 2). Write `m[k] or 0`, `if v := m[k] { }`, `has(m, k)`.\n- `s[i]` and `'a'` are bytes, and text takes a byte as its number: `t += chr(s[i])`. For long texts `push(buf, s)` on a `[]byte`, then `str(buf)`. `\"${x}\"` takes any value: floats as `1.0`, an optional text with quotes.\n- Maps keep the order of insertion. A key is an int, a str or a struct of such fields: `seen[Cell{x: 1, y: 2}] = true`. `==` compares lists and structs by content.\n- There are no globals but `const`, and one result per function: return a struct. `if` and `match` give no value.\n- `defer close(h)` runs when its block (not the function) ends; `errdefer undo(h)` only on an error.\n- Types: `int float byte bool str []T map[K]V ?T chan T fn(int) str`; generic `fn first[T](xs []T) ?T`, `struct Pair[A, B] { a A  b B }`.\n\n## Core functions\n\n```\nprint println eprintln (any values, a space between)   read_line() ?str   env(name) ?str   exit(code)\nparse_int(s) !int   parse_float(s) !float   fmt(x, decimals) str   int float byte str round floor ceil   random(n)\nis_digits(s)   is_digit is_letter is_space (c byte)   min max abs sqrt   sum min_of max_of (xs)\nappend(xs, v)  append(xs, ys...)  remove(xs, i)  pop(xs)  reverse(xs)  swap(xs, i, j)  sort_ints(xs)  sort_strs(xs)\nsort_by(xs, x => x.key)  sort(xs, (a, b) => a < b)   map(xs, f) filter any all  fold(xs, init, (acc, x) => ...)\nmake([]T, n, value)  make(map[K]V)  contains(xs, v)  bisect(sorted, v)   keys(m)  delete(m, k)\nsplit(s, sep) join(xs, sep) trim lower upper  replace(s, old, new) repeat(s, n) pad_left(s, width) pad_right\ncontains starts_with ends_with (s, part)  find(s, part) int, -1 if absent  find_from(s, part, start) find_last   bytes(s) []byte\ntime_ms() unix_time() sleep(ms)   run([\"git\", \"log\"]) !RunResult   (.code .out .err)\n```\n\n`std/fs`: `read_file(path)? write_file(path, text)? append_file file_exists delete_file(path)? list_dir(path)? make_dir(path)?`\n\n## Modules\n\n`lychee spec http db` tells how to use modules, `lychee doc sort_by` what a function does. There are `json` (also of unknown shape), `fs`, `time`, `csv`, `args`, `regex`, `http`, `web` (sites with sessions and forms), `ws`, `wire` (functions of another program), `ui` (pages without JavaScript), `net`, `db` (a database in one file), `postgres`, `jobs`, `mail`, `ai`, `oauth`, `log`, `template`, `url`, `encoding`, `hash`, `crypto`, `compress`, `zip`, `xlsx`, `math`, `big`, `decimal` (money), `linalg`, `sparse`, `solve`, `special`, `stats`, `fourier`, `heap`, `deque`, `chip`, `bus`, `extern` (C libraries; libraries for C and Python), `threads` (channels, `select`, signals), `proc`, `packages` (several files).\n"}],"isError":false}}
 === mcp: answer 15
 exit code 0
 stdout
-  {"jsonrpc":"2.0","id":1,"result":{"content":[{"type":"text","text":"# Lychee Lang\n\nA small compiled language, statically typed: Go without its ceremony. What is not said here works as in Go, or the compiler says what to write. Files end in `.lych`; `lychee run f.lych a b` compiles and runs, `lychee test f.lych` runs the `test` blocks.\n\nFirst `lychee start \"the task in a few words\"`: it prints a tested program close to it, with the signatures it needs. Then write the whole file straight away after that pattern and run it on a sample input. Do not draft or check it in your head: every slip comes back in one line with its `fix:`.\n\n```\nimport \"std/fs\"\nimport \"std/json\"\n\nconst FILE = \"library.json\"\n\nstruct Book { id int  title str  tags []str  reader ?str }    // ?str: a str or none\n\nstruct Library { next int  books []Book }\n\nenum Order { Add(str), Lend(int, str) }\n\nfn load() !Library {                                      // `!`: may fail\n\tif !file_exists(FILE) { return Library{next: 1} }     // fields left out are zero, \"\", [], none\n\treturn json_decode[Library](read_file(FILE)?)         // `?` passes the error up; a field missing in the text fails, unless it is ?T\n}\n\nfn parse(line str) !Order {\n\tw := split(trim(line), \" \")\n\tif w[0] == \"add\" && len(w) > 1 { return Add(join(w[1..], \" \")) }\n\tif w[0] == \"lend\" && len(w) == 3 { return Lend(parse_int(w[1])?, w[2]) }\n\tfail \"bad line: ${line}\"\n}\n\nfn main() ! {                                             // an error that leaves main: `error: ...` on stderr, exit code 1\n\tlib := load()?\n\tfor line in lines(read_all()) {                       // all of standard input; args() are the arguments\n\t\torder := parse(line) catch e {                    // or `parse(line) or default`, `or return`, `or continue`\n\t\t\teprintln(e)\n\t\t\tcontinue\n\t\t}\n\t\tmatch order {\n\t\t\tAdd(title) {\n\t\t\t\tappend(lib.books, Book{id: lib.next, title: title})\n\t\t\t\tlib.next += 1\n\t\t\t}\n\t\t\tLend(id, who) {\n\t\t\t\tfor b in lib.books { if b.id == id { b.reader = who } }    // changes the one in the list\n\t\t\t}\n\t\t}\n\t}\n\tcount := {}\n\tfor b in lib.books {\n\t\tif r := b.reader { count[r] = (count[r] or 0) + 1 }\n\t}\n\tnames := keys(count)\n\tsort_by(names, n => [-count[n]])                      // changes names; most first, ties stay in order\n\tfor n in names { println(\"${pad_right(n, 10)} ${fmt(float(count[n]) / 7, 2)}\") }\n\twrite_file(FILE, json_encode(lib))?\n}\n\ntest \"parse\" {\n\tassert error_of(parse(\"x\")) == \"bad line: x\"\n}\n```\n\n## What would surprise you\n\n- Structs, lists and maps are references: `b := a` is the same one, also for structs. `xs[a..b]` is a copy.\n- `m[k]` without the key stops the program, as an index out of range, a division by zero, an int overflow and a failed `assert` do (exit code 2). Write `m[k] or 0`, `if v := m[k] { }`, `has(m, k)`.\n- `s[i]` and `'a'` are bytes, and text takes a byte as its number: `t += chr(s[i])`. For long texts `push(buf, s)` on a `[]byte`, then `str(buf)`. `\"${x}\"` takes any value: floats as `1.0`, an optional text with quotes.\n- Maps keep the order of insertion. A key is an int, a str or a struct of such fields: `seen[Cell{x: 1, y: 2}] = true`. `==` compares lists and structs by content.\n- There are no globals but `const`, and one result per function: return a struct. `if` and `match` give no value.\n- Types: `int float byte bool str []T map[K]V ?T chan T fn(int) str`; generic `fn first[T](xs []T) ?T`, `struct Pair[A, B] { a A  b B }`.\n\n## Core functions\n\n```\nprint println eprintln (any values, a space between)   read_line() ?str   env(name) ?str   exit(code)\nparse_int(s) !int   parse_float(s) !float   fmt(x, decimals) str   int float byte str round floor ceil   random(n)\nis_digits(s)   is_digit is_letter is_space (c byte)   min max abs sqrt   sum min_of max_of (xs)\nappend(xs, v)  append(xs, ys...)  remove(xs, i)  pop(xs)  reverse(xs)  swap(xs, i, j)  sort_ints(xs)  sort_strs(xs)\nsort_by(xs, x => x.key)  sort(xs, (a, b) => a < b)   map(xs, f) filter any all  fold(xs, init, (acc, x) => ...)\nmake([]T, n, value)  make(map[K]V)  contains(xs, v)  bisect(sorted, v)   keys(m)  delete(m, k)\nsplit(s, sep) join(xs, sep) trim lower upper  replace(s, old, new) repeat(s, n) pad_left(s, width) pad_right\ncontains starts_with ends_with (s, part)  find(s, part) int, -1 if absent  find_from(s, part, start) find_last   bytes(s) []byte\ntime_ms() unix_time() sleep(ms)   run([\"git\", \"log\"]) !RunResult   (.code .out .err)\n```\n\n`std/fs`: `read_file(path)? write_file(path, text)? append_file file_exists delete_file(path)? list_dir(path)? make_dir(path)?`\n\n## Modules\n\n`lychee spec http db` tells how to use modules, `lychee doc sort_by` what a function does. There are `json` (also of unknown shape), `fs`, `time`, `csv`, `args`, `regex`, `http`, `web` (sites with sessions and forms), `ws`, `wire` (functions of another program), `ui` (pages without JavaScript), `net`, `db` (a database in one file), `postgres`, `jobs`, `mail`, `ai`, `oauth`, `log`, `template`, `url`, `encoding`, `hash`, `crypto`, `compress`, `zip`, `xlsx`, `math`, `big`, `decimal` (money), `linalg`, `sparse`, `solve`, `special`, `stats`, `fourier`, `heap`, `deque`, `chip`, `bus`, `extern` (C libraries; libraries for C and Python), `threads` (channels, `select`, signals), `proc`, `packages` (several files).\n"}],"isError":false}}
+  {"jsonrpc":"2.0","id":1,"result":{"content":[{"type":"text","text":"# Lychee Lang\n\nA small compiled language, statically typed: Go without its ceremony. What is not said here works as in Go, or the compiler says what to write. Files end in `.lych`; `lychee run f.lych a b` compiles and runs, `lychee test f.lych` runs the `test` blocks.\n\nFirst `lychee start \"the task in a few words\"`: it prints a tested program close to it, with the signatures it needs. Then write the whole file straight away after that pattern and run it on a sample input. Do not draft or check it in your head: every slip comes back in one line with its `fix:`.\n\n```\nimport \"std/fs\"\nimport \"std/json\"\n\nconst FILE = \"library.json\"\n\nstruct Book { id int  title str  tags []str  reader ?str }    // ?str: a str or none\n\nstruct Library { next int  books []Book }\n\nenum Order { Add(str), Lend(int, str) }\n\nfn load() !Library {                                      // `!`: may fail\n\tif !file_exists(FILE) { return Library{next: 1} }     // fields left out are zero, \"\", [], none\n\treturn json_decode[Library](read_file(FILE)?)         // `?` passes the error up; a field missing in the text fails, unless it is ?T\n}\n\nfn parse(line str) !Order {\n\tw := split(trim(line), \" \")\n\tif w[0] == \"add\" && len(w) > 1 { return Add(join(w[1..], \" \")) }\n\tif w[0] == \"lend\" && len(w) == 3 { return Lend(parse_int(w[1])?, w[2]) }\n\tfail \"bad line: ${line}\"\n}\n\nfn main() ! {                                             // an error that leaves main: `error: ...` on stderr, exit code 1\n\tlib := load()?\n\tfor line in lines(read_all()) {                       // all of standard input; args() are the arguments\n\t\torder := parse(line) catch e {                    // or `parse(line) or default`, `or return`, `or continue`\n\t\t\teprintln(e)\n\t\t\tcontinue\n\t\t}\n\t\tmatch order {\n\t\t\tAdd(title) {\n\t\t\t\tappend(lib.books, Book{id: lib.next, title: title})\n\t\t\t\tlib.next += 1\n\t\t\t}\n\t\t\tLend(id, who) {\n\t\t\t\tfor b in lib.books { if b.id == id { b.reader = who } }    // changes the one in the list\n\t\t\t}\n\t\t}\n\t}\n\tcount := {}\n\tfor b in lib.books {\n\t\tif r := b.reader { count[r] = (count[r] or 0) + 1 }\n\t}\n\tnames := keys(count)\n\tsort_by(names, n => [-count[n]])                      // changes names; most first, ties stay in order\n\tfor n in names { println(\"${pad_right(n, 10)} ${fmt(float(count[n]) / 7, 2)}\") }\n\twrite_file(FILE, json_encode(lib))?\n}\n\ntest \"parse\" {\n\tassert error_of(parse(\"x\")) == \"bad line: x\"\n}\n```\n\n## What would surprise you\n\n- Structs, lists and maps are references: `b := a` is the same one. `S{...a, x: 1}` is new, with the other fields of a, of any struct. `xs[a..b]` is a copy.\n- `m[k]` without the key stops the program, as an index out of range, a division by zero, an int overflow and a failed `assert` do (exit code 2). Write `m[k] or 0`, `if v := m[k] { }`, `has(m, k)`.\n- `s[i]` and `'a'` are bytes, and text takes a byte as its number: `t += chr(s[i])`. For long texts `push(buf, s)` on a `[]byte`, then `str(buf)`. `\"${x}\"` takes any value: floats as `1.0`, an optional text with quotes.\n- Maps keep the order of insertion. A key is an int, a str or a struct of such fields: `seen[Cell{x: 1, y: 2}] = true`. `==` compares lists and structs by content.\n- There are no globals but `const`, and one result per function: return a struct. `if` and `match` give no value.\n- `defer close(h)` runs when its block (not the function) ends; `errdefer undo(h)` only on an error.\n- Types: `int float byte bool str []T map[K]V ?T chan T fn(int) str`; generic `fn first[T](xs []T) ?T`, `struct Pair[A, B] { a A  b B }`.\n\n## Core functions\n\n```\nprint println eprintln (any values, a space between)   read_line() ?str   env(name) ?str   exit(code)\nparse_int(s) !int   parse_float(s) !float   fmt(x, decimals) str   int float byte str round floor ceil   random(n)\nis_digits(s)   is_digit is_letter is_space (c byte)   min max abs sqrt   sum min_of max_of (xs)\nappend(xs, v)  append(xs, ys...)  remove(xs, i)  pop(xs)  reverse(xs)  swap(xs, i, j)  sort_ints(xs)  sort_strs(xs)\nsort_by(xs, x => x.key)  sort(xs, (a, b) => a < b)   map(xs, f) filter any all  fold(xs, init, (acc, x) => ...)\nmake([]T, n, value)  make(map[K]V)  contains(xs, v)  bisect(sorted, v)   keys(m)  delete(m, k)\nsplit(s, sep) join(xs, sep) trim lower upper  replace(s, old, new) repeat(s, n) pad_left(s, width) pad_right\ncontains starts_with ends_with (s, part)  find(s, part) int, -1 if absent  find_from(s, part, start) find_last   bytes(s) []byte\ntime_ms() unix_time() sleep(ms)   run([\"git\", \"log\"]) !RunResult   (.code .out .err)\n```\n\n`std/fs`: `read_file(path)? write_file(path, text)? append_file file_exists delete_file(path)? list_dir(path)? make_dir(path)?`\n\n## Modules\n\n`lychee spec http db` tells how to use modules, `lychee doc sort_by` what a function does. There are `json` (also of unknown shape), `fs`, `time`, `csv`, `args`, `regex`, `http`, `web` (sites with sessions and forms), `ws`, `wire` (functions of another program), `ui` (pages without JavaScript), `net`, `db` (a database in one file), `postgres`, `jobs`, `mail`, `ai`, `oauth`, `log`, `template`, `url`, `encoding`, `hash`, `crypto`, `compress`, `zip`, `xlsx`, `math`, `big`, `decimal` (money), `linalg`, `sparse`, `solve`, `special`, `stats`, `fourier`, `heap`, `deque`, `chip`, `bus`, `extern` (C libraries; libraries for C and Python), `threads` (channels, `select`, signals), `proc`, `packages` (several files).\n"}],"isError":false}}
 === mcp: answer 16
 exit code 0
 stdout
-  {"jsonrpc":"2.0","id":1,"result":{"content":[{"type":"text","text":"struct JsonReader { text str, at int, depth int, ks int, ke int, key str, loose bool, quoted bool, blank bool }\nstruct Dyn { kind int, text str, list ?[]Dyn, fields ?map[str]Dyn }\nenum Json { JNull, JBool(bool), JNum(float), JStr(str), JList([]Json), JObj(map[str]Json) }\nfn json_parse(text str) !Json\nfn json_text(j Json) str\nfn json_quote(s str) str\nfn json_get(j Json, key str) ?Json\nfn json_encode[T](v T) str\nfn json_encode_some[T](v T) str\nfn json_decode[T](text str) !T\nfn form_decode[T](text str) !T\n"}],"isError":false}}
+  {"jsonrpc":"2.0","id":1,"result":{"content":[{"type":"text","text":"struct JsonReader { text str, at int, depth int, ks int, ke int, key str, loose bool, quoted bool, blank bool }\nstruct Dyn { kind int, text str, list ?[]Dyn, fields ?map[str]Dyn }\nenum Json { JNull, JBool(bool), JNum(float), JStr(str), JList([]Json), JObj(map[str]Json) }\nfn json_parse(text str) !Json\nfn json_text(j Json) str\nfn json_quote(s str) str\nfn json_get(j Json, key str) ?Json\nfn json_encode[T](v T) str\nfn json_encode_some[T](v T) str\nfn json_decode[T](text str) !T\nfn form_decode[T](text str) !T\nfn form_decode_with[T](text, decimal str) !T\n"}],"isError":false}}
 === mcp: answer 17
 exit code 0
 stdout

@@ -127,4 +127,4 @@ What was run is in the list below. Times are not among it: the simulator says no
 - **`lychee profile`.**
 - **Speed work for the processor**: the atomic instructions of ARMv8.1, which scale better with many cores; vectors for the kernels of `std/linalg` and `std/fourier`; SHA-512 with the instructions of ARMv8.2; `madd`; the return before the prologue that x86-64 has.
 - **The checking mode** of the interpreter (`LYCHEE_INTERP=check`) on ARM64: it makes the system calls of x86-64.
-- **Other systems on ARM64**: macOS and Windows.
+- **Windows on ARM64.** macOS has [a page of its own](MACOS.md).

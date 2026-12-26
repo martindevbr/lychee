@@ -56,7 +56,7 @@ fn ckt_check_noting(path str, clean map[str]bool, kept map[str]load.Parse) str {
 	mode := load.CHECK
 	// Programs for a page import std/js.
 	if starts_with(path, "examples/browser/") { mode += load.WASM }
-	for place in ["examples/chip/", "examples/start/chip.lych", "docs/trials/sessions/programs/embedded-", "tests/tools/board/devices.lych"] {
+	for place in ["examples/chip/", "examples/start/chip.lych", "docs/trials/sessions/programs/embedded-", "tests/tools/board/devices.lych", "tests/tools/board/cores.lych"] {
 		if starts_with(path, place) { mode += load.CHIP }
 	}
 	if starts_with(path, "tests/tools/chip_threads_") { mode += load.CHIP + load.S3 }
@@ -101,6 +101,8 @@ test "the standard library inside the compiler is the one of std/" {
 		if n == "os_wasm_threads.js" { text = load.wasm_threads() }
 		if n == "ui.js" { text = load.wasm_page() }
 		if n == "ui_load.js" { text = load.wasm_page_loader() }
+		if n == "ui_amount.js" { text = load.wasm_amount() }
+		if n == "ui_number.js" { text = load.wasm_number() }
 		if n == "app.js" { text = load.wasm_app() }
 		if n == "ui_trace.js" { text = load.wasm_page_trace() }
 		if !ends_with(n, ".js") { text = load.std_source(n[..len(n) - 5]) }
@@ -184,7 +186,7 @@ fn ckt_bodies(p syntax.Parsed) []CktBody {
 // the table of child process groups were one, so a Linux program that had used spawn sent
 // SIGKILL to other processes when it ended.
 test "every global of the library has one owner" {
-	for target in [0, load.LINUX, load.WASM] {
+	for target in [0, load.LINUX, load.LINUX + load.ARM, load.LINUX + load.ARM + load.MAC, load.WASM] {
 		layer := load.of(target).layer
 		owner := make(map[str]str)
 		for n in list_dir("std")? {
@@ -202,13 +204,28 @@ test "every global of the library has one owner" {
 	}
 }
 
+// A function of the system that a module calls and that one of the layers does not have shows only in a program for
+// that system that uses it: here all of the library is checked for each, macOS too, whose calls of Linux
+// (load.named_calls) are functions in std/os_macos_calls.lych.
+test "every system has all that the library calls" {
+	src := "${join(map(load.std_modules(), m => "import \"${m}\"\n"), "")}\nfn twice(x int) int { return x * 2 }\nfn main() { }\n"
+	mac := load.LINUX + load.ARM + load.MAC
+	// For `lychee profile` and libraries too, which have files of their own.
+	more := [load.PROFILE, load.LINUX + load.PROFILE, mac + load.PROFILE, load.LIB, load.LINUX + load.CLIB + load.LIB, mac + load.LIB]
+	for target in append([0, load.LINUX, load.LINUX + load.ARM, mac, load.WASM], more...) {
+		got := ckt_text(load.load_source("all.lych", src, target + load.CHECK + load.ALL, ""))
+		if got != "ok" { println("${load.of(target).name}:\n${got}") }
+		assert got == "ok"
+	}
+}
+
 test "standard modules checked as user files may not use what is reserved" {
-	for f in split("csv db encoding fs hash http json math deque linalg solve os_linux os_windows prelude regex template time url ws web compress zip args", " ") {
+	for f in split("csv db encoding fs hash http json math deque heap linalg solve os_linux os_windows prelude regex template time url ws web compress zip args", " ") {
 		text := ckt_check_file("std/${f}.lych")
 		if !contains(text, " E050 ") { println("${f}: ${text}") }
 		assert contains(text, " E050 ")
 	}
-	assert ckt_check_file("std/heap.lych") == "ok"
+	assert ckt_check_file("std/math_int.lych") == "ok"
 }
 
 test "erroneous programs give the recorded diagnostics" {
@@ -288,6 +305,20 @@ test "packages load from the cache" {
 
 // tests/packages/orders is a directory, and a package. A file goes before a directory, so from
 // orders.lych beside it "orders" is that file again.
+test "what a Decimal does not do says what does" {
+	for c in [["dec(1) / 3", "`dec_div(a, b, 2, HalfUp)`"], ["dec(1) % 3", "does not work on Decimal"], ["dec(1) + f", "cannot mix Decimal and float in '+'"], ["f == dec(1)", "cannot mix"], ["dec_neg(0.1 + 0.2)", "`dec(x)` makes one of a float"], ["dec_neg(\"1\")", "`dec_parse(s)?`"], ["fold([dec(1)], 0, (a, x) => a + x)", "start from `dec(0)`"], ["dec(1) + 1e-10001", "the exponent of this Decimal is too large"], ["dec(1) + \"x\"", ""], ["dec(1) + 2 * 3 > 0.5", ""]] {
+		text := ckt_text(load.load_source("t.lych", "import \"std/decimal\"\nfn main() {\n\tf := 0.5\n\tprintln(f, ${c[0]})\n}\n", load.CHECK, "std"))
+		if c[1] == "" { assert text == "ok" } else { assert contains(text, c[1]) }
+	}
+}
+
+test "a text for an amount in a query with a row type" {
+	head := "import \"std/db\"\nimport \"std/decimal\"\nstruct Good { price Decimal  name str }\nfn main() ! {\n\tdb := db_open(\"x\")?\n\tprintln("
+	for c in [["db_select_as[Good](db, Query{table: \"g\", where: \"price\", eq: \"1\"})?", "`price` of Good is a Decimal"], ["db_select_as[Good](db, Query{table: \"g\", where: \"name\", eq: \"1\"})?", "ok"], ["db_select(db, Query{table: \"g\", where: \"price\", eq: \"1\"})", "ok"], ["db_select(db, Query{table: \"g\", where: \"price\", eq: dec(1), min: \"0\"})", "stands alone"]] {
+		assert contains(ckt_text(load.load_source("t.lych", "${head}${c[0]})\n}\n", load.CHECK, "std")), c[1])
+	}
+}
+
 test "a file that imports itself in place of the directory of its name" {
 	text := (path str, name str) => ckt_text(load.load_source_in(path, "import \"${name}\"\n\nfn main() {\n\tprintln(1)\n}\n", load.CHECK, "std", ""))
 	for name in ["orders", "../packages/orders"] {

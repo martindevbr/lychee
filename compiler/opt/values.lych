@@ -47,6 +47,10 @@ struct Ranges {
 	// that is written to v.
 	held_v []int
 	held_off []int
+	// whether no length of a list can change in the function: 1 yes, -1 no, 0 not looked at yet
+	quiet int
+	// the registers with a length that was read, in the order of the program
+	lengths []int
 	// The exact bounds that bounds found: the low 64 bits, and -1, 0 or 1 when the value
 	// is below, inside or above the 64-bit range.
 	lo int
@@ -139,7 +143,7 @@ fn step_at(c Ranges, i ir.Inst, at int) int {
 }
 
 // Range of the result of instruction k of block b from the ranges of its operands there.
-fn result(c Ranges, i ir.Inst, b int, k int) Range {
+fn result(c Ranges, i ir.Inst, b, k int) Range {
 	op := i.op
 	if op == ir.IR_MOV { return op_at(c, i.a, b, k) }
 	if op == ir.IR_BIN { return of_two(c, i.sub, op_at(c, i.a, b, k), op_at(c, i.b, b, k)) }
@@ -153,7 +157,7 @@ fn result(c Ranges, i ir.Inst, b int, k int) Range {
 	return c.full
 }
 
-fn writes(c Ranges, x int, b int) bool {
+fn writes(c Ranges, x, b int) bool {
 	for n in c.def_from[x]..c.def_from[x + 1] {
 		at := c.def_at[n]
 		if at != 0 && at >> 32 == b { return true }
@@ -164,7 +168,7 @@ fn writes(c Ranges, x int, b int) bool {
 // True when no write of x lies on a path from the entry of t to instruction k of block b
 // that does not enter t again: the value tested on the edge into t is then still the value
 // read there.
-fn unchanged(c Ranges, x int, t int, b int, k int) bool {
+fn unchanged(c Ranges, x, t, b, k int) bool {
 	from := (b << 32) | 1
 	for n in c.def_from[x]..c.def_from[x + 1] {
 		at := c.def_at[n]
@@ -191,7 +195,7 @@ fn unchanged(c Ranges, x int, t int, b int, k int) bool {
 
 // True when no way from instruction tk of block t to instruction k of block b, without coming to
 // that one again, writes register x.
-fn steady(c Ranges, x int, t int, tk int, b int, k int) bool {
+fn steady(c Ranges, x, t, tk, b, k int) bool {
 	for n in c.def_from[x]..c.def_from[x + 1] {
 		at := c.def_at[n]
 		db := at >> 32
@@ -218,7 +222,7 @@ fn steady(c Ranges, x int, t int, tk int, b int, k int) bool {
 }
 
 // True when no way at all leads from instruction k of block b to a write of register x.
-fn final(c Ranges, x int, b int, k int) bool {
+fn final(c Ranges, x, b, k int) bool {
 	for n in c.def_from[x]..c.def_from[x + 1] {
 		if c.def_at[n] >> 32 == b && (c.def_at[n] & 4294967295) - 1 > k { return false }
 	}
@@ -239,7 +243,7 @@ fn final(c Ranges, x int, b int, k int) bool {
 
 // Range of v where instruction k of block b reads it: what its writes allow, narrowed by
 // the tests on the way there.
-fn op_at(c Ranges, v int, b int, k int) Range {
+fn op_at(c Ranges, v, b, k int) Range {
 	if !ir.is_reg(v) { return Range{lo: v, hi: v} }
 	if c.depth > 48 { return c.full }
 	c.depth += 1
@@ -256,7 +260,7 @@ fn anywhere(c Ranges, v int) Range {
 
 // What the branch that is the only way into block t says of operand v there: the condition
 // that holds for (v, c.other), or -1.
-fn fact(br ir.Inst, t int, v int) int {
+fn fact(br ir.Inst, t, v int) int {
 	if br.x == br.y || (br.a != v && br.b != v) { return -1 }
 	cc := br.sub
 	if br.x != t { cc = ir.negate(cc) }
@@ -264,7 +268,28 @@ fn fact(br ir.Inst, t int, v int) int {
 	return ir.ir_swap(cc)
 }
 
-fn narrowed(c Ranges, v int, b int, k int) Range {
+// The operand of the branch br that ends block p which is register v there: v itself, or the one that v is a copy of, made in
+// that block with nothing written to either after it. Without one, v.
+fn tested(c Ranges, br ir.Inst, p, v int) int {
+	if br.a == v || br.b == v { return v }
+	x := ir.num(v)
+	for n in c.def_from[x]..c.def_from[x + 1] {
+		at := c.def_at[n]
+		if at == 0 || at >> 32 != p { continue }
+		// The last write of v in the block.
+		if n + 1 < c.def_from[x + 1] && c.def_at[n + 1] >> 32 == p { continue }
+		i := c.blocks[p].insts[(at & 4294967295) - 1]
+		if i.op != ir.IR_MOV || !ir.is_reg(i.a) || i.a != br.a && i.a != br.b { return v }
+		y := ir.num(i.a)
+		for m in c.def_from[y]..c.def_from[y + 1] {
+			if c.def_at[m] >> 32 == p && c.def_at[m] >= at { return v }
+		}
+		return i.a
+	}
+	return v
+}
+
+fn narrowed(c Ranges, v, b, k int) Range {
 	r := base(c, ir.num(v))
 	lo := r.lo
 	hi := r.hi
@@ -274,10 +299,11 @@ fn narrowed(c Ranges, v int, b int, k int) Range {
 		if len(ps) == 1 {
 			br := op_last(c.blocks[ps[0]])
 			if br.op == ir.IR_BR {
-				cc := fact(br, t, v)
+				w := tested(c, br, ps[0], v)
+				cc := fact(br, t, w)
 				if cc >= 0 && unchanged(c, ir.num(v), t, b, k) {
 					other := br.b
-					if br.a != v { other = br.a }
+					if br.a != w { other = br.a }
 					o := anywhere(c, other)
 					if o.hi > _LIST_LIMIT && len(c.made) > 0 { o = _by_size(c, other, o, ps[0], len(c.blocks[ps[0]].insts) - 1) }
 					// An empty meet means the code cannot run: any answer is right.
@@ -316,7 +342,7 @@ const _LIST_LIMIT = 281474976710656
 
 // The range of v at instruction k of block b, which is r by all else: behind the making of a list with
 // v + more elements, v is between -more and what a list can hold.
-fn _by_size(c Ranges, v int, r Range, b int, k int) Range {
+fn _by_size(c Ranges, v int, r Range, b, k int) Range {
 	if !ir.is_reg(v) { return r }
 	x := ir.num(v)
 	for m in c.made {
@@ -416,7 +442,7 @@ fn new_ranges(f ir.Func) Ranges {
 
 fn ranges_on(f ir.Func, p Paths) Ranges {
 	find_paths(f, p)
-	c := Ranges{blocks: f.blocks, preds: p.preds, idom: p.idom, def_from: [], def_at: [], made: [], base: make([]?Range, f.nv), busy: make([]bool, f.nv), seen: make([]int, len(f.blocks)), budget: 200000, again: 2000, full: Range{lo: MIN, hi: MAX}}
+	c := Ranges{lengths: [], blocks: f.blocks, preds: p.preds, idom: p.idom, def_from: [], def_at: [], made: [], base: make([]?Range, f.nv), busy: make([]bool, f.nv), seen: make([]int, len(f.blocks)), budget: 200000, again: 2000, full: Range{lo: MIN, hi: MAX}}
 	find_defs(c, f)
 	_find_traps(c, f)
 	_find_made(c, f)

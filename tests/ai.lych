@@ -94,7 +94,7 @@ fn field(j Json, path str) str {
 
 // ---- answers ----
 
-fn plain(status str, headers str, body str) str {
+fn plain(status, headers, body str) str {
 	return "HTTP/1.1 ${status}\r\nContent-Type: application/json\r\nContent-Length: ${len(body)}\r\nConnection: close\r\n${headers}\r\n${body}"
 }
 
@@ -126,7 +126,7 @@ fn chunks(datas []str) str {
 	return join(map(datas, d => "data: ${d}\n\n"), "") + "data: [DONE]\n\n"
 }
 
-fn delta(d str, stop str) str {
+fn delta(d, stop str) str {
 	end := "null"
 	if stop != "" { end = json_quote(stop) }
 	return "{\"id\":\"chatcmpl-1\",\"object\":\"chat.completion.chunk\",\"created\":1,\"model\":\"some-model-7\",\"choices\":[{\"index\":0,\"delta\":${d},\"logprobs\":null,\"finish_reason\":${end}}],\"usage\":null}"
@@ -172,7 +172,7 @@ fn text_block(i int, words []str) []str {
 	return all
 }
 
-fn call_block(i int, id str, name str, pieces []str) []str {
+fn call_block(i int, id, name str, pieces []str) []str {
 	all := ["{\"type\":\"content_block_start\",\"index\":${i},\"content_block\":{\"type\":\"tool_use\",\"id\":\"${id}\",\"name\":\"${name}\",\"input\":{}}}"]
 	for p in pieces { append(all, "{\"type\":\"content_block_delta\",\"index\":${i},\"delta\":{\"type\":\"input_json_delta\",\"partial_json\":${json_quote(p)}}}") }
 	append(all, "{\"type\":\"content_block_stop\",\"index\":${i}}")
@@ -343,7 +343,7 @@ test "tools: described from a struct, called in pieces, thoughts sent back as th
 }
 
 // One call with these arguments, then a text. Gives what the model was told about the call.
-fn told(f Fake, path str, name str, args str, o AiOptions) !str {
+fn told(f Fake, path, name, args str, o AiOptions) !str {
 	if path == "messages" {
 		send(f.next, stream(message([call_block(0, "t1", name, [args])], "tool_use"), 1000))
 	} else {
@@ -364,10 +364,10 @@ test "what a model asks for reaches a tool only when it fits and is allowed" {
 		tools := [ai_tool("weather", "", weather)]
 		o := AiOptions{tools: tools}
 		assert told(f, path, "weather", "{\"city\":\"Atlantis\"}", o)? == "error: no such city"
-		assert told(f, path, "weather", "{\"town\":\"Rome\"}", o)? == "not run: the arguments do not fit: field \"city\": missing"
+		assert told(f, path, "weather", "{\"town\":\"Rome\"}", o)? == "not run: the arguments do not fit: field \"city\": missing, expected str"
 		assert told(f, path, "weather", "{\"city\":7}", o)? == "not run: the arguments do not fit: field \"city\": expected str, found number 7"
-		assert told(f, path, "weather", "{\"city\":", o)? == "not run: the arguments do not fit: field \"city\": missing"
-		assert told(f, path, "weather", "[1]", o)? == "not run: the arguments do not fit: field \"city\": missing"
+		assert told(f, path, "weather", "{\"city\":", o)? == "not run: the arguments do not fit: field \"city\": missing, expected str"
+		assert told(f, path, "weather", "[1]", o)? == "not run: the arguments do not fit: field \"city\": missing, expected str"
 		assert told(f, path, "delete_all", "{}", o)? == "not run: there is no such tool"
 		asked := make([]str, 0)
 		careful := AiOptions{tools: tools, allow: call => {

@@ -220,7 +220,7 @@ test "http_gone outside of a handler" {
 }
 
 test "nothing is left of many" {
-	if os_name() != "linux" || checked() { return }
+	if os_name() == "windows" || checked() { return }
 	s := open(false)?
 	files := 0
 	for i in 0..120 {
@@ -235,11 +235,11 @@ test "nothing is left of many" {
 			net_close(c)
 			recv(s.hall.told, LONG)?
 		}
-		if i == 30 { files = len(list_dir("/proc/self/fd")?) }
+		if i == 30 { files = len(list_dir("/dev/fd")?) }
 	}
 	end := time_ms() + 5000
-	while len(list_dir("/proc/self/fd")?) > files + 1 && time_ms() < end { sleep(50) }
-	assert len(list_dir("/proc/self/fd")?) <= files + 1
+	while len(list_dir("/dev/fd")?) > files + 1 && time_ms() < end { sleep(50) }
+	assert len(list_dir("/dev/fd")?) <= files + 1
 	shut(s)
-	assert len(list_dir("/proc/self/task")?) < 12
+	assert len(list_dir("/proc/self/task") or []) < 12
 }

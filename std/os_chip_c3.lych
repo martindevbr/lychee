@@ -17,7 +17,7 @@ fn __serial_byte(c int) {
 	if __reg_get(__USB_CONF) & 2 != 0 { __reg_set(__USB_FIFO, c) }
 }
 
-fn __serial_put(p int, n int) {
+fn __serial_put(p, n int) {
 	for i in 0..n { __serial_byte(__ldb(p + i)) }
 	// The USB port sends what it has.
 	__reg_set(__USB_CONF, 1)
@@ -49,9 +49,13 @@ fn __board_ram() int { return 0x3FC80000 }
 // How far the first instruction of a function moves the stack at most (riscv/emit.lych).
 fn __board_frame() int { return 512 }
 
+// One processor: no loop has a helper.
+fn __par_short() bool { return false }
+fn __par_lend() { }
+
 // Where an exception of the processor goes, with its stack at the end of the memory: the cause,
 // the address it is about, and the registers of the place.
-fn __chip_exception(cause int, addr int, sp int, pc int, ra int) {
+fn __chip_exception(cause, addr, sp, pc, ra int) {
 	whole := __stack_whole(pc)
 	__freeing = 0
 	__heap_least = 0 // the stack may end while a list grows, see __heap_grow
@@ -175,3 +179,8 @@ fn __board_spi_on() {
 
 // Its signals: the clock (0), what comes in (1), what goes out (2).
 fn __board_spi_signal(k int) int { return 63 + k }
+
+// Takes the place of __par_do: this chip has one processor.
+fn __chip_par_do(n, f, words, code, worker, each, alone int) ! {
+	__par_alone(n, f, each)?
+}

@@ -1,0 +1,297 @@
+// Pass: a loop with a few turns, always as many, becomes its turns, one after the other.
+//
+//     for dr in -1..2 { for dc in -1..2 { ... } }        for d in [[0, 1], [1, 0], [0, -1], [-1, 0]] { ... }
+//
+// In each turn the counter is a constant then: tests of it are settled, sums with it fold, and elements of a table
+// are constants themselves (table_values). Inner loops go first, so the loop around one can follow.
+
+import "../ir"
+
+// Most turns, and most instructions of all turns together: in a loop around, where they run often, and elsewhere.
+const _MOST = 8
+const _ROOM = 280
+const _ROOM_ONCE = 48
+
+// What a loop counts with: its register, the value before each turn, and the one after the last.
+struct _Count {
+	v int
+	values []int
+	// the block and the place of the instruction that counts
+	block int
+	at int
+	// the block after the loop
+	after int
+	// the first block of a turn
+	enter int
+}
+
+// True when a loop was written out.
+fn turns(f ir.Func, known map[int][]int) bool {
+	if unseen(f.name) { return false }
+	l := loops_on(f, Paths{}) or return false
+	ndef := def_counts(f)
+	for o in l.all {
+		c := _few_turns(f, l, o, ndef) or continue
+		cost := _left(f, o, c.v, ndef, known)
+		room := _ROOM_ONCE
+		if any(l.all, p => p.head != o.head && p.inside[o.head]) { room = _ROOM }
+		if cost * (len(c.values) - 1) > room { continue }
+		_write_out(f, l, o, c, ndef)
+		return true
+	}
+	return false
+}
+
+// The instructions of a turn without those that go away when the counter is a constant.
+fn _left(f ir.Func, o Loop, v int, ndef []int, known map[int][]int) int {
+	settled := make([]bool, f.nv)
+	settled[v] = true
+	for b in f.blocks {
+		for i in b.insts {
+			if i.op == ir.IR_STATIC && ndef[i.d] == 1 && has(known, i.x) { settled[i.d] = true }
+		}
+	}
+	cost := 0
+	for b, blk in f.blocks {
+		if !o.inside[b] || blk.cold { continue }
+		for i in blk.insts {
+			op := i.op
+			if (op == ir.IR_LOAD || op == ir.IR_MOV || op == ir.IR_RETAIN || op == ir.IR_RELEASE || op == ir.IR_BIN || op == ir.IR_TRAP || op == ir.IR_BR || op == ir.IR_STATIC) && _is_settled(settled, i.a) && _is_settled(settled, i.b) && _is_settled(settled, i.c) {
+				if i.d >= 0 && ndef[i.d] == 1 { settled[i.d] = true }
+			} else {
+				cost += _cost(i)
+			}
+		}
+	}
+	return cost
+}
+
+fn _is_settled(settled []bool, v int) bool {
+	return !ir.is_reg(v) || settled[ir.num(v)]
+}
+
+fn _cost(i ir.Inst) int {
+	if i.op == ir.IR_JMP || i.op == ir.IR_MOV { return 0 }
+	if i.op == ir.IR_CALL { return 5 }
+	if i.op == ir.IR_RELEASE || i.op == ir.IR_COPY || i.op == ir.IR_FILL || i.op == ir.IR_SYSCALL { return 4 }
+	return 1
+}
+
+// The counting of a loop that begins with its test: a counter that one constant sets outside and one place in the
+// loop changes by a constant, right before the way back.
+fn _few_turns(f ir.Func, l Loops, o Loop, ndef []int) ?_Count {
+	if len(o.latches) != 1 || op_last(f.blocks[o.latches[0]]).op != ir.IR_JMP { return none }
+	ends := op_last(f.blocks[o.head])
+	if ends.op != ir.IR_BR || o.inside[ends.x] == o.inside[ends.y] || !ir.is_reg(ends.a) || ir.is_reg(ends.b) { return none }
+	v := ir.num(ends.a)
+	if ndef[v] != 2 { return none }
+	c := _Count{v: v, values: [], block: o.latches[0], at: -1, after: ends.y, enter: ends.x}
+	if o.inside[ends.y] {
+		c.after = ends.x
+		c.enter = ends.y
+	}
+	if c.enter == o.head || any(f.blocks[o.head].insts, i => i.d == v) { return none }
+	step := 0
+	for n, i in f.blocks[c.block].insts {
+		if i.d != v { continue }
+		sum := i
+		if i.op == ir.IR_MOV && ir.is_reg(i.a) && ndef[ir.num(i.a)] == 1 {
+			// `t = k + 1; k = t`, where t is read as well.
+			for was in f.blocks[c.block].insts[..n] { if was.d == ir.num(i.a) { sum = was } }
+		}
+		if sum.op != ir.IR_BIN || (sum.sub != ir.IB_ADD && sum.sub != ir.IB_ADDO) || sum.a != ends.a || ir.is_reg(sum.b) { return none }
+		step = sum.b
+		c.at = n
+	}
+	if c.at < 0 { return none }
+	x := 0
+	found := false
+	for b, blk in f.blocks {
+		if o.inside[b] { continue }
+		for i in blk.insts {
+			if i.d != v { continue }
+			if i.op != ir.IR_MOV || ir.is_reg(i.a) || !dominates(l.idom, b, o.head) { return none }
+			// A loop around that does not set the counter again enters with what the last time left in it.
+			if any(l.all, p => p.head != o.head && p.inside[o.head] && !p.inside[b]) { return none }
+			x = i.a
+			found = true
+		}
+	}
+	// Small ones, so that nothing here or there overflows.
+	if !found || abs(x) > SMALL || abs(step) > SMALL || abs(ends.b) > SMALL { return none }
+	while ir.eval(ends.sub, x, ends.b) == (c.enter == ends.x) {
+		append(c.values, x)
+		if len(c.values) > _MOST { return none }
+		x += step
+	}
+	if len(c.values) == 0 { return none }
+	append(c.values, x)
+	return c
+}
+
+fn _write_out(f ir.Func, l Loops, o Loop, c _Count, ndef []int) {
+	body := [o.head]
+	for b in 0..len(f.blocks) {
+		if o.inside[b] && b != o.head { append(body, b) }
+	}
+	// Registers that belong to one turn get names of their own in each, so that they are still written once.
+	outside := make([]bool, f.nv)
+	uses := []
+	for b, blk in f.blocks {
+		if o.inside[b] { continue }
+		for i in blk.insts {
+			_empty(uses)
+			ir.uses(i, uses)
+			for u in uses { outside[u] = true }
+		}
+	}
+	old := f.nv
+	start := len(f.blocks)
+	order := []
+	written := false
+	for b in 0..start {
+		if o.inside[b] && !written {
+			written = true
+			for n in 0..(len(c.values) - 1) * len(body) + 1 { append(order, start + n) }
+		}
+		append(order, b)
+	}
+	place := make([]int, start, -1)
+	for n, b in body { place[b] = n }
+	for t in 0..len(c.values) - 1 {
+		name := make([]int, old)
+		for n in 0..old { name[n] = n }
+		for b in body {
+			for i in f.blocks[b].insts {
+				if i.d >= 0 && ndef[i.d] == 1 && !outside[i.d] {
+					name[i.d] = f.nv
+					f.nv += 1
+				}
+			}
+		}
+		count := f.nv
+		f.nv += 1
+		first := start + t * len(body)
+		for b in body {
+			insts := []
+			now := ir.reg(count)
+			if b == o.head {
+				append(insts, ir.Inst{op: ir.IR_MOV, d: count, a: c.values[t]})
+				append(insts, ir.Inst{op: ir.IR_MOV, d: c.v, a: c.values[t]})
+			}
+			for n, was in f.blocks[b].insts {
+				if b == c.block && n == c.at {
+					append(insts, ir.Inst{op: ir.IR_MOV, d: c.v, a: c.values[t + 1]})
+					now = c.values[t + 1]
+					continue
+				}
+				i := copy_inst(was, 0)
+				_put(i, ir.reg(c.v), now)
+				rename(i, name)
+				if args := i.args {
+					for k in 0..len(args) {
+						if ir.is_reg(args[k]) && ir.num(args[k]) < old { args[k] = ir.reg(name[ir.num(args[k])]) }
+					}
+				}
+				if i.op == ir.IR_CALL && i.y >= 0 && i.y < old { i.y = name[i.y] }
+				if i.op == ir.IR_JMP || i.op == ir.IR_BR {
+					if b == o.head {
+						to_jmp(i, first + place[c.enter])
+					} else {
+						i.x = _way(o, i.x, first, place, len(body))
+						if i.op == ir.IR_BR { i.y = _way(o, i.y, first, place, len(body)) }
+					}
+				}
+				append(insts, i)
+			}
+			append(f.blocks, ir.Block{insts: insts, depth: max(f.blocks[b].depth - 1, 0), cold: f.blocks[b].cold})
+		}
+	}
+	// The last test, which fails: what stands before it runs once more.
+	end := []
+	for i in f.blocks[o.head].insts { append(end, copy_inst(i, 0)) }
+	to_jmp(end[len(end) - 1], c.after)
+	append(f.blocks, ir.Block{insts: end, depth: max(f.blocks[o.head].depth - 1, 0), cold: f.blocks[o.head].cold})
+	for p in l.preds[o.head] {
+		if o.inside[p] { continue }
+		last := op_last(f.blocks[p])
+		if last.x == o.head { last.x = start }
+		if last.op == ir.IR_BR && last.y == o.head { last.y = start }
+	}
+	reorder(f, order)
+}
+
+// Where a jump of a turn to block b leads: into the same turn, to the head of the next one, or out.
+fn _way(o Loop, b, first int, place []int, size int) int {
+	if !o.inside[b] { return b }
+	if b != o.head { return first + place[b] }
+	return first + size
+}
+
+fn _empty(xs []int) {
+	while len(xs) > 0 { remove(xs, len(xs) - 1) }
+}
+
+fn _put(i ir.Inst, v, by int) {
+	if i.a == v { i.a = by }
+	if i.b == v { i.b = by }
+	if i.c == v { i.c = by }
+	if args := i.args {
+		for k in 0..len(args) {
+			if args[k] == v { args[k] = by }
+		}
+	}
+}
+
+// Reads the lists of constants that nothing writes (lower/tables.lych) here and now, where the place is a constant.
+// True when something was read.
+fn tables(f ir.Func, known map[int][]int) bool {
+	if len(known) == 0 { return false }
+	// per register that is written once: the number of the list that it is, and of the one whose elements it points to
+	list := {}
+	items := {}
+	ndef := []
+	changed := false
+	again := true
+	while again {
+		again = false
+		for b in f.blocks {
+			for i in b.insts {
+				if i.op == ir.IR_STATIC && has(known, i.x) && !has(list, i.d) {
+					if len(ndef) == 0 { ndef = def_counts(f) }
+					if ndef[i.d] != 1 { continue }
+					list[i.d] = i.x
+					again = true
+				}
+				if len(list) == 0 || i.op != ir.IR_LOAD || !ir.is_reg(i.a) || ndef[i.d] != 1 { continue }
+				from := ir.num(i.a)
+				if ir.is_reg(i.b) || has(items, i.d) { continue }
+				off := i.b * i.x + i.y
+				if id := list[from] {
+					if i.sub == ir.IS_LEN && off == 0 {
+						to_mov(i, len(known[id]) - 1)
+						changed = true
+					} else if i.sub == ir.IS_BUF {
+						items[i.d] = id
+						again = true
+					}
+				} else if id := items[from] {
+					words := known[id]
+					if off < 0 || off % 8 != 0 || off / 8 + 1 >= len(words) || (i.sub != ir.IS_Q8 && i.sub != ir.IS_REF) { continue }
+					w := words[off / 8 + 1]
+					if words[0] == 1 {
+						to_mov(i, 0)
+						i.op = ir.IR_STATIC
+						i.x = w
+					} else {
+						if w > SMALL || w < -SMALL { continue }
+						to_mov(i, w)
+					}
+					changed = true
+					again = true
+				}
+			}
+		}
+	}
+	return changed
+}

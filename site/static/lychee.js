@@ -2,8 +2,8 @@
 // No dependencies: the editor is a textarea over a coloured <pre> with the same metrics.
 
 const KEYWORDS = new Set(["fn", "struct", "enum", "match", "extern", "import", "const", "global", "test", "if", "else",
-  "while", "for", "in", "return", "break", "continue", "fail", "catch", "or", "var", "as", "assert"]);
-const TYPES = new Set(["int", "float", "byte", "bool", "str", "chan", "map", "i32", "ptr"]);
+  "while", "for", "in", "return", "break", "continue", "fail", "catch", "or", "var", "as", "assert", "defer", "errdefer"]);
+const TYPES = new Set(["int", "float", "byte", "bool", "str", "chan", "map", "i32", "f32", "u8", "i8", "u16", "i16", "u32", "wchar", "ptr"]);
 const CONSTS = new Set(["true", "false", "none"]);
 
 function esc(s) {

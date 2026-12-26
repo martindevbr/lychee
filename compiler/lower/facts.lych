@@ -28,12 +28,28 @@ fn reach_expr(r LwReach, e tree.TE) {
 	if i >= 0 { append(r.work, i) }
 	match e.k {
 		TeCall(_, args) {
-			if r.longer && name == "__map_set" && onto_map(args) != none { append(r.work, r.index["__onto"]) }
+			if r.longer && name == "__map_set" && onto_map(args) != none { append(r.work, r.index[onto_routine(args[2])]) }
 		}
 		else { r.valued[i] = true }
 	}
-	// Lowering calls the second where the list takes the reference over.
-	if name == "__putr" { append(r.work, r.index["__putm"]) }
+	if more := tree.comes_with(name) {
+		for n in more { append(r.work, r.index[n]) }
+	}
+}
+
+// Appends to r.work what one body needs.
+fn _gather(r LwReach, body []tree.TS) {
+	r.listed = false
+	r.grown = 0
+	r.handed = []
+	tree.walk(r, body, onto_stmt, reach_expr)
+}
+
+// The functions that lowering looks up for one body, by their numbers in `index`.
+fn needs(index map[str]int, body []tree.TS) []int {
+	r := LwReach{index: index, work: [], handed: [], valued: {}, longer: true}
+	_gather(r, body)
+	return r.work
 }
 
 // Marks the functions the program can reach from its entry point.
@@ -47,6 +63,11 @@ fn reachable(cx Cx) []bool {
 	for n in tree.lw_roots() {
 		if has(cx.index, n) { append(r.work, cx.index[n]) }
 	}
+	if cx.prog.whole {
+		for i, f in cx.prog.funcs {
+			if !f.is_ext { append(r.work, i) }
+		}
+	}
 	asked := [cx.index["os_name"] or -1, cx.index["__os_name"] or -1, cx.index["__keyed"] or -1]
 	here := system_name(cx)
 	while len(r.work) > 0 {
@@ -59,17 +80,11 @@ fn reachable(cx Cx) []bool {
 			continue
 		}
 		from := len(r.work)
-		r.listed = false
-		r.grown = 0
-		r.handed = []
-		tree.walk(r, cx.prog.funcs[i].body, onto_stmt, reach_expr)
+		_gather(r, cx.prog.funcs[i].body)
 		if any(r.work[from..], x => contains(asked, x)) {
 			only_here(here, cx.prog.keyed, cx.prog.funcs[i].body)
 			while len(r.work) > from { pop(r.work) }
-			r.listed = false
-			r.grown = 0
-			r.handed = []
-			tree.walk(r, cx.prog.funcs[i].body, onto_stmt, reach_expr)
+			_gather(r, cx.prog.funcs[i].body)
 		}
 		cx.named[i] = r.work[from..]
 		cx.listed[i] = r.listed
@@ -216,6 +231,7 @@ fn summarize(cx Cx) {
 		append(cx.own, own)
 		if flags & LF_MUTATOR != 0 {
 			append(cx.resizes, true)
+			append(cx.cuts, false)
 			append(cx.drops, flags & LF_DROPS != 0)
 			append(calls, [])
 			append(writes, [])
@@ -225,6 +241,7 @@ fn summarize(cx Cx) {
 		}
 		fx := effects(cx, f.body, own, -1)
 		append(cx.resizes, fx.unknown || fx.direct)
+		append(cx.cuts, fx.unknown || flags & LF_CUTS != 0)
 		append(cx.drops, fx.unknown || fx.drops)
 		append(calls, fx.calls)
 		if fx.unknown { append(writes, none) } else { append(writes, fx.sets) }
@@ -249,6 +266,10 @@ fn summarize(cx Cx) {
 					cx.resizes[i] = true
 					changed = true
 				}
+				if cx.cuts[c] && !cx.cuts[i] {
+					cx.cuts[i] = true
+					changed = true
+				}
 				if cx.drops[c] && !cx.drops[i] {
 					cx.drops[i] = true
 					changed = true
@@ -271,6 +292,8 @@ struct Slots {
 	// uses that hand the list on, minus those that do not (see alone_slots)
 	shared []int
 	sign int
+	// deferred statements run after a `return`, which then allows nothing
+	defers bool
 }
 
 // True when the value given to a slot is a list that the slot then owns.
@@ -332,6 +355,7 @@ fn alone_stmt(w Slots, s tree.TS) {
 		TsForEach(_, _, coll, _, _) { allow(w, coll) }
 		TsReturn(r) {
 			// Takes back all that the walk counts inside the returned expression.
+			if w.defers { return }
 			if e := r {
 				w.sign = -w.sign
 				tree.walk_expr(w, e, alone_stmt, alone_expr)
@@ -372,6 +396,7 @@ fn alone_expr(w Slots, e tree.TE) {
 // takes 1 back.
 fn alone_slots(cx Cx, f tree.TFunc, alone []bool) []bool {
 	w := Slots{cx: cx, state: [], shared: make([]int, len(alone)), sign: 1}
+	if contains(alone, true) { w.defers = tree.defers(f.body) }
 	tree.walk(w, f.body, alone_stmt, alone_expr)
 	for k, n in w.shared {
 		if n != 0 { alone[k] = false }

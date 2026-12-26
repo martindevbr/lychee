@@ -20,12 +20,12 @@ enum Text {
 // A directory inside this many others is left out: links can make a circle.
 const FM_DEPTH = 40
 
-fn comments(src str, name str) []str {
+fn comments(src, name str) []str {
 	return map(filter(syntax.px_lex(src, name).toks, t => t.kind == syntax.TK_COMMENT), t => t.text)
 }
 
 // Whether the checker is told the same but for positions.
-fn same_notes(a map[int]syntax.Note, b map[int]syntax.Note) bool {
+fn same_notes(a, b map[int]syntax.Note) bool {
 	if len(a) != len(b) { return false }
 	for id, x in a {
 		if !has(b, id) { return false }
@@ -48,11 +48,11 @@ fn crlf(src str) bool {
 }
 
 // The structs and enums that are on one line, by node id.
-fn fm_flat(p syntax.Parsed, src str, name str) map[int]bool {
+fn fm_flat(p syntax.Parsed, src, name str) map[int]bool {
 	at := {}
 	for it in p.unit.items {
 		match it.k {
-			ItStruct(_, _, ms, _) {
+			ItStruct(_, _, ms, _, _) {
 				if len(ms) > 0 { at[p.ids.lines[it.id]] = it.id }
 			}
 			ItEnum(_, _, ms, _) {
@@ -78,9 +78,29 @@ fn fm_flat(p syntax.Parsed, src str, name str) map[int]bool {
 	return flat
 }
 
-fn format(src str, name str) Text {
+// Parameters of the same type in a row name it once, `a, b str`. A line break or a comment between two of them
+// keeps both types. The text is read again after this, and has to say the same.
+fn _join_types(u syntax.Unit) {
+	for it in u.items {
+		match it.k {
+			ItFn(f) {
+				for k in 0..max(len(f.params) - 1, 0) {
+					a := f.params[k]
+					b := f.params[k + 1]
+					if a.name == "self" || a.name == "this" || a.out || b.out { continue }
+					if f.params_lay.breaks[k + 1] || f.params_lay.trails[k] != "" { continue }
+					if a.ty == b.ty { a.shared = true }
+				}
+			}
+			else { }
+		}
+	}
+}
+
+fn format(src, name str) Text {
 	p := syntax.parse(src, name)
 	if len(p.diags) > 0 { return FmBad(p.diags) }
+	_join_types(p.unit)
 	out := syntax.print_written(p, fm_flat(p, src, name))
 	if crlf(src) { out = replace(replace(out, "\r\n", "\n"), "\n", "\r\n") }
 	if out == src { return FmSame }
@@ -115,7 +135,7 @@ fn fm_files(path str, depth int, out []str) ! {
 }
 
 // The first line that differs.
-fn first(a str, b str) int {
+fn first(a, b str) int {
 	xs := split(a, "\n")
 	ys := split(b, "\n")
 	k := 0
@@ -132,7 +152,7 @@ fn fm_report(diags []syntax.Diag, json bool) {
 }
 
 // One file of the command. Gives whether it is, or was put, in order; prints what changed.
-fn file(path str, check bool, json bool) bool {
+fn file(path str, check, json bool) bool {
 	name := replace(path, "\\", "/")
 	src := load.ld_read(path) catch e {
 		fm_report([syntax.Diag{file: name, line: 1, col: 1, code: "E002", msg: "cannot read file: ${e}", fix: ""}], json)

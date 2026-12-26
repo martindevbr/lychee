@@ -24,7 +24,7 @@ fn row_json(row map[str]str) str {
 }
 
 // A non-empty text member of a JSON object.
-fn text_field(body str, key str) !str {
+fn text_field(body, key str) !str {
 	match (json_get(json_parse(body)?, key) or JNull) {
 		JStr(s) {
 			if trim(s) != "" { return trim(s) }
@@ -35,7 +35,7 @@ fn text_field(body str, key str) !str {
 }
 
 // Answers one request. It does not touch the network, so tests call it directly.
-fn route(db Db, method str, path str, body str) Reply {
+fn route(db Db, method, path, body str) Reply {
 	if path == "/items" && method == "GET" {
 		return Reply{status: 200, body: db_json(db_select(db, Query{table: "items", limit: 100}))}
 	}

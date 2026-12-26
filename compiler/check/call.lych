@@ -10,7 +10,7 @@ fn call_value(c Ck, callee tree.TE, args []tree.TE, pos int, fok bool) tree.TE {
 	ft := callee.ty
 	if !tree.tt_is_fn(tt, ft) { return te_at(tree.TeInt(0), tree.TY_ERR, pos) }
 	params := tt.params[ft]
-	if tt.fallible[ft] && !fok { error(c, pos, "E020", "the error of this call is not handled", "add `?` to pass it up, `or default` for a fallback value, or `catch e { ... }`") }
+	if tt.fallible[ft] && !fok { error(c, pos, "E020", "the error of this call is not handled", unhandled(c, "")) }
 	if len(args) != len(params) {
 		error(c, pos, "E013", "this function takes ${len(params)} argument(s), got ${len(args)}", "its type is ${show(c, ft)}")
 		return te_at(tree.TeInt(0), tree.TY_ERR, pos)
@@ -43,6 +43,20 @@ fn list_fn(c Ck, base str, e int) str {
 	return "${base}8"
 }
 
+// The directory of the package from git that a file belongs to, `.../name@<commit>/`, or none.
+fn _package_home(file str) ?str {
+	f := paths.clean_path(file)
+	at := find(f, "@")
+	while at >= 0 {
+		end := at + 41
+		if len(f) > end && f[end] == '/' && all(bytes(f[at + 1..end]), c => is_digit(c) || (c >= 'a' && c <= 'f')) { return f[..end + 1] }
+		next := find(f[at + 1..], "@")
+		if next < 0 { return none }
+		at += next + 1
+	}
+	return none
+}
+
 // `embed("file")`: the contents of a file as a text of the program.
 fn ck_embed(c Ck, args []tree.TE, pos int) tree.TE {
 	if !arity(c, "embed", args, 1, "embed(\"file\")", pos) { return ck_bad(pos) }
@@ -50,6 +64,12 @@ fn ck_embed(c Ck, args []tree.TE, pos int) tree.TE {
 		TeStr(path) {
 			// Relative to the source file, as an import is.
 			full := paths.px_join(paths.dir(c.files[c.file]), path)
+			if home := _package_home(c.files[c.file]) {
+				if !starts_with(paths.clean_path(full), home) {
+					error(c, pos, "E002", "a package cannot embed '${path}', which is outside of it", "it would put a file of whoever compiles the program into it: keep the file in the package")
+					return ck_bad(pos)
+				}
+			}
 			if !has(c.embeds, full) {
 				c.embeds[full] = read_file(full) catch e {
 					error(c, pos, "E002", "cannot read '${path}'", "embed paths are relative to the source file")
@@ -91,7 +111,7 @@ fn append_all(c Ck, us []U, pos int) tree.TE {
 	return _append_list(c, xs, ys, pos)
 }
 
-fn _append_list(c Ck, xs tree.TE, ys tree.TE, pos int) tree.TE {
+fn _append_list(c Ck, xs, ys tree.TE, pos int) tree.TE {
 	settle(c, xs, ys.ty)
 	if !tree.tt_is_list(c.tt, xs.ty) { return call(c, "append", [xs, ys], pos, false) }
 	if ys.ty != xs.ty && ys.ty != tree.TY_EMPTY {
@@ -172,7 +192,7 @@ fn call(c Ck, name str, args []tree.TE, pos int, fok bool) tree.TE {
 		v := lit_to_float(c, args[1], tt.a[first])
 		ck_want(c, v, tt.a[first], "value to look for")
 		// The most common kind, without what compares values of any type.
-		if tt.a[first] == tree.TY_STR { return te_call("__has_text", [args[0], v], tree.TY_BOOL, pos) }
+		if tt.a[first] == tree.TY_STR { return has_text(args[0], v, pos) }
 		as := shown_as(c, first)
 		return te_call("__list_has", [args[0], v, te_str(as.desc, pos), te_str(as.layouts, pos)], tree.TY_BOOL, pos)
 	}
@@ -198,6 +218,10 @@ fn call(c Ck, name str, args []tree.TE, pos int, fok bool) tree.TE {
 		t := args[1].ty
 		if tree.tt_has_err(tt, t) || !json_check(c, t, pos) { return ck_bad(pos) }
 		return te_call(json_fn(c, t, false, pos), args, tree.TY_VOID, pos)
+	}
+	if name == "__shown" && n == 1 && trusted(c) {
+		if tree.tt_has_err(tt, args[0].ty) { return ck_bad(pos) }
+		return te_call(shown_fn(c, args[0].ty), args, tree.TY_STR, pos)
 	}
 	if name == "__wire_enc" && n == 2 && trusted(c) { return wire_encode(c, args, pos) }
 	// A value for a page of std/template; what JSON cannot hold is refused as before.
@@ -283,6 +307,9 @@ fn call(c Ck, name str, args []tree.TE, pos int, fok bool) tree.TE {
 			if tree.tt_is_list(tt, xs.ty) { elem = show(c, tt.a[xs.ty]) }
 			error(c, pos, "E012", "sort needs a list and a function fn(${elem}, ${elem}) bool, got ${show(c, xs.ty)} and ${show(c, f.ty)}", "write `fn before(a ${elem}, b ${elem}) bool { return a.key < b.key }` and call `sort(list, before)`; for plain lists use sort_ints or sort_strs")
 			return ck_bad(pos)
+		}
+		if !tree.tt_has_err(tt, xs.ty) {
+			if call := sort_key(c, xs, f, pos) { return call }
 		}
 		// A merge sort compiled for this element type and this function.
 		if has(c.gfuncs, "__msort") && tree.tt_is_list(tt, xs.ty) && !tree.tt_has_err(tt, f.ty) && !tree.tt_has_err(tt, xs.ty) {
@@ -396,6 +423,7 @@ fn call(c Ck, name str, args []tree.TE, pos int, fok bool) tree.TE {
 		}
 		return te_call(name, args, t, pos)
 	}
+	if (name == "__c_call" || name == "__c_give") && trusted(c) { return c_call(c, name, args, pos) }
 	if !has(c.sigs, name) {
 		fix := ""
 		if contains(["print_err", "print_error", "println_err", "eprint", "eputs", "warn"], name) {
@@ -451,6 +479,8 @@ fn call(c Ck, name str, args []tree.TE, pos int, fok bool) tree.TE {
 			fix = "a byte is a number already: `int(s[i])`; `import \"std/encoding\"` has `code_points(s)`"
 		} else if contains(["code_points", "from_code_points"], name) {
 			fix = "add `import \"std/encoding\"`"
+		} else if name == "values" || name == "items" || name == "entries" {
+			fix = "go through the map: `for k, v in m { }`; `keys(m)` gives the list of its keys"
 		} else if name == "get" {
 			fix = "read a map with `m[key] or default`"
 		} else if name == "exec" || name == "system" || name == "popen" || name == "subprocess" {
@@ -473,28 +503,19 @@ fn call(c Ck, name str, args []tree.TE, pos int, fok bool) tree.TE {
 		} else if import_fix(c, name, false) != "" {
 			fix = import_fix(c, name, false)
 		} else {
-			cands := []
-			for k in keys(c.sigs) {
-				// So short that much is near it, and `check --fix` would write what changes a list.
-				if k == "pop" && distance(name, k) > 1 { continue }
-				if !starts_with(k, "__") && find(k, "[") < 0 { append(cands, plain(k)) }
-			}
-			s := nearest(name, seen_names(c, cands))
-			if s != "" {
-				fix = "did you mean `${s}`?"
-			} else {
-				fix = "define it with `fn`, or import the module that has it (see `lychee spec`)"
-			}
+			fix = suggestion(c, name)
 		}
 		unknown(c, pos, "E011", "function", name, fix)
 		return ck_bad(pos)
 	}
+	// Amounts have their place among the values of a database in programs that have them (std/db_decimal).
+	if starts_with(name, "__db_") && has(c.sigs, "__read_Decimal") && has(c.sigs, "${name}__exact") && !ends_with(c.files[c.file], "db_decimal") { name = "${name}__exact" }
 	sig := c.sigs[name]
 	if !trusted(c) && form == "" && starts_with(name, "__") { error(c, pos, "E050", "'${name}' is reserved for the standard library", "") }
 	ret := sig.ret
 	if ret == tree.TY_I32 { ret = tree.TY_INT }
 	if ret == tree.TY_F32 { ret = tree.TY_FLOAT }
-	if sig.fallible && !fok { error(c, pos, "E020", "the error of '${shown}' is not handled", "add `?` to pass it up, `or default` for a fallback value, or `catch e { ... }`: `${shown}(...)?`") }
+	if sig.fallible && !fok { error(c, pos, "E020", "the error of '${shown}' is not handled", unhandled(c, shown)) }
 	if n != len(sig.ptys) {
 		ps := []
 		for k, p in sig.pnames { append(ps, "${p} ${show(c, sig.ptys[k])}") }
@@ -505,6 +526,7 @@ fn call(c Ck, name str, args []tree.TE, pos int, fok bool) tree.TE {
 	for k, a in args {
 		pt := sig.ptys[k]
 		if pt == tree.TY_F32 { pt = tree.TY_FLOAT }
+		if pt == tree.TY_I32 { pt = tree.TY_INT }
 		a = lit_to_float(c, a, pt)
 		if a.ty != pt { ck_want(c, a, pt, "argument '${sig.pnames[k]}' of ${shown}") }
 		if tree.tt_is_fn(tt, pt) { goes_alone(c, name, k, a) }
@@ -516,5 +538,6 @@ fn call(c Ck, name str, args []tree.TE, pos int, fok bool) tree.TE {
 	}
 	page_check(c, name, out)
 	if sig.ext && !trusted(c) { callback_args(c, shown, sig, args) }
+	if sig.ext && has(c.c_fns, name) { name = c_wrapper(c, name) }
 	return te_call(name, out, ret, pos)
 }

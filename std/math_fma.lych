@@ -2,14 +2,14 @@
 
 // a * b + c as if computed exactly and then rounded once, to the nearest float: the same bits on
 // every system. With processors that have the instruction for it, that is what runs.
-fn fma(a float, b float, c float) float {
+fn fma(a, b, c float) float {
 	return __fma_soft(a, b, c)
 }
 
 const __FMA_LOW = 18014398509481983
 
 // n >> s for a number of three parts of 54 bits, when the result fits in one int.
-fn __fma_shift(p0 int, p1 int, p2 int, s int) int {
+fn __fma_shift(p0, p1, p2, s int) int {
 	r := s % 54
 	if s < 54 { return p0 >> r | p1 << (54 - r) }
 	if s < 108 { return p1 >> r | p2 << (54 - r) }
@@ -27,7 +27,7 @@ fn __fma_top(n int) int {
 
 // The compiler for x86-64 puts one instruction in the place of calls to this function, and
 // calls it where the processor has none (ir.IB_FMA in compiler/x64/arith.lych).
-fn __fma_soft(a float, b float, c float) float {
+fn __fma_soft(a, b, c float) float {
 	if a == 0.0 || b == 0.0 || a - a != 0.0 || b - b != 0.0 { return a * b + c }
 	if c == 0.0 { return a * b }
 	if c - c != 0.0 { return c }

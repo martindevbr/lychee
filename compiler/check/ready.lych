@@ -1,0 +1,467 @@
+// Bodies of library functions that were checked when the compiler was built: reads them from the data that
+// ready_write.lych makes. load/prepared.lych says where the data is and when it may be used.
+//
+// What comes out is what ck_body would return, and the checker is left as ck_body would leave it: the types that
+// the body asks for enter the table in the same order, and its instances of generic functions wait in the
+// same order. So the program that is made is the same to the byte.
+
+import "../tree"
+
+struct Ready {
+	data str
+	at int
+	// where the tables of texts and of types begin, and what was read from them
+	texts_at int
+	types_at int
+	texts []str
+	have []bool
+	// the number in the table of types of this program, or -1
+	types []int
+	// the function of the program that a text names, -1 for none, or -2
+	named []int
+	// the position of the node read last, the types of this body and of its slots
+	last int
+	tys []int
+	slots []int
+}
+
+const RD_INT = 0
+const RD_LONG = 1
+const RD_FLOAT = 2
+const RD_STR = 3
+const RD_TRUE = 4
+const RD_FALSE = 5
+const RD_NONE = 6
+const RD_LOCAL = 7
+const RD_GLOBAL = 8
+const RD_CALL = 9
+const RD_REF = 10
+const RD_CALL_VALUE = 11
+const RD_FIELD = 12
+const RD_INDEX = 13
+const RD_STRUCT = 14
+const RD_LIST = 15
+const RD_UNARY = 16
+const RD_BINARY = 17
+const RD_TRY = 18
+const RD_CATCH = 19
+const RD_OR = 20
+const RD_LEAVE = 21
+const RD_ENUM = 22
+const RD_MAP_OR = 23
+const RD_LEN = 24
+const RD_CAST = 25
+const RD_DATA = 26
+
+const RD_LET = 0
+const RD_ASSIGN = 1
+const RD_IF = 2
+const RD_IF_LET = 3
+const RD_WHILE = 4
+const RD_RANGE = 5
+const RD_EACH = 6
+const RD_RETURN = 7
+const RD_RETURN_VALUE = 8
+const RD_FAIL = 9
+const RD_BREAK = 10
+const RD_CONTINUE = 11
+const RD_EXPR = 12
+const RD_MATCH = 13
+const RD_DEFER = 14
+
+// Beside the kind of a node: it stands where the one before it stands; its type is written, since it is not
+// the one that rd_usual gives.
+const RD_SAME = 64
+const RD_TYPED = 128
+
+fn rd_u32(s str, at int) int {
+	return int(s[at]) | (int(s[at + 1]) << 8) | (int(s[at + 2]) << 16) | (int(s[at + 3]) << 24)
+}
+
+fn rd_num(r Ready) int {
+	b := int(r.data[r.at])
+	r.at += 1
+	if b < 128 { return b }
+	v := b & 127
+	shift := 7
+	while true {
+		b = int(r.data[r.at])
+		r.at += 1
+		v = v | ((b & 127) << shift)
+		if b < 128 { return v }
+		shift += 7
+	}
+}
+
+// A number that may be negative, of at most 62 bits.
+fn rd_signed(r Ready) int {
+	v := rd_num(r)
+	if v & 1 != 0 { return -(v >> 1) - 1 }
+	return v >> 1
+}
+
+// The reader of data whose tables begin at these places.
+fn ready(data str, texts_at, types_at int) Ready {
+	return Ready{data: data, texts_at: texts_at + 4, types_at: types_at + 4, texts: make([]str, rd_u32(data, texts_at)), have: make([]bool, rd_u32(data, texts_at)), types: make([]int, rd_u32(data, types_at), -1), named: make([]int, rd_u32(data, texts_at), -2), last: 0, tys: [], slots: []}
+}
+
+// The same data for another program.
+fn ready_again(r Ready) Ready {
+	return Ready{data: r.data, texts_at: r.texts_at, types_at: r.types_at, texts: r.texts, have: r.have, types: make([]int, len(r.types), -1), named: make([]int, len(r.named), -2), last: 0, tys: [], slots: []}
+}
+
+fn rd_text_at(r Ready, k int) str {
+	if r.have[k] { return r.texts[k] }
+	from := rd_u32(r.data, r.texts_at + 4 * k)
+	to := rd_u32(r.data, r.texts_at + 4 * k + 4)
+	r.texts[k] = r.data[from..to]
+	r.have[k] = true
+	return r.texts[k]
+}
+
+fn rd_text(r Ready) str {
+	return rd_text_at(r, rd_num(r))
+}
+
+fn rd_texts(r Ready) []str {
+	out := []
+	for _ in 0..rd_num(r) { append(out, rd_text(r)) }
+	return out
+}
+
+// Type k of the data as a type of the program.
+fn rd_type_of(r Ready, tt tree.Types, k int) int {
+	if r.types[k] >= 0 { return r.types[k] }
+	back := r.at
+	r.at = rd_u32(r.data, r.types_at + 4 * k)
+	kind := rd_num(r)
+	id := 0
+	if kind == tree.TYK_BASE {
+		id = rd_num(r)
+	} else if kind == tree.TYK_NAMED {
+		id = tree.tt_named(tt, rd_text(r))
+	} else if kind == tree.TYK_VAR {
+		id = tree.tt_var(tt, rd_text(r))
+	} else if kind == tree.TYK_LIST {
+		id = tree.tt_list(tt, rd_type_of(r, tt, rd_num(r)))
+	} else if kind == tree.TYK_OPT {
+		id = tree.tt_opt(tt, rd_type_of(r, tt, rd_num(r)))
+	} else if kind == tree.TYK_CHAN {
+		id = tree.tt_chan(tt, rd_type_of(r, tt, rd_num(r)))
+	} else if kind == tree.TYK_MAP {
+		key := rd_type_of(r, tt, rd_num(r))
+		id = tree.tt_map(tt, key, rd_type_of(r, tt, rd_num(r)))
+	} else {
+		name := ""
+		result := 0
+		fallible := false
+		if kind == tree.TYK_GEN {
+			name = rd_text(r)
+		} else {
+			fallible = rd_num(r) == 1
+			result = rd_type_of(r, tt, rd_num(r))
+		}
+		of := []
+		for _ in 0..rd_num(r) { append(of, rd_type_of(r, tt, rd_num(r))) }
+		if kind == tree.TYK_GEN { id = tree.tt_gen(tt, name, of) } else { id = tree.tt_fn(tt, of, result, fallible) }
+	}
+	r.at = back
+	r.types[k] = id
+	return id
+}
+
+fn rd_local_type(r Ready) int {
+	return r.tys[rd_num(r)]
+}
+
+fn rd_local_types(r Ready) []int {
+	out := []
+	for _ in 0..rd_num(r) { append(out, r.tys[rd_num(r)]) }
+	return out
+}
+
+// The body of function f, which has the types `ptys`, and what else checking it does. What it
+// reaches is noted in `to`.
+fn ready_body(c Ck, r Ready, f PFunc, tf tree.TFunc, ptys []int, to Reach) {
+	r.at = f.ready
+	r.last = f.pos
+	r.tys = []
+	for _ in 0..rd_num(r) { append(r.tys, rd_type_of(r, c.tt, rd_num(r))) }
+	slots := ptys[..]
+	for _ in 0..rd_num(r) { append(slots, rd_local_type(r)) }
+	r.slots = slots
+	tf.slot_types = slots
+	tf.nslots = len(slots)
+	tf.assigned = rd_nums(r)
+	for _ in 0..rd_num(r) {
+		k := rd_num(r)
+		if r.named[k] == -2 { r.named[k] = to.index[rd_text_at(r, k)] or -1 }
+		reach(to, r.named[k])
+	}
+	for _ in 0..rd_num(r) {
+		g := rd_text(r)
+		tenv := {}
+		for n in c.gfuncs[g].tparams { tenv[n] = rd_local_type(r) }
+		of := rd_local_types(r)
+		ret := rd_local_type(r)
+		instance(c, g, tenv, of, ret, rd_texts(r), f.pos)
+	}
+	tf.body = rd_block(c, r)
+	answers(c, tf.ret)
+}
+
+fn rd_nums(r Ready) []int {
+	out := []
+	for _ in 0..rd_num(r) { append(out, rd_num(r)) }
+	return out
+}
+
+fn rd_place(r Ready, tag int) int {
+	if tag & RD_SAME != 0 { return r.last }
+	b := int(r.data[r.at])
+	r.at += 1
+	if b < 128 {
+		r.last = (r.last >> 24 << 24) | b
+	} else {
+		// Lines further, or back, and then the column.
+		down := b & 127
+		if down == 127 { down = rd_num(r) }
+		if down & 1 != 0 { down = -(down >> 1) - 1 } else { down = down >> 1 }
+		r.last = (((r.last >> 24) + down) << 24) | rd_num(r)
+	}
+	return r.last
+}
+
+// The type of a node when nothing else is written.
+fn rd_usual(c Ck, k tree.Tk) int {
+	tt := c.tt
+	match k {
+		TeCall(n, _) {
+			if has(c.sigs, n) { return c.sigs[n].ret }
+			return tree.TY_INT
+		}
+		TeField(x, _, i) {
+			at := rd_struct(c, x.ty)
+			if at < 0 { return tree.TY_INT }
+			return c.s_ftys[at][i]
+		}
+		TeBinary(op, a, _) {
+			if op == "==" || op == "!=" || op == "<" || op == "<=" || op == ">" || op == ">=" || op == "&&" || op == "||" { return tree.TY_BOOL }
+			return a.ty
+		}
+		TeIndex(a, _) {
+			if a.ty == tree.TY_STR { return tree.TY_BYTE }
+			return tt.a[a.ty]
+		}
+		TeUnary(_, x) { return x.ty }
+		TeTry(x) { return x.ty }
+		TeCatch(x, _, _, _) { return x.ty }
+		TeOr(_, y, _) { return y.ty }
+		TeMapOr(_, y) { return y.ty }
+		TeCallValue(f, _) { return tt.a[f.ty] }
+		TeGlobal(g) { return c.global_tys[g] }
+		TeStr(_) { return tree.TY_STR }
+		TeFloat(_) { return tree.TY_FLOAT }
+		TeBool(_) { return tree.TY_BOOL }
+		else { return tree.TY_INT }
+	}
+}
+
+// Where the checker has the fields of a type, or -1 for one that is no struct.
+fn rd_struct(c Ck, t int) int {
+	if c.tt.kind[t] != tree.TYK_NAMED { return -1 }
+	return c.structs[c.tt.name[t]] or -1
+}
+
+fn rd_exprs(c Ck, r Ready) []tree.TE {
+	n := rd_num(r)
+	out := []
+	for _ in 0..n { append(out, rd_expr(c, r)) }
+	return out
+}
+
+fn rd_expr(c Ck, r Ready) tree.TE {
+	tag := int(r.data[r.at])
+	r.at += 1
+	pos := rd_place(r, tag)
+	kind := tag & 63
+	ty := -1
+	if tag & RD_TYPED != 0 { ty = rd_local_type(r) }
+	if kind == RD_LOCAL {
+		s := rd_num(r)
+		if ty < 0 { ty = r.slots[s] }
+		return tree.TE{k: tree.TeLocal(s), ty: ty, pos: pos}
+	}
+	k := rd_kind(c, r, kind)
+	if ty < 0 { ty = rd_usual(c, k) }
+	return tree.TE{k: k, ty: ty, pos: pos}
+}
+
+fn rd_kind(c Ck, r Ready, kind int) tree.Tk {
+	if kind == RD_INT { return tree.TeInt(rd_signed(r)) }
+	if kind == RD_CALL {
+		n := rd_text(r)
+		return tree.TeCall(n, rd_exprs(c, r))
+	}
+	if kind == RD_BINARY {
+		op := rd_text(r)
+		a := rd_expr(c, r)
+		return tree.TeBinary(op, a, rd_expr(c, r))
+	}
+	if kind == RD_FIELD {
+		x := rd_expr(c, r)
+		k := rd_num(r)
+		return tree.TeField(x, c.s_fields[rd_struct(c, x.ty)][k], k)
+	}
+	if kind == RD_INDEX {
+		a := rd_expr(c, r)
+		return tree.TeIndex(a, rd_expr(c, r))
+	}
+	if kind == RD_STR { return tree.TeStr(rd_text(r)) }
+	if kind == RD_TRUE { return tree.TeBool(true) }
+	if kind == RD_FALSE { return tree.TeBool(false) }
+	if kind == RD_LEN { return tree.TeLen(rd_expr(c, r)) }
+	if kind == RD_CAST { return tree.TeCast(rd_expr(c, r)) }
+	if kind == RD_NONE { return tree.TeNone }
+	if kind == RD_GLOBAL { return tree.TeGlobal(c.globals[rd_text(r)]) }
+	if kind == RD_REF { return tree.TeFuncRef(rd_text(r)) }
+	if kind == RD_CALL_VALUE {
+		f := rd_expr(c, r)
+		return tree.TeCallValue(f, rd_exprs(c, r))
+	}
+	if kind == RD_STRUCT {
+		n := rd_text(r)
+		fields := rd_nums(r)
+		all := c.s_fields[c.structs[n]]
+		return tree.TeStruct(n, map(fields, k => all[k]), fields, rd_exprs(c, r))
+	}
+	if kind == RD_LIST { return tree.TeList(rd_exprs(c, r)) }
+	if kind == RD_UNARY {
+		op := rd_text(r)
+		return tree.TeUnary(op, rd_expr(c, r))
+	}
+	if kind == RD_TRY { return tree.TeTry(rd_expr(c, r)) }
+	if kind == RD_CATCH {
+		x := rd_expr(c, r)
+		n := rd_text(r)
+		slot := rd_signed(r)
+		return tree.TeCatch(x, n, slot, rd_block(c, r))
+	}
+	if kind == RD_OR {
+		x := rd_expr(c, r)
+		y := rd_expr(c, r)
+		return tree.TeOr(x, y, rd_num(r) == 1)
+	}
+	if kind == RD_LEAVE { return tree.TeLeave(rd_stmt(c, r)) }
+	if kind == RD_ENUM {
+		n := rd_num(r)
+		return tree.TeEnum(n, rd_exprs(c, r))
+	}
+	if kind == RD_MAP_OR {
+		x := rd_expr(c, r)
+		return tree.TeMapOr(x, rd_expr(c, r))
+	}
+	if kind == RD_DATA { return tree.TeDataPtr(rd_expr(c, r)) }
+	if kind == RD_FLOAT { return tree.TeFloat(rd_text(r)) }
+	assert kind == RD_LONG
+	v := rd_u32(r.data, r.at) | (rd_u32(r.data, r.at + 4) << 32)
+	r.at += 8
+	return tree.TeInt(v)
+}
+
+fn rd_block(c Ck, r Ready) []tree.TS {
+	n := rd_num(r)
+	out := []
+	for _ in 0..n { append(out, rd_stmt(c, r)) }
+	return out
+}
+
+fn rd_stmt(c Ck, r Ready) tree.TS {
+	tag := int(r.data[r.at])
+	r.at += 1
+	pos := rd_place(r, tag)
+	return tree.TS{k: rd_statement(c, r, tag & 63), pos: pos}
+}
+
+fn rd_statement(c Ck, r Ready, kind int) tree.Tsk {
+	if kind == RD_EXPR { return tree.TsExpr(rd_expr(c, r)) }
+	if kind == RD_LET {
+		n := rd_text(r)
+		x := rd_expr(c, r)
+		return tree.TsLet(n, x, rd_signed(r))
+	}
+	if kind == RD_ASSIGN {
+		a := rd_expr(c, r)
+		return tree.TsAssign(a, rd_expr(c, r))
+	}
+	if kind == RD_IF {
+		x := rd_expr(c, r)
+		a := rd_block(c, r)
+		return tree.TsIf(x, a, rd_block(c, r))
+	}
+	if kind == RD_RETURN_VALUE { return tree.TsReturn(rd_expr(c, r)) }
+	if kind == RD_RETURN { return tree.TsReturn(none) }
+	if kind == RD_IF_LET {
+		n := rd_text(r)
+		slot := rd_signed(r)
+		x := rd_expr(c, r)
+		a := rd_block(c, r)
+		return tree.TsIfLet(n, slot, x, a, rd_block(c, r))
+	}
+	if kind == RD_WHILE {
+		x := rd_expr(c, r)
+		return tree.TsWhile(x, rd_block(c, r))
+	}
+	if kind == RD_RANGE {
+		n := rd_text(r)
+		slot := rd_signed(r)
+		lo := rd_expr(c, r)
+		hi := rd_expr(c, r)
+		end := rd_signed(r)
+		return tree.TsForRange(n, slot, lo, hi, end, rd_block(c, r))
+	}
+	if kind == RD_EACH {
+		i := rd_text(r)
+		n := rd_text(r)
+		x := rd_expr(c, r)
+		slots := rd_slots(r)
+		return tree.TsForEach(i, n, x, slots, rd_block(c, r))
+	}
+	if kind == RD_FAIL { return tree.TsFail(rd_expr(c, r)) }
+	if kind == RD_BREAK { return tree.TsBreak }
+	if kind == RD_CONTINUE { return tree.TsContinue }
+	if kind == RD_DEFER {
+		b := rd_block(c, r)
+		return tree.TsDefer(b, rd_num(r) == 1)
+	}
+	assert kind == RD_MATCH
+	x := rd_expr(c, r)
+	arms := []
+	for _ in 0..rd_num(r) { append(arms, rd_arm(c, r)) }
+	rest := rd_num(r) == 1
+	els := rd_block(c, r)
+	return tree.TsMatch(x, arms, rest, els, rd_signed(r))
+}
+
+fn rd_slots(r Ready) []int {
+	out := []
+	for _ in 0..rd_num(r) { append(out, rd_signed(r)) }
+	return out
+}
+
+fn rd_arm(c Ck, r Ready) tree.TArm {
+	variant := rd_text(r)
+	tag := rd_signed(r)
+	binds := rd_texts(r)
+	slots := rd_slots(r)
+	also := []
+	for _ in 0..rd_num(r) {
+		v := rd_text(r)
+		t := rd_signed(r)
+		b := rd_texts(r)
+		append(also, tree.TAlt{variant: v, tag: t, binds: b, slots: rd_slots(r)})
+	}
+	body := rd_block(c, r)
+	pos := rd_num(r)
+	return tree.TArm{variant: variant, tag: tag, binds: binds, slots: slots, also: also, body: body, pos: pos}
+}

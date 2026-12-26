@@ -45,16 +45,16 @@ test "nothing outside a directory of runs is removed" {
 	for x in ["keep", "runs", ""] { delete_dir("${d}/${x}")? }
 }
 
-fn entry(run str, system str, leases []Lease, want ?Lease, since int) Entry {
+fn entry(run, system str, leases []Lease, want ?Lease, since int) Entry {
 	return Entry{run: run, system: system, total: 15000, leases: leases, want: want, since: since}
 }
 
-fn lease(mem int, cores int) Lease {
+fn lease(mem, cores int) Lease {
 	return Lease{task: "t", mem: mem, load: cores * 100, now: mem}
 }
 
 // A machine with ten processors for tasks, of which `busy` percent of one are in use.
-fn look(free int, busy int, now int) Look {
+fn look(free, busy, now int) Look {
 	return Look{free: free, cpus: 10, busy: busy, now: now}
 }
 

@@ -7,11 +7,11 @@ import "../tree"
 // ---- frames of function literals ----
 
 fn frame_new(tenv map[str]int, known map[int]str) Frame {
-	return Frame{scopes: Locals{marks: [0]}, nslots: 0, ret: tree.TY_VOID, fallible: false, loops: 0, is_test: false, slot_types: [], assigned: [], slot_names: [], tenv: tenv, known: known, env: -1, env_name: "", cap_names: [], cap_tys: [], cap_vals: [], captured: [], closures: [], infer_ret: false, self_name: ""}
+	return Frame{scopes: Locals{marks: [0]}, nslots: 0, ret: tree.TY_VOID, fallible: false, loops: 0, is_test: false, slot_types: [], assigned: [], slot_names: [], tenv: tenv, known: known, env: -1, env_name: "", cap_names: [], cap_tys: [], cap_vals: [], captured: [], closures: [], infer_ret: false, self_name: "", deferring: false, deferred: []}
 }
 
 fn save(c Ck) Frame {
-	return Frame{scopes: c.scopes, nslots: c.nslots, ret: c.ret, fallible: c.fallible, loops: c.loops, is_test: c.is_test, slot_types: c.slot_types, assigned: c.assigned, slot_names: c.slot_names, tenv: c.tenv, known: c.known, env: c.env, env_name: c.env_name, cap_names: c.cap_names, cap_tys: c.cap_tys, cap_vals: c.cap_vals, captured: c.captured, closures: c.closures, infer_ret: c.infer_ret, self_name: c.self_name}
+	return Frame{scopes: c.scopes, nslots: c.nslots, ret: c.ret, fallible: c.fallible, loops: c.loops, is_test: c.is_test, slot_types: c.slot_types, assigned: c.assigned, slot_names: c.slot_names, tenv: c.tenv, known: c.known, env: c.env, env_name: c.env_name, cap_names: c.cap_names, cap_tys: c.cap_tys, cap_vals: c.cap_vals, captured: c.captured, closures: c.closures, infer_ret: c.infer_ret, self_name: c.self_name, deferring: c.deferring, deferred: c.deferred}
 }
 
 fn restore(c Ck, f Frame) {
@@ -35,6 +35,8 @@ fn restore(c Ck, f Frame) {
 	c.closures = f.closures
 	c.infer_ret = f.infer_ret
 	c.self_name = f.self_name
+	c.deferring = f.deferring
+	c.deferred = f.deferred
 }
 
 // The slot of a name in the blocks that are open, the innermost first, or -1.
@@ -60,7 +62,7 @@ fn not_found(pos int) tree.TE {
 	return tree.TE{k: tree.TeNone, ty: -1, pos: pos}
 }
 
-fn env_field(c Ck, f Frame, i int, name str, ty int, pos int) tree.TE {
+fn env_field(c Ck, f Frame, i int, name str, ty, pos int) tree.TE {
 	obj := te_at(tree.TeLocal(f.env), tree.tt_named(c.tt, f.env_name), pos)
 	return te_at(tree.TeField(obj, name, i), ty, pos)
 }
@@ -240,6 +242,7 @@ fn stmt_assigns(s syntax.Stmt, name str) bool {
 		StForRange(n, lo, hi, body) { return assigns(body, name) }
 		StForEach(i, n, coll, body) { return assigns(body, name) }
 		StParallel(x) { return stmt_assigns(x, name) }
+		StDefer(b, only_error, braces) { return assigns(b, name) }
 		StMatch(subject, arms, tail) {
 			return any(arms, a => assigns(a.body, name))
 		}
@@ -258,6 +261,7 @@ fn pop(c Ck) {
 	from := s.marks[len(s.marks) - 1]
 	if len(s.opens) > 0 { opens_end(c, from) }
 	remove(s.marks, len(s.marks) - 1)
+	if len(c.deferred) > 0 { defers_end(c, len(s.marks)) }
 	while len(s.names) > from {
 		remove(s.names, len(s.names) - 1)
 		remove(s.words, len(s.words) - 1)
@@ -265,7 +269,7 @@ fn pop(c Ck) {
 	}
 }
 
-fn declare(c Ck, name str, ty int, pos int) int {
+fn declare(c Ck, name str, ty, pos int) int {
 	s := c.scopes
 	twice := false
 	for k in s.marks[len(s.marks) - 1]..len(s.names) {

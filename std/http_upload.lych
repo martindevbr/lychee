@@ -149,7 +149,7 @@ fn __http_boundary(l HttpLoad, ctype str) {
 }
 
 // The parts of a multipart body that is in memory.
-fn __http_multipart(ctype str, body str) ![]Upload {
+fn __http_multipart(ctype, body str) ![]Upload {
 	l := HttpLoad{req: Request{parts: make([]Upload, 0)}, part: Upload{}, file: -1, text: make([]byte, 0)}
 	__http_boundary(l, ctype)
 	if l.status == 0 { __http_load(l, none, __buf(__addr(body)), len(body)) }
@@ -166,7 +166,7 @@ fn __http_load_fail(l HttpLoad, status int, why str) int {
 // Reads the next n bytes of a body, at p, and returns how many it is done with: a boundary or
 // the headers of a part may be cut at the end, and come again with what follows. l.left says
 // how many bytes come after these.
-fn __http_load(l HttpLoad, cn ?HttpServerConn, p int, n int) int {
+fn __http_load(l HttpLoad, cn ?HttpServerConn, p, n int) int {
 	i := 0
 	last := l.left == 0
 	d := __buf(__addr(l.delim))
@@ -299,7 +299,7 @@ fn __http_part_open(l HttpLoad, cn ?HttpServerConn) bool {
 }
 
 // Takes n more bytes of the part.
-fn __http_part_data(l HttpLoad, p int, n int) bool {
+fn __http_part_data(l HttpLoad, p, n int) bool {
 	if n == 0 || (l.state == 2 && l.part.field == "") { return true }
 	l.part.size += n
 	if l.file != -1 {
@@ -337,7 +337,7 @@ fn __http_part_end(l HttpLoad) {
 
 // The value of a parameter such as name="x" in a header value like
 // `form-data; name="a"; filename="b.txt"`. Quotes and \ escapes are undone.
-fn __http_param(v str, key str) ?str {
+fn __http_param(v, key str) ?str {
 	n := len(v)
 	i := find(v, ";")
 	if i < 0 { return none }

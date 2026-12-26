@@ -86,6 +86,8 @@ struct Dev {
 const DEV_OWNER = "lychee-dev.owner"
 // What every loader begins with, those of older versions too.
 const LOADER = "// Runs a WebAssembly program made by Lychee, "
+// the same of the small one, which `lychee build` writes for a page, without comments
+const SMALL_LOADER = "(() => {\n\"use strict\";\nconst own = { ...globalThis.LYCHEE };\n"
 const DEV_USAGE = "usage: lychee dev [--wait] main.lych [arguments]"
 // How long the program has to end by itself, and to open a port.
 const DEV_STOP_MS = 2000
@@ -100,7 +102,8 @@ fn dev_command(o Args) int {
 		}
 		return dev_wait(o.rest[1], o.json)
 	}
-	if o.chip || (o.linux && os_name() != "linux") || o.arm != load.on_arm() {
+	other := (o.linux && os_name() == "windows") || o.arm != load.on_arm() || o.mac != load.on_mac()
+	if o.chip || (other && !o.wasm) {
 		error("lychee dev runs programs for this system, and those of std/ui in the browser")
 		return 1
 	}
@@ -256,7 +259,9 @@ fn dev_compile(path str, mode int, screens []str, out chan Built) {
 // Whether a loader may be written there: no file, or one that this program wrote.
 fn dev_ours(js str) bool {
 	if !file_exists(js) { return true }
-	return contains(read_file(js) or "", LOADER)
+	// git may have given it the line ends of Windows
+	text := replace(read_file(js) or "", "\r\n", "\n")
+	return contains(text, LOADER) || starts_with(text, SMALL_LOADER)
 }
 
 // Compiles one program: its bytes, or none of them with its errors in b.
@@ -337,7 +342,7 @@ fn paths_name(path str) str {
 	return replace(replace(replace(name, "/", ""), "\\", ""), ".lych", "")
 }
 
-fn dev_say(d Dev, text str, errors str) {
+fn dev_say(d Dev, text, errors str) {
 	if d.text != text { d.serial += 1 }
 	d.text = text
 	d.errors = errors
