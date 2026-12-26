@@ -1,7 +1,7 @@
 name: Android
 
 # An app that `lychee build --target android` wrote, on emulators: the tools of Android read it, the
-# system installs it, and tests/tools/android.lych uses it. By hand, or by a push to a branch android/...
+# system installs it, and tests/tools/android*.lych use them. By hand, or by a push to a branch android/...
 on:
   workflow_dispatch:
   push:
@@ -79,6 +79,10 @@ jobs:
           exit 1
       - name: The app
         run: target/release/lychee run tests/tools/android.lych target/release/lychee target/trial
+      # The older images have a browser view that cannot run it
+      - name: A server, its page and its app
+        if: matrix.api >= 33
+        run: target/release/lychee run tests/tools/android_shopping.lych target/release/lychee target/shopping
       - name: What it wrote
         if: always()
         timeout-minutes: 1
@@ -94,3 +98,6 @@ jobs:
             target/trial/*.png
             target/trial/log.txt
             target/trial/trial.apk
+            target/shopping/*.png
+            target/shopping/*.txt
+            target/shopping/screen.xml

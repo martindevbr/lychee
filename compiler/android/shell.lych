@@ -188,6 +188,14 @@ fn shell(types [][]str, server str, notes bool) str {
 	invoke-super p0 Landroid/app/Activity;->onBackPressed()V
 	return-void
 
+# Who signs in and leaves at once is still signed in later: the view itself writes cookies only now and then.
+.method virtual onPause()V 1
+	invoke-static Landroid/webkit/CookieManager;->getInstance()Landroid/webkit/CookieManager;
+	move-result-object v0
+	invoke-virtual v0 Landroid/webkit/CookieManager;->flush()V
+	invoke-super p0 Landroid/app/Activity;->onPause()V
+	return-void
+
 .method virtual onDestroy()V 2
 	iget-object v0 p0 Llychee/app/Main;->web:Landroid/webkit/WebView;
 	invoke-virtual v0 Landroid/webkit/WebView;->destroy()V

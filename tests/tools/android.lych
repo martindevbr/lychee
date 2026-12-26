@@ -4,37 +4,14 @@
 // It needs adb in the path, and LYCHEE_ANDROID_KEY, so that no key is made in the directory of
 // the user.
 
-import "../../tools/kit.lych"
 import "std/fs"
-import "std/json"
 import "std/time"
+import "phone.lych"
 
 const ID = "org.lychee.trial"
 const SOURCE = "tests/android/app.lych"
 // what the page for old browser views writes into the log
 const OLD = "lychee: the browser view of this phone is too old"
-
-struct Trial { failed int  out str }
-
-fn adb(words []str) str {
-	line := ["adb"]
-	append(line, words...)
-	r := run_for(120, line, RunOptions{}) or return ""
-	return r.out + r.err
-}
-
-fn check(t Trial, what str, ok bool, seen str) {
-	if ok {
-		println("ok      ${what}")
-		return
-	}
-	println("FAILED  ${what}: ${seen}")
-	t.failed += 1
-}
-
-fn log() str {
-	return adb(["logcat", "-d", "-v", "brief"])
-}
 
 // Waits up to 60 seconds for a line of the app.
 fn said(t Trial, text str) {
@@ -46,17 +23,6 @@ fn said(t Trial, text str) {
 		sleep(1000)
 	}
 	check(t, text, false, join(filter(lines(log()), l => contains(l, "TRIAL ")), " / "))
-}
-
-fn picture(t Trial, name str) {
-	adb(["shell", "screencap", "-p", "/data/local/tmp/s.png"])
-	adb(["pull", "/data/local/tmp/s.png", path_join(t.out, "${name}.png")])
-}
-
-fn build(lychee str, key str, source str, out str) ! {
-	r := run_for(120, [lychee, "build", "--target", "android", source, "-o", out], RunOptions{env: {"LYCHEE_ANDROID_KEY": key}})?
-	print(r.out + r.err)
-	if r.code != 0 { fail "cannot build ${source}" }
 }
 
 fn main() ! {
@@ -132,16 +98,13 @@ fn main() ! {
 	sleep(2000)
 	adb(["shell", "input", "keyevent", "BACK"])
 	sleep(2000)
-	seen = adb(["shell", "dumpsys", "activity", "activities"])
-	top := filter(lines(seen), l => contains(l, "ResumedActivity"))
-	check(t, "back on the first page leaves", len(top) > 0 && !contains(join(top, " "), ID), join(top, " / "))
+	check(t, "back on the first page leaves", !front(ID), "it is still there")
 
 	packages(t, app, other)
 	adb(["logcat", "-c"])
 	adb(["shell", "am", "start", "-W", "-n", "${ID}/lychee.app.Main"])
 	said(t, "kept [yes]")
 	files(t)
-	expenses(t, lychee)?
 	// What bundletool made of the bundle, with another key, as Google Play has one.
 	if file_exists("target/universal.apk") {
 		adb(["uninstall", ID])
@@ -153,30 +116,6 @@ fn main() ! {
 		picture(t, "13-bundle")
 	}
 	finish(t)?
-}
-
-// Presses what the screen shows under one of these names. False when there is none for some seconds.
-fn tap(t Trial, names []str) bool {
-	for _ in 0..8 {
-		adb(["shell", "uiautomator", "dump", "/data/local/tmp/ui.xml"])
-		seen := adb(["shell", "cat", "/data/local/tmp/ui.xml"])
-		for name in names {
-			for node in split(seen, "<node ") {
-				if !contains(node, "text=\"${name}\"") && !contains(node, "content-desc=\"${name}\"") && !contains(node, ":id/${name}\"") { continue }
-				// bounds="[0,63][1080,210]"
-				at := split(replace(replace(split(split(node, "bounds=\"")[1], "\"")[0], "][", ","), "[", ""), ",")
-				x := ((parse_int(at[0]) or 0) + (parse_int(at[2]) or 0)) / 2
-				y := ((parse_int(at[1]) or 0) + (parse_int(replace(at[3], "]", "")) or 0)) / 2
-				adb(["shell", "input", "tap", str(x), str(y)])
-				sleep(2500)
-				return true
-			}
-		}
-		write_file(path_join(t.out, "screen.xml"), seen) catch e { }
-		sleep(1000)
-	}
-	println("        nothing on the screen is called ${join(names, " or ")}")
-	return false
 }
 
 // A file and a picture through <input type=file>, with the programs of the emulator for both.
@@ -227,10 +166,6 @@ fn files(t Trial) {
 	adb(["shell", "cmd", "statusbar", "collapse"])
 }
 
-fn version() str {
-	return trim(adb(["shell", "getprop", "ro.build.version.sdk"]))
-}
-
 fn packages(t Trial, app str, other str) {
 	seen := adb(["install", "-r", other])
 	check(t, "another key cannot take its place", contains(seen, "INSTALL_FAILED_UPDATE_INCOMPATIBLE"), seen)
@@ -239,55 +174,6 @@ fn packages(t Trial, app str, other str) {
 	seen = adb(["shell", "dumpsys", "package", ID])
 	check(t, "no permission", !contains(seen, "android.permission.INTERNET"), "it has one")
 	check(t, "version", contains(seen, "versionName=1.2.3") && contains(seen, "versionCode=1002003"), "another one")
-}
-
-// The example examples/android with a month of expenses in it, by day and at night.
-fn expenses(t Trial, lychee str) ! {
-	dir := path_join(t.out, "expenses")
-	copy_dir("examples/android", dir)?
-	today := date_from_unix(unix_time())
-	rows := []
-	for i, r in [["Rent", "120000", "1", "24"], ["Groceries", "15470", "0", "21"], ["Bakery", "5230", "0", "17"], ["Internet", "9900", "1", "15"], ["A present", "12000", "5", "12"], ["Fuel", "6400", "2", "10"], ["Lunch", "2850", "0", "7"], ["Groceries", "23110", "0", "5"], ["Pharmacy", "4575", "3", "3"], ["Cinema", "8990", "4", "2"], ["Dinner", "18940", "0", "1"], ["", "3200", "2", "1"]] {
-		day := date_iso(date_add_days(today, -(parse_int(r[3])?)))[..10]
-		append(rows, "{\"id\":${i + 1},\"day\":\"${day}\",\"cents\":${r[1]},\"what\":\"${r[0]}\",\"kind\":${r[2]}}")
-	}
-	data := "{\"next\":50,\"kind\":0,\"all\":[${join(rows, ",")}]}"
-	write_file("${dir}/page/month.js", "if (!localStorage.getItem('expenses')) localStorage.setItem('expenses', ${json_quote(data)})")?
-	page := read_file("${dir}/page/index.html")?
-	write_file("${dir}/page/index.html", replace(page, "<script src=\"expenses.js\">", "<script src=\"month.js\"></script><script src=\"expenses.js\">"))?
-	app := path_join(t.out, "expenses.apk")
-	build(lychee, env("LYCHEE_ANDROID_KEY") or "", "${dir}/expenses.lych", app)?
-	id := "org.lychee.expenses"
-	adb(["uninstall", id])
-	seen := adb(["install", app])
-	check(t, "the example installs", contains(seen, "Success"), seen)
-	adb(["shell", "am", "start", "-W", "-n", "${id}/lychee.app.Main"])
-	sleep(8000)
-	picture(t, "4-expenses")
-	size := split(trim(split(adb(["shell", "wm", "size"]), ":")[1]), "x")
-	density := parse_int(trim(split(adb(["shell", "wm", "density"]), ":")[1]))?
-	// The field for the amount, over the lowest line of the page.
-	adb(["shell", "input", "tap", str((parse_int(size[0])?) / 4), str((parse_int(trim(size[1]))?) - 118 * density / 160)])
-	sleep(2000)
-	adb(["shell", "input", "text", "12.50"])
-	sleep(1000)
-	picture(t, "5-typing")
-	adb(["shell", "input", "keyevent", "ENTER"])
-	sleep(2000)
-	adb(["shell", "input", "keyevent", "BACK"])
-	sleep(2000)
-	picture(t, "6-added")
-	adb(["shell", "cmd", "locale", "set-app-locales", id, "--locales", "pt-BR"])
-	adb(["shell", "cmd", "uimode", "night", "yes"])
-	adb(["shell", "am", "force-stop", id])
-	adb(["shell", "am", "start", "-W", "-n", "${id}/lychee.app.Main"])
-	sleep(6000)
-	picture(t, "7-night")
-	adb(["shell", "input", "keyevent", "HOME"])
-	adb(["shell", "input", "swipe", "500", "1700", "500", "300", "200"])
-	sleep(3000)
-	picture(t, "8-icon")
-	adb(["shell", "cmd", "uimode", "night", "no"])
 }
 
 fn finish(t Trial) ! {

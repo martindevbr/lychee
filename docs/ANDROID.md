@@ -9,7 +9,7 @@ adb install notes.apk                          puts it on a phone that is connec
 
 Nothing else is needed: no Android SDK and no Java. A small app is about 36 KB. It needs Android 7 (2016), with a System WebView of version 97 (January 2022) or later, which phones get as an update. On an older one the app says so and links to the update.
 
-[examples/android](../examples/android) is a whole one, the expenses of the month: a page and a picture of its own, colours for day and night, no permission.
+[examples/shopping](../examples/shopping) is a whole one: a shopping list for a household, with its server and accounts.
 
 An app shows the page of the program in the browser view of the system. The page is as in [std/ui](modules/ui.md#the-page): `mount("#app", ...)` fills it, and what `println` prints stands below. The button and the gesture for back go back in the page first (`set_place`), then leave the app.
 
