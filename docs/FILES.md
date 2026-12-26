@@ -495,7 +495,7 @@ One line per file, from the first comment of each. [ARCHITECTURE.md](ARCHITECTUR
 | os_chip_threads | 560 | Threads on the two processors of the ESP32-S3 |
 | os_chip_trap | 210 | The report of errors on a chip: the message, the line and the calls, sent to the serial port |
 | os_lib | 390 | Libraries made of Lychee (`lychee build --lib`): what stands between the program that loads one and its functions |
-| os_linux | 530 | Operating system layer for Linux x86-64 |
+| os_linux | 540 | Operating system layer for Linux x86-64 |
 | os_linux_arm64 | 190 | Operating system layer for Linux on ARM64: what differs from x86-64 |
 | os_linux_clib | 310 | Programs for Linux that call C libraries: the loader is found, the libraries are opened, threads are made as C makes them |
 | os_linux_files | 520 | Operating system layer for Linux: files |
@@ -548,7 +548,7 @@ One line per file, from the first comment of each. [ARCHITECTURE.md](ARCHITECTUR
 | prelude_system | 360 | Core library: arguments, input, time, random numbers, environment and other programs |
 | prelude_text | 510 | Core library: functions over texts, and small ones over numbers and lists |
 | prelude_threads | 470 | Core library: threads, spawn and wait, and the memory that threads share |
-| prelude_trace | 400 | Core library: recover points and stack traces |
+| prelude_trace | 410 | Core library: recover points and stack traces |
 | proc | 100 | Programs that are started without waiting for them: how they are doing, what they use, and an end that reaches all they started |
 | proc_open | 240 | Part of std/proc: programs whose input and outputs are channels |
 | profile | 80 | What `lychee profile` puts into a program besides itself: samples of where it is, written to the file that LYCHEE_PROFILE names |

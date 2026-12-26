@@ -72,6 +72,7 @@ fn __os_on_signal(unused int, uc int) {
 
 // The guard page of a stack stays in place after a fault on Linux.
 fn __os_restack() bool { return true }
+fn __os_stack() { __touch_stack() }
 
 // The kernel calls the handler with (signal, siginfo, ucontext) in rdi, rsi and rdx; Lychee
 // reads its second argument from rdx, so uc is the ucontext. In it, the general registers
