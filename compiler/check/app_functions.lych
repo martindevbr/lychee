@@ -53,6 +53,13 @@ fn _app_field(c Ck, whole str, f str, ty int, own []int, pos int) ?U {
 		return none
 	}
 	takes := tt.params[ty]
+	// With such a parameter the page would say who asks.
+	left := filter(takes, p => !mentions(tt, p, "AppUser") && !mentions(tt, p, "Db"))
+	if len(left) < len(takes) {
+		less := show(c, tree.tt_fn(tt, left, tt.a[ty], tt.fallible[ty]))
+		error(c, pos, "E012", "with ${whole}.${f} the page would choose the user or the database, which the server gives", "write `${f} ${less}` in ${whole}; the function `${f}` gets `db Db, user AppUser` before its own values")
+		return none
+	}
 	gives := tt.a[ty]
 	mark := " "
 	if tt.fallible[ty] { mark = " !" }
