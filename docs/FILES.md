@@ -571,8 +571,8 @@ One line per file, from the first comment of each. [ARCHITECTURE.md](ARCHITECTUR
 | os_wasm_files | 540 | Operating system layer for WebAssembly: files, for std/fs and std/db |
 | os_wasm_threads | 220 | Threads and channels for WebAssembly, for programs that call spawn: each thread is an instance of the module |
 | os_windows | 600 | Operating system layer for Windows |
-| os_windows_dirs | 190 | Operating system layer for Windows: what a path is, whole directories, processes and memory |
-| os_windows_files | 610 | Operating system layer for Windows: files |
+| os_windows_dirs | 260 | Operating system layer for Windows: what a path is, whole directories, processes and memory |
+| os_windows_files | 550 | Operating system layer for Windows: files |
 | os_windows_lib | 60 | Libraries made of Lychee, for Windows: threads of the host, faults, memory for results |
 | os_windows_net | 460 | Operating system layer for Windows: sockets, for std/http and its client |
 | os_windows_proc | 380 | Operating system layer for Windows: programs that std/proc starts, watches and ends |

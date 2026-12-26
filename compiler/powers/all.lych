@@ -15,7 +15,7 @@ struct Found {
 }
 
 // tests: the tests are what runs. packages: per file the path of its package or "" (load.packages_of). fold: as in covers.
-fn found(prog tree.TProg, packages []str, tests bool, fold bool) Found {
+fn found(prog tree.TProg, packages []str, tests, fold bool) Found {
 	names := make([]str, 0)
 	bits := make([]int, 0)
 	for p in packages {
@@ -175,13 +175,13 @@ fn _named(g _Names, i int, chain str, seen map[int]bool, found fn(int, str)) {
 
 // The names in the lines from one to before another, comments left out. Of a text the parts in `${}` count, and all
 // of one with a brace in it, which could be markup with code.
-fn names_in(toks []syntax.Tok, line int, end int) map[str]bool {
+fn names_in(toks []syntax.Tok, line, end int) map[str]bool {
 	out := make(map[str]bool)
 	_words(toks, line, end, out)
 	return out
 }
 
-fn _words(toks []syntax.Tok, line int, end int, out map[str]bool) {
+fn _words(toks []syntax.Tok, line, end int, out map[str]bool) {
 	for t in toks {
 		if t.line < line || t.line >= end || t.kind == syntax.TK_COMMENT { continue }
 		if t.kind != syntax.TK_STR {
@@ -215,7 +215,7 @@ fn once(all []Reach) []Reach {
 
 // The lines of `after` with something that `before` does not cover: both as `kind target`, with or without
 // a comment.
-fn more(before []str, after []str) []str {
+fn more(before, after []str) []str {
 	had := map(before, x => load.parse_limit(x) or load.Limit{kind: "nothing"})
 	return filter(after, x => {
 		if starts_with(x, "unknown ") { return !contains(before, x) }

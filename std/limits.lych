@@ -89,7 +89,7 @@ fn __lim_given(kind int, path str) str {
 }
 
 // Notes a refusal for __lim_error, and says it, with the line that would allow `add`.
-fn __lim_no(kind str, target str, add str) {
+fn __lim_no(kind, target, add str) {
 	if find(add, " ") >= 0 { add = "\"${add}\"" }
 	if __lim_by < 0 { __lim_why = "not allowed by --only: ${kind} ${target} (`${kind} ${add}` in it allows it)" } else {
 		name := ""
@@ -174,13 +174,13 @@ fn __lim_device(name str) bool {
 	return n == "con" || n == "prn" || n == "aux" || n == "nul" || n == "conin$" || n == "conout$"
 }
 
-fn __lim_below(path str, dir str) bool {
+fn __lim_below(path, dir str) bool {
 	if dir == "" { return false }
 	return path == dir || starts_with(path, dir) && (ends_with(dir, "/") || path[len(dir)] == '/')
 }
 
 // `db.log-wal`, and `name.123-0.new`, through which a file is written: the library's own beside a file.
-fn __lim_beside(path str, file str) bool {
+fn __lim_beside(path, file str) bool {
 	if file == "" || !starts_with(path, file) { return false }
 	rest := path[len(file)..]
 	if rest == "-wal" { return true }
@@ -206,7 +206,7 @@ fn __lim_zone(real str) bool {
 }
 
 // kind: "read", "write", or "look" for either of them.
-fn __lim_path(kind str, path str, follow bool) bool {
+fn __lim_path(kind, path str, follow bool) bool {
 	__lim_why = none
 	real := __lim_real(path, follow)
 	if __lim_known(kind, real) { return true }
@@ -217,7 +217,7 @@ fn __lim_path(kind str, path str, follow bool) bool {
 }
 
 // The same for a path as the system knows it.
-fn __lim_known(kind str, real str) bool {
+fn __lim_known(kind, real str) bool {
 	ok := __lim(l => {
 		if l.kind != kind && !(kind == "look" && (l.kind == "read" || l.kind == "write")) { return false }
 		if l.target == "*" { return true }
@@ -315,7 +315,7 @@ fn __lim_mkdir(path str) bool { return !__lim_there(path) && __lim_path("write",
 
 fn __lim_mkdir_private(path str) bool { return __lim_path("write", path, false) && __os_mkdir_private(path) }
 
-fn __lim_mkdir_like(from str, to str) bool { return !__lim_there(to) && __lim_path("write", to, false) && __os_mkdir_like(from, to) }
+fn __lim_mkdir_like(from, to str) bool { return !__lim_there(to) && __lim_path("write", to, false) && __os_mkdir_like(from, to) }
 
 // A link in another place, or in the place of an allowed directory, could lead out of what is allowed.
 fn __lim_link(path str) bool {
@@ -325,22 +325,22 @@ fn __lim_link(path str) bool {
 	return false
 }
 
-fn __lim_copy_link(from str, to str) bool { return __lim_link(to) && __os_copy_link(from, to) }
+fn __lim_copy_link(from, to str) bool { return __lim_link(to) && __os_copy_link(from, to) }
 
-fn __lim_rename(from str, to str) int {
+fn __lim_rename(from, to str) int {
 	if !__lim_path("write", from, false) || !__lim_path("write", to, false) { return -1 }
 	if __os_kind(from) == 3 && !__lim_link(from) { return -1 }
 	return __os_rename(from, to)
 }
 
-fn __lim_place(from str, to str) int {
+fn __lim_place(from, to str) int {
 	if !__lim_path("write", from, false) || !__lim_path("write", to, false) { return -1 }
 	return __os_place(from, to)
 }
 
 // ---- programs, variables, hosts, ports, devices ----
 
-fn __lim_name(kind str, name str) bool {
+fn __lim_name(kind, name str) bool {
 	__lim_why = none
 	fold := __os_name() == "windows"
 	have := name
@@ -381,7 +381,7 @@ fn __lim_program(argv []str) str {
 // What a shell does itself, as in compiler/powers/targets.lych.
 const __LIM_SHELL = ["", ".", "cd", "del", "erase", "rd", "rmdir", "md", "mkdir", "copy", "move", "ren", "rename", "type", "dir", "start", "call", "echo", "set", "exec", "eval", "source", "export", "mklink", "for", "if"]
 
-fn __lim_run(argv []str, env []str, o RunOptions, out []byte, err []byte, st []int) int {
+fn __lim_run(argv, env []str, o RunOptions, out, err []byte, st []int) int {
 	st[2] = 1
 	if !__lim_name("run", __lim_program(argv)) { return 0 }
 	st[2] = 3
@@ -403,7 +403,7 @@ fn __lim_spawn(argv []str) int {
 	return __os_spawn(argv)
 }
 
-fn __lim_proc_start(argv []str, env []str, o RunOptions, far []int) []int {
+fn __lim_proc_start(argv, env []str, o RunOptions, far []int) []int {
 	if !__lim_name("run", __lim_program(argv)) { return [] }
 	if o.output != "" && !__lim_path("write", o.output, true) { return [0] }
 	return __os_proc_start(argv, env, o, far)

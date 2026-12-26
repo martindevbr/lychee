@@ -33,7 +33,7 @@ struct Got {
 
 // Downloads `path` at `version` (a tag, a branch or a commit) into the cache, or checks the
 // copy already there. With `commit`, the download must be that commit.
-fn fetch(path str, version str, from str, commit str, cache str) !Got {
+fn fetch(path, version, from, commit, cache str) !Got {
 	if commit != "" {
 		dir := pk_dir(cache, path, commit)
 		if is_dir(dir) { return Got{commit: commit, hash: hash_dir(dir)?} }
@@ -50,7 +50,7 @@ fn fetch(path str, version str, from str, commit str, cache str) !Got {
 	return got
 }
 
-fn fetch_into(path str, version str, from str, commit str, cache str, tmp str) !Got {
+fn fetch_into(path, version, from, commit, cache, tmp str) !Got {
 	src := paths.px_join(tmp, "src")
 	got := download(path, version, from, commit, src)?
 	if commit != "" && commit != got { fail "${path} ${version} is commit ${got}, but lychee.lock has ${commit}" }
@@ -66,7 +66,7 @@ fn fetch_into(path str, version str, from str, commit str, cache str, tmp str) !
 
 // Gets the files of a package into `dst` with git, or for github.com without git as an
 // archive over HTTPS with curl or PowerShell. Gives the commit.
-fn download(path str, version str, from str, commit str, dst str) !str {
+fn download(path, version, from, commit, dst str) !str {
 	url := from
 	if url == "" { url = "https://${path}.git" }
 	if have("git") {
@@ -100,12 +100,12 @@ fn download(path str, version str, from str, commit str, dst str) !str {
 	return sha
 }
 
-fn http_text(url str, accept str) !str {
+fn http_text(url, accept str) !str {
 	if have("curl") { return pk_run(["curl", "-fsSL", "-H", "Accept: ${accept}", url])? }
 	return pk_run(["powershell", "-NoProfile", "-NonInteractive", "-Command", "(Invoke-WebRequest -UseBasicParsing -Headers @{Accept='${accept}'} -Uri '${url}').Content"])?
 }
 
-fn http_file(url str, out str) ! {
+fn http_file(url, out str) ! {
 	if have("curl") {
 		pk_run(["curl", "-fsSL", "-o", out, url])?
 		return
@@ -114,7 +114,7 @@ fn http_file(url str, out str) ! {
 }
 
 // Fails when there is a link under the directory: it would bring a file of this machine into the package.
-fn _no_links(dir str, rel str) ! {
+fn _no_links(dir, rel str) ! {
 	real := full_path(dir)?
 	for n in list_dir(dir)? {
 		if n == ".git" { continue }
@@ -124,7 +124,7 @@ fn _no_links(dir str, rel str) ! {
 	}
 }
 
-fn copy_tree(from str, to str) ! {
+fn copy_tree(from, to str) ! {
 	_no_links(from, "")?
 	files := []
 	files_under(from, "", files)?
@@ -220,13 +220,13 @@ fn save(p Project) ! {
 }
 
 // The source of a package as git takes it: a directory is written relative to the project.
-fn source(root str, from str) str {
+fn source(root, from str) str {
 	if from == "" || contains(from, "://") { return from }
 	return paths.px_join(root, from)
 }
 
 // `add path@version [--from source]` in the project at `root`. Gives a line for each download.
-fn pk_add(root str, spec str, from str, cache str, look Look) ![]str {
+fn pk_add(root, spec, from, cache str, look Look) ![]str {
 	at := len(spec) - 1
 	while at >= 0 && spec[at] != '@' { at -= 1 }
 	if at < 0 { fail "write the version: `lychee add ${spec}@v1.0.0`" }
@@ -260,7 +260,7 @@ fn pk_add(root str, spec str, from str, cache str, look Look) ![]str {
 
 // `get`: downloads what lychee.lock pins and checks it; locks what lychee.mod asks for and
 // the lock does not have yet. Gives a line for each download.
-fn pk_get(root str, cache str, look Look) ![]str {
+fn pk_get(root, cache str, look Look) ![]str {
 	p := load_project(root)?
 	lines := pk_locked(p, root, cache)?
 	missing := []
@@ -279,7 +279,7 @@ fn pk_get(root str, cache str, look Look) ![]str {
 
 // Downloads what a lock pins and is not in the cache, and checks it. `root` is where a source that is a directory
 // is meant from.
-fn pk_locked(p Project, root str, cache str) ![]str {
+fn pk_locked(p Project, root, cache str) ![]str {
 	lines := []
 	for l in p.lock {
 		dir := pk_dir(cache, l.path, l.commit)

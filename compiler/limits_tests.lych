@@ -40,7 +40,7 @@ fn main() {
 "
 
 // Compiles a program as `lychee run --only` does, and runs it.
-fn _run(dir str, limits str, only str, words []str) !RunResult {
+fn _run(dir, limits, only str, words []str) !RunResult {
 	write_file("${dir}/lychee.mod", "name x\nversion 0.1.0\n${limits}")?
 	write_file("${dir}/main.lych", _PROGRAM)?
 	job := commands.LycJob{mode: load.BUILD, kept: {}}
@@ -141,7 +141,7 @@ fn _git(dir str, words []str) ! {
 }
 
 // What `lychee can --since` finds, without the places.
-fn _since(main str, commit str) ![]str {
+fn _since(main, commit str) ![]str {
 	g := commands.since(commands.Args{linux: os_name() == "linux"}, main, commit)?
 	return append(map(g.news, l => split(l, ", ")[0]), map(g.named, l => "named: ${split(l, ", ")[0]}")...)
 }

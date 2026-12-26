@@ -134,7 +134,7 @@ fn _add(c Look, p Power) {
 
 // ---- reading the functions ----
 
-fn _site(c Look, name str, args []tree.TE, kept []tree.TE, pos int, value bool) {
+fn _site(c Look, name str, args, kept []tree.TE, pos int, value bool) {
 	to := c.index[name] or -1
 	if to < 0 { return }
 	// A test function and the entry have no places.
@@ -226,7 +226,7 @@ fn _asked(c Look, fn_at int, seen map[int]bool) bool {
 	return any(c.callers[fn_at], s => _asked(c, s.from, seen))
 }
 
-fn _field(c Look, name str, field str, e tree.TE, pos int) {
+fn _field(c Look, name, field str, e tree.TE, pos int) {
 	for d in (c.fields["${name}.${field}"] or []) {
 		for v in _eval(c, c.now, e) {
 			if v == "" || (!_made(c) && (v == _DARK || ends_with(v, _DARK))) { continue }
@@ -302,7 +302,7 @@ fn _through(c Look, p Power, s _Site) []_Known {
 }
 
 // Each text of the first list with each of the second behind it.
-fn _cat(a []str, b []str) []str {
+fn _cat(a, b []str) []str {
 	out := make([]str, 0)
 	for x in a {
 		if ends_with(x, _DARK) {
@@ -334,7 +334,7 @@ struct _Uses {
 
 // Whether a list keeps its first element: every use of the local is one that reads it, starts a program with it or
 // adds at its end. Another name for the list, a call that gets it, a closure: each could change it.
-fn _steady(c Look, f int, slot int) bool {
+fn _steady(c Look, f, slot int) bool {
 	u := _Uses{slot: slot, c: c}
 	tree.walk(u, c.prog.funcs[f].body, (u, s) => {
 		match s.k {
