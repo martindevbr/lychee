@@ -13,6 +13,7 @@ import "std/host"
 extern "libc.so.6|libSystem.B.dylib" "grantpt" fn grantpt(fd int) i32
 extern "libc.so.6|libSystem.B.dylib" "unlockpt" fn unlockpt(fd int) i32
 extern "libc.so.6|libSystem.B.dylib" "ptsname_r" fn ptsname(fd int, out ptr, n int) i32
+extern "libc.so.6|libSystem.B.dylib" "poll" fn poll(fds ptr, n int, ms i32) i32
 
 const HELLO = "hello from the chip\nhalf \x04 of it\ntrap: index out of bounds at main.lych:3\n  at main (main.lych:3)\n\x04\x02"
 
@@ -40,7 +41,12 @@ fn board(fd int) {
 			w.lines(false, true) catch e { }
 			w.lines(false, false) catch e { }
 		} else {
-			sleep(2)
+			// POLLIN. Two milliseconds of sleep are more than ten on some machines, for each 64 bytes of a copy. While
+			// nobody has the terminal open, poll comes back at once.
+			watched := make([]byte, 8)
+			mem_put32(watched, 0, fd)
+			watched[4] = 1
+			if poll(watched, 1, 2) != 0 && watched[6] & 16 != 0 { sleep(2) }
 		}
 		out := bytes(w.hear(1) or "")
 		while len(out) > 0 {
@@ -68,7 +74,7 @@ fn main() ! {
 	expect(c, "a program for another chip", r.code == 1 && contains(r.err, "the program is for the ESP32-C3, and this is an ESP32-S3: nothing was written"), "${r.code} ${r.out}${r.err}")
 	r = run_for(30, [lychee, "flash", main, "--port", port], RunOptions{})?
 	expect(c, "the program of somebody else", r.code == 1 && contains(r.err, "did not make: nothing was written"), "${r.code} ${r.out}${r.err}")
-	r = run_for(60, [lychee, "flash", "--save", "${dir}/old.bin", "--port", port], RunOptions{})?
+	r = run_for(120, [lychee, "flash", "--save", "${dir}/old.bin", "--port", port], RunOptions{})?
 	old := read_file("${dir}/old.bin") or ""
 	expect(c, "a copy of the flash memory", r.code == 0 && len(old) == 1 << 20 && old[..2] == "\xe9\xff", "${r.code} ${r.out}${r.err}")
 	r = run_for(30, [lychee, "flash", main, "--port", port, "--replace", "--monitor"], RunOptions{})?

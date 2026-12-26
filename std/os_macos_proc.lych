@@ -274,6 +274,14 @@ fn __mac_keep_reap(id int, ended []int) bool {
 	return __mac_left
 }
 
+// See __os_proc_left in std/os_linux_proc.lych. Here the end that the keeper has given of its side of the socket looks
+// like the end of the keeper: whether that one, a child of this program, has ended is asked instead.
+fn __mac_os_proc_left(p []int) bool {
+	st := [0]
+	// WNOHANG
+	return __sys_61(p[3] & 4194303, __buf(__addr(st)), 1, 0, 0, 0) == 0
+}
+
 // Ends what a keeper has below it. Not for ever: what is about to end may be seen for a while.
 fn __mac_keep_end(me int, id int, ended []int) {
 	end := __os_ticks() + 5000

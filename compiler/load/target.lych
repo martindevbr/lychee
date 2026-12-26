@@ -48,7 +48,7 @@ const _ARM = "cpu_crypto fault_text os_fault* os_poll_ctl os_poll_wait os_syscal
 // What macOS has otherwise than Linux (std/os_macos*.lych). With the ARM64 Linux it shares the traces of
 // faults, whose __arm_fault_text takes its place first.
 const _MAC = "child_place close_others cpu_crypto from_here keep_end keep_reap names os_busy os_cpus os_error os_exe os_fault* os_full os_guard os_guard_berth os_memory os_memory_now
-os_name os_poll_add os_poll_del os_poll_new os_poll_out os_poll_wait os_pty_open os_resolve os_rest os_reuseport os_same_mode os_share os_syscall os_thread os_thread_end
+os_name os_poll_add os_poll_del os_poll_new os_poll_out os_poll_wait os_proc_left os_pty_open os_resolve os_rest os_reuseport os_same_mode os_share os_syscall os_thread os_thread_end
 page_size proc_stat proc_tree scratch vdso_find"
 
 // The functions __thr_NAME of std/os_wasm_threads.lych, which take their places only in programs
@@ -132,7 +132,7 @@ fn _with_c(name str) []str {
 	if name == "os_linux_run" { return ["\twords := __env_list([\"\${name}=\${value}\"])\n", "\t__clib_setenv(name, value)\n\twords := __env_list([\"\${name}=\${value}\"])\n"] }
 	if name != "os_linux" { return [] }
 	thread := "fn __os_thread(t int) bool {\n"
-	fault := "fn __os_fault(unused int, uc int) {\n"
+	fault := "fn __os_fault(unused, uc int) {\n"
 	return [
 		"\t__syscall(231, code, 0, 0, 0, 0, 0)\n", "\t__clib_exit(code)\n",
 		thread, "${thread}\tif t != 0 { return __clib_thread(t) }\n",
@@ -183,7 +183,7 @@ fn _as_library(name str) []str {
 		return ["\t__thread_run(t)\n", "\t__lib_thread(t)\n", rest, "\tif __lib_state() != 0 { return }\n${rest}"]
 	}
 	if name == "prelude_lists" {
-		head := "fn __grow(xs int, es int, want int) {\n"
+		head := "fn __grow(xs, es, want int) {\n"
 		return [head, "${head}\tif __lib_lent != 0 { __lib_moves(xs) }\n"]
 	}
 	if name == "os_linux" {
@@ -229,7 +229,7 @@ fn _repeated(name str) []str {
 	}
 	if name == "prelude_maps" { return [" ^ __hp ^ (__sp() << 20)", ""] }
 	if name == "os_linux" {
-		head := "fn __os_share(f fn(int), jobs int, step int, count int) {\n"
+		head := "fn __os_share(f fn(int), jobs, step, count int) {\n"
 		return [head, "${head}\tif count > 0 {\n\t\tfor i in 0..count { f(jobs + i * step) }\n\t\treturn\n\t}\n"]
 	}
 	return []

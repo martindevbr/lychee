@@ -77,7 +77,7 @@ fn __os_stack() { __touch_stack() }
 // The kernel calls the handler with (signal, siginfo, ucontext) in rdi, rsi and rdx; Lychee
 // reads its second argument from rdx, so uc is the ucontext. In it, the general registers
 // start at 40: rsp at 160, rip at 168, and the address that faulted (cr2) at 216.
-fn __os_fault(unused int, uc int) {
+fn __os_fault(unused, uc int) {
 	sp := __ld(uc + 160)
 	pc := __ld(uc + 168)
 	d := __ld(uc + 216) - sp
@@ -502,7 +502,7 @@ fn __os_syscall(n int, a int, b int, c int, d int, e int, f int) int {
 // before, all at the same time, and waits for them. For std/linalg, whose f only computes, on
 // addresses: these threads have no heap and no globals of their own, which makes them quick to
 // start and leaves out what a program needs for spawn.
-fn __os_share(f fn(int), jobs int, step int, count int) {
+fn __os_share(f fn(int), jobs, step, count int) {
 	// Of each thread: f, its job, its id, which the kernel clears at the end, and its stack of
 	// 256 KB, with a page at the bottom that faults on overflow.
 	size := 262144
