@@ -101,7 +101,10 @@ fn __thr_start() {
 fn __thr_second() {
 	k := __heap_lo()
 	// Then all threads share processor 0. (The simulator can have more memory than a chip.)
-	if k > 0x3FCE0000 && __heap_hi() < 0x3FD00000 { return }
+	if k > 0x3FCE0000 && __heap_hi() < 0x3FD00000 {
+		__thr_ticks()
+		return
+	}
 	__reg_set(k + 36, 1)
 	// The interrupts 0 of both processors are for the other one.
 	__reg_set(0x600C213C, 0)
@@ -128,6 +131,21 @@ fn __thr_second() {
 
 // A piece of n pages from the end of the memory, or 0. Free pieces: +0 the next by address, +4 how many bytes.
 fn __thr_pages(bytes int) int {
+	p := __thr_piece(bytes)
+	if p == 0 {
+		__thr_spare()
+		p = __thr_piece(bytes)
+	}
+	return p
+}
+
+// Gives back what nobody uses any more: threads that have ended without a wait, and pages of shared blocks.
+fn __thr_spare() {
+	if __kids != 0 { __threads_over() }
+	__thr_trim()
+}
+
+fn __thr_piece(bytes int) int {
 	k := __heap_lo()
 	state := __thr_hold()
 	prev := k + 48
@@ -145,7 +163,6 @@ fn __thr_pages(bytes int) int {
 	p = __reg_get(k + 44) - bytes
 	if p >= __reg_get(k + 40) { __reg_set(k + 44, p) } else { p = 0 }
 	__thr_leave(state)
-	if p == 0 && __thr_trim() { return __thr_pages(bytes) }
 	return p
 }
 
@@ -229,7 +246,7 @@ fn __thr_pick(_a int, _b int) int {
 		}
 		__reg_set(k + 8 + 4 * here, 0)
 		if here == 1 { __reg_set(k + 36, 2) }
-		if !timed && __reg_get(k + 24) == 0 && __reg_get(k + 12 - 4 * here) == 0 && __reg_get(k + 36) == 2 && __reg_get(k + 32) != 0 {
+		if !timed && __reg_get(k + 24) == 0 && __reg_get(k + 12 - 4 * here) == 0 && __reg_get(k + 36) != 1 && __reg_get(k + 32) != 0 {
 			__reg_set(k, 0)
 			__thr_alone()
 			__serial_text("trap: every thread is waiting for another one (deadlock)\n")
@@ -507,10 +524,8 @@ fn __thr_unshared(q int) {
 }
 
 // Gives back the pages of shared blocks that nobody uses. Only for when there are no others: it goes through all free blocks.
-// True when there was one.
-fn __thr_trim() bool {
+fn __thr_trim() {
 	k := __heap_lo()
-	found := false
 	while true {
 		state := __thr_hold()
 		prev := k + 52
@@ -536,9 +551,7 @@ fn __thr_trim() bool {
 			}
 		}
 		__thr_leave(state)
-		if page == 0 { return found }
+		if page == 0 { return }
 		__thr_unpages(page, 4096)
-		found = true
 	}
-	return found
 }
