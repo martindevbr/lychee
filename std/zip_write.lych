@@ -110,8 +110,9 @@ fn __zip_write(w ZipWriter, data str) ! {
 	if w.at + len(data) > 0xFFFFFFFF { fail "archives above 4 GB are not supported" }
 	if w.file == -1 {
 		push(w.out, data)
-	} else if !__os_pwrite(w.file, __buf(__addr(data)), len(data), w.at) {
-		fail "cannot write ${w.path}"
+	} else {
+		if __fx != 0 { __outside() }
+		if !__os_pwrite(w.file, __buf(__addr(data)), len(data), w.at) { fail "cannot write ${w.path}" }
 	}
 	w.at += len(data)
 }
@@ -144,8 +145,9 @@ fn __zip_end(w ZipWriter, name str, at int, method int, crc int, packed int, siz
 	__zip_put(h, 0, 2)
 	if w.file == -1 {
 		for i, b in h { w.out[at + 4 + i] = b }
-	} else if !__os_pwrite(w.file, __buf(__addr(h)), len(h), at + 4) {
-		fail "cannot write ${w.path}"
+	} else {
+		if __fx != 0 { __outside() }
+		if !__os_pwrite(w.file, __buf(__addr(h)), len(h), at + 4) { fail "cannot write ${w.path}" }
 	}
 	// The same in the list, where a file made by Unix has its mode: 644, or 755 for a directory.
 	l := w.list

@@ -88,6 +88,8 @@ fn added(mode int, t Target) []str {
 // The source of a library file as a mode needs it, or "" when a place that it changes is not
 // there any more.
 fn changed(mode int, name str, src str) str {
+	// No chip runs a server, whose questions may not reach outside (__outside). The line stays, for the traces.
+	if mode & 32 != 0 { src = replace(src, "\tif __fx != 0 { __outside() }\n", "\n") }
 	if mode & OBJECTS != 0 { src = counted(name, src) }
 	if mode & TEST != 0 && name == "prelude" { src = watched(src) }
 	if mode & PROFILE != 0 { src = sampled(name, src) }

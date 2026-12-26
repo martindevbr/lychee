@@ -283,7 +283,8 @@ fn devices(ann Tab, bob Tab, dir str, servers []ProcOpen, pics str) ! {
 	})?
 	append(servers, site(dir)?)
 	says(ann, "Changes of another user wait on this device.")?
-	assert kept(ann, "")? == "1" && shown(ann, "Secret")? == "false" && shown(ann, "Ann")? == "false"
+	// What waits, and the mark that the storage is still the same one.
+	assert kept(ann, "")? == "2" && kept(ann, "later ")? == "1" && kept(ann, "here")? == "1" && shown(ann, "Secret")? == "false" && shown(ann, "Ann")? == "false"
 	pictures(ann, pics, "others")?
 	sign(ann, "Cid", true)?
 	says(ann, "New household")?
@@ -347,6 +348,34 @@ fn order(ann Tab, bob Tab, dir str, servers []ProcOpen) ! {
 	append(servers, site(dir)?)
 	online(ann)?
 	listed(bob, "E1")?
+	// The same, and the page learns at once that nobody is signed in any more.
+	ended(dir, servers)?
+	says(ann, "Offline")?
+	write(ann, "E2")?
+	tab_js(ann, "localStorage.clear()")?
+	tab_ask(ann, "Network.clearBrowserCookies", {})?
+	append(servers, site(dir)?)
+	sleep(300)
+	tab_js(ann, "dispatchEvent(new Event('online'))")?
+	sign(ann, "Ann", false)?
+	listed(bob, "E2")?
+	// Another page sends the change and signs out, while this one sleeps: it does not keep the change again.
+	ended(dir, servers)?
+	says(ann, "Offline")?
+	write(ann, "E3")?
+	two = tab_beside(ann, "http://127.0.0.1:${port(dir)}/")?
+	says(two, "Waiting: 1")?
+	tab_ask(ann, "Page.setWebLifecycleState", {"state": "frozen"})?
+	append(servers, site(dir)?)
+	online(two)?
+	listed(bob, "E3")?
+	tab_until(two, "!Object.keys(localStorage).some(k => k.startsWith('lychee later '))")?
+	sign_out(two)?
+	tab_ask(ann, "Page.setWebLifecycleState", {"state": "active"})?
+	tab_until(ann, "document.querySelector('[name=password]')")?
+	assert kept(ann, "later ")? == "0" && kept(ann, "me")? == "0"
+	tab_ask(two, "Page.close", {}) catch e { }
+	sign(ann, "Ann", false)?
 	tab_js(ann, "Storage.prototype.setItem = () => { throw new Error('full') }")?
 	write(ann, "D1")?
 	says(ann, "stay connected until they are sent")?

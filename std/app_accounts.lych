@@ -172,16 +172,16 @@ fn __app_try_password(w AppWords, c Ctx, name str, a ?__AppAccount, password str
 		what = "account ${lower(trim(name))}"
 		most = __APP_WRONG
 	}
-	// With the password in it: a new one begins anew, whoever still tries the old one. An open session and a known device do
-	// not count: nobody can keep the user from changing his password.
+	// With the password in it: a new one begins anew, whoever still tries the old one. A known device
+	// has its own count, and an open session none: nobody can keep the user from changing his password.
 	right := "right"
-	if x := a { right = "right ${x.password}" }
-	if __app_count(c, what, 0) >= most || (a != none && !open && device == "" && __app_count(c, right, 0) >= __APP_RIGHT) { fail many }
+	if device != "" { right = "right device ${device}" } else if x := a { right = "right ${x.password}" }
+	if __app_count(c, what, 0) >= most || (a != none && !open && __app_count(c, right, 0) >= __APP_RIGHT) { fail many }
 	good := false
 	// A name that does not exist takes as long as a wrong password.
 	if x := a { good = password_check(password, x.password) } else { password_hash("") }
 	if good {
-		if !open && device == "" { __app_count(c, right, 1) }
+		if !open { __app_count(c, right, 1) }
 	} else { __app_count(c, what, 1) }
 	return good
 }

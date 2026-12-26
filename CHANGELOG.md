@@ -28,6 +28,7 @@ Repaired:
 - `xs[...] += v` and `m[...] += v` run a call inside a struct, a built text or a list in the place once, not twice.
 - A `parallel for` that ends with an error no longer leaves that error's text in memory.
 - Linux: when several threads wait for one program, or one kills it, each `wait_proc` gives its exit code.
+- After `attempt` caught a stack overflow, a text that was being made longer could end in wrong bytes.
 - The editor showed an enum of another file with a number of the compiler behind its name.
 
 ## 0.46.0
