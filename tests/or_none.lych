@@ -1,4 +1,5 @@
 // `call() or none`: an optional from a call that may fail.
+import "std/json"
 
 struct Point {
 	x int
@@ -84,4 +85,31 @@ test "or none leaves nothing behind" {
 		assert (below(s) or none) == n
 	}
 	assert live_objects() == before
+}
+
+struct Held { name ?str  by map[str]?int }
+
+fn plain_optional(n int) ?int {
+	if n < 0 { return none }
+	return n
+}
+
+test "or none after what may be none already changes nothing" {
+	if v := plain_optional(3) or none { assert v == 3 } else { assert false }
+	if _v := plain_optional(-3) or none { assert false }
+	m := {"a": 1}
+	if v := m["a"] or none { assert v == 1 } else { assert false }
+	assert (m["b"] or none) == none
+	h := Held{name: "x", by: {"a": 5, "b": none}}
+	if name := h.name or none { assert name == "x" } else { assert false }
+	assert (h.by["a"] or none) == 5 && (h.by["b"] or none) == none && (h.by["c"] or none) == none
+	points := {"k": Point{x: 4}}
+	if p := points["k"] or none { assert p.x == 4 } else { assert false }
+	i := 3
+	while v := plain_optional(i) or none { i = v - 1 }
+	assert i == -1
+	d := json_decode[Dyn]("{\"a\": 1, \"n\": null}")?
+	if v := d.a or none { assert v == 1 } else { assert false }
+	if _v := d.n or none { assert false }
+	if _v := d.nope or none { assert false }
 }

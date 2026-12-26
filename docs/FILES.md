@@ -165,7 +165,7 @@ One line per file, from the first comment of each. [ARCHITECTURE.md](ARCHITECTUR
 | commands/review_diff | 270 | Part of `lychee review`: what a change does to the sources, by their definitions: which are new, altered or gone, and which lines of code are new |
 | commands/review_pick | 270 | Which tests run for a change, for `lychee review` and `lychee test --changed`: first those that are new or altered, then for each changed function the ... |
 | commands/review_run | 180 | Part of `lychee review`: the tests that reach a change, what they can do that they could not before, what they say, and the new lines that none of them ran |
-| commands/run | 210 | Part of the commands: the files of programs that were just compiled: written for `build`, and run from a temporary one |
+| commands/run | 220 | Part of the commands: the files of programs that were just compiled: written for `build`, and run from a temporary one |
 | commands/since | 90 | `lychee can --since COMMIT`: what a change lets a program do that it could not do before |
 | commands/size_map | 110 | What the bytes of an executable are: the functions with their size and who calls them first, and the tables |
 | commands/test | 110 | Part of the commands: `test` and `check`, for one file or directory or for several |
@@ -579,7 +579,7 @@ One line per file, from the first comment of each. [ARCHITECTURE.md](ARCHITECTUR
 | os_linux_profile | 70 | Operating system layer for Linux: the clock of `lychee profile` where the counters of the kernel are forbidden, and its file (std/profile.lych) |
 | os_linux_record | 490 | Operating system layer for Linux: what a program built with --record adds to itself |
 | os_linux_record_calls | 260 | Part of os_linux_record: which system calls of a recorded program are written down, and how, and its environment |
-| os_linux_run | 500 | Operating system layer for Linux: running other programs |
+| os_linux_run | 560 | Operating system layer for Linux: running other programs |
 | os_macos | 340 | Operating system layer for macOS on Apple silicon: what differs from Linux |
 | os_macos_calls | 360 | Part of std/os_macos.lych: the system calls that std/os_linux*.lych make, by their numbers there, as functions of libSystem |
 | os_macos_lib | 110 | Libraries made of Lychee, for macOS: threads of the host, faults, the environment |
@@ -635,7 +635,7 @@ One line per file, from the first comment of each. [ARCHITECTURE.md](ARCHITECTUR
 | prelude_text | 530 | Core library: functions over texts, and small ones over numbers and lists |
 | prelude_threads | 470 | Core library: threads, spawn and wait, and the memory that threads share |
 | prelude_trace | 480 | Core library: recover points and stack traces |
-| proc | 130 | Programs that are started without waiting for them: how they are doing, what they use, and an end that reaches all they started |
+| proc | 150 | Programs that are started without waiting for them: how they are doing, what they use, and an end that reaches all they started |
 | proc_open | 530 | Part of std/proc: programs whose input and outputs are channels |
 | profile | 80 | What `lychee profile` puts into a program besides itself: samples of where it is, written to the file that LYCHEE_PROFILE names |
 | regex | 580 | Regular expressions without backtracking blowup |

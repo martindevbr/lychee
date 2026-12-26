@@ -323,7 +323,7 @@ fn of(mode int) Target {
 		}
 		return Target{name: name, system: "the ${upper(name[..5])}-${upper(name[5..])}", layer: layer, tls: "tls_wasm", prefix: "__chip_", replaces: names, js: false, chip: true, dlls: false, lacks: [
 			Lack{what: "threads", fix: "do the work in one loop, with time_ms() to see what is due, use an ESP32-S3, ${native}", funcs: lonely},
-			Lack{what: "other programs", fix: "do the work in this program, ${native}", funcs: ["__os_run", "__os_spawn", "__os_wait", "__os_kill", "__os_proc_start", "__os_proc_wait", "__os_proc_use", "__os_proc_stop", "__os_proc_born"]},
+			Lack{what: "other programs", fix: "do the work in this program, ${native}", funcs: ["__os_run", "__os_run_tied", "__os_spawn", "__os_wait", "__os_kill", "__os_proc_start", "__os_proc_wait", "__os_proc_use", "__os_proc_stop", "__os_proc_born"]},
 			Lack{what: "the memory of a machine", fix: "use a size that fits the chip, ${native}", funcs: ["__os_memory_now"]},
 			Lack{what: "files", fix: "keep the data in a constant, or send it over the serial port with println, ${native}", funcs: ["__os_open", "__os_open_excl", "__os_create", "__os_exists", "__os_delete", "__os_mkdir", "__os_dir", "__os_is_dir", "__os_rmdir", "__os_full", "__os_chmod", "__os_rename", "__os_file_info", "__os_file_lock", "__os_kind", "__os_mode", "__os_place", "__os_copy_into", "__os_delete_tree", "__os_mkdir_private"]},
 			Lack{what: "a network", fix: "send the data over the serial port with println, ${native}", funcs: ["__os_socket", "__os_net_start", "__os_accept", "__os_resolve", "__os_connect", "__os_poll_new"]},
@@ -335,7 +335,7 @@ fn of(mode int) Target {
 	if mode & 8 != 0 {
 		native := "or build a native program with `--target windows` or `--target linux`"
 		return Target{name: "wasm", system: "WebAssembly", layer: ["os_wasm", "os_wasm_files", "os_wasm_threads"], tls: "tls_wasm", prefix: "__wasm_", replaces: _WASM, js: true, dlls: false, lacks: [
-			Lack{what: "other programs", fix: "do the work in this program, ${native}", funcs: ["__os_run", "__os_spawn", "__os_wait", "__os_kill", "__os_proc_start", "__os_proc_wait", "__os_proc_use", "__os_proc_stop", "__os_proc_born"]},
+			Lack{what: "other programs", fix: "do the work in this program, ${native}", funcs: ["__os_run", "__os_run_tied", "__os_spawn", "__os_wait", "__os_kill", "__os_proc_start", "__os_proc_wait", "__os_proc_use", "__os_proc_stop", "__os_proc_born"]},
 			Lack{what: "the memory of a machine", fix: "use a size that a page can have, ${native}", funcs: ["__os_memory_now"]},
 			Lack{what: "locks between programs", fix: "write the file from one place only, ${native}", funcs: ["__os_file_lock"]},
 			Lack{what: "sockets", fix: "in a browser use `fetch` through std/js, ${native}", funcs: ["__os_socket", "__os_net_start", "__os_accept", "__os_resolve", "__os_connect", "__os_poll_new"]},

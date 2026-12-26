@@ -34,7 +34,22 @@ fn proc_start(cmd []str, o RunOptions) !Proc {
 	return __proc_begin(cmd, o, [])
 }
 
-// What proc_start and proc_open refuse.
+// Runs a program in the place of this one and gives its exit code: with the terminal, the input and the outputs of this
+// program, no shell, and dir, env and without of RunOptions. The two end together: SIGTERM, SIGINT and SIGHUP that this
+// program gets go to that one, whose end is then waited for, and it is ended when this program is killed (not on macOS).
+// What it has started on its own to go on living does so.
+fn proc_run(cmd []str, o RunOptions) !int {
+	if o.output != "" || o.memory != 0 || o.joined || o.leaves || o.detached || o.lines {
+		fail "proc_run takes dir, env and without: use run or proc_start for the others"
+	}
+	__proc_check("proc_run", cmd, o)?
+	st := [0, 0, 0]
+	code := __os_run_tied(cmd, __run_vars(o), o, st)
+	if st[2] == 1 { fail __not_run(cmd, cmd[0], o.dir) }
+	return code
+}
+
+// What proc_run, proc_start and proc_open refuse.
 fn __proc_check(name str, cmd []str, o RunOptions) ! {
 	if o.input != "" || o.shared || o.timeout != 0 || o.keep != 0 {
 		fail "${name} takes no input, shared, timeout or keep: use run, or proc_wait(p, ms) and proc_stop(p, 0) for a time limit"

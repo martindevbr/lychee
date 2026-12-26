@@ -70,7 +70,7 @@ test "parse" {
 - `defer close(h)` runs when its block (not the function) ends; `errdefer undo(h)` only on an error.
 - Types: `int float byte bool str []T map[K]V ?T chan T fn(int) str`; generic `fn first[T](xs []T) ?T`, `struct Pair[A, B] { a A  b B }`.
 - A default or an exit follows `or` without braces: `or 0`, `or none`, `or return`, `or continue`, `or fail "no ${x}"`. Several statements need `catch`: `x := f() catch e { eprintln(e); return }`, whose block leaves or ends with a value.
-- `if v := x { }` is only for a `?T`; for a call that may fail `if v := f() or none { }`. Before a comparison use parentheses: `(m["a"] or "") == s`.
+- `if v := x or none { }` always works: for a `?T`, for `m[k]` and for a call that may fail. Before a comparison use parentheses: `(m["a"] or "") == s`.
 - A variable with its type: `var n ?int = none`, `var xs []Row = []`; `[]` and `{}` alone take their type from the first use.
 - `fail "text"` works only in a function declared with `!`. An error that leaves main prints `error: text` and exits with 1; for another code `work() catch e { eprintln(e); exit(3) }`.
 - Names of variants are global and differ from those of structs: `enum Command { Add(AddArgs), List }`.
@@ -249,6 +249,7 @@ proc_wait(p, ms) ?int       // exit code, none while it runs; 0 only asks, -1 wa
 proc_use(p).memory          // bytes; also .peak .cpu_ms
 proc_stop(p, 5000)          // asks it to end, then ends it and all it started; 0 at once
 RunOptions{detached: true}  // stays when this program ends
+exit(proc_run(["prog", x], RunOptions{})?)   // in the place of this program: its terminal and signals, and both end together
 proc_id()   proc_born(id)   // own id; when a process started, 0 for none: ids are used again
 memory_total()   memory_free()
 ```

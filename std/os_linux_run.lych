@@ -341,6 +341,66 @@ fn __os_run(argv, env []str, o RunOptions, out, err []byte, st []int) int {
 	return __wait_pid(pid)
 }
 
+// Runs a program in the place of this one, for proc_run: with its terminal, and its end. A signal that asks this program
+// to stop goes on to that one, except Ctrl+C, which the terminal sends to both. Should this one be killed, the kernel ends
+// that one (PR_SET_PDEATHSIG); macOS has nothing like it. Returns what __os_run does, st[2] is 1 when it cannot start.
+//
+// The signals, with the end of a child, are blocked and then waited for, so nothing has to look again and again. This
+// system thread lasts as long as the wait: the kernel counts by the thread that has forked.
+fn __os_run_tied(argv, env []str, o RunOptions, st []int) int {
+	fault := __pipe()
+	if len(fault) == 0 {
+		st[2] = 1
+		return -1
+	}
+	args := __addresses(argv)
+	files := __candidates(__from_here(argv[0], o.dir))
+	paths := __addresses(files)
+	envp := __env_list(env)
+	me := __os_pid()
+	// SIGHUP, SIGINT, SIGTERM, SIGCHLD
+	set := [1 | 1 << 1 | 1 << 14 | 1 << 16]
+	old := [0]
+	__syscall(14, 0, __buf(__addr(set)), __buf(__addr(old)), 8, 0, 0)
+	pid := __syscall(57, 0, 0, 0, 0, 0, 0)
+	if pid == 0 {
+		__syscall(157, 1, 9, 0, 0, 0, 0)
+		// It may have ended before that.
+		if __syscall(110, 0, 0, 0, 0, 0, 0) != me { __syscall(60, 127, 0, 0, 0, 0, 0) }
+		__syscall(14, 2, __buf(__addr(old)), 0, 8, 0, 0)
+		__child_place(o.dir, 0, fault[1])
+		__exec(paths, args, __buf(__addr(envp)), fault[1])
+	}
+	code := -1
+	if __exec_failed(pid, fault) { st[2] = 1 } else { code = __tied_wait(pid, set) }
+	__syscall(14, 2, __buf(__addr(old)), 0, 8, 0, 0)
+	return code
+}
+
+// Waits for the program, and passes the signals of the set on to it.
+fn __tied_wait(pid int, set []int) int {
+	status := make([]int, 1)
+	// struct siginfo: the signal, then who sent it, at +8: the kernel (128) or a program (0 and below)
+	info := make([]int, 16)
+	from := __os_ticks()
+	while true {
+		r := __syscall(61, pid, __buf(__addr(status)), 1, 0, 0, 0)
+		if r == pid { return __exit_status(status[0] & 0xFFFFFFFF) }
+		if r < 0 && r != -4 { return -1 }
+		info[1] = 0
+		sig := __syscall(128, __buf(__addr(set)), __buf(__addr(info)), 0, 8, 0, 0)
+		if sig == 1 || sig == 2 || sig == 15 {
+			w := __stop_word()
+			if __ld(w + 8) != 0 { __st(w, 1) }
+			if sig != 2 || info[1] & 0xFFFFFFFF != 128 { __syscall(62, pid, sig, 0, 0, 0, 0) }
+		} else if sig == -11 {
+			// macOS only says what is there already.
+			if __os_ticks() - from < 2000 { __os_sleep(2) } else { __os_sleep(20) }
+		}
+	}
+	return -1
+}
+
 // ---- start, wait_proc and kill ----
 //
 // A list in shared memory has the programs that start() began, for all threads: +0 the next, +8 the process, which is its
