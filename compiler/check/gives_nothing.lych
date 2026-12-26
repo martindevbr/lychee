@@ -1,0 +1,42 @@
+// `db_transaction(db, () => { ... })?` with a function that returns nothing, where a generic function takes a `fn() !T`
+// and gives that T: the function gets a value to return, which nobody sees, and the call gives nothing either.
+import "../syntax"
+import "../tree"
+
+// The argument that returns nothing, when the result of the generic function is what this argument returns and no other
+// parameter has that type. missing are the type parameters that nothing told, gp the types of the parameters, gr that of
+// the result.
+fn gives_nothing(c Ck, missing []str, gp []int, gr int, args []tree.TE) ?int {
+	tt := c.tt
+	if len(missing) != 1 || tt.kind[gr] != tree.TYK_NAMED || tt.name[gr] != missing[0] { return none }
+	at := -1
+	for i, p in gp {
+		if !mentions(tt, p, missing[0]) { continue }
+		if at < 0 && tree.tt_is_fn(tt, p) && tt.a[p] == gr && !any(tt.params[p], x => mentions(tt, x, missing[0])) && tree.tt_is_fn(tt, args[i].ty) && tt.a[args[i].ty] == tree.TY_VOID {
+			at = i
+		} else {
+			return none
+		}
+	}
+	if at < 0 { return none }
+	return at
+}
+
+// f as a function that then returns true: `(f => (a, b) => { f(a, b)?; return true })(f)`.
+fn with_a_value(c Ck, f tree.TE, pos int) tree.TE {
+	tt := c.tt
+	params := []
+	args := []
+	for i in 0..len(tt.params[f.ty]) {
+		append(params, "#${i}")
+		append(args, U{k: UIdent("#${i}"), pos: pos})
+	}
+	call := U{k: UCall("#f", args), pos: pos}
+	if tt.fallible[f.ty] { call = U{k: UTry(call), pos: pos} }
+	body := [US{k: UsExpr(call), pos: pos}, US{k: UsReturn(U{k: UBool(true), pos: pos}), pos: pos}]
+	full := tree.tt_fn(tt, tt.params[f.ty], tree.TY_BOOL, tt.fallible[f.ty])
+	inner := U{k: ULambda(params, map(params, _ => no_type()), false, syntax.TyVoid, false, false, body), pos: pos}
+	c.expect = tree.tt_fn(tt, [f.ty], full, false)
+	outer := ck_expr(c, _app_literal(["#f"], inner, pos))
+	return te_at(tree.TeCallValue(outer, [f]), full, pos)
+}
