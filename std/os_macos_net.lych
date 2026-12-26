@@ -58,7 +58,9 @@ fn __mac_socket(s int, flags int) int {
 
 fn __sys_41(family int, kind int, protocol int, d int, e int, f int) int {
 	if family == 10 { family = 30 }
+	lock := __mac_starting()
 	s := __mac_socket(__c_socket(family, kind & 15, protocol), kind)
+	__os_unlock(lock)
 	if s >= 0 && kind & 15 == 2 {
 		// A datagram may have no more bytes than SO_SNDBUF says, and that is 9216 at first.
 		at := __mac_own()
@@ -70,19 +72,46 @@ fn __sys_41(family int, kind int, protocol int, d int, e int, f int) int {
 
 // SOCK_SEQPACKET does not exist for these. A stream does as well: what the two sides say has a fixed length.
 fn __sys_53(family int, kind int, protocol int, out int, e int, f int) int {
-	r := __c_socketpair(family, 1, protocol, out)
-	if r != 0 { return __mac_result(r) }
-	__mac_socket(__mac_ld4(out), kind)
-	__mac_socket(__mac_ld4(out + 4), kind)
-	return 0
+	lock := __mac_starting()
+	r := __mac_result(__c_socketpair(family, 1, protocol, out))
+	if r == 0 {
+		__mac_socket(__mac_ld4(out), kind)
+		__mac_socket(__mac_ld4(out + 4), kind)
+	}
+	__os_unlock(lock)
+	return r
 }
 
 fn __sys_42(s int, addr int, n int, d int, e int, f int) int { return __mac_result(__c_connect(s, __mac_addr_in(addr, n), n)) }
 fn __sys_49(s int, addr int, n int, d int, e int, f int) int { return __mac_result(__c_bind(s, __mac_addr_in(addr, n), n)) }
 fn __sys_50(s int, n int, c int, d int, e int, f int) int { return __mac_result(__c_listen(s, n)) }
 fn __sys_48(s int, how int, c int, d int, e int, f int) int { return __mac_result(__c_shutdown(s, how)) }
-fn __sys_43(s int, b int, c int, d int, e int, f int) int { return __mac_socket(__c_accept(s, 0, 0), 0) }
-fn __sys_288(s int, b int, c int, flags int, e int, f int) int { return __mac_socket(__c_accept(s, 0, 0), flags) }
+
+// Nobody may wait with the lock of __mac_starting: first for a connection, and then the call is one that does not wait.
+fn __sys_43(s int, b int, c int, d int, e int, f int) int {
+	while true {
+		fd := [(s & 0xFFFFFFFF) | (1 << 32)]
+		r := __sys_7(__buf(__addr(fd)), 1, -1, 0, 0, 0)
+		if r < 0 { return r }
+		lock := __mac_starting()
+		// F_GETFL, F_SETFL, O_NONBLOCK
+		how := __c_fcntl(s, 3, 0, 0, 0, 0, 0, 0, 0)
+		if how & 4 == 0 { __c_fcntl(s, 4, 0, 0, 0, 0, 0, 0, how | 4) }
+		r = __mac_socket(__c_accept(s, 0, 0), 0)
+		if how & 4 == 0 { __c_fcntl(s, 4, 0, 0, 0, 0, 0, 0, how) }
+		__os_unlock(lock)
+		// Somebody else has taken it (EAGAIN).
+		if r != -11 || how & 4 != 0 { return r }
+	}
+	return -1
+}
+
+fn __sys_288(s int, b int, c int, flags int, e int, f int) int {
+	lock := __mac_starting()
+	r := __mac_socket(__c_accept(s, 0, 0), flags)
+	__os_unlock(lock)
+	return r
+}
 
 fn __sys_51(s int, addr int, n int, d int, e int, f int) int {
 	r := __mac_result(__c_getsockname(s, addr, n))

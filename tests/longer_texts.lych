@@ -305,3 +305,14 @@ test "one byte and a short text behind a text of any length" {
 	}
 	assert live_objects() == before
 }
+
+// Of a short constant only its own bytes are read, or the word that they are in as LYCHEE_INTERP=check knows it.
+test "short constants behind a text" {
+	// So long that it gets more room than it needs, there too.
+	out := repeat("x", 600000)
+	for i in 0..40 {
+		out += "!"
+		out += "seven c"
+	}
+	assert len(out) == 600320 && ends_with(out, "!seven c!seven c")
+}

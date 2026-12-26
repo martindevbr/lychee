@@ -85,11 +85,12 @@ fn __sys_3(fd int, b int, c int, d int, e int, f int) int { return __mac_result(
 fn __sys_17(fd int, p int, n int, off int, e int, f int) int { return __mac_result(__c_pread(fd, p, __mac_at_once(n), off)) }
 fn __sys_18(fd int, p int, n int, off int, e int, f int) int { return __mac_result(__c_pwrite(fd, p, __mac_at_once(n), off)) }
 
-// O_CREAT O_EXCL O_TRUNC O_APPEND O_NONBLOCK O_DIRECTORY O_NOFOLLOW O_CLOEXEC; O_PATH is not here.
+// O_CREAT O_EXCL O_NOCTTY O_TRUNC O_APPEND O_NONBLOCK O_DIRECTORY O_NOFOLLOW O_CLOEXEC; O_PATH is not here.
 fn __mac_flags(v int) int {
 	out := v & 3
 	if v & 64 != 0 { out = out | 0x200 }
 	if v & 128 != 0 { out = out | 0x800 }
+	if v & 256 != 0 { out = out | 0x20000 }
 	if v & 512 != 0 { out = out | 0x400 }
 	if v & 1024 != 0 { out = out | 8 }
 	if v & 2048 != 0 { out = out | 4 }
@@ -291,6 +292,10 @@ fn __mac_signal(n int) int {
 	if n == 10 { return 30 }
 	if n == 12 { return 31 }
 	if n == 17 { return 20 }
+	// SIGCONT, SIGSTOP, SIGTSTP
+	if n == 18 { return 19 }
+	if n == 19 { return 17 }
+	if n == 20 { return 18 }
 	return n
 }
 
