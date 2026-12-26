@@ -433,6 +433,11 @@ def changed(what, side, server):
     k = Listener(between)
     words = ["trust", "localhost", "root.pem", "limit", 300 if SLOW == 1 else 5000, "connect", "localhost", k.port, "tls", "localhost", "write", "x", "line", "close"]
     say(*words)
+    # The client may be done before the thread between has counted.
+    for _ in range(400):
+        if counts:
+            break
+        time.sleep(0.05)
     total = counts[0]
     step = 23 if SLOW > 1 else 1
     k.close()
