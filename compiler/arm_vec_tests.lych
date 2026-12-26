@@ -41,7 +41,23 @@ fn _program(last int) ir.Vec {
 		append(ops, ir.VecOp{op: op, a: random(n), b: b, c: random(n)})
 	}
 	n := len(ops)
-	if random(4) == 0 {
+	if random(3) == 0 {
+		// Sums and differences that are looked at for overflow, as opt/vec.lych writes them.
+		over := -1
+		for _ in 0..1 + random(2) {
+			x := random(len(ops))
+			y := random(len(ops))
+			add := random(2) == 0
+			r := _put(ops, [ir.VP_SUB, ir.VP_ADD][int(add)], x, y, 0)
+			a := _put(ops, ir.VP_XOR, x, r, 0)
+			b := r + 2
+			if add { _put(ops, ir.VP_XOR, y, r, 0) } else { _put(ops, ir.VP_XOR, x, y, 0) }
+			one := _put(ops, ir.VP_AND, a, b, 0)
+			if over >= 0 { over = _put(ops, ir.VP_OR, over, one, 0) } else { over = one }
+		}
+		append(ops, ir.VecOp{op: ir.VP_CHECK, a: over})
+		n = len(ops) - 1
+	} else if random(4) == 0 {
 		// Now and then the sign bit of something is set.
 		append(ops, ir.VecOp{op: ir.VP_CHECK, a: n - 1})
 	}
@@ -65,6 +81,8 @@ struct AwState {
 	mem []byte
 	scalars []int
 	total int
+	// Not 0: so many bytes from the start of the list that is stored to the first list begins.
+	near int
 }
 
 fn _less(a, b int) bool {
@@ -80,7 +98,8 @@ fn _signed(yes bool) int {
 	return _pick(yes, -1, 0)
 }
 
-fn _place(base, i, off int) int {
+fn _place(s AwState, base, i, off int) int {
+	if base == 0 && s.near != 0 { return _place(s, 3, i, off + s.near) }
 	return AW_LISTS + AW_ROOM * base + 256 + 8 * i + off
 }
 
@@ -91,7 +110,7 @@ fn _value(s AwState, o ir.VecOp, v []int, i int) int {
 	if op == ir.VP_SCALAR { return s.scalars[o.a] }
 	if op == ir.VP_RAMP { return i + o.a }
 	if op == ir.VP_FRAMP { return float_bits(float(i + o.a)) }
-	if op == ir.VP_LOAD { return mem_get64(s.mem, _place(o.a, i, o.b)) }
+	if op == ir.VP_LOAD { return mem_get64(s.mem, _place(s, o.a, i, o.b)) }
 	a := v[o.a]
 	if op == ir.VP_FSQRT { return _double_root(a) }
 	if op == ir.VP_SHL { return a << o.b }
@@ -148,7 +167,7 @@ fn _reference(s AwState, v ir.Vec, i, n int) int {
 			}
 			for j in 0..2 {
 				if o.op == ir.VP_STORE {
-					mem_put64(s.mem, _place(o.a, i + j, o.b), both[j][o.c])
+					mem_put64(s.mem, _place(s, o.a, i + j, o.b), both[j][o.c])
 				} else if o.op >= ir.VP_LEAST {
 					x := both[j][o.b]
 					t := lanes[j]
@@ -207,28 +226,47 @@ fn _compile(cx lower.Cx, v ir.Vec) []byte {
 	return g.out.code[g.fn_off[at]..]
 }
 
-test "every operation, two lanes at a time" {
+test "every operation on words, two to eight lanes at a time, also when lists are close" {
 	random_seed(17)
 	cx := _program_around()?
 	seen := make(map[int]int)
-	for round in 0..600 {
+	eights := 0
+	overs := 0
+	close := 0
+	for round in 0..1200 {
 		last := [ir.VP_STORE, ir.VP_LEAST, ir.VP_MOST, ir.VP_COUNT, ir.VP_FLEAST, ir.VP_FMOST][round % 6]
 		v := _program(last)
 		if len(ir.registers(v.ops)) == 0 { continue }
 		for o in v.ops { seen[o.op] = (seen[o.op] or 0) + 1 }
 		code := _compile(cx, v)
 		mem := make([]byte, AW_LISTS + 8192)
-		for k in 0..len(mem) / 8 - AW_LISTS / 8 { mem_put64(mem, AW_LISTS + 8 * k, _word()) }
+		tame := random(2) == 0
+		for k in 0..len(mem) / 8 - AW_LISTS / 8 {
+			if tame && random(60) > 0 { mem_put64(mem, AW_LISTS + 8 * k, random(2001) - 1000) } else { mem_put64(mem, AW_LISTS + 8 * k, _word()) }
+		}
 		start := random(5)
-		n := start + 2 + random(20)
+		n := start + 2 + random(40)
 		w := AwState{mem: mem[..], scalars: [_word(), _word()], total: _word()}
 		if last == ir.VP_COUNT { w.total = random(100) }
+		if tame { w.scalars = [random(100), random(100) - 50] }
+		if random(3) == 0 {
+			// The first list lies as close to the one that is stored as opt/vec.lych allows, or is the same.
+			w.near = 8 * (random(25) - 12)
+			for a in v.ops {
+				for b in v.ops {
+					far := w.near + a.b - b.b
+					if a.op == ir.VP_LOAD && a.a == 0 && b.op == ir.VP_STORE && far != 0 && abs(far) < 32 { w.near = 0 }
+				}
+			}
+			if w.near != 0 && any(v.ops, o => o.op == ir.VP_LOAD && o.a == 0) && any(v.ops, o => o.op == ir.VP_STORE) { close += 1 }
+		}
+		if any(arm64.words(v.ops), o => o.op == ir.VP_OVERS || o.op == ir.VP_UNDERS) { overs += 1 }
 		for k in 0..min(len(code), 16384) { mem[k] = code[k] }
 		t := arm64_sim.Thread{id: 1, pc: AW_BASE, x: make([]int, 34), d: make([]int, 32), hi: make([]int, 32), when: make([]int, 34), seen: make(map[int]int)}
 		s := arm64_sim.Sim{mem: mem, base: AW_BASE, low: AW_BASE, pages: make([]byte, 20, byte(7)), text: AW_BASE, code: make([]?arm64_sim.Inst, 4096), threads: [t], host: arm64_sim.Host{hwcap: 3, handlers: make(map[int]int), limits: make(map[str]int), path: ""}, log_t: [], log_at: [], log_old: [], rnd: 1}
 		sp := AW_BASE + 49152
 		args := [start, n]
-		for k in 0..4 { append(args, AW_BASE + _place(k, 0, 0)) }
+		for k in 0..4 { append(args, AW_BASE + _place(w, k, 0, 0)) }
 		append(args, w.scalars[0])
 		append(args, w.scalars[1])
 		append(args, w.total)
@@ -245,7 +283,8 @@ test "every operation, two lanes at a time" {
 		if t.pc != AW_BASE + 1 << 30 { println(what, t.pc - AW_BASE, s.fault - AW_BASE) }
 		assert t.pc == AW_BASE + 1 << 30
 		i := _reference(w, v, start, n)
-		if t.x[0] != i { println(what) }
+		if i >= start + 8 { eights += 1 }
+		if t.x[0] != i { println(what, w.near, i, t.x[0]) }
 		assert t.x[0] == i
 		if v.gathers {
 			if mem_get64(mem, 40960) != w.total { println(what) }
@@ -256,6 +295,7 @@ test "every operation, two lanes at a time" {
 		for k in 8..16 { assert t.d[k] == 5000 + k }
 		for k in 19..30 { assert t.x[k] == 6000 + k }
 	}
+	assert eights > 300 && overs > 100 && close > 60
 	// Nothing was left out; lanes of one byte have a test of their own.
 	for op in ir.VP_CONST..ir.VP_FMOST + 1 {
 		if op < ir.VP_ANDN || op > ir.VP_STOP { assert (seen[op] or 0) > 10 }
@@ -510,7 +550,7 @@ test "every operation on bytes, up to 32 lanes at a time, and nothing behind the
 		for k in 19..30 { assert t.x[k] == 6000 + k }
 	}
 	for op in [ir.VP_CONST, ir.VP_SCALAR, ir.VP_LOAD, ir.VP_STORE, ir.VP_AND, ir.VP_OR, ir.VP_XOR, ir.VP_SHL, ir.VP_SHR] { assert (seen[op] or 0) > 40 }
-	for op in ir.VP_ANDN..ir.VP_STOP + 1 { assert (seen[op] or 0) > 40 }
+	for op in ir.VP_ANDN..ir.VP_SELECT8 + 1 { assert (seen[op] or 0) > 40 }
 	for op in ir.VP_SUM8..ir.VP_COUNT8 + 1 { assert (seen[op] or 0) > 40 }
 	for op in [ir.VP_ATLEAST8, ir.VP_SELECT8, ir.VP_COUNT8] { assert (short[op] or 0) > (seen[op] or 0) + 20 }
 	assert stopped > 100 && twice > 300

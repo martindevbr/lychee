@@ -41,6 +41,9 @@ struct Emit {
 	idx int
 	scaled bool
 	off int
+	// the sum of two registers that AR_S0 has: the instruction that made it, or 0, and where the code went on
+	sum int
+	sum_at int
 	// a set of register writes to perform at once
 	to []int
 	from_kind []int
@@ -244,7 +247,14 @@ fn ae_mem(e Emit, m ir.Inst, op int) {
 			e.idx = idx
 			e.scaled = shift != 0
 		} else {
-			rrr(e.a, AO_ADD, AR_S0, base, idx, shift)
+			if fits(op, off) && base != AR_S0 && idx != AR_S1 {
+				add := AO_ADD | (idx << 16) | (shift << 10) | (base << 5) | AR_S0
+				if e.sum != add || !_still(e, base, idx) {
+					w(e.a, add)
+					e.sum = add
+					e.sum_at = len(e.a.code)
+				}
+			} else { rrr(e.a, AO_ADD, AR_S0, base, idx, shift) }
 			base = AR_S0
 			if !fits(op, off) {
 				add_off(e.a, AR_S0, AR_S0, off, AR_S1)
@@ -254,6 +264,30 @@ fn ae_mem(e Emit, m ir.Inst, op int) {
 	}
 	e.base = base
 	e.off = off
+}
+
+// Whether AR_S0 still has the sum of x and y, as all instructions since then are of a few kinds and write none of the
+// three, and no jump arrives among them: a block starts there, or code that stands apart comes back.
+fn _still(e Emit, x, y int) bool {
+	at := e.sum_at
+	if len(e.a.code) - at > 256 { return false }
+	for l in e.blocks[0]..len(e.a.labels) {
+		if e.a.labels[l] >= at { return false }
+	}
+	while at < len(e.a.code) {
+		i := word(e.a.code, at)
+		at += 4
+		// b.cond
+		if i & 0xFF000010 == 0x54000000 { continue }
+		kind := i & 0x1F000000
+		// Sums, logic, products; a constant; a load or store with a distance or a second register.
+		plain := kind == 0x0B000000 || kind == 0x0A000000 || kind == 0x11000000 || kind == 0x1B000000 || i & 0x1F800000 == 0x12800000
+		near := i & 0x3B000000 == 0x39000000 || i & 0x3B200C00 == 0x38000000 || i & 0x3B200C00 == 0x38200800
+		if !plain && !near { return false }
+		d := i & 31
+		if d == AR_S0 || d == x || d == y { return false }
+	}
+	return true
 }
 
 // The load or store of register t at the place of ae_mem.

@@ -82,7 +82,7 @@ fn vector(e Emit, i ir.Inst) {
 	gathered := 8 * v.scalars
 	if v.gathers { frame_mem(e, AS_X, _I, gathered + 8) }
 
-	ops := _own(v.ops)
+	ops := words(v.ops)
 	n := len(ops)
 	regs := map(ir.registers(ops), r => _reg(r))
 	for k, o in ops {
@@ -184,14 +184,25 @@ fn _choose(a native.Asm, d, x, y int) {
 
 // The operations as this processor has them: whether a sum overflows is one instruction that keeps to the ends of the
 // ints, compared with the sum.
-fn _own(ops []ir.VecOp) []ir.VecOp {
-	out := ir.needed(map(ops, o => _shorter_words(ops, o)), true)
+fn words(ops []ir.VecOp) []ir.VecOp {
+	out := []
+	for k in 0..len(ops) { append(out, _shorter_words(ops, k)) }
+	out = ir.needed(out, true)
 	if len(ir.registers(out)) == 0 { return ops }
 	return out
 }
 
-fn _shorter_words(ops []ir.VecOp, o ir.VecOp) ir.VecOp {
-	if o.op != ir.VP_AND { return o }
+// Whether nothing but checks asks for node k, and so only for its sign bits.
+fn _only_checked(ops []ir.VecOp, k int) bool {
+	for j in k + 1..len(ops) {
+		if contains(ir.ov_reads(ops[j]), k) && ops[j].op != ir.VP_CHECK && (ops[j].op != ir.VP_OR || !_only_checked(ops, j)) { return false }
+	}
+	return true
+}
+
+fn _shorter_words(ops []ir.VecOp, k int) ir.VecOp {
+	o := ops[k]
+	if o.op != ir.VP_AND || !_only_checked(ops, k) { return o }
 	// (a ^ n) & (b ^ n) for n = a + b, and (a ^ n) & (a ^ b) for n = a - b
 	x := ops[o.a]
 	y := ops[o.b]
