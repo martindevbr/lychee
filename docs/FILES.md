@@ -179,7 +179,7 @@ One line per file, from the first comment of each. [ARCHITECTURE.md](ARCHITECTUR
 | load/fetch | 340 | `lychee add` and `lychee get`: packages from git repositories into the cache, lychee.mod and lychee.lock |
 | load/library | 320 | The functions that a library made by `lychee build --lib` gives to programs in other languages |
 | load/limited | 30 | The library for a program with limits: std/limits stands between it and the system |
-| load/limits | 120 | The `allow` lines of lychee.mod: what a program and its packages may reach at most |
+| load/limits | 160 | The `allow` lines of lychee.mod: what a program and its packages may reach at most |
 | load/load | 600 | The loader: it reads the main file, the prelude, the operating system layer and every import, and combines them into one program with the generated entry ... |
 | load/names | 330 | The names each file sees: private names, clashes, `import as` |
 | load/parse | 60 | Part of load: the parse of each file, which one command or the language server keeps for the next program |
@@ -259,7 +259,7 @@ One line per file, from the first comment of each. [ARCHITECTURE.md](ARCHITECTUR
 | powers/look | 400 | What a program can reach, found by following its calls backwards from the doors of doors.lych |
 | powers/report | 180 | What a program can do, in lines for lychee.mod, and what of it goes beyond the limits there |
 | powers/targets | 160 | The targets of powers in words, and whether the limits of lychee.mod cover them |
-| powers_tests | 310 | Tests of `lychee can` and of the limits in lychee.mod: what a program is said to do, what the compiler refuses, and what is refused while it runs |
+| powers_tests | 330 | Tests of `lychee can` and of the limits in lychee.mod: what a program is said to do, what the compiler refuses, and what is refused while it runs |
 | proof/aims | 230 | What a loop compares and changes, and the inputs that are aimed at that (inputs.lych): every number that turns begin with against every element that ... |
 | proof/cover | 180 | What a comparison has shown: which way each condition of the loop went in turns that the vectors made, and which of them needs more inputs, made for it by ... |
 | proof/facts | 250 | What is known about the registers of a function before a loop, read from its instructions: where each one is written, which blocks every way to the loop ... |
@@ -463,7 +463,7 @@ One line per file, from the first comment of each. [ARCHITECTURE.md](ARCHITECTUR
 | json_rows | 150 | Part of std/json: rows of a database read straight into structs |
 | json_text | 410 | Part of std/json: texts and whole numbers of JSON, eight bytes at a time |
 | json_typed | 590 | Part of std/json: json_decode, json_encode and form_decode for any type |
-| limits | 370 | The limits of a program (`allow` in its lychee.mod) while it runs |
+| limits | 400 | The limits of a program (`allow` in its lychee.mod) while it runs |
 | linalg | 250 | Vectors and matrices of floats |
 | linalg_deflate | 210 | Part of std/linalg: finds eigenvalues at the end of a Hessenberg matrix before the shifted QR steps have isolated them (aggressive early deflation, Braman, ... |
 | linalg_divide | 220 | Part of std/linalg: eigenvalues and vectors of a large symmetric tridiagonal matrix by divide and conquer (Cuppen; Gu and Eisenstat 1995; dstedc of LAPACK) |
@@ -522,7 +522,7 @@ One line per file, from the first comment of each. [ARCHITECTURE.md](ARCHITECTUR
 | os_wasm_files | 500 | Operating system layer for WebAssembly: files, for std/fs and std/db |
 | os_wasm_threads | 220 | Threads and channels for WebAssembly, for programs that call spawn: each thread is an instance of the module |
 | os_windows | 590 | Operating system layer for Windows |
-| os_windows_files | 570 | Operating system layer for Windows: files |
+| os_windows_files | 580 | Operating system layer for Windows: files |
 | os_windows_lib | 60 | Libraries made of Lychee, for Windows: threads of the host, faults, memory for results |
 | os_windows_net | 460 | Operating system layer for Windows: sockets, for std/http and its client |
 | os_windows_proc | 300 | Operating system layer for Windows: programs that std/proc starts, watches and ends |

@@ -70,6 +70,25 @@ test "what a version can do more" {
 	assert powers.more(["net a.example"], ["net *", "unknown x.lych"]) == ["net *", "unknown x.lych"]
 }
 
+test "an error in lychee.mod is told at its place" {
+	dir := make_temp_dir()?
+	write_file("${dir}/lychee.mod", "name x\n\nallow  read ok a*b\n")?
+	load.limits_at(dir) catch e {
+		d := load.project_diag(dir, e)
+		assert d.line == 3 && d.col == 16 && starts_with(d.msg, "'a*b' is no path")
+		none
+	}
+	write_file("${dir}/lychee.mod", "name x\nallow read a\nallow a.example/b net\n")?
+	why := ""
+	load.limits_at(dir) catch e {
+		why = e
+		none
+	}
+	assert why == "lychee.mod: line 3: the project has no package 'a.example/b'"
+	assert load.project_diag(dir, why).line == 3
+	delete_tree(dir)?
+}
+
 // ---- while it runs ----
 
 // Compiles a program in its project and runs it there.
@@ -286,7 +305,7 @@ guard_berth huge input join keeps listen lock memory moment mtime name nanos nap
 on_stop pages peer peer_gone pid pipe_close pipe_quiet pipe_read pipe_write poll_add poll_close poll_del
 poll_fd poll_new poll_out poll_wait pread proc_born proc_follow proc_over proc_pipes proc_use proc_wait put
 pwrite read recv recv_nb recvfrom reserve rest restack reuseport room send send_nb share shell shell_code
-shutdown shutdown_both size sleep sock_close sock_port sock_timeout socket stdin sync sync_data sync_dir
+shutdown shutdown_both size sleep sock_close sock_port sock_timeout socket stack stdin sync sync_data sync_dir
 syscall thread thread_end ticks timed_out truncate tty turn udp unlock unpages wait wake wake_all write zone
 zone_name zone_years"
 

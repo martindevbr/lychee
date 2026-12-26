@@ -151,7 +151,8 @@ test "what reaches out of a program says so" {
 	fresh := make([]str, 0)
 	seen := make([]str, 0)
 	for f in list_dir("std")? {
-		if !ends_with(f, ".lych") || starts_with(f, "os_") || starts_with(f, "chip") { continue }
+		// std/limits stands in the place of the system: who calls it has said it.
+		if !ends_with(f, ".lych") || starts_with(f, "os_") || starts_with(f, "chip") || f == "limits.lych" { continue }
 		for body in split(read_file("std/${f}")?, "\nfn ")[1..] {
 			code := join(map(lines(split(body, "\n}\n")[0]), l => split(l, "// ")[0]), "\n")
 			if !any(outward, o => contains(code, "${o}(")) || contains(code, "__outside()") { continue }

@@ -114,7 +114,7 @@ fn limits_for(path str, job LycJob) ?[]load.Limit {
 	place := path
 	if !is_dir(path) { place = paths.dir(path) }
 	p := load.limits_at(place) catch e {
-		lyc_report([syntax.Diag{file: "lychee.mod", line: 1, col: 1, code: "E002", msg: e, fix: "correct that line"}], job.json)
+		lyc_report([load.project_diag(load.find_root(place), e)], job.json)
 		return none
 	}
 	if q := p { return q.manifest.limits }

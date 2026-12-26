@@ -5,6 +5,7 @@
 //	allow github.com/user/csv nothing
 
 import "../paths"
+import "../syntax"
 
 struct Limit {
 	// the path of a package, or "" for the program
@@ -114,8 +115,49 @@ fn limits_at(dir str) !?Project {
 	if len(p.manifest.limits) == 0 { return none }
 	for l in p.manifest.limits {
 		if l.who != "" && !any(p.lock, x => x.path == l.who) && !any(p.manifest.requires, x => x.path == l.who) {
-			fail "`allow ${l.line}`: the project has no package '${l.who}'"
+			fail "lychee.mod: line ${_line_of(root, l)}: the project has no package '${l.who}'"
 		}
 	}
 	return p
+}
+
+fn _line_of(root str, l Limit) int {
+	for i, line in paths.px_lines(pk_read(paths.px_join(root, "lychee.mod")) or "") {
+		w := paths.words(line)
+		if len(w) > 1 && w[0] == "allow" && trim(trim(line)[5..]) == trim(l.line) { return i + 1 }
+	}
+	return 1
+}
+
+// A file of the project, from here when it is here or below.
+fn _shown(root str, name str) str {
+	path := paths.clean_path(paths.px_join(root, name))
+	here := paths.clean_path(full_path(".") or ".") + "/"
+	if starts_with(path, here) { return path[len(here)..] }
+	return path
+}
+
+// What load_project or limits_at said, at its place: the line that the text names, and in it what stands in
+// quotes.
+fn project_diag(root str, why str) syntax.Diag {
+	d := syntax.Diag{file: _shown(root, "lychee.mod"), line: 1, col: 1, code: "E002", msg: why, fix: "correct that line"}
+	name := "lychee.mod"
+	if starts_with(why, "lychee.lock: ") {
+		name = "lychee.lock"
+		d.file = _shown(root, name)
+		d.fix = "run `lychee get`, or take the file from the version control again"
+	}
+	head := "${name}: line "
+	if !starts_with(why, head) { return d }
+	rest := why[len(head)..]
+	at := find(rest, ": ")
+	n := 0
+	if at > 0 { n = parse_int(rest[..at]) or 0 }
+	if n < 1 { return d }
+	d.line = n
+	d.msg = rest[at + 2..]
+	lines := paths.px_lines(pk_read(d.file) or "")
+	quoted := split(d.msg, "'")
+	if n <= len(lines) && len(quoted) > 2 && quoted[1] != "" { d.col = max(find(lines[n - 1], quoted[1]), 0) + 1 }
+	return d
 }

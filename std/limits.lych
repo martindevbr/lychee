@@ -85,15 +85,11 @@ fn __lim_slash(c int) bool { return c == '/' || (c == '\\' && __os_name() == "wi
 // for one that acts on a link itself (`follow` false), all but its last part. "" for what cannot be told.
 fn __lim_real(path str, follow bool) str {
 	windows := __os_name() == "windows"
-	if path == "" || find(path, "\0") >= 0 { return "" }
-	// Names of devices and of the system's own kind.
-	if windows && len(path) > 1 && __lim_slash(path[0]) && __lim_slash(path[1]) && (len(path) == 2 || path[2] == '?' || path[2] == '.') { return "" }
+	if __lim_odd(path) { return "" }
 	end := len(path)
 	while end > 1 && __lim_slash(path[end - 1]) { end -= 1 }
-	at := end
-	while at > 0 && !__lim_slash(path[at - 1]) && !(windows && at == 2 && path[1] == ':') { at -= 1 }
+	at := __lim_last(path, end)
 	name := path[at..end]
-	if windows && __lim_device(name) { return "" }
 	plain := name != "" && name != "." && name != ".."
 	if follow || !plain {
 		full := __os_full(path)
@@ -108,6 +104,23 @@ fn __lim_real(path str, follow bool) str {
 	if above == "" { return "" }
 	if !ends_with(above, "/") { above += "/" }
 	return __lim_form(above + name)
+}
+
+// Where the last part of a path begins that ends at `end`.
+fn __lim_last(path str, end int) int {
+	at := end
+	while at > 0 && !__lim_slash(path[at - 1]) && !(at == 2 && path[1] == ':' && __os_name() == "windows") { at -= 1 }
+	return at
+}
+
+// No path at all, or on Windows the name of a device or one of the system's own kind.
+fn __lim_odd(path str) bool {
+	if path == "" || find(path, "\0") >= 0 { return true }
+	if __os_name() != "windows" { return false }
+	if len(path) > 1 && __lim_slash(path[0]) && __lim_slash(path[1]) && (len(path) == 2 || path[2] == '?' || path[2] == '.') { return true }
+	end := len(path)
+	while end > 1 && __lim_slash(path[end - 1]) { end -= 1 }
+	return __lim_device(path[__lim_last(path, end)..end])
 }
 
 fn __lim_form(path str) str {
@@ -163,22 +176,38 @@ fn __lim_zone(real str) bool {
 fn __lim_path(kind str, path str, follow bool) bool {
 	__lim_why = ""
 	real := __lim_real(path, follow)
-	ok := __lim(l => {
-		if l.kind != kind && !(kind == "look" && (l.kind == "read" || l.kind == "write")) { return false }
-		if l.target == "*" { return true }
-		if real == "" { return false }
-		return __lim_below(real, l.real) || (l.kind == "write" && __lim_beside(real, l.real)) || (kind == "look" && __lim_below(l.real, real))
-	})
-	if ok || (real != "" && (__lim_ours(real) || (kind != "write" && __lim_zone(real)))) { return true }
+	if __lim_known(kind, real) { return true }
 	word := kind
 	if kind == "look" { word = "read" }
 	__lim_no(word, path)
 	return false
 }
 
+// The same for a path as the system knows it.
+fn __lim_known(kind str, real str) bool {
+	ok := __lim(l => {
+		if l.kind != kind && !(kind == "look" && (l.kind == "read" || l.kind == "write")) { return false }
+		if l.target == "*" { return true }
+		if real == "" { return false }
+		return __lim_below(real, l.real) || (l.kind == "write" && __lim_beside(real, l.real)) || (kind == "look" && __lim_below(l.real, real))
+	})
+	return ok || (real != "" && (__lim_ours(real) || (kind != "write" && __lim_zone(real))))
+}
+
 fn __lim_open(path str, mode int) int {
 	kind := "write"
 	if mode == 0 { kind = "read" }
+	// Opening a file twice is slow on Windows: there the open one says its path. When that is not allowed, or
+	// it was replaced just now, the way below decides.
+	if mode == 0 && __os_name() == "windows" && !__lim_odd(path) {
+		__lim_why = ""
+		h := __os_open(path, 0)
+		if h != -1 {
+			real := __os_handle_path(h)
+			if real != "" && __lim_known("read", __lim_form(real)) { return h }
+			__os_close(h)
+		}
+	}
 	if !__lim_path(kind, path, true) { return -1 }
 	return __os_open(path, mode)
 }

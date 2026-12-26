@@ -361,7 +361,7 @@ fn package_file(l Loader, path str, from str, pos int) str {
 		if root != "" {
 			pk.project = load_project(root) catch e {
 				pk.read = false
-				diag(l, from, pos, "E002", e, "fix lychee.mod")
+				append(l.diags, project_diag(root, e))
 				return ""
 			}
 		}
