@@ -19,7 +19,14 @@ struct Goal {
 	tests []Reacher
 	// those before it were chosen
 	next int
+	// the files of this round
+	asked []str
 	done bool
+	// some of its tests have run, whether they got to it or not
+	tried bool
+	// how many of its lines have not run, and after how many files that was still so
+	dark int
+	stale int
 }
 
 struct Picked {
@@ -102,6 +109,20 @@ fn _near(r Reach, at int, path str) []Reacher {
 	return out
 }
 
+// Whether a goal has what it needs, after some of its tests have run.
+fn _look_again(run Run, g Goal, cover []CrFile) {
+	g.tried = true
+	if g.p.kind != "fn" {
+		g.done = true
+		return
+	}
+	x := _shown_by(g.f, g.p, _cover_of(g.f, cover, run.top))
+	if len(x.dark) == g.dark { g.stale += 1 } else { g.stale = 0 }
+	g.dark = len(x.dark)
+	// More tests of the same kind seldom get to a line that three files with tests have not.
+	g.done = g.dark == 0 || g.stale == 2
+}
+
 fn pick(run Run, r Reach, texts map[str]str) Picked {
 	out := Picked{ran: [], refused: [], late: [], alone: [], cover: []}
 	goals := _goals(run.c, r, texts)
@@ -125,76 +146,77 @@ fn pick(run Run, r Reach, texts map[str]str) Picked {
 		}
 	}
 	cover := path_join(run.dir, "cover")
+	// Those run in any case; then what is needed, and then others while there is time.
+	first := map(keys(batch), p => p)
+	more := false
 	while true {
-		wanted := false
 		for g in goals {
+			g.asked = []
 			if g.done { continue }
 			n := 0
-			files := []
 			while g.next < len(g.tests) && n < _EACH {
 				s := r.spots[g.tests[g.next].spot]
-				if !contains(files, s.file) {
-					if len(files) == _FILES { break }
-					append(files, s.file)
+				if !contains(g.asked, s.file) {
+					if len(g.asked) == _FILES { break }
+					append(g.asked, s.file)
 				}
 				g.next += 1
 				if has(refused, s.file) { continue }
 				if !has(chosen, "${s.file} ${s.line}") { n += 1 }
 				take(s.file, s.line)
 			}
-			if n > 0 { wanted = true }
 		}
 		if len(batch) == 0 {
 			// Enough ran. With time left, some more of the tests that reach the change.
-			if time_ms() >= run.extra || !any(goals, g => g.done && g.next < len(g.tests)) { break }
+			if time_ms() >= run.extra || !any(goals, g => g.next < len(g.tests)) { break }
+			more = true
 			for g in goals { g.done = g.next >= len(g.tests) }
 			continue
 		}
+		end := run.end
+		if more { end = run.extra }
 		files := keys(batch)
-		sort_by(files, p => -len(batch[p]))
+		sort_by(files, p => -len(batch[p]) - 1000 * int(contains(first, p)))
 		for p in files {
-			if time_ms() >= run.end || (!wanted && time_ms() >= run.extra) {
-				for l in keys(batch[p]) { delete(chosen, "${p} ${l}") }
-				continue
-			}
-			why := run.refuse(p)
+			lines := batch[p]
+			delete(batch, p)
+			why := ""
+			if time_ms() < end { why = run.refuse(p) }
 			if why != "" {
 				refused[p] = true
 				append(out.refused, "${shown(p, 120)}: ${why}")
 				continue
 			}
-			x := _run_tests(run.o, p, run.base + p, run.dir, cover, run.end - time_ms(), batch[p], run.library)
+			needed := more || contains(first, p) || any(goals, g => !g.done && contains(g.asked, p))
+			x := Ran{path: p, fails: [], why: LATE}
+			if needed && time_ms() < end { x = _run_tests(run.o, p, run.base + p, run.dir, cover, end - time_ms(), lines, run.library) }
 			if x.why == LATE {
-				// Whether it was needed shows below: then its functions were called by nobody.
-				for l in keys(batch[p]) { delete(chosen, "${p} ${l}") }
-				if x.passed + x.failed == 0 && len(x.fails) == 0 { continue }
+				for l in keys(lines) { delete(chosen, "${p} ${l}") }
+				if x.passed + x.failed == 0 { continue }
 			}
 			append(out.ran, x)
 			run.said(x)
-		}
-		for p in files { delete(batch, p) }
-		if file_exists(cover) {
-			cr_add(out.cover, read_file(cover) or "")
-			delete_file(cover) catch e { }
-		}
-		for g in goals {
-			if g.p.kind != "fn" || g.next >= len(g.tests) {
-				g.done = true
-				continue
+			if file_exists(cover) {
+				cr_add(out.cover, read_file(cover) or "")
+				delete_file(cover) catch e { }
 			}
-			x := _shown_by(g.f, g.p, _cover_of(g.f, out.cover, run.top))
-			g.done = x.tests > 0 && len(x.dark) == 0
+			if !more {
+				for g in goals {
+					if !g.done && contains(g.asked, p) { _look_again(run, g, out.cover) }
+				}
+			}
 		}
+		while len(first) > 0 { pop(first) }
 		if time_ms() >= run.end { break }
 	}
+	over := time_ms() >= run.end
 	left := make(map[str]str)
 	for g in goals {
-		called := false
 		for x in g.tests {
 			s := r.spots[x.spot]
-			if has(chosen, "${s.file} ${s.line}") { called = true } else if !has(refused, s.file) { left["${s.file} ${s.line}"] = s.file }
+			if !has(chosen, "${s.file} ${s.line}") && !has(refused, s.file) { left["${s.file} ${s.line}"] = s.file }
 		}
-		if !called && len(g.tests) > 0 && !all(g.tests, x => has(refused, r.spots[x.spot].file)) { append(out.late, g.name) }
+		if over && !g.tried && len(g.tests) > 0 && !all(g.tests, x => has(refused, r.spots[x.spot].file)) { append(out.late, g.name) }
 	}
 	out.more = len(left)
 	names := make(map[str]bool)

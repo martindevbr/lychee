@@ -3,23 +3,18 @@
 For who has to approve a change that somebody else has made, an agent or a person. A diff shows what is there; this says what is easily overlooked in it, in at most 40 lines:
 
 ```
-$ lychee review 2a402406~1 compiler/lyc.lych
-since 2a402406~1: 5 source files, +65 -8
+$ lychee review 9c9ee338~1 compiler/lyc.lych
+since 9c9ee338~1: 3 source files, +22 -7
 can reach: nothing new (compiler/lyc.lych)
-interface
-  changed  struct Parse: with `std bool`  // compiler/load/parse.lych:16
-  new      fn let_go(parses map[str]load.Parse, checks []Check)  // compiler/server/lsp_check.lych:84
-tests: 2 new, 0 altered, 0 removed
-not run
-  31 files with tests, for 25 s were over (--within): compiler/check_tests.lych, compiler/arm_vec_tests.lych, compiler/ask_tests.lych
-ran compiler/lsp_tests.lych: 22 passed, 0 failed; compiler/beside_tests.lych: 13 passed, 0 failed
-  parse_again: 13 tests; ld_std: 22 tests; check: 13 tests; _of_library: 13 tests; and 2 more
-changed lines that no test ran
-  compiler/load/prepared.lych  ld_std 77-82
-  compiler/server/lsp.lych  _close 225-229: no test calls it
+tests: 0 new, 1 altered, 0 removed
+  altered  "nesting and program size limits"  // tests/regex.lych:465
+ran tests/regex.lych: 42 passed, 0 failed; examples/start/files.lych: 1 passed, 0 failed
+  __rx_only_letters: 43 tests; __rx_parse_alt: 43 tests; __rx_either: 42 tests
+  7 more tests in 3 files reach the change: lychee test --changed 9c9ee338~1
+not looked at: CHANGELOG.md, docs/FILES.md, docs/modules/regex.md
 ```
 
-This is a change of our own compiler, with `--within 25`. `let_go` has a test; its only call, in `_close`, has none.
+This is a change of our own library, looked at in 11 seconds. Every changed line ran; what is left for the reader is the altered test. Of another commit it said `_close 225-229: no test calls it`: the new function had a test, and its only call had none.
 
 It compares the files as they lie here, also those that git does not know yet, with a commit, a tag or a branch. The file with `main` may be left out where it is clear. The repository and its index stay as they are.
 
