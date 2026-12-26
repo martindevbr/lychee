@@ -1,0 +1,15 @@
+// Structs and `out` parameters that lie on the stack, against a function that clang made (structs.c): they are addresses,
+// so their size is known. tests/linux/extern_struct.lych has everything else.
+
+extern struct Small { x i32  y u8 }
+
+extern "/tmp/libstructs.dylib" {
+	fn many(a int, b int, c int, d int, e int, f int, g int, h int, i i32, s Small, out k i32, j byte, out z float, out t Small, n i32) int
+}
+
+test "structs and out beyond the eighth argument" {
+	s := Small{x: 21, y: 6}
+	r := many(1, 2, 3, 4, 5, 6, 7, 8, 100000, s, byte(5), -2)
+	assert r.result == 36 && r.k == 100005 && r.z == 9.5
+	assert r.t == Small{x: 40, y: 7} && s == Small{x: -1, y: 6}
+}
