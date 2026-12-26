@@ -1,0 +1,298 @@
+// Part of std/db: the conditions of a query, prepared once for a whole scan, and what a scan does
+// with a row where it lies: test it, add it up, or keep it when it is among the best.
+//
+// The functions with a twin in std/db_decimal give way to it in a program with std/decimal, where
+// a number with a point has its place among the whole ones.
+
+// One condition, or the field that a scan reads. The addresses point into the texts beside them.
+struct DbCond {
+	q Query
+	name str
+	id bool
+	// The first eight bytes of the name, and which of them count.
+	word int
+	mask int
+	// `eq` and `prefix`: where their bytes are and how many, or -1.
+	eq_at int
+	eq_n int
+	pre_at int
+	pre_n int
+	// `min` and `max`: whole numbers, texts, or not given.
+	low int
+	low_v int
+	low_n int
+	high int
+	high_v int
+	high_n int
+}
+
+const __DB_WHOLE = 1
+const __DB_TEXT = 2
+
+fn __db_cond(q Query, field str) DbCond {
+	c := DbCond{q: q, name: field, id: field == "id", eq_n: -1, pre_n: -1}
+	for i in 0..min(len(field), 8) {
+		c.word = c.word | (field[i] << (i * 8))
+		c.mask = c.mask | (255 << (i * 8))
+	}
+	if e := q.eq {
+		c.eq_at = __buf(__addr(e))
+		c.eq_n = len(e)
+	}
+	if p := q.prefix {
+		c.pre_at = __buf(__addr(p))
+		c.pre_n = len(p)
+	}
+	if m := q.min {
+		c.low = __DB_TEXT
+		c.low_v = __buf(__addr(m))
+		c.low_n = len(m)
+		if __db_is_int(m) {
+			c.low = __DB_WHOLE
+			c.low_v = parse_int(m) or 0
+		}
+	}
+	if m := q.max {
+		c.high = __DB_TEXT
+		c.high_v = __buf(__addr(m))
+		c.high_n = len(m)
+		if __db_is_int(m) {
+			c.high = __DB_WHOLE
+			c.high_v = parse_int(m) or 0
+		}
+	}
+	return c
+}
+
+// All conditions of a query.
+fn __db_conds(q Query) []DbCond {
+	out := []
+	var next ?Query = q
+	while next != none {
+		c := next or q
+		if c.where != "" { append(out, __db_cond(c, c.where)) }
+		next = c.also
+	}
+	return out
+}
+
+// Where the value of the field lies in the n encoded bytes of a row at b, as
+// (offset << 32) | length, or -1 when the row does not have the field.
+fn __db_value_at(db Db, c DbCond, b, n int) int {
+	kn := len(c.name)
+	at := 0
+	while at < n {
+		kl := __ldb(b + at)
+		v := at + 1 + kl
+		// Names of 128 bytes and more, and what is damaged.
+		if kl >= 128 || v >= n { return __db_field_at(db, b, n, c.name) }
+		vl := __ldb(b + v)
+		v += 1
+		if vl >= 128 || v + vl > n {
+			r := __db_uvar(db, b, v - 1, n)
+			v = r & 4294967295
+			vl = r >> 32
+		}
+		if kl == kn {
+			if kn <= 8 && at + 9 <= n {
+				if (__ld(b + at + 1) ^ c.word) & c.mask == 0 { return (v << 32) | vl }
+			} else if __db_named(b + at + 1, kl, c.name) { return (v << 32) | vl }
+		}
+		at = v + vl
+	}
+	return -1
+}
+
+// Whether a row passes a condition.
+fn __db_holds(db Db, c DbCond, id, vb, vn int) bool {
+	if c.id { return __db_passes_id(c, id) }
+	f := __db_value_at(db, c, vb, vn)
+	if f < 0 { return __db_passes(c, vb, 0) }
+	return __db_passes(c, vb + (f >> 32), f & 4294967295)
+}
+
+fn __db_passes_id(c DbCond, id int) bool {
+	if c.eq_n >= 0 || c.pre_n >= 0 { return __db_match_value(c.q, str(id)) }
+	return __db_in_bounds(c, id)
+}
+
+// Whether the value of n bytes at p passes: __db_match_value without a text of its own.
+fn __db_passes(c DbCond, p, n int) bool {
+	if c.eq_n >= 0 && (n != c.eq_n || !__memeq(p, c.eq_at, n)) { return false }
+	if c.pre_n >= 0 && (n < c.pre_n || !__memeq(p, c.pre_at, c.pre_n)) { return false }
+	if c.low == 0 && c.high == 0 { return true }
+	if n > 0 && __ldb(p) <= '9' {
+		if n > 18 { return __db_match_value(c.q, __db_str(p, n)) }
+		v := __db_whole(p, n)
+		if v != __DB_NO_WHOLE { return __db_in_bounds(c, v) }
+	}
+	// Texts come after all whole numbers.
+	if c.high == __DB_WHOLE || (c.low == __DB_TEXT && __db_cmp(p, n, c.low_v, c.low_n) < 0) { return false }
+	return c.high == 0 || __db_cmp(p, n, c.high_v, c.high_n) <= 0
+}
+
+fn __db_in_bounds(c DbCond, v int) bool {
+	if c.low == __DB_TEXT || (c.low == __DB_WHOLE && v < c.low_v) { return false }
+	return c.high != __DB_WHOLE || v <= c.high_v
+}
+
+const __DB_NO_WHOLE = -9223372036854775807
+
+// The number that the n bytes at p are when str(int) writes it so, for at most 18 bytes; else __DB_NO_WHOLE.
+fn __db_whole(p, n int) int {
+	i := 0
+	if n > 0 && __ldb(p) == '-' { i = 1 }
+	if n > 18 || i == n || (__ldb(p + i) == '0' && n > 1) { return __DB_NO_WHOLE }
+	v := 0
+	from := i
+	while i < n {
+		d := __ldb(p + i) - '0'
+		if d < 0 || d > 9 { return __DB_NO_WHOLE }
+		v = v * 10 + d
+		i += 1
+	}
+	if from == 1 { return 0 - v }
+	return v
+}
+
+// The rows of the leaf at b, which is page p: from i on, up to the first key that is not below hi,
+// or with rev down to the first that is not below lo. True when the scan is over. Eight bytes
+// behind the page can be read too.
+fn __db_scan_leaf(db Db, s DbScan, b, p, count, i int, lo, hi str, rev bool) bool {
+	step := 1
+	stop := count
+	if rev {
+		step = -1
+		stop = -1
+		if count > 0 && __db_key_cmp(db, b, p, 0, lo) < 0 { stop = __db_raw_lower(db, b, count, lo) - 1 }
+	} else if hi != "" && count > 0 && __db_key_cmp(db, b, p, count - 1, hi) >= 0 { stop = __db_raw_lower(db, b, count, hi) }
+	pre := s.pre
+	while (stop - i) * step > 0 {
+		off := __ldb(b + 8 + i * 2) | (__ldb(b + 9 + i * 2) << 8)
+		if off < 8 || off + 6 > 4096 { __db_die(db, "damaged page") }
+		at := b + off
+		w := __ld(at)
+		kl := w & 65535
+		vl := (w >> 16) & 4294967295
+		if kl < pre + 8 { __db_die(db, "damaged page ${p}") }
+		id := __db_swap(__ld(at + 6 + pre))
+		if vl & 2147483648 != 0 {
+			if off + 14 + kl > 4096 { __db_die(db, "damaged page ${p}") }
+			v := __db_ovf_read(db, (__db_r32(at + 6 + kl) << 32) | __db_r32(at + 10 + kl))
+			if __db_scan_row(db, s, id, __buf(__addr(v)), len(v)) { return true }
+		} else {
+			if off + 6 + kl + vl > 4096 { __db_die(db, "damaged page ${p}") }
+			if __db_scan_row(db, s, id, at + 6 + kl, vl) { return true }
+		}
+		i += step
+	}
+	return stop != count && stop != -1
+}
+
+// How the key of cell i of the leaf at b compares with k.
+fn __db_key_cmp(db Db, b, p, i int, k str) int {
+	at := __db_cell(db, b, 8, i)
+	n := __db_r16(b + at)
+	if at + 6 + n > 4096 { __db_die(db, "damaged page ${p}") }
+	return __db_cmp(b + at + 6, n, __buf(__addr(k)), len(k))
+}
+
+// ---- the first rows by the value of a field ----
+
+// Of the rows found, the best `want` by one field, for a query with `order` and `limit`: when
+// `room` have come together, only the best stay, and from then on a row that is worse than all
+// of them is left where it lies.
+struct DbBest {
+	by DbCond
+	want int
+	room int
+	desc bool
+	keys []str
+}
+
+fn __db_best(q Query, want int) DbBest {
+	return DbBest{by: __db_cond(Query{table: ""}, q.order), want: want, room: max(want * 2, 64), desc: q.desc, keys: []}
+}
+
+fn __db_keep_best(db Db, s DbScan, t DbBest, id, vb, vn int) {
+	f := __db_value_at(db, t.by, vb, vn)
+	p := vb
+	n := 0
+	if f >= 0 {
+		p = vb + (f >> 32)
+		n = f & 4294967295
+	}
+	if !__db_passes(t.by, p, n) { return }
+	append(t.keys, __db_order_key(p, n, id))
+	__db_keep(s.found, id, vb, vn)
+	if len(t.keys) >= t.room { __db_only_best(db, s, t) }
+}
+
+// Leaves the best rows in `found`, in their order.
+fn __db_only_best(db Db, s DbScan, t DbBest) {
+	was := s.found
+	at := {}
+	for i, id in was.ids { at[id] = i }
+	sort_strs(t.keys)
+	if t.desc { reverse(t.keys) }
+	full := len(t.keys) >= t.want
+	if full { t.keys = t.keys[..t.want] }
+	f := DbFound{}
+	b := __buf(__addr(was.text))
+	for k in t.keys {
+		i := at[__db_unbe64(k, len(k) - 8)]
+		w := was.cuts[i]
+		__db_keep(f, was.ids[i], b + (w >> 32), w & 4294967295)
+	}
+	s.found = f
+	if !full { return }
+	w := f.cuts[t.want - 1]
+	b = __buf(__addr(f.text)) + (w >> 32)
+	last := ""
+	r := __db_value_at(db, t.by, b, w & 4294967295)
+	if r >= 0 { last = __db_str(b + (r >> 32), r & 4294967295) }
+	if t.desc { t.by = __db_cond(Query{table: "", min: last}, t.by.name) } else { t.by = __db_cond(Query{table: "", max: last}, t.by.name) }
+}
+
+// ---- sums ----
+
+// Adds a row to its group, without decoding it.
+fn __db_group_row(db Db, g DbGroups, id, vb, vn int) {
+	i := 0
+	if g.field != "" || len(g.names) == 0 { i = __db_group_of(db, g, id, vb, vn) }
+	g.counts[i] += 1
+	if g.sum == "" { return }
+	if g.sum == "id" {
+		g.ints[i] += id
+		return
+	}
+	f := __db_value_at(db, g.adds, vb, vn)
+	if f < 0 { return }
+	v := __db_whole(vb + (f >> 32), f & 4294967295)
+	if v != __DB_NO_WHOLE { g.ints[i] += v } else { __db_group_sum(g, i, __db_str(vb + (f >> 32), f & 4294967295)) }
+}
+
+// The number of the group of a row.
+fn __db_group_of(db Db, g DbGroups, id, vb, vn int) int {
+	if g.field == "" || g.field == "id" { return __db_group_at(g, __db_raw_field(db, g.field, id, vb, vn)) }
+	f := __db_value_at(db, g.by, vb, vn)
+	p := vb
+	n := 0
+	if f >= 0 {
+		p = vb + (f >> 32)
+		n = f & 4294967295
+	}
+	// Groups that came before, by the length and the last bytes of their names.
+	h := n
+	k := max(n - 3, 0)
+	while k < n {
+		h = h * 31 + __ldb(p + k)
+		k += 1
+	}
+	h = h & 255
+	i := g.seen[h]
+	if i < len(g.names) && __db_named(p, n, g.names[i]) { return i }
+	i = __db_group_at(g, __db_str(p, n))
+	g.seen[h] = i
+	return i
+}

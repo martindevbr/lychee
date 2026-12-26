@@ -10,13 +10,28 @@ struct DbGroups {
 	counts []int
 	ints []int
 	floats []float
+	// For the rows of a scan: the two fields, and the groups seen last (std/db_scan).
+	by DbCond
+	adds DbCond
+	seen []int
 }
 
 fn __db_groups(q Query) DbGroups {
-	return DbGroups{field: q.group, sum: q.sum, at: {}, names: [], counts: [], ints: [], floats: []}
+	return DbGroups{field: q.group, sum: q.sum, at: {}, names: [], counts: [], ints: [], floats: [], by: __db_cond(q, q.group), adds: __db_cond(q, q.sum), seen: make([]int, 256)}
 }
 
 fn __db_group_add(g DbGroups, name, v str) {
+	i := __db_group_at(g, name)
+	g.counts[i] += 1
+	__db_group_sum(g, i, v)
+}
+
+fn __db_group_sum(g DbGroups, i int, v str) {
+	if __db_is_int(v) { g.ints[i] += parse_int(v) or 0 } else if v != "" { g.floats[i] += parse_float(v) or 0.0 }
+}
+
+// The number of the group with that name, which is a new one if there is none.
+fn __db_group_at(g DbGroups, name str) int {
 	i := g.at[name] or -1
 	if i < 0 {
 		i = len(g.names)
@@ -26,13 +41,7 @@ fn __db_group_add(g DbGroups, name, v str) {
 		append(g.ints, 0)
 		append(g.floats, 0.0)
 	}
-	g.counts[i] += 1
-	if __db_is_int(v) { g.ints[i] += parse_int(v) or 0 } else if v != "" { g.floats[i] += parse_float(v) or 0.0 }
-}
-
-// Adds the encoded row of a scan, without decoding it.
-fn __db_group_row(db Db, g DbGroups, id, vb, vn int) {
-	__db_group_add(g, __db_raw_field(db, g.field, id, vb, vn), __db_raw_field(db, g.sum, id, vb, vn))
+	return i
 }
 
 fn __db_raw_field(db Db, name str, id, vb, vn int) str {
@@ -96,7 +105,7 @@ fn __db_select_wide(db Db, q Query) []map[str]str {
 		if order == "" { order = q.group }
 		g := __db_groups(q)
 		lead := __db_lead(db, Query{table: q.table, where: q.where, eq: q.eq, min: q.min, max: q.max, prefix: q.prefix, also: q.also})
-		__db_select_scan(db, lead, DbScan{q: lead, found: DbFound{}, leaf: [], groups: g}, 0)
+		__db_select_scan(db, lead, DbScan{q: lead, found: DbFound{}, conds: [], leaf: [], groups: g}, 0)
 		return __db_ordered(__db_group_rows(g), order, q.desc, q.offset, q.limit)
 	}
 	j := __db_join(db, q)
