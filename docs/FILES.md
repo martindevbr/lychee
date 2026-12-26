@@ -46,24 +46,26 @@ One line per file, from the first comment of each. [ARCHITECTURE.md](ARCHITECTUR
 | back/regalloc_live | 210 | Which virtual registers are live where: per block as sets of bits, and per register as the ranges of positions between its writes and the reads that need them |
 | back/texts | 200 | Constant texts that end the output of a program are written at once, by one call of the system, so that the buffer and the heap under it are not used |
 | beside_tests | 180 | Tests of the decision which sites may answer several requests at the same time (check/beside.lych): lychee test compiler/beside_tests.lych |
-| check/assign | 200 | Checks assignments and the forms that change a value in place |
+| check/assign | 220 | Checks assignments and the forms that change a value in place |
 | check/beside | 240 | Which sites may answer several requests at the same time: `web_serve` of std/web |
-| check/call | 510 | Checks calls: the builtins, methods of other languages, and plain functions |
+| check/call | 520 | Checks calls: the builtins, methods of other languages, and plain functions |
 | check/callbacks | 40 | Functions of a program that the system calls: what may be given to an `extern` function |
 | check/check | 420 | Name resolution and type checking |
 | check/consts | 160 | Checks the constants of a program: literals, and lists of literals and of other constants |
-| check/expr | 450 | Checks expressions: names, literals, indexing, error handling |
-| check/generic | 600 | Checks function literals and calls of generic functions, variants and structs |
+| check/dyn | 310 | Dyn of std/json, a JSON value without a declared type: its fields, and what it becomes where another type is needed |
+| check/expr | 460 | Checks expressions: names, literals, indexing, error handling |
+| check/generic | 550 | Checks function literals and calls of generic functions, variants and structs |
 | check/hints | 210 | What to write in place of a slip that the checker finds: lists joined with `+`, a byte compared with a text, one list n times, `match` on a number, and a ... |
-| check/json | 560 | Calls with type arguments written, and the JSON and database conversions made for each type |
+| check/json | 570 | Calls with type arguments written, and the JSON and database conversions made for each type |
 | check/keys | 30 | Checks the key that sort_by orders by |
+| check/map_literal | 110 | Map literals: the types of their keys and values, and the literals whose values have several types, which are JSON values |
 | check/markup | 290 | The text of html("...") of std/ui: which elements it has, whether they are closed, and where each value stands. std/ui.lych says what a shape is |
 | check/markup_rules | 200 | Where HTML lets a tag stand |
-| check/match | 350 | Checks `match` and `assert`, with the text that a failed assert shows |
+| check/match | 360 | Checks `match` and `assert`, with the text that a failed assert shows |
 | check/match_values | 120 | Checks `match` on a number or a text |
 | check/names | 400 | Which definition a name means in a file, private names, and `did you mean` |
 | check/open | 250 | `x := []` and `x := {}`: a variable whose type comes from the first use that shows it |
-| check/ops | 330 | Checks `make`, fields, struct literals and operators |
+| check/ops | 340 | Checks `make`, fields, struct literals and operators |
 | check/ors | 220 | Checks `value or default`, `value or return` and `error_of(call)` |
 | check/page | 160 | Pages of std/template |
 | check/record | 260 | What a check records for the language server: every local declaration, every checked expression with its type and what its name refers to, and the types of ... |
@@ -71,11 +73,11 @@ One line per file, from the first comment of each. [ARCHITECTURE.md](ARCHITECTUR
 | check/scope | 260 | Locals: scopes and slots, what function literals capture, and which values end up inside others |
 | check/shown | 100 | What the program needs to print and compare a value: the descriptor of its type and the layouts of the structs and enums in it, two texts for __show, __eq ... |
 | check/state | 380 | What the checker works on: the program before checking, the state of the checker, and errors |
-| check/stmt | 470 | Checks statements: blocks, conditions and loops, and which of them end a function |
+| check/stmt | 480 | Checks statements: blocks, conditions and loops, and which of them end a function |
 | check/threads | 290 | Checks what goes to other threads: `spawn`, channels, and the functions that the library runs on threads of its own |
 | check/tree | 370 | The parser's tree to the untyped tree that the checker reads |
 | check/types | 600 | Types as written to types of the table, and generic types: substitution, instances, unification |
-| check/ui | 230 | Calls of std/ui that the checker takes apart: html("..."), and the second value of when() |
+| check/ui | 260 | Calls of std/ui that the checker takes apart: html("..."), and when() |
 | check/values | 460 | Typed nodes, and conversions between types |
 | check/wire | 330 | The functions of std/wire that depend on a type: a value as bytes and back, the functions of an interface called by their number, and the struct through ... |
 | check/wire_kept | 200 | The types of an interface of std/wire as a text, and the versions of it that were released: a file beside the source, `files.wire` for files.lych, which ... |
@@ -89,7 +91,7 @@ One line per file, from the first comment of each. [ARCHITECTURE.md](ARCHITECTUR
 | chip_stack_tests | 90 | How much stack the heap of a chip asks for before it changes anything (std/os_chip_heap.lych) was measured, and a change of the compiler can make its ... |
 | commands/ask | 60 | The commands `context` and `edit`: what a change needs to know, and the change, by name |
 | commands/chip | 130 | What `build`, `run` and `test` do with a program for a chip: an image or an ELF file, and the simulator |
-| commands/commands | 580 | The commands: what each word after `lychee` does, their options, and the way of a program through the stages |
+| commands/commands | 590 | The commands: what each word after `lychee` does, their options, and the way of a program through the stages |
 | commands/cover_report | 90 | The report of `lychee test --coverage`: from what test programs noted, the lines that did not run |
 | commands/dev | 500 | `lychee dev main.lych`: runs a program and starts it anew when its files change |
 | commands/fmt | 200 | `fmt`: files in the canonical layout, in place, and `fmt --check` for CI |
@@ -102,12 +104,12 @@ One line per file, from the first comment of each. [ARCHITECTURE.md](ARCHITECTUR
 | commands/replay_spots | 280 | The statements of a program's own files as places for questions (replay.lych), and the code that is put there: before a statement, or in the body of a loop, ... |
 | commands/replay_why | 130 | `lychee replay RECORDING --why`: the error that a recorded run ended with, or that a server reported or a test failed with, the values of the variables on ... |
 | commands/run | 140 | Part of the commands: the files of programs that were just compiled: written for `build`, and run from a temporary one |
-| commands/size_map | 70 | What the bytes of an executable are: the functions with their size and who calls them first, and the tables |
+| commands/size_map | 110 | What the bytes of an executable are: the functions with their size and who calls them first, and the tables |
 | commands/test | 110 | Part of the commands: `test` and `check`, for one file or directory or for several |
 | commands/test_options | 250 | The options of `lychee test`: which tests run, how often, what they cost and which lines they leave out |
 | commands/upgrade | 190 | `upgrade`: replaces the running compiler with the latest GitHub release |
 | commands/usage | 30 | The text of `lychee help` |
-| commands/wasm | 60 | What `build`, `run` and `test` do with a WebAssembly module: it is written with its loader and runs in node |
+| commands/wasm | 100 | What `build`, `run` and `test` do with a WebAssembly module: it is written with its loader and runs in node |
 | commands/wire | 150 | `lychee wire`: the released versions of the interfaces of std/wire, and the messages of a connection in words |
 | constants_tests | 100 | What stands in a program as a constant lies where nothing can write: the headers of the files say so, on every system. tests/windows/constants.lych tries it |
 | cycles_tests | 90 | Tests of which types can be part of a cycle of references (lower/cycles.lych): the types that it names, for small programs |
@@ -140,13 +142,13 @@ One line per file, from the first comment of each. [ARCHITECTURE.md](ARCHITECTUR
 | load/names | 330 | The names each file sees: private names, clashes, `import as` |
 | load/parse | 60 | Part of load: the parse of each file, which one command or the language server keeps for the next program |
 | load/pkg | 600 | Packages: libraries kept in git repositories |
-| load/std_files | 310 | The standard library inside the compiler: each file of std/ as it is when the compiler is built |
+| load/std_files | 320 | The standard library inside the compiler: each file of std/ as it is when the compiler is built |
 | load/target | 230 | What the compiler knows about each system it builds for, besides the code generator itself. docs/BACKEND.md, "Adding a target", says what a new one must supply |
 | lower/borrow | 430 | Which references need no count of their own |
 | lower/call | 350 | Lowers calls and intrinsics |
-| lower/cycles | 530 | Which types of a program can form cycles of references, so that only these pay for finding them |
+| lower/cycles | 550 | Which types of a program can form cycles of references, so that only these pay for finding them |
 | lower/emit | 280 | Writes blocks and instructions, and the reference counting of values |
-| lower/expr | 430 | Lowers expressions |
+| lower/expr | 490 | Lowers expressions |
 | lower/facts | 400 | Facts about the program that the lowering needs: reachable functions, what each may change, slots that own their value |
 | lower/fields | 230 | Fields that no program text ever gives another value than the empty one: a read of them is that value |
 | lower/keep | 170 | References that a function may borrow, because something else keeps them alive |
@@ -179,7 +181,7 @@ One line per file, from the first comment of each. [ARCHITECTURE.md](ARCHITECTUR
 | opt/hold | 120 | Pass: constants of a loop, in registers: floats, and ints of more than 32 bits |
 | opt/inline | 170 | Pass: inlining |
 | opt/limits | 200 | What the ends of operands say about a result, and a test about its operands |
-| opt/opt | 430 | Passes over the intermediate form |
+| opt/opt | 440 | Passes over the intermediate form |
 | opt/proven | 70 | The check of loops that got another form: proof.compare runs both, and a loop that differs is made again without that form |
 | opt/ranges | 340 | Pass: overflow and bounds checks that the values prove unnecessary |
 | opt/rc | 90 | Pass: reference counts that cancel out |
@@ -255,7 +257,7 @@ One line per file, from the first comment of each. [ARCHITECTURE.md](ARCHITECTUR
 | syntax/lexer_texts | 110 | Lexer of texts and characters: escapes, and the code inside `${ }` |
 | syntax/parser | 530 | Tokens to syntax tree, or error messages with fix hints |
 | syntax/parser_expr | 470 | Parser of expressions and calls |
-| syntax/parser_literal | 220 | Parser of the literals of structs and functions, and of the tokens that tell them apart |
+| syntax/parser_literal | 230 | Parser of the literals of structs and functions, and of the tokens that tell them apart |
 | syntax/parser_stmt | 370 | Parser of statements and blocks |
 | syntax/parser_tokens | 310 | What the parser is made of: reading tokens, layout of bracketed items, node ids and comments |
 | syntax/printer | 520 | Syntax tree back to canonical Lychee source |
@@ -267,14 +269,16 @@ One line per file, from the first comment of each. [ARCHITECTURE.md](ARCHITECTUR
 | tree/tast | 550 | The typed, lowered program that check/check.lych produces for the code generator |
 | tree/tast_walk | 160 | Walks over the typed tree |
 | wasm/cfg | 340 | The shape of a function's blocks as WebAssembly wants it: from a graph with jumps to nested blocks and loops |
-| wasm/code | 180 | What the generator of WebAssembly knows about the module: shapes of functions, numbers as bytes, static data |
-| wasm/emit | 390 | Pushes values in WebAssembly: operands, memory operands, conditions and instructions without effects |
-| wasm/func | 330 | One function in WebAssembly: its blocks as nested code, its locals, and the values that need none |
-| wasm/inst | 320 | Instructions with effects in WebAssembly: checked arithmetic, traps, reference counts, calls, stores |
+| wasm/code | 190 | What the generator of WebAssembly knows about the module: shapes of functions, numbers as bytes, static data |
+| wasm/emit | 420 | Pushes values in WebAssembly: operands, memory operands, conditions and instructions without effects |
+| wasm/func | 390 | One function in WebAssembly: its blocks as nested code, its locals, and the values that need none |
+| wasm/inst | 350 | Instructions with effects in WebAssembly: checked arithmetic, traps, reference counts, calls, stores |
+| wasm/keeps | 130 | Calls that let go of what they were given, in a page |
 | wasm/loops | 170 | Loops of functions that run once, as functions of their own |
+| wasm/texts | 80 | The texts of a page: they come without what every text object has in memory, which __wasm_texts of std/os_wasm.lych adds before the program starts |
 | wasm/waits | 220 | Functions that can wait, for WebAssembly programs with threads: code to leave them in the middle and to come back |
-| wasm/wasm | 550 | WebAssembly: from the optimized form (ir/ir.lych) to a module, encoded here byte by byte |
-| wasm_tests | 390 | Tests of the WebAssembly back end |
+| wasm/wasm | 580 | WebAssembly: from the optimized form (ir/ir.lych) to a module, encoded here byte by byte |
+| wasm_tests | 420 | Tests of the WebAssembly back end |
 | x64/arith | 410 | Machine code of arithmetic: checked, integer, division, floats |
 | x64/asm | 330 | Encoding of x86-64 instructions, labels and jumps |
 | x64/callback | 70 | What stands between the system and a function of the program that it calls: the ways in for callbacks |
@@ -385,6 +389,7 @@ One line per file, from the first comment of each. [ARCHITECTURE.md](ARCHITECTUR
 | jobs_times | 90 | Part of std/jobs: jobs that come again and again |
 | js | 60 | JavaScript around a program built with --target wasm: a page, or node |
 | json | 380 | JSON values, parsing and writing, and typed conversion |
+| json_dyn | 450 | Part of std/json: Dyn, a JSON value without a declared type |
 | json_rows | 150 | Part of std/json: rows of a database read straight into structs |
 | json_text | 340 | Part of std/json: texts and whole numbers of JSON, eight bytes at a time |
 | json_typed | 590 | Part of std/json: json_decode, json_encode and form_decode for any type |
@@ -438,7 +443,7 @@ One line per file, from the first comment of each. [ARCHITECTURE.md](ARCHITECTUR
 | os_linux_record | 490 | Operating system layer for Linux: what a program built with --record adds to itself |
 | os_linux_record_calls | 260 | Part of os_linux_record: which system calls of a recorded program are written down, and how, and its environment |
 | os_linux_run | 400 | Operating system layer for Linux: running other programs |
-| os_wasm | 470 | Operating system layer for WebAssembly, over WASI preview 1: the process, memory, clocks and what WebAssembly lacks. std/os_windows.lych and ... |
+| os_wasm | 570 | Operating system layer for WebAssembly, over WASI preview 1: the process, memory, clocks and what WebAssembly lacks. std/os_windows.lych and ... |
 | os_wasm_files | 490 | Operating system layer for WebAssembly: files, for std/fs and std/db |
 | os_wasm_threads | 220 | Threads and channels for WebAssembly, for programs that call spawn: each thread is an instance of the module |
 | os_windows | 590 | Operating system layer for Windows |
@@ -520,9 +525,11 @@ One line per file, from the first comment of each. [ARCHITECTURE.md](ARCHITECTUR
 | tls_windows | 350 | TLS for std/net and std/http_client on Windows, through SChannel |
 | tls_windows_shared | 270 | Part of std/tls on Windows: a connection of SChannel that several threads use |
 | ui | 210 | Interactive pages without JavaScript, for programs built with --target wasm |
-| ui_draw | 440 | Part of std/ui: finds what changed between two values of a view and sends it to the page |
+| ui_draw | 460 | Part of std/ui: finds what changed between two values of a view and sends it to the page |
+| ui_heap | 190 | Core of a page (std/ui): the search for values that refer to each other, in few bytes |
 | ui_none | 10 | Part of std/ui, in place of std/ui_wires: a program that is not built for a browser has views as text (html_text), and stops when it wants a page |
-| ui_wires | 20 | Part of std/ui: the way to the JavaScript of the page (std/ui.js), which the loader of a program with std/ui has |
+| ui_short | 60 | Core of a page (std/ui): short forms of functions of the library that are long because they are quick for large data |
+| ui_wires | 30 | Part of std/ui: the way to the JavaScript of the page (std/ui.js), which the loader of a program with std/ui has |
 | url | 240 | URLs, percent-encoding and query strings |
 | web | 400 | Websites on top of std/http, safe by default |
 | web_answer | 290 | Part of std/web: answers, forms with files and static files |

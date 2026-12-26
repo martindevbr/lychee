@@ -36,6 +36,13 @@ fn alloc(l Lower, words int, tid int) int {
 	return ir.reg(i.d)
 }
 
+// A new object from a function of the library that makes it.
+fn makes(l Lower, f str, args []int) int {
+	d := new_reg(l)
+	emit(l, ir.Inst{op: ir.IR_CALL, sub: l.at, d: d, x: l.cx.index[f], y: -1, b: ir.IR_QUIET, args: args})
+	return ir.reg(d)
+}
+
 // Evaluates the parts of a new object into its words from `first` on. The object is held, so
 // that an early exit releases it.
 fn fill(l Lower, p int, first int, parts []tree.TE) {
@@ -124,7 +131,19 @@ fn lw_expr(l Lower, e tree.TE) int {
 			if fresh { release(l, o) }
 			return x
 		}
-		TeBinary(op, a, b) { return binary(l, op, a, b, e.pos) }
+		TeBinary(op, a, b) {
+			if op != "?" { return binary(l, op, a, b, e.pos) }
+			// `a ? b : none`
+			r := new_reg(l)
+			mov(l, r, 0)
+			some := block_new(l)
+			end := block_new(l)
+			lw_cond(l, a, some, end)
+			place(l, some)
+			mov(l, r, lw_expr(l, b))
+			place(l, end)
+			return ir.reg(r)
+		}
 		TeLen(x) {
 			n := table_len(x)
 			if n >= 0 { return n }
@@ -179,6 +198,7 @@ fn lw_expr(l Lower, e tree.TE) int {
 			return v
 		}
 		TeOr(inner, other, fallible) {
+			if v := choice(l, inner, other) { return v }
 			v := lw_expr(l, inner)
 			r := new_reg(l)
 			mov(l, r, v)
@@ -211,6 +231,11 @@ fn lw_expr(l Lower, e tree.TE) int {
 		TeFuncRef(name) { return static_addr(l, static_func(l.cx.statics, l.cx.index[name])) }
 		TeClosure(name, envname, vals) {
 			// The environment: the address of the code, then the captured values.
+			if l.cx.page && len(vals) > 0 && len(vals) < 5 && all(vals, v => tree.local(v) >= 0 && l.cx.counts[v.ty] == COUNTED) {
+				args := [l.cx.tids[envname], fn_addr(l, name, false)]
+				for v in vals { append(args, ir.reg(tree.local(v))) }
+				return makes(l, "__wasm_env${len(vals)}", args)
+			}
 			p := alloc(l, len(vals) + 1, l.cx.tids[envname])
 			code := fn_addr(l, name, false)
 			store(l, p, 0, code, ir.IS_Q8)
@@ -228,6 +253,36 @@ fn lw_expr(l Lower, e tree.TE) int {
 	}
 }
 
+// `when(a, b) or other`, where b is no optional itself: one of the two.
+fn choice(l Lower, inner tree.TE, other tree.TE) ?int {
+	match inner.k {
+		TeBinary(op, a, b) {
+			if op != "?" || (tree.tt_is_opt(l.cx.prog.types, b.ty) && !boxes(b)) { return none }
+			r := new_reg(l)
+			yes := block_new(l)
+			no := block_new(l)
+			end := block_new(l)
+			lw_cond(l, a, yes, no)
+			place(l, yes)
+			mov(l, r, lw_expr(l, b))
+			jmp(l, end)
+			place(l, no)
+			mov(l, r, lw_expr(l, other))
+			place(l, end)
+			return ir.reg(r)
+		}
+		else { return none }
+	}
+}
+
+// A number or a bool in its box, which stands for an optional that is there.
+fn boxes(e tree.TE) bool {
+	match e.k {
+		TeStruct(_, _, _, _) { return true }
+		else { return false }
+	}
+}
+
 fn lw_list(l Lower, ty int, items []tree.TE, least int) int {
 	tt := l.cx.prog.types
 	n := len(items)
@@ -235,6 +290,11 @@ fn lw_list(l Lower, ty int, items []tree.TE, least int) int {
 	size := max(n, least) * 8
 	if bytes { size = n + 1 }
 	words := (INLINE + size + 7) / 8
+	if l.cx.page && !bytes && n <= 64 && tree.tt_is_list(tt, ty) && l.cx.counts[tt.a[ty]] != PLAIN {
+		p := makes(l, "__wasm_list", [n, max(n, least)])
+		fill(l, p, INLINE / 8, items)
+		return p
+	}
 	tid := 0
 	if tree.tt_is_list(tt, ty) && l.cx.counts[tt.a[ty]] != PLAIN { tid = REF_LIST }
 	p := alloc(l, words, tid)

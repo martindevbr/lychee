@@ -247,6 +247,8 @@ fn program(c Ck, prog Program) CheckOut {
 		if all || !prog.trusted[f.file] { reach(r, i) }
 	}
 	for n in tree.lw_roots() { reach(r, r.index[n] or -1) }
+	reach(r, r.index["__page_cycles"] or -1)
+	reach(r, r.index["__page_short"] or -1)
 	bodies := make([]?tree.TFunc, len(prog.funcs))
 	// Instances of generic functions come in the order they were first called.
 	insts := []

@@ -1,0 +1,107 @@
+// Map literals: the types of their keys and values, and the literals whose values have several types, which are
+// JSON values.
+
+import "../tree"
+
+fn map_key(c Ck, keys tree.TE) bool {
+	k := c.tt.a[keys.ty]
+	if k == tree.TY_INT || k == tree.TY_STR { return true }
+	error(c, keys.pos, "E014", "map keys must be int or str, not ${show(c, k)}", "use `map[str]V` or `map[int]V`")
+	return false
+}
+
+// A map literal: a call of `__map_of` with the list of keys and the list of values. The types
+// are those written, or those of the map that is expected here, or come from the pairs.
+fn map_lit(c Ck, written []int, us []U, pos int, expect int) tree.TE {
+	tt := c.tt
+	types := written
+	if len(types) == 0 && expect >= 0 {
+		want := expect
+		if tree.tt_is_opt(tt, want) { want = tt.a[want] }
+		if tree.tt_is_map(tt, want) { types = [tt.a[want], tt.b[want]] }
+		if is_dyn(c, want) { types = [tree.TY_STR, want] }
+	}
+	if len(types) == 0 && empty_map(us) {
+		error(c, pos, "E018", "an empty map needs its types", "write `make(map[str]int)`")
+		return ck_bad(pos)
+	}
+	if len(types) == 0 && dyn_mixed(c, us) {
+		e := map_lit(c, [tree.TY_STR, tree.tt_named(tt, "Dyn")], us, pos, -1)
+		if e.ty != tree.TY_ERR { dyn_into(c, e, tree.tt_named(tt, "Dyn")) }
+		return e
+	}
+	if len(types) == 2 && empty_map(us) { return map_new(c, types[0], types[1], tree.tt_map(tt, types[0], types[1]), pos) }
+	args := []
+	for i, u in us {
+		if len(types) == 0 {
+			if i == 1 && nested_empty(u) {
+				if any_err(c, args) || !map_key(c, args[0]) { return ck_bad(pos) }
+				error(c, pos, "E018", "nothing tells the type of the values of this map", "write it: `map[${show(c, tt.a[args[0].ty])}][]int{...}`")
+				return ck_bad(pos)
+			}
+			append(args, ck_expr(c, u))
+		} else {
+			t := tree.tt_list(tt, types[i])
+			c.expect = t
+			append(args, lit_to_float(c, ck_expr(c, u), t))
+		}
+	}
+	if any_err(c, args) { return ck_bad(pos) }
+	if len(types) == 0 {
+		if !map_key(c, args[0]) { return ck_bad(pos) }
+		k := tt.a[args[0].ty]
+		if tt.a[args[1].ty] == tree.TY_NONE {
+			error(c, pos, "E018", "nothing tells the type of the values of this map", "write it: `map[${show(c, k)}][]int{...}`")
+			return ck_bad(pos)
+		}
+	} else {
+		before := len(c.diags)
+		ck_want(c, args[0], tree.tt_list(tt, types[0]), "map keys")
+		ck_want(c, args[1], tree.tt_list(tt, types[1]), "map values")
+		if len(c.diags) > before { return ck_bad(pos) }
+	}
+	return generic_call(c, "__map_of", us, args, [false, false], pos, false, -1, types)
+}
+
+// The pairs of `{"a": 1, "b": "x"}`, whose values have several types, so that it is a JSON value; none for any
+// other. The values that were checked for this come back as such in us.
+fn dyn_mixed(c Ck, us []U) bool {
+	if !has(c.sigs, "__dyn_get") || trusted(c) || len(us) != 2 { return false }
+	match us[1].k {
+		UList(items) {
+			mixed := false
+			for u in items {
+				if no_pairs(u) { mixed = true } else if by_place(c, u) && !_nothing(u) { return false }
+			}
+			done := map(items, u => _checked(c, u))
+			first := -1
+			for u in done {
+				match u.k {
+					UDone(e) {
+						t := e.ty
+						if t == tree.TY_BYTE || t == tree.TY_FLOAT { t = tree.TY_INT }
+						if first < 0 { first = t }
+						if t == tree.TY_ERR { return false }
+						if t != first || is_dyn(c, t) || t == tree.TY_NONE { mixed = true }
+					}
+					else { }
+				}
+			}
+			us[1] = U{k: UList(done), pos: us[1].pos}
+			return mixed
+		}
+		else { return false }
+	}
+}
+
+fn _nothing(u U) bool {
+	match u.k {
+		UNone { return true }
+		else { return false }
+	}
+}
+
+fn _checked(c Ck, u U) U {
+	if no_pairs(u) { return u }
+	return U{k: UDone(ck_expr(c, u)), pos: u.pos}
+}

@@ -89,6 +89,12 @@ fn __wasm_mulo(a int, b int) bool {
 	return __wasm_mulh(a, b) != (a * b) >> 63
 }
 
+// The count of references of the object at p, one more and one less, where they are calls: in pages (std/ui). The
+// bodies are placeholders: the compiler supplies the code.
+fn __wasm_retain(p int) { }
+
+fn __wasm_release(p int) { }
+
 // Copies n bytes. The engine's own copy has a high fixed cost, so short ones go word by word.
 // Inside this function __copy is the instruction memory.copy.
 fn __wasm_copy(d int, s int, n int) {
@@ -471,4 +477,89 @@ fn __os_syscall(n int, a int, b int, c int, d int, e int, f int) int {
 // before. Where there are threads, os_linux and os_windows give each its own.
 fn __os_share(f fn(int), jobs int, step int, count int) {
 	for i in 0..count { f(jobs + i * step) }
+}
+
+// ---- the texts of a page ----
+
+// Where the texts of a page are, packed (compiler/wasm/texts.lych)
+global __wasm_packed int
+
+fn __wasm_number() int {
+	n := 0
+	shift := 0
+	while true {
+		b := __ldb(__wasm_packed)
+		__wasm_packed += 1
+		n = n | ((b & 127) << shift)
+		if b < 128 { return n }
+		shift += 7
+	}
+	return 0
+}
+
+// Makes the text objects: a word that is 0, the count of a static object, the length twice, and the address of the
+// bytes behind it.
+fn __wasm_texts() {
+	at := 0
+	for _ in 0..__wasm_number() {
+		at += __wasm_number() * 8
+		n := __wasm_number()
+		__st(at + 8, 1073741824)
+		__st(at + 16, n)
+		__st(at + 24, n)
+		__st(at + 32, at + 40)
+		__copy(at + 40, __wasm_packed, n)
+		__wasm_packed += n
+		at = (at + 48 + n) & -8
+	}
+}
+
+// ---- objects of a page ----
+// In a page these calls take the place of the code that makes a list or the values that a function literal captured.
+
+// A list of n references, all 0, with room for `least`.
+fn __wasm_list(n int, least int) int {
+	p := __alloc_as(24 + least * 8, 1)
+	__st(p, n)
+	__st(p + 8, (__room(p) - 24) >> 3)
+	__st(p + 16, p + 24)
+	return p
+}
+
+// What a function literal captured: the address of its code, and references.
+fn __wasm_env(size int, tid int, code int, a int) int {
+	p := __alloc_as(size, tid)
+	__st(p, code)
+	__inc(a)
+	__st(p + 8, a)
+	return p
+}
+
+fn __wasm_env1(tid int, code int, a int) int { return __wasm_env(16, tid, code, a) }
+
+fn __wasm_env2(tid int, code int, a int, b int) int {
+	p := __wasm_env(24, tid, code, a)
+	__inc(b)
+	__st(p + 16, b)
+	return p
+}
+
+fn __wasm_env3(tid int, code int, a int, b int, c int) int {
+	p := __wasm_env(32, tid, code, a)
+	__inc(b)
+	__st(p + 16, b)
+	__inc(c)
+	__st(p + 24, c)
+	return p
+}
+
+fn __wasm_env4(tid int, code int, a int, b int, c int, d int) int {
+	p := __wasm_env(40, tid, code, a)
+	__inc(b)
+	__st(p + 16, b)
+	__inc(c)
+	__st(p + 24, c)
+	__inc(d)
+	__st(p + 32, d)
+	return p
 }

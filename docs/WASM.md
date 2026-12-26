@@ -44,7 +44,7 @@ Programs that never call `spawn` have none of this: their modules are the same, 
 
 ## JavaScript
 
-For interactive pages there is [std/ui](modules/ui.md), which needs none. This section is for calls of the browser by hand.
+For interactive pages there is [std/ui](modules/ui.md), which needs none. Such a program gets a smaller loader (`std/ui_load.js`), short code (`compiler/wasm/keeps.lych`, `texts.lych`, `std/ui_short.lych`) and its names and lines in a file apart, `name.trace.js`. This section is for calls of the browser by hand.
 
 `import "std/js"` has two functions:
 

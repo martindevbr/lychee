@@ -2,6 +2,15 @@
 
 Each release on GitHub takes its notes from the section of its version here. Before tagging `vX.Y.Z`, rename "Unreleased" to `X.Y.Z` and set the same version in `VERSION`.
 
+## Unreleased
+
+New:
+
+- `Dyn` of `std/json`: JSON without declared types. `d := json_decode[Dyn](text)?`, then `d.user.name`, `d.rows[0]`, `d.size or 10`; each value is checked where it is used. `{"id": 5, "tags": ["a"]}` makes one.
+- Pages of `std/ui` load a third to a half less: a small loader of their own, traces in a file that is fetched only after an error, shorter code, and JSON read by the browser. `bind` works on fields of a `Dyn`.
+- `a or b`, where b is an optional too, gives the first that has a value: `when(x, "a") or when(y, "b") or "c"`.
+- `lychee map --target wasm FILE` says which functions take the bytes of a module.
+
 ## 0.45.0
 
 New:

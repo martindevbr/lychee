@@ -65,6 +65,7 @@ fn field(c Ck, obj U, name str, pos int, fok bool, discard bool, expect int) tre
 	}
 	o := ck_expr(c, obj)
 	t := o.ty
+	if is_dyn(c, t) && !trusted(c) { return dyn_get(c, o, te_str(name, pos), pos) }
 	if tree.tt_is_named(tt, t) {
 		s := tt.name[t]
 		if has(c.enums, s) {
@@ -207,6 +208,10 @@ fn binary(c Ck, op str, l tree.TE, r tree.TE, pos int) tree.TE {
 		t := tree.TY_ERR
 		if cmp_op(op) || op == "&&" || op == "||" { t = tree.TY_BOOL }
 		return te_at(tree.TeBinary(op, l, r), t, pos)
+	}
+	if is_dyn(c, l.ty) || is_dyn(c, r.ty) {
+		if op == "==" || op == "!=" { return dyn_equal(c, op, l, r, pos) }
+		if !dyn_operands(c, op, l, r, pos) { return ck_bad(pos) }
 	}
 	optional := tree.tt_is_opt(tt, l.ty) || tree.tt_is_opt(tt, r.ty)
 	if l.ty == tree.TY_FLOAT && !optional { r = lit_to_float(c, r, tree.TY_FLOAT) }

@@ -277,8 +277,12 @@ fn form(what str, path str, mode int) bool {
 				return true
 			}
 			if mode & load.WASM != 0 {
+				if what == "map" {
+					print(module(wasm.begin(wasm.prepare(cx, funcs))))
+					return true
+				}
 				if what != "opt" {
-					error("a program for WebAssembly has no homes, no machine code and no map; use `ir` or `opt`")
+					error("a program for WebAssembly has no homes and no machine code; use `ir`, `opt` or `map`")
 					return false
 				}
 				print(back.text(wasm.prepare(cx, funcs), make([]?back.Alloc, len(funcs)), []))
@@ -426,6 +430,14 @@ fn build(o Args) int {
 	job := lyc_job(o, mode)
 	job.last = Held{}
 	if bytes := compile(path, job) {
+		if o.wasm && is_page(bytes) {
+			size := write_page(bytes, out) catch e {
+				error(e)
+				return 1
+			}
+			println("${replace(out, "\\", "/")} and ${replace(loader_name(out), "\\", "/")} (${size} bytes together); ${replace(trace_name(out), "\\", "/")} is loaded only after an error")
+			return 0
+		}
 		if o.wasm {
 			write_wasm(bytes, out) catch e {
 				error(e)
