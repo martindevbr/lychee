@@ -225,3 +225,42 @@ test "an object of zeros and one with more words" {
 	if num("1") == 1 { z = V{x: -0.0, y: 0.0} }
 	assert "${z.x} ${z.y}" == "${-0.0} ${0.0}"
 }
+
+struct Moving {
+	at Pair2
+	by Pair2
+}
+struct Pair2 {
+	x float
+	y float
+}
+
+fn plus2(a Pair2, b Pair2) Pair2 { return Pair2{x: a.x + b.x, y: a.y + b.y} }
+
+fn moves(ms []Moving, n int) {
+	for _ in 0..n {
+		for m in ms { m.at = plus2(m.at, m.by) }
+	}
+}
+
+test "a new object takes the memory of the old one only when nothing else holds that" {
+	ms := make([]Moving, 0)
+	for i in 0..4 { append(ms, Moving{at: Pair2{x: float(i), y: 0.0}, by: Pair2{x: 1.0, y: 2.0}}) }
+	held := ms[1].at
+	ms[2].at = ms[3].by
+	ms[0].by = ms[0].at
+	before := live_objects()
+	moves(ms, 3)
+	// The three that had two names have one each now, and one new object.
+	assert live_objects() == before + 3
+	assert held.x == 1.0 && held.y == 0.0
+	assert ms[1].at.x == 4.0 && ms[1].at.y == 6.0
+	assert ms[2].at.x == 4.0 && ms[2].at.y == 8.0
+	assert ms[3].by.x == 1.0 && ms[3].by.y == 2.0
+	assert ms[0].by.x == 0.0 && ms[0].at.x == 0.0
+	m := ms[1]
+	m.at = Pair2{x: m.at.y, y: m.at.x}
+	assert m.at.x == 6.0 && m.at.y == 4.0
+	m.at = Pair2{y: m.at.x}
+	assert m.at.x == 0.0 && m.at.y == 6.0
+}

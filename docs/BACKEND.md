@@ -194,9 +194,13 @@ What is not done: no removal of count operations across calls, and no range info
 - **One place and one write of each name:** all names share the registers, so a write through one is seen through the others.
 - **Several places or writes** (`p = add(p, v)` in a loop, a value from either way of an `if`): each name has registers of its own and a copy copies them. That is only right while no field is written after the block that makes the object, or before a copy of it exists; such groups stay in memory otherwise.
 - **Counted fields** (texts, lists): only with one place, one write and no second count. The release of the object becomes one of each counted field.
-- **Copies for its sake.** A function of up to 40 instructions is copied into a caller when an object goes away by that: it returns only new ones, or only looks at a parameter. A caller grows by at most 300 for this. Not on ESP32 chips, nor in what a web page loads.
+- **Copies for its sake.** A function of size up to 40 is copied into a loop, and one of up to 24 anywhere, when an object goes away by that: it returns only new ones, or only looks at a parameter, and nothing else keeps that object in memory. A caller grows by at most 300 for this. Not on ESP32 chips, nor in what a web page loads.
 
 Limits: 400 new registers in a function. The interpreter runs without the pass, so comparing with it finds its mistakes; `tests/tools/fuzz_objects.lych` does so against the pass turned off, WebAssembly and chips. `live_objects()` counts fewer objects than without it.
+
+### The memory of the old object
+
+`p.v = add(p.v, a)` makes an object, stores it in the field and releases the one that was there. `renew` (`compiler/opt/renew.lych`), once every function is finished, writes into the old one instead when nothing else holds it. One comparison of its header with the one that the new object would get says so: the same type and class, a count of one, not static, and in a helper of a `parallel for` one of its own. Otherwise, in a cold block, all is as before. The new values are written after everything that is still read, since that may be the old object: `p.v = V{x: p.v.y, y: p.v.x}`. A check in between that may stop the program comes before the question. Only for structs of up to 5 words without counted fields, made and stored in one block. `LYCHEE_OPT=renew` turns it off.
 
 ### One look before a loop
 
@@ -771,13 +775,13 @@ It is a test and not a proof in the strict sense, and a fault that needs a rare 
 
 `docs/bench/vectors.lych` of the comparisons repository, with a struct of three floats and functions such as `add` and `dot`; nanoseconds of a step, best of 15, Windows, the machine had other work:
 
-| Program | Before | Objects in registers | Rust |
-|---|---|---|---|
-| Sphere tracer | 51.6 | 10.7 | 11.4 |
-| Springs between 100 balls | 49.0 | 27.8 | 4.1 |
-| Five bodies | 54.0 | 55.0 | 28.2 |
+| Program | Before | Objects in registers | And old memory used again | Rust |
+|---|---|---|---|---|
+| Sphere tracer | 51.6 | 10.7 | 10.7 | 11.4 |
+| Springs between 100 balls | 49.0 | 27.8 | 8.1 | 4.2 |
+| Five bodies | 54.0 | 54.0 | 54.0 | 28.2 |
 
-The springs still store a new vector in each ball, where Rust writes into the old one. For five bodies Rust knows their number, takes the loops apart and computes two values with one instruction.
+The springs still ask three times in a turn whether an old object may be used, and reach each vector through an address, where Rust has it inside the ball. For five bodies Rust knows their number, takes the loops apart and computes two values with one instruction.
 
 ### Loops over bytes
 

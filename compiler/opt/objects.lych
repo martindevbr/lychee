@@ -11,7 +11,8 @@ struct Shapes {
 	// how many of the first type ids are lists and the like
 	first int
 	// Per function, once it is finished: OB_ bits. OB_WANTS: it is copied into a caller when an object
-	// goes away by that. OB_GIVES: it returns new objects only. From OB_TAKES on a bit for each
+	// goes away by that. OB_GIVES: it returns new objects only. OB_LONG: it is copied into loops only.
+	// OB_MANY, OB_COUNTED: what it returns is made in several places, or has counted fields. From OB_TAKES on a bit for each
 	// parameter that is an object it only looks at.
 	bits []int
 	// Functions are copied so that more objects stay: not where room for code is short.
@@ -20,7 +21,10 @@ struct Shapes {
 
 const OB_WANTS = 1
 const OB_GIVES = 2
-const OB_TAKES = 4
+const OB_LONG = 4
+const OB_MANY = 8
+const OB_COUNTED = 16
+const OB_TAKES = 32
 
 // Words of an object at most, and new registers in a function.
 const _WORDS = 8
@@ -49,6 +53,8 @@ struct Group {
 	retained []bool
 	// a field is written after another name for the object may exist
 	late []bool
+	// the function returns it
+	given []bool
 	// words that are used
 	words []int
 	// the words that are counted, as bits
@@ -106,16 +112,22 @@ fn _refuse(g Group, v int) {
 	if ir.is_reg(v) && g.on[ir.num(v)] { g.bad[_top(g, ir.num(v))] = true }
 }
 
+// Whether this call in block b can be replaced by a copy of what it calls. An object that another call
+// gives or gets stays in memory, and then no copy pays for itself.
+fn _copied(s Shapes, b ir.Block, i ir.Inst) bool {
+	return i.x >= 0 && !b.cold && s.bits[i.x] & OB_WANTS != 0 && (b.depth > 0 || s.bits[i.x] & OB_LONG == 0)
+}
+
 // Finds the groups. With `calls`, what a function marked in s.bits returns counts as new, and a
 // parameter that it only looks at as harmless.
 fn _groups(f ir.Func, s Shapes, calls bool) Group {
-	g := Group{empty: true, on: [], up: [], bad: [], makes: [], often: [], retained: [], late: [], words: [], counted: []}
+	g := Group{empty: true, on: [], up: [], bad: [], makes: [], often: [], retained: [], late: [], given: [], words: [], counted: []}
 	made := make([]ir.Inst, 0)
 	copies := make([]ir.Inst, 0)
 	for b in f.blocks {
 		for i in b.insts {
 			if i.op == ir.IR_CALL {
-				if _made(s, i) >= 0 || (calls && i.x >= 0 && i.d >= 0 && s.bits[i.x] & OB_GIVES != 0) { append(made, i) }
+				if _made(s, i) >= 0 || (calls && i.d >= 0 && _copied(s, b, i) && s.bits[i.x] & OB_GIVES != 0) { append(made, i) }
 			} else if i.op == ir.IR_MOV {
 				append(copies, i)
 			}
@@ -148,6 +160,7 @@ fn _groups(f ir.Func, s Shapes, calls bool) Group {
 	g.often = make([]bool, n)
 	g.retained = make([]bool, n)
 	g.late = make([]bool, n)
+	g.given = make([]bool, n)
 	g.words = make([]int, n)
 	g.counted = make([]int, n)
 	for v, k in def_counts(f) {
@@ -156,7 +169,7 @@ fn _groups(f ir.Func, s Shapes, calls bool) Group {
 	for p in f.params { _refuse(g, ir.reg(p)) }
 	_uses(f, s, calls, g)
 	for v in 0..n {
-		if g.on[v] && !g.bad[_top(g, v)] { g.empty = false }
+		if g.on[v] && (calls || !g.given[_top(g, v)]) && !g.bad[_top(g, v)] { g.empty = false }
 	}
 	return g
 }
@@ -178,8 +191,10 @@ fn _uses(f ir.Func, s Shapes, calls bool, g Group) {
 					c := _counted(s, m & 4294967295, tag)
 					if c < 0 { g.bad[t] = true } else { g.counted[t] = g.counted[t] | c }
 					young[d] = b + 1
-				} else if calls && op == ir.IR_CALL && i.x >= 0 && s.bits[i.x] & OB_GIVES != 0 {
+				} else if calls && op == ir.IR_CALL && _copied(s, blk, i) && s.bits[i.x] & OB_GIVES != 0 {
 					g.makes[t] += 1
+					if s.bits[i.x] & OB_MANY != 0 { g.makes[t] += 1 }
+					if s.bits[i.x] & OB_COUNTED != 0 { g.counted[t] = g.counted[t] | 1 }
 				} else if op == ir.IR_MOV && (i.a == 0 || (ir.is_reg(i.a) && g.on[ir.num(i.a)])) { } else {
 					g.bad[t] = true
 				}
@@ -211,12 +226,12 @@ fn _uses(f ir.Func, s Shapes, calls bool, g Group) {
 				if cc != ir.CC_EQ && cc != ir.CC_NE { _refuse(g, i.a) }
 				continue
 			}
-			_refuse(g, i.a)
+			if op == ir.IR_RET && ir.is_reg(i.a) && g.on[ir.num(i.a)] { g.given[_top(g, ir.num(i.a))] = true } else { _refuse(g, i.a) }
 			_refuse(g, i.b)
 			_refuse(g, i.c)
 			if args := i.args {
 				harmless := 0
-				if calls && op == ir.IR_CALL && i.x >= 0 { harmless = s.bits[i.x] / OB_TAKES }
+				if calls && op == ir.IR_CALL && _copied(s, blk, i) { harmless = s.bits[i.x] / OB_TAKES }
 				for j, a in args {
 					if j > 60 || (harmless >> j) & 1 == 0 { _refuse(g, a) }
 				}
@@ -244,6 +259,11 @@ fn _tag(b ir.Block, k int) int {
 // Otherwise each name has registers of its own, which a copy fills: then no field may be written once
 // there can be a second name, and none may be counted.
 fn _fits(g Group, t int) bool {
+	return !g.given[t] && _fits_but(g, t)
+}
+
+// The same, but it may be returned.
+fn _fits_but(g Group, t int) bool {
 	if g.bad[t] || g.words[t] > _WORDS { return false }
 	one := g.makes[t] == 1 && !g.often[t]
 	if g.counted[t] != 0 { return one && !g.retained[t] }
@@ -398,6 +418,7 @@ fn _filled(x _Taking, insts []ir.Inst, k int, w int) bool {
 fn _object_bits(f ir.Func, n int, s Shapes, cost int) {
 	if len(s.news) == 0 || !s.copies || cost > WANTS_LIMIT { return }
 	bits := OB_WANTS
+	if cost > WANTS_ONCE { bits = bits | OB_LONG }
 	g := _groups(f, s, true)
 	gives := len(g.on) > 0
 	returns := false
@@ -407,7 +428,14 @@ fn _object_bits(f ir.Func, n int, s Shapes, cost int) {
 			if i.op == ir.IR_RET {
 				if i.x == 1 && i.a != 0 {
 					returns = true
-					if gives && !_is_on(g, i.a) { gives = false }
+					if gives && _is_on(g, i.a) {
+						t := _top(g, ir.num(i.a))
+						if g.makes[t] > 1 || g.often[t] { bits = bits | OB_MANY }
+						if g.counted[t] != 0 { bits = bits | OB_COUNTED }
+						if !_fits_but(g, t) { gives = false }
+					} else {
+						gives = false
+					}
 				}
 			}
 			if !(i.op == ir.IR_LOAD && _word(i) >= 0) && ir.is_reg(i.a) { looks[ir.num(i.a)] = false }
@@ -431,9 +459,8 @@ fn _object_bits(f ir.Func, n int, s Shapes, cost int) {
 // Whether some call gives a new object or only looks at one: most functions end here.
 fn _may_want(f ir.Func, s Shapes) bool {
 	for b in f.blocks {
-		if b.cold { continue }
 		for i in b.insts {
-			if i.op == ir.IR_CALL && i.x >= 0 && s.bits[i.x] > OB_WANTS { return true }
+			if i.op == ir.IR_CALL && _copied(s, b, i) && s.bits[i.x] / OB_TAKES + (s.bits[i.x] & OB_GIVES) != 0 { return true }
 		}
 	}
 	return false
@@ -448,9 +475,8 @@ fn _wanted_objects(f ir.Func, funcs []?ir.Func, s Shapes) []int {
 	g := _groups(f, s, true)
 	if g.empty { return out }
 	for n, b in f.blocks {
-		if b.cold { continue }
 		for j, i in b.insts {
-			if i.op != ir.IR_CALL || i.x < 0 || s.bits[i.x] & OB_WANTS == 0 { continue }
+			if i.op != ir.IR_CALL || !_copied(s, b, i) { continue }
 			good := s.bits[i.x] & OB_GIVES != 0 && i.d >= 0 && g.on[i.d] && _fits(g, _top(g, i.d))
 			for k, a in (i.args or []) {
 				if k < 32 && s.bits[i.x] & (OB_TAKES << k) != 0 && _is_on(g, a) && _fits(g, _top(g, ir.num(a))) { good = true }
@@ -458,7 +484,6 @@ fn _wanted_objects(f ir.Func, funcs []?ir.Func, s Shapes) []int {
 			if !good { continue }
 			if callee := funcs[i.x] {
 				cost := op_cost(callee)
-				if cost > WANTS_ONCE && b.depth == 0 { continue }
 				room -= cost
 				if room < 0 { return out }
 				append(out, (n << 32) | j)
