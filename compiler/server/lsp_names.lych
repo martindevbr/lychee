@@ -380,6 +380,7 @@ fn _arm_in_stmt(ids syntax.Ids, s syntax.Stmt, pos int) bool {
 		StWhile(_, _, b) { return _arm_in(ids, b, pos) }
 		StForRange(_, _, _, b) { return _arm_in(ids, b, pos) }
 		StForEach(_, _, _, b) { return _arm_in(ids, b, pos) }
+		StParallel(x) { return _arm_in_stmt(ids, x, pos) }
 		StMatch(_, arms, _) {
 			for x in arms {
 				if !x.is_else && tree.pos(ids.lines[x.id], ids.cols[x.id]) == pos { return true }

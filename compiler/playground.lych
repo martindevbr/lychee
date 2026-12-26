@@ -38,7 +38,7 @@ fn pg_refused(prog check.Program, src str) []syntax.Diag {
 fn pg_beyond(cx lower.Cx, t load.Target) []syntax.Diag {
 	diags := lower.missing(cx, t)
 	for i, f in cx.prog.funcs {
-		if !cx.live[i] || !f.is_ext || cx.prog.trusted[f.file] || ends_with(lower(f.dll), ".dll") { continue }
+		if !cx.live[i] || !f.is_ext || cx.prog.trusted[f.file] || ends_with(lower(f.dll), ".dll") || contains(f.dll, ".so") { continue }
 		append(diags, syntax.Diag{file: "main.lych", line: tree.pos_line(f.pos), col: tree.pos_col(f.pos), code: "E051", msg: "extern function '${check.plain(f.name)}' of ${f.dll} is not available in the playground", fix: "build the program with `lychee build --target wasm` and give the function in LYCHEE.imports"})
 	}
 	return diags

@@ -1,0 +1,62 @@
+// Libraries made of Lychee, for Windows: threads of the host, faults, memory for results.
+//
+// The word of the thread that holds the address of the globals, gs:[0x28], may be in use by the host, which can be a
+// program in Lychee: each way in sets it and puts back what was there, and so does a call out (compiler/x64/clib.lych).
+
+extern "kernel32.dll" "GetProcessHeap" fn __lib_heap() int
+extern "kernel32.dll" "HeapAlloc" fn __heap_alloc(h int, flags int, n int) int
+extern "kernel32.dll" "HeapFree" fn __heap_free(h int, flags int, p int) i32
+extern "kernel32.dll" "FlsAlloc" fn __fls_new(ended int) i32
+extern "kernel32.dll" "FlsGetValue" fn __lib_mine(key int) int
+extern "kernel32.dll" "FlsSetValue" fn __lib_keep(key int, v int) i32
+extern "kernel32.dll" "SwitchToThread" fn __lib_pause() i32
+extern "kernel32.dll" "GetModuleHandleExW" fn __lib_pin(flags int, at int, out int) i32
+extern "kernel32.dll" "AddVectoredExceptionHandler" fn __lib_watch(first int, handler int) int
+extern "ntdll.dll" "RtlDllShutdownInProgress" fn __lib_over() i32
+
+// Placeholders for machine code of the compiler: gs:[0x28], and what the system calls at the end of a thread.
+fn __lib_gs() int { return 0 }
+fn __lib_ended() { }
+
+fn __c_alloc(n int) int { return __heap_alloc(__lib_heap(), 0, n) }
+
+fn __c_release(p int) { __heap_free(__lib_heap(), 0, p) }
+
+fn __lib_base(p int) { __st(p, __lib_gs()) }
+
+fn __lib_set(b int) { __setgb(b) }
+
+// Once in a process, without globals.
+fn __lib_first(s int) {
+	// It stays until the process ends: its code is called at the end of threads.
+	__lib_pin(5, __code_start(), s + 128)
+	__st(s + 8, __fls_new(__ld(__addr(__lib_ended))))
+	__lib_watch(1, __ld(__addr(__lib_seh)))
+}
+
+// Asked about every exception in the process, on any thread: only those of this library are its business.
+fn __lib_seh(p int) int {
+	code := __ld(__ld(p)) & 4294967295
+	if code != 3221225725 && code != 3221225477 { return 0 }
+	// The last of the 15 words about the exception, of which these two use two.
+	if !__lib_own(__ld(__ld(p + 8) + 248), __ld(p) + 144) { return 0 }
+	return __os_fault(p)
+}
+
+fn __lib_guard() { __os_guard(false) }
+
+fn __lib_unguard() { }
+
+fn __lib_ready() { }
+
+// While the process ends, the other threads are gone and may have held any lock.
+fn __lib_ending() bool { return __lib_over() & 255 != 0 }
+
+// Copies a text of C, which ends with a zero.
+fn __cstr(p int) str {
+	n := 0
+	while __ldb(p + n) != 0 { n += 1 }
+	r := make([]byte, n)
+	__copy(__buf(__addr(r)), p, n)
+	return __as_str(r)
+}

@@ -1,0 +1,42 @@
+// What the back ends share for programs that call C libraries: the table that the start reads, and the list of the ways in.
+
+// The number, in Gen.fn_off, of the way into function f for the system; made on first use.
+fn way_in(g Gen, f int, floats int) int {
+	for k, to in g.ways_to {
+		if to == f && g.ways_f32[k] == floats { return g.ways_at + k }
+	}
+	append(g.ways_to, f)
+	append(g.ways_f32, floats)
+	append(g.fn_off, 0)
+	return g.ways_at + len(g.ways_to) - 1
+}
+
+// The table that __clib_start reads: how many functions, then for each the place of the name of its
+// library, of its own name, both from the start of the table, and its slot.
+fn c_table(g Gen) int {
+	out := g.out
+	align_bytes(out.consts)
+	at := len(out.consts)
+	rows := []
+	for k, own in out.trusted {
+		if !own { append(rows, k) }
+	}
+	texts := []
+	place := make(map[str]int)
+	base := 8 + 24 * len(rows)
+	le(out.consts, len(rows), 8)
+	for k in rows {
+		for s in [out.dlls[k], out.syms[k]] {
+			if !has(place, s) {
+				place[s] = base + len(texts)
+				push(texts, s)
+				append(texts, 0)
+			}
+			le(out.consts, place[s], 8)
+		}
+		le(out.consts, k, 8)
+	}
+	push(out.consts, str(texts))
+	align_bytes(out.consts)
+	return at
+}

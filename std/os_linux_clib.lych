@@ -1,0 +1,312 @@
+// Programs for Linux that call C libraries: the loader is found, the libraries are opened, threads are made as C makes them.
+//
+// This file is only in such programs (compiler/load/target.lych, CLIB). docs/BACKEND.md, "C libraries on Linux", has
+// the reasons. The globals of a thread are in its thread-local block then, so the FS base is the
+// C library's, and with it errno and all that a library keeps for a thread.
+
+extern "libc.so.6" "__libc_start_main" fn __c_begin(main int, argc int, argv int, init int, fini int, end int, stack int) int
+extern "libc.so.6" "exit" fn __c_exit(code int)
+extern "libc.so.6" "setenv" fn __c_setenv(name int, value int, over int) i32
+extern "libdl.so.2" "dlopen" fn __c_dlopen(name int, how int) int
+extern "libdl.so.2" "dlsym" fn __c_dlsym(lib int, name int) int
+extern "libdl.so.2" "dlerror" fn __c_dlerror() int
+extern "libpthread.so.0" "pthread_create" fn __c_thread_new(out int, attr int, start fn(int) int, arg int) i32
+extern "libpthread.so.0" "pthread_attr_init" fn __c_attr(attr int) i32
+extern "libpthread.so.0" "pthread_attr_setstacksize" fn __c_attr_stack(attr int, size int) i32
+extern "libpthread.so.0" "pthread_attr_setdetachstate" fn __c_attr_detached(attr int, on int) i32
+extern "libpthread.so.0" "pthread_attr_destroy" fn __c_attr_end(attr int) i32
+
+// 1 in every thread of the program, 0 in one that a library made: set by __setgb.
+global __c_here int
+
+// Placeholders for machine code of the compiler (compiler/x64/clib.lych): the table of the functions that the
+// program names, the words for their addresses, and what a thread of C begins with.
+fn __clib_table() int { return 0 }
+fn __clib_slots() int { return 0 }
+fn __c_thread(p int) int { return 0 }
+
+// ---- the loader ----
+// These run before anything is set up: no globals, no heap.
+
+fn __clib_text(p int) int {
+	n := 0
+	while __ldb(p + n) != 0 { n += 1 }
+	return n
+}
+
+fn __clib_open(path str) int {
+	return __syscall(2, __buf(__addr(path)), 524288, 0, 0, 0, 0)
+}
+
+fn __clib_half(p int) int { return __ldb(p) | __ldb(p + 1) << 8 }
+
+// Called at the start with the stack as the kernel left it, and where the program goes on once
+// the loader is done. Maps the loader of the C library, as the kernel does for a program that names
+// one, puts into the list behind the environment what the kernel would have, and returns where it starts.
+// So one file runs with glibc and with musl.
+fn __clib_load(sp int, start int) int {
+	name := "/lib64/ld-linux-x86-64.so.2"
+	fd := __clib_open(name)
+	if fd < 0 {
+		name = "/lib/ld-musl-x86_64.so.1"
+		fd = __clib_open(name)
+	}
+	if fd < 0 { __clib_stop("error: this program calls C libraries, and this system has no loader for them (/lib64/ld-linux-x86-64.so.2 or /lib/ld-musl-x86_64.so.1)\n") }
+	head := __syscall(9, 0, 4096, 3, 34, -1, 0)
+	got := __syscall(0, fd, head, 4096, 0, 0, 0)
+	table := head + __ld(head + 32)
+	count := __clib_half(head + 56)
+	if head < 0 || got < 64 || __ld(head) & 0xFFFFFFFFFF != 0x2464C457F || __ld(head + 32) + count * 56 > got { __clib_stop("error: the loader of the C library of this system is not one for this program\n") }
+	size := 0
+	for i in 0..count {
+		p := table + i * 56
+		if __ld(p) & 0xFFFFFFFF == 1 { size = max(size, __ld(p + 16) + __ld(p + 40)) }
+	}
+	page := __clib_page(sp)
+	size = (size + page - 1) & -page
+	base := __syscall(9, 0, size, 0, 34, -1, 0)
+	if base < 0 { __clib_stop("error: no memory for the loader of the C library\n") }
+	for i in 0..count {
+		p := table + i * 56
+		if __ld(p) & 0xFFFFFFFF != 1 { continue }
+		flags := __ld(p) >> 32
+		may := (flags & 4) >> 2 | (flags & 2) | (flags & 1) << 2
+		at := __ld(p + 16)
+		low := at & (page - 1)
+		from := base + at - low
+		filled := low + __ld(p + 32)
+		full := low + __ld(p + 40)
+		// MAP_PRIVATE | MAP_FIXED
+		if __syscall(9, from, filled, may, 18, fd, __ld(p + 8) - low) < 0 { __clib_stop("error: the loader of the C library cannot be mapped\n") }
+		if full > filled {
+			end := (filled + page - 1) & -page
+			// To the end of the page, as the kernel does: glibc 2.36 takes memory from there and expects zeros.
+			if end > filled && flags & 2 != 0 { __fill(from + filled, end - filled, 0) }
+			if full > end { __syscall(9, from + end, full - end, may, 50, -1, 0) }
+		}
+	}
+	entry := base + __ld(head + 24)
+	__syscall(3, fd, 0, 0, 0, 0, 0)
+	p := __clib_told(sp)
+	while __ld(p) != 0 {
+		kind := __ld(p)
+		// AT_PHDR, AT_PHNUM, AT_BASE and AT_ENTRY. The first says where this program's own headers are, behind
+		// the 64 bytes that the file begins with.
+		if kind == 3 {
+			__clib_headers(head, __ld(p + 8), __buf(__addr(name)))
+			__st(p + 8, head)
+		}
+		if kind == 5 { __st(p + 8, __ld(p + 8) + 1) }
+		if kind == 7 { __st(p + 8, base) }
+		if kind == 9 { __st(p + 8, start) }
+		p += 16
+	}
+	return entry
+}
+
+// Where the list of what the kernel tells begins: behind the arguments and the environment.
+fn __clib_told(sp int) int {
+	p := sp + 16 + __ld(sp) * 8
+	while __ld(p) != 0 { p += 8 }
+	return p + 8
+}
+
+// AT_PAGESZ
+fn __clib_page(sp int) int {
+	p := __clib_told(sp)
+	while __ld(p) != 0 {
+		if __ld(p) == 6 { return __ld(p + 8) }
+		p += 16
+	}
+	return 4096
+}
+
+// The loader of glibc wants to read its own name in the headers of the program (PT_INTERP), and in the file it would
+// tie the program to one system. So the loader gets a copy with one line more, in a page that stays: `from` has the
+// headers, the first of which, PT_PHDR, says how far they are from the start of the program.
+fn __clib_headers(to int, from int, name int) {
+	count := __clib_half(from - 64 + 56)
+	image := from - __ld(from + 16)
+	__copy(to, from, 56)
+	__st(to + 16, to - image)
+	__st(to + 24, to - image)
+	__copy(to + 112, from + 56, (count - 1) * 56)
+	p := to + 56
+	__st(p, 3 | 4 << 32)
+	__st(p + 8, 0)
+	__st(p + 16, name - image)
+	__st(p + 24, name - image)
+	__st(p + 32, __clib_text(name) + 1)
+	__st(p + 40, __clib_text(name) + 1)
+	__st(p + 48, 1)
+}
+
+fn __clib_stop(why str) {
+	__syscall(1, 2, __buf(__addr(why)), len(why), 0, 0, 0)
+	__syscall(231, 127, 0, 0, 0, 0, 0)
+}
+
+// ---- libraries ----
+
+// Opens the libraries that the program names and finds its functions, before main: a program with something
+// missing says so and does nothing.
+fn __clib_start() {
+	t := __clib_table()
+	last := 0
+	lib := 0
+	for i in 0..__ld(t) {
+		row := t + 8 + i * 24
+		if __ld(row) != last {
+			last = __ld(row)
+			lib = __clib_library(__cstr(t + last))
+		}
+		f := __c_dlsym(lib, t + __ld(row + 8))
+		if f == 0 { __clib_stop("error: ${__cstr(t + last)} has no function ${__cstr(t + __ld(row + 8))}, which this program calls\n") }
+		__st(__clib_slots() + 8 * __ld(row + 16), f)
+	}
+}
+
+// A library that lies beside the program goes first, as on Windows; then the system looks where it does.
+fn __clib_library(name str) int {
+	// RTLD_NOW | RTLD_GLOBAL
+	if find(name, "/") < 0 {
+		exe := __os_exe()
+		beside := "${exe[..find_last(exe, "/") + 1]}${name}"
+		// access
+		if __syscall(21, __buf(__addr(beside)), 0, 0, 0, 0, 0) == 0 { name = beside }
+	}
+	lib := __c_dlopen(__buf(__addr(name)), 258)
+	if lib == 0 {
+		why := __cstr(__c_dlerror())
+		__clib_stop("error: this program needs the library ${name}, which cannot be loaded: ${why}\n")
+	}
+	return lib
+}
+
+// ---- the end ----
+
+// What C programs do at their end: files of C are written out, libraries say goodbye. Not after a fault, which may
+// have left any of it half done.
+global __c_fault int
+
+fn __clib_exit(code int) {
+	// What functions of the program print that C calls now goes out at once: nobody writes it out later.
+	__tty = 2
+	if __c_fault == 0 { __c_exit(code) }
+	__syscall(231, code, 0, 0, 0, 0, 0)
+}
+
+fn __clib_setenv(name str, value str) {
+	__c_setenv(__buf(__addr(name)), __buf(__addr(value)), 1)
+}
+
+// ---- threads ----
+// Threads of the C library, so that it knows them. The record has the same words as otherwise: the one at +80 is 0
+// once the thread has nothing of the program's any more, and whoever waits is woken by hand. At +88 stands
+// what __c_thread calls.
+
+fn __clib_thread(t int) bool {
+	at := __scratch()
+	__c_attr(at)
+	__c_attr_stack(at, 8388608)
+	__c_attr_detached(at, 1)
+	__st(t + 80, 1)
+	__st(t + 88, __ld(__addr(__thread_entry)))
+	__st(t + 96, t)
+	made := __c_thread_new(at + 128, at, __c_thread, t + 88) == 0
+	__c_attr_end(at)
+	return made
+}
+
+fn __clib_thread_end(t int) {
+	__set_shared(t + 80, 0)
+	// FUTEX_WAKE
+	__syscall(202, t + 80, 1, 2147483647, 0, 0, 0)
+}
+
+// ---- faults ----
+
+// A fault in the code of a C library ends the program with what was read or written, where, and the
+// calls that led there. For one in the program's own code it returns. A stack that is full in there ends the program
+// too, though one in the program's own code can be caught: the library may hold a lock, or be half done.
+fn __clib_fault(uc int) {
+	sp := __ld(uc + 160)
+	pc := __ld(uc + 168)
+	to := __ld(uc + 216)
+	if __grec == 0 { __c_fault = 1 }
+	if __in_code(pc) || __clib_near(pc) { return }
+	__c_fault = 1
+	// Nothing catches this, not even a second fault while it is reported.
+	__grec = 0
+	// The stack is full where the fault is near its end, or its end is no memory at all: a function with much room of
+	// its own may touch any of it first.
+	if (to - sp > -65536 && to - sp < 65536) || find(__clib_map(sp), " rw") < 0 {
+		// No calls: behind thousands of frames of the library, what looks like one is often left from before.
+		__eprint("trap: stack overflow, ${__clib_where(pc)}called by this program\n")
+		__os_exit(2)
+	}
+	what := "reading"
+	if __ld(uc + 192) & 2 != 0 { what = "writing" }
+	if to == pc { what = "running" }
+	text := __fault_text("access to memory that does not exist, ${what} at 0x${__clib_hex(to)}, ${__clib_where(pc)}called", sp, pc)
+	__eprint(text)
+	__os_exit(2)
+}
+
+// Whether pc is in what the compiler put before the first function: the start, and the way out of the program,
+// where the library has not begun yet.
+fn __clib_near(pc int) bool {
+	off := pc - __code_start()
+	return off >= 0 && off < __tr_word(__trace_table() + 16)
+}
+
+fn __clib_hex(v int) str {
+	out := []
+	at := 60
+	while at > 0 && (v >> at) & 15 == 0 { at -= 4 }
+	while at >= 0 {
+		append(out, "0123456789abcdef"[(v >> at) & 15])
+		at -= 4
+	}
+	return str(out)
+}
+
+// "in libc.so.6 at 0x..., ": the file that the address belongs to, from /proc/self/maps.
+fn __clib_where(pc int) str {
+	line := __clib_map(pc)
+	if line == "" { return "" }
+	return "in ${line[find_last(line, "/") + 1..]} at 0x${__clib_hex(pc)}, "
+}
+
+// The line of /proc/self/maps about an address, or "".
+fn __clib_map(pc int) str {
+	fd := __clib_open("/proc/self/maps")
+	if fd < 0 { return "" }
+	text := make([]byte, 0)
+	while __read_into(fd, text, 65536) > 0 { }
+	__os_close(fd)
+	for line in split(str(text), "\n") {
+		dash := find(line, "-")
+		end := find(line, " ")
+		if dash < 0 || end < dash { continue }
+		if __clib_number(line[..dash]) <= pc && pc < __clib_number(line[dash + 1..end]) { return line }
+	}
+	return ""
+}
+
+fn __clib_number(s str) int {
+	v := 0
+	for c in s {
+		d := int(c) - 48
+		if d > 9 { d = int(c) - 87 }
+		v = v << 4 | d
+	}
+	return v
+}
+
+// C has called a function of the program on a thread that a library made, where it has no heap.
+fn __os_stray() {
+	s := "trap: a C library called a function of this program on a thread of its own, where it cannot run\n"
+	__syscall(1, 2, __buf(__addr(s)), len(s), 0, 0, 0)
+	__syscall(231, 2, 0, 0, 0, 0, 0)
+}

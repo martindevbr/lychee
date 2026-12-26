@@ -145,7 +145,7 @@ fn call(l Lower, idx int, args []tree.TE, value int, callee ?tree.TE) int {
 		match a.k {
 			TeFuncRef(n) {
 				if native {
-					append(vals, fn_addr(l, n, callback))
+					append(vals, fn_addr(l, n, callback, _c_floats(cx.prog, idx, k)))
 					continue
 				}
 			}
@@ -234,6 +234,13 @@ fn intrinsic(l Lower, id int, args []tree.TE, pos int) int {
 		t := args[0].ty
 		if tree.tt_is_list(l.cx.prog.types, t) && l.cx.prog.types.a[t] == tree.TY_INT { return 1 }
 		return 0
+	}
+	// The address of a function's second copy for the helpers of a `parallel for`, 0 where nothing makes one
+	// (back/twins.lych): a constant that names the function.
+	if id == LI_TWIN {
+		d := new_reg(l)
+		emit(l, ir.Inst{op: ir.IR_MOV, d: d, x: l.cx.index[tree.named(args[0])] + 1})
+		return ir.reg(d)
 	}
 	if id == LI_OUTSIDE {
 		if l.cx.outside { return 1 }
@@ -347,4 +354,17 @@ fn intrinsic(l Lower, id int, args []tree.TE, pos int) int {
 		place(l, end)
 	}
 	return r
+}
+
+// Which floats of the function that C gets as argument k of function idx have 32 bits there, for ir.IR_FNADDR.
+fn _c_floats(prog tree.TProg, idx int, k int) int {
+	if !prog.funcs[idx].is_ext { return 0 }
+	t := prog.funcs[idx].ptys[k]
+	if !tree.tt_is_fn(prog.types, t) { return 0 }
+	bits := 0
+	for j, p in prog.types.params[t] {
+		if p == tree.TY_F32 { bits = bits | 1 << j }
+	}
+	if prog.types.a[t] == tree.TY_F32 { bits = bits | 1 << 62 }
+	return bits
 }

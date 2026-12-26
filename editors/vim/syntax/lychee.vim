@@ -15,6 +15,7 @@ syn case match
 " Keywords ------------------------------------------------------------------
 syn keyword lycheeConditional if else match
 syn keyword lycheeRepeat      while for in
+syn match   lycheeRepeat      "\<parallel\ze\s\+for\>"
 syn keyword lycheeStatement   return break continue assert
 syn keyword lycheeException   fail catch or
 syn keyword lycheeStructure   struct enum

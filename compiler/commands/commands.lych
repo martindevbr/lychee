@@ -51,22 +51,6 @@ fn report_time(c Clock) {
 	if (env("LYCHEE_TIME") or "") != "" { print_err("${join(c.steps, ", ")}\n") }
 }
 
-// Extern functions that a program for Linux reaches: there are no DLLs to link them from.
-fn linux_diags(cx lower.Cx) []syntax.Diag {
-	diags := []
-	prog := cx.prog
-	for i, f in prog.funcs {
-		if !cx.live[i] || !f.is_ext { continue }
-		for g in prog.funcs {
-			if g.is_ext && g.dll == f.dll && g.sym == f.sym {
-				append(diags, syntax.Diag{file: prog.files[g.file], line: tree.pos_line(g.pos), col: tree.pos_col(g.pos), code: "E051", msg: "extern function '${check.plain(g.name)}' of ${g.dll} cannot be used on Linux", fix: "use the standard library instead, or build with `--target windows`"})
-				break
-			}
-		}
-	}
-	return diags
-}
-
 // Writes diagnostics to standard error, one per line, or one JSON object per line.
 fn lyc_report(diags []syntax.Diag, json bool) {
 	if json {
@@ -93,11 +77,16 @@ struct LycJob {
 	last ?Held
 	// the machine code knows its lines, for `profile`
 	lines bool
+	// the file name of the library that `build --lib` makes
+	library str
+	// takes what that library gives, for the files beside it
+	gave ?Heard
 	// takes the errors and the files of the program, in place of the terminal
 	heard ?Heard
 }
 
 struct Heard {
+	gives []load.Exported
 	diags []syntax.Diag
 	files []str
 }
@@ -138,7 +127,7 @@ fn front(path str, job LycJob, clock Clock) ?lower.Cx {
 		if h := job.heard { append(h.files, keys(r.prog.embeds)...) }
 		step(clock, "check")
 		diags = out.diags
-		if mode & load.PACKAGE == 0 && load.needs_package(path, r.prog, diags) { return front(path, LycJob{mode: mode + load.PACKAGE, json: job.json, many: job.many, tests: job.tests, kept: job.kept, last: job.last, heard: job.heard}, clock) }
+		if mode & load.PACKAGE == 0 && load.needs_package(path, r.prog, diags) { return front(path, LycJob{mode: mode + load.PACKAGE, json: job.json, many: job.many, tests: job.tests, kept: job.kept, last: job.last, heard: job.heard, library: job.library, gave: job.gave}, clock) }
 		if len(diags) == 0 {
 			if o := job.tests {
 				if o.coverage { cover(r.prog, out.prog) }
@@ -151,7 +140,7 @@ fn front(path str, job LycJob, clock Clock) ?lower.Cx {
 			// A check has nothing left to find, unless something may be missing on the target.
 			if r.prog.errors_only || mode == load.CHECK || mode == load.CHECK + load.PACKAGE { return lower.Cx{prog: out.prog, index: {}, tids: {}, statics: lower.statics()} }
 			cx := lower.new(out.prog)
-			if mode & load.LINUX != 0 { diags = linux_diags(cx) }
+			if mode & (load.WASM + load.CHIP) == 0 { diags = extern_diags(cx, mode) }
 			if mode & (load.WASM + load.CHIP) != 0 { diags = lower.missing(cx, load.of(mode)) }
 			if mode & load.CHIP != 0 && job.tests == none {
 				found := hardware.look_at(cx, mode)
@@ -162,6 +151,13 @@ fn front(path str, job LycJob, clock Clock) ?lower.Cx {
 				}
 			}
 			if h := job.last { append(h.checked, cx) }
+			// Only now is it known that the program needs the C library.
+			if len(diags) == 0 && mode & load.LINUX != 0 && mode & load.CLIB == 0 && cx.outside { return front(path, LycJob{mode: mode + load.CLIB, json: job.json, many: job.many, tests: job.tests, last: job.last, lines: job.lines}, clock) }
+			cx.clib = mode & load.CLIB != 0
+			if mode & load.LIB != 0 {
+				cx.library = library_of(r.prog, path, job.library)
+				if h := job.gave { append(h.gives, load.exported(r.prog, [])...) }
+			}
 			if len(diags) == 0 { return cx }
 		}
 	}
@@ -199,7 +195,7 @@ fn compile(path str, job LycJob) ?[]byte {
 		}
 		step(clock, "alloc and emit")
 		var bytes []byte = []
-		if linux { bytes = native.el_build(g.out) } else { bytes = native.pe_build(g.out) }
+		if cx.clib { bytes = native.dyn_build(g.out) } else if linux { bytes = native.el_build(g.out) } else { bytes = native.pe_build(g.out) }
 		step(clock, "file")
 		report_time(clock)
 		return bytes
@@ -300,6 +296,7 @@ fn form(what str, path str, mode int) bool {
 			if what == "map" {
 				build := native.pe_build
 				if mode & load.LINUX != 0 { build = native.el_build }
+				if cx.clib { build = native.dyn_build }
 				print(text(x64.generate(p, false), build))
 				return true
 			}
@@ -409,6 +406,13 @@ fn out_name(path str, o Args) str {
 
 fn build(o Args) int {
 	mode := load.BUILD
+	library := o.rest[0] == "--lib"
+	if library {
+		if len(o.rest) < 2 || !can_library(o) { return 1 }
+		remove(o.rest, 0)
+		mode += load.LIB
+		if o.linux { mode += load.CLIB }
+	}
 	if o.rest[0] == "--record" {
 		if len(o.rest) < 2 || !rc_recordable(o) { return 1 }
 		remove(o.rest, 0)
@@ -416,6 +420,7 @@ fn build(o Args) int {
 	}
 	path := o.rest[0]
 	out := out_name(path, o)
+	if library { out = library_name(path, o) }
 	if len(o.rest) == 3 && o.rest[1] == "-o" {
 		out = o.rest[2]
 	} else if len(o.rest) > 1 {
@@ -425,6 +430,7 @@ fn build(o Args) int {
 	if o.chip { return chip(path, lyc_job(o, load.BUILD), out, []) }
 	job := lyc_job(o, mode)
 	job.last = Held{}
+	if library { return build_library(path, job, out) }
 	if bytes := compile(path, job) {
 		if o.wasm {
 			write_wasm(bytes, out) catch e {
@@ -471,7 +477,13 @@ fn interpret(path str, job LycJob, args []str) int {
 		rel := shell_quote(path)
 		again = "env \"LYCHEE_SELF=$0\" ${shell_quote(exe_path())} ${what} \"\$(if [ -e ${rel} ]; then echo ${rel}; else echo ${shell_quote(full_path(path) or path)}; fi)\"${first}"
 	}
-	if cx := front(path, job, lyc_clock()) { return interp.vm_run(cx, lower.program(cx), args, again) }
+	if cx := front(path, job, lyc_clock()) {
+		if cx.clib {
+			error("the interpreter cannot call C libraries")
+			return 1
+		}
+		return interp.vm_run(cx, lower.program(cx), args, again)
+	}
 	return 1
 }
 

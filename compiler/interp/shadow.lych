@@ -23,6 +23,8 @@ const VS_CLASS = 5
 // the low byte of the type id, which may also be written alone (`__settid`)
 const VS_TYPE = 6
 // set on a byte that holds a secret, next to its state (secret)
+// The bytes behind a long text that only the word of __tail may take in (check.lych).
+const VS_SPARE = 7
 const VS_SECRET = 128
 
 // Ways to use bytes.
@@ -143,6 +145,8 @@ fn allows(s Shadow, i int, n int, how int) bool {
 		n -= 8
 	}
 	for k in i..i + n {
+		// A header is read as it stands, not by a word that begins before it.
+		if n == 8 && i & 7 != 0 && int(s.map[k]) & 127 == VS_HEAD { return false }
 		if !_allowed(s.map[k], how) { return false }
 	}
 	return true

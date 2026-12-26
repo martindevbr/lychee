@@ -479,3 +479,37 @@ test "what is not JSON is refused, however it is read" {
 	// Text of a form is no JSON: a number there may begin with a zero.
 	assert form_decode[Loose]("i=007&f=01.5")?.i == 7
 }
+
+// What a text must become, one byte after the other.
+fn quoted_slowly(s str) str {
+	out := "\""
+	for c in s {
+		if c == '"' { out += "\\\"" } else if c == '\\' { out += "\\\\" } else if c == 10 { out += "\\n" } else if c == 13 { out += "\\r" } else if c == 9 { out += "\\t" } else if c < 32 { out += "\\u00${int(c) / 16}${"0123456789abcdef"[int(c) % 16..int(c) % 16 + 1]}" } else { out += str([c]) }
+	}
+	return out + "\""
+}
+
+test "every byte at every place of a text is written right" {
+	for n in 0..20 {
+		for at in 0..n {
+			for c in 0..128 {
+				b := bytes(repeat("a", n))
+				b[at] = byte(c)
+				s := str(b)
+				assert json_encode(s) == quoted_slowly(s)
+			}
+		}
+	}
+	// Escapes side by side, more of them than the room that was made at first.
+	x := 7
+	for round in 0..400 {
+		b := []
+		for i in 0..round % 90 {
+			x = (x * 1103515245 + 12345) & 0x7FFFFFFF
+			odd := [byte(0), 1, 9, 10, 13, 31, 32, 34, 92, 127, 195, 188, 65, 66]
+			append(b, odd[(x >> 16) % len(odd)])
+		}
+		s := str(b)
+		assert json_encode([s, s]) == "[${quoted_slowly(s)},${quoted_slowly(s)}]"
+	}
+}

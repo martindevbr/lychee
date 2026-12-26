@@ -21,7 +21,7 @@ global __hmul int
 // 64 random bits from the system or the processor, each time others: the secret of the maps and the start
 // of random() tell nothing about each other. The time and the addresses are for systems that give none.
 fn __hash_seed() int {
-	x := __os_noise() ^ (__wmul(__os_ticks() ^ __hp ^ (__sp() << 20), 6364136223846793005) + unix_time())
+	x := __os_noise() ^ __wmul(__os_moment() ^ __hp ^ (__sp() << 20), 6364136223846793005)
 	x = x ^ ((x >> 31) & 8589934591)
 	x = __wmul(x, -7046029254386353131)
 	return x | 1
@@ -459,8 +459,35 @@ fn __map_del(m int, k int) {
 	if __ld(m + 56) != 0 { __dec(val) }
 }
 
-fn __map_keys(m int) int {
-	__map_compact(m)
+// A map without holes and with the entries of m: m itself, or a new one in a turn of a `parallel for`, where others
+// may read m at the same time. __map_whole_end gives it back.
+fn __map_whole(m int) int {
+	if __par_in == 0 {
+		__map_compact(m)
+		return m
+	}
+	used := __ld(m + 64)
+	if used == __ld(m) { return m }
+	there := __raw(used * 8)
+	tab := __ld(m + 24)
+	for i in 0..__ld(m + 40) {
+		e := __ld(tab + i * 8)
+		if e != 0 { __st(there + (e & 4294967295) * 8 - 8, 1) }
+	}
+	out := __map_new(__ld(m + 48), __ld(m + 56))
+	for e in 0..used {
+		if __ld(there + e * 8) != 0 { __map_set(out, __ld(__ld(m + 8) + e * 8), __ld(__ld(m + 16) + e * 8)) }
+	}
+	__rawfree(there)
+	return out
+}
+
+fn __map_whole_end(m int, whole int) {
+	if whole != m { __dec(whole) }
+}
+
+fn __map_keys(of int) int {
+	m := __map_whole(of)
 	n := __ld(m)
 	p := __mk(n, 8, "", 0)
 	__copy(p + 24, __ld(m + 8), n * 8)
@@ -468,6 +495,7 @@ fn __map_keys(m int) int {
 		for k in 0..n { __inc(__ld(p + 24 + k * 8)) }
 		__settid(p, 1)
 	}
+	__map_whole_end(of, m)
 	return p
 }
 

@@ -1,0 +1,157 @@
+// Texts and lists of bytes next to each other: a slice of a []byte is a list that can grow, whatever its length, and
+// never shares with a text, while texts share with each other.
+//   lychee test tests/text_bytes.lych
+
+test "a slice of a list of bytes grows like any list" {
+	for n in 0..20 {
+		for cut in 0..n + 1 {
+			xs := []
+			for i in 0..n { append(xs, byte(97 + i)) }
+			for part in [xs[..cut], xs[cut..], xs[0..cut][0..]] {
+				was := str(part)
+				for i in 0..40 { append(part, byte(48 + i % 10)) }
+				assert str(part) == was + "0123456789012345678901234567890123456789"
+				remove(part, 0)
+				assert len(part) == len(was) + 39
+			}
+			assert len(xs) == n
+		}
+	}
+}
+
+struct Kept {
+	a int
+	b int
+	c int
+}
+
+test "a buffer that is emptied by a slice and filled again" {
+	out := bytes("abc")
+	kept := []
+	for i in 0..2000 {
+		out = out[len(out)..]
+		push(out, "line ${i}")
+		append(kept, Kept{a: i, b: i, c: i})
+		append(kept, Kept{a: i, b: i, c: i})
+	}
+	for i, p in kept { assert p.a == i / 2 && p.b == i / 2 && p.c == i / 2 }
+	assert str(out) == "line 1999"
+}
+
+fn in_map(v str, c str) bool {
+	m := make(map[str]int)
+	for i in 0..20 { m["${i}${c}"] = i }
+	m[v] = 5
+	return (m[c] or 0) == 5
+}
+
+// The end of a long text starts anywhere, also where a chip cannot read a word.
+test "ends of a long text at every place" {
+	parts := []
+	for i in 0..60 { append(parts, "line ${i}\n") }
+	text := join(parts, "")
+	for skip in 0..7 {
+		v := text[skip..]
+		c := str(bytes(v))
+		m := {c: skip}
+		assert v == c && (m[v] or -1) == skip && !(v < c) && in_map(v, c)
+		assert find(v, "e 41") == find(text, "e 41") - skip
+		assert len(split(v, "\n")) == 61 && len(v + "x") == len(c) + 1
+		n := 0
+		for l in lines(v) { n += len(l) }
+		assert n == len(text) - 60 - skip
+	}
+	rest := text
+	k := 0
+	while rest != "" {
+		rest = rest[find(rest, "\n") + 1..]
+		k += 1
+	}
+	assert k == 60
+}
+
+// Random steps on a few texts and lists. Beside each list stands what it must hold, one int for each byte, and
+// beside each text the same.
+struct Pair {
+	b []byte
+	s str
+	bs []int
+	ss []int
+}
+
+fn same(p Pair) {
+	assert len(p.b) == len(p.bs) && len(p.s) == len(p.ss)
+	for i, c in p.bs { assert int(p.b[i]) == c }
+	for i, c in p.ss { assert int(p.s[i]) == c }
+	assert str(p.b) == str(map(p.bs, c => byte(c)))
+	assert p.s == str(map(p.ss, c => byte(c)))
+}
+
+test "random programs that mix both" {
+	state := [12345]
+	next := (n int) => {
+		state[0] = (state[0] * 1103515245 + 12345) & 0x7FFFFFFF
+		return (state[0] >> 8) % n
+	}
+	ps := []
+	for _ in 0..4 { append(ps, Pair{b: [], s: "", bs: [], ss: []}) }
+	for step in 0..3000 {
+		p := ps[next(4)]
+		q := ps[next(4)]
+		kind := next(12)
+		if kind == 0 {
+			for _ in 0..next(12) {
+				c := 97 + next(26)
+				append(p.b, byte(c))
+				append(p.bs, c)
+			}
+		} else if kind == 1 {
+			push(p.b, q.s)
+			for c in q.ss { append(p.bs, c) }
+		} else if kind == 2 {
+			lo := next(len(q.b) + 1)
+			hi := lo + next(len(q.b) - lo + 1)
+			if next(2) == 0 { hi = min(hi, lo + 7) }
+			b := q.b[lo..hi]
+			bs := q.bs[lo..hi]
+			p.b = b
+			p.bs = bs
+		} else if kind == 3 {
+			lo := next(len(q.s) + 1)
+			if next(2) == 0 { lo = lo / 8 }
+			p.s = q.s[lo..]
+			p.ss = q.ss[lo..]
+		} else if kind == 4 {
+			hi := next(len(q.s) + 1)
+			p.s = q.s[..hi]
+			p.ss = q.ss[..hi]
+		} else if kind == 5 {
+			p.s = str(q.b)
+			p.ss = q.bs[..]
+		} else if kind == 6 {
+			p.b = bytes(q.s)
+			p.bs = q.ss[..]
+		} else if kind == 7 && len(p.s) < 3000 {
+			p.s += q.s
+			for c in q.ss[..] { append(p.ss, c) }
+		} else if kind == 8 && len(p.b) > 0 {
+			at := next(len(p.b))
+			p.b[at] = 'Z'
+			p.bs[at] = 'Z'
+			remove(p.b, 0)
+			remove(p.bs, 0)
+		} else if kind == 9 {
+			p.b = bytes("abcdefg"[..next(8)])[..]
+			p.bs = map(p.b, c => int(c))
+		} else if kind == 10 && len(p.b) > 0 {
+			last := pop(p.b)
+			assert int(last) == pop(p.bs)
+		} else if len(p.b) > 2000 {
+			p.b = p.b[len(p.b) - next(9)..]
+			p.bs = p.bs[len(p.bs) - len(p.b)..]
+		}
+		if step % 10 == 0 {
+			for x in ps { same(x) }
+		}
+	}
+}

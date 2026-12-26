@@ -1,0 +1,302 @@
+// C libraries on ARM64: calls of C functions, the ways in for callbacks, and the start of a program that has the C library.
+//
+// The convention of C (AAPCS64) is almost that of Lychee functions: the same registers are kept, whole numbers come in
+// x0 to x7 and the result in x0. Floats go in d0 to d7 with a count of their own. The register for globals, x28,
+// is one that C keeps but may use meanwhile, so the thread-local block has a word with the same address:
+// a way in finds it there. It is the only thing in that block, the first behind the 16 bytes at tpidr_el0.
+
+import "../back"
+import "../lower"
+import "../native"
+import "../tree"
+
+const _BLOCK = 16
+const _DS = 0x1E624000
+const _SD = 0x1E22C000
+
+fn ac_is_float(t int) bool { return t == tree.TY_FLOAT || t == tree.TY_F32 }
+
+// mrs r, tpidr_el0
+fn ac_thread(a native.Asm, r int) { w(a, 0xD53BD040 | r) }
+
+fn ac_blr(a native.Asm, r int) { w(a, 0xD63F0000 | (r << 5)) }
+
+// s31 = the C float of the float in d31, and back.
+fn ac_narrow(a native.Asm, d int) { w(a, _DS | (d << 5) | d) }
+fn ac_widen(a native.Asm, d int) { w(a, _SD | (d << 5) | d) }
+
+// Register r gets the address of a place in the zeroed memory.
+fn ac_zeros(a native.Asm, r int, at int) {
+	native.data_ref(a, len(a.code), native.ZEROS + at)
+	address(a, r)
+}
+
+fn ac_call(a native.Asm, f int) {
+	append(a.call_at, len(a.code))
+	append(a.call_to, f)
+	w(a, 0x94000000)
+}
+
+fn ac_label_address(a native.Asm, r int, l int) {
+	ref(a, l)
+	w(a, 0x10000000 | r)
+}
+
+// The functions of C that the program keeps, each with a slot for its address and a piece of code that calls it.
+fn am_imports(g native.Gen) {
+	for i, f in g.p.cx.prog.funcs {
+		if !g.p.keep[i] || !f.is_ext { continue }
+		g.slot_of[i] = len(g.out.dlls)
+		append(g.out.dlls, f.dll)
+		append(g.out.syms, f.sym)
+		append(g.out.trusted, g.p.cx.prog.trusted[f.file])
+	}
+}
+
+fn ac_begin(g native.Gen) {
+	while len(g.out.code) % 16 != 0 { word_to(g.out.code, 0xD503201F) }
+}
+
+fn am_calls(g native.Gen) {
+	for i, f in g.p.cx.prog.funcs {
+		if g.slot_of[i] < 0 { continue }
+		ac_begin(g)
+		g.fn_off[i] = len(g.out.code)
+		a := ac_c_call(g, f, g.slot_of[i])
+		ok := resolve(a)
+		assert ok
+		native.xm_append(g, a)
+	}
+}
+
+fn ac_c_call(g native.Gen, f tree.TFunc, slot int) native.Asm {
+	a := native.asm()
+	n := len(f.ptys)
+	// From the stack pointer up: arguments for C, those that came in registers, the return address.
+	ints := 0
+	floats := 0
+	out := 0
+	to := []
+	for t in f.ptys {
+		if ac_is_float(t) && floats < 8 {
+			append(to, 100 + floats)
+			floats += 1
+		} else if !ac_is_float(t) && ints < 8 {
+			append(to, ints)
+			ints += 1
+		} else {
+			append(to, -1 - out)
+			out += 1
+		}
+	}
+	came := 8 * out
+	frame := (came + 8 * min(n, 8) + 8 + 15) & -16
+	// The first store reaches the lowest word, with the stack pointer and x30 still as they came: a stack that is full
+	// shows there.
+	rri(a, AO_SUB, AR_S0, AR_SP, frame)
+	am_mem(a, AS_X, AR_ZR, AR_S0, 0)
+	mov_sp(a, AR_SP, AR_S0)
+	am_mem(a, AS_X, AR_LR, AR_SP, frame - 8)
+	for k in 0..min(n, 8) { am_mem(a, AS_X, k, AR_SP, came + 8 * k) }
+	for k, t in f.ptys {
+		from := came + 8 * k
+		if k >= 8 { from = frame + 8 * (k - 8) }
+		if to[k] >= 0 && to[k] < 100 {
+			am_mem(a, AL_X, to[k], AR_SP, from)
+			continue
+		}
+		d := AR_FS1
+		if to[k] >= 100 { d = to[k] - 100 }
+		am_mem(a, AL_D, d, AR_SP, from)
+		if t == tree.TY_F32 { ac_narrow(a, d) }
+		if to[k] < 0 { am_mem(a, AS_D, d, AR_SP, 8 * (-1 - to[k])) }
+	}
+	ac_zeros(a, AR_S0, g.out.slots + 8 * slot)
+	am_mem(a, AL_X, AR_S0, AR_S0, 0)
+	ac_blr(a, AR_S0)
+	if f.ret == tree.TY_F32 { ac_widen(a, 0) }
+	if ac_is_float(f.ret) { fmov_xd(a, 0, 0) }
+	// uxtb w0, w0: a bool of C has only that byte.
+	if f.ret == tree.TY_BOOL { w(a, 0x53001C00) }
+	am_mem(a, AL_X, AR_LR, AR_SP, frame - 8)
+	rri(a, AO_ADD, AR_SP, AR_SP, frame)
+	an_ret(a)
+	return a
+}
+
+// The ways into functions of the program for C.
+fn am_ways(g native.Gen) {
+	for k, f in g.ways_to {
+		ac_begin(g)
+		g.fn_off[g.ways_at + k] = len(g.out.code)
+		a := ac_way(g, f, g.ways_f32[k])
+		ok := resolve(a)
+		assert ok
+		native.xm_append(g, a)
+	}
+}
+
+// As x64.sysv_way: a thread that the program did not start has no globals, and ends it; no recover point beyond the
+// frames of C is in reach.
+fn ac_way(g native.Gen, f int, wide int) native.Asm {
+	a := native.asm()
+	fun := g.p.cx.prog.funcs[f]
+	n := len(fun.ptys)
+	grec := 8 * lower.xm_global(g.p.cx.prog, "__grec")
+	stray := native.label(a)
+	// From the stack pointer up: arguments beyond the eighth, all as words, the recover point, x28 and x30.
+	words := 8 * max(n - 8, 0)
+	prev := words + 8 * n
+	frame := (prev + 24 + 15) & -16
+	rri(a, AO_SUB, AR_SP, AR_SP, frame)
+	am_pair(a, AP_STORE, AR_GLOBALS, AR_LR, AR_SP, frame - 16)
+	ac_thread(a, 9)
+	am_mem(a, AL_X, 9, 9, _BLOCK)
+	cbz(a, 9, false, false, stray)
+	mov(a, AR_GLOBALS, 9)
+	am_mem(a, AL_X, 9, AR_GLOBALS, grec)
+	am_mem(a, AS_X, 9, AR_SP, prev)
+	am_mem(a, AS_X, AR_ZR, AR_GLOBALS, grec)
+	ints := 0
+	floats := 0
+	stack := 0
+	for k, t in fun.ptys {
+		at := words + 8 * k
+		if ac_is_float(t) && floats < 8 {
+			am_mem(a, AS_D, floats, AR_SP, at)
+			floats += 1
+		} else if !ac_is_float(t) && ints < 8 {
+			am_mem(a, AS_X, ints, AR_SP, at)
+			ints += 1
+		} else {
+			am_mem(a, AL_X, 9, AR_SP, frame + 8 * stack)
+			am_mem(a, AS_X, 9, AR_SP, at)
+			stack += 1
+		}
+	}
+	for k in 0..n {
+		at := words + 8 * k
+		if wide >> k & 1 != 0 {
+			am_mem(a, AL_D, AR_FS1, AR_SP, at)
+			ac_widen(a, AR_FS1)
+			am_mem(a, AS_D, AR_FS1, AR_SP, at)
+		}
+		if k >= 8 {
+			am_mem(a, AL_X, 9, AR_SP, at)
+			am_mem(a, AS_X, 9, AR_SP, 8 * (k - 8))
+		}
+	}
+	for k in 0..min(n, 8) { am_mem(a, AL_X, k, AR_SP, words + 8 * k) }
+	ac_call(a, f)
+	am_mem(a, AL_X, 9, AR_SP, prev)
+	am_mem(a, AS_X, 9, AR_GLOBALS, grec)
+	if fun.ret == tree.TY_FLOAT { fmov_dx(a, 0, 0) }
+	if wide >> 62 != 0 { ac_narrow(a, 0) }
+	am_pair(a, AP_LOAD, AR_GLOBALS, AR_LR, AR_SP, frame - 16)
+	rri(a, AO_ADD, AR_SP, AR_SP, frame)
+	an_ret(a)
+	native.bind(a, stray)
+	ac_zeros(a, AR_GLOBALS, 0)
+	ac_call(a, g.p.cx.index["__os_stray"])
+	w(a, 0xD4200000)
+	return a
+}
+
+// The start, as x64.c_entry: the kernel starts the program, which starts the loader, which starts it again.
+fn am_start(g native.Gen, types_off int) native.Asm {
+	cx := g.p.cx
+	a := native.asm()
+	start := native.label(a)
+	main := native.label(a)
+	begin := g.out.slots + 8 * g.slot_of[cx.index["__c_begin"]]
+	ac_zeros(a, 9, begin)
+	am_mem(a, AL_X, 9, 9, 0)
+	cbz(a, 9, true, false, start)
+	mov_sp(a, 0, AR_SP)
+	ac_label_address(a, 1, start)
+	ac_call(a, cx.index["__clib_load"])
+	mov(a, AR_S0, 0)
+	mov_i(a, 0, 0)
+	// br x16
+	w(a, 0xD61F0000 | (AR_S0 << 5))
+	native.bind(a, start)
+	// __libc_start_main(main, argc, argv, 0, 0, x0, sp)
+	mov(a, 5, 0)
+	mov_i(a, 29, 0)
+	mov_i(a, AR_LR, 0)
+	am_mem(a, AL_X, 1, AR_SP, 0)
+	rri(a, AO_ADD, 2, AR_SP, 8)
+	mov_i(a, 3, 0)
+	mov_i(a, 4, 0)
+	mov_sp(a, 6, AR_SP)
+	ac_label_address(a, 0, main)
+	ac_zeros(a, 9, begin)
+	am_mem(a, AL_X, 9, 9, 0)
+	ac_blr(a, 9)
+	w(a, 0xD4200000)
+	native.bind(a, main)
+	ac_zeros(a, AR_GLOBALS, 0)
+	// What the kernel left on the stack begins one word before argv.
+	rri(a, AO_SUB, 1, 1, 8)
+	am_mem(a, AS_X, 1, AR_GLOBALS, 8 * lower.xm_global(cx.prog, "__sp0"))
+	if types_off >= 0 {
+		native.data_ref(a, len(a.code), native.CONSTS + types_off)
+		address(a, 0)
+		am_mem(a, AS_X, 0, AR_GLOBALS, 8 * lower.xm_global(cx.prog, "__types"))
+	}
+	mov(a, 0, AR_GLOBALS)
+	ac_call(a, cx.index["__setgb"])
+	ac_call(a, cx.index["__entry"])
+	w(a, 0xD4200000)
+	return a
+}
+
+// The stubs that only such programs have, and __setgb.
+fn am_is_stub(name str) bool { return contains(["__c_thread", "__c_signal", "__clib_table", "__clib_slots"], name) }
+
+fn am_stub(g native.Gen, a native.Asm, name str) {
+	if name == "__setgb" {
+		mov(a, AR_GLOBALS, 0)
+		ac_thread(a, 9)
+		am_mem(a, AS_X, 0, 9, _BLOCK)
+		an_ret(a)
+	} else if name == "__c_thread" {
+		// What pthread_create starts, with the address of two words: a function, and its argument.
+		rri(a, AO_SUB, AR_SP, AR_SP, 16)
+		am_pair(a, AP_STORE, AR_GLOBALS, AR_LR, AR_SP, 0)
+		am_mem(a, AL_X, 9, 0, 0)
+		am_mem(a, AL_X, 0, 0, 8)
+		ac_blr(a, 9)
+		// The globals are gone.
+		ac_thread(a, 9)
+		am_mem(a, AS_X, AR_ZR, 9, _BLOCK)
+		mov_i(a, 0, 0)
+		am_pair(a, AP_LOAD, AR_GLOBALS, AR_LR, AR_SP, 0)
+		rri(a, AO_ADD, AR_SP, AR_SP, 16)
+		an_ret(a)
+	} else if name == "__c_signal" {
+		// The handler for faults: one in C may find anything in x28. On a thread of C the block of the main
+		// thread has to do. The system restores all registers afterwards.
+		mine := native.label(a)
+		ac_thread(a, 9)
+		am_mem(a, AL_X, AR_GLOBALS, 9, _BLOCK)
+		cbz(a, AR_GLOBALS, true, false, mine)
+		ac_zeros(a, AR_GLOBALS, 0)
+		native.bind(a, mine)
+		append(a.call_at, len(a.code))
+		append(a.call_to, g.p.cx.index["__os_fault"])
+		w(a, 0x14000000)
+	} else {
+		// __clib_table and __clib_slots; the first is filled in by generate.
+		if name == "__clib_slots" { ac_zeros(a, 0, g.out.slots) } else {
+			native.data_ref(a, 0, native.CONSTS + native.c_table(g))
+			address(a, 0)
+		}
+		an_ret(a)
+	}
+}
+
+// The bytes of the file, for a loader of C (native.dyn_build).
+fn am_dyn(p native.Output) []byte {
+	return native.dyn_file(p, native.Kind{machine: 183, page: PAGE, wanted: 1025, relative: 1027, stub: 48, fill: put_address, start: _relocate})
+}

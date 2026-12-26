@@ -49,7 +49,8 @@ const LI_CYCLES = -27
 const LI_CALLED = -28
 const LI_OUTSIDE = -29
 const LI_DEAFENS = -30
-const LI_EVENTS = -31
+const LI_TWIN = -31
+const LI_EVENTS = -32
 
 // What is known about some functions of the prelude by their name, as bits.
 // changes the length or the buffer of the list it receives as first argument; nothing else
@@ -113,6 +114,23 @@ struct Statics {
 	place_pos map[int]int
 }
 
+// What `lychee build --lib` makes.
+struct Library {
+	// in the names of the two functions that every library has, and the name of the file
+	name str
+	file str
+	gives []Given
+}
+
+// A function for C: its arguments, one word each, TY_FLOAT or TY_INT, and its result; and the word that is the
+// result after an error.
+struct Given {
+	name str
+	tys []int
+	ret int
+	bad int
+}
+
 struct Cx {
 	// for a chip: what its pins do, in one line
 	pins str
@@ -164,6 +182,10 @@ struct Cx {
 	called bool
 	// Whether the program calls functions of a DLL by itself.
 	outside bool
+	// a program for Linux with the C library in it (std/os_linux_clib.lych)
+	clib bool
+	// a library for other languages (std/os_lib.lych), and what it gives
+	library ?Library
 	// Whether some type can be part of a cycle of references; per type, whether it can; and the
 	// same per struct and then enum, among them the captured values of literals (cycles.lych).
 	cycles bool

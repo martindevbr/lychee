@@ -4,21 +4,12 @@ import "../back"
 import "../ir"
 import "../lower"
 import "../native"
-
-// The number, in Gen.fn_off, of the way into function f for the system; made on first use.
-fn way_in(g native.Gen, f int) int {
-	for k, to in g.ways_to {
-		if to == f { return g.ways_at + k }
-	}
-	append(g.ways_to, f)
-	append(g.fn_off, 0)
-	return g.ways_at + len(g.ways_to) - 1
-}
+import "../tree"
 
 fn callbacks(g native.Gen) {
 	for k, f in g.ways_to {
 		g.fn_off[g.ways_at + k] = len(g.out.code)
-		native.xm_append(g, _way(g, f))
+		if g.p.cx.library != none { native.xm_append(g, lib_way(g, f, g.ways_f32[k])) } else if g.p.linux { native.xm_append(g, sysv_way(g, f, g.ways_f32[k])) } else { native.xm_append(g, _way(g, f, g.ways_f32[k])) }
 	}
 }
 
@@ -27,9 +18,10 @@ fn callbacks(g native.Gen) {
 // go back to a recover point beyond the system's own frames, which would be left as they are, so there
 // is none while it runs: __grec is 0. A thread that this program did not start has no globals and no heap:
 // __os_stray says so and ends the program.
-fn _way(g native.Gen, f int) native.Asm {
+fn _way(g native.Gen, f int, floats int) native.Asm {
 	a := native.asm()
-	n := len(g.p.cx.prog.funcs[f].ptys)
+	fun := g.p.cx.prog.funcs[f]
+	n := len(fun.ptys)
 	out := 8 * max(n + n % 2, 4)
 	prev := out + 160
 	frame := prev + 8
@@ -45,15 +37,24 @@ fn _way(g native.Gen, f int) native.Asm {
 	// xor eax, eax
 	native.hex(a.code, "31C0")
 	store(a, back.RA_R11, grec, back.RA_RAX)
+	for k, r in back.arg_regs() {
+		if k < n && fun.ptys[k] == tree.TY_FLOAT {
+			if floats >> k & 1 != 0 { widen(a, k) }
+			movq_rx(a, r, k)
+		}
+	}
 	for k in 4..n {
 		load(a, back.RA_RAX, back.RA_RSP, frame + 8 + 8 * k)
 		store(a, back.RA_RSP, 8 * k, back.RA_RAX)
+		if floats >> k & 1 != 0 { wide_at(a, 8 * k) }
 	}
 	call_ref(a, f)
 	native.hex(a.code, "65 4C8B1C25 28000000")
 	load(a, back.RA_R10, back.RA_RSP, prev)
 	store(a, back.RA_R11, grec, back.RA_R10)
 	for x in 0..10 { _movaps(a, 0x0F28, x + 6, out + 16 * x) }
+	if fun.ret == tree.TY_FLOAT { movq_xr(a, 0, back.RA_RAX) }
+	if floats >> 62 != 0 { narrow(a, 0) }
 	alu_i(a, 0, back.RA_RSP, frame)
 	xm_b(a, 0xC3)
 	native.bind(a, stray)
@@ -61,6 +62,13 @@ fn _way(g native.Gen, f int) native.Asm {
 	xm_b(a, 0xCC)
 	resolve(a)
 	return a
+}
+
+// The C float at rsp + at becomes a float.
+fn wide_at(a native.Asm, at int) {
+	load_x(a, 4, back.RA_RSP, -1, 1, at)
+	widen(a, 4)
+	store_x(a, 4, back.RA_RSP, -1, 1, at)
 }
 
 // A whole float register to or from the frame.

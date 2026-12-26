@@ -151,6 +151,20 @@ fn __os_ticks() int {
 	return __timer_ticks() / 16000
 }
 
+fn __os_nanos() int {
+	return __timer_ticks() / 16 * 1000
+}
+
+// Takes the place of __par_run: a chip has one thread for the program.
+fn __chip_par_run(n int, f int, words int, code int, worker int, each int, alone int) ! {
+	__par_alone(n, f, each)?
+}
+
+// The time for __hash_seed.
+fn __os_moment() int {
+	return __os_ticks() ^ (__os_unix_time() << 32)
+}
+
 fn __os_sleep(ms int) {
 	end := __timer_ticks() + ms * 16000
 	if __has_events() {
@@ -248,6 +262,8 @@ fn __os_addresses() int { return 0 }
 fn __os_commit(p int, size int) bool { return false }
 
 fn __os_huge(p int, size int) { }
+
+fn __os_chunk_first(size int) int { return size }
 
 fn __os_chunk_round(n int) int { return n }
 

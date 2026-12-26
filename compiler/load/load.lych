@@ -85,11 +85,11 @@ struct Loaded {
 
 // Index of the main file in a program for Windows or Linux, which is what the language server
 // reads: it follows the files of ld_base. Loader.main_file has it for every target.
-const MAIN_FILE = 26
+const MAIN_FILE = 28
 
 // The files that every program for a system starts with: the prelude and the system layer.
 fn ld_base(t Target) []str {
-	files := ["prelude", "prelude_channels", "prelude_copies", "prelude_cycles", "prelude_cycles_groups", "prelude_cycles_objects", "prelude_cycles_search", "prelude_decimals", "prelude_find", "prelude_floats", "prelude_format", "prelude_heap", "prelude_large", "prelude_lists", "prelude_maps", "prelude_show", "prelude_sort", "prelude_system", "prelude_text", "prelude_threads", "prelude_trace"]
+	files := ["prelude", "prelude_channels", "prelude_copies", "prelude_cycles", "prelude_cycles_groups", "prelude_cycles_objects", "prelude_cycles_search", "prelude_decimals", "prelude_find", "prelude_floats", "prelude_format", "prelude_handover", "prelude_heap", "prelude_large", "prelude_lists", "prelude_maps", "prelude_parallel", "prelude_show", "prelude_sort", "prelude_system", "prelude_text", "prelude_threads", "prelude_trace"]
 	append(files, t.layer...)
 	return files
 }
@@ -186,7 +186,7 @@ fn add_parsed(l Loader, name str, src str, r syntax.Parsed, trusted bool, dir st
 				}
 				sym := f.name
 				if f.sym != "" { sym = check.unescape(f.sym) }
-				append(prog.funcs, check.PFunc{name: fname, tparams: f.tparams, params: names, ptys: tys, ret: f.ret, fallible: f.fallible, body: body, unread: unread, file: file, pos: pos, is_test: false, test_name: "", is_ext: f.is_extern, dll: check.unescape(f.dll), sym: sym})
+				append(prog.funcs, check.PFunc{name: fname, tparams: f.tparams, params: names, ptys: tys, ret: f.ret, fallible: f.fallible, body: body, unread: unread, file: file, pos: pos, is_test: false, test_name: "", is_ext: f.is_extern, dll: library(check.unescape(f.dll), l.target.dlls), sym: sym})
 			}
 			ItTest(tname, body) {
 				fname := "__test_${len(l.tests)}"
@@ -557,7 +557,8 @@ fn load_source_kept(path str, src str, mode int, std_dir str, cache str, kept ma
 // not have, are found among all functions that the program reaches.
 fn errors_only(prog check.Program, mode int) bool {
 	if mode & (WASM + CHIP + RAW + ALL) != 0 || mode & 3 != CHECK { return false }
-	return mode & LINUX == 0 || !any(prog.funcs, f => f.is_ext && !prog.trusted[f.file])
+	// A library of the other system.
+	return !any(prog.funcs, f => f.is_ext && !prog.trusted[f.file])
 }
 
 fn ld_main(l Loader, path str, src str, mode int) Loaded {
@@ -590,6 +591,7 @@ fn main_rest(l Loader, mode int) Loaded {
 	finish(l)
 	if len(l.diags) > 0 { return Loaded{prog: prog, diags: l.diags} }
 	if mode & RAW != 0 { prog.trusted[l.main_file] = true }
+	if mode & LIB != 0 { return _library_rest(l) }
 	entry := ld_entry(l, mode & 3)
 	if entry == "" { return Loaded{prog: prog, diags: l.diags} }
 	if !ld_add(l, "<entry>", entered(mode, entry), true, "") { return Loaded{prog: prog, diags: l.diags} }

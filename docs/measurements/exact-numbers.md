@@ -32,7 +32,8 @@ Microseconds, the lowest of three runs in turns with CPython 3.13, on a Windows 
 | 100,000 | 903,000 | 54,000 | 585,000 | 335,000 | 1,180,000 | 512,000 | 371,000 | 170,000 | 528,000 |
 
 - Products are 1.2 to 1.9 times as fast as in Python up to 2,000 limbs, and from there the transforms pull away: 11 times at 100,000 limbs and about 40 times at a million (0.53 s against 22 to 25 s).
-- Division, text and gcd of short numbers take 1.1 to 2 times as long as in Python: each step makes new lists, where Python has one block for a number. Long text is slower than in Python, which uses the transforms of its decimal module for it.
+- After 0.44 (25 December 2026, numbers of 1, 4, 16 and 64 limbs divided into twice as many bits): division 0.05, 0.10, 0.36 and 3.0 us against 0.06, 0.13, 0.44 and 4.3 in Python; text 0.05, 0.11, 0.44 and 4.5 against 0.08, 0.12, 0.41 and 4.3. Before: 0.06, 0.20, 0.56, 3.7 and 0.05, 0.13, 0.50, 5.0.
+- Before that, division, text and gcd of short numbers take 1.1 to 2 times as long as in Python: each step makes new lists, where Python has one block for a number. Long text is slower than in Python, which uses the transforms of its decimal module for it.
 - `big_pow_mod` with 2,048-bit numbers takes as long as Python's `pow`, 14 against 17 ms.
 
 ## Tokens

@@ -159,7 +159,8 @@ fn __cyc_pass(n int) {
 	if n <= __LARGE { __cyc_took(n) }
 	given := __ld(s + __CS_GIVEN) + n
 	__st(s + __CS_GIVEN, given)
-	if __ld(s + __CS_BUSY) != 0 { return }
+	// Helpers of a `parallel for` read this heap while it runs.
+	if __ld(s + __CS_BUSY) != 0 || __par_in != 0 { return }
 	if __ld(s + __CS_STEP) != 0 {
 		__cyc_deep(s)
 		__st(s + __CS_BUSY, 1)

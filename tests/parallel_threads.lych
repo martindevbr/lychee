@@ -1,0 +1,83 @@
+// `parallel for` in several threads at the same time, and in the answers of an HTTP server.
+//   lychee test tests/parallel_threads.lych
+
+import "std/http"
+
+// Ends the program with the name of a test that is not over after 20 seconds: a helper that never wakes, or a loop
+// that waits for ever, shows as that test and not as a run without an end.
+fn _watch(name str, over chan bool) {
+	recv(over, 20000) catch e {
+		if e != "timeout" { return }
+		eprintln("no end after 20 seconds: ${name}")
+		exit(3)
+	}
+}
+
+fn watched(name str, f fn() !) ! {
+	// WebAssembly has no other thread that could wait.
+	if os_name() == "wasm" {
+		f()?
+		return
+	}
+	over := make(chan bool)
+	t := spawn(_watch, name, over)
+	bad := error_of(attempt(f))
+	send(over, true)
+	wait(t)
+	if e := bad { fail e }
+}
+
+fn up_to(n int) []int {
+	xs := []
+	for i in 0..n { append(xs, i) }
+	return xs
+}
+
+// Long enough that a loop of some hundred turns gets helpers.
+fn slow(i int) int {
+	x := i
+	for k in 0..5000 { x = (x * 1103515 + k) % 1000003 }
+	return x
+}
+
+fn squares(n int) int {
+	total := 0
+	parallel for i in 0..n { total += slow(i) % 7 * i }
+	return total
+}
+
+fn _job(n int) int {
+	return squares(n) + sum(parallel_map(up_to(n), i => slow(i)))
+}
+
+fn _send_job(n int, done chan int) { send(done, _job(n) - n * 1000000) }
+
+test "loops of several threads share the helpers" {
+	watched("loops of several threads share the helpers", () => {
+		done := make(chan int)
+		want := 0
+		for i in 0..6 {
+			spawn(_send_job, 900 + i, done)
+			want += _job(900 + i) - (900 + i) * 1000000
+		}
+		got := 0
+		for i in 0..6 { got += recv(done)? }
+		assert got == want
+	})?
+}
+
+fn _answer(req Request, who str) !Response { return Response{body: "${who}${_job(len(req.path) * 100)}"} }
+
+fn _serve(s int) { http_serve(s, _answer, "job ") catch e { eprintln(e) } }
+
+test "inside http_serve" {
+	watched("inside http_serve", () => {
+		s := http_open("127.0.0.1", 0)?
+		t := spawn(_serve, s)
+		for p in ["/", "/abc", "/abcdef"] {
+			assert http_get("http://127.0.0.1:${http_port_of(s)}${p}")?.body == "job ${_job(len(p) * 100)}"
+		}
+		http_shutdown(s)
+		wait(t)
+	})?
+}
