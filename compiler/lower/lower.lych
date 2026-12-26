@@ -23,7 +23,7 @@ fn new(prog tree.TProg) Cx {
 		if n == "borrow" || n == "0" || n == "none" { borrow = false }
 		if n == "onto" || n == "0" || n == "none" { longer = false }
 	}
-	cx := Cx{prog: prog, index: {}, names: [], flags: make([]int, len(prog.funcs)), tids: {}, named: make([]?[]int, len(prog.funcs)), listed: make([]bool, len(prog.funcs)), reads: make([]?[]bool, len(prog.funcs)), own: [], counts: [], bytes: [], statics: statics(), resizes: [], drops: [], fields: {}, sets: [], live: [], ovf: (env("LYCHEE_OVF") or "") != "0", borrowing: borrow, longer: longer, alloc: [], main_failed: -1, putm: -1, lit_hold: -1, lit_drop: -1, trap: -1, grow: [], cyclic: [], cyclic_ids: [], grown: [], handed: make([][]int, 0), valued: {}, takes: []}
+	cx := Cx{prog: prog, index: {}, names: [], flags: make([]int, len(prog.funcs)), tids: {}, named: make([]?[]int, len(prog.funcs)), listed: make([]bool, len(prog.funcs)), reads: make([]?[]bool, len(prog.funcs)), own: [], counts: [], bytes: [], statics: statics(), resizes: [], drops: [], fields: {}, sets: [], live: [], ovf: (env("LYCHEE_OVF") or "") != "0", borrowing: borrow, longer: longer, alloc: [], main_failed: -1, putm: -1, lit_hold: -1, lit_drop: -1, caught: false, trap: -1, grow: [], cyclic: [], cyclic_ids: [], grown: [], handed: make([][]int, 0), valued: {}, takes: []}
 	for i, f in prog.funcs {
 		cx.index[f.name] = i
 		append(cx.names, f.name)
@@ -71,7 +71,11 @@ fn new(prog tree.TProg) Cx {
 	summarize(cx)
 	cx.live = reachable(cx)
 	if i := cx.index["__lit_hold"] {
-		if cx.live[i] {
+		// On a chip the search for rings has a recover point of its own, in every program; only `attempt` goes on after an error.
+		for k, n in cx.names {
+			if cx.live[k] && (n == "__test_hurt" || prog.trusted[prog.funcs[k].file] && (starts_with(n, "attempt") || starts_with(n, "__attempt_plain"))) { cx.caught = true }
+		}
+		if cx.live[i] && (cx.caught || !has(cx.index, "__chip_exception")) {
 			cx.lit_hold = i
 			cx.lit_drop = cx.index["__lit_drop"]
 		}
@@ -130,6 +134,7 @@ fn intrinsics(m map[str]int) {
 	m["__has_helper"] = LI_HELPS
 	m["__has_tries"] = LI_TRIES
 	m["__par_place"] = LI_PLACE
+	m["__lost_mode"] = LI_LOST
 }
 
 // ---- one function ----

@@ -297,6 +297,12 @@ fn intrinsic(l Lower, id int, args []tree.TE, pos int) int {
 		return int(l.cx.live[f])
 	}
 	if id == LI_TRIES { return int(l.cx.lit_hold >= 0) }
+	if id == LI_LOST {
+		how := env("LYCHEE_LOST") or ""
+		if how == "check" { return 2 }
+		if !l.cx.caught || how == "0" { return 0 }
+		return 1
+	}
 	if id == LI_HANDS || id == LI_SPAWNS || id == LI_HELPS {
 		name := "__par_set"
 		if id == LI_SPAWNS { name = "__spawn" }

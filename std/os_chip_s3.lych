@@ -93,6 +93,9 @@ fn __messages() int { return 0 }
 // of the program: after its 3 bytes come the number of the message (2) and the place (4).
 fn __chip_exception(cause int, addr int, sp int, pc int, ra int) {
 	whole := __stack_whole(pc)
+	if __lost_mode() != 0 {
+		if cause == 64 && __stack_kept(pc) { __stack_full() }
+	}
 	__freeing = 0
 	__heap_least = 0 // the stack may end while a list grows, see __heap_grow
 	if cause == 1 {

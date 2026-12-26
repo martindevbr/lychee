@@ -31,6 +31,7 @@ fn __try[T](f fn(T) int, a T) str {
 	rec := __raw(24)
 	prev := __grec
 	held := __lit_count()
+	used := __lost_mark()
 	__gtry += 1
 	__st(rec + 16, __gtry)
 	// Until __guard has saved the registers, rec leads nowhere. The stack that it takes for that is touched
@@ -42,10 +43,19 @@ fn __try[T](f fn(T) int, a T) str {
 	__grec = prev
 	failed := __cyc_caught(__ld(rec + 8)) != 0
 	id := __ld(rec + 16)
+	if __lost_mode() != 0 {
+		if failed {
+			__free_ended()
+			__lit_forget(held)
+			__lost(rec, used)
+		}
+	}
 	__rawfree(rec)
 	if !failed { return "" }
-	__free_ended()
-	__lit_forget(held)
+	if __lost_mode() == 0 {
+		__free_ended()
+		__lit_forget(held)
+	}
 	if __gso != 0 {
 		if !__os_restack() { __pass_on() }
 		__gso = 0
@@ -55,6 +65,14 @@ fn __try[T](f fn(T) int, a T) str {
 	__gerr = none
 	return e
 }
+
+// What the abandoned frames held and nobody can come by any more: found on a chip (std/os_chip_trap.lych).
+fn __lost_mark() int { return 0 }
+fn __lost(rec int, before int) { }
+
+// 0 in a program without recover points, 2 in the checking mode (LYCHEE_LOST=check), otherwise 1. The compiler puts
+// the answer here.
+fn __lost_mode() int { return 0 }
 
 // Here is too little stack to go on with: the error belongs to the next recover point outside, or ends the program.
 fn __pass_on() {

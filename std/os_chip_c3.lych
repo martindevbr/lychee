@@ -57,6 +57,9 @@ fn __par_lend() { }
 // the address it is about, and the registers of the place.
 fn __chip_exception(cause int, addr int, sp int, pc int, ra int) {
 	whole := __stack_whole(pc)
+	if __lost_mode() != 0 {
+		if cause == 3 && __stack_kept(pc) { __stack_full() }
+	}
 	__freeing = 0
 	__heap_least = 0 // the stack may end while a list grows, see __heap_grow
 	what := "invalid memory access"
