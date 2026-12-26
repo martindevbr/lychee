@@ -86,9 +86,15 @@ fn functions(p back.Prog, h riscv.Host, out []riscv.Code, at []int, listing []st
 			}
 		} else {
 			at[i] = len(out)
-			append(out, xs_emit(h, name, function(check.plain(name))))
+			append(out, xs_emit(h, name, function(check.plain(name), turn_of(p))))
 		}
 	}
+}
+
+// The code that changes threads, or -1 in a program that starts none.
+fn turn_of(p back.Prog) int {
+	if riscv.kept(p, "__thr_turn") { return p.cx.index["__thr_turn"] }
+	return -1
 }
 
 fn homes(al riscv.Alloc) []str {
@@ -213,19 +219,19 @@ fn generate(p back.Prog, args []str, want bool, ram bool) riscv.Image {
 	g := riscv.Gen{p: p, data: [], base: img.data_base, hole: hole, static_at: make([]int, len(cx.statics.kinds), -1), global_at: make([]int, len(cx.prog.global_names), -1), globals: 0, messages: [], func_words: []}
 	assert ovf < len(g.static_at)
 	types_at := riscv.begin(g, args)
-	h := riscv.Host{static_addr: n => riscv.static(g, n), global_at: n => riscv.rv_global(g, n), message: n => riscv.message(g, n)}
+	h := riscv.Host{static_addr: n => riscv.static(g, n), global_at: n => riscv.rv_global(g, n), message: n => riscv.message(g, n), threads: turn_of(p) >= 0}
 	codes := []
 	at := make([]int, len(p.funcs), -1)
 	functions(p, h, codes, at, img.listing, want)
 	first := len(codes)
 	types_place := -1
 	if types_at >= 0 { types_place = riscv.rv_global(g, -1) }
-	append(codes, xs_emit(h, "__start", xs_start(board(p), cx.index["__entry"], cx.index["__stop_chip"], types_place)))
+	append(codes, xs_emit(h, "__start", xs_start(board(p), cx.index["__entry"], cx.index["__stop_chip"], types_place, turn_of(p))))
 	append(codes, xs_emit(h, "__retain", riscv.unless(riscv.kept(p, "__free"), retain())))
 	append(codes, xs_emit(h, "__release", riscv.unless(riscv.kept(p, "__free"), release(cx.index["__free"]))))
 	vector := len(codes)
 	above := VECTOR
-	faults := vectors(xs_emit(h, "__exception", watch(cx.index["__chip_exception"], p.calm)), xs_emit(h, "", exception(cx.index["__chip_exception"], p.calm)), VECTOR_2 - VECTOR)
+	faults := vectors(xs_emit(h, "__exception", watch(cx.index["__chip_exception"], p.calm, turn_of(p))), xs_emit(h, "", exception(cx.index["__chip_exception"], p.calm, turn_of(p))), VECTOR_2 - VECTOR)
 	if riscv.kept(p, "__irq_on") {
 		above = VECTOR_3
 		faults = vectors(xs_emit(h, "__exception", edges()), faults, VECTOR - VECTOR_3)
@@ -253,7 +259,7 @@ fn generate(p back.Prog, args []str, want bool, ram bool) riscv.Image {
 	img.heap_hi = RAM + riscv.setting("LYCHEE_RAM", size)
 	img.aside = riscv.aside(p)
 	img.deep = riscv.deepest(codes, at, at[cx.index["__entry"]])
-	places := [globals_at, img.heap_lo, img.heap_hi, img.data_base + types_at, img.data_base, img.code_base + img.code_at, img.data_base + trace_at, img.data_base + messages_at, img.code_base + x.starts[vector] - above, RAM + stack, img.heap_hi - img.aside]
+	places := [globals_at, img.heap_lo, img.heap_hi, img.data_base + types_at, img.data_base, img.code_base + img.code_at, img.data_base + trace_at, img.data_base + messages_at, img.code_base + x.starts[vector] - above, RAM + stack, img.heap_hi - img.aside, img.code_base + x.starts[first]]
 	func_at := (f int) => img.code_base + x.starts[at[f]]
 	value := (l riscv.Lit) => {
 		if l.kind == 0 { return l.v }

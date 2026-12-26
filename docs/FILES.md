@@ -49,9 +49,9 @@ One line per file, from the first comment of each. [ARCHITECTURE.md](ARCHITECTUR
 | ask/verify | 180 | Which programs have to be checked after a change, what the checker says about them, and which tests reach the change |
 | ask/write | 110 | Writes the files of an edit so that all of them are changed or none, also when the power fails between two: what is to be written stands in one file first, ... |
 | ask_tests | 150 | Tests of `context` and `edit`, on programs in memory: tests/tools/edit_check.lych tries the command with files and random requests. lychee test ... |
-| back/back | 300 | From the lowered program to the homes of its registers: what comes before machine code |
+| back/back | 310 | From the lowered program to the homes of its registers: what comes before machine code |
 | back/parts | 450 | Which parts of the runtime a program can do without: facts about the whole program, from its calls and its globals |
-| back/regalloc | 440 | Register allocation by linear scan over live ranges |
+| back/regalloc | 500 | Register allocation by linear scan over live ranges |
 | back/regalloc_live | 210 | Which virtual registers are live where: per block as sets of bits, and per register as the ranges of positions between its writes and the reads that need them |
 | back/texts | 200 | Constant texts that end the output of a program are written at once, by one call of the system, so that the buffer and the heap under it are not used |
 | back/twins | 170 | The second copy of the code that the helpers of a `parallel for` run (std/prelude_parallel.lych) |
@@ -100,17 +100,19 @@ One line per file, from the first comment of each. [ARCHITECTURE.md](ARCHITECTUR
 | check/wire_kept | 200 | The types of an interface of std/wire as a text, and the versions of it that were released: a file beside the source, `files.wire` for files.lych, which ... |
 | check_cases | 1020 | Erroneous programs for check_tests.lych, each checked as t.lych, and the standard modules checked as user files |
 | check_tests | 340 | Tests of the type checker written in Lychee |
+| chip_sim/cores | 160 | The two processors of the simulated ESP32-S3 |
 | chip_sim/riscv | 530 | A simulator of the ESP32-C3 for tests: its processor (RV32IMC), its memories, and the few devices that std/os_chip.lych and std/chip.lych use |
 | chip_sim/riscv_bus | 120 | What hangs on the pins of the simulated chips, for tests of std/chip: a device with 256 registers on I2C (pins 8 and 9, address 0x50), and an SPI bus that ... |
 | chip_sim/riscv_decode | 220 | Decodes instructions of RV32IMC, for the simulator |
 | chip_sim/riscv_start | 80 | The time of the simulated chip, its watchdogs, and how it starts anew |
 | chip_sim/sleep | 160 | Sleep on both simulated chips: the clock that goes on, deep sleep with what wakes from it, light sleep |
-| chip_sim/xtensa | 410 | A simulator of the ESP32-S3 for tests without a board: one processor (the instructions of xtensa_decode.lych), its memories, and the devices of riscv.lych |
-| chip_sim/xtensa_decode | 300 | Decodes instructions of Xtensa LX7, for the simulator |
+| chip_sim/xtensa | 490 | A simulator of the ESP32-S3 for tests without a board: one processor (the instructions of xtensa_decode.lych), its memories, and the devices of riscv.lych |
+| chip_sim/xtensa_decode | 320 | Decodes instructions of Xtensa LX7, for the simulator |
 | chip_stack_tests | 90 | How much stack the heap of a chip asks for before it changes anything (std/os_chip_heap.lych) was measured, and a change of the compiler can make its ... |
+| chip_threads_tests | 270 | Threads on the two processors of the simulated ESP32-S3 (std/os_chip_threads.lych, compiler/xtensa/threads.lych) |
 | commands/android | 100 | `build --target android`: the page of a program as an app for a phone, signed with the key of its maker |
 | commands/ask | 60 | The commands `context` and `edit`: what a change needs to know, and the change, by name |
-| commands/chip | 150 | What `build`, `run` and `test` do with a program for a chip: an image or an ELF file, and the simulator |
+| commands/chip | 160 | What `build`, `run` and `test` do with a program for a chip: an image or an ELF file, and the simulator |
 | commands/commands | 580 | The commands: what each word after `lychee` does, their options, and the way of a program through the stages |
 | commands/cover_report | 90 | The report of `lychee test --coverage`: from what test programs noted, the lines that did not run |
 | commands/dev | 510 | `lychee dev main.lych`: runs a program and starts it anew when its files change |
@@ -217,12 +219,14 @@ One line per file, from the first comment of each. [ARCHITECTURE.md](ARCHITECTUR
 | opt/guards_copy | 150 | Part of the pass guards: writes the copy of the loop and the look before it |
 | opt/hoist | 320 | Pass: work moved out of loops; the loops of a function, and the lists that it makes itself |
 | opt/hold | 120 | Pass: constants of a loop, in registers: floats, and ints of more than 32 bits |
-| opt/inline | 170 | Pass: inlining |
+| opt/inline | 180 | Pass: inlining |
 | opt/limits | 200 | What the ends of operands say about a result, and a test about its operands |
-| opt/opt | 440 | Passes over the intermediate form |
+| opt/objects | 490 | Pass: objects that never leave their function live in registers, one for each field |
+| opt/opt | 460 | Passes over the intermediate form |
 | opt/proven | 70 | The check of loops that got another form: proof.compare runs both, and a loop that differs is made again without that form |
 | opt/ranges | 340 | Pass: overflow and bounds checks that the values prove unnecessary |
 | opt/rc | 90 | Pass: reference counts that cancel out |
+| opt/renew | 160 | Pass: a new object that takes the place of an old one uses its memory, when nothing else holds that |
 | opt/reuse | 360 | Pass: values already at hand |
 | opt/select | 230 | Pass: values chosen without a jump |
 | opt/states | 410 | Pass: a copy of a loop for each state of a flag that its turns hand on |
@@ -231,12 +235,12 @@ One line per file, from the first comment of each. [ARCHITECTURE.md](ARCHITECTUR
 | opt/sums | 110 | Pass: sums of lists, many numbers at a time |
 | opt/thread | 160 | Pass: ways into a test that settle it go straight on to where it leads |
 | opt/unroll | 160 | Pass: four turns of a short loop at a time |
-| opt/values | 420 | Which values a register may hold at a place: what its writes allow, narrowed by the tests on the way |
+| opt/values | 480 | Which values a register may hold at a place: what its writes allow, narrowed by the tests on the way |
 | opt/vec | 590 | Pass: loops over lists, two or four turns at a time |
 | opt_bytes_tests | 110 | Tests of the pass for loops over bytes (opt/bytes.lych), on instructions written by hand like those of opt_tests.lych: which loops it takes, and what stands ... |
 | opt_loops_tests | 160 | Tests of the passes that change the shape of loops: opt/states.lych, opt/strides.lych and opt/unroll.lych |
 | opt_make | 60 | Instructions and functions of the intermediate form in short, for the tests opt_*_tests.lych |
-| opt_tests | 570 | Tests of the passes over the intermediate form and of the register allocator, one at a time on instructions written by hand |
+| opt_tests | 590 | Tests of the passes over the intermediate form and of the register allocator, one at a time on instructions written by hand |
 | opt_vec_tests | 260 | Tests of the passes about vectors, floats and calls that change nothing, on instructions written by hand like those of opt_tests.lych |
 | parallel_tests | 160 | Tests of what a turn of `parallel for` may do (check/parallel_body.lych, check/apart.lych): lychee test compiler/parallel_tests.lych |
 | paths/paths | 170 | Paths, directories and the encoding of text, for the parts of the compiler that read and write files |
@@ -264,7 +268,7 @@ One line per file, from the first comment of each. [ARCHITECTURE.md](ARCHITECTUR
 | riscv/flow | 220 | Which values of a RISC-V function are needed later, and what can go away because of it |
 | riscv/lir | 200 | Instructions of RISC-V (RV32IM) before registers are chosen: a flat list per function, on values of 32 bits |
 | riscv/range | 230 | Which values fit in 32 bits: ranges of every register, through the whole program, for chips of 32 bits |
-| riscv/riscv | 460 | RISC-V (RV32IMC) for chips without an operating system: from the lowered program to the image for the flash memory |
+| riscv/riscv | 480 | RISC-V (RV32IMC) for chips without an operating system: from the lowered program to the image for the flash memory |
 | riscv/select | 490 | From the optimized form to RISC-V instructions on halves of 32 bits: operands, control flow, memory and calls |
 | riscv/stubs | 420 | Machine code for a RISC-V chip that is not a function of the program: start, exceptions, and the primitives of std/os_chip*.lych |
 | riscv/trace | 60 | The table for stack traces on a chip, which std/os_chip_trap.lych reads and describes |
@@ -318,15 +322,15 @@ One line per file, from the first comment of each. [ARCHITECTURE.md](ARCHITECTUR
 | wasm/waits | 220 | Functions that can wait, for WebAssembly programs with threads: code to leave them in the middle and to come back |
 | wasm/wasm | 580 | WebAssembly: from the optimized form (ir/ir.lych) to a module, encoded here byte by byte |
 | wasm_tests | 420 | Tests of the WebAssembly back end |
-| x64/arith | 410 | Machine code of arithmetic: checked, integer, division, floats |
-| x64/asm | 330 | Encoding of x86-64 instructions, labels and jumps |
+| x64/arith | 420 | Machine code of arithmetic: checked, integer, division, floats |
+| x64/asm | 340 | Encoding of x86-64 instructions, labels and jumps |
 | x64/callback | 80 | What stands between the system and a function of the program that it calls: the ways in for callbacks |
 | x64/clib | 320 | Calls of C functions through a piece of code of their own, which turns the convention of Lychee functions into that of the system; and the start of a ... |
 | x64/crypto_code | 1110 | Written by tools/gen_stubs.py; do not edit |
 | x64/func | 420 | A function as a whole: prologue, epilogue, early returns, the code out of line, calls |
 | x64/inst | 390 | Instructions of the intermediate form to machine code |
 | x64/lib | 120 | The ways into a library made of Lychee (`lychee build --lib`): from C and whatever speaks its language |
-| x64/operands | 360 | The state of the emitter of a function, and where its values are: registers, stack slots, memory |
+| x64/operands | 380 | The state of the emitter of a function, and where its values are: registers, stack slots, memory |
 | x64/shrink | 140 | Jumps in their short form: the code of a function as it would be if it had been written with them from the start |
 | x64/vec | 440 | Programs for vectors (ir/vectors.lych) to machine code: with AVX2 four lanes at a time, and with SSE2, which every processor has, two |
 | x64/vec_bytes | 130 | Programs for vectors over bytes (opt/bytes.lych) to machine code: 32 lanes with AVX2, then 16 with SSE2 for what is left, or for all where the processor has ... |
@@ -336,8 +340,9 @@ One line per file, from the first comment of each. [ARCHITECTURE.md](ARCHITECTUR
 | xtensa/enc | 290 | Encodes instructions of Xtensa LX7, the processor of the ESP32-S3: 3 bytes, or 2 where a short form exists |
 | xtensa/image | 40 | The file format that the boot code of the ESP32-S3 loads into RAM, from the serial port or from the start of the flash memory |
 | xtensa/legal | 360 | From the instructions that RISC-V and Xtensa share to those that Xtensa has: carries, constants, comparisons, addresses |
-| xtensa/stubs | 280 | Machine code for the ESP32-S3 that is not a function of the program: start, exceptions, and the primitives of std/os_chip*.lych |
-| xtensa/xtensa | 310 | Xtensa LX7 for the ESP32-S3: from the optimized program to the image for the flash memory or for RAM |
+| xtensa/stubs | 290 | Machine code for the ESP32-S3 that is not a function of the program: start, exceptions, and the primitives of std/os_chip*.lych |
+| xtensa/threads | 260 | Machine code for threads on the two processors of the ESP32-S3: std/os_chip_threads.lych says what is where in memory, and in which order the locks come |
+| xtensa/xtensa | 320 | Xtensa LX7 for the ESP32-S3: from the optimized program to the image for the flash memory or for RAM |
 
 | `std/` | Lines | What it is |
 |---|---|---|
@@ -360,7 +365,7 @@ One line per file, from the first comment of each. [ARCHITECTURE.md](ARCHITECTUR
 | bus_none | 30 | The wires of std/bus where a system has none for programs: Windows and WebAssembly |
 | bus_tape | 190 | Recordings of std/bus: what went over a bus as lines of text, and the same lines in the place of the device |
 | chip | 410 | The pins and device registers of a microcontroller, for programs built with --target esp32c3 or esp32s3 |
-| chip_sleep | 190 | Part of std/chip: the watchdog, sleep, and why the program started |
+| chip_sleep | 200 | Part of std/chip: the watchdog, sleep, and why the program started |
 | complex | 10 | The complex number that std/linalg and std/solve return |
 | compress | 150 | Compressed data: gzip, zlib and bare deflate, whole or in pieces |
 | compress_deflate | 540 | Part of std/compress: packing into deflate (RFC 1951), whole or in pieces |
@@ -467,15 +472,16 @@ One line per file, from the first comment of each. [ARCHITECTURE.md](ARCHITECTUR
 | oauth | 230 | Sign in with others: any OpenID Connect provider (Google, Microsoft, Keycloak, Auth0 ...), GitHub, and passkeys |
 | oauth_fetch | 250 | Part of std/oauth: what is asked of the provider: its addresses, its keys, tokens |
 | oauth_token | 210 | Part of std/oauth: ID tokens (OpenID Connect Core 3.1.3.7, RFC 7515 to 7519) and the keys that sign them |
-| os_chip | 360 | System layer for a chip without an operating system: what the ESP32-C3 and the ESP32-S3 share |
+| os_chip | 480 | System layer for a chip without an operating system: what the ESP32-C3 and the ESP32-S3 share |
 | os_chip_c3 | 180 | The ESP32-C3: its serial ports, pins and exceptions, for os_chip.lych and std/chip |
 | os_chip_float | 320 | Floats of 64 bits without hardware (IEEE 754, to the nearest, ties to even), with the results of x86-64 |
-| os_chip_heap | 470 | The heap of a chip: a fixed piece of memory, blocks in steps of 16 bytes, neighbours joined when it is full |
+| os_chip_heap | 590 | The heap of a chip: a fixed piece of memory, blocks in steps of 16 bytes, neighbours joined when it is full |
 | os_chip_lacks | 90 | What a chip without an operating system does not have, for std modules that name it: files and sockets |
 | os_chip_math | 170 | Arithmetic that a 32-bit chip lacks: division of 64-bit numbers and checked products |
-| os_chip_s3 | 300 | The ESP32-S3: its serial ports, pins and exceptions, for os_chip.lych and std/chip |
+| os_chip_s3 | 310 | The ESP32-S3: its serial ports, pins and exceptions, for os_chip.lych and std/chip |
 | os_chip_text | 150 | Text functions of the prelude for a chip of 32 bits, which reads words only at multiples of four |
-| os_chip_trap | 200 | The report of errors on a chip: the message, the line and the calls, sent to the serial port |
+| os_chip_threads | 540 | Threads on the two processors of the ESP32-S3 |
+| os_chip_trap | 210 | The report of errors on a chip: the message, the line and the calls, sent to the serial port |
 | os_lib | 390 | Libraries made of Lychee (`lychee build --lib`): what stands between the program that loads one and its functions |
 | os_linux | 530 | Operating system layer for Linux x86-64 |
 | os_linux_arm64 | 190 | Operating system layer for Linux on ARM64: what differs from x86-64 |

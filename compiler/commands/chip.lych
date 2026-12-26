@@ -57,6 +57,9 @@ fn simulate(img riscv.Image) int {
 		base = chip_sim.XR_RAM
 		result = 2
 		r := xtensa_machine(img)
+		for w in split(mode, " ") {
+			if starts_with(w, "seed=") { r.seed = parse_int(w[5..]) or 1 }
+		}
 		m = r.m
 		step = (_m chip_sim.RvMachine, n int) => chip_sim.xr_run(r, n)
 	}

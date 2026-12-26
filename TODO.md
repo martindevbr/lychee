@@ -42,6 +42,7 @@ Each part is a file of `docs/todo/`; open only the one you need.
 - 2.4 Vector instructions (SIMD) (P3, L)
 - 2.5 Faster cryptography (P3, S)
 - 2.6 Better register allocation and instruction choice (P3, M)
+- 2.7 Pairs of equal float operations (P3, L)
 
 ### [3. Memory](docs/todo/03-memory.md)
 

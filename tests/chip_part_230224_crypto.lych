@@ -1,0 +1,426 @@
+// std/crypto against published test vectors: FIPS 180 (SHA-2), RFC 4231 (HMAC),
+// RFC 5869 (HKDF), RFC 8439 (ChaCha20, Poly1305, AEAD), the GCM specification (AES-GCM)
+// and RFC 7748 (X25519). Signature checks use vectors made with OpenSSL.
+
+import "std/crypto"
+import "std/encoding"
+import "std/x509"
+
+fn hx(s str) []byte {
+	return hex_decode(replace(s, " ", "")) or []
+}
+
+fn sunscreen() []byte {
+	return bytes("Ladies and Gentlemen of the class of '99: If I could offer you only one tip for the future, sunscreen would be it.")
+}
+
+test "sha512 and sha384" {
+	assert hex_encode(sha512(bytes("abc"))) == "ddaf35a193617abacc417349ae20413112e6fa4e89a97ea20a9eeee64b55d39a2192992a274fc1a836ba3c23a3feebbd454d4423643ce80e2a9ac94fa54ca49f"
+	assert hex_encode(sha384(bytes("abc"))) == "cb00753f45a35e8bb5a03d699ac65007272c32ab0eded1631a8b605a43ff5bed8086072ba1e7cc2358baeca134c825a7"
+	assert hex_encode(sha512([])) == "cf83e1357eefb8bdf1542850d66d8007d620e4050b5715dc83f4a921d36ce9ce47d0d13c5d85f2b0ff8318d2877eec2f63b931bd47417a81a538327af927da3e"
+	assert hex_encode(sha512(bytes("abcdefghbcdefghicdefghijdefghijkefghijklfghijklmghijklmnhijklmnoijklmnopjklmnopqklmnopqrlmnopqrsmnopqrstnopqrstu"))) == "8e959b75dae313da8cf4f72814fc143f8f7779c6eb9f7fa17299aeadb6889018501d289e4900f7e4331b99dec4b5433ac7d329eeb6dd26545e96e55b874be909"
+	// Padding boundaries.
+	assert hex_encode(sha512(bytes(repeat("x", 111)))) == "9a2a120825c2319867758ec277924f6faa254968bf752046dacdd948d8ad299b10359fd04bfd7d3810b5fa1b16a294236138baff981cbb85248478053ac4d3dd"
+	assert hex_encode(sha512(bytes(repeat("x", 112)))) == "a3722b515ef40c910f2419f6e0da8ca51d410114ce6272faae64045f9e9f630e7fa8dd5a3243c9860b899d148c3da4bc0f9e07454542604d030bb55531fe0d5b"
+	assert hex_encode(sha512(bytes(repeat("x", 128)))) == "e2e22f8422b54b06e35c3ea30a383d1de7a8fbc27992923074103117020d8dd7024c3ecf7d6d1a15a6de5a75ff32fb486b9e8ced4c02ffe05822bf2cb734d0e0"
+	assert hex_encode(sha512(bytes(repeat("x", 239)))) == "805c40517b44cef414a06c632b4ee9c21d34c85a84c3f9530274db86e2a3e38cb0e54025666b925426bd6860f81538abbfab13011e85767d814a245d232a6044"
+}
+
+test "hmac, RFC 4231 case 2" {
+	k := bytes("Jefe")
+	m := bytes("what do ya want for nothing?")
+	assert hex_encode(hmac_sha256(k, m)) == "5bdcc146bf60754e6a042426089575c75a003f089d2739839dec58b964ec3843"
+	assert hex_encode(hmac_sha384(k, m)) == "af45d2e376484031617f78d2b58a6b1b9c7ef464f5a01b47e42ec3736322445e8e2240ca5e69e2c78b3239ecfab21649"
+	assert hex_encode(hmac_sha512(k, m)) == "164b7a7bfcf819e2e395fbe73b56e0a387bd64222e831fd610270cd7ea2505549758bf75c05a994a6d034f65f8f0e6fdcaeab1a34d4a6b4b636e070a38bce737"
+}
+
+test "hkdf, RFC 5869 case 1" {
+	prk := hkdf_extract(hx("000102030405060708090a0b0c"), hx(repeat("0b", 22)))
+	assert hex_encode(prk) == "077709362c2e32df0ddc3f0dc47bba6390b6c73bb50f9c3122ec844ad7c2b3e5"
+	assert hex_encode(hkdf_expand(prk, hx("f0f1f2f3f4f5f6f7f8f9"), 42)) == "3cb25f25faacd57a90434f64d0362f2a2d2d0a90cf1a5a4c5db02d56ecc4c5bf34007208d5b887185865"
+}
+
+test "chacha20 and poly1305, RFC 8439" {
+	key := make([]byte, 32)
+	for i in 0..32 { key[i] = byte(i) }
+	block := chacha20(key, hx("000000090000004a00000000"), 1, make([]byte, 64))
+	assert hex_encode(block) == "10f1e7e4d13b5915500fdd1fa32071c4c7d1f4c733c068030422aa9ac3d46c4ed2826446079faa0914c2d705d98b02a2b5129cd1de164eb9cbd083e8a2503c4e"
+	enc := chacha20(key, hx("000000000000004a00000000"), 1, sunscreen())
+	assert hex_encode(enc) == "6e2e359a2568f98041ba0728dd0d6981e97e7aec1d4360c20a27afccfd9fae0bf91b65c5524733ab8f593dabcd62b3571639d624e65152ab8f530c359f0861d807ca0dbf500d6a6156a38e088a22b65e52bc514d16ccf806818ce91ab77937365af90bbf74a35be6b40b8eedf2785e42874d"
+	assert chacha20(key, hx("000000000000004a00000000"), 1, enc) == sunscreen()
+	tag := poly1305(hx("85d6be7857556d337f4452fe42d506a80103808afb0db2fd4abff6af4149f51b"), bytes("Cryptographic Forum Research Group"))
+	assert hex_encode(tag) == "a8061dc1305136c6c22b8baf0c0127a9"
+}
+
+test "chacha20-poly1305 AEAD, RFC 8439 2.8.2" {
+	key := make([]byte, 32)
+	for i in 0..32 { key[i] = byte(0x80 + i) }
+	nonce := hx("070000004041424344454647")
+	aad := hx("50515253c0c1c2c3c4c5c6c7")
+	sealed := chacha20_poly1305_seal(key, nonce, aad, sunscreen())
+	assert hex_encode(sealed[len(sealed) - 16..]) == "1ae10b594f09e26a7e902ecbd0600691"
+	assert hex_encode(sealed[..16]) == "d31a8d34648e60db7b86afbc53ef7ec2"
+	assert chacha20_poly1305_open(key, nonce, aad, sealed)? == sunscreen()
+	sealed[3] = byte(sealed[3] ^ 1)
+	msg := ""
+	chacha20_poly1305_open(key, nonce, aad, sealed) catch e { msg = e }
+	assert msg == "message authentication failed"
+}
+
+test "aes-gcm, test cases of the GCM specification" {
+	assert hex_encode(aes_gcm_seal(make([]byte, 16), make([]byte, 12), [], [])) == "58e2fccefa7e3061367f1d57a4e7455a"
+	assert hex_encode(aes_gcm_seal(make([]byte, 16), make([]byte, 12), [], make([]byte, 16))) == "0388dace60b6a392f328c2b971b2fe78ab6e47d42cec13bdf53a67b21257bddf"
+	k := hx("feffe9928665731c6d6a8f9467308308")
+	iv := hx("cafebabefacedbaddecaf888")
+	p := hx("d9313225f88406e5a55909c5aff5269a86a7a9531534f7da2e4c303d8a318a721c3c0c95956809532fcf0e2449a6b525b16aedf5aa0de657ba637b391aafd255")
+	a := hx("feedfacedeadbeeffeedfacedeadbeefabaddad2")
+	c3 := aes_gcm_seal(k, iv, [], p)
+	assert hex_encode(c3) == "42831ec2217774244b7221b784d0d49ce3aa212f2c02a4e035c17e2329aca12e21d514b25466931c7d8f6a5aac84aa051ba30b396a0aac973d58e091473f59854d5c2af327cd64a62cf35abd2ba6fab4"
+	c4 := aes_gcm_seal(k, iv, a, p[..60])
+	assert hex_encode(c4[60..]) == "5bc94fbc3221a5db94fae95ae7121a47"
+	assert aes_gcm_open(k, iv, a, c4)? == p[..60]
+	k256 := cat_bytes(k, k)
+	c16 := aes_gcm_seal(k256, iv, a, p[..60])
+	assert hex_encode(c16) == "522dc1f099567d07f47f37a32a84427d643a8cdcbfe5c0c97598a2bd2555d1aa8cb08e48590dbb3da7b08b1056828838c5f61e6393ba7a0abcc9f66276fc6ece0f4e1768cddf8853bb2d551b"
+	c4[0] = byte(c4[0] ^ 1)
+	assert (aes_gcm_open(k, iv, a, c4) or []) == []
+}
+
+fn cat_bytes(a []byte, b []byte) []byte {
+	out := a[..]
+	for x in b { append(out, x) }
+	return out
+}
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+test "x25519, RFC 7748" {
+	a := hx("77076d0a7318a57d3c16c17251b26645df4c2f87ebc0992ab177fba51db92c2a")
+	b := hx("5dab087e624a8a4b79e17f8b83800ee66f3bb1292618b6fd1c2f8b27ff88e0eb")
+	pa := x25519_base(a)
+	pb := x25519_base(b)
+	assert hex_encode(pa) == "8520f0098930a754748b7ddcb43ef75a0dbf3a0d26381af4eba4a98eaa9b4e6a"
+	assert hex_encode(pb) == "de9edb7d7b7dc1b4d35b61c2ece435373f8343c85b78674dadfc7e146f882b4f"
+	assert hex_encode(x25519(a, pb)) == "4a5d9d5ba4ce2de1728e3bf480350f25e07e21c947d19e3376f09b3c1e161742"
+	assert x25519(b, pa) == x25519(a, pb)
+	s := hx("a546e36bf0527c9d3b16154b82465edd62144c0ac1fc5a18506a2244ba449ac4")
+	u := hx("e6db6867583030db3594c1a424b15f7c726624ec26b3353b10a903a6d0ab1c4c")
+	assert hex_encode(x25519(s, u)) == "c3da55379de9c6908e94ea4df28d084f32eccf03491c71f754b4075577a28552"
+}
+
+
+
+
+
+
+
+fn even_hex(s str) []byte {
+	if len(s) % 2 == 1 { return hx("0${s}") }
+	return hx(s)
+}
+
+// True when the signature checks and fails once the digest or the signature changes.
+fn check_ec(curve str, key str, digest str, sig str) bool {
+	d := hx(digest)
+	s := hx(sig)
+	if !ecdsa_verify(curve, hx(key), d, s) { return false }
+	d[0] = byte(d[0] ^ 1)
+	if ecdsa_verify(curve, hx(key), d, s) { return false }
+	d[0] = byte(d[0] ^ 1)
+	s[len(s) - 1] = byte(s[len(s) - 1] ^ 1)
+	return !ecdsa_verify(curve, hx(key), d, s)
+}
+
+fn check_rsa(hash str, n str, digest str, sig str) bool {
+	d := hx(digest)
+	e := hx("010001")
+	if !rsa_verify(even_hex(n), e, hash, d, hx(sig)) { return false }
+	if rsa_pss_verify(even_hex(n), e, hash, d, hx(sig)) { return false }
+	d[5] = byte(d[5] ^ 1)
+	return !rsa_verify(even_hex(n), e, hash, d, hx(sig))
+}
+
+fn check_pss(hash str, n str, digest str, sig str) bool {
+	d := hx(digest)
+	e := hx("010001")
+	if !rsa_pss_verify(even_hex(n), e, hash, d, hx(sig)) { return false }
+	if rsa_verify(even_hex(n), e, hash, d, hx(sig)) { return false }
+	d[5] = byte(d[5] ^ 1)
+	return !rsa_pss_verify(even_hex(n), e, hash, d, hx(sig))
+}
+
+// Vectors made once with OpenSSL (through Python): key, digest, signature.
+test "ecdsa signatures" {
+	assert check_ec("P-256", "040870db3cc86562b581b80c22f493511de845f849661db7bebfab4d4a92155798f5b84e25ca42371f58eeb98b98b46a85d5b7901ed07c4488a9da9c8dbc2acdb7", "2b0f4378832e14a7868024903561b8a9886764edd1a24efc7d5ec331abb7d3a4", "3046022100eb996682c588375d0854b2b9dd09bf01d8964ee64291ad02a811581be330e0b20221009b850185b6a20ea1e434e98837fd391951a3fa4904b4086bc4ea0173d607ae55")
+	assert check_ec("P-384", "04acc9cfbc7ce6142d45aa9cc345fa426760bd088ed26a69f25fdfb85f73c188cd8c734b5e59951090795a41a5528cb0a3bc3c73f9d1a2106068bd7afce33febe45071d3295bb0f5dbd3d1031a289095ec2afb9acf91d307995a5d70f34f6860cb", "65c3dee832841774cec9d4ab08882a5add32214e74bf7796cc80f4363b08f379b60b67e6ee260803a2091bf89f365d9d", "3065023100ddc0172d42548c30db8dfdd6e834c01733d858e2932c9d98786738fa465d29b3a041af8f75363af267bf63d9f374d12502305210b87f03dc541691b2c665dc00f1774afa28e80dec911edf1596212a6d7e37ab703b6c75c2d16c4383ff9854fa8aa3")
+	assert check_ec("P-256", "04baa18439c4dd1554479bf4fd71e34c4015488bea7402682f1079c47cb9f5b975f93b610c0523102510b84c0f6e182e747ea6232f73a1172eaa5c5bb93a6c94ef", "65c3dee832841774cec9d4ab08882a5add32214e74bf7796cc80f4363b08f379b60b67e6ee260803a2091bf89f365d9d", "3044022035da68b1a87903367b7fa829aa06cb183031b31bf53367fbb5358109368410120220785c9c9116528876efb040334ae7adf64ad2d6701ed477fcd2d3876908bd02a3")
+}
+
+test "rsa signatures, PKCS #1 v1.5 and PSS" {
+	assert check_rsa("sha256", "b3832c4c0eb45c4b4e8b4818050097e38baea67349db587aa64c7561203c8c3c471282c6c6fa331345d38ffc807ddb19626e6e67f66493c66dce7c59b2c9d480964205c8c2a3759b07bb04a38914114aa01dbecfbe28c3b25796ae286e17001d8ca7c2ab6128f9cf6cb9ae18a7b7cd49a842e2207874da805db7c3f4ce2a8da88b47b6fdf7653245748501af0b6fe271b01d816246d75a7799181e2312098f68cd02230551f29a4aa9ad4bede0bbf63c8f7ca5d6eabc094da1465627c78380d295e8633d1e8718d257969a7ccb542987e53a31daae6a280c12e9f90fd0ad5ce961f4c3b522d83c1fb6d40ad76cd3410768ca72b34e95e0bd9c0d9559669ea347", "2b0f4378832e14a7868024903561b8a9886764edd1a24efc7d5ec331abb7d3a4", "6b63fdc15466c81648918f2f7f59c7c53928ce67545c07e8cc7705b48d2b4d1784c050f3ce362241f5c1f8385b3f80c8f50f30fa4a57ef1d1af7b74a7c6aab2fb7c48eb8d409d07ba641f43f68d7bce8d6d4f4fb7841f860146a1527ba1c063d02ccf9aba6eb6fa08282b67092a0e6e3001d8d831bcf05283d5b0d6eb79bca670e37022a84c135f89ee2214a8b66a8941ebb75f8f7b8f45399d9bec2cde9e2b274765642f671ba50296d194343faf4f8fc4c60a4bfaef45dee34c691073657f2d69ba5bddc7b8aef4ceee6b45bd895fdb74000597d63a103a422f8cd02509725711fef7d44ea81fb7144d7276e26945620b9956f31698e5a0ba9359e56c08dc5")
+	assert check_rsa("sha384", "94775d3b7d35e9ff57782e639341a6e3eddb60647ae7037217125742320ef9412995527cf3a182004a6e4426fe4031c496adda82df721c80a80902be1669a603aa0a43c8b208543b8c7eb85400dcc0bce4afa83b585becf54002cdd52a98581c55eb73169df6a3aafb42a6f6bd506ac14e61f5d7ba29db07c93fc0c2f22ccfd8f7ab17ebbd7c772dc27a47355e1f101ec6ea6d6c6d558c84f67e0318f1804b5badfe7bc8ef1b979d6f28ce2a00ca1a9cb4f3842c79619597d028de00c0638633103f8b1e817cd3126bfcf46afc43242fd086a4c7fafacdd2ba2dcfbd941a161dd45a638db3e9a4a8234f6c86d4890ce5bee5c6412f619be72b5b629a077afc999cdf52897fc812aadf982fb37a6e4b9045730c1e60d8c55a78fa57448f30ebb38f9e59e8e7af7e3acce107a82ccc2af1fd12cfc52416c45718b0d9ef157f77d81d31f93957d5f0a441f58013c27ce5d122a76edb2fcf24a7dfd09e50dd7a5497ba4b56edeb9e392230b5607b652232c76cf890e6d746f47b63c9d57f48d025ab", "65c3dee832841774cec9d4ab08882a5add32214e74bf7796cc80f4363b08f379b60b67e6ee260803a2091bf89f365d9d", "446de46ebd5490da73c7a54d85a459da2e3acd5c11d6bd8794ca02250c8f418f9ef7cdbc1b607e8b7d490482fccf0c36f9f03947796854054edd4b61314c15aa1db87e1062dca8dbea615e89dec67373932e762204a4859048dbd4dce1031a49f5627c7a1b23226f2a262cf08ab29b886064b5af7a3fe3b99778dcbc9661a92beee4ea0ffa307f1a655a24fe7770f697133835e261529635fd8e0db2f2ee25520f11205d82b866a0f9c480189a8720964e7ac8f50122f853b40e9a7cd7d3fb4c1415cc919676d41d4ee6954e94381c21898ed6d938692962667c13ae9dc2be71e398b2ae47f4cd5760312c9c134f9a80e57081ad4bd66aa22563bc98b76daeda980bf81a7903cdd1b2886b8357364da3ed8c09bcb44fd0e8075028e7a5581b71a7dd7b71bb9c239e575c9f04c26d4c4542a14bb91346523835385085f38c65c98e4fe1b43eac8df82b63403c8fb4e5aeddf7608d07ba9b5d6686ed57f4dfebbc52c3a7ee048ff5d0098b650736412d0f609ca0dea9c148f885c88215c2d576a1")
+	assert check_pss("sha256", "cf6e3616aa2a4007bcdb63da7caeecb1bf6e2aef25e150db99987eb41dd528a8c2c6c7463c4a97fc4cb33baa687a32e9daeefd7a2d2545201e4302386ca662a6aba871d035b656222d4b8cba2749e55267fdc9715362e0390b0d5502efbc9257a573f2c49e5df9d82713bde2a3e74e27083ec13de14095bd16c15e000e23eb1f2576a5056f3c0355fc052832ce0c39d8e9c4183a24ae9dd6e70802f46af6ef385d1432c4b16d9364c288398e1fddcff3bd6e6e2cbd166ed0222aa27daa36ab15fba994b74f6823701a132da34d6048d4495553771ea0f69a300d0b9b01715252575016f0baee20dea0c345863477b632950b7c546d6ecf89e2ec77e2416110fb", "2b0f4378832e14a7868024903561b8a9886764edd1a24efc7d5ec331abb7d3a4", "a37b75a48508951456fce5ceceb99f1f07eaae4e2d56cfceb02d190bccd42786b6a9bb2ee4ed1b143a3c2cef7a22973fde43bc7d0fc1910174601e1dbc180ebae89392deaa2d64e490b423624e0dbdeeed64dae3216ca6a15fb773b4b94759bd39aa4202fcdeef1c77ac335aba1a68c976a783ac6cc9f07d2f62002ead083643e6d89110ce7f3566056bbed8e1f74b8224e1b88442e39936e1ad4ac4847eef5118e5d7e3d77bfeb83a4ff058a93b25ac7feb489baf7f6978a446eed5b7740ead2d8ae309b5ed73fa73a4d5eae300e2e1e2d9221d7185b985b6714ce30142926dde69a265a6d671a5f7470d331d795d8b1eb69c35424bb3287e59b883347d6c00")
+	assert check_pss("sha512", "cd0d5dbc31cf571b0639a38a158f7f49ba9c5ae7361b5a43cce9fc733c13387cbf5e35d9fc13255fed83381f245081a0f59b341fcdcfb05a68b97e8a92deb9feb90023bb29456f9497b7b975db7c92023bebaaeb25cfc5937be734d93b73e0e7473bc800f75dacf9d221ccdef5cc90d3ff939308e3fb7d06eb26e808baf3ddf1a1134ccd9c3c617cf78e0c3d4b820d502ee17b8fa493b7e009700331e4cec23ec41a013163736fc3ff1574b6058cbce240c81a6dc76039b1ff49491d7a2ce605c0a467afadc235754691e4282951f8502f34606ad1a477421641d88e1de672749c13730f13b56577bf12b4e3133dfd75d7d4b292d622ae25ea9a9c219370ccdf", "693549d0ce3d0aad71a270823eec8d707eb10edb3d48ee347f8d6ed0f953b1f7eb62086d66d926b8326925d162a4c48f6e8b2696441faa6eaed8a0a166954a78", "a121a123f7ab1baec5108191138d7f76c5d5475202dd6e259c4c2ed0cdc7bff693f8608754e53c9f42e257d0ea876eba3dacadd0b429979082d4f981a5c2d68208154ac58ab378cbc3e81bda70c76014310f8685aeafd3eb43e2a162ac75d707a6e28943f7c3625a8ad95ca3238106ab46e80144b8ccc9602938fe185f6cca177e63a8863236f98e78a8fc0b48642f05c5ca119a47fa8a311e7616d97e0681b2281ffc0c98baa478b2c20a561dd9ac132681078acbac17832099350cb91e1274ac009fafdd02a40741afc06b44ed717c256a37489d3b81d8aeb3daa70acb0d41dad4c4ed256784d93f7858ff094a0ac0fb84139ff514924d9be7f18e00c084a5")
+}
+
+// The sum of the two products has an x above the order of the curve, which only a key solved
+// for it gives (OpenSSL accepts them too).
+test "ecdsa, x of the sum above the order" {
+	assert check_ec("P-256", "0489f86e4877e3e3030aadbf176a90d3c0e813914d558a1a90ca38c060d98e0e8380f7d3ef80566e0ea57de6638a53ca751b07d446707acf79ba55d3f59d5f4c47", "91d3922e8211f1e1d1131b9ccf7ae955de4f99d68d2befbd920de9e07ab9145c", "3025020103022009ebc7547b7d1e850209c3f8fc8a18b2768d65b214c760f328fc3e5c53aef6d7")
+	assert check_ec("P-384", "0471b7e967f1c9ab68c3bab93f4c7ad003a96d1457e3286a186814870249c27ea58896c31709d3aff18e5bc6e464269016137065ac83f3ac14686513b3634933e22059e96f679c91337ed6623adf968255048b1a9308c86ebb949c776b0528e84e", "212c1e2cf185e40e6eb1da5af2df0fe9a464825abaa617b17bd7db0ce674f740408f113bba65872b415fb302c45b924a", "30350201020230653c28206d7ffc2eecf07ea15cda000e5794a0e562fd453c1385562c4a4f7331decd20d9dc7e27eb4c5401e356de9120")
+}
+
+// Each thread makes its own tables of the curve.
+fn check_there(out chan bool) {
+	ok := check_ec("P-256", "040870db3cc86562b581b80c22f493511de845f849661db7bebfab4d4a92155798f5b84e25ca42371f58eeb98b98b46a85d5b7901ed07c4488a9da9c8dbc2acdb7", "2b0f4378832e14a7868024903561b8a9886764edd1a24efc7d5ec331abb7d3a4", "3046022100eb996682c588375d0854b2b9dd09bf01d8964ee64291ad02a811581be330e0b20221009b850185b6a20ea1e434e98837fd391951a3fa4904b4086bc4ea0173d607ae55")
+	send(out, ok)
+}
+
+test "ecdsa in two threads" {
+	out := make(chan bool, 2)
+	a := spawn(check_there, out)
+	b := spawn(check_there, out)
+	wait(a)
+	wait(b)
+	assert recv(out)? && recv(out)?
+}
+
+// RFC 6979, A.2.5 (P-256) and A.2.6 (P-384): the key, its public point, and signatures of
+// "sample" and "test" as r and s.
+fn rs(sig []byte, n int) str {
+	out := ""
+	at := 2
+	for i in 0..2 {
+		size := sig[at + 1]
+		h := hex_encode(sig[at + 2..at + 2 + size])
+		while len(h) > n * 2 { h = h[2..] }
+		while len(h) < n * 2 { h = "00" + h }
+		out += h
+		at += 2 + size
+	}
+	assert at == len(sig) && sig[1] == len(sig) - 2
+	return out
+}
+
+fn signs(curve str, key []byte, digest []byte, want str) ! {
+	sig := ecdsa_sign(curve, key, digest)?
+	assert rs(sig, len(key)) == replace(want, " ", "")
+	assert ecdsa_verify(curve, ecdsa_public(curve, key)?, digest, sig)
+}
+
+test "ecdsa signatures, RFC 6979 P-256" {
+	key := hx("C9AFA9D845BA75166B5C215767B1D6934E50C3DB36E89B127B8A622B120F6721")
+	assert hex_encode(ecdsa_public("P-256", key)?) == "0460fed4ba255a9d31c961eb74c6356d68c049b8923b61fa6ce669622e60f29fb67903fe1008b8bc99a41ae9e95628bc64f2f1b20c2d7e9f5177a3c294d4462299"
+	signs("P-256", key, sha256(bytes("sample")), "efd48b2aacb6a8fd1140dd9cd45e81d69d2c877b56aaf991c34d0ea84eaf3716 f7cb1c942d657c41d436c7a1b6e29f65f3e900dbb9aff4064dc4ab2f843acda8")?
+	signs("P-256", key, sha384(bytes("sample")), "0eafea039b20e9b42309fb1d89e213057cbf973dc0cfc8f129edddc800ef7719 4861f0491e6998b9455193e34e7b0d284ddd7149a74b95b9261f13abde940954")?
+	signs("P-256", key, sha512(bytes("sample")), "8496a60b5e9b47c825488827e0495b0e3fa109ec4568fd3f8d1097678eb97f00 2362ab1adbe2b8adf9cb9edab740ea6049c028114f2460f96554f61fae3302fe")?
+	signs("P-256", key, sha256(bytes("test")), "f1abb023518351cd71d881567b1ea663ed3efcf6c5132b354f28d3b0b7d38367 019f4113742a2b14bd25926b49c649155f267e60d3814b4c0cc84250e46f0083")?
+	signs("P-256", key, sha384(bytes("test")), "83910e8b48bb0c74244ebdf7f07a1c5413d61472bd941ef3920e623fbccebeb6 8ddbec54cf8cd5874883841d712142a56a8d0f218f5003cb0296b6b509619f2c")?
+	signs("P-256", key, sha512(bytes("test")), "461d93f31b6540894788fd206c07cfa0cc35f46fa3c91816fff1040ad1581a04 39af9f15de0db8d97e72719c74820d304ce5226e32dedae67519e840d1194e55")?
+}
+
+test "ecdsa signatures, RFC 6979 P-384" {
+	key := hx("6B9D3DAD2E1B8C1C05B19875B6659F4DE23C3B667BF297BA9AA47740787137D896D5724E4C70A825F872C9EA60D2EDF5")
+	assert hex_encode(ecdsa_public("P-384", key)?) == "04ec3a4e415b4e19a4568618029f427fa5da9a8bc4ae92e02e06aae5286b300c64def8f0ea9055866064a254515480bc138015d9b72d7d57244ea8ef9ac0c621896708a59367f9dfb9f54ca84b3f1c9db1288b231c3ae0d4fe7344fd2533264720"
+	signs("P-384", key, sha256(bytes("sample")), "21b13d1e013c7fa1392d03c5f99af8b30c570c6f98d4ea8e354b63a21d3daa33bde1e888e63355d92fa2b3c36d8fb2cd f3aa443fb107745bf4bd77cb3891674632068a10ca67e3d45db2266fa7d1feebefdc63eccd1ac42ec0cb8668a4fa0ab0")?
+	signs("P-384", key, sha384(bytes("sample")), "94edbb92a5ecb8aad4736e56c691916b3f88140666ce9fa73d64c4ea95ad133c81a648152e44acf96e36dd1e80fabe46 99ef4aeb15f178cea1fe40db2603138f130e740a19624526203b6351d0a3a94fa329c145786e679e7b82c71a38628ac8")?
+	signs("P-384", key, sha512(bytes("test")), "a0d5d090c9980faf3c2ce57b7ae951d31977dd11c775d314af55f76c676447d06fb6495cd21b4b6e340fc236584fb277 976984e59b4c77b0e8e4460dca3d9f20e07b9bb1f63beefaf576f6b2e8b224634a2092cd3792e0159ad9cee37659c736")?
+}
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+// Keys of 1024 and 3072 bits, whose products have a way of their own on a processor with mulx, adcx
+// and adox, and of 1032 and 1031 bits, which take the plain one; made in Python. Modulus, exponent,
+// a PKCS #1 signature, one by PSS, and one whose padding is short, with garbage after the hash.
+test "rsa checks for keys of several lengths" {
+	d := sha256(bytes("lengths"))
+	for row in [
+		["ca1632b86f229b773cd7b314434a1e37d9888b99cd9d877a00ebec21c24e8830eeb403cb2ac5b06768e0c272e885d2c931b339ebae935bad188ec1eb792713ca1519c7317d9974d78ae34fd36445ab49e72e7529b29b2e2b229523a6aef41a9bb7aadba517df719d5021989af36f92ef9bf9299f41a0140a361eb61ef3d47e27", "000003", "c0b4d87a139271e0d7a06528828a4f6457055e8e8cfcfa6f775268192d0802067119557a5dd4e1d4985c75ff4335fb871cef38fc2c5ee50aeec91b52dbe53262e4c416041f755c27648e80909b2e1c8ec691c06469367e28b07d3dfe4db3b42019f39c4e52ae32427d6367d281d393de145d137f08145ed1e4fe5f287883d15e", "b1627333b2d1be9fca268e2a925d8d4b7a09e59bcde48dd6b4b3a0e4856d33f01b4c5c2b45ddf42533b2ca1826219836693ca68d8d05c953d3429fff0068f5f125960156756d627be3e4ee8fb70baa613cde46ce35c9e81bf98dfef4866e43304464dab4db034e5c36c25eb08063a8da949d7e30ab9151b92a8ffd69b35b3d65", "9a2407fa8e5f1752175bdb595723b1d0af38380ee27516975e7e22a49c4e541d1b716ea5bc14924a55cec265ca9317167d91180fc7a9727a0d4e2e24ca2d4ba77776703015ebfce7100df7fa3dc909067ee477dfa75f0308378e9d234c9b05663ec29ce7ad7459d62f98e4a6bfd7c548062069d65bf7c9e0eeb8d6e5737a2396"],
+		["99f180a08d13f3ebaa5e0337f28dbc23f92d01f9354d9c64e83ccb1df62984c03f9f4cd4718031515873c159bd7ebc4cdc2310a9ad0f01c379ba210a0f1058b45ca05fae6c63e34d4139a150a99215ef4692c0402cafca97ef7460453ef6e5f19b7c40ee2a3d1603d0b47fc6f7344f96a2b43753e7012e9fd7166d161f50534989", "000003", "7b42871a0725855c7e39e485fdeae7d70ae232514d5b9ab6f6aa1a5684e15d00e66f29439b59ac4d3a3f7af734931ee55dc594cb965871f33b4acb6879fcbd5611e003668f659af9ef8fa98f0c8792930c2e597430f53b6eff3b9976f264b9de0fcb7f1fb01ed3d2126f243a21075273edc926911c22f6bc9c93736e2db545ebab", "5c199419be2b41bdf544f041414cafda6c85d7dd959c272dab8d4d26c5c0516e9b1762bd641c20f919bf542abc763d2880c05fb09921ee3a4529e21020469bae35a0715e936db36397cd38def70ddfa377ac14dcd2486cda860f7b829958f82fb81db617faa48b3be640255a7a6202bf27f0e8017c86f8af10da9c50a8fae7d18a", "82b69d8871c8e75f3129d358d999836125120dc680e1d5ab0cacd3d5ed8da8b33460c7f4910868251e0b9e2cffe6edffbd6384df1d59666240091403d0d658ae20dcf7b31f6600482a3758b48b55a2fe82dcd2ad154975bbb24f8346eef5e7edcd8962b07daebafdc50968a9f299f0d7ad5d90f71ddc32231d152c1b91963d7908"],
+		["56f55aa5edd05df76ca0a22999c5ab9a06b48a3346d563ea38107595db508036a5091e82d71d5c1270cc016da41b3ae101e4b2e2205cd4744b891b3f4a9c3292508a52ee98f1e1855aefba31d19cba21e208ce14641616fc450126973f8da3b9f81ad68fd484e82c497f55ac4f89eab696021fc7523f7f10a7ba99638f1250a357", "010001", "444ae0dd2c47fdfacef7e19bbbb890a7e2b5f6ad7a035083a7ea728c82b90a0d362f7d732c8c1ed75919ae4ceabf031c30518ff63b47f7a3c9c48c797db532ab849dd7d9d79578d550d761c529a3cb4797bda66fc9d2c2045fb827442b58c34fec5da7189cc6d0d951fef40c5c2be260427aa64d76122cdbecd9983276eb6a85f2", "32a014cf43c5e065d7a8cf5b658f4e00b2298602d20605f6ee640276d777fad78039cb3482116789c31918bf3e8e1e61c3a26b7cb6520046f454556abc872906f7b5f8afe042cbd7fb6d22a4ed376d577b81209fef9b603aba541d255a3a6e42964ee60e8d7f39957960c783fc2762ba6f6bd2010cb06b8ebf5c28215e8cae1309", "407aa3b1f6bff0f85146c1e58945a740c3195274ffdd3bbf65fac739e98fe1168dd462b12c4bb68f892cfc7f21cb42099e973560a853a82741e05a18ad1f398c4c7f0d0472c380c69ef0eb8b76c2f7a28f6291e4707875809e4a1beb59c0f1be0772b50e06aa9c5812a45b9ccffcf56809fbd59703148c569aae90a266641da5e2"],
+		["cc31574922ed3255301e52e4baa43da708e2bd98227a7422ee80b57e41106728dd4f6cf5fb65764abd0b498c5b540a9c006335b887c06994267823c6986e10bd1cbb9b2230e48074a25663d14b5ea1b91378173a8d53ebe85bf81a5128fa83668f37e7a7e9ec07f2375914c1227864bb1db3ddcdef2fe3822e8a449d7bad554f6b03661dd6fc3046fa9ebe2a071f34df8c0202c7d40ce11d5cf07dd31e093283fb22cea606fe24e8c5249dc6bb5707b3c2a30042c00032f9d43651ce189820ecd148b14038237334f07c79699e510f4d658e20bc12ebf19e49c2c036f1ef43a5fb804fb958e4d2c034ad48fc3f5576f86a72a3882faa9884ae159b05f0f55147b13300f664db27a77fd49e1af65bd579ebfb2cbfd87e04a5a857f711413e3fc8450d094fd3df3a3103b52fe4680f944e693aabec12fd30692763794e6b8b3249492d6ea70a070c0fb0e7ab5e3f49ef70c7c4a07640597450656bee63f5bc43b7ace8fb5313ae6c8acd2fa3ba4f4e8fb3c7c504d2676095779aa66054dfd25231", "010001", "216bf70ddfba9f77d7e6b2e48a45a545fc24d1b5300e08a0d245ae1001678879efebdc2eb5a0c6ca3052d63369c6ed16bdb0abdb5c831a6f65328694e118d896880da9588682df78352f8bb250a01c2fe8b3011d0b79e402bdc9afc65af827d1b4f0c76bcbd50181b52fe44776be8f1f37fdf6db0734316d2318d529fafa0b05e6af6e4e8897e68e0bdba57327c22dbb0b84305b401a4583c1b41c9b86b049fdee1e5bdcaf4fa16b767f6d85cf44a9c37efa58c9688b0c3a9fb27232aad1532f33d32c0aee3b2e3393a6b97a93d5908a6b282efc44ccf6a755e4ef56d21acb2a7a2fe516514d74ded3a0f749be5069e5e5bd61b04823c253d549fb32c06d9e2dfba41382e9b6b48afa5378509804616cee6672ab1c44a6fef086884edc2b685eca63d24951451a476f04446fc8c533d04cdd67a63a9b3ee70577f9db11799809c68d0f812ff0083dd65b25079e73de174cc899926168f971e1926f51510dd85e558c277f68eb874eb3b0f8f4ee01893b6fa9399b904071072d6b4163e4c92ec4", "5774bc93359b2a0a71743952d73fda78dab0fca959a015af9a31ed8197f5be9b1c9d60bfd67879c410526286be3568353fca6aba82b788e6b5a1a1935c949acfa4a1e26eafa0e38d7affd001fb3bd3ac2a4c73ca4b6b8c886053bba6b5fa36fcfe44d466ac6228ba08e09d98d63e430ea04de441fda190ff025547226667bc4ecbb69fc4ad80dab38f019d73005203b56b9fa2a37a27a83f41aad8457549f92c3c33d725883431929fdc10481f266f66fbc78446f04dbefe208f1423b16dfeee54717af327f1198f51c5cea035203a3056f4a5fb420e336392a9f56bf7a38398dbe62c08fb200345fc8c641ed0fedc2161e240f1fa516cb9a640255f56782fa2a6232e60f877107646d91f07a9cb540e3c84f67774c58e5983b03e596e5d085626aefbaf351e96c506219657cd3d21f8920632bbb0ea820aee44b69c225e5f935e6f1ed615f03e166c796c034efd48d47d3bf901ab80ad4ec7227376c6ce186fa0353d4f6a670439f97f0fbe5f74ed0cbcd8631fb19fc722687cd4cb49af2f97", "c8483f80715c177a4268d6b18fcac8949912566cec69668f7802841d039a1d741186ccbde61594d6aff900a304877d5468a4b235c3d3d0d02009f4c36370a5d01c03212da5e3303a7fa8a6282737a0367e2161fa6a5da9e4e45fa580a4803babb21048b283a4788534c15574239453c267cb998b45aabaedfad50ad4fe25ddb422e9dbf7e02f3228b1cd0655b8d5e1530ea21d69e47c8749598ab7da0cdaebcd08f0a76c7d68f12d50d0af24d8344e708bf84e713b14ab221666c1f2c8e61dafdfdd10364caccbef595694aae11aa8ede66c8e46ca21bf4f7905315d2e8afb22063922ab6651e4523565af59fba256107c6d1967aab3297f97f5a7cdb7cdd5b37d25ce53bfa0200d0c215330e4d64aa87d36a6883cfb1e4948291ecda17f12aed63ad5fab2325f176bb03a4a015b721de1a5707a1909a39e5876913735315798f93a59e124698ef3e198ed6fa2134e0272d1554848d0a639f2a767d924e98cbac775c6f312fd2793383ee80e7be4c805d9912127a59422ea0a47c80d1ce3b108"],
+	] {
+		x := map(row, (h str) => hx(h))
+		n := x[0]
+		e := x[1]
+		for k in 2..5 {
+			assert rsa_verify(n, e, "sha256", d, x[k]) == (k == 2) && rsa_pss_verify(n, e, "sha256", d, x[k]) == (k == 3)
+		}
+		for i in 0..60 {
+			// A bit changed.
+			bad := x[2 + i % 2][..]
+			at := i * 37 % (8 * len(bad))
+			bad[at / 8] = byte(bad[at / 8] ^ (1 << (at % 8)))
+			assert !rsa_verify(n, e, "sha256", d, bad) && !rsa_pss_verify(n, e, "sha256", d, bad)
+		}
+		// Not below n, 0, 1, other lengths, exponents that are no exponents.
+		one := make([]byte, len(n))
+		one[len(n) - 1] = 1
+		longer := make([]byte, 1)
+		for b in x[2] { append(longer, b) }
+		none_at_all := make([]byte, 0)
+		for bad in [n, make([]byte, len(n), 255), make([]byte, len(n)), one, longer, x[2][1..], none_at_all] {
+			assert !rsa_verify(n, e, "sha256", d, bad) && !rsa_pss_verify(n, e, "sha256", d, bad)
+		}
+		for bad in [none_at_all, make([]byte, 1), make([]byte, 1, 1), make([]byte, 1, 2), make([]byte, 8, 255), make([]byte, 9, 1)] { assert !rsa_verify(n, bad, "sha256", d, x[2]) }
+	}
+}
+
+// With the exponent 1 a signature is the padded digest itself, which anyone can write.
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+// ---- RSA signatures ----
+// The key is for these tests only.
+
+const RSA = "-----BEGIN PRIVATE KEY-----
+MIIEvgIBADANBgkqhkiG9w0BAQEFAASCBKgwggSkAgEAAoIBAQDK09kvuy7NKj21
+nB2RiODsU1ghhDlry1vktqwtYZ4jGf+A2TCH/PTFsDrBkcEKVyj69HsIDols88xb
+5ZNlmC7Nvl9P8YfcNZJYPR6TqrSoMengVBFfGKWZl1Nalgl0q7VYUFBdzWmXXQIl
+0qyolO1nA7YDkLCYJEcqYajaFP6rYJJTHRk/mflQ3qXZLMxzkUszKhOZ2Jbg+ug7
+CFRd/xS2cTe9sOzqIPdDBtIJcJLdKMjmMCt1oEC/tqhx0i4psRrBYvGdVHM09gba
+bHFF7snQmJFCm8dd89uYAu9AqhWyGbNj0uQ6hqsiXy8rmDM9nMXq5ko/PFVJ/h2p
+7MmCHazVAgMBAAECggEAJZk/Y9B+ZMRtk46o0Ytu7IgnqHDnJxMXyg5N3QzBQI8H
+dOZuD2tmIYZhYfQntYfCPkEXVH9DXOnVynxEhlr/ZB7j8sEalwjsQ8SyuBt3KU21
+ZeMXpEoAmrf5WOvCvXi+IWyj9TuIlSlF5maHIKoY1xWSRldqUQ26joHzh9fH/NMR
+yi8ir+ePIjrSm9HjaAVIUFiiU0Z/b0sjunyhoRMgxP+pt3hzjKQZ8Km7pGZs5Y73
+tm2RJq6pEwpbx1C69HcT26IWQRGM/SwyARoxcrpPl5A5BFjCtVB4KIZ51JPwUzy4
+9LxSDNU3RPP0BqZFHKshitaLAJqLgYh2CU29bi2FiQKBgQDsmh+QfZHK5/0+zEvd
+S5x+3YiwcWP+nLvBmX+W18CsPPCCyCQoqK33JvKficCvBRPdPoxgvm3sanUXTWhZ
+1SjE3q23tCwy9iYcIhK2FX1DVPITNZpjKr4LqiGRhvbJwPzTuuANdVUwkFaJv8At
+fSwPQOpsXxyrn1KNw/2QgJ8i7QKBgQDbdNrvvemVcOeUf/gqrnX+sFuI7oV4GV+2
+TwITksa6GvmA6dnurVs9adjiIdSUs+i0myob9DWrUd7E0r+I2zQuspCFXIwKxSdU
+s41s4wpCiIeCZ++0mWKctVCNDAddrk13mfXiE9g7HQq6PQVGTV2Us59fvBF6mbaL
+Y3CC1BhsiQKBgC5LLbfgyeDwqV1bLdDb1YABKpiTZyRPWHFV7l/+UQWiWtDMBj8q
+WfeM2FYc5uWX0b4tWdwoBmwGnGh1zeAd0/9JLqZOC4PhI63HgO+9nqfI/CCEEXQr
+zcmMfUrzJGBvcUigPOyFM6jv5O7I5PpBjphhdDzGE18FKmrwmTFn6Ts1AoGBAKaM
+e6+gmIpCom3v5J43wvLkUsOMCZ0I3LuWIIRMSydoW1x7nVpnFCx6jQ+pDxU/qGaQ
+r5eBcc2wF3mWW6f4fBTIjae4gcuWrm+4yKcPc3Tk+rp8OM397nnxnM0+iMSPCNmw
+7YuC9gJ+2upWbw9YnaHB5D0alMVPrNsCP5v6bQLJAoGBANXypR584AhJ7V8xRuFw
+JnaJ2at2PF2Lzr/ugjd3XtczdGfwYXd86JWF+oiA9t6rNsOCGBJo0JFKn9XBxv4q
+q9kgcjkOorRLOrY4Rc7Ps3FHqTIkrbrumwQ6nv7F5CUfK5X16wAVXVVMQNh71MBr
+K+v2/sapbELhbKRGiC5u9BZw
+-----END PRIVATE KEY-----"
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+

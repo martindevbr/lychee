@@ -236,7 +236,7 @@ struct RunResult { code int, out str, err str, timed_out bool }
 run(["git", "log", name]) !RunResult      runs a program with these arguments and waits for it
 run("git log | sort") !RunResult          gives a line to the shell and waits for it
 run_input(cmd, input str) !RunResult      either form, with input on its standard input
-start(cmd) !int                           either form, without waiting; returns a process number
+start(cmd) !int                           either form, without waiting; returns a process number, for any thread; it ends with this program
 wait_proc(p int) int                      waits for a started process; its exit code
 kill(p int)                               ends it and the processes it started
 exe_path() str                            path of this program's executable
@@ -527,7 +527,7 @@ cpus() int               number of processors the program may use
 - The process ends when `main` returns, even if other threads are still running. Their unflushed output is lost; `wait` for them first.
 - `wait` takes each number once. Waiting for a number that `spawn` did not return in this thread stops the program.
 - In `lychee test`, objects that a thread never freed are added to the `leaked:` count.
-- A thread costs a system thread and its own heap (about 200 KB together on Windows and less on Linux; given back when the thread ends). To start one takes about 0.1 ms, or a microsecond or two when another has just ended, whose system thread it gets. Start a few per processor, not one per item: split the work into slices and use a channel of jobs.
+- A thread costs a system thread and its own heap (about 200 KB together on Windows and less on Linux; given back when the thread ends). To start one takes about 0.1 ms, or a microsecond or two when another has just ended, whose system thread it gets. (Not in programs that call DLLs or C libraries, in libraries, under `profile`, `--record` and `replay`, and not in WebAssembly or on chips: there each one is new.) Start a few per processor, not one per item: split the work into slices and use a channel of jobs.
 
 ### Errors that the program survives
 
@@ -1322,7 +1322,7 @@ fruit_free(s);
 
 - **What is given:** every public function of that file. There is no word for it in the language: a name with `_` in front stays inside already, and so does all that the file imports. `main` and tests are left out. For a program whose public functions are not for others, write a file with those that are, which imports it.
 - **Types:** `int` (`int64_t`), `float` (`double`), `bool`, `str` and `?str` (`char *`, UTF-8 with a zero at the end; NULL is `none`), `[]byte`, `[]int` and `[]float` (an address and a length), structs whose fields are `int`, `float`, `bool`, `str` or `?str` (a struct of C with the same name, by its address), and lists of those structs. Others are an error (E014), and so are generic functions; pass them as JSON. A function cannot have a name that C uses (E015).
-- **Lists of numbers go in without a copy:** the function works in the memory of the caller, who sees what it changes there, so a function can fill or change an array that it is given. After an `append` that needs room the list is the function's own, and changes no longer show. A thread that it starts gets a copy, as always. Memory that cannot be written is fine as long as the function only reads. Two arrays may overlap; a `parallel for` in that call then runs on one thread.
+- **Lists of numbers go in without a copy:** the function works in the memory of the caller, who sees what it changes there, so a function can fill or change an array that it is given. After an `append` that needs room the list is the function's own, and changes no longer show. A thread that it starts gets a copy, as always. Memory that cannot be written is fine as long as the function only reads. Two arrays may overlap: each step then reads what the steps before it wrote, also in loops that use vectors, and a `parallel for` in that call runs on one thread.
 - **In Python** an `array.array` or NumPy array of 64-bit numbers without gaps goes in like that. Anything else, a list or an array of `float32`, is copied, and changes do not come back. Results are `array.array`, which `numpy.asarray` takes without a copy. A struct becomes a dataclass.
 - **Who frees:** what goes in stays with the caller, and the library copies all but lists of numbers. What comes out as an address belongs to the caller, who gives it back with `fruit_free`, on any thread, a list of structs with its texts at once. The Python module does that itself.
 - **Errors:** after `fail`, a failed check, an overflow or a stack that is full, the function returns 0, NULL, false or not a number, and `fruit_error()` has the text, until the next call on that thread. It is NULL when the call went well, so ask it wherever 0 is a result too. The host goes on. `exit` is such an error as well. Only memory that runs out ends the process. As with [`attempt`](#errors-that-the-program-survives), what a function held when a check failed is not freed before the thread ends; after `fail` it is.

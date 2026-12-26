@@ -186,6 +186,22 @@ A call of `__trap` never returns, and lowering ends the way through the function
 
 What is not done: no removal of count operations across calls, and no range information across calls (`fib(n - 1) + fib(n - 2)` keeps its check).
 
+### Objects in registers
+
+`objects` (`compiler/opt/objects.lych`), in the rounds before the passes for loops, takes small objects apart that never leave their function: vectors, results of two or three values, optionals and enums that are looked at where they are made. Each field gets a register, the object itself becomes the constant 1 so that comparisons with `none` stay, and nothing is allocated, counted or freed.
+
+- **Groups.** Names that copies connect are one group. It stays in memory when any of its names goes into a call, a list, another object or a return, is a parameter, or is read or written at a place that is not a fixed word among the first 8.
+- **One place and one write of each name:** all names share the registers, so a write through one is seen through the others.
+- **Several places or writes** (`p = add(p, v)` in a loop, a value from either way of an `if`): each name has registers of its own and a copy copies them. That is only right while no field is written after the block that makes the object, or before a copy of it exists; such groups stay in memory otherwise.
+- **Counted fields** (texts, lists): only with one place, one write and no second count. The release of the object becomes one of each counted field.
+- **Copies for its sake.** A function of size up to 40 is copied into a loop, and one of up to 24 anywhere, when an object goes away by that: it returns only new ones, or only looks at a parameter, and nothing else keeps that object in memory. A caller grows by at most 300 for this. Not on ESP32 chips, nor in what a web page loads.
+
+Limits: 400 new registers in a function. The interpreter runs without the pass, so comparing with it finds its mistakes; `tests/tools/fuzz_objects.lych` does so against the pass turned off, WebAssembly and chips. `live_objects()` counts fewer objects than without it.
+
+### The memory of the old object
+
+`p.v = add(p.v, a)` makes an object, stores it in the field and releases the one that was there. `renew` (`compiler/opt/renew.lych`), once every function is finished, writes into the old one instead when nothing else holds it. One comparison of its header with the one that the new object would get says so: the same type and class, a count of one, not static, and in a helper of a `parallel for` one of its own. Otherwise, in a cold block, all is as before. The new values are written after everything that is still read, since that may be the old object: `p.v = V{x: p.v.y, y: p.v.x}`. A check in between that may stop the program comes before the question. Only for structs of up to 5 words without counted fields, made and stored in one block. `LYCHEE_OPT=renew` turns it off.
+
 ### One look before a loop
 
 `guards` gives an inner loop that counts up a second copy without the checks that one look before it settles. For `t += a[i * n + k] * b[k * n + j]` with `k` from 0 to `n`:
@@ -248,6 +264,8 @@ A `Release` is not a call for the allocator. Its common path is a decrement and 
 
 **Float registers.** Results and operands of float operations, and their copies, get a home among xmm2 to xmm15 when they are not live across a call or a system call; xmm0 and xmm1 are scratch registers. Lychee code keeps no xmm register across a call, so there is nothing to save. A release does not count as a call: its slow path runs `__free`, which has no float code and must stay that way. Any instruction may read or write such a value, through a scratch register as for one on the stack, so floats still travel to calls and into objects as bit patterns.
 
+When all of them are taken, the values in one register that weigh least for the length they cover go to the stack, or the new value itself if it weighs less. Without this the constants of a loop filled the registers at its start and everything that it computed went through general registers.
+
 ## The emitter (`compiler/x64/x64.lych`)
 
 One emitter serves both systems. Only the file writers and the system layer of the standard library differ.
@@ -268,7 +286,7 @@ One emitter serves both systems. Only the file writers and the system layer of t
 
 **Recover points.** `__guard(rec, f, a)` pushes the callee-saved registers and `rec`, stores `rsp` in `rec`, and calls `f(a)`; `__unwind(rec)` restores `rsp` from `rec`, pops the registers and returns 0 from `__guard` with `rec[8] = 1`. `__try` of the prelude wraps them; `http_serve` runs each request through it.
 
-**Memory operands.** A 64-bit load whose only use is the next instruction becomes a memory operand of that instruction when it is an add, subtract, and, or, xor or a comparison: `cmp rdx, [rbx]`, `add rcx, [rbx+rdx*8+16]`.
+**Memory operands.** A 64-bit load that only the next instruction reads becomes a memory operand of that instruction when it is an add, subtract, multiplication, and, or, xor, a comparison, or + - * / of floats: `cmp rdx, [rbx]`, `add rcx, [rbx+rdx*8+16]`, `subsd xmm3, [rsi]`. So does a float that lives in a stack slot.
 
 **Fixed registers.** Arguments, results, `rep movsb`, `rep stosb` and `syscall` need values in given registers. The emitter performs these as parallel moves and breaks cycles with `xchg`.
 
@@ -758,6 +776,18 @@ Then come inputs for each way that a condition can go (`proof/cover.lych` counts
 The two forms are made ready before the first input (`mc_code`): constants stand in registers behind the others, so an operand is one look into a list. On one thread a loop over words takes about 1.3 ms and one over bytes 1.6, a third less than in 0.35.0; with threads `docs/bench/linalg.lych`, 70 such loops, builds in 0.08 s, where 0.35.0 took 0.2. To change something here and see that it finds what it found: hash every input, the end of both runs and the verdict, before and after, over the suites and with faults planted in the passes.
 
 It is a test and not a proof in the strict sense, and a fault that needs a rare input can pass. How often was measured with faults left in or planted in the passes. With the two faults of the pass over bytes in 0.33.0 (an int taken for a byte, or for a flag), 1,884 programs of `fuzz_loops_free.lych` had 377 wrong results without the check and none with it; earlier runs over other programs let 1 of 200 to 400 through, each time for a reason that is mended now. With 16 other faults, one at a time, the random tests had 253 wrong loops without the check and 2 with it.
+
+### Small vectors
+
+`docs/bench/vectors.lych` of the comparisons repository, with a struct of three floats and functions such as `add` and `dot`; nanoseconds of a step, best of 15, Windows, the machine had other work:
+
+| Program | Before | Objects in registers | And old memory used again | Rust |
+|---|---|---|---|---|
+| Sphere tracer | 51.6 | 10.7 | 10.7 | 11.4 |
+| Springs between 100 balls | 49.0 | 27.8 | 8.1 | 4.2 |
+| Five bodies | 54.0 | 54.0 | 54.0 | 28.2 |
+
+The springs still ask three times in a turn whether an old object may be used, and reach each vector through an address, where Rust has it inside the ball. For five bodies Rust knows their number, takes the loops apart and computes two values with one instruction.
 
 ### Loops over bytes
 

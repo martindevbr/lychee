@@ -1,0 +1,100 @@
+// Everything at once on the threads of a chip: messages with maps, rings and closures, errors under attempt, handlers of a
+// pin and a timer, threads that start threads. compiler/chip_threads_tests.lych runs it with many seeds; the answer is
+// the same with every one.
+import "std/chip"
+
+const WORDS = ["alpha", "beta", "gamma", "delta", "a text that lies in the flash memory"]
+
+struct Node { name str  next ?Node  many []int }
+
+struct Job { n int  words []str  extra map[str]int  how fn(int) int }
+
+struct Answer { n int  text str  parts [][]int }
+
+struct Pipes { jobs chan Job  answers chan Answer }
+
+fn double(n int) int { return n * 2 }
+
+fn triple(n int) int { return n * 3 }
+
+// Rings, maps, texts and errors; the same on every thread.
+fn work(j Job) Answer {
+	first := Node{name: WORDS[j.n % 5], many: make([]int, j.n % 50, j.n)}
+	last := first
+	for i in 0..j.n % 9 {
+		n := Node{name: "${j.words[i % len(j.words)]}${i}", many: [i]}
+		last.next = n
+		last = n
+	}
+	if j.n % 3 == 0 { last.next = first }
+	parts := []
+	for i in 0..j.n % 13 { append(parts, make([]int, i * 7, i)) }
+	sum := 0
+	for w in WORDS { sum += j.extra[w] or 0 }
+	bad := attempt(() => j.words[j.n % 7 + 1]) catch e { str(len(e)) }
+	how := j.how
+	return Answer{n: j.n, text: "${first.name} ${last.name} ${how(j.n)} ${sum} ${bad}", parts: parts}
+}
+
+fn job(n int) Job {
+	how := double
+	if n % 2 == 1 { how = triple }
+	extra := make(map[str]int)
+	for k in 0..n % 5 { extra[WORDS[k]] = n + k }
+	return Job{n: n, words: [WORDS[n % 5], "word ${n}", WORDS[(n + 1) % 5]], extra: extra, how: how}
+}
+
+fn worker(p Pipes) {
+	for j in p.jobs {
+		if j.n % 11 == 0 { sleep(1) }
+		send(p.answers, work(j))
+	}
+}
+
+fn child(n int) {
+	c := make(chan int, 1)
+	t := spawn(late, c)
+	got := recv(c, n % 3) or -1
+	if got == -1 { got = recv(c) or 0 }
+	wait(t)
+	if got != 5 { println("wrong child") }
+}
+
+fn late(c chan int) {
+	sleep(1)
+	send(c, 5)
+}
+
+struct Seen { ticks int  edges int }
+
+fn main() {
+	seen := Seen{}
+	every(1, () => { seen.ticks += 1 })
+	pin_out(5)
+	on_pin(5, "change", () => { seen.edges += 1 })
+	for round in 0..3 {
+		p := Pipes{jobs: make(chan Job, round), answers: make(chan Answer, round * 2)}
+		ts := []
+		for _ in 0..3 + round * 2 { append(ts, spawn(worker, p)) }
+		append(ts, spawn(child, round))
+		sent := 0
+		got := 0
+		all := 60
+		while got < all {
+			if sent < all && sent - got < 3 {
+				send(p.jobs, job(sent + round * 100))
+				pin_set(5, sent & 1 == 0)
+				sent += 1
+				continue
+			}
+			a := recv(p.answers) or break
+			want := work(job(a.n))
+			if a.text != want.text || a.parts != want.parts { println("wrong ${a.n}: ${a.text}, not ${want.text}") }
+			got += 1
+		}
+		close(p.jobs)
+		for t in ts { wait(t) }
+	}
+	sleep(3)
+	println("${seen.edges + pins_lost()} edges, ticks ${seen.ticks > 5}")
+}
