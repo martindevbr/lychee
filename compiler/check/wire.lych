@@ -206,11 +206,34 @@ fn wire_api(c Ck, t int, pos int) bool {
 	return true
 }
 
+// Whether std/app can offer an interface: its functions take values alone, and all of them are there.
+fn _app_api(c Ck, t int, pos int) bool {
+	tt := c.tt
+	i := c.structs[tt.name[t]]
+	for k, f in c.s_fields[i] {
+		ft := c.s_ftys[i][k]
+		if tree.tt_is_opt(tt, ft) {
+			error(c, pos, "E012", "std/app cannot call `${f} ${show(c, ft)}`, which may be missing", "make it a function, without the ?")
+			return false
+		}
+		if any(tt.params[ft], p => tree.tt_is_fn(tt, p) || tree.tt_is_chan(tt, p)) {
+			error(c, pos, "E012", "std/app cannot call `${f}`, which takes a stream", "return the values, and ask for them with app_live")
+			return false
+		}
+	}
+	return true
+}
+
 // The calls with a type in brackets that std/wire makes: none when name is another one.
 fn wire_typed(c Ck, name str, t int, args []tree.TE, pos int) ?tree.TE {
 	if name == "__wire_dec" {
 		if !_wire_check(c, t, pos) { return ck_bad(pos) }
 		return te_call(_wire_fn(c, t, true, pos), args, t, pos)
+	}
+	if name == "__app_shape" || name == "__app_make" {
+		if !wire_api(c, t, pos) || !_app_api(c, t, pos) { return ck_bad(pos) }
+		if name == "__app_shape" { return te_str(wire_text(c, t), pos) }
+		return te_call(_wire_make(c, t, "${name}[${show(c, t)}]", "AppLink", "__app"), args, t, pos)
 	}
 	if name != "__wire_shape" && name != "__wire_table" && name != "__wire_run" && name != "__wire_make" { return none }
 	if !wire_api(c, t, pos) { return ck_bad(pos) }
@@ -218,7 +241,7 @@ fn wire_typed(c Ck, name str, t int, args []tree.TE, pos int) ?tree.TE {
 	full := "${name}[${show(c, t)}]"
 	if name == "__wire_table" { return te_call(_wire_table(c, t, full), args, tree.tt_list(c.tt, tree.tt_named(c.tt, "__WireFn")), pos) }
 	if name == "__wire_run" { return te_call(_wire_run(c, t, full), args, tree.TY_VOID, pos) }
-	return te_call(_wire_make(c, t, full), args, t, pos)
+	return te_call(_wire_make(c, t, full, "Wire", "__wire"), args, t, pos)
 }
 
 // __wire_table[T](api): the address of each function, and what its parameters are.
@@ -285,18 +308,19 @@ fn _wire_run(c Ck, t int, full str) str {
 	return full
 }
 
-// __wire_make[T](w): the struct whose functions send what they get over connection w.
-fn _wire_make(c Ck, t int, full str) str {
+// __wire_make[T](w): the struct whose functions send what they get over connection w. That of std/app, __app_make,
+// asks in another way, over a link of the type `link` and with functions that begin with `own`.
+fn _wire_make(c Ck, t int, full str, link str, own str) str {
 	tt := c.tt
-	if !_wire_declare(c, full, ["w"], [tree.tt_named(tt, "Wire")], t, false) { return full }
+	if !_wire_declare(c, full, ["w"], [tree.tt_named(tt, link)], t, false) { return full }
 	i := c.structs[tt.name[t]]
 	s := []
-	push(s, "fn __gen(w Wire) ${show(c, t)} {\n")
+	push(s, "fn __gen(w ${link}) ${show(c, t)} {\n")
 	vals := []
 	for k, f in c.s_fields[i] {
 		ft := _wire_field(c, c.s_ftys[i][k])
 		append(vals, "${f}: f${k}")
-		lit := _wire_ask(c, ft, k)
+		lit := _wire_ask(c, ft, k, own)
 		if tree.tt_is_opt(tt, c.s_ftys[i][k]) {
 			push(s, "\tvar f${k} ?${show(c, ft)} = none\n\tif __wire_has(w, ${k}) { f${k} = ${lit} }\n")
 		} else {
@@ -309,7 +333,7 @@ fn _wire_make(c Ck, t int, full str) str {
 }
 
 // The function literal that calls function k of the other side.
-fn _wire_ask(c Ck, ft int, k int) str {
+fn _wire_ask(c Ck, ft int, k int, own str) str {
 	tt := c.tt
 	params := []
 	s := []
@@ -327,10 +351,10 @@ fn _wire_ask(c Ck, ft int, k int) str {
 		}
 	}
 	back := ""
-	end := "\t\t__wire_done(__wire_request(c)?)?\n"
+	end := "\t\t__wire_done(${own}_request(c)?)?\n"
 	if tt.a[ft] != tree.TY_VOID {
 		back = show(c, tt.a[ft])
-		end = "\t\tr := __wire_request(c)?\n\t\tv := __wire_dec[${back}](r)?\n\t\t__wire_done(r)?\n\t\treturn v\n"
+		end = "\t\tr := ${own}_request(c)?\n\t\tv := __wire_dec[${back}](r)?\n\t\t__wire_done(r)?\n\t\treturn v\n"
 	}
-	return "fn(${join(params, ", ")}) !${back} {\n\t\tc := __wire_ask_new(w, ${k})\n${str(s)}${end}\t}"
+	return "fn(${join(params, ", ")}) !${back} {\n\t\tc := ${own}_ask_new(w, ${k})\n${str(s)}${end}\t}"
 }

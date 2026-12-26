@@ -1,0 +1,148 @@
+// Drives a browser without a window, for tests of pages: over the DevTools protocol, with a profile of its own.
+
+import "std/encoding"
+import "std/fs"
+import "std/http"
+import "std/json"
+import "std/proc"
+import "std/ws"
+
+struct Browser { ws Ws  open ProcOpen  dir str  next int }
+
+// One tab, with cookies and storage of its own.
+struct Tab { b Browser  id str  session str  context str }
+
+// The browser of this machine: $BROWSER, Edge or Chrome; "" without one.
+fn browser_path() str {
+	for p in [env("BROWSER") or "", "C:/Program Files (x86)/Microsoft/Edge/Application/msedge.exe", "C:/Program Files/Google/Chrome/Application/chrome.exe", "/usr/bin/google-chrome", "/usr/bin/chromium", "/usr/bin/chromium-browser"] {
+		if p != "" && file_exists(p) { return p }
+	}
+	return ""
+}
+
+// Starts it; dir gets its profile and is deleted at the end.
+fn browser_open(dir str) !Browser {
+	make_dir(dir)?
+	p := proc_open([browser_path(), "--headless=new", "--no-first-run", "--no-sandbox", "--disable-gpu", "--disable-extensions", "--disable-background-networking", "--disable-sync", "--remote-debugging-address=127.0.0.1", "--remote-debugging-port=0", "--user-data-dir=${full_path(dir)?}", "about:blank"], RunOptions{lines: true, joined: true})?
+	while true {
+		line := recv(p.out, 20000) catch e { fail "the browser does not start: ${e}" }
+		at := find(line, "ws://")
+		if at < 0 { continue }
+		ws := ws_connect(trim(line[at..]))?
+		ws.max = 50000000
+		return Browser{ws: ws, open: p, dir: dir, next: 1}
+	}
+	fail ""
+}
+
+fn browser_close(b Browser) {
+	ws_close(b.ws, 1000, "")
+	proc_stop(b.open.proc, 3000)
+	for _ in 0..20 {
+		delete_tree(b.dir) catch e {
+			sleep(200)
+			continue
+		}
+		return
+	}
+}
+
+fn browser_ask(b Browser, session str, method str, params Dyn) !Dyn {
+	id := b.next
+	b.next += 1
+	m := json_decode[Dyn]("{}")?
+	m.id = id
+	m.method = method
+	m.params = params
+	if session != "" { m.sessionId = session }
+	ws_send(b.ws, json_encode(m))?
+	b.ws.timeout = 30000
+	while true {
+		r := json_decode[Dyn](ws_read(b.ws)?)?
+		if n := r.method {
+			if n == "Runtime.exceptionThrown" || n == "Log.entryAdded" { eprintln("page:", json_encode(r.params)) }
+			continue
+		}
+		if r.id != id { continue }
+		if e := r.error { fail "${method}: ${json_encode(e)}" }
+		return r.result
+	}
+	fail ""
+}
+
+fn tab_open(b Browser, url str) !Tab {
+	c := browser_ask(b, "", "Target.createBrowserContext", {})?
+	return tab_in(b, str(c.browserContextId), url)?
+}
+
+// Another tab with the cookies and the storage of this one.
+fn tab_beside(t Tab, url str) !Tab { return tab_in(t.b, t.context, url)? }
+
+fn tab_in(b Browser, context str, url str) !Tab {
+	t := browser_ask(b, "", "Target.createTarget", {"url": "about:blank", "browserContextId": context})?
+	s := browser_ask(b, "", "Target.attachToTarget", {"targetId": str(t.targetId), "flatten": true})?
+	tab := Tab{b: b, id: str(t.targetId), session: str(s.sessionId), context: context}
+	tab_ask(tab, "Runtime.enable", {})?
+	tab_ask(tab, "Page.enable", {})?
+	tab_ask(tab, "Page.navigate", {"url": url})?
+	return tab
+}
+
+fn tab_ask(t Tab, method str, params Dyn) !Dyn { return browser_ask(t.b, t.session, method, params)? }
+
+// What the JavaScript gives, as text; a promise is waited for.
+fn tab_js(t Tab, code str) !str {
+	r := tab_ask(t, "Runtime.evaluate", {"expression": code, "awaitPromise": true, "returnByValue": true})?
+	if e := r.exceptionDetails { fail "${code}: ${json_encode(e)}" }
+	if v := r.result.value { return str(v) }
+	return ""
+}
+
+// Waits until the JavaScript gives true.
+fn tab_until(t Tab, code str) ! {
+	end := time_ms() + 10000
+	while tab_js(t, "!!(${code})")? != "true" {
+		if time_ms() > end { fail "this does not come: ${code}\n${tab_js(t, "document.body.innerText")?}" }
+		sleep(20)
+	}
+}
+
+// Types into the element, as fingers do.
+fn tab_type(t Tab, selector str, text str) ! {
+	tab_js(t, "document.querySelector(${json_quote(selector)}).focus()")?
+	tab_ask(t, "Input.insertText", {"text": text})?
+}
+
+// Presses a key: "Enter", "Tab".
+fn tab_key(t Tab, key str) ! {
+	code := 9
+	text := ""
+	if key == "Enter" {
+		code = 13
+		text = "\r"
+	}
+	tab_ask(t, "Input.dispatchKeyEvent", {"type": "keyDown", "key": key, "code": key, "windowsVirtualKeyCode": code, "text": text})?
+	tab_ask(t, "Input.dispatchKeyEvent", {"type": "keyUp", "key": key, "code": key, "windowsVirtualKeyCode": code})?
+}
+
+// Clicks what has this text or fits this selector.
+fn tab_click(t Tab, what str) ! {
+	tab_js(t, "(() => { const w = ${json_quote(what)}; const e = [...document.querySelectorAll('button,a,summary,label')].find(e => e.textContent.trim().startsWith(w)) || document.querySelector(w); e.click(); })()")?
+}
+
+fn tab_offline(t Tab, off bool) ! {
+	tab_ask(t, "Network.enable", {})?
+	tab_ask(t, "Network.emulateNetworkConditions", {"offline": off, "latency": 0, "downloadThroughput": -1, "uploadThroughput": -1})?
+}
+
+fn tab_size(t Tab, width int, height int, dark bool) ! {
+	tab_ask(t, "Emulation.setDeviceMetricsOverride", {"width": width, "height": height, "deviceScaleFactor": 1, "mobile": width < 600})?
+	scheme := "light"
+	if dark { scheme = "dark" }
+	tab_ask(t, "Emulation.setEmulatedMedia", {"features": [{"name": "prefers-color-scheme", "value": scheme}]})?
+}
+
+fn tab_picture(t Tab, path str) ! {
+	r := tab_ask(t, "Page.captureScreenshot", {"format": "png"})?
+	write_file(path, str(base64_decode(str(r.data))?))?
+}

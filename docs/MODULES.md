@@ -38,6 +38,7 @@ Each part is a file of `docs/modules/`; open only the one you need.
 | [std/ai](modules/ai.md) | Language models of any provider: conversations, typed answers, tools, words as they come. |
 | [std/postgres](modules/postgres.md) | A client for PostgreSQL: a pool, rows as maps and structs, transactions. |
 | [std/mail](modules/mail.md) | Sending mail: SMTP with TLS, html, files, DKIM, and a directory for tests. |
+| [std/app](modules/app.md) | Server, page and Android app in one project, with accounts, live data and the last data offline. |
 | [std/ui](modules/ui.md) | Interactive pages without JavaScript, for programs built with --target wasm. |
 | [std/js](modules/js.md) | JavaScript around a program built with --target wasm: a page, or node. |
 | [std/bus](modules/bus.md) | I2C and SPI on chips and Linux, recordings of them, and drivers: std/bmi270, std/st7789. |

@@ -169,6 +169,17 @@ test "a key that is there is never replaced" {
 test "the sums of the bytecode file" {
 	assert android.sha1(bytes("abc"))[..4] == map([0xA9, 0x99, 0x3E, 0x36], x => byte(x))
 	assert android.adler32(bytes("Wikipedia")) == 0x11E60398
-	d := android.dex(android.shell([]))
+	d := android.dex(android.shell([], ""))
 	assert android.adler32(d[12..]) == word(d, 8) && word(d, 32) == len(d)
+}
+
+test "the server of an app is one place, written one way" {
+	good := {"https://Shopping.Example.com": "https://shopping.example.com", "https://a.b:443/": "https://a.b", "https://a.b:8443": "https://a.b:8443", "https://10.1.2.3": "https://10.1.2.3"}
+	for given, want in good { assert android.settings("x", "", ["server ${given}"])?.server == want }
+	for bad in ["http://a.b", "http://localhost:8080", "https://", "https://a.b/path", "https://me@a.b", "https://a.b?x", "https://a.b#x", "https://a b", "https://a..b", "https://a.b:0", "https://a.b:080", "https://0x7f.1", "https://010.1.2.3", "https://[::1]", "https://münchen.de", "https://a.b\\c"] {
+		assert contains(error_of(android.settings("x", "", ["server ${bad}"])) or "", "without a path")
+	}
+	// The files of the APK belong to that place with its / behind the name: a.b.evil.com and a.b@evil.com are others.
+	code := android.shell([], "https://a.b")
+	assert contains(code, "const-string v2 https://a.b/\n") && !contains(code, "invalid") && !contains(code, "getHost")
 }

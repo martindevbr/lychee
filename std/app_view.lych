@@ -1,0 +1,101 @@
+// Part of std/app: what the user sees around the page of a program: the form for signing in, the head, and the words at
+// the bottom.
+
+import "std/ui"
+import "std/app"
+import "std/app_later"
+import "std/app_page"
+
+fn __app_why(p __AppPage, r Reply) str {
+	if r.status == 0 { return __app_word(p.words.no_sign_in, "No connection. Try again later.") }
+	return r.body
+}
+
+fn __app_sign(p __AppPage, fields str) {
+	__app_post(p, when(p.joining, "/app/join") or "/app/login", fields, r => {
+		p.starting = true
+		__app_met(p, r.body)
+	})
+}
+
+// Sends a form of std/app; an error of the server stands in it.
+fn __app_post(p __AppPage, path str, fields str, then fn(Reply)) {
+	p.busy = true
+	p.wrong = ""
+	headers := {"Content-Type": "application/x-www-form-urlencoded", "X-CSRF-Token": p.csrf}
+	request_with(Ask{method: "POST", url: path, body: fields, headers: headers}, r => {
+		p.busy = false
+		if r.ok { then(r) } else { p.wrong = __app_why(p, r) }
+	})
+}
+
+fn __app_change_form(p __AppPage) Html {
+	w := p.words
+	title := __app_word(w.change, "Change password")
+	leave := () => {
+		p.changing = false
+		p.wrong = ""
+	}
+	return html("<form class='card' aria-label=${title} onsubmit=${fields => __app_change_it(p, fields)}>
+		<h2>${title}</h2><input name='name' autocomplete='username' value=${p.me.name} hidden>
+		<label>${__app_word(w.password, "Password")} <input name='password' type='password' autocomplete='current-password' maxlength='200' required autofocus></label>
+		<label>${__app_word(w.new_password, "New password")} <input name='fresh' type='password' autocomplete='new-password' minlength='8' maxlength='200' required></label>
+		<p class='app-wrong' role='alert'>${p.wrong}</p>
+		<button disabled=${p.busy}>${title}</button> <button type='button' class='quiet' onclick=${leave}>${__app_word(w.cancel, "Cancel")}</button>
+	</form>")
+}
+
+fn __app_change_it(p __AppPage, fields str) {
+	__app_post(p, "/app/password", fields, r => {
+		p.changing = false
+		app_say(__app_word(p.words.changed, "The password is changed."))
+	})
+}
+
+fn __app_form(p __AppPage, title str) Html {
+	w := p.words
+	enter := __app_word(w.sign_in, "Sign in")
+	return html("<form class='card app-sign' aria-label=${enter} aria-busy=${p.busy} onsubmit=${fields => __app_sign(p, fields)}>
+		<h1>${title}</h1>
+		${when(p.others, html("<p class='soft'>${__app_word(w.others, "Changes of another user wait on this device. They are sent when that user signs in again.")}</p>"))}
+		<label>${__app_word(w.name, "Name")} <input name='name' autocomplete='username' autocapitalize='none' maxlength='40' required autofocus></label>
+		<label>${__app_word(w.password, "Password")} <input name='password' type='password' autocomplete=${when(p.joining, "new-password") or "current-password"} minlength=${when(p.joining, "8")} maxlength='200' required></label>
+		<p class='app-wrong' role='alert'>${p.wrong}</p>
+		<button disabled=${p.busy}>${when(p.joining, __app_word(w.create, "Create account")) or enter}</button>
+		<button type='button' class='quiet' onclick=${() => {
+		p.joining = !p.joining
+		p.wrong = ""
+	}}>${when(p.joining, __app_word(w.known_here, "I have an account")) or __app_word(w.new_here, "I am new here")}</button>
+	</form>")
+}
+
+// "Offline", or what waits as a list to open.
+fn __app_net(p __AppPage) Html {
+	off := !p.online && !p.starting
+	names := []
+	if off || p.behind { names = map(filter(p.later, x => x.why == ""), x => x.what) }
+	if len(names) == 0 { return html("<span class='app-net' role='status'>${when(off, __app_word(p.words.offline, "Offline"))}</span>") }
+	return html("<details class='app-net'><summary role='status'>${__app_word(p.words.waiting, "Waiting")}: ${len(names)}</summary><ul>${map(names, n => html("<li>${n}</li>"))}</ul></details>")
+}
+
+fn __app_frame(p __AppPage, title str, view fn() Html) Html {
+	w := p.words
+	if p.old {
+		return html("<main class='card app-sign' role='alert'><h1>${title}</h1><p>${__app_word(w.old, "This app is older than its server. Update the app to go on.")}</p>
+			${when(__app_unsent(p), html("<p>${__app_word(w.old_waits, "What you changed without a connection is kept until then.")}</p>"))}
+			<button onclick=${() => __app_leave()}>${__app_word(w.again, "Try again")}</button></main>")
+	}
+	if p.me.id == 0 {
+		// Nothing flashes up in the moment before it is known who this is.
+		if p.starting { return html("<main></main>") }
+		if p.out { return __app_form(p, title) }
+		return html("<main class='card app-sign'><h1>${title}</h1><p role='status'>${__app_word(w.connecting, "No connection. Trying again.")}</p></main>")
+	}
+	close := __app_word(w.close, "Close")
+	lost := given(__app_refused(p), x => html("<p><span>${__app_word(w.not_saved, "Not saved")}: <b>${x.what}</b>. ${x.why}</span><button class='quiet' aria-label=${close} onclick=${() => __app_later_drop(p, x)}>×</button></p>"))
+	return html("<header class='app-head'><h1>${title}</h1>${__app_net(p)}
+			<details class='app-menu'><summary>${p.me.name}</summary><div><button class='quiet' onclick=${() => app_sign_out()}>${__app_word(w.sign_out, "Sign out")}</button>
+			<button class='quiet' onclick=${() => app_change_password()}>${__app_word(w.change, "Change password")}</button></div></details></header>
+		<main>${when(p.changing, __app_change_form(p)) or view()}</main>
+		<div class='app-say' role='alert'>${lost}${when(p.said != "", html("<p>${p.said}<button class='quiet' aria-label=${close} onclick=${() => { p.said = "" }}>×</button></p>"))}</div>")
+}
