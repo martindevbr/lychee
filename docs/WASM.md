@@ -92,10 +92,10 @@ Bytes of the module, with function names and the table for traces, against the W
 
 | Program | WebAssembly | gzip | Native |
 |---|---|---|---|
-| `docs/bench/hello.lych` | 349 | 297 | 1,024 |
-| `docs/bench/trees.lych` | 13,067 | 5,126 | 22,016 |
-| `docs/bench/words.lych` | 26,251 | 11,620 | 36,352 |
-| the compiler of the playground, with the library as text | 5,573,820 | 1,537,387 | not built |
+| `docs/bench/hello.lych` | 349 | 286 | 1,024 |
+| `docs/bench/trees.lych` | 13,067 | 6,387 | 26,112 |
+| `docs/bench/words.lych` | 25,451 | 11,290 | 36,352 |
+| the compiler of the playground, with the library as text | 5,576,170 | 1,701,833 | not built |
 
 Time of the whole process in ms, before version 0.15, best of 9 runs taken in turns (2 for the interpreter) on a laptop that was not idle (Windows 11, node 24). Starting node takes 46 of them:
 
