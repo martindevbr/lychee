@@ -1,0 +1,183 @@
+// A Decimal wherever a value goes: text, JSON, forms, rows of a database, CSV, xlsx, messages, templates and pages; and
+// the other types of the library that have a text of their own.
+
+import "std/big"
+import "std/csv"
+import "std/db"
+import "std/decimal"
+import "std/fs"
+import "std/json"
+import "std/template"
+import "std/time"
+import "std/ui"
+import "std/url"
+import "std/wire"
+import "std/xlsx"
+
+struct Item { id int  name str  price Decimal  old ?Decimal }
+struct Good { name str  price Decimal  old ?Decimal  n int }
+struct Acc { id int  bal Decimal  code str }
+struct Rate { id int  p Decimal  n str }
+enum Pay { Cash(Decimal), Card(str, Decimal), Free }
+struct Bill { items []Item  by map[str]Decimal  pay []Pay  raw []byte  n ?int  next ?Bill  at ?Date }
+
+fn item() Item { return Item{name: "Tea", price: dec("12.50")} }
+
+test "the text of a value" {
+	d := dec("12.50")
+	assert str(d) == "12.5" && "${d}" == "12.5" && "${[d]}" == "[12.5]"
+	assert str(item()) == "Item{id: 0, name: \"Tea\", price: 12.5, old: none}"
+	b := Bill{by: {"x": dec("0.1")}, pay: [Cash(d), Card("v", d), Free], raw: bytes("ab"), n: 3, next: Bill{}, at: date_from_unix(0)}
+	assert str(b) == "Bill{items: [], by: {\"x\": 0.1}, pay: [Cash(12.5), Card(\"v\", 12.5), Free], raw: [97, 98], n: 3, next: Bill{items: [], by: {}, pay: [], raw: [], n: none, next: none, at: none}, at: 1970-01-01T00:00:00Z}"
+	assert "${big(12)} ${frac(2, 6)} ${url_parse("https://a.b/c?d=1")?}" == "12 1/3 https://a.b/c?d=1"
+}
+
+test "what a person types" {
+	for w in [["12,50", "12.5"], ["12.50", "12.5"], ["1.234,56", "1234.56"], ["1,234.56", "1234.56"], ["1 234,5", "1234.5"], ["1.234.567", "1234567"], ["-0,5", "-0.5"], ["0,125", "0.125"], ["7", "7"], [" 1 234 567 ", "1234567"], ["1 234,567", "1234.567"], ["1234,567", "1234.567"], [".5", ""], ["1\xc2\xa0234,5", "1234.5"], ["-1 234", "-1234"]] {
+		got := dec_typed(w[0]) catch e {
+			assert w[1] == ""
+			continue
+		}
+		assert str(got) == w[1]
+	}
+	for bad in ["1.234", "1,234", "1,2,3", "12,", "", "x", "1.23,4.5", "12 50", "1 23,4", "1234.567,89", "1,50,000", "12,34,567", "1..5", "1 234.567,8", "1 234 5", "1,234 567", "--5", "1  234"] {
+		assert error_of(dec_typed(bad)) != none
+	}
+	a := form_decode_with[Good]("name=1%2C234&price=1%2C234&old=1.234&n=2", ",")?
+	assert a.name == "1,234" && a.price == 1.234 && a.old == 1234 && a.n == 2
+	b := form_decode_with[Good]("price=1%2C234&old=", ".")?
+	assert b.price == 1234 && b.old == none
+	assert contains(error_of(form_decode_with[Good]("price=12+50", ",")) or "", "field \"price\": not a decimal number: '12 50'")
+	assert contains(error_of(form_decode_with[Good]("price=1", "")) or "", "sign before the decimals")
+	e := error_of(form_decode[Good]("price=1%2C234")) or ""
+	assert contains(e, "form_decode_with") && contains(e, "(text, \",\")") && form_decode[Good]("price=1.234")?.price == 1.234
+	text := ["name,price,n\na,\"1,234\",1\nb,\"12,50\",\nc,\"1.234\",\nd,x,\n"]
+	c := csv_from(() => {
+		if len(text) == 0 { return none }
+		return pop(text)
+	})
+	assert (csv_row_with[Good](c, ",")? or Good{}).price == 1.234 && (csv_row_with[Good](c, ",")? or Good{}).price == 12.5 && (csv_row_with[Good](c, ",")? or Good{}).price == 1234
+	assert contains(error_of(csv_row_with[Good](c, ",")) or "", "csv: line 5: field \"price\"") && csv_row_with[Good](c, ",")? == none
+}
+
+test "JSON and forms" {
+	i := item()
+	assert json_encode(i) == "{\"id\":0,\"name\":\"Tea\",\"price\":\"12.5\",\"old\":null}" && json_decode[Item](json_encode(i))? == i
+	assert json_decode[Item]("{\"id\":1,\"name\":\"\",\"price\":0.10000000000000000001}")?.price == dec("0.10000000000000000001")
+	assert error_of(json_decode[Item]("{\"id\":1,\"name\":\"\",\"price\":\"x\"}")) == "field \"price\": not a decimal number: 'x'"
+	assert error_of(json_decode[Item]("{\"id\":1,\"name\":\"\"}")) == "field \"price\": missing, expected Decimal"
+	b := Bill{items: [i], by: {"x": i.price}, pay: [Card("v", i.price)]}
+	assert json_decode[Bill](json_encode(b))? == b
+	f := form_decode[Item]("name=a&price=12%2C50&old=")?
+	assert f.price == dec("12.5") && f.old == none && form_decode[Item]("name=a")?.price == dec(0)
+	assert contains(error_of(form_decode[Item]("price=1%2C234")) or "", "may be a thousand or one")
+}
+
+test "messages, tables, templates and pages" {
+	i := item()
+	assert wire_decode[Item](wire_encode(i))? == i && error_of(wire_decode[Decimal](wire_encode("x"))) != none
+	many := [i, Item{price: dec("1234567890123456.5"), old: dec(-1)}]
+	s := xlsx_sheet("s", many)
+	assert s.formats == ["", "text", "", ""] && xlsx_rows[Item](s)? == many
+	text := ["id,name,price,old\n1,a,\"12,50\",\n2,b,3.25,-1\n"]
+	c := csv_from(() => pop(text))
+	a := csv_row_as[Item](c)? or Item{}
+	b := csv_row_as[Item](c)? or Item{}
+	assert a.price == dec("12.5") && a.old == none && b.price == dec("3.25") && b.old == dec(-1)
+	assert template_render("{{price}}{{#old}} was {{old}}{{/old}}", many[1])? == "1234567890123456.5 was -1"
+	assert html_text(html("<b title=${i.price}>${i.price}</b><input bind=${i.price}>")) == "<b title=\"12.5\">12.5</b><input value=\"12.5\">"
+}
+
+fn less(a str, b str) int {
+	x := dec_parse(a) catch e { return 2 }
+	y := dec_parse(b) catch e { return 2 }
+	return dec_cmp(x, y)
+}
+
+// The same questions to a table with an index and to one without.
+test "rows in the order of their amounts" {
+	dir := make_temp_dir()?
+	db := db_open("${dir}/a.db")?
+	db_insert(db, "items", item())?
+	db_insert(db, "items", Item{price: dec("9.5"), old: dec("-1")})?
+	assert map(db_select_as[Item](db, Query{table: "items", order: "price"})?, x => x.id) == [2, 1]
+	db_index(db, "a", "v")?
+	vals := ["", "x", "-", "007", "1.", "!", "zz", "12.50", "-0.5", "1e3", "2.5e-3", "99999999999999999999", "-99999999999999999999.5"]
+	for _ in 0..600 { append(vals, dec_text(dec_of_units(random(4000) - 2000, random(4)))) }
+	db_transaction(db, () => {
+		for v in vals {
+			db_insert(db, "a", {"v": v})?
+			db_insert(db, "b", {"v": v})?
+		}
+		return true
+	})?
+	got := map(db_select(db, Query{table: "a", order: "v"}), r => r["v"] or "")
+	for i in 1..len(got) { assert less(got[i - 1], got[i]) == 2 || less(got[i - 1], got[i]) <= 0 }
+	assert got[len(got) - 7..] == ["", "!", "-", "007", "1.", "x", "zz"]
+	ends := ["", "x", "0", "12.5", "-3.25", "1000", "-1000.125", "0.001", "99999999999999999998", "!", "zz", "1"]
+	for lo in ends {
+		for hi in ends {
+			for how in 0..3 {
+				q := Query{table: "b", where: "v", min: lo, max: hi}
+				if how == 1 { q.max = none }
+				if how == 2 { q.min = none }
+				slow := db_select(db, q)
+				q.table = "a"
+				assert db_select(db, q) == slow && db_count(db, q) == len(slow)
+				q.order = "v"
+				q.limit = 7
+				assert len(db_select(db, q)) == min(7, len(slow))
+			}
+		}
+	}
+	total := dec(0)
+	for v in vals { total = dec_add(total, dec_parse(v) or dec(0)) }
+	assert db_select(db, Query{table: "a", sum: "v"})[0]["sum"] == str(total)
+	assert len(db_check(db)) == 0
+	db_close(db)
+	delete_tree(dir)?
+}
+
+fn ids_of(rows []map[str]str) str { return join(map(rows, r => r["id"] or ""), ",") }
+
+struct Tally { bal Decimal  count int  sum Decimal }
+struct Both { bal Decimal  rate_p Decimal  rate_n str }
+struct Named { bal str  count int }
+
+test "one amount in a database, however it is written" {
+	dir := make_temp_dir()?
+	for indexed in [false, true] {
+		db := db_open("${dir}/a${indexed}.db")?
+		if indexed {
+			db_index(db, "acc", "bal")?
+			db_index(db, "acc", "code")?
+			db_index(db, "rate", "p")?
+		}
+		for v in ["100.00", "50.50", "100", "100.001", "50.5", "0", "-0.00", "0.0", "-0.5", "1000", "x", "", "50.500", "-0.50", "100.0", "1e2"] { db_insert(db, "acc", {"bal": v, "code": v})? }
+		q := (e Decimal) => ids_of(db_select(db, Query{table: "acc", where: "bal", eq: e}))
+		assert [q(100), q(dec("100.00")), q(50.5), q(0), q(-0.5), q(1000), q(7)] == ["1,3,15", "1,3,15", "2,5,13", "6,7,8", "9,14", "10", ""]
+		// A text is a text, in any field.
+		assert ids_of(db_select(db, Query{table: "acc", where: "bal", eq: "100"})) == "3" && db_count(db, Query{table: "acc", where: "code", eq: "50.50"}) == 1
+		d := dec(100)
+		assert ids_of(db_select(db, Query{table: "acc", where: "bal", eq: d, desc: true, limit: 2})) == "15,3" && db_count(db, Query{table: "acc", where: "bal", eq: d, limit: 2}) == 2
+		assert ids_of(db_select(db, Query{table: "acc", where: "code", eq: "100", also: Query{where: "bal", eq: d}})) == "3"
+		assert ids_of(db_select(db, Query{table: "acc", where: "id", min: "3", also: Query{where: "bal", eq: d}})) == "3,15"
+		assert map(db_select_as[Acc](db, Query{table: "acc", where: "bal", eq: d})?, a => a.id) == [1, 3, 15]
+		some := Query{table: "acc", where: "bal", min: "0", max: "100", group: "bal", sum: "bal"}
+		g := db_select_as[Tally](db, some)?
+		assert map(g, r => "${r.bal}:${r.count}:${r.sum}") == ["0:3:0", "50.5:3:151.5", "100:3:300", "100:1:100"]
+		assert len(db_select(db, some)) == 10 && len(db_select_as[Named](db, some)?) == 10
+		db_insert(db, "rate", Rate{p: 50.5, n: "a"})?
+		db_insert(db, "rate", {"p": "100.000", "n": "b"})?
+		both := Query{table: "acc", join: "rate", on: "bal", to: "p"}
+		assert map(db_select_as[Both](db, both)?, r => "${r.bal}${r.rate_n}") == ["100b", "50.5a", "100b", "50.5a", "50.5a", "100b"] && len(db_select(db, both)) == 1
+		both.order = "rate_n"
+		both.desc = true
+		both.limit = 4
+		assert map(db_select_as[Both](db, both)?, r => "${r.bal}${r.rate_n}") == ["100b", "100b", "100b", "50.5a"]
+		assert db_remove_rows(db, Query{table: "acc", where: "code", eq: "50.50"})? == 1 && q(50.5) == "5,13"
+		assert db_remove_rows(db, Query{table: "acc", where: "bal", eq: d})? == 3 && q(100) == ""
+		db_close(db)
+	}
+	delete_tree(dir)?
+}

@@ -21,6 +21,10 @@ fn schema_put(c Ck, t int, open []str, out []byte) str {
 		push(out, "{\"type\":\"${plain}\"}")
 		return ""
 	}
+	if text_back(c, t) != "" {
+		push(out, "{\"type\":\"string\",\"description\":\"${lower(show(c, t))}\"}")
+		return ""
+	}
 	if tree.tt_is_list(tt, t) {
 		push(out, "{\"type\":\"array\",\"items\":")
 		bad := schema_put(c, tt.a[t], open, out)

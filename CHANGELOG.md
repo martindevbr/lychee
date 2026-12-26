@@ -2,7 +2,7 @@
 
 Each release on GitHub takes its notes from the section of its version here. Before tagging `vX.Y.Z`, rename "Unreleased" to `X.Y.Z` and set the same version in `VERSION`.
 
-## Unreleased
+## 0.47.0
 
 New:
 

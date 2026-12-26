@@ -19,7 +19,10 @@ fn wire_text(c Ck, t int) str {
 		n := x.todo[at]
 		at += 1
 		name := x.names[n]
-		if has(c.structs, n) {
+		if text_back(c, tree.tt_named(c.tt, n)) != "" {
+			// It crosses as its text, as a struct with one would.
+			append(out, "struct ${name}{text str}")
+		} else if has(c.structs, n) {
 			i := c.structs[n]
 			fields := []
 			for k, f in c.s_fields[i] { append(fields, "${f} ${_text_of(c, x, c.s_ftys[i][k])}") }

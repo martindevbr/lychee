@@ -314,6 +314,17 @@ fn generic_call(c Ck, gname str, us []U, args []tree.TE, deferred []bool, pos in
 		error(c, pos, "E018", "cannot infer ${join(missing, ", ")} for '${name}'", "write the types: `${name}[${join(tps, ", ")}](...)`, or declare the result with its type: `var x ${show(c, r)} = ${name}(...)`")
 		return ck_bad(pos)
 	}
+	// The digits of `dec(0.1234567890123456789)` as they are written.
+	if gname == "dec" && is_number(c, gr) && args[0].ty == tree.TY_FLOAT { args[0] = to_number(c, args[0], gr) }
+	if gname == "dec" && args[0].ty == gr { return args[0] }
+	if gname == "db_select_as" && !trusted(c) {
+		t := b[tps[0]]
+		text_for_amount(c, args[1], t)
+		if tree.tt_is_named(c.tt, t) && has(c.structs, c.tt.name[t]) && any(c.s_fields[c.structs[c.tt.name[t]]], f => amount_in(c, t, f)) { return generic_call(c, "__db_select_amounts", us, args, map(args, a => false), pos, true, expect, targs) }
+	}
+	form := number_form(c, gname, b, tps)
+	if form == "__sum_${show(c, b[tps[0]])}" { return te_call(form, args, b[tps[0]], pos) }
+	if form != "" { return generic_call(c, form, us, args, map(args, a => false), pos, fok, expect, []) }
 	if gname == "sort_by" {
 		if any_err(c, args) { return ck_bad(pos) }
 		if !key_type(b[tps[1]]) { return sort_lists(c, args, b[tps[1]], pos) }
@@ -349,6 +360,7 @@ fn start_from(c Ck, before int, gp []int, args []tree.TE, deferred []bool, tps [
 			TeInt(v) {
 				for d in c.diags[before..] {
 					if d.msg == "return value: expected int, got float" { d.fix = "start from `${v}.0` instead of `${v}`" }
+					if d.msg == "return value: expected int, got Decimal" { d.fix = "start from `dec(${v})` instead of `${v}`" }
 				}
 				return
 			}

@@ -95,6 +95,8 @@ fn gen_call(c Ck, name str, ptargs []syntax.Type, us []U, pos int, fok bool, exp
 		if name == "__row_names" { return te_call(row_names(c, t), args, tree.tt_list(tt, tree.TY_STR), pos) }
 		return te_call(row_dec(c, t), args, t, pos)
 	}
+	if name == "__row_own_field" && len(targs) == 1 && trusted(c) { return own_field(c, targs[0], ck_list(c, us), pos) }
+	if name == "__row_plain" && len(targs) == 1 && trusted(c) { return plain_field(c, targs[0], ck_list(c, us), pos) }
 	if name == "__db_struct" && len(targs) == 1 && trusted(c) {
 		args := ck_list(c, us)
 		t := targs[0]
@@ -156,7 +158,7 @@ fn db_flat(c Ck, t int, pos int) bool {
 			ft := c.s_ftys[i][k]
 			e := ft
 			if tree.tt_is_opt(tt, ft) { e = tt.a[ft] }
-			if e != tree.TY_INT && e != tree.TY_FLOAT && e != tree.TY_BOOL && e != tree.TY_BYTE && e != tree.TY_STR && e != tree.TY_ERR {
+			if e != tree.TY_INT && e != tree.TY_FLOAT && e != tree.TY_BOOL && e != tree.TY_BYTE && e != tree.TY_STR && e != tree.TY_ERR && text_back(c, e) == "" {
 				error(c, pos, "E012", "database rows hold int, float, bool, byte and str fields, and their optionals: field '${f}' of ${n} is ${show(c, ft)}", fix)
 				return false
 			}
@@ -212,7 +214,7 @@ fn json_bad(c Ck, t int, seen []str) ?JsonBad {
 	}
 	if tree.tt_is_named(tt, t) {
 		n := tt.name[t]
-		if contains(seen, n) || is_dyn(c, t) { return none }
+		if contains(seen, n) || is_dyn(c, t) || text_back(c, t) != "" { return none }
 		append(seen, n)
 		// An unknown type, reported where it is written: nothing to add.
 		if !has_type(c, n) { return JsonBad{what: "", inside: true} }
@@ -263,6 +265,7 @@ fn json_fn(c Ck, t int, dec bool, pos int) str {
 		if dec { return "__json_dec_dyn" }
 		return "__dyn_put"
 	}
+	if text_back(c, t) != "" { return json_text_fn(c, t, dec) }
 	if tree.tt_is_list(tt, t) { return json_generic(c, "list", tt.a[t], t, dec, pos) }
 	if tree.tt_is_map(tt, t) {
 		if tt.a[t] == tree.TY_INT { return json_generic(c, "imap", tt.b[t], t, dec, pos) }
@@ -380,7 +383,7 @@ fn row_dec(c Ck, t int) str {
 	for k, ft in c.s_ftys[i] {
 		if tree.tt_is_opt(tt, ft) {
 			e := tt.a[ft]
-			push(s, "\tvar f${k} ?${show(c, e)} = none\n\tif __row_has(r, ${k}, ${e == tree.TY_INT || e == tree.TY_FLOAT || e == tree.TY_BOOL || e == tree.TY_BYTE}) { f${k} = ${row_value(c, e, k)} }\n")
+			push(s, "\tvar f${k} ?${show(c, e)} = none\n\tif __row_has(r, ${k}, ${e == tree.TY_INT || e == tree.TY_FLOAT || e == tree.TY_BOOL || e == tree.TY_BYTE || text_back(c, e) != ""}) { f${k} = ${row_value(c, e, k)} }\n")
 		} else {
 			push(s, "\tf${k} := ${row_value(c, ft, k)}\n")
 		}
@@ -398,6 +401,7 @@ fn row_value(c Ck, t int, k int) str {
 	if t == tree.TY_BOOL { return "__row_bool(r, ${k})" }
 	if t == tree.TY_BYTE { return "__row_byte(r, ${k})" }
 	if t == tree.TY_STR { return "__row_str(r, ${k})" }
+	if text_back(c, t) != "" { return "${text_back(c, t)}(__row_own(r, ${k}))?" }
 	nested := tree.tt_is_list(c.tt, t) || tree.tt_is_map(c.tt, t) || row_struct(c, t) >= 0
 	return "__row_json[${show(c, t)}](r, ${k}, ${nested})?"
 }
@@ -424,6 +428,8 @@ fn json_zero(c Ck, name str, t int) str {
 		return "\t${name} := make(${ts})\n"
 	} else if tree.tt_is_opt(tt, t) {
 		v = "none"
+	} else if text_back(c, t) != "" {
+		v = "${ts}{}"
 	} else {
 		return "\tvar ${name} ?${ts} = none\n"
 	}
@@ -450,6 +456,7 @@ fn json_names(fields []str) str {
 fn json_struct_src(c Ck, n str, fields []str, ftys []int, dec bool) str {
 	tt := c.tt
 	s := []
+	waits := (t int) => tree.tt_is_named(tt, t) && text_back(c, t) == ""
 	if !dec {
 		push(s, "fn __gen(buf []byte, v ${n}) {\n")
 		if len(fields) == 0 { push(s, "\tpush(buf, \"{}\")\n") }
@@ -465,7 +472,7 @@ fn json_struct_src(c Ck, n str, fields []str, ftys []int, dec bool) str {
 	push(s, "fn __gen(r JsonReader) !${n} {\n")
 	for i, t in ftys {
 		push(s, json_zero(c, "f${i}", t))
-		if !tree.tt_is_named(tt, t) && !tree.tt_is_opt(tt, t) { push(s, "\ts${i} := false\n") }
+		if !waits(t) && !tree.tt_is_opt(tt, t) { push(s, "\ts${i} := false\n") }
 	}
 	push(s, "\t__json_open(r, '{', \"an object\")?\n")
 	if len(fields) == 0 {
@@ -478,7 +485,7 @@ fn json_struct_src(c Ck, n str, fields []str, ftys []int, dec bool) str {
 		kw := " else if"
 		if i == 0 { kw = "\t\t\tif" }
 		push(s, "${kw} i == ${i} {\n\t\t\t\tf${i} = __json_dec[${show(c, t)}](r) catch e { fail __json_at(\".${f}\", e) }\n")
-		if !tree.tt_is_named(tt, t) && !tree.tt_is_opt(tt, t) { push(s, "\t\t\t\ts${i} = true\n") }
+		if !waits(t) && !tree.tt_is_opt(tt, t) { push(s, "\t\t\t\ts${i} = true\n") }
 		push(s, "\t\t\t}")
 	}
 	if len(fields) == 0 {
@@ -488,7 +495,7 @@ fn json_struct_src(c Ck, n str, fields []str, ftys []int, dec bool) str {
 	}
 	for i, f in fields {
 		t := ftys[i]
-		if tree.tt_is_named(tt, t) {
+		if waits(t) {
 			push(s, "\tif f${i} == none { fail __json_missing(\".${f}\", \"${shown(show(c, t))}\") }\n")
 		} else if !tree.tt_is_opt(tt, t) {
 			push(s, "\tif !s${i} && !r.loose { fail __json_missing(\".${f}\", \"${shown(show(c, t))}\") }\n")
@@ -496,14 +503,14 @@ fn json_struct_src(c Ck, n str, fields []str, ftys []int, dec bool) str {
 	}
 	open := 0
 	for i, t in ftys {
-		if tree.tt_is_named(tt, t) {
+		if waits(t) {
 			push(s, "\tif u${i} := f${i} {\n")
 			open += 1
 		}
 	}
 	vals := []
 	for i, f in fields {
-		if tree.tt_is_named(tt, ftys[i]) {
+		if waits(ftys[i]) {
 			append(vals, "${f}: u${i}")
 		} else {
 			append(vals, "${f}: f${i}")

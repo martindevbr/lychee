@@ -199,6 +199,10 @@ fn call(c Ck, name str, args []tree.TE, pos int, fok bool) tree.TE {
 		if tree.tt_has_err(tt, t) || !json_check(c, t, pos) { return ck_bad(pos) }
 		return te_call(json_fn(c, t, false, pos), args, tree.TY_VOID, pos)
 	}
+	if name == "__shown" && n == 1 && trusted(c) {
+		if tree.tt_has_err(tt, args[0].ty) { return ck_bad(pos) }
+		return te_call(shown_fn(c, args[0].ty), args, tree.TY_STR, pos)
+	}
 	if name == "__wire_enc" && n == 2 && trusted(c) { return wire_encode(c, args, pos) }
 	// A value for a page of std/template; what JSON cannot hold is refused as before.
 	if name == "__tpl_val" && n == 1 && trusted(c) {
@@ -493,6 +497,8 @@ fn call(c Ck, name str, args []tree.TE, pos int, fok bool) tree.TE {
 		unknown(c, pos, "E011", "function", name, fix)
 		return ck_bad(pos)
 	}
+	// Amounts have their place among the values of a database in programs that have them (std/db_decimal).
+	if starts_with(name, "__db_") && has(c.sigs, "__read_Decimal") && has(c.sigs, "${name}__exact") && !ends_with(c.files[c.file], "db_decimal") { name = "${name}__exact" }
 	sig := c.sigs[name]
 	if !trusted(c) && form == "" && starts_with(name, "__") { error(c, pos, "E050", "'${name}' is reserved for the standard library", "") }
 	ret := sig.ret

@@ -146,3 +146,56 @@ fn __row_json[T](r __Row, k int, nested bool) !T {
 	if __json_peek(j) >= 0 { fail "" }
 	return v
 }
+
+// The text of a type that has one of its own, as __json_own gives it. Without one it is "", which none of them reads.
+fn __row_own(r __Row, k int) str {
+	w := r.at[k]
+	s := ""
+	if w >= 0 { s = trim(__row_text(r, w)) }
+	if s == "" && r.loose && w != __ROW_NULL { return "0" }
+	return s
+}
+
+// The text of a type that has one of its own, such as Decimal: a string, or a number as it stands. An empty one of a
+// form is "0", as for numbers.
+fn __json_own(r JsonReader, what str) !str {
+	if __json_peek(r) == '"' {
+		s := trim(__json_string(r)?)
+		r.blank = s == ""
+		if r.blank && r.loose { return "0" }
+		return s
+	}
+	at := r.at
+	__json_number_end(r)
+	if at == r.at || r.text[at] == '+' { fail __json_expected(r, what) }
+	return r.text[at..r.at]
+}
+
+// form_decode for amounts with another sign before the decimals: `form_decode_with[Item](text, ",")?`. In a Decimal field
+// "1,234" is 1.234 with ",", and 1234 with ".".
+fn form_decode_with[T](text str, decimal str) !T {
+	pairs := []
+	for part in split(text, "&") {
+		if part == "" { continue }
+		k := find(part, "=")
+		if k < 0 { k = len(part) }
+		append(pairs, [__json_form_unescape(part[..k]), __json_form_unescape(part[min(k + 1, len(part))..])])
+	}
+	return __json_marked[T](pairs, decimal)?
+}
+
+// A struct from names and their texts, where a Decimal has `mark` before its decimals.
+fn __json_marked[T](pairs [][]str, mark str) !T {
+	if mark != "," && mark != "." { fail "the sign before the decimals is \",\" or \".\", not '${mark}'" }
+	buf := bytes("{")
+	for p in pairs {
+		if len(buf) > 1 { append(buf, ',') }
+		__json_quote(buf, p[0])
+		append(buf, ':')
+		v := p[1]
+		if trim(v) != "" { v = __row_plain[T](p[0], v, mark) catch e { fail "field \"${p[0]}\": ${e}" } }
+		__json_quote(buf, v)
+	}
+	append(buf, '}')
+	return __json_decode_loose[T](__as_str(buf))?
+}
