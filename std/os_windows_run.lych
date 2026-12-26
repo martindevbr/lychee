@@ -389,8 +389,7 @@ fn __os_run(argv []str, env []str, o RunOptions, out []byte, err []byte, st []in
 	if shared {
 		wait := -1
 		if ms > 0 { wait = ms }
-		// WAIT_TIMEOUT
-		if __wait_one(pi[0], wait) == 258 { st[2] = 2 }
+		if !__wait_until(pi[0], wait) { st[2] = 2 }
 	} else {
 		if len(input) > 0 { WriteFile(pin[1], input, len(input), __scratch(), 0) }
 		__close_handle(pin[1])
@@ -427,7 +426,7 @@ fn __os_run(argv []str, env []str, o RunOptions, out []byte, err []byte, st []in
 			st[1] += __cut(err, keep, keep)
 		}
 	}
-	if st[2] == 0 && ms > 0 && __wait_one(pi[0], max(end - __os_ticks(), 0)) == 258 { st[2] = 2 }
+	if st[2] == 0 && ms > 0 && !__wait_until(pi[0], max(end - __os_ticks(), 0)) { st[2] = 2 }
 	if st[2] == 2 {
 		__job_kill(job, 1)
 		// In case the system gave no job.

@@ -388,7 +388,7 @@ fn __lim_run(argv []str, env []str, o RunOptions, out []byte, err []byte, st []i
 	if o.output != "" && !__lim_path("write", o.output, true) { return 0 }
 	st[2] = 0
 	left := __lim_end - __os_ticks()
-	if __lim_end == 0 || left > 1000000000 || (o.timeout > 0 && o.timeout < left) { return __os_run(argv, env, o, out, err, st) }
+	if __lim_end == 0 || (o.timeout > 0 && o.timeout < left) { return __os_run(argv, env, o, out, err, st) }
 	// What it runs ends just before the program does, and nobody is told of that any more.
 	own := o.timeout
 	o.timeout = max(left - 50, 1)
@@ -465,13 +465,7 @@ fn __lim_start() {
 
 // On a thread of its own. p is __lim_clock of the first one.
 fn __lim_watch(p int) {
-	left := __ld(p + 16)
-	while left > 0 {
-		// The system of Windows takes 32 bits.
-		k := min(left, 1000000000)
-		__os_sleep(k)
-		left -= k
-	}
+	__os_sleep(__ld(p + 16))
 	// Who reads what it prints may have stopped: then the writing below never ends.
 	spawn(__lim_cut)
 	__eprint(__lim_over_text())

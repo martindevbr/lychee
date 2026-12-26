@@ -432,6 +432,11 @@ fn __os_unix_ms() int {
 }
 
 fn __os_sleep(ms int) {
+	// Sleep takes 32 bits, and all of them set are for ever.
+	while ms > 1000000000 {
+		__sleep(1000000000)
+		ms -= 1000000000
+	}
 	__sleep(ms)
 }
 
