@@ -36,13 +36,16 @@ fn __tls_message(t TlsState, sock int) ![]byte {
 			if t.old { __tls_bad(t, 10, "the server sent an unexpected message")? }
 			continue
 		}
-		// Old servers warn that they do not know the name, and go on (RFC 6066, section 3).
-		if kind[0] == 21 && len(data) == 2 && data[0] == 1 && data[1] == 112 && !t.warned {
+		// Old servers warn that they do not know the name, and go on (RFC 6066, section 3): once, before
+		// their ServerHello.
+		if kind[0] == 21 && len(data) == 2 && data[0] == 1 && data[1] == 112 && !t.warned && t.suite == 0 && len(t.hs) == 0 {
 			t.warned = true
 			continue
 		}
 		if kind[0] == 21 {
-			if len(data) >= 2 && (data[1] == 40 || data[1] == 70 || data[1] == 71) { fail "no TLS version or cipher in common" }
+			// handshake_failure, or one of those about certificates.
+			if t.asked && len(data) >= 2 && (data[1] >= 40 && data[1] <= 46 || data[1] == 116) { fail "the server wants a certificate of the client, which this library cannot give (alert ${data[1]})" }
+			if t.suite == 0 && len(data) >= 2 && (data[1] == 40 || data[1] == 70 || data[1] == 71) { fail "no TLS version or cipher in common" }
 			if len(data) >= 2 { fail "the server sent alert ${data[1]}" }
 			fail "the server sent an alert"
 		}

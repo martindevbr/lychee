@@ -173,7 +173,6 @@ fn __tls12_handshake(t TlsState, sock int, tr []byte, random []byte, sid []byte,
 	theirs := m[6..38]
 	var leaf ?X509Cert = none
 	var key []byte = []
-	requested := false
 	// Certificate, ServerKeyExchange, CertificateRequest (which may be missing), ServerHelloDone.
 	last := 2
 	while last != 14 {
@@ -187,8 +186,18 @@ fn __tls12_handshake(t TlsState, sock int, tr []byte, random []byte, sid []byte,
 		} else if kind == 12 && last == 11 {
 			if c := leaf { key = __tls12_key(t, m, c, __cr_cat(random, theirs))? }
 		} else if kind == 13 && last == 12 {
-			// What it asks for does not matter: there is no certificate to give.
-			requested = true
+			// Kinds of certificates, schemes and authorities. What they are does not matter: there is no
+			// certificate to give.
+			at := 4
+			for i, size in [1, 2, 2] {
+				if at + size > len(m) { __tls_bad(t, 50, bad)? }
+				n := int(m[at])
+				if size == 2 { n = __u16(m, at) }
+				if n == 0 && i < 2 { __tls_bad(t, 50, bad)? }
+				at += size + n
+			}
+			if at != len(m) { __tls_bad(t, 50, bad)? }
+			t.asked = true
 		} else if kind == 14 && (last == 12 || last == 13) {
 			if len(m) != 4 || len(t.hs) != 0 { __tls_bad(t, 50, bad)? }
 		} else {
@@ -202,7 +211,7 @@ fn __tls12_handshake(t TlsState, sock int, tr []byte, random []byte, sid []byte,
 	if len(shared) == 0 { __tls_bad(t, 47, "the server sent an invalid key")? }
 	var flight []byte = []
 	// No client certificate: an empty list.
-	if requested { flight = [11, 0, 0, 3, 0, 0, 0] }
+	if t.asked { flight = [11, 0, 0, 3, 0, 0, 0] }
 	append(flight, __ts_message(16, __cr_cat([byte(len(pair[1]))], pair[1]))...)
 	append(tr, flight...)
 	var master []byte = []
