@@ -167,7 +167,7 @@ One line per file, from the first comment of each. [ARCHITECTURE.md](ARCHITECTUR
 | interp/check | 290 | Part of interp: the allocator of the checking mode, and how a program that it caught ends |
 | interp/code | 290 | Part of interp: the optimized form of a function as words that are quick to run |
 | interp/files | 460 | Part of interp: the system that a program sees when it does not meet the real one: that of the playground, and of LYCHEE_INTERP=1 |
-| interp/host | 400 | Part of interp: system calls of the checking mode, which on Linux go to the real system, so that programs with files, sockets and other programs can be ... |
+| interp/host | 420 | Part of interp: system calls of the checking mode, which on Linux go to the real system, so that programs with files, sockets and other programs can be ... |
 | interp/interp | 230 | Runs a program without machine code, by interpreting its optimized form |
 | interp/repeat | 410 | Part of interp: runs a program again from its recording (tape) |
 | interp/run | 450 | Part of interp: runs the instructions of the current thread |
@@ -512,7 +512,7 @@ One line per file, from the first comment of each. [ARCHITECTURE.md](ARCHITECTUR
 | os_linux_files | 350 | Operating system layer for Linux: files |
 | os_linux_lib | 140 | Libraries made of Lychee, for Linux: threads of the host, faults, the environment |
 | os_linux_net | 580 | Operating system layer for Linux: sockets, for std/http and its client |
-| os_linux_proc | 580 | Operating system layer for Linux: programs that std/proc starts, watches and ends |
+| os_linux_proc | 590 | Operating system layer for Linux: programs that std/proc starts, watches and ends |
 | os_linux_profile | 70 | Operating system layer for Linux: the clock of `lychee profile` where the counters of the kernel are forbidden, and its file (std/profile.lych) |
 | os_linux_record | 490 | Operating system layer for Linux: what a program built with --record adds to itself |
 | os_linux_record_calls | 260 | Part of os_linux_record: which system calls of a recorded program are written down, and how, and its environment |
@@ -563,7 +563,7 @@ One line per file, from the first comment of each. [ARCHITECTURE.md](ARCHITECTUR
 | prelude_threads | 470 | Core library: threads, spawn and wait, and the memory that threads share |
 | prelude_trace | 420 | Core library: recover points and stack traces |
 | proc | 130 | Programs that are started without waiting for them: how they are doing, what they use, and an end that reaches all they started |
-| proc_open | 490 | Part of std/proc: programs whose input and outputs are channels |
+| proc_open | 530 | Part of std/proc: programs whose input and outputs are channels |
 | profile | 80 | What `lychee profile` puts into a program besides itself: samples of where it is, written to the file that LYCHEE_PROFILE names |
 | regex | 510 | Regular expressions without backtracking blowup |
 | regex_letters | 200 | Part of std/regex: the letters of a text, one by one, and the sets of them that a class stands for |

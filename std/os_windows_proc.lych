@@ -295,12 +295,14 @@ fn __os_proc_end(p []int) {
 	__os_proc_use(p)
 }
 
-// Gives back what the state holds of the system, after the end. The job of what may go on stays open, since that
-// ends with its last handle.
+// Gives back what the state holds of the system, after the end.
 fn __os_proc_let(p []int) {
 	__close_handle(p[4])
-	if p[5] != 2 { __close_handle(p[10]) }
+	__close_handle(p[10])
 }
+
+// Whether something is still there of what one with leaves has left running. It ends with the last handle of its job.
+fn __os_proc_left(p []int) bool { return len(__job_ids(p[10])) > 0 }
 
 // The bytes of memory that it and what it started use now; brings +8 and +9 up to date.
 fn __os_proc_use(p []int) int {

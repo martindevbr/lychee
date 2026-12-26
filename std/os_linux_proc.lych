@@ -530,10 +530,15 @@ fn __os_proc_end(p []int) {
 
 // Gives back what the state holds of the system, after the end.
 fn __os_proc_let(p []int) {
-	// The keeper of what may go on waits for the end of this program at the other end of the socket.
-	if p[5] == 2 { return }
 	__os_close(p[4])
-	if p[5] == 0 { __wait_pid(p[3] & 4194303) }
+	if p[5] != 1 { __wait_pid(p[3] & 4194303) }
+}
+
+// Whether something is still there of what one with leaves has left running. The keeper ends with the last of them,
+// and waits for the end of this program at the other end of the socket: POLLHUP comes once that is closed.
+fn __os_proc_left(p []int) bool {
+	fd := [p[4] & 0xFFFFFFFF]
+	return __poll(__buf(__addr(fd)), 1, 0) == 0
 }
 
 // Asks one of this program to end (SIGTERM).
