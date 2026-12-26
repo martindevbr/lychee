@@ -156,3 +156,25 @@ test "after `or`, in inner loops, without a value, and with errors passed on" {
 	ends(500)
 	ends(3)
 }
+
+fn _hit(n int, stop int) Hit {
+	parallel for i in 0..n { if slow(i) >= 0 && i >= stop { return Hit{at: i, names: ["n${i}"]} } }
+	return Hit{}
+}
+
+fn _fails(n int, stop int) ! {
+	parallel for i in 0..n { if slow(i) >= 0 && i >= stop { fail "at ${i}" } }
+}
+
+test "the values and errors of later turns leave nothing in memory" {
+	for n in [40, 2000] {
+		_hit(n, 9)
+		_fails(n, 9) catch e { }
+		before := live_objects()
+		for k in 0..50 {
+			assert _hit(n, n / 3 + k % 7).names[0] == "n${n / 3 + k % 7}"
+			assert error_of(attempt(() => _fails(n, n / 3)?)) == "at ${n / 3}"
+		}
+		assert live_objects() == before
+	}
+}
