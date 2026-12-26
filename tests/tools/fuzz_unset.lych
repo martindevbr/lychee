@@ -1,0 +1,132 @@
+// Random programs over structs with fields that nobody sets, with and without what the compiler makes of that.
+//
+//     lychee run tests/tools/fuzz_unset.lych [--seed N] [--programs N]
+//
+// compiler/lower/fields.lych reads a field that no reached code sets as "", 0, false or none, leaves out what stands
+// behind such a condition, also where a function asks for it, and looks again. The functions here ask for such fields,
+// for fields that are set in one place, perhaps only behind another condition, and do something beside: they write to
+// a log or read an element that may be missing. The answers and the log must be the same as in a build with
+// LYCHEE_OPT=parts, which has none of it. (LYCHEE_OPT=fields keeps every condition and so cannot show an effect that is
+// lost.) LYCHEE names the compiler.
+import "../../tools/kit.lych"
+import "gen.lych"
+import "ways.lych"
+import "std/args"
+import "std/fs"
+
+struct Opts { seed ?int  programs ?int }
+
+const HEAD = "struct Asks {
+	join str
+	order int
+	also ?str
+	on bool
+	next ?Asks
+	n int
+}
+
+struct Found {
+	groups ?Asks
+	text str
+	most int
+	seen int
+}
+
+fn told(log []int, n int) bool {
+	append(log, n)
+	return n % 2 == 0
+}
+
+"
+
+struct Gen { fns int  number int }
+
+// A condition on x; with `log` also one that does something.
+fn cond(g Gen, x str, deep int) str {
+	if deep > 0 && chance(0.55) {
+		if chance(0.2) { return "!(${cond(g, x, deep - 1)})" }
+		return "${either(chance(0.3), "(${cond(g, x, deep - 1)})", part(g, x))} ${pick(["&&", "||"])} ${either(chance(0.3), "(${cond(g, x, deep - 1)})", part(g, x))}"
+	}
+	return part(g, x)
+}
+
+fn part(g Gen, x str) str {
+	g.number += 1
+	if chance(0.3) { return pick(["told(log, ${g.number})", "!told(log, ${g.number})", "xs[${x}.n] > ${random(3)}", "told(log, xs[${x}.n])"]) }
+	if g.fns > 0 && chance(0.25) { return "${pick(["", "!"])}f${random(g.fns)}(log, xs, ${x})" }
+	return pick(["${x}.join != \"\"", "${x}.join == \"\"", "len(${x}.join) > 0", "${x}.order > ${random(2)}", "${x}.order == 0", "${x}.order <= 1", "${x}.also != none", "${x}.also == none", "${x}.on", "!${x}.on", "${x}.next != none", "${x}.n > 1", "true"])
+}
+
+// A value with some of the fields; most programs leave the same ones out everywhere.
+fn made(g Gen, given []str) str {
+	out := ["n: ${random(5)}"]
+	for f in given {
+		if chance(0.3) { append(out, f) }
+	}
+	return "Asks{${join(out, ", ")}}"
+}
+
+fn use(g Gen, given []str, ind int, out []str) {
+	t := repeat("\t", ind)
+	c := cond(g, "a", 1)
+	g.number += 1
+	k := random(7)
+	if k == 0 {
+		append(out, "${t}if ${c} { append(log, ${g.number}) } else { append(log, -${g.number}) }")
+	} else if k == 1 {
+		append(out, "${t}for _ in 0..3 {\n${t}\tif !(${c}) { break }\n${t}\tappend(log, ${g.number})\n${t}}")
+	} else if k == 2 {
+		append(out, "${t}v${g.number} := ${c}\n${t}append(log, int(v${g.number}))")
+	} else if k == 3 {
+		append(out, "${t}k${g.number} := 0\n${t}while ${c} {\n${t}\tk${g.number} += 1\n${t}\tif k${g.number} > 2 { break }\n${t}}\n${t}append(log, k${g.number})")
+	} else if k == 4 {
+		append(out, "${t}if ${c} { w.${pick(["groups = a", "text = \"t${g.number}\"", "most = ${g.number}"])} }")
+	} else if k == 5 {
+		append(out, "${t}if y := w.groups { append(log, y.n + ${g.number}) }\n${t}if w.text != \"\" || w.most > 0 { append(log, len(w.text) + w.most) }")
+	} else {
+		append(out, "${t}if ${c} {\n${t}\t${pick(["a.on = true", "a.join = \"j\"", "a.order += 1", "a.also = \"s\"", "a.next = a", "w.seen += 1"])}\n${t}\tappend(log, ${g.number})\n${t}}")
+	}
+}
+
+fn program() str {
+	g := Gen{}
+	out := [HEAD]
+	given := sample(["join: \"x\"", "order: 2", "also: \"y\"", "on: true", "next: Asks{n: 1}"], random(4))
+	for i in 0..6 {
+		append(out, "fn f${i}(log, xs []int, a Asks) bool { return ${cond(g, "a", 2)} }\n")
+		g.fns = i + 1
+	}
+	for i in 0..4 {
+		body := []
+		for _ in 0..between(3, 8) { use(g, given, 1, body) }
+		append(out, "fn run${i}(log, xs []int, a Asks) int {\n\tw := Found{seen: a.n}\n${join(body, "\n")}\n\treturn w.seen + len(w.text) + w.most\n}\n")
+	}
+	append(out, "fn main() {")
+	for i in 0..4 {
+		for _ in 0..3 {
+			g.number += 1
+			append(out, "\tl${g.number} := make([]int, 0)\n\tr${g.number} := attempt(() => run${i}(l${g.number}, [2, 1, 0], ${made(g, given)})) catch e {\n\t\tprintln(e)\n\t\t-1\n\t}\n\tprintln(r${g.number}, l${g.number})")
+		}
+	}
+	append(out, "}")
+	return join(out, "\n") + "\n"
+}
+
+fn main() ! {
+	o := args_as[Opts]("fuzz_unset [--seed N] [--programs N]")
+	seeded(o.seed)
+	dir := make_temp_dir()?
+	path := dir + "/p.lych"
+	count := o.programs or 100
+	told := 0
+	for _ in 0..count {
+		src := program()
+		write_file(path, src)?
+		x := start(ready(Native(""), path, dir + "/a", false)?, [], 60)?
+		y := start(ready(Native("parts"), path, dir + "/b", false)?, [], 60)?
+		if !same(x, y, false) || x.code != 0 { fail "DIFFERENT: program in ${keep_program("fuzz_unset", src)?}: ${difference(x, y)}\n${readable(x.err)}" }
+		told += len(lines(x.out))
+	}
+	delete_tree(dir)?
+	println("${count} programs, ${told} lines: the same with and without fields that are taken for unset")
+}

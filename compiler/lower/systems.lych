@@ -240,6 +240,22 @@ fn _is_name(e tree.TE) bool {
 	return name == "os_name" || name == "__os_name"
 }
 
+// Whether evaluating a condition does nothing: no call but of functions that are known, and nothing that can stop the
+// program, such as an index.
+fn _silent(h Here, e tree.TE) bool {
+	match e.k {
+		TeBool(_) { return true }
+		TeInt(_) { return true }
+		TeStr(_) { return true }
+		TeNone { return true }
+		TeLen(x) { return _silent(h, x) }
+		TeUnary(op, x) { return op == "!" && _silent(h, x) }
+		TeBinary(op, a, b) { return contains(["&&", "||", "==", "!=", "<", "<=", ">", ">="], op) && _silent(h, a) && _silent(h, b) }
+		TeCall(name, xs) { return (name == "__streq" || name == "__keyed" || _is_name(e) || has(h.sure, name)) && all(xs, x => _silent(h, x)) }
+		else { return _quiet(e) }
+	}
+}
+
 // Whether the answer comes from the system alone, before anything else is evaluated.
 fn _asks(h Here, e tree.TE) bool {
 	if h.check { return false }
