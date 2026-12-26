@@ -181,7 +181,7 @@ fn lw_stmt(l Lower, s tree.TS) {
 		TsBreak { exit_loop(l, true) }
 		TsContinue { exit_loop(l, false) }
 		TsExpr(e) {
-			if map_update(l, e) { return }
+			if map_update(l, e) || onto_key(l, e) { return }
 			v := lw_expr(l, e)
 			if l.cx.counts[e.ty] != PLAIN { release(l, v) }
 		}
@@ -210,10 +210,18 @@ fn lw_let(l Lower, e tree.TE, slot int) {
 }
 
 fn assign(l Lower, target tree.TE, e tree.TE, pos int) {
+	if onto(l, target, e) { return }
 	counted := l.cx.counts[target.ty] != PLAIN
 	match target.k {
 		TeLocal(slot) {
 			lent := l.plan.free[slot]
+			if !lent && hands(l, slot, e) {
+				l.hand = slot
+				v := lw_expr(l, e)
+				l.hand = -1
+				mov(l, slot, v)
+				return
+			}
 			v := lw_value(l, e, lent)
 			if !lent && l.cx.counts[l.slot_types[slot]] != PLAIN {
 				// Keep the old value, store the new one, then release the old.
@@ -382,7 +390,7 @@ fn lw_return(l Lower, e tree.TE) {
 		v = ir.reg(slot)
 		disown(l, slot)
 	} else {
-		v = lw_expr(l, e)
+		v = onto_last(l, e) or lw_expr(l, e)
 	}
 	release_range(l, 0, 0)
 	lw_ret(l, v, !l.void, 0, l.fallible)

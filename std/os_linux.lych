@@ -21,15 +21,8 @@ fn __setgb(block int) { }
 fn __sigreturn() { }
 
 fn __os_guard(main bool) {
-	ss := 0
-	if !main && __ld(__me + 8) & 16 != 0 {
-		// Below the stack of a berth (__os_thread), since the heap goes when a thread ends.
-		ss = __ld(__me + 88)
-		__st(ss, ss)
-	} else {
-		ss = __chunk(24)
-		__st(ss, __chunk(65536))
-	}
+	ss := __chunk(24)
+	__st(ss, __chunk(65536))
 	__st(ss + 8, 0)
 	__st(ss + 16, 65536)
 	__syscall(131, ss, 0, 0, 0, 0, 0)
@@ -44,6 +37,15 @@ fn __os_guard(main bool) {
 		__syscall(13, 11, act, 0, 8, 0, 0)
 		__syscall(13, 7, act, 0, 8, 0, 0)
 	}
+}
+
+// For the berth of record s: below its stack (__os_thread), since the heap goes when a thread ends.
+fn __os_guard_berth(s int) {
+	ss := __ld(s + 88)
+	__st(ss, ss)
+	__st(ss + 8, 0)
+	__st(ss + 16, 65536)
+	__syscall(131, ss, 0, 0, 0, 0, 0)
 }
 
 // ---- stop requests ----
@@ -70,6 +72,7 @@ fn __os_on_signal(unused int, uc int) {
 
 // The guard page of a stack stays in place after a fault on Linux.
 fn __os_restack() bool { return true }
+fn __os_stack() { __touch_stack() }
 
 // The kernel calls the handler with (signal, siginfo, ucontext) in rdi, rsi and rdx; Lychee
 // reads its second argument from rdx, so uc is the ucontext. In it, the general registers
@@ -160,11 +163,7 @@ fn __os_say(p int, n int, w int, wn int) {
 
 fn __os_exit(code int) {
 	// Process groups started by spawn end with this program.
-	if __groups != 0 {
-		for i in 0..64 {
-			if __ld(__groups + i * 8) > 0 { __syscall(62, 0 - __ld(__groups + i * 8), 9, 0, 0, 0, 0) }
-		}
-	}
+	if __has_started() && __proc != 0 { __kids_end() }
 	__syscall(231, code, 0, 0, 0, 0, 0)
 }
 
@@ -331,7 +330,7 @@ fn __exit_thread(stack int, size int) { }
 fn __os_thread(t int) bool {
 	size := 8388608
 	// mmap: read and write, private, anonymous, stack, no reserve
-	// A berth has the stack for signals below that page: see __os_guard.
+	// A berth has the stack for signals below that page: see __os_guard_berth.
 	below := 0
 	if __ld(t + 8) & 16 != 0 { below = 65536 }
 	size += below
@@ -380,7 +379,10 @@ fn __os_ended(t int) bool { return __get_shared(t + 80) & 4294967295 == 0 }
 
 // Unmaps the thread's own stack and ends the thread.
 fn __os_thread_end(t int) {
-	__exit_thread(__ld(t + 88), __ld(t + 96))
+	base := __ld(t + 88)
+	size := __ld(t + 96)
+	if __has_started() { __outlive(t, true) }
+	__exit_thread(base, size)
 }
 
 // A lock is a futex word: 0 free, 1 taken, 2 taken with waiters (Drepper, "Futexes are tricky").

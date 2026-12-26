@@ -1,0 +1,102 @@
+// A shopping list for a household.   lychee dev server.lych
+import "std/app"
+import "std/crypto"
+import "std/db"
+import "std/encoding"
+import "std/fs"
+import "shared.lych"
+
+struct Member { user int  name str  home int }
+
+struct Entry { id int  home int  text str  done bool  by str }
+
+fn members(db Db, field str, value str) ![]Member {
+	return db_select_as[Member](db, Query{table: "members", where: field, eq: value})?
+}
+
+fn home_of(db Db, user AppUser) !int {
+	for m in members(db, "user", str(user.id))? { return m.home }
+	fail "Join a household first."
+}
+
+fn entries(db Db, home int) ![]Entry {
+	return db_select_as[Entry](db, Query{table: "items", where: "home", eq: str(home)})?
+}
+
+fn enter(db Db, user AppUser, home int) ! {
+	if len(members(db, "user", str(user.id))?) > 0 { fail "You are in a household already." }
+	db_insert(db, "members", Member{user: user.id, name: user.name, home: home})?
+}
+
+fn home(db Db, user AppUser) !?Home {
+	id := home_of(db, user) or return none
+	row := db_row(db, "homes", id) or return none
+	people := map(members(db, "home", str(id))?, m => m.name)
+	items := map(entries(db, id)?, e => Item{id: e.id, text: e.text, done: e.done, by: e.by})
+	return Home{code: row["code"], people: people, items: items}
+}
+
+fn join_home(db Db, user AppUser, code str) ! {
+	for row in db_select(db, Query{table: "homes", where: "code", eq: upper(trim(code))}) {
+		enter(db, user, parse_int(row["id"])?)?
+		return
+	}
+	fail "No household has this code."
+}
+
+fn add(db Db, user AppUser, text str) ! {
+	if trim(text) == "" || len(text) > 200 { fail "Write what to buy, in 200 letters at most." }
+	db_insert(db, "items", Entry{home: home_of(db, user)?, text: trim(text), by: user.name})?
+}
+
+fn tick(db Db, user AppUser, id int, done bool) ! {
+	e := db_row_as[Entry](db, "items", id)? or fail "Somebody has removed this."
+	if e.home != home_of(db, user)? { fail "Somebody has removed this." }
+	db_update(db, "items", id, {"done": str(done)})?
+}
+
+fn tidy(db Db, user AppUser) ! {
+	for e in entries(db, home_of(db, user)?)? {
+		if e.done { db_remove(db, "items", e.id)? }
+	}
+}
+
+fn shop(db Db, user AppUser) Shop {
+	return Shop{
+		home: () => home(db, user)?,
+		start: () => enter(db, user, db_insert(db, "homes", {"code": upper(hex_encode(random_bytes(5)))})?)?,
+		join: code => join_home(db, user, code)?,
+		add: text => add(db, user, text)?,
+		tick: (id, done) => tick(db, user, id, done)?,
+		tidy: () => tidy(db, user)?,
+	}
+}
+
+fn main() ! {
+	db := db_open("shopping.db")?
+	db_index(db, "members", "user")?
+	db_index(db, "members", "home")?
+	db_index(db, "homes", "code")?
+	db_index(db, "items", "home")?
+	app_serve(App{name: "Shopping", db: db}, user => shop(db, user))?
+}
+
+test "a household sees its own list" {
+	dir := make_temp_dir()?
+	db := db_open("${dir}/test.db")?
+	ann := shop(db, AppUser{id: 1, name: "Ann"})
+	bob := shop(db, AppUser{id: 2, name: "Bob"})
+	ann.start()?
+	ann.add("Milk")?
+	assert error_of(bob.add("Bread")) == "Join a household first." && bob.home()? == none
+	assert error_of(bob.tick(1, true)) == "Join a household first."
+	h := ann.home()? or fail "no household"
+	bob.join(lower(h.code))?
+	bob.tick(1, true)?
+	seen := ann.home()? or fail "no household"
+	assert seen.people == ["Ann", "Bob"] && seen.items == [Item{id: 1, text: "Milk", done: true, by: "Ann"}]
+	ann.tidy()?
+	assert (bob.home()? or fail "no household").items == []
+	db_close(db)
+	delete_tree(dir)?
+}

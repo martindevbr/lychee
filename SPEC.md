@@ -65,9 +65,9 @@ test "parse" {
 - Structs, lists and maps are references: `b := a` is the same one, also for structs. `xs[a..b]` is a copy.
 - `m[k]` without the key stops the program, as an index out of range, a division by zero, an int overflow and a failed `assert` do (exit code 2). Write `m[k] or 0`, `if v := m[k] { }`, `has(m, k)`.
 - `s[i]` and `'a'` are bytes, and text takes a byte as its number: `t += chr(s[i])`. For long texts `push(buf, s)` on a `[]byte`, then `str(buf)`. `"${x}"` takes any value: floats as `1.0`, an optional text with quotes.
-- Maps keep the order of insertion. `==` compares lists and structs by content.
+- Maps keep the order of insertion. A key is an int, a str or a struct of such fields: `seen[Cell{x: 1, y: 2}] = true`. `==` compares lists and structs by content.
 - There are no globals but `const`, and one result per function: return a struct. `if` and `match` give no value.
-- `defer close(h)` runs when its block, not the function, ends, however that is; `errdefer undo(h)` only when an error leaves it.
+- `defer close(h)` runs when its block (not the function) ends; `errdefer undo(h)` only on an error.
 - Types: `int float byte bool str []T map[K]V ?T chan T fn(int) str`; generic `fn first[T](xs []T) ?T`, `struct Pair[A, B] { a A  b B }`.
 
 ## Core functions
@@ -442,6 +442,27 @@ fn main() {
 ```
 
 The text stands in the call of `html`, with every tag closed; values are escaped. `oninput=${v => { s.q = v }}` gets the value of the field, `onkeydown` a name such as `"Enter"`. `given(opt, x => html("..."))` for optionals, `raw_html(s)` for trusted HTML. `every(ms, f)`, `after(ms, f)`, `stop(id)`; `place_now()`, `set_place("/x")` for the address behind `#`; `js_call("app.toast", [text])`, `js_ask(name, args, r => ...)` for a promise, `js_give("app.open", id => { ...; return "" })`. Tests: `html_text(view(s))`.
+
+### std/app
+
+Server, page and Android app in one project: accounts, functions of the server called from the page, live data, the last data offline. `lychee new app DIR` writes it, `lychee dev server.lych` runs it, `lychee build --target android page/page.lych` with `app server https://...` in lychee.mod makes the app.
+
+```
+struct Notes { all fn() ![]Note  add fn(str) ! }       // shared.lych, imported by both sides
+
+app_serve(App{name: "Notes", db: db}, user => Notes{   // server.lych, in main; user.id, user.name are certain
+	all: () => all(db, user)?, add: text => add(db, user, text)?,
+})?
+
+fn main() {                                            // page/page.lych, with std/ui
+	s := State{}
+	api := app_open[Notes]()
+	app_live(() => api.all()?, x => { s.notes = x })   // now, and again after every change by anybody
+	app_show("Notes", () => view(s, api))
+}
+```
+
+In the view `onclick=${() => app_do(() => api.add(s.text)?)}`, or `app_later("Add ${s.text}", () => ...)` for a change that waits when there is no connection; `app_then(() => api.add(t)?, () => { s.text = "" })`; `app_ask(() => f()?, got)`. The text of `fail` in a function is shown to the user; errors of the library that it passes on with `?` go to the log. Functions run one after another, each in a transaction: slow work goes to a thread that writes its result into the database. Classes that have a look: `bar rows card soft done`, `button.quiet`. Take money as text (`dec_parse`, `dec_text`). Another language: `AppWords`. Fields may be added to shared.lych, not changed: phones have older apps.
 
 ### std/oauth
 

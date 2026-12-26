@@ -93,7 +93,7 @@ fn look(cx lower.Cx) Found {
 	for name in NAMES_OF_PINS {
 		if k := cx.index[name] { w.near[k] = cx.prog.trusted[cx.prog.funcs[k].file] }
 	}
-	reach(calls, w.near)
+	reach(calls, w.near, -1)
 	if has(cx.index, "__event_add") && cx.live[cx.index["__event_add"]] { deaf_loops(w, calls) }
 	if main := cx.index["main"] { enter(w, main, []) }
 	if w.left <= 0 { w.found.open = true }

@@ -368,6 +368,37 @@ test "a variable named defer" {
 	assert defer == 3
 }
 
+// Texts that grow in place: one handed over by the caller, one in a field that the deferred block makes longer.
+struct Page {
+	text str
+	marks int
+}
+
+fn grow(p Page, out str, n int) str {
+	defer { p.text += "<${n}>" }
+	if n == 0 { return out + "." }
+	out += "${n},"
+	p.text += out
+	if n == 2 { return out + "two" }
+	out = grow(p, out, n - 1)
+	return out
+}
+
+fn page(p Page) str {
+	defer { p.marks += len(p.text) }
+	p.text += "a" + str(p.marks)
+	out := p.text
+	out = grow(p, out, 1)
+	out = grow(p, out, 3)
+	return p.text
+}
+
+test "a text that grows and a defer" {
+	p := Page{}
+	assert page(p) == "a0a01,<0><1>a01,.3,a01,.3,2,<2><3>"
+	assert p.marks == 34 && p.text == "a0a01,<0><1>a01,.3,a01,.3,2,<2><3>"
+}
+
 test "nothing is kept or freed twice" {
 	l := Log{}
 	turn := () => {
@@ -381,6 +412,7 @@ test "nothing is kept or freed twice" {
 		shapes(l, Named("n" + str(1), ["a"])) or 0
 		text()
 		l.out = []
+		page(Page{})
 	}
 	turn()
 	before := live_objects()

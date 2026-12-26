@@ -79,6 +79,7 @@ test "what turns may do" {
 		"b := made(x)\nkeep(b, a)\nout[i] = b.n", "b := made(x)\nadd(first(b, made(2)), 3)\nout[i] = b.n",
 		"texts[i] = \"\${xs} \${a.n} \${m}\"", "out[i] = m[\"a\"] + len(keys(m)) + total(xs)", "out[i] = apply(v => v + xs[0], x)",
 		"mine := {\"k\": [x]}\nappend(mine[\"k\"], 1)\nmine[\"z\"] = [1]\nout[i] = len(mine)",
+		"break", "return", "if x == 1 { return }", "last += x\nif x == 1 { break }", "v := m[\"a\"] or break\nlast += v",
 		"if x == 2 { continue }\nout[i] = x", "for j in 0..3 { if j == x { break } }", "if x > 5 { fail \"large\" }",
 		"texts[i] = read_file(\"a\")?", "texts[i] = str(regex_match(regex_compile(\"a\")?, \"b\"))",
 		"h := Heap[int, int]{}\nheap_push(h, x, x)\nout[i] = heap_pop(h)", "o := made(1)\ndeep(o, 3)\nout[i] = o.n",
@@ -112,7 +113,10 @@ test "sums, ways out and what a turn does outside" {
 	wrong("cannot assign to 'last'", ["last = x", "last = last * 2 + 1", "last = max(x, 3)"])
 	wrong("cannot read 'last'", ["last += x\nout[i] = last", "last += last"])
 	wrong("", ["last += x\nlast = min(last, x)"])
-	wrong("cannot leave", ["break", "return", "if x == 1 { return }"])
+	wrong("later turns may have written", ["out[i] = x\nif x == 1 { break }", "if x == 1 { return }\nout[i] = x"])
+	assert contains(said("return 5"), "returns nothing")
+	wrong("two parallel loops at once", ["parallel for j in 0..3 { if j == x { return } }"])
+	wrong("a variable of the turn here", ["last += x\nif x == 1 {\n\t\t\tlast := 5\n\t\t\tif last > x { break }\n\t\t}"])
 	wrong("prints", ["println(x)", "eprintln(x)"])
 	wrong("write_file", ["write_file(\"a\", \"b\")?"])
 	wrong("any function", ["f := (v int) => add(a, v)\nf(x)"])
@@ -158,4 +162,11 @@ test "the library does what the lists for parallel loops say" {
 	// Numbers that take part in working out an address, and one that is only looked at and given back. The compiler has a pop of its own.
 	fine := ["__del1: changes i", "__remove1: changes i", "__par_place: gives back j", "pop: not seen"]
 	assert join(filter(check.parallel_facts(c, out.prog), f => !contains(fine, f)), "\n") == ""
+}
+
+test "one clear error when a literal has no type yet" {
+	of := (body str) => whole("fn main() {\n\tf := (k int) => {\n\t\tparallel for i in 0..9 { ${body} }\n\t\treturn 1\n\t}\n\tprintln(f(1))\n}\n")
+	assert of("if i > k { return i }") == ""
+	assert contains(of("if i > k { return none }"), "E018") && contains(of("if i > k { return \"a\" }"), "E012")
+	assert contains(of("if i > k { return nope }"), "nope")
 }

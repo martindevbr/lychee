@@ -1,0 +1,15 @@
+// A text that got longer in its own memory ends with a zero for functions in C.
+
+extern "msvcrt.dll|libc.so.6" "strlen" fn slen(p ptr) int
+
+test "the end for C" {
+	for n in 8..80 {
+		old := repeat("#", 200)
+		old = ""
+		s := repeat("s", n)
+		for k in 0..40 {
+			s += repeat("p", k % 13)
+			assert slen(s) == len(s)
+		}
+	}
+}

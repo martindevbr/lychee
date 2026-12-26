@@ -465,6 +465,9 @@ fn __os_spawn(argv []str) int {
 	return (job << 32) | pi[0]
 }
 
+// The job object ends a program that start() began, not the thread.
+fn __os_busy(s int) bool { return false }
+
 // Waits for a started program to end and returns its exit code.
 fn __os_wait(p int) int {
 	h := p & 0xFFFFFFFF
@@ -554,4 +557,20 @@ fn __os_share(f fn(int), jobs int, step int, count int) {
 fn __share_entry(r int) {
 	__call2(__ld(r), __ld(r + 8), 0)
 	__exit_thread(0)
+}
+
+extern "kernel32.dll" "GetActiveProcessorCount" fn __cpu_count(group int) i32
+extern "kernel32.dll" "GetProcessAffinityMask" fn __cpu_masks(process int, own int, all int) i32
+
+fn __os_cpus() int {
+	// Where somebody has held the program to some processors, those; the masks do not reach
+	// beyond 64, so without that the count of the system.
+	masks := [0, 0]
+	p := __buf(__addr(masks))
+	if __cpu_masks(-1, p, p + 8) != 0 && masks[0] != masks[1] {
+		n := 0
+		for i in 0..64 { n += (masks[0] >> i) & 1 }
+		return n
+	}
+	return __cpu_count(65535)
 }

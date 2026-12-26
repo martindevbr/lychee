@@ -113,6 +113,14 @@ fn __ho_pack(v int, d int, seen __HoSeen) {
 	if c == 123 {
 		__map_compact(v)
 		__pk8(n)
+		if __keyed() && __ld(v + 48) > 1 {
+			__pk8(__ld(v + 48))
+			for k in 0..n {
+				__key_pack(v, __ld(v + 8) + k * 8 * __key_width(v))
+				__ho_pack(__ld(__ld(v + 16) + k * 8), __dend(d + 1), seen)
+			}
+			return
+		}
 		for k in 0..n {
 			__ho_pack(__ld(__ld(v + 8) + k * 8), d + 1, seen)
 			__ho_pack(__ld(__ld(v + 16) + k * 8), d + 2, seen)
@@ -218,6 +226,18 @@ fn __ho_unpack(d int, seen []int) int {
 		text := 0
 		if __ldb(d + 1) == 115 { text = 1 }
 		refs := 0
+		if __keyed() && __key_desc(d + 1) {
+			value := __dend(d + 1)
+			m := __map_new(__un8(), int(__dref(value) || __ldb(value) == 70))
+			if kind == __HO_SHARED { append(seen, m) }
+			key := __raw(__key_width(m) * 8)
+			for k in 0..n {
+				__key_unpack(m, key)
+				__key_unpacked(m, key, __ho_unpack(value, seen))
+			}
+			__rawfree(key)
+			return m
+		}
 		if __dref(d + 2) || __ldb(d + 2) == 70 { refs = 1 }
 		m := __map_new(text, refs)
 		if kind == __HO_SHARED { append(seen, m) }
@@ -292,6 +312,10 @@ fn __ho_meets(xs int, v int, d int, deep int) int {
 		if __ld(v + 56) == 0 { return 0 }
 		b := __ld(v + 16)
 		for k in 0..__ld(v + 64) {
+			if __keyed() {
+				if __ho_meets(xs, __ld(b + k * 8), __dend(d + 1), deep + 1) != 0 { return 1 }
+				continue
+			}
 			if __ho_meets(xs, __ld(b + k * 8), d + 2, deep + 1) != 0 { return 1 }
 		}
 		return 0

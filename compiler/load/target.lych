@@ -110,7 +110,7 @@ fn _with_c(name str) []str {
 	return [
 		"\t__syscall(231, code, 0, 0, 0, 0, 0)\n", "\t__clib_exit(code)\n",
 		thread, "${thread}\tif t != 0 { return __clib_thread(t) }\n",
-		"\t__exit_thread(__ld(t + 88), __ld(t + 96))\n", "\t__clib_thread_end(t)\n",
+		"\tif __has_started() { __outlive(t, true) }\n\t__exit_thread(base, size)\n", "\t__clib_thread_end(t)\n",
 		fault, "${fault}\t__clib_fault(uc)\n",
 	]
 }
@@ -302,6 +302,10 @@ fn stands_for(t Target, key str) str {
 	if key == "std/ui_wires" {
 		if t.js { return "ui_wires" }
 		return "ui_none"
+	}
+	if key == "std/app_sides" {
+		if t.js { return "app_wires" }
+		return "app_serve"
 	}
 	if key == "std/wire_link" {
 		if t.js { return "wire_page" }

@@ -128,6 +128,41 @@ fn parallel_map[T, R](xs []T, f fn(T) R) []R {
 	return out
 }
 
+// ---- loops that a turn can end ----
+// `break` and `return x` in a turn: compiler/check/parallel_body.lych makes an error of them, after the turn has said how its
+// block ended. So the first turn, in their order, that ends the loop or fails is the one that counts.
+
+// The error of a turn that ends its loop. No program can fail with it, or see it: it has the secret of the maps, which the
+// helpers of a loop share with its thread.
+fn __par_left() str {
+	if __hseed == 0 { __hseed = __hash_seed() }
+	return "\x00left${__hseed}"
+}
+
+// Room for the values of `return`, one for each block.
+fn __par_places[T](like []T, n int) []T {
+	return __par_room[T](n)
+}
+
+// The first block that ended the loop; the last word, which is always 0, when none did.
+fn __par_last(ended []int) int {
+	for i, how in ended {
+		if how != 0 { return i }
+	}
+	return len(ended) - 1
+}
+
+fn __par_least(a int, b int) int {
+	return min(a, b)
+}
+
+// __par_run for a loop that turns can end.
+fn __par_search(n int, f int, words int, code int, worker int, each int, alone int) ! {
+	__par_run(n, f, words, code, worker, each, alone) catch e {
+		if e != __par_left() { fail e }
+	}
+}
+
 fn __par_alone(n int, f int, each int) ! {
 	if n > 0 { __par_rest(f, n, each, 0)? }
 }
@@ -344,7 +379,7 @@ fn __par_noted_text(node int) str {
 	p := __text(__ld(node + 16))
 	__copy(p + 24, node + 24, __ld(node + 16))
 	__sfree(node)
-	return __as_str(p)
+	return __take_str(p)
 }
 
 // Ends as __trap does, for a runtime error of which a turn has made the report: the calls that led to the loop

@@ -109,6 +109,8 @@ fn call(l Lower, idx int, args []tree.TE, value int, callee ?tree.TE) int {
 	native := false
 	callback := false
 	pointers := []
+	// the places in l.temps of what the function takes over
+	taken := []
 	i := ir.Inst{op: ir.IR_CALL, sub: l.at, d: -1, x: idx, y: -1}
 	// A function value is an object whose first word is the address of the code. It is passed
 	// as a last, hidden argument: a function literal finds its captured values in it, and
@@ -137,6 +139,18 @@ fn call(l Lower, idx int, args []tree.TE, value int, callee ?tree.TE) int {
 	for k, a in args {
 		if gives && k == 1 {
 			append(vals, lw_expr(l, a))
+			continue
+		}
+		if idx >= 0 && takes(cx, idx, k) {
+			if l.hand >= 0 && tree.local(a) == l.hand {
+				append(vals, ir.reg(l.hand))
+				continue
+			}
+			// The function releases it, or whoever leaves before the call.
+			v := lw_expr(l, a)
+			append(taken, len(l.temps))
+			append(l.temps, v)
+			append(vals, v)
 			continue
 		}
 		if cx.counts[a.ty] != PLAIN && !borrowed(a) && lent_to(l, a, idx, args) {
@@ -204,7 +218,9 @@ fn call(l Lower, idx int, args []tree.TE, value int, callee ?tree.TE) int {
 		res = ir.reg(r)
 	}
 	// What the arguments left in l.temps are the temporaries lent to this call.
-	for k in temps_mark..len(l.temps) { release(l, l.temps[k]) }
+	for k in temps_mark..len(l.temps) {
+		if !contains(taken, k) { release(l, l.temps[k]) }
+	}
 	truncate(l.temps, temps_mark)
 	l.last_err = i.y
 	l.addr = addr
@@ -253,6 +269,10 @@ fn intrinsic(l Lower, id int, args []tree.TE, pos int) int {
 	}
 	if id == LI_EVENTS {
 		f := l.cx.index["__event_add"] or return 0
+		return int(l.cx.live[f])
+	}
+	if id == LI_STARTS {
+		f := l.cx.index["__os_spawn"] or return 0
 		return int(l.cx.live[f])
 	}
 	if id == LI_THREADS {

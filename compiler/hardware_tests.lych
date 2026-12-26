@@ -114,9 +114,9 @@ test "handlers" {
 	assert main_of("on_pin(27, \"rising\", () => { })")? == "2:8 pin 27 belongs to the flash memory of the ESP32-S3"
 	assert looked("fn main() { on_pin(4, \"pressed\", () => { }) }\n", true)?.diags[0].fix == "write \"falling\""
 	head := "fn main() {\n\ton_button(4, () => { println(\"x\") })\n"
-	cases := {"while true { }": 1, "while true { pin_set(5, pin_get(4)) }": 1, "while true { sleep(1) }": 0, "while true { if pin_get(4) { break } }": 0, "while true { work() }": 0, "while true { if time_ms() > 5 { println(\"y\") } }": 1, "wait_events()": 0, "while true { println(read_line() or \"\") }": 0}
+	cases := {"while true { }": 1, "while true { pin_set(5, pin_get(4)) }": 1, "while true { sleep(1) }": 0, "while true { if pin_get(4) { break } }": 0, "while true { work() }": 0, "while true { spawn(add, 1) }": 1, "while true { wait(spawn(add, 1)) }": 1, "while true { spawn(add, 1)\nsleep(1) }": 0, "while true { if time_ms() > 5 { println(\"y\") } }": 1, "wait_events()": 0, "while true { println(read_line() or \"\") }": 0}
 	for body, deaf in cases {
-		r := looked("${head}\tpin_out(5)\n\t${body}\n}\nfn work() { sleep(5) }\n", true)?
+		r := looked("${head}\tpin_out(5)\n\t${body}\n}\nfn work() { sleep(5) }\nfn add(n int) { }\n", true)?
 		assert len(filter(r.warnings, w => contains(w, "never waits"))) == deaf
 	}
 	assert len(looked("fn main() { while true { } }\n", true)?.warnings) == 0

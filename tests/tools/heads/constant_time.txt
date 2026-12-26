@@ -61,6 +61,39 @@ for suite in [0x1301, 0x1303] {
 	assert __tls_next(t, fds[0] & 0xFFFFFFFF) == 23
 }
 
+=== TLS 1.2 keys, Finished and records
+import "std/http"
+---
+t := TlsState{on: true, old: true, host: "x", suite: 0xc02f, enc: make([]byte, 0), hs: make([]byte, 0)}
+fds := make([]int, 1)
+__syscall(53, 1, 1, 0, __buf(__addr(fds)), 0, 0)
+kind := make([]int, 2)
+for suite in [0xc02b, 0xc030, 0xcca9] {
+	t.suite = suite
+	for group in [0x1d, 0x17, 0x18] {
+		pair := __tls_pair(group)
+		peer := __tls_pair(group)
+		shared := __tls_shared(group, pair[0], peer[1])
+		assert len(shared) > 0
+		hide(shared)
+		master := __tls12_prf(t, shared, "extended master secret", __tls12_hash(t, msg), 48)
+		size := __ts_key_size(suite)
+		salt := 12
+		if __ts_aes(suite) { salt = 4 }
+		block := __tls12_prf(t, master, "key expansion", msg[..64], 2 * (size + salt))
+		ivs := block[2 * size..]
+		__tls_install(t, block[..size], ivs[..salt], true)
+		__tls_install(t, block[..size], ivs[..salt], false)
+		fin := __tls12_prf(t, master, "client finished", __tls12_hash(t, msg), 12)
+		assert __cr_same(fin, __tls12_prf(t, master, "client finished", __tls12_hash(t, msg), 12))
+		__tls12_write(t, fds[0] >> 32, 23, secret(100))
+		t.enc = make([]byte, 0)
+		t.epos = 0
+		assert __tls_next(t, fds[0] & 0xFFFFFFFF) == 23
+		assert __tls_unseal(t, kind)? == 100
+	}
+}
+
 === ECDSA signatures
 for curve in ["P-256", "P-384"] {
 	c := __curve(curve)

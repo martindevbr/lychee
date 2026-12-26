@@ -170,7 +170,7 @@ fn instantiate(c Ck, n str, args []int, pos int) int {
 }
 
 // The rules a type argument can break: an optional of a value that is not a reference, a
-// map key that is not int or str.
+// map key that cannot be one.
 fn valid_inst(c Ck, t int, pos int) {
 	tt := c.tt
 	k := tt.kind[t]
@@ -184,7 +184,7 @@ fn valid_inst(c Ck, t int, pos int) {
 	} else if k == tree.TYK_LIST {
 		valid_inst(c, tt.a[t], pos)
 	} else if k == tree.TYK_MAP {
-		if tt.a[t] != tree.TY_INT && tt.a[t] != tree.TY_STR && tt.a[t] != tree.TY_ERR { error(c, pos, "E014", "map keys must be int or str, not ${show(c, tt.a[t])}", "use `map[str]V` or `map[int]V`") }
+		key_type_ok(c, tt.a[t], pos)
 		valid_inst(c, tt.b[t], pos)
 	} else if k == tree.TYK_FN {
 		for p in tt.params[t] { valid_inst(c, p, pos) }
@@ -548,7 +548,7 @@ fn valid_type(c Ck, t int, pos int, ext bool) {
 	} else if k == tree.TYK_CHAN {
 		valid_type(c, tt.a[t], pos, false)
 	} else if k == tree.TYK_MAP {
-		if tt.a[t] != tree.TY_INT && tt.a[t] != tree.TY_STR && tt.a[t] != tree.TY_ERR { error(c, pos, "E014", "map keys must be int or str, not ${show(c, tt.a[t])}", "use `map[str]V` or `map[int]V`") }
+		if !tree.tt_is_named(tt, tt.a[t]) || has_type(c, tt.name[tt.a[t]]) { key_type_ok(c, tt.a[t], pos) } else { valid_type(c, tt.a[t], pos, false) }
 		valid_type(c, tt.b[t], pos, false)
 	} else if k == tree.TYK_NAMED {
 		n := tt.name[t]

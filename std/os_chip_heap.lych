@@ -100,22 +100,29 @@ fn __heap_piece_at(p int, bytes int) int {
 	return p + 8
 }
 
+// The heap of the main thread grows by so many bytes, or false.
+fn __heap_main(want int) bool {
+	k := __heap_lo()
+	state := __thr_hold()
+	low := __reg_get(k + 40)
+	fits := want <= __reg_get(k + 44) - low
+	if fits {
+		__reg_set(k + 40, low + want)
+		__hend = low + want
+	}
+	__thr_leave(state)
+	return fits
+}
+
 // More memory behind __hp for a block of that size, or false.
 fn __heap_more(size int) bool {
 	want := (max(size + 48, min(__heap_span(), 65536)) + 4095) & -4096
 	if __thr_low == 0 {
-		k := __heap_lo()
-		state := __thr_hold()
-		low := __reg_get(k + 40)
-		room := __reg_get(k + 44) - low
-		if want > room { want = (size + 48 + 4095) & -4096 }
-		if want <= room {
-			__reg_set(k + 40, low + want)
-			__hend = low + want
-		}
-		__thr_leave(state)
-		if want > room && __thr_trim() { return __heap_more(size) }
-		return want <= room
+		if __heap_main(want) { return true }
+		want = (size + 48 + 4095) & -4096
+		if __heap_main(want) { return true }
+		__thr_spare()
+		return __heap_main(want)
 	}
 	end := __hend
 	first := __heap_piece(want)

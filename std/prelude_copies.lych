@@ -29,7 +29,8 @@ fn __dend(d int) int {
 	c := __ldb(d)
 	// [ and ?
 	if c == 91 || c == 63 { return __dend(d + 1) }
-	// { key value: keys are one letter
+	// { key value
+	if __keyed() && c == 123 { return __dend(__dend(d + 1)) }
 	if c == 123 { return __dend(d + 2) }
 	// @Name;
 	if c == 64 {
@@ -130,6 +131,14 @@ fn __pack(v int, d int) {
 		__map_compact(v)
 		n := __ld(v)
 		__pk8(n)
+		if __keyed() && __ld(v + 48) > 1 {
+			__pk8(__ld(v + 48))
+			for k in 0..n {
+				__key_pack(v, __ld(v + 8) + k * 8 * __key_width(v))
+				__pack(__ld(__ld(v + 16) + k * 8), __dend(d + 1))
+			}
+			return
+		}
 		for k in 0..n {
 			__pack(__ld(__ld(v + 8) + k * 8), d + 1)
 			__pack(__ld(__ld(v + 16) + k * 8), d + 2)
@@ -215,6 +224,16 @@ fn __unpack(d int) int {
 		kind := 0
 		if __ldb(d + 1) == 115 { kind = 1 }
 		vr := 0
+		if __keyed() && __key_desc(d + 1) {
+			m := __map_new(__un8(), int(__dref(__dend(d + 1))))
+			key := __raw(__key_width(m) * 8)
+			for k in 0..n {
+				__key_unpack(m, key)
+				__key_unpacked(m, key, __unpack(__dend(d + 1)))
+			}
+			__rawfree(key)
+			return m
+		}
 		if __dref(d + 2) { vr = 1 }
 		m := __map_new(kind, vr)
 		for k in 0..n {

@@ -19,6 +19,8 @@ const __BERTH_FREE = 3336
 const __BERTH_COUNT = 3344
 const __BERTH_GONE = 3352
 const __BERTH_MS = 500
+// Where the process block has the programs begun with start(), and a lock for them (os_linux_run.lych).
+const __BERTH_KIDS = 3360
 
 // Runs the thread of record t on a berth that waits, or on a new one.
 fn __berth_start(t int) {
@@ -77,7 +79,8 @@ fn __berth_next(s int, t int) bool {
 	keep := __os_rest(s)
 	p := __ld(s + 64)
 	__os_lock(p + __BERTH_LOCK)
-	keep = keep && __ld(p + __BERTH_COUNT) < __BERTHS
+	// Linux ends a program when the system thread that started it ends. So that one stays until then.
+	keep = keep && (__ld(p + __BERTH_COUNT) < __BERTHS || (__has_started() && __os_busy(s)))
 	__st(s, 0)
 	if keep {
 		__st(s + 16, __ld(p + __BERTH_FREE))
@@ -108,11 +111,16 @@ fn __berth_next(s int, t int) bool {
 		__pause()
 	}
 	__os_lock(p + __BERTH_LOCK)
+	ms := __BERTH_MS
 	while __ld(s) == 0 {
 		__st(s + 40, 1)
-		more := __os_doze(s, p + __BERTH_LOCK, __BERTH_MS)
+		more := __os_doze(s, p + __BERTH_LOCK, ms)
 		__st(s + 40, 0)
 		if more || __ld(s) != 0 { continue }
+		if __has_started() && __os_busy(s) {
+			ms = 5000
+			continue
+		}
 		at := p + __BERTH_FREE
 		while __ld(at) != s { at = __ld(at) + 16 }
 		__st(at, __ld(s + 16))

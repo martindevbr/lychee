@@ -12,7 +12,7 @@ Translate what the program does, not line by line. Take over its tests, or recor
 | `d.get(k, 0)`, `defaultdict(list)`, `Counter` | `d[k] or 0`; `if !has(d, k) { d[k] = [] }`; `d[k] = (d[k] or 0) + 1` |
 | `x in xs`, `k in d`, a set | `contains(xs, x)`, `has(d, k)`, a `map[str]bool` |
 | `sorted(xs, key=lambda x: (-x.n, x.s))` | `sort_by(xs, x => x.s)`, then `sort_by(xs, x => -x.n)`: sorting is stable. A list as key has one type: `[-x.n, x.id]` |
-| `return a, b`; a tuple as a key | a struct; a key `"${x},${y}"` or `y * width + x` |
+| `return a, b`; a tuple as a key | a struct, also as a key: `m[Cell{x: 1, y: 2}]` |
 | `None`, `null`, `undefined`, `Option<T>` | `?T`, `none`, `if v := x { }`, `x or default` |
 | `try`, `throw`, `if err != nil`, `Result` | `fn f() !T`, `fail "..."`, `f()?`, `f() catch e { }`. An error is a text; where the caller must tell kinds apart, return an enum |
 | `with`, `defer`, `finally` | mostly nothing: files are read and written whole. Else `defer close(h)`, at the end of its block, not of the function; `errdefer` only after an error |

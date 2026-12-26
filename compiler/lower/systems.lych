@@ -7,6 +7,8 @@ import "../tree"
 struct Here {
 	// what os_name() gives on this target
 	name str
+	// what __keyed() gives in this program (std/prelude_keys.lych)
+	keyed bool
 }
 
 // The answer of __os_name in the system layer of the target, or "" when it is no plain text.
@@ -30,8 +32,8 @@ fn _plain(e tree.TE) ?str {
 }
 
 // Leaves out of a body what another system would do.
-fn only_here(name str, body []tree.TS) {
-	h := Here{name: name}
+fn only_here(name str, keyed bool, body []tree.TS) {
+	h := Here{name: name, keyed: keyed}
 	_cut(h, body)
 	tree.walk(h, body, _here_stmt, _here_expr)
 }
@@ -149,6 +151,7 @@ fn _known(h Here, e tree.TE) ?bool {
 			return !ends
 		}
 		TeCall(name, xs) {
+			if name == "__keyed" { return h.keyed }
 			if name != "__streq" { return none }
 			if _is_name(xs[0]) {
 				if s := _plain(xs[1]) { return s == h.name }

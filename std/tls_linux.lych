@@ -24,6 +24,8 @@ struct TlsState {
 	wants_ccs bool
 	// The server has said that it does not know the name.
 	warned bool
+	// It asked for a certificate of the client, and got none.
+	asked bool
 	wsecret []byte
 	wkey []byte
 	wiv []byte
@@ -273,6 +275,7 @@ fn __tls_recv(t TlsState, sock int, out []byte) int {
 
 fn __tls_data(t TlsState, sock int, out []byte) int {
 	kind := make([]int, 2)
+	quiet := 0
 	while true {
 		t.alert = 0
 		r := __tls_next(t, sock)
@@ -281,6 +284,9 @@ fn __tls_data(t TlsState, sock int, out []byte) int {
 		n := __tls_unseal(t, kind) catch e { return -1 }
 		k := kind[0]
 		t.alert = 10
+		// Records without data, as in __ts_op: not without end.
+		if quiet == 32 && (k != 23 || n == 0) { return -1 }
+		quiet += 1
 		// Nothing comes between the pieces of a handshake message.
 		if k != 22 && len(t.hs) > 0 { return -1 }
 		if k == 23 {
