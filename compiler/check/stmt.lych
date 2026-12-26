@@ -374,6 +374,7 @@ fn for_each(c Ck, idx str, var_name str, u U, body []US, pos int) tree.TS {
 	b := block_noscope(c, body)
 	c.loops -= 1
 	pop(c)
+	if walk := pieces_loop(c, var_name, e, slots, b) { return walk }
 	return tree.TS{k: tree.TsForEach(idx, var_name, e, slots, b), pos: pos}
 }
 
