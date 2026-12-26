@@ -123,6 +123,9 @@ fn ck_stmt(c Ck, s US) tree.TS {
 			if ty == tree.TY_EMPTY { open_new(c, name, slot, e, is_map, pos) }
 			match e.k {
 				TeClosure(n, env, vals) { append(c.closures, slot) }
+				TeCall(n, _) {
+					if n == "split" { c.splits = true }
+				}
 				else { }
 			}
 			return tree.TS{k: tree.TsLet(name, e, slot), pos: pos}

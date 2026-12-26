@@ -1,0 +1,132 @@
+// `p := split(s, sep)` of which only len(p) and p[i] are used (compiler/check/cuts.lych): the same as with the list of
+// texts, which `kept` always makes.
+
+fn kept(s str, sep str) []str {
+	p := split(s, sep)
+	out := p
+	return out
+}
+
+fn number(s str, sep str, i int) str {
+	p := split(s, sep)
+	return str(parse_int(p[i]) catch e { return str(e) })
+}
+
+fn part(s str, sep str, i int, lo int, hi int) str {
+	p := split(s, sep)
+	return p[i][lo..hi]
+}
+
+test "pieces, their lengths and their number" {
+	for sep in ["-", ", ", "", "\n", "é", "--"] {
+		for s in ["", "-", "a", "2026-01-05", "a, b, , c", "--a--", "---", repeat("é, --\n", 9), repeat("word-", 40), repeat("-", 30), "ends in 8-"] {
+			want := kept(s, sep)
+			for i in 0..len(want) {
+				p := split(s, sep)
+				q := split(s, sep)
+				assert len(p) == len(want)
+				assert p[i] == want[i]
+				assert len(q[i]) == len(want[i])
+				assert q[i] != want[i] + "x"
+				text := split(s, sep)
+				once := text[i]
+				assert once == want[i]
+				assert part(s, sep, i, 0, len(want[i])) == want[i]
+			}
+		}
+	}
+}
+
+test "numbers as parse_int and parse_float read them" {
+	texts := ["0", "-7", "12", "", "-", "x", "1x", " 1", "+1", "-0", "007", "123456789012345678", "1234567890123456789", "9223372036854775807", "9223372036854775808", "-9223372036854775808", "-9223372036854775809", "1.5", "1e3", ".", "nan", "-inf", "٣"]
+	all := join(texts, ";")
+	for i, t in texts {
+		assert number(all, ";", i) == shown(t)
+		p := split(all, ";")
+		a := str(parse_float(p[i]) catch e { -99.0 })
+		b := str(parse_float(t) catch e { -99.0 })
+		assert a == b
+	}
+}
+
+fn shown(t str) str { return str(parse_int(t) catch e { return str(e) }) }
+
+fn nth(s str, i int) str {
+	p := split(s, ",")
+	if p[i] == "b" { return "it is b" }
+	return "it is not"
+}
+
+fn size(s str, i int) int {
+	p := split(s, ",")
+	return len(p[i])
+}
+
+fn cut(s str, i int, a int, b int) str {
+	p := split(s, ",")
+	return p[i][a..b]
+}
+
+test "a piece that is not there" {
+	for i in [-1, 3, 1 << 62] {
+		for f in [() => nth("a,b,c", i), () => str(size("a,b,c", i)), () => cut("a,b,c", i, 0, 0), () => number("1,2,3", ",", i)] {
+			got := attempt(() => f()) catch e { str(e) }
+			assert contains(got, "index out of bounds") && contains(got, "split_cuts.lych:")
+		}
+	}
+	for r in [[-1, 0], [0, 4], [2, 1]] {
+		got := attempt(() => cut("a,bcd,c", 1, r[0], r[1])) catch e { str(e) }
+		assert contains(got, "slice out of range") && contains(got, "split_cuts.lych:")
+	}
+	assert nth("a,b,c", 1) == "it is b" && nth("a,b,c", 0) == "it is not" && cut("a,bcd,c", 1, 1, 3) == "cd"
+}
+
+// In all forms in which a program may hold on to the list, or change it, it stays a list of texts.
+fn changed(s str) str {
+	p := split(s, " ")
+	p[0] = "new"
+	return "${p[0]} ${len(p)}"
+}
+fn captured(s str) str {
+	p := split(s, " ")
+	f := (i int) => p[i] + "!"
+	return f(1) + f(0)
+}
+fn walked(s str) str {
+	p := split(s, " ")
+	out := ""
+	for w in p { out += w + p[0] }
+	for i in 0..len(p) { out += p[i] }
+	return out
+}
+fn stored(s str) [][]str {
+	p := split(s, " ")
+	return [p, p]
+}
+
+test "other uses" {
+	assert changed("a b c") == "new 3" && captured("a b") == "b!a!" && walked("a b") == "aabaab"
+	assert stored("a b") == [["a", "b"], ["a", "b"]]
+}
+
+struct Row { id int  name str  price float }
+
+test "rows, in loops, function literals and with a text that changes" {
+	csv := ["1,first,2.5", "2,second,3", "x,y,z", "3,third"]
+	read := fn(line str) ?Row {
+		f := split(line, ",")
+		if len(f) != 3 { return none }
+		return Row{id: parse_int(f[0]) or return none, name: f[1], price: parse_float(f[2]) or 0.0}
+	}
+	rows := map(csv, read)
+	assert "${rows}" == "[Row{id: 1, name: \"first\", price: 2.5}, Row{id: 2, name: \"second\", price: 3.0}, none, none]"
+	sum := 0
+	line := "1 2 3"
+	for k in 0..4 {
+		w := split(line, " ")
+		line = "${k} 5 6 7"
+		sum = sum * 10 + parse_int(w[1])? + len(w)
+		if w[0] == "0" { sum += 1 }
+	}
+	assert sum == 6099
+}
