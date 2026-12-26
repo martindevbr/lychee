@@ -29,8 +29,12 @@ fn output(src str, levels str, s3 bool) !str {
 	img := commands.chip_image(cx, lower.program(cx), [], "")
 	if s3 {
 		x := commands.xtensa_machine(img)
+		if starts_with(levels, "bus=") { x.m.bus_fault = parse_int(levels[4..]) or 0 }
 		outside(x.m, levels)
 		assert chip_sim.xr_run(x, 300000000)
+		// Below 240 MHz the regulators have what they had.
+		volts := map([0x6D04, 0x6D06], k => x.m.devices[k] or chip_sim.VOLT)
+		if (x.m.devices[0x600C0010] or 0) & 3 != 2 { assert volts == [chip_sim.VOLT, chip_sim.VOLT] }
 		return str(x.m.out)
 	}
 	m := chip_sim.rm_new(img.bytes, img.heap_hi - chip_sim.RM_RAM)
@@ -257,6 +261,10 @@ test "light sleep goes on, and times are right after it" {
 test "light sleep: long ones, after a deep one, and the watchdog goes on" {
 	both("fn main() {
 	if woke_by() == \"power\" { deep_sleep(1000) }
+	if woke_by() == \"timer\" && time_ms() < 500 && reg_read(0x60008050) == 0 {
+		reg_write(0x60008050, 1)
+		deep_sleep_pin(4, false, 1000)
+	}
 	if woke_by() == \"watchdog\" {
 		println(\"bite\")
 		return
@@ -286,4 +294,15 @@ test "240 MHz with a heap over the memory of the boot code" {
 	println(len(keep), chip_mhz(240), chip_mhz(160))
 }
 ", "", true)? == "28 240 160\n"
+}
+
+test "240 MHz is refused when the bus to the regulators has a fault" {
+	for fault in 1..6 {
+		got := output("fn main() {
+	println(chip_mhz(240), chip_mhz(80), chip_mhz(240), chip_mhz(160))
+	light_sleep(10)
+}
+", "bus=${fault}", true)?
+		assert got == "160 80 80 160\n"
+	}
 }
