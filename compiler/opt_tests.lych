@@ -295,19 +295,19 @@ test "how often a function is expanded into itself" {
 	// if v0 < 2 { ret v0 }; ret t(v0 - 1) + t(v0 - 2)
 	self := (d int, v int) => ir.Inst{op: ir.IR_CALL, d: d, x: 0, y: -1, args: [ot_reg(v)]}
 	two := ot_func([0], 6, [[ot_br(ir.CC_LT, ot_reg(0), 2, 1, 2)], [ot_ret(ot_reg(0))], [ot_bin(ir.IB_ADD, 1, ot_reg(0), -1), self(2, 1), ot_bin(ir.IB_ADD, 3, ot_reg(0), -2), self(4, 3), ot_bin(ir.IB_ADDO, 5, ot_reg(2), ot_reg(4)), ot_ret(ot_reg(5))]])
-	assert opt.op_rounds(two, 0, opt.op_cost(two)) == 3
-	assert opt.op_rounds(two, 0, 90) == 0 && opt.op_rounds(two, 0, 60) == 1 && opt.op_rounds(two, 0, 30) == 2
+	assert opt.op_rounds(two, 0, opt.op_cost(two)) == 4
+	assert [opt.op_rounds(two, 0, 90), opt.op_rounds(two, 0, 60), opt.op_rounds(two, 0, 30)] == [1, 2, 3]
 	copies := opt.copies(true)
 	funcs := make([]?ir.Func, 0)
 	append(funcs, two)
 	opt.run_noted(funcs, opt.op_all(true), copies)
-	// 1 + 2 + 4 + 8 bodies, and the calls of the last ones.
-	assert len(copies.funcs) == 15
+	// 1 + 2 + 4 + 8 + 16 bodies, and the calls of the last ones.
+	assert len(copies.funcs) == 31
 	calls := 0
 	for b in two.blocks { calls += len(filter(b.insts, i => i.op == ir.IR_CALL)) }
-	assert calls == 16
+	assert calls == 32
 	// Each copy names the one around it, up to the function itself.
-	for k in 1..15 { assert ir.ir_copy(copies.ats[k]) < k }
+	for k in 1..31 { assert ir.ir_copy(copies.ats[k]) < k }
 }
 
 // ---- sums ----
