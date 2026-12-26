@@ -268,8 +268,18 @@ fn __filter_own[T](xs []T, keep fn(T) bool, quiet bool) []T {
 		if i != to { swap(xs, i, to) }
 		to += 1
 	}
+	__keep_first(__addr(xs), to)
 	while len(xs) > to { pop(xs) }
 	return xs
+}
+
+// Leaves the first `to` elements of a list of references. It is shorter at once: freeing the others may need more of the
+// stack than there is, however much was asked for before.
+fn __keep_first(xs int, to int) {
+	n := __ld(xs)
+	if __tid(xs) != 1 || n == to { return }
+	__st(xs, to)
+	__free_items(__ld(xs + 16) + to * 8, n - to)
 }
 
 fn __filter_long[T](xs []T, keep fn(T) bool) []T {
@@ -295,6 +305,7 @@ fn __filter_long[T](xs []T, keep fn(T) bool) []T {
 		if i != to { swap(xs, i, to) }
 		to += 1
 	}
+	__keep_first(__addr(xs), to)
 	while len(xs) > to { pop(xs) }
 	return xs
 }
