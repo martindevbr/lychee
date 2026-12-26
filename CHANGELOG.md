@@ -6,6 +6,7 @@ Each release on GitHub takes its notes from the section of its version here. Bef
 
 New:
 
+- The compiler checks pins, buses, memory and the board of a chip before anything is flashed (`E053`): a pin used for two things, one the flash memory needs, a bus speed that cannot be. `build` names the pins and the deepest stack. New: `chip_board`, `pin_allow`; none of it adds a byte.
 - `lychee start "words of a task"` prints a tested example close to it, with the signatures it needs, in at most about 500 tokens. `lychee spec` is 46% shorter: what a clear error teaches anyway is left to the error. Whether whole sessions cost less has not been measured yet.
 - `lychee dev main.lych` runs a program and starts it anew when its files change: requests wait instead of failing, the last good version goes on while there is an error, and pages load again by themselves and show the error. `lychee dev --wait` tells scripts and agents when a change is built, with its errors. Programs with `std/ui` are built and served too.
 - **`std/ui`, interactive pages without JavaScript,** for programs built with `--target wasm`. A view is a function of the state, written as HTML with values in it: `html("<button onclick=${() => { s.count += 1 }}>${s.count}</button>")`. The compiler checks the tags, the places of the values and the types of the handlers; texts are escaped; after an event only what changed goes into the page. With requests, streams, timers and calls to and from JavaScript, under a Content-Security-Policy without `unsafe-eval`. `lychee spec ui`, `examples/ui`.
@@ -15,6 +16,7 @@ New:
 
 Changed:
 
+- Maps of up to 8 entries are one block of memory: making and freeing one takes 30% less time. In `std/db`, reading rows through an index takes 40% less time and inserting into a table with an index 17% less.
 - Loops check less: comparisons and list bounds that the compiler can prove are left out in more cases, also when the length of a list is known from `make`. The rules were found by a search and are proven for all values (`tools/superopt`).
 - `make([]T, n, v)` with a negative n stops the program, as `make([]T, n)` does; it gave an empty list.
 - The compiler is built and mostly tested by programs in Lychee, without Python: `lychee run tools/build.lych`.
