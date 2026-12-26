@@ -364,6 +364,8 @@ fn __mac_os_proc_stop(p []int, ms int) {
 	__mac_sid_born = p[1]
 	while __os_proc_born(keeper) == p[3] >> 22 && __os_ticks() < end {
 		__proc_kill_tree(keeper)
+		// SIGCHLD: the keeper looks whether anything is left, which it does only once a second by itself.
+		__sys_62(keeper, 17, 0, 0, 0, 0)
 		__os_sleep(5)
 	}
 	__mac_sid = sid

@@ -50,7 +50,7 @@ test "a program of the system that was left in the session of one that has ended
 		took := time_ms() - t
 		after := proc_born(left) == was && was != 0
 		println("2 alive before", was != 0, "proc_stop took ms", took, "alive after", after)
-		assert was != 0 && !after && took < 3000
+		assert was != 0 && !after && took < 800
 	}
 	delete_tree(dir)?
 }
@@ -71,5 +71,5 @@ test "a terminal full of output that nobody reads" {
 	over := proc_wait(e.proc, 4000) != none
 	println("4 ended from outside: over", over, "after ms", time_ms() - t)
 	proc_stop(e.proc, 0)
-	assert !after && took < 3000
+	assert !after && took < 800
 }
