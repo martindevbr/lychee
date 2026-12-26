@@ -213,7 +213,8 @@ fn serial_wait(p Serial, ms int) !bool {
 // Takes a port for one call. Only the copy that knows the number of uses may go on, so of copies
 // in several threads the first to be used has it from then on.
 fn __serial_use(p Serial) ! {
-	link := p.link else { fail "a Serial comes from serial_open" }
+	if p.name == "" { fail "a Serial comes from serial_open" }
+	link := p.link or make(chan int)
 	had := recv(link)?
 	if had == p.turn { send(link, had + 1) } else { send(link, had) }
 	if had == -1 { fail "the port ${p.name} is closed" }

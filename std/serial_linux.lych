@@ -9,15 +9,21 @@ fn __port_call(h int, what int, mem []byte) int {
 	return host_call(16, [h, what, 0, 0, 0, 0], mem, 4)
 }
 
+// A call that takes a number.
+fn __port_do(h int, what int, n int) {
+	host_call(16, [h, what, n, 0, 0, 0], [], 0)
+}
+
 fn __port_fact(path str) str {
-	return trim(read_file(path) catch e { "" })
+	return trim(read_file(path) or "")
 }
 
 // Rows of name, USB id, description and serial number. The entry of a device in /sys is a link into
 // the tree of devices, and `..` from there leads to the USB device above it.
 fn __port_list() [][]str {
 	out := make([][]str, 0)
-	for name in list_dir("/sys/class/tty") catch e { make([]str, 0) } {
+	names := list_dir("/sys/class/tty") catch e { [] }
+	for name in names {
 		dir := "/sys/class/tty/${name}"
 		if !is_dir("${dir}/device") { continue }
 		// The ports of the mainboard: the system always has a few, and type 0 is one without hardware.
@@ -51,7 +57,7 @@ fn __port_open(name str) int {
 	if h == -13 || h == -1 { return -3 }
 	if h < 0 { return h - 1000 }
 	// TIOCEXCL: nobody else may open it from now on.
-	__port_call(h, 0x540C, make([]byte, 64))
+	__port_do(h, 0x540C, 0)
 	return h
 }
 
@@ -73,7 +79,7 @@ fn __port_set(h int, speed int, dtr bool, rts bool) bool {
 fn __port_lines(h int, dtr bool, rts bool) bool {
 	m := make([]byte, 64)
 	if __port_call(h, 0x5415, m) != 0 { return false }
-	v := mem_get32(m, 0) & ~6
+	v := mem_get32(m, 0) & (6 ^ -1)
 	if dtr { v = v | 2 }
 	if rts { v = v | 4 }
 	mem_put32(m, 0, v)
@@ -104,15 +110,17 @@ fn __port_write(h int, data []byte, ms int) int {
 
 fn __port_drain(h int) {
 	// TCSBRK with 1 waits until all is out.
-	host_call(16, [h, 0x5409, 1, 0, 0, 0], [], 0)
+	__port_do(h, 0x5409, 1)
 }
 
 fn __port_clear(h int) {
 	// TCFLSH, TCIFLUSH
-	host_call(16, [h, 0x540B, 0, 0, 0, 0], [], 0)
+	__port_do(h, 0x540B, 0)
 }
 
 // The system turns the lines off itself, both at once.
 fn __port_close(h int, on bool) {
-	host_call(3, [h, 0, 0, 0, 0, 0], [], 0)
+	// TIOCNXCL: a port that somebody else holds open too would stay ours.
+	__port_do(h, 0x540D, 0)
+	host_call(3, [h, 0, 0, 0, 0, 0], make([]byte, 64), 0)
 }

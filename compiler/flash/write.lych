@@ -1,0 +1,111 @@
+// Writes an image into the flash memory of a chip, as little of it as is needed, and checks it.
+
+import "std/compress"
+import "std/host"
+
+const _DEFL_BEGIN = 0x10
+const _DEFL_DATA = 0x11
+const _MD5 = 0x13
+
+// The memory is written in pieces of this size, which start at a multiple of it: one block of the flash memory. Each is
+// packed on its own, so that a disturbance costs one piece and not all.
+const PIECE = 65536
+// The most data of one message that the ROM takes.
+const _BLOCK = 1024
+
+struct Written {
+	pieces int
+	// Those that were there already.
+	same int
+	bytes int
+	// How many times a piece had to be sent again.
+	again int
+}
+
+fn _sum_of(data []byte) int {
+	s := 0xEF
+	for b in data { s = s ^ int(b) }
+	return s
+}
+
+// Whether the flash memory has these bytes, by their MD5, which the chip reckons.
+fn _holds(r Rom, at int, data []byte) !bool {
+	a := ask(r, _MD5, _words([at, len(data), 0, 0]), 32, 5000)?
+	return lower(str(a.data)) == host_md5(data)
+}
+
+// The ROM erases what the piece covers, in sectors of 4,096 bytes, and nothing else.
+fn _send_piece(r Rom, at int, data []byte) ! {
+	packed := bytes(zlib_compress(str(data)))
+	n := (len(packed) + _BLOCK - 1) / _BLOCK
+	size := (len(data) + _BLOCK - 1) / _BLOCK * _BLOCK
+	ask(r, _DEFL_BEGIN, _words([size, n, _BLOCK, at, 0]), 0, 10000)?
+	for k in 0..n {
+		part := packed[k * _BLOCK..min(len(packed), (k + 1) * _BLOCK)]
+		m := _words([len(part), k, 0, 0])
+		push(m, str(part))
+		_asked(r, _DEFL_DATA, m, _sum_of(part), 0, 10000)?
+	}
+}
+
+fn write_image(r Rom, image []byte, at int, said fn(str)) !Written {
+	if at % PIECE != 0 { fail "an image has to start at a multiple of ${PIECE}" }
+	if r.size > 0 && at + len(image) > r.size { fail "the program has ${len(image)} bytes, and the flash memory of this chip ${r.size}" }
+	out := Written{}
+	from := 0
+	while from < len(image) {
+		piece := image[from..min(len(image), from + PIECE)]
+		_piece(r, at + from, piece, out)?
+		from += len(piece)
+		said("${from * 100 / len(image)}%")
+	}
+	return out
+}
+
+fn _piece(r Rom, at int, piece []byte, out Written) ! {
+	out.pieces += 1
+	why := ""
+	for turn in 0..4 {
+		if turn > 0 {
+			out.again += 1
+			// What is under way goes to nowhere, and the chip has to understand us again.
+			r.w.rest(100)
+			r.w.clear()?
+			r.frames = Frames{}
+			if !_synced(r) { fail "the chip does not answer any more (${why}); its flash memory may hold half a program: run this again" }
+		}
+		if turn == 0 || starts_with(why, "the chip did not answer") {
+			had := _holds(r, at, piece) catch e {
+				why = e
+				continue
+			}
+			if had {
+				if turn == 0 { out.same += 1 } else { out.bytes += len(piece) }
+				return
+			}
+		}
+		_send_piece(r, at, piece) catch e {
+			why = e
+			continue
+		}
+		good := _holds(r, at, piece) catch e {
+			why = e
+			continue
+		}
+		if good {
+			out.bytes += len(piece)
+			return
+		}
+		why = "the flash memory holds something else than what was sent"
+	}
+	fail "writing at ${at} failed four times: ${why}"
+}
+
+// Lets the chip start what is in its flash memory.
+fn start_program(r Rom) ! {
+	// A program may have asked for the boot code at the next start: not any more.
+	if r.chip == "esp32s3" {
+		write_reg(r, 0x6000812C, 0, 1) catch e { }
+	}
+	into_program(r.w)?
+}
