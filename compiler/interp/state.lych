@@ -46,6 +46,8 @@ const VF_GUARD = 6
 const VF_REGS = 7
 
 struct Thread {
+	// its place in Vm.threads
+	at int
 	// its frames, innermost last, and how many words of the list they take
 	frames []int
 	used int
@@ -59,6 +61,8 @@ struct Thread {
 	ctid int
 	done bool
 	overflow bool
+	// checking mode: how many blocks of others and freed ones the walk over its objects has passed
+	passed int
 	// checking mode: the last thing it did was a system call that has to wait, and since when
 	blocked bool
 	since int

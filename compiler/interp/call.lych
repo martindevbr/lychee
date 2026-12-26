@@ -225,6 +225,7 @@ fn _native(vm Vm, th Thread, kind int, args []int, dst, err int) {
 		vm.next_tid += 1
 		put_half(vm, c, tid)
 		append(vm.threads, thread(0, c))
+		vm.threads[len(vm.threads) - 1].at = len(vm.threads) - 1
 		append(vm.alive, vm.threads[len(vm.threads) - 1])
 		if vm.repeat != none { repeat_born(vm.threads[len(vm.threads) - 1]) }
 		me := vm.cur
