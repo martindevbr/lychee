@@ -113,6 +113,11 @@ One line per file, from the first comment of each. [ARCHITECTURE.md](ARCHITECTUR
 | dev/files | 80 | The site of a program with std/ui that has no server of its own: the files beside it |
 | dev/front | 300 | The front of `lychee dev`: it has the ports that the program asks for, for as long as `lychee dev` runs, and passes each request on to the program, which ... |
 | dev/watch | 100 | What `lychee dev` watches: the files of the program, and below its directory those that a page is made of |
+| flash/false_chip | 240 | A false chip for tests: the boot code of an ESP32 as far as `lychee flash` uses it, with a flash memory, the lines of a board, a clock that only it moves ... |
+| flash/rom | 270 | The boot code in the ROM of the ESP32 chips, over a serial port: into it, who the chip is, its registers |
+| flash/wire | 110 | What stands between this computer and the chip: a few functions, so that a serial port and the false chip of the tests look the same, and the frames that ... |
+| flash/write | 110 | Writes an image into the flash memory of a chip, as little of it as is needed, and checks it |
+| flash_tests | 110 | `lychee flash` against a false chip: who is it, what is written and what is not, and what disturbs. lychee test compiler/flash_tests.lych |
 | hardware/boards | 70 | What a chip and the boards with it have: which pins there are and what holds them |
 | hardware/hardware | 250 | What a program for a chip does with pins, buses and memory, held against what the chip and its board have. docs/EMBEDDED.md, "What the compiler checks" |
 | hardware/uses | 540 | What a program does with the hardware, found by following its calls from main with the constants that it passes on |
@@ -139,8 +144,8 @@ One line per file, from the first comment of each. [ARCHITECTURE.md](ARCHITECTUR
 | load/names | 330 | The names each file sees: private names, clashes, `import as` |
 | load/parse | 60 | Part of load: the parse of each file, which one command or the language server keeps for the next program |
 | load/pkg | 600 | Packages: libraries kept in git repositories |
-| load/std_files | 310 | The standard library inside the compiler: each file of std/ as it is when the compiler is built |
-| load/target | 230 | What the compiler knows about each system it builds for, besides the code generator itself. docs/BACKEND.md, "Adding a target", says what a new one must supply |
+| load/std_files | 320 | The standard library inside the compiler: each file of std/ as it is when the compiler is built |
+| load/target | 240 | What the compiler knows about each system it builds for, besides the code generator itself. docs/BACKEND.md, "Adding a target", says what a new one must supply |
 | lower/borrow | 430 | Which references need no count of their own |
 | lower/call | 350 | Lowers calls and intrinsics |
 | lower/cycles | 530 | Which types of a program can form cycles of references, so that only these pay for finding them |
@@ -363,7 +368,7 @@ One line per file, from the first comment of each. [ARCHITECTURE.md](ARCHITECTUR
 | fs_tree | 150 | Part of std/fs: copies of files and directories, directories with all that is in them, and temporary ones |
 | hash | 140 | Hash functions |
 | heap | 70 | A priority queue: items come out smallest key first |
-| host | 180 | What the interpreter of the compiler needs from the machine: words in a list of bytes, and on Linux the calls of the system with buffers in such a list |
+| host | 190 | What the interpreter of the compiler needs from the machine: words in a list of bytes, and on Linux the calls of the system with buffers in such a list |
 | http | 420 | Minimal blocking HTTP/1.1 server |
 | http_acme | 540 | Part of std/http: certificates asked for and renewed by the server itself, with ACME (RFC 8555) |
 | http_client | 580 | HTTP/1.1 client, loaded by import "std/http" |
@@ -450,7 +455,7 @@ One line per file, from the first comment of each. [ARCHITECTURE.md](ARCHITECTUR
 | passkey_read | 160 | Part of std/oauth: what an authenticator says: CBOR (RFC 8949), COSE keys (RFC 9053) and its data (WebAuthn 6.1) |
 | postgres | 160 | A client for PostgreSQL |
 | postgres_conn | 340 | Part of std/postgres: the address of a database, opening a connection, and who is who |
-| postgres_md5 | 70 | Part of std/postgres: MD5 (RFC 1321), which only old servers ask for |
+| postgres_md5 | 70 | Part of std/postgres: MD5 (RFC 1321), which only old servers ask for, and the boot code of chips (host_md5 of std/host) |
 | postgres_pool | 300 | Part of std/postgres: the pool of connections that threads share, and transactions |
 | postgres_values | 190 | Part of std/postgres: values between the text of PostgreSQL and that of programs |
 | postgres_wire | 470 | Part of std/postgres: messages of the protocol (version 3.0), queries and their answers |
@@ -484,6 +489,10 @@ One line per file, from the first comment of each. [ARCHITECTURE.md](ARCHITECTUR
 | regex_quick | 200 | Part of std/regex: the short way for patterns and texts that need no more, which is nearly all of them |
 | regex_run | 580 | Part of std/regex: runs a compiled pattern over a text |
 | replay | 30 | What `lychee replay` puts into a program that it repeats to answer a question (compiler/commands/ replay_spots.lych) |
+| serial | 280 | Serial ports: boards, sensors, modems and everything behind a USB cable that is one |
+| serial_linux | 130 | The wires of std/serial on Linux: terminals like /dev/ttyACM0 and /dev/ttyUSB0, by calls of the system (termios2, which takes any speed) |
+| serial_none | 20 | The wires of std/serial where a system gives programs no serial ports: WebAssembly and chips |
+| serial_windows | 200 | The wires of std/serial on Windows: COM ports, by calls of the system, which gets lists of bytes that are as large as it is told |
 | solve | 430 | Equations, integrals, differential equations, minima, splines, curve fitting |
 | solve_calculus | 210 | Part of std/solve: integrals and differential equations |
 | solve_fit | 390 | Part of std/solve: fitting a formula to data, minima with bounds, integrals over areas |

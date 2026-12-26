@@ -149,7 +149,7 @@ fn connect(w Wire) !Rom {
 	fail "${w.name}: no ESP32 answers; ${hint}"
 }
 
-fn _name_of(id int) str {
+fn chip_name(id int) str {
 	names := {0: "esp32", 2: "esp32s2", 5: "esp32c3", 9: "esp32s3", 12: "esp32c2", 13: "esp32c6", 16: "esp32h2", 18: "esp32p4", 20: "esp32c61", 23: "esp32c5"}
 	return names[id] or "chip number ${id}"
 }
@@ -175,7 +175,7 @@ fn _who(r Rom) ! {
 		word := read_reg(r, 0x40001000)?
 		if word == 0x00F01D83 { r.id = 0 } else if word == 0x000007C6 { r.id = 2 } else { fail "${r.w.name}: the chip does not say what it is (${word})" }
 	}
-	r.chip = _name_of(r.id)
+	r.chip = chip_name(r.id)
 	if r.chip != "esp32s3" && r.chip != "esp32c3" { return }
 	bits := 0
 	for k in 0..8 { bits += (count >> k) & 1 }

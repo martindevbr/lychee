@@ -48,7 +48,7 @@ fn _send_piece(r Rom, at int, data []byte) ! {
 	}
 }
 
-fn write_image(r Rom, image []byte, at int, said fn(str)) !Written {
+fn write_image(r Rom, image []byte, at int, said fn(int)) !Written {
 	if at % PIECE != 0 { fail "an image has to start at a multiple of ${PIECE}" }
 	if r.size > 0 && at + len(image) > r.size { fail "the program has ${len(image)} bytes, and the flash memory of this chip ${r.size}" }
 	out := Written{}
@@ -57,7 +57,7 @@ fn write_image(r Rom, image []byte, at int, said fn(str)) !Written {
 		piece := image[from..min(len(image), from + PIECE)]
 		_piece(r, at + from, piece, out)?
 		from += len(piece)
-		said("${from * 100 / len(image)}%")
+		said(from)
 	}
 	return out
 }

@@ -1,0 +1,36 @@
+// Which of the serial ports of this machine has a chip behind it.
+
+import "std/serial"
+
+// Converters between USB and serial that boards with these chips have: CP210x, CH340, CH343, CH9102, FTDI.
+const _CONVERTERS = "10c4:ea60 1a86:7523 1a86:55d3 1a86:55d4 0403:6001 0403:6010 0403:6014 0403:6015"
+
+fn is_chip_usb(name str) bool {
+	return any(serial_ports(), p => p.name == name && p.usb == CHIP_USB)
+}
+
+fn _shown(ports []SerialPort) str {
+	return join(map(ports, p => join(filter([p.name, p.usb, p.text], x => x != ""), " ")), "; ")
+}
+
+// The port with a chip among those that are there: the one that is a chip, or the one with a converter.
+fn choose(ports []SerialPort) !str {
+	own := filter(ports, p => p.usb == CHIP_USB)
+	if len(own) == 1 { return own[0].name }
+	some := own
+	if len(own) == 0 { some = filter(ports, p => p.usb != "" && contains(split(_CONVERTERS, " "), p.usb)) }
+	if len(some) == 1 { return some[0].name }
+	if len(some) > 1 { fail "several ports may have the board: ${_shown(some)}; say which with --port ${some[0].name}" }
+	if len(ports) == 0 { fail "no board: this machine has no serial port now; is the cable one that carries data, and the board switched on?" }
+	fail "no port with a USB device that looks like a board; there are: ${_shown(ports)}; say which with --port"
+}
+
+// Opens the port of this name, or with "" the one that has a chip.
+fn open(name str) !Serial {
+	if name == "" { name = choose(serial_ports())? }
+	p := serial_open(name, 115200)?
+	// Neither line may pull at the chip. A port may have none: then a hand does the resets (connect says how).
+	if !serial_has_lines(p) { return p }
+	serial_lines(p, false, false)?
+	return p
+}
