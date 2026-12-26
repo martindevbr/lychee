@@ -1,0 +1,178 @@
+// What functions held that an error ended: a chip finds it and gives it back (std/os_chip_trap.lych), and nothing that the program
+// still has goes with it.
+
+import "std/json"
+
+struct Item { name str  price int  tags []str }
+
+struct Order { id int  customer str  items []Item  notes ?str }
+
+enum Expr { Num(int), Name(str), Add(Expr, Expr), Div(Expr, Expr) }
+
+struct Node { name str  kids []Node  up ?Node }
+
+fn on_chip() bool { return os_name() == "chip" }
+
+fn body(n int) str {
+	return "{\"id\": ${n}, \"customer\": \"c${n}\", \"items\": [{\"name\": \"a${n}\", \"price\": 5, \"tags\": [\"x\", \"y${n}\"]}, {\"name\": \"b\", \"price\": 7, \"tags\": []}], \"notes\": null}"
+}
+
+fn total(o Order, rates []int) int {
+	sum := 0
+	for i, it in o.items { sum += it.price * rates[i + o.id % 3] }
+	return sum
+}
+
+fn handler(text str) str {
+	o := json_decode[Order](text) or return "bad"
+	lines := []
+	for it in o.items { append(lines, "${it.name}: ${it.price}") }
+	return join(lines, ", ") + " = ${total(o, [1, 2, 3])}"
+}
+
+fn row(line str) []str {
+	parts := split(line, ",")
+	return [trim(parts[0]), trim(parts[1]), trim(parts[2])]
+}
+
+fn table(text str) map[str]int {
+	out := make(map[str]int)
+	for line in split(text, "\n") {
+		r := row(line)
+		out[r[0]] = parse_int(r[2]) or 0
+	}
+	return out
+}
+
+fn eval(e Expr, names map[str]int) int {
+	match e {
+		Num(n) { return n }
+		Name(s) { return names[s] or 0 }
+		Add(a, b) { return eval(a, names) + eval(b, names) }
+		Div(a, b) { return eval(a, names) / eval(b, names) }
+	}
+}
+
+fn at(xs []int, i int) int { return xs[i] }
+
+fn sorted(n int) str {
+	xs := ["b${n}", "a", "c", "dd"]
+	sort_by(xs, x => at([1, 2, 3], len(x) + n % 2))
+	return join(xs, "")
+}
+
+fn tree(name str, d int) Node {
+	n := Node{name: name, kids: []}
+	for i in 0..2 {
+		if d > 0 {
+			k := tree("${name}.${i}", d - 1)
+			k.up = n
+			append(n.kids, k)
+		}
+	}
+	return n
+}
+
+fn names(n Node, stop int) str {
+	if len(n.name) == stop { return n.kids[2].name }
+	out := n.name
+	for k in n.kids { out += " " + names(k, stop) }
+	return out
+}
+
+// Runs f with 0, 1, 2 and so on, looks at what the good calls say, and at how much is there at the end.
+fn often(rounds int, f fn(int) str) {
+	first := map(upto(6), i => attempt(() => f(i)) catch e { "error" })
+	before := live_objects()
+	most := 0
+	for n in 0..rounds {
+		r := attempt(() => f(n % 6)) catch e { "error" }
+		assert r == first[n % 6]
+		if n % 20 == 0 { most = max(most, live_objects() - before) }
+	}
+	if on_chip() { assert most < 9000 }
+}
+
+fn upto(n int) []int {
+	out := []
+	for i in 0..n { append(out, i) }
+	return out
+}
+
+test "a handler, a parser, a tree and a sort" {
+	often(900, n => handler(body(n)))
+	often(900, n => "${table("a, b, 1\nc, d, ${n}" + ["", "\nbroken"][n % 2])}")
+	known := {"x": 4, "zero": 0}
+	often(900, n => str(eval(Add(Num(n), Add(Name("x"), Div(Num(12), if_zero(n)))), known)))
+	often(900, sorted)
+	assert known["x"] == 4 && len(known) == 2
+}
+
+fn if_zero(n int) Expr {
+	if n % 2 == 0 { return Name("zero") }
+	return Add(Num(1), Num(2))
+}
+
+test "rings and what they lead to" {
+	kept := tree("k", 3)
+	said := names(kept, 0)
+	often(200, n => names(tree("t", 2), [0, 3, 5][n % 3]))
+	assert names(kept, 0) == said
+	often(200, n => names(kept, [0, 3, 5][n % 3]))
+	assert names(kept, 0) == said
+}
+
+test "what the failed call had put away stays" {
+	log := make([]str, 0)
+	by := make(map[int]Order)
+	held := [() => "none"]
+	for n in 0..400 {
+		attempt(() => {
+			o := json_decode[Order](body(n))?
+			append(log, o.items[0].name)
+			by[n % 20] = o
+			text := "kept ${n}"
+			held[0] = () => text + o.customer
+			junk := make([]str, 50, "junk ${n}")
+			at([1], len(junk))
+		}) catch e { "" }
+		assert held[0]() == "kept ${n}c${n}" && by[n % 20].items[1].name == "b"
+	}
+	assert len(log) == 400 && len(by) == 20
+	for n, s in log { assert s == "a${n}" }
+	for k, o in by { assert o.id == 380 + k && o.items[0].tags == ["x", "y${380 + k}"] }
+}
+
+fn deep(xs []str, d int) str {
+	own := "${d} of " + xs[d % len(xs)]
+	more := [own, own + "!"]
+	if d == 0 { return more[at([0, 1, 2], len(xs))] }
+	r := attempt(() => deep(more, d - 1)) catch e { "caught" }
+	assert more[1] == own + "!"
+	return deep_end(r, own, d)
+}
+
+fn deep_end(r str, own str, d int) str {
+	if d % 7 == 3 { return [r][len(own)] }
+	return own + r[..min(len(r), 5)]
+}
+
+test "attempts inside each other, with values of the functions between them" {
+	xs := ["one", "two", "three"]
+	first := attempt(() => deep(xs, 20)) or "error"
+	for _ in 0..60 { assert (attempt(() => deep(xs, 20)) or "error") == first }
+	assert xs == ["one", "two", "three"]
+}
+
+test "the text of the error and long texts" {
+	long := join(map(upto(300), i => "word ${i}"), " ")
+	for n in 0..300 {
+		part := long[n..n + 200]
+		e := attempt(() => {
+			mine := part + long
+			assert "${n}" == mine
+			return ""
+		}) catch e { e }
+		assert contains(e, "${n}") && part == long[n..n + 200]
+	}
+}
