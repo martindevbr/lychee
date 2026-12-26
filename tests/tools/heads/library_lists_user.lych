@@ -1,0 +1,122 @@
+// A program that calls the library of tests/tools/library_lists.lych as a program in C would: with addresses.
+
+extern "lists.dll|liblists.so" fn total(xs ptr, n int) float
+extern "lists.dll|liblists.so" "total" fn total_at(xs int, n int) float
+extern "lists.dll|liblists.so" fn scale(xs ptr, n int, k float)
+extern "lists.dll|liblists.so" fn grown(xs ptr, n int, m int, size ptr) int
+extern "lists.dll|liblists.so" fn order(xs ptr, n int)
+extern "lists.dll|liblists.so" fn dot(a ptr, a_n int, b ptr, b_n int) float
+extern "lists.dll|liblists.so" fn beyond(xs ptr, n int, m int) int
+extern "lists.dll|liblists.so" fn threads(xs ptr, n int) int
+extern "lists.dll|liblists.so" fn held(xs ptr, n int) int
+extern "lists.dll|liblists.so" fn moved(p ptr, dx float) int
+extern "lists.dll|liblists.so" "moved" fn moved_at(p int, dx float) int
+extern "lists.dll|liblists.so" fn far(ps ptr, n int, d float, size ptr) int
+extern "lists.dll|liblists.so" fn flip(f ptr) int
+extern "lists.dll|liblists.so" fn cut() int
+extern "lists.dll|liblists.so" fn made(n int, size ptr) int
+extern "lists.dll|liblists.so" fn lists_error() int
+extern "lists.dll|liblists.so" fn lists_free(p int)
+extern "msvcrt.dll|libc.so.6" fn strlen(p int) int
+extern "msvcrt.dll|libc.so.6" fn memcpy(to ptr, from int, n int) int
+extern "msvcrt.dll|libc.so.6" "memcpy" fn copy_to(to int, from ptr, n int) int
+extern "msvcrt.dll|libc.so.6" fn malloc(n int) int
+
+fn text(p int) str {
+	if p == 0 { return "NULL" }
+	b := make([]byte, strlen(p))
+	memcpy(b, p, len(b))
+	return str(b)
+}
+
+fn problem() str {
+	p := lists_error()
+	if p == 0 { return "no error" }
+	return split(text(p), "\n")[0]
+}
+
+fn ints(p int, n int) []int {
+	out := make([]int, n)
+	if n > 0 { memcpy(out, p, n * 8) }
+	return out
+}
+
+// A text that stays.
+fn put(s str) int {
+	p := malloc(len(s) + 1)
+	copy_to(p, bytes(s + "\0"), len(s) + 1)
+	return p
+}
+
+// x, y, seen, name, note and n of the struct Point in C.
+fn point(x int, seen int, name int, note int, n int) []int { return [x, 0, seen, name, note, n] }
+
+fn show(p int) str {
+	w := ints(p, 6)
+	return "${w[0]} ${w[2]} ${text(w[3])} ${text(w[4])} ${w[5]}"
+}
+
+fn main() {
+	xs := [1.0, 2.0, 3.0]
+	scale(xs, 3, 2.0)
+	println(xs, total(xs, 3), total_at(0, 0), problem())
+	total_at(0, 2)
+	println(problem())
+	total(xs, -1)
+	println(problem())
+	// 8 times this is 0 in 64 bits.
+	println(grown(xs, 1 << 61, 1, [0]), problem())
+	println(dot(xs, 3, xs, 3), problem())
+	dot(xs, 3, xs, 2)
+	println(problem())
+
+	b := [5, 3, 4]
+	size := [0]
+	p := grown(b, 3, 1000, size)
+	g := ints(p, size[0])
+	lists_free(p)
+	println(b, len(g), g[..4], g[1002])
+	p = grown(b, 3, 0, size)
+	println(b, ints(p, size[0]))
+	lists_free(p)
+	order(b, 3)
+	println(b)
+	for m in [0, 1, 1000] { println(beyond(b, 3, m), problem(), b) }
+	println(threads(b, 3), held(b, 3), b, problem())
+	p = made(3, size)
+	println(size[0], ints(p, 1)[0] == 0x3FE0000000000000)
+	lists_free(p)
+
+	name := put("maçã")
+	p = moved(point(0, 1, name, 0, 7), 0.0)
+	println(show(p), problem())
+	lists_free(p)
+	println(moved(point(0, 1, 0, 0, 7), 0.0), problem())
+	println(moved_at(0, 0.0), problem())
+	println(cut(), problem())
+	one := 0x3FF0000000000000
+	three := []
+	append(three, point(0, 0, name, 0, 1)...)
+	append(three, point(one, 1, name, name, 2)...)
+	append(three, point(one, 0, name, 0, 3)...)
+	p = far(three, 3, 0.5, size)
+	println(size[0], show(p), "/", show(p + 48))
+	lists_free(p)
+	p = far(three, 0, 0.5, size)
+	println(size[0], p != 0)
+	lists_free(p)
+	p = flip(bytes("\x01\x00"))
+	f := make([]byte, 2)
+	memcpy(f, p, 2)
+	println(int(f[0]), int(f[1]))
+	lists_free(p)
+
+	// Nothing of a call may stay: 20,000 lists of 160 KB are more than the 200 MB that the test allows.
+	many := make([]int, 10000, 1)
+	for k in 0..20000 {
+		p = grown(many, 10000, 1, size)
+		lists_free(p)
+		dot(many, 10000, many, 9999)
+	}
+	println("done")
+}

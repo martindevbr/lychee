@@ -33,7 +33,8 @@ LIMIT = 10 ** 10
 TARGET = os.environ.get("CHIP_TARGET", "esp32c3")
 
 ENV = {**wasm.ENV, "LYCHEE_RAM": str(64 << 20), "LYCHEE_STACK": str(1 << 20), "LYCHEE_SIM": os.environ.get("LYCHEE_SIM") or str(LIMIT)}
-SKIP = wasm.SKIP | {"db", "library", "compress", "zip", "large", "huge_lists", "packages_threads"}
+# ui_cycles is about the heap of a page; the search that a chip has too is in cycles.
+SKIP = wasm.SKIP | {"ui_cycles", "db", "library", "compress", "zip", "large", "huge_lists", "packages_threads"}
 # Thousands of millions of instructions, for floats in software: only when named.
 SLOW = {"linalg", "linalg_eig", "linalg_more", "solve", "special", "stats", "fourier"}
 
