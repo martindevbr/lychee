@@ -372,6 +372,10 @@ test "replace_file through links, with long names, and what it refuses" {
 		low := full_path("\\\\?\\${deep}\\dir ")?
 		replace_file(low + "/f", "in")?
 		assert list_dir(low)? == ["f"] && list_dir(deep)? == ["dir ", "file", "plain", "plain."]
+		// A copy has all of them.
+		copy_dir(deep, "${d}/copy")?
+		assert list_dir("${d}/copy")? == list_dir(deep)? && list_dir(full_path("\\\\?\\${replace(full_path("${d}/copy")?, "/", "\\")}\\dir ")?)? == ["f"]
+		assert read_file("${d}/copy/plain")? == "mine"
 	} else {
 		assert run(["ln", "-s", "sub/none", "${d}/link"])?.code == 0
 		make_dir("${d}/sub")?
@@ -400,6 +404,63 @@ test "two that save the same file" {
 	n := (recv(bad) or 1) + (recv(bad) or 1)
 	assert n == 0 || windows()
 	assert list_dir(d)? == ["race"] && contains(["a", "b"], read_file(p)?)
+	delete_tree(d)?
+}
+
+fn look_often(p str, stop chan int, done chan str) {
+	odd := ""
+	want := lower(replace(p, "\\", "/"))
+	while error_of(recv(stop, 0)) == "timeout" {
+		t := read_file(p) catch e {
+			// Windows may say for a moment that there is none.
+			if !windows() || !contains(last_error(), "error 2)") { odd = "${e}: ${last_error()}" }
+			continue
+		}
+		if t != repeat(t[..1], 20000) { odd = "a part" }
+		full := full_path(p) or continue
+		if lower(replace(full, "\\", "/")) != want { odd = full }
+	}
+	send(done, odd)
+}
+
+test "three that save the same file while one reads it" {
+	if os_name() == "wasm" || exe_path() == "" { return }
+	d := make_temp_dir()?
+	p := full_path(d)? + "/race"
+	write_file(p, repeat("0", 20000))?
+	bad := make(chan int, 3)
+	stop := make(chan int)
+	done := make(chan str, 1)
+	spawn(look_often, p, stop, done)
+	for w in ["a", "b", "c"] { spawn(save_often, p, repeat(w, 20000), bad) }
+	for _ in 0..3 { assert recv(bad)? == 0 }
+	close(stop)
+	assert recv(done)? == ""
+	assert list_dir(d)? == ["race"]
+	delete_tree(d)?
+}
+
+fn read_often(p str, stop, done chan int) {
+	torn := 0
+	while error_of(recv(stop, 0)) == "timeout" {
+		t := read_file(p) or ""
+		if t != "" && (len(t) != 3000000 || t[0] != t[len(t) - 1]) { torn += 1 }
+	}
+	send(done, torn)
+}
+
+test "saves while others read" {
+	if os_name() == "wasm" { return }
+	d := make_temp_dir()?
+	p := "${d}/read"
+	write_file(p, repeat("0", 3000000))?
+	stop := make(chan int)
+	done := make(chan int, 3)
+	for _ in 0..3 { spawn(read_often, p, stop, done) }
+	for i in 1..11 { replace_file(p, repeat(str(i % 10), 3000000))? }
+	close(stop)
+	for _ in 0..3 { assert recv(done)? == 0 }
+	assert list_dir(d)? == ["read"]
 	delete_tree(d)?
 }
 

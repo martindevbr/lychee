@@ -139,7 +139,7 @@ Packages: `lychee add github.com/user/repo@v1.2.0` pins one in `lychee.mod` and 
 d := json_decode[Dyn](text)?             // also reply_as[Dyn](r)? of std/ui, json_decode[[]Dyn](text)?
 for r in d.rows { println(r.name, r["some key"]) }
 greet(d.name)   d.age + 1   if d.on { }  // read as what the place needs; int(d.x), str(d.x), float(d.x) say it
-d.size or 10    if v := d.note { }       // a field that may be missing or null; else a missing one stops the program
+d.size or 10    if v := d.note { }       // may be missing or null, before `or` also no number; else that stops the program
 send({"id": 5, "tags": ["a"], "deep": {"on": true}})     // fn send(body Dyn); json_encode(d) gives the text
 ```
 

@@ -34,6 +34,8 @@ Repaired:
 - Linux: when several threads wait for one program, or one kills it, each `wait_proc` gives its exit code.
 - After `attempt` caught a stack overflow, a text that was being made longer could end in wrong bytes.
 - The editor showed an enum of another file with a number of the compiler behind its name.
+- JSON without declared types: `d := json_decode[Dyn](text) or return` went on with null when the text was no JSON, `json_decode[Dyn](text) or "x"` and `m["key"] or "x"` on a `map[str]Dyn` stopped the program instead of giving the default (since 0.46.0, the first release with `Dyn`).
+- `d.title or ""` gives the default also when the title is a number or anything but a text, where it stopped the program (since 0.46.0): a request of any shape is read with a default for each field. So does `d.title or return` where a text is needed.
 
 ## 0.46.0
 

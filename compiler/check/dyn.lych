@@ -6,6 +6,7 @@ import "../tree"
 const _DYN_BOOL = 1
 const _DYN_NUMBER = 2
 const _DYN_TEXT = 3
+const _DYN_MISSING = 6
 
 fn is_dyn(c Ck, t int) bool { return t >= 0 && tree.tt_is_named(c.tt, t) && c.tt.name[t] == "Dyn" && has(c.sigs, "__dyn_get") }
 
@@ -112,6 +113,7 @@ fn dyn_into(c Ck, e tree.TE, t int) bool {
 	if trusted(c) && t >= 0 && tree.tt_is_opt(tt, t) && tt.a[t] == from { return false }
 	if is_dyn(c, from) {
 		if t < 0 || t == tree.TY_VOID || t == tree.TY_NONE || t == tree.TY_EMPTY || t == tree.TY_ERR || t == tree.TY_PTR || tree.tt_has_var(tt, t) || tree.tt_is_fn(tt, t) || tree.tt_is_chan(tt, t) { return false }
+		if _leaves_unless(c, e, t) { return true }
 		made = _dyn_as(c, _again(e), te_str(_dyn_name(c, e), e.pos), t)
 	} else if is_dyn(c, t) {
 		if from == tree.TY_ERR || from == tree.TY_VOID || from == tree.TY_PTR || tree.tt_is_fn(tt, from) || tree.tt_is_chan(tt, from) { return false }
@@ -128,6 +130,7 @@ fn _again(e tree.TE) tree.TE { return te_at(e.k, e.ty, e.pos) }
 
 // e as an optional: none for null and for a field that is not there.
 fn _dyn_some(c Ck, e tree.TE) tree.TE {
+	if is_lookup(e) { e = dyn_found(c, e) }
 	t := tree.tt_opt(c.tt, e.ty)
 	match e.k {
 		TeCall(n, args) {
@@ -216,7 +219,21 @@ fn dyn_each(c Ck, e tree.TE, pairs bool) {
 	dyn_into(c, e, t)
 }
 
-// `d.name or x`: a value of the type of x, checked, and d.name as an optional of that type.
+fn _dyn_missing(t, pos int) tree.TE { return te_call("__dyn_of", [te_int(_DYN_MISSING, pos), te_str("", pos)], t, pos) }
+
+// A lookup in a map or a call that may fail, before `or`: as a field, which may not be there.
+fn dyn_found(c Ck, e tree.TE) tree.TE {
+	missing := _dyn_missing(e.ty, e.pos)
+	match e.k {
+		TeCall(n, args) {
+			if n == "__map_get" { return te_at(tree.TeMapOr(te_call("__map_slot", [args[0], args[1]], tree.TY_INT, e.pos), missing), e.ty, e.pos) }
+		}
+		else { }
+	}
+	return te_at(tree.TeOr(e, missing, true), e.ty, e.pos)
+}
+
+// `d.name or x`: a value of the type of x. When d.name is not there, null or of another kind, it is x.
 fn dyn_or(c Ck, e tree.TE, dflt U) U {
 	match dflt.k {
 		ULeave(_) {
@@ -243,9 +260,96 @@ fn dyn_or(c Ck, e tree.TE, dflt U) U {
 	}
 	if t == tree.TY_NONE { t = e.ty }
 	if t == tree.TY_BYTE { t = tree.TY_INT }
-	if !tree.tt_is_opt(c.tt, t) { t = tree.tt_opt(c.tt, t) }
-	dyn_into(c, e, t)
+	if tree.tt_is_opt(c.tt, t) { t = c.tt.a[t] }
+	if t == e.ty { dyn_into(c, e, tree.tt_opt(c.tt, t)) } else { _or_into(c, e, t) }
 	return U{k: UDone(d), pos: dflt.pos}
+}
+
+// Makes the optional of e that `or` reads.
+fn _or_into(c Ck, e tree.TE, t int) {
+	made := _fitting(c, _again(e), t)
+	e.k = made.k
+	e.ty = made.ty
+}
+
+// The Dyn e as a ?t: none also when it is of another kind. Of `a or b` the first that is a t.
+fn _fitting(c Ck, e tree.TE, t int) tree.TE {
+	tt := c.tt
+	match e.k {
+		TeOr(a, b, fallible) {
+			if !fallible && tree.tt_is_opt(tt, a.ty) && is_dyn(c, b.ty) && !_is_leave(b) {
+				return te_at(tree.TeOr(_fitting(c, _before_opt(c, a), t), _fitting(c, b, t), false), tree.tt_opt(tt, t), e.pos)
+			}
+		}
+		else { }
+	}
+	f := ""
+	if t == tree.TY_STR { f = "__dyn_or_str" }
+	if t == tree.TY_BOOL { f = "__dyn_or_bool" }
+	if t == tree.TY_INT { f = "__dyn_or_int" }
+	if t == tree.TY_FLOAT { f = "__dyn_or_float" }
+	if tree.tt_is_list(tt, t) && tt.a[t] == e.ty { f = "__dyn_or_list" }
+	if tree.tt_is_map(tt, t) && tt.b[t] == e.ty && tt.a[t] == tree.TY_STR { f = "__dyn_or_map" }
+	opt := tree.tt_opt(tt, t)
+	match e.k {
+		TeCall(n, args) {
+			if n == "__dyn_get" && t == tree.TY_STR && !trusted(c) { return te_call("__dyn_or_str_in", args, opt, e.pos) }
+		}
+		else { }
+	}
+	if f == "" { return _dyn_generic(c, "__dyn_or_any", [e], t, e.pos) }
+	return te_call(f, [e], opt, e.pos)
+}
+
+// The Dyn that the ?Dyn e was made of.
+fn _before_opt(c Ck, e tree.TE) tree.TE {
+	t := c.tt.a[e.ty]
+	match e.k {
+		TeCall(n, args) {
+			if n == "__dyn_opt" { return args[0] }
+			if n == "__dyn_opt_in" { return te_call("__dyn_get", args, t, e.pos) }
+		}
+		else { }
+	}
+	return te_at(tree.TeOr(e, _dyn_missing(t, e.pos), false), t, e.pos)
+}
+
+fn _is_leave(e tree.TE) bool {
+	match e.k {
+		TeLeave(_) { return true }
+		else { return false }
+	}
+}
+
+// `d.name or return` where a t is needed: a value of another kind leaves too. e becomes a t, also where a ?t is
+// needed. False when e is no such thing.
+fn _leaves_unless(c Ck, e tree.TE, t int) bool {
+	if tree.tt_is_opt(c.tt, t) { t = c.tt.a[t] }
+	if trusted(c) || t == e.ty { return false }
+	from := te_bad()
+	leave := te_bad()
+	match e.k {
+		TeOr(a, b, fallible) {
+			if fallible || !_is_leave(b) { return false }
+			from = _before_opt(c, a)
+			leave = b
+		}
+		TeMapOr(slot, b) {
+			if !_is_leave(b) { return false }
+			from = te_at(tree.TeMapOr(slot, _dyn_missing(e.ty, e.pos)), e.ty, e.pos)
+			leave = b
+		}
+		TeCatch(call, name, _, body) {
+			if name != "" || len(body) != 1 { return false }
+			from = te_at(tree.TeOr(call, _dyn_missing(e.ty, e.pos), true), e.ty, e.pos)
+			leave = te_at(tree.TeLeave(body[0]), e.ty, e.pos)
+		}
+		else { return false }
+	}
+	made := or_value(c, _fitting(c, from, t), te_at(leave.k, t, leave.pos))
+	e.k = made.k
+	e.ty = t
+	return true
 }
 
 // `d.name == x`: false, and no error, when the value is another kind of thing.
@@ -262,6 +366,7 @@ fn dyn_equal(c Ck, op str, l, r tree.TE, pos int) tree.TE {
 	if x.ty == tree.TY_INT || x.ty == tree.TY_BYTE { kind = _DYN_NUMBER }
 	if x.ty == tree.TY_BOOL { kind = _DYN_BOOL }
 	if x.ty == tree.TY_NONE {
+		if is_lookup(d) { d = dyn_found(c, d) }
 		some := _dyn_some(c, d)
 		return te_at(tree.TeBinary(op, some, x), tree.TY_BOOL, pos)
 	} else if kind > 0 {

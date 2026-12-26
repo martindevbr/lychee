@@ -3,7 +3,8 @@
 // The checker (compiler/check/dyn.lych) turns what is done with a Dyn into calls of the functions here:
 // `d.name` and `d["name"]` give the field, `d[0]` the item, and where a text, a number, a bool, a list or a
 // map is needed, the value is read as one. A field that is not there stops the program when it is used so,
-// with its name; `d.name or default` and `if v := d.name { }` allow for it.
+// with its name. `d.name or default` gives the default when it is not there, null or another kind of value, and
+// `if v := d.name { }` allows for a field that is not there.
 
 struct Dyn {
 	// one of __DYN_...
@@ -392,6 +393,44 @@ fn __dyn_opt(v Dyn) ?Dyn {
 	if v.kind == __DYN_NULL || v.kind == __DYN_MISSING { return none }
 	return v
 }
+
+// ---- before `or` ----
+// What `d.name or default` reads: none also for a value of another kind, since the default is what the program
+// wants whenever it has no use for the value. So a request that says 5 where a text belongs stops nothing.
+
+fn __dyn_or_str(v Dyn) ?str {
+	if v.kind != __DYN_TEXT { return none }
+	return v.text
+}
+
+fn __dyn_or_str_in(v Dyn, name str) ?str {
+	if m := v.fields {
+		if x := m[name] { return __dyn_or_str(x) }
+	}
+	return none
+}
+
+fn __dyn_or_bool(v Dyn) ?bool {
+	if v.kind != __DYN_BOOL { return none }
+	return v.text == "true"
+}
+
+fn __dyn_or_int(v Dyn) ?int {
+	if v.kind != __DYN_NUMBER { return none }
+	return parse_int(v.text) or return none
+}
+
+fn __dyn_or_float(v Dyn) ?float {
+	if v.kind != __DYN_NUMBER { return none }
+	return parse_float(v.text) or return none
+}
+
+fn __dyn_or_list(v Dyn) ?[]Dyn { return v.list }
+
+fn __dyn_or_map(v Dyn) ?map[str]Dyn { return v.fields }
+
+// Any other type, checked as json_decode does.
+fn __dyn_or_any[T](v Dyn) ?T { return json_decode[T](__dyn_text(v)) or return none }
 
 // As text: a text itself, anything else as in JSON.
 fn __dyn_show(v Dyn, name str) str {
