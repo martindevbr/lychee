@@ -233,6 +233,44 @@ fn filter[T](xs []T, keep fn(T) bool) []T {
 	return out
 }
 
+// `xs = filter(xs, keep)`, where `quiet` says that keep changes nothing (compiler/check/sift.lych). When xs is all that
+// holds the list, the assignment would free it, and so it may become the result. No element moves before the last
+// answer: until then keep may read the list, or end it all.
+fn __filter_own[T](xs []T, keep fn(T) bool, quiet bool) []T {
+	n := len(xs)
+	if !quiet || __ld(__addr(xs) - 8) & 4294967295 != 1 + __stamp() { return filter(xs, keep) }
+	if n > 62 { return __filter_long(xs, keep) }
+	bits := 0
+	for i, x in xs {
+		if keep(x) { bits = bits | (1 << i) }
+	}
+	if bits == (1 << n) - 1 { return xs }
+	// A full stack stops here or not at all.
+	__os_stack()
+	to := 0
+	for i in 0..n {
+		if (bits >> i) & 1 == 0 { continue }
+		if i != to { swap(xs, i, to) }
+		to += 1
+	}
+	while len(xs) > to { pop(xs) }
+	return xs
+}
+
+fn __filter_long[T](xs []T, keep fn(T) bool) []T {
+	stays := make([]bool, 0)
+	for x in xs { append(stays, keep(x)) }
+	__os_stack()
+	to := 0
+	for i, y in stays {
+		if !y { continue }
+		if i != to { swap(xs, i, to) }
+		to += 1
+	}
+	while len(xs) > to { pop(xs) }
+	return xs
+}
+
 // Combines the elements from the left: f(f(init, xs[0]), xs[1]) and so on.
 fn fold[T, A](xs []T, init A, f fn(A, T) A) A {
 	acc := init
