@@ -147,3 +147,12 @@ fn core_level(r XrMachine, ps int) {
 	// What waited comes now.
 	if r.both { r.m.next = 0 }
 }
+
+// The stacks of threads are in pages below the last whole one, so what is between that and the end belongs to the report
+// of a trap. Each processor has 1024 bytes for the change of threads, the second one behind the first.
+fn core_stack(r XrMachine, addr int) {
+	m := r.m
+	sp := m.x[1]
+	if m.heap_end != 0 && sp >= m.heap_end & -4096 { rm_stack(m, sp, addr) }
+	if r.inner != 0 && sp >= r.inner && sp < r.inner + 128 + 1024 * r.core { core_wrong(r, "the change of threads needs more than its stack") }
+}

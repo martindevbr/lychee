@@ -14,6 +14,8 @@ fn awake_read(m RvMachine, addr int) int {
 
 fn sleep_now(m RvMachine) {
 	d := m.devices
+	// That what was printed has gone out was asked before; nobody waits for input.
+	m.polls = 0
 	by := (d[0x6000803C] or 0) >> 15
 	now := time_now(m)
 	end := -1
@@ -22,10 +24,19 @@ fn sleep_now(m RvMachine) {
 		// An alarm that is over never comes.
 		if at > slow_time(m) { end = (at * 2000 + 16) / 17 }
 	}
-	c3 := m.start == RM_IROM + 8
+	c3 := is_c3(m)
 	dig := 0x60008090
-	if c3 { dig = 0x60008088 }
+	flash := 0x6000807C
+	if c3 {
+		dig = 0x60008088
+		flash = 0x60008078
+	}
 	if (d[dig] or 0) >> 31 == 0 {
+		if (d[dig] or 0) >> 27 != 0 || (d[flash] or 0) & (1 << 21) != 0 {
+			append(m.news, "a light sleep that takes the power from parts of the chip")
+			m.stopped = true
+			return
+		}
 		// The timer of the system stands still meanwhile.
 		m.extra += max(end - now, 0)
 		m.born += max(end - now, 0)
@@ -90,4 +101,25 @@ fn level_at(m RvMachine, pin int, level int, now int) int {
 		if e[1] == pin && e[2] == level { return max(e[0], now) }
 	}
 	return -1
+}
+
+// ---- the voltage regulators of the ESP32-S3 ----
+
+// What their registers have at the start: 20 in the lowest five bits.
+const VOLT = 0x94
+
+// The bus to them (__core_volt in std/os_chip_s3.lych), busy until it was asked once.
+fn volt_bus(m RvMachine, v int) {
+	d := m.devices
+	reg := (v >> 8) & 255
+	was := d[0x6D00 + reg] or VOLT
+	fine := v & 255 == 0x6D && v >> 24 & 6 == 4 && (d[0x6000E044] or 0) == 0xFFFFBFFF && (d[0x6000E048] or 0) & 0x1FFF0 == 0x1FF40
+	data := was
+	if v >> 24 & 1 == 1 { data = v >> 16 & 255 }
+	if !fine || (data ^ was) & 0xE0 != 0 {
+		append(m.news, "a wrong use of the bus to the voltage regulators: ${v}")
+		m.stopped = true
+	}
+	d[0x6D00 + reg] = data
+	d[0x6000E000] = v & 0xFFFF | data << 16 | 1 << 25
 }

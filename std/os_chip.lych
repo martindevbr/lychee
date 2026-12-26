@@ -68,16 +68,18 @@ fn __serial_text(s str) {
 }
 
 fn __os_write(fd int, p int, n int) {
+	if __has_threads() { __thr_lock(__heap_lo() + 56) }
 	__serial_put(p, n)
+	if __has_threads() { __thr_unlock(__heap_lo() + 56) }
 }
 
 // Output goes out at once: there is no buffer to flush.
 fn __chip_print(s str) {
-	__serial_text(s)
+	if __has_threads() { __os_write(1, __buf(__addr(s)), len(s)) } else { __serial_text(s) }
 }
 
 fn __chip_eprint(s str) {
-	__serial_text(s)
+	if __has_threads() { __os_write(2, __buf(__addr(s)), len(s)) } else { __serial_text(s) }
 }
 
 fn __chip_flush() { }
@@ -89,6 +91,7 @@ fn __os_stdin(p int, n int) int {
 	while true {
 		c := __serial_get()
 		if __has_events() && c < 0 { __event_turn() }
+		if __has_threads() && c < 0 { __thr_wait(0, __timer_ticks() + 16000, 0) }
 		if c == 4 { return 0 }
 		if c >= 0 {
 			__stb(p, c)
@@ -105,6 +108,7 @@ fn __chip_next() int {
 	while true {
 		c := __serial_get()
 		if __has_events() && c < 0 { __event_turn() }
+		if __has_threads() && c < 0 { __thr_wait(0, __timer_ticks() + 16000, 0) }
 		if c == 4 {
 			__chip_ended = true
 			return -1

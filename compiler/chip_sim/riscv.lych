@@ -87,7 +87,8 @@ fn rm_new(image []byte, ram int) RvMachine {
 		}
 		append(words, w)
 	}
-	m := RvMachine{x: make([]int, 32), pc: RM_IROM + 8, ram: make([]int, ram / 4, 0xDEADBEEF), flash: words, code: make([]?RdInst, len(words) * 2), csr: {}, low_sp: 1 << 40, noise: 12345, guard: -1, bus: rb_new(), seen: 0x3FFFFF, next: -1, start: RM_IROM + 8, dog: -1, rate: 10, devices: at_start(1)}
+	m := RvMachine{x: make([]int, 32), pc: RM_IROM + 8, ram: make([]int, ram / 4, 0xDEADBEEF), flash: words, code: make([]?RdInst, len(words) * 2), csr: {}, low_sp: 1 << 40, noise: 12345, guard: -1, bus: rb_new(), seen: 0x3FFFFF, next: -1, start: RM_IROM + 8, dog: -1, rate: 10, devices: at_start(1, true)}
+	boot_dog(m)
 	return m
 }
 
@@ -138,6 +139,11 @@ fn device_read(m RvMachine, addr int) int {
 	}
 	// The pins: what the program drives; a pin that is an input reads high.
 	if addr == 0x6000403C { return pin_levels(m) }
+	if addr == 0x6000E000 {
+		v := m.devices[addr] or 0
+		m.devices[addr] = v & (1 << 25 ^ 0xFFFFFFFF)
+		return v
+	}
 	// The SPI controller is always done.
 	if addr == 0x60024000 { return 0 }
 	return m.devices[addr] or 0
@@ -153,8 +159,21 @@ fn set_rate(m RvMachine, rate int) {
 	m.rate = rate
 }
 
-// What the registers have when the chip starts: why it did, and that the fast oscillator runs.
-fn at_start(why int) map[int]int { return {0x60008038: why, 0x6000E040: 1 << 24} }
+// What the registers have when the chip starts: why it did, that the fast oscillator runs, and that sleep takes the power
+// from the flash memory.
+fn at_start(why int, c3 bool) map[int]int {
+	flash := 0x6000807C
+	if c3 { flash = 0x60008078 }
+	return {0x60008038: why, 0x6000E040: 1 << 24, flash: 5 << 21}
+}
+
+fn is_c3(m RvMachine) bool { return m.start == RM_IROM + 8 }
+
+// The first watchdog runs when the boot code starts a program, for 26000000 ticks of 80 MHz.
+fn boot_dog(m RvMachine) {
+	m.dog = time_now(m) + 5200000
+	m.next = max(m.next, 0)
+}
 
 fn ticks(m RvMachine) int { return time_now(m) - m.born }
 
@@ -165,10 +184,12 @@ fn start_anew(m RvMachine, why int, what str) {
 	m.starts += 1
 	m.born = time_now(m)
 	m.csr = {}
-	// Four registers keep what they have (RTC_CNTL_STORE).
-	kept := map([0, 1, 2, 3], k => m.devices[0x60008050 + 4 * k] or 0)
-	m.devices = at_start(why)
-	for k, v in kept { m.devices[0x60008050 + 4 * k] = v }
+	// The part that stays awake keeps all that it has, whatever starts the chip anew.
+	old := m.devices
+	m.devices = at_start(why, is_c3(m))
+	for k, v in old {
+		if k >= 0x60008000 && k < 0x60009000 && k != 0x60008038 { m.devices[k] = v }
+	}
 	m.devices[0x600080F8] = m.woken
 	m.devices[0x60008130] = m.woken
 	m.woken = 0
@@ -182,15 +203,22 @@ fn start_anew(m RvMachine, why int, what str) {
 	m.seen = pin_levels(m)
 	m.bus = rb_new()
 	m.dog = -1
+	if is_c3(m) { boot_dog(m) }
 	m.heap_end = 0
 }
 
 const DOG = 0x6001F000
 
-// The first step of a watchdog, when it is unlocked; at the C3 with the bit that takes over what was set.
+// The first step of a watchdog, when it is unlocked. The C3 takes over what was set only at a write with bit 22, which
+// reads as 0.
 fn dog_set(m RvMachine, addr int, v int) {
 	if (m.devices[DOG + 0x64] or 0x50D83AA1) != 0x50D83AA1 { return }
 	m.devices[addr] = v
+	if addr == DOG + 0x48 { m.devices[addr] = v & (1 << 22 ^ 0xFFFFFFFF) }
+	if is_c3(m) {
+		if addr == DOG + 0x60 && m.dog < 0 { return }
+		if addr != DOG + 0x60 && (addr != DOG + 0x48 || v & (1 << 22) == 0) { return }
+	}
 	how := m.devices[DOG + 0x48] or 0
 	if how >> 29 & 7 != 7 {
 		m.dog = -1

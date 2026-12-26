@@ -11,7 +11,7 @@
 // free blocks are joined each time that half of the memory in use was given back since the last
 // time; the lists are in the order of the addresses then, and the lowest block is taken first.
 
-// Lists of free blocks: one word per class up to 16, and in word 0 all the larger ones.
+// Lists of free blocks: one word per class up to __HEAP_SMALL, and in word 0 all the larger ones.
 global __heap_lists int
 // Bytes in the lists, and bytes given back since the neighbours were joined.
 global __heap_free int
@@ -19,7 +19,9 @@ global __heap_loose int
 // The least class that would do for the list that grows now, or 0.
 global __heap_least int
 // Memory from __hp to __hend was never used.
-const __HEAP_SMALL = 16
+// Blocks of up to 384 bytes. A small map (__MAP_SMALL) is one of them: a larger block looks for its place among all
+// the free ones of its list, which takes long where there are thousands.
+const __HEAP_SMALL = 24
 const __HEAP_FREE = 0xFFFFFF
 
 fn __chip_class(n int) int {
@@ -51,7 +53,7 @@ fn __stack_low() int {
 fn __heap_start() {
 	lo := __heap_lo() & 4294967295
 	if __has_threads() {
-		if __thr_low == 0 { lo += __THR_BLOCK } else { lo = __heap_piece(4096) }
+		if __thr_low == 0 { lo += __THR_BLOCK } else { lo = __heap_first_piece() }
 		__heap_base = lo
 	}
 	__heap_lists = lo
@@ -78,6 +80,18 @@ fn __heap_piece(n int) int {
 	bytes := (n + 4095) & -4096
 	p := __thr_pages(bytes)
 	if p == 0 { return 0 }
+	return __heap_piece_at(p, bytes)
+}
+
+// The one that __thr_new has taken.
+fn __heap_first_piece() int {
+	r := __ld(__me + 80)
+	p := __reg_get(r + 40)
+	__reg_set(r + 40, 0)
+	return __heap_piece_at(p, 4096)
+}
+
+fn __heap_piece_at(p int, bytes int) int {
 	__reg_set(p, __thr_pieces)
 	__reg_set(p + 4, bytes)
 	__thr_pieces = p

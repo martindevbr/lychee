@@ -1,0 +1,101 @@
+// Threads on the two processors of the simulated ESP32-S3 (std/os_chip_threads.lych, compiler/xtensa/threads.lych). The
+// processors take turns whose lengths come from a seed, so a fault comes again with its seed.
+//   lychee test compiler/chip_threads_tests.lych
+//   LYCHEE_CHIP_SEEDS=300 lychee test compiler/chip_threads_tests.lych       more seeds for the last test
+
+import "check"
+import "chip_sim"
+import "commands"
+import "load"
+import "lower"
+import "riscv"
+import "syntax"
+
+fn image(src str) !riscv.Image {
+	r := load.load_source("test.lych", src, load.BUILD + load.CHIP + load.S3, "")
+	if len(r.diags) > 0 { fail syntax.diag_text(r.diags[0]) }
+	checked := check.check(r.prog)
+	if len(checked.diags) > 0 { fail syntax.diag_text(checked.diags[0]) }
+	cx := lower.new(checked.prog)
+	return commands.chip_image(cx, lower.program(cx), [], "")
+}
+
+// What a program prints with a seed, its exit code, and what the simulator has against it.
+fn output(img riscv.Image, seed int) str {
+	x := commands.xtensa_machine(img)
+	commands.watch_report(img, x.m)
+	x.seed = seed
+	done := chip_sim.xr_run(x, 400000000)
+	out := str(x.m.out)
+	if x.m.broken != "" { out = "${out}[${x.m.broken}]" }
+	for n in x.m.news { out = "${out}[${n}]" }
+	if !done { out = "${out}[it does not end]" }
+	return "${out}code ${x.m.x[2]}"
+}
+
+fn says(src str, want str) ! {
+	img := image(src)?
+	for seed in 1..6 {
+		got := output(img, seed)
+		if got != want { fail "seed ${seed}: ${got}" }
+	}
+}
+
+test "spawn, wait and channels" {
+	says("struct Job { n int  s str }
+
+fn worker(c chan Job, d chan str) {
+	for j in c { send(d, \"\${j.s} \${j.n * j.n}\") }
+	close(d)
+}
+
+fn both(p []chan int) { }
+
+struct Pipes { a chan Job  b chan str }
+
+fn run(p Pipes) { worker(p.a, p.b) }
+
+fn main() {
+	p := Pipes{a: make(chan Job), b: make(chan str, 2)}
+	t := spawn(run, p)
+	s := spawn(feed, p.a)
+	for x in p.b { println(x) }
+	wait(s)
+	wait(t)
+	println(cpus())
+}
+
+fn feed(c chan Job) {
+	for i in 0..4 { send(c, Job{n: i, s: \"job\"}) }
+	close(c)
+}
+", "job 0\njob 1\njob 4\njob 9\n2\ncode 0")?
+}
+
+test "a thousand threads leave no memory behind, and a big heap in one" {
+	says("fn small(p []str) {
+	m := make(map[str]int)
+	for s in p { m[s] = len(s) }
+	if len(m) != 3 { println(\"wrong\") }
+}
+
+fn big(n int) {
+	l := make([]int, 0)
+	for i in 0..n { append(l, i) }
+	parts := make([][]int, 0)
+	for i in 0..40 { append(parts, make([]int, 100, i)) }
+	sum := 0
+	for p in parts { sum += p[99] }
+	println(\"\${len(l)} \${l[n - 1]} \${sum}\")
+}
+
+fn main() {
+	for i in 0..1000 { wait(spawn(small, [\"a\", \"b\${i}\", \"ccc\"])) }
+	for _ in 0..3 { wait(spawn(big, 8000)) }
+	many := []
+	for i in 0..12 { append(many, spawn(small, [\"a\", \"b\${i}\", \"ccc\"])) }
+	for t in many { wait(t) }
+	println(\"end\")
+}
+", "8000 7999 780\n8000 7999 780\n8000 7999 780\nend\ncode 0")?
+}

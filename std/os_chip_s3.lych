@@ -64,6 +64,7 @@ fn __serial_get() int {
 // The end of a program, which nothing follows. The byte 4 and the exit code tell the computer
 // at the other end that it is over; a terminal shows neither.
 fn __stop_chip(code int) {
+	if __has_threads() { __thr_alone() }
 	__serial_byte(4)
 	__serial_byte(code & 255)
 	__serial_send()
@@ -125,6 +126,8 @@ global __chip_rate int
 
 // What cycles of 160 MHz are at the clock of now.
 fn __board_span(cycles int) int {
+	// Each thread has its own __chip_rate.
+	if __has_threads() { return cycles * ((__reg_get(0x600C0010) & 3) + 1) / 2 }
 	if __chip_rate == 0 { return cycles }
 	return cycles * __chip_rate / 160
 }
@@ -132,22 +135,60 @@ fn __board_span(cycles int) int {
 fn __board_mhz() int { return 240 }
 
 // Register 4 or 6 of the voltage regulators inside the chip, for the part that sleeps last and for the processor: sets its
-// lowest five bits to v, or with 255 nothing, and returns them. Machine code of the compiler, which calls the functions for it in
-// the ROM of the chip.
-fn __core_volt(reg int, v int) int { return 0 }
+// lowest five bits to v, or with 255 nothing, and returns them, or -1 when nobody answers. The regulators (0x6D) are behind
+// a bus of their own with the controller at 0x6000E000: 24 is for writing, 25 says that it is busy. This does what the functions
+// rom_i2c_writeReg_Mask and rom_i2c_readReg_Mask in the ROM do, which cannot be called: they go through addresses in RAM
+// that the boot code left at 0x3FCEF3D4, where the heap is.
+fn __core_volt(reg int, v int) int {
+	__reg_set(0x6000E048, (__reg_get(0x6000E048) & 0xFFFE000F) | 0x1FF40)
+	was := __volt_bus(reg, 1 << 26)
+	if was < 0 { return -1 }
+	if v == 255 { return was & 31 }
+	__volt_bus(reg, 5 << 24 | ((was & 0xE0) | v) << 16)
+	now := __volt_bus(reg, 1 << 26)
+	if now < 0 { return -1 }
+	return now & 31
+}
+
+fn __volt_bus(reg int, what int) int {
+	bus := 0x6000E000
+	__reg_set(bus + 0x44, 0xFFFFBFFF)
+	if !__volt_free() { return -1 }
+	__reg_set(bus, what | reg << 8 | 0x6D)
+	if !__volt_free() { return -1 }
+	return (__reg_get(bus) >> 16) & 255
+}
+
+fn __volt_free() bool {
+	for _ in 0..10000 {
+		if __reg_get(0x6000E000) & (1 << 25) == 0 { return true }
+	}
+	return false
+}
 
 global __volt_4 int
 global __volt_6 int
 
 fn __board_clock(mhz int) int {
+	if __has_threads() {
+		__thr_main("chip_mhz")
+		__thr_alone()
+		got := __board_clock_now(mhz)
+		__thr_both()
+		return got
+	}
+	return __board_clock_now(mhz)
+}
+
+fn __board_clock_now(mhz int) int {
 	if __chip_rate == mhz { return mhz }
 	if mhz == 240 {
 		// This needs more voltage, the value that the maker's own start uses. If it is not taken, the clock stays.
 		__volt_4 = __core_volt(4, 255)
 		__volt_6 = __core_volt(6, 255)
-		if __core_volt(4, 28) != 28 || __core_volt(6, 28) != 28 {
-			__core_volt(4, __volt_4)
-			__core_volt(6, __volt_6)
+		if __volt_4 < 0 || __volt_6 < 0 || __core_volt(4, 28) != 28 || __core_volt(6, 28) != 28 {
+			if __volt_4 >= 0 { __core_volt(4, __volt_4) }
+			if __volt_6 >= 0 { __core_volt(6, __volt_6) }
 			if __chip_rate == 0 { return 160 }
 			return __chip_rate
 		}
@@ -218,6 +259,13 @@ fn __wake_pin(pin int, high bool) {
 	__turn(0x60008064, 1 << 31, level)
 	__reg_set(0x600080E0, 1 << pin | 1 << 22)
 	__reg_set(0x600080E0, 1 << pin)
+}
+
+// What a light sleep needs of the registers that __board_dark changes: no part loses its power, nor the flash memory.
+fn __board_lit() {
+	__turn(0x60008090, 15 << 28, 0)
+	__turn(0x60008088, 1 << 20, 0)
+	__turn(0x6000807C, 1 << 21, 0)
 }
 
 fn __board_dark(pin bool) {

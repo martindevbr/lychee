@@ -20,7 +20,10 @@ fn reads_place(e tree.TE, m int, k int) int {
 		TeBool(_) { return 0 }
 		TeLocal(_) { return 0 }
 		TeUnary(_, x) { return reads_place(x, m, k) }
-		TeBinary(_, a, b) { return reads_place(a, m, k) + reads_place(b, m, k) }
+		TeBinary(op, a, b) {
+			if op == "?" { return 2 }
+			return reads_place(a, m, k) + reads_place(b, m, k)
+		}
 		TeCall(n, xs) {
 			if n == "__i2f" { return reads_place(xs[0], m, k) }
 			if n == "__map_get" && tree.local(xs[0]) == m && tree.local(xs[1]) == k { return 1 }

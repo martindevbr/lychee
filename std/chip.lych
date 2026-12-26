@@ -150,6 +150,7 @@ fn __cleanup_chip() {
 }
 
 fn __event_add(kind int, id int, edge int, f fn()) int {
+	if __has_threads() { __thr_main("a handler") }
 	__event_hold(true, (_a int, _b int) => __event_due())
 	run := (_a int, _b int) => {
 		f()

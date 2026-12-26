@@ -73,6 +73,15 @@ fn gen_call(c Ck, name str, ptargs []syntax.Type, us []U, pos int, fok bool, exp
 		if tree.tt_has_err(tt, t) || !json_check(c, t, pos) { return ck_bad(pos) }
 		return te_call(json_fn(c, t, true, pos), args, t, pos)
 	}
+	read := ""
+	if name == "json_decode" && len(targs) == 1 && len(us) == 1 { read = dyn_reader(c, targs[0]) }
+	if read != "" {
+		if !fok { error(c, pos, "E020", "the error of 'json_decode' is not handled", "add `?` to pass it up, `or default` for a fallback value, or `catch e { ... }`: `json_decode[${show(c, targs[0])}](...)?`") }
+		text := lit_to_float(c, ck_expr(c, us[0]), tree.TY_STR)
+		ck_want(c, text, tree.TY_STR, "argument 'text' of json_decode")
+		return te_call(read, [text], targs[0], pos)
+	}
+	if name == "__dyn_as" && len(targs) == 1 && trusted(c) { return dyn_as(c, us, targs[0]) }
 	if name == "__json_schema" && len(targs) == 1 && trusted(c) {
 		if tree.tt_has_err(tt, targs[0]) || !json_check(c, targs[0], pos) { return ck_bad(pos) }
 		return schema(c, targs[0], pos)
@@ -195,7 +204,7 @@ fn json_bad(c Ck, t int, seen []str) ?JsonBad {
 	if tree.tt_is_map(tt, t) { return json_bad(c, tt.b[t], seen) }
 	if tree.tt_is_named(tt, t) {
 		n := tt.name[t]
-		if contains(seen, n) { return none }
+		if contains(seen, n) || is_dyn(c, t) { return none }
 		append(seen, n)
 		// An unknown type, reported where it is written: nothing to add.
 		if !has_type(c, n) { return JsonBad{what: "", inside: true} }
@@ -241,6 +250,10 @@ fn json_fn(c Ck, t int, dec bool, pos int) str {
 	if tree.tt_is_named(tt, t) && tt.name[t] == "Json" && has(c.enums, "Json") {
 		if dec { return "__json_value" }
 		return "__json_put_json"
+	}
+	if is_dyn(c, t) {
+		if dec { return "__json_dec_dyn" }
+		return "__dyn_put"
 	}
 	if tree.tt_is_list(tt, t) { return json_generic(c, "list", tt.a[t], t, dec, pos) }
 	if tree.tt_is_map(tt, t) {

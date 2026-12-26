@@ -50,6 +50,8 @@ fn std_source(name str) str {
 	if name == "tls_wasm" { return embed("../../std/tls_wasm.lych") }
 	if name == "js" { return embed("../../std/js.lych") }
 	if name == "ui" { return embed("../../std/ui.lych") }
+	if name == "ui_heap" { return embed("../../std/ui_heap.lych") }
+	if name == "ui_short" { return embed("../../std/ui_short.lych") }
 	if name == "ui_draw" { return embed("../../std/ui_draw.lych") }
 	if name == "ui_wires" { return embed("../../std/ui_wires.lych") }
 	if name == "ui_none" { return embed("../../std/ui_none.lych") }
@@ -87,6 +89,7 @@ fn std_source(name str) str {
 	if name == "http_upload" { return embed("../../std/http_upload.lych") }
 	if name == "json_typed" { return embed("../../std/json_typed.lych") }
 	if name == "json_rows" { return embed("../../std/json_rows.lych") }
+	if name == "json_dyn" { return embed("../../std/json_dyn.lych") }
 	if name == "complex" { return embed("../../std/complex.lych") }
 	if name == "linalg_eig" { return embed("../../std/linalg_eig.lych") }
 	if name == "linalg_house" { return embed("../../std/linalg_house.lych") }
@@ -202,6 +205,10 @@ fn std_source(name str) str {
 	if name == "bus_tape" { return embed("../../std/bus_tape.lych") }
 	if name == "bus_chip" { return embed("../../std/bus_chip.lych") }
 	if name == "bus_linux" { return embed("../../std/bus_linux.lych") }
+	if name == "serial" { return embed("../../std/serial.lych") }
+	if name == "serial_linux" { return embed("../../std/serial_linux.lych") }
+	if name == "serial_none" { return embed("../../std/serial_none.lych") }
+	if name == "serial_windows" { return embed("../../std/serial_windows.lych") }
 	if name == "bus_none" { return embed("../../std/bus_none.lych") }
 	if name == "bmi270" { return embed("../../std/bmi270.lych") }
 	if name == "st7789" { return embed("../../std/st7789.lych") }
@@ -307,6 +314,15 @@ fn module_with(std_dir str, page bool, name str, type bool) str {
 // The JavaScript that runs a WebAssembly program, the same for every one.
 fn wasm_loader() str {
 	return embed("../../std/os_wasm.js")
+}
+
+// The loader of a program with std/ui, a small one, and what it fetches after an error.
+fn wasm_page_loader() str {
+	return embed("../../std/ui_load.js")
+}
+
+fn wasm_page_trace() str {
+	return embed("../../std/ui_trace.js")
 }
 
 // What it needs besides for a program with threads. It goes before the loader.

@@ -278,12 +278,11 @@ fn __acme_attempt(s AcmeSite) {
 fn __acme_save(s AcmeSite, name str, text str) ! {
 	tmp := "${s.dir}/.new-${hex_encode(random_bytes(8))}"
 	__os_mkdir_private(tmp)
-	h := __os_create("${tmp}/f")
+	h := __os_create("${tmp}/f", 384)
 	if h == -1 {
 		__os_rmdir(tmp)
 		fail "cannot write in ${s.dir}"
 	}
-	__os_private("${tmp}/f")
 	ok := __os_put(h, __buf(__addr(text)), len(text)) == len(text) && __os_sync(h)
 	__os_close(h)
 	if ok { ok = __os_rename("${tmp}/f", "${s.dir}/${name}") == 0 }

@@ -3,6 +3,7 @@
 import "../back"
 import "../native"
 import "../riscv"
+import "../wasm"
 
 fn _row(size int, what str) str {
 	n := "${size}"
@@ -36,6 +37,53 @@ fn image(img riscv.Image) str {
 	return str(out)
 }
 
+// The functions, largest first.
+fn _functions(p back.Prog, sizes []int, out []byte) {
+	order := []
+	for f, n in sizes {
+		if n > 0 { append(order, f) }
+	}
+	sort_by(order, f => -sizes[f])
+	push(out, "functions of the program and the library, and the calls that first lead there:\n")
+	for f in order {
+		by := _chain(p, f)
+		if by != "" { by = "  < ${by}" }
+		push(out, _row(sizes[f], p.cx.names[f] + by))
+	}
+}
+
+// A WebAssembly module.
+fn module(g wasm.Gen) str {
+	p := g.p
+	bytes := wasm.finish(g)
+	sizes := make([]int, len(p.funcs))
+	// The bodies come in the order of the functions, and behind them the loops that were taken out of them.
+	at := 0
+	for f, x in p.cx.prog.funcs {
+		if !p.keep[f] || x.is_ext { continue }
+		sizes[f] = len(g.bodies[at])
+		at += 1
+	}
+	loops := 0
+	for b in g.bodies[at..] { loops += len(b) }
+	out := []
+	_functions(p, sizes, out)
+	code := fold(sizes, 0, (a, b) => a + b)
+	parts := wasm.section_sizes(bytes)
+	push(out, "\nthe file:\n")
+	push(out, _row(code + loops, "functions"))
+	push(out, _row(parts[11], "texts and other constants"))
+	push(out, _row(parts[0], _traces(g.page)))
+	push(out, _row(len(bytes) - code - loops - parts[11] - parts[0], "types, imports, the table of functions, headers"))
+	push(out, _row(len(bytes), "together"))
+	return str(out)
+}
+
+fn _traces(page bool) str {
+	if page { return "names and lines for stack traces, in a file that a visitor loads only after an error" }
+	return "names and lines for stack traces"
+}
+
 // The program for Windows or Linux as `lychee map` prints it: largest first, all in bytes. build
 // makes the file.
 fn text(g native.Gen, build fn(native.Output) []byte) str {
@@ -46,15 +94,8 @@ fn text(g native.Gen, build fn(native.Output) []byte) str {
 		sizes[f.func] = f.end - f.start
 		code += f.end - f.start
 	}
-	order := filter(map(g.frames, f => f.func), f => sizes[f] > 0)
-	sort_by(order, f => -sizes[f])
 	out := []
-	push(out, "functions of the program and the library, and the calls that first lead there:\n")
-	for f in order {
-		by := _chain(p, f)
-		if by != "" { by = "  < ${by}" }
-		push(out, _row(sizes[f], p.cx.names[f] + by))
-	}
+	_functions(p, sizes, out)
 	all := len(g.out.code)
 	tables := g.types + g.trace
 	texts := len(g.out.data) + len(g.out.consts) - tables

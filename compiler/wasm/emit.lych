@@ -28,6 +28,12 @@ struct Emit {
 	// local of each register; after them come the temporaries of the emitter
 	local []int
 	used_temp []bool
+	// In a page: where the write to a local ends that was the last thing written, and which register it is; the
+	// writes that also leave the value on the stack, as offsets and registers; and how often each is read.
+	kept_end int
+	kept_reg int
+	kept []int
+	gets []int
 	// how many blocks are open, and at which depth the block that ends before each IR block,
 	// and the loop that starts with it, were opened
 	open int
@@ -104,8 +110,18 @@ fn wx_val(e Emit, v int, want int) {
 		conv(e, expr(e, e.made[r], want), want)
 		return
 	}
-	wx_op(e, 0x20)
-	u(e.out, e.local[r])
+	if e.g.page && e.kept_end > 0 && e.kept_end == len(e.out) && e.kept_reg == r {
+		// It was written just now, and stays on the stack.
+		at := len(e.out) - 1 - leb_size(e.local[r])
+		e.out[at] = byte(0x22)
+		append(e.kept, at)
+		append(e.kept, r)
+		e.kept_end = 0
+	} else {
+		wx_op(e, 0x20)
+		u(e.out, e.local[r])
+		e.gets[r] += 1
+	}
 	conv(e, e.types[r], want)
 }
 
@@ -119,6 +135,20 @@ fn wx_set(e Emit, d int, have int, keep bool) {
 	conv(e, have, e.types[d])
 	if keep { wx_op(e, 0x22) } else { wx_op(e, 0x21) }
 	u(e.out, e.local[d])
+	if !keep {
+		e.kept_end = len(e.out)
+		e.kept_reg = d
+	}
+}
+
+// How many bytes u() writes.
+fn leb_size(v int) int {
+	n := 1
+	while v > 127 {
+		v = v >> 7
+		n += 1
+	}
+	return n
 }
 
 // An i64 operand that can be pushed several times, also after register d was written: v
@@ -251,6 +281,7 @@ fn expr(e Emit, i ir.Inst, want int) int {
 		wx_const(e, static(e.g, i.x), want)
 		return want
 	}
+	if op == ir.IR_CALL { return call_value(e, i) }
 	assert op == ir.IR_FNADDR
 	wx_const(e, e.g.shapes[i.x].slot, want)
 	return want

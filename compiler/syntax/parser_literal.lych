@@ -180,16 +180,29 @@ fn lambda_params(p Parser, close str) !Lambda {
 	return lam
 }
 
+// At a `{`: true when `"text":` follows, so that `x => {"id": x}` gives a map and is no block.
+fn pairs_ahead(p Parser) bool {
+	i := p.i + 1
+	if !at_sym(p, '{') { return false }
+	while i < len(p.toks) && p.toks[i].kind == TK_NL { i += 1 }
+	return i + 1 < len(p.toks) && p.toks[i].kind == TK_STR && tok_is_sym(p.toks[i + 1], ":")
+}
+
 // The body of an arrow function literal: a block, or one expression.
 fn lambda_body(p Parser, lam Lambda, t Tok) !Expr {
-	if at_sym(p, '{') {
-		lam.body = block(p)?
-	} else {
-		at := tok(p)
-		e := expr(p)?
-		lam.body = Block{stmts: [Stmt{id: id(p, at), k: StExpr(e), lead: [], trail: ""}], inline: true, open: "", tail: []}
-		lam.expr_body = true
+	at := tok(p)
+	if pairs_ahead(p) {
+		next(p)
+		return lambda_value(p, lam, t, at, map_lit(p, at, [])?)
 	}
+	if !at_sym(p, '{') { return lambda_value(p, lam, t, at, expr(p)?) }
+	lam.body = block(p)?
+	return node(p, t, ExLambda(lam))
+}
+
+fn lambda_value(p Parser, lam Lambda, t Tok, at Tok, value Expr) Expr {
+	lam.body = Block{stmts: [Stmt{id: id(p, at), k: StExpr(value), lead: [], trail: ""}], inline: true, open: "", tail: []}
+	lam.expr_body = true
 	return node(p, t, ExLambda(lam))
 }
 

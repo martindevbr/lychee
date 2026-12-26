@@ -1,0 +1,125 @@
+// Calls that let go of what they were given, in a page. `f(x)` with a new object x is a call, a local that keeps x
+// meanwhile, and a release. That is the most frequent code of a page, so f gets a companion that takes x over: it
+// calls f and releases x. Then x goes from the stack into the call.
+
+import "../back"
+import "../ir"
+import "../tree"
+
+// Calls of this many places make a companion worth its bytes.
+const _LEAST = 3
+
+struct _Take {
+	block ir.Block
+	at int
+	key str
+}
+
+// Which arguments of the call at insts[n] the releases right behind it are for: a letter for each argument, "r" for one
+// that is released, "n" for one that may be none as well, or "" when there are none.
+fn _taken(p back.Prog, insts []ir.Inst, n int) str {
+	i := insts[n]
+	args := i.args or []
+	if i.op != ir.IR_CALL || i.x < 0 || i.x >= len(p.funcs) || i.y >= 0 || len(args) == 0 { return "" }
+	f := p.funcs[i.x] or return ""
+	for b in f.blocks {
+		last := b.insts[len(b.insts) - 1]
+		if last.op == ir.IR_RET && last.y == 1 { return "" }
+	}
+	marks := map(args, _ => "-")
+	some := false
+	k := n + 1
+	while insts[k].op == ir.IR_RELEASE {
+		v := insts[k].a
+		if len(filter(args, a => a == v)) == 1 && (i.d < 0 || v != ir.reg(i.d)) {
+			for j, a in args {
+				if a == v {
+					marks[j] = _null(insts[k].sub)
+					some = true
+				}
+			}
+		}
+		k += 1
+	}
+	if !some { return "" }
+	return join(marks, "")
+}
+
+fn _null(sub int) str {
+	if sub == 1 { return "n" }
+	return "r"
+}
+
+fn take_over(p back.Prog) {
+	found := []
+	times := make(map[str]int)
+	// where some call uses what the function gives
+	used := make(map[str]bool)
+	for i, of in p.funcs {
+		if !p.keep[i] { continue }
+		f := of or continue
+		for b in f.blocks {
+			for n, c in b.insts {
+				if c.op != ir.IR_CALL { continue }
+				marks := _taken(p, b.insts, n)
+				if marks == "" { continue }
+				key := "${c.x} ${marks}"
+				append(found, _Take{block: b, at: n, key: key})
+				times[key] = (times[key] or 0) + 1
+				if c.d >= 0 { used[key] = true }
+			}
+		}
+	}
+	made := make(map[str]int)
+	// From the end, so that the places of the others stay.
+	reverse(found)
+	for t in found {
+		if times[t.key] < _LEAST { continue }
+		insts := t.block.insts
+		c := insts[t.at]
+		marks := split(t.key, " ")[1]
+		if !has(made, t.key) { made[t.key] = _companion(p, c, marks, has(used, t.key)) }
+		c.x = made[t.key]
+		args := c.args or []
+		k := t.at + 1
+		while insts[k].op == ir.IR_RELEASE {
+			j := -1
+			for x, a in args {
+				if a == insts[k].a && marks[x] != '-' { j = x }
+			}
+			if j >= 0 { remove(insts, k) } else { k += 1 }
+		}
+	}
+}
+
+// The companion of the function that c calls, which gives what that gives if `gives`. Returns its number.
+fn _companion(p back.Prog, c ir.Inst, marks str, gives bool) int {
+	n := len(marks)
+	regs := []
+	for k in 0..n { append(regs, k) }
+	call := ir.Inst{op: ir.IR_CALL, d: -1, x: c.x, y: -1, b: c.b, args: map(regs, r => ir.reg(r))}
+	ends := ir.Inst{op: ir.IR_RET, d: -1}
+	if gives {
+		call.d = n
+		ends.x = 1
+		ends.a = ir.reg(n)
+	}
+	insts := [call]
+	for k in 0..n {
+		if marks[k] == '-' { continue }
+		sub := 0
+		if marks[k] == 'n' { sub = 1 }
+		append(insts, ir.Inst{op: ir.IR_RELEASE, sub: sub, d: -1, a: ir.reg(k)})
+	}
+	append(insts, ends)
+	id := len(p.funcs)
+	// Two underscores: a stack trace leaves it out.
+	name := "__take_${p.cx.names[c.x]}"
+	append(p.funcs, ir.Func{name: name, params: regs, blocks: [ir.Block{insts: insts}], nv: n + 1})
+	append(p.keep, true)
+	append(p.by, p.by[c.x])
+	append(p.cx.names, name)
+	like := p.cx.prog.funcs[c.x]
+	append(p.cx.prog.funcs, tree.TFunc{name: name, params: like.params, ptys: like.ptys, ret: like.ret, fallible: false, body: [], file: like.file, pos: like.pos, is_test: false, test_name: "", is_ext: false, dll: "", sym: name, nslots: 0, slot_types: [], assigned: []})
+	return id
+}

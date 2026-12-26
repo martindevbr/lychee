@@ -7,12 +7,12 @@
 // The block at the start of the heap (__heap_lo) belongs to all:
 //   +0 the inner lock  +4 the processor that ends the program, +1  +8 the thread that runs on each processor, or 0
 //   +16 __thr_pick  +20 __thr_tick  +24 the first and +28 the last thread that could run  +32 all threads
-//   +36 processor 1 was started  +40 the end of the main thread's heap  +44 the first page that a thread has
+//   +36 1 when processor 1 was started, 2 when it is there  +40 the end of the main thread's heap  +44 the first page that a thread has
 //   +48 free pages between them  +56 the lock for output  +64 free shared blocks by size  +96 the piece they are cut from, +100 its end
-//   +104 the other processor has stopped  +128 a stack for each processor, 1024 bytes  +2176 the main thread
+//   +104 the other processor has stopped  +108 the processor whose report runs, +1  +128 a stack for each processor, 1024 bytes  +2176 the main thread
 //
 // A thread: +0 the next that could run  +4 the next of all  +8 its state  +12 what it waits for  +16 until when  +24 its bytes
-//   +28 the end of its stack  +32 its globals  +36 1 when it stays on processor 0  +48 the registers  +112 pc
+//   +28 the end of its stack  +32 its globals  +36 1 when it stays on processor 0  +40 the first piece of its heap  +48 the registers  +112 pc
 //   +116 PS  +120 SAR  +124 SCOMPARE1  +128 1 when the tick stopped it, so that all of these count
 // The rest of its registers our code never uses: those for floats (CPENABLE is 0), the accumulator of the multiplier
 // and the loop registers. The simulator stops at instructions that use them.
@@ -37,14 +37,16 @@ const __THR_STACK = 8192
 
 // Writes `new` when the word at p is `old`; what was there.
 fn __cas32(p int, old int, new int) int { return old }
-// No interrupts below level n from now on; the state before, for __irq_back.
-fn __irq_level(n int) int { return 0 }
+// No tick from now on; the state before, for __irq_back.
+fn __irq_hold() int { return 0 }
 fn __irq_back(state int) { }
 // The processor that runs this: 0 or 1.
 fn __core() int { return 0 }
 // Gives this processor to the thread that __thr_pick says, with the inner lock held, which is free afterwards. It comes back
 // when this thread has its turn again, at level 1.
-fn __thr_switch() { }
+fn __thr_switch() { __thr_turn() }
+// The rest of that, for the tick too.
+fn __thr_turn() { }
 // The tick of this processor from now on, and interrupt 0 for the other one.
 fn __thr_ticks() { }
 fn __thr_globals() int { return 0 }
@@ -61,7 +63,7 @@ global __thr_pieces int
 // ---- the inner lock ----
 
 fn __thr_hold() int {
-	state := __irq_level(1)
+	state := __irq_hold()
 	k := __heap_lo()
 	mine := 75 + __core()
 	while __cas32(k, 0, mine) != 0 { }
@@ -91,12 +93,14 @@ fn __thr_start() {
 	low := (k + __THR_BLOCK + 4095) & -4096
 	__reg_set(k + 40, low)
 	__reg_set(k + 44, __heap_hi() & -4096)
+	__thr_second()
 }
 
-// Processor 1 starts with the first thread. It takes the same way as the other one, sees who it is, and asks for a thread.
+// Starts processor 1, which takes the same way as the other one and sees in __start who it is. The boot code that it runs before
+// uses memory at 0x3FCEB710 to 0x3FCED710 as its stack, so nothing else may be there yet.
 fn __thr_second() {
 	k := __heap_lo()
-	if __reg_get(k + 36) != 0 { return }
+	if k > 0x3FCE0000 { __trap("the program leaves too little memory for threads", "std/chip") }
 	__reg_set(k + 36, 1)
 	// The interrupts 0 of both processors are for the other one.
 	__reg_set(0x600C213C, 0)
@@ -111,6 +115,10 @@ fn __thr_second() {
 	__reg_set(0x600C0000, 2)
 	__reg_set(0x600C0000, 6)
 	__reg_set(0x600C0000, 2)
+	end := __timer_ticks() + 1600000
+	while __reg_get(k + 36) != 2 {
+		if __timer_ticks() > end { __trap("the second processor does not start", "std/chip") }
+	}
 }
 
 // ---- pages ----
@@ -216,13 +224,13 @@ fn __thr_pick(_a int, _b int) int {
 			return r
 		}
 		__reg_set(k + 8 + 4 * here, 0)
-		if !timed && __reg_get(k + 24) == 0 && __reg_get(k + 12 - 4 * here) == 0 && (__reg_get(k + 36) == 2 || here == 0 && __reg_get(k + 36) == 0) {
+		if here == 1 { __reg_set(k + 36, 2) }
+		if !timed && __reg_get(k + 24) == 0 && __reg_get(k + 12 - 4 * here) == 0 && __reg_get(k + 36) == 2 && __reg_get(k + 32) != 0 {
 			__reg_set(k, 0)
 			__thr_alone()
 			__serial_text("trap: every thread is waiting for another one (deadlock)\n")
 			__stop_chip(2)
 		}
-		if here == 1 { __reg_set(k + 36, 2) }
 		__reg_set(k, 0)
 		__thr_idle()
 		__thr_halted()
@@ -288,10 +296,16 @@ fn __thr_new(t int) bool {
 	bytes := (__THR_HEAD + __THR_STACK + 4095) & -4096
 	r := __thr_pages(bytes)
 	if r == 0 { return false }
+	heap := __thr_pages(4096)
+	if heap == 0 {
+		__thr_unpages(r, bytes)
+		return false
+	}
 	for i in 0..__THR_HEAD / 4 { __reg_set(r + 4 * i, 0) }
 	__reg_set(r + 24, bytes)
 	__reg_set(r + 28, r + __THR_HEAD)
 	__reg_set(r + 32, __ld(t + 24))
+	__reg_set(r + 40, heap)
 	// As if it had been stopped before its first instruction: a1, a2 and a3 with t.
 	__reg_set(r + 48 + 4, r + bytes - 32)
 	__reg_set(r + 48 + 8, t)
@@ -299,7 +313,6 @@ fn __thr_new(t int) bool {
 	__reg_set(r + 116, 16)
 	__reg_set(r + 128, 1)
 	__st(t + 80, r)
-	__thr_second()
 	k := __heap_lo()
 	state := __thr_hold()
 	__reg_set(r + 4, __reg_get(k + 32))
@@ -318,6 +331,7 @@ fn __thr_entry(t int, _b int) int {
 fn __thr_done(t int) {
 	r := __ld(t + 80)
 	p := __thr_pieces
+	if __reg_get(r + 40) != 0 { __thr_unpages(__reg_get(r + 40), 4096) }
 	while p != 0 {
 		next := __word_get(p)
 		__thr_unpages(p, __word_get(p + 4))
@@ -365,31 +379,44 @@ fn __thr_join(t int) {
 
 // ---- the end of the program ----
 
-// The other processor stops, before a report, and before anything that stops the clock or the flash memory. The first one
-// that asks wins.
+// The other processor stops, before a report, and before anything that changes the clock or stops the flash memory. The
+// first one that asks wins. The tick is off from here on.
 fn __thr_alone() {
 	k := __heap_lo()
+	__irq_hold()
 	here := __core()
 	was := __cas32(k + 4, 0, here + 1)
 	if was == here + 1 { return }
-	__irq_level(1)
-	if was != 0 {
-		__thr_halted()
-		return
-	}
-	if __reg_get(k + 36) == 0 { return }
+	if was != 0 { __thr_halted() }
 	__reg_set(0x600C0034 - 4 * here, 1)
 	end := __timer_read() + 160000
 	while __reg_get(k + 104) == 0 && __timer_read() < end { }
+	// Whoever had it does not go on, and what follows may need it.
+	__reg_set(k, 0)
 }
 
-// Stops here for ever when the other processor ends the program.
+// The end of that, for sleep and the clock.
+fn __thr_both() {
+	k := __heap_lo()
+	__reg_set(k + 104, 0)
+	__reg_set(k + 4, 0)
+	__irq_back(0)
+}
+
+// Waits here while the other processor is alone.
 fn __thr_halted() {
 	k := __heap_lo()
-	who := __reg_get(k + 4)
-	if who == 0 || who == __core() + 1 { return }
-	__reg_set(k + 104, 1)
-	while true { }
+	here := __core()
+	while true {
+		who := __reg_get(k + 4)
+		if who == 0 || who == here + 1 { return }
+		__reg_set(k + 104, 1)
+	}
+}
+
+// Handlers, sleep and the clock belong to the main thread.
+fn __thr_main(what str) {
+	if __thr_low != 0 { __trap("${what} is for the main thread only", "std/chip") }
 }
 
 // ---- shared memory ----

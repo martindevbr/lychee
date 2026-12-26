@@ -30,7 +30,7 @@ fn ret(s riscv.Stub) {
 
 // The first instructions: registers, memory, the watchdogs, the clock, then the program.
 // `types` is the place of the global __types, or -1.
-fn xs_start(board [][]int, entry int, stop int, types int) riscv.Stub {
+fn xs_start(board [][]int, entry int, stop int, types int, turn int) riscv.Stub {
 	s := riscv.new(0)
 	// No interrupts, no window of registers, no loop that the boot code left behind.
 	riscv.ru_li(s, 2, 0)
@@ -51,6 +51,7 @@ fn xs_start(board [][]int, entry int, stop int, types int) riscv.Stub {
 	sr_set(s, XA_DBREAKC, 4)
 	sr_set(s, XA_DBREAKC + 1, 4)
 	riscv.raw(s, XA_RSYNC)
+	if turn >= 0 { which(s, turn) }
 	// [address, value], [address, bits to clear, bits to set], and [address, bits] with what
 	// follows only when one of the bits is set
 	label := 2
@@ -102,19 +103,20 @@ fn halt(s riscv.Stub) {
 
 // The processor comes here on an exception, also on `syscall`, the end of a trap. The
 // report has its stack at the end of the memory (riscv.aside).
-fn exception(report int, calm bool) riscv.Stub {
-	return xs_report(report, calm, XA_EXCCAUSE, XA_EPC1)
+fn exception(report int, calm bool, turn int) riscv.Stub {
+	return xs_report(report, calm, XA_EXCCAUSE, XA_EPC1, turn)
 }
 
 // It comes here when the program writes to a watched address: the end of the stack.
-fn watch(report int, calm bool) riscv.Stub {
-	return xs_report(report, calm, 0, XA_EPC6)
+fn watch(report int, calm bool, turn int) riscv.Stub {
+	return xs_report(report, calm, 0, XA_EPC6, turn)
 }
 
 // `cause` is the register of the cause, or 0 for a full stack. A program that
-// cannot fault (calm) only stops here.
-fn xs_report(report int, calm bool, cause int, epc int) riscv.Stub {
+// cannot fault (calm) only stops here. `turn` is __thr_turn in a program with threads, else -1.
+fn xs_report(report int, calm bool, cause int, epc int, turn int) riscv.Stub {
 	s := riscv.new(0)
+	if turn >= 0 && cause != 0 { tick(s, turn) }
 	if calm {
 		halt(s)
 		return s
@@ -124,8 +126,9 @@ fn xs_report(report int, calm bool, cause int, epc int) riscv.Stub {
 	xs_mov(s, 4, 1)
 	sr_get(s, 5, epc)
 	xs_mov(s, 6, A0)
+	if turn >= 0 { report_lock(s) }
 	riscv.address(s, 1, riscv.RA_MEMORY_END)
-	riscv.ru_li(s, 7, 0)
+	riscv.ru_li(s, 7, int(turn >= 0))
 	sr_set(s, XA_PS, 7)
 	riscv.raw(s, XA_RSYNC)
 	riscv.ru_call(s, report)
@@ -207,9 +210,10 @@ fn guard() riscv.Stub {
 	return s
 }
 
-fn unwind() riscv.Stub {
+fn unwind(threads bool) riscv.Stub {
 	s := riscv.new(0)
 	riscv.ru_load(s, 1, 2, 0)
+	if threads { report_free(s) }
 	riscv.ru_li(s, 9, 1)
 	riscv.ru_store(s, 2, 8, 9)
 	riscv.ru_li(s, 9, 0)
@@ -223,70 +227,24 @@ fn unwind() riscv.Stub {
 	return s
 }
 
-// __core_volt of std/os_chip_s3.lych. The functions in the ROM of the chip have windows of registers: a call moves the
-// numbers by 8, so that a0 to a7 stay and a10 to a15 are its arguments. That needs the bit WOE of PS, and that no other
-// window is in use, which would be saved somewhere.
-fn core_volt() riscv.Stub {
-	s := riscv.new(48)
-	riscv.ru_imm(s, riscv.ADDI, 1, 1, -48)
-	riscv.ru_store(s, 1, 44, A0)
-	for k in 0..4 { riscv.ru_store(s, 1, 24 + 4 * k, 12 + k) }
-	sr_get(s, 7, XA_WINDOWBASE)
-	riscv.ru_li(s, 6, 1)
-	riscv.raw(s, XA_SSL | 7 << 8)
-	riscv.raw(s, XA_SLL | 6 << 12 | 6 << 8)
-	sr_set(s, XA_WINDOWSTART, 6)
-	riscv.raw(s, XA_RSYNC)
-	riscv.ru_li(s, 6, 1 << 18 | 15)
-	sr_set(s, XA_PS, 6)
-	riscv.raw(s, XA_RSYNC)
-	riscv.ru_li(s, 6, 32)
-	riscv.ru_branch(s, riscv.BGEU, 3, 6, 0)
-	// rom_i2c_writeReg_Mask(block, host, register, highest bit, lowest bit, value)
-	volt_args(s)
-	xs_mov(s, 15, 3)
-	riscv.ru_li(s, 8, ROM_I2C_WRITE)
-	riscv.raw(s, callx8(8))
-	riscv.ru_label(s, 0)
-	volt_args(s)
-	riscv.ru_li(s, 8, ROM_I2C_READ)
-	riscv.raw(s, callx8(8))
-	riscv.ru_li(s, 6, 0)
-	sr_set(s, XA_PS, 6)
-	riscv.raw(s, XA_RSYNC)
-	xs_mov(s, 2, 10)
-	for k in 0..4 { riscv.ru_load(s, 12 + k, 1, 24 + 4 * k) }
-	riscv.ru_load(s, A0, 1, 44)
-	riscv.ru_imm(s, riscv.ADDI, 1, 1, 48)
-	ret(s)
-	return s
-}
-
-const ROM_I2C_WRITE = 0x40005D6C
-const ROM_I2C_READ = 0x40005D54
-
-fn volt_args(s riscv.Stub) {
-	riscv.ru_li(s, 10, 0x6D)
-	riscv.ru_li(s, 11, 1)
-	xs_mov(s, 12, 2)
-	riscv.ru_li(s, 13, 4)
-	riscv.ru_li(s, 14, 0)
-}
-
 fn xs_names() []str {
 	names := riscv.names()
 	append(names, "__messages")
 	append(names, "__cycles")
-	append(names, "__core_volt")
 	return names
 }
 
-fn function(name str) riscv.Stub {
+fn function(name str, turn int) riscv.Stub {
+	if turn >= 0 && contains(riscv.thread_stubs(), name) { return thread_stub(name, turn) }
 	if name == "__guard" { return guard() }
-	if name == "__unwind" { return unwind() }
-	if name == "__core_volt" { return core_volt() }
+	if name == "__unwind" { return unwind(turn >= 0) }
 	s := riscv.new(0)
 	if name == "__halt" {
+		if turn >= 0 {
+			riscv.ru_li(s, 3, 0)
+			sr_set(s, XA_INTENABLE, 3)
+			riscv.raw(s, XA_RSYNC)
+		}
 		halt(s)
 		return s
 	}
@@ -294,12 +252,12 @@ fn function(name str) riscv.Stub {
 	if name == "__pc" { xs_mov(s, 2, A0) }
 	if name == "__irq_on" {
 		sr_set(s, XA_EXCSAVE3, 2)
-		riscv.ru_li(s, 3, 1 << 23)
+		riscv.ru_li(s, 3, 1 << 23 | 65 * int(turn >= 0))
 		sr_set(s, XA_INTENABLE, 3)
 		riscv.raw(s, XA_RSYNC)
 	}
 	if name == "__irq_off" {
-		riscv.ru_li(s, 3, 0)
+		riscv.ru_li(s, 3, 65 * int(turn >= 0))
 		sr_set(s, XA_INTENABLE, 3)
 		riscv.raw(s, XA_RSYNC)
 	}
