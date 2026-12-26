@@ -8,7 +8,8 @@ struct Ide {
 	open map[str]str
 	// text of every loaded file, by file index
 	texts []str
-	// the parse of every file of the check before, by name: most files are the same again
+	// the parse of every file of the checks before, by name: most files are the same again. One that stands for
+	// a file of the library without its functions (heads) has the name after a space.
 	parses map[str]Parse
 }
 
@@ -17,6 +18,8 @@ struct Parse {
 	parsed syntax.Parsed
 	// where the functions begin in the data of the library, for a file that came from there; src is its name then
 	heads int
+	// a file of the library
+	std bool
 }
 
 // The text of a standard file is read without the bodies of its functions.
@@ -50,7 +53,7 @@ fn parse_again(ide Ide, name str, src str, trusted bool) syntax.Parsed {
 				syntax.slips(src, r.diags)
 			}
 		}
-		ide.parses[name] = Parse{src: src, parsed: r}
+		ide.parses[name] = Parse{src: src, parsed: r, std: trusted}
 	}
 	return fresh(r)
 }
