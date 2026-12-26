@@ -163,10 +163,8 @@ fn run_exe(bytes []byte, args []str, linux bool, vars map[str]str, source str, l
 	// The system ends a program that lacks a DLL, or a function of one, without a word.
 	if here && !linux && code & 0xFFFFFFFF == 0xC0000135 { error("this program needs a DLL that is not on this computer: see the names after `extern`") }
 	if here && !linux && code & 0xFFFFFFFF == 0xC0000139 { error("a DLL that this program calls has no function of that name: see the names after `extern`") }
-	// A program that a signal ended has no exit code of its own. After one that asks for the end it is that of a shell.
-	if !here && code < 0 {
-		if contains([-1, -2, -15], code) { code = 128 - code } else { code = 1 }
-	}
+	// A program that a signal ended has no exit code of its own: here it is 128 and the number, as in a shell.
+	if !here && code < 0 { code = 128 - code }
 	if exe != kept { delete_file(exe) catch e { } }
 	return code
 }

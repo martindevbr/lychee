@@ -50,6 +50,8 @@ test "child process" {
 		proc_start([exe_path(), "stays", a[1]], RunOptions{detached: true})?
 		beat(a[1] + "/inner")
 	}
+	if a[0] == "exits" { exit(proc_run(["/bin/sh", "-c", "exit 7"], RunOptions{})?) }
+	if a[0] == "shell" { exit(proc_run(["/bin/sh", "-c", a[1]], RunOptions{})?) }
 	if a[0] == "stays" { beat(a[1] + "/stays") }
 	exit(0)
 }
@@ -84,6 +86,43 @@ test "a program that asks for the end asks the one it runs, and gives its exit c
 		assert read_file(dir + "/clean")? == "y"
 		delete_tree(dir)?
 	}
+}
+
+fn ends_with_code(code, times int, wrong chan int) {
+	cmd := ["/bin/sh", "-c", "exit ${code}"]
+	if os_name() == "windows" { cmd = ["cmd.exe", "/c", "exit ${code}"] }
+	for i in 0..times {
+		got := proc_run(cmd, RunOptions{}) or -99
+		if got != code { send(wrong, got) }
+	}
+}
+
+// Two ends that came together once woke one thread only.
+test "many programs, in several threads at a time" {
+	if len(args()) > 0 { return }
+	wrong := make(chan int)
+	times := 200
+	if os_name() == "windows" { times = 10 }
+	threads := map([1, 2, 3, 4], i => spawn(ends_with_code, i, times, wrong))
+	for t in threads { wait(t) }
+	close(wrong)
+	assert (recv(wrong) or 0) == 0
+}
+
+test "the exit code when whoever started this program ignores the end of children" {
+	if len(args()) > 0 || os_name() == "windows" { return }
+	assert run(["/bin/sh", "-c", "trap '' CHLD; exec \"$0\" exits", exe_path()])?.code == 7
+}
+
+test "Ctrl+C in a terminal arrives once" {
+	if len(args()) > 0 || os_name() == "windows" { return }
+	script := "trap 'echo got it' INT; echo ready; n=0; while [ $n -lt 10 ]; do sleep 0.1; n=$((n+1)); done; echo over"
+	c := pty_open([exe_path(), "shell", script], 80, 25, RunOptions{})?
+	said := ""
+	while !contains(said, "ready") { said += recv(c.out, 10000)? }
+	send(c.input, "\x03")
+	while !contains(said, "over") { said += recv(c.out, 10000)? }
+	assert len(split(said, "got it")) == 2
 }
 
 test "what proc_run refuses, and a program that is not there" {

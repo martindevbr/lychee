@@ -13,6 +13,7 @@ extern "libSystem.B.dylib" "waitid" fn __c_waitid(kind, pid, info, how int) i32
 extern "libSystem.B.dylib" "kill" fn __c_kill(pid, signal int) i32
 extern "libSystem.B.dylib" "getpid" fn __c_getpid() i32
 extern "libSystem.B.dylib" "getppid" fn __c_getppid() i32
+extern "libSystem.B.dylib" "getpgrp" fn __c_getpgrp() i32
 extern "libSystem.B.dylib" "setsid" fn __c_setsid() i32
 extern "libSystem.B.dylib" "getsid" fn __c_getsid(pid int) i32
 extern "libSystem.B.dylib" "setpgid" fn __c_setpgid(pid, group int) i32
@@ -353,6 +354,36 @@ fn __mac_keep_end(me, id int, ended []int) {
 		if ended[0] == 0 && __mac_tty_held { __mac_tty_drop() }
 		__os_sleep(2)
 	}
+}
+
+// See __tied_wait in std/os_linux_run.lych. The system has no descriptor for a signal: both are asked again and again.
+fn __mac_tied_wait(pid int, set []int) int {
+	status := make([]int, 1)
+	from := __os_ticks()
+	while true {
+		// WNOHANG
+		r := __sys_61(pid, __buf(__addr(status)), 1, 0, 0, 0)
+		if r == pid { return __exit_status(status[0] & 0xFFFFFFFF) }
+		if r != 0 && r != -4 { return -1 }
+		sig := __sys_128(__buf(__addr(set)), 0, 0, 0, 0, 0)
+		if sig > 0 { __tied_pass(pid, sig, sig == 2 && __mac_in_front()) }
+		if __os_ticks() - from < 2000 { __os_sleep(2) } else { __os_sleep(20) }
+	}
+	return -1
+}
+
+// Whether this program is in the foreground of its terminal, where Ctrl+C reaches all of its group. Nothing says here who
+// has sent a signal.
+fn __mac_in_front() bool {
+	name := "/dev/tty\0"
+	// O_NOCTTY | O_CLOEXEC, by their numbers on Linux
+	fd := __sys_2(__buf(__addr(name)), 524544, 0, 0, 0, 0)
+	if fd < 0 { return false }
+	at := __mac_own()
+	// TIOCGPGRP
+	front := __c_ioctl(fd, 0x40047477, 0, 0, 0, 0, 0, 0, at) == 0 && __mac_ld4(at) == __c_getpgrp()
+	__os_close(fd)
+	return front
 }
 
 // Throws away what the terminal of the kept program still has for its screen: the end of a program may wait until somebody
