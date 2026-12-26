@@ -68,7 +68,7 @@ fn profile(o Args) int {
 		spawn(perf_watch, perf)
 	}
 	start := time_ms()
-	code := run_exe(exe, program_args(o.rest), o.linux, vars, path, opt.limit * 1000)
+	code := run_exe(exe, program_args(o.rest), o.linux, vars, named_after(path, job), opt.limit * 1000)
 	took := time_ms() - start
 	// Stopped as asked for.
 	if opt.limit > 0 && took >= opt.limit * 1000 { code = 0 }

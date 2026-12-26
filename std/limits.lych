@@ -28,7 +28,8 @@ struct __Limit {
 }
 
 global __limits ?[]__Limit
-global __lim_why str
+// Why the last call was refused, or none.
+global __lim_why ?str
 global __lim_said int
 // The subject that refused.
 global __lim_by int
@@ -39,7 +40,7 @@ global __lim_end int
 
 fn __cleanup_limits() {
 	__limits = none
-	__lim_why = ""
+	__lim_why = none
 }
 
 fn __lim_limits() []__Limit {
@@ -100,13 +101,12 @@ fn __lim_no(kind str, target str, add str) {
 	__lim_said += 1
 	// Never so: it keeps __lim_given in the program, whose calls the compiler adds later.
 	if __lim_who() < 0 { __lim_given(0, "") }
-	if __lim_said <= 20 { __eprint("lychee: ${__lim_why}\n") }
+	if __lim_said <= 20 { __eprint("lychee: ${__lim_error()}\n") }
 }
 
 // In the place of __os_error.
 fn __lim_error() str {
-	if __lim_why == "" { return __os_error() }
-	return __lim_why
+	return __lim_why or __os_error()
 }
 
 // ---- paths ----
@@ -207,7 +207,7 @@ fn __lim_zone(real str) bool {
 
 // kind: "read", "write", or "look" for either of them.
 fn __lim_path(kind str, path str, follow bool) bool {
-	__lim_why = ""
+	__lim_why = none
 	real := __lim_real(path, follow)
 	if __lim_known(kind, real) { return true }
 	word := kind
@@ -233,7 +233,7 @@ fn __lim_open(path str, mode int) int {
 	// Opening a file twice is slow on Windows: there the open one says its path. When that is not allowed, or
 	// it was replaced just now, the way below decides.
 	if mode == 0 && __os_name() == "windows" && !__lim_odd(path) {
-		__lim_why = ""
+		__lim_why = none
 		h := __os_open(path, 0)
 		if h != -1 {
 			real := __os_handle_path(h)
@@ -319,7 +319,7 @@ fn __lim_mkdir_like(from str, to str) bool { return !__lim_there(to) && __lim_pa
 
 // A link in another place, or in the place of an allowed directory, could lead out of what is allowed.
 fn __lim_link(path str) bool {
-	__lim_why = ""
+	__lim_why = none
 	if __lim(l => l.kind == "write" && l.target == "*") { return true }
 	__lim_no("write", "${path}, which is a link: links are not moved or copied within limits", "*")
 	return false
@@ -341,7 +341,7 @@ fn __lim_place(from str, to str) int {
 // ---- programs, variables, hosts, ports, devices ----
 
 fn __lim_name(kind str, name str) bool {
-	__lim_why = ""
+	__lim_why = none
 	fold := __os_name() == "windows"
 	have := name
 	if fold { have = lower(name) }
@@ -388,7 +388,7 @@ fn __lim_run(argv []str, env []str, o RunOptions, out []byte, err []byte, st []i
 	if o.output != "" && !__lim_path("write", o.output, true) { return 0 }
 	st[2] = 0
 	left := __lim_end - __os_ticks()
-	if __lim_end == 0 || (o.timeout > 0 && o.timeout < left) { return __os_run(argv, env, o, out, err, st) }
+	if __lim_end == 0 || left > 1000000000 || (o.timeout > 0 && o.timeout < left) { return __os_run(argv, env, o, out, err, st) }
 	// What it runs ends just before the program does, and nobody is told of that any more.
 	own := o.timeout
 	o.timeout = max(left - 50, 1)
@@ -416,7 +416,7 @@ fn __lim_env(name str) ?str {
 }
 
 fn __lim_net(host str, port int) ! {
-	__lim_why = ""
+	__lim_why = none
 	name := lower(host)
 	// The dot at the end of a full name changes nothing.
 	while len(name) > 1 && ends_with(name, ".") { name = name[..len(name) - 1] }
@@ -432,7 +432,7 @@ fn __lim_net(host str, port int) ! {
 	})
 	if ok { return }
 	__lim_no("net", "${name}:${port}", name)
-	fail "${__lim_why}"
+	fail __lim_error()
 }
 
 fn __lim_bind(s int, addr []byte) bool {
@@ -441,7 +441,7 @@ fn __lim_bind(s int, addr []byte) bool {
 }
 
 fn __lim_use(name str) ! {
-	if !__lim_name("device", name) { fail "${__lim_why}" }
+	if !__lim_name("device", name) { fail __lim_error() }
 }
 
 // ---- time and memory ----
@@ -465,9 +465,22 @@ fn __lim_start() {
 
 // On a thread of its own. p is __lim_clock of the first one.
 fn __lim_watch(p int) {
-	__os_sleep(__ld(p + 16))
-	if __get_shared(p) > 0 { __os_write(1, __ld(p + 8), __ld(p)) }
+	left := __ld(p + 16)
+	while left > 0 {
+		// The system of Windows takes 32 bits.
+		k := min(left, 1000000000)
+		__os_sleep(k)
+		left -= k
+	}
+	// Who reads what it prints may have stopped: then the writing below never ends.
+	spawn(__lim_cut)
 	__eprint(__lim_over_text())
+	if __get_shared(p) > 0 { __os_write(1, __ld(p + 8), __ld(p)) }
+	__os_exit(124)
+}
+
+fn __lim_cut() {
+	__os_sleep(500)
 	__os_exit(124)
 }
 

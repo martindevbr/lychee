@@ -76,7 +76,7 @@ One `allow` line for the program limits the program: all that has no line is ref
   main.lych:14:2 E055 the program may not write log.txt: main > note > append_file | fix: leave the call out, or add to lychee.mod: allow write log.txt
   ```
 
-- **While it runs**, every path, host, port, program and variable is compared where the library calls the system. What is refused fails like any error of a file or a connection, and is told on standard error, the first 20 times: ``lychee: not allowed by lychee.mod: read ../secrets (`allow read ../secrets` allows it)``. Paths are compared as the system resolves them, with links and `..` followed; a host is compared again after a redirect, and for a connection that is still open from before.
+- **While it runs**, every path, host, port, program and variable is compared where the library calls the system. What is refused fails like any error of a file or a connection, and is told on standard error, the first 20 times: ``lychee: not allowed by lychee.mod: read ../secrets (`allow read ../secrets` allows it)``. Paths are compared as the system resolves them, with links and `..` followed; of a directory above an allowed one a program may learn that it is there, its size and its time (`file_time("..")`), not what is in it; a host is compared again after a redirect, and for a connection that is still open from before.
 - **A package** answers for what its functions do, also when they do it through the library or another package. A function that the program gives to it, as in `sort_by(xs, f)`, works for the program. So a package that may do `nothing` can still be given a file that the program opened. A path that a package puts into a field which others open for it, `Response.file` or `RunOptions.output`, is compared with the limits of the package there.
 - **Tests** of the program may do what they like; the limits of packages hold in them.
 - **On WebAssembly and on chips** nothing is compared while a program runs, so there a target that is only known then is an error at once, unless a line allows `*`.
@@ -90,7 +90,7 @@ allow time 60s
 allow memory 500MB
 ```
 
-`ms`, `s`, `m`, `h` and `KB`, `MB`, `GB` (1024 KB) are the units. These two are for the whole program, never for a package, and alone they refuse nothing else. When the time is over the program is ended, with what its first thread runs (a program that another thread runs may go on); what the first thread has printed is written before. The exit code is 124:
+`ms`, `s`, `m`, `h` and `KB`, `MB`, `GB` (1024 KB) are the units. These two are for the whole program, never for a package, and alone they refuse nothing else. When the time is over the program is ended, with what its first thread runs (a program that another thread runs may go on); what the first thread has printed is still written, if somebody takes it within half a second. The exit code is 124:
 
 ```
 lychee: the program was ended, its time is over: `allow time 60s` in lychee.mod

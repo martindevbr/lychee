@@ -61,6 +61,15 @@ fn kept_name(source str, data str) str {
 	return paths.px_join(paths.temp_dir(), name)
 }
 
+// The source for kept_name of a program that is about to run: "" with limits, for then the content names its file. Under
+// the name of the source, a run of the same program with other limits, or with none, could put its own there just before
+// this one starts.
+fn named_after(path str, job LycJob) str {
+	limits := limits_for(path, job) or []
+	if len(limits) > 0 { return "" }
+	return path
+}
+
 // Makes room for one more kept executable: the oldest go.
 fn drop_exes() {
 	dir := paths.temp_dir()
@@ -78,8 +87,8 @@ fn drop_exes() {
 
 // Writes the program to a temporary file, runs it and returns its exit code. A Linux program
 // on Windows runs inside WSL, in the distribution named by LYCHEE_WSL_DISTRO (default:
-// parrot). `vars` are for its environment, and `source` is the source file of
-// `lychee run`, or "". After `limit` milliseconds it is stopped, 0 for never.
+// parrot). `vars` are for its environment, and `source` is what kept_name
+// takes. After `limit` milliseconds it is stopped, 0 for never.
 fn run_exe(bytes []byte, args []str, linux bool, vars map[str]str, source str, limit int) int {
 	// LYCHEE_EXE=file writes the program there instead of running it, for tools that compare.
 	keep := env("LYCHEE_EXE") or ""
@@ -163,7 +172,7 @@ fn run_command(o Args, path str) int {
 	if interpreted(o) { return interpret(path, lyc_job(o, load.BUILD), words) }
 	job := lyc_job(o, load.BUILD)
 	job.last = Held{}
-	if bytes := compile(path, job) { exit(run_bytes(o, bytes, words, {}, path)) }
+	if bytes := compile(path, job) { exit(run_bytes(o, bytes, words, {}, named_after(path, job))) }
 	return 1
 }
 

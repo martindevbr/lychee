@@ -3,6 +3,7 @@
 //   lychee test compiler/limits_tests.lych
 
 import "std/fs"
+import "std/proc"
 import "commands"
 import "load"
 
@@ -31,6 +32,9 @@ fn main() {
 		while true { append(xs, repeat(\"x\", 1000000)) }
 	}
 	if what == \"wait\" { sleep(60000) }
+	if what == \"short\" { sleep(1500) }
+	if what == \"error\" { println(\"[\${last_error()}]\") }
+	if what == \"flood\" { while true { println(repeat(\"x\", 1000)) } }
 	if what == \"start\" { println(run([args()[1], \"start-me\", args()[2]]) or RunResult{}) }
 }
 "
@@ -48,6 +52,40 @@ fn _run(dir str, limits str, only str, words []str) !RunResult {
 	write_file(exe, str(commands.compile("${dir}/main.lych", job) or fail "it does not compile"))?
 	if os_name() != "windows" { chmod(exe, 448)? }
 	return run(append([full_path(exe)?], words...), RunOptions{dir: dir, timeout: 30000})?
+}
+
+test "the file of a limited run is its own" {
+	dir := make_temp_dir()?
+	defer { delete_tree(dir) catch e { } }
+	plain := commands.LycJob{mode: load.BUILD, kept: {}}
+	only := commands.LycJob{mode: load.BUILD, kept: {}, only: load.parse_only("read zz")?}
+	file := "${dir}/main.lych"
+	name := fn(job commands.LycJob, data str) str { return commands.kept_name(commands.named_after(file, job), data) }
+	assert name(plain, "a") == name(plain, "b")
+	assert name(only, "a") != name(plain, "a") && name(only, "a") != name(only, "b")
+	// Those of lychee.mod count too.
+	write_file("${dir}/lychee.mod", "name x\nversion 0.1.0\nallow read zz\n")?
+	assert name(plain, "a") != name(plain, "b")
+}
+
+test "a time beyond 32 bits, a full pipe, and last_error before any refusal" {
+	dir := make_temp_dir()?
+	defer { delete_tree(dir) catch e { } }
+	r := _run(dir, "", "time 4294968s", ["short"])?
+	assert [r.out, r.err] == ["begun\n", ""] && r.code == 0
+	r = _run(dir, "", "read .", ["error"])?
+	assert r.code == 0 && starts_with(r.out, "begun\n[") && r.err == ""
+	// Nobody reads what this one prints.
+	_run(dir, "", "time 500ms", ["error"])?
+	c := proc_open([full_path("${dir}/main.exe")?, "flood"], RunOptions{})?
+	tries := 0
+	while proc_wait(c.proc, 0) == none && tries < 80 {
+		sleep(100)
+		tries += 1
+	}
+	code := proc_wait(c.proc, 0) or -1
+	proc_stop(c.proc, 0)
+	assert code == 124
 }
 
 test "a run ends at its time and at its memory, and says which limit" {
