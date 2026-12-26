@@ -6,6 +6,7 @@ import "../tree"
 const _DYN_BOOL = 1
 const _DYN_NUMBER = 2
 const _DYN_TEXT = 3
+const _DYN_MISSING = 6
 
 fn is_dyn(c Ck, t int) bool { return t >= 0 && tree.tt_is_named(c.tt, t) && c.tt.name[t] == "Dyn" && has(c.sigs, "__dyn_get") }
 
@@ -216,6 +217,18 @@ fn dyn_each(c Ck, e tree.TE, pairs bool) {
 	dyn_into(c, e, t)
 }
 
+// A lookup in a map or a call that may fail, before `or`: as a field, which may not be there.
+fn dyn_found(c Ck, e tree.TE) tree.TE {
+	missing := te_call("__dyn_of", [te_int(_DYN_MISSING, e.pos), te_str("", e.pos)], e.ty, e.pos)
+	match e.k {
+		TeCall(n, args) {
+			if n == "__map_get" { return te_at(tree.TeMapOr(te_call("__map_slot", [args[0], args[1]], tree.TY_INT, e.pos), missing), e.ty, e.pos) }
+		}
+		else { }
+	}
+	return te_at(tree.TeOr(e, missing, true), e.ty, e.pos)
+}
+
 // `d.name or x`: a value of the type of x. When d.name is not there, null or of another kind, it is x.
 fn dyn_or(c Ck, e tree.TE, dflt U) U {
 	match dflt.k {
@@ -286,6 +299,7 @@ fn dyn_equal(c Ck, op str, l, r tree.TE, pos int) tree.TE {
 	if x.ty == tree.TY_INT || x.ty == tree.TY_BYTE { kind = _DYN_NUMBER }
 	if x.ty == tree.TY_BOOL { kind = _DYN_BOOL }
 	if x.ty == tree.TY_NONE {
+		if is_lookup(d) { d = dyn_found(c, d) }
 		some := _dyn_some(c, d)
 		return te_at(tree.TeBinary(op, some, x), tree.TY_BOOL, pos)
 	} else if kind > 0 {

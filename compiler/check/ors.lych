@@ -142,7 +142,19 @@ fn is_condition(u U) bool {
 // `e or dflt`, with e checked.
 fn or_one(c Ck, e tree.TE, dflt U, pos int) tree.TE {
 	tt := c.tt
-	if is_dyn(c, e.ty) { dflt = dyn_or(c, e, dflt) }
+	if is_dyn(c, e.ty) {
+		lost := is_lookup(e) || is_fallible_call(c, e)
+		match dflt.k {
+			// The statement is for a key that is not there and for an error; a null is a value.
+			ULeave(_) {
+				if !lost { dflt = dyn_or(c, e, dflt) }
+			}
+			else {
+				if lost && !trusted(c) { e = dyn_found(c, e) }
+				if !lost || !trusted(c) { dflt = dyn_or(c, e, dflt) }
+			}
+		}
+	}
 	t := e.ty
 	match dflt.k {
 		ULeave(st) { return or_leave(c, e, st, pos) }
