@@ -99,7 +99,7 @@ One line per file, from the first comment of each. [ARCHITECTURE.md](ARCHITECTUR
 | check/wire | 330 | The functions of std/wire that depend on a type: a value as bytes and back, the functions of an interface called by their number, and the struct through ... |
 | check/wire_kept | 200 | The types of an interface of std/wire as a text, and the versions of it that were released: a file beside the source, `files.wire` for files.lych, which ... |
 | check_cases | 1020 | Erroneous programs for check_tests.lych, each checked as t.lych, and the standard modules checked as user files |
-| check_tests | 330 | Tests of the type checker written in Lychee |
+| check_tests | 340 | Tests of the type checker written in Lychee |
 | chip_sim/riscv | 530 | A simulator of the ESP32-C3 for tests: its processor (RV32IMC), its memories, and the few devices that std/os_chip.lych and std/chip.lych use |
 | chip_sim/riscv_bus | 120 | What hangs on the pins of the simulated chips, for tests of std/chip: a device with 256 registers on I2C (pins 8 and 9, address 0x50), and an SPI bus that ... |
 | chip_sim/riscv_decode | 220 | Decodes instructions of RV32IMC, for the simulator |
@@ -181,7 +181,7 @@ One line per file, from the first comment of each. [ARCHITECTURE.md](ARCHITECTUR
 | load/std_names | 20 | The names of the standard files: those that every program starts with, and the modules |
 | load/target | 320 | What the compiler knows about each system it builds for, besides the code generator itself. docs/BACKEND.md, "Adding a target", says what a new one must supply |
 | lower/borrow | 430 | Which references need no count of their own |
-| lower/call | 370 | Lowers calls and intrinsics |
+| lower/call | 380 | Lowers calls and intrinsics |
 | lower/cycles | 550 | Which types of a program can form cycles of references, so that only these pay for finding them |
 | lower/emit | 280 | Writes blocks and instructions, and the reference counting of values |
 | lower/expr | 490 | Lowers expressions |

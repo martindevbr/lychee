@@ -27,7 +27,6 @@ They need accounts, a domain name or money, so the owner starts them. Until then
 | B | `std/ui` (L6, 10.3) | interactive pages without JavaScript | `std/ui*`, `std/js`, `std/os_wasm*`, `examples/browser` | three apps against plain JavaScript in tokens; stop if it is not shorter | L | |
 | C | `std/serial`, `lychee flash` and `monitor` (L10, 10.2), then `std/ble` (20.4) | a board without other tools; Bluetooth | `std/serial*`, `std/ble*`, `std/os_chip*`, the commands | recorded traffic, a false controller, a phone | L | A; a radio board |
 | D | `std/pdf` (L12) | invoices, tickets, reports | `std/pdf*` | text taken out again by another program | M | |
-| E | C libraries on Linux (13.1) | what will never be written here | `compiler/x64`, `compiler/lower`, `std/os_linux*` | calls of `libc` and of one large library | L | |
 | F | TLS 1.2 client, revocation, IPv6 servers (4.4, 4.1) | old servers, new networks | `std/tls_linux`, `std/x509*`, `std/http*`, `std/os_*_net` | `openssl s_server` with old settings | M | |
 | G | Larger programs (12.1) | faults that small programs do not show | `examples/`, `tests/` | real applications in CI, with errors of the system injected | M | |
 

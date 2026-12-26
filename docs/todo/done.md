@@ -76,3 +76,5 @@ Items of the list that are finished, with the version. What an item left open is
 | 19.6 Templates checked by the compiler | a wrong constant template is an error with its line | 0.24 |
 | 19.7 Values that a server leaves behind are seen | `log_metrics` names the paths; freeing cycles is item 3.2 | 0.24 |
 | 12.1 Whole random programs | `fuzz_programs.py`, on every target | 0.27 |
+| 13.1 C libraries on Linux; 13.2 libraries for C and Python | `extern "libx.so.1" fn`, `lychee build --lib` | 0.46 |
+| 18.8 Parallel loops | `parallel for`, `parallel_map` | 0.46 |

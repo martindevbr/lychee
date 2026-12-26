@@ -20,8 +20,8 @@ test "a thread that waits takes less than 40 KB" {
 		sleep(20000)
 		return
 	}
-	// Under the interpreter a program has no file of its own.
-	if exe_path() == "" { return }
+	// Under the interpreter a program has no file of its own, and other memory.
+	if (env("LYCHEE_INTERP") or "") != "" { return }
 	alone := waiting(0)?
 	many := waiting(40)?
 	assert many > alone && (many - alone) / 40 < 40
