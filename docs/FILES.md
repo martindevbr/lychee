@@ -220,7 +220,7 @@ One line per file, from the first comment of each. [ARCHITECTURE.md](ARCHITECTUR
 | lower/table | 80 | What every generator and the interpreter put into a program besides its code: the table of its types, and the header of an object that is never freed |
 | lower/tables | 250 | Lists of constants that are only read: one object in the data of the program, for every use |
 | lower/walk | 110 | `for k, v in m` over the map itself |
-| lsp_tests | 170 | Tests of the language server written in Lychee: positions, parsing that goes on after errors, what the checker records, and the answers about a small document |
+| lsp_tests | 190 | Tests of the language server written in Lychee: positions, parsing that goes on after errors, what the checker records, and the answers about a small document |
 | lyc | 20 | The Lychee compiler written in Lychee |
 | macho_tests | 140 | Tests of the files for macOS (compiler/arm64/macho.lych), on every system |
 | native/bytes | 120 | Machine code while it is written, for x86-64 and ARM64: its bytes, labels, and the places to fill in |
@@ -306,8 +306,8 @@ One line per file, from the first comment of each. [ARCHITECTURE.md](ARCHITECTUR
 | rv_tests | 490 | Tests of the RISC-V back end for chips, and of its simulator |
 | server/doc | 170 | `doc`: public names with the comments above them, as text: of a file, a package or a module, or of single functions of the library, wherever they are |
 | server/json | 60 | Reading and building the JSON messages of `mcp` and `lsp` |
-| server/lsp | 390 | The language server: `lychee lsp` speaks the Language Server Protocol 3.17 on standard input and output |
-| server/lsp_check | 240 | Part of lsp: one check of a document with everything it imports, and the tables that the queries read |
+| server/lsp | 400 | The language server: `lychee lsp` speaks the Language Server Protocol 3.17 on standard input and output |
+| server/lsp_check | 260 | Part of lsp: one check of a document with everything it imports, and the tables that the queries read |
 | server/lsp_complete | 490 | Part of lsp: what can be written at a cursor: completion, and the help on the call around it |
 | server/lsp_names | 490 | Part of lsp: what the name at a place of the source refers to, from the notes of the checker and, where it left none, from the tokens around the name |
 | server/lsp_refs | 170 | Part of lsp: where a symbol is defined and every place it is written, for "go to definition", "find references" and "rename" |
@@ -460,7 +460,7 @@ One line per file, from the first comment of each. [ARCHITECTURE.md](ARCHITECTUR
 | host | 190 | What the interpreter of the compiler needs from the machine: words in a list of bytes, and on Linux the calls of the system with buffers in such a list |
 | http | 430 | Minimal blocking HTTP/1.1 server |
 | http_acme | 540 | Part of std/http: certificates asked for and renewed by the server itself, with ACME (RFC 8555) |
-| http_client | 580 | HTTP/1.1 client, loaded by import "std/http" |
+| http_client | 550 | HTTP/1.1 client, loaded by import "std/http" |
 | http_conn | 580 | Part of std/http: one connection of http_serve, from the bytes read to the answer sent |
 | http_dev | 20 | Part of std/http: what is otherwise for a server under `lychee dev`, which here is nothing |
 | http_dev_on | 40 | Part of std/http, for programs that `lychee dev` builds, in the place of std/http_dev: `lychee dev` has the port that the program asks for and passes on ... |
@@ -475,6 +475,7 @@ One line per file, from the first comment of each. [ARCHITECTURE.md](ARCHITECTUR
 | http_tls | 190 | Part of std/http: https for http_serve, and the redirect to it |
 | http_typed | 50 | Part of std/http: requests as values of a declared type, and errors that carry their status |
 | http_upload | 390 | Part of std/http: large uploads that go to files |
+| http_url | 80 | Part of std/http: the URL of a request, taken apart |
 | jobs | 330 | Work for later, kept in a table of std/db until it is done |
 | jobs_times | 90 | Part of std/jobs: jobs that come again and again |
 | js | 60 | JavaScript around a program built with --target wasm: a page, or node |
