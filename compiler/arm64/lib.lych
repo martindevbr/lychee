@@ -29,9 +29,13 @@ fn _from_c(g native.Gen, to int, x lower.Given, k int, fun int, floats int) nati
 			am_mem(a, AS_X, ints, AR_SP, at)
 			ints += 1
 		} else {
-			am_mem(a, AL_X, 9, AR_SP, frame + 8 * stack)
+			room := 8
+			if g.p.mac { room = ac_room(t) }
+			if g.p.mac && floats >> i & 1 != 0 { room = 4 }
+			stack = (stack + room - 1) & (0 - room)
+			ac_from_stack(a, 9, frame + stack)
 			am_mem(a, AS_X, 9, AR_SP, at)
-			stack += 1
+			stack += room
 		}
 	}
 	for i in 0..n {

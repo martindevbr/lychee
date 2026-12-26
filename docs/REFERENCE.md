@@ -283,7 +283,7 @@ struct RunOptions {                       every field may be left out
 - With `shared`, Ctrl+C reaches both programs, as with a program started from a script.
 - For a list, `code` is a signed 32-bit number, minus the number of the signal when one ended the program on Linux, and the error has the reason of the system: `cannot run gti: No such file or directory (os error 2)`.
 
-`os_name()` gives the system the program was built for: `"windows"`, `"linux"`, `"wasm"` or `"chip"`. The answer is known when the program is built, so what stands behind it for other systems is left out, after it was checked like the rest: `if os_name() == "windows" { dll_call() }` may be in a program for every system, and so may everything after `if os_name() != "windows" { fail "for Windows only" }`. That goes for `==` and `!=` with a text, with `!`, `&&` and `||` around them, in `if`, `else` and `while` and as a value; not for a name kept in a variable first.
+`os_name()` gives the system the program was built for: `"windows"`, `"linux"`, `"macos"`, `"wasm"` or `"chip"`. The answer is known when the program is built, so what stands behind it for other systems is left out, after it was checked like the rest: `if os_name() == "windows" { dll_call() }` may be in a program for every system, and so may everything after `if os_name() != "windows" { fail "for Windows only" }`. That goes for `==` and `!=` with a text, with `!`, `&&` and `||` around them, in `if`, `else` and `while` and as a value; not for a name kept in a variable first.
 
 To write to a program and read its output while it runs, to ask how it is doing, what it uses, or to leave one running, see [std/proc](modules/proc.md).
 
@@ -1300,19 +1300,20 @@ The request body may be up to 16 MB, the request head up to 64 KB with at most 1
 
 ### C libraries
 
-`extern "kernel32.dll" fn Sleep(ms int)` declares a function of a C library: a DLL on Windows, a shared library on Linux. A program names both where it runs on both, and a second text is the name of the function in C when the program calls it otherwise:
+`extern "kernel32.dll" fn Sleep(ms int)` declares a function of a C library: a DLL on Windows, a shared library on Linux, a `.dylib` on macOS. A program names each where it runs on more than one, and a second text is the name of the function in C when the program calls it otherwise:
 
 ```
 extern "winsqlite3.dll|libsqlite3.so.0" "sqlite3_libversion" fn sqlite_version() int
 extern "msvcrt.dll|libm.so.6" "pow" fn c_pow(x float, y float) float
 ```
 
-- **Parameters** are `int`, `float` (a double of C), `f32` (a float of C; a `float` in the program), `ptr` and functions, see below. A `ptr` takes a str or a list and passes the address of its data, or an `int`. For a function that writes there, make the list first, `buf := make([]byte, 260)`: a text that stands in the program cannot be written. Every str has a zero byte behind it.
+- **Parameters** are `int`, `i32` (an int of C, which matters only on macOS from the ninth parameter on), `float` (a double of C), `f32` (a float of C; a `float` in the program), `ptr` and functions, see below. A `ptr` takes a str or a list and passes the address of its data, or an `int`. For a function that writes there, make the list first, `buf := make([]byte, 260)`: a text that stands in the program cannot be written. Every str has a zero byte behind it.
 - **The result** is `int`, `i32` (an int of C, with its sign), `float`, `f32`, `bool` (of C, one byte, on Linux) or nothing. A pointer is an `int`; `memcpy` with a `ptr` and an `int` copies what is there into a list.
 - **Functions with `...`**, such as `snprintf`, are declared with the parameters that the call has, once for each kind of call.
 - **A structure** is a `[]byte` or `[]int` with its fields at the places that C gives them; one that is passed as a value of its own, not by its address, cannot be passed.
 - Give texts to functions of Windows whose names end in `W` as UTF-16 with two zero bytes at the end; those in `A` read UTF-8 only while the program keeps the manifest that the compiler writes.
 - **Where a library is looked for.** Beside the program, then where the system looks. On Linux a name with a `/` is a path. All libraries that the program reaches are opened before `main`; when one, or a function in it, is missing, the program says which and ends with code 127.
+- **On macOS** (`libz.1.dylib`, `libSystem.B.dylib` for the C library) functions of the program cannot be called back, one with `...` is declared otherwise, and the system itself reports a library that is missing: [MACOS.md](MACOS.md).
 - **On Linux** such a program is no longer a file that stands alone: it runs with the C library of the system, glibc or musl, whichever it finds, and its threads are threads of that library. Programs without `extern` stay as they are. The interpreter and `--record` cannot do it.
 
 **Functions that the system calls.** A parameter may also be a function, for `EnumWindows`, a window procedure, a timer:
@@ -1352,7 +1353,7 @@ address := decoded(encoded(window_proc))        // lpfnWndProc
 
 ### Libraries for other languages
 
-`lychee build --lib fruit.lych` writes a library that C, Python and others load: `fruit.dll` on Windows, `libfruit.so` with `--target linux` or `--target linux-arm64`, or the name given with `-o`. Beside it stand `fruit.h` for C and `fruit_ctypes.py`, a module for Python that needs nothing else.
+`lychee build --lib fruit.lych` writes a library that C, Python and others load: `fruit.dll` on Windows, `libfruit.so` with `--target linux` or `--target linux-arm64`, `libfruit.dylib` with `--target macos-arm64` ([MACOS.md](MACOS.md) says how a program finds it), or the name given with `-o`. Beside it stand `fruit.h` for C and `fruit_ctypes.py`, a module for Python that needs nothing else.
 
 ```
 // fruit.lych
@@ -1394,7 +1395,7 @@ fruit_free(s);
 - **`parallel for`** works as in a program, also from several threads of the host at once. The threads that help stay asleep between calls. In the child of a `fork` new ones are started.
 - **Start and end:** nothing to call. The library stays in memory until the process ends, also after `dlclose` or `FreeLibrary`. What it prints is written when the function ends. `args()` is empty on Linux and has those of the host on Windows.
 - **Callbacks:** the library may call C with functions that C calls back, on any thread. After an error in one C gets 0, and the function of the library reports the error at its end; on a thread that is in no function of the library, it is like the error of a thread that the library started.
-- **A stack that is full** is caught where the library's own code finds it, not inside a C function that the library calls. On Linux that needs the handler for `SIGSEGV` that the library installs at its first call: a host that installs one of its own later (`faulthandler.enable()` in Python) takes its place, and then the process ends. Install it first; the library passes on what is not its own.
+- **A stack that is full** is caught where the library's own code finds it, not inside a C function that the library calls. On Linux and macOS that needs the handler for `SIGSEGV` that the library installs at its first call: a host that installs one of its own later (`faulthandler.enable()` in Python) takes its place, and then the process ends. Install it first; the library passes on what is not its own.
 - **A program in Lychee** loads it like any C library: `extern "fruit.dll|libfruit.so" fn label(name ptr, n int) int`. For parts of one program use `import`.
 - For Visual C++, which wants an import library, use `LoadLibrary` and `GetProcAddress`, or make one from the names in the header; gcc for Windows links the DLL itself.
 
@@ -1552,7 +1553,7 @@ lychee fmt [path...]        put files, or the .lych files of directories, in the
                             directory without a path, `-` for standard input to standard output
 lychee fmt --check          only report the files that are not, with the first line; exit code 1 if any
 lychee build file.lych      write file.exe
-lychee build --lib file.lych   write file.dll or libfile.so for other languages, with a header and a Python module
+lychee build --lib file.lych   write file.dll, libfile.so or libfile.dylib for other languages, with a header and a Python module
 lychee summary file.lych    public signatures of a file without bodies, with the names it passes on
 lychee summary std/http    signatures of a standard module: std/http, std/fs, core
 lychee summary github.com/user/repo   public signatures of a package

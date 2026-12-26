@@ -1,0 +1,344 @@
+// Part of std/os_macos.lych: the system calls that std/os_linux*.lych make, by their numbers there, as functions of libSystem.
+//
+// Each takes and gives what Linux does on x86-64: flags, structures in memory, and minus the number of an error.
+// So the files for Linux stay as they are, and what macOS has otherwise is said once, here.
+
+extern "libSystem.B.dylib" "__error" fn __c_error() int
+extern "libSystem.B.dylib" "read" fn __c_read(fd int, p int, n int) int
+extern "libSystem.B.dylib" "write" fn __c_write(fd int, p int, n int) int
+extern "libSystem.B.dylib" "pread" fn __c_pread(fd int, p int, n int, off int) int
+extern "libSystem.B.dylib" "pwrite" fn __c_pwrite(fd int, p int, n int, off int) int
+extern "libSystem.B.dylib" "open" fn __c_open(path int, flags int, c int, d int, e int, f int, g int, h int, mode int) i32
+extern "libSystem.B.dylib" "openat" fn __c_openat(fd int, path int, flags int, d int, e int, f int, g int, h int, mode int) i32
+extern "libSystem.B.dylib" "fcntl" fn __c_fcntl(fd int, what int, c int, d int, e int, f int, g int, h int, v int) i32
+extern "libSystem.B.dylib" "close" fn __c_close(fd int) i32
+extern "libSystem.B.dylib" "stat" fn __c_stat(path int, st int) i32
+extern "libSystem.B.dylib" "lstat" fn __c_lstat(path int, st int) i32
+extern "libSystem.B.dylib" "fstat" fn __c_fstat(fd int, st int) i32
+extern "libSystem.B.dylib" "fstatat" fn __c_fstatat(fd int, path int, st int, flags int) i32
+extern "libSystem.B.dylib" "lseek" fn __c_lseek(fd int, off int, from int) int
+extern "libSystem.B.dylib" "ftruncate" fn __c_ftruncate(fd int, size int) i32
+extern "libSystem.B.dylib" "fsync" fn __c_fsync(fd int) i32
+extern "libSystem.B.dylib" "flock" fn __c_flock(fd int, how int) i32
+extern "libSystem.B.dylib" "chdir" fn __c_chdir(path int) i32
+extern "libSystem.B.dylib" "rename" fn __c_rename(from int, to int) i32
+extern "libSystem.B.dylib" "link" fn __c_link(from int, to int) i32
+extern "libSystem.B.dylib" "renameatx_np" fn __c_renameat(fd int, from int, other int, to int, how int) i32
+extern "libSystem.B.dylib" "mkdir" fn __c_mkdir(path int, mode int) i32
+extern "libSystem.B.dylib" "rmdir" fn __c_rmdir(path int) i32
+extern "libSystem.B.dylib" "unlink" fn __c_unlink(path int) i32
+extern "libSystem.B.dylib" "unlinkat" fn __c_unlinkat(fd int, path int, flags int) i32
+extern "libSystem.B.dylib" "symlink" fn __c_symlink(words int, path int) i32
+extern "libSystem.B.dylib" "readlink" fn __c_readlink(path int, p int, n int) int
+extern "libSystem.B.dylib" "chmod" fn __c_chmod(path int, mode int) i32
+extern "libSystem.B.dylib" "isatty" fn __c_isatty(fd int) i32
+extern "libSystem.B.dylib" "mmap" fn __c_mmap(p int, size int, rights int, flags int, fd int, off int) int
+extern "libSystem.B.dylib" "munmap" fn __c_munmap(p int, size int) i32
+extern "libSystem.B.dylib" "mprotect" fn __c_mprotect(p int, size int, rights int) i32
+extern "libSystem.B.dylib" "nanosleep" fn __c_nanosleep(ts int, left int) i32
+extern "libSystem.B.dylib" "clock_gettime" fn __c_clock(id int, ts int) i32
+extern "libSystem.B.dylib" "getentropy" fn __c_entropy(p int, n int) i32
+extern "libSystem.B.dylib" "getrlimit" fn __c_getrlimit(what int, out int) i32
+extern "libSystem.B.dylib" "setrlimit" fn __c_setrlimit(what int, new int) i32
+extern "libSystem.B.dylib" "__ulock_wait" fn __c_wait(op int, p int, v int, us int) i32
+extern "libSystem.B.dylib" "__ulock_wake" fn __c_wake(op int, p int, v int) i32
+extern "libSystem.B.dylib" "pthread_sigmask" fn __c_sigmask(how int, new int, old int) i32
+extern "libSystem.B.dylib" "sigpending" fn __c_sigpending(out int) i32
+extern "libSystem.B.dylib" "sigwait" fn __c_sigwait(set int, out int) i32
+
+// ---- errors ----
+
+// The numbers of errors on Linux for those from 35 to 70 here; the ones below 35 are the same but for 11 and 35.
+const __MAC_ERRORS = "\x0B\x73\x72\x58\x59\x5A\x5B\x5C\x5D\x5E\x5F\x60\x61\x62\x63\x64\x65\x66\x67\x68\x69\x6A\x6B\x6C\x6D\x6E\x6F\x28\x24\x70\x71\x27\x0B\x57\x7A\x74"
+
+// The number on Linux of an error here, or with `back` the other way round.
+fn __mac_errno(n int, back bool) int {
+	if back {
+		for k in 0..len(__MAC_ERRORS) {
+			if int(__MAC_ERRORS[k]) == n { return 35 + k }
+		}
+		if n == 38 { return 78 }
+		if n == 37 { return 77 }
+		return n
+	}
+	if n >= 35 && n <= 70 { return int(__MAC_ERRORS[n - 35]) }
+	if n == 11 { return 35 }
+	if n == 77 { return 37 }
+	if n == 78 { return 38 }
+	return n
+}
+
+// What Linux gives for a result where -1 means a failure.
+fn __mac_result(r int) int {
+	if r != -1 { return r }
+	return 0 - __mac_errno(__mac_ld4(__c_error()), false)
+}
+
+// ---- files ----
+
+// The system refuses more than 2^31 - 1 bytes at once, where Linux takes a part; whoever asks goes on with the rest.
+fn __mac_at_once(n int) int { return min(n, 1 << 30) }
+
+fn __sys_0(fd int, p int, n int, d int, e int, f int) int { return __mac_result(__c_read(fd, p, __mac_at_once(n))) }
+fn __sys_1(fd int, p int, n int, d int, e int, f int) int { return __mac_result(__c_write(fd, p, __mac_at_once(n))) }
+fn __sys_3(fd int, b int, c int, d int, e int, f int) int { return __mac_result(__c_close(fd)) }
+fn __sys_17(fd int, p int, n int, off int, e int, f int) int { return __mac_result(__c_pread(fd, p, __mac_at_once(n), off)) }
+fn __sys_18(fd int, p int, n int, off int, e int, f int) int { return __mac_result(__c_pwrite(fd, p, __mac_at_once(n), off)) }
+
+// O_CREAT O_EXCL O_TRUNC O_APPEND O_NONBLOCK O_DIRECTORY O_NOFOLLOW O_CLOEXEC; O_PATH is not here.
+fn __mac_flags(v int) int {
+	out := v & 3
+	if v & 64 != 0 { out = out | 0x200 }
+	if v & 128 != 0 { out = out | 0x800 }
+	if v & 512 != 0 { out = out | 0x400 }
+	if v & 1024 != 0 { out = out | 8 }
+	if v & 2048 != 0 { out = out | 4 }
+	if v & 65536 != 0 { out = out | 0x100000 }
+	if v & 131072 != 0 { out = out | 0x100 }
+	if v & 524288 != 0 { out = out | 0x1000000 }
+	return out
+}
+
+fn __sys_2(path int, flags int, mode int, d int, e int, f int) int {
+	return __mac_result(__c_open(path, __mac_flags(flags), 0, 0, 0, 0, 0, 0, mode))
+}
+
+// AT_FDCWD
+fn __mac_at(fd int) int {
+	if fd == -100 { return -2 }
+	return fd
+}
+
+fn __sys_257(fd int, path int, flags int, mode int, e int, f int) int {
+	return __mac_result(__c_openat(__mac_at(fd), path, __mac_flags(flags), 0, 0, 0, 0, 0, mode))
+}
+
+// struct stat at p as Linux has it: the disk, the file, the mode, the size, and the time of the last change.
+fn __mac_stat(r int, p int) int {
+	if r != 0 { return __mac_result(r) }
+	st := __mac_own()
+	__st(p, __mac_ld4(st))
+	__st(p + 8, __ld(st + 8))
+	__st(p + 24, __ld(st + 4) & 0xFFFF)
+	__st(p + 48, __ld(st + 96))
+	__st(p + 88, __ld(st + 48))
+	__st(p + 96, __ld(st + 56))
+	return 0
+}
+
+fn __sys_4(path int, st int, c int, d int, e int, f int) int { return __mac_stat(__c_stat(path, __mac_own()), st) }
+fn __sys_5(fd int, st int, c int, d int, e int, f int) int { return __mac_stat(__c_fstat(fd, __mac_own()), st) }
+fn __sys_6(path int, st int, c int, d int, e int, f int) int { return __mac_stat(__c_lstat(path, __mac_own()), st) }
+fn __sys_8(fd int, off int, from int, d int, e int, f int) int { return __mac_result(__c_lseek(fd, off, from)) }
+fn __sys_73(fd int, how int, c int, d int, e int, f int) int { return __mac_result(__c_flock(fd, how)) }
+
+// F_FULLFSYNC: fsync alone gives the data to the disk, which may keep it in its memory. Some file systems
+// have only that.
+fn __sys_74(fd int, b int, c int, d int, e int, f int) int {
+	if __c_fcntl(fd, 51, 0, 0, 0, 0, 0, 0, 0) != -1 { return 0 }
+	return __mac_result(__c_fsync(fd))
+}
+
+fn __sys_75(fd int, b int, c int, d int, e int, f int) int { return __sys_74(fd, 0, 0, 0, 0, 0) }
+fn __sys_77(fd int, size int, c int, d int, e int, f int) int { return __mac_result(__c_ftruncate(fd, size)) }
+fn __sys_80(path int, b int, c int, d int, e int, f int) int { return __mac_result(__c_chdir(path)) }
+fn __sys_82(from int, to int, c int, d int, e int, f int) int { return __mac_result(__c_rename(from, to)) }
+fn __sys_86(from int, to int, c int, d int, e int, f int) int { return __mac_result(__c_link(from, to)) }
+
+// Only with RENAME_NOREPLACE, 1, which is RENAME_EXCL here.
+fn __sys_316(fd int, from int, other int, to int, how int, f int) int {
+	if how != 1 { return -22 }
+	return __mac_result(__c_renameat(__mac_at(fd), from, __mac_at(other), to, 4))
+}
+
+fn __sys_83(path int, mode int, c int, d int, e int, f int) int { return __mac_result(__c_mkdir(path, mode)) }
+fn __sys_84(path int, b int, c int, d int, e int, f int) int { return __mac_result(__c_rmdir(path)) }
+
+// Of a directory Linux says that it is one (EISDIR), and macOS that it is not allowed.
+fn __sys_87(path int, b int, c int, d int, e int, f int) int { return __sys_263(-100, path, 0, 0, 0, 0) }
+
+fn __sys_263(fd int, path int, flags int, d int, e int, f int) int {
+	how := 0
+	if flags & 512 != 0 { how = 0x80 }
+	r := __mac_result(__c_unlinkat(__mac_at(fd), path, how))
+	if r != -1 || how != 0 { return r }
+	st := __mac_own()
+	// AT_SYMLINK_NOFOLLOW
+	if __c_fstatat(__mac_at(fd), path, st, 0x20) == 0 && (__ld(st + 4) & 61440) == 16384 { return -21 }
+	return r
+}
+
+fn __sys_88(words int, path int, c int, d int, e int, f int) int { return __mac_result(__c_symlink(words, path)) }
+fn __sys_89(path int, p int, n int, d int, e int, f int) int { return __mac_result(__c_readlink(path, p, n)) }
+fn __sys_90(path int, mode int, c int, d int, e int, f int) int { return __mac_result(__c_chmod(path, mode)) }
+
+// F_SETFL, whose flags differ, and F_DUPFD_CLOEXEC; the others that Lychee uses have the same numbers.
+fn __sys_72(fd int, what int, v int, d int, e int, f int) int {
+	if what == 4 { v = __mac_flags(v) }
+	if what == 1030 { what = 67 }
+	return __mac_result(__c_fcntl(fd, what, 0, 0, 0, 0, 0, 0, v))
+}
+
+// Only the question whether a descriptor is a terminal.
+fn __sys_16(fd int, what int, c int, d int, e int, f int) int {
+	if __c_isatty(fd) == 1 { return 0 }
+	return -25
+}
+
+// ---- memory ----
+
+// MAP_PRIVATE and MAP_ANON, and MAP_NORESERVE.
+fn __sys_9(p int, size int, rights int, flags int, fd int, off int) int {
+	how := 0x1002
+	if flags & 0x4000 != 0 { how = 0x1042 }
+	return __mac_result(__c_mmap(p, size, rights, how, fd, off))
+}
+
+fn __sys_10(p int, size int, rights int, d int, e int, f int) int { return __mac_result(__c_mprotect(p, size, rights)) }
+fn __sys_11(p int, size int, c int, d int, e int, f int) int { return __mac_result(__c_munmap(p, size)) }
+
+// Large pages do not exist. MADV_DONTNEED leaves the old bytes here, so new pages are put over the old ones.
+fn __sys_28(p int, size int, what int, d int, e int, f int) int {
+	if what != 4 { return 0 }
+	if __c_mmap(p, size, 3, 0x1012, -1, 0) == p { return 0 }
+	return __mac_result(-1)
+}
+
+// ---- time ----
+
+// The clock and a pause for the functions of this layer: those of all may use __scratch, where a caller has something.
+fn __mac_ticks() int {
+	at := __mac_own()
+	__c_clock(6, at)
+	return __ld(at) * 1000 + __ld(at + 8) / 1000000
+}
+
+fn __mac_sleep(ms int) {
+	at := __mac_own()
+	__st(at, 0)
+	__st(at + 8, ms * 1000000)
+	__c_nanosleep(at, 0)
+}
+
+fn __sys_35(ts int, left int, c int, d int, e int, f int) int { return __mac_result(__c_nanosleep(ts, left)) }
+
+// CLOCK_REALTIME, and the clocks of time, of the process and of the thread.
+fn __sys_228(id int, ts int, c int, d int, e int, f int) int {
+	if id == 1 { id = 6 } else if id == 2 { id = 12 } else if id == 3 { id = 16 }
+	return __mac_result(__c_clock(id, ts))
+}
+
+fn __sys_318(p int, n int, flags int, d int, e int, f int) int {
+	n = min(n, 256)
+	if __c_entropy(p, n) != 0 { return __mac_result(-1) }
+	return n
+}
+
+// ---- limits ----
+
+// The most addresses, open files, or data; no limit is -1 on Linux and the largest number here.
+fn __sys_302(process int, what int, new int, old int, e int, f int) int {
+	if what == 7 { what = 8 } else if what == 9 { what = 5 }
+	at := __mac_own()
+	if old != 0 {
+		if __c_getrlimit(what, at) != 0 { return __mac_result(-1) }
+		for k in [0, 8] {
+			v := __ld(at + k)
+			if v == 9223372036854775807 { v = -1 }
+			__st(old + k, v)
+		}
+	}
+	if new != 0 {
+		for k in [0, 8] {
+			v := __ld(new + k)
+			if v < 0 { v = 9223372036854775807 }
+			__st(at + k, v)
+		}
+		return __mac_result(__c_setrlimit(what, at))
+	}
+	return 0
+}
+
+// ---- waiting for a word ----
+
+// UL_COMPARE_AND_WAIT with ULF_NO_ERRNO, and with ULF_WAKE_ALL.
+const __ULOCK = 0x01000001
+const __ULOCK_ALL = 0x01000101
+
+// Uses no memory of the thread: some that wait have none.
+fn __sys_202(p int, op int, v int, ts int, e int, f int) int {
+	if op & 127 == 1 {
+		if v == 1 { return __c_wake(__ULOCK, p, 0) }
+		return __c_wake(__ULOCK_ALL, p, 0)
+	}
+	us := 0
+	// 0 has no limit here.
+	if ts != 0 { us = min(max(__ld(ts) * 1000000 + __ld(ts + 8) / 1000, 1), 4000000000) }
+	return __c_wait(__ULOCK, p, v & 0xFFFFFFFF, us)
+}
+
+// ---- signals ----
+
+// SIGBUS, SIGUSR1, SIGUSR2 and SIGCHLD.
+fn __mac_signal(n int) int {
+	if n == 7 { return 10 }
+	if n == 10 { return 30 }
+	if n == 12 { return 31 }
+	if n == 17 { return 20 }
+	return n
+}
+
+// The handler, then flags: SA_SIGINFO SA_ONSTACK SA_RESTART SA_NODEFER.
+fn __sys_13(signal int, act int, old int, d int, e int, f int) int {
+	v := __ld(act + 8)
+	how := 0
+	if v & 4 != 0 { how = 0x40 }
+	if v & 0x08000000 != 0 { how = how | 1 }
+	if v & 0x10000000 != 0 { how = how | 2 }
+	if v & 0x40000000 != 0 { how = how | 0x10 }
+	at := __mac_own()
+	__st(at, __ld(act))
+	__st(at + 8, how << 32)
+	return __mac_result(__c_sigaction(__mac_signal(signal), at, 0))
+}
+
+// Blocks or lets through signals of this thread. SIGPIPE has the same number. SIGCHLD stays: __sys_289 has a handler.
+fn __sys_14(how int, new int, old int, d int, e int, f int) int {
+	at := __mac_own()
+	__st(at, __ld(new) & 0xFFFEFFFF)
+	__st(at + 8, 0)
+	r := __c_sigmask(how + 1, at, at + 8)
+	if old != 0 { __st(old, __ld(at + 8)) }
+	return 0 - r
+}
+
+// Takes away a signal that waits, without waiting for one.
+fn __sys_128(set int, info int, ts int, d int, e int, f int) int {
+	at := __mac_own()
+	__st(at, 0)
+	__c_sigpending(at)
+	__st(at, __ld(at) & __ld(set))
+	if __ld(at) == 0 { return -11 }
+	return 0 - __c_sigwait(at, at + 8)
+}
+
+// A descriptor that can be read when a child has ended: a pipe, into which the handler of SIGCHLD writes.
+fn __sys_289(fd int, set int, n int, flags int, e int, f int) int {
+	p := __pipe()
+	if len(p) == 0 { return -1 }
+	__os_nonblock(p[0])
+	__os_nonblock(p[1])
+	__st(__stop_word() + 24, p[1])
+	at := __mac_own()
+	__st(at, __ld(__addr(__mac_on_child)))
+	__st(at + 8, 2 << 32)
+	__c_sigaction(20, at, 0)
+	return p[0]
+}
+
+fn __mac_on_child(signal int) {
+	e := __c_error()
+	was := __mac_ld4(e)
+	__c_write(__ld(__stop_word() + 24), __stop_word() + 24, 1)
+	__mac_st4(e, was)
+}
