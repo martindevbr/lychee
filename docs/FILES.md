@@ -427,7 +427,7 @@ One line per file, from the first comment of each. [ARCHITECTURE.md](ARCHITECTUR
 | fourier | 270 | The Fourier transform, convolution and spectra |
 | fourier_run | 490 | Part of std/fourier: the transform itself, on addresses |
 | fourier_signal | 130 | Part of std/fourier: windows, power spectra and filters |
-| fs | 290 | File access |
+| fs | 330 | File access |
 | fs_path | 110 | Part of std/fs: paths as text |
 | fs_tree | 150 | Part of std/fs: copies of files and directories, directories with all that is in them, and temporary ones |
 | hash | 140 | Hash functions |
@@ -506,7 +506,8 @@ One line per file, from the first comment of each. [ARCHITECTURE.md](ARCHITECTUR
 | os_linux | 540 | Operating system layer for Linux x86-64 |
 | os_linux_arm64 | 190 | Operating system layer for Linux on ARM64: what differs from x86-64 |
 | os_linux_clib | 310 | Programs for Linux that call C libraries: the loader is found, the libraries are opened, threads are made as C makes them |
-| os_linux_files | 520 | Operating system layer for Linux: files |
+| os_linux_dirs | 280 | Operating system layer for Linux: what a path is, whole directories, processes and memory |
+| os_linux_files | 350 | Operating system layer for Linux: files |
 | os_linux_lib | 140 | Libraries made of Lychee, for Linux: threads of the host, faults, the environment |
 | os_linux_net | 580 | Operating system layer for Linux: sockets, for std/http and its client |
 | os_linux_proc | 510 | Operating system layer for Linux: programs that std/proc starts, watches and ends |
@@ -515,10 +516,11 @@ One line per file, from the first comment of each. [ARCHITECTURE.md](ARCHITECTUR
 | os_linux_record_calls | 260 | Part of os_linux_record: which system calls of a recorded program are written down, and how, and its environment |
 | os_linux_run | 490 | Operating system layer for Linux: running other programs |
 | os_wasm | 590 | Operating system layer for WebAssembly, over WASI preview 1: the process, memory, clocks and what WebAssembly lacks. std/os_windows.lych and ... |
-| os_wasm_files | 500 | Operating system layer for WebAssembly: files, for std/fs and std/db |
+| os_wasm_files | 540 | Operating system layer for WebAssembly: files, for std/fs and std/db |
 | os_wasm_threads | 220 | Threads and channels for WebAssembly, for programs that call spawn: each thread is an instance of the module |
 | os_windows | 590 | Operating system layer for Windows |
-| os_windows_files | 570 | Operating system layer for Windows: files |
+| os_windows_dirs | 160 | Operating system layer for Windows: what a path is, whole directories, processes and memory |
+| os_windows_files | 530 | Operating system layer for Windows: files |
 | os_windows_lib | 60 | Libraries made of Lychee, for Windows: threads of the host, faults, memory for results |
 | os_windows_net | 460 | Operating system layer for Windows: sockets, for std/http and its client |
 | os_windows_proc | 300 | Operating system layer for Windows: programs that std/proc starts, watches and ends |

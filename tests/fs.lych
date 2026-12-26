@@ -3,6 +3,7 @@
 import "std/csv"
 import "std/db"
 import "std/fs"
+import "std/time"
 
 fn windows() bool { return os_name() == "windows" }
 
@@ -283,6 +284,116 @@ test "permissions" {
 	delete_tree(d)?
 }
 
+test "paths longer than Windows takes by itself" {
+	if os_name() == "wasm" { return }
+	d := make_temp_dir()?
+	p := "${d}/${repeat("p", 120)}/${repeat("ç", 60)}/${repeat("r", 60)}"
+	assert make_dir(p + "/in")? && !make_dir(p)?
+	write_file(p + "/f", "1")?
+	replace_file("${p}/in/../f", "far")?
+	copy_file(p + "/f", p + "/in/g")?
+	move_file(p + "/in/g", p + "/h")?
+	assert read_file(p + "/f")? == "far" && file_exists(p + "/h") && file_size(p + "/h")? == 3 && is_dir(p)
+	assert list_dir(p)? == ["f", "h", "in"] && map(read_dir(p)?, e => e.kind) == ["file", "file", "dir"]
+	copy_dir("${d}/${repeat("p", 120)}", d + "/copy")?
+	delete_tree(d)?
+	assert path_kind(d) == ""
+}
+
+test "read_dir" {
+	d := make_temp_dir()?
+	assert read_dir(d)? == []
+	write_file("${d}/b ação", "12345")?
+	make_dir("${d}/a/in")?
+	all := read_dir(d)?
+	assert map(all, e => "${e.name} ${e.kind} ${e.size}") == ["a dir 0", "b ação file 5"]
+	// Windows keeps the time in the directory a moment behind that of the file.
+	for e in all { assert abs(e.time - file_time("${d}/${e.name}")?) < 2000 && abs(e.time - unix_ms()) < 60000 }
+	assert contains(error_of(read_dir("${d}/none")) or "", "cannot list ${d}/none: ")
+	assert error_of(read_dir("${d}/b ação")) != none && error_of(read_dir("")) != none
+	delete_tree(d)?
+}
+
+test "replace_file keeps who may read the file" {
+	if os_name() == "wasm" || exe_path() == "" { return }
+	d := make_temp_dir()?
+	p := "${d}/secret"
+	write_file(p, "old")?
+	rights := () => {
+		if !windows() { return str(file_mode(p) or 0) }
+		r := run(["icacls", p]) or return ""
+		return r.out
+	}
+	// The directory lets this user and others read; the file only this user.
+	if windows() {
+		assert run(["icacls", p, "/inheritance:r", "/grant:r", "${env("USERNAME") or ""}:F"])?.code == 0
+	} else {
+		chmod(p, 384)?
+	}
+	before := rights()
+	replace_file(p, "new")?
+	assert before != "" && rights() == before && read_file(p)? == "new"
+	assert list_dir(d)? == ["secret"]
+	delete_tree(d)?
+}
+
+test "replace_file through links, with long names, and what it refuses" {
+	if os_name() == "wasm" || exe_path() == "" { return }
+	d := make_temp_dir()?
+	long := "${d}/${repeat("n", 250)}"
+	for x in ["one", "two"] { replace_file(long, x)? }
+	assert read_file(long)? == "two" && len(list_dir(d)?) == 1
+	assert contains(error_of(replace_file(d, "x")) or "", "it is a directory")
+	if windows() {
+		deep := "${replace(full_path(d)?, "/", "\\")}\\${repeat("p", 120)}\\${repeat("q", 120)}"
+		make_dir(deep)?
+		for x in ["one", "two"] { replace_file("\\\\?\\${deep}\\file", x)? }
+		assert read_file(deep + "\\file")? == "two"
+		assert contains(error_of(replace_file("NUL", "x")) or "", "it is a device")
+	} else {
+		assert run(["ln", "-s", "sub/none", "${d}/link"])?.code == 0
+		make_dir("${d}/sub")?
+		replace_file("${d}/link", "made")?
+		assert path_kind("${d}/link") == "link" && read_file("${d}/sub/none")? == "made"
+		assert run(["mkfifo", "${d}/pipe"])?.code == 0
+		assert contains(error_of(replace_file("${d}/pipe", "x")) or "", "it is a pipe") && path_kind("${d}/pipe") == "other"
+		assert contains(error_of(replace_file("/dev/null", "x")) or "", "it is a device")
+	}
+	delete_tree(d)?
+}
+
+fn save_often(p str, word str, bad chan int) {
+	n := 0
+	for i in 0..500 { replace_file(p, word) catch e { n += 1 } }
+	send(bad, n)
+}
+
+test "two that save the same file" {
+	if os_name() == "wasm" || exe_path() == "" { return }
+	d := make_temp_dir()?
+	p := "${d}/race"
+	write_file(p, "0")?
+	bad := make(chan int, 2)
+	for w in ["a", "b"] { spawn(save_often, p, w, bad) }
+	n := (recv(bad) or 1) + (recv(bad) or 1)
+	assert n == 0 || windows()
+	assert list_dir(d)? == ["race"] && contains(["a", "b"], read_file(p)?)
+	delete_tree(d)?
+}
+
+test "a file that somebody holds open" {
+	if os_name() == "wasm" { return }
+	d := make_temp_dir()?
+	p := "${d}/held"
+	write_file(p, "held")?
+	l := lock_file("${d}/lock", 0)?
+	h := lock_file(p, 0)?
+	assert read_file(p)? == "held" && file_size(p)? == 4
+	unlock_file(h)
+	unlock_file(l)
+	delete_tree(d)?
+}
+
 test "the directory of the program" {
 	d := current_dir()?
 	assert d == full_path(".")?
@@ -296,7 +407,7 @@ test "a name with a zero byte is no name" {
 	write_file(p, "kept")?
 	bad := p + "\0.png"
 	all := [
-		error_of(read_file(bad)) or "", error_of(file_size(bad)) or "", error_of(file_time(bad)) or "", error_of(lock_file(bad, 0)) or "", error_of(list_dir(dir + "\0x")) or "", error_of(full_path(bad)) or "",
+		error_of(read_file(bad)) or "", error_of(file_size(bad)) or "", error_of(file_time(bad)) or "", error_of(lock_file(bad, 0)) or "", error_of(list_dir(dir + "\0x")) or "", error_of(read_dir(dir + "\0x")) or "", error_of(full_path(bad)) or "",
 		error_of(write_file(bad, "x")) or "", error_of(replace_file(bad, "x")) or "", error_of(append_file(bad, "x")) or "", error_of(delete_file(bad)) or "",
 		error_of(move_file(bad, p + "2")) or "", error_of(move_file(p, p + "2\0x")) or "", error_of(copy_file(bad, p + "2")) or "", error_of(copy_file(p, p + "2\0x")) or "",
 		error_of(copy_dir(dir, dir + "2\0x")) or "", error_of(copy_dir(dir + "\0x", dir + "2")) or "", error_of(delete_dir(dir + "\0x")) or "", error_of(delete_tree(dir + "\0x")) or "",

@@ -43,7 +43,7 @@ float_near hash_seed main_failed map_slot_s memeq move narrow new32 new48 pages 
 read_all read_bytes read_line salloc sfree spread stop_word str_hash text text7 texteq trap un8 words_anywhere xadd
 xchg"
 
-const _ARM = "cpu_crypto fault_text os_fault* os_poll_ctl os_poll_wait os_syscall page_size poll st_mode vdso_find"
+const _ARM = "cpu_crypto fault_text os_fault* os_poll_ctl os_poll_wait os_syscall page_size poll st_mode st_owner vdso_find"
 
 // The functions __thr_NAME of std/os_wasm_threads.lych, which take their places only in programs
 // with threads (wasm.ww_threads).
@@ -263,7 +263,7 @@ fn counted(name str, src str) str {
 
 // The target of a mode of load (LINUX, WASM, CHIP, S3 of load.lych, ARM).
 fn of(mode int) Target {
-	if mode & ARM != 0 { return Target{name: "linux-arm64", system: "Linux on ARM64", layer: ["os_linux", "os_linux_files", "os_linux_net", "os_linux_run", "os_linux_proc", "os_linux_arm64"], tls: "tls_linux", prefix: "__arm_", replaces: _ARM, js: false, dlls: false, lacks: []} }
+	if mode & ARM != 0 { return Target{name: "linux-arm64", system: "Linux on ARM64", layer: ["os_linux", "os_linux_files", "os_linux_dirs", "os_linux_net", "os_linux_run", "os_linux_proc", "os_linux_arm64"], tls: "tls_linux", prefix: "__arm_", replaces: _ARM, js: false, dlls: false, lacks: []} }
 	if mode & 32 != 0 {
 		native := "or build a native program with `--target windows` or `--target linux`"
 		s3 := mode & 256 != 0
@@ -300,8 +300,8 @@ fn of(mode int) Target {
 			Lack{what: "sockets", fix: "in a browser use `fetch` through std/js, ${native}", funcs: ["__os_socket", "__os_net_start", "__os_accept", "__os_resolve", "__os_connect", "__os_poll_new"]},
 		]}
 	}
-	if mode & 4 != 0 { return Target{name: "linux", system: "Linux", layer: ["os_linux", "os_linux_files", "os_linux_net", "os_linux_run", "os_linux_proc"], tls: "tls_linux", js: false, dlls: false, lacks: []} }
-	return Target{name: "windows", system: "Windows", layer: ["os_windows", "os_windows_files", "os_windows_net", "os_windows_run", "os_windows_proc"], tls: "tls_windows", js: false, dlls: true, lacks: []}
+	if mode & 4 != 0 { return Target{name: "linux", system: "Linux", layer: ["os_linux", "os_linux_files", "os_linux_dirs", "os_linux_net", "os_linux_run", "os_linux_proc"], tls: "tls_linux", js: false, dlls: false, lacks: []} }
+	return Target{name: "windows", system: "Windows", layer: ["os_windows", "os_windows_files", "os_windows_dirs", "os_windows_net", "os_windows_run", "os_windows_proc"], tls: "tls_windows", js: false, dlls: true, lacks: []}
 }
 
 // The file of std/ that one of these names stands for: how std/tls, std/bus and std/wire reach what is outside.

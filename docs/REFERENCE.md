@@ -744,7 +744,7 @@ read_all() str                all that is left of standard input
 read_bytes(n int) []byte      the next n bytes of standard input, as a protocol with lengths needs; fewer only at its end
 eprintln(a, b)                like println, to standard error
 env(name str) ?str            environment variable
-time_ms() int                 milliseconds since system start, for measuring
+time_ms() int                 milliseconds since system start, for measuring; unix_ms() of std/time is the time of day
 unix_time() int               seconds since 1970-01-01 UTC
 sleep(ms int)
 random(n int) int             0 to n-1, not for cryptography
@@ -1137,7 +1137,11 @@ full_path(path str) !str      with links and `..` resolved; the path_ functions 
 current_dir() !str            where the program was started; path_join(current_dir()?, p) for a p that is not there yet
 chmod(path str, mode int) !   permission bits, 493 is rwxr-xr-x; on Windows only the owner's write bit (128) counts
 file_size(path str) !int      in bytes     file_time(path str) !int    of the last change, in ms since 1970
-replace_file(path str, data str) !     readers find the old contents or the new, never a part
+read_dir(path str) ![]DirEntry         what list_dir names, each with its kind (as path_kind), size and time: `for e in read_dir(p)? { println(e.name, e.size) }`;
+                              one question to Windows, where file_time for each name takes a hundred times as long; on Linux
+                              all are `other` with size 0 where the directory may be listed but not entered
+replace_file(path str, data str) !     readers find the old contents or the new, never a part, also after a power cut; the new file has the
+                              permissions of the old, on Windows also its attributes and the time it was made
 create_file(path str, data str) !bool  makes a file for this user alone, whole or not at all; false when something was there, which stays: for
                               keys and all that must be made once, also with several programs at once
 path_kind(path str) str       "file", "dir", "link", "other" (a pipe, a device), "" for nothing       file_mode(path str) !int    as in chmod

@@ -196,7 +196,7 @@ fn __os_file_info(path str) []int {
 
 fn __os_file_lock(path str) int { return -1 }
 fn __os_file_unlock(h int) { }
-fn __os_same_mode(from str, to str) { }
+fn __os_same_mode(from str, to str, h int) bool { return true }
 
 // WASI has no permissions of files.
 fn __os_private(path str) { }
@@ -234,6 +234,16 @@ fn __os_full(path str) str {
 	if len(out) == 0 { return "." }
 	if len(out) == 1 && out[0] == "" { return "/" }
 	return join(out, "/")
+}
+
+// Where replace_file writes; or behind `why` the reason that it cannot.
+fn __os_target(path str, why []str) str {
+	kind := __os_kind(path)
+	if kind == 2 { append(why, "it is a directory") }
+	if kind == 4 { append(why, "it is no file, but a device or a socket") }
+	p := __os_full(path)
+	if p == "" { return path }
+	return p
 }
 
 // Reads up to n bytes. Returns the count, 0 at the end of the file or on failure.
@@ -370,6 +380,31 @@ fn __os_place(from str, to str) int {
 	if __os_kind(to) != 0 { return 1 }
 	if __os_rename(from, to) == 0 { return 0 }
 	return -1
+}
+
+fn __os_swap(from str, to str) int {
+	return __os_rename(from, to)
+}
+
+// The names of __os_dir, and behind `seen` for each entry its kind as in __os_kind, its size in bytes and the
+// time of its last change in milliseconds since 1970.
+fn __os_entries(path str, seen []int) ?[]str {
+	names := __os_dir(path) or return none
+	for name in names {
+		kind := __os_kind("${path}/${name}")
+		if kind == 0 {
+			append(seen, [4, 0, 0]...)
+			continue
+		}
+		v := __scratch()
+		text := []
+		__wasm_at("${path}/${name}", text)
+		__wasi_path_stat(__wasm_dir, 0, __wasm_path, __wasm_plen, v)
+		size := 0
+		if kind != 2 { size = __ld(v + 32) }
+		append(seen, [kind, size, __ld(v + 48) / 1000000]...)
+	}
+	return names
 }
 
 // Names of the entries of a directory in system order, or none when it cannot be listed.
