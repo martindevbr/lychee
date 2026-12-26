@@ -24,6 +24,8 @@ const __KEY_MIX = 0xD6E8FEB86659FD93
 // same is 1 in 2^32. The last two steps spread the sum, so that keys in rows and columns do not
 // lie in rows in the table.
 fn __key_secret() int {
+	// The texts in keys are hashed with the secret of the other maps, which the first of those would only make later.
+	if __hseed == 0 { __hseed = __hash_seed() }
 	if __ksecret == 0 {
 		__ksecret = __raw(264)
 		x := __hash_seed()

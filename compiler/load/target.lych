@@ -85,6 +85,8 @@ fn added(mode int, t Target) []str {
 // The source of a library file as a mode needs it, or "" when a place that it changes is not
 // there any more.
 fn changed(mode int, name str, src str) str {
+	// No chip runs a server, whose questions may not reach outside (__outside). The line stays, for the traces.
+	if mode & 32 != 0 { src = replace(src, "\tif __fx != 0 { __outside() }\n", "\n") }
 	if mode & OBJECTS != 0 { src = counted(name, src) }
 	if mode & TEST != 0 && name == "prelude" { src = watched(src) }
 	if mode & PROFILE != 0 { src = sampled(name, src) }
@@ -205,11 +207,11 @@ fn _recorded(name str) []str {
 		return [head, "${head}\t__rec_enter(__ld(__ld(t + 64) + 48), t + 80)\n"]
 	}
 	if name == "os_linux" {
-		end := "\t__exit_thread(__ld(t + 88), __ld(t + 96))\n"
+		end := "\t__exit_thread(base, size)\n"
 		found := "if i == n && __ldb(e + n) == 61 { return"
 		stop := "\t__st(__stop_word(), 1)\n"
 		return [
-			end, "\tstack := __ld(t + 88)\n\tsize := __ld(t + 96)\n\t__rec_leave(t + 80)\n\t__exit_thread(stack, size)\n",
+			end, "\t__rec_leave(t + 80)\n${end}",
 			found, "if i == n && __ldb(e + n) == 61 {\n\t\t\t__rec_env(e)\n\t\t\treturn",
 			stop, "\tif __rec != 0 && __ld(__rec + __R_OFF) == 0 { __st(__rec + __R_STOP, 1) } else { __st(__stop_word(), 1) }\n",
 		]

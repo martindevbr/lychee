@@ -28,7 +28,9 @@ fn seeded(j Job) {
 fn unseeded(j Job) { send(j.out, "${random(1 << 50)}") }
 
 fn failing(j Job) {
-	a := attempt(() => endless(0)) catch e { len(e) }
+	// In a browser a full stack ends the program.
+	a := 1
+	if os_name() != "wasm" { a = attempt(() => endless(0)) catch e { len(e) } }
 	list := make([]int, 100, j.n)
 	b := attempt(() => list[j.n + 100]) catch e { -1 }
 	send(j.out, "${a > 0} ${b} ${deep(far())}")
@@ -135,7 +137,8 @@ fn work(j Task) {
 		send(j.out, leaf(t / many))
 	}
 	if j.kind == 2 {
-		e := attempt(() => endless(0)) catch e { len(e) }
+		e := 1
+		if os_name() != "wasm" { e = attempt(() => endless(0)) catch e { len(e) } }
 		send(j.out, leaf(int(e > 0) * j.n))
 	}
 	if j.kind == 3 {

@@ -118,6 +118,7 @@ fn serial_timeout(p Serial, ms int) ! {
 fn serial_speed(p Serial, speed int) ! {
 	__serial_use(p)?
 	if speed < 1 || speed > 20000000 { fail "bad speed ${speed}: usual ones are 9600 and 115200" }
+	if __fx != 0 { __outside() }
 	__port_drain(p.port)
 	if !__port_set(p.port, speed, p.dtr, p.rts) { fail "${p.name} does not take ${speed} bits a second" }
 	p.speed = speed
@@ -132,6 +133,7 @@ fn serial_has_lines(p Serial) bool {
 fn serial_lines(p Serial, dtr bool, rts bool) ! {
 	__serial_use(p)?
 	if !p.wired { fail "the port ${p.name} has no lines DTR and RTS" }
+	if __fx != 0 { __outside() }
 	if !__port_lines(p.port, dtr, rts) { __serial_fail(p, __serial_gone(p))? }
 	p.dtr = dtr
 	p.rts = rts
@@ -152,6 +154,7 @@ fn serial_write[T](p Serial, data T) ! {
 	__serial_use(p)?
 	n := len(data)
 	if n == 0 { return }
+	if __fx != 0 { __outside() }
 	// Only for this check: a list of anything but bytes does not compile.
 	var kind byte = data[0..1][0]
 	until := __serial_until(p)

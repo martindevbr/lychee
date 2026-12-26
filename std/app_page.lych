@@ -83,6 +83,8 @@ struct __AppPage {
 	changes int
 	sent bool
 	behind bool
+	// what the storage of the browser had under "here" when this page last looked: see __app_later_look
+	store str
 	// Does a change of the program in the state of this page (app_ahead).
 	ahead ?fn(int, str)
 	// somebody else has changes here
@@ -380,6 +382,7 @@ fn __app_keep(p __AppPage) {
 
 // Nobody is signed in here any more: nothing of the last one stays, in the page neither.
 fn __app_leave() {
+	__app_later_look(__app())
 	__app_js(6, "")
 	__app_js(7, "")
 }
@@ -440,7 +443,10 @@ fn __app_heard(p __AppPage, text str) {
 	if kind == 5 {
 		// Another page of this browser has another user now: this one has to know too.
 		me := wire_decode[__AppMe](__app_js(5, "me")) or return
-		if (p.me.id != 0 || p.out) && me.id != 0 && me.mark != p.mark { __app_js(7, "") }
+		if (p.me.id != 0 || p.out) && me.id != 0 && me.mark != p.mark {
+			__app_later_look(p)
+			__app_js(7, "")
+		}
 		return
 	}
 	p.heard = time_ms()
@@ -466,6 +472,7 @@ fn __app_too_old(p __AppPage) {
 	p.old = true
 	p.online = false
 	stop(p.limit)
+	__app_later_look(p)
 	__app_js(6, "")
 	// A page may be older only because it was open for long.
 	__app_js(8, "")
