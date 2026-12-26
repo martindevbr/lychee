@@ -24,8 +24,11 @@ app name My notes                 what stands below the picture
 app icon icon.png                 a PNG, 192 by 192; without it a lychee
 app color #fff4e0 #20180c         behind the page and the bars of the system, by day and at night; one colour is for both, without it white
 app files page                    a directory that goes into the app; index.html in it is the page
-app allow internet                may ask other servers; without this line an app has no permission at all
+app allow internet                may ask other servers
+app allow notifications           may show notifications, with [std/notify](modules/notify.md), when the user agrees
 ```
+
+Without the two lines `app allow` an app has no permission at all.
 
 - **Files.** Only the directory that `app files` names goes into the app, with all below it. Names that begin with a dot, and `.key`, `.pem`, `.p12`, `.pfx`, `.jks`, `.keystore` and `.ppk`, stay out, and so does every file with a private key in it as PEM text, whatever its name, and the key of the app itself; the build says which. It does not know a key in another form, such as DER. A link may lead to a file of the same directory, not out of it. Everybody who has an app can read all that is in it: put no passwords there.
 - **A page of your own** needs `<div id="app"></div><script src="notes.js"></script>` and a line `<meta name="viewport" content="width=device-width, initial-scale=1">`. The page that Lychee writes in its place has a strict Content-Security-Policy. Write `prefers-color-scheme` rules for the night, which the phone sets. With `std/js` that allows `new Function`.

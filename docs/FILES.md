@@ -6,11 +6,12 @@ One line per file, from the first comment of each. [ARCHITECTURE.md](ARCHITECTUR
 
 | `compiler/` | Lines | What it is |
 |---|---|---|
-| android/app | 340 | An app for Android around a page: what lychee.mod says about it, its manifest, its page and its picture, put together and signed |
-| android/dex | 530 | A small assembler for Android's bytecode: classes written as lines of text to the bytes of a classes.dex |
+| android/app | 350 | An app for Android around a page: what lychee.mod says about it, its manifest, its page and its picture, put together and signed |
+| android/dex | 540 | A small assembler for Android's bytecode: classes written as lines of text to the bytes of a classes.dex |
+| android/notes | 300 | Notifications of an app with `app allow notifications`: at once, or later with the app closed |
 | android/pack | 100 | The archive of an app: a zip whose plain files begin at round addresses, so that Android can use them where they are |
-| android/pick | 360 | What `<input type=file>` opens in an app: the choice of files that the phone has, and its camera |
-| android/shell | 250 | The shell of an app: one screen with the browser view of the system, which gets its page from the APK itself |
+| android/pick | 380 | What `<input type=file>` opens in an app: the choice of files that the phone has, and its camera |
+| android/shell | 260 | The shell of an app: one screen with the browser view of the system, which gets its page from the APK itself |
 | android/sign | 160 | The signature of an app, APK Signature Scheme v2 (Android 7) and v3 (Android 9), and the key for it |
 | android/table | 300 | The two binary forms that Android keeps its descriptions in: a table of texts, AndroidManifest.xml, and resources.arsc, which gives other values at night or ... |
 | android_tests | 180 | Tests of the apps for Android that the compiler writes, by reading them again without Android. lychee test compiler/android_tests.lych ... |
@@ -465,6 +466,7 @@ One line per file, from the first comment of each. [ARCHITECTURE.md](ARCHITECTUR
 | net_bytes | 70 | Part of std/net: whole numbers of 2, 4 and 8 bytes inside binary data |
 | net_conn | 320 | Part of std/net: a connection from the inside, with or without TLS, and how long it may take |
 | net_udp | 90 | Part of std/net: datagrams over UDP |
+| notify | 50 | Notifications in an app for a phone, `lychee build --target android` with `app allow notifications` |
 | oauth | 230 | Sign in with others: any OpenID Connect provider (Google, Microsoft, Keycloak, Auth0 ...), GitHub, and passkeys |
 | oauth_fetch | 250 | Part of std/oauth: what is asked of the provider: its addresses, its keys, tokens |
 | oauth_token | 210 | Part of std/oauth: ID tokens (OpenID Connect Core 3.1.3.7, RFC 7515 to 7519) and the keys that sign them |

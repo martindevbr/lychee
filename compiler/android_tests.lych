@@ -106,6 +106,9 @@ test "no permission unless lychee.mod asks" {
 	asks := str(android.xml(android.manifest(android.settings("x", "", ["allow internet"])?)?))
 	assert contains(asks, "android.permission.INTERNET")
 	assert !contains(str(android.xml(android.manifest(android.settings("x", "", [])?)?)), "android.permission")
+	notes := str(android.xml(android.manifest(android.settings("x", "", ["allow notifications"])?)?))
+	assert contains(notes, "android.permission.POST_NOTIFICATIONS") && contains(notes, "lychee.app.Bell") && !contains(notes, "INTERNET")
+	assert !contains(android.shell([], false), "Bell")
 }
 
 test "keys and hidden files stay out of the app" {
@@ -171,6 +174,6 @@ test "a key that is there is never replaced" {
 test "the sums of the bytecode file" {
 	assert android.sha1(bytes("abc"))[..4] == map([0xA9, 0x99, 0x3E, 0x36], x => byte(x))
 	assert android.adler32(bytes("Wikipedia")) == 0x11E60398
-	d := android.dex(android.shell([]))
+	d := android.dex(android.shell([], true))
 	assert android.adler32(d[12..]) == word(d, 8) && word(d, 32) == len(d)
 }

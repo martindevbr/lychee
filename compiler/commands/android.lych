@@ -80,6 +80,7 @@ fn app(path str, module []byte, report []str) ![]byte {
 	if !has(taken.files, "index.html") {
 		taken.files["index.html"] = android.page(a, "${name}.js", contains(str(module), "\x06lychee\x03run"))
 	}
+	if !a.notes && contains(str(module), "lychee:note") { append(report, "it uses std/notify, which does nothing without `app allow notifications` in lychee.mod") }
 	icon := ""
 	if a.icon != "" {
 		icon = read_file(paths.px_join(root, a.icon)) catch e { fail "cannot read the icon ${a.icon}: ${last_error()}" }
@@ -95,6 +96,9 @@ fn app(path str, module []byte, report []str) ![]byte {
 }
 
 fn may(a android.App) str {
-	if a.internet { return "may use the internet" }
-	return "no permissions"
+	out := []
+	if a.internet { append(out, "may use the internet") }
+	if a.notes { append(out, "may notify when the user agrees") }
+	if len(out) == 0 { return "no permissions" }
+	return join(out, ", ")
 }

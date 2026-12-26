@@ -196,6 +196,25 @@ fn files(t Trial) {
 	}
 	picture(t, "11-camera")
 	said(t, "shot 1 photo- true false")
+	tap(t, ["Tell me"])
+	if version() != "24" { tap(t, ["Allow", "ALLOW"]) }
+	said(t, "may notify true")
+	adb(["shell", "input", "keyevent", "HOME"])
+	adb(["shell", "am", "kill", ID])
+	// The clock of the system may gather calls for some time.
+	told := ""
+	for _ in 0..120 {
+		told = adb(["shell", "dumpsys", "notification", "--noredact"])
+		if contains(told, "with the app closed") { break }
+		sleep(1000)
+	}
+	check(t, "a notification at once", contains(told, "Now; ü"), "it is not there")
+	check(t, "a notification later, with the app closed", contains(told, "with the app closed"), "it is not there")
+	check(t, "one that was taken back does not come", !contains(told, "taken back"), "it came")
+	adb(["shell", "cmd", "statusbar", "expand-notifications"])
+	sleep(2000)
+	picture(t, "12-notifications")
+	adb(["shell", "cmd", "statusbar", "collapse"])
 }
 
 fn version() str {

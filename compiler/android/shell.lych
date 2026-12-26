@@ -26,8 +26,17 @@ fn is_light(color int) bool {
 	return ((color >> 16) & 255) * 299 + ((color >> 8) & 255) * 587 + (color & 255) * 114 > 140000
 }
 
-// The text of the classes, for packed files with these endings and types.
-fn shell(types [][]str) str {
+// The text of the classes, for packed files with these endings and types, with notifications or without.
+fn shell(types [][]str, notes bool) str {
+	asks := ""
+	rings := ""
+	again := ""
+	if notes {
+		asks = asking()
+		rings = bell()
+		// Those that the system forgot, because the user had stopped the app.
+		again = "new-instance v1 Llychee/app/Bell;\ninvoke-direct v1 Llychee/app/Bell;-><init>()V\ninvoke-virtual v1 p0 Llychee/app/Bell;->all(Landroid/content/Context;)V\n"
+	}
 	kinds := ""
 	for i, t in types {
 		encoding := "const/4 v3 0"
@@ -77,7 +86,7 @@ fn shell(types [][]str) str {
 	invoke-virtual v1 v0 Landroid/view/ViewGroup;->addView(Landroid/view/View;)V
 	invoke-virtual p0 v1 Landroid/app/Activity;->setContentView(Landroid/view/View;)V
 	invoke-virtual p0 Llychee/app/Main;->paint()V
-	# The version stands in the name by which the view calls itself: ... Chrome/85.0.4183.81 Mobile ...
+	${again}# The version stands in the name by which the view calls itself: ... Chrome/85.0.4183.81 Mobile ...
 	const-string v1 https://${HOST}/
 	invoke-virtual v0 Landroid/webkit/WebView;->getSettings()Landroid/webkit/WebSettings;
 	move-result-object v2
@@ -154,8 +163,7 @@ fn shell(types [][]str) str {
 	invoke-super p0 Landroid/app/Activity;->onDestroy()V
 	return-void
 
-${picking()}
-${picking_classes()}
+${picking()}${asks}${picking_classes(notes)}${rings}
 .class Llychee/app/Page; Landroid/webkit/WebViewClient;
 
 .method direct <init>()V 1
