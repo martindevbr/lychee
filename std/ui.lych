@@ -166,6 +166,22 @@ fn __ui_write(out []byte, h Html) {
 	push(out, s[at..])
 }
 
+// Whether a tag has the attribute download, outside of its quotes.
+fn __ui_gives(tag str) bool {
+	for i, p in split(lower(tag), "\"") {
+		if i % 2 == 0 && (contains("${p} ", " download ") || contains(p, " download=")) { return true }
+	}
+	return false
+}
+
+// Whether an address is a file that a link may give away: of a type that is no page if somebody opens it all the same.
+fn __ui_file(v str) bool {
+	for t in ["text/plain", "text/csv", "application/json", "application/octet-stream"] {
+		if starts_with(v, "data:${t},") || starts_with(v, "data:${t};") { return true }
+	}
+	return false
+}
+
 // A bound number has a stamp behind it (std/ui_draw.lych).
 fn __ui_unstamped(name, v str) str {
 	if name[0] != '+' { return v }
@@ -194,13 +210,17 @@ fn __ui_write_tag(out []byte, h Html, tag str, marks []str) {
 	from := find(tag, " value=\"")
 	mine := ""
 	if from >= 0 { mine = tag[from + 8..find_from(tag, "\"", from + 8)] }
+	gives := __ui_gives(tag)
 	for m in marks {
 		cut := find(m, ":")
 		name := m[cut + 1..]
 		match h.parts[parse_int(m[1..cut]) or 0] {
 			UiText(v) {
 				text := make([]byte, 0)
-				__tpl_escape(text, __ui_address(lower(tag[1..stop]), lower(name), __ui_unstamped(name, v)))
+				kind := lower(tag[1..stop])
+				file := gives && kind == "a" && lower(name) == "href" && __ui_file(v)
+				__tpl_escape(text, when(file, v) or __ui_address(kind, lower(name), __ui_unstamped(name, v)))
+				if lower(name) == "download" { gives = true }
 				if name == "value" { mine = str(text) }
 				if name[0] == '+' && ends_with(name, "checked") {
 					if __ui_same_value(str(text), mine, name != "+checked") { push(out, " checked") }
@@ -213,6 +233,7 @@ fn __ui_write_tag(out []byte, h Html, tag str, marks []str) {
 			}
 			UiFlag(on) {
 				if on { push(out, " ${name}") }
+				if lower(name) == "download" { gives = on }
 			}
 			else { }
 		}

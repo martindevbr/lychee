@@ -19,6 +19,12 @@ New:
 - `html("...")` inside another may have several lines.
 - A map literal can be the value of a `catch` block: `f() catch e { {"a": 1} }`.
 - A `parallel for` inside a turn may read what all turns see. On the ESP32-S3 it uses both cores.
+- Apps for Android: files and the camera, `std/notify`, bundles for Google Play (`.aab`), signing with RSA keys of other tools, `app server`, `app link`, `app allow downloads`. Nothing of an app goes into backups.
+- `std/peer` with `app allow peers`: servers whose certificate a person has accepted, and the search for them in the same network.
+- `http_try(tries, method, url, headers, body)` asks again after an error that may pass, and waits as long as the server says.
+- `files_below(dir)` lists the files of a directory and all below it; `read_dir` gives kind, size and time of the entries.
+- `date_parse` reads names of months and offsets (`%b`, `%z`), as in the logs of web servers.
+- `db_transaction` takes functions that return nothing.
 
 Faster:
 
@@ -28,13 +34,18 @@ Faster:
 - `split` by one character, `trim` and `parse_int`.
 - Sending structs and enums between threads, for values with many types several times.
 - Programs with `parallel for` are smaller.
+- The HTTP client needs a third fewer instructions and half the objects for each request.
+- Freeing lists and structs, and comparing texts.
+- `split` whose pieces are only read makes no texts.
 
 Repaired:
 
 - After `attempt` has caught an error, function literals written in a call and what only they captured are freed; a failed `parallel for` leaves nothing of its own behind.
 - `heap_push` and `heap_pop` were refused inside `parallel for`.
-- `std/regex`: patterns that are too long or too deep are an error.
+- `std/regex`: patterns that are too long or too deep, or whose parts are repeated too often, are an error at once instead of taking seconds. A pattern has at most 100 groups.
 - On Windows, `sleep` and `RunOptions.timeout` ended early when they were longer than 49 days.
+- The HTTP client never sends a POST or PATCH a second time by itself, unless it has an `Idempotency-Key`. It uses a kept connection again only when nothing is left on it, and refuses a `Content-Length` that does not fit the body.
+- `replace_file` keeps who may read the file. On Windows, paths longer than 260 letters and names that end in a dot or a space work.
 
 ## 0.47.0
 

@@ -14,6 +14,11 @@ fn some(n int) []Item {
 
 fn numbers(xs []Item) []int { return map(xs, x => x.n) }
 
+// A chip has a few hundred kilobytes, and its simulator is slow.
+fn on_chip() bool {
+	return os_name() == "chip"
+}
+
 test "all lengths, all kinds of elements" {
 	before := live_objects()
 	for n in [0, 1, 2, 61, 62, 63, 64, 125, 300] {
@@ -178,7 +183,9 @@ fn padded(b Box, k int) int {
 test "a stack that ends in the filter" {
 	// In a browser a full stack ends the program.
 	if os_name() == "wasm" { return }
-	for n in [5, 70] {
+	many := 70
+	if on_chip() { many = 12 }
+	for n in [5, many] {
 		for k in 0..24 {
 			b := Box{items: some(n)}
 			assert (attempt(() => padded(b, k)) catch e { -1 }) == -1
@@ -221,8 +228,10 @@ test "a stack that ends anywhere in the filter" {
 	if os_name() == "wasm" { return }
 	span := 300
 	// It counts calls, and is slow.
-	if (env("LYCHEE_INTERP") or "") != "" { span = 24 }
-	for n in [6, 70] {
+	if on_chip() || (env("LYCHEE_INTERP") or "") != "" { span = 24 }
+	many := 70
+	if on_chip() { many = 12 }
+	for n in [6, many] {
 		lo := 0
 		hi := 4000000
 		while hi - lo > 1 {
@@ -243,7 +252,9 @@ test "a stack that ends anywhere in the filter" {
 
 test "on all processors" {
 	boxes := []
-	for i in 0..200 { append(boxes, Box{items: some(i % 70)}) }
+	most := 200
+	if on_chip() { most = 20 }
+	for i in 0..most { append(boxes, Box{items: some(i % 70)}) }
 	kept := parallel_map(boxes, b => {
 		mine := some(len(b.items))
 		mine = filter(mine, x => x.n % 2 == 0)

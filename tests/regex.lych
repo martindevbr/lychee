@@ -335,9 +335,10 @@ test "groups of a long match" {
 		m = fm(re("(a{20})(a*)(a{30})c"), text)
 		assert len(m.groups[0]) == 20 && len(m.groups[1]) == n - 50 && len(m.groups[2]) == 30
 	}
-	many := regex_compile(repeat("(a?)", 1000))?
-	m := fm(many, repeat("a", 600))
-	assert m.end == 600 && len(m.groups) == 1000 && m.groups[599] == "a" && m.groups[600] == ""
+	many := regex_compile(repeat("(a?)", 100))?
+	m := fm(many, repeat("a", 60))
+	assert m.end == 60 && len(m.groups) == 100 && m.groups[59] == "a" && m.groups[60] == ""
+	assert compile_error(repeat("()", 101)) == "regex: more than 100 groups (write (?:...) for one that is not needed) at position 0"
 }
 
 test "repeats of nothing" {
@@ -470,6 +471,13 @@ test "nesting and program size limits" {
 	assert fm(ways, "xb").start == 1 && fm(re("x(?:|a|ab|b|abc)(c|$)"), "xabc").groups == ["c"]
 	assert compile_error(repeat("|", 60000)) == "regex: pattern too large (more than 100000 instructions) at position 0"
 	assert compile_error(repeat("|", 90000)) == "regex: pattern too long (limit 65536 bytes) at position 65536"
+	// what takes time without an instruction, and a large class that is copied often
+	assert starts_with(compile_error("(?:(?:a${repeat("(?:)", 16000)}){1000}){90}"), "regex: pattern too large")
+	assert starts_with(compile_error("(?:(?:a${repeat("b{0}", 16000)}){1000}){90}"), "regex: pattern too large")
+	letters := []
+	for i in 0..10000 { push(letters, from_code_points([0x3400 + 2 * i])) }
+	start := time_ms()
+	assert regex_match(re("^(?:(?:[${str(letters)}]?){1000}){45}$"), "") && time_ms() - start < 3000
 	ok := repeat("(", 100) + "a" + repeat(")", 100)
 	assert regex_match(re(ok), "a")
 	assert starts_with(compile_error("((a{1000}){1000}){1000}"), "regex: pattern too large")
