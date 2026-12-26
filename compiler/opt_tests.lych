@@ -256,6 +256,26 @@ test "values that live at the same time never share a home" {
 	assert a.nslots > 0
 }
 
+test "floats that a loop only reads make room for what it computes" {
+	// Twenty numbers from before the loop, each read once in a turn, added up through v20 and v21.
+	before := []ir.Inst{}
+	for k in 0..20 { append(before, ot_mov(k, 4607182418800017408 + k)) }
+	append(before, ot_mov(20, 0))
+	append(before, ot_jmp(1))
+	turn := make([]ir.Inst, 0)
+	for k in 0..20 {
+		append(turn, ot_bin(ir.IB_FMUL, 21, ot_reg(20), ot_reg(k)))
+		append(turn, ot_bin(ir.IB_FADD, 20, ot_reg(21), ot_reg(k)))
+	}
+	append(turn, ot_br(ir.CC_EQ, ot_reg(20), 0, 1, 2))
+	f := ot_func([], 22, [before, turn, [ot_ret(ot_reg(20))]])
+	f.blocks[1].depth = 1
+	a := back.ra_allocate(f)
+	for v in 20..22 { assert a.loc[v] >= back.RA_XMM && a.loc[v] < back.RA_STACK }
+	assert len(filter(a.loc, l => l >= back.RA_STACK)) > 0
+	assert all(a.loc, l => l >= back.RA_XMM)
+}
+
 test "a home is free again in the gaps of a register" {
 	// v1 = v0 + 1; global = v1; v2 = v0 + 2; global = v2; v1 = v2; ret v1
 	use := (v int) => ir.Inst{op: ir.IR_STOREG, d: -1, a: ot_reg(v), x: 0}

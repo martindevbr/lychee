@@ -337,6 +337,56 @@ fn retire(s Scan, active []int, p int) {
 	while len(active) > w { remove(active, len(active) - 1) }
 }
 
+// How many positions the ranges of v cover.
+fn _length(r Ranges, v int) int {
+	n := 1
+	h := r.first[v]
+	while h >= 0 {
+		n += r.to[h] - r.from[h]
+		h = r.next[h]
+	}
+	return n
+}
+
+// No float register of the set can take v: the one whose values are read and written least for the
+// time that they fill it gives them up to the stack. A constant that a loop only reads makes room for
+// what the loop computes that way. -1 when v itself is the one with the least.
+fn _crowded(s Scan, v int, allowed int, active []int) int {
+	base := s.m.float_base
+	n := s.m.stack_base - base
+	weight := make([]int, n)
+	length := make([]int, n)
+	for a in active {
+		if !meet(s.ranges, a, v) { continue }
+		x := s.loc[a] - base
+		weight[x] += s.weight[a]
+		length[x] += _length(s.ranges, a)
+	}
+	best := -1
+	least := float(s.weight[v]) / float(_length(s.ranges, v))
+	for x in 0..n {
+		if (allowed >> x) & 1 == 0 { continue }
+		share := float(weight[x]) / float(max(length[x], 1))
+		if share < least {
+			best = x
+			least = share
+		}
+	}
+	if best < 0 { return -1 }
+	w := 0
+	for k in 0..len(active) {
+		a := active[k]
+		if s.loc[a] == base + best && meet(s.ranges, a, v) {
+			s.loc[a] = take_slot(s, a)
+		} else {
+			active[w] = a
+			w += 1
+		}
+	}
+	while len(active) > w { remove(active, len(active) - 1) }
+	return best
+}
+
 fn ra_allocate(f ir.Func) Alloc {
 	return allocate_for(f, x64())
 }
@@ -383,6 +433,16 @@ fn allocate_for(f ir.Func, m Machine) Alloc {
 				append(active_x, v)
 				continue
 			}
+			x := _crowded(s, v, can_x, active_x)
+			if x < 0 {
+				// A stack slot can be the operand of an instruction, where a machine register costs a
+				// move, and the ints of a loop need those.
+				s.loc[v] = take_slot(s, v)
+				continue
+			}
+			s.loc[v] = m.float_base + x
+			append(active_x, v)
+			continue
 		}
 		retire(s, active, starts[v])
 		free := m.allocatable & (avoid ^ -1)
