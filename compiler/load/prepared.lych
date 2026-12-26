@@ -1,0 +1,226 @@
+// The standard library as the compiler holds it beside its source: what a file defines, without reading it, and
+// the checked bodies of most functions (check/ready.lych). prepare.lych makes that data.
+//
+// It stands for the files as they are inside this compiler. A file from LYCHEE_STD, or one that a mode changes
+// (`changed`), is read from its source, and so is every file for a target or a mode without bodies here. Both ways give the same
+// program to the byte (compiler/prepared_tests.lych).
+
+import "std/fs"
+import "../check"
+import "../syntax"
+import "../tree"
+
+// The data begins with these: a mark, the fingerprint of the sources that made it, in two halves, and where the
+// tables begin. Behind them are the bodies.
+const PP_MARK = "LYP1"
+// Instead of that where nothing but the fingerprint follows.
+const PP_NONE = "LYP0"
+const PP_PRINT = 4
+const PP_TEXTS = 12
+const PP_TYPES = 16
+const PP_WRITTEN = 20
+const PP_FILES = 24
+const PP_BODIES = 28
+
+// The kinds of types as they are written, in the order of syntax.Type.
+const PW_NAME = 0
+const PW_LIST = 1
+const PW_OPT = 2
+const PW_MAP = 3
+const PW_FN = 4
+const PW_CHAN = 5
+const PW_VOID = 6
+const PW_GEN = 7
+
+struct Prepared {
+	r check.Ready
+	target int
+	written_at int
+	written []?syntax.Type
+	files_at int
+	files int
+}
+
+// The bit of a target in the data, or 0 for one that has no bodies there.
+fn pp_target(mode int) int {
+	if mode & (PROFILE + OBJECTS + RECORD + REPLAY + CLIB + LIB + RAW + ALL + CHIP) != 0 { return 0 }
+	// By name, so that a new system has none until prepare.lych makes some for it.
+	name := of(mode).name
+	if name == "windows" { return 1 }
+	if name == "linux" || name == "linux-arm64" { return 2 }
+	if name == "wasm" { return 8 }
+	return 0
+}
+
+// The data for a program, or none when this compiler has none.
+fn prepared(mode int) ?Prepared {
+	data := library_data()
+	if pp_target(mode) == 0 || len(data) < PP_BODIES || !starts_with(data, PP_MARK) { return none }
+	at := check.rd_u32(data, PP_WRITTEN)
+	files := check.rd_u32(data, PP_FILES)
+	return Prepared{r: check.ready(data, check.rd_u32(data, PP_TEXTS), check.rd_u32(data, PP_TYPES)), target: pp_target(mode), written_at: at + 4, written: make([]?syntax.Type, check.rd_u32(data, at)), files_at: files + 4, files: check.rd_u32(data, files)}
+}
+
+// The source of a standard file, by its name without the extension.
+fn _std_text(l Loader, name str) !str {
+	if l.std_dir != "" { return read_file("${l.std_dir}/${name}.lych")? }
+	return std_source(name)
+}
+
+// Adds a file of the library: from the data when that stands for the text that the mode needs, and else from its
+// source. Fails when LYCHEE_STD has no such file.
+fn ld_std(l Loader, name str, file str) !bool {
+	if file == "http_dev" && l.mode & DEV != 0 { file = "http_dev_on" }
+	if p := l.prepared {
+		if !pp_changes(l.mode, file) {
+			if r := pp_file(p, file, name) {
+				l.heads = p.r.at
+				l.short[len(l.prog.files)] = file
+				return add_parsed(l, name, r.src, r, true, "")
+			}
+		}
+	}
+	src := changed(l.mode, file, _std_text(l, file)?)
+	if src == "" { _bad_layer(l, "std/${file} has changed where lychee profile or --record adds to it") }
+	return ld_add(l, name, src, true, "")
+}
+
+// From here on the program does without the data: a file of its own imports a part of a module, perhaps without
+// the rest, and the bodies were checked with all of the library. The source says what is missing. The files that are loaded
+// already get their whole text, and their functions the places of their bodies in it.
+fn pp_none(l Loader) {
+	if l.prepared == none { return }
+	l.prepared = none
+	prog := l.prog
+	prog.ready = none
+	bodies := {}
+	for at, name in l.short {
+		src := std_source(name)
+		prog.texts[at] = src
+		prog.parses[at].src = src
+		for u in parse(l, prog.files[at], src, true).unread { bodies["${at}:${u.line}"] = u }
+	}
+	for f in prog.funcs {
+		f.ready = 0
+		if has(l.short, f.file) && f.unread != none { f.unread = bodies["${f.file}:${tree.pos_line(f.pos)}"] }
+	}
+}
+
+// Whether `changed` may give another text for a file.
+fn pp_changes(mode int, name str) bool {
+	return pp_target(mode) == 0 || (mode & TEST != 0 && name == "prelude")
+}
+
+// Parses the file `name` of the library without its functions, from the parts of its text that are still needed, and leaves the reader at those, or gives none for
+// a file that the data has not.
+fn pp_file(p Prepared, name str, shown str) ?syntax.Parsed {
+	r := p.r
+	lo := 0
+	hi := p.files
+	while lo < hi {
+		mid := (lo + hi) / 2
+		r.at = check.rd_u32(r.data, p.files_at + 4 * mid)
+		n := check.rd_text(r)
+		if n == name {
+			// No target has bodies of this file, or this one has them.
+			targets := check.rd_num(r)
+			if targets != 0 && targets & p.target == 0 { return none }
+			pieces := []
+			at := 0
+			line := 1
+			for _ in 0..check.rd_num(r) {
+				start := at + check.rd_num(r)
+				at = start + check.rd_num(r)
+				line = check.rd_num(r)
+				append(pieces, syntax.Piece{start: start, end: at, line: line})
+			}
+			size := check.rd_num(r)
+			src := unsqueezed(r.data[r.at..r.at + size])
+			r.at += size
+			return syntax.parse_pieces(src, shown, pieces)
+		}
+		if n < name { lo = mid + 1 } else { hi = mid }
+	}
+	return none
+}
+
+// Adds the functions of a file, where pp_file left the reader.
+fn pp_functions(p Prepared, l Loader, file int, at int) {
+	r := p.r
+	r.at = at
+	prog := l.prog
+	line := 1
+	end := check.rd_num(r)
+	for _ in 0..check.rd_num(r) {
+		name := check.rd_text(r)
+		flags := check.rd_num(r)
+		tparams := check.rd_texts(r)
+		params := check.rd_texts(r)
+		ptys := []
+		for _ in params { append(ptys, _written(p, check.rd_num(r))) }
+		ret := _written(p, check.rd_num(r))
+		line += check.rd_num(r)
+		pos := tree.pos(line, 1)
+		l.core[name] = true
+		if flags & 2 != 0 {
+			dll := check.rd_text(r)
+			append(prog.funcs, check.PFunc{name: name, tparams: tparams, params: params, ptys: ptys, ret: ret, fallible: flags & 1 != 0, body: syntax.Block{stmts: [], inline: true, open: "", tail: []}, file: file, pos: pos, is_test: false, test_name: "", is_ext: true, dll: library(dll, l.target), sym: check.rd_text(r)})
+			continue
+		}
+		col := check.rd_num(r)
+		start := end
+		end += check.rd_num(r)
+		ready := 0
+		for _ in 0..check.rd_num(r) {
+			targets := check.rd_num(r)
+			body := check.rd_num(r)
+			if targets & p.target != 0 { ready = body }
+		}
+		append(prog.funcs, check.PFunc{name: name, tparams: tparams, params: params, ptys: ptys, ret: ret, fallible: flags & 1 != 0, body: syntax.Block{stmts: [], inline: true, open: "", tail: []}, unread: syntax.Unread{line: line, col: col, start: start, end: end}, ready: ready, file: file, pos: pos, is_test: false, test_name: "", is_ext: false, dll: "", sym: name})
+	}
+}
+
+// Type k as it is written in the library.
+fn _written(p Prepared, k int) syntax.Type {
+	if t := p.written[k] { return t }
+	r := p.r
+	back := r.at
+	r.at = check.rd_u32(r.data, p.written_at + 4 * k)
+	kind := check.rd_num(r)
+	t := syntax.TyVoid
+	if kind == PW_NAME {
+		t = syntax.TyName(check.rd_text(r))
+	} else if kind == PW_LIST {
+		t = syntax.TyList(_written(p, check.rd_num(r)))
+	} else if kind == PW_OPT {
+		t = syntax.TyOpt(_written(p, check.rd_num(r)))
+	} else if kind == PW_CHAN {
+		t = syntax.TyChan(_written(p, check.rd_num(r)))
+	} else if kind == PW_MAP {
+		key := _written(p, check.rd_num(r))
+		t = syntax.TyMap(key, _written(p, check.rd_num(r)))
+	} else if kind == PW_GEN {
+		name := check.rd_text(r)
+		t = syntax.TyGen(name, _all_written(p))
+	} else if kind == PW_FN {
+		fallible := check.rd_num(r) == 1
+		ret := _written(p, check.rd_num(r))
+		t = syntax.TyFn(_all_written(p), ret, fallible)
+	}
+	r.at = back
+	p.written[k] = t
+	return t
+}
+
+fn _all_written(p Prepared) []syntax.Type {
+	out := []
+	for _ in 0..check.rd_num(p.r) { append(out, _written(p, check.rd_num(p.r))) }
+	return out
+}
+
+// Puts the functions from number `first` on in the order of their file.
+fn in_order(funcs []check.PFunc, first int) {
+	mine := funcs[first..]
+	sort_by(mine, f => f.pos)
+	for k, f in mine { funcs[first + k] = f }
+}

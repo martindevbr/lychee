@@ -191,3 +191,23 @@ test "a loop that looks for something at the start of another" {
 		assert _twice(xs, false) == (n + 1) / 2 * 1000 + (n + 1) / 2 * 2
 	}
 }
+
+fn skip(xs []int, q bool) int {
+	i := 0
+	turns := 0
+	while i < len(xs) {
+		while i < len(xs) && q { i += 1 }
+		turns += 1
+		i += 1
+	}
+	return turns * 100 + i
+}
+
+// The search is the first thing that the loop around it does.
+test "a search at the start of a loop" {
+	xs := [4, 5, 6, 7, 8, 9, 10]
+	assert skip(xs, true) == 108
+	assert skip(xs, false) == 707
+	assert skip([], true) == 0
+	assert skip([1], true) == 102
+}

@@ -9,6 +9,7 @@ Where it stands: [the scoreboard](../MEASUREMENTS.md#scoreboard), measured with 
 Since 0.30 a loop has a copy for each state of a flag that it carries, and a matrix product written with `i * n + j` steps its addresses.
 
 **What is missing:** `find` of a word that is a few letters away (1.9 times): what a call costs before the search begins. A flag set to an unknown value, as in `last = is_space(c)`, gets no copies. The table is in [BACKEND.md](../BACKEND.md).
+- **A `parallel for` that sums a short list on a chip** is slower than the plain loop (2.0 times on the simulated S3 for 4,000 ints): handing out its blocks costs more than their work. One plain loop instead would stop on overflow in other cases than the blocks do, and the result must not depend on the machine. Left: several blocks in one call of the body, which keeps their sums apart.
 
 ## 2.3 Function literals without overhead (P3, M)
 

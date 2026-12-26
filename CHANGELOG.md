@@ -6,6 +6,7 @@ Each release on GitHub takes its notes from the section of its version here. Bef
 
 New:
 
+- **Programs for macOS on Apple silicon:** `lychee build --target macos-arm64 main.lych`, from any system, without Xcode: the compiler writes the file and its signature. `lychee` itself runs there too. C libraries (`extern "libx.dylib"`), callbacks and `build --lib` work there. New and little tried; docs/MACOS.md has what differs from Linux.
 - `std/app`: server, page and Android app in one project, with typed calls, accounts, live data and changes that wait for a connection (`app_later`). examples/shopping is a household list in 2,100 tokens, examples/expenses has the money of a group in 1,570.
 - `http_body[T](req)?` reads JSON or a form into a struct, `http_query[T](req)?` the query; what does not fit answers 400 with the name of the field. `fail http_error(404, "...")` answers that status from any function below the handler.
 - On Linux, https, `wss://` and std/net also reach servers that speak only TLS 1.2 (ECDHE with AES-GCM or ChaCha20-Poly1305), and P-384 key exchange works. An incomplete certificate chain names the missing certificate and its address.
@@ -24,6 +25,8 @@ Faster:
 
 Repaired:
 
+- `parallel for` over a list went over too few elements where a variable of the program was called `len`.
+- A function that got a list of constants, changed it and also read the length of one of its texts kept the changes for its next call; in `parallel for` two threads could change the same list. Since 0.30.0.
 - Linux: a program begun with `start()` in a thread is no longer killed when that thread ends.
 - `xs[...] += v` and `m[...] += v` run a call inside a struct, a built text or a list in the place once, not twice.
 - A `parallel for` that ends with an error no longer leaves that error's text in memory.

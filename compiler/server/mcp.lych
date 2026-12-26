@@ -182,7 +182,7 @@ fn execute(exe str, words []str, stdin str, seconds float, test_run bool) Answer
 		limit := str(seconds)
 		if ends_with(limit, ".0") { limit = limit[..len(limit) - 2] }
 		end = "stopped after ${limit} seconds; `timeout` allows more"
-	} else if r.code < 0 && os_name() == "linux" {
+	} else if r.code < 0 && os_name() != "windows" {
 		end = "exit code unknown (stopped by a signal)"
 	} else if r.code != 0 {
 		end = "exit code ${r.code}"

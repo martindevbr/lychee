@@ -126,7 +126,11 @@ fn __chip_par_do(n int, f int, words int, code int, worker int, each int, alone 
 	__sfree(twin - 8)
 	__sfree(l)
 	if failed != 0 {
-		if __ld(failed + 8) != 0 { __par_stop(failed) }
+		if __ld(failed + 8) != 0 {
+			// Nothing comes back from there to let go of it.
+			__dec(__addr(gone))
+			__par_stop(failed)
+		}
 		fail __par_noted_text(failed)
 	}
 }
@@ -161,7 +165,7 @@ fn __par_lend() {
 	if __par_out == 0 { return }
 	__par_lent = 1
 	// All objects of this thread go together.
-	__par_held = 0
+	if __lit_at != 0 { __st(__lit_at, 0) }
 	__grec = __par_out
 	__unwind(__grec)
 }

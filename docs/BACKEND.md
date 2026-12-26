@@ -386,6 +386,8 @@ A library is the same code as a program with other ways in (`load.LIB`). `compil
 
 **Globals on Linux** are at the GS base. The FS base is the C library's, and the model with fixed places behind it, which programs with C libraries use, needs room that glibc keeps scarce for libraries that come late; the general model costs a call for each access. Nobody uses the GS base in user space on x86-64 Linux, apart from Wine and other libraries of ours, and each way in saves and restores it: with `rdgsbase` and `wrgsbase` where the kernel allows it (5.9, `AT_HWCAP2`), else with `arch_prctl`. That a new thread inherits the value does no harm here, since every way in sets it.
 
+**Globals on ARM64** are behind x28, which a function of C keeps: each way in sets it and puts back what was there.
+
 **State of a thread** is made at its first call and kept under a key (`pthread_key_create`, `FlsAlloc`), whose destructor gives back heap, chunks and children at the end of the thread. `DllMain` does nothing: under the lock of the loader little is allowed. Since destructors point into the library, it cannot be unloaded (`DF_1_NODELETE`, `GetModuleHandleExW` with the flag to pin).
 
 **Faults.** On Windows a vectored handler, on Linux one for `SIGSEGV` and `SIGBUS` with a stack of its own where the thread has none. Both look at the address of the code first: only a fault in the library's own code becomes an error, and only while the thread has the library's globals; all others go to who was there before. A stack that runs full inside a C function is therefore the host's matter. So that it seldom does, the piece of code for a call of C touches the stack some way down first, page after page, so that none that guards its end is passed over (four pages on Linux, one on Windows).
@@ -548,7 +550,7 @@ To read the machine code, write the bytes to a file and give it to a disassemble
 
 `LYCHEE_OVF=0` builds without overflow checks, to measure what they cost. `LYCHEE_OVF=log` builds a program that prints `overflow at file:line` at each overflow and goes on with the wrapped result: the way the places in the standard library that relied on wrapping were found.
 
-`compiler/opt_tests.lych`, `opt_vec_tests.lych`, `opt_loops_tests.lych` and `ir_tests.lych` test the passes and the allocator: the reciprocal multipliers are compared with real division on several thousand values, and each pass has a small function it must rewrite in a given way.
+`compiler/opt_tests.lych`, `opt_ranges_tests.lych`, `opt_vec_tests.lych`, `opt_loops_tests.lych` and `ir_tests.lych` test the passes and the allocator: the reciprocal multipliers are compared with real division on several thousand values, and each pass has a small function it must rewrite in a given way.
 
 Memory errors show up as crashes or as a `leaked: N objects` line in `lychee test`. `tests/memory.lych`, `tests/lists.lych` and `tests/functions.lych` check that memory is freed.
 

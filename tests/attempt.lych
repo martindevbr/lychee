@@ -13,7 +13,7 @@ test "values, errors and runtime errors" {
 	e := error_of(attempt(() => pick([5, 6], 2))) or ""
 	assert starts_with(e, "trap: index out of bounds at ")
 	// Traces on a chip leave out calls that were expanded in place, and WebAssembly has none.
-	if os_name() == "windows" || os_name() == "linux" { assert contains(e, "\n  at pick (") }
+	if has({"windows": true, "linux": true, "macos": true}, os_name()) { assert contains(e, "\n  at pick (") }
 	assert !ends_with(e, "\n")
 	assert (attempt(() => pick([5], 3)) or -1) == -1
 	assert attempt(() => none_of(false))? == none

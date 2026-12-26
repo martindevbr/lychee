@@ -133,6 +133,7 @@ fn lambda(c Ck, names []str, types []?syntax.Type, full bool, ret_t syntax.Type,
 // A call: function literals and the variants of generic enums take their type from the
 // parameter, so they are checked after the other arguments.
 fn call_u(c Ck, name str, us []U, pos int, fok bool, expect int) tree.TE {
+	if name == "#len" { return te_at(tree.TeLen(ck_expr(c, us[0])), tree.TY_INT, pos) }
 	if starts_with(name, "#par_") { return turn_call(c, "__${name[1..]}", us, pos) }
 	if e := ui_html(c, name, us, pos) { return e }
 	if e := ui_when(c, name, us, pos, expect) { return e }
@@ -405,6 +406,7 @@ fn instance(c Ck, gname str, tenv map[str]int, ptys []int, ret int, known []str,
 		}
 	}
 	if any_known { name = "${name}(${join(ks, ", ")})" }
+	if n := c.notes { append(n.instances, Wanted{name: gname, targs: map(g.tparams, t => tenv[t]), ptys: ptys, ret: ret, known: known}) }
 	if has(c.sigs, name) { return name }
 	if c.depth >= 50 {
 		error(c, pos, "E018", "too many nested instances of '${plain(gname)}'", "a generic function must not call itself with larger and larger types")

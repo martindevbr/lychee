@@ -17,17 +17,18 @@ One line per file, from the first comment of each. [ARCHITECTURE.md](ARCHITECTUR
 | android/table | 300 | The two binary forms that Android keeps its descriptions in: a table of texts, AndroidManifest.xml, and resources.arsc, which gives other values at night or ... |
 | android/upload | 210 | The key for Google Play and the signature that it makes on a bundle: that of a JAR file |
 | android_tests | 230 | Tests of the apps for Android that the compiler writes, by reading them again without Android. lychee test compiler/android_tests.lych ... |
-| arm64/arm64 | 330 | Intermediate form to ARM64 machine code, for Linux |
+| arm64/arm64 | 370 | Intermediate form to ARM64 machine code, for Linux and macOS |
 | arm64/asm | 420 | Encoding of ARM64 (AArch64) instructions, 4 bytes each, and the registers of that processor for the allocator |
 | arm64/chacha | 180 | ARM64 machine code for ChaCha20 with vectors, and for Poly1305 with numbers of 64 bits |
-| arm64/clib | 310 | C libraries on ARM64: calls of C functions, the ways in for callbacks, and the start of a program that has the C library |
+| arm64/clib | 400 | C libraries on ARM64: calls of C functions, the ways in for callbacks, and the start of a program that has the C library |
 | arm64/crypto | 440 | ARM64 machine code for std/crypto and std/hash with the instructions for AES, for products of polynomials and for SHA-256 |
 | arm64/emit | 320 | The state of the ARM64 emitter of a function, and where its values are: registers, stack slots, memory |
 | arm64/func | 290 | An ARM64 function as a whole: its frame, the code out of line, calls |
 | arm64/inst | 470 | Instructions of the intermediate form as ARM64 instructions |
 | arm64/lib | 180 | The ways into a library made of Lychee (`lychee build --lib`) on ARM64, as compiler/x64/lib.lych has them |
+| arm64/macho | 420 | Writes a macOS executable or library for ARM64 (Mach-O) directly, without a linker, and signs it |
 | arm64/numbers | 320 | ARM64 machine code for the long numbers of std/crypto: products and sums modulo a prime or an RSA modulus |
-| arm64/stubs | 240 | ARM64 machine code of the primitives that Lychee cannot express, on Linux |
+| arm64/stubs | 250 | ARM64 machine code of the primitives that Lychee cannot express, on Linux |
 | arm64/sys | 90 | Linux system calls for ARM64: std/os_linux*.lych name them by their numbers on x86-64, and here those become the ones of ARM64 |
 | arm64/vec | 290 | Programs for vectors (ir/vectors.lych) as ARM64 machine code, two lanes at a time |
 | arm64/vec_bytes | 370 | Programs for vectors over bytes (opt/bytes.lych) as ARM64 machine code: 32 lanes in two registers for as long as there are so many, then 16 |
@@ -53,22 +54,22 @@ One line per file, from the first comment of each. [ARCHITECTURE.md](ARCHITECTUR
 | ask/verify | 180 | Which programs have to be checked after a change, what the checker says about them, and which tests reach the change |
 | ask/write | 110 | Writes the files of an edit so that all of them are changed or none, also when the power fails between two: what is to be written stands in one file first, ... |
 | ask_tests | 150 | Tests of `context` and `edit`, on programs in memory: tests/tools/edit_check.lych tries the command with files and random requests. lychee test ... |
-| back/back | 310 | From the lowered program to the homes of its registers: what comes before machine code |
+| back/back | 320 | From the lowered program to the homes of its registers: what comes before machine code |
 | back/parts | 450 | Which parts of the runtime a program can do without: facts about the whole program, from its calls and its globals |
 | back/regalloc | 500 | Register allocation by linear scan over live ranges |
 | back/regalloc_live | 210 | Which virtual registers are live where: per block as sets of bits, and per register as the ranges of positions between its writes and the reads that need them |
 | back/texts | 200 | Constant texts that end the output of a program are written at once, by one call of the system, so that the buffer and the heap under it are not used |
 | back/twins | 250 | The second copy of the code that the helpers of a `parallel for` run (std/prelude_parallel.lych) |
 | beside_tests | 220 | Tests of the decision which sites may answer several requests at the same time (check/beside.lych): lychee test compiler/beside_tests.lych |
-| check/apart | 600 | Whether the turns of a `parallel for` may run at the same time: nothing that one turn changes may be seen by another. parallel_body.lych has looked at the ... |
+| check/apart | 590 | Whether the turns of a `parallel for` may run at the same time: nothing that one turn changes may be seen by another. parallel_body.lych has looked at the ... |
 | check/apart_facts | 90 | Whether the lists of apart_says.lych tell the truth about the library: what they say of a function is worked out here from its body, down to the raw memory |
-| check/apart_flow | 90 | Where the values of a function come from, for apart.lych |
+| check/apart_flow | 150 | Where the values of a function come from, for apart.lych |
 | check/apart_says | 90 | What apart.lych knows of the library by name, and how it says why a loop cannot run on several threads |
 | check/assign | 230 | Checks assignments and the forms that change a value in place |
 | check/beside | 250 | Which sites may answer several requests at the same time: `web_serve` of std/web |
 | check/call | 520 | Checks calls: the builtins, methods of other languages, and plain functions |
 | check/callbacks | 60 | Functions of a program that the system calls: what may be given to an `extern` function |
-| check/check | 450 | Name resolution and type checking |
+| check/check | 490 | Name resolution and type checking |
 | check/consts | 160 | Checks the constants of a program: literals, and lists of literals and of other constants |
 | check/defer | 80 | `defer` and `errdefer` |
 | check/dyn | 310 | Dyn of std/json, a JSON value without a declared type: its fields, and what it becomes where another type is needed |
@@ -90,9 +91,11 @@ One line per file, from the first comment of each. [ARCHITECTURE.md](ARCHITECTUR
 | check/order | 170 | Finds the key in the function that `sort` gets |
 | check/ors | 220 | Checks `value or default`, `value or return` and `error_of(call)` |
 | check/page | 160 | Pages of std/template |
-| check/parallel | 380 | `parallel for`: from the loop as written to a function for a block of its turns and a call of __par_run (std/prelude_parallel.lych) |
+| check/parallel | 420 | `parallel for`: from the loop as written to a function for a block of its turns and a call of __par_run (std/prelude_parallel.lych) |
 | check/parallel_body | 490 | The body of a `parallel for` as written: which numbers from outside its turns add to, which elements of lists they own, and errors for what turns that run ... |
 | check/pieces | 100 | The pieces of split and lines without the list of them, where a program only walks, counts or picks them |
+| check/ready | 470 | Bodies of library functions that were checked when the compiler was built: reads them from the data that ready_write.lych makes. load/prepared.lych says ... |
+| check/ready_write | 540 | Writes the checked bodies of library functions for ready.lych: when the compiler is built, for every function whose check leaves nothing behind but types ... |
 | check/record | 260 | What a check records for the language server: every local declaration, every checked expression with its type and what its name refers to, and the types of ... |
 | check/schema | 90 | The JSON Schema of a type, for the descriptions of tools and answers in std/ai |
 | check/scope | 300 | Locals: scopes and slots, what function literals capture, and which values end up inside others |
@@ -123,13 +126,13 @@ One line per file, from the first comment of each. [ARCHITECTURE.md](ARCHITECTUR
 | commands/android | 170 | `build --target android`: the page of a program as an app for a phone, signed with the key of its maker |
 | commands/ask | 60 | The commands `context` and `edit`: what a change needs to know, and the change, by name |
 | commands/chip | 160 | What `build`, `run` and `test` do with a program for a chip: an image or an ELF file, and the simulator |
-| commands/commands | 580 | The commands: what each word after `lychee` does, their options, and the way of a program through the stages |
+| commands/commands | 590 | The commands: what each word after `lychee` does, their options, and the way of a program through the stages |
 | commands/cover_report | 90 | The report of `lychee test --coverage`: from what test programs noted, the lines that did not run |
 | commands/dev | 530 | `lychee dev main.lych`: runs a program and starts it anew when its files change |
-| commands/externs | 40 | Which functions of C libraries a program may call on the system it is built for |
+| commands/externs | 60 | Which functions of C libraries a program may call on the system it is built for |
 | commands/flash | 260 | `lychee flash`: builds a program for a chip and writes it into the one on a serial port; `build` and `run` for chips |
 | commands/fmt | 200 | `fmt`: files in the canonical layout, in place, and `fmt --check` for CI |
-| commands/library | 170 | `lychee build --lib`: a .dll or .so, with a header for C and a module for Python beside it |
+| commands/library | 170 | `lychee build --lib`: a .dll, .so or .dylib, with a header for C and a module for Python beside it |
 | commands/library_python | 210 | The module for Python that `lychee build --lib` writes beside a library: ctypes, and nothing to install |
 | commands/monitor | 110 | `lychee monitor`: shows what the program on a chip prints, sends it the lines that are typed, and says how it ended |
 | commands/new | 100 | `new <template> <dir>`: writes a working project from a template inside the compiler |
@@ -140,7 +143,7 @@ One line per file, from the first comment of each. [ARCHITECTURE.md](ARCHITECTUR
 | commands/replay | 560 | `lychee replay`: runs a program again from its recording (interp/repeat.lych), and answers questions about that run |
 | commands/replay_spots | 290 | The statements of a program's own files as places for questions (replay.lych), and the code that is put there: before a statement, or in the body of a loop, ... |
 | commands/replay_why | 130 | `lychee replay RECORDING --why`: the error that a recorded run ended with, or that a server reported or a test failed with, the values of the variables on ... |
-| commands/run | 140 | Part of the commands: the files of programs that were just compiled: written for `build`, and run from a temporary one |
+| commands/run | 150 | Part of the commands: the files of programs that were just compiled: written for `build`, and run from a temporary one |
 | commands/size_map | 110 | What the bytes of an executable are: the functions with their size and who calls them first, and the tables |
 | commands/test | 110 | Part of the commands: `test` and `check`, for one file or directory or for several |
 | commands/test_options | 250 | The options of `lychee test`: which tests run, how often, what they cost and which lines they leave out |
@@ -184,27 +187,30 @@ One line per file, from the first comment of each. [ARCHITECTURE.md](ARCHITECTUR
 | layers_tests | 50 | Tests that the packages of the compiler are layers: each uses only those before it in the list. lychee test compiler/layers_tests.lych The language allows ... |
 | load/dir | 200 | Directories as packages (docs/PACKAGES.md): which files belong to one, how it is loaded, and when a file given alone is read again with the files beside it |
 | load/library | 320 | The functions that a library made by `lychee build --lib` gives to programs in other languages |
-| load/load | 580 | The loader: it reads the main file, the prelude, the operating system layer and every import, and combines them into one program with the generated entry ... |
+| load/load | 600 | The loader: it reads the main file, the prelude, the operating system layer and every import, and combines them into one program with the generated entry ... |
 | load/names | 330 | The names each file sees: private names, clashes, `import as` |
 | load/parse | 60 | Part of load: the parse of each file, which one command or the language server keeps for the next program |
 | load/pkg | 570 | Packages: libraries kept in git repositories |
 | load/pkg_hash | 30 | The SHA-256 of the files of a package, which lychee.lock pins |
-| load/std_files | 360 | The standard library inside the compiler: each file of std/ as it is when the compiler is built |
-| load/std_names | 20 | The names of the standard files: those that every program starts with, and the modules |
-| load/target | 340 | What the compiler knows about each system it builds for, besides the code generator itself. docs/BACKEND.md, "Adding a target", says what a new one must supply |
+| load/prepare | 380 | Makes the data that prepared.lych reads, when the compiler compiles itself: library.dat beside this file is empty, and `prepare` puts the data in its place |
+| load/prepared | 230 | The standard library as the compiler holds it beside its source: what a file defines, without reading it, and the checked bodies of most functions ... |
+| load/squeeze | 140 | Makes the source of the standard library shorter inside the compiler, about half, and long again when something reads it, which prepared.lych makes rare |
+| load/std_files | 370 | The standard library inside the compiler: each file of std/ as it is when the compiler is built |
+| load/std_names | 30 | The names of the standard files: those that every program starts with, and the modules |
+| load/target | 390 | What the compiler knows about each system it builds for, besides the code generator itself. docs/BACKEND.md, "Adding a target", says what a new one must supply |
 | lower/borrow | 450 | Which references need no count of their own |
-| lower/call | 410 | Lowers calls and intrinsics |
+| lower/call | 430 | Lowers calls and intrinsics |
 | lower/cycles | 570 | Which types of a program can form cycles of references, so that only these pay for finding them |
 | lower/defer | 220 | `defer` and `errdefer`: what runs when a block is left |
-| lower/emit | 290 | Writes blocks and instructions, and the reference counting of values |
-| lower/expr | 490 | Lowers expressions |
+| lower/emit | 310 | Writes blocks and instructions, and the reference counting of values |
+| lower/expr | 500 | Lowers expressions |
 | lower/facts | 430 | Facts about the program that the lowering needs: reachable functions, what each may change, slots that own their value |
 | lower/fields | 230 | Fields that no program text ever gives another value than the empty one: a read of them is that value |
-| lower/keep | 170 | References that a function may borrow, because something else keeps them alive |
-| lower/lower | 190 | Typed tree to intermediate form |
+| lower/keep | 200 | References that a function may borrow, because something else keeps them alive |
+| lower/lower | 220 | Typed tree to intermediate form |
 | lower/missing | 90 | What a program reaches that its target does not have: threads, files, a network |
 | lower/onto | 500 | `out += x` for texts: the longer text goes into the memory of the old one when nobody else holds that |
-| lower/state | 350 | What the lowering works on: constants, the state of a function, static objects |
+| lower/state | 360 | What the lowering works on: constants, the state of a function, static objects |
 | lower/stmt | 520 | Lowers statements |
 | lower/systems | 190 | Code for another system |
 | lower/table | 80 | What every generator and the interpreter put into a program besides its code: the table of its types, and the header of an object that is never freed |
@@ -212,6 +218,7 @@ One line per file, from the first comment of each. [ARCHITECTURE.md](ARCHITECTUR
 | lower/walk | 110 | `for k, v in m` over the map itself |
 | lsp_tests | 170 | Tests of the language server written in Lychee: positions, parsing that goes on after errors, what the checker records, and the answers about a small document |
 | lyc | 20 | The Lychee compiler written in Lychee |
+| macho_tests | 140 | Tests of the files for macOS (compiler/arm64/macho.lych), on every system |
 | native/bytes | 120 | Machine code while it is written, for x86-64 and ARM64: its bytes, labels, and the places to fill in |
 | native/c_table | 40 | What the back ends share for programs that call C libraries: the table that the start reads, and the list of the ways in |
 | native/elf | 140 | Writes a static Linux x86-64 executable (ELF64) directly, without a linker |
@@ -237,7 +244,7 @@ One line per file, from the first comment of each. [ARCHITECTURE.md](ARCHITECTUR
 | opt/objects | 500 | Pass: objects that never leave their function live in registers, one for each field |
 | opt/opt | 480 | Passes over the intermediate form |
 | opt/proven | 70 | The check of loops that got another form: proof.compare runs both, and a loop that differs is made again without that form |
-| opt/ranges | 340 | Pass: overflow and bounds checks that the values prove unnecessary |
+| opt/ranges | 390 | Pass: overflow and bounds checks that the values prove unnecessary |
 | opt/rc | 90 | Pass: reference counts that cancel out |
 | opt/renew | 160 | Pass: a new object that takes the place of an old one uses its memory, when nothing else holds that |
 | opt/reuse | 360 | Pass: values already at hand |
@@ -250,17 +257,19 @@ One line per file, from the first comment of each. [ARCHITECTURE.md](ARCHITECTUR
 | opt/thread | 160 | Pass: ways into a test that settle it go straight on to where it leads |
 | opt/turns | 300 | Pass: a loop with a few turns, always as many, becomes its turns, one after the other |
 | opt/unroll | 160 | Pass: four turns of a short loop at a time |
-| opt/values | 480 | Which values a register may hold at a place: what its writes allow, narrowed by the tests on the way |
+| opt/values | 510 | Which values a register may hold at a place: what its writes allow, narrowed by the tests on the way |
 | opt/vec | 590 | Pass: loops over lists, two or four turns at a time |
 | opt_bytes_tests | 110 | Tests of the pass for loops over bytes (opt/bytes.lych), on instructions written by hand like those of opt_tests.lych: which loops it takes, and what stands ... |
 | opt_loops_tests | 160 | Tests of the passes that change the shape of loops: opt/states.lych, opt/strides.lych and opt/unroll.lych |
 | opt_make | 60 | Instructions and functions of the intermediate form in short, for the tests opt_*_tests.lych |
-| opt_tests | 590 | Tests of the passes over the intermediate form and of the register allocator, one at a time on instructions written by hand |
+| opt_ranges_tests | 200 | Tests of the pass that takes checks away because of what is known of the numbers (opt/ranges.lych, opt/values.lych), on instructions written by hand: which ... |
+| opt_tests | 460 | Tests of the passes over the intermediate form and of the register allocator, one at a time on instructions written by hand |
 | opt_vec_tests | 260 | Tests of the passes about vectors, floats and calls that change nothing, on instructions written by hand like those of opt_tests.lych |
-| parallel_tests | 170 | Tests of what a turn of `parallel for` may do (check/parallel_body.lych, check/apart.lych): lychee test compiler/parallel_tests.lych |
+| parallel_tests | 180 | Tests of what a turn of `parallel for` may do (check/parallel_body.lych, check/apart.lych): lychee test compiler/parallel_tests.lych |
 | paths/paths | 170 | Paths, directories and the encoding of text, for the parts of the compiler that read and write files |
 | pkg_tests | 160 | Tests of packages and of the versions that `upgrade` compares |
 | playground | 80 | The compiler of the playground on the website: checks main.lych and writes it as main.wasm |
+| prepared_tests | 150 | Tests of the library as data (load/prepared.lych): what the compiler makes with it is what it makes from the source, for each target, and the data is there ... |
 | proof/aims | 230 | What a loop compares and changes, and the inputs that are aimed at that (inputs.lych): every number that turns begin with against every element that ... |
 | proof/cover | 180 | What a comparison has shown: which way each condition of the loop went in turns that the vectors made, and which of them needs more inputs, made for it by ... |
 | proof/facts | 250 | What is known about the registers of a function before a loop, read from its instructions: where each one is written, which blocks every way to the loop ... |
@@ -307,15 +316,15 @@ One line per file, from the first comment of each. [ARCHITECTURE.md](ARCHITECTUR
 | shape_tests | 390 | Tests of compiler/shape: the types of std/wire as a text, whether two versions fit, and values turned from one into the other.   lychee test ... |
 | slips_tests | 140 | Slips from other languages: the fix of each message, done as it says, gives a program that does what was meant |
 | spec_tests | 140 | What `lychee spec` leaves out, and why that is safe |
-| stage1 | 40 | The first stage of a build from a released compiler (tools/build.lych): only `build`, for Windows and Linux |
+| stage1 | 50 | The first stage of a build from a released compiler (tools/build.lych): only `build`, for Windows and Linux |
 | start_tests | 100 | `lychee start`: which example it picks for a task, how long its answer is, and that every example compiles |
 | syntax/ast | 320 | Syntax tree of a Lychee file, as built by parser.lych and printed by printer.lych |
 | syntax/fixes | 310 | The fix of a diagnostic as changes to the text, where it is mechanical, and diagnostics as JSON |
 | syntax/lexer | 500 | Source text to tokens |
 | syntax/lexer_texts | 110 | Lexer of texts and characters: escapes, and the code inside `${ }` |
-| syntax/parser | 530 | Tokens to syntax tree, or error messages with fix hints |
+| syntax/parser | 560 | Tokens to syntax tree, or error messages with fix hints |
 | syntax/parser_expr | 470 | Parser of expressions and calls |
-| syntax/parser_literal | 230 | Parser of the literals of structs and functions, and of the tokens that tell them apart |
+| syntax/parser_literal | 260 | Parser of the literals of structs and functions, and of the tokens that tell them apart |
 | syntax/parser_stmt | 390 | Parser of statements and blocks |
 | syntax/parser_tokens | 310 | What the parser is made of: reading tokens, layout of bracketed items, node ids and comments |
 | syntax/printer | 530 | Syntax tree back to canonical Lychee source |
@@ -324,7 +333,7 @@ One line per file, from the first comment of each. [ARCHITECTURE.md](ARCHITECTUR
 | syntax/words | 80 | The words and symbols of the language, for the lexer |
 | tests | 370 | Tests of the Lychee front end written in Lychee |
 | tools_tests | 120 | Tests of the commands fmt and doc and of the options of test |
-| tree/tast | 560 | The typed, lowered program that check/check.lych produces for the code generator |
+| tree/tast | 570 | The typed, lowered program that check/check.lych produces for the code generator |
 | tree/tast_walk | 180 | Walks over the typed tree |
 | wasm/cfg | 340 | The shape of a function's blocks as WebAssembly wants it: from a graph with jumps to nested blocks and loops |
 | wasm/code | 190 | What the generator of WebAssembly knows about the module: shapes of functions, numbers as bytes, static data |
@@ -369,7 +378,7 @@ One line per file, from the first comment of each. [ARCHITECTURE.md](ARCHITECTUR
 | app_accounts | 250 | Part of std/app: accounts with a name and a password, and the sessions of the devices |
 | app_files | 130 | Part of std/app: the page around a program, its look, and what makes it start without a network |
 | app_later | 230 | Part of std/app: changes that wait for a connection. app_later writes a change on the device and sends it when it can |
-| app_page | 590 | Part of std/app: the side of the page |
+| app_page | 600 | Part of std/app: the side of the page |
 | app_serve | 550 | Part of std/app: the side of the server: accounts, the files of the page, and the functions for it |
 | app_view | 100 | Part of std/app: what the user sees around the page of a program: the form for signing in, the head, and the words at the bottom |
 | app_wires | 20 | Part of std/app: the way to std/app.js, which the loader of a page with std/app has |
@@ -520,6 +529,11 @@ One line per file, from the first comment of each. [ARCHITECTURE.md](ARCHITECTUR
 | os_linux_record | 490 | Operating system layer for Linux: what a program built with --record adds to itself |
 | os_linux_record_calls | 260 | Part of os_linux_record: which system calls of a recorded program are written down, and how, and its environment |
 | os_linux_run | 490 | Operating system layer for Linux: running other programs |
+| os_macos | 310 | Operating system layer for macOS on Apple silicon: what differs from Linux |
+| os_macos_calls | 340 | Part of std/os_macos.lych: the system calls that std/os_linux*.lych make, by their numbers there, as functions of libSystem |
+| os_macos_lib | 110 | Libraries made of Lychee, for macOS: threads of the host, faults, the environment |
+| os_macos_net | 270 | Part of std/os_macos.lych: sockets, names of hosts, and waiting for many descriptors with kqueue |
+| os_macos_proc | 340 | Part of std/os_macos.lych: other programs, and what the system knows about them |
 | os_wasm | 590 | Operating system layer for WebAssembly, over WASI preview 1: the process, memory, clocks and what WebAssembly lacks. std/os_windows.lych and ... |
 | os_wasm_files | 500 | Operating system layer for WebAssembly: files, for std/fs and std/db |
 | os_wasm_threads | 220 | Threads and channels for WebAssembly, for programs that call spawn: each thread is an instance of the module |
@@ -558,13 +572,13 @@ One line per file, from the first comment of each. [ARCHITECTURE.md](ARCHITECTUR
 | prelude_longer | 110 | Core library: `out += x` on texts, where the longer text goes into the memory of the old one (compiler/lower/onto.lych) |
 | prelude_maps | 530 | Core library: maps, an insertion-ordered hash table |
 | prelude_order | 100 | Core library: `sort(xs, (a, b) => a.k < b.k)`, which the compiler sees to be a sort by a key (compiler/check/order.lych): the keys side by side are sorted ... |
-| prelude_parallel | 590 | Core library: `parallel for`, a loop whose turns run on all processors at the same time |
+| prelude_parallel | 580 | Core library: `parallel for`, a loop whose turns run on all processors at the same time |
 | prelude_show | 230 | Core library: text form and equality of any value, guided by type descriptors |
 | prelude_sort | 600 | Core library: map, filter, fold and sorting |
 | prelude_system | 360 | Core library: arguments, input, time, random numbers, environment and other programs |
 | prelude_text | 530 | Core library: functions over texts, and small ones over numbers and lists |
 | prelude_threads | 470 | Core library: threads, spawn and wait, and the memory that threads share |
-| prelude_trace | 420 | Core library: recover points and stack traces |
+| prelude_trace | 480 | Core library: recover points and stack traces |
 | proc | 100 | Programs that are started without waiting for them: how they are doing, what they use, and an end that reaches all they started |
 | proc_open | 240 | Part of std/proc: programs whose input and outputs are channels |
 | profile | 80 | What `lychee profile` puts into a program besides itself: samples of where it is, written to the file that LYCHEE_PROFILE names |

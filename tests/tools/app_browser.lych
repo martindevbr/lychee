@@ -176,6 +176,7 @@ fn ended(dir str, servers []ProcOpen) ! {
 	proc_stop(servers[len(servers) - 1].proc, 2000)
 }
 
+// For a page that was offline: one that has just started says nothing yet either.
 fn online(t Tab) ! { tab_until(t, "document.querySelector('.app-net') && !document.querySelector('.app-net').textContent")? }
 
 // What the server has, while it does not run.
@@ -266,6 +267,14 @@ fn change_password(t Tab, pics str) ! {
 fn sign_out(t Tab) ! {
 	tab_js(t, "document.querySelector('.app-menu summary').click()")?
 	tab_click(t, "Sign out")?
+	// A connection that breaks in this moment refuses it, and says so.
+	tab_until(t, "document.querySelector('[name=password]') || document.body.innerText.includes('you are still signed in')")?
+	if shown(t, "you are still signed in")? == "true" {
+		eprintln("the connection broke during a sign-out: once more")
+		online(t)?
+		tab_js(t, "document.querySelector('.app-menu').open = true")?
+		tab_click(t, "Sign out")?
+	}
 	tab_until(t, "document.querySelector('[name=password]')")?
 }
 
@@ -303,10 +312,12 @@ fn devices(ann Tab, bob Tab, dir str, servers []ProcOpen, pics str) ! {
 	in_db(dir, db => { assert len(db_select(db, Query{table: "items", where: "text", eq: "Secret"})) == 0 })?
 	append(servers, site(dir)?)
 	online(ann)?
-	// In a second page of this browser Cid goes and Ann comes back: the first page follows, and her change is sent.
+	// In a second page of this browser Cid goes and Ann comes back: the first page follows, first to the form and then
+	// to her, and her change is sent.
 	second := tab_beside(ann, "http://127.0.0.1:${port(dir)}/")?
 	listed(second, "Paint")?
 	sign_out(second)?
+	tab_until(ann, "document.querySelector('[name=password]')")?
 	sign(second, "Ann", false)?
 	listed(second, "Secret")?
 	listed(bob, "Secret")?
@@ -381,6 +392,8 @@ fn order(ann Tab, bob Tab, dir str, servers []ProcOpen) ! {
 	says(ann, "stay connected until they are sent")?
 	listed(bob, "D1")?
 	tab_ask(ann, "Page.reload", {})?
+	// The device has kept nothing: what is shown comes from the server.
+	listed(ann, "D1")?
 	online(ann)?
 }
 

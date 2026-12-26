@@ -37,7 +37,7 @@ struct WebRun {
 // Whether requests can have databases of their own here: not in the middle of a transaction or a
 // db_snapshot of this thread, which would be around all of them.
 fn __web_free() bool {
-	if __os_name() != "windows" && __os_name() != "linux" { return false }
+	if __os_name() != "windows" && __os_name() != "linux" && __os_name() != "macos" { return false }
 	for db in __db_all() {
 		if db.depth > 0 || db.turns > 0 || db.pins > 0 { return false }
 	}

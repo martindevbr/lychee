@@ -83,3 +83,67 @@ fn _store(a Apart, into Flow, v Flow) {
 		a.deep[h] = a.deep[h] | v.self | v.deep
 	}
 }
+
+fn _effects(a Apart, i int) Effects {
+	if known := a.of[i] { return known }
+	known := _nothing(len(a.out.funcs[i].params))
+	a.of[i] = known
+	append(a.order, i)
+	a.more = true
+	return known
+}
+
+// Whether local k is a parameter that still is what the caller gave.
+fn _given(a Apart, k int) bool {
+	return !a.turn && k < len(a.f.params) && a.self[k] == _bit(2 * k) && !tree.assigns(a.f.body, k)
+}
+
+fn _round(a Apart) {
+	k := 0
+	while k < len(a.order) {
+		_function(a, a.order[k])
+		k += 1
+	}
+}
+
+// What the functions do that were asked for, with all that they reach.
+fn apart_follow(a Apart) {
+	while a.more {
+		a.more = false
+		_round(a)
+	}
+}
+
+// ---- a loop in a turn ----
+
+// The turn puts v into a list that its loop writes to: which captured values are, or hang on, what is in there afterwards.
+fn _note_puts(a Apart, v Flow) {
+	bits := v.self | v.deep
+	for r in v.roots { bits = bits | _deep(a, r) }
+	for k, n in a.names {
+		if bits & _bit(k) != 0 && !contains(a.at.puts, n) {
+			append(a.at.puts, n)
+			a.put = true
+		}
+	}
+}
+
+// A loop with turns t in a turn, or in a function that a turn calls: of the values vals that it captured it changes only the
+// lists that its turns write to, and what these hold afterwards is known from its turns. That it changes nothing else has been
+// looked at for the loop itself.
+fn _inner_loop(a Apart, t Turns, vals []tree.TE, e tree.TE) Flow {
+	a.inner = true
+	i := a.index[t.name]
+	known := _effects(a, i)
+	_said(a, i, known, _base(t.name), e)
+	if any(known.calls, called => called) { _refuse(a, _ANY, _NAMED, e.pos) }
+	vs := map(vals, x => _flow(a, x))
+	for k, v in vs {
+		if !contains(t.lists, t.names[k]) { continue }
+		_changed(a, v.self, e.pos, "")
+		for j, x in vs {
+			if contains(t.puts, t.names[j]) { _store(a, v, x) }
+		}
+	}
+	return _none()
+}
