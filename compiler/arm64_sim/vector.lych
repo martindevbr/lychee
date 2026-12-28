@@ -68,6 +68,9 @@ const AD_DFMLA = 150
 const AD_DFCMGT = 151
 const AD_DFCMEQ = 152
 const AD_DSCVTF = 153
+// both floats of n as 32-bit ones, in the lower half of d, or in the upper one
+const AD_FCVTN = 156
+const AD_FCVTN2 = 157
 // one float: n when the condition imm holds, else m; and n * m + a, rounded once
 const AD_FCSEL = 154
 const AD_FMADD = 155
@@ -105,7 +108,7 @@ fn _threes() [][]int {
 }
 
 fn _twos() [][]int {
-	return [[0x6E205800, AD_VNOT], [0x6EE1F800, AD_DFSQRT], [0x4E61D800, AD_DSCVTF]]
+	return [[0x6E205800, AD_VNOT], [0x6EE1F800, AD_DFSQRT], [0x4E61D800, AD_DSCVTF], [0x0E616800, AD_FCVTN], [0x4E616800, AD_FCVTN2]]
 }
 
 // ---- decoding ----
@@ -432,10 +435,36 @@ fn av_fma(a, b, c int) int {
 	return float_bits(r)
 }
 
+// The float with these bits as one of 32 bits, rounded to the nearest, of two the even one.
+fn _single(b int) int {
+	sign := (b >> 32) & 0x80000000
+	size := b & 0x7FFFFFFFFFFFFFFF
+	if size > 0x7FF0000000000000 { return sign | 0x7FC00000 | ((size >> 29) & 0x3FFFFF) }
+	// One unit in the last place of the result; below 2^-126 it stays the same.
+	e := max((size >> 52) - 1023, -126)
+	if e > 127 { return sign | 0x7F800000 }
+	// Exact but for the rounding: |x| / 2^(e - 23), whose whole part has up to 24 bits.
+	x := float_from_bits(size) * float_from_bits((1023 + 23 - e) << 52)
+	n := int(floor(x))
+	rest := x - float(n)
+	if rest > 0.5 || (rest == 0.5 && n & 1 == 1) { n += 1 }
+	return sign | (((e + 126) << 23) + n)
+}
+
 fn _doubles(t Thread, i Inst) {
 	if i.op == AD_FMADD {
 		t.d[i.rd] = av_fma(t.d[i.rn], t.d[i.rm], t.d[i.ra])
 		t.hi[i.rd] = 0
+		return
+	}
+	if i.op == AD_FCVTN || i.op == AD_FCVTN2 {
+		both := _single(t.d[i.rn]) | (_single(t.hi[i.rn]) << 32)
+		if i.op == AD_FCVTN2 {
+			t.hi[i.rd] = both
+		} else {
+			t.d[i.rd] = both
+			t.hi[i.rd] = 0
+		}
 		return
 	}
 	lo := _double(i.op, i.imm, t.d[i.rd], t.d[i.rn], t.d[i.rm])

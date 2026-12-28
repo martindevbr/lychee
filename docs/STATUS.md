@@ -42,7 +42,7 @@
 | WebAssembly for pages and node, threads included; JavaScript with `std/js` | Working, covered by [tests/tools/wasm.py](../tests/tools/wasm.py) against native programs, in node and Edge; not tested in Firefox and Safari; see [WASM.md](WASM.md) |
 | Programs for the ESP32-S3 without an operating system, `std/chip` | Working on one core and without radio; I2C and SPI with `std/bus`, on Linux too; covered by [tests/tools/chip.py](../tests/tools/chip.py) in a simulator and [tests/tools/board.py](../tests/tools/board.py) on a board; see [EMBEDDED.md](EMBEDDED.md) |
 | The same for the ESP32-C3 | Working in the simulator; **never run on a chip** |
-| `std/math`, `std/encoding`, `std/hash`, `std/csv` (whole or row by row), `std/regex`, `std/template`, `std/url`, `std/heap`, `std/deque` | Working, see [MODULES.md](MODULES.md) |
+| `std/math`, `std/encoding`, `std/hash`, `std/csv` (whole or row by row), `std/regex`, `std/template`, `std/url`, `std/heap`, `std/deque`, `std/pack` | Working, see [MODULES.md](MODULES.md) |
 | `std/time`: dates, time zones with summer time, ISO 8601 and RFC 2822, patterns in both directions | Working, covered by [tests/time.lych](../tests/time.lych), [tests/time_zone.lych](../tests/time_zone.lych) and comparisons with Python |
 | `std/big`, `std/decimal`: whole numbers of any size, exact fractions, decimals for money | Working, covered by [tests/big.lych](../tests/big.lych), [tests/decimal.lych](../tests/decimal.lych) and comparisons with Python |
 | `std/linalg`, `std/sparse`, `std/solve`: matrices, equations, integrals, minima, linear programming, curve fitting | Working, covered by [tests/linalg.lych](../tests/linalg.lych), [tests/solve.lych](../tests/solve.lych) and comparisons with NumPy and SciPy |

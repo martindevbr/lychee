@@ -13,6 +13,7 @@ Each part is a file of `docs/modules/`; open only the one you need.
 | [std/decimal](modules/decimal.md) | Exact decimal numbers with explicit rounding, for money. |
 | [std/time](modules/time.md) | Dates, time zones, ISO 8601 and RFC 2822, sums and differences. |
 | [std/encoding](modules/encoding.md) | Hex and base64 text encodings of bytes. |
+| [std/pack](modules/pack.md) | Floats and whole numbers as 32-bit and 16-bit ones in a `[]byte`, for WebGPU, sound and files. |
 | [std/hash](modules/hash.md) | Hash functions. |
 | [std/crypto](modules/crypto.md) | Cryptography. |
 | [std/x509](modules/x509.md) | X.509 certificates: DER parsing, signature checks and chain validation for https on Linux (std/tls), and the PEM files of servers (std/tls13). |

@@ -1,0 +1,102 @@
+// Numbers as the bytes that a graphics card, a sound device or a file wants: 32-bit floats, 32-bit and 16-bit whole
+// numbers. import "std/pack"
+//
+//	buf := make([]byte, 64 * 100000)
+//	pack_f32(buf, 0, matrices, 0, 1600000)     16 floats of each matrix, 4 bytes each
+//	pack_i32(buf, 128, ids, 5, 9)              ids[5..9] from byte 128 on
+//
+// They write into a list that is there already, so that a program can use one for every picture. The lowest byte comes
+// first, as in the memory of every computer and graphics card of today; single numbers in both orders are in std/net_bytes.
+
+// The end of n numbers of `size` bytes from byte `at` on, after a look at both ranges.
+fn __pack_look(room, at, have, from, to, size int) {
+	if from < 0 || to < from || to > have { __trap("pack: ${from}..${to} is outside of a list of ${have}", "std/pack") }
+	if at < 0 || at > room - (to - from) * size { __trap("pack: ${to - from} numbers from byte ${at} on do not fit in ${room} bytes", "std/pack") }
+}
+
+// Writes xs[from..to] as 32-bit floats, 4 bytes each, from byte `at` of out on. Each is rounded to the nearest one; what is
+// larger than the largest becomes infinity.
+fn pack_f32(out []byte, at int, xs []float, from, to int) {
+	__pack_look(len(out), at, len(xs), from, to, 4)
+	p := __buf(__addr(xs)) + from * 8
+	d := __buf(__addr(out)) + at
+	n := to - from
+	// In parts: an engine for WebAssembly makes quick code of a function when it is called again.
+	while n > 8192 {
+		__pack_singles(d, p, 8192)
+		d += 32768
+		p += 65536
+		n -= 8192
+	}
+	__pack_singles(d, p, n)
+}
+
+// The n floats at p as 32-bit ones at d. Machine code of the compiler, except on chips and in the interpreter.
+fn __pack_singles(d, p, n int) int {
+	for k in 0..n {
+		v := __c_single_bits(__ld(p + k * 8))
+		for j in 0..4 { __stb(d + k * 4 + j, (v >> (8 * j)) & 255) }
+	}
+	return 0
+}
+
+// Writes xs[from..to] as 32-bit whole numbers, 4 bytes each, from byte `at` of out on. They may have a sign (i32) or
+// not (u32): one below -2^31 or above 2^32 - 1 stops the program.
+fn pack_i32(out []byte, at int, xs []int, from, to int) {
+	__pack_look(len(out), at, len(xs), from, to, 4)
+	p := __buf(__addr(xs)) + from * 8
+	d := __buf(__addr(out)) + at
+	n := to - from
+	bad := 0
+	i := 0
+	while __words_anywhere() && i + 2 <= n {
+		a := __ld(p + i * 8)
+		b := __ld(p + i * 8 + 8)
+		__st(d + i * 4, (a & 0xFFFFFFFF) | (b << 32))
+		// Zero in the bits from 32 up, or ones there and in bit 31.
+		bad = bad | (((a >> 32) ^ (a >> 63)) | ((a >> 63) & ((a >> 31) ^ -1))) | (((b >> 32) ^ (b >> 63)) | ((b >> 63) & ((b >> 31) ^ -1)))
+		i += 2
+	}
+	while i < n {
+		a := __ld(p + i * 8)
+		for j in 0..4 { __stb(d + i * 4 + j, (a >> (8 * j)) & 255) }
+		bad = bad | (((a >> 32) ^ (a >> 63)) | ((a >> 63) & ((a >> 31) ^ -1)))
+		i += 1
+	}
+	if bad != 0 { __pack_bad(xs, from, to, -2147483648, 4294967295) }
+}
+
+// The same as 16-bit whole numbers without a sign, 2 bytes each: one below 0 or above 65535 stops the program.
+fn pack_u16(out []byte, at int, xs []int, from, to int) {
+	__pack_look(len(out), at, len(xs), from, to, 2)
+	p := __buf(__addr(xs)) + from * 8
+	d := __buf(__addr(out)) + at
+	n := to - from
+	bad := 0
+	i := 0
+	while __words_anywhere() && i + 4 <= n {
+		q := p + i * 8
+		a := __ld(q)
+		b := __ld(q + 8)
+		c := __ld(q + 16)
+		e := __ld(q + 24)
+		__st(d + i * 2, a | (b << 16) | (c << 32) | (e << 48))
+		bad = bad | a | b | c | e
+		i += 4
+	}
+	while i < n {
+		a := __ld(p + i * 8)
+		__stb(d + i * 2, a & 255)
+		__stb(d + i * 2 + 1, (a >> 8) & 255)
+		bad = bad | a
+		i += 1
+	}
+	if bad >> 16 != 0 { __pack_bad(xs, from, to, 0, 65535) }
+}
+
+// Stops the program with the first number that does not fit.
+fn __pack_bad(xs []int, from, to, low, high int) {
+	for i in from..to {
+		if xs[i] < low || xs[i] > high { __trap("pack: number ${i} is ${xs[i]}, and only ${low} to ${high} fit", "std/pack") }
+	}
+}

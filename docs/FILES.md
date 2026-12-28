@@ -32,7 +32,7 @@ One line per file, from the first comment of each. [ARCHITECTURE.md](ARCHITECTUR
 | arm64/lib | 180 | The ways into a library made of Lychee (`lychee build --lib`) on ARM64, as compiler/x64/lib.lych has them |
 | arm64/macho | 420 | Writes a macOS executable or library for ARM64 (Mach-O) directly, without a linker, and signs it |
 | arm64/numbers | 320 | ARM64 machine code for the long numbers of std/crypto: products and sums modulo a prime or an RSA modulus |
-| arm64/stubs | 250 | ARM64 machine code of the primitives that Lychee cannot express, on Linux |
+| arm64/stubs | 280 | ARM64 machine code of the primitives that Lychee cannot express, on Linux |
 | arm64/sys | 90 | Linux system calls for ARM64: std/os_linux*.lych name them by their numbers on x86-64, and here those become the ones of ARM64 |
 | arm64/vec | 290 | Programs for vectors (ir/vectors.lych) as ARM64 machine code, two lanes at a time |
 | arm64/vec_bytes | 370 | Programs for vectors over bytes (opt/bytes.lych) as ARM64 machine code: 32 lanes in two registers for as long as there are so many, then 16 |
@@ -43,11 +43,11 @@ One line per file, from the first comment of each. [ARCHITECTURE.md](ARCHITECTUR
 | arm64_sim/memory | 280 | A simulator of ARM64 programs: its state, its memory, and the order in which threads see it |
 | arm64_sim/sim | 520 | A simulator of ARM64 programs for Linux on another processor: the instructions |
 | arm64_sim/start | 170 | A simulator of ARM64 programs: loads one, and runs its threads in turns until it ends |
-| arm64_sim/vector | 550 | A simulator of ARM64 programs: the instructions on registers of 128 bits, with those for AES, for products of polynomials and for SHA-256 |
+| arm64_sim/vector | 580 | A simulator of ARM64 programs: the instructions on registers of 128 bits, with those for AES, for products of polynomials and for SHA-256 |
 | arm_crypto_tests | 160 | Tests of the ARM64 machine code for ciphers and hashes, beside what tests/tools/crypto_edges.lych compares: that neither its path nor the places it reads ... |
 | arm_numbers_tests | 220 | Tests of the ARM64 machine code for long numbers against std/big, most of all where a carry is rare: numbers full of ones or zeros, and those next to the ... |
 | arm_run | 70 | Runs a program for Linux on ARM64 on Linux on another processor: arm_run [weak] file [arguments] |
-| arm_tests | 540 | Tests of the ARM64 back end and of its simulator |
+| arm_tests | 570 | Tests of the ARM64 back end and of its simulator |
 | arm_vec_tests | 520 | Tests of vector programs on ARM64: random ones with every operation, over words and over bytes, run by the simulator and compared with a plain reading of ... |
 | ask/answer | 90 | `edit`: a request from its text to the files and the answer, in as few words as say it all |
 | ask/apply | 430 | Applies the steps of a request to the texts of a project, in memory |
@@ -377,13 +377,13 @@ One line per file, from the first comment of each. [ARCHITECTURE.md](ARCHITECTUR
 | wasm/loops | 170 | Loops of functions that run once, as functions of their own |
 | wasm/texts | 80 | The texts of a page: they come without what every text object has in memory, which __wasm_texts of std/os_wasm.lych adds before the program starts |
 | wasm/waits | 220 | Functions that can wait, for WebAssembly programs with threads: code to leave them in the middle and to come back |
-| wasm/wasm | 580 | WebAssembly: from the optimized form (ir/ir.lych) to a module, encoded here byte by byte |
+| wasm/wasm | 610 | WebAssembly: from the optimized form (ir/ir.lych) to a module, encoded here byte by byte |
 | wasm_tests | 420 | Tests of the WebAssembly back end |
 | x64/arith | 420 | Machine code of arithmetic: checked, integer, division, floats |
 | x64/asm | 340 | Encoding of x86-64 instructions, labels and jumps |
 | x64/callback | 80 | What stands between the system and a function of the program that it calls: the ways in for callbacks |
 | x64/clib | 320 | Calls of C functions through a piece of code of their own, which turns the convention of Lychee functions into that of the system; and the start of a ... |
-| x64/crypto_code | 1110 | Written by tools/gen_stubs.py; do not edit |
+| x64/crypto_code | 1120 | Written by tools/gen_stubs.py; do not edit |
 | x64/func | 420 | A function as a whole: prologue, epilogue, early returns, the code out of line, calls |
 | x64/inst | 390 | Instructions of the intermediate form to machine code |
 | x64/lib | 120 | The ways into a library made of Lychee (`lychee build --lib`): from C and whatever speaks its language |
@@ -586,6 +586,7 @@ One line per file, from the first comment of each. [ARCHITECTURE.md](ARCHITECTUR
 | os_windows_proc | 390 | Operating system layer for Windows: programs that std/proc starts, watches and ends |
 | os_windows_profile | 150 | Operating system layer for Windows: the clock of `lychee profile` and its file (std/profile.lych) |
 | os_windows_run | 590 | Operating system layer for Windows: running other programs, and threads that only compute |
+| pack | 100 | Numbers as the bytes that a graphics card, a sound device or a file wants: 32-bit floats, 32-bit and 16-bit whole numbers |
 | passkey | 200 | Part of std/oauth: passkeys (WebAuthn Level 2): signing in with the lock of a phone or computer |
 | passkey_read | 160 | Part of std/oauth: what an authenticator says: CBOR (RFC 8949), COSE keys (RFC 9053) and its data (WebAuthn 6.1) |
 | peer | 150 | Servers whose certificate a person has accepted, for an app with `app allow peers` (docs/ANDROID.md) |
@@ -597,7 +598,7 @@ One line per file, from the first comment of each. [ARCHITECTURE.md](ARCHITECTUR
 | postgres_wire | 470 | Part of std/postgres: messages of the protocol (version 3.0), queries and their answers |
 | prelude | 410 | Lychee runtime and core library |
 | prelude_berths | 160 | Core library: system threads that wait for the next `spawn` |
-| prelude_c | 240 | Core library: values of `extern struct` in the memory of a C library, and what `out` parameters bring back |
+| prelude_c | 250 | Core library: values of `extern struct` in the memory of a C library, and what `out` parameters bring back |
 | prelude_channels | 350 | Core library: channels, and select over several of them |
 | prelude_copies | 320 | Core library: copies of values between threads |
 | prelude_cuts | 120 | Core library: the pieces of a text that a program only looks at (compiler/check/cuts.lych): `p := split(s, sep)` as the list of where the pieces end. step ... |
@@ -623,7 +624,7 @@ One line per file, from the first comment of each. [ARCHITECTURE.md](ARCHITECTUR
 | prelude_system | 370 | Core library: arguments, input, time, random numbers, environment and other programs |
 | prelude_text | 530 | Core library: functions over texts, and small ones over numbers and lists |
 | prelude_threads | 470 | Core library: threads, spawn and wait, and the memory that threads share |
-| prelude_trace | 480 | Core library: recover points and stack traces |
+| prelude_trace | 490 | Core library: recover points and stack traces |
 | proc | 130 | Programs that are started without waiting for them: how they are doing, what they use, and an end that reaches all they started |
 | proc_open | 530 | Part of std/proc: programs whose input and outputs are channels |
 | profile | 80 | What `lychee profile` puts into a program besides itself: samples of where it is, written to the file that LYCHEE_PROFILE names |

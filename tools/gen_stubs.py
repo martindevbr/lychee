@@ -2712,6 +2712,32 @@ routine("case_run", "(out, in, n, first) -> n & -16 bytes copied, with bit 32 of
     ret
 """)
 
+routine("pack_singles", "(out, in, n) -> 0: n floats of 64 bits as ones of 32; SSE2", """
+    sub r8, 4
+    jl 2f
+1:  movupd xmm0, [rdx]
+    movupd xmm1, [rdx+16]
+    cvtpd2ps xmm0, xmm0
+    cvtpd2ps xmm1, xmm1
+    unpcklpd xmm0, xmm1
+    movupd [rcx], xmm0
+    add rdx, 32
+    add rcx, 16
+    sub r8, 4
+    jge 1b
+2:  add r8, 4
+    jle 4f
+3:  movsd xmm0, [rdx]
+    cvtsd2ss xmm0, xmm0
+    movss [rcx], xmm0
+    add rdx, 8
+    add rcx, 4
+    sub r8, 1
+    jg 3b
+4:  xor eax, eax
+    ret
+""")
+
 # A sum of ints that stops nowhere: see "Sums" in docs/BACKEND.md. 2^55 is added to each number, so
 # that one of 2^55 or more, or less than -2^55, shows in the bits from 56 up. The numbers further on
 # are asked for early: what the processor fetches ahead by itself ends with each page.

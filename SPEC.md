@@ -88,7 +88,7 @@ time_ms() time_us() unix_time() sleep(ms)   run(["git", "log"]) !RunResult   (.c
 
 ## Modules
 
-`lychee spec http db` tells how to use modules, `lychee doc sort_by` what a function does. There are `json` (also of unknown shape), `fs`, `time`, `csv`, `args`, `regex`, `http`, `web` (sites with sessions and forms), `ws`, `wire` (functions of another program), `ui` (pages without JavaScript), `net`, `db` (a database in one file), `postgres`, `jobs`, `mail`, `ai`, `oauth`, `log`, `template`, `url`, `encoding`, `hash`, `crypto`, `compress`, `zip`, `xlsx`, `math`, `big`, `decimal` (money), `linalg`, `sparse`, `solve`, `special`, `stats`, `fourier`, `heap`, `deque`, `chip`, `bus`, `extern` (C libraries; libraries for C and Python), `threads` (channels, `select`, signals), `proc`, `packages` (several files).
+`lychee spec http db` tells how to use modules, `lychee doc sort_by` what a function does. There are `json` (also of unknown shape), `fs`, `time`, `csv`, `args`, `regex`, `http`, `web` (sites with sessions and forms), `ws`, `wire` (functions of another program), `ui` (pages without JavaScript), `net`, `db` (a database in one file), `postgres`, `jobs`, `mail`, `ai`, `oauth`, `log`, `template`, `url`, `encoding`, `hash`, `crypto`, `compress`, `zip`, `xlsx`, `math`, `big`, `decimal` (money), `linalg`, `sparse`, `solve`, `special`, `stats`, `fourier`, `heap`, `deque`, `pack` (`f32` bytes for WebGPU), `chip`, `bus`, `extern` (C libraries; libraries for C and Python), `threads` (channels, `select`, signals), `proc`, `packages` (several files).
 
 ## Modules in detail
 
@@ -547,6 +547,10 @@ put_u32(buf, v)  get_u32(s, at)
 ### std/deque
 
 `import "std/deque"`: `d := Deque[int]{}`, `push_back push_front pop_back pop_front deque_len`.
+
+### std/pack
+
+`import "std/pack"`: `pack_f32(out, at, xs, from, to)` writes `xs[from..to]` as 32-bit floats into the `[]byte` out from byte `at` on, lowest byte first; `pack_i32`, `pack_u16` the same for `[]int`. out must be long enough.
 
 ### std/linalg
 

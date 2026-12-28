@@ -78,14 +78,19 @@ fn __c_set_float(p int, v float) {
 
 // A float of 32 bits, rounded to the nearest, a tie to the even one.
 fn __c_set_single(p int, v float) {
-	b := __float_bits(v)
+	r := __c_single_bits(__float_bits(v))
+	for k in 0..4 { __stb(p + k, (r >> (8 * k)) & 255) }
+}
+
+// Its bits, from those of the float.
+fn __c_single_bits(b int) int {
 	sign := (b >> 32) & 0x80000000
 	e := (b >> 52) & 2047
 	m := b & ((1 << 52) - 1)
 	r := 0
 	if e == 2047 {
 		r = 0x7F800000
-		if m != 0 { r = 0x7FC00000 }
+		if m != 0 { r = 0x7FC00000 | m >> 29 }
 	} else if e >= 873 {
 		shift := 29
 		if e >= 897 {
@@ -100,8 +105,7 @@ fn __c_set_single(p int, v float) {
 		if rest > half || (rest == half && r & 1 == 1) { r += 1 }
 		r = min(r, 0x7F800000)
 	}
-	r = r | sign
-	for k in 0..4 { __stb(p + k, (r >> (8 * k)) & 255) }
+	return r | sign
 }
 
 fn __c_single(p int) float {

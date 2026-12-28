@@ -1,0 +1,106 @@
+import "std/math"
+import "std/net_bytes"
+import "std/pack"
+
+// The float of 32 bits nearest to x, by arithmetic: a second way to what the machine code does. Not for NaN.
+fn single(x float) int {
+	sign := (float_bits(x) >> 32) & 0x80000000
+	a := abs(x)
+	if a >= 3.402823567797337e38 { return sign | 0x7F800000 }
+	e := max(((float_bits(a) >> 52) & 2047) - 1023, -126)
+	y := a * float_from_bits((1046 - e) << 52)
+	n := int(floor(y))
+	rest := y - n
+	if rest > 0.5 || (rest == 0.5 && n % 2 == 1) { n += 1 }
+	return sign | (((e + 126) << 23) + n)
+}
+
+fn stops(f fn() !) str {
+	attempt(f) catch e { return e }
+	return ""
+}
+
+test "floats become the nearest ones of 32 bits" {
+	some := [0.0, -0.0, 1.0, -1.5, 0.1, 16777217.0, 16777219.0, 3.4028234663852886e38, 3.4028235677973362e38, 3.402823567797337e38, 1e300, -1e300, 1.1754943508222875e-38, 1.17549428e-38, 1.401298464324817e-45, 7.006492321624085e-46, 7.00649232162409e-46, 2.1019476964872256e-45, 1e-60, 5e-324, 1.0 / 0.0, -1.0 / 0.0]
+	want := [0, 0x80000000, 0x3F800000, 0xBFC00000, 0x3DCCCCCD, 0x4B800000, 0x4B800002, 0x7F7FFFFF, 0x7F7FFFFF, 0x7F800000, 0x7F800000, 0xFF800000, 0x00800000, 0x007FFFFF, 1, 0, 1, 2, 0, 0, 0x7F800000, 0xFF800000]
+	out := make([]byte, 4 * len(some))
+	pack_f32(out, 0, some, 0, len(some))
+	for i, x in some {
+		assert get_u32_le(out, 4 * i) == want[i]
+		assert single(x) == want[i]
+	}
+	nan := [float_from_bits(0x7FF8000000000000), float_from_bits(0x7FF8000000000000)]
+	pack_f32(out, 0, nan, 0, 2)
+	for i in 0..2 { assert get_u32_le(out, 4 * i) & 0x7FFFFFFF > 0x7F800000 }
+}
+
+test "any range, to any place, and nothing beside it" {
+	random_seed(5)
+	xs := []
+	for _ in 0..300 { append(xs, float_from_bits((random(2) << 63) | ((860 + random(300)) << 52) | random(1 << 52))) }
+	for _ in 0..300 {
+		n := random(40)
+		from := random(300 - n)
+		at := random(20)
+		out := make([]byte, at + 4 * n + random(10), 0xA5)
+		pack_f32(out, at, xs, from, from + n)
+		for k in 0..n { assert get_u32_le(out, at + 4 * k) == single(xs[from + k]) }
+		for k, b in out { assert (k >= at && k < at + 4 * n) || b == 0xA5 }
+	}
+	long := make([]float, 20001)
+	for i in 0..len(long) { long[i] = i / 8.0 }
+	out := make([]byte, 80004)
+	pack_f32(out, 0, long, 0, len(long))
+	for i, x in long { assert get_u32_le(out, 4 * i) == single(x) }
+}
+
+test "whole numbers of 32 and 16 bits" {
+	random_seed(6)
+	for _ in 0..200 {
+		n := random(20)
+		from := random(5)
+		at := random(9)
+		xs := map(make([]int, 30), _ => random(3 << 31) - (1 << 31))
+		out := make([]byte, at + 4 * n + random(10), 0xA5)
+		pack_i32(out, at, xs, from, from + n)
+		for k in 0..n { assert get_u32_le(out, at + 4 * k) == xs[from + k] & 0xFFFFFFFF }
+		for k, b in out { assert (k >= at && k < at + 4 * n) || b == 0xA5 }
+		ys := map(xs, x => x & 65535)
+		half := make([]byte, at + 2 * n + random(10), 0xA5)
+		pack_u16(half, at, ys, from, from + n)
+		for k in 0..n { assert get_u16_le(half, at + 2 * k) == ys[from + k] }
+		for k, b in half { assert (k >= at && k < at + 2 * n) || b == 0xA5 }
+	}
+}
+
+test "a number that does not fit stops the program, at any place" {
+	out := make([]byte, 40)
+	for i in 0..7 {
+		for bad in [-2147483649, 4294967296, 1 << 62, -(1 << 62), -4294967296] {
+			xs := make([]int, 7)
+			xs[i] = bad
+			assert contains(stops(() => pack_i32(out, 0, xs, 0, 7)), "number ${i} is ${bad}, and only -2147483648 to 4294967295 fit")
+			assert contains(stops(() => pack_u16(out, 0, xs, 0, 7)), "number ${i} is ${bad}, and only 0 to 65535 fit")
+		}
+		for good in [-2147483648, 4294967295] {
+			xs := make([]int, 7)
+			xs[i] = good
+			pack_i32(out, 0, xs, 0, 7)
+			assert get_u32_le(out, 4 * i) == good & 0xFFFFFFFF
+		}
+	}
+}
+
+test "a range outside of a list stops the program" {
+	xs := [1.0, 2.0, 3.0]
+	out := make([]byte, 12)
+	assert contains(stops(() => pack_f32(out, 0, xs, 0, 4)), "0..4 is outside of a list of 3")
+	assert contains(stops(() => pack_f32(out, 0, xs, -1, 2)), "outside of a list")
+	assert contains(stops(() => pack_f32(out, 0, xs, 2, 1)), "outside of a list")
+	assert contains(stops(() => pack_f32(out, 1, xs, 0, 3)), "3 numbers from byte 1 on do not fit in 12 bytes")
+	assert contains(stops(() => pack_f32(out, -4, xs, 0, 3)), "do not fit")
+	assert contains(stops(() => pack_f32(out, 1 << 62, xs, 0, 3)), "do not fit")
+	assert contains(stops(() => pack_u16(out, 10, [1, 2], 0, 2)), "do not fit")
+	pack_f32(out, 12, xs, 3, 3)
+	pack_f32([], 0, [], 0, 0)
+}
