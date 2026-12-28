@@ -1580,6 +1580,16 @@ What goes beyond is E055 when the program is compiled, and an error of the call 
 
 `test "name" { ... }` blocks sit next to the code. `assert cond` fails the test; `?` is allowed inside. Outside tests, a failed `assert` stops the program. A failed comparison shows both values; for `assert a && b` the message names the part that failed (with its values if it is a comparison), and two texts that print alike but differ are shown with escapes (`\r`, `\t`, `\xff`).
 
+`assert_stops(words, f)?` tests that a call stops the program: it runs `f`, a function without parameters, and wants a runtime error whose message has `words` in it, the same errors that [`attempt`](#errors-that-the-program-survives) covers. The program and the other tests go on.
+
+```
+test "a wrong name" {
+	assert_stops("did you mean 'door'", () => thing(game, "dor"))?
+}
+```
+
+Without the `?` it is a compile error. When `f` does not stop, or stops with other words, the test fails, and the message says what happened. An error that `f` returns with `fail` is no stop: for that there is `error_of`.
+
 `lychee test main.lych` runs the tests of the file and of the files it imports, `lychee test shop/stock` those of a package. An operand of an `assert` is evaluated once, and the message shows the value that was compared. Options, before or after the files and directories:
 
 - `--only TEXT` runs the tests whose name contains the text, in upper or lower case, and compiles only what they reach.

@@ -57,6 +57,7 @@ fn main() ! {                                             // an error that leave
 
 test "parse" {
 	assert error_of(parse("x")) == "bad line: x"
+	assert_stops("out of bounds", () => [1][5])?  // a runtime error with these words
 }
 ```
 
