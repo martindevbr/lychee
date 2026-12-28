@@ -37,7 +37,7 @@ SIZES = [
     # 23 December 2026: 1% more, since short loops begin at the start of a line of the cache.
     # 28 December 2026: 0.3 KB so that large lists begin at different lines of a page (std/prelude_large.lych).
     ("examples/hello.lych", {"linux": 21760, "windows": 24064, "wasm": 10300}),
-    ("examples/primes.lych", {"linux": 21376, "windows": 23552}),
+    ("examples/primes.lych", {"linux": 21504, "windows": 23552}),
     # 23 December 2026: 1 KB for loops of the library that have a copy for each state of a flag, and
     # for lengths that stay in registers over calls which make a text.
     # 24 December 2026: 2 KB for JSON that is read strictly, on every way.
