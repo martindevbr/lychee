@@ -40,6 +40,18 @@ fn __no_memory(n int) {
 	__os_exit(4)
 }
 
+// How far from the start of its pages the next large block begins.
+global __line int
+
+// Large blocks all have pages of their own. If each began where its pages do, element i of all of them would fall
+// into the same set of the first cache and of the second, which hold 8: a loop over more lists than that found nothing
+// in the caches, and took 25 times as long. So they begin at another of the 64 lines of a page each, in turns, and
+// those that follow each other far apart: the step is 39 lines.
+fn __line_next() int {
+	__line = (__line + 2496) & 4032
+	return __line
+}
+
 // Goes on in a new chunk, or gives the address of one that n bytes have for themselves.
 fn __chunk_new(n int) int {
 	size := __hsize
@@ -55,7 +67,12 @@ fn __chunk_new(n int) int {
 	__st(end, __chunks)
 	__st(end + 8, size)
 	__chunks = end
-	if own { return p }
+	if own {
+		// Where the rounding left room for it, which costs no memory.
+		at := p + __line_next()
+		if at + n <= end { return at }
+		return p
+	}
 	__hp = p
 	__hend = end
 	return 0

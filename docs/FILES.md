@@ -610,9 +610,9 @@ One line per file, from the first comment of each. [ARCHITECTURE.md](ARCHITECTUR
 | prelude_floats | 530 | Core library: floats to text and back, exactly |
 | prelude_format | 300 | Core library: rounding, fmt, repeat and padding |
 | prelude_handover | 350 | Core library: what the helpers of a `parallel for` give to the thread that has the loop, and how that thread finds out that it had better run the loop alone |
-| prelude_heap | 450 | Core library: the heap |
+| prelude_heap | 470 | Core library: the heap |
 | prelude_keys | 360 | Core library: maps whose keys are structs, enums, bools or bytes, stored as plain words |
-| prelude_large | 220 | Core library: large blocks of the heap, which grow in place |
+| prelude_large | 230 | Core library: large blocks of the heap, which grow in place |
 | prelude_lists | 570 | Core library: what the compiler calls for lists and texts: make, join, slice, grow, append, remove |
 | prelude_longer | 110 | Core library: `out += x` on texts, where the longer text goes into the memory of the old one (compiler/lower/onto.lych) |
 | prelude_maps | 520 | Core library: maps, an insertion-ordered hash table |
