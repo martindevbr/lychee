@@ -35,8 +35,9 @@ SIZES = [
     # A loop with numbers and texts; a list and an index that may fail; files, JSON, web pages.
     # And 1.5 KB more for a heap that stays in order over many rounds.
     # 23 December 2026: 1% more, since short loops begin at the start of a line of the cache.
-    ("examples/hello.lych", {"linux": 21504, "windows": 23552, "wasm": 10300}),
-    ("examples/primes.lych", {"linux": 21248, "windows": 23552}),
+    # 28 December 2026: 0.3 KB so that large lists begin at different lines of a page (std/prelude_large.lych).
+    ("examples/hello.lych", {"linux": 21760, "windows": 24064, "wasm": 10300}),
+    ("examples/primes.lych", {"linux": 21376, "windows": 23552}),
     # 23 December 2026: 1 KB for loops of the library that have a copy for each state of a flag, and
     # for lengths that stay in registers over calls which make a text.
     # 24 December 2026: 2 KB for JSON that is read strictly, on every way.
@@ -49,7 +50,7 @@ SIZES = [
     # 26 December 2026: 2.2 KB for threads that take over the system thread of one that has ended (std/prelude_berths.lych),
     # which makes `spawn` a hundred times cheaper, and 0.6 KB for http_error and texts that grow in place.
     # And 0.5 KB on Windows for paths of more than 247 letters, which every program that opens a file takes.
-    ("examples/server.lych", {"linux": 148000, "windows": 147000}),
+    ("examples/server.lych", {"linux": 148000, "windows": 147456}),
     ("examples/notes.lych", {"linux": 200000, "windows": 198700}),
 ]
 

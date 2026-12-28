@@ -11,7 +11,7 @@
 // system. A program that then asks for as much again does so in turns, and from there on that
 // much may wait.
 //
-// A large block starts at one of the 64 lines of its first page, each time another (__line_next), and its data 64 bytes
+// A large block starts at one of the 64 lines of its first page, each time another (__line_at), and its data 64 bytes
 // after that, so that it is aligned. Its memory ends where a page does. In front of the data are these words:
 //   +0 the next and +8 the one before of this thread's large blocks
 //   +16 the bytes in use and +24 those with memory, these 64 included. Between the two there
@@ -27,6 +27,11 @@ global __spare int
 // How much may wait when that is more than 64 MB, and the largest block that went back.
 global __spare_most int
 global __gone int
+// How far from the start of its pages the last block begins. If each began where its pages do, element i of all large
+// lists would fall into the same set of the first cache and of the second, which hold 8: a loop over more lists than
+// that found nothing in the caches, and took 25 times as long. The step is 39 lines, so that those that follow each
+// other are far apart.
+global __line_at int
 
 const __LARGE = 524280
 const __LARGE_CLASS = 255
@@ -52,7 +57,8 @@ fn __large(n int) int {
 			if at == 0 { return 0 }
 		}
 		pages := (at + 2097151) & -2097152
-		line := __line_next()
+		line := (__line_at + 2496) & 4032
+		__line_at = line
 		have := __large_pages(need)
 		if pages + have > at + size { have = need + 4096 }
 		if !__os_commit(pages, have) {
