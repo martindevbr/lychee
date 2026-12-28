@@ -291,3 +291,40 @@ test "a second reference to an object with a text in it is counted" {
 	}
 	for i, t in kept { assert t == "${s}${i / 2}" || t == "${i / 2}${s}" }
 }
+
+struct V3 {
+	x float
+	y float
+	z float
+}
+
+fn v3(x, y, z float) V3 { return V3{x: x, y: y, z: z} }
+
+// Large, with its 12 checks, and copied into loops all the same for the two objects that then stay in registers.
+fn times(m []float, p V3) V3 {
+	return V3{
+		x: m[0] * p.x + m[4] * p.y + m[8] * p.z + m[12],
+		y: m[1] * p.x + m[5] * p.y + m[9] * p.z + m[13],
+		z: m[2] * p.x + m[6] * p.y + m[10] * p.z + m[14],
+	}
+}
+
+fn moved(m, xs []float) float {
+	s := 0.0
+	for x in xs {
+		p := times(m, times(m, v3(x, 2.0, 3.0)))
+		s += p.x + 10.0 * p.y + 100.0 * p.z
+	}
+	return s
+}
+
+test "a matrix times a vector, twice in a loop, and a matrix that is too short" {
+	m := [0.0, 1.0, 0.0, 0.0, 2.0, 0.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, 5.0, 6.0, 7.0, 1.0]
+	// (x, 2, 3) to (9, x + 6, 10) to (2 x + 17, 15, 17)
+	assert moved(m, [1.0, 2.0]) == 19.0 + 21.0 + 2.0 * (150.0 + 1700.0)
+	before := live_objects()
+	short := m[..14]
+	for _ in 0..50 { assert_stops("index out of bounds", () => { moved(short, [1.0]) })? }
+	assert live_objects() <= before + 200
+	assert moved(m, []) == 0.0
+}
