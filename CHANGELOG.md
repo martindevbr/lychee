@@ -2,6 +2,23 @@
 
 Each release on GitHub takes its notes from the section of its version here. Before tagging `vX.Y.Z`, rename "Unreleased" to `X.Y.Z` and set the same version in `VERSION`.
 
+## Unreleased
+
+New:
+
+- `std/pack`: `pack_f32(out, at, xs, from, to)` writes a part of a `[]float` as 32-bit floats into a `[]byte`, for WebGPU, sound and files; `pack_i32` and `pack_u16` do it for ints. 100,000 matrices take 1 ms.
+- `time_us()` is in the core, on every system: the clock of `time_ms()` in microseconds. Until now only `std/chip` had it.
+- `assert_stops("index out of bounds", () => { f(xs) })?` tests that a call stops the program with the right message.
+
+Changed:
+
+- `[]f32` is an error that names `[]float` and `pack_f32`. It was taken without a word as a list of 64-bit floats.
+
+Faster:
+
+- Loops over many large lists: up to 25 times, natively and as WebAssembly, because the lists no longer push each other out of the caches.
+- A matrix in a list times a small vector in a loop makes no objects: 7 to 12 times as fast.
+
 ## 0.48.0
 
 New:
