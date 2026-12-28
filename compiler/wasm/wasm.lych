@@ -243,34 +243,6 @@ fn shapes(g Gen) {
 	}
 }
 
-// The n floats at p as 32-bit ones at d (std/pack.lych): eight at a time, then one by one.
-fn _singles(b []byte) {
-	// 3 = d, 4 = p, 5 = the end of what is taken by eights, 6 = the end
-	native.hex(b, "01 04 7F 2000 A7 2103 2001 A7 2204 2002 A7 4178 71 4103 74 6A 2105 2004 2002 A7 4103 74 6A 2106")
-	for turn in [[5, 8], [6, 1]] {
-		// block, loop: leaves it when p has reached the end; f32.store(d + 4 k, f32.demote(f64.load(p + 8 k)))
-		native.hex(b, "0240 0340 2004 20")
-		u(b, turn[0])
-		native.hex(b, "4F 0D01")
-		for k in 0..turn[1] {
-			native.hex(b, "2003 2004 2B00")
-			u(b, 8 * k)
-			native.hex(b, "B6 3800")
-			u(b, 4 * k)
-		}
-		for v in [[3, 4], [4, 8]] {
-			native.hex(b, "20")
-			u(b, v[0])
-			native.hex(b, "41")
-			wm_s(b, v[1] * turn[1])
-			native.hex(b, "6A 21")
-			u(b, v[0])
-		}
-		native.hex(b, "0C00 0B 0B")
-	}
-	native.hex(b, "4200 0B")
-}
-
 // The code of the functions of is_stub.
 fn stub(g Gen, name str) {
 	b := []
@@ -286,7 +258,7 @@ fn stub(g Gen, name str) {
 		u(b, g.shapes[g.free].index)
 		native.hex(b, "0B 0B 0B")
 	} else if name == "__pack_singles" {
-		_singles(b)
+		singles(b)
 	} else if name == "__unwind" {
 		// throw tag 0 with the recover point
 		g.tag = true

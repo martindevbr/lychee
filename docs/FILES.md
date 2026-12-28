@@ -369,7 +369,7 @@ One line per file, from the first comment of each. [ARCHITECTURE.md](ARCHITECTUR
 | tree/tast | 570 | The typed, lowered program that check/check.lych produces for the code generator |
 | tree/tast_walk | 200 | Walks over the typed tree |
 | wasm/cfg | 340 | The shape of a function's blocks as WebAssembly wants it: from a graph with jumps to nested blocks and loops |
-| wasm/code | 190 | What the generator of WebAssembly knows about the module: shapes of functions, numbers as bytes, static data |
+| wasm/code | 210 | What the generator of WebAssembly knows about the module: shapes of functions, numbers as bytes, static data |
 | wasm/emit | 420 | Pushes values in WebAssembly: operands, memory operands, conditions and instructions without effects |
 | wasm/func | 390 | One function in WebAssembly: its blocks as nested code, its locals, and the values that need none |
 | wasm/inst | 350 | Instructions with effects in WebAssembly: checked arithmetic, traps, reference counts, calls, stores |
@@ -377,7 +377,7 @@ One line per file, from the first comment of each. [ARCHITECTURE.md](ARCHITECTUR
 | wasm/loops | 170 | Loops of functions that run once, as functions of their own |
 | wasm/texts | 80 | The texts of a page: they come without what every text object has in memory, which __wasm_texts of std/os_wasm.lych adds before the program starts |
 | wasm/waits | 220 | Functions that can wait, for WebAssembly programs with threads: code to leave them in the middle and to come back |
-| wasm/wasm | 610 | WebAssembly: from the optimized form (ir/ir.lych) to a module, encoded here byte by byte |
+| wasm/wasm | 580 | WebAssembly: from the optimized form (ir/ir.lych) to a module, encoded here byte by byte |
 | wasm_tests | 420 | Tests of the WebAssembly back end |
 | x64/arith | 420 | Machine code of arithmetic: checked, integer, division, floats |
 | x64/asm | 340 | Encoding of x86-64 instructions, labels and jumps |
@@ -545,7 +545,7 @@ One line per file, from the first comment of each. [ARCHITECTURE.md](ARCHITECTUR
 | oauth | 230 | Sign in with others: any OpenID Connect provider (Google, Microsoft, Keycloak, Auth0 ...), GitHub, and passkeys |
 | oauth_fetch | 250 | Part of std/oauth: what is asked of the provider: its addresses, its keys, tokens |
 | oauth_token | 210 | Part of std/oauth: ID tokens (OpenID Connect Core 3.1.3.7, RFC 7515 to 7519) and the keys that sign them |
-| os_chip | 500 | System layer for a chip without an operating system: what the ESP32-C3 and the ESP32-S3 share |
+| os_chip | 490 | System layer for a chip without an operating system: what the ESP32-C3 and the ESP32-S3 share |
 | os_chip_c3 | 190 | The ESP32-C3: its serial ports, pins and exceptions, for os_chip.lych and std/chip |
 | os_chip_float | 320 | Floats of 64 bits without hardware (IEEE 754, to the nearest, ties to even), with the results of x86-64 |
 | os_chip_heap | 590 | The heap of a chip: a fixed piece of memory, blocks in steps of 16 bytes, neighbours joined when it is full |
@@ -575,7 +575,7 @@ One line per file, from the first comment of each. [ARCHITECTURE.md](ARCHITECTUR
 | os_macos_net | 300 | Part of std/os_macos.lych: sockets, names of hosts, and waiting for many descriptors with kqueue |
 | os_macos_proc | 500 | Part of std/os_macos.lych: other programs, and what the system knows about them |
 | os_macos_profile | 80 | Operating system layer for macOS: the clock of `lychee profile` and its file (std/profile.lych) |
-| os_wasm | 610 | Operating system layer for WebAssembly, over WASI preview 1: the process, memory, clocks and what WebAssembly lacks. std/os_windows.lych and ... |
+| os_wasm | 600 | Operating system layer for WebAssembly, over WASI preview 1: the process, memory, clocks and what WebAssembly lacks. std/os_windows.lych and ... |
 | os_wasm_files | 540 | Operating system layer for WebAssembly: files, for std/fs and std/db |
 | os_wasm_threads | 220 | Threads and channels for WebAssembly, for programs that call spawn: each thread is an instance of the module |
 | os_windows | 600 | Operating system layer for Windows |
@@ -583,7 +583,7 @@ One line per file, from the first comment of each. [ARCHITECTURE.md](ARCHITECTUR
 | os_windows_files | 510 | Operating system layer for Windows: files |
 | os_windows_lib | 60 | Libraries made of Lychee, for Windows: threads of the host, faults, memory for results |
 | os_windows_net | 460 | Operating system layer for Windows: sockets, for std/http and its client |
-| os_windows_proc | 390 | Operating system layer for Windows: programs that std/proc starts, watches and ends |
+| os_windows_proc | 380 | Operating system layer for Windows: programs that std/proc starts, watches and ends |
 | os_windows_profile | 150 | Operating system layer for Windows: the clock of `lychee profile` and its file (std/profile.lych) |
 | os_windows_run | 590 | Operating system layer for Windows: running other programs, and threads that only compute |
 | pack | 100 | Numbers as the bytes that a graphics card, a sound device or a file wants: 32-bit floats, 32-bit and 16-bit whole numbers |
