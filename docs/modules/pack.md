@@ -29,6 +29,8 @@ fn main() {
 - `at` can be any byte. WebGPU itself wants places and sizes that 4 divides.
 - To hand `out` to JavaScript without a copy, declare a function with `extern` that takes a `ptr` and give it the list: [WASM.md](../WASM.md).
 
+There are no lists of 32-bit floats: `[]f32` is an error (E001) that names `pack_f32`. Until 0.48.0 it was taken as `[]float`, with 8 bytes a number.
+
 `pack_f32` is machine code on x86-64 (SSE2) and ARM64 and a short loop of `f32.demote_f64` as WebAssembly. 100,000 matrices of 16 floats, 12.8 MB, in ms (Ryzen 5 5600GT, Windows 11, node 24, best of 15):
 
 | | Native | WebAssembly |

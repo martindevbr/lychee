@@ -458,7 +458,7 @@ fn type(p Parser) !Type {
 	if eat_at(p, '[') {
 		if p.c_names && kind(p) == TK_INT { return c_array(p) }
 		expect_sym(p, "]")?
-		return TyList(type(p)?)
+		return TyList(element_type(p)?)
 	}
 	if eat_at(p, '?') { return TyOpt(type(p)?) }
 	if at_sym(p, '&') || at_sym(p, '*') { fail px_fail(p, "no pointer or borrow types", "struct, slice and str values are already references; write the plain type") }
@@ -506,6 +506,14 @@ fn type(p Parser) !Type {
 	}
 	if p.c_names || (n == "f32" && p.c_types) { return TyName(n) }
 	return TyName(type_name(n))
+}
+
+// The type after `[]`. Who writes `[]f32` counts on 4 bytes a number, so it is not one more way to write `[]float`.
+fn element_type(p Parser) !Type {
+	if kind(p) == TK_IDENT && tok(p).text == "f32" {
+		fail px_fail(p, "there are no lists of `f32`: a number in a list of floats has 8 bytes", "write `[]float`; `pack_f32` of std/pack puts a part of it as 32-bit numbers into a `[]byte`")
+	}
+	return type(p)
 }
 
 // A part of a file that holds whole items: where it begins and ends, and the line it begins on.

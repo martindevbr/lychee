@@ -365,7 +365,7 @@ One line per file, from the first comment of each. [ARCHITECTURE.md](ARCHITECTUR
 | syntax/fixes | 320 | The fix of a diagnostic as changes to the text, where it is mechanical, and diagnostics as JSON |
 | syntax/lexer | 500 | Source text to tokens |
 | syntax/lexer_texts | 120 | Lexer of texts and characters: escapes, and the code inside `${ }` |
-| syntax/parser | 530 | Tokens to syntax tree, or error messages with fix hints |
+| syntax/parser | 540 | Tokens to syntax tree, or error messages with fix hints |
 | syntax/parser_c | 190 | Part of parser: structs, and what only declarations for C have: `extern struct`, `out`, blocks of functions of one library |
 | syntax/parser_expr | 490 | Parser of expressions and calls |
 | syntax/parser_literal | 260 | Parser of the literals of structs and functions, and of the tokens that tell them apart |
