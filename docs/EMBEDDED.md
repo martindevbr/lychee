@@ -25,7 +25,7 @@ fn main() {
 }
 ```
 
-`std/chip` has the pins (`pin_out pin_in pin_set pin_get`) and any 32-bit register of the reference manual (`reg_read reg_write`, one access each, in the order written). The serial port is standard input and output, so `println` and `read_line` work, and so do `sleep`, `time_ms` (from the start), `random` and channels. I2C and SPI are in [std/bus](modules/bus.md), which was tried with devices on the ESP32-S3 only. The rest of the standard library works too when it needs only memory: text, maps, JSON, regular expressions, hashes, math. Threads, files, sockets, other programs, the date and secret random numbers are compile errors, `E051`, with a `fix:`.
+`std/chip` has the pins (`pin_out pin_in pin_set pin_get`) and any 32-bit register of the reference manual (`reg_read reg_write`, one access each, in the order written). The serial port is standard input and output, so `println` and `read_line` work, and so do `sleep`, `time_ms` and `time_us` (from the start), `random` and channels. I2C and SPI are in [std/bus](modules/bus.md), which was tried with devices on the ESP32-S3 only. The rest of the standard library works too when it needs only memory: text, maps, JSON, regular expressions, hashes, math. Threads, files, sockets, other programs, the date and secret random numbers are compile errors, `E051`, with a `fix:`.
 
 ### What the compiler checks
 

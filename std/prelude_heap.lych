@@ -55,7 +55,13 @@ fn __chunk_new(n int) int {
 	__st(end, __chunks)
 	__st(end + 8, size)
 	__chunks = end
-	if own { return p }
+	if own {
+		// At another line of the page than the last one (std/prelude_large.lych), where the rounding left room for it. A
+		// block of a class takes an odd number of 64 KB, so no two of 64 in a row get the same.
+		at := p + (((__heap >> 16) * 2496) & 4032)
+		if at + n <= end { p = at }
+		return p
+	}
 	__hp = p
 	__hend = end
 	return 0

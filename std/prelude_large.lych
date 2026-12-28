@@ -11,7 +11,8 @@
 // system. A program that then asks for as much again does so in turns, and from there on that
 // much may wait.
 //
-// A large block starts 64 bytes after its pages, so that its data is aligned, with these words:
+// A large block starts at one of the 64 lines of its first page, each time another (__line_at), and its data 64 bytes
+// after that, so that it is aligned. Its memory ends where a page does. In front of the data are these words:
 //   +0 the next and +8 the one before of this thread's large blocks
 //   +16 the bytes in use and +24 those with memory, these 64 included. Between the two there
 //       may be anything
@@ -26,13 +27,18 @@ global __spare int
 // How much may wait when that is more than 64 MB, and the largest block that went back.
 global __spare_most int
 global __gone int
+// How far from the start of its pages the last block begins. If each began where its pages do, element i of all large
+// lists would fall into the same set of the first cache and of the second, which hold 8: a loop over more lists than
+// that found nothing in the caches, and took 25 times as long. The step is 39 lines, so that those that follow each
+// other are far apart.
+global __line_at int
 
 const __LARGE = 524280
 const __LARGE_CLASS = 255
 
 // The header of a zeroed block for n bytes, or 0.
 fn __large(n int) int {
-	need := (n + 64 + 65535) & -65536
+	need := __large_need(n)
 	m := __large_again(need)
 	if m == 0 {
 		if need <= __gone { __spare_most = max(__spare_most, need) }
@@ -50,14 +56,18 @@ fn __large(n int) int {
 			at = __os_reserve(size)
 			if at == 0 { return 0 }
 		}
-		m = (at + 2097151) & -2097152
+		pages := (at + 2097151) & -2097152
+		line := (__line_at + 2496) & 4032
+		__line_at = line
 		have := __large_pages(need)
-		if m + have > at + size { have = need }
-		if !__os_commit(m, have) {
+		if pages + have > at + size { have = need + 4096 }
+		if !__os_commit(pages, have) {
 			__os_unpages(at, size)
 			return 0
 		}
-		__os_huge(m, have)
+		__os_huge(pages, have)
+		m = pages + line
+		have -= line
 		__st(m, __larges)
 		if __larges != 0 { __st(__larges + 8, m) }
 		__larges = m
@@ -70,10 +80,15 @@ fn __large(n int) int {
 	return m + 56
 }
 
-// Memory comes in the steps of the heap, but at least 2 MB at once: on Linux that is one page,
-// where the first use of 512 small ones would stop the program as often.
+// The bytes that a block for n bytes uses: a page less than a multiple of 64 KB, wherever in the first page it starts.
+fn __large_need(n int) int {
+	return ((n + 64 + 4096 + 65535) & -65536) - 4096
+}
+
+// The memory for `need` bytes and the line that they start at. It comes in the steps of the heap, but at least 2 MB
+// at once: on Linux that is one page, where the first use of 512 small ones would stop the program as often.
 fn __large_pages(need int) int {
-	return __os_chunk_round(max(need, 2097152))
+	return __os_chunk_round(max(need + 4096, 2097152))
 }
 
 // A freed block with its first `need` bytes zero, or 0: the smallest with enough memory, else
@@ -111,9 +126,10 @@ fn __large_again(need int) int {
 fn __large_room(m, need int) bool {
 	have := __ld(m + 24)
 	if need <= have { return true }
-	more := __large_pages(need)
+	line := m & 4095
+	more := __large_pages(need) - line
 	if m + more > __ld(m + 32) + __ld(m + 40) || !__os_commit(m + have, more - have) { return false }
-	__os_huge(m, more)
+	__os_huge(m - line, more + line)
 	__st(m + 24, __cyc_grown(more, have))
 	return true
 }
@@ -123,7 +139,7 @@ fn __large_more(p, n int) bool {
 	m := p - 64
 	used := __ld(m + 16)
 	have := __ld(m + 24)
-	need := (n + 64 + 65535) & -65536
+	need := __large_need(n)
 	if need <= used { return true }
 	if !__large_room(m, need) { return false }
 	__fill(m + used, min(have, need) - used, 0)
@@ -206,7 +222,7 @@ fn __large_rest() {
 fn __large_leave(p int) {
 	if __ldb(p - 1) != __LARGE_CLASS { return }
 	from := (p + 24 + 65535) & -65536
-	to := p - 64 + __ld(p - 40)
+	to := (p - 64 + __ld(p - 40)) & -65536
 	if to > from { __os_drop(from, to - from) }
 }
 

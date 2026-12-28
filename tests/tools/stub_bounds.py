@@ -173,6 +173,8 @@ def main(name):
                     run(buf(0, n + off), n, off, 0x0101)
             elif name == "case_run":
                 run(buf(0, n // 16 * 16), buf(1, n // 16 * 16), n, 97)
+            elif name == "pack_singles":
+                run(buf(0, 4 * n), buf(1, 8 * n, ones), n)
             elif name == "peak":
                 run(buf(0, 8 * n), buf(1, 8 * n, ones), n, 1 << 62)
             elif name == "rots":
@@ -196,7 +198,7 @@ def able(name):
     return NEEDS[name] in flags
 
 
-NAMES = ["aes_ctr", "gcm_key", "gcm_wide", "poly1305_wide", "chacha20_poly1305", "ghash", "sha256", "sha512", "chacha20", "poly1305", "x25519", "x25519_adx", "x25519_base", "fe_mul", "fe_add", "fe_sub", "p256_double", "p256_add", "p256_base", "mont_mul", "rsa_mul", "rsa_enter", "mod_add", "mod_sub", "gemm", "dot", "axpy", "rot", "rots", "amax", "peak", "over", "flip", "both", "total", "moment", "fft4", "pair_run", "case_run"]
+NAMES = ["aes_ctr", "gcm_key", "gcm_wide", "poly1305_wide", "chacha20_poly1305", "ghash", "sha256", "sha512", "chacha20", "poly1305", "x25519", "x25519_adx", "x25519_base", "fe_mul", "fe_add", "fe_sub", "p256_double", "p256_add", "p256_base", "mont_mul", "rsa_mul", "rsa_enter", "mod_add", "mod_sub", "gemm", "dot", "axpy", "rot", "rots", "amax", "peak", "over", "flip", "both", "total", "moment", "fft4", "pair_run", "case_run", "pack_singles"]
 
 if __name__ == "__main__":
     if len(sys.argv) > 1:

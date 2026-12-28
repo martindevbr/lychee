@@ -15,7 +15,7 @@ const AN_STOP = 3
 fn is_stub(name str) bool {
 	at := find(name, "[")
 	if at >= 0 { name = name[..at] }
-	return contains(["__setgb", "__gsize", "__xchg", "__cas", "__xadd", "__pause", "__guard", "__unwind", "__sp", "__pc", "__code_start", "__trace_table", "__stop_word", "__sigreturn", "__clone", "__exit_thread", "__arm_copy", "__arm_fill", "__get_shared", "__set_shared", "__mac_globals", "__sum_run"], name)
+	return contains(["__setgb", "__gsize", "__xchg", "__cas", "__xadd", "__pause", "__guard", "__unwind", "__sp", "__pc", "__code_start", "__trace_table", "__stop_word", "__sigreturn", "__clone", "__exit_thread", "__arm_copy", "__arm_fill", "__get_shared", "__set_shared", "__mac_globals", "__sum_run", "__pack_singles"], name)
 }
 
 const DMB_ISH = 0xD5033BBF
@@ -137,6 +137,38 @@ fn fill(a native.Asm) {
 	an_ret(a)
 }
 
+// The x2 floats at x1 as 32-bit ones at x0 (std/pack.lych): four at a time, then one by one.
+fn _singles(a native.Asm) {
+	four := native.label(a)
+	few := native.label(a)
+	one := native.label(a)
+	out := native.label(a)
+	rri(a, AO_SUBS, 2, 2, 4)
+	bcond(a, 11, false, few)
+	native.bind(a, four)
+	// ldur q0, [x1]; ldur q1, [x1, 16]; fcvtn v0.2s, v0.2d; fcvtn2 v0.4s, v1.2d; stur q0, [x0]
+	for v in [0x3CC00020, 0x3CC10021, 0x0E616800, 0x4E616820, 0x3C800000] { w(a, v) }
+	rri(a, AO_ADD, 1, 1, 32)
+	rri(a, AO_ADD, 0, 0, 16)
+	rri(a, AO_SUBS, 2, 2, 4)
+	bcond(a, 10, false, four)
+	native.bind(a, few)
+	rri(a, AO_ADDS, 2, 2, 4)
+	bcond(a, 0, false, out)
+	native.bind(a, one)
+	am_mem(a, AL_X, 3, 1, 0)
+	// fmov d0, x3; fcvtn v0.2s, v0.2d; umov w3, v0.s[0]
+	for v in [0x9E670060, 0x0E616800, 0x0E043C03] { w(a, v) }
+	am_mem(a, AS_W, 3, 0, 0)
+	rri(a, AO_ADD, 1, 1, 8)
+	rri(a, AO_ADD, 0, 0, 4)
+	rri(a, AO_SUBS, 2, 2, 1)
+	bcond(a, 1, false, one)
+	native.bind(a, out)
+	mov_i(a, 0, 0)
+	an_ret(a)
+}
+
 // Appends the code of a stub. Returns what the two instructions at its start are the address
 // of, for the caller to fill in.
 fn an_stub(a native.Asm, name str, nglobals int) int {
@@ -186,6 +218,8 @@ fn an_stub(a native.Asm, name str, nglobals int) int {
 		// stlr x1, [x0]
 		w(a, 0xC89FFC01)
 		an_ret(a)
+	} else if name == "__pack_singles" {
+		_singles(a)
 	} else if name == "__pause" {
 		// yield
 		w(a, 0xD503203F)

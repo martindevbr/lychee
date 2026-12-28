@@ -257,6 +257,32 @@ test "no two values share a home while both are needed" {
 	}
 }
 
+test "a matrix times a vector in a loop makes no object" {
+	src := "struct V { x float  y float  z float }
+fn times(m []float, p V) V {
+	return V{x: m[0] * p.x + m[4] * p.y + m[8] * p.z + m[12], y: m[1] * p.x + m[5] * p.y + m[9] * p.z + m[13], z: m[2] * p.x + m[6] * p.y + m[10] * p.z + m[14]}
+}
+fn moved(m, xs []float) float {
+	s := 0.0
+	for x in xs { s += times(m, times(m, V{x: x, y: 2.0, z: 3.0})).y }
+	return s
+}
+fn main() { println(moved(make([]float, 16, len(args())), make([]float, len(args()), 1))) }
+"
+	cx := irt_lower(load.load_source("t.lych", src, load.BUILD, "std"))?
+	p := back.optimize(cx, lower.program(cx), false)
+	looked := 0
+	for of in p.funcs {
+		if f := of {
+			if f.name != "moved" { continue }
+			looked += 1
+			text := irt_text(f, cx.names)
+			assert !contains(text, "__new") && !contains(text, "times")
+		}
+	}
+	assert looked == 1
+}
+
 test "the whole back end leaves no objects" {
 	before := live_objects()
 	for linux in [false, true] {

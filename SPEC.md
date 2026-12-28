@@ -57,6 +57,7 @@ fn main() ! {                                             // an error leaves mai
 
 test "parse" {
 	assert error_of(parse("x")) == "bad line: x"
+	assert_stops("out of bounds", () => [1][5])?  // a runtime error with these words
 }
 ```
 
@@ -86,7 +87,7 @@ sort_by(xs, x => x.key)  sort(xs, (a, b) => a < b)   map(xs, f) filter any all  
 make([]T, n, value)  make(map[K]V)  contains(xs, v)  bisect(sorted, v)   keys(m)  delete(m, k)
 split(s, sep) join(xs, sep) trim lower upper  replace(s, old, new) repeat(s, n) pad_left(s, width) or (s, width, "0") pad_right
 contains starts_with ends_with (s, part)  find(s, part) int, -1 if absent  find_from(s, part, start) find_last   bytes(s) []byte
-sleep(ms)
+sleep(ms)  time_us() (a clock in microseconds)
 ```
 
 ## The library in one look
@@ -124,7 +125,7 @@ Without an import: `run("cmd | more", RunOptions{input: "", timeout: 5000})?` go
 
 ## Modules
 
-Only for what is not above: `lychee spec http db` tells the rest of modules, `lychee doc sort_by` what a function does, `lychee start "the task in a few words"` prints a tested program close to it. There are also `web` (sites with sessions and forms), `ws`, `wire` (functions of another program), `ui` (pages without JavaScript), `net`, `postgres`, `jobs`, `mail`, `ai`, `oauth`, `log`, `template`, `crypto`, `compress`, `zip`, `xlsx`, `math`, `big`, `decimal` (money), `linalg`, `sparse`, `solve`, `special`, `stats`, `fourier`, `heap`, `deque`, `chip`, `bus`, `extern` (C libraries; libraries for C and Python), `threads` (channels, `select`, signals), `proc`, `packages` (several files).
+Only for what is not above: `lychee spec http db` tells the rest of modules, `lychee doc sort_by` what a function does, `lychee start "the task in a few words"` prints a tested program close to it. There are also `pack` (numbers as 32-bit ones in a []byte, for WebGPU), `web` (sites with sessions and forms), `ws`, `wire` (functions of another program), `ui` (pages without JavaScript), `net`, `postgres`, `jobs`, `mail`, `ai`, `oauth`, `log`, `template`, `crypto`, `compress`, `zip`, `xlsx`, `math`, `big`, `decimal` (money), `linalg`, `sparse`, `solve`, `special`, `stats`, `fourier`, `heap`, `deque`, `chip`, `bus`, `extern` (C libraries; libraries for C and Python), `threads` (channels, `select`, signals), `proc`, `packages` (several files).
 
 ## Modules in detail
 
@@ -295,9 +296,9 @@ Paths are written with `/` on every system. A name from outside: `path_name(x)`,
 
 ### std/chip
 
-Firmware for a microcontroller: `lychee build --target esp32s3 main.lych` (or `esp32c3`) writes `main.bin`; `check`, `test` and `run` take `--target` too. `run` simulates the chip: standard input and output are its serial port, pins and time are there, buses are not (std/bus: tapes). `read_line`, `println`, lists, maps, `sleep` and `time_ms` work as anywhere; there are no threads, files or network.
+Firmware for a microcontroller: `lychee build --target esp32s3 main.lych` (or `esp32c3`) writes `main.bin`; `check`, `test` and `run` take `--target` too. `run` simulates the chip: standard input and output are its serial port, pins and time are there, buses are not (std/bus: tapes). `read_line`, `println`, lists, maps, `sleep`, `time_ms` and `time_us` work as anywhere; there are no threads, files or network.
 
-`import "std/chip"`: `pin_out(pin)`, `pin_in(pin, pull_up)`, `pin_set(pin, on)`, `pin_get(pin) bool`, `rgb_led(pin, r, g, b)` (0 to 255), `time_us() int`, `reg_read(addr) int`, `reg_write(addr, v)`. Handlers: `on_pin(pin, "falling", () => { ... })` (or `"rising"`, `"change"`), `on_button(pin, f)`, `n := every(ms, f)`, `after(ms, f)`, `stop_timer(n)`, `off_pin(pin)`; they run only while the program waits, in `sleep`, `read_line`, `recv` or `wait_events()` (for ever), never at the same time as other code. `watchdog(3000)` starts the program anew when `watchdog_feed()` does not come in time. `deep_sleep(ms)` and `deep_sleep_pin(pin, high, ms)` do not return: the program starts anew with empty memory, and `woke_by()` says `"timer"`, `"pin"`, `"watchdog"` or `"power"`; `light_sleep(ms)` goes on after it. `chip_mhz(80)` saves current (160; ESP32-S3 also 240). When `main` ends the chip stops, so a device goes on in `while true { ... }` or `wait_events()`. The compiler checks pins, buses and memory (E053): name the board with `chip_board("cardputer")`, a pin with two jobs on purpose with `pin_allow(pin)`.
+`import "std/chip"`: `pin_out(pin)`, `pin_in(pin, pull_up)`, `pin_set(pin, on)`, `pin_get(pin) bool`, `rgb_led(pin, r, g, b)` (0 to 255), `reg_read(addr) int`, `reg_write(addr, v)`. Handlers: `on_pin(pin, "falling", () => { ... })` (or `"rising"`, `"change"`), `on_button(pin, f)`, `n := every(ms, f)`, `after(ms, f)`, `stop_timer(n)`, `off_pin(pin)`; they run only while the program waits, in `sleep`, `read_line`, `recv` or `wait_events()` (for ever), never at the same time as other code. `watchdog(3000)` starts the program anew when `watchdog_feed()` does not come in time. `deep_sleep(ms)` and `deep_sleep_pin(pin, high, ms)` do not return: the program starts anew with empty memory, and `woke_by()` says `"timer"`, `"pin"`, `"watchdog"` or `"power"`; `light_sleep(ms)` goes on after it. `chip_mhz(80)` saves current (160; ESP32-S3 also 240). When `main` ends the chip stops, so a device goes on in `while true { ... }` or `wait_events()`. The compiler checks pins, buses and memory (E053): name the board with `chip_board("cardputer")`, a pin with two jobs on purpose with `pin_allow(pin)`.
 
 `lychee flash main.lych` writes a program into the chip on a serial port and starts it; `--monitor` then shows what it prints (alone: `lychee monitor`) until it ends or for `--for 10` seconds.
 
@@ -584,6 +585,10 @@ put_u32(buf, v)  get_u32(s, at)
 ### std/deque
 
 `import "std/deque"`: `d := Deque[int]{}`, `push_back push_front pop_back pop_front deque_len`.
+
+### std/pack
+
+`import "std/pack"`: `pack_f32(out, at, xs, from, to)` writes `xs[from..to]` as 32-bit floats into the `[]byte` out from byte `at` on, lowest byte first; `pack_i32`, `pack_u16` the same for `[]int`. out must be long enough.
 
 ### std/linalg
 

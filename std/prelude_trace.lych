@@ -147,6 +147,19 @@ fn __attempt_failed(e str) str {
 	return trim_end(e)
 }
 
+// For tests: runs f, which has to stop on a runtime error with `words` in its message, as in
+// `assert_stops("out of bounds", () => xs[9])?`. When it does not, the error says what happened instead; an error that f
+// returns is no stop.
+fn assert_stops(words str, f fn() !) ! {
+	e := ""
+	__attempt_plain(f) catch why { e = why }
+	if e == "" { fail "it did not stop, wanted: ${words}" }
+	if !starts_with(e, "trap: ") { fail "it did not stop but failed: ${e}" }
+	// Not in the trace, which has the names of functions.
+	e = split(e[6..], "\n  at ")[0]
+	if !contains(e, words) { fail "wanted: ${words}, but it stopped with: ${e}" }
+}
+
 // For a function that returns nothing; the compiler calls it.
 fn __attempt_plain(f fn() !) ! {
 	a := __AttemptPlain[int]{run: f}

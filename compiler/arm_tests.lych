@@ -206,7 +206,7 @@ fn at_sim(code []byte, threads int) arm64_sim.Sim {
 	for k, b in code { mem[k] = b }
 	s := arm64_sim.Sim{mem: mem, base: AT_BASE, low: AT_BASE, pages: make([]byte, 64, 7), text: AT_BASE, code: make([]?arm64_sim.Inst, len(code) / 4), threads: [], host: arm64_sim.Host{handlers: make(map[int]int), limits: make(map[str]int)}, log_t: make([]int, arm64_sim.AX_LOG), log_at: make([]int, arm64_sim.AX_LOG, -1), log_old: make([]int, arm64_sim.AX_LOG), rnd: 1}
 	for k in 0..threads {
-		t := arm64_sim.Thread{id: k, x: make([]int, 34), d: make([]int, 32), when: make([]int, 34), seen: make(map[int]int), pc: AT_BASE}
+		t := arm64_sim.Thread{id: k, x: make([]int, 34), d: make([]int, 32), hi: make([]int, 32), when: make([]int, 34), seen: make(map[int]int), pc: AT_BASE}
 		t.x[32] = AT_BASE + 196608 + 16384 * k
 		append(s.threads, t)
 	}
@@ -355,6 +355,37 @@ test "copy and fill of any length, also over themselves" {
 		assert arm64_sim.ax_run(s, t, 100000) == arm64_sim.AE_BAD || t.pc == AT_BASE + 200000
 		assert s.mem == want
 		for k in 7..30 { assert t.x[k] == k }
+	}
+}
+
+test "floats of 64 bits become some of 32" {
+	random_seed(4)
+	for n in 0..14 {
+		a := native.asm()
+		arm64.an_stub(a, "__pack_singles", 0)
+		assert arm64.resolve(a)
+		s := at_sim(a.code, 1)
+		t := s.threads[0]
+		for k in 65536..100000 { s.mem[k] = 0xA5 }
+		// 1/7 as both kinds of float, with other signs and powers of two that both have.
+		want := s.mem[..]
+		for k in 0..n {
+			sign := random(2)
+			power := random(200) - 100
+			long := (sign << 63) | ((1020 + power) << 52) | 0x2492492492492
+			short := (sign << 31) | ((124 + power) << 23) | 0x124925
+			for j in 0..8 { s.mem[90000 + 8 * k + j] = byte((long >> (8 * j)) & 255) }
+			for j in 0..8 { want[90000 + 8 * k + j] = byte((long >> (8 * j)) & 255) }
+			for j in 0..4 { want[70001 + 4 * k + j] = byte((short >> (8 * j)) & 255) }
+		}
+		t.x[0] = AT_BASE + 70001
+		t.x[1] = AT_BASE + 90000
+		t.x[2] = n
+		t.x[30] = AT_BASE + 200000
+		for k in 4..30 { t.x[k] = k }
+		assert arm64_sim.ax_run(s, t, 100000) == arm64_sim.AE_BAD || t.pc == AT_BASE + 200000
+		assert s.mem == want
+		for k in 4..30 { assert t.x[k] == k }
 	}
 }
 

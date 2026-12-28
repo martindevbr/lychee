@@ -32,7 +32,7 @@ fn section(out []byte, id int, body []byte) {
 
 // Functions whose code is written here (stub): their Lychee body is a placeholder.
 fn is_stub(name str) bool {
-	return contains(["__guard", "__unwind", "__mem_grow", "__wasm_retain", "__wasm_release"], check.plain(name))
+	return contains(["__guard", "__unwind", "__mem_grow", "__wasm_retain", "__wasm_release", "__pack_singles"], check.plain(name))
 }
 
 // Whether the program draws a page (std/ui). Its visitors wait for every byte, so its code is made short, and the
@@ -257,6 +257,8 @@ fn stub(g Gen, name str) {
 		native.hex(b, "01 02 7F 2000 A7 22 01 04 40 2001 4108 6B 22 01 2001 280200 4101 6B 22 02 360200 2002 45 04 40 2000 10")
 		u(b, g.shapes[g.free].index)
 		native.hex(b, "0B 0B 0B")
+	} else if name == "__pack_singles" {
+		singles(b)
 	} else if name == "__unwind" {
 		// throw tag 0 with the recover point
 		g.tag = true

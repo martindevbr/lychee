@@ -60,6 +60,34 @@ fn main() {
 	println(bad)
 	if bad > 0 { exit(5) }
 }
+=== large blocks begin at a line of the page each
+# Otherwise a loop over many large lists finds nothing in the caches. The memory of each is whole all the same. This
+# mode has blocks of its own, so the functions of the native heap are called by name.
+fn main() {
+	at := []
+	seen := make(map[int]bool)
+	for k in 0..12 {
+		n := 600000 + k * 8184
+		p := __large(n) + 8
+		seen[p & 4095] = true
+		if p & 63 != 0 || __ld(p) != 0 || __ld(p + n - 8) != 0 { exit(5) }
+		__st(p, k)
+		__st(p + n - 8, k)
+		append(at, p)
+	}
+	if len(seen) != 12 { exit(6) }
+	for k, p in at {
+		if __ld(p) != k || __ld(p + 600000 + k * 8184 - 8) != k { exit(7) }
+		__large_free(p)
+	}
+	p := __large(1 << 20) + 8
+	for k in 0..5 {
+		__st(p + (1 << 20 << k) - 8, k)
+		if !__large_more(p, 1 << 20 << (k + 1)) || __ld(p + (1 << 20 << (k + 1)) - 8) != 0 { exit(8) }
+	}
+	for k in 0..5 { if __ld(p + (1 << 20 << k) - 8) != k { exit(9) } }
+	__large_free(p)
+}
 === a large block freed long ago
 > read of 8 bytes
 > no block is near that address
