@@ -75,28 +75,27 @@ b6:  ; depth 2
     if v3 Gt 3 then b7 else b10
 b7:  ; depth 2
     v55 = add v3, -3
+    v56 = mul v52, 3
+    v57 = shl v52, 2
     if v9 Lt v55 then b8 else b10
 b8:  ; depth 3
     v38 = load [v49 + v9*8]
     v41 = load [v53]
     v42 = mulo(0) v38, v41
     v8 = addo(0) v8, v42
-    v53 = add v53, v52
     v38 = load [v49 + v9*8 + 8]
-    v41 = load [v53]
+    v41 = load [v53 + v52*1]
     v42 = mulo(0) v38, v41
     v8 = addo(0) v8, v42
-    v53 = add v53, v52
     v38 = load [v49 + v9*8 + 16]
-    v41 = load [v53]
+    v41 = load [v53 + v52*2]
     v42 = mulo(0) v38, v41
     v8 = addo(0) v8, v42
-    v53 = add v53, v52
     v38 = load [v49 + v9*8 + 24]
-    v41 = load [v53]
+    v41 = load [v53 + v56*1]
     v42 = mulo(0) v38, v41
     v8 = addo(0) v8, v42
-    v53 = add v53, v52
+    v53 = add v53, v57
     v9 = add v9, 4
     if v9 Lt v55 then b8 else b9
 b9:  ; depth 2
@@ -147,8 +146,8 @@ b17:
     ret v30
 }
 
-; homes: v0=rcx v1=rdx v3=r9 v2=[0] v4=rax v13=rbx v14=[3] v18=rsi v19=[4] v25=[2] v26=[1] v6=r12 v8=r13 v9=r14 v36=r15 v31=r8 v32=rbp v34=r8 v35=r8 v45=r8 v46=r8 v47=r8 v48=r15 v49=r8 v50=rbp v51=rbp v52=r15 v53=rbp v55=rdi v38=rcx v41=rdx v42=rcx v11=rcx v12=rcx v15=rcx v16=rdx v17=rdx v20=rdx v21=rcx v23=rcx v24=rcx v27=r9 v28=rax v29=rax v30=rax
-; stack slots: 5
+; homes: v0=rcx v1=rdx v3=r9 v2=[0] v4=rax v13=[5] v14=[3] v18=[6] v19=[4] v25=[2] v26=[1] v6=r12 v8=r13 v9=r14 v36=r15 v31=r8 v32=rbp v34=r8 v35=r8 v45=r8 v46=r8 v47=r8 v48=r15 v49=r8 v50=rbp v51=rbp v52=r15 v53=rbp v55=rdi v56=rcx v57=rdx v38=rbx v41=rsi v42=rbx v11=rcx v12=rcx v15=rcx v16=rdx v17=rdx v20=rdx v21=rcx v23=rcx v24=rcx v27=r9 v28=rax v29=rax v30=rax
+; stack slots: 7
 
 fn search_all(v0) {
 b0:
