@@ -11,7 +11,6 @@ rgb_led(pin int, red int, green int, blue int)
                                   the coloured light of many boards (WS2812), each colour 0 to 255
 chip_board(name str)              the board, as in chip_board("cardputer"): its pins are checked too; no code
 pin_allow(pin int)                two uses of a pin, or its USB port, on purpose; no code
-time_us() int                     microseconds since the start of the chip
 on_pin(pin int, edge str, f fn()) runs f at every edge, "rising", "falling" or "change", while the program waits
 on_button(pin int, f fn())        makes the pin an input that is held high, and runs f each time it is pressed to ground
 off_pin(pin int)                  the pin has no handlers any more

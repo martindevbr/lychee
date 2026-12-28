@@ -253,6 +253,13 @@ fn __os_ticks() int {
 	return __ld(ts) * 1000 + __ld(ts + 8) / 1000000
 }
 
+// Microseconds on the same clock.
+fn __os_micros() int {
+	ts := __scratch()
+	__os_clock(1, ts)
+	return __ld(ts) * 1000000 + __ld(ts + 8) / 1000
+}
+
 // Nanoseconds on the same clock.
 fn __os_nanos() int {
 	ts := __scratch()

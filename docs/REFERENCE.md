@@ -752,6 +752,7 @@ read_bytes(n int) []byte      the next n bytes of standard input, as a protocol 
 eprintln(a, b)                like println, to standard error
 env(name str) ?str            environment variable
 time_ms() int                 milliseconds since system start, for measuring; unix_ms() of std/time is the time of day
+time_us() int                 microseconds on the same clock, for what takes less than a millisecond
 unix_time() int               seconds since 1970-01-01 UTC
 sleep(ms int)
 random(n int) int             0 to n-1, not for cryptography

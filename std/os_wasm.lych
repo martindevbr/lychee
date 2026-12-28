@@ -326,6 +326,11 @@ fn __os_ticks() int {
 	return __wasm_clock(1) / 1000000
 }
 
+// Microseconds on the same clock.
+fn __os_micros() int {
+	return __wasm_clock(1) / 1000
+}
+
 // Takes the place of __par_do: nothing in WebAssembly shares the memory of the program yet.
 fn __wasm_par_do(n, f, words, code, worker, each, alone int) ! {
 	__par_alone(n, f, each)?

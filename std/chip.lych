@@ -5,7 +5,6 @@
 //   pin_in(9, true)          pin 9 is an input, held high inside the chip until something pulls it low
 //   if !pin_get(9) { }       ... the button to ground is pressed
 //   rgb_led(48, 0, 20, 0)    the coloured light of a board, green and not bright
-//   time_us()                microseconds since the start
 //   on_pin(4, "rising", () => { ... })   runs it for every edge while the program waits: "rising", "falling", "change"
 //   on_button(9, () => { ... })          a button to ground was pressed
 //   every(500, () => { ... })            twice a second; after(2000, () => { ... }) once
@@ -15,7 +14,7 @@
 //   watchdog(3000)           starts the program anew when watchdog_feed() does not come for 3 seconds
 //   deep_sleep(60000)        nearly no current for a minute, then the program starts anew; woke_by() says "timer"
 //
-// sleep(ms), time_ms(), read_line() and println() of the core work as everywhere: the serial
+// sleep(ms), time_ms(), time_us(), read_line() and println() of the core work as everywhere: the serial
 // port is standard input and output.
 
 import "std/chip_sleep"
@@ -96,11 +95,6 @@ fn rgb_led(pin, red, green, blue int) {
 	}
 	if __has_threads() { __irq_back(state) }
 	if __has_events() && __event_block != 0 { __irq_on(__event_block) }
-}
-
-// Microseconds since the start of the chip, for short times; time_ms() has milliseconds.
-fn time_us() int {
-	return __timer_ticks() / 16
 }
 
 // Sets the clock of the processor to 80 or 160 MHz, on the ESP32-S3 also 240, and returns what it is now: less when

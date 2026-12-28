@@ -315,3 +315,17 @@ test "character literals" {
 	assert "\\"[0] == 92
 	assert len("a\\n") == 3 && len("a\n") == 2
 }
+
+test "time_us is time_ms, finer" {
+	for _ in 0..100 {
+		a := time_ms()
+		u := time_us()
+		b := time_ms()
+		assert a * 1000 <= u && u < (b + 1) * 1000
+	}
+	from := time_us()
+	seen := make(map[int]bool)
+	while time_us() - from < 20000 { seen[time_us()] = true }
+	// The interpreter has the milliseconds of the program that it is.
+	assert len(seen) > 200 || (env("LYCHEE_INTERP") or "") != ""
+}
