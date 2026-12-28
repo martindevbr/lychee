@@ -62,6 +62,7 @@ fn main() ! {                                             // an error leaves mai
 
 test "parse" {
 	assert error_of(parse("x")) == "bad line: x"
+	assert_stops("out of bounds", () => [1][5])?  // a runtime error with these words
 }
 ```
 
@@ -91,7 +92,7 @@ sort_by(xs, x => x.key)  sort(xs, (a, b) => a < b)   map(xs, f) filter any all  
 make([]T, n, value)  make(map[K]V)  contains(xs, v)  bisect(sorted, v)   keys(m)  delete(m, k)
 split(s, sep) join(xs, sep) trim lower upper  replace(s, old, new) repeat(s, n) pad_left(s, width) or (s, width, "0") pad_right
 contains starts_with ends_with (s, part)  find(s, part) int, -1 if absent  find_from(s, part, start) find_last   bytes(s) []byte
-sleep(ms)
+sleep(ms)  time_us() (a clock in microseconds)
 ```
 
 ## The library in one look
@@ -129,7 +130,7 @@ Without an import: `run("cmd | more", RunOptions{input: "", timeout: 5000})?` go
 
 ## Modules
 
-Only for what is not above: `lychee spec http db` tells the rest of modules, `lychee doc sort_by` what a function does, `lychee start "the task in a few words"` prints a tested program close to it. There are also `web` (sites with sessions and forms), `ws`, `wire` (functions of another program), `ui` (pages without JavaScript), `net`, `postgres`, `jobs`, `mail`, `ai`, `oauth`, `log`, `template`, `crypto`, `compress`, `zip`, `xlsx`, `math`, `big`, `decimal` (money), `linalg`, `sparse`, `solve`, `special`, `stats`, `fourier`, `heap`, `deque`, `chip`, `bus`, `extern` (C libraries; libraries for C and Python), `threads` (channels, `select`, signals), `proc`, `packages` (several files).
+Only for what is not above: `lychee spec http db` tells the rest of modules, `lychee doc sort_by` what a function does, `lychee start "the task in a few words"` prints a tested program close to it. There are also `pack` (numbers as 32-bit ones in a []byte, for WebGPU), `web` (sites with sessions and forms), `ws`, `wire` (functions of another program), `ui` (pages without JavaScript), `net`, `postgres`, `jobs`, `mail`, `ai`, `oauth`, `log`, `template`, `crypto`, `compress`, `zip`, `xlsx`, `math`, `big`, `decimal` (money), `linalg`, `sparse`, `solve`, `special`, `stats`, `fourier`, `heap`, `deque`, `chip`, `bus`, `extern` (C libraries; libraries for C and Python), `threads` (channels, `select`, signals), `proc`, `packages` (several files).
 
 ## More
 
