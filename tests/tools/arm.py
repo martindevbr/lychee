@@ -409,7 +409,7 @@ def reading(op, i, at):
         return f"{op[1:]} v{rd}.16b, v{rn}.16b" + (f", v{rm}.16b" if op != "vnot" else "")
     if op in ("dfsqrt", "dscvtf"):
         return f"{op[1:]} v{rd}.2d, v{rn}.2d"
-    if op in ("dadd", "dsub", "dcmgt", "dcmeq", "dfadd", "dfsub", "dfmul", "dfdiv", "dfmla", "dfcmgt", "dfcmeq"):
+    if op in ("dadd", "dsub", "dcmgt", "dcmeq", "dfadd", "dfsub", "dfmul", "dfdiv", "dfmla", "dfcmgt", "dfcmeq", "dsqadd", "dsqsub"):
         return f"{op[1:]} v{rd}.2d, v{rn}.2d, v{rm}.2d"
     if op in ("ldrq", "strq"):
         name = op[:3] if imm % 16 == 0 and (imm >= 0 or mode) else op[:2].replace("st", "stu").replace("ld", "ldu") + "r"
@@ -544,8 +544,9 @@ def llvm(files):
             r = subprocess.run([found, "-d", "-M", "no-aliases", "--no-show-raw-insn", obj], capture_output=True, text=True, check=True)
             theirs = [(int(m[1], 16), plain(m[2])) for m in re.finditer(r"^\s*([0-9a-f]+):\s+(.*)$", r.stdout, re.M)]
             mine = subprocess.run([*simulator(), "decode", raw], capture_output=True, text=True, check=True).stdout.split("\n")
-            for (at, want), line in zip(theirs, mine):
-                op, *rest = (int(x) for x in line.split())
+            # By address: llvm leaves out words that are 0, as those before the first function.
+            for at, want in theirs:
+                op, *rest = (int(x) for x in mine[at // 4].split())
                 got = reading(kind[op], rest, at)
                 total += 1
                 # Without aliases LLVM writes the shift of an index even when its bit is 0.
