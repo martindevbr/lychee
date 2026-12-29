@@ -94,13 +94,12 @@ fn _title(p back.Prog, func int) str {
 	return "${profile_name(p, func)}  ${profile_file(p, f.file)}:${f.pos >> 24}"
 }
 
-// Adds the samples of one file to the shares of the functions, and returns how many there were. Those outside of the
-// program's functions go to the share "".
+// Adds the samples of one file to the shares of the functions, and returns how many were in them. Those outside of
+// the program's functions go to the share "": how long node takes to start says nothing about the program.
 fn _shares(p back.Prog, nodes []_Node, shares map[str]_Share) int {
 	total := 0
 	for n in nodes {
 		if n.hits == 0 { continue }
-		total += n.hits
 		seen := []
 		doing := ""
 		k := n
@@ -127,13 +126,13 @@ fn _shares(p back.Prog, nodes []_Node, shares map[str]_Share) int {
 		if len(seen) == 0 {
 			if !has(shares, "") { shares[""] = _Share{doing: {}} }
 			shares[""].weight += n.hits
-		}
+		} else { total += n.hits }
 	}
 	return total
 }
 
 fn _report(p back.Prog, shares map[str]_Share, total, took int) str {
-	out := ["", "profile of ${name_of_main(p)} in WebAssembly: ran ${profile_seconds(took * 1000)}", "${total} samples, taken by node; small functions count in those that call them"]
+	out := ["", "profile of ${name_of_main(p)} in WebAssembly: ran ${profile_seconds(took * 1000)}", "${total} samples in its functions, taken by node; small functions count in those that call them"]
 	rows := []
 	for name, s in shares {
 		if name != "" { append(rows, s) }
@@ -156,7 +155,7 @@ fn _report(p back.Prog, shares map[str]_Share, total, took int) str {
 		if len(doing) > 0 { append(out, "                             ${join(doing, ", ")}") }
 	}
 	if rest := shares[""] {
-		if rest.weight * 100 >= total { append(out, "${pad_left(profile_percent(rest.weight, total), 7)}  outside of the program's functions: node starts, compiles the module and collects garbage") }
+		append(out, "not counted above: ${rest.weight} samples outside of the program's functions, while node starts, compiles the module and collects garbage")
 	}
 	return "${join(out, "\n")}\n"
 }
