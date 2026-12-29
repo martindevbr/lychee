@@ -1,0 +1,61 @@
+// How deep functions that call themselves get with the stack of a chip, 16 KB: each form at least as deep as in 0.48.0. Where a value
+// that no call has to keep gets a saved register all the same, the frames grow, and programs that were right end here.
+// "fine", or the forms that end too early:
+//   lychee run --target esp32c3 tests/tools/chip_depth.lych
+
+struct Tree { left ?Tree  right ?Tree  value int }
+
+fn one(n int) int {
+	if n == 0 { return 0 }
+	return one(n - 1) + n
+}
+
+fn two(n, m int) int {
+	if n == 0 { return m }
+	return two(n - 1, m + 1) + 1
+}
+
+fn walk(t ?Tree) int {
+	x := t or return 0
+	return walk(x.left) + x.value + walk(x.right)
+}
+
+fn tried(n int) !int {
+	if n < 0 { fail "below" }
+	if n == 0 { return 0 }
+	return tried(n - 1)? + 1
+}
+
+fn passed(n int, xs []int) !int {
+	if n == 0 { return len(xs) }
+	return passed(n - 1, xs)? + xs[n % len(xs)]
+}
+
+fn said(n int, s str) str {
+	if n == 0 { return s }
+	return said(n - 1, s) + "."
+}
+
+fn chain(n int) ?Tree {
+	t := Tree{value: 0}
+	for i in 1..n { t = Tree{left: t, value: i} }
+	return t
+}
+
+// The trees are freed by the caller, who has more stack.
+fn reach(name str, d, want int, f fn(int) int) {
+	got := attempt(() => f(d)) catch e { -1 }
+	if got != want { println(name, "ends before", d) }
+}
+
+fn main() {
+	xs := [1, 2, 3]
+	tree := chain(990)
+	reach("one argument", 990, 490545, n => one(n))
+	reach("two arguments", 1990, 3983, n => two(n, 3))
+	reach("a walk over a tree", 990, 489555, n => walk(tree))
+	reach("with ?", 1990, 1990, n => tried(n) or -1)
+	reach("a list and ?", 655, 1313, n => passed(n, xs) or -1)
+	reach("a text", 1880, 1881, n => len(said(n, "x")))
+	println("fine")
+}

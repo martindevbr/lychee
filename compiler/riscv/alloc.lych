@@ -61,9 +61,11 @@ struct Scan {
 	weight []int
 	hint []int
 	near []int
-	calls []int
-	// calls and short helpers
-	links []int
+	// Which values are needed after a call that they were there before: a call, or also a short helper.
+	calls []bool
+	links []bool
+	// there is one of these at all
+	linked bool
 }
 
 fn touch(s Scan, x, p int) {
@@ -75,11 +77,12 @@ fn scan(f RvFunc, bank Bank) Scan {
 	runs := rl_runs(f)
 	live := rl_live(f, runs)
 	n := f.nv
-	s := Scan{start: make([]int, n, 1 << 40), end: make([]int, n, -1), weight: make([]int, n), hint: make([]int, n, -1), near: make([]int, n, -1), calls: [], links: []}
+	s := Scan{start: make([]int, n, 1 << 40), end: make([]int, n, -1), weight: make([]int, n), hint: make([]int, n, -1), near: make([]int, n, -1), calls: make([]bool, n), links: make([]bool, n)}
 	xs := []
 	for k, r in runs {
 		// Live at the end of a run: from a write in it, or through all of it.
 		seen := make(map[int]bool)
+		called := false
 		for at in r.from..r.to {
 			i := f.code[at]
 			p := 2 * at
@@ -99,8 +102,7 @@ fn scan(f RvFunc, bank Bank) Scan {
 				touch(s, x, p + 1)
 				s.weight[x] += w
 			}
-			if i.op == CALL { append(s.calls, p) }
-			if i.op == CALL || i.op == RETAIN || i.op == RELEASE { append(s.links, p) }
+			if i.op == CALL || i.op == RETAIN || i.op == RELEASE { called = true }
 			hints(s, i, bank)
 		}
 		for w in 0..live.words {
@@ -115,8 +117,44 @@ fn scan(f RvFunc, bank Bank) Scan {
 				v += 1
 			}
 		}
+		if called { over_calls(s, f, r, live.data[k * live.words..(k + 1) * live.words], bank) }
 	}
 	return s
+}
+
+// Goes back through a run from what is needed after it, and notes what is needed over each call in it. The range of a value
+// says less: a call in the other branch of an `if` can lie in it while the value is not needed there. A value that
+// needs no saved register makes the frame smaller, and a function that calls itself gets deeper.
+fn over_calls(s Scan, f RvFunc, r Run, needed []int, bank Bank) {
+	xs := []
+	at := r.to
+	while at > r.from {
+		at -= 1
+		i := f.code[at]
+		clear(xs)
+		rl_writes(i, xs)
+		for x in xs { needed[x / 64] = needed[x / 64] & ((1 << (x & 63)) ^ -1) }
+		if i.op == CALL { mark_over(s.calls, needed) }
+		if bank.link != 0 && (i.op == CALL || i.op == RETAIN || i.op == RELEASE) {
+			mark_over(s.links, needed)
+			s.linked = true
+		}
+		clear(xs)
+		reads(i, xs)
+		for x in xs { needed[x / 64] = needed[x / 64] | (1 << (x & 63)) }
+	}
+}
+
+fn mark_over(over []bool, needed []int) {
+	for w, word in needed {
+		bits := word
+		v := w * 64
+		while bits != 0 {
+			if bits & 1 != 0 { over[v] = true }
+			bits = (bits >> 1) & 9223372036854775807
+			v += 1
+		}
+	}
 }
 
 fn hints(s Scan, i Inst, bank Bank) {
@@ -138,22 +176,10 @@ fn hints(s Scan, i Inst, bank Bank) {
 	}
 }
 
-// Whether v lives across one of the places.
-fn crosses(s Scan, places []int, v int) bool {
-	lo := 0
-	hi := len(places)
-	while lo < hi {
-		mid := (lo + hi) / 2
-		if places[mid] < s.start[v] { lo = mid + 1 } else { hi = mid }
-	}
-	// Read by the call and not after it: the argument registers get a copy.
-	return lo < len(places) && places[lo] < s.end[v]
-}
-
 fn allocate(f RvFunc, bank Bank) Alloc {
 	s := scan(f, bank)
 	out := Alloc{loc: make([]int, f.nv, -1), bank: bank}
-	out.calls = bank.link != 0 && len(s.links) > 0
+	out.calls = s.linked
 	for i in f.code {
 		if i.op == CALL {
 			out.calls = true
@@ -192,7 +218,7 @@ fn allocate(f RvFunc, bank Bank) Alloc {
 		}
 		while len(active) > w { remove(active, len(active) - 1) }
 		permitted := all
-		if crosses(s, s.calls, v) { permitted = callee_mask } else if link != 0 && crosses(s, s.links, v) { permitted = all ^ link }
+		if s.calls[v] { permitted = callee_mask } else if link != 0 && s.links[v] { permitted = all ^ link }
 		can := free & permitted
 		r := -1
 		if can != 0 {

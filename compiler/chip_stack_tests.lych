@@ -67,7 +67,7 @@ const _LONGER = "tests/tools/chip_longer_near_stack_end.lych"
 
 fn programs() ![]str {
 	nests := read_file("tests/tools/chip_free_near_stack_end.lych")?
-	return [read_file("tests/tools/chip_stack_end_in_heap.lych")?, nests, replace(nests, "405 + i * 7", "412 + i * 9"), read_file(_LONGER)?]
+	return [read_file("tests/tools/chip_stack_end_in_heap.lych")?, nests, replace(nests, "- 60 + i * 7", "- 57 + i * 9"), read_file(_LONGER)?]
 }
 
 test "with 128 bytes less of each limit no stack ends inside the heap" {
@@ -91,4 +91,9 @@ test "with limits that are too low a stack does end inside the heap" {
 test "a text that gets longer needs the room down to where the old one is freed" {
 	library(512, 896, 704, 0)?
 	for s3 in [false, true] { assert starts_with(output(read_file(_LONGER)?, s3)?, "BAD") }
+}
+
+test "functions that call themselves get as deep as before" {
+	library(512, 896, 704, 192)?
+	for s3 in [false, true] { assert output(read_file("tests/tools/chip_depth.lych")?, s3)? == "fine\n" }
 }

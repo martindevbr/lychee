@@ -31,13 +31,24 @@ fn drop(d int, hold []S) int {
 	return drop(d - 1, hold) + 1
 }
 
+// About how deep `drop` gets before the library finds too little stack for freeing even one struct: the size of its frames is
+// the business of the compiler. Only one call fails for it. Each more could end inside the library, after which nothing
+// looks for rings any more, and memory runs out.
+fn deepest() int {
+	for d in 10..400 {
+		if (attempt(() => drop(d * 10, [S{v: 0}])) catch e { 0 }) == 0 { return d * 10 - 10 }
+	}
+	return 0
+}
+
 fn main() {
 	keep := make([][]int, 0)
 	for i in 0..60 { append(keep, make([]int, 40, i)) }
 	n := 0
+	last := deepest()
 	for i in 0..60 {
 		hold := [nest(6 + i % 20, i + 1)]
-		n += attempt(() => drop(405 + i * 7 % 80, hold)) catch e { 0 }
+		n += attempt(() => drop(last - 60 + i * 7 % 80, hold)) catch e { 0 }
 		for k, xs in keep { for v in xs { if v != k {
 			println("BROKEN ${i}")
 			return
