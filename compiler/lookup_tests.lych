@@ -1,0 +1,58 @@
+// `lychee doc` with all that a task needs: what it finds for names, modules and plain words, and how long it is.
+// Run from the repository root: lychee test compiler/lookup_tests.lych
+
+import "server"
+
+const ASKED = ["regex_find", "utf-8", "args", "redirect", "child process", "time limit", "db_open", "lock", "binary file", "time", "csv", "json", "hash"]
+
+fn count(text, part str) int { return len(split(text, part)) - 1 }
+
+// The functions and modules in an answer.
+fn found(topic str) str {
+	text := server.lookup([topic], 1800) catch e { return "nothing" }
+	out := []
+	for line in split(text, "\n") {
+		if starts_with(line, "fn ") { append(out, split(split(line[3..], "(")[0], "[")[0]) }
+		if starts_with(line, "### ") { append(out, line) }
+	}
+	return join(out, " ")
+}
+
+test "one call for a whole task" {
+	text := server.lookup(ASKED, 1800)?
+	assert server.tokens(text) < 2000
+	assert filter(["`groups[0]` is group 1", "A byte that is no part of UTF-8 gives 65533", "end the program with code 2", "too many redirects", "from outside", "timeout int", "Only one program at a time", "unlock_file(lock)", "zone_load", "csv_row", "unknown keys are skipped", "sha256_hex"], p => !contains(text, p)) == []
+	// Heads with an example below them.
+	assert contains(text, "fn regex_find(re Regex, text str) ?Match\n\t") && contains(text, "fn db_open(path str) !Db\n\t")
+	// Nothing twice.
+	assert filter(["import \"std/regex\"\n", "fn http_fetch(", "fn run(", "### args"], p => count(text, p) != 1) == []
+}
+
+test "the length is kept, and each topic gets something" {
+	text := server.lookup(ASKED, 900)?
+	assert server.tokens(text) < 1100
+	assert filter(["fn regex_find(", "fn code_points(", "fn http_fetch(", "fn run(", "fn db_open(", "fn lock_file(", "### csv", "### hash"], p => !contains(text, p)) == []
+}
+
+test "plain words" {
+	pairs := [["child process", "run"], ["send mail", "mail_send"], ["random number", "random"], ["uppercase", "upper"], ["password hash", "password_hash"], ["copy directory", "copy_dir"], ["escape html", "html_escape"], ["transaction", "db_transaction"], ["exit code", "exit"], ["list files", "list_dir"], ["decimal money", "### decimal"], ["base64", "base64_encode"]]
+	assert map(filter(pairs, p => !contains(" ${found(p[0])} ", " ${p[1]} ")), p => "${p[0]}: ${found(p[0])}") == []
+}
+
+test "what does not exist" {
+	text := server.lookup(["regex_fnd", "zzqx"], 1800)?
+	assert contains(text, "no `regex_fnd`; the nearest name:") && contains(text, "fn regex_find(") && contains(text, "nothing about `zzqx`")
+	assert starts_with(error_of(server.lookup(["zzqx"], 1800)) or "", "nothing about `zzqx`")
+}
+
+test "every name that a word leads to is there" {
+	names := []
+	for word, list in server.lookup_also() { append(names, split(list, " ")...) }
+	assert error_of(server.do_text(names)) == none
+}
+
+test "`spec` finds more than modules" {
+	text := server.sm_spec(["regex", "db_open"])?
+	assert starts_with(text, "### regex\n") && contains(text, "fn db_open(path str) !Db")
+	assert starts_with(error_of(server.sm_spec(["zzqx"])) or "", "no module 'zzqx'; sections: ")
+}

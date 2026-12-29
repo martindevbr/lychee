@@ -253,6 +253,7 @@ fn sm_spec(words []str) !str {
 		}
 	}
 	out := ""
+	others := []
 	for w in words {
 		name := w
 		while starts_with(name, "std/") { name = name[4..] }
@@ -264,8 +265,12 @@ fn sm_spec(words []str) !str {
 			text := sm_file(SmState{}, "std/${name}")
 			out += "### ${name}\n\n`import \"std/${name}\"`:\n\n```\n${trim_end(text)}\n```\n\n"
 		} else {
-			fail "no module '${w}'; sections: ${join(names, ", ")}, also `dev`, `edit`, `android`, `all` and `full`"
+			append(others, w)
 		}
+	}
+	if len(others) > 0 {
+		found := lookup(others, LOOKUP_TOKENS) catch e { fail "no module '${others[0]}'; sections: ${join(names, ", ")}, also `dev`, `edit`, `android`, `all` and `full`" }
+		out += found
 	}
 	return trim_end(out) + "\n"
 }

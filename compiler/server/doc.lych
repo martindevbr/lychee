@@ -154,12 +154,33 @@ fn do_text(words []str) !str {
 	return join(out, "\n")
 }
 
+// The answer to `doc`: the names and files as they are, and for anything else among the words the look-up of all.
+fn do_answer(words []str) !str {
+	budget := LOOKUP_TOKENS
+	topics := []
+	k := 0
+	while k < len(words) {
+		if words[k] == "--tokens" && k + 1 < len(words) {
+			budget = parse_int(words[k + 1]) or 0
+			if budget < 100 { fail "--tokens takes a number from 100 on" }
+			k += 1
+		} else { append(topics, words[k]) }
+		k += 1
+	}
+	if len(topics) == 0 { fail "doc needs a name, a module or words" }
+	if any(topics, t => is_module(t)) {
+		if text := do_text(topics) or none { return text }
+		if any(topics, t => is_module(t) && !starts_with(t, "std/") && t != "core") { return do_text(topics)? }
+	}
+	return lookup(topics, budget)
+}
+
 fn command(words []str) int {
 	if len(words) == 0 {
 		print_err("usage: lychee doc <file|dir|module|function...>, such as `lychee doc sort_by` or `lychee doc std/time`\n")
 		return 1
 	}
-	text := do_text(words) catch e {
+	text := do_answer(words) catch e {
 		print_err("lychee: ${e}\n")
 		return 1
 	}

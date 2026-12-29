@@ -1640,7 +1640,8 @@ lychee summary std/http    signatures of a standard module: std/http, std/fs, co
 lychee summary github.com/user/repo   public signatures of a package
 lychee context late_fee Rental        what a change of these definitions needs to know, up to --tokens 800
 lychee edit [file]                    changes definitions by name, all or nothing: `lychee spec edit`
-lychee doc sort_by http_serve         signature and comment of functions of the library
+lychee doc sort_by csv "child process"   how to use functions, modules and what fits plain words, in one answer: heads,
+                                      errors, limits, a line of example, nothing twice; --tokens 1800 is its length
 lychee doc file.lych [name...]        public names of a file with the comments above them; also std/http, a
                                       directory or github.com/user/repo
 lychee add path@version     download a package and pin it in lychee.mod and lychee.lock
