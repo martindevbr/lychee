@@ -232,7 +232,7 @@ fn main() ! {
 	p := proc_start([\"whoami\"], RunOptions{output: \"out/who\"})?
 	ended := proc_wait(p, 9000)
 	say(\"proc\", (ended or 1) == 0)
-	if (ended or 1) != 0 { eprintln(\"proc_wait:\", ended, \"after\", time_ms() - t0, \"ms\") }
+	if (ended or 1) != 0 { eprintln(\"proc_wait:\", ended, \"after\", time_ms() - t0, \"ms\", p.state) }
 	t := time_ms()
 	say(\"unc\", can(\"//10.255.255.1/\" + args()[0]) || time_ms() - t > 900)
 	out := \"out\" + args()[0][..0]
@@ -286,7 +286,7 @@ fn _paths(dir str) ! {
 	want := {"data/a": "yes", "./data//sub/../a": "yes", "data/sub/b": "yes", "in/a": "yes", "data/../other/s": "no", "data/link/s": "no", "data/link/../data/a": "yes", "other/s": "no", "data2": "no", "${dir}/data/a": "yes", "${dir}/other/s": "no", "parallel": "yes", "copy": "yes", "whoami": "yes", "proc": "yes", "unc": "no", "put": "yes", "replace": "yes", "replace out": "no", "list": "yes", "list out": "no", "copy out": "no", "put data": "no", "put link": "no", "put ..": "no", "move in": "no", "delete": "no", "tree": "no", "temp": "yes", "run": "no"}
 	if os_name() == "windows" { want["data/link/../data/a"] = "no" }
 	for k, v in want {
-		if (got[k] or "nothing") != v { fail "${k}: ${got[k] or "nothing"}, not ${v}\n${r.err}" }
+		if (got[k] or "nothing") != v { fail "${k}: ${got[k] or "nothing"} ${join(filter(split(r.err, "\n"), l => !contains(l, "not allowed")), "|")} who=${read_file("${dir}/out/who") or "?"}" }
 	}
 	if !ends_with(trim(r.out), "true") { fail "the variable was seen" }
 	if !contains(r.err, "lychee: not allowed by lychee.mod: read other/s") { fail r.err }

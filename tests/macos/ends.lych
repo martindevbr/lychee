@@ -1,0 +1,33 @@
+// Trial: how programs end that proc_start starts.
+import "std/proc"
+import "std/fs"
+
+fn many(n, turns int, cmd []str, want int, out chan int) {
+	bad := 0
+	for k in 0..turns {
+		t0 := time_ms()
+		file := "ends-${n}.txt"
+		p := proc_start(cmd, RunOptions{output: file}) catch e {
+			println("start: ${e}")
+			bad += 1
+			continue
+		}
+		ended := proc_wait(p, 9000)
+		if (ended or 99) != want {
+			bad += 1
+			println("${cmd[0]} ${n}/${k}: ended ${ended} after ${time_ms() - t0} ms, state ${p.state}, said '${trim(read_file(file) or "?")}'")
+		}
+	}
+	send(out, bad)
+}
+
+fn main() ! {
+	threads := parse_int(args()[0])?
+	turns := parse_int(args()[1])?
+	want := parse_int(args()[2])?
+	out := make(chan int)
+	for n in 0..threads { spawn(many, n, turns, args()[3..], want, out) }
+	bad := 0
+	for _ in 0..threads { bad += recv(out)? }
+	println("${args()}: ${bad} of ${threads * turns} wrong")
+}
