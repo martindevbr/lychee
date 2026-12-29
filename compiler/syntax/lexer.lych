@@ -299,11 +299,11 @@ fn sym_len(c, d int) int {
 		if d == '=' || d == c { return 2 }
 		return 1
 	}
-	if c == '&' || c == '|' || c == '.' {
-		if d == c { return 2 }
+	if c == '&' || c == '|' || c == '.' || c == '^' {
+		if d == c && c != '^' || d == '=' && c != '.' { return 2 }
 		return 1
 	}
-	if c == '^' || c == '(' || c == ')' || c == '[' || c == ']' || c == '{' || c == '}' || c == ',' || c == ';' || c == '?' { return 1 }
+	if c == '(' || c == ')' || c == '[' || c == ']' || c == '{' || c == '}' || c == ',' || c == ';' || c == '?' { return 1 }
 	return 0
 }
 
@@ -403,6 +403,11 @@ fn lex_run(lx Lexer) ! {
 		}
 		second := 0
 		if k == 2 { second = src[lx.i + 1] }
+		// `<<=` and `>>=`, the only ones of three: they stand nowhere else.
+		if k == 2 && second == c && (c == '<' || c == '>') && at(src, lx.i + 2) == '=' {
+			k = 3
+			second += '=' * 256
+		}
 		lx.i += k
 		lx.col += k
 		top := len(lx.depth) - 1

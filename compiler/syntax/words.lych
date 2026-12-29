@@ -23,8 +23,8 @@ fn is_keyword(w str) bool {
 	return c == 'g' && w == "global"
 }
 
-// The text of a symbol of one character, or of two: constants, so that no token has its own. The
-// frequent ones come first.
+// The text of a symbol of one character, of two, or of three, whose third is above the second in d: constants, so that no
+// token has its own. The frequent ones come first.
 fn sym_text(c, d int) str {
 	if d == 0 {
 		if c == '(' { return "(" }
@@ -63,6 +63,10 @@ fn sym_text(c, d int) str {
 	if c == '&' && d == '&' { return "&&" }
 	if c == '|' && d == '|' { return "||" }
 	if c == '.' && d == '.' { return ".." }
+	if d > 255 {
+		if c == '<' { return "<<=" }
+		return ">>="
+	}
 	return str([byte(c), byte(d)])
 }
 

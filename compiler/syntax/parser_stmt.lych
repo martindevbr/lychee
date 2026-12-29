@@ -109,6 +109,9 @@ fn _defer(p Parser) !Sk {
 	return StDefer(Block{stmts: [st], inline: true, open: "", tail: p.no_lines}, word == "errdefer", false)
 }
 
+// What changes a value in place: the operator, and `=`.
+const _CHANGES = ["+=", "-=", "*=", "/=", "%=", "|=", "&=", "^=", "<<=", ">>="]
+
 fn stmt_kind(p Parser) !Sk {
 	start := tok(p)
 	if eat_kw(p, "if") { return px_if(p)? }
@@ -195,9 +198,9 @@ fn stmt_kind(p Parser) !Sk {
 	}
 	if eat_at(p, '=') { return StAssign(e, expr(p)?) }
 	t := tok(p)
-	if t.kind == TK_SYM && (t.text == "+=" || t.text == "-=" || t.text == "*=" || t.text == "/=" || t.text == "%=") {
+	if t.kind == TK_SYM && contains(_CHANGES, t.text) {
 		next(p)
-		return StOpAssign(t.text[0..1], e, expr(p)?)
+		return StOpAssign(t.text[..len(t.text) - 1], e, expr(p)?)
 	}
 	if t.kind == TK_SYM && (t.text == "++" || t.text == "--") {
 		next(p)

@@ -185,6 +185,36 @@ test "whole number helpers of std/math" {
 	assert choose(52, 5) == 2598960 && choose(66, 33) == 7219428434016265740 && what(choose_big, 68) == "integer overflow"
 }
 
+struct Marks { bits int }
+
+test "bits set, taken away and moved in place" {
+	x := 1
+	x |= 6
+	assert x == 7
+	x &= 5
+	assert x == 5
+	x ^= 4 | 8
+	assert x == 9
+	x <<= 3
+	assert x == 72
+	x >>= 1 + 1
+	assert x == 18
+	m := Marks{bits: 1}
+	m.bits |= 1 << 4
+	xs := [1, 2, 3]
+	xs[1] ^= 255
+	xs[len(xs) - 1] <<= 2
+	assert m.bits == 17 && xs == [1, 253, 12]
+	seen := {"a": 1}
+	seen["a"] |= 2
+	assert seen["a"] == 3
+	assert_stops("shift count", () => {
+		n := 1
+		n <<= 64
+		println(n)
+	})?
+}
+
 test "make with a value, join and sum of any numbers, %=" {
 	inf := 1000000
 	d := make([]int, 4, inf)
