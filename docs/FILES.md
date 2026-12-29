@@ -209,7 +209,7 @@ One line per file, from the first comment of each. [ARCHITECTURE.md](ARCHITECTUR
 | interp/tape | 260 | Part of interp: reads a recording, which std/os_linux_record.lych has written. docs/RECORDING.md describes the file |
 | interp_tests | 180 | Tests of the interpreter written in Lychee: whole programs, by their exit code, and the map of the checking mode |
 | ir/ir | 410 | The intermediate form between the typed tree and machine code |
-| ir/single | 40 | Floats of 32 bits, worked out with ints: what IU_F2S and IU_S2F do, for the interpreter and the proofs |
+| ir/single | 50 | Floats of 32 bits, worked out with ints: what IU_F2S and IU_S2F do, for the interpreter and the proofs |
 | ir/vectors | 280 | Programs for vectors: their operations, and which register each value gets. opt/vec.lych makes them, x64/vec.lych writes them out |
 | ir_tests | 530 | Tests of the back end written in Lychee, from the lowering to the executable files |
 | layers_tests | 50 | Tests that the packages of the compiler are layers: each uses only those before it in the list. lychee test compiler/layers_tests.lych The language allows ... |
@@ -483,7 +483,7 @@ One line per file, from the first comment of each. [ARCHITECTURE.md](ARCHITECTUR
 | db_pages | 550 | Part of std/db: bytes, the frame cache, pages and overflow values |
 | db_request | 300 | Part of std/db: the requests of a server that run beside each other on one database |
 | db_rows | 320 | Part of std/db: rows to bytes and back |
-| db_scan | 300 | Part of std/db: the conditions of a query, prepared once for a whole scan, and what a scan does with a row where it lies: test it, add it up, or keep it ... |
+| db_scan | 330 | Part of std/db: the conditions of a query, prepared once for a whole scan, and what a scan does with a row where it lies: test it, add it up, or keep it ... |
 | db_search | 120 | Part of std/db: finding a key in a page, decoded or as it lies in its image |
 | db_share | 600 | Part of std/db: one database, several threads |
 | db_spill | 180 | Part of std/db: transactions larger than memory, whose pages go to the log before the commit |
