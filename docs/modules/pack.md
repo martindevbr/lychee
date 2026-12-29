@@ -52,7 +52,7 @@ fn main() {
 }
 ```
 
-Reading and writing one at a time costs about as much as doing the same with a `[]float` or `[]int`, since the processor does the conversion of a float and the list still has a length that is checked. Moving a range of such a list (`b[4*lo..4*hi] = b[4*from..4*to]`) is at the speed of `copy`, unlike moving `[]float` or `[]int` element by element: half the bytes of memory to begin with, and one block move in place of a loop.
+One number at a time costs about what it costs in a `[]float` or `[]int`: a look at the length, a load or a store, and for a float the conversion of the processor. Where memory is what a program waits for, half of it is half the time: ten lists of 344,064 numbers, each moved by one place with `xs[1..] = xs[..n]`, take 2.4 ms with 64 bits a number and 1.3 with 32 (WebAssembly 2.6 and 1.3; best of 15 on a busy Ryzen 5 5600GT). Loops over such numbers do not become vectors yet.
 
 `pack_f32` is machine code on x86-64 (SSE2) and ARM64 and a short loop of `f32.demote_f64` as WebAssembly. 100,000 matrices of 16 floats, 12.8 MB, in ms (Ryzen 5 5600GT, Windows 11, node 24, best of 15):
 

@@ -588,7 +588,7 @@ put_u32(buf, v)  get_u32(s, at)
 
 ### std/pack
 
-`import "std/pack"`: `pack_f32(out, at, xs, from, to)` writes `xs[from..to]` as 32-bit floats into the `[]byte` out from byte `at` on, lowest byte first; `pack_i32`, `pack_u16` the same for `[]int`. out must be long enough.
+`import "std/pack"`: `pack_f32(out, at, xs, from, to)` writes `xs[from..to]` as 32-bit floats into the `[]byte` out from byte `at` on, lowest byte first; `pack_i32`, `pack_u16` the same for `[]int`. out must be long enough. One number: `f32_at(b, i)`, `f32_set(b, i, x)`, `i32_at`, `i32_set`, for a `[]byte` as a list of 32-bit numbers.
 
 ### std/linalg
 
