@@ -905,7 +905,7 @@ fn main() {
 }
 ```
 
-Behind `=` stands any expression with names of the file that has the struct: constants, functions, other structs. It is worked out each time that a literal leaves the field out, so every struct has a list of its own. It holds wherever the compiler fills in a field: `Stage{}` with a field `look Look`, `Look{...other}` for what `other` does not have, and `json_decode`, for which a field with a value may be missing in the text. Rows of a database do not ask for it. One value stands for one field, not for `x, y int`, and the fields of a generic struct and of an `extern struct` have none.
+Behind `=` stands any expression with names of the file that has the struct: constants, functions, other structs. It is worked out each time that a literal leaves the field out, so every struct has a list of its own. It holds wherever the compiler fills in a field: `Stage{}` with a field `look Look`, `Look{...other}` for what `other` does not have, and `json_decode`, for which a field with a value may be missing in the text. Rows of a database do not ask for it. One value stands for one field, not for `x, y int`, and the fields of a generic struct and of an `extern struct` have none. A value that makes the same struct again, `struct Node { next ?Node = Node{} }`, itself or by way of other structs and functions, would never end and is an error (E022); `next ?Node` is `none`.
 
 A field may be named like a keyword, as fields in the JSON of others are: `struct Rule { for str  in int }`, `Rule{for: "a", in: 1}`, `r.for`. Other names may not.
 

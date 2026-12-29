@@ -351,6 +351,7 @@ fn program(c Ck, prog Program) CheckOut {
 	append(out.structs, c.new_structs...)
 	append(out.enums, c.new_enums...)
 	wire_kept(c, prog)
+	if c.firsts && len(c.diags) == 0 { endless_firsts(c, prog, out) }
 	// With std/limits in it the program has been checked before, without: what that writes about a refusal is nothing
 	// that a turn does.
 	if len(c.diags) == 0 && len(c.turns) > 0 && !c.recording && !contains(prog.files, "std/limits") { apart(c, out) }

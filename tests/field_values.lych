@@ -58,6 +58,28 @@ test "a struct in a field that is left out" {
 
 struct Config { host str = "localhost"  port int = 8080  mode Mode = Quick  at Point = Point{y: 2}  note ?str = "-"  user str }
 
+struct Chain { next ?Chain = Chain{next: none, n: 2}  n int }
+
+struct Maker { make fn() Maker = () => Maker{}  n int = 3 }
+
+struct Turn { next ?Turn = _few(3) }
+
+fn _few(n int) ?Turn {
+	if n > 0 { return Turn{next: _few(n - 1)} }
+	return none
+}
+
+test "a value with the same struct in it that ends" {
+	assert Chain{}.next == Chain{next: none, n: 2} && (Maker{}).make().make().n == 3
+	n := 0
+	at := Turn{}.next
+	while t := at {
+		n += 1
+		at = t.next
+	}
+	assert n == 3
+}
+
 test "JSON without a field that has a value" {
 	c := json_decode[Config]("{\"user\": \"ana\"}")?
 	assert c == Config{host: "localhost", port: 8080, mode: Quick, at: Point{x: 0, y: 2}, note: "-", user: "ana"}

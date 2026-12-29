@@ -36,3 +36,156 @@ fn first_value(c Ck, name, field str, t, pos int) ?tree.TE {
 	n := first_name(c, name, field) or return none
 	return te_call(n, [], t, pos)
 }
+
+// ---- values without an end ----
+
+// `struct A { a ?A = A{} }` makes an A for every A. The functions of the values are followed through what each does
+// whenever it is called, also through functions of the program: one that comes back to itself never ends. What stands
+// behind a branch, `or`, `&&` or a `?` may not run, and is left alone like any other function that calls itself.
+struct _Runs {
+	calls []str
+	// from here on the function may have ended
+	over bool
+}
+
+fn _runs_all(w _Runs, xs []tree.TE) {
+	for x in xs { _runs(w, x) }
+}
+
+fn _runs(w _Runs, e tree.TE) {
+	if w.over { return }
+	match e.k {
+		TeCall(n, xs) {
+			_runs_all(w, xs)
+			if !w.over { append(w.calls, n) }
+		}
+		TeCallValue(f, xs) {
+			_runs(w, f)
+			_runs_all(w, xs)
+		}
+		TeClosure(_, _, xs) { _runs_all(w, xs) }
+		TeStruct(_, _, _, xs) { _runs_all(w, xs) }
+		TeList(xs) { _runs_all(w, xs) }
+		TeEnum(_, xs) { _runs_all(w, xs) }
+		TeField(x, _, _) { _runs(w, x) }
+		TeUnary(_, x) { _runs(w, x) }
+		TeLen(x) { _runs(w, x) }
+		TeCast(x) { _runs(w, x) }
+		TeDataPtr(x) { _runs(w, x) }
+		TeIndex(a, b) {
+			_runs(w, a)
+			_runs(w, b)
+		}
+		TeBinary(op, a, b) {
+			_runs(w, a)
+			if op != "&&" && op != "||" && op != "?" { _runs(w, b) }
+		}
+		TeOr(a, b, _) {
+			_runs(w, a)
+			if _leaves(b) { w.over = true }
+		}
+		TeMapOr(a, b) {
+			_runs(w, a)
+			if _leaves(b) { w.over = true }
+		}
+		TeTry(x) {
+			_runs(w, x)
+			w.over = true
+		}
+		TeCatch(x, _, _, _) {
+			_runs(w, x)
+			w.over = true
+		}
+		TeLeave(_) { w.over = true }
+		else { }
+	}
+}
+
+fn _leaves(e tree.TE) bool {
+	match e.k {
+		TeLeave(_) { return true }
+		else { return false }
+	}
+}
+
+// The functions that a body calls whenever it runs.
+fn _always(body []tree.TS) []str {
+	w := _Runs{calls: []}
+	for s in body {
+		if w.over { break }
+		match s.k {
+			TsLet(_, e, _) { _runs(w, e) }
+			TsExpr(e) { _runs(w, e) }
+			TsAssign(a, b) {
+				_runs(w, a)
+				_runs(w, b)
+			}
+			TsReturn(r) {
+				if e := r { _runs(w, e) }
+				w.over = true
+			}
+			TsIf(x, _, _) {
+				_runs(w, x)
+				w.over = true
+			}
+			else { w.over = true }
+		}
+	}
+	return w.calls
+}
+
+// The shortest way from a function back to itself, or nothing.
+fn _way_back(calls map[str][]str, from str) []str {
+	came := make(map[str]str)
+	todo := [from]
+	at := 0
+	while at < len(todo) {
+		n := todo[at]
+		at += 1
+		for next in (calls[n] or []) {
+			if next == from {
+				way := [n]
+				while way[len(way) - 1] != from { append(way, came[way[len(way) - 1]]) }
+				reverse(way)
+				return way
+			}
+			if has(came, next) || !has(calls, next) { continue }
+			came[next] = n
+			append(todo, next)
+		}
+	}
+	return []
+}
+
+// Reports the fields whose values make themselves again without end.
+fn endless_firsts(c Ck, prog Program, out tree.TProg) {
+	calls := make(map[str][]str)
+	for f in out.funcs {
+		if !out.trusted[f.file] { calls[f.name] = _always(f.body) }
+	}
+	shown_as := make(map[str]str)
+	for s in prog.structs {
+		for k, v in s.values {
+			if v != none { shown_as[_first(s.name, s.fields[k])] = "${plain(s.name)}.${s.fields[k]}" }
+		}
+	}
+	told := make(map[str]bool)
+	for s in prog.structs {
+		for k, of in s.values {
+			v := of or continue
+			name := _first(s.name, s.fields[k])
+			if has(told, name) { continue }
+			way := _way_back(calls, name)
+			if len(way) == 0 { continue }
+			for n in way { told[n] = true }
+			append(way, name)
+			field := s.fields[k]
+			fix := "leave out `= ...` at one of these fields, and give it where a literal needs it"
+			t := show(c, c.s_ftys[c.structs[s.name]][k])
+			if starts_with(t, "?") { fix = "write `${field} ${t}`, which is none where a literal leaves it out" }
+			c.file = s.file
+			ids := prog.parses[s.file].ids
+			error(c, tree.pos(ids.lines[v.id], ids.cols[v.id]), "E022", "the value of field '${field}' of ${plain(s.name)} needs itself, without end: ${join(map(way, n => shown_as[n] or plain(n)), " > ")}", fix)
+		}
+	}
+}
