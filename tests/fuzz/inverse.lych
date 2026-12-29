@@ -1,0 +1,64 @@
+// raw memory: LYCHEE_INTERP=check
+// The inversion by division steps of std/crypto_inverse, against the product, for numbers where a carry or a sign could go
+// wrong: a signature would show an error only by chance.
+import "std/crypto"
+
+// The words of a number of 256 bits, the lowest first.
+fn words(hex str) []int {
+	out := make([]int, 4)
+	for i, c in bytes(hex) {
+		v := int(c) - '0'
+		if c >= 'a' { v = int(c) - 'a' + 10 }
+		at := (63 - i) * 4
+		out[at / 64] = out[at / 64] | (v << (at % 64))
+	}
+	return out
+}
+
+fn right(m int, x []int) bool {
+	o := __mont_inv(m, x)
+	t := make([]int, 4)
+	__mont_mul(__wp(t), __wp(o), __wp(x), m)
+	return __bn_less(o, modulus(m)) && __w_same(__wp(t), __m_one(m), 4)
+}
+
+fn modulus(m int) []int {
+	n := make([]int, 4)
+	__copy(__wp(n), __m_n(m), 32)
+	return n
+}
+
+// Ends with code 22; compiler/interp_tests.lych runs it.
+fn main() {
+	random_seed(5)
+	for text in ["ffffffff00000001000000000000000000000000ffffffffffffffffffffffff", "ffffffff00000000ffffffffffffffffbce6faada7179e84f3b9cac2fc632551", "7fffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffed", "fffffffffffffffffffffffffffffffffffffffffffffffffffffffefffffc2f"] {
+		n := words(text)
+		room := make([]int, __m_words(4))
+		m := __wp(room)
+		__mont(m, n)
+		// Small ones, ones close to the modulus, one bit, and runs of ones and zeros.
+		for k in 1..40 {
+			assert right(m, [k, 0, 0, 0])
+			x := n[..]
+			__bn_sub(x, [k, 0, 0, 0])
+			assert right(m, x)
+		}
+		for b in 0..254 {
+			x := [0, 0, 0, 0]
+			x[b / 64] = 1 << (b % 64)
+			assert right(m, x)
+			__bn_sub(x, [1, 0, 0, 0])
+			if b > 0 { assert right(m, x) }
+		}
+		for round in 0..3000 {
+			x := make([]int, 4)
+			for i in 0..4 { x[i] = [0, -1, (random(1 << 62) << 2) | random(4), 1 << random(64)][random(4)] }
+			if !__bn_less(x, n) { __bn_sub(x, n) }
+			if __bn_zero(x) || !__bn_less(x, n) { continue }
+			assert right(m, x)
+		}
+		// 0 has no inverse, and comes out as 0.
+		assert __mont_inv(m, [0, 0, 0, 0]) == [0, 0, 0, 0]
+	}
+	exit(22)
+}

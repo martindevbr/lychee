@@ -204,7 +204,7 @@ One line per file, from the first comment of each. [ARCHITECTURE.md](ARCHITECTUR
 | interp/shadow | 370 | Part of interp: the checking mode (LYCHEE_INTERP=check): what each byte of the program's memory may be used for |
 | interp/state | 370 | Part of interp: what a running program is made of: its memory, threads and frames, and how memory is reached |
 | interp/tape | 260 | Part of interp: reads a recording, which std/os_linux_record.lych has written. docs/RECORDING.md describes the file |
-| interp_tests | 170 | Tests of the interpreter written in Lychee: whole programs, by their exit code, and the map of the checking mode |
+| interp_tests | 180 | Tests of the interpreter written in Lychee: whole programs, by their exit code, and the map of the checking mode |
 | ir/ir | 410 | The intermediate form between the typed tree and machine code |
 | ir/vectors | 280 | Programs for vectors: their operations, and which register each value gets. opt/vec.lych makes them, x64/vec.lych writes them out |
 | ir_tests | 530 | Tests of the back end written in Lychee, from the lowering to the executable files |
@@ -449,12 +449,13 @@ One line per file, from the first comment of each. [ARCHITECTURE.md](ARCHITECTUR
 | compress_huffman | 100 | Part of std/compress: Huffman codes for the numbers that deflate has to write |
 | compress_inflate | 430 | Part of std/compress: unpacking deflate (RFC 1951) in pieces of any size |
 | compress_sums | 60 | Part of std/compress: the checksums at the end of gzip, zlib and zip data |
-| crypto | 130 | Cryptography |
+| crypto | 140 | Cryptography |
 | crypto_aes | 250 | Part of std/crypto: the AES block cipher, in constant time without its instructions |
 | crypto_bignum | 250 | Part of std/crypto: big numbers and arithmetic modulo a number |
 | crypto_chacha | 480 | Part of std/crypto: ChaCha20 and Poly1305 |
-| crypto_ecdsa | 390 | Part of std/crypto: the curves P-256 and P-384, and ECDSA signature checks |
+| crypto_ecdsa | 400 | Part of std/crypto: the curves P-256 and P-384, and ECDSA signature checks |
 | crypto_gcm | 310 | Part of std/crypto: AES-GCM |
+| crypto_inverse | 130 | Part of std/crypto: 1/x modulo an odd number of 256 bits, in constant time |
 | crypto_password | 230 | Part of std/crypto: password hashing, PBKDF2 and scrypt |
 | crypto_rsa | 190 | Part of std/crypto: RSA signature checks |
 | crypto_rsa_sign | 240 | Part of std/crypto: making RSA signatures (PSS and PKCS #1 v1.5), in constant time |
@@ -493,7 +494,7 @@ One line per file, from the first comment of each. [ARCHITECTURE.md](ARCHITECTUR
 | fs | 330 | File access |
 | fs_path | 110 | Part of std/fs: paths as text |
 | fs_tree | 180 | Part of std/fs: copies of files and directories, directories with all that is in them, and temporary ones |
-| hash | 140 | Hash functions |
+| hash | 150 | Hash functions |
 | heap | 110 | A priority queue: items come out smallest key first |
 | host | 190 | What the interpreter of the compiler needs from the machine: words in a list of bytes, and on Linux the calls of the system with buffers in such a list |
 | http | 430 | Minimal blocking HTTP/1.1 server |

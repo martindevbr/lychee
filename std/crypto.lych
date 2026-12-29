@@ -11,6 +11,7 @@ import "std/crypto_gcm"
 import "std/crypto_chacha"
 import "std/crypto_aes"
 import "std/crypto_x25519"
+import "std/crypto_inverse"
 import "std/crypto_bignum"
 import "std/crypto_rsa"
 import "std/crypto_rsa_sign"
@@ -92,7 +93,23 @@ fn __hmac(h fn([]byte) []byte, block int, key, data []byte) []byte {
 }
 
 fn hmac_sha256(key, data []byte) []byte {
-	return __hmac(sha256, 64, key, data)
+	k := key
+	if len(k) > 64 { k = sha256(k) }
+	// The key with 0x36 in every byte, and from +64 on with 0x5c and the first digest.
+	pads := make([]byte, 160)
+	p := __cr_p(pads)
+	__copy(p, __cr_p(k), len(k))
+	for i in 0..8 {
+		w := __ld(p + i * 8)
+		__st(p + i * 8, w ^ 0x3636363636363636)
+		__st(p + 64 + i * 8, w ^ 0x5C5C5C5C5C5C5C5C)
+	}
+	h := __sha256_start()
+	__sha256_blocks(h, p, 1)
+	first := __sha256_rest(h, __cr_p(data), len(data), 64)
+	h = __sha256_start()
+	__copy(p + 128, __cr_p(first), 32)
+	return __sha256_rest(h, p + 64, 96, 0)
 }
 
 fn hmac_sha384(key, data []byte) []byte {

@@ -230,9 +230,19 @@ fn __bits_at(x []int, i, n int) int {
 	return v & ((1 << n) - 1)
 }
 
-// 1/x mod n for a prime n, in and out in Montgomery form: x^(n-2), four bits at a time.
+// 1/x mod n for a prime n, in and out in Montgomery form.
 fn __mont_inv(m int, x []int) []int {
 	k := __ld(m + 8)
+	if k == 4 {
+		// From x R to 1/(x R), and with R^2 twice to R/x.
+		o := make([]int, 4)
+		op := __wp(o)
+		__inv_steps(op, __wp(x), __m_n(m), __wsub(0, __ld(m)))
+		__mont_mul(op, op, __m_rr(m), m)
+		__mont_mul(op, op, __m_rr(m), m)
+		return o
+	}
+	// x^(n-2), four bits at a time.
 	two := make([]int, k)
 	two[0] = 2
 	e := make([]int, k)

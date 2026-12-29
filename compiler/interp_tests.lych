@@ -13,7 +13,9 @@ import "lower"
 import "syntax"
 
 fn _run(src str, checking bool) !int {
-	r := load.load_source("t.lych", src, load.BUILD + load.LINUX, "")
+	mode := load.BUILD + load.LINUX
+	if starts_with(src, "// raw memory: LYCHEE_INTERP=check") { mode += load.RAW }
+	r := load.load_source("t.lych", src, mode, "")
 	assert len(r.diags) == 0
 	out := check.check(r.prog)
 	if len(out.diags) > 0 { fail syntax.diag_text(out.diags[0]) }
@@ -168,4 +170,9 @@ test "the sizes that blocks take" {
 		t := interp.vs_total(n)
 		assert t % 16 == 0 && t >= n + 32 && t <= n + 48 + n / 8
 	}
+}
+
+// The inside of the library, which only the checking mode opens to a program.
+test "the inversion of std/crypto by division steps" {
+	assert _run(read_file("tests/fuzz/inverse.lych")?, true)? == 22
 }
