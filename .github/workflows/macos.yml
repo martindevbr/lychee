@@ -156,4 +156,8 @@ jobs:
             done
             echo "round $k: failed so far:$failed"
           done
+          for k in $(seq 25); do
+            sh tests/macos/run.sh 100 macos/lychee test tests/http_open.lych > log.txt 2>&1 || { failed="$failed again$k"; grep FAIL log.txt; }
+          done
+          echo "25 rounds more:$failed"
           test -z "$failed" || { echo "::error::failed:$failed"; exit 1; }
