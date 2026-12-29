@@ -159,6 +159,22 @@ fn inst_un(e Emit, i ir.Inst) {
 		fin(e, i.d, rd)
 		return
 	}
+	if op == ir.IU_F2S {
+		rd := dreg(e, i.d, AR_S0)
+		// fcvt s, d and fmov w, s
+		w(a, 0x1E624000 | (src_x(e, i.a, AR_FS0) << 5) | AR_FS0)
+		w(a, 0x1E260000 | (AR_FS0 << 5) | rd)
+		fin(e, i.d, rd)
+		return
+	}
+	if op == ir.IU_S2F {
+		x := dreg_x(e, i.d)
+		// fmov s, w and fcvt d, s
+		w(a, 0x1E270000 | (src_z(e, i.a, AR_S0) << 5) | x)
+		w(a, 0x1E22C000 | (x << 5) | x)
+		fin_x(e, i.d, x)
+		return
+	}
 	l := e.al.loc[i.d]
 	if op == ir.IU_SQRT || (op == ir.IU_FNEG && l >= AR_FLOAT && l < AR_STACK) {
 		y := src_x(e, i.a, AR_FS0)

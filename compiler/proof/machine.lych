@@ -376,6 +376,8 @@ fn mc_unary(s, x int) int {
 	if s == ir.IU_FNEG { return x ^ (1 << 63) }
 	if s == ir.IU_I2F { return float_bits(float(x)) }
 	if s == ir.IU_SEXT32 { return (x << 32) >> 32 }
+	if s == ir.IU_F2S { return ir.single_bits(x) }
+	if s == ir.IU_S2F { return ir.wide_bits(x) }
 	a := float_from_bits(x)
 	if s == ir.IU_SQRT { return _result(sqrt(a)) }
 	if !(a >= -9223372036854775808.0 && a < 9223372036854775808.0) { return 1 << 63 }

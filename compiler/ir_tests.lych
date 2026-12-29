@@ -460,7 +460,7 @@ fn page(xs []byte) int {
 	return n
 }
 fn copy_of(xs []byte, ys []byte) { for i in 0..1048576 { xs[i] = ys[i] } }
-fn clear(xs []byte) { for i in 0..65536 { xs[i] = 0 } }
+fn wipe(xs []byte) { for i in 0..65536 { xs[i] = 0 } }
 fn place(xs []byte, c byte) int {
 	for i in 0..8192 { if xs[i] == c { return i } }
 	return -1
@@ -481,7 +481,7 @@ fn main() {
 	row(f, f, 2.0, len(f))
 	far(f)
 	copy_of(b, b)
-	clear(b)
+	wipe(b)
 	println(f, above(x), zeros(b), page(b), place(b, 9), limited(b))
 }
 "
@@ -489,7 +489,7 @@ fn main() {
 test "a loop over a large block of a fixed size keeps its vectors" {
 	cx := irt_lower(load.load_source("t.lych", BLOCKS, load.BUILD + load.LINUX, "std"))?
 	p := back.optimize(cx, lower.program(cx), true)
-	for name in ["axpy", "mega", "added", "above", "smooth", "row", "far", "zeros", "page", "copy_of", "clear", "place"] {
+	for name in ["axpy", "mega", "added", "above", "smooth", "row", "far", "zeros", "page", "copy_of", "wipe", "place"] {
 		f := p.funcs[cx.index[name]] or continue
 		if len(f.vecs) == 0 { println(name) }
 		assert len(f.vecs) == 1

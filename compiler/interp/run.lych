@@ -79,6 +79,8 @@ fn _unary(op, x int) int {
 	if op == ir.IU_FNEG { return x ^ (1 << 63) }
 	if op == ir.IU_I2F { return float_bits(float(x)) }
 	if op == ir.IU_SEXT32 { return (x << 32) >> 32 }
+	if op == ir.IU_F2S { return ir.single_bits(x) }
+	if op == ir.IU_S2F { return ir.wide_bits(x) }
 	a := float_from_bits(x)
 	if op == ir.IU_SQRT { return float_bits(sqrt(a)) }
 	// Not a number, and what does not fit, give the smallest int, as the processor does.

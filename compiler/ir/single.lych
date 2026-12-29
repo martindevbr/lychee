@@ -1,0 +1,42 @@
+// Floats of 32 bits, worked out with ints: what IU_F2S and IU_S2F do, for the interpreter and the proofs. The library
+// has the same for chips (std/prelude_c.lych).
+
+// The bits of the float of 32 bits nearest to the one with bits b, a tie to the even one.
+fn single_bits(b int) int {
+	sign := (b >> 32) & 0x80000000
+	e := (b >> 52) & 2047
+	m := b & ((1 << 52) - 1)
+	r := 0
+	if e == 2047 {
+		r = 0x7F800000
+		if m != 0 { r = 0x7FC00000 | m >> 29 }
+	} else if e >= 873 {
+		shift := 29
+		if e >= 897 {
+			m = m | (e - 896) << 52
+		} else {
+			m = m | 1 << 52
+			shift = 926 - e
+		}
+		r = m >> shift
+		rest := m & ((1 << shift) - 1)
+		half := 1 << (shift - 1)
+		if rest > half || (rest == half && r & 1 == 1) { r += 1 }
+		r = min(r, 0x7F800000)
+	}
+	return r | sign
+}
+
+// The bits of the float that has the value of the one with the 32 bits b.
+fn wide_bits(b int) int {
+	sign := (b >> 31) & 1
+	e := (b >> 23) & 255
+	m := b & 0x7FFFFF
+	if e == 0 {
+		// Below the normal ones: m times 2 to the power of -149.
+		return sign << 63 | float_bits(float(m) * float_from_bits(874 << 52))
+	}
+	e += 896
+	if e == 1151 { e = 2047 }
+	return sign << 63 | e << 52 | m << 29
+}

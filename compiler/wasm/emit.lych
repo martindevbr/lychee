@@ -396,6 +396,20 @@ fn un(e Emit, i ir.Inst, want int) int {
 		wx_op(e, 0xB9)
 		return WT_F64
 	}
+	if op == ir.IU_F2S {
+		wx_val(e, i.a, WT_F64)
+		wx_op(e, 0xB6)
+		wx_op(e, 0xBC)
+		if want == WT_I32 { return WT_I32 }
+		wx_op(e, 0xAD)
+		return WT_I64
+	}
+	if op == ir.IU_S2F {
+		wx_val(e, i.a, WT_I32)
+		wx_op(e, 0xBE)
+		wx_op(e, 0xBB)
+		return WT_F64
+	}
 	if op == ir.IU_SEXT32 {
 		wx_val(e, i.a, WT_I64)
 		wx_op(e, 0xC4)

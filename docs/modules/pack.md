@@ -31,6 +31,29 @@ fn main() {
 
 There are no lists of 32-bit floats: `[]f32` is an error (E001) that names `pack_f32`. Until 0.48.0 it was taken as `[]float`, with 8 bytes a number.
 
+To read and write one number of 32 bits at a time, without a pass over the whole list, a `[]byte` of 4 bytes a number does as a list of 32-bit floats or ints:
+
+```
+f32_at(b []byte, i int) float     number i, bytes 4*i..4*i+4
+f32_set(b []byte, i int, x float) rounded to the nearest 32-bit float
+i32_at(b []byte, i int) int       with a sign
+i32_set(b []byte, i int, v int)   stops the program below -2147483648 or above 2147483647
+```
+
+```lychee
+import "std/pack"
+
+fn main() {
+	heights := make([]byte, 4 * 1000000)       // a million floats of 32 bits, in half the memory of a []float
+	for i in 0..1000000 { f32_set(heights, i, float(i) * 0.5) }
+	total := 0.0
+	for i in 0..1000000 { total += f32_at(heights, i) }
+	println(total)
+}
+```
+
+Reading and writing one at a time costs about as much as doing the same with a `[]float` or `[]int`, since the processor does the conversion of a float and the list still has a length that is checked. Moving a range of such a list (`b[4*lo..4*hi] = b[4*from..4*to]`) is at the speed of `copy`, unlike moving `[]float` or `[]int` element by element: half the bytes of memory to begin with, and one block move in place of a loop.
+
 `pack_f32` is machine code on x86-64 (SSE2) and ARM64 and a short loop of `f32.demote_f64` as WebAssembly. 100,000 matrices of 16 floats, 12.8 MB, in ms (Ryzen 5 5600GT, Windows 11, node 24, best of 15):
 
 | | Native | WebAssembly |

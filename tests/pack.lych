@@ -104,3 +104,56 @@ test "a range outside of a list stops the program" {
 	pack_f32(out, 12, xs, 3, 3)
 	pack_f32([], 0, [], 0, 0)
 }
+
+test "single numbers of 32 bits in a list of bytes" {
+	random_seed(9)
+	some := [0.0, -0.0, 1.0, -1.5, 0.1, 16777217.0, 16777219.0, 3.4028234663852886e38, 3.402823567797337e38, -1e300, 1.17549428e-38, 1.401298464324817e-45, 7.006492321624085e-46, 1.0 / 0.0]
+	for _ in 0..400 { append(some, float_from_bits((random(2) << 63) | ((860 + random(300)) << 52) | random(1 << 52))) }
+	b := make([]byte, 4 * len(some) + 3)
+	packed := make([]byte, 4 * len(some))
+	pack_f32(packed, 0, some, 0, len(some))
+	for i, x in some { f32_set(b, i, x) }
+	for i, x in some {
+		assert get_u32_le(b, 4 * i) == get_u32_le(packed, 4 * i) && get_u32_le(b, 4 * i) == single(x)
+		y := f32_at(b, i)
+		// It has 32 bits already, so it comes back as it is, and it is as near as they allow.
+		assert single(y) == single(x) && (y == x || abs(x) > 3e38 || abs(y - x) <= abs(x) * 6e-8 + 7.1e-46)
+	}
+	f32_set(b, 0, float_from_bits(0x7FF8000000000000))
+	assert f32_at(b, 0) != f32_at(b, 0)
+	assert b[4 * len(some)..] == make([]byte, 3)
+	ints := [0, 1, -1, 2147483647, -2147483648, 255, 256, -65536]
+	for i, v in ints { i32_set(b, i, v) }
+	for i, v in ints { assert i32_at(b, i) == v && get_u32_le(b, 4 * i) == v & 0xFFFFFFFF }
+	assert b[8] == 255 && b[11] == 255
+	// The bytes and the numbers are the same memory.
+	b[8] = 7
+	assert i32_at(b, 2) == -249
+}
+
+test "a sum and a change in place with 32 bits" {
+	n := 1000
+	b := make([]byte, 4 * n)
+	for i in 0..n { f32_set(b, i, float(i) * 0.5) }
+	s := 0.0
+	for i in 0..n {
+		f32_set(b, i, f32_at(b, i) + 1.0)
+		s += f32_at(b, i)
+	}
+	assert s == 250750.0
+	for i in 0..n { i32_set(b, i, i * i) }
+	t := 0
+	for i in 0..n { t += i32_at(b, i) }
+	assert t == 332833500
+}
+
+test "numbers of 32 bits outside of the list or too large" {
+	b := make([]byte, 11)
+	out := "index outside of the 32-bit numbers of the list"
+	assert_stops(out, () => { println(f32_at(b, 2)) })?
+	assert_stops(out, () => { f32_set(b, -1, 0.0) })?
+	assert_stops(out, () => { println(i32_at(b, 1 << 62)) })?
+	assert_stops(out, () => { i32_set(b, 2, 0) })?
+	assert_stops("pack: 2147483648 does not fit in 32 bits with a sign", () => { i32_set(b, 0, 2147483648) })?
+	assert_stops("pack: -2147483649 does not fit", () => { i32_set(b, 0, -2147483649) })?
+}

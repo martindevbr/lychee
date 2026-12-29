@@ -113,7 +113,8 @@ fn __move_over(d, s, n int) {
 		__copy(d, s, n)
 		return
 	}
-	if way >= 8 && (__words_anywhere() || (d | s | n) & 3 == 0) {
+	// Backward: each word is written behind all that are still to be read.
+	if __words_anywhere() || (d | s | n) & 3 == 0 {
 		while n >= 8 {
 			n -= 8
 			__st(d + n, __ld(s + n))

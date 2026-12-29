@@ -483,3 +483,20 @@ test "a full stack leaves the heap whole, and rings are collected after it" {
 		for bad in ["BROKEN", "damaged heap", "invalid memory access"] { assert !contains(out, bad) }
 	}
 }
+
+test "numbers of 32 bits kept in bytes, by the software of a chip without a unit for floats" {
+	r := rx_run("
+import \"std/pack\"
+
+fn main() {
+	b := make([]byte, 40)
+	for i in 0..10 { f32_set(b, i, float(i) * 1.5 - 3.0) }
+	ok := true
+	for i in 0..10 { if f32_at(b, i) != float(i) * 1.5 - 3.0 { ok = false } }
+	for i in 0..10 { i32_set(b, i, i * i - 5) }
+	for i in 0..10 { if i32_at(b, i) != i * i - 5 { ok = false } }
+	println(ok)
+}
+")?
+	assert r.out == "true\n"
+}

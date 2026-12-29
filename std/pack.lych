@@ -5,6 +5,9 @@
 //	pack_f32(buf, 0, matrices, 0, 1600000)     16 floats of each matrix, 4 bytes each
 //	pack_i32(buf, 128, ids, 5, 9)              ids[5..9] from byte 128 on
 //
+// `f32_at(buf, i)`, `f32_set(buf, i, x)`, `i32_at` and `i32_set` read and write number i of such a list: half the memory of
+// a []float or []int, and a graphics card takes it as it is.
+//
 // They write into a list that is there already, so that a program can use one for every picture. The lowest byte comes
 // first, as in the memory of every computer and graphics card of today; single numbers in both orders are in std/net_bytes.
 
@@ -93,6 +96,41 @@ fn pack_u16(out []byte, at int, xs []int, from, to int) {
 	}
 	if bad >> 16 != 0 { __pack_bad(xs, from, to, 0, 65535) }
 }
+
+// ---- one number ----
+
+// Number i of a list of 32-bit floats: bytes 4 * i to 4 * i + 3.
+fn f32_at(b []byte, i int) float { return __s2f(__at4(b, i)) }
+
+// Sets number i, rounded to the nearest 32-bit float.
+fn f32_set(b []byte, i int, x float) { __put4(b, i, __f2s(x)) }
+
+// Number i of a list of 32-bit whole numbers with a sign.
+fn i32_at(b []byte, i int) int { return __at4(b, i) }
+
+// Sets number i. One below -2^31 or above 2^31 - 1 stops the program.
+fn i32_set(b []byte, i, v int) {
+	if v < -2147483648 || v > 2147483647 { __pack_large(v) }
+	__put4(b, i, v)
+}
+
+// The compiler writes these four itself (lower/call.lych): a load or a store of four bytes after a look at the length, and
+// the conversions of the processor. What stands here says what they do, for whoever asks what a function changes.
+fn __at4(b []byte, i int) int {
+	v := 0
+	for k in 0..4 { v = v | int(b[4 * i + k]) << (8 * k) }
+	return (v << 32) >> 32
+}
+
+fn __put4(b []byte, i, v int) {
+	for k in 0..4 { b[4 * i + k] = byte((v >> (8 * k)) & 255) }
+}
+
+fn __f2s(x float) int { return __c_single_bits(__float_bits(x)) }
+
+fn __s2f(v int) float { return __as_float(__c_wide_bits(v)) }
+
+fn __pack_large(v int) { __trap("pack: ${v} does not fit in 32 bits with a sign", "std/pack") }
 
 // Stops the program with the first number that does not fit.
 fn __pack_bad(xs []int, from, to, low, high int) {

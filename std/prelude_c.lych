@@ -108,20 +108,20 @@ fn __c_single_bits(b int) int {
 	return r | sign
 }
 
-fn __c_single(p int) float {
-	b := __c_num(p, 4, false)
-	sign := b >> 31
+fn __c_single(p int) float { return __as_float(__c_wide_bits(__c_num(p, 4, false))) }
+
+// The bits of the float that has the value of the one with the 32 bits b.
+fn __c_wide_bits(b int) int {
+	sign := (b >> 31) & 1
 	e := (b >> 23) & 255
 	m := b & 0x7FFFFF
 	if e == 0 {
 		// Below the normal ones: m times 2 to the power of -149.
-		v := float(m) * __as_float(874 << 52)
-		if sign == 1 { return -v }
-		return v
+		return sign << 63 | __float_bits(float(m) * __as_float(874 << 52))
 	}
 	e += 896
 	if e == 1151 { e = 2047 }
-	return __as_float(sign << 63 | e << 52 | m << 29)
+	return sign << 63 | e << 52 | m << 29
 }
 
 fn __c_most(n, room int, where str) {

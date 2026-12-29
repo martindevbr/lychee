@@ -194,6 +194,25 @@ fn inst_un(e Emit, i ir.Inst) {
 		fin(e, i.d, rd)
 		return
 	}
+	if op == ir.IU_F2S {
+		x := src_x(e, i.a, 0)
+		rd := dreg(e, i.d, S0)
+		// cvtsd2ss xmm0, x and movd rd, xmm0; xmm0 holds nothing.
+		if x != 0 { xm_rr(a, 0, 0x0F57, 0, 0) }
+		sse(a, 0xF2, 0x5A, 0, x)
+		sse(a, 0x66, 0x7E, 0, rd)
+		fin(e, i.d, rd)
+		return
+	}
+	if op == ir.IU_S2F {
+		ra := src(e, i.a, S0)
+		x := dreg_x(e, i.d)
+		// movd x, ra clears the rest of x, and cvtss2sd x, x
+		sse(a, 0x66, 0x6E, x, ra)
+		sse(a, 0xF3, 0x5A, x, x)
+		fin_x(e, i.d, x)
+		return
+	}
 	if op == ir.IU_SQRT {
 		y := src_x(e, i.a, 0)
 		x := dreg_x(e, i.d)

@@ -154,6 +154,7 @@ fn result(c Ranges, i ir.Inst, b, k int) Range {
 	}
 	if op == ir.IR_UN && i.sub <= ir.IU_NOT { return of_one(c, i.sub, op_at(c, i.a, b, k)) }
 	if op == ir.IR_UN && i.sub == ir.IU_SEXT32 { return Range{lo: -2147483648, hi: 2147483647} }
+	if op == ir.IR_UN && i.sub == ir.IU_F2S { return Range{lo: 0, hi: 4294967295} }
 	return c.full
 }
 

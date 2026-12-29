@@ -237,6 +237,11 @@ fn __chip_fdiv(a, b int) int {
 	return __f_round(sign, exp, z)
 }
 
+// The 32 bits of the nearest small float, and back.
+fn __chip_f2s(a int) int { return __c_single_bits(a) }
+
+fn __chip_s2f(a int) int { return __c_wide_bits(a) }
+
 fn __chip_fsqrt(a int) int {
 	if __f_is_nan(a) { return a | 0x8000000000000 }
 	if a << 1 == 0 { return a }

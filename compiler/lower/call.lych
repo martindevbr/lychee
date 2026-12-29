@@ -266,6 +266,19 @@ fn intrinsic(l Lower, id int, args []tree.TE, pos int) int {
 		if l.fresh { release(l, v) }
 		return v
 	}
+	// A number of 32 bits in a list of bytes, with its sign, and the change of it (std/pack.lych).
+	if id == LI_AT4 || id == LI_PUT4 {
+		list := eval_ref(l, args[0])
+		fresh := l.fresh
+		n := lw_expr(l, args[1])
+		v := 0
+		if id == LI_PUT4 { v = lw_expr(l, args[2]) }
+		trap_if(l, ir.CC_UGE, n, bin(l, ir.IB_SAR, 0, load(l, list, LEN, ir.IS_LEN), 2), OUTSIDE4, pos)
+		buf := load(l, list, BUF, ir.IS_BUF)
+		if id == LI_AT4 { v = load_at(l, buf, n, 4, 0, ir.IS_D4) } else { store_at(l, buf, n, 4, 0, v, ir.IS_D4) }
+		if fresh { release(l, list) }
+		return v
+	}
 	// 1 when the elements of a list are words, 0 for bytes; known at compile time.
 	if id == LI_WIDE {
 		if l.cx.bytes[args[0].ty] { return 0 }
@@ -336,6 +349,8 @@ fn intrinsic(l Lower, id int, args []tree.TE, pos int) int {
 	if len(args) > 2 { c = lw_expr(l, args[2]) }
 	if id == LI_LD { return load(l, a, 0, ir.IS_Q8) }
 	if id == LI_LDB { return load(l, a, 0, ir.IS_B1) }
+	if id == LI_F2S { return un(l, ir.IU_F2S, a) }
+	if id == LI_S2F { return un(l, ir.IU_S2F, a) }
 	if id == LI_ST {
 		store(l, a, 0, b, ir.IS_Q8)
 		return 0
