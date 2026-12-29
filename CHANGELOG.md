@@ -9,15 +9,37 @@ New:
 - `std/pack`: `pack_f32(out, at, xs, from, to)` writes a part of a `[]float` as 32-bit floats into a `[]byte`, for WebGPU, sound and files; `pack_i32` and `pack_u16` do it for ints. 100,000 matrices take 1 ms.
 - `time_us()` is in the core, on every system: the clock of `time_ms()` in microseconds. Until now only `std/chip` had it.
 - `assert_stops("index out of bounds", () => { f(xs) })?` tests that a call stops the program with the right message.
+- `std/regex_full`: patterns with lookahead, lookbehind, `\1`, names for groups and the letters of all languages. A search that would take too long is an error, never a wrong "no match".
+- `lychee review COMMIT` says in at most 40 lines what somebody who approves a change should look at: what the program can reach now, what is new or gone, which tests fail or are missing.
+- `lychee test --changed COMMIT` runs the tests that reach what changed, and names the changed functions that none reaches.
+- `f() or none` makes an optional of a call that may fail.
+- `proc_run(args, options)` in `std/proc` runs a program in the place of this one: Ctrl+C and the end of this program go on to it. `lychee run` and `lychee test` do that, so a server that they started no longer stays behind.
+- `std/args`: options may stand before the command, and after a mistake only the usage that matters is shown. `pad_left` takes the character to fill with.
+- The first page of `lychee spec` shows the whole library in one look.
 
 Changed:
 
+- A built program whose `main` ends with an error prints only the error. The line below it that says where stands under `lychee run`, `test` and `dev`, or with `LYCHEE_TRACE=1`.
+- A mistake in the syntax no longer hides the other errors, and more messages carry the exact repair.
+- `lychee edit` refuses a step that leaves its definition open.
 - `[]f32` is an error that names `[]float` and `pack_f32`. It was taken without a word as a list of 64-bit floats.
 
 Faster:
 
 - Loops over many large lists: up to 25 times, natively and as WebAssembly, because the lists no longer push each other out of the caches.
 - A matrix in a list times a small vector in a loop makes no objects: 7 to 12 times as fast.
+- ARM64 (Linux and macOS): the sum of a list of ints takes less than half the time, and several other loops over lists of numbers 12 to 74 % less. Measured on a Neoverse N2.
+- Functions that call themselves are expanded deeper, and walking a tree counts far fewer references.
+- `std/db`: queries, and rows that become structs, with fewer copies and no sort where all rows share the value. Pages that keys fill in order stay full, so such a database is smaller.
+- A page of `std/app` looks up its session again only after something was written.
+- More slices and loops over the pieces of a `split` make no texts.
+- Programs leave out fields that nobody sets: one with a database that never groups or sums is 10 KB smaller.
+
+Repaired:
+
+- `std/db` takes keys of 992 to 999 bytes with short values.
+- `make_dir` in several programs at once: a parent directory that another one makes at the same moment is no error.
+- macOS: programs started while SIGCHLD or SIGUSR2 was blocked are told of the end of their own programs, and a terminal is no longer emptied after its program has ended.
 
 ## 0.48.0
 
@@ -83,7 +105,6 @@ Faster:
 - Small structs, optionals and enums that stay in their function live in registers: code with small vectors is up to 5 times as fast.
 - Float code with many constants keeps what it computes in float registers.
 - A struct of numbers that replaces another in a field or a list uses its memory when nothing else holds it.
-- ARM64 (Linux and macOS): the sum of a list of ints takes less than half the time, and several other loops over lists of numbers 12 to 74 % less. Measured on a Neoverse N2.
 
 Repaired:
 
