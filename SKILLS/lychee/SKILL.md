@@ -68,13 +68,13 @@ test "parse" {
 
 ## What would surprise you
 
-- Structs, lists and maps are references: `b := a` is the same one. `S{...a, x: 1}` is new, with the other fields of a, of any struct. `xs[a..b]` is a copy.
+- Structs, lists and maps are references: `b := a` is the same one. `S{...a, x: 1}` is new, with the other fields of a, of any struct. `xs[a..b]` is a copy; `xs[a..b] = ys` replaces as many.
 - `m[k]` without the key stops the program, as an index out of range, a division by zero, an int overflow and a failed `assert` do (exit code 2). Write `m[k] or 0`, `if v := m[k] { }`, `has(m, k)`.
 - `s[i]` and `'a'` are bytes, and text takes a byte as its number: `t += chr(s[i])`. For long texts `push(buf, s)` on a `[]byte`, then `str(buf)`. `"${x}"` takes any value: floats as `1.0`, an optional text with quotes.
 - Maps keep the order of insertion. A key is an int, a str or a struct of such fields: `seen[Cell{x: 1, y: 2}] = true`. `==` compares lists and structs by content.
 - There are no globals but `const`, and one result per function: return a struct. `if` and `match` give no value.
 - `defer close(h)` runs when its block (not the function) ends; `errdefer undo(h)` only on an error.
-- Types: `int float byte bool str []T map[K]V ?T chan T fn(int) str`; generic `fn first[T](xs []T) ?T`, `struct Pair[A, B] { a A  b B }`.
+- Types: `int float byte bool str []T map[K]V ?T chan T fn(int) str`; generic `fn first[T](xs []T) ?T`, `struct Pair[A, B] { a A  b B }`. A field may have its own value: `n int = 3`.
 - A default or an exit follows `or` without braces: `or 0`, `or none`, `or return`, `or continue`, `or fail "no ${x}"`. Several statements need `catch`: `x := f() catch e { eprintln(e); return }`, whose block leaves or ends with a value.
 - `if v := x or none { }` always works: for a `?T`, for `m[k]` and for a call that may fail. Before a comparison use parentheses: `(m["a"] or "") == s`.
 - A variable with its type: `var n ?int = none`, `var xs []Row = []`; `[]` and `{}` alone take their type from the first use.
@@ -87,7 +87,7 @@ test "parse" {
 print println eprintln (any values, a space between)   read_line() ?str   env(name) ?str   exit(code)
 parse_int(s) !int   parse_float(s) !float   fmt(x, decimals) str   int float byte str round floor ceil   random(n)
 is_digits(s)   is_digit is_letter is_space (c byte)   min max abs sqrt   sum min_of max_of (xs)
-append(xs, v)  append(xs, ys...)  remove(xs, i)  pop(xs)  reverse(xs)  swap(xs, i, j)  sort_ints(xs)  sort_strs(xs)
+append(xs, v)  append(xs, ys...)  remove(xs, i)  pop(xs)  clear(xs or m)  reverse(xs)  swap(xs, i, j)  sort_ints(xs)  sort_strs(xs)
 sort_by(xs, x => x.key)  sort(xs, (a, b) => a < b)   map(xs, f) filter any all  fold(xs, init, (acc, x) => ...)
 make([]T, n, value)  make(map[K]V)  contains(xs, v)  bisect(sorted, v)   keys(m)  delete(m, k)
 split(s, sep) join(xs, sep) trim lower upper  replace(s, old, new) repeat(s, n) pad_left(s, width) or (s, width, "0") pad_right

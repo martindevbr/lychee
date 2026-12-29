@@ -1,0 +1,39 @@
+// `struct Look { rough float = 0.5 }`: the value of a field that a literal leaves out. Each is a function of its own
+// without parameters, whose body is what is written behind `=`: so names in it mean what they mean in the file of the
+// struct, and every literal gets a new list, map or struct.
+
+import "../syntax"
+import "../tree"
+
+// The name of that function. The length tells `A_b` with the field c from `A` with the field b_c.
+fn _first(name, field str) str {
+	base := split(name, "@")[0]
+	return "__first${len(base)}_${base}_${field}${name[len(base)..]}"
+}
+
+// Adds these functions to a program, once its structs have their internal names (load/names.lych).
+fn first_values(prog Program) {
+	for s in prog.structs {
+		if len(s.values) == 0 { continue }
+		ids := prog.parses[s.file].ids
+		for k, of in s.values {
+			v := of or continue
+			body := syntax.Block{stmts: [syntax.Stmt{id: v.id, k: syntax.StReturn(v), lead: [], trail: ""}], inline: true, open: "", tail: []}
+			append(prog.funcs, PFunc{name: _first(s.name, s.fields[k]), tparams: [], params: [], ptys: [], ret: s.ftys[k], body: body, file: s.file, pos: tree.pos(ids.lines[v.id], ids.cols[v.id]), first: true, dll: "", sym: ""})
+		}
+	}
+}
+
+// The function for a field, or none.
+fn first_name(c Ck, name, field str) ?str {
+	if !c.firsts { return none }
+	n := _first(name, field)
+	if !has(c.sigs, n) { return none }
+	return n
+}
+
+// The value of a field that has one written, or none.
+fn first_value(c Ck, name, field str, t, pos int) ?tree.TE {
+	n := first_name(c, name, field) or return none
+	return te_call(n, [], t, pos)
+}

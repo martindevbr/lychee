@@ -167,7 +167,7 @@ test "the library does what the lists for parallel loops say" {
 	out := check.program(c, r.prog)
 	assert map(out.diags, d => syntax.diag_text(d)) == []
 	// Numbers that take part in working out an address, and one that is only looked at and given back. The compiler has a pop of its own.
-	fine := ["__del1: changes i", "__remove1: changes i", "__par_place: gives back j", "pop: not seen"]
+	fine := ["__del1: changes i", "__remove1: changes i", "__par_place: gives back j", "__range1: changes lo", "pop: not seen", "clear: not seen"]
 	assert join(filter(check.parallel_facts(c, out.prog), f => !contains(fine, f)), "\n") == ""
 }
 

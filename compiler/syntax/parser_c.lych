@@ -37,6 +37,13 @@ fn struct_item(p Parser, c bool) !Ik {
 			if at_sym(p, ':') { fail px_fail(p, "fields of single bits have no place in an extern struct", "one field `u32` for all of them, and `(x.flags >> 3) & 31` for five bits from the third on; or a `[]byte`") }
 		}
 		for f in fields[first..] { f.types = [t] }
+		if at_sym(p, '=') {
+			if c { fail px_fail(p, "a field of an extern struct has no value of its own", "C gives it none: write it in the literal") }
+			if len(tparams) > 0 { fail px_fail(p, "a field of a generic struct has no value of its own", "make it a `${type_text(TyOpt(t))}` and read it with `or`, or write a function that makes the struct") }
+			if len(fields) - first > 1 { fail px_fail(p, "one value for several fields", "write each with its own: `${fields[first].name} ${type_text(t)} = ...`") }
+			next(p)
+			fields[first].value = expr(p)?
+		}
 		fields[first].lead = lead
 		fields[len(fields) - 1].trail = take_trail(p)
 	}

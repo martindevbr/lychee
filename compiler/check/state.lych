@@ -25,6 +25,8 @@ struct PFunc {
 	is_test bool
 	test_name str
 	is_ext bool
+	// gives a field of a struct the value that is written behind it (first_values)
+	first bool
 	dll str
 	sym str
 }
@@ -37,6 +39,8 @@ struct PStruct {
 	// an `extern struct`, and its types as C has them
 	is_c bool
 	c_tys []syntax.Type
+	// per field its value where a literal leaves it out; empty when none has one
+	values []?syntax.Expr
 	file int
 	pos int
 }
@@ -218,6 +222,8 @@ struct Ck {
 	sigs map[str]Sig
 	// struct and enum definitions, by name, as indexes into the lists after them
 	structs map[str]int
+	// whether a field of any struct has a value of its own
+	firsts bool
 	s_fields [][]str
 	s_ftys [][]int
 	enums map[str]int

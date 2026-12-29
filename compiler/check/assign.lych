@@ -67,6 +67,10 @@ fn _is_place(u U) bool {
 
 fn assign(c Ck, target, value U, pos int) tree.TS {
 	tt := c.tt
+	match target.k {
+		URange(o, lo, hi) { return assign_range(c, o, lo, hi, value, pos) }
+		else { }
+	}
 	if _is_place(target) && has_call(target) {
 		match value.k {
 			UBinary(op, l, r) {

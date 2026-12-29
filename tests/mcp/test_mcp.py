@@ -54,7 +54,7 @@ def main():
         assert not bad and "fn main()" in s and len(s) < 20000
         assert "http_serve" not in s and "http_serve" in c.tool("spec", topic="http")[0]
         assert len(c.tool("spec", topic="full")[0]) > 3 * len(s)
-        assert c.tool("spec", topic="nothing")[1]
+        assert c.tool("spec", topic="qqxzq")[1]
         assert "json_encode" in c.tool("summary", module="std/json")[0] or "json" in c.tool("summary", module="std/json")[0]
         assert c.tool("summary", module="std/nothing")[1]
         s, bad = c.tool("summary", names="sort_by, len")

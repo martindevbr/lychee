@@ -883,10 +883,29 @@ test "total" {
 | `?T` | optional | `none` or a plain `T` value. For int, float, byte and bool the value is a small object of its own, so a long list of `?int` takes more memory than one of int |
 | `map[K]V` | hash map, K is `str`, `int` or a [struct of plain fields](#structs-and-enums-as-keys), keeps insertion order | `{"a": 1}`, `make(map[str]int)` |
 | `chan T` | channel between threads, carries copies of `T` values | `make(chan T)` |
-| `Name` | struct, names start uppercase | `Name{field: value, ...}`; fields left out are zero, empty or `none`, an enum, a function or a channel must be given, and a struct that has one |
+| `Name` | struct, names start uppercase | `Name{field: value, ...}`; fields left out are zero, empty or `none`, an enum, a function or a channel must be given, and a struct that has one. `struct Look { rough float = 0.5 }`: [a value of its own](#fields-with-a-value-of-their-own) |
 | `Name` | enum: one of several variants | `Red`, `Circle(1.5)` |
 
 Names in a row may share the type behind the last of them, in the parameters of functions and function literals and in the fields of a struct: `fn area(w, h int, unit str) str`, `(a, b int) => a * b`, `struct Point { x, y int }`. `lychee fmt` writes the parameters of functions so. They stand on one line, so a name whose type was forgotten is an error at that name. A function type lists types only: `fn(int, int) int`.
+
+### Fields with a value of their own
+
+```
+struct Look {
+	rough float = 0.5
+	mode Mode = Plain                          // an enum has no empty value: with this the field may be left out
+	tags []str = ["new"]
+	warn fn(str) = text => eprintln(text)
+	seed int                                   // 0, as before
+}
+
+fn main() {
+	println(Look{seed: 3}.rough)               // 0.5
+	println(Look{rough: 0}.rough)              // 0.0: what is written counts
+}
+```
+
+Behind `=` stands any expression with names of the file that has the struct: constants, functions, other structs. It is worked out each time that a literal leaves the field out, so every struct has a list of its own. It holds wherever the compiler fills in a field: `Stage{}` with a field `look Look`, `Look{...other}` for what `other` does not have, and `json_decode`, for which a field with a value may be missing in the text. Rows of a database do not ask for it. One value stands for one field, not for `x, y int`, and the fields of a generic struct and of an `extern struct` have none.
 
 A field may be named like a keyword, as fields in the JSON of others are: `struct Rule { for str  in int }`, `Rule{for: "a", in: 1}`, `r.for`. Other names may not.
 
@@ -901,6 +920,8 @@ Arithmetic `+ - * / %`, bitwise `& | ^ << >>`, comparison `== != < <= > >=`, log
 Floats support `+ - * /` and comparisons. An int next to a float becomes a float: `x * 2`, `x + n`. `/` on ints rounds toward zero and `%` takes the sign of its left side; [Numbers](#numbers) has every rule.
 
 Indexing: `xs[i]`, `s[i]` (a byte). Assigning: `xs[i] = v`, `p.field = v`, `xs[i].field += 1`. Copies of a range: `xs[a..b]`, `s[a..]`, `s[..b]`.
+
+`xs[a..b] = ys` puts the elements of a list in the place of as many others: `row[..4] = [1, 2, 3, 4]`, `cells[to..to + n] = cells[from..from + n]`. The length of `xs` stays the same, and another number of elements stops the program. Where the right side is a range itself, no list is made of it, and the two may overlap in one list: the elements arrive as they were before. For numbers, bytes and bools it is one copy of memory. A `[]byte` takes a text too: `buf[4..8] = "RIFF"`.
 
 Operands, arguments, the fields of a struct literal and the elements of a list are evaluated from left to right, and each has its value before the next one is evaluated. A map literal evaluates all of its keys first, then all of its values. `&&`, `||` and `or` evaluate the right side only when it is needed. In `place = value`, the parts of the place come first, then the value.
 
@@ -1092,6 +1113,7 @@ append(xs, v)                       adds v at the end, in place; xs = append(xs,
 append(xs, ys...)                   adds every item of the list ys; append(xs[..], ys...) is a new list of both
 remove(xs, i)                       removes the item at index i, in place
 pop(xs) T                           removes the last item and gives it; an empty list stops the program
+clear(xs)   clear(m)                empties a list or a map in place, which keeps its memory for what comes next
 make([]T, n) []T                    n items set to 0 / false / none; for str, list or struct items only n = 0
 make([]T, n, v) []T                 n times v, which is no list, map or struct: that would be the same one in every place
 str(x) str                          text form of any value ([]byte becomes its text)

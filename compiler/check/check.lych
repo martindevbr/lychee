@@ -202,7 +202,7 @@ fn program(c Ck, prog Program) CheckOut {
 	frets := []
 	for f in prog.funcs {
 		c.file = f.file
-		if !trusted(c) && starts_with(f.name, "__") && !f.is_test { error(c, f.pos, "E050", "names starting with '__' are reserved for the standard library", "rename the function") }
+		if !trusted(c) && starts_with(f.name, "__") && !f.is_test && !f.first { error(c, f.pos, "E050", "names starting with '__' are reserved for the standard library", "rename the function") }
 		if contains(builtins, plain(f.name)) { error(c, f.pos, "E015", "'${f.name}' is a builtin and cannot be redefined", "rename the function") }
 		// The signature of a generic function keeps its type parameters; any other one is resolved.
 		poison := ck_poison(c, "", f.tparams)
@@ -233,6 +233,7 @@ fn program(c Ck, prog Program) CheckOut {
 		twice := has(c.sigs, f.name)
 		c.sigs[f.name] = Sig{pnames: f.params, ptys: callback_floats(c, ptys, f.is_ext), ret: ret, fallible: f.fallible, ext: f.is_ext, tparams: f.tparams}
 		if s := mine { c.sigs[f.name] = s }
+		if f.first { c.firsts = true }
 		if twice { error(c, f.pos, "E015", "function '${plain(f.name)}' is defined twice", "remove or rename one definition") }
 		if len(f.tparams) > 0 {
 			c.gfuncs[f.name] = f

@@ -400,6 +400,8 @@ fn json_struct_src(c Ck, n str, fields []str, ftys []int, dec bool) str {
 	tt := c.tt
 	s := []
 	waits := (t int) => tree.tt_is_named(tt, t) && text_back(c, t) == ""
+	// Whether it is noted that the field was there: a `null` for an optional with a value of its own is `none`.
+	noted := (i int) => !waits(ftys[i]) && (!tree.tt_is_opt(tt, ftys[i]) || first_name(c, n, fields[i]) != none)
 	if !dec {
 		push(s, "fn __gen(buf []byte, v ${n}) {\n")
 		if len(fields) == 0 { push(s, "\tpush(buf, \"{}\")\n") }
@@ -415,7 +417,7 @@ fn json_struct_src(c Ck, n str, fields []str, ftys []int, dec bool) str {
 	push(s, "fn __gen(r JsonReader) !${n} {\n")
 	for i, t in ftys {
 		push(s, json_zero(c, "f${i}", t))
-		if !waits(t) && !tree.tt_is_opt(tt, t) { push(s, "\ts${i} := false\n") }
+		if noted(i) { push(s, "\ts${i} := false\n") }
 	}
 	push(s, "\t__json_open(r, '{', \"an object\")?\n")
 	if len(fields) == 0 {
@@ -428,7 +430,7 @@ fn json_struct_src(c Ck, n str, fields []str, ftys []int, dec bool) str {
 		kw := " else if"
 		if i == 0 { kw = "\t\t\tif" }
 		push(s, "${kw} i == ${i} {\n\t\t\t\tf${i} = __json_dec[${show(c, t)}](r) catch e { fail __json_at(\".${f}\", e) }\n")
-		if !waits(t) && !tree.tt_is_opt(tt, t) { push(s, "\t\t\t\ts${i} = true\n") }
+		if noted(i) { push(s, "\t\t\t\ts${i} = true\n") }
 		push(s, "\t\t\t}")
 	}
 	if len(fields) == 0 {
@@ -438,7 +440,10 @@ fn json_struct_src(c Ck, n str, fields []str, ftys []int, dec bool) str {
 	}
 	for i, f in fields {
 		t := ftys[i]
-		if waits(t) {
+		if first := first_name(c, n, f) {
+			// Missing in the text, it is what a literal gives it.
+			if waits(t) { push(s, "\tif f${i} == none { f${i} = ${first}() }\n") } else { push(s, "\tif !s${i} { f${i} = ${first}() }\n") }
+		} else if waits(t) {
 			push(s, "\tif f${i} == none { fail __json_missing(\".${f}\", \"${shown(show(c, t))}\") }\n")
 		} else if !tree.tt_is_opt(tt, t) {
 			push(s, "\tif !s${i} && !r.loose { fail __json_missing(\".${f}\", \"${shown(show(c, t))}\") }\n")

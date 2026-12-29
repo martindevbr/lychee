@@ -1,0 +1,139 @@
+// Core library: what changes many elements of a list or a map at once: `clear(xs)` and `xs[a..b] = ys`.
+
+// Empties a list or a map, which keeps its room for what comes next. For whoever fills a list again for every
+// picture or every line: `xs = []` gives the room away, and leaves other names of the list as they are.
+fn clear[T](xs []T) {
+	while len(xs) > 0 { pop(xs) }
+}
+
+// What the compiler calls for clear(xs) (compiler/check/ranges.lych).
+fn __clear8(xs int) {
+	__st(xs, 0)
+}
+
+fn __clear1(xs int) {
+	// A list of bytes has a zero behind its last one.
+	__stb(__ld(xs + 16), 0)
+	__st(xs, 0)
+}
+
+fn __clearr(xs int) {
+	n := __ld(xs)
+	__st(xs, 0)
+	__free_items(__ld(xs + 16), n)
+}
+
+fn __map_clear(m int) {
+	used := __ld(m + 64)
+	if used == 0 { return }
+	__st(m, 0)
+	__st(m + 64, 0)
+	__fill(__ld(m + 24), __ld(m + 40) * 8, 0)
+	keys := __ld(m + 8)
+	vals := __ld(m + 16)
+	kind := __ld(m + 48)
+	// Each leaves the map before its count goes down. Holes left by delete hold 0.
+	if __keyed() && kind > 1 {
+		w := __key_width(m)
+		texts := __key_texts(m)
+		for e in 0..used * w {
+			k := __ld(keys + e * 8)
+			__st(keys + e * 8, 0)
+			if (texts >> (e % w)) & 1 != 0 { __dec(k) }
+		}
+	} else {
+		for e in 0..used {
+			k := __ld(keys + e * 8)
+			__st(keys + e * 8, 0)
+			if kind == 1 { __dec(k) }
+		}
+	}
+	for e in 0..used {
+		v := __ld(vals + e * 8)
+		__st(vals + e * 8, 0)
+		if __ld(m + 56) != 0 { __dec(v) }
+	}
+}
+
+// The number of elements in the range lo..hi of a list of n, where an end that was left out is the largest int.
+fn __range_size(n, lo, hi int, where str) int {
+	if hi == 9223372036854775807 { hi = n }
+	if lo < 0 || hi > n || lo > hi { __trap("slice out of range", where) }
+	return hi - lo
+}
+
+fn __range_same(n, m int, where str) {
+	if n != m { __trap("a range of ${n} elements cannot take ${m}", where) }
+}
+
+// xs[lo..hi] = ys[from..to] for elements that are no references. ys may be xs, and the ranges may overlap: the
+// elements arrive as they were before.
+fn __range8(xs, lo, hi, ys, from, to int, where str) {
+	n := __range_size(__ld(xs), lo, hi, where)
+	__range_same(n, __range_size(__ld(ys), from, to, where), where)
+	__move_over(__ld(xs + 16) + lo * 8, __ld(ys + 16) + from * 8, n * 8)
+}
+
+// The same for bytes, bools, and a text as the source.
+fn __range1(xs, lo, hi, ys, from, to int, where str) {
+	n := __range_size(__ld(xs), lo, hi, where)
+	__range_same(n, __range_size(__ld(ys), from, to, where), where)
+	__move_over(__ld(xs + 16) + lo, __ld(ys + 16) + from, n)
+}
+
+// The same for references.
+fn __range_set[T](xs []T, lo, hi int, ys []T, from, to int, where str) {
+	n := __range_size(len(xs), lo, hi, where)
+	__range_same(n, __range_size(len(ys), from, to, where), where)
+	if lo <= from {
+		for i in 0..n { xs[lo + i] = ys[from + i] }
+		return
+	}
+	i := n - 1
+	while i >= 0 {
+		xs[lo + i] = ys[from + i]
+		i -= 1
+	}
+}
+
+// Copies n bytes that may overlap. __copy goes forward, so where the target begins inside the source the last part
+// goes first, in pieces as long as the way.
+fn __move_over(d, s, n int) {
+	way := d - s
+	if way <= 0 || way >= n {
+		// For few bytes the block copy of the machine takes longer to begin.
+		if n > 256 || !__words_anywhere() { __copy(d, s, n) } else { __move_words(d, s, n) }
+		return
+	}
+	if way >= 256 {
+		while n > way {
+			n -= way
+			__copy(d + n, s + n, way)
+		}
+		__copy(d, s, n)
+		return
+	}
+	if way >= 8 && (__words_anywhere() || (d | s | n) & 3 == 0) {
+		while n >= 8 {
+			n -= 8
+			__st(d + n, __ld(s + n))
+		}
+	}
+	while n > 0 {
+		n -= 1
+		__stb(d + n, __ldb(s + n))
+	}
+}
+
+// Forward, word by word: no word is read after one that began before it was written.
+fn __move_words(d, s, n int) {
+	i := 0
+	while i + 8 <= n {
+		__st(d + i, __ld(s + i))
+		i += 8
+	}
+	while i < n {
+		__stb(d + i, __ldb(s + i))
+		i += 1
+	}
+}

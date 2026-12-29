@@ -63,14 +63,18 @@ fn fm_flat(p syntax.Parsed, src, name str) map[int]bool {
 	}
 	flat := {}
 	last := 0
+	depth := 0
 	toks := syntax.px_lex(src, name).toks
 	for k, t in toks {
 		if t.kind == syntax.TK_KW && (t.text == "struct" || t.text == "enum") {
 			last = t.line
+			depth = 0
 			continue
 		}
-		// The first closing brace after the keyword: members have none in them.
-		if last > 0 && t.kind == syntax.TK_SYM && t.text == "}" {
+		// The brace that closes the first one after the keyword: the value of a field may have others.
+		if last > 0 && t.sym == '{' { depth += 1 }
+		if last > 0 && t.sym == '}' { depth -= 1 }
+		if last > 0 && t.sym == '}' && depth == 0 {
 			if t.line == last && has(at, last) { flat[at[last]] = true }
 			last = 0
 		}

@@ -77,7 +77,7 @@ fn members(pr Pr, ms []Member, tail []str, fields bool) {
 			px_lead(pr, m.lead)
 			tabs(pr)
 		}
-		push(pr.buf, member_text(m, fields))
+		_member(pr, m, fields)
 		if m.shared {
 			push(pr.buf, ", ")
 			continue
@@ -91,8 +91,22 @@ fn members(pr Pr, ms []Member, tail []str, fields bool) {
 	push(pr.buf, "}")
 }
 
-// A field with its type, or a variant with the types of its values.
+fn _member(pr Pr, m Member, field bool) {
+	push(pr.buf, _member_type(m, field))
+	if v := m.value {
+		push(pr.buf, " = ")
+		expr_text(pr, v)
+	}
+}
+
+// A field with its type and its value, or a variant with the types of its values.
 fn member_text(m Member, field bool) str {
+	pr := Pr{}
+	_member(pr, m, field)
+	return str(pr.buf)
+}
+
+fn _member_type(m Member, field bool) str {
 	if m.shared { return m.name }
 	if field { return "${m.name} ${type_text(m.types[0])}" }
 	if len(m.types) == 0 { return m.name }
@@ -103,7 +117,7 @@ fn member_text(m Member, field bool) str {
 fn flat_members(pr Pr, ms []Member, fields bool) {
 	push(pr.buf, "{ ")
 	for k, m in ms {
-		push(pr.buf, member_text(m, fields))
+		_member(pr, m, fields)
 		if k == len(ms) - 1 { break }
 		if fields && !m.shared { push(pr.buf, "  ") } else { push(pr.buf, ", ") }
 	}

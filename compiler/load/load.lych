@@ -210,7 +210,9 @@ fn add_parsed(l Loader, name, src str, r syntax.Parsed, trusted bool, dir str) b
 						append(tys, m.types[0])
 					}
 				}
-				append(prog.structs, check.PStruct{name: sname, tparams: tps, fields: names, ftys: tys, is_c: c, c_tys: c_tys, file: file, pos: pos})
+				values := []
+				if any(ms, m => m.value != none) { values = map(ms, m => m.value) }
+				append(prog.structs, check.PStruct{name: sname, tparams: tps, fields: names, ftys: tys, is_c: c, c_tys: c_tys, values: values, file: file, pos: pos})
 			}
 			else { }
 		}

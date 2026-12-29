@@ -1,0 +1,69 @@
+// Values of fields that a literal leaves out: `struct Look { rough float = 0.5 }` (compiler/check/firsts.lych).
+
+import "std/json"
+
+const BLOOM = 0.05
+
+enum Mode { Quick, Slow(int) }
+
+struct Point { x int  y int = 7 }
+
+struct Look {
+	rough float = 0.5
+	bloom float = BLOOM // a const
+	name str = "plain ${1 + 1}"
+	tags []str = ["a", "b"]
+	mode Mode = Slow(3)
+	at Point = Point{x: 1}
+	// a comment above
+	low int = -4
+	on bool = true
+	when ?int = 9
+	room map[str]int = {"k": 1}
+	twice fn(int) int = x => x * 2
+	size int = _next(BLOOM)
+	left str
+}
+
+struct Stage { look Look  n int }
+
+struct Deep { a Point  b []Point = [Point{}, Point{x: 5, y: 6}] }
+
+fn _next(x float) int { return int(x * 100.0) }
+
+test "a literal without a field gives it its value" {
+	l := Look{}
+	assert l.rough == 0.5 && l.bloom == 0.05 && l.name == "plain 2" && l.tags == ["a", "b"]
+	assert l.mode == Slow(3) && l.at == Point{x: 1, y: 7} && l.low == -4 && l.on && l.when == 9
+	assert l.room == {"k": 1} && (l.twice)(4) == 8 && l.size == 5 && l.left == ""
+	m := Look{rough: 0.0, on: false, when: none, tags: []}
+	assert m.rough == 0.0 && !m.on && m.when == none && m.tags == [] && m.low == -4
+}
+
+test "each literal has a list of its own" {
+	a := Look{}
+	b := Look{}
+	append(a.tags, "c")
+	a.at.x = 3
+	assert b.tags == ["a", "b"] && b.at.x == 1
+}
+
+test "a struct in a field that is left out" {
+	s := Stage{}
+	assert s.look.rough == 0.5 && s.n == 0 && s.look.at.y == 7
+	d := Deep{}
+	assert d.a == Point{x: 0, y: 7} && d.b[0].y == 7 && d.b[1].y == 6
+	assert Look{...s.look, rough: 1}.bloom == 0.05
+}
+
+struct Config { host str = "localhost"  port int = 8080  mode Mode = Quick  at Point = Point{y: 2}  note ?str = "-"  user str }
+
+test "JSON without a field that has a value" {
+	c := json_decode[Config]("{\"user\": \"ana\"}")?
+	assert c == Config{host: "localhost", port: 8080, mode: Quick, at: Point{x: 0, y: 2}, note: "-", user: "ana"}
+	c = json_decode[Config]("{\"user\": \"bo\", \"port\": 0, \"at\": {\"x\": 4}, \"mode\": {\"Slow\": 2}}")?
+	assert json_decode[Config]("{\"user\": \"x\", \"note\": null}")?.note == none
+	assert c.port == 0 && c.at == Point{x: 4, y: 7} && c.mode == Slow(2)
+	assert contains(error_of(json_decode[Config]("{}")) or "", "user")
+	assert json_decode[Config](json_encode(c))? == c
+}

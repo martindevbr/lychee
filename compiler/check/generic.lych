@@ -189,13 +189,14 @@ fn call_u(c Ck, name str, us []U, pos int, fok bool, expect int) tree.TE {
 		}
 		// `s.pop()` of a type with a pop of its own, which this file sees by the type alone; and names that came to
 		// the library later than to programs.
-		if via_method && len(args) > 0 && contains(["pop", "size_of", "struct_at", "struct_put"], name) {
+		if via_method && len(args) > 0 && contains(["pop", "clear", "size_of", "struct_at", "struct_put"], name) {
 			home := method_home(c, written, args[0].ty)
 			if home != "" { name = home }
 		}
 	}
-	if len(us) > 0 && contains(["append", "remove", "pop", "push", "sort", "sort_by", "sort_ints", "sort_strs", "reverse", "swap"], name) { keeps_const(c, us[0], args[0], pos) }
+	if len(us) > 0 && contains(["append", "remove", "pop", "push", "sort", "sort_by", "sort_ints", "sort_strs", "reverse", "swap", "clear"], name) { keeps_const(c, us[0], args[0], pos) }
 	if name == "pop" && len(us) == 1 && !deferred[0] { return ck_pop(c, args[0], pos) }
+	if name == "clear" && len(us) == 1 && !deferred[0] { return ck_clear(c, args[0], pos) }
 	// Generic functions and the variants of generic enums infer their type arguments.
 	if has(c.gfuncs, name) { return generic_call(c, name, us, args, deferred, pos, fok, expect, []) }
 	if has(c.variants, name) && has(c.genums, c.variants[name].en) { return generic_variant(c, name, us, args, deferred, pos, expect) }

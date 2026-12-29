@@ -161,7 +161,7 @@ fn struct_lit_v(c Ck, name str, names []str, uvals []U, pre []tree.TE, checked b
 	missing := []
 	for i, fname in def {
 		if contains(fnames, fname) { continue }
-		if v := zero(c, dtys[i], pos, [name]) {
+		if v := first_value(c, name, fname, dtys[i], pos) or zero(c, dtys[i], pos, [name]) {
 			append(fnames, fname)
 			append(idx, i)
 			append(vals, v)
@@ -169,7 +169,7 @@ fn struct_lit_v(c Ck, name str, names []str, uvals []U, pre []tree.TE, checked b
 			append(missing, fname)
 		}
 	}
-	if len(missing) > 0 { error(c, pos, "E022", "${name} literal needs a value for: ${join(missing, ", ")}", "enums, functions and channels have no default, and so a struct with one has none; other fields may be left out") }
+	if len(missing) > 0 { error(c, pos, "E022", "${name} literal needs a value for: ${join(missing, ", ")}", "enums, functions and channels have no default, and so a struct with one has none; other fields may be left out. A field can have a value of its own: `kind Kind = Plain`") }
 	seen := []
 	for f in fnames {
 		if contains(seen, f) { error(c, pos, "E022", "field '${f}' is set twice", "keep one value") }
@@ -198,7 +198,7 @@ fn zero(c Ck, t, pos int, inside []str) ?tree.TE {
 	idx := []
 	vals := []
 	for i, ft in c.s_ftys[at] {
-		if v := zero(c, ft, pos, within) {
+		if v := first_value(c, name, c.s_fields[at][i], ft, pos) or zero(c, ft, pos, within) {
 			append(idx, i)
 			append(vals, v)
 		} else {

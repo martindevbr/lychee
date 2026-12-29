@@ -1,0 +1,71 @@
+// Checks what changes many elements at once: `clear(xs)` and `xs[a..b] = ys`. std/prelude_ranges.lych does it.
+
+import "../syntax"
+import "../tree"
+
+// `clear(x)`: a list or a map without its elements, and with its room.
+fn ck_clear(c Ck, x tree.TE, pos int) tree.TE {
+	tt := c.tt
+	t := x.ty
+	if tree.tt_is_list(tt, t) { return te_call(list_fn(c, "__clear", tt.a[t]), [x], tree.TY_VOID, pos) }
+	if tree.tt_is_map(tt, t) { return te_call("__map_clear", [x], tree.TY_VOID, pos) }
+	if t == tree.TY_ERR || (t == tree.TY_EMPTY && open_fails(c, x)) { return ck_bad(pos) }
+	fix := hidden_fix(c, "clear")
+	if t == tree.TY_STR { fix = "a str does not change: write `s = \"\"`" }
+	if tree.tt_is_opt(tt, t) { fix = "it may be none: `if x := value { clear(x) }`" }
+	error(c, pos, "E012", "clear needs a list or a map, got ${show(c, t)}", fix)
+	return ck_bad(pos)
+}
+
+// `xs[lo..hi] = value`: as many elements as the range has, which take the places of those that are there. Where the
+// value is itself a range of a list, no list is made of it.
+fn assign_range(c Ck, obj, lo U, hi ?U, value U, pos int) tree.TS {
+	tt := c.tt
+	xs := ck_expr(c, obj)
+	keeps_const(c, obj, xs, pos)
+	ends := _ends(c, lo, hi, pos)
+	if xs.ty == tree.TY_EMPTY { open_fails(c, xs) }
+	c.expect = xs.ty
+	v := lit_to_float(c, ck_expr(c, value), xs.ty)
+	bad := tree.TS{k: tree.TsExpr(ck_bad(pos)), pos: pos}
+	if xs.ty == tree.TY_ERR || v.ty == tree.TY_ERR { return bad }
+	if !tree.tt_is_list(tt, xs.ty) {
+		if xs.ty == tree.TY_STR { error(c, pos, "E019", "str is immutable", "build text in a []byte with append/push, then convert with str(buf)") } else { error(c, pos, "E012", "cannot assign to a range of ${show(c, xs.ty)}", "only lists have ranges that can be changed") }
+		return bad
+	}
+	e := tt.a[xs.ty]
+	text := v.ty == tree.TY_STR && e == tree.TY_BYTE
+	if v.ty == e && !text {
+		error(c, v.pos, "E012", "a range takes a list with as many elements, got ${show(c, e)}", "to fill it write `for i in a..b { xs[i] = value }`")
+		return bad
+	}
+	if v.ty == tree.TY_EMPTY { v = te_at(tree.TeList([]), xs.ty, v.pos) }
+	if !text {
+		ck_want(c, v, xs.ty, "assigned range")
+		if v.ty != xs.ty { return bad }
+	}
+	from := [v, te_int(0, pos), te_int(syntax.INT_MAX, pos)]
+	match v.k {
+		TeCall(n, args) {
+			if contains(["__subslice", "__subslicer", "__subbytes", "__subtext", "__substr"], n) { from = args[..3] }
+		}
+		else { }
+	}
+	here := ck_here(c, pos)
+	if !tree.tt_counted(tt, e) {
+		return tree.TS{k: tree.TsExpr(te_call(list_fn(c, "__range", e), [xs, ends[0], ends[1], from[0], from[1], from[2], here], tree.TY_VOID, pos)), pos: pos}
+	}
+	args := [xs, ends[0], ends[1], from[0], from[1], from[2], here]
+	us := map(args, a => U{k: UDone(a), pos: pos})
+	return tree.TS{k: tree.TsExpr(generic_call(c, "__range_set", us, args, make([]bool, len(us)), pos, false, -1, [])), pos: pos}
+}
+
+// The two ends of a range as written; one that was left out at the end is the largest int.
+fn _ends(c Ck, lo U, hi ?U, pos int) []tree.TE {
+	from := ck_expr(c, lo)
+	ck_want(c, from, tree.TY_INT, "range start")
+	h := hi or return [from, te_int(syntax.INT_MAX, pos)]
+	to := ck_expr(c, h)
+	ck_want(c, to, tree.TY_INT, "range end")
+	return [from, to]
+}
