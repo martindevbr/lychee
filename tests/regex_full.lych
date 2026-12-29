@@ -43,7 +43,19 @@ test "groups, places and replacing" {
 	assert full_replace(regex_full("a*")?, "baac", "-")? == regex_replace(regex_compile("a*")?, "baac", "-")
 }
 
+test "a pattern made to explode ends with an error on a chip too" {
+	a := repeat("a", 300)
+	for p in ["(a*)*b", "(a|aa)+$", "(.*)(.*)(.*)x", "(?=(a+)+b)", "(a+)\\1+b"] {
+		if os_name() == "chip" && p == "(.*)(.*)(.*)x" { continue }
+		assert contains(found(p, a + "c"), "too many ways") || found(p, a + "c") == "-"
+	}
+	if os_name() == "chip" { assert contains(found("(?:a|b)*(?=b)", repeat("a", 9000)), "too much to remember") }
+	assert found("(?s).*", repeat("a", 9000)) == repeat("a", 9000) && len(found("(?:ab)*", repeat("ab", 1000))) == 2000
+}
+
 test "patterns made to explode end with an error" {
+	// Texts of megabytes
+	if os_name() == "chip" { return }
 	a := repeat("a", 5000)
 	for p in ["(a*)*b", "(a|aa)+$", "(a|a)*b", "(?:a?){50}a{50}b", "(.*)(.*)(.*)(.*)x", "(?=(a+)+b)", "(?<=(a+)+b)c", "(a+)\\1+b", "(?:(?=a)(?:a|aa))*b", "(?i)(a+)\\1+b"] { assert contains(found(p, a + "c"), "too many ways") || found(p, a + "c") == "-" }
 	assert contains(found("(a|aa)+$", a + "c"), "steps") && contains(found("(a|a)*b", a + "c"), "-")

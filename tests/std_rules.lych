@@ -147,6 +147,23 @@ __http_put __http_spawn __http_sweep __http_upgrade __http_write __par_start __p
 __sc_close __send_all __web_pool_more __web_serve_many __zip_abandon http_gone proc_run
 __fault __fs_clear __key_room __map_set __port_close __no_memory __par_stop __pass_on __pg_again __trap create_file replace_file"
 
+// A program may import both files, and then every place has the value of the one that comes last: the limit of the stack
+// in std/regex_back was once also the longest stack of std/regex_quick.
+test "no two files have a constant of the same name" {
+	seen := make(map[str]str)
+	for f in list_dir("std")? {
+		if !ends_with(f, ".lych") || starts_with(f, "os_") { continue }
+		for line in lines(read_file("std/${f}")?) {
+			if !starts_with(line, "const ") { continue }
+			name := split(line, " ")[1]
+			if has(seen, name) { println("${name} is in ${seen[name]} and in ${f}") }
+			assert !has(seen, name)
+			seen[name] = f
+		}
+	}
+	assert len(seen) > 300
+}
+
 test "what reaches out of a program says so" {
 	outward := words(OUTWARD)
 	fresh := make([]str, 0)

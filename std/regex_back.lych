@@ -7,8 +7,11 @@
 import "std/regex"
 import "std/regex_letters"
 
-// Numbers in the stack: 32 MB.
-const __RX_STACK = 4000000
+// The most numbers in the stack: 32 MB, and 64 KB on a chip.
+fn __rx_most() int {
+	if os_name() == "chip" { return 8000 }
+	return 4000000
+}
 
 // `stack` holds three numbers for each point to go back to: an instruction, a position, and the position that a loop
 // over single letters started from, or -1; or -1 - slot and what the slot held.
@@ -121,7 +124,7 @@ fn __rx_back(r RxBackRun, pc, at, goal int) !int {
 	while true {
 		r.steps += 1
 		if r.steps > r.most { fail __rx_too_much(r) }
-		if len(r.stack) > __RX_STACK { fail "regex: too much to remember for a text of ${len(text)} bytes: the pattern has too many ways to match" }
+		if len(r.stack) > __rx_most() { fail "regex: too much to remember for a text of ${len(text)} bytes: the pattern has too many ways to match" }
 		op := re.ops[pc]
 		x := re.xs[pc]
 		ok := false
