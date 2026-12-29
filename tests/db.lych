@@ -1417,6 +1417,32 @@ test "an order with a limit gives the first rows of the whole order" {
 	cleanup(path)
 }
 
+test "a query for one id, however it is written and with what else" {
+	path := tmp_db("one_id")
+	db := db_open(path)?
+	for i in 0..300 { db_insert(db, "t", {"v": str(i % 7)})? }
+	db_index(db, "t", "v")?
+	of := fn(q Query) []str { return map(db_select(db, q), r => r["id"]) }
+	for id in ["1", "2", "150", "299", "300"] {
+		assert of(Query{table: "t", where: "id", eq: id}) == [id]
+		assert of(Query{table: "t", where: "id", eq: id, desc: true, limit: 3}) == [id]
+		v := str((parse_int(id)? - 1) % 7)
+		assert of(Query{table: "t", where: "id", eq: id, also: Query{where: "v", eq: v}}) == [id]
+		assert of(Query{table: "t", where: "v", eq: v, also: Query{where: "id", eq: id}}) == [id]
+		assert of(Query{table: "t", where: "id", eq: id, also: Query{where: "v", eq: "x"}}) == []
+		assert of(Query{table: "t", where: "id", eq: id, also: Query{where: "id", eq: "7"}}) == []
+		assert db_count(db, Query{table: "t", where: "id", eq: id}) == 1
+	}
+	for id in ["0", "301", "-1", "-0", "007", "+7", " 7", "7.0", "", "x", "9223372036854775807", "-9223372036854775808", "18446744073709551623"] {
+		assert of(Query{table: "t", where: "id", eq: id}) == []
+	}
+	assert of(Query{table: "t", where: "id", eq: "7", min: "8"}) == []
+	assert of(Query{table: "t", where: "id", eq: "7", prefix: "8"}) == []
+	assert of(Query{table: "t", where: "id", eq: "7", max: "7"}) == ["7"]
+	db_close(db)
+	cleanup(path)
+}
+
 test "bounds between whole numbers and texts" {
 	path := tmp_db("bounds")
 	db := db_open(path)?
