@@ -499,5 +499,7 @@ fn ticking(n int) int { return int(time_ms() > 0) + ticking(n + 1) }
 // On Linux the clock is code of the kernel, where the stack mostly ends.
 test "a stack overflow in the clock names the calls too" {
 	e := stderr_of("clock", 2)?
-	assert starts_with(e, "trap: stack overflow in t") && contains(e, "\n  at ticking (tests/errors.lych:")
+	good := starts_with(e, "trap: stack overflow in t")
+	if !good { println(e[..min(len(e), 600)]) }
+	assert good && contains(e, "\n  at ticking (tests/errors.lych:")
 }

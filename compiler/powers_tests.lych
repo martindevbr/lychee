@@ -228,8 +228,11 @@ fn main() ! {
 	copy_dir(\"data/sub\", \"out/copy/sub\")?
 	say(\"copy\", can(\"data/sub/b\"))
 	say(\"whoami\", run([\"whoami\"])?.code == 0)
+	t0 := time_ms()
 	p := proc_start([\"whoami\"], RunOptions{output: \"out/who\"})?
-	say(\"proc\", (proc_wait(p, 9000) or 1) == 0)
+	ended := proc_wait(p, 9000)
+	say(\"proc\", (ended or 1) == 0)
+	if (ended or 1) != 0 { eprintln(\"proc_wait:\", ended, \"after\", time_ms() - t0, \"ms\") }
 	t := time_ms()
 	say(\"unc\", can(\"//10.255.255.1/\" + args()[0]) || time_ms() - t > 900)
 	out := \"out\" + args()[0][..0]
