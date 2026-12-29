@@ -360,13 +360,19 @@ fn __mac_keep_end(me, id int, ended []int) {
 fn __mac_tied_wait(pid int, set []int) int {
 	status := make([]int, 1)
 	from := __os_ticks()
+	asked := set[1]
 	while true {
 		// WNOHANG
 		r := __sys_61(pid, __buf(__addr(status)), 1, 0, 0, 0)
 		if r == pid { return __exit_status(status[0] & 0xFFFFFFFF) }
 		if r != 0 && r != -4 { return -1 }
 		sig := __sys_128(__buf(__addr(set)), 0, 0, 0, 0, 0)
-		if sig > 0 { __tied_pass(pid, sig, sig == 2 && __mac_in_front()) }
+		if sig > 0 {
+			__tied_pass(pid, sig, sig == 2 && __mac_in_front())
+			asked = __ld(__stop_word())
+		} else {
+			asked = __tied_taken(pid, asked)
+		}
 		if __os_ticks() - from < 2000 { __os_sleep(2) } else { __os_sleep(20) }
 	}
 	return -1

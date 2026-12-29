@@ -32,11 +32,15 @@ fn end_only(id int, how str) ! {
 	if os_name() == "windows" { run(["taskkill", "/F", "/PID", str(id)])? } else { run(["kill", how, str(id)])? }
 }
 
+fn idle() { for _ in 0..400 { sleep(20) } }
+
 // The other side: the tests start this program again with these arguments.
 test "child process" {
 	a := args()
 	if len(a) == 0 { return }
 	if a[0] == "outer" {
+		// Threads of its own must not take the signals away.
+		if a[2] == "asked" { for _ in 0..3 { spawn(idle) } }
 		write_file(a[1] + "/outer", str(proc_id()))?
 		exit(proc_run([exe_path(), "inner", a[1], a[2]], RunOptions{env: {"X": "y"}})?)
 	}
@@ -77,7 +81,10 @@ test "the program ends with the one that runs it, and a detached one does not" {
 
 test "a program that asks for the end asks the one it runs, and gives its exit code" {
 	if len(args()) > 0 || os_name() == "windows" { return }
-	for how in ["-TERM", "-INT", "-HUP"] {
+	rounds := 1
+	if os_name() == "linux" { rounds = 5 }
+	for i in 0..3 * rounds {
+		how := ["-TERM", "-INT", "-HUP"][i % 3]
 		dir := make_temp_dir()?
 		p := start([exe_path(), "outer", dir, "asked"])?
 		wait_for(dir + "/inner")?
@@ -115,7 +122,8 @@ test "the exit code when whoever started this program ignores the end of childre
 }
 
 test "Ctrl+C in a terminal arrives once" {
-	if len(args()) > 0 || os_name() == "windows" { return }
+	// The interpreter does not tell one signal from another.
+	if len(args()) > 0 || os_name() == "windows" || (env("LYCHEE_INTERP") or "") != "" { return }
 	script := "trap 'echo got it' INT; echo ready; n=0; while [ $n -lt 10 ]; do sleep 0.1; n=$((n+1)); done; echo over"
 	c := pty_open([exe_path(), "shell", script], 80, 25, RunOptions{})?
 	said := ""

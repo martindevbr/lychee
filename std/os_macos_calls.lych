@@ -301,16 +301,31 @@ fn __mac_signal(n int) int {
 
 // The handler, then flags: SA_SIGINFO SA_ONSTACK SA_RESTART SA_NODEFER.
 fn __sys_13(signal, act, old, d, e, f int) int {
-	v := __ld(act + 8)
-	how := 0
-	if v & 4 != 0 { how = 0x40 }
-	if v & 0x08000000 != 0 { how = how | 1 }
-	if v & 0x10000000 != 0 { how = how | 2 }
-	if v & 0x40000000 != 0 { how = how | 0x10 }
 	at := __mac_own()
-	__st(at, __ld(act))
-	__st(at + 8, how << 32)
-	return __mac_result(__c_sigaction(__mac_signal(signal), at, 0))
+	new := 0
+	if act != 0 {
+		new = at
+		v := __ld(act + 8)
+		how := 0
+		if v & 4 != 0 { how = 0x40 }
+		if v & 0x08000000 != 0 { how = how | 1 }
+		if v & 0x10000000 != 0 { how = how | 2 }
+		if v & 0x40000000 != 0 { how = how | 0x10 }
+		__st(at, __ld(act))
+		__st(at + 8, how << 32)
+	}
+	r := __c_sigaction(__mac_signal(signal), new, at + 16)
+	if old != 0 {
+		how := __ld(at + 24) >> 32
+		v := 0
+		if how & 0x40 != 0 { v = 4 }
+		if how & 1 != 0 { v = v | 0x08000000 }
+		if how & 2 != 0 { v = v | 0x10000000 }
+		if how & 0x10 != 0 { v = v | 0x40000000 }
+		__st(old, __ld(at + 16))
+		__st(old + 8, v)
+	}
+	return __mac_result(r)
 }
 
 // Blocks or lets through signals of this thread. SIGPIPE has the same number. SIGCHLD stays: __sys_289 has a handler.

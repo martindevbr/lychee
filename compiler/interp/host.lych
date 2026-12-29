@@ -161,14 +161,22 @@ fn _real(vm Vm, w []int) int {
 	if contains([9, 10, 11, 28, 131, 158, 202, 60, 231], n) { return syscall(vm, w) }
 	// rt_sigprocmask, of the end of a child alone, which the interpreter has no use for itself.
 	// Who blocks SIGPIPE does it for one thread; here all are one, so it is ignored from then on,
-	// and rt_sigtimedwait finds none.
-	if n == 128 { return VE_AGAIN }
+	// and rt_sigtimedwait finds none. Who blocks SIGTERM to wait for it (proc_run) sees it in the word of stopping().
+	if n == 128 {
+		if a[2] == 0 || _late(vm, _millis(vm, a[2], 1000000)) { return VE_AGAIN }
+		return VH_AGAIN
+	}
 	if n == 14 {
 		if may(vm, a[1], 8, VU_READ_MANY) < 0 { return VE_FAULT }
 		if word(vm, a[1]) == 4096 {
 			act := make([]byte, 32)
 			act[0] = 1
 			host_call(13, [13, 0, 0, 8, 0, 0], act, 2)
+			return 0
+		}
+		if word(vm, a[1]) & 16384 != 0 {
+			stopping()
+			vm.host.stopped = true
 			return 0
 		}
 		if word(vm, a[1]) != 65536 { return syscall(vm, w) }
