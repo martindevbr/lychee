@@ -131,6 +131,14 @@ test "single numbers of 32 bits in a list of bytes" {
 	assert i32_at(b, 2) == -249
 }
 
+test "a signalling nan of 32 bits is read as a quiet one everywhere" {
+	b := make([]byte, 8)
+	i32_set(b, 0, 0x7F800001)
+	i32_set(b, 1, -0x7FFFFF)
+	assert float_bits(f32_at(b, 0)) == 0x7FF8000020000000
+	assert float_bits(f32_at(b, 1)) == -0x7FFFFE0000000
+}
+
 test "a sum and a change in place with 32 bits" {
 	n := 1000
 	b := make([]byte, 4 * n)
