@@ -72,7 +72,7 @@ One line per file, from the first comment of each. [ARCHITECTURE.md](ARCHITECTUR
 | check/apart_flow | 150 | Where the values of a function come from, for apart.lych |
 | check/apart_says | 100 | What apart.lych knows of the library by name, and how it says why a loop cannot run on several threads |
 | check/app_functions | 140 | `app_functions[Desk](db, user)` of std/app: the struct whose functions are those of the program with the same names |
-| check/assign | 230 | Checks assignments and the forms that change a value in place |
+| check/assign | 240 | Checks assignments and the forms that change a value in place |
 | check/beside | 260 | Which sites may answer several requests at the same time: `web_serve` of std/web |
 | check/call | 540 | Checks calls: the builtins, methods of other languages, and plain functions |
 | check/callbacks | 60 | Functions of a program that the system calls: what may be given to an `extern` function |
@@ -83,11 +83,12 @@ One line per file, from the first comment of each. [ARCHITECTURE.md](ARCHITECTUR
 | check/dyn | 420 | Dyn of std/json, a JSON value without a declared type: its fields, and what it becomes where another type is needed |
 | check/expr | 480 | Checks expressions: names, literals, indexing, error handling |
 | check/fields_from | 110 | `Row{...e, mine: true}`: a new struct that takes from e every field it has with the same name and type and that is not written. e runs once and its fields ... |
+| check/firsts | 40 | `struct Look { rough float = 0.5 }`: the value of a field that a literal leaves out |
 | check/foreign | 470 | `extern struct` and `out`: where C has each field, and the functions, written as source text, that copy a struct into the memory of a C library and back |
 | check/generic | 570 | Checks function literals and calls of generic functions, variants and structs |
 | check/gives_nothing | 40 | `db_transaction(db, () => { ... })?` with a function that returns nothing, where a generic function takes a `fn() !T` and gives that T: the function gets a ... |
 | check/hints | 210 | What to write in place of a slip that the checker finds: lists joined with `+`, a byte compared with a text, one list n times, `match` on a number, and a ... |
-| check/json | 530 | Calls with type arguments written, and the JSON and database conversions made for each type |
+| check/json | 540 | Calls with type arguments written, and the JSON and database conversions made for each type |
 | check/key_types | 250 | Which types can be the key of a map, and the functions of the library that are written for each form of a key |
 | check/keyed | 500 | Maps whose keys are structs, enums, bools or bytes: their operations become calls of the functions that key_types.lych writes for each form of a key |
 | check/keys | 30 | Checks the key that sort_by orders by |
@@ -106,6 +107,7 @@ One line per file, from the first comment of each. [ARCHITECTURE.md](ARCHITECTUR
 | check/parallel | 420 | `parallel for`: from the loop as written to a function for a block of its turns and a call of __par_run (std/prelude_parallel.lych) |
 | check/parallel_body | 490 | The body of a `parallel for` as written: which numbers from outside its turns add to, which elements of lists they own, and errors for what turns that run ... |
 | check/pieces | 100 | The pieces of split and lines without the list of them, where a program only walks, counts or picks them |
+| check/ranges | 70 | Checks what changes many elements at once: `clear(xs)` and `xs[a..b] = ys`. std/prelude_ranges.lych does it |
 | check/ready | 470 | Bodies of library functions that were checked when the compiler was built: reads them from the data that ready_write.lych makes. load/prepared.lych says ... |
 | check/ready_write | 540 | Writes the checked bodies of library functions for ready.lych: when the compiler is built, for every function whose check leaves nothing behind but types ... |
 | check/record | 270 | What a check records for the language server: every local declaration, every checked expression with its type and what its name refers to, and the types of ... |
@@ -116,16 +118,16 @@ One line per file, from the first comment of each. [ARCHITECTURE.md](ARCHITECTUR
 | check/shown | 100 | What the program needs to print and compare a value: the descriptor of its type and the layouts of the structs and enums in it, two texts for __show, __eq ... |
 | check/sift | 60 | `xs = filter(xs, f)`: the elements that stay move together in the list that is there, when nobody else holds it |
 | check/slices | 50 | `s[a..b] == t` and `contains(xs, s[a..b])` without making a text of the slice: the library compares the bytes where they are (__slice_is and __slice_in in ... |
-| check/state | 420 | What the checker works on: the program before checking, the state of the checker, and errors |
+| check/state | 430 | What the checker works on: the program before checking, the state of the checker, and errors |
 | check/stmt | 500 | Checks statements: blocks, conditions and loops, and which of them end a function |
 | check/threads | 290 | Checks what goes to other threads: `spawn`, channels, and the functions that the library runs on threads of its own |
 | check/tree | 370 | The parser's tree to the untyped tree that the checker reads |
 | check/types | 590 | Types as written to types of the table, and generic types: substitution, instances, unification |
 | check/ui | 310 | Calls of std/ui that the checker takes apart: html("..."), and when() |
-| check/values | 470 | Typed nodes, and conversions between types |
+| check/values | 480 | Typed nodes, and conversions between types |
 | check/wire | 360 | The functions of std/wire that depend on a type: a value as bytes and back, the functions of an interface called by their number, and the struct through ... |
 | check/wire_kept | 200 | The types of an interface of std/wire as a text, and the versions of it that were released: a file beside the source, `files.wire` for files.lych, which ... |
-| check_cases | 1050 | Erroneous programs for check_tests.lych, each checked as t.lych, and the standard modules checked as user files |
+| check_cases | 1060 | Erroneous programs for check_tests.lych, each checked as t.lych, and the standard modules checked as user files |
 | check_tests | 370 | Tests of the type checker written in Lychee |
 | chip_sim/cores | 160 | The two processors of the simulated ESP32-S3 |
 | chip_sim/riscv | 530 | A simulator of the ESP32-C3 for tests: its processor (RV32IMC), its memories, and the few devices that std/os_chip.lych and std/chip.lych use |
@@ -162,7 +164,7 @@ One line per file, from the first comment of each. [ARCHITECTURE.md](ARCHITECTUR
 | commands/replay_spots | 290 | The statements of a program's own files as places for questions (replay.lych), and the code that is put there: before a statement, or in the body of a loop, ... |
 | commands/replay_why | 130 | `lychee replay RECORDING --why`: the error that a recorded run ended with, or that a server reported or a test failed with, the values of the variables on ... |
 | commands/review | 360 | `lychee review COMMIT [file]`: what somebody who has to approve a change should look at, in at most 40 lines: what the program can reach that it could not ... |
-| commands/review_diff | 270 | Part of `lychee review`: what a change does to the sources, by their definitions: which are new, altered or gone, and which lines of code are new |
+| commands/review_diff | 280 | Part of `lychee review`: what a change does to the sources, by their definitions: which are new, altered or gone, and which lines of code are new |
 | commands/review_pick | 270 | Which tests run for a change, for `lychee review` and `lychee test --changed`: first those that are new or altered, then for each changed function the ... |
 | commands/review_run | 180 | Part of `lychee review`: the tests that reach a change, what they can do that they could not before, what they say, and the new lines that none of them ran |
 | commands/run | 220 | Part of the commands: the files of programs that were just compiled: written for `build`, and run from a temporary one |
@@ -371,12 +373,12 @@ One line per file, from the first comment of each. [ARCHITECTURE.md](ARCHITECTUR
 | syntax/parser_c | 190 | Part of parser: structs, and what only declarations for C have: `extern struct`, `out`, blocks of functions of one library |
 | syntax/parser_expr | 490 | Parser of expressions and calls |
 | syntax/parser_literal | 260 | Parser of the literals of structs and functions, and of the tokens that tell them apart |
-| syntax/parser_stmt | 390 | Parser of statements and blocks |
+| syntax/parser_stmt | 400 | Parser of statements and blocks |
 | syntax/parser_tokens | 310 | What the parser is made of: reading tokens, layout of bracketed items, node ids and comments |
 | syntax/printer | 540 | Syntax tree back to canonical Lychee source |
-| syntax/printer_items | 160 | Part of printer: functions, structs, enums, the other items of a file, and types |
+| syntax/printer_items | 180 | Part of printer: functions, structs, enums, the other items of a file, and types |
 | syntax/slips | 560 | Slips: forms of other languages that the parser stumbles over, said with the text to write in their place |
-| syntax/words | 80 | The words and symbols of the language, for the lexer |
+| syntax/words | 90 | The words and symbols of the language, for the lexer |
 | tests | 380 | Tests of the Lychee front end written in Lychee |
 | tools_tests | 120 | Tests of the commands fmt and doc and of the options of test |
 | tree/tast | 570 | The typed, lowered program that check/check.lych produces for the code generator |
@@ -634,6 +636,7 @@ One line per file, from the first comment of each. [ARCHITECTURE.md](ARCHITECTUR
 | prelude_maps | 540 | Core library: maps, an insertion-ordered hash table |
 | prelude_order | 140 | Core library: `sort(xs, (a, b) => a.k < b.k)`, which the compiler sees to be a sort by a key (compiler/check/order.lych): the keys side by side are sorted ... |
 | prelude_parallel | 580 | Core library: `parallel for`, a loop whose turns run on all processors at the same time |
+| prelude_ranges | 140 | Core library: what changes many elements of a list or a map at once: `clear(xs)` and `xs[a..b] = ys` |
 | prelude_show | 230 | Core library: text form and equality of any value, guided by type descriptors |
 | prelude_sort | 580 | Core library: map, filter, fold and sorting |
 | prelude_system | 370 | Core library: arguments, input, time, random numbers, environment and other programs |
