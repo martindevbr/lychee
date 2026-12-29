@@ -76,7 +76,7 @@ fn __http_lost_max() int {
 //   +0 0 for none, 1 when it waits for a request and any thread at the seat can go on with it, 2
 //   when one thread has it for itself: then a thread that has left the seat has taken it along,
 //   out of the epoll set. +8 the block of its TLS, or 0. +16 when it was last heard of. +24 its
-//   seat. +32 HttpServerConn.seat.
+//   seat. +32 HttpServerConn.seat. +40 whether it has said anything.
 
 const __SEATS = 96
 const __SEAT = 64
@@ -273,5 +273,6 @@ fn __seat_mark(w HttpWorker, cn HttpServerConn) {
 		__st(cn.place + 8, s.t)
 	}
 	__st(cn.place + 16, cn.last)
+	__st(cn.place + 40, int(cn.heard))
 	if !w.relieved { __set_shared(cn.place, 1 + int(cn.held)) }
 }

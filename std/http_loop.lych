@@ -17,6 +17,8 @@ fn __http_loop(w HttpWorker, state int) {
 	draining := false
 	// The server is to end: 1 for the last look at the listening socket, 2 without it.
 	ending := 0
+	// When this thread saw that.
+	asked := 0
 	swept := time_ms()
 	busy := swept
 	while true {
@@ -36,6 +38,7 @@ fn __http_loop(w HttpWorker, state int) {
 		if __http_over(w.ctl) {
 			if ending == 0 {
 				ending = 1
+				asked = now
 				if !w.relieved {
 					__seat_sweep(w, conns)
 					// -1 when the thread before this one has closed it.
@@ -63,11 +66,11 @@ fn __http_loop(w HttpWorker, state int) {
 		}
 		if due || draining {
 			// Draining, connections with no request under way close now, and uploads end where they are. One that has
-			// asked nothing yet gets a second after its last byte, and one that began after the word to end a second in all.
+			// asked nothing yet gets a second from the word to end on, and one that began after it a second in all.
 			idle := make([]int, 0)
 			for fd, cn in conns {
 				quiet := now - cn.last
-				if quiet > __HTTP_READ_MS || (cn.linger > 1 && now > cn.linger) || (w.relieved && !cn.held && quiet >= 1000) || (draining && ((cn.end == cn.start && !cn.waiting && !__http_half(cn) && (cn.heard || (quiet >= 1000 && !__http_waits(cn)))) || cn.load != none || cn.linger > 1 || __http_too_late(cn, now))) { append(idle, fd) }
+				if quiet > __HTTP_READ_MS || (cn.linger > 1 && now > cn.linger) || (w.relieved && !cn.held && quiet >= 1000) || (draining && ((cn.end == cn.start && !cn.waiting && !__http_half(cn) && (cn.heard || (now - max(cn.last, asked) >= 1000 && !__http_waits(cn)))) || cn.load != none || cn.linger > 1 || __http_too_late(cn, now))) { append(idle, fd) }
 			}
 			for fd in idle { __seat_drop(w, conns, poll, fd) }
 		}

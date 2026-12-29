@@ -310,6 +310,49 @@ fn serve_app(s int, done chan str) {
 
 fn ask_block(s int) { get(s, "/block") catch e { } }
 
+fn slow(req Request) Response { return block(req, App{}) or Response{status: 500} }
+
+fn serve_slow(s int, done chan str) {
+	http_serve(s, slow) catch e { println(e) }
+	send(done, "over")
+}
+
+// Of 64 clients that connect `before` ms ahead of the end, how many lose the first request, which they send after it.
+fn lost(before int, blocked bool) !int {
+	done := make(chan str)
+	s := http_open("127.0.0.1", 0)?
+	spawn(serve_slow, s, done)
+	assert get(s, "/")? == "done"
+	clients := make([]NetConn, 0)
+	for i in 0..64 { append(clients, net_connect("127.0.0.1", http_port_of(s))?) }
+	if blocked { spawn(ask_block, s) }
+	sleep(before)
+	http_shutdown(s)
+	sleep(300)
+	for c in clients { net_write(c, "GET / HTTP/1.1\r\nHost: x\r\n\r\n") catch e { } }
+	n := 0
+	for c in clients {
+		got := ""
+		while !ends_with(got, "done") {
+			more := net_read_some(c) catch e { "" }
+			if more == "" {
+				n += 1
+				break
+			}
+			got += more
+		}
+	}
+	assert recv(done, LONG)? == "over"
+	return n
+}
+
+test "a client that has said nothing gets its second from the end on, however long it is there" {
+	if checked() { return }
+	assert lost(1200, false)? == 0
+	// Another thread has taken over the connections of the one with the slow handler.
+	assert lost(100, true)? == 0
+}
+
 test "first requests that arrive while a handler keeps its thread at the end are answered" {
 	if checked() { return }
 	done := make(chan str)
