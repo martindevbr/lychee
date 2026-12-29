@@ -11,6 +11,7 @@ import "std/crypto"
 import "std/x509"
 import "std/encoding"
 import "std/fs"
+import "std/net"
 
 const CERT = "-----BEGIN CERTIFICATE-----
 MIIBqjCCAVGgAwIBAgIUI1nCy4ZYgLRwLCqFiEMdbg/aZrYwCgYIKoZIzj0EAwIw
@@ -1102,4 +1103,113 @@ test "http_tls on a free port" {
 	// the handshake got that far on both systems.
 	r := http_get("http://localhost:${port}/hello") catch e { Response{body: e} }
 	assert r.body == "TLS with localhost: the certificate is not from a trusted authority"
+}
+
+fn serve_tls(s int, done chan str) {
+	http_serve(s, hello) catch e { println(e) }
+	send(done, "over")
+}
+
+// Carries bytes between a client and the server at port. After a word on `cut` the next bytes of the client
+// go on in two halves, 300 ms apart, with a word on `half` between them.
+fn relay(l NetListener, port int, cut, half chan bool) ! {
+	c := net_accept(l)?
+	s := net_connect("127.0.0.1", port)?
+	while true {
+		if net_wait(c, 5)? {
+			x := net_read_some(c)?
+			if x == "" { break }
+			if recv(cut, 0) catch e { false } {
+				net_write(s, x[..len(x) / 2])?
+				sleep(100)
+				send(half, true)
+				sleep(300)
+				x = x[len(x) / 2..]
+			}
+			net_write(s, x)?
+		}
+		if net_wait(s, 5)? {
+			x := net_read_some(s)?
+			if x == "" { break }
+			net_write(c, x)?
+		}
+	}
+	net_close(c)
+	net_close(s)
+}
+
+fn carry(port int, at chan int, cut, half chan bool) {
+	l := net_listen(0) catch e { return }
+	send(at, net_port(l))
+	relay(l, port, cut, half) catch e { }
+	net_stop(l)
+}
+
+fn ask(c NetConn, path str) !str {
+	net_write(c, "GET ${path} HTTP/1.1\r\nHost: localhost\r\n\r\n")?
+	got := ""
+	while !ends_with(got, "hello true") {
+		more := net_read_some(c)?
+		if more == "" { fail "closed without an answer" }
+		got += more
+	}
+	return got
+}
+
+fn end_at(s int, half chan bool) {
+	recv(half) catch e { return }
+	http_shutdown(s)
+}
+
+test "half an encrypted request when the server is asked to end" {
+	setup()?
+	net_trust("localhost", CERT)?
+	done := make(chan str)
+	s := http_open("127.0.0.1", 0)?
+	spawn(serve_tls, s, done)
+	at := make(chan int)
+	cut := make(chan bool, 1)
+	half := make(chan bool)
+	spawn(carry, http_port_of(s), at, cut, half)
+	c := net_connect_tls("localhost", recv(at)?)?
+	assert ends_with(ask(c, "/one")?, "hello true")
+	send(cut, true)
+	spawn(end_at, s, half)
+	assert ends_with(ask(c, "/two")?, "hello true")
+	assert recv(done, 30000)? == "over"
+}
+
+test "a slow handshake does not hold up the end of the server" {
+	setup()?
+	done := make(chan str)
+	s := http_open("127.0.0.1", 0)?
+	spawn(serve_tls, s, done)
+	c := net_connect("127.0.0.1", http_port_of(s))?
+	sleep(200)
+	t0 := time_ms()
+	http_shutdown(s)
+	for b in record(22, client_hello(new_client(), usual())) {
+		net_write(c, chr(b)) catch e { break }
+		if net_wait(c, 50) catch e { true } { break }
+	}
+	assert time_ms() - t0 < 5000
+	assert recv(done, 30000)? == "over"
+}
+
+test "a slow first request after the handshake does not hold up the end either" {
+	setup()?
+	net_trust("localhost", CERT)?
+	done := make(chan str)
+	s := http_open("127.0.0.1", 0)?
+	spawn(serve_tls, s, done)
+	c := net_connect_tls("localhost", http_port_of(s))?
+	sleep(200)
+	t0 := time_ms()
+	http_shutdown(s)
+	for b in "GET / HTTP/1.1\r\nX: ${repeat("x", 140)}" {
+		net_write(c, chr(b)) catch e { break }
+		if net_wait(c, 50) catch e { true } { break }
+	}
+	assert time_ms() - t0 < 5000
+	assert recv(done, 30000)? == "over"
 }

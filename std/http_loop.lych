@@ -62,11 +62,12 @@ fn __http_loop(w HttpWorker, state int) {
 			n = 0
 		}
 		if due || draining {
-			// Draining, connections with no request under way close now, and uploads end where they are.
+			// Draining, connections with no request under way close now, and uploads end where they are. One that has
+			// asked nothing yet gets a second after its last byte, and one that began after the word to end a second in all.
 			idle := make([]int, 0)
 			for fd, cn in conns {
 				quiet := now - cn.last
-				if quiet > __HTTP_READ_MS || (cn.linger > 1 && now > cn.linger) || (w.relieved && !cn.held && quiet >= 1000) || (draining && ((cn.end == cn.start && !cn.waiting) || cn.load != none || cn.linger > 1)) { append(idle, fd) }
+				if quiet > __HTTP_READ_MS || (cn.linger > 1 && now > cn.linger) || (w.relieved && !cn.held && quiet >= 1000) || (draining && ((cn.end == cn.start && !cn.waiting && !__http_half(cn) && (cn.heard || (quiet >= 1000 && !__http_waits(cn)))) || cn.load != none || cn.linger > 1 || __http_too_late(cn, now))) { append(idle, fd) }
 			}
 			for fd in idle { __seat_drop(w, conns, poll, fd) }
 		}
@@ -130,6 +131,7 @@ fn __http_loop(w HttpWorker, state int) {
 						break
 					}
 					cn.end += k
+					cn.heard = true
 					cn.last = now
 					if cn.tls == none { __http_pace(cn, k, now) }
 					// A short read took everything there was; the poll reports any more. Enough for one
@@ -164,3 +166,12 @@ fn __http_loop(w HttpWorker, state int) {
 	__rawfree(ev)
 	__os_poll_close(poll)
 }
+
+// Whether the second for the first request is over. What has arrived is read, for one more second.
+fn __http_too_late(cn HttpServerConn, now int) bool {
+	if cn.late == 0 || cn.waiting || now < cn.late { return false }
+	return now >= cn.late + __HTTP_LATE_MS || !__http_waits(cn)
+}
+
+// Whether something to read is there, or the end of the client: a slow handler may have kept this thread from it.
+fn __http_waits(cn HttpServerConn) bool { return __os_poll_fd(cn.fd, false, 0) != 0 }

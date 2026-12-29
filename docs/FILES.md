@@ -499,23 +499,23 @@ One line per file, from the first comment of each. [ARCHITECTURE.md](ARCHITECTUR
 | host | 190 | What the interpreter of the compiler needs from the machine: words in a list of bytes, and on Linux the calls of the system with buffers in such a list |
 | http | 430 | Minimal blocking HTTP/1.1 server |
 | http_acme | 540 | Part of std/http: certificates asked for and renewed by the server itself, with ACME (RFC 8555) |
-| http_client | 570 | HTTP/1.1 client, loaded by import "std/http" |
+| http_client | 580 | HTTP/1.1 client, loaded by import "std/http" |
 | http_conn | 580 | Part of std/http: one connection of http_serve, from the bytes read to the answer sent |
 | http_dev | 20 | Part of std/http: what is otherwise for a server under `lychee dev`, which here is nothing |
 | http_dev_on | 40 | Part of std/http, for programs that `lychee dev` builds, in the place of std/http_dev: `lychee dev` has the port that the program asks for and passes on ... |
 | http_file | 120 | Part of std/http: files as answers, ranges and content types |
 | http_gzip | 210 | Part of std/http: answers packed with gzip, when that is safe and pays, and the client that unpacks them |
-| http_loop | 170 | Part of std/http: the event loop of a worker of http_serve |
+| http_loop | 180 | Part of std/http: the event loop of a worker of http_serve |
 | http_open | 280 | Part of std/http: servers that are opened before they serve, on an address of their own, and that end alone; and the end of every server |
 | http_pieces | 290 | Part of std/http: answers that come bit by bit, and how a handler learns that its client has left |
 | http_seats | 280 | Part of std/http: the threads of http_serve, which change places when a handler takes long |
-| http_serve | 470 | Part of std/http: http_serve, its workers and the event loop |
+| http_serve | 490 | Part of std/http: http_serve, its workers and the event loop |
 | http_stream | 220 | Part of std/http: answers that the client reads piece by piece, and server-sent events |
-| http_tls | 190 | Part of std/http: https for http_serve, and the redirect to it |
+| http_tls | 230 | Part of std/http: https for http_serve, and the redirect to it |
 | http_try | 80 | Part of std/http: a request that is sent again after an error that may pass (http_try) |
 | http_typed | 50 | Part of std/http: requests as values of a declared type, and errors that carry their status |
 | http_upload | 390 | Part of std/http: large uploads that go to files |
-| http_url | 80 | Part of std/http: the URL of a request, taken apart |
+| http_url | 100 | Part of std/http: the URL of a request, taken apart |
 | jobs | 330 | Work for later, kept in a table of std/db until it is done |
 | jobs_times | 90 | Part of std/jobs: jobs that come again and again |
 | js | 60 | JavaScript around a program built with --target wasm: a page, or node |

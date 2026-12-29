@@ -9,6 +9,25 @@ struct HttpTarget {
 	path str
 	// Value of the Host header.
 	authority str
+	// The URL itself, when the target is kept for the next request.
+	url str
+	// A GET of it without headers of the program, once it was asked for.
+	plain str
+}
+
+// The target of the last request of this thread: programs often ask the same URL again.
+global __http_last ?HttpTarget
+
+fn __hc_target(url str) !HttpTarget {
+	if last := __http_last {
+		if last.url == url { return last }
+	}
+	t := __hc_parse(url)?
+	if len(url) <= 2048 {
+		t.url = url
+		__http_last = t
+	}
+	return t
 }
 
 fn __hc_parse(url str) !HttpTarget {

@@ -53,20 +53,41 @@ fn __http_tls(op, t, fd, p, n int) int {
 	return h.op(op, t, fd, p, n)
 }
 
-// Receives from the socket. A blocking worker shows the connection in its slot while it waits
-// between two requests or for the rest of an upload, so that the end of the program can close it.
+// Receives from the socket. A first request that begins when the server is to end has a time limit.
 fn __http_sock(cn HttpServerConn, p, n int) int {
-	if cn.slot == 0 || !cn.idle { return __os_recv_nb(cn.fd, p, n) }
-	__st(cn.slot, cn.fd)
-	k := __os_recv_nb(cn.fd, p, n)
-	if __cas(cn.slot, cn.fd, 0) != cn.fd {
-		// The watcher has closed this connection: wait until it is done.
-		while __get_shared(cn.slot) != -2 { __pause() }
-		__st(cn.slot, 0)
-		cn.fd = -1
-		return 0
-	}
+	k := __http_take(cn, p, n)
+	if k > 0 && cn.late == 0 && !__http_begun(cn) && __http_ending(cn.ctl) { cn.late = time_ms() + __HTTP_LATE_MS }
 	return k
+}
+
+// A blocking worker shows the connection in its slot while it waits
+// between two requests or for the rest of an upload, so that the end of the server can end the wait.
+// Only the worker closes the connection: it alone knows whether a request has just been read.
+fn __http_take(cn HttpServerConn, p, n int) int {
+	if cn.late != 0 && !__os_events() {
+		left := cn.late - time_ms()
+		if left <= 0 {
+			// What has arrived is read, for one more second: this thread may have waited for the processor.
+			if left <= -__HTTP_LATE_MS || !__os_input(cn.fd) { return -1 }
+			left = 1
+		}
+		__os_sock_timeout(cn.fd, left)
+		k := __os_recv_nb(cn.fd, p, n)
+		__os_sock_timeout(cn.fd, __HTTP_READ_MS)
+		return k
+	}
+	if cn.slot == 0 || !cn.idle || __http_half(cn) { return __os_recv_nb(cn.fd, p, n) }
+	again := false
+	while true {
+		__st(cn.slot, cn.fd)
+		k := __os_recv_nb(cn.fd, p, n)
+		// -1 for the moment in which __http_wake ends a wait: it must not meet the sending of the answer.
+		while __cas(cn.slot, cn.fd, 0) != cn.fd { __pause() }
+		// A request that came as the wait ended is read.
+		if k != -1 || again || !__os_input(cn.fd) { return k }
+		again = true
+	}
+	return -1
 }
 
 // Receives up to n bytes of requests to p, decrypted: their count, 0 when the client has ended,
@@ -130,6 +151,18 @@ fn __http_left(cn HttpServerConn) bool {
 	}
 	return false
 }
+
+// Whether a part of an encrypted record is here: the rest of a request is on its way.
+fn __http_half(cn HttpServerConn) bool {
+	if s := cn.tls { return s.step == 3 && __ld(s.t + 856) > __ld(s.t + 848) }
+	return false
+}
+
+// What a connection gets for its first request when the server was asked to end before it began.
+const __HTTP_LATE_MS = 1000
+
+// Whether the client has begun its first request, or the handshake before it. Between the two it has not.
+fn __http_begun(cn HttpServerConn) bool { return cn.heard || cn.got != 0 || __http_half(cn) }
 
 // Sends bytes of answers, as __os_send_nb, encrypted for https.
 fn __http_put(cn HttpServerConn, p, n int) int {

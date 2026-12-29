@@ -51,6 +51,8 @@ const __HTTP_CHUNKED = 2
 const __HTTP_OPEN = 3
 
 global __http_pool ?[]HttpConn
+// The headers of a request that has none of its own. Nothing is ever put into it.
+global __http_bare ?map[str]str
 global __http_limit int
 // For std/http_acme and std/ai: the time_ms() when a request must be over, and the most bytes it reads, or 0.
 global __http_until int
@@ -74,7 +76,10 @@ fn __hc_limit() int {
 
 // GET a URL. Any status is a Response; errors are network failures and bad answers.
 fn http_get(url str) !Response {
-	return __hc_send("GET", url, make(map[str]str), "")
+	if bare := __http_bare { return __hc_send("GET", url, bare, "") }
+	bare := make(map[str]str)
+	__http_bare = bare
+	return __hc_send("GET", url, bare, "")
 }
 
 // POST a body with the given content type.
@@ -164,6 +169,8 @@ fn __cleanup_http() {
 		for c in pool { __hc_close(c) }
 	}
 	__http_pool = none
+	__http_last = none
+	__http_bare = none
 }
 
 // Receives more bytes into c.buf. Returns the count, 0 at the end, negative on failure.
@@ -205,6 +212,10 @@ fn __hc_check(method str, headers map[str]str, body str) ! {
 
 // The request as one buffer: request line, headers, then the body.
 fn __hc_request(method str, t HttpTarget, headers map[str]str, body str) str {
+	if method == "GET" && len(headers) == 0 && body == "" {
+		if t.plain == "" { t.plain = "GET ${t.path} HTTP/1.1\r\nHost: ${t.authority}\r\nUser-Agent: lychee\r\nAccept: */*\r\nAccept-Encoding: gzip\r\n\r\n" }
+		return t.plain
+	}
 	length := ""
 	if (len(body) > 0 || method == "POST" || method == "PUT" || method == "PATCH") && !has(headers, "content-length") { length = "Content-Length: ${len(body)}\r\n" }
 	if len(headers) == 0 { return "${method} ${t.path} HTTP/1.1\r\nHost: ${t.authority}\r\nUser-Agent: lychee\r\nAccept: */*\r\nAccept-Encoding: gzip\r\n${length}\r\n${body}" }
@@ -405,7 +416,7 @@ fn __hc_head(c HttpConn, method, host str) !Response {
 			if name == "connection" { said = true }
 			if name == "transfer-encoding" { coded = true }
 			if name == "content-length" { sized = true }
-			if has(headers, name) {
+			if len(headers) > 0 && has(headers, name) {
 				headers[name] = "${headers[name]}, ${value}"
 			} else {
 				headers[name] = value
@@ -542,7 +553,7 @@ const __HTTP_HARMLESS = " accept accept-charset accept-encoding accept-language 
 // headers with names in lower case, loses what may not go to another server.
 fn __hc_follow(method, url str, hs map[str]str, body str) !HttpConn {
 	__hc_check(method, hs, body)?
-	t := __hc_parse(url)?
+	t := __hc_target(url)?
 	hops := 0
 	while true {
 		c := __hc_start(method, t, hs, body)?

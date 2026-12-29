@@ -1271,7 +1271,7 @@ http_shutdown(local)                             // in any thread, or in a handl
 ```
 
 - Clients can connect from `http_open` on, and wait until `http_serve` runs. It fails when another server has the port.
-- `http_shutdown` takes no more connections, lets the requests under way end (10 seconds at most), closes WebSockets, and `http_serve` returns; the other servers go on. Its port, threads and memory are given back. Ctrl+C ends all of them.
+- `http_shutdown` takes no more connections, lets the requests that have arrived and those under way end (10 seconds at most), gives a new connection about a second for its whole first request, TLS handshake included, closes WebSockets, and `http_serve` returns; the other servers go on. Its port, threads and memory are given back. Ctrl+C ends all of them.
 - `http_tls` and `http_to_https` count for the servers opened after them, so a local one opened before them speaks plain http.
 - `http_max_body`, `http_max_conns` and `web_limit` count for all servers of the program. What else differs is in the handlers.
 - The address is an IPv4 address of this machine, or `localhost`.

@@ -94,6 +94,11 @@ struct HttpServerConn {
 	waiting bool
 	// time_ms() of the last bytes read or written; a connection silent for __HTTP_READ_MS closes
 	last int
+	// It has sent something: until then its first request may be on the way.
+	heard bool
+	// time_ms() by which the whole first request must be here, handshake included, or 0: for a connection whose
+	// first bytes came after the server was asked to end.
+	late int
 	// The file being sent after out, or -1: its next byte and its end, then the raw block with
 	// the piece on its way and the part of that piece still to send.
 	file int
@@ -273,6 +278,7 @@ fn __http_start(w HttpWorker) ! {
 	if room < most && __ld(__proc_block() + 2088) != 0 { __eprint("http_serve: the system allows ${room} connections, not ${most} (see ulimit -n)\n") }
 	slots := room + __HTTP_OVER + 2 * n + 2
 	w.ctl = __salloc(48 + slots * 16 + __HTTP_SEATS * 8) + 16
+	__st(w.ctl - 8, w.record)
 	__st(w.ctl + 16, room)
 	__st(w.ctl + 24, slots)
 	__st(__proc_block() + 2360, w.ctl)
@@ -359,6 +365,13 @@ fn __http_over(ctl int) bool {
 	return __get_shared(ctl - 16) != 0 || stopping()
 }
 
+// The same from the moment of http_shutdown on, which http_serve passes on a little later.
+fn __http_ending(ctl int) bool {
+	if __http_over(ctl) { return true }
+	record := __ld(ctl - 8)
+	return record != 0 && __get_shared(record + 32) != 0
+}
+
 fn __http_worker(w HttpWorker) {
 	// This worker's copy of the state, kept for its whole life.
 	state := 0
@@ -390,8 +403,8 @@ fn __http_worker(w HttpWorker) {
 		return
 	}
 	// The slot where this worker shows the connection it waits on between two requests or for
-	// the rest of an upload: 0 none, a socket, -1 while the watcher shuts it down, -2 once it
-	// has.
+	// the rest of an upload: 0 none, a socket, -1 while __http_wake ends the wait. Behind it 1, or 2 while the
+	// connection has said nothing yet.
 	slot := 0
 	for k in 0..__ld(w.ctl + 24) {
 		if __cas(w.ctl + 32 + k * 16 + 8, 0, 1) == 0 {
@@ -433,15 +446,18 @@ fn __http_worker(w HttpWorker) {
 		__os_sock_timeout(c, __HTTP_READ_MS)
 		cn := __http_conn_new(c, w, 0)
 		cn.slot = slot
+		if slot != 0 { __set_shared(slot + 8, 2) }
 		while true {
 			st := __http_go(cn, w, state)
 			if cn.up != 0 { __http_upgrade(cn, w) }
 			if st == 2 { __http_linger(cn) }
-			if st < 0 || st == 2 || !__http_room(cn) || (__http_over(w.ctl) && __http_done(cn)) { break }
+			if st < 0 || st == 2 || !__http_room(cn) || (cn.heard && __http_over(w.ctl) && __http_done(cn)) { break }
 			cn.idle = cn.end == cn.start || cn.load != none
 			n := __http_recv(cn, cn.buf + cn.end, cn.cap - cn.end, false)
 			if n == -4 { continue }
 			if n <= 0 { break }
+			if !cn.heard && slot != 0 { __set_shared(slot + 8, 1) }
+			cn.heard = true
 			cn.end += n
 			if cn.tls == none { __http_pace(cn, n, time_ms()) }
 		}
@@ -467,5 +483,5 @@ fn __http_worker(w HttpWorker) {
 
 // Whether a connection of a server that is to end has nothing more to answer. Uploads end where they are.
 fn __http_done(cn HttpServerConn) bool {
-	return cn.load != none || (cn.end == cn.start && !__http_left(cn) && !__os_input(cn.fd))
+	return cn.load != none || (cn.end == cn.start && !__http_left(cn) && !__http_half(cn) && !__os_input(cn.fd))
 }
