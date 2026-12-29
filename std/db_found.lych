@@ -46,10 +46,11 @@ fn __db_find_rows(db Db, q Query, maps bool) DbScan {
 	in_order := __db_select_scan(db, q, scan, want)
 	if scan.direct { return scan }
 	if t := scan.best {
-		__db_only_best(db, scan, t)
-		f = scan.found
-		for i in from..max(len(f.ids), from) { append(f.picked, i) }
-		return scan
+		if len(t.keys) > 0 {
+			f = scan.found
+			f.picked = __db_best_rows(scan, t)[from..]
+			return scan
+		}
 	}
 	n := len(f.ids)
 	for i in 0..n { append(f.picked, i) }

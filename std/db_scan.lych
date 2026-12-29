@@ -64,10 +64,16 @@ fn __db_cond(q Query, field str) DbCond {
 	return c
 }
 
-// All conditions of a query.
+// Whether a query asks for the row with one id: the scan then reads no other, and has nothing to test.
+fn __db_one_row(q Query) bool {
+	return q.where == "id" && q.min == none && q.max == none && q.prefix == none && __db_is_int(q.eq or "")
+}
+
+// All conditions of a query that the rows of its scan may fail.
 fn __db_conds(q Query) []DbCond {
 	out := []
 	var next ?Query = q
+	if __db_one_row(q) { next = q.also }
 	while next != none {
 		c := next or q
 		if c.where != "" { append(out, __db_cond(c, c.where)) }
@@ -169,7 +175,10 @@ fn __db_scan_leaf(db Db, s DbScan, b, p, count, i int, lo, hi str, rev bool) boo
 		step = -1
 		stop = -1
 		if count > 0 && __db_key_cmp(db, b, p, 0, lo) < 0 { stop = __db_raw_lower(db, b, count, lo) - 1 }
-	} else if hi != "" && count > 0 && __db_key_cmp(db, b, p, count - 1, hi) >= 0 { stop = __db_raw_lower(db, b, count, hi) }
+	} else if hi != "" && i < count && __db_key_cmp(db, b, p, count - 1, hi) >= 0 {
+		// A query for one id ends behind it: no second search.
+		if i + 1 < count && __db_key_cmp(db, b, p, i + 1, hi) < 0 { stop = __db_raw_lower(db, b, count, hi) } else { stop = i + int(__db_key_cmp(db, b, p, i, hi) < 0) }
+	}
 	pre := s.pre
 	while (stop - i) * step > 0 {
 		off := __ldb(b + 8 + i * 2) | (__ldb(b + 9 + i * 2) << 8)
@@ -205,20 +214,37 @@ fn __db_key_cmp(db Db, b, p, i int, k str) int {
 
 // Of the rows found, the best `want` by one field, for a query with `order` and `limit`: when
 // `room` have come together, only the best stay, and from then on a row that is worse than all
-// of them is left where it lies.
+// of them is left where it lies. Fewer rows than that are sorted at the end like those without a limit.
 struct DbBest {
 	by DbCond
 	want int
 	room int
 	desc bool
+	// Of the rows in `found`, once there were too many.
 	keys []str
 }
 
 fn __db_best(q Query, want int) DbBest {
-	return DbBest{by: __db_cond(Query{table: ""}, q.order), want: want, room: max(want * 2, 64), desc: q.desc, keys: []}
+	return DbBest{by: __db_cond(Query{table: ""}, q.order), want: want, room: max(want * 4, 64), desc: q.desc, keys: []}
 }
 
 fn __db_keep_best(db Db, s DbScan, t DbBest, id, vb, vn int) {
+	if len(t.keys) == 0 {
+		__db_keep(s.found, id, vb, vn)
+		f := s.found
+		if len(f.ids) < t.room { return }
+		for i, w in f.cuts { append(t.keys, __db_best_key(db, t, f.ids[i], __buf(__addr(f.text)) + (w >> 32), w & 4294967295)) }
+	} else {
+		k := __db_best_key(db, t, id, vb, vn)
+		if k == "" { return }
+		append(t.keys, k)
+		__db_keep(s.found, id, vb, vn)
+	}
+	if len(t.keys) >= t.room { __db_only_best(db, s, t) }
+}
+
+// The key of a row in the order, or "" for one that is worse than all.
+fn __db_best_key(db Db, t DbBest, id, vb, vn int) str {
 	f := __db_value_at(db, t.by, vb, vn)
 	p := vb
 	n := 0
@@ -226,30 +252,30 @@ fn __db_keep_best(db Db, s DbScan, t DbBest, id, vb, vn int) {
 		p = vb + (f >> 32)
 		n = f & 4294967295
 	}
-	if !__db_passes(t.by, p, n) { return }
-	append(t.keys, __db_order_key(p, n, id))
-	__db_keep(s.found, id, vb, vn)
-	if len(t.keys) >= t.room { __db_only_best(db, s, t) }
+	if !__db_passes(t.by, p, n) { return "" }
+	return __db_order_key(p, n, id)
+}
+
+// The places in `found` of the best rows, in their order. Their keys stay.
+fn __db_best_rows(s DbScan, t DbBest) []int {
+	at := {}
+	for i, id in s.found.ids { at[id] = i }
+	sort_strs(t.keys)
+	if t.desc { reverse(t.keys) }
+	if len(t.keys) > t.want { t.keys = t.keys[..t.want] }
+	return map(t.keys, k => at[__db_unbe64(k, len(k) - 8)])
 }
 
 // Leaves the best rows in `found`, in their order.
 fn __db_only_best(db Db, s DbScan, t DbBest) {
 	was := s.found
-	at := {}
-	for i, id in was.ids { at[id] = i }
-	sort_strs(t.keys)
-	if t.desc { reverse(t.keys) }
-	full := len(t.keys) >= t.want
-	if full { t.keys = t.keys[..t.want] }
 	f := DbFound{}
 	b := __buf(__addr(was.text))
-	for k in t.keys {
-		i := at[__db_unbe64(k, len(k) - 8)]
+	for i in __db_best_rows(s, t) {
 		w := was.cuts[i]
 		__db_keep(f, was.ids[i], b + (w >> 32), w & 4294967295)
 	}
 	s.found = f
-	if !full { return }
 	w := f.cuts[t.want - 1]
 	b = __buf(__addr(f.text)) + (w >> 32)
 	last := ""
