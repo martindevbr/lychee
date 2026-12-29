@@ -34,7 +34,8 @@ EXE = ".exe" if os.name == "nt" else ""
 LYCHEE = os.environ.get("LYCHEE") or os.path.join(ROOT, "target", "release", "lychee" + EXE)
 LYC = os.path.join(ROOT, "target", "lyc-wasm" + EXE)
 NODE = os.environ.get("NODE") or shutil.which("node") or "node"
-ENV = {**os.environ, "LYCHEE_HOST": "127.0.0.1"}
+# LYCHEE_TRACE: a native program says where an error left main, as the others always do.
+ENV = {**os.environ, "LYCHEE_HOST": "127.0.0.1", "LYCHEE_TRACE": "1"}
 # Suites about sockets and other programs: too little is left without them. The files
 # part of process.lych is about the native systems, and threads share no memory (db_threads); compiler/wasm_tests.lych has one for this.
 SKIP = {"threads_memory", "std_rules", "process", "http_client", "http_serve", "web", "ws", "tls", "tls_server", "acme", "acme_damage", "acme_renew", "proc", "errors", "db_threads", "huge_lists", "text_ends", "app_functions"}

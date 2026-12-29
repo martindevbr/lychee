@@ -7,6 +7,7 @@ import "std/fs"
 import "check_cases.lych"
 import "check"
 import "load"
+import "server"
 import "syntax"
 import "tree"
 
@@ -236,7 +237,10 @@ test "erroneous programs give the recorded diagnostics" {
 	failed := 0
 	kept := make(map[str]load.Parse)
 	for k, src in srcs {
-		got := ckt_text_as(load.load_source_kept("t.lych", src, load.CHECK, "", "", kept), true)
+		r := load.load_source_kept("t.lych", src, load.CHECK, "", "", kept)
+		// As the command does: a mistake in the syntax does not hide the others.
+		if len(r.diags) > 0 { r.diags = server.with_others_of(r.diags, "t.lych", src, load.CHECK, "") }
+		got := ckt_text_as(r, true)
 		if got != want[k] {
 			println("case ${k}:\n${src}--- want\n${want[k]}\n--- got\n${got}")
 			failed += 1

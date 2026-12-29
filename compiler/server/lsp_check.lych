@@ -96,14 +96,24 @@ fn let_go(parses map[str]load.Parse, checks []Check) {
 fn with_others(diags []syntax.Diag, path str, m int, std_dir str) []syntax.Diag {
 	if !all(diags, d => d.code == "E001") || !ends_with(path, ".lych") { return diags }
 	targets := load.LINUX + load.WASM + load.CHIP + load.S3 + load.MAC
-	found := all_errors(path, load.CHECK + (m & targets), std_dir) or []
+	return with_others_of(diags, path, read_file(path) or "", load.CHECK + (m & targets), std_dir)
+}
+
+// The same for a text that need not be in a file yet.
+fn with_others_of(diags []syntax.Diag, path, text str, m int, std_dir str) []syntax.Diag {
+	if !all(diags, d => d.code == "E001") { return diags }
+	found := _all_errors(path, text, m, std_dir)
 	if len(found) == 0 { return diags }
 	return found[..min(len(found), 20)]
 }
 
 // All errors of a program that has errors of syntax: those too that the checker finds in what can be read.
 fn all_errors(path str, m int, std_dir str) ![]syntax.Diag {
-	a := check_in(path, read_file(path)?, {}, {}, std_dir, false, m)
+	return _all_errors(path, read_file(path)?, m, std_dir)
+}
+
+fn _all_errors(path, text str, m int, std_dir str) []syntax.Diag {
+	a := check_in(path, text, {}, {}, std_dir, false, m)
 	out := []
 	broken := {}
 	for x in a.diags {

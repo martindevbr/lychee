@@ -112,8 +112,9 @@ fn vm_run(cx lower.Cx, lowered []?ir.Func, args []str, again str) int {
 	check := again != ""
 	words := ["main"]
 	append(words, args...)
-	vars := []
-	if check { vars = environment() }
+	// As `lychee run` starts a native program: an error that leaves main says where.
+	vars := ["LYCHEE_TRACE=" + (env("LYCHEE_TRACE") or "1")]
+	if check { vars = append(environment(), "LYCHEE_TRACE=" + (env("LYCHEE_TRACE") or "1")) }
 	vm := machine(cx, lowered, map(cx.prog.funcs, f => native_of(f.name, check)), words, vars, check)
 	vm.host.again = again
 	_schedule(vm)
