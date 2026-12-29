@@ -23,7 +23,8 @@ Faster:
 
 Repaired:
 
-- An http server that is asked to end no longer loses a request that has already arrived, on Windows and Linux, and a client that begins one slowly after that holds it up for a second, not ten.
+- An http server that is asked to end no longer loses a request that has already arrived, and a client that is connected and has asked nothing yet gets a second for it on every system. One that begins its request slowly after that holds the end up for a second, not ten.
+- macOS: `proc_start` and `proc_open` in a program with limits in `lychee.mod`: the started program sometimes ended with code 2 before it began.
 
 ## 0.49.0
 

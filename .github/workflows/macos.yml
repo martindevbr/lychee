@@ -58,8 +58,5 @@ jobs:
       - name: How programs end
         run: |
           sh tests/macos/run.sh 60 macos/lychee build tests/macos/ends.lych -o ends
-          sh tests/macos/run.sh 200 ./ends 1 1500 0 whoami || true
-          sh tests/macos/run.sh 200 ./ends 6 400 0 whoami || true
-          sh tests/macos/run.sh 200 ./ends 6 400 0 /usr/bin/true || true
-          sh tests/macos/run.sh 200 ./ends 6 400 3 /bin/sh -c "exit 3" || true
-          for k in $(seq 40); do sh tests/macos/run.sh 60 macos/lychee test compiler/powers_tests.lych > log.txt 2>&1 || { echo "== powers $k"; grep -vE "not allowed" log.txt | head -60; }; done
+          for k in $(seq 60); do sh tests/macos/run.sh 60 macos/lychee test compiler/powers_tests.lych > log.txt 2>&1 || { echo "== powers $k"; grep -vE "not allowed" log.txt | head -60; }; done
+          echo "60 rounds are over"
