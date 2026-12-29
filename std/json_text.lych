@@ -65,7 +65,7 @@ fn __json_same(a, b, n, room int) bool {
 // Reads the next key of an object and its ':', with the ',' before it, or the '}' that ends the
 // object. names are the fields of a struct, as check.json_names of compiler/check/json.lych writes
 // them, and `last` is what the call before returned, -1 at first: most texts have the fields in
-// the order of the struct, without spaces, so the one after the last is tried first.
+// the order of the struct, so the one after the last is tried first: here without spaces, and then with them.
 // Returns the number of the field << 32, -1 << 32 for a key that is none, or -2 << 32 at the end,
 // | where the field after it lies in names.
 fn __json_field(r JsonReader, names str, last int) !int {
@@ -96,7 +96,26 @@ fn __json_field(r JsonReader, names str, last int) !int {
 			}
 		}
 	}
-	return __json_field_any(r, b, at, last == -1)?
+	// At the end of an object there is no name.
+	if last != -1 && (r.at >= len(r.text) || r.text[r.at] != ',') { return __json_field_any(r, b, at, false)? }
+	return __json_field_spaced(r, b, at, from, last == -1)?
+}
+
+// The same behind spaces and new lines, and with a space behind the ':', which the readers of values do not expect.
+fn __json_field_spaced(r JsonReader, b, at, i int, first bool) !int {
+	text := __addr(r.text)
+	n := __ld(text)
+	p := __buf(text)
+	while i < n && (__ldb(p + i) == ' ' || __ldb(p + i) == '\n' || __ldb(p + i) == '\t' || __ldb(p + i) == '\r') { i += 1 }
+	size := __ldb(b + at) | (__ldb(b + at + 1) << 8)
+	same := size > 0 && i + size + 1 < n && __ldb(p + i + size) == ':'
+	if same {
+		if size <= 8 && i + 8 <= n && __words_anywhere() { same = (__ld(p + i) ^ __ld(b + at + 4)) << (64 - size * 8) == 0 } else { same = __json_same(p + i, b + at + 4, size, n - i) }
+	}
+	if !same { return __json_field_any(r, b, at, first)? }
+	r.at = i + size + 1
+	if __ldb(p + r.at) == ' ' { r.at += 1 }
+	return ((__ldb(b + at + 2) | (__ldb(b + at + 3) << 8)) << 32) | (at + 4 + size)
 }
 
 // The same for any text that JSON allows.

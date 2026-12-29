@@ -483,6 +483,41 @@ test "security headers" {
 	assert h["Permissions-Policy"] == "camera=()"
 }
 
+test "a cookie that comes again is looked at again" {
+	w := test_web()
+	c := web(req("GET", "/"), w)
+	c.session["user"] = "ann"
+	r := req("GET", "/")
+	seal := (exp int) => {
+		salt := repeat("s", 16)
+		sealed := chacha20_poly1305_seal(hmac_sha256(w.key, bytes("session cookie|" + salt)), make([]byte, 12), bytes("session"), bytes("_exp=${exp}&_sid=AAAAAAAAAAAAAAAAAAAAAAAA&user=ann"))
+		return "session=${base64url_encode(bytes(salt + str(sealed)))}"
+	}
+	r.headers["cookie"] = seal(9999999999)
+	// What a handler does to its session is not in the cookie of before.
+	one := web(r, w)
+	one.session["user"] = "eve"
+	one.session["more"] = "x"
+	two := web(r, w)
+	assert two.session == {"user": "ann"} && two.csrf == one.csrf && two.sid == one.sid
+	// It ends in time, also when it was good a moment ago.
+	r.headers["cookie"] = seal(unix_time() + 2)
+	assert web(r, w).session["user"] == "ann"
+	sleep(2100)
+	assert len(web(r, w).session) == 0
+	// In a database it ends with its row.
+	w.store = db_for_test()?
+	c = web(req("GET", "/"), w)
+	c.session["user"] = "bob"
+	set := web_text(c, 200, "ok").headers["Set-Cookie"]
+	r.headers["cookie"] = set[..find(set, ";")]
+	c = web(r, w)
+	assert c.session["user"] == "bob" && web(r, w).session["user"] == "bob"
+	web_logout(c)
+	web_text(c, 200, "bye")
+	assert len(web(r, w).session) == 0
+}
+
 test "sessions are encrypted" {
 	w := test_web()
 	c := web(req("GET", "/"), w)

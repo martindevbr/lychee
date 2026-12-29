@@ -499,6 +499,21 @@ fn __map_keys(of int) int {
 	return p
 }
 
+// Gives the new map m the keys of the map at `of`, which has at most eight and lost none, so that both lie in one
+// block. Returns where the values go: the caller stores one for each key at once, which the map then owns.
+fn __map_like(m, of int) int {
+	n := __ld(of)
+	__st(m, n)
+	__st(m + 64, n)
+	for i in 0..n {
+		k := __ld(of + 96 + i * 8)
+		__inc(k)
+		__st(m + 96 + i * 8, k)
+	}
+	__copy(m + 224, of + 224, 128)
+	return m + 160
+}
+
 // For a loop over a map that takes no entry out of any (compiler/lower/walk.lych): the map without holes, held by the
 // loop. Its entries stay where they are then, and new ones come behind them; the arrays may move.
 fn __map_walk(of int) int {

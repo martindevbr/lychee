@@ -132,6 +132,21 @@ fn __db_group_add__exact(g DbGroups, name, v str) {
 	if v != "" { g.names[2 * i + 1] = __db_together(g.names[2 * i + 1], v) }
 }
 
+fn __db_group_row__exact(db Db, g DbGroups, id, vb, vn int) {
+	__db_group_add__exact(g, __db_raw_field(db, g.field, id, vb, vn), __db_raw_field(db, g.sum, id, vb, vn))
+}
+
+// Every value as a text, for the order of amounts.
+fn __db_passes__exact(c DbCond, p, n int) bool {
+	if c.eq_n >= 0 {
+		if !__db_is_eq(c, p, n) { return false }
+		if c.low == 0 && c.high == 0 && c.pre_n < 0 { return true }
+	}
+	return __db_match_value__exact(c.q, __db_str(p, n))
+}
+
+fn __db_passes_id__exact(c DbCond, id int) bool { return __db_match_value__exact(c.q, str(id)) }
+
 fn __db_group_rows__exact(g DbGroups) []map[str]str {
 	if g.field == "" && len(g.names) == 0 {
 		__db_group_add__exact(g, "", "")

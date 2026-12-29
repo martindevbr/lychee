@@ -513,3 +513,16 @@ test "every byte at every place of a text is written right" {
 		assert json_encode([s, s]) == "[${quoted_slowly(s)},${quoted_slowly(s)}]"
 	}
 }
+
+struct Spaced { id int  a_longer_name str  parts []int  inner ?Spaced }
+
+test "structs from texts with spaces and new lines" {
+	want := Spaced{id: 1, a_longer_name: "x", parts: [1, 2], inner: Spaced{id: 2}}
+	tight := "{\"id\":1,\"a_longer_name\":\"x\",\"parts\":[1,2],\"inner\":{\"id\":2,\"a_longer_name\":\"\",\"parts\":[],\"inner\":null}}"
+	assert json_decode[Spaced](tight)? == want
+	for gap in [" ", "  ", "\n\t", "\r\n"] {
+		assert json_decode[Spaced](replace(replace(replace(tight, ",", ",${gap}"), ":", ":${gap}"), "{", "{${gap}"))? == want
+		assert json_decode[Spaced](replace(replace(tight, ",", "${gap},"), ":", "${gap}:"))? == want
+	}
+	assert error_of(json_decode[Spaced]("{ \"id\": 1 \"parts\": []}")) != none
+}

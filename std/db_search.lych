@@ -26,7 +26,8 @@ fn __db_of_row(k str) bool {
 }
 
 // A search looks at the guess first, then ever further beside it, and halves what is left when the guess
-// was no good. The guess only says where to look: the answer is right for any keys.
+// was no good. The guess only says where to look: the answer is right for any keys. No key is twice in a
+// page, so one that is the same as k ends the search.
 
 // Index of the first key >= k.
 fn __db_lower(keys []str, k str) int {
@@ -38,7 +39,7 @@ fn __db_upper(keys []str, k str) int {
 	return __db_search(keys, k, 1)
 }
 
-// Index of the first key that compares with k as `than` or more.
+// Index of the first key that is k, plus `than`, or of the first key > k.
 fn __db_search(keys []str, k str, than int) int {
 	lo := 0
 	hi := len(keys)
@@ -55,7 +56,9 @@ fn __db_search(keys []str, k str, than int) int {
 		mid := (lo + hi) >> 1
 		if guess >= 0 { mid = min(max(guess, lo), hi - 1) }
 		x := keys[mid]
-		if __db_cmp(__buf(__addr(x)), len(x), b, n) < than {
+		c := __db_cmp(__buf(__addr(x)), len(x), b, n)
+		if c == 0 { return mid + than }
+		if c < 0 {
 			lo = mid + 1
 			if guess >= 0 { guess = mid + step }
 		} else {
@@ -104,7 +107,9 @@ fn __db_raw_search(db Db, a, first, count int, k str, than int) int {
 		at := a + __db_cell(db, a, first, mid)
 		n := __db_r16(at)
 		if at - a + 6 + n > 4096 { __db_die(db, "damaged page") }
-		if __db_cmp(at + skip, n, kb, kl) < than {
+		c := __db_cmp(at + skip, n, kb, kl)
+		if c == 0 { return mid + than }
+		if c < 0 {
 			lo = mid + 1
 			if guess >= 0 { guess = mid + step }
 		} else {

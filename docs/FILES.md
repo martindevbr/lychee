@@ -234,7 +234,7 @@ One line per file, from the first comment of each. [ARCHITECTURE.md](ARCHITECTUR
 | lower/emit | 310 | Writes blocks and instructions, and the reference counting of values |
 | lower/expr | 510 | Lowers expressions |
 | lower/facts | 440 | Facts about the program that the lowering needs: reachable functions, what each may change, slots that own their value |
-| lower/fields | 270 | Fields that no program text ever gives another value than the empty one: a read of them is that value |
+| lower/fields | 280 | Fields that no program text ever gives another value than the empty one: a read of them is that value |
 | lower/keep | 220 | References that a function may borrow, because something else keeps them alive |
 | lower/layouts | 80 | The text that says how the structs and enums of a copied value are laid out (check.copy_defs), as the program has it: with places instead of names, so that ... |
 | lower/lower | 220 | Typed tree to intermediate form |
@@ -468,18 +468,19 @@ One line per file, from the first comment of each. [ARCHITECTURE.md](ARCHITECTUR
 | db_aside | 420 | Part of std/db: pages as they were for readers of an older state, and the shared block of an open database (std/db_share) |
 | db_check | 150 | Part of std/db: whether a file is sound |
 | db_compact | 170 | Part of std/db: giving free pages back, by moving the last pages of the file into them |
-| db_decimal | 250 | Part of std/db: the order of values in a program that uses std/decimal, where 9.5 comes before 12.50 and both before any text |
-| db_found | 130 | Part of std/db: the rows that a query finds, kept as they are stored until it is known which of them are wanted, and read from there into structs |
-| db_group | 200 | Part of std/db: queries with `join`, `group` or `sum` |
+| db_decimal | 260 | Part of std/db: the order of values in a program that uses std/decimal, where 9.5 comes before 12.50 and both before any text |
+| db_found | 140 | Part of std/db: the rows that a query finds, kept as they are stored until it is known which of them are wanted, and read from there into structs |
+| db_group | 210 | Part of std/db: queries with `join`, `group` or `sum` |
 | db_holds | 120 | Part of std/db: the list of what a thread holds of the shared databases, turns and slots, so that a runtime error or the end of the thread can give all of ... |
 | db_log | 410 | Part of std/db: transactions, the write-ahead log and recovery |
 | db_pages | 550 | Part of std/db: bytes, the frame cache, pages and overflow values |
 | db_request | 300 | Part of std/db: the requests of a server that run beside each other on one database |
-| db_rows | 270 | Part of std/db: rows to bytes and back |
+| db_rows | 320 | Part of std/db: rows to bytes and back |
+| db_scan | 300 | Part of std/db: the conditions of a query, prepared once for a whole scan, and what a scan does with a row where it lies: test it, add it up, or keep it ... |
 | db_search | 120 | Part of std/db: finding a key in a page, decoded or as it lies in its image |
 | db_share | 600 | Part of std/db: one database, several threads |
 | db_spill | 180 | Part of std/db: transactions larger than memory, whose pages go to the log before the commit |
-| db_tables | 560 | Part of std/db: tables, indexes and queries |
+| db_tables | 520 | Part of std/db: tables, indexes and queries |
 | db_test | 40 | Part of std/db: a database for a test |
 | db_tree | 440 | Part of std/db: the tree of keys: find, set, split, unset, walk |
 | decimal | 460 | Exact decimal numbers, for money |
@@ -520,7 +521,7 @@ One line per file, from the first comment of each. [ARCHITECTURE.md](ARCHITECTUR
 | json | 380 | JSON values, parsing and writing, and typed conversion |
 | json_dyn | 520 | Part of std/json: Dyn, a JSON value without a declared type |
 | json_rows | 210 | Part of std/json: rows of a database read straight into structs |
-| json_text | 410 | Part of std/json: texts and whole numbers of JSON, eight bytes at a time |
+| json_text | 430 | Part of std/json: texts and whole numbers of JSON, eight bytes at a time |
 | json_typed | 590 | Part of std/json: json_decode, json_encode and form_decode for any type |
 | limits | 510 | The limits of a program (`allow` in its lychee.mod) while it runs |
 | linalg | 250 | Vectors and matrices of floats |
@@ -627,7 +628,7 @@ One line per file, from the first comment of each. [ARCHITECTURE.md](ARCHITECTUR
 | prelude_large | 240 | Core library: large blocks of the heap, which grow in place |
 | prelude_lists | 570 | Core library: what the compiler calls for lists and texts: make, join, slice, grow, append, remove |
 | prelude_longer | 110 | Core library: `out += x` on texts, where the longer text goes into the memory of the old one (compiler/lower/onto.lych) |
-| prelude_maps | 520 | Core library: maps, an insertion-ordered hash table |
+| prelude_maps | 540 | Core library: maps, an insertion-ordered hash table |
 | prelude_order | 140 | Core library: `sort(xs, (a, b) => a.k < b.k)`, which the compiler sees to be a sort by a key (compiler/check/order.lych): the keys side by side are sorted ... |
 | prelude_parallel | 580 | Core library: `parallel for`, a loop whose turns run on all processors at the same time |
 | prelude_show | 230 | Core library: text form and equality of any value, guided by type descriptors |
@@ -698,7 +699,7 @@ One line per file, from the first comment of each. [ARCHITECTURE.md](ARCHITECTUR
 | web_answer | 290 | Part of std/web: answers, forms with files and static files |
 | web_guest | 140 | Part of std/web: a visitor for tests, who talks to the handler of a site without a server |
 | web_many | 490 | Part of std/web: web_serve with a handler that answers many requests at once |
-| web_session | 210 | Part of std/web: sessions, logins and cookies |
+| web_session | 250 | Part of std/web: sessions, logins and cookies |
 | wire | 500 | Functions of another program called like one's own, with types that the compiler checks |
 | wire_bytes | 240 | Part of std/wire: values as bytes, as docs/WIRE.md says |
 | wire_line | 250 | Part of std/wire: messages as lines of a serial port or a pipe, and the side that offers functions there, in one thread: what a microcontroller needs |

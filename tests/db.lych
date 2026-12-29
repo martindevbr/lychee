@@ -1392,3 +1392,75 @@ test "rows in the order of a field with numbers, texts and zero bytes" {
 	db_close(db)
 	delete_tree(dir)?
 }
+
+test "an order with a limit gives the first rows of the whole order" {
+	path := tmp_db("best")
+	db := db_open(path)?
+	db_begin(db)
+	for i in 0..500 { db_insert(db, "t", {"v": ["7", "-3", "007", "", "b", "a\x00", "123456789012345678901", str((i * 37) % 90)][i % 8], "n": str(i)})? }
+	db_commit(db)?
+	for desc in [false, true] {
+		all := map(db_select(db, Query{table: "t", order: "v", desc: desc}), r => r["n"])
+		for limit in [1, 3, 40, 499, 600] {
+			for offset in [0, 2, 498, 900] {
+				some := map(db_select(db, Query{table: "t", order: "v", desc: desc, limit: limit, offset: offset}), r => r["n"])
+				assert some == all[min(offset, 500)..min(offset + limit, 500)]
+			}
+		}
+		// The rows that come late are better than those before.
+		late := db_select(db, Query{table: "t", where: "n", min: "100", order: "n", desc: desc, limit: 2})
+		want := ["100", "101"]
+		if desc { want = ["499", "498"] }
+		assert map(late, r => r["n"]) == want
+	}
+	db_close(db)
+	cleanup(path)
+}
+
+test "bounds between whole numbers and texts" {
+	path := tmp_db("bounds")
+	db := db_open(path)?
+	for v in ["5", "05", "-5", "-0", "999999999999999999", "1000000000000000000", "x", ""] { db_insert(db, "t", {"v": v})? }
+	of := fn(q Query) []str { return map(db_select(db, q), r => r["v"]) }
+	assert of(Query{table: "t", where: "v", min: "0"}) == ["5", "05", "-0", "999999999999999999", "1000000000000000000", "x", ""]
+	assert of(Query{table: "t", where: "v", max: "999999999999999999"}) == ["5", "-5", "999999999999999999"]
+	assert of(Query{table: "t", where: "v", min: "05"}) == ["05", "x"]
+	assert of(Query{table: "t", where: "v", max: "05"}) == ["5", "05", "-5", "-0", "999999999999999999", "1000000000000000000", ""]
+	db_close(db)
+	cleanup(path)
+}
+
+test "rows with the same fields and rows with others, and each map is its own" {
+	path := tmp_db("like")
+	db := db_open(path)?
+	want := []
+	db_begin(db)
+	for i in 0..200 {
+		row := {"a": str(i), "long name": repeat("v", i)}
+		if i % 5 == 1 { row["b"] = "" }
+		if i % 50 == 7 {
+			for k in 0..12 { row["k${k}"] = str(k) }
+		}
+		if i % 70 == 9 { row = {"long name": "x", "a": "y"} }
+		id := db_insert(db, "t", row)?
+		row = map_of_row(id, row)
+		append(want, row)
+	}
+	db_commit(db)?
+	got := db_select(db, Query{table: "t"})
+	assert got == want && map(got, r => keys(r)) == map(want, r => keys(r))
+	got[0]["a"] = "changed"
+	got[0]["new"] = "one"
+	delete(got[2], "a")
+	got[3]["long name"] = ""
+	for i, r in db_select(db, Query{table: "t"}) { assert r == want[i] && r["a"] == want[i]["a"] }
+	assert !has(got[2], "a") && has(got[3], "a") && got[0]["new"] == "one"
+	db_close(db)
+	cleanup(path)
+}
+
+fn map_of_row(id int, row map[str]str) map[str]str {
+	out := {"id": str(id)}
+	for k, v in row { out[k] = v }
+	return out
+}

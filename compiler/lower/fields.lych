@@ -35,6 +35,9 @@ struct Fields {
 	changed bool
 	// the target of the assignment that the walk is at is next, which is no read
 	target bool
+	// the reads that may go, as nothing seen so far gives their fields another value: in the order
+	// of the program, so that nobody has to walk through it again
+	reads []tree.TE
 	// LYCHEE_OPT=fields, and the field that is taken for unset in any case, or -1
 	check bool
 	planted int
@@ -99,6 +102,8 @@ fn _give(x Fields, n, field int, v tree.TE) {
 fn _gives_stmt(x Fields, s tree.TS) {
 	match s.k {
 		TsAssign(t, v) {
+			// The walk comes to the target right after the statement.
+			x.target = true
 			match t.k {
 				TeField(o, _, f) { _give(x, x.named[o.ty], f, v) }
 				else { }
@@ -113,7 +118,16 @@ fn _open(x Fields, t int) {
 }
 
 fn _gives_expr(x Fields, e tree.TE) {
+	target := x.target
+	x.target = false
 	match e.k {
+		TeField(o, _, f) {
+			n := x.named[o.ty]
+			if target || n < 0 { return }
+			at := x.first[n] + f
+			if (x.open[n] || x.given[at]) && at != x.planted { return }
+			append(x.reads, e)
+		}
 		TeStruct(name, _, idx, vals) {
 			n := x.named[e.ty]
 			// The box of a ?int or a ?float has another name than its type.
@@ -163,19 +177,7 @@ fn _quiet(e tree.TE) bool {
 	}
 }
 
-// The walk comes to the target of an assignment right after the statement.
-fn _at_target(x Fields, s tree.TS) {
-	match s.k {
-		TsAssign(_, _) { x.target = true }
-		else { }
-	}
-}
-
 fn _replace(x Fields, e tree.TE) {
-	if x.target {
-		x.target = false
-		return
-	}
 	match e.k {
 		TeField(o, _, f) {
 			n := x.named[o.ty]
@@ -232,13 +234,17 @@ fn _round(cx Cx, live []bool) bool {
 	x := _fields_new(cx)
 	h := Here{name: system_name(cx), keyed: cx.prog.keyed, sure: {}, check: x.check}
 	sure := []
+	// Where the reads of each function begin.
+	from := make([]int, len(live) + 1)
 	for i, f in cx.prog.funcs {
+		from[i] = len(x.reads)
 		if live[i] { tree.walk(x, f.body, _gives_stmt, _gives_expr) }
 	}
+	from[len(live)] = len(x.reads)
 	for i, f in cx.prog.funcs {
 		if !live[i] { continue }
 		x.changed = false
-		tree.walk(x, f.body, _at_target, _replace)
+		for k in from[i]..from[i + 1] { _replace(x, x.reads[k]) }
 		if x.changed {
 			tree.walk(x, f.body, (c, s) => { }, _fold)
 			cx.named[i] = none
