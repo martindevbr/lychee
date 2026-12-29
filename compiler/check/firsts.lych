@@ -15,11 +15,10 @@ fn _first(name, field str) str {
 fn first_values(prog Program) {
 	for s in prog.structs {
 		if len(s.values) == 0 { continue }
-		ids := prog.parses[s.file].ids
 		for k, of in s.values {
 			v := of or continue
 			body := syntax.Block{stmts: [syntax.Stmt{id: v.id, k: syntax.StReturn(v), lead: [], trail: ""}], inline: true, open: "", tail: []}
-			append(prog.funcs, PFunc{name: _first(s.name, s.fields[k]), tparams: [], params: [], ptys: [], ret: s.ftys[k], body: body, file: s.file, pos: tree.pos(ids.lines[v.id], ids.cols[v.id]), first: true, dll: "", sym: ""})
+			append(prog.funcs, PFunc{name: _first(s.name, s.fields[k]), tparams: [], params: [], ptys: [], ret: s.ftys[k], body: body, file: s.file, pos: s.pos, first: true, dll: "", sym: ""})
 		}
 	}
 }
