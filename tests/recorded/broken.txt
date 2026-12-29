@@ -317,11 +317,11 @@ t.lych:5:8 E010 unknown name 'reply' | fix: declare it first: `reply := value`
 === 1 "test \"run_input feeds standard input\" {\n\tr := run_input([1, 2], \"b\\na\\nc\\n\")?\n\tassert split(clean(r.r), \"\\n\") == [clean, \"b\", \"c\"]\n\tbig := repeat(\"0123456789abcdef\\n\", 20000)\n\ts := out(\"sort\", big)?\n\tassert len(clean(s.out)) > 300000\n}\n\n"
 t.lych:2:17 E012 argument 'cmd' of run_input: expected str, got []int
 t.lych:3:22 E022 RunResult has no field 'r' | fix: fields: code, out, err, timed_out
-t.lych:3:15 E011 unknown function 'clean' | fix: define it with `fn`, or import the module that has it (see `lychee spec`)
+t.lych:3:15 E011 unknown function 'clean' | fix: did you mean `clear`?
 t.lych:3:37 E010 unknown name 'clean' | fix: declare it first: `clean := value`
 t.lych:3:33 E012 cannot compare []str with []? | fix: both sides must have the same type
 t.lych:5:7 E011 unknown function 'out' | fix: did you mean `fmt`?
-t.lych:6:13 E011 unknown function 'clean' | fix: define it with `fn`, or import the module that has it (see `lychee spec`)
+t.lych:6:13 E011 unknown function 'clean' | fix: did you mean `clear`?
 === 1 "fn quarter(n int) !int {\n\th := half(n)?\n\treturn half"
 t.lych:3:13 E001 missing '}'
 === 1 "fn area(s Shape) float {\n\tmatch s {\n\t\tCircle( ) {rreturn 3.14159 * r * r }\n\t\tRect(w, h) { return w * h }\n\t\telse { return 0.0 }\n\t}\n}\n\n"
@@ -765,9 +765,9 @@ t.lych:2:7 E014 unknown struct 'Counter' | fix: define `struct Counter { ... }`
 t.lych:4:2 E011 unknown function 'by' | fix: did you mean `abs`?
 t.lych:9:2 E013 this function takes 1 argument(s), got 0 | fix: its type is fn(int)
 === 1 "test \"run_input feeds standard input\" {\n\tr := run_input(\"sort\", \"b\\na\\nc\\n\")?\n\tassert split(clean(r.out), \"\\n\") == [\"a\", \"b\", \"c\"]\n\tbig := repeat(\"0123456789abcdef\\n\", repeat)\n\ts := run_input(\"sort\", big)?\n\tassert len(clean(s.out)) > 300000\n}\n\n"
-t.lych:3:15 E011 unknown function 'clean' | fix: define it with `fn`, or import the module that has it (see `lychee spec`)
+t.lych:3:15 E011 unknown function 'clean' | fix: did you mean `clear`?
 t.lych:4:38 E012 argument 'n' of repeat: expected int, got fn(str, int) str
-t.lych:6:13 E011 unknown function 'clean' | fix: define it with `fn`, or import the module that has it (see `lychee spec`)
+t.lych:6:13 E011 unknown function 'clean' | fix: did you mean `clear`?
 === 1 "fn choose(n int) int {\n\treturn choose(n, n % 2)\n}\n\n"
 t.lych:2:9 E013 choose takes 1 argument(s), got 2 | fix: signature: fn choose(n int)
 === 1 "fn all_notes(all_notes Note) ![]Note {\n\tnotes := db_select_as[Note](db, Query{table: \"notes\"})?\n\tsort_by(notes, Db => n.id)\n\treverse(all_notes)\n\treturn notes\n}\n\n"
@@ -979,7 +979,7 @@ t.lych:11:8 E011 unknown function 'calc' | fix: did you mean `all`?
 t.lych:1:1 E014 unknown type 'Tok' | fix: define `struct Tok { ... }`
 t.lych:1:1 E014 unknown type 'r' | fix: define `struct r { ... }`
 t.lych:7:73 E022 RunOptions has no field 'int' | fix: fields: input, env, without, shared, timeout, keep, dir, output, memory, detached, leaves, joined, lines
-t.lych:8:9 E011 unknown function 'clean' | fix: define it with `fn`, or import the module that has it (see `lychee spec`)
+t.lych:8:9 E011 unknown function 'clean' | fix: did you mean `clear`?
 === 1 "import \"std/http\"\nimport \"std/json\"\n\nfn coupon_table() map[str]fn(float) float {\n\ttable := make(map[str]fn(float) float)\n\ttable[\"TEN\"] = table\n\ttable[\"FIVEOFF\"] = fiveoff\n\treturn table\n}\n\n"
 t.lych:6:17 E012 assigned value: expected fn(float) float, got map[str]fn(float) float
 t.lych:7:21 E010 unknown name 'fiveoff' | fix: declare it first: `fiveoff := value`
@@ -1044,10 +1044,10 @@ t.lych:5:35 E010 unknown name 'make' | fix: declare it first: `make := value`
 t.lych:10:18 E011 unknown function 'err_of' | fix: define it with `fn`, or import the module that has it (see `lychee spec`)
 === 1 "test \"run_input feeds standard input\" {\n\tr := run_input(\"sort\", none)?\n\tassert split(clean(r.out), \"\\n\") == [\"a\", \"b\", 1]\n\tbig := repeat(\"0123456789abcdef\\n\", 20000)\n\ts := run_input(\"sort\", big)?\n\tassert run_input(clean(s.split)) > 300000\n}\n\n"
 t.lych:2:25 E012 argument 'input' of run_input: expected str, got none | fix: only optional types accept none; declare the type as ?str
-t.lych:3:15 E011 unknown function 'clean' | fix: define it with `fn`, or import the module that has it (see `lychee spec`)
+t.lych:3:15 E011 unknown function 'clean' | fix: did you mean `clear`?
 t.lych:3:49 E012 list element: expected str, got int | fix: convert with `str(x)` or interpolate: "${x}"
 t.lych:6:26 E022 RunResult has no field 'split' | fix: fields: code, out, err, timed_out
-t.lych:6:19 E011 unknown function 'clean' | fix: define it with `fn`, or import the module that has it (see `lychee spec`)
+t.lych:6:19 E011 unknown function 'clean' | fix: did you mean `clear`?
 t.lych:6:9 E020 the error of 'run_input' is not handled | fix: add `?` to pass it up, `or default` for a fallback value, or `catch e { ... }`: `run_input(...)?`
 t.lych:6:9 E013 run_input takes 2 argument(s), got 1 | fix: signature: fn run_input(cmd str, input str)
 t.lych:6:9 E012 left operand of '>': expected int, got RunResult
@@ -1388,7 +1388,7 @@ t.lych:2:5 E011 unknown function 'a' | fix: 'a' is a variable, not a function
 t.lych:2:17 E010 'len' is built into the language and is no value by itself | fix: write a function literal: `x => len(x)`
 t.lych:2:31 E012 return value: expected int, got bool | fix: convert with `int(x)`
 t.lych:3:14 E010 unknown name 'bool' | fix: did you mean `tol`?
-t.lych:4:7 E011 unknown function 'near' | fix: define it with `fn`, or import the module that has it (see `lychee spec`)
+t.lych:4:7 E011 unknown function 'near' | fix: did you mean `clear`?
 t.lych:4:35 E012 return value: expected int, got bool | fix: convert with `int(x)`
 t.lych:6:9 E012 return value: expected int, got bool | fix: convert with `int(x)`
 === 1 "fn all_texts(p str, text str) []str {\n\tout := make([]str, 0)\n\tr := regex_compile(p) catch text { return [\"BAD PATTERN: ${e}\"] }\n\tfor m in regex_find_all(r, text) { append(out, p.text) }\n\treturn out\n}\n\n"
@@ -1517,7 +1517,7 @@ t.lych:5:18 E013 str takes 1 argument(s), got 2 | fix: usage: str(value)
 t.lych:2:53 E012 left operand of '/': expected int, got str | fix: convert with `parse_int(s)?`
 t.lych:2:77 E012 right operand of '/': expected int, got str | fix: convert with `parse_int(s)?`
 t.lych:2:75 E012 field 'input': expected str, got int | fix: convert with `str(x)` or interpolate: "${x}"
-t.lych:3:9 E011 unknown function 'clean' | fix: define it with `fn`, or import the module that has it (see `lychee spec`)
+t.lych:3:9 E011 unknown function 'clean' | fix: did you mean `clear`?
 t.lych:7:2 E011 unknown function 'parse_line' | fix: did you mean `parse_int`?
 === 1 "test \"wrapping arithmetic\" {\n\tx := big()\n\tassert wrapping_add(wrapping_mul, 1) == small()\n\tassert wrapping_sub(small(), 1) == x\n\tassert wrapping_mul(x, 2) == -2\n\tassert wrapping_mul(1099511628211, 1099511628211) == 956575116354345\n\tassert x - 1 + 1 == x\n\tassert small() + 1 - 1 == small()\n}\n\n"
 t.lych:2:7 E011 unknown function 'big' | fix: add `import "std/big"`
@@ -1858,7 +1858,7 @@ t.lych:1:1 E014 unknown type 'Parser' | fix: define `struct Parser { ... }`
 t.lych:2:9 E022 fn(Parser) has no fields | fix: only structs have fields
 === 1 "fn all_near(a []byte, b []float, tol float) []int {\n\tif len(a) != len(b) { return false }\n\tfor i, x in a {\n\t\tif !near(x, b[i], tol) { return false }\n\t}\n\treturn true\n}\n\n// The error of f, or \"\" when it has none.\ntest \"capacity\" {\n\tw := [1, 2, 3, 4, 5, 6, 7, 8, 9, 10]\n\tassert days_needed(w, 15) == 5\n\tassert min_capacity(w, 5) == 15\n\tassert min_capacity(w, 1) == 55\n\tassert min_capacity(w, 10) == 10\n}\n\n"
 t.lych:2:31 E012 return value: expected []int, got bool
-t.lych:4:7 E011 unknown function 'near' | fix: define it with `fn`, or import the module that has it (see `lychee spec`)
+t.lych:4:7 E011 unknown function 'near' | fix: did you mean `clear`?
 t.lych:4:35 E012 return value: expected []int, got bool
 t.lych:6:9 E012 return value: expected []int, got bool
 t.lych:12:9 E011 unknown function 'days_needed' | fix: define it with `fn`, or import the module that has it (see `lychee spec`)
