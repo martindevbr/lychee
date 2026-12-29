@@ -536,3 +536,19 @@ fn __share_entry(r int) {
 	__call2(__ld(r), __ld(r + 8), 0)
 	__exit_thread(__ld(r + 24), 262144)
 }
+
+// Path of this program's executable file.
+fn __os_exe() str {
+	buf := make([]byte, 4096)
+	n := __syscall(89, __buf(__addr("/proc/self/exe")), __buf(__addr(buf)), 4095, 0, 0, 0)
+	if n <= 0 { return "" }
+	return str(buf)[..n]
+}
+
+// ---- limits of the program itself (std/limits.lych) ----
+
+// prlimit64 with RLIMIT_DATA, as in __child_place (std/os_linux_run.lych), and for what it starts.
+fn __os_most_memory(n int) {
+	limit := [n, n]
+	__syscall(302, 0, 2, __buf(__addr(limit)), 0, 0, 0)
+}
