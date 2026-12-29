@@ -623,7 +623,8 @@ class Conn(http.client.HTTPConnection):
 
 def free_port(port):
     """This port or one after it. On Linux two sites may listen on the same one and then share the connections, so
-    two runs of this test side by side would each get requests of the other."""
+    two runs of this test side by side would each get requests of the other. Windows keeps hundreds of ports for itself
+    (netsh int ipv4 show excludedportrange tcp), other ones after each start of the machine."""
     while True:
         with socket.socket() as s:
             try:

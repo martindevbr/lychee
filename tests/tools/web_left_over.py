@@ -15,6 +15,8 @@ import tempfile
 import threading
 import time
 
+from web_threads import free_port
+
 ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 EXE = ".exe" if os.name == "nt" else ""
 LYCHEE = os.path.join(ROOT, "target", "release", "lychee" + EXE)
@@ -57,7 +59,7 @@ def main():
     src, exe = os.path.join(tmp, "deep.lych"), os.path.join(tmp, "deep" + EXE)
     open(src, "w", newline="\n").write(SITE)
     subprocess.run([LYCHEE, "build", src, "-o", exe], env=env, check=True, stdout=subprocess.DEVNULL)
-    port = 9000 + os.getpid() % 900
+    port = free_port(9000 + os.getpid() % 900)
     log = open(os.path.join(tmp, "log"), "w")
     p = subprocess.Popen([exe, str(port)], cwd=tmp, env=env, stdout=log, stderr=log)
     wrong = 0
@@ -70,6 +72,8 @@ def main():
                 r = c.getresponse()
                 return r.status, r.read().decode()
             except OSError:
+                if p.poll() is not None:
+                    sys.exit("the server has ended: " + open(log.name).read())
                 time.sleep(0.02)
             finally:
                 c.close()

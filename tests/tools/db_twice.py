@@ -355,7 +355,9 @@ def main():
     a = ap.parse_args()
     top = tempfile.mkdtemp()
     total = bad = 0
-    ports = [26000 + os.getpid() % 700 * 8 + i for i in range(a.jobs)]
+    ports = []
+    for i in range(a.jobs):
+        ports.append(web_twice.free_port(ports[-1] + 1 if ports else 26000 + os.getpid() % 700 * 8))
     try:
         for shape in a.shape or SHAPES:
             exes = {}

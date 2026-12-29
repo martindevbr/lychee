@@ -29,6 +29,8 @@ import threading
 import time
 from concurrent.futures import ThreadPoolExecutor
 
+from web_threads import free_port
+
 ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 EXE = ".exe" if os.name == "nt" else ""
 LYCHEE = os.path.join(ROOT, "target", "release", "lychee" + EXE)
@@ -552,7 +554,9 @@ def main():
     a = ap.parse_args()
     top = tempfile.mkdtemp()
     total = bad = 0
-    ports = list(range(10000 + os.getpid() % 2000 * 8, 10000 + os.getpid() % 2000 * 8 + a.jobs))
+    ports = []
+    for i in range(a.jobs):
+        ports.append(free_port(ports[-1] + 1 if ports else 10000 + os.getpid() % 2000 * 8))
     try:
         for shape in a.shape or SHAPES:
             limits, path = SHAPES[shape]
