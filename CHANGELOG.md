@@ -41,6 +41,7 @@ Repaired:
 - `std/db` takes keys of 992 to 999 bytes with short values.
 - `make_dir` in several programs at once: a parent directory that another one makes at the same moment is no error.
 - macOS: programs started while SIGCHLD or SIGUSR2 was blocked are told of the end of their own programs, and a terminal is no longer emptied after its program has ended.
+- macOS: when the stack is full inside a function of the system, such as the clock, the error says so and names the calls. One time in four it said "invalid memory access in ?".
 
 ## 0.48.0
 

@@ -81,9 +81,31 @@ fn __os_fault(unused, uc int) {
 	sp := __ld(uc + 160)
 	pc := __ld(uc + 168)
 	d := __ld(uc + 216) - sp
-	if d > -65536 && d < 65536 { __fault("stack overflow", sp, pc) }
+	full := d > -65536 && d < 65536
+	if __calls_dlls() && !__in_code(pc) {
+		// In code of the kernel (the clock) the calls are looked for from sp on.
+		from := __stack_from(sp)
+		full = full || from != sp
+		sp = from
+	}
+	if full { __fault("stack overflow", sp, pc) }
 	__fault("invalid memory access", sp, pc)
 }
+
+// The first address from sp on that can be read, page by page. Where the stack is full, a function that has made room for
+// itself before its first store has its stack pointer below the end: who looks for the calls there faults a second time.
+fn __stack_from(sp int) int {
+	from := sp
+	size := __page_size()
+	for _ in 0..1024 {
+		if __can_read(from) { return from }
+		from = (from & (0 - size)) + size
+	}
+	return sp
+}
+
+// Asks the system, which takes the address for that of a name and says EFAULT.
+fn __can_read(p int) bool { return __syscall(21, p, 0, 0, 0, 0, 0) != -14 }
 
 // Address of a small block that receives structures filled by the kernel.
 fn __scratch() int {

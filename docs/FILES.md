@@ -568,8 +568,8 @@ One line per file, from the first comment of each. [ARCHITECTURE.md](ARCHITECTUR
 | os_chip_threads | 570 | Threads on the two processors of the ESP32-S3 |
 | os_chip_trap | 210 | The report of errors on a chip: the message, the line and the calls, sent to the serial port |
 | os_lib | 390 | Libraries made of Lychee (`lychee build --lib`): what stands between the program that loads one and its functions |
-| os_linux | 550 | Operating system layer for Linux x86-64 |
-| os_linux_arm64 | 190 | Operating system layer for Linux on ARM64: what differs from x86-64 |
+| os_linux | 580 | Operating system layer for Linux x86-64 |
+| os_linux_arm64 | 200 | Operating system layer for Linux on ARM64: what differs from x86-64 |
 | os_linux_clib | 310 | Programs for Linux that call C libraries: the loader is found, the libraries are opened, threads are made as C makes them |
 | os_linux_dirs | 280 | Operating system layer for Linux: what a path is, whole directories, processes and memory |
 | os_linux_files | 360 | Operating system layer for Linux: files |

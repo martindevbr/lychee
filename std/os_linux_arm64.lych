@@ -20,7 +20,7 @@ fn __arm_os_fault(signal, info, uc int) {
 	pc := __ld(uc + 440)
 	__arm_link = __ld(uc + 424)
 	d := __ld(uc + 176) - sp
-	if d > -65536 && d < 65536 { __fault("stack overflow", sp, pc) }
+	if (d > -65536 && d < 65536) || (__calls_dlls() && __stack_from(sp) != sp) { __fault("stack overflow", sp, pc) }
 	__fault("invalid memory access", sp, pc)
 }
 
@@ -70,17 +70,29 @@ fn __arm_fault_text(what str, sp, pc int) str {
 	return "trap: ${what} in ${name}\n${text}"
 }
 
-// In a program with C libraries, for a fault inside of one: where on the stack the nearest return address to a call of the program is, or 0. For
-// a fault in the program itself, x30 or the frame says it.
-fn __arm_from_c(sp, pc int) int {
+// In a program with C libraries, for a fault inside of one: the stack pointer and the return address of the call that led
+// there, or []. For a fault in the program itself, x30 or the frame says it.
+//
+// The first return address of the program on the stack is that of this call when the function of C has stored it. Until then
+// only x30 has it, and the first one on the stack is where the caller itself returns to: so far below that its frame begins.
+fn __arm_from_c(sp, pc int) []int {
 	off := pc - __code_start()
-	if __in_code(pc) || (off >= 0 && off < __tr_word(__trace_table() + 16)) { return 0 }
+	if __in_code(pc) || (off >= 0 && off < __tr_word(__trace_table() + 16)) { return [] }
 	at := make([]int, 5)
+	depth := -1
+	if __tr_look(__trace_table(), __arm_link - __code_start(), false, at, 0) && at[3] != 0 { depth = at[0] }
+	from := __stack_from(sp)
+	size := __page_size()
 	for k in 0..4096 {
-		w := __ld(sp + k * 8)
-		if __in_code(w) && __tr_look(__trace_table(), w - __code_start(), false, at, 0) && at[3] != 0 { return sp + k * 8 }
+		p := from + k * 8
+		if p & (size - 1) == 0 && !__can_read(p) { break }
+		w := __ld(p)
+		if !__in_code(w) || !__tr_look(__trace_table(), w - __code_start(), false, at, 0) || at[3] == 0 { continue }
+		if depth >= 0 && w != __arm_link && p - depth >= sp { return [p - depth, __arm_link] }
+		return [p + 8, w]
 	}
-	return 0
+	if depth >= 0 { return [from, __arm_link] }
+	return []
 }
 
 // What the kernel calls in a program with C libraries: machine code that finds the globals and goes on as below.

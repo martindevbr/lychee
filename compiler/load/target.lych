@@ -148,7 +148,7 @@ fn _with_c(name str) []str {
 // In std/os_linux_arm64.lych: a fault inside of a function of C is told from the call that led there.
 fn _faults_in_c() []str {
 	none_of := "\tif e == 0 {\n\t\t// A function without a frame.\n"
-	return [none_of, "\tfrom := __arm_from_c(sp, pc)\n\tif from != 0 {\n\t\ttext = __trace(from + 8, __ld(from), false)\n\t} else if e == 0 {\n\t\t// A function without a frame.\n"]
+	return [none_of, "\tfrom := __arm_from_c(sp, pc)\n\tif len(from) > 0 {\n\t\ttext = __trace(from[0], from[1], false)\n\t} else if e == 0 {\n\t\t// A function without a frame.\n"]
 }
 
 // Where the kernel keeps the state of a thread on ARM64, and what the loaders are called there.

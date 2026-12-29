@@ -5,6 +5,7 @@
 
 extern "libSystem.B.dylib" "__error" fn __c_error() int
 extern "libSystem.B.dylib" "read" fn __c_read(fd, p, n int) int
+extern "libSystem.B.dylib" "access" fn __c_access(p, how int) i32
 extern "libSystem.B.dylib" "write" fn __c_write(fd, p, n int) int
 extern "libSystem.B.dylib" "pread" fn __c_pread(fd, p, n, off int) int
 extern "libSystem.B.dylib" "pwrite" fn __c_pwrite(fd, p, n, off int) int
@@ -81,6 +82,8 @@ fn __mac_at_once(n int) int { return min(n, 1 << 30) }
 
 fn __sys_0(fd, p, n, d, e, f int) int { return __mac_result(__c_read(fd, p, __mac_at_once(n))) }
 fn __sys_1(fd, p, n, d, e, f int) int { return __mac_result(__c_write(fd, p, __mac_at_once(n))) }
+// Only for whether p can be read (__can_read): EFAULT has the same number.
+fn __sys_21(p, how, c, d, e, f int) int { return __mac_result(__c_access(p, how)) }
 fn __sys_3(fd, b, c, d, e, f int) int { return __mac_result(__c_close(fd)) }
 fn __sys_17(fd, p, n, off, e, f int) int { return __mac_result(__c_pread(fd, p, __mac_at_once(n), off)) }
 fn __sys_18(fd, p, n, off, e, f int) int { return __mac_result(__c_pwrite(fd, p, __mac_at_once(n), off)) }

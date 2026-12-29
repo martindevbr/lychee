@@ -229,6 +229,7 @@ fn crash3(what str) {
 	if what == "plain" { assert text + "b" == "ac" }
 	if what == "same" { assert text + "\t" != "a\t" }
 	if what == "clock" { println(ticking(0)) }
+	if what == "wide" { println(wide([n, 2, 3, 4], 0)) }
 	if starts_with(what, "once") { wrong(parse_int(what[4..]) or 0) catch e { eprintln("error", e) } }
 	exit(0)
 }
@@ -496,10 +497,39 @@ test "catch without a name" {
 
 fn ticking(n int) int { return int(time_ms() > 0) + ticking(n + 1) }
 
-// On Linux the clock is code of the kernel, where the stack mostly ends.
+// With more on the stack for each call than the clock needs: the stack ends anywhere in the clock, also where it begins.
+fn wide(x []int, n int) int {
+	a := x[0] + n
+	b := x[1] + a
+	c := x[2] ^ b
+	d := x[3] + c
+	e := a ^ d
+	f := b + e
+	g := c ^ f
+	h := d + g
+	i := e ^ h
+	j := f + i
+	k := g ^ j
+	l := h + k
+	m := i ^ l
+	o := j + m
+	p := k ^ o
+	q := l + p
+	x[n & 3] = (q ^ time_ms()) & 1023
+	r := wide(x, n + 1)
+	return (a ^ b ^ c ^ d ^ e ^ f ^ g ^ h ^ i ^ j ^ k ^ l ^ m ^ o ^ p ^ q ^ r) & 1023
+}
+
+// On Linux the clock is code of the kernel, on macOS of the system, and there the stack mostly ends: at the first
+// instruction of a function, after it has made room for itself, or deeper. A longer environment moves the stack by 16 bytes.
 test "a stack overflow in the clock names the calls too" {
-	e := stderr_of("clock", 2)?
-	good := starts_with(e, "trap: stack overflow in t")
-	if !good { println(e[..min(len(e), 600)]) }
-	assert good && contains(e, "\n  at ticking (tests/errors.lych:")
+	for i in 0..96 {
+		what := ["clock", "wide"][i & 1]
+		r := run([exe_path(), what], RunOptions{env: {"LYCHEE_TRACE": "1", "PLACE": repeat("x", i / 2 * 16 + 1)}})?
+		e := r.err
+		from := ["ticking", "wide"][i & 1]
+		good := r.code == 2 && (starts_with(e, "trap: stack overflow in time_ms") || starts_with(e, "trap: stack overflow in ${from}")) && contains(e, "\n  at ${from} (tests/errors.lych:")
+		if !good { println(i, e[..min(len(e), 600)]) }
+		assert good
+	}
 }
