@@ -2,7 +2,7 @@
 
 Each release on GitHub takes its notes from the section of its version here. Before tagging `vX.Y.Z`, rename "Unreleased" to `X.Y.Z` and set the same version in `VERSION`.
 
-## Unreleased
+## 0.49.0
 
 New:
 
@@ -19,6 +19,7 @@ New:
 
 Changed:
 
+- On Linux `lychee test` ends with code 137 when the program under test was killed; it was 1.
 - A built program whose `main` ends with an error prints only the error. The line below it that says where stands under `lychee run`, `test` and `dev`, or with `LYCHEE_TRACE=1`.
 - A mistake in the syntax no longer hides the other errors, and more messages carry the exact repair.
 - `lychee edit` refuses a step that leaves its definition open.
