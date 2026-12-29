@@ -59,7 +59,7 @@ def main():
         assert c.tool("summary", module="std/nothing")[1]
         s, bad = c.tool("summary", names="sort_by, len")
         assert not bad and "fn sort_by[T, K]" in s and "fn len(" in s and "// " in s and "fn sort(" not in s, s
-        assert c.tool("summary", names="nothing_like_it")[1] and c.tool("summary", module="std/time", names="Date")[0].count("fn ") == 0
+        assert c.tool("summary", names="qqxzq")[1] and c.tool("summary", module="std/time", names="Date")[0].count("fn ") == 0
 
         hello = 'fn main() {\n\tprintln("olá", args(), read_line() or "end")\n}\n'
         assert c.tool("check", source=hello) == ("ok", False)
