@@ -135,7 +135,7 @@ One line per file, from the first comment of each. [ARCHITECTURE.md](ARCHITECTUR
 | chip_sim/sleep | 160 | Sleep on both simulated chips: the clock that goes on, deep sleep with what wakes from it, light sleep |
 | chip_sim/xtensa | 490 | A simulator of the ESP32-S3 for tests without a board: one processor (the instructions of xtensa_decode.lych), its memories, and the devices of riscv.lych |
 | chip_sim/xtensa_decode | 320 | Decodes instructions of Xtensa LX7, for the simulator |
-| chip_stack_tests | 90 | How much stack the heap of a chip asks for before it changes anything (std/os_chip_heap.lych) was measured, and a change of the compiler can make its ... |
+| chip_stack_tests | 100 | How much stack the heap of a chip asks for before it changes anything (std/os_chip_heap.lych) was measured, and a change of the compiler can make its ... |
 | chip_threads_tests | 500 | Threads on the two processors of the simulated ESP32-S3 (std/os_chip_threads.lych, compiler/xtensa/threads.lych) |
 | commands/android | 170 | `build --target android`: the page of a program as an app for a phone, signed with the key of its maker |
 | commands/ask | 80 | The commands `summary`, `context` and `edit`: what a change needs to know, and the change, by name |
@@ -196,7 +196,7 @@ One line per file, from the first comment of each. [ARCHITECTURE.md](ARCHITECTUR
 | interp/check | 290 | Part of interp: the allocator of the checking mode, and how a program that it caught ends |
 | interp/code | 290 | Part of interp: the optimized form of a function as words that are quick to run |
 | interp/files | 460 | Part of interp: the system that a program sees when it does not meet the real one: that of the playground, and of LYCHEE_INTERP=1 |
-| interp/host | 420 | Part of interp: system calls of the checking mode, which on Linux go to the real system, so that programs with files, sockets and other programs can be ... |
+| interp/host | 430 | Part of interp: system calls of the checking mode, which on Linux go to the real system, so that programs with files, sockets and other programs can be ... |
 | interp/interp | 230 | Runs a program without machine code, by interpreting its optimized form |
 | interp/repeat | 410 | Part of interp: runs a program again from its recording (tape) |
 | interp/run | 450 | Part of interp: runs the instructions of the current thread |
@@ -326,7 +326,7 @@ One line per file, from the first comment of each. [ARCHITECTURE.md](ARCHITECTUR
 | proved_tests | 110 | The comparisons of loops that a compiler knows from its own build (compiler/proved): what a name depends on, and that a name is found when it is there and ... |
 | replay_tests | 290 | Tests of `run --record` and `replay`: programs that are recorded in machine code and repeated by the interpreter, questions about them, and damaged recordings |
 | review_tests | 170 | Tests of `lychee review`: what it says of a change in a small repository, and what it does not run |
-| riscv/alloc | 240 | Machine registers of RISC-V for the values of a function, by linear scan as in back/regalloc.lych |
+| riscv/alloc | 270 | Machine registers of RISC-V for the values of a function, by linear scan as in back/regalloc.lych |
 | riscv/arith | 490 | Arithmetic and comparisons of 64-bit values with RISC-V instructions of 32 bits |
 | riscv/depth | 80 | The most stack that a program can take, along its calls |
 | riscv/elf | 70 | The ELF file of a chip image, for debuggers, disassemblers and tools that write flash memory |
@@ -343,7 +343,7 @@ One line per file, from the first comment of each. [ARCHITECTURE.md](ARCHITECTUR
 | server/doc | 170 | `doc`: public names with the comments above them, as text: of a file, a package or a module, or of single functions of the library, wherever they are |
 | server/json | 60 | Reading and building the JSON messages of `mcp` and `lsp` |
 | server/lsp | 400 | The language server: `lychee lsp` speaks the Language Server Protocol 3.17 on standard input and output |
-| server/lsp_check | 320 | Part of lsp: one check of a document with everything it imports, and the tables that the queries read |
+| server/lsp_check | 330 | Part of lsp: one check of a document with everything it imports, and the tables that the queries read |
 | server/lsp_complete | 500 | Part of lsp: what can be written at a cursor: completion, and the help on the call around it |
 | server/lsp_names | 490 | Part of lsp: what the name at a place of the source refers to, from the notes of the checker and, where it left none, from the tokens around the name |
 | server/lsp_refs | 170 | Part of lsp: where a symbol is defined and every place it is written, for "go to definition", "find references" and "rename" |
@@ -579,9 +579,9 @@ One line per file, from the first comment of each. [ARCHITECTURE.md](ARCHITECTUR
 | os_linux_profile | 70 | Operating system layer for Linux: the clock of `lychee profile` where the counters of the kernel are forbidden, and its file (std/profile.lych) |
 | os_linux_record | 490 | Operating system layer for Linux: what a program built with --record adds to itself |
 | os_linux_record_calls | 260 | Part of os_linux_record: which system calls of a recorded program are written down, and how, and its environment |
-| os_linux_run | 580 | Operating system layer for Linux: running other programs |
+| os_linux_run | 600 | Operating system layer for Linux: running other programs |
 | os_macos | 340 | Operating system layer for macOS on Apple silicon: what differs from Linux |
-| os_macos_calls | 360 | Part of std/os_macos.lych: the system calls that std/os_linux*.lych make, by their numbers there, as functions of libSystem |
+| os_macos_calls | 380 | Part of std/os_macos.lych: the system calls that std/os_linux*.lych make, by their numbers there, as functions of libSystem |
 | os_macos_lib | 110 | Libraries made of Lychee, for macOS: threads of the host, faults, the environment |
 | os_macos_net | 300 | Part of std/os_macos.lych: sockets, names of hosts, and waiting for many descriptors with kqueue |
 | os_macos_proc | 540 | Part of std/os_macos.lych: other programs, and what the system knows about them |
