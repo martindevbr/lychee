@@ -110,7 +110,8 @@ fn __sys_59(path, args, vars, d, e, f int) int {
 	if __mac_entry(__c_getpid()) == 0 { __mac_limit(0) }
 	if __mac_kept != 1 { return __mac_result(__c_execve(path, args, vars)) }
 	keeper := __c_getppid()
-	mark := "LYCHEE_KEEPERS=${env("LYCHEE_KEEPERS") or ":"}${__mac_mark(keeper, __stat_number(__proc_stat(str(keeper)), 19))}"
+	// Not env: in a program with limits that looks into a list, and the heap which had it is given back by now.
+	mark := "LYCHEE_KEEPERS=${__os_env("LYCHEE_KEEPERS") or ":"}${__mac_mark(keeper, __stat_number(__proc_stat(str(keeper)), 19))}"
 	all := [__buf(__addr(mark))]
 	p := vars
 	while __ld(p) != 0 {
