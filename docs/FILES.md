@@ -28,7 +28,7 @@ One line per file, from the first comment of each. [ARCHITECTURE.md](ARCHITECTUR
 | arm64/crypto | 440 | ARM64 machine code for std/crypto and std/hash with the instructions for AES, for products of polynomials and for SHA-256 |
 | arm64/emit | 350 | The state of the ARM64 emitter of a function, and where its values are: registers, stack slots, memory |
 | arm64/func | 310 | An ARM64 function as a whole: its frame, the code out of line, calls |
-| arm64/inst | 470 | Instructions of the intermediate form as ARM64 instructions |
+| arm64/inst | 490 | Instructions of the intermediate form as ARM64 instructions |
 | arm64/lib | 180 | The ways into a library made of Lychee (`lychee build --lib`) on ARM64, as compiler/x64/lib.lych has them |
 | arm64/macho | 420 | Writes a macOS executable or library for ARM64 (Mach-O) directly, without a linker, and signs it |
 | arm64/numbers | 320 | ARM64 machine code for the long numbers of std/crypto: products and sums modulo a prime or an RSA modulus |
@@ -158,6 +158,7 @@ One line per file, from the first comment of each. [ARCHITECTURE.md](ARCHITECTUR
 | commands/profile | 100 | `lychee profile`: builds a program, runs it and says in which lines its time goes, or with --memory which lines make its objects |
 | commands/profile_perf | 200 | The counters of the Linux kernel for `lychee profile`: samples of a program from outside of it |
 | commands/profile_read | 490 | The samples of `lychee profile` (std/profile.lych says how they are written), and the report: the lines of the program's own files that cost most, with all ... |
+| commands/profile_wasm | 200 | `lychee profile --target wasm`: the program runs in node, whose own profiler takes the samples |
 | commands/reach | 180 | Which tests reach a changed function, by the names in the sources: for `lychee review` and `lychee test --changed` |
 | commands/record | 140 | `--record` of run, test and build: a program that writes down all that comes from outside (std/os_linux_record.lych). replay.lych repeats it |
 | commands/replay | 560 | `lychee replay`: runs a program again from its recording (interp/repeat.lych), and answers questions about that run |
@@ -208,6 +209,7 @@ One line per file, from the first comment of each. [ARCHITECTURE.md](ARCHITECTUR
 | interp/tape | 260 | Part of interp: reads a recording, which std/os_linux_record.lych has written. docs/RECORDING.md describes the file |
 | interp_tests | 180 | Tests of the interpreter written in Lychee: whole programs, by their exit code, and the map of the checking mode |
 | ir/ir | 410 | The intermediate form between the typed tree and machine code |
+| ir/single | 40 | Floats of 32 bits, worked out with ints: what IU_F2S and IU_S2F do, for the interpreter and the proofs |
 | ir/vectors | 280 | Programs for vectors: their operations, and which register each value gets. opt/vec.lych makes them, x64/vec.lych writes them out |
 | ir_tests | 530 | Tests of the back end written in Lychee, from the lowering to the executable files |
 | layers_tests | 50 | Tests that the packages of the compiler are layers: each uses only those before it in the list. lychee test compiler/layers_tests.lych The language allows ... |
@@ -231,7 +233,7 @@ One line per file, from the first comment of each. [ARCHITECTURE.md](ARCHITECTUR
 | load/target | 390 | What the compiler knows about each system it builds for, besides the code generator itself. docs/BACKEND.md, "Adding a target", says what a new one must supply |
 | lookup_tests | 60 | `lychee doc` with all that a task needs: what it finds for names, modules and plain words, and how long it is |
 | lower/borrow | 450 | Which references need no count of their own |
-| lower/call | 440 | Lowers calls and intrinsics |
+| lower/call | 450 | Lowers calls and intrinsics |
 | lower/cycles | 570 | Which types of a program can form cycles of references, so that only these pay for finding them |
 | lower/defer | 220 | `defer` and `errdefer`: what runs when a block is left |
 | lower/emit | 310 | Writes blocks and instructions, and the reference counting of values |
@@ -243,7 +245,7 @@ One line per file, from the first comment of each. [ARCHITECTURE.md](ARCHITECTUR
 | lower/lower | 220 | Typed tree to intermediate form |
 | lower/missing | 90 | What a program reaches that its target does not have: threads, files, a network |
 | lower/onto | 500 | `out += x` for texts: the longer text goes into the memory of the old one when nobody else holds that |
-| lower/state | 360 | What the lowering works on: constants, the state of a function, static objects |
+| lower/state | 370 | What the lowering works on: constants, the state of a function, static objects |
 | lower/stmt | 520 | Lowers statements |
 | lower/systems | 270 | Code for another system |
 | lower/table | 80 | What every generator and the interpreter put into a program besides its code: the table of its types, and the header of an object that is never freed |
@@ -317,7 +319,7 @@ One line per file, from the first comment of each. [ARCHITECTURE.md](ARCHITECTUR
 | proof/facts | 250 | What is known about the registers of a function before a loop, read from its instructions: where each one is written, which blocks every way to the loop ... |
 | proof/form | 220 | What a comparison is about as plain bytes: a function before and after a pass, and its loops |
 | proof/inputs | 600 | Made-up registers and memory for a loop, as they could be when the program comes to it (proof.lych) |
-| proof/machine | 380 | A small machine that runs the blocks of a loop in the intermediate form, on made-up registers and memory |
+| proof/machine | 390 | A small machine that runs the blocks of a loop in the intermediate form, on made-up registers and memory |
 | proof/numbers | 300 | The numbers of made-up inputs (inputs.lych): ints and floats near what matters, lists and their elements |
 | proof/proof | 290 | Whether a loop and what a pass made of it do the same: both run on a small machine with made-up inputs |
 | proof/smaller | 190 | A loop over a block of 4,096 elements is run with a smaller block: the numbers of both forms that are large become smaller ones in the same way |
@@ -338,11 +340,11 @@ One line per file, from the first comment of each. [ARCHITECTURE.md](ARCHITECTUR
 | riscv/flow | 220 | Which values of a RISC-V function are needed later, and what can go away because of it |
 | riscv/lir | 200 | Instructions of RISC-V (RV32IM) before registers are chosen: a flat list per function, on values of 32 bits |
 | riscv/range | 230 | Which values fit in 32 bits: ranges of every register, through the whole program, for chips of 32 bits |
-| riscv/riscv | 480 | RISC-V (RV32IMC) for chips without an operating system: from the lowered program to the image for the flash memory |
+| riscv/riscv | 490 | RISC-V (RV32IMC) for chips without an operating system: from the lowered program to the image for the flash memory |
 | riscv/select | 490 | From the optimized form to RISC-V instructions on halves of 32 bits: operands, control flow, memory and calls |
 | riscv/stubs | 420 | Machine code for a RISC-V chip that is not a function of the program: start, exceptions, and the primitives of std/os_chip*.lych |
 | riscv/trace | 60 | The table for stack traces on a chip, which std/os_chip_trap.lych reads and describes |
-| rv_tests | 490 | Tests of the RISC-V back end for chips, and of its simulator |
+| rv_tests | 500 | Tests of the RISC-V back end for chips, and of its simulator |
 | server/doc | 190 | `doc`: public names with the comments above them, as text: of a file, a package or a module, or of single functions of the library, wherever they are |
 | server/json | 60 | Reading and building the JSON messages of `mcp` and `lsp` |
 | server/lookup | 450 | `doc` for all that a task needs in one call: names, modules and plain words such as "child process" |
@@ -385,14 +387,14 @@ One line per file, from the first comment of each. [ARCHITECTURE.md](ARCHITECTUR
 | tree/tast_walk | 200 | Walks over the typed tree |
 | wasm/cfg | 340 | The shape of a function's blocks as WebAssembly wants it: from a graph with jumps to nested blocks and loops |
 | wasm/code | 210 | What the generator of WebAssembly knows about the module: shapes of functions, numbers as bytes, static data |
-| wasm/emit | 420 | Pushes values in WebAssembly: operands, memory operands, conditions and instructions without effects |
+| wasm/emit | 440 | Pushes values in WebAssembly: operands, memory operands, conditions and instructions without effects |
 | wasm/func | 390 | One function in WebAssembly: its blocks as nested code, its locals, and the values that need none |
 | wasm/inst | 350 | Instructions with effects in WebAssembly: checked arithmetic, traps, reference counts, calls, stores |
 | wasm/keeps | 130 | Calls that let go of what they were given, in a page |
 | wasm/loops | 170 | Loops of functions that run once, as functions of their own |
 | wasm/texts | 80 | The texts of a page: they come without what every text object has in memory, which __wasm_texts of std/os_wasm.lych adds before the program starts |
 | wasm/waits | 220 | Functions that can wait, for WebAssembly programs with threads: code to leave them in the middle and to come back |
-| wasm/wasm | 580 | WebAssembly: from the optimized form (ir/ir.lych) to a module, encoded here byte by byte |
+| wasm/wasm | 590 | WebAssembly: from the optimized form (ir/ir.lych) to a module, encoded here byte by byte |
 | wasm_tests | 420 | Tests of the WebAssembly back end |
 | x64/arith | 420 | Machine code of arithmetic: checked, integer, division, floats |
 | x64/asm | 340 | Encoding of x86-64 instructions, labels and jumps |
@@ -400,14 +402,14 @@ One line per file, from the first comment of each. [ARCHITECTURE.md](ARCHITECTUR
 | x64/clib | 320 | Calls of C functions through a piece of code of their own, which turns the convention of Lychee functions into that of the system; and the start of a ... |
 | x64/crypto_code | 1120 | Written by tools/gen_stubs.py; do not edit |
 | x64/func | 420 | A function as a whole: prologue, epilogue, early returns, the code out of line, calls |
-| x64/inst | 390 | Instructions of the intermediate form to machine code |
+| x64/inst | 410 | Instructions of the intermediate form to machine code |
 | x64/lib | 120 | The ways into a library made of Lychee (`lychee build --lib`): from C and whatever speaks its language |
 | x64/operands | 380 | The state of the emitter of a function, and where its values are: registers, stack slots, memory |
 | x64/shrink | 140 | Jumps in their short form: the code of a function as it would be if it had been written with them from the start |
 | x64/vec | 440 | Programs for vectors (ir/vectors.lych) to machine code: with AVX2 four lanes at a time, and with SSE2, which every processor has, two |
 | x64/vec_bytes | 130 | Programs for vectors over bytes (opt/bytes.lych) to machine code: 32 lanes with AVX2, then 16 with SSE2 for what is left, or for all where the processor has ... |
 | x64/x64 | 320 | Intermediate form to x86-64 machine code, the same for Windows and Linux |
-| xt_tests | 470 | Tests of the Xtensa back end for the ESP32-S3, and of its simulator |
+| xt_tests | 490 | Tests of the Xtensa back end for the ESP32-S3, and of its simulator |
 | xtensa/emit | 530 | Machine code of one Xtensa function: frame, moves around calls, constants, and jumps of the right size |
 | xtensa/enc | 290 | Encodes instructions of Xtensa LX7, the processor of the ESP32-S3: 3 bytes, or 2 where a short form exists |
 | xtensa/image | 40 | The file format that the boot code of the ESP32-S3 loads into RAM, from the serial port or from the start of the flash memory |
@@ -603,7 +605,7 @@ One line per file, from the first comment of each. [ARCHITECTURE.md](ARCHITECTUR
 | os_windows_proc | 380 | Operating system layer for Windows: programs that std/proc starts, watches and ends |
 | os_windows_profile | 150 | Operating system layer for Windows: the clock of `lychee profile` and its file (std/profile.lych) |
 | os_windows_run | 590 | Operating system layer for Windows: running other programs, and threads that only compute |
-| pack | 100 | Numbers as the bytes that a graphics card, a sound device or a file wants: 32-bit floats, 32-bit and 16-bit whole numbers |
+| pack | 140 | Numbers as the bytes that a graphics card, a sound device or a file wants: 32-bit floats, 32-bit and 16-bit whole numbers |
 | passkey | 200 | Part of std/oauth: passkeys (WebAuthn Level 2): signing in with the lock of a phone or computer |
 | passkey_read | 160 | Part of std/oauth: what an authenticator says: CBOR (RFC 8949), COSE keys (RFC 9053) and its data (WebAuthn 6.1) |
 | peer | 150 | Servers whose certificate a person has accepted, for an app with `app allow peers` (docs/ANDROID.md) |

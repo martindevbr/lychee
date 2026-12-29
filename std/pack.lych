@@ -100,10 +100,10 @@ fn pack_u16(out []byte, at int, xs []int, from, to int) {
 // ---- one number ----
 
 // Number i of a list of 32-bit floats: bytes 4 * i to 4 * i + 3.
-fn f32_at(b []byte, i int) float { return __s2f(__at4(b, i)) }
+fn f32_at(b []byte, i int) float { return __pack_s2f(__at4(b, i)) }
 
 // Sets number i, rounded to the nearest 32-bit float.
-fn f32_set(b []byte, i int, x float) { __put4(b, i, __f2s(x)) }
+fn f32_set(b []byte, i int, x float) { __put4(b, i, __pack_f2s(x)) }
 
 // Number i of a list of 32-bit whole numbers with a sign.
 fn i32_at(b []byte, i int) int { return __at4(b, i) }
@@ -126,9 +126,9 @@ fn __put4(b []byte, i, v int) {
 	for k in 0..4 { b[4 * i + k] = byte((v >> (8 * k)) & 255) }
 }
 
-fn __f2s(x float) int { return __c_single_bits(__float_bits(x)) }
+fn __pack_f2s(x float) int { return __c_single_bits(__float_bits(x)) }
 
-fn __s2f(v int) float { return __as_float(__c_wide_bits(v)) }
+fn __pack_s2f(v int) float { return __as_float(__c_wide_bits(v)) }
 
 fn __pack_large(v int) { __trap("pack: ${v} does not fit in 32 bits with a sign", "std/pack") }
 
