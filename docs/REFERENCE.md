@@ -1694,7 +1694,8 @@ profile of log.lych: ran 0.23 s, of the processor 0.22 s in the program and 0.00
 - `--for 10` stops a program that does not end by itself, such as a server, after ten seconds. Ctrl+C does the same.
 - Only the time of the processor counts, in all threads: a program that waits for the network or the disk shows in the first line, where "ran" is much more than the rest. The lines are those of the optimized program, so a line may get a part of its neighbour's time.
 - On Linux the counters of the kernel take the samples, and nothing is added to the program. Where the system forbids them (`kernel.perf_event_paranoid` above 2, most containers) a timer inside the program does it, some 250 times a second; with `LYCHEE_PERF=0` too. On Windows a thread inside the program does it, without the rights of an administrator. The report says which one it was. The counters start anew in each thread, so threads that end within a millisecond are not in their samples; the timer sees them.
-- It works for programs on Windows and on Linux with x86-64, each on its own system. Programs that yours starts are left out, unless they are the same file.
+- `--target wasm` runs the program in node and takes the samples of node's own profiler. These name functions and not lines, so the report is one of functions: what each took itself, what it took with those it calls, and what the library did for it. A small function counts in those that call it. `--memory` and `--for` are not for it.
+- It works for programs on Windows, on Linux with x86-64 and on macOS, each on its own system, and for WebAssembly on all of them. Programs that yours starts are left out, unless they are the same file.
 
 Errors come one per line as `file:line:col CODE message | fix: what to change`. Apply the fix text and run again.
 

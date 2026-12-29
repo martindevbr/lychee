@@ -49,7 +49,7 @@ The message does not show the key or the index: put `eprintln(names, prices)` be
 
 ## Speed
 
-- `lychee profile main.lych args` names the lines that take the time, `--memory` those that make objects, `--for 10` stops a server after 10 s (Windows, Linux x86-64). There is no release mode: `run` and `build` make the same code.
+- `lychee profile main.lych args` names the lines that take the time, `--memory` those that make objects, `--for 10` stops a server after 10 s (Windows, macOS, Linux x86-64); `--target wasm` names the functions. There is no release mode: `run` and `build` make the same code.
 - Text built with `s += part` in a loop is copied each time: `b := make([]byte, 0)`, `push(b, part)`, `str(b)`; or `join(parts, "")`.
 - `s[i] == 'a'` is free, `s[i..i + 1] == "a"` makes a text.
 - `remove(xs, 0)` moves the whole list: std/deque for a queue, std/heap for priorities.

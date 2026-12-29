@@ -42,8 +42,9 @@ fn profile(o Args) int {
 		error(e)
 		return 1
 	}
+	if o.wasm && !o.android { return profile_wasm(o, opt) }
 	if o.wasm || o.chip || (o.arm && !o.mac) || o.mac != load.on_mac() || o.linux != (os_name() != "windows") {
-		error("lychee profile runs programs for Windows, for Linux on x86-64 and for macOS, each on its own system")
+		error("lychee profile runs programs for Windows, for Linux on x86-64 and for macOS, each on its own system, and with `--target wasm` in node")
 		return 1
 	}
 	path := o.rest[0]

@@ -218,7 +218,7 @@ fn _runtime(name str) str {
 	kinds := [
 		"freeing objects: __free __release __rawfree __dec __drop __empty __un",
 		"making objects: __new __alloc __mk __block __raw __chunk __clear __large __page __pages",
-		"making texts: __text __cat __str __itoa __ftoa __put __take",
+		"making texts: __text __cat __str __itoa __digits __ftoa __put __take",
 		"maps: __map __hash",
 		"growing lists: __grow __append __push __room",
 		"comparing: __eq __cmp __memeq __less",
@@ -238,8 +238,8 @@ fn _runtime(name str) str {
 	return "the runtime (${split(name[2..], "[")[0]})"
 }
 
-fn _name(g native.Gen, func int) str {
-	name := g.p.cx.names[func]
+fn profile_name(p back.Prog, func int) str {
+	name := p.cx.names[func]
 	shown := back.shown(name)
 	if shown == "" { return _runtime(name) }
 	// Without the number of its file, which two functions of one name have, and without types.
@@ -247,29 +247,29 @@ fn _name(g native.Gen, func int) str {
 }
 
 // Whether a call stands in a function of the program's own files.
-fn _written(g native.Gen, c _Call) bool {
-	return c.line > 0 && !g.p.cx.prog.trusted[c.file] && back.shown(g.p.cx.names[c.func]) != ""
+fn _written(p back.Prog, c _Call) bool {
+	return c.line > 0 && !p.cx.prog.trusted[c.file] && back.shown(p.cx.names[c.func]) != ""
 }
 
-fn _file_name(g native.Gen, file int) str {
-	return replace(g.p.cx.prog.files[file], "\\", "/")
+fn _file_name(p back.Prog, file int) str {
+	return replace(p.cx.prog.files[file], "\\", "/")
 }
 
 // The same as the report shows it: without the directory of the program, which stands on top.
-fn _short(g native.Gen, file int) str {
-	name := _file_name(g, file)
-	dir := replace(paths.dir(name_of_main(g)), "\\", "/")
+fn profile_file(p back.Prog, file int) str {
+	name := _file_name(p, file)
+	dir := replace(paths.dir(name_of_main(p)), "\\", "/")
 	if dir != "" && starts_with(name, "${dir}/") { return name[len(dir) + 1..] }
 	return name
 }
 
-fn name_of_main(g native.Gen) str {
-	i := g.p.cx.index["main"] or 0
-	return _file_name(g, g.p.cx.prog.funcs[i].file)
+fn name_of_main(p back.Prog) str {
+	i := p.cx.index["main"] or 0
+	return _file_name(p, p.cx.prog.funcs[i].file)
 }
 
 // The largest of a map, at most n.
-fn _largest(m map[str]int, n int) []_Sum {
+fn profile_largest(m map[str]int, n int) []_Sum {
 	out := []
 	for k, v in m { append(out, _Sum{name: k, weight: v}) }
 	sort(out, (a, b) => a.weight > b.weight || (a.weight == b.weight && a.name < b.name))
@@ -278,7 +278,7 @@ fn _largest(m map[str]int, n int) []_Sum {
 
 // ---- the report ----
 
-fn _percent(part, all int) str {
+fn profile_percent(part, all int) str {
 	tenths := (part * 1000 + all / 2) / max(all, 1)
 	return "${tenths / 10}.${tenths % 10}%"
 }
@@ -287,7 +287,7 @@ fn _column(s str, width int) str {
 	return repeat(" ", max(width - len(s), 0)) + s
 }
 
-fn _seconds(us int) str {
+fn profile_seconds(us int) str {
 	ms := (us + 500) / 1000
 	return "${ms / 1000}.${ms % 1000 / 100}${ms % 100 / 10} s"
 }
@@ -315,7 +315,7 @@ fn _way(g native.Gen, calls []_Call, from int) str {
 	last := ""
 	for c in calls[from..] {
 		if g.p.cx.prog.trusted[c.file] || c.line == 0 { continue }
-		s := "${_name(g, c.func)} ${_short(g, c.file)}:${c.line}"
+		s := "${profile_name(g.p, c.func)} ${profile_file(g.p, c.file)}:${c.line}"
 		if s == last { continue }
 		last = s
 		if len(out) == 3 {
@@ -332,8 +332,8 @@ fn _parts(g native.Gen, calls []_Call, w int, parts map[str]_Part) {
 	seen := make(map[str]bool)
 	below := ""
 	for d in calls {
-		if !_written(g, d) { continue }
-		name := "${_name(g, d.func)}  ${_short(g, d.file)}"
+		if !_written(g.p, d) { continue }
+		name := "${profile_name(g.p, d.func)}  ${profile_file(g.p, d.file)}"
 		if !has(parts, name) { parts[name] = _Part{name: name, calls: {}} }
 		p := parts[name]
 		if below == "" { p.own += w }
@@ -350,7 +350,7 @@ fn _parts(g native.Gen, calls []_Call, w int, parts map[str]_Part) {
 fn _main_parts(parts map[str]_Part) []_Part {
 	out := []
 	for name, p in parts {
-		next := _largest(p.calls, 2)
+		next := profile_largest(p.calls, 2)
 		passes := false
 		for c in next {
 			if c.name != "" && c.weight * 100 >= p.weight * 95 { passes = true }
@@ -366,7 +366,7 @@ fn _main_parts(parts map[str]_Part) []_Part {
 fn _apart(g native.Gen, calls []_Call) str {
 	name := "the system"
 	for i, c in calls {
-		if i == 0 || back.shown(g.p.cx.names[c.func]) != "" { name = _name(g, c.func) }
+		if i == 0 || back.shown(g.p.cx.names[c.func]) != "" { name = profile_name(g.p, c.func) }
 	}
 	return name
 }
@@ -407,7 +407,7 @@ fn profile_report(r Report, g native.Gen, b []byte) str {
 		calls := _calls(g, stack)
 		w := weights[i]
 		own := 0
-		while own < len(calls) && !_written(g, calls[own]) { own += 1 }
+		while own < len(calls) && !_written(g.p, calls[own]) { own += 1 }
 		if own == len(calls) {
 			_add(apart, _apart(g, calls), w)
 			continue
@@ -418,7 +418,7 @@ fn profile_report(r Report, g native.Gen, b []byte) str {
 		spot := spots[key]
 		spot.weight += w
 		what := "itself"
-		if own > 0 { what = _name(g, calls[own - 1].func) } else if stack[0] < 0 { what = "the system" }
+		if own > 0 { what = profile_name(g.p, calls[own - 1].func) } else if stack[0] < 0 { what = "the system" }
 		_add(spot.doing, what, w)
 		_add(spot.from, _way(g, calls, own + 1), w)
 		_parts(g, calls[own..], w, parts)
@@ -430,11 +430,11 @@ fn _text_of(r Report, g native.Gen, samples, total int, apart map[str]int, spots
 	out := []
 	append(out, "")
 	if r.memory {
-		append(out, "profile of ${name_of_main(g)}: about ${total} objects made, by ${samples} samples")
+		append(out, "profile of ${name_of_main(g.p)}: about ${total} objects made, by ${samples} samples")
 	} else {
 		note := r.note
 		if note != "" { note = " ${note}" }
-		append(out, "profile of ${name_of_main(g)}: ran ${_seconds(r.took * 1000)}, of the processor ${_seconds(r.user)} in the program and ${_seconds(r.system)} in the system")
+		append(out, "profile of ${name_of_main(g.p)}: ran ${profile_seconds(r.took * 1000)}, of the processor ${profile_seconds(r.user)} in the program and ${profile_seconds(r.system)} in the system")
 		append(out, "${samples} samples${note}")
 	}
 	if samples == 0 {
@@ -452,23 +452,23 @@ fn _text_of(r Report, g native.Gen, samples, total int, apart map[str]int, spots
 	files := {}
 	for i, s in rows {
 		if i == 8 || (i > 0 && s.weight * 300 < total) || (i > 4 && s.weight * 100 < total) { break }
-		name := _file_name(g, s.call.file)
-		append(out, "${_column(_percent(s.weight, total), 7)}  ${_short(g, s.call.file)}:${s.call.line} in ${_name(g, s.call.func)}:  ${_source(files, name, s.call.line)}")
-		doing := _largest(s.doing, 4)
-		if len(doing) > 1 || doing[0].name != "itself" { append(out, "         ${join(map(doing, d => "${d.name} ${_percent(d.weight, total)}"), ", ")}") }
-		way := _largest(s.from, 1)[0]
+		name := _file_name(g.p, s.call.file)
+		append(out, "${_column(profile_percent(s.weight, total), 7)}  ${profile_file(g.p, s.call.file)}:${s.call.line} in ${profile_name(g.p, s.call.func)}:  ${_source(files, name, s.call.line)}")
+		doing := profile_largest(s.doing, 4)
+		if len(doing) > 1 || doing[0].name != "itself" { append(out, "         ${join(map(doing, d => "${d.name} ${profile_percent(d.weight, total)}"), ", ")}") }
+		way := profile_largest(s.from, 1)[0]
 		if way.name != "" {
 			more := ""
-			if len(s.from) > 1 { more = " (${_percent(way.weight, s.weight)} of its calls, ${len(s.from)} ways in all)" }
+			if len(s.from) > 1 { more = " (${profile_percent(way.weight, s.weight)} of its calls, ${len(s.from)} ways in all)" }
 			append(out, "         from ${way.name}${more}")
 		}
 	}
-	names := _largest(apart, len(apart))
+	names := profile_largest(apart, len(apart))
 	rest := 0
 	for a in names { rest += a.weight }
 	if rest * 100 >= total {
-		append(out, "${_column(_percent(rest, total), 7)}  outside of the program's own functions: what the library does by itself, starting and ending")
-		append(out, "         ${join(map(names[..min(4, len(names))], a => "${a.name} ${_percent(a.weight, total)}"), ", ")}")
+		append(out, "${_column(profile_percent(rest, total), 7)}  outside of the program's own functions: what the library does by itself, starting and ending")
+		append(out, "         ${join(map(names[..min(4, len(names))], a => "${a.name} ${profile_percent(a.weight, total)}"), ", ")}")
 	}
 	append(out, "")
 	append(out, "${_column(unit, 7)}  ${_column("own", 7)}  function, with all that it calls, and without other functions of the program")
@@ -480,7 +480,7 @@ fn _text_of(r Report, g native.Gen, samples, total int, apart map[str]int, spots
 	for p in rich[..min(5, len(rich))] { append(shown, p) }
 	for i, p in shown {
 		if i > 0 && p.weight * 100 < total { continue }
-		append(out, "${_column(_percent(p.weight, total), 7)}  ${_column(_percent(p.own, total), 7)}  ${p.name}")
+		append(out, "${_column(profile_percent(p.weight, total), 7)}  ${_column(profile_percent(p.own, total), 7)}  ${p.name}")
 	}
 	return "${join(out, "\n")}\n"
 }

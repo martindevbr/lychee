@@ -1,0 +1,204 @@
+// `lychee profile --target wasm`: the program runs in node, whose own profiler takes the samples. They name the
+// functions of the module and not its lines, so the report is one of functions.
+
+import "std/fs"
+import "std/json"
+import "std/proc"
+import "../back"
+import "../load"
+import "../paths"
+
+// A function in one of the ways that lead to it.
+struct _Node {
+	id int
+	up int
+	// its number in the program, -1 for JavaScript and -2 for what is above all functions
+	func int
+	hits int
+}
+
+struct _Share {
+	name str
+	weight int
+	own int
+	// what the library and the host did for it
+	doing map[str]int
+}
+
+fn _int(j Json, key str) int {
+	if x := json_get(j, key) {
+		match x {
+			JNum(n) { return int(n) }
+			else { }
+		}
+	}
+	return 0
+}
+
+fn _str(j Json, key str) str {
+	if x := json_get(j, key) {
+		match x {
+			JStr(s) { return s }
+			else { }
+		}
+	}
+	return ""
+}
+
+fn _items(j Json, key str) []Json {
+	if x := json_get(j, key) {
+		match x {
+			JList(xs) { return xs }
+			else { }
+		}
+	}
+	return []
+}
+
+// The functions of one file of node, each after the one that called it.
+fn _nodes(p back.Prog, text str) ![]_Node {
+	doc := json_parse(text)?
+	out := []
+	at := {}
+	ups := {}
+	for n in _items(doc, "nodes") {
+		frame := json_get(n, "callFrame") or JNull
+		name := _str(frame, "functionName")
+		func := -1
+		if starts_with(_str(frame, "url"), "wasm:") { func = p.cx.index[name] or -1 } else if starts_with(name, "(") { func = -2 }
+		hits := _int(n, "hitCount")
+		// It waited then.
+		if name == "(idle)" { hits = 0 }
+		id := _int(n, "id")
+		at[id] = len(out)
+		append(out, _Node{id: id, up: -1, func: func, hits: hits})
+		for c in _items(n, "children") {
+			match c {
+				JNum(x) { ups[int(x)] = id }
+				else { }
+			}
+		}
+	}
+	for n in out {
+		if u := ups[n.id] { n.up = at[u] or -1 }
+	}
+	return out
+}
+
+fn _mine(p back.Prog, func int) bool {
+	return func >= 0 && !p.cx.prog.trusted[p.cx.prog.funcs[func].file] && back.shown(p.cx.names[func]) != ""
+}
+
+fn _title(p back.Prog, func int) str {
+	f := p.cx.prog.funcs[func]
+	return "${profile_name(p, func)}  ${profile_file(p, f.file)}:${f.pos >> 24}"
+}
+
+// Adds the samples of one file to the shares of the functions, and returns how many there were. Those outside of the
+// program's functions go to the share "".
+fn _shares(p back.Prog, nodes []_Node, shares map[str]_Share) int {
+	total := 0
+	for n in nodes {
+		if n.hits == 0 { continue }
+		total += n.hits
+		seen := []
+		doing := ""
+		k := n
+		while true {
+			if _mine(p, k.func) {
+				title := _title(p, k.func)
+				if !contains(seen, title) {
+					if !has(shares, title) { shares[title] = _Share{name: title, doing: {}} }
+					s := shares[title]
+					s.weight += n.hits
+					if len(seen) == 0 {
+						s.own += n.hits
+						if doing != "" { s.doing[doing] = (s.doing[doing] or 0) + n.hits }
+					}
+					append(seen, title)
+				}
+			} else if len(seen) == 0 && k.func >= 0 {
+				// The function that the program called says more than those inside it.
+				doing = profile_name(p, k.func)
+			} else if doing == "" && k.func == -1 { doing = "the host" }
+			if k.up < 0 { break }
+			k = nodes[k.up]
+		}
+		if len(seen) == 0 {
+			if !has(shares, "") { shares[""] = _Share{doing: {}} }
+			shares[""].weight += n.hits
+		}
+	}
+	return total
+}
+
+fn _report(p back.Prog, shares map[str]_Share, total, took int) str {
+	out := ["", "profile of ${name_of_main(p)} in WebAssembly: ran ${profile_seconds(took * 1000)}", "${total} samples, taken by node; small functions count in those that call them"]
+	rows := []
+	for name, s in shares {
+		if name != "" { append(rows, s) }
+	}
+	if len(rows) == 0 {
+		append(out, "nothing to show: the program was over at once, or waited all the time\n")
+		return join(out, "\n")
+	}
+	if total < 100 { append(out, "these are few: give the program more to do for numbers to rely on") }
+	append(out, "")
+	append(out, "    own  with what it calls  function, and what the library does for it")
+	sort(rows, (a, b) => a.own > b.own || (a.own == b.own && (a.weight > b.weight || (a.weight == b.weight && a.name < b.name))))
+	for i, s in rows {
+		if i == 12 || (i > 0 && s.own * 200 < total && s.weight * 20 < total) { break }
+		append(out, "${pad_left(profile_percent(s.own, total), 7)}  ${pad_left(profile_percent(s.weight, total), 18)}  ${s.name}")
+		doing := []
+		for d in profile_largest(s.doing, 4) {
+			if d.weight * 200 >= total { append(doing, "${d.name} ${profile_percent(d.weight, total)}") }
+		}
+		if len(doing) > 0 { append(out, "                             ${join(doing, ", ")}") }
+	}
+	if rest := shares[""] {
+		if rest.weight * 100 >= total { append(out, "${pad_left(profile_percent(rest.weight, total), 7)}  outside of the program's functions: node starts, compiles the module and collects garbage") }
+	}
+	return "${join(out, "\n")}\n"
+}
+
+fn profile_wasm(o Args, opt ProfileOptions) int {
+	if opt.memory || opt.limit > 0 {
+		error("--memory and --for are for programs of this system; `lychee profile --target wasm` takes the time of a program that ends by itself")
+		return 1
+	}
+	path := o.rest[0]
+	job := lyc_job(o, load.BUILD)
+	job.last = Held{}
+	job.lines = true
+	module := compile(path, job) or []
+	if len(module) == 0 { return 1 }
+	dir := make_temp_dir() catch e {
+		error(e)
+		return 1
+	}
+	code := 1
+	start := time_ms()
+	took := 0
+	write_wasm(module, "${dir}/program.wasm") catch e { error(e) }
+	line := ["node", "--stack-size=3900", "--cpu-prof", "--cpu-prof-dir=${dir}/samples", "${dir}/program.js"]
+	append(line, program_args(o.rest)...)
+	flush()
+	code = proc_run(line, RunOptions{}) catch e {
+		error("${e}; a WebAssembly program runs in node")
+		-1
+	}
+	took = time_ms() - start
+	if h := job.last {
+		p := h.made[0]
+		shares := {}
+		total := 0
+		// One file for each thread.
+		for name in (list_dir("${dir}/samples") or []) {
+			nodes := _nodes(p, read_file("${dir}/samples/${name}") or "") catch e { continue }
+			total += _shares(p, nodes, shares)
+		}
+		if code >= 0 { print_err(_report(p, shares, total, took)) }
+	}
+	delete_tree(dir) catch e { }
+	return code
+}

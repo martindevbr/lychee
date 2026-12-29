@@ -208,7 +208,9 @@ fn compile(path str, job LycJob) ?[]byte {
 		if job.mode & load.RECORD != 0 { rc_calls(cx, funcs) }
 		step(clock, "lower")
 		if job.mode & load.WASM != 0 {
-			module := lyc_module(cx, funcs)
+			p := wasm.prepare(cx, funcs)
+			if h := job.last { append(h.made, p) }
+			module := wasm.generate(p)
 			step(clock, "opt and emit")
 			report_time(clock)
 			return module

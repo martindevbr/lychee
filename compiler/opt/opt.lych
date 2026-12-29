@@ -21,6 +21,8 @@ struct Opts {
 	rc bool
 	// inlining of small functions
 	inline bool
+	// a function of the program with a loop stays a function of its own: a profile then names it
+	apart bool
 	// multiplication and division by constants
 	strength bool
 	// division by constants too; off for a target whose own compiler does it better
@@ -205,7 +207,7 @@ fn run_noted(funcs []?ir.Func, o Opts, copies Copies) {
 				spare -= added
 				if added > 0 { simplify(f, o) }
 			}
-			inlinable[i] = o.inline && !recursive && cost <= o.limit
+			inlinable[i] = o.inline && !recursive && cost <= o.limit && !(o.apart && !own && any(f.blocks, b => b.depth > 0))
 			quiet[i] = is_quiet(f)
 			// Shorter ones are copied into their callers anyway.
 			if o.inline && !recursive && !inlinable[i] { _object_bits(f, i, o.shapes, cost) }

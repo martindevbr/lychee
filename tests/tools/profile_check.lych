@@ -11,6 +11,7 @@
 //     threads   two threads that work and one that sleeps: it has no share
 //     short     many threads that live for a moment: a sample may come while one starts or ends
 //     brief     a program that ends soon, after a time that its argument decides
+//     wasm      known once more, in node, when there is one: by functions, since its samples have no lines
 //     objects   100000 objects at one line, 300000 at the other
 import "../../tools/kit.lych"
 import "checks.lych"
@@ -69,11 +70,27 @@ fn times(r Run) ! {
 	}
 }
 
+fn in_node(r Run) ! {
+	run_for(20, ["node", "--version"], RunOptions{}) catch e {
+		println("no node: WebAssembly is left out")
+		return
+	}
+	known := profile(r, "tests/tools/profiled/known.lych", ["--target", "wasm"], ["a", "b"])?
+	expect(r.c, "${r.what}: exit code ${known.code} and output ${known.out}", known.code == 0 && matches("^sum \\d+ 2$", known.out)?, known.err)
+	near(r, ": heavy", known, " *\\d+\\.\\d%  heavy  known\\.lych:1$", 73, 12)?
+	near(r, ": light", known, " *\\d+\\.\\d%  light  known\\.lych:9$", 24, 10)?
+	near(r, ": main", known, " *\\d+\\.\\d%  main  known\\.lych:21$", 0, 3)?
+	refused := profile(r, "tests/tools/profiled/known.lych", ["--target", "wasm", "--memory"], [])?
+	expect(r.c, "${r.what}: --memory is refused", refused.code == 1 && contains(refused.err, "--memory and --for"), refused.err)
+}
+
 fn main() ! {
 	c := Checks{}
 	r := Run{c: c, lychee: tested(first(args()))?, what: "time"}
 	times(r)?
 	if os_name() == "linux" { times(Run{c: c, lychee: r.lychee, what: "timer", env: {"LYCHEE_PERF": "0"}})? }
+	r.what = "wasm"
+	in_node(r)?
 	r.what = "objects"
 	objects := profile(r, "tests/tools/profiled/objects.lych", ["--memory"], [])?
 	ends(r, "", objects, 7, "300000\n")
