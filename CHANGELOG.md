@@ -2,6 +2,29 @@
 
 Each release on GitHub takes its notes from the section of its version here. Before tagging `vX.Y.Z`, rename "Unreleased" to `X.Y.Z` and set the same version in `VERSION`.
 
+## 0.50.0
+
+New:
+
+- A field of a struct may have a value of its own: `struct Look { rough float = 0.5 }`. A literal that leaves it out gets it, `json_decode` too, and an enum or a function in such a field need not be given any more. A value that would make itself again without end is an error.
+- `xs[a..b] = ys` puts the elements of a list in the place of as many others, with one copy of memory where they are numbers. The two may overlap in one list.
+- `clear(xs)` empties a list or a map and keeps its memory for what comes next.
+- `|= &= ^= <<= >>=` change bits in place.
+- `std/pack`: `f32_at`, `f32_set`, `i32_at` and `i32_set` read and write one 32-bit number of a `[]byte`: a list of them in half the memory of a `[]int` or `[]float`.
+- `lychee profile --target wasm` names the functions that take the time in a WebAssembly program, run by node.
+- `lychee doc` answers for several names, modules and plain words in one call.
+
+Faster:
+
+- `std/db`: queries without an index prepare their conditions once and test a row where it lies, and an order with a limit keeps only the best rows.
+- P-256 signatures take a quarter less time.
+- `http_get` of the same URL again needs a third fewer instructions.
+- `json_decode` into structs takes the short way for texts with spaces behind `,` and `:` too, and `std/web` does not open a session cookie again that it has just seen.
+
+Repaired:
+
+- An http server that is asked to end no longer loses a request that has already arrived, on Windows and Linux, and a client that begins one slowly after that holds it up for a second, not ten.
+
 ## 0.49.0
 
 New:
