@@ -12,14 +12,14 @@ csv_read db_again db_aside db_compact db_found db_holds db_log db_pages db_reque
 fourier_run fs fs_tree hash heap host http http_acme http_client http_conn http_gzip http_loop http_open http_pieces http_seats http_serve
 http_stream http_tls http_upload js json_text limits linalg linalg_deflate linalg_divide
 linalg_divide_svd linalg_eig linalg_eigen linalg_expm linalg_house linalg_loops
-linalg_qr linalg_schur linalg_solve linalg_svd linalg_waves log log_metrics net net_conn
+linalg_qr linalg_schur linalg_solve linalg_svd linalg_waves log log_metrics net net_conn net_served
 net_udp os_chip os_chip_c3 os_chip_heap os_chip_math os_chip_parallel os_chip_s3 os_chip_text
 os_chip_threads os_chip_trap os_lib os_linux os_linux_arm64 os_linux_clib os_linux_dirs os_linux_files os_linux_lib os_linux_net os_linux_proc os_linux_profile os_linux_record os_linux_record_calls
 os_linux_run os_macos os_macos_calls os_macos_lib os_macos_net os_macos_proc os_macos_profile os_wasm os_wasm_files os_wasm_threads os_windows os_windows_dirs os_windows_files
 os_windows_lib os_windows_net os_windows_proc os_windows_profile os_windows_run pack postgres postgres_pool prelude prelude_berths prelude_c prelude_channels prelude_copies
 prelude_cuts prelude_cycles prelude_cycles_groups prelude_cycles_objects prelude_cycles_search prelude_decimals prelude_find prelude_format prelude_handover
 prelude_heap prelude_keys prelude_large prelude_lists prelude_longer prelude_maps prelude_order prelude_parallel prelude_ranges prelude_show prelude_sort prelude_system prelude_text prelude_threads
-prelude_trace proc_open profile regex_quick serial_macos serial_windows sparse_solve stats_sums tls12 tls13 tls13_handshake tls13_records tls_client tls_linux tls_trust
+prelude_trace proc_open profile regex_quick serial_macos serial_windows sparse_solve stats_sums tls12 tls13 tls13_handshake tls13_records tls_client tls_own tls_trust
 tls_windows tls_windows_shared ui_heap ui_short ui_wires web_many wire wire_line wire_serve ws
 ws_held ws_receive ws_send zip_read zip_write"
 
@@ -70,6 +70,36 @@ test "raw memory stays in known files" {
 		if !contains(found, f) { println("std/${f}.lych does not use raw memory any more") }
 	}
 	assert found == known
+}
+
+// A number that std/ has as a constant.
+fn number(file, name str) !int {
+	for line in lines(read_file("std/${file}.lych")?) {
+		if starts_with(line, "const ${name} = ") { return parse_int(line[9 + len(name)..])? }
+	}
+	fail "std/${file}.lych has no ${name}"
+}
+
+// What all threads share has its words in the block of the process, in modules that know nothing of each other.
+test "no two modules have the same words of the process block" {
+	// Where they begin, and how many bytes they are.
+	words := {
+		"db_share": [number("db_share", "__DB_BLOCKS")?, 16],
+		"db_request": [number("db_request", "__DB_SITE")?, 16],
+		"log": [2400, 24],
+		"web_many": [2424, 8],
+		"ws_held": [number("ws_held", "__HELD")?, 24],
+		"db_again": [number("db_again", "__DB_BACK")?, 16],
+		"net_served": [number("net_served", "__NET_IDS")?, 8],
+		"proc_open": [number("proc_open", "__PROC_ENDED")?, 56],
+		"http_open": [number("http_open", "__HTTP_OPENED")?, 16],
+		"http_pieces": [number("http_pieces", "__HTTP_WATCHED")?, 8],
+	}
+	for a, x in words {
+		for b, y in words {
+			if a != b && x[0] < y[0] + y[1] && y[0] < x[0] + x[1] { fail "std/${a} and std/${b} have the same words" }
+		}
+	}
 }
 
 // The size class of a block for n bytes and the size of a class, as in the prelude and in
