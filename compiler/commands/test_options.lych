@@ -7,12 +7,15 @@
 
 import "../check"
 import "../load"
+import "../paths"
 import "../syntax"
 import "../tree"
 
 struct Options {
 	// run only the tests with this text in their names, in upper or lower case; "" for all
 	only str
+	// only the tests written in the files and directories named, not those of what they import
+	own bool
 	slow bool
 	bench bool
 	coverage bool
@@ -51,6 +54,8 @@ fn parse(words []str) !Options {
 			}
 			if w == "--seed" && (!is_digits(o.seed) || len(o.seed) > 18) { fail "--seed needs a number" }
 			remove(words, k + 1)
+		} else if w == "--own" {
+			o.own = true
 		} else if w == "--slow" {
 			o.slow = true
 		} else if w == "--bench" {
@@ -58,7 +63,7 @@ fn parse(words []str) !Options {
 		} else if w == "--coverage" {
 			o.coverage = true
 		} else if starts_with(w, "--") {
-			fail "unknown option '${w}'; lychee test takes --only TEXT, --slow, --coverage, --bench, --seed N and --changed COMMIT"
+			fail "unknown option '${w}'; lychee test takes --only TEXT, --own, --slow, --coverage, --bench, --seed N and --changed COMMIT"
 		} else {
 			k += 1
 			continue
@@ -67,20 +72,33 @@ fn parse(words []str) !Options {
 	}
 	if o.bench && o.coverage { fail "--bench measures and --coverage slows down: use one of them" }
 	if o.changed == "" && o.within > 0 { fail "--within belongs to --changed COMMIT" }
-	if o.changed != "" && (o.only != "" || o.slow || o.bench) { fail "--changed chooses the tests: --only, --slow and --bench do not go with it" }
+	if o.changed != "" && (o.only != "" || o.own || o.slow || o.bench) { fail "--changed chooses the tests: --only, --own, --slow and --bench do not go with it" }
 	return o
 }
 
 // ---- the entry function ----
 
-// Puts the entry function for these options in the place of the loader's. The tests that are
+// Whether a file is the one named, or lies in the directory named.
+fn _written_in(file, path str) bool {
+	path = replace(path, "\\", "/")
+	if file == path { return true }
+	while len(path) > 1 && ends_with(path, "/") { path = path[..len(path) - 1] }
+	at := paths.dir(file)
+	while len(at) > 1 && ends_with(at, "/") { at = at[..len(at) - 1] }
+	return at == path || (path == "." && at == "")
+}
+
+// Puts the entry function for these options in the place of the loader's, for the file or directory
+// `path`. The tests that are
 // left out are still checked, but not compiled. Fails when none is left.
-fn entry(prog check.Program, o Options) ! {
+fn entry(prog check.Program, o Options, path str) ! {
 	file := len(prog.files) - 1
 	src := []
 	names := []
 	titles := []
 	chosen := 0
+	// tests of imported files that --own leaves out
+	others := 0
 	// Where programs can start others, and have files.
 	system := any(prog.funcs, f => f.name == "__os_setenv")
 	push(src, "fn __run_tests() int {\n\tt := __TestRun{seed: ")
@@ -90,12 +108,21 @@ fn entry(prog check.Program, o Options) ! {
 	for f in prog.funcs {
 		if !f.is_test { continue }
 		if len(o.picked) > 0 && (prog.files[f.file] != o.picked_in || !has(o.picked, tree.pos_line(f.pos))) { continue }
+		if o.own && !_written_in(prog.files[f.file], path) {
+			others += 1
+			continue
+		}
 		append(names, f.test_name)
 		if !contains(lower(f.test_name), lower(o.only)) { continue }
 		chosen += 1
 		push(src, "\t__run_test(t, \"${load.escape_source(f.test_name)}\", ${f.name})\n")
 		if o.coverage { push(src, "\t__cover_next()\n") }
 		push(titles, load.escape_source(f.test_name) + "\\n")
+	}
+	if o.own && len(names) == 0 {
+		more := ""
+		if others > 0 { more = "; the files it imports have ${others}, which run without --own" }
+		fail "--own: there are no tests in ${path}${more}"
 	}
 	if chosen == 0 && o.only != "" {
 		o.missed = true
@@ -121,7 +148,9 @@ fn entry(prog check.Program, o Options) ! {
 	// Objects still alive after every test has returned were never released, in this thread or
 	// in the threads the tests started.
 	push(src, "\tleaked := live_objects() + __thread_leaks()\n\tif leaked != 0 && __memcheck & 8 == 0 { println(\"leaked: \${leaked} objects\") }\n")
-	push(src, "\tprintln(\"tests: \${${chosen} - failed} passed, \${failed} failed\")\n")
+	left := ""
+	if o.own { left = "; ${others} of imported files not run" }
+	push(src, "\tprintln(\"tests: \${${chosen} - failed} passed, \${failed} failed${left}\")\n")
 	if o.coverage { push(src, "\t__cover_done()\n") }
 	push(src, "\tif failed > 0 { exit(1) }\n\texit(0)\n}\n")
 	push(src, load.cleanups(prog, true))

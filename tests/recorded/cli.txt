@@ -157,7 +157,7 @@ stderr
     flash [file]                write a program into a chip on a USB or serial port: --port COM3, --monitor; `lychee spec chip`
     monitor                     show what the chip on a port prints: --port COM3, --for SECONDS
     profile <file> [args...]    run it and say which lines take the time; --memory: which make objects; --for SECONDS
-    test <file|dir...>          compile and run the test blocks; --only TEXT, --changed COMMIT, --coverage, --slow, --bench, --seed N
+    test <file|dir...>          compile and run the test blocks; --only TEXT, --own, --changed COMMIT, --coverage, --slow, --bench, --seed N
     check <file|dir...>         report errors without building; a directory is a package
     fmt [--check] [path...]     put files and directories in the canonical layout; --check only reports
     summary <file|dir|module>   print public signatures only: a file, a package, a std module, or core
@@ -203,7 +203,7 @@ stderr
     flash [file]                write a program into a chip on a USB or serial port: --port COM3, --monitor; `lychee spec chip`
     monitor                     show what the chip on a port prints: --port COM3, --for SECONDS
     profile <file> [args...]    run it and say which lines take the time; --memory: which make objects; --for SECONDS
-    test <file|dir...>          compile and run the test blocks; --only TEXT, --changed COMMIT, --coverage, --slow, --bench, --seed N
+    test <file|dir...>          compile and run the test blocks; --only TEXT, --own, --changed COMMIT, --coverage, --slow, --bench, --seed N
     check <file|dir...>         report errors without building; a directory is a package
     fmt [--check] [path...]     put files and directories in the canonical layout; --check only reports
     summary <file|dir|module>   print public signatures only: a file, a package, a std module, or core
@@ -241,7 +241,7 @@ stderr
     flash [file]                write a program into a chip on a USB or serial port: --port COM3, --monitor; `lychee spec chip`
     monitor                     show what the chip on a port prints: --port COM3, --for SECONDS
     profile <file> [args...]    run it and say which lines take the time; --memory: which make objects; --for SECONDS
-    test <file|dir...>          compile and run the test blocks; --only TEXT, --changed COMMIT, --coverage, --slow, --bench, --seed N
+    test <file|dir...>          compile and run the test blocks; --only TEXT, --own, --changed COMMIT, --coverage, --slow, --bench, --seed N
     check <file|dir...>         report errors without building; a directory is a package
     fmt [--check] [path...]     put files and directories in the canonical layout; --check only reports
     summary <file|dir|module>   print public signatures only: a file, a package, a std module, or core
@@ -279,7 +279,7 @@ stderr
     flash [file]                write a program into a chip on a USB or serial port: --port COM3, --monitor; `lychee spec chip`
     monitor                     show what the chip on a port prints: --port COM3, --for SECONDS
     profile <file> [args...]    run it and say which lines take the time; --memory: which make objects; --for SECONDS
-    test <file|dir...>          compile and run the test blocks; --only TEXT, --changed COMMIT, --coverage, --slow, --bench, --seed N
+    test <file|dir...>          compile and run the test blocks; --only TEXT, --own, --changed COMMIT, --coverage, --slow, --bench, --seed N
     check <file|dir...>         report errors without building; a directory is a package
     fmt [--check] [path...]     put files and directories in the canonical layout; --check only reports
     summary <file|dir|module>   print public signatures only: a file, a package, a std module, or core
@@ -317,7 +317,7 @@ stderr
     flash [file]                write a program into a chip on a USB or serial port: --port COM3, --monitor; `lychee spec chip`
     monitor                     show what the chip on a port prints: --port COM3, --for SECONDS
     profile <file> [args...]    run it and say which lines take the time; --memory: which make objects; --for SECONDS
-    test <file|dir...>          compile and run the test blocks; --only TEXT, --changed COMMIT, --coverage, --slow, --bench, --seed N
+    test <file|dir...>          compile and run the test blocks; --only TEXT, --own, --changed COMMIT, --coverage, --slow, --bench, --seed N
     check <file|dir...>         report errors without building; a directory is a package
     fmt [--check] [path...]     put files and directories in the canonical layout; --check only reports
     summary <file|dir|module>   print public signatures only: a file, a package, a std module, or core
@@ -667,7 +667,7 @@ stderr
     flash [file]                write a program into a chip on a USB or serial port: --port COM3, --monitor; `lychee spec chip`
     monitor                     show what the chip on a port prints: --port COM3, --for SECONDS
     profile <file> [args...]    run it and say which lines take the time; --memory: which make objects; --for SECONDS
-    test <file|dir...>          compile and run the test blocks; --only TEXT, --changed COMMIT, --coverage, --slow, --bench, --seed N
+    test <file|dir...>          compile and run the test blocks; --only TEXT, --own, --changed COMMIT, --coverage, --slow, --bench, --seed N
     check <file|dir...>         report errors without building; a directory is a package
     fmt [--check] [path...]     put files and directories in the canonical layout; --check only reports
     summary <file|dir|module>   print public signatures only: a file, a package, a std module, or core
@@ -802,7 +802,7 @@ stderr
     flash [file]                write a program into a chip on a USB or serial port: --port COM3, --monitor; `lychee spec chip`
     monitor                     show what the chip on a port prints: --port COM3, --for SECONDS
     profile <file> [args...]    run it and say which lines take the time; --memory: which make objects; --for SECONDS
-    test <file|dir...>          compile and run the test blocks; --only TEXT, --changed COMMIT, --coverage, --slow, --bench, --seed N
+    test <file|dir...>          compile and run the test blocks; --only TEXT, --own, --changed COMMIT, --coverage, --slow, --bench, --seed N
     check <file|dir...>         report errors without building; a directory is a package
     fmt [--check] [path...]     put files and directories in the canonical layout; --check only reports
     summary <file|dir|module>   print public signatures only: a file, a package, a std module, or core
@@ -948,6 +948,34 @@ stdout
 exit code 1
 stderr
   tests.lych:1:1 E002 no test has "nope" in its name; there are "half", "Other", "dice"
+=== test own/a.lych
+exit code 0
+stdout
+  tests: 3 passed, 0 failed
+=== test --own own/a.lych
+exit code 0
+stdout
+  tests: 1 passed, 0 failed; 2 of imported files not run
+=== test own/a.lych own/b.lych own/engine --own
+exit code 1
+stdout
+  own/a.lych: tests: 1 passed, 0 failed; 2 of imported files not run
+  own/b.lych: errors
+  own/engine: tests: 2 passed, 0 failed; 0 of imported files not run
+stderr
+  own/b.lych:1:1 E002 --own: there are no tests in own/b.lych; the files it imports have 2, which run without --own
+=== test own --own
+exit code 0
+stdout
+  tests: 1 passed, 0 failed; 2 of imported files not run
+=== test own/b.lych --own
+exit code 1
+stderr
+  own/b.lych:1:1 E002 --own: there are no tests in own/b.lych; the files it imports have 2, which run without --own
+=== test own/a.lych --own --only one
+exit code 1
+stderr
+  own/a.lych:1:1 E002 no test has "one" in its name; there are "mine"
 === test tests.lych main.lych --only twice
 exit code 0
 stdout
@@ -976,7 +1004,7 @@ stderr
 === test --what main.lych
 exit code 1
 stderr
-  lychee: unknown option '--what'; lychee test takes --only TEXT, --slow, --coverage, --bench, --seed N and --changed COMMIT
+  lychee: unknown option '--what'; lychee test takes --only TEXT, --own, --slow, --coverage, --bench, --seed N and --changed COMMIT
 === test --json tests.lych --only x
 exit code 1
 stderr

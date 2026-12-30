@@ -1,5 +1,8 @@
 {
  "files": {
+  "own/a.lych": "import \"engine\"\n\ntest \"mine\" { assert engine.one() == 1 }\n",
+  "own/b.lych": "import \"engine\"\n\nfn two() int { return engine.one() * 2 }\n",
+  "own/engine/e.lych": "fn one() int { return 1 }\n\ntest \"one\" { assert one() == 1 }\ntest \"one again\" { assert one() < 2 }\n",
   "main.lych": "import \"lib.lych\"\nimport \"sub/more\"\n\nfn main() {\n\tprintln(args(), twice(4), more())\n\tif len(args()) > 2 { exit(9) }\n}\n\ntest \"twice\" { assert twice(2) == 4 }\n",
   "lib.lych": "// Twice.\nfn twice(n int) int { return n * 2 }\nfn _hidden() {}\n",
   "sub/more.lych": "import \"../lib\"\nstruct Pair[A] { a A  b ?str }\nenum Shape { Dot, Many([]Shape, map[str]float) }\nfn more() int { return twice(1) }\n",
@@ -181,6 +184,12 @@
    ["test", "none.lych"],
    ["test", "tests.lych", "--only", "HALF", "--coverage"],
    ["test", "--only", "nope", "tests.lych"],
+   ["test", "own/a.lych"],
+   ["test", "--own", "own/a.lych"],
+   ["test", "own/a.lych", "own/b.lych", "own/engine", "--own"],
+   ["test", "own", "--own"],
+   ["test", "own/b.lych", "--own"],
+   ["test", "own/a.lych", "--own", "--only", "one"],
    ["test", "tests.lych", "main.lych", "--only", "twice"],
    ["test", "tests.lych", "--seed", "5"],
    ["test", "asserts.lych"],

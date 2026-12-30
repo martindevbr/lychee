@@ -1618,6 +1618,7 @@ Without the `?` it is a compile error. When `f` does not stop, or stops with oth
 `lychee test main.lych` runs the tests of the file and of the files it imports, `lychee test shop/stock` those of a package. An operand of an `assert` is evaluated once, and the message shows the value that was compared. Options, before or after the files and directories:
 
 - `--only TEXT` runs the tests whose name contains the text, in upper or lower case, and compiles only what they reach.
+- `--own` runs only the tests written in the files and directories named, not those of the files they import, and ends with what it left out: `tests: 1 passed, 0 failed; 102 of imported files not run`. For many test files of one library: the tests of the library then run once, with `lychee test src`. A file without tests of its own is an error.
 - `--changed COMMIT` runs the tests that reach what changed since a commit, the nearest first, and names the changed functions that no test reaches. No file is needed; those given limit the choice. It takes up to 60 seconds, or `--within N`, and ends with 1 when a test failed or a function had no time for any of its tests, and with 2 when there is no such commit. More: [REVIEW.md](REVIEW.md).
 - `--coverage` ends with the lines that no test ran, by function, and the functions that were never called:
 
