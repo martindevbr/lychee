@@ -50,6 +50,12 @@ fn __tls_cert(t TlsState) []byte {
 	return []
 }
 
+// The version of TLS: 13, or 12.
+fn __tls_version(t TlsState) int {
+	if w := t.wire { return __tls_own_version(w) }
+	return 0
+}
+
 // The connection as a block that several threads use, which is t's no more.
 fn __tls_share(t TlsState) int {
 	if w := t.wire { return __tls_own_share(w) }

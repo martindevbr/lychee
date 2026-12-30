@@ -5,8 +5,9 @@
 Each case is a server that does one thing: most of them one thing wrong, which the client of
 std/http has to refuse with the right message and, where the RFC names one, the right alert.
 The rest are unusual and right, and have to work. The server and its certificates come from
-minitls.py. Linux only (or WSL): on Windows the client is SChannel. --check runs the client in
-the interpreter with every access to memory checked.
+minitls.py. On Windows, or with --trust, the client names the roots for each host with net_trust,
+which is what brings it to Lychee's own TLS there. --check runs the client in the interpreter with
+every access to memory checked (Linux).
 """
 
 import argparse
@@ -23,8 +24,16 @@ from minitls import *  # noqa: E402,F403
 ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
 CLIENT = """import "std/http"
+import "std/net"
+import "std/fs"
 fn main() {
+	trust := env("TLS_RULES_TRUST") or ""
 	for url in args() {
+		// https://HOST:PORT/, where the host may be an address in brackets.
+		if trust != "" {
+			host := url[8..find_last(url, ":")]
+			net_trust(host, read_file(trust) or "") catch e { println("error", e) }
+		}
 		r := http_get(url) catch e {
 			println("error", e)
 			flush_line()
@@ -501,7 +510,7 @@ HANDSHAKE12 = [
 ]
 
 
-def run_client(cases, lychee, check):
+def run_client(cases, lychee, check, trust=False):
     """Runs the client once against a server per case: (name, chain, key, overrides, host, ...).
     Returns its lines, its exit code, its errors, and the alert and the error of each server."""
     sock, port = listen()
@@ -527,10 +536,10 @@ def run_client(cases, lychee, check):
         roots = os.path.join(d, "roots.pem")
         with open(roots, "w") as f:
             f.write("".join(pem(c) for c in (OLD_ROOT, TWIN_OLD, TWIN, ROOT_CERT, cert(name("RSA Root"), name("RSA Root"), BIG_RSA, BIG_RSA, CA))))
-        src, exe = os.path.join(d, "client.lych"), os.path.join(d, "client")
-        with open(src, "w") as f:
+        src, exe = os.path.join(d, "client.lych"), os.path.join(d, "client.exe" if os.name == "nt" else "client")
+        with open(src, "w", newline="\n") as f:
             f.write(CLIENT.replace("\t\t\tflush_line()\n", "").replace("fn flush_line() { }\n", ""))
-        env = dict(os.environ, SSL_CERT_FILE=roots)
+        env = dict(os.environ, **{"TLS_RULES_TRUST" if trust else "SSL_CERT_FILE": roots})
         if check:
             env["LYCHEE_INTERP"] = "check"
             cmd = [lychee, "run", src]
@@ -544,9 +553,9 @@ def run_client(cases, lychee, check):
     return r.stdout.splitlines(), r.returncode, r.stderr, said
 
 
-def run_cases(cases, lychee, check):
+def run_cases(cases, lychee, check, trust=False):
     """cases: (name, chain, key, overrides, host, want, alert). Returns the number that failed."""
-    lines, code, err, said = run_client(cases, lychee, check)
+    lines, code, err, said = run_client(cases, lychee, check, trust)
     failed = 0
     if code != 0:
         failed += 1
@@ -564,11 +573,10 @@ def run_cases(cases, lychee, check):
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--check", action="store_true")
+    ap.add_argument("--trust", action="store_true")
     ap.add_argument("--only", default="")
     ap.add_argument("lychee", nargs="?", default=os.path.join(ROOT, "target", "release", "lychee"))
     a = ap.parse_args()
-    if not sys.platform.startswith("linux"):
-        sys.exit("tls_rules.py runs on Linux (or in WSL)")
     cases = []
     for c in CERTS:
         c = c + (None,) * (6 - len(c))
@@ -584,7 +592,10 @@ def main():
         if c[0] in ("a chain with an intermediate", "broken signature", "expired", "another host", "the intermediate is missing", "no certificate at all"):
             cases.append(("1.2: " + c[0], c[1], LEAF_KEY, {"old": True}, "localhost", c[2], c[3] if len(c) > 3 else None))
     cases = [(n, chain(), k, o, h, w, al) for n, chain, k, o, h, w, al in cases if a.only in n]
-    failed = run_cases(cases, os.path.abspath(a.lychee), a.check)
+    if os.name == "nt":
+        # Windows gives no address to the names below localhost.
+        cases = [c for c in cases if not c[4].endswith(".localhost")]
+    failed = run_cases(cases, os.path.abspath(a.lychee), a.check, a.trust or os.name == "nt")
     print("tls rules: %d cases, %d failed" % (len(cases), failed))
     sys.exit(failed > 0)
 

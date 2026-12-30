@@ -44,11 +44,11 @@ fn net_identity(cert, key str) !NetIdentity {
 }
 
 // A new P-256 key and a certificate for it that it signs itself, for these names (DNS names or IPv4 addresses) and
-// so many days. It counts from two days ago, for clients whose clock is late. Give the certificate to the clients,
+// so many days from now. It is good since two days ago too, for clients whose clock is late. Give the certificate to the clients,
 // which name it with net_trust, and keep the key where nobody else can read it.
 fn net_self_signed(names []str, days int) !NetSelfSigned {
 	key := EcKey{curve: "P-256", key: __tls_pair(0x0017)[0]}
-	der := x509_self_signed(names, key, unix_time() - 172800, days) catch e { fail "net_self_signed: ${e}" }
+	der := x509_self_signed(names, key, unix_time(), days, 2) catch e { fail "net_self_signed: ${e}" }
 	return NetSelfSigned{cert: pem_encode("CERTIFICATE", der), key: pem_key(key)?}
 }
 

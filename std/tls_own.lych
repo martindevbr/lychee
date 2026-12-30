@@ -291,6 +291,12 @@ fn __tls_data(t TlsWire, sock int, out []byte) int {
 	return -1
 }
 
+// The version agreed on: 13, or 12 for TLS 1.2.
+fn __tls_own_version(t TlsWire) int {
+	if t.old { return 12 }
+	return 13
+}
+
 // Sends close_notify.
 fn __tls_own_close(t TlsWire, sock int) {
 	if !t.on || len(t.wkey) == 0 { return }

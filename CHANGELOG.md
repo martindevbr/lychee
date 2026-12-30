@@ -7,6 +7,7 @@ Each release on GitHub takes its notes from the section of its version here. Bef
 New:
 
 - `std/net` has the server side of TLS: `net_tls_accept(c, id)` turns a connection of `net_accept` into one with TLS 1.3. `net_identity` makes the `id` from a certificate and its key, `net_self_signed` makes both, and `net_fingerprint` gives the SHA-256 of a certificate, to compare.
+- `net_cert(c)?.version` is 13 on a connection with TLS 1.3 and 12 with 1.2, for clients that want nothing older.
 
 Changed:
 

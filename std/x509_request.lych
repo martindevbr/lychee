@@ -22,6 +22,11 @@ fn __der_make(tag int, body []byte) []byte {
 	} else if n < 256 {
 		append(out, 0x81)
 		append(out, byte(n))
+	} else if n > 65535 {
+		append(out, 0x83)
+		append(out, byte(n >> 16))
+		append(out, byte(n >> 8 & 255))
+		append(out, byte(n & 255))
 	} else {
 		append(out, 0x82)
 		append(out, byte(n >> 8))
@@ -86,10 +91,12 @@ fn __x509_signs(curve str) str {
 }
 
 // A certificate for a server with these names (DNS names or IPv4 addresses), in DER, signed with its own key: good
-// from a moment on, for so many days. It can sign no other certificate.
-fn x509_self_signed(names []str, key EcKey, from, days int) ![]byte {
+// for so many days from a moment on, and for `early` days before it. It can sign no other certificate.
+fn x509_self_signed(names []str, key EcKey, from, days, early int) ![]byte {
 	if len(names) == 0 { fail "no name" }
 	if days < 1 || days > 36500 { fail "the days are 1 to 36500" }
+	// Dates have years of four digits.
+	if from - early * 86400 < 0 || from + days * 86400 > 253402300799 { fail "the dates are outside of 1970 to 9999" }
 	list := []
 	for name in names {
 		if name == "" || len(name) > 253 || any(bytes(name), c => c <= 32 || c > 126) { fail "bad name '${name}'" }
@@ -115,7 +122,7 @@ fn x509_self_signed(names []str, key EcKey, from, days int) ![]byte {
 		__der_make(2, serial),
 		__der_seq([__der_oid(__x509_signs(key.curve))]),
 		who,
-		__der_seq([__der_moment(from), __der_moment(from + days * 86400)]),
+		__der_seq([__der_moment(from - early * 86400), __der_moment(from + days * 86400)]),
 		who,
 		__der_seq([__der_curve(key.curve), __der_make(3, pub)]),
 		__der_make(0xa3, more),

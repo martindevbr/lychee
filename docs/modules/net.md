@@ -22,7 +22,7 @@ net_tls_accept(c NetConn, id NetIdentity) !       the same as the server, on a c
 net_identity(cert str, key str) !NetIdentity     who a server is, from two PEM texts
 net_self_signed(names []str, days int) !NetSelfSigned   a new certificate of its own: .cert .key, as PEM texts
 net_fingerprint(cert str) !str                   SHA-256 of a certificate (PEM), 64 hex digits
-net_cert(c NetConn) !NetCert                     .names .ends (seconds since 1970) .der
+net_cert(c NetConn) !NetCert                     .names .ends (seconds since 1970) .der .version (13 for TLS 1.3, 12 for 1.2)
 
 net_write[T](c NetConn, data T) !                all of a str or a []byte
 net_read(c NetConn, n int) !str                  exactly n bytes
@@ -125,10 +125,12 @@ net_tls(c, "my-server")?
 ```
 
 - **A client that only knows the fingerprint** can get the certificate from anybody, also from the server itself in plain text, as long as it compares `net_fingerprint(pem)?` with what it knows before `net_trust`. A shortened fingerprint should keep 128 bits.
-- **Call it in the thread of the connection**, as above: it waits for the client. All of the handshake has the time of one call, `net_timeout`, whether the client sends nothing or a byte now and then.
+- **A client that wants TLS 1.3 and nothing older** asks after `net_tls`, before it sends anything: `if net_cert(c)?.version < 13 { net_close(c) }`. A Lychee server speaks nothing older, and nobody on the way can talk the two sides down.
+- **Call it in the thread of the connection**, as above: it waits for the client. All of the handshake has the time of one call, `net_timeout`, whether the client sends nothing or a byte now and then. With `net_timeout(c, 0)` it has none: never do that where strangers can connect.
 - **After words in plain text** (STARTTLS) it works too. Bytes of the client that were read before it are taken for TLS, never for words of the protocol.
-- `net_self_signed` takes DNS names and IPv4 addresses, 1 to 36,500 days, and makes a P-256 key. The certificate counts from two days before, for clients whose clock is late, and can sign no others. A program that uses one for many years needs no other authority; there is also no way to take it back but to change it at both ends.
+- `net_self_signed` takes DNS names and IPv4 addresses, 1 to 36,500 days, and makes a P-256 key. The certificate is good for that long from now on, and since two days ago for clients whose clock is late, and can sign no others. A program that uses one for many years needs no other authority; there is also no way to take it back but to change it at both ends.
 - `net_identity` takes any certificate for a server (P-256, P-384 or RSA), with those that signed it behind it. It stays in memory until the program ends: make it once. The same texts give the same one.
+- Every connection needs its `net_close`: with TLS it holds some memory besides the socket.
 - Sessions are not resumed: each connection makes a whole handshake. A client that names protocols (ALPN) gets no answer to that.
 
 ## Limits

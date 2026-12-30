@@ -71,7 +71,7 @@ test "a certificate of one's own" {
 	assert !x.is_ca && x.server_ok && x.use_ok && !x.strange && x.key_alg == "P-256"
 	now := unix_time()
 	assert now - x.not_before >= 172800 && now - x.not_before < 172900
-	assert x.not_after == x.not_before + 9000 * 86400
+	assert x.not_after == x.not_before + 9002 * 86400
 	assert net_fingerprint(own.cert)? == hex_encode(sha256(x.der)) && len(net_fingerprint(own.cert)?) == 64
 	again := net_self_signed([HOST], 1)?
 	assert again.cert != own.cert && again.key != own.key
@@ -83,9 +83,17 @@ test "a certificate of one's own" {
 	// The date has one form until 2049 and another from 2050 on.
 	key := pem_private_key(own.key)?
 	for from in [951782400, 1709164800, 2524607999, 2524608000, 4102444799] {
-		y := x509_parse(x509_self_signed([HOST], key, from, 366)?)?
+		y := x509_parse(x509_self_signed([HOST], key, from, 366, 0)?)?
 		assert y.not_before == from && y.not_after == from + 366 * 86400
 	}
+	assert x509_parse(pem_certificates(net_self_signed([HOST], 1)?.cert)[0])?.not_after - now >= 86400
+	assert contains(error_of(x509_self_signed([HOST], key, 253402300000, 1, 0)) or "", "outside of 1970 to 9999")
+	assert contains(error_of(x509_self_signed([HOST], key, 0, 1, 1)) or "", "outside of 1970 to 9999")
+	// So many names that a length takes three bytes.
+	many := []
+	for i in 0..400 { append(many, "${repeat("n", 190)}${i}.test") }
+	z := x509_parse(pem_certificates(net_self_signed(many, 1)?.cert)[0])?
+	assert z.dns == many && len(z.der) > 65536
 	assert error_of(net_self_signed([], 1)) == "net_self_signed: no name"
 	assert error_of(net_self_signed(["a b"], 1)) == "net_self_signed: bad name 'a b'"
 	assert error_of(net_self_signed([HOST], 0)) == "net_self_signed: the days are 1 to 36500"
@@ -113,7 +121,7 @@ test "a server and its client" {
 	c := joined(s, HOST)?
 	assert recv(s.told)? == "ok"
 	cert := net_cert(c)?
-	assert cert.names == [HOST] && hex_encode(sha256(cert.der)) == net_fingerprint(own.cert)?
+	assert cert.version == 13 && cert.names == [HOST] && hex_encode(sha256(cert.der)) == net_fingerprint(own.cert)?
 	net_write(c, "hello\n")?
 	assert net_read_line(c)? == "hello"
 	assert !net_wait(c, 30)?
@@ -154,6 +162,36 @@ fn pour_from(l NetListener, id NetIdentity, n int, done chan str) {
 		return
 	}
 	pours(Talk{c: c, n: n, done: done})
+}
+
+fn sends_and_closes(l NetListener, id NetIdentity) {
+	while true {
+		c := net_accept(l) catch e { return }
+		net_tls_accept(c, id) catch e { continue }
+		net_write(c, repeat("y", 1048576)) catch e { }
+		net_close(c)
+	}
+}
+
+test "the last word also comes through a socket that is full" {
+	own := net_self_signed([HOST], 10)?
+	net_trust(HOST, own.cert)?
+	l := net_listen(0)?
+	spawn(sends_and_closes, l, net_identity(own.cert, own.key)?)
+	for i in 0..6 {
+		c := net_connect("127.0.0.1", net_port(l))?
+		net_tls(c, HOST)?
+		sleep(200)
+		got := 0
+		while true {
+			data := net_read_some(c)?
+			if data == "" { break }
+			got += len(data)
+		}
+		assert got == 1048576
+		net_close(c)
+	}
+	net_stop(l)
 }
 
 test "much data to a slow reader, and a reader that stops" {
@@ -200,7 +238,7 @@ test "who is refused" {
 	key := pem_private_key(other.key)?
 	// One that has ended, and one that has not begun.
 	for from in [unix_time() - 20 * 86400, unix_time() + 5 * 86400] {
-		cert := pem_encode("CERTIFICATE", x509_self_signed([HOST], key, from, 10)?)
+		cert := pem_encode("CERTIFICATE", x509_self_signed([HOST], key, from, 10, 0)?)
 		u := site(NetSelfSigned{cert: cert, key: other.key}, "")?
 		spawn(accepts, u)
 		net_trust(HOST, cert)?
@@ -427,9 +465,12 @@ test "200 connections at the same time" {
 	net_trust(HOST, own.cert)?
 	s := site(own, "")?
 	spawn(accepts, s)
-	done := make(chan str, 200)
-	for i in 0..200 { spawn(one_of_many, net_port(s.l), i, done) }
-	for i in 0..200 {
+	// The interpreter has no room for the 400 threads of 200.
+	many := 200
+	if env("LYCHEE_INTERP") != none { many = 40 }
+	done := make(chan str, many)
+	for i in 0..many { spawn(one_of_many, net_port(s.l), i, done) }
+	for i in 0..many {
 		got := recv(done)?
 		must(got == "right", got)?
 	}
@@ -544,6 +585,7 @@ test "openssl as the server" {
 		}
 		if d := c {
 			net_tls(d, HOST)?
+			must((net_cert(d)?.version == 12) == (more == "-tls1_2"), "version with ${more}")?
 			net_write(d, "abc\n")?
 			must(net_read_line(d)? == "cba", more)?
 			net_close(d)

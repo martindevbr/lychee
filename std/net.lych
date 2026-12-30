@@ -26,13 +26,15 @@ struct NetListener {
 	link chan int
 }
 
-// The certificate that a server showed.
+// The certificate that a server showed, and what the connection has.
 struct NetCert {
 	// Names it is good for, and the moment from which it is not, in seconds since 1970.
 	names []str
 	ends int
 	// The whole of it, as the server sent it (DER).
 	der []byte
+	// The version of TLS: 13 for 1.3, 12 for 1.2.
+	version int
 }
 
 // ---- opening ----
@@ -229,7 +231,7 @@ fn net_cert(c NetConn) !NetCert {
 	if c.served != 0 { fail "a client shows no certificate" }
 	der := __tls_cert(c.tls)
 	x := x509_parse(der)?
-	return NetCert{names: x.dns, ends: x.not_after, der: der}
+	return NetCert{names: x.dns, ends: x.not_after, der: der, version: __tls_version(c.tls)}
 }
 
 // Closes a connection. Closing one twice does nothing.

@@ -343,6 +343,8 @@ fn __net_served_put(c NetConn, p, n int) bool {
 // Says the last word and lets go of the block, whose keys are erased.
 fn __net_served_end(c NetConn) {
 	__net_op(5, c.served, c.sock, 0, 0)
+	// A socket that is still full of data takes the word a little later, or the end would look like a cut.
+	while __net_op(4, c.served, c.sock, 0, 0) == 0 && __net_ready(c.sock, true) { }
 	__net_op(6, c.served, 0, 0, 0)
 	c.served = 0
 }

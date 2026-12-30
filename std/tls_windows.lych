@@ -222,6 +222,18 @@ fn __tls_cert(t TlsState) []byte {
 	return out
 }
 
+// The version of TLS: 13, 12, or an older one that this system still takes.
+fn __tls_version(t TlsState) int {
+	if w := t.wire { return __tls_own_version(w) }
+	// SECPKG_ATTR_CONNECTION_INFO: the protocol comes first, a bit for each on the side of the client.
+	info := make([]int, 4)
+	if __query_ctx(t.ctx, 0x5A, info) != 0 { return 0 }
+	if info[0] & 0x2000 != 0 { return 13 }
+	if info[0] & 0x800 != 0 { return 12 }
+	if info[0] & 0x200 != 0 { return 11 }
+	return 10
+}
+
 fn __tls_der(c int) []byte {
 	out := make([]byte, __ld(c + 16) & 0xFFFFFFFF)
 	__copy(__buf(__addr(out)), __ld(c + 8), len(out))
