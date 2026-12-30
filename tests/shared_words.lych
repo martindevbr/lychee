@@ -1,0 +1,39 @@
+// Modules of the library that a program uses together keep what all threads share in one block of memory. Each word of
+// it belongs to one of them.
+
+import "std/db"
+import "std/http"
+import "std/log"
+import "std/net"
+import "std/proc"
+import "std/wire"
+
+test "no two modules have the same words" {
+	// Where they begin, and how many bytes they are.
+	words := {
+		"db: files": [__DB_BLOCKS, 8],
+		"db: threads": [__DB_THREADS, 8],
+		"db: databases of a server": [__DB_SITE, 16],
+		"log": [2400, 24],
+		"web": [2424, 8],
+		"wire: bytes held and the two limits": [__HELD, 24],
+		"db: databases that come back": [__DB_BACK, 16],
+		"net: identities": [__NET_IDS, 8],
+		"http: servers that are open": [__HTTP_SERVERS, 8],
+		"http: ways of http_open": [__HTTP_OPENED, 16],
+		"http: ways of http_pieces": [__HTTP_WATCHED, 8],
+	}
+	for a, x in words {
+		for b, y in words {
+			if a != b && x[0] < y[0] + y[1] && y[0] < x[0] + x[1] { fail "${a} and ${b} overlap" }
+		}
+	}
+}
+
+test "the limits of std/wire are no databases" {
+	wire_max_conn(70000)
+	wire_max_all(90000)
+	// Both took the word of the first limit for the head of their list.
+	assert __ld(__proc_block() + __DB_BACK) == 0 && __ld(__proc_block() + __DB_BACK + 8) == 0
+	assert __held_limit(1) == 70000 && __held_limit(2) == 90000
+}
