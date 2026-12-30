@@ -79,6 +79,8 @@ test "options of test" {
 	assert error_of(commands.parse(["--seed", "x"])) == "--seed needs a number"
 	assert starts_with(error_of(commands.parse(["--fast"])) or "", "unknown option '--fast'")
 	assert error_of(commands.parse(["--bench", "--coverage"])) != none
+	assert commands.parse(["--own", "a.lych"])?.own && !o.own
+	assert error_of(commands.parse(["--own", "--changed", "HEAD"])) != none
 }
 
 test "options of profile" {

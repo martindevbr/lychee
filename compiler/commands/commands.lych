@@ -136,7 +136,7 @@ fn front(path str, job LycJob, clock Clock) ?lower.Cx {
 	diags := r.diags
 	if len(diags) == 0 {
 		if o := job.tests {
-			entry(r.prog, o) catch e {
+			entry(r.prog, o, path) catch e {
 				if job.many && o.missed { return none }
 				if job.many { println("errors") }
 				lyc_report([syntax.Diag{file: replace(path, "\\", "/"), line: 1, col: 1, code: "E002", msg: e, fix: ""}], job.json)

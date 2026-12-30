@@ -2,6 +2,12 @@
 
 Each release on GitHub takes its notes from the section of its version here. Before tagging `vX.Y.Z`, rename "Unreleased" to `X.Y.Z` and set the same version in `VERSION`.
 
+## 0.52.0
+
+New:
+
+- `lychee test --own FILE...` runs only the tests written in the files and directories named, not those of what they import. The last line says how many it left out, and a file without tests of its own is an error.
+
 ## 0.51.0
 
 New:
