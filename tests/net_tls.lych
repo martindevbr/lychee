@@ -465,9 +465,9 @@ test "200 connections at the same time" {
 	net_trust(HOST, own.cert)?
 	s := site(own, "")?
 	spawn(accepts, s)
-	// The interpreter has no room for the 400 threads of 200.
+	// The interpreter takes all threads in turns, and has the memory of each twice.
 	many := 200
-	if env("LYCHEE_INTERP") != none { many = 40 }
+	if env("LYCHEE_INTERP") != none { many = 8 }
 	done := make(chan str, many)
 	for i in 0..many { spawn(one_of_many, net_port(s.l), i, done) }
 	for i in 0..many {
@@ -505,6 +505,8 @@ fn strangers(port, n int) ! {
 }
 
 test "failed handshakes leave no memory behind" {
+	// Its checking mode keeps freed blocks for a while and a note of each, so its size says nothing.
+	if env("LYCHEE_INTERP") != none { return }
 	l := net_listen(0)?
 	p := proc_start([exe_path(), "serve", str(net_port(l))], RunOptions{})?
 	c := net_accept(l)?
