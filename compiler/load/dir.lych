@@ -32,6 +32,54 @@ fn test_name(name str) bool {
 	return ends_with(name, "_test.lych") || ends_with(name, "_tests.lych")
 }
 
+// The systems that a file can be meant for: `page.windows.lych` stands in for `page.lych` in a program
+// for Windows. `linux` and `macos` hold for each processor, `linux-arm64` goes before `linux`.
+const SYSTEMS = ["windows", "linux", "linux-arm64", "macos", "macos-arm64", "wasm"]
+
+fn _systems_of(t Target) []str {
+	at := find(t.name, "-")
+	if at > 0 { return [t.name, t.name[..at]] }
+	return [t.name]
+}
+
+// The file to read for `source` in this program: the one for its system when it is there.
+fn own_file(l Loader, source, from str) str {
+	stem := source[..len(source) - 5]
+	for s in _systems_of(l.target) {
+		path := "${stem}.${s}.lych"
+		id := ld_key(path)
+		if id == ld_key(from) { return source }
+		there := has(l.given, id) || has(l.user_ids, id)
+		if ide := l.ide { there = there || has(ide.open, id) }
+		if there || len(l.given) == 0 && file_exists(path) { return path }
+	}
+	return source
+}
+
+// Of the names in a directory those for this system, each file once.
+fn _own_names(l Loader, names []str) []str {
+	mine := _systems_of(l.target)
+	out := []
+	for n in names {
+		parts := split(n, ".")
+		last := ""
+		if len(parts) > 2 { last = parts[len(parts) - 2] }
+		stem := n[..len(n) - 5]
+		if contains(SYSTEMS, last) {
+			if !contains(mine, last) { continue }
+			stem = stem[..len(stem) - len(last) - 1]
+		}
+		// Another one that goes before it: for exactly this system, then for its family, then for all.
+		first := true
+		for s in mine {
+			if s == last { break }
+			if contains(names, "${stem}.${s}.lych") { first = false }
+		}
+		if first { append(out, n) }
+	}
+	return out
+}
+
 // The names of the source files in a directory, in order: those of a program that is given whole
 // (Loader.given), or those on the disk.
 fn _member_names(l Loader, dir str) []str {
@@ -74,7 +122,7 @@ fn dir_names(dir str) []str {
 // unless they are asked for.
 fn ld_members(l Loader, dir str, tests bool) []Member {
 	out := []
-	for n in _member_names(l, dir) {
+	for n in _own_names(l, _member_names(l, dir)) {
 		path := n
 		if dir != "." { path = paths.px_join(dir, n) }
 		id := ld_key(path)

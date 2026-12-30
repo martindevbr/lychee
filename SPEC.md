@@ -162,6 +162,8 @@ run(["prog", x], RunOptions{input: s, env: vars, timeout: 5000}) !RunResult    e
 
 `import "file.lych"` adds the public names of a file and of the files it imports; files may import each other. `import "file.lych" as f` gives them only as `f.name`, `f.Type{...}`, `f.Variant`, `f.decode[f.Row](t)`. Names starting with `_` stay in their file. A file's own names win; a name that two imports define is an error where it is used: import one with `as`. `x.f()` also finds `f` in the file of x's type.
 
+One system can have a file of its own: `import "page.lych"` reads `page.windows.lych`, `page.linux.lych`, `page.macos.lych` or `page.wasm.lych` when it stands beside it and the program is built for that system. It gives the same names.
+
 `import "shop/stock"`, a directory, is a package: its files share their names without imports, and others write `stock.take(x)`, `stock.Item{...}`. `_names` stay in the package. A few files need no packages.
 
 Packages: `lychee add github.com/user/repo@v1.2.0` pins one in `lychee.mod` and `lychee.lock`; then `import "github.com/user/repo"` loads its `lib.lych`, `"github.com/user/repo/x"` its `x.lych`. `lychee summary github.com/user/repo` prints its public signatures. `lychee can` prints what a program and its packages can do; such lines in `lychee.mod` (`allow net api.example.com`) are limits.

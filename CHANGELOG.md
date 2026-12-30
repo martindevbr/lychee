@@ -2,6 +2,12 @@
 
 Each release on GitHub takes its notes from the section of its version here. Before tagging `vX.Y.Z`, rename "Unreleased" to `X.Y.Z` and set the same version in `VERSION`.
 
+## Unreleased
+
+New:
+
+- **A file for one system.** `import "page.lych"` reads `page.windows.lych`, `page.linux.lych`, `page.macos.lych` or `page.wasm.lych` in place of `page.lych` when it is there and the program is built for that system. It holds for the files of a package too. A file in a package that already had such a name is no longer read on other systems.
+
 ## 0.52.0
 
 New:

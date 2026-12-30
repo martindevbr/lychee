@@ -1,0 +1,41 @@
+// A file for one system: `page.windows.lych` in the place of `page.lych`, in an import and in a package.
+//   lychee test compiler/systems_tests.lych
+
+import "std/fs"
+import "load"
+
+const MAIN = "import \"page.lych\"\nimport \"kit\"\nimport \"other.lych\"\nfn main() { println(where() + kit.both() + again()) }\n"
+
+// The files of the program that were read for a system, without the library and in order of name.
+fn _read(mode int, more []str) []str {
+	names := ["main.lych", "page.lych", "other.lych", "kit/b.lych", "kit/a.lych"]
+	texts := [MAIN, "fn where() str { return \"all\" }\n", "import \"page.lych\"\nfn again() str { return where() }\n", "fn both() str { return sys() }\n", "fn sys() str { return \"all\" }\n"]
+	for n in more {
+		append(names, n)
+		if starts_with(n, "kit/") { append(texts, "fn sys() str { return \"own\" }\n") } else { append(texts, "fn where() str { return \"own\" }\n") }
+	}
+	out := load.load_given(names, texts, {}, mode, "std")
+	assert len(out.diags) == 0
+	found := filter(out.prog.files, f => contains(f, "page") || starts_with(f, "kit/a"))
+	sort_strs(found)
+	return found
+}
+
+test "the file for this system stands in, in an import and in a package" {
+	own := ["page.windows.lych", "page.wasm.lych", "kit/a.windows.lych", "kit/a.linux.lych"]
+	assert _read(0, own) == ["kit/a.windows.lych", "page.windows.lych"]
+	assert _read(load.LINUX, own) == ["kit/a.linux.lych", "page.lych"]
+	assert _read(load.WASM, own) == ["kit/a.lych", "page.wasm.lych"]
+}
+
+test "without one the common file is read" {
+	assert _read(0, []) == ["kit/a.lych", "page.lych"]
+	assert _read(0, ["page.linux.lych", "kit/a.wasm.lych"]) == ["kit/a.lych", "page.lych"]
+}
+
+test "linux holds for every processor, and the exact name goes before it" {
+	arm := load.LINUX | load.ARM
+	assert _read(arm, ["page.linux.lych", "kit/a.linux.lych"]) == ["kit/a.linux.lych", "page.linux.lych"]
+	assert _read(arm, ["page.linux.lych", "page.linux-arm64.lych", "kit/a.linux.lych", "kit/a.linux-arm64.lych"]) == ["kit/a.linux-arm64.lych", "page.linux-arm64.lych"]
+	assert _read(load.LINUX, ["page.linux-arm64.lych", "kit/a.linux-arm64.lych"]) == ["kit/a.lych", "page.lych"]
+}

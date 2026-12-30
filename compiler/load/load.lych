@@ -354,18 +354,21 @@ fn ld_import(l Loader, path, from str, pos int, dir str, aliased bool) int {
 	if has(l.user_ids, id) { return l.user_ids[id] }
 	open := has(l.given, id)
 	if ide := l.ide { open = has(ide.open, id) }
-	if !open && !file_exists(source) && dir_there(l, full) {
+	if !open && !file_exists(source) && own_file(l, source, from) == source && dir_there(l, full) {
 		l.dirs[key] = true
 		return import_package(l, full, path, from, pos, aliased)
 	}
-	full = source
-	append(l.seen, id)
-	src := open_text(l, id, full) catch e {
+	full = own_file(l, source, from)
+	own := ld_key(full)
+	if has(l.user_ids, own) { return l.user_ids[own] }
+	append(l.seen, own)
+	src := open_text(l, own, full) catch e {
 		diag(l, from, pos, "E002", "cannot read '${full}'", "import paths are relative to the importing file")
 		return -2
 	}
 	file := len(l.prog.files)
-	l.user_ids[id] = file
+	l.user_ids[own] = file
+	if full == source || ld_key(from) != own { l.user_ids[id] = file }
 	if !ld_add(l, replace(full, "\\", "/"), src, false, paths.dir(full)) { return -2 }
 	l.named = ""
 	return file
