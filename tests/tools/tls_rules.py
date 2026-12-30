@@ -6,8 +6,9 @@ Each case is a server that does one thing: most of them one thing wrong, which t
 std/http has to refuse with the right message and, where the RFC names one, the right alert.
 The rest are unusual and right, and have to work. The server and its certificates come from
 minitls.py. On Windows, or with --trust, the client names the roots for each host with net_trust,
-which is what brings it to Lychee's own TLS there. --check runs the client in the interpreter with
-every access to memory checked (Linux).
+which is what brings it to Lychee's own TLS there. A socket that is closed with bytes nobody has read
+takes the alert along on Windows, so one that did not arrive is no failure there; a wrong one is.
+--check runs the client in the interpreter with every access to memory checked (Linux).
 """
 
 import argparse
@@ -563,7 +564,7 @@ def run_cases(cases, lychee, check, trust=False):
     for i, c in enumerate(cases):
         got = lines[i] if i < len(lines) else "(nothing)"
         alert, err = said[i] if i < len(said) else (None, "no connection")
-        good = c[5] in got and (c[6] is None or alert == (2, c[6])) and (err is None or c[5] != OK)
+        good = c[5] in got and (c[6] is None or alert == (2, c[6]) or (alert is None and os.name == "nt")) and (err is None or c[5] != OK)
         if not good:
             failed += 1
             print("FAIL %s: wanted %r and alert %s, got %r and alert %s%s" % (c[0], c[5], c[6], got, alert, "; server: " + err if err else ""))

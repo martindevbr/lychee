@@ -183,7 +183,7 @@ All 148 roots of a current Linux distribution are read and accepted, and two rea
 |---|---|
 | The certificate of the server | always checked, for the name that the program gives; there is no way around it. `net_trust` replaces the authorities of one host with the ones of a PEM text. On Windows such a host does not go through SChannel but through the client of the sections above |
 | Words put before the TLS handshake (STARTTLS) | refused when they were received already; words that come later are no TLS record and end the handshake |
-| `net_tls_accept` | its handshake has one time limit however the client sends, gives all its memory back when it fails, and its errors hold nothing of the key. No tickets, so nothing is kept between connections (`tests/net_tls.lych`). It is new in 0.51 and has had no reader but its author |
+| `net_tls_accept` | its handshake has one time limit however the client sends, gives all its memory back when it fails, and its errors hold nothing of the key. No tickets, so nothing is kept between connections (`tests/net_tls.lych`). It is new in 0.51. A second reader within the project found no fault in its memory or its time, and one at the end: the last word was lost when the socket was full, now repaired |
 | An end without `close_notify` | an error, at every byte of a session (`net_check.py`) |
 | Time: a peer that sends or takes a byte now and then, also inside a TLS handshake or a record | ends with the limit of the call. 16 KB of data give a second more |
 | Lengths: a line of 64 KB, headers of 1 MB, an event of 16 MB; an announced length takes no memory | checked |
