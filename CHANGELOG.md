@@ -11,7 +11,7 @@ New:
 
 Changed:
 
-- Windows: connections to a host named with `net_trust`, also `https://` and `wss://`, go through Lychee's own TLS client and no longer through SChannel. So they have TLS 1.3 on Windows 10 too, which a Lychee server needs. All other hosts stay with the TLS of the system and its certificates.
+- Windows: connections to a host named with `net_trust`, also `https://` and `wss://`, go through Lychee's own TLS client and no longer through SChannel. So they have TLS 1.3 on Windows 10 too, which a Lychee server needs. With TLS 1.2 that client takes only the ciphers that it takes on Linux (ECDHE with AES-GCM or ChaCha20-Poly1305). All other hosts stay with the TLS of the system and its certificates.
 
 Repaired:
 
