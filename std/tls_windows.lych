@@ -1,10 +1,13 @@
 // TLS for std/net and std/http_client on Windows, through SChannel. Loaded as std/tls when
 // building for Windows. The system checks the certificate chain against its trusted roots and
-// the host name against the certificate during the handshake. For a host with an authority of
-// its own (net_trust) it leaves that to us: std/x509 checks, before anything is sent.
+// the host name against the certificate during the handshake. A host with an authority of
+// its own (net_trust) goes through the client of std/tls_own instead: that has TLS 1.3 on every Windows.
 
+import "std/tls_client"
+import "std/tls_own"
 import "std/tls_trust"
 import "std/tls_windows_shared"
+import "std/x509"
 
 extern "secur32.dll" "AcquireCredentialsHandleA" fn __acquire_cred(principal int, package ptr, use, logon int, auth ptr, getkey, arg int, cred, expiry ptr) i32
 extern "secur32.dll" "InitializeSecurityContextA" fn __init_ctx(cred ptr, ctx int, target ptr, flags, r1, rep, input, r2, newctx int, output, attr, expiry ptr) i32
@@ -14,7 +17,6 @@ extern "secur32.dll" "DecryptMessage" fn __decrypt(ctx, desc ptr, seq, qop int) 
 extern "secur32.dll" "FreeContextBuffer" fn __free_ctx_buf(p int) i32
 extern "secur32.dll" "DeleteSecurityContext" fn __delete_ctx(ctx ptr) i32
 extern "secur32.dll" "ApplyControlToken" fn __apply_token(ctx, desc ptr) i32
-extern "crypt32.dll" "CertEnumCertificatesInStore" fn __cert_next(store, last int) int
 extern "crypt32.dll" "CertFreeCertificateContext" fn __cert_free(c int) i32
 
 struct TlsState {
@@ -32,10 +34,23 @@ struct TlsState {
 	max int
 	// Room for one encrypted record: header, data, trailer.
 	out []byte
+	// The connection when it is one of std/tls_own; then the rest is empty.
+	wire ?TlsWire
 }
 
 // Whether bytes have come that nobody has read yet.
-fn __tls_waits(t TlsState) bool { return len(t.enc) > t.epos }
+fn __tls_waits(t TlsState) bool {
+	if w := t.wire { return len(w.enc) > w.epos }
+	return len(t.enc) > t.epos
+}
+
+// No authority of the system is read here: std/tls_own is for hosts with one of their own.
+fn __tls_trusted() []X509Cert { return [] }
+
+fn __tls_own_call(op int, w TlsWire, sock, p, n int, out []byte) int {
+	ways := __tls_ways()
+	return ways.own(op, w, sock, p, n, out)
+}
 
 fn __tls_none() TlsState {
 	return TlsState{}
@@ -47,28 +62,24 @@ fn __sec(r int) int {
 }
 
 // The credentials handle, one for the program, so that SChannel can resume earlier sessions:
-// a block of shared memory with its 16 bytes, at +2336 of the process block. The one at +2344
-// is for hosts whose certificate is checked here.
-fn __tls_credentials(own bool) ![]byte {
+// a block of shared memory with its 16 bytes, at +2336 of the process block.
+fn __tls_credentials() ![]byte {
 	slot := __proc_block() + 2336
-	if own { slot += 8 }
 	if __ld(slot) != 0 { return __tls_cred_at(__ld(slot)) }
 	cred := make([]byte, 16)
 	expiry := make([]int, 1)
 	// SCH_CREDENTIALS, version 5: the system default protocols, TLS 1.3 included where the
 	// system has it. Flags: no default client certificate, automatic validation of the
-	// server certificate (or manual), strong ciphers only.
-	check := 32
-	if own { check = 8 }
+	// server certificate, strong ciphers only.
 	sc := make([]int, 9)
 	sc[0] = 5
-	sc[6] = (16 | check | 4194304) << 32
+	sc[6] = (16 | 32 | 4194304) << 32
 	r := __acquire_cred(0, "Microsoft Unified Security Protocol Provider", 2, 0, sc, 0, 0, cred, expiry)
 	if r != 0 {
 		// Older systems know only SCHANNEL_CRED, version 4.
 		old := make([]int, 10)
 		old[0] = 4
-		old[8] = (16 | check | 4194304) << 32
+		old[8] = (16 | 32 | 4194304) << 32
 		r = __acquire_cred(0, "Microsoft Unified Security Protocol Provider", 2, 0, old, 0, 0, cred, expiry)
 	}
 	if r != 0 { fail "TLS: SChannel credentials unavailable (0x${__tls_hex(__sec(r))})" }
@@ -180,18 +191,15 @@ fn __tls_reset(t TlsState) {
 // Makes the handshake for a host on a connected socket. alpn is not sent: SChannel's client
 // would refuse servers that do not know it.
 fn __tls_open(sock int, host, alpn str) !TlsState {
-	own := __tls_own(host) != ""
-	t := TlsState{on: true, cred: __tls_credentials(own)?, ctx: make([]byte, 16), host: host, enc: []}
+	if __tls_own(host) != "" {
+		w := __tls_wire(host, alpn)
+		if __tls_own_call(0, w, sock, 0, 0, []) != 0 { fail w.why }
+		return TlsState{wire: w}
+	}
+	t := TlsState{on: true, cred: __tls_credentials()?, ctx: make([]byte, 16), host: host, enc: []}
 	__tls_handshake(t, sock, true) catch e {
 		__tls_drop(t)
 		fail e
-	}
-	if own {
-		why := __tls_own_call(host, __tls_shown(t))
-		if why != "" {
-			__tls_drop(t)
-			fail "TLS with ${host}: ${why}"
-		}
 	}
 	sizes := make([]int, 3)
 	r := __query_ctx(t.ctx, 4, sizes)
@@ -203,29 +211,15 @@ fn __tls_open(sock int, host, alpn str) !TlsState {
 	return t
 }
 
-// The certificates that the server showed, its own first.
-fn __tls_shown(t TlsState) [][]byte {
-	out := []
-	at := make([]int, 1)
-	// SECPKG_ATTR_REMOTE_CERT_CONTEXT: a CERT_CONTEXT, whose store has the other ones too.
-	if __query_ctx(t.ctx, 0x53, at) != 0 || at[0] == 0 { return out }
-	leaf := at[0]
-	append(out, __tls_der(leaf))
-	c := __cert_next(__ld(leaf + 32), 0)
-	while c != 0 {
-		// The first one is among them again, which the check of the chain passes over.
-		if len(out) < 17 { append(out, __tls_der(c)) }
-		c = __cert_next(__ld(leaf + 32), c)
-	}
-	__cert_free(leaf)
-	return out
-}
-
 // The server's certificate (DER).
 fn __tls_cert(t TlsState) []byte {
-	all := __tls_shown(t)
-	if len(all) == 0 { return [] }
-	return all[0]
+	if w := t.wire { return w.cert }
+	at := make([]int, 1)
+	// SECPKG_ATTR_REMOTE_CERT_CONTEXT: a CERT_CONTEXT.
+	if __query_ctx(t.ctx, 0x53, at) != 0 || at[0] == 0 { return [] }
+	out := __tls_der(at[0])
+	__cert_free(at[0])
+	return out
 }
 
 fn __tls_der(c int) []byte {
@@ -242,6 +236,7 @@ fn __tls_drop(t TlsState) {
 
 // Encrypts and sends n bytes from address from in records of at most t.max bytes. False when the connection failed.
 fn __tls_send(t TlsState, sock, from, size int) bool {
+	if w := t.wire { return __tls_own_call(2, w, sock, from, size, []) == 1 }
 	bufs := make([]int, 8)
 	desc := make([]int, 2)
 	desc[0] = 4 << 32
@@ -270,6 +265,7 @@ fn __tls_send(t TlsState, sock, from, size int) bool {
 // Receives and decrypts. Appends the plain bytes to out and returns their count; 0 when
 // the server ended the connection with close_notify, -1 on failure, -2 when the time limit passed.
 fn __tls_recv(t TlsState, sock int, out []byte) int {
+	if w := t.wire { return __tls_own_call(1, w, sock, 0, 0, out) }
 	bufs := make([]int, 8)
 	desc := make([]int, 2)
 	desc[0] = 4 << 32
@@ -321,6 +317,7 @@ fn __tls_recv(t TlsState, sock int, out []byte) int {
 
 // Sends close_notify and frees the context.
 fn __tls_close(t TlsState, sock int) {
+	if w := t.wire { __tls_own_call(3, w, sock, 0, 0, []) }
 	if !t.on { return }
 	t.on = false
 	tok := make([]int, 2)

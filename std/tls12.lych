@@ -1,4 +1,4 @@
-// Part of std/tls on Linux: the client for servers that know no TLS 1.3, by TLS 1.2 (RFC 5246).
+// Part of std/tls_own: the client for servers that know no TLS 1.3, by TLS 1.2 (RFC 5246).
 //
 // Only what is still sound of it: a new key exchange for every connection (ECDHE) and ciphers that
 // authenticate (AES-GCM, ChaCha20-Poly1305; RFC 5289 and 7905), signed with SHA-256 or longer. No
@@ -10,6 +10,7 @@
 import "std/crypto"
 import "std/tls13"
 import "std/tls_client"
+import "std/tls_own"
 import "std/x509"
 
 // Whether a ServerHello is one of TLS 1.2 or older: no supported_versions in it.
@@ -21,18 +22,18 @@ fn __tls12_is(m []byte) bool {
 
 // ---- key schedule (RFC 5246, section 5) ----
 
-fn __tls12_hash(t TlsState, data []byte) []byte {
+fn __tls12_hash(t TlsWire, data []byte) []byte {
 	if t.suite == 0xc02c || t.suite == 0xc030 { return sha384(data) }
 	return sha256(data)
 }
 
-fn __tls12_hmac(t TlsState, key, data []byte) []byte {
+fn __tls12_hmac(t TlsWire, key, data []byte) []byte {
 	if t.suite == 0xc02c || t.suite == 0xc030 { return hmac_sha384(key, data) }
 	return hmac_sha256(key, data)
 }
 
 // n bytes of the PRF.
-fn __tls12_prf(t TlsState, secret []byte, label str, seed []byte, n int) []byte {
+fn __tls12_prf(t TlsWire, secret []byte, label str, seed []byte, n int) []byte {
 	from := __cr_cat(bytes(label), seed)
 	out := []
 	a := from
@@ -46,7 +47,7 @@ fn __tls12_prf(t TlsState, secret []byte, label str, seed []byte, n int) []byte 
 // ---- records (RFC 5246, 6.2.3.3) ----
 
 // Sends one encrypted record of a type.
-fn __tls12_write(t TlsState, sock, kind int, data []byte) bool {
+fn __tls12_write(t TlsWire, sock, kind int, data []byte) bool {
 	rec := []
 	append(rec, byte(kind))
 	__tls_put(rec, 0x0303, 2)
@@ -67,7 +68,7 @@ fn __tls12_write(t TlsState, sock, kind int, data []byte) bool {
 }
 
 // Decrypts the record of n bytes at t.enc[at..] in place; the rest is as in __tls_unseal.
-fn __tls12_unseal(t TlsState, kind []int, at, n int) !int {
+fn __tls12_unseal(t TlsWire, kind []int, at, n int) !int {
 	aes := __ts_aes(t.suite)
 	skip := 0
 	if aes { skip = 8 }
@@ -89,7 +90,7 @@ fn __tls12_unseal(t TlsState, kind []int, at, n int) !int {
 // ---- handshake ----
 
 // Checks the ServerHello and sets t.suite. True when both sides make the extended master secret.
-fn __tls12_server_hello(t TlsState, m, sid []byte) !bool {
+fn __tls12_server_hello(t TlsWire, m, sid []byte) !bool {
 	bad := "the server sent an invalid message"
 	if __u16(m, 4) != 0x0303 { __tls_bad(t, 70, "no TLS version or cipher in common (the server offers only TLS 1.1 or older)")? }
 	// A server that knows TLS 1.3 marks its random when it answers with less (RFC 8446, 4.1.3): since
@@ -139,7 +140,7 @@ fn __tls12_signed(leaf X509Cert, alg int, sig, content []byte) bool {
 
 // Checks a ServerKeyExchange, sets t.group and gives the server's key for it. randoms is the
 // client's random, then the server's.
-fn __tls12_key(t TlsState, m []byte, leaf X509Cert, randoms []byte) ![]byte {
+fn __tls12_key(t TlsWire, m []byte, leaf X509Cert, randoms []byte) ![]byte {
 	bad := "the server sent an invalid message"
 	// A named curve (3), its number, and a point with its length.
 	if len(m) < 8 { __tls_bad(t, 50, bad)? }
@@ -154,7 +155,7 @@ fn __tls12_key(t TlsState, m []byte, leaf X509Cert, randoms []byte) ![]byte {
 }
 
 // The next record has to be the server's change_cipher_spec, between two messages.
-fn __tls12_change(t TlsState, sock int) ! {
+fn __tls12_change(t TlsWire, sock int) ! {
 	if len(t.hs) != 0 { __tls_bad(t, 10, "the server sent an unexpected message")? }
 	// The only place where __tls_message takes one, and nothing else.
 	t.wants_ccs = true
@@ -163,7 +164,7 @@ fn __tls12_change(t TlsState, sock int) ! {
 }
 
 // The handshake from the ServerHello m on. tr is the ClientHello, with its random and session id.
-fn __tls12_handshake(t TlsState, sock int, tr, random, sid, m []byte) ! {
+fn __tls12_handshake(t TlsWire, sock int, tr, random, sid, m []byte) ! {
 	t.old = true
 	bad := "the server sent an invalid message"
 	broken := "connection failed during the handshake"

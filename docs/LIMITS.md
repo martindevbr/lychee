@@ -46,6 +46,7 @@ What can be tried on this page is tried on every change by [check_docs.lych](../
 - **Limits are per client address.** Requests have limits on size and header count, a connection silent for 30 seconds is closed, one address gets at most a quarter of the open connections, and `web_limit` and `Web.rate` count what one address does. Nothing stops an attack from many addresses.
 - **Servers listen on IPv4 only**, and refuse request bodies sent with `Transfer-Encoding`.
 - **std/web sessions live in an encrypted cookie** unless a database is given: browsers keep about 4 KB per cookie, and an old cookie works until it ends.
+- **Windows before 11 has no TLS 1.3 of its own**, and a Lychee server speaks nothing older. A client there reaches one that it names with `net_trust`, which goes through Lychee's own client; for other hosts Lychee uses the TLS of the system.
 - **The HTTP client is HTTP/1.1 only**: no HTTP/2, no compression but gzip, no proxies, and no cookies kept between requests. A thread makes one request at a time.
 - **https on Linux needs TLS 1.3, or 1.2 with ECDHE and AES-GCM or ChaCha20-Poly1305.** Servers that offer only CBC ciphers, the RSA key exchange or TLS 1.1 fail with a clear error. Linux does not fetch missing intermediate certificates (the error names the missing one), and neither system checks revocation. See [LINUX.md](LINUX.md).
 - **None of the cryptography has been audited** by an outside party. [SECURITY-REVIEW.md](SECURITY-REVIEW.md) says what the project checked itself.

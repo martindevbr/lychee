@@ -152,8 +152,8 @@ fn __ts_file(path str) str {
 	return __as_str(out)
 }
 
-// A certificate from the texts of its two files.
-fn __ts_cert(chain, key, chain_name, key_name str) !int {
+// A certificate from the texts of its two files. warn: says it when it has ended.
+fn __ts_cert(chain, key, chain_name, key_name str, warn bool) !int {
 	ders := pem_certificates(chain)
 	if len(ders) == 0 { fail "no certificate in ${chain_name} (expected -----BEGIN CERTIFICATE-----)" }
 	leaf := x509_parse(ders[0]) catch e { fail "cannot read the certificate in ${chain_name}: ${e}" }
@@ -170,7 +170,7 @@ fn __ts_cert(chain, key, chain_name, key_name str) !int {
 		fits = k.curve == leaf.key_alg && pub == leaf.key
 	}
 	if !fits { fail "the key in ${key_name} does not belong to the first certificate in ${chain_name}" }
-	if unix_time() > leaf.not_after { __eprint("http_tls: the certificate in ${chain_name} has expired\n") }
+	if warn && unix_time() > leaf.not_after { __eprint("http_tls: the certificate in ${chain_name} has expired\n") }
 	list := []
 	for der in ders {
 		__tls_put(list, len(der), 3)
@@ -228,7 +228,7 @@ fn __ts_site(chain_path, key_path str) ! {
 	if chain == "" { fail "cannot read ${chain_path}" }
 	key := __ts_file(key_path)
 	if key == "" { fail "cannot read ${key_path}" }
-	c := __ts_cert(chain, key, chain_path, key_path)?
+	c := __ts_cert(chain, key, chain_path, key_path, true)?
 	site := __salloc(64)
 	__st(site + 8, c)
 	__st(site + 16, __ts_text(chain_path))
@@ -252,7 +252,7 @@ fn __ts_reload() {
 		h := sha256(bytes(chain + key))
 		if h != __ts_bytes(site + 32, 32) {
 			__copy(site + 32, __buf(__addr(h)), 32)
-			c := __ts_cert(chain, key, chain_path, key_path) catch e {
+			c := __ts_cert(chain, key, chain_path, key_path, true) catch e {
 				__eprint("http_tls: ${chain_path} or ${key_path} changed, the old certificate stays: ${e}\n")
 				0
 			}

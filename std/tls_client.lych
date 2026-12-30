@@ -1,7 +1,8 @@
-// Part of std/tls on Linux: the handshake of the TLS 1.3 client (RFC 8446). A server that answers
+// Part of std/tls_own: the handshake of the TLS 1.3 client (RFC 8446). A server that answers
 // with TLS 1.2 goes on in std/tls12.
 
 import "std/tls"
+import "std/tls_own"
 import "std/crypto"
 import "std/tls12"
 import "std/tls13"
@@ -12,7 +13,7 @@ import "std/x509"
 const __TLS_MESSAGE = 131072
 
 // The next complete handshake message (header included), reading records as needed.
-fn __tls_message(t TlsState, sock int) ![]byte {
+fn __tls_message(t TlsWire, sock int) ![]byte {
 	kind := make([]int, 2)
 	while true {
 		if len(t.hs) >= 4 {
@@ -60,7 +61,7 @@ fn __tls_message(t TlsState, sock int) ![]byte {
 
 // The ClientHello, with the key pub for a group: X25519 at first, P-256 when the server asks for
 // it. more is an extension to repeat for a server, whole, or empty.
-fn __tls_hello(t TlsState, random, sid, pub, more []byte) []byte {
+fn __tls_hello(t TlsWire, random, sid, pub, more []byte) []byte {
 	host := t.host
 	group := t.group
 	b := []
@@ -112,7 +113,7 @@ fn __tls_hello(t TlsState, random, sid, pub, more []byte) []byte {
 // Checks a list of extensions, m[at..] to the end of the message, with its length in front:
 // each one whole, of a kind in allowed, and none twice. Gives the position of the content of
 // each kind of allowed, or -1; its length is in the two bytes before.
-fn __tls_extensions(t TlsState, m []byte, at int, allowed []int) ![]int {
+fn __tls_extensions(t TlsWire, m []byte, at int, allowed []int) ![]int {
 	bad := "the server sent an invalid message"
 	out := make([]int, len(allowed), -1)
 	if at + 2 > len(m) || at + 2 + __u16(m, at) != len(m) { __tls_bad(t, 50, bad)? }
@@ -136,7 +137,7 @@ fn __tls_extensions(t TlsState, m []byte, at int, allowed []int) ![]int {
 // The suite and the server's key for the group from a ServerHello; fails on anything else. sid
 // is the session id of the ClientHello, which the server repeats. From a HelloRetryRequest it
 // gives the extension to repeat (a cookie) or [], and t.group is the group that it asks for.
-fn __tls_server_hello(t TlsState, m, sid []byte) ![]byte {
+fn __tls_server_hello(t TlsWire, m, sid []byte) ![]byte {
 	bad := "the server sent an invalid message"
 	if m[0] != 2 { __tls_bad(t, 10, bad)? }
 	if len(m) < 42 { __tls_bad(t, 50, bad)? }
@@ -188,14 +189,14 @@ fn __tls_key_size(group int) int {
 }
 
 // Checks the protocol (ALPN) that the server chose, whose extension is at m[at..].
-fn __tls_protocol(t TlsState, m []byte, at int) ! {
+fn __tls_protocol(t TlsWire, m []byte, at int) ! {
 	a := len(t.alpn)
 	if __u16(m, at - 2) != a + 3 || __u16(m, at) != a + 1 || m[at + 2] != a || __as_str(m[at + 3..at + 3 + a]) != t.alpn { __tls_bad(t, 47, "the server sent an invalid message")? }
 }
 
 // Reads the list of certificates at m[at..], its length first, and checks that they lead from the
 // host to an authority. In TLS 1.3 each has extensions, which have to be none.
-fn __tls_certificates(t TlsState, m []byte, at int, extensions bool) ![]X509Cert {
+fn __tls_certificates(t TlsWire, m []byte, at int, extensions bool) ![]X509Cert {
 	bad := "the server sent an invalid message"
 	if at + 3 > len(m) || at + 3 + ((m[at] << 16) | (m[at + 1] << 8) | m[at + 2]) != len(m) { __tls_bad(t, 50, bad)? }
 	chain := []
@@ -233,16 +234,24 @@ fn __tls_has_version(m []byte, at int) bool {
 }
 
 // Makes the handshake for a host on a connected socket. alpn is the protocol to name, or "".
-fn __tls_open(sock int, host, alpn str) !TlsState {
-	t := TlsState{on: true, host: host, alpn: alpn, enc: [], hs: []}
-	__tls_handshake(t, sock) catch e {
-		__tls_abort(t, sock)
-		fail "TLS with ${host}: ${e}"
-	}
+fn __tls_own_open(sock int, host, alpn str) !TlsWire {
+	t := __tls_wire(host, alpn)
+	__tls_own_begin(t, sock)?
 	return t
 }
 
-fn __tls_handshake(t TlsState, sock int) ! {
+fn __tls_wire(host, alpn str) TlsWire {
+	return TlsWire{on: true, host: host, alpn: alpn, enc: [], hs: []}
+}
+
+fn __tls_own_begin(t TlsWire, sock int) ! {
+	__tls_own_handshake(t, sock) catch e {
+		__tls_abort(t, sock)
+		fail "TLS with ${t.host}: ${e}"
+	}
+}
+
+fn __tls_own_handshake(t TlsWire, sock int) ! {
 	t.group = 0x001d
 	pair := __tls_pair(t.group)
 	random := random_bytes(32)

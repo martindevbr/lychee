@@ -1,0 +1,125 @@
+// Part of std/net: the server side of TLS. A connection that net_tls_accept has turned into one with TLS lives in
+// the block of shared memory of std/tls13_records. Its socket never waits: this file does, as long as a call may take.
+
+import "std/crypto"
+import "std/net_conn"
+import "std/tls13"
+import "std/tls_trust"
+import "std/x509"
+
+// Who a server is: a certificate and its private key. net_identity makes it; it may go to any thread.
+struct NetIdentity {
+	// Inside: the certificate in shared memory (a site of std/tls13), where it stays.
+	site int
+}
+
+// A certificate that nobody else has signed, and its private key, as PEM texts.
+struct NetSelfSigned {
+	cert str
+	key str
+}
+
+// The process block has here the first identity: +0 the next one, +8 its certificate, +32 the hash of its texts.
+const __NET_IDS = 2472
+
+// What a server shows and signs with, from two PEM texts: the certificate, with those that signed it behind it,
+// and the private key (P-256, P-384 or RSA). Fails when they do not belong together. Make it once, at the start.
+fn net_identity(cert, key str) !NetIdentity {
+	head := __proc_block() + __NET_IDS
+	h := sha256(bytes("${len(cert)} ${cert}${key}"))
+	site := __get_shared(head)
+	while site != 0 {
+		if __ts_bytes(site + 32, 32) == h { return NetIdentity{site: site} }
+		site = __ld(site)
+	}
+	c := __ts_cert(cert, key, "the text of the certificate", "the text of the key", false) catch e { fail "net_identity: ${e}" }
+	site = __salloc(64)
+	__st(site + 8, c)
+	__copy(site + 32, __buf(__addr(h)), 32)
+	while true {
+		first := __get_shared(head)
+		__st(site, first)
+		if __cas(head, first, site) == first { return NetIdentity{site: site} }
+	}
+}
+
+// A new P-256 key and a certificate for it that it signs itself, for these names (DNS names or IPv4 addresses) and
+// so many days. It counts from two days ago, for clients whose clock is late. Give the certificate to the clients,
+// which name it with net_trust, and keep the key where nobody else can read it.
+fn net_self_signed(names []str, days int) !NetSelfSigned {
+	key := EcKey{curve: "P-256", key: __tls_pair(0x0017)[0]}
+	der := x509_self_signed(names, key, unix_time() - 172800, days) catch e { fail "net_self_signed: ${e}" }
+	return NetSelfSigned{cert: pem_encode("CERTIFICATE", der), key: pem_key(key)?}
+}
+
+// The SHA-256 of the first certificate in a PEM text, as 64 hex digits: for people or programs that compare it.
+fn net_fingerprint(cert str) !str {
+	for der in pem_certificates(cert) { return hex_encode(sha256(der)) }
+	fail "net_fingerprint: no certificate in the text"
+}
+
+// Turns an accepted connection into one with TLS 1.3, as the server: net_tls is the other side. All of the handshake
+// has the time of one call (net_timeout), however slowly the client sends. So it belongs into the thread of the
+// connection, not into the one that accepts. When it fails the connection is closed.
+fn net_tls_accept(c NetConn, id NetIdentity) ! {
+	__net_use(c)?
+	if c.secure { __net_fail(c, "this connection has TLS already")? }
+	if id.site == 0 { __net_fail(c, "net_tls_accept: the identity is not from net_identity")? }
+	ways := TlsWays{own: __tls_no_own, op: __ts_op}
+	__xchg(__proc_block() + 2344, __ld(__addr(ways) + 8))
+	s := TlsServer{t: __ts_new(), hs: [], tr: [], site: id.site, own: true}
+	__os_nonblock(c.sock)
+	__net_begin(c.limit)
+	why := __net_hands(c, s)
+	__net_until = 0
+	if why != "" {
+		// The alert that says why. It goes out if the socket takes it.
+		__ts_close(s.t, c.sock)
+		__ts_free(s.t)
+		__net_fail(c, "TLS with ${c.host}: ${why}")?
+	}
+	c.served = s.t
+	c.secure = true
+}
+
+// The handshake: "", or why it failed.
+fn __net_hands(c NetConn, s TlsServer) str {
+	// Data that comes does not give more time here, as it does elsewhere.
+	until := __net_until
+	gone := "the connection broke off during the handshake"
+	while true {
+		k := __ts_handshake(s)
+		if k == -1 { return __net_refused(__ld(s.t + 16) - 1) }
+		if k == 0 { return "the client refused: it does not trust the certificate, or gave up" }
+		while true {
+			r := __ts_flush(s.t, c.sock)
+			if r < 0 { return gone }
+			if r == 1 { break }
+			if !__net_ready(c.sock, true) { return "timed out" }
+		}
+		if k == 1 { return "" }
+		got := 0
+		waiting := len(c.buf) - c.pos
+		if waiting > 0 {
+			// What was read before the handshake began. It is taken for TLS, never for words of the program.
+			p := __ts_room(s.t)
+			got = min(waiting, __ld(s.t + 840) - __ld(s.t + 856))
+			__copy(p, __buf(__addr(c.buf)) + c.pos, got)
+			__st(s.t + 856, __ld(s.t + 856) + got)
+			c.pos += got
+		} else {
+			got = __net_served_in(c.sock, s.t)
+		}
+		__net_until = until
+		if got == -2 || (until != 0 && time_ms() >= until) { return "timed out" }
+		if got <= 0 { return gone }
+	}
+	return ""
+}
+
+fn __net_refused(alert int) str {
+	if alert == 70 { return "the client does not speak TLS 1.3" }
+	if alert == 40 { return "no cipher, key exchange or signature in common" }
+	if alert == 80 { return "an error on this side" }
+	return "the client sent an invalid message (alert ${alert})"
+}

@@ -1,4 +1,4 @@
-// Part of std/x509: writing keys as PEM, and requests for a certificate (PKCS #10).
+// Part of std/x509: writing keys as PEM, requests for a certificate (PKCS #10), and certificates that sign themselves.
 
 // DER as a block of a PEM text, "CERTIFICATE" for example.
 fn pem_encode(label str, der []byte) str {
@@ -67,12 +67,85 @@ fn x509_request(names []str, key EcKey) ![]byte {
 	alt := __der_seq([__der_oid("551d11"), __der_make(4, __der_seq(list))])
 	wish := __der_seq([__der_oid("2a864886f70d01090e"), __der_make(0x31, __der_seq([alt]))])
 	info := __der_seq([__der_small(0), __der_seq([]), __der_seq([__der_curve(key.curve), __der_make(3, pub)]), __der_make(0xa0, wish)])
+	return __x509_sign(info, key)
+}
+
+// What a key says, with the signature behind it.
+fn __x509_sign(info []byte, key EcKey) ![]byte {
+	kind := __der_seq([__der_oid(__x509_signs(key.curve))])
 	digest := sha256(info)
-	kind := "2a8648ce3d040302"
-	if key.curve == "P-384" {
-		digest = sha384(info)
-		kind = "2a8648ce3d040303"
-	}
+	if key.curve == "P-384" { digest = sha384(info) }
 	sig := __cr_cat([0], ecdsa_sign(key.curve, key.key, digest)?)
-	return __der_seq([info, __der_seq([__der_oid(kind)]), __der_make(3, sig)])
+	return __der_seq([info, kind, __der_make(3, sig)])
+}
+
+// ECDSA with SHA-256, or with SHA-384 for P-384.
+fn __x509_signs(curve str) str {
+	if curve == "P-384" { return "2a8648ce3d040303" }
+	return "2a8648ce3d040302"
+}
+
+// A certificate for a server with these names (DNS names or IPv4 addresses), in DER, signed with its own key: good
+// from a moment on, for so many days. It can sign no other certificate.
+fn x509_self_signed(names []str, key EcKey, from, days int) ![]byte {
+	if len(names) == 0 { fail "no name" }
+	if days < 1 || days > 36500 { fail "the days are 1 to 36500" }
+	list := []
+	for name in names {
+		if name == "" || len(name) > 253 || any(bytes(name), c => c <= 32 || c > 126) { fail "bad name '${name}'" }
+		ip := __ip4_bytes(name)
+		if len(ip) == 4 { append(list, __der_make(0x87, ip)) } else { append(list, __der_make(0x82, bytes(name))) }
+	}
+	common := names[0]
+	if len(common) > 64 { common = common[..64] }
+	who := __der_seq([__der_make(0x31, __der_seq([__der_oid("550403"), __der_make(12, bytes(common))]))])
+	pub := __cr_cat([0], ecdsa_public(key.curve, key.key)?)
+	serial := random_bytes(16)
+	serial[0] = byte(serial[0] & 63 | 64)
+	yes := __der_make(1, [255])
+	more := __der_seq([
+		__der_seq([__der_oid("551d13"), yes, __der_make(4, __der_seq([]))]),
+		// Digital signatures, by a server.
+		__der_seq([__der_oid("551d0f"), yes, __der_make(4, __der_make(3, [7, 128]))]),
+		__der_seq([__der_oid("551d25"), __der_make(4, __der_seq([__der_oid("2b06010505070301")]))]),
+		__der_seq([__der_oid("551d11"), __der_make(4, __der_seq(list))]),
+	])
+	info := __der_seq([
+		__der_make(0xa0, __der_small(2)),
+		__der_make(2, serial),
+		__der_seq([__der_oid(__x509_signs(key.curve))]),
+		who,
+		__der_seq([__der_moment(from), __der_moment(from + days * 86400)]),
+		who,
+		__der_seq([__der_curve(key.curve), __der_make(3, pub)]),
+		__der_make(0xa3, more),
+	])
+	return __x509_sign(info, key)
+}
+
+// Seconds since 1970 as a time: UTCTime until 2049, GeneralizedTime from then on (RFC 5280, 4.1.2.5).
+fn __der_moment(t int) []byte {
+	// The civil date (H. Hinnant's algorithm), as in __der_time.
+	z := t / 86400 + 719468
+	era := z / 146097
+	doe := z - era * 146097
+	yoe := (doe - doe / 1460 + doe / 36524 - doe / 146096) / 365
+	doy := doe - (365 * yoe + yoe / 4 - yoe / 100)
+	mp := (5 * doy + 2) / 153
+	day := doy - (153 * mp + 2) / 5 + 1
+	mo := mp + 3
+	y := yoe + era * 400
+	if mo > 12 {
+		mo -= 12
+		y += 1
+	}
+	s := t % 86400
+	out := []
+	for v in [y / 100, y % 100, mo, day, s / 3600, s / 60 % 60, s % 60] {
+		append(out, byte('0' + v / 10))
+		append(out, byte('0' + v % 10))
+	}
+	append(out, 'Z')
+	if y < 2050 { return __der_make(0x17, out[2..]) }
+	return __der_make(0x18, out)
 }

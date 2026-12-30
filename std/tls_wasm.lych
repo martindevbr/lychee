@@ -1,6 +1,8 @@
 // std/tls for WebAssembly, which has no sockets (compiler/load/target.lych). std/http_client needs
 // these names to compile; a program that reaches them is refused before.
 
+import "std/x509"
+
 struct TlsState {
 	open bool
 }
@@ -14,3 +16,4 @@ fn __tls_close(t TlsState, sock int) { }
 fn __tls_share(t TlsState) int { return 0 }
 fn __tls_common(op, t, fd, p, n int) int { return -1 }
 fn __tls_cert(t TlsState) []byte { return [] }
+fn __tls_trusted() []X509Cert { return [] }

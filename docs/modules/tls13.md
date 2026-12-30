@@ -1,6 +1,6 @@
 # std/tls13
 
-The TLS 1.3 server behind `http_tls` ([HTTPS server](../REFERENCE.md#https-server)), the same code on Windows and Linux. std/http imports it; programs do not need to. **It has not been audited.**
+The TLS 1.3 server behind `http_tls` ([HTTPS server](../REFERENCE.md#https-server)) and `net_tls_accept` ([std/net](net.md#a-tls-server)), the same code on Windows and Linux. They import it; programs do not need to. Connections of `net_tls_accept` get no session tickets, and ALPN is passed over. **It has not been audited.**
 
 | | |
 |---|---|

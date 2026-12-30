@@ -1,0 +1,559 @@
+// The server side of TLS in std/net, against the client of net_trust, which is the same on every system, and against
+// `openssl` on both sides where that program is there. Certificates and keys are made here.
+
+import "std/net"
+import "std/fs"
+import "std/crypto"
+import "std/proc"
+import "std/x509"
+
+const HOST = "game.test"
+
+fn must(ok bool, what str) ! {
+	if !ok { fail what }
+}
+
+// A server for this test alone. It does with each connection what `how` says, each in a thread of its own, and
+// tells how the handshake went.
+struct Site {
+	l NetListener
+	id NetIdentity
+	how str
+	told chan str
+	limit int
+}
+
+fn site(own NetSelfSigned, how str) !Site {
+	return Site{l: net_listen(0)?, id: net_identity(own.cert, own.key)?, how: how, told: make(chan str, 10000), limit: 20000}
+}
+
+fn accepts(s Site) {
+	while true {
+		c := net_accept(s.l) catch e { return }
+		spawn(answers, s, c)
+	}
+}
+
+fn answers(s Site, c NetConn) {
+	net_timeout(c, s.limit) catch e { return }
+	if s.how == "plain" {
+		// As a protocol that begins in the clear.
+		net_read_line(c) catch e { return }
+		net_write(c, "go\n") catch e { return }
+	}
+	if s.how == "late" { net_wait(c, 5000) catch e { false } }
+	net_tls_accept(c, s.id) catch e {
+		send(s.told, e)
+		return
+	}
+	send(s.told, "ok")
+	while true {
+		data := net_read_some(c) catch e {
+			send(s.told, e)
+			return
+		}
+		if data == "" { break }
+		net_write(c, data) catch e { break }
+	}
+	net_close(c)
+}
+
+fn joined(s Site, name str) !NetConn {
+	c := net_connect("127.0.0.1", net_port(s.l))?
+	net_tls(c, name)?
+	return c
+}
+
+test "a certificate of one's own" {
+	own := net_self_signed([HOST, "10.1.2.3"], 9000)?
+	x := x509_parse(pem_certificates(own.cert)[0])?
+	assert x.dns == [HOST] && len(x.ips) == 1 && hex_encode(x.ips[0]) == "0a010203"
+	assert !x.is_ca && x.server_ok && x.use_ok && !x.strange && x.key_alg == "P-256"
+	now := unix_time()
+	assert now - x.not_before >= 172800 && now - x.not_before < 172900
+	assert x.not_after == x.not_before + 9000 * 86400
+	assert net_fingerprint(own.cert)? == hex_encode(sha256(x.der)) && len(net_fingerprint(own.cert)?) == 64
+	again := net_self_signed([HOST], 1)?
+	assert again.cert != own.cert && again.key != own.key
+	// It stands by itself for its names and for no other, and is no authority.
+	x509_verify([x], [x], HOST, now)?
+	x509_verify([x], [x], "10.1.2.3", now)?
+	assert error_of(x509_verify([x], [x], "other.test", now)) == "the certificate is for another host name"
+	assert contains(error_of(x509_verify([x], [x], HOST, x.not_after + 1)) or "", "expired")
+	// The date has one form until 2049 and another from 2050 on.
+	key := pem_private_key(own.key)?
+	for from in [951782400, 1709164800, 2524607999, 2524608000, 4102444799] {
+		y := x509_parse(x509_self_signed([HOST], key, from, 366)?)?
+		assert y.not_before == from && y.not_after == from + 366 * 86400
+	}
+	assert error_of(net_self_signed([], 1)) == "net_self_signed: no name"
+	assert error_of(net_self_signed(["a b"], 1)) == "net_self_signed: bad name 'a b'"
+	assert error_of(net_self_signed([HOST], 0)) == "net_self_signed: the days are 1 to 36500"
+	assert error_of(net_fingerprint(own.key)) == "net_fingerprint: no certificate in the text"
+}
+
+test "an identity needs both of its halves, and errors show nothing of the key" {
+	own := net_self_signed([HOST], 10)?
+	other := net_self_signed([HOST], 10)?
+	assert net_identity(own.cert, own.key)?.site == net_identity(own.cert, own.key)?.site
+	assert net_identity(own.cert, own.key)?.site != net_identity(other.cert, other.key)?.site
+	assert error_of(net_identity(own.cert, other.key)) == "net_identity: the key in the text of the key does not belong to the first certificate in the text of the certificate"
+	for bad in ["", own.cert, own.key[..100], own.key[..60] + "!!" + own.key[62..]] {
+		why := error_of(net_identity(own.cert, bad)) or ""
+		assert starts_with(why, "net_identity: ") && !contains(why, own.key[30..60]) && len(why) < 250
+	}
+	assert starts_with(error_of(net_identity(own.key, own.key)) or "", "net_identity: no certificate in the text of the certificate")
+}
+
+test "a server and its client" {
+	own := net_self_signed([HOST], 10)?
+	net_trust(HOST, own.cert)?
+	s := site(own, "")?
+	spawn(accepts, s)
+	c := joined(s, HOST)?
+	assert recv(s.told)? == "ok"
+	cert := net_cert(c)?
+	assert cert.names == [HOST] && hex_encode(sha256(cert.der)) == net_fingerprint(own.cert)?
+	net_write(c, "hello\n")?
+	assert net_read_line(c)? == "hello"
+	assert !net_wait(c, 30)?
+	// Records of every size around the limits of a record.
+	for n in [1, 16383, 16384, 16385, 65536, 65537, 420000] {
+		data := repeat("0123456789abcdef", n / 16 + 1)[..n]
+		at := 0
+		// The other side sends all of it back, so a side that only writes would wait for ever.
+		while at < n {
+			part := data[at..min(at + 65537, n)]
+			net_write(c, part)?
+			assert net_read(c, len(part))? == part
+			at += len(part)
+		}
+	}
+	assert error_of(net_tls_accept(c, s.id)) == "this connection has TLS already"
+	net_close(c)
+	net_stop(s.l)
+}
+
+struct Talk {
+	c NetConn
+	n int
+	done chan str
+}
+
+fn pours(t Talk) {
+	why := error_of(net_write(t.c, repeat("x", t.n))) or "sent"
+	send(t.done, why)
+	net_read_some(t.c) catch e { "" }
+	net_close(t.c)
+}
+
+fn pour_from(l NetListener, id NetIdentity, n int, done chan str) {
+	c := net_accept(l) catch e { return }
+	net_tls_accept(c, id) catch e {
+		send(done, e)
+		return
+	}
+	pours(Talk{c: c, n: n, done: done})
+}
+
+test "much data to a slow reader, and a reader that stops" {
+	own := net_self_signed([HOST], 10)?
+	net_trust(HOST, own.cert)?
+	id := net_identity(own.cert, own.key)?
+	l := net_listen(0)?
+	done := make(chan str, 4)
+	spawn(pour_from, l, id, 20000000, done)
+	c := net_connect("127.0.0.1", net_port(l))?
+	net_tls(c, HOST)?
+	sleep(300)
+	got := 0
+	while got < 20000000 {
+		data := net_read_some(c)?
+		assert len(data) > 0 && data == repeat("x", len(data))
+		got += len(data)
+	}
+	assert got == 20000000 && recv(done)? == "sent"
+	net_close(c)
+	spawn(pour_from, l, id, 200000000, done)
+	d := net_connect("127.0.0.1", net_port(l))?
+	net_tls(d, HOST)?
+	net_read(d, 10)?
+	net_close(d)
+	assert contains(recv(done)?, "failed or timed out while sending")
+	net_stop(l)
+}
+
+test "who is refused" {
+	own := net_self_signed([HOST], 10)?
+	other := net_self_signed([HOST], 10)?
+	s := site(own, "")?
+	spawn(accepts, s)
+	// Another key under the same name.
+	net_trust(HOST, other.cert)?
+	assert error_of(joined(s, HOST)) == "TLS with ${HOST}: the certificate is not from a trusted authority"
+	assert contains(recv(s.told)?, "the client refused")
+	// The right certificate under another name.
+	net_trust("name.test", own.cert)?
+	assert error_of(joined(s, "name.test")) == "TLS with name.test: the certificate is for another host name"
+	recv(s.told)?
+	// The right certificate shown by somebody without its key is a case of tests/tools/tls_rules.py.
+	key := pem_private_key(other.key)?
+	// One that has ended, and one that has not begun.
+	for from in [unix_time() - 20 * 86400, unix_time() + 5 * 86400] {
+		cert := pem_encode("CERTIFICATE", x509_self_signed([HOST], key, from, 10)?)
+		u := site(NetSelfSigned{cert: cert, key: other.key}, "")?
+		spawn(accepts, u)
+		net_trust(HOST, cert)?
+		assert error_of(joined(u, HOST)) == "TLS with ${HOST}: the certificate has expired or is not valid yet"
+		net_stop(u.l)
+	}
+	net_stop(s.l)
+}
+
+test "TLS after words in the clear, and first bytes that were read before" {
+	own := net_self_signed([HOST], 10)?
+	net_trust(HOST, own.cert)?
+	for how in ["plain", "late"] {
+		s := site(own, how)?
+		spawn(accepts, s)
+		c := net_connect("127.0.0.1", net_port(s.l))?
+		if how == "plain" {
+			net_write(c, "tls please\n")?
+			assert net_read_line(c)? == "go"
+		}
+		net_tls(c, HOST)?
+		assert recv(s.told)? == "ok"
+		net_write(c, "x\n")?
+		assert net_read_line(c)? == "x"
+		net_close(c)
+		net_stop(s.l)
+	}
+}
+
+// ---- clients that misbehave ----
+
+// Accepts one connection and tells the first record that comes.
+fn catcher(l NetListener, got chan str) {
+	c := net_accept(l) catch e { return }
+	head := net_read(c, 5) catch e { "" }
+	if len(head) == 5 { send(got, head + (net_read(c, get_u16(head, 3)) catch e { "" })) }
+	net_close(c)
+}
+
+// A ClientHello of Lychee's own client, as a record.
+fn hello() ![]byte {
+	own := net_self_signed(["hello.test"], 10)?
+	net_trust("hello.test", own.cert)?
+	l := net_listen(0)?
+	got := make(chan str, 1)
+	spawn(catcher, l, got)
+	c := net_connect("127.0.0.1", net_port(l))?
+	net_tls(c, "hello.test") catch e { }
+	net_stop(l)
+	return bytes(recv(got)?)
+}
+
+// What the server tells after these bytes and the end.
+fn told(s Site, data []byte) !str {
+	c := net_connect("127.0.0.1", net_port(s.l))?
+	net_write(c, data) catch e { }
+	net_close(c)
+	return recv(s.told)?
+}
+
+test "an old version, cut and random handshakes, and records that are too long" {
+	own := net_self_signed([HOST], 10)?
+	s := site(own, "")?
+	spawn(accepts, s)
+	h := hello()?
+	// Without TLS 1.3 among the versions.
+	old := h[..]
+	at := find(str(old), "\x00\x2b\x00\x05\x04\x03\x04\x03\x03")
+	assert at > 0
+	old[at + 6] = 2
+	assert ends_with(told(s, old)?, ": the client does not speak TLS 1.3")
+	gone := "the connection broke off during the handshake"
+	n := 0
+	while n <= len(h) {
+		must(ends_with(told(s, h[..n])?, gone), "cut at ${n}")?
+		n += 7
+	}
+	for i in 0..300 {
+		data := random_bytes(1 + random(300))
+		if i % 2 == 0 { data = h[..] }
+		if i % 2 == 0 { data[random(len(data))] = byte(random(256)) }
+		assert starts_with(told(s, data)?, "TLS with 127.0.0.1: ")
+	}
+	// A record longer than there is, a message longer than is taken, and records without end that hold nothing.
+	assert contains(told(s, [22, 3, 1, 255, 255])?, "invalid message (alert 22)")
+	assert contains(told(s, [22, 3, 1, 0, 4, 1, 2, 0, 0])?, "invalid message (alert 50)")
+	assert contains(told(s, [23, 3, 3, 0, 1, 0])?, "invalid message (alert 10)")
+	assert contains(told(s, bytes("GET / HTTP/1.1\r\n\r\n"))?, "invalid message (alert 10)")
+	// The server is as before.
+	net_trust(HOST, own.cert)?
+	c := joined(s, HOST)?
+	assert recv(s.told)? == "ok"
+	net_close(c)
+	net_stop(s.l)
+}
+
+test "a client that sends a byte now and then has the time of one call" {
+	own := net_self_signed([HOST], 10)?
+	s := site(own, "")?
+	s.limit = 700
+	spawn(accepts, s)
+	c := net_connect("127.0.0.1", net_port(s.l))?
+	from := time_ms()
+	for b in hello()? {
+		net_write(c, [b]) catch e { break }
+		sleep(20)
+		if time_ms() - from > 1500 { break }
+	}
+	assert ends_with(recv(s.told)?, "timed out")
+	d := net_connect("127.0.0.1", net_port(s.l))?
+	from = time_ms()
+	assert ends_with(recv(s.told)?, "timed out")
+	assert time_ms() - from >= 600
+	net_close(c)
+	net_close(d)
+	net_stop(s.l)
+}
+
+// ---- somebody in between ----
+
+// Passes one connection on, and at byte `at` of a direction changes it, or cuts the connection.
+struct Between {
+	l NetListener
+	port int
+	at int
+	back bool
+	cut bool
+}
+
+fn between(b Between) {
+	a := net_accept(b.l) catch e { return }
+	z := net_connect("127.0.0.1", b.port) catch e { return }
+	passed := [0, 0]
+	quiet := time_ms()
+	while time_ms() - quiet < 3000 {
+		for i, from in [a, z] {
+			if !(net_wait(from, 2) catch e { return }) { continue }
+			to := z
+			if i == 1 { to = a }
+			data := bytes(net_read_some(from) catch e { "" })
+			quiet = time_ms()
+			if b.back == (i == 1) && passed[i] <= b.at && b.at < passed[i] + len(data) {
+				if b.cut { data = data[..b.at - passed[i]] } else { data[b.at - passed[i]] = byte(data[b.at - passed[i]] ^ 1) }
+				if b.cut {
+					net_write(to, data) catch e { }
+					data = []
+				}
+			}
+			passed[i] += len(data)
+			if len(data) == 0 {
+				net_close(a)
+				net_close(z)
+				return
+			}
+			net_write(to, data) catch e { return }
+		}
+	}
+	net_close(a)
+	net_close(z)
+}
+
+test "a byte changed on the way, or the connection cut" {
+	own := net_self_signed([HOST], 10)?
+	net_trust(HOST, own.cert)?
+	s := site(own, "")?
+	s.limit = 4000
+	spawn(accepts, s)
+	for cut in [false, true] {
+		for back in [false, true] {
+			for at in [0, 2, 9, 60, 133, 250, 310, 400, 700] {
+				l := net_listen(0)?
+				spawn(between, Between{l: l, port: net_port(s.l), at: at, back: back, cut: cut})
+				c := net_connect("127.0.0.1", net_port(l))?
+				net_timeout(c, 4000)?
+				got := ""
+				net_tls(c, HOST) catch e { got = "error: ${e}" }
+				if got == "" {
+					got = net_exchange(c) catch e { "error: ${e}" }
+					net_close(c)
+				}
+				net_stop(l)
+				// All of it, or an error; never other bytes. The version in the first record means nothing.
+				must(got == "right" || starts_with(got, "error: "), "${cut} ${back} ${at}: ${got}")?
+				if at != 2 || cut { must(starts_with(got, "error: "), "${cut} ${back} ${at}: ${got}")? }
+			}
+		}
+	}
+	net_stop(s.l)
+}
+
+fn net_exchange(c NetConn) !str {
+	data := repeat("abcdefgh", 100)
+	for i in 0..3 {
+		net_write(c, data)?
+		if net_read(c, len(data))? != data { return "other bytes" }
+	}
+	return "right"
+}
+
+// ---- many ----
+
+fn one_of_many(port, n int, done chan str) {
+	c := net_connect("127.0.0.1", port) catch e {
+		send(done, e)
+		return
+	}
+	net_tls(c, HOST) catch e {
+		send(done, e)
+		return
+	}
+	said := "client ${n}\n"
+	net_write(c, said) catch e { }
+	got := net_read_line(c) catch e { e }
+	// All of them are open at the same time.
+	sleep(500)
+	net_write(c, said) catch e { }
+	got = "${got}${net_read_line(c) catch e { e }}"
+	net_close(c)
+	if got == "client ${n}client ${n}" { send(done, "right") } else { send(done, got) }
+}
+
+test "200 connections at the same time" {
+	own := net_self_signed([HOST], 10)?
+	net_trust(HOST, own.cert)?
+	s := site(own, "")?
+	spawn(accepts, s)
+	done := make(chan str, 200)
+	for i in 0..200 { spawn(one_of_many, net_port(s.l), i, done) }
+	for i in 0..200 {
+		got := recv(done)?
+		must(got == "right", got)?
+	}
+	net_stop(s.l)
+}
+
+// This program again, as a server whose memory the test below looks at. It tells its port to the one that started it.
+test "server process" {
+	a := args()
+	if len(a) != 2 || a[0] != "serve" { return }
+	s := site(net_self_signed([HOST], 10)?, "")?
+	spawn(accepts, s)
+	c := net_connect("127.0.0.1", parse_int(a[1])?)?
+	net_write(c, "${net_port(s.l)}\n")?
+	// Until the test goes away.
+	while net_wait(c, 1000)? == false { }
+	exit(0)
+}
+
+fn strangers(port, n int) ! {
+	h := hello()?
+	for i in 0..n {
+		data := h[..]
+		if i % 3 == 0 { data = h[..random(len(h))] }
+		if i % 3 == 1 { data = random_bytes(200) }
+		c := net_connect("127.0.0.1", port)?
+		net_write(c, data) catch e { }
+		// The answer, or the end.
+		if i % 3 != 0 { net_wait(c, 5000) catch e { false } }
+		net_close(c)
+	}
+}
+
+test "failed handshakes leave no memory behind" {
+	l := net_listen(0)?
+	p := proc_start([exe_path(), "serve", str(net_port(l))], RunOptions{})?
+	c := net_accept(l)?
+	port := parse_int(net_read_line(c)?)?
+	strangers(port, 300)?
+	was := proc_use(p).memory
+	strangers(port, 1500)?
+	more := proc_use(p).memory - was
+	net_close(c)
+	net_stop(l)
+	proc_stop(p, 2000)
+	// A connection with its handshake has 6 KB at least: 9 MB, were they not given back.
+	must(more < 4000000, "${more} bytes more")?
+}
+
+// ---- openssl ----
+
+fn openssl() bool {
+	if env("NO_OPENSSL") != none { return false }
+	r := run("openssl version") catch e { return false }
+	// LibreSSL, which macOS calls openssl too, has other options.
+	return r.code == 0 && starts_with(r.out, "OpenSSL 3")
+}
+
+fn folder() !str {
+	dir := "target/net-tls-${random(1000000000)}"
+	make_dir("target") catch e { }
+	make_dir(dir)?
+	return dir
+}
+
+test "openssl as the client" {
+	if !openssl() { return }
+	dir := folder()?
+	own := net_self_signed([HOST], 10)?
+	other := net_self_signed([HOST], 10)?
+	write_file("${dir}/own.pem", own.cert)?
+	write_file("${dir}/other.pem", other.cert)?
+	write_file("${dir}/said", "hello from openssl\n")?
+	s := site(own, "")?
+	spawn(accepts, s)
+	base := "openssl s_client -connect 127.0.0.1:${net_port(s.l)} -servername ${HOST} -verify_hostname ${HOST} -verify_return_error"
+	for more in ["", "-ciphersuites TLS_CHACHA20_POLY1305_SHA256", "-ciphersuites TLS_AES_128_GCM_SHA256", "-groups P-256", "-groups X25519", "-alpn h2"] {
+		r := run("${base} -CAfile ${dir}/own.pem ${more} < ${dir}/said")?
+		must(contains(r.out, "Verify return code: 0 (ok)") && contains(r.out, "TLSv1.3"), "${more}: ${r.out} ${r.err}")?
+		assert recv(s.told)? == "ok"
+	}
+	r := run("${base} -CAfile ${dir}/other.pem < ${dir}/said")?
+	assert r.code != 0 && contains(r.out + r.err, "erify")
+	assert contains(recv(s.told)?, "the client refused")
+	r = run("${base} -CAfile ${dir}/own.pem -tls1_2 < ${dir}/said")?
+	must(r.code != 0 && contains(r.out + r.err, "protocol version"), r.err)?
+	assert ends_with(recv(s.told)?, "the client does not speak TLS 1.3")
+	net_stop(s.l)
+	delete_tree(dir)?
+}
+
+test "openssl as the server" {
+	if !openssl() { return }
+	dir := folder()?
+	own := net_self_signed([HOST], 10)?
+	other := net_self_signed([HOST], 10)?
+	write_file("${dir}/own.pem", own.cert)?
+	write_file("${dir}/own.key", own.key)?
+	for more in ["-tls1_3", "-tls1_3 -ciphersuites TLS_AES_128_GCM_SHA256", "-tls1_3 -groups P-256", "-tls1_2"] {
+		l := net_listen(0)?
+		port := net_port(l)
+		net_stop(l)
+		p := start("openssl s_server -accept 127.0.0.1:${port} -cert ${dir}/own.pem -key ${dir}/own.key -rev -quiet ${more}")?
+		net_trust(HOST, own.cert)?
+		var c ?NetConn = none
+		for i in 0..100 {
+			c = net_connect("127.0.0.1", port) catch e {
+				sleep(50)
+				continue
+			}
+			break
+		}
+		if d := c {
+			net_tls(d, HOST)?
+			net_write(d, "abc\n")?
+			must(net_read_line(d)? == "cba", more)?
+			net_close(d)
+		} else {
+			must(false, "openssl does not listen")?
+		}
+		net_trust(HOST, other.cert)?
+		e := net_connect("127.0.0.1", port)?
+		must(error_of(net_tls(e, HOST)) == "TLS with ${HOST}: the certificate is not from a trusted authority", more)?
+		kill(p)
+	}
+	delete_tree(dir)?
+}

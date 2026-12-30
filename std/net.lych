@@ -13,6 +13,7 @@
 import "std/net_conn"
 import "std/net_udp"
 import "std/net_bytes"
+import "std/net_served"
 import "std/tls_trust"
 import "std/x509"
 
@@ -225,6 +226,7 @@ fn net_peer(c NetConn) str {
 fn net_cert(c NetConn) !NetCert {
 	__net_use(c)?
 	if !c.secure { fail "this connection has no TLS" }
+	if c.served != 0 { fail "a client shows no certificate" }
 	der := __tls_cert(c.tls)
 	x := x509_parse(der)?
 	return NetCert{names: x.dns, ends: x.not_after, der: der}

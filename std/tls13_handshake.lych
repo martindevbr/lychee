@@ -14,7 +14,10 @@ struct TlsServer {
 	client []byte
 	data []byte
 	master []byte
+	// The site whose certificate it shows, 0 to look for the one that the client names. own: a site of std/net,
+	// which has no tickets and passes over ALPN.
 	site int
+	own bool
 	// Whether the client can use tickets, and whether this session comes from one.
 	tickets bool
 	resumed bool
@@ -222,7 +225,6 @@ fn __ts_hello(m []byte) TlsHello {
 		h.group = 0x0017
 		h.key = h.p256_key
 	}
-	if h.alpn && !h.http11 { return __ts_bad(h, 120) }
 	return h
 }
 
@@ -343,6 +345,7 @@ fn __ts_server_hello(h TlsHello, random, key []byte, psk int) []byte {
 fn __ts_answer(s TlsServer, msg []byte) {
 	t := s.t
 	h := __ts_hello(msg)
+	if h.bad == 0 && h.alpn && !h.http11 && !s.own { h.bad = 120 }
 	if h.bad != 0 {
 		__ts_fail(t, h.bad)
 		return
@@ -371,19 +374,19 @@ fn __ts_answer(s TlsServer, msg []byte) {
 		return
 	}
 	named := [false]
-	s.site = __ts_pick(h.host, named)
+	if !s.own { s.site = __ts_pick(h.host, named) }
 	if s.site == 0 {
 		__ts_fail(t, 80)
 		return
 	}
 	cert := __ld(s.site + 8)
-	s.tickets = h.dhe
+	s.tickets = h.dhe && !s.own
 	zero := make([]byte, 32)
 	empty := sha256([])
 	// A ticket of an earlier session, whose binder proves that the client knows its secret.
 	psk := -1
 	early := hkdf_extract(zero, zero)
-	if h.psk && h.dhe {
+	if h.psk && s.tickets {
 		for i, id in h.ids {
 			secret := __ts_ticket_open(id, s.site)
 			if len(secret) == 0 { continue }
@@ -425,7 +428,7 @@ fn __ts_answer(s TlsServer, msg []byte) {
 	__ts_keys(t, __TS_R, s.client)
 	ext := []
 	if named[0] { __tls_put(ext, 0, 4) }
-	if h.alpn {
+	if h.alpn && !s.own {
 		for v in [16, 11, 9] { __tls_put(ext, v, 2) }
 		append(ext, 8)
 		__pushs(ext, "http/1.1")

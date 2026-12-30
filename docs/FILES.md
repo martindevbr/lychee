@@ -558,7 +558,8 @@ One line per file, from the first comment of each. [ARCHITECTURE.md](ARCHITECTUR
 | math_trig | 440 | Part of std/math: trigonometric and hyperbolic functions |
 | net | 290 | Connections over TCP and TLS, and datagrams over UDP, for programs that speak a protocol of their own |
 | net_bytes | 70 | Part of std/net: whole numbers of 2, 4 and 8 bytes inside binary data |
-| net_conn | 320 | Part of std/net: a connection from the inside, with or without TLS, and how long it may take |
+| net_conn | 400 | Part of std/net: a connection from the inside, with or without TLS, and how long it may take |
+| net_served | 130 | Part of std/net: the server side of TLS |
 | net_udp | 100 | Part of std/net: datagrams over UDP |
 | notify | 50 | Notifications in an app for a phone, `lychee build --target android` with `app allow notifications` |
 | oauth | 230 | Sign in with others: any OpenID Connect provider (Google, Microsoft, Keycloak, Auth0 ...), GitHub, and passkeys |
@@ -686,13 +687,14 @@ One line per file, from the first comment of each. [ARCHITECTURE.md](ARCHITECTUR
 | time_text | 320 | Part of std/time: ISO 8601, RFC 2822, and dates in a form of your own |
 | time_zone | 100 | Part of std/time: time zones, and the calendar of a zone |
 | time_zone_data | 320 | Part of std/time: where the data of a time zone comes from |
-| tls12 | 250 | Part of std/tls on Linux: the client for servers that know no TLS 1.3, by TLS 1.2 (RFC 5246) |
+| tls12 | 250 | Part of std/tls_own: the client for servers that know no TLS 1.3, by TLS 1.2 (RFC 5246) |
 | tls13 | 350 | TLS 1.3 (RFC 8446): the server side for std/http, the same on both systems, and the pieces of the key schedule that the client for Linux (std/tls) shares |
 | tls13_handshake | 560 | Part of std/tls13: the handshake of the server, and session tickets |
 | tls13_records | 540 | Part of std/tls13: the block of a connection, and records in and out |
-| tls_client | 350 | Part of std/tls on Linux: the handshake of the TLS 1.3 client (RFC 8446) |
-| tls_linux | 380 | TLS client (1.3, and 1.2 for older servers) for std/net and std/http_client on Linux, written in Lychee (RFC 8446): the state of a connection, records and data |
-| tls_trust | 100 | Part of std/tls: authorities that a program names itself for a host (net_trust of std/net) |
+| tls_client | 360 | Part of std/tls_own: the handshake of the TLS 1.3 client (RFC 8446) |
+| tls_linux | 100 | TLS for std/net and std/http_client on Linux and macOS, by the client of std/tls_own |
+| tls_own | 330 | Lychee's own TLS client (1.3, and 1.2 for older servers), written in Lychee (RFC 8446): the state of a connection, records and data |
+| tls_trust | 110 | Part of std/tls: authorities that a program names itself for a host (net_trust of std/net) |
 | tls_wasm | 20 | std/tls for WebAssembly, which has no sockets (compiler/load/target.lych). std/http_client needs these names to compile; a program that reaches them is ... |
 | tls_windows | 350 | TLS for std/net and std/http_client on Windows, through SChannel |
 | tls_windows_shared | 270 | Part of std/tls on Windows: a connection of SChannel that several threads use |
@@ -721,7 +723,7 @@ One line per file, from the first comment of each. [ARCHITECTURE.md](ARCHITECTUR
 | ws_send | 510 | Part of std/ws: output of a connection, and rooms |
 | x509 | 350 | X.509 certificates: DER parsing, signature checks and chain validation for https on Linux (std/tls), and the PEM files of servers (std/tls13) |
 | x509_pem | 120 | Part of std/x509: PEM files, certificates and private keys |
-| x509_request | 80 | Part of std/x509: writing keys as PEM, and requests for a certificate (PKCS #10) |
+| x509_request | 150 | Part of std/x509: writing keys as PEM, requests for a certificate (PKCS #10), and certificates that sign themselves |
 | x509_verify | 240 | Part of std/x509: chains of certificates up to a root, and name constraints |
 | xlsx | 150 | Spreadsheets of Excel, LibreOffice and others: .xlsx files |
 | xlsx_read | 320 | Part of std/xlsx: from the archive to sheets of text |
