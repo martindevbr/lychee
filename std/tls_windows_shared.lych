@@ -1,6 +1,7 @@
 // Part of std/tls on Windows: a connection of SChannel that several threads use.
 
 import "std/tls"
+import "std/tls_trust"
 
 // The thread of a WebSocket reads while others write, so its connection lives in a block of
 // shared memory: +0 state (1 open, 2 the server has ended, 3 failed), +8 lock of the context
@@ -10,12 +11,14 @@ import "std/tls"
 // buffer, +840 its size, +848 first and +856 end of its unread bytes, +864 decrypted bytes
 // not taken yet and +872 their count, +880 output, +888 its length, +896 how much of it is
 // sent, +904 the plain bytes in it. +912 output of SChannel that waits, and +920 its length.
+// A connection of std/tls_own has the block of std/tls13_records instead, with 1 at +1984.
 
 const __SC_IN = 65520
 
 // The block of an open connection, which is t's no more.
 fn __tls_share(t TlsState) int {
-	b := __salloc(928)
+	if w := t.wire { return __tls_own_call(4, w, 0, 0, 0, []) }
+	b := __salloc(2000)
 	__st(b, 1)
 	__copy(b + 16, __buf(__addr(t.ctx)), 16)
 	__copy(b + 32, __buf(__addr(t.cred)), 16)
@@ -37,6 +40,10 @@ fn __tls_share(t TlsState) int {
 
 // The operations on it, numbered as in __ts_op of std/tls13_records.
 fn __tls_common(op, t, fd, p, n int) int {
+	if __ld(t + 1984) == 1 {
+		ways := __tls_ways()
+		return ways.op(op, t, fd, p, n)
+	}
 	if op == 1 { return __sc_take(t, p, n) }
 	if op == 2 { return __sc_room(t) }
 	if op == 3 { return __sc_send(t, fd, p, n) }

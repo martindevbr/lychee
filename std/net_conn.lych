@@ -2,6 +2,7 @@
 // The http client and ws_connect stand on this too.
 
 import "std/tls"
+import "std/tls_trust"
 
 // A TCP connection, plain or with TLS. What is in it is for std/net alone.
 struct NetConn {
@@ -10,6 +11,8 @@ struct NetConn {
 	sock int
 	secure bool
 	tls TlsState
+	// The block of a connection whose server side net_tls_accept has made (std/tls13_records), else 0.
+	served int
 	// Received bytes; those from pos on are not read yet.
 	buf []byte
 	pos int
@@ -222,7 +225,7 @@ fn __net_shut(c NetConn) {
 	if c.secure {
 		__net_span = c.limit
 		__net_until = time_ms() + 1000
-		__tls_close(c.tls, c.sock)
+		if c.served != 0 { __net_served_end(c) } else { __tls_close(c.tls, c.sock) }
 		c.secure = false
 	}
 	__net_until = 0
@@ -235,12 +238,14 @@ fn __net_shut(c NetConn) {
 // Receives more bytes into c.buf, about room at most. Returns the count, 0 at the end,
 // -1 on failure, -2 when the time is over.
 fn __net_more(c NetConn, room int) int {
+	if c.served != 0 { return __net_served_more(c) }
 	if c.secure { return __tls_recv(c.tls, c.sock, c.buf) }
 	return __recv_into(c.sock, c.buf, room)
 }
 
 // Sends n bytes from address p.
 fn __net_put(c NetConn, p, n int) bool {
+	if c.served != 0 { return __net_served_put(c, p, n) }
 	if c.secure { return __tls_send(c.tls, c.sock, p, n) }
 	return __send_raw(c.sock, p, n)
 }
@@ -263,6 +268,83 @@ fn __net_reset(c NetConn) {
 	c.buf = []
 	c.pos = 0
 	if len(rest) > 0 { __pushs(c.buf, rest) }
+}
+
+// ---- the server side of TLS ----
+// net_tls_accept (std/net_served) makes such a connection, and puts the way to its code where __tls_ways finds it, so
+// that no other program carries that.
+
+fn __net_op(op, t, fd, p, n int) int {
+	ways := __tls_ways()
+	return ways.op(op, t, fd, p, n)
+}
+
+// Waits for a socket until there is something to read, or room to write. False when the time is over.
+fn __net_ready(sock int, out bool) bool {
+	left := 60000
+	if __net_until != 0 { left = __net_until - time_ms() }
+	if left <= 0 { return false }
+	r := __os_poll_fd(sock, out, left)
+	// Asked for room, the system also tells of input, and at once: that is not what this waits for.
+	if out && r == 1 { sleep(1) }
+	return r != 0 || __net_until == 0
+}
+
+// Receives into the block t: the count, 0 at the end, -1 on failure, -2 when the time is over.
+fn __net_served_in(sock, t int) int {
+	p := __net_op(2, t, 0, 0, 0)
+	room := __ld(t + 840) - __ld(t + 856)
+	while true {
+		k := __os_recv_nb(sock, p, room)
+		if k == -2 {
+			if !__net_ready(sock, false) { return -2 }
+			continue
+		}
+		if k < 0 { return -1 }
+		__st(t + 856, __ld(t + 856) + k)
+		if __net_until != 0 { __net_until += k >> 4 }
+		return k
+	}
+}
+
+// As __net_more: an end without close_notify is a failure.
+fn __net_served_more(c NetConn) int {
+	b := __addr(c.buf)
+	while true {
+		n := __ld(b)
+		if n + 16384 > __ld(b + 8) { __grow(b, 1, max(n * 2, n + 16384)) }
+		k := __net_op(1, c.served, 0, __ld(b + 16) + n, 16384)
+		if k >= 0 {
+			__st(b, n + k)
+			return k
+		}
+		if k == -1 { return -1 }
+		k = __net_served_in(c.sock, c.served)
+		if k == 0 { return -1 }
+		if k < 0 { return k }
+	}
+}
+
+fn __net_served_put(c NetConn, p, n int) bool {
+	at := 0
+	while at < n {
+		k := __net_op(3, c.served, c.sock, p + at, n - at)
+		if k == -2 {
+			if !__net_ready(c.sock, true) { return false }
+			continue
+		}
+		if k <= 0 { return false }
+		at += k
+		if __net_until != 0 { __net_until += k >> 4 }
+	}
+	return true
+}
+
+// Says the last word and lets go of the block, whose keys are erased.
+fn __net_served_end(c NetConn) {
+	__net_op(5, c.served, c.sock, 0, 0)
+	__net_op(6, c.served, 0, 0, 0)
+	c.served = 0
 }
 
 // ---- what threads share ----

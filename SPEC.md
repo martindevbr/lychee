@@ -566,6 +566,8 @@ c := net_connect(host, port)?  // net_connect_tls; net_tls(c, host)?
 net_write(c, data)?  net_read(c, n)?  net_read_line(c)?
 net_read_some(c)?  // "" at end
 l := net_listen(port)?  net_accept(l)?
+id := net_identity(cert_pem, key_pem)?  net_tls_accept(c, id)?  // TLS server, in c's thread
+net_self_signed(names, days)?  // .cert .key, PEM; clients: net_trust(name, cert)?
 u := udp_open(0)?  udp_send(u, host, port, s)?  udp_recv(u, ms)?.data
 put_u32(buf, v)  get_u32(s, at)
 ```

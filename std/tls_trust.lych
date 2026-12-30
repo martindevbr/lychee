@@ -1,14 +1,18 @@
 // Part of std/tls: authorities that a program names itself for a host (net_trust of std/net).
 
+import "std/tls13"
+import "std/tls_client"
+import "std/tls_own"
 import "std/x509"
 
 // The process block has at +2320 the first entry, in shared memory: +0 the next one, +8 host
-// and +16 PEM text, each a length and its bytes; and at +2328 __tls_own_check as a function
-// value, so that on Windows, where the system checks certificates, only programs that name an
-// authority carry the code that checks them here.
+// and +16 PEM text, each a length and its bytes. At +2328 is __tls_own_op and at +2344 __ts_op, as function
+// values: connections to these hosts are made by the client of std/tls_own, on Windows too, whose own TLS can
+// be older than 1.3. There only programs that name an authority carry the code for it.
 
-struct TlsOwn {
-	check fn(str, [][]byte) str
+struct TlsWays {
+	own fn(int, ?TlsWire, int, int, int, []byte) int
+	op fn(int, int, int, int, int) int
 }
 
 fn __tls_shared_text(s str) int {
@@ -39,9 +43,12 @@ fn __tls_trust(host, pem str) ! {
 	}
 	if good == 0 { fail "net_trust: no certificate in the text; it takes what is in a PEM file, not its name" }
 	if host == "" { fail "net_trust: no host" }
+	// The same again, as for each connection of a program that asks for it, takes no memory.
+	if __tls_own(host) == pem { return }
 	p := __proc_block()
-	own := TlsOwn{check: __tls_own_check}
-	__xchg(p + 2328, __ld(__addr(own)))
+	ways := TlsWays{own: __tls_own_op, op: __ts_op}
+	__xchg(p + 2344, __ld(__addr(ways) + 8))
+	__xchg(p + 2328, __ld(__addr(ways)))
 	e := __salloc(24)
 	__st(e + 8, __tls_shared_text(__tls_own_name(host)))
 	__st(e + 16, __tls_shared_text(pem))
@@ -74,24 +81,33 @@ fn __tls_own_roots(pem str) []X509Cert {
 	return roots
 }
 
-// Whether the certificates that a server showed, its own first, lead to the authority named
-// for the host: "", or what is wrong.
-fn __tls_own_check(host str, ders [][]byte) str {
-	chain := []
-	for der in ders {
-		c := x509_parse(der) catch e { return "the server sent a certificate that cannot be read" }
-		append(chain, c)
+// ---- the ways into the code ----
+
+// What std/tls on Windows does with a connection of std/tls_own: 0 the handshake, 1 receive, 2 send n bytes from
+// address p, 3 close, 4 the block that threads share.
+fn __tls_own_op(op int, w ?TlsWire, sock, p, n int, out []byte) int {
+	t := w or TlsWire{enc: [], hs: []}
+	if op == 0 {
+		t.why = error_of(__tls_own_begin(t, sock)) or ""
+		return len(t.why)
 	}
-	return error_of(x509_verify(chain, __tls_own_roots(__tls_own(host)), host, unix_time())) or ""
+	if op == 1 { return __tls_own_recv(t, sock, out) }
+	if op == 2 {
+		if __tls_own_send(t, sock, p, n) { return 1 }
+		return 0
+	}
+	if op == 3 { __tls_own_close(t, sock) }
+	if op == 4 { return __tls_own_share(t) }
+	return 0
 }
 
-// The same through the function value.
-fn __tls_own_call(host str, ders [][]byte) str {
-	f := __ld(__proc_block() + 2328)
-	if f == 0 { return "the authority named for it is not here" }
-	own := TlsOwn{check: __tls_own_none}
-	__st(__addr(own), f)
-	return own.check(host, ders)
-}
+fn __tls_no_own(op int, w ?TlsWire, sock, p, n int, out []byte) int { return -1 }
+fn __tls_no_op(op, t, fd, p, n int) int { return -1 }
 
-fn __tls_own_none(host str, ders [][]byte) str { return "the authority named for it is not here" }
+fn __tls_ways() TlsWays {
+	ways := TlsWays{own: __tls_no_own, op: __tls_no_op}
+	p := __proc_block()
+	if __ld(p + 2328) != 0 { __st(__addr(ways), __ld(p + 2328)) }
+	if __ld(p + 2344) != 0 { __st(__addr(ways) + 8, __ld(p + 2344)) }
+	return ways
+}

@@ -1006,7 +1006,7 @@ fn t_hello(r Rnd) str {
 	s := str(rec)
 	if below(r, 3) == 0 { s = mutate(r, s, ["\x16\x03\x03", "\x15\x03\x03\x00\x02\x02\x28", "\x14\x03\x03\x00\x01\x01", "\x17"]) }
 	fds := socket_with(s)
-	t := TlsState{on: true, host: "x", enc: make([]byte, 0), hs: make([]byte, 0)}
+	t := TlsWire{on: true, host: "x", enc: make([]byte, 0), hs: make([]byte, 0)}
 	msg := __tls_message(t, fds[0]) catch e { [] }
 	bad := ""
 	if len(msg) > 0 && len(msg) != 4 + (msg[1] << 16 | msg[2] << 8 | msg[3]) { bad = "a message of another length" }
@@ -1017,14 +1017,14 @@ fn t_hello(r Rnd) str {
 	return bad
 }
 
-fn check_hello(t TlsState, m []byte) {
+fn check_hello(t TlsWire, m []byte) {
 	if len(m) < 4 { return }
 	__tls_server_hello(t, m, hex_decode("e0e1e2e3e4e5e6e7e8e9eaebecedeeeff0f1f2f3f4f5f6f7f8f9fafbfcfdfeff") or []) catch e { [] }
 }
 
 // Encrypted records, right and changed.
 fn t_records(r Rnd) str {
-	t := TlsState{on: true, host: "x", suite: [0x1301, 0x1303][below(r, 2)], enc: make([]byte, 0), hs: make([]byte, 0)}
+	t := TlsWire{on: true, host: "x", suite: [0x1301, 0x1303][below(r, 2)], enc: make([]byte, 0), hs: make([]byte, 0)}
 	secret := sha256([1])
 	__tls_keys(t, secret, true)
 	__tls_keys(t, secret, false)
@@ -1044,7 +1044,7 @@ fn t_records(r Rnd) str {
 	}
 	__os_shutdown(b)
 	out := make([]byte, 0)
-	while __tls_recv(t, a, out) > 0 { }
+	while __tls_own_recv(t, a, out) > 0 { }
 	__os_sock_close(a)
 	__os_sock_close(b)
 	close_both(pair)

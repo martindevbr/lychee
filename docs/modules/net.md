@@ -18,6 +18,10 @@ net_connect(host str, port int) !NetConn
 net_connect_tls(host str, port int) !NetConn     TLS from the start
 net_tls(c NetConn, host str) !                   turns an open connection into one with TLS
 net_trust(host str, pem str) !                   trust only these authorities for this host
+net_tls_accept(c NetConn, id NetIdentity) !       the same as the server, on a connection of net_accept
+net_identity(cert str, key str) !NetIdentity     who a server is, from two PEM texts
+net_self_signed(names []str, days int) !NetSelfSigned   a new certificate of its own: .cert .key, as PEM texts
+net_fingerprint(cert str) !str                   SHA-256 of a certificate (PEM), 64 hex digits
 net_cert(c NetConn) !NetCert                     .names .ends (seconds since 1970) .der
 
 net_write[T](c NetConn, data T) !                all of a str or a []byte
@@ -82,7 +86,50 @@ The certificate of the server is always checked: a valid chain to an authority t
 
 `net_tls` is for protocols that begin in plain text (STARTTLS of mail, the SSLRequest of PostgreSQL). It refuses to start when bytes are left that nobody has read: somebody on the way can add words behind the last plain answer, which the program would later take for words of the server. The name to give is the one the program was told to connect to, not one that the server sent.
 
-Both systems speak TLS 1.3 and 1.2, Linux only the ciphers of 1.2 that are still sound (as for https, [LINUX.md](../LINUX.md)). Client certificates, a TLS server side and ALPN are not offered. Names in certificates cover DNS names and IPv4 addresses.
+On Linux and macOS, and on Windows for hosts named with `net_trust`, the client is the one of Lychee: TLS 1.3, and 1.2 with the ciphers that are still sound (as for https, [LINUX.md](../LINUX.md)). All other hosts on Windows go through SChannel, the TLS of the system, which has 1.3 from Windows 11 on. Client certificates and ALPN are not offered. Names in certificates cover DNS names and IPv4 addresses.
+
+## A TLS server
+
+`net_tls_accept` turns an accepted connection into one with TLS; after it the connection is read, written and closed as any other. TLS 1.3 only, the code of [std/tls13](tls13.md), on Windows, Linux and macOS.
+
+```
+import "std/net"
+import "std/fs"
+
+fn main() ! {
+	if !exists("cert.pem") {
+		own := net_self_signed(["my-server"], 3650)?
+		write_file("cert.pem", own.cert)?
+		write_file("key.pem", own.key)?          // nobody else may read this file
+	}
+	id := net_identity(read_file("cert.pem")?, read_file("key.pem")?)?
+	println(net_fingerprint(read_file("cert.pem")?)?)
+	l := net_listen(7000)?
+	while true { spawn(serve, net_accept(l)?, id) }
+}
+
+fn serve(c NetConn, id NetIdentity) {
+	net_timeout(c, 6000) catch e { return }
+	net_tls_accept(c, id) catch e { return }     // the reason is in e, and c is closed
+	net_write(c, "hello\n") catch e { return }
+	net_close(c)
+}
+```
+
+A client that has `cert.pem` trusts it and nothing else. The name is one that the certificate has; the address may be any:
+
+```
+net_trust("my-server", pem)?
+c := net_connect("192.168.1.20", 7000)?
+net_tls(c, "my-server")?
+```
+
+- **A client that only knows the fingerprint** can get the certificate from anybody, also from the server itself in plain text, as long as it compares `net_fingerprint(pem)?` with what it knows before `net_trust`. A shortened fingerprint should keep 128 bits.
+- **Call it in the thread of the connection**, as above: it waits for the client. All of the handshake has the time of one call, `net_timeout`, whether the client sends nothing or a byte now and then.
+- **After words in plain text** (STARTTLS) it works too. Bytes of the client that were read before it are taken for TLS, never for words of the protocol.
+- `net_self_signed` takes DNS names and IPv4 addresses, 1 to 36,500 days, and makes a P-256 key. The certificate counts from two days before, for clients whose clock is late, and can sign no others. A program that uses one for many years needs no other authority; there is also no way to take it back but to change it at both ends.
+- `net_identity` takes any certificate for a server (P-256, P-384 or RSA), with those that signed it behind it. It stays in memory until the program ends: make it once. The same texts give the same one.
+- Sessions are not resumed: each connection makes a whole handshake. A client that names protocols (ALPN) gets no answer to that.
 
 ## Limits
 
@@ -94,4 +141,4 @@ Connections go to IPv4 and IPv6 addresses; `net_listen` and UDP use IPv4. No bro
 
 ## Tests
 
-[tests/net.lych](../../tests/net.lych) has the servers on threads of its own. [tests/tools/net_check.py](../../tests/tools/net_check.py) has Python and `openssl s_server` on the other side: 100 MB in both directions, a connection that ends or is reset after every byte, one that is cut at every byte of a TLS session, servers that send or take a byte now and then, ten wrong certificates, and UDP. `fuzz_parsers.lych` compares reads of every kind with the bytes that were sent.
+[tests/net.lych](../../tests/net.lych) has the servers on threads of its own. [tests/tools/net_check.py](../../tests/tools/net_check.py) has Python and `openssl s_server` on the other side: 100 MB in both directions, a connection that ends or is reset after every byte, one that is cut at every byte of a TLS session, servers that send or take a byte now and then, ten wrong certificates, and UDP. [tests/net_tls.lych](../../tests/net_tls.lych) has the server side of TLS: `openssl` as its client and as the server of `net_trust`, wrong and expired certificates, one without its key, an old version, cut, changed, random and slow handshakes, 200 connections at once. `fuzz_parsers.lych` compares reads of every kind with the bytes that were sent.

@@ -2,6 +2,20 @@
 
 Each release on GitHub takes its notes from the section of its version here. Before tagging `vX.Y.Z`, rename "Unreleased" to `X.Y.Z` and set the same version in `VERSION`.
 
+## 0.51.0
+
+New:
+
+- `std/net` has the server side of TLS: `net_tls_accept(c, id)` turns a connection of `net_accept` into one with TLS 1.3. `net_identity` makes the `id` from a certificate and its key, `net_self_signed` makes both, and `net_fingerprint` gives the SHA-256 of a certificate, to compare.
+
+Changed:
+
+- Windows: connections to a host named with `net_trust`, also `https://` and `wss://`, go through Lychee's own TLS client and no longer through SChannel. So they have TLS 1.3 on Windows 10 too, which a Lychee server needs. All other hosts stay with the TLS of the system and its certificates.
+
+Repaired:
+
+- A program with `std/db` and `std/wire` could stop for ever when a database came back after an error of the disk: both used the same words of shared memory.
+
 ## 0.50.0
 
 New:
