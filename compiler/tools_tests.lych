@@ -94,7 +94,7 @@ test "options of profile" {
 
 test "doc finds functions of the library" {
 	text := server.do_text(["sort_by", "http_serve", "len"])?
-	assert contains(text, "fn sort_by[T, K](xs []T, key fn(T) K)\n") && contains(text, "import \"std/http\"\n// ") && contains(text, "fn len(")
+	assert contains(text, "fn sort_by[T, K](xs []T, key fn(T) K)  // K needs <\n") && contains(text, "import \"std/http\"\n// ") && contains(text, "fn len(")
 	assert contains(server.do_text(["std/time", "Date"])?, "struct Date { year int  month int")
 	assert error_of(server.do_text(["sort_bi"])) == "no public name 'sort_bi' in the library; did you mean `sort_by`?"
 	for m in server.do_modules() { assert len(server.do_text([m])?) > 50 }

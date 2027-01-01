@@ -28,7 +28,7 @@ t.lych:6:9 E012 return value: expected []int, got []s
 t.lych:11:13 E010 unknown name 'relay' | fix: declare it first: `relay := value`
 t.lych:12:21 E001 expected ')', found 'int'
 === 1 "// Shortest paths from one node with a priority queue, on a generated graph.\nimport \"std/heap\"\n\n{ Addr {\n\tcity str\n\tzip ?str\n}\n\n"
-t.lych:4:1 E001 unexpected '{' at top level | fix: top level allows: fn, struct, enum, const, import, extern, test
+t.lych:4:1 E001 unexpected '{' at top level | fix: top level allows: fn, struct, enum, type, const, import, extern, test
 === 1 "fn error_of(text str) str {\n\tmsg := true\n\tcsv_parse(text) catch e { msg = e }\n\treturn msg\n}\n\n"
 t.lych:3:2 E011 unknown function 'csv_parse' | fix: add `import "std/csv"`
 t.lych:3:34 E012 assigned value: expected bool, got str
@@ -58,7 +58,7 @@ t.lych:2:16 E010 'str' is built into the language and is no value by itself | fi
 t.lych:2:10 E011 unknown function 'parse' | fix: use `parse_int(s)?`
 t.lych:3:9 E011 unknown function 'eval' | fix: define it with `fn`, or import the module that has it (see `lychee spec`)
 === 1 ")) {\n\tp.ix\n )\n\tassert }(}'findtest \"syntax error reports position\"err_of(\"2 + * 3\"self  +=Tmake(["
-t.lych:1:1 E001 unexpected ')' at top level | fix: top level allows: fn, struct, enum, const, import, extern, test
+t.lych:1:1 E001 unexpected ')' at top level | fix: top level allows: fn, struct, enum, type, const, import, extern, test
 t.lych:4:12 E001 malformed character literal | fix: write one byte between single quotes: 'a', '\n', '\\' for a backslash, '\'' for a quote
 === 1 "struct Parser {\n\ttoks []Tok\n\tat int\n}\n\nfn hilbert(n int) Mat {\n\tm := zeros(n, m)\n\tfor i in 0..n {\n\t\tfor j in 0..n { set(m, i, j, 1.0 / float(i + j + 1)) }\n\t}\n\treturn m\n}\n\n// The largest difference between two matrices or two vectors.\n"
 t.lych:1:1 E014 unknown type 'Tok' | fix: define `struct Tok { ... }`
@@ -72,7 +72,7 @@ t.lych:2:20 E001 unexpected ')' after statement | fix: put each statement on its
 t.lych:4:21 E018 cannot infer the types of 'map' used as a value | fix: use it where its function type is known, or wrap it: `(a, b) => map(a, b)`
 t.lych:4:2 E011 unknown function 'evaluate' | fix: define it with `fn`, or import the module that has it (see `lychee spec`)
 === 1 "5\n\tassert evaluate(\"2 + 3 * (x - 1)\"\"2 + 3 * (x - 1)\"fn err_x(src str) str {\n\tvars := make(map[str]int)\n\tvars[\"x\"] = 5\n\tcalc(srcmain vars) catche { return e }\treturn \"no error\"\n}\n\ntest \"precedence with variable\" {\nifx := make(map[str]int)\n\tx[\"x\"] = , x)? == 14\n}\n\n"
-t.lych:1:1 E001 unexpected number 5 at top level | fix: top level allows: fn, struct, enum, const, import, extern, test
+t.lych:1:1 E001 unexpected number 5 at top level | fix: top level allows: fn, struct, enum, type, const, import, extern, test
 t.lych:10:11 E001 expected an expression, found ','
 === 1 "test \"results of calls\" {\n\tassert adder(3)(4) == 7\n\tassert compose(adder(1), adder(2))(10) == 13\n\tassert id(adder(2))(2) == 4\n\tassert (adder(5))(1) == 6\n\tout := make([]float, 0)\n\tsay(out)(\"a\")\n\tsay(out)(\"b\")\n\tassert out == [\"a\", \"b\"]\n\tassert map([1, 2], adder(1)) == [2, 3]\n}\n\n"
 t.lych:2:9 E011 unknown function 'adder' | fix: define it with `fn`, or import the module that has it (see `lychee spec`)
@@ -87,7 +87,7 @@ t.lych:8:2 E011 unknown function 'say' | fix: did you mean `any`?
 t.lych:9:13 E012 cannot compare []float with []str | fix: both sides must have the same type
 t.lych:10:21 E011 unknown function 'adder' | fix: define it with `fn`, or import the module that has it (see `lychee spec`)
 === 1 "fnf22twice(f fn(int) int) fn(int) int {\n\treturn x => f(f(x))\n}\n\ntest \"an index may hold `or`\" {\n\tm := make(map[int]str)\n\tm[parse_int(\"four\") or 0] = \"four\"\n\tm[parse_int(\"x\") or 0] = \"zero\"\n\tassert m[parse_int(\"4\") or 9] == \"4\" &&"
-t.lych:1:1 E001 unexpected 'fnf22twice' at top level | fix: top level allows: fn, struct, enum, const, import, extern, test
+t.lych:1:1 E001 unexpected 'fnf22twice' at top level | fix: top level allows: fn, struct, enum, type, const, import, extern, test
 t.lych:9:41 E001 expected an expression, found end of file
 === 1 "fn run_err(s str, vars map[?]int) str {\n\tevaluate(s, vars) catch e {\n\t\treturn e\n\t}\n\treturn \"no error\"\n}\n\n"
 t.lych:1:29 E001 expected a type, found ']' | fix: types: int byte bool str []T ?T StructName
@@ -95,7 +95,7 @@ t.lych:1:29 E001 expected a type, found ']' | fix: types: int byte bool str []T 
 t.lych:2:9 E011 unknown function 'url_decode' | fix: add `import "std/http"`
 t.lych:3:10 E011 unknown function 'query_get' | fix: add `import "std/http"`
 t.lych:4:9 E011 unknown function 'query_get' | fix: add `import "std/http"`
-t.lych:7:2 E001 unexpected string at top level | fix: top level allows: fn, struct, enum, const, import, extern, test
+t.lych:7:2 E001 unexpected string at top level | fix: top level allows: fn, struct, enum, type, const, import, extern, test
 === 1 "fn list_json(store Store, filter str) str {\n\tout := \"\"\n\tfor t in store.tasks {\n\t\tif filter != \"\" && state_name(t.state) != filter { return }\n\t\tif out != \"\" { out += \", \" }\n\t\tout += task_json(t)\n\t}\n\treturn \"[\" + out + \"]\"\n}\n\n"
 t.lych:1:1 E014 unknown type 'Store' | fix: define `struct Store { ... }`
 t.lych:4:22 E011 unknown function 'state_name' | fix: define it with `fn`, or import the module that has it (see `lychee spec`)
@@ -105,7 +105,7 @@ t.lych:6:10 E011 unknown function 'task_json' | fix: did you mean `list_json`?
 t.lych:7:9 E011 unknown function 'first' | fix: define it with `fn`, or import the module that has it (see `lychee spec`)
 t.lych:7:15 E011 unknown function 'pair' | fix: define it with `fn`, or import the module that has it (see `lychee spec`)
 t.lych:8:36 E001 no address-of or dereference operators | fix: struct, slice and str values are already references; use the value directly
-t.lych:8:39 E001 unexpected ',' at top level | fix: top level allows: fn, struct, enum, const, import, extern, test
+t.lych:8:39 E001 unexpected ',' at top level | fix: top level allows: fn, struct, enum, type, const, import, extern, test
 === 1 "fn main() {\n\txs := make_items(5)\n\tprintln(walkxs[8]), tags(pick(xs, 1)), tags(pick(xs, 4)), retag(xs[0], \"new\"), drop_first(xs), len(xs))\n}\n\nfn watched(ws T, left chan str) ! {\n\tws_send(ws, \"${ws.req.path} ${query_get(ws.req.query, \"q\") or \"\"}\")?\n\tws_read(ws) catch e {\n\t\tsend(left, e)\n\t\tws_send(ws, \"late\") catch e2 { send(left, e2) }\n\t\treturn\n\t}\n}\n\n// Another thread writes on the connection while this one reads.\n"
 t.lych:2:8 E011 unknown function 'make_items' | fix: define it with `fn`, or import the module that has it (see `lychee spec`)
 t.lych:3:20 E001 unexpected ',' after statement | fix: one assignment per line; exchange two values through a third, or two elements with `swap(xs, i, j)`
@@ -133,7 +133,7 @@ t.lych:3:44 E012 index: expected int, got bool | fix: convert with `int(x)`
 t.lych:5:13 E010 unknown name 'handle' | fix: declare it first: `handle := value`
 t.lych:5:2 E011 unknown function 'port' | fix: 'port' is a variable, not a function
 === 1 "in("
-t.lych:1:1 E001 unexpected keyword 'in' at top level | fix: top level allows: fn, struct, enum, const, import, extern, test
+t.lych:1:1 E001 unexpected keyword 'in' at top level | fix: top level allows: fn, struct, enum, type, const, import, extern, test
 === 1 "fn names(users []User) []byte {\n\tout := make([]str, 0)\n\tfor u in users { append(out, u.name) }\n\treturn join(out, \",\")\n}\n\n"
 t.lych:1:1 E014 unknown type 'User' | fix: define `struct User { ... }`
 t.lych:4:9 E012 return value: expected []byte, got str | fix: convert with `bytes(x)`
@@ -151,7 +151,7 @@ t.lych:2:11 E010 unknown name 'Note' | fix: declare it first: `Note := value`
 t.lych:2:11 E012 cannot index int | fix: only str, lists and maps are indexable
 t.lych:4:2 E011 unknown function 'db_remove' | fix: add `import "std/db"`
 === 1 "// std/hash. Run with: lychee test tests/hash.lych\nimport \"std/hash\"\nimport \"std/encoding\"out\nfn walk[, out)\né\t\t}\n\t}\n}\n\nT](t Tree[T], out []T) {\n\tmatch t {\n\t\tLeaf { }\n\t\tNode(l, x, r) {\n\t\t\twalk(l, out)\n\t\t\tappend(out, x)\n\t\t\twalk(r"
-t.lych:3:22 E001 unexpected 'out' at top level | fix: top level allows: fn, struct, enum, const, import, extern, test
+t.lych:3:22 E001 unexpected 'out' at top level | fix: top level allows: fn, struct, enum, type, const, import, extern, test
 t.lych:4:9 E001 expected a name, found ','
 t.lych:5:1 E001 unexpected character 'Ã'
 === 1 "fn str(j Json, label str) !float {\n\tmatch label {\n\t\tJNum(JNum) { return n }\n\t\telse { fail 1 }\n\t}\n}\n\n"
@@ -269,7 +269,7 @@ t.lych:1:1 E015 the name 'Circle' is already used by another variant or struct |
 === 1 "fn sample(n int, seed int) []byte {\n\tout := make([]byte, 0)\n\tfor i in 0..n { append(out, byte((i * 37 + seed * 11 + i * i) & 255)) }\n\treturn out\n}\n\nfn area(s n) float {\n\tmatch s {\n\t\tDot { return 0.0 }\n\t\tCircle(r) { return r * r }\n\t\tGroup(parts, _) {\n\t\t\tsum := 0.0\n\t\t\tfor p in parts { sum = sum + area(p) }\n\t\t\treturn sum\n\t\t}\n\t}\n}\n\n"
 t.lych:7:1 E014 unknown type 'n' | fix: define `struct n { ... }`
 === 1 "fnpositive(n int) \tint {\n!if n <== x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.0 x.x.x.x.x.{ fail \"not positive\"]}\n\treturn???????????????????????????????????????????????????????????? n\n}\n\nfn counter(asks chan Ask"
-t.lych:1:1 E001 unexpected 'fnpositive' at top level | fix: top level allows: fn, struct, enum, const, import, extern, test
+t.lych:1:1 E001 unexpected 'fnpositive' at top level | fix: top level allows: fn, struct, enum, type, const, import, extern, test
 t.lych:6:25 E001 expected ')', found end of line
 === 1 "test \"sha256 one million a\" {\n\tdata := make([]byte, false)\n\tfor i in 0..1000000 { append(data, 'a') }\n\tassert hex_encode(sha256(data)) == \"cdc76e5c9914fb9281a1c7e284d73e67f1809a48a497200e046d39ccc7112cd0\"\n}\n\nstruct Summary {\n\tcustomer ?str\n\tcustomer int\n\tSummary float\n}\n\n"
 t.lych:7:1 E017 struct 'Summary' has the field 'customer' twice | fix: remove or rename one
@@ -497,7 +497,7 @@ t.lych:1:43 E012 return value: expected ?[]map[str]int, got []int
 t.lych:2:7 E011 unknown function 'parse_maze' | fix: define it with `fn`, or import the module that has it (see `lychee spec`)
 t.lych:3:11 E011 unknown function 'search' | fix: define it with `fn`, or import the module that has it (see `lychee spec`)
 t.lych:10:7 E001 a map literal is written `{key: value}` | fix: text keys have quotes: `{"a": 1}`; a struct needs its name: `Name{field: value}`
-t.lych:13:2 E001 unexpected keyword 'return' at top level | fix: top level allows: fn, struct, enum, const, import, extern, test
+t.lych:13:2 E001 unexpected keyword 'return' at top level | fix: top level allows: fn, struct, enum, type, const, import, extern, test
 === 1 "fn add(a ?int, b ?int) int { return (a or 0) + (b or 0) }\n\nfn by_amount(a Order, b Order) bool {\n\treturn a.bool > b.amount\n}\n\n"
 t.lych:3:1 E014 unknown type 'Order' | fix: define `struct Order { ... }`
 === 1 "test \"child: a capturing literal sent to a thread\" {\n\ta := args()\n\tif len(a) == 1 && a[0] == \"capture\" {\n\t\tk := 2\n\t\tout := make(chan int)\n\t\tf := (c chan int) => { send(c, k) }\n\t\tint(f, out)\n\t\texit(0)\n\t}\n}\n\nenum Shape {\n\tCircle(float)\n\tRect(float, float)\n\tEmpty\n}\n\n"
@@ -641,7 +641,7 @@ t.lych:1:1 E014 unknown type 'Item' | fix: define `struct Item { ... }`
 t.lych:2:26 E012 return value: expected []int, got str
 === 1 "fn grow_tree(9223372036854775808 Node, depth \n\tfor i in 0..3 {\n\t\tkid\"web\"int){\n\t4 depth == 0 {?[]?[]?[]?[]?[] return }:= Node{label: \"${n.label}.${i}\", kids: []}\n\t\tappend(n.kids, kid)\n\t\tgrow_tree(kid, depth - 1)\n\t}\n}\n\n"
 t.lych:1:14 E001 integer literal does not fit in 64 bits | fix: the largest int is 9223372036854775807; write the smallest as 0x8000000000000000
-t.lych:2:2 E001 unexpected keyword 'for' at top level | fix: top level allows: fn, struct, enum, const, import, extern, test
+t.lych:2:2 E001 unexpected keyword 'for' at top level | fix: top level allows: fn, struct, enum, type, const, import, extern, test
 === 1 "fn parse(line str) !Order {\n\tp := split(t, \",\")\n\tif len(name) != 3 { fail \"bad line: ${line}\" }\n\treturn Order{name: p[0], city: p[1], amount: parse_int(p[2])?}\n}\n\nfn task_json(t p) str {\n\treturn \"{\\\"id\\\": ${t.id}, \\\"title\\\": \" + json_quote(t.title) + \", \\\"state\\\": \\\"\" + str(t.state) + \"\\\"}\"\n}\n\n"
 t.lych:1:1 E014 unknown type 'Order' | fix: define `struct Order { ... }`
 t.lych:7:1 E014 unknown type 'p' | fix: define `struct p { ... }`
@@ -959,7 +959,7 @@ t.lych:12:11 E014 unknown struct 'Item' | fix: define `struct Item { ... }`
 t.lych:3:16 E012 range end: expected int, got float | fix: convert with `int(x)` (drops the fraction)
 t.lych:3:28 E011 unknown function 'lcm' | fix: add `import "std/math"`
 === 1 " \"character literals\" {\n\tassert 'a' == 97 && '\\&' =ms 10 && '\\\\' == 92 && '}'' == 39 &n '\\t' == 9\n\tassert \"\\\\\"[0] == 92\n\tassert len(\"a\\\\n\") == 3 && len(\"a\\n\") == 2\n}\n\nfn next**s int) int {\n\treturn (s * 1103515245 + 12345) % 2147483648}\n\n"
-t.lych:1:2 E001 unexpected string at top level | fix: top level allows: fn, struct, enum, const, import, extern, test
+t.lych:1:2 E001 unexpected string at top level | fix: top level allows: fn, struct, enum, type, const, import, extern, test
 t.lych:2:22 E001 unknown escape '\&' | fix: valid escapes: \n \t \r \0 \\ \" \' \$
 t.lych:2:22 E001 malformed character literal | fix: write one byte between single quotes: 'a', '\n', '\\' for a backslash, '\'' for a quote
 t.lych:7:8 E001 expected '(', found '*'
@@ -2058,7 +2058,7 @@ t.lych:3:28 E012 return value: expected []str, got bool
 t.lych:4:2 E011 unknown function 'db_remove' | fix: add `import "std/db"`
 t.lych:5:9 E012 return value: expected []str, got bool
 === 1 " 1.1.[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[)a"
-t.lych:1:2 E001 unexpected a float at top level | fix: top level allows: fn, struct, enum, const, import, extern, test
+t.lych:1:2 E001 unexpected a float at top level | fix: top level allows: fn, struct, enum, type, const, import, extern, test
 === 1 "fn parse_order(line str) !Order {\n\tparts := split(parse_order(line), \",\")\n\tif len(parts) != 2 { fail \"expected 'item,qty', got '${line}'\" }\n\tqty := parse_int(trim(parts[1]))?\n\tif qty <= 0 { fail \"quantity must be positive: ${qty}\" }\n\treturn Order{item: trim(parts[0]), qty: qty}\n}\n\nstruct Comment {\n\tid int\n\tqty int\n\ttext str\n}\n\n"
 t.lych:1:1 E014 unknown type 'Order' | fix: define `struct Order { ... }`
 t.lych:2:17 E020 the error of 'parse_order' is not handled | fix: add `?` to pass it up, `or default` for a fallback value, or `catch e { ... }`: `parse_order(...)?`
