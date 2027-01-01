@@ -85,7 +85,7 @@ One line per file, from the first comment of each. [ARCHITECTURE.md](ARCHITECTUR
 | check/fields_from | 110 | `Row{...e, mine: true}`: a new struct that takes from e every field it has with the same name and type and that is not written. e runs once and its fields ... |
 | check/firsts | 190 | `struct Look { rough float = 0.5 }`: the value of a field that a literal leaves out |
 | check/foreign | 470 | `extern struct` and `out`: where C has each field, and the functions, written as source text, that copy a struct into the memory of a C library and back |
-| check/generic | 570 | Checks function literals and calls of generic functions, variants and structs |
+| check/generic | 580 | Checks function literals and calls of generic functions, variants and structs |
 | check/gives_nothing | 40 | `db_transaction(db, () => { ... })?` with a function that returns nothing, where a generic function takes a `fn() !T` and gives that T: the function gets a ... |
 | check/hints | 210 | What to write in place of a slip that the checker finds: lists joined with `+`, a byte compared with a text, one list n times, `match` on a number, and a ... |
 | check/json | 540 | Calls with type arguments written, and the JSON and database conversions made for each type |
@@ -223,7 +223,7 @@ One line per file, from the first comment of each. [ARCHITECTURE.md](ARCHITECTUR
 | load/load | 560 | The loader: it reads the main file, the prelude, the operating system layer and every import, and combines them into one program with the generated entry ... |
 | load/names | 330 | The names each file sees: private names, clashes, `import as` |
 | load/parse | 70 | Part of load: the parse of each file, which one command or the language server keeps for the next program |
-| load/pkg | 320 | Packages: libraries kept in git repositories |
+| load/pkg | 330 | Packages: libraries kept in git repositories |
 | load/pkg_hash | 30 | The SHA-256 of the files of a package, which lychee.lock pins |
 | load/prepare | 390 | Makes the data that prepared.lych reads, when the compiler compiles itself: library.dat beside this file is empty, and `prepare` puts the data in its place |
 | load/prepared | 240 | The standard library as the compiler holds it beside its source: what a file defines, without reading it, and the checked bodies of most functions ... |
@@ -312,7 +312,7 @@ One line per file, from the first comment of each. [ARCHITECTURE.md](ARCHITECTUR
 | powers/report | 190 | What a program can do, in lines for lychee.mod, and what of it goes beyond the limits there |
 | powers/since | 50 | What a program and its packages can do that an earlier version of it could not |
 | powers/targets | 170 | The targets of powers in words, and whether the limits of lychee.mod cover them |
-| powers_tests | 440 | Tests of `lychee can` and of the limits in lychee.mod: what a program is said to do, what the compiler refuses, and what is refused while it runs |
+| powers_tests | 450 | Tests of `lychee can` and of the limits in lychee.mod: what a program is said to do, what the compiler refuses, and what is refused while it runs |
 | prepared_tests | 170 | Tests of the library as data (load/prepared.lych): what the compiler makes with it is what it makes from the source, for each target, and the data is there ... |
 | proof/aims | 230 | What a loop compares and changes, and the inputs that are aimed at that (inputs.lych): every number that turns begin with against every element that ... |
 | proof/cover | 180 | What a comparison has shown: which way each condition of the loop went in turns that the vectors made, and which of them needs more inputs, made for it by ... |
@@ -715,10 +715,10 @@ One line per file, from the first comment of each. [ARCHITECTURE.md](ARCHITECTUR
 | wire_line | 250 | Part of std/wire: messages as lines of a serial port or a pipe, and the side that offers functions there, in one thread: what a microcontroller needs |
 | wire_net | 20 | Part of std/wire: a connection to a server, outside of a browser |
 | wire_page | 80 | Part of std/wire: a connection to a server from a page, over the WebSocket of the browser (or of node) |
-| wire_serve | 530 | Part of std/wire: a program that offers functions to others over the network, with threads |
+| wire_serve | 540 | Part of std/wire: a program that offers functions to others over the network, with threads |
 | wire_shape | 600 | Part of std/wire: the types of another version of a program, whether they fit, and values turned from one into the other |
 | ws | 330 | WebSockets (RFC 6455): the server side on top of http_serve, and a client for ws:// and wss:// |
-| ws_held | 120 | Part of std/ws: how much memory the connections hold whose other side is a stranger. std/wire keeps the count, and refuses what goes beyond it |
+| ws_held | 140 | Part of std/ws: how much memory the connections hold whose other side is a stranger. std/wire keeps the count, and refuses what goes beyond it |
 | ws_receive | 400 | Part of std/ws: input, frames and their checks |
 | ws_send | 510 | Part of std/ws: output of a connection, and rooms |
 | x509 | 350 | X.509 certificates: DER parsing, signature checks and chain validation for https on Linux (std/tls), and the PEM files of servers (std/tls13) |
