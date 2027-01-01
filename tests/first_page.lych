@@ -100,7 +100,7 @@ test "json" {
 	assert json_decode[Row]("{\"id\": 1, \"name\": \"a\", \"more\": 2}")? == Row{id: 1, name: "a"}
 	assert json_decode[[]Row]("[{\"id\": 1, \"name\": \"a\"}]")?[0].id == 1 && json_decode[map[str]int]("{\"a\": 1}")?["a"] == 1
 	assert (json_decode[Row]("{\"id\": \"1\", \"name\": \"a\"}") or Row{id: -1}).id == -1
-	//| json_decode[Dyn](text)? for unknown shapes: d.name, d.items[0], for x in d.rows { }, d.size or 10; it encodes back as it was
+	//| json_decode[Dyn](text)? for unknown shapes: d.name, d.items[0], for x in d.rows { }, d.size or 10
 	text := "{\"name\":\"n\",\"items\":[1.50],\"rows\":[{\"a\":1}]}"
 	d := json_decode[Dyn](text)?
 	assert d.name == "n" && d.items[0] == 1.5 && (d.size or 10) == 10
@@ -197,7 +197,7 @@ test "url and db" {
 	db_insert(db, "jobs", Job{state: "due", at: 1})?
 	db_insert(db, "jobs", Job{state: "done", at: 0})?
 	assert map(db_select_as[Job](db, Query{table: "jobs", where: "state", eq: "due", order: "at", limit: 9})?, j => j.at) == [1, 5]
-	//| db_transaction(db, () => { ... }) !      kept as a whole or not at all, also when the process is killed
+	//| db_transaction(db, () => { ... }) !      all or nothing, also when the process is killed
 	db_transaction(db, () => {
 		db_insert(db, "jobs", job)?
 		fail "no"
@@ -218,7 +218,7 @@ test "time, csv, regex, hash and run" {
 	assert iso_to_unix("2026-12-18T17:43:56Z")? == 1797615836 && date_add_days(d, 14).year == 2026
 	//| csv    csv_parse(text) ![][]str   csv_text(rows [][]str) str (with quotes where needed)
 	assert csv_parse("a,\"b,c\"\n")? == [["a", "b,c"]] && trim(csv_text([["a", "b,c"]])) == "a,\"b,c\""
-	//| regex  re := regex_compile("^(\\S+) (\\d+)$")?     if m := regex_find(re, s) { m.groups[0] }: the first group; m.text is the whole match     regex_replace(re, s, "$1")
+	//| regex  re := regex_compile("^(\\S+) (\\d+)$")?     if m := regex_find(re, s) { m.groups[0] }: the first group; m.text is all of it     regex_replace(re, s, "$1")
 	re := regex_compile("^(\\S+) (\\d+)$")?
 	s := "ab 12"
 	if m := regex_find(re, s) { assert m.groups[0] == "ab" && m.groups[1] == "12" && m.text == s } else { assert false }
