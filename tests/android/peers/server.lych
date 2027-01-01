@@ -6,7 +6,7 @@ import "std/net"
 import "std/ws"
 
 const PAGE = "<!DOCTYPE html><meta name=viewport content='width=device-width'><title>Guest</title><body style='background: #dfd'>
-<h1>The page of the server</h1><p><button onclick='location = \"/second\"'>Second page</button> <button onclick='location.reload()'>Reload</button></p>
+<h1>The page of the server</h1><p><button onclick='location = \"/second\"'>Second page</button> <button onclick='location.reload()'>Reload</button> <button onclick='localStorage.clear(); say(\"forgot\")'>Forget</button></p>
 <p><button onclick='alert(prompt(\"lychee:peer\", \"look;9;5000;https%3A%2F%2F10.0.2.2%3A8443;\"))'>Try the app</button></p>
 <p><a href=/big>Large file</a> <a id=made download=made.bin>Made file</a></p>
 <p><a href=/refused>Refused file</a> <a href=/endless>Endless file</a> <a href=/silent>Silent file</a> <a href=/broken>Broken file</a></p>
@@ -31,25 +31,25 @@ const w = new WebSocket('wss://' + location.host + '/ws')
 w.onmessage = e => say('socket ' + e.data)
 w.onerror = () => say('socket bad')
 const by = localStorage.by
-fetch('/cached').then(r => r.text()).then(t => { localStorage.by = t; say('by ' + by); say('cached ' + t) })
-async function stores() {
+fetch('/cached').then(r => r.text()).then(t => { localStorage.by = t; say('by ' + by); say('cached ' + t); stores(t) })
+// What stands in the other kinds of storage, and whether all of it has the name of this server.
+async function stores(own) {
 	const had = []
 	try {
-		if ((await indexedDB.databases()).length) had.push('base')
-		await new Promise((y, n) => { const r = indexedDB.open('kept'); r.onsuccess = () => { r.result.close(); y() }; r.onerror = n })
+		for (const d of await indexedDB.databases()) had.push(d.name == own ? 'base' : 'strange base')
+		await new Promise((y, n) => { const r = indexedDB.open(own); r.onsuccess = () => { r.result.close(); y() }; r.onerror = n })
 	} catch (e) { had.push('no base') }
 	try {
-		if ((await caches.keys()).length) had.push('cache')
-		await (await caches.open('kept')).put('/kept', new Response('x'))
+		for (const k of await caches.keys()) had.push(k == own ? 'cache' : 'strange cache')
+		await (await caches.open(own)).put('/kept', new Response('x'))
 	} catch (e) { had.push('no cache') }
 	try {
 		const d = await navigator.storage.getDirectory()
-		for await (const k of d.keys()) had.push('file')
-		await d.getFileHandle('kept', {create: true})
+		for await (const k of d.keys()) had.push(k == own ? 'file' : 'strange file')
+		await d.getFileHandle(own, {create: true})
 	} catch (e) { had.push('no files') }
 	say('stores [' + had.join(' ') + ']')
 }
-stores()
 // Ways to another server, which has the port 8444.
 fetch('/away', {mode: 'no-cors', credentials: 'include'}).then(() => say('away good'), () => say('away refused'))
 const f = new WebSocket('wss://10.0.2.2:8444/caught')

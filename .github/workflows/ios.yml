@@ -126,7 +126,8 @@ jobs:
           # once more: what it kept is there
           xcrun simctl terminate "$DEVICE" org.lychee.trial-ios
           xcrun simctl launch --stderr="$PWD/out/again.txt" "$DEVICE" org.lychee.trial-ios
-          sleep 8; cat out/again.txt
+          for i in $(seq 1 60); do grep -q "TRIAL outside" out/again.txt && break; sleep 1; done
+          sleep 2; cat out/again.txt
           grep "TRIAL kept \[yes\]" out/again.txt || { echo "::error::nothing was kept"; failed=1; }
           grep "TRIAL touched" out/again.txt && { echo "::error::nobody touched a notification"; failed=1; }
           test -z "$failed"

@@ -319,14 +319,29 @@ fn turns(t Trial) {
 	back()
 }
 
-// A page finds all that one of these servers has stored before, or nothing at all.
+// A page finds only what its own server has stored before; the last of that may be lost.
 fn whole(t Trial, name str) {
 	said(t, "guest cached ${name}")
 	said(t, "guest stores [")
 	all := log()
-	good := contains(all, "TRIAL guest by undefined") && contains(all, "TRIAL guest kept undefined") && contains(all, "TRIAL guest stores []")
-	if contains(all, "TRIAL guest by ${name}") && contains(all, "TRIAL guest kept yes") { good = true }
-	check(t, "all that it has stored itself, or nothing", good, join(filter(lines(all), l => contains(l, "TRIAL guest by") || contains(l, "TRIAL guest kept") || contains(l, "TRIAL guest stores")), " "))
+	good := (contains(all, "TRIAL guest by undefined") || contains(all, "TRIAL guest by ${name}")) && !contains(all, "strange")
+	check(t, "it finds nothing of another server", good, join(filter(lines(all), l => contains(l, "TRIAL guest by") || contains(l, "TRIAL guest stores")), " "))
+}
+
+// The page has emptied its localStorage: then the next start of the app cannot tell whose the rest is, and all of it goes.
+fn forgotten(t Trial, how, name str) {
+	adb(["logcat", "-c"])
+	tap(t, [how])
+	said(t, "guest cached ${name}")
+	said(t, "guest stores []")
+	tap(t, ["Forget"])
+	said(t, "guest forgot")
+	back()
+	sees(t, "the app again", "Open wrong")
+	sleep(8000)
+	adb(["shell", "am", "force-stop", ID])
+	open(ID)
+	opens(t, how, name)
 }
 
 // Another server, and the app is stopped at once.
@@ -375,6 +390,7 @@ fn after_change(t Trial) {
 	opens(t, "Other port", "other")
 	forced(t, "Accept anew", "second")
 	opens(t, "Other port", "other")
+	forgotten(t, "Accept anew", "second")
 	all := log()
 	check(t, "no error of the system", !crashed(all, ID), "see peers.txt")
 }

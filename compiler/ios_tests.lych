@@ -191,8 +191,8 @@ test "an app for a phone is signed by the certificate that the profile names" {
 	found := false
 	from := 0
 	while from + 4 < len(mark) {
-		// [0] with two bytes of length: the signed attributes
-		if mark[from] == 0xA0 && mark[from + 1] == 0x82 && from < at && at < from + 4 + high(mark, from + 2, 2) {
+		// [0] with two bytes of length: the signed attributes. Any other bytes can look like that.
+		if mark[from] == 0xA0 && mark[from + 1] == 0x82 && from < at && at < from + 4 + high(mark, from + 2, 2) && from + 4 + high(mark, from + 2, 2) <= len(mark) {
 			set := mark[from..from + 4 + high(mark, from + 2, 2)]
 			set[0] = 0x31
 			if rsa_verify(key.n, key.e, "sha256", sha256(set), mark[len(mark) - len(key.n)..]) { found = true }
