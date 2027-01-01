@@ -34,31 +34,39 @@ fn _same_letter(c Ck, e PEnum, tparams []str, file, pos int) {
 // The first reading, when the program has such types: what it found wrong, or none.
 fn own_types_first(second Ck, prog Program) ?CheckOut {
 	if !any(prog.enums, e => e.base != "") { return none }
-	copy := _twin(prog)
-	c := new(copy)
+	files := len(prog.files)
+	only := prog.errors_only
+	all := prog.check_all
+	// It keeps the numbers of types, which are those of one reading.
+	ready := prog.ready
+	prog.errors_only = true
+	prog.check_all = false
+	prog.ready = none
+	// The types of the definitions are written over with the names that they mean, so that is done to copies.
+	ptys := map(prog.funcs, f => f.ptys)
+	rets := map(prog.funcs, f => f.ret)
+	ftys := map(prog.structs, s => s.ftys)
+	vtys := map(prog.enums, e => e.vtys)
+	for f in prog.funcs { f.ptys = f.ptys[..] }
+	for s in prog.structs { s.ftys = s.ftys[..] }
+	for e in prog.enums { e.vtys = map(e.vtys, tys => tys[..]) }
+	c := new(prog)
 	c.named = true
-	out := program(c, copy)
+	out := program(c, prog)
+	for i, t in ptys {
+		prog.funcs[i].ptys = t
+		prog.funcs[i].ret = rets[i]
+	}
+	for i, t in ftys { prog.structs[i].ftys = t }
+	for i, t in vtys { prog.enums[i].vtys = t }
+	prog.errors_only = only
+	prog.check_all = all
+	prog.ready = ready
+	// The functions that were written for types go again.
+	drop_files(prog, files)
 	second.said = c.said
 	if len(out.diags) == 0 { return none }
 	return out
-}
-
-// The program for the first reading, which writes names into the definitions and adds files: nothing of that is left
-// in the one that is read again. The trees of the bodies are the same, and nothing changes them.
-fn _twin(p Program) Program {
-	return Program{
-		...p,
-		funcs: map(p.funcs, f => PFunc{...f, ptys: f.ptys[..]}),
-		structs: map(p.structs, s => PStruct{...s, ftys: s.ftys[..]}),
-		enums: map(p.enums, e => PEnum{...e, vtys: map(e.vtys, tys => tys[..])}),
-		files: p.files[..],
-		trusted: p.trusted[..],
-		parses: p.parses[..],
-		errors_only: true,
-		check_all: false,
-		// They keep the numbers of types, which are those of one reading.
-		ready: none,
-	}
 }
 
 // What the first reading decided at a place where a number or a text has to be enough for the second one, such as
