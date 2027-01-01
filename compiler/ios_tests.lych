@@ -1,0 +1,201 @@
+// Tests of the apps for iOS that the compiler writes, by reading them again without a Mac.
+//   lychee test compiler/ios_tests.lych
+// .github/workflows/ios.yml tries them in the simulator, and lets the tools of Apple read them.
+
+import "std/compress"
+import "std/crypto"
+import "std/encoding"
+import "std/fs"
+import "std/hash"
+import "std/x509"
+import "std/zip"
+import "android"
+import "commands"
+import "ios"
+
+fn low(b []byte, at, n int) int {
+	v := 0
+	for k in 0..n { v = v | (int(b[at + k]) << (8 * k)) }
+	return v
+}
+
+fn high(b []byte, at, n int) int {
+	v := 0
+	for k in 0..n { v = v * 256 + int(b[at + k]) }
+	return v
+}
+
+fn made(lines_ []str, device bool) !map[str]str {
+	return ios.bundle(android.settings("My app-2", "1.2.3", lines_)?, {"index.html": "<p>x</p>", "a/b.svg": "<svg/>"}, "", commands.ios_shell(device)?, device)?
+}
+
+// The places of the commands of a kind in a program.
+fn commands_of(b []byte, kind int) []int {
+	at := 32
+	out := []
+	for _ in 0..low(b, 16, 4) {
+		if low(b, at, 4) == kind { append(out, at) }
+		at += low(b, at + 4, 4)
+	}
+	return out
+}
+
+test "the program is for the simulator or for a phone, and loads the frameworks" {
+	for device in [false, true] {
+		b := commands.ios_shell(device)?
+		at := commands_of(b, 0x32)
+		assert len(at) == 1 && low(b, at[0] + 8, 4) == [7, 2][int(device)]
+		assert low(b, at[0] + 12, 4) == 16 << 16
+		names := map(commands_of(b, 0xC), a => split(str(b[a + 24..a + low(b, a + 4, 4)]), "\0")[0])
+		for n in ["UIKit", "WebKit", "UserNotifications", "Foundation"] { assert contains(names, "/System/Library/Frameworks/${n}.framework/${n}") }
+		assert contains(names, "/usr/lib/libobjc.A.dylib")
+	}
+}
+
+test "what a block runs on a thread of the system can be run: it lies in the segment of the code" {
+	b := commands.ios_shell(true)?
+	// str x1, [x0, #32] and ldr x2, [x0, #40]
+	at := find(str(b), "\x01\x10\x00\xF9\x02\x14\x40\xF9")
+	code := commands_of(b, 0x19)[1]
+	assert at > 0 && at % 4 == 0 && at < low(b, code + 48, 8) && low(b, code + 60, 4) == 5
+}
+
+test "the files of an app and its Info.plist" {
+	files := made(["id br.com.x.my_app", "name A & B", "link my-notes", "color #102030 #405060", "allow notifications"], false)?
+	assert files["page/index.html"] == "<p>x</p>" && files["page/a/b.svg"] == "<svg/>" && !has(files, "page/lychee-old.html")
+	info := ios.read_plist(files["Info.plist"])?
+	// iOS takes no _ in this name.
+	assert ios.field_text(info, "CFBundleIdentifier") == "br.com.x.my-app"
+	assert ios.field_text(info, "CFBundleDisplayName") == "A & B" && ios.field_text(info, "CFBundleVersion") == "1.2.3"
+	assert contains(files["Info.plist"], "<string>my-notes</string>") && contains(files["Info.plist"], "iPhoneSimulator")
+	own := ios.field(info, "Lychee") or ios.Text("")
+	assert ios.field_text(own, "Color") == str(0x102030) && ios.field_text(own, "Night") == str(0x405060)
+	assert ios.field_text(own, "Notes") == "yes" && ios.field_text(own, "Saves") == "" && ios.field_text(own, "Server") == ""
+	assert ios.field_text(ios.field(own, "Types") or ios.Text(""), "html") == "text/html; charset=utf-8"
+	assert contains(made([], true)?["Info.plist"], "<string>iPhoneOS</string>")
+}
+
+test "property lists are read as they are written" {
+	v := ios.Table([ios.Pair{name: "a<b", value: ios.Text("x & \"y\"")}, ios.Pair{name: "n", value: ios.Number(-7)}, ios.Pair{name: "l", value: ios.List([ios.Truth(true), ios.Truth(false), ios.Data([1, 2, 3]), ios.List([]), ios.Table([])])}])
+	assert ios.read_plist(ios.plist(v))? == v
+	for bad in ["", "<plist>", "<plist><dict>", "<plist><dict><string>x</string></dict>", "<plist><array><string>x", "<plist><what/>", "<plist><integer>x</integer>"] { assert error_of(ios.read_plist(bad)) != "" }
+	deep := "${join(make([]str, 5000, "<array>"), "")}"
+	assert error_of(ios.read_plist(deep)) == "a property list is too deep"
+	assert hex_encode(ios.plist_der(ios.Table([ios.Pair{name: "b", value: ios.Truth(true)}, ios.Pair{name: "a", value: ios.Number(200)}]))) == "7016020101b01130070c0161020200c830060c01620101ff"
+}
+
+// The parts of a signature by their numbers, and where the sums of `sums` say that each page begins.
+fn parts(b []byte) map[int][]byte {
+	at := low(b, commands_of(b, 0x1D)[0] + 8, 4)
+	assert high(b, at, 4) == 0xFADE0CC0
+	out := {}
+	for k in 0..high(b, at + 8, 4) {
+		from := at + high(b, at + 16 + 8 * k, 4)
+		out[high(b, at + 12 + 8 * k, 4)] = b[from..from + high(b, from + 4, 4)]
+	}
+	return out
+}
+
+// Checks every sum of a signed app.
+fn check_sums(files map[str]str, others map[int]str) {
+	b := bytes(files[ios.PROGRAM])
+	p := parts(b)
+	d := p[0]
+	assert high(d, 0, 4) == 0xFADE0C02
+	at := high(d, 16, 4)
+	limit := high(d, 32, 4)
+	assert limit == low(b, commands_of(b, 0x1D)[0] + 8, 4)
+	for k in 0..high(d, 28, 4) { assert d[at + 32 * k..at + 32 * k + 32] == sha256(b[k * 4096..min(limit, (k + 1) * 4096)]) }
+	for n, text in others { assert d[at - 32 * n..at - 32 * n + 32] == sha256(bytes(text)) }
+	// The last segment ends where the file does.
+	link := commands_of(b, 0x19)[3]
+	assert low(b, link + 40, 8) + low(b, link + 48, 8) == len(b)
+	list := ios.field(ios.read_plist(files["_CodeSignature/CodeResources"]) or ios.Text(""), "files2") or ios.Text("")
+	for n, text in files {
+		if contains([ios.PROGRAM, "Info.plist", "PkgInfo", "_CodeSignature/CodeResources"], n) { continue }
+		sum := ios.field(ios.field(list, n) or ios.Text(""), "hash2") or ios.Text("")
+		assert sum == ios.Data(sha256(bytes(text)))
+	}
+}
+
+test "an app for the simulator has the sums of all its files, and no name" {
+	files := made([], false)?
+	ios.sign(files, "a.b", none, 0)?
+	check_sums(files, {1: files["Info.plist"], 3: files["_CodeSignature/CodeResources"]})
+	p := parts(bytes(files[ios.PROGRAM]))
+	assert keys(p) == [0, 2] && high(p[0], 12, 4) == 2
+	assert contains(str(p[0]), "a.b\0")
+}
+
+fn profile(cert []byte, app str) str {
+	return "junk<?xml version=\"1.0\"?><plist><dict><key>DeveloperCertificates</key><array><data>\n\t${base64_encode(cert)}\n</data></array><key>ExpirationDate</key><date>2030-01-01T00:00:00Z</date><key>Entitlements</key><dict><key>application-identifier</key><string>ABC.${app}</string><key>com.apple.developer.team-identifier</key><string>ABC</string><key>get-task-allow</key><true/><key>keychain-access-groups</key><array><string>ABC.*</string></array></dict></dict></plist>junk"
+}
+
+test "an app for a phone is signed by the certificate that the profile names" {
+	text := android.new_upload()?
+	certs := pem_certificates(text)
+	assert contains(error_of(ios.maker(text, profile(certs[0], "*"), certs)) or "", "AppleWWDRCAG3")
+	append(certs, certs[0])
+	assert contains(error_of(ios.maker(text, "junk", certs)) or "", "cannot be read")
+	m := ios.maker(text, profile(certs[0], "*"), certs)?
+	now := 1900000000 - 200000000
+	assert m.team == "ABC" && ios.refused(m, "br.com.x", now) == ""
+	assert contains(ios.refused(m, "br.com.x", 2000000000), "has ended")
+	assert contains(ios.refused(ios.maker(text, profile(certs[0], "br.com.y"), certs)?, "br.com.x", now), "is for br.com.y")
+	assert contains(ios.refused(ios.maker(text, profile([1, 2], "*"), certs)?, "br.com.x", now), "does not name")
+
+	files := made([], true)?
+	ios.sign(files, "br.com.x", m, now)?
+	p := parts(bytes(files[ios.PROGRAM]))
+	assert keys(p) == [0, 2, 5, 7, 0x10000]
+	check_sums(files, {1: files["Info.plist"], 3: files["_CodeSignature/CodeResources"], 5: str(p[5]), 7: str(p[7])})
+	assert contains(str(p[5]), "<string>ABC.br.com.x</string>") && contains(str(p[7]), "ABC.br.com.x")
+	assert files["embedded.mobileprovision"] == m.profile
+	// The signature is over what stands in it as a set, which has the sum of the list of sums.
+	mark := p[0x10000]
+	sum := sha256(p[0])
+	at := find(str(mark), str(android.der(4, sum)))
+	assert at > 0
+	key := m.signer.rsa or RsaKey{}
+	found := false
+	from := 0
+	while from + 4 < len(mark) {
+		// [0] with two bytes of length: the signed attributes
+		if mark[from] == 0xA0 && mark[from + 1] == 0x82 && from < at && at < from + 4 + high(mark, from + 2, 2) {
+			set := mark[from..from + 4 + high(mark, from + 2, 2)]
+			set[0] = 0x31
+			if rsa_verify(key.n, key.e, "sha256", sha256(set), mark[len(mark) - len(key.n)..]) { found = true }
+		}
+		from += 1
+	}
+	assert found
+
+	z := zip_from(str(ios.ipa("app", files)))?
+	assert contains(map(z.entries, e => e.name), "Payload/app.app/Info.plist") && zip_read(z, "Payload/app.app/app")? == files["app"]
+}
+
+test "the picture has no holes, in the sizes of the system" {
+	files := made(["color #0000ff"], false)?
+	icon := files["AppIcon60x60@2x.png"]
+	b := bytes(icon)
+	assert android.is_png(icon) && high(b, 16, 4) == 120 && high(b, 20, 4) == 120 && b[25] == 2
+	at := find(icon, "IDAT")
+	rows := zlib_decompress(icon[at + 4..at + 4 + high(b, at - 4, 4)])?
+	assert len(rows) == 120 * 361 && rows[1..4] == "\x00\x00\xFF"
+	// The fruit, in the middle.
+	middle := 361 * 60 + 1 + 180
+	assert rows[middle] > 200 && rows[middle + 2] < 100
+	assert ios.scaled("no picture", 120, 0) == "no picture"
+}
+
+test "a directory that is no app of ours stays" {
+	dir := make_temp_dir()?
+	make_dir("${dir}/x.app")?
+	write_file("${dir}/x.app/Info.plist", "mine")?
+	assert contains(error_of(commands.replace_app("${dir}/x.app", {"Info.plist": "a"})) or "", "is there already")
+	assert read_file("${dir}/x.app/Info.plist")? == "mine"
+	commands.replace_app("${dir}/y.app", {"Info.plist": "<key>Lychee</key>", "page/old": "1"})?
+	commands.replace_app("${dir}/y.app", {"Info.plist": "<key>Lychee</key>", "page/new": "2"})?
+	assert list_dir("${dir}/y.app/page")? == ["new"]
+	delete_tree(dir)?
+}

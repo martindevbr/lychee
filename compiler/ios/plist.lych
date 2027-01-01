@@ -1,0 +1,161 @@
+// Property lists, the form in which iOS reads what an app says of itself: written as XML, read from a provisioning profile, and written
+// as DER for the rights in a signature.
+
+import "std/encoding"
+import "../android"
+
+// A value of a property list: a text, a number, yes or no, bytes, a list, or names with values.
+enum Value {
+	Text(str)
+	Number(int)
+	Truth(bool)
+	Data([]byte)
+	List([]Value)
+	Table([]Pair)
+}
+
+struct Pair { name str  value Value }
+
+fn _escaped(s str) str { return replace(replace(replace(s, "&", "&amp;"), "<", "&lt;"), ">", "&gt;") }
+
+fn _xml(v Value, room str) str {
+	match v {
+		Text(s) { return "${room}<string>${_escaped(s)}</string>\n" }
+		Number(n) { return "${room}<integer>${n}</integer>\n" }
+		Truth(b) { return "${room}<${b}/>\n" }
+		Data(b) { return "${room}<data>${base64_encode(b)}</data>\n" }
+		List(all) { return "${room}<array>\n${join(map(all, x => _xml(x, "${room}\t")), "")}${room}</array>\n" }
+		Table(all) { return "${room}<dict>\n${join(map(all, p => "${room}\t<key>${_escaped(p.name)}</key>\n${_xml(p.value, "${room}\t")}"), "")}${room}</dict>\n" }
+	}
+}
+
+// A property list as the system reads it, in XML.
+fn plist(v Value) str {
+	return "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<!DOCTYPE plist PUBLIC \"-//Apple//DTD PLIST 1.0//EN\" \"http://www.apple.com/DTDs/PropertyList-1.0.dtd\">\n<plist version=\"1.0\">\n${_xml(v, "")}</plist>\n"
+}
+
+// ---- reading ----
+
+struct _Text { s str  at int }
+
+fn _space(t _Text) {
+	while t.at < len(t.s) && t.s[t.at] <= ' ' { t.at += 1 }
+}
+
+// Takes a tag such as <dict> or </key>, without its brackets.
+fn _tag(t _Text) !str {
+	_space(t)
+	if t.at >= len(t.s) || t.s[t.at] != '<' { fail "a property list ends early" }
+	n := find(t.s[t.at..], ">")
+	if n < 0 { fail "a property list ends early" }
+	out := t.s[t.at + 1..t.at + n]
+	t.at += n + 1
+	return out
+}
+
+// What stands before the tag that ends this one.
+fn _inside(t _Text, tag str) !str {
+	n := find(t.s[t.at..], "</${tag}>")
+	if n < 0 { fail "a property list has no </${tag}>" }
+	out := t.s[t.at..t.at + n]
+	t.at += n + len(tag) + 3
+	return replace(replace(replace(replace(replace(out, "&lt;", "<"), "&gt;", ">"), "&quot;", "\""), "&apos;", "'"), "&amp;", "&")
+}
+
+fn _value(t _Text, tag str, deep int) !Value {
+	if deep > 40 { fail "a property list is too deep" }
+	if tag == "true" || tag == "true/" { return Truth(true) }
+	if tag == "false/" { return Truth(false) }
+	if tag == "dict/" { return Table([]) }
+	if tag == "array/" { return List([]) }
+	if tag == "string/" { return Text("") }
+	if tag == "string" || tag == "date" { return Text(_inside(t, tag)?) }
+	if tag == "integer" { return Number(parse_int(trim(_inside(t, tag)?))?) }
+	if tag == "data" { return Data(base64_decode(join(filter(split(replace(replace(replace(_inside(t, tag)?, "\n", " "), "\t", " "), "\r", " "), " "), x => x != ""), ""))?) }
+	if tag == "array" {
+		out := []
+		while true {
+			next := _tag(t)?
+			if next == "/array" { return List(out) }
+			append(out, _value(t, next, deep + 1)?)
+		}
+	}
+	if tag == "dict" {
+		out := []
+		while true {
+			next := _tag(t)?
+			if next == "/dict" { return Table(out) }
+			if next != "key" { fail "a property list has <${next}> where a <key> should be" }
+			name := _inside(t, "key")?
+			append(out, Pair{name: name, value: _value(t, _tag(t)?, deep + 1)?})
+		}
+	}
+	fail "a property list has <${tag}>, which is not known"
+}
+
+fn read_plist(text str) !Value {
+	t := _Text{s: text, at: 0}
+	while true {
+		tag := _tag(t)?
+		if starts_with(tag, "?") || starts_with(tag, "!") || starts_with(tag, "plist") { continue }
+		return _value(t, tag, 0)?
+	}
+	fail "a property list is empty"
+}
+
+// The value of a name in a table, or none.
+fn field(v Value, name str) ?Value {
+	match v {
+		Table(all) {
+			for p in all {
+				if p.name == name { return p.value }
+			}
+		}
+		else { }
+	}
+	return none
+}
+
+fn field_text(v Value, name str) str {
+	if x := field(v, name) {
+		match x {
+			Text(s) { return s }
+			else { }
+		}
+	}
+	return ""
+}
+
+// ---- DER ----
+
+// Since iOS 15 the rights of an app stand in its signature in this form too: names in order, each with its value.
+fn plist_der(v Value) []byte {
+	return android.der(0x70, android.joined([android.der(2, android.raw([1])), _der(v)]))
+}
+
+fn _der(v Value) []byte {
+	match v {
+		Text(s) { return android.der(12, bytes(s)) }
+		Number(n) { return android.der(2, _der_int(n)) }
+		Truth(b) { return android.der(1, android.raw([255 * int(b)])) }
+		Data(b) { return android.der(4, b) }
+		List(all) { return android.der(0x30, android.joined(map(all, x => _der(x)))) }
+		Table(all) {
+			rows := map(all, p => p)
+			sort_by(rows, p => p.name)
+			return android.der(0xB0, android.joined(map(rows, p => android.der(0x30, android.joined([android.der(12, bytes(p.name)), _der(p.value)])))))
+		}
+	}
+}
+
+// A whole number with as few bytes as show its sign.
+fn _der_int(n int) []byte {
+	out := [byte(n & 255)]
+	left := n >> 8
+	while (left != 0 || out[len(out) - 1] >= 128) && (left != -1 || out[len(out) - 1] < 128) {
+		append(out, byte(left & 255))
+		left = left >> 8
+	}
+	reverse(out)
+	return out
+}

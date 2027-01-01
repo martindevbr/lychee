@@ -9,6 +9,8 @@ struct Entry {
 	data str
 	// 0 to press it, else how round its place must be: 4 bytes, or 16384 for a native library
 	round int
+	// what Unix lets everybody do with it, such as 493, which is rwxr-xr-x; 0 to say nothing
+	mode int
 }
 
 struct Archive {
@@ -75,9 +77,10 @@ fn archive(entries []Entry) Archive {
 		push(a.files, data)
 
 		push(a.list, "PK\x01\x02")
-		le(a.list, 20, 2)
+		if e.mode == 0 { le(a.list, 20, 2) } else { le(a.list, 0x314, 2) }
 		append(a.list, common...)
-		zeros(a.list, 12)
+		zeros(a.list, 8)
+		if e.mode == 0 { le(a.list, 0, 4) } else { le(a.list, (0x8000 | e.mode) << 16, 4) }
 		le(a.list, at, 4)
 		push(a.list, e.name)
 		a.count += 1

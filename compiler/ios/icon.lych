@@ -20,13 +20,13 @@ fn _read(png str) ?Picture {
 	holes := ""
 	at := 8
 	while at + 12 <= len(png) {
-		n := _be(png, at)
+		n := _number(png, at)
 		if at + 12 + n > len(png) { return none }
 		name := png[at + 4..at + 8]
 		data := png[at + 8..at + 8 + n]
 		if name == "IHDR" && n == 13 {
-			p.wide = _be(data, 0)
-			p.high = _be(data, 4)
+			p.wide = _number(data, 0)
+			p.high = _number(data, 4)
 			kind = int(data[9])
 			if data[8] != 8 || data[12] != 0 || p.wide < 1 || p.high < 1 || p.wide > 4096 || p.high > 4096 { return none }
 		} else if name == "PLTE" { colors = data } else if name == "tRNS" { holes = data } else if name == "IDAT" { push(pressed, data) }
@@ -76,7 +76,7 @@ fn _read(png str) ?Picture {
 	return p
 }
 
-fn _be(s str, at int) int { return (int(s[at]) << 24) | (int(s[at + 1]) << 16) | (int(s[at + 2]) << 8) | int(s[at + 3]) }
+fn _number(s str, at int) int { return (int(s[at]) << 24) | (int(s[at + 1]) << 16) | (int(s[at + 2]) << 8) | int(s[at + 3]) }
 
 fn _dot(p Picture, red, green, blue, full int) {
 	for v in [red, green, blue, full] { append(p.dots, byte(v)) }

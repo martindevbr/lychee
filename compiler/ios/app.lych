@@ -3,34 +3,6 @@
 
 import "../android"
 
-// A value of a property list: a text, a number, yes or no, a list, or names with values.
-enum Value {
-	Text(str)
-	Number(int)
-	Truth(bool)
-	List([]Value)
-	Table([]Pair)
-}
-
-struct Pair { name str  value Value }
-
-fn _escaped(s str) str { return replace(replace(replace(s, "&", "&amp;"), "<", "&lt;"), ">", "&gt;") }
-
-fn _xml(v Value, room str) str {
-	match v {
-		Text(s) { return "${room}<string>${_escaped(s)}</string>\n" }
-		Number(n) { return "${room}<integer>${n}</integer>\n" }
-		Truth(b) { return "${room}<${b}/>\n" }
-		List(all) { return "${room}<array>\n${join(map(all, x => _xml(x, "${room}\t")), "")}${room}</array>\n" }
-		Table(all) { return "${room}<dict>\n${join(map(all, p => "${room}\t<key>${_escaped(p.name)}</key>\n${_xml(p.value, "${room}\t")}"), "")}${room}</dict>\n" }
-	}
-}
-
-// A property list as the system reads it, in XML.
-fn plist(v Value) str {
-	return "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<!DOCTYPE plist PUBLIC \"-//Apple//DTD PLIST 1.0//EN\" \"http://www.apple.com/DTDs/PropertyList-1.0.dtd\">\n<plist version=\"1.0\">\n${_xml(v, "")}</plist>\n"
-}
-
 fn _texts(all []str) Value { return List(map(all, s => Text(s))) }
 
 // The name by which iOS knows an app: it has - where Android has _.
@@ -103,6 +75,20 @@ fn _icons(names []str) Value {
 fn _type(kind str) str {
 	if android.is_text(kind) { return "${kind}; charset=utf-8" }
 	return kind
+}
+
+// The archive of an app for a phone: its directory below Payload, where the program may be run.
+fn ipa(name str, files map[str]str) []byte {
+	names := keys(files)
+	sort_strs(names)
+	entries := []
+	for n in names {
+		mode := 420
+		if n == PROGRAM { mode = 493 }
+		append(entries, android.Entry{name: "Payload/${name}.app/${n}", data: files[n], mode: mode})
+	}
+	a := android.archive(entries)
+	return android.joined([a.files, a.list, android.ending(a, len(a.files))])
 }
 
 // The files of the directory of an app, without its signature. `files` are those of the page, `icon` is a PNG or "".

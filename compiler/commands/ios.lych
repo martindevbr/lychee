@@ -1,6 +1,7 @@
-// `build --target ios`: the page of a program as an app for iPhone and iPad, a directory NAME.app for the simulator.
+// `build --target ios`: the page of a program as an app for iPhone and iPad, a directory NAME.app for the simulator, or NAME.ipa for a phone.
 
 import "std/fs"
+import "std/x509"
 import "../android"
 import "../arm64"
 import "../check"
@@ -47,7 +48,8 @@ fn build_ios(path str, module []byte, out str) int {
 }
 
 fn ios_app(path str, module []byte, out str, report []str) !int {
-	if !ends_with(out, ".app") { fail "an app for iOS is written as NAME.app, for the simulator: ${out}" }
+	device := ends_with(out, ".ipa")
+	if !device && !ends_with(out, ".app") { fail "an app for iOS is written as NAME.app, for the simulator, or with -o NAME.ipa for an iPhone: ${out}" }
 	p := parts(path, module, report)?
 	if p.app.peers { fail "lychee.mod: `app allow peers` is not there on iOS yet, so std/peer would reach nobody (docs/IOS.md)" }
 	// The view cannot answer for https, so the page comes from its server whole.
@@ -55,16 +57,45 @@ fn ios_app(path str, module []byte, out str, report []str) !int {
 		p.files = {}
 		append(report, "the page comes from ${p.app.server}, and no file of it is in the app")
 	}
-	files := ios.bundle(p.app, p.files, p.icon, ios_shell(false)?, false)?
-	_replace(out, files)?
+	id := ios.app_id(p.app)
+	now := unix_time()
+	var who ?ios.Maker = none
+	if device {
+		who = ios_maker()?
+		if m := who {
+			why := ios.refused(m, id, now)
+			if why != "" { fail why }
+			append(report, "signed by the team ${m.team}")
+		} else { append(report, "nobody has signed it, so no iPhone takes it yet: name your key and your profile with LYCHEE_IOS_KEY and LYCHEE_IOS_PROFILE, or sign it with other tools; `lychee spec ios` says how") }
+	}
+	files := ios.bundle(p.app, p.files, p.icon, ios_shell(device)?, device)?
+	ios.sign(files, id, who, now)?
 	about(p.app, report)
+	if device {
+		bytes := ios.ipa(ios.PROGRAM, files)
+		write_file(out, str(bytes)) catch e { fail "cannot write ${out}: ${last_error()}" }
+		return len(bytes)
+	}
+	replace_app(out, files)?
 	size := 0
 	for _, data in files { size += len(data) }
 	return size
 }
 
+// Who signs an app for a phone: LYCHEE_IOS_KEY names a PEM file with the key, its certificate and that of Apple above it,
+// LYCHEE_IOS_PROFILE the provisioning profile. None when neither is there.
+fn ios_maker() !?ios.Maker {
+	key := env("LYCHEE_IOS_KEY") or ""
+	profile := env("LYCHEE_IOS_PROFILE") or ""
+	if key == "" && profile == "" { return none }
+	if key == "" || profile == "" { fail "an app for an iPhone needs both LYCHEE_IOS_KEY and LYCHEE_IOS_PROFILE" }
+	pem := read_file(key) catch e { fail "cannot read ${key}, which LYCHEE_IOS_KEY names: ${last_error()}" }
+	allowed := read_file(profile) catch e { fail "cannot read ${profile}, which LYCHEE_IOS_PROFILE names: ${last_error()}" }
+	return ios.maker(pem, allowed, pem_certificates(pem)) catch e { fail "the key ${key} cannot be used: ${e}" }
+}
+
 // Writes the directory of an app, in the place of one that was written before; anything else of this name stays.
-fn _replace(out str, files map[str]str) ! {
+fn replace_app(out str, files map[str]str) ! {
 	if path_kind(out) != "" {
 		if !contains(read_file(paths.px_join(out, "Info.plist")) or "", "<key>Lychee</key>") { fail "${out} is there already and is no app of Lychee's: remove it, or name another place with -o" }
 		delete_tree(out) catch e { fail "cannot remove the old ${out}: ${last_error()}" }
