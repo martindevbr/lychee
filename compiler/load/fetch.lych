@@ -263,6 +263,7 @@ fn pk_add(root, spec, from, cache str, look Look) ![]str {
 fn pk_get(root, cache str, look Look) ![]str {
 	p := load_project(root)?
 	lines := pk_locked(p, root, cache)?
+	again := _look_again(p, cache, look, lines)?
 	missing := []
 	for r in p.manifest.requires {
 		if !any(p.lock, l => l.path == r.path && l.version == r.version) { append(missing, Require{path: r.path, version: r.version, from: source(root, r.from)}) }
@@ -272,9 +273,34 @@ fn pk_get(root, cache str, look Look) ![]str {
 		for r in missing { p.lock = filter(p.lock, l => l.path != r.path) }
 		lock_tree(missing, p.lock, cache, lines)?
 		_look_at(p, old, cache, look, lines)?
-		save(p)?
 	}
+	if again || len(missing) > 0 { save(p)? }
 	return lines
+}
+
+// Looks again at the packages of a lock when one of them has a file for one system: an older lychee did not read it, or
+// not for every system. Fails when they can do more than the lock says, unless the user takes it. Whether the
+// lock has changed.
+fn _look_again(p Project, cache str, k Look, lines []str) !bool {
+	if !any(p.lock, l => any_for_system(pk_dir(cache, l.path, l.commit))) { return false }
+	news := []
+	changed := false
+	for i in 0..len(p.lock) {
+		l := p.lock[i]
+		if len(l.can) == 0 { continue }
+		found := k.at(p, l, cache) catch e { fail "cannot see what ${l.path} ${l.version} can do: ${e}" }
+		more := k.more(l.can, found)
+		if len(more) == 0 { continue }
+		append(news, "${l.path} ${l.version} can do more than lychee.lock says:")
+		for m in more {
+			append(news, "  ${m}")
+			if k.accept { append(lines, "${l.path} can ${m}") }
+		}
+		p.lock[i].can = map(found, f => split(f, "  // ")[0])
+		changed = true
+	}
+	if changed && !k.accept { fail "${join(news, "\n")}\nnothing was changed; if that is what you want, give the same command with --accept" }
+	return changed
 }
 
 // Downloads what a lock pins and is not in the cache, and checks it. `root` is where a source that is a directory

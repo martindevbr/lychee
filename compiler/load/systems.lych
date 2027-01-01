@@ -2,7 +2,9 @@
 // beside each other a program gets, for an import, a package and what only looks at the sources.
 
 import "std/fs"
+import "../check"
 import "../paths"
+import "../syntax"
 
 // What can stand before `.lych`. `linux` and `macos` hold for each processor, `linux-arm64` goes before `linux`.
 const SYSTEMS = ["windows", "linux", "linux-arm64", "macos", "macos-arm64", "wasm"]
@@ -57,7 +59,23 @@ fn file_for(source, from str, mode int) str {
 	return _stand_in(source, of(mode), p => file_exists(p))
 }
 
-// The same while a program is loaded.
+// Whether a file for one system, `source` with this text, imports the common one.
+fn takes_common(source, text str) bool { return _takes(source, syntax.parse_outline(text, source)) }
+
+fn _takes(source str, p syntax.Parsed) bool {
+	if system_in(source) == "" { return false }
+	for it in p.unit.items {
+		match it.k {
+			ItImport(text, _) {
+				if stands_in(source, paths.px_join(paths.dir(source), paths.source_path(check.unescape(text)))) { return true }
+			}
+			else { }
+		}
+	}
+	return false
+}
+
+// As file_for, while a program is loaded.
 fn own_file(l Loader, source str) str {
 	// The file that was named is in the program, whatever system it is for.
 	if l.main != "" && stands_in(l.main, source) { return l.main }
@@ -109,8 +127,15 @@ fn vary(files []str) bool {
 	return false
 }
 
+// Whether a directory, or one below it, has a file for one system. One that cannot be read may have.
+fn any_for_system(dir str) bool {
+	files := []
+	files_under(dir, "", files) catch e { return true }
+	return any(files, f => system_in(f) != "")
+}
+
 // The source files of a directory that a program of this mode gets.
 fn names_for(dir str, mode int) []str { return own_names(dir_names(dir), of(mode), "") }
 
-// A mode for each system that can have files of its own.
-fn every_system() []int { return [0, LINUX, LINUX + ARM, LINUX + ARM + MAC, WASM] }
+// A mode for each system that can have files of its own, and one for the chips, which get those for all.
+fn every_system() []int { return [0, LINUX, LINUX + ARM, LINUX + ARM + MAC, WASM, CHIP + S3] }

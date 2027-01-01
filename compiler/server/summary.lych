@@ -61,16 +61,8 @@ fn package_names(dir str) []str {
 	for n in out[..] {
 		common := load.common_file(n)
 		if common == n || contains(out, common) { continue }
-		p := syntax.parse_outline(load.ld_read(paths.px_join(dir, n)) or "", n)
-		for it in p.unit.items {
-			match it.k {
-				ItImport(text, _) {
-					source := paths.px_join(dir, paths.source_path(check.unescape(text)))
-					if load.stands_in(paths.px_join(dir, n), source) && file_exists(source) && !contains(out, common) { append(out, common) }
-				}
-				else { }
-			}
-		}
+		at := paths.px_join(dir, n)
+		if file_exists(paths.px_join(dir, common)) && load.takes_common(at, load.ld_read(at) or "") { append(out, common) }
 	}
 	sort_strs(out)
 	return out

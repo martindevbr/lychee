@@ -363,7 +363,10 @@ fn ld_import(l Loader, path, from str, pos int, dir str, aliased bool) int {
 		if has(l.commons, id) { return l.commons[id] }
 		// It is there already when this system has no file of its own.
 		if f := l.user_ids[id] {
-			if ld_key(l.prog.files[f]) == id { return f }
+			if ld_key(l.prog.files[f]) == id {
+				l.commons[id] = f
+				return f
+			}
 		}
 	}
 	if !common && has(l.user_ids, id) { return l.user_ids[id] }

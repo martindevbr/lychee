@@ -21,6 +21,7 @@ fn can_since(o Args, path, commit str) int {
 	}
 	for l in g.news { println(l) }
 	for l in g.named { println("// named only now, `${split(l, " ")[_kind_at(l)]} *` was there: ${l}") }
+	for l in g.skipped { println("// ${l}") }
 	if len(g.news) > 0 { return 1 }
 	println("nothing that it could not do at ${commit}")
 	return 0
@@ -63,15 +64,17 @@ fn grown_on_all(o Args, r Repository, tree, path, file str, tests bool, old_std 
 	if !now.varies && !before.varies { return g }
 	for mode in load.every_system() {
 		if mode == _mode_of(o) { continue }
+		name := load.of(mode).name
 		// What does not compile for a system does nothing there.
-		other := can_look(_args_for(o, mode, o.std_at), path, tests, []) or continue
+		there := can_look(_args_for(o, mode, o.std_at), path, tests, [])
+		if there == none { append(g.skipped, "${name}: does not compile, not compared") }
+		other := there or continue
 		old := before
 		if was != none {
 			// A program that did not compile there is measured by what it did on this system.
-			if f := _found_in(_args_for(o, mode, old_std), r, tree, file, tests) catch e { none } { old = f }
+			if f := _found_in(_args_for(o, mode, old_std), r, tree, file, tests) catch e { none } { old = f } else { append(g.skipped, "${name}: did not compile before, compared with ${load.of(_mode_of(o)).name}") }
 		}
 		more := powers.grown(old, other)
-		name := load.of(mode).name
 		_add_for(g.news, more.news, name)
 		_add_for(g.named, more.named, name)
 	}

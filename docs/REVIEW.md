@@ -18,7 +18,7 @@ This is a change of our own library, looked at in 16 seconds. Every changed line
 
 It compares the files as they lie here, also those that git does not know yet, with a commit, a tag or a branch. The file with `main` may be left out where it is clear. The repository and its index stay as they are.
 
-- **can reach:** the lines of [`lychee can --since`](CAPABILITIES.md). `named only now` is what a `*` covered before.
+- **can reach:** the lines of [`lychee can --since`](CAPABILITIES.md). `named only now` is what a `*` covered before. With files for one system beside the program the other systems are compared too, and one for which it does not compile is named: `windows: does not compile, not compared`.
 - **packages and limits:** new, changed and dropped packages of `lychee.lock` with what each can do, and `allow` lines of `lychee.mod` that came or went.
 - **interface:** functions, structs, enums, constants and globals that other files see and that are new, gone or of another type. `T` that became `!T` is one of them. Of a changed one, how often its name stands elsewhere.
 - **tests:** those that are altered or removed, by name. A wrong change passes most easily where its test was altered with it.

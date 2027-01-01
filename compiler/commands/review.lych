@@ -18,6 +18,8 @@ struct Review {
 	program str
 	reach []str
 	named []str
+	// systems for which the program does not compile, now or before
+	not_compared []str
 	packages []str
 	interface []str
 	altered_tests []str
@@ -112,6 +114,7 @@ fn review(o Args, a ReviewArgs, dir str) !Review {
 		g := _grown(o, repo, tree, main, below + name, false)?
 		out.reach = map(g.news, l => shown(l, 240))
 		out.named = map(g.named, l => shown(l, 240))
+		out.not_compared = g.skipped
 		weighs = any(_new_powers(o, g), l => _weighs(l))
 	}
 	out.packages = _packages(c, repo.top, tree)
@@ -316,6 +319,7 @@ fn review_text(r Review) str {
 		append(out, "can reach what it could not before (${r.program})")
 		_some(out, r.reach, 5)
 	}
+	for l in r.not_compared { append(out, "  ${l}") }
 	if len(r.named) > 0 {
 		append(out, "named only now, where `*` was there")
 		_some(out, r.named, 1)

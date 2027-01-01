@@ -386,6 +386,8 @@ fn nearest(name str, cands []str) str {
 	for cand in cands {
 		// Values without a name of their own, such as the box of `if v := optional`.
 		if cand == "" { continue }
+		// Each letter more or less is one step: most names are ruled out by that.
+		if abs(len(name) - len(cand)) > limit { continue }
 		d := distance(name, cand)
 		if d <= limit && (bd < 0 || d < bd || (d == bd && cand < best)) {
 			best = cand

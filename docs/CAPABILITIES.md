@@ -117,6 +117,8 @@ example.com/a/slug v1.0.0 <commit> sha256-<hex>
 can example.com/a/slug nothing
 ```
 
+`lychee get` looks again at a package with files for one system, or beside one, when the lock says less than it can do: a lychee before 0.53 did not read those files. Then it changes nothing and fails until it gets `--accept`.
+
 When a version is replaced, by `add` or because another package needs a newer one, what is new is printed and nothing is changed until the command gets `--accept`. A package that comes in with such a change counts as new altogether. A file that compiles for none of the systems it is for is shown as `unknown FILE`, and a generic function that nobody calls yet is taken by the names in it, with `*` for the targets. Tests of a package (`*_test.lych`) are left out, and others cannot import them.
 
 ## What this does not protect from
