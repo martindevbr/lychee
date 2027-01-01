@@ -4,7 +4,8 @@ import "../../tools/kit.lych"
 import "std/fs"
 import "std/time"
 
-struct Trial { failed int  out str }
+// `id` is the app that stands in front as far as the trial knows.
+struct Trial { failed int  out str  id str }
 
 fn adb(words []str) str {
 	line := ["adb"]
@@ -20,6 +21,8 @@ fn check(t Trial, what str, ok bool, seen str) {
 	}
 	println("FAILED  ${what}: ${seen}")
 	t.failed += 1
+	// The trial goes on and clears the log, so what the phone said until here is kept.
+	write_file(path_join(t.out, "failed-${t.failed}.txt"), log()) catch e { }
 }
 
 fn log() str {
@@ -80,7 +83,9 @@ fn _called(node, name str) bool {
 
 // Presses what the screen shows under one of these names. False when there is none for some seconds.
 fn tap(t Trial, names []str) bool {
-	for _ in 0..8 {
+	for n in 0..8 {
+		// The launcher of an emulator sometimes draws itself anew and covers the app.
+		if n == 3 && t.id != "" && contains(screen(), "nexuslauncher") { open(t.id) }
 		all := nodes()
 		for name in names {
 			for node in all {

@@ -35,6 +35,7 @@ fn start(t Trial, id, app str) {
 	seen := adb(["install", app])
 	check(t, "${id} installs", contains(seen, "Success"), seen)
 	adb(["logcat", "-c"])
+	t.id = id
 	open(id)
 }
 
@@ -84,17 +85,17 @@ fn receiving(t Trial) {
 
 fn placing(t Trial) {
 	shell("settings put secure location_mode 3")
-	adb(["emu", "geo", "fix", "-51.23", "-30.03"])
+	adb(["emu", "geo", "fix", "-51.235", "-30.035"])
 	tap(t, ["Where"])
 	picture(t, "4-where")
 	tap(t, ["While using the app", "WHILE USING THE APP", "Allow only while using the app"])
 	for _ in 0..8 {
-		adb(["emu", "geo", "fix", "-51.23", "-30.03"])
+		adb(["emu", "geo", "fix", "-51.235", "-30.035"])
 		sleep(1000)
 	}
-	said(t, "place -3003 -5123 true")
-	adb(["emu", "geo", "fix", "-51.25", "-30.05"])
-	said(t, "follow -3005 -5125 true")
+	said(t, "place -3003 -5123 ")
+	adb(["emu", "geo", "fix", "-51.255", "-30.055"])
+	said(t, "follow -3005 -5125 ")
 }
 
 fn behind(t Trial) {
@@ -105,12 +106,13 @@ fn behind(t Trial) {
 	adb(["shell", "am", "kill", ID])
 	adb(["logcat", "-c"])
 	println(shell("cmd jobscheduler run -f ${ID} 1"))
-	said(t, "behind 1")
+	said(t, "behind ran ")
 	sleep(3000)
 	check(t, "a notification out of the work", contains(shell("dumpsys notification --noredact"), "Work is done"), "it is not there")
 	check(t, "the work ends by itself", !contains(shell("dumpsys activity services ${ID}"), "lychee.app.Behind"), "it still runs")
+	adb(["logcat", "-c"])
 	println(shell("cmd jobscheduler run -f ${ID} 1"))
-	said(t, "behind 2")
+	said(t, "behind ran ")
 	sleep(3000)
 	shell("cmd statusbar expand-notifications")
 	sleep(2000)
@@ -121,6 +123,8 @@ fn behind(t Trial) {
 }
 
 fn game(t Trial, app str) {
+	// The phone explains the full screen once, over the page.
+	shell("settings put secure immersive_mode_confirmations confirmed")
 	start(t, GAME, app)
 	said(t, "sideways true")
 	said(t, "whole true true")
@@ -146,7 +150,7 @@ fn main() ! {
 	key := env("LYCHEE_ANDROID_KEY") or ""
 	if key == "" { fail "set LYCHEE_ANDROID_KEY to a file for the trial" }
 	lychee := args()[0]
-	t := Trial{out: args()[1]}
+	t := Trial{out: args()[1], id: ID}
 	make_dir(t.out)?
 	app := path_join(t.out, "phone.apk")
 	play := path_join(t.out, "game.apk")

@@ -19,7 +19,7 @@ const HOLE = "com.android.internal.display.cutout.emulation.tall"
 fn main() ! {
 	if env("LYCHEE_ANDROID_KEY") == none { fail "set LYCHEE_ANDROID_KEY to a file for the trial" }
 	lychee := full_path(args()[0])?
-	t := Trial{out: args()[1]}
+	t := Trial{out: args()[1], id: ID}
 	make_dir(t.out)?
 	server := path_join(t.out, "server.exe")
 	r := run_for(120, [lychee, "build", "tests/android/peers/server.lych", "-o", server], RunOptions{})?
@@ -208,6 +208,8 @@ fn before(t Trial, app, print str) ! {
 	stops(t, "Endless file", "endless.bin", 65536)
 	tap(t, ["Open"])
 	stops(t, "Silent file", "silent.bin", 0)
+	tap(t, ["Open"])
+	broken(t)
 	tap(t, ["My own back"])
 	tap(t, ["Open"])
 	sees(t, "its page once more", "The page of the server")
@@ -242,6 +244,18 @@ fn stops(t Trial, link, name str, least int) {
 	said(t, "ended 0 ")
 	sleep(3000)
 	check(t, "${name} ends with its page", contains(size_of(name), "No such file"), size_of(name))
+}
+
+// The server ends the connection in the middle of a file.
+fn broken(t Trial) {
+	tap(t, ["Broken file"])
+	tap(t, ["SAVE", "Save"])
+	sleep(5000)
+	check(t, "nothing stays of a file that ends too early", contains(size_of("broken.bin"), "No such file"), size_of("broken.bin"))
+	sees(t, "and its page stays", "The page of the server")
+	adb(["logcat", "-c"])
+	back()
+	said(t, "ended 0 ")
 }
 
 // Who holds a lock for multicast, as the phone tells it.

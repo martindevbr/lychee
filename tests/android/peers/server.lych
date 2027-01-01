@@ -9,7 +9,7 @@ const PAGE = "<!DOCTYPE html><meta name=viewport content='width=device-width'><t
 <h1>The page of the server</h1><p><button onclick='location = \"/second\"'>Second page</button> <button onclick='location.reload()'>Reload</button></p>
 <p><button onclick='alert(prompt(\"lychee:peer\", \"look;9;5000;https%3A%2F%2F10.0.2.2%3A8443;\"))'>Try the app</button></p>
 <p><a href=/big>Large file</a> <a id=made download=made.bin>Made file</a></p>
-<p><a href=/refused>Refused file</a> <a href=/endless>Endless file</a> <a href=/silent>Silent file</a></p>
+<p><a href=/refused>Refused file</a> <a href=/endless>Endless file</a> <a href=/silent>Silent file</a> <a href=/broken>Broken file</a></p>
 <p><input placeholder=Words> <span id=m style='font: 20px sans-serif'>Letters of the page</span></p>
 <link rel=preconnect href=https://10.0.2.2:8446>
 <img src=/near.svg onload='say(\"near good\")' onerror='say(\"near bad\")'>
@@ -93,9 +93,12 @@ fn handle(req Request) !Response {
 		if !contains(req.headers["user-agent"] or "", "Mozilla") { return Response{status: 500, type: "text/plain", body: "not now"} }
 		return Response{status: 200, type: "application/octet-stream", headers: {"Content-Disposition": "attachment; filename=\"refused.bin\""}, body: "x"}
 	}
-	if req.path == "/endless" || req.path == "/silent" {
+	if contains(["/endless", "/silent", "/broken"], req.path) {
 		c := make(chan str, 1)
-		if req.path == "/endless" { spawn(endless, c) } else { send(c, "x") }
+		if req.path == "/endless" { spawn(endless, c) }
+		if req.path == "/silent" { spawn(silent, c) }
+		// Nobody is left who could send more: the server ends the connection, and the file is not whole.
+		if req.path == "/broken" { send(c, "x") }
 		r := http_pieces("application/octet-stream", c)
 		r.headers = {"Content-Disposition": "attachment; filename=\"${req.path[1..]}.bin\""}
 		return r
@@ -112,6 +115,12 @@ fn endless(c chan str) {
 		send(c, repeat("x", 65536))
 		sleep(100)
 	}
+}
+
+fn silent(c chan str) {
+	send(c, "x")
+	while true { sleep(60000) }
+	send(c, "y")
 }
 
 fn hear(port int) {
