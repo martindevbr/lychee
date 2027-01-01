@@ -84,8 +84,11 @@ fn forger(to str) ![]byte {
 	move-result-object v0
 	invoke-virtual p1 Landroid/net/Uri;->getLastPathSegment()Ljava/lang/String;
 	move-result-object v1
-	new-instance v2 Ljava/io/File;
-	invoke-direct v2 v0 v1 Ljava/io/File;-><init>(Ljava/io/File;Ljava/lang/String;)V
+	# A new one each time: the page shows the picture and asks for its bytes at once, and neither may find a file that is just being written.
+	const-string v2 gift
+	const/4 v3 0
+	invoke-static v2 v3 v0 Ljava/io/File;->createTempFile(Ljava/lang/String;Ljava/lang/String;Ljava/io/File;)Ljava/io/File;
+	move-result-object v2
 	new-instance v3 Ljava/io/FileOutputStream;
 	invoke-direct v3 v2 Ljava/io/FileOutputStream;-><init>(Ljava/io/File;)V
 	const-string v0 <!--
