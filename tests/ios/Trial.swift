@@ -202,8 +202,11 @@ final class Closed: XCTestCase {
     for thing in [app.webViews.links["By touch"].firstMatch, app.webViews.buttons["A window"].firstMatch] {
       XCTAssertTrue(thing.waitForExistence(timeout: 30))
       thing.tap()
-      XCTAssertTrue(safari.wait(for: .runningForeground, timeout: 30), "a touch opens the browser")
-      sleep(4)
+      let ok = safari.wait(for: .runningForeground, timeout: 30)
+      if !ok { print(app.debugDescription) }
+      XCTAssertTrue(ok, "a touch opens the browser")
+      // until the server has heard of it
+      sleep(12)
       app.activate()
       XCTAssertTrue(app.wait(for: .runningForeground, timeout: 20))
       sleep(1)

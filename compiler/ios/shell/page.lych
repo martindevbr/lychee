@@ -103,12 +103,12 @@ fn _felt(me, name, event int) {
 	oc_super1(what, name, event)
 }
 
-// An address can carry data away. So a page that may not use the internet opens one only within a second after a touch, and one for
-// each touch; else the user is asked, who may have pressed the link by other means, such as VoiceOver.
+// An address can carry data away. So a page that may not use the internet opens one only within three seconds after a touch, and one
+// for each touch; else the user is asked, who may have pressed the link by other means, such as VoiceOver.
 fn _out(url int) {
 	scheme := lower(text_of(send(url, "scheme")))
 	if !contains(["https", "http", "mailto", "tel"], scheme) { return }
-	if fact("Closed") != "" && unix_ms() - touched > 1000 {
+	if fact("Closed") != "" && unix_ms() - touched > 3000 {
 		ask_to_open(url)
 		return
 	}
