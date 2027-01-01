@@ -77,6 +77,11 @@ fn _listy(c Ck, t int) bool {
 // Reports `a + b` of two lists, and a byte beside a text, and gives what stands for the result;
 // none for everything else.
 fn slip(c Ck, op str, l, r U, le, re tree.TE, pos int) ?tree.TE {
+	if op == "<<" && _listy(c, le.ty) {
+		xs := or_text(as_text(l), "xs")
+		error(c, pos, "E012", _NO_PUSH, "write `append(${xs}, ${or_text(as_text(r), "x")})`")
+		return te_at(tree.TeInt(0), tree.TY_ERR, pos)
+	}
 	if op == "+" && _listy(c, le.ty) && _listy(c, re.ty) {
 		error(c, pos, "E012", "'+' does not join lists", _join_fix(as_text(l), r))
 		return te_at(tree.TeInt(0), tree.TY_ERR, pos)
@@ -86,6 +91,22 @@ fn slip(c Ck, op str, l, r U, le, re tree.TE, pos int) ?tree.TE {
 		return te_at(tree.TeBool(false), tree.TY_BOOL, pos)
 	}
 	return none
+}
+
+const _NO_PUSH = "'<<' shifts the bits of an int; it adds nothing to a list"
+
+// `xs << i * 2` is read as `(xs << i) * 2`: the item that was meant goes on.
+fn further(c Ck, l U, op str, r U) {
+	if len(c.diags) == 0 || c.diags[len(c.diags) - 1].msg != _NO_PUSH { return }
+	match l.k {
+		UBinary(inner, xs, x) {
+			if inner != "<<" { return }
+			item := "x"
+			if as_text(x) != "" && as_text(r) != "" { item = "${as_text(x)} ${op} ${as_text(r)}" }
+			c.diags[len(c.diags) - 1].fix = "write `append(${or_text(as_text(xs), "xs")}, ${item})`"
+		}
+		else { }
+	}
 }
 
 // One more item is `append` on a copy; more of them take a loop.
