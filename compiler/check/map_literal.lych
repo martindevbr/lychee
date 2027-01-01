@@ -75,7 +75,7 @@ fn dyn_mixed(c Ck, us []U) bool {
 			for u in done {
 				match u.k {
 					UDone(e) {
-						t := e.ty
+						t := bare(c, e.ty)
 						if t == tree.TY_BYTE || t == tree.TY_FLOAT { t = tree.TY_INT }
 						if first < 0 { first = t }
 						if t == tree.TY_ERR { return false }
@@ -85,7 +85,7 @@ fn dyn_mixed(c Ck, us []U) bool {
 				}
 			}
 			us[1] = U{k: UList(done), pos: us[1].pos}
-			return mixed
+			return mixed || own_mixed(c, done, us[1].pos)
 		}
 		else { return false }
 	}

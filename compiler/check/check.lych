@@ -40,7 +40,7 @@ fn check(prog Program) CheckOut {
 }
 
 fn program(c Ck, prog Program) CheckOut {
-	if c.recording { c.named = true } else if !c.named { if first := own_types_first(prog) { return first } }
+	if c.recording { c.named = true } else if !c.named { if first := own_types_first(c, prog) { return first } }
 	tt := c.tt
 	out := tree.TProg{types: tt, funcs: [], structs: [], enums: [], const_names: [], const_vals: [], global_names: [], global_tys: [], files: prog.files, trusted: prog.trusted}
 	// Names of the standard library, and the file of every type.

@@ -32,26 +32,47 @@ fn _same_letter(c Ck, e PEnum, tparams []str, file, pos int) {
 }
 
 // The first reading, when the program has such types: what it found wrong, or none.
-fn own_types_first(prog Program) ?CheckOut {
+fn own_types_first(second Ck, prog Program) ?CheckOut {
 	if !any(prog.enums, e => e.base != "") { return none }
-	files := len(prog.files)
-	only := prog.errors_only
-	all := prog.check_all
-	prog.errors_only = true
-	prog.check_all = false
-	// It keeps the numbers of types, which are those of one reading.
-	ready := prog.ready
-	prog.ready = none
-	c := new(prog)
+	copy := _twin(prog)
+	c := new(copy)
 	c.named = true
-	out := program(c, prog)
-	prog.errors_only = only
-	prog.check_all = all
-	prog.ready = ready
-	// The functions that were written for types go again.
-	drop_files(prog, files)
+	out := program(c, copy)
+	second.said = c.said
 	if len(out.diags) == 0 { return none }
 	return out
+}
+
+// The program for the first reading, which writes names into the definitions and adds files: nothing of that is left
+// in the one that is read again. The trees of the bodies are the same, and nothing changes them.
+fn _twin(p Program) Program {
+	return Program{
+		...p
+		funcs: map(p.funcs, f => PFunc{...f, ptys: f.ptys[..]})
+		structs: map(p.structs, s => PStruct{...s, ftys: s.ftys[..]})
+		enums: map(p.enums, e => PEnum{...e, vtys: map(e.vtys, tys => tys[..])})
+		files: p.files[..]
+		trusted: p.trusted[..]
+		parses: p.parses[..]
+		errors_only: true
+		check_all: false
+		// They keep the numbers of types, which are those of one reading.
+		ready: none
+	}
+}
+
+// What the first reading decided at a place where a number or a text has to be enough for the second one, such as
+// whether a map literal is a JSON value. A generic function is there once for all types over the same base, so two
+// answers at one place are an error with the text in fix.
+fn said(c Ck, pos int, what, now, fix str) str {
+	key := "${c.file}:${pos}:${what}"
+	if !c.named { return c.said[key] or now }
+	if has(c.said, key) && c.said[key] != now {
+		error(c, pos, "E012", "${what} here means one thing for one type of the program and another for the next", fix)
+		return now
+	}
+	c.said[key] = now
+	return now
 }
 
 // Takes out the files that were written for types after the first `n` files.
@@ -252,6 +273,10 @@ fn own_fix(c Ck, got, want int) str {
 		if way != "" { return "convert with `${n}(${way})`" }
 		return ""
 	}
+	if is_dyn(c, got) && bare(c, want) != want {
+		t := show(c, want)
+		return "write the type where the value is made: `${t}{...}`, or `json_decode[${t}](text)?` for a text"
+	}
 	if tree.tt_is_list(tt, got) && tree.tt_is_list(tt, want) && bare(c, got) == bare(c, want) {
 		made := show(c, tt.a[want])
 		if over(c, tt.a[got]) >= 0 || over(c, tt.a[want]) >= 0 { return "make a list of them: `map(xs, x => ${made}(x))`" }
@@ -266,4 +291,24 @@ fn _as_plain(c Ck, from, to int) str {
 	if contains([tree.TY_INT, tree.TY_FLOAT, tree.TY_BYTE], from) && to != tree.TY_BYTE { return "${show(c, to)}(x)" }
 	if from == tree.TY_INT { return "byte(x)" }
 	return ""
+}
+
+// Whether values that are all numbers or all texts make a JSON value of a map literal, because they are of several
+// types of the program: `{"id": o.id, "total": o.total}`.
+fn own_mixed(c Ck, us []U, pos int) bool {
+	now := "map"
+	t := -1
+	for u in us {
+		match u.k {
+			UDone(e) { if t < 0 && bare(c, e.ty) != e.ty { t = e.ty } }
+			else { }
+		}
+	}
+	for u in us {
+		match u.k {
+			UDone(e) { if t >= 0 && !own_literal(c, e, t) && e.ty != t { now = "json" } }
+			else { }
+		}
+	}
+	return said(c, pos, "this map literal", now, "say which: `var m Dyn = {...}`") == "json"
 }

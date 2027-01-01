@@ -113,6 +113,8 @@ fn dyn_into(c Ck, e tree.TE, t int) bool {
 	if trusted(c) && t >= 0 && tree.tt_is_opt(tt, t) && tt.a[t] == from { return false }
 	if is_dyn(c, from) {
 		if t < 0 || t == tree.TY_VOID || t == tree.TY_NONE || t == tree.TY_EMPTY || t == tree.TY_ERR || t == tree.TY_PTR || tree.tt_has_var(tt, t) || tree.tt_is_fn(tt, t) || tree.tt_is_chan(tt, t) { return false }
+		// A JSON value is a number or a text like any other: the program says which of its types that is.
+		if !trusted(c) && bare(c, t) != t { return false }
 		if _leaves_unless(c, e, t) { return true }
 		made = _dyn_as(c, _again(e), te_str(_dyn_name(c, e), e.pos), t)
 	} else if is_dyn(c, t) {
