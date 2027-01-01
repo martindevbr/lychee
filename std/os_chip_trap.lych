@@ -337,13 +337,19 @@ fn __lost_search() bool {
 	s := __cyc_state()
 	if s == 0 { return true }
 	if __ld(s + __CS_BUSY) != 0 || __ld(s + __CS_STEP) != 0 { return false }
-	for w in [__CS_LISTS, __CS_WAY, __CS_OPEN, __CS_FOUND, __CS_GROUPS] {
-		old := __ld(s + w)
-		__fill(s + w, 24, 0)
-		if old != 0 { __rawfree(old) }
-	}
+	__lost_list(s + __CS_LISTS)
+	__lost_list(s + __CS_WAY)
+	__lost_list(s + __CS_OPEN)
+	__lost_list(s + __CS_FOUND)
+	__lost_list(s + __CS_GROUPS)
 	__fill(s + __CS_TRY, 768, 0)
 	return true
+}
+
+fn __lost_list(at int) {
+	old := __ld(at)
+	__fill(at, 24, 0)
+	if old != 0 { __rawfree(old) }
 }
 
 // Where the table can lie: w, with what is there. +0 the first block, +4 the end, +8 the next free place of the list of what is to be followed,
