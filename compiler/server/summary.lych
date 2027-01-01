@@ -109,11 +109,19 @@ fn quote(s str) str {
 }
 
 fn sm_const(p syntax.Parsed, e syntax.Expr) str {
-	u := check.cv_expr(check.Conv{ids: p.ids, notes: p.notes}, e)
+	return _const_words(check.cv_expr(check.Conv{ids: p.ids, notes: p.notes}, e))
+}
+
+fn _const_words(u check.U) str {
 	match u.k {
 		UInt(v) | UChar(v) { return str(v) }
 		UBool(b) { return str(b) }
 		UStr(t) { return quote(t) }
+		UCall(n, args) {
+			// `Cents(250)`
+			if len(args) == 1 && syntax.type_like(n) { return "${n}(${_const_words(args[0])})" }
+			return "?"
+		}
 		else { return "?" }
 	}
 }
@@ -155,6 +163,7 @@ fn sm_file(s SmState, path str) str {
 		s.diags = p.diags
 		return ""
 	}
+	needs := needs_in(key, p, standard)
 	out := []
 	passed := []
 	for it in p.unit.items {
@@ -186,6 +195,14 @@ fn sm_file(s SmState, path str) str {
 	}
 	for it in p.unit.items {
 		match it.k {
+			ItType(n, base) {
+				if !starts_with(n, "_") { push(out, "type ${n} ${base}\n") }
+			}
+			else { }
+		}
+	}
+	for it in p.unit.items {
+		match it.k {
 			ItStruct(n, tps, ms, _, c) {
 				if !starts_with(n, "_") { push(out, "${_struct_word(c)} ${n}${syntax.tparams_text(tps)} { ${join(map(ms, m => syntax.member_text(m, true)), ", ")} }\n") }
 			}
@@ -206,7 +223,7 @@ fn sm_file(s SmState, path str) str {
 				if top { push(out, "test \"${check.unescape(n)}\"\n") }
 			}
 			ItFn(f) {
-				if !starts_with(f.name, "_") && !(standard && f.is_extern) { push(out, function(f)) }
+				if !starts_with(f.name, "_") && !(standard && f.is_extern) { push(out, with_needs(f, needs)) }
 			}
 			else { }
 		}

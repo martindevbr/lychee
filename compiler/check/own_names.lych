@@ -1,0 +1,43 @@
+// How messages name a type where two files have one of the same name, and how a fix writes it.
+
+import "../tree"
+
+// A type as the file being checked writes it: `it.Kg` for one of a file that is imported as `it`.
+fn here(c Ck, t int) str {
+	tt := c.tt
+	if tree.tt_is_list(tt, t) { return "[]${here(c, tt.a[t])}" }
+	if tree.tt_is_opt(tt, t) { return "?${here(c, tt.a[t])}" }
+	if tree.tt_is_map(tt, t) { return "map[${here(c, tt.a[t])}]${here(c, tt.b[t])}" }
+	if !tree.tt_is_named(tt, t) || has(c.inst_gen, tt.name[t]) || !user_scope(c, c.file) { return show(c, t) }
+	n := tt.name[t]
+	w := written(n)
+	if resolve(c, w) == n { return w }
+	for l in c.m.fscopes[c.file].links { if l.alias != "" && exports_has(c, l.file, w, n) { return "${l.alias}.${w}" } }
+	return w
+}
+
+// The names of two types for one message: with the file of each where they are the same.
+fn apart_names(c Ck, a, b int) []str {
+	x := show(c, a)
+	y := show(c, b)
+	if a == b || shown(x) != shown(y) { return [x, y] }
+	tt := c.tt
+	while tt.kind[a] == tt.kind[b] && !tree.tt_is_named(tt, a) {
+		if tree.tt_is_map(tt, a) && tt.a[a] == tt.a[b] {
+			a = tt.b[a]
+			b = tt.b[b]
+		} else if tree.tt_is_map(tt, a) || tree.tt_is_list(tt, a) || tree.tt_is_opt(tt, a) || tree.tt_is_chan(tt, a) {
+			a = tt.a[a]
+			b = tt.a[b]
+		} else {
+			return [x, y]
+		}
+	}
+	return ["${x}${_from(c, a)}", "${y}${_from(c, b)}"]
+}
+
+fn _from(c Ck, t int) str {
+	if !tree.tt_is_named(c.tt, t) { return "" }
+	if f := c.m.type_files[c.tt.name[t]] { return " of \"${file_label(c, c.file, f)}\"" }
+	return ""
+}

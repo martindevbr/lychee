@@ -237,7 +237,8 @@ fn _assigned(b Body, name str, target, value U, pos int) U {
 	value = _sum_first(value, name)
 	op := _sum_op(b, value, name)
 	t := var_type(c, name)
-	plain := t == tree.TY_INT || t == tree.TY_FLOAT || t == tree.TY_BOOL
+	of := bare(c, t)
+	plain := of == tree.TY_INT || of == tree.TY_FLOAT || of == tree.TY_BOOL
 	if b.looks {
 		fix := "what works: `${name} += value`, `${name} = min(${name}, value)`, or one result for each turn, `parallel for i, x in xs { out[i] = work(x) }`, and a plain `for` over `out` after it"
 		if t == tree.TY_STR { fix = "write the parts to a list, `parts[i] = text`, and use `join(parts, \"\")` after the loop" }

@@ -1,0 +1,266 @@
+// Types of their own over a number or a text, `type Cents int`. What they refuse is in compiler/check_cases.lych.
+import "std/args"
+import "std/csv"
+import "std/db"
+import "std/fs"
+import "std/json"
+import "std/ui"
+import "std/template"
+import "own_types/units.lych" as units
+
+type Cents int
+
+type Meters float
+
+type Email str
+
+type Flag byte
+
+const FEE = Cents(250)
+
+const STEPS = [Meters(1), Meters(2.5)]
+
+struct Item { id int  name Email  price Cents  old ?Cents  size Meters  flag Flag = 'n' }
+
+struct Pair[A, B] { a A  b B }
+
+enum Event { Paid(Cents), Moved(Meters, Email), Nothing }
+
+fn add(a, b Cents) Cents { return a + b }
+
+fn checked(n int) !Cents {
+	if n < 0 { fail "below zero" }
+	return Cents(n)
+}
+
+fn biggest[T](xs []T) T {
+	best := xs[0]
+	for x in xs { if x > best { best = x } }
+	return best
+}
+
+fn count_up[K](m map[K]Cents, k K) { m[k] = (m[k] or 0) + 1 }
+
+test "arithmetic keeps the type" {
+	a := Cents(700)
+	var b Cents = 50
+	assert a + b == 750 && a - b == 650 && -b == -50 && add(a, 1) == 701
+	assert a * 3 == 2100 && 3 * a == 2100 && a / 2 == 350 && a % 100 == 0
+	n := 4
+	assert a * n == 2800 && n * a == Cents(2800) && a / n == 175 && b % n == 2
+	a += 5
+	a -= b
+	a *= 2
+	assert a == 1310 && a > b && b <= 50 && a != b
+	assert int(a) / int(b) == 26 && float(a) == 1310.0
+	m := Meters(2)
+	assert m * 1.5 == 3.0 && m + 1 == 3.0 && m / 4.0 == 0.5 && -m < 0 && int(m) == 2
+	assert str(m) == "2.0" && FEE + a == 1560 && STEPS[1] - STEPS[0] == 1.5
+}
+
+test "text and bytes" {
+	e := Email("ann@example.com")
+	assert "to ${e}" == "to ann@example.com" && str(e) == "ann@example.com" && "<" + e + ">" == "<ann@example.com>"
+	assert e == "ann@example.com" && e < Email("bob") && len(str(e)) == 15
+	var f Flag = 'a'
+	assert f == 'a' && f < 'b' && byte(f) == 97 && int(f) == 97 && "${f}" == "97"
+	assert "${Cents(5)}" == "5" && "${[Cents(5)]}" == "[5]"
+	// A type with arguments shows what is in them.
+	assert "${Pair{a: e, b: FEE}}" == "Pair[str, int]{a: \"ann@example.com\", b: 250}"
+}
+
+test "lists, maps and optionals" {
+	xs := [Cents(3), 1, 2]
+	append(xs, 9)
+	xs[0] = 4
+	assert xs == [4, 1, 2, 9] && sum(xs) == 16 && max_of(xs) == 9 && contains(xs, 2) && biggest(xs) == 9
+	sort_by(xs, x => -x)
+	assert xs == [9, 4, 2, 1] && map(xs, x => x * 2)[0] == 18 && fold(xs, Cents(0), (t, x) => t + x) == 16
+	sort(xs, (x, y) => x < y)
+	assert xs[0] == 1 && min(5, xs[3]) == 5 && xs[1..3] == [2, 4]
+	assert make([]Cents, 2) == [0, 0] && len(make([]Email, 2)) == 2
+	m := {}
+	m[Email("a")] = Cents(5)
+	m["b"] = 7
+	m["b"] += 1
+	assert m["b"] == 8 && m["a"] + 1 == 6 && (m["c"] or 3) == 3 && has(m, "a") && keys(m) == ["a", "b"]
+	t := 0
+	for k, v in m { t += int(v) + len(str(k)) }
+	assert t == 15
+	n := make(map[Cents]str)
+	n[5] = "five"
+	assert n[Cents(5)] == "five"
+	count_up(m, Email("z"))
+	assert m["z"] == 1
+	var o ?Cents = none
+	assert (o or 4) == 4
+	o = 6
+	if v := o { assert v + 1 == 7 } else { assert false }
+	assert o == 6 && checked(5)? == 5 && (checked(-1) or 9) == 9
+}
+
+test "match" {
+	said := ""
+	match Cents(5) {
+		1 | 5 { said = "five" }
+		else { }
+	}
+	match Email("x") {
+		"x" { said += " x" }
+		else { }
+	}
+	match Moved(2, "q") {
+		Paid(c) { said += " ${c + 1}" }
+		Moved(d, e) { said += " ${d * 2} ${e}" }
+		Nothing { }
+	}
+	assert said == "five x 4.0 q"
+}
+
+test "structs, json and forms" {
+	i := Item{id: 1, name: "pen", price: 120, size: 1}
+	assert i.old == none && i.flag == 'n' && i.price * 2 == 240 && Item{...i, old: 5}.old == 5
+	text := json_encode(i)
+	assert text == "{\"id\":1,\"name\":\"pen\",\"price\":120,\"old\":null,\"size\":1,\"flag\":110}" || contains(text, "\"price\":120")
+	assert json_decode[Item](text)? == i && json_decode[map[str]Cents]("{\"a\":1}")?["a"] == 1
+	assert contains(error_of(json_decode[Item]("{\"price\":\"x\"}")) or "", "field \"price\": expected int")
+	assert json_decode[[]Event](json_encode([Paid(5), Moved(1, "a"), Nothing]))? == [Paid(5), Moved(1, "a"), Nothing]
+	assert form_decode[Item]("name=pen&price=120&size=1")?.price == 120
+	d := json_decode[Dyn]("{\"n\": 5}")?
+	assert Cents(d.n) == 5
+	assert json_encode({"a": FEE}) == "{\"a\":250}"
+}
+
+test "rows" {
+	dir := make_temp_dir()?
+	db := db_open(path_join(dir, "a.db"))?
+	id := db_insert(db, "items", Item{name: "pen", price: 120, old: 90, size: 1.5})?
+	got := db_row_as[Item](db, "items", id)? or Item{}
+	assert got.price == 120 && got.old == 90 && got.name == "pen" && got.size == 1.5
+	assert len(db_select_as[Item](db, Query{table: "items", where: "price", eq: "120"})?) == 1
+	db_close(db)
+	delete_tree(dir)?
+	c := csv_from(() => none)
+	assert csv_row_as[Item](c)? == none
+}
+
+struct Opts { files []str  limit ?Cents  to Email }
+
+test "arguments and templates" {
+	o := args_parse[Opts]("x [--limit N] --to NAME FILES...", ["--limit", "5", "--to", "ann", "f"])?
+	assert o.limit == 5 && o.to == "ann"
+	assert template_render("{{ name }} {{ price }}", Item{name: "pen", price: 5})? == "pen 5"
+}
+
+fn work(c chan Cents, x Cents, i Item) { send(c, x * 2 + i.price) }
+
+test "threads" {
+	c := make(chan Cents)
+	t := spawn(work, c, 5, Item{price: 1})
+	assert recv(c)? == 11
+	wait(t)
+	xs := map(make([]int, 100), (_ int) => Cents(1))
+	var total Cents = 0
+	parallel for x in xs { total += x }
+	assert total == 100
+	out := make([]Cents, 100)
+	parallel for i, x in xs { out[i] = x * i }
+	assert out[99] == 99 && sum(parallel_map(xs, x => x + 1)) == 200
+}
+
+fn plus(c Cents, n int) Cents { return c + Cents(n) }
+
+fn applied(f fn(Cents) Cents, c Cents) Cents { return f(c) }
+
+struct Node { v Cents  kids []Node }
+
+fn whole(n Node) Cents { return n.v + sum(map(n.kids, whole)) }
+
+test "methods, functions as values and a type in itself" {
+	c := Cents(5)
+	assert c.plus(2) == 7 && applied(x => x * 2, c) == 10 && applied(x => x + 1, 4) == 5
+	assert whole(Node{v: 1, kids: [Node{v: 2}, Node{v: 3}]}) == 6 && (attempt(() => plus(c, 1)) or 0) == 6
+}
+
+test "another file" {
+	p := units.Parcel{code: "a", weight: 1500}
+	assert units.heavier(p.weight, units.PARCEL) == 2000 && units.shown(p.weight) == "1.5 kg"
+	g := units.Grams(3) + p.weight
+	assert g == 1503 && json_encode(p) == "{\"code\":\"a\",\"weight\":1500}"
+}
+
+struct Form { price Cents  name Email  size ?Meters }
+
+test "pages" {
+	f := Form{price: 5, name: "ann"}
+	assert html_text(html("<b title='${f.price}'>${f.name} ${f.price * 2}</b>")) == "<b title=\"5\">ann 10</b>"
+	assert contains(html_text(html("<input bind=${f.price}>")), "value=\"5")
+}
+
+// A type with the name of another file in a signature, a field, a variant and a generic function.
+struct Load { sack units.Sack  all []units.Sack }
+
+enum Cargo { One(units.Sack), None }
+
+fn in_it(s units.Sack) int { return s.n }
+
+fn first_of[T](xs []T, s units.Sack) T { return xs[s.n] }
+
+test "qualified names beside such a type" {
+	l := Load{sack: units.Sack{n: 1}, all: [units.Sack{n: 2}]}
+	assert in_it(l.sack) + in_it(l.all[0]) == 3 && first_of([Cents(4), 5], l.sack) == 5
+	match One(l.sack) {
+		One(s) { assert s.n == 1 }
+		None { assert false }
+	}
+}
+
+test "methods of a type that an import names" {
+	g := units.Grams(1500)
+	assert g.shown() == "1.5 kg" && g.twice().twice().shown() == "6.0 kg" && g.twice() == 3000
+}
+
+fn paid(m map[str]Cents) Cents { return m["fee"] or 0 }
+
+test "map literals with several types are JSON" {
+	c := Cents(5)
+	m := {"fee": c, "size": Meters(2), "count": units.Grams(7)}
+	m["note"] = "paid"
+	assert json_encode(m) == "{\"fee\":5,\"size\":2,\"count\":7,\"note\":\"paid\"}" && Cents(m.fee) + 1 == 6
+	assert json_encode({"fee": c, "count": units.Grams(7)}) == "{\"fee\":5,\"count\":7}"
+	n := {"fee": c, "count": len("abc")}
+	n.by = [1, 2]
+	assert json_encode(n) == "{\"fee\":5,\"count\":3,\"by\":[1,2]}"
+	// Numbers that are written out fit the one type there is.
+	assert paid({"more": 1, "fee": c, "less": 3}) == 5
+}
+
+test "a generic struct of one" {
+	var p Pair[Cents, []Email] = Pair{a: 5, b: ["x"]}
+	assert p.a + Cents(1) == 6 && p.b[0] == "x"
+}
+
+type Small byte
+
+fn small_all(xs []Small) int { return len(xs) }
+
+fn small_in(m map[str]Small) Small { return m["x"] or 0 }
+
+fn left[T](a, b T) T { return a }
+
+test "what is written out before one of them fits" {
+	e := Email("q")
+	assert json_encode({"status": "ok", "email": e}) == "{\"status\":\"ok\",\"email\":\"q\"}"
+	var xs []Email = ["x", e]
+	assert xs == ["x", "q"] && ["y", e][1] == e && [["a"], [e]][1][0] == e
+	b := Small('z')
+	assert small_all(['b', b]) == 2 && small_in({"x": 'a', "y": b}) == 'a'
+	ys := ['b', 'c', b]
+	append(ys, 7)
+	assert small_all(ys) == 4 && ys[2] == 'z'
+	var x Pair[Small, []Small] = Pair{a: 'c', b: ['c', 'd']}
+	assert small_all(x.b) == 2 && small_in({"x": x.a}) == 'c' && small_in({"x": left('a', b)}) == 'a'
+	// Beside a plain byte it is a number, as ever.
+	plain := byte('p')
+	assert ['a', plain, 300] == [97, 112, 300] && max('a', plain) + 300 == 412
+}

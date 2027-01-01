@@ -73,6 +73,19 @@ fn _kind(t syntax.Type) _Kind {
 	return _Kind{k: -1}
 }
 
+// `type Cents int` is an int to others.
+fn _base(prog check.Program, t syntax.Type) syntax.Type {
+	match t {
+		TyName(n) {
+			for e in prog.enums { if e.name == n && e.base != "" { return syntax.TyName(e.base) } }
+			return t
+		}
+		TyList(e) { return syntax.TyList(_base(prog, e)) }
+		TyOpt(e) { return syntax.TyOpt(_base(prog, e)) }
+		else { return t }
+	}
+}
+
 fn _plain_kind(t syntax.Type) int {
 	if t == syntax.TyVoid { return X_NOTHING }
 	if t == syntax.TyName("int") { return X_INT }
@@ -96,7 +109,7 @@ fn _shape(prog check.Program, main int, name str) ?Shape {
 		out := Shape{name: check.written(s.name), inner: inner, fields: s.fields[..], kinds: [], at: [], size: 0}
 		all_small := true
 		for t in s.ftys {
-			k := _plain_kind(t)
+			k := _plain_kind(_base(prog, t))
 			if k <= X_NOTHING || k > X_OPT_STR { return none }
 			if k != X_BOOL {
 				all_small = false
@@ -148,12 +161,12 @@ fn exported(prog check.Program, diags []syntax.Diag) []Exported {
 			continue
 		}
 		x := Exported{name: name, inner: f.name, params: f.params, kinds: [], shapes: [], ret: 0, fallible: f.fallible}
-		r := _kind(f.ret)
+		r := _kind(_base(prog, f.ret))
 		x.ret = r.k
 		if r.of != "" { x.ret_shape = _shape(prog, main, r.of) }
 		fine := x.ret >= 0 && (r.of == "" || x.ret_shape != none)
 		for t in f.ptys {
-			k := _kind(t)
+			k := _kind(_base(prog, t))
 			var shape ?Shape = none
 			if k.of != "" {
 				shape = _shape(prog, main, k.of)

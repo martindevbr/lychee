@@ -22,6 +22,7 @@ fn ck_expr(c Ck, u U) tree.TE {
 	e := kind(c, u, fok, discard, expect)
 	// What is made here is the node of this place already; one of another place gets its own.
 	if e.pos != u.pos { e = tree.TE{k: e.k, ty: e.ty, pos: u.pos} }
+	if c.named && trusted(c) { e.ty = bare(c, e.ty) }
 	if c.recording { note(c, u, e) }
 	return e
 }
@@ -143,7 +144,7 @@ fn kind(c Ck, u U, fok, discard bool, expect int) tree.TE {
 				et = tt.a[t]
 				if one := pieces_pick(c, to, ti, pos) { return one }
 			} else if t != tree.TY_ERR {
-				error(c, pos, "E012", "cannot index ${show(c, t)}", "only str, lists and maps are indexable")
+				error(c, pos, "E012", "cannot index ${show(c, t)}", or_text(own_text_fix(c, t), "only str, lists and maps are indexable"))
 			}
 			return te_at(tree.TeIndex(to, ti), et, pos)
 		}
@@ -173,7 +174,7 @@ fn kind(c Ck, u U, fok, discard bool, expect int) tree.TE {
 					f = "__subslice"
 				}
 			} else {
-				error(c, pos, "E012", "cannot slice ${show(c, t)}", "only str and slices can be sliced")
+				error(c, pos, "E012", "cannot slice ${show(c, t)}", or_text(own_text_fix(c, t), "only str and slices can be sliced"))
 				return ck_bad(pos)
 			}
 			return te_call(f, [to, tl, th, here], t, pos)
@@ -260,11 +261,19 @@ fn kind(c Ck, u U, fok, discard bool, expect int) tree.TE {
 						// One float makes floats of the ints before it: `[1, 2.5]`.
 						elem = e.ty
 						for k, b in out { out[k] = lit_to_float(c, b, elem) }
-					} else if (elem == tree.TY_INT || elem == tree.TY_FLOAT) && want_elem != elem && is_number(c, e.ty) {
+					} else if (elem == tree.TY_INT || elem == tree.TY_FLOAT) && want_elem != elem && (is_number(c, e.ty) || over(c, e.ty) >= 0) {
 						for k, b in out {
 							out[k] = lit_to_float(c, b, e.ty)
 							ck_want(c, out[k], e.ty, "list element")
 						}
+						if over(c, e.ty) == tree.TY_BYTE { byte_here(c, pos, true) }
+						elem = e.ty
+					} else if elem == tree.TY_INT && e.ty == tree.TY_BYTE && want_elem != elem && byte_here(c, pos, false) {
+						for k, b in out { out[k] = te_at(b.k, e.ty, b.pos) }
+						elem = e.ty
+					} else if want_elem != elem && own_items(c, out, e.ty) {
+						// `["x", email]`
+						for k, b in out { out[k] = te_at(b.k, e.ty, b.pos) }
 						elem = e.ty
 					}
 					e = lit_to_float(c, e, elem)
@@ -280,6 +289,8 @@ fn kind(c Ck, u U, fok, discard bool, expect int) tree.TE {
 		}
 		UUnary(op, x) {
 			e := ck_expr(c, x)
+			if op == "-" { if n := need_minus(c, e, pos) { return n } }
+			if op == "-" && (over(c, e.ty) == tree.TY_INT || over(c, e.ty) == tree.TY_FLOAT) { return te_at(tree.TeUnary(op, e), e.ty, pos) }
 			if op == "-" && is_number(c, e.ty) { return te_call("__neg_${tt.name[e.ty]}", [e], e.ty, pos) }
 			if op == "-" && e.ty == tree.TY_FLOAT { return te_at(tree.TeUnary(op, e), tree.TY_FLOAT, pos) }
 			t := tree.TY_BOOL
@@ -312,7 +323,7 @@ fn kind(c Ck, u U, fok, discard bool, expect int) tree.TE {
 			}
 			if optionals || by_place(c, r) { c.expect = le.ty }
 			re := ck_expr(c, r)
-			if le.ty != re.ty || op == "+" {
+			if le.ty != re.ty || op == "+" || op == "<<" {
 				if e := slip(c, op, l, r, le, re, pos) { return e }
 			}
 			return binary(c, op, le, re, pos)
@@ -446,6 +457,10 @@ fn ident(c Ck, name str, pos, expect int) tree.TE {
 			if ret == tree.TY_I32 { ret = tree.TY_INT }
 			return te_at(tree.TeFuncRef(fname), tree.tt_fn(c.tt, sig.ptys, ret, sig.fallible), pos)
 		}
+	}
+	if has(c.over, iname) {
+		error(c, pos, "E010", "'${name}' is a type and no value", "write `${name}(x)` for one value, and `x => ${name}(x)` where a function is needed")
+		return ck_bad(pos)
 	}
 	names := visible_names(c)
 	append(names, seen_names(c, keys(c.consts))...)

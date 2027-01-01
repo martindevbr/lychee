@@ -203,12 +203,15 @@ fn number_op(c Ck, op str, l, r tree.TE, pos int) ?tree.TE {
 
 // The number type that one of the arguments gives the type parameter n: `min(0.5, price)`.
 fn number_among(c Ck, pats []int, args []tree.TE, tps []str, n str) ?int {
+	b_is_int := any(args, a => own_small(a) && a.ty == tree.TY_INT)
 	for k, pat in pats {
 		if pat < 0 { continue }
 		own := {}
 		unify(c, pat, args[k].ty, tps, own)
 		if t := own[n] {
-			if is_number(c, t) { return t }
+			if over(c, t) == tree.TY_BYTE { byte_here(c, args[k].pos, true) }
+			if is_number(c, t) || over(c, t) >= 0 { return t }
+			if t == tree.TY_BYTE && b_is_int && byte_here(c, args[k].pos, false) { return t }
 		}
 	}
 	return none

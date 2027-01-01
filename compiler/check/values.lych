@@ -106,6 +106,7 @@ fn assignable(c Ck, from tree.TE, to int) bool {
 	f := from.ty
 	tt := c.tt
 	if f == to || f == tree.TY_ERR || to == tree.TY_ERR { return true }
+	if c.named && ((trusted(c) && bare(c, f) == bare(c, to)) || own_literal(c, from, to)) { return true }
 	if dyn_into(c, from, to) && from.ty == to { return true }
 	f = from.ty
 	// An unknown type was already reported; do not pile on.
@@ -205,7 +206,12 @@ fn mismatch(c Ck, e tree.TE, want int, what str) {
 	} else if got == tree.TY_VOID {
 		fix = nothing_fix(e)
 	}
-	error(c, e.pos, "E012", "${what}: expected ${show(c, want)}, got ${show(c, got)}", fix)
+	if own_fix(c, got, want) != "" {
+		fix = own_fix(c, got, want)
+		if contains(what, " of sort_") { fix = "write `sort_by(xs, x => x)`" }
+	}
+	two := apart_names(c, want, got)
+	error(c, e.pos, "E012", "${what}: expected ${two[0]}, got ${two[1]}", fix)
 }
 
 // The raw address of a list in the library: when `[]` became a list of ints by its first use, a number may have
@@ -441,6 +447,7 @@ fn ck_to_str(c Ck, e tree.TE) tree.TE {
 	t := e.ty
 	tt := c.tt
 	pos := e.pos
+	if over(c, t) >= 0 { return ck_to_str(c, as_bare(c, e)) }
 	if t == tree.TY_STR || t == tree.TY_ERR { return e }
 	if t == tree.TY_INT || t == tree.TY_BYTE { return te_call("__itoa", [e], tree.TY_STR, pos) }
 	if t == tree.TY_BOOL { return te_call("__btoa", [e], tree.TY_STR, pos) }

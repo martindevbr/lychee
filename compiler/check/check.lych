@@ -40,6 +40,7 @@ fn check(prog Program) CheckOut {
 }
 
 fn program(c Ck, prog Program) CheckOut {
+	if c.recording { c.named = true } else if !c.named { if first := own_types_first(c, prog) { return first } }
 	tt := c.tt
 	out := tree.TProg{types: tt, funcs: [], structs: [], enums: [], const_names: [], const_vals: [], global_names: [], global_tys: [], files: prog.files, trusted: prog.trusted}
 	// Names of the standard library, and the file of every type.
@@ -76,6 +77,7 @@ fn program(c Ck, prog Program) CheckOut {
 		for k in 0..len(f.ptys) { f.ptys[k] = tr(c, f.ptys[k], f.pos, f.tparams) }
 		f.ret = tr(c, f.ret, f.pos, f.tparams)
 	}
+	for e in prog.enums { if e.base != "" { c.over[e.name] = type(c, syntax.TyName(e.base)) } }
 	for s in prog.structs {
 		c.file = s.file
 		if !syntax.type_like(s.name) { error(c, s.pos, "E014", "struct name '${s.name}' must start with an uppercase letter", "capitalize the name") }
@@ -103,6 +105,7 @@ fn program(c Ck, prog Program) CheckOut {
 		if twice { error(c, s.pos, "E015", "struct '${s.name}' is defined twice", "remove or rename one definition") }
 	}
 	for e in prog.enums {
+		if e.base != "" { continue }
 		c.file = e.file
 		if !syntax.type_like(e.name) { error(c, e.pos, "E014", "enum name '${e.name}' must start with an uppercase letter", "capitalize the name") }
 		vtys := []
@@ -140,6 +143,7 @@ fn program(c Ck, prog Program) CheckOut {
 			if vdup { error(c, e.pos, "E015", "the name '${v}' is already used by another variant or struct", "variant names are global; pick a distinct name") }
 		}
 	}
+	own_types_once(c, prog)
 	// Field types are resolved where they are written: a generic type with arguments becomes
 	// the name of its instance. The fields of a generic definition are checked with its type
 	// parameters standing for any type.
@@ -160,6 +164,7 @@ fn program(c Ck, prog Program) CheckOut {
 	}
 	c_layouts(c, prog)
 	for e in prog.enums {
+		if e.base != "" { continue }
 		c.file = e.file
 		poison := ck_poison(c, e.name, e.tparams)
 		vtys := []
@@ -255,6 +260,7 @@ fn program(c Ck, prog Program) CheckOut {
 		c.rec.consts = out.const_vals
 	}
 	find_nevers(c, prog.funcs)
+	if c.names_only { return CheckOut{prog: out, diags: c.diags, by: c} }
 	// The functions of the program are all checked; of the library, the ones that the program
 	// reaches, each when a checked body first names it. LYCHEE_CHECK=all checks every function
 	// of the library, for those who work on it.
@@ -290,6 +296,7 @@ fn program(c Ck, prog Program) CheckOut {
 				continue
 			}
 			c.redirect_pos = -1
+			c.inst = -1
 			if c.recording { note_func(c, i) }
 			if data := prog.ready {
 				if f.ready > 0 {
@@ -322,6 +329,7 @@ fn program(c Ck, prog Program) CheckOut {
 			tree.walk(r, c.new_funcs[lifted].body, (x, s) => { }, reach_expr)
 			lifted += 1
 		} else if len(insts) < len(c.pending) {
+			c.inst = len(insts)
 			p := c.pending[len(insts)]
 			c.redirect_pos = p.site_pos
 			c.redirect_file = p.site_file
@@ -330,7 +338,7 @@ fn program(c Ck, prog Program) CheckOut {
 			tf := ck_body(c, prog, p.tmpl, p.name, p.ptys, p.ret, p.tenv, p.known, p.depth, p.ret_text)
 			append(insts, tf)
 			tree.walk(r, tf.body, (x, s) => { }, reach_expr)
-		} else if len(left) > 0 && len(c.turns) > 0 && len(c.diags) == 0 && !c.recording {
+		} else if len(left) > 0 && len(c.turns) > 0 && len(c.diags) == 0 && !c.named {
 			// What turns of a `parallel for` call in the library decides whether the loop is right.
 			deeper = true
 			append(r.todo, left...)
@@ -341,6 +349,8 @@ fn program(c Ck, prog Program) CheckOut {
 			break
 		}
 	}
+	c.inst = -1
+	if len(c.found) > 0 { at_calls(c, prog) }
 	// Extern functions have no body and are all kept.
 	for i, f in prog.funcs {
 		if f.is_ext { bodies[i] = ck_body(c, prog, f, f.name, fptys[i], frets[i], {}, {}, 0, "") }
@@ -350,6 +360,8 @@ fn program(c Ck, prog Program) CheckOut {
 	append(out.funcs, c.new_funcs...)
 	append(out.structs, c.new_structs...)
 	append(out.enums, c.new_enums...)
+	// The second reading looks at the rest (own_types.lych).
+	if c.named && !c.recording { return CheckOut{prog: out, diags: c.diags, by: c} }
 	wire_kept(c, prog)
 	if c.firsts && len(c.diags) == 0 { endless_firsts(c, prog, out) }
 	// With std/limits in it the program has been checked before, without: what that writes about a refusal is nothing
@@ -476,6 +488,13 @@ fn ck_body(c Ck, prog Program, f PFunc, name str, ptys []int, ret int, tenv map[
 	c.file = f.file
 	tf := unchecked(f, name, ptys, ret)
 	if f.is_ext { return tf }
+	if c.named && trusted(c) {
+		ptys = map(ptys, t => bare(c, t))
+		ret = bare(c, ret)
+		of := {}
+		for n, t in tenv { of[n] = bare(c, t) }
+		tenv = of
+	}
 	fr := frame_new(tenv, known)
 	fr.ret = ret
 	fr.fallible = f.fallible

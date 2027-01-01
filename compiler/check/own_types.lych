@@ -1,0 +1,390 @@
+// The types that a program makes over a number or a text: `type Cents int`.
+//
+// Such a program is read twice. The first time each of them is a type of its own, which neither its base nor another
+// one fits: this finds the errors, and what it makes is thrown away. The second time the name means the base, so
+// everything behind this file sees numbers and texts as ever, and the types cost nothing when the program runs. The
+// code of the library always sees the base.
+
+import "../syntax"
+import "../tree"
+
+// Reports a name that is no name for a type, or has another meaning already.
+fn own_types_once(c Ck, prog Program) {
+	met := {}
+	for e in prog.enums {
+		if e.base == "" { continue }
+		c.file = e.file
+		if !syntax.type_like(e.name) { error(c, e.pos, "E014", "type name '${e.name}' must start with an uppercase letter", "capitalize the name") }
+		if has(met, e.name) || has(c.gstructs, e.name) || has(c.structs, e.name) || has(c.enums, e.name) || has(c.genums, e.name) || has(c.variants, e.name) { error(c, e.pos, "E015", "type '${e.name}' is defined twice", "remove or rename one definition") }
+		met[e.name] = true
+		for f in prog.funcs { _same_letter(c, e, f.tparams, f.file, f.pos) }
+		for s in prog.structs { _same_letter(c, e, s.tparams, s.file, s.pos) }
+		for x in prog.enums { _same_letter(c, e, x.tparams, x.file, x.pos) }
+	}
+}
+
+fn _same_letter(c Ck, e PEnum, tparams []str, file, pos int) {
+	if c.trusted[file] || !contains(map(tparams, t => resolve(c, t)), e.name) { return }
+	from := c.file
+	c.file = file
+	error(c, pos, "E015", "the type parameter '${written(e.name)}' has the name of a type of the program", "rename one of them")
+	c.file = from
+}
+
+// The first reading, when the program has such types: what it found wrong, or none.
+fn own_types_first(second Ck, prog Program) ?CheckOut {
+	if !any(prog.enums, e => e.base != "") { return none }
+	files := len(prog.files)
+	only := prog.errors_only
+	all := prog.check_all
+	// It keeps the numbers of types, which are those of one reading.
+	ready := prog.ready
+	prog.errors_only = true
+	prog.check_all = false
+	prog.ready = none
+	// The types of the definitions are written over with the names that they mean, so that is done to copies.
+	ptys := map(prog.funcs, f => f.ptys)
+	rets := map(prog.funcs, f => f.ret)
+	ftys := map(prog.structs, s => s.ftys)
+	vtys := map(prog.enums, e => e.vtys)
+	for f in prog.funcs { f.ptys = f.ptys[..] }
+	for s in prog.structs { s.ftys = s.ftys[..] }
+	for e in prog.enums { e.vtys = map(e.vtys, tys => tys[..]) }
+	c := new(prog)
+	c.named = true
+	out := program(c, prog)
+	for i, t in ptys {
+		prog.funcs[i].ptys = t
+		prog.funcs[i].ret = rets[i]
+	}
+	for i, t in ftys { prog.structs[i].ftys = t }
+	for i, t in vtys { prog.enums[i].vtys = t }
+	prog.errors_only = only
+	prog.check_all = all
+	prog.ready = ready
+	// The functions that were written for types go again.
+	drop_files(prog, files)
+	second.said = c.said
+	if len(out.diags) == 0 { return none }
+	return out
+}
+
+// What the first reading decided at a place where a number or a text has to be enough for the second one, such as
+// whether a map literal is a JSON value. A generic function is there once for all types over the same base, so two
+// answers at one place are an error with the text in fix.
+fn said(c Ck, pos int, what, now, fix str) str {
+	key := "${c.file}:${pos}:${what}"
+	if !c.named { return c.said[key] or now }
+	if has(c.said, key) && c.said[key] != now {
+		error(c, pos, "E012", "${what} here means one thing for one type of the program and another for the next", fix)
+		return now
+	}
+	c.said[key] = now
+	return now
+}
+
+// Takes out the files that were written for types after the first `n` files.
+fn drop_files(prog Program, n int) {
+	while len(prog.files) > n {
+		remove(prog.files, n)
+		remove(prog.trusted, n)
+		remove(prog.parses, n)
+	}
+}
+
+// Whether the name n, where it stands, means the base of such a type. In the library only code that is written for the
+// types of the program names them: its own `T` is a type parameter.
+fn over_here(c Ck, n str) bool {
+	if !has(c.over, n) { return false }
+	if trusted(c) { return c.files[c.file] == "<json>" }
+	return !c.named
+}
+
+// What the type t is over, or -1 for every other type.
+fn over(c Ck, t int) int {
+	if !c.named || t < 0 || !tree.tt_is_named(c.tt, t) { return -1 }
+	return c.over[c.tt.name[t]] or -1
+}
+
+// The type t with the base in the place of each such type in it.
+fn bare(c Ck, t int) int {
+	if !c.named || t <= tree.TY_F32 { return t }
+	if b := c.bares[t] { return b }
+	tt := c.tt
+	k := tt.kind[t]
+	out := t
+	if k == tree.TYK_NAMED {
+		n := tt.name[t]
+		if b := c.over[n] { out = b } else if has(c.inst_gen, n) {
+			args := map(c.inst_args[n], a => bare(c, a))
+			if args != c.inst_args[n] { out = instantiate(c, c.inst_gen[n], args, 0) }
+		}
+	} else if k == tree.TYK_LIST {
+		out = tree.tt_list(tt, bare(c, tt.a[t]))
+	} else if k == tree.TYK_OPT {
+		out = tree.tt_opt(tt, bare(c, tt.a[t]))
+	} else if k == tree.TYK_CHAN {
+		out = tree.tt_chan(tt, bare(c, tt.a[t]))
+	} else if k == tree.TYK_MAP {
+		out = tree.tt_map(tt, bare(c, tt.a[t]), bare(c, tt.b[t]))
+	} else if k == tree.TYK_FN {
+		out = tree.tt_fn(tt, map(tt.params[t], p => bare(c, p)), bare(c, tt.a[t]), tt.fallible[t])
+	}
+	c.bares[t] = out
+	return out
+}
+
+// The value with the base as its type.
+fn as_bare(c Ck, e tree.TE) tree.TE {
+	if over(c, e.ty) < 0 { return e }
+	return te_at(e.k, over(c, e.ty), e.pos)
+}
+
+// Whether e is written out and so can be of the type `to`: `var price Cents = 250`, `[1, 2]` for a []Cents.
+fn own_literal(c Ck, e tree.TE, to int) bool {
+	tt := c.tt
+	b := over(c, to)
+	if b < 0 {
+		if tree.tt_is_opt(tt, to) { return own_literal(c, e, tt.a[to]) }
+		if !tree.tt_is_list(tt, to) || e.ty == to { return false }
+		match e.k {
+			TeList(items) { return all(items, i => i.ty == tt.a[to] || own_literal(c, i, tt.a[to])) }
+			else { return false }
+		}
+	}
+	match e.k {
+		TeInt(v) { return e.ty == tree.TY_INT && (b == tree.TY_INT || b == tree.TY_FLOAT || (b == tree.TY_BYTE && v >= 0 && v <= 255)) }
+		TeFloat(_) { return e.ty == tree.TY_FLOAT && b == tree.TY_FLOAT }
+		TeStr(_) { return e.ty == tree.TY_STR && b == tree.TY_STR }
+		TeUnary(op, x) { return op == "-" && own_literal(c, x, to) }
+		else { return false }
+	}
+}
+
+// x as a value of type t, for code that the compiler writes: `Cents(x)` when t is such a type.
+fn own_u(c Ck, x U, t int) U {
+	if over(c, t) < 0 { return x }
+	return U{k: UCall("#own_${c.tt.name[t]}", [x]), pos: x.pos}
+}
+
+// `Cents(x)`
+fn own_make(c Ck, name str, args []tree.TE, pos int) tree.TE {
+	b := c.over[name]
+	word := tree.tt_show(c.tt, b)
+	if !arity(c, plain(name), args, 1, "${plain(name)}(${word})", pos) { return ck_bad(pos) }
+	t := b
+	if c.named { t = tree.tt_named(c.tt, name) }
+	if args[0].ty == t { return args[0] }
+	a := lit_to_float(c, args[0], b)
+	ck_want(c, a, b, "value of ${plain(name)}")
+	if a.ty == b || a.ty == tree.TY_ERR { return te_at(a.k, t, pos) }
+	match a.k {
+		TeInt(_) { return te_at(a.k, t, pos) }
+		else { return te_at(tree.TeCast(a), t, pos) }
+	}
+}
+
+// An operator with a value of such a type on one side, or none. The sum and the difference of two of one type are of
+// it, and so are a multiple and a part; nothing else is worked out without the word of the program.
+fn own_op(c Ck, op str, l, r tree.TE, pos int) ?tree.TE {
+	if !c.named { return none }
+	lb := over(c, l.ty)
+	rb := over(c, r.ty)
+	text := op == "+" && (bare(c, l.ty) == tree.TY_STR || bare(c, r.ty) == tree.TY_STR)
+	if lb < 0 && rb < 0 && op != "==" && op != "!=" && op != "&&" && op != "||" && !text {
+		// An optional of one is nothing to work with, nor is it the base.
+		for e in [l, r] { if _own_opt(c, e.ty) { return _unwrap_first(c, op, e, pos) } }
+	}
+	if lb < 0 && rb < 0 || op == "&&" || op == "||" { return none }
+	// Text plus any value is a text, as ever.
+	if text { return te_concat(ck_to_str(c, l), ck_to_str(c, r), pos) }
+	t := l.ty
+	b := lb
+	if lb < 0 {
+		t = r.ty
+		b = rb
+	}
+	n := here(c, t)
+	both := l.ty == r.ty
+	if op != "==" && op != "!=" { for e in [l, r] { if _own_opt(c, e.ty) { return _unwrap_first(c, op, e, pos) } } }
+	out := t
+	if cmp_op(op) { out = tree.TY_BOOL }
+	done := te_at(tree.TeBinary(op, l, r), out, pos)
+	bad := te_at(tree.TeInt(0), tree.TY_ERR, pos)
+	if cmp_op(op) { bad = te_at(tree.TeBool(false), tree.TY_BOOL, pos) }
+	word := tree.tt_show(c.tt, b)
+	number := b == tree.TY_INT || b == tree.TY_FLOAT
+	if !cmp_op(op) && !(number && contains(["+", "-", "*", "/", "%"], op)) || (op == "%" && b == tree.TY_FLOAT) {
+		fix := "work on the ${word} in it: `${word}(x)`, and make one of the result: `${n}(...)`"
+		// What is worked out with bytes is an int.
+		if b == tree.TY_BYTE { fix = "work on the number in it: `int(x)`, and make one of the result: `${n}(byte(...))`" }
+		error(c, pos, "E012", "operator '${op}' does not work on ${n}", fix)
+		return bad
+	}
+	if op == "*" || op == "/" || op == "%" {
+		if both {
+			fix := "write `${word}(a) ${op} ${word}(b)`, which is ${_a(word)}"
+			if op == "*" { fix = "let one side be a plain ${word}: `${word}(x)`" }
+			error(c, pos, "E012", "'${op}' of two ${n} gives no ${n}", fix)
+			return bad
+		}
+		plain := r
+		if lb < 0 { plain = l }
+		if over(c, plain.ty) < 0 && (lb >= 0 || op == "*") && assignable(c, lit_to_float(c, plain, b), b) { return done }
+		if lb < 0 && op != "*" && assignable(c, l, b) {
+			error(c, pos, "E012", "${_a(word)} divided by ${n} gives no ${n}", "write `${word}(x)` for the ${n}")
+			return bad
+		}
+	} else if both || (lb < 0 && own_literal(c, l, t)) || (rb < 0 && own_literal(c, r, t)) || l.ty == tree.tt_opt(c.tt, t) || r.ty == tree.tt_opt(c.tt, t) {
+		if both || !(tree.tt_is_opt(c.tt, l.ty) || tree.tt_is_opt(c.tt, r.ty)) { return done }
+		if op == "==" || op == "!=" { return done }
+	}
+	what := "mix"
+	join := "and"
+	if cmp_op(op) {
+		what = "compare"
+		join = "with"
+	}
+	other := r.ty
+	if lb < 0 { other = l.ty }
+	fix := own_fix(c, other, t)
+	if lb >= 0 && rb >= 0 { fix = "they are types of their own; when that is meant, compare or add what is in them: `${word}(x)` and `${show(c, rb)}(y)`" }
+	if other == tree.TY_FLOAT && b == tree.TY_INT && cmp_op(op) { fix = "write `float(x)` for the ${n}" }
+	if !cmp_op(op) && op != "+" && op != "-" && (lb < 0 || rb < 0) {
+		fix = own_fix(c, other, b)
+		if other == tree.TY_FLOAT && b == tree.TY_INT {
+			// Times a fraction it is a part of it; a fraction divided by it is none.
+			fix = "write `${n}(int(float(a) ${op} b))`, which drops the fraction"
+			if lb < 0 && op == "*" { fix = "write `${n}(int(a * float(b)))`, which drops the fraction" }
+			if lb < 0 && op == "/" { fix = "write `a / float(b)`, which is a float" }
+			if op == "%" { fix = "write `int(x)` for the float, which drops the fraction" }
+		} else if contains([tree.TY_INT, tree.TY_BYTE], other) {
+			fix = "convert with `${word}(x)`"
+			if lb < 0 && op == "/" { fix = "write `${word}(a) / ${word}(b)`, which is ${_a(word)}" }
+		}
+	}
+	if fix == "" { fix = "both sides must have the same type" }
+	two := apart_names(c, l.ty, r.ty)
+	error(c, pos, "E012", "cannot ${what} ${two[0]} ${join} ${two[1]} in '${op}'", fix)
+	return bad
+}
+
+fn _own_opt(c Ck, t int) bool { return tree.tt_is_opt(c.tt, t) && over(c, c.tt.a[t]) >= 0 }
+
+fn _unwrap_first(c Ck, op str, e tree.TE, pos int) tree.TE {
+	mismatch(c, e, c.tt.a[e.ty], "operand of '${op}'")
+	return te_at(tree.TeInt(0), tree.TY_ERR, pos)
+}
+
+fn _a(word str) str {
+	if word == "int" { return "an int" }
+	return "a ${word}"
+}
+
+// What to write where a `want` is needed and a `got` stands, when one of them is such a type; else "".
+fn own_fix(c Ck, got, want int) str {
+	if !c.named { return "" }
+	tt := c.tt
+	if tree.tt_is_opt(tt, want) && over(c, tt.a[want]) >= 0 && !tree.tt_is_opt(tt, got) { return own_fix(c, got, tt.a[want]) }
+	from := over(c, got)
+	to := over(c, want)
+	if from >= 0 && to < 0 {
+		word := show(c, from)
+		if want == from || want == tree.TY_STR || (want == tree.TY_FLOAT && from != tree.TY_STR) { return "convert with `${show(c, want)}(x)`" }
+		if want == tree.TY_INT && from == tree.TY_FLOAT { return "convert with `int(x)`, which drops the fraction" }
+		if want == tree.TY_INT && from != tree.TY_STR { return "convert with `int(x)`" }
+		if want == tree.TY_BYTE && from == tree.TY_INT { return "convert with `byte(int(x))`" }
+		return "`${word}(x)` gives the ${word} in it"
+	}
+	if to >= 0 {
+		n := here(c, want)
+		word := show(c, to)
+		drops := ""
+		if to == tree.TY_INT && bare(c, got) == tree.TY_FLOAT { drops = ", which drops the fraction" }
+		if got == to || is_dyn(c, got) { return "convert with `${n}(x)`" }
+		if from >= 0 && from != to { return "they are types of their own; when that is meant: `${n}(${_as_plain(c, from, to)})`${drops}" }
+		if from >= 0 { return "they are types of their own; when that is meant: `${n}(${word}(x))`" }
+		way := _as_plain(c, got, to)
+		if way != "" { return "convert with `${n}(${way})`${drops}" }
+		return ""
+	}
+	if is_dyn(c, got) && bare(c, want) != want {
+		t := here(c, want)
+		return "write the type where the value is made: `${t}{...}`, or `json_decode[${t}](text)?` for a text"
+	}
+	if tree.tt_is_list(tt, got) && tree.tt_is_list(tt, want) && bare(c, got) == bare(c, want) {
+		made := here(c, tt.a[want])
+		if over(c, tt.a[got]) >= 0 || over(c, tt.a[want]) >= 0 { return "make a list of them: `map(xs, x => ${made}(x))`" }
+	}
+	return ""
+}
+
+// A value x of one plain type as another.
+fn _as_plain(c Ck, from, to int) str {
+	if from == tree.TY_STR && to == tree.TY_INT { return "parse_int(x)?" }
+	if from == tree.TY_STR && to == tree.TY_FLOAT { return "parse_float(x)?" }
+	if contains([tree.TY_INT, tree.TY_FLOAT, tree.TY_BYTE], from) && to != tree.TY_BYTE { return "${show(c, to)}(x)" }
+	if from == tree.TY_INT { return "byte(x)" }
+	return ""
+}
+
+// Whether values that are all numbers or all texts make a JSON value of a map literal, because they are of several
+// types of the program: `{"id": o.id, "total": o.total}`.
+fn own_mixed(c Ck, us []U, pos int) bool {
+	now := "map"
+	t := -1
+	for u in us {
+		match u.k {
+			UDone(e) { if t < 0 && bare(c, e.ty) != e.ty { t = e.ty } }
+			else { }
+		}
+	}
+	for u in us {
+		match u.k {
+			UDone(e) { if t >= 0 && !own_literal(c, e, t) && e.ty != t { now = "json" } }
+			else { }
+		}
+	}
+	return said(c, pos, "this map literal", now, "say which: `var m Dyn = {...}`") == "json"
+}
+
+// Whether the written numbers beside a byte at pos are bytes too. Otherwise `['a', b]` is a list of ints: with
+// `own` the byte is of a type of the program, and the second reading hears of it.
+fn byte_here(c Ck, pos int, own bool) bool {
+	if trusted(c) { return false }
+	now := "int"
+	if own { now = "byte" }
+	return said(c, pos, "a number beside this byte", now, "write `byte(...)` around it") == "byte"
+}
+
+fn own_small(e tree.TE) bool {
+	match e.k {
+		TeInt(v) { return v >= 0 && v <= 255 }
+		else { return false }
+	}
+}
+
+// `'c'` where a byte is needed, and `['c']` for a list of them.
+fn small_literal(tt tree.Types, e tree.TE, to int) bool {
+	if to == tree.TY_BYTE { return own_small(e) }
+	match e.k {
+		TeList(items) { return tree.tt_is_list(tt, to) && tt.a[to] == tree.TY_BYTE && all(items, own_small) }
+		else { return false }
+	}
+}
+
+// Whether texts or lists that are written out before an item of type t can be of its type. Bytes are not: a list of
+// them is laid out in another way than one of ints.
+fn own_items(c Ck, items []tree.TE, t int) bool {
+	if (over(c, t) != tree.TY_STR && !tree.tt_is_list(c.tt, t)) || !all(items, i => own_literal(c, i, t)) { return false }
+	if over(c, t) == tree.TY_STR { return true }
+	b := bare(c, t)
+	while tree.tt_is_list(c.tt, b) { b = c.tt.a[b] }
+	return b != tree.TY_BYTE && bare(c, t) != t
+}
+
+// What makes a text of a t that cannot be indexed or sliced, or "".
+fn own_text_fix(c Ck, t int) str {
+	if over(c, t) != tree.TY_STR { return "" }
+	return own_fix(c, t, tree.TY_STR)
+}

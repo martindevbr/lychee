@@ -77,6 +77,10 @@ fn _listy(c Ck, t int) bool {
 // Reports `a + b` of two lists, and a byte beside a text, and gives what stands for the result;
 // none for everything else.
 fn slip(c Ck, op str, l, r U, le, re tree.TE, pos int) ?tree.TE {
+	if op == "<<" && _listy(c, le.ty) {
+		error(c, pos, "E012", "'<<' shifts the bits of an int; it adds nothing to a list", _push_fix(c, r, le, re, pos))
+		return te_at(tree.TeInt(0), tree.TY_ERR, pos)
+	}
 	if op == "+" && _listy(c, le.ty) && _listy(c, re.ty) {
 		error(c, pos, "E012", "'+' does not join lists", _join_fix(as_text(l), r))
 		return te_at(tree.TeInt(0), tree.TY_ERR, pos)
@@ -86,6 +90,42 @@ fn slip(c Ck, op str, l, r U, le, re tree.TE, pos int) ?tree.TE {
 		return te_at(tree.TeBool(false), tree.TY_BOOL, pos)
 	}
 	return none
+}
+
+// `xs << i * 2` is read as `(xs << i) * 2`, and brackets leave no node: so the line says what was meant, when it is this
+// statement and nothing else.
+fn _push_fix(c Ck, r U, le, re tree.TE, pos int) str {
+	plain := "to add to a list write `append(list, x)`"
+	if c.file >= len(c.texts) { return plain }
+	lines := split(c.texts[c.file], "\n")
+	n := tree.pos_line(pos)
+	if n < 1 || n > len(lines) || (n < len(lines) && starts_with(trim(lines[n]), ".")) { return plain }
+	line := trim(lines[n - 1])
+	at := find(line, "<<")
+	if at < 1 { return plain }
+	xs := trim(line[..at])
+	x := trim(line[at + 2..])
+	// `xs <<= 2`
+	if starts_with(x, "=") { x = trim(x[1..]) }
+	if x == "" || contains(x, ";") || contains(x, "//") || any(bytes(xs), b => b == ' ' || b == '(' || b == '{') || !_closed(x) { return plain }
+	if _listy(c, re.ty) && tree.tt_is_list(c.tt, le.ty) && !_listy(c, c.tt.a[le.ty]) {
+		// All items of another list; of a longer expression nobody has seen the type yet.
+		if replace(as_text(r), " ", "") != replace(x, " ", "") { return "to add all of a list write `append(list, other...)`" }
+		x += "..."
+	}
+	return "write `append(${xs}, ${x})`"
+}
+
+// Whether the text is a whole expression as far as its brackets and its end tell.
+fn _closed(s str) bool {
+	open := 0
+	for b in s {
+		if b == '(' || b == '[' || b == '{' { open += 1 }
+		if b == ')' || b == ']' || b == '}' { open -= 1 }
+		if open < 0 { return false }
+	}
+	last := s[len(s) - 1]
+	return open == 0 && (is_word(s[len(s) - 1..]) || is_digit(last) || contains(")]}\"'?", s[len(s) - 1..]))
 }
 
 // One more item is `append` on a copy; more of them take a loop.

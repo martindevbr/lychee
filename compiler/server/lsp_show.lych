@@ -188,7 +188,9 @@ fn hover(a Check, s Sym, dir str) ?str {
 	if s.kind == SY_FUNC && has(t.funcs, s.name) {
 		i := t.funcs[s.name]
 		f := prog.funcs[i]
-		page := _with_doc(_code(func_label(a, i).text), ls_doc(a, f.file, tree.pos_line(f.pos)))
+		label := func_label(a, i).text
+		if n := a.rec.needs[f.name] { if n != "" { label += "  // ${n}" } }
+		page := _with_doc(_code(label), ls_doc(a, f.file, tree.pos_line(f.pos)))
 		if is_user(a, f.file) { return page }
 		return "${page}\n\nFrom ${_show_module(a, f.file)}."
 	}
@@ -215,6 +217,7 @@ fn hover(a Check, s Sym, dir str) ?str {
 	if s.kind == SY_TYPE && has(t.enums, s.name) {
 		i := t.enums[s.name]
 		e := prog.enums[i]
+		if e.base != "" { return _with_doc(_code("type ${check.written(s.name)} ${e.base}"), ls_doc(a, e.file, tree.pos_line(e.pos))) }
 		body := []
 		for k, v in e.variants { append(body, "\t${variant_label(a, check.written(v), i, k)}") }
 		return _with_doc(_code("enum ${check.written(s.name)} {\n${join(body, "\n")}\n}"), ls_doc(a, e.file, tree.pos_line(e.pos)))
@@ -340,6 +343,7 @@ fn _symbol(name, detail str, kind int, range, sel str, children []str) str {
 }
 
 fn _starts_item(t syntax.Tok) bool {
+	if t.kind == syntax.TK_IDENT && t.col == 1 && t.text == "type" { return true }
 	return t.kind == syntax.TK_KW && t.col == 1 && contains(["fn", "struct", "enum", "const", "test", "extern"], t.text)
 }
 
@@ -395,7 +399,9 @@ fn outline(a Check) []str {
 // A struct with its fields, or an enum with its variants.
 fn _type_symbol(a Check, t Text, start, name syntax.Tok, range, sel str) str {
 	children := []
-	for m in ls_members(a, load.MAIN_FILE, ls_pos(start)) {
+	members := []
+	if start.text != "type" { members = ls_members(a, load.MAIN_FILE, ls_pos(start)) }
+	for m in members {
 		r := ls_range(t, m.line, m.col, len(m.text))
 		if start.text == "struct" {
 			append(children, _symbol(m.text, field_type(a, internal(a, load.MAIN_FILE, name.text), m.text), 8, r, r, []))

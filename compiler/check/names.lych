@@ -300,7 +300,12 @@ fn type_written(c Ck, t syntax.Type, pos int) int {
 
 // A name that the file of a call `x.f(...)` does not see: a public function of the file that
 // defines the type of x, or "".
-fn method_home(c Ck, name str, recv int) str {
+fn method_home(c Ck, name str, recv, pos int) str {
+	if over(c, recv) < 0 && tree.tt_is_named(c.tt, recv) { return _home_of(c, name, recv) }
+	return said(c, pos, "`x.${name}()`", _home_of(c, name, recv), "give this function one more parameter for it, `f fn(T) ...`, and write `f(x)`")
+}
+
+fn _home_of(c Ck, name str, recv int) str {
 	tt := c.tt
 	if !tree.tt_is_named(tt, recv) { return "" }
 	n := tt.name[recv]
@@ -357,7 +362,7 @@ fn trusted(c Ck) bool {
 }
 
 fn has_type(c Ck, n str) bool {
-	return has(c.structs, n) || has(c.enums, n)
+	return has(c.structs, n) || has(c.enums, n) || has(c.over, n)
 }
 
 // ---- did you mean ----

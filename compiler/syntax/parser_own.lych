@@ -1,0 +1,32 @@
+// Part of parser: `type Cents int`, a type of its own over a number or a text.
+
+// At `type Name`. The word is no keyword: fields and variables are called `type` too.
+fn type_ahead(p Parser) bool { return is_ident(p, "type") && peek_at(p, 1).kind == TK_IDENT }
+
+// The same in a list of tokens, at the start of a line.
+fn type_word(toks []Tok, k int) bool { return k + 1 < len(toks) && toks[k].kind == TK_IDENT && toks[k].col == 1 && toks[k].text == "type" && toks[k + 1].kind == TK_IDENT }
+
+fn own_type(p Parser) !Ik {
+	next(p)
+	name := ident(p)?
+	if is_kw(p, "struct") || is_kw(p, "enum") { fail px_fail(p, "`type` is for numbers and texts", "write `${tok(p).text} ${name} { ... }`") }
+	if at_sym(p, '[') && peek_at(p, 1).sym != ']' { fail px_fail(p, "a type over a number or a text has no type parameters", "write `type ${name} int`, or `struct ${name}[T] { ... }`") }
+	alias := at_sym(p, '=')
+	at := tok(p)
+	if alias { next(p) }
+	base := ""
+	t := TyVoid
+	if !is_ident(p, "interface") { t = type(p)? }
+	match t {
+		TyName(n) { if contains(["int", "float", "byte", "str"], n) { base = n } }
+		else { }
+	}
+	if base == "" {
+		held := type_text(t)
+		fix := "behavior is plain functions; what several types have in common is an `enum`"
+		if at_sym(p, '|') { fix = "write `enum ${name} { ... }`, with a variant for each" } else if held != "" { fix = "write `${held}` itself where it is used, or `struct ${name} { value ${held} }`" }
+		fail fail_at(p, at.line, at.col, "`type ${name}` needs int, float, byte or str after it", fix)
+	}
+	if alias { fail fail_at(p, at.line, at.col, "there are no other names for a type; `type` makes one of its own, which does not mix with ${base}", "write `type ${name} ${base}`, or `${base}` itself where it is used") }
+	return ItType(name, base)
+}

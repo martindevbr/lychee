@@ -1,0 +1,38 @@
+// What the type parameters of generic functions need, for the signatures that `summary` and `doc` print.
+
+import "../check"
+import "../load"
+import "../syntax"
+
+// By the name of the function; nothing for a file that does not compile by itself. With `standard`, path names a module
+// of the library or its core; for a file it is its path without the end `.lych`.
+fn needs_in(path str, p syntax.Parsed, standard bool) map[str]str {
+	generic := false
+	for it in p.unit.items {
+		match it.k {
+			ItFn(f) { if len(f.tparams) > 0 && !starts_with(f.name, "__") { generic = true } }
+			else { }
+		}
+	}
+	if !generic { return {} }
+	if standard {
+		src := ""
+		if path != "core" && !starts_with(path, "std/prelude") { src = "import \"${path}\"\n" }
+		r := load.load_source("needs.lych", src, load.CHECK, "")
+		if len(r.diags) > 0 { return {} }
+		return check.all_needs(r.prog, true) or {}
+	}
+	for mode in [load.CHECK, load.CHECK + load.PACKAGE] {
+		r := load.load("${path}.lych", mode, "")
+		if len(r.diags) > 0 { continue }
+		if found := check.all_needs(r.prog, false) { return found }
+	}
+	return {}
+}
+
+// The signature of a function with what its type parameters need: `fn best[T](xs []T) T  // T needs <`.
+fn with_needs(f syntax.Func, needs map[str]str) str {
+	s := function(f)
+	if n := needs[f.name] { if n != "" { return "${s[..len(s) - 1]}  // ${n}\n" } }
+	return s
+}

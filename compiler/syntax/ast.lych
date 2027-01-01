@@ -270,6 +270,8 @@ enum Ik {
 	ItEnum(str, []str, []Member, []str)
 	// path as written between the quotes, and the name after `as` or ""
 	ItImport(str, str)
+	// `type Cents int`: the name, and the base type: int, float, byte or str
+	ItType(str, str)
 	ItConst(str, Expr)
 	ItGlobal(str, Type)
 	// name as written between the quotes
@@ -328,7 +330,7 @@ fn defined(k Ik) []str {
 			for m in ms { append(out, m.name) }
 			return out
 		}
-		ItConst(n, _) { return [n] }
+		ItConst(n, _) | ItType(n, _) { return [n] }
 		else { return [] }
 	}
 }

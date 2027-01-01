@@ -386,6 +386,7 @@ fn for_each(c Ck, idx, var_name str, u U, body []US, pos int) tree.TS {
 	} else if e.ty != tree.TY_ERR {
 		fix := "iterate a slice, a str, or a range `a..b`"
 		if e.ty == tree.TY_VOID { fix = nothing_fix(e) }
+		if over(c, e.ty) == tree.TY_STR { fix = own_fix(c, e.ty, tree.TY_STR) }
 		error(c, pos, "E012", "cannot iterate over ${show(c, e.ty)}", fix)
 	}
 	ck_push(c)

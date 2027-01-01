@@ -57,7 +57,8 @@ fn _plus(a, b U) U {
 }
 
 fn _zero(c Ck, s Sum) U {
-	t := var_type(c, s.name)
+	given := var_type(c, s.name)
+	t := bare(c, given)
 	k := UInt(0)
 	if s.op == "*" { k = UInt(1) }
 	if t == tree.TY_FLOAT {
@@ -65,7 +66,7 @@ fn _zero(c Ck, s Sum) U {
 		if s.op == "*" { k = UFloat("1.0") }
 	}
 	if t == tree.TY_BOOL { k = UBool(false) }
-	return U{k: k, pos: s.pos}
+	return own_u(c, U{k: k, pos: s.pos}, given)
 }
 
 fn _join(op str, a, b U) U {
@@ -164,6 +165,7 @@ fn parallel(c Ck, s US, pos int) tree.TS {
 		t := "int"
 		if var_type(c, x.name) == tree.TY_FLOAT { t = "float" }
 		if var_type(c, x.name) == tree.TY_BOOL { t = "bool" }
+		if over(c, var_type(c, x.name)) >= 0 { t = c.tt.name[var_type(c, x.name)] }
 		append(out, ck_stmt(c, _let("#parts_${x.name}", U{k: UGenCall("__filled", [syntax.TyName(t)], [_uses("#par_blocks", [_id("#n", pos)], pos), _zero(c, x)]), pos: pos}, pos)))
 	}
 	if b.leaves != 0 {

@@ -495,7 +495,7 @@ enum Tree[T] {
 
 **Types.** A generic type is always used with its arguments: `Pair[int, str]`, `[]Tree[str]`, `?Pair[A, B]` inside a generic function. Inside its own definition the bare name is accepted too. The text form of a value shows the arguments: `Pair[int, str]{a: 1, b: "x"}`. `<T>` instead of `[T]`, and a constraint after a parameter (`T any`, `T: Ord`), are accepted and ignored.
 
-**Compilation.** Each set of type arguments gives a separate copy of the function, struct or enum, so generic code runs as fast as code written for the types, with no boxing. The body of a generic function is checked for each set of types it is used with: `fn largest[T](xs []T) T` that compares with `>` works for int, float and str, and calling it with a list of structs reports the comparison inside it. Errors inside a generic function of the standard library are reported at the program's call, with the function's name. A generic function that is never called is not checked beyond its signature.
+**Compilation.** Each set of type arguments gives a separate copy of the function, struct or enum, so generic code runs as fast as code written for the types, with no boxing. The body of a generic function is checked for each set of types it is used with: `fn largest[T](xs []T) T` that compares with `>` works for int, float and str. Nobody writes down what `T` has to be able to do; the compiler finds it in the body and in the generic functions that the body calls. A call with a type that lacks it is the error, with the line that needs it: ``T = Order needs `>`, used in line 4 of largest``. `lychee summary`, `lychee doc` and the editor show the same after the signature: `fn largest[T](xs []T) T  // T needs <`. There `<` stands for all four comparisons, `.id` for a field, `map key` for a key of a map, and `int` for a T that has to be an int. `==` and printing work for every type and are not listed. Errors inside a generic function of the standard library are reported at the program's call, with the function's name. A generic function that is never called is not checked beyond its signature.
 
 Optionals of a type parameter work for every type argument: `first([1, 2])` with `fn first[T](xs []T) ?T` is a `?int`.
 
@@ -938,6 +938,29 @@ break    continue    return value
 ```
 
 Conditions must be `bool` (write `n != 0`, not `n`).
+
+### Types of your own over a number or a text
+
+```
+type Cents int
+type Meters float
+type Email str
+
+const FEE = Cents(250)
+
+fn total(prices []Cents) Cents { return sum(prices) + FEE }
+```
+
+`type Name base` makes a type of its own over int, float, byte or str. A Cents is no int and no Meters: where one is expected, the other is an error (E012) that says how to convert. Nothing of this is left when the program runs; a Cents takes what an int takes.
+
+- **In and out:** `Cents(n)` takes an int, and `int(c)`, `float(c)` and `str(c)` give what is in it. A literal needs no word: `var price Cents = 250`, `price + 5`, `Item{price: 250}`, `total([100, 250])`.
+- **`+` and `-`** work on two of the same type and give that type, and so does `-c`. **Comparisons** work on two of the same type. On the other side there may be a literal.
+- **`*`, `/` and `%`** work with a plain number of the base: `price * 3`, `3 * price`, `price / 2`. Two Cents multiplied are no Cents, so that is an error; for how often one goes into the other write `int(a) / int(b)`. There is no `%` over float.
+- **Over byte and str** there is no arithmetic. `"to " + email` is a str, as with every other value. `len`, `[i]`, slices and the functions for text take `str(email)`.
+- **Generics, lists and maps** keep the type: `max(a, b)`, `sum(prices)`, `sort_by(prices, c => c)`, `map[Email]Cents`. `fold` starts from `Cents(0)`. `sort_ints` and `sort_strs` want ints and strs: write `sort_by`.
+- **Everything that prints or stores a value** sees the base: `"${c}"`, JSON, forms, rows of a database, templates, options of a program, messages to other threads, a library made with `build --lib`.
+- **A JSON value** (`Dyn`) becomes one by its name only: `Cents(d.price)`. A map literal with values of two such types is a `Dyn`, as with other types: `{"id": o.id, "total": o.total}`. In a generic function that is called for several such types one literal has to be the same for all: where `{"a": a, "b": b}` would be a map for one call and a `Dyn` for another, it is an error, and `var m Dyn = {...}` says which.
+- The base is one of those four and no other type: for a list or several values make a struct. There are no second names for a type.
 
 ## Enums and match
 

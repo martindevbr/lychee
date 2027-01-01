@@ -158,6 +158,10 @@ fn stmt_kind(p Parser) !Sk {
 		if !eat_at(p, '=') { expect_sym(p, ":=")? }
 		return StLet(name, annot, expr(p)?)
 	}
+	if is_ident(p, "mut") && peek_at(p, 1).kind == TK_IDENT {
+		n := peek_at(p, 1).text
+		fail px_fail(p, "variables need no `mut`", "write `${n} := value`, and later `${n} = value`")
+	}
 	// `_ = f()?` only runs the call.
 	if is_ident(p, "_") && (peek_at(p, 1).sym == '=' || tok_is_sym(peek_at(p, 1), ":=")) {
 		next(p)

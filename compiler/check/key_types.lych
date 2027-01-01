@@ -19,6 +19,7 @@ const KEY_FIX = "a key is an int, str, bool, byte, an enum without values, or a 
 // Why a value of type t cannot be a key, or "". `on` holds the structs around it.
 fn key_bad(c Ck, t int, on []int) str {
 	tt := c.tt
+	if over(c, t) >= 0 { return key_bad(c, over(c, t), on) }
 	if t == tree.TY_INT || t == tree.TY_STR || t == tree.TY_BOOL || t == tree.TY_BYTE || t == tree.TY_ERR { return "" }
 	// Its fields are looked at when it has become a struct, in key_functions.
 	if tt.kind[t] == tree.TYK_GEN { return "" }
@@ -68,6 +69,7 @@ struct KeyWord {
 // The words of a value of type t whose word in the source is `from`.
 fn key_words(c Ck, t int, from str) []KeyWord {
 	tt := c.tt
+	t = bare(c, t)
 	// An unknown type has been reported.
 	if !tree.tt_is_named(tt, t) || !has_type(c, tt.name[t]) { return [KeyWord{load: from, ty: t}] }
 	n := tt.name[t]

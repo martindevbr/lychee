@@ -135,6 +135,7 @@ fn lambda(c Ck, names []str, types []?syntax.Type, full bool, ret_t syntax.Type,
 // parameter, so they are checked after the other arguments.
 fn call_u(c Ck, name str, us []U, pos int, fok bool, expect int) tree.TE {
 	if name == "#len" { return te_at(tree.TeLen(ck_expr(c, us[0])), tree.TY_INT, pos) }
+	if starts_with(name, "#own_") { return own_make(c, name[5..], [ck_expr(c, us[0])], pos) }
 	if starts_with(name, "#par_") { return turn_call(c, "__${name[1..]}", us, pos) }
 	if e := ui_html(c, name, us, pos) { return e }
 	if e := ui_when(c, name, us, pos, expect) { return e }
@@ -181,7 +182,7 @@ fn call_u(c Ck, name str, us []U, pos int, fok bool, expect int) tree.TE {
 		name = scoped(c, written, pos)
 		if c.m.scope_err == 1 { return ck_bad(pos) }
 		if c.m.scope_err == 2 {
-			if via_method && len(args) > 0 { name = method_home(c, written, args[0].ty) }
+			if via_method && len(args) > 0 { name = method_home(c, written, args[0].ty, pos) }
 			if name == "" {
 				error(c, pos, "E011", "unknown function '${written}'", hidden_fix(c, written))
 				return open_lost(c, args, pos)
@@ -190,11 +191,12 @@ fn call_u(c Ck, name str, us []U, pos int, fok bool, expect int) tree.TE {
 		// `s.pop()` of a type with a pop of its own, which this file sees by the type alone; and names that came to
 		// the library later than to programs.
 		if via_method && len(args) > 0 && contains(["pop", "clear", "size_of", "struct_at", "struct_put"], name) {
-			home := method_home(c, written, args[0].ty)
+			home := method_home(c, written, args[0].ty, pos)
 			if home != "" { name = home }
 		}
 	}
 	if len(us) > 0 && contains(["append", "remove", "pop", "push", "sort", "sort_by", "sort_ints", "sort_strs", "reverse", "swap", "clear"], name) { keeps_const(c, us[0], args[0], pos) }
+	if has(c.over, name) { return own_make(c, name, args, pos) }
 	if name == "pop" && len(us) == 1 && !deferred[0] { return ck_pop(c, args[0], pos) }
 	if name == "clear" && len(us) == 1 && !deferred[0] { return ck_clear(c, args[0], pos) }
 	// Generic functions and the variants of generic enums infer their type arguments.
@@ -336,7 +338,7 @@ fn generic_call(c Ck, gname str, us []U, args []tree.TE, deferred []bool, pos in
 	if form != "" { return generic_call(c, form, us, args, map(args, a => false), pos, fok, expect, []) }
 	if gname == "sort_by" {
 		if any_err(c, args) { return ck_bad(pos) }
-		if !key_type(b[tps[1]]) { return sort_lists(c, args, b[tps[1]], pos) }
+		if !key_type(bare(c, b[tps[1]])) { return sort_lists(c, args, b[tps[1]], pos) }
 	}
 	ptys := map(gp, p => subst_with(c, p, b, pos))
 	ret := subst_with(c, gr, b, pos)
@@ -369,6 +371,9 @@ fn start_from(c Ck, before int, gp []int, args []tree.TE, deferred []bool, tps [
 			TeInt(v) {
 				for d in c.diags[before..] {
 					if d.msg == "return value: expected int, got float" { d.fix = "start from `${v}.0` instead of `${v}`" }
+					if over(c, args[len(args) - 1].ty) < 0 && find(d.msg, "cannot mix int and ") == 0 {
+						for n, _ in c.over { if starts_with(d.msg, "cannot mix int and ${written(n)} in") { d.fix = "start from `${written(n)}(${v})` instead of `${v}`" } }
+					}
 					if d.msg == "return value: expected int, got Decimal" { d.fix = "start from `dec(${v})` instead of `${v}`" }
 				}
 				return
@@ -448,7 +453,7 @@ fn instance(c Ck, gname str, tenv map[str]int, ptys []int, ret int, known []str,
 		site_pos = pos
 		site_file = c.file
 	}
-	append(c.pending, Pending{name: name, tmpl: g, ptys: ptys, ret: ret, tenv: tenv, known: kmap, depth: c.depth + 1, ret_text: show(c, c.g_ret[gname]), site_pos: site_pos, site_file: site_file})
+	append(c.pending, Pending{name: name, tmpl: g, ptys: ptys, ret: ret, tenv: tenv, known: kmap, depth: c.depth + 1, ret_text: show(c, c.g_ret[gname]), site_pos: site_pos, site_file: site_file, from_pos: pos, from_file: c.file, from: c.inst})
 	return name
 }
 

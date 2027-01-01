@@ -160,6 +160,7 @@ fn db_flat(c Ck, t, pos int) bool {
 			ft := c.s_ftys[i][k]
 			e := ft
 			if tree.tt_is_opt(tt, ft) { e = tt.a[ft] }
+			e = bare(c, e)
 			if e != tree.TY_INT && e != tree.TY_FLOAT && e != tree.TY_BOOL && e != tree.TY_BYTE && e != tree.TY_STR && e != tree.TY_ERR && text_back(c, e) == "" && !_only_names(c, e) {
 				if tree.tt_is_named(tt, e) && has(c.enums, tt.name[e]) { fix = "a row holds an enum by the name of its variant, so none may have a value; store the value in a field of its own" }
 				error(c, pos, "E012", "database rows hold int, float, bool, byte, str and enums without values, and their optionals: field '${f}' of ${n} is ${show(c, ft)}", fix)
@@ -215,6 +216,7 @@ fn json_check(c Ck, t, pos int) bool {
 
 fn json_bad(c Ck, t int, seen []str) ?JsonBad {
 	tt := c.tt
+	t = bare(c, t)
 	if t == tree.TY_INT || t == tree.TY_FLOAT || t == tree.TY_BOOL || t == tree.TY_BYTE || t == tree.TY_STR || t == tree.TY_ERR { return none }
 	if tree.tt_is_list(tt, t) || tree.tt_is_opt(tt, t) { return json_bad(c, tt.a[t], seen) }
 	if tree.tt_is_map(tt, t) {
@@ -342,7 +344,7 @@ fn json_add(c Ck, name, src str, ty int) {
 				if b := f.body { body = b }
 				pos := tree.pos(r.ids.lines[it.id], r.ids.cols[it.id])
 				tmpl := PFunc{name: name, tparams: [], params: sig.pnames, ptys: [], ret: syntax.TyVoid, fallible: sig.fallible, body: body, file: file, pos: pos, is_test: false, test_name: "", is_ext: false, dll: "", sym: name}
-				append(c.pending, Pending{name: name, tmpl: tmpl, ptys: sig.ptys, ret: sig.ret, tenv: {}, known: {}, depth: c.depth + 1, ret_text: show(c, ty), site_pos: c.redirect_pos, site_file: c.redirect_file})
+				append(c.pending, Pending{name: name, tmpl: tmpl, ptys: sig.ptys, ret: sig.ret, tenv: {}, known: {}, depth: c.depth + 1, ret_text: show(c, ty), site_pos: c.redirect_pos, site_file: c.redirect_file, from_pos: -1, from: c.inst})
 			}
 			else { }
 		}
@@ -353,6 +355,7 @@ fn json_add(c Ck, name, src str, ty int) {
 // Structs and enums have no such value, so they wait in an optional.
 fn json_zero(c Ck, name str, t int) str {
 	tt := c.tt
+	t = bare(c, t)
 	ts := show(c, t)
 	v := ""
 	if t == tree.TY_INT {
@@ -398,6 +401,7 @@ fn json_names(fields []str) str {
 // locals in any order, skips unknown keys, and builds the struct at the end.
 fn json_struct_src(c Ck, n str, fields []str, ftys []int, dec bool) str {
 	tt := c.tt
+	ftys = map(ftys, t => bare(c, t))
 	s := []
 	waits := (t int) => tree.tt_is_named(tt, t) && text_back(c, t) == ""
 	// Whether it is noted that the field was there: a `null` for an optional with a value of its own is `none`.
