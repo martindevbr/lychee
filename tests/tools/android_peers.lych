@@ -256,7 +256,8 @@ fn hears(t Trial) {
 	tap(t, ["Hear"])
 	said(t, "hears")
 	check(t, "it holds the lock for what is sent to all", contains(locks(), "lychee.peer"), locks())
-	for word in ["one", "one", "two"] { adb(["shell", "echo -n '{\"${word}\":\"ü; 1\"}' | nc -u -w 1 127.0.0.1 47491"]) }
+	// nc would wait for an answer, for longer than the app listens.
+	for word in ["one", "one", "two"] { adb(["shell", "echo -n '{\"${word}\":\"ü; 1\"}' | timeout 2 nc -u 127.0.0.1 47491"]) }
 	said(t, "heard [127.0.0.1] {\"one\":\"ü; 1\"}")
 	said(t, "heard [127.0.0.1] {\"two\":\"ü; 1\"}")
 	said(t, "heard [] ")
