@@ -4,6 +4,7 @@
 import "std/fs"
 import "check"
 import "load"
+import "server"
 
 const MAIN = "import \"page.lych\"\nimport \"kit\"\nimport \"other.lych\"\nfn main() { println(where() + kit.both() + again()) }\n"
 
@@ -51,4 +52,71 @@ test "the file for one system can import the common one, and adds to it" {
 	sort_strs(found)
 	assert found == ["page.lych", "page.windows.lych"]
 	assert len(check.check(out.prog).diags) == 0
+}
+
+// A program in a new directory: what its check says, by file and code.
+fn _says(dir, main str, mode int) []str {
+	r := load.load("${dir}/${main}", mode, "std")
+	diags := r.diags
+	if len(diags) == 0 { diags = check.check(r.prog).diags }
+	return map(diags, d => d.code)
+}
+
+fn _files(dir str, files []str) ! {
+	for i in 0..len(files) / 2 {
+		at := "${dir}/${files[i * 2]}"
+		cut := len(at) - len(last_part(at))
+		make_dir(at[..cut])?
+		write_file(at, files[i * 2 + 1])?
+	}
+}
+
+fn last_part(path str) str {
+	parts := split(path, "/")
+	return parts[len(parts) - 1]
+}
+
+test "an import of a directory above, or of a name with a dot" {
+	dir := make_temp_dir()?
+	defer { delete_tree(dir) catch e { } }
+	_files(dir, ["lib.lych", "fn up() int { return 7 }\n", "dot.lych", "import \".\" as me\nfn main() { println(me.up()) }\n", "sub/main.lych", "import \"..\" as u\nfn main() { println(u.up()) }\n",
+		"ab.lych", "import \"a.b\"\nfn main() { }\n", "s.windows.lych", "fn f() int { return 1 }\n", "s.linux.lych", "fn f() int { return 1 }\n", "txt.lych", "import \"s2.txt\"\nfn main() { }\n"])?
+	for mode in load.every_system() {
+		assert _says(dir, "sub/main.lych", mode) == [] && _says(dir, "dot.lych", mode) == []
+		assert _says(dir, "ab.lych", mode) == ["E002"] && _says(dir, "txt.lych", mode) == ["E002"]
+	}
+}
+
+test "in a package the common file belongs to it, and sees the files beside it" {
+	dir := make_temp_dir()?
+	defer { delete_tree(dir) catch e { } }
+	own := "import \"a.lych\"\nfn sys() int { return base() + 1 }\n"
+	_files(dir, ["k/a.lych", "fn base() int { return beside() }\n", "k/a.windows.lych", own, "k/a.linux.lych", own, "k/b.lych", "fn beside() int { return 3 }\n",
+		"main.lych", "import \"k\"\nfn main() { println(k.base(), k.sys()) }\n"])?
+	assert contains(server.summary(server.SmState{}, "${dir}/k"), "fn base()") || load.on_mac()
+	assert _says(dir, "main.lych", 0) == [] && _says(dir, "main.lych", load.LINUX) == []
+	// The file for another system is looked at with its package.
+	for mode in load.every_system() {
+		for f in ["a.linux.lych", "a.windows.lych"] { assert _says("${dir}/k", f, mode + load.CHECK + load.PACKAGE) == [] }
+	}
+}
+
+test "what is shown of a package and of an import is what this system gets" {
+	dir := make_temp_dir()?
+	defer { delete_tree(dir) catch e { } }
+	sys := fn(n int) str { return "fn sys() int { return ${n} }\nfn only${n}() int { return ${n} }\n" }
+	_files(dir, ["k/a.lych", sys(1), "k/a.windows.lych", sys(2), "k/a.linux.lych", sys(3), "k/a.macos.lych", sys(4), "main.lych", "import \"k/a.lych\"\nfn main() { }\n"])?
+	for path in ["${dir}/k", "${dir}/main.lych"] {
+		text := server.summary(server.SmState{}, path)
+		assert len(split(text, "fn sys()")) == 2 && !contains(text, "only1")
+	}
+	assert starts_with(last_part(replace(server.import_file("${dir}/main.lych", "k/a"), "\\", "/")), "a.${os_name()}")
+}
+
+test "a directory goes before a file for one system, and the case of a name is the same for both" {
+	dir := make_temp_dir()?
+	defer { delete_tree(dir) catch e { } }
+	_files(dir, ["kit/x.lych", "fn x() int { return 1 }\n", "kit.windows.lych", "fn y() int { return 1 }\n", "main.lych", "import \"kit\"\nfn main() { println(kit.x()) }\n",
+		"p/p.lych", "fn z() int { return 1 }\n", "p/p.Windows.lych", "fn z() int { return 2 }\n", "two.lych", "import \"p\"\nfn main() { println(p.z()) }\n"])?
+	for mode in load.every_system() { assert _says(dir, "main.lych", mode) == [] && _says(dir, "two.lych", mode) == [] }
 }

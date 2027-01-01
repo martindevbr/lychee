@@ -62,7 +62,11 @@ fn can_look(o Args, path str, tests bool, into []syntax.Diag) ?powers.Found {
 				diags = out.diags
 			}
 		}
-		if len(diags) == 0 { return powers.found(out.prog, load.packages_of(r.prog.files, ""), tests, !o.linux, o.deep) }
+		if len(diags) == 0 {
+			f := powers.found(out.prog, load.packages_of(r.prog.files, ""), tests, !o.linux, o.deep)
+			f.varies = load.vary(r.prog.files)
+			return f
+		}
 	}
 	append(into, diags...)
 	return none
@@ -96,27 +100,31 @@ fn package_look() load.Look {
 	return load.Look{at: _package_can, more: powers.more}
 }
 
-// What all functions of a package can do, whoever calls them, in lines without `allow` and its path.
+// What all functions of a package can do on any system, whoever calls them, in lines without `allow` and its path.
 fn _package_can(p load.Project, l load.Locked, cache str) ![]str {
 	dir := load.pk_dir(cache, l.path, l.commit)
 	files := make([]str, 0)
 	load.files_under(dir, "", files)?
-	kept := make(map[str]load.Parse)
+	systems := load.every_system()
+	kept := map(systems, _ => make(map[str]load.Parse))
 	all := make([]powers.Reach, 0)
 	unknown := make([]str, 0)
 	for f in files {
 		if !ends_with(lower(f), ".lych") || ends_with(lower(f), "_test.lych") || ends_with(lower(f), "_tests.lych") { continue }
 		path := path_join(dir, f)
 		seen := false
-		// Alone, or else as one of the files of its directory.
-		for more in [0, load.PACKAGE] {
-			r := load.load_for(path, load.CHECK + load.ALL + more, std(), p, cache, kept)
-			if len(r.diags) > 0 { continue }
-			out := check.check(r.prog)
-			if len(out.diags) > 0 { continue }
-			append(all, powers.of_files(out.prog, replace(dir, "\\", "/"), powers.generics(r.prog, out.prog))...)
-			seen = true
-			break
+		for i, system in systems {
+			if !load.fits(f, system) { continue }
+			// Alone, or else as one of the files of its directory.
+			for more in [0, load.PACKAGE] {
+				r := load.load_for(path, load.CHECK + load.ALL + system + more, std(), p, cache, kept[i])
+				if len(r.diags) > 0 { continue }
+				out := check.check(r.prog)
+				if len(out.diags) > 0 { continue }
+				append(all, powers.of_files(out.prog, replace(dir, "\\", "/"), powers.generics(r.prog, out.prog))...)
+				seen = true
+				break
+			}
 		}
 		if !seen { append(unknown, "unknown ${replace(f, " ", "_")}  // it does not compile") }
 	}

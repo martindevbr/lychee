@@ -59,6 +59,8 @@ struct Loader {
 	commons map[str]int
 	// directories that an import named, by their key
 	dirs map[str]bool
+	// the file that was named, or "" for a directory
+	main str
 	// directory of the main file, where the search for lychee.mod starts
 	main_dir str
 	pkg Pkg
@@ -354,19 +356,26 @@ fn ld_import(l Loader, path, from str, pos int, dir str, aliased bool) int {
 		return -2
 	}
 	// The file for one system that imports the common one means that, and not itself.
-	common := stands_in(l, from, source)
-	if common && has(l.commons, id) { return l.commons[id] }
+	common := stands_in(from, source)
+	if common {
+		if has(l.commons, id) { return l.commons[id] }
+		// It is there already when this system has no file of its own.
+		if f := l.user_ids[id] {
+			if ld_key(l.prog.files[f]) == id { return f }
+		}
+	}
 	if !common && has(l.user_ids, id) { return l.user_ids[id] }
 	open := has(l.given, id)
 	if ide := l.ide { open = has(ide.open, id) }
 	own := source
 	if !common { own = own_file(l, source) }
-	if !open && !file_exists(source) && own == source && dir_there(l, full) {
+	if !open && !file_exists(source) && dir_there(l, full) {
 		l.dirs[key] = true
 		return import_package(l, full, path, from, pos, aliased)
 	}
 	full = own
 	own = ld_key(full)
+	if !common && own == id && has(l.commons, id) { l.user_ids[id] = l.commons[id] }
 	if !common && has(l.user_ids, own) { return l.user_ids[own] }
 	append(l.seen, own)
 	src := open_text(l, own, full) catch e {
@@ -551,6 +560,7 @@ fn ld_main(l Loader, path, src str, mode int) Loaded {
 	l.main_dir = paths.dir(path)
 	// The main file is known by its path like any other: a file that it imports can import it back.
 	l.user_ids[ld_key(path)] = l.main_file
+	l.main = path
 	if !ld_add(l, replace(path, "\\", "/"), src, false, paths.dir(path)) { return Loaded{prog: prog, diags: l.diags} }
 	if mode & PACKAGE != 0 { beside_main(l, path, false) }
 	return main_rest(l, mode)

@@ -162,11 +162,9 @@ fn _texts(top str) !map[str]str {
 fn _grown(o Args, repo Repository, tree, path, file str, tests bool) !powers.Grown {
 	diags := []
 	now := can_look(o, path, tests, diags) or fail "${path} has errors: ${diags[0].msg} (${replace(diags[0].file, "\\", "/")}:${diags[0].line})"
-	now_at := o.std_at
-	if o.deep { o.std_at = "${tree}/std" }
-	defer { o.std_at = now_at }
-	was := _found_in(o, repo, tree, file, tests)?
-	return powers.grown(was or powers.Found{names: [], roots: []}, now)
+	old_std := o.std_at
+	if o.deep { old_std = "${tree}/std" }
+	return grown_on_all(o, repo, tree, path, file, tests, old_std, now)?
 }
 
 // Below the doors of the library only so many targets of a kind are kept, and then `*`: there a new name says nothing.

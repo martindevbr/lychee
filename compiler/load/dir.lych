@@ -32,59 +32,6 @@ fn test_name(name str) bool {
 	return ends_with(name, "_test.lych") || ends_with(name, "_tests.lych")
 }
 
-// The systems that a file can be meant for: `page.windows.lych` stands in for `page.lych` in a program
-// for Windows. `linux` and `macos` hold for each processor, `linux-arm64` goes before `linux`.
-const SYSTEMS = ["windows", "linux", "linux-arm64", "macos", "macos-arm64", "wasm"]
-
-fn _systems_of(t Target) []str {
-	at := find(t.name, "-")
-	if at > 0 { return [t.name, t.name[..at]] }
-	return [t.name]
-}
-
-// The file to read for `source` in this program: the one for its system when it is there.
-fn own_file(l Loader, source str) str {
-	stem := source[..len(source) - 5]
-	for s in _systems_of(l.target) {
-		path := "${stem}.${s}.lych"
-		id := ld_key(path)
-		there := has(l.given, id) || has(l.user_ids, id)
-		if ide := l.ide { there = there || has(ide.open, id) }
-		if there || len(l.given) == 0 && file_exists(path) { return path }
-	}
-	return source
-}
-
-// Whether `from` is the file for this system that stands in for `source`.
-fn stands_in(l Loader, from, source str) bool {
-	stem := source[..len(source) - 5]
-	return any(_systems_of(l.target), s => ld_key("${stem}.${s}.lych") == ld_key(from))
-}
-
-// Of the names in a directory those for this system, each file once.
-fn _own_names(l Loader, names []str) []str {
-	mine := _systems_of(l.target)
-	out := []
-	for n in names {
-		parts := split(n, ".")
-		last := ""
-		if len(parts) > 2 { last = parts[len(parts) - 2] }
-		stem := n[..len(n) - 5]
-		if contains(SYSTEMS, last) {
-			if !contains(mine, last) { continue }
-			stem = stem[..len(stem) - len(last) - 1]
-		}
-		// Another one that goes before it: for exactly this system, then for its family, then for all.
-		first := true
-		for s in mine {
-			if s == last { break }
-			if contains(names, "${stem}.${s}.lych") { first = false }
-		}
-		if first { append(out, n) }
-	}
-	return out
-}
-
 // The names of the source files in a directory, in order: those of a program that is given whole
 // (Loader.given), or those on the disk.
 fn _member_names(l Loader, dir str) []str {
@@ -127,10 +74,13 @@ fn dir_names(dir str) []str {
 // unless they are asked for.
 fn ld_members(l Loader, dir str, tests bool) []Member {
 	out := []
-	for n in _own_names(l, _member_names(l, dir)) {
+	main := ""
+	if l.main != "" && ld_key(paths.dir(l.main)) == ld_key(dir) { main = paths.px_base(l.main) }
+	for n in own_names(_member_names(l, dir), l.target, main) {
 		path := n
 		if dir != "." { path = paths.px_join(dir, n) }
 		id := ld_key(path)
+		if has(l.commons, id) && !has(l.user_ids, id) { l.user_ids[id] = l.commons[id] }
 		if has(l.user_ids, id) {
 			p := l.prog.parses[l.user_ids[id]]
 			if !has_main(p) { append(out, Member{path: path, id: id, parsed: p}) }
@@ -179,6 +129,13 @@ fn package(l Loader, dir str, tests bool) int {
 		f := l.user_ids[m.id]
 		l.prog.package_of[f] = nth
 		if f != first { append(p.files, f) }
+	}
+	// What a file for one system takes from the common one belongs to the package too.
+	for m in members {
+		f := l.commons[ld_key(common_file(m.path))] or -1
+		if f < 0 || contains(p.files, f) || has_main(l.prog.parses[f]) { continue }
+		l.prog.package_of[f] = nth
+		append(p.files, f)
 	}
 	return first
 }

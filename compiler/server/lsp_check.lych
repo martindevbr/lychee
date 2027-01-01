@@ -58,6 +58,8 @@ struct Names {
 
 // Documents are checked for the system that the server runs on.
 fn mode() int {
+	if load.on_mac() { return load.CHECK + load.LINUX + load.ARM + load.MAC }
+	if load.on_arm() { return load.CHECK + load.LINUX + load.ARM }
 	if os_name() != "windows" { return load.CHECK + load.LINUX }
 	return load.CHECK
 }
@@ -147,6 +149,7 @@ fn check_in(path, text str, open map[str]str, parses map[str]load.Parse, std_dir
 	l := load.start_with(std_dir, m, ide, {})
 	l.main_dir = paths.dir(path)
 	l.user_ids[load.ld_key(path)] = load.MAIN_FILE
+	l.main = path
 	load.ld_add(l, replace(path, "\\", "/"), text, false, paths.dir(path))
 	if package { load.beside_main(l, path, false) }
 	load.finish(l)

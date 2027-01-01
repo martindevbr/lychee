@@ -39,7 +39,7 @@ fn summary(s SmState, path str) str {
 fn _file_or_dir(s SmState, path str) str {
 	if !is_dir(path) { return sm_file(s, path) }
 	out := []
-	for n in load.dir_names(path) {
+	for n in package_names(path) {
 		if load.test_name(n) { continue }
 		file := paths.px_join(path, n)
 		p := syntax.parse_outline(load.ld_read(file) or "", n)
@@ -53,6 +53,27 @@ fn _file_or_dir(s SmState, path str) str {
 	}
 	if len(out) == 0 { return sm_fail(s, path, "the directory '${path}' has no files for a package", "") }
 	return str(out)
+}
+
+// The files of the package in a directory for this system, with the common file behind one for the system that imports it.
+fn package_names(dir str) []str {
+	out := load.names_for(dir, mode())
+	for n in out[..] {
+		common := load.common_file(n)
+		if common == n || contains(out, common) { continue }
+		p := syntax.parse_outline(load.ld_read(paths.px_join(dir, n)) or "", n)
+		for it in p.unit.items {
+			match it.k {
+				ItImport(text, _) {
+					source := paths.px_join(dir, paths.source_path(check.unescape(text)))
+					if load.stands_in(paths.px_join(dir, n), source) && file_exists(source) && !contains(out, common) { append(out, common) }
+				}
+				else { }
+			}
+		}
+	}
+	sort_strs(out)
+	return out
 }
 
 fn sm_fail(s SmState, path, msg, fix str) str {
@@ -132,11 +153,15 @@ fn member(m syntax.Member) str {
 
 // The file of an import in the file at `path`, or "" for one that cannot be found.
 fn sm_import(s SmState, path, import_path str) str {
-	if load.is_package(import_path) { return load.resolve(s.project, load.cache_dir(), import_path, s.verified).file }
+	if load.is_package(import_path) {
+		found := load.resolve(s.project, load.cache_dir(), import_path, s.verified).file
+		if found == "" || is_dir(found) { return found }
+		return load.file_for(found, path, mode())
+	}
 	full := paths.px_join(paths.dir(path), import_path)
 	file := paths.source_path(full)
 	if !file_exists(file) && is_dir(full) { return "" }
-	return file
+	return load.file_for(file, path, mode())
 }
 
 fn sm_file(s SmState, path str) str {
