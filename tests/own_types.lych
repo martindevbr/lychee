@@ -260,6 +260,9 @@ test "what is written out before one of them fits" {
 	assert small_all(ys) == 4 && ys[2] == 'z'
 	var x Pair[Small, []Small] = Pair{a: 'c', b: ['c', 'd']}
 	assert small_all(x.b) == 2 && small_in({"x": x.a}) == 'c' && small_in({"x": left('a', b)}) == 'a'
+	pairs := [['a'], [b]]
+	append(pairs[0], b)
+	assert small_all(pairs[0]) == 2 && pairs[1][0] == b
 	// Beside a plain byte it is a number, as ever.
 	plain := byte('p')
 	assert ['a', plain, 300] == [97, 112, 300] && max('a', plain) + 300 == 412

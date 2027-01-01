@@ -357,6 +357,13 @@ fn byte_here(c Ck, pos int, own bool) bool {
 	return said(c, pos, "a number beside this byte", now, "write `byte(...)` around it") == "byte"
 }
 
+// The same for lists of them: `[['a'], [b]]`.
+fn own_bytes(c Ck, items []tree.TE, elem, t, pos int) bool {
+	bytes_ := tree.tt_list(c.tt, tree.TY_BYTE)
+	if elem != tree.tt_list(c.tt, tree.TY_INT) || bare(c, t) != bytes_ || !all(items, i => small_literal(c.tt, i, bytes_)) { return false }
+	return byte_here(c, pos, t != bytes_)
+}
+
 fn own_small(e tree.TE) bool {
 	match e.k {
 		TeInt(v) { return v >= 0 && v <= 255 }

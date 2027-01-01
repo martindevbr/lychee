@@ -81,7 +81,7 @@ One line per file, from the first comment of each. [ARCHITECTURE.md](ARCHITECTUR
 | check/cuts | 400 | `p := split(s, sep)` without the texts of the pieces, where a function only asks for len(p) and p[i] |
 | check/defer | 80 | `defer` and `errdefer` |
 | check/dyn | 420 | Dyn of std/json, a JSON value without a declared type: its fields, and what it becomes where another type is needed |
-| check/expr | 490 | Checks expressions: names, literals, indexing, error handling |
+| check/expr | 480 | Checks expressions: names, literals, indexing, error handling |
 | check/fields_from | 110 | `Row{...e, mine: true}`: a new struct that takes from e every field it has with the same name and type and that is not written. e runs once and its fields ... |
 | check/firsts | 190 | `struct Look { rough float = 0.5 }`: the value of a field that a literal leaves out |
 | check/foreign | 470 | `extern struct` and `out`: where C has each field, and the functions, written as source text, that copy a struct into the memory of a C library and back |
@@ -99,13 +99,13 @@ One line per file, from the first comment of each. [ARCHITECTURE.md](ARCHITECTUR
 | check/match_values | 120 | Checks `match` on a number or a text |
 | check/names | 400 | Which definition a name means in a file, private names, and `did you mean` |
 | check/natural | 280 | Types of the library whose values have a text of their own: str(), "${x}" and print give it, also inside a list or a struct |
-| check/needs | 360 | What the type parameters of a generic function need: `fn best[T](xs []T) T` that compares two of them needs `<` |
+| check/needs | 380 | What the type parameters of a generic function need: `fn best[T](xs []T) T` that compares two of them needs `<` |
 | check/open | 260 | `x := []` and `x := {}`: a variable whose type comes from the first use that shows it |
-| check/ops | 360 | Checks `make`, fields, struct literals and operators |
+| check/ops | 390 | Checks `make`, fields, struct literals and operators |
 | check/order | 170 | Finds the key in the function that `sort` gets |
 | check/ors | 250 | Checks `value or default`, `value or return` and `error_of(call)` |
 | check/own_names | 40 | How messages name a type where two files have one of the same name, and how a fix writes it |
-| check/own_types | 390 | The types that a program makes over a number or a text: `type Cents int` |
+| check/own_types | 400 | The types that a program makes over a number or a text: `type Cents int` |
 | check/page | 170 | Pages of std/template |
 | check/parallel | 430 | `parallel for`: from the loop as written to a function for a block of its turns and a call of __par_run (std/prelude_parallel.lych) |
 | check/parallel_body | 490 | The body of a `parallel for` as written: which numbers from outside its turns add to, which elements of lists they own, and errors for what turns that run ... |
@@ -130,7 +130,7 @@ One line per file, from the first comment of each. [ARCHITECTURE.md](ARCHITECTUR
 | check/values | 480 | Typed nodes, and conversions between types |
 | check/wire | 360 | The functions of std/wire that depend on a type: a value as bytes and back, the functions of an interface called by their number, and the struct through ... |
 | check/wire_kept | 200 | The types of an interface of std/wire as a text, and the versions of it that were released: a file beside the source, `files.wire` for files.lych, which ... |
-| check_cases | 1100 | Erroneous programs for check_tests.lych, each checked as t.lych, and the standard modules checked as user files |
+| check_cases | 1110 | Erroneous programs for check_tests.lych, each checked as t.lych, and the standard modules checked as user files |
 | check_tests | 370 | Tests of the type checker written in Lychee |
 | chip_sim/cores | 160 | The two processors of the simulated ESP32-S3 |
 | chip_sim/riscv | 530 | A simulator of the ESP32-C3 for tests: its processor (RV32IMC), its memories, and the few devices that std/os_chip.lych and std/chip.lych use |

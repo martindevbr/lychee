@@ -11,8 +11,9 @@ import "../tree"
 // What one place in a body needs of a type parameter.
 struct Need {
 	tparam str
-	// an operator, or ""
+	// an operator, or "", and whether both sides are of the type
 	op str
+	both bool
 	// in a message, after the name of the type: "needs `<`"
 	words str
 	// in a signature: "<", ".id", "map key"
@@ -51,7 +52,8 @@ fn need_op(c Ck, op str, l, r tree.TE, pos int) ?tree.TE {
 	if !has(p.types, t) { return none }
 	short := op
 	if cmp_op(op) { short = "<" }
-	_note(c, p, Need{tparam: p.types[t], op: op, words: "needs `${op}`", short: short, pos: [pos, l.pos, r.pos]})
+	both := l.ty == r.ty
+	_note(c, p, Need{tparam: p.types[t], op: op, both: both, words: "needs `${op}`", short: short, pos: [pos, l.pos, r.pos]})
 	if cmp_op(op) { t = tree.TY_BOOL }
 	return te_at(tree.TeBinary(op, l, r), t, pos)
 }
@@ -59,7 +61,7 @@ fn need_op(c Ck, op str, l, r tree.TE, pos int) ?tree.TE {
 fn need_minus(c Ck, e tree.TE, pos int) ?tree.TE {
 	p := c.probe or return none
 	if !has(p.types, e.ty) { return none }
-	_note(c, p, Need{tparam: p.types[e.ty], op: "-", words: "needs `-`", short: "-", pos: [pos, e.pos]})
+	_note(c, p, Need{tparam: p.types[e.ty], op: "minus", words: "needs `-`", short: "-", pos: [pos, e.pos]})
 	return te_at(tree.TeUnary("-", e), e.ty, pos)
 }
 
@@ -225,19 +227,14 @@ fn all_needs(prog Program, library bool) ?map[str]str {
 // Errors inside instances become errors of the call whose type was wrong, where the needs of the function say so.
 fn at_calls(c Ck, prog Program) {
 	out := make([]syntax.Diag, 0)
-	moved := {}
 	calls := make([]?syntax.Diag, len(c.diags))
 	for i, d in c.diags {
 		if d.found == 0 { continue }
 		calls[i] = _at_call(c, prog, d, c.found[d.found - 1])
-		if calls[i] != none { moved[c.found[d.found - 1].inst] = true }
 	}
 	for i, d in c.diags {
 		now := d
-		if e := calls[i] { now = e } else if d.found > 0 && has(moved, c.found[d.found - 1].inst) && !_of_its_own(c, prog, c.found[d.found - 1]) {
-			// What follows from the same: the sum that is none cannot be returned either.
-			continue
-		}
+		if e := calls[i] { now = e }
 		// The call has said it already, by its own types.
 		if calls[i] != none && any(c.diags, o => o.found == 0 && o.file == now.file && o.line == now.line && o.col == now.col && o.code == now.code) { continue }
 		if !any(out, o => o.file == now.file && o.line == now.line && o.col == now.col && o.msg == now.msg) { append(out, now) }
@@ -245,41 +242,55 @@ fn at_calls(c Ck, prog Program) {
 	c.diags = out
 }
 
-// Whether the error is there for every type.
-fn _of_its_own(c Ck, prog Program, f Found) bool {
-	p := needs_of(c, prog, c.pending[f.inst].tmpl)
-	// Nor does a field that is there and of the wrong type follow from what the type itself lacks.
-	return any(p.others, o => o.file == f.file && o.pos == f.pos) || !_names_one(c, c.pending[f.inst], f.msg)
-}
-
-// Whether msg names a type that stands for a type parameter.
-fn _names_one(c Ck, q Pending, msg str) bool {
-	for _, t in q.tenv { if contains(msg, show(c, t)) { return true } }
-	return false
-}
-
-// The need that the error f is about. The place alone does not tell: where x.id is missing for one type, it may be there
-// for another and be a text where an int is needed.
+// The need that the error f is about: one of this place, of something that the type itself has not. In `x * s` with an int
+// and a text it is the text that is wrong, and a field that is missing for one type may be there for another.
 fn _need_at(c Ck, p Probe, q Pending, f Found) ?Need {
 	for n in p.needs {
 		if n.file != f.file || !contains(n.pos, f.pos) { continue }
+		t := q.tenv[_param(q.tmpl, n.tparam)] or continue
 		if n.op != "" {
-			t := q.tenv[_param(q.tmpl, n.tparam)] or continue
-			if contains(f.msg, "'${n.op}'") && contains(f.msg, show(c, t)) { return n }
+			sign := n.op
+			if sign == "minus" { sign = "-" }
+			if contains(f.msg, "'${sign}'") && _lacks(c, t, n) { return n }
 			continue
 		}
 		if n.short == "map key" {
-			// What is wrong with a key is said in other words for other types.
-			if contains(f.msg, "cannot be the key of a map") { return n }
+			if contains(f.msg, "cannot be the key of a map") && key_bad(c, t, []) != "" { return n }
 			continue
 		}
+		// Of anything else the check says the same words about every type that has it not.
 		msg := n.msg
 		for name, tparam in p.names {
-			if t := q.tenv[_param(q.tmpl, tparam)] { msg = replace(msg, name, show(c, t)) }
+			if of := q.tenv[_param(q.tmpl, tparam)] { msg = replace(msg, name, show(c, of)) }
 		}
 		if f.msg == msg { return n }
 	}
 	return none
+}
+
+// Whether the operation fails for the type t, whatever stands on the other side: it is checked with two values of t.
+fn _lacks(c Ck, t int, n Need) bool {
+	if is_dyn(c, t) { return false }
+	if !_fails(c, n.op, t, t) { return false }
+	// `price * 2` works where `price * price` does not.
+	b := over(c, t)
+	return n.both || n.op == "minus" || b < 0 || (_fails(c, n.op, t, b) && _fails(c, n.op, b, t))
+}
+
+fn _fails(c Ck, op str, a, b int) bool {
+	diags := c.diags
+	probe := c.probe
+	inst := c.inst
+	c.diags = []
+	c.probe = none
+	c.inst = -1
+	x := te_at(tree.TeLocal(-1), a, 0)
+	if op == "minus" { negative(c, x, 0) } else { binary(c, op, x, te_at(tree.TeLocal(-1), b, 0), 0) }
+	bad := len(c.diags) > 0
+	c.diags = diags
+	c.probe = probe
+	c.inst = inst
+	return bad
 }
 
 fn _at_call(c Ck, prog Program, d syntax.Diag, f Found) ?syntax.Diag {
@@ -347,12 +358,17 @@ fn _need_fix(c Ck, p Pending, n Need, t int, by, fix str) str {
 		return "numbers and texts have it; for others give ${name} one more parameter, `less fn(${n.tparam}, ${n.tparam}) bool`, write ${how} in it, and call it with `${call}`"
 	}
 	if n.short == "match" { return "call ${name} with an enum, a number or a text" }
+	what := "numbers"
+	if contains(["%", "&", "|", "^", "<<", ">>"], n.op) {
+		numbers = [tree.TY_INT]
+		what = "ints"
+	}
 	if n.op != "" || contains(["float(x)", "int(x)", "sort key"], n.short) {
 		field := _field_of(c, t, numbers)
-		if field == "" { return "call ${name} with numbers" }
+		if field == "" { return "call ${name} with ${what}" }
 		list := tree.tt_list(c.tt, t)
-		if contains(p.ptys, list) { return "call ${name} with numbers, such as one field of each: `map(xs, x => x.${field})`" }
-		return "call ${name} with numbers, such as `x.${field}`"
+		if contains(p.ptys, list) { return "call ${name} with ${what}, such as one field of each: `map(xs, x => x.${field})`" }
+		return "call ${name} with ${what}, such as `x.${field}`"
 	}
 	if n.short == "len" || n.short == "[i]" || n.short == "for" { return "call ${name} with a list, a str or a map" }
 	if n.short == "[a..b]" { return "call ${name} with a list or a str" }

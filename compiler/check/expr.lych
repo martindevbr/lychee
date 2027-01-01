@@ -271,6 +271,10 @@ fn kind(c Ck, u U, fok, discard bool, expect int) tree.TE {
 					} else if elem == tree.TY_INT && e.ty == tree.TY_BYTE && want_elem != elem && byte_here(c, pos, false) {
 						for k, b in out { out[k] = te_at(b.k, e.ty, b.pos) }
 						elem = e.ty
+					} else if want_elem != elem && own_bytes(c, out, elem, e.ty, pos) {
+						// `[['a'], [b]]`
+						for k, b in out { out[k] = te_at(lit_to_float(c, b, bare(c, e.ty)).k, e.ty, b.pos) }
+						elem = e.ty
 					} else if want_elem != elem && own_items(c, out, e.ty) {
 						// `["x", email]`
 						for k, b in out { out[k] = te_at(b.k, e.ty, b.pos) }
@@ -289,22 +293,9 @@ fn kind(c Ck, u U, fok, discard bool, expect int) tree.TE {
 		}
 		UUnary(op, x) {
 			e := ck_expr(c, x)
-			if op == "-" { if n := need_minus(c, e, pos) { return n } }
-			if op == "-" && (over(c, e.ty) == tree.TY_INT || over(c, e.ty) == tree.TY_FLOAT) { return te_at(tree.TeUnary(op, e), e.ty, pos) }
-			if op == "-" && is_number(c, e.ty) { return te_call("__neg_${tt.name[e.ty]}", [e], e.ty, pos) }
-			if op == "-" && e.ty == tree.TY_FLOAT { return te_at(tree.TeUnary(op, e), tree.TY_FLOAT, pos) }
-			t := tree.TY_BOOL
-			what := "operand of '!'"
-			if op == "-" && is_dyn(c, e.ty) {
-				error(c, pos, "E012", "nothing says whether this JSON value is an int or a float", "write `-int(x)` or `-float(x)`")
-				return ck_bad(pos)
-			}
-			if op == "-" {
-				t = tree.TY_INT
-				what = "operand of '-'"
-			}
-			ck_want(c, e, t, what)
-			return te_at(tree.TeUnary(op, e), t, pos)
+			if op == "-" { return negative(c, e, pos) }
+			ck_want(c, e, tree.TY_BOOL, "operand of '!'")
+			return te_at(tree.TeUnary(op, e), tree.TY_BOOL, pos)
 		}
 		UBinary(op, l, r) {
 			if (op == "==" || op == "!=") && (deferrable(c, l) || nested_empty(l)) && !deferrable(c, r) && !nested_empty(r) {

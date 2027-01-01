@@ -221,7 +221,31 @@ fn _inner(tt tree.Types, t int) int {
 	return t
 }
 
+// `-e`
+fn negative(c Ck, e tree.TE, pos int) tree.TE {
+	if n := need_minus(c, e, pos) { return n }
+	t := tree.TY_INT
+	if over(c, e.ty) == tree.TY_INT || over(c, e.ty) == tree.TY_FLOAT || e.ty == tree.TY_FLOAT { t = e.ty }
+	if is_number(c, e.ty) { return te_call("__neg_${c.tt.name[e.ty]}", [e], e.ty, pos) }
+	if is_dyn(c, e.ty) {
+		error(c, pos, "E012", "nothing says whether this JSON value is an int or a float", "write `-int(x)` or `-float(x)`")
+		return ck_bad(pos)
+	}
+	before := len(c.found)
+	if t != e.ty { ck_want(c, e, t, "operand of '-'") }
+	if len(c.found) > before { return ck_bad(pos) }
+	return te_at(tree.TeUnary("-", e), t, pos)
+}
+
+// An operator. What is wrong with it in an instance of a generic function is said once: the result is of no type then.
 fn binary(c Ck, op str, l, r tree.TE, pos int) tree.TE {
+	before := len(c.found)
+	e := _binary(c, op, l, r, pos)
+	if len(c.found) > before && e.ty != tree.TY_BOOL { e.ty = tree.TY_ERR }
+	return e
+}
+
+fn _binary(c Ck, op str, l, r tree.TE, pos int) tree.TE {
 	tt := c.tt
 	if l.ty == tree.TY_ERR || r.ty == tree.TY_ERR {
 		t := tree.TY_ERR
