@@ -126,6 +126,15 @@ fn _instead(msg, name str) str {
 	return ""
 }
 
+// The keys of the maps in a signature.
+fn _keys_in(c Ck, p Probe, t, pos int) {
+	tt := c.tt
+	if tree.tt_is_list(tt, t) || tree.tt_is_opt(tt, t) { _keys_in(c, p, tt.a[t], pos) }
+	if !tree.tt_is_map(tt, t) { return }
+	if k := p.types[tt.a[t]] { _note(c, p, Need{tparam: k, words: "has to be a key of a map", short: "map key", pos: [pos]}) }
+	_keys_in(c, p, tt.b[t], pos)
+}
+
 // What the generic function g needs, in the order of its body.
 fn needs_of(c Ck, prog Program, g PFunc) Probe {
 	if p := c.probed[g.name] { return p }
@@ -152,6 +161,8 @@ fn needs_of(c Ck, prog Program, g PFunc) Probe {
 	c.diags = []
 	ptys := map(c.g_ptys[g.name], t => subst_with(c, t, tenv, g.pos))
 	ret := subst_with(c, c.g_ret[g.name], tenv, g.pos)
+	c.file = g.file
+	for t in append(ptys[..], ret) { _keys_in(c, p, t, g.pos) }
 	ck_body(c, prog, g, g.name, ptys, ret, tenv, {}, 0, "")
 	k := 0
 	// A function that calls itself with larger and larger types has no end.
@@ -309,6 +320,7 @@ fn _need_fix(c Ck, p Pending, n Need, t int, by, fix str) str {
 	}
 	if n.short == "len" || n.short == "[i]" || n.short == "for" { return "call ${name} with a list, a str or a map" }
 	if n.short == "[a..b]" { return "call ${name} with a list or a str" }
+	if n.short == "str" { return "call ${name} with a str: `str(x)`" }
 	if starts_with(n.words, "has to be ") && n.short != "map key" { return "call ${name} with ${_a(n.short)}, or write a function for ${show(c, t)}" }
 	return fix
 }

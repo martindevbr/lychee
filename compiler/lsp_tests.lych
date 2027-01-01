@@ -26,6 +26,35 @@ fn _hover(a server.Check, line, col int) str {
 	return ""
 }
 
+test "what type parameters need" {
+	src := "struct P { id int }\nfn best[T](xs []T) T {\n\tif xs[0] < xs[1] { return xs[1] }\n\treturn xs[0]\n}\nfn ids[K, T](xs []T, k K) map[K]int { return {k: best(xs).id + len(xs)} }\nfn plain[T](a, b T) bool { return a == b && \"\${a}\" != \"\" }\nfn main() {\n\tprintln(max(1, 2), best([1]))\n}\n"
+	a := _checked(src)
+	assert _errors(a) == ""
+	assert contains(_hover(a, 2, 4), "fn best(xs []T) T  // T needs <")
+	assert contains(_hover(a, 7, 4), ") bool\n")
+	assert contains(_hover(a, 9, 10), "T needs <")
+	// Also where the function is called with a wrong type.
+	b := _checked(replace(src, "best([1])", "best([P{}])"))
+	assert _errors(b) == "9:21 E012"
+	dir := make_temp_dir()?
+	path := path_join(dir, "needs.lych")
+	write_file(path, src)?
+	s := server.SmState{}
+	text := server.summary(s, path)
+	assert contains(text, "fn best[T](xs []T) T  // T needs <\n") && contains(text, "fn ids[K, T](xs []T, k K) map[K]int  // K needs map key; T needs .id, <\n")
+	assert contains(text, "fn plain[T](a, b T) bool\n")
+	assert contains(server.do_text([path, "best"])?, "// T needs <\n") && contains(server.do_text(["sort_by"])?, "// K needs <\n")
+	delete_tree(dir)?
+}
+
+test "types over a number or a text" {
+	a := _checked("// Money.\ntype Cents int\nconst FEE = Cents(5)\nfn main() {\n\tc := FEE + 1\n\tprintln(c)\n}\n")
+	assert _errors(a) == ""
+	assert contains(_hover(a, 2, 7), "type Cents int") && contains(_hover(a, 2, 7), "Money.")
+	assert contains(_hover(a, 5, 2), "c Cents")
+	assert _errors(_checked("type Cents int\nfn main() {\n\tn := 5\n\tprintln(Cents(1) + n)\n}\n")) == "4:19 E012"
+}
+
 test "columns in bytes and in UTF-16 units" {
 	t := server.ls_text("a := \"é😀\" + b\nx\r\n")
 	// `+` is byte 15 counted from 1, after é (2 bytes, 1 unit) and the emoji (4 bytes, 2 units).
