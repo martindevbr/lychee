@@ -176,7 +176,10 @@ fn __pdf_code(f PdfFace, letter int) int {
 	font := f.ttf or return -1
 	gid := __ttf_glyph(font, letter)
 	if gid == 0 && letter == 0xA0 { gid = __ttf_glyph(font, 32) }
-	if gid == 0 { return -1 }
+	if gid == 0 {
+		f.codes[letter] = -1
+		return -1
+	}
 	n := len(f.gids)
 	append(f.gids, gid)
 	append(f.letters, letter)
@@ -217,7 +220,8 @@ fn __pdf_set(d Pdf, text str, style PdfStyle, width float) PdfSet {
 }
 
 fn __pdf_letters(d Pdf, set PdfSet, f PdfFace, text str) {
-	if !is_utf8(text) { __pdf_bad(d, "the text is not UTF-8") }
+	whole := is_utf8(text)
+	if !whole { __pdf_bad(d, "the text is not UTF-8") }
 	letters := code_points(replace(text, "\r\n", "\n"))
 	for i, c in letters {
 		kind := __PDF_LETTER
@@ -248,7 +252,7 @@ fn __pdf_letters(d Pdf, set PdfSet, f PdfFace, text str) {
 			if c < 32 || c == 127 { what = "with the number ${c}" }
 			how := "; give a TrueType font with pdf_font"
 			if f.kind == 2 { how = "" }
-			if c != 65533 || is_utf8(text) { __pdf_bad(d, "the font ${f.name} has no letter ${what}${how}") }
+			if c != 65533 || whole { __pdf_bad(d, "the font ${f.name} has no letter ${what}${how}") }
 			n = max(__pdf_code(f, '?'), 0)
 		}
 		for _k in 0..times {

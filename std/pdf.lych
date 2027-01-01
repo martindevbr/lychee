@@ -145,7 +145,6 @@ fn pdf_space(d Pdf, points float) {
 // Writes a text over the whole width between the margins, in as many lines and pages as it needs.
 fn pdf_text(d Pdf, text str, style PdfStyle) {
 	__pdf_call(d, "pdf_text", text)
-	if !__pdf_numbers(d, [d.y]) { d.y = d.margin }
 	set := __pdf_set(d, text, style, __pdf_body(d))
 	for part in set.parts {
 		__pdf_room(d, set.step)
@@ -265,6 +264,16 @@ fn __pdf_call(d Pdf, name, text str) {
 	}
 	d.state.call = name
 	d.state.text = text
+	// The program may have set these since the last call; a new page looks at its own margin.
+	if !__pdf_numbers(d, [d.size]) { d.size = 0.0 }
+	if name != "pdf_page" && !__pdf_margin(d, __pdf_now(d).width, __pdf_now(d).height) { d.margin = __pdf_now(d).margin }
+	if !__pdf_numbers(d, [d.y]) { d.y = d.margin }
+}
+
+fn __pdf_margin(d Pdf, w, h float) bool {
+	if d.margin >= 0.0 && d.margin * 2.0 <= min(w, h) - 10.0 { return true }
+	__pdf_bad(d, "a margin of ${d.margin} leaves no room on the page")
+	return false
 }
 
 // Remembers the first mistake.
@@ -307,10 +316,7 @@ fn __pdf_sheet(d Pdf) {
 		w = 595.28
 		h = 841.89
 	}
-	if !(d.margin >= 0.0 && d.margin * 2.0 <= min(w, h) - 10.0) {
-		__pdf_bad(d, "a margin of ${d.margin} leaves no room on the page")
-		d.margin = 0.0
-	}
+	if !__pdf_margin(d, w, h) { d.margin = 0.0 }
 	append(d.state.sheets, PdfSheet{width: w, height: h, margin: d.margin})
 	d.page = len(d.state.sheets)
 	d.y = d.margin

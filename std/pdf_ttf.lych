@@ -136,18 +136,20 @@ fn __ttf_glyph(f Ttf, letter int) int {
 		c := letter
 		if f.signs && c < 256 { c += 0xF000 }
 		n := __pdf_u16(s, 6) / 2
-		for i in 0..n {
-			if c > __pdf_u16(s, 14 + 2 * i) { continue }
-			from := __pdf_u16(s, 16 + 2 * n + 2 * i)
-			if c < from { break }
-			add := __pdf_u16(s, 16 + 4 * n + 2 * i)
-			place := 16 + 6 * n + 2 * i
-			far := __pdf_u16(s, place)
-			glyph = c
-			if far != 0 { glyph = __pdf_u16(s, place + far + 2 * (c - from)) }
-			if far == 0 || glyph != 0 { glyph = (glyph + add) & 0xFFFF }
-			break
+		i := 0
+		high := n
+		while i < high {
+			mid := (i + high) / 2
+			if __pdf_u16(s, 14 + 2 * mid) < c { i = mid + 1 } else { high = mid }
 		}
+		from := __pdf_u16(s, 16 + 2 * n + 2 * i)
+		if i == n || c < from { return 0 }
+		add := __pdf_u16(s, 16 + 4 * n + 2 * i)
+		place := 16 + 6 * n + 2 * i
+		far := __pdf_u16(s, place)
+		glyph = c
+		if far != 0 { glyph = __pdf_u16(s, place + far + 2 * (c - from)) }
+		if far == 0 || glyph != 0 { glyph = (glyph + add) & 0xFFFF }
 	}
 	if glyph >= f.glyphs { return 0 }
 	return glyph

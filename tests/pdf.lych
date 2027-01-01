@@ -131,6 +131,42 @@ test "the first mistake is told, with its place" {
 
 fn zero() float { return float(len("")) }
 
+test "what a program sets between two calls may be wrong too" {
+	nan := 0.0 / zero()
+	sets := [(d Pdf) => { d.margin = nan }, (d Pdf) => { d.margin = 300 }, (d Pdf) => { d.size = nan }, (d Pdf) => { d.y = nan }, (d Pdf) => { d.width = nan }]
+	for set in sets {
+		d := pdf_new(Pdf{})
+		pdf_text(d, "a", PdfStyle{})
+		set(d)
+		pdf_text(d, "b", PdfStyle{})
+		pdf_table(d, PdfTable{head: ["c"], rows: [["d"]]})
+		pdf_page(d)
+		pdf_image(d, jpeg(4, 2, 1), 0)
+		assert wrong(d) != "nothing"
+	}
+	// A margin for the next page, which is larger.
+	d := pdf_new(Pdf{})
+	d.width = 2000
+	d.height = 2000
+	d.margin = 400
+	pdf_page(d)
+	assert wrong(d) == "nothing" && d.y == 400.0
+}
+
+test "a letter that no font has is looked up once" {
+	text := repeat("\xEF\xBF\xBD", 100000)
+	t := time_ms()
+	d := pdf_new(Pdf{})
+	pdf_text(d, text, PdfStyle{})
+	assert contains(wrong(d), "no letter \xEF\xBF\xBD")
+	d = pdf_new(Pdf{})
+	pdf_font(d, "own", font(1, 0))
+	pdf_text(d, text + "AB", PdfStyle{font: "own"})
+	assert contains(wrong(d), "no letter \xEF\xBF\xBD")
+	// Looking through the whole text for each of them took 75 seconds.
+	assert time_ms() - t < 20000
+}
+
 // ---- images ----
 
 fn be(n, size int) str {
