@@ -15,17 +15,26 @@
 
 import "std/json"
 import "std/template_html"
+import "std/template_place"
 
 // One piece of a template. kind: 0 text, 1 escaped value, 2 raw value, 3 section,
 // 4 inverted section, 5 end of a section. For a section, `end` is the index of its
 // closing piece. `pos` is the byte offset in the source. `ctx` is how a value is escaped
-// (see __tpl_value); 16 is added when the template chose it with a prefix.
+// (see __tpl_value), and `pick` the same as a prefix of the template chose it, with 16 added.
 struct TplPiece {
 	kind int
 	text str
 	pos int
 	end int
 	ctx int
+	pick int
+	// Of a text: where an attribute without quotes ends in it that began before, and where the value of the
+	// last one begins that goes on behind it, or -1; and whether the text goes on with an address.
+	stop int = -1
+	mark int = -1
+	feed bool
+	// Of a section: an attribute without quotes ends before it.
+	ends bool
 }
 
 fn __tpl_err(pos int, what str) str {
@@ -92,7 +101,7 @@ fn __tpl_scan(src str) ![]TplPiece {
 			}
 			out[start].end = len(out)
 		}
-		out = append(out, TplPiece{kind: kind, text: body, pos: at, end: 0, ctx: ctx})
+		out = append(out, TplPiece{kind: kind, text: body, pos: at, end: 0, pick: ctx})
 		i = next
 	}
 	if len(open) > 0 {
@@ -241,42 +250,92 @@ fn __tpl_plain(scopes []TplValue, name str) ?str {
 }
 
 // Renders the pieces from..to (exclusive) into buf.
-fn __tpl_run(pieces []TplPiece, from, to int, scopes []TplValue, buf []byte) ! {
+fn __tpl_run(pieces []TplPiece, from, to int, scopes []TplValue, buf []byte, r TplRun) ! {
 	i := from
 	while i < to {
 		pc := pieces[i]
 		if pc.kind == 0 {
-			push(buf, pc.text)
+			if pc.stop < 0 && pc.mark < 0 && !pc.feed { push(buf, pc.text) } else { __tpl_part(buf, pc, r) }
 		} else if pc.kind == 1 || pc.kind == 2 {
 			if t := __tpl_plain(scopes, pc.text) {
-				if pc.kind == 1 { __tpl_value(buf, t, pc.ctx) } else { push(buf, t) }
+				__tpl_print(buf, t, pc, r)?
 			} else if v := __tpl_lookup(scopes, pc.text) {
 				if v.kind == 1 || v.kind == 2 { fail __tpl_err(pc.pos, "'${pc.text}' is a list or has fields: write {{#${pc.text}}}...{{/${pc.text}}}") }
-				if pc.kind == 1 { __tpl_value(buf, v.text, pc.ctx) } else { push(buf, v.text) }
+				__tpl_print(buf, v.text, pc, r)?
 			} else {
 				fail __tpl_err(pc.pos, "unknown name '${pc.text}'")
 			}
 		} else if pc.kind == 3 || pc.kind == 4 {
+			if pc.ends && len(buf) == r.start { push(buf, "\"\"") }
 			v := __tpl_lookup(scopes, pc.text) or TplValue{kind: 3}
 			items := v.items or []
 			empty := v.kind == 3 || (v.kind == 1 && len(items) == 0)
 			if pc.kind == 4 {
-				if empty { __tpl_run(pieces, i + 1, pc.end, scopes, buf)? }
+				if empty { __tpl_run(pieces, i + 1, pc.end, scopes, buf, r)? }
 			} else if v.kind == 1 {
 				for item in items {
 					append(scopes, item)
-					__tpl_run(pieces, i + 1, pc.end, scopes, buf)?
+					__tpl_run(pieces, i + 1, pc.end, scopes, buf, r)?
 					remove(scopes, len(scopes) - 1)
 				}
 			} else if !empty {
 				append(scopes, v)
-				__tpl_run(pieces, i + 1, pc.end, scopes, buf)?
+				__tpl_run(pieces, i + 1, pc.end, scopes, buf, r)?
 				remove(scopes, len(scopes) - 1)
 			}
 			i = pc.end
 		}
 		i += 1
 	}
+}
+
+// A text with the end of an attribute that began before it, or the start of one that goes on behind it.
+fn __tpl_part(buf []byte, pc TplPiece, r TplRun) {
+	t := pc.text
+	if pc.feed { __tpl_feed(r, t) }
+	from := 0
+	if pc.stop >= 0 {
+		__json_part(buf, t, 0, pc.stop)
+		from = pc.stop
+		// Without this an empty value would take the next attribute for its text.
+		if len(buf) == r.start { push(buf, "\"\"") }
+	}
+	if pc.mark >= 0 {
+		__json_part(buf, t, from, pc.mark)
+		from = pc.mark
+		r.start = len(buf)
+		r.open = true
+		r.bad = false
+		clear(r.scheme)
+		__tpl_feed(r, t[from..])
+	}
+	__json_part(buf, t, from, len(t))
+}
+
+fn __tpl_print(buf []byte, v str, pc TplPiece, r TplRun) ! {
+	if pc.kind == 2 {
+		if pc.ctx == 128 && __tpl_makes_special(buf, v) { fail __tpl_err(pc.pos, "{{{${pc.text}}}} gives the name of a tag such as script or style, or more letters of it; write that tag in the template") }
+		if pc.ctx & 32 != 0 && pc.ctx != 128 { __tpl_feed(r, v) }
+		push(buf, v)
+		return
+	}
+	if pc.ctx == 64 && (len(v) != 1 || v[0] < '1' || v[0] > '6') { fail __tpl_err(pc.pos, "the level of a heading must be 1 to 6, so '${pc.text}' is wrong") }
+	__tpl_value(buf, v, pc.ctx, r)
+}
+
+// Whether v, which is written behind the < of a tag or in its name, makes the name of an element whose content is not
+// HTML, or another name of it. The template was read as if it did not.
+fn __tpl_makes_special(buf []byte, v str) bool {
+	k := 0
+	while k < len(v) && !__html_space(v[k]) && v[k] != '/' && v[k] != '>' { k += 1 }
+	if k == 0 { return false }
+	at := len(buf)
+	while at > 0 && len(buf) - at < 64 && buf[at - 1] != '<' {
+		at -= 1
+		if __html_space(buf[at]) || buf[at] == '/' { return false }
+	}
+	before := lower(str(buf[at..]))
+	return __tpl_special(before) || __tpl_special(before + lower(v[..k]))
 }
 
 // ---- templates that are read already ----
@@ -330,7 +389,7 @@ fn __tpl_pieces(source str) ![]TplPiece {
 
 fn __tpl_new(source str) ![]TplPiece {
 	pieces := __tpl_scan(source)?
-	__tpl_contexts(pieces)
+	__tpl_contexts(pieces)?
 	return pieces
 }
 
@@ -348,7 +407,7 @@ fn __tpl_render(source str, values TplValue, more map[str]str) !str {
 	buf := []
 	scopes := [values]
 	if len(more) > 0 { append(scopes, __tpl_texts(more)) }
-	__tpl_run(pieces, 0, len(pieces), scopes, buf)?
+	__tpl_run(pieces, 0, len(pieces), scopes, buf, TplRun{})?
 	return str(buf)
 }
 

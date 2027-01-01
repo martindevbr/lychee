@@ -160,9 +160,9 @@ test "large lists" {
 	for i in 0..500 { rows = append(rows, vals([["i", str(i)]])) }
 	lists := no_lists()
 	lists["rows"] = rows
-	out := render_list("{{#rows}}<{{i}}>{{/rows}}", make(map[str]str), lists)
-	assert starts_with(out, "<0><1><2>")
-	assert ends_with(out, "<498><499>")
+	out := render_list("{{#rows}}({{i}}){{/rows}}", make(map[str]str), lists)
+	assert starts_with(out, "(0)(1)(2)")
+	assert ends_with(out, "(498)(499)")
 	assert len(out) == 2390
 }
 

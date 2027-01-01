@@ -111,7 +111,7 @@ One line per file, from the first comment of each. [ARCHITECTURE.md](ARCHITECTUR
 | check/ops | 360 | Checks `make`, fields, struct literals and operators |
 | check/order | 170 | Finds the key in the function that `sort` gets |
 | check/ors | 250 | Checks `value or default`, `value or return` and `error_of(call)` |
-| check/page | 160 | Pages of std/template |
+| check/page | 170 | Pages of std/template |
 | check/parallel | 420 | `parallel for`: from the loop as written to a function for a block of its turns and a call of __par_run (std/prelude_parallel.lych) |
 | check/parallel_body | 490 | The body of a `parallel for` as written: which numbers from outside its turns add to, which elements of lists they own, and errors for what turns that run ... |
 | check/pieces | 100 | The pieces of split and lines without the list of them, where a program only walks, counts or picks them |
@@ -511,6 +511,7 @@ One line per file, from the first comment of each. [ARCHITECTURE.md](ARCHITECTUR
 | hash | 150 | Hash functions |
 | heap | 110 | A priority queue: items come out smallest key first |
 | host | 190 | What the interpreter of the compiler needs from the machine: words in a list of bytes, and on Linux the calls of the system with buffers in such a list |
+| html_tag | 190 | Part of std/template and std/web: one tag of HTML as a browser reads it, entities, and whether an address stays on the site |
 | http | 430 | Minimal blocking HTTP/1.1 server |
 | http_acme | 540 | Part of std/http: certificates asked for and renewed by the server itself, with ACME (RFC 8555) |
 | http_client | 580 | HTTP/1.1 client, loaded by import "std/http" |
@@ -689,8 +690,11 @@ One line per file, from the first comment of each. [ARCHITECTURE.md](ARCHITECTUR
 | stats_random | 160 | Part of std/stats: random numbers of the distributions |
 | stats_sums | 100 | Part of std/stats: sums that carry their rounding errors along |
 | stats_tests | 210 | Part of std/stats: tests of hypotheses and confidence intervals |
-| template | 370 | A small text template engine for HTML |
-| template_html | 360 | Part of std/template: the place of a value in the HTML, and how it is escaped there |
+| template | 430 | A small text template engine for HTML |
+| template_html | 210 | Part of std/template: how a value is escaped. std/template_place.lych says where it stands |
+| template_place | 570 | Part of std/template: where each value of a template stands in the HTML, which says how it is escaped |
+| template_script | 190 | Part of std/template: where a value stands in JavaScript, and how it is written there |
+| template_url | 110 | Part of std/template: what is known of the start of an address while a template is read |
 | time | 210 | Dates and time zones, proleptic Gregorian calendar |
 | time_dates | 80 | Part of std/time: sums, differences and weeks of dates |
 | time_text | 320 | Part of std/time: ISO 8601, RFC 2822, and dates in a form of your own |
@@ -715,7 +719,7 @@ One line per file, from the first comment of each. [ARCHITECTURE.md](ARCHITECTUR
 | ui_wires | 40 | Part of std/ui: the way to the JavaScript of the page (std/ui.js), which the loader of a program with std/ui has |
 | url | 250 | URLs, percent-encoding and query strings |
 | web | 400 | Websites on top of std/http, safe by default |
-| web_answer | 290 | Part of std/web: answers, forms with files and static files |
+| web_answer | 340 | Part of std/web: answers, forms with files and static files |
 | web_guest | 140 | Part of std/web: a visitor for tests, who talks to the handler of a site without a server |
 | web_many | 490 | Part of std/web: web_serve with a handler that answers many requests at once |
 | web_session | 250 | Part of std/web: sessions, logins and cookies |

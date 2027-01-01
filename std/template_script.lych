@@ -1,0 +1,189 @@
+// Part of std/template: where a value stands in JavaScript, and how it is written there.
+//
+// Which quote is open cannot always be told without a whole parser, since / divides or begins a regular expression. So
+// nothing depends on it alone: what is written for a value is either a whole text in quotes or the inside of one, and
+// the inside has no sign and no space, so that in a wrong place it is at most a name and never does anything.
+
+// The state of JavaScript at a place.
+struct TplScript {
+	// What is open: the quote of a text, '/' a comment to the end of the line, '*' the other kind, 1 a regular
+	// expression and 2 a class in it. 0 for none.
+	inside int
+	// A \ was the last byte.
+	skip bool
+	// The brackets that are open: 1 ( and 2 ( behind if, while, for or with; 3 { of a block and 4 of an object;
+	// 5 ${ in a text with `.
+	open []int
+	// What a / means next: see __JS_...
+	last int
+}
+
+// A value is expected, so / begins a regular expression.
+const __JS_VALUE = 0
+// A statement, too; a { is a block.
+const __JS_BEGIN = 5
+// A value has ended, so / divides.
+const __JS_ENDED = 1
+// Behind if, while, for, with.
+const __JS_TEST = 3
+// Behind a dot: a word is a name.
+const __JS_DOT = 4
+
+fn __js_new() TplScript {
+	return TplScript{last: __JS_BEGIN}
+}
+
+fn __js_word(c int) bool {
+	return __tpl_alnum(c) || c == '_' || c == '$' || c >= 128 || c == '\\'
+}
+
+// Follows a piece of JavaScript.
+fn __js_follow(h TplScript, t str) {
+	n := len(t)
+	i := 0
+	while i < n {
+		c := int(t[i])
+		q := h.inside
+		next := 0
+		if i + 1 < n { next = t[i + 1] }
+		i += 1
+		if q == '/' {
+			if c == 10 || c == 13 { h.inside = 0 }
+			continue
+		}
+		if q == '*' {
+			if c == '*' && next == '/' {
+				h.inside = 0
+				i += 1
+			}
+			continue
+		}
+		if q != 0 {
+			if h.skip {
+				h.skip = false
+				// A line that goes on behind \ may end with two bytes.
+				if c == 13 && next == 10 { i += 1 }
+			} else if c == '\\' {
+				h.skip = true
+			} else if q == '`' && c == '$' && next == '{' {
+				append(h.open, 5)
+				h.inside = 0
+				h.last = __JS_VALUE
+				i += 1
+			} else if c == q || (q == 1 && c == '/') || ((c == 10 || c == 13) && q != '`') {
+				// Only a text in ` goes over the end of a line.
+				h.inside = 0
+				h.last = __JS_ENDED
+			} else if q == 1 && c == '[' {
+				h.inside = 2
+			} else if q == 2 && c == ']' {
+				h.inside = 1
+			}
+			continue
+		}
+		if c <= 32 { continue }
+		if __js_word(c) {
+			from := i - 1
+			number := c >= '0' && c <= '9'
+			while i < n && (__js_word(t[i]) || (number && t[i] == '.')) { i += 1 }
+			word := t[from..i]
+			if h.last == __JS_DOT {
+				h.last = __JS_ENDED
+			} else if contains(["if", "while", "for", "with"], word) {
+				h.last = __JS_TEST
+			} else if contains(["else", "do", "try", "finally"], word) {
+				h.last = __JS_BEGIN
+			} else if contains(["return", "typeof", "instanceof", "in", "of", "new", "delete", "void", "throw", "case", "yield", "await"], word) {
+				h.last = __JS_VALUE
+			} else {
+				h.last = __JS_ENDED
+			}
+			continue
+		}
+		if c == '"' || c == 39 || c == '`' {
+			h.inside = c
+		} else if c == '/' && (next == '/' || next == '*') {
+			h.inside = next
+			i += 1
+		} else if c == '/' {
+			if h.last == __JS_ENDED || h.last == __JS_DOT { h.last = __JS_VALUE } else { h.inside = 1 }
+		} else if (c == '<' && starts_with(t[i..min(i + 3, n)], "!--")) || (c == '-' && starts_with(t[i..min(i + 2, n)], "->") && __js_first(t, i - 1)) {
+			// Comments as in HTML, which scripts may have.
+			h.inside = '/'
+		} else if c == '(' {
+			if h.last == __JS_TEST { append(h.open, 2) } else { append(h.open, 1) }
+			h.last = __JS_VALUE
+		} else if c == '{' {
+			if h.last == __JS_VALUE { append(h.open, 4) } else { append(h.open, 3) }
+			h.last = __JS_BEGIN
+		} else if c == ')' || c == '}' {
+			kind := 1
+			if c == '}' { kind = 3 }
+			if len(h.open) > 0 { kind = pop(h.open) }
+			h.last = __JS_ENDED
+			if kind == 2 || kind == 3 { h.last = __JS_BEGIN }
+			if kind == 5 { h.inside = '`' }
+		} else if c == ']' {
+			h.last = __JS_ENDED
+		} else if c == ';' || (c == '=' && next == '>') {
+			if c == '=' { i += 1 }
+			h.last = __JS_BEGIN
+		} else if (c == '+' || c == '-') && next == c {
+			i += 1
+		} else if c == '.' && next != '.' {
+			h.last = __JS_DOT
+		} else {
+			if c == '.' { i += 1 }
+			h.last = __JS_VALUE
+		}
+	}
+}
+
+// Whether only spaces stand before the place in its line.
+fn __js_first(t str, at int) bool {
+	k := at - 1
+	while k >= 0 && (t[k] == ' ' || t[k] == 9) { k -= 1 }
+	return k < 0 || t[k] == 10 || t[k] == 13
+}
+
+// Escapes text for the inside of a JavaScript or JSON string in any quotes, also inside an HTML script element or event
+// attribute. Letters, digits, _ . , and signs of other languages stay; all else becomes \u00HH, which both read.
+fn escape_js(s str) str {
+	return str(__tpl_js([], s))
+}
+
+fn __tpl_js(buf []byte, s str) []byte {
+	n := len(s)
+	i := 0
+	while i < n {
+		c := s[i]
+		if c >= 128 {
+			// Spaces of other alphabets separate words too.
+			k := 0
+			if c == 0xC2 && i + 1 < n && s[i + 1] == 0xA0 {
+				push(buf, "\\u00A0")
+				k = 2
+			} else if c >= 0xE1 && c <= 0xEF && i + 2 < n {
+				v := (int(c) & 15) << 12 | (int(s[i + 1]) & 63) << 6 | (int(s[i + 2]) & 63)
+				if (v >= 0x2000 && v <= 0x200F) || (v >= 0x2028 && v <= 0x202F) || v == 0x205F || v == 0x1680 || v == 0x3000 || v == 0xFEFF {
+					push(buf, "\\u")
+					__tpl_hex2(buf, v >> 8)
+					__tpl_hex2(buf, v & 255)
+					k = 3
+				}
+			}
+			if k > 0 {
+				i += k
+				continue
+			}
+		}
+		if __tpl_alnum(c) || c >= 128 || c == '_' || c == '.' || c == ',' {
+			append(buf, c)
+		} else {
+			push(buf, "\\u00")
+			__tpl_hex2(buf, c)
+		}
+		i += 1
+	}
+	return buf
+}
