@@ -133,7 +133,7 @@ fn call(l Lower, idx int, args []tree.TE, value int, callee ?tree.TE) int {
 		// The system (and the machine code of __clone) starts a thread at the address of the
 		// code, not at a function object.
 		native = f.is_ext || f.name == "__clone"
-		callback = f.is_ext && !cx.prog.trusted[f.file]
+		callback = calls_back(cx.prog, f)
 	}
 	// A new object, or the last use of a local, goes into the list with its reference.
 	gives := cx.borrowing && idx >= 0 && cx.names[idx] == "__putr" && (!borrowed(args[1]) || moves(l, args[1]))

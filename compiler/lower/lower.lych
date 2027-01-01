@@ -81,12 +81,16 @@ fn new(prog tree.TProg) Cx {
 	}
 	take(cx)
 	for i, f in prog.funcs {
-		if !f.is_ext || !cx.live[i] || prog.trusted[f.file] { continue }
+		if !cx.live[i] || !calls_back(prog, f) { continue }
 		cx.outside = true
 		if any(f.ptys, t => tree.tt_is_fn(prog.types, t)) { cx.called = true }
 	}
 	return cx
 }
+
+// Whether f is a function of the system that gets functions of a program as any may have them. Those of the library, with names
+// in `__`, take the code as it is: it knows that it has no globals yet.
+fn calls_back(prog tree.TProg, f tree.TFunc) bool { return f.is_ext && !(prog.trusted[f.file] && starts_with(f.name, "__")) }
 
 fn intrinsics(m map[str]int) {
 	m["__ld"] = LI_LD

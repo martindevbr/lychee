@@ -52,6 +52,17 @@ test "the program is for the simulator or for a phone, and loads the frameworks"
 	}
 }
 
+// Each begins by putting away x28, where the globals are, with the return address: stp x28, x30, [sp, #N].
+test "the system calls the methods of the shell by ways in, which find the globals" {
+	b := commands.ios_shell(false)?
+	n := 0
+	for k in 0..len(b) / 4 {
+		if low(b, 4 * k, 4) & 0xFFC07FFF == 0xA9007BFC { n += 1 }
+	}
+	// as many as the shell gives to oc_on0 and the like
+	assert n >= 25
+}
+
 test "what a block runs on a thread of the system can be run: it lies in the segment of the code" {
 	b := commands.ios_shell(true)?
 	// str x1, [x0, #32] and ldr x2, [x0, #40]
