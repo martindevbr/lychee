@@ -232,6 +232,7 @@ fn _a(word str) str {
 fn own_fix(c Ck, got, want int) str {
 	if !c.named { return "" }
 	tt := c.tt
+	if tree.tt_is_opt(tt, want) && over(c, tt.a[want]) >= 0 && !tree.tt_is_opt(tt, got) { return own_fix(c, got, tt.a[want]) }
 	from := over(c, got)
 	to := over(c, want)
 	if from >= 0 && to < 0 {

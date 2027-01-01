@@ -166,6 +166,20 @@ test "threads" {
 	assert out[99] == 99 && sum(parallel_map(xs, x => x + 1)) == 200
 }
 
+fn plus(c Cents, n int) Cents { return c + Cents(n) }
+
+fn applied(f fn(Cents) Cents, c Cents) Cents { return f(c) }
+
+struct Node { v Cents  kids []Node }
+
+fn whole(n Node) Cents { return n.v + sum(map(n.kids, whole)) }
+
+test "methods, functions as values and a type in itself" {
+	c := Cents(5)
+	assert c.plus(2) == 7 && applied(x => x * 2, c) == 10 && applied(x => x + 1, 4) == 5
+	assert whole(Node{v: 1, kids: [Node{v: 2}, Node{v: 3}]}) == 6 && (attempt(() => plus(c, 1)) or 0) == 6
+}
+
 test "another file" {
 	p := units.Parcel{code: "a", weight: 1500}
 	assert units.heavier(p.weight, units.PARCEL) == 2000 && units.shown(p.weight) == "1.5 kg"
