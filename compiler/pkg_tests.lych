@@ -155,6 +155,10 @@ fn _packages(w PktWork) ! {
 
 	_write(paths.px_join(w.proj, "other.lych"), "import \"example.com/nobody/thing\"\nfn main() { }\n")?
 	assert contains(_check(w, "other.lych")?, "E002 package 'example.com/nobody/thing' is not in lychee.mod")
+	for end in ["/.", "/x/.", "//x", "/./x", "/x./y"] {
+		_write(paths.px_join(w.proj, "other.lych"), "import \"example.com/acme/csv${end}\" as c\nfn main() { }\n")?
+		assert contains(_check(w, "other.lych")?, "is no plain path")
+	}
 	assert starts_with(_refused(w, "example.com/acme/csv", ""), "write the version")
 	assert _refused(w, "example.com/acme/csv@v9.9.9", "../repos/csv") != ""
 	assert _refused(w, "../evil@v1", "") != ""
@@ -170,7 +174,8 @@ fn _packages(w PktWork) ! {
 	}
 	assert contains(why, "example.com/acme/csv v1.2.0 can do more than v1.1.0:\n  write *  // first > delete_file")
 	assert contains(why, "\n  net stats.example.net  // parse > _tell > http_post, ")
-	assert !contains(why, "run") && contains(why, "--accept")
+	assert contains(why, "\n  main run git  // only if you call main: main > run, ") && contains(why, "--accept")
+	assert !contains(why, "\n  run")
 	assert read_file(paths.px_join(w.proj, "lychee.lock"))? == before
 	look.accept = true
 	load.pk_add(w.proj, "example.com/acme/csv@v1.2.0", "../repos/csv", w.cache, look)?
@@ -187,6 +192,8 @@ fn _packages(w PktWork) ! {
 			[]
 		}
 		assert contains(why, "can do more than ${at}:") && contains(why, "read /etc/${s}")
+		// That was there before.
+		assert !contains(why, "only if you call main")
 		look.accept = true
 		load.pk_add(w.proj, "example.com/acme/csv@${next}", "../repos/csv", w.cache, look)?
 		at = next

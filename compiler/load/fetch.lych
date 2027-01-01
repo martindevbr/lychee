@@ -140,6 +140,9 @@ fn copy_tree(from, to str) ! {
 
 // What the commands have to know beyond this file: how to look at a package of a project in the cache, in lines as
 // `lychee can` prints them, and whether the user takes a version that can do more.
+// Before a line of what a package can do: only for a program that calls the `main` of one of its files.
+const FOR_MAIN = "main "
+
 struct Look {
 	at fn(Project, Locked, str) ![]str
 	// the lines of the second list that the first does not cover
@@ -168,6 +171,14 @@ fn _look_at(p Project, old []Locked, cache str, k Look, lines []str) ! {
 			if len(before) == 0 { before = k.at(Project{root: p.root, manifest: p.manifest, lock: old}, o, cache) catch e { ["nothing"] } }
 		}
 		more := k.more(before, found)
+		// A lock of an older lychee says nothing of `main`: then the version before is looked at again.
+		if update && !k.accept && any(more, x => starts_with(x, FOR_MAIN)) && !any(before, x => starts_with(x, FOR_MAIN)) {
+			for o in old {
+				if o.path != l.path { continue }
+				again := k.at(Project{root: p.root, manifest: p.manifest, lock: old}, o, cache) catch e { [] }
+				more = k.more(append(before[..], filter(again, x => starts_with(x, FOR_MAIN))...), found)
+			}
+		}
 		if !update || k.accept || len(more) == 0 {
 			for f in found { append(lines, "${l.path} can ${f}") }
 			continue
@@ -289,7 +300,8 @@ fn _look_again(p Project, cache str, k Look, lines []str) !bool {
 		l := p.lock[i]
 		if len(l.can) == 0 { continue }
 		found := k.at(p, l, cache) catch e { fail "cannot see what ${l.path} ${l.version} can do: ${e}" }
-		more := k.more(l.can, found)
+		// What `main` does is as it was in this version.
+		more := filter(k.more(l.can, found), x => !starts_with(x, FOR_MAIN))
 		if len(more) == 0 { continue }
 		append(news, "${l.path} ${l.version} can do more than lychee.lock says:")
 		for m in more {

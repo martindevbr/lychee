@@ -49,6 +49,11 @@ struct Tally {
 	wrong []str
 }
 
+fn _name_for(p Part, kind str) str {
+	if kind == "" { return "${_path(p)}.lych" }
+	return "${_path(p)}.${kind}.lych"
+}
+
 fn _path(p Part) str {
 	if p.dir == "" { return p.name }
 	return "${p.dir}/${p.name}"
@@ -67,6 +72,8 @@ fn _file(c Chance, m Made, p Part, kind str) str {
 	out := ["import \"std/fs\""]
 	// What it can name: its own, those of files imported without another name, those of a package, and those beside it.
 	consts := ["P_${key}"]
+	// A name that several files have: which one a file gets depends on what is beside it.
+	if often(c, 20) { append(consts, "PLACE") }
 	calls := ["f_${key}()"]
 	pointless := 0
 	imports := 1 + below(c, 2)
@@ -106,6 +113,7 @@ fn _file(c Chance, m Made, p Part, kind str) str {
 	}
 	if often(c, 2) { append(out, "import \"std/chip\"") } else if often(c, 2) { append(out, "import \"std/js\"") }
 	append(out, "const P_${key} = \"${p.name}_${kind}_${below(c, 1000)}\"")
+	if often(c, 20) { append(out, "const PLACE = \"place_${below(c, 1000)}\"") }
 	// Mostly the last one, which is of another file.
 	any_const := () => {
 		if often(c, 50) { return consts[len(consts) - 1] }
@@ -130,7 +138,7 @@ fn _file(c Chance, m Made, p Part, kind str) str {
 	if p.generic { append(out, "fn g_${key}[T](x T) ! { delete_file(${any_const()})? }") }
 	// Beside it, this is no longer the one of the library.
 	if often(c, 6) { append(out, "fn os_name() str { return \"own_${below(c, 1000)}\" }") }
-	if often(c, 4) { append(out, "fn main() { write_file(\"never\", \"\") catch _ { } }") }
+	if often(c, 4) { append(out, "fn main() { write_file(${any_const()}, \"\") catch _ { } }") }
 	if often(c, 1) { append(out, "fn bad_${key}() int { return \"x\" }") }
 	return join(out, "\n") + "\n"
 }
@@ -139,7 +147,7 @@ fn made(c Chance) Made {
 	m := Made{parts: [], files: {}, loose: often(c, 15), dirs: often(c, 40)}
 	dirs := ["", "", "k", "k", "k/in"]
 	for i in 0..2 + below(c, 5) {
-		p := Part{dir: dirs[below(c, len(dirs))], name: ["lib", "h", "a", "b", "q"][below(c, 5)], kinds: [""], generic: often(c, 10)}
+		p := Part{dir: dirs[below(c, len(dirs))], name: ["lib", "h", "a", "b", "q", "k"][below(c, 6)], kinds: [""], generic: often(c, 10)}
 		if often(c, 5) { p.name = "L" + p.name[1..] }
 		if any(m.parts, q => q.dir == p.dir && q.name == p.name) { continue }
 		for s in load.SYSTEMS {
@@ -152,11 +160,7 @@ fn made(c Chance) Made {
 		if often(c, 4) { append(m.parts, Part{dir: p.dir, name: upper(p.name), kinds: [""], generic: false}) }
 	}
 	for p in m.parts {
-		for k in p.kinds {
-			end := ""
-			if k != "" { end = ".${k}" }
-			m.files["${_path(p)}${end}.lych"] = _file(c, m, p, k)
-		}
+		for k in p.kinds { m.files[_name_for(p, k)] = _file(c, m, p, k) }
 	}
 	return m
 }
@@ -182,12 +186,19 @@ fn compared(c Chance, dir str, t Tally) ! {
 	for i in 0..3 {
 		out := []
 		body := []
+		calls_main := false
 		for n in 0..1 + below(c, 3) {
 			q := m.parts[below(c, len(m.parts))]
 			key := replace("${q.dir}_${lower(q.name)}", "/", "_")
 			what := "${path}/${_path(q)}.lych"
 			if often(c, 40) { what = trim_end("${path}/${q.dir}", "/") }
+			// The directory beside a file of its name. No program may do that.
+			if often(c, 5) && ends_with(what, "/k") { what += "/." }
 			append(out, "import \"${what}\" as m${n}")
+			if often(c, 60) && ends_with(what, ".lych") && any(q.kinds, k => contains(m.files[_name_for(q, k)], "fn main()")) {
+				calls_main = true
+				append(body, "\tm${n}.main()")
+			}
 			append(body, "\tprintln(m${n}.f_${key}(), m${n}.c_${key}())")
 			if q.generic && often(c, 50) { append(body, "\tm${n}.g_${key}(1) catch _ { }") }
 		}
@@ -206,7 +217,9 @@ fn compared(c Chance, dir str, t Tally) ! {
 				if starts_with(line, "allow ${path} ") { append(real, split(line[len(path) + 7..], "  // ")[0]) }
 			}
 			t.said += len(filter(real, x => x != "nothing"))
-			hidden := powers.more(fast, real)
+			known := fast
+			if calls_main { known = map(fast, x => replace(x, load.FOR_MAIN, "")) }
+			hidden := powers.more(known, real)
 			// What is not known is said.
 			if len(hidden) > 0 && !any(r.prog.files, x => starts_with(x, home) && contains(fast, "unknown ${load.ld_clean(x[len(home) + 1..])}")) { append(t.wrong, "${dir}/main${i}.lych for ${load.of(mode).name}: ${join(hidden, "; ")}") }
 		}

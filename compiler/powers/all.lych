@@ -99,10 +99,20 @@ fn unseen(f Found, limits []load.Limit, tests bool) []syntax.Diag {
 fn of_files(prog tree.TProg, dir str, generic []Reach) []Reach {
 	roots := make([]int, 0)
 	for i, f in prog.funcs {
-		// A `main` does not run where others import the file, unless they call it.
+		// A `main` does not run where others import the file, unless they call it: of_mains.
 		if !f.is_test && check.plain(f.name) != "main" && starts_with(replace(prog.files[f.file], "\\", "/"), dir + "/") { append(roots, i) }
 	}
 	return append(reaches(look(prog, make([]int, len(prog.files)), false), roots, 0), generic...)
+}
+
+// What each `main` of those files can do, for a program that imports the file may call it.
+fn of_mains(prog tree.TProg, dir str) []Reach {
+	roots := make([]int, 0)
+	for i, f in prog.funcs {
+		if !f.is_test && check.plain(f.name) == "main" && starts_with(replace(prog.files[f.file], "\\", "/"), dir + "/") { append(roots, i) }
+	}
+	if len(roots) == 0 { return [] }
+	return reaches(look(prog, make([]int, len(prog.files)), false), roots, 0)
 }
 
 // The generic functions of the user's files that nobody calls have no typed body: whatever is named between their
@@ -217,8 +227,16 @@ fn once(all []Reach) []Reach {
 }
 
 // The lines of `after` with something that `before` does not cover: both as `kind target`, with or without
-// a comment.
+// a comment. A line for those who call `main` begins with that word, and says nothing of the others.
 fn more(before, after []str) []str {
+	always := filter(before, x => !starts_with(x, load.FOR_MAIN))
+	mains := filter(before, x => starts_with(x, load.FOR_MAIN))
+	called := check.concat_lists(always, map(mains, x => x[len(load.FOR_MAIN)..]))
+	out := _more(called, map(filter(after, x => starts_with(x, load.FOR_MAIN)), x => x[len(load.FOR_MAIN)..]))
+	return check.concat_lists(_more(always, filter(after, x => !starts_with(x, load.FOR_MAIN))), map(out, x => load.FOR_MAIN + x))
+}
+
+fn _more(before, after []str) []str {
 	had := map(before, x => load.parse_limit(x) or load.Limit{kind: "nothing"})
 	return filter(after, x => {
 		if starts_with(x, "unknown ") { return !contains(before, x) }
