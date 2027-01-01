@@ -64,6 +64,8 @@ struct Record {
 	struct_tys [][]int
 	variant_tys [][]int
 	consts []tree.TE
+	// what the type parameters of a generic function need, by its name (needs.lych)
+	needs map[str]str
 	// The function being checked, by its index in the program. A generic function has the
 	// notes of its first instance; a function literal gets a number past the end.
 	func int
@@ -78,7 +80,7 @@ struct Record {
 }
 
 fn record_new() Record {
-	return Record{first: {}, func_params: {}, results: {}}
+	return Record{needs: {}, first: {}, func_params: {}, results: {}}
 }
 
 // Checks a program like check, and records what the language server needs in c.rec.
@@ -93,6 +95,11 @@ fn check_recorded(prog Program) Ck {
 	r.outer_funcs = []
 	r.next_func = len(prog.funcs)
 	r.made = program(c, prog)
+	// Of the library only those that the program calls.
+	for f in prog.funcs {
+		if len(f.tparams) == 0 || (prog.trusted[f.file] && (!has(r.first, f.name) || starts_with(f.name, "__"))) || !has(c.gfuncs, f.name) { continue }
+		r.needs[f.name] = needs_text(needs_of(c, prog, f))
+	}
 	return c
 }
 

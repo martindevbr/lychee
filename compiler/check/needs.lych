@@ -1,0 +1,314 @@
+// What the type parameters of a generic function need: `fn best[T](xs []T) T` that compares two of them needs `<`.
+// Nobody writes it down. To find it, the body is checked once with a type in the place of each T that has nothing at
+// all: what is an error then is what the function needs, also in the generic functions that it calls.
+//
+// This never refuses a program and adds nothing to one: it runs after an instance has failed, to put the error at the
+// call, and for those who ask about the function (summary, doc, hover).
+
+import "../syntax"
+import "../tree"
+
+// What one place in a body needs of a type parameter.
+struct Need {
+	tparam str
+	// an operator, or ""
+	op str
+	// in a message, after the name of the type: "needs `<`"
+	words str
+	// in a signature: "<", ".id", "map key"
+	short str
+	file int
+	// the place, and those of both operands, one of which an error may name
+	pos []int
+}
+
+// A body under examination: the types that stand for its type parameters, by number and by name.
+struct Probe {
+	types map[int]str
+	names map[str]str
+	needs []Need
+	// something was wrong that no type parameter is to blame for
+	other bool
+}
+
+// Where an error was found, when that is another place than it names, and in which instance.
+struct Found { file int  pos int  inst int }
+
+fn _note(c Ck, p Probe, n Need) {
+	n.file = c.file
+	append(p.needs, n)
+}
+
+// An operator with a value of an unknown type: a need, and a result to go on with. None for what every type can do.
+fn need_op(c Ck, op str, l, r tree.TE, pos int) ?tree.TE {
+	p := c.probe or return none
+	if op == "==" || op == "!=" || op == "&&" || op == "||" { return none }
+	if op == "+" && (l.ty == tree.TY_STR || r.ty == tree.TY_STR) { return none }
+	t := l.ty
+	if !has(p.types, t) { t = r.ty }
+	if !has(p.types, t) { return none }
+	short := op
+	if cmp_op(op) { short = "<" }
+	_note(c, p, Need{tparam: p.types[t], op: op, words: "needs `${op}`", short: short, pos: [pos, l.pos, r.pos]})
+	if cmp_op(op) { t = tree.TY_BOOL }
+	return te_at(tree.TeBinary(op, l, r), t, pos)
+}
+
+fn need_minus(c Ck, e tree.TE, pos int) ?tree.TE {
+	p := c.probe or return none
+	if !has(p.types, e.ty) { return none }
+	_note(c, p, Need{tparam: p.types[e.ty], op: "-", words: "needs `-`", short: "-", pos: [pos, e.pos]})
+	return te_at(tree.TeUnary("-", e), e.ty, pos)
+}
+
+const _WORDS = [["len needs ", "len"], ["cannot index ", "[i]"], ["cannot slice ", "[a..b]"], ["cannot iterate ", "for"]]
+
+// An error in such a body, as what it asks of the type that it names.
+fn need_of(c Ck, p Probe, pos int, msg str) {
+	for name, tparam in p.names {
+		if !contains(msg, name) { continue }
+		n := Need{tparam: tparam, pos: [pos]}
+		at := find(msg, "has no field '")
+		if at >= 0 {
+			field := _until(msg[at + len("has no field '")..], "'")
+			n.words = "needs a field `${field}`"
+			n.short = ".${field}"
+		}
+		if n.words == "" && contains(msg, "cannot be the key of a map") {
+			n.words = "has to be a key of a map"
+			n.short = "map key"
+		}
+		for w in _WORDS {
+			if n.words != "" || !starts_with(msg, w[0]) { continue }
+			n.words = "needs `${w[1]}`"
+			n.short = w[1]
+		}
+		if n.words == "" {
+			is := _instead(msg, name)
+			if is != "" && !any(keys(p.names), k => contains(is, k)) {
+				n.words = "has to be ${is}"
+				n.short = is
+			}
+		}
+		if n.words != "" { _note(c, p, n) }
+		return
+	}
+	p.other = true
+}
+
+fn _until(s, end str) str {
+	at := find(s, end)
+	if at < 0 { return s }
+	return s[..at]
+}
+
+// The type that stands on the other side: int in "expected []int, got []T" and in "cannot compare T with int".
+fn _instead(msg, name str) str {
+	for words in [["expected ", ", got "], ["cannot compare ", " with "]] {
+		from := find(msg, words[0])
+		if from < 0 { continue }
+		rest := msg[from + len(words[0])..]
+		mid := find(rest, words[1])
+		if mid < 0 { continue }
+		a := rest[..mid]
+		b := rest[mid + len(words[1])..]
+		if contains(a, name) {
+			t := a
+			a = b
+			b = t
+		}
+		at := find(b, name)
+		if at < 0 { return "" }
+		end := b[at + len(name)..]
+		if len(a) <= at + len(end) || a[..at] != b[..at] || !ends_with(a, end) { return "" }
+		return a[at..len(a) - len(end)]
+	}
+	return ""
+}
+
+// What the generic function g needs, in the order of its body.
+fn needs_of(c Ck, prog Program, g PFunc) Probe {
+	if p := c.probed[g.name] { return p }
+	p := Probe{types: {}, names: {}, needs: []}
+	c.probed[g.name] = p
+	diags := c.diags
+	pending := c.pending
+	recording := c.recording
+	files := len(prog.files)
+	inst := c.inst
+	c.pending = []
+	c.recording = false
+	c.redirect_pos = -1
+	tenv := {}
+	for t in g.tparams {
+		// A struct without fields, under a name that no other type has.
+		name := "${written(t)}@${900000 + len(c.s_fields)}"
+		put_struct(c, name, [], [])
+		tenv[t] = tree.tt_named(c.tt, name)
+		p.types[tenv[t]] = written(t)
+		p.names[name] = written(t)
+	}
+	c.probe = p
+	c.diags = []
+	ptys := map(c.g_ptys[g.name], t => subst_with(c, t, tenv, g.pos))
+	ret := subst_with(c, c.g_ret[g.name], tenv, g.pos)
+	ck_body(c, prog, g, g.name, ptys, ret, tenv, {}, 0, "")
+	k := 0
+	// A function that calls itself with larger and larger types has no end.
+	while k < len(c.pending) && k < 200 {
+		q := c.pending[k]
+		c.diags = []
+		ck_body(c, prog, q.tmpl, q.name, q.ptys, q.ret, q.tenv, q.known, q.depth, "")
+		k += 1
+	}
+	for q in c.pending { delete(c.sigs, q.name) }
+	c.probe = none
+	c.diags = diags
+	c.scopes = Locals{marks: [0]}
+	c.pending = pending
+	c.recording = recording
+	c.inst = inst
+	drop_files(prog, files)
+	return p
+}
+
+// `T needs <, .id; K needs map key`, or "".
+fn needs_text(p Probe) str {
+	out := []
+	for _, t in p.types {
+		shorts := []
+		for n in p.needs { if n.tparam == t && !contains(shorts, n.short) { append(shorts, n.short) } }
+		if len(shorts) > 0 { append(out, "${t} needs ${join(shorts, ", ")}") }
+	}
+	return join(out, "; ")
+}
+
+// The needs of the generic functions of a program, by their names as written: those of its own files, or with
+// `library` those of the library. None when the program cannot be read.
+fn all_needs(prog Program, library bool) ?map[str]str {
+	c := new(prog)
+	c.named = true
+	c.names_only = true
+	program(c, prog)
+	if len(c.diags) > 0 { return none }
+	out := {}
+	for f in prog.funcs {
+		if len(f.tparams) == 0 || prog.trusted[f.file] != library || starts_with(f.name, "__") { continue }
+		p := needs_of(c, prog, f)
+		if p.other && !library { return none }
+		out[written(f.name)] = needs_text(p)
+	}
+	return out
+}
+
+// ---- errors at the call ----
+
+// Errors inside instances become errors of the call whose type was wrong, where the needs of the function say so.
+fn at_calls(c Ck, prog Program) {
+	out := make([]syntax.Diag, 0)
+	moved := {}
+	calls := make([]?syntax.Diag, len(c.diags))
+	for i, d in c.diags {
+		if d.found == 0 { continue }
+		calls[i] = _at_call(c, prog, d, c.found[d.found - 1])
+		if calls[i] != none { moved[c.found[d.found - 1].inst] = true }
+	}
+	for i, d in c.diags {
+		now := d
+		if e := calls[i] { now = e } else if d.found > 0 && has(moved, c.found[d.found - 1].inst) {
+			// What follows from the same: the sum that is none cannot be returned either.
+			continue
+		}
+		// The call has said it already, by its own types.
+		if calls[i] != none && any(c.diags, o => o.found == 0 && o.file == now.file && o.line == now.line && o.col == now.col && o.code == now.code) { continue }
+		if !any(out, o => o.file == now.file && o.line == now.line && o.col == now.col && o.msg == now.msg) { append(out, now) }
+	}
+	c.diags = out
+}
+
+fn _need_at(p Probe, f Found, msg str) ?Need {
+	var first ?Need = none
+	for n in p.needs {
+		if n.file != f.file || !contains(n.pos, f.pos) { continue }
+		if n.op != "" && contains(msg, "'${n.op}'") { return n }
+		if first == none { first = n }
+	}
+	return first
+}
+
+fn _at_call(c Ck, prog Program, d syntax.Diag, f Found) ?syntax.Diag {
+	// The outermost function of the program whose own type parameter is to blame.
+	var need ?Need = none
+	top := -1
+	i := f.inst
+	while i >= 0 {
+		p := c.pending[i]
+		if !prog.trusted[p.tmpl.file] {
+			need = _need_at(needs_of(c, prog, p.tmpl), f, d.msg) or break
+			top = i
+		}
+		i = p.from
+	}
+	if top < 0 { return none }
+	n := _need_at(needs_of(c, prog, c.pending[top].tmpl), f, d.msg) or return none
+	p := c.pending[top]
+	if p.from_pos < 0 || prog.trusted[p.from_file] { return none }
+	// Where it is used: the place itself, or where a function of the program calls the one of the library.
+	at := f.inst
+	line := tree.pos_line(f.pos)
+	file := f.file
+	by := ""
+	while prog.trusted[c.pending[at].tmpl.file] {
+		q := c.pending[at]
+		by = " by ${plain(q.tmpl.name)}"
+		line = tree.pos_line(q.from_pos)
+		file = q.from_file
+		at = q.from
+	}
+	name := plain(p.tmpl.name)
+	where := "used${by} in line ${line} of ${plain(c.pending[at].tmpl.name)}"
+	if file != p.from_file { where += " in ${prog.files[file]}" }
+	if at != top { where += ", which ${name} calls" }
+	t := p.tenv[_param(p.tmpl, n.tparam)] or return none
+	by = by[min(4, len(by))..]
+	return syntax.Diag{file: prog.files[p.from_file], line: tree.pos_line(p.from_pos), col: tree.pos_col(p.from_pos), code: d.code, msg: shown("${n.tparam} = ${show(c, t)} ${n.words}, ${where}"), fix: shown(_need_fix(c, p, n, t, by, d.fix))}
+}
+
+fn _param(f PFunc, tparam str) str { return (filter(f.tparams, t => written(t) == tparam))[0] }
+
+// The first field of a struct that holds one of these types, or "".
+fn _field_of(c Ck, t int, tys []int) str {
+	if !tree.tt_is_named(c.tt, t) || !has(c.structs, c.tt.name[t]) { return "" }
+	i := c.structs[c.tt.name[t]]
+	for k, ft in c.s_ftys[i] { if contains(tys, bare(c, ft)) { return c.s_fields[i][k] } }
+	return ""
+}
+
+fn _need_fix(c Ck, p Pending, n Need, t int, by, fix str) str {
+	name := plain(p.tmpl.name)
+	if over(c, t) >= 0 && !cmp_op(n.op) {
+		word := show(c, over(c, t))
+		return "call ${name} with the ${word} in it: `${word}(x)`"
+	}
+	numbers := [tree.TY_INT, tree.TY_FLOAT]
+	if n.op != "" && cmp_op(n.op) {
+		call := "(a, b) => ..."
+		field := _field_of(c, t, [tree.TY_INT, tree.TY_FLOAT, tree.TY_BYTE, tree.TY_STR])
+		if field != "" { call = "(a, b) => a.${field} < b.${field}" }
+		how := "`less(a, b)` for `a < b`"
+		if n.op == ">" { how = "`less(b, a)` for `a > b`" } else if n.op == "<=" { how = "`!less(b, a)` for `a <= b`" } else if n.op == ">=" { how = "`!less(a, b)` for `a >= b`" }
+		if by != "" { how = "`less(a, b)` instead of ${by}" }
+		return "numbers and texts have it; for others give ${name} one more parameter, `less fn(${n.tparam}, ${n.tparam}) bool`, write ${how} in it, and call it with `${call}`"
+	}
+	if n.op != "" {
+		field := _field_of(c, t, numbers)
+		if field == "" { return "call ${name} with numbers" }
+		list := tree.tt_list(c.tt, t)
+		if contains(p.ptys, list) { return "call ${name} with numbers, such as one field of each: `map(xs, x => x.${field})`" }
+		return "call ${name} with numbers, such as `x.${field}`"
+	}
+	if n.short == "len" || n.short == "[i]" || n.short == "for" { return "call ${name} with a list, a str or a map" }
+	if n.short == "[a..b]" { return "call ${name} with a list or a str" }
+	if starts_with(n.words, "has to be ") && n.short != "map key" { return "call ${name} with ${_a(n.short)}, or write a function for ${show(c, t)}" }
+	return fix
+}

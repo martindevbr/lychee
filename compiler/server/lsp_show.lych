@@ -188,7 +188,9 @@ fn hover(a Check, s Sym, dir str) ?str {
 	if s.kind == SY_FUNC && has(t.funcs, s.name) {
 		i := t.funcs[s.name]
 		f := prog.funcs[i]
-		page := _with_doc(_code(func_label(a, i).text), ls_doc(a, f.file, tree.pos_line(f.pos)))
+		label := func_label(a, i).text
+		if n := a.rec.needs[f.name] { if n != "" { label += "  // ${n}" } }
+		page := _with_doc(_code(label), ls_doc(a, f.file, tree.pos_line(f.pos)))
 		if is_user(a, f.file) { return page }
 		return "${page}\n\nFrom ${_show_module(a, f.file)}."
 	}

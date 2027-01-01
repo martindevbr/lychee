@@ -49,13 +49,18 @@ fn own_types_first(prog Program) ?CheckOut {
 	prog.check_all = all
 	prog.ready = ready
 	// The functions that were written for types go again.
-	while len(prog.files) > files {
-		remove(prog.files, files)
-		remove(prog.trusted, files)
-		remove(prog.parses, files)
-	}
+	drop_files(prog, files)
 	if len(out.diags) == 0 { return none }
 	return out
+}
+
+// Takes out the files that were written for types after the first `n` files.
+fn drop_files(prog Program, n int) {
+	while len(prog.files) > n {
+		remove(prog.files, n)
+		remove(prog.trusted, n)
+		remove(prog.parses, n)
+	}
 }
 
 // Whether the name n, where it stands, means the base of such a type. In the library only code that is written for the

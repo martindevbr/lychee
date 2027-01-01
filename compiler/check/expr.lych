@@ -281,6 +281,7 @@ fn kind(c Ck, u U, fok, discard bool, expect int) tree.TE {
 		}
 		UUnary(op, x) {
 			e := ck_expr(c, x)
+			if op == "-" { if n := need_minus(c, e, pos) { return n } }
 			if op == "-" && (over(c, e.ty) == tree.TY_INT || over(c, e.ty) == tree.TY_FLOAT) { return te_at(tree.TeUnary(op, e), e.ty, pos) }
 			if op == "-" && is_number(c, e.ty) { return te_call("__neg_${tt.name[e.ty]}", [e], e.ty, pos) }
 			if op == "-" && e.ty == tree.TY_FLOAT { return te_at(tree.TeUnary(op, e), tree.TY_FLOAT, pos) }

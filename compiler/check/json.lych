@@ -344,7 +344,7 @@ fn json_add(c Ck, name, src str, ty int) {
 				if b := f.body { body = b }
 				pos := tree.pos(r.ids.lines[it.id], r.ids.cols[it.id])
 				tmpl := PFunc{name: name, tparams: [], params: sig.pnames, ptys: [], ret: syntax.TyVoid, fallible: sig.fallible, body: body, file: file, pos: pos, is_test: false, test_name: "", is_ext: false, dll: "", sym: name}
-				append(c.pending, Pending{name: name, tmpl: tmpl, ptys: sig.ptys, ret: sig.ret, tenv: {}, known: {}, depth: c.depth + 1, ret_text: show(c, ty), site_pos: c.redirect_pos, site_file: c.redirect_file})
+				append(c.pending, Pending{name: name, tmpl: tmpl, ptys: sig.ptys, ret: sig.ret, tenv: {}, known: {}, depth: c.depth + 1, ret_text: show(c, ty), site_pos: c.redirect_pos, site_file: c.redirect_file, from_pos: -1, from: c.inst})
 			}
 			else { }
 		}

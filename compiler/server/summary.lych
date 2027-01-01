@@ -163,6 +163,7 @@ fn sm_file(s SmState, path str) str {
 		s.diags = p.diags
 		return ""
 	}
+	needs := needs_in(key, p, standard)
 	out := []
 	passed := []
 	for it in p.unit.items {
@@ -222,7 +223,7 @@ fn sm_file(s SmState, path str) str {
 				if top { push(out, "test \"${check.unescape(n)}\"\n") }
 			}
 			ItFn(f) {
-				if !starts_with(f.name, "_") && !(standard && f.is_extern) { push(out, function(f)) }
+				if !starts_with(f.name, "_") && !(standard && f.is_extern) { push(out, with_needs(f, needs)) }
 			}
 			else { }
 		}

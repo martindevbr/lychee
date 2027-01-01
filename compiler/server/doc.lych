@@ -34,13 +34,13 @@ fn do_members(head str, ms []syntax.Member, fields bool) str {
 }
 
 // The public names of a source text, in its order. The library's extern functions stay out.
-fn entries(p syntax.Parsed, standard bool) []Entry {
+fn entries(p syntax.Parsed, standard bool, needs map[str]str) []Entry {
 	out := []
 	for it in p.unit.items {
 		e := Entry{}
 		match it.k {
 			ItFn(f) {
-				if !(standard && f.is_extern) { e = Entry{name: f.name, text: function(f)} }
+				if !(standard && f.is_extern) { e = Entry{name: f.name, text: with_needs(f, needs)} }
 			}
 			ItStruct(n, tps, ms, _, c) { e = Entry{name: n, text: do_members("${_struct_word(c)} ${n}${syntax.tparams_text(tps)} ", ms, true)} }
 			ItEnum(n, tps, ms, _) { e = Entry{name: n, text: do_members("enum ${n}${syntax.tparams_text(tps)} ", ms, false)} }
@@ -103,7 +103,7 @@ fn do_file(path str) ![]Entry {
 	if !standard { src = load.ld_read(path) catch e { fail "cannot read ${name}: ${e}" } }
 	p := syntax.parse(src, name)
 	if len(p.diags) > 0 { fail syntax.diag_text(p.diags[0]) }
-	out := entries(p, standard)
+	out := entries(p, standard, needs_in(key, p, standard))
 	if key == "core" {
 		append(out, Entry{name: "defer", text: "// Runs a call or a block when the block around it ends: at its end, by return, break, continue, `?` and\n// fail, the last one first. Variables in it cannot be assigned to afterwards; a field is read at the end.\n// After a runtime error it does not run, also where attempt or a server goes on, nor after exit; Go differs.\ndefer close(h)\ndefer { ... }\n"})
 		append(out, Entry{name: "errdefer", text: "// Like defer, but runs only when an error leaves the block, by `?` or fail.\nerrdefer undo(h)\n"})
