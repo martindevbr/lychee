@@ -213,14 +213,15 @@ One line per file, from the first comment of each. [ARCHITECTURE.md](ARCHITECTUR
 | ios/icon | 130 | The picture of an app for iOS: in the sizes of the system and on a ground, because iOS shows no hole in it but black |
 | ios/plist | 160 | Property lists, the form in which iOS reads what an app says of itself: written as XML, read from a provisioning profile, and written as DER for the rights ... |
 | ios/shell/dialogs | 100 | Part of the shell of an app for iOS: alert(), confirm() and prompt() of the page, and what stands there when its server does not answer |
-| ios/shell/files | 40 | Part of the shell of an app for iOS: files that the page gives to the user (`app allow downloads`), who chooses the place |
-| ios/shell/main | 170 | Part of the shell of an app for iOS: its start, its one screen with the browser view, its colours, and the links that open it |
+| ios/shell/files | 50 | Part of the shell of an app for iOS: files that the page gives to the user (`app allow downloads`), who chooses the place |
+| ios/shell/main | 180 | Part of the shell of an app for iOS: its start, its one screen with the browser view, its colours, and the links that open it |
 | ios/shell/notes | 60 | Part of the shell of an app for iOS: notifications (`app allow notifications`), at once or later with the app closed |
-| ios/shell/objc | 120 | Part of the shell of an app for iOS: Objective-C by the functions of its runtime, for what the other files do with the system |
+| ios/shell/objc | 130 | Part of the shell of an app for iOS: Objective-C by the functions of its runtime, for what the other files do with the system |
 | ios/shell/page | 160 | Part of the shell of an app for iOS: the class LycheePage, which the browser view asks for files, about links, and for dialogs |
+| ios/shell/phone | 50 | Part of the shell of an app for iOS: what std/phone asks of the app by prompt("lychee:phone", ORDER): to share a text or a file, a screen that stays on, a ... |
 | ios/shell | 10 | The shell of an app for iOS as one program: the files of ios/shell, which the compiler builds for iOS with each app |
 | ios/sign | 250 | The signature of an app for iOS: the list of its files with their sums, and in the program the sums of its own pages, of its Info.plist, of that list and of ... |
-| ios_tests | 200 | Tests of the apps for iOS that the compiler writes, by reading them again without a Mac. lychee test compiler/ios_tests.lych .github/workflows/ios.yml tries ... |
+| ios_tests | 210 | Tests of the apps for iOS that the compiler writes, by reading them again without a Mac. lychee test compiler/ios_tests.lych .github/workflows/ios.yml tries ... |
 | ir/ir | 410 | The intermediate form between the typed tree and machine code |
 | ir/single | 50 | Floats of 32 bits, worked out with ints: what IU_F2S and IU_S2F do, for the interpreter and the proofs |
 | ir/vectors | 280 | Programs for vectors: their operations, and which register each value gets. opt/vec.lych makes them, x64/vec.lych writes them out |
@@ -255,7 +256,7 @@ One line per file, from the first comment of each. [ARCHITECTURE.md](ARCHITECTUR
 | lower/fields | 280 | Fields that no program text ever gives another value than the empty one: a read of them is that value |
 | lower/keep | 220 | References that a function may borrow, because something else keeps them alive |
 | lower/layouts | 80 | The text that says how the structs and enums of a copied value are laid out (check.copy_defs), as the program has it: with places instead of names, so that ... |
-| lower/lower | 220 | Typed tree to intermediate form |
+| lower/lower | 230 | Typed tree to intermediate form |
 | lower/missing | 90 | What a program reaches that its target does not have: threads, files, a network |
 | lower/onto | 500 | `out += x` for texts: the longer text goes into the memory of the old one when nobody else holds that |
 | lower/state | 370 | What the lowering works on: constants, the state of a function, static objects |

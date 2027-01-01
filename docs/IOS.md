@@ -25,7 +25,7 @@ The lines are those of [ANDROID.md](ANDROID.md#what-the-app-is-called-and-may-do
 
 - **Back** is a stroke from the left edge of the screen: it goes back in the page (`set_place`). iOS has no button for it, so show one on deeper pages.
 - **Links** to other sites open in the browser, `mailto:` and `tel:` in their programs. Other schemes are refused.
-- **The keyboard** makes the page smaller, and the page keeps clear of the bars and the camera.
+- **The keyboard** makes the page smaller, and the page keeps clear of the bars and the camera. iOS enlarges the page when somebody touches a field with letters under 16 pixels, so give fields `font-size: 16px` or more.
 - **Files and pictures**: `<input type="file">` offers the photos, the camera and the files. A page gets no stream of the camera or microphone (`getUserMedia`).
 - **Giving a file to the user** needs `app allow downloads`; the system asks for the place.
 - **Notifications** ([std/notify](modules/notify.md)): the system asks the user once, and later only the settings of the phone change the answer. It keeps at most 64 that are still to come.

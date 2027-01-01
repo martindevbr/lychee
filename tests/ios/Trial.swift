@@ -38,8 +38,13 @@ final class Trial: XCTestCase {
     sees("Pressed 2, at /page/2")
     // Back, by the edge of the screen.
     let edge = app.coordinate(withNormalizedOffset: CGVector(dx: 0, dy: 0.5))
-    edge.press(forDuration: 0.05, thenDragTo: app.coordinate(withNormalizedOffset: CGVector(dx: 0.9, dy: 0.5)))
-    sees("at /page/1")
+    let far = app.coordinate(withNormalizedOffset: CGVector(dx: 0.9, dy: 0.5))
+    let there = app.webViews.staticTexts.matching(NSPredicate(format: "label CONTAINS 'at /page/1'")).firstMatch
+    for speed in [XCUIGestureVelocity.slow, .default, .fast] where !there.exists {
+      edge.press(forDuration: 0.1, thenDragTo: far, withVelocity: speed, thenHoldForDuration: 0)
+      print("TRIAL-UI stroke of \(speed.rawValue): \(there.waitForExistence(timeout: 5))")
+    }
+    sees("Pressed 2, at /page/1")
     picture("11-back")
   }
 
@@ -77,8 +82,7 @@ final class Trial: XCTestCase {
     let link = app.webViews.links["Save it"].firstMatch
     XCTAssertTrue(link.waitForExistence(timeout: 20))
     link.tap()
-    let named = app.descendants(matching: .any).matching(NSPredicate(format: "label CONTAINS 'made' OR value CONTAINS 'made'")).firstMatch
-    let ok = named.waitForExistence(timeout: 30)
+    let ok = app.navigationBars.buttons["Save"].waitForExistence(timeout: 30)
     sleep(2)
     picture("40-save")
     if !ok { print(app.debugDescription) }
@@ -96,17 +100,30 @@ final class Trial: XCTestCase {
   }
 
   func test7Share() {
-    app.launch()
-    for (button, name) in [("Share", "70-share"), ("Share a file", "71-share-file")] {
+    for (button, name, what) in [("Share", "70-share", "example.com"), ("Share a file", "71-share-file", "list")] {
+      app.launch()
       tap(button)
       let sheet = app.otherElements["ActivityListView"].firstMatch
       XCTAssertTrue(sheet.waitForExistence(timeout: 30), "\(button): the sheet")
-      sleep(2)
+      let named = app.descendants(matching: .any).matching(NSPredicate(format: "label CONTAINS %@", what)).firstMatch
+      let ok = named.waitForExistence(timeout: 10)
       picture(name)
-      app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.05)).tap()
-      sleep(2)
+      if !ok { print(app.debugDescription) }
+      XCTAssertTrue(ok, "what is shared: \(what)")
     }
-    sees("Pressed 0")
+  }
+
+  // A link of `app link`, with the app closed and with it open.
+  func test8Link() {
+    app.terminate()
+    for (place, name) in [("add/one?text=it%27s", "80-link-start"), ("add/two", "81-link-open")] {
+      XCUIDevice.shared.system.open(URL(string: "trial-ios://" + place)!)
+      let open = springboard.buttons["Open"].firstMatch
+      if open.waitForExistence(timeout: 10) { open.tap() }
+      XCTAssertTrue(app.wait(for: .runningForeground, timeout: 20))
+      sees(place.contains("one") ? "/add/one" : "/add/two")
+      picture(name)
+    }
   }
 
   func test5Elsewhere() {
@@ -116,6 +133,7 @@ final class Trial: XCTestCase {
     link.tap()
     let safari = XCUIApplication(bundleIdentifier: "com.apple.mobilesafari")
     XCTAssertTrue(safari.wait(for: .runningForeground, timeout: 30), "another site opens in the browser")
+    sleep(3)
     picture("50-elsewhere")
     app.activate()
     sees("Pressed 0")
@@ -132,6 +150,8 @@ final class Trial: XCTestCase {
     app.terminate()
     let note = springboard.otherElements.descendants(matching: .any).matching(NSPredicate(format: "label CONTAINS 'with the app closed'")).firstMatch
     XCTAssertTrue(note.waitForExistence(timeout: 30), "a notification with the app closed")
+    print("TRIAL-UI notification \(note.label)")
+    XCTAssertFalse(springboard.descendants(matching: .any).matching(NSPredicate(format: "label CONTAINS 'taken back'")).firstMatch.exists)
     picture("61-note")
   }
 }
@@ -165,23 +185,24 @@ final class Shopping: XCTestCase {
     sleep(3)
     for b in [app.buttons["Not Now"], XCUIApplication(bundleIdentifier: "com.apple.springboard").buttons["Not Now"]] where b.exists { b.tap() }
     sees("New household")
-    picture("80-welcome")
+    picture("90-welcome")
     app.webViews.buttons["Start a list"].tap()
     sees("Nothing to buy.")
     app.webViews.textFields.firstMatch.tap()
     app.typeText("Milk\n")
     sees("Milk")
-    picture("81-list")
+    picture("91-list")
     app.terminate()
     app.launch()
     sees("Milk")
-    picture("82-again")
+    picture("92-again")
   }
 
   // The server has ended.
   func test2Away() {
     app.launch()
-    sleep(5)
-    picture("83-away")
+    sees("Try again")
+    sleep(1)
+    picture("93-away")
   }
 }
