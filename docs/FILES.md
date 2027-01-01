@@ -99,7 +99,7 @@ One line per file, from the first comment of each. [ARCHITECTURE.md](ARCHITECTUR
 | check/match_values | 120 | Checks `match` on a number or a text |
 | check/names | 400 | Which definition a name means in a file, private names, and `did you mean` |
 | check/natural | 280 | Types of the library whose values have a text of their own: str(), "${x}" and print give it, also inside a list or a struct |
-| check/needs | 310 | What the type parameters of a generic function need: `fn best[T](xs []T) T` that compares two of them needs `<` |
+| check/needs | 330 | What the type parameters of a generic function need: `fn best[T](xs []T) T` that compares two of them needs `<` |
 | check/open | 260 | `x := []` and `x := {}`: a variable whose type comes from the first use that shows it |
 | check/ops | 360 | Checks `make`, fields, struct literals and operators |
 | check/order | 170 | Finds the key in the function that `sort` gets |
@@ -253,7 +253,7 @@ One line per file, from the first comment of each. [ARCHITECTURE.md](ARCHITECTUR
 | lower/table | 80 | What every generator and the interpreter put into a program besides its code: the table of its types, and the header of an object that is never freed |
 | lower/tables | 250 | Lists of constants that are only read: one object in the data of the program, for every use |
 | lower/walk | 110 | `for k, v in m` over the map itself |
-| lsp_tests | 230 | Tests of the language server written in Lychee: positions, parsing that goes on after errors, what the checker records, and the answers about a small document |
+| lsp_tests | 250 | Tests of the language server written in Lychee: positions, parsing that goes on after errors, what the checker records, and the answers about a small document |
 | lyc | 20 | The Lychee compiler written in Lychee |
 | macho_tests | 140 | Tests of the files for macOS (compiler/arm64/macho.lych), on every system |
 | native/bytes | 120 | Machine code while it is written, for x86-64 and ARM64: its bytes, labels, and the places to fill in |

@@ -21,6 +21,8 @@ Which file to open for what. Read this page and then only the files it names: ev
 | a library function | its file in `std/` ([FILES.md](FILES.md)), the test of the module in `tests/`, its page in `docs/modules/`, one line in `SPEC.md` when models need it |
 | syntax | `compiler/syntax`: `lexer`, `parser*`, `ast`, `printer*` |
 | a rule of the type checker, a message, a builtin | the file of `compiler/check` for that kind of code; then add a case with `tests/tools/check_cases.lych` |
+| `type Cents int` | `compiler/check/own_types.lych`: such a program is checked twice, and everything behind the checker sees only the base |
+| what the type parameters of a generic function need | `compiler/check/needs.lych` |
 | the code that comes out | `compiler/lower`, `compiler/opt`, `compiler/back`, `compiler/x64`; [BACKEND.md](BACKEND.md) |
 | what a system has or lacks, WebAssembly | `compiler/load/target`, `compiler/lower/missing`, `compiler/wasm`, `std/os_wasm*`; [WASM.md](WASM.md) |
 | Linux on ARM64 | `compiler/arm64`, `std/os_linux_arm64`; [ARM64.md](ARM64.md) |
