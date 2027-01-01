@@ -15,12 +15,14 @@ const HEARD = "(() => {
 })()"
 
 // Without `app allow internet` the page reaches nothing but the files of the app. These rules hold for whatever it loads, also in frames
-// and workers; POLICY, a head of each file, says the same once more, and _where refuses the rest.
+// and workers; POLICY, a head of each file, says the same once more, and _where refuses the rest. window.open loads nothing here: it
+// asks _windowed, which a rule against it would hide.
 const CLOSED = "[{\"trigger\": {\"url-filter\": \".*\"}, \"action\": {\"type\": \"block\"}},
 {\"trigger\": {\"url-filter\": \"^lychee://app/\"}, \"action\": {\"type\": \"ignore-previous-rules\"}},
 {\"trigger\": {\"url-filter\": \"^data:\"}, \"action\": {\"type\": \"ignore-previous-rules\"}},
 {\"trigger\": {\"url-filter\": \"^blob:\"}, \"action\": {\"type\": \"ignore-previous-rules\"}},
-{\"trigger\": {\"url-filter\": \"^about:\"}, \"action\": {\"type\": \"ignore-previous-rules\"}}]"
+{\"trigger\": {\"url-filter\": \"^about:\"}, \"action\": {\"type\": \"ignore-previous-rules\"}},
+{\"trigger\": {\"url-filter\": \"^https?:\", \"resource-type\": [\"popup\"]}, \"action\": {\"type\": \"ignore-previous-rules\"}}]"
 
 const POLICY = "default-src lychee: data: blob: 'unsafe-inline' 'unsafe-eval'; form-action lychee:"
 
