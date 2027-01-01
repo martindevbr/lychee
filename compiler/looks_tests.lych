@@ -60,6 +60,12 @@ test "the library of every system is listed" {
 	assert said == ["lib libevil.so", "lib user32.dll"]
 }
 
+test "a `main` counts for those who run it, in one file as in several" {
+	demo := "import \"std/fs\"\nfn main() { write_file(\"x\", \"\") catch _ { } }\n"
+	assert _said({"a.lych": demo})? == ["nothing"]
+	assert _said({"a.lych": demo, "b.lych": demo, "k/c.lych": demo})? == ["nothing"]
+}
+
 test "a generic function that compiles only for a chip is unknown, not nothing" {
 	said := _said({"lib.lych": "import \"std/fs\"\nimport \"std/chip\"\nfn g[T](x T, p str) T {\n\twrite_file(p, \"x\") catch _ { }\n\treturn x\n}\n"})?
 	assert contains(said, "unknown lib.lych")
