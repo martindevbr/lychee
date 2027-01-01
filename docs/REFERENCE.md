@@ -1136,6 +1136,7 @@ split(s str, sep str) []str         join(xs []str, sep str) str
 lines(s str) []str                  the lines of a text without \n or \r\n; a final line ending adds no empty line
 trim(s str) str   trim_start(s str) str   trim_end(s str) str   lower(s str) str   upper(s str) str
 is_digits(s str) bool               one or more characters, all of them digits
+is_utf8(s str) bool                 whether its bytes are UTF-8, which those of a file or a program may not be
 is_digit(c byte) bool   is_letter(c byte) bool (ASCII)   is_space(c byte) bool
 replace(s str, old str, new str) str
 min(a, b)   max(a, b)   abs(a)          two ints or two floats (min and max: also two texts)

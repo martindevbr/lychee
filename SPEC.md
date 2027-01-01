@@ -81,7 +81,7 @@ test "parse" {
 ```
 print println eprintln (any values, a space between)   read_line() ?str   env(name) ?str   exit(code)
 parse_int(s) !int   parse_float(s) !float   fmt(x, decimals) str   int float byte str round floor ceil   random(n)
-is_digits(s)   is_digit is_letter is_space (c byte)   min max abs sqrt   sum min_of max_of (xs)
+is_digits(s) is_utf8(s)   is_digit is_letter is_space (c byte)   min max abs sqrt   sum min_of max_of (xs)
 append(xs, v)  append(xs, ys...)  remove(xs, i)  pop(xs)  clear(xs or m)  reverse(xs)  swap(xs, i, j)  sort_ints(xs)  sort_strs(xs)
 sort_by(xs, x => x.key)  sort(xs, (a, b) => a < b)   map(xs, f) filter any all  fold(xs, init, (acc, x) => ...)
 make([]T, n, value)  make(map[K]V)  contains(xs, v)  bisect(sorted, v)   keys(m)  delete(m, k)
@@ -95,18 +95,18 @@ sleep(ms)  time_us() (a clock in microseconds)
 Each line needs `import "std/NAME"`; `?` and `!` say what may be missing or fail.
 
 ```
-fs     read_file(path) !str   write_file(path, text) !   replace_file(path, text) ! (never half written)   append_file(path, text) !
+fs     read_file(path) !str (any bytes)   write_file(path, text) !   replace_file(path, text) ! (never half written)   append_file(path, text) !
        file_exists is_dir (path) bool   file_size file_time (path) !int (ms)   list_dir(dir) ![]str
        files_below(dir) ![]str (all, sorted, as "sub/b.txt")   make_dir(path) !bool (with those above; true when new)
        delete_file(path) !   delete_tree(dir) !   copy_file move_file (from, to) !   make_temp_dir() !str
        path_join(a, b)  path_parent(p)  path_name(p)  path_ext(p) ".txt"       `/` works in paths on every system
 json   json_encode(v) str   json_decode[Row](text) !Row, also [[]Row], [map[str]int]: checks the types; unknown keys are skipped
        json_decode[Dyn](text)? for unknown shapes: d.name, d.items[0], for x in d.rows { }, d.size or 10; it encodes back as it was
-args   o := args_as[Opts]("wc FILES... [--out FILE] [--port N] [-v|--verbose]")      struct Opts { files []str  out ?str  port ?int  verbose bool }
+args   o := args_as[Opts]("wc FILES... [--out FILE] [--port N] [-v|--verbose]")      struct Opts { files []str  out ?str  port ?int  verbose bool }     without [ ] an option is required
        match args_as[Command]("todo --db FILE add TEXT | todo --db FILE list") { Add(o) { } List(o) { } }     // struct AddArgs { db str  text str }
        wrong arguments print what is wrong and exit with 2; each command names all its options
 http   http_get(url) !Response   http_fetch(method, url, headers map[str]str, body str) !Response      .status .body .headers["retry-after"]
-       any status is a result; http_try(5, method, url, headers, body) ! repeats after 429, 5xx and lost connections; http_timeout(ms)
+       any status is a result, redirects are followed (to another host without your headers); http_try(5, method, url, headers, body) ! repeats after 429, 5xx and lost connections; http_timeout(ms)
        a server: `lychee spec http`; sites: web
 url    url_encode(s) str   query_parse(query) map[str]str
 db     db := db_open(path)?     tables of structs with `id int` and int, float, bool, str, ?T of these:
@@ -117,7 +117,7 @@ time   unix_time() int (s)   unix_ms() int   time_ms() int (only for intervals) 
        date_format(d, "%Y-%m-%dT%H:%M:%S") str   date_parse(s, "%d/%b/%Y:%H:%M:%S %z") !Date (UTC)   date_parse_iso("2026-01-05") !Date
        iso_to_unix("2026-12-18T17:43:56Z") !int   date_add_days(d, n) Date
 csv    csv_parse(text) ![][]str   csv_text(rows [][]str) str (with quotes where needed)
-regex  re := regex_compile("^(\\S+) (\\d+)$")?     if m := regex_find(re, s) { m.groups[1] }     regex_replace(re, s, "$1")
+regex  re := regex_compile("^(\\S+) (\\d+)$")?     if m := regex_find(re, s) { m.groups[0] }: the first group; m.text is the whole match     regex_replace(re, s, "$1")
 hash   sha256_hex(s) str      encoding   base64_encode(bytes(s)) str   base64_decode(s) ![]byte
 ```
 

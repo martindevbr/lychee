@@ -63,11 +63,15 @@ test "fs" {
 	dir := make_temp_dir()?
 	defer delete_tree(dir) catch e { }
 	path := path_join(dir, "a.txt")
-	//| fs     read_file(path) !str   write_file(path, text) !   replace_file(path, text) ! (never half written)   append_file(path, text) !
+	//| fs     read_file(path) !str (any bytes)   write_file(path, text) !   replace_file(path, text) ! (never half written)   append_file(path, text) !
 	write_file(path, "a")?
 	append_file(path, "b")?
 	assert read_file(path)? == "ab"
 	replace_file(path, "abc")?
+	any := "\xff\0\r\n"
+	write_file(dir + "/any", any)?
+	assert read_file(dir + "/any")? == any && !is_utf8(any) && is_utf8("é")
+	delete_file(dir + "/any")?
 	//| file_exists is_dir (path) bool   file_size file_time (path) !int (ms)   list_dir(dir) ![]str
 	assert file_exists(path) && is_dir(dir) && !is_dir(path) && file_size(path)? == 3
 	assert abs(file_time(path)? - unix_ms()) < 600000
@@ -120,10 +124,11 @@ fn _as_on_the_page() Opts {
 
 test "args" {
 	if len(args()) > 1000 { _as_on_the_page() }
-	//| args   o := args_as[Opts]("wc FILES... [--out FILE] [--port N] [-v|--verbose]")      struct Opts { files []str  out ?str  port ?int  verbose bool }
+	//| args   o := args_as[Opts]("wc FILES... [--out FILE] [--port N] [-v|--verbose]")      struct Opts { files []str  out ?str  port ?int  verbose bool }     without [ ] an option is required
 	// args_as is args_parse of args().
 	o := args_parse[Opts]("wc FILES... [--out FILE] [--port N] [-v|--verbose]", ["a", "-v", "--port", "8", "b"])?
 	assert o == Opts{files: ["a", "b"], port: 8, verbose: true}
+	assert error_of(args_parse[Opts]("wc FILES... --out FILE [--port N] [-v|--verbose]", ["a"])) == "--out is missing"
 	//| match args_as[Command]("todo --db FILE add TEXT | todo --db FILE list") { Add(o) { } List(o) { } }     // struct AddArgs { db str  text str }
 	// args_as is args_parse of args().
 	match args_parse[Command]("todo --db FILE add TEXT | todo --db FILE list", ["add", "--db", "x", "milk"])? {
@@ -139,6 +144,7 @@ fn _handle(req Request, first chan int) !Response {
 		recv(first)?
 		return Response{status: 503, headers: {"Retry-After": "0"}}
 	}
+	if req.path == "/moved" { return Response{status: 302, headers: {"Location": "/"}} }
 	if req.path == "/slow" { sleep(1500) }
 	return Response{status: 404, body: "${req.method} ${req.body} ${req.headers["x-a"] or "-"}", headers: {"Retry-After": "7"}}
 }
@@ -155,7 +161,8 @@ test "http" {
 	r := http_get(base + "/")?
 	assert r.status == 404 && r.body == "GET  -" && r.headers["retry-after"] == "7"
 	assert http_fetch("POST", base + "/", {"X-A": "h"}, "body")?.body == "POST body h"
-	//| any status is a result; http_try(5, method, url, headers, body) ! repeats after 429, 5xx and lost connections; http_timeout(ms)
+	//| any status is a result, redirects are followed (to another host without your headers); http_try(5, method, url, headers, body) ! repeats after 429, 5xx and lost connections; http_timeout(ms)
+	assert http_get(base + "/moved")?.body == "GET  -"
 	assert http_try(5, "GET", base + "/busy", {}, "")?.status == 404
 	http_timeout(300)
 	assert contains(error_of(http_get(base + "/slow")) or "", "timed out")
@@ -211,10 +218,10 @@ test "time, csv, regex, hash and run" {
 	assert iso_to_unix("2026-12-18T17:43:56Z")? == 1797615836 && date_add_days(d, 14).year == 2026
 	//| csv    csv_parse(text) ![][]str   csv_text(rows [][]str) str (with quotes where needed)
 	assert csv_parse("a,\"b,c\"\n")? == [["a", "b,c"]] && trim(csv_text([["a", "b,c"]])) == "a,\"b,c\""
-	//| regex  re := regex_compile("^(\\S+) (\\d+)$")?     if m := regex_find(re, s) { m.groups[1] }     regex_replace(re, s, "$1")
+	//| regex  re := regex_compile("^(\\S+) (\\d+)$")?     if m := regex_find(re, s) { m.groups[0] }: the first group; m.text is the whole match     regex_replace(re, s, "$1")
 	re := regex_compile("^(\\S+) (\\d+)$")?
 	s := "ab 12"
-	if m := regex_find(re, s) { assert m.groups[1] == "12" } else { assert false }
+	if m := regex_find(re, s) { assert m.groups[0] == "ab" && m.groups[1] == "12" && m.text == s } else { assert false }
 	assert regex_replace(re, s, "$1") == "ab"
 	//| hash   sha256_hex(s) str      encoding   base64_encode(bytes(s)) str   base64_decode(s) ![]byte
 	assert starts_with(sha256_hex("abc"), "ba7816bf") && base64_encode(bytes("hi")) == "aGk=" && str(base64_decode("aGk=")?) == "hi"
