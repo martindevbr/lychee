@@ -61,11 +61,13 @@ jobs:
 
   simulator:
     needs: build
-    # Each brings another iOS
+    # The oldest iOS that one of these machines has, and the newest
     strategy:
       fail-fast: false
       matrix:
-        mac: [macos-15, macos-26]
+        include:
+          - { mac: macos-15, which: first }
+          - { mac: macos-26, which: last }
     runs-on: ${{ matrix.mac }}
     timeout-minutes: 40
     steps:
@@ -92,7 +94,8 @@ jobs:
         run: |
           set -e
           xcrun simctl list runtimes
-          device=$(xcrun simctl list devices available -j | jq -r '[.devices | to_entries[] | select(.key | contains("iOS")) | .value[] | select(.name | startswith("iPhone"))] | last | .udid')
+          xcrun simctl list runtimes
+          device=$(xcrun simctl list devices available -j | jq -r '[.devices | to_entries | sort_by(.key | [scan("[0-9]+") | tonumber]) | .[] | select(.key | contains("iOS")) | .value[] | select(.name | startswith("iPhone"))] | ${{ matrix.which }} | .udid')
           echo "DEVICE=$device" >> "$GITHUB_ENV"
           xcrun simctl list devices available | grep "$device"
           time xcrun simctl bootstatus "$device" -b
