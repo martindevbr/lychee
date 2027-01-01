@@ -279,8 +279,9 @@ fn __lost_used() int {
 // (__test_hurt in compiler/commands/test_run.txt).
 // And from time to time everything is looked through there, where no error was: then nothing may be missing afterwards.
 fn __lost_fails() {
-	// With threads nobody would clear up after the error.
-	if __has_threads() { return }
+	// With threads nobody would clear up after the error. The text of an error is made on the small stack behind the heap:
+	// from there no variable of the program would be found, and all objects would look lost.
+	if __has_threads() || __sp() & 4294967295 >= __heap_end() { return }
 	__lost_turn -= 1
 	if __lost_turn < 0 && __heap_lists != 0 && __lost_off == 0 && __freeing == 0 && __sp() & 4294967295 > __stack_low() + 1024 {
 		ok := true
