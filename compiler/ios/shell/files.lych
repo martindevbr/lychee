@@ -1,0 +1,42 @@
+// Part of the shell of an app for iOS: files that the page gives to the user (`app allow downloads`), who chooses the place.
+
+// Under which key a download keeps the address of its file.
+const _PLACE = 1
+
+fn _comes(me, name, view, from, download int) { send1(download, "setDelegate:", me) }
+
+// It goes to a directory of its own first, so that its name is free.
+fn _place(me, name, download, response, called, decide int) {
+	files := send(oc_class("NSFileManager"), "defaultManager")
+	dir := send1(send(files, "temporaryDirectory"), "URLByAppendingPathComponent:", send(send(oc_class("NSUUID"), "UUID"), "UUIDString"))
+	send4(files, "createDirectoryAtURL:withIntermediateDirectories:attributes:error:", dir, 1, 0, 0)
+	to := send1(dir, "URLByAppendingPathComponent:", send(called, "lastPathComponent"))
+	// 1 keeps it alive
+	oc_keep(download, _PLACE, to, 1)
+	answer(decide, "@", to)
+}
+
+fn send4(o int, name str, a, b, c, d int) int { return oc_4(o, oc_name(name), a, b, c, d) }
+
+fn _came(me, name, download int) {
+	to := oc_kept(download, _PLACE)
+	if to == 0 { return }
+	eprintln("a file for the user: ${text_of(send(to, "lastPathComponent"))}")
+	choose := send2(send(oc_class("UIDocumentPickerViewController"), "alloc"), "initForExportingURLs:asCopy:", list([to]), 1)
+	send1(choose, "setDelegate:", me)
+	present(choose)
+}
+
+fn _broke(me, name, download, error, rest int) {
+	done := send3(oc_class("UIAlertController"), "alertControllerWithTitle:message:preferredStyle:", 0, send(error, "localizedDescription"), 1)
+	send1(done, "addAction:", send3(oc_class("UIAlertAction"), "actionWithTitle:style:handler:", ns("OK"), 0, 0))
+	present(done)
+}
+
+fn files(c int) {
+	oc_on3(c, oc_name("webView:navigationAction:didBecomeDownload:"), _comes, "v@:@@@")
+	oc_on3(c, oc_name("webView:navigationResponse:didBecomeDownload:"), _comes, "v@:@@@")
+	oc_on4(c, oc_name("download:decideDestinationUsingResponse:suggestedFilename:completionHandler:"), _place, "v@:@@@@?")
+	oc_on1(c, oc_name("downloadDidFinish:"), _came, "v@:@")
+	oc_on3(c, oc_name("download:didFailWithError:resumeData:"), _broke, "v@:@@@")
+}

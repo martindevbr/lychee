@@ -1,0 +1,85 @@
+name: iOS
+
+# An app that `lychee build --target ios` wrote on Linux, in the simulator of a Mac. By hand, or by a push to a branch of its own.
+on:
+  workflow_dispatch:
+  push:
+    branches: ["ios/**", "release/try-ios"]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ios-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    env:
+      LYCHEE_HOST: 127.0.0.1
+    steps:
+      - uses: actions/checkout@v4
+      - uses: ./.github/actions/seed
+      - name: The compiler, and with it the apps
+        run: |
+          set -e
+          "$LYCHEE_SEED" run tools/build.lych
+          mkdir -p ios
+          target/release/lychee build --target ios tests/android/app.lych -o ios/trial.app
+          tar -cf ios.tar ios
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ios-apps
+          retention-days: 3
+          path: ios.tar
+
+  simulator:
+    needs: build
+    runs-on: macos-latest
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: ios-apps
+      - name: What the tools of Apple say
+        run: |
+          tar -xf ios.tar
+          xcodebuild -version
+          plutil -lint ios/trial.app/Info.plist
+          otool -l ios/trial.app/app | head -150
+          dyld_info -fixups ios/trial.app/app | head -60
+          codesign -v --verbose=4 ios/trial.app/app || true
+      - name: A simulator
+        run: |
+          set -e
+          xcrun simctl list runtimes
+          device=$(xcrun simctl list devices available -j | jq -r '[.devices | to_entries[] | select(.key | contains("iOS")) | .value[] | select(.name | startswith("iPhone"))] | last | .udid')
+          echo "DEVICE=$device" >> "$GITHUB_ENV"
+          xcrun simctl list devices available | grep "$device"
+          time xcrun simctl bootstatus "$device" -b
+      - name: The app
+        run: |
+          mkdir -p out
+          xcrun simctl install "$DEVICE" ios/trial.app
+          xcrun simctl launch --terminate-running-process --stdout="$PWD/out/stdout.txt" --stderr="$PWD/out/stderr.txt" "$DEVICE" org.lychee.trial || true
+          for i in $(seq 1 60); do grep -q "TRIAL outside" out/stderr.txt && break; sleep 1; done
+          sleep 3
+          xcrun simctl io "$DEVICE" screenshot out/1-start.png
+          cat out/stderr.txt out/stdout.txt
+          grep -q "TRIAL kept" out/stderr.txt
+      - name: What it wrote
+        if: always()
+        run: |
+          xcrun simctl spawn "$DEVICE" log show --last 10m --predicate 'process == "app" OR eventMessage CONTAINS "org.lychee.trial"' --style compact > out/system.txt 2>&1 || true
+          tail -60 out/system.txt | cut -c1-400
+          cp ~/Library/Logs/DiagnosticReports/app*.ips out/ 2> /dev/null || true
+          head -c 6000 out/*.ips 2> /dev/null || true
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: ios-simulator
+          retention-days: 7
+          path: out

@@ -341,6 +341,8 @@ struct Args {
 	wasm bool
 	// that module goes into an app for Android
 	android bool
+	// or for iOS
+	ios bool
 	chip bool
 	arm bool
 	mac bool
@@ -384,15 +386,16 @@ fn lyc_args() Args {
 			remove(all, k + 1)
 		}
 		remove(all, k)
-		if value != "windows" && value != "linux" && value != "linux-arm64" && value != "macos-arm64" && value != "wasm" && value != "android" && value != "esp32c3" && value != "esp32s3" {
-			error("unknown target '${value}'; use `--target windows`, `--target linux`, `--target linux-arm64`, `--target macos-arm64`, `--target wasm`, `--target android`, `--target esp32c3` or `--target esp32s3`")
+		if value != "windows" && value != "linux" && value != "linux-arm64" && value != "macos-arm64" && value != "wasm" && value != "android" && value != "ios" && value != "esp32c3" && value != "esp32s3" {
+			error("unknown target '${value}'; use `--target windows`, `--target linux`, `--target linux-arm64`, `--target macos-arm64`, `--target wasm`, `--target android`, `--target ios`, `--target esp32c3` or `--target esp32s3`")
 			exit(1)
 		}
 		o.mac = value == "macos-arm64"
 		o.arm = value == "linux-arm64" || o.mac
 		o.linux = value == "linux" || o.arm
 		o.android = value == "android"
-		o.wasm = value == "wasm" || o.android
+		o.ios = value == "ios"
+		o.wasm = value == "wasm" || o.android || o.ios
 		o.chip = starts_with(value, "esp32")
 		o.s3 = value == "esp32s3"
 	}
@@ -453,6 +456,7 @@ fn build(o Args) int {
 	if library { return build_library(path, job, out) }
 	if bytes := compile(path, job) {
 		if o.android { return build_android(path, bytes, out) }
+		if o.ios { return build_ios(path, bytes, out) }
 		if o.wasm && is_page(bytes) {
 			size := write_page(bytes, out) catch e {
 				error(e)
@@ -571,8 +575,10 @@ fn lyc_main(o Args) int {
 	if o.cmd == "run" && o.rest[0] == "--only" && !run_only(o) { return 1 }
 	if o.rest[0] == "--record" && (o.cmd == "run" || o.cmd == "test") { return rc_run(o) }
 	path := o.rest[0]
-	if o.android && (o.cmd == "run" || o.cmd == "test") {
-		error("an app runs on a phone: `lychee build --target android ${path}` writes it; `lychee ${o.cmd} --target wasm ${path}` runs the same program here")
+	if (o.android || o.ios) && (o.cmd == "run" || o.cmd == "test") {
+		phone := "android"
+		if o.ios { phone = "ios" }
+		error("an app runs on a phone: `lychee build --target ${phone} ${path}` writes it; `lychee ${o.cmd} --target wasm ${path}` runs the same program here")
 		return 1
 	}
 	if o.cmd == "summary" { return summary(o, path) }

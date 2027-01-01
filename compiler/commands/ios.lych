@@ -1,0 +1,80 @@
+// `build --target ios`: the page of a program as an app for iPhone and iPad, a directory NAME.app for the simulator.
+
+import "std/fs"
+import "../android"
+import "../arm64"
+import "../check"
+import "../ios"
+import "../load"
+import "../lower"
+import "../paths"
+import "../proved"
+
+// The machine code of the shell, for a phone or for the simulator.
+fn ios_shell(device bool) ![]byte {
+	mode := load.BUILD + load.LINUX + load.ARM + load.MAC + load.RAW
+	r := load.load_source(ios.SHELL, ios.shell(), mode, std())
+	diags := r.diags
+	if len(diags) == 0 {
+		load.prepare(r.prog, mode, false)
+		out := check.check(r.prog)
+		diags = out.diags
+		if len(diags) == 0 {
+			cx := lower.new(out.prog)
+			p := arm64.prepare(cx, lower.program(cx))
+			proved.fill(p, false)
+			g := arm64.generate(p, false)
+			g.out.platform = arm64.MO_IOS_SIMULATOR
+			if device { g.out.platform = arm64.MO_IOS }
+			g.out.wants = ios.libraries()
+			return arm64.mo_file(g.out)
+		}
+	}
+	lyc_report(diags, false)
+	fail "internal: the shell of the app does not compile"
+}
+
+// Puts the module into an app. Returns the exit code.
+fn build_ios(path str, module []byte, out str) int {
+	report := []
+	size := ios_app(path, module, out, report) catch e {
+		error(e)
+		return 1
+	}
+	println("${replace(out, "\\", "/")} (${size} bytes)")
+	for line in report { println("  ${line}") }
+	return 0
+}
+
+fn ios_app(path str, module []byte, out str, report []str) !int {
+	if !ends_with(out, ".app") { fail "an app for iOS is written as NAME.app, for the simulator: ${out}" }
+	p := parts(path, module, report)?
+	if p.app.peers { fail "lychee.mod: `app allow peers` is not there on iOS yet, so std/peer would reach nobody (docs/IOS.md)" }
+	// The view cannot answer for https, so the page comes from its server whole.
+	if p.app.server != "" {
+		p.files = {}
+		append(report, "the page comes from ${p.app.server}, and no file of it is in the app")
+	}
+	files := ios.bundle(p.app, p.files, p.icon, ios_shell(false)?, false)?
+	_replace(out, files)?
+	about(p.app, report)
+	size := 0
+	for _, data in files { size += len(data) }
+	return size
+}
+
+// Writes the directory of an app, in the place of one that was written before; anything else of this name stays.
+fn _replace(out str, files map[str]str) ! {
+	if path_kind(out) != "" {
+		if !contains(read_file(paths.px_join(out, "Info.plist")) or "", "<key>Lychee</key>") { fail "${out} is there already and is no app of Lychee's: remove it, or name another place with -o" }
+		delete_tree(out) catch e { fail "cannot remove the old ${out}: ${last_error()}" }
+	}
+	for name, data in files {
+		at := paths.px_join(out, name)
+		paths.make_dirs(paths.dir(at)) catch e { fail "cannot make ${paths.dir(at)}: ${e}" }
+		if name == ios.PROGRAM {
+			write_program(at, data) catch e { fail "cannot write ${at}: ${last_error()}" }
+			make_executable(at)
+		} else { write_file(at, data) catch e { fail "cannot write ${at}: ${last_error()}" } }
+	}
+}

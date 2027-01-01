@@ -1,0 +1,56 @@
+// Part of the shell of an app for iOS: notifications (`app allow notifications`), at once or later with the app closed.
+//
+// The page asks as on other phones, by prompt("lychee:ask"), "lychee:note" and "lychee:drop" (std/notify). The system keeps those
+// for later itself, up to 64 of them, also when the phone starts anew.
+
+import "std/time"
+
+fn _center() int { return send(oc_class("UNUserNotificationCenter"), "currentNotificationCenter") }
+
+fn noted(what, more str) str {
+	if what == "lychee:ask" {
+		code := oc_code(oc_class("LycheePage"), oc_name("lycheeAllowed:"))
+		// A sound and a banner: UNAuthorizationOptionSound 2, Alert 4. The answer comes on a thread of the system.
+		send2(_center(), "requestAuthorizationWithOptions:completionHandler:", 6, later_block(code))
+		return "wait"
+	}
+	if what == "lychee:drop" {
+		_drop(more)
+		return "yes"
+	}
+	parts := map(split(more, ";"), x => text_of(send(ns(x), "stringByRemovingPercentEncoding")))
+	if what != "lychee:note" || len(parts) != 4 { return "no" }
+	_drop(parts[0])
+	note := new_one("UNMutableNotificationContent")
+	send1(note, "setTitle:", ns(parts[2]))
+	send1(note, "setBody:", ns(parts[3]))
+	send1(note, "setSound:", send(oc_class("UNNotificationSound"), "defaultSound"))
+	at := parse_int(parts[1]) or 0
+	trigger := 0
+	wait := float(at - unix_ms()) / 1000.0
+	if at > 0 && wait > 0.0 { trigger = oc_1f(oc_class("UNTimeIntervalNotificationTrigger"), oc_name("triggerWithTimeInterval:repeats:"), wait, 0) }
+	order := send3(oc_class("UNNotificationRequest"), "requestWithIdentifier:content:trigger:", ns(parts[0]), note, trigger)
+	send2(_center(), "addNotificationRequest:withCompletionHandler:", order, 0)
+	return "yes"
+}
+
+fn _drop(id str) {
+	ids := list([ns(id)])
+	send1(_center(), "removePendingNotificationRequestsWithIdentifiers:", ids)
+	send1(_center(), "removeDeliveredNotificationsWithIdentifiers:", ids)
+}
+
+// What the user has answered, which the block has noted, on the main thread.
+fn _allowed(me, unused int) {
+	word := "no"
+	if yes(__ld(me + BLOCK)) { word = "yes" }
+	run_script("lychee.allowed('${word}')")
+}
+
+// While the app is open a notification is shown like any other: banner 16, list 8, sound 2.
+fn _while_open(me, name, center, note, decide int) { answer(decide, "Q", 26) }
+
+fn notes(c int) {
+	oc_on0(c, oc_name("lycheeAllowed:"), _allowed, "v@:")
+	oc_on3(c, oc_name("userNotificationCenter:willPresentNotification:withCompletionHandler:"), _while_open, "v@:@@@?")
+}

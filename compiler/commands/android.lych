@@ -73,7 +73,15 @@ fn build_android(path str, module []byte, out str) int {
 	return 0
 }
 
-fn app(path str, module []byte, store bool, report []str) ![]byte {
+// What an app for any phone is made of.
+struct Parts {
+	app android.App
+	files map[str]str
+	icon str
+}
+
+// The settings of lychee.mod, the files of the page and the picture. Notes for the user go to `report`.
+fn parts(path str, module []byte, report []str) !Parts {
 	name := paths.px_base(path)
 	if ends_with(name, ".lych") { name = name[..len(name) - 5] }
 	root := load.find_root(paths.dir(path))
@@ -119,6 +127,12 @@ fn app(path str, module []byte, store bool, report []str) ![]byte {
 		icon = read_file(paths.px_join(root, a.icon)) catch e { fail "cannot read the icon ${a.icon}: ${last_error()}" }
 		if !android.is_png(icon) { fail "the icon ${a.icon} is not a PNG" }
 	}
+	return Parts{app: a, files: taken.files, icon: icon}
+}
+
+fn app(path str, module []byte, store bool, report []str) ![]byte {
+	p := parts(path, module, report)?
+	a := p.app
 	file := key_file()?
 	if store { file = upload_file()? }
 	if store && path_kind(file) == "" && (env("LYCHEE_UPLOAD_KEY") or "") != "" { fail "there is no file ${file}, which LYCHEE_UPLOAD_KEY names. To make a new key, build once without LYCHEE_UPLOAD_KEY and move the android-upload.key that it makes to this place" }
@@ -128,14 +142,13 @@ fn app(path str, module []byte, store bool, report []str) ![]byte {
 		k := key_text(file, android.new_upload)?
 		made = k.made
 		u := android.read_upload(k.text) catch e { fail "the key ${file} cannot be used: ${e}" }
-		bytes = android.aab(a, taken.files, icon, u)?
+		bytes = android.aab(a, p.files, p.icon, u)?
 	} else {
 		k := held_key(file)?
 		made = k.made
-		bytes = android.apk(a, taken.files, icon, k.signer)?
+		bytes = android.apk(a, p.files, p.icon, k.signer)?
 	}
-	append(report, "${a.id}, version ${a.version}, ${may(a)}")
-	if !any(lines_, l => starts_with(l, "id ")) { append(report, "give it a name of its own before others get it: `app id br.com.example.${name}` in lychee.mod; it can never change") }
+	about(a, report)
 	if os_name() != "windows" && (file_mode(file) or 0) & 63 != 0 { append(report, "others on this computer can read your key: `chmod 600 ${file}`") }
 	if made != "" {
 		why := "without it nobody can update the app"
@@ -161,6 +174,11 @@ fn dev_app(path str, port int) !str {
 	out := paths.px_join(root, "dev.apk")
 	write_file(out, str(android.apk(a, {}, "", k.signer)?))?
 	return out
+}
+
+fn about(a android.App, report []str) {
+	append(report, "${a.id}, version ${a.version}, ${may(a)}")
+	if starts_with(a.id, "lychee.app.") { append(report, "give it a name of its own before others get it: `app id br.com.example.${split(a.id, ".")[2]}` in lychee.mod; it can never change") }
 }
 
 fn may(a android.App) str {

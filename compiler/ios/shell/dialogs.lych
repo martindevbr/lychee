@@ -1,0 +1,95 @@
+// Part of the shell of an app for iOS: alert(), confirm() and prompt() of the page, and what stands there when its server does not answer.
+
+const _NOTHING = 0
+const _YES_NO = 1
+const _TEXT = 2
+
+// Shows a screen of the system over all others.
+fn present(what int) {
+	top := screen
+	while send(top, "presentedViewController") != 0 { top = send(top, "presentedViewController") }
+	send3(top, "presentViewController:animated:completion:", what, 1, 0)
+}
+
+// A word of the system's own buttons, in the language of the user.
+fn _word(text str) int {
+	own := send1(oc_class("NSBundle"), "bundleForClass:", oc_class("UIApplication"))
+	return send3(own, "localizedStringForKey:value:table:", ns(text), ns(text), 0)
+}
+
+fn _ask(text int) int { return send3(oc_class("UIAlertController"), "alertControllerWithTitle:message:preferredStyle:", 0, text, 1) }
+
+// A button that gives the page an answer of this kind: nothing, yes or no, or the text of the field `from`, where 0 is null.
+fn _button(ask int, text str, style, done, kind, value int) {
+	code := oc_code(oc_class("LycheePage"), oc_name("lycheePressed:"))
+	pressed := block(code, [send(done, "copy"), kind, value])
+	send1(ask, "addAction:", send3(oc_class("UIAlertAction"), "actionWithTitle:style:handler:", _word(text), style, pressed))
+}
+
+fn _pressed(me, action int) {
+	done := __ld(me + BLOCK)
+	kind := __ld(me + BLOCK + 8)
+	value := __ld(me + BLOCK + 16)
+	if kind == _NOTHING { answer(done, "", 0) } else if kind == _YES_NO { answer(done, "B", value) } else {
+		if value != 0 { value = send(value, "text") }
+		answer(done, "@", value)
+	}
+	send(done, "release")
+}
+
+fn _alert(me, name, view, text, frame, done int) {
+	ask := _ask(text)
+	_button(ask, "OK", 0, done, _NOTHING, 0)
+	present(ask)
+}
+
+fn _confirm(me, name, view, text, frame, done int) {
+	ask := _ask(text)
+	_button(ask, "Cancel", 1, done, _YES_NO, 0)
+	_button(ask, "OK", 0, done, _YES_NO, 1)
+	present(ask)
+}
+
+// A prompt that begins with "lychee:" is not for the user: so the library asks the app (std/notify).
+fn _prompt(me, name, view, text, first, frame, done int) {
+	what := text_of(text)
+	if starts_with(what, "lychee:") {
+		said := "no"
+		if yes(send(frame, "isMainFrame")) && fact("Notes") != "" { said = noted(what, text_of(first)) }
+		answer(done, "@", ns(said))
+		return
+	}
+	ask := _ask(text)
+	send1(ask, "addTextFieldWithConfigurationHandler:", 0)
+	field := send(send(ask, "textFields"), "firstObject")
+	send1(field, "setText:", first)
+	_button(ask, "Cancel", 1, done, _TEXT, 0)
+	_button(ask, "OK", 0, done, _TEXT, field)
+	present(ask)
+}
+
+fn dialogs(c int) {
+	oc_on0(c, oc_name("lycheePressed:"), _pressed, "v@:")
+	oc_on4(c, oc_name("webView:runJavaScriptAlertPanelWithMessage:initiatedByFrame:completionHandler:"), _alert, "v@:@@@@?")
+	oc_on4(c, oc_name("webView:runJavaScriptConfirmPanelWithMessage:initiatedByFrame:completionHandler:"), _confirm, "v@:@@@@?")
+	oc_on5(c, oc_name("webView:runJavaScriptTextInputPanelWithPrompt:defaultText:initiatedByFrame:completionHandler:"), _prompt, "v@:@@@@@?")
+}
+
+// ---- no answer ----
+
+const _AWAY = "<!doctype html><meta charset='utf-8'><meta name='viewport' content='width=device-width, initial-scale=1'><meta name='color-scheme' content='light dark'>
+<style>body { font: 18px/1.5 system-ui, sans-serif; margin: 24px; } a { display: inline-block; padding: 12px 0; }</style>
+<p id='text'>There is no connection to the server.</p><p><a id='again' href='{{home}}/'>Try again</a></p><script>
+const words = { pt: ['Sem conexão com o servidor.', 'Tentar de novo'], es: ['No hay conexión con el servidor.', 'Intentar de nuevo'] }, own = words[navigator.language.slice(0, 2)];
+if (own) { document.getElementById('text').textContent = own[0]; document.getElementById('again').textContent = own[1]; }
+</script>"
+
+fn _failed(me, name, view, going, error int) {
+	code := send(error, "code")
+	eprintln("the page did not load: ${text_of(send(error, "localizedDescription"))}")
+	// Another page began to load, or it has become a download: that is no failure.
+	if fact("Server") == "" || code == -999 || code == 102 { return }
+	send2(view, "loadHTMLString:baseURL:", ns(replace(_AWAY, "{{home}}", home())), 0)
+}
+
+fn offline(c int) { oc_on3(c, oc_name("webView:didFailProvisionalNavigation:withError:"), _failed, "v@:@@@") }
