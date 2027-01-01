@@ -107,6 +107,7 @@ jobs:
           sleep 3
           xcrun simctl io "$DEVICE" screenshot out/1-start.png
           cat out/stderr.txt out/stdout.txt
+          cp ~/Library/Logs/DiagnosticReports/app*.ips out/ 2> /dev/null && python3 tests/ios/crash.py out/app*.ips || true
           for t in "kept \[\]" "secure true" "packed file 200 packed" "absent file 404" "outside 0"; do grep "TRIAL .*$t" out/stderr.txt || { echo "::error::not seen: $t"; failed=1; }; done
           xcrun simctl openurl "$DEVICE" "trial-ios://add/one?text=it%27s" ; sleep 3
           xcrun simctl ui "$DEVICE" appearance dark; sleep 3
