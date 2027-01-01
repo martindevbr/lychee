@@ -2,6 +2,23 @@
 
 Each release on GitHub takes its notes from the section of its version here. Before tagging `vX.Y.Z`, rename "Unreleased" to `X.Y.Z` and set the same version in `VERSION`.
 
+## 0.52.1
+
+**A security release. If a program of yours makes pages with `std/template` or `std/web`, or serves files with `std/web`, build it again with this version and put it in the place of the old one.** Nothing in the program has to change unless the compiler refuses one of its templates, as said below. Programs without these modules are not concerned.
+
+Security:
+
+- `std/template`: in some templates a value from a user could leave its place in the page, and so run a script there. What a value may write in scripts, addresses and attributes without quotes is stricter now.
+- `std/web`: on Windows a request could reach files of the public directory that are kept back, those whose name begins with a dot. Names that Windows takes for devices are refused in more spellings, in `std/zip` too.
+- `std/web`: the CSRF field goes only into forms that can send to no other site. A form with a `formaction` or a page with a `<base>` elsewhere gets none.
+
+Changed:
+
+- A template with a value where no escaping can make it safe is refused: by the compiler when it is a constant, and with an error when it is rendered otherwise. The message says what to write instead. These are a value as the name of a tag (`<{{tag}}>`; `<h{{level}}>` stays right) or of an attribute that has a value (`{{name}}="{{x}}"`; `data-{{name}}=` stays right), as the scheme of an address (`{{scheme}}://`, `{{base}}:{{port}}`), in a `javascript:` or `data:text/html` address, in `srcdoc`, and behind a section that opens a quote, a comment or a script which it does not close. [All of them](docs/modules/template.md), with what to write.
+- Templates that are not constants, such as those read from a file, are not seen by the compiler: render each once before you go online.
+- In scripts, values are written with `\u00HH` for spaces and signs, which JavaScript and JSON read as before. A program that compares the text of a page may see the difference, and an empty attribute without quotes is now `""`.
+- On Windows, a file of the public directory with `~` and a digit in its name, such as `a~1.txt`, is not served any more.
+
 ## 0.52.0
 
 New:
