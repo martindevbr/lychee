@@ -98,7 +98,7 @@ fn handle(req Request) !Response {
 		if req.path == "/endless" { spawn(endless, c) }
 		if req.path == "/silent" { spawn(silent, c) }
 		// Nobody is left who could send more: the server ends the connection, and the file is not whole.
-		if req.path == "/broken" { send(c, "x") }
+		if req.path == "/broken" { send(c, first_bytes()) }
 		r := http_pieces("application/octet-stream", c)
 		r.headers = {"Content-Disposition": "attachment; filename=\"${req.path[1..]}.bin\""}
 		return r
@@ -117,10 +117,13 @@ fn endless(c chan str) {
 	}
 }
 
+// Enough for the view to see what it is: it waits for the first bytes of a file before it gives it to the app.
+fn first_bytes() str { return repeat("x", 4096) }
+
 fn silent(c chan str) {
-	send(c, "x")
+	send(c, first_bytes())
 	while true { sleep(60000) }
-	send(c, "y")
+	send(c, first_bytes())
 }
 
 fn hear(port int) {

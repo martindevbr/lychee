@@ -13,7 +13,7 @@ phone_place(wait int, f fn(PhonePlace))       where the phone is, once: app allo
 phone_follow(f fn(PhonePlace)) int            each time that it has moved, until phone_unfollow(id)
 phone_awake(on bool)                          keeps the screen on while the app is in front
 phone_buzz(kind)                              "light" for a key, "heavy", "yes" for done, "no" for refused
-phone_front(f fn(bool))                       false when the app goes behind another one, true when it is back
+phone_front(f fn(bool))                       false when the app goes behind another one, true when it is back; the share sheet over it changes nothing
 phone_background(minutes int, f fn(fn()))     f runs now and then while the app is closed: app allow background
 
 struct PhonePlace { ok bool  lat, lon float  within float  why str }

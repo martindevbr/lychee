@@ -13,8 +13,10 @@ const ID = "org.lychee.hard"
 
 fn main() ! {
 	if env("LYCHEE_ANDROID_KEY") == none { fail "set LYCHEE_ANDROID_KEY to a file for the trial" }
-	t := Trial{out: args()[1]}
+	t := Trial{out: args()[1], id: ID}
 	make_dir(t.out)?
+	adb(["shell", "settings", "put", "system", "accelerometer_rotation", "0"])
+	adb(["shell", "settings", "put", "system", "user_rotation", "0"])
 	app := path_join(t.out, "hard.apk")
 	build(args()[0], env("LYCHEE_ANDROID_KEY") or "", "tests/android/hard/app.lych", app)?
 	picker := path_join(t.out, "picker.apk")

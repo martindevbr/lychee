@@ -171,7 +171,11 @@ fn main() ! {
 	tap(t, ["Sleepy"])
 	check(t, "and may go dark again", !contains(shell("dumpsys window windows"), "KEEP_SCREEN_ON"), "the flag is still there")
 	sharing(t)
+	adb(["logcat", "-c"])
+	adb(["shell", "input", "keyevent", "HOME"])
 	said(t, "front false")
+	open(ID)
+	said(t, "front true")
 	placing(t)
 	receiving(t)
 	behind(t)
@@ -181,5 +185,7 @@ fn main() ! {
 	all := log()
 	write_file(path_join(t.out, "game.txt"), all)?
 	check(t, "no error of the system in the game", !crashed(all, GAME), "see game.txt")
+	// It is sideways, and the next trial finds the phone as it was.
+	adb(["uninstall", GAME])
 	if t.failed > 0 { fail "${t.failed} failed" }
 }
