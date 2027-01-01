@@ -1,0 +1,52 @@
+// Errors that are caught, in a program with rings, for the checking mode of what they leave behind (std/os_chip_trap.lych):
+//   LYCHEE_LOST=check lychee test --target esp32c3 tests/tools/chip_lost.lych
+// There each test runs about thirty times with a request for memory that fails at another place. tests/attempt_left.lych
+// does more of this, and takes many minutes in that mode.
+
+import "std/json"
+
+struct Item { name str  tags []str }
+
+struct Order { id int  items []Item }
+
+struct Node { name str  kids []Node  up ?Node }
+
+fn tree(name str, d int) Node {
+	n := Node{name: name, kids: []}
+	for i in 0..2 {
+		if d > 0 {
+			k := tree("${name}.${i}", d - 1)
+			k.up = n
+			append(n.kids, k)
+		}
+	}
+	return n
+}
+
+// The text of its error is made on the small stack behind the heap.
+fn names(n Node, stop int) str {
+	if len(n.name) == stop { return n.kids[2].name }
+	out := n.name
+	for k in n.kids { out += " " + names(k, stop) }
+	return out
+}
+
+test "rings that an error leaves, beside one that stays" {
+	kept := tree("k", 2)
+	said := names(kept, 0)
+	for n in 0..12 {
+		r := attempt(() => names(tree("t", 2), [0, 3, 5][n % 3])) catch e { "error" }
+		assert (r == "error") == (n % 3 != 0)
+	}
+	assert names(kept, 0) == said
+}
+
+test "what was read from a text" {
+	for n in 0..12 {
+		r := attempt(() => {
+			o := json_decode[Order]("{\"id\": ${n}, \"items\": [{\"name\": \"a${n}\", \"tags\": [\"x\", \"y\"]}]}") or return "bad"
+			return o.items[0].tags[o.id % 3] + o.items[0].name
+		}) catch e { "error" }
+		if n % 3 == 2 { assert r == "error" } else { assert r == ["x", "y"][n % 3] + "a${n}" }
+	}
+}
