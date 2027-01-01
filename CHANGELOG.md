@@ -20,6 +20,7 @@ Changed:
 - Two things are looked at when the page is written, and give an error there: the level in `<h{{level}}>`, which must be 1 to 6, and a `{{{value}}}` in the name of a tag, which may not make it `script`, `style` or `textarea`.
 - A page with a `<base>` that names another host than the request gets no CSRF field, also when a proxy has changed the `Host` header. Let the proxy pass it on, or write `{{{field}}}` with `csrf_field(c)` into those forms.
 - In scripts, values are written with `\u00HH` for spaces and signs, which JavaScript and JSON read as before. A program that compares the text of a page may see the difference, and an empty attribute without quotes is now `""`.
+- A program with pages of `std/web` or `std/template` is about 30 KB larger.
 
 ## 0.52.0
 
