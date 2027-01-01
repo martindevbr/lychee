@@ -158,6 +158,33 @@ test "a channel that only messages in other channels lead to" {
 	assert len(junk) == 20
 }
 
+struct Part { text str  more []str }
+
+struct Whole { part Part  other ?Part }
+
+fn wholes(n int) []Whole {
+	out := []
+	for i in 0..n {
+		w := Whole{part: Part{text: "part ${i}", more: ["more ${i}", "most ${i}"]}}
+		if i % 2 == 0 { w.other = Part{text: "other ${i}", more: ["last ${i}"]} }
+		append(out, w)
+	}
+	return out
+}
+
+// A list leads to more objects at once than the list of work of a search has room for, about 120, and each of them to others.
+test "a list with more in it than a search can write down" {
+	all := wholes(180)
+	for n in 0..12 {
+		attempt(() => hurt(n)) catch e { }
+		assert len(wholes(10)) == 10
+	}
+	for i, w in all {
+		assert w.part.text == "part ${i}" && w.part.more == ["more ${i}", "most ${i}"]
+		if x := w.other { assert x.text == "other ${i}" && x.more == ["last ${i}"] } else { assert i % 2 == 1 }
+	}
+}
+
 // The end of a text has the address of the whole one, and the lists of lists are long ones with a block of their own.
 test "ends of texts, lists in lists and options" {
 	// More than the list of a search has room for.
