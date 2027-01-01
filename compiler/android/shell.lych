@@ -100,6 +100,12 @@ fn linking(scheme str) str {
 "
 }
 
+// Lines for the settings of a view in the register `settings`, which use `other`: letters of the size that the page gives.
+fn text_size(a App, settings, other str) str {
+	if !a.fixed { return "" }
+	return "const ${other} 100\ninvoke-virtual ${settings} ${other} Landroid/webkit/WebSettings;->setTextZoom(I)V\n"
+}
+
 // The text of the classes, for packed files with these endings and types. The page stands at `home`, the scheme, the
 // name and the port of a server, with nothing behind; when the app has none, the APK answers for everything there, and
 // else for its own files at exactly that place, and the server for all others.
@@ -209,7 +215,7 @@ ${fields}
 	const/4 v3 0
 	invoke-virtual v1 v3 Landroid/webkit/WebSettings;->setAllowFileAccess(Z)V
 	invoke-virtual v1 v3 Landroid/webkit/WebSettings;->setAllowContentAccess(Z)V
-	new-instance v1 Llychee/app/Page;
+	${text_size(a, "v1", "v3")}new-instance v1 Llychee/app/Page;
 	invoke-direct v1 Llychee/app/Page;-><init>()V
 	invoke-virtual v0 v1 Landroid/webkit/WebView;->setWebViewClient(Landroid/webkit/WebViewClient;)V
 	new-instance v1 Llychee/app/Chrome;

@@ -1,11 +1,8 @@
 // Files that a page gives to the user, in an app with `app allow downloads`: <a download> with a data: or blob: address, and what
 // its server sends as a file. The system asks where to put it, so this needs no permission.
 //
-// What the page made is read from it in pieces, by questions of the app that the page cannot begin. What a server sends goes from
+// What the page made is read from it in pieces (blob.lych). What a server sends goes from
 // the connection to the file, with the cookies of the view, and in the view of peer.lych under the same certificate.
-
-// A piece of a blob, in bytes.
-const PIECE = 524288
 
 // Methods of lychee.app.Main.
 fn saving() str {
@@ -138,6 +135,8 @@ fn saving_class(home str, peers bool) str {
 .field print Ljava/lang/String;
 # the cookies of that time
 .field cookie Ljava/lang/String;
+# the connection to the server while it is in use
+.field link Ljava/net/HttpURLConnection;
 .field to Landroid/net/Uri;
 # not null when the file that the user chose was empty before
 .field empty Ljava/lang/String;
@@ -243,18 +242,7 @@ fn saving_class(home str, peers bool) str {
 # The user has chosen the place.
 .method virtual into(Landroid/net/Uri;)V 4
 	iput-object p1 p0 Llychee/app/Save;->to:Landroid/net/Uri;
-	invoke-virtual p0 Llychee/app/Save;->look()V
-	invoke-virtual p0 Llychee/app/Save;->made()Z
-	move-result v0
-	if-nez v0 :blob
 	invoke-virtual p0 Ljava/lang/Thread;->start()V
-	return-void
-	:blob
-	const/4 v0 0
-	invoke-static v0 Ljava/lang/Integer;->valueOf(I)Ljava/lang/Integer;
-	move-result-object v0
-	iput-object v0 p0 Llychee/app/Save;->at:Ljava/lang/Integer;
-	invoke-virtual p0 Llychee/app/Save;->next()V
 	return-void
 
 # Whether the file is empty: a new one is, and one that the user replaces must not go when this fails.
@@ -321,81 +309,7 @@ fn saving_class(home str, peers bool) str {
 	iput-object v0 p0 Llychee/app/Save;->out:Ljava/io/OutputStream;
 	return-object v0
 
-# Asks the page for the next piece of a blob, in base64; \"\" behind the end, and when the page has thrown it away.
-.method virtual next()V 6
-	invoke-virtual p0 Llychee/app/Save;->left()Z
-	move-result v0
-	if-eqz v0 :there
-	const-string v0 its page is closed
-	invoke-virtual p0 v0 Llychee/app/Save;->ended(Ljava/lang/String;)V
-	return-void
-	:there
-	const-string v0 (function(a){try{var x=new XMLHttpRequest();x.open('GET','
-	iget-object v1 p0 Llychee/app/Save;->url:Ljava/lang/String;
-	const-string v2 [^A-Za-z0-9:/._-]
-	const-string v3
-	invoke-virtual v1 v2 v3 Ljava/lang/String;->replaceAll(Ljava/lang/String;Ljava/lang/String;)Ljava/lang/String;
-	move-result-object v1
-	invoke-virtual v0 v1 Ljava/lang/String;->concat(Ljava/lang/String;)Ljava/lang/String;
-	move-result-object v0
-	const-string v1 ',false);x.overrideMimeType('text/plain; charset=x-user-defined');x.setRequestHeader('Range','bytes='+a+'-'+(a+${PIECE - 1}));x.send();var t=x.responseText,s=[],i=0;for(;i<t.length;i++)s.push(String.fromCharCode(t.charCodeAt(i)&255));return btoa(s.join(''))}catch(e){return ''}})(
-	invoke-virtual v0 v1 Ljava/lang/String;->concat(Ljava/lang/String;)Ljava/lang/String;
-	move-result-object v0
-	iget-object v1 p0 Llychee/app/Save;->at:Ljava/lang/Integer;
-	invoke-virtual v1 Ljava/lang/Object;->toString()Ljava/lang/String;
-	move-result-object v1
-	invoke-virtual v0 v1 Ljava/lang/String;->concat(Ljava/lang/String;)Ljava/lang/String;
-	move-result-object v0
-	const-string v1 )
-	invoke-virtual v0 v1 Ljava/lang/String;->concat(Ljava/lang/String;)Ljava/lang/String;
-	move-result-object v0
-	iget-object v1 p0 Llychee/app/Save;->view:Landroid/webkit/WebView;
-	invoke-virtual v1 v0 p0 Landroid/webkit/WebView;->evaluateJavascript(Ljava/lang/String;Landroid/webkit/ValueCallback;)V
-	return-void
-
-.method virtual piece(Ljava/lang/String;)V 8
-	:try
-	const/4 v0 0
-	invoke-static p1 v0 Landroid/util/Base64;->decode(Ljava/lang/String;I)[B
-	move-result-object v1
-	array-length v2 v1
-	iget-object v3 p0 Llychee/app/Save;->at:Ljava/lang/Integer;
-	invoke-virtual v3 Ljava/lang/Integer;->intValue()I
-	move-result v3
-	if-nez v3 :write
-	if-nez v2 :write
-	new-instance v0 Ljava/io/IOException;
-	const-string v1 the page has nothing at this address any more
-	invoke-direct v0 v1 Ljava/io/IOException;-><init>(Ljava/lang/String;)V
-	throw v0
-	:write
-	iget-object v4 p0 Llychee/app/Save;->out:Ljava/io/OutputStream;
-	if-nez v4 :open
-	invoke-virtual p0 Llychee/app/Save;->file()Ljava/io/OutputStream;
-	move-result-object v4
-	:open
-	invoke-virtual v4 v1 Ljava/io/OutputStream;->write([B)V
-	add-int v3 v3 v2
-	invoke-static v3 Ljava/lang/Integer;->valueOf(I)Ljava/lang/Integer;
-	move-result-object v3
-	iput-object v3 p0 Llychee/app/Save;->at:Ljava/lang/Integer;
-	const v3 ${PIECE}
-	if-lt v2 v3 :last
-	invoke-virtual p0 Llychee/app/Save;->next()V
-	return-void
-	:last
-	invoke-virtual v4 Ljava/io/OutputStream;->close()V
-	const-string v0
-	invoke-virtual p0 v0 Llychee/app/Save;->ended(Ljava/lang/String;)V
-	:tried
-	return-void
-	:failed
-	move-exception v0
-	invoke-virtual p0 v0 Llychee/app/Save;->failed(Ljava/lang/Exception;)V
-	return-void
-	.catch Ljava/lang/Exception; :try :tried :failed
-
-.method virtual failed(Ljava/lang/Exception;)V 4
+${pieces()}.method virtual failed(Ljava/lang/Exception;)V 4
 	invoke-virtual p1 Ljava/lang/Object;->toString()Ljava/lang/String;
 	move-result-object v0
 	invoke-virtual p0 v0 Llychee/app/Save;->ended(Ljava/lang/String;)V
@@ -450,12 +364,27 @@ fn saving_class(home str, peers bool) str {
 	return-void
 	.catch Ljava/lang/Exception; :away :gone :gone
 
+# First in its own thread. In that of the screen it says how it went, or begins to ask the page for a blob.
 .method virtual run()V 4
 	iget-object v0 p0 Llychee/app/Save;->said:Ljava/lang/String;
-	if-eqz v0 :work
+	if-eqz v0 :unsaid
 	invoke-virtual p0 v0 Llychee/app/Save;->ended(Ljava/lang/String;)V
 	return-void
+	:unsaid
+	iget-object v0 p0 Llychee/app/Save;->at:Ljava/lang/Integer;
+	if-eqz v0 :work
+	invoke-virtual p0 Llychee/app/Save;->next()V
+	return-void
 	:work
+	invoke-virtual p0 Llychee/app/Save;->look()V
+	invoke-virtual p0 Llychee/app/Save;->made()Z
+	move-result v0
+	if-eqz v0 :try
+	const/4 v0 0
+	invoke-static v0 Ljava/lang/Integer;->valueOf(I)Ljava/lang/Integer;
+	move-result-object v0
+	iput-object v0 p0 Llychee/app/Save;->at:Ljava/lang/Integer;
+	goto :screen
 	:try
 	invoke-virtual p0 Llychee/app/Save;->work()V
 	const-string v0
@@ -465,8 +394,15 @@ fn saving_class(home str, peers bool) str {
 	move-exception v0
 	invoke-virtual v0 Ljava/lang/Object;->toString()Ljava/lang/String;
 	move-result-object v0
+	invoke-virtual p0 Llychee/app/Save;->left()Z
+	move-result v1
+	if-eqz v1 :say
+	const-string v0 its page is closed
 	:say
+	const/4 v1 0
+	iput-object v1 p0 Llychee/app/Save;->link:Ljava/net/HttpURLConnection;
 	iput-object v0 p0 Llychee/app/Save;->said:Ljava/lang/String;
+	:screen
 	iget-object v1 p0 Llychee/app/Save;->main:Llychee/app/Main;
 	invoke-virtual v1 p0 Landroid/app/Activity;->runOnUiThread(Ljava/lang/Runnable;)V
 	return-void
@@ -511,6 +447,10 @@ fn saving_class(home str, peers bool) str {
 	const-string v2 Cookie
 	invoke-virtual v0 v2 v1 Ljava/net/URLConnection;->setRequestProperty(Ljava/lang/String;Ljava/lang/String;)V
 	:cookies
+	iput-object v0 p0 Llychee/app/Save;->link:Ljava/net/HttpURLConnection;
+	new-instance v1 Llychee/app/Cut;
+	invoke-direct v1 p0 Llychee/app/Cut;-><init>(Llychee/app/Save;)V
+	invoke-virtual v1 Ljava/lang/Thread;->start()V
 	${secure}invoke-virtual v0 Ljava/net/HttpURLConnection;->getResponseCode()I
 	move-result v1
 	const v2 200
@@ -532,8 +472,7 @@ fn saving_class(home str, peers bool) str {
 	if-eqz v7 :more
 	invoke-virtual v0 Ljava/net/HttpURLConnection;->disconnect()V
 	new-instance v0 Ljava/io/IOException;
-	const-string v1 its page is closed
-	invoke-direct v0 v1 Ljava/io/IOException;-><init>(Ljava/lang/String;)V
+	invoke-direct v0 Ljava/io/IOException;-><init>()V
 	throw v0
 	:end
 	invoke-virtual v2 Ljava/io/OutputStream;->close()V
@@ -573,5 +512,34 @@ fn saving_class(home str, peers bool) str {
 	invoke-virtual v2 v0 Ljava/lang/String;->getBytes(Ljava/lang/String;)[B
 	move-result-object v0
 	return-object v0
+
+# Ends the connection within a second when the page is left: the thread that reads would wait for a silent server.
+.class Llychee/app/Cut; Ljava/lang/Thread;
+.field save Llychee/app/Save;
+
+.method direct <init>(Llychee/app/Save;)V 2
+	invoke-direct p0 Ljava/lang/Thread;-><init>()V
+	iput-object p1 p0 Llychee/app/Cut;->save:Llychee/app/Save;
+	return-void
+
+.method virtual run()V 6
+	const-string v0 1000
+	invoke-static v0 Ljava/lang/Long;->parseLong(Ljava/lang/String;)J
+	move-result-wide v2
+	iget-object v0 p0 Llychee/app/Cut;->save:Llychee/app/Save;
+	:try
+	invoke-static v2 v3 Ljava/lang/Thread;->sleep(J)V
+	iget-object v1 v0 Llychee/app/Save;->link:Ljava/net/HttpURLConnection;
+	if-eqz v1 :tried
+	invoke-virtual v0 Llychee/app/Save;->left()Z
+	move-result v4
+	if-eqz v4 :try
+	invoke-virtual v1 Ljava/net/HttpURLConnection;->disconnect()V
+	:tried
+	return-void
+	:failed
+	move-exception v1
+	return-void
+	.catch Ljava/lang/Exception; :try :tried :failed
 "
 }

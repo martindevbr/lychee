@@ -3,7 +3,7 @@
 //
 // The page of the app asks through prompt("lychee:peer", ORDER), which the class Chrome answers for that page alone. An
 // order is one text, `kind;number;milliseconds;address;print;...` with every part written as in an address: `look`; `ask` with method,
-// headers and body; `open` with the place, https://NAME:PORT/; `find` with the port. `close`, `back` and `key` are done at once. The answer comes later as lychee.peerNUMBER("status;print;text").
+// headers and body; `open` with the place, https://NAME:PORT/; `find` and `hear` with the port. `close`, `back` and `key` are done at once. The answer comes later as lychee.peerNUMBER("status;print;text").
 //
 // Who may be spoken to is decided in two places, both by the SHA-256 of the certificate and by nothing else: the class
 // Guard inside the handshake of our own connections, and Guest.onReceivedSslError for the browser view. The view asks that only
@@ -112,7 +112,7 @@ ${guest_owner()}
 	invoke-virtual v1 v3 Landroid/webkit/WebSettings;->setAllowFileAccess(Z)V
 	invoke-virtual v1 v3 Landroid/webkit/WebSettings;->setAllowContentAccess(Z)V
 	invoke-virtual v1 v2 Landroid/webkit/WebSettings;->setMixedContentMode(I)V
-	# The server can tell the app from a browser.
+	${text_size(a, "v1", "v3")}	# The server can tell the app from a browser.
 	invoke-virtual v1 Landroid/webkit/WebSettings;->getUserAgentString()Ljava/lang/String;
 	move-result-object v2
 	const-string v3 \x20${a.id}/${a.version}
@@ -347,6 +347,14 @@ fn peers_classes(away str) str {
 	move-result-object v0
 	return-object v0
 	:one
+	const-string v1 hear
+	invoke-virtual p0 v1 Llychee/app/Peer;->is(Ljava/lang/String;)Z
+	move-result v1
+	if-eqz v1 :alone
+	invoke-virtual p0 Llychee/app/Peer;->hear()Ljava/lang/String;
+	move-result-object v0
+	return-object v0
+	:alone
 	const-string v1 ask
 	invoke-virtual p0 v1 Llychee/app/Peer;->is(Ljava/lang/String;)Z
 	move-result v1
@@ -575,7 +583,7 @@ fn peers_classes(away str) str {
 	invoke-virtual v2 v1 Ljava/lang/String;->concat(Ljava/lang/String;)Ljava/lang/String;
 	move-result-object v2
 	return-object v2
-${find_class()}${guard_class()}${guest_class(away)}"
+${hearing()}${find_class()}${guard_class()}${guest_class(away)}"
 }
 
 // The most that an answer may have, in bytes.

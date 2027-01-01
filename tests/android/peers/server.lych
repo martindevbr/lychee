@@ -9,7 +9,8 @@ const PAGE = "<!DOCTYPE html><meta name=viewport content='width=device-width'><t
 <h1>The page of the server</h1><p><button onclick='location = \"/second\"'>Second page</button> <button onclick='location.reload()'>Reload</button></p>
 <p><button onclick='alert(prompt(\"lychee:peer\", \"look;9;5000;https%3A%2F%2F10.0.2.2%3A8443;\"))'>Try the app</button></p>
 <p><a href=/big>Large file</a> <a id=made download=made.bin>Made file</a></p>
-<p><a href=/refused>Refused file</a> <a href=/endless>Endless file</a></p>
+<p><a href=/refused>Refused file</a> <a href=/endless>Endless file</a> <a href=/silent>Silent file</a></p>
+<p><input placeholder=Words> <span id=m style='font: 20px sans-serif'>Letters of the page</span></p>
 <link rel=preconnect href=https://10.0.2.2:8446>
 <img src=/near.svg onload='say(\"near good\")' onerror='say(\"near bad\")'>
 <img src=/away><img src=https://www.google.com/favicon.ico onload='say(\"outside good\")' onerror='say(\"outside refused\")'>
@@ -18,6 +19,11 @@ function say(x) { console.log('TRIAL guest ' + x) }
 say('kept ' + localStorage.kept + ' ' + /kept=yes/.test(document.cookie))
 localStorage.kept = 'yes'
 onkeydown = e => say('key ' + e.key)
+onresize = () => say('size ' + innerWidth + ' ' + innerHeight + ' of ' + screen.width + ' ' + screen.height)
+onpageshow = e => say('shown ' + e.persisted)
+const pen = document.createElement('canvas').getContext('2d')
+pen.font = '20px sans-serif'
+say('letters ' + (m.offsetWidth / pen.measureText(m.textContent).width).toFixed(1))
 made.href = URL.createObjectURL(new Blob([new Uint8Array(1300000).map((_, i) => i % 251)]))
 say('agent ' + /Lychee/.test(navigator.userAgent) + ' ' + navigator.userAgent.endsWith(' org.lychee.peers/1.0.0'))
 fetch('https://app.lychee.invalid/index.html', {mode: 'no-cors'}).then(r => r.blob()).then(b => say('app ' + b.size), e => say('app 0'))
@@ -87,11 +93,11 @@ fn handle(req Request) !Response {
 		if !contains(req.headers["user-agent"] or "", "Mozilla") { return Response{status: 500, type: "text/plain", body: "not now"} }
 		return Response{status: 200, type: "application/octet-stream", headers: {"Content-Disposition": "attachment; filename=\"refused.bin\""}, body: "x"}
 	}
-	if req.path == "/endless" {
+	if req.path == "/endless" || req.path == "/silent" {
 		c := make(chan str, 1)
-		spawn(endless, c)
+		if req.path == "/endless" { spawn(endless, c) } else { send(c, "x") }
 		r := http_pieces("application/octet-stream", c)
-		r.headers = {"Content-Disposition": "attachment; filename=\"endless.bin\""}
+		r.headers = {"Content-Disposition": "attachment; filename=\"${req.path[1..]}.bin\""}
 		return r
 	}
 	if req.path == "/cached" { return Response{status: 200, type: "text/plain", headers: {"Cache-Control": "max-age=86400"}, body: args()[2]} }

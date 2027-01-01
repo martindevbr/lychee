@@ -19,6 +19,8 @@ struct App {
 	peers bool
 	// its page may give files to the user
 	saves bool
+	// the letters keep the size that the page gives them, whatever the phone is set to
+	fixed bool
 	// links that begin with this word and :// open the app; "" for none
 	link str
 	// where its own server is, as https://name or https://name:port; "" for a page that is all there is
@@ -66,6 +68,8 @@ fn settings(program, version str, lines_ []str) !App {
 			a.internet = true
 		} else if w[0] == "allow" && value == "notifications" {
 			a.notes = true
+		} else if w[0] == "text" && value == "fixed" {
+			a.fixed = true
 		} else if w[0] == "link" {
 			if !good_scheme(value) { fail "`app link ${value}`: write one word of small letters, digits, - and ., beginning with a letter, that no other program uses, as in shopping-example; links to shopping-example:// open the app then" }
 			a.link = value
@@ -73,7 +77,7 @@ fn settings(program, version str, lines_ []str) !App {
 			a.server = origin(value)?
 			a.internet = true
 		} else {
-			fail "`app ${line}` is not known; there are `app id`, `app name`, `app icon`, `app files`, `app color`, `app server`, `app link`, `app allow internet`, `app allow notifications`, `app allow downloads` and `app allow peers`"
+			fail "`app ${line}` is not known; there are `app id`, `app name`, `app icon`, `app files`, `app color`, `app server`, `app link`, `app text fixed`, `app allow internet`, `app allow notifications`, `app allow downloads` and `app allow peers`"
 		}
 	}
 	if a.peers && anywhere { fail "`app allow peers` and `app allow internet` do not go together: such an app speaks to servers whose certificate a person has accepted, and trusts nobody else" }
@@ -168,6 +172,8 @@ fn manifest(a App) !Tag {
 	if a.peers { append(app.attrs, attr("networkSecurityConfig", REFERENCE, resource(KIND_XML, 1))) }
 	inside := [Tag{name: "uses-sdk", attrs: [attr("minSdkVersion", NUMBER, 24), attr("targetSdkVersion", NUMBER, 36)]}]
 	if a.internet { append(inside, Tag{name: "uses-permission", attrs: [text_attr("name", "android.permission.INTERNET")]}) }
+	// To hear what is sent to everybody in a wireless network (hear.lych).
+	if a.peers { append(inside, Tag{name: "uses-permission", attrs: [text_attr("name", "android.permission.CHANGE_WIFI_MULTICAST_STATE")]}) }
 	if a.notes {
 		for name in ["POST_NOTIFICATIONS", "RECEIVE_BOOT_COMPLETED"] { append(inside, Tag{name: "uses-permission", attrs: [text_attr("name", "android.permission.${name}")]}) }
 		started := Tag{name: "intent-filter", inside: [Tag{name: "action", attrs: [text_attr("name", "android.intent.action.BOOT_COMPLETED")]}]}

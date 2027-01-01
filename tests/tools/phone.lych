@@ -44,6 +44,8 @@ fn build(lychee, key, source, out str) ! {
 
 // What is on the screen, as the services for blind people read it: XML with a <node> for each thing.
 fn screen() str {
+	// Without a new one the last one would be read again.
+	adb(["shell", "rm", "-f", "/data/local/tmp/ui.xml"])
 	adb(["shell", "uiautomator", "dump", "/data/local/tmp/ui.xml"])
 	return adb(["shell", "cat", "/data/local/tmp/ui.xml"])
 }

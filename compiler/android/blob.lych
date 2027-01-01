@@ -1,0 +1,84 @@
+// A file that a page made, at a blob: address, on its way to the user (save.lych): only the page has it, so the app reads it from
+// there in pieces, by questions that the page cannot begin.
+
+// A piece, in bytes.
+const PIECE = 524288
+
+// Methods of lychee.app.Save.
+fn pieces() str {
+	return "# Asks the page for the next piece of a blob, in base64; \"\" behind the end, and when the page has thrown it away.
+.method virtual next()V 6
+	invoke-virtual p0 Llychee/app/Save;->left()Z
+	move-result v0
+	if-eqz v0 :there
+	const-string v0 its page is closed
+	invoke-virtual p0 v0 Llychee/app/Save;->ended(Ljava/lang/String;)V
+	return-void
+	:there
+	const-string v0 (function(a){try{var x=new XMLHttpRequest();x.open('GET','
+	iget-object v1 p0 Llychee/app/Save;->url:Ljava/lang/String;
+	const-string v2 [^A-Za-z0-9:/._-]
+	const-string v3
+	invoke-virtual v1 v2 v3 Ljava/lang/String;->replaceAll(Ljava/lang/String;Ljava/lang/String;)Ljava/lang/String;
+	move-result-object v1
+	invoke-virtual v0 v1 Ljava/lang/String;->concat(Ljava/lang/String;)Ljava/lang/String;
+	move-result-object v0
+	const-string v1 ',false);x.overrideMimeType('text/plain; charset=x-user-defined');x.setRequestHeader('Range','bytes='+a+'-'+(a+${PIECE - 1}));x.send();var t=x.responseText,s=[],i=0;for(;i<t.length;i++)s.push(String.fromCharCode(t.charCodeAt(i)&255));return btoa(s.join(''))}catch(e){return ''}})(
+	invoke-virtual v0 v1 Ljava/lang/String;->concat(Ljava/lang/String;)Ljava/lang/String;
+	move-result-object v0
+	iget-object v1 p0 Llychee/app/Save;->at:Ljava/lang/Integer;
+	invoke-virtual v1 Ljava/lang/Object;->toString()Ljava/lang/String;
+	move-result-object v1
+	invoke-virtual v0 v1 Ljava/lang/String;->concat(Ljava/lang/String;)Ljava/lang/String;
+	move-result-object v0
+	const-string v1 )
+	invoke-virtual v0 v1 Ljava/lang/String;->concat(Ljava/lang/String;)Ljava/lang/String;
+	move-result-object v0
+	iget-object v1 p0 Llychee/app/Save;->view:Landroid/webkit/WebView;
+	invoke-virtual v1 v0 p0 Landroid/webkit/WebView;->evaluateJavascript(Ljava/lang/String;Landroid/webkit/ValueCallback;)V
+	return-void
+
+.method virtual piece(Ljava/lang/String;)V 8
+	:try
+	const/4 v0 0
+	invoke-static p1 v0 Landroid/util/Base64;->decode(Ljava/lang/String;I)[B
+	move-result-object v1
+	array-length v2 v1
+	iget-object v3 p0 Llychee/app/Save;->at:Ljava/lang/Integer;
+	invoke-virtual v3 Ljava/lang/Integer;->intValue()I
+	move-result v3
+	if-nez v3 :write
+	if-nez v2 :write
+	new-instance v0 Ljava/io/IOException;
+	const-string v1 the page has nothing at this address any more
+	invoke-direct v0 v1 Ljava/io/IOException;-><init>(Ljava/lang/String;)V
+	throw v0
+	:write
+	iget-object v4 p0 Llychee/app/Save;->out:Ljava/io/OutputStream;
+	if-nez v4 :open
+	invoke-virtual p0 Llychee/app/Save;->file()Ljava/io/OutputStream;
+	move-result-object v4
+	:open
+	invoke-virtual v4 v1 Ljava/io/OutputStream;->write([B)V
+	add-int v3 v3 v2
+	invoke-static v3 Ljava/lang/Integer;->valueOf(I)Ljava/lang/Integer;
+	move-result-object v3
+	iput-object v3 p0 Llychee/app/Save;->at:Ljava/lang/Integer;
+	const v3 ${PIECE}
+	if-lt v2 v3 :last
+	invoke-virtual p0 Llychee/app/Save;->next()V
+	return-void
+	:last
+	invoke-virtual v4 Ljava/io/OutputStream;->close()V
+	const-string v0
+	invoke-virtual p0 v0 Llychee/app/Save;->ended(Ljava/lang/String;)V
+	:tried
+	return-void
+	:failed
+	move-exception v0
+	invoke-virtual p0 v0 Llychee/app/Save;->failed(Ljava/lang/Exception;)V
+	return-void
+	.catch Ljava/lang/Exception; :try :tried :failed
+
+"
+}
