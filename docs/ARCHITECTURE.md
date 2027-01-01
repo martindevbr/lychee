@@ -59,6 +59,7 @@ The directories of `compiler/` are packages ([REFERENCE.md](REFERENCE.md#directo
 | `server` | what answers questions about a program: the language server, `mcp`, `doc`, `summary` |
 | `ask` | `context` and `edit`: definitions found, changed and renamed by name, over all files of a directory |
 | `android` | an app around a page: its bytecode, manifest, table of resources, archive and signature. It knows nothing of the compiler |
+| `ios` | the same for iOS: the shell around the page, a program in Lychee, its Info.plist, its picture and its signature. What both systems share is in `android` |
 | `flash` | the boot code of the ESP32 chips over a serial port: `wire` its frames, `rom` who the chip is and its registers, `write` the flash memory, `ports` where the board is, `false_chip` for tests |
 | `commands` | the words after `lychee`, and the way of a program through all this |
 

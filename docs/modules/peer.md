@@ -1,6 +1,6 @@
 # std/peer
 
-Servers with a certificate that no authority has signed, for an app for Android ([ANDROID.md](../ANDROID.md)): a program on the computer at home, a device in the same network. A person accepts the certificate once, and from then on the app speaks to a server that shows this certificate and to no other. `lychee.mod` needs the line `app allow peers`.
+Servers with a certificate that no authority has signed, for an app for Android ([ANDROID.md](../ANDROID.md)): a program on the computer at home, a device in the same network. A person accepts the certificate once, and from then on the app speaks to a server that shows this certificate and to no other. `lychee.mod` needs the line `app allow peers`. An app for iOS cannot do it yet, and its build says so.
 
 ```
 import "std/peer"

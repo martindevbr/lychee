@@ -122,7 +122,7 @@ app id br.com.example.shopping
 app server https://shopping.example.com
 ```
 
-The app has the files of the page in it and asks this server for everything else. Its page counts as one of that place, `https://name` or `https://name:port` exactly; other places get nothing of it. Only https is taken. `lychee dev` writes `dev.apk` beside it, which has another name on the phone, takes its page from `http://localhost:8080` as it is at the moment, and needs `adb reverse tcp:8080 tcp:8080`. More in [ANDROID.md](../ANDROID.md).
+The app has the files of the page in it and asks this server for everything else. Its page counts as one of that place, `https://name` or `https://name:port` exactly; other places get nothing of it. Only https is taken. `lychee dev` writes `dev.apk` beside it, which has another name on the phone, takes its page from `http://localhost:8080` as it is at the moment, and needs `adb reverse tcp:8080 tcp:8080`. More in [ANDROID.md](../ANDROID.md). With `--target ios` the page comes from the server whole: [IOS.md](../IOS.md).
 
 ## The look
 
