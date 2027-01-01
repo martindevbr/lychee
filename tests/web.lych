@@ -328,7 +328,10 @@ test "path checks for static files" {
 	assert (web_safe_path("pub", "/app.css") or "") == "pub/app.css"
 	assert (web_safe_path("pub", "/sub/data.json") or "") == "pub/sub/data.json"
 	assert (web_safe_path("pub", "/a%20b.txt") or "") == "pub/a b.txt"
-	bad := ["/", "", "app.css", "/../secret", "/sub/../../secret", "/..", "/.", "/sub/./x", "/%2e%2e/secret", "/%2E%2E%2Fsecret", "/..%2fsecret", "/sub%2f..%2f..%2fsecret", "/%252e%252e/secret", "/..\\secret", "/sub%5c..%5c..%5csecret", "/C:/Windows/win.ini", "/c%3a%5cwindows", "//etc/passwd", "/sub//x", "/.env", "/.git/config", "/sub/.htaccess", "/x%00.css", "/x\x01", "/file.txt.", "/file.txt ", "/CON", "/nul.txt", "/com1", "/LPT9.log", "/a::\$DATA", "/a*b", "/a?b"]
+	bad := ["/", "", "app.css", "/../secret", "/sub/../../secret", "/..", "/.", "/sub/./x", "/%2e%2e/secret", "/%2E%2E%2Fsecret", "/..%2fsecret", "/sub%2f..%2f..%2fsecret", "/%252e%252e/secret", "/..\\secret", "/sub%5c..%5c..%5csecret", "/C:/Windows/win.ini", "/c%3a%5cwindows", "//etc/passwd", "/sub//x", "/.env", "/.git/config", "/sub/.htaccess", "/x%00.css", "/x\x01", "/file.txt.", "/file.txt ", "/CON", "/nul.txt", "/com1", "/LPT9.log", "/a::\$DATA", "/a*b", "/a?b", "/COM\xC2\xB9", "/lpt%C2%B3.txt"]
+	if os_name() == "windows" {
+		for p in ["/GIT~1/config", "/sub/ENV~1", "/A%7E2.TXT"] { append(bad, p) }
+	}
 	for p in bad {
 		if web_safe_path("pub", p) != none {
 			println("accepted: ${p}")
@@ -336,6 +339,7 @@ test "path checks for static files" {
 		}
 	}
 	assert (web_safe_path("pub", "/console.txt") or "") == "pub/console.txt"
+	assert (web_safe_path("pub", "/~anna/a~.txt") or "") == "pub/~anna/a~.txt"
 	assert (web_safe_path("pub", "/com10.txt") or "") == "pub/com10.txt"
 }
 
@@ -398,6 +402,11 @@ test "forms get the csrf field" {
 	assert web_html(c, "<form method=\"get\"></form>").body == "<form method=\"get\"></form>"
 	assert web_html(c, "<form method=\"post\" action=\"https://other.example/x\"></form>").body == "<form method=\"post\" action=\"https://other.example/x\"></form>"
 	assert web_html(c, "<form method=\"post\" action=\"//other.example/x\"></form>").body == "<form method=\"post\" action=\"//other.example/x\"></form>"
+	for away in ["\\\\other.example", "\\/other.example", " //other.example", "/\n/other.example", "&#47;&#47;other.example"] {
+		page := "<form method=\"post\" action=\"${away}\"></form>"
+		assert web_html(c, page).body == page
+	}
+	assert web_html(c, "<form method=post action=&#47;a></form>").body == "<form method=post action=&#47;a>${f}</form>"
 	assert web_html(c, "<formation>").body == "<formation>"
 	assert web_html(c, "<form method=post>${csrf_field(c)}</form>").body == "<form method=post>${f}</form>"
 	assert len(c.csrf) == 43
@@ -625,7 +634,7 @@ test "pages: escaping, headers and the csrf field" {
 	assert r.type == "text/html; charset=utf-8"
 	assert contains(r.body, "<p>Hi &lt;script&gt;alert(1)&lt;/script&gt;</p>")
 	assert contains(r.body, "<a href=\"#blocked\">")
-	assert contains(r.body, "var n = \"\\x3Cscript\\x3Ealert(1)\\x3C\\x2Fscript\\x3E\";")
+	assert contains(r.body, "var n = \"\\x3Cscript\\x3Ealert\\x281\\x29\\x3C\\x2Fscript\\x3E\";")
 	assert contains(r.body, "name=\"csrf\" value=\"")
 	assert r.headers["content-security-policy"] == web_csp()
 	assert r.headers["x-frame-options"] == "DENY"

@@ -202,7 +202,7 @@ With `w.files` set, a GET or HEAD whose path names a file below that directory i
 web_safe_path(dir str, url_path str) ?str      the file a path names, or none
 ```
 
-The path is percent-decoded once and then refused when any part is empty, `.` or `..` or starts with a dot (`.env`, `.git`), ends with a dot or a space, or holds a backslash, a colon (drive letters and alternate streams), a control byte, `* ? " < > |`, or a `%` (double encoding such as `%252e`); and when a part is a Windows device name (CON, PRN, AUX, NUL, COM1 to COM9, LPT1 to LPT9, with any extension). Directories are never listed: a path to one opens nothing and goes to the handler. Symbolic links inside the directory are followed, so do not put links to other places there.
+The path is percent-decoded once and then refused when any part is empty, `.` or `..` or starts with a dot (`.env`, `.git`), ends with a dot or a space, or holds a backslash, a colon (drive letters and alternate streams), a control byte, `* ? " < > |`, or a `%` (double encoding such as `%252e`); and when a part is a Windows device name (CON, PRN, AUX, NUL, COM1 to COM9, LPT1 to LPT9, with any extension). On Windows a part with `~` before a digit is refused too: the system gives many files a second name of that form. Directories are never listed: a path to one opens nothing and goes to the handler. Symbolic links inside the directory are followed, so do not put links to other places there.
 
 ## Files in answers
 
