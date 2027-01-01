@@ -33,6 +33,8 @@ struct Pdf {
 	// For texts that say nothing else: "helvetica" and 10.
 	font str
 	size float
+	// How many bytes a PNG image may take when it is unpacked: 100 MB when it is 0. A larger one is a mistake.
+	image_max int
 	// Where the next text, table or image comes, from the top of the page; it may be set.
 	y float
 	// The number of the page that is being written.
@@ -387,7 +389,7 @@ fn __pdf_box(d Pdf, x, y, w, h float, pen PdfPen) {
 fn __pdf_picture(d Pdf, data str) int {
 	key := sha256_hex(data)
 	if i := d.state.seen[key] { return i }
-	p := __pdf_read_image(data) catch e {
+	p := __pdf_read_image(data, d.image_max) catch e {
 		__pdf_bad(d, e)
 		d.state.seen[key] = -1
 		return -1
