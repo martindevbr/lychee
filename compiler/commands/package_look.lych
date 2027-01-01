@@ -48,9 +48,19 @@ fn _generic(prog check.Program, typed tree.TProg, every bool) map[int]bool {
 	return out
 }
 
+// The path of a file of the package as `package_can` has it, whatever way the import took (`k/../lib.lych`). Of any
+// other file "".
+fn _file(s _Found, path str) str {
+	path = replace(path, "\\", "/")
+	if !starts_with(path, s.home) { return "" }
+	inside := load.ld_clean(path[len(s.home)..])
+	if starts_with(inside, "..") { return "" }
+	return s.home + inside
+}
+
 // The files of the package in a program, and its directories.
 fn _company(s _Found, prog check.Program) str {
-	files := filter(map(prog.files, f => replace(f, "\\", "/")), f => starts_with(f, s.home))
+	files := filter(map(prog.files, f => _file(s, f)), f => f != "")
 	sort_strs(files)
 	dirs := map(prog.packages, x => x.key)
 	sort_strs(dirs)
@@ -88,8 +98,8 @@ fn _look(s _Found, v _View, open fn(int) load.Loaded) bool {
 	// The same function in other company can do something else.
 	with := "\n${_company(s, r.prog)}"
 	for i, f in r.prog.files {
-		name := replace(f, "\\", "/")
-		if r.prog.trusted[i] || !starts_with(name, s.home) { continue }
+		name := _file(s, f)
+		if r.prog.trusted[i] || name == "" { continue }
 		if load.fits(name, v.mode) { s.seen[name] = true }
 		if full { s.generic[name + with] = true } else if has(uncalled, i) { s.open[name + with] = true }
 	}
@@ -98,7 +108,7 @@ fn _look(s _Found, v _View, open fn(int) load.Loaded) bool {
 	if len(r.prog.packages) == 0 {
 		some := _generic(r.prog, out.prog, true)
 		for i, f in r.prog.files {
-			if !r.prog.trusted[i] && !has(some, i) { v.done[replace(f, "\\", "/")] = true }
+			if !r.prog.trusted[i] && !has(some, i) { v.done[_file(s, f)] = true }
 		}
 	}
 	return true
@@ -143,7 +153,7 @@ fn package_can(p load.Project, l load.Locked, cache str, remember bool) ![]str {
 		v := _View{mode: mode, kept: {}, done: {}}
 		good := []
 		for f in files {
-			got := replace(load.file_for(s.home + f, "", mode), "\\", "/")
+			got := _file(s, load.file_for(s.home + f, "", mode))
 			if remember && !mixed && has(v.done, got) || _look_import(s, v, [f]) { append(good, f) }
 			if !remember { v.done = {} }
 		}
