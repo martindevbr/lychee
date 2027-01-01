@@ -136,13 +136,15 @@ fn package_can(p load.Project, l load.Locked, cache str, remember bool) ![]str {
 	for f in files {
 		if !contains(dirs, _dir_of(f)) { append(dirs, _dir_of(f)) }
 	}
+	// Then the order of the imports counts, and no program says what another one gets.
+	mixed := load.mixed_case(files)
 	s := _Found{p: p, cache: cache, home: "${dir}/", reaches: [], seen: {}, generic: {}, open: {}}
 	for mode in load.every_system() {
 		v := _View{mode: mode, kept: {}, done: {}}
 		good := []
 		for f in files {
 			got := replace(load.file_for(s.home + f, "", mode), "\\", "/")
-			if remember && has(v.done, got) || _look_import(s, v, [f]) { append(good, f) }
+			if remember && !mixed && has(v.done, got) || _look_import(s, v, [f]) { append(good, f) }
 			if !remember { v.done = {} }
 		}
 		for d in dirs {
@@ -161,7 +163,6 @@ fn package_can(p load.Project, l load.Locked, cache str, remember bool) ![]str {
 		}
 	}
 	unknown := make([]str, 0)
-	mixed := load.mixed_case(files)
 	for f in files {
 		name := s.home + f
 		shown := "unknown ${replace(f, " ", "_")}"
