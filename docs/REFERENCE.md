@@ -958,7 +958,8 @@ fn total(prices []Cents) Cents { return sum(prices) + FEE }
 - **`*`, `/` and `%`** work with a plain number of the base: `price * 3`, `3 * price`, `price / 2`. Two Cents multiplied are no Cents, so that is an error; for how often one goes into the other write `int(a) / int(b)`. There is no `%` over float.
 - **Over byte and str** there is no arithmetic. `"to " + email` is a str, as with every other value. `len`, `[i]`, slices and the functions for text take `str(email)`.
 - **Generics, lists and maps** keep the type: `max(a, b)`, `sum(prices)`, `sort_by(prices, c => c)`, `map[Email]Cents`. `fold` starts from `Cents(0)`. `sort_ints` and `sort_strs` want ints and strs: write `sort_by`.
-- **Everything that prints or stores a value** sees the base: `"${c}"`, JSON, forms, rows of a database, templates, options of a program, messages to other threads.
+- **Everything that prints or stores a value** sees the base: `"${c}"`, JSON, forms, rows of a database, templates, options of a program, messages to other threads, a library made with `build --lib`.
+- **A JSON value** (`Dyn`) becomes one by its name only: `Cents(d.price)`. A map literal with values of two such types is a `Dyn`, as with other types: `{"id": o.id, "total": o.total}`.
 - The base is one of those four and no other type: for a list or several values make a struct. There are no second names for a type.
 
 ## Enums and match

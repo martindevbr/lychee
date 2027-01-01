@@ -47,17 +47,17 @@ fn own_types_first(second Ck, prog Program) ?CheckOut {
 // in the one that is read again. The trees of the bodies are the same, and nothing changes them.
 fn _twin(p Program) Program {
 	return Program{
-		...p
-		funcs: map(p.funcs, f => PFunc{...f, ptys: f.ptys[..]})
-		structs: map(p.structs, s => PStruct{...s, ftys: s.ftys[..]})
-		enums: map(p.enums, e => PEnum{...e, vtys: map(e.vtys, tys => tys[..])})
-		files: p.files[..]
-		trusted: p.trusted[..]
-		parses: p.parses[..]
-		errors_only: true
-		check_all: false
+		...p,
+		funcs: map(p.funcs, f => PFunc{...f, ptys: f.ptys[..]}),
+		structs: map(p.structs, s => PStruct{...s, ftys: s.ftys[..]}),
+		enums: map(p.enums, e => PEnum{...e, vtys: map(e.vtys, tys => tys[..])}),
+		files: p.files[..],
+		trusted: p.trusted[..],
+		parses: p.parses[..],
+		errors_only: true,
+		check_all: false,
 		// They keep the numbers of types, which are those of one reading.
-		ready: none
+		ready: none,
 	}
 }
 

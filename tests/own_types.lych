@@ -64,7 +64,9 @@ test "text and bytes" {
 	assert e == "ann@example.com" && e < Email("bob") && len(str(e)) == 15
 	var f Flag = 'a'
 	assert f == 'a' && f < 'b' && byte(f) == 97 && int(f) == 97 && "${f}" == "97"
-	assert "${Cents(5)}" == "5" && "${[Cents(5)]}" == "[5]" && "${Pair{a: e, b: FEE}}" == "Pair[Email, Cents]{a: \"ann@example.com\", b: 250}" || true
+	assert "${Cents(5)}" == "5" && "${[Cents(5)]}" == "[5]"
+	// A type with arguments shows what is in them.
+	assert "${Pair{a: e, b: FEE}}" == "Pair[str, int]{a: \"ann@example.com\", b: 250}"
 }
 
 test "lists, maps and optionals" {
@@ -193,4 +195,47 @@ test "pages" {
 	f := Form{price: 5, name: "ann"}
 	assert html_text(html("<b title='${f.price}'>${f.name} ${f.price * 2}</b>")) == "<b title=\"5\">ann 10</b>"
 	assert contains(html_text(html("<input bind=${f.price}>")), "value=\"5")
+}
+
+// A type with the name of another file in a signature, a field, a variant and a generic function.
+struct Load { sack units.Sack  all []units.Sack }
+
+enum Cargo { One(units.Sack), None }
+
+fn in_it(s units.Sack) int { return s.n }
+
+fn first_of[T](xs []T, s units.Sack) T { return xs[s.n] }
+
+test "qualified names beside such a type" {
+	l := Load{sack: units.Sack{n: 1}, all: [units.Sack{n: 2}]}
+	assert in_it(l.sack) + in_it(l.all[0]) == 3 && first_of([Cents(4), 5], l.sack) == 5
+	match One(l.sack) {
+		One(s) { assert s.n == 1 }
+		None { assert false }
+	}
+}
+
+test "methods of a type that an import names" {
+	g := units.Grams(1500)
+	assert g.shown() == "1.5 kg" && g.twice().twice().shown() == "6.0 kg" && g.twice() == 3000
+}
+
+fn paid(m map[str]Cents) Cents { return m["fee"] or 0 }
+
+test "map literals with several types are JSON" {
+	c := Cents(5)
+	m := {"fee": c, "size": Meters(2), "count": units.Grams(7)}
+	m["note"] = "paid"
+	assert json_encode(m) == "{\"fee\":5,\"size\":2,\"count\":7,\"note\":\"paid\"}" && Cents(m.fee) + 1 == 6
+	assert json_encode({"fee": c, "count": units.Grams(7)}) == "{\"fee\":5,\"count\":7}"
+	n := {"fee": c, "count": len("abc")}
+	n.by = [1, 2]
+	assert json_encode(n) == "{\"fee\":5,\"count\":3,\"by\":[1,2]}"
+	// Numbers that are written out fit the one type there is.
+	assert paid({"more": 1, "fee": c, "less": 3}) == 5
+}
+
+test "a generic struct of one" {
+	var p Pair[Cents, []Email] = Pair{a: 5, b: ["x"]}
+	assert p.a + Cents(1) == 6 && p.b[0] == "x"
 }

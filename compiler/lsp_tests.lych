@@ -43,6 +43,11 @@ test "what type parameters need" {
 	text := server.summary(s, path)
 	assert contains(text, "fn best[T](xs []T) T  // T needs <\n") && contains(text, "fn ids[K, T](xs []T, k K) map[K]int  // K needs map key; T needs .id, <\n")
 	assert contains(text, "fn plain[T](a, b T) bool\n")
+	// A function whose own types have no end says nothing, and leaves the others alone.
+	more := path_join(dir, "more.lych")
+	write_file(more, "fn conv[T](x T) float { return float(x) }\nfn kind[T](x T) int { match x { 1 { return int(x) } else { return 0 } } }\nfn by[T](xs []T) { sort_by(xs, x => x) }\nfn endless[T](x T, n int) { if n > 0 { endless([x], n - 1) } }\n")?
+	text = server.summary(server.SmState{}, more)
+	assert contains(text, "float  // T needs float(x)\n") && contains(text, "int  // T needs match, int(x)\n") && contains(text, "// T needs sort key\n") && contains(text, "n int)\n")
 	assert contains(server.do_text([path, "best"])?, "// T needs <\n") && contains(server.do_text(["sort_by"])?, "// K needs <\n")
 	delete_tree(dir)?
 }
@@ -52,6 +57,8 @@ test "types over a number or a text" {
 	assert _errors(a) == ""
 	assert contains(_hover(a, 2, 7), "type Cents int") && contains(_hover(a, 2, 7), "Money.")
 	assert contains(_hover(a, 5, 2), "c Cents")
+	outline := join(server.outline(_checked("type Cents int\n\nstruct Item { price Cents }\n")), "")
+	assert len(split(outline, "\"price\"")) == 2 && find(outline, "\"Item\"") < find(outline, "\"price\"")
 	assert _errors(_checked("type Cents int\nfn main() {\n\tn := 5\n\tprintln(Cents(1) + n)\n}\n")) == "4:19 E012"
 }
 

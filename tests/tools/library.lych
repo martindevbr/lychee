@@ -114,6 +114,9 @@ fn main() ! {
 	_refused(c, lychee, dir, "generic", "fn f[T](x T) int { return 1 }", "E014 a library cannot give the generic function")?
 	_refused(c, lychee, dir, "a name of C", "fn free(x int) int { return x }", "E015 a library cannot give a function 'free'")?
 	_refused(c, lychee, dir, "nothing", "fn _f(x int) int { return x }", "E040 this file has no public function")?
+	write_file(dir + "/own.lych", "type Cents int\ntype Email str\nstruct Item { price Cents }\nfn twice(c Cents, e Email) Cents { return c * 2 }\nfn all(xs []Cents, i Item) Item { return Item{price: sum(xs) + i.price} }")?
+	own := said(dir, [lychee, "build", "--lib", "own.lych"])?
+	expect(c, "types over a number", own.code == 0 && contains(read_file(dir + "/own.h")?, "\nint64_t twice(int64_t c, const char *e);\n"), own.out)
 	write_file(dir + "/mine.h", "int x;")?
 	write_file(dir + "/mine.lych", "fn f(x int) int { return x }")?
 	mine := said(dir, [lychee, "build", "--lib", "mine.lych"])?
