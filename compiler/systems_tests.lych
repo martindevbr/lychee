@@ -2,6 +2,7 @@
 //   lychee test compiler/systems_tests.lych
 
 import "std/fs"
+import "check"
 import "load"
 
 const MAIN = "import \"page.lych\"\nimport \"kit\"\nimport \"other.lych\"\nfn main() { println(where() + kit.both() + again()) }\n"
@@ -38,4 +39,16 @@ test "linux holds for every processor, and the exact name goes before it" {
 	assert _read(arm, ["page.linux.lych", "kit/a.linux.lych"]) == ["kit/a.linux.lych", "page.linux.lych"]
 	assert _read(arm, ["page.linux.lych", "page.linux-arm64.lych", "kit/a.linux.lych", "kit/a.linux-arm64.lych"]) == ["kit/a.linux-arm64.lych", "page.linux-arm64.lych"]
 	assert _read(load.LINUX, ["page.linux-arm64.lych", "kit/a.linux-arm64.lych"]) == ["kit/a.lych", "page.lych"]
+}
+
+test "the file for one system can import the common one, and adds to it" {
+	main := "import \"page.lych\"\nimport \"other.lych\"\nfn main() { println(where() + base() + again()) }\n"
+	own := "import \"page.lych\"\nfn where() str { return base() }\n"
+	texts := [main, "fn base() str { return \"all\" }\n", own, "import \"page.lych\"\nfn again() str { return where() }\n"]
+	out := load.load_given(["main.lych", "page.lych", "page.windows.lych", "other.lych"], texts, {}, 0, "std")
+	assert len(out.diags) == 0
+	found := filter(out.prog.files, f => contains(f, "page"))
+	sort_strs(found)
+	assert found == ["page.lych", "page.windows.lych"]
+	assert len(check.check(out.prog).diags) == 0
 }

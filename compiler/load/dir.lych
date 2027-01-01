@@ -43,17 +43,22 @@ fn _systems_of(t Target) []str {
 }
 
 // The file to read for `source` in this program: the one for its system when it is there.
-fn own_file(l Loader, source, from str) str {
+fn own_file(l Loader, source str) str {
 	stem := source[..len(source) - 5]
 	for s in _systems_of(l.target) {
 		path := "${stem}.${s}.lych"
 		id := ld_key(path)
-		if id == ld_key(from) { return source }
 		there := has(l.given, id) || has(l.user_ids, id)
 		if ide := l.ide { there = there || has(ide.open, id) }
 		if there || len(l.given) == 0 && file_exists(path) { return path }
 	}
 	return source
+}
+
+// Whether `from` is the file for this system that stands in for `source`.
+fn stands_in(l Loader, from, source str) bool {
+	stem := source[..len(source) - 5]
+	return any(_systems_of(l.target), s => ld_key("${stem}.${s}.lych") == ld_key(from))
 }
 
 // Of the names in a directory those for this system, each file once.

@@ -214,13 +214,13 @@ One line per file, from the first comment of each. [ARCHITECTURE.md](ARCHITECTUR
 | ir_tests | 530 | Tests of the back end written in Lychee, from the lowering to the executable files |
 | layers_tests | 50 | Tests that the packages of the compiler are layers: each uses only those before it in the list. lychee test compiler/layers_tests.lych The language allows ... |
 | limits_tests | 170 | Tests of limits for one run (`lychee run --only`), of `allow time` and `allow memory`, and of `lychee can --since` |
-| load/dir | 210 | Directories as packages (docs/PACKAGES.md): which files belong to one, how it is loaded, and when a file given alone is read again with the files beside it |
+| load/dir | 260 | Directories as packages (docs/PACKAGES.md): which files belong to one, how it is loaded, and when a file given alone is read again with the files beside it |
 | load/entry | 60 | The function with which a program starts: it calls main or the tests, and lets go of what libraries keep |
 | load/fetch | 340 | `lychee add` and `lychee get`: packages from git repositories into the cache, lychee.mod and lychee.lock |
 | load/library | 320 | The functions that a library made by `lychee build --lib` gives to programs in other languages |
 | load/limited | 40 | The library for a program with limits: std/limits stands between it and the system |
 | load/limits | 220 | The `allow` lines of lychee.mod: what a program and its packages may reach at most |
-| load/load | 560 | The loader: it reads the main file, the prelude, the operating system layer and every import, and combines them into one program with the generated entry ... |
+| load/load | 570 | The loader: it reads the main file, the prelude, the operating system layer and every import, and combines them into one program with the generated entry ... |
 | load/names | 330 | The names each file sees: private names, clashes, `import as` |
 | load/parse | 70 | Part of load: the parse of each file, which one command or the language server keeps for the next program |
 | load/pkg | 320 | Packages: libraries kept in git repositories |
@@ -381,6 +381,7 @@ One line per file, from the first comment of each. [ARCHITECTURE.md](ARCHITECTUR
 | syntax/printer_items | 180 | Part of printer: functions, structs, enums, the other items of a file, and types |
 | syntax/slips | 560 | Slips: forms of other languages that the parser stumbles over, said with the text to write in their place |
 | syntax/words | 90 | The words and symbols of the language, for the lexer |
+| systems_tests | 50 | A file for one system: `page.windows.lych` in the place of `page.lych`, in an import and in a package. lychee test compiler/systems_tests.lych |
 | tests | 380 | Tests of the Lychee front end written in Lychee |
 | tools_tests | 130 | Tests of the commands fmt and doc and of the options of test |
 | tree/tast | 570 | The typed, lowered program that check/check.lych produces for the code generator |

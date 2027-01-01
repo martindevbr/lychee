@@ -55,6 +55,8 @@ struct Loader {
 	links [][]check.Link
 	// file index of every user file loaded, by its key
 	user_ids map[str]int
+	// of those, the common files that the one for this system stands in for and imports itself
+	commons map[str]int
 	// directories that an import named, by their key
 	dirs map[str]bool
 	// directory of the main file, where the search for lychee.mod starts
@@ -351,24 +353,33 @@ fn ld_import(l Loader, path, from str, pos int, dir str, aliased bool) int {
 		diag(l, from, pos, "E002", "\"${path}\" is this file itself, and not the directory of the same name", "rename the file or the directory: a file goes before a directory")
 		return -2
 	}
-	if has(l.user_ids, id) { return l.user_ids[id] }
+	// The file for one system that imports the common one means that, and not itself.
+	common := stands_in(l, from, source)
+	if common && has(l.commons, id) { return l.commons[id] }
+	if !common && has(l.user_ids, id) { return l.user_ids[id] }
 	open := has(l.given, id)
 	if ide := l.ide { open = has(ide.open, id) }
-	if !open && !file_exists(source) && own_file(l, source, from) == source && dir_there(l, full) {
+	own := source
+	if !common { own = own_file(l, source) }
+	if !open && !file_exists(source) && own == source && dir_there(l, full) {
 		l.dirs[key] = true
 		return import_package(l, full, path, from, pos, aliased)
 	}
-	full = own_file(l, source, from)
-	own := ld_key(full)
-	if has(l.user_ids, own) { return l.user_ids[own] }
+	full = own
+	own = ld_key(full)
+	if !common && has(l.user_ids, own) { return l.user_ids[own] }
 	append(l.seen, own)
 	src := open_text(l, own, full) catch e {
 		diag(l, from, pos, "E002", "cannot read '${full}'", "import paths are relative to the importing file")
 		return -2
 	}
 	file := len(l.prog.files)
-	l.user_ids[own] = file
-	if full == source || ld_key(from) != own { l.user_ids[id] = file }
+	if common {
+		l.commons[id] = file
+	} else {
+		l.user_ids[own] = file
+		l.user_ids[id] = file
+	}
 	if !ld_add(l, replace(full, "\\", "/"), src, false, paths.dir(full)) { return -2 }
 	l.named = ""
 	return file
@@ -404,7 +415,7 @@ fn ld_start(std_dir str, mode int) Loader {
 fn start_with(std_dir str, mode int, ide ?Ide, kept map[str]Parse) Loader {
 	prog := check.Program{funcs: [], structs: [], enums: [], const_names: [], const_vals: [], const_files: [], global_names: [], global_tys: [], files: [], trusted: [], parses: [], scopes: [], exports: [], homes: {}, packages: [], programs: [], package_of: {}, embeds: {}, library: (n, type) => module_with(std_dir, of(mode).js, n, type)}
 	prog.check_all = mode & ALL != 0 || (env("LYCHEE_CHECK") or "") == "all"
-	l := Loader{prog: prog, mode: mode, seen: [], tests: [], core: {}, std_dir: std_dir, target: of(mode), diags: [], links: [], user_ids: {}, dirs: {}, pkg: Pkg{}, ide: ide, kept: kept, given: {}, given_names: {}, short: {}}
+	l := Loader{prog: prog, mode: mode, seen: [], tests: [], core: {}, std_dir: std_dir, target: of(mode), diags: [], links: [], user_ids: {}, commons: {}, dirs: {}, pkg: Pkg{}, ide: ide, kept: kept, given: {}, given_names: {}, short: {}}
 	if std_dir == "" && !prog.check_all {
 		l.prepared = prepared(mode)
 		if p := l.prepared { prog.ready = p.r }
