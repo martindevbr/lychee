@@ -179,6 +179,10 @@ fn _definitions(a Check, seen map[str]bool, out []str) {
 	for i, e in prog.enums {
 		if !_offered(a, e.name) { continue }
 		en := check.written(e.name)
+		if e.base != "" {
+			append(out, obj(_item(en, 22, "type over ${e.base}", "1")))
+			continue
+		}
 		append(out, obj(_item(en, 13, "enum", "1")))
 		for k, v in e.variants { append(out, obj(_item(check.written(v), 20, "${variant_label(a, check.written(v), i, k)} of ${en}", "1"))) }
 	}

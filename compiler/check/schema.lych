@@ -53,7 +53,7 @@ fn schema_put(c Ck, t int, open []str, out []byte) str {
 		for k, f in c.s_fields[i] {
 			if k > 0 { push(out, ",") }
 			push(out, "\"${f}\":")
-			bad := schema_put(c, c.s_ftys[i][k], inside, out)
+			bad := schema_put(c, bare(c, c.s_ftys[i][k]), inside, out)
 			if bad != "" { return bad }
 		}
 		push(out, "},\"required\":[${join(map(c.s_fields[i], f => "\"${f}\""), ",")}],\"additionalProperties\":false}")
@@ -70,7 +70,7 @@ fn schema_put(c Ck, t int, open []str, out []byte) str {
 		}
 		if len(tys) > 1 { return "variant '${v}' of ${n} holds several values; give it one struct" }
 		part := []
-		bad := schema_put(c, tys[0], inside, part)
+		bad := schema_put(c, bare(c, tys[0]), inside, part)
 		if bad != "" { return bad }
 		append(parts, "{\"type\":\"object\",\"properties\":{\"${v}\":${str(part)}},\"required\":[\"${v}\"],\"additionalProperties\":false}")
 	}

@@ -39,7 +39,10 @@ fn _const(c Ck, cs Consts, i int) {
 		UStr(x) { v = te_str(x, u.pos) }
 		UBool(x) { v = te_at(tree.TeBool(x), tree.TY_BOOL, u.pos) }
 		UCall(n, _) {
-			if n == "embed" { v = ck_expr(c, u) } else { _no_literal(c, name, u.pos) }
+			if n == "embed" || _owned(c, u) { v = ck_expr(c, u) } else { _no_literal(c, name, u.pos) }
+		}
+		UMethod(_, _, _) {
+			if _owned(c, u) { v = ck_expr(c, u) } else { _no_literal(c, name, u.pos) }
 		}
 		else {
 			names := []
@@ -78,6 +81,33 @@ fn _bare(u U) U {
 			return u
 		}
 		else { return u }
+	}
+}
+
+// `Cents(250)`, and `money.Cents(250)`, with a literal in it.
+fn _owned(c Ck, u U) bool {
+	name := ""
+	values := []
+	match u.k {
+		UCall(n, args) {
+			name = resolve(c, n)
+			values = args
+		}
+		UMethod(o, n, args) {
+			match o.k {
+				UIdent(a) { name = member_of(c, a, n) }
+				else { }
+			}
+			values = args
+		}
+		else { }
+	}
+	if !has(c.over, name) || len(values) != 1 { return false }
+	match values[0].k {
+		UInt(_) | UChar(_) { return true }
+		UFloat(_) { return true }
+		UStr(_) { return true }
+		else { return false }
 	}
 }
 
@@ -132,7 +162,8 @@ fn _item(c Ck, cs Consts, u U, names []str) bool {
 		UFloat(_) { return true }
 		UStr(_) { return true }
 		UBool(_) { return true }
-		UCall(n, _) { return n == "embed" }
+		UCall(n, _) { return n == "embed" || _owned(c, u) }
+		UMethod(_, _, _) { return _owned(c, u) }
 		UIdent(n) { return _name(c, cs, resolve(c, n), names) }
 		UField(o, n) {
 			match o.k {

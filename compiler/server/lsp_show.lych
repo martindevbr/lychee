@@ -215,6 +215,7 @@ fn hover(a Check, s Sym, dir str) ?str {
 	if s.kind == SY_TYPE && has(t.enums, s.name) {
 		i := t.enums[s.name]
 		e := prog.enums[i]
+		if e.base != "" { return _with_doc(_code("type ${check.written(s.name)} ${e.base}"), ls_doc(a, e.file, tree.pos_line(e.pos))) }
 		body := []
 		for k, v in e.variants { append(body, "\t${variant_label(a, check.written(v), i, k)}") }
 		return _with_doc(_code("enum ${check.written(s.name)} {\n${join(body, "\n")}\n}"), ls_doc(a, e.file, tree.pos_line(e.pos)))
@@ -340,6 +341,7 @@ fn _symbol(name, detail str, kind int, range, sel str, children []str) str {
 }
 
 fn _starts_item(t syntax.Tok) bool {
+	if t.kind == syntax.TK_IDENT && t.col == 1 && t.text == "type" { return true }
 	return t.kind == syntax.TK_KW && t.col == 1 && contains(["fn", "struct", "enum", "const", "test", "extern"], t.text)
 }
 

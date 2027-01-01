@@ -159,6 +159,10 @@ fn call(c Ck, name str, args []tree.TE, pos int, fok bool) tree.TE {
 	first := -1
 	if n > 0 { first = args[0].ty }
 	known := has(c.sigs, name)
+	if n == 1 && contains(["int", "float", "byte", "str"], name) {
+		args = [as_bare(c, args[0])]
+		first = args[0].ty
+	}
 	if is_dyn(c, first) && !known {
 		if e := dyn_call(c, name, args, pos) { return e }
 		first = args[0].ty
@@ -263,6 +267,7 @@ fn call(c Ck, name str, args []tree.TE, pos int, fok bool) tree.TE {
 		if a.ty == tree.TY_EMPTY && open_len(c, a) { return te_at(tree.TeLen(a), tree.TY_INT, pos) }
 		if !(a.ty == tree.TY_STR || tree.tt_is_list(tt, a.ty) || tree.tt_is_map(tt, a.ty) || a.ty == tree.TY_ERR) {
 			fix := ""
+			if over(c, a.ty) == tree.TY_STR { fix = "write `len(str(x))`" }
 			if a.ty == tree.TY_VOID { fix = nothing_fix(a) }
 			error(c, pos, "E012", "len needs a str, list or map, got ${show(c, a.ty)}", fix)
 		}

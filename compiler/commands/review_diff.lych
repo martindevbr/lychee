@@ -9,7 +9,7 @@ import "../syntax"
 
 // A definition of a file.
 struct Piece {
-	// "fn", "struct", "enum", "const", "global" or "test"
+	// "fn", "struct", "enum", "type", "const", "global" or "test"
 	kind str
 	name str
 	// what others see of it, on one line
@@ -123,6 +123,11 @@ fn _pieces(src str, code []str, path str) !map[str]Piece {
 				c.kind = "const"
 				c.name = n
 				c.sig = "const ${n} = ${server.sm_const(p, e)}"
+			}
+			ItType(n, base) {
+				c.kind = "type"
+				c.name = n
+				c.sig = "type ${n} ${base}"
 			}
 			ItGlobal(n, t) {
 				c.kind = "global"

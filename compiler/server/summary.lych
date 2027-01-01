@@ -186,6 +186,14 @@ fn sm_file(s SmState, path str) str {
 	}
 	for it in p.unit.items {
 		match it.k {
+			ItType(n, base) {
+				if !starts_with(n, "_") { push(out, "type ${n} ${base}\n") }
+			}
+			else { }
+		}
+	}
+	for it in p.unit.items {
+		match it.k {
 			ItStruct(n, tps, ms, _, c) {
 				if !starts_with(n, "_") { push(out, "${_struct_word(c)} ${n}${syntax.tparams_text(tps)} { ${join(map(ms, m => syntax.member_text(m, true)), ", ")} }\n") }
 			}

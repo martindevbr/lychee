@@ -69,7 +69,7 @@ fn _arm_is(c Ck, m _Values, value U, name str, binds []str, pos int) tree.TE {
 		error(c, pos, "E012", "'${name}(...)' is an arm for an enum, and this match is on ${show(c, t)}", "an arm here is a literal or a constant: `1 | 2 { ... }`, `\"text\" { ... }`")
 		return no
 	}
-	v := ck_expr(c, value)
+	v := as_bare(c, ck_expr(c, value))
 	if v.ty == tree.TY_ERR { return no }
 	key := ""
 	match v.k {

@@ -31,7 +31,7 @@ fn ck_make(c Ck, t int, un U, pos int) tree.TE {
 	}
 	// n empty texts, which nothing can change, so they may be the same one.
 	if elem == tree.TY_STR && !zero { return te_call("__texts", [n, ck_here(c, pos)], t, pos) }
-	if tree.tt_is_ref(tt, elem) && !zero {
+	if tree.tt_is_ref(tt, elem) && !zero && over(c, elem) < 0 {
 		e := show(c, elem)
 		error(c, pos, "E012", "make([]${e}, n) with n > 0 would create empty references", "create it empty with `make([]${e}, 0)` and fill it with append, or use `[]?${e}`")
 	}
@@ -184,6 +184,10 @@ fn struct_lit_v(c Ck, name str, names []str, uvals []U, pre []tree.TE, checked b
 // its fields do. `inside` are the structs around it: one that has itself as a field has no first value.
 fn zero(c Ck, t, pos int, inside []str) ?tree.TE {
 	tt := c.tt
+	if over(c, t) >= 0 {
+		v := zero(c, over(c, t), pos, inside) or te_bad()
+		return te_at(v.k, t, pos)
+	}
 	if t == tree.TY_INT || t == tree.TY_BYTE { return te_at(tree.TeInt(0), t, pos) }
 	if t == tree.TY_FLOAT { return te_at(tree.TeFloat("0"), t, pos) }
 	if t == tree.TY_BOOL { return te_at(tree.TeBool(false), t, pos) }
@@ -224,6 +228,7 @@ fn binary(c Ck, op str, l, r tree.TE, pos int) tree.TE {
 		if cmp_op(op) || op == "&&" || op == "||" { t = tree.TY_BOOL }
 		return te_at(tree.TeBinary(op, l, r), t, pos)
 	}
+	if e := own_op(c, op, l, r, pos) { return e }
 	if is_dyn(c, l.ty) || is_dyn(c, r.ty) {
 		if op == "==" || op == "!=" { return dyn_equal(c, op, l, r, pos) }
 		if !dyn_operands(c, op, l, r, pos) { return ck_bad(pos) }
@@ -302,7 +307,7 @@ fn binary(c Ck, op str, l, r tree.TE, pos int) tree.TE {
 			n := te_at(tree.TeLen(list), tree.TY_INT, pos)
 			return te_at(tree.TeBinary(op, n, te_int(0, pos)), tree.TY_BOOL, pos)
 		}
-		if lt == rt || (tree.tt_is_opt(tt, lt) && tt.a[lt] == rt) || (tree.tt_is_opt(tt, rt) && tt.a[rt] == lt) {
+		if lt == rt || (c.named && (own_literal(c, r, lt) || own_literal(c, l, rt))) || (tree.tt_is_opt(tt, lt) && tt.a[lt] == rt) || (tree.tt_is_opt(tt, rt) && tt.a[rt] == lt) {
 			// Lists, maps, structs and enums compare by content.
 			wide := lt
 			if tree.tt_is_opt(tt, rt) { wide = rt }

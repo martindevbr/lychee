@@ -130,6 +130,7 @@ fn _shown(c Ck, u U) tree.TE {
 	e := _value(c, u)
 	if is_dyn(c, e.ty) { e = _dyn_call(c, "__dyn_shown", e, tree.tt_opt(c.tt, tree.TY_STR)) }
 	tt := c.tt
+	e.ty = bare(c, e.ty)
 	t := e.ty
 	opt := tree.tt_is_opt(tt, t)
 	if opt { t = tt.a[t] }
@@ -162,6 +163,7 @@ fn _joined(c Ck, s Slot, us []U, pos int) tree.TE {
 	for k, u in us {
 		e := _value(c, u)
 		if is_dyn(c, e.ty) { e = _dyn_call(c, "__dyn_shown", e, tree.tt_opt(c.tt, tree.TY_STR)) }
+		e.ty = bare(c, e.ty)
 		if tree.tt_is_opt(c.tt, e.ty) && c.tt.a[e.ty] == tree.TY_STR { e = te_at(tree.TeOr(e, te_str("", e.pos), false), tree.TY_STR, e.pos) } else if !_ui_plain(c, e.ty) {
 			error(c, u.pos, "E012", "'${s.attr}' needs a text, got ${show(c, e.ty)}", _text_fix(c, e.ty))
 			e = te_str("", u.pos)
@@ -184,6 +186,7 @@ fn _attribute(c Ck, s Slot, us []U, pos int) tree.TE {
 	alone := len(us) == 1 && s.before[0] == "" && s.before[1] == ""
 	if !alone { return _part(c, "__ui_text", _joined(c, s, us, pos)) }
 	e := _value(c, us[0])
+	e.ty = bare(c, e.ty)
 	if tree.tt_is_opt(c.tt, e.ty) && c.tt.a[e.ty] == tree.TY_STR { return _part(c, "__ui_text_or", e) }
 	// These say "true" and "false"; others are there or not.
 	words := starts_with(name, "aria-") || starts_with(name, "data-") || contains(["draggable", "contenteditable", "spellcheck", "writingsuggestions", "focusable"], name)
@@ -227,7 +230,8 @@ fn _bind(c Ck, u U, field str, parts []tree.TE) str {
 		if field == "checkbox" { empty = UBool(false) }
 		e = ck_expr(c, U{k: UOr(u, U{k: empty, pos: pos}), pos: pos})
 	}
-	t := e.ty
+	given := e.ty
+	t := bare(c, given)
 	v := U{k: UIdent("#v"), pos: pos}
 	value := v
 	place := "value"
@@ -256,6 +260,7 @@ fn _bind(c Ck, u U, field str, parts []tree.TE) str {
 		fine = false
 		if t != tree.TY_ERR { error(c, pos, "E012", "`bind` works with str, int, float, bool and Decimal, got ${show(c, t)}", "write `value=\${...}` and `oninput=\${v => { ... }}`") }
 	}
+	value = own_u(c, value, given)
 	if field == "radio" && place == "value" { place = "+checked" }
 	if place == "checked" && field != "checkbox" && field != "" { error(c, pos, "E012", "`bind` of a bool needs a box to check", "write `<input type=checkbox bind=\${...}>`") }
 	if place != "checked" && field == "checkbox" && t != tree.TY_ERR { error(c, pos, "E012", "`bind` of a checkbox needs a bool, got ${show(c, t)}", "write `checked=\${...}` and `onchange=\${v => { ... }}`; v is \"true\" or \"\"") }

@@ -44,6 +44,7 @@ fn entries(p syntax.Parsed, standard bool) []Entry {
 			}
 			ItStruct(n, tps, ms, _, c) { e = Entry{name: n, text: do_members("${_struct_word(c)} ${n}${syntax.tparams_text(tps)} ", ms, true)} }
 			ItEnum(n, tps, ms, _) { e = Entry{name: n, text: do_members("enum ${n}${syntax.tparams_text(tps)} ", ms, false)} }
+			ItType(n, base) { e = Entry{name: n, text: "type ${n} ${base}\n"} }
 			ItConst(n, x) { e = Entry{name: n, text: "const ${n} = ${sm_const(p, x)}\n"} }
 			else { }
 		}

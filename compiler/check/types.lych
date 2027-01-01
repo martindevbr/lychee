@@ -18,6 +18,7 @@ fn type(c Ck, t syntax.Type) int {
 			if n == "ptr" { return tree.TY_PTR }
 			if n == "i32" { return tree.TY_I32 }
 			if n == "f32" { return tree.TY_F32 }
+			if len(c.over) > 0 && over_here(c, n) { return c.over[n] }
 			return tree.tt_named(c.tt, n)
 		}
 		TyList(e) { return tree.tt_list(c.tt, type(c, e)) }

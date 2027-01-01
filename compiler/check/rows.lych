@@ -40,7 +40,8 @@ fn row_dec(c Ck, t int) str {
 		return name
 	}
 	vals := []
-	for k, ft in c.s_ftys[i] {
+	for k, of in c.s_ftys[i] {
+		ft := bare(c, of)
 		if tree.tt_is_opt(tt, ft) {
 			e := tt.a[ft]
 			push(s, "\tvar f${k} ?${show(c, e)} = none\n\tif __row_has(r, ${k}, ${e == tree.TY_INT || e == tree.TY_FLOAT || e == tree.TY_BOOL || e == tree.TY_BYTE || text_back(c, e) != ""}) { f${k} = ${row_value(c, e, k)} }\n")

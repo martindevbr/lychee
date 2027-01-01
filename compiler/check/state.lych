@@ -50,6 +50,8 @@ struct PEnum {
 	tparams []str
 	variants []str
 	vtys [][]syntax.Type
+	// of `type Cents int`, which has no variants: int, float, byte or str; else ""
+	base str
 	file int
 	pos int
 }
@@ -230,6 +232,11 @@ struct Ck {
 	e_names [][]str
 	e_tys [][][]int
 	variants map[str]Variant
+	// the types over a number or a text, `type Cents int`, and what each is over; whether the program is being
+	// read with them as types of their own; what `bare` has answered (own_types.lych)
+	over map[str]int
+	named bool
+	bares map[int]int
 	consts map[str]tree.TE
 	globals map[str]int
 	global_tys []int
@@ -424,5 +431,5 @@ fn ck_upper(s str) bool {
 }
 
 fn new(prog Program) Ck {
-	return Ck{tt: tree.tt_new(), diags: [], nevers: {}, sigs: {}, structs: {}, s_fields: [], s_ftys: [], enums: {}, e_names: [], e_tys: [], variants: {}, consts: {}, globals: {}, global_tys: [], files: prog.files, trusted: prog.trusted, repeats: prog.repeats, notes: prog.notes, embeds: prog.embeds, scopes: Locals{marks: [0]}, slot_types: [], assigned: [], slot_names: [], tenv: {}, known: {}, no_params: {}, trees: [], env: -1, env_name: "", cap_names: [], cap_tys: [], cap_vals: [], captured: [], closures: [], outer: [], expect: -1, gfuncs: {}, g_ptys: {}, g_ret: {}, gstructs: {}, redirect_pos: -1, gs_ftys: {}, genums: {}, ge_vtys: {}, inst_gen: {}, inst_args: {}, pending: [], new_funcs: [], new_structs: [], new_enums: [], env_fns: {}, parses: prog.parses, json_ok: {}, rec: record_new(), m: Names{fscopes: prog.scopes, exports: prog.exports, homes: prog.homes, packages: prog.packages, programs: prog.programs, package_of: prog.package_of, library: prog.library, std_names: {}, type_files: {}}, bound: {}, puts: []}
+	return Ck{tt: tree.tt_new(), diags: [], nevers: {}, sigs: {}, structs: {}, s_fields: [], s_ftys: [], enums: {}, e_names: [], e_tys: [], variants: {}, over: {}, bares: {}, consts: {}, globals: {}, global_tys: [], files: prog.files, trusted: prog.trusted, repeats: prog.repeats, notes: prog.notes, embeds: prog.embeds, scopes: Locals{marks: [0]}, slot_types: [], assigned: [], slot_names: [], tenv: {}, known: {}, no_params: {}, trees: [], env: -1, env_name: "", cap_names: [], cap_tys: [], cap_vals: [], captured: [], closures: [], outer: [], expect: -1, gfuncs: {}, g_ptys: {}, g_ret: {}, gstructs: {}, redirect_pos: -1, gs_ftys: {}, genums: {}, ge_vtys: {}, inst_gen: {}, inst_args: {}, pending: [], new_funcs: [], new_structs: [], new_enums: [], env_fns: {}, parses: prog.parses, json_ok: {}, rec: record_new(), m: Names{fscopes: prog.scopes, exports: prog.exports, homes: prog.homes, packages: prog.packages, programs: prog.programs, package_of: prog.package_of, library: prog.library, std_names: {}, type_files: {}}, bound: {}, puts: []}
 }

@@ -177,6 +177,7 @@ fn parse_as(toks []Tok, file str, recover, plain, shallow bool) Parsed {
 // A top-level keyword at the start of a line.
 fn at_item(p Parser) bool {
 	t := tok(p)
+	if t.col == 1 && type_ahead(p) { return true }
 	return t.kind == TK_KW && t.col == 1 && (t.text == "fn" || t.text == "struct" || t.text == "enum" || t.text == "const" || t.text == "import" || t.text == "extern" || t.text == "test")
 }
 
@@ -304,7 +305,8 @@ fn item(p Parser) !Ik {
 		name := plain_string(p, "a test name, like test \"adds\" { assert 1 + 1 == 2 }")?
 		return ItTest(name, block(p)?)
 	}
-	fix := "top level allows: fn, struct, enum, const, import, extern, test"
+	if type_ahead(p) { return own_type(p) }
+	fix := "top level allows: fn, struct, enum, type, const, import, extern, test"
 	t := tok(p)
 	if t.kind == TK_IDENT {
 		s := t.text

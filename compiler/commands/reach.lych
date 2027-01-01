@@ -47,7 +47,7 @@ fn reach(texts map[str]str) Reach {
 	for file, text in texts {
 		x := _Lexed{file: file, toks: filter(syntax.px_lex(text, "").toks, t => t.kind != syntax.TK_COMMENT && t.kind != syntax.TK_NL), starts: []}
 		for i, t in x.toks {
-			if t.col == 1 && contains(_HEADS, t.text) {
+			if (t.col == 1 && contains(_HEADS, t.text)) || syntax.type_word(x.toks, i) {
 				append(x.starts, i)
 				if t.text != "test" && i + 1 < len(x.toks) { defined[x.toks[i + 1].text] = true }
 			}

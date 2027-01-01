@@ -9,6 +9,7 @@ const _HOLDS = "bytes hold int, float, bool, byte, str, lists, maps with str or 
 // What a value may not hold: "" when it can cross.
 fn _wire_bad(c Ck, t int, seen []int) str {
 	tt := c.tt
+	t = bare(c, t)
 	if t == tree.TY_INT || t == tree.TY_FLOAT || t == tree.TY_BOOL || t == tree.TY_BYTE || t == tree.TY_STR || t == tree.TY_ERR { return "" }
 	if tree.tt_is_list(tt, t) || tree.tt_is_opt(tt, t) { return _wire_bad(c, tt.a[t], seen) }
 	if tree.tt_is_map(tt, t) {
