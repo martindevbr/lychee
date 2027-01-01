@@ -27,7 +27,19 @@ jobs:
           set -e
           "$LYCHEE_SEED" run tools/build.lych
           mkdir -p ios
-          target/release/lychee build --target ios tests/android/app.lych -o ios/trial.app
+          target/release/lychee build --target ios tests/ios/app.lych -o ios/trial.app
+          target/release/lychee build --target ios tests/ios/app.lych -o ios/unsigned.ipa
+          # A maker that Apple does not know, to see what its tools say of the signature
+          cd ios
+          openssl req -x509 -newkey rsa:2048 -nodes -keyout ca.key -out ca.crt -days 300 -subj "/CN=Trial authority"
+          printf "keyUsage=critical,digitalSignature\nextendedKeyUsage=critical,codeSigning\nbasicConstraints=critical,CA:false\n" > own.ext
+          openssl req -newkey rsa:2048 -nodes -keyout own.key -out own.csr -subj "/CN=Trial maker/OU=TEAM123456"
+          openssl x509 -req -in own.csr -CA ca.crt -CAkey ca.key -CAcreateserial -days 200 -extfile own.ext -out own.crt
+          cat own.key own.crt ca.crt > maker.pem
+          sed "s|@CERT@|$(openssl x509 -in own.crt -outform der | base64 -w0)|" ../tests/ios/profile.plist > own.mobileprovision
+          LYCHEE_IOS_KEY=maker.pem LYCHEE_IOS_PROFILE=own.mobileprovision ../target/release/lychee build --target ios ../tests/ios/app.lych -o signed.ipa
+          rm own.key ca.key maker.pem
+          cd ..
           tar -cf ios.tar ios
       - uses: actions/upload-artifact@v4
         with:
@@ -46,12 +58,19 @@ jobs:
           name: ios-apps
       - name: What the tools of Apple say
         run: |
+          set -e
           tar -xf ios.tar
           xcodebuild -version
-          plutil -lint ios/trial.app/Info.plist
-          otool -l ios/trial.app/app | head -150
-          dyld_info -fixups ios/trial.app/app | head -60
-          codesign -v --verbose=4 ios/trial.app/app || true
+          plutil -lint ios/trial.app/Info.plist ios/trial.app/_CodeSignature/CodeResources
+          otool -l ios/trial.app/app | grep -A6 "BUILD_VERSION\|LOAD_DYLIB\|CODE_SIG"
+          dyld_info -fixups ios/trial.app/app | head -40
+          codesign -v --strict --verbose=4 ios/trial.app
+          cd ios
+          unzip -q -o signed.ipa -d signed
+          vtool -show signed/Payload/app.app/app
+          sudo security add-trusted-cert -d -r trustRoot -p codeSign -k /Library/Keychains/System.keychain ca.crt
+          codesign -d --verbose=6 --entitlements - signed/Payload/app.app
+          codesign -v --strict --verbose=4 signed/Payload/app.app
       - name: A simulator
         run: |
           set -e
@@ -63,13 +82,33 @@ jobs:
       - name: The app
         run: |
           mkdir -p out
+          nohup xcrun simctl spawn "$DEVICE" log stream --style compact --predicate 'process == "app"' > out/stream.txt 2>&1 &
           xcrun simctl install "$DEVICE" ios/trial.app
-          xcrun simctl launch --terminate-running-process --stdout="$PWD/out/stdout.txt" --stderr="$PWD/out/stderr.txt" "$DEVICE" org.lychee.trial || true
+          xcrun simctl launch --terminate-running-process --stdout="$PWD/out/stdout.txt" --stderr="$PWD/out/stderr.txt" "$DEVICE" org.lychee.trial-ios || true
           for i in $(seq 1 60); do grep -q "TRIAL outside" out/stderr.txt && break; sleep 1; done
           sleep 3
           xcrun simctl io "$DEVICE" screenshot out/1-start.png
           cat out/stderr.txt out/stdout.txt
-          grep -q "TRIAL kept" out/stderr.txt
+          for t in "kept \[\]" "secure true" "packed file 200 packed" "absent file 404" "outside 0"; do grep "TRIAL .*$t" out/stderr.txt || { echo "::error::not seen: $t"; failed=1; }; done
+          xcrun simctl openurl "$DEVICE" "trial-ios://add/one?text=it%27s" ; sleep 3
+          xcrun simctl ui "$DEVICE" appearance dark; sleep 3
+          xcrun simctl io "$DEVICE" screenshot out/2-dark.png
+          xcrun simctl ui "$DEVICE" appearance light
+          # once more: what it kept is there
+          xcrun simctl terminate "$DEVICE" org.lychee.trial-ios
+          xcrun simctl launch --stderr="$PWD/out/again.txt" "$DEVICE" org.lychee.trial-ios
+          sleep 8; cat out/again.txt
+          grep "TRIAL kept \[yes\]" out/again.txt || { echo "::error::nothing was kept"; failed=1; }
+          test -z "$failed"
+      - name: Somebody uses it
+        if: ${{ !cancelled() }}
+        env:
+          TEST_RUNNER_OUT: ${{ github.workspace }}/out
+        run: |
+          set -o pipefail
+          xcodebuild test -project tests/ios/Trial.xcodeproj -scheme Trial -destination "id=$DEVICE" -derivedDataPath target/xcode CODE_SIGNING_REQUIRED=NO > out/xcode.txt 2>&1 || failed=1
+          grep "TRIAL-UI\|error:\|^Test Case\|Executed" out/xcode.txt | cut -c1-400 | tail -80
+          test -z "$failed"
       - name: What it wrote
         if: always()
         run: |
