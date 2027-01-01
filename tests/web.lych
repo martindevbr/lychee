@@ -391,6 +391,28 @@ test "cookies are written safely" {
 	assert lines[2] == "t=1; Path=/; HttpOnly; SameSite=None; Secure"
 }
 
+// A page with the word formaction has the attributes of every tag read, another only where tags end.
+test "both ways to read the tags of a page agree" {
+	c := web(req("GET", "/"), test_web())
+	f := csrf_field(c)
+	form := "<form method=post>"
+	with := 0
+	parts := ["<a", "</a", " ", "\n", "=", "\"", "'", "/", ">", "b", "x=\"1>2\"", "&gt;"]
+	n := 7
+	for _ in 0..1000 {
+		s := "<p"
+		for _ in 0..9 {
+			n = (n * 1103515245 + 12345) & 0x7FFFFFFF
+			s += parts[(n >> 8) % len(parts)]
+		}
+		word := "<!-- formaction -->"
+		a := web_html(c, s + form + "</form>").body
+		assert "${a}${word}" == web_html(c, s + form + "</form>" + word).body
+		if contains(a, f) { with += 1 }
+	}
+	assert with > 200 && with < 1000
+}
+
 test "forms get the csrf field" {
 	w := test_web()
 	c := web(req("GET", "/"), w)
@@ -419,6 +441,14 @@ test "forms get the csrf field" {
 	assert web_html(c, "${one}<button formaction=\"/b\"></form><form><button formaction=\"//other.example\"></form>").body == "${one}${f}<button formaction=\"/b\"></form><form><button formaction=\"//other.example\"></form>"
 	assert web_html(c, "<form method=post action=&#47;a></form>").body == "<form method=post action=&#47;a>${f}</form>"
 	assert web_html(c, "<formation>").body == "<formation>"
+	// What looks like a form in an attribute, a comment or a script is none, and a form in a form sends where the outer one does.
+	assert web_html(c, "<form method=\"post\" title=\"<form method=post>\">x</form>").body == "<form method=\"post\" title=\"<form method=post>\">${f}x</form>"
+	away := "<button formaction=\"//other.example\">"
+	for page in ["<form action=\"//other.example\" method=post>${one}</form>", "${one}<!-- </form> -->${away}</form>", "${one}<p title=\"</form>\">${away}</form>", "${one}<textarea></form></textarea>${away}", "<!-- ${one} -->", "<script>x='${one}'</script>", "<form>${away}${one}</form>"] {
+		assert web_html(c, page).body == page
+	}
+	assert web_html(c, "<!--> ${one}<!-- a --!></form>${away}").body == "<!--> ${one}${f}<!-- a --!></form>${away}"
+	assert web_html(c, "<form action=//other.example method=post></form>${one}").body == "<form action=//other.example method=post></form>${one}${f}"
 	assert web_html(c, "<form method=post>${csrf_field(c)}</form>").body == "<form method=post>${f}</form>"
 	assert len(c.csrf) == 43
 }
@@ -838,6 +868,32 @@ test "web_save and move_file" {
 	assert e == "cannot move ${own("a")} to ${own("b")}"
 	assert read_file(own("b"))? == "in memory"
 	delete_file(own("b"))?
+}
+
+// Windows gives a second, short name to many files. A volume may make none: then there is nothing to ask for.
+test "a hidden file does not answer to its short name on Windows" {
+	if os_name() == "windows" {
+		s := start_server("serve")?
+		dir := own("files")
+		short := ""
+		for line in split(run("dir /x /a \"${replace(dir, "/", "\\")}\"")?.out, "\n") {
+			if !ends_with(trim(line), ".secret") { continue }
+			for word in split(line, " ") {
+				if contains(word, "~") && short == "" { short = word }
+			}
+		}
+		if short == "" {
+			println("skipped: this volume makes no short names")
+		} else {
+			assert read_file("${dir}/${short}")? == "hidden"
+			for path in [short, lower(short), replace(short, "~", "%7E")] {
+				r := http_get("${s.base}/${path}")?
+				assert r.status == 404 && !contains(r.body, "hidden")
+			}
+			println("asked for ${short}")
+		}
+		stop_server(s)
+	}
 }
 
 test "static files" {

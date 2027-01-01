@@ -128,53 +128,97 @@ fn __web_inject(html, field, host str) str {
 	if contains(html, "name=\"csrf\"") { return html }
 	low := lower(html)
 	if !contains(low, "<form") { return html }
-	away := []
-	if contains(low, "<base") || contains(low, "formaction") {
-		// -1 for what may concern every form.
-		away = __web_away(html, host)
-		if contains(away, -1) { return html }
+	buttons := contains(low, "formaction")
+	// The places behind the tags that get the field, or -1 where it turned out that they do not.
+	places := make([]int, 0)
+	// Those of the forms that are open. A browser takes no notice of a form in a form, so the
+	// outer one says where the inner one sends.
+	open := make([]int, 0)
+	foreign := false
+	at := find_from(html, "<", 0)
+	while at >= 0 {
+		next := at + 1
+		c := 0
+		if next < len(html) { c = low[next] }
+		// Of most tags only the end matters.
+		if c == '/' && next + 1 < len(html) && low[next + 1] >= 'a' && low[next + 1] <= 'z' && low[next + 1] != 'f' { c = 'a' }
+		if c >= 'a' && c <= 'z' && (!buttons || html[next] == '/') && c != 'f' && c != 'b' && c != 's' && c != 't' && c != 'x' && c != 'i' && c != 'n' {
+			next = __html_tag_end(html, at)
+			if next < 0 { break }
+		} else if c == '!' && at + 4 <= len(html) && html[next..at + 4] == "!--" {
+			next = __web_comment_end(html, at + 4)
+		} else if next < len(html) && (c == '!' || c == '?' || (html[next] == '/' && (next + 1 >= len(html) || !__html_letter(html[next + 1])))) {
+			// A declaration, or what a browser takes for a comment.
+			next = find_from(html, ">", next)
+			if next < 0 { break }
+		} else if next < len(html) && (html[next] == '/' || __html_letter(html[next])) {
+			t := __html_tag(html, at)
+			if t.end < 0 { break }
+			next = t.end
+			a := t.attrs
+			if t.close {
+				if t.name == "form" {
+					open = make([]int, 0)
+					foreign = false
+				}
+			} else if t.name == "form" {
+				if !__html_own(a["action"] or "") { foreign = true }
+				if lower(a["method"] or "") == "post" && !foreign {
+					append(open, len(places))
+					append(places, t.end)
+				}
+			} else if t.name == "base" && has(a, "href") {
+				base := lower(trim(a["href"]))
+				here := host != "" && any(["http", "https"], s => base == "${s}://${lower(host)}" || starts_with(base, "${s}://${lower(host)}/"))
+				// It moves the addresses of all forms.
+				if !here && !__html_own(base) { return html }
+			} else if contains(["script", "style", "textarea", "title", "xmp", "iframe", "noembed", "noframes"], t.name) {
+				next = __web_raw_end(html, t.name, t.end)
+			}
+			if !t.close && has(a, "formaction") && !__html_own(a["formaction"]) {
+				// A button may belong to any form of the page.
+				if has(a, "form") { return html }
+				foreign = true
+				for k in open { places[k] = -1 }
+			}
+		}
+		at = find_from(html, "<", next)
 	}
 	out := make([]byte, 0)
 	i := 0
-	next := find_from(low, "<form", 0)
-	while next >= 0 {
-		at := next
-		next = find_from(low, "<form", at + 5)
-		t := __html_tag(html, at)
-		if t.end < 0 { break }
-		if t.name == "form" && (t.attrs["method"] or "") != "" && lower(t.attrs["method"]) == "post" && __html_own(t.attrs["action"] or "") {
-			stop := find_from(low, "</form", t.end)
-			if !any(away, k => k > at && (k < stop || stop < 0)) {
-				push(out, html[i..t.end])
-				push(out, field)
-				i = t.end
-			}
-		}
+	for p in places {
+		if p < 0 { continue }
+		push(out, html[i..p])
+		push(out, field)
+		i = p
 	}
 	push(out, html[i..])
 	return str(out)
 }
 
-// Where the page has a button that sends its form to another site, with -1 when that form may be
-// any or when <base> moves the addresses of all.
-fn __web_away(html, host str) []int {
-	out := []
-	at := find_from(html, "<", 0)
-	while at >= 0 {
-		if at + 1 < len(html) && __html_letter(html[at + 1]) {
-			t := __html_tag(html, at)
-			if t.name == "base" && has(t.attrs, "href") {
-				base := lower(trim(t.attrs["href"]))
-				here := host != "" && any(["http", "https"], s => base == "${s}://${lower(host)}" || starts_with(base, "${s}://${lower(host)}/"))
-				if !here && !__html_own(base) { append(out, -1) }
-			}
-			if has(t.attrs, "formaction") && !__html_own(t.attrs["formaction"]) {
-				if has(t.attrs, "form") { append(out, -1) } else { append(out, at) }
-			}
-		}
-		at = find_from(html, "<", at + 1)
+// Behind the comment whose text begins at i.
+fn __web_comment_end(html str, i int) int {
+	if starts_with(html[i..min(i + 1, len(html))], ">") { return i + 1 }
+	if starts_with(html[i..min(i + 2, len(html))], "->") { return i + 2 }
+	end := find_from(html, "--", i)
+	while end >= 0 {
+		k := end + 2
+		if k < len(html) && html[k] == '!' { k += 1 }
+		if k < len(html) && html[k] == '>' { return k + 1 }
+		end = find_from(html, "--", end + 1)
 	}
-	return out
+	return len(html)
+}
+
+// Where the end tag of an element without tags in it begins.
+fn __web_raw_end(html, name str, from int) int {
+	at := find_from(html, "</", from)
+	while at >= 0 {
+		k := at + 2 + len(name)
+		if k < len(html) && lower(html[at + 2..k]) == name && (__html_space(html[k]) || html[k] == '/' || html[k] == '>') { return at }
+		at = find_from(html, "</", at + 2)
+	}
+	return len(html)
 }
 
 // ---- forms with files ----

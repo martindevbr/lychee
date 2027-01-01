@@ -20,6 +20,33 @@ fn __html_letter(c int) bool {
 	return (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z')
 }
 
+// Where the tag ends whose < is at `at`: behind its >, or -1. It goes the way of __html_tag and keeps nothing.
+fn __html_tag_end(s str, at int) int {
+	n := len(s)
+	i := at + 1
+	while i < n && !__html_space(s[i]) && s[i] != '>' && (s[i] != '/' || i == at + 1) { i += 1 }
+	while i < n {
+		c := s[i]
+		if c == '>' { return i + 1 }
+		i += 1
+		if __html_space(c) || c == '/' { continue }
+		while i < n && !__html_space(s[i]) && s[i] != '/' && s[i] != '>' && s[i] != '=' { i += 1 }
+		while i < n && __html_space(s[i]) { i += 1 }
+		if i >= n || s[i] != '=' { continue }
+		i += 1
+		while i < n && __html_space(s[i]) { i += 1 }
+		if i < n && (s[i] == '"' || s[i] == 39) {
+			q := s[i]
+			i += 1
+			while i < n && s[i] != q { i += 1 }
+			i += 1
+		} else {
+			while i < n && !__html_space(s[i]) && s[i] != '>' { i += 1 }
+		}
+	}
+	return -1
+}
+
 // Reads the tag whose < is at `at`, with the values of its attributes decoded.
 fn __html_tag(s str, at int) HtmlTag {
 	t := HtmlTag{end: -1}
