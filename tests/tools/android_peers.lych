@@ -256,6 +256,7 @@ fn broken(t Trial) {
 	tap(t, ["SAVE", "Save"])
 	sleep(5000)
 	check(t, "nothing stays of a file that ends too early", contains(size_of("broken.bin"), "No such file"), size_of("broken.bin"))
+	check(t, "and the phone's own store of files goes on", !contains(log(), "Process: android.process.media"), "it broke down")
 	sees(t, "and its page stays", "The page of the server")
 	adb(["logcat", "-c"])
 	back()

@@ -337,11 +337,10 @@ ${pieces()}.method virtual failed(Ljava/lang/Exception;)V 4
 	invoke-virtual p0 Llychee/app/Save;->shut()V
 	iget-object v2 p0 Llychee/app/Save;->empty:Ljava/lang/String;
 	if-eqz v2 :gone
-	invoke-virtual v0 Landroid/content/Context;->getContentResolver()Landroid/content/ContentResolver;
-	move-result-object v2
+	new-instance v2 Llychee/app/Away;
 	iget-object v3 p0 Llychee/app/Save;->to:Landroid/net/Uri;
-	:away
-	invoke-static v2 v3 Landroid/provider/DocumentsContract;->deleteDocument(Landroid/content/ContentResolver;Landroid/net/Uri;)Z
+	invoke-direct v2 v0 v3 Llychee/app/Away;-><init>(Llychee/app/Main;Landroid/net/Uri;)V
+	invoke-virtual v2 Ljava/lang/Thread;->start()V
 	:gone
 	const-string v2 \xE2\x9C\x97\xC2\xA0
 	invoke-virtual v2 v1 Ljava/lang/String;->concat(Ljava/lang/String;)Ljava/lang/String;
@@ -362,7 +361,6 @@ ${pieces()}.method virtual failed(Ljava/lang/Exception;)V 4
 	move-result-object v0
 	invoke-virtual v0 Landroid/widget/Toast;->show()V
 	return-void
-	.catch Ljava/lang/Exception; :away :gone :gone
 
 # First in its own thread. In that of the screen it says how it went, or begins to ask the page for a blob.
 .method virtual run()V 4
@@ -512,6 +510,36 @@ ${pieces()}.method virtual failed(Ljava/lang/Exception;)V 4
 	invoke-virtual v2 v0 Ljava/lang/String;->getBytes(Ljava/lang/String;)[B
 	move-result-object v0
 	return-object v0
+
+# Takes a file away a second after it was closed. The store of downloads hears of the closing later than we do, and when the file is
+# gone by then it breaks down (seen on Android 13 and 16), with a message of the system over the app.
+.class Llychee/app/Away; Ljava/lang/Thread;
+.field main Llychee/app/Main;
+.field to Landroid/net/Uri;
+
+.method direct <init>(Llychee/app/Main;Landroid/net/Uri;)V 3
+	invoke-direct p0 Ljava/lang/Thread;-><init>()V
+	iput-object p1 p0 Llychee/app/Away;->main:Llychee/app/Main;
+	iput-object p2 p0 Llychee/app/Away;->to:Landroid/net/Uri;
+	return-void
+
+.method virtual run()V 5
+	:try
+	const-string v0 1000
+	invoke-static v0 Ljava/lang/Long;->parseLong(Ljava/lang/String;)J
+	move-result-wide v2
+	invoke-static v2 v3 Ljava/lang/Thread;->sleep(J)V
+	iget-object v0 p0 Llychee/app/Away;->main:Llychee/app/Main;
+	invoke-virtual v0 Landroid/content/Context;->getContentResolver()Landroid/content/ContentResolver;
+	move-result-object v0
+	iget-object v1 p0 Llychee/app/Away;->to:Landroid/net/Uri;
+	invoke-static v0 v1 Landroid/provider/DocumentsContract;->deleteDocument(Landroid/content/ContentResolver;Landroid/net/Uri;)Z
+	:tried
+	return-void
+	:failed
+	move-exception v0
+	return-void
+	.catch Ljava/lang/Exception; :try :tried :failed
 
 # Ends the connection within a second when the page is left: the thread that reads would wait for a silent server.
 .class Llychee/app/Cut; Ljava/lang/Thread;
