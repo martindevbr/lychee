@@ -272,7 +272,7 @@ fn import_file(from, path str) str {
 	full := paths.px_join(paths.dir(from), path)
 	file := paths.source_path(full)
 	if !file_exists(file) && is_dir(full) { return full }
-	return load.file_for(file, from, mode())
+	return load.file_for(file, from, here())
 }
 
 // The file of a package that the document `from` imports, or "".
@@ -282,7 +282,7 @@ fn package_file(from, path str) str {
 	project := load.load_project(root) catch e { return "" }
 	file := load.resolve(project, load.cache_dir(), path, []).file
 	if file == "" || is_dir(file) { return file }
-	return load.file_for(file, from, mode())
+	return load.file_for(file, from, here())
 }
 
 // ---- diagnostics ----

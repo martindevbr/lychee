@@ -58,10 +58,15 @@ struct Names {
 
 // Documents are checked for the system that the server runs on.
 fn mode() int {
-	if load.on_mac() { return load.CHECK + load.LINUX + load.ARM + load.MAC }
-	if load.on_arm() { return load.CHECK + load.LINUX + load.ARM }
 	if os_name() != "windows" { return load.CHECK + load.LINUX }
 	return load.CHECK
+}
+
+// The system here, for the files that are for one system: the library is read as on Linux on ARM64 and macOS too.
+fn here() int {
+	if load.on_mac() { return load.LINUX + load.ARM + load.MAC }
+	if load.on_arm() { return load.LINUX + load.ARM }
+	return mode()
 }
 
 // Checks a document. `open` holds the text of the other open documents by their key, and
@@ -139,15 +144,20 @@ fn _read_as_meant(d syntax.Diag) bool {
 }
 
 fn check_as(path, text str, open map[str]str, parses map[str]load.Parse, std_dir str, package bool) Check {
-	return check_in(path, text, open, parses, std_dir, package, mode())
+	return _check_for(path, text, open, parses, std_dir, package, mode(), here())
 }
 
 // The same for the system of a mode.
 fn check_in(path, text str, open map[str]str, parses map[str]load.Parse, std_dir str, package bool, m int) Check {
+	return _check_for(path, text, open, parses, std_dir, package, m, m)
+}
+
+fn _check_for(path, text str, open map[str]str, parses map[str]load.Parse, std_dir str, package bool, m, files int) Check {
 	ide := load.Ide{open: open, texts: [], parses: parses}
 	if _of_library(path, text) { m += load.RAW }
 	l := load.start_with(std_dir, m, ide, {})
 	l.main_dir = paths.dir(path)
+	l.files_for = load.of(files)
 	l.user_ids[load.ld_key(path)] = load.MAIN_FILE
 	l.main = path
 	load.ld_add(l, replace(path, "\\", "/"), text, false, paths.dir(path))

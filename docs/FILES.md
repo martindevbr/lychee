@@ -350,7 +350,7 @@ One line per file, from the first comment of each. [ARCHITECTURE.md](ARCHITECTUR
 | server/json | 60 | Reading and building the JSON messages of `mcp` and `lsp` |
 | server/lookup | 450 | `doc` for all that a task needs in one call: names, modules and plain words such as "child process" |
 | server/lsp | 400 | The language server: `lychee lsp` speaks the Language Server Protocol 3.17 on standard input and output |
-| server/lsp_check | 330 | Part of lsp: one check of a document with everything it imports, and the tables that the queries read |
+| server/lsp_check | 340 | Part of lsp: one check of a document with everything it imports, and the tables that the queries read |
 | server/lsp_complete | 500 | Part of lsp: what can be written at a cursor: completion, and the help on the call around it |
 | server/lsp_names | 490 | Part of lsp: what the name at a place of the source refers to, from the notes of the checker and, where it left none, from the tokens around the name |
 | server/lsp_refs | 170 | Part of lsp: where a symbol is defined and every place it is written, for "go to definition", "find references" and "rename" |
@@ -382,7 +382,7 @@ One line per file, from the first comment of each. [ARCHITECTURE.md](ARCHITECTUR
 | syntax/printer_items | 180 | Part of printer: functions, structs, enums, the other items of a file, and types |
 | syntax/slips | 560 | Slips: forms of other languages that the parser stumbles over, said with the text to write in their place |
 | syntax/words | 90 | The words and symbols of the language, for the lexer |
-| systems_tests | 120 | A file for one system: `page.windows.lych` in the place of `page.lych`, in an import and in a package. lychee test compiler/systems_tests.lych |
+| systems_tests | 130 | A file for one system: `page.windows.lych` in the place of `page.lych`, in an import and in a package. lychee test compiler/systems_tests.lych |
 | tests | 380 | Tests of the Lychee front end written in Lychee |
 | tools_tests | 130 | Tests of the commands fmt and doc and of the options of test |
 | tree/tast | 570 | The typed, lowered program that check/check.lych produces for the code generator |

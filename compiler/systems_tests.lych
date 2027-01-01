@@ -93,11 +93,16 @@ test "in a package the common file belongs to it, and sees the files beside it" 
 	own := "import \"a.lych\"\nfn sys() int { return base() + 1 }\n"
 	_files(dir, ["k/a.lych", "fn base() int { return beside() }\n", "k/a.windows.lych", own, "k/a.linux.lych", own, "k/b.lych", "fn beside() int { return 3 }\n",
 		"main.lych", "import \"k\"\nfn main() { println(k.base(), k.sys()) }\n"])?
-	assert contains(server.summary(server.SmState{}, "${dir}/k"), "fn base()") || load.on_mac()
+	assert contains(server.summary(server.SmState{}, "${dir}/k"), "fn base()")
 	assert _says(dir, "main.lych", 0) == [] && _says(dir, "main.lych", load.LINUX) == []
 	// The file for another system is looked at with its package.
 	for mode in load.every_system() {
 		for f in ["a.linux.lych", "a.windows.lych"] { assert _says("${dir}/k", f, mode + load.CHECK + load.PACKAGE) == [] }
+	}
+	for f in ["a.linux.lych", "a.windows.lych"] {
+		path := "${dir}/k/${f}"
+		seen := server.check(path, read_file(path)?, {}, make(map[str]load.Parse), "", false)
+		assert map(seen.diags, d => d.d.code) == []
 	}
 }
 

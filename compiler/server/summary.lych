@@ -57,7 +57,7 @@ fn _file_or_dir(s SmState, path str) str {
 
 // The files of the package in a directory for this system, with the common file behind one for the system that imports it.
 fn package_names(dir str) []str {
-	out := load.names_for(dir, mode())
+	out := load.names_for(dir, here())
 	for n in out[..] {
 		common := load.common_file(n)
 		if common == n || contains(out, common) { continue }
@@ -156,12 +156,12 @@ fn sm_import(s SmState, path, import_path str) str {
 	if load.is_package(import_path) {
 		found := load.resolve(s.project, load.cache_dir(), import_path, s.verified).file
 		if found == "" || is_dir(found) { return found }
-		return load.file_for(found, path, mode())
+		return load.file_for(found, path, here())
 	}
 	full := paths.px_join(paths.dir(path), import_path)
 	file := paths.source_path(full)
 	if !file_exists(file) && is_dir(full) { return "" }
-	return load.file_for(file, path, mode())
+	return load.file_for(file, path, here())
 }
 
 fn sm_file(s SmState, path str) str {

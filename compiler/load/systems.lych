@@ -61,7 +61,7 @@ fn file_for(source, from str, mode int) str {
 fn own_file(l Loader, source str) str {
 	// The file that was named is in the program, whatever system it is for.
 	if l.main != "" && stands_in(l.main, source) { return l.main }
-	return _stand_in(source, l.target, path => {
+	return _stand_in(source, l.files_for, path => {
 		id := ld_key(path)
 		if has(l.given, id) || has(l.user_ids, id) { return true }
 		if ide := l.ide {
