@@ -176,6 +176,7 @@ fn find_root(dir str) str {
 // Reads the project whose root is `root`.
 fn load_project(root str) !Project {
 	text := pk_read(paths.px_join(root, "lychee.mod")) catch e { fail "cannot read lychee.mod: ${e}" }
+	_new_enough(text)?
 	m := parse_manifest(text) catch e { fail "lychee.mod: ${e}" }
 	lock := []
 	file := paths.px_join(root, "lychee.lock")
@@ -184,6 +185,17 @@ fn load_project(root str) !Project {
 		lock = parse_lock(locked) catch e { fail "lychee.lock: ${e}" }
 	}
 	return Project{root: root, manifest: m, lock: lock}
+}
+
+// Fails when a project asks for a newer compiler than this one. Before anything else is read: the file may have lines
+// that only the newer one knows.
+fn _new_enough(text str) ! {
+	for n, line in paths.px_lines(text) {
+		w := paths.words(line)
+		if len(w) == 2 && w[0] == "lychee" && version_cmp(w[1], paths.version()) > 0 {
+			fail "lychee.mod: line ${n + 1}: this project needs lychee ${w[1]} or newer; this is ${paths.version()}"
+		}
+	}
 }
 
 // The text of a file. Fails with the reason alone.

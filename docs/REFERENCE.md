@@ -1576,7 +1576,7 @@ lychee summary github.com/user/repo                  its public signatures
 lychee.mod
 	name example.com/me/app
 	version 0.1.0
-	lychee 0.10                                       the oldest compiler that builds it
+	lychee 0.10                                       the oldest compiler that builds it; an older one says so and stops
 	require github.com/user/repo v1.2.0
 	require example.com/team/lib v0.3.0 from ../lib
 
