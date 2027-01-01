@@ -91,5 +91,6 @@ fn __zip_device(part str) bool {
 	if last == '.' || last == ' ' { return true }
 	stem := upper(trim(split(part, ".")[0]))
 	if contains(["CON", "PRN", "AUX", "NUL", "CONIN$", "CONOUT$"], stem) { return true }
+	if len(stem) == 5 && (starts_with(stem, "COM") || starts_with(stem, "LPT")) && contains(["\xC2\xB9", "\xC2\xB2", "\xC2\xB3"], stem[3..]) { return true }
 	return len(stem) == 4 && (starts_with(stem, "COM") || starts_with(stem, "LPT")) && stem[3] >= '0' && stem[3] <= '9'
 }
