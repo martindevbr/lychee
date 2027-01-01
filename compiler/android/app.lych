@@ -190,8 +190,9 @@ fn manifest(a App) !Tag {
 	first := Tag{name: "intent-filter", inside: [Tag{name: "action", attrs: [text_attr("name", "android.intent.action.MAIN")]}, Tag{name: "category", attrs: [text_attr("name", "android.intent.category.LAUNCHER")]}]}
 	// The page stays when the screen turns, changes its size or gets a keyboard: 0x40001FF0 are all of these.
 	screen := Tag{name: "activity", attrs: [text_attr("name", "lychee.app.Main"), yes("exported", true), attr("configChanges", FLAGS, 0x40001FF0), attr("windowSoftInputMode", FLAGS, 0x10)], inside: [first]}
-	// 2: there is one screen of the app, and it gets the link, what others share, and the touch on a notification
-	if a.link != "" || a.receives != [] || a.notes { append(screen.attrs, attr("launchMode", NUMBER, 2)) }
+	// 2: there is one screen of the app, and it gets the link and what others share. A touch on the picture of the app then ends what
+	// stands over the page, such as a choice of files, so no other app is like that.
+	if a.link != "" || a.receives != [] { append(screen.attrs, attr("launchMode", NUMBER, 2)) }
 	// Both ways of holding it so: sensorLandscape and sensorPortrait.
 	if a.held == "landscape" { append(screen.attrs, attr("screenOrientation", NUMBER, 6)) }
 	if a.held == "portrait" { append(screen.attrs, attr("screenOrientation", NUMBER, 7)) }
@@ -223,6 +224,13 @@ fn manifest(a App) !Tag {
 	if a.camera { append(rights, "CAMERA") }
 	if a.sound { append(rights, ["RECORD_AUDIO", "MODIFY_AUDIO_SETTINGS"]...) }
 	for name in rights { append(inside, Tag{name: "uses-permission", attrs: [text_attr("name", "android.permission.${name}")]}) }
+	// A permission alone would keep the app from everybody without the thing, in Google Play.
+	parts := []
+	if a.camera { append(parts, ["camera", "camera.autofocus"]...) }
+	if a.sound { append(parts, "microphone") }
+	if a.place { append(parts, ["location", "location.gps", "location.network"]...) }
+	if a.peers { append(parts, "wifi") }
+	for name in parts { append(inside, Tag{name: "uses-feature", attrs: [text_attr("name", "android.hardware.${name}"), yes("required", false)]}) }
 	if a.behind { append(app.inside, Tag{name: "service", attrs: [text_attr("name", "lychee.app.Behind"), text_attr("permission", "android.permission.BIND_JOB_SERVICE"), yes("exported", false)]}) }
 	if a.notes {
 		started := Tag{name: "intent-filter", inside: [Tag{name: "action", attrs: [text_attr("name", "android.intent.action.BOOT_COMPLETED")]}]}
@@ -399,7 +407,7 @@ fn _collect(root, prefix str, mine []str, out Packed) ! {
 
 fn _secret(path str) bool {
 	ext := lower(path_ext(path))
-	return any(split(path, "/"), n => starts_with(n, ".")) || contains([".key", ".pem", ".p12", ".pfx", ".jks", ".ppk", ".keystore"], ext)
+	return any(split(path, "/"), n => starts_with(n, ".")) || contains([".key", ".pem", ".p12", ".pfx", ".jks", ".ppk", ".keystore", ".p8", ".mobileprovision", ".der", ".bks"], ext)
 }
 
 // A private key as PEM, also in a text of two bytes for each letter, as Windows writes some.

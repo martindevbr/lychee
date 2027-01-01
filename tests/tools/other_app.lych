@@ -1,0 +1,157 @@
+// Small programs for a phone beside the app of a trial: they give it what an app of Lychee would not.
+
+import "../../compiler/android"
+
+// A signed app. `id` is its name, `code` its classes as compiler/android/dex.lych reads them, `parts` its screens and the like.
+fn other_app(id, label, code str, parts []android.Tag) ![]byte {
+	sdk := android.Tag{name: "uses-sdk", attrs: [android.attr("minSdkVersion", android.NUMBER, 24), android.attr("targetSdkVersion", android.NUMBER, 33)]}
+	program := android.Tag{name: "application", attrs: [android.text_attr("label", label)], inside: parts}
+	root := android.Tag{name: "manifest", attrs: [android.Attr{name: "package", kind: android.TEXT, text: id}, android.attr("versionCode", android.NUMBER, 1)], inside: [sdk, program]}
+	entries := [android.Entry{name: "AndroidManifest.xml", data: str(android.xml(root))}, android.Entry{name: "classes.dex", data: str(android.dex(code))}]
+	return android.sign(android.archive(entries), android.new_signer()?)?
+}
+
+// A program that lies about its files. Its screen Send shares content://org.lychee.forge/NAME with the app `to` as a picture, where NAME is
+// the text `file` that it is started with. Each file is a picture in SVG with a script, which also runs as HTML, and NAME chooses the type
+// that the program claims. Its name is in it, so that the files have
+// different lengths. It never says what the file `slow` is called.
+fn forger(to str) ![]byte {
+	kinds := ""
+	for k in [["svg", "image/SVG+xml"], ["comma", "image/x,text/html"], ["page", "text/html"]] {
+		kinds += "const-string v1 ${k[0]}
+	invoke-virtual v1 v0 Ljava/lang/String;->equals(Ljava/lang/Object;)Z
+	move-result v1
+	if-eqz v1 :not_${k[0]}
+	const-string v0 ${k[1]}
+	return-object v0
+	:not_${k[0]}
+	"
+	}
+	code := "
+.class Lforge/Send; Landroid/app/Activity;
+.method direct <init>()V 1
+	invoke-direct p0 Landroid/app/Activity;-><init>()V
+	return-void
+
+.method virtual onCreate(Landroid/os/Bundle;)V 6
+	invoke-super p0 p1 Landroid/app/Activity;->onCreate(Landroid/os/Bundle;)V
+	invoke-virtual p0 Landroid/app/Activity;->getIntent()Landroid/content/Intent;
+	move-result-object v0
+	const-string v1 file
+	invoke-virtual v0 v1 Landroid/content/Intent;->getStringExtra(Ljava/lang/String;)Ljava/lang/String;
+	move-result-object v1
+	const-string v2 content://org.lychee.forge/
+	invoke-virtual v2 v1 Ljava/lang/String;->concat(Ljava/lang/String;)Ljava/lang/String;
+	move-result-object v1
+	invoke-static v1 Landroid/net/Uri;->parse(Ljava/lang/String;)Landroid/net/Uri;
+	move-result-object v1
+	new-instance v0 Landroid/content/Intent;
+	const-string v2 android.intent.action.SEND
+	invoke-direct v0 v2 Landroid/content/Intent;-><init>(Ljava/lang/String;)V
+	const-string v2 image/png
+	invoke-virtual v0 v2 Landroid/content/Intent;->setType(Ljava/lang/String;)Landroid/content/Intent;
+	const-string v2 android.intent.extra.STREAM
+	invoke-virtual v0 v2 v1 Landroid/content/Intent;->putExtra(Ljava/lang/String;Landroid/os/Parcelable;)Landroid/content/Intent;
+	const-string v2 ${to}
+	const-string v3 lychee.app.Main
+	invoke-virtual v0 v2 v3 Landroid/content/Intent;->setClassName(Ljava/lang/String;Ljava/lang/String;)Landroid/content/Intent;
+	const v2 ${0x10000001}
+	invoke-virtual v0 v2 Landroid/content/Intent;->addFlags(I)Landroid/content/Intent;
+	invoke-virtual p0 v0 Landroid/content/Context;->startActivity(Landroid/content/Intent;)V
+	invoke-virtual p0 Landroid/app/Activity;->finish()V
+	return-void
+
+.class Lforge/Files; Landroid/content/ContentProvider;
+.method direct <init>()V 1
+	invoke-direct p0 Landroid/content/ContentProvider;-><init>()V
+	return-void
+
+.method virtual onCreate()Z 2
+	const/4 v0 1
+	return v0
+
+.method virtual getType(Landroid/net/Uri;)Ljava/lang/String; 4
+	invoke-virtual p1 Landroid/net/Uri;->getLastPathSegment()Ljava/lang/String;
+	move-result-object v0
+	${kinds}const-string v0 image/png
+	return-object v0
+
+.method virtual openFile(Landroid/net/Uri;Ljava/lang/String;)Landroid/os/ParcelFileDescriptor; 8
+	:try
+	invoke-virtual p0 Landroid/content/ContentProvider;->getContext()Landroid/content/Context;
+	move-result-object v0
+	invoke-virtual v0 Landroid/content/Context;->getCacheDir()Ljava/io/File;
+	move-result-object v0
+	invoke-virtual p1 Landroid/net/Uri;->getLastPathSegment()Ljava/lang/String;
+	move-result-object v1
+	new-instance v2 Ljava/io/File;
+	invoke-direct v2 v0 v1 Ljava/io/File;-><init>(Ljava/io/File;Ljava/lang/String;)V
+	new-instance v3 Ljava/io/FileOutputStream;
+	invoke-direct v3 v2 Ljava/io/FileOutputStream;-><init>(Ljava/io/File;)V
+	const-string v0 <!--
+	invoke-virtual v0 v1 Ljava/lang/String;->concat(Ljava/lang/String;)Ljava/lang/String;
+	move-result-object v0
+	const-string v1 --><svg xmlns='http://www.w3.org/2000/svg'><script>console.log('TRIAL forged ran')</script></svg>
+	invoke-virtual v0 v1 Ljava/lang/String;->concat(Ljava/lang/String;)Ljava/lang/String;
+	move-result-object v0
+	invoke-virtual v0 Ljava/lang/String;->getBytes()[B
+	move-result-object v0
+	invoke-virtual v3 v0 Ljava/io/OutputStream;->write([B)V
+	invoke-virtual v3 Ljava/io/OutputStream;->close()V
+	const v0 ${0x10000000}
+	invoke-static v2 v0 Landroid/os/ParcelFileDescriptor;->open(Ljava/io/File;I)Landroid/os/ParcelFileDescriptor;
+	move-result-object v0
+	:tried
+	return-object v0
+	:failed
+	move-exception v0
+	const/4 v0 0
+	return-object v0
+	.catch Ljava/io/IOException; :try :tried :failed
+
+.method virtual query(Landroid/net/Uri;[Ljava/lang/String;Ljava/lang/String;[Ljava/lang/String;Ljava/lang/String;)Landroid/database/Cursor; 13
+	invoke-virtual p1 Landroid/net/Uri;->getLastPathSegment()Ljava/lang/String;
+	move-result-object v6
+	const-string v1 slow
+	invoke-virtual v1 v6 Ljava/lang/String;->equals(Ljava/lang/Object;)Z
+	move-result v1
+	if-eqz v1 :quick
+	const-string v1 300000
+	invoke-static v1 Ljava/lang/Long;->parseLong(Ljava/lang/String;)J
+	move-result-wide v2
+	:try
+	invoke-static v2 v3 Ljava/lang/Thread;->sleep(J)V
+	:tried
+	goto :quick
+	:woken
+	move-exception v1
+	:quick
+	const/4 v5 0
+	const/4 v4 1
+	new-array v0 v4 [Ljava/lang/String;
+	const-string v1 _display_name
+	aput-object v1 v0 v5
+	new-instance v1 Landroid/database/MatrixCursor;
+	invoke-direct v1 v0 Landroid/database/MatrixCursor;-><init>([Ljava/lang/String;)V
+	new-array v0 v4 [Ljava/lang/Object;
+	aput-object v6 v0 v5
+	invoke-virtual v1 v0 Landroid/database/MatrixCursor;->addRow([Ljava/lang/Object;)V
+	return-object v1
+	.catch Ljava/lang/InterruptedException; :try :tried :woken
+
+.method virtual insert(Landroid/net/Uri;Landroid/content/ContentValues;)Landroid/net/Uri; 4
+	const/4 v0 0
+	return-object v0
+
+.method virtual delete(Landroid/net/Uri;Ljava/lang/String;[Ljava/lang/String;)I 5
+	const/4 v0 0
+	return v0
+
+.method virtual update(Landroid/net/Uri;Landroid/content/ContentValues;Ljava/lang/String;[Ljava/lang/String;)I 6
+	const/4 v0 0
+	return v0
+"
+	screen := android.Tag{name: "activity", attrs: [android.text_attr("name", "forge.Send"), android.yes("exported", true)]}
+	files := android.Tag{name: "provider", attrs: [android.text_attr("name", "forge.Files"), android.text_attr("authorities", "org.lychee.forge"), android.yes("exported", false), android.yes("grantUriPermissions", true)]}
+	return other_app("org.lychee.forge", "Forger", code, [screen, files])
+}

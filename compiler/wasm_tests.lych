@@ -433,6 +433,8 @@ const make = (agent, prompt) => { const globalThis = { navigator: view(agent) };
   said.push(await p.place('5')); await p.place('1').catch(e => said.push(e.message)); p.front();
   p = make('x/LycheePhone-place y', (a, b) => { said.push(a + ' ' + b); return 'now'; });
   said.push(p.can('share') + ' ' + p.can('place') + ' ' + p.can('receive'));
+  const back = make('x/LycheeNotify/LycheePhone-place-background/LycheeBackground', () => '');
+  said.push(back.can('background') + ' ' + back.can('receive'));
   p.share('a;', 'ü'); said.push(p.order('background', '5')); p.awake('1'); p.buzz('no');
   console.log(said.join('\\n'));
 })();"
@@ -442,5 +444,5 @@ const make = (agent, prompt) => { const globalThis = { navigator: view(agent) };
 	delete_file(path)?
 	assert r.err == ""
 	assert lines(trim(r.out)) == ["true false false", "order ", "{\"title\":\"a\",\"text\":\"b\"}", "[[\"x.txt\",\"text/plain\",3]]", "buzz 15,60,15", "lock screen", "free", "-30.5;51.25;9", "there was no answer in time", "hears visibilitychange",
-		"true true false", "lychee:phone share;a%3B;%C3%BC", "lychee:phone background;5", "now", "lychee:phone awake;1", "lychee:phone buzz;no"]
+		"true true false", "true false", "lychee:phone share;a%3B;%C3%BC", "lychee:phone background;5", "now", "lychee:phone awake;1", "lychee:phone buzz;no"]
 }

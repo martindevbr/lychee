@@ -4,7 +4,7 @@
     // taken from there; for the rest an app asks its shell with prompt(), which answers at once.
 
     {
-      const agent = globalThis.navigator?.userAgent ?? "", own = agent.match(/\/LycheePhone\S*/)?.[0];
+      const agent = globalThis.navigator?.userAgent ?? "", own = agent.match(/\/LycheePhone[^/\s]*/)?.[0];
       const order = (...f) => own ? prompt("lychee:phone", f.map(encodeURIComponent).join(";")) ?? "" : "";
       const where = p => [p.coords.latitude, p.coords.longitude, p.coords.accuracy].join(";");
       const lost = e => ["", "it is not allowed", "the phone does not know where it is", "there was no answer in time"][e.code] || e.message;

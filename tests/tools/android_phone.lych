@@ -6,6 +6,7 @@
 
 import "std/fs"
 import "std/time"
+import "other_app.lych"
 import "phone.lych"
 
 const ID = "org.lychee.phone"
@@ -85,6 +86,67 @@ fn receiving(t Trial) {
 	picture(t, "3-gift")
 }
 
+fn nothing(t Trial, what, text str) {
+	sleep(4000)
+	check(t, what, !any(said_all(), l => contains(l, "TRIAL ${text}")), "it did")
+}
+
+// What another program can send that it should not.
+fn forged(t Trial) {
+	app := path_join(t.out, "forge.apk")
+	write_file(app, str(forger(ID) catch e { [] })) catch e { }
+	adb(["uninstall", "org.lychee.forge"])
+	seen := adb(["install", app])
+	check(t, "the program that lies installs", contains(seen, "Success"), seen)
+	send := (name str) => { println(shell("am start -n org.lychee.forge/forge.Send --es file ${name}")) }
+	shell("am force-stop ${ID}")
+	adb(["logcat", "-c"])
+	send("svg")
+	said(t, "file svg image/svg+xml")
+	said(t, "first svg 104")
+	send("comma")
+	said(t, "file comma image/x,text/html")
+	said(t, "first comma 104")
+	nothing(t, "a file that says it is a picture does not run in the page", "forged ran")
+	send("page")
+	println(shell("am start -a android.intent.action.SEND -t image/png --eu android.intent.extra.STREAM content://${ID}.photos/mine.png -n ${ID}/lychee.app.Main"))
+	println(shell("am start -a android.intent.action.SEND -t image/png --eu android.intent.extra.STREAM content://0@${ID}.photos/mine.png -n ${ID}/lychee.app.Main"))
+	nothing(t, "no file of a type that the app does not take", "file page")
+	check(t, "and none of its own", !any(said_all(), l => contains(l, "TRIAL file mine")), "it came")
+	// Before the page can ask for the first one.
+	adb(["logcat", "-c"])
+	shell("am force-stop ${ID}; for w in quick1 quick2; do am start -a android.intent.action.SEND -t text/plain --es android.intent.extra.TEXT $w -n ${ID}/lychee.app.Main; done")
+	said(t, "received [quick1] 0")
+	said(t, "received [quick2] 0")
+	// The program does not answer for five minutes.
+	shell("am force-stop ${ID}")
+	adb(["logcat", "-c"])
+	send("slow")
+	said(t, "begun")
+	shell("am start -a android.intent.action.SEND -t text/plain --es android.intent.extra.TEXT meanwhile -n ${ID}/lychee.app.Main")
+	said(t, "received [meanwhile] 0")
+	check(t, "the slow program is still waited for", !any(said_all(), l => contains(l, "TRIAL file slow")), "it has answered")
+	adb(["uninstall", "org.lychee.forge"])
+}
+
+// Two notifications whose names Java counts as one, and another program that says it was one.
+fn touching(t Trial) {
+	open(ID)
+	ready(ID, "Twins")
+	adb(["logcat", "-c"])
+	tap(t, ["Twins"])
+	sleep(2000)
+	shell("cmd statusbar expand-notifications")
+	sleep(2000)
+	picture(t, "4-twins")
+	tap(t, ["Twin Aa"])
+	said(t, "touched Aa")
+	adb(["logcat", "-c"])
+	shell("cmd statusbar collapse")
+	shell("am start -n ${ID}/lychee.app.Main --es lychee.note forged --es lychee.seal x")
+	nothing(t, "another program cannot say that a notification was touched", "touched ")
+}
+
 fn placing(t Trial) {
 	shell("settings put secure location_mode 3")
 	adb(["emu", "geo", "fix", "-51.235", "-30.035"])
@@ -98,6 +160,7 @@ fn placing(t Trial) {
 	said(t, "place -3003 -5123 ")
 	adb(["emu", "geo", "fix", "-51.255", "-30.055"])
 	said(t, "follow -3005 -5125 ")
+	said(t, "also -3003 -5123 ")
 }
 
 fn behind(t Trial) {
@@ -109,6 +172,7 @@ fn behind(t Trial) {
 	adb(["logcat", "-c"])
 	println(shell("cmd jobscheduler run -f ${ID} 1"))
 	said(t, "behind ran ")
+	said(t, "behind can true")
 	sleep(3000)
 	check(t, "a notification out of the work", contains(shell("dumpsys notification --noredact"), "Work is done"), "it is not there")
 	check(t, "the work ends by itself", !contains(shell("dumpsys activity services ${ID}"), "lychee.app.Behind"), "it still runs")
@@ -139,7 +203,7 @@ fn game(t Trial, app str) {
 	check(t, "the bars are gone", !any(nodes(), n => contains(n, "com.android.systemui")), "they are there")
 	tap(t, ["Look"])
 	for _ in 0..2 { tap(t, ["While using the app", "WHILE USING THE APP"]) }
-	said(t, "live audio live, video live")
+	said(t, "live audio live + video live")
 	// The bars stay away when the app comes back.
 	adb(["shell", "input", "keyevent", "HOME"])
 	sleep(2000)
@@ -151,7 +215,7 @@ fn game(t Trial, app str) {
 fn main() ! {
 	key := env("LYCHEE_ANDROID_KEY") or ""
 	if key == "" { fail "set LYCHEE_ANDROID_KEY to a file for the trial" }
-	lychee := args()[0]
+	lychee := compiler(args()[0])?
 	t := Trial{out: args()[1], id: ID}
 	make_dir(t.out)?
 	app := path_join(t.out, "phone.apk")
@@ -188,6 +252,8 @@ fn main() ! {
 	said(t, "front true")
 	placing(t)
 	receiving(t)
+	forged(t)
+	touching(t)
 	behind(t)
 	write_file(path_join(t.out, "log.txt"), log())?
 	check(t, "no error of the system", !crashed(log(), ID), "see log.txt")

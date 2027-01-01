@@ -23,12 +23,13 @@ globalThis.lab = {
     if (!navigator.gpu) return "no";
     return await navigator.gpu.requestAdapter() ? "yes" : "no adapter";
   },
-  // The live picture, and the sound.
+  // The sound and the live picture, asked for at once by two parts of the page.
   async live() {
-    const s = await navigator.mediaDevices.getUserMedia({ video: true, audio: true });
-    const all = s.getTracks().map(t => t.kind + " " + t.readyState).sort().join(", ");
-    s.getTracks().forEach(t => t.stop());
-    return all;
+    const get = async what => {
+      const s = await navigator.mediaDevices.getUserMedia(what);
+      return s.getTracks().map(t => { const all = t.kind + " " + t.readyState; t.stop(); return all; }).join();
+    };
+    return (await Promise.all([get({ audio: true }), get({ video: true })])).join(" + ");
   },
   // Calls lab.at with the place of each finger that comes, and how many there are.
   touch() { look.onclick = () => lab.look(); board.addEventListener("pointerdown", e => lab.at(`${Math.round(e.clientX)} ${Math.round(e.clientY)} ${e.pointerType}`)); },

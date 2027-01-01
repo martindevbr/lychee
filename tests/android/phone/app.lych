@@ -3,7 +3,7 @@ import "std/notify"
 import "std/phone"
 import "std/ui"
 
-struct State { ticks int  worst int  last int  picture str  follow int }
+struct State { ticks int  worst int  last int  picture str  follow int  files []str  first str }
 
 fn say(text str) {
 	js_call("console.log", ["TRIAL ${text}"])
@@ -14,7 +14,8 @@ fn view(s State) Html {
 		<p><button onclick=${() => phone_share("A list", "Milk; ü & bread")}>Share text</button> <button onclick=${() => share(s)}>Share file</button></p>
 		<p><button onclick=${() => where(s)}>Where</button> <button onclick=${() => buzz()}>Buzz</button></p>
 		<p><button onclick=${() => phone_awake(true)}>Awake</button> <button onclick=${() => phone_awake(false)}>Sleepy</button></p>
-		<p><button onclick=${() => work(s)}>Work</button></p>
+		<p><button onclick=${() => work(s)}>Work</button> <button onclick=${() => twins()}>Twins</button></p>
+		${map(s.files, url => html("<iframe src=${url} height='20'></iframe>"))}
 		${when(s.picture != "", html("<img id='gift' alt='a gift' src=${s.picture} onload=${() => say("picture ${js_call("gift.naturalWidth", [])}")}>"))}")
 }
 
@@ -31,10 +32,16 @@ fn told(p PhonePlace) str {
 }
 
 fn where(s State) {
+	phone_place(0, p => say("also ${told(p)}"))
 	phone_place(0, p => {
 		say("place ${told(p)}")
 		if s.follow == 0 { s.follow = phone_follow(q => say("follow ${told(q)}")) }
 	})
+}
+
+// Java makes one number of these two names.
+fn twins() {
+	for id in ["Aa", "BB"] { notify(id, "Twin ${id}", "one of two") }
 }
 
 fn buzz() {
@@ -70,7 +77,11 @@ fn main() {
 		for f in g.files {
 			say("file ${f.name} ${f.kind}")
 			s.picture = f.url
+			append(s.files, f.url)
+			if s.first == "" { s.first = f.url }
 		}
+		// The address of the first file still gives the first one.
+		if g.files != [] { request("GET", s.first, "", r => say("first ${g.files[0].name} ${len(r.body)}")) }
 	})
 	phone_front(on => say("front ${on}"))
 	notify_touched(id => say("touched ${id}"))
@@ -79,6 +90,7 @@ fn main() {
 		runs := (parse_int(n) or 0) + 1
 		js_call("localStorage.setItem", ["runs", "${runs}"])
 		say("behind ran ${runs}")
+		say("behind can ${phone_can("background")}")
 		notify("behind", "Work is done", "run ${runs}")
 		done()
 	})

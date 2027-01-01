@@ -81,8 +81,8 @@ fn peer_print(text str) str {
 // peer_key("Escape") for the page, or peer_close().
 fn peer_back(f fn()) {
 	id := __ui_page().next
-	__peer_give(id, _ => f())
-	if __peer_can() { js_call("prompt", ["lychee:peer", "back;${id}"]) }
+	name := __peer_give(id, _ => f())
+	if __peer_can() { js_call("prompt", ["lychee:peer", "back;${name}"]) }
 }
 
 // Presses a key in the page of peer_open: Escape, Enter, Tab, or an arrow such as ArrowUp. Another name does nothing.
@@ -100,17 +100,17 @@ fn peer_find(port, wait int, f fn([]str)) {
 		return
 	}
 	id := __ui_page().next
-	__peer_give(id, p => {
+	name := __peer_give(id, p => {
 		delete(__ui_page().calls, id)
 		f(filter(split(p.body, ","), x => x != ""))
 	})
 	if wait <= 0 { wait = 450 }
-	js_call("prompt", ["lychee:peer", "find;${id};${wait};;;${port}"])
+	js_call("prompt", ["lychee:peer", "find;${name};${wait};;;${port}"])
 }
 
-// Listens for what programs in the network of the phone send to everybody by UDP at this port, for `wait` milliseconds, 0 for 4000 and
+// Listens for what comes to the phone by UDP at this port, by every network that it is in, as what servers send to everybody, for `wait` milliseconds, 0 for 4000 and
 // at most a minute. f gets the address of the sender and the text, once for each different text, and at the end "" and "", or why
-// it could not listen. Anybody in the network can send that, and say what is not so.
+// it could not listen. Anybody there can send that, and say what is not so.
 fn peer_hear(port, wait int, f fn(str, str)) {
 	if !__peer_can() || port < 1 || port > 65535 {
 		why := "only an app with `app allow peers` can do this"
@@ -119,26 +119,29 @@ fn peer_hear(port, wait int, f fn(str, str)) {
 		return
 	}
 	id := __ui_page().next
-	__peer_give(id, p => {
+	name := __peer_give(id, p => {
 		if p.status == 0 { delete(__ui_page().calls, id) }
 		f(p.print, p.body)
 	})
 	if wait <= 0 { wait = 4000 }
-	js_call("prompt", ["lychee:peer", "hear;${id};${min(wait, 60000)};;;${port}"])
+	js_call("prompt", ["lychee:peer", "hear;${name};${min(wait, 60000)};;;${port}"])
 }
 
 fn __peer_can() bool {
 	return js_call("navigator.userAgent.includes", ["/LycheePeers"]) == "true"
 }
 
-// The function of the page that hears the answers of the number `id`, which has to be the next one.
-fn __peer_give(id int, f fn(Peer)) {
-	js_give("lychee.peer${id}", text => {
+// Makes the function of the page that hears the answers of the number `id`, which has to be the next one, and gives its name for the
+// order. The time is in it, so that a late answer to the page before, which was loaded anew, finds nobody.
+fn __peer_give(id int, f fn(Peer)) str {
+	name := "${js_call("Date.now", [])}x${id}"
+	js_give("lychee.peer${name}", text => {
 		parts := split(text, ";")
 		status := parse_int(parts[0]) or 0
 		f(Peer{ok: status >= 200 && status < 300, status: status, print: parts[1], body: js_call("decodeURIComponent", [parts[2]])})
 		return ""
 	})
+	return name
 }
 
 fn __peer_no(f fn(Peer), why str) {
@@ -161,12 +164,12 @@ fn __peer(kind, url, print str, wait int, more []str, f fn(Peer)) {
 		return
 	}
 	id := __ui_page().next
-	__peer_give(id, p => {
+	name := __peer_give(id, p => {
 		delete(__ui_page().calls, id)
 		f(p)
 	})
 	if wait <= 0 { wait = 20000 }
-	order := [kind, "${id}", "${wait}", url, want]
+	order := [kind, name, "${wait}", url, want]
 	append(order, more...)
 	js_call("prompt", ["lychee:peer", join(map(order, x => url_encode(x)), ";")])
 }

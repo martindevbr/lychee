@@ -7,6 +7,19 @@ import "std/time"
 // `id` is the app that stands in front as far as the trial knows.
 struct Trial { failed int  out str  id str }
 
+// Whoever has this in the environment was started by a trial.
+const RUNNING = "LYCHEE_PHONE_TRIAL"
+
+// The path of the compiler that a trial works with, after a look at whether it is one: a trial that took its own program for the compiler
+// would start itself again and again.
+fn compiler(path str) !str {
+	if env(RUNNING) != none { fail "this trial was started by a trial, in the place of the compiler: nothing is done" }
+	wrong := "${path} is not the compiler of Lychee"
+	r := run_for(30, [path, "version"], RunOptions{env: {RUNNING: "1"}}) catch e { fail "${wrong}: ${e}" }
+	if r.code != 0 || !starts_with(r.out, "lychee ") { fail "${wrong}: ${trim(r.out + r.err)}" }
+	return path
+}
+
 fn adb(words []str) str {
 	line := ["adb"]
 	append(line, words...)
@@ -40,7 +53,7 @@ fn picture(t Trial, name str) {
 }
 
 fn build(lychee, key, source, out str) ! {
-	r := run_for(120, [lychee, "build", "--target", "android", source, "-o", out], RunOptions{env: {"LYCHEE_ANDROID_KEY": key}})?
+	r := run_for(120, [lychee, "build", "--target", "android", source, "-o", out], RunOptions{env: {"LYCHEE_ANDROID_KEY": key, RUNNING: "1"}})?
 	print(r.out + r.err)
 	if r.code != 0 { fail "cannot build ${source}" }
 }

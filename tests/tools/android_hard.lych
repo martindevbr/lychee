@@ -7,6 +7,7 @@
 import "../../compiler/android"
 import "std/fs"
 import "std/time"
+import "other_app.lych"
 import "phone.lych"
 
 const ID = "org.lychee.hard"
@@ -16,7 +17,7 @@ fn main() ! {
 	t := Trial{out: args()[1], id: ID}
 	make_dir(t.out)?
 	app := path_join(t.out, "hard.apk")
-	build(args()[0], env("LYCHEE_ANDROID_KEY") or "", "tests/android/hard/app.lych", app)?
+	build(compiler(args()[0])?, env("LYCHEE_ANDROID_KEY") or "", "tests/android/hard/app.lych", app)?
 	picker := path_join(t.out, "picker.apk")
 	empty := path_join(t.out, "empty.apk")
 	write_file(picker, str(giver("File", "Gives a file")?))?
@@ -33,6 +34,7 @@ fn main() ! {
 	said(t, "begins")
 	refusals(t)
 	notes(t)
+	icon(t)
 	files(t)
 	camera(t)
 	write_file(path_join(t.out, "hard.txt"), log())?
@@ -102,6 +104,22 @@ fn notes(t Trial) {
 	check(t, "a forced stop keeps it back", !comes("Soon came", 60), "it came")
 	open(ID)
 	check(t, "until the app is opened", comes("Soon came", 60), "it is not there")
+}
+
+// A touch on the picture of the app while the page waits for a choice of files: the choice stays.
+fn icon(t Trial) {
+	tap(t, ["Several"])
+	sleep(2000)
+	check(t, "the choice of files is open", !front(ID), "it is not")
+	adb(["shell", "input", "keyevent", "HOME"])
+	sleep(2000)
+	adb(["shell", "am", "start", "-a", "android.intent.action.MAIN", "-c", "android.intent.category.LAUNCHER", "-f", "0x10200000", "-n", "${ID}/lychee.app.Main"])
+	sleep(3000)
+	picture(t, "50-icon")
+	check(t, "and still after a touch on the picture of the app", !front(ID) && contains(adb(["shell", "dumpsys", "activity", "activities"]), "documentsui"), "it is gone")
+	adb(["shell", "input", "keyevent", "BACK"])
+	sleep(2000)
+	if !front(ID) { open(ID) }
 }
 
 // Chooses one of the programs that give files, in the drawer of the system's own.
@@ -232,9 +250,5 @@ fn giver(screen, label str) ![]byte {
 		android.Tag{name: "data", attrs: [android.Attr{name: "mimeType", id: 0x01010026, kind: android.TEXT, text: "*/*"}]},
 	]}
 	shown := android.Tag{name: "activity", attrs: [android.text_attr("name", "picker.${screen}"), android.text_attr("label", label), android.yes("exported", true)], inside: [offers]}
-	sdk := android.Tag{name: "uses-sdk", attrs: [android.attr("minSdkVersion", android.NUMBER, 24), android.attr("targetSdkVersion", android.NUMBER, 33)]}
-	program := android.Tag{name: "application", attrs: [android.text_attr("label", label)], inside: [shown]}
-	root := android.Tag{name: "manifest", attrs: [android.Attr{name: "package", kind: android.TEXT, text: "org.lychee.${lower(screen)}"}, android.attr("versionCode", android.NUMBER, 1)], inside: [sdk, program]}
-	entries := [android.Entry{name: "AndroidManifest.xml", data: str(android.xml(root))}, android.Entry{name: "classes.dex", data: str(android.dex(code))}]
-	return android.sign(android.archive(entries), android.new_signer()?)?
+	return other_app("org.lychee.${lower(screen)}", label, code, [shown])
 }

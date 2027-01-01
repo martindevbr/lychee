@@ -5,6 +5,7 @@
 
 import "../../tools/kit.lych"
 import "std/fs"
+import "phone.lych"
 
 const THINGS = [
 	"Trial of std/phone: 'Work' counts for some seconds in two threads, and the page still scrolls and answers meanwhile.",
@@ -16,6 +17,7 @@ const THINGS = [
 fn main() ! {
 	lychee := "target/release/lychee"
 	if os_name() == "windows" { lychee += ".exe" }
+	lychee = compiler(lychee) catch e { fail "${e}\nRun `lychee run tools/build.lych` first, in this directory." }
 	adb := "adb"
 	if len(args()) > 0 { adb = args()[0] }
 	make_dir("target/phone")?

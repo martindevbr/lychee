@@ -106,10 +106,6 @@ fn again(a App) str {
 		gifts = "invoke-virtual p0 p1 Llychee/app/Main;->take(Landroid/content/Intent;)Z
 	move-result v0
 	if-eqz v0 :other
-	iget-object v0 p0 Llychee/app/Main;->web:Landroid/webkit/WebView;
-	const-string v1 self.lychee&&lychee.received&&lychee.received()
-	const/4 v2 0
-	invoke-virtual v0 v1 v2 Landroid/webkit/WebView;->evaluateJavascript(Ljava/lang/String;Landroid/webkit/ValueCallback;)V
 	return-void
 	:other
 	"
@@ -184,11 +180,13 @@ fn shell(types [][]str, a App) str {
 	heard := ""
 	if a.place {
 		fields += place_fields()
+		begins += list_begin("askers")
 		asks += placing()
 		heard = place_answered()
 	}
 	if a.camera || a.sound {
 		fields += LIVE_FIELDS
+		begins += list_begin("live")
 		asks += live_main(a)
 		heard += live_answered()
 	}
@@ -196,11 +194,10 @@ fn shell(types [][]str, a App) str {
 	if heard != "" { asks += "\n.method virtual onRequestPermissionsResult(I[Ljava/lang/String;[I)V 8\n${heard}" }
 	gifts := ""
 	if a.receives != [] {
-		fields += ".field got Ljava/lang/String;\n.field gifts [Landroid/net/Uri;\n"
+		fields += GIFT_FIELDS
 		asks += receiving()
 		gifts = gift_asked()
-		// A screen that the system makes anew has had it already.
-		begins += "if-nez p1 :taken\ninvoke-virtual p0 Landroid/app/Activity;->getIntent()Landroid/content/Intent;\nmove-result-object v1\ninvoke-virtual p0 v1 Llychee/app/Main;->take(Landroid/content/Intent;)Z\n:taken\n"
+		begins += gifts_begin()
 	}
 	if a.phone { asks += phoning(a) }
 	// The frame keeps clear of the bars.
@@ -260,6 +257,7 @@ fn shell(types [][]str, a App) str {
 	classes := ""
 	if a.peers { classes = peers_classes(away) }
 	if a.saves { classes += saving_class(home, a.peers) }
+	if a.receives != [] { classes += gift_class(a.receives) }
 	if a.behind && a.phone {
 		asks += behind_main()
 		classes += behind_classes(home, can, a.notes)

@@ -105,7 +105,11 @@ jobs:
       - name: A game
         if: ${{ !cancelled() && matrix.api >= 33 }}
         timeout-minutes: 7
-        run: timeout -k 5 360 target/release/lychee run tests/tools/android_phone.lych target/release/lychee target/game game
+        run: |
+          timeout -k 5 360 target/release/lychee run tests/tools/android_phone.lych target/release/lychee target/game game
+          # A phone without a camera may have it too.
+          "$(ls -d "$ANDROID_HOME"/build-tools/* | sort -V | tail -1)/aapt2" dump badging target/game/game.apk | tee target/game/badging.txt
+          grep "uses-feature-not-required: name='android.hardware.camera'" target/game/badging.txt
       - name: What it wrote
         if: always()
         timeout-minutes: 1

@@ -4,8 +4,9 @@
 // The number of this question among those to the user.
 const ASK_PLACE = 3
 
+// Who waits for the answer of the user; all of them are of our own page.
 fn place_fields() str {
-	return ".field asker Landroid/webkit/GeolocationPermissions$Callback;
+	return ".field askers Ljava/util/ArrayList;
 .field where Ljava/lang/String;
 "
 }
@@ -48,7 +49,7 @@ fn placing() str {
 	:no
 	return v1
 
-.method virtual locate(Ljava/lang/String;Landroid/webkit/GeolocationPermissions$Callback;)V 7
+.method virtual locate(Ljava/lang/String;Landroid/webkit/GeolocationPermissions$Callback;)V 8
 	invoke-virtual p0 Llychee/app/Main;->seen()Z
 	move-result v0
 	if-eqz v0 :ask
@@ -57,7 +58,11 @@ fn placing() str {
 	return-void
 	:ask
 	iput-object p1 p0 Llychee/app/Main;->where:Ljava/lang/String;
-	iput-object p2 p0 Llychee/app/Main;->asker:Landroid/webkit/GeolocationPermissions$Callback;
+	iget-object v1 p0 Llychee/app/Main;->askers:Ljava/util/ArrayList;
+	invoke-virtual v1 Ljava/util/ArrayList;->isEmpty()Z
+	move-result v2
+	invoke-virtual v1 p2 Ljava/util/ArrayList;->add(Ljava/lang/Object;)Z
+	if-eqz v2 :open
 	const/4 v0 2
 	new-array v0 v0 [Ljava/lang/String;
 	const/4 v1 0
@@ -68,23 +73,46 @@ fn placing() str {
 	aput-object v2 v0 v1
 	const/4 v1 ${ASK_PLACE}
 	invoke-virtual p0 v0 v1 Landroid/app/Activity;->requestPermissions([Ljava/lang/String;I)V
+	:open
+	return-void
+
+# What the user has said, for everybody who waits for it.
+.method virtual placed()V 9
+	iget-object v0 p0 Llychee/app/Main;->askers:Ljava/util/ArrayList;
+	invoke-virtual v0 Ljava/util/ArrayList;->toArray()[Ljava/lang/Object;
+	move-result-object v1
+	invoke-virtual v0 Ljava/util/ArrayList;->clear()V
+	iget-object v2 p0 Llychee/app/Main;->where:Ljava/lang/String;
+	invoke-virtual p0 Llychee/app/Main;->seen()Z
+	move-result v3
+	const/4 v4 0
+	array-length v5 v1
+	const/4 v6 0
+	:next
+	if-ge v6 v5 :done
+	aget-object v7 v1 v6
+	check-cast v7 Landroid/webkit/GeolocationPermissions$Callback;
+	invoke-interface v7 v2 v3 v4 Landroid/webkit/GeolocationPermissions$Callback;->invoke(Ljava/lang/String;ZZ)V
+	add-int/lit8 v6 v6 1
+	goto :next
+	:done
 	return-void
 "
+}
+
+// Lines for Main.onCreate, where v1 is free: a field that is an empty list.
+fn list_begin(name str) str {
+	return "new-instance v1 Ljava/util/ArrayList;
+	invoke-direct v1 Ljava/util/ArrayList;-><init>()V
+	iput-object v1 p0 Llychee/app/Main;->${name}:Ljava/util/ArrayList;
+	"
 }
 
 // What the user has said, for Main.onRequestPermissionsResult, where p1 is the number of the question.
 fn place_answered() str {
 	return "const/4 v0 ${ASK_PLACE}
 	if-ne p1 v0 :other
-	iget-object v0 p0 Llychee/app/Main;->asker:Landroid/webkit/GeolocationPermissions$Callback;
-	if-eqz v0 :nobody
-	iget-object v1 p0 Llychee/app/Main;->where:Ljava/lang/String;
-	invoke-virtual p0 Llychee/app/Main;->seen()Z
-	move-result v2
-	const/4 v3 0
-	invoke-interface v0 v1 v2 v3 Landroid/webkit/GeolocationPermissions$Callback;->invoke(Ljava/lang/String;ZZ)V
-	iput-object v3 p0 Llychee/app/Main;->asker:Landroid/webkit/GeolocationPermissions$Callback;
-	:nobody
+	invoke-virtual p0 Llychee/app/Main;->placed()V
 	return-void
 	:other
 	"

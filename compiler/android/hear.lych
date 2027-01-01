@@ -1,8 +1,9 @@
 // Hearing what programs in the network of the phone call out by UDP, for std/peer: most servers that want to be found
 // send a few words to everybody every second or two.
 
-// Different messages that one order hands on; somebody who sends more is not heard.
+// Different messages that one order hands on, of all and of one sender; somebody who sends more is not heard.
 const HEARD_MOST = 256
+const HEARD_OF_ONE = 32
 
 // Methods of lychee.app.Peer.
 fn hearing() str {
@@ -76,6 +77,8 @@ fn hearing() str {
 	invoke-virtual p1 v2 Ljava/net/DatagramSocket;->bind(Ljava/net/SocketAddress;)V
 	new-instance v1 Ljava/util/HashSet;
 	invoke-direct v1 Ljava/util/HashSet;-><init>()V
+	new-instance v9 Ljava/util/HashMap;
+	invoke-direct v9 Ljava/util/HashMap;-><init>()V
 	const v2 8192
 	new-array v2 v2 [B
 	:next
@@ -93,6 +96,7 @@ fn hearing() str {
 	move-result-object v3
 	invoke-virtual v3 Ljava/net/InetAddress;->getHostAddress()Ljava/lang/String;
 	move-result-object v3
+	move-object v10 v3
 	const-string v4 :
 	invoke-virtual v3 v4 Ljava/lang/String;->contains(Ljava/lang/CharSequence;)Z
 	move-result v4
@@ -115,9 +119,24 @@ fn hearing() str {
 	invoke-virtual v3 v4 Ljava/lang/String;->concat(Ljava/lang/String;)Ljava/lang/String;
 	move-result-object v3
 	# The same words again say nothing new.
-	invoke-virtual v1 v3 Ljava/util/HashSet;->add(Ljava/lang/Object;)Z
+	invoke-virtual v1 v3 Ljava/util/HashSet;->contains(Ljava/lang/Object;)Z
 	move-result v4
-	if-eqz v4 :next
+	if-nez v4 :next
+	invoke-virtual v9 v10 Ljava/util/HashMap;->get(Ljava/lang/Object;)Ljava/lang/Object;
+	move-result-object v6
+	const/4 v5 0
+	if-eqz v6 :first
+	check-cast v6 Ljava/lang/Integer;
+	invoke-virtual v6 Ljava/lang/Integer;->intValue()I
+	move-result v5
+	:first
+	const v6 ${HEARD_OF_ONE}
+	if-ge v5 v6 :next
+	add-int/lit8 v5 v5 1
+	invoke-static v5 Ljava/lang/Integer;->valueOf(I)Ljava/lang/Integer;
+	move-result-object v5
+	invoke-virtual v9 v10 v5 Ljava/util/HashMap;->put(Ljava/lang/Object;Ljava/lang/Object;)Ljava/lang/Object;
+	invoke-virtual v1 v3 Ljava/util/HashSet;->add(Ljava/lang/Object;)Z
 	const-string v4 200;
 	invoke-virtual v4 v3 Ljava/lang/String;->concat(Ljava/lang/String;)Ljava/lang/String;
 	move-result-object v3

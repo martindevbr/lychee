@@ -18,7 +18,7 @@ const HOLE = "com.android.internal.display.cutout.emulation.tall"
 
 fn main() ! {
 	if env("LYCHEE_ANDROID_KEY") == none { fail "set LYCHEE_ANDROID_KEY to a file for the trial" }
-	lychee := full_path(args()[0])?
+	lychee := compiler(full_path(args()[0])?)?
 	t := Trial{out: args()[1], id: ID}
 	make_dir(t.out)?
 	server := path_join(t.out, "server.exe")
@@ -281,6 +281,13 @@ fn hears(t Trial) {
 	said(t, "heard [127.0.0.1] {\"two\":\"ü; 1\"}")
 	said(t, "heard [] ")
 	check(t, "the same words are given once", len(split(log(), "] {\"one")) == 2, "they come again")
+	adb(["logcat", "-c"])
+	tap(t, ["Hear"])
+	said(t, "hears")
+	adb(["shell", "i=0; while [ $i -lt 40 ]; do echo -n \"many$i.\" | timeout 1 nc -u 127.0.0.1 47491; i=$((i+1)); done"])
+	said(t, "heard [] ")
+	many := len(split(log(), "] many")) - 1
+	check(t, "one sender does not take all the places", many > 20 && many <= 32, "${many} of 40")
 	check(t, "and lets it go", !contains(locks(), "lychee.peer"), locks())
 }
 

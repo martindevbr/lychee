@@ -19,7 +19,8 @@ struct PhonePlace {
 	why str
 }
 
-// What another program has shared with this one. Each `url` is for <img src> and for request(), until the next ones come.
+// What another program has shared with this one. Each `url` is for <img src> and for request(), until the
+// app ends; `kind` is only what the other program says.
 struct PhoneGift {
 	text str
 	files []PhoneFile
@@ -57,12 +58,15 @@ fn phone_received(f fn(PhoneGift)) {
 }
 
 fn __phone_take(f fn(PhoneGift)) {
-	got := js_call("lychee.phone.order", ["received"])
-	if got == "" { return }
-	parts := map(split(got, ";"), p => js_call("decodeURIComponent", [p]))
-	gift := PhoneGift{text: parts[0]}
-	for i in 0..(len(parts) - 1) / 3 { append(gift.files, PhoneFile{name: parts[i * 3 + 1], kind: parts[i * 3 + 2], url: parts[i * 3 + 3]}) }
-	f(gift)
+	// Several may have come before the program asks.
+	while true {
+		got := js_call("lychee.phone.order", ["received"])
+		if got == "" { return }
+		parts := map(split(got, ";"), p => js_call("decodeURIComponent", [p]))
+		gift := PhoneGift{text: parts[0]}
+		for i in 0..(len(parts) - 1) / 3 { append(gift.files, PhoneFile{name: parts[i * 3 + 1], kind: parts[i * 3 + 2], url: parts[i * 3 + 3]}) }
+		f(gift)
+	}
 }
 
 // Keeps the screen on while the app is in front, until it is called with false.

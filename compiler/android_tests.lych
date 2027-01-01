@@ -11,6 +11,7 @@ import "android"
 import "android_verify.lych"
 import "commands"
 import "load"
+import "../tests/tools/phone.lych"
 
 const KEY = "target/android-tests.key"
 
@@ -158,6 +159,63 @@ test "what std/phone needs stands in an app only when it is used" {
 	for bad in ["screen wide", "allow films", "screen portrait landscape", "receive films"] { assert error_of(android.settings("x", "", [bad])) != "" }
 }
 
+// The lines of one method, or of a class.
+fn cut(text, from, to str) str {
+	parts := split(text, from)
+	assert len(parts) == 2
+	return split(parts[1], to)[0]
+}
+
+test "what another program shares cannot run as a page, and only the types of the line come" {
+	a := android.settings("x", "", ["receive text images"])?
+	a.phone = true
+	text := android.shell([], a)
+	sent := cut(text, ".method virtual sent(", "\n.method")
+	for word in ["Ljava/util/Locale;->ROOT", "const-string v0 image/(png|jpeg|", "application/octet-stream", "nosniff", "sandbox; script-src 'none'", "attachment"] { assert contains(sent, word) }
+	assert !contains(sent, "svg") && !contains(android.TAME, "svg") && !contains(android.TAME, "*") && !contains(android.TAME, ".")
+	assert contains(text, "const-string v3 (?s)text/plain|image/.*\n")
+	assert contains(android.shell([], android.settings("x", "", ["receive files"])?), "const-string v3 (?s).*/.*\n")
+	// Words come only for `text` and `files`.
+	assert contains(cut(text, ".class Llychee/app/Gift;", ".class"), "android.intent.extra.TEXT")
+	assert !contains(android.shell([], android.settings("x", "", ["receive images"])?), "android.intent.extra.TEXT")
+	// The other program is asked in a thread, and its texts wait in a row.
+	assert !contains(cut(text, ".method virtual take(", "\n.method"), "getContentResolver") && contains(text, "ConcurrentLinkedQueue;->poll()")
+	// The app's own files, which it may read itself, are no gift.
+	assert contains(cut(text, ".method virtual given(", "\n.method"), "const-string v0 .photos")
+}
+
+test "a touch on a notification is the app's own, and one for each name" {
+	a := android.settings("x", "", ["allow notifications"])?
+	text := android.shell([], a)
+	assert contains(cut(text, ".method virtual touch(", "\n.method"), "Bell;->seal(")
+	show := cut(text, ".method virtual show(Landroid/content/Context;", "\n.class")
+	assert !contains(show, "hashCode") && contains(show, "setData(") && contains(show, "addFlags(")
+	// With one screen for all, a touch on the picture of the app would end an open choice of files: attribute launchMode.
+	for word in ["allow notifications", "link my-notes", "receive text"] {
+		one := contains(str(android.xml(android.manifest(android.settings("x", "", [word])?)?)), "launchMode")
+		assert one == (word != "allow notifications")
+	}
+}
+
+test "two questions at once are both answered" {
+	text := android.shell([], android.settings("x", "", ["allow camera", "allow location"])?)
+	for name in ["live", "askers"] { assert contains(text, ".field ${name} Ljava/util/ArrayList;") }
+}
+
+// A trial that took its own program for the compiler started itself without an end.
+test "a trial works only with a compiler" {
+	assert contains(error_of(compiler("node")) or "", "is not the compiler")
+}
+
+test "a phone without a camera may have an app with a camera" {
+	assert !contains(str(android.xml(android.manifest(android.settings("x", "", [])?)?)), "uses-feature")
+	for words in [["allow camera", "camera"], ["allow microphone", "microphone"], ["allow location", "location.gps"], ["allow peers", "wifi"]] {
+		all := filter(android.manifest(android.settings("x", "", words[..1])?)?.inside, t => t.name == "uses-feature")
+		assert any(all, t => t.attrs[0].text == "android.hardware.${words[1]}")
+		assert len(filter(all, t => t.attrs[1].id == 0x0101028E && t.attrs[1].value == 0)) == len(all)
+	}
+}
+
 test "an app that speaks to accepted servers trusts no authority" {
 	a := android.settings("x", "", ["allow peers"])?
 	assert a.internet && android.xml(android.network()) != []
@@ -187,12 +245,12 @@ test "an app that speaks to accepted servers trusts no authority" {
 test "keys and hidden files stay out of the app" {
 	dir := make_temp_dir()?
 	make_dir(path_join(dir, "sub/.git"))?
-	for name in ["a.js", ".env", "web.key", "x.PEM", "sub/b.css", "sub/.git/c"] { write_file(path_join(dir, name), name)? }
+	for name in ["a.js", ".env", "web.key", "x.PEM", "push.p8", "ca.der", "play.bks", "a.mobileprovision", "sub/b.css", "sub/.git/c"] { write_file(path_join(dir, name), name)? }
 	out := android.Packed{files: {}}
 	android.collect(dir, [], out)?
 	delete_tree(dir)?
 	assert keys(out.files) == ["a.js", "sub/b.css"]
-	assert out.left == [".env", "sub/.git", "web.key", "x.PEM"]
+	assert out.left == [".env", "a.mobileprovision", "ca.der", "play.bks", "push.p8", "sub/.git", "web.key", "x.PEM"]
 }
 
 test "a private key stays out under any name, and links do not lead out" {
