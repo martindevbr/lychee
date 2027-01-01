@@ -265,6 +265,9 @@ global __lost_turn int
 const __LOST_SEEN = 0x20000000
 // Seen, and its words are still to be looked at.
 const __LOST_OPEN = 0x10000000
+// Taken for the memory of a text or of plain values, which leads nowhere. It stays, and no more is known: what looked like a
+// text may be an array of a map, and its third word a value, which has to be followed when the map leads to it.
+const __LOST_PLAIN = 0x08000000
 // Counts are kept below this. More references than that do not fit any memory of a chip.
 const __LOST_COUNT = 0x03FFFFFF
 // The type id of a block that the checking mode holds back.
@@ -444,9 +447,10 @@ fn __lost_meet(w, p int, plain bool) {
 	if (__reg_get(w + 24 + (k >> 5) * 4) >> (k & 31)) & 1 == 0 { return }
 	h := __reg_get(p - 8)
 	if h & __LOST_SEEN != 0 { return }
-	h = h | __LOST_SEEN
-	if !plain {
-		h = h | __LOST_OPEN
+	if plain {
+		h = h | __LOST_PLAIN
+	} else {
+		h = h | __LOST_SEEN | __LOST_OPEN
 		top := __reg_get(w + 8)
 		if top < __reg_get(w + 12) {
 			__reg_set(top, p - 8)
@@ -506,8 +510,8 @@ fn __lost_sweep(first int) {
 		size := __heap_bytes(b)
 		if (h >> 32) & __HEAP_FREE < __LOST_KEPT {
 			n := h & __LOST_COUNT
-			if h & __LOST_SEEN != 0 {
-				if h & 0x0C000000 != 0 { n = __LOST_COUNT }
+			if h & (__LOST_SEEN | __LOST_PLAIN) != 0 {
+				if h & 0x04000000 != 0 { n = __LOST_COUNT }
 				__reg_set(b, n)
 			} else {
 				if h & 4294967295 != 0 { __live -= 1 }

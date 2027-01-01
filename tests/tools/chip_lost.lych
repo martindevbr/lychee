@@ -50,3 +50,22 @@ test "what was read from a text" {
 		if n % 3 == 2 { assert r == "error" } else { assert r == ["x", "y"][n % 3] + "a${n}" }
 	}
 }
+
+// The array with the values of a map may be met before the map: it looks like a text then, and its third value like
+// the memory of that.
+test "what a map holds and a function literal uses" {
+	by := make(map[int]Order)
+	held := [() => "none"]
+	for n in 0..60 {
+		attempt(() => {
+			o := json_decode[Order]("{\"id\": ${n}, \"items\": [{\"name\": \"a${n}\", \"tags\": [\"x\", \"y${n}\"]}]}")?
+			by[n % 20] = o
+			text := "kept ${n}"
+			held[0] = () => text + o.items[0].name
+			junk := make([]str, 50, "junk ${n}")
+			junk[len(junk)] = ""
+		}) catch e { "" }
+		assert held[0]() == "kept ${n}a${n}" && by[n % 20].items[0].tags[1] == "y${n}"
+	}
+	for k, o in by { assert o.id == 40 + k && o.items[0].tags == ["x", "y${40 + k}"] }
+}
