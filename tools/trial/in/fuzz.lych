@@ -1,0 +1,250 @@
+// Random changes of many kinds of values, with a runtime error at a random place; the output must be the same everywhere.
+import "std/json"
+import "std/deque"
+
+
+struct Key { a str  b int }
+
+enum Shape { Dot, Named(str), Pair(Shape, Shape), Many([]str), Of(S) }
+
+struct S { n int  t str  xs []str  sub []S  o ?S  sh Shape  m map[str]str  note ?str }
+
+struct Msg { id int  s S }
+
+struct W {
+	list []S
+	by map[str]S
+	bi map[int]S
+	big map[int][]str
+	keyed map[Key]S
+	kk map[Key]str
+	txt str
+	tail str
+	fs []fn(int) str
+	opt ?S
+	q chan Msg
+	waiting int
+	dq Deque[S]
+	grid [][]str
+	rows []map[str]int
+	bs []byte
+	seed int
+	left int
+}
+
+fn rnd(w W, n int) int {
+	w.seed = (w.seed * 1103515245 + 12345) % 2147483648
+	return (w.seed / 65536) % n
+}
+
+fn tick(w W) {
+	w.left -= 1
+	if w.left == 0 { println([1, 2][w.left + 2]) }
+}
+
+fn text(w W) str {
+	tick(w)
+	n := rnd(w, 1000)
+	if n % 9 == 0 { return repeat("long ${n} ", 10 + n % 20) }
+	if n % 3 == 0 { return "t${n}" }
+	return "a text of its own ${n}"
+}
+
+fn shape(w W, d int) Shape {
+	tick(w)
+	k := rnd(w, 5)
+	if d == 0 || k == 0 { return Dot }
+	if k == 1 { return Named(text(w)) }
+	if k == 2 { return Pair(shape(w, d - 1), shape(w, d - 1)) }
+	if k == 3 { return Many([text(w), text(w), text(w)]) }
+	return Of(make_s(w, d - 1))
+}
+
+fn make_s(w W, d int) S {
+	s := S{n: rnd(w, 100), t: text(w), xs: [], sub: [], sh: shape(w, d), m: {}}
+	for i in 0..rnd(w, 6) { append(s.xs, text(w)) }
+	for i in 0..rnd(w, 12) { s.m["k${i}"] = text(w) }
+	if d > 0 {
+		for i in 0..rnd(w, 3) { append(s.sub, make_s(w, d - 1)) }
+		if rnd(w, 2) == 0 { s.o = make_s(w, d - 1) }
+		if rnd(w, 2) == 0 { s.note = text(w) }
+	}
+	tick(w)
+	return s
+}
+
+fn any_s(w W) S {
+	if len(w.list) > 0 && rnd(w, 3) > 0 { return w.list[rnd(w, len(w.list))] }
+	return make_s(w, 1)
+}
+
+fn op(w W, k int) str {
+	a := any_s(w)
+	b := [a.t, text(w)]
+	match_k := k
+	if match_k == 0 { append(w.list, make_s(w, 2)) }
+	if match_k == 1 { w.by[text(w)] = a }
+	if match_k == 2 { w.bi[rnd(w, 60)] = make_s(w, 1) }
+	if match_k == 3 {
+		for i in 0..rnd(w, 30) { w.big[rnd(w, 300)] = [text(w), b[0]] }
+	}
+	if match_k == 4 { w.keyed[Key{a: text(w), b: rnd(w, 5)}] = a }
+	if match_k == 5 {
+		for i in 0..rnd(w, 20) { w.kk[Key{a: text(w), b: i}] = text(w) }
+	}
+	if match_k == 6 {
+		for i in 0..20 { w.txt += text(w) }
+		if len(w.txt) > 3000 { w.txt = w.txt[len(w.txt) - 900..] }
+		w.tail = w.txt[len(w.txt) / 4..]
+	}
+	if match_k == 7 {
+		own := text(w)
+		more := b
+		append(w.fs, n => {
+			tick(w)
+			return own + more[n % 2] + a.t
+		})
+		if len(w.fs) > 12 { remove(w.fs, rnd(w, len(w.fs))) }
+	}
+	if match_k == 8 && len(w.fs) > 0 { return w.fs[rnd(w, len(w.fs))](3) }
+	if match_k == 9 { w.opt = a }
+	if match_k == 10 {
+		if w.waiting < 3 {
+			send(w.q, Msg{id: rnd(w, 9), s: a})
+			w.waiting += 1
+		}
+	}
+	if match_k == 11 && w.waiting > 0 {
+		m := recv(w.q) or return "closed"
+		w.waiting -= 1
+		tick(w)
+		append(w.list, m.s)
+	}
+	if match_k == 12 { sort_by(w.list, s => { tick(w); return s.t + "${s.n}" }) }
+	if match_k == 13 { sort(w.list, (x, y) => { tick(w); return x.n < y.n }) }
+	if match_k == 14 { w.list = filter(w.list, s => { tick(w); return s.n % 4 != 0 }) }
+	if match_k == 15 {
+		ys := map(w.list, s => { tick(w); return s.t + "!" })
+		w.grid = [ys, split(join(ys, ","), ","), b]
+	}
+	if match_k == 16 {
+		for s, v in w.by {
+			tick(w)
+			if v.n % 3 == 0 { delete(w.by, s) }
+			w.tail = s + v.t
+		}
+	}
+	if match_k == 17 {
+		for i, v in w.bi {
+			tick(w)
+			if i % 3 == 0 { delete(w.bi, i) } else { v.xs = [text(w)] }
+		}
+	}
+	if match_k == 18 {
+		for key, v in w.kk {
+			tick(w)
+			if key.b % 2 == 0 { delete(w.kk, key) } else { w.kk[key] = v + key.a }
+			if len(v) > 300 { w.kk[key] = "short" }
+		}
+	}
+	if match_k == 19 {
+		s := json_encode(a)
+		tick(w)
+		back := json_decode[S](s) or return "no json"
+		append(w.list, back)
+	}
+	if match_k == 20 {
+		push_back(w.dq, a)
+		push_front(w.dq, make_s(w, 1))
+		tick(w)
+		if deque_len(w.dq) > 4 { w.opt = pop_front(w.dq) }
+	}
+	if match_k == 21 {
+		a.sub = [make_s(w, 1), make_s(w, 0)]
+		a.sh = shape(w, 3)
+		a.o = none
+	}
+	if match_k == 22 {
+		r := make(map[str]int)
+		append(w.rows, r)
+		for i in 0..rnd(w, 40) { r[text(w)] = i }
+		if len(w.rows) > 5 { remove(w.rows, 0) }
+	}
+	if match_k == 23 {
+		for i in 0..rnd(w, 50) { push(w.bs, text(w)) }
+		tick(w)
+		if len(w.bs) > 2000 { w.bs = w.bs[1500..] }
+	}
+	if match_k == 24 {
+		x := attempt(() => op(w, rnd(w, 24))) catch e { split(e, "\n")[0][..8] }
+		return x + b[1] + a.t
+	}
+	if match_k == 25 {
+		w.grid[rnd(w, 4)][rnd(w, 4)] = text(w)
+	}
+	if match_k == 26 {
+		out := fold(w.list, "", (acc, s) => { tick(w); return s.t[..1] + acc })
+		w.tail = replace(w.txt, "text", out)
+	}
+	tick(w)
+	return b[1]
+}
+
+fn mix(h int, s str) int {
+	for i in 0..len(s) { h = (h * 31 + s[i]) % 1000000007 }
+	return h
+}
+
+fn sum(w W) int {
+	h := 7
+	for x in w.list { h = mix(h, "${x}") }
+	for k, v in w.by { h = mix(h, "${k}${v}") }
+	for k, v in w.bi { h = mix(h, "${k}${v}") }
+	for k, v in w.keyed { h = mix(h, "${k}${v}") }
+	for k, v in w.big { h = mix(h + k, "${v}") }
+	for k, v in w.kk { h = mix(h, k.a + v) }
+	h = mix(h, w.txt)
+	h = mix(h, w.tail)
+	h = mix(h, "${w.opt}")
+	for g in w.grid { h = mix(h, "${g}") }
+	for g in w.rows { h = mix(h, "${g}") }
+	h = mix(h, str(w.bs))
+	for i in 0..deque_len(w.dq) {
+		x := deque_get(w.dq, i)
+		h = mix(h, "${x}")
+	}
+	return h
+}
+
+fn trim_w(w W) {
+	while len(w.list) > 6 { remove(w.list, 0) }
+	if len(w.by) > 10 { clear(w.by) }
+	if len(w.bi) > 12 { clear(w.bi) }
+	if len(w.big) > 40 { clear(w.big) }
+	if len(w.keyed) > 10 { clear(w.keyed) }
+	if len(w.kk) > 40 { clear(w.kk) }
+	if len(w.tail) > 2000 { w.tail = "" }
+	if len(w.grid) < 3 { w.grid = [["a"], ["b"], ["c"]] }
+}
+
+fn main() {
+	w := W{list: [], by: {}, bi: {}, big: {}, keyed: make(map[Key]S), kk: make(map[Key]str), fs: [], q: make(chan Msg), dq: Deque[S]{}, grid: [["a"]], rows: [], bs: [], seed: SEED}
+	failed := 0
+	h := 0
+	for turn in 0..TURNS {
+		w.left = 1 + rnd(w, 60)
+		if rnd(w, 3) == 0 { w.left = 0 }
+		r := attempt(() => op(w, rnd(w, 27))) catch e {
+			failed += 1
+			split(e, "\n")[0][..5]
+		}
+		w.left = 0
+		h = mix(h, r)
+		trim_w(w)
+		if turn % 40 == 39 { clear(w.list) }
+		if turn % 10 == 9 {
+			h = (h + sum(w)) % 1000000007
+			println("${turn} ${failed} ${h}")
+		}
+	}
+}

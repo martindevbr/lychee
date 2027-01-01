@@ -1,0 +1,20 @@
+struct Req { name str  reply chan str }
+
+fn ask(q chan Req, name str) { send(q, Req{name: name, reply: make(chan str, 4)}) }
+
+fn bad(n int) int {
+	xs := []
+	for i in 0..60 { append(xs, "junk ${n} ${i}") }
+	return len(xs[n + 100])
+}
+
+fn main() ! {
+	q := make(chan Req, 4)
+	ask(q, "lamp1")
+	for n in 0..40 { attempt(() => bad(n)) catch e { } }
+	keep := []
+	for i in 0..40 { append(keep, "text ${i} of some length, as any program has") }
+	r := recv(q)?
+	send(r.reply, "answer to ${r.name}")
+	println("${recv(r.reply)?} ${keep[7]}")
+}

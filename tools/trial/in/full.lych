@@ -1,0 +1,20 @@
+// One attempt fills the memory and fails; is it there again afterwards?
+fn fill(size int) int {
+	xs := []
+	while true { append(xs, "x${len(xs)}" + "abcdefghijklmnopqrstuvwxyz"[..size]) }
+	return len(xs)
+}
+fn try_list(n int) str {
+	xs := attempt(() => make([]int, n)) catch e { return split(e, "\n")[0] }
+	return "ok ${len(xs)}"
+}
+fn main() {
+	println("before: ${try_list(8000)}")
+	for round in 0..6 {
+		e := attempt(() => str(fill(round * 4))) catch e { split(e, "\n")[0] }
+		println("${round}: ${e}")
+		println("  64 KB: ${try_list(8000)}")
+		println("  8 KB: ${try_list(1000)}")
+		println("  ${try_list(100)} ${live_objects()}")
+	}
+}

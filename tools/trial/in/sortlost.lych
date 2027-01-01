@@ -1,0 +1,42 @@
+struct C { n int }
+struct P { name str  n int }
+fn mk(n, s int) []P {
+	out := []
+	for i in 0..n { append(out, P{name: "person ${(i * 7919 + s) % 1009} of ${s}", n: i}) }
+	return out
+}
+fn show(xs []P) int {
+	t := 0
+	for x in xs { t = (t * 31 + len(x.name) + int(x.name[len(x.name) - 1]) + x.n) % 1000003 }
+	return t
+}
+fn main() {
+	sum := 0
+	for round in 0..60 {
+		xs := mk(40, round)
+		m := map[str]P{}
+		for x in xs { m[x.name] = x }
+		count := C{n: 0}
+		r := attempt(() => {
+			sort(xs, (a, b) => {
+				count.n += 1
+				k := attempt(() => [1, 2, 3][a.n + count.n]) catch e { 7 }
+				if count.n == 30 + round * 3 { return [a.n][round + 1] > 0 }
+				return a.name < b.name || k < 0
+			})
+			return 1
+		}) catch e { 0 }
+		junk := mk(20, round + 100)
+		sum += show(xs) + show(junk) + r + len(m)
+		ok := 0
+		for x in xs { if (m[x.name] or P{name: "", n: -1}).n == x.n { ok += 1 } }
+		sorted := sort_ok(map(junk, j => j.name))
+		println("${round} ${r} ${ok} ${show(xs)} ${sorted}")
+	}
+	println(sum)
+}
+fn sort_ok(xs []str) bool {
+	sort(xs, (a, b) => a < b)
+	for i in 1..len(xs) { if xs[i] < xs[i - 1] { return false } }
+	return true
+}

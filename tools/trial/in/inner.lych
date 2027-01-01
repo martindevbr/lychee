@@ -1,0 +1,65 @@
+// Values whose owner is a temporary while an error is caught: what the loops hold.
+struct In { t str  n int }
+fn bad(n int) int {
+	xs := []
+	for i in 0..100 { append(xs, "junk ${n} ${i}") }
+	return len(xs[n + 100])
+}
+fn texts(k int) []str {
+	out := []
+	for i in 0..40 { append(out, "text ${i} of ${k}") }
+	return out
+}
+fn nums(k int) []int {
+	out := []
+	for i in 0..60 { append(out, i * k) }
+	return out
+}
+fn structs(k int) []In {
+	out := []
+	for i in 0..30 { append(out, In{t: "in ${i} ${k}", n: i}) }
+	return out
+}
+fn by(k int) map[str]int {
+	m := map[str]int{}
+	for i in 0..30 { m["key ${i} ${k}"] = i }
+	return m
+}
+fn hit(k int) int {
+	attempt(() => bad(k)) catch e { }
+	return len(texts(k)) - 40
+}
+fn main() {
+	sum := 0
+	for k in 0..12 {
+		for i, t in texts(k) {
+			if t != "text ${i} of ${k}" { sum += 1 }
+			sum += hit(i)
+		}
+		for i, t in nums(k) {
+			if t != i * k { sum += 100 }
+			sum += hit(i)
+		}
+		for i, t in structs(k) {
+			if t.n != i || t.t != "in ${i} ${k}" { sum += 10000 }
+			sum += hit(i)
+		}
+		for t, i in by(k) {
+			if t != "key ${i} ${k}" { sum += 1000000 }
+			sum += hit(i)
+		}
+		s := 0
+		for c in bytes("some text of ${k} that is walked") { s += int(c) + hit(k) }
+		want := 0
+		for c in "some text of ${k} that is walked" { want += int(c) }
+		if s != want { sum += 7 }
+		joined := join(map(filter(structs(k), x => hit(x.n) == 0), x => "${x.t}${hit(x.n)}"), "-")
+		if len(joined) != 29 + sum_len(k) { sum += 3 }
+	}
+	println(sum)
+}
+fn sum_len(k int) int {
+	n := 0
+	for x in structs(k) { n += len(x.t) + 1 }
+	return n
+}

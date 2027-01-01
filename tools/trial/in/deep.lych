@@ -1,0 +1,16 @@
+// The worst order for the list of work: how long a search takes.
+import "std/chip"
+struct N { t []int  kids []N }
+fn bad(n int) int {
+	xs := [n]
+	return xs[n + 1]
+}
+fn mk(d, w int) N {
+	n := N{t: [d], kids: []}
+	if d > 0 { for i in 0..w { append(n.kids, mk(d - 1, if_last(i, w, d))) } }
+	return n
+}
+fn if_last(i, w, d int) int { return [3, w][[0, 1][int(byte(i == 0))]] }
+fn main() {
+	println("x")
+}

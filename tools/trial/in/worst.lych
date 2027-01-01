@@ -1,0 +1,35 @@
+// The worst order for the list of work: each long list has the next one last, at a lower address. How long does a search take?
+struct N { kids []N  v int }
+fn bad(n int) int {
+	xs := []
+	for i in 0..8 { append(xs, "junk ${n} ${i}") }
+	return len(xs[n + 100])
+}
+fn measure(what str) {
+	worst := 0
+	for n in 0..300 {
+		t := time_us()
+		attempt(() => bad(n)) catch e { }
+		worst = max(worst, time_us() - t)
+	}
+	println("${what}: worst ${worst} us")
+}
+fn main() {
+	for long in [10, 20, 35] {
+		leaf := make([]N, 0)
+		head := N{kids: leaf, v: 0}
+		for i in 0..long {
+			kids := make([]N, 0)
+			for j in 0..130 { append(kids, N{kids: leaf, v: j}) }
+			append(kids, head)
+			head = N{kids: kids, v: i}
+		}
+		measure("${long} lists of 131")
+		println(len(head.kids))
+	}
+	flat := make([]N, 0)
+	none_of := make([]N, 0)
+	for j in 0..4500 { append(flat, N{kids: none_of, v: j}) }
+	measure("4500 in one list")
+	println(len(flat))
+}

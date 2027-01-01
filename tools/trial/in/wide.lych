@@ -1,0 +1,37 @@
+// More than 120 objects found at once, each with something behind it: the list of work is too short for them.
+struct In { t str  xs []str }
+struct Out { n int  a In  b ?In }
+fn bad(n int) int {
+	xs := []
+	for i in 0..100 { append(xs, "junk ${n} ${i}") }
+	return len(xs[n + 100])
+}
+fn make_all(n, s int) []Out {
+	out := []
+	for i in 0..n {
+		o := Out{n: i, a: In{t: "a ${i} ${s}", xs: ["x ${i}", "y ${i} ${s}"]}}
+		if i % 2 == 0 { o.b = In{t: "b ${i}", xs: ["z ${i} ${s}"]} }
+		append(out, o)
+	}
+	return out
+}
+fn wrong(all []Out, s int) int {
+	bad := 0
+	for i, o in all {
+		if o.a.t != "a ${i} ${s}" || o.a.xs != ["x ${i}", "y ${i} ${s}"] { bad += 1 }
+		if b := o.b { if b.xs != ["z ${i} ${s}"] || b.t != "b ${i}" { bad += 1 } } else if i % 2 == 0 { bad += 1 }
+	}
+	return bad
+}
+fn main() {
+	for size in [100, 180, 400] {
+		all := make_all(size, size)
+		sum := 0
+		for k in 0..40 {
+			attempt(() => bad(k)) catch e { }
+			junk := make_all(10, k)
+			sum += wrong(junk, k)
+		}
+		println("${size}: ${wrong(all, size) + sum} wrong")
+	}
+}
