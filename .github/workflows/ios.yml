@@ -148,7 +148,7 @@ jobs:
           test -z "$failed"
       - name: A page that may not use the internet
         if: ${{ !cancelled() }}
-        timeout-minutes: 8
+        timeout-minutes: 12
         run: |
           xcrun simctl keychain "$DEVICE" add-root-cert ios/ca.crt
           for app in open closed; do
@@ -157,8 +157,13 @@ jobs:
             xcrun simctl install "$DEVICE" ios/$app.app
             xcrun simctl launch --stderr="$PWD/out/$app.txt" "$DEVICE" org.lychee.$app
             for i in $(seq 1 120); do grep -q "TRIAL tried all" out/$app.txt && break; sleep 1; done
-            sleep 12
+            sleep 6
             xcrun simctl io "$DEVICE" screenshot out/95-$app.png
+            cp out/server-$app.txt out/server-$app-alone.txt
+            if [ $app = closed ]; then
+              xcodebuild test -project tests/ios/Trial.xcodeproj -scheme Trial -destination "id=$DEVICE" -derivedDataPath target/xcode -only-testing:Trial/Closed CODE_SIGNING_REQUIRED=NO > out/xcode-closed.txt 2>&1 || failed=1
+              grep "error:\|^Test Case\|Executed" out/xcode-closed.txt | cut -c1-400
+            fi
             kill $server
             echo "== $app"; grep TRIAL out/$app.txt; cut -c1-150 out/server-$app.txt
             for t in "the program runs" "its own: packed blob data packed" "tried all"; do grep -q "TRIAL $t" out/$app.txt || { echo "::error::$app: not seen: $t"; failed=1; }; done
@@ -167,9 +172,10 @@ jobs:
           for way in fetch post request image style ground font script module frame written moved object film events socket beacon form ping worker imported; do
             grep -q "^asked /$way " out/server-open.txt || { echo "::error::the trial of $way shows nothing"; failed=1; }
           done
-          # and else of none: only the browser of the phone asks, which opened the last link
-          if grep "^asked" out/server-closed.txt | grep -v "^asked /\(navigate\|favicon.ico\|apple-touch[a-z-]*.png\) .* Safari/"; then echo "::error::the page reached the server"; failed=1; fi
-          if grep "^datagram" out/server-closed.txt; then echo "::error::the page sent datagrams"; failed=1; fi
+          # and else of nothing at all, and after the touches only from the browser of the phone
+          if grep . out/server-closed-alone.txt; then echo "::error::the page reached the server"; failed=1; fi
+          if grep "^asked\|^datagram" out/server-closed.txt | grep -v "^asked /\(touched\|opened\|favicon.ico\|apple-touch[a-z-]*.png\) .* Safari/"; then echo "::error::the page reached the server after a touch"; failed=1; fi
+          for way in touched opened; do grep -q "^asked /$way " out/server-closed.txt || { echo "::error::no touch opened /$way"; failed=1; }; done
           test -z "$failed"
       - name: An app whose page comes from its server
         if: ${{ !cancelled() }}

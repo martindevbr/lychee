@@ -3,6 +3,7 @@
 const _NOTHING = 0
 const _YES_NO = 1
 const _TEXT = 2
+const _OPEN = 3
 
 // Shows a screen of the system over all others.
 fn present(what int) {
@@ -31,11 +32,27 @@ fn _pressed(me, action int) {
 	done := __ld(me + BLOCK)
 	kind := __ld(me + BLOCK + 8)
 	value := __ld(me + BLOCK + 16)
-	if kind == _NOTHING { answer(done, "", 0) } else if kind == _YES_NO { answer(done, "B", value) } else {
+	if kind == _OPEN {
+		asking = 0
+		if value != 0 { open_outside(done) }
+	} else if kind == _NOTHING { answer(done, "", 0) } else if kind == _YES_NO { answer(done, "B", value) } else {
 		if value != 0 { value = send(value, "text") }
 		answer(done, "@", value)
 	}
 	send(done, "release")
+}
+
+// Whether the question about an address stands there: a page cannot pile them up.
+global asking int
+
+fn ask_to_open(url int) {
+	if asking != 0 { return }
+	asking = 1
+	ask := _ask(send(url, "absoluteString"))
+	kept := send(url, "retain")
+	_button(ask, "Cancel", 1, kept, _OPEN, 0)
+	_button(ask, "Open", 0, kept, _OPEN, 1)
+	present(ask)
 }
 
 fn _alert(me, name, view, text, frame, done int) {

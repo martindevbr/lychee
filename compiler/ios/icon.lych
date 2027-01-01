@@ -37,9 +37,13 @@ fn read_icon(png str) !Picture {
 	}
 	parts := {0: 1, 2: 3, 3: 1, 4: 2, 6: 4}[kind] or 0
 	if parts == 0 || !contains([1, 2, 4, 8, 16], depth) { fail broken }
-	rows := zlib_decompress(str(pressed)) catch e { fail broken }
 	line := (p.wide * parts * depth + 7) / 8
+	// The largest picture has 134 MB, more than is unpacked without a word about it.
+	u := unpacker("zlib")
+	u.max = p.high * (line + 1) + 65536
+	rows := unpack(u, str(pressed)) catch e { fail broken }
 	if len(rows) < p.high * (line + 1) { fail broken }
+	p.dots = make([]byte, 4 * p.wide * p.high)
 	// How far to the left the same byte of the dot before is.
 	step := max(1, parts * depth / 8)
 	top := (1 << depth) - 1
@@ -77,12 +81,12 @@ fn read_icon(png str) !Picture {
 				c := all[0]
 				if c * 3 + 2 >= len(colors) { fail broken }
 				if c < len(holes) { full = int(holes[c]) }
-				_dot(p, int(colors[c * 3]), int(colors[c * 3 + 1]), int(colors[c * 3 + 2]), full)
+				_dot(p, 4 * (y * p.wide + x), int(colors[c * 3]), int(colors[c * 3 + 1]), int(colors[c * 3 + 2]), full)
 				continue
 			}
 			for k in 0..parts { all[k] = (all[k] * 255 + top / 2) / top }
 			if kind >= 4 { full = all[parts - 1] }
-			if parts >= 3 { _dot(p, all[0], all[1], all[2], full) } else { _dot(p, all[0], all[0], all[0], full) }
+			if parts >= 3 { _dot(p, 4 * (y * p.wide + x), all[0], all[1], all[2], full) } else { _dot(p, 4 * (y * p.wide + x), all[0], all[0], all[0], full) }
 		}
 		before = now
 	}
@@ -99,8 +103,11 @@ fn _sample(row []int, k, depth int) int {
 
 fn _number(s str, at int) int { return (int(s[at]) << 24) | (int(s[at + 1]) << 16) | (int(s[at + 2]) << 8) | int(s[at + 3]) }
 
-fn _dot(p Picture, red, green, blue, full int) {
-	for v in [red, green, blue, full] { append(p.dots, byte(v)) }
+fn _dot(p Picture, at, red, green, blue, full int) {
+	p.dots[at] = byte(red)
+	p.dots[at + 1] = byte(green)
+	p.dots[at + 2] = byte(blue)
+	p.dots[at + 3] = byte(full)
 }
 
 // The fourth filter of PNG: which of the three is nearest to left + up - corner.

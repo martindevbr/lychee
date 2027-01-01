@@ -188,6 +188,29 @@ final class Trial: XCTestCase {
   }
 }
 
+// The app of tests/ios/closed, which may not use the internet: links leave it by a touch, or when the user says so.
+final class Closed: XCTestCase {
+  let app = XCUIApplication(bundleIdentifier: "org.lychee.closed")
+
+  func test1Links() {
+    app.launch()
+    let ask = app.alerts.firstMatch
+    XCTAssertTrue(ask.waitForExistence(timeout: 150), "a link that a script presses")
+    XCTAssertTrue(ask.staticTexts["https://localhost:8444/navigate"].exists, "the question shows the address")
+    ask.buttons["Cancel"].tap()
+    let safari = XCUIApplication(bundleIdentifier: "com.apple.mobilesafari")
+    for thing in [app.webViews.links["By touch"].firstMatch, app.webViews.buttons["A window"].firstMatch] {
+      XCTAssertTrue(thing.waitForExistence(timeout: 30))
+      thing.tap()
+      XCTAssertTrue(safari.wait(for: .runningForeground, timeout: 30), "a touch opens the browser")
+      sleep(4)
+      app.activate()
+      XCTAssertTrue(app.wait(for: .runningForeground, timeout: 20))
+      sleep(1)
+    }
+  }
+}
+
 // The app of examples/shopping, whose page comes from its server at https://localhost:8443.
 final class Shopping: XCTestCase {
   let app = XCUIApplication(bundleIdentifier: "br.com.example.shopping")
