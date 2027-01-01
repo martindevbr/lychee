@@ -365,7 +365,7 @@ One line per file, from the first comment of each. [ARCHITECTURE.md](ARCHITECTUR
 | shape/turn | 230 | Values as bytes (docs/WIRE.md): read by their types, written as another version of these types has them, and shown |
 | shape_tests | 390 | Tests of compiler/shape: the types of std/wire as a text, whether two versions fit, and values turned from one into the other.   lychee test ... |
 | slips_tests | 140 | Slips from other languages: the fix of each message, done as it says, gives a program that does what was meant |
-| spec_tests | 140 | What `lychee spec` leaves out, and why that is safe |
+| spec_tests | 150 | What `lychee spec` leaves out, and why that is safe |
 | stage1 | 50 | The first stage of a build from a released compiler (tools/build.lych): only `build`, for Windows and Linux |
 | start_tests | 100 | `lychee start`: which example it picks for a task, how long its answer is, and that every example compiles |
 | syntax/ast | 330 | Syntax tree of a Lychee file, as built by parser.lych and printed by printer.lych |
@@ -613,7 +613,7 @@ One line per file, from the first comment of each. [ARCHITECTURE.md](ARCHITECTUR
 | passkey_read | 160 | Part of std/oauth: what an authenticator says: CBOR (RFC 8949), COSE keys (RFC 9053) and its data (WebAuthn 6.1) |
 | pdf | 420 | PDF files: invoices, reports, receipts |
 | pdf_file | 190 | Part of std/pdf: the file, its objects and the table of their places |
-| pdf_image | 350 | Part of std/pdf: reads JPEG and PNG as far as a PDF needs it |
+| pdf_image | 460 | Part of std/pdf: reads JPEG and PNG as far as a PDF needs it |
 | pdf_metrics | 80 | Part of std/pdf: how wide the letters of the 14 standard fonts are, which every reader of PDF has, in thousandths of the size |
 | pdf_table | 200 | Part of std/pdf: tables |
 | pdf_text | 380 | Part of std/pdf: from a text to lines of a font, and these onto the page |

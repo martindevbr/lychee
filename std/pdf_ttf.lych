@@ -46,6 +46,7 @@ fn __ttf_read(data str) !Ttf {
 		name := data[entry..entry + 4]
 		if !contains(["cmap", "cvt ", "fpgm", "glyf", "head", "hhea", "hmtx", "loca", "maxp", "name", "OS/2", "post", "prep"], name) { continue }
 		if from > len(data) || size > len(data) - from { fail "the font is cut short" }
+		if has(f.tables, name) { fail "the font is broken" }
 		f.tables[name] = data[from..from + size]
 	}
 	needed := {"cmap": 4, "glyf": 0, "head": 54, "hhea": 36, "hmtx": 4, "loca": 4, "maxp": 6}
@@ -119,31 +120,36 @@ fn __ttf_glyph(f Ttf, letter int) int {
 	s := f.letters
 	glyph := 0
 	if f.format == 12 {
-		for i in 0..min(__pdf_u32(s, 12), len(s) / 12) {
-			at := 16 + 12 * i
-			from := __pdf_u32(s, at)
-			if letter >= from && letter <= __pdf_u32(s, at + 4) {
-				glyph = __pdf_u32(s, at + 8) + letter - from
-				break
-			}
+		// The groups are in order. A font may have hundreds of thousands, and this is asked for each letter of a text.
+		low := 0
+		high := min(__pdf_u32(s, 12), (len(s) - 16) / 12)
+		count := high
+		while low < high {
+			mid := (low + high) / 2
+			if __pdf_u32(s, 16 + 12 * mid + 4) < letter { low = mid + 1 } else { high = mid }
 		}
+		at := 16 + 12 * low
+		from := __pdf_u32(s, at)
+		if low < count && letter >= from && letter <= __pdf_u32(s, at + 4) { glyph = __pdf_u32(s, at + 8) + letter - from }
 	} else {
 		if letter > 0xFFFF { return 0 }
 		c := letter
 		if f.signs && c < 256 { c += 0xF000 }
 		n := __pdf_u16(s, 6) / 2
-		for i in 0..n {
-			if c > __pdf_u16(s, 14 + 2 * i) { continue }
-			from := __pdf_u16(s, 16 + 2 * n + 2 * i)
-			if c < from { break }
-			add := __pdf_u16(s, 16 + 4 * n + 2 * i)
-			place := 16 + 6 * n + 2 * i
-			far := __pdf_u16(s, place)
-			glyph = c
-			if far != 0 { glyph = __pdf_u16(s, place + far + 2 * (c - from)) }
-			if far == 0 || glyph != 0 { glyph = (glyph + add) & 0xFFFF }
-			break
+		i := 0
+		high := n
+		while i < high {
+			mid := (i + high) / 2
+			if __pdf_u16(s, 14 + 2 * mid) < c { i = mid + 1 } else { high = mid }
 		}
+		from := __pdf_u16(s, 16 + 2 * n + 2 * i)
+		if i == n || c < from { return 0 }
+		add := __pdf_u16(s, 16 + 4 * n + 2 * i)
+		place := 16 + 6 * n + 2 * i
+		far := __pdf_u16(s, place)
+		glyph = c
+		if far != 0 { glyph = __pdf_u16(s, place + far + 2 * (c - from)) }
+		if far == 0 || glyph != 0 { glyph = (glyph + add) & 0xFFFF }
 	}
 	if glyph >= f.glyphs { return 0 }
 	return glyph

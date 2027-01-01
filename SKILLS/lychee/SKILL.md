@@ -7,7 +7,7 @@ description: Write, run, test, fix, port and debug programs in Lychee, the small
 
 A small compiled language, statically typed: Go without its ceremony. What is not said here works as in Go, or the compiler says what to write. Files end in `.lych`; `lychee run f.lych a b` compiles and runs, `lychee test f.lych` runs the `test` blocks.
 
-This page is enough for most programs of one file: files, JSON, arguments, HTTP requests, a database, dates, CSV. Write the whole file and run it early on a sample input: every slip comes back in one line with its `fix:`, all of them in one round.
+This page is enough for most programs of one file. Write the whole file and run it early on a sample input: every slip comes back at once, each in one line with its `fix:`.
 
 ```
 import "std/fs"
@@ -62,7 +62,6 @@ fn main() ! {                                             // an error leaves mai
 
 test "parse" {
 	assert error_of(parse("x")) == "bad line: x"
-	assert_stops("out of bounds", () => [1][5])?  // a runtime error with these words
 }
 ```
 
@@ -78,7 +77,7 @@ test "parse" {
 - A default or an exit follows `or` without braces: `or 0`, `or none`, `or return`, `or continue`, `or fail "no ${x}"`. Several statements need `catch`: `x := f() catch e { eprintln(e); return }`, whose block leaves or ends with a value.
 - `if v := x or none { }` always works: for a `?T`, for `m[k]` and for a call that may fail. Before a comparison use parentheses: `(m["a"] or "") == s`.
 - A variable with its type: `var n ?int = none`, `var xs []Row = []`; `[]` and `{}` alone take their type from the first use.
-- `fail "text"` works only in a function declared with `!`. An error that leaves main prints `error: text` and exits with 1; for another code `work() catch e { eprintln(e); exit(3) }`.
+- `fail "text"` works only in a function declared with `!`. For an exit code other than 1: `work() catch e { eprintln(e); exit(3) }`.
 - Names of variants are global and differ from those of structs: `enum Command { Add(AddArgs), List }`.
 
 ## Core functions
@@ -92,7 +91,7 @@ sort_by(xs, x => x.key)  sort(xs, (a, b) => a < b)   map(xs, f) filter any all  
 make([]T, n, value)  make(map[K]V)  contains(xs, v)  bisect(sorted, v)   keys(m)  delete(m, k)
 split(s, sep) join(xs, sep) trim lower upper  replace(s, old, new) repeat(s, n) pad_left(s, width) or (s, width, "0") pad_right
 contains starts_with ends_with (s, part)  find(s, part) int, -1 if absent  find_from(s, part, start) find_last   bytes(s) []byte
-sleep(ms)  time_us() (a clock in microseconds)
+sleep(ms)  time_us() (microseconds)
 ```
 
 ## The library in one look
@@ -106,7 +105,7 @@ fs     read_file(path) !str (any bytes)   write_file(path, text) !   replace_fil
        delete_file(path) !   delete_tree(dir) !   copy_file move_file (from, to) !   make_temp_dir() !str
        path_join(a, b)  path_parent(p)  path_name(p)  path_ext(p) ".txt"       `/` works in paths on every system
 json   json_encode(v) str   json_decode[Row](text) !Row, also [[]Row], [map[str]int]: checks the types; unknown keys are skipped
-       json_decode[Dyn](text)? for unknown shapes: d.name, d.items[0], for x in d.rows { }, d.size or 10; it encodes back as it was
+       json_decode[Dyn](text)? for unknown shapes: d.name, d.items[0], for x in d.rows { }, d.size or 10
 args   o := args_as[Opts]("wc FILES... [--out FILE] [--port N] [-v|--verbose]")      struct Opts { files []str  out ?str  port ?int  verbose bool }     without [ ] an option is required
        match args_as[Command]("todo --db FILE add TEXT | todo --db FILE list") { Add(o) { } List(o) { } }     // struct AddArgs { db str  text str }
        wrong arguments print what is wrong and exit with 2; each command names all its options
@@ -117,12 +116,12 @@ url    url_encode(s) str   query_parse(query) map[str]str
 db     db := db_open(path)?     tables of structs with `id int` and int, float, bool, str, ?T of these:
        db_insert(db, "jobs", job) !int (the id, from 1)   db_update(db, "jobs", id, job) !   db_remove(db, "jobs", id) !
        db_row_as[Job](db, "jobs", id) !?Job   db_select_as[Job](db, Query{table: "jobs", where: "state", eq: "due", order: "at", limit: 9}) ![]Job
-       db_transaction(db, () => { ... }) !      kept as a whole or not at all, also when the process is killed
+       db_transaction(db, () => { ... }) !      all or nothing, also when the process is killed
 time   unix_time() int (s)   unix_ms() int   time_ms() int (only for intervals)   d := date_from_unix(t) (UTC)   date_to_unix(d) int   .year .month .day .hour .minute .second
        date_format(d, "%Y-%m-%dT%H:%M:%S") str   date_parse(s, "%d/%b/%Y:%H:%M:%S %z") !Date (UTC)   date_parse_iso("2026-01-05") !Date
        iso_to_unix("2026-12-18T17:43:56Z") !int   date_add_days(d, n) Date
 csv    csv_parse(text) ![][]str   csv_text(rows [][]str) str (with quotes where needed)
-regex  re := regex_compile("^(\\S+) (\\d+)$")?     if m := regex_find(re, s) { m.groups[0] }: the first group; m.text is the whole match     regex_replace(re, s, "$1")
+regex  re := regex_compile("^(\\S+) (\\d+)$")?     if m := regex_find(re, s) { m.groups[0] }: the first group; m.text is all of it     regex_replace(re, s, "$1")
 hash   sha256_hex(s) str      encoding   base64_encode(bytes(s)) str   base64_decode(s) ![]byte
 ```
 
@@ -130,7 +129,7 @@ Without an import: `run("cmd | more", RunOptions{input: "", timeout: 5000})?` go
 
 ## Modules
 
-Only for what is not above, and all in one call: `lychee doc regex_find csv "child process" redirect` gives heads, errors and examples for names, modules and plain words; `lychee spec http` a whole module, `lychee start "the task in a few words"` a tested program close to it. There are also `pack` (numbers as 32-bit ones in a []byte, for WebGPU), `web` (sites with sessions and forms), `ws`, `wire` (functions of another program), `ui` (pages without JavaScript), `net`, `postgres`, `jobs`, `mail`, `ai`, `oauth`, `log`, `template`, `crypto`, `compress`, `zip`, `xlsx`, `pdf`, `math`, `big`, `decimal` (money), `linalg`, `sparse`, `solve`, `special`, `stats`, `fourier`, `heap`, `deque`, `chip`, `bus`, `extern` (C libraries; libraries for C and Python), `threads` (channels, `select`, signals), `proc`, `packages` (several files).
+For what is not above, all in one call: `lychee doc regex_find csv "child process" redirect` gives heads, errors and examples for names, modules and plain words; `lychee spec http` a whole module, `lychee start "the task in a few words"` a tested program close to it. There are also `pack` (32-bit numbers in a []byte), `web` (sites with sessions and forms), `ws`, `wire` (functions of another program), `ui` (pages without JavaScript), `net`, `postgres`, `jobs`, `mail`, `ai`, `oauth`, `log`, `template`, `crypto`, `compress`, `zip`, `xlsx`, `pdf`, `math`, `big`, `decimal` (money), `linalg`, `sparse`, `solve`, `special`, `stats`, `fourier`, `heap`, `deque`, `chip`, `bus`, `extern` (C libraries), `threads` (channels, `select`, signals), `proc`, `packages` (several files).
 
 ## More
 

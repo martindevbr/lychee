@@ -18,7 +18,7 @@ pdf_box(d Pdf, x, y, w, h float, pen PdfPen)
 pdf_width(d Pdf, text str, style PdfStyle) float             how wide a text is
 pdf_font(d Pdf, name, ttf str)                               gives the contents of a .ttf file a name for PdfStyle.font
 
-struct Pdf { title author head foot str  width height margin float  font str  size float  y float  page int }
+struct Pdf { title author head foot str  width height margin float  font str  size float  image_max int  y float  page int }
 struct PdfStyle { size float  bold italic bool  font color align link str  line float }
 struct PdfTable { head []str  rows [][]str  last []str  widths []float  align font str  size float  fill lines str }
 struct PdfPen { color str  width float  fill str }
@@ -65,7 +65,9 @@ A column has the width in `widths`; where that is 0 or left out, the contents de
 
 ## Images
 
-A JPEG goes into the file as it is, upright as the camera was held. So do the packed rows of a PNG; transparency is kept. An image that is used several times is in the file once. Widths and heights in the data are believed only as far as the data goes: a PNG may unpack to 256 MB at most, and both may have 250 million dots, so a server that takes images from visitors should limit what it takes. The check sums inside a PNG are not looked at.
+A JPEG goes into the file as it is, upright as the camera was held. So do the packed rows of a PNG; transparency is kept. An image that is used several times is in the file once. The check sums inside a PNG are not looked at.
+
+Images and fonts may come from strangers. 30 KB of a PNG can unpack to gigabytes, so what one will take is known from its head, and one that takes more than `Pdf.image_max` is a mistake before anything is unpacked: `the PNG image is too large: 8000 x 8000 takes 256008000 bytes unpacked, and Pdf.image_max is 104857600`. 100 MB, when it is 0, is room for 25 million dots with transparency; give a larger number for more, or a smaller one in a server that many people use at once. An interlaced PNG counts twice, and a dot of a palette with transparency one byte more. Only an interlaced one is ever in memory as a whole: another needs about 40 MB at most beside its file, which is mostly the piece that is unpacked. A JPEG is not unpacked at all. Neither may have more than 250 million dots. How large a file may be that a visitor sends is for the server to say.
 
 ## What there is not
 
