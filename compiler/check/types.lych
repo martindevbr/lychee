@@ -265,12 +265,12 @@ fn widen(c Ck, pats []int, args []tree.TE, more map[str]int, tps []str, b map[st
 		}
 		if seen && fits { b[n] = wide }
 		// `var x Box[Cents] = Box{v: 5}`
-		if has(more, n) && bare(c, more[n]) != more[n] && b[n] != more[n] {
+		if has(more, n) && b[n] != more[n] && (bare(c, more[n]) != more[n] || more[n] == tree.TY_BYTE || more[n] == tree.tt_list(tt, tree.TY_BYTE)) {
 			fits = true
 			for k, pat in pats {
 				if pat < 0 { continue }
 				to := with(tt, pat, n, more[n])
-				fits = fits && (to < 0 || args[k].ty == to || own_literal(c, args[k], to))
+				fits = fits && (to < 0 || args[k].ty == to || own_literal(c, args[k], to) || small_literal(tt, args[k], to))
 			}
 			if fits { b[n] = more[n] }
 		}

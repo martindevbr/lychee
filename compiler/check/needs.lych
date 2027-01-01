@@ -17,6 +17,8 @@ struct Need {
 	words str
 	// in a signature: "<", ".id", "map key"
 	short str
+	// the error that said so, if one did, with the names that stand for the type parameters
+	msg str
 	file int
 	// the place, and those of both operands, one of which an error may name
 	pos []int
@@ -32,7 +34,7 @@ struct Probe {
 }
 
 // Where an error was found, when that is another place than it names, and in which instance.
-struct Found { file int  pos int  inst int }
+struct Found { file int  pos int  inst int  msg str }
 
 fn _note(c Ck, p Probe, n Need) {
 	n.file = c.file
@@ -68,7 +70,7 @@ const _WORDS = [["len needs ", "len"], ["cannot index ", "[i]"], ["cannot slice 
 fn need_of(c Ck, p Probe, pos int, msg str) {
 	for name, tparam in p.names {
 		if !contains(msg, name) { continue }
-		n := Need{tparam: tparam, pos: [pos]}
+		n := Need{tparam: tparam, msg: msg, pos: [pos]}
 		at := find(msg, "has no field '")
 		if at >= 0 {
 			field := _until(msg[at + len("has no field '")..], "'")
@@ -246,17 +248,38 @@ fn at_calls(c Ck, prog Program) {
 // Whether the error is there for every type.
 fn _of_its_own(c Ck, prog Program, f Found) bool {
 	p := needs_of(c, prog, c.pending[f.inst].tmpl)
-	return any(p.others, o => o.file == f.file && o.pos == f.pos)
+	// Nor does a field that is there and of the wrong type follow from what the type itself lacks.
+	return any(p.others, o => o.file == f.file && o.pos == f.pos) || !_names_one(c, c.pending[f.inst], f.msg)
 }
 
-fn _need_at(p Probe, f Found, msg str) ?Need {
-	var first ?Need = none
+// Whether msg names a type that stands for a type parameter.
+fn _names_one(c Ck, q Pending, msg str) bool {
+	for _, t in q.tenv { if contains(msg, show(c, t)) { return true } }
+	return false
+}
+
+// The need that the error f is about. The place alone does not tell: where x.id is missing for one type, it may be there
+// for another and be a text where an int is needed.
+fn _need_at(c Ck, p Probe, q Pending, f Found) ?Need {
 	for n in p.needs {
 		if n.file != f.file || !contains(n.pos, f.pos) { continue }
-		if n.op != "" && contains(msg, "'${n.op}'") { return n }
-		if first == none { first = n }
+		if n.op != "" {
+			t := q.tenv[_param(q.tmpl, n.tparam)] or continue
+			if contains(f.msg, "'${n.op}'") && contains(f.msg, show(c, t)) { return n }
+			continue
+		}
+		if n.short == "map key" {
+			// What is wrong with a key is said in other words for other types.
+			if contains(f.msg, "cannot be the key of a map") { return n }
+			continue
+		}
+		msg := n.msg
+		for name, tparam in p.names {
+			if t := q.tenv[_param(q.tmpl, tparam)] { msg = replace(msg, name, show(c, t)) }
+		}
+		if f.msg == msg { return n }
 	}
-	return first
+	return none
 }
 
 fn _at_call(c Ck, prog Program, d syntax.Diag, f Found) ?syntax.Diag {
@@ -267,13 +290,13 @@ fn _at_call(c Ck, prog Program, d syntax.Diag, f Found) ?syntax.Diag {
 	while i >= 0 {
 		p := c.pending[i]
 		if !prog.trusted[p.tmpl.file] {
-			need = _need_at(needs_of(c, prog, p.tmpl), f, d.msg) or break
+			need = _need_at(c, needs_of(c, prog, p.tmpl), p, f) or break
 			top = i
 		}
 		i = p.from
 	}
 	if top < 0 { return none }
-	n := _need_at(needs_of(c, prog, c.pending[top].tmpl), f, d.msg) or return none
+	n := _need_at(c, needs_of(c, prog, c.pending[top].tmpl), c.pending[top], f) or return none
 	p := c.pending[top]
 	if p.from_pos < 0 || prog.trusted[p.from_file] { return none }
 	// Where it is used: the place itself, or where a function of the program calls the one of the library.

@@ -396,12 +396,13 @@ fn intrinsics() []str {
 fn error(c Ck, pos int, code, msg, fix str) {
 	if len(c.diags) >= 20 { return }
 	if p := c.probe { need_of(c, p, pos, msg) }
+	raw := msg
 	// Internal names of clashing definitions are shown as written.
 	msg = shown(msg)
 	fix = shown(fix)
 	d := syntax.Diag{file: c.files[c.file], line: tree.pos_line(pos), col: tree.pos_col(pos), code: code, msg: msg, fix: fix}
 	if c.inst >= 0 && c.probe == none {
-		append(c.found, Found{file: c.file, pos: pos, inst: c.inst})
+		append(c.found, Found{file: c.file, pos: pos, inst: c.inst, msg: raw})
 		d.found = len(c.found)
 	}
 	if c.redirect_pos >= 0 && c.trusted[c.file] {

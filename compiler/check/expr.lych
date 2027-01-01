@@ -144,7 +144,7 @@ fn kind(c Ck, u U, fok, discard bool, expect int) tree.TE {
 				et = tt.a[t]
 				if one := pieces_pick(c, to, ti, pos) { return one }
 			} else if t != tree.TY_ERR {
-				error(c, pos, "E012", "cannot index ${show(c, t)}", or_text(own_fix(c, t, tree.TY_STR), "only str, lists and maps are indexable"))
+				error(c, pos, "E012", "cannot index ${show(c, t)}", or_text(own_text_fix(c, t), "only str, lists and maps are indexable"))
 			}
 			return te_at(tree.TeIndex(to, ti), et, pos)
 		}
@@ -174,7 +174,7 @@ fn kind(c Ck, u U, fok, discard bool, expect int) tree.TE {
 					f = "__subslice"
 				}
 			} else {
-				error(c, pos, "E012", "cannot slice ${show(c, t)}", or_text(own_fix(c, t, tree.TY_STR), "only str and slices can be sliced"))
+				error(c, pos, "E012", "cannot slice ${show(c, t)}", or_text(own_text_fix(c, t), "only str and slices can be sliced"))
 				return ck_bad(pos)
 			}
 			return te_call(f, [to, tl, th, here], t, pos)
@@ -266,6 +266,14 @@ fn kind(c Ck, u U, fok, discard bool, expect int) tree.TE {
 							out[k] = lit_to_float(c, b, e.ty)
 							ck_want(c, out[k], e.ty, "list element")
 						}
+						if over(c, e.ty) == tree.TY_BYTE { byte_here(c, pos, true) }
+						elem = e.ty
+					} else if elem == tree.TY_INT && e.ty == tree.TY_BYTE && want_elem != elem && byte_here(c, pos, false) {
+						for k, b in out { out[k] = te_at(b.k, e.ty, b.pos) }
+						elem = e.ty
+					} else if want_elem != elem && own_items(c, out, e.ty) {
+						// `["x", email]`
+						for k, b in out { out[k] = te_at(b.k, e.ty, b.pos) }
 						elem = e.ty
 					}
 					e = lit_to_float(c, e, elem)

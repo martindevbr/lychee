@@ -239,3 +239,28 @@ test "a generic struct of one" {
 	var p Pair[Cents, []Email] = Pair{a: 5, b: ["x"]}
 	assert p.a + Cents(1) == 6 && p.b[0] == "x"
 }
+
+type Small byte
+
+fn small_all(xs []Small) int { return len(xs) }
+
+fn small_in(m map[str]Small) Small { return m["x"] or 0 }
+
+fn left[T](a, b T) T { return a }
+
+test "what is written out before one of them fits" {
+	e := Email("q")
+	assert json_encode({"status": "ok", "email": e}) == "{\"status\":\"ok\",\"email\":\"q\"}"
+	var xs []Email = ["x", e]
+	assert xs == ["x", "q"] && ["y", e][1] == e && [["a"], [e]][1][0] == e
+	b := Small('z')
+	assert small_all(['b', b]) == 2 && small_in({"x": 'a', "y": b}) == 'a'
+	ys := ['b', 'c', b]
+	append(ys, 7)
+	assert small_all(ys) == 4 && ys[2] == 'z'
+	var x Pair[Small, []Small] = Pair{a: 'c', b: ['c', 'd']}
+	assert small_all(x.b) == 2 && small_in({"x": x.a}) == 'c' && small_in({"x": left('a', b)}) == 'a'
+	// Beside a plain byte it is a number, as ever.
+	plain := byte('p')
+	assert ['a', plain, 300] == [97, 112, 300] && max('a', plain) + 300 == 412
+}

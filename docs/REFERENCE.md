@@ -959,7 +959,7 @@ fn total(prices []Cents) Cents { return sum(prices) + FEE }
 - **Over byte and str** there is no arithmetic. `"to " + email` is a str, as with every other value. `len`, `[i]`, slices and the functions for text take `str(email)`.
 - **Generics, lists and maps** keep the type: `max(a, b)`, `sum(prices)`, `sort_by(prices, c => c)`, `map[Email]Cents`. `fold` starts from `Cents(0)`. `sort_ints` and `sort_strs` want ints and strs: write `sort_by`.
 - **Everything that prints or stores a value** sees the base: `"${c}"`, JSON, forms, rows of a database, templates, options of a program, messages to other threads, a library made with `build --lib`.
-- **A JSON value** (`Dyn`) becomes one by its name only: `Cents(d.price)`. A map literal with values of two such types is a `Dyn`, as with other types: `{"id": o.id, "total": o.total}`.
+- **A JSON value** (`Dyn`) becomes one by its name only: `Cents(d.price)`. A map literal with values of two such types is a `Dyn`, as with other types: `{"id": o.id, "total": o.total}`. In a generic function that is called for several such types one literal has to be the same for all: where `{"a": a, "b": b}` would be a map for one call and a `Dyn` for another, it is an error, and `var m Dyn = {...}` says which.
 - The base is one of those four and no other type: for a list or several values make a struct. There are no second names for a type.
 
 ## Enums and match

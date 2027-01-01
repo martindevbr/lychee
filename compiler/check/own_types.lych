@@ -347,3 +347,44 @@ fn own_mixed(c Ck, us []U, pos int) bool {
 	}
 	return said(c, pos, "this map literal", now, "say which: `var m Dyn = {...}`") == "json"
 }
+
+// Whether the written numbers beside a byte at pos are bytes too. Otherwise `['a', b]` is a list of ints: with
+// `own` the byte is of a type of the program, and the second reading hears of it.
+fn byte_here(c Ck, pos int, own bool) bool {
+	if trusted(c) { return false }
+	now := "int"
+	if own { now = "byte" }
+	return said(c, pos, "a number beside this byte", now, "write `byte(...)` around it") == "byte"
+}
+
+fn own_small(e tree.TE) bool {
+	match e.k {
+		TeInt(v) { return v >= 0 && v <= 255 }
+		else { return false }
+	}
+}
+
+// `'c'` where a byte is needed, and `['c']` for a list of them.
+fn small_literal(tt tree.Types, e tree.TE, to int) bool {
+	if to == tree.TY_BYTE { return own_small(e) }
+	match e.k {
+		TeList(items) { return tree.tt_is_list(tt, to) && tt.a[to] == tree.TY_BYTE && all(items, own_small) }
+		else { return false }
+	}
+}
+
+// Whether texts or lists that are written out before an item of type t can be of its type. Bytes are not: a list of
+// them is laid out in another way than one of ints.
+fn own_items(c Ck, items []tree.TE, t int) bool {
+	if (over(c, t) != tree.TY_STR && !tree.tt_is_list(c.tt, t)) || !all(items, i => own_literal(c, i, t)) { return false }
+	if over(c, t) == tree.TY_STR { return true }
+	b := bare(c, t)
+	while tree.tt_is_list(c.tt, b) { b = c.tt.a[b] }
+	return b != tree.TY_BYTE && bare(c, t) != t
+}
+
+// What makes a text of a t that cannot be indexed or sliced, or "".
+fn own_text_fix(c Ck, t int) str {
+	if over(c, t) != tree.TY_STR { return "" }
+	return own_fix(c, t, tree.TY_STR)
+}

@@ -105,7 +105,9 @@ fn _push_fix(c Ck, r U, le, re tree.TE, pos int) str {
 	if at < 1 { return plain }
 	xs := trim(line[..at])
 	x := trim(line[at + 2..])
-	if x == "" || contains(x, "//") || any(bytes(xs), b => b == ' ' || b == '(' || b == '{') || !_closed(x) { return plain }
+	// `xs <<= 2`
+	if starts_with(x, "=") { x = trim(x[1..]) }
+	if x == "" || contains(x, ";") || contains(x, "//") || any(bytes(xs), b => b == ' ' || b == '(' || b == '{') || !_closed(x) { return plain }
 	if _listy(c, re.ty) && tree.tt_is_list(c.tt, le.ty) && !_listy(c, c.tt.a[le.ty]) {
 		// All items of another list; of a longer expression nobody has seen the type yet.
 		if replace(as_text(r), " ", "") != replace(x, " ", "") { return "to add all of a list write `append(list, other...)`" }
