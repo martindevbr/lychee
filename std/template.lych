@@ -305,6 +305,7 @@ fn __tpl_part(buf []byte, pc TplPiece, r TplRun) {
 		from = pc.mark
 		r.start = len(buf)
 		r.open = true
+		r.bad = false
 		clear(r.scheme)
 		__tpl_feed(r, t[from..])
 	}
@@ -313,12 +314,28 @@ fn __tpl_part(buf []byte, pc TplPiece, r TplRun) {
 
 fn __tpl_print(buf []byte, v str, pc TplPiece, r TplRun) ! {
 	if pc.kind == 2 {
-		if pc.ctx & 32 != 0 { __tpl_feed(r, v) }
+		if pc.ctx == 128 && __tpl_makes_special(buf, v) { fail __tpl_err(pc.pos, "{{{${pc.text}}}} gives the name of a tag such as script or style, or more letters of it; write that tag in the template") }
+		if pc.ctx & 32 != 0 && pc.ctx != 128 { __tpl_feed(r, v) }
 		push(buf, v)
 		return
 	}
 	if pc.ctx == 64 && (len(v) != 1 || v[0] < '1' || v[0] > '6') { fail __tpl_err(pc.pos, "the level of a heading must be 1 to 6, so '${pc.text}' is wrong") }
 	__tpl_value(buf, v, pc.ctx, r)
+}
+
+// Whether v, which is written behind the < of a tag or in its name, makes the name of an element whose content is not
+// HTML, or another name of it. The template was read as if it did not.
+fn __tpl_makes_special(buf []byte, v str) bool {
+	k := 0
+	while k < len(v) && !__html_space(v[k]) && v[k] != '/' && v[k] != '>' { k += 1 }
+	if k == 0 { return false }
+	at := len(buf)
+	while at > 0 && len(buf) - at < 64 && buf[at - 1] != '<' {
+		at -= 1
+		if __html_space(buf[at]) || buf[at] == '/' { return false }
+	}
+	before := lower(str(buf[at..]))
+	return __tpl_special(before) || __tpl_special(before + lower(v[..k]))
 }
 
 // ---- templates that are read already ----

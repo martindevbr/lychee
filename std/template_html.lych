@@ -98,15 +98,27 @@ struct TplRun {
 	start int
 	open bool
 	scheme []byte
+	// It has got a scheme that runs scripts, from a {{{value}}}.
+	bad bool
 }
 
 // Takes the next bytes of an address.
 fn __tpl_feed(r TplRun, s str) {
-	for c in s {
+	for i, c in s {
 		if !r.open { return }
+		if c == ':' { r.bad = __tpl_url_bad(lower(str(r.scheme)), s[i + 1..]) }
 		if c == 9 || c == 10 || c == 13 || (c <= 32 && len(r.scheme) == 0) { continue }
 		if __tpl_scheme_byte(c) && len(r.scheme) < 64 { append(r.scheme, c) } else { r.open = false }
 	}
+}
+
+// Whether an address with this scheme, in small letters, runs scripts or is a page; `rest` is what follows its colon.
+fn __tpl_url_bad(scheme, rest str) bool {
+	if scheme == "data" {
+		media := lower(rest[..min(len(rest), 6)])
+		return !any(["image/", "audio/", "video/", "font/"], m => starts_with(media, m))
+	}
+	return contains(["javascript", "vbscript", "livescript"], scheme)
 }
 
 fn __tpl_scheme_byte(c int) bool {
@@ -116,8 +128,10 @@ fn __tpl_scheme_byte(c int) bool {
 // Writes a value where an address may still get its scheme, or "#blocked" when that would be another than http, https,
 // mailto or tel.
 fn __tpl_address(buf []byte, r TplRun, v str) []byte {
-	ok := true
-	if r.open && len(r.scheme) == 0 {
+	ok := !r.bad
+	if r.bad {
+		// Nothing of a value in such an address.
+	} else if r.open && len(r.scheme) == 0 {
 		ok = safe_url(v) == v
 		__tpl_feed(r, v)
 	} else if r.open {

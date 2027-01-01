@@ -6,6 +6,7 @@
 
 import "std/html_tag"
 import "std/template_script"
+import "std/template_url"
 
 // The modes of TplPlace.
 const __TP_TEXT = 0
@@ -28,26 +29,24 @@ const __TP_TAG_NAME = 10
 const __TP_LESS = 11
 const __TP_LESS_SLASH = 12
 
-// What is known of an address: nothing yet, its scheme and host are decided, a value came and no scheme could be
-// excluded, an entity came, and it is a javascript: one.
-const __TU_START = 0
-const __TU_DONE = 1
-const __TU_VALUE = 2
-const __TU_ENTITY = 3
-const __TU_SCRIPT = 4
+const __TPL_MOVED = "the HTML is in another place behind a section when it is left out or repeated; write a section around whole tags, whole attributes, or a part of one value"
 
-const __TPL_SCHEME = "a value or a section comes before the : of an address, so it could be its scheme; write the scheme in the template, as in https://{{host}}:{{port}}/, or give the whole address as one value"
+const __TPL_SPECIAL = ["script", "style", "textarea", "xmp", "iframe", "noembed", "noframes", "plaintext"]
 
-// The place in the HTML. A name that is not known for certain is "?".
+// The place in the HTML. The name of an attribute or a type that is not known for certain is "?".
 struct TplPlace {
 	mode int
+	// In small letters. When it can be one of several they stand here with | between them; "?" is any name at all and
+	// "-" any but those of __tpl_special, which is looked at when the page is written, and "+" a name that is no more than
+	// a name, whatever letters follow.
 	tag str
+	// The name of the tag may have ended already.
+	mixed bool
 	close bool
 	attr str
 	// The quote around the value, or 0.
 	quote int
-	url int
-	scheme str
+	url []str
 	// The type of a script element, and the value of `type` while it is read.
 	kind str
 	// Inside <!-- of a script 1, and inside <script of that 2.
@@ -75,45 +74,86 @@ fn __tpl_join(a, b TplPlace, at int) TplPlace {
 			h.attr = "?"
 			h.mode = __TP_GAP
 			if a.mode == __TP_NAME || b.mode == __TP_NAME { h.mode = __TP_NAME }
-			if a.mode == __TP_TAG_NAME || b.mode == __TP_TAG_NAME { h.mode = __TP_TAG_NAME }
+			if a.mode == __TP_TAG_NAME || b.mode == __TP_TAG_NAME {
+				h.mode = __TP_TAG_NAME
+				h.mixed = true
+			}
 		} else if a.attr != b.attr {
 			h.attr = "?"
 		}
-		if a.kind != b.kind { h.kind = "" }
+		if a.mixed || b.mixed { h.mixed = true }
+		if a.kind != b.kind { h.kind = "?" }
 	}
 	named := contains(in_tag, a.mode) || contains([__TP_VALUE, __TP_RAW], a.mode)
 	if named && a.tag != b.tag {
-		if __tpl_special(a.tag) || __tpl_special(b.tag) { same = false }
-		h.tag = "?"
+		if a.mode == __TP_RAW { same = false }
+		h.tag = __tpl_names(a.tag, b.tag)
 	}
 	if a.mode == __TP_VALUE {
 		same = same && a.attr == b.attr && a.quote == b.quote
 		if a.kind != b.kind { h.kind = "?" }
 	}
 	same = same && a.nested == b.nested && a.js.inside == b.js.inside && a.js.skip == b.js.skip
-	if a.url != b.url || a.scheme != b.scheme {
-		h.url = __TU_VALUE
-		if a.url == __TU_ENTITY || b.url == __TU_ENTITY { h.url = __TU_ENTITY }
-		if a.url == __TU_SCRIPT || b.url == __TU_SCRIPT { h.url = __TU_SCRIPT }
-		h.scheme = ""
+	if a.url != b.url {
+		both := a.url[..]
+		append(both, b.url...)
+		h.url = __tpl_set(both)
 	}
 	if !same {
-		h.lost = "the HTML is in another place behind a section when it is left out or repeated; write a section around whole tags, whole attributes, or a part of one value"
+		h.lost = __TPL_MOVED
 		h.at = at
 	}
 	return h
 }
 
+// Two names, or sets of them. Too many are any name.
+fn __tpl_names(a, b str) str {
+	both := split(a, "|")
+	append(both, split(b, "|")...)
+	set := __tpl_set(map(both, __tpl_plain_name))
+	if len(set) > 6 || contains(set, "?") { return "?" }
+	return join(set, "|")
+}
+
+// One of several names, or "+" when it can become none that matters here.
+fn __tpl_plain_name(t str) str {
+	if t == "?" || t == "-" || starts_with(t, "animate") || starts_with("animate", t) || starts_with("set", t) { return t }
+	if any(__TPL_SPECIAL, x => starts_with(x, t)) { return t }
+	return "+"
+}
+
+// A name, or each of a set, with more letters.
+fn __tpl_longer(tag, more str) str {
+	if tag == "" || tag == "?" || more == "" { return tag + more }
+	out := []
+	for t in split(tag, "|") {
+		// The letters before these came from a value.
+		if t == "-" && __tpl_special_end(more) { return "?" }
+		if t == "-" || t == "+" {
+			append(out, t)
+		} else if t == tag {
+			return t + more
+		} else {
+			append(out, __tpl_plain_name(t + more))
+		}
+	}
+	return join(__tpl_set(out), "|")
+}
+
 // Elements whose content is not read as HTML.
 fn __tpl_special(tag str) bool {
-	return contains(["script", "style", "textarea", "xmp", "iframe", "noembed", "noframes", "plaintext"], tag)
+	return contains(__TPL_SPECIAL, tag)
+}
+
+fn __tpl_special_end(s str) bool {
+	return any(__TPL_SPECIAL, x => ends_with(x, s))
 }
 
 fn __tpl_is_url_attr(h TplPlace) bool {
 	a := h.attr
 	if contains(["href", "src", "action", "formaction", "poster", "cite", "background", "data", "codebase", "xlink:href", "srcset", "imagesrcset", "ping", "longdesc", "manifest"], a) { return true }
 	// An animation writes its values into another attribute, such as the href of a link.
-	return contains(["to", "from", "by", "values"], a) && (h.tag == "set" || starts_with(h.tag, "animate"))
+	return contains(["to", "from", "by", "values"], a) && any(split(h.tag, "|"), t => contains(["set", "?", "-"], t) || starts_with(t, "animate"))
 }
 
 // ---- over the pieces ----
@@ -137,9 +177,11 @@ fn __tpl_walk(pieces []TplPiece, from, to int, start TplPlace) !TplPlace {
 			// Behind a value without quotes, as in `value={{x}}{{#on}} selected{{/on}}`.
 			pc.ends = h.mode == __TP_VALUE && h.quote == 0 && __tpl_gap_first(pieces, i + 1, pc.end)
 			if pc.ends { __tpl_leave(h) }
+			alone := __tpl_ends_alone(pieces, i, to)
 			for round in 0..9 {
 				before := h
 				after := __tpl_walk(pieces, i + 1, pc.end, __tpl_copy(before))?
+				if alone && after.mode == __TP_VALUE && after.quote == 0 && contains([__TP_TAG, __TP_NAME, __TP_GAP, __TP_TAG_NAME], before.mode) { __tpl_leave(after) }
 				h = __tpl_join(before, after, pc.pos)
 				// A list repeats the section: it has to be right from the place behind it too.
 				if h.lost != "" && pc.kind == 3 { __tpl_walk(pieces, i + 1, pc.end, __tpl_copy(h))? }
@@ -154,13 +196,25 @@ fn __tpl_walk(pieces []TplPiece, from, to int, start TplPlace) !TplPlace {
 	return h
 }
 
-// Whether the first text in a section begins with a space.
+// Whether what comes first is a space, with the sections there or not.
 fn __tpl_gap_first(pieces []TplPiece, from, to int) bool {
-	for i in from..to {
-		if pieces[i].kind == 0 { return __html_space(pieces[i].text[0]) }
-		if pieces[i].kind == 1 || pieces[i].kind == 2 { return false }
-	}
-	return false
+	if from >= to { return false }
+	pc := pieces[from]
+	if pc.kind == 0 { return __html_space(pc.text[0]) }
+	if pc.kind == 1 || pc.kind == 2 { return false }
+	return __tpl_gap_first(pieces, from + 1, pc.end) && __tpl_gap_first(pieces, pc.end + 1, to)
+}
+
+// Whether an attribute without quotes that is open at the end of the section ends right behind it, as in
+// `<a{{#x}} target=_blank{{/x}} href="/">`, also when the section is there more than once.
+fn __tpl_ends_alone(pieces []TplPiece, at, to int) bool {
+	end := pieces[at].end
+	last := pieces[end - 1]
+	if end + 1 >= to || pieces[end + 1].kind != 0 || last.kind != 0 { return false }
+	behind := pieces[end + 1].text[0]
+	c := last.text[len(last.text) - 1]
+	if !(__html_space(behind) || behind == '>') || __html_space(c) || c == '=' { return false }
+	return __tpl_gap_first(pieces, at + 1, end) || (end == at + 2 && !any(bytes(last.text), b => b == '"' || b == 39 || b == '>'))
 }
 
 // ---- a value ----
@@ -176,10 +230,14 @@ fn __tpl_put(h TplPlace, pc TplPiece) ! {
 		// <h{{level}}> is right as long as it is a digit.
 		heading := m == __TP_TAG_NAME && h.tag == "h" && !hand
 		if heading { ctx = 64 }
+		// Whether it makes one of the special names is looked at when it is known.
+		if raw { ctx = 128 }
 		if !heading && !raw { fail __tpl_err(pc.pos, "${name} would be the name of a tag; write the tags with a section for each, or a space behind the <") }
 		h.close = m == __TP_LESS_SLASH || (m == __TP_TAG_NAME && h.close)
 		h.mode = __TP_TAG_NAME
-		h.tag = "?"
+		if m != __TP_TAG_NAME { h.tag = "" }
+		// The letters of its name, if it has any, are in no special one.
+		if raw { h.tag = __tpl_raw_name(h.tag) }
 	} else if m == __TP_TAG || m == __TP_NAME || m == __TP_GAP {
 		if !hand { ctx = 4 }
 		// data-{{x}} stays one that no browser acts on.
@@ -202,8 +260,14 @@ fn __tpl_put(h TplPlace, pc TplPiece) ! {
 	pc.ctx = ctx
 }
 
+fn __tpl_raw_name(tag str) str {
+	if tag == "" { return "-" }
+	if tag == "?" || any(split(tag, "|"), t => __tpl_special(t)) { return tag }
+	return __tpl_names(tag, "-")
+}
+
 fn __tpl_put_script(js TplScript, kind str) int {
-	// A browser does not run other types: what reads them takes them for HTML mostly.
+	// Not run by a browser, and read as HTML.
 	if !__tpl_runs(kind) { return 4 }
 	if js.inside == 1 || js.inside == 2 { return 7 }
 	if js.inside != 0 { return 2 }
@@ -227,16 +291,15 @@ fn __tpl_put_value(h TplPlace, pc TplPiece, hand bool, ctx, bare int) !int {
 	}
 	if __tpl_is_url_attr(h) {
 		if hand {
-			if pc.kind == 1 && h.url == __TU_START { h.url = __TU_VALUE }
-			if pc.kind == 2 { h.scheme += "?" }
+			if pc.kind == 1 { h.url = __tpl_url_value(h.url) } else { h.url = __tpl_url_raw(h.url) }
 			return ctx | bare | 32
 		}
-		if h.url == __TU_SCRIPT { fail __tpl_err(pc.pos, "${name} stands in a javascript: or data: address, where no escaping is right; write the script in an onclick attribute or a <script>, and a picture as data:image/png;base64,{{x}}") }
-		if h.url == __TU_ENTITY { fail __tpl_err(pc.pos, "${name} comes behind an entity at the start of an address; write the sign itself") }
-		if h.url == __TU_DONE { return bare / 2 }
-		h.url = __TU_VALUE
+		if contains(h.url, __TU_SCRIPT) { fail __tpl_err(pc.pos, "${name} stands in a javascript: or data: address, where no escaping is right; write a script in an onclick attribute or a <script>, and a picture with its type in the template, as in data:image/png;base64,{{x}} or data:image/jpeg;base64,{{x}}, or the whole address as {{{x}}} when it is your own") }
+		if contains(h.url, __TU_ENTITY) { fail __tpl_err(pc.pos, "${name} comes behind an entity at the start of an address; write the sign itself") }
+		if __tpl_url_done(h.url) { return bare / 2 }
+		h.url = __tpl_url_value(h.url)
 		// Lists of addresses: a browser runs none of them, so only the first one is looked at.
-		if contains(["srcset", "imagesrcset", "ping"], a) { h.url = __TU_DONE }
+		if contains(["srcset", "imagesrcset", "ping"], a) { h.url = [__TU_DONE] }
 		return 1 | bare
 	}
 	if !hand && a == "srcdoc" { fail __tpl_err(pc.pos, "${name} would be a whole page in srcdoc; write {{attr:${pc.text}}} when its HTML is your own, or src with an address") }
@@ -245,13 +308,10 @@ fn __tpl_put_value(h TplPlace, pc TplPiece, hand bool, ctx, bare int) !int {
 	return bare / 2
 }
 
-// Whether a script of this type is JavaScript or JSON.
+// Whether a script of this type is read as JavaScript or JSON. Of an unknown type it is: tools for consent keep scripts
+// as text/plain until they may run them, and what is written for JavaScript does no harm in HTML either.
 fn __tpl_runs(kind str) bool {
-	if kind == "" || kind == "?" || kind == "module" || kind == "importmap" || kind == "speculationrules" { return true }
-	for part in ["javascript", "ecmascript", "json", "babel", "jsx", "typescript", "livescript", "jscript"] {
-		if contains(kind, part) { return true }
-	}
-	return false
+	return !any(["template", "html", "tmpl", "handlebars", "mustache", "xml"], part => contains(kind, part))
 }
 
 // ---- a text ----
@@ -260,8 +320,9 @@ fn __tpl_runs(kind str) bool {
 fn __tpl_open(h TplPlace, pc TplPiece, quote, at int) {
 	h.mode = __TP_VALUE
 	h.quote = quote
-	h.url = __TU_START
-	h.scheme = ""
+	h.url = [""]
+	// Of two types the first counts.
+	if h.attr == "type" && h.kind != "" { h.kind = "?" }
 	h.js = __js_new()
 	pc.mark = -1
 	if quote == 0 || __tpl_is_url_attr(h) { pc.mark = at }
@@ -283,7 +344,7 @@ fn __tpl_value_end(t str, quote, from int) int {
 fn __tpl_follow(h TplPlace, pc TplPiece) ! {
 	__tpl_read(h, pc)?
 	// Only where the renderer has to look at it again.
-	if h.mode != __TP_VALUE || (h.quote != 0 && h.url == __TU_DONE) { pc.mark = -1 }
+	if h.mode != __TP_VALUE || (h.quote != 0 && __tpl_url_done(h.url)) { pc.mark = -1 }
 }
 
 fn __tpl_read(h TplPlace, pc TplPiece) ! {
@@ -292,7 +353,7 @@ fn __tpl_read(h TplPlace, pc TplPiece) ! {
 	i := 0
 	pc.stop = -1
 	pc.mark = -1
-	pc.feed = h.mode == __TP_VALUE && h.url != __TU_DONE && __tpl_is_url_attr(h)
+	pc.feed = h.mode == __TP_VALUE && !__tpl_url_done(h.url) && __tpl_is_url_attr(h)
 	// The value is from before this text.
 	old := h.mode == __TP_VALUE
 	while i < n {
@@ -337,14 +398,22 @@ fn __tpl_read(h TplPlace, pc TplPiece) ! {
 		} else if m == __TP_TAG_NAME {
 			k := i
 			while k < n && !__html_space(t[k]) && t[k] != '/' && t[k] != '>' { k += 1 }
-			if h.tag != "?" { h.tag += lower(t[i..k]) }
+			if k > i && h.mixed {
+				// More of the name, or an attribute that has begun in the section.
+				h.lost = __TPL_MOVED
+				h.at = pc.pos
+			}
+			h.tag = __tpl_longer(h.tag, lower(t[i..k]))
 			i = k
 			h.kind = ""
-			if k < n { h.mode = __TP_TAG }
+			if k < n {
+				h.mode = __TP_TAG
+				h.mixed = false
+			}
 		} else if m == __TP_TAG || m == __TP_NAME || m == __TP_GAP {
 			if c == '>' {
 				i += 1
-				__tpl_enter(h)
+				__tpl_enter(h, pc.pos)
 			} else if c == '/' {
 				i += 1
 				__tpl_leave(h)
@@ -380,7 +449,7 @@ fn __tpl_read(h TplPlace, pc TplPiece) ! {
 			if starts_with(h.attr, "on") {
 				__js_follow(h.js, __html_text(part))
 			} else if __tpl_is_url_attr(h) {
-				__tpl_follow_url(h, pc, t[i..e])?
+				h.url = __tpl_url_text(h.url, part, h.tag) catch e2 { fail __tpl_err(pc.pos, e2) }
 			} else if h.attr == "type" && h.kind != "?" && !h.close {
 				h.kind += lower(part)
 			}
@@ -388,7 +457,10 @@ fn __tpl_read(h TplPlace, pc TplPiece) ! {
 			if e < n {
 				if h.quote != 0 { i += 1 } else if old { pc.stop = e }
 				old = false
-				if h.attr == "type" { h.kind = trim(h.kind) }
+				if h.attr == "type" {
+					h.kind = trim(h.kind)
+					if h.kind == "" { h.kind = "?" }
+				}
 				__tpl_leave(h)
 			}
 		} else if m == __TP_SCRIPT {
@@ -432,14 +504,18 @@ fn __tpl_leave(h TplPlace) {
 	if starts_with(h.attr, "on") { h.js = __js_new() }
 	h.attr = ""
 	h.quote = 0
-	h.url = __TU_START
-	h.scheme = ""
+	h.url = []
 }
 
 // Behind the > of a tag.
-fn __tpl_enter(h TplPlace) {
+fn __tpl_enter(h TplPlace, at int) {
 	h.mode = __TP_TEXT
 	h.attr = ""
+	names := split(h.tag, "|")
+	if !h.close && (names[0] == "?" || (len(names) > 1 && any(names, t => __tpl_special(t)))) {
+		h.lost = "the name of the tag before this is not certain and could be script or style; write these in one piece"
+		h.at = at
+	}
 	if h.close || !__tpl_special(h.tag) {
 		h.tag = ""
 		h.kind = ""
@@ -494,40 +570,4 @@ fn __tpl_script_end(h TplPlace, t str, from int) int {
 		i += 1
 	}
 	return n
-}
-
-// Follows the start of an address in the text of the template.
-fn __tpl_follow_url(h TplPlace, pc TplPiece, part str) ! {
-	for i, c in part {
-		if h.url == __TU_DONE || h.url == __TU_SCRIPT { return }
-		if c == '/' || c == '?' {
-			h.url = __TU_DONE
-		} else if c == '&' {
-			// The sign that it stands for; most of them are in no scheme.
-			sign := __html_text(part[i..min(i + 12, len(part))])[0]
-			unclear := sign <= 32 || sign == ':' || __tpl_scheme_byte(sign)
-			if unclear && h.url == __TU_VALUE { fail __tpl_err(pc.pos, __TPL_SCHEME) }
-			h.url = __TU_DONE
-			if unclear { h.url = __TU_ENTITY }
-		} else if h.url == __TU_ENTITY {
-			continue
-		} else if c == '#' {
-			h.url = __TU_DONE
-		} else if c == ':' {
-			if h.url == __TU_VALUE { fail __tpl_err(pc.pos, __TPL_SCHEME) }
-			scheme := lower(h.scheme)
-			h.url = __TU_DONE
-			if contains(["javascript", "vbscript", "livescript"], scheme) { h.url = __TU_SCRIPT }
-			if scheme == "data" {
-				h.url = __TU_SCRIPT
-				for good in ["image/", "audio/", "video/", "font/"] {
-					if starts_with(lower(part[i + 1..]), good) { h.url = __TU_DONE }
-				}
-			}
-		} else if __tpl_scheme_byte(c) {
-			if h.url == __TU_START { h.scheme += chr(c) }
-		} else if c != 9 && c != 10 && c != 13 && (c > 32 || h.scheme != "") {
-			h.url = __TU_DONE
-		}
-	}
 }

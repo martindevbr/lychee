@@ -47,21 +47,22 @@ The names of a template are the fields of the struct: texts, numbers, bools and 
 
 The prefixes choose by hand: `url` (the scheme check), `js` (inside a string), `attr` (every sign), `css`, `html` (the text escaping) and `enc` (percent-encoding, for a part of a URL: `href="/find?q={{enc:q}}"`). Text before a colon that is not one of these is part of the name, as before. The same functions are public: `escape_attr(s)`, `escape_js(s)` and `safe_url(s)`.
 
-The HTML is read by the rules of the standard: tags, attribute names, quotes, comments, entities where they matter, `<script>`, `<style>`, `<textarea>` and the like. In scripts, strings, comments, regular expressions and `${ }` are followed, and nothing depends on that alone: what is written has no sign and no space, so in a wrong place it is a wrong value and never code. A script whose `type` is neither JavaScript nor JSON, such as `text/x-template`, gets every sign as an entity. An attribute value without quotes that turns out empty is written `""`.
+The HTML is read by the rules of the standard: tags, attribute names, quotes, comments, entities where they matter, `<script>`, `<style>`, `<textarea>` and the like. In scripts, strings, comments, regular expressions and `${ }` are followed, and nothing depends on that alone: what is written has no sign and no space, so in a wrong place it is a wrong value and never code. A script whose `type` says that it is HTML, such as `text/x-template` or `text/html`, gets every sign as an entity; of any other type, also `text/plain`, it is read as JavaScript, since tools for consent run such scripts later. An attribute value without quotes that turns out empty is written `""`.
 
-A section may be left out or repeated, and the text behind it is read both ways. Where a value would stand in a place that is not certain, or where no escaping helps, the template is refused: by the compiler when it is a constant, and when it is rendered otherwise.
+A section may be left out or repeated, and the text behind it is read both ways, so `href="{{#mail}}mailto:{{mail}}{{/mail}}{{^mail}}/contact{{/mail}}"` is right: each way has its own scheme. Where a value would stand in a place that is not certain, or where no escaping helps, the template is refused: by the compiler when it is a constant, and when it is rendered otherwise.
 
 | Refused | Write |
 |---|---|
 | `<{{tag}}>`, `<my-{{x}}>` | the tags, each in a section. `<h{{level}}>` is right, and fails when the level is not 1 to 6 |
 | `{{name}}="{{x}}"`, `on{{x}}="{{y}}"` | the name of the attribute. `data-{{name}}="{{x}}"` is right, and so is `{{x}}` alone in a tag |
+| `<s{{#a}}cript{{/a}}>`, `<{{{x}}}script>` and a value behind it | `<script>` in one piece |
 | `href="{{scheme}}://{{host}}/"`, `"{{base}}:{{port}}"` | the scheme, `https://{{host}}:{{port}}/`, or the whole address as one value |
-| `href="javascript:f('{{x}}')"`, `data:text/html,{{x}}` | `onclick="f('{{x}}')"`. `data:image/`, `audio/`, `video/` and `font/` are right |
+| `href="javascript:f('{{x}}')"`, `data:text/html,{{x}}`, `data:{{type}};base64,{{x}}` | `onclick="f('{{x}}')"`, and the type in the template: `data:image/png;base64,{{x}}`. `image/`, `audio/`, `video/` and `font/` are right, but `image/svg+xml` not in a frame |
 | `srcdoc="{{x}}"` | `srcdoc="{{attr:x}}"` when the HTML is your own |
 | a value behind `{{#a}}href="{{/a}}{{^a}}title="{{/a}}`, `{{#a}}<!--{{/a}}` or `class={{#a}}"b"{{/a}}` | sections around whole tags, whole attributes, or a part of one value, with the quotes outside |
 | an address that begins with an entity for a letter, a space or `:` | the sign itself |
 
-`{{{x}}}` and, but for the name of a tag and a scheme, the prefixes are not refused: what they write is your decision.
+`{{{x}}}` and, but for the name of a tag and a scheme, the prefixes are not refused: what they write is your decision. Two things are looked at when the page is written, since the values behind depend on them: a `{{{x}}}` in the name of a tag may not make it `script`, `style`, `textarea` or another element without tags in it, and behind a `{{{x}}}` that gives an address the scheme `javascript:`, values are `#blocked`.
 
 Spaces inside the braces are ignored: `{{ name }}`, `{{ url: name }}`. Inside a section the element's values are searched first, then those of the enclosing sections, then `values`. Sections can be nested and the same list can be used at several levels. A section whose list is missing renders nothing. Inserted values are never searched for tags. There is no way to write a literal `{{`.
 
