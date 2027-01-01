@@ -52,7 +52,16 @@ struct Macho {
 	texts int
 	sign_at int
 	sign int
+	// of native.Output
+	platform int
 }
+
+// The systems of LC_BUILD_VERSION that are not a Mac.
+const MO_IOS = 2
+const MO_IOS_SIMULATOR = 7
+// The oldest iOS that the browser view and the library work with, and the headers as if made with.
+const MO_IOS_OLDEST = 16
+const MO_IOS_HEADERS = 26
 
 fn mo_round(v, by int) int { return (v + by - 1) & (0 - by) }
 
@@ -78,8 +87,10 @@ fn _library(name str) str {
 // The libraries of the imports, each once, that of the system first: every program needs it.
 fn _libraries(p native.Output) []str {
 	out := ["/usr/lib/libSystem.B.dylib"]
-	for d in p.dlls {
-		if !contains(out, _library(d)) { append(out, _library(d)) }
+	for names in [p.dlls, p.wants] {
+		for d in names {
+			if !contains(out, _library(d)) { append(out, _library(d)) }
+		}
 	}
 	return out
 }
@@ -204,7 +215,9 @@ fn mo_headers(m Macho, libraries []str, uuid []byte) []byte {
 	push(o, str(uuid))
 	// For macOS from version 11, the first on this processor, as if made with the headers of 14.
 	o = mo_command(c, 0x32, 24)
-	for v in [1, 11 << 16, 14 << 16, 0] { native.le(o, v, 4) }
+	versions := [1, 11 << 16, 14 << 16, 0]
+	if m.platform != 0 { versions = [m.platform, MO_IOS_OLDEST << 16, MO_IOS_HEADERS << 16, 0] }
+	for v in versions { native.le(o, v, 4) }
 	if program {
 		o = mo_command(c, 0x80000028, 24)
 		native.le(o, m.text, 8)
@@ -227,7 +240,7 @@ fn mo_headers(m Macho, libraries []str, uuid []byte) []byte {
 	for v in [0xFEEDFACF, 0x0100000C, 0, kind, c.count, len(c.out), flags, 0] { native.le(h, v, 4) }
 	push(h, str(c.out))
 	if len(h) > MO_TEXT {
-		println("the program names too many libraries for the headers of a macOS program")
+		println("the program names too many libraries for the headers of its file")
 		exit(1)
 	}
 	native.xm_zeros(h, MO_TEXT - len(h))
@@ -339,7 +352,7 @@ fn mo_trie(names []str, places map[str]int) []byte {
 
 // The bytes of the executable or the library. Uses up the code and data of p, whose code will be at MO_TEXT.
 fn mo_file(p native.Output) []byte {
-	m := Macho{text: MO_TEXT, base: MO_BASE, shared: p.shared}
+	m := Macho{text: MO_TEXT, base: MO_BASE, shared: p.shared, platform: p.platform}
 	if p.shared != "" { m.base = 0 }
 	code := p.code
 	while len(code) % 16 != 0 { append(code, 0) }

@@ -1,0 +1,148 @@
+// The picture of an app for iOS: in the sizes of the system and on a ground, because iOS shows no hole in it but black.
+
+import "std/compress"
+import "../android"
+
+struct Picture {
+	wide int
+	high int
+	// red, green, blue and how much of it covers the ground, a byte each
+	dots []byte
+}
+
+// Reads a PNG of any depth, but not one that is stored in seven passes.
+fn read_icon(png str) !Picture {
+	broken := "the PNG is not whole"
+	p := Picture{}
+	kind := -1
+	depth := 0
+	pressed := make([]byte, 0)
+	colors := ""
+	holes := ""
+	at := 8
+	while at + 12 <= len(png) {
+		n := _number(png, at)
+		if at + 12 + n > len(png) { fail broken }
+		name := png[at + 4..at + 8]
+		data := png[at + 8..at + 8 + n]
+		if name == "IHDR" && n == 13 {
+			p.wide = _number(data, 0)
+			p.high = _number(data, 4)
+			depth = int(data[8])
+			kind = int(data[9])
+			if data[12] != 0 { fail "it is an interlaced PNG: save it without that" }
+			if p.wide < 1 || p.high < 1 || p.wide > 4096 || p.high > 4096 { fail "it is ${p.wide} by ${p.high}, and may have up to 4096 dots on a side" }
+		} else if name == "PLTE" { colors = data } else if name == "tRNS" { holes = data } else if name == "IDAT" { push(pressed, data) }
+		at += 12 + n
+	}
+	parts := {0: 1, 2: 3, 3: 1, 4: 2, 6: 4}[kind] or 0
+	if parts == 0 || !contains([1, 2, 4, 8, 16], depth) { fail broken }
+	rows := zlib_decompress(str(pressed)) catch e { fail broken }
+	line := (p.wide * parts * depth + 7) / 8
+	if len(rows) < p.high * (line + 1) { fail broken }
+	// How far to the left the same byte of the dot before is.
+	step := max(1, parts * depth / 8)
+	top := (1 << depth) - 1
+	// A colour that stands for a hole, of pictures without a palette.
+	hole := [-1, -1, -1, -1]
+	if (kind == 0 || kind == 2) && len(holes) >= 2 * parts {
+		for k in 0..parts { hole[k] = (int(holes[2 * k]) << 8) | int(holes[2 * k + 1]) }
+	}
+	all := [0, 0, 0, 0]
+	before := make([]int, line)
+	for y in 0..p.high {
+		from := y * (line + 1)
+		how := int(rows[from])
+		now := make([]int, line)
+		for x in 0..line {
+			left := 0
+			corner := 0
+			if x >= step {
+				left = now[x - step]
+				corner = before[x - step]
+			}
+			more := 0
+			if how == 1 { more = left } else if how == 2 { more = before[x] } else if how == 3 { more = (left + before[x]) / 2 } else if how == 4 { more = _nearest(left, before[x], corner) }
+			now[x] = (int(rows[from + 1 + x]) + more) & 255
+		}
+		for x in 0..p.wide {
+			same := 0
+			for k in 0..parts {
+				all[k] = _sample(now, x * parts + k, depth)
+				same += int(all[k] == hole[k])
+			}
+			full := 255
+			if same == parts { full = 0 }
+			if kind == 3 {
+				c := all[0]
+				if c * 3 + 2 >= len(colors) { fail broken }
+				if c < len(holes) { full = int(holes[c]) }
+				_dot(p, int(colors[c * 3]), int(colors[c * 3 + 1]), int(colors[c * 3 + 2]), full)
+				continue
+			}
+			for k in 0..parts { all[k] = (all[k] * 255 + top / 2) / top }
+			if kind >= 4 { full = all[parts - 1] }
+			if parts >= 3 { _dot(p, all[0], all[1], all[2], full) } else { _dot(p, all[0], all[0], all[0], full) }
+		}
+		before = now
+	}
+	return p
+}
+
+// The value `k` of a row whose values have this many bits.
+fn _sample(row []int, k, depth int) int {
+	if depth == 16 { return (row[2 * k] << 8) | row[2 * k + 1] }
+	if depth == 8 { return row[k] }
+	at := k * depth
+	return (row[at / 8] >> (8 - depth - at % 8)) & ((1 << depth) - 1)
+}
+
+fn _number(s str, at int) int { return (int(s[at]) << 24) | (int(s[at + 1]) << 16) | (int(s[at + 2]) << 8) | int(s[at + 3]) }
+
+fn _dot(p Picture, red, green, blue, full int) {
+	for v in [red, green, blue, full] { append(p.dots, byte(v)) }
+}
+
+// The fourth filter of PNG: which of the three is nearest to left + up - corner.
+fn _nearest(left, up, corner int) int {
+	a := abs(up - corner)
+	b := abs(left - corner)
+	c := abs(left + up - 2 * corner)
+	if a <= b && a <= c { return left }
+	if b <= c { return up }
+	return corner
+}
+
+// The picture as a PNG of side by side dots on the colour `ground`.
+fn scaled(p Picture, side, ground int) str {
+	rows := make([]byte, 0)
+	for y in 0..side {
+		append(rows, 0)
+		top := y * p.high / side
+		end := max((y + 1) * p.high / side, top + 1)
+		for x in 0..side {
+			left := x * p.wide / side
+			right := max((x + 1) * p.wide / side, left + 1)
+			sums := [0, 0, 0]
+			for v in top..end {
+				for u in left..right {
+					k := (v * p.wide + u) * 4
+					full := int(p.dots[k + 3])
+					for c in 0..3 { sums[c] += int(p.dots[k + c]) * full + ((ground >> (16 - 8 * c)) & 255) * (255 - full) }
+				}
+			}
+			for s in sums { append(rows, byte(s / (255 * (end - top) * (right - left)))) }
+		}
+	}
+	table := android.crc_table()
+	head := make([]byte, 0)
+	for v in [side, side] { android.be(head, v) }
+	// 8 bits, red green blue
+	push(head, "\x08\x02\x00\x00\x00")
+	out := make([]byte, 0)
+	push(out, "\x89PNG\r\n\x1a\n")
+	append(out, android.png_part(table, "IHDR", str(head))...)
+	append(out, android.png_part(table, "IDAT", zlib_compress(str(rows)))...)
+	append(out, android.png_part(table, "IEND", "")...)
+	return str(out)
+}

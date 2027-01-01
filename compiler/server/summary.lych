@@ -249,6 +249,7 @@ fn sm_spec(words []str) !str {
 	if len(words) == 1 && words[0] == "edit" { return embed("../../docs/EDITING.md") }
 	if len(words) == 1 && words[0] == "dev" { return embed("../../docs/DEV.md") }
 	if len(words) == 1 && words[0] == "android" { return embed("../../docs/ANDROID.md") }
+	if len(words) == 1 && words[0] == "ios" { return embed("../../docs/IOS.md") }
 	mark := "\n## Modules in detail\n"
 	at := find(spec, mark)
 	core := spec
@@ -286,7 +287,7 @@ fn sm_spec(words []str) !str {
 		}
 	}
 	if len(others) > 0 {
-		found := lookup(others, LOOKUP_TOKENS) catch e { fail "no module '${others[0]}'; sections: ${join(names, ", ")}, also `dev`, `edit`, `android`, `all` and `full`" }
+		found := lookup(others, LOOKUP_TOKENS) catch e { fail "no module '${others[0]}'; sections: ${join(names, ", ")}, also `dev`, `edit`, `android`, `ios`, `all` and `full`" }
 		out += found
 	}
 	return trim_end(out) + "\n"

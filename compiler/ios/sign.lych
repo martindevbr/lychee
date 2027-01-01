@@ -1,0 +1,263 @@
+// The signature of an app for iOS: the list of its files with their sums, and in the program the sums of its own pages, of its
+// Info.plist, of that list and of its rights, signed by a certificate of Apple's developer program or, for the simulator, by nobody.
+//
+// The numbers are those of cs_blobs.h of xnu; here the highest byte comes first.
+
+import "std/crypto"
+import "std/encoding"
+import "std/hash"
+import "std/time"
+import "std/x509"
+import "../android"
+import "../native"
+
+const _PAGE = 4096
+const _SUMS = "_CodeSignature/CodeResources"
+const PROFILE = "embedded.mobileprovision"
+
+// Who signs: a key with its certificate and those above it, and the provisioning profile that allows it.
+struct Maker {
+	signer android.Signer
+	above [][]byte
+	profile str
+	// what the profile says
+	facts Value
+	team str
+}
+
+// The maker of a PEM file with a key and certificates, its own first. `allow` gives it a profile.
+fn maker(pem str, certs [][]byte) !Maker {
+	s := android.read_signer(pem)?
+	own := x509_parse(s.cert)?
+	above := filter(certs[1..], c => _issued(own, c))
+	if len(above) == 0 { fail "the certificate of Apple that issued its own is missing: put AppleWWDRCAG3.cer from apple.com/certificateauthority behind it, as PEM" }
+	return Maker{signer: s, above: certs[1..], facts: Table([])}
+}
+
+fn _issued(own X509Cert, der []byte) bool {
+	c := x509_parse(der) catch e { return false }
+	return c.subject == own.issuer && x509_signed_by(own, c)
+}
+
+// Takes a provisioning profile.
+fn allow(m Maker, profile str) ! {
+	// The list stands as it is inside of the signature that Apple put around it.
+	from := find(profile, "<?xml")
+	to := find(profile, "</plist>")
+	if from < 0 || to < from { fail "it is no file NAME.mobileprovision from developer.apple.com" }
+	m.facts = read_plist(profile[from..to])?
+	m.profile = profile
+	rights := field(m.facts, "Entitlements") or Table([])
+	m.team = field_text(rights, "com.apple.developer.team-identifier")
+	if m.team == "" || !contains(field_text(rights, "application-identifier"), ".") { fail "it does not say for which team and which app it is" }
+	if field_text(m.facts, "ExpirationDate") == "" { fail "it does not say until when it holds" }
+}
+
+// Why this maker cannot sign the app `id` now, or "".
+fn refused(m Maker, id str, now int) str {
+	own := x509_parse(m.signer.cert) catch e { return "the certificate cannot be read" }
+	if now > own.not_after { return "the certificate has ended on ${iso_text(own.not_after, zone_fixed(0))[..10]}: make a new one at developer.apple.com, and a provisioning profile with it" }
+	if now < own.not_before { return "the certificate begins only on ${iso_text(own.not_before, zone_fixed(0))[..10]}: is the clock of this computer right?" }
+	mine := false
+	match field(m.facts, "DeveloperCertificates") or Text("") {
+		List(all) {
+			for c in all {
+				match c {
+					Data(b) { mine = mine || b == m.signer.cert }
+					else { }
+				}
+			}
+		}
+		else { }
+	}
+	if !mine { return "the provisioning profile does not name this certificate: make a new one at developer.apple.com with it" }
+	day := field_text(m.facts, "ExpirationDate")
+	until := iso_to_unix(day) or 0
+	if until < now { return "the provisioning profile has ended on ${day}" }
+	may := field_text(field(m.facts, "Entitlements") or Table([]), "application-identifier")
+	name := may[find(may, ".") + 1..]
+	if name != id && !(ends_with(name, "*") && starts_with(id, name[..len(name) - 1])) { return "the provisioning profile is for ${name}, and the app is ${id}: both come from `app id` in lychee.mod" }
+	return ""
+}
+
+// The rights of the app: of those in the profile only its own name, its team, and whether a debugger or TestFlight may have it. All
+// others, such as for messages from a server or keys shared with other apps, are for what no app here does.
+fn rights(m Maker, id str) Value {
+	out := []
+	all := field(m.facts, "Entitlements") or Table([])
+	may := field_text(all, "application-identifier")
+	append(out, Pair{name: "application-identifier", value: Text("${split(may, ".")[0]}.${id}")})
+	append(out, Pair{name: "com.apple.developer.team-identifier", value: Text(m.team)})
+	for n in ["get-task-allow", "beta-reports-active"] {
+		if v := field(all, n) { append(out, Pair{name: n, value: v}) }
+	}
+	return Table(out)
+}
+
+// ---- the list of files ----
+
+fn _list(files map[str]str) str {
+	names := filter(keys(files), n => n != PROGRAM && n != "Info.plist" && n != "PkgInfo")
+	sort_strs(names)
+	all := map(names, n => Pair{name: n, value: Table([Pair{name: "hash2", value: Data(sha256(bytes(files[n])))}])})
+	left := Table([Pair{name: "omit", value: Truth(true)}, Pair{name: "weight", value: Number(20)}])
+	rules := [Pair{name: "^.*", value: Truth(true)}, Pair{name: "^Info\\.plist$", value: left}, Pair{name: "^PkgInfo$", value: left}]
+	return plist(Table([Pair{name: "files", value: Table([])}, Pair{name: "files2", value: Table(all)}, Pair{name: "rules", value: Table([rules[0]])}, Pair{name: "rules2", value: Table(rules)}]))
+}
+
+// ---- the signature in the program ----
+
+fn _be(out []byte, v, n int) {
+	for k in 0..n { append(out, byte(v >> (8 * (n - 1 - k)))) }
+}
+
+fn _blob(kind int, inside []byte) []byte {
+	out := []
+	_be(out, kind, 4)
+	_be(out, len(inside) + 8, 4)
+	append(out, inside...)
+	return out
+}
+
+fn _low(b []byte, at, n int) int {
+	v := 0
+	for k in 0..n { v = v | (int(b[at + k]) << (8 * k)) }
+	return v
+}
+
+// The list of sums: of the pages of the program, and before them, counted backwards, those of `others`, [] for one that is not there.
+fn _directory(code []byte, id, team str, others [][]byte, flags, text, kind int) []byte {
+	pages := (len(code) + _PAGE - 1) / _PAGE
+	head := 88
+	names := "${id}\0"
+	if team != "" { names += "${team}\0" }
+	hashes := head + len(names) + 32 * len(others)
+	out := []
+	for v in [0x20400, flags, hashes, head, len(others), pages, len(code)] { _be(out, v, 4) }
+	for v in [32, 2, 0, 12] { append(out, byte(v)) }
+	_be(out, 0, 4)
+	_be(out, 0, 4)
+	_be(out, int(team != "") * (head + len(id) + 1), 4)
+	_be(out, 0, 4)
+	_be(out, 0, 8)
+	for v in [0, text, kind] { _be(out, v, 8) }
+	push(out, names)
+	for k in 0..len(others) {
+		b := others[len(others) - 1 - k]
+		if len(b) == 0 { native.xm_zeros(out, 32) } else { append(out, sha256(b)...) }
+	}
+	for k in 0..pages { append(out, sha256(code[k * _PAGE..min(len(code), (k + 1) * _PAGE)])...) }
+	return _blob(0xFADE0C02, out)
+}
+
+// The signature of a certificate over that list (CMS, RFC 5652). Apple wants the sums of the list in two attributes more.
+fn _mark(m Maker, directory []byte, now int) ![]byte {
+	sum := sha256(directory)
+	hash := android.der(0x30, android.code("608648016503040201"))
+	at := utc_text(now)
+	attribute := (oid str, value []byte) => android.der(0x30, android.joined([android.code(oid), android.der(0x31, value)]))
+	short := plist(Table([Pair{name: "cdhashes", value: List([Data(sum[..20])])}]))
+	all := [
+		attribute("2a864886f70d010903", android.code("2a864886f70d010701")),
+		attribute("2a864886f70d010904", android.der(4, sum)),
+		attribute("2a864886f70d010905", android.der(0x17, bytes(at))),
+		attribute("2a864886f763640901", android.der(4, bytes(short))),
+		attribute("2a864886f763640902", android.der(0x30, android.joined([android.code("608648016503040201"), android.der(4, sum)]))),
+	]
+	// A set has its parts in the order of their bytes.
+	sort_by(all, a => hex_encode(a))
+	inside := android.joined(all)
+	to_sign := sha256(android.der(0x31, inside))
+	kind := android.rsa_kind()
+	mark := []
+	if k := m.signer.rsa { mark = rsa_sign(k, "sha256", to_sign)? } else { fail "Apple's certificates have RSA keys, and this one has another" }
+	one := android.der(2, android.raw([1]))
+	who := android.der(0x30, android.joined([one, android.cert_name(m.signer.cert)?, hash, android.der(0xA0, inside), kind, android.der(4, mark)]))
+	certs := [m.signer.cert]
+	append(certs, m.above...)
+	body := android.der(0x30, android.joined([one, android.der(0x31, hash), android.der(0x30, android.code("2a864886f70d010701")), android.der(0xA0, android.joined(certs)), android.der(0x31, who)]))
+	return android.der(0x30, android.joined([android.code("2a864886f70d010702"), android.der(0xA0, body)]))
+}
+
+// 270131235959Z
+fn utc_text(now int) str {
+	return "${replace(replace(replace(iso_text(now, zone_fixed(0))[2..19], "-", ""), ":", ""), "T", "")}Z"
+}
+
+// The program with another signature in the place of the one that its writer made. Nobody signs it when m is none.
+fn _signed(program []byte, id, info, list str, m ?Maker, now int) ![]byte {
+	// The commands: what the last segment has, and where the signature is.
+	at := 32
+	link := 0
+	sign := 0
+	text := 0
+	for _ in 0.._low(program, 16, 4) {
+		kind := _low(program, at, 4)
+		if kind == 0x19 {
+			link = at
+			if _low(program, at + 40, 8) == 0 && _low(program, at + 48, 8) > 0 { text = _low(program, at + 48, 8) }
+		}
+		if kind == 0x1D { sign = at }
+		at += _low(program, at + 4, 4)
+	}
+	if sign == 0 || link == 0 { fail "internal: the program has no place for a signature" }
+	from := _low(program, sign + 8, 4)
+	code := program[..from]
+	wants := _blob(0xFADE0C01, android.raw([0, 0, 0, 0]))
+	others := [bytes(info), wants, bytes(list)]
+	parts := [[], wants]
+	kinds := [0, 2]
+	flags := 2
+	runs := 1
+	team := ""
+	if who := m {
+		flags = 0
+		team = who.team
+		own := rights(who, id)
+		xml := _blob(0xFADE7171, bytes(plist(own)))
+		der := _blob(0xFADE7172, plist_der(own))
+		append(others, [], xml, [], der)
+		append(parts, xml, der)
+		append(kinds, 5, 7)
+		// Somebody may look into it with a debugger: what it then loads is not signed.
+		if contains(plist(own), "<key>get-task-allow</key>\n\t<true/>") { runs = 0x11 }
+	}
+	// How long it will be stands in what it signs. Only the mark itself is not known, and its length is.
+	size := 0
+	out := []
+	for round in 0..2 {
+		if round == 1 {
+			native.put(code, sign + 12, size, 4)
+			whole := from + size - _low(code, link + 40, 8)
+			native.put(code, link + 48, whole, 8)
+			native.put(code, link + 32, (whole + 16383) & -16384, 8)
+		}
+		parts[0] = _directory(code, id, team, others, flags, text, runs)
+		list_ := map(parts, p => p)
+		numbers := map(kinds, k => k)
+		if who := m {
+			append(list_, _blob(0xFADE0B01, _mark(who, parts[0], now)?))
+			append(numbers, 0x10000)
+		}
+		head := []
+		_be(head, len(list_), 4)
+		place := 12 + 8 * len(list_)
+		for k, p in list_ {
+			_be(head, numbers[k], 4)
+			_be(head, place, 4)
+			place += len(p)
+		}
+		out = _blob(0xFADE0CC0, android.joined([head, android.joined(list_)]))
+		if round == 0 { size = (len(out) + 15) & -16 }
+	}
+	if len(out) > size { fail "internal: the signature has grown" }
+	native.xm_zeros(out, size - len(out))
+	return android.joined([code, out])
+}
+
+// Signs the files of an app: changes the program and adds the list, and the profile when somebody signs.
+fn sign(files map[str]str, id str, m ?Maker, now int) ! {
+	if who := m { files[PROFILE] = who.profile }
+	files[_SUMS] = _list(files)
+	files[PROGRAM] = str(_signed(bytes(files[PROGRAM]), id, files["Info.plist"], files[_SUMS], m, now)?)
+}

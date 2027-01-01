@@ -85,11 +85,19 @@ fn new(prog tree.TProg) Cx {
 	}
 	take(cx)
 	for i, f in prog.funcs {
-		if !f.is_ext || !cx.live[i] || prog.trusted[f.file] { continue }
+		if !cx.live[i] || !calls_back(prog, f) { continue }
 		cx.outside = true
 		if any(f.ptys, t => tree.tt_is_fn(prog.types, t)) { cx.called = true }
 	}
 	return cx
+}
+
+// Whether f is a function of the system that a program declares, which may call the program back. The library has its own ways
+// with those that it declares, and where one starts a thread the code there knows that it has no globals yet: all of these have
+// names in `__`. The shell of an app for iOS counts as the library, but what it gives to the system is called like that of a program.
+fn calls_back(prog tree.TProg, f tree.TFunc) bool {
+	if !f.is_ext || !prog.trusted[f.file] { return f.is_ext }
+	return !starts_with(f.name, "__") && any(f.ptys, t => tree.tt_is_fn(prog.types, t))
 }
 
 fn intrinsics(m map[str]int) {

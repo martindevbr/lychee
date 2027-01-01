@@ -1,0 +1,13 @@
+// The shell of an app for iOS as one program: the files of ios/shell, which the compiler builds for iOS with each app.
+
+// What the loader calls it in an error, which only somebody who works on the shell sees.
+const SHELL = "ios-shell.lych"
+
+fn shell() str {
+	return join([embed("shell/objc.lych"), embed("shell/main.lych"), embed("shell/page.lych"), embed("shell/dialogs.lych"), embed("shell/files.lych"), embed("shell/notes.lych"), embed("shell/phone.lych")], "\n")
+}
+
+// What it wants loaded without naming a function of them: it finds their classes by name.
+fn libraries() []str {
+	return map(["WebKit", "UserNotifications"], n => "/System/Library/Frameworks/${n}.framework/${n}")
+}

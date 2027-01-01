@@ -1,0 +1,198 @@
+// Part of the shell of an app for iOS: its start, its one screen with the browser view, its colours, and the links that open it.
+
+extern "/System/Library/Frameworks/UIKit.framework/UIKit" "UIApplicationMain" fn ui_main(n, words, app, delegate int) int
+
+// The browser view, the screen that it fills, and who answers its questions (LycheePage). All live as long as the app.
+global web int
+global screen int
+global window int
+global answers int
+// what the app was made with: the dictionary Lychee of its Info.plist
+global facts int
+// the first request, which waits until nothing but the app's own files can be reached
+global first int
+
+fn fact(name str) str { return text_of(send1(facts, "objectForKey:", ns(name))) }
+
+// ---- colours ----
+
+fn _part(rgb, shift int) float { return float((rgb >> shift) & 255) / 255.0 }
+
+fn _color(rgb int) int {
+	return oc_4f(oc_class("UIColor"), oc_name("colorWithRed:green:blue:alpha:"), _part(rgb, 16), _part(rgb, 8), _part(rgb, 0), 1.0, 0)
+}
+
+// 0xRRGGBB for now: that of the night, when there is one and it is night.
+fn _ground() int {
+	night := parse_int(fact("Night")) or -1
+	if night >= 0 && send(send(screen, "traitCollection"), "userInterfaceStyle") == 2 { return night }
+	return parse_int(fact("Color")) or 0xFFFFFF
+}
+
+fn _paint() {
+	if screen == 0 { return }
+	send1(send(screen, "view"), "setBackgroundColor:", _color(_ground()))
+	send(screen, "setNeedsStatusBarAppearanceUpdate")
+}
+
+// Dark signs in the bar of the system on a light ground: UIStatusBarStyleDarkContent is 3, LightContent 1.
+fn _signs(me, name int) int {
+	c := _ground()
+	if ((c >> 16) & 255) * 299 + ((c >> 8) & 255) * 587 + (c & 255) * 114 > 140000 { return 3 }
+	return 1
+}
+
+fn _changed(me, name, before int) {
+	what := [me, oc_class("UIViewController")]
+	oc_super1(what, name, before)
+	_paint()
+}
+
+// ---- the screen ----
+
+// Fastens an edge of one view to that of another.
+fn _pin(a int, edge str, b int, other str) {
+	send1(send1(send(a, edge), "constraintEqualToAnchor:", send(b, other)), "setActive:", 1)
+}
+
+// The view keeps clear of the bars, the camera and the keyboard, which makes the page smaller.
+fn _loaded(me, name int) {
+	screen = me
+	set := new_one("WKWebViewConfiguration")
+	send2(set, "setURLSchemeHandler:forURLScheme:", answers, ns(SCHEME))
+	send1(set, "setAllowsInlineMediaPlayback:", 1)
+	// A game begins with its sound.
+	send1(set, "setMediaTypesRequiringUserActionForPlayback:", 0)
+	can := " /LycheePhone"
+	if fact("Notes") != "" { can = " /LycheeNotify${can}" }
+	send1(set, "setApplicationNameForUserAgent:", ns("Mobile/15E148${can}"))
+	hears := send(set, "userContentController")
+	send2(hears, "addScriptMessageHandler:name:", answers, ns("lychee"))
+	script := send3(send(oc_class("WKUserScript"), "alloc"), "initWithSource:injectionTime:forMainFrameOnly:", ns(HEARD), 0, 1)
+	send1(hears, "addUserScript:", script)
+	web = oc_4f(send(oc_class("WKWebView"), "alloc"), oc_name("initWithFrame:configuration:"), 0.0, 0.0, 320.0, 480.0, set)
+	send1(web, "setNavigationDelegate:", answers)
+	send1(web, "setUIDelegate:", answers)
+	back_by_stroke()
+	send1(web, "setOpaque:", 0)
+	clear := send(oc_class("UIColor"), "clearColor")
+	send1(web, "setBackgroundColor:", clear)
+	send1(web, "setTranslatesAutoresizingMaskIntoConstraints:", 0)
+	all := send(me, "view")
+	send1(all, "addSubview:", web)
+	safe := send(all, "safeAreaLayoutGuide")
+	for edge in ["topAnchor", "leadingAnchor", "trailingAnchor"] { _pin(web, edge, safe, edge) }
+	_pin(web, "bottomAnchor", send(all, "keyboardLayoutGuide"), "topAnchor")
+	// UIUserInterfaceStyleLight, for a page that has no colours for the night.
+	if fact("Night") == "" { send1(me, "setOverrideUserInterfaceStyle:", 1) }
+	_paint()
+}
+
+// Shows the page. One that may not use the internet is shown only when the browser view has taken the rules for that.
+fn open(place str) {
+	first = send(send1(oc_class("NSURLRequest"), "requestWithURL:", address("${home()}/${place}")), "retain")
+	if fact("Closed") == "" {
+		send1(web, "loadRequest:", first)
+		return
+	}
+	done := block(oc_code(oc_class("LycheePage"), oc_name("lycheeRules:error:")), [])
+	send3(send(oc_class("WKContentRuleListStore"), "defaultStore"), "compileContentRuleListForIdentifier:encodedContentRuleList:completionHandler:", ns("lychee"), ns(CLOSED), done)
+}
+
+// WebKit has read the rules, and says so on the main thread.
+fn _ruled(me, rules, error int) {
+	if rules == 0 {
+		log_line("the page is not shown, because its rules were refused: ${text_of(send(error, "localizedDescription"))}")
+		instead(web, 2)
+		return
+	}
+	send1(send(send(web, "configuration"), "userContentController"), "addContentRuleList:", rules)
+	send1(web, "loadRequest:", first)
+}
+
+// The address where the page stands, without a / at the end: the app's own, or that of its server.
+fn home() str {
+	server := fact("Server")
+	if server != "" { return server }
+	return "${SCHEME}://app"
+}
+
+// ---- links that open the app ----
+
+// "#/NAME?..." for SCHEME://NAME?..., out of a set of UIOpenURLContext; "" when none is for this app.
+fn _linked(links int) str {
+	one := send(links, "anyObject")
+	word := fact("Link")
+	if one == 0 || word == "" { return "" }
+	text := text_of(send(send(one, "URL"), "absoluteString"))
+	if !starts_with(lower(text), "${word}:") { return "" }
+	text = text[len(word) + 1..]
+	while starts_with(text, "/") { text = text[1..] }
+	// An address has one #, and iOS 16 takes none with two.
+	return "#/${replace(text, "#", "%23")}"
+}
+
+fn _opened(me, name, scene, links int) {
+	place := _linked(links)
+	if place != "" { run_script("location.hash=decodeURIComponent('${quoted(place)}')") }
+}
+
+// A text for decodeURIComponent between ' and ': nothing of it can end the text.
+fn quoted(text str) str {
+	out := make([]byte, 0)
+	digits := "0123456789ABCDEF"
+	for c in bytes(text) {
+		if is_letter(c) || is_digit(c) { append(out, c) } else { push(out, "%${chr(digits[int(c) >> 4])}${chr(digits[int(c) & 15])}") }
+	}
+	return str(out)
+}
+
+fn run_script(text str) { send2(web, "evaluateJavaScript:completionHandler:", ns(text), 0) }
+
+// ---- the start ----
+
+fn _begun(me, name, app, options int) int {
+	if fact("Notes") != "" { send1(send(oc_class("UNUserNotificationCenter"), "currentNotificationCenter"), "setDelegate:", answers) }
+	return 1
+}
+
+fn _shown(me, name, scene, session, options int) {
+	window = send1(send(oc_class("UIWindow"), "alloc"), "initWithWindowScene:", scene)
+	send1(window, "setRootViewController:", new_one("LycheeScreen"))
+	send(window, "makeKeyAndVisible")
+	open(_linked(send(options, "URLContexts")))
+}
+
+// A class of the app, with the promises that it keeps.
+fn new_class(name, over str, promises []str) int {
+	c := oc_new_class(oc_class(over), name, 0)
+	for p in promises {
+		of := oc_protocol(p)
+		if of != 0 { oc_follows(c, of) }
+	}
+	return c
+}
+
+fn main() {
+	// A fault in memory is for the system, SIGBUS 10 and SIGSEGV 11: its report has the functions of UIKit and WebKit too.
+	for number in [10, 11] { oc_signal(number, 0) }
+	pool := new_one("NSAutoreleasePool")
+	facts = send(send1(send(send(oc_class("NSBundle"), "mainBundle"), "infoDictionary"), "objectForKey:", ns("Lychee")), "retain")
+	app := new_class("LycheeApp", "UIResponder", ["UIApplicationDelegate"])
+	oc_get2(app, oc_name("application:didFinishLaunchingWithOptions:"), _begun, "B@:@@")
+	oc_done(app)
+	scene := new_class("LycheeScene", "UIResponder", ["UIWindowSceneDelegate"])
+	oc_on3(scene, oc_name("scene:willConnectToSession:options:"), _shown, "v@:@@@")
+	oc_on2(scene, oc_name("scene:openURLContexts:"), _opened, "v@:@@")
+	oc_done(scene)
+	view := new_class("LycheeScreen", "UIViewController", [])
+	oc_on0(view, oc_name("viewDidLoad"), _loaded, "v@:")
+	oc_on1(view, oc_name("traitCollectionDidChange:"), _changed, "v@:@")
+	oc_get0(view, oc_name("preferredStatusBarStyle"), _signs, "q@:")
+	oc_done(view)
+	page_class()
+	answers = new_one("LycheePage")
+	name := send(ns("LycheeApp"), "retain")
+	send(pool, "drain")
+	ui_main(0, 0, 0, name)
+}

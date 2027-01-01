@@ -1,0 +1,206 @@
+name: iOS
+
+# An app that `lychee build --target ios` wrote on Linux, in the simulator of a Mac. By hand, or by a push to a branch of its own.
+on:
+  workflow_dispatch:
+  push:
+    branches: ["ios/**", "release/try-ios"]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ios-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    env:
+      LYCHEE_HOST: 127.0.0.1
+    steps:
+      - uses: actions/checkout@v4
+      - uses: ./.github/actions/seed
+      - name: The compiler, and with it the apps
+        run: |
+          set -e
+          "$LYCHEE_SEED" run tools/build.lych
+          mkdir -p ios
+          target/release/lychee build --target ios tests/ios/app.lych -o ios/trial.app
+          target/release/lychee build --target ios tests/ios/app.lych -o ios/unsigned.ipa
+          # A page that tries to reach a server, without and with the line that allows it
+          cp -r tests/ios/closed open
+          sed -i "s|org.lychee.closed|org.lychee.open|; \$a app allow internet" open/lychee.mod
+          target/release/lychee build --target ios tests/ios/closed/page.lych -o ios/closed.app
+          target/release/lychee build --target ios open/page.lych -o ios/open.app
+          # A maker that Apple does not know, to see what its tools say of the signature
+          cd ios
+          openssl req -x509 -newkey rsa:2048 -nodes -keyout ca.key -out ca.crt -days 300 -subj "/CN=Trial authority"
+          printf "keyUsage=critical,digitalSignature\nextendedKeyUsage=critical,codeSigning\nbasicConstraints=critical,CA:false\n" > own.ext
+          openssl req -newkey rsa:2048 -nodes -keyout own.key -out own.csr -subj "/CN=Trial maker/OU=TEAM123456"
+          openssl x509 -req -in own.csr -CA ca.crt -CAkey ca.key -CAcreateserial -days 200 -extfile own.ext -out own.crt
+          cat own.key own.crt ca.crt > maker.pem
+          sed "s|@CERT@|$(openssl x509 -in own.crt -outform der | base64 -w0)|" ../tests/ios/profile.plist > own.mobileprovision
+          LYCHEE_IOS_KEY=maker.pem LYCHEE_IOS_PROFILE=own.mobileprovision ../target/release/lychee build --target ios ../tests/ios/app.lych -o signed.ipa
+          # The shopping list, with a server of its own on the Mac
+          cp -r ../examples/shopping shopping
+          sed -i "s|^app server .*|app server https://localhost:8443|" shopping/lychee.mod
+          sed -i 's|^\tapp_serve(App{name: "Shopping", db: db}|\thttp_tls("../site.crt", "../site.key")?\n\tapp_serve(App{name: "Shopping", db: db, port: 8443}|; 1,/^import/s|^import|import "std/http"\nimport|' shopping/server.lych
+          openssl ecparam -name prime256v1 -genkey -noout -out site.key
+          printf "subjectAltName=DNS:localhost\nextendedKeyUsage=serverAuth\nbasicConstraints=critical,CA:false\n" > site.ext
+          openssl req -new -key site.key -out site.csr -subj "/CN=localhost"
+          openssl x509 -req -in site.csr -CA ca.crt -CAkey ca.key -CAcreateserial -days 200 -extfile site.ext -out site.crt
+          L=../target/release/lychee
+          $L build --target wasm shopping/page/page.lych -o shopping/page/page.wasm
+          $L build --target macos-arm64 shopping/server.lych -o shopping/server
+          $L build --target ios shopping/page/page.lych -o shopping.app
+          rm own.key ca.key maker.pem
+          cd ..
+          tar -cf ios.tar ios
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ios-apps
+          retention-days: 3
+          path: ios.tar
+
+  simulator:
+    needs: build
+    # The oldest iOS that one of these machines has, and the newest
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { mac: macos-15, which: first }
+          - { mac: macos-26, which: last }
+    runs-on: ${{ matrix.mac }}
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: ios-apps
+      - name: What the tools of Apple say
+        run: |
+          set -e
+          tar -xf ios.tar
+          xcodebuild -version
+          plutil -lint ios/trial.app/Info.plist ios/trial.app/_CodeSignature/CodeResources
+          otool -l ios/trial.app/app | grep -A6 "BUILD_VERSION\|LOAD_DYLIB\|CODE_SIG"
+          dyld_info -fixups ios/trial.app/app | head -40
+          codesign -v --strict --verbose=4 ios/trial.app
+          cd ios
+          unzip -q -o signed.ipa -d signed
+          vtool -show signed/Payload/app.app/app
+          sudo security add-trusted-cert -d -r trustRoot -p codeSign -k /Library/Keychains/System.keychain ca.crt
+          codesign -d --verbose=6 --entitlements - signed/Payload/app.app
+          codesign -v --strict --verbose=4 signed/Payload/app.app
+      - name: A simulator
+        run: |
+          set -e
+          xcrun simctl list runtimes
+          xcrun simctl list runtimes
+          device=$(xcrun simctl list devices available -j | jq -r '[.devices | to_entries | sort_by(.key | [scan("[0-9]+") | tonumber]) | .[] | select(.key | contains("iOS")) | .value[] | select(.name | startswith("iPhone"))] | ${{ matrix.which }} | .udid')
+          echo "DEVICE=$device" >> "$GITHUB_ENV"
+          xcrun simctl list devices available | grep "$device"
+          time xcrun simctl bootstatus "$device" -b
+      - name: The app
+        timeout-minutes: 8
+        run: |
+          mkdir -p out
+          nohup xcrun simctl spawn "$DEVICE" log stream --style compact --predicate 'process == "app"' > out/stream.txt 2>&1 &
+          xcrun simctl install "$DEVICE" ios/trial.app
+          xcrun simctl launch --terminate-running-process --stdout="$PWD/out/stdout.txt" --stderr="$PWD/out/stderr.txt" "$DEVICE" org.lychee.trial-ios || true
+          for i in $(seq 1 60); do grep -q "TRIAL outside" out/stderr.txt && break; sleep 1; done
+          sleep 3
+          xcrun simctl io "$DEVICE" screenshot out/1-start.png
+          cat out/stderr.txt out/stdout.txt
+          cp ~/Library/Logs/DiagnosticReports/app*.ips out/ 2> /dev/null && python3 tests/ios/crash.py out/app*.ips || true
+          for t in "kept \[\]" "secure true" "packed file 200 packed" "absent file 404" "outside 0"; do grep "TRIAL .*$t" out/stderr.txt || { echo "::error::not seen: $t"; failed=1; }; done
+          xcrun simctl openurl "$DEVICE" "trial-ios://add/one?text=it%27s" ; sleep 3
+          xcrun simctl ui "$DEVICE" appearance dark; sleep 3
+          xcrun simctl io "$DEVICE" screenshot out/2-dark.png
+          xcrun simctl ui "$DEVICE" appearance light
+          # once more: what it kept is there
+          xcrun simctl terminate "$DEVICE" org.lychee.trial-ios
+          xcrun simctl launch --stderr="$PWD/out/again.txt" "$DEVICE" org.lychee.trial-ios
+          sleep 8; cat out/again.txt
+          grep "TRIAL kept \[yes\]" out/again.txt || { echo "::error::nothing was kept"; failed=1; }
+          test -z "$failed"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: ios-start-${{ matrix.mac }}
+          retention-days: 7
+          path: out
+      - name: Somebody uses it
+        if: ${{ !cancelled() }}
+        timeout-minutes: 15
+        env:
+          TEST_RUNNER_OUT: ${{ github.workspace }}/out
+        run: |
+          set -o pipefail
+          xcodebuild test -project tests/ios/Trial.xcodeproj -scheme Trial -destination "id=$DEVICE" -derivedDataPath target/xcode -only-testing:Trial/Trial CODE_SIGNING_REQUIRED=NO > out/xcode.txt 2>&1 || failed=1
+          grep "TRIAL-UI\|error:\|^Test Case\|Executed" out/xcode.txt | cut -c1-400 | tail -80
+          # what "Save" wrote on the phone
+          saved=$(find ~/Library/Developer/CoreSimulator/Devices/$DEVICE/data/Containers/Shared -name "made*.csv" | head -1)
+          [ "$(cat "$saved")" = "ü;1" ] && echo "TRIAL-UI saved: $(cat "$saved")" || { echo "::error::the file was not saved: $saved"; failed=1; }
+          test -z "$failed"
+      - name: A page that may not use the internet
+        if: ${{ !cancelled() }}
+        timeout-minutes: 8
+        run: |
+          xcrun simctl keychain "$DEVICE" add-root-cert ios/ca.crt
+          for app in open closed; do
+            python3 tests/ios/server.py ios/site.crt ios/site.key > out/server-$app.txt 2>&1 &
+            server=$!
+            xcrun simctl install "$DEVICE" ios/$app.app
+            xcrun simctl launch --stderr="$PWD/out/$app.txt" "$DEVICE" org.lychee.$app
+            for i in $(seq 1 120); do grep -q "TRIAL tried all" out/$app.txt && break; sleep 1; done
+            sleep 12
+            xcrun simctl io "$DEVICE" screenshot out/95-$app.png
+            kill $server
+            echo "== $app"; grep TRIAL out/$app.txt; cut -c1-150 out/server-$app.txt
+            for t in "the program runs" "its own: packed blob data packed" "tried all"; do grep -q "TRIAL $t" out/$app.txt || { echo "::error::$app: not seen: $t"; failed=1; }; done
+          done
+          # The server hears of every way when it may, so the trial is one
+          for way in fetch post request image style ground font script module frame written moved object film events socket beacon form ping worker imported; do
+            grep -q "^asked /$way " out/server-open.txt || { echo "::error::the trial of $way shows nothing"; failed=1; }
+          done
+          # and else of none: only the browser of the phone asks, which opened the last link
+          if grep "^asked" out/server-closed.txt | grep -v "^asked /\(navigate\|favicon.ico\|apple-touch[a-z-]*.png\) .* Safari/"; then echo "::error::the page reached the server"; failed=1; fi
+          if grep "^datagram" out/server-closed.txt; then echo "::error::the page sent datagrams"; failed=1; fi
+          test -z "$failed"
+      - name: An app whose page comes from its server
+        if: ${{ !cancelled() }}
+        timeout-minutes: 10
+        env:
+          TEST_RUNNER_OUT: ${{ github.workspace }}/out
+          LYCHEE_HOST: 127.0.0.1
+        run: |
+          xcrun simctl keychain "$DEVICE" add-root-cert ios/ca.crt
+          xcrun simctl install "$DEVICE" ios/shopping.app
+          (cd ios/shopping && exec ./server > "$GITHUB_WORKSPACE/out/server.txt" 2>&1) &
+          server=$!
+          sleep 3
+          curl -sS --cacert ios/ca.crt https://localhost:8443/ | head -5
+          T="xcodebuild test -project tests/ios/Trial.xcodeproj -scheme Trial -destination id=$DEVICE -derivedDataPath target/xcode CODE_SIGNING_REQUIRED=NO"
+          $T -only-testing:Trial/Shopping/test1List > out/xcode-shopping.txt 2>&1 || failed=1
+          kill $server; sleep 1
+          $T -only-testing:Trial/Shopping/test2Away >> out/xcode-shopping.txt 2>&1 || failed=1
+          grep "TRIAL-UI\|error:\|^Test Case\|Executed" out/xcode-shopping.txt | cut -c1-400 | tail -40
+          test -z "$failed"
+      - name: What it wrote
+        if: always()
+        timeout-minutes: 3
+        run: |
+          xcrun simctl spawn "$DEVICE" log show --last 10m --predicate 'process == "app" OR eventMessage CONTAINS "org.lychee.trial"' --style compact > out/system.txt 2>&1 || true
+          tail -60 out/system.txt | cut -c1-400
+          cp ~/Library/Logs/DiagnosticReports/app*.ips out/ 2> /dev/null || true
+          head -c 6000 out/*.ips 2> /dev/null || true
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: ios-simulator-${{ matrix.mac }}
+          retention-days: 7
+          path: out

@@ -1,0 +1,111 @@
+// An app for iOS around a page: its Info.plist and the files of its directory. What lychee.mod says is read by android.settings,
+// because it means the same on both.
+
+import "std/json"
+import "../android"
+
+fn _texts(all []str) Value { return List(map(all, s => Text(s))) }
+
+// The name by which iOS knows an app: it has - where Android has _.
+fn app_id(a android.App) str { return replace(a.id, "_", "-") }
+
+// The program of the app inside its directory.
+const PROGRAM = "app"
+
+const OLDEST = "16.0"
+
+// The Info.plist. `device` is for a phone, else for the simulator. `types` are the endings of the files with their types.
+fn info(a android.App, types [][]str, device bool) !Value {
+	version := join(map(split(a.version, "."), n => str(parse_int(n) or 0)), ".")
+	android.version_code(a.version)?
+	system := "iphonesimulator"
+	platform := "iPhoneSimulator"
+	if device {
+		system = "iphoneos"
+		platform = "iPhoneOS"
+	}
+	facts := [Pair{name: "Color", value: Text(str(a.color))}]
+	if a.night >= 0 { append(facts, Pair{name: "Night", value: Text(str(a.night))}) }
+	for p in [["Server", a.server], ["Link", a.link]] {
+		if p[1] != "" { append(facts, Pair{name: p[0], value: Text(p[1])}) }
+	}
+	if a.notes { append(facts, Pair{name: "Notes", value: Text("yes")}) }
+	if a.saves { append(facts, Pair{name: "Saves", value: Text("yes")}) }
+	if !a.internet { append(facts, Pair{name: "Closed", value: Text("yes")}) }
+	append(facts, Pair{name: "Types", value: Table(map(types, t => Pair{name: t[0], value: Text(_type(t[1]))}))})
+	scene := Table([Pair{name: "UISceneConfigurationName", value: Text("app")}, Pair{name: "UISceneDelegateClassName", value: Text("LycheeScene")}])
+	scenes := Table([Pair{name: "UIApplicationSupportsMultipleScenes", value: Truth(false)}, Pair{name: "UISceneConfigurations", value: Table([Pair{name: "UIWindowSceneSessionRoleApplication", value: List([scene])}])}])
+	turns := _texts(map(["Portrait", "PortraitUpsideDown", "LandscapeLeft", "LandscapeRight"], n => "UIInterfaceOrientation${n}"))
+	out := [
+		Pair{name: "CFBundleIdentifier", value: Text(app_id(a))},
+		Pair{name: "CFBundleName", value: Text(a.label)},
+		Pair{name: "CFBundleDisplayName", value: Text(a.label)},
+		Pair{name: "CFBundleExecutable", value: Text(PROGRAM)},
+		Pair{name: "CFBundlePackageType", value: Text("APPL")},
+		Pair{name: "CFBundleInfoDictionaryVersion", value: Text("6.0")},
+		Pair{name: "CFBundleShortVersionString", value: Text(version)},
+		Pair{name: "CFBundleVersion", value: Text(version)},
+		Pair{name: "CFBundleDevelopmentRegion", value: Text("en")},
+		// The buttons of the system speak the language of the user.
+		Pair{name: "CFBundleAllowMixedLocalizations", value: Truth(true)},
+		Pair{name: "CFBundleSupportedPlatforms", value: _texts([platform])},
+		Pair{name: "DTPlatformName", value: Text(system)},
+		Pair{name: "MinimumOSVersion", value: Text(OLDEST)},
+		Pair{name: "LSRequiresIPhoneOS", value: Truth(true)},
+		Pair{name: "UIDeviceFamily", value: List([Number(1), Number(2)])},
+		Pair{name: "UIRequiredDeviceCapabilities", value: _texts(["arm64"])},
+		Pair{name: "UILaunchScreen", value: Table([])},
+		Pair{name: "UIApplicationSceneManifest", value: scenes},
+		Pair{name: "UISupportedInterfaceOrientations", value: turns},
+		Pair{name: "CFBundleIcons", value: _icons(["AppIcon60x60"])},
+		Pair{name: "CFBundleIcons~ipad", value: _icons(["AppIcon60x60", "AppIcon76x76"])},
+		// Without these the system ends an app whose page offers the camera in <input type=file>.
+		Pair{name: "NSCameraUsageDescription", value: Text("To take a picture that you want to use here.")},
+		Pair{name: "NSMicrophoneUsageDescription", value: Text("For the sound of a film that you want to use here.")},
+		// "Save Image", when the page shares a picture.
+		Pair{name: "NSPhotoLibraryAddUsageDescription", value: Text("To keep a picture that you save.")},
+		Pair{name: "Lychee", value: Table(facts)},
+	]
+	if a.link != "" {
+		append(out, Pair{name: "CFBundleURLTypes", value: List([Table([Pair{name: "CFBundleURLName", value: Text(app_id(a))}, Pair{name: "CFBundleURLSchemes", value: _texts([a.link])}])])})
+	}
+	return Table(out)
+}
+
+fn _icons(names []str) Value {
+	return Table([Pair{name: "CFBundlePrimaryIcon", value: Table([Pair{name: "CFBundleIconFiles", value: _texts(names)}])}])
+}
+
+fn _type(kind str) str {
+	if android.is_text(kind) { return "${kind}; charset=utf-8" }
+	return kind
+}
+
+// The archive of an app for a phone: its directory below Payload, where the program may be run.
+fn ipa(name str, files map[str]str) []byte {
+	names := keys(files)
+	sort_strs(names)
+	entries := []
+	for n in names {
+		mode := 420
+		if n == PROGRAM { mode = 493 }
+		append(entries, android.Entry{name: "Payload/${name}.app/${n}", data: files[n], mode: mode})
+	}
+	a := android.archive(entries)
+	return android.joined([a.files, a.list, android.ending(a, len(a.files))])
+}
+
+// The files of the directory of an app, without its signature. `files` are those of the page, `icon` is a PNG or "".
+fn bundle(a android.App, files map[str]str, icon str, program []byte, device bool) !map[str]str {
+	out := {"Info.plist": plist(info(a, android.types(keys(files)), device)?), "PkgInfo": "APPL????", PROGRAM: str(program)}
+	sizes := [["AppIcon60x60@2x.png", "120"], ["AppIcon60x60@3x.png", "180"], ["AppIcon76x76@2x~ipad.png", "152"]]
+	image := icon
+	if image == "" { image = android.picture() }
+	p := read_icon(image) catch e { fail "the icon ${a.icon} cannot be used: ${e}" }
+	for s in sizes { out[s[0]] = scaled(p, parse_int(s[1])?, a.color) }
+	for n in android.packed(files) {
+		if !android.is_line(n) { fail "the name ${json_quote(n)} has a sign that the list of files of an app cannot have" }
+		out["page/${n}"] = files[n]
+	}
+	return out
+}

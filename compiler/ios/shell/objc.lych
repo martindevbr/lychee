@@ -1,0 +1,133 @@
+// Part of the shell of an app for iOS: Objective-C by the functions of its runtime, for what the other files do with the system.
+//
+// Every message is objc_msgSend, declared once for each shape of the arguments: whole numbers and addresses come in registers
+// of their own, apart from floats, and so does a CGRect, which is four floats. Of a result that is a structure only a CGPoint is asked for.
+//
+// The files of this directory are one program, put together in the order of ios/shell.lych and built for iOS with each app.
+
+extern "libobjc.A.dylib" {
+	"objc_getClass" fn oc_class(name ptr) int
+	"sel_registerName" fn oc_name(name ptr) int
+	"objc_allocateClassPair" fn oc_new_class(super int, name ptr, more int) int
+	"objc_registerClassPair" fn oc_done(class int)
+	"objc_getProtocol" fn oc_protocol(name ptr) int
+	"class_addProtocol" fn oc_follows(class, protocol int) bool
+	"class_getMethodImplementation" fn oc_code(class, name int) int
+	"objc_setAssociatedObject" fn oc_keep(object, key, value, how int)
+	"objc_getAssociatedObject" fn oc_kept(object, key int) int
+
+	"class_addMethod" fn oc_on0(class, name int, f fn(int, int), types ptr) bool
+	"class_addMethod" fn oc_on1(class, name int, f fn(int, int, int), types ptr) bool
+	"class_addMethod" fn oc_on2(class, name int, f fn(int, int, int, int), types ptr) bool
+	"class_addMethod" fn oc_on3(class, name int, f fn(int, int, int, int, int), types ptr) bool
+	"class_addMethod" fn oc_on4(class, name int, f fn(int, int, int, int, int, int), types ptr) bool
+	"class_addMethod" fn oc_on5(class, name int, f fn(int, int, int, int, int, int, int), types ptr) bool
+	"class_addMethod" fn oc_get0(class, name int, f fn(int, int) int, types ptr) bool
+	"class_addMethod" fn oc_get2(class, name int, f fn(int, int, int, int) int, types ptr) bool
+	"class_addMethod" fn oc_get4(class, name int, f fn(int, int, int, int, int, int) int, types ptr) bool
+
+	"objc_msgSendSuper" fn oc_super1(what ptr, name, a int) int
+	"objc_msgSend" fn oc_0(o, name int) int
+	"objc_msgSend" fn oc_1(o, name, a int) int
+	"objc_msgSend" fn oc_2(o, name, a, b int) int
+	"objc_msgSend" fn oc_3(o, name, a, b, c int) int
+	"objc_msgSend" fn oc_4(o, name, a, b, c, d int) int
+	"objc_msgSend" fn oc_text(o, name int, text ptr) int
+	"objc_msgSend" fn oc_bytes(o, name int, data ptr, n int) int
+	// A point as a result comes in d0 and d1: this is how far to the right it is.
+	"objc_msgSend" fn oc_far(o, name, a int) float
+	"objc_msgSend" fn oc_1f(o, name int, x float, a int) int
+	"objc_msgSend" fn oc_4f(o, name int, x, y, w, h float, a int) int
+}
+
+extern "libSystem.B.dylib" {
+	"dlsym" fn oc_symbol(where int, name ptr) int
+	"calloc" fn oc_room(n, size int) int
+	"free" fn oc_free(p int)
+	"signal" fn oc_signal(number, what int) int
+}
+
+fn send(o int, name str) int { return oc_0(o, oc_name(name)) }
+fn send1(o int, name str, a int) int { return oc_1(o, oc_name(name), a) }
+fn send2(o int, name str, a, b int) int { return oc_2(o, oc_name(name), a, b) }
+fn send3(o int, name str, a, b, c int) int { return oc_3(o, oc_name(name), a, b, c) }
+
+// The answer of a method that gives a BOOL: one byte, and what is above it says nothing.
+fn yes(answer int) bool { return answer & 255 != 0 }
+
+fn new_one(class str) int { return send(send(oc_class(class), "alloc"), "init") }
+
+// A text of ours as an NSString, and back; "" for nil.
+fn ns(text str) int { return oc_text(oc_class("NSString"), oc_name("stringWithUTF8String:"), text) }
+
+fn text_of(string int) str {
+	if string == 0 { return "" }
+	p := send(string, "UTF8String")
+	if p == 0 { return "" }
+	return __cstr(p)
+}
+
+fn address(text str) int { return send1(oc_class("NSURL"), "URLWithString:", ns(text)) }
+
+fn list(all []int) int {
+	out := send(oc_class("NSMutableArray"), "array")
+	for o in all { send1(out, "addObject:", o) }
+	return out
+}
+
+fn table() int { return send(oc_class("NSMutableDictionary"), "dictionary") }
+
+fn put(into int, key, value str) { send2(into, "setObject:forKey:", ns(value), ns(key)) }
+
+// Calls a block that the system gave, whose one argument has this type: @ for an object, q for a number, B for a BOOL, "" for
+// none.
+fn answer(block int, kind str, value int) {
+	shape := oc_text(oc_class("NSMethodSignature"), oc_name("signatureWithObjCTypes:"), "v@?${kind}")
+	call := send1(oc_class("NSInvocation"), "invocationWithMethodSignature:", shape)
+	cell := oc_room(1, 8)
+	__st(cell, value)
+	if kind != "" { send2(call, "setArgument:atIndex:", cell, 1) }
+	send1(call, "invokeWithTarget:", block)
+	oc_free(cell)
+}
+
+// NSLog looks for what follows the format on the stack, which begins behind the eight registers.
+extern "/System/Library/Frameworks/Foundation.framework/Foundation" "NSLog" fn oc_log(format, b, c, d, e, f, g, h int, text ptr)
+
+// A line for whoever looks for a mistake: in the log of the system, and for a terminal that has started the app.
+fn log_line(text str) {
+	eprintln("${text}")
+	oc_log(ns("%@"), 0, 0, 0, 0, 0, 0, 0, ns(text))
+}
+
+// ---- blocks of our own ----
+
+// One has a word for its code, which gets the block itself and then its arguments, and behind its head four words of ours, from
+// BLOCK on. It says that it is a constant one, so the system neither copies nor frees it, and it stays for ever: 64 bytes for
+// each question to the user.
+const BLOCK = 32
+
+fn block(code int, words []int) int {
+	out := oc_room(1, 64)
+	about := oc_room(1, 16)
+	__st(about + 8, 64)
+	__st(out, oc_symbol(-2, "_NSConcreteGlobalBlock"))
+	__st(out + 8, 1 << 28)
+	__st(out + 16, code)
+	__st(out + 24, about)
+	for k, w in words { __st(out + BLOCK + 8 * k, w) }
+	return out
+}
+
+// Six instructions for blocks that the system calls on a thread of its own, where no function of Lychee can run. They note the first
+// argument in the block and let the main thread call the code in its words: f(block), by dispatch_async_f.
+//   str x1, [x0, #32]   ldr x2, [x0, #40]   ldr x3, [x0, #48]   mov x1, x0   ldr x0, [x0, #56]   br x3
+// The constants of a program lie beside its code, in the segment that can be run, and begin at round addresses.
+const HOP = "\x01\x10\x00\xF9\x02\x14\x40\xF9\x03\x18\x40\xF9\xE1\x03\x00\xAA\x00\x1C\x40\xF9\x60\x00\x1F\xD6"
+
+// The place of the bytes of a text, which is the third word of it.
+fn _bytes_at(text str) int { return __ld(__addr(text) + 16) }
+
+fn later_block(code int) int {
+	return block(_bytes_at(HOP), [0, code, oc_symbol(-2, "dispatch_async_f"), oc_symbol(-2, "_dispatch_main_q")])
+}

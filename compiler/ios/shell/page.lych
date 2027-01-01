@@ -1,0 +1,209 @@
+// Part of the shell of an app for iOS: the class LycheePage, which the browser view asks for files, about links, and for dialogs.
+
+// The page has an address of its own, lychee://app/, so that it has storage, requests and WebAssembly as at a server.
+const SCHEME = "lychee"
+
+// What the page writes to the console, and its errors, also go to the log of the system.
+const HEARD = "(() => {
+  const say = t => webkit.messageHandlers.lychee.postMessage(t);
+  for (const k of ['log', 'info', 'warn', 'error']) {
+    const own = console[k];
+    console[k] = (...a) => { own.apply(console, a); say(a.map(String).join(' ')); };
+  }
+  addEventListener('error', e => say('error: ' + e.message));
+  addEventListener('unhandledrejection', e => say('error: ' + e.reason));
+})()"
+
+// Without `app allow internet` the page reaches nothing but the files of the app. These rules hold for whatever it loads, also in frames
+// and workers; POLICY, a head of each file, says the same once more, and _where refuses the rest.
+const CLOSED = "[{\"trigger\": {\"url-filter\": \".*\"}, \"action\": {\"type\": \"block\"}},
+{\"trigger\": {\"url-filter\": \"^lychee://app/\"}, \"action\": {\"type\": \"ignore-previous-rules\"}},
+{\"trigger\": {\"url-filter\": \"^data:\"}, \"action\": {\"type\": \"ignore-previous-rules\"}},
+{\"trigger\": {\"url-filter\": \"^blob:\"}, \"action\": {\"type\": \"ignore-previous-rules\"}},
+{\"trigger\": {\"url-filter\": \"^about:\"}, \"action\": {\"type\": \"ignore-previous-rules\"}}]"
+
+const POLICY = "default-src lychee: data: blob: 'unsafe-inline' 'unsafe-eval'; form-action lychee:"
+
+fn _heard(me, name, from, message int) {
+	log_line(text_of(send(send(message, "body"), "description")))
+}
+
+// ---- the files of the app ----
+
+// The place of a file in the app for an address, or "" for none.
+fn _file(url int) str {
+	path := text_of(send(url, "path"))
+	whole := split(split(text_of(send(url, "absoluteString")), "#")[0], "?")[0]
+	if path == "" || ends_with(whole, "/") { path = "${path}/index.html" }
+	if any(split(path, "/"), w => w == "..") { return "" }
+	return "${text_of(send(send(oc_class("NSBundle"), "mainBundle"), "resourcePath"))}/page/${path}"
+}
+
+// The first and the last byte that a request wants of `size`, or [] for all: what films and sounds are asked for with.
+fn _wanted(asked str, size int) []int {
+	if !starts_with(asked, "bytes=") || contains(asked, ",") { return [] }
+	ends := split(asked[6..], "-")
+	if len(ends) != 2 { return [] }
+	from := parse_int(ends[0]) or -1
+	to := parse_int(ends[1]) or size - 1
+	if from < 0 {
+		from = max(size - to, 0)
+		to = size - 1
+	}
+	if from >= size || to < from { return [] }
+	return [from, min(to, size - 1)]
+}
+
+fn _asked(me, name, view, task int) {
+	request := send(task, "request")
+	url := send(request, "URL")
+	file := _file(url)
+	data := 0
+	if file != "" { data = send3(oc_class("NSData"), "dataWithContentsOfFile:options:error:", ns(file), 1, 0) }
+	heads := table()
+	status := 200
+	if data == 0 {
+		status = 404
+		data = send(oc_class("NSData"), "data")
+		put(heads, "Content-Type", "text/plain")
+	} else {
+		size := send(data, "length")
+		kind := text_of(send1(send1(facts, "objectForKey:", ns("Types")), "objectForKey:", ns(lower(text_of(send(ns(file), "pathExtension"))))))
+		if kind == "" { kind = "application/octet-stream" }
+		put(heads, "Content-Type", kind)
+		put(heads, "Accept-Ranges", "bytes")
+		part := _wanted(text_of(send1(request, "valueForHTTPHeaderField:", ns("Range"))), size)
+		if len(part) > 0 {
+			status = 206
+			put(heads, "Content-Range", "bytes ${part[0]}-${part[1]}/${size}")
+			data = send2(data, "subdataWithRange:", part[0], part[1] - part[0] + 1)
+		}
+	}
+	put(heads, "Content-Length", str(send(data, "length")))
+	if fact("Closed") != "" { put(heads, "Content-Security-Policy", POLICY) }
+	reply := oc_4(send(oc_class("NSHTTPURLResponse"), "alloc"), oc_name("initWithURL:statusCode:HTTPVersion:headerFields:"), url, status, ns("HTTP/1.1"), heads)
+	send1(task, "didReceiveResponse:", reply)
+	send1(task, "didReceiveData:", data)
+	send(task, "didFinish")
+	send(reply, "release")
+}
+
+// Every answer is complete at once, so there is never one to stop.
+fn _stopped(me, name, view, task int) { }
+
+// ---- links ----
+
+fn _out(url int) {
+	scheme := lower(text_of(send(url, "scheme")))
+	if contains(["https", "http", "mailto", "tel"], scheme) { send3(send(oc_class("UIApplication"), "sharedApplication"), "openURL:options:completionHandler:", url, table(), 0) }
+}
+
+// Whether an address is at the place of the page.
+fn _ours(url int) bool {
+	text := text_of(send(url, "absoluteString"))
+	return text == home() || starts_with(text, "${home()}/")
+}
+
+// Whether an address needs no other computer.
+fn _inside(url int) bool {
+	scheme := lower(text_of(send(url, "scheme")))
+	return _ours(url) || contains(["data", "blob", "about"], scheme)
+}
+
+// 0 to refuse, 1 to go there, 2 for a file that the user gets. A link to another place opens there: in the browser, the mail
+// program, the telephone. Every other scheme is refused.
+fn _where(me, name, view, action, decide int) {
+	url := send(send(action, "request"), "URL")
+	target := send(action, "targetFrame")
+	saves := yes(send(action, "shouldPerformDownload"))
+	if fact("Closed") != "" && (saves || (target != 0 && !yes(send(target, "isMainFrame")))) && !_inside(url) {
+		answer(decide, "q", 0)
+		return
+	}
+	if saves {
+		answer(decide, "q", 2 * int(fact("Saves") != ""))
+		return
+	}
+	if target != 0 && !yes(send(target, "isMainFrame")) {
+		answer(decide, "q", 1)
+		return
+	}
+	// about:blank is the page that stands there instead of one that does not come (dialogs.lych). Without a target it is a window of its
+	// own that the page wants: _windowed is asked then.
+	here := _ours(url) || (target != 0 && text_of(send(url, "absoluteString")) == "about:blank")
+	answer(decide, "q", int(here))
+	if !here { _out(url) }
+}
+
+// What the page would show in a window of its own.
+fn _windowed(me, name, view, set, action, looks int) int {
+	url := send(send(action, "request"), "URL")
+	if _ours(url) { send1(view, "loadRequest:", send(action, "request")) } else { _out(url) }
+	return 0
+}
+
+// What cannot be shown, or comes as an attachment, is a file for the user.
+fn _what(me, name, view, reply, decide int) {
+	response := send(reply, "response")
+	attached := false
+	if yes(send1(response, "respondsToSelector:", oc_name("allHeaderFields"))) {
+		attached = starts_with(lower(text_of(send1(response, "valueForHTTPHeaderField:", ns("Content-Disposition")))), "attachment")
+	}
+	if !attached && yes(send(reply, "canShowMIMEType")) {
+		answer(decide, "q", 1)
+		return
+	}
+	answer(decide, "q", 2 * int(fact("Saves") != ""))
+}
+
+// How often the process of the page ended, and when that began, in milliseconds.
+global ends int
+global since int
+
+// The system ended the process of the page, for want of memory: it begins anew, but not for ever when that always happens.
+fn _ended(me, name, view int) {
+	now := unix_ms()
+	if now - since > 60000 {
+		since = now
+		ends = 0
+	}
+	ends += 1
+	log_line("the process of the page has ended")
+	if ends > 3 { instead(view, 1) } else { send(view, "reload") }
+}
+
+// The camera and the microphone are for <input type=file>; a page gets no stream of them (WKPermissionDecisionDeny).
+fn _filming(me, name, view, origin, frame, kind, decide int) { answer(decide, "q", 2) }
+
+// A stroke from the left edge of the screen goes back in the page: what the button for back is on other phones. The browser view has
+// a gesture of its own for that, which did nothing for the places of set_place in the simulator of iOS 26.
+fn back_by_stroke() {
+	r := send2(send(oc_class("UIScreenEdgePanGestureRecognizer"), "alloc"), "initWithTarget:action:", answers, oc_name("lycheeStroke:"))
+	// UIRectEdgeLeft
+	send1(r, "setEdges:", 2)
+	send1(web, "addGestureRecognizer:", r)
+}
+
+// UIGestureRecognizerStateEnded 3: the finger has left the screen. Less than 60 points were no stroke, or it was taken back.
+fn _stroke(me, name, r int) {
+	if send(r, "state") == 3 && oc_far(r, oc_name("translationInView:"), web) > 60.0 { send(web, "goBack") }
+}
+
+fn page_class() {
+	c := new_class("LycheePage", "NSObject", ["WKURLSchemeHandler", "WKNavigationDelegate", "WKUIDelegate", "WKScriptMessageHandler", "WKDownloadDelegate", "UIDocumentPickerDelegate", "UNUserNotificationCenterDelegate"])
+	oc_on2(c, oc_name("userContentController:didReceiveScriptMessage:"), _heard, "v@:@@")
+	oc_on2(c, oc_name("webView:startURLSchemeTask:"), _asked, "v@:@@")
+	oc_on2(c, oc_name("webView:stopURLSchemeTask:"), _stopped, "v@:@@")
+	oc_on3(c, oc_name("webView:decidePolicyForNavigationAction:decisionHandler:"), _where, "v@:@@@?")
+	oc_on3(c, oc_name("webView:decidePolicyForNavigationResponse:decisionHandler:"), _what, "v@:@@@?")
+	oc_get4(c, oc_name("webView:createWebViewWithConfiguration:forNavigationAction:windowFeatures:"), _windowed, "@@:@@@@")
+	oc_on1(c, oc_name("lycheeRules:error:"), _ruled, "v@:@")
+	oc_on1(c, oc_name("webViewWebContentProcessDidTerminate:"), _ended, "v@:@")
+	oc_on5(c, oc_name("webView:requestMediaCapturePermissionForOrigin:initiatedByFrame:type:decisionHandler:"), _filming, "v@:@@@q@?")
+	dialogs(c)
+	offline(c)
+	files(c)
+	notes(c)
+	oc_on1(c, oc_name("lycheeStroke:"), _stroke, "v@:@")
+	oc_done(c)
+}

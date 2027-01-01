@@ -1,0 +1,51 @@
+// Part of the shell of an app for iOS: what std/phone asks of the app by prompt("lychee:phone", ORDER): to share a text or a file, a
+// screen that stays on, a touch that the hand feels.
+
+// The parts of an order, which the page has written as in an address, with ; between them.
+fn parts_of(order str) []str {
+	return map(split(order, ";"), x => text_of(send(ns(x), "stringByRemovingPercentEncoding")))
+}
+
+// Lets the user choose who gets these things. On an iPad that stands beside a place of the screen: here its middle.
+fn _share(what []int) {
+	sheet := send2(send(oc_class("UIActivityViewController"), "alloc"), "initWithActivityItems:applicationActivities:", list(what), 0)
+	send(sheet, "autorelease")
+	beside := send(sheet, "popoverPresentationController")
+	if beside != 0 {
+		send1(beside, "setSourceView:", web)
+		oc_4f(beside, oc_name("setSourceRect:"), 160.0, 240.0, 1.0, 1.0, 0)
+	}
+	present(sheet)
+}
+
+fn _share_file(name, data str) {
+	bytes := send2(send(oc_class("NSData"), "alloc"), "initWithBase64EncodedString:options:", ns(data), 1)
+	send(bytes, "autorelease")
+	to := send1(own_directory(), "URLByAppendingPathComponent:", send(ns(name), "lastPathComponent"))
+	if bytes != 0 && yes(send2(bytes, "writeToURL:atomically:", to, 1)) { _share([to]) }
+}
+
+fn _buzz(kind str) {
+	if kind == "yes" || kind == "no" {
+		// UINotificationFeedbackTypeSuccess 0, Error 2
+		send1(send(new_one("UINotificationFeedbackGenerator"), "autorelease"), "notificationOccurred:", 2 * int(kind == "no"))
+		return
+	}
+	// UIImpactFeedbackStyleLight 0, Heavy 2
+	one := send1(send(oc_class("UIImpactFeedbackGenerator"), "alloc"), "initWithStyle:", 2 * int(kind == "heavy"))
+	send(send(one, "autorelease"), "impactOccurred")
+}
+
+// The answer to an order; "" also for what is not there.
+fn ordered(order str) str {
+	p := parts_of(order)
+	if p[0] == "share" && len(p) == 3 {
+		what := p[2]
+		if what == "" { what = p[1] }
+		// An address is more than its letters to those who get it.
+		if starts_with(what, "https://") && !contains(what, " ") && !contains(what, "\n") && address(what) != 0 { _share([address(what)]) } else { _share([ns(what)]) }
+	} else if p[0] == "file" && len(p) == 4 { _share_file(p[1], p[3]) } else if p[0] == "awake" && len(p) == 2 {
+		send1(send(oc_class("UIApplication"), "sharedApplication"), "setIdleTimerDisabled:", int(p[1] == "1"))
+	} else if p[0] == "buzz" && len(p) == 2 { _buzz(p[1]) }
+	return ""
+}

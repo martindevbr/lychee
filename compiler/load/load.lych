@@ -24,7 +24,7 @@ const WASM = 8
 const ALL = 16
 // the program is for a chip: the ESP32-C3, or with S3 the ESP32-S3
 const CHIP = 32
-// the main file may use the raw intrinsics, in the checking mode of the interpreter only
+// the main file may use the raw intrinsics and globals: in the checking mode of the interpreter, and the shell of an app for iOS
 const RAW = 64
 // the main file is read with the files beside it, as a package
 const PACKAGE = 128
@@ -144,7 +144,7 @@ fn add_parsed(l Loader, name, src str, r syntax.Parsed, trusted bool, dir str) b
 			else { }
 		}
 	}
-	if !trusted && has_global {
+	if !trusted && has_global && l.mode & RAW == 0 {
 		diag(l, name, tree.pos(1, 1), "E050", "`global` is reserved for the standard library", "pass state through parameters or struct fields")
 		if l.ide == none { return false }
 	}

@@ -1,0 +1,77 @@
+// The app that .github/workflows/ios.yml puts into the simulator and tests/ios/Trial.swift uses. It says in the log and on the
+// page what it sees.
+//   lychee build --target ios tests/ios/app.lych
+import "std/notify"
+import "std/time"
+import "std/ui"
+import "std/url"
+
+// A picture of one dot.
+const DOT = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg=="
+
+struct State { presses int  seen str  said str  height int }
+
+fn say(s State, text str) {
+	s.said = text
+	js_call("console.log", ["TRIAL ${text}"])
+}
+
+fn view(s State) Html {
+	return html("<link rel='stylesheet' href='look.css'><h1>Trial of an app</h1><p>${"Pressed ${s.presses}, at ${place_now()}"}</p><p>${"Said: ${s.said}"}</p>
+		<p><button style='width: 100%; height: 20vh; font-size: 2rem' onclick=${() => press(s)}>Press me</button></p>
+		<p><input id='box' aria-label='Box'> <a href='https://example.com/'>elsewhere</a> <a href='second.html' target='_blank'>A window</a></p>
+		<p><button onclick=${() => js_call("pick.click", [])}>Choose</button> <button onclick=${() => tell(s)}>Tell me</button> <button onclick=${() => notify("now", "Now", "with the app open")}>Tell now</button></p>
+		<p><button onclick=${() => asks(s)}>Questions</button> <a download='made.csv' href=${"data:text/csv,${url_encode("ü;1\n")}"}>Save it</a>
+			<button onclick=${() => phone("share;;https%3A%2F%2Fexample.com%2F")}>Share</button> <button onclick=${() => phone("file;list.txt;text%2Fplain;TWlsaw==")}>Share a file</button>
+			<button onclick=${() => phone("file;dot.png;image%2Fpng;${url_encode(DOT)}")}>Share a picture</button></p>
+		<p><input id='pick' type='file' accept='text/plain' onchange=${() => say(s, "chosen ${js_call("pick.files.length", [])}")}></p>")
+}
+
+fn press(s State) {
+	s.presses += 1
+	set_place("/page/${s.presses}")
+	say(s, "pressed ${s.presses}")
+}
+
+// As std/phone asks.
+fn phone(order str) {
+	for o in ["awake;1", "buzz;heavy", "buzz;yes", order] { js_call("prompt", ["lychee:phone", o]) }
+}
+
+fn asks(s State) {
+	js_call("alert", ["A word; ü"])
+	yes := js_call("confirm", ["Sure?"])
+	no := js_call("confirm", ["Really?"])
+	name := js_call("prompt", ["Name?", "Ana"])
+	say(s, "answers ${yes} ${no} ${name}")
+}
+
+fn tell(s State) {
+	notify_ask(yes => {
+		say(s, "may notify ${yes}")
+		notify_at("later", unix_time() + 30, "Later", "with the app closed")
+		notify_at("never", unix_time() + 8, "Never", "taken back")
+		notify_drop("never")
+	})
+}
+
+fn main() {
+	s := State{}
+	mount("#app", () => view(s))
+	kept := js_call("localStorage.getItem", ["kept"])
+	say(s, "kept [${kept}]")
+	js_call("localStorage.setItem", ["kept", "yes"])
+	say(s, "begins at [${place_now()}] secure ${js_call("isSecureContext", [])}")
+	request("GET", "data.txt", "", r => say(s, "packed file ${r.status} ${r.body}"))
+	request("GET", "absent.txt", "", r => say(s, "absent file ${r.status}"))
+	request("GET", "https://example.com/", "", r => say(s, "outside ${r.status}"))
+	every(200, () => {
+		height := parse_int(js_call("window.innerHeight", [])) or 0
+		if height * 10 < s.height * 8 && !starts_with(s.said, "answers") { say(s, "less room") }
+		s.height = height
+		if place_now() != s.seen {
+			s.seen = place_now()
+			say(s, "place [${s.seen}]")
+		}
+	})
+}

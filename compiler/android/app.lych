@@ -46,6 +46,7 @@ fn settings(program, version str, lines_ []str) !App {
 			if !good_id(value) { fail "`app id ${value}`: write two or more words of letters, digits and _ with dots between them, each beginning with a letter, as in br.com.example.notes" }
 			a.id = value
 		} else if w[0] == "name" {
+			if !is_line(value) { fail "`app name ${json_quote(value)}`: a name is UTF-8 without signs that control something" }
 			a.label = value
 		} else if w[0] == "icon" {
 			a.icon = value
@@ -107,6 +108,11 @@ fn origin(text str) !str {
 	if port < 1 || port > 65535 || str(port) != parts[1] { fail wrong }
 	if port == 443 { return "https://${name}" }
 	return "https://${name}:${port}"
+}
+
+// Whether a text can stand in a name: UTF-8 without signs that control something, and without the two that XML never takes.
+fn is_line(text str) bool {
+	return paths.is_utf8(text) && !any(bytes(text), c => c < 32 || c == 127) && !contains(text, "\xEF\xBF\xBE") && !contains(text, "\xEF\xBF\xBF")
 }
 
 fn simple(name str) str {
@@ -344,7 +350,7 @@ fn _collect(root, prefix str, mine []str, out Packed) ! {
 
 fn _secret(path str) bool {
 	ext := lower(path_ext(path))
-	return any(split(path, "/"), n => starts_with(n, ".")) || contains([".key", ".pem", ".p12", ".pfx", ".jks", ".ppk", ".keystore"], ext)
+	return any(split(path, "/"), n => starts_with(n, ".")) || contains([".key", ".pem", ".p12", ".pfx", ".jks", ".ppk", ".keystore", ".p8", ".mobileprovision"], ext)
 }
 
 // A private key as PEM, also in a text of two bytes for each letter, as Windows writes some.

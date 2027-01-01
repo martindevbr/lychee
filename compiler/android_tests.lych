@@ -152,12 +152,12 @@ test "an app that speaks to accepted servers trusts no authority" {
 test "keys and hidden files stay out of the app" {
 	dir := make_temp_dir()?
 	make_dir(path_join(dir, "sub/.git"))?
-	for name in ["a.js", ".env", "web.key", "x.PEM", "sub/b.css", "sub/.git/c"] { write_file(path_join(dir, name), name)? }
+	for name in ["a.js", ".env", "web.key", "x.PEM", "y.p8", "z.mobileprovision", "sub/b.css", "sub/.git/c"] { write_file(path_join(dir, name), name)? }
 	out := android.Packed{files: {}}
 	android.collect(dir, [], out)?
 	delete_tree(dir)?
 	assert keys(out.files) == ["a.js", "sub/b.css"]
-	assert out.left == [".env", "sub/.git", "web.key", "x.PEM"]
+	assert out.left == [".env", "sub/.git", "web.key", "x.PEM", "y.p8", "z.mobileprovision"]
 }
 
 test "a private key stays out under any name, and links do not lead out" {
