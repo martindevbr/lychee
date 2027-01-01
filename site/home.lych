@@ -59,17 +59,12 @@ struct Home {
 	guestbook str
 	guestbook_lines int
 	guestbook_size int
-	search_code str
-	search_lines int
-	search_size int
-	shop_item str
-	shop_take str
-	shop_main str
-	shop_output str
 	ahead int
 	level int
 	behind int
-	board str
+	board str // the first group
+	board_rest str
+	rest int // how many rows that are
 	version str
 }
 
@@ -100,14 +95,6 @@ fn build_home(site Site) ! {
 	guestbook := source("guestbook.lych")?
 	h.guestbook = highlight(guestbook)
 	h.guestbook_lines = len(lines(guestbook))
-	finder := read_file("site/browser/find.lych")?
-	h.search_code = highlight(function_of(finder, "find_parts"))
-	for name in names_in("site/browser", ".lych")? { h.search_lines += len(lines(read_file("site/browser/${name}.lych")?)) }
-	h.search_size = round(float(len(gzip(read_file("${site.out}/static/search.wasm")?))) / 1000)
-	h.shop_item = highlight(source("shop/stock/item.lych")?)
-	h.shop_take = highlight(source("shop/stock/take.lych")?)
-	h.shop_main = highlight(source("shop/main.lych")?)
-	h.shop_output = output(site, dir, "shop/main.lych")?
 	board := Board{groups: json_decode[[]Group](read_file("docs/charts/summary.json")?)?}
 	for group in board.groups {
 		for row in group.rows {
@@ -115,17 +102,15 @@ fn build_home(site Site) ! {
 			row.width = fmt(min(abs(log10(row.ratio)), 1.0) * 50, 1)
 		}
 	}
-	h.board = markdown.trim_lines(template_render(embed("templates/board.html"), board)?)
+	h.rest = h.ahead + h.level + h.behind - len(board.groups[0].rows)
+	h.board = rows_of(board.groups[..1])?
+	h.board_rest = rows_of(board.groups[1..])?
 	look := Sheet{path: "index.html", title: "Lychee: a language for AI agents to write", nav: "home", sheets: ["home.css"], scripts: ["home.js"], body_class: "home"}
 	write_page(site, look, template_render(embed("templates/home.html"), h)?)?
 }
 
-// A function in a file of Lychee, with the remark above it.
-fn function_of(text, name str) str {
-	at := find(text, "\nfn ${name}(")
-	from := at
-	while from > 0 && starts_with(text[find_last(text[..from], "\n") + 1..], "//") { from = find_last(text[..from], "\n") }
-	return text[from + 1..find_from(text, "\n}\n", at) + 2]
+fn rows_of(groups []Group) !str {
+	return markdown.trim_lines(template_render(embed("templates/board.html"), Board{groups: groups})?)
 }
 
 fn source(name str) !str {
