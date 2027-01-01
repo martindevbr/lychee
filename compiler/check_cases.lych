@@ -531,6 +531,7 @@ fn ckt_cases() []str {
 		"fn main() {\n\tx := 1\n\tx |= 1.5\n\tf := 1.0\n\tf <<= 1\n\tx |== 2\n}\n",
 		"struct A { a ?A = A{}  n int }\nstruct B { n int  c C = C{} }\nstruct C { b []B = [B{n: 1}] }\nstruct D { d ?D = make_d(2) }\nstruct E { e E = E{} }\nfn make_d(n int) ?D {\n\tx := n + 1\n\tprintln(x)\n\treturn D{}\n}\nfn main() { println(A{}, B{}, D{}, E{}) }\n",
 		"import \"std/json\"\nstruct Holder { a Item }\nstruct Item { h ?Holder = Holder{}  name str }\nstruct Other { size int  all map[str]Other = {\"x\": Other{size: 1}} }\nfn main() ! { println(json_decode[Item](\"{\\\"name\\\": \\\"x\\\"}\")?) }\n",
+		"import \"std/template\"\n\nstruct P {\n\tv str\n\tn int\n}\n\nfn main() ! {\n\tp := P{v: \"a\", n: 2}\n\tprintln(template_render(\"<h{{n}}>{{v}}</h{{n}}><a href='{{v}}'>\", p)?)\n\tprintln(template_render(\"<p>\n<a href=\\\"javascript:f('{{v}}')\\\">\", p)?)\n}\n",
 	]
 }
 
@@ -1064,5 +1065,6 @@ fn ckt_expected() []str {
 		"t.lych:3:2 E012 operator '|' does not work on float | fix: floats support + - * / and comparisons\nt.lych:3:2 E012 assigned value: expected int, got float | fix: declare `x` as a float, as in `x := 0.0`, or convert with `int(x)` (drops the fraction)\nt.lych:5:2 E012 operator '<<' does not work on float | fix: floats support + - * / and comparisons\nt.lych:6:6 E001 expected an expression, found '='",
 		"t.lych:1:19 E022 the value of field 'a' of A needs itself, without end: A.a > A.a | fix: write `a ?A`, which is none where a literal leaves it out\nt.lych:2:25 E022 the value of field 'c' of B needs itself, without end: B.c > C.b > B.c | fix: leave out `= ...` at one of these fields, and give it where a literal needs it\nt.lych:4:19 E022 the value of field 'd' of D needs itself, without end: D.d > make_d > D.d | fix: write `d ?D`, which is none where a literal leaves it out\nt.lych:5:18 E022 the value of field 'e' of E needs itself, without end: E.e > E.e | fix: leave out `= ...` at one of these fields, and give it where a literal needs it",
 		"t.lych:3:27 E022 the value of field 'h' of Item needs itself, without end: Item.h > Item.h | fix: write `h ?Holder`, which is none where a literal leaves it out\nt.lych:4:46 E022 the value of field 'all' of Other needs itself, without end: Other.all > Other.all | fix: leave out `= ...` at one of these fields, and give it where a literal needs it",
+		"t.lych:11:26 E012 template: {{v}} stands in a javascript: or data: address, where no escaping is right at position 27 (line 2 of the template) | fix: write a script in an onclick attribute or a <script>, and a picture with its type in the template, as in data:image/png;base64,{{x}} or data:image/jpeg;base64,{{x}}, or the whole address as {{{x}}} when it is your own",
 	]
 }

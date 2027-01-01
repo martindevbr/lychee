@@ -435,7 +435,7 @@ fn main() ! {
 - Static files under `w.files` get their content type, ETag, Last-Modified and 304, and paths with `..`, encoded dots or slashes, backslashes, drive letters, dot files or device names never reach the disk.
 - Tests need no server: `ann := guest(handle, app, w)` is a visitor who keeps the cookies, sends the CSRF token and follows redirects, with `guest_get(ann, path)`, `guest_post(ann, path, form)` and `guest_files(ann, path, form, files)`; `ann.at` is the path it ended on. `guest_send(ann, request)` adds only the cookies, for a test of the 403, and `guest_token(ann)` gives the token.
 
-std/template escapes each `{{value}}` for its place in the HTML: text and attributes, the start of a URL (`javascript:` is blocked), script strings, event attributes, styles and unquoted attributes. `{{url:x}}`, `{{js:x}}`, `{{attr:x}}`, `{{css:x}}`, `{{enc:x}}` and `{{html:x}}` choose by hand. Details in [MODULES.md](modules/template.md).
+std/template escapes each `{{value}}` for its place in the HTML: text and attributes, the start of a URL (`javascript:` is blocked), script strings, event attributes, styles and unquoted attributes. `{{url:x}}`, `{{js:x}}`, `{{attr:x}}`, `{{css:x}}`, `{{enc:x}}` and `{{html:x}}` choose by hand. A value where no escaping helps, such as the name of a tag or part of a `javascript:` address, is an error that says what to write. Details in [MODULES.md](modules/template.md).
 
 ## Function literals (after 0.9)
 

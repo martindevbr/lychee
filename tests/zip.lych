@@ -69,6 +69,9 @@ test "names that leave the directory" {
 		e := zip_files(m) catch x { x }
 		assert contains(e, "is not safe")
 	}
+	if os_name() == "windows" {
+		for name in ["nul", "a/COM1.txt", "com\xC2\xB2"] { assert contains(zip_files({name: "x"}) catch x { x }, "is not safe") }
+	}
 	m := make(map[str]str)
 	m["aa/bb"] = "x"
 	good := zip_files(m)?

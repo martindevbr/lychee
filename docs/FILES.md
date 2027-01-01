@@ -103,7 +103,7 @@ One line per file, from the first comment of each. [ARCHITECTURE.md](ARCHITECTUR
 | check/ops | 360 | Checks `make`, fields, struct literals and operators |
 | check/order | 170 | Finds the key in the function that `sort` gets |
 | check/ors | 250 | Checks `value or default`, `value or return` and `error_of(call)` |
-| check/page | 160 | Pages of std/template |
+| check/page | 170 | Pages of std/template |
 | check/parallel | 420 | `parallel for`: from the loop as written to a function for a block of its turns and a call of __par_run (std/prelude_parallel.lych) |
 | check/parallel_body | 490 | The body of a `parallel for` as written: which numbers from outside its turns add to, which elements of lists they own, and errors for what turns that run ... |
 | check/pieces | 100 | The pieces of split and lines without the list of them, where a program only walks, counts or picks them |
@@ -242,7 +242,7 @@ One line per file, from the first comment of each. [ARCHITECTURE.md](ARCHITECTUR
 | load/prepare | 390 | Makes the data that prepared.lych reads, when the compiler compiles itself: library.dat beside this file is empty, and `prepare` puts the data in its place |
 | load/prepared | 240 | The standard library as the compiler holds it beside its source: what a file defines, without reading it, and the checked bodies of most functions ... |
 | load/squeeze | 140 | Makes the source of the standard library shorter inside the compiler, about half, and long again when something reads it, which prepared.lych makes rare |
-| load/std_files | 400 | The standard library inside the compiler: each file of std/ as it is when the compiler is built |
+| load/std_files | 410 | The standard library inside the compiler: each file of std/ as it is when the compiler is built |
 | load/std_names | 30 | The names of the standard files: those that every program starts with, and the modules |
 | load/target | 390 | What the compiler knows about each system it builds for, besides the code generator itself. docs/BACKEND.md, "Adding a target", says what a new one must supply |
 | lookup_tests | 60 | `lychee doc` with all that a task needs: what it finds for names, modules and plain words, and how long it is |
@@ -517,6 +517,7 @@ One line per file, from the first comment of each. [ARCHITECTURE.md](ARCHITECTUR
 | hash | 150 | Hash functions |
 | heap | 110 | A priority queue: items come out smallest key first |
 | host | 190 | What the interpreter of the compiler needs from the machine: words in a list of bytes, and on Linux the calls of the system with buffers in such a list |
+| html_tag | 190 | Part of std/template and std/web: one tag of HTML as a browser reads it, entities, and whether an address stays on the site |
 | http | 430 | Minimal blocking HTTP/1.1 server |
 | http_acme | 540 | Part of std/http: certificates asked for and renewed by the server itself, with ACME (RFC 8555) |
 | http_client | 580 | HTTP/1.1 client, loaded by import "std/http" |
@@ -694,8 +695,11 @@ One line per file, from the first comment of each. [ARCHITECTURE.md](ARCHITECTUR
 | stats_random | 160 | Part of std/stats: random numbers of the distributions |
 | stats_sums | 100 | Part of std/stats: sums that carry their rounding errors along |
 | stats_tests | 210 | Part of std/stats: tests of hypotheses and confidence intervals |
-| template | 370 | A small text template engine for HTML |
-| template_html | 360 | Part of std/template: the place of a value in the HTML, and how it is escaped there |
+| template | 430 | A small text template engine for HTML |
+| template_html | 210 | Part of std/template: how a value is escaped. std/template_place.lych says where it stands |
+| template_place | 570 | Part of std/template: where each value of a template stands in the HTML, which says how it is escaped |
+| template_script | 190 | Part of std/template: where a value stands in JavaScript, and how it is written there |
+| template_url | 110 | Part of std/template: what is known of the start of an address while a template is read |
 | time | 210 | Dates and time zones, proleptic Gregorian calendar |
 | time_dates | 80 | Part of std/time: sums, differences and weeks of dates |
 | time_text | 320 | Part of std/time: ISO 8601, RFC 2822, and dates in a form of your own |
@@ -720,7 +724,7 @@ One line per file, from the first comment of each. [ARCHITECTURE.md](ARCHITECTUR
 | ui_wires | 40 | Part of std/ui: the way to the JavaScript of the page (std/ui.js), which the loader of a program with std/ui has |
 | url | 250 | URLs, percent-encoding and query strings |
 | web | 400 | Websites on top of std/http, safe by default |
-| web_answer | 290 | Part of std/web: answers, forms with files and static files |
+| web_answer | 340 | Part of std/web: answers, forms with files and static files |
 | web_guest | 140 | Part of std/web: a visitor for tests, who talks to the handler of a site without a server |
 | web_many | 490 | Part of std/web: web_serve with a handler that answers many requests at once |
 | web_session | 250 | Part of std/web: sessions, logins and cookies |
@@ -759,7 +763,7 @@ One line per file, from the first comment of each. [ARCHITECTURE.md](ARCHITECTUR
 | files | 70 | Files, directories and programs, as the generator of the site uses them |
 | frame | 100 | The site as it is built, and the frame that all of its pages have in common |
 | highlight | 180 | Colors Lychee source when the site is built, with the classes that static/lychee.js gives in the editor, so that a page is readable without JavaScript and ... |
-| home | 200 | The home page |
+| home | 180 | The home page |
 | markdown/blocks | 540 | The blocks of a Markdown text: paragraphs, headings, lists, quotes, code, HTML and tables |
 | markdown/inline | 560 | What stands inside a paragraph: emphasis, code, links, pictures and HTML |
 | markdown/markdown | 180 | Markdown to HTML: CommonMark with the tables of GitHub. import "markdown" |

@@ -52,7 +52,9 @@ SIZES = [
     # And 0.5 KB on Windows for paths of more than 247 letters, which every program that opens a file takes.
     ("examples/server.lych", {"linux": 148000, "windows": 147456}),
     # And 4 KB for queries that prepare their condition once and for maps made from the row before.
-    ("examples/notes.lych", {"linux": 204100, "windows": 202800}),
+    # 1 January 2027: 31 KB for templates whose HTML and scripts are read by the rules of the standard, and for
+    # the forms of a page that are read in the same way (0.52.1).
+    ("examples/notes.lych", {"linux": 235600, "windows": 235600}),
 ]
 
 BORDER = {
