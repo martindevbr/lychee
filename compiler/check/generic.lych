@@ -131,6 +131,14 @@ fn lambda(c Ck, names []str, types []?syntax.Type, full bool, ret_t syntax.Type,
 	return te_at(tree.TeClosure(lifted, env_name, inner.cap_vals), fty, pos)
 }
 
+// Whether xs is a list and the first parameter of a function of the program cannot be one.
+fn _no_list(c Ck, name str, xs int) bool {
+	if !tree.tt_is_list(c.tt, xs) && xs != tree.TY_EMPTY { return false }
+	if !has(c.sigs, name) { return false }
+	ps := c.sigs[name].ptys
+	return len(ps) == 0 || !(tree.tt_is_list(c.tt, ps[0]) || tree.tt_is_opt(c.tt, ps[0]) || is_dyn(c, ps[0]))
+}
+
 // A call: function literals and the variants of generic enums take their type from the
 // parameter, so they are checked after the other arguments.
 fn call_u(c Ck, name str, us []U, pos int, fok bool, expect int) tree.TE {
@@ -193,6 +201,8 @@ fn call_u(c Ck, name str, us []U, pos int, fok bool, expect int) tree.TE {
 			home := method_home(c, written, args[0].ty)
 			if home != "" { name = home }
 		}
+		// `xs.push(x)` adds to the list, also where the program has a push of its own that takes something else first.
+		if via_method && written == "push" && name != "push" && len(us) == 2 && _no_list(c, name, args[0].ty) { name = "push" }
 	}
 	if len(us) > 0 && contains(["append", "remove", "pop", "push", "sort", "sort_by", "sort_ints", "sort_strs", "reverse", "swap", "clear"], name) { keeps_const(c, us[0], args[0], pos) }
 	if name == "pop" && len(us) == 1 && !deferred[0] { return ck_pop(c, args[0], pos) }
