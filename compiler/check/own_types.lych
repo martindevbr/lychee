@@ -175,7 +175,10 @@ fn own_op(c Ck, op str, l, r tree.TE, pos int) ?tree.TE {
 	word := tree.tt_show(c.tt, b)
 	number := b == tree.TY_INT || b == tree.TY_FLOAT
 	if !cmp_op(op) && !(number && contains(["+", "-", "*", "/", "%"], op)) || (op == "%" && b == tree.TY_FLOAT) {
-		error(c, pos, "E012", "operator '${op}' does not work on ${n}", "work on the ${word} in it: `${word}(x)`, and make one of the result: `${n}(...)`")
+		fix := "work on the ${word} in it: `${word}(x)`, and make one of the result: `${n}(...)`"
+		// What is worked out with bytes is an int.
+		if b == tree.TY_BYTE { fix = "work on the number in it: `int(x)`, and make one of the result: `${n}(byte(...))`" }
+		error(c, pos, "E012", "operator '${op}' does not work on ${n}", fix)
 		return bad
 	}
 	if op == "*" || op == "/" || op == "%" {

@@ -74,10 +74,10 @@ One line per file, from the first comment of each. [ARCHITECTURE.md](ARCHITECTUR
 | check/app_functions | 140 | `app_functions[Desk](db, user)` of std/app: the struct whose functions are those of the program with the same names |
 | check/assign | 240 | Checks assignments and the forms that change a value in place |
 | check/beside | 260 | Which sites may answer several requests at the same time: `web_serve` of std/web |
-| check/call | 540 | Checks calls: the builtins, methods of other languages, and plain functions |
+| check/call | 550 | Checks calls: the builtins, methods of other languages, and plain functions |
 | check/callbacks | 60 | Functions of a program that the system calls: what may be given to an `extern` function |
-| check/check | 500 | Name resolution and type checking |
-| check/consts | 160 | Checks the constants of a program: literals, and lists of literals and of other constants |
+| check/check | 520 | Name resolution and type checking |
+| check/consts | 190 | Checks the constants of a program: literals, and lists of literals and of other constants |
 | check/cuts | 400 | `p := split(s, sep)` without the texts of the pieces, where a function only asks for len(p) and p[i] |
 | check/defer | 80 | `defer` and `errdefer` |
 | check/dyn | 420 | Dyn of std/json, a JSON value without a declared type: its fields, and what it becomes where another type is needed |
@@ -85,9 +85,9 @@ One line per file, from the first comment of each. [ARCHITECTURE.md](ARCHITECTUR
 | check/fields_from | 110 | `Row{...e, mine: true}`: a new struct that takes from e every field it has with the same name and type and that is not written. e runs once and its fields ... |
 | check/firsts | 190 | `struct Look { rough float = 0.5 }`: the value of a field that a literal leaves out |
 | check/foreign | 470 | `extern struct` and `out`: where C has each field, and the functions, written as source text, that copy a struct into the memory of a C library and back |
-| check/generic | 570 | Checks function literals and calls of generic functions, variants and structs |
+| check/generic | 580 | Checks function literals and calls of generic functions, variants and structs |
 | check/gives_nothing | 40 | `db_transaction(db, () => { ... })?` with a function that returns nothing, where a generic function takes a `fn() !T` and gives that T: the function gets a ... |
-| check/hints | 210 | What to write in place of a slip that the checker finds: lists joined with `+`, a byte compared with a text, one list n times, `match` on a number, and a ... |
+| check/hints | 230 | What to write in place of a slip that the checker finds: lists joined with `+`, a byte compared with a text, one list n times, `match` on a number, and a ... |
 | check/json | 540 | Calls with type arguments written, and the JSON and database conversions made for each type |
 | check/key_types | 250 | Which types can be the key of a map, and the functions of the library that are written for each form of a key |
 | check/keyed | 500 | Maps whose keys are structs, enums, bools or bytes: their operations become calls of the functions that key_types.lych writes for each form of a key |
@@ -103,8 +103,9 @@ One line per file, from the first comment of each. [ARCHITECTURE.md](ARCHITECTUR
 | check/ops | 360 | Checks `make`, fields, struct literals and operators |
 | check/order | 170 | Finds the key in the function that `sort` gets |
 | check/ors | 250 | Checks `value or default`, `value or return` and `error_of(call)` |
+| check/own_types | 260 | The types that a program makes over a number or a text: `type Cents int` |
 | check/page | 160 | Pages of std/template |
-| check/parallel | 420 | `parallel for`: from the loop as written to a function for a block of its turns and a call of __par_run (std/prelude_parallel.lych) |
+| check/parallel | 430 | `parallel for`: from the loop as written to a function for a block of its turns and a call of __par_run (std/prelude_parallel.lych) |
 | check/parallel_body | 490 | The body of a `parallel for` as written: which numbers from outside its turns add to, which elements of lists they own, and errors for what turns that run ... |
 | check/pieces | 100 | The pieces of split and lines without the list of them, where a program only walks, counts or picks them |
 | check/ranges | 70 | Checks what changes many elements at once: `clear(xs)` and `xs[a..b] = ys`. std/prelude_ranges.lych does it |
@@ -118,7 +119,7 @@ One line per file, from the first comment of each. [ARCHITECTURE.md](ARCHITECTUR
 | check/shown | 100 | What the program needs to print and compare a value: the descriptor of its type and the layouts of the structs and enums in it, two texts for __show, __eq ... |
 | check/sift | 60 | `xs = filter(xs, f)`: the elements that stay move together in the list that is there, when nobody else holds it |
 | check/slices | 50 | `s[a..b] == t` and `contains(xs, s[a..b])` without making a text of the slice: the library compares the bytes where they are (__slice_is and __slice_in in ... |
-| check/state | 430 | What the checker works on: the program before checking, the state of the checker, and errors |
+| check/state | 440 | What the checker works on: the program before checking, the state of the checker, and errors |
 | check/stmt | 500 | Checks statements: blocks, conditions and loops, and which of them end a function |
 | check/threads | 290 | Checks what goes to other threads: `spawn`, channels, and the functions that the library runs on threads of its own |
 | check/tree | 370 | The parser's tree to the untyped tree that the checker reads |
@@ -357,7 +358,7 @@ One line per file, from the first comment of each. [ARCHITECTURE.md](ARCHITECTUR
 | server/lsp_text | 160 | Part of lsp: positions, ranges and addresses of files as the protocol writes them |
 | server/mcp | 390 | `mcp`: the compiler as a Model Context Protocol server on stdin and stdout, one JSON-RPC message per line |
 | server/start | 230 | `start`: for the words of a task, the example that fits best and the signatures of the library that go with it, to follow instead of working out how a ... |
-| server/summary | 280 | `summary <file\|dir\|module>`: the public signatures of a file, a package, a standard module or the core library |
+| server/summary | 290 | `summary <file\|dir\|module>`: the public signatures of a file, a package, a standard module or the core library |
 | shape/fit | 180 | Whether a program with one set of types can talk to a program with another: the rule for released versions, used when a program is compiled and when a ... |
 | shape/shape | 190 | The types that two programs exchange (std/wire) as a text, and that text read again |
 | shape/show | 130 | Messages of std/wire as a person reads them: `lychee wire read` |
@@ -367,7 +368,7 @@ One line per file, from the first comment of each. [ARCHITECTURE.md](ARCHITECTUR
 | spec_tests | 140 | What `lychee spec` leaves out, and why that is safe |
 | stage1 | 50 | The first stage of a build from a released compiler (tools/build.lych): only `build`, for Windows and Linux |
 | start_tests | 100 | `lychee start`: which example it picks for a task, how long its answer is, and that every example compiles |
-| syntax/ast | 330 | Syntax tree of a Lychee file, as built by parser.lych and printed by printer.lych |
+| syntax/ast | 340 | Syntax tree of a Lychee file, as built by parser.lych and printed by printer.lych |
 | syntax/fixes | 320 | The fix of a diagnostic as changes to the text, where it is mechanical, and diagnostics as JSON |
 | syntax/lexer | 500 | Source text to tokens |
 | syntax/lexer_texts | 120 | Lexer of texts and characters: escapes, and the code inside `${ }` |
@@ -375,6 +376,7 @@ One line per file, from the first comment of each. [ARCHITECTURE.md](ARCHITECTUR
 | syntax/parser_c | 190 | Part of parser: structs, and what only declarations for C have: `extern struct`, `out`, blocks of functions of one library |
 | syntax/parser_expr | 490 | Parser of expressions and calls |
 | syntax/parser_literal | 260 | Parser of the literals of structs and functions, and of the tokens that tell them apart |
+| syntax/parser_own | 30 | Part of parser: `type Cents int`, a type of its own over a number or a text |
 | syntax/parser_stmt | 400 | Parser of statements and blocks |
 | syntax/parser_tokens | 310 | What the parser is made of: reading tokens, layout of bracketed items, node ids and comments |
 | syntax/printer | 540 | Syntax tree back to canonical Lychee source |

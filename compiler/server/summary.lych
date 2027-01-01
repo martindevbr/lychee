@@ -109,11 +109,19 @@ fn quote(s str) str {
 }
 
 fn sm_const(p syntax.Parsed, e syntax.Expr) str {
-	u := check.cv_expr(check.Conv{ids: p.ids, notes: p.notes}, e)
+	return _const_words(check.cv_expr(check.Conv{ids: p.ids, notes: p.notes}, e))
+}
+
+fn _const_words(u check.U) str {
 	match u.k {
 		UInt(v) | UChar(v) { return str(v) }
 		UBool(b) { return str(b) }
 		UStr(t) { return quote(t) }
+		UCall(n, args) {
+			// `Cents(250)`
+			if len(args) == 1 && syntax.type_like(n) { return "${n}(${_const_words(args[0])})" }
+			return "?"
+		}
 		else { return "?" }
 	}
 }
