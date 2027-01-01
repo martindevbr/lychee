@@ -417,3 +417,30 @@ test "what a system layer replaces fits the library" {
 	load.ld_replace(l, "__thr_", "answer", false)
 	assert contains(l.diags[2].msg, "for __thr_answer to replace")
 }
+
+// std/phone.js with a browser, and with the shell of an app, made of a few lines: what each is asked for.
+test "std/phone asks the browser, and in an app the shell" {
+	script := "const said = [], place = { coords: { latitude: -30.5, longitude: 51.25, accuracy: 9 } };
+const view = agent => ({ userAgent: agent, share: async x => said.push(JSON.stringify(x.files ? x.files.map(f => [f.name, f.type, f.size]) : x)), vibrate: x => said.push('buzz ' + x),
+  wakeLock: { request: async x => { said.push('lock ' + x); return { release: async () => said.push('free') }; } },
+  geolocation: { getCurrentPosition: (yes, no, o) => o.timeout === 1 ? no({ code: 3 }) : yes(place) } });
+const doc = { visibilityState: 'visible', addEventListener: (n, f) => said.push('hears ' + n) };
+const make = (agent, prompt) => { const globalThis = { navigator: view(agent) }; (function (navigator, document) {\n${read_file("std/phone.js")?}\n})(globalThis.navigator, doc); return globalThis.lychee.phone; };
+(async () => {
+  let p = make('Chrome/1', () => { throw 1; });
+  said.push(p.can('share') + ' ' + p.can('receive') + ' ' + p.can('background'), 'order ' + p.order('received'));
+  p.share('a', 'b'); p.file('x.txt', 'text/plain', 'YWJj'); p.buzz('yes'); p.awake('1'); await 0; await 0; p.awake('0'); await 0; await 0;
+  said.push(await p.place('5')); await p.place('1').catch(e => said.push(e.message)); p.front();
+  p = make('x/LycheePhone-place y', (a, b) => { said.push(a + ' ' + b); return 'now'; });
+  said.push(p.can('share') + ' ' + p.can('place') + ' ' + p.can('receive'));
+  p.share('a;', 'ü'); said.push(p.order('background', '5')); p.awake('1'); p.buzz('no');
+  console.log(said.join('\\n'));
+})();"
+	path := "target/phone-test-${random(1000000000)}.js"
+	write_file(path, script)?
+	r := run("node ${path}")?
+	delete_file(path)?
+	assert r.err == ""
+	assert lines(trim(r.out)) == ["true false false", "order ", "{\"title\":\"a\",\"text\":\"b\"}", "[[\"x.txt\",\"text/plain\",3]]", "buzz 15,60,15", "lock screen", "free", "-30.5;51.25;9", "there was no answer in time", "hears visibilitychange",
+		"true true false", "lychee:phone share;a%3B;%C3%BC", "lychee:phone background;5", "now", "lychee:phone awake;1", "lychee:phone buzz;no"]
+}
