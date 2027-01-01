@@ -97,6 +97,7 @@ jobs:
           xcrun simctl list devices available | grep "$device"
           time xcrun simctl bootstatus "$device" -b
       - name: The app
+        timeout-minutes: 8
         run: |
           mkdir -p out
           nohup xcrun simctl spawn "$DEVICE" log stream --style compact --predicate 'process == "app"' > out/stream.txt 2>&1 &
@@ -117,8 +118,15 @@ jobs:
           sleep 8; cat out/again.txt
           grep "TRIAL kept \[yes\]" out/again.txt || { echo "::error::nothing was kept"; failed=1; }
           test -z "$failed"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: ios-start-${{ matrix.mac }}
+          retention-days: 7
+          path: out
       - name: Somebody uses it
         if: ${{ !cancelled() }}
+        timeout-minutes: 15
         env:
           TEST_RUNNER_OUT: ${{ github.workspace }}/out
         run: |
@@ -128,6 +136,7 @@ jobs:
           test -z "$failed"
       - name: An app whose page comes from its server
         if: ${{ !cancelled() }}
+        timeout-minutes: 10
         env:
           TEST_RUNNER_OUT: ${{ github.workspace }}/out
           LYCHEE_HOST: 127.0.0.1
@@ -146,6 +155,7 @@ jobs:
           test -z "$failed"
       - name: What it wrote
         if: always()
+        timeout-minutes: 3
         run: |
           xcrun simctl spawn "$DEVICE" log show --last 10m --predicate 'process == "app" OR eventMessage CONTAINS "org.lychee.trial"' --style compact > out/system.txt 2>&1 || true
           tail -60 out/system.txt | cut -c1-400
