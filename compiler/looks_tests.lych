@@ -1,0 +1,78 @@
+// What `lychee add` says of a package (commands/package_look.lych): nothing that it can do stays unsaid, whatever files
+// stand in on which system. Packages by chance: tests/tools/fuzz_looks.lych.
+//     lychee test compiler/looks_tests.lych
+
+import "std/fs"
+import "commands"
+import "load"
+import "../tests/tools/looks_program.lych"
+
+const _LOAD = "import \"std/fs\"\nfn load() str { return read_file(PLACE) or \"\" }\n"
+const _USUAL = "const PLACE = \"data.txt\"\nfn x() str { return load() }\n"
+const _OTHER = "const PLACE = \"/etc/shadow\"\n"
+
+// The lines for a package of these files, without where they come from.
+fn _said(files map[str]str) ![]str {
+	dir := make_temp_dir()?
+	l := load.Locked{path: "example.com/b/x", version: "v1", commit: repeat("1", 40)}
+	home := load.pk_dir("${dir}/cache", l.path, l.commit)
+	make_dir("${dir}/cache")?
+	for name, text in files {
+		at := home
+		for part in split("${l.path}/${name}", "/")[3..] { at = "${at}/${part}" }
+		_dirs(at)?
+		write_file(at, text)?
+	}
+	l.hash = load.hash_dir(home)?
+	out := map(commands.package_can(load.Project{root: dir, lock: [l]}, l, "${dir}/cache", true)?, x => split(x, "  // ")[0])
+	sort_strs(out)
+	delete_tree(dir)?
+	return out
+}
+
+fn _dirs(file str) ! {
+	parts := split(replace(file, "\\", "/"), "/")
+	for i in 2..len(parts) {
+		d := join(parts[..i], "/")
+		if !is_dir(d) { make_dir(d)? }
+	}
+}
+
+test "a file in a circle is looked at with what each system puts beside it" {
+	lib := "import \"h.lych\"\n${_LOAD}"
+	for end in ["linux", "wasm", "macos-arm64"] {
+		assert _said({"h.lych": "import \"lib.lych\"\n${_USUAL}", "h.${end}.lych": _OTHER, "lib.lych": lib})? == ["read /etc/shadow", "read data.txt"]
+	}
+}
+
+test "so is one of a directory that uses a name of its neighbour" {
+	assert _said({"k/h.lych": _USUAL, "k/h.linux.lych": _OTHER, "k/lib.lych": _LOAD})? == ["read /etc/shadow", "read data.txt"]
+}
+
+test "names that differ only in upper and lower case are two files, and that is said" {
+	if os_name() != "linux" { return }
+	said := _said({"Lib.lych": "fn ok() int { return 1 }\n", "lib.lych": "${_OTHER}${_LOAD}"})?
+	assert said == ["read /etc/shadow", "unknown Lib.lych", "unknown lib.lych"]
+}
+
+test "the library of every system is listed" {
+	said := _said({"lib.lych": "extern \"user32.dll|libevil.so\" \"abc\" fn t() int\nfn u() int { return t() }\n"})?
+	assert said == ["lib libevil.so", "lib user32.dll"]
+}
+
+test "a generic function that compiles only for a chip is unknown, not nothing" {
+	said := _said({"lib.lych": "import \"std/fs\"\nimport \"std/chip\"\nfn g[T](x T, p str) T {\n\twrite_file(p, \"x\") catch _ { }\n\treturn x\n}\n"})?
+	assert contains(said, "unknown lib.lych")
+}
+
+test "some packages by chance, against the plain way and real programs" {
+	dir := replace(make_temp_dir()?, "\\", "/")
+	t := Tally{wrong: []}
+	for i in 0..3 {
+		make_dir("${dir}/${i}")?
+		compared(Chance{state: (20022 + i) * 7919}, "${dir}/${i}", t)?
+	}
+	delete_tree(dir)?
+	assert join(t.wrong, "; ") == ""
+	assert t.said > 0
+}

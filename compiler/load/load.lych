@@ -528,6 +528,20 @@ fn load_source_in(path, src str, mode int, std_dir, cache str) Loaded {
 	return load_source_kept(path, src, mode, std_dir, cache, {})
 }
 
+// Loads a program that has these imports and nothing else, files or directories by their whole path, as part of a
+// project. They get what they get in any program; the files for one system are those of the mode `files`.
+fn load_imports(names []str, mode, files int, std_dir str, p Project, cache str, kept map[str]Parse) Loaded {
+	l := start_with(std_dir, mode, none, kept)
+	l.pkg.read = true
+	l.pkg.project = p
+	l.pkg.cache = cache
+	l.files_for = of(files)
+	if len(l.diags) > 0 { return Loaded{prog: l.prog, diags: l.diags} }
+	src := ""
+	for i, n in names { src += "import ${syntax.quote(replace(n, "\\", "/"))} as e${i}\n" }
+	return ld_main(l, "lychee-entry.lych", src, mode)
+}
+
 // Loads a file of a package as part of a project, whose lock says which other packages it gets.
 fn load_for(path str, mode int, std_dir str, p Project, cache str, kept map[str]Parse) Loaded {
 	l := start_with(std_dir, mode, none, kept)

@@ -262,6 +262,8 @@ fn resolve_in(p Project, cache, path, module str, verified []str) File {
 		file := paths.px_join(dir, name)
 		if !file_exists(file) && len(dir_names(directory)) > 0 { return File{file: directory} }
 		if !file_exists(file) && !any_stands_in(file) { return File{msg: "package '${l.path}' ${l.version} has no file '${name}'", fix: "the path after the package names a file or a directory in its repository"} }
+		// `lychee add` looks at these only.
+		if file_exists(file) && !ends_with(lower(name), ".lych") { return File{msg: "'${path}' is no Lychee file", fix: "import a .lych file of the package"} }
 		return File{file: file}
 	}
 	return File{}

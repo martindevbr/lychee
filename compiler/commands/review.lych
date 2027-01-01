@@ -283,7 +283,7 @@ fn _packages(c Changed, top, tree str) []str {
 			if is_dir(load.pk_dir(load.cache_dir(), l.path, l.commit)) {
 				can = "it cannot be read"
 				if p := _project(root) {
-					all := _package_can(p, l, load.cache_dir()) or ["unknown"]
+					all := package_can(p, l, load.cache_dir(), true) or ["unknown"]
 					can = "it can " + join(map(all, x => split(x, "  // ")[0]), "; ")
 					if len(all) == 0 { can = "it can do nothing outside" }
 				}

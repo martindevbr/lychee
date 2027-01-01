@@ -141,7 +141,7 @@ One line per file, from the first comment of each. [ARCHITECTURE.md](ARCHITECTUR
 | chip_threads_tests | 500 | Threads on the two processors of the simulated ESP32-S3 (std/os_chip_threads.lych, compiler/xtensa/threads.lych) |
 | commands/android | 170 | `build --target android`: the page of a program as an app for a phone, signed with the key of its maker |
 | commands/ask | 80 | The commands `summary`, `context` and `edit`: what a change needs to know, and the change, by name |
-| commands/can | 190 | `lychee can`: what a program can do at all, and what each of its packages can, as lines for lychee.mod |
+| commands/can | 100 | `lychee can`: what a program can do at all, and what each of its packages can, as lines for lychee.mod |
 | commands/changed | 60 | `lychee test --changed COMMIT [file\|dir...]`: runs the tests that reach what changed since a commit, and names the changed functions that no test reaches |
 | commands/chip | 160 | What `build`, `run` and `test` do with a program for a chip: an image or an ELF file, and the simulator |
 | commands/commands | 600 | The commands: what each word after `lychee` does, their options, and the way of a program through the stages |
@@ -155,6 +155,7 @@ One line per file, from the first comment of each. [ARCHITECTURE.md](ARCHITECTUR
 | commands/limits | 90 | The limits of a program, from lychee.mod and from `lychee run --only`, in every compilation of a project that sets some |
 | commands/monitor | 110 | `lychee monitor`: shows what the program on a chip prints, sends it the lines that are typed, and says how it ended |
 | commands/new | 100 | `new <template> <dir>`: writes a working project from a template inside the compiler |
+| commands/package_look | 170 | What a package can do by itself, whoever calls it and on whatever system: for `lychee add`, `get` and `review` |
 | commands/profile | 100 | `lychee profile`: builds a program, runs it and says in which lines its time goes, or with --memory which lines make its objects |
 | commands/profile_perf | 200 | The counters of the Linux kernel for `lychee profile`: samples of a program from outside of it |
 | commands/profile_read | 490 | The samples of `lychee profile` (std/profile.lych says how they are written), and the report: the lines of the program's own files that cost most, with all ... |
@@ -220,7 +221,7 @@ One line per file, from the first comment of each. [ARCHITECTURE.md](ARCHITECTUR
 | load/library | 320 | The functions that a library made by `lychee build --lib` gives to programs in other languages |
 | load/limited | 40 | The library for a program with limits: std/limits stands between it and the system |
 | load/limits | 220 | The `allow` lines of lychee.mod: what a program and its packages may reach at most |
-| load/load | 590 | The loader: it reads the main file, the prelude, the operating system layer and every import, and combines them into one program with the generated entry ... |
+| load/load | 600 | The loader: it reads the main file, the prelude, the operating system layer and every import, and combines them into one program with the generated entry ... |
 | load/names | 330 | The names each file sees: private names, clashes, `import as` |
 | load/parse | 70 | Part of load: the parse of each file, which one command or the language server keeps for the next program |
 | load/pkg | 320 | Packages: libraries kept in git repositories |
@@ -230,8 +231,9 @@ One line per file, from the first comment of each. [ARCHITECTURE.md](ARCHITECTUR
 | load/squeeze | 140 | Makes the source of the standard library shorter inside the compiler, about half, and long again when something reads it, which prepared.lych makes rare |
 | load/std_files | 410 | The standard library inside the compiler: each file of std/ as it is when the compiler is built |
 | load/std_names | 30 | The names of the standard files: those that every program starts with, and the modules |
-| load/systems | 140 | A file for one system: `page.windows.lych` stands in for `page.lych` in a program for Windows |
+| load/systems | 170 | A file for one system: `page.windows.lych` stands in for `page.lych` in a program for Windows |
 | load/target | 390 | What the compiler knows about each system it builds for, besides the code generator itself. docs/BACKEND.md, "Adding a target", says what a new one must supply |
+| looks_tests | 80 | What `lychee add` says of a package (commands/package_look.lych): nothing that it can do stays unsaid, whatever files stand in on which system |
 | lookup_tests | 60 | `lychee doc` with all that a task needs: what it finds for names, modules and plain words, and how long it is |
 | lower/borrow | 450 | Which references need no count of their own |
 | lower/call | 450 | Lowers calls and intrinsics |

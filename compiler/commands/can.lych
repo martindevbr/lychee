@@ -64,7 +64,7 @@ fn can_look(o Args, path str, tests bool, into []syntax.Diag) ?powers.Found {
 		}
 		if len(diags) == 0 {
 			f := powers.found(out.prog, load.packages_of(r.prog.files, ""), tests, !o.linux, o.deep)
-			f.varies = load.vary(r.prog.files)
+			f.varies = load.vary(r.prog)
 			return f
 		}
 	}
@@ -92,99 +92,4 @@ fn _can_main() !str {
 	}
 	if len(found) != 1 { fail "which program? The project has ${len(found)} files with `main` beside lychee.mod: lychee can FILE" }
 	return found[0]
-}
-
-// ---- packages when they are added ----
-
-fn package_look() load.Look {
-	return load.Look{at: _package_can, more: powers.more}
-}
-
-// A system while a package is looked at: the parses for it, and the files that are done, by themselves and as
-// part of the package of their directory. There a name can mean something else.
-struct _View {
-	mode int
-	kept map[str]load.Parse
-	alone map[str]bool
-	beside map[str]bool
-}
-
-// The files of the user with generic functions that the program calls, or that it does not call.
-fn _generic(prog check.Program, typed tree.TProg, called bool) map[int]bool {
-	made := {}
-	for f in typed.funcs { made["${f.file} ${f.pos}"] = true }
-	out := {}
-	for f in prog.funcs {
-		if len(f.tparams) > 0 && !prog.trusted[f.file] && has(made, "${f.file} ${f.pos}") == called { out[f.file] = true }
-	}
-	return out
-}
-
-// The functions of all files that a program took from the package were looked at with it. A file with a generic
-// function that is called is not done: how it is called here says too little.
-fn _looked_at(v _View, prog check.Program, typed tree.TProg, home str, varies map[str]bool) {
-	generic := _generic(prog, typed, true)
-	other := load.vary(prog.files)
-	for i, f in prog.files {
-		if prog.trusted[i] || !starts_with(replace(f, "\\", "/"), home) { continue }
-		key := load.ld_key(f)
-		if other { varies[key] = true }
-		if has(generic, i) { continue }
-		if has(prog.package_of, i) { v.beside[key] = true } else { v.alone[key] = true }
-	}
-}
-
-// What all functions of a package can do on any system, whoever calls them, in lines without `allow` and its path.
-fn _package_can(p load.Project, l load.Locked, cache str) ![]str {
-	dir := load.pk_dir(cache, l.path, l.commit)
-	files := make([]str, 0)
-	load.files_under(dir, "", files)?
-	views := map(load.every_system(), m => _View{mode: m, kept: {}, alone: {}, beside: {}})
-	varies := {}
-	all := make([]powers.Reach, 0)
-	unknown := make([]str, 0)
-	for f in files {
-		if !ends_with(lower(f), ".lych") || ends_with(lower(f), "_test.lych") || ends_with(lower(f), "_tests.lych") { continue }
-		path := path_join(dir, f)
-		key := load.ld_key(path)
-		seen := false
-		for v in views {
-			// Another system matters where it may get other files, and for what does not compile on those before it.
-			if seen && !has(varies, key) { break }
-			if !load.fits(f, v.mode) { continue }
-			if has(v.alone, key) {
-				seen = true
-				continue
-			}
-			// Alone, or else as one of the files of its directory.
-			for more in [0, load.PACKAGE] {
-				if more != 0 && has(v.beside, key) {
-					seen = true
-					break
-				}
-				r := load.load_for(path, load.CHECK + v.mode + more, std(), p, cache, v.kept)
-				if len(r.diags) > 0 { continue }
-				// Nobody reads the errors: no need to search the library for hints.
-				r.prog.library = (n, type) => ""
-				out := check.check(r.prog)
-				if len(out.diags) > 0 { continue }
-				generic := []
-				// What a generic function names that nobody calls is looked up in the whole library. On a chip that
-				// does not compile, and the file itself was looked at for the others.
-				if v.mode & load.CHIP == 0 && len(_generic(r.prog, out.prog, false)) > 0 {
-					r = load.load_for(path, load.CHECK + load.ALL + v.mode + more, std(), p, cache, v.kept)
-					if len(r.diags) > 0 { continue }
-					out = check.check(r.prog)
-					if len(out.diags) > 0 { continue }
-					generic = powers.generics(r.prog, out.prog)
-				}
-				append(all, powers.of_files(out.prog, replace(dir, "\\", "/"), generic)...)
-				_looked_at(v, r.prog, out.prog, replace(dir, "\\", "/") + "/", varies)
-				seen = true
-				break
-			}
-		}
-		if !seen { append(unknown, "unknown ${replace(f, " ", "_")}  // it does not compile") }
-	}
-	return append(map(powers.lines("", powers.once(all), false), x => x[6..]), unknown...)
 }

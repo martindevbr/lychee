@@ -1,0 +1,171 @@
+// What a package can do by itself, whoever calls it and on whatever system: for `lychee add`, `get` and `review`.
+//
+// A file is looked at as a program gets it: through an import, by a file that is no part of the package, for each system,
+// with the files that stand in there. It is imported alone, and its directory as a package, for the same name can mean
+// something else there. What a program took along is done for that system only when a program of its own would be made
+// of the very same files; whatever is not certain is looked at again, or said to be unknown.
+
+import "std/fs"
+import "../check"
+import "../load"
+import "../powers"
+import "../tree"
+
+fn package_look() load.Look {
+	return load.Look{at: (p, l, cache) => package_can(p, l, cache, true), more: powers.more}
+}
+
+// What is known of a package so far.
+struct _Found {
+	p load.Project
+	cache str
+	// where it is, with a / at the end
+	home str
+	reaches []powers.Reach
+	// files whose functions were looked at, on a system that they are for
+	seen map[str]bool
+	// the same for generic functions that nobody calls, with the files of that program
+	generic map[str]bool
+	// files that have such functions on a chip, with the files of that program
+	open map[str]bool
+}
+
+// A system, with the parses for it and the files that are done there, by their path as the disk has it.
+struct _View {
+	mode int
+	kept map[str]load.Parse
+	done map[str]bool
+}
+
+// The files of the package with generic functions, or with such that the program does not call.
+fn _generic(prog check.Program, typed tree.TProg, every bool) map[int]bool {
+	made := {}
+	for f in typed.funcs { made["${f.file} ${f.pos}"] = true }
+	out := {}
+	for f in prog.funcs {
+		if len(f.tparams) > 0 && !prog.trusted[f.file] && (every || !has(made, "${f.file} ${f.pos}")) { out[f.file] = true }
+	}
+	return out
+}
+
+// The files of the package in a program, and its directories.
+fn _company(s _Found, prog check.Program) str {
+	files := filter(map(prog.files, f => replace(f, "\\", "/")), f => starts_with(f, s.home))
+	sort_strs(files)
+	dirs := map(prog.packages, x => x.key)
+	sort_strs(dirs)
+	return join(append(files, dirs...), "\n")
+}
+
+// Whether a file has generic functions on a chip that were looked at nowhere else in the same company.
+fn _unsure(s _Found, name str) bool {
+	return any(keys(s.open), k => starts_with(k, name + "\n") && !has(s.generic, k))
+}
+
+// Looks at one program. Whether it compiles.
+fn _look(s _Found, v _View, open fn(int) load.Loaded) bool {
+	r := open(0)
+	if len(r.diags) > 0 { return false }
+	// Nobody reads the errors: no need to search the library for hints.
+	r.prog.library = (n, type) => ""
+	out := check.check(r.prog)
+	if len(out.diags) > 0 { return false }
+	generic := []
+	uncalled := _generic(r.prog, out.prog, false)
+	full := false
+	// What a generic function names that nobody calls is looked up in the whole library. For a chip that does not compile.
+	if len(uncalled) > 0 && v.mode & load.CHIP == 0 {
+		again := open(load.ALL)
+		if len(again.diags) > 0 { return false }
+		typed := check.check(again.prog)
+		if len(typed.diags) > 0 { return false }
+		r = again
+		out = typed
+		generic = powers.generics(r.prog, out.prog)
+		full = true
+	}
+	append(s.reaches, powers.of_files(out.prog, s.home[..len(s.home) - 1], generic)...)
+	// The same function in other company can do something else.
+	with := "\n${_company(s, r.prog)}"
+	for i, f in r.prog.files {
+		name := replace(f, "\\", "/")
+		if r.prog.trusted[i] || !starts_with(name, s.home) { continue }
+		if load.fits(name, v.mode) { s.seen[name] = true }
+		if full { s.generic[name + with] = true } else if has(uncalled, i) { s.open[name + with] = true }
+	}
+	// With a package among the files, a file can stand in it here and alone elsewhere. How a generic function is called
+	// here says nothing of other calls.
+	if len(r.prog.packages) == 0 {
+		some := _generic(r.prog, out.prog, true)
+		for i, f in r.prog.files {
+			if !r.prog.trusted[i] && !has(some, i) { v.done[replace(f, "\\", "/")] = true }
+		}
+	}
+	return true
+}
+
+// Whether the program of these imports compiles.
+fn _look_import(s _Found, v _View, names []str) bool {
+	paths := map(names, n => s.home + n)
+	good := _look(s, v, more => load.load_imports(paths, load.CHECK + v.mode + more, v.mode, std(), s.p, s.cache, v.kept))
+	// The files of a chip with the library of Linux, where that can be looked up. What needs a chip does not compile so.
+	if good && v.mode & load.CHIP != 0 && any(keys(s.open), k => !has(s.generic, k)) {
+		_look(s, _View{mode: load.LINUX, kept: {}, done: {}}, more => load.load_imports(paths, load.CHECK + load.LINUX + more, v.mode, std(), s.p, s.cache, {}))
+	}
+	return good
+}
+
+fn _in_package(f str) bool {
+	return ends_with(lower(f), ".lych") && !ends_with(lower(f), "_test.lych") && !ends_with(lower(f), "_tests.lych")
+}
+
+fn _dir_of(f str) str {
+	parts := split(f, "/")
+	return join(parts[..len(parts) - 1], "/")
+}
+
+// What all functions of a package can do on any system, in lines without `allow` and its path. Without `remember`
+// every file is looked at by itself, which takes long: compiler/looks_tests.lych compares the two.
+fn package_can(p load.Project, l load.Locked, cache str, remember bool) ![]str {
+	dir := load.plain_dir(load.pk_dir(cache, l.path, l.commit))?
+	every := make([]str, 0)
+	load.files_under(dir, "", every)?
+	files := filter(map(every, f => replace(f, "\\", "/")), f => _in_package(f))
+	sort_strs(files)
+	dirs := []
+	for f in files {
+		if !contains(dirs, _dir_of(f)) { append(dirs, _dir_of(f)) }
+	}
+	s := _Found{p: p, cache: cache, home: "${dir}/", reaches: [], seen: {}, generic: {}, open: {}}
+	for mode in load.every_system() {
+		v := _View{mode: mode, kept: {}, done: {}}
+		good := []
+		for f in files {
+			got := replace(load.file_for(s.home + f, "", mode), "\\", "/")
+			if remember && has(v.done, got) || _look_import(s, v, [f]) { append(good, f) }
+			if !remember { v.done = {} }
+		}
+		for d in dirs {
+			if _look_import(s, v, [d]) { append(good, d) }
+		}
+		// A program can import all of it, and then each file stands in the package of its directory.
+		if len(good) > 1 { _look_import(s, v, good) }
+	}
+	// The common file where every system has its own, or one that is for none: as the file that is named.
+	for f in files {
+		name := s.home + f
+		if has(s.seen, name) && !_unsure(s, name) { continue }
+		for mode in load.every_system() {
+			if mode & load.CHIP != 0 || !load.fits(f, mode) { continue }
+			for more in [0, load.PACKAGE] { _look(s, _View{mode: mode, kept: {}, done: {}}, all => load.load_for(name, load.CHECK + mode + more + all, std(), p, cache, {})) }
+		}
+	}
+	unknown := make([]str, 0)
+	twins := load.twins(files)
+	for f in files {
+		name := s.home + f
+		shown := "unknown ${replace(f, " ", "_")}"
+		if !has(s.seen, name) { append(unknown, "${shown}  // it does not compile") } else if _unsure(s, name) { append(unknown, "${shown}  // what its generic functions do on a chip") } else if contains(twins, f) { append(unknown, "${shown}  // another file has the same name but for upper and lower case") }
+	}
+	return append(map(powers.lines("", powers.once(s.reaches), false), x => x[6..]), unknown...)
+}

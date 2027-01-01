@@ -114,12 +114,15 @@ fn fits(path str, mode int) bool {
 	return s == "" || contains(_systems_of(of(mode)), s)
 }
 
-// Whether another system may get other files than these: one for a single system lies beside them.
-fn vary(files []str) bool {
+// Whether another system may get another program: a file for a single system lies beside one of it, or a function of
+// C comes from another library there.
+fn vary(prog check.Program) bool {
 	seen := {}
-	for f in files {
+	for i, f in prog.files {
+		if prog.trusted[i] { continue }
+		if _names_libraries(prog.texts[i]) { return true }
 		dir := paths.dir(f)
-		if starts_with(f, "std/") || has(seen, dir) { continue }
+		if has(seen, dir) { continue }
 		seen[dir] = true
 		if dir == "" { dir = "." }
 		if any(dir_names(dir), n => system_in(n) != "") { return true }
@@ -127,11 +130,32 @@ fn vary(files []str) bool {
 	return false
 }
 
-// Whether a directory, or one below it, has a file for one system. One that cannot be read may have.
+// `extern "a.dll|liba.so"`: more than one.
+fn _names_libraries(text str) bool { return contains(text, "extern") && contains(text, "|") }
+
+// Whether what is in a directory, or one below it, may differ by system. What cannot be read may.
 fn any_for_system(dir str) bool {
 	files := []
 	files_under(dir, "", files) catch e { return true }
-	return any(files, f => system_in(f) != "")
+	return any(files, f => system_in(f) != "" || (ends_with(lower(f), ".lych") && _names_libraries(read_file(paths.px_join(dir, f)) or "extern|")))
+}
+
+// Those of some paths that are the same but for upper and lower case.
+fn twins(files []str) []str {
+	times := {}
+	for f in files { times[lower(f)] = (times[lower(f)] or 0) + 1 }
+	return filter(files, f => times[lower(f)] > 1)
+}
+
+// A directory as the loader writes the paths of its files: whole, with `/`, and without `..` and `//`.
+fn plain_dir(dir str) !str {
+	whole := dir
+	if !paths.absolute(dir) { whole = full_path(dir)? }
+	whole = replace(whole, "\\", "/")
+	clean := ld_clean(whole)
+	// Not for `//server/share`.
+	if is_dir(clean) && !starts_with(whole, "//") { return clean }
+	return whole
 }
 
 // The source files of a directory that a program of this mode gets.

@@ -1,0 +1,219 @@
+// Packages by chance for fuzz_looks.lych and compiler/package_look_tests.lych: files that import each other in circles,
+// alone or as directories, with files for one system, other names, generic functions, functions of C and names that
+// differ only in upper and lower case. What `lychee add` says of one is held against the plain way, in which each file is
+// looked at by itself and nothing is remembered, and against real programs that import some of it.
+
+import "std/fs"
+import "../../compiler/check"
+import "../../compiler/commands"
+import "../../compiler/load"
+import "../../compiler/paths"
+import "../../compiler/powers"
+
+struct Chance { state int }
+
+fn below(c Chance, n int) int {
+	c.state = (c.state * 1103515245 + 12345) & 0x7FFFFFFF
+	return (c.state >> 8) % n
+}
+
+fn often(c Chance, percent int) bool { return below(c, 100) < percent }
+
+// A file as others import it. For each system it may be another one.
+struct Part {
+	dir str
+	name str
+	// the ends of its names: "" and systems
+	kinds []str
+	generic bool
+}
+
+struct Made {
+	parts []Part
+	files map[str]str
+	// Some may read what nobody knows: that line covers all others of its kind, so most packages have none.
+	loose bool
+	// Some use names of the files beside them, and so compile as packages only.
+	dirs bool
+}
+
+// How many packages there were, and how much they said.
+struct Tally {
+	packages int
+	lines int
+	unknown int
+	programs int
+	compiled int
+	// lines of real programs
+	said int
+	wrong []str
+}
+
+fn _path(p Part) str {
+	if p.dir == "" { return p.name }
+	return "${p.dir}/${p.name}"
+}
+
+// The path to a part, or to its directory, from a directory.
+fn _from(dir, to str) str {
+	up := ""
+	if dir != "" { up = repeat("../", len(split(dir, "/"))) }
+	if up + to == "" { return "." }
+	return up + to
+}
+
+fn _file(c Chance, m Made, p Part, kind str) str {
+	key := replace("${p.dir}_${lower(p.name)}", "/", "_")
+	out := ["import \"std/fs\""]
+	// What it can name: its own, those of files imported without another name, those of a package, and those beside it.
+	consts := ["P_${key}"]
+	calls := ["f_${key}()"]
+	pointless := 0
+	imports := 1 + below(c, 2)
+	// Of a file for one system the others often need nothing: then nothing leads from it to them.
+	if kind != "" && often(c, 50) { imports = 0 }
+	for i in 0..imports {
+		q := m.parts[below(c, len(m.parts))]
+		// Many circles of the first two.
+		if often(c, 50) { q = m.parts[below(c, 2) % len(m.parts)] }
+		other := replace("${q.dir}_${lower(q.name)}", "/", "_")
+		if often(c, 25) && q.dir != p.dir {
+			append(out, "import \"${_from(p.dir, q.dir)}\" as d${i}")
+			append(consts, "d${i}.P_${other}")
+			append(calls, "d${i}.f_${other}()")
+		} else if often(c, 40) {
+			append(out, "import \"${_from(p.dir, _path(q))}.lych\" as a${i}")
+			append(consts, "a${i}.P_${other}")
+			append(calls, "a${i}.f_${other}()")
+		} else {
+			line := "import \"${_from(p.dir, _path(q))}.lych\""
+			if contains(out, line) || q == p && kind == "" { continue }
+			append(out, line)
+			append(consts, "P_${other}")
+			append(calls, "f_${other}()")
+			if q.generic && often(c, 50) { append(out, "fn u${pointless}_${key}() { g_${other}(1) catch _ { } }") }
+			pointless += 1
+		}
+	}
+	if kind != "" && often(c, 40) { append(out, "import \"${p.name}.lych\" as common") }
+	if often(c, 25) {
+		q := m.parts[below(c, len(m.parts))]
+		if q.dir == p.dir && m.dirs {
+			other := replace("${q.dir}_${lower(q.name)}", "/", "_")
+			append(consts, "P_${other}")
+			append(calls, "f_${other}()")
+		}
+	}
+	if often(c, 2) { append(out, "import \"std/chip\"") } else if often(c, 2) { append(out, "import \"std/js\"") }
+	append(out, "const P_${key} = \"${p.name}_${kind}_${below(c, 1000)}\"")
+	// Mostly the last one, which is of another file.
+	any_const := () => {
+		if often(c, 50) { return consts[len(consts) - 1] }
+		return consts[below(c, len(consts))]
+	}
+	body := "return \"${below(c, 9)}\""
+	match below(c, 5) {
+		0 | 1 { body = "return read_file(${any_const()}) or \"\"" }
+		2 { body = "return env(${any_const()}) or \"\"" }
+		3 {
+			if m.loose { body = "return read_file(os_name()) or \"\"" }
+		}
+		else { }
+	}
+	append(out, "fn f_${key}() str { ${body} }")
+	if often(c, 8) {
+		append(out, "extern \"${key}.dll|lib${key}.so\" \"abc\" fn x_${key}() int\nfn y_${key}() int { return x_${key}() }")
+		append(calls, "str(y_${key}())")
+	}
+	if often(c, 60) { append(out, "fn c_${key}() str { return ${calls[below(c, len(calls))]} }") } else { append(out, "fn c_${key}() str { return \"\" }") }
+	if m.loose && often(c, 25) { append(out, "fn k_${key}() str { return read_file(${calls[below(c, len(calls))]}) or \"\" }") }
+	if p.generic { append(out, "fn g_${key}[T](x T) ! { delete_file(${any_const()})? }") }
+	// Beside it, this is no longer the one of the library.
+	if often(c, 6) { append(out, "fn os_name() str { return \"own_${below(c, 1000)}\" }") }
+	if often(c, 4) { append(out, "fn main() { write_file(\"never\", \"\") catch _ { } }") }
+	if often(c, 1) { append(out, "fn bad_${key}() int { return \"x\" }") }
+	return join(out, "\n") + "\n"
+}
+
+fn made(c Chance) Made {
+	m := Made{parts: [], files: {}, loose: often(c, 15), dirs: often(c, 40)}
+	dirs := ["", "", "k", "k", "k/in"]
+	for i in 0..2 + below(c, 5) {
+		p := Part{dir: dirs[below(c, len(dirs))], name: ["lib", "h", "a", "b", "q"][below(c, 5)], kinds: [""], generic: often(c, 10)}
+		if often(c, 5) { p.name = "L" + p.name[1..] }
+		if any(m.parts, q => q.dir == p.dir && q.name == p.name) { continue }
+		for s in load.SYSTEMS {
+			if often(c, 15) { append(p.kinds, s) }
+		}
+		if len(p.kinds) > 2 && often(c, 15) { remove(p.kinds, 0) }
+		if often(c, 4) { p.kinds = ["", "windows", "linux", "macos", "wasm"] }
+		append(m.parts, p)
+		// Where the disk tells them apart, two files.
+		if often(c, 4) { append(m.parts, Part{dir: p.dir, name: upper(p.name), kinds: [""], generic: false}) }
+	}
+	for p in m.parts {
+		for k in p.kinds {
+			end := ""
+			if k != "" { end = ".${k}" }
+			m.files["${_path(p)}${end}.lych"] = _file(c, m, p, k)
+		}
+	}
+	return m
+}
+
+// Writes a package and looks at it in all ways. `dir` is a directory of its own, as a whole path.
+fn compared(c Chance, dir str, t Tally) ! {
+	m := made(c)
+	path := "example.com/b/x"
+	l := load.Locked{path: path, version: "v1", commit: repeat("1", 40)}
+	home := replace(load.pk_dir("${dir}/cache", path, l.commit), "\\", "/")
+	for d in ["${home}/k/in"] { paths.make_dirs(d)? }
+	for name, text in m.files { write_file("${home}/${name}", text)? }
+	l.hash = load.hash_dir(home)?
+	p := load.Project{root: dir, lock: [l], manifest: load.Manifest{requires: [load.Require{path: path, version: "v1"}]}}
+	fast := map(commands.package_can(p, l, "${dir}/cache", true)?, x => split(x, "  // ")[0])
+	plain := map(commands.package_can(p, l, "${dir}/cache", false)?, x => split(x, "  // ")[0])
+	t.packages += 1
+	t.lines += len(fast)
+	t.unknown += len(filter(fast, x => starts_with(x, "unknown ")))
+	less := powers.more(fast, plain)
+	if len(less) > 0 { append(t.wrong, "${dir}: the plain way has more: ${join(less, "; ")}") }
+	// Real programs, which call what they import.
+	for i in 0..3 {
+		out := []
+		body := []
+		for n in 0..1 + below(c, 3) {
+			q := m.parts[below(c, len(m.parts))]
+			key := replace("${q.dir}_${lower(q.name)}", "/", "_")
+			what := "${path}/${_path(q)}.lych"
+			if often(c, 40) { what = trim_end("${path}/${q.dir}", "/") }
+			append(out, "import \"${what}\" as m${n}")
+			append(body, "\tprintln(m${n}.f_${key}(), m${n}.c_${key}())")
+			if q.generic && often(c, 50) { append(body, "\tm${n}.g_${key}(1) catch _ { }") }
+		}
+		write_file("${dir}/main${i}.lych", "${join(out, "\n")}\nfn main() {\n${join(body, "\n")}\n}\n")?
+		for mode in load.every_system() {
+			t.programs += 1
+			r := load.load_for("${dir}/main${i}.lych", load.CHECK + mode, "", p, "${dir}/cache", {})
+			if len(r.diags) > 0 { continue }
+			r.prog.library = (n, type) => ""
+			checked := check.check(r.prog)
+			if len(checked.diags) > 0 { continue }
+			t.compiled += 1
+			f := powers.found(checked.prog, load.packages_of(r.prog.files, "${dir}/cache"), false, false, false)
+			real := []
+			for line in split(trim(powers.text(f, false)), "\n") {
+				if starts_with(line, "allow ${path} ") { append(real, split(line[len(path) + 7..], "  // ")[0]) }
+			}
+			t.said += len(filter(real, x => x != "nothing"))
+			hidden := powers.more(fast, real)
+			// What is not known is said.
+			if len(hidden) > 0 && !any(r.prog.files, x => starts_with(x, home) && contains(fast, "unknown ${x[len(home) + 1..]}")) { append(t.wrong, "${dir}/main${i}.lych for ${load.of(mode).name}: ${join(hidden, "; ")}") }
+		}
+	}
+}
+
+fn trim_end(s, end str) str {
+	if ends_with(s, end) { return s[..len(s) - len(end)] }
+	return s
+}
