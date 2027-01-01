@@ -228,7 +228,7 @@ One line per file, from the first comment of each. [ARCHITECTURE.md](ARCHITECTUR
 | load/prepare | 390 | Makes the data that prepared.lych reads, when the compiler compiles itself: library.dat beside this file is empty, and `prepare` puts the data in its place |
 | load/prepared | 240 | The standard library as the compiler holds it beside its source: what a file defines, without reading it, and the checked bodies of most functions ... |
 | load/squeeze | 140 | Makes the source of the standard library shorter inside the compiler, about half, and long again when something reads it, which prepared.lych makes rare |
-| load/std_files | 400 | The standard library inside the compiler: each file of std/ as it is when the compiler is built |
+| load/std_files | 410 | The standard library inside the compiler: each file of std/ as it is when the compiler is built |
 | load/std_names | 30 | The names of the standard files: those that every program starts with, and the modules |
 | load/target | 390 | What the compiler knows about each system it builds for, besides the code generator itself. docs/BACKEND.md, "Adding a target", says what a new one must supply |
 | lookup_tests | 60 | `lychee doc` with all that a task needs: what it finds for names, modules and plain words, and how long it is |
@@ -610,6 +610,13 @@ One line per file, from the first comment of each. [ARCHITECTURE.md](ARCHITECTUR
 | pack | 140 | Numbers as the bytes that a graphics card, a sound device or a file wants: 32-bit floats, 32-bit and 16-bit whole numbers |
 | passkey | 200 | Part of std/oauth: passkeys (WebAuthn Level 2): signing in with the lock of a phone or computer |
 | passkey_read | 160 | Part of std/oauth: what an authenticator says: CBOR (RFC 8949), COSE keys (RFC 9053) and its data (WebAuthn 6.1) |
+| pdf | 420 | PDF files: invoices, reports, receipts |
+| pdf_file | 190 | Part of std/pdf: the file, its objects and the table of their places |
+| pdf_image | 350 | Part of std/pdf: reads JPEG and PNG as far as a PDF needs it |
+| pdf_metrics | 80 | Part of std/pdf: how wide the letters of the 14 standard fonts are, which every reader of PDF has, in thousandths of the size |
+| pdf_table | 200 | Part of std/pdf: tables |
+| pdf_text | 380 | Part of std/pdf: from a text to lines of a font, and these onto the page |
+| pdf_ttf | 310 | Part of std/pdf: reads a TrueType font, and makes a smaller one of the letters that a document uses |
 | peer | 150 | Servers whose certificate a person has accepted, for an app with `app allow peers` (docs/ANDROID.md) |
 | postgres | 160 | A client for PostgreSQL |
 | postgres_conn | 340 | Part of std/postgres: the address of a database, opening a connection, and who is who |
