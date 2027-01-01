@@ -359,13 +359,13 @@ fn _module(s Server, d Doc, path str) str {
 		while ends_with(key, ".lych") { key = key[..len(key) - 5] }
 		target = std_path(key)
 	} else if load.is_package(path) {
-		target = package_file(paths.dir(d.path), path)
+		target = package_file(d.path, path)
 	} else {
-		target = import_file(paths.dir(d.path), path)
+		target = import_file(d.path, path)
 	}
 	// A package opens at its first file.
 	if is_dir(target) {
-		names := filter(load.dir_names(target), n => !load.test_name(n))
+		names := filter(load.names_for(target, here()), n => !load.test_name(n))
 		if len(names) == 0 { return "null" }
 		target = paths.px_join(target, names[0])
 	}

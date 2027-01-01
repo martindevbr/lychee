@@ -30,6 +30,7 @@ Each part is a file of `docs/modules/`; open only the one you need.
 | [std/compress](modules/compress.md) | gzip, zlib and deflate, whole or in pieces, with a limit on what comes out. |
 | [std/zip](modules/zip.md) | Zip archives: read, unpack, write. |
 | [std/xlsx](modules/xlsx.md) | Spreadsheets (.xlsx): read as text or structs, written with widths and formats. |
+| [std/pdf](modules/pdf.md) | PDF files, written: text, tables over several pages, images, fonts of your own, links. |
 | [std/args](modules/args.md) | Command-line arguments as a struct or an enum, with help and errors. |
 | [std/regex](modules/regex.md) | Regular expressions without backtracking blowup. |
 | [std/regex_full](modules/regex_full.md) | Regular expressions with everything, and with a limit of steps. |

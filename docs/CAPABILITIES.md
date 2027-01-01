@@ -55,6 +55,8 @@ The program as it lies here, with what is not committed yet, against the same fi
 
 The old files go into a temporary directory; the repository and its index stay as they are. Packages that the old `lychee.lock` pins and that are not here are downloaded and compared with their hash. A file that was not there could do nothing, so all it can do is new.
 
+When [files for one system](REFERENCE.md) such as `place.linux.lych` lie beside those of the program, the other systems are compared too, and a line that holds only there ends with `for linux`. A system for which the program does not compile now is left out.
+
 ## `allow` in lychee.mod: what it may do
 
 ```
@@ -108,14 +110,16 @@ The same words, nothing written anywhere, for a program that somebody else or a 
 
 ## `lychee.lock`
 
-`lychee add` writes down what each package can do, all its functions together, used or not:
+`lychee add` writes down what each package can do, all its functions together, used or not, on Windows, Linux, macOS and WebAssembly alike: what a file for one system such as `place.linux.lych` adds is there whatever system the command runs on:
 
 ```
 example.com/a/slug v1.0.0 <commit> sha256-<hex>
 can example.com/a/slug nothing
 ```
 
-When a version is replaced, by `add` or because another package needs a newer one, what is new is printed and nothing is changed until the command gets `--accept`. A package that comes in with such a change counts as new altogether. A file that does not compile is shown as `unknown FILE`, and a generic function that nobody calls yet is taken by the names in it, with `*` for the targets. Tests of a package (`*_test.lych`) are left out, and others cannot import them.
+`lychee get` looks again at a package with files for one system, or beside one, when the lock says less than it can do: a lychee before 0.53 did not read those files. Then it changes nothing and fails until it gets `--accept`.
+
+When a version is replaced, by `add` or because another package needs a newer one, what is new is printed and nothing is changed until the command gets `--accept`. A package that comes in with such a change counts as new altogether. Each file is looked at as a program gets it there, imported alone and as part of its directory, with the files that stand in on that system. What could not be looked at so is shown as `unknown FILE`, with the reason: a file that compiles for none of the systems it is for, generic functions that compile only for a chip, and all files of a package in which two names differ only in upper and lower case, since what an import gets then depends on the disk and on the order of the imports. Otherwise a generic function that nobody calls yet is taken by the names in it, with `*` for the targets. Tests of a package (`*_test.lych`) are left out, and others cannot import them.
 
 ## What this does not protect from
 

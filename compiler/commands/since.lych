@@ -21,6 +21,7 @@ fn can_since(o Args, path, commit str) int {
 	}
 	for l in g.news { println(l) }
 	for l in g.named { println("// named only now, `${split(l, " ")[_kind_at(l)]} *` was there: ${l}") }
+	for l in g.skipped { println("// ${l}") }
 	if len(g.news) > 0 { return 1 }
 	println("nothing that it could not do at ${commit}")
 	return 0
@@ -39,14 +40,59 @@ fn since(o Args, path, commit str) !powers.Grown {
 	r := _repository(at, commit)?
 	dir := make_temp_dir()?
 	why := ""
-	was := _at_commit(o, r, dir, r.below + paths.px_base(replace(path, "\\", "/")), false) catch e {
-		why = "${commit}: ${e}"
-		none
+	g := _between(o, r, dir, path, commit, now) catch e {
+		why = e
+		powers.Grown{news: [], named: []}
 	}
 	delete_tree(dir) catch e { }
 	if why != "" { fail why }
+	return g
+}
+
+fn _between(o Args, r Repository, dir, path, commit str, now powers.Found) !powers.Grown {
+	tree := _old_tree(r, dir) catch e { fail "${commit}: ${e}" }
+	return grown_on_all(o, r, tree, path, r.below + paths.px_base(replace(path, "\\", "/")), false, o.std_at, now) catch e { fail "${commit}: ${e}" }
+}
+
+// What the program at `path`, or its tests, can do that `file` in `tree` could not: on the system of `o`, and on
+// each other one that may get other files. `old_std` is the library for the old one, `now` what it can do on that of `o`.
+fn grown_on_all(o Args, r Repository, tree, path, file str, tests bool, old_std str, now powers.Found) !powers.Grown {
+	was := _found_in(_args_for(o, _mode_of(o), old_std), r, tree, file, tests)?
 	// A program that was not there could do nothing.
-	return powers.grown(was or powers.Found{names: [], roots: []}, now)
+	before := was or powers.Found{names: [], roots: []}
+	g := powers.grown(before, now)
+	if !now.varies && !before.varies { return g }
+	for mode in load.every_system() {
+		if mode == _mode_of(o) { continue }
+		name := load.of(mode).name
+		// What does not compile for a system does nothing there.
+		there := can_look(_args_for(o, mode, o.std_at), path, tests, [])
+		if there == none { append(g.skipped, "${name}: does not compile, not compared") }
+		other := there or continue
+		old := before
+		if was != none {
+			// A program that did not compile there is measured by what it did on this system.
+			if f := _found_in(_args_for(o, mode, old_std), r, tree, file, tests) catch e { none } { old = f } else { append(g.skipped, "${name}: did not compile before, compared with ${load.of(_mode_of(o)).name}") }
+		}
+		more := powers.grown(old, other)
+		_add_for(g.news, more.news, name)
+		_add_for(g.named, more.named, name)
+	}
+	return g
+}
+
+fn _add_for(all, more []str, system str) {
+	for l in more {
+		what := split(l, "  // ")[0]
+		if !any(all, x => split(x, "  // ")[0] == what) { append(all, "${l}, for ${system}") }
+	}
+}
+
+fn _mode_of(o Args) int { return lyc_job(o, 0).mode }
+
+// The same command for another system.
+fn _args_for(o Args, mode int, std_at str) Args {
+	return Args{linux: mode & load.LINUX != 0, arm: mode & load.ARM != 0, mac: mode & load.MAC != 0, wasm: mode & load.WASM != 0, chip: mode & load.CHIP != 0, s3: mode & load.S3 != 0, deep: o.deep, std_at: std_at}
 }
 
 // Where git has the files of a directory, and a commit there.
@@ -73,10 +119,6 @@ fn _old_tree(r Repository, dir str) !str {
 	_git(r.top, ["read-tree", r.id], vars)?
 	_git(r.top, ["checkout-index", "--all", "--quiet", "--prefix=${here}/tree/"], vars)?
 	return "${here}/tree"
-}
-
-fn _at_commit(o Args, r Repository, dir, file str, tests bool) !?powers.Found {
-	return _found_in(o, r, _old_tree(r, dir)?, file, tests)?
 }
 
 // What the program, or its tests, could do at the commit whose files are in `tree`. None when it had no such file.
