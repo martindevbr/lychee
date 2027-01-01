@@ -108,13 +108,21 @@ fn notes(t Trial) {
 
 // A touch on the picture of the app while the page waits for a choice of files: the choice stays.
 fn icon(t Trial) {
+	launch := (flags str) => { println(adb(["shell", "am", "start", "-a", "android.intent.action.MAIN", "-c", "android.intent.category.LAUNCHER", "-f", flags, "-n", "${ID}/lychee.app.Main"])) }
+	adb(["shell", "am", "force-stop", ID])
+	adb(["logcat", "-c"])
+	// As a touch on a notification starts it.
+	launch("0x34000000")
+	said(t, "begins")
+	ready(ID, "Several")
 	tap(t, ["Several"])
 	sleep(2000)
 	check(t, "the choice of files is open", !front(ID), "it is not")
 	adb(["shell", "input", "keyevent", "HOME"])
 	sleep(2000)
-	adb(["shell", "am", "start", "-a", "android.intent.action.MAIN", "-c", "android.intent.category.LAUNCHER", "-f", "0x10200000", "-n", "${ID}/lychee.app.Main"])
+	launch("0x10200000")
 	sleep(3000)
+	check(t, "a touch on the picture of the app does not begin it again", len(split(log(), "TRIAL begins")) == 2, "it does")
 	picture(t, "50-icon")
 	check(t, "and still after a touch on the picture of the app", !front(ID) && contains(adb(["shell", "dumpsys", "activity", "activities"]), "documentsui"), "it is gone")
 	adb(["shell", "input", "keyevent", "BACK"])

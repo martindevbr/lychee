@@ -189,7 +189,7 @@ test "a touch on a notification is the app's own, and one for each name" {
 	text := android.shell([], a)
 	assert contains(cut(text, ".method virtual touch(", "\n.method"), "Bell;->seal(")
 	show := cut(text, ".method virtual show(Landroid/content/Context;", "\n.class")
-	assert !contains(show, "hashCode") && contains(show, "setData(") && contains(show, "addFlags(")
+	assert !contains(show, "invoke-virtual v1 Ljava/lang/Object;->hashCode()") && contains(show, "UUID;->randomUUID()") && contains(show, "addFlags(")
 	// With one screen for all, a touch on the picture of the app would end an open choice of files: attribute launchMode.
 	for word in ["allow notifications", "link my-notes", "receive text"] {
 		one := contains(str(android.xml(android.manifest(android.settings("x", "", [word])?)?)), "launchMode")

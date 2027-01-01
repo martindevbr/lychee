@@ -84,7 +84,10 @@ fn main() {
 		if g.files != [] { request("GET", s.first, "", r => say("first ${g.files[0].name} ${len(r.body)}")) }
 	})
 	phone_front(on => say("front ${on}"))
-	notify_touched(id => say("touched ${id}"))
+	notify_touched(id => {
+		say("touched ${id}")
+		if id == "Aa" { notify_drop("BB") }
+	})
 	phone_background(15, done => {
 		n := js_call("localStorage.getItem", ["runs"])
 		runs := (parse_int(n) or 0) + 1

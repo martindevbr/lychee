@@ -138,6 +138,9 @@ fn touching(t Trial) {
 	sleep(2000)
 	shell("cmd statusbar expand-notifications")
 	sleep(2000)
+	// The phone may show all of an app as one, whose touch says no name.
+	all := filter(nodes(), n => contains(n, "content-desc=\"Expand\""))
+	if all != [] { press(all[0]) }
 	picture(t, "4-twins")
 	tap(t, ["Twin Aa"])
 	said(t, "touched Aa")
