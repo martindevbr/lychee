@@ -182,11 +182,9 @@ final class Trial: XCTestCase {
     app.terminate()
     let note = springboard.otherElements.descendants(matching: .any).matching(NSPredicate(format: "label CONTAINS 'with the app closed'")).firstMatch
     XCTAssertTrue(note.waitForExistence(timeout: 90), "a notification with the app closed")
-    print("TRIAL-UI notification \(note.label)")
-    XCTAssertFalse(springboard.descendants(matching: .any).matching(NSPredicate(format: "label CONTAINS 'taken back'")).firstMatch.exists)
-    picture("61-note")
+    // At once: the banner goes away after some seconds.
     note.tap()
-    if !app.wait(for: .runningForeground, timeout: 10) { note.tap() }
+    XCTAssertFalse(springboard.descendants(matching: .any).matching(NSPredicate(format: "label CONTAINS 'taken back'")).firstMatch.exists)
     XCTAssertTrue(app.wait(for: .runningForeground, timeout: 20), "a touch on the notification opens the app")
     sees("Touched: later")
     picture("62-touched")
