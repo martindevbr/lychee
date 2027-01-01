@@ -14,14 +14,15 @@ One line per file, from the first comment of each. [ARCHITECTURE.md](ARCHITECTUR
 | android/find | 120 | Finding a server in the network of the phone, for std/peer: which of its addresses has something at a port |
 | android/guest | 330 | Whom an app with std/peer (peer.lych) may speak to: the class Guard for its own connections, and Guest for the page of a server |
 | android/hear | 140 | Hearing what programs in the network of the phone call out by UDP, for std/peer: most servers that want to be found send a few words to everybody every ... |
-| android/notes | 310 | Notifications of an app with `app allow notifications`: at once, or later with the app closed |
+| android/live | 130 | The live picture of the camera and the sound of the microphone in a page (navigator.mediaDevices), in an app with `app allow camera` or `app allow ... |
+| android/notes | 350 | Notifications of an app with `app allow notifications`: at once, or later with the app closed |
 | android/pack | 100 | The archive of an app: a zip whose plain files begin at round addresses, so that Android can use them where they are |
 | android/peer | 590 | Servers whose certificate a person has accepted, in an app with `app allow peers` (std/peer): what one shows, a request to it, and its page in full screen |
 | android/phone | 430 | What std/phone asks of an app: the share sheet, a short touch, a screen that stays on, and what other programs share with it |
 | android/pick | 400 | What `<input type=file>` opens in an app: the choice of files that the phone has, and its camera |
 | android/place | 90 | Where the phone is, in an app with `app allow location`: the page asks the browser view as in a browser (std/phone, or navigator.geolocation of a page of ... |
 | android/save | 550 | Files that a page gives to the user, in an app with `app allow downloads`: <a download> with a data: or blob: address, and what its server sends as a file |
-| android/shell | 430 | The shell of an app: one screen with the browser view of the system, which gets its page from the APK itself |
+| android/shell | 450 | The shell of an app: one screen with the browser view of the system, which gets its page from the APK itself |
 | android/sign | 200 | The signature of an app, APK Signature Scheme v2 (Android 7) and v3 (Android 9), and the key for it |
 | android/table | 300 | The two binary forms that Android keeps its descriptions in: a table of texts, AndroidManifest.xml, and resources.arsc, which gives other values at night or ... |
 | android/upload | 210 | The key for Google Play and the signature that it makes on a bundle: that of a JAR file |
@@ -146,7 +147,7 @@ One line per file, from the first comment of each. [ARCHITECTURE.md](ARCHITECTUR
 | chip_sim/xtensa_decode | 320 | Decodes instructions of Xtensa LX7, for the simulator |
 | chip_stack_tests | 100 | How much stack the heap of a chip asks for before it changes anything (std/os_chip_heap.lych) was measured, and a change of the compiler can make its ... |
 | chip_threads_tests | 500 | Threads on the two processors of the simulated ESP32-S3 (std/os_chip_threads.lych, compiler/xtensa/threads.lych) |
-| commands/android | 180 | `build --target android`: the page of a program as an app for a phone, signed with the key of its maker |
+| commands/android | 190 | `build --target android`: the page of a program as an app for a phone, signed with the key of its maker |
 | commands/ask | 80 | The commands `summary`, `context` and `edit`: what a change needs to know, and the change, by name |
 | commands/can | 120 | `lychee can`: what a program can do at all, and what each of its packages can, as lines for lychee.mod |
 | commands/changed | 60 | `lychee test --changed COMMIT [file\|dir...]`: runs the tests that reach what changed since a commit, and names the changed functions that no test reaches |
@@ -402,7 +403,7 @@ One line per file, from the first comment of each. [ARCHITECTURE.md](ARCHITECTUR
 | wasm/texts | 80 | The texts of a page: they come without what every text object has in memory, which __wasm_texts of std/os_wasm.lych adds before the program starts |
 | wasm/waits | 220 | Functions that can wait, for WebAssembly programs with threads: code to leave them in the middle and to come back |
 | wasm/wasm | 590 | WebAssembly: from the optimized form (ir/ir.lych) to a module, encoded here byte by byte |
-| wasm_tests | 420 | Tests of the WebAssembly back end |
+| wasm_tests | 450 | Tests of the WebAssembly back end |
 | x64/arith | 420 | Machine code of arithmetic: checked, integer, division, floats |
 | x64/asm | 340 | Encoding of x86-64 instructions, labels and jumps |
 | x64/callback | 80 | What stands between the system and a function of the program that it calls: the ways in for callbacks |
@@ -568,7 +569,7 @@ One line per file, from the first comment of each. [ARCHITECTURE.md](ARCHITECTUR
 | net_conn | 400 | Part of std/net: a connection from the inside, with or without TLS, and how long it may take |
 | net_served | 130 | Part of std/net: the server side of TLS |
 | net_udp | 100 | Part of std/net: datagrams over UDP |
-| notify | 50 | Notifications in an app for a phone, `lychee build --target android` with `app allow notifications` |
+| notify | 60 | Notifications in an app for a phone, `lychee build --target android` with `app allow notifications` |
 | oauth | 230 | Sign in with others: any OpenID Connect provider (Google, Microsoft, Keycloak, Auth0 ...), GitHub, and passkeys |
 | oauth_fetch | 250 | Part of std/oauth: what is asked of the provider: its addresses, its keys, tokens |
 | oauth_token | 210 | Part of std/oauth: ID tokens (OpenID Connect Core 3.1.3.7, RFC 7515 to 7519) and the keys that sign them |
@@ -753,7 +754,7 @@ One line per file, from the first comment of each. [ARCHITECTURE.md](ARCHITECTUR
 | files | 70 | Files, directories and programs, as the generator of the site uses them |
 | frame | 100 | The site as it is built, and the frame that all of its pages have in common |
 | highlight | 180 | Colors Lychee source when the site is built, with the classes that static/lychee.js gives in the editor, so that a page is readable without JavaScript and ... |
-| home | 200 | The home page |
+| home | 180 | The home page |
 | markdown/blocks | 540 | The blocks of a Markdown text: paragraphs, headings, lists, quotes, code, HTML and tables |
 | markdown/inline | 560 | What stands inside a paragraph: emphasis, code, links, pictures and HTML |
 | markdown/markdown | 180 | Markdown to HTML: CommonMark with the tables of GitHub. import "markdown" |
