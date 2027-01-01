@@ -156,19 +156,20 @@ jobs:
             server=$!
             xcrun simctl install "$DEVICE" ios/$app.app
             xcrun simctl launch --stderr="$PWD/out/$app.txt" "$DEVICE" org.lychee.$app
-            for i in $(seq 1 120); do grep -q "TRIAL still here" out/$app.txt && break; sleep 1; done
-            sleep 2
+            for i in $(seq 1 120); do grep -q "TRIAL tried all" out/$app.txt && break; sleep 1; done
+            sleep 12
             xcrun simctl io "$DEVICE" screenshot out/95-$app.png
             kill $server
             echo "== $app"; grep TRIAL out/$app.txt; cut -c1-150 out/server-$app.txt
-            for t in "the program runs" "its own: packed blob data packed" "tried all" "still here"; do grep -q "TRIAL $t" out/$app.txt || { echo "::error::$app: not seen: $t"; failed=1; }; done
+            for t in "the program runs" "its own: packed blob data packed" "tried all"; do grep -q "TRIAL $t" out/$app.txt || { echo "::error::$app: not seen: $t"; failed=1; }; done
           done
           # The server hears of every way when it may, so the trial is one
-          for way in fetch post request image style ground font script module frame written moved object film events socket beacon form ping worker imported download; do
+          for way in fetch post request image style ground font script module frame written moved object film events socket beacon form ping worker imported; do
             grep -q "^asked /$way " out/server-open.txt || { echo "::error::the trial of $way shows nothing"; failed=1; }
           done
-          # and else of none. /navigate is the browser of the phone, which opened the link.
-          if grep "^asked" out/server-closed.txt | grep -v "^asked /navigate\|^asked /favicon\|^asked /apple-touch"; then echo "::error::the page reached the server"; failed=1; fi
+          # and else of none: only the browser of the phone asks, which opened the last link
+          if grep "^asked" out/server-closed.txt | grep -v "^asked /\(navigate\|favicon.ico\|apple-touch[a-z-]*.png\) .* Safari/"; then echo "::error::the page reached the server"; failed=1; fi
+          if grep "^datagram" out/server-closed.txt; then echo "::error::the page sent datagrams"; failed=1; fi
           test -z "$failed"
       - name: An app whose page comes from its server
         if: ${{ !cancelled() }}

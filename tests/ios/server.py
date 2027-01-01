@@ -1,8 +1,10 @@
 # A server for the trial in .github/workflows/ios.yml: server.py CERTIFICATE KEY writes the path of each request, and a line for each
-# connection. Everybody may read its answers.
+# connection and for each datagram. Everybody may read its answers.
 import http.server
+import socket
 import ssl
 import sys
+import threading
 
 
 class Answer(http.server.BaseHTTPRequestHandler):
@@ -31,6 +33,14 @@ class Server(http.server.ThreadingHTTPServer):
         print("broke off", repr(sys.exc_info()[1]), flush=True)
 
 
+def datagrams():
+    s = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+    s.bind(("127.0.0.1", 8444))
+    while True:
+        print("datagram", len(s.recv(4096)), flush=True)
+
+
+threading.Thread(target=datagrams, daemon=True).start()
 lock = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
 lock.load_cert_chain(sys.argv[1], sys.argv[2])
 Server(("127.0.0.1", 8444), Answer).serve_forever()

@@ -26,7 +26,8 @@ const ways = {
   preload: () => add('link', { rel: 'preload', as: 'image', href: AT + 'preload' }),
   worker: () => inWorker(`fetch('${AT}worker')`),
   imported: () => inWorker(`importScripts('${AT}imported')`),
-  download: () => add('a', { href: AT + 'download', download: 'x.txt' }).click(),
+  // iOS 26.4 and later; its datagrams are written down too
+  transport: () => { new WebTransport(AT + 'transport').ready.catch(() => 0); },
   preconnect: () => add('link', { rel: 'preconnect', href: AT }),
 };
 
@@ -43,7 +44,7 @@ const ways = {
   console.log(`TRIAL its own: ${own.trim()} ${blob} ${data} ${frame}`);
   console.log(`TRIAL there are WebRTC ${typeof RTCPeerConnection} WebTransport ${typeof WebTransport}`);
   console.log('TRIAL tried all');
+  // A link to another place, also one with `download`, is for the browser of the phone, which covers the app.
   await new Promise(done => setTimeout(done, 4000));
-  location = AT + 'navigate';
-  setTimeout(() => console.log('TRIAL still here'), 3000);
+  add('a', { href: AT + 'navigate', download: 'x.txt' }).click();
 })();
