@@ -1,5 +1,7 @@
 // Tries std/phone, work behind a closed app, and the screen of a game on a phone or an emulator that `adb` sees.
-//   lychee run tests/tools/android_phone.lych LYCHEE OUT
+//   lychee run tests/tools/android_phone.lych LYCHEE OUT [game]
+// With `game` it is the game alone. That one is sideways, and Android 16 on an emulator stays so for the apps that are opened
+// after it, so it comes last of all trials.
 // It needs adb in the path and LYCHEE_ANDROID_KEY, as android.lych.
 
 import "std/fs"
@@ -154,8 +156,16 @@ fn main() ! {
 	make_dir(t.out)?
 	app := path_join(t.out, "phone.apk")
 	play := path_join(t.out, "game.apk")
+	if len(args()) > 2 {
+		build(lychee, key, "tests/android/game/app.lych", play)?
+		game(t, play)
+		all := log()
+		write_file(path_join(t.out, "game.txt"), all)?
+		check(t, "no error of the system in the game", !crashed(all, GAME), "see game.txt")
+		if t.failed > 0 { fail "${t.failed} failed" }
+		return
+	}
 	build(lychee, key, "tests/android/phone/app.lych", app)?
-	build(lychee, key, "tests/android/game/app.lych", play)?
 
 	start(t, ID, app)
 	said(t, "begun")
@@ -181,11 +191,5 @@ fn main() ! {
 	behind(t)
 	write_file(path_join(t.out, "log.txt"), log())?
 	check(t, "no error of the system", !crashed(log(), ID), "see log.txt")
-	game(t, play)
-	all := log()
-	write_file(path_join(t.out, "game.txt"), all)?
-	check(t, "no error of the system in the game", !crashed(all, GAME), "see game.txt")
-	// It is sideways, and the next trial finds the phone as it was.
-	adb(["uninstall", GAME])
 	if t.failed > 0 { fail "${t.failed} failed" }
 }

@@ -93,7 +93,7 @@ jobs:
         if: ${{ !cancelled() && matrix.api >= 33 }}
         timeout-minutes: 19
         run: timeout -k 5 1080 target/release/lychee run tests/tools/android_peers.lych target/release/lychee target/peers
-      - name: What a phone has around the page, and a game
+      - name: What a phone has around the page
         if: ${{ !cancelled() && matrix.api >= 33 }}
         timeout-minutes: 16
         run: timeout -k 5 900 target/release/lychee run tests/tools/android_phone.lych target/release/lychee target/phone
@@ -101,6 +101,11 @@ jobs:
         if: ${{ !cancelled() && matrix.api >= 33 }}
         timeout-minutes: 19
         run: timeout -k 5 1080 target/release/lychee run tests/tools/android_hard.lych target/release/lychee target/hard
+      # Last, for it turns the screen
+      - name: A game
+        if: ${{ !cancelled() && matrix.api >= 33 }}
+        timeout-minutes: 7
+        run: timeout -k 5 360 target/release/lychee run tests/tools/android_phone.lych target/release/lychee target/game game
       - name: What it wrote
         if: always()
         timeout-minutes: 1
@@ -122,6 +127,11 @@ jobs:
             target/peers/*.png
             target/peers/*.txt
             target/peers/screen.xml
+            target/phone/*.apk
+            target/game/*.apk
+            target/game/*.png
+            target/game/*.txt
+            target/game/screen.xml
             target/phone/*.png
             target/phone/*.txt
             target/phone/screen.xml

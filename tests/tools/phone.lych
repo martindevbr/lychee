@@ -183,20 +183,6 @@ fn front(id str) bool {
 	return any(seen, l => contains(l, "ResumedActivity") && contains(l, "${id}/"))
 }
 
-// Turns the phone upright and keeps it so. Android 16 stays as the last app had it until the setting changes.
-fn upright() {
-	adb(["shell", "input", "keyevent", "HOME"])
-	adb(["shell", "settings", "put", "system", "accelerometer_rotation", "0"])
-	for turn in ["1", "0"] {
-		adb(["shell", "settings", "put", "system", "user_rotation", turn])
-		sleep(2000)
-	}
-	adb(["shell", "wm", "user-rotation", "lock", "0"])
-	sleep(1000)
-	seen := lines(adb(["shell", "dumpsys", "window", "displays"]))
-	println("        the phone stands so: ${join(map(filter(seen, l => contains(l, "mRotation=") || contains(l, "mUserRotation")), l => trim(l)), " / ")}")
-}
-
 fn version() str {
 	return trim(adb(["shell", "getprop", "ro.build.version.sdk"]))
 }
