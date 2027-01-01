@@ -7,6 +7,7 @@ import "std/crypto"
 import "std/encoding"
 import "std/hash"
 import "std/time"
+import "std/x509"
 import "../android"
 import "../native"
 
@@ -24,23 +25,39 @@ struct Maker {
 	team str
 }
 
-// The maker of a PEM file with a key and certificates, its own first, and of a provisioning profile.
-fn maker(pem, profile str, certs [][]byte) !Maker {
+// The maker of a PEM file with a key and certificates, its own first. `allow` gives it a profile.
+fn maker(pem str, certs [][]byte) !Maker {
 	s := android.read_signer(pem)?
-	if len(certs) < 2 { fail "the certificate of Apple that stands above it is missing: put AppleWWDRCAG3.cer from apple.com/certificateauthority behind it, as PEM" }
+	own := x509_parse(s.cert)?
+	above := filter(certs[1..], c => _issued(own, c))
+	if len(above) == 0 { fail "the certificate of Apple that issued its own is missing: put AppleWWDRCAG3.cer from apple.com/certificateauthority behind it, as PEM" }
+	return Maker{signer: s, above: certs[1..], facts: Table([])}
+}
+
+fn _issued(own X509Cert, der []byte) bool {
+	c := x509_parse(der) catch e { return false }
+	return c.subject == own.issuer && x509_signed_by(own, c)
+}
+
+// Takes a provisioning profile.
+fn allow(m Maker, profile str) ! {
 	// The list stands as it is inside of the signature that Apple put around it.
 	from := find(profile, "<?xml")
 	to := find(profile, "</plist>")
-	if from < 0 || to < from { fail "the provisioning profile cannot be read: it is the file NAME.mobileprovision from developer.apple.com" }
-	facts := read_plist(profile[from..to])?
-	m := Maker{signer: s, above: certs[1..], profile: profile, facts: facts}
-	rights := field(facts, "Entitlements") or return m
+	if from < 0 || to < from { fail "it is no file NAME.mobileprovision from developer.apple.com" }
+	m.facts = read_plist(profile[from..to])?
+	m.profile = profile
+	rights := field(m.facts, "Entitlements") or Table([])
 	m.team = field_text(rights, "com.apple.developer.team-identifier")
-	return m
+	if m.team == "" || !contains(field_text(rights, "application-identifier"), ".") { fail "it does not say for which team and which app it is" }
+	if field_text(m.facts, "ExpirationDate") == "" { fail "it does not say until when it holds" }
 }
 
 // Why this maker cannot sign the app `id` now, or "".
 fn refused(m Maker, id str, now int) str {
+	own := x509_parse(m.signer.cert) catch e { return "the certificate cannot be read" }
+	if now > own.not_after { return "the certificate has ended on ${iso_text(own.not_after, zone_fixed(0))[..10]}: make a new one at developer.apple.com, and a provisioning profile with it" }
+	if now < own.not_before { return "the certificate begins only on ${iso_text(own.not_before, zone_fixed(0))[..10]}: is the clock of this computer right?" }
 	mine := false
 	match field(m.facts, "DeveloperCertificates") or Text("") {
 		List(all) {
@@ -54,27 +71,25 @@ fn refused(m Maker, id str, now int) str {
 		else { }
 	}
 	if !mine { return "the provisioning profile does not name this certificate: make a new one at developer.apple.com with it" }
-	until := iso_to_unix(field_text(m.facts, "ExpirationDate")) or 0
-	if until < now { return "the provisioning profile has ended on ${field_text(m.facts, "ExpirationDate")}" }
+	day := field_text(m.facts, "ExpirationDate")
+	until := iso_to_unix(day) or 0
+	if until < now { return "the provisioning profile has ended on ${day}" }
 	may := field_text(field(m.facts, "Entitlements") or Table([]), "application-identifier")
-	own := may[find(may, ".") + 1..]
-	if own != id && !(ends_with(own, "*") && starts_with(id, own[..len(own) - 1])) { return "the provisioning profile is for ${own}, and the app is ${id}: both come from `app id` in lychee.mod" }
+	name := may[find(may, ".") + 1..]
+	if name != id && !(ends_with(name, "*") && starts_with(id, name[..len(name) - 1])) { return "the provisioning profile is for ${name}, and the app is ${id}: both come from `app id` in lychee.mod" }
 	return ""
 }
 
-// The rights of the app, as the profile gives them, with its own name where that has a *.
+// The rights of the app: of those in the profile only its own name, its team, and whether a debugger or TestFlight may have it. All
+// others, such as for messages from a server or keys shared with other apps, are for what no app here does.
 fn rights(m Maker, id str) Value {
 	out := []
-	match field(m.facts, "Entitlements") or Table([]) {
-		Table(all) {
-			for p in all {
-				match p.value {
-					Text(s) { if ends_with(s, ".*") { append(out, Pair{name: p.name, value: Text("${s[..len(s) - 1]}${id}")}) } else { append(out, p) } }
-					else { append(out, p) }
-				}
-			}
-		}
-		else { }
+	all := field(m.facts, "Entitlements") or Table([])
+	may := field_text(all, "application-identifier")
+	append(out, Pair{name: "application-identifier", value: Text("${split(may, ".")[0]}.${id}")})
+	append(out, Pair{name: "com.apple.developer.team-identifier", value: Text(m.team)})
+	for n in ["get-task-allow", "beta-reports-active"] {
+		if v := field(all, n) { append(out, Pair{name: n, value: v}) }
 	}
 	return Table(out)
 }

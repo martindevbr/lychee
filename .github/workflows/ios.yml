@@ -29,6 +29,11 @@ jobs:
           mkdir -p ios
           target/release/lychee build --target ios tests/ios/app.lych -o ios/trial.app
           target/release/lychee build --target ios tests/ios/app.lych -o ios/unsigned.ipa
+          # A page that tries to reach a server, without and with the line that allows it
+          cp -r tests/ios/closed open
+          sed -i "s|org.lychee.closed|org.lychee.open|; \$a app allow internet" open/lychee.mod
+          target/release/lychee build --target ios tests/ios/closed/page.lych -o ios/closed.app
+          target/release/lychee build --target ios open/page.lych -o ios/open.app
           # A maker that Apple does not know, to see what its tools say of the signature
           cd ios
           openssl req -x509 -newkey rsa:2048 -nodes -keyout ca.key -out ca.crt -days 300 -subj "/CN=Trial authority"
@@ -140,6 +145,30 @@ jobs:
           # what "Save" wrote on the phone
           saved=$(find ~/Library/Developer/CoreSimulator/Devices/$DEVICE/data/Containers/Shared -name "made*.csv" | head -1)
           [ "$(cat "$saved")" = "ü;1" ] && echo "TRIAL-UI saved: $(cat "$saved")" || { echo "::error::the file was not saved: $saved"; failed=1; }
+          test -z "$failed"
+      - name: A page that may not use the internet
+        if: ${{ !cancelled() }}
+        timeout-minutes: 8
+        run: |
+          xcrun simctl keychain "$DEVICE" add-root-cert ios/ca.crt
+          for app in open closed; do
+            python3 tests/ios/server.py ios/site.crt ios/site.key > out/server-$app.txt 2>&1 &
+            server=$!
+            xcrun simctl install "$DEVICE" ios/$app.app
+            xcrun simctl launch --stderr="$PWD/out/$app.txt" "$DEVICE" org.lychee.$app
+            for i in $(seq 1 120); do grep -q "TRIAL still here" out/$app.txt && break; sleep 1; done
+            sleep 2
+            xcrun simctl io "$DEVICE" screenshot out/95-$app.png
+            kill $server
+            echo "== $app"; grep TRIAL out/$app.txt; cut -c1-150 out/server-$app.txt
+            for t in "the program runs" "its own: packed blob data packed" "tried all" "still here"; do grep -q "TRIAL $t" out/$app.txt || { echo "::error::$app: not seen: $t"; failed=1; }; done
+          done
+          # The server hears of every way when it may, so the trial is one
+          for way in fetch post request image style ground font script module frame written moved object film events socket beacon form ping worker imported download; do
+            grep -q "^asked /$way " out/server-open.txt || { echo "::error::the trial of $way shows nothing"; failed=1; }
+          done
+          # and else of none. /navigate is the browser of the phone, which opened the link.
+          if grep "^asked" out/server-closed.txt | grep -v "^asked /navigate\|^asked /favicon\|^asked /apple-touch"; then echo "::error::the page reached the server"; failed=1; fi
           test -z "$failed"
       - name: An app whose page comes from its server
         if: ${{ !cancelled() }}

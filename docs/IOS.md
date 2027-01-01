@@ -18,8 +18,10 @@ The lines are those of [ANDROID.md](ANDROID.md#what-the-app-is-called-and-may-do
 - **`app id`** may have no `_` on iOS, so that becomes `-`: `br.com.example.my_notes` is `br.com.example.my-notes` there. Apple has to know the name that the build prints.
 - **`app server`**: the page comes from the server, whole, since a browser view of iOS lets no app answer for an https address. Nothing of `app files` goes into the app then. Without a connection the app says so and offers to try again.
 - **`app allow internet`**: a server elsewhere has to allow the origin `lychee://app`, or `*`. On Android it is `https://app.lychee.invalid`.
+- **Without that line** the page reaches nothing but the files of the app, also when it is one of your own (`app files`) with other scripts in it: requests, pictures, frames, forms, WebSockets, beacons, workers and downloads are refused by rules that the browser view takes before it loads the page, and when it does not take them, the app says that it cannot show its page. iOS has no such permission for an app, so this is weaker than on Android: it does not cover WebRTC, nor that the phone asks for the address of a name or opens an empty connection (`dns-prefetch`, `preconnect`), and a link to another site opens in the browser, with all that its address says.
 - **`app allow peers`** ([std/peer](modules/peer.md)) is not there yet: the build stops and says so.
-- **`app icon`** is brought to the sizes of iOS, and the day's `app color` fills its holes. The best is one of 192 by 192 or more with 8 bits for each colour.
+- **`app icon`** is brought to the sizes of iOS, and the day's `app color` fills its holes. The best is one of 192 by 192 or more. An interlaced PNG is refused.
+- **`app link`**: a `#` in such a link is `%23` in the place that the page sees.
 
 ## What an app does
 
@@ -51,7 +53,7 @@ openssl x509 -inform der -in AppleWWDRCAG3.cer > apple.crt
 cat ios.key ios.crt apple.crt > ios.pem
 ```
 
-Then `LYCHEE_IOS_KEY=ios.pem LYCHEE_IOS_PROFILE=notes.mobileprovision lychee build --target ios notes.lych -o notes.ipa` signs the app. The build stops when certificate, profile and `app id` do not fit together, or when the profile has ended. **Keep `ios.key` and `ios.pem` out of every repository.** Xcode (Devices and Simulators) or Apple Configurator puts the file on the phone.
+Then `LYCHEE_IOS_KEY=ios.pem LYCHEE_IOS_PROFILE=notes.mobileprovision lychee build --target ios notes.lych -o notes.ipa` signs the app. The build stops when key, certificates, profile and `app id` do not fit together, or when the certificate or the profile has ended. Of the rights in the profile the app takes only its name, its team, and whether a debugger or TestFlight may have it. **Keep `ios.key` and `ios.pem` out of every repository.** Xcode (Devices and Simulators) or Apple Configurator puts the file on the phone.
 
 Without these two names the `.ipa` is complete but signed by nobody, for tools that sign it themselves.
 
@@ -70,4 +72,4 @@ Without these two names the `.ipa` is complete but signed by nobody, for tools t
 - **Messages** are `objc_msgSend` declared with the arguments that each has. A `CGRect` by value is four floats in registers of their own, so four `float` do the same. Of results that are structures only a point is asked for, which comes in two such registers, and `NSLog` is the only function with `...`.
 - **Files of the page** come by a `WKURLSchemeHandler` from `lychee://app/`, with pieces (`Range`) for films and sounds. That address is a secure one, with storage, `fetch` and streamed WebAssembly.
 - **Blocks that the system calls on its own threads**, where no function of Lychee can run, have six instructions as their code (`HOP` in `objc.lych`), which hand the work to the main thread.
-- **Tests:** `compiler/ios_tests.lych` reads the files again everywhere. `.github/workflows/ios.yml` lets the tools of Apple read them, and `tests/ios/Trial.swift` uses the app of `tests/ios/app.lych`.
+- **Tests:** `compiler/ios_tests.lych` reads the files again everywhere. `.github/workflows/ios.yml` lets the tools of Apple read them, and `tests/ios/Trial.swift` uses the app of `tests/ios/app.lych`. `tests/ios/closed` tries every way out of an app that may not use the internet.

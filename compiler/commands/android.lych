@@ -80,8 +80,9 @@ struct Parts {
 	icon str
 }
 
-// The settings of lychee.mod, the files of the page and the picture. Notes for the user go to `report`.
-fn parts(path str, module []byte, report []str) !Parts {
+// The settings of lychee.mod, the files of the page and the picture. Notes for the user go to `report`. With `whole` the page comes
+// from the server whole when there is one, so nothing is said about files that are not in the app.
+fn parts(path str, module []byte, report []str, whole bool) !Parts {
 	name := paths.px_base(path)
 	if ends_with(name, ".lych") { name = name[..len(name) - 5] }
 	root := load.find_root(paths.dir(path))
@@ -94,21 +95,25 @@ fn parts(path str, module []byte, report []str) !Parts {
 	}
 	a := android.settings(name, version, lines_) catch e { fail "lychee.mod: ${e}" }
 	taken := android.Packed{files: {}}
+	told := report
+	if whole && a.server != "" { told = [] }
 	if a.files != "" {
 		dir := paths.px_join(root, a.files)
 		if !is_dir(dir) { fail "lychee.mod: `app files ${a.files}` is not a directory" }
 		android.collect(dir, [key_file()?, upload_file()?], taken) catch e { fail "cannot read the files of ${dir}: ${e}" }
-		append(report, "${len(taken.files)} files of ${a.files}")
-		if len(taken.left) > 0 { append(report, "left out: ${join(taken.left, ", ")}") }
+		word := "files"
+		if len(taken.files) == 1 { word = "file" }
+		append(told, "${len(taken.files)} ${word} of ${a.files}")
+		if len(taken.left) > 0 { append(told, "left out: ${join(taken.left, ", ")}") }
 	}
 	if is_app(module) { name = "page" }
 	program := [["${name}.wasm", str(module)], ["${name}.js", loader_text(module)]]
 	if is_page(module) { program = page_files(module, "${name}.wasm") }
 	for f in program {
-		if has(taken.files, f[0]) { append(report, "${a.files}/${f[0]} is not in the app: that name is the program's own") }
+		if has(taken.files, f[0]) { append(told, "${a.files}/${f[0]} is not in the app: that name is the program's own") }
 		taken.files[f[0]] = f[1]
 	}
-	if has(taken.files, android.OLD_PAGE) { append(report, "${a.files}/${android.OLD_PAGE} is not in the app: that name is the program's own") }
+	if has(taken.files, android.OLD_PAGE) { append(told, "${a.files}/${android.OLD_PAGE} is not in the app: that name is the program's own") }
 	if is_app(module) {
 		if a.server == "" { fail "the page of std/app needs its server: `app server https://shopping.example.com` in lychee.mod" }
 		// The server sends the same files to a browser.
@@ -131,7 +136,7 @@ fn parts(path str, module []byte, report []str) !Parts {
 }
 
 fn app(path str, module []byte, store bool, report []str) ![]byte {
-	p := parts(path, module, report)?
+	p := parts(path, module, report, false)?
 	a := p.app
 	file := key_file()?
 	if store { file = upload_file()? }
@@ -178,7 +183,7 @@ fn dev_app(path str, port int) !str {
 
 fn about(a android.App, report []str) {
 	append(report, "${a.id}, version ${a.version}, ${may(a)}")
-	if starts_with(a.id, "lychee.app.") { append(report, "give it a name of its own before others get it: `app id br.com.example.${split(a.id, ".")[2]}` in lychee.mod; it can never change") }
+	if starts_with(a.id, "lychee.app.") { append(report, "give it a name of its own before others get it: `app id br.com.example.${replace(split(a.id, ".")[2], "-", "_")}` in lychee.mod; it can never change") }
 }
 
 fn may(a android.App) str {

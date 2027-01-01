@@ -9,6 +9,7 @@ fn parts_of(order str) []str {
 // Lets the user choose who gets these things. On an iPad that stands beside a place of the screen: here its middle.
 fn _share(what []int) {
 	sheet := send2(send(oc_class("UIActivityViewController"), "alloc"), "initWithActivityItems:applicationActivities:", list(what), 0)
+	send(sheet, "autorelease")
 	beside := send(sheet, "popoverPresentationController")
 	if beside != 0 {
 		send1(beside, "setSourceView:", web)
@@ -19,6 +20,7 @@ fn _share(what []int) {
 
 fn _share_file(name, data str) {
 	bytes := send2(send(oc_class("NSData"), "alloc"), "initWithBase64EncodedString:options:", ns(data), 1)
+	send(bytes, "autorelease")
 	to := send1(own_directory(), "URLByAppendingPathComponent:", send(ns(name), "lastPathComponent"))
 	if bytes != 0 && yes(send2(bytes, "writeToURL:atomically:", to, 1)) { _share([to]) }
 }
@@ -26,11 +28,12 @@ fn _share_file(name, data str) {
 fn _buzz(kind str) {
 	if kind == "yes" || kind == "no" {
 		// UINotificationFeedbackTypeSuccess 0, Error 2
-		send1(new_one("UINotificationFeedbackGenerator"), "notificationOccurred:", 2 * int(kind == "no"))
+		send1(send(new_one("UINotificationFeedbackGenerator"), "autorelease"), "notificationOccurred:", 2 * int(kind == "no"))
 		return
 	}
 	// UIImpactFeedbackStyleLight 0, Heavy 2
-	send(send1(send(oc_class("UIImpactFeedbackGenerator"), "alloc"), "initWithStyle:", 2 * int(kind == "heavy")), "impactOccurred")
+	one := send1(send(oc_class("UIImpactFeedbackGenerator"), "alloc"), "initWithStyle:", 2 * int(kind == "heavy"))
+	send(send(one, "autorelease"), "impactOccurred")
 }
 
 // The answer to an order; "" also for what is not there.

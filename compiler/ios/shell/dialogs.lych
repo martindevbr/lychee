@@ -1,4 +1,4 @@
-// Part of the shell of an app for iOS: alert(), confirm() and prompt() of the page, and what stands there when its server does not answer.
+// Part of the shell of an app for iOS: alert(), confirm() and prompt() of the page, and what stands there when it does not come.
 
 const _NOTHING = 0
 const _YES_NO = 1
@@ -19,10 +19,11 @@ fn _word(text str) int {
 
 fn _ask(text int) int { return send3(oc_class("UIAlertController"), "alertControllerWithTitle:message:preferredStyle:", 0, text, 1) }
 
-// A button that gives the page an answer of this kind: nothing, yes or no, or the text of the field `from`, where 0 is null.
+// A button that gives the page an answer of this kind: nothing, yes or no, or the text of the field `value`, where 0 is null. One is
+// pressed in the end, so all share one copy of `done`.
 fn _button(ask int, text str, style, done, kind, value int) {
 	code := oc_code(oc_class("LycheePage"), oc_name("lycheePressed:"))
-	pressed := block(code, [send(done, "copy"), kind, value])
+	pressed := block(code, [done, kind, value])
 	send1(ask, "addAction:", send3(oc_class("UIAlertAction"), "actionWithTitle:style:handler:", _word(text), style, pressed))
 }
 
@@ -39,14 +40,15 @@ fn _pressed(me, action int) {
 
 fn _alert(me, name, view, text, frame, done int) {
 	ask := _ask(text)
-	_button(ask, "OK", 0, done, _NOTHING, 0)
+	_button(ask, "OK", 0, send(done, "copy"), _NOTHING, 0)
 	present(ask)
 }
 
 fn _confirm(me, name, view, text, frame, done int) {
 	ask := _ask(text)
-	_button(ask, "Cancel", 1, done, _YES_NO, 0)
-	_button(ask, "OK", 0, done, _YES_NO, 1)
+	kept := send(done, "copy")
+	_button(ask, "Cancel", 1, kept, _YES_NO, 0)
+	_button(ask, "OK", 0, kept, _YES_NO, 1)
 	present(ask)
 }
 
@@ -65,8 +67,9 @@ fn _prompt(me, name, view, text, first, frame, done int) {
 	send1(ask, "addTextFieldWithConfigurationHandler:", 0)
 	field := send(send(ask, "textFields"), "firstObject")
 	send1(field, "setText:", first)
-	_button(ask, "Cancel", 1, done, _TEXT, 0)
-	_button(ask, "OK", 0, done, _TEXT, field)
+	kept := send(done, "copy")
+	_button(ask, "Cancel", 1, kept, _TEXT, 0)
+	_button(ask, "OK", 0, kept, _TEXT, field)
 	present(ask)
 }
 
@@ -77,21 +80,29 @@ fn dialogs(c int) {
 	oc_on5(c, oc_name("webView:runJavaScriptTextInputPanelWithPrompt:defaultText:initiatedByFrame:completionHandler:"), _prompt, "v@:@@@@@?")
 }
 
-// ---- no answer ----
+// ---- what stands there instead of the page ----
 
 const _AWAY = "<!doctype html><meta charset='utf-8'><meta name='viewport' content='width=device-width, initial-scale=1'><meta name='color-scheme' content='light dark'>
 <style>body { font: 18px/1.5 system-ui, sans-serif; margin: 24px; } a { display: inline-block; padding: 12px 0; }</style>
-<p id='text'>There is no connection to the server.</p><p><a id='again' href='{{home}}/'>Try again</a></p><script>
-const words = { pt: ['Sem conexão com o servidor.', 'Tentar de novo'], es: ['No hay conexión con el servidor.', 'Intentar de nuevo'] }, own = words[navigator.language.slice(0, 2)];
-if (own) { document.getElementById('text').textContent = own[0]; document.getElementById('again').textContent = own[1]; }
+<p id='text'></p><p><a id='again' href='{{home}}/'>Try again</a></p><script>
+const words = {
+  en: ['There is no connection to the server.', 'This page needs more memory than there is.', 'This app cannot show its page on this system.', 'Try again'],
+  pt: ['Sem conexão com o servidor.', 'Esta página precisa de mais memória do que há.', 'Este aplicativo não consegue mostrar sua página neste sistema.', 'Tentar de novo'],
+  es: ['No hay conexión con el servidor.', 'Esta página necesita más memoria de la que hay.', 'Esta aplicación no puede mostrar su página en este sistema.', 'Intentar de nuevo']
+}, own = words[navigator.language.slice(0, 2)] || words.en, again = document.getElementById('again');
+document.getElementById('text').textContent = own[{{why}}];
+if ({{why}} == 2) again.remove(); else again.textContent = own[3];
 </script>"
+
+// 0: no connection, 1: no memory, 2: the page may not be shown.
+fn instead(view, why int) { send2(view, "loadHTMLString:baseURL:", ns(replace(replace(_AWAY, "{{home}}", home()), "{{why}}", str(why))), 0) }
 
 fn _failed(me, name, view, going, error int) {
 	code := send(error, "code")
 	log_line("the page did not load: ${text_of(send(error, "localizedDescription"))}")
 	// Another page began to load, or it has become a download: that is no failure.
 	if fact("Server") == "" || code == -999 || code == 102 { return }
-	send2(view, "loadHTMLString:baseURL:", ns(replace(_AWAY, "{{home}}", home())), 0)
+	instead(view, 0)
 }
 
 fn offline(c int) { oc_on3(c, oc_name("webView:didFailProvisionalNavigation:withError:"), _failed, "v@:@@@") }

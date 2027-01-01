@@ -138,22 +138,42 @@ test "an app for the simulator has the sums of all its files, and no name" {
 	assert contains(str(p[0]), "a.b\0")
 }
 
-fn profile(cert []byte, app str) str {
-	return "junk<?xml version=\"1.0\"?><plist><dict><key>DeveloperCertificates</key><array><data>\n\t${base64_encode(cert)}\n</data></array><key>ExpirationDate</key><date>2030-01-01T00:00:00Z</date><key>Entitlements</key><dict><key>application-identifier</key><string>ABC.${app}</string><key>com.apple.developer.team-identifier</key><string>ABC</string><key>get-task-allow</key><true/><key>keychain-access-groups</key><array><string>ABC.*</string></array></dict></dict></plist>junk"
+fn profile(cert []byte, app, day str) str {
+	return "junk<?xml version=\"1.0\"?><plist><dict><key>DeveloperCertificates</key><array><data>\n\t${base64_encode(cert)}\n</data></array>${day}<key>Entitlements</key><dict><key>application-identifier</key><string>ABC.${app}</string><key>com.apple.developer.team-identifier</key><string>ABC</string><key>get-task-allow</key><true/><key>aps-environment</key><string>production</string><key>com.apple.developer.associated-domains</key><string>*</string><key>keychain-access-groups</key><array><string>ABC.*</string></array></dict></dict></plist>junk"
+}
+
+const DAY = "<key>ExpirationDate</key><date>2030-01-01T00:00:00Z</date>"
+
+// The maker with a profile for these apps.
+fn maker_for(text str, cert []byte, app str) !ios.Maker {
+	certs := pem_certificates(text)
+	m := ios.maker(text, [certs[0], certs[0]])?
+	ios.allow(m, profile(cert, app, DAY))?
+	return m
 }
 
 test "an app for a phone is signed by the certificate that the profile names" {
 	text := android.new_upload()?
-	certs := pem_certificates(text)
-	assert contains(error_of(ios.maker(text, profile(certs[0], "*"), certs)) or "", "AppleWWDRCAG3")
-	append(certs, certs[0])
-	assert contains(error_of(ios.maker(text, "junk", certs)) or "", "cannot be read")
-	m := ios.maker(text, profile(certs[0], "*"), certs)?
+	cert := pem_certificates(text)[0]
+	// It is its own issuer; another one is not.
+	other := pem_certificates(android.new_upload()?)[0]
+	for certs in [[cert], [cert, other]] { assert contains(error_of(ios.maker(text, certs)) or "", "AppleWWDRCAG3") }
+	m := maker_for(text, cert, "*")?
+	assert contains(error_of(ios.allow(m, "junk")) or "", "mobileprovision")
+	assert contains(error_of(ios.allow(m, profile(cert, "*", ""))) or "", "until when")
 	now := 1900000000 - 200000000
+	own := x509_parse(cert)?
+	assert contains(ios.refused(m, "br.com.x", own.not_after + 1), "the certificate has ended on 20")
+	assert contains(ios.refused(m, "br.com.x", own.not_before - 1), "begins only")
+	m = maker_for(text, cert, "*")?
+	now = own.not_before + 1
 	assert m.team == "ABC" && ios.refused(m, "br.com.x", now) == ""
-	assert contains(ios.refused(m, "br.com.x", 2000000000), "has ended")
-	assert contains(ios.refused(ios.maker(text, profile(certs[0], "br.com.y"), certs)?, "br.com.x", now), "is for br.com.y")
-	assert contains(ios.refused(ios.maker(text, profile([1, 2], "*"), certs)?, "br.com.x", now), "does not name")
+	assert contains(ios.refused(m, "br.com.x", min(own.not_after, 2000000000)), "profile has ended")
+	assert contains(ios.refused(maker_for(text, cert, "br.com.y")?, "br.com.x", now), "is for br.com.y")
+	assert contains(ios.refused(maker_for(text, [1, 2], "*")?, "br.com.x", now), "does not name")
+	// Only what the app needs, with its own name also where the profile is for a family of names.
+	assert ios.plist(ios.rights(maker_for(text, cert, "br.com.*")?, "br.com.x")) == ios.plist(ios.rights(m, "br.com.x"))
+	assert ios.plist(ios.rights(m, "br.com.x")) == ios.plist(ios.Table([ios.Pair{name: "application-identifier", value: ios.Text("ABC.br.com.x")}, ios.Pair{name: "com.apple.developer.team-identifier", value: ios.Text("ABC")}, ios.Pair{name: "get-task-allow", value: ios.Truth(true)}]))
 
 	files := made([], true)?
 	ios.sign(files, "br.com.x", m, now)?
@@ -196,7 +216,54 @@ test "the picture has no holes, in the sizes of the system" {
 	// The fruit, in the middle.
 	middle := 361 * 60 + 1 + 180
 	assert rows[middle] > 200 && rows[middle + 2] < 100
-	assert ios.scaled("no picture", 120, 0) == "no picture"
+}
+
+// A PNG of 2 by 2 dots, all with the same bytes.
+fn small(depth, kind, row int, dots str, more [][]str) []byte {
+	table := android.crc_table()
+	head := []
+	for v in [2, 2] { android.be(head, v) }
+	push(head, "${chr(depth)}${chr(kind)}\0\0${chr(row)}")
+	out := bytes("\x89PNG\r\n\x1a\n")
+	append(out, android.png_part(table, "IHDR", str(head))...)
+	for m in more { append(out, android.png_part(table, m[0], m[1])...) }
+	append(out, android.png_part(table, "IDAT", zlib_compress("\0${dots}\0${dots}"))...)
+	return out
+}
+
+fn eight(p ios.Picture) []int { return map(p.dots[..8], b => int(b)) }
+
+test "pictures of every depth are read, and others are refused" {
+	// 16 bits for each of red, green, blue and what covers; 16 bits with one colour for the holes; two colours of a palette
+	deep := ios.read_icon(str(small(16, 6, 0, "\xFF\xF0\x80\x81\x00\x10\x40\x3F\xFF\xFF\x00\x00\x00\x00\x00\x00", [])))?
+	assert eight(deep) == [255, 128, 0, 64, 255, 0, 0, 0]
+	assert eight(ios.read_icon(str(small(16, 0, 0, "\x12\x34\x12\x35", [["tRNS", "\x12\x34"]])))?) == [18, 18, 18, 0, 18, 18, 18, 255]
+	assert eight(ios.read_icon(str(small(1, 3, 0, "\x40", [["PLTE", "\x01\x02\x03\x04\x05\x06"]])))?) == [1, 2, 3, 255, 4, 5, 6, 255]
+	assert eight(ios.read_icon(str(small(2, 0, 0, "\x60", [])))?) == [85, 85, 85, 255, 170, 170, 170, 255]
+	assert contains(error_of(ios.read_icon(str(small(8, 0, 1, "ab", [])))) or "", "interlaced")
+	assert contains(error_of(ios.read_icon(str(small(8, 2, 0, "ab", [])))) or "", "not whole")
+}
+
+test "a page without the internet is closed in, and another is not" {
+	closed := made([], false)?["Info.plist"]
+	assert contains(closed, "<key>Closed</key>") && contains(closed, "NSPhotoLibraryAddUsageDescription")
+	for line in ["allow internet", "server https://a.example"] { assert !contains(made([line], false)?["Info.plist"], "<key>Closed</key>") }
+}
+
+test "names that no property list can have are refused" {
+	for name in ["A\x01B", "A\xFFB", "A\xEF\xBF\xBFB"] { assert contains(error_of(android.settings("x", "1", ["name ${name}"])) or "", "`app name") }
+	assert android.settings("x", "1", ["name Ação 🍒 & <b>"])?.label == "Ação 🍒 & <b>"
+	a := android.settings("x", "1", [])?
+	assert contains(error_of(ios.bundle(a, {"a\x01.js": "1"}, "", [], false)) or "", "cannot have")
+}
+
+test "the name that the build proposes is one that it takes" {
+	report := []
+	a := android.settings("my_notes", "1", [])?
+	a.id = ios.app_id(a)
+	commands.about(a, report)
+	assert contains(report[1], "`app id br.com.example.my_notes`")
+	assert android.settings("x", "1", ["id br.com.example.my_notes"])?.id == "br.com.example.my_notes"
 }
 
 test "a directory that is no app of ours stays" {

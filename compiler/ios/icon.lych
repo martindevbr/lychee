@@ -10,33 +10,45 @@ struct Picture {
 	dots []byte
 }
 
-// A picture with 8 bits for each colour and whole rows, as most programs write them; none for others.
-fn _read(png str) ?Picture {
-	if !android.is_png(png) { return none }
+// Reads a PNG of any depth, but not one that is stored in seven passes.
+fn read_icon(png str) !Picture {
+	broken := "the PNG is not whole"
 	p := Picture{}
 	kind := -1
+	depth := 0
 	pressed := make([]byte, 0)
 	colors := ""
 	holes := ""
 	at := 8
 	while at + 12 <= len(png) {
 		n := _number(png, at)
-		if at + 12 + n > len(png) { return none }
+		if at + 12 + n > len(png) { fail broken }
 		name := png[at + 4..at + 8]
 		data := png[at + 8..at + 8 + n]
 		if name == "IHDR" && n == 13 {
 			p.wide = _number(data, 0)
 			p.high = _number(data, 4)
+			depth = int(data[8])
 			kind = int(data[9])
-			if data[8] != 8 || data[12] != 0 || p.wide < 1 || p.high < 1 || p.wide > 4096 || p.high > 4096 { return none }
+			if data[12] != 0 { fail "it is an interlaced PNG: save it without that" }
+			if p.wide < 1 || p.high < 1 || p.wide > 4096 || p.high > 4096 { fail "it is ${p.wide} by ${p.high}, and may have up to 4096 dots on a side" }
 		} else if name == "PLTE" { colors = data } else if name == "tRNS" { holes = data } else if name == "IDAT" { push(pressed, data) }
 		at += 12 + n
 	}
-	step := {0: 1, 2: 3, 3: 1, 4: 2, 6: 4}[kind] or 0
-	if step == 0 { return none }
-	rows := zlib_decompress(str(pressed)) catch e { return none }
-	line := p.wide * step
-	if len(rows) < p.high * (line + 1) { return none }
+	parts := {0: 1, 2: 3, 3: 1, 4: 2, 6: 4}[kind] or 0
+	if parts == 0 || !contains([1, 2, 4, 8, 16], depth) { fail broken }
+	rows := zlib_decompress(str(pressed)) catch e { fail broken }
+	line := (p.wide * parts * depth + 7) / 8
+	if len(rows) < p.high * (line + 1) { fail broken }
+	// How far to the left the same byte of the dot before is.
+	step := max(1, parts * depth / 8)
+	top := (1 << depth) - 1
+	// A colour that stands for a hole, of pictures without a palette.
+	hole := [-1, -1, -1, -1]
+	if (kind == 0 || kind == 2) && len(holes) >= 2 * parts {
+		for k in 0..parts { hole[k] = (int(holes[2 * k]) << 8) | int(holes[2 * k + 1]) }
+	}
+	all := [0, 0, 0, 0]
 	before := make([]int, line)
 	for y in 0..p.high {
 		from := y * (line + 1)
@@ -54,26 +66,35 @@ fn _read(png str) ?Picture {
 			now[x] = (int(rows[from + 1 + x]) + more) & 255
 		}
 		for x in 0..p.wide {
-			k := x * step
-			c := now[k]
-			if kind == 2 || kind == 6 {
-				full := 255
-				if kind == 6 { full = now[k + 3] }
-				_dot(p, c, now[k + 1], now[k + 2], full)
-			} else if kind == 3 {
-				if c * 3 + 2 >= len(colors) { return none }
-				full := 255
+			same := 0
+			for k in 0..parts {
+				all[k] = _sample(now, x * parts + k, depth)
+				same += int(all[k] == hole[k])
+			}
+			full := 255
+			if same == parts { full = 0 }
+			if kind == 3 {
+				c := all[0]
+				if c * 3 + 2 >= len(colors) { fail broken }
 				if c < len(holes) { full = int(holes[c]) }
 				_dot(p, int(colors[c * 3]), int(colors[c * 3 + 1]), int(colors[c * 3 + 2]), full)
-			} else {
-				full := 255
-				if kind == 4 { full = now[k + 1] }
-				_dot(p, c, c, c, full)
+				continue
 			}
+			for k in 0..parts { all[k] = (all[k] * 255 + top / 2) / top }
+			if kind >= 4 { full = all[parts - 1] }
+			if parts >= 3 { _dot(p, all[0], all[1], all[2], full) } else { _dot(p, all[0], all[0], all[0], full) }
 		}
 		before = now
 	}
 	return p
+}
+
+// The value `k` of a row whose values have this many bits.
+fn _sample(row []int, k, depth int) int {
+	if depth == 16 { return (row[2 * k] << 8) | row[2 * k + 1] }
+	if depth == 8 { return row[k] }
+	at := k * depth
+	return (row[at / 8] >> (8 - depth - at % 8)) & ((1 << depth) - 1)
 }
 
 fn _number(s str, at int) int { return (int(s[at]) << 24) | (int(s[at + 1]) << 16) | (int(s[at + 2]) << 8) | int(s[at + 3]) }
@@ -92,9 +113,8 @@ fn _nearest(left, up, corner int) int {
 	return corner
 }
 
-// The picture as a PNG of side by side dots on the colour `ground`; one that cannot be read stays as it is.
-fn scaled(png str, side, ground int) str {
-	p := _read(png) or return png
+// The picture as a PNG of side by side dots on the colour `ground`.
+fn scaled(p Picture, side, ground int) str {
 	rows := make([]byte, 0)
 	for y in 0..side {
 		append(rows, 0)

@@ -21,7 +21,7 @@ fn noted(what, more str) str {
 	parts := parts_of(more)
 	if what != "lychee:note" || len(parts) != 4 { return "no" }
 	_drop(parts[0])
-	note := new_one("UNMutableNotificationContent")
+	note := send(new_one("UNMutableNotificationContent"), "autorelease")
 	send1(note, "setTitle:", ns(parts[2]))
 	send1(note, "setBody:", ns(parts[3]))
 	send1(note, "setSound:", send(oc_class("UNNotificationSound"), "defaultSound"))

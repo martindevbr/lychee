@@ -50,7 +50,7 @@ fn build_ios(path str, module []byte, out str) int {
 fn ios_app(path str, module []byte, out str, report []str) !int {
 	device := ends_with(out, ".ipa")
 	if !device && !ends_with(out, ".app") { fail "an app for iOS is written as NAME.app, for the simulator, or with -o NAME.ipa for an iPhone: ${out}" }
-	p := parts(path, module, report)?
+	p := parts(path, module, report, true)?
 	if p.app.peers { fail "lychee.mod: `app allow peers` is not there on iOS yet, so std/peer would reach nobody (docs/IOS.md)" }
 	// The view cannot answer for https, so the page comes from its server whole.
 	if p.app.server != "" {
@@ -92,7 +92,9 @@ fn ios_maker() !?ios.Maker {
 	if key == "" || profile == "" { fail "an app for an iPhone needs both LYCHEE_IOS_KEY and LYCHEE_IOS_PROFILE" }
 	pem := read_file(key) catch e { fail "cannot read ${key}, which LYCHEE_IOS_KEY names: ${last_error()}" }
 	allowed := read_file(profile) catch e { fail "cannot read ${profile}, which LYCHEE_IOS_PROFILE names: ${last_error()}" }
-	return ios.maker(pem, allowed, pem_certificates(pem)) catch e { fail "the key ${key} cannot be used: ${e}" }
+	m := ios.maker(pem, pem_certificates(pem)) catch e { fail "the key ${key} cannot be used: ${e}" }
+	ios.allow(m, allowed) catch e { fail "the provisioning profile ${profile} cannot be used: ${e}" }
+	return m
 }
 
 // Writes the directory of an app, in the place of one that was written before; anything else of this name stays.

@@ -113,15 +113,42 @@ final class Trial: XCTestCase {
     }
   }
 
+  // "Save Image" needs a word in Info.plist: without it the system ends the app.
+  func test7SavePicture() {
+    app.launch()
+    tap("Share a picture")
+    let save = app.descendants(matching: .any).matching(NSPredicate(format: "label == 'Save Image'")).firstMatch
+    let ok = save.waitForExistence(timeout: 30)
+    picture("72-share-picture")
+    if !ok { print(app.debugDescription) }
+    XCTAssertTrue(ok, "the sheet offers to keep the picture")
+    save.tap()
+    for name in ["Allow", "Allow Full Access", "OK"] {
+      let b = springboard.alerts.buttons[name].firstMatch
+      if b.waitForExistence(timeout: name == "Allow" ? 20 : 1) { picture("73-may-save"); print("TRIAL-UI pressed \(name)"); b.tap(); break }
+    }
+    sleep(3)
+    XCTAssertEqual(app.state, .runningForeground, "the app goes on")
+    picture("74-picture-saved")
+  }
+
+  func test9Window() {
+    app.launch()
+    let link = app.webViews.links["A window"].firstMatch
+    XCTAssertTrue(link.waitForExistence(timeout: 60))
+    link.tap()
+    sees("The second page")
+  }
+
   // A link of `app link`, with the app closed and with it open.
   func test8Link() {
     app.terminate()
-    for (place, name) in [("add/one?text=it%27s", "80-link-start"), ("add/two", "81-link-open")] {
+    for (place, name) in [("add/one?text=it%27s", "80-link-start"), ("add/two#x", "81-link-open")] {
       XCUIDevice.shared.system.open(URL(string: "trial-ios://" + place)!)
       let open = springboard.buttons["Open"].firstMatch
       if open.waitForExistence(timeout: 10) { open.tap() }
       XCTAssertTrue(app.wait(for: .runningForeground, timeout: 20))
-      sees(place.contains("one") ? "/add/one" : "/add/two")
+      sees(place.contains("one") ? "/add/one" : "/add/two%23x")
       picture(name)
     }
   }
@@ -147,6 +174,11 @@ final class Trial: XCTestCase {
     picture("60-ask")
     allow.tap()
     sees("may notify true")
+    tap("Tell now")
+    let now = springboard.descendants(matching: .any).matching(NSPredicate(format: "label CONTAINS 'with the app open'")).firstMatch
+    XCTAssertTrue(now.waitForExistence(timeout: 20), "a notification with the app open")
+    XCTAssertEqual(app.state, .runningForeground)
+    picture("60-note-open")
     app.terminate()
     let note = springboard.otherElements.descendants(matching: .any).matching(NSPredicate(format: "label CONTAINS 'with the app closed'")).firstMatch
     XCTAssertTrue(note.waitForExistence(timeout: 90), "a notification with the app closed")

@@ -14,6 +14,16 @@ const HEARD = "(() => {
   addEventListener('unhandledrejection', e => say('error: ' + e.reason));
 })()"
 
+// Without `app allow internet` the page reaches nothing but the files of the app. These rules hold for whatever it loads, also in frames
+// and workers; POLICY, a head of each file, says the same once more, and _where refuses the rest.
+const CLOSED = "[{\"trigger\": {\"url-filter\": \".*\"}, \"action\": {\"type\": \"block\"}},
+{\"trigger\": {\"url-filter\": \"^lychee://app/\"}, \"action\": {\"type\": \"ignore-previous-rules\"}},
+{\"trigger\": {\"url-filter\": \"^data:\"}, \"action\": {\"type\": \"ignore-previous-rules\"}},
+{\"trigger\": {\"url-filter\": \"^blob:\"}, \"action\": {\"type\": \"ignore-previous-rules\"}},
+{\"trigger\": {\"url-filter\": \"^about:\"}, \"action\": {\"type\": \"ignore-previous-rules\"}}]"
+
+const POLICY = "default-src lychee: data: blob: 'unsafe-inline' 'unsafe-eval'; form-action lychee:"
+
 fn _heard(me, name, from, message int) {
 	log_line(text_of(send(send(message, "body"), "description")))
 }
@@ -70,6 +80,7 @@ fn _asked(me, name, view, task int) {
 		}
 	}
 	put(heads, "Content-Length", str(send(data, "length")))
+	if fact("Closed") != "" { put(heads, "Content-Security-Policy", POLICY) }
 	reply := oc_4(send(oc_class("NSHTTPURLResponse"), "alloc"), oc_name("initWithURL:statusCode:HTTPVersion:headerFields:"), url, status, ns("HTTP/1.1"), heads)
 	send1(task, "didReceiveResponse:", reply)
 	send1(task, "didReceiveData:", data)
@@ -93,22 +104,34 @@ fn _ours(url int) bool {
 	return text == home() || starts_with(text, "${home()}/")
 }
 
+// Whether an address needs no other computer.
+fn _inside(url int) bool {
+	scheme := lower(text_of(send(url, "scheme")))
+	return _ours(url) || contains(["data", "blob", "about"], scheme)
+}
+
 // 0 to refuse, 1 to go there, 2 for a file that the user gets. A link to another place opens there: in the browser, the mail
 // program, the telephone. Every other scheme is refused.
 fn _where(me, name, view, action, decide int) {
 	url := send(send(action, "request"), "URL")
-	if yes(send(action, "shouldPerformDownload")) {
+	target := send(action, "targetFrame")
+	saves := yes(send(action, "shouldPerformDownload"))
+	if fact("Closed") != "" && (saves || (target != 0 && !yes(send(target, "isMainFrame")))) && !_inside(url) {
+		answer(decide, "q", 0)
+		return
+	}
+	if saves {
 		answer(decide, "q", 2 * int(fact("Saves") != ""))
 		return
 	}
-	target := send(action, "targetFrame")
 	if target != 0 && !yes(send(target, "isMainFrame")) {
 		answer(decide, "q", 1)
 		return
 	}
-	// about:blank is the page that says that there is no connection.
-	here := _ours(url) || text_of(send(url, "absoluteString")) == "about:blank"
-	answer(decide, "q", int(here && target != 0))
+	// about:blank is the page that stands there instead of one that does not come (dialogs.lych). Without a target it is a window of its
+	// own that the page wants: _windowed is asked then.
+	here := _ours(url) || (target != 0 && text_of(send(url, "absoluteString")) == "about:blank")
+	answer(decide, "q", int(here))
 	if !here { _out(url) }
 }
 
@@ -133,8 +156,21 @@ fn _what(me, name, view, reply, decide int) {
 	answer(decide, "q", 2 * int(fact("Saves") != ""))
 }
 
-// The system ended the process of the page, for want of memory: it begins anew.
-fn _ended(me, name, view int) { send(view, "reload") }
+// How often the process of the page ended, and when that began, in milliseconds.
+global ends int
+global since int
+
+// The system ended the process of the page, for want of memory: it begins anew, but not for ever when that always happens.
+fn _ended(me, name, view int) {
+	now := unix_ms()
+	if now - since > 60000 {
+		since = now
+		ends = 0
+	}
+	ends += 1
+	log_line("the process of the page has ended")
+	if ends > 3 { instead(view, 1) } else { send(view, "reload") }
+}
 
 // The camera and the microphone are for <input type=file>; a page gets no stream of them (WKPermissionDecisionDeny).
 fn _filming(me, name, view, origin, frame, kind, decide int) { answer(decide, "q", 2) }
@@ -161,6 +197,7 @@ fn page_class() {
 	oc_on3(c, oc_name("webView:decidePolicyForNavigationAction:decisionHandler:"), _where, "v@:@@@?")
 	oc_on3(c, oc_name("webView:decidePolicyForNavigationResponse:decisionHandler:"), _what, "v@:@@@?")
 	oc_get4(c, oc_name("webView:createWebViewWithConfiguration:forNavigationAction:windowFeatures:"), _windowed, "@@:@@@@")
+	oc_on1(c, oc_name("lycheeRules:error:"), _ruled, "v@:@")
 	oc_on1(c, oc_name("webViewWebContentProcessDidTerminate:"), _ended, "v@:@")
 	oc_on5(c, oc_name("webView:requestMediaCapturePermissionForOrigin:initiatedByFrame:type:decisionHandler:"), _filming, "v@:@@@q@?")
 	dialogs(c)

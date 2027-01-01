@@ -9,6 +9,8 @@ global window int
 global answers int
 // what the app was made with: the dictionary Lychee of its Info.plist
 global facts int
+// the first request, which waits until nothing but the app's own files can be reached
+global first int
 
 fn fact(name str) str { return text_of(send1(facts, "objectForKey:", ns(name))) }
 
@@ -86,7 +88,27 @@ fn _loaded(me, name int) {
 	_paint()
 }
 
-fn open(place str) { send1(web, "loadRequest:", send1(oc_class("NSURLRequest"), "requestWithURL:", address("${home()}/${place}"))) }
+// Shows the page. One that may not use the internet is shown only when the browser view has taken the rules for that.
+fn open(place str) {
+	first = send(send1(oc_class("NSURLRequest"), "requestWithURL:", address("${home()}/${place}")), "retain")
+	if fact("Closed") == "" {
+		send1(web, "loadRequest:", first)
+		return
+	}
+	done := block(oc_code(oc_class("LycheePage"), oc_name("lycheeRules:error:")), [])
+	send3(send(oc_class("WKContentRuleListStore"), "defaultStore"), "compileContentRuleListForIdentifier:encodedContentRuleList:completionHandler:", ns("lychee"), ns(CLOSED), done)
+}
+
+// WebKit has read the rules, and says so on the main thread.
+fn _ruled(me, rules, error int) {
+	if rules == 0 {
+		log_line("the page is not shown, because its rules were refused: ${text_of(send(error, "localizedDescription"))}")
+		instead(web, 2)
+		return
+	}
+	send1(send(send(web, "configuration"), "userContentController"), "addContentRuleList:", rules)
+	send1(web, "loadRequest:", first)
+}
 
 // The address where the page stands, without a / at the end: the app's own, or that of its server.
 fn home() str {
@@ -106,7 +128,8 @@ fn _linked(links int) str {
 	if !starts_with(lower(text), "${word}:") { return "" }
 	text = text[len(word) + 1..]
 	while starts_with(text, "/") { text = text[1..] }
-	return "#/${text}"
+	// An address has one #, and iOS 16 takes none with two.
+	return "#/${replace(text, "#", "%23")}"
 }
 
 fn _opened(me, name, scene, links int) {

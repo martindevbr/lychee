@@ -1,6 +1,7 @@
 // An app for iOS around a page: its Info.plist and the files of its directory. What lychee.mod says is read by android.settings,
 // because it means the same on both.
 
+import "std/json"
 import "../android"
 
 fn _texts(all []str) Value { return List(map(all, s => Text(s))) }
@@ -30,6 +31,7 @@ fn info(a android.App, types [][]str, device bool) !Value {
 	}
 	if a.notes { append(facts, Pair{name: "Notes", value: Text("yes")}) }
 	if a.saves { append(facts, Pair{name: "Saves", value: Text("yes")}) }
+	if !a.internet { append(facts, Pair{name: "Closed", value: Text("yes")}) }
 	append(facts, Pair{name: "Types", value: Table(map(types, t => Pair{name: t[0], value: Text(_type(t[1]))}))})
 	scene := Table([Pair{name: "UISceneConfigurationName", value: Text("app")}, Pair{name: "UISceneDelegateClassName", value: Text("LycheeScene")}])
 	scenes := Table([Pair{name: "UIApplicationSupportsMultipleScenes", value: Truth(false)}, Pair{name: "UISceneConfigurations", value: Table([Pair{name: "UIWindowSceneSessionRoleApplication", value: List([scene])}])}])
@@ -60,6 +62,8 @@ fn info(a android.App, types [][]str, device bool) !Value {
 		// Without these the system ends an app whose page offers the camera in <input type=file>.
 		Pair{name: "NSCameraUsageDescription", value: Text("To take a picture that you want to use here.")},
 		Pair{name: "NSMicrophoneUsageDescription", value: Text("For the sound of a film that you want to use here.")},
+		// "Save Image", when the page shares a picture.
+		Pair{name: "NSPhotoLibraryAddUsageDescription", value: Text("To keep a picture that you save.")},
 		Pair{name: "Lychee", value: Table(facts)},
 	]
 	if a.link != "" {
@@ -97,7 +101,11 @@ fn bundle(a android.App, files map[str]str, icon str, program []byte, device boo
 	sizes := [["AppIcon60x60@2x.png", "120"], ["AppIcon60x60@3x.png", "180"], ["AppIcon76x76@2x~ipad.png", "152"]]
 	image := icon
 	if image == "" { image = android.picture() }
-	for s in sizes { out[s[0]] = scaled(image, parse_int(s[1])?, a.color) }
-	for n in android.packed(files) { out["page/${n}"] = files[n] }
+	p := read_icon(image) catch e { fail "the icon ${a.icon} cannot be used: ${e}" }
+	for s in sizes { out[s[0]] = scaled(p, parse_int(s[1])?, a.color) }
+	for n in android.packed(files) {
+		if !android.is_line(n) { fail "the name ${json_quote(n)} has a sign that the list of files of an app cannot have" }
+		out["page/${n}"] = files[n]
+	}
 	return out
 }

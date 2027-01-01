@@ -1,0 +1,49 @@
+// Each way has its name as the path at the server, which tests/ios/server.py writes down.
+const AT = 'https://localhost:8444/';
+const add = (tag, more) => document.body.appendChild(Object.assign(document.createElement(tag), more));
+const inWorker = code => new Worker(URL.createObjectURL(new Blob([code])));
+const ways = {
+  fetch: () => fetch(AT + 'fetch'),
+  post: () => fetch(AT + 'post', { method: 'POST', mode: 'no-cors', body: 'secret', keepalive: true }),
+  request: () => { const r = new XMLHttpRequest(); r.open('GET', AT + 'request'); r.send(); },
+  image: () => add('img', { src: AT + 'image' }),
+  style: () => add('link', { rel: 'stylesheet', href: AT + 'style' }),
+  ground: () => { document.body.style.backgroundImage = `url(${AT}ground)`; },
+  font: () => new FontFace('x', `url(${AT}font)`).load(),
+  script: () => add('script', { src: AT + 'script' }),
+  module: () => import(AT + 'module'),
+  frame: () => add('iframe', { src: AT + 'frame' }),
+  written: () => add('iframe', { srcdoc: `<img src="${AT}written">` }),
+  moved: () => add('iframe', { srcdoc: `<script>location = '${AT}moved'</script>` }),
+  object: () => add('object', { data: AT + 'object', type: 'text/html' }),
+  film: () => add('video', { src: AT + 'film', preload: 'auto' }),
+  events: () => new EventSource(AT + 'events'),
+  socket: () => new WebSocket(AT.replace('https', 'wss') + 'socket'),
+  beacon: () => navigator.sendBeacon(AT + 'beacon', 'secret'),
+  form: () => { add('iframe', { name: 'into' }); add('form', { action: AT + 'form', method: 'POST', target: 'into' }).submit(); },
+  ping: () => { const a = add('a', { href: '#here', ping: AT + 'ping' }); a.click(); },
+  prefetch: () => add('link', { rel: 'prefetch', href: AT + 'prefetch' }),
+  preload: () => add('link', { rel: 'preload', as: 'image', href: AT + 'preload' }),
+  worker: () => inWorker(`fetch('${AT}worker')`),
+  imported: () => inWorker(`importScripts('${AT}imported')`),
+  download: () => add('a', { href: AT + 'download', download: 'x.txt' }).click(),
+  preconnect: () => add('link', { rel: 'preconnect', href: AT }),
+};
+
+(async () => {
+  for (const [name, go] of Object.entries(ways)) {
+    try { await Promise.race([go(), new Promise(done => setTimeout(done, 1500))]); } catch (e) { console.log(`TRIAL ${name}: ${e}`); }
+    await new Promise(done => setTimeout(done, 200));
+  }
+  // What the app has itself is there.
+  const own = await (await fetch('own.txt')).text();
+  const blob = await new Promise(done => { inWorker(`postMessage('blob')`).onmessage = e => done(e.data); setTimeout(() => done('no blob'), 9000); });
+  const data = await new Promise(done => add('img', { onload: () => done('data'), onerror: () => done('no data'), src: 'data:image/svg+xml,<svg xmlns="http://www.w3.org/2000/svg" width="9" height="9"/>' }));
+  const frame = await new Promise(done => add('iframe', { onload: e => done(e.target.contentDocument.body.textContent.trim()), src: 'own.txt' }));
+  console.log(`TRIAL its own: ${own.trim()} ${blob} ${data} ${frame}`);
+  console.log(`TRIAL there are WebRTC ${typeof RTCPeerConnection} WebTransport ${typeof WebTransport}`);
+  console.log('TRIAL tried all');
+  await new Promise(done => setTimeout(done, 4000));
+  location = AT + 'navigate';
+  setTimeout(() => console.log('TRIAL still here'), 3000);
+})();
