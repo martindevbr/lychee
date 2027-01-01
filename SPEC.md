@@ -69,7 +69,7 @@ test "parse" {
 - Maps keep the order of insertion. A key is an int, a str or a struct of such fields: `seen[Cell{x: 1, y: 2}] = true`. `==` compares lists and structs by content.
 - There are no globals but `const`, and one result per function: return a struct. `if` and `match` give no value.
 - `defer close(h)` runs when its block (not the function) ends; `errdefer undo(h)` only on an error.
-- Types: `int float byte bool str []T map[K]V ?T chan T fn(int) str`; generic `fn first[T](xs []T) ?T`, `struct Pair[A, B] { a A  b B }`. A field may have its own value: `n int = 3`. `type Cents int` (or float, byte, str) mixes with no other type: `Cents(n)` in, `int(c)` out; `+ -` and comparisons with a Cents or a literal, `* / %` by a plain int.
+- Types: `int float byte bool str []T map[K]V ?T chan T fn(int) str`; generic `fn first[T](xs []T) ?T`, `struct Pair[A, B] { a A  b B }`. A field may have its own value: `n int = 3`. `type Cents int` mixes with no other type: `Cents(n)`, `int(c)`; `c + 5`, `c * n`, `c < d` work.
 - A default or an exit follows `or` without braces: `or 0`, `or none`, `or return`, `or continue`, `or fail "no ${x}"`. Several statements need `catch`: `x := f() catch e { eprintln(e); return }`, whose block leaves or ends with a value.
 - `if v := x or none { }` always works: for a `?T`, for `m[k]` and for a call that may fail. Before a comparison use parentheses: `(m["a"] or "") == s`.
 - A variable with its type: `var n ?int = none`, `var xs []Row = []`; `[]` and `{}` alone take their type from the first use.
