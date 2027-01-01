@@ -76,6 +76,7 @@ fn begin_stage(d Side, l Live) ! {
 	t := l.task
 	words := {"tmp": l.tmp, "made": "${l.tmp}/made", "own": l.place}
 	vars := ["TMPDIR=${l.tmp}", "TEMP=${l.tmp}", "TMP=${l.tmp}"]
+	if in_user_temp(l) { vars = [] }
 	for e in t.env { append(vars, fill(e, words)) }
 	cmd := t.cmd
 	dir := "${l.place}/${t.dir}"
@@ -93,6 +94,18 @@ fn begin_stage(d Side, l Live) ! {
 	starts := l.most
 	if l.task.vast { starts = 0 }
 	l.proc = s.spawn(located(map(cmd, x => fill(x, words)), l.place), dir, vars, l.log, starts)?
+}
+
+// Whether a task is at its second run, with the temporary directory of the user.
+fn in_user_temp(l Live) bool { return l.stage > len(l.task.make) + 1 }
+
+// Starts the second run of a task whose first one passed; false when there is none to do.
+fn run_twice(d Side, l Live) !bool {
+	if !l.task.twice || in_user_temp(l) || verdict(l.task, d.project, 0, get_file(l.log), 0) != "" { return false }
+	d.s.stop(l.proc)
+	l.stage = len(l.task.make) + 2
+	begin_stage(d, l)?
+	return true
 }
 
 // Whether one of the texts of `unless` is in what the commands of `make` printed, or, with
@@ -175,6 +188,7 @@ fn end_task(d Side, l Live, code int, why str) bool {
 		if said == "exit code 1" { said = why }
 	}
 	if said != "" && !starts_with(said, "blocked") && l.peak > l.most * 9 / 10 { said = "killed: at its limit of ${l.most} MB" }
+	if said != "" && in_user_temp(l) { said += ", with the temporary directory of the user, after it passed with one of its own" }
 	name := l.task.name
 	killed := starts_with(said, "killed")
 	again := killed && !l.alone

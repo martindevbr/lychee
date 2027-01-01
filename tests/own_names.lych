@@ -253,6 +253,13 @@ test "texts, lists, maps and the rest" {
 	assert ps[0].name == "a" && ps[0] != ps[1] && "${ps[0]}" == "Point{x: 1, name: \"a\", w: 0.5}"
 	append(ps, ps[0])
 	remove(ps, 0)
+	// The push above takes no list, so this is the one of the list.
+	qs := []
+	qs.push(4)
+	qs.push(5)
+	raw := make([]byte, 0)
+	raw.push("ab")
+	assert qs == [4, 5] && len(raw) == 2
 	assert len(ps[1..]) == 1 && contains([1, 2, 3], 2)
 	n := 0
 	for shape in [Dot, Line(3, "x")] {

@@ -207,14 +207,14 @@ One line per file, from the first comment of each. [ARCHITECTURE.md](ARCHITECTUR
 | interp/repeat | 410 | Part of interp: runs a program again from its recording (tape) |
 | interp/run | 450 | Part of interp: runs the instructions of the current thread |
 | interp/secret | 160 | Part of interp: follows secrets through a program, in the checking mode |
-| interp/shadow | 370 | Part of interp: the checking mode (LYCHEE_INTERP=check): what each byte of the program's memory may be used for |
+| interp/shadow | 380 | Part of interp: the checking mode (LYCHEE_INTERP=check): what each byte of the program's memory may be used for |
 | interp/state | 370 | Part of interp: what a running program is made of: its memory, threads and frames, and how memory is reached |
 | interp/tape | 260 | Part of interp: reads a recording, which std/os_linux_record.lych has written. docs/RECORDING.md describes the file |
 | interp_tests | 180 | Tests of the interpreter written in Lychee: whole programs, by their exit code, and the map of the checking mode |
 | ir/ir | 410 | The intermediate form between the typed tree and machine code |
 | ir/single | 50 | Floats of 32 bits, worked out with ints: what IU_F2S and IU_S2F do, for the interpreter and the proofs |
 | ir/vectors | 280 | Programs for vectors: their operations, and which register each value gets. opt/vec.lych makes them, x64/vec.lych writes them out |
-| ir_tests | 530 | Tests of the back end written in Lychee, from the lowering to the executable files |
+| ir_tests | 520 | Tests of the back end written in Lychee, from the lowering to the executable files |
 | layers_tests | 50 | Tests that the packages of the compiler are layers: each uses only those before it in the list. lychee test compiler/layers_tests.lych The language allows ... |
 | limits_tests | 170 | Tests of limits for one run (`lychee run --only`), of `allow time` and `allow memory`, and of `lychee can --since` |
 | load/dir | 210 | Directories as packages (docs/PACKAGES.md): which files belong to one, how it is loaded, and when a file given alone is read again with the files beside it |
@@ -226,7 +226,7 @@ One line per file, from the first comment of each. [ARCHITECTURE.md](ARCHITECTUR
 | load/load | 560 | The loader: it reads the main file, the prelude, the operating system layer and every import, and combines them into one program with the generated entry ... |
 | load/names | 330 | The names each file sees: private names, clashes, `import as` |
 | load/parse | 70 | Part of load: the parse of each file, which one command or the language server keeps for the next program |
-| load/pkg | 320 | Packages: libraries kept in git repositories |
+| load/pkg | 330 | Packages: libraries kept in git repositories |
 | load/pkg_hash | 30 | The SHA-256 of the files of a package, which lychee.lock pins |
 | load/prepare | 390 | Makes the data that prepared.lych reads, when the compiler compiles itself: library.dat beside this file is empty, and `prepare` puts the data in its place |
 | load/prepared | 240 | The standard library as the compiler holds it beside its source: what a file defines, without reading it, and the checked bodies of most functions ... |
@@ -236,7 +236,7 @@ One line per file, from the first comment of each. [ARCHITECTURE.md](ARCHITECTUR
 | load/target | 390 | What the compiler knows about each system it builds for, besides the code generator itself. docs/BACKEND.md, "Adding a target", says what a new one must supply |
 | lookup_tests | 60 | `lychee doc` with all that a task needs: what it finds for names, modules and plain words, and how long it is |
 | lower/borrow | 450 | Which references need no count of their own |
-| lower/call | 450 | Lowers calls and intrinsics |
+| lower/call | 460 | Lowers calls and intrinsics |
 | lower/cycles | 570 | Which types of a program can form cycles of references, so that only these pay for finding them |
 | lower/defer | 220 | `defer` and `errdefer`: what runs when a block is left |
 | lower/emit | 310 | Writes blocks and instructions, and the reference counting of values |
@@ -245,7 +245,7 @@ One line per file, from the first comment of each. [ARCHITECTURE.md](ARCHITECTUR
 | lower/fields | 280 | Fields that no program text ever gives another value than the empty one: a read of them is that value |
 | lower/keep | 220 | References that a function may borrow, because something else keeps them alive |
 | lower/layouts | 80 | The text that says how the structs and enums of a copied value are laid out (check.copy_defs), as the program has it: with places instead of names, so that ... |
-| lower/lower | 220 | Typed tree to intermediate form |
+| lower/lower | 230 | Typed tree to intermediate form |
 | lower/missing | 90 | What a program reaches that its target does not have: threads, files, a network |
 | lower/onto | 500 | `out += x` for texts: the longer text goes into the memory of the old one when nobody else holds that |
 | lower/state | 370 | What the lowering works on: constants, the state of a function, static objects |
@@ -315,7 +315,7 @@ One line per file, from the first comment of each. [ARCHITECTURE.md](ARCHITECTUR
 | powers/report | 190 | What a program can do, in lines for lychee.mod, and what of it goes beyond the limits there |
 | powers/since | 50 | What a program and its packages can do that an earlier version of it could not |
 | powers/targets | 170 | The targets of powers in words, and whether the limits of lychee.mod cover them |
-| powers_tests | 440 | Tests of `lychee can` and of the limits in lychee.mod: what a program is said to do, what the compiler refuses, and what is refused while it runs |
+| powers_tests | 450 | Tests of `lychee can` and of the limits in lychee.mod: what a program is said to do, what the compiler refuses, and what is refused while it runs |
 | prepared_tests | 170 | Tests of the library as data (load/prepared.lych): what the compiler makes with it is what it makes from the source, for each target, and the data is there ... |
 | proof/aims | 230 | What a loop compares and changes, and the inputs that are aimed at that (inputs.lych): every number that turns begin with against every element that ... |
 | proof/cover | 180 | What a comparison has shown: which way each condition of the loop went in turns that the vectors made, and which of them needs more inputs, made for it by ... |
@@ -574,14 +574,14 @@ One line per file, from the first comment of each. [ARCHITECTURE.md](ARCHITECTUR
 | os_chip | 490 | System layer for a chip without an operating system: what the ESP32-C3 and the ESP32-S3 share |
 | os_chip_c3 | 190 | The ESP32-C3: its serial ports, pins and exceptions, for os_chip.lych and std/chip |
 | os_chip_float | 320 | Floats of 64 bits without hardware (IEEE 754, to the nearest, ties to even), with the results of x86-64 |
-| os_chip_heap | 590 | The heap of a chip: a fixed piece of memory, blocks in steps of 16 bytes, neighbours joined when it is full |
+| os_chip_heap | 600 | The heap of a chip: a fixed piece of memory, blocks in steps of 16 bytes, neighbours joined when it is full |
 | os_chip_lacks | 90 | What a chip without an operating system does not have, for std modules that name it: files and sockets |
 | os_chip_math | 170 | Arithmetic that a 32-bit chip lacks: division of 64-bit numbers and checked products |
 | os_chip_parallel | 250 | `parallel for` on the two processors of the ESP32-S3; std/prelude_parallel.lych has the rest |
-| os_chip_s3 | 310 | The ESP32-S3: its serial ports, pins and exceptions, for os_chip.lych and std/chip |
+| os_chip_s3 | 320 | The ESP32-S3: its serial ports, pins and exceptions, for os_chip.lych and std/chip |
 | os_chip_text | 160 | Text functions of the prelude for a chip of 32 bits, which reads words only at multiples of four |
 | os_chip_threads | 570 | Threads on the two processors of the ESP32-S3 |
-| os_chip_trap | 210 | The report of errors on a chip: the message, the line and the calls, sent to the serial port |
+| os_chip_trap | 540 | The report of errors on a chip: the message, the line and the calls, sent to the serial port |
 | os_lib | 390 | Libraries made of Lychee (`lychee build --lib`): what stands between the program that loads one and its functions |
 | os_linux | 580 | Operating system layer for Linux x86-64 |
 | os_linux_arm64 | 200 | Operating system layer for Linux on ARM64: what differs from x86-64 |
@@ -651,7 +651,7 @@ One line per file, from the first comment of each. [ARCHITECTURE.md](ARCHITECTUR
 | prelude_system | 370 | Core library: arguments, input, time, random numbers, environment and other programs |
 | prelude_text | 530 | Core library: functions over texts, and small ones over numbers and lists |
 | prelude_threads | 470 | Core library: threads, spawn and wait, and the memory that threads share |
-| prelude_trace | 490 | Core library: recover points and stack traces |
+| prelude_trace | 510 | Core library: recover points and stack traces |
 | proc | 150 | Programs that are started without waiting for them: how they are doing, what they use, and an end that reaches all they started |
 | proc_open | 530 | Part of std/proc: programs whose input and outputs are channels |
 | profile | 80 | What `lychee profile` puts into a program besides itself: samples of where it is, written to the file that LYCHEE_PROFILE names |
@@ -724,10 +724,10 @@ One line per file, from the first comment of each. [ARCHITECTURE.md](ARCHITECTUR
 | wire_line | 250 | Part of std/wire: messages as lines of a serial port or a pipe, and the side that offers functions there, in one thread: what a microcontroller needs |
 | wire_net | 20 | Part of std/wire: a connection to a server, outside of a browser |
 | wire_page | 80 | Part of std/wire: a connection to a server from a page, over the WebSocket of the browser (or of node) |
-| wire_serve | 530 | Part of std/wire: a program that offers functions to others over the network, with threads |
+| wire_serve | 540 | Part of std/wire: a program that offers functions to others over the network, with threads |
 | wire_shape | 600 | Part of std/wire: the types of another version of a program, whether they fit, and values turned from one into the other |
 | ws | 330 | WebSockets (RFC 6455): the server side on top of http_serve, and a client for ws:// and wss:// |
-| ws_held | 120 | Part of std/ws: how much memory the connections hold whose other side is a stranger. std/wire keeps the count, and refuses what goes beyond it |
+| ws_held | 140 | Part of std/ws: how much memory the connections hold whose other side is a stranger. std/wire keeps the count, and refuses what goes beyond it |
 | ws_receive | 400 | Part of std/ws: input, frames and their checks |
 | ws_send | 510 | Part of std/ws: output of a connection, and rooms |
 | x509 | 350 | X.509 certificates: DER parsing, signature checks and chain validation for https on Linux (std/tls), and the PEM files of servers (std/tls13) |

@@ -1,0 +1,197 @@
+// Errors that are caught, in a program with rings, for the checking mode of what they leave behind (std/os_chip_trap.lych):
+//   LYCHEE_LOST=check lychee test --target esp32c3 tests/tools/chip_lost.lych
+// There each test runs about thirty times with a request for memory that fails at another place. tests/attempt_left.lych
+// does more of this, and takes many minutes in that mode.
+
+import "std/json"
+
+struct Item { name str  tags []str }
+
+struct Order { id int  items []Item }
+
+struct Node { name str  kids []Node  up ?Node }
+
+fn tree(name str, d int) Node {
+	n := Node{name: name, kids: []}
+	for i in 0..2 {
+		if d > 0 {
+			k := tree("${name}.${i}", d - 1)
+			k.up = n
+			append(n.kids, k)
+		}
+	}
+	return n
+}
+
+// The text of its error is made on the small stack behind the heap.
+fn names(n Node, stop int) str {
+	if len(n.name) == stop { return n.kids[2].name }
+	out := n.name
+	for k in n.kids { out += " " + names(k, stop) }
+	return out
+}
+
+test "rings that an error leaves, beside one that stays" {
+	kept := tree("k", 2)
+	said := names(kept, 0)
+	for n in 0..12 {
+		r := attempt(() => names(tree("t", 2), [0, 3, 5][n % 3])) catch e { "error" }
+		assert (r == "error") == (n % 3 != 0)
+	}
+	assert names(kept, 0) == said
+}
+
+test "what was read from a text" {
+	for n in 0..12 {
+		r := attempt(() => {
+			o := json_decode[Order]("{\"id\": ${n}, \"items\": [{\"name\": \"a${n}\", \"tags\": [\"x\", \"y\"]}]}") or return "bad"
+			return o.items[0].tags[o.id % 3] + o.items[0].name
+		}) catch e { "error" }
+		if n % 3 == 2 { assert r == "error" } else { assert r == ["x", "y"][n % 3] + "a${n}" }
+	}
+}
+
+// The array with the values of a map may be met before the map: it looks like a text then, and its third value like
+// the memory of that.
+test "what a map holds and a function literal uses" {
+	by := make(map[int]Order)
+	held := [() => "none"]
+	for n in 0..60 {
+		attempt(() => {
+			o := json_decode[Order]("{\"id\": ${n}, \"items\": [{\"name\": \"a${n}\", \"tags\": [\"x\", \"y${n}\"]}]}")?
+			by[n % 20] = o
+			text := "kept ${n}"
+			held[0] = () => text + o.items[0].name
+			junk := make([]str, 50, "junk ${n}")
+			junk[len(junk)] = ""
+		}) catch e { "" }
+		assert held[0]() == "kept ${n}a${n}" && by[n % 20].items[0].tags[1] == "y${n}"
+	}
+	for k, o in by { assert o.id == 40 + k && o.items[0].tags == ["x", "y${40 + k}"] }
+}
+
+// A message is packed without gaps, so the address of a channel stands right behind a text of any length.
+struct Ask { name str  reply chan str  say fn() str }
+
+enum Word {
+	Nothing
+	One(chan str)
+	Two(str, ?chan str, []chan int)
+}
+
+fn hurt(n int) int {
+	xs := []
+	for i in 0..30 { append(xs, "junk ${n} ${i}") }
+	return len(xs[n + 100])
+}
+
+// New objects, in the places of any that were freed by mistake.
+fn fresh(n int) []str {
+	out := []
+	for i in 0..n { append(out, "fresh ${i} of some length") }
+	return out
+}
+
+fn answer(c chan str, what str) str {
+	send(c, what)
+	return recv(c) or "closed"
+}
+
+test "channels in messages that wait" {
+	for size in 0..9 {
+		name := "lamp-post"[..size]
+		asks := make(chan Ask, 3)
+		words := make(chan Word, 3)
+		plain := make(chan chan str, 2)
+		maybe := make(chan ?Ask, 2)
+		both := make(chan map[str]chan str, 1)
+		send(asks, Ask{name: name, reply: make(chan str, 2), say: () => "first"})
+		send(words, Two(name, make(chan str, 1), [make(chan int, 1), make(chan int, 1)]))
+		send(words, One(make(chan str, 1)))
+		send(plain, make(chan str, 1))
+		send(maybe, Ask{name: name, reply: make(chan str, 2), say: () => "second"})
+		send(both, {name: make(chan str, 1), "other": make(chan str, 1)})
+		for n in 0..12 { attempt(() => hurt(n)) catch e { } }
+		junk := fresh(20)
+		a := recv(asks)?
+		assert a.name == name && a.say() == "first" && answer(a.reply, "yes ${size}") == "yes ${size}"
+		match recv(words)? {
+			Two(w, c, cs) {
+				assert w == name && len(cs) == 2
+				send(cs[1], size)
+				assert recv(cs[1])? == size
+				if x := c { assert answer(x, "two ${size}") == "two ${size}" } else { assert false }
+			}
+			else { assert false }
+		}
+		match recv(words)? {
+			One(c) { assert answer(c, "one ${size}") == "one ${size}" }
+			else { assert false }
+		}
+		assert answer(recv(plain)?, "plain") == "plain"
+		if b := recv(maybe)? { assert b.say() == "second" && answer(b.reply, "b${size}") == "b${size}" } else { assert false }
+		m := recv(both)?
+		assert answer(m[name], "m${size}") == "m${size}" && answer(m["other"], "o") == "o"
+		assert junk[19] == "fresh 19 of some length"
+	}
+}
+
+// The reply has a request in it that has a channel, which only messages inside messages lead to.
+struct Chain { note str  next chan Chain }
+
+test "a channel that only messages in other channels lead to" {
+	first := make(chan Chain, 1)
+	at := first
+	for k in 0..9 {
+		next := make(chan Chain, 1)
+		send(at, Chain{note: "123456789"[..k], next: next})
+		at = next
+	}
+	at = first
+	for n in 0..12 { attempt(() => hurt(n)) catch e { } }
+	junk := fresh(20)
+	for k in 0..9 {
+		c := recv(at)?
+		assert c.note == "123456789"[..k]
+		at = c.next
+	}
+	assert len(junk) == 20
+}
+
+// The end of a text has the address of the whole one, and the lists of lists are long ones with a block of their own.
+test "ends of texts, lists in lists and options" {
+	// More than the list of a search has room for.
+	many := map(fresh(400), x => Item{name: x, tags: [x + "!"]})
+	words := make([]str, 0)
+	rows := make([][]str, 0)
+	links := make([]?Item, 0)
+	for n in 0..24 {
+		attempt(() => {
+			long := "a text ${n} that is long enough for the end of it to stay in place"
+			append(words, long[7..])
+			append(rows, [long[9..], "x${n}"])
+			var link ?Item = Item{name: long[10..], tags: words[max(n - 2, 0)..]}
+			append(links, link)
+			hurt(n)
+		}) catch e { }
+	}
+	junk := fresh(30)
+	for n in 0..24 {
+		assert words[n] == "${n} that is long enough for the end of it to stay in place" && rows[n][1] == "x${n}"
+		if x := links[n] { assert x.tags[len(x.tags) - 1] == words[n] } else { assert false }
+	}
+	assert len(junk) == 30 && all(many, x => x.tags[0] == x.name + "!")
+}
+
+// While a function of the program compares, some elements are only in the buffers of the sorting.
+test "an error that is caught while a list is sorted" {
+	items := []
+	for n in 0..40 { append(items, Item{name: "item ${(n * 17) % 40 + 100}", tags: ["t${n}"]}) }
+	calls := [0]
+	sort(items, (a, b) => {
+		calls[0] += 1
+		if calls[0] % 5 == 0 { attempt(() => hurt(calls[0])) catch e { } }
+		return a.name < b.name
+	})
+	for k, x in items { assert x.name == "item ${k + 100}" && len(x.tags[0]) >= 2 }
+}

@@ -88,7 +88,10 @@ fn look(cx lower.Cx) Found {
 				if x != "" { append(c, x) }
 			})
 		}
-		append(calls, filter(map(names, x => cx.index[x] or -1), k => k >= 0))
+		// What the library itself makes is no amount of the program. Every request for memory can end in a text of an
+		// error, which is made too: with that the way would lead through the whole runtime.
+		own := !cx.prog.trusted[f.file]
+		append(calls, filter(map(names, x => cx.index[x] or -1), k => k >= 0 && (own || cx.names[k] != "__mk")))
 	}
 	for name in NAMES_OF_PINS {
 		if k := cx.index[name] { w.near[k] = cx.prog.trusted[cx.prog.funcs[k].file] }

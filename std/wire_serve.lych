@@ -256,7 +256,7 @@ fn __wire_message[T](h __WireHost, ws Ws, open map[int]__WireMore, quick __WireQ
 	}
 	s.left[slot] -= len(m) + __WIRE_EACH
 	__held_message_end(__ld(s.held + 16))
-	__held_call(s.held, len(m) * __WIRE_TWICE + __WIRE_EACH) catch e {
+	__held_call_next(__ws_core(ws), s.held, len(m) * __WIRE_TWICE + __WIRE_EACH) catch e {
 		delete(open, id)
 		__wire_drop(s)
 		return
@@ -291,7 +291,7 @@ fn __wire_begin[T](h __WireHost, ws Ws, open map[int]__WireMore, quick __WireQui
 			__wire_refuse(ws, account, __wire_failed(id, "wire: more than ${__WIRE_STREAMS} streams at once"))?
 			return
 		}
-		held := __wire_hold(account, len(r.data) * __WIRE_TWICE + __WIRE_THREAD) catch e {
+		held := __wire_hold(ws, account, len(r.data) * __WIRE_TWICE + __WIRE_THREAD) catch e {
 			__wire_refuse(ws, account, __wire_failed(id, e))?
 			return
 		}
@@ -308,7 +308,7 @@ fn __wire_begin[T](h __WireHost, ws Ws, open map[int]__WireMore, quick __WireQui
 		open[id] = s
 		job.more = s
 	} else {
-		job.held = __wire_hold(account, len(r.data) * __WIRE_TWICE + __WIRE_ANY) catch e {
+		job.held = __wire_hold(ws, account, len(r.data) * __WIRE_TWICE + __WIRE_ANY) catch e {
 			__wire_refuse(ws, account, __wire_failed(id, e))?
 			return
 		}
@@ -330,10 +330,10 @@ fn __wire_begin[T](h __WireHost, ws Ws, open map[int]__WireMore, quick __WireQui
 }
 
 // A call that holds n bytes, those of its message instead of what the message held.
-fn __wire_hold(account, n int) !int {
+fn __wire_hold(ws Ws, account, n int) !int {
 	__held_message_end(account)
 	b := __held_new(account)
-	__held_call(b, n) catch e {
+	__held_call_next(__ws_core(ws), b, n) catch e {
 		__held_call_drop(b)
 		fail e
 	}
@@ -364,6 +364,24 @@ fn __wire_work[T](job __WireJob) {
 		__held_call_drop(held)
 		return
 	}
+	answer := __wire_answer[T](job)
+	core := __ws_core(job.ws)
+	if s := job.more {
+		__wire_ahead(core)
+		close(s.over)
+		// The caller may say nothing for hours: what is left is given back now, not with his next message.
+		for slot, raw in s.raws {
+			while select(raw, 0) == 0 { recv(raw) or break }
+		}
+		__held_user_end(held)
+	}
+	// This thread is needed for others: it does not wait until the caller takes his answers.
+	__wire_answer_now(job.ws, answer, held)
+}
+
+// Runs the function: the message with its answer. What the call took in the memory of this thread is free after it.
+fn __wire_answer[T](job __WireJob) str {
+	held := job.held
 	args := __WireIn{data: job.m, at: job.at, most: __WIRE_ANY / 2, pay: n => __held_call(held, n)?}
 	job.m = ""
 	c := __WireCall{args: args, out: __wire_head(__WIRE_DONE, job.id), id: job.id, say: s => __wire_out(job.ws, s)?, room: wait => __wire_room(job, wait)?, left: {}, more: job.more}
@@ -380,23 +398,11 @@ fn __wire_work[T](job __WireJob) {
 		if time_ms() - from <= __WIRE_QUICK { send(took, job.i) }
 	}
 	why := __get_shared(held + 24)
-	if why != 0 { answer = __wire_failed(job.id, __held_why(why)) }
-	if s := job.more {
-		__wire_out(job.ws, answer) catch e { }
-		close(s.over)
-		// The caller may say nothing for hours: what is left is given back now, not with his next message.
-		for slot, raw in s.raws {
-			while select(raw, 0) == 0 { recv(raw) or break }
-		}
-		__held_user_end(held)
-	} else {
-		// This thread is needed for others: it does not wait until the caller takes his answers.
-		if len(answer) > __WIRE_ANY {
-			__held_call(held, len(answer) * 2) catch e { answer = __wire_failed(job.id, e) }
-		}
-		if __ws_is_mine(__ws_core(job.ws)) { __wire_answer_now(job.ws, answer) } else { ws_send_binary(job.ws, answer) catch e { } }
+	if why != 0 { return __wire_failed(job.id, __held_why(why)) }
+	if job.more == none && len(answer) > __WIRE_ANY {
+		__held_call(held, len(answer) * 2) catch e { return __wire_failed(job.id, e) }
 	}
-	__held_call_drop(held)
+	return answer
 }
 
 fn __wire_room(job __WireJob, wait bool) !int {
@@ -407,18 +413,21 @@ fn __wire_room(job __WireJob, wait bool) !int {
 
 // Sends from any thread. A caller who takes his time makes the function wait, not the memory grow.
 fn __wire_out(ws Ws, m str) ! {
-	core := __ws_core(ws)
-	// The thread that reads sends too, but it may itself be waiting for this one.
-	while __get_shared(core + 88) > __WS_AHEAD && __ws_push(core, 20) { }
+	__wire_ahead(__ws_core(ws))
 	ws_send_binary(ws, m)?
 }
 
-// The answer of a function that was quick, from the thread that reads. It does not wait until the caller takes what is
-// before it: he may be sending, and that has to be read. The call has just found room in the account, where the answer counts.
-fn __wire_answer_now(ws Ws, m str) {
+// The thread that reads sends too, but it may itself be waiting for this one.
+fn __wire_ahead(core int) {
+	while __get_shared(core + 88) > __WS_AHEAD && __ws_push(core, 20) { }
+}
+
+// Sends an answer and gives back what its call held, or 0; the answer itself counts until it has gone. It does not wait
+// until the caller takes what is before it: he may be sending, and that has to be read.
+fn __wire_answer_now(ws Ws, m str, held int) {
 	core := __ws_core(ws)
 	f := __ws_frame(2, __buf(__addr(m)), len(m), false)
-	__ws_put(core, f, false, true)
+	__ws_put_last(core, f, false, __ws_is_mine(core), held)
 	__ws_drop(f)
 	__ws_flush(core)
 }
@@ -428,7 +437,7 @@ fn __wire_answer_now(ws Ws, m str) {
 fn __wire_refuse(ws Ws, account int, m str) ! {
 	n := __held_block(len(m) + 16)
 	if __held_add(account, n) == 0 {
-		__wire_answer_now(ws, m)
+		__wire_answer_now(ws, m, 0)
 		__held_put(account, -n)
 	} else {
 		ws_send_binary(ws, m)?
@@ -495,9 +504,10 @@ fn __wire_pump[E](s __WireMore, raw chan str, to chan E, id, slot int) {
 			used = 0
 		}
 	}
-	close(to)
+	// Before the function sees the end and answers.
 	__held_user_end(held)
 	__held_call_drop(held)
+	close(to)
 }
 
 // Waits up to ms until everything in a channel has been taken. For the only thread that sends to it.

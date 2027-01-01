@@ -177,6 +177,31 @@ test "an error in lychee.mod is told at its place" {
 	delete_tree(dir)?
 }
 
+test "a project that asks for a newer compiler is refused" {
+	dir := make_temp_dir()?
+	// Said before the line that only the newer one may know.
+	for version in ["99.0", "99", "0.9999.1", "v99.0.0"] {
+		write_file("${dir}/lychee.mod", "name x\nsomething new\nlychee ${version}\n")?
+		why := error_of(load.limits_at(dir)) or ""
+		assert starts_with(why, "lychee.mod: line 3: this project needs lychee ${version} or newer; this is ")
+		d := load.project_diag(dir, why)
+		assert d.line == 3 && d.fix == "run `lychee upgrade`"
+	}
+	own := trim(read_file("VERSION")?)
+	for version in ["0.10", "0.1.0", own, "v${own}", "V${own}", "${own}.0", "${own}-rc1", "${own}+"] {
+		write_file("${dir}/lychee.mod", "name x\nlychee ${version}\n")?
+		assert error_of(load.limits_at(dir)) == none
+	}
+	for version in ["latest", "99999999999999999999", "0.99999999999999999999", ">=99.0", "0,99", "0.10.x", "-1", "0..1", "v", "\xD9\xA3"] {
+		write_file("${dir}/lychee.mod", "name x\nlychee ${version}\n")?
+		why := error_of(load.limits_at(dir)) or ""
+		assert why == "lychee.mod: line 2: '${version}' is no version of lychee: write its numbers, as in `lychee 0.10`"
+		d := load.project_diag(dir, why)
+		assert d.line == 2 && d.col == 8 && d.fix == "correct that line"
+	}
+	delete_tree(dir)?
+}
+
 // ---- while it runs ----
 
 // Compiles a program in its project and runs it there.

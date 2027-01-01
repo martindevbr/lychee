@@ -569,7 +569,7 @@ fn worker(jobs chan Job, out chan str) {
 - `f` takes nothing and returns anything or nothing: write a literal around the call. An error that `f` returns comes as it is; that of a runtime error starts with `trap: ` and has the trace, as the program would have printed it: `split(e, "\n")[0]` is its first line.
 - It covers indexes, slices, missing keys, division by zero, overflow, `assert` and stack overflow (the last not in WebAssembly). It does not cover `exit`, a lack of memory, a fault inside a DLL, and an error in a function that the system calls, unless `attempt` stands in that function. On a chip it covers a lack of memory as well, but with a heap that is completely full it cannot start: an `attempt` around it catches that.
 - **What others see stays as it was at that moment.** A list or struct that `f` was changing is half changed; channels stay open, and nobody who waits for a message is told: send one in the `catch`. A database transaction is rolled back.
-- What `f` held in its variables is not freed before the thread ends; function literals that stand in a call, as in `map(xs, x => ...)`, are, with what only they captured. Where many attempts fail, run them on threads that end.
+- What `f` held in its variables is not freed before the thread ends; function literals that stand in a call, as in `map(xs, x => ...)`, are, with what only they captured. Where many attempts fail, run them on threads that end. In a program for a chip that starts no threads it is found and freed from time to time (see [EMBEDDED.md](EMBEDDED.md)).
 - Without an error it costs some 50 ns.
 
 `http_serve` and std/jobs do the same around each handler.
@@ -796,7 +796,7 @@ This long form describes the canonical language. Since 0.3 the compiler also acc
 | `let x = 1`, `let mut x: int = 1`, `var x = 1`, `const x = 1` inside a function | `x := 1` |
 | `fn f(a: int) -> int`, field `name: str` | `fn f(a int) int`, `name str` |
 | `i64 u64 usize`, `f64 double`, `u8 char`, `string`, `boolean` | `int`, `float`, `byte`, `str`, `bool` |
-| `x.f(a)` | `f(x, a)`; also `x.len()`, `xs.push(v)`, `s.contains(t)`, `n.to_string()` |
+| `x.f(a)` | `f(x, a)`; also `x.len()`, `xs.push(v)` (that of the list, unless the first parameter of your own `push` can be a list), `s.contains(t)`, `n.to_string()` |
 | `for cond { }`, `for { }` | `while cond { }`, `while true { }` |
 | `x++`, `x--` | `x += 1`, `x -= 1` |
 | `a and b`, `not a`, `a or b` between booleans | `a && b`, `!a`, `a \|\| b` |
@@ -1599,7 +1599,7 @@ lychee summary github.com/user/repo                  its public signatures
 lychee.mod
 	name example.com/me/app
 	version 0.1.0
-	lychee 0.10                                       the oldest compiler that builds it
+	lychee 0.10                                       the oldest compiler that builds it; an older one says so and stops
 	require github.com/user/repo v1.2.0
 	require example.com/team/lib v0.3.0 from ../lib
 

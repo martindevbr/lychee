@@ -205,7 +205,9 @@ fn lock_tree(want []Require, lock []Locked, cache str, lines []str) ! {
 		file := paths.px_join(pk_dir(cache, r.path, got.commit), "lychee.mod")
 		if !file_exists(file) { continue }
 		m := parse_manifest(read_file(file)?) catch e { fail "lychee.mod of ${r.path}: ${e}" }
-		if m.lychee != "" && version_cmp(m.lychee, paths.version()) > 0 { fail "${r.path} ${r.version} needs lychee ${m.lychee} or newer; this is ${paths.version()}" }
+		newer := false
+		if m.lychee != "" { newer = asks_newer(m.lychee) catch e { fail "lychee.mod of ${r.path}: ${e}" } }
+		if newer { fail "${r.path} ${r.version} needs lychee ${m.lychee} or newer; this is ${paths.version()}" }
 		for d in m.requires {
 			if !contains(d.from, "://") { d.from = "" }
 			append(work, d)

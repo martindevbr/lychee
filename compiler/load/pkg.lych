@@ -176,6 +176,7 @@ fn find_root(dir str) str {
 // Reads the project whose root is `root`.
 fn load_project(root str) !Project {
 	text := pk_read(paths.px_join(root, "lychee.mod")) catch e { fail "cannot read lychee.mod: ${e}" }
+	_new_enough(text)?
 	m := parse_manifest(text) catch e { fail "lychee.mod: ${e}" }
 	lock := []
 	file := paths.px_join(root, "lychee.lock")
@@ -184,6 +185,18 @@ fn load_project(root str) !Project {
 		lock = parse_lock(locked) catch e { fail "lychee.lock: ${e}" }
 	}
 	return Project{root: root, manifest: m, lock: lock}
+}
+
+// Fails when a project asks for a newer compiler than this one. Before anything else is read: the file may have lines
+// that only the newer one knows.
+fn _new_enough(text str) ! {
+	for n, line in paths.px_lines(text) {
+		w := paths.words(line)
+		if len(w) != 2 || w[0] != "lychee" { continue }
+		if asks_newer(w[1]) catch e { fail "lychee.mod: line ${n + 1}: ${e}" } {
+			fail "lychee.mod: line ${n + 1}: this project needs lychee ${w[1]} or newer; this is ${paths.version()}"
+		}
+	}
 }
 
 // The text of a file. Fails with the reason alone.
@@ -298,6 +311,38 @@ fn numbers(s str) []int {
 			append(out, parse_int(digits) or 0)
 			digits = ""
 		}
+	}
+	return out
+}
+
+// Whether the line `lychee ${text}` asks for a newer compiler than this one. Only numbers count, and those left out are 0:
+// 0.53, v0.53.0 and 0.53.0-rc1 ask for the same. Fails for what is no version.
+fn asks_newer(text str) !bool {
+	want := _release(text) or fail "'${text}' is no version of lychee: write its numbers, as in `lychee 0.10`"
+	have := _release(paths.version())?
+	while len(want) < len(have) { append(want, 0) }
+	for k, n in want {
+		now := 0
+		if k < len(have) { now = have[k] }
+		if n != now { return n > now }
+	}
+	return false
+}
+
+// The numbers of a version, without a v before them and a word like -rc1 or +build behind them.
+fn _release(text str) ![]int {
+	if starts_with(lower(text), "v") { text = text[1..] }
+	for k, c in text {
+		if c == '-' || c == '+' {
+			text = text[..k]
+			break
+		}
+	}
+	out := []
+	for p in split(text, ".") {
+		// Longer ones are no numbers of a version, and may not fit into an int.
+		if p == "" || len(p) > 9 || any(bytes(p), c => !is_digit(c)) { fail "no version" }
+		append(out, parse_int(p)?)
 	}
 	return out
 }

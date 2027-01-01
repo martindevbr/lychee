@@ -206,6 +206,7 @@ fn project_diag(root, why str) syntax.Diag {
 		d.file = _shown(root, name)
 		d.fix = "run `lychee get`, or take the file from the version control again"
 	}
+	if contains(why, ": this project needs lychee ") { d.fix = "run `lychee upgrade`" }
 	head := "${name}: line "
 	if !starts_with(why, head) { return d }
 	rest := why[len(head)..]

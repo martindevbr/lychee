@@ -190,6 +190,7 @@ fn __chip_main_failed(e str) {
 // Stops with the name of the function when there is no place to tell. The heap may be full:
 // what a recover point gets then has no text of its own.
 fn __trap_in(what str, sp, pc, ra int, fault bool) {
+	if fault && __lost_mode() != 0 { __lost_off = 1 }
 	if __cyc_fault(__grec, fault) != 0 {
 		__gerr = "trap"
 		if fault { __gerr = "trap: ${what}" }
@@ -204,4 +205,376 @@ fn __trap_in(what str, sp, pc, ra int, fault bool) {
 	__serial_text("\n")
 	__walk(sp, pc, ra, fault, 0, false)
 	__stop_chip(2)
+}
+
+// ---- what a caught error left behind ----
+//
+// A runtime error under `attempt` abandons functions in the middle. Nobody drops the references that they held, so
+// what only they knew stays, with a count above 0, for ever. Each such error costs the objects of some variables; a chip
+// that catches errors for months would be full after some hundred. So __try adds up how much more is in use after a failed
+// call than before it, and when that is a fourth of the free memory, everything that the program can still come by is
+// marked, and the rest is freed.
+//
+// WHERE AN ADDRESS IN USE CAN BE. In the memory of a chip the stack, the globals and the heap lie one behind the other. Outside
+// of them are only registers. So whatever somebody can still use has its address in one of these places:
+//   1. In a register that a function keeps for its caller. At the jump back they got the values of the functions that go
+//      on, and __guard writes all of them to the stack: the work is done in a call by it.
+//   2. In the stack from here outward, or in a global. Both are read in words of 4 bytes, where the compiler puts addresses.
+//   3. In a used block that one of these places leads to. Each such block is read to its end, WHATEVER IT IS. This does not ask
+//      what a block means: an earlier form did, and freed what was in use, since an array of a map looks like a text, and since
+//      a message has the address of a channel right behind the bytes of a text. Objects with a type number, which are structs,
+//      function values, maps and lists of references, are read in words; all else (number 0) at every byte.
+// An address may point into the middle of a block. A number that looks like one keeps some garbage a while longer, and that is
+// all that a mistake here can do.
+//
+// So the danger is an address in another form than 4 bytes one after the other. The places in std/ and in the code of the compiler
+// where a chip writes addresses, each looked at:
+//   - Fields, captured values, elements, keys and values of maps, tables of literals (__lit_at), recover points, handlers
+//     (std/chip.lych, which the interrupt has in a register too), lists of handlers, sets of select, buffers of sorting (the
+//     only place of an element while a function of the program compares), the state of the search for rings: whole, in words.
+//   - Channels: an object leads to the core, the core to the first message, each to the next one. What is in a message, and in the
+//     buffer where it is packed (__pkb), is packed without gaps.
+//   - The text that is the end of a longer one (__subtext) has the address of that one with the highest bit of 64 set: the lower
+//     half is whole.
+//   - __block gives an address with the lowest bit set for memory that is clean: it points into the block all the same.
+//   - Loops walk with addresses in and behind a block. Who has a reference gives it up later, so he has the address itself too.
+//   - Lists and maps that wait to be freed (__free_held) are linked from a global. Structs that wait (__free_parts) have an address in
+//     place of the count: no search comes while something is freed, and one that finds such a header does nothing.
+//   - Lists of free blocks (__heap_lists) are about no used block, and lie before the first one.
+//   - The hardware has no address of the heap: bytes for SPI, I2C and the serial port go through registers, one after the other.
+//   - __par_gone and the packages of std/prelude_handover.lych: only in programs with threads, which do none of this.
+// Of the globals the state of the search for rings is emptied first (__lost_search): it holds nothing, but has many addresses.
+//
+// The references that lost objects had to others are not counted off: a lost list may have been stopped half made,
+// with words in it that were never written. The counts of the others stay too high, so they are not freed by the last
+// reference, but here, once nothing leads to them any more. They are kept from growing without end.
+//
+// A search takes no memory: its table lies in free memory of the heap or, when that is full, of the stack.
+//
+// LYCHEE_LOST=check, when a program for a chip is built, looks after each caught error and does not hand out again what it finds: the
+// blocks are filled with a pattern, and the next time each must still have it. A program that uses one stops, there or
+// at an address made of that pattern.
+
+// Bytes that failed calls may have left since the last time.
+global __lost_bytes int
+// Errors caught since the last time, and the bytes in use after it: what the program held itself and let go of later is in
+// no difference between before and after a call, and a count may grow without a byte.
+global __lost_errors int
+global __lost_after int
+// 1 once an error stopped the library in the middle of a change: nobody may walk through the heap then.
+global __lost_off int
+// For tests: the request for memory that fails, counted down.
+global __lost_in int
+// And how many requests until everything is looked through without an error.
+global __lost_turn int
+
+const __LOST_SEEN = 0x20000000
+// Seen, and its words are still to be looked at.
+const __LOST_OPEN = 0x10000000
+// What a count can be. It is cut to a fourth of this: until the next search, after so many errors at most, it grows by less.
+const __LOST_COUNT = 0x0FFFFFFF
+const __LOST_ERRORS = 10000
+// The type id of a block that the checking mode holds back.
+const __LOST_KEPT = 0xFFFFFD
+const __LOST_FILL = 0xDDDDDDDD
+
+fn __lost_used() int {
+	return (__heap_span() - __heap_free) & 4294967295
+}
+
+// In the checking mode, where lychee test runs each test some times with an error at another place before it counts
+// (__test_hurt in compiler/commands/test_run.txt).
+// And from time to time everything is looked through there, where no error was: then nothing may be missing afterwards.
+fn __lost_fails() {
+	// With threads nobody would clear up after the error. The text of an error is made on the small stack behind the heap:
+	// from there no variable of the program would be found, and all objects would look lost.
+	if __has_threads() || __sp() & 4294967295 >= __heap_end() { return }
+	__lost_turn -= 1
+	if __lost_turn < 0 && __heap_lists != 0 && __lost_off == 0 && __freeing == 0 && __sp() & 4294967295 > __stack_low() + 1024 {
+		ok := true
+		if __cyclic() { ok = __lost_search() }
+		if ok {
+			__lost_turn = 1 << 40
+			rec := __raw(24)
+			__guard(rec, __lost_run, 0)
+			__rawfree(rec)
+			__lost_turn = 100 + __live
+		}
+	}
+	if __lost_in == 0 || __grec == 0 { return }
+	if __cyclic() {
+		// A search for rings has made sure of its memory before.
+		s := __cyc_state()
+		if s != 0 && __ld(s + __CS_BUSY) == 1 { return }
+	}
+	__lost_in -= 1
+	if __lost_in == 0 { __trap("a request for memory that a test wants to fail", "std") }
+}
+
+// __stack_whole for a program that has no rings but `attempt`: whether a full stack at pc left nothing half done.
+fn __stack_kept(pc int) bool {
+	if __grec == 0 || __freeing != 0 { return false }
+	e := __walk_func(pc)
+	return e != 0 && __word_get(e + 4) != 0
+}
+
+// At the start of __try: the bytes in use.
+fn __chip_lost_mark() int {
+	if __lost_mode() == 0 || __has_threads() { return 0 }
+	return __lost_used()
+}
+
+// After a failed call in it, with what the start said. rec is its recover point, which nobody needs any more.
+fn __chip_lost(rec, before int) {
+	if __lost_mode() == 0 || __has_threads() || __heap_lists == 0 || __lost_off != 0 { return }
+	used := __lost_used()
+	all := __heap_all()
+	free := (__heap_left() + __heap_free) & 4294967295
+	__lost_bytes += max(used - before, 0)
+	__lost_errors += 1
+	__lost_after = min(__lost_after, used + (all >> 3))
+	if __lost_mode() == 1 && __lost_bytes < max(free >> 2, 1024) && used - __lost_after < max(free >> 1, all >> 5) && __lost_errors < __LOST_ERRORS { return }
+	// Its calls need some stack. With less it waits for a later error.
+	if __sp() & 4294967295 < __stack_low() + 512 { return }
+	if __cyclic() {
+		// A search is on its way: at a later error then.
+		if !__lost_search() { return }
+	}
+	// What the ended functions left in the stack, where the next calls have theirs, would look as if it was in use. The 16 bytes
+	// below are not free on the S3: a function that goes on has registers there.
+	p := (__sp() & 4294967292) - 32
+	while p >= (__sp() & 4294967295) - 1056 && p > __stack_low() + 128 {
+		__reg_set(p, 0)
+		p -= 4
+	}
+	__guard(rec, __lost_run, 0)
+}
+
+// The search for rings keeps its lists, full of the addresses that it met last, for the next time. They hold nothing, but
+// would look as if they did: they go. False when there may be broken objects, or when a search is on its way.
+fn __lost_search() bool {
+	s := __cyc_state()
+	if s == 0 { return true }
+	if __ld(s + __CS_BUSY) != 0 || __ld(s + __CS_STEP) != 0 { return false }
+	__lost_list(s + __CS_LISTS)
+	__lost_list(s + __CS_WAY)
+	__lost_list(s + __CS_OPEN)
+	__lost_list(s + __CS_FOUND)
+	__lost_list(s + __CS_GROUPS)
+	__fill(s + __CS_TRY, 768, 0)
+	return true
+}
+
+fn __lost_list(at int) {
+	old := __ld(at)
+	__fill(at, 24, 0)
+	if old != 0 { __rawfree(old) }
+}
+
+// Bytes of the table for a heap of that size: w, with what is there. +0 the first block, +4 the end, +8 the next free place of the
+// list of what is to be followed, +12 its end, +16 its start, +20 1 when something did not fit, and from +24 a bit for each 16
+// bytes of the heap: a used block starts there.
+fn __lost_need(span int) int { return (span >> 7) + 512 }
+
+// Where it can lie, or 0.
+fn __lost_room(need int) int {
+	if (__hend - __hp) & 4294967295 >= need { return (__hp + 8) & 4294967295 }
+	b := __ld(__heap_lists) & 4294967295
+	while b != 0 {
+		if __heap_bytes(b) >= need + 16 { return b + 16 }
+		b = __ld(b + 8) & 4294967295
+	}
+	// Above the 128 bytes that the processor watches, and far enough below the functions that work here.
+	low := (__stack_low() + 143) & -16
+	if low + need + 1536 < __sp() & 4294967295 { return low + 8 }
+	return 0
+}
+
+fn __lost_run(_ int) int {
+	w := 0
+	need := 0
+	for round in 0..2 {
+		need = __lost_need(__heap_span())
+		w = __lost_room(need)
+		if w != 0 || round == 1 { break }
+		__heap_join()
+	}
+	if w == 0 { return 0 }
+	first := __heap_first()
+	bits := ((__heap_span() >> 9) + 1) * 4
+	__fill(w, 24 + bits, 0)
+	__reg_set(w, first)
+	__reg_set(w + 4, __hp)
+	__reg_set(w + 8, w + 24 + bits)
+	__reg_set(w + 12, w + need - 16)
+	__reg_set(w + 16, w + 24 + bits)
+	b := first
+	while __heap_before(b) {
+		size := __heap_bytes(b)
+		if size == 0 { return 0 }
+		h := __ld(b)
+		t := (h >> 32) & __HEAP_FREE
+		if t < __LOST_KEPT {
+			// No count: nothing has been changed yet.
+			if h & 0xF0000000 != 0 { return 0 }
+			k := (b - first) >> 4
+			at := w + 24 + (k >> 5) * 4
+			__reg_set(at, __reg_get(at) | (1 << (k & 31)))
+		} else if t == __LOST_KEPT {
+			__lost_look(b, size)
+		}
+		b = __heap_after(b, size)
+	}
+	p := __sp() & 4294967292
+	while p < __heap_lists {
+		x := __word_get(p)
+		if x - first < 1 << 30 && x + 8 > first {
+			__lost_meet(w, x)
+			// That of a header.
+			__lost_meet(w, x + 8)
+		}
+		p += 4
+	}
+	__lost_follow(w)
+	while __reg_get(w + 20) != 0 {
+		__reg_set(w + 20, 0)
+		b = first
+		while __heap_before(b) {
+			h := __ld(b)
+			if (h >> 32) & __HEAP_FREE < __LOST_KEPT && h & __LOST_OPEN != 0 {
+				__lost_words(w, b)
+				__lost_follow(w)
+			}
+			b = __heap_after(b, __heap_bytes(b))
+		}
+	}
+	__lost_sweep(first)
+	__lost_bytes = 0
+	__lost_errors = 0
+	__lost_after = __lost_used()
+	return 0
+}
+
+// The start of the used block that the address x points to or into, as that of its payload, or 0.
+fn __lost_start(w, x int) int {
+	first := __reg_get(w)
+	if x <= first || x > __reg_get(w + 4) { return 0 }
+	k := (x - 8 - first) >> 4
+	while k >= 0 {
+		word := __reg_get(w + 24 + (k >> 5) * 4) & ((2 << (k & 31)) - 1)
+		if word != 0 {
+			while (word >> (k & 31)) & 1 == 0 { k -= 1 }
+			return first + 8 + k * 16
+		}
+		k = (k & -32) - 1
+	}
+	return 0
+}
+
+// Marks the used block that x points to or into, if there is one.
+fn __lost_meet(w, x int) {
+	p := __lost_start(w, x)
+	if p == 0 { return }
+	h := __reg_get(p - 8)
+	if h & __LOST_SEEN != 0 { return }
+	__reg_set(p - 8, h | __LOST_SEEN | __LOST_OPEN)
+	top := __reg_get(w + 8)
+	if top < __reg_get(w + 12) {
+		__reg_set(top, p - 8)
+		__reg_set(w + 8, top + 4)
+	} else {
+		__reg_set(w + 20, 1)
+	}
+}
+
+// Meets all that the block at b may lead to.
+fn __lost_words(w, b int) {
+	h := __ld(b)
+	__reg_set(b, h & (__LOST_OPEN ^ 0xFFFFFFFF))
+	first := __reg_get(w)
+	n := __reg_get(w + 4) - first
+	p := (b + 8) & 4294967295
+	end := (b + __heap_bytes(b)) & 4294967295
+	if (h >> 32) & __HEAP_FREE != 0 {
+		while p < end {
+			__lost_see(w, __word_get(p), first, n)
+			p = (p + 4) & 4294967295
+		}
+		return
+	}
+	// At every byte. The addresses of a chip begin with the same byte, the last of the four in memory: where a word has it, one
+	// may end. With more memory than a chip has, in the simulator, that says nothing.
+	same := ((first >> 24) * 0x01010101) & 4294967295
+	all := (first + n) >> 24 != first >> 24
+	before := 0
+	while p < end {
+		x := __word_get(p)
+		y := x ^ same
+		if all || (y + 0xFEFEFEFF) & (y ^ 0xFFFFFFFF) & 0x80808080 != 0 {
+			if all || y & 0xFF000000 == 0 { __lost_see(w, x, first, n) }
+			if all || y & 0xFF0000 == 0 { __lost_see(w, (before >> 24 | x << 8) & 4294967295, first, n) }
+			if all || y & 0xFF00 == 0 { __lost_see(w, (before >> 16 | x << 16) & 4294967295, first, n) }
+			if all || y & 0xFF == 0 { __lost_see(w, (before >> 8 | x << 24) & 4294967295, first, n) }
+		}
+		before = x
+		p = (p + 4) & 4294967295
+	}
+}
+
+fn __lost_see(w, x, first, n int) {
+	if (x - first) & 4294967295 < n { __lost_meet(w, x) }
+}
+
+fn __lost_follow(w int) {
+	while true {
+		top := __reg_get(w + 8)
+		if top == __reg_get(w + 16) { return }
+		__reg_set(w + 8, top - 4)
+		__lost_words(w, __reg_get(top - 4))
+	}
+}
+
+// Frees what was not seen.
+fn __lost_sweep(first int) {
+	b := first
+	while __heap_before(b) {
+		h := __ld(b)
+		size := __heap_bytes(b)
+		if (h >> 32) & __HEAP_FREE < __LOST_KEPT {
+			n := h & __LOST_COUNT
+			if h & __LOST_SEEN != 0 {
+				n = min(n, __LOST_COUNT >> 2)
+				__reg_set(b, n)
+			} else {
+				if h & 4294967295 != 0 { __live -= 1 }
+				c := (h >> 56) & 255
+				if __lost_mode() == 2 {
+					__fill(b + 8, size - 8, 221)
+					__st(b, (__LOST_KEPT << 32) | (c << 56))
+				} else {
+					if __memcheck & 1 != 0 { __fill(b + 8, size - 8, 221) }
+					__heap_put(b, c, size)
+				}
+			}
+		} else if __lost_mode() == 2 && (h >> 32) & __HEAP_FREE == __LOST_KEPT && (__lost_used() > 1048576 || __heap_left() + __heap_free < __heap_all() >> 1) {
+			__heap_put(b, (h >> 56) & 255, size)
+		}
+		b = __heap_after(b, size)
+	}
+	__heap_join()
+}
+
+// A block that is held back still has the pattern, or somebody has used it.
+fn __lost_look(b, size int) {
+	bad := __reg_get(b) != 0
+	for i in 2..size >> 2 {
+		if __word_get(b + i * 4) != __LOST_FILL { bad = true }
+	}
+	if bad {
+		__serial_text("lost object used: ")
+		__put_num(size)
+		__serial_text(" bytes\n")
+		__walk(__sp(), __pc(), 0, false, 0, false)
+		__stop_chip(3)
+	}
 }
