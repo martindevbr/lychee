@@ -236,6 +236,24 @@ test "what an image would take is held against a limit before it is unpacked" {
 	assert contains(try(png(10000, 10000, 8, 6, 0, "", "\0"), 1 << 40), "has 1 bytes, not 400010000")
 }
 
+test "all images of a document together have a limit" {
+	// A palette with transparency: the file keeps both, and an image that is there already costs nothing.
+	some := (n int) => png(40, 40, 8, 3, 0, chunk("PLTE", "aaabbb") + chunk("tRNS", "\x80"), repeat("\0" + repeat(str([byte(n & 1), byte(n >> 1)]), 20), 40))
+	d := pdf_new(Pdf{images_max: 100})
+	for i in 0..10 { pdf_image(d, some(1), 30) }
+	assert wrong(d) == "nothing" && d.state.images_size > 30
+	for i in 0..4 { pdf_image(d, some(i), 30) }
+	assert contains(wrong(d), "the images take more than 100 bytes in the document, which is Pdf.images_max")
+	// Then no other one is read.
+	size := d.state.images_size
+	pdf_image(d, some(4), 30)
+	assert size > 100 && d.state.images_size == size && len(d.state.images) < 4
+	// A JPEG counts as what it is.
+	e := pdf_new(Pdf{images_max: 50})
+	pdf_image(e, jpeg(400, 200, 1), 100)
+	assert contains(wrong(e), "Pdf.images_max")
+}
+
 fn jpeg(wide, high, turn int) str {
 	exif := "Exif\0\0MM\0\x2a\0\0\0\x08\0\x01\x01\x12\0\x03\0\0\0\x01" + be(turn, 2) + "\0\0"
 	return "\xff\xd8\xff\xe1" + be(len(exif) + 2, 2) + exif + "\xff\xc0\0\x11\x08" + be(high, 2) + be(wide, 2) + "\x03\x01\x22\0\x02\x11\x01\x03\x11\x01\xff\xda\0\x02data\xff\xd9"

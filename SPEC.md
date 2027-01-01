@@ -124,7 +124,7 @@ Without an import: `run("cmd | more", RunOptions{input: "", timeout: 5000})?` go
 
 ## Modules
 
-For what is not above, all in one call: `lychee doc regex_find csv "child process" redirect` gives heads, errors and examples for names, modules and plain words; `lychee spec http` a whole module, `lychee start "the task in a few words"` a tested program close to it. There are also `pack` (32-bit numbers in a []byte), `web` (sites with sessions and forms), `ws`, `wire` (functions of another program), `ui` (pages without JavaScript), `net`, `postgres`, `jobs`, `mail`, `ai`, `oauth`, `log`, `template`, `crypto`, `compress`, `zip`, `xlsx`, `pdf`, `math`, `big`, `decimal` (money), `linalg`, `sparse`, `solve`, `special`, `stats`, `fourier`, `heap`, `deque`, `chip`, `bus`, `extern` (C libraries), `threads` (channels, `select`, signals), `proc`, `packages` (several files).
+For what is not above, all in one call: `lychee doc regex_find csv "child process" redirect` gives heads, errors and examples for names, modules and plain words; `lychee spec http` a whole module, `lychee start "the task in a few words"` a tested program close to it. There are also `pack` (32-bit numbers in a []byte), `web` (sites with sessions and forms), `ws`, `wire` (functions of another program), `ui` (pages without JavaScript), `net`, `postgres`, `jobs`, `mail`, `ai`, `oauth`, `log`, `template`, `crypto`, `compress`, `zip`, `xlsx`, `pdf`, `math`, `big`, `decimal` (money), `linalg`, `sparse`, `solve`, `special`, `stats`, `fourier`, `heap`, `deque`, `chip`, `bus`, `extern` (C libraries; libraries for C and Python), `threads` (channels, `select`, signals), `proc`, `packages` (several files).
 
 ## Modules in detail
 
@@ -169,7 +169,7 @@ Packages: `lychee add github.com/user/repo@v1.2.0` pins one in `lychee.mod` and 
 
 ### tests
 
-`lychee test f.lych` runs the `test "name" { }` blocks of a file and of those it imports; `--own` only those of the files named. Inside of one `?` is allowed: an error fails the test.
+`lychee test f.lych` runs the `test "name" { }` blocks of a file and of those it imports; `--own` only those of the files named. `?` works in a test too: an error fails it.
 
 ```
 assert x == 1                                  // prints both sides when they differ

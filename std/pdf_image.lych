@@ -27,6 +27,8 @@ struct PdfPicture {
 const __PDF_DOTS = 250000000
 // Pdf.image_max when it is left out.
 const __PDF_RAW = 104857600
+// Pdf.images_max when it is left out.
+const __PDF_IMAGES = 209715200
 // So much of the packed data is unpacked at a time, which gives 4 MB at most, and so much is packed at a time.
 const __PNG_PIECE = 4096
 const __PNG_BLOCK = 65536
@@ -176,7 +178,10 @@ fn __png_read(data str, most int) !PdfPicture {
 	n := 0
 	at = 0
 	while at < len(rows) {
-		piece := unpack(u, rows[at..min(at + __PNG_PIECE, len(rows))]) catch e { fail "the PNG image: ${e}" }
+		piece := unpack(u, rows[at..min(at + __PNG_PIECE, len(rows))]) catch e {
+			if u.total > want || contains(e, "larger limit") { fail "the PNG image is broken: it has more than the ${want} bytes of its size" }
+			fail "the PNG image: ${e}"
+		}
 		if h.laced { for i in 0..len(piece) { whole[n + i] = piece[i] } } else { __png_feed(r, piece)? }
 		n += len(piece)
 		at += __PNG_PIECE

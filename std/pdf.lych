@@ -35,6 +35,8 @@ struct Pdf {
 	size float
 	// How many bytes a PNG image may take when it is unpacked: 100 MB when it is 0. A larger one is a mistake.
 	image_max int
+	// The bytes that all images together may take in the file; 0 is 200 MB.
+	images_max int
 	// Where the next text, table or image comes, from the top of the page; it may be set.
 	y float
 	// The number of the page that is being written.
@@ -53,6 +55,8 @@ struct PdfState {
 	// by the name with " bold" and " italic"
 	named map[str]int
 	images []PdfPicture
+	// the bytes of all of them
+	images_size int
 	// by the hash of the file, -1 for one with a mistake
 	seen map[str]int
 }
@@ -395,7 +399,7 @@ fn __pdf_box(d Pdf, x, y, w, h float, pen PdfPen) {
 fn __pdf_picture(d Pdf, data str) int {
 	key := sha256_hex(data)
 	if i := d.state.seen[key] { return i }
-	p := __pdf_read_image(data, d.image_max) catch e {
+	p := __pdf_taken(d, data) catch e {
 		__pdf_bad(d, e)
 		d.state.seen[key] = -1
 		return -1
@@ -403,6 +407,19 @@ fn __pdf_picture(d Pdf, data str) int {
 	append(d.state.images, p)
 	d.state.seen[key] = len(d.state.images) - 1
 	return len(d.state.images) - 1
+}
+
+// Reads an image when the document has room for it. A small file can make a large image, and there may be many.
+fn __pdf_taken(d Pdf, data str) !PdfPicture {
+	limit := d.images_max
+	if limit <= 0 { limit = __PDF_IMAGES }
+	// Once it is full, no other one is read: that takes time.
+	if d.state.images_size <= limit {
+		p := __pdf_read_image(data, d.image_max)?
+		d.state.images_size += len(p.data) + len(p.soft)
+		if d.state.images_size <= limit { return p }
+	}
+	fail "the images take more than ${limit} bytes in the document, which is Pdf.images_max"
 }
 
 fn __pdf_paint(d Pdf, i int, x, y, w, h float) {

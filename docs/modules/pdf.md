@@ -18,7 +18,7 @@ pdf_box(d Pdf, x, y, w, h float, pen PdfPen)
 pdf_width(d Pdf, text str, style PdfStyle) float             how wide a text is
 pdf_font(d Pdf, name, ttf str)                               gives the contents of a .ttf file a name for PdfStyle.font
 
-struct Pdf { title author head foot str  width height margin float  font str  size float  image_max int  y float  page int }
+struct Pdf { title author head foot str  width height margin float  font str  size float  image_max images_max int  y float  page int }
 struct PdfStyle { size float  bold italic bool  font color align link str  line float }
 struct PdfTable { head []str  rows [][]str  last []str  widths []float  align font str  size float  fill lines str }
 struct PdfPen { color str  width float  fill str }
@@ -67,7 +67,7 @@ A column has the width in `widths`; where that is 0 or left out, the contents de
 
 A JPEG goes into the file as it is, upright as the camera was held. So do the packed rows of a PNG; transparency is kept. An image that is used several times is in the file once. The check sums inside a PNG are not looked at.
 
-Images and fonts may come from strangers. 30 KB of a PNG can unpack to gigabytes, so what one will take is known from its head, and one that takes more than `Pdf.image_max` is a mistake before anything is unpacked: `the PNG image is too large: 8000 x 8000 takes 256008000 bytes unpacked, and Pdf.image_max is 104857600`. 100 MB, when it is 0, is room for 25 million dots with transparency; give a larger number for more, or a smaller one in a server that many people use at once. An interlaced PNG counts twice, and a dot of a palette with transparency one byte more. Only an interlaced one is ever in memory as a whole: another needs about 40 MB at most beside its file, which is mostly the piece that is unpacked. A JPEG is not unpacked at all. Neither may have more than 250 million dots. How large a file may be that a visitor sends is for the server to say.
+Images and fonts may come from strangers. 30 KB of a PNG can unpack to gigabytes, so what one will take is known from its head, and one that takes more than `Pdf.image_max` is a mistake before anything is unpacked: `the PNG image is too large: 8000 x 8000 takes 256008000 bytes unpacked, and Pdf.image_max is 104857600`. 100 MB, when it is 0, is room for 25 million dots with transparency; give a larger number for more, or a smaller one in a server that many people use at once. An interlaced PNG counts twice, and a dot of a palette with transparency one byte more. Only an interlaced one is ever in memory as a whole: another is read in pieces, with about 40 MB beside what it leaves in the document. That can be far more than its file: the transparency of a palette becomes an image of its own, which packs less well, so that 62 KB with 7200 x 7200 dots left 13.7 MB in the document and took 2 seconds. All images together may therefore take `Pdf.images_max` bytes in the document, 200 MB when it is 0; the next one is a mistake, and none is read after it. `pdf_data` needs about three times what the document has. A server should set both limits lower, and say how many images a visitor may send, for each takes its time. A JPEG is not unpacked at all. Neither may have more than 250 million dots. How large a file may be that a visitor sends is for the server to say.
 
 ## What there is not
 
