@@ -47,8 +47,8 @@ fn __tpl_attr(buf []byte, s str) []byte {
 }
 
 // Escapes text for the inside of a JavaScript string in any quotes, also inside an HTML
-// script element or event attribute: quotes, \, <, >, &, $, `, / and control characters
-// become \xHH, and U+2028 and U+2029 become   and  .
+// script element or event attribute: quotes, \, <, >, &, $, `, /, =, brackets, ;, + and control
+// characters become \xHH, and U+2028 and U+2029 become   and  .
 fn escape_js(s str) str {
 	return str(__tpl_js([], s))
 }
@@ -64,7 +64,7 @@ fn __tpl_js(buf []byte, s str) []byte {
 			i += 3
 			continue
 		}
-		if c < 32 || c == 127 || c == '"' || c == 39 || c == '\\' || c == '<' || c == '>' || c == '&' || c == '$' || c == '`' || c == '/' || c == '=' {
+		if c < 32 || c == 127 || c == '"' || c == 39 || c == '\\' || c == '<' || c == '>' || c == '&' || c == '$' || c == '`' || c == '/' || c == '=' || c == ';' || c == '+' || c == '(' || c == ')' || c == '[' || c == ']' || c == '{' || c == '}' {
 			push(buf, "\\x")
 			__tpl_hex2(buf, c)
 		} else {
@@ -128,9 +128,13 @@ struct TplHtml {
 	tag str
 	attr str
 	quote int
-	// Bytes of the attribute value so far, and the open quote of a JavaScript string.
+	// Bytes of the attribute value so far.
 	vlen int
+	// What is open in JavaScript: the quote of a string, '/' a comment to the end of the line,
+	// '*' the other kind, 1 a regular expression and 2 a class in it. 0 for none.
 	jsq int
+	// For each ${ that is open in a string with `, the braces open in it.
+	ticks []int
 	close bool
 }
 
@@ -157,29 +161,77 @@ fn __tpl_ctx_at(h TplHtml) int {
 			return 3 + 8
 		}
 		if h.attr == "style" { return 5 + u }
-		if __tpl_is_url_attr(h.attr) && h.vlen == 0 { return 1 + u }
+		// Lists of addresses: only the first one is looked at.
+		later := h.vlen > 0 && (h.attr == "srcset" || h.attr == "ping")
+		if __tpl_is_url_attr(h.attr) && !later { return 1 + u }
 		if u != 0 { return 4 }
 		return 0
 	}
 	return 0
 }
 
-// Follows a JavaScript string's quotes over byte c. Returns the new open quote.
-fn __tpl_js_quote(q, c int, esc []bool) int {
+// Follows JavaScript over the byte at i of t. Returns how many bytes it took.
+fn __tpl_js_step(h TplHtml, t str, i int, esc []bool) int {
+	c := t[i]
+	q := h.jsq
+	next := 0
+	if i + 1 < len(t) { next = t[i + 1] }
+	if q == '/' {
+		if c == 10 || c == 13 { h.jsq = 0 }
+		return 1
+	}
+	if q == '*' {
+		if c != '*' || next != '/' { return 1 }
+		h.jsq = 0
+		return 2
+	}
 	if esc[0] {
 		esc[0] = false
-		return q
+		return 1
 	}
 	if q == 0 {
-		if c == '"' || c == 39 || c == '`' { return c }
-		return 0
+		if c == '"' || c == 39 || c == '`' {
+			h.jsq = c
+		} else if c == '/' && (next == '/' || next == '*') {
+			h.jsq = next
+			return 2
+		} else if c == '/' && __tpl_js_regex(t, i) {
+			h.jsq = 1
+		} else if len(h.ticks) > 0 {
+			last := len(h.ticks) - 1
+			if c == '{' {
+				h.ticks[last] += 1
+			} else if c == '}' && h.ticks[last] > 0 {
+				h.ticks[last] -= 1
+			} else if c == '}' {
+				remove(h.ticks, last)
+				h.jsq = '`'
+			}
+		}
+		return 1
 	}
 	if c == '\\' {
 		esc[0] = true
-		return q
+	} else if q == '`' && c == '$' && next == '{' {
+		append(h.ticks, 0)
+		h.jsq = 0
+		return 2
+	} else if c == q || (q == 1 && c == '/') || (c == 10 && q != '`') {
+		// A string in " or ' and a regular expression end with their line at the latest.
+		h.jsq = 0
+	} else if q == 1 && c == '[' {
+		h.jsq = 2
+	} else if q == 2 && c == ']' {
+		h.jsq = 1
 	}
-	if c == q { return 0 }
-	return q
+	return 1
+}
+
+// Whether the / at i starts a regular expression: after a sign that wants a value.
+fn __tpl_js_regex(t str, i int) bool {
+	k := i - 1
+	while k >= 0 && t[k] <= 32 { k -= 1 }
+	return k >= 0 && contains("(,=:[!&|?{};", chr(t[k]))
 }
 
 fn __tpl_name_byte(c int) bool {
@@ -194,6 +246,7 @@ fn __tpl_follow(h TplHtml, t str) {
 	while i < n {
 		c := t[i]
 		m := h.mode
+		step := 1
 		if m == 0 {
 			if c == '<' && i + 3 < n && t[i + 1] == '!' && t[i + 2] == '-' && t[i + 3] == '-' {
 				h.mode = 7
@@ -219,6 +272,7 @@ fn __tpl_follow(h TplHtml, t str) {
 				if !h.close && h.tag == "script" {
 					h.mode = 5
 					h.jsq = 0
+					h.ticks = []
 				}
 				if !h.close && h.tag == "style" { h.mode = 6 }
 			} else if __tpl_name_byte(c) {
@@ -242,6 +296,7 @@ fn __tpl_follow(h TplHtml, t str) {
 				h.quote = c
 				h.vlen = 0
 				h.jsq = 0
+				h.ticks = []
 				esc[0] = false
 			} else if c == '>' {
 				h.mode = 1
@@ -251,6 +306,7 @@ fn __tpl_follow(h TplHtml, t str) {
 				h.quote = 0
 				h.vlen = 0
 				h.jsq = 0
+				h.ticks = []
 				esc[0] = false
 				continue
 			}
@@ -260,7 +316,7 @@ fn __tpl_follow(h TplHtml, t str) {
 				if c == '>' { continue }
 			} else {
 				h.vlen += 1
-				if starts_with(h.attr, "on") { h.jsq = __tpl_js_quote(h.jsq, c, esc) }
+				if starts_with(h.attr, "on") { step = __tpl_js_step(h, t, i, esc) }
 			}
 		} else if m == 5 || m == 6 {
 			if c == '<' && i + 1 < n && t[i + 1] == '/' {
@@ -274,13 +330,13 @@ fn __tpl_follow(h TplHtml, t str) {
 					continue
 				}
 			}
-			if m == 5 { h.jsq = __tpl_js_quote(h.jsq, c, esc) }
+			if m == 5 { step = __tpl_js_step(h, t, i, esc) }
 		} else if m == 7 {
 			if c == '>' && i >= 2 && t[i - 1] == '-' && t[i - 2] == '-' { h.mode = 0 }
 		} else if m == 8 {
 			if c == '>' { h.mode = 0 }
 		}
-		i += 1
+		i += step
 	}
 }
 
@@ -297,6 +353,7 @@ fn __tpl_contexts(pieces []TplPiece) {
 				h.quote = 0
 				h.vlen = 0
 				h.jsq = 0
+				h.ticks = []
 			}
 			if pc.ctx < 16 {
 				pc.ctx = __tpl_ctx_at(h)
@@ -307,6 +364,46 @@ fn __tpl_contexts(pieces []TplPiece) {
 			if h.mode == 4 { h.vlen += 1 }
 		}
 	}
+}
+
+// Whether v can follow what buf has of a URL attribute: the two together have no scheme, a safe
+// one, or the scheme was there before. What is there is known only now, since a section or a
+// value before this one may have given nothing.
+fn __tpl_url_ok(buf []byte, v str, bare bool) bool {
+	k := len(buf)
+	while k > 0 {
+		c := buf[k - 1]
+		if c == '"' || c == 39 || (bare && c <= 32) { break }
+		if c == '/' || c == '?' || c == ':' || (c == '#' && (k < 2 || buf[k - 2] != '&')) { return true }
+		k -= 1
+	}
+	if bare {
+		// Behind the = of the attribute, which has a space before it or not.
+		from := k
+		while from < len(buf) && buf[from] != '=' { from += 1 }
+		if from < len(buf) { k = from + 1 }
+	}
+	if k == len(buf) { return safe_url(v) == v }
+	// In an unquoted attribute every sign is there as &#N;.
+	start := make([]byte, 0)
+	while k < len(buf) {
+		c := int(buf[k])
+		k += 1
+		if c == '&' && k < len(buf) && buf[k] == '#' {
+			c = 0
+			k += 1
+			while k < len(buf) && is_digit(buf[k]) {
+				c = (c * 10 + buf[k] - '0') & 0xFFFF
+				k += 1
+			}
+			if k < len(buf) && buf[k] == ';' { k += 1 }
+			if c == '/' || c == '?' || c == ':' || c == '#' { return true }
+			if c > 126 { c = '-' }
+		}
+		append(start, byte(c))
+	}
+	url := str(start) + v
+	return safe_url(url) == url
 }
 
 // Writes a value with the escaping ctx.
@@ -320,7 +417,8 @@ fn __tpl_value(buf []byte, v str, ctx int) []byte {
 	// browser undoes that before it reads the URL, script or style.
 	if (ctx & 8) != 0 { out = [] }
 	if c == 1 {
-		out = __tpl_escape(out, safe_url(v))
+		if (ctx & 16) != 0 { v = safe_url(v) }
+		if (ctx & 16) != 0 || __tpl_url_ok(buf, v, (ctx & 8) != 0) { out = __tpl_escape(out, v) } else { push(out, "#blocked") }
 	} else if c == 2 {
 		out = __tpl_js(out, v)
 	} else if c == 3 {
