@@ -177,36 +177,6 @@ test "the text of the error and long texts" {
 	}
 }
 
-fn fill() int {
-	xs := []
-	while true { append(xs, "x${len(xs)}") }
-	return len(xs)
-}
-
-test "a call that fills the memory gives all of it back" {
-	if !on_chip() { return }
-	for n in 0..4 {
-		e := attempt(() => str(fill())) catch e { e }
-		assert starts_with(e, "trap")
-		assert len(make([]int, 20000)) == 20000
-	}
-}
-
-struct Job { body str  n int }
-
-fn work(body str) int {
-	todo := [Job{body: body, n: 5}]
-	return [1, 2][todo[0].n]
-}
-
-test "a long text from outside that only a small struct of a failed call held" {
-	if !on_chip() { return }
-	for n in 0..200 {
-		body := repeat("line ${n}\n", 2000)
-		attempt(() => work(body)) catch e { }
-	}
-}
-
 struct Call { name str  reply chan str }
 
 test "the channel for the answer in a message that waits" {

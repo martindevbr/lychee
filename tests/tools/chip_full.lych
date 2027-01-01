@@ -1,0 +1,31 @@
+// The memory of a board after caught errors that filled it or held much of it (std/os_chip_trap.lych):
+//   lychee test --target esp32c3 tests/tools/chip_full.lych
+// The suites have 64 MB, where the addresses of code look like those of the heap.
+
+fn fill() int {
+	xs := []
+	while true { append(xs, "x${len(xs)}") }
+	return len(xs)
+}
+
+test "a call that fills the memory gives all of it back" {
+	for n in 0..4 {
+		e := attempt(() => str(fill())) catch e { e }
+		assert starts_with(e, "trap")
+		assert len(make([]int, 20000)) == 20000
+	}
+}
+
+struct Job { body str  n int }
+
+fn work(body str) int {
+	todo := [Job{body: body, n: 5}]
+	return [1, 2][todo[0].n]
+}
+
+test "a long text from outside that only a small struct of a failed call held" {
+	for n in 0..200 {
+		body := repeat("line ${n}\n", 2000)
+		attempt(() => work(body)) catch e { }
+	}
+}
