@@ -18,7 +18,8 @@ fn view(s State) Html {
 		<p><button style='width: 100%; height: 20vh; font-size: 2rem' onclick=${() => press(s)}>Press me</button></p>
 		<p><input id='box' aria-label='Box'> <a href='https://example.com/'>elsewhere</a></p>
 		<p><button onclick=${() => js_call("pick.click", [])}>Choose</button> <button onclick=${() => tell(s)}>Tell me</button></p>
-		<p><button onclick=${() => asks(s)}>Questions</button> <a download='made.csv' href=${"data:text/csv,${url_encode("ü;1\n")}"}>Save it</a></p>
+		<p><button onclick=${() => asks(s)}>Questions</button> <a download='made.csv' href=${"data:text/csv,${url_encode("ü;1\n")}"}>Save it</a>
+			<button onclick=${() => phone("share;;https%3A%2F%2Fexample.com%2F")}>Share</button> <button onclick=${() => phone("file;list.txt;text%2Fplain;TWlsaw==")}>Share a file</button></p>
 		<p><input id='pick' type='file' accept='text/plain' onchange=${() => say(s, "chosen ${js_call("pick.files.length", [])}")}></p>")
 }
 
@@ -26,6 +27,11 @@ fn press(s State) {
 	s.presses += 1
 	set_place("/page/${s.presses}")
 	say(s, "pressed ${s.presses}")
+}
+
+// As std/phone asks.
+fn phone(order str) {
+	for o in ["awake;1", "buzz;heavy", "buzz;yes", order] { js_call("prompt", ["lychee:phone", o]) }
 }
 
 fn asks(s State) {

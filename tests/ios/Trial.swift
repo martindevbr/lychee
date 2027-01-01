@@ -95,6 +95,20 @@ final class Trial: XCTestCase {
     picture("42-choose")
   }
 
+  func test7Share() {
+    app.launch()
+    for (button, name) in [("Share", "70-share"), ("Share a file", "71-share-file")] {
+      tap(button)
+      let sheet = app.otherElements["ActivityListView"].firstMatch
+      XCTAssertTrue(sheet.waitForExistence(timeout: 30), "\(button): the sheet")
+      sleep(2)
+      picture(name)
+      app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.05)).tap()
+      sleep(2)
+    }
+    sees("Pressed 0")
+  }
+
   func test5Elsewhere() {
     app.launch()
     let link = app.webViews.links["elsewhere"].firstMatch
