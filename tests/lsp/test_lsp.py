@@ -13,6 +13,7 @@ import os
 import queue
 import subprocess
 import sys
+import tempfile
 import threading
 import time
 from urllib.parse import unquote
@@ -433,6 +434,38 @@ fn lits() int {
     r = c.request("textDocument/hover", {"textDocument": pdoc, "position": at(ptext, "example.com")})
     check(r and "fn greet" in r["contents"]["value"] and "_polite" not in r["contents"]["value"], "hover on a package import lists its public names")
     c.notify("textDocument/didClose", {"textDocument": {"uri": pu}})
+
+    # A project that asks for a newer compiler: said in its lychee.mod, also when nothing imports a package.
+    with tempfile.TemporaryDirectory() as tmp:
+        tmp = os.path.realpath(tmp)
+        mod = os.path.join(tmp, "lychee.mod")
+        with open(mod, "w") as f:
+            f.write("name x\nversion 0.1.0\nlychee 99.0\n")
+        nu = uri(os.path.join(tmp, "main.lych"))
+        mod_diags = lambda: next((d for u, d in c.diags.items() if u.endswith("/lychee.mod")), None)
+        plain = "fn main() {}\n"
+        c.notify("textDocument/didOpen", {"textDocument": {"uri": nu, "languageId": "lychee", "version": 1, "text": plain}})
+        c.request("textDocument/documentSymbol", {"textDocument": {"uri": nu}})
+        ds = mod_diags() or []
+        check(len(ds) == 1 and ds[0]["range"] == {"start": {"line": 2, "character": 0}, "end": {"line": 2, "character": 11}} and "needs lychee 99.0 or newer" in ds[0]["message"] and "lychee upgrade" in ds[0]["message"], "a project for a newer lychee is an error in its lychee.mod: %s" % ds)
+        check(c.diags[nu] == [], "and none in the program")
+        c.notify("textDocument/didChange", {"textDocument": {"uri": nu, "version": 2}, "contentChanges": [{"text": 'fn f() {}\n\nimport "example.com/a/b" as b\n\nfn main() {}\n'}]})
+        c.request("textDocument/documentSymbol", {"textDocument": {"uri": nu}})
+        check(any(d["range"]["start"]["line"] == 2 and "lychee.mod:3: this project needs" in d["message"] for d in c.diags[nu]), "an import of a package says it at the import: %s" % c.diags[nu])
+        with open(mod, "w") as f:
+            f.write("name x\nversion 0.1.0\nlychee 0.10\n")
+        c.notify("textDocument/didChange", {"textDocument": {"uri": nu, "version": 3}, "contentChanges": [{"text": plain}]})
+        c.request("textDocument/documentSymbol", {"textDocument": {"uri": nu}})
+        check(mod_diags() == [], "once lychee.mod is right the error goes")
+        with open(mod, "w") as f:
+            f.write("name x\nlychee latest\n")
+        c.notify("textDocument/didSave", {"textDocument": {"uri": nu}})
+        c.request("textDocument/documentSymbol", {"textDocument": {"uri": nu}})
+        ds = mod_diags() or []
+        check(len(ds) == 1 and ds[0]["range"]["start"] == {"line": 1, "character": 7}, "a word that is no version is marked: %s" % ds)
+        c.notify("textDocument/didClose", {"textDocument": {"uri": nu}})
+        c.request("textDocument/documentSymbol", {"textDocument": {"uri": nu}})
+        check(mod_diags() == [], "closing the last document of a project takes its errors back")
 
     # An extern function with `out` shows what a call gives and gets.
     cu = uri(os.path.join(ROOT, "tests", "lsp", "unsaved_c.lych"))

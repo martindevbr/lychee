@@ -316,7 +316,18 @@ fn diag(a Check, x LsDiag) str {
 			}
 		}
 	}
-	return obj(["range", range, "severity", "1", "code", syntax.quote(x.d.code), "source", "\"lychee\"", "message", syntax.quote(msg)])
+	return _diag_json(range, x.d.code, msg)
+}
+
+fn _diag_json(range, code, msg str) str {
+	return obj(["range", range, "severity", "1", "code", syntax.quote(code), "source", "\"lychee\"", "message", syntax.quote(msg)])
+}
+
+// An error in the file of a project with that text, from its place to the end of the line.
+fn project_diag(text str, d syntax.Diag) str {
+	t := ls_text(text)
+	size := max(len(trim_end(ls_line(t, d.line))) - d.col + 1, 1)
+	return _diag_json(ls_range(t, d.line, d.col, size), d.code, "${d.msg}\nfix: ${d.fix}")
 }
 
 // The text of a string token, with `${...}` for the code in it.
