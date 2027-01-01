@@ -85,6 +85,7 @@ fn app(path str, module []byte, store bool, report []str) ![]byte {
 		lines_ = p.manifest.app
 	}
 	a := android.settings(name, version, lines_) catch e { fail "lychee.mod: ${e}" }
+	a.phone = uses_phone(module)
 	taken := android.Packed{files: {}}
 	if a.files != "" {
 		dir := paths.px_join(root, a.files)
@@ -113,6 +114,11 @@ fn app(path str, module []byte, store bool, report []str) ![]byte {
 		taken.files["index.html"] = android.page(a, "${name}.js", contains(str(module), "\x06lychee\x03run"))
 	}
 	if !a.notes && contains(str(module), "lychee:note") { append(report, "it uses std/notify, which does nothing without `app allow notifications` in lychee.mod") }
+	calls := (f str) => contains(str(module), "lychee.${f}")
+	if !a.place && (calls("phone.place") || calls("phone.follow")) { append(report, "it asks for the place of the phone, and gets none without `app allow location` in lychee.mod") }
+	if a.receives == [] && calls("received") { append(report, "it uses phone_received, which gets nothing without `app receive text`, `images` or `files` in lychee.mod") }
+	if a.receives != [] && !calls("received") { append(report, "other programs offer to share with it, and it does not use phone_received") }
+	if a.behind && !a.phone { append(report, "`app allow background` is for phone_background, which it does not use") }
 	if !a.peers && contains(str(module), "lychee:peer") { append(report, "it uses std/peer, which reaches nobody without `app allow peers` in lychee.mod") }
 	icon := ""
 	if a.icon != "" {
@@ -154,6 +160,8 @@ fn dev_app(path str, port int) !str {
 	a := android.settings("page", p.manifest.version, p.manifest.app) catch e { fail "lychee.mod: ${e}" }
 	if a.server == "" { return "" }
 	a.server = "http://localhost:${port}"
+	// What the page uses may change while the app stays.
+	a.phone = true
 	a.id += ".dev"
 	a.label += " (dev)"
 	// A key of its own: nobody updates an app of others with it.
@@ -169,6 +177,8 @@ fn may(a android.App) str {
 	if a.saves { append(out, "gives files to the user") }
 	if a.peers { append(out, "talks to servers that the user accepts") }
 	if a.notes { append(out, "may notify when the user agrees") }
+	if a.place { append(out, "may ask where the phone is") }
+	if a.behind { append(out, "may work while it is closed") }
 	if len(out) == 0 { return "no permissions" }
 	return join(out, ", ")
 }

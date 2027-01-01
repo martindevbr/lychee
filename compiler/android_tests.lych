@@ -8,6 +8,7 @@ import "std/hash"
 import "std/x509"
 import "std/zip"
 import "android"
+import "android_verify.lych"
 import "commands"
 import "load"
 
@@ -125,6 +126,36 @@ test "no permission unless lychee.mod asks" {
 	// A page over the app has the same letters.
 	size := (a android.App) => len(split(android.shell([], a), "setTextZoom")) - 1
 	assert size(android.settings("x", "", ["text fixed"])?) == 1 && size(android.settings("x", "", ["text fixed", "allow peers"])?) == 2 && size(android.App{}) == 0
+}
+
+test "every shell holds in its registers what each line wants" {
+	some := [["allow internet"], ["link x"], ["receive text images"], ["receive files", "link x", "allow location", "allow notifications", "allow background", "allow downloads"],
+		["allow peers", "allow downloads", "allow background"], ["screen full"], ["screen portrait", "text fixed"], ["allow location", "server https://a.b"], ["allow notifications"]]
+	for lines_ in some {
+		for phone in [true, false] {
+			a := android.settings("x", "", lines_)?
+			a.phone = phone
+			text := android.shell([["js", "text/javascript"]], a)
+			assert wrong(text) == []
+			assert android.dex(text) != []
+		}
+	}
+	method := (body str) => wrong(".class La/B; Ljava/lang/Object;\n.method virtual x(I)V 5\n${body}\nreturn-void")
+	assert method("const/4 v0 0\ninvoke-virtual p0 v0 La/B;->y(Ljava/lang/String;)V") == []
+	for bad in ["invoke-virtual p0 v0 La/B;->y(I)V", "const-string v1 a\nif-eqz p1 :x\nconst v1 7\n:x\ninvoke-virtual p0 v1 La/B;->y(I)V", "const v0 7\ninvoke-virtual p0 v0 La/B;->y(J)V", "const-string v0 a\ninvoke-virtual p0 v0 La/B;->y(La/C;)V", "goto :x"] {
+		assert len(method(bad)) == 1
+	}
+}
+
+test "what std/phone needs stands in an app only when it is used" {
+	plain := android.settings("x", "", [])?
+	assert !contains(android.shell([], plain), "LycheePhone")
+	all := android.settings("x", "", ["receive text images", "allow location", "allow background", "screen landscape full"])?
+	all.phone = true
+	seen := str(android.xml(android.manifest(all)?))
+	for word in ["ACCESS_FINE_LOCATION", "BIND_JOB_SERVICE", "RECEIVE_BOOT_COMPLETED", "android.intent.action.SEND", "image/*"] { assert contains(seen, word) }
+	assert contains(android.shell([], all), "/LycheePhone-place-receive-background") && all.full && all.held == "landscape"
+	for bad in ["screen wide", "screen portrait landscape", "receive films"] { assert error_of(android.settings("x", "", [bad])) != "" }
 }
 
 test "an app that speaks to accepted servers trusts no authority" {

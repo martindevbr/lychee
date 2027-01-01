@@ -1,0 +1,257 @@
+// What a phone checks before it runs the bytecode of an app, as far as it can be seen in the text that compiler/android writes:
+// that every register holds a number or an object where one is wanted, on every way through a method. A mistake there is a
+// VerifyError, and the app does not start. Which class an object has is only looked at where a text is or is not wanted.
+
+import "android"
+
+// What a register holds: "" nothing that can be read, "0" the constant 0, which is also null, "I" a number, "J" the first of the two
+// registers of a long number and "j" the second, else the type of an object.
+struct Code {
+	name str
+	lines []str
+	registers int
+	first []str
+}
+
+fn methods_of(text str) []Code {
+	out := []
+	owner := ""
+	for raw in split(text, "\n") {
+		line := trim(raw)
+		w := split(line, " ")
+		if line == "" || starts_with(line, "#") { continue }
+		if w[0] == ".class" { owner = w[1] }
+		if w[0] == ".method" {
+			n := parse_int(w[3]) or 0
+			own := ["L;"]
+			for t in android.params(w[2][find(w[2], "(")..]) { append(own, holds(t)...) }
+			first := map(make([]int, n - len(own)), _ => "")
+			append(first, own...)
+			first[n - len(own)] = owner
+			append(out, Code{name: "${owner}->${w[2]}", registers: n, first: first})
+		} else if !starts_with(line, ".") || w[0] == ".catch" {
+			append(out[len(out) - 1].lines, line)
+		}
+	}
+	return out
+}
+
+// The registers that a value of a type takes.
+fn holds(t str) []str {
+	if t == "J" || t == "D" { return ["J", "j"] }
+	if t[0] == 'L' || t[0] == '[' { return [t] }
+	return ["I"]
+}
+
+fn meet(a, b str) str {
+	if a == b { return a }
+	if a == "0" && b != "" && b != "J" && b != "j" { return b }
+	if b == "0" && a != "" && a != "J" && a != "j" { return a }
+	if is_object(a) && is_object(b) { return "L;" }
+	return ""
+}
+
+fn is_object(k str) bool { return k != "" && (k[0] == 'L' || k[0] == '[') }
+
+const TEXT_TYPES = ["Ljava/lang/String;", "Ljava/lang/Object;", "Ljava/lang/CharSequence;", "L;"]
+
+// Whether a register may be used where this is wanted.
+fn fits(has_, wanted str) bool {
+	if is_object(wanted) {
+		if has_ == "0" || has_ == "L;" || wanted == "L;" { return has_ != "" }
+		if wanted == "Ljava/lang/String;" { return contains(["Ljava/lang/String;"], has_) }
+		if has_ == "Ljava/lang/String;" { return contains(TEXT_TYPES, wanted) }
+		return is_object(has_) && (has_[0] == '[') == (wanted[0] == '[') || is_object(has_) && wanted == "Ljava/lang/Object;"
+	}
+	return has_ == wanted || (wanted == "I" && has_ == "0")
+}
+
+// What is wrong in the methods of a shell, a line for each.
+fn wrong(text str) []str {
+	out := []
+	for m in methods_of(text) { _walk(m, out) }
+	return out
+}
+
+fn _walk(m Code, out []str) {
+	labels := {}
+	for i, l in m.lines {
+		if l[0] == ':' {
+			if has(labels, l) { append(out, "${m.name}: two labels ${l}") }
+			labels[l] = i
+		}
+	}
+	tried := []
+	for l in m.lines {
+		if starts_with(l, ".catch ") { tried = split(l, " ") }
+	}
+	seen := make(map[int][]str)
+	todo := [0]
+	seen[0] = m.first
+	said := len(out)
+	reach := (at int, state []str) => {
+		if !has(seen, at) {
+			seen[at] = state[..]
+			append(todo, at)
+			return
+		}
+		old := seen[at]
+		next := make([]str, 0)
+		for i, k in old { append(next, meet(k, state[i])) }
+		if next != old {
+			seen[at] = next
+			append(todo, at)
+		}
+	}
+	while len(todo) > 0 && len(out) == said {
+		at := pop(todo)
+		if at >= len(m.lines) || starts_with(m.lines[at], ".catch ") {
+			append(out, "${m.name}: runs out of its end")
+			return
+		}
+		line := m.lines[at]
+		if line[0] == ':' {
+			reach(at + 1, seen[at])
+			continue
+		}
+		now := seen[at][..]
+		if tried != [] && at > labels[tried[2]] && at < labels[tried[3]] { reach(labels[tried[4]], now) }
+		bad := _step(m, line, m.lines[max(at - 1, 0)], now)
+		if bad != "" {
+			append(out, "${m.name}: ${line}: ${bad}")
+			return
+		}
+		w := split(line, " ")
+		if starts_with(w[0], "if-") || w[0] == "goto" {
+			to := w[len(w) - 1]
+			if !has(labels, to) {
+				append(out, "${m.name}: no label ${to}")
+				return
+			}
+			reach(labels[to], now)
+		}
+		if w[0] != "goto" && w[0] != "throw" && !starts_with(w[0], "return") { reach(at + 1, now) }
+	}
+}
+
+// Does one line: what it wants, and what it leaves in the registers. Gives what is wrong.
+fn _step(m Code, line, before str, r []str) str {
+	w := split(line, " ")
+	op := w[0]
+	mine := len(m.first) - len(filter(m.first, k => k != ""))
+	at := (name str) => (parse_int(name[1..]) or 0) + mine * int(name[0] == 'p')
+	want := (name, kind str) => {
+		if fits(r[at(name)], kind) { return "" }
+		return "${name} holds ${r[at(name)]} and not ${kind}"
+	}
+	set := (name, kind str) => {
+		n := at(name)
+		// Half of a long number is no number.
+		if r[n] == "j" { r[n - 1] = "" }
+		if r[n] == "J" { r[n + 1] = "" }
+		for i, k in holds(kind) { r[n + i] = k }
+		return ""
+	}
+	if op == "return-void" || op == "goto" { return "" }
+	if op == "const/4" || op == "const" {
+		set(w[1], "I")
+		if w[2] == "0" { r[at(w[1])] = "0" }
+		return ""
+	}
+	if op == "const-string" { return set(w[1], "Ljava/lang/String;") }
+	if op == "const-class" { return set(w[1], "Ljava/lang/Class;") }
+	if op == "new-instance" || op == "check-cast" {
+		bad := ""
+		if op == "check-cast" { bad = want(w[1], "L;") }
+		set(w[1], w[2])
+		return bad
+	}
+	if op == "instance-of" {
+		bad := want(w[2], "L;")
+		set(w[1], "I")
+		return bad
+	}
+	if op == "new-array" {
+		bad := want(w[2], "I")
+		set(w[1], w[3])
+		return bad
+	}
+	if op == "iget-object" {
+		bad := want(w[2], "L;")
+		set(w[1], split(w[3], ":")[1])
+		return bad
+	}
+	if op == "iput-object" || op == "iput" { return "${want(w[1], split(w[3], ":")[1])}${want(w[2], "L;")}" }
+	if op == "sget" || op == "sget-object" { return set(w[1], split(w[2], ":")[1]) }
+	if op == "aget-object" {
+		bad := "${want(w[2], "L;")}${want(w[3], "I")}"
+		kind := r[at(w[2])]
+		if kind[0] != '[' { return "${w[2]} holds ${kind} and no array" }
+		set(w[1], kind[1..])
+		return bad
+	}
+	if op == "aput-object" { return "${want(w[1], r[at(w[2])][1..])}${want(w[2], "L;")}${want(w[3], "I")}" }
+	if contains(["add-int", "sub-int", "and-int"], op) {
+		bad := "${want(w[2], "I")}${want(w[3], "I")}"
+		set(w[1], "I")
+		return bad
+	}
+	if op == "add-int/lit8" {
+		bad := want(w[2], "I")
+		set(w[1], "I")
+		return bad
+	}
+	if op == "array-length" {
+		if r[at(w[2])][..1] != "[" { return "${w[2]} holds no array" }
+		return set(w[1], "I")
+	}
+	if op == "long-to-int" {
+		bad := want(w[2], "J")
+		set(w[1], "I")
+		return bad
+	}
+	if op == "move-object" {
+		kind := r[at(w[2])]
+		if !is_object(kind) && kind != "0" { return "${w[2]} holds no object" }
+		r[at(w[1])] = kind
+		return ""
+	}
+	if op == "move-exception" { return set(w[1], "Ljava/lang/Exception;") }
+	if op == "throw" { return want(w[1], "L;") }
+	if op == "return" { return want(w[1], "I") }
+	if op == "return-object" { return want(w[1], android.result(m.name[find(m.name, "(")..])) }
+	if op == "if-eqz" || op == "if-nez" {
+		if r[at(w[1])] == "" || r[at(w[1])] == "J" || r[at(w[1])] == "j" { return "${w[1]} holds nothing to ask about" }
+		return ""
+	}
+	if op == "if-ne" && is_object(r[at(w[1])]) { return want(w[2], "L;") }
+	if starts_with(op, "if-") { return "${want(w[1], "I")}${want(w[2], "I")}" }
+	if starts_with(op, "move-result") {
+		if !starts_with(before, "invoke") { return "no call before it" }
+		kind := android.result(before[find(before, "(")..])
+		sort := "move-result"
+		if kind == "J" || kind == "D" { sort = "move-result-wide" }
+		if is_object(kind) { sort = "move-result-object" }
+		if sort != op || kind == "V" { return "the call gives ${kind}" }
+		return set(w[1], kind)
+	}
+	if starts_with(op, "invoke") {
+		wanted := []
+		called := w[len(w) - 1]
+		if !starts_with(op, "invoke-static") { append(wanted, called[..find(called, "->")]) }
+		for t in android.params(called[find(called, "(")..]) { append(wanted, holds(t)...) }
+		given := w[1..len(w) - 1]
+		if ends_with(op, "/range") {
+			from := at(w[1])
+			given = map(make([]int, parse_int(w[2]) or 0), _ => "")
+			for i in 0..len(given) { given[i] = "v${from + i}" }
+		}
+		if len(given) != len(wanted) { return "${len(given)} registers for ${len(wanted)}" }
+		for i, g in given {
+			bad := want(g, wanted[i])
+			if bad != "" { return bad }
+		}
+		return ""
+	}
+	return "not known"
+}

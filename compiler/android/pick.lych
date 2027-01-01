@@ -242,6 +242,7 @@ fn picking(saves bool) str {
 fn picking_classes(home str, a App) str {
 	peers := ""
 	if a.peers { peers = peers_asked() }
+	if a.phone { peers += phone_asked() }
 	return "
 .class Llychee/app/Chrome; Landroid/webkit/WebChromeClient;
 .field main Llychee/app/Main;
@@ -279,7 +280,7 @@ fn picking_classes(home str, a App) str {
 	:user
 	const/4 v0 0
 	return v0
-
+${place_asked(home, a.place)}
 .class Llychee/app/Photos; Landroid/content/ContentProvider;
 
 .method direct <init>()V 1
@@ -296,7 +297,7 @@ fn picking_classes(home str, a App) str {
 	invoke-direct v1 v0 v2 Ljava/io/File;-><init>(Ljava/io/File;Ljava/lang/String;)V
 	return-object v1
 
-# The app begins: no page has the old pictures any more.
+# The app begins: no page has the old pictures any more, and files of std/phone have been given away.
 .method virtual onCreate()Z 6
 	invoke-virtual p0 Llychee/app/Photos;->home()Ljava/io/File;
 	move-result-object v0
@@ -339,8 +340,22 @@ fn picking_classes(home str, a App) str {
 	move-result-object v0
 	return-object v0
 
-.method virtual getType(Landroid/net/Uri;)Ljava/lang/String; 3
-	const-string v0 image/jpeg
+.method virtual getType(Landroid/net/Uri;)Ljava/lang/String; 5
+	invoke-virtual p1 Landroid/net/Uri;->getLastPathSegment()Ljava/lang/String;
+	move-result-object v0
+	const-string v1 ^.*[.]
+	const-string v2
+	invoke-virtual v0 v1 v2 Ljava/lang/String;->replaceFirst(Ljava/lang/String;Ljava/lang/String;)Ljava/lang/String;
+	move-result-object v0
+	invoke-virtual v0 Ljava/lang/String;->toLowerCase()Ljava/lang/String;
+	move-result-object v0
+	invoke-static Landroid/webkit/MimeTypeMap;->getSingleton()Landroid/webkit/MimeTypeMap;
+	move-result-object v1
+	invoke-virtual v1 v0 Landroid/webkit/MimeTypeMap;->getMimeTypeFromExtension(Ljava/lang/String;)Ljava/lang/String;
+	move-result-object v0
+	if-nez v0 :known
+	const-string v0 application/octet-stream
+	:known
 	return-object v0
 
 .method virtual query(Landroid/net/Uri;[Ljava/lang/String;Ljava/lang/String;[Ljava/lang/String;Ljava/lang/String;)Landroid/database/Cursor; 13

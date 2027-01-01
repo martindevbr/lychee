@@ -13,7 +13,7 @@ permissions:
 jobs:
   emulator:
     runs-on: ubuntu-latest
-    timeout-minutes: 50
+    timeout-minutes: 65
     strategy:
       fail-fast: false
       matrix:
@@ -92,6 +92,10 @@ jobs:
         if: ${{ !cancelled() && matrix.api >= 33 }}
         timeout-minutes: 10
         run: target/release/lychee run tests/tools/android_peers.lych target/release/lychee target/peers
+      - name: What a phone has around the page, and a game
+        if: ${{ !cancelled() && matrix.api >= 33 }}
+        timeout-minutes: 12
+        run: target/release/lychee run tests/tools/android_phone.lych target/release/lychee target/phone
       - name: Hard cases, and a restart of the phone
         if: ${{ !cancelled() && matrix.api >= 33 }}
         timeout-minutes: 15
@@ -117,6 +121,9 @@ jobs:
             target/peers/*.png
             target/peers/*.txt
             target/peers/screen.xml
+            target/phone/*.png
+            target/phone/*.txt
+            target/phone/screen.xml
             target/hard/*.png
             target/hard/*.txt
             target/hard/screen.xml
