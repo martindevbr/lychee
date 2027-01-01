@@ -402,10 +402,21 @@ test "forms get the csrf field" {
 	assert web_html(c, "<form method=\"get\"></form>").body == "<form method=\"get\"></form>"
 	assert web_html(c, "<form method=\"post\" action=\"https://other.example/x\"></form>").body == "<form method=\"post\" action=\"https://other.example/x\"></form>"
 	assert web_html(c, "<form method=\"post\" action=\"//other.example/x\"></form>").body == "<form method=\"post\" action=\"//other.example/x\"></form>"
-	for away in ["\\\\other.example", "\\/other.example", " //other.example", "/\n/other.example", "&#47;&#47;other.example"] {
-		page := "<form method=\"post\" action=\"${away}\"></form>"
+	for away in ["method=\"post\" action=\"\\\\other.example\"", "method=\"post\" action=\"\\/other.example\"", "method=\"post\" action=\" //other.example\"", "method=\"post\" action=\"/\n/other.example\"", "method=\"post\" action=\"&#47;&#47;other.example\"",
+		"method=post action=//other.example/x", "method=\"post\" action=\"&#x2F;&#X2f;other.example\"", "method=\"post\" action=\"&sol;&sol;other.example\"", "method=\"post\" action=\"/&Tab;/other.example\"", "method=\"post\" action=\"https&colon;//other.example\"", "method=\"post\" action=\"https&#x3a;//other.example\"",
+		"method=post action=/\\other.example", "method=\"post\" action=\"/&bsol;other.example\"", "title=\"a action=/ok\" method=\"post\" action=\"https://other.example\"", "method=\"post\"action=\"https://other.example\"", "method=\"post\"/action=\"https://other.example\"", "method=\"post\" action\n=\n\"https://other.example\"",
+		"method=\"post\" action=\"//other.example\" action=\"/ok\"", "method=\"post\" action=\"/ok\"><button formaction=\"//other.example\""] {
+		page := "<form ${away}></form>"
 		assert web_html(c, page).body == page
 	}
+	for own in ["method=post\nenctype=x action=/a", "method='POST'", "method=\"post\" action=\"save/10:30\"", "method=\"post\" action=\"?u=https://other.example\"", "action=/ok method=post title=\"a > b\"", "method=post action=/ok action=//other.example"] {
+		assert web_html(c, "<form ${own}></form>").body == "<form ${own}>${f}</form>"
+	}
+	one := "<form method=\"post\" action=\"/a\">"
+	assert web_html(c, "<base href=\"//other.example/\">${one}</form>").body == "<base href=\"//other.example/\">${one}</form>"
+	assert web_html(c, "<base href=\"/shop/\">${one}</form>").body == "<base href=\"/shop/\">${one}${f}</form>"
+	assert web_html(c, "${one}</form><button form=\"x\" formaction=\"//other.example\">").body == "${one}</form><button form=\"x\" formaction=\"//other.example\">"
+	assert web_html(c, "${one}<button formaction=\"/b\"></form><form><button formaction=\"//other.example\"></form>").body == "${one}${f}<button formaction=\"/b\"></form><form><button formaction=\"//other.example\"></form>"
 	assert web_html(c, "<form method=post action=&#47;a></form>").body == "<form method=post action=&#47;a>${f}</form>"
 	assert web_html(c, "<formation>").body == "<formation>"
 	assert web_html(c, "<form method=post>${csrf_field(c)}</form>").body == "<form method=post>${f}</form>"
@@ -634,7 +645,7 @@ test "pages: escaping, headers and the csrf field" {
 	assert r.type == "text/html; charset=utf-8"
 	assert contains(r.body, "<p>Hi &lt;script&gt;alert(1)&lt;/script&gt;</p>")
 	assert contains(r.body, "<a href=\"#blocked\">")
-	assert contains(r.body, "var n = \"\\x3Cscript\\x3Ealert\\x281\\x29\\x3C\\x2Fscript\\x3E\";")
+	assert contains(r.body, "var n = \"\\u003Cscript\\u003Ealert\\u00281\\u0029\\u003C\\u002Fscript\\u003E\";")
 	assert contains(r.body, "name=\"csrf\" value=\"")
 	assert r.headers["content-security-policy"] == web_csp()
 	assert r.headers["x-frame-options"] == "DENY"

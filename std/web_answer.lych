@@ -1,5 +1,7 @@
 // Part of std/web: answers, forms with files and static files.
 
+import "std/html_tag"
+
 // ---- answers ----
 
 // The hidden form field with the CSRF token. HTML answers add it to their POST forms by
@@ -8,10 +10,10 @@ fn csrf_field(c Ctx) str {
 	return "<input type=\"hidden\" name=\"csrf\" value=\"${c.csrf}\">"
 }
 
-// An HTML page (200). Every <form method="post"> that sends to this site gets the hidden
-// csrf field.
+// An HTML page (200). Every <form method="post"> that sends to a path of this site gets the
+// hidden csrf field.
 fn web_html(c Ctx, html str) Response {
-	return web_done(c, Response{status: 200, type: "text/html; charset=utf-8", body: __web_inject(html, csrf_field(c))})
+	return web_done(c, Response{status: 200, type: "text/html; charset=utf-8", body: __web_inject(html, csrf_field(c), c.req.headers["host"] or "")})
 }
 
 // A page from a std/template template and the fields of a struct or a map; lists may hold
@@ -119,89 +121,60 @@ fn __web_finish(c Ctx, r Response, static bool) Response {
 	return r
 }
 
-// Adds the hidden csrf field after each <form ...> tag whose method is post and whose
-// action stays on this site, unless the page already has a field named csrf.
-fn __web_inject(html, field str) str {
+// Adds the hidden csrf field after each <form ...> tag whose method is post and that can send
+// only to this site, unless the page already has a field named csrf. What cannot be told for
+// certain gets none: the token in the hands of another site is worse than a form that fails.
+fn __web_inject(html, field, host str) str {
 	if contains(html, "name=\"csrf\"") { return html }
 	low := lower(html)
 	if !contains(low, "<form") { return html }
+	away := []
+	if contains(low, "<base") || contains(low, "formaction") {
+		// -1 for what may concern every form.
+		away = __web_away(html, host)
+		if contains(away, -1) { return html }
+	}
 	out := make([]byte, 0)
 	i := 0
-	while true {
-		at := find_from(low, "<form", i)
-		if at < 0 { break }
-		after := at + 5
-		if after >= len(low) { break }
-		c := low[after]
-		if c != ' ' && c != '>' && c != '\t' && c != '\n' && c != '\r' {
-			push(out, html[i..after])
-			i = after
-			continue
+	next := find_from(low, "<form", 0)
+	while next >= 0 {
+		at := next
+		next = find_from(low, "<form", at + 5)
+		t := __html_tag(html, at)
+		if t.end < 0 { break }
+		if t.name == "form" && (t.attrs["method"] or "") != "" && lower(t.attrs["method"]) == "post" && __html_own(t.attrs["action"] or "") {
+			stop := find_from(low, "</form", t.end)
+			if !any(away, k => k > at && (k < stop || stop < 0)) {
+				push(out, html[i..t.end])
+				push(out, field)
+				i = t.end
+			}
 		}
-		end := find_from(low, ">", at)
-		if end < 0 { break }
-		push(out, html[i..end + 1])
-		tag := low[at..end]
-		if __web_attr(tag, "method") == "post" {
-			action := __web_attr(tag, "action")
-			if !__web_away(action) { push(out, field) }
-		}
-		i = end + 1
 	}
 	push(out, html[i..])
 	return str(out)
 }
 
-// Whether a browser may take the action of a form for another site: it drops spaces and line
-// breaks, reads \ as /, and an unquoted value of a template has its signs as &#N;.
-fn __web_away(action str) bool {
-	p := []
-	i := 0
-	while i < len(action) {
-		c := int(action[i])
-		i += 1
-		if c == '&' && i < len(action) && action[i] == '#' {
-			c = 0
-			i += 1
-			while i < len(action) && is_digit(action[i]) {
-				c = (c * 10 + action[i] - '0') & 0xFFFF
-				i += 1
+// Where the page has a button that sends its form to another site, with -1 when that form may be
+// any or when <base> moves the addresses of all.
+fn __web_away(html, host str) []int {
+	out := []
+	at := find_from(html, "<", 0)
+	while at >= 0 {
+		if at + 1 < len(html) && __html_letter(html[at + 1]) {
+			t := __html_tag(html, at)
+			if t.name == "base" && has(t.attrs, "href") {
+				base := lower(trim(t.attrs["href"]))
+				here := host != "" && any(["http", "https"], s => base == "${s}://${lower(host)}" || starts_with(base, "${s}://${lower(host)}/"))
+				if !here && !__html_own(base) { append(out, -1) }
 			}
-			if i < len(action) && action[i] == ';' { i += 1 }
+			if has(t.attrs, "formaction") && !__html_own(t.attrs["formaction"]) {
+				if has(t.attrs, "form") { append(out, -1) } else { append(out, at) }
+			}
 		}
-		if c == ':' { return true }
-		if c == '\\' { c = '/' }
-		if c > 32 { append(p, c) }
+		at = find_from(html, "<", at + 1)
 	}
-	return len(p) > 1 && p[0] == '/' && p[1] == '/'
-}
-
-// The value of an attribute in the text of a tag (lower case), or "".
-fn __web_attr(tag, name str) str {
-	at := 0
-	while true {
-		k := find_from(tag, name, at)
-		if k < 0 { return "" }
-		at = k + len(name)
-		before := tag[k - 1]
-		if before != ' ' && before != '\t' && before != '\n' && before != '\r' { continue }
-		j := at
-		while j < len(tag) && tag[j] == ' ' { j += 1 }
-		if j >= len(tag) || tag[j] != '=' { continue }
-		j += 1
-		while j < len(tag) && tag[j] == ' ' { j += 1 }
-		if j >= len(tag) { return "" }
-		q := tag[j]
-		if q == '"' || q == 39 {
-			e := find_from(tag, chr(q), j + 1)
-			if e < 0 { return tag[j + 1..] }
-			return trim(tag[j + 1..e])
-		}
-		e := j
-		while e < len(tag) && tag[e] != ' ' && tag[e] != '\t' && tag[e] != '/' { e += 1 }
-		return tag[j..e]
-	}
-	return ""
+	return out
 }
 
 // ---- forms with files ----
