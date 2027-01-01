@@ -161,11 +161,11 @@ fn package_can(p load.Project, l load.Locked, cache str, remember bool) ![]str {
 		}
 	}
 	unknown := make([]str, 0)
-	twins := load.twins(files)
+	mixed := load.mixed_case(files)
 	for f in files {
 		name := s.home + f
 		shown := "unknown ${replace(f, " ", "_")}"
-		if !has(s.seen, name) { append(unknown, "${shown}  // it does not compile") } else if _unsure(s, name) { append(unknown, "${shown}  // what its generic functions do on a chip") } else if contains(twins, f) { append(unknown, "${shown}  // another file has the same name but for upper and lower case") }
+		if !has(s.seen, name) { append(unknown, "${shown}  // it does not compile") } else if _unsure(s, name) { append(unknown, "${shown}  // what its generic functions do on a chip") } else if mixed { append(unknown, "${shown}  // names in this package differ only in upper and lower case") }
 	}
 	return append(map(powers.lines("", powers.once(s.reaches), false), x => x[6..]), unknown...)
 }

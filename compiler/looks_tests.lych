@@ -53,6 +53,9 @@ test "names that differ only in upper and lower case are two files, and that is 
 	if os_name() != "linux" { return }
 	said := _said({"Lib.lych": "fn ok() int { return 1 }\n", "lib.lych": "${_OTHER}${_LOAD}"})?
 	assert said == ["read /etc/shadow", "unknown Lib.lych", "unknown lib.lych"]
+	// Any file may get the one or the other.
+	said = _said({"a.lych": "import \"k/lib.lych\"\n", "k/Lib.macos.lych": _OTHER, "k/lib.lych": "${_OTHER}${_LOAD}"})?
+	assert said == ["read /etc/shadow", "unknown a.lych", "unknown k/Lib.macos.lych", "unknown k/lib.lych"]
 }
 
 test "the library of every system is listed" {

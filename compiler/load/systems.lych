@@ -140,11 +140,19 @@ fn any_for_system(dir str) bool {
 	return any(files, f => system_in(f) != "" || (ends_with(lower(f), ".lych") && _names_libraries(read_file(paths.px_join(dir, f)) or "extern|")))
 }
 
-// Those of some paths that are the same but for upper and lower case.
-fn twins(files []str) []str {
-	times := {}
-	for f in files { times[lower(f)] = (times[lower(f)] or 0) + 1 }
-	return filter(files, f => times[lower(f)] > 1)
+// Whether two files, those for one system under the name that others import, or two directories have names that differ
+// only in upper and lower case: then the order of the imports decides which one a program gets, or the disk.
+fn mixed_case(files []str) bool {
+	spelled := make(map[str]str)
+	for f in files {
+		parts := split(common_file(f), "/")
+		for i in 1..len(parts) + 1 {
+			name := join(parts[..i], "/")
+			if (spelled[lower(name)] or name) != name { return true }
+			spelled[lower(name)] = name
+		}
+	}
+	return false
 }
 
 // A directory as the loader writes the paths of its files: whole, with `/`, and without `..` and `//`.
