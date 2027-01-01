@@ -2,6 +2,26 @@
 
 Each release on GitHub takes its notes from the section of its version here. Before tagging `vX.Y.Z`, rename "Unreleased" to `X.Y.Z` and set the same version in `VERSION`.
 
+## 0.52.1
+
+**A security release. If a program of yours makes pages with `std/template` or `std/web`, or serves files with `std/web`, build it again with this version and put it in the place of the old one.** Most programs need no other change. A few kinds of templates are refused from now on, as said below: the compiler finds them in constants, and the others, such as templates read from files, fail when they are rendered, so render each of those once before you go online. Programs without these modules are not concerned.
+
+Security:
+
+- `std/template`: in some templates a value from a user could leave its place in the page, and so run a script there. What a value may write in scripts, addresses and attributes without quotes is stricter now.
+- `std/web`: on Windows a request could reach files of the public directory that are kept back, those whose name begins with a dot. Names that Windows takes for devices are refused in more spellings, in `std/zip` too.
+- `std/web`: the CSRF field goes only into forms that can send to no other site. A form with a `formaction` or a page with a `<base>` elsewhere gets none.
+
+Changed:
+
+- A template with a value where no escaping can make it safe is refused: by the compiler when it is a constant, and with an error when it is rendered otherwise. The message says what to write instead. These are a value as the name of a tag (`<{{tag}}>`; `<h{{level}}>` stays right) or of an attribute that has a value (`{{name}}="{{x}}"`; `data-{{name}}=` stays right), as the scheme of an address (`{{scheme}}://`, `{{base}}:{{port}}`), in a `javascript:` or `data:text/html` address, as the type of a `data:` address (`data:{{mime}};base64,`; write `data:image/png;base64,`), in `srcdoc`, and behind a section that opens a quote, a comment or a script which it does not close. [All of them](docs/modules/template.md), with what to write.
+- An address that begins with a section around a value and falls back to one with a scheme of its own, as in `src="{{#photo}}{{photo}}{{/photo}}{{^photo}}https://example.com/none.png{{/photo}}"`, is refused too, although it was right. Write the `{{^photo}}` part first, or a section around each whole `src="..."`.
+- The CSRF field goes only into forms that are part of the page itself. A form with the method post inside a `<script type="text/template">` or in a text of JavaScript gets none any more, and is answered with 403 when it is sent: write `{{{field}}}` with `csrf_field(c)` into it.
+- Two things are looked at when the page is written, and give an error there: the level in `<h{{level}}>`, which must be 1 to 6, and a `{{{value}}}` in the name of a tag, which may not make it `script`, `style` or `textarea`.
+- A page with a `<base>` that names another host than the request gets no CSRF field, also when a proxy has changed the `Host` header. Let the proxy pass it on, or write `{{{field}}}` with `csrf_field(c)` into those forms.
+- In scripts, values are written with `\u00HH` for spaces and signs, which JavaScript and JSON read as before. A program that compares the text of a page may see the difference, and an empty attribute without quotes is now `""`.
+- A program with pages of `std/web` or `std/template` is about 30 KB larger.
+
 ## 0.52.0
 
 New:

@@ -1,5 +1,7 @@
 // Part of std/web: answers, forms with files and static files.
 
+import "std/html_tag"
+
 // ---- answers ----
 
 // The hidden form field with the CSRF token. HTML answers add it to their POST forms by
@@ -8,10 +10,10 @@ fn csrf_field(c Ctx) str {
 	return "<input type=\"hidden\" name=\"csrf\" value=\"${c.csrf}\">"
 }
 
-// An HTML page (200). Every <form method="post"> that sends to this site gets the hidden
-// csrf field.
+// An HTML page (200). Every <form method="post"> that sends to a path of this site gets the
+// hidden csrf field.
 fn web_html(c Ctx, html str) Response {
-	return web_done(c, Response{status: 200, type: "text/html; charset=utf-8", body: __web_inject(html, csrf_field(c))})
+	return web_done(c, Response{status: 200, type: "text/html; charset=utf-8", body: __web_inject(html, csrf_field(c), c.req.headers["host"] or "")})
 }
 
 // A page from a std/template template and the fields of a struct or a map; lists may hold
@@ -119,65 +121,104 @@ fn __web_finish(c Ctx, r Response, static bool) Response {
 	return r
 }
 
-// Adds the hidden csrf field after each <form ...> tag whose method is post and whose
-// action stays on this site, unless the page already has a field named csrf.
-fn __web_inject(html, field str) str {
+// Adds the hidden csrf field after each <form ...> tag whose method is post and that can send
+// only to this site, unless the page already has a field named csrf. What cannot be told for
+// certain gets none: the token in the hands of another site is worse than a form that fails.
+fn __web_inject(html, field, host str) str {
 	if contains(html, "name=\"csrf\"") { return html }
 	low := lower(html)
 	if !contains(low, "<form") { return html }
+	buttons := contains(low, "formaction")
+	// The places behind the tags that get the field, or -1 where it turned out that they do not.
+	places := make([]int, 0)
+	// Those of the forms that are open. A browser takes no notice of a form in a form, so the
+	// outer one says where the inner one sends.
+	open := make([]int, 0)
+	foreign := false
+	at := find_from(html, "<", 0)
+	while at >= 0 {
+		next := at + 1
+		c := 0
+		if next < len(html) { c = low[next] }
+		// Of most tags only the end matters.
+		if c == '/' && next + 1 < len(html) && low[next + 1] >= 'a' && low[next + 1] <= 'z' && low[next + 1] != 'f' { c = 'a' }
+		if c >= 'a' && c <= 'z' && (!buttons || html[next] == '/') && c != 'f' && c != 'b' && c != 's' && c != 't' && c != 'x' && c != 'i' && c != 'n' {
+			next = __html_tag_end(html, at)
+			if next < 0 { break }
+		} else if c == '!' && at + 4 <= len(html) && html[next..at + 4] == "!--" {
+			next = __web_comment_end(html, at + 4)
+		} else if next < len(html) && (c == '!' || c == '?' || (html[next] == '/' && (next + 1 >= len(html) || !__html_letter(html[next + 1])))) {
+			// A declaration, or what a browser takes for a comment.
+			next = find_from(html, ">", next)
+			if next < 0 { break }
+		} else if next < len(html) && (html[next] == '/' || __html_letter(html[next])) {
+			t := __html_tag(html, at)
+			if t.end < 0 { break }
+			next = t.end
+			a := t.attrs
+			if t.close {
+				if t.name == "form" {
+					open = make([]int, 0)
+					foreign = false
+				}
+			} else if t.name == "form" {
+				if !__html_own(a["action"] or "") { foreign = true }
+				if lower(a["method"] or "") == "post" && !foreign {
+					append(open, len(places))
+					append(places, t.end)
+				}
+			} else if t.name == "base" && has(a, "href") {
+				base := lower(trim(a["href"]))
+				here := host != "" && any(["http", "https"], s => base == "${s}://${lower(host)}" || starts_with(base, "${s}://${lower(host)}/"))
+				// It moves the addresses of all forms.
+				if !here && !__html_own(base) { return html }
+			} else if contains(["script", "style", "textarea", "title", "xmp", "iframe", "noembed", "noframes"], t.name) {
+				next = __web_raw_end(html, t.name, t.end)
+			}
+			if !t.close && has(a, "formaction") && !__html_own(a["formaction"]) {
+				// A button may belong to any form of the page.
+				if has(a, "form") { return html }
+				foreign = true
+				for k in open { places[k] = -1 }
+			}
+		}
+		at = find_from(html, "<", next)
+	}
 	out := make([]byte, 0)
 	i := 0
-	while true {
-		at := find_from(low, "<form", i)
-		if at < 0 { break }
-		after := at + 5
-		if after >= len(low) { break }
-		c := low[after]
-		if c != ' ' && c != '>' && c != '\t' && c != '\n' && c != '\r' {
-			push(out, html[i..after])
-			i = after
-			continue
-		}
-		end := find_from(low, ">", at)
-		if end < 0 { break }
-		push(out, html[i..end + 1])
-		tag := low[at..end]
-		if __web_attr(tag, "method") == "post" {
-			action := __web_attr(tag, "action")
-			if !contains(action, ":") && !starts_with(action, "//") && !starts_with(action, "/\\") { push(out, field) }
-		}
-		i = end + 1
+	for p in places {
+		if p < 0 { continue }
+		push(out, html[i..p])
+		push(out, field)
+		i = p
 	}
 	push(out, html[i..])
 	return str(out)
 }
 
-// The value of an attribute in the text of a tag (lower case), or "".
-fn __web_attr(tag, name str) str {
-	at := 0
-	while true {
-		k := find_from(tag, name, at)
-		if k < 0 { return "" }
-		at = k + len(name)
-		before := tag[k - 1]
-		if before != ' ' && before != '\t' && before != '\n' && before != '\r' { continue }
-		j := at
-		while j < len(tag) && tag[j] == ' ' { j += 1 }
-		if j >= len(tag) || tag[j] != '=' { continue }
-		j += 1
-		while j < len(tag) && tag[j] == ' ' { j += 1 }
-		if j >= len(tag) { return "" }
-		q := tag[j]
-		if q == '"' || q == 39 {
-			e := find_from(tag, chr(q), j + 1)
-			if e < 0 { return tag[j + 1..] }
-			return trim(tag[j + 1..e])
-		}
-		e := j
-		while e < len(tag) && tag[e] != ' ' && tag[e] != '\t' && tag[e] != '/' { e += 1 }
-		return tag[j..e]
+// Behind the comment whose text begins at i.
+fn __web_comment_end(html str, i int) int {
+	if starts_with(html[i..min(i + 1, len(html))], ">") { return i + 1 }
+	if starts_with(html[i..min(i + 2, len(html))], "->") { return i + 2 }
+	end := find_from(html, "--", i)
+	while end >= 0 {
+		k := end + 2
+		if k < len(html) && html[k] == '!' { k += 1 }
+		if k < len(html) && html[k] == '>' { return k + 1 }
+		end = find_from(html, "--", end + 1)
 	}
-	return ""
+	return len(html)
+}
+
+// Where the end tag of an element without tags in it begins.
+fn __web_raw_end(html, name str, from int) int {
+	at := find_from(html, "</", from)
+	while at >= 0 {
+		k := at + 2 + len(name)
+		if k < len(html) && lower(html[at + 2..k]) == name && (__html_space(html[k]) || html[k] == '/' || html[k] == '>') { return at }
+		at = find_from(html, "</", at + 2)
+	}
+	return len(html)
 }
 
 // ---- forms with files ----
@@ -215,7 +256,7 @@ fn content_type(path str) str {
 // name something that is not a plain file name: .. and . parts, empty parts, backslashes,
 // colons (drive letters, alternate data streams), control bytes, a % left after decoding
 // (double encoding), names that start with a dot (.env, .git) or end with a dot or space,
-// and the Windows device names (CON, NUL, COM1...). The path is decoded once first, so
+// the Windows device names (CON, NUL, COM1...), and on Windows ~ before a digit. The path is decoded once first, so
 // %2e%2e and %2f are caught too.
 fn web_safe_path(dir, url_path str) ?str {
 	if !starts_with(url_path, "/") { return none }
@@ -225,7 +266,9 @@ fn web_safe_path(dir, url_path str) ?str {
 		if part == "" || part[0] == '.' { return none }
 		last := part[len(part) - 1]
 		if last == '.' || last == ' ' { return none }
-		for c in part {
+		for i, c in part {
+			// The second name that Windows gives to many files: GIT~1.
+			if c == '~' && i + 1 < len(part) && is_digit(part[i + 1]) && os_name() == "windows" { return none }
 			if c < 32 || c == 127 || c == '\\' || c == ':' || c == '*' || c == '?' || c == '"' || c == '<' || c == '>' || c == '|' { return none }
 		}
 		stem := upper(part)
@@ -233,6 +276,8 @@ fn web_safe_path(dir, url_path str) ?str {
 		if dot >= 0 { stem = stem[..dot] }
 		stem = trim(stem)
 		if stem == "CON" || stem == "PRN" || stem == "AUX" || stem == "NUL" || stem == "CONIN$" || stem == "CONOUT$" { return none }
+		// Windows takes the small digits \xC2\xB9, \xC2\xB2 and \xC2\xB3 for 1, 2 and 3 here.
+		if len(stem) == 5 && (starts_with(stem, "COM") || starts_with(stem, "LPT")) && contains(["\xC2\xB9", "\xC2\xB2", "\xC2\xB3"], stem[3..]) { return none }
 		if len(stem) == 4 && (starts_with(stem, "COM") || starts_with(stem, "LPT")) && stem[3] >= '0' && stem[3] <= '9' { return none }
 	}
 	return dir + "/" + p

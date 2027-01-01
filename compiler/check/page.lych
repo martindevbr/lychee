@@ -137,7 +137,8 @@ fn page_check(c Ck, name str, args []tree.TE) {
 							JObj(fields) {
 								if name == "web_page" && !has(fields, "csrf") { fields["csrf"] = JStr("x") }
 								e = error_of(template_render(text, v)) or ""
-								if e != "" {
+								// The sample is no number that a heading has.
+								if e != "" && !starts_with(e, "template: the level of a heading") {
 									_wrong(c, args[k].pos, text, e, "the values have ${join(map(keys(fields), f => "`${f}`"), ", ")}; inside a section the fields of its element come first")
 									return
 								}
@@ -157,5 +158,12 @@ fn _wrong(c Ck, pos int, text, e, fix str) {
 	words := split(e, " ")
 	at := min(parse_int(words[len(words) - 1]) or 0, len(text))
 	line := len(split(text[..at], "\n"))
+	// A value in a place where no escaping helps: the message says what to write.
+	half := find(e, "; write ")
+	if half >= 0 {
+		place := find_last(e, " at position ")
+		error(c, pos, "E012", "${e[..half]}${e[place..]} (line ${line} of the template)", e[half + 2..place])
+		return
+	}
 	error(c, pos, "E012", "${e} (line ${line} of the template)", fix)
 }

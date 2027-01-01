@@ -1,0 +1,111 @@
+// Part of std/template: what is known of the start of an address while a template is read.
+//
+// A section may be there or not, so what stands before a place can be more than one thing. All of them are kept, each
+// as one of these texts, and a value is treated as the worst of them asks for:
+//   the letters of a scheme that may still become a dangerous one, "" at the start
+//   __TU_OTHER    letters that are the start of no such scheme
+//   __TU_DONE     it has its scheme, or can get none any more
+//   __TU_VALUE    a value came, and no scheme could be excluded
+//   __TU_ENTITY   an entity came where a scheme could be
+//   __TU_SCRIPT   it is a javascript: address or the like
+//   __TU_RAW      a {{{value}}} came: its scheme is looked at when it is known, and __TU_RAW_DONE can get none any more
+
+import "std/html_tag"
+import "std/template_html"
+
+const __TU_OTHER = "~"
+const __TU_DONE = "D"
+const __TU_VALUE = "V"
+const __TU_ENTITY = "E"
+const __TU_SCRIPT = "S"
+const __TU_RAW = "R"
+const __TU_RAW_DONE = "R/"
+
+const __TPL_SCHEME = "a value comes before the : of an address, so it could be its scheme; write the scheme in the template, as in https://{{host}}:{{port}}/, or give the whole address as one value"
+
+// Each text once, in their order.
+fn __tpl_set(all []str) []str {
+	out := []
+	for s in all {
+		if !contains(out, s) { append(out, s) }
+	}
+	sort_strs(out)
+	return out
+}
+
+fn __tpl_url_done(set []str) bool {
+	return len(set) == 1 && set[0] == __TU_DONE
+}
+
+// The states behind a text of the template in the element `tag`.
+fn __tpl_url_text(set []str, part, tag str) ![]str {
+	if __tpl_url_done(set) { return set }
+	out := []
+	for s in set { append(out, __tpl_url_one(s, part, tag)?) }
+	return __tpl_set(out)
+}
+
+// Behind a value that is looked at when it is written.
+fn __tpl_url_value(set []str) []str {
+	return __tpl_set(map(set, s => {
+		if s == "" || (s[0] >= 'a' && s[0] <= 'z') { return __TU_VALUE }
+		return s
+	}))
+}
+
+// Behind a {{{value}}}.
+fn __tpl_url_raw(set []str) []str {
+	return __tpl_set(map(set, s => {
+		if s == "" || s == __TU_VALUE || (s[0] >= 'a' && s[0] <= 'z') { return __TU_RAW }
+		return s
+	}))
+}
+
+fn __tpl_url_one(before, part, tag str) !str {
+	s := before
+	for i, c in part {
+		if s == __TU_DONE || s == __TU_SCRIPT || s == __TU_RAW_DONE { return s }
+		ended := __TU_DONE
+		if s == __TU_RAW { ended = __TU_RAW_DONE }
+		if c == '/' || c == '?' {
+			s = ended
+		} else if c == '&' {
+			// The sign that it stands for; most of them are in no scheme.
+			sign := __html_text(part[i..min(i + 12, len(part))])[0]
+			if sign > 32 && sign != ':' && !__tpl_scheme_byte(sign) {
+				s = ended
+			} else if s == __TU_VALUE {
+				fail __TPL_SCHEME
+			} else if s != __TU_OTHER {
+				s = __TU_ENTITY
+			}
+		} else if s == __TU_ENTITY {
+			continue
+		} else if c == '#' {
+			s = ended
+		} else if c == ':' {
+			if s == __TU_VALUE { fail __TPL_SCHEME }
+			if s == __TU_RAW { return __TU_RAW_DONE }
+			if __tpl_url_bad(s, part[i + 1..]) || (s == "data" && __tpl_url_page(part[i + 1..], tag)) { return __TU_SCRIPT }
+			s = __TU_DONE
+		} else if __tpl_scheme_byte(c) {
+			if s != __TU_VALUE && s != __TU_RAW && s != __TU_OTHER { s = __tpl_url_word(s + lower(chr(c))) }
+		} else if c == 9 || c == 10 || c == 13 || (c <= 32 && (s == "" || s == __TU_VALUE || s == __TU_RAW)) {
+			continue
+		} else {
+			s = ended
+		}
+	}
+	return s
+}
+
+// The letters of a scheme as long as they can become one of these.
+fn __tpl_url_word(s str) str {
+	if any(["javascript", "vbscript", "livescript", "data"], x => starts_with(x, s)) { return s }
+	return __TU_OTHER
+}
+
+// An image with scripts, in an element that runs them.
+fn __tpl_url_page(rest, tag str) bool {
+	return starts_with(lower(rest), "image/svg") && any(split(tag, "|"), t => contains(["iframe", "frame", "embed", "object", "?", "-"], t))
+}
