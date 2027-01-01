@@ -139,7 +139,7 @@ fn __ws_message(ws Ws, core, rd int, msg []byte) !int {
 				keep := k
 				if len(msg) + k > __ld(m + 8) {
 					room := min((len(msg) + k) * 2, len(msg) + n - done)
-					if held != 0 && !__held_message(held, room - __ld(m + 8)) {
+					if held != 0 && !__held_message(core, held, room - __ld(m + 8)) {
 						short = true
 						keep = min(k, max(32 - len(msg), 0))
 						room = 32

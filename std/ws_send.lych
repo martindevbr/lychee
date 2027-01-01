@@ -47,7 +47,11 @@ fn __ws_drop(f int) {
 
 // Puts a frame in the queue of a connection. False when the connection is over, or when a
 // client does not take what other threads send it (own is false). closing marks the last.
-fn __ws_put(core, f int, closing, own bool) bool {
+fn __ws_put(core, f int, closing, own bool) bool { return __ws_put_last(core, f, closing, own, 0) }
+
+// The same for the answer to a call of std/wire, which gives back what the call held (std/ws_held), or 0. That happens
+// under the lock, after the frame was counted and before any thread can send it: the caller's next call finds the room.
+fn __ws_put_last(core, f int, closing, own bool, share int) bool {
 	if __fx != 0 { __outside() }
 	node := __salloc(16)
 	__os_lock(core)
@@ -60,6 +64,7 @@ fn __ws_put(core, f int, closing, own bool) bool {
 	if !ok {
 		__os_unlock(core)
 		__sfree(node)
+		if share != 0 { __held_call_drop(share) }
 		return false
 	}
 	if closing { __st(core + 64, 1) }
@@ -75,6 +80,7 @@ fn __ws_put(core, f int, closing, own bool) bool {
 	__st(core + 80, node)
 	__st(core + 88, __ld(core + 88) + __ld(f + 8))
 	if __ld(core + 144) != 0 { __held_put(__ld(core + 144), __held_block(__ld(f + 8))) }
+	if share != 0 { __held_call_drop(share) }
 	__os_unlock(core)
 	return true
 }

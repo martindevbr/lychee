@@ -51,6 +51,16 @@ fn __held_add(c, n int) int {
 	return why
 }
 
+// The same for the thread that reads a connection. What an answer held is given back under the lock of the connection
+// (__ws_put, __ws_flush), so whoever has had the answer and asks again is not refused for what it took.
+fn __held_add_next(core, c, n int) int {
+	why := __held_add(c, n)
+	if why == 0 { return 0 }
+	__os_lock(core)
+	__os_unlock(core)
+	return __held_add(c, n)
+}
+
 fn __held_why(why int) str {
 	if why == 1 { return "wire: the calls under way of this connection need more than ${__held_limit(1)} bytes (wire_max_conn)" }
 	return "wire: the server has too many calls under way; try again later (wire_max_all)"
@@ -76,14 +86,20 @@ fn __held_drop(c int) {
 // n more bytes for a call, or fewer. Fails, and stops the call, when there is no room.
 fn __held_call(b, n int) ! {
 	c := __ld(b + 16)
-	if n > 0 {
-		why := __held_add(c, n)
-		if why != 0 {
-			__set_shared(b + 24, why)
-			fail __held_why(why)
-		}
-	} else { __held_put(c, n) }
+	if n > 0 { __held_stop(b, __held_add(c, n))? } else { __held_put(c, n) }
 	__xadd(b + 8, n)
+}
+
+// The same for the thread that reads, with n above 0.
+fn __held_call_next(core, b, n int) ! {
+	__held_stop(b, __held_add_next(core, __ld(b + 16), n))?
+	__xadd(b + 8, n)
+}
+
+fn __held_stop(b, why int) ! {
+	if why == 0 { return }
+	__set_shared(b + 24, why)
+	fail __held_why(why)
 }
 
 fn __held_call_drop(b int) {
@@ -107,8 +123,8 @@ fn __held_user_end(b int) {
 // ---- messages ----
 
 // Room for a message that grows from one size to another one while it comes in.
-fn __held_message(c, n int) bool {
-	why := __held_add(c, n)
+fn __held_message(core, c, n int) bool {
+	why := __held_add_next(core, c, n)
 	if why == 0 { __st(c + 16, __ld(c + 16) + n) } else { __st(c + 24, why) }
 	return why == 0
 }
