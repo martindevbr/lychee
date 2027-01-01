@@ -1,0 +1,159 @@
+// Part of std/template and std/web: one tag of HTML as a browser reads it, entities, and whether an address stays on the
+// site. The rules are those of the HTML standard, sections 13.2.5 and 13.5.
+
+// A tag from its < on: its name in small letters, its attributes in their order, and where it ends. Of two attributes
+// with one name the first counts, as in a browser.
+struct HtmlTag {
+	name str
+	// It begins with </.
+	close bool
+	attrs map[str]str
+	// Behind its >, or -1 when the text ends before it.
+	end int
+}
+
+fn __html_space(c int) bool {
+	return c == ' ' || c == 10 || c == 9 || c == 13 || c == 12
+}
+
+fn __html_letter(c int) bool {
+	return (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z')
+}
+
+// Reads the tag whose < is at `at`, with the values of its attributes decoded.
+fn __html_tag(s str, at int) HtmlTag {
+	t := HtmlTag{end: -1}
+	n := len(s)
+	i := at + 1
+	if i < n && s[i] == '/' {
+		t.close = true
+		i += 1
+	}
+	from := i
+	while i < n && !__html_space(s[i]) && s[i] != '/' && s[i] != '>' { i += 1 }
+	t.name = lower(s[from..i])
+	while i < n {
+		if s[i] == '>' {
+			t.end = i + 1
+			return t
+		}
+		if __html_space(s[i]) || s[i] == '/' {
+			i += 1
+			continue
+		}
+		// A = at the start belongs to the name.
+		from = i
+		i += 1
+		while i < n && !__html_space(s[i]) && s[i] != '/' && s[i] != '>' && s[i] != '=' { i += 1 }
+		name := lower(s[from..i])
+		while i < n && __html_space(s[i]) { i += 1 }
+		value := ""
+		if i < n && s[i] == '=' {
+			i += 1
+			while i < n && __html_space(s[i]) { i += 1 }
+			if i < n && (s[i] == '"' || s[i] == 39) {
+				stop := find_from(s, chr(s[i]), i + 1)
+				if stop < 0 { return t }
+				value = s[i + 1..stop]
+				i = stop + 1
+			} else {
+				from = i
+				while i < n && !__html_space(s[i]) && s[i] != '>' { i += 1 }
+				value = s[from..i]
+			}
+		}
+		if !has(t.attrs, name) { t.attrs[name] = __html_text(value) }
+	}
+	return t
+}
+
+const __HTML_SIGNS = " Tab \t NewLine \n sol / bsol \\ colon : semi ; quot \" QUOT \" apos ' amp & AMP & lt < LT < gt > GT > num # quest ? period . comma , lpar ( rpar ) lsqb [ lbrack [ rsqb ] rbrack ] lcub { lbrace { rcub } rbrace } grave ` equals = plus + ast * midast * dollar \$ percnt % excl ! commat @ lowbar _ verbar | vert | "
+
+// Text with its entities as signs: the numbers, and the names of the signs of ASCII. An & that begins another one, or
+// none, stays.
+fn __html_text(s str) str {
+	if find(s, "&") < 0 { return s }
+	out := make([]byte, 0)
+	n := len(s)
+	i := 0
+	while i < n {
+		c := s[i]
+		i += 1
+		if c != '&' || i >= n {
+			append(out, c)
+			continue
+		}
+		k := i
+		if s[k] == '#' {
+			k += 1
+			hex := k < n && (s[k] == 'x' || s[k] == 'X')
+			if hex { k += 1 }
+			from := k
+			v := 0
+			while k < n {
+				d := __html_digit(s[k])
+				if d < 0 || (!hex && d > 9) { break }
+				if hex { v = min(v * 16 + d, 0x110000) } else { v = min(v * 10 + d, 0x110000) }
+				k += 1
+			}
+			if k == from {
+				append(out, c)
+				continue
+			}
+			if k < n && s[k] == ';' { k += 1 }
+			i = k
+			// What is no sign of ASCII matters to nobody here, as long as it is not taken for one.
+			if v == 0 || v > 127 { push(out, "\xEF\xBF\xBD") } else { append(out, byte(v)) }
+			continue
+		}
+		while k < n && __html_letter(s[k]) { k += 1 }
+		name := s[i..k]
+		end := k < n && s[k] == ';'
+		if !end {
+			// These are read without their ; too, and with letters behind them.
+			name = ""
+			for old in ["quot", "QUOT", "amp", "AMP", "lt", "LT", "gt", "GT"] {
+				if starts_with(s[i..k], old) { name = old }
+			}
+			k = i + len(name)
+		}
+		at := -1
+		if name != "" { at = find(__HTML_SIGNS, " ${name} ") }
+		if at < 0 {
+			append(out, c)
+			continue
+		}
+		append(out, __HTML_SIGNS[at + len(name) + 2])
+		i = k
+		if end { i += 1 }
+	}
+	return str(out)
+}
+
+fn __html_digit(c int) int {
+	if c >= '0' && c <= '9' { return c - '0' }
+	if c >= 'a' && c <= 'f' { return c - 'a' + 10 }
+	if c >= 'A' && c <= 'F' { return c - 'A' + 10 }
+	return -1
+}
+
+// Whether an address, decoded, is for certain a path on the site of the page that has it: no scheme, no host, and
+// nothing that could be one in the eyes of a browser, which drops tabs and line breaks and reads \ as /.
+fn __html_own(address str) bool {
+	slashes := 0
+	first := true
+	for c in address {
+		if c == 9 || c == 10 || c == 13 || (first && c <= 32) { continue }
+		if c == '?' || c == '#' { return true }
+		if c == ':' || c == '&' { return false }
+		if c == '/' || c == '\\' {
+			if !first && slashes == 0 { return true }
+			slashes += 1
+			if slashes == 2 { return false }
+		} else if slashes == 1 {
+			return true
+		}
+		first = false
+	}
+	return true
+}
