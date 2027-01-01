@@ -74,6 +74,9 @@ fn __lost(rec, before int) { }
 // the answer here.
 fn __lost_mode() int { return 0 }
 
+// A test waits for a fault of the processor (assert_stops), at which the checking mode does not stop.
+global __lost_meant bool
+
 // Here is too little stack to go on with: the error belongs to the next recover point outside, or ends the program.
 fn __pass_on() {
 	if __grec != 0 { __unwind(__grec) }
@@ -170,7 +173,9 @@ fn __attempt_failed(e str) str {
 // returns is no stop.
 fn assert_stops(words str, f fn() !) ! {
 	e := ""
+	if __lost_mode() == 2 { __lost_meant = contains(words, "memory access") || contains(words, "invalid instruction") }
 	__attempt_plain(f) catch why { e = why }
+	if __lost_mode() == 2 { __lost_meant = false }
 	if e == "" { fail "it did not stop, wanted: ${words}" }
 	if !starts_with(e, "trap: ") { fail "it did not stop but failed: ${e}" }
 	// Not in the trace, which has the names of functions.

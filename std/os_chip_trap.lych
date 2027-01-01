@@ -190,7 +190,7 @@ fn __chip_main_failed(e str) {
 // Stops with the name of the function when there is no place to tell. The heap may be full:
 // what a recover point gets then has no text of its own.
 fn __trap_in(what str, sp, pc, ra int, fault bool) {
-	if fault && __lost_mode() != 0 { __lost_off = 1 }
+	if fault && __lost_mode() != 0 { __lost_ends(what, sp, pc, ra, true) }
 	if __cyc_fault(__grec, fault) != 0 {
 		__gerr = "trap"
 		if fault { __gerr = "trap: ${what}" }
@@ -570,11 +570,25 @@ fn __lost_look(b, size int) {
 	for i in 2..size >> 2 {
 		if __word_get(b + i * 4) != __LOST_FILL { bad = true }
 	}
-	if bad {
-		__serial_text("lost object used: ")
-		__put_num(size)
-		__serial_text(" bytes\n")
-		__walk(__sp(), __pc(), 0, false, 0, false)
-		__stop_chip(3)
+	if bad { __lost_found("its memory was written to", __sp(), __pc(), 0, false) }
+}
+
+// A fault may have left something half done: no search comes any more. The checking mode ends the program where it happens, since
+// whoever catches the error would hide that an object was used which the search had given up. Not for a fault that
+// assert_stops waits for, and not for a full stack or a division, which are errors of a program: after the stack it says that it
+// is blind from here on.
+fn __lost_ends(what str, sp, pc, ra int, fault bool) {
+	if __lost_mode() == 2 && what != "division by zero" && !__lost_meant {
+		if what != "stack overflow" { __lost_found(what, sp, pc, ra, fault) }
+		if __lost_off == 0 { __serial_text("lost objects: no search after this full stack\n") }
 	}
+	__lost_off = 1
+}
+
+fn __lost_found(what str, sp, pc, ra int, fault bool) {
+	__serial_text("lost object used: ")
+	__serial_text(what)
+	__serial_text("\n")
+	__walk(sp, pc, ra, fault, 0, false)
+	__stop_chip(3)
 }
