@@ -104,11 +104,9 @@ One line per file, from the first comment of each. [ARCHITECTURE.md](ARCHITECTUR
 | check/ops | 360 | Checks `make`, fields, struct literals and operators |
 | check/order | 170 | Finds the key in the function that `sort` gets |
 | check/ors | 250 | Checks `value or default`, `value or return` and `error_of(call)` |
-| check/page | 170 | Pages of std/template |
-| check/parallel | 420 | `parallel for`: from the loop as written to a function for a block of its turns and a call of __par_run (std/prelude_parallel.lych) |
 | check/own_names | 40 | How messages name a type where two files have one of the same name, and how a fix writes it |
 | check/own_types | 390 | The types that a program makes over a number or a text: `type Cents int` |
-| check/page | 160 | Pages of std/template |
+| check/page | 170 | Pages of std/template |
 | check/parallel | 430 | `parallel for`: from the loop as written to a function for a block of its turns and a call of __par_run (std/prelude_parallel.lych) |
 | check/parallel_body | 490 | The body of a `parallel for` as written: which numbers from outside its turns add to, which elements of lists they own, and errors for what turns that run ... |
 | check/pieces | 100 | The pieces of split and lines without the list of them, where a program only walks, counts or picks them |
