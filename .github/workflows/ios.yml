@@ -61,7 +61,12 @@ jobs:
 
   simulator:
     needs: build
-    runs-on: macos-latest
+    # Each brings another iOS
+    strategy:
+      fail-fast: false
+      matrix:
+        mac: [macos-15, macos-26]
+    runs-on: ${{ matrix.mac }}
     timeout-minutes: 40
     steps:
       - uses: actions/checkout@v4
@@ -149,6 +154,6 @@ jobs:
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: ios-simulator
+          name: ios-simulator-${{ matrix.mac }}
           retention-days: 7
           path: out
