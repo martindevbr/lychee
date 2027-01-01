@@ -49,7 +49,7 @@ fn prepare(prog check.Program, mode int, same bool) {
 		path := replace(f, "\\", "/")
 		if ends_with(path, "compiler/load/std_files.lych") { at = i }
 		// Other programs that hold parts of the compiler, such as its tests, do without: it takes a second.
-		if ends_with(path, "compiler/lyc.lych") || ends_with(path, "compiler/prepared_tests.lych") { wanted = true }
+		if any(["compiler/lyc.lych", "compiler/prepared_tests.lych", "tests/tools/fuzz_looks.lych"], x => ends_with(path, x)) { wanted = true }
 	}
 	if at < 0 || !wanted { return }
 	// These decide what the data says.
