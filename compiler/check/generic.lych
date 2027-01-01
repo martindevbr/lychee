@@ -131,12 +131,14 @@ fn lambda(c Ck, names []str, types []?syntax.Type, full bool, ret_t syntax.Type,
 	return te_at(tree.TeClosure(lifted, env_name, inner.cap_vals), fty, pos)
 }
 
-// Whether xs is a list and the first parameter of a function of the program cannot be one.
+// Whether xs is a list and the first parameter of a function of the program cannot be one. A type parameter can.
 fn _no_list(c Ck, name str, xs int) bool {
 	if !tree.tt_is_list(c.tt, xs) && xs != tree.TY_EMPTY { return false }
 	if !has(c.sigs, name) { return false }
-	ps := c.sigs[name].ptys
-	return len(ps) == 0 || !(tree.tt_is_list(c.tt, ps[0]) || tree.tt_is_opt(c.tt, ps[0]) || is_dyn(c, ps[0]))
+	sig := c.sigs[name]
+	if len(sig.ptys) == 0 { return true }
+	p := sig.ptys[0]
+	return !(tree.tt_is_list(c.tt, p) || tree.tt_is_opt(c.tt, p) || is_dyn(c, p) || contains(sig.tparams, c.tt.name[p]))
 }
 
 // A call: function literals and the variants of generic enums take their type from the

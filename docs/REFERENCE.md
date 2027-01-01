@@ -796,7 +796,7 @@ This long form describes the canonical language. Since 0.3 the compiler also acc
 | `let x = 1`, `let mut x: int = 1`, `var x = 1`, `const x = 1` inside a function | `x := 1` |
 | `fn f(a: int) -> int`, field `name: str` | `fn f(a int) int`, `name str` |
 | `i64 u64 usize`, `f64 double`, `u8 char`, `string`, `boolean` | `int`, `float`, `byte`, `str`, `bool` |
-| `x.f(a)` | `f(x, a)`; also `x.len()`, `xs.push(v)` (that of the list, unless your own `push` takes a list first), `s.contains(t)`, `n.to_string()` |
+| `x.f(a)` | `f(x, a)`; also `x.len()`, `xs.push(v)` (that of the list, unless the first parameter of your own `push` can be a list), `s.contains(t)`, `n.to_string()` |
 | `for cond { }`, `for { }` | `while cond { }`, `while true { }` |
 | `x++`, `x--` | `x += 1`, `x -= 1` |
 | `a and b`, `not a`, `a or b` between booleans | `a && b`, `!a`, `a \|\| b` |
