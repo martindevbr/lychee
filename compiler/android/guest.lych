@@ -96,36 +96,34 @@ fn guard_class() str {
 "
 }
 
-// A page at the place of a server that is new there, before the first request to it: it takes away what an earlier one has stored under
-// this address, and goes on to the server's own page only when all is gone. localStorage has no other way than a page of its place.
-const SWEEP = "<!DOCTYPE html><meta name=viewport content='width=device-width'><body><script>(async()=>{if(!isSecureContext)throw 'no secure context';localStorage.clear();for(const d of await indexedDB.databases())await new Promise((y,n)=>{const r=indexedDB.deleteDatabase(d.name);r.onsuccess=y;r.onerror=()=>n(r.error)});for(const k of await caches.keys())await caches.delete(k);const s=navigator.storage;if(s.getDirectory){const d=await s.getDirectory();for await(const k of d.keys())await d.removeEntry(k,{recursive:true})}const b=navigator.storageBuckets;if(b)for(const k of await b.keys())await b.delete(k);location.replace(decodeURIComponent('"
+// What a page at the place of a server does before the first request to that, when something else may be stored there: it takes all away,
+// then notes a mark, and goes on to the server's own page. localStorage has no other way than a page of its place.
+const SWEEP = "(async()=>{if(!isSecureContext)throw 'no secure context';localStorage.clear();for(const d of await indexedDB.databases())await new Promise((y,n)=>{const r=indexedDB.deleteDatabase(d.name);r.onsuccess=y;r.onerror=()=>n(r.error)});for(const k of await caches.keys())await caches.delete(k);const s=navigator.storage;if(s.getDirectory){const d=await s.getDirectory();for await(const k of d.keys())await d.removeEntry(k,{recursive:true})}const b=navigator.storageBuckets;if(b)for(const k of await b.keys())await b.delete(k);localStorage.setItem('lychee-mark','"
 
-const SWEPT = "'))})().catch(e=>{document.body.textContent='What another server has stored at this address cannot be removed: '+e})</script>"
+const SWEPT = "');location.replace(decodeURIComponent('"
 
-// After how many milliseconds it is written down whose storage it is. The view writes localStorage to the disk some seconds later and
-// has no way to hasten that: if the app ended before, the storage of the server before would come back.
-const SETTLED = 20000
+const AFTER = "'))})().catch(e=>{document.body.textContent='What another server has stored at this address cannot be removed: '+e})"
+
+// The name of the mark in localStorage, as in SWEEP. The view writes that to the disk in order and when it likes, so what the next start of
+// the app finds of it says how far it has come.
+const MARK = "lychee-mark"
+
+// The mark that this run of the app has made, as a property of the process: a screen made anew is no new start.
+const MADE = "lychee.mark"
+
+const BLANK = "<!DOCTYPE html><meta name=viewport content='width=device-width'><body>"
 
 // Methods of lychee.app.Main.
 fn guest_owner() str {
 	return "
-# Whose cookies, cache and storage the views have: the print and the place of the server whose page was shown last.
+# Whose cookies, cache and storage the views have, each the print and the place of a server: `whose` when that is certain, `next` with its
+# `mark` until then.
 .method virtual owner()Landroid/content/SharedPreferences; 3
 	const-string v0 peers
 	const/4 v1 0
 	invoke-virtual p0 v0 v1 Landroid/content/Context;->getSharedPreferences(Ljava/lang/String;I)Landroid/content/SharedPreferences;
 	move-result-object v0
 	return-object v0
-
-.method virtual own(Ljava/lang/String;)V 4
-	invoke-virtual p0 Llychee/app/Main;->owner()Landroid/content/SharedPreferences;
-	move-result-object v0
-	invoke-interface v0 Landroid/content/SharedPreferences;->edit()Landroid/content/SharedPreferences$Editor;
-	move-result-object v0
-	const-string v1 owner
-	invoke-interface v0 v1 p1 Landroid/content/SharedPreferences$Editor;->putString(Ljava/lang/String;Ljava/lang/String;)Landroid/content/SharedPreferences$Editor;
-	invoke-interface v0 Landroid/content/SharedPreferences$Editor;->commit()Z
-	return-void
 "
 }
 
@@ -135,54 +133,154 @@ fn guest_class(away str) str {
 # The page of the server.
 .class Llychee/app/Guest; Landroid/webkit/WebViewClient;
 .implements Landroid/webkit/ValueCallback;
-.implements Ljava/lang/Runnable;
 .field main Llychee/app/Main;
-# for a server that is new here: whose storage it is from the first request on, the page to open, and its view
+# while it is not certain whose storage it is: the server, the page to open, and its view
 .field fresh Ljava/lang/String;
-.field owner Ljava/lang/String;
 .field url Ljava/lang/String;
 .field view Landroid/webkit/WebView;
+# the mark that must be there, until the answer has come, and whether a page of ours stands there
+.field old Ljava/lang/String;
+.field blank Ljava/lang/String;
 
 .method direct <init>(Llychee/app/Main;)V 2
 	invoke-direct p0 Landroid/webkit/WebViewClient;-><init>()V
 	iput-object p1 p0 Llychee/app/Guest;->main:Llychee/app/Main;
 	return-void
 
-# The storage has settled: it belongs to this server also after the end of the app, unless another one has come.
-.method virtual run()V 4
+# Looks for the mark, in a page of our own at the place of the server; onPageFinished asks that.
+.method virtual look(Ljava/lang/String;)V 9
+	iput-object p1 p0 Llychee/app/Guest;->old:Ljava/lang/String;
 	iget-object v0 p0 Llychee/app/Guest;->main:Llychee/app/Main;
-	iget-object v1 v0 Llychee/app/Main;->fresh:Llychee/app/Guest;
-	invoke-virtual p0 v1 Ljava/lang/Object;->equals(Ljava/lang/Object;)Z
-	move-result v1
-	if-eqz v1 :late
-	iget-object v1 p0 Llychee/app/Guest;->owner:Ljava/lang/String;
-	invoke-virtual v0 v1 Llychee/app/Main;->own(Ljava/lang/String;)V
-	:late
+	iget-object v1 v0 Llychee/app/Main;->place:Ljava/lang/String;
+	iget-object v0 p0 Llychee/app/Guest;->view:Landroid/webkit/WebView;
+	const-string v2 ${BLANK}
+	const-string v3 text/html
+	const-string v4 utf-8
+	const/4 v5 0
+	invoke-virtual/range v0 6 Landroid/webkit/WebView;->loadDataWithBaseURL(Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;)V
 	return-void
 
-# The cookies are gone, on the disk too; now the storage.
-.method virtual onReceiveValue(Ljava/lang/Object;)V 9
+# Takes everything away. Cookies count for all ports of a computer, so they always go. From here on nobody is sure to own what is there.
+.method virtual sweep()V 7
+	iget-object v0 p0 Llychee/app/Guest;->main:Llychee/app/Main;
+	const/4 v1 0
+	iput-object v1 v0 Llychee/app/Main;->mine:Ljava/lang/String;
+	invoke-static Ljava/util/UUID;->randomUUID()Ljava/util/UUID;
+	move-result-object v1
+	invoke-virtual v1 Ljava/lang/Object;->toString()Ljava/lang/String;
+	move-result-object v1
+	const-string v2 ${MADE}
+	invoke-static v2 v1 Ljava/lang/System;->setProperty(Ljava/lang/String;Ljava/lang/String;)Ljava/lang/String;
+	invoke-virtual v0 Llychee/app/Main;->owner()Landroid/content/SharedPreferences;
+	move-result-object v2
+	invoke-interface v2 Landroid/content/SharedPreferences;->edit()Landroid/content/SharedPreferences$Editor;
+	move-result-object v2
+	invoke-interface v2 Landroid/content/SharedPreferences$Editor;->clear()Landroid/content/SharedPreferences$Editor;
+	const-string v3 mark
+	invoke-interface v2 v3 v1 Landroid/content/SharedPreferences$Editor;->putString(Ljava/lang/String;Ljava/lang/String;)Landroid/content/SharedPreferences$Editor;
+	const-string v3 next
+	iget-object v1 p0 Llychee/app/Guest;->fresh:Ljava/lang/String;
+	invoke-interface v2 v3 v1 Landroid/content/SharedPreferences$Editor;->putString(Ljava/lang/String;Ljava/lang/String;)Landroid/content/SharedPreferences$Editor;
+	invoke-interface v2 Landroid/content/SharedPreferences$Editor;->commit()Z
+	iget-object v1 p0 Llychee/app/Guest;->view:Landroid/webkit/WebView;
+	const/4 v2 1
+	invoke-virtual v1 v2 Landroid/webkit/WebView;->clearCache(Z)V
+	invoke-static Landroid/webkit/WebStorage;->getInstance()Landroid/webkit/WebStorage;
+	move-result-object v1
+	iget-object v2 v0 Llychee/app/Main;->place:Ljava/lang/String;
+	invoke-virtual v1 v2 Landroid/webkit/WebStorage;->deleteOrigin(Ljava/lang/String;)V
+	invoke-static Landroid/webkit/CookieManager;->getInstance()Landroid/webkit/CookieManager;
+	move-result-object v1
+	invoke-virtual v1 p0 Landroid/webkit/CookieManager;->removeAllCookies(Landroid/webkit/ValueCallback;)V
+	return-void
+
+# The page to open, as it stands in a text of JavaScript.
+.method virtual to()Ljava/lang/String; 4
+	iget-object v0 p0 Llychee/app/Guest;->url:Ljava/lang/String;
+	invoke-static v0 Landroid/net/Uri;->encode(Ljava/lang/String;)Ljava/lang/String;
+	move-result-object v0
+	const-string v1 '
+	const-string v2 %27
+	invoke-virtual v0 v1 v2 Ljava/lang/String;->replace(Ljava/lang/CharSequence;Ljava/lang/CharSequence;)Ljava/lang/String;
+	move-result-object v0
+	return-object v0
+
+# The answer about the mark, or that the cookies are gone, on the disk too, and now the storage.
+.method virtual onReceiveValue(Ljava/lang/Object;)V 10
 	iget-object v0 p0 Llychee/app/Guest;->view:Landroid/webkit/WebView;
 	iget-object v1 p0 Llychee/app/Guest;->main:Llychee/app/Main;
 	iget-object v2 v1 Llychee/app/Main;->guest:Landroid/webkit/WebView;
 	invoke-virtual v0 v2 Ljava/lang/Object;->equals(Ljava/lang/Object;)Z
 	move-result v2
 	if-eqz v2 :late
+	iget-object v3 p0 Llychee/app/Guest;->old:Ljava/lang/String;
+	if-eqz v3 :cookies
+	const/4 v2 0
+	iput-object v2 p0 Llychee/app/Guest;->old:Ljava/lang/String;
+	invoke-virtual v3 p1 Ljava/lang/String;->equals(Ljava/lang/Object;)Z
+	move-result v2
+	if-nez v2 :there
+	invoke-virtual p0 Llychee/app/Guest;->sweep()V
+	return-void
+	# Seen by another run of the app than the one that made it, it has come from the disk.
+	:there
+	const-string v4 ${MADE}
+	invoke-static v4 Ljava/lang/System;->getProperty(Ljava/lang/String;)Ljava/lang/String;
+	move-result-object v4
+	iget-object v3 p0 Llychee/app/Guest;->blank:Ljava/lang/String;
+	invoke-virtual v3 v4 Ljava/lang/String;->equals(Ljava/lang/Object;)Z
+	move-result v2
+	if-nez v2 :go
+	invoke-virtual v1 Llychee/app/Main;->owner()Landroid/content/SharedPreferences;
+	move-result-object v2
+	invoke-interface v2 Landroid/content/SharedPreferences;->edit()Landroid/content/SharedPreferences$Editor;
+	move-result-object v2
+	const-string v3 whose
+	iget-object v4 p0 Llychee/app/Guest;->fresh:Ljava/lang/String;
+	invoke-interface v2 v3 v4 Landroid/content/SharedPreferences$Editor;->putString(Ljava/lang/String;Ljava/lang/String;)Landroid/content/SharedPreferences$Editor;
+	invoke-interface v2 Landroid/content/SharedPreferences$Editor;->commit()Z
+	:go
+	const-string v2 location.replace(decodeURIComponent('
+	invoke-virtual p0 Llychee/app/Guest;->to()Ljava/lang/String;
+	move-result-object v3
+	invoke-virtual v2 v3 Ljava/lang/String;->concat(Ljava/lang/String;)Ljava/lang/String;
+	move-result-object v2
+	const-string v3 '))
+	invoke-virtual v2 v3 Ljava/lang/String;->concat(Ljava/lang/String;)Ljava/lang/String;
+	move-result-object v2
+	goto :script
+	:cookies
 	invoke-static Landroid/webkit/CookieManager;->getInstance()Landroid/webkit/CookieManager;
 	move-result-object v2
 	invoke-virtual v2 Landroid/webkit/CookieManager;->flush()V
-	iget-object v1 v1 Llychee/app/Main;->place:Ljava/lang/String;
-	iget-object v2 p0 Llychee/app/Guest;->url:Ljava/lang/String;
-	invoke-static v2 Landroid/net/Uri;->encode(Ljava/lang/String;)Ljava/lang/String;
-	move-result-object v2
-	const-string v3 '
-	const-string v4 %27
-	invoke-virtual v2 v3 v4 Ljava/lang/String;->replace(Ljava/lang/CharSequence;Ljava/lang/CharSequence;)Ljava/lang/String;
-	move-result-object v2
-	const-string v3 ${SWEEP}
-	invoke-virtual v3 v2 Ljava/lang/String;->concat(Ljava/lang/String;)Ljava/lang/String;
+	const-string v2 ${SWEEP}
+	const-string v3 ${MADE}
+	invoke-static v3 Ljava/lang/System;->getProperty(Ljava/lang/String;)Ljava/lang/String;
+	move-result-object v3
+	invoke-virtual v2 v3 Ljava/lang/String;->concat(Ljava/lang/String;)Ljava/lang/String;
 	move-result-object v2
 	const-string v3 ${SWEPT}
+	invoke-virtual v2 v3 Ljava/lang/String;->concat(Ljava/lang/String;)Ljava/lang/String;
+	move-result-object v2
+	invoke-virtual p0 Llychee/app/Guest;->to()Ljava/lang/String;
+	move-result-object v3
+	invoke-virtual v2 v3 Ljava/lang/String;->concat(Ljava/lang/String;)Ljava/lang/String;
+	move-result-object v2
+	const-string v3 ${AFTER}
+	invoke-virtual v2 v3 Ljava/lang/String;->concat(Ljava/lang/String;)Ljava/lang/String;
+	move-result-object v2
+	iget-object v3 p0 Llychee/app/Guest;->blank:Ljava/lang/String;
+	if-eqz v3 :page
+	:script
+	const/4 v3 0
+	invoke-virtual v0 v2 v3 Landroid/webkit/WebView;->evaluateJavascript(Ljava/lang/String;Landroid/webkit/ValueCallback;)V
+	return-void
+	:page
+	iget-object v1 v1 Llychee/app/Main;->place:Ljava/lang/String;
+	const-string v3 ${BLANK}<script>
+	invoke-virtual v3 v2 Ljava/lang/String;->concat(Ljava/lang/String;)Ljava/lang/String;
+	move-result-object v2
+	const-string v3 </script>
 	invoke-virtual v2 v3 Ljava/lang/String;->concat(Ljava/lang/String;)Ljava/lang/String;
 	move-result-object v2
 	const-string v3 text/html
@@ -190,6 +288,46 @@ fn guest_class(away str) str {
 	const/4 v5 0
 	invoke-virtual/range v0 6 Landroid/webkit/WebView;->loadDataWithBaseURL(Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;)V
 	:late
+	return-void
+
+# A page stands there. Our own is asked for the mark. One of the server gets the mark again if it has emptied its localStorage in the run
+# that made the mark, so that it does not lose the rest at the next start.
+.method virtual onPageFinished(Landroid/webkit/WebView;Ljava/lang/String;)V 7
+	iget-object v0 p0 Llychee/app/Guest;->old:Ljava/lang/String;
+	if-eqz v0 :servers
+	iget-object v1 p0 Llychee/app/Guest;->blank:Ljava/lang/String;
+	if-nez v1 :done
+	iput-object v0 p0 Llychee/app/Guest;->blank:Ljava/lang/String;
+	# The answer comes in quotes, and so the mark gets some here.
+	const-string v1 \"
+	invoke-virtual v1 v0 Ljava/lang/String;->concat(Ljava/lang/String;)Ljava/lang/String;
+	move-result-object v0
+	invoke-virtual v0 v1 Ljava/lang/String;->concat(Ljava/lang/String;)Ljava/lang/String;
+	move-result-object v0
+	iput-object v0 p0 Llychee/app/Guest;->old:Ljava/lang/String;
+	const-string v0 localStorage.getItem('${MARK}')
+	invoke-virtual p1 v0 p0 Landroid/webkit/WebView;->evaluateJavascript(Ljava/lang/String;Landroid/webkit/ValueCallback;)V
+	return-void
+	:servers
+	iget-object v0 p0 Llychee/app/Guest;->fresh:Ljava/lang/String;
+	if-nez v0 :done
+	if-eqz p2 :done
+	invoke-virtual p0 p2 Llychee/app/Guest;->ours(Ljava/lang/String;)Z
+	move-result v0
+	if-eqz v0 :done
+	const-string v0 ${MADE}
+	invoke-static v0 Ljava/lang/System;->getProperty(Ljava/lang/String;)Ljava/lang/String;
+	move-result-object v0
+	if-eqz v0 :done
+	const-string v1 (m=>{try{if(localStorage.getItem('${MARK}')!=m)localStorage.setItem('${MARK}',m)}catch(e){}})('
+	invoke-virtual v1 v0 Ljava/lang/String;->concat(Ljava/lang/String;)Ljava/lang/String;
+	move-result-object v0
+	const-string v1 ')
+	invoke-virtual v0 v1 Ljava/lang/String;->concat(Ljava/lang/String;)Ljava/lang/String;
+	move-result-object v0
+	const/4 v1 0
+	invoke-virtual p1 v0 v1 Landroid/webkit/WebView;->evaluateJavascript(Ljava/lang/String;Landroid/webkit/ValueCallback;)V
+	:done
 	return-void
 
 .method virtual ours(Ljava/lang/String;)Z 4
@@ -226,14 +364,8 @@ fn guest_class(away str) str {
 	if-eqz v2 :refuse
 	const/4 v2 0
 	iput-object v2 p0 Llychee/app/Guest;->fresh:Ljava/lang/String;
-	iput-object v1 p0 Llychee/app/Guest;->owner:Ljava/lang/String;
 	iget-object v2 p0 Llychee/app/Guest;->main:Llychee/app/Main;
 	iput-object v1 v2 Llychee/app/Main;->mine:Ljava/lang/String;
-	iget-object v2 v2 Llychee/app/Main;->frame:Landroid/widget/FrameLayout;
-	const-string v1 ${SETTLED}
-	invoke-static v1 Ljava/lang/Long;->parseLong(Ljava/lang/String;)J
-	move-result-wide v4
-	invoke-virtual v2 p0 v4 v5 Landroid/view/View;->postDelayed(Ljava/lang/Runnable;J)Z
 	:good
 	const/4 v0 0
 	return-object v0

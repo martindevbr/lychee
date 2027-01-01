@@ -197,14 +197,20 @@ fn before(t Trial, app, print str) ! {
 	said(t, "ended 0 ")
 	sees(t, "and then to the app", "Open wrong")
 
-	// A new start: the server still knows the phone.
-	adb(["shell", "input", "keyevent", "HOME"])
-	sleep(1500)
-	adb(["shell", "am", "force-stop", ID])
-	adb(["logcat", "-c"])
-	open(ID)
-	said(t, "kept")
-	tap(t, ["Open"])
+	// A new start: the server still knows the phone. The view may take minutes to write, less in a process that has just begun,
+	// and until then the app starts with nothing.
+	for turn in 0..4 {
+		adb(["shell", "input", "keyevent", "HOME"])
+		sleep(1500 + 20000 * turn)
+		adb(["shell", "am", "force-stop", ID])
+		adb(["logcat", "-c"])
+		open(ID)
+		said(t, "kept")
+		tap(t, ["Open"])
+		whole(t, "first")
+		if contains(log(), "TRIAL guest by first") { break }
+		println("        the view had not written yet, turn ${turn + 1}")
+	}
 	said(t, "guest kept yes true")
 	got := cookies(t, "first")
 	check(t, "with its cookie", got[0] == "COOKIES []" && got[len(got) - 1] == "COOKIES [kept=yes]", join(got, " "))
@@ -313,6 +319,33 @@ fn turns(t Trial) {
 	back()
 }
 
+// A page finds all that one of these servers has stored before, or nothing at all.
+fn whole(t Trial, name str) {
+	said(t, "guest cached ${name}")
+	said(t, "guest stores [")
+	all := log()
+	good := contains(all, "TRIAL guest by undefined") && contains(all, "TRIAL guest kept undefined") && contains(all, "TRIAL guest stores []")
+	if contains(all, "TRIAL guest by ${name}") && contains(all, "TRIAL guest kept yes") { good = true }
+	check(t, "all that it has stored itself, or nothing", good, join(filter(lines(all), l => contains(l, "TRIAL guest by") || contains(l, "TRIAL guest kept") || contains(l, "TRIAL guest stores")), " "))
+}
+
+// Another server, and the app is stopped at once.
+fn forced(t Trial, how, name str) {
+	adb(["logcat", "-c"])
+	tap(t, [how])
+	said(t, "guest by undefined")
+	adb(["shell", "am", "force-stop", ID])
+	adb(["logcat", "-c"])
+	open(ID)
+	tap(t, [how])
+	whole(t, name)
+	found := "its own"
+	if contains(log(), "TRIAL guest by undefined") { found = "nothing" }
+	println("        after the stop the page found ${found}")
+	back()
+	sees(t, "back to the app after the stop", "Open wrong")
+}
+
 // Opens the page of a server that is new to the app, and it finds nothing.
 fn opens(t Trial, how, name str) {
 	adb(["logcat", "-c"])
@@ -337,16 +370,11 @@ fn after_change(t Trial) {
 	picture(t, "42-changed")
 	check(t, "the other server got no request", !asked(t, "second", ""), "it got one")
 	// The person accepts it: it gets nothing of the one before.
-	opens(t, "Accept anew", "second")
+	forced(t, "Accept anew", "second")
 	// Nor does a program on another port of the same computer, for which cookies are the same.
 	opens(t, "Other port", "other")
-	// The app ends before the view has written down that all is gone: then nobody owns what is there, and it goes once more.
-	adb(["logcat", "-c"])
-	tap(t, ["Accept anew"])
-	said(t, "guest cached second")
-	adb(["shell", "am", "force-stop", ID])
-	open(ID)
-	opens(t, "Accept anew", "second")
+	forced(t, "Accept anew", "second")
+	opens(t, "Other port", "other")
 	all := log()
 	check(t, "no error of the system", !crashed(all, ID), "see peers.txt")
 }

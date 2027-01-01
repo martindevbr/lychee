@@ -30,7 +30,8 @@ fetch('https://app.lychee.invalid/index.html', {mode: 'no-cors'}).then(r => r.bl
 const w = new WebSocket('wss://' + location.host + '/ws')
 w.onmessage = e => say('socket ' + e.data)
 w.onerror = () => say('socket bad')
-fetch('/cached').then(r => r.text()).then(t => say('cached ' + t))
+const by = localStorage.by
+fetch('/cached').then(r => r.text()).then(t => { localStorage.by = t; say('by ' + by); say('cached ' + t) })
 async function stores() {
 	const had = []
 	try {

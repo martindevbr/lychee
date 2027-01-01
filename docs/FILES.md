@@ -12,8 +12,8 @@ One line per file, from the first comment of each. [ARCHITECTURE.md](ARCHITECTUR
 | android/bundle | 140 | An app as an Android App Bundle (.aab), the form that Google Play takes, which makes the APKs of it |
 | android/dex | 570 | A small assembler for Android's bytecode: classes written as lines of text to the bytes of a classes.dex |
 | android/find | 120 | Finding a server in the network of the phone, for std/peer: which of its addresses has something at a port |
-| android/gifts | 330 | What other programs share with an app that has `app receive`: std/phone asks for it with the order `received` (phone.lych) |
-| android/guest | 330 | Whom an app with std/peer (peer.lych) may speak to: the class Guard for its own connections, and Guest for the page of a server |
+| android/gifts | 370 | What other programs share with an app that has `app receive`: std/phone asks for it with the order `received` (phone.lych) |
+| android/guest | 460 | Whom an app with std/peer (peer.lych) may speak to: the class Guard for its own connections, and Guest for the page of a server |
 | android/hear | 160 | Hearing what programs in the network of the phone call out by UDP, for std/peer: most servers that want to be found send a few words to everybody every ... |
 | android/live | 150 | The live picture of the camera and the sound of the microphone in a page (navigator.mediaDevices), in an app with `app allow camera` or `app allow ... |
 | android/notes | 400 | Notifications of an app with `app allow notifications`: at once, or later with the app closed |

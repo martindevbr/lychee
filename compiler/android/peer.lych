@@ -57,9 +57,8 @@ fn peers_fields() str {
 .field caller Ljava/lang/String;
 # who hears of the key for back while the page of a server is shown
 .field back Ljava/lang/String;
-# whose storage it is as long as the app runs, and who may write that down
+# whose storage it is as long as the app runs
 .field mine Ljava/lang/String;
-.field fresh Llychee/app/Guest;
 "
 }
 
@@ -142,37 +141,39 @@ ${guest_owner()}
 	iget-object v1 p0 Llychee/app/Main;->mine:Ljava/lang/String;
 	invoke-virtual v3 v1 Ljava/lang/String;->equals(Ljava/lang/Object;)Z
 	move-result v1
-	const/4 v6 0
 	if-nez v1 :same
+	const/4 v6 0
 	invoke-virtual p0 Llychee/app/Main;->owner()Landroid/content/SharedPreferences;
 	move-result-object v1
-	const-string v4 owner
+	const-string v4 whose
 	invoke-interface v1 v4 v6 Landroid/content/SharedPreferences;->getString(Ljava/lang/String;Ljava/lang/String;)Ljava/lang/String;
-	move-result-object v1
-	invoke-virtual v3 v1 Ljava/lang/String;->equals(Ljava/lang/Object;)Z
-	move-result v1
-	if-eqz v1 :another
+	move-result-object v4
+	invoke-virtual v3 v4 Ljava/lang/String;->equals(Ljava/lang/Object;)Z
+	move-result v4
+	if-eqz v4 :another
 	:same
 	invoke-virtual v0 v2 Landroid/webkit/WebView;->loadUrl(Ljava/lang/String;)V
 	return-void
-	# Another server than the last one, or the same place with another certificate: nothing of the last one stays. Cookies count for all ports
-	# of a computer, so they always go. Until the first request to the new one all this belongs to nobody.
+	# Another server than the last one, or the same place with another certificate: nothing of the last one stays. Until the first request to
+	# the new one all this belongs to nobody. The one that came last is asked for its mark.
 	:another
-	invoke-virtual p0 v6 Llychee/app/Main;->own(Ljava/lang/String;)V
-	iput-object v6 p0 Llychee/app/Main;->mine:Ljava/lang/String;
-	iput-object v5 p0 Llychee/app/Main;->fresh:Llychee/app/Guest;
 	iput-object v3 v5 Llychee/app/Guest;->fresh:Ljava/lang/String;
 	iput-object v2 v5 Llychee/app/Guest;->url:Ljava/lang/String;
 	iput-object v0 v5 Llychee/app/Guest;->view:Landroid/webkit/WebView;
-	const/4 v1 1
-	invoke-virtual v0 v1 Landroid/webkit/WebView;->clearCache(Z)V
-	invoke-static Landroid/webkit/WebStorage;->getInstance()Landroid/webkit/WebStorage;
-	move-result-object v1
-	iget-object v2 p0 Llychee/app/Main;->place:Ljava/lang/String;
-	invoke-virtual v1 v2 Landroid/webkit/WebStorage;->deleteOrigin(Ljava/lang/String;)V
-	invoke-static Landroid/webkit/CookieManager;->getInstance()Landroid/webkit/CookieManager;
-	move-result-object v1
-	invoke-virtual v1 v5 Landroid/webkit/CookieManager;->removeAllCookies(Landroid/webkit/ValueCallback;)V
+	const-string v4 next
+	invoke-interface v1 v4 v6 Landroid/content/SharedPreferences;->getString(Ljava/lang/String;Ljava/lang/String;)Ljava/lang/String;
+	move-result-object v4
+	invoke-virtual v3 v4 Ljava/lang/String;->equals(Ljava/lang/Object;)Z
+	move-result v4
+	if-eqz v4 :sweep
+	const-string v4 mark
+	invoke-interface v1 v4 v6 Landroid/content/SharedPreferences;->getString(Ljava/lang/String;Ljava/lang/String;)Ljava/lang/String;
+	move-result-object v4
+	if-eqz v4 :sweep
+	invoke-virtual v5 v4 Llychee/app/Guest;->look(Ljava/lang/String;)V
+	return-void
+	:sweep
+	invoke-virtual v5 Llychee/app/Guest;->sweep()V
 	return-void
 
 # Ends the page of the server and tells the caller why. A view that is not the one shown any more ends nothing; none stands for whichever is shown.
