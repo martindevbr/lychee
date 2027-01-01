@@ -114,12 +114,25 @@ fn again(a App) str {
 	:other
 	"
 	}
+	touches := ""
+	if a.notes {
+		touches = "invoke-virtual p0 p1 Llychee/app/Main;->touch(Landroid/content/Intent;)Z
+	move-result v0
+	if-eqz v0 :untouched
+	iget-object v0 p0 Llychee/app/Main;->web:Landroid/webkit/WebView;
+	const-string v1 self.lychee&&lychee.touched&&lychee.touched()
+	const/4 v2 0
+	invoke-virtual v0 v1 v2 Landroid/webkit/WebView;->evaluateJavascript(Ljava/lang/String;Landroid/webkit/ValueCallback;)V
+	return-void
+	:untouched
+	"
+	}
 	links := ""
 	if a.link != "" { links = "invoke-virtual p0 p1 Llychee/app/Main;->to_link(Landroid/content/Intent;)V\n" }
 	return "
 .method virtual onNewIntent(Landroid/content/Intent;)V 6
 	invoke-super p0 p1 Landroid/app/Activity;->onNewIntent(Landroid/content/Intent;)V
-	${gifts}${links}return-void
+	${touches}${gifts}${links}return-void
 "
 }
 
@@ -145,7 +158,8 @@ fn shell(types [][]str, a App) str {
 		asks = asking()
 		rings = bell()
 		// Those that the system forgot, because the user had stopped the app.
-		begins = "new-instance v1 Llychee/app/Bell;\ninvoke-direct v1 Llychee/app/Bell;-><init>()V\ninvoke-virtual v1 p0 Llychee/app/Bell;->all(Landroid/content/Context;)V\n"
+		fields += ".field touched Ljava/lang/String;\n"
+		begins = "if-nez p1 :seen\ninvoke-virtual p0 Landroid/app/Activity;->getIntent()Landroid/content/Intent;\nmove-result-object v1\ninvoke-virtual p0 v1 Llychee/app/Main;->touch(Landroid/content/Intent;)Z\n:seen\nnew-instance v1 Llychee/app/Bell;\ninvoke-direct v1 Llychee/app/Bell;-><init>()V\ninvoke-virtual v1 p0 Llychee/app/Bell;->all(Landroid/content/Context;)V\n"
 	}
 	if a.peers {
 		can += "/${CAN_PEERS}"
@@ -165,7 +179,7 @@ fn shell(types [][]str, a App) str {
 		asks += saving()
 	}
 	if a.link != "" { asks += linking(a.link) }
-	if a.link != "" || a.receives != [] { asks += again(a) }
+	if a.link != "" || a.receives != [] || a.notes { asks += again(a) }
 	// Who hears what the user has said to a question of the system.
 	heard := ""
 	if a.place {
@@ -173,7 +187,12 @@ fn shell(types [][]str, a App) str {
 		asks += placing()
 		heard = place_answered()
 	}
-	if a.notes { heard += notes_answered() } else if a.place { heard += "return-void\n" }
+	if a.camera || a.sound {
+		fields += LIVE_FIELDS
+		asks += live_main(a)
+		heard += live_answered()
+	}
+	if a.notes { heard += notes_answered() } else if heard != "" { heard += "return-void\n" }
 	if heard != "" { asks += "\n.method virtual onRequestPermissionsResult(I[Ljava/lang/String;[I)V 8\n${heard}" }
 	gifts := ""
 	if a.receives != [] {

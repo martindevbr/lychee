@@ -243,6 +243,9 @@ fn picking_classes(home str, a App) str {
 	peers := ""
 	if a.peers { peers = peers_asked() }
 	if a.phone { peers += phone_asked() }
+	// Without this the view says no by itself.
+	live := ""
+	if a.camera || a.sound { live = live_asked(home) }
 	return "
 .class Llychee/app/Chrome; Landroid/webkit/WebChromeClient;
 .field main Llychee/app/Main;
@@ -280,7 +283,7 @@ fn picking_classes(home str, a App) str {
 	:user
 	const/4 v0 0
 	return v0
-${place_asked(home, a.place)}
+${place_asked(home, a.place)}${live}
 .class Llychee/app/Photos; Landroid/content/ContentProvider;
 
 .method direct <init>()V 1

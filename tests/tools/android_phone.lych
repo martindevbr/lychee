@@ -111,6 +111,13 @@ fn behind(t Trial) {
 	check(t, "the work ends by itself", !contains(shell("dumpsys activity services ${ID}"), "lychee.app.Behind"), "it still runs")
 	println(shell("cmd jobscheduler run -f ${ID} 1"))
 	said(t, "behind 2")
+	sleep(3000)
+	shell("cmd statusbar expand-notifications")
+	sleep(2000)
+	adb(["logcat", "-c"])
+	tap(t, ["Work is done"])
+	said(t, "touched behind")
+	check(t, "a touch on the notification opens the app", front(ID), "it is not in front")
 }
 
 fn game(t Trial, app str) {
@@ -124,6 +131,9 @@ fn game(t Trial, app str) {
 	adb(["shell", "input", "tap", "500", "500"])
 	println("        touch: ${said(t, "touch ")}")
 	check(t, "the bars are gone", !any(nodes(), n => contains(n, "com.android.systemui")), "they are there")
+	tap(t, ["Look"])
+	for _ in 0..2 { tap(t, ["While using the app", "WHILE USING THE APP"]) }
+	said(t, "live audio live, video live")
 	// The bars stay away when the app comes back.
 	adb(["shell", "input", "keyevent", "HOME"])
 	sleep(2000)

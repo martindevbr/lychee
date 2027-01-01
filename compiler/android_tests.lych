@@ -110,7 +110,7 @@ test "the settings of lychee.mod" {
 	assert android.version_code("1.2.3")? == 1002003 && android.version_code("0")? == 1
 	plain := android.settings("My app-2", "", [])?
 	assert plain.id == "lychee.app.my_app_2" && !plain.internet
-	for bad in ["id notes", "id br.2x", "color red", "color #fff #000 #111", "allow camera", "text large", "allow peers x", "nmae x"] {
+	for bad in ["id notes", "id br.2x", "color red", "color #fff #000 #111", "allow cameras", "text large", "allow peers x", "nmae x"] {
 		assert starts_with(error_of(android.settings("x", "", [bad])) or "", "`app ")
 	}
 	for v in ["1.2.3.4", "1.1000", "beta", "1.-2"] { assert error_of(android.version_code(v)) != "" }
@@ -130,7 +130,7 @@ test "no permission unless lychee.mod asks" {
 
 test "every shell holds in its registers what each line wants" {
 	some := [["allow internet"], ["link x"], ["receive text images"], ["receive files", "link x", "allow location", "allow notifications", "allow background", "allow downloads"],
-		["allow peers", "allow downloads", "allow background"], ["screen full"], ["screen portrait", "text fixed"], ["allow location", "server https://a.b"], ["allow notifications"]]
+		["allow peers", "allow downloads", "allow background"], ["screen full"], ["allow camera"], ["allow camera", "allow microphone", "allow location", "allow notifications", "receive text"], ["screen portrait", "text fixed"], ["allow location", "server https://a.b"], ["allow notifications"]]
 	for lines_ in some {
 		for phone in [true, false] {
 			a := android.settings("x", "", lines_)?
@@ -155,7 +155,7 @@ test "what std/phone needs stands in an app only when it is used" {
 	seen := str(android.xml(android.manifest(all)?))
 	for word in ["ACCESS_FINE_LOCATION", "BIND_JOB_SERVICE", "RECEIVE_BOOT_COMPLETED", "android.intent.action.SEND", "image/*"] { assert contains(seen, word) }
 	assert contains(android.shell([], all), "/LycheePhone-place-receive-background") && all.full && all.held == "landscape"
-	for bad in ["screen wide", "screen portrait landscape", "receive films"] { assert error_of(android.settings("x", "", [bad])) != "" }
+	for bad in ["screen wide", "allow films", "screen portrait landscape", "receive films"] { assert error_of(android.settings("x", "", [bad])) != "" }
 }
 
 test "an app that speaks to accepted servers trusts no authority" {

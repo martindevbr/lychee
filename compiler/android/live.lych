@@ -1,0 +1,128 @@
+// The live picture of the camera and the sound of the microphone in a page (navigator.mediaDevices), in an app with
+// `app allow camera` or `app allow microphone`: the browser view asks us, and we ask the user the first time.
+
+// The number of this question among those to the user.
+const ASK_LIVE = 4
+
+const LIVE_FIELDS = ".field live Landroid/webkit/PermissionRequest;\n"
+
+// The method of lychee.app.Chrome. What is not about these two, or comes from another place than our page, is refused.
+fn live_asked(home str) str {
+	return "
+.method virtual onPermissionRequest(Landroid/webkit/PermissionRequest;)V 5
+	invoke-virtual p1 Landroid/webkit/PermissionRequest;->getOrigin()Landroid/net/Uri;
+	move-result-object v0
+	invoke-virtual v0 Ljava/lang/Object;->toString()Ljava/lang/String;
+	move-result-object v0
+	const-string v1 /
+	invoke-virtual v0 v1 Ljava/lang/String;->concat(Ljava/lang/String;)Ljava/lang/String;
+	move-result-object v0
+	const-string v1 ${home}/
+	invoke-virtual v0 v1 Ljava/lang/String;->startsWith(Ljava/lang/String;)Z
+	move-result v0
+	if-eqz v0 :no
+	iget-object v0 p0 Llychee/app/Chrome;->main:Llychee/app/Main;
+	invoke-virtual v0 p1 Llychee/app/Main;->capture(Landroid/webkit/PermissionRequest;)V
+	return-void
+	:no
+	invoke-virtual p1 Landroid/webkit/PermissionRequest;->deny()V
+	return-void
+"
+}
+
+// Methods of lychee.app.Main.
+fn live_main(a App) str {
+	kinds := ""
+	if a.camera { kinds += _right("VIDEO_CAPTURE", "CAMERA") }
+	if a.sound { kinds += _right("AUDIO_CAPTURE", "RECORD_AUDIO") }
+	return "
+# The permissions that a question of the view needs, one for each thing that it names; null when one is not for this app.
+.method virtual rights([Ljava/lang/String;)[Ljava/lang/String; 8
+	array-length v0 p1
+	new-array v1 v0 [Ljava/lang/String;
+	const/4 v2 0
+	:next
+	if-ge v2 v0 :done
+	aget-object v3 p1 v2
+	${kinds}const/4 v1 0
+	return-object v1
+	:known
+	aput-object v5 v1 v2
+	add-int/lit8 v2 v2 1
+	goto :next
+	:done
+	return-object v1
+
+.method virtual held([Ljava/lang/String;)Z 6
+	array-length v0 p1
+	const/4 v1 0
+	:next
+	if-ge v1 v0 :all
+	aget-object v2 p1 v1
+	invoke-virtual p0 v2 Landroid/content/Context;->checkSelfPermission(Ljava/lang/String;)I
+	move-result v2
+	if-nez v2 :no
+	add-int/lit8 v1 v1 1
+	goto :next
+	:all
+	const/4 v0 1
+	return v0
+	:no
+	const/4 v0 0
+	return v0
+
+.method virtual capture(Landroid/webkit/PermissionRequest;)V 5
+	invoke-virtual p1 Landroid/webkit/PermissionRequest;->getResources()[Ljava/lang/String;
+	move-result-object v0
+	invoke-virtual p0 v0 Llychee/app/Main;->rights([Ljava/lang/String;)[Ljava/lang/String;
+	move-result-object v1
+	if-nez v1 :known
+	invoke-virtual p1 Landroid/webkit/PermissionRequest;->deny()V
+	return-void
+	:known
+	invoke-virtual p0 v1 Llychee/app/Main;->held([Ljava/lang/String;)Z
+	move-result v2
+	if-eqz v2 :ask
+	invoke-virtual p1 v0 Landroid/webkit/PermissionRequest;->grant([Ljava/lang/String;)V
+	return-void
+	:ask
+	iput-object p1 p0 Llychee/app/Main;->live:Landroid/webkit/PermissionRequest;
+	const/4 v2 ${ASK_LIVE}
+	invoke-virtual p0 v1 v2 Landroid/app/Activity;->requestPermissions([Ljava/lang/String;I)V
+	return-void
+"
+}
+
+fn _right(resource, permission str) str {
+	return "const-string v5 android.permission.${permission}
+	const-string v4 android.webkit.resource.${resource}
+	invoke-virtual v4 v3 Ljava/lang/String;->equals(Ljava/lang/Object;)Z
+	move-result v4
+	if-nez v4 :known
+	"
+}
+
+// What the user has said, for Main.onRequestPermissionsResult, where p1 is the number of the question.
+fn live_answered() str {
+	return "const/4 v0 ${ASK_LIVE}
+	if-ne p1 v0 :not_live
+	iget-object v0 p0 Llychee/app/Main;->live:Landroid/webkit/PermissionRequest;
+	if-eqz v0 :no_live
+	const/4 v1 0
+	iput-object v1 p0 Llychee/app/Main;->live:Landroid/webkit/PermissionRequest;
+	invoke-virtual v0 Landroid/webkit/PermissionRequest;->getResources()[Ljava/lang/String;
+	move-result-object v1
+	invoke-virtual p0 v1 Llychee/app/Main;->rights([Ljava/lang/String;)[Ljava/lang/String;
+	move-result-object v2
+	invoke-virtual p0 v2 Llychee/app/Main;->held([Ljava/lang/String;)Z
+	move-result v2
+	if-eqz v2 :refused
+	invoke-virtual v0 v1 Landroid/webkit/PermissionRequest;->grant([Ljava/lang/String;)V
+	return-void
+	:refused
+	invoke-virtual v0 Landroid/webkit/PermissionRequest;->deny()V
+	:no_live
+	return-void
+	:not_live
+	"
+}

@@ -25,6 +25,9 @@ struct App {
 	phone bool
 	// it may ask where the phone is
 	place bool
+	// its page may see through the camera, and hear
+	camera bool
+	sound bool
 	// it may work while it is closed
 	behind bool
 	// the types of what other programs may share with it, as in image/*
@@ -81,6 +84,10 @@ fn settings(program, version str, lines_ []str) !App {
 			a.notes = true
 		} else if w[0] == "allow" && value == "location" {
 			a.place = true
+		} else if w[0] == "allow" && value == "camera" {
+			a.camera = true
+		} else if w[0] == "allow" && value == "microphone" {
+			a.sound = true
 		} else if w[0] == "allow" && value == "background" {
 			a.behind = true
 		} else if w[0] == "receive" {
@@ -102,7 +109,7 @@ fn settings(program, version str, lines_ []str) !App {
 			a.server = origin(value)?
 			a.internet = true
 		} else {
-			fail "`app ${line}` is not known; there are `app id`, `app name`, `app icon`, `app files`, `app color`, `app server`, `app link`, `app receive`, `app screen`, `app text fixed`, `app allow internet`, `app allow notifications`, `app allow downloads`, `app allow location`, `app allow background` and `app allow peers`"
+			fail "`app ${line}` is not known; there are `app id`, `app name`, `app icon`, `app files`, `app color`, `app server`, `app link`, `app receive`, `app screen`, `app text fixed`, `app allow internet`, `app allow notifications`, `app allow downloads`, `app allow location`, `app allow camera`, `app allow microphone`, `app allow background` and `app allow peers`"
 		}
 	}
 	if a.peers && anywhere { fail "`app allow peers` and `app allow internet` do not go together: such an app speaks to servers whose certificate a person has accepted, and trusts nobody else" }
@@ -183,8 +190,8 @@ fn manifest(a App) !Tag {
 	first := Tag{name: "intent-filter", inside: [Tag{name: "action", attrs: [text_attr("name", "android.intent.action.MAIN")]}, Tag{name: "category", attrs: [text_attr("name", "android.intent.category.LAUNCHER")]}]}
 	// The page stays when the screen turns, changes its size or gets a keyboard: 0x40001FF0 are all of these.
 	screen := Tag{name: "activity", attrs: [text_attr("name", "lychee.app.Main"), yes("exported", true), attr("configChanges", FLAGS, 0x40001FF0), attr("windowSoftInputMode", FLAGS, 0x10)], inside: [first]}
-	// 2: there is one screen of the app, and it gets the link and what others share
-	if a.link != "" || a.receives != [] { append(screen.attrs, attr("launchMode", NUMBER, 2)) }
+	// 2: there is one screen of the app, and it gets the link, what others share, and the touch on a notification
+	if a.link != "" || a.receives != [] || a.notes { append(screen.attrs, attr("launchMode", NUMBER, 2)) }
 	// Both ways of holding it so: sensorLandscape and sensorPortrait.
 	if a.held == "landscape" { append(screen.attrs, attr("screenOrientation", NUMBER, 6)) }
 	if a.held == "portrait" { append(screen.attrs, attr("screenOrientation", NUMBER, 7)) }
@@ -213,6 +220,8 @@ fn manifest(a App) !Tag {
 	// Both are set anew when the phone starts.
 	if a.notes || a.behind { append(rights, "RECEIVE_BOOT_COMPLETED") }
 	if a.place { append(rights, ["ACCESS_FINE_LOCATION", "ACCESS_COARSE_LOCATION"]...) }
+	if a.camera { append(rights, "CAMERA") }
+	if a.sound { append(rights, ["RECORD_AUDIO", "MODIFY_AUDIO_SETTINGS"]...) }
 	for name in rights { append(inside, Tag{name: "uses-permission", attrs: [text_attr("name", "android.permission.${name}")]}) }
 	if a.behind { append(app.inside, Tag{name: "service", attrs: [text_attr("name", "lychee.app.Behind"), text_attr("permission", "android.permission.BIND_JOB_SERVICE"), yes("exported", false)]}) }
 	if a.notes {

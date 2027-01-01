@@ -18,6 +18,18 @@ fn asked(notes bool) str {
 	move-result-object v1
 	goto :said
 	:order
+	const-string v1 lychee:touched
+	invoke-virtual v1 p3 Ljava/lang/String;->equals(Ljava/lang/Object;)Z
+	move-result v1
+	if-eqz v1 :change
+	iget-object v0 p0 Llychee/app/Chrome;->main:Llychee/app/Main;
+	iget-object v1 v0 Llychee/app/Main;->touched:Ljava/lang/String;
+	const/4 v2 0
+	iput-object v2 v0 Llychee/app/Main;->touched:Ljava/lang/String;
+	if-nez v1 :said
+	const-string v1
+	goto :said
+	:change
 	new-instance v0 Llychee/app/Bell;
 	invoke-direct v0 Llychee/app/Bell;-><init>()V
 	iget-object v2 p0 Llychee/app/Chrome;->main:Llychee/app/Main;
@@ -59,6 +71,27 @@ fn asking() str {
 	invoke-virtual p0 v0 v1 Landroid/app/Activity;->requestPermissions([Ljava/lang/String;I)V
 	const-string v0 wait
 	return-object v0
+
+# Keeps the id of the notification whose touch has brought the app, behind the letter +. Not for a start out of the list of the last apps.
+.method virtual touch(Landroid/content/Intent;)Z 5
+	const/4 v0 0
+	if-eqz p1 :no
+	invoke-virtual p1 Landroid/content/Intent;->getFlags()I
+	move-result v1
+	const v2 1048576
+	and-int v1 v1 v2
+	if-nez v1 :no
+	const-string v1 ${TOUCHED}
+	invoke-virtual p1 v1 Landroid/content/Intent;->getStringExtra(Ljava/lang/String;)Ljava/lang/String;
+	move-result-object v1
+	if-eqz v1 :no
+	const-string v2 +
+	invoke-virtual v2 v1 Ljava/lang/String;->concat(Ljava/lang/String;)Ljava/lang/String;
+	move-result-object v1
+	iput-object v1 p0 Llychee/app/Main;->touched:Ljava/lang/String;
+	const/4 v0 1
+	:no
+	return v0
 
 .method virtual loud()Z 3
 	const-string v0 notification
@@ -297,8 +330,13 @@ fn bell() str {
 	move-result-object v5
 	invoke-virtual v4 v5 Landroid/content/pm/PackageManager;->getLaunchIntentForPackage(Ljava/lang/String;)Landroid/content/Intent;
 	move-result-object v4
+	const-string v5 ${TOUCHED}
+	invoke-virtual v4 v5 v1 Landroid/content/Intent;->putExtra(Ljava/lang/String;Ljava/lang/String;)Landroid/content/Intent;
+	# Two with different numbers have texts of their own.
+	invoke-virtual v1 Ljava/lang/Object;->hashCode()I
+	move-result v6
 	const v5 ${CHANGE_ONCE}
-	invoke-static p1 v7 v4 v5 Landroid/app/PendingIntent;->getActivity(Landroid/content/Context;ILandroid/content/Intent;I)Landroid/app/PendingIntent;
+	invoke-static p1 v6 v4 v5 Landroid/app/PendingIntent;->getActivity(Landroid/content/Context;ILandroid/content/Intent;I)Landroid/app/PendingIntent;
 	move-result-object v4
 	invoke-virtual v3 v4 Landroid/app/Notification$Builder;->setContentIntent(Landroid/app/PendingIntent;)Landroid/app/Notification$Builder;
 	invoke-virtual v3 Landroid/app/Notification$Builder;->build()Landroid/app/Notification;
@@ -307,6 +345,9 @@ fn bell() str {
 	return-void
 "
 }
+
+// The id of a notification in what its touch sends to the app.
+const TOUCHED = "lychee.note"
 
 // FLAG_UPDATE_CURRENT | FLAG_IMMUTABLE
 const CHANGE_ONCE = 0x0C000000
