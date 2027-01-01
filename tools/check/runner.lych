@@ -136,6 +136,16 @@ fn run_tasks(d Side, tasks []Task) bool {
 					continue
 				}
 			}
+			if code == 0 && why == "" {
+				more := run_twice(d, l) catch e {
+					why = "exit code -1: ${e}"
+					false
+				}
+				if more {
+					i += 1
+					continue
+				}
+			}
 			remove(d.live, i)
 			changed = true
 			if end_task(d, l, code, why) {
