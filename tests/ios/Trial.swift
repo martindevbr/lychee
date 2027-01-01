@@ -1,5 +1,6 @@
 // Uses the app of tests/ios/app.lych as a person would, in the simulator: .github/workflows/ios.yml runs it by xcodebuild.
-// Pictures go to the directory that TEST_RUNNER_OUT names.
+// Pictures go to the directory that TEST_RUNNER_OUT names. The waits are long, since WebKit needed half a minute to begin on a
+// busy machine.
 import XCTest
 
 final class Trial: XCTestCase {
@@ -14,7 +15,7 @@ final class Trial: XCTestCase {
   }
 
   // Waits for a text on the page that has this in it.
-  func sees(_ text: String, _ wait: Double = 15, line: UInt = #line) {
+  func sees(_ text: String, _ wait: Double = 60, line: UInt = #line) {
     let found = app.webViews.staticTexts.containing(NSPredicate(format: "label CONTAINS %@", text)).firstMatch
     let ok = found.waitForExistence(timeout: wait)
     print("TRIAL-UI \(ok ? "ok" : "FAILED") \(text)")
@@ -24,7 +25,7 @@ final class Trial: XCTestCase {
 
   func tap(_ name: String, line: UInt = #line) {
     let b = app.webViews.buttons[name].firstMatch
-    XCTAssertTrue(b.waitForExistence(timeout: 20), name, line: line)
+    XCTAssertTrue(b.waitForExistence(timeout: 60), name, line: line)
     b.tap()
   }
 
@@ -51,7 +52,7 @@ final class Trial: XCTestCase {
     app.launch()
     let before = app.webViews.firstMatch.frame
     let box = app.webViews.textFields["Box"]
-    XCTAssertTrue(box.waitForExistence(timeout: 20))
+    XCTAssertTrue(box.waitForExistence(timeout: 60))
     box.tap()
     XCTAssertTrue(app.keyboards.firstMatch.waitForExistence(timeout: 20), "a keyboard")
     sleep(1)
@@ -79,7 +80,7 @@ final class Trial: XCTestCase {
   func test4Files() {
     app.launch()
     let link = app.webViews.links["Save it"].firstMatch
-    XCTAssertTrue(link.waitForExistence(timeout: 20))
+    XCTAssertTrue(link.waitForExistence(timeout: 60))
     link.tap()
     let ok = app.navigationBars.buttons["Save"].waitForExistence(timeout: 30)
     sleep(2)
@@ -128,7 +129,7 @@ final class Trial: XCTestCase {
   func test5Elsewhere() {
     app.launch()
     let link = app.webViews.links["elsewhere"].firstMatch
-    XCTAssertTrue(link.waitForExistence(timeout: 20))
+    XCTAssertTrue(link.waitForExistence(timeout: 60))
     link.tap()
     let safari = XCUIApplication(bundleIdentifier: "com.apple.mobilesafari")
     XCTAssertTrue(safari.wait(for: .runningForeground, timeout: 30), "another site opens in the browser")
@@ -166,7 +167,7 @@ final class Shopping: XCTestCase {
 
   func sees(_ text: String, line: UInt = #line) {
     let found = app.webViews.descendants(matching: .any).matching(NSPredicate(format: "label CONTAINS %@", text)).firstMatch
-    let ok = found.waitForExistence(timeout: 25)
+    let ok = found.waitForExistence(timeout: 60)
     print("TRIAL-UI \(ok ? "ok" : "FAILED") \(text)")
     if !ok { picture("failed-shopping-\(line)"); print(app.debugDescription) }
     XCTAssertTrue(ok, text, line: line)
