@@ -34,6 +34,8 @@ struct Server {
 	exit int
 	snippets bool
 	std_funcs []StdFunc
+	// the files of projects that have an error at the moment, by their addresses
+	projects map[str]bool
 	// the code of the error that a handler fails with
 	code int
 }
@@ -76,7 +78,7 @@ fn _read(out chan str) {
 // Runs the server until the client sends `exit` or closes standard input. Returns the exit
 // code. `std_dir` is the directory of the library, or "" for the one inside the compiler.
 fn ls_run(std_dir str) int {
-	s := Server{docs: [], parses: {}, std_dir: std_dir, exit: -1, snippets: true, std_funcs: []}
+	s := Server{docs: [], parses: {}, std_dir: std_dir, exit: -1, snippets: true, std_funcs: [], projects: {}}
 	input := make(chan str)
 	spawn(_read, input)
 	while true {
@@ -227,6 +229,8 @@ fn _close(s Server, uri str) {
 			if a := o.check { append(left, a) }
 		}
 		let_go(s.parses, left)
+		root := load.find_root(paths.dir(d.path))
+		if root != "" && !any(s.docs, o => load.find_root(paths.dir(o.path)) == root) { _project_error(s, root, "") }
 		_notify("textDocument/publishDiagnostics", obj(["uri", syntax.quote(uri), "diagnostics", "[]"]))
 	}
 }
@@ -250,6 +254,29 @@ fn _check(s Server, d Doc) {
 	_notify("textDocument/publishDiagnostics", obj(["uri", syntax.quote(d.uri), "diagnostics", list(map(a.diags, x => diag(a, x)))]))
 	a.rest = none
 	a.rec.made = none
+	_check_project(s, paths.dir(d.path))
+}
+
+// Says what is wrong with the lychee.mod that the documents of a directory belong to, in that file: a compiler that is too
+// old for it, or a line that it does not know, stops every build.
+fn _check_project(s Server, dir str) {
+	root := load.find_root(dir)
+	if root == "" { return }
+	_project_error(s, root, error_of(load.limits_at(dir)) or "")
+}
+
+// Shows the error `why` in the file of a project that it is about, and takes back one that was shown before.
+fn _project_error(s Server, root, why str) {
+	wrong := load.project_diag(root, why)
+	for name in ["lychee.mod", "lychee.lock"] {
+		file := paths.px_join(root, name)
+		uri := path_uri(file)
+		shown := []
+		if why != "" && paths.px_base(wrong.file) == name { append(shown, project_diag(read_file(file) or "", wrong)) }
+		if len(shown) == 0 && !has(s.projects, uri) { continue }
+		if len(shown) == 0 { delete(s.projects, uri) } else { s.projects[uri] = true }
+		_notify("textDocument/publishDiagnostics", obj(["uri", syntax.quote(uri), "diagnostics", list(shown)]))
+	}
 }
 
 // ---- queries ----

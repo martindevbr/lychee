@@ -383,7 +383,9 @@ fn package_file(l Loader, path, from str, pos int) str {
 		if root != "" {
 			pk.project = load_project(root) catch e {
 				pk.read = false
-				append(l.diags, project_diag(root, e))
+				d := project_diag(root, e)
+				// An editor shows it in this file, where the line of the other one says nothing.
+				if l.ide != none { diag(l, from, pos, d.code, "${d.file}:${d.line}: ${d.msg}", d.fix) } else { append(l.diags, d) }
 				return ""
 			}
 		}
