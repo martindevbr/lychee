@@ -67,7 +67,7 @@ Without these two names the `.ipa` is complete but signed by nobody, for tools t
 | `compiler/ios/sign.lych` | the signature |
 | `compiler/arm64/macho.lych` | the program file, as for macOS ([MACOS.md](MACOS.md)) |
 
-- **Messages** are `objc_msgSend` declared with the arguments that each has. A `CGRect` by value is four floats in registers of their own, so four `float` do the same. A result that is a structure is never asked for, and `NSLog` is the only function with `...`.
+- **Messages** are `objc_msgSend` declared with the arguments that each has. A `CGRect` by value is four floats in registers of their own, so four `float` do the same. Of results that are structures only a point is asked for, which comes in two such registers, and `NSLog` is the only function with `...`.
 - **Files of the page** come by a `WKURLSchemeHandler` from `lychee://app/`, with pieces (`Range`) for films and sounds. That address is a secure one, with storage, `fetch` and streamed WebAssembly.
 - **Blocks that the system calls on its own threads**, where no function of Lychee can run, have six instructions as their code (`HOP` in `objc.lych`), which hand the work to the main thread.
 - **Tests:** `compiler/ios_tests.lych` reads the files again everywhere. `.github/workflows/ios.yml` lets the tools of Apple read them, and `tests/ios/Trial.swift` uses the app of `tests/ios/app.lych`.

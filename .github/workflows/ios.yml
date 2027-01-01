@@ -134,7 +134,6 @@ jobs:
           set -o pipefail
           xcodebuild test -project tests/ios/Trial.xcodeproj -scheme Trial -destination "id=$DEVICE" -derivedDataPath target/xcode -only-testing:Trial/Trial CODE_SIGNING_REQUIRED=NO > out/xcode.txt 2>&1 || failed=1
           grep "TRIAL-UI\|error:\|^Test Case\|Executed" out/xcode.txt | cut -c1-400 | tail -80
-          xcrun simctl spawn "$DEVICE" log show --last 10m --predicate 'process == "app" AND eventMessage CONTAINS "TRIAL"' --style compact | grep "stroke\|go back" || true
           # what "Save" wrote on the phone
           saved=$(find ~/Library/Developer/CoreSimulator/Devices/$DEVICE/data/Containers/Shared -name "made*.csv" | head -1)
           [ "$(cat "$saved")" = "ü;1" ] && echo "TRIAL-UI saved: $(cat "$saved")" || { echo "::error::the file was not saved: $saved"; failed=1; }

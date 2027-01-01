@@ -139,6 +139,20 @@ fn _ended(me, name, view int) { send(view, "reload") }
 // The camera and the microphone are for <input type=file>; a page gets no stream of them (WKPermissionDecisionDeny).
 fn _filming(me, name, view, origin, frame, kind, decide int) { answer(decide, "q", 2) }
 
+// A stroke from the left edge of the screen goes back in the page: what the button for back is on other phones. The browser view has
+// a gesture of its own for that, which did nothing for the places of set_place in the simulator of iOS 26.
+fn back_by_stroke() {
+	r := send2(send(oc_class("UIScreenEdgePanGestureRecognizer"), "alloc"), "initWithTarget:action:", answers, oc_name("lycheeStroke:"))
+	// UIRectEdgeLeft
+	send1(r, "setEdges:", 2)
+	send1(web, "addGestureRecognizer:", r)
+}
+
+// UIGestureRecognizerStateEnded 3: the finger has left the screen. Less than 60 points were no stroke, or it was taken back.
+fn _stroke(me, name, r int) {
+	if send(r, "state") == 3 && oc_far(r, oc_name("translationInView:"), web) > 60.0 { send(web, "goBack") }
+}
+
 fn page_class() {
 	c := new_class("LycheePage", "NSObject", ["WKURLSchemeHandler", "WKNavigationDelegate", "WKUIDelegate", "WKScriptMessageHandler", "WKDownloadDelegate", "UIDocumentPickerDelegate", "UNUserNotificationCenterDelegate"])
 	oc_on2(c, oc_name("userContentController:didReceiveScriptMessage:"), _heard, "v@:@@")
@@ -153,6 +167,6 @@ fn page_class() {
 	offline(c)
 	files(c)
 	notes(c)
-	strokes(c)
+	oc_on1(c, oc_name("lycheeStroke:"), _stroke, "v@:@")
 	oc_done(c)
 }

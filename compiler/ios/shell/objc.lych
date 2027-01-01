@@ -1,7 +1,7 @@
 // Part of the shell of an app for iOS: Objective-C by the functions of its runtime, for what the other files do with the system.
 //
 // Every message is objc_msgSend, declared once for each shape of the arguments: whole numbers and addresses come in registers
-// of their own, apart from floats, and so does a CGRect, which is four floats. Results that are structures are never asked for.
+// of their own, apart from floats, and so does a CGRect, which is four floats. Of a result that is a structure only a CGPoint is asked for.
 //
 // The files of this directory are one program, put together in the order of ios/shell.lych and built for iOS with each app.
 
@@ -34,6 +34,8 @@ extern "libobjc.A.dylib" {
 	"objc_msgSend" fn oc_4(o, name, a, b, c, d int) int
 	"objc_msgSend" fn oc_text(o, name int, text ptr) int
 	"objc_msgSend" fn oc_bytes(o, name int, data ptr, n int) int
+	// A point as a result comes in d0 and d1: this is how far to the right it is.
+	"objc_msgSend" fn oc_far(o, name, a int) float
 	"objc_msgSend" fn oc_1f(o, name int, x float, a int) int
 	"objc_msgSend" fn oc_4f(o, name int, x, y, w, h float, a int) int
 }
