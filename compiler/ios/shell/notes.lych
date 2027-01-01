@@ -7,7 +7,17 @@ import "std/time"
 
 fn _center() int { return send(oc_class("UNUserNotificationCenter"), "currentNotificationCenter") }
 
+// The name of the notification whose touch has brought the user here, until the page asks for it: an NSString, or 0.
+global touched int
+
 fn noted(what, more str) str {
+	if what == "lychee:touched" {
+		if touched == 0 { return "" }
+		id := text_of(touched)
+		send(touched, "release")
+		touched = 0
+		return "+${id}"
+	}
 	if what == "lychee:ask" {
 		code := oc_code(oc_class("LycheePage"), oc_name("lycheeAllowed:"))
 		// A sound and a banner: UNAuthorizationOptionSound 2, Alert 4. The answer comes on a thread of the system.
@@ -50,7 +60,16 @@ fn _allowed(me, unused int) {
 // While the app is open a notification is shown like any other: banner 16, list 8, sound 2.
 fn _while_open(me, name, center, note, decide int) { answer(decide, "Q", 26) }
 
+// A touch has opened the app, or brought it back. A page that is not so far yet asks by itself later.
+fn _touched(me, name, center, reply, done int) {
+	if touched != 0 { send(touched, "release") }
+	touched = send(send(send(send(reply, "notification"), "request"), "identifier"), "copy")
+	if web != 0 { run_script("self.lychee&&lychee.touched&&lychee.touched()") }
+	answer(done, "", 0)
+}
+
 fn notes(c int) {
+	oc_on3(c, oc_name("userNotificationCenter:didReceiveNotificationResponse:withCompletionHandler:"), _touched, "v@:@@@?")
 	oc_on0(c, oc_name("lycheeAllowed:"), _allowed, "v@:")
 	oc_on3(c, oc_name("userNotificationCenter:willPresentNotification:withCompletionHandler:"), _while_open, "v@:@@@?")
 }

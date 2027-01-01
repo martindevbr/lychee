@@ -41,6 +41,7 @@ fn page_text(bytes []byte) str {
 	page := load.wasm_page()
 	if any(NUMBER, w => contains(str(bytes), w)) { page = "${load.wasm_number()}${page}" }
 	if any(AMOUNT, w => contains(str(bytes), w)) { page = "${load.wasm_amount()}${page}" }
+	if uses_phone(bytes) { page += load.wasm_phone() }
 	if is_app(bytes) { return "${page}${load.wasm_app()}" }
 	return page
 }
@@ -52,6 +53,9 @@ const AMOUNT = ["++value", "++checked"]
 
 // Whether a module is the page of std/app.
 fn is_app(bytes []byte) bool { return contains(str(bytes), "\x06lychee\x03app") }
+
+// Whether a program calls std/phone: the names of its functions in the page stand in the module.
+fn uses_phone(bytes []byte) bool { return contains(str(bytes), "lychee.phone.") }
 
 // Writes a module and its loader. Fails with the reason.
 fn write_wasm(bytes []byte, out str) ! {

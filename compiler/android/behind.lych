@@ -1,0 +1,209 @@
+// Work of an app while it is closed, with `app allow background` (phone_background of std/phone): the system wakes the class Behind
+// now and then, which runs the program of the page in a view that nobody sees, until it says that it is done.
+
+// The number of this work among those of the app, and how long it may take, in milliseconds.
+const WORK = 1
+const WORK_MOST = 60000
+
+// The method of lychee.app.Main that asks for it; the time between two runs is in p1, in milliseconds, 0 to end it. Work that
+// is asked for already in the same way goes on, because a new order would begin to count anew at each start of the app.
+fn behind_main() str {
+	return "
+.method virtual behind(Ljava/lang/String;)V 9
+	:try
+	const-string v0 jobscheduler
+	invoke-virtual p0 v0 Landroid/content/Context;->getSystemService(Ljava/lang/String;)Ljava/lang/Object;
+	move-result-object v0
+	check-cast v0 Landroid/app/job/JobScheduler;
+	const/4 v6 ${WORK}
+	invoke-static p1 Ljava/lang/Long;->parseLong(Ljava/lang/String;)J
+	move-result-wide v2
+	long-to-int v5 v2
+	if-nez v5 :some
+	invoke-virtual v0 v6 Landroid/app/job/JobScheduler;->cancel(I)V
+	return-void
+	:some
+	invoke-virtual v0 v6 Landroid/app/job/JobScheduler;->getPendingJob(I)Landroid/app/job/JobInfo;
+	move-result-object v1
+	if-eqz v1 :new
+	invoke-virtual v1 Landroid/app/job/JobInfo;->getIntervalMillis()J
+	move-result-wide v3
+	long-to-int v4 v3
+	if-ne v4 v5 :new
+	return-void
+	:new
+	new-instance v1 Landroid/content/ComponentName;
+	const-class v4 Llychee/app/Behind;
+	invoke-direct v1 p0 v4 Landroid/content/ComponentName;-><init>(Landroid/content/Context;Ljava/lang/Class;)V
+	new-instance v4 Landroid/app/job/JobInfo$Builder;
+	invoke-direct v4 v6 v1 Landroid/app/job/JobInfo$Builder;-><init>(ILandroid/content/ComponentName;)V
+	invoke-static p1 Ljava/lang/Long;->parseLong(Ljava/lang/String;)J
+	move-result-wide v2
+	invoke-virtual v4 v2 v3 Landroid/app/job/JobInfo$Builder;->setPeriodic(J)Landroid/app/job/JobInfo$Builder;
+	invoke-virtual v4 v6 Landroid/app/job/JobInfo$Builder;->setPersisted(Z)Landroid/app/job/JobInfo$Builder;
+	invoke-virtual v4 Landroid/app/job/JobInfo$Builder;->build()Landroid/app/job/JobInfo;
+	move-result-object v1
+	invoke-virtual v0 v1 Landroid/app/job/JobScheduler;->schedule(Landroid/app/job/JobInfo;)I
+	:tried
+	return-void
+	:failed
+	move-exception v0
+	return-void
+	.catch Ljava/lang/RuntimeException; :try :tried :failed
+"
+}
+
+// The classes. `can` is the end of the name of the browser view, for std/notify and std/phone.
+fn behind_classes(home, can str, notes bool) str {
+	bell := ""
+	if notes {
+		bell = "new-instance v0 Llychee/app/Bell;
+	invoke-direct v0 Llychee/app/Bell;-><init>()V
+	iget-object v2 p0 Llychee/app/Quiet;->behind:Llychee/app/Behind;
+	const-string v1 lychee:note
+	invoke-virtual v1 p3 Ljava/lang/String;->equals(Ljava/lang/Object;)Z
+	move-result v1
+	if-eqz v1 :no_note
+	invoke-virtual v0 v2 p4 Llychee/app/Bell;->put(Landroid/content/Context;Ljava/lang/String;)V
+	goto :nothing
+	:no_note
+	const-string v1 lychee:drop
+	invoke-virtual v1 p3 Ljava/lang/String;->equals(Ljava/lang/Object;)Z
+	move-result v1
+	if-eqz v1 :no_drop
+	invoke-virtual v0 v2 p4 Llychee/app/Bell;->drop(Landroid/content/Context;Ljava/lang/String;)V
+	goto :nothing
+	:no_drop
+	const-string v1 lychee:ask
+	invoke-virtual v1 p3 Ljava/lang/String;->equals(Ljava/lang/Object;)Z
+	move-result v1
+	if-eqz v1 :nothing
+	invoke-virtual v0 v2 Llychee/app/Bell;->board(Landroid/content/Context;)Landroid/app/NotificationManager;
+	move-result-object v0
+	invoke-virtual v0 Landroid/app/NotificationManager;->areNotificationsEnabled()Z
+	move-result v0
+	const-string v1 no
+	if-eqz v0 :said
+	const-string v1 yes
+	goto :said
+	"
+	}
+	return "
+.class Llychee/app/Behind; Landroid/app/job/JobService;
+.implements Ljava/lang/Runnable;
+.field web Landroid/webkit/WebView;
+.field job Landroid/app/job/JobParameters;
+
+.method direct <init>()V 1
+	invoke-direct p0 Landroid/app/job/JobService;-><init>()V
+	return-void
+
+.method virtual onStartJob(Landroid/app/job/JobParameters;)Z 7
+	iput-object p1 p0 Llychee/app/Behind;->job:Landroid/app/job/JobParameters;
+	:try
+	new-instance v0 Landroid/webkit/WebView;
+	invoke-direct v0 p0 Landroid/webkit/WebView;-><init>(Landroid/content/Context;)V
+	iput-object v0 p0 Llychee/app/Behind;->web:Landroid/webkit/WebView;
+	invoke-virtual v0 Landroid/webkit/WebView;->getSettings()Landroid/webkit/WebSettings;
+	move-result-object v1
+	const/4 v2 1
+	invoke-virtual v1 v2 Landroid/webkit/WebSettings;->setJavaScriptEnabled(Z)V
+	invoke-virtual v1 v2 Landroid/webkit/WebSettings;->setDomStorageEnabled(Z)V
+	const/4 v2 0
+	invoke-virtual v1 v2 Landroid/webkit/WebSettings;->setAllowFileAccess(Z)V
+	invoke-virtual v1 v2 Landroid/webkit/WebSettings;->setAllowContentAccess(Z)V
+	invoke-virtual v1 Landroid/webkit/WebSettings;->getUserAgentString()Ljava/lang/String;
+	move-result-object v2
+	const-string v3 ${can}/LycheeBackground
+	invoke-virtual v2 v3 Ljava/lang/String;->concat(Ljava/lang/String;)Ljava/lang/String;
+	move-result-object v2
+	invoke-virtual v1 v2 Landroid/webkit/WebSettings;->setUserAgentString(Ljava/lang/String;)V
+	new-instance v1 Llychee/app/Page;
+	invoke-direct v1 Llychee/app/Page;-><init>()V
+	invoke-virtual v0 v1 Landroid/webkit/WebView;->setWebViewClient(Landroid/webkit/WebViewClient;)V
+	new-instance v1 Llychee/app/Quiet;
+	invoke-direct v1 p0 Llychee/app/Quiet;-><init>(Llychee/app/Behind;)V
+	invoke-virtual v0 v1 Landroid/webkit/WebView;->setWebChromeClient(Landroid/webkit/WebChromeClient;)V
+	const-string v1 ${home}/
+	invoke-virtual v0 v1 Landroid/webkit/WebView;->loadUrl(Ljava/lang/String;)V
+	const-string v1 ${WORK_MOST}
+	invoke-virtual p0 v1 Llychee/app/Behind;->soon(Ljava/lang/String;)V
+	const/4 v0 1
+	:tried
+	return v0
+	:failed
+	move-exception v0
+	const/4 v0 0
+	return v0
+	.catch Ljava/lang/RuntimeException; :try :tried :failed
+
+# Ends the work after so many milliseconds: never at once, because the view itself may be calling.
+.method virtual soon(Ljava/lang/String;)V 6
+	new-instance v0 Landroid/os/Handler;
+	invoke-static Landroid/os/Looper;->getMainLooper()Landroid/os/Looper;
+	move-result-object v1
+	invoke-direct v0 v1 Landroid/os/Handler;-><init>(Landroid/os/Looper;)V
+	invoke-static p1 Ljava/lang/Long;->parseLong(Ljava/lang/String;)J
+	move-result-wide v2
+	invoke-virtual v0 p0 v2 v3 Landroid/os/Handler;->postDelayed(Ljava/lang/Runnable;J)Z
+	return-void
+
+.method virtual run()V 4
+	iget-object v0 p0 Llychee/app/Behind;->web:Landroid/webkit/WebView;
+	if-eqz v0 :over
+	const/4 v1 0
+	iput-object v1 p0 Llychee/app/Behind;->web:Landroid/webkit/WebView;
+	invoke-virtual v0 Landroid/webkit/WebView;->destroy()V
+	invoke-static Landroid/webkit/CookieManager;->getInstance()Landroid/webkit/CookieManager;
+	move-result-object v0
+	invoke-virtual v0 Landroid/webkit/CookieManager;->flush()V
+	iget-object v0 p0 Llychee/app/Behind;->job:Landroid/app/job/JobParameters;
+	invoke-virtual p0 v0 v1 Landroid/app/job/JobService;->jobFinished(Landroid/app/job/JobParameters;Z)V
+	:over
+	return-void
+
+.method virtual onStopJob(Landroid/app/job/JobParameters;)Z 3
+	invoke-virtual p0 Llychee/app/Behind;->run()V
+	const/4 v0 0
+	return v0
+
+.class Llychee/app/Quiet; Landroid/webkit/WebChromeClient;
+.field behind Llychee/app/Behind;
+
+.method direct <init>(Llychee/app/Behind;)V 2
+	invoke-direct p0 Landroid/webkit/WebChromeClient;-><init>()V
+	iput-object p1 p0 Llychee/app/Quiet;->behind:Llychee/app/Behind;
+	return-void
+
+# There is nobody to ask: a question to the user gets no answer, and of those to the app few have one.
+.method virtual onJsPrompt(Landroid/webkit/WebView;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Landroid/webkit/JsPromptResult;)Z 9
+	const-string v0 ${home}/
+	invoke-virtual p2 v0 Ljava/lang/String;->startsWith(Ljava/lang/String;)Z
+	move-result v0
+	if-eqz v0 :nothing
+	const-string v0 lychee:phone
+	invoke-virtual v0 p3 Ljava/lang/String;->equals(Ljava/lang/Object;)Z
+	move-result v0
+	if-eqz v0 :other
+	const-string v1 now
+	const-string v0 background;
+	invoke-virtual p4 v0 Ljava/lang/String;->startsWith(Ljava/lang/String;)Z
+	move-result v0
+	if-nez v0 :said
+	const-string v0 done
+	invoke-virtual v0 p4 Ljava/lang/String;->equals(Ljava/lang/Object;)Z
+	move-result v0
+	if-eqz v0 :nothing
+	iget-object v0 p0 Llychee/app/Quiet;->behind:Llychee/app/Behind;
+	const-string v1 200
+	invoke-virtual v0 v1 Llychee/app/Behind;->soon(Ljava/lang/String;)V
+	goto :nothing
+	:other
+	${bell}:nothing
+	const-string v1
+	:said
+	invoke-virtual p5 v1 Landroid/webkit/JsPromptResult;->confirm(Ljava/lang/String;)V
+	const/4 v0 1
+	return v0
+"
+}

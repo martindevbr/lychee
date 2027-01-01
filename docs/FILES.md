@@ -6,21 +6,30 @@ One line per file, from the first comment of each. [ARCHITECTURE.md](ARCHITECTUR
 
 | `compiler/` | Lines | What it is |
 |---|---|---|
-| android/app | 450 | An app for Android around a page: what lychee.mod says about it, its manifest, its page and its picture, put together and signed |
+| android/app | 510 | An app for Android around a page: what lychee.mod says about it, its manifest, its page and its picture, put together and signed |
+| android/behind | 210 | Work of an app while it is closed, with `app allow background` (phone_background of std/phone): the system wakes the class Behind now and then, which runs ... |
+| android/blob | 80 | A file that a page made, at a blob: address, on its way to the user (save.lych): only the page has it, so the app reads it from there in pieces, by ... |
 | android/bundle | 140 | An app as an Android App Bundle (.aab), the form that Google Play takes, which makes the APKs of it |
-| android/dex | 560 | A small assembler for Android's bytecode: classes written as lines of text to the bytes of a classes.dex |
+| android/dex | 570 | A small assembler for Android's bytecode: classes written as lines of text to the bytes of a classes.dex |
 | android/find | 120 | Finding a server in the network of the phone, for std/peer: which of its addresses has something at a port |
+| android/gifts | 330 | What other programs share with an app that has `app receive`: std/phone asks for it with the order `received` (phone.lych) |
 | android/guest | 330 | Whom an app with std/peer (peer.lych) may speak to: the class Guard for its own connections, and Guest for the page of a server |
-| android/notes | 310 | Notifications of an app with `app allow notifications`: at once, or later with the app closed |
+| android/hear | 160 | Hearing what programs in the network of the phone call out by UDP, for std/peer: most servers that want to be found send a few words to everybody every ... |
+| android/live | 150 | The live picture of the camera and the sound of the microphone in a page (navigator.mediaDevices), in an app with `app allow camera` or `app allow ... |
+| android/notes | 400 | Notifications of an app with `app allow notifications`: at once, or later with the app closed |
 | android/pack | 100 | The archive of an app: a zip whose plain files begin at round addresses, so that Android can use them where they are |
-| android/peer | 580 | Servers whose certificate a person has accepted, in an app with `app allow peers` (std/peer): what one shows, a request to it, and its page in full screen |
-| android/pick | 380 | What `<input type=file>` opens in an app: the choice of files that the phone has, and its camera |
-| android/save | 580 | Files that a page gives to the user, in an app with `app allow downloads`: <a download> with a data: or blob: address, and what its server sends as a file |
-| android/shell | 370 | The shell of an app: one screen with the browser view of the system, which gets its page from the APK itself |
+| android/peer | 590 | Servers whose certificate a person has accepted, in an app with `app allow peers` (std/peer): what one shows, a request to it, and its page in full screen |
+| android/phone | 200 | What std/phone asks of an app: the share sheet, a short touch, a screen that stays on, and what other programs share with it |
+| android/pick | 410 | What `<input type=file>` opens in an app: the choice of files that the phone has, and its camera |
+| android/place | 120 | Where the phone is, in an app with `app allow location`: the page asks the browser view as in a browser (std/phone, or navigator.geolocation of a page of ... |
+| android/save | 570 | Files that a page gives to the user, in an app with `app allow downloads`: <a download> with a data: or blob: address, and what its server sends as a file |
+| android/shell | 450 | The shell of an app: one screen with the browser view of the system, which gets its page from the APK itself |
 | android/sign | 200 | The signature of an app, APK Signature Scheme v2 (Android 7) and v3 (Android 9), and the key for it |
 | android/table | 300 | The two binary forms that Android keeps its descriptions in: a table of texts, AndroidManifest.xml, and resources.arsc, which gives other values at night or ... |
 | android/upload | 210 | The key for Google Play and the signature that it makes on a bundle: that of a JAR file |
-| android_tests | 270 | Tests of the apps for Android that the compiler writes, by reading them again without Android. lychee test compiler/android_tests.lych ... |
+| android/whole | 50 | An app over the whole screen (`app screen full`), as games want it: no bars of the system, until somebody draws them in from the edge |
+| android_tests | 360 | Tests of the apps for Android that the compiler writes, by reading them again without Android. lychee test compiler/android_tests.lych ... |
+| android_verify | 260 | What a phone checks before it runs the bytecode of an app, as far as it can be seen in the text that compiler/android writes: that every register holds a ... |
 | arm64/arm64 | 380 | Intermediate form to ARM64 machine code, for Linux and macOS |
 | arm64/asm | 470 | Encoding of ARM64 (AArch64) instructions, 4 bytes each, and the registers of that processor for the allocator |
 | arm64/chacha | 180 | ARM64 machine code for ChaCha20 with vectors, and for Poly1305 with numbers of 64 bits |
@@ -85,7 +94,7 @@ One line per file, from the first comment of each. [ARCHITECTURE.md](ARCHITECTUR
 | check/fields_from | 110 | `Row{...e, mine: true}`: a new struct that takes from e every field it has with the same name and type and that is not written. e runs once and its fields ... |
 | check/firsts | 190 | `struct Look { rough float = 0.5 }`: the value of a field that a literal leaves out |
 | check/foreign | 470 | `extern struct` and `out`: where C has each field, and the functions, written as source text, that copy a struct into the memory of a C library and back |
-| check/generic | 580 | Checks function literals and calls of generic functions, variants and structs |
+| check/generic | 590 | Checks function literals and calls of generic functions, variants and structs |
 | check/gives_nothing | 40 | `db_transaction(db, () => { ... })?` with a function that returns nothing, where a generic function takes a `fn() !T` and gives that T: the function gets a ... |
 | check/hints | 250 | What to write in place of a slip that the checker finds: lists joined with `+`, a byte compared with a text, one list n times, `match` on a number, and a ... |
 | check/json | 540 | Calls with type arguments written, and the JSON and database conversions made for each type |
@@ -142,7 +151,7 @@ One line per file, from the first comment of each. [ARCHITECTURE.md](ARCHITECTUR
 | chip_sim/xtensa_decode | 320 | Decodes instructions of Xtensa LX7, for the simulator |
 | chip_stack_tests | 100 | How much stack the heap of a chip asks for before it changes anything (std/os_chip_heap.lych) was measured, and a change of the compiler can make its ... |
 | chip_threads_tests | 500 | Threads on the two processors of the simulated ESP32-S3 (std/os_chip_threads.lych, compiler/xtensa/threads.lych) |
-| commands/android | 200 | `build --target android`: the page of a program as an app for a phone, signed with the key of its maker |
+| commands/android | 210 | `build --target android`: the page of a program as an app for a phone, signed with the key of its maker |
 | commands/ask | 80 | The commands `summary`, `context` and `edit`: what a change needs to know, and the change, by name |
 | commands/can | 120 | `lychee can`: what a program can do at all, and what each of its packages can, as lines for lychee.mod |
 | commands/changed | 60 | `lychee test --changed COMMIT [file\|dir...]`: runs the tests that reach what changed since a commit, and names the changed functions that no test reaches |
@@ -153,7 +162,7 @@ One line per file, from the first comment of each. [ARCHITECTURE.md](ARCHITECTUR
 | commands/externs | 60 | Which functions of C libraries a program may call on the system it is built for |
 | commands/flash | 260 | `lychee flash`: builds a program for a chip and writes it into the one on a serial port; `build` and `run` for chips |
 | commands/fmt | 220 | `fmt`: files in the canonical layout, in place, and `fmt --check` for CI |
-| commands/ios | 120 | `build --target ios`: the page of a program as an app for iPhone and iPad, a directory NAME.app for the simulator, or NAME.ipa for a phone |
+| commands/ios | 130 | `build --target ios`: the page of a program as an app for iPhone and iPad, a directory NAME.app for the simulator, or NAME.ipa for a phone |
 | commands/library | 170 | `lychee build --lib`: a .dll, .so or .dylib, with a header for C and a module for Python beside it |
 | commands/library_python | 210 | The module for Python that `lychee build --lib` writes beside a library: ctypes, and nothing to install |
 | commands/limits | 90 | The limits of a program, from lychee.mod and from `lychee run --only`, in every compilation of a project that sets some |
@@ -179,7 +188,7 @@ One line per file, from the first comment of each. [ARCHITECTURE.md](ARCHITECTUR
 | commands/test_options | 310 | The options of `lychee test`: which tests run, how often, what they cost and which lines they leave out |
 | commands/upgrade | 190 | `upgrade`: replaces the running compiler with the latest GitHub release |
 | commands/usage | 40 | What `lychee` prints when it is called without a command, or with one that it does not know |
-| commands/wasm | 130 | What `build`, `run` and `test` do with a WebAssembly module: it is written with its loader and runs in node |
+| commands/wasm | 140 | What `build`, `run` and `test` do with a WebAssembly module: it is written with its loader and runs in node |
 | commands/wire | 150 | `lychee wire`: the released versions of the interfaces of std/wire, and the messages of a connection in words |
 | constants_tests | 100 | What stands in a program as a constant lies where nothing can write: the headers of the files say so, on every system. tests/windows/constants.lych tries it |
 | cycles_tests | 90 | Tests of which types can be part of a cycle of references (lower/cycles.lych): the types that it names, for small programs |
@@ -212,19 +221,19 @@ One line per file, from the first comment of each. [ARCHITECTURE.md](ARCHITECTUR
 | interp/state | 370 | Part of interp: what a running program is made of: its memory, threads and frames, and how memory is reached |
 | interp/tape | 260 | Part of interp: reads a recording, which std/os_linux_record.lych has written. docs/RECORDING.md describes the file |
 | interp_tests | 180 | Tests of the interpreter written in Lychee: whole programs, by their exit code, and the map of the checking mode |
-| ios/app | 110 | An app for iOS around a page: its Info.plist and the files of its directory |
+| ios/app | 130 | An app for iOS around a page: its Info.plist and the files of its directory |
 | ios/icon | 150 | The picture of an app for iOS: in the sizes of the system and on a ground, because iOS shows no hole in it but black |
 | ios/plist | 160 | Property lists, the form in which iOS reads what an app says of itself: written as XML, read from a provisioning profile, and written as DER for the rights ... |
 | ios/shell/dialogs | 110 | Part of the shell of an app for iOS: alert(), confirm() and prompt() of the page, and what stands there when it does not come |
 | ios/shell/files | 50 | Part of the shell of an app for iOS: files that the page gives to the user (`app allow downloads`), who chooses the place |
-| ios/shell/main | 200 | Part of the shell of an app for iOS: its start, its one screen with the browser view, its colours, and the links that open it |
-| ios/shell/notes | 60 | Part of the shell of an app for iOS: notifications (`app allow notifications`), at once or later with the app closed |
+| ios/shell/main | 210 | Part of the shell of an app for iOS: its start, its one screen with the browser view, its colours, and the links that open it |
+| ios/shell/notes | 80 | Part of the shell of an app for iOS: notifications (`app allow notifications`), at once or later with the app closed |
 | ios/shell/objc | 130 | Part of the shell of an app for iOS: Objective-C by the functions of its runtime, for what the other files do with the system |
-| ios/shell/page | 210 | Part of the shell of an app for iOS: the class LycheePage, which the browser view asks for files, about links, and for dialogs |
+| ios/shell/page | 220 | Part of the shell of an app for iOS: the class LycheePage, which the browser view asks for files, about links, and for dialogs |
 | ios/shell/phone | 50 | Part of the shell of an app for iOS: what std/phone asks of the app by prompt("lychee:phone", ORDER): to share a text or a file, a screen that stays on, a ... |
 | ios/shell | 10 | The shell of an app for iOS as one program: the files of ios/shell, which the compiler builds for iOS with each app |
 | ios/sign | 260 | The signature of an app for iOS: the list of its files with their sums, and in the program the sums of its own pages, of its Info.plist, of that list and of ... |
-| ios_tests | 280 | Tests of the apps for iOS that the compiler writes, by reading them again without a Mac. lychee test compiler/ios_tests.lych .github/workflows/ios.yml tries ... |
+| ios_tests | 300 | Tests of the apps for iOS that the compiler writes, by reading them again without a Mac. lychee test compiler/ios_tests.lych .github/workflows/ios.yml tries ... |
 | ir/ir | 410 | The intermediate form between the typed tree and machine code |
 | ir/single | 50 | Floats of 32 bits, worked out with ints: what IU_F2S and IU_S2F do, for the interpreter and the proofs |
 | ir/vectors | 280 | Programs for vectors: their operations, and which register each value gets. opt/vec.lych makes them, x64/vec.lych writes them out |
@@ -233,14 +242,14 @@ One line per file, from the first comment of each. [ARCHITECTURE.md](ARCHITECTUR
 | limits_tests | 170 | Tests of limits for one run (`lychee run --only`), of `allow time` and `allow memory`, and of `lychee can --since` |
 | load/dir | 210 | Directories as packages (docs/PACKAGES.md): which files belong to one, how it is loaded, and when a file given alone is read again with the files beside it |
 | load/entry | 60 | The function with which a program starts: it calls main or the tests, and lets go of what libraries keep |
-| load/fetch | 340 | `lychee add` and `lychee get`: packages from git repositories into the cache, lychee.mod and lychee.lock |
+| load/fetch | 350 | `lychee add` and `lychee get`: packages from git repositories into the cache, lychee.mod and lychee.lock |
 | load/library | 330 | The functions that a library made by `lychee build --lib` gives to programs in other languages |
 | load/limited | 40 | The library for a program with limits: std/limits stands between it and the system |
 | load/limits | 220 | The `allow` lines of lychee.mod: what a program and its packages may reach at most |
 | load/load | 560 | The loader: it reads the main file, the prelude, the operating system layer and every import, and combines them into one program with the generated entry ... |
 | load/names | 330 | The names each file sees: private names, clashes, `import as` |
 | load/parse | 70 | Part of load: the parse of each file, which one command or the language server keeps for the next program |
-| load/pkg | 330 | Packages: libraries kept in git repositories |
+| load/pkg | 360 | Packages: libraries kept in git repositories |
 | load/pkg_hash | 30 | The SHA-256 of the files of a package, which lychee.lock pins |
 | load/prepare | 390 | Makes the data that prepared.lych reads, when the compiler compiles itself: library.dat beside this file is empty, and `prepare` puts the data in its place |
 | load/prepared | 240 | The standard library as the compiler holds it beside its source: what a file defines, without reading it, and the checked bodies of most functions ... |
@@ -259,7 +268,7 @@ One line per file, from the first comment of each. [ARCHITECTURE.md](ARCHITECTUR
 | lower/fields | 280 | Fields that no program text ever gives another value than the empty one: a read of them is that value |
 | lower/keep | 220 | References that a function may borrow, because something else keeps them alive |
 | lower/layouts | 80 | The text that says how the structs and enums of a copied value are laid out (check.copy_defs), as the program has it: with places instead of names, so that ... |
-| lower/lower | 230 | Typed tree to intermediate form |
+| lower/lower | 240 | Typed tree to intermediate form |
 | lower/missing | 90 | What a program reaches that its target does not have: threads, files, a network |
 | lower/onto | 500 | `out += x` for texts: the longer text goes into the memory of the old one when nobody else holds that |
 | lower/state | 370 | What the lowering works on: constants, the state of a function, static objects |
@@ -329,7 +338,7 @@ One line per file, from the first comment of each. [ARCHITECTURE.md](ARCHITECTUR
 | powers/report | 190 | What a program can do, in lines for lychee.mod, and what of it goes beyond the limits there |
 | powers/since | 50 | What a program and its packages can do that an earlier version of it could not |
 | powers/targets | 170 | The targets of powers in words, and whether the limits of lychee.mod cover them |
-| powers_tests | 450 | Tests of `lychee can` and of the limits in lychee.mod: what a program is said to do, what the compiler refuses, and what is refused while it runs |
+| powers_tests | 460 | Tests of `lychee can` and of the limits in lychee.mod: what a program is said to do, what the compiler refuses, and what is refused while it runs |
 | prepared_tests | 170 | Tests of the library as data (load/prepared.lych): what the compiler makes with it is what it makes from the source, for each target, and the data is there ... |
 | proof/aims | 230 | What a loop compares and changes, and the inputs that are aimed at that (inputs.lych): every number that turns begin with against every element that ... |
 | proof/cover | 180 | What a comparison has shown: which way each condition of the loop went in turns that the vectors made, and which of them needs more inputs, made for it by ... |
@@ -365,12 +374,12 @@ One line per file, from the first comment of each. [ARCHITECTURE.md](ARCHITECTUR
 | server/doc | 190 | `doc`: public names with the comments above them, as text: of a file, a package or a module, or of single functions of the library, wherever they are |
 | server/json | 60 | Reading and building the JSON messages of `mcp` and `lsp` |
 | server/lookup | 450 | `doc` for all that a task needs in one call: names, modules and plain words such as "child process" |
-| server/lsp | 400 | The language server: `lychee lsp` speaks the Language Server Protocol 3.17 on standard input and output |
+| server/lsp | 420 | The language server: `lychee lsp` speaks the Language Server Protocol 3.17 on standard input and output |
 | server/lsp_check | 330 | Part of lsp: one check of a document with everything it imports, and the tables that the queries read |
 | server/lsp_complete | 500 | Part of lsp: what can be written at a cursor: completion, and the help on the call around it |
 | server/lsp_names | 490 | Part of lsp: what the name at a place of the source refers to, from the notes of the checker and, where it left none, from the tokens around the name |
 | server/lsp_refs | 170 | Part of lsp: where a symbol is defined and every place it is written, for "go to definition", "find references" and "rename" |
-| server/lsp_show | 420 | Part of lsp: a symbol as text: the labels of functions, the page of a hover, the diagnostics and the outline of a document |
+| server/lsp_show | 430 | Part of lsp: a symbol as text: the labels of functions, the page of a hover, the diagnostics and the outline of a document |
 | server/lsp_text | 160 | Part of lsp: positions, ranges and addresses of files as the protocol writes them |
 | server/mcp | 390 | `mcp`: the compiler as a Model Context Protocol server on stdin and stdout, one JSON-RPC message per line |
 | server/needs | 40 | What the type parameters of generic functions need, for the signatures that `summary` and `doc` print |
@@ -414,7 +423,7 @@ One line per file, from the first comment of each. [ARCHITECTURE.md](ARCHITECTUR
 | wasm/texts | 80 | The texts of a page: they come without what every text object has in memory, which __wasm_texts of std/os_wasm.lych adds before the program starts |
 | wasm/waits | 220 | Functions that can wait, for WebAssembly programs with threads: code to leave them in the middle and to come back |
 | wasm/wasm | 590 | WebAssembly: from the optimized form (ir/ir.lych) to a module, encoded here byte by byte |
-| wasm_tests | 420 | Tests of the WebAssembly back end |
+| wasm_tests | 450 | Tests of the WebAssembly back end |
 | x64/arith | 420 | Machine code of arithmetic: checked, integer, division, floats |
 | x64/asm | 340 | Encoding of x86-64 instructions, labels and jumps |
 | x64/callback | 80 | What stands between the system and a function of the program that it calls: the ways in for callbacks |
@@ -581,7 +590,7 @@ One line per file, from the first comment of each. [ARCHITECTURE.md](ARCHITECTUR
 | net_conn | 400 | Part of std/net: a connection from the inside, with or without TLS, and how long it may take |
 | net_served | 130 | Part of std/net: the server side of TLS |
 | net_udp | 100 | Part of std/net: datagrams over UDP |
-| notify | 50 | Notifications in an app for a phone, `lychee build --target android` with `app allow notifications` |
+| notify | 60 | Notifications in an app for a phone, `lychee build --target android` with `app allow notifications` |
 | oauth | 230 | Sign in with others: any OpenID Connect provider (Google, Microsoft, Keycloak, Auth0 ...), GitHub, and passkeys |
 | oauth_fetch | 250 | Part of std/oauth: what is asked of the provider: its addresses, its keys, tokens |
 | oauth_token | 210 | Part of std/oauth: ID tokens (OpenID Connect Core 3.1.3.7, RFC 7515 to 7519) and the keys that sign them |
@@ -595,7 +604,7 @@ One line per file, from the first comment of each. [ARCHITECTURE.md](ARCHITECTUR
 | os_chip_s3 | 320 | The ESP32-S3: its serial ports, pins and exceptions, for os_chip.lych and std/chip |
 | os_chip_text | 160 | Text functions of the prelude for a chip of 32 bits, which reads words only at multiples of four |
 | os_chip_threads | 570 | Threads on the two processors of the ESP32-S3 |
-| os_chip_trap | 540 | The report of errors on a chip: the message, the line and the calls, sent to the serial port |
+| os_chip_trap | 580 | The report of errors on a chip: the message, the line and the calls, sent to the serial port |
 | os_lib | 390 | Libraries made of Lychee (`lychee build --lib`): what stands between the program that loads one and its functions |
 | os_linux | 580 | Operating system layer for Linux x86-64 |
 | os_linux_arm64 | 200 | Operating system layer for Linux on ARM64: what differs from x86-64 |
@@ -629,7 +638,8 @@ One line per file, from the first comment of each. [ARCHITECTURE.md](ARCHITECTUR
 | pack | 140 | Numbers as the bytes that a graphics card, a sound device or a file wants: 32-bit floats, 32-bit and 16-bit whole numbers |
 | passkey | 200 | Part of std/oauth: passkeys (WebAuthn Level 2): signing in with the lock of a phone or computer |
 | passkey_read | 160 | Part of std/oauth: what an authenticator says: CBOR (RFC 8949), COSE keys (RFC 9053) and its data (WebAuthn 6.1) |
-| peer | 150 | Servers whose certificate a person has accepted, for an app with `app allow peers` (docs/ANDROID.md) |
+| peer | 180 | Servers whose certificate a person has accepted, for an app with `app allow peers` (docs/ANDROID.md) |
+| phone | 140 | What a phone has around its page, for an app (docs/ANDROID.md); in a browser as far as that has it |
 | postgres | 160 | A client for PostgreSQL |
 | postgres_conn | 340 | Part of std/postgres: the address of a database, opening a connection, and who is who |
 | postgres_md5 | 70 | Part of std/postgres: MD5 (RFC 1321), which only old servers ask for, and the boot code of chips (host_md5 of std/host) |

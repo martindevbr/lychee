@@ -31,11 +31,22 @@ fn info(a android.App, types [][]str, device bool) !Value {
 	}
 	if a.notes { append(facts, Pair{name: "Notes", value: Text("yes")}) }
 	if a.saves { append(facts, Pair{name: "Saves", value: Text("yes")}) }
+	may := {"Place": a.place, "Camera": a.camera, "Sound": a.sound, "Full": a.full}
+	for name, on in may {
+		if on { append(facts, Pair{name: name, value: Text("yes")}) }
+	}
 	if !a.internet { append(facts, Pair{name: "Closed", value: Text("yes")}) }
 	append(facts, Pair{name: "Types", value: Table(map(types, t => Pair{name: t[0], value: Text(_type(t[1]))}))})
 	scene := Table([Pair{name: "UISceneConfigurationName", value: Text("app")}, Pair{name: "UISceneDelegateClassName", value: Text("LycheeScene")}])
 	scenes := Table([Pair{name: "UIApplicationSupportsMultipleScenes", value: Truth(false)}, Pair{name: "UISceneConfigurations", value: Table([Pair{name: "UIWindowSceneSessionRoleApplication", value: List([scene])}])}])
-	turns := _texts(map(["Portrait", "PortraitUpsideDown", "LandscapeLeft", "LandscapeRight"], n => "UIInterfaceOrientation${n}"))
+	ways := ["Portrait", "PortraitUpsideDown", "LandscapeLeft", "LandscapeRight"]
+	if a.held == "portrait" { ways = ways[..2] }
+	if a.held == "landscape" { ways = ways[2..] }
+	turns := _texts(map(ways, n => "UIInterfaceOrientation${n}"))
+	film := "To take a picture that you want to use here."
+	if a.camera { film = "To show here what the camera sees." }
+	sound := "For the sound of a film that you want to use here."
+	if a.sound { sound = "To hear you here." }
 	out := [
 		Pair{name: "CFBundleIdentifier", value: Text(app_id(a))},
 		Pair{name: "CFBundleName", value: Text(a.label)},
@@ -60,12 +71,15 @@ fn info(a android.App, types [][]str, device bool) !Value {
 		Pair{name: "CFBundleIcons", value: _icons(["AppIcon60x60"])},
 		Pair{name: "CFBundleIcons~ipad", value: _icons(["AppIcon60x60", "AppIcon76x76"])},
 		// Without these the system ends an app whose page offers the camera in <input type=file>.
-		Pair{name: "NSCameraUsageDescription", value: Text("To take a picture that you want to use here.")},
-		Pair{name: "NSMicrophoneUsageDescription", value: Text("For the sound of a film that you want to use here.")},
+		Pair{name: "NSCameraUsageDescription", value: Text(film)},
+		Pair{name: "NSMicrophoneUsageDescription", value: Text(sound)},
 		// "Save Image", when the page shares a picture.
 		Pair{name: "NSPhotoLibraryAddUsageDescription", value: Text("To keep a picture that you save.")},
 		Pair{name: "Lychee", value: Table(facts)},
 	]
+	// Else an iPad turns the page all the same.
+	if a.held != "" { append(out, Pair{name: "UIRequiresFullScreen", value: Truth(true)}) }
+	if a.place { append(out, Pair{name: "NSLocationWhenInUseUsageDescription", value: Text("For what you do here with the place where you are.")}) }
 	if a.link != "" {
 		append(out, Pair{name: "CFBundleURLTypes", value: List([Table([Pair{name: "CFBundleURLName", value: Text(app_id(a))}, Pair{name: "CFBundleURLSchemes", value: _texts([a.link])}])])})
 	}

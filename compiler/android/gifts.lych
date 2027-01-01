@@ -1,0 +1,328 @@
+// What other programs share with an app that has `app receive`: std/phone asks for it with the order `received` (phone.lych).
+//
+// Everything about it is said by the other program, so nothing of it is believed. A thread asks for names and types, because a program
+// that does not answer would hold up the screen. The page gets one text for each time, `text;name;type;address;name;...`; an address
+// is one of our own that nobody can guess, and the class Page reads the file of the other program for it.
+
+// Where files from others stand in the page.
+const GIFTS = "/lychee-received/"
+
+// The files that are given to the page as what they are. At an address of ours anything else could run as a page of ours.
+const TAME = "image/(png|jpeg|jpg|gif|webp|avif|bmp|heic|heif)|audio/(mpeg|mp4|aac|ogg|opus|flac|wav|x-wav|webm|3gpp|amr)|video/(mp4|mpeg|webm|ogg|3gpp|quicktime|x-matroska)"
+
+const UNKNOWN = "application/octet-stream"
+
+const GIFT_FIELDS = ".field got Ljava/util/concurrent/ConcurrentLinkedQueue;
+.field gifts Ljava/util/Hashtable;
+"
+
+// The type that a word of `app receive` stands for, "" for another word.
+fn received_type(word str) str {
+	return {"text": "text/plain", "images": "image/*", "files": "*/*"}[word] or ""
+}
+
+// Lines for Main.onCreate, where v1 is free. A screen that the system makes anew has had its gift already.
+fn gifts_begin() str {
+	return "new-instance v1 Ljava/util/concurrent/ConcurrentLinkedQueue;
+	invoke-direct v1 Ljava/util/concurrent/ConcurrentLinkedQueue;-><init>()V
+	iput-object v1 p0 Llychee/app/Main;->got:Ljava/util/concurrent/ConcurrentLinkedQueue;
+	new-instance v1 Ljava/util/Hashtable;
+	invoke-direct v1 Ljava/util/Hashtable;-><init>()V
+	iput-object v1 p0 Llychee/app/Main;->gifts:Ljava/util/Hashtable;
+	if-nez p1 :taken
+	invoke-virtual p0 Landroid/app/Activity;->getIntent()Landroid/content/Intent;
+	move-result-object v1
+	invoke-virtual p0 v1 Llychee/app/Main;->take(Landroid/content/Intent;)Z
+	:taken
+	"
+}
+
+// Methods of lychee.app.Main.
+fn receiving() str {
+	return "
+# Whether a start of the app brings something from another program; a thread looks at it.
+.method virtual take(Landroid/content/Intent;)Z 5
+	const/4 v0 0
+	if-eqz p1 :no
+	invoke-virtual p1 Landroid/content/Intent;->getFlags()I
+	move-result v1
+	const v2 1048576
+	and-int v1 v1 v2
+	if-nez v1 :no
+	invoke-virtual p1 Landroid/content/Intent;->getAction()Ljava/lang/String;
+	move-result-object v1
+	if-eqz v1 :no
+	const-string v2 android.intent.action.SEND
+	invoke-virtual v1 v2 Ljava/lang/String;->startsWith(Ljava/lang/String;)Z
+	move-result v1
+	if-eqz v1 :no
+	new-instance v1 Llychee/app/Gift;
+	invoke-direct v1 p0 p1 Llychee/app/Gift;-><init>(Llychee/app/Main;Landroid/content/Intent;)V
+	invoke-virtual v1 Ljava/lang/Thread;->start()V
+	const/4 v0 1
+	:no
+	return v0
+
+# The file behind such an address, or null. Opened as a page it can do nothing, whatever it is.
+.method virtual sent(Ljava/lang/String;)Landroid/webkit/WebResourceResponse; 11
+	:try
+	iget-object v0 p0 Llychee/app/Main;->gifts:Ljava/util/Hashtable;
+	invoke-virtual v0 p1 Ljava/util/Hashtable;->get(Ljava/lang/Object;)Ljava/lang/Object;
+	move-result-object v7
+	if-eqz v7 :none
+	check-cast v7 Landroid/net/Uri;
+	invoke-virtual p0 Landroid/content/Context;->getContentResolver()Landroid/content/ContentResolver;
+	move-result-object v8
+	new-instance v5 Ljava/util/HashMap;
+	invoke-direct v5 Ljava/util/HashMap;-><init>()V
+	const-string v0 X-Content-Type-Options
+	const-string v2 nosniff
+	invoke-virtual v5 v0 v2 Ljava/util/HashMap;->put(Ljava/lang/Object;Ljava/lang/Object;)Ljava/lang/Object;
+	const-string v0 Content-Security-Policy
+	const-string v2 sandbox; script-src 'none'; object-src 'none'
+	invoke-virtual v5 v0 v2 Ljava/util/HashMap;->put(Ljava/lang/Object;Ljava/lang/Object;)Ljava/lang/Object;
+	invoke-virtual v8 v7 Landroid/content/ContentResolver;->getType(Landroid/net/Uri;)Ljava/lang/String;
+	move-result-object v1
+	if-eqz v1 :other
+	sget-object v0 Ljava/util/Locale;->ROOT:Ljava/util/Locale;
+	invoke-virtual v1 v0 Ljava/lang/String;->toLowerCase(Ljava/util/Locale;)Ljava/lang/String;
+	move-result-object v1
+	const-string v0 ${TAME}
+	invoke-virtual v1 v0 Ljava/lang/String;->matches(Ljava/lang/String;)Z
+	move-result v0
+	if-nez v0 :typed
+	:other
+	const-string v1 ${UNKNOWN}
+	const-string v0 Content-Disposition
+	const-string v2 attachment
+	invoke-virtual v5 v0 v2 Ljava/util/HashMap;->put(Ljava/lang/Object;Ljava/lang/Object;)Ljava/lang/Object;
+	:typed
+	invoke-virtual v8 v7 Landroid/content/ContentResolver;->openInputStream(Landroid/net/Uri;)Ljava/io/InputStream;
+	move-result-object v6
+	new-instance v0 Landroid/webkit/WebResourceResponse;
+	const/4 v2 0
+	const v3 200
+	const-string v4 OK
+	invoke-direct/range v0 7 Landroid/webkit/WebResourceResponse;-><init>(Ljava/lang/String;Ljava/lang/String;ILjava/lang/String;Ljava/util/Map;Ljava/io/InputStream;)V
+	:tried
+	return-object v0
+	:failed
+	move-exception v0
+	:none
+	const/4 v0 0
+	return-object v0
+	.catch Ljava/lang/Exception; :try :tried :failed
+"
+}
+
+// The class Gift: the thread that looks at what one start of the app has brought, and then tells the page in the thread of the screen.
+// Another program can start the app with anything, so what `app receive` does not name is left out here too.
+fn gift_class(receives []str) str {
+	words := ""
+	if contains(receives, "text/plain") || contains(receives, "*/*") {
+		words = "const-string v0 android.intent.extra.TEXT
+	invoke-virtual v1 v0 Landroid/content/Intent;->getCharSequenceExtra(Ljava/lang/String;)Ljava/lang/CharSequence;
+	move-result-object v0
+	if-eqz v0 :text
+	invoke-virtual v0 Ljava/lang/Object;->toString()Ljava/lang/String;
+	move-result-object v0
+	invoke-static v0 Landroid/net/Uri;->encode(Ljava/lang/String;)Ljava/lang/String;
+	move-result-object v3
+	:text
+	"
+	}
+	return "
+.class Llychee/app/Gift; Ljava/lang/Thread;
+.field main Llychee/app/Main;
+.field from Landroid/content/Intent;
+.field told Ljava/lang/String;
+
+.method direct <init>(Llychee/app/Main;Landroid/content/Intent;)V 3
+	invoke-direct p0 Ljava/lang/Thread;-><init>()V
+	iput-object p1 p0 Llychee/app/Gift;->main:Llychee/app/Main;
+	iput-object p2 p0 Llychee/app/Gift;->from:Landroid/content/Intent;
+	return-void
+
+.method virtual run()V 5
+	iget-object v1 p0 Llychee/app/Gift;->main:Llychee/app/Main;
+	iget-object v0 p0 Llychee/app/Gift;->told:Ljava/lang/String;
+	if-nez v0 :screen
+	invoke-virtual p0 Llychee/app/Gift;->read()Ljava/lang/String;
+	move-result-object v0
+	iput-object v0 p0 Llychee/app/Gift;->told:Ljava/lang/String;
+	invoke-virtual v0 Ljava/lang/String;->length()I
+	move-result v2
+	if-eqz v2 :none
+	iget-object v2 v1 Llychee/app/Main;->got:Ljava/util/concurrent/ConcurrentLinkedQueue;
+	invoke-virtual v2 v0 Ljava/util/concurrent/ConcurrentLinkedQueue;->add(Ljava/lang/Object;)Z
+	invoke-virtual v1 p0 Landroid/app/Activity;->runOnUiThread(Ljava/lang/Runnable;)V
+	:none
+	return-void
+	:screen
+	invoke-virtual v1 Landroid/app/Activity;->isDestroyed()Z
+	move-result v2
+	if-nez v2 :none
+	iget-object v0 v1 Llychee/app/Main;->web:Landroid/webkit/WebView;
+	# A page that is not so far yet asks by itself later.
+	const-string v1 self.lychee&&lychee.received&&lychee.received()
+	const/4 v2 0
+	invoke-virtual v0 v1 v2 Landroid/webkit/WebView;->evaluateJavascript(Ljava/lang/String;Landroid/webkit/ValueCallback;)V
+	return-void
+
+# The text for the page; \"\" for nothing.
+.method virtual read()Ljava/lang/String; 9
+	const-string v3
+	:try
+	iget-object v1 p0 Llychee/app/Gift;->from:Landroid/content/Intent;
+	${words}invoke-virtual v1 Landroid/content/Intent;->getClipData()Landroid/content/ClipData;
+	move-result-object v2
+	if-nez v2 :many
+	const-string v0 android.intent.extra.STREAM
+	invoke-virtual v1 v0 Landroid/content/Intent;->getParcelableExtra(Ljava/lang/String;)Landroid/os/Parcelable;
+	move-result-object v0
+	check-cast v0 Landroid/net/Uri;
+	invoke-virtual p0 v0 Llychee/app/Gift;->file(Landroid/net/Uri;)Ljava/lang/String;
+	move-result-object v0
+	invoke-virtual v3 v0 Ljava/lang/String;->concat(Ljava/lang/String;)Ljava/lang/String;
+	move-result-object v3
+	goto :tried
+	:many
+	invoke-virtual v2 Landroid/content/ClipData;->getItemCount()I
+	move-result v4
+	const/4 v5 0
+	:next
+	if-ge v5 v4 :tried
+	invoke-virtual v2 v5 Landroid/content/ClipData;->getItemAt(I)Landroid/content/ClipData$Item;
+	move-result-object v0
+	invoke-virtual v0 Landroid/content/ClipData$Item;->getUri()Landroid/net/Uri;
+	move-result-object v0
+	invoke-virtual p0 v0 Llychee/app/Gift;->file(Landroid/net/Uri;)Ljava/lang/String;
+	move-result-object v0
+	invoke-virtual v3 v0 Ljava/lang/String;->concat(Ljava/lang/String;)Ljava/lang/String;
+	move-result-object v3
+	add-int/lit8 v5 v5 1
+	goto :next
+	:tried
+	return-object v3
+	:failed
+	move-exception v0
+	return-object v3
+	.catch Ljava/lang/RuntimeException; :try :tried :failed
+
+# `;name;type;address` of one file, \"\" for one that the app does not take.
+.method virtual file(Landroid/net/Uri;)Ljava/lang/String; 9
+	const-string v5
+	:try
+	iget-object v0 p0 Llychee/app/Gift;->main:Llychee/app/Main;
+	invoke-virtual v0 p1 Llychee/app/Main;->given(Landroid/net/Uri;)Z
+	move-result v1
+	if-eqz v1 :tried
+	invoke-virtual v0 Landroid/content/Context;->getContentResolver()Landroid/content/ContentResolver;
+	move-result-object v1
+	invoke-virtual v1 p1 Landroid/content/ContentResolver;->getType(Landroid/net/Uri;)Ljava/lang/String;
+	move-result-object v2
+	if-nez v2 :typed
+	const-string v2 ${UNKNOWN}
+	:typed
+	sget-object v3 Ljava/util/Locale;->ROOT:Ljava/util/Locale;
+	invoke-virtual v2 v3 Ljava/lang/String;->toLowerCase(Ljava/util/Locale;)Ljava/lang/String;
+	move-result-object v2
+	const-string v3 ${_wanted(receives)}
+	invoke-virtual v2 v3 Ljava/lang/String;->matches(Ljava/lang/String;)Z
+	move-result v3
+	if-eqz v3 :tried
+	const-string v4 ;
+	invoke-virtual p0 v1 p1 Llychee/app/Gift;->called(Landroid/content/ContentResolver;Landroid/net/Uri;)Ljava/lang/String;
+	move-result-object v3
+	invoke-static v3 Landroid/net/Uri;->encode(Ljava/lang/String;)Ljava/lang/String;
+	move-result-object v3
+	invoke-virtual v4 v3 Ljava/lang/String;->concat(Ljava/lang/String;)Ljava/lang/String;
+	move-result-object v3
+	invoke-virtual v3 v4 Ljava/lang/String;->concat(Ljava/lang/String;)Ljava/lang/String;
+	move-result-object v3
+	invoke-static v2 Landroid/net/Uri;->encode(Ljava/lang/String;)Ljava/lang/String;
+	move-result-object v2
+	invoke-virtual v3 v2 Ljava/lang/String;->concat(Ljava/lang/String;)Ljava/lang/String;
+	move-result-object v3
+	invoke-virtual v3 v4 Ljava/lang/String;->concat(Ljava/lang/String;)Ljava/lang/String;
+	move-result-object v3
+	const-string v4 ${GIFTS}
+	invoke-static Ljava/util/UUID;->randomUUID()Ljava/util/UUID;
+	move-result-object v2
+	invoke-virtual v2 Ljava/lang/Object;->toString()Ljava/lang/String;
+	move-result-object v2
+	invoke-virtual v4 v2 Ljava/lang/String;->concat(Ljava/lang/String;)Ljava/lang/String;
+	move-result-object v4
+	iget-object v1 v0 Llychee/app/Main;->gifts:Ljava/util/Hashtable;
+	invoke-virtual v1 v4 p1 Ljava/util/Hashtable;->put(Ljava/lang/Object;Ljava/lang/Object;)Ljava/lang/Object;
+	invoke-static v4 Landroid/net/Uri;->encode(Ljava/lang/String;)Ljava/lang/String;
+	move-result-object v4
+	invoke-virtual v3 v4 Ljava/lang/String;->concat(Ljava/lang/String;)Ljava/lang/String;
+	move-result-object v5
+	:tried
+	return-object v5
+	:failed
+	move-exception v0
+	const-string v5
+	return-object v5
+	.catch Ljava/lang/RuntimeException; :try :tried :failed
+
+# The name that the other program gives the file.
+.method virtual called(Landroid/content/ContentResolver;Landroid/net/Uri;)Ljava/lang/String; 10
+	const-string v6 file
+	move-object v0 p1
+	move-object v1 p2
+	const/4 v2 0
+	const/4 v3 0
+	const/4 v4 0
+	const/4 v5 0
+	:try
+	invoke-virtual/range v0 6 Landroid/content/ContentResolver;->query(Landroid/net/Uri;[Ljava/lang/String;Ljava/lang/String;[Ljava/lang/String;Ljava/lang/String;)Landroid/database/Cursor;
+	move-result-object v1
+	if-eqz v1 :tried
+	const-string v2 _display_name
+	invoke-interface v1 v2 Landroid/database/Cursor;->getColumnIndex(Ljava/lang/String;)I
+	move-result v2
+	invoke-interface v1 Landroid/database/Cursor;->moveToFirst()Z
+	move-result v3
+	if-eqz v3 :close
+	const/4 v4 0
+	if-lt v2 v4 :close
+	invoke-interface v1 v2 Landroid/database/Cursor;->getString(I)Ljava/lang/String;
+	move-result-object v3
+	if-eqz v3 :close
+	move-object v6 v3
+	:close
+	invoke-interface v1 Landroid/database/Cursor;->close()V
+	:tried
+	return-object v6
+	:failed
+	move-exception v1
+	return-object v6
+	.catch Ljava/lang/RuntimeException; :try :tried :failed
+"
+}
+
+// The types of `app receive` as a pattern.
+fn _wanted(receives []str) str {
+	return "(?s)${join(map(receives, t => replace(t, "*", ".*")), "|")}"
+}
+
+// Lines for Page.shouldInterceptRequest, which has the path in v1.
+fn gift_asked() str {
+	return "const-string v2 ${GIFTS}
+	invoke-virtual v1 v2 Ljava/lang/String;->startsWith(Ljava/lang/String;)Z
+	move-result v2
+	if-eqz v2 :packed
+	invoke-virtual p1 Landroid/view/View;->getContext()Landroid/content/Context;
+	move-result-object v2
+	instance-of v3 v2 Llychee/app/Main;
+	if-eqz v3 :packed
+	check-cast v2 Llychee/app/Main;
+	invoke-virtual v2 v1 Llychee/app/Main;->sent(Ljava/lang/String;)Landroid/webkit/WebResourceResponse;
+	move-result-object v0
+	if-eqz v0 :packed
+	return-object v0
+	:packed
+	"
+}

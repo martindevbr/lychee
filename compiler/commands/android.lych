@@ -80,8 +80,8 @@ struct Parts {
 	icon str
 }
 
-// The settings of lychee.mod, the files of the page and the picture. Notes for the user go to `report`. With `whole` the page comes
-// from the server whole when there is one, so nothing is said about files that are not in the app.
+// The settings of lychee.mod, the files of the page and the picture. Notes for the user go to `report`. `whole` is for iOS, where the page
+// comes from the server whole when there is one, so nothing is said about files that are not in the app then.
 fn parts(path str, module []byte, report []str, whole bool) !Parts {
 	name := paths.px_base(path)
 	if ends_with(name, ".lych") { name = name[..len(name) - 5] }
@@ -94,6 +94,7 @@ fn parts(path str, module []byte, report []str, whole bool) !Parts {
 		lines_ = p.manifest.app
 	}
 	a := android.settings(name, version, lines_) catch e { fail "lychee.mod: ${e}" }
+	a.phone = uses_phone(module)
 	taken := android.Packed{files: {}}
 	told := report
 	if whole && a.server != "" { told = [] }
@@ -126,6 +127,14 @@ fn parts(path str, module []byte, report []str, whole bool) !Parts {
 		taken.files["index.html"] = android.page(a, "${name}.js", contains(str(module), "\x06lychee\x03run"))
 	}
 	if !a.notes && contains(str(module), "lychee:note") { append(report, "it uses std/notify, which does nothing without `app allow notifications` in lychee.mod") }
+	calls := (f str) => contains(str(module), "lychee.${f}")
+	if !a.place && (calls("phone.place") || calls("phone.follow")) { append(report, "it asks for the place of the phone, and gets none without `app allow location` in lychee.mod") }
+	if whole && calls("received") { append(report, "it uses phone_received, which gets nothing on iOS") }
+	if !whole && a.receives == [] && calls("received") { append(report, "it uses phone_received, which gets nothing without `app receive text`, `images` or `files` in lychee.mod") }
+	if a.receives != [] && !calls("received") { append(report, "other programs offer to share with it, and it does not use phone_received") }
+	if whole && calls("phone.behind") { append(report, "it uses phone_background, which does nothing on iOS") }
+	if !whole && !a.behind && calls("phone.behind") { append(report, "it uses phone_background, which does nothing without `app allow background` in lychee.mod") }
+	if a.behind && !a.phone { append(report, "`app allow background` is for phone_background, which it does not use") }
 	if !a.peers && contains(str(module), "lychee:peer") { append(report, "it uses std/peer, which reaches nobody without `app allow peers` in lychee.mod") }
 	icon := ""
 	if a.icon != "" {
@@ -172,6 +181,8 @@ fn dev_app(path str, port int) !str {
 	a := android.settings("page", p.manifest.version, p.manifest.app) catch e { fail "lychee.mod: ${e}" }
 	if a.server == "" { return "" }
 	a.server = "http://localhost:${port}"
+	// What the page uses may change while the app stays.
+	a.phone = true
 	a.id += ".dev"
 	a.label += " (dev)"
 	// A key of its own: nobody updates an app of others with it.
@@ -192,6 +203,10 @@ fn may(a android.App) str {
 	if a.saves { append(out, "gives files to the user") }
 	if a.peers { append(out, "talks to servers that the user accepts") }
 	if a.notes { append(out, "may notify when the user agrees") }
+	if a.place { append(out, "may ask where the phone is") }
+	if a.camera { append(out, "may use the camera") }
+	if a.sound { append(out, "may use the microphone") }
+	if a.behind { append(out, "may work while it is closed") }
 	if len(out) == 0 { return "no permissions" }
 	return join(out, ", ")
 }

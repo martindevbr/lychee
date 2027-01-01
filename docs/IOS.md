@@ -19,7 +19,11 @@ The lines are those of [ANDROID.md](ANDROID.md#what-the-app-is-called-and-may-do
 - **`app server`**: the page comes from the server, whole, since a browser view of iOS lets no app answer for an https address. Nothing of `app files` goes into the app then. Without a connection the app says so and offers to try again.
 - **`app allow internet`**: a server elsewhere has to allow the origin `lychee://app`, or `*`. On Android it is `https://app.lychee.invalid`.
 - **Without that line** the page reaches nothing but the files of the app, also when it is one of your own (`app files`) with other scripts in it: requests, pictures, frames, forms, WebSockets, beacons, workers and downloads are refused by rules that the browser view takes before it loads the page, and when it does not take them, the app says that it cannot show its page. iOS has no such permission for an app, so this is weaker than on Android: it does not cover WebRTC, nor that the phone asks a name server for the address of a name (`dns-prefetch`) and perhaps opens a connection without asking anything there (`preconnect`), and a link to another site opens in the browser, with all that its address says.
-- **`app allow peers`** ([std/peer](modules/peer.md)) is not there yet: the build stops and says so.
+- **`app allow peers`** ([std/peer](modules/peer.md)), **`app receive`** and **`app allow background`** ([std/phone](modules/phone.md)) are not there yet: the build stops and says so. For both systems keep two directories, or write the line only for the build that takes it.
+- **`app allow location`**: the system asks the user once, and the browser view asks once more for the page.
+- **`app allow camera`** and **`app allow microphone`** give the page a stream (`getUserMedia`); the system asks the user the first time. `<input type="file">` needs neither.
+- **`app screen full`** hides the bar at the top and lets the stroke at the bottom fade; the page keeps clear of the camera itself, as on Android. `landscape` and `portrait` hold on an iPad too.
+- **`app text fixed`** changes nothing: letters in a page do not follow the size that is set in the phone.
 - **`app icon`** is brought to the sizes of iOS, and the day's `app color` fills its holes. The best is one of 192 by 192 or more. An interlaced PNG is refused.
 - **`app link`**: a `#` in such a link is `%23` in the place that the page sees.
 
@@ -28,9 +32,10 @@ The lines are those of [ANDROID.md](ANDROID.md#what-the-app-is-called-and-may-do
 - **Back** is a stroke from the left edge of the screen: it goes back in the page (`set_place`). iOS has no button for it, so show one on deeper pages.
 - **Links** to other sites open in the browser, `mailto:` and `tel:` in their programs. Other schemes are refused.
 - **The keyboard** makes the page smaller, and the page keeps clear of the bars and the camera. iOS enlarges the page when somebody touches a field with letters under 16 pixels, so give fields `font-size: 16px` or more.
-- **Files and pictures**: `<input type="file">` offers the photos, the camera and the files. A page gets no stream of the camera or microphone (`getUserMedia`).
+- **Files and pictures**: `<input type="file">` offers the photos, the camera and the files.
 - **Giving a file to the user** needs `app allow downloads`; the system asks for the place.
-- **Notifications** ([std/notify](modules/notify.md)): the system asks the user once, and later only the settings of the phone change the answer. It keeps at most 64 that are still to come.
+- **Notifications** ([std/notify](modules/notify.md)): the system asks the user once, and later only the settings of the phone change the answer. It keeps at most 64 that are still to come. `notify_touched` gets the one that was touched.
+- **What [std/phone](modules/phone.md) has here**: sharing a text or a file, the place, a screen that stays on, a touch that the hand feels, and `phone_front`. `phone_can` says so for each; `phone_received` and `phone_background` do nothing, and the build says when a program uses them. The simulator has no camera and shows neither a touch nor a screen that stays on, so nobody has seen these three.
 - **What it keeps.** `localStorage` stays when the app is closed and updated, and goes when it is removed.
 - **What the page writes to the console**, and its errors, are in the log of the system: `xcrun simctl launch --console-pty booted ID` shows them.
 

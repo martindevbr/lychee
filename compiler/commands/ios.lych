@@ -52,6 +52,8 @@ fn ios_app(path str, module []byte, out str, report []str) !int {
 	if !device && !ends_with(out, ".app") { fail "an app for iOS is written as NAME.app, for the simulator, or with -o NAME.ipa for an iPhone: ${out}" }
 	p := parts(path, module, report, true)?
 	if p.app.peers { fail "lychee.mod: `app allow peers` is not there on iOS yet, so std/peer would reach nobody (docs/IOS.md)" }
+	if p.app.receives != [] { fail "lychee.mod: `app receive` is not there on iOS yet, so no other program would offer to share with it (docs/IOS.md)" }
+	if p.app.behind { fail "lychee.mod: `app allow background` is not there on iOS yet, so phone_background would never run (docs/IOS.md)" }
 	// The view cannot answer for https, so the page comes from its server whole.
 	if p.app.server != "" {
 		p.files = {}

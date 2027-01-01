@@ -185,6 +185,26 @@ final class Trial: XCTestCase {
     print("TRIAL-UI notification \(note.label)")
     XCTAssertFalse(springboard.descendants(matching: .any).matching(NSPredicate(format: "label CONTAINS 'taken back'")).firstMatch.exists)
     picture("61-note")
+    note.tap()
+    if !app.wait(for: .runningForeground, timeout: 10) { note.tap() }
+    XCTAssertTrue(app.wait(for: .runningForeground, timeout: 20), "a touch on the notification opens the app")
+    sees("Touched: later")
+    picture("62-touched")
+  }
+
+  // The system asks once, and the browser view once more for the page.
+  func test6Place() {
+    app.launch()
+    tap("Where")
+    for _ in 0..<4 {
+      for where_ in [springboard, app] {
+        for name in ["Allow While Using App", "Allow"] {
+          let b = where_.alerts.buttons[name].firstMatch
+          if b.waitForExistence(timeout: 4) { picture("63-place-\(name.count)"); print("TRIAL-UI pressed \(name)"); b.tap() }
+        }
+      }
+    }
+    sees("Place: -3003 -5123 true")
   }
 }
 

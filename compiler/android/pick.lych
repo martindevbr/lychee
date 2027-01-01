@@ -172,10 +172,23 @@ fn picking(saves bool) str {
 	:nothing
 	return v0
 
-# Whether another app gave this. A place of the form file:// could be a file of this one.
-.method virtual given(Landroid/net/Uri;)Z 4
+# Whether another app gave this. A place of the form file:// could be a file of this one, and so could one of our class Photos, whose
+# name may have the number of a user before it, as in 0@ID.photos.
+.method virtual given(Landroid/net/Uri;)Z 5
 	const/4 v0 0
 	if-eqz p1 :no
+	invoke-virtual p1 Landroid/net/Uri;->getAuthority()Ljava/lang/String;
+	move-result-object v1
+	if-eqz v1 :no
+	invoke-virtual p0 Landroid/content/Context;->getPackageName()Ljava/lang/String;
+	move-result-object v2
+	const-string v0 .photos
+	invoke-virtual v2 v0 Ljava/lang/String;->concat(Ljava/lang/String;)Ljava/lang/String;
+	move-result-object v2
+	invoke-virtual v1 v2 Ljava/lang/String;->endsWith(Ljava/lang/String;)Z
+	move-result v1
+	const/4 v0 0
+	if-nez v1 :no
 	const-string v0 content
 	invoke-virtual p1 Landroid/net/Uri;->getScheme()Ljava/lang/String;
 	move-result-object v1
@@ -242,6 +255,10 @@ fn picking(saves bool) str {
 fn picking_classes(home str, a App) str {
 	peers := ""
 	if a.peers { peers = peers_asked() }
+	if a.phone { peers += phone_asked() }
+	// Without this the view says no by itself.
+	live := ""
+	if a.camera || a.sound { live = live_asked(home) }
 	return "
 .class Llychee/app/Chrome; Landroid/webkit/WebChromeClient;
 .field main Llychee/app/Main;
@@ -279,7 +296,7 @@ fn picking_classes(home str, a App) str {
 	:user
 	const/4 v0 0
 	return v0
-
+${place_asked(home, a.place)}${live}
 .class Llychee/app/Photos; Landroid/content/ContentProvider;
 
 .method direct <init>()V 1
@@ -296,7 +313,7 @@ fn picking_classes(home str, a App) str {
 	invoke-direct v1 v0 v2 Ljava/io/File;-><init>(Ljava/io/File;Ljava/lang/String;)V
 	return-object v1
 
-# The app begins: no page has the old pictures any more.
+# The app begins: no page has the old pictures any more, and files of std/phone have been given away.
 .method virtual onCreate()Z 6
 	invoke-virtual p0 Llychee/app/Photos;->home()Ljava/io/File;
 	move-result-object v0
@@ -339,8 +356,22 @@ fn picking_classes(home str, a App) str {
 	move-result-object v0
 	return-object v0
 
-.method virtual getType(Landroid/net/Uri;)Ljava/lang/String; 3
-	const-string v0 image/jpeg
+.method virtual getType(Landroid/net/Uri;)Ljava/lang/String; 5
+	invoke-virtual p1 Landroid/net/Uri;->getLastPathSegment()Ljava/lang/String;
+	move-result-object v0
+	const-string v1 ^.*[.]
+	const-string v2
+	invoke-virtual v0 v1 v2 Ljava/lang/String;->replaceFirst(Ljava/lang/String;Ljava/lang/String;)Ljava/lang/String;
+	move-result-object v0
+	invoke-virtual v0 Ljava/lang/String;->toLowerCase()Ljava/lang/String;
+	move-result-object v0
+	invoke-static Landroid/webkit/MimeTypeMap;->getSingleton()Landroid/webkit/MimeTypeMap;
+	move-result-object v1
+	invoke-virtual v1 v0 Landroid/webkit/MimeTypeMap;->getMimeTypeFromExtension(Ljava/lang/String;)Ljava/lang/String;
+	move-result-object v0
+	if-nez v0 :known
+	const-string v0 application/octet-stream
+	:known
 	return-object v0
 
 .method virtual query(Landroid/net/Uri;[Ljava/lang/String;Ljava/lang/String;[Ljava/lang/String;Ljava/lang/String;)Landroid/database/Cursor; 13

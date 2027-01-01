@@ -1,0 +1,33 @@
+// The app that tests/tools/android_phone.lych uses for what games need: the whole screen, sideways, fingers, pictures, sound.
+import "std/ui"
+
+fn say(text str) {
+	js_call("console.log", ["TRIAL ${text}"])
+}
+
+fn number(name str) int { return int(parse_float(js_call(name, [])) or 0.0) }
+
+fn main() {
+	mount("#app", () => html("<b>${place_now()}</b>"))
+	js_give("lab.at", t => {
+		say("touch ${t}")
+		return ""
+	})
+	js_call("lab.touch", [])
+	js_give("lab.look", _ => {
+		js_ask("lab.live", [], r => say("live ${r.body}"))
+		return ""
+	})
+	after(4000, () => {
+		say("sideways ${number("innerWidth") > number("innerHeight")}")
+		// An iPhone says what its screen is when it stands.
+		page := [number("innerWidth"), number("innerHeight")]
+		all := [number("screen.width"), number("screen.height")]
+		sort_ints(page)
+		sort_ints(all)
+		say("whole ${page[1] == all[1]} ${page[0] == all[0]}")
+		say("webgl ${js_call("lab.drawn", [])}")
+		js_ask("lab.gpu", [], r => say("webgpu ${r.body}"))
+		js_ask("lab.sound", [], r => say("sound ${r.body}"))
+	})
+}

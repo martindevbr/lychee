@@ -42,6 +42,9 @@ fn _signs(me, name int) int {
 	return 1
 }
 
+// Whether the bar at the top and the stroke at the bottom go away.
+fn _bare(me, name int) int { return int(fact("Full") != "") }
+
 fn _changed(me, name, before int) {
 	what := [me, oc_class("UIViewController")]
 	oc_super1(what, name, before)
@@ -55,7 +58,8 @@ fn _pin(a int, edge str, b int, other str) {
 	send1(send1(send(a, edge), "constraintEqualToAnchor:", send(b, other)), "setActive:", 1)
 }
 
-// The view keeps clear of the bars, the camera and the keyboard, which makes the page smaller.
+// The view keeps clear of the bars, the camera and the keyboard, which makes the page smaller. With `app screen full` it has all of the
+// screen, and the page keeps clear itself, by env(safe-area-inset-top) and the like.
 fn _loaded(me, name int) {
 	screen = me
 	set := new_one("WKWebViewConfiguration")
@@ -64,6 +68,7 @@ fn _loaded(me, name int) {
 	// A game begins with its sound.
 	send1(set, "setMediaTypesRequiringUserActionForPlayback:", 0)
 	can := " /LycheePhone"
+	if fact("Place") != "" { can += "-place" }
 	if fact("Notes") != "" { can = " /LycheeNotify${can}" }
 	send1(set, "setApplicationNameForUserAgent:", ns("Mobile/15E148${can}"))
 	hears := send(set, "userContentController")
@@ -80,9 +85,15 @@ fn _loaded(me, name int) {
 	send1(web, "setTranslatesAutoresizingMaskIntoConstraints:", 0)
 	all := send(me, "view")
 	send1(all, "addSubview:", web)
-	safe := send(all, "safeAreaLayoutGuide")
-	for edge in ["topAnchor", "leadingAnchor", "trailingAnchor"] { _pin(web, edge, safe, edge) }
-	_pin(web, "bottomAnchor", send(all, "keyboardLayoutGuide"), "topAnchor")
+	if fact("Full") != "" {
+		for edge in ["topAnchor", "leadingAnchor", "trailingAnchor", "bottomAnchor"] { _pin(web, edge, all, edge) }
+		// UIScrollViewContentInsetAdjustmentNever
+		send1(send(web, "scrollView"), "setContentInsetAdjustmentBehavior:", 2)
+	} else {
+		safe := send(all, "safeAreaLayoutGuide")
+		for edge in ["topAnchor", "leadingAnchor", "trailingAnchor"] { _pin(web, edge, safe, edge) }
+		_pin(web, "bottomAnchor", send(all, "keyboardLayoutGuide"), "topAnchor")
+	}
 	// UIUserInterfaceStyleLight, for a page that has no colours for the night.
 	if fact("Night") == "" { send1(me, "setOverrideUserInterfaceStyle:", 1) }
 	_paint()
@@ -189,6 +200,8 @@ fn main() {
 	oc_on0(view, oc_name("viewDidLoad"), _loaded, "v@:")
 	oc_on1(view, oc_name("traitCollectionDidChange:"), _changed, "v@:@")
 	oc_get0(view, oc_name("preferredStatusBarStyle"), _signs, "q@:")
+	oc_get0(view, oc_name("prefersStatusBarHidden"), _bare, "B@:")
+	oc_get0(view, oc_name("prefersHomeIndicatorAutoHidden"), _bare, "B@:")
 	oc_done(view)
 	page_class()
 	answers = new_one("LycheePage")

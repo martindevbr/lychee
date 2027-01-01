@@ -2,6 +2,7 @@
 // page what it sees.
 //   lychee build --target ios tests/ios/app.lych
 import "std/notify"
+import "std/phone"
 import "std/time"
 import "std/ui"
 import "std/url"
@@ -9,7 +10,7 @@ import "std/url"
 // A picture of one dot.
 const DOT = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg=="
 
-struct State { presses int  seen str  said str  height int }
+struct State { presses int  seen str  said str  height int  touched str  at str }
 
 fn say(s State, text str) {
 	s.said = text
@@ -17,11 +18,11 @@ fn say(s State, text str) {
 }
 
 fn view(s State) Html {
-	return html("<link rel='stylesheet' href='look.css'><h1>Trial of an app</h1><p>${"Pressed ${s.presses}, at ${place_now()}"}</p><p>${"Said: ${s.said}"}</p>
+	return html("<link rel='stylesheet' href='look.css'><h1>Trial of an app</h1><p>${"Pressed ${s.presses}, at ${place_now()}"}</p><p>${"Said: ${s.said}"}</p><p>${"Touched: ${s.touched}"}</p><p>${"Place: ${s.at}"}</p>
 		<p><button style='width: 100%; height: 20vh; font-size: 2rem' onclick=${() => press(s)}>Press me</button></p>
 		<p><input id='box' aria-label='Box'> <a href='https://example.com/'>elsewhere</a> <a href='second.html' target='_blank'>A window</a></p>
 		<p><button onclick=${() => js_call("pick.click", [])}>Choose</button> <button onclick=${() => tell(s)}>Tell me</button> <button onclick=${() => notify("now", "Now", "with the app open")}>Tell now</button></p>
-		<p><button onclick=${() => asks(s)}>Questions</button> <a download='made.csv' href=${"data:text/csv,${url_encode("ü;1\n")}"}>Save it</a>
+		<p><button onclick=${() => asks(s)}>Questions</button> <button onclick=${() => where(s)}>Where</button> <a download='made.csv' href=${"data:text/csv,${url_encode("ü;1\n")}"}>Save it</a>
 			<button onclick=${() => phone("share;;https%3A%2F%2Fexample.com%2F")}>Share</button> <button onclick=${() => phone("file;list.txt;text%2Fplain;TWlsaw==")}>Share a file</button>
 			<button onclick=${() => phone("file;dot.png;image%2Fpng;${url_encode(DOT)}")}>Share a picture</button></p>
 		<p><input id='pick' type='file' accept='text/plain' onchange=${() => say(s, "chosen ${js_call("pick.files.length", [])}")}></p>")
@@ -46,6 +47,14 @@ fn asks(s State) {
 	say(s, "answers ${yes} ${no} ${name}")
 }
 
+fn where(s State) {
+	phone_place(60000, p => {
+		s.at = "no: ${p.why}"
+		if p.ok { s.at = "${int(p.lat * 100.0)} ${int(p.lon * 100.0)} ${p.within > 0.0}" }
+		say(s, "place ${s.at}")
+	})
+}
+
 fn tell(s State) {
 	notify_ask(yes => {
 		say(s, "may notify ${yes}")
@@ -58,6 +67,13 @@ fn tell(s State) {
 fn main() {
 	s := State{}
 	mount("#app", () => view(s))
+	can := filter(["share", "buzz", "awake", "place", "receive", "background"], w => phone_can(w))
+	say(s, "can ${join(can, " ")}")
+	notify_touched(id => {
+		s.touched = id
+		say(s, "touched ${id}")
+	})
+	phone_front(on => js_call("console.log", ["TRIAL front ${on}"]))
 	kept := js_call("localStorage.getItem", ["kept"])
 	say(s, "kept [${kept}]")
 	js_call("localStorage.setItem", ["kept", "yes"])

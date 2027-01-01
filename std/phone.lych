@@ -1,0 +1,135 @@
+// What a phone has around its page, for an app (docs/ANDROID.md); in a browser as far as that has it. import "std/phone"
+//
+//   phone_share("My list", "Milk, bread")                              // the user chooses the program that gets it
+//   phone_place(10000, p => { if p.ok { s.at = "${p.lat}, ${p.lon}" } })
+//   phone_front(on => { if !on { pause(s) } })
+//
+// What is missing does nothing, and phone_can says so before.
+
+import "std/encoding"
+import "std/ui"
+import "std/url"
+
+// Where the phone is, in degrees; `within` is how far that may be wrong, in metres. Without `ok`, `why` says why not.
+struct PhonePlace {
+	ok bool
+	lat float
+	lon float
+	within float
+	why str
+}
+
+// What another program has shared with this one. Each `url` is for <img src> and for request(), until the
+// app ends; `kind` is only what the other program says.
+struct PhoneGift {
+	text str
+	files []PhoneFile
+}
+
+struct PhoneFile {
+	name str
+	kind str
+	url str
+}
+
+// Whether "share", "buzz", "awake", "place", "receive" or "background" is there. For a place the user still has to agree.
+fn phone_can(what str) bool {
+	return js_call("lychee.phone.can", [what]) == "true"
+}
+
+// Offers a text or an address to the other programs of the phone. Call it from a handler: a browser wants a touch before.
+fn phone_share(title, text str) {
+	js_call("lychee.phone.share", [title, text])
+}
+
+// The same with a file: its name, its type as in "image/png", its bytes.
+fn phone_share_file(name, kind, data str) {
+	js_call("lychee.phone.file", [name, kind, base64_encode(bytes(data))])
+}
+
+// f gets what other programs share with this app, when it is opened by that and later. For `app receive` in lychee.mod.
+fn phone_received(f fn(PhoneGift)) {
+	js_give("lychee.received", _ => {
+		__phone_take(f)
+		return ""
+	})
+	// When main is over, like everything that comes later.
+	after(0, () => __phone_take(f))
+}
+
+fn __phone_take(f fn(PhoneGift)) {
+	// Several may have come before the program asks.
+	while true {
+		got := js_call("lychee.phone.order", ["received"])
+		if got == "" { return }
+		parts := map(split(got, ";"), p => js_call("decodeURIComponent", [p]))
+		gift := PhoneGift{text: parts[0]}
+		for i in 0..(len(parts) - 1) / 3 { append(gift.files, PhoneFile{name: parts[i * 3 + 1], kind: parts[i * 3 + 2], url: parts[i * 3 + 3]}) }
+		f(gift)
+	}
+}
+
+// Keeps the screen on while the app is in front, until it is called with false.
+fn phone_awake(on bool) {
+	js_call("lychee.phone.awake", [when(on, "1") or "0"])
+}
+
+// A short touch that the hand feels: "light" for a key, "heavy", "yes" for something done, "no" for something refused.
+fn phone_buzz(kind str) {
+	js_call("lychee.phone.buzz", [kind])
+}
+
+// Asks once where the phone is, and waits at most `wait` milliseconds, 0 for 20 seconds. An app needs `app allow location`,
+// and the system asks the user the first time.
+fn phone_place(wait int, f fn(PhonePlace)) {
+	if !phone_can("place") {
+		after(0, () => f(PhonePlace{why: "there is nothing here that knows the place"}))
+		return
+	}
+	if wait <= 0 { wait = 20000 }
+	js_ask("lychee.phone.place", ["${wait}"], r => f(__phone_place(r.body)))
+}
+
+// f hears each time the phone has moved, until phone_unfollow gets the number that this gives.
+fn phone_follow(f fn(PhonePlace)) int {
+	if !phone_can("place") { return 0 }
+	name := "at${__ui_page().next}"
+	js_give("lychee.phone.${name}", text => {
+		f(__phone_place(text))
+		return ""
+	})
+	return parse_int(js_call("lychee.phone.follow", [name])) or 0
+}
+
+fn phone_unfollow(id int) {
+	if phone_can("place") { js_call("lychee.phone.unfollow", ["${id}"]) }
+}
+
+fn __phone_place(text str) PhonePlace {
+	parts := split(text, ";")
+	if len(parts) != 3 { return PhonePlace{why: text} }
+	return PhonePlace{ok: true, lat: parse_float(parts[0]) or 0.0, lon: parse_float(parts[1]) or 0.0, within: parse_float(parts[2]) or 0.0}
+}
+
+// f gets false when the app goes behind another one or the screen goes dark, and true when it is back.
+fn phone_front(f fn(bool)) {
+	js_give("lychee.phone.shown", on => {
+		f(on == "1")
+		return ""
+	})
+	js_call("lychee.phone.front", [])
+}
+
+// Runs f now and then while the app is closed, not more often than every so many minutes, and never under 15; the system chooses the
+// time. f calls what it gets when it is done, within a minute. 0 minutes end it. An app needs `app allow background`.
+//
+// The program is started anew for that, without a screen: main runs, and this function calls f at once.
+fn phone_background(minutes int, f fn(fn())) {
+	ms := 0
+	if minutes > 0 { ms = min(max(minutes, 15), 30000) * 60000 }
+	if js_call("lychee.phone.behind", ["${ms}"]) == "now" {
+		after(0, () => f(() => {
+			js_call("lychee.phone.order", ["done"])
+		}))
+	}
+}

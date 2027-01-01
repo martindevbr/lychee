@@ -172,8 +172,15 @@ fn _ended(me, name, view int) {
 	if ends > 3 { instead(view, 1) } else { send(view, "reload") }
 }
 
-// The camera and the microphone are for <input type=file>; a page gets no stream of them (WKPermissionDecisionDeny).
-fn _filming(me, name, view, origin, frame, kind, decide int) { answer(decide, "q", 2) }
+// The live camera and microphone, for the page of the app and only with their lines in lychee.mod; <input type=file> needs none. Of `kind`,
+// 0 is the camera, 1 the microphone, 2 both. The answer is 1 for yes (the system still asks the user the first time), 2 for no.
+fn _filming(me, name, view, origin, frame, kind, decide int) {
+	place := "${text_of(send(origin, "protocol"))}://${text_of(send(origin, "host"))}"
+	port := send(origin, "port")
+	if port > 0 { place += ":${port}" }
+	good := place == home() && (kind == 1 || fact("Camera") != "") && (kind == 0 || fact("Sound") != "")
+	answer(decide, "q", 2 - int(good))
+}
 
 // A stroke from the left edge of the screen goes back in the page: what the button for back is on other phones. The browser view has
 // a gesture of its own for that, which did nothing for the places of set_place in the simulator of iOS 26.

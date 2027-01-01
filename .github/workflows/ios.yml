@@ -4,7 +4,7 @@ name: iOS
 on:
   workflow_dispatch:
   push:
-    branches: ["ios/**", "release/try-ios"]
+    branches: ["ios/**", "release/try-ios", "release/try-int"]
 
 permissions:
   contents: read
@@ -29,6 +29,8 @@ jobs:
           mkdir -p ios
           target/release/lychee build --target ios tests/ios/app.lych -o ios/trial.app
           target/release/lychee build --target ios tests/ios/app.lych -o ios/unsigned.ipa
+          # The whole screen, sideways, the same app as on Android
+          target/release/lychee build --target ios tests/android/game/app.lych -o ios/game.app
           # A page that tries to reach a server, without and with the line that allows it
           cp -r tests/ios/closed open
           sed -i "s|org.lychee.closed|org.lychee.open|; \$a app allow internet" open/lychee.mod
@@ -116,7 +118,7 @@ jobs:
           xcrun simctl io "$DEVICE" screenshot out/1-start.png
           cat out/stderr.txt out/stdout.txt
           cp ~/Library/Logs/DiagnosticReports/app*.ips out/ 2> /dev/null && python3 tests/ios/crash.py out/app*.ips || true
-          for t in "kept \[\]" "secure true" "packed file 200 packed" "absent file 404" "outside 0"; do grep "TRIAL .*$t" out/stderr.txt || { echo "::error::not seen: $t"; failed=1; }; done
+          for t in "can share buzz awake place$" "kept \[\]" "secure true" "packed file 200 packed" "absent file 404" "outside 0"; do grep "TRIAL .*$t" out/stderr.txt || { echo "::error::not seen: $t"; failed=1; }; done
           xcrun simctl openurl "$DEVICE" "trial-ios://add/one?text=it%27s" ; sleep 3
           xcrun simctl ui "$DEVICE" appearance dark; sleep 3
           xcrun simctl io "$DEVICE" screenshot out/2-dark.png
@@ -126,6 +128,7 @@ jobs:
           xcrun simctl launch --stderr="$PWD/out/again.txt" "$DEVICE" org.lychee.trial-ios
           sleep 8; cat out/again.txt
           grep "TRIAL kept \[yes\]" out/again.txt || { echo "::error::nothing was kept"; failed=1; }
+          grep "TRIAL touched" out/again.txt && { echo "::error::nobody touched a notification"; failed=1; }
           test -z "$failed"
       - uses: actions/upload-artifact@v4
         if: always()
@@ -140,6 +143,7 @@ jobs:
           TEST_RUNNER_OUT: ${{ github.workspace }}/out
         run: |
           set -o pipefail
+          xcrun simctl location "$DEVICE" set -30.035,-51.235
           xcodebuild test -project tests/ios/Trial.xcodeproj -scheme Trial -destination "id=$DEVICE" -derivedDataPath target/xcode -only-testing:Trial/Trial CODE_SIGNING_REQUIRED=NO > out/xcode.txt 2>&1 || failed=1
           grep "TRIAL-UI\|error:\|^Test Case\|Executed" out/xcode.txt | cut -c1-400 | tail -80
           # what "Save" wrote on the phone
@@ -170,6 +174,19 @@ jobs:
           # and else of none: only the browser of the phone asks, which opened the last link
           if grep "^asked" out/server-closed.txt | grep -v "^asked /\(navigate\|favicon.ico\|apple-touch[a-z-]*.png\) .* Safari/"; then echo "::error::the page reached the server"; failed=1; fi
           if grep "^datagram" out/server-closed.txt; then echo "::error::the page sent datagrams"; failed=1; fi
+          test -z "$failed"
+      - name: A game
+        if: ${{ !cancelled() }}
+        timeout-minutes: 4
+        run: |
+          xcrun simctl install "$DEVICE" ios/game.app
+          xcrun simctl launch --stderr="$PWD/out/game.txt" "$DEVICE" org.lychee.game
+          for i in $(seq 1 60); do grep -q "TRIAL sound" out/game.txt && break; sleep 1; done
+          sleep 2
+          xcrun simctl io "$DEVICE" screenshot out/96-game.png
+          grep TRIAL out/game.txt
+          for t in "sideways true" "whole true true" "webgl 0,255,0,255" "sound running"; do grep -q "TRIAL $t" out/game.txt || { echo "::error::the game: not seen: $t"; failed=1; }; done
+          xcrun simctl terminate "$DEVICE" org.lychee.game
           test -z "$failed"
       - name: An app whose page comes from its server
         if: ${{ !cancelled() }}

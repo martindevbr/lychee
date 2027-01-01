@@ -43,6 +43,7 @@ Each part is a file of `docs/modules/`; open only the one you need.
 | [std/app](modules/app.md) | Server, page and Android app in one project, with accounts, live data and the last data offline. |
 | [std/ui](modules/ui.md) | Interactive pages without JavaScript, for programs built with --target wasm. |
 | [std/notify](modules/notify.md) | Notifications of an app for Android or iOS, now or at a time. |
+| [std/phone](modules/phone.md) | What a phone has around an app: sharing, the place, the screen, work while it is closed. |
 | [std/peer](modules/peer.md) | Servers whose certificate a person has accepted, for an app for Android. |
 | [std/js](modules/js.md) | JavaScript around a program built with --target wasm: a page, or node. |
 | [std/bus](modules/bus.md) | I2C and SPI on chips and Linux, recordings of them, and drivers: std/bmi270, std/st7789. |

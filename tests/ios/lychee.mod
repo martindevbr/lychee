@@ -6,4 +6,6 @@ app files page
 app color #fff4e0 #20180c
 app link trial-ios
 app allow notifications
+app allow location
+app allow camera
 app allow downloads

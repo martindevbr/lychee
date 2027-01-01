@@ -43,6 +43,21 @@ fn __notify(id str, unix int, title, text str) {
 	if __in_app() { js_call("prompt", ["lychee:note", "${url_encode(id)};${unix * 1000};${url_encode(title)};${url_encode(text)}"]) }
 }
 
+// f gets the id of the notification that the user has touched to come into the app, when that has started it and later.
+fn notify_touched(f fn(str)) {
+	if !__in_app() { return }
+	js_give("lychee.touched", _ => {
+		__notify_touch(f)
+		return ""
+	})
+	after(0, () => __notify_touch(f))
+}
+
+fn __notify_touch(f fn(str)) {
+	id := js_call("prompt", ["lychee:touched"])
+	if id != "" { f(id[1..]) }
+}
+
 // Takes one back, whether it is shown or still to come.
 fn notify_drop(id str) {
 	if __in_app() { js_call("prompt", ["lychee:drop", id]) }

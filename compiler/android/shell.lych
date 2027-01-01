@@ -73,8 +73,7 @@ fn linking(scheme str) str {
 	:none
 	return-object v0
 
-.method virtual onNewIntent(Landroid/content/Intent;)V 6
-	invoke-super p0 p1 Landroid/app/Activity;->onNewIntent(Landroid/content/Intent;)V
+.method virtual to_link(Landroid/content/Intent;)V 6
 	invoke-virtual p0 p1 Llychee/app/Main;->linked(Landroid/content/Intent;)Ljava/lang/String;
 	move-result-object v0
 	invoke-virtual v0 Ljava/lang/String;->length()I
@@ -100,6 +99,45 @@ fn linking(scheme str) str {
 "
 }
 
+// The method of lychee.app.Main for an app that is open when a link, or something that another program shares, comes.
+fn again(a App) str {
+	gifts := ""
+	if a.receives != [] {
+		gifts = "invoke-virtual p0 p1 Llychee/app/Main;->take(Landroid/content/Intent;)Z
+	move-result v0
+	if-eqz v0 :other
+	return-void
+	:other
+	"
+	}
+	touches := ""
+	if a.notes {
+		touches = "invoke-virtual p0 p1 Llychee/app/Main;->touch(Landroid/content/Intent;)Z
+	move-result v0
+	if-eqz v0 :untouched
+	iget-object v0 p0 Llychee/app/Main;->web:Landroid/webkit/WebView;
+	const-string v1 self.lychee&&lychee.touched&&lychee.touched()
+	const/4 v2 0
+	invoke-virtual v0 v1 v2 Landroid/webkit/WebView;->evaluateJavascript(Ljava/lang/String;Landroid/webkit/ValueCallback;)V
+	return-void
+	:untouched
+	"
+	}
+	links := ""
+	if a.link != "" { links = "invoke-virtual p0 p1 Llychee/app/Main;->to_link(Landroid/content/Intent;)V\n" }
+	return "
+.method virtual onNewIntent(Landroid/content/Intent;)V 6
+	invoke-super p0 p1 Landroid/app/Activity;->onNewIntent(Landroid/content/Intent;)V
+	${touches}${gifts}${links}return-void
+"
+}
+
+// Lines for the settings of a view in the register `settings`, which use `other`: letters of the size that the page gives.
+fn text_size(a App, settings, other str) str {
+	if !a.fixed { return "" }
+	return "const ${other} 100\ninvoke-virtual ${settings} ${other} Landroid/webkit/WebSettings;->setTextZoom(I)V\n"
+}
+
 // The text of the classes, for packed files with these endings and types. The page stands at `home`, the scheme, the
 // name and the port of a server, with nothing behind; when the app has none, the APK answers for everything there, and
 // else for its own files at exactly that place, and the server for all others.
@@ -116,7 +154,8 @@ fn shell(types [][]str, a App) str {
 		asks = asking()
 		rings = bell()
 		// Those that the system forgot, because the user had stopped the app.
-		begins = "new-instance v1 Llychee/app/Bell;\ninvoke-direct v1 Llychee/app/Bell;-><init>()V\ninvoke-virtual v1 p0 Llychee/app/Bell;->all(Landroid/content/Context;)V\n"
+		fields += ".field touched Ljava/lang/String;\n"
+		begins = "if-nez p1 :seen\ninvoke-virtual p0 Landroid/app/Activity;->getIntent()Landroid/content/Intent;\nmove-result-object v1\ninvoke-virtual p0 v1 Llychee/app/Main;->touch(Landroid/content/Intent;)Z\n:seen\nnew-instance v1 Llychee/app/Bell;\ninvoke-direct v1 Llychee/app/Bell;-><init>()V\ninvoke-virtual v1 p0 Llychee/app/Bell;->all(Landroid/content/Context;)V\n"
 	}
 	if a.peers {
 		can += "/${CAN_PEERS}"
@@ -125,6 +164,7 @@ fn shell(types [][]str, a App) str {
 		back = peers_back()
 		ends = "const/4 v0 0\nconst-string v1 0;;\ninvoke-virtual p0 v0 v1 Llychee/app/Main;->leave(Landroid/webkit/WebView;Ljava/lang/String;)V\n"
 	}
+	if a.phone { can += can_phone(a) }
 	called := ""
 	if can != "" {
 		called = "invoke-virtual v2 Landroid/webkit/WebSettings;->getUserAgentString()Ljava/lang/String;\nmove-result-object v3\nconst-string v4 ${can}\ninvoke-virtual v3 v4 Ljava/lang/String;->concat(Ljava/lang/String;)Ljava/lang/String;\nmove-result-object v3\ninvoke-virtual v2 v3 Landroid/webkit/WebSettings;->setUserAgentString(Ljava/lang/String;)V\n"
@@ -135,6 +175,40 @@ fn shell(types [][]str, a App) str {
 		asks += saving()
 	}
 	if a.link != "" { asks += linking(a.link) }
+	if a.link != "" || a.receives != [] || a.notes { asks += again(a) }
+	// Who hears what the user has said to a question of the system.
+	heard := ""
+	if a.place {
+		fields += place_fields()
+		begins += list_begin("askers")
+		asks += placing()
+		heard = place_answered()
+	}
+	if a.camera || a.sound {
+		fields += LIVE_FIELDS
+		begins += list_begin("live")
+		asks += live_main(a)
+		heard += live_answered()
+	}
+	if a.notes { heard += notes_answered() } else if heard != "" { heard += "return-void\n" }
+	if heard != "" { asks += "\n.method virtual onRequestPermissionsResult(I[Ljava/lang/String;[I)V 8\n${heard}" }
+	gifts := ""
+	if a.receives != [] {
+		fields += GIFT_FIELDS
+		asks += receiving()
+		gifts = gift_asked()
+		begins += gifts_begin()
+	}
+	if a.phone { asks += phoning(a) }
+	// The frame keeps clear of the bars.
+	clear := "v2"
+	signs := ""
+	if a.full {
+		clear = "v3"
+		signs = "const v2 ${NO_BARS}\n"
+		asks += whole_screen()
+		begins += "invoke-virtual p0 Llychee/app/Main;->whole()V\n"
+	}
 	home := HOME
 	absent := refusal(404, "Not Found")
 	if a.server != "" {
@@ -183,6 +257,11 @@ fn shell(types [][]str, a App) str {
 	classes := ""
 	if a.peers { classes = peers_classes(away) }
 	if a.saves { classes += saving_class(home, a.peers) }
+	if a.receives != [] { classes += gift_class(a.receives) }
+	if a.behind && a.phone {
+		asks += behind_main()
+		classes += behind_classes(home, can, a.notes)
+	}
 	return "
 .class Llychee/app/Main; Landroid/app/Activity;
 .field web Landroid/webkit/WebView;
@@ -209,7 +288,9 @@ ${fields}
 	const/4 v3 0
 	invoke-virtual v1 v3 Landroid/webkit/WebSettings;->setAllowFileAccess(Z)V
 	invoke-virtual v1 v3 Landroid/webkit/WebSettings;->setAllowContentAccess(Z)V
-	new-instance v1 Llychee/app/Page;
+	# The sounds of a game or an alarm begin without a touch.
+	invoke-virtual v1 v3 Landroid/webkit/WebSettings;->setMediaPlaybackRequiresUserGesture(Z)V
+	${text_size(a, "v1", "v3")}new-instance v1 Llychee/app/Page;
 	invoke-direct v1 Llychee/app/Page;-><init>()V
 	invoke-virtual v0 v1 Landroid/webkit/WebView;->setWebViewClient(Landroid/webkit/WebViewClient;)V
 	new-instance v1 Llychee/app/Chrome;
@@ -217,7 +298,8 @@ ${fields}
 	invoke-virtual v0 v1 Landroid/webkit/WebView;->setWebChromeClient(Landroid/webkit/WebChromeClient;)V
 	new-instance v1 Landroid/widget/FrameLayout;
 	invoke-direct v1 p0 Landroid/widget/FrameLayout;-><init>(Landroid/content/Context;)V
-	invoke-virtual v1 v2 Landroid/view/View;->setFitsSystemWindows(Z)V
+	const/4 v3 0
+	invoke-virtual v1 ${clear} Landroid/view/View;->setFitsSystemWindows(Z)V
 	iput-object v1 p0 Llychee/app/Main;->frame:Landroid/widget/FrameLayout;
 	invoke-virtual v1 v0 Landroid/view/ViewGroup;->addView(Landroid/view/View;)V
 	invoke-virtual p0 v1 Landroid/app/Activity;->setContentView(Landroid/view/View;)V
@@ -264,7 +346,7 @@ ${fields}
 	const v3 ${resource(KIND_NUMBER, 0)}
 	invoke-virtual v2 v3 Landroid/content/res/Resources;->getInteger(I)I
 	move-result v2
-	invoke-virtual v1 v2 Landroid/view/View;->setSystemUiVisibility(I)V
+	${signs}invoke-virtual v1 v2 Landroid/view/View;->setSystemUiVisibility(I)V
 	invoke-virtual p0 Landroid/app/Activity;->getWindow()Landroid/view/Window;
 	move-result-object v1
 	invoke-virtual v1 v0 Landroid/view/Window;->setStatusBarColor(I)V
@@ -333,7 +415,7 @@ ${picking(a.saves)}${asks}${picking_classes(home, a)}${rings}${classes}
 	invoke-virtual v1 v2 Ljava/lang/String;->concat(Ljava/lang/String;)Ljava/lang/String;
 	move-result-object v1
 	:named
-	const-string v0 page
+	${gifts}const-string v0 page
 	invoke-virtual v0 v1 Ljava/lang/String;->concat(Ljava/lang/String;)Ljava/lang/String;
 	move-result-object v1
 	${kinds}const-string v2 application/octet-stream

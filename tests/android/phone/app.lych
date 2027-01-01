@@ -1,0 +1,107 @@
+// The app that tests/tools/android_phone.lych uses: everything of std/phone, and threads. It says in the log what it sees.
+import "std/notify"
+import "std/phone"
+import "std/ui"
+
+struct State { ticks int  worst int  last int  picture str  follow int  files []str  first str }
+
+fn say(text str) {
+	js_call("console.log", ["TRIAL ${text}"])
+}
+
+fn view(s State) Html {
+	return html("<h1>std/phone</h1>
+		<p><button onclick=${() => phone_share("A list", "Milk; ü & bread")}>Share text</button> <button onclick=${() => share(s)}>Share file</button></p>
+		<p><button onclick=${() => where(s)}>Where</button> <button onclick=${() => buzz()}>Buzz</button></p>
+		<p><button onclick=${() => phone_awake(true)}>Awake</button> <button onclick=${() => phone_awake(false)}>Sleepy</button></p>
+		<p><button onclick=${() => work(s)}>Work</button> <button onclick=${() => twins()}>Twins</button></p>
+		${map(s.files, url => html("<iframe src=${url} height='20'></iframe>"))}
+		${when(s.picture != "", html("<img id='gift' alt='a gift' src=${s.picture} onload=${() => say("picture ${js_call("gift.naturalWidth", [])}")}>"))}")
+}
+
+// A file of half a megabyte: the way to the shell is a question of the page.
+fn share(s State) {
+	all := make([]byte, 0)
+	for i in 0..500000 { append(all, byte(i % 251)) }
+	phone_share_file("big ü.bin", "application/octet-stream", str(all))
+}
+
+fn told(p PhonePlace) str {
+	if !p.ok { return "no: ${p.why}" }
+	return "${int(p.lat * 100.0)} ${int(p.lon * 100.0)} ${p.within > 0.0}"
+}
+
+fn where(s State) {
+	phone_place(0, p => say("also ${told(p)}"))
+	phone_place(0, p => {
+		say("place ${told(p)}")
+		if s.follow == 0 { s.follow = phone_follow(q => say("follow ${told(q)}")) }
+	})
+}
+
+// Java makes one number of these two names.
+fn twins() {
+	for id in ["Aa", "BB"] { notify(id, "Twin ${id}", "one of two") }
+}
+
+fn buzz() {
+	for kind in ["light", "heavy", "yes", "no"] { phone_buzz(kind) }
+	say("buzzed")
+}
+
+fn count(n int, out chan int) {
+	x := 1
+	for i in 0..n { x = (x * 1103515245 + 12345 + i) % 2147483648 }
+	send(out, x)
+}
+
+// Two threads count beside the page, whose clock must go on.
+fn work(s State) {
+	s.worst = 0
+	before := s.ticks
+	out := make(chan int, 2)
+	for _ in 0..2 { spawn(count, 300000000, out) }
+	same := (recv(out) or 0) == (recv(out) or 1)
+	say("worked ${same} ${s.ticks - before > 5} ${s.worst < 1000}")
+	println("ticks ${s.ticks - before}, the longest pause ${s.worst} ms")
+}
+
+fn now() int { return int(parse_float(js_call("performance.now", [])) or 0.0) }
+
+fn main() {
+	s := State{last: now()}
+	mount("#app", () => view(s))
+	for what in ["share", "buzz", "awake", "place", "receive", "background"] { say("can ${what} ${phone_can(what)}") }
+	phone_received(g => {
+		say("received [${g.text}] ${len(g.files)}")
+		for f in g.files {
+			say("file ${f.name} ${f.kind}")
+			s.picture = f.url
+			append(s.files, f.url)
+			if s.first == "" { s.first = f.url }
+		}
+		// The address of the first file still gives the first one.
+		if g.files != [] { request("GET", s.first, "", r => say("first ${g.files[0].name} ${len(r.body)}")) }
+	})
+	phone_front(on => say("front ${on}"))
+	notify_touched(id => {
+		say("touched ${id}")
+		if id == "Aa" { notify_drop("BB") }
+	})
+	phone_background(15, done => {
+		n := js_call("localStorage.getItem", ["runs"])
+		runs := (parse_int(n) or 0) + 1
+		js_call("localStorage.setItem", ["runs", "${runs}"])
+		say("behind ran ${runs}")
+		say("behind can ${phone_can("background")}")
+		notify("behind", "Work is done", "run ${runs}")
+		done()
+	})
+	every(50, () => {
+		t := now()
+		s.ticks += 1
+		s.worst = max(s.worst, t - s.last)
+		s.last = t
+	})
+	say("begun")
+}

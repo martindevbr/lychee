@@ -1,0 +1,264 @@
+// Tries std/phone, work behind a closed app, and the screen of a game on a phone or an emulator that `adb` sees.
+//   lychee run tests/tools/android_phone.lych LYCHEE OUT [game]
+// With `game` it is the game alone. That one is sideways, and Android 16 on an emulator stays so for the apps that are opened
+// after it, so it comes last of all trials.
+// It needs adb in the path and LYCHEE_ANDROID_KEY, as android.lych.
+
+import "std/fs"
+import "std/time"
+import "other_app.lych"
+import "phone.lych"
+
+const ID = "org.lychee.phone"
+const GAME = "org.lychee.game"
+
+fn said_all() []str {
+	return filter(lines(log()), l => contains(l, "TRIAL "))
+}
+
+// Waits for a line of the app that begins so, and gives what stands behind.
+fn said(t Trial, text str) str {
+	for _ in 0..60 {
+		for l in said_all() {
+			if contains(l, "TRIAL ${text}") {
+				check(t, text, true, "")
+				return split(split(l, "TRIAL ${text}")[1], "\", source")[0]
+			}
+		}
+		sleep(1000)
+	}
+	check(t, text, false, join(map(said_all(), l => split(l, "TRIAL ")[1]), " / "))
+	return ""
+}
+
+fn shell(line str) str { return adb(["shell", line]) }
+
+fn start(t Trial, id, app str) {
+	adb(["uninstall", id])
+	seen := adb(["install", app])
+	check(t, "${id} installs", contains(seen, "Success"), seen)
+	adb(["logcat", "-c"])
+	t.id = id
+	open(id)
+}
+
+fn sharing(t Trial) {
+	tap(t, ["Share text"])
+	sleep(3000)
+	picture(t, "1-share")
+	seen := shell("dumpsys activity activities")
+	check(t, "the share sheet is open", contains(lower(seen), "chooseractivity") || contains(lower(seen), "intentresolver"), "it is not")
+	check(t, "and shows the text", any(nodes(), n => contains(n, "Milk; ü &amp; bread") || contains(n, "A list")), "see 1-share.png")
+	adb(["shell", "input", "keyevent", "BACK"])
+	sleep(1500)
+	ready(ID, "Share file")
+	tap(t, ["Share file"])
+	sleep(4000)
+	picture(t, "2-share-file")
+	seen = shell("run-as ${ID} ls cache/photos")
+	check(t, "the sheet for a file is open", contains(lower(shell("dumpsys activity activities")), "chooseractivity") || contains(lower(shell("dumpsys activity activities")), "intentresolver"), "it is not ${seen}")
+	check(t, "and names it", any(nodes(), n => contains(n, "big ü.bin")), "see 2-share-file.png")
+	adb(["shell", "input", "keyevent", "BACK"])
+	sleep(1500)
+	ready(ID, "Share file")
+}
+
+fn receiving(t Trial) {
+	shell("am start -a android.intent.action.SEND -t text/plain --es android.intent.extra.TEXT 'hello_from_outside' -n ${ID}/lychee.app.Main")
+	said(t, "received [hello_from_outside] 0")
+	// A picture of the phone's own store, with the right to read it, as a program of the phone gives it.
+	adb(["shell", "screencap", "-p", "/sdcard/Pictures/gift.png"])
+	shell("am broadcast -a android.intent.action.MEDIA_SCANNER_SCAN_FILE -d file:///sdcard/Pictures/gift.png")
+	sleep(4000)
+	row := shell("content query --uri content://media/external/images/media --projection _id")
+	id := ""
+	for l in lines(row) {
+		if contains(l, "_id=") { id = trim(split(l, "_id=")[1]) }
+	}
+	check(t, "the phone has a picture to share", id != "", row)
+	address := "content://media/external/images/media/${id}"
+	shell("am force-stop ${ID}")
+	adb(["logcat", "-c"])
+	println(shell("am start -a android.intent.action.SEND -t image/png --grant-read-uri-permission --eu android.intent.extra.STREAM ${address} -d ${address} -n ${ID}/lychee.app.Main"))
+	said(t, "received [] 1")
+	said(t, "file gift.png image/png")
+	check(t, "the page shows it", (parse_int(trim(said(t, "picture "))) or 0) > 100, "it has no size")
+	picture(t, "3-gift")
+}
+
+fn nothing(t Trial, what, text str) {
+	sleep(4000)
+	check(t, what, !any(said_all(), l => contains(l, "TRIAL ${text}")), "it did")
+}
+
+// What another program can send that it should not.
+fn forged(t Trial) {
+	app := path_join(t.out, "forge.apk")
+	write_file(app, str(forger(ID) catch e { [] })) catch e { }
+	adb(["uninstall", "org.lychee.forge"])
+	seen := adb(["install", app])
+	check(t, "the program that lies installs", contains(seen, "Success"), seen)
+	send := (name str) => { println(shell("am start -n org.lychee.forge/forge.Send --es file ${name}")) }
+	shell("am force-stop ${ID}")
+	adb(["logcat", "-c"])
+	send("svg")
+	said(t, "file svg image/svg+xml")
+	said(t, "first svg 104")
+	send("comma")
+	said(t, "file comma image/x,text/html")
+	said(t, "first comma 104")
+	nothing(t, "a file that says it is a picture does not run in the page", "forged ran")
+	send("page")
+	println(shell("am start -a android.intent.action.SEND -t image/png --eu android.intent.extra.STREAM content://${ID}.photos/mine.png -n ${ID}/lychee.app.Main"))
+	println(shell("am start -a android.intent.action.SEND -t image/png --eu android.intent.extra.STREAM content://0@${ID}.photos/mine.png -n ${ID}/lychee.app.Main"))
+	nothing(t, "no file of a type that the app does not take", "file page")
+	check(t, "and none of its own", !any(said_all(), l => contains(l, "TRIAL file mine")), "it came")
+	// Before the page can ask for the first one.
+	adb(["logcat", "-c"])
+	shell("am force-stop ${ID}; for w in quick1 quick2; do am start -a android.intent.action.SEND -t text/plain --es android.intent.extra.TEXT $w -n ${ID}/lychee.app.Main; done")
+	said(t, "received [quick1] 0")
+	said(t, "received [quick2] 0")
+	// The program does not answer for five minutes.
+	shell("am force-stop ${ID}")
+	adb(["logcat", "-c"])
+	send("slow")
+	said(t, "begun")
+	shell("am start -a android.intent.action.SEND -t text/plain --es android.intent.extra.TEXT meanwhile -n ${ID}/lychee.app.Main")
+	said(t, "received [meanwhile] 0")
+	check(t, "the slow program is still waited for", !any(said_all(), l => contains(l, "TRIAL file slow")), "it has answered")
+	adb(["uninstall", "org.lychee.forge"])
+}
+
+// Two notifications whose names Java counts as one, and another program that says it was one.
+fn touching(t Trial) {
+	open(ID)
+	ready(ID, "Twins")
+	adb(["logcat", "-c"])
+	tap(t, ["Twins"])
+	sleep(2000)
+	shell("cmd statusbar expand-notifications")
+	sleep(2000)
+	// The phone may show all of an app as one, whose touch says no name.
+	all := filter(nodes(), n => contains(n, "content-desc=\"Expand\""))
+	if all != [] { press(all[0]) }
+	picture(t, "4-twins")
+	tap(t, ["Twin Aa"])
+	said(t, "touched Aa")
+	adb(["logcat", "-c"])
+	shell("cmd statusbar collapse")
+	shell("am start -n ${ID}/lychee.app.Main --es lychee.note forged --es lychee.seal x")
+	nothing(t, "another program cannot say that a notification was touched", "touched ")
+}
+
+fn placing(t Trial) {
+	shell("settings put secure location_mode 3")
+	adb(["emu", "geo", "fix", "-51.235", "-30.035"])
+	tap(t, ["Where"])
+	picture(t, "4-where")
+	tap(t, ["While using the app", "WHILE USING THE APP", "Allow only while using the app"])
+	for _ in 0..8 {
+		adb(["emu", "geo", "fix", "-51.235", "-30.035"])
+		sleep(1000)
+	}
+	said(t, "place -3003 -5123 ")
+	adb(["emu", "geo", "fix", "-51.255", "-30.055"])
+	said(t, "follow -3005 -5125 ")
+	said(t, "also -3003 -5123 ")
+}
+
+fn behind(t Trial) {
+	seen := shell("dumpsys jobscheduler")
+	check(t, "the system has the work", contains(seen, "${ID}/lychee.app.Behind"), "it does not")
+	adb(["shell", "input", "keyevent", "HOME"])
+	sleep(2000)
+	adb(["shell", "am", "kill", ID])
+	adb(["logcat", "-c"])
+	println(shell("cmd jobscheduler run -f ${ID} 1"))
+	said(t, "behind ran ")
+	said(t, "behind can true")
+	sleep(3000)
+	check(t, "a notification out of the work", contains(shell("dumpsys notification --noredact"), "Work is done"), "it is not there")
+	check(t, "the work ends by itself", !contains(shell("dumpsys activity services ${ID}"), "lychee.app.Behind"), "it still runs")
+	adb(["logcat", "-c"])
+	println(shell("cmd jobscheduler run -f ${ID} 1"))
+	said(t, "behind ran ")
+	sleep(3000)
+	shell("cmd statusbar expand-notifications")
+	sleep(2000)
+	adb(["logcat", "-c"])
+	tap(t, ["Work is done"])
+	said(t, "touched behind")
+	check(t, "a touch on the notification opens the app", front(ID), "it is not in front")
+}
+
+fn game(t Trial, app str) {
+	// The phone explains the full screen once, over the page.
+	shell("settings put secure immersive_mode_confirmations confirmed")
+	start(t, GAME, app)
+	said(t, "sideways true")
+	said(t, "whole true true")
+	said(t, "webgl 0,255,0,255")
+	println("        webgpu: ${said(t, "webgpu ")}")
+	println("        sound: ${said(t, "sound running")} ms")
+	picture(t, "5-game")
+	adb(["shell", "input", "tap", "500", "500"])
+	println("        touch: ${said(t, "touch ")}")
+	check(t, "the bars are gone", !any(nodes(), n => contains(n, "com.android.systemui")), "they are there")
+	tap(t, ["Look"])
+	for _ in 0..2 { tap(t, ["While using the app", "WHILE USING THE APP"]) }
+	said(t, "live audio live + video live")
+	// The bars stay away when the app comes back.
+	adb(["shell", "input", "keyevent", "HOME"])
+	sleep(2000)
+	open(GAME)
+	sleep(2000)
+	picture(t, "6-game-again")
+}
+
+fn main() ! {
+	key := env("LYCHEE_ANDROID_KEY") or ""
+	if key == "" { fail "set LYCHEE_ANDROID_KEY to a file for the trial" }
+	lychee := compiler(args()[0])?
+	t := Trial{out: args()[1], id: ID}
+	make_dir(t.out)?
+	app := path_join(t.out, "phone.apk")
+	play := path_join(t.out, "game.apk")
+	if len(args()) > 2 {
+		build(lychee, key, "tests/android/game/app.lych", play)?
+		game(t, play)
+		all := log()
+		write_file(path_join(t.out, "game.txt"), all)?
+		check(t, "no error of the system in the game", !crashed(all, GAME), "see game.txt")
+		if t.failed > 0 { fail "${t.failed} failed" }
+		return
+	}
+	build(lychee, key, "tests/android/phone/app.lych", app)?
+
+	start(t, ID, app)
+	said(t, "begun")
+	for what in ["share", "buzz", "awake", "place", "receive", "background"] { said(t, "can ${what} true") }
+	shell("pm grant ${ID} android.permission.POST_NOTIFICATIONS")
+	ready(ID, "Share text")
+	tap(t, ["Work"])
+	said(t, "worked true true true")
+	tap(t, ["Buzz"])
+	said(t, "buzzed")
+	tap(t, ["Awake"])
+	check(t, "the screen stays on", contains(shell("dumpsys window windows"), "KEEP_SCREEN_ON"), "no such flag")
+	tap(t, ["Sleepy"])
+	check(t, "and may go dark again", !contains(shell("dumpsys window windows"), "KEEP_SCREEN_ON"), "the flag is still there")
+	sharing(t)
+	adb(["logcat", "-c"])
+	adb(["shell", "input", "keyevent", "HOME"])
+	said(t, "front false")
+	open(ID)
+	said(t, "front true")
+	placing(t)
+	receiving(t)
+	forged(t)
+	touching(t)
+	behind(t)
+	write_file(path_join(t.out, "log.txt"), log())?
+	check(t, "no error of the system", !crashed(log(), ID), "see log.txt")
+	if t.failed > 0 { fail "${t.failed} failed" }
+}

@@ -4,7 +4,21 @@ import "../../tools/kit.lych"
 import "std/fs"
 import "std/time"
 
-struct Trial { failed int  out str }
+// `id` is the app that stands in front as far as the trial knows.
+struct Trial { failed int  out str  id str }
+
+// Whoever has this in the environment was started by a trial.
+const RUNNING = "LYCHEE_PHONE_TRIAL"
+
+// The path of the compiler that a trial works with, after a look at whether it is one: a trial that took its own program for the compiler
+// would start itself again and again.
+fn compiler(path str) !str {
+	if env(RUNNING) != none { fail "this trial was started by a trial, in the place of the compiler: nothing is done" }
+	wrong := "${path} is not the compiler of Lychee"
+	r := run_for(30, [path, "version"], RunOptions{env: {RUNNING: "1"}}) catch e { fail "${wrong}: ${e}" }
+	if r.code != 0 || !starts_with(r.out, "lychee ") { fail "${wrong}: ${trim(r.out + r.err)}" }
+	return path
+}
 
 fn adb(words []str) str {
 	line := ["adb"]
@@ -20,6 +34,8 @@ fn check(t Trial, what str, ok bool, seen str) {
 	}
 	println("FAILED  ${what}: ${seen}")
 	t.failed += 1
+	// The trial goes on and clears the log, so what the phone said until here is kept.
+	write_file(path_join(t.out, "failed-${t.failed}.txt"), log()) catch e { }
 }
 
 fn log() str {
@@ -37,13 +53,15 @@ fn picture(t Trial, name str) {
 }
 
 fn build(lychee, key, source, out str) ! {
-	r := run_for(120, [lychee, "build", "--target", "android", source, "-o", out], RunOptions{env: {"LYCHEE_ANDROID_KEY": key}})?
+	r := run_for(120, [lychee, "build", "--target", "android", source, "-o", out], RunOptions{env: {"LYCHEE_ANDROID_KEY": key, RUNNING: "1"}})?
 	print(r.out + r.err)
 	if r.code != 0 { fail "cannot build ${source}" }
 }
 
 // What is on the screen, as the services for blind people read it: XML with a <node> for each thing.
 fn screen() str {
+	// Without a new one the last one would be read again.
+	adb(["shell", "rm", "-f", "/data/local/tmp/ui.xml"])
 	adb(["shell", "uiautomator", "dump", "/data/local/tmp/ui.xml"])
 	return adb(["shell", "cat", "/data/local/tmp/ui.xml"])
 }
@@ -78,7 +96,9 @@ fn _called(node, name str) bool {
 
 // Presses what the screen shows under one of these names. False when there is none for some seconds.
 fn tap(t Trial, names []str) bool {
-	for _ in 0..8 {
+	for n in 0..8 {
+		// The launcher of an emulator sometimes draws itself anew and covers the app.
+		if n == 3 && t.id != "" && contains(screen(), "nexuslauncher") { open(t.id) }
 		all := nodes()
 		for name in names {
 			for node in all {

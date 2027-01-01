@@ -1,0 +1,45 @@
+// An app over the whole screen (`app screen full`), as games want it: no bars of the system, until somebody draws them in from the edge.
+
+// Every way to hide the bars that stays after a touch, for View.setSystemUiVisibility.
+const NO_BARS = 0x1706
+
+// Methods of lychee.app.Main. The bars come back when another program was in front, so they go again with each return. Before
+// Android 15 a view has to ask for the place beside the camera.
+fn whole_screen() str {
+	return "
+.method virtual whole()V 6
+	sget v0 Landroid/os/Build$VERSION;->SDK_INT:I
+	const v1 28
+	if-lt v0 v1 :old
+	invoke-virtual p0 Landroid/app/Activity;->getWindow()Landroid/view/Window;
+	move-result-object v2
+	invoke-virtual v2 Landroid/view/Window;->getAttributes()Landroid/view/WindowManager$LayoutParams;
+	move-result-object v3
+	const/4 v4 1
+	const v1 30
+	if-lt v0 v1 :edges
+	const/4 v4 3
+	:edges
+	iput v4 v3 Landroid/view/WindowManager$LayoutParams;->layoutInDisplayCutoutMode:I
+	invoke-virtual v2 v3 Landroid/view/Window;->setAttributes(Landroid/view/WindowManager$LayoutParams;)V
+	if-lt v0 v1 :old
+	invoke-virtual v2 Landroid/view/Window;->getInsetsController()Landroid/view/WindowInsetsController;
+	move-result-object v2
+	if-eqz v2 :old
+	const/4 v3 2
+	invoke-interface v2 v3 Landroid/view/WindowInsetsController;->setSystemBarsBehavior(I)V
+	invoke-static Landroid/view/WindowInsets$Type;->systemBars()I
+	move-result v3
+	invoke-interface v2 v3 Landroid/view/WindowInsetsController;->hide(I)V
+	:old
+	return-void
+
+.method virtual onWindowFocusChanged(Z)V 3
+	invoke-super p0 p1 Landroid/app/Activity;->onWindowFocusChanged(Z)V
+	if-eqz p1 :gone
+	invoke-virtual p0 Llychee/app/Main;->whole()V
+	invoke-virtual p0 Llychee/app/Main;->paint()V
+	:gone
+	return-void
+"
+}

@@ -1,0 +1,44 @@
+// Puts the two trial apps on a real phone at the cable, and says what to look at there.
+//   target/release/lychee run tests/tools/android_try.lych [PATH OF ADB]
+// It needs `adb` (the "SDK Platform-Tools" of Android, one zip file), and USB debugging turned on in the phone. The key for the
+// two apps is made in target/phone, and is no key of yours.
+
+import "../../tools/kit.lych"
+import "std/fs"
+import "phone.lych"
+
+const THINGS = [
+	"Trial of std/phone: 'Work' counts for some seconds in two threads, and the page still scrolls and answers meanwhile.",
+	"'Share text' and 'Share file' open the sheet of the phone; send the text to yourself. 'Buzz' is felt in the hand.",
+	"'Where' asks for the place. Say yes, then look at the last lines that this command prints: degrees times 100.",
+	"Share a picture out of the gallery with 'Trial of std/phone': it stands below the buttons.",
+	"Trial of a game: sideways, no bars, nothing under the camera; 'Look' asks for camera and microphone; it stays so after a visit to another app."]
+
+fn main() ! {
+	lychee := "target/release/lychee"
+	if os_name() == "windows" { lychee += ".exe" }
+	lychee = compiler(lychee) catch e { fail "${e}\nRun `lychee run tools/build.lych` first, in this directory." }
+	adb := "adb"
+	if len(args()) > 0 { adb = args()[0] }
+	make_dir("target/phone")?
+	key := path_join("target/phone", "trial.key")
+	for a in [["phone", "org.lychee.phone"], ["game", "org.lychee.game"]] {
+		out := "target/phone/${a[0]}.apk"
+		b := run_for(120, [lychee, "build", "--target", "android", "tests/android/${a[0]}/app.lych", "-o", out], RunOptions{env: {"LYCHEE_ANDROID_KEY": key}})?
+		if b.code != 0 { fail b.out + b.err }
+		i := run_for(120, [adb, "install", "-r", out], RunOptions{}) catch e { fail "${out} is built, but there is no `adb` here: get the SDK Platform-Tools from developer.android.com, unpack them, and give this command the path of adb" }
+		if i.code != 0 { fail "${trim(i.out + i.err)}\nIs USB debugging on, and has the phone asked whether it trusts this computer? A trial that was put there from another computer has to be removed first." }
+		println("${a[1]} is on the phone")
+	}
+	run_for(30, [adb, "logcat", "-c"], RunOptions{})?
+	run_for(30, [adb, "shell", "am", "start", "-n", "org.lychee.phone/lychee.app.Main"], RunOptions{})?
+	println("\nFive things to look at:")
+	for i, x in THINGS { println("  ${i + 1}. ${x}") }
+	println("\nWhen you have done them, press Enter here.")
+	read_line() or ""
+	seen := run_for(60, [adb, "logcat", "-d", "-v", "brief"], RunOptions{})?
+	mine := filter(lines(seen.out), l => contains(l, "TRIAL ") || contains(l, "AndroidRuntime"))
+	write_file("target/phone/log.txt", join(mine, "\n"))?
+	for l in mine { println(l) }
+	println("\nThis stands in target/phone/log.txt too.")
+}

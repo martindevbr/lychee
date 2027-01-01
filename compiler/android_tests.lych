@@ -8,8 +8,10 @@ import "std/hash"
 import "std/x509"
 import "std/zip"
 import "android"
+import "android_verify.lych"
 import "commands"
 import "load"
+import "../tests/tools/phone.lych"
 
 const KEY = "target/android-tests.key"
 
@@ -109,7 +111,7 @@ test "the settings of lychee.mod" {
 	assert android.version_code("1.2.3")? == 1002003 && android.version_code("0")? == 1
 	plain := android.settings("My app-2", "", [])?
 	assert plain.id == "lychee.app.my_app_2" && !plain.internet
-	for bad in ["id notes", "id br.2x", "color red", "color #fff #000 #111", "allow camera", "allow peers x", "nmae x"] {
+	for bad in ["id notes", "id br.2x", "color red", "color #fff #000 #111", "allow cameras", "text large", "allow peers x", "nmae x"] {
 		assert starts_with(error_of(android.settings("x", "", [bad])) or "", "`app ")
 	}
 	for v in ["1.2.3.4", "1.1000", "beta", "1.-2"] { assert error_of(android.version_code(v)) != "" }
@@ -122,6 +124,96 @@ test "no permission unless lychee.mod asks" {
 	notes := str(android.xml(android.manifest(android.settings("x", "", ["allow notifications"])?)?))
 	assert contains(notes, "android.permission.POST_NOTIFICATIONS") && contains(notes, "lychee.app.Bell") && !contains(notes, "INTERNET")
 	assert !contains(android.shell([], android.App{}), "Bell")
+	// A page over the app has the same letters.
+	size := (a android.App) => len(split(android.shell([], a), "setTextZoom")) - 1
+	assert size(android.settings("x", "", ["text fixed"])?) == 1 && size(android.settings("x", "", ["text fixed", "allow peers"])?) == 2 && size(android.App{}) == 0
+}
+
+test "every shell holds in its registers what each line wants" {
+	some := [["allow internet"], ["link x"], ["receive text images"], ["receive files", "link x", "allow location", "allow notifications", "allow background", "allow downloads"],
+		["allow peers", "allow downloads", "allow background"], ["screen full"], ["allow camera"], ["allow camera", "allow microphone", "allow location", "allow notifications", "receive text"], ["screen portrait", "text fixed"], ["allow location", "server https://a.b"], ["allow notifications"]]
+	for lines_ in some {
+		for phone in [true, false] {
+			a := android.settings("x", "", lines_)?
+			a.phone = phone
+			text := android.shell([["js", "text/javascript"]], a)
+			assert wrong(text) == []
+			assert android.dex(text) != []
+		}
+	}
+	method := (body str) => wrong(".class La/B; Ljava/lang/Object;\n.method virtual x(I)V 5\n${body}\nreturn-void")
+	assert method("const/4 v0 0\ninvoke-virtual p0 v0 La/B;->y(Ljava/lang/String;)V") == []
+	for bad in ["invoke-virtual p0 v0 La/B;->y(I)V", "const-string v1 a\nif-eqz p1 :x\nconst v1 7\n:x\ninvoke-virtual p0 v1 La/B;->y(I)V", "const v0 7\ninvoke-virtual p0 v0 La/B;->y(J)V", "const-string v0 a\ninvoke-virtual p0 v0 La/B;->y(La/C;)V", "goto :x"] {
+		assert len(method(bad)) == 1
+	}
+}
+
+test "what std/phone needs stands in an app only when it is used" {
+	plain := android.settings("x", "", [])?
+	assert !contains(android.shell([], plain), "LycheePhone")
+	all := android.settings("x", "", ["receive text images", "allow location", "allow background", "screen landscape full"])?
+	all.phone = true
+	seen := str(android.xml(android.manifest(all)?))
+	for word in ["ACCESS_FINE_LOCATION", "BIND_JOB_SERVICE", "RECEIVE_BOOT_COMPLETED", "android.intent.action.SEND", "image/*"] { assert contains(seen, word) }
+	assert contains(android.shell([], all), "/LycheePhone-place-receive-background") && all.full && all.held == "landscape"
+	for bad in ["screen wide", "allow films", "screen portrait landscape", "receive films"] { assert error_of(android.settings("x", "", [bad])) != "" }
+}
+
+// The lines of one method, or of a class.
+fn cut(text, from, to str) str {
+	parts := split(text, from)
+	assert len(parts) == 2
+	return split(parts[1], to)[0]
+}
+
+test "what another program shares cannot run as a page, and only the types of the line come" {
+	a := android.settings("x", "", ["receive text images"])?
+	a.phone = true
+	text := android.shell([], a)
+	sent := cut(text, ".method virtual sent(", "\n.method")
+	for word in ["Ljava/util/Locale;->ROOT", "const-string v0 image/(png|jpeg|", "application/octet-stream", "nosniff", "sandbox; script-src 'none'", "attachment"] { assert contains(sent, word) }
+	assert !contains(sent, "svg") && !contains(android.TAME, "svg") && !contains(android.TAME, "*") && !contains(android.TAME, ".")
+	assert contains(text, "const-string v3 (?s)text/plain|image/.*\n")
+	assert contains(android.shell([], android.settings("x", "", ["receive files"])?), "const-string v3 (?s).*/.*\n")
+	// Words come only for `text` and `files`.
+	assert contains(cut(text, ".class Llychee/app/Gift;", ".class"), "android.intent.extra.TEXT")
+	assert !contains(android.shell([], android.settings("x", "", ["receive images"])?), "android.intent.extra.TEXT")
+	// The other program is asked in a thread, and its texts wait in a row.
+	assert !contains(cut(text, ".method virtual take(", "\n.method"), "getContentResolver") && contains(text, "ConcurrentLinkedQueue;->poll()")
+	// The app's own files, which it may read itself, are no gift.
+	assert contains(cut(text, ".method virtual given(", "\n.method"), "const-string v0 .photos")
+}
+
+test "a touch on a notification is the app's own, and one for each name" {
+	a := android.settings("x", "", ["allow notifications"])?
+	text := android.shell([], a)
+	assert contains(cut(text, ".method virtual touch(", "\n.method"), "Bell;->seal(")
+	show := cut(text, ".method virtual show(Landroid/content/Context;", "\n.class")
+	assert !contains(show, "invoke-virtual v1 Ljava/lang/Object;->hashCode()") && contains(show, "UUID;->randomUUID()") && contains(show, "addFlags(")
+	// With one screen for all, a touch on the picture of the app would end an open choice of files: attribute launchMode.
+	for word in ["allow notifications", "link my-notes", "receive text"] {
+		one := contains(str(android.xml(android.manifest(android.settings("x", "", [word])?)?)), "launchMode")
+		assert one == (word != "allow notifications")
+	}
+}
+
+test "two questions at once are both answered" {
+	text := android.shell([], android.settings("x", "", ["allow camera", "allow location"])?)
+	for name in ["live", "askers"] { assert contains(text, ".field ${name} Ljava/util/ArrayList;") }
+}
+
+// A trial that took its own program for the compiler started itself without an end.
+test "a trial works only with a compiler" {
+	assert contains(error_of(compiler("node")) or "", "is not the compiler")
+}
+
+test "a phone without a camera may have an app with a camera" {
+	assert !contains(str(android.xml(android.manifest(android.settings("x", "", [])?)?)), "uses-feature")
+	for words in [["allow camera", "camera"], ["allow microphone", "microphone"], ["allow location", "location.gps"], ["allow peers", "wifi"]] {
+		all := filter(android.manifest(android.settings("x", "", words[..1])?)?.inside, t => t.name == "uses-feature")
+		assert any(all, t => t.attrs[0].text == "android.hardware.${words[1]}")
+		assert len(filter(all, t => t.attrs[1].id == 0x0101028E && t.attrs[1].value == 0)) == len(all)
+	}
 }
 
 test "an app that speaks to accepted servers trusts no authority" {
@@ -132,6 +224,7 @@ test "an app that speaks to accepted servers trusts no authority" {
 	// The page of an accepted server could reach this one too.
 	assert contains(error_of(android.settings("x", "", ["allow peers", "server https://a.b"])) or "", "do not go together")
 	assert contains(str(android.xml(android.manifest(a)?)), "networkSecurityConfig")
+	assert contains(str(android.xml(android.manifest(a)?)), "CHANGE_WIFI_MULTICAST_STATE") && android.dex(android.shell([], a)) != []
 	assert contains(android.shell([], a), "Llychee/app/Guard;")
 	assert starts_with(error_of(android.settings("x", "", ["allow internet", "allow peers"])) or "", "`app allow peers` and")
 	without := android.settings("x", "", [])?
@@ -152,12 +245,12 @@ test "an app that speaks to accepted servers trusts no authority" {
 test "keys and hidden files stay out of the app" {
 	dir := make_temp_dir()?
 	make_dir(path_join(dir, "sub/.git"))?
-	for name in ["a.js", ".env", "web.key", "x.PEM", "y.p8", "z.mobileprovision", "sub/b.css", "sub/.git/c"] { write_file(path_join(dir, name), name)? }
+	for name in ["a.js", ".env", "web.key", "x.PEM", "push.p8", "ca.der", "play.bks", "a.mobileprovision", "sub/b.css", "sub/.git/c"] { write_file(path_join(dir, name), name)? }
 	out := android.Packed{files: {}}
 	android.collect(dir, [], out)?
 	delete_tree(dir)?
 	assert keys(out.files) == ["a.js", "sub/b.css"]
-	assert out.left == [".env", "sub/.git", "web.key", "x.PEM", "y.p8", "z.mobileprovision"]
+	assert out.left == [".env", "a.mobileprovision", "ca.der", "play.bks", "push.p8", "sub/.git", "web.key", "x.PEM"]
 }
 
 test "a private key stays out under any name, and links do not lead out" {

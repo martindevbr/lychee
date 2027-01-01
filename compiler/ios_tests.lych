@@ -250,6 +250,22 @@ test "a page without the internet is closed in, and another is not" {
 	for line in ["allow internet", "server https://a.example"] { assert !contains(made([line], false)?["Info.plist"], "<key>Closed</key>") }
 }
 
+test "what Android has and iOS too, and what not" {
+	info := made(["allow location", "allow camera", "screen full landscape"], false)?["Info.plist"]
+	for word in ["NSLocationWhenInUseUsageDescription", "<key>Place</key>", "<key>Camera</key>", "<key>Full</key>", "OrientationLandscapeLeft", "UIRequiresFullScreen"] { assert contains(info, word) }
+	assert !contains(info, "OrientationPortrait") && !contains(info, "<key>Sound</key>")
+	plain := made([], false)?["Info.plist"]
+	assert !contains(plain, "Location") && !contains(plain, "<key>Full</key>") && contains(plain, "OrientationPortrait") && contains(plain, "NSCameraUsageDescription")
+	dir := make_temp_dir()?
+	write_file("${dir}/a.lych", "fn main() { }")?
+	for line in ["receive text", "allow background", "allow peers"] {
+		write_file("${dir}/lychee.mod", "name a\nversion 1\napp ${line}\n")?
+		why := error_of(commands.ios_app("${dir}/a.lych", [], "${dir}/a.app", [])) or ""
+		assert contains(why, "`app ${replace(line, " text", "")}` is not there on iOS yet")
+	}
+	delete_tree(dir)?
+}
+
 test "names that no property list can have are refused" {
 	for name in ["A\x01B", "A\xFFB", "A\xEF\xBF\xBFB"] { assert contains(error_of(android.settings("x", "1", ["name ${name}"])) or "", "`app name") }
 	assert android.settings("x", "1", ["name Ação 🍒 & <b>"])?.label == "Ação 🍒 & <b>"
