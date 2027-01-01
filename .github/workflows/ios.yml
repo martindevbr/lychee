@@ -38,6 +38,18 @@ jobs:
           cat own.key own.crt ca.crt > maker.pem
           sed "s|@CERT@|$(openssl x509 -in own.crt -outform der | base64 -w0)|" ../tests/ios/profile.plist > own.mobileprovision
           LYCHEE_IOS_KEY=maker.pem LYCHEE_IOS_PROFILE=own.mobileprovision ../target/release/lychee build --target ios ../tests/ios/app.lych -o signed.ipa
+          # The shopping list, with a server of its own on the Mac
+          cp -r ../examples/shopping shopping
+          sed -i "s|^app server .*|app server https://localhost:8443|" shopping/lychee.mod
+          sed -i 's|^\tapp_serve(App{name: "Shopping", db: db}|\thttp_tls("../site.crt", "../site.key")?\n\tapp_serve(App{name: "Shopping", db: db, port: 8443}|; 1,/^import/s|^import|import "std/http"\nimport|' shopping/server.lych
+          openssl ecparam -name prime256v1 -genkey -noout -out site.key
+          printf "subjectAltName=DNS:localhost\nextendedKeyUsage=serverAuth\nbasicConstraints=critical,CA:false\n" > site.ext
+          openssl req -new -key site.key -out site.csr -subj "/CN=localhost"
+          openssl x509 -req -in site.csr -CA ca.crt -CAkey ca.key -CAcreateserial -days 200 -extfile site.ext -out site.crt
+          L=../target/release/lychee
+          $L build --target wasm shopping/page/page.lych -o shopping/page/page.wasm
+          $L build --target macos-arm64 shopping/server.lych -o shopping/server
+          $L build --target ios shopping/page/page.lych -o shopping.app
           rm own.key ca.key maker.pem
           cd ..
           tar -cf ios.tar ios
@@ -106,8 +118,26 @@ jobs:
           TEST_RUNNER_OUT: ${{ github.workspace }}/out
         run: |
           set -o pipefail
-          xcodebuild test -project tests/ios/Trial.xcodeproj -scheme Trial -destination "id=$DEVICE" -derivedDataPath target/xcode CODE_SIGNING_REQUIRED=NO > out/xcode.txt 2>&1 || failed=1
+          xcodebuild test -project tests/ios/Trial.xcodeproj -scheme Trial -destination "id=$DEVICE" -derivedDataPath target/xcode -only-testing:Trial/Trial CODE_SIGNING_REQUIRED=NO > out/xcode.txt 2>&1 || failed=1
           grep "TRIAL-UI\|error:\|^Test Case\|Executed" out/xcode.txt | cut -c1-400 | tail -80
+          test -z "$failed"
+      - name: An app whose page comes from its server
+        if: ${{ !cancelled() }}
+        env:
+          TEST_RUNNER_OUT: ${{ github.workspace }}/out
+          LYCHEE_HOST: 127.0.0.1
+        run: |
+          xcrun simctl keychain "$DEVICE" add-root-cert ios/ca.crt
+          xcrun simctl install "$DEVICE" ios/shopping.app
+          (cd ios/shopping && exec ./server > "$GITHUB_WORKSPACE/out/server.txt" 2>&1) &
+          server=$!
+          sleep 3
+          curl -sS --cacert ios/ca.crt https://localhost:8443/ | head -5
+          T="xcodebuild test -project tests/ios/Trial.xcodeproj -scheme Trial -destination id=$DEVICE -derivedDataPath target/xcode CODE_SIGNING_REQUIRED=NO"
+          $T -only-testing:Trial/Shopping/test1List > out/xcode-shopping.txt 2>&1 || failed=1
+          kill $server; sleep 1
+          $T -only-testing:Trial/Shopping/test2Away >> out/xcode-shopping.txt 2>&1 || failed=1
+          grep "TRIAL-UI\|error:\|^Test Case\|Executed" out/xcode-shopping.txt | cut -c1-400 | tail -40
           test -z "$failed"
       - name: What it wrote
         if: always()

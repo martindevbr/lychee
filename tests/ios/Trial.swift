@@ -135,3 +135,53 @@ final class Trial: XCTestCase {
     picture("61-note")
   }
 }
+
+// The app of examples/shopping, whose page comes from its server at https://localhost:8443.
+final class Shopping: XCTestCase {
+  let app = XCUIApplication(bundleIdentifier: "br.com.example.shopping")
+
+  func picture(_ name: String) {
+    guard let out = ProcessInfo.processInfo.environment["OUT"] else { return }
+    try? XCUIScreen.main.screenshot().pngRepresentation.write(to: URL(fileURLWithPath: "\(out)/\(name).png"))
+  }
+
+  func sees(_ text: String, line: UInt = #line) {
+    let found = app.webViews.descendants(matching: .any).matching(NSPredicate(format: "label CONTAINS %@", text)).firstMatch
+    let ok = found.waitForExistence(timeout: 25)
+    print("TRIAL-UI \(ok ? "ok" : "FAILED") \(text)")
+    if !ok { picture("failed-shopping-\(line)"); print(app.debugDescription) }
+    XCTAssertTrue(ok, text, line: line)
+  }
+
+  func test1List() {
+    continueAfterFailure = false
+    app.launch()
+    sees("I am new here")
+    app.webViews.buttons["I am new here"].tap()
+    app.webViews.textFields.firstMatch.tap()
+    app.typeText("Ann")
+    app.webViews.secureTextFields.firstMatch.tap()
+    app.typeText("correct-horse\n")
+    sleep(3)
+    for b in [app.buttons["Not Now"], XCUIApplication(bundleIdentifier: "com.apple.springboard").buttons["Not Now"]] where b.exists { b.tap() }
+    sees("New household")
+    picture("80-welcome")
+    app.webViews.buttons["Start a list"].tap()
+    sees("Nothing to buy.")
+    app.webViews.textFields.firstMatch.tap()
+    app.typeText("Milk\n")
+    sees("Milk")
+    picture("81-list")
+    app.terminate()
+    app.launch()
+    sees("Milk")
+    picture("82-again")
+  }
+
+  // The server has ended.
+  func test2Away() {
+    app.launch()
+    sleep(5)
+    picture("83-away")
+  }
+}
