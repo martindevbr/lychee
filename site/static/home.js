@@ -12,7 +12,7 @@ for (const host of document.querySelectorAll("[data-program]")) {
   const button = host.querySelector(".run");
   // The editor takes the room that the text had, so nothing moves.
   place.style.height = `${place.offsetHeight}px`;
-  const lanes = box.closest(".flip") && document.getElementById("lanes");
+  const lanes = host.parentNode.querySelector("#lanes");
   live({ place, box, button, open: host.querySelector(".open"), text: place.textContent, lanes });
 }
 
@@ -40,6 +40,34 @@ function live({ place, box, button, open, text, lanes, brief }) {
   };
   return go;
 }
+
+// ---- one program at a time ----
+
+// Without this file they stand below each other. The editors above have taken their heights already.
+function tabs() {
+  const list = document.querySelector(".tabs"), panels = [...document.querySelectorAll("[data-tab]")];
+  const choose = (n, focus) => {
+    panels.forEach((p, k) => { p.hidden = k !== n; });
+    [...list.children].forEach((b, k) => { b.ariaSelected = k === n; b.tabIndex = k === n ? 0 : -1; });
+    if (focus) list.children[n].focus();
+  };
+  panels.forEach((panel, n) => {
+    const b = document.createElement("button");
+    Object.assign(b, { type: "button", role: "tab", id: `tab-${n}`, textContent: panel.dataset.tab, onclick: () => choose(n) });
+    b.setAttribute("role", "tab");
+    b.setAttribute("aria-controls", panel.id = `program-${n}`);
+    panel.setAttribute("role", "tabpanel");
+    panel.setAttribute("aria-labelledby", b.id);
+    list.append(b);
+  });
+  list.onkeydown = (e) => {
+    const step = { ArrowRight: 1, ArrowLeft: -1 }[e.key], at = [...list.children].indexOf(e.target);
+    if (step && at >= 0) { e.preventDefault(); choose((at + step + panels.length) % panels.length, true); }
+  };
+  list.hidden = false;
+  choose(0);
+}
+tabs();
 
 const still = matchMedia("(prefers-reduced-motion: reduce)");
 const page = document.documentElement.classList;
@@ -155,7 +183,6 @@ function drawn(elements, share) {
 const groups = [...document.querySelectorAll(".chart tbody")];
 for (const g of groups) g.querySelectorAll("i").forEach((bar, n) => bar.style.setProperty("--n", n));
 drawn(groups, 0.5);
-drawn(document.querySelectorAll("#lanes .lane-group"), 1);
 
 // ---- the lanes, measured ----
 
