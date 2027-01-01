@@ -1,0 +1,191 @@
+// Part of std/pdf: the file, its objects and the table of their places.
+
+import "std/compress"
+import "std/encoding"
+import "std/hash"
+import "std/pdf"
+import "std/pdf_image"
+import "std/pdf_text"
+import "std/pdf_ttf"
+
+struct PdfOut {
+	buf []byte
+	// the place of each object, from number 1 on
+	places []int
+}
+
+// A number for an object that comes later.
+fn __pdf_reserve(o PdfOut) int {
+	append(o.places, 0)
+	return len(o.places)
+}
+
+fn __pdf_object(o PdfOut, id int, body str) {
+	o.places[id - 1] = len(o.buf)
+	push(o.buf, "${id} 0 obj\n${body}\nendobj\n")
+}
+
+fn __pdf_stream(o PdfOut, id int, about, data str) {
+	o.places[id - 1] = len(o.buf)
+	push(o.buf, "${id} 0 obj\n<< ${about} /Length ${len(data)} >>\nstream\n")
+	push(o.buf, data)
+	push(o.buf, "\nendstream\nendobj\n")
+}
+
+// A page that is full takes little room until the file is written.
+fn __pdf_close(s PdfSheet) {
+	if len(s.buf) == 0 { return }
+	s.packed = zlib_compress(str(s.buf))
+	s.buf = []
+}
+
+fn __pdf_file(d Pdf) !str {
+	d.state.call = "pdf_data"
+	d.state.text = d.title + d.author
+	if !is_utf8(d.title) || !is_utf8(d.author) { __pdf_bad(d, "the title or the author is not UTF-8") }
+	edges := __pdf_edges(d)
+	o := PdfOut{}
+	push(o.buf, "%PDF-1.7\n%\xE2\xE3\xCF\xD3\n")
+	catalog := __pdf_reserve(o)
+	pages := __pdf_reserve(o)
+	info := __pdf_reserve(o)
+	shared := __pdf_reserve(o)
+	fonts := make([]str, 0)
+	for i, f in d.state.faces { if f.used { append(fonts, "/F${i + 1} ${__pdf_face_out(d, o, f)?} 0 R") } }
+	images := make([]str, 0)
+	for i, p in d.state.images {
+		about := p.about
+		if p.soft != "" {
+			id := __pdf_reserve(o)
+			__pdf_stream(o, id, "/Type /XObject /Subtype /Image ${p.soft_about}", p.soft)
+			about += " /SMask ${id} 0 R"
+		}
+		id := __pdf_reserve(o)
+		__pdf_stream(o, id, "/Type /XObject /Subtype /Image ${about}", p.data)
+		append(images, "/I${i + 1} ${id} 0 R")
+	}
+	__pdf_object(o, shared, "<< /Font << ${join(fonts, " ")} >> /XObject << ${join(images, " ")} >> >>")
+	kids := make([]str, 0)
+	for i, s in d.state.sheets {
+		contents := make([]str, 0)
+		packed := s.packed
+		if len(s.buf) > 0 { packed = zlib_compress(str(s.buf)) }
+		if packed != "" {
+			id := __pdf_reserve(o)
+			__pdf_stream(o, id, "/Filter /FlateDecode", packed)
+			append(contents, "${id} 0 R")
+		}
+		if edges[i] != "" {
+			id := __pdf_reserve(o)
+			__pdf_stream(o, id, "/Filter /FlateDecode", zlib_compress(edges[i]))
+			append(contents, "${id} 0 R")
+		}
+		links := make([]str, 0)
+		for l in s.links {
+			id := __pdf_reserve(o)
+			__pdf_object(o, id, "<< /Type /Annot /Subtype /Link /Rect [${__pdf_nums([l.x1, l.y1, l.x2, l.y2])}] /Border [0 0 0] /A << /S /URI /URI (${l.url}) >> >>")
+			append(links, "${id} 0 R")
+		}
+		more := ""
+		if len(links) > 0 { more = " /Annots [${join(links, " ")}]" }
+		id := __pdf_reserve(o)
+		__pdf_object(o, id, "<< /Type /Page /Parent ${pages} 0 R /MediaBox [0 0 ${__pdf_nums([s.width, s.height])}] /Resources ${shared} 0 R /Contents [${join(contents, " ")}]${more} >>")
+		append(kids, "${id} 0 R")
+	}
+	__pdf_object(o, pages, "<< /Type /Pages /Count ${len(kids)} /Kids [${join(kids, " ")}] >>")
+	__pdf_object(o, catalog, "<< /Type /Catalog /Pages ${pages} 0 R /ViewerPreferences << /DisplayDocTitle ${d.title != ""} >> >>")
+	__pdf_object(o, info, "<< /Title ${__pdf_words(d.title)} /Author ${__pdf_words(d.author)} /Producer (Lychee) >>")
+	start := len(o.buf)
+	push(o.buf, "xref\n0 ${len(o.places) + 1}\n0000000000 65535 f \n")
+	for at in o.places { push(o.buf, "${pad_left(str(at), 10, "0")} 00000 n \n") }
+	push(o.buf, "trailer\n<< /Size ${len(o.places) + 1} /Root ${catalog} 0 R /Info ${info} 0 R >>\nstartxref\n${start}\n%%EOF\n")
+	return str(o.buf)
+}
+
+// The lines in the margins of each page. They come at the end, when the number of pages is known.
+fn __pdf_edges(d Pdf) []str {
+	out := make([]str, 0)
+	now := d.page
+	for i, s in d.state.sheets {
+		d.page = i + 1
+		buf := make([]byte, 0)
+		for k, text in [d.head, d.foot] {
+			if text == "" { continue }
+			d.state.text = text
+			line := replace(replace(text, "{pages}", str(len(d.state.sheets))), "{page}", str(i + 1))
+			set := __pdf_set(d, line, PdfStyle{}, s.width - 2.0 * s.margin)
+			middle := s.margin / 2.0
+			if k == 1 { middle = s.height - middle }
+			top := middle - len(set.parts) * set.step / 2.0
+			for n, part in set.parts {
+				x := (s.width - part.width * set.size / 1000.0) / 2.0
+				if part.to > part.from { __pdf_show(d, buf, set, part, x, s.height - top - n * set.step - set.foot) }
+			}
+		}
+		append(out, str(buf))
+	}
+	d.page = now
+	return out
+}
+
+// A text that is no part of a page: its title, for example.
+fn __pdf_words(s str) str {
+	if all(bytes(s), c => c >= 32 && c < 127 && c != '(' && c != ')' && c != '\\') { return "(${s})" }
+	return "<FEFF${__pdf_utf16(code_points(s))}>"
+}
+
+fn __pdf_utf16(letters []int) str {
+	out := make([]byte, 0)
+	for c in letters {
+		if c > 0xFFFF { push(out, __pdf_hex4(0xD800 + ((c - 0x10000) >> 10)) + __pdf_hex4(0xDC00 + ((c - 0x10000) & 0x3FF))) } else { push(out, __pdf_hex4(c)) }
+	}
+	return str(out)
+}
+
+// ---- fonts ----
+
+// Writes a font, and gives the number of its object.
+fn __pdf_face_out(d Pdf, o PdfOut, f PdfFace) !int {
+	id := __pdf_reserve(o)
+	if f.kind != 2 {
+		how := ""
+		if f.kind == 0 { how = " /Encoding /WinAnsiEncoding" }
+		__pdf_object(o, id, "<< /Type /Font /Subtype /Type1 /BaseFont /${f.base}${how} >>")
+		return id
+	}
+	font := f.ttf or fail "pdf_data: the font ${f.name} is missing"
+	small := __ttf_subset(font, f.gids) catch e { fail "pdf_data: the font ${f.name}: ${e}" }
+	// Six letters before the name say that it is a part of the font, and which.
+	tag := ""
+	for c in sha256(bytes(small))[..6] { tag += chr('A' + c % 26) }
+	name := "${tag}+${f.base}"
+	file := __pdf_reserve(o)
+	__pdf_stream(o, file, "/Filter /FlateDecode /Length1 ${len(small)}", zlib_compress(small))
+	about := __pdf_reserve(o)
+	up := round(f.up * 1000.0)
+	down := round(f.down * 1000.0)
+	__pdf_object(o, about, "<< /Type /FontDescriptor /FontName /${name} /Flags 4 /FontBBox [${join(map(font.box, x => str(x)), " ")}] /ItalicAngle ${__pdf_num(font.lean)} /Ascent ${up} /Descent ${-down} /CapHeight ${up} /StemV 80 /FontFile2 ${file} 0 R >>")
+	widths := make([]str, 0)
+	for i in 0..len(f.gids) { append(widths, str(__ttf_width(font, f.gids[i]))) }
+	part := __pdf_reserve(o)
+	__pdf_object(o, part, "<< /Type /Font /Subtype /CIDFontType2 /BaseFont /${name} /CIDSystemInfo << /Registry (Adobe) /Ordering (Identity) /Supplement 0 >> /FontDescriptor ${about} 0 R /CIDToGIDMap /Identity /DW 1000 /W [0 [${join(widths, " ")}]] >>")
+	letters := __pdf_reserve(o)
+	__pdf_stream(o, letters, "/Filter /FlateDecode", zlib_compress(__pdf_to_unicode(f.letters)))
+	__pdf_object(o, id, "<< /Type /Font /Subtype /Type0 /BaseFont /${name} /Encoding /Identity-H /DescendantFonts [${part} 0 R] /ToUnicode ${letters} 0 R >>")
+	return id
+}
+
+// The table with which a reader finds and copies the text.
+fn __pdf_to_unicode(letters []int) str {
+	out := bytes("/CIDInit /ProcSet findresource begin\n12 dict begin\nbegincmap\n/CIDSystemInfo << /Registry (Adobe) /Ordering (UCS) /Supplement 0 >> def\n/CMapName /Adobe-Identity-UCS def\n/CMapType 2 def\n1 begincodespacerange\n<0000> <FFFF>\nendcodespacerange\n")
+	i := 1
+	while i < len(letters) {
+		n := min(len(letters) - i, 100)
+		push(out, "${n} beginbfchar\n")
+		for k in i..i + n { push(out, "<${__pdf_hex4(k)}> <${__pdf_utf16([letters[k]])}>\n") }
+		push(out, "endbfchar\n")
+		i += n
+	}
+	push(out, "endcmap\nCMapName currentdict /CMap defineresource pop\nend\nend\n")
+	return str(out)
+}

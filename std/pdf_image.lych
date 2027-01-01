@@ -1,0 +1,351 @@
+// Part of std/pdf: reads JPEG and PNG as far as a PDF needs it. The data may come from strangers: every length is checked.
+//
+// A JPEG goes into the file as it is. The packed rows of a PNG do too, after they were unpacked once to know that they are
+// whole; transparency has to be taken apart, since a PDF keeps it in an image of its own.
+
+import "std/compress"
+import "std/encoding"
+
+// An image in a document.
+struct PdfPicture {
+	// as it is seen, upright
+	wide int
+	high int
+	// how the camera was held: the orientation of Exif, 1 to 8
+	turn int
+	// what the file says of the data, and the data
+	about str
+	data str
+	// the same for its transparency, "" without
+	soft_about str
+	soft str
+}
+
+// More dots than any camera has, and as many bytes as a PNG may have unpacked.
+const __PDF_DOTS = 250000000
+const __PDF_RAW = 268435456
+
+fn __pdf_read_image(data str) !PdfPicture {
+	if starts_with(data, "\xFF\xD8") { return __jpeg_read(data)? }
+	if starts_with(data, "\x89PNG\r\n\x1A\n") { return __png_read(data)? }
+	fail "the image is neither JPEG nor PNG"
+}
+
+// Numbers from the data, the highest byte first; 0 behind its end.
+fn __pdf_u16(s str, at int) int {
+	if at < 0 || at + 2 > len(s) { return 0 }
+	return int(s[at]) << 8 | int(s[at + 1])
+}
+
+fn __pdf_u32(s str, at int) int { return __pdf_u16(s, at) << 16 | __pdf_u16(s, at + 2) }
+
+fn __pdf_dots(kind str, wide, high int) ! {
+	if wide < 1 || high < 1 { fail "the ${kind} image has no size" }
+	if wide > __PDF_DOTS / high { fail "the ${kind} image is too large: ${wide} x ${high}" }
+}
+
+// ---- JPEG ----
+
+fn __jpeg_read(data str) !PdfPicture {
+	p := PdfPicture{turn: 1}
+	parts := 0
+	adobe := false
+	at := 2
+	while true {
+		while at < len(data) && data[at] == 0xFF { at += 1 }
+		if at >= len(data) || data[at - 1] != 0xFF { fail "the JPEG image is broken" }
+		mark := int(data[at])
+		at += 1
+		if mark == 1 || mark >= 0xD0 && mark <= 0xD7 { continue }
+		size := __pdf_u16(data, at)
+		if size < 2 || at + size > len(data) { fail "the JPEG image is cut short" }
+		part := data[at + 2..at + size]
+		at += size
+		if mark == 0xDA { break }
+		if mark == 0xEE && starts_with(part, "Adobe") { adobe = true }
+		if mark == 0xE1 && starts_with(part, "Exif\0\0") { p.turn = __exif_turn(part[6..]) }
+		if mark < 0xC0 || mark > 0xCF || mark == 0xC4 || mark == 0xC8 || mark == 0xCC { continue }
+		if mark > 0xC2 || len(part) < 6 || part[0] != 8 { fail "the JPEG image is of a kind that PDF does not know" }
+		if parts > 0 { fail "the JPEG image is broken" }
+		p.high = __pdf_u16(part, 1)
+		p.wide = __pdf_u16(part, 3)
+		parts = int(part[5])
+		if len(part) < 6 + 3 * parts { fail "the JPEG image is broken" }
+	}
+	__pdf_dots("JPEG", p.wide, p.high)?
+	space := ""
+	match parts {
+		1 { space = "/DeviceGray" }
+		3 { space = "/DeviceRGB" }
+		4 { space = "/DeviceCMYK" }
+		else { fail "the JPEG image has ${parts} colours" }
+	}
+	p.about = "/Width ${p.wide} /Height ${p.high} /ColorSpace ${space} /BitsPerComponent 8 /Filter /DCTDecode"
+	// Photoshop writes these colours the other way round.
+	if parts == 4 && adobe { p.about += " /Decode [1 0 1 0 1 0 1 0]" }
+	p.data = data
+	if p.turn > 4 {
+		high := p.high
+		p.high = p.wide
+		p.wide = high
+	}
+	return p
+}
+
+fn __exif_turn(s str) int {
+	small := starts_with(s, "II")
+	at := __exif_number(s, 4, 4, small)
+	for i in 0..__exif_number(s, at, 2, small) {
+		entry := at + 2 + 12 * i
+		if entry + 12 > len(s) { break }
+		if __exif_number(s, entry, 2, small) == 0x112 {
+			turn := __exif_number(s, entry + 8, 2, small)
+			if turn >= 1 && turn <= 8 { return turn }
+		}
+	}
+	return 1
+}
+
+fn __exif_number(s str, at, n int, small bool) int {
+	if at < 0 || at + n > len(s) { return 0 }
+	v := 0
+	for i in 0..n {
+		if small { v |= int(s[at + i]) << (8 * i) } else { v = v << 8 | int(s[at + i]) }
+	}
+	return v
+}
+
+// ---- PNG ----
+
+struct PngHead {
+	wide int
+	high int
+	bits int
+	// 0 grey, 2 colours, 3 numbers in a palette, 4 grey and alpha, 6 colours and alpha
+	kind int
+	channels int
+	laced bool
+	palette str
+	clear str
+}
+
+fn __png_read(data str) !PdfPicture {
+	h := PngHead{}
+	packed := make([]byte, 0)
+	at := 8
+	while true {
+		size := __pdf_u32(data, at)
+		if at + 12 > len(data) || size > len(data) - at - 12 { fail "the PNG image is cut short" }
+		name := data[at + 4..at + 8]
+		body := data[at + 8..at + 8 + size]
+		if at == 8 { __png_head(h, name, body)? }
+		at += size + 12
+		match name {
+			"PLTE" { h.palette = body }
+			"tRNS" { h.clear = body }
+			"IDAT" { push(packed, body) }
+			"IEND" { break }
+			else { }
+		}
+	}
+	if h.kind == 3 && (len(h.palette) == 0 || len(h.palette) > 768 || len(h.palette) % 3 != 0) { fail "the PNG image has a broken palette" }
+	want := (__png_row(h, h.wide) + 1) * h.high
+	if h.laced {
+		want = 0
+		for i in 0..7 {
+			pass := __png_pass(h, i)
+			if pass.wide > 0 { want += (__png_row(h, pass.wide) + 1) * pass.high }
+		}
+	}
+	if want > __PDF_RAW { fail "the PNG image is too large: ${h.wide} x ${h.high}" }
+	u := unpacker("zlib")
+	u.max = want
+	raw := bytes(unpack(u, str(packed)) catch e { fail "the PNG image: ${e}" })
+	unpack_end(u) catch e { fail "the PNG image: ${e}" }
+	if len(raw) != want { fail "the PNG image has ${len(raw)} bytes, not ${want}" }
+	rows := str(packed)
+	if h.laced {
+		raw = __png_straight(h, raw)?
+		rows = ""
+	}
+	return __png_picture(h, raw, rows)?
+}
+
+fn __png_head(h PngHead, name, body str) ! {
+	if name != "IHDR" || len(body) != 13 { fail "the PNG image is broken" }
+	h.wide = __pdf_u32(body, 0)
+	h.high = __pdf_u32(body, 4)
+	h.bits = int(body[8])
+	h.kind = int(body[9])
+	h.laced = body[12] == 1
+	__pdf_dots("PNG", h.wide, h.high)?
+	allowed := make([]int, 0)
+	match h.kind {
+		0 { allowed = [1, 2, 4, 8, 16] }
+		3 { allowed = [1, 2, 4, 8] }
+		2 | 4 | 6 { allowed = [8, 16] }
+		else { }
+	}
+	if !contains(allowed, h.bits) || body[10] != 0 || body[11] != 0 || body[12] > 1 { fail "the PNG image is of an unknown kind" }
+	h.channels = [1, 0, 3, 1, 2, 0, 4][h.kind]
+}
+
+// The bytes of a row of so many dots.
+fn __png_row(h PngHead, wide int) int { return (wide * h.channels * h.bits + 7) / 8 }
+
+// What the file says of rows that are packed as in a PNG.
+fn __png_about(h PngHead, space str, channels int) str {
+	return "/Width ${h.wide} /Height ${h.high} /ColorSpace ${space} /BitsPerComponent ${h.bits} /Filter /FlateDecode /DecodeParms << /Predictor 15 /Colors ${channels} /BitsPerComponent ${h.bits} /Columns ${h.wide} >>"
+}
+
+// The image from its rows, each after the number of its filter; `rows` are the same packed, "" when they have to be.
+fn __png_picture(h PngHead, raw []byte, rows str) !PdfPicture {
+	p := PdfPicture{turn: 1, wide: h.wide, high: h.high}
+	n := __png_row(h, h.wide) + 1
+	for y in 0..h.high { if raw[y * n] > 4 { fail "the PNG image is broken" } }
+	if h.kind == 4 || h.kind == 6 {
+		// The filters reckon with bytes of the same channel: the rows stay right when these are taken apart.
+		size := h.bits / 8
+		colours := (h.channels - 1) * size
+		seen := make([]byte, 0)
+		soft := make([]byte, 0)
+		for y in 0..h.high {
+			at := y * n
+			append(seen, raw[at])
+			append(soft, raw[at])
+			at += 1
+			for _x in 0..h.wide {
+				for k in 0..colours { append(seen, raw[at + k]) }
+				for k in colours..colours + size { append(soft, raw[at + k]) }
+				at += colours + size
+			}
+		}
+		space := "/DeviceGray"
+		if h.kind == 6 { space = "/DeviceRGB" }
+		p.about = __png_about(h, space, h.channels - 1)
+		p.data = zlib_compress(str(seen))
+		p.soft_about = __png_about(h, "/DeviceGray", 1)
+		p.soft = zlib_compress(str(soft))
+		return p
+	}
+	p.data = rows
+	if rows == "" { p.data = zlib_compress(str(raw)) }
+	if h.kind == 3 {
+		p.about = __png_about(h, "[/Indexed /DeviceRGB ${len(h.palette) / 3 - 1} <${upper(hex_encode(bytes(h.palette)))}>]", 1)
+		if h.clear != "" { __png_clear(h, p, raw) }
+		return p
+	}
+	p.about = __png_about(h, ["/DeviceGray", "", "/DeviceRGB"][h.kind], h.channels)
+	if len(h.clear) >= 2 * h.channels {
+		// One colour that is not seen.
+		key := make([]str, 0)
+		for k in 0..h.channels {
+			v := __pdf_u16(h.clear, 2 * k) & ((1 << h.bits) - 1)
+			append(key, "${v} ${v}")
+		}
+		p.about += " /Mask [${join(key, " ")}]"
+	}
+	return p
+}
+
+// Transparency by the numbers of a palette, as an image of its own.
+fn __png_clear(h PngHead, p PdfPicture, raw []byte) {
+	n := __png_row(h, h.wide)
+	__png_unfilter(raw, 0, n, h.high, 1)
+	soft := make([]byte, 0)
+	for y in 0..h.high {
+		for x in 0..h.wide {
+			i := __png_dot(raw, y * (n + 1) + 1, x, h.bits)
+			if i < len(h.clear) { append(soft, h.clear[i]) } else { append(soft, 255) }
+		}
+	}
+	p.soft_about = "/Width ${h.wide} /Height ${h.high} /ColorSpace /DeviceGray /BitsPerComponent 8 /Filter /FlateDecode"
+	p.soft = zlib_compress(str(soft))
+}
+
+// A number of up to 8 bits in a row.
+fn __png_dot(raw []byte, at, x, bits int) int {
+	place := x * bits
+	return int(raw[at + place / 8]) >> (8 - bits - place % 8) & ((1 << bits) - 1)
+}
+
+// Takes the filters away; before each row stands the number of its own, 0 afterwards.
+fn __png_unfilter(raw []byte, from, n, rows, step int) {
+	for y in 0..rows {
+		at := from + y * (n + 1) + 1
+		how := raw[at - 1]
+		raw[at - 1] = 0
+		if how == 0 { continue }
+		for i in 0..n {
+			a := 0
+			b := 0
+			c := 0
+			if i >= step { a = int(raw[at + i - step]) }
+			if y > 0 {
+				b = int(raw[at + i - n - 1])
+				if i >= step { c = int(raw[at + i - n - 1 - step]) }
+			}
+			add := a
+			if how == 2 { add = b }
+			if how == 3 { add = (a + b) / 2 }
+			if how == 4 {
+				pa := abs(b - c)
+				pb := abs(a - c)
+				pc := abs(a + b - 2 * c)
+				if pa > pb || pa > pc { if pb <= pc { add = b } else { add = c } }
+			}
+			raw[at + i] = byte((int(raw[at + i]) + add) & 255)
+		}
+	}
+}
+
+// The size of one of the images of an interlaced one.
+struct PngPass {
+	wide int
+	high int
+}
+
+// Interlaced images come as seven smaller ones: where each begins, and its steps.
+fn __png_steps(i int) []int {
+	return [[0, 0, 8, 8], [4, 0, 8, 8], [0, 4, 4, 8], [2, 0, 4, 4], [0, 2, 2, 4], [1, 0, 2, 2], [0, 1, 1, 2]][i]
+}
+
+fn __png_pass(h PngHead, i int) PngPass {
+	s := __png_steps(i)
+	return PngPass{wide: (h.wide - s[0] + s[2] - 1) / s[2], high: (h.high - s[1] + s[3] - 1) / s[3]}
+}
+
+// The rows of an interlaced image one after the other, without filters.
+fn __png_straight(h PngHead, raw []byte) ![]byte {
+	n := __png_row(h, h.wide) + 1
+	if n * h.high > __PDF_RAW { fail "the PNG image is too large: ${h.wide} x ${h.high}" }
+	out := make([]byte, n * h.high)
+	dot := h.channels * h.bits
+	at := 0
+	for i in 0..7 {
+		s := __png_steps(i)
+		pass := __png_pass(h, i)
+		wide := pass.wide
+		high := pass.high
+		if wide == 0 { continue }
+		row := __png_row(h, wide)
+		for y in 0..high { if raw[at + y * (row + 1)] > 4 { fail "the PNG image is broken" } }
+		__png_unfilter(raw, at, row, high, max(dot / 8, 1))
+		for y in 0..high {
+			to := (s[1] + y * s[3]) * n + 1
+			from := at + y * (row + 1) + 1
+			for x in 0..wide {
+				goal := s[0] + x * s[2]
+				if dot >= 8 {
+					for k in 0..dot / 8 { out[to + goal * dot / 8 + k] = raw[from + x * dot / 8 + k] }
+				} else {
+					place := goal * dot
+					spot := to + place / 8
+					out[spot] = byte(int(out[spot]) | __png_dot(raw, from, x, dot) << (8 - dot - place % 8))
+				}
+			}
+		}
+		at += high * (row + 1)
+	}
+	return out
+}

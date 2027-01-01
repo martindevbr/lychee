@@ -125,7 +125,7 @@ Without an import: `run("cmd | more", RunOptions{input: "", timeout: 5000})?` go
 
 ## Modules
 
-Only for what is not above, and all in one call: `lychee doc regex_find csv "child process" redirect` gives heads, errors and examples for names, modules and plain words; `lychee spec http` a whole module, `lychee start "the task in a few words"` a tested program close to it. There are also `pack` (numbers as 32-bit ones in a []byte, for WebGPU), `web` (sites with sessions and forms), `ws`, `wire` (functions of another program), `ui` (pages without JavaScript), `net`, `postgres`, `jobs`, `mail`, `ai`, `oauth`, `log`, `template`, `crypto`, `compress`, `zip`, `xlsx`, `math`, `big`, `decimal` (money), `linalg`, `sparse`, `solve`, `special`, `stats`, `fourier`, `heap`, `deque`, `chip`, `bus`, `extern` (C libraries; libraries for C and Python), `threads` (channels, `select`, signals), `proc`, `packages` (several files).
+Only for what is not above, and all in one call: `lychee doc regex_find csv "child process" redirect` gives heads, errors and examples for names, modules and plain words; `lychee spec http` a whole module, `lychee start "the task in a few words"` a tested program close to it. There are also `pack` (numbers as 32-bit ones in a []byte, for WebGPU), `web` (sites with sessions and forms), `ws`, `wire` (functions of another program), `ui` (pages without JavaScript), `net`, `postgres`, `jobs`, `mail`, `ai`, `oauth`, `log`, `template`, `crypto`, `compress`, `zip`, `xlsx`, `pdf`, `math`, `big`, `decimal` (money), `linalg`, `sparse`, `solve`, `special`, `stats`, `fourier`, `heap`, `deque`, `chip`, `bus`, `extern` (C libraries; libraries for C and Python), `threads` (channels, `select`, signals), `proc`, `packages` (several files).
 
 ## Modules in detail
 
@@ -295,6 +295,10 @@ Paths are written with `/` on every system. A name from outside: `path_name(x)`,
 ### std/xlsx
 
 `import "std/xlsx"`: `xlsx_parse(read_file(path)?)?` gives `[]Sheet{name str, rows [][]str}`, dates as `2026-12-22`; `xlsx_rows[Item](sheets[0])?` structs by the header row. `write_file(path, xlsx_text([xlsx_sheet("Items", items)])?)?`, or from text `Sheet{name: "Sums", rows: rows, widths: [20], formats: ["", "#,##0.00"]}`: numbers and dates by their look.
+
+### std/pdf
+
+`import "std/pdf"`, places in points (1/72 inch) from the top left: `d := pdf_new(Pdf{title: "T", foot: "{page} of {pages}"})`, `pdf_text(d, text, PdfStyle{size: 20, bold: true, color: "#1f4e79", align: "right"})`, `pdf_space(d, 12)`, `pdf_table(d, PdfTable{head: ["Item", "Price"], rows: rows, last: ["Total", "9"], align: "lr"})`, `pdf_image(d, read_file("a.png")?, width)` (0: its own), `pdf_page(d)`, `write_file(path, pdf_data(d)?)?`. They go down the page by themselves; `d.y` may be set. At a place: `pdf_text_at(d, x, y, width, text, style)`, `pdf_image_at pdf_line pdf_box`. Letters beyond western Europe: `pdf_font(d, "sans", read_file("x.ttf")?)`, then `font: "sans"`.
 
 ### std/chip
 

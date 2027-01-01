@@ -1,0 +1,416 @@
+// PDF files: invoices, reports, receipts. import "std/pdf"
+//
+//	d := pdf_new(Pdf{title: "Invoice 17", foot: "Page {page} of {pages}"})
+//	pdf_text(d, "Invoice 17", PdfStyle{size: 20, bold: true})
+//	pdf_table(d, PdfTable{head: ["Item", "Price"], rows: [["Paper", "4.50"]], align: "lr", last: ["Total", "4.50"]})
+//	write_file("invoice.pdf", pdf_data(d)?)?
+//
+// Places and sizes are in points, 1/72 inch, from the top left corner of the page. No call but pdf_data can fail: it gives
+// the first mistake of all calls, with the page and the text. The same calls make the same bytes.
+//
+// The parts: std/pdf_text.lych sets lines, std/pdf_table.lych tables, std/pdf_image.lych reads images, std/pdf_ttf.lych
+// TrueType fonts, std/pdf_file.lych writes the file, std/pdf_metrics.lych knows the standard fonts.
+
+import "std/hash"
+import "std/pdf_file"
+import "std/pdf_image"
+import "std/pdf_table"
+import "std/pdf_text"
+import "std/pdf_ttf"
+
+// A document. All fields may be left out.
+struct Pdf {
+	title str
+	author str
+	// A line in the middle of the upper and the lower margin of each page; {page} and {pages} are numbers there.
+	head str
+	foot str
+	// The size of the pages from the next one on: 595.28 x 841.89, A4, when it is 0. Letter is 612 x 792.
+	width float
+	height float
+	// On all four sides; 0 is 50.
+	margin float
+	// For texts that say nothing else: "helvetica" and 10.
+	font str
+	size float
+	// Where the next text, table or image comes, from the top of the page; it may be set.
+	y float
+	// The number of the page that is being written.
+	page int
+	state PdfState
+}
+
+// What the library knows of a document.
+struct PdfState {
+	error str
+	// the call and its text, for the error
+	call str
+	text str
+	sheets []PdfSheet
+	faces []PdfFace
+	// by the name with " bold" and " italic"
+	named map[str]int
+	images []PdfPicture
+	// by the hash of the file, -1 for one with a mistake
+	seen map[str]int
+}
+
+struct PdfSheet {
+	width float
+	height float
+	margin float
+	buf []byte
+	packed str
+	links []PdfLink
+}
+
+// An area of a page, in points from the lower left corner, and what opens there.
+struct PdfLink {
+	x1 float
+	y1 float
+	x2 float
+	y2 float
+	url str
+}
+
+// How a text looks. All fields may be left out.
+struct PdfStyle {
+	// 0 is that of the document
+	size float
+	bold bool
+	italic bool
+	// "helvetica", "times", "courier", "symbol", "dingbats", or a name given to pdf_font
+	font str
+	// "#rrggbb" or "#rgb"; black when left out
+	color str
+	// "left", "right" or "center"
+	align str
+	// opens this address: http, https, mailto or tel
+	link str
+	// from one line to the next, in sizes; 0 is 1.2
+	line float
+}
+
+// How pdf_line and pdf_box draw.
+struct PdfPen {
+	color str
+	// of the line; 0 is 1
+	width float
+	// The colour inside a box; "" leaves it as it is. With fill and no color the box has no border.
+	fill str
+}
+
+struct PdfTable {
+	// In bold letters, and again on each page that the table goes on to.
+	head []str
+	rows [][]str
+	// In bold letters under a line, as for a sum.
+	last []str
+	// Of each column; 0, or left out, shares what is left by the contents.
+	widths []float
+	// A letter for each column: l, r or c, as in "lrr".
+	align str
+	font str
+	size float
+	// The colour behind the head, and that of the lines: "#cccccc" when left out, "none" for no lines.
+	fill str
+	lines str
+}
+
+// Begins a document, and its first page: pdf_new(Pdf{title: "Report"}).
+fn pdf_new(d Pdf) Pdf {
+	d.state = PdfState{}
+	d.page = 0
+	d.state.call = "pdf_new"
+	__pdf_numbers(d, [d.width, d.height, d.margin, d.size, d.y])
+	if d.margin == 0.0 { d.margin = 50.0 }
+	__pdf_sheet(d)
+	return d
+}
+
+// Goes on with a new page, of d.width and d.height as they are now.
+fn pdf_page(d Pdf) {
+	__pdf_call(d, "pdf_page", "")
+	__pdf_sheet(d)
+}
+
+// Leaves room before what comes next.
+fn pdf_space(d Pdf, points float) {
+	__pdf_call(d, "pdf_space", "")
+	if __pdf_numbers(d, [points]) { d.y += points }
+}
+
+// Writes a text over the whole width between the margins, in as many lines and pages as it needs.
+fn pdf_text(d Pdf, text str, style PdfStyle) {
+	__pdf_call(d, "pdf_text", text)
+	if !__pdf_numbers(d, [d.y]) { d.y = d.margin }
+	set := __pdf_set(d, text, style, __pdf_body(d))
+	for part in set.parts {
+		__pdf_room(d, set.step)
+		__pdf_put(d, set, part, d.margin, d.y, __pdf_body(d))
+		d.y += set.step
+	}
+}
+
+// Writes a text at a place, in lines of this width, and gives their height. With the width 0 only a line break of the text
+// begins a line, and align says on which side of x it stands. It does not go on to another page, and leaves d.y as it is.
+fn pdf_text_at(d Pdf, x, y, width float, text str, style PdfStyle) float {
+	__pdf_call(d, "pdf_text_at", text)
+	if !__pdf_numbers(d, [x, y, width]) { return 0.0 }
+	set := __pdf_set(d, text, style, width)
+	for i, part in set.parts { __pdf_put(d, set, part, x, y + i * set.step, width) }
+	return len(set.parts) * set.step
+}
+
+// How wide a text is, the longest of its lines.
+fn pdf_width(d Pdf, text str, style PdfStyle) float {
+	__pdf_call(d, "pdf_width", text)
+	set := __pdf_set(d, text, style, 0.0)
+	widest := 0
+	for part in set.parts { widest = max(widest, part.width) }
+	return widest * set.size / 1000.0
+}
+
+// A table over the width between the margins. Cells have as many lines as they need. A row goes to the next page as a
+// whole when it fits there; a higher one goes on over the page.
+fn pdf_table(d Pdf, t PdfTable) {
+	__pdf_call(d, "pdf_table", "")
+	if __pdf_numbers(d, append([d.y, t.size], t.widths...)) { __pdf_table(d, t) }
+}
+
+fn pdf_line(d Pdf, x1, y1, x2, y2 float, pen PdfPen) {
+	__pdf_call(d, "pdf_line", "")
+	if __pdf_numbers(d, [x1, y1, x2, y2, pen.width]) { __pdf_stroke(d, x1, y1, x2, y2, pen.width, pen.color) }
+}
+
+fn pdf_box(d Pdf, x, y, w, h float, pen PdfPen) {
+	__pdf_call(d, "pdf_box", "")
+	if __pdf_numbers(d, [x, y, w, h, pen.width]) { __pdf_box(d, x, y, w, h, pen) }
+}
+
+// An image, JPEG or PNG, at d.y on the left, this wide; its height follows. The width 0 is that of the image at 96 dots
+// per inch. It goes to the next page when it does not fit, and is made smaller when no page is high enough.
+fn pdf_image(d Pdf, data str, width float) {
+	__pdf_call(d, "pdf_image", "")
+	if !__pdf_numbers(d, [d.y, width]) { return }
+	i := __pdf_picture(d, data)
+	if i < 0 {
+		// A loop that fills a page comes to its end after a mistake too.
+		d.y += max(width, 10.0)
+		return
+	}
+	p := d.state.images[i]
+	w := width
+	if w <= 0.0 { w = min(p.wide * 0.75, __pdf_body(d)) }
+	h := w * p.high / p.wide
+	most := __pdf_bottom(d) - d.margin
+	if h > most {
+		w = w * most / h
+		h = most
+	}
+	__pdf_room(d, h)
+	__pdf_paint(d, i, d.margin, d.y, w, h)
+	d.y += h
+}
+
+// An image at a place. A width or height of 0 follows from the other one.
+fn pdf_image_at(d Pdf, data str, x, y, w, h float) {
+	__pdf_call(d, "pdf_image_at", "")
+	if !__pdf_numbers(d, [x, y, w, h]) { return }
+	i := __pdf_picture(d, data)
+	if i < 0 { return }
+	p := d.state.images[i]
+	wide := w
+	high := h
+	if wide <= 0.0 && high <= 0.0 { wide = p.wide * 0.75 }
+	if wide <= 0.0 { wide = high * p.wide / p.high }
+	if high <= 0.0 { high = wide * p.high / p.wide }
+	__pdf_paint(d, i, x, y, wide, high)
+}
+
+// Gives a TrueType font, the contents of a .ttf file, a name for PdfStyle.font. The letters that the document uses go into
+// the file. "sans bold", "sans italic" and "sans bold italic" are what bold and italic texts of "sans" take; without them
+// its letters are made thicker or slanted.
+fn pdf_font(d Pdf, name, ttf str) {
+	__pdf_call(d, "pdf_font", "")
+	if name == "" || has(d.state.named, name) || contains(["helvetica", "times", "courier", "symbol", "dingbats"], name) {
+		__pdf_bad(d, "the name '${name}' is taken")
+		return
+	}
+	font := __ttf_read(ttf) catch e {
+		__pdf_bad(d, "the font ${name}: ${e}")
+		return
+	}
+	d.state.named[name] = len(d.state.faces)
+	append(d.state.faces, PdfFace{name: name, base: font.name, kind: 2, up: font.up, down: font.down, ttf: font, gids: [0], letters: [0]})
+}
+
+// The bytes of the file, or the first mistake of all calls before. The document may go on after it.
+fn pdf_data(d Pdf) !str {
+	if d.state.error != "" { fail d.state.error }
+	if len(d.state.sheets) == 0 { fail "pdf_data: a document begins with pdf_new" }
+	out := __pdf_file(d)?
+	if d.state.error != "" { fail d.state.error }
+	return out
+}
+
+// ---- what the calls share ----
+
+fn __pdf_call(d Pdf, name, text str) {
+	if len(d.state.sheets) == 0 {
+		__pdf_bad(d, "${name}: a document begins with pdf_new")
+		__pdf_sheet(d)
+	}
+	d.state.call = name
+	d.state.text = text
+}
+
+// Remembers the first mistake.
+fn __pdf_bad(d Pdf, why str) {
+	if d.state.error != "" { return }
+	about := ""
+	letters := split(d.state.text, "\n")[0]
+	if letters != "" {
+		if len(letters) > 40 {
+			end := 40
+			while end > 0 && letters[end] & 0xC0 == 0x80 { end -= 1 }
+			letters = letters[..end] + "..."
+		}
+		about = ", \"${letters}\""
+	}
+	d.state.error = "${d.state.call} on page ${d.page}${about}: ${why}"
+	if d.state.call == "pdf_new" || d.state.call == "" { d.state.error = "${d.state.call}: ${why}" }
+}
+
+// Whether all of them are places on some page.
+fn __pdf_numbers(d Pdf, xs []float) bool {
+	for x in xs {
+		if !(abs(x) < 100000.0) {
+			__pdf_bad(d, "${x} is no place or size on a page")
+			return false
+		}
+	}
+	return true
+}
+
+fn __pdf_sheet(d Pdf) {
+	if len(d.state.sheets) > 0 { __pdf_close(__pdf_now(d)) }
+	w := d.width
+	h := d.height
+	if w == 0.0 { w = 595.28 }
+	if h == 0.0 { h = 841.89 }
+	// Readers show pages of up to 14400 points.
+	if !(w >= 20.0 && w <= 14400.0 && h >= 20.0 && h <= 14400.0) {
+		__pdf_bad(d, "a page is 20 to 14400 points wide and high, not ${w} x ${h}")
+		w = 595.28
+		h = 841.89
+	}
+	if !(d.margin >= 0.0 && d.margin * 2.0 <= min(w, h) - 10.0) {
+		__pdf_bad(d, "a margin of ${d.margin} leaves no room on the page")
+		d.margin = 0.0
+	}
+	append(d.state.sheets, PdfSheet{width: w, height: h, margin: d.margin})
+	d.page = len(d.state.sheets)
+	d.y = d.margin
+}
+
+fn __pdf_now(d Pdf) PdfSheet { return d.state.sheets[len(d.state.sheets) - 1] }
+
+// The width between the margins, and where the lower one begins.
+fn __pdf_body(d Pdf) float { return __pdf_now(d).width - 2.0 * d.margin }
+
+fn __pdf_bottom(d Pdf) float { return __pdf_now(d).height - d.margin }
+
+// A new page when so much does not fit under d.y, unless nothing stands above.
+fn __pdf_room(d Pdf, height float) {
+	if d.y + height > __pdf_bottom(d) + 0.01 && d.y > d.margin { __pdf_sheet(d) }
+}
+
+// ---- drawing ----
+
+// A number as PDF writes it, with three places at most.
+fn __pdf_num(x float) str {
+	n := round(abs(x) * 1000.0)
+	s := str(n / 1000)
+	if n % 1000 != 0 {
+		places := pad_left(str(n % 1000), 3, "0")
+		while ends_with(places, "0") { places = places[..len(places) - 1] }
+		s = "${s}.${places}"
+	}
+	if x < 0.0 && n != 0 { return "-${s}" }
+	return s
+}
+
+fn __pdf_nums(xs []float) str { return join(map(xs, x => __pdf_num(x)), " ") }
+
+// A colour as three numbers. The word after them says for what.
+fn __pdf_color(d Pdf, color, word str) str {
+	if color == "" { return "0 0 0 ${word}" }
+	hex := lower(color)[1..]
+	if len(hex) == 3 { hex = "${hex[..1]}${hex[..1]}${hex[1..2]}${hex[1..2]}${hex[2..]}${hex[2..]}" }
+	parts := make([]float, 0)
+	if color[0] == '#' && len(hex) == 6 {
+		for i in 0..3 {
+			n := find("0123456789abcdef", hex[2 * i..2 * i + 1]) * 16 + find("0123456789abcdef", hex[2 * i + 1..2 * i + 2])
+			if find("0123456789abcdef", hex[2 * i..2 * i + 1]) >= 0 && find("0123456789abcdef", hex[2 * i + 1..2 * i + 2]) >= 0 { append(parts, n / 255.0) }
+		}
+	}
+	if len(parts) != 3 {
+		__pdf_bad(d, "a colour is written \"#rrggbb\", not \"${color}\"")
+		return "0 0 0 ${word}"
+	}
+	return "${__pdf_nums(parts)} ${word}"
+}
+
+fn __pdf_stroke(d Pdf, x1, y1, x2, y2, width float, color str) {
+	s := __pdf_now(d)
+	w := width
+	if w <= 0.0 { w = 1.0 }
+	push(s.buf, "${__pdf_color(d, color, "RG")} ${__pdf_num(w)} w ${__pdf_nums([x1, s.height - y1])} m ${__pdf_nums([x2, s.height - y2])} l S\n")
+}
+
+fn __pdf_box(d Pdf, x, y, w, h float, pen PdfPen) {
+	s := __pdf_now(d)
+	area := "${__pdf_nums([x, s.height - y - h, w, h])} re"
+	border := pen.color != "" || pen.width > 0.0 || pen.fill == ""
+	if pen.fill != "" { push(s.buf, "${__pdf_color(d, pen.fill, "rg")} ${area} f\n") }
+	if border {
+		wide := pen.width
+		if wide <= 0.0 { wide = 1.0 }
+		push(s.buf, "${__pdf_color(d, pen.color, "RG")} ${__pdf_num(wide)} w ${area} S\n")
+	}
+}
+
+// ---- images ----
+
+// The number of an image in the document, which has each only once; -1 for one that cannot be read.
+fn __pdf_picture(d Pdf, data str) int {
+	key := sha256_hex(data)
+	if i := d.state.seen[key] { return i }
+	p := __pdf_read_image(data) catch e {
+		__pdf_bad(d, e)
+		d.state.seen[key] = -1
+		return -1
+	}
+	append(d.state.images, p)
+	d.state.seen[key] = len(d.state.images) - 1
+	return len(d.state.images) - 1
+}
+
+fn __pdf_paint(d Pdf, i int, x, y, w, h float) {
+	s := __pdf_now(d)
+	b := s.height - y - h
+	// How a camera was held: the matrix that puts the unit square of the image upright.
+	m := [w, 0.0, 0.0, h, x, b]
+	match d.state.images[i].turn {
+		2 { m = [-w, 0.0, 0.0, h, x + w, b] }
+		3 { m = [-w, 0.0, 0.0, -h, x + w, b + h] }
+		4 { m = [w, 0.0, 0.0, -h, x, b + h] }
+		5 { m = [0.0, -h, -w, 0.0, x + w, b + h] }
+		6 { m = [0.0, -h, w, 0.0, x, b + h] }
+		7 { m = [0.0, h, w, 0.0, x, b] }
+		8 { m = [0.0, h, -w, 0.0, x + w, b] }
+		else { }
+	}
+	push(s.buf, "q ${__pdf_nums(m)} cm /I${i + 1} Do Q\n")
+}
