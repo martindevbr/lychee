@@ -144,13 +144,13 @@ One line per file, from the first comment of each. [ARCHITECTURE.md](ARCHITECTUR
 | commands/can | 120 | `lychee can`: what a program can do at all, and what each of its packages can, as lines for lychee.mod |
 | commands/changed | 60 | `lychee test --changed COMMIT [file\|dir...]`: runs the tests that reach what changed since a commit, and names the changed functions that no test reaches |
 | commands/chip | 160 | What `build`, `run` and `test` do with a program for a chip: an image or an ELF file, and the simulator |
-| commands/commands | 610 | The commands: what each word after `lychee` does, their options, and the way of a program through the stages |
+| commands/commands | 600 | The commands: what each word after `lychee` does, their options, and the way of a program through the stages |
 | commands/cover_report | 100 | The report of `lychee test --coverage`: from what test programs noted, the lines that did not run |
 | commands/dev | 530 | `lychee dev main.lych`: runs a program and starts it anew when its files change |
 | commands/externs | 60 | Which functions of C libraries a program may call on the system it is built for |
 | commands/flash | 260 | `lychee flash`: builds a program for a chip and writes it into the one on a serial port; `build` and `run` for chips |
 | commands/fmt | 220 | `fmt`: files in the canonical layout, in place, and `fmt --check` for CI |
-| commands/ios | 80 | `build --target ios`: the page of a program as an app for iPhone and iPad, a directory NAME.app for the simulator |
+| commands/ios | 120 | `build --target ios`: the page of a program as an app for iPhone and iPad, a directory NAME.app for the simulator, or NAME.ipa for a phone |
 | commands/library | 170 | `lychee build --lib`: a .dll, .so or .dylib, with a header for C and a module for Python beside it |
 | commands/library_python | 210 | The module for Python that `lychee build --lib` writes beside a library: ctypes, and nothing to install |
 | commands/limits | 90 | The limits of a program, from lychee.mod and from `lychee run --only`, in every compilation of a project that sets some |
@@ -209,8 +209,9 @@ One line per file, from the first comment of each. [ARCHITECTURE.md](ARCHITECTUR
 | interp/state | 370 | Part of interp: what a running program is made of: its memory, threads and frames, and how memory is reached |
 | interp/tape | 260 | Part of interp: reads a recording, which std/os_linux_record.lych has written. docs/RECORDING.md describes the file |
 | interp_tests | 180 | Tests of the interpreter written in Lychee: whole programs, by their exit code, and the map of the checking mode |
-| ios/app | 120 | An app for iOS around a page: its Info.plist and the files of its directory |
+| ios/app | 100 | An app for iOS around a page: its Info.plist and the files of its directory |
 | ios/icon | 130 | The picture of an app for iOS: in the sizes of the system and on a ground, because iOS shows no hole in it but black |
+| ios/plist | 160 | Property lists, the form in which iOS reads what an app says of itself: written as XML, read from a provisioning profile, and written as DER for the rights ... |
 | ios/shell/dialogs | 100 | Part of the shell of an app for iOS: alert(), confirm() and prompt() of the page, and what stands there when its server does not answer |
 | ios/shell/files | 40 | Part of the shell of an app for iOS: files that the page gives to the user (`app allow downloads`), who chooses the place |
 | ios/shell/main | 170 | Part of the shell of an app for iOS: its start, its one screen with the browser view, its colours, and the links that open it |
@@ -218,6 +219,8 @@ One line per file, from the first comment of each. [ARCHITECTURE.md](ARCHITECTUR
 | ios/shell/objc | 120 | Part of the shell of an app for iOS: Objective-C by the functions of its runtime, for what the other files do with the system |
 | ios/shell/page | 160 | Part of the shell of an app for iOS: the class LycheePage, which the browser view asks for files, about links, and for dialogs |
 | ios/shell | 10 | The shell of an app for iOS as one program: the files of ios/shell, which the compiler builds for iOS with each app |
+| ios/sign | 250 | The signature of an app for iOS: the list of its files with their sums, and in the program the sums of its own pages, of its Info.plist, of that list and of ... |
+| ios_tests | 200 | Tests of the apps for iOS that the compiler writes, by reading them again without a Mac. lychee test compiler/ios_tests.lych .github/workflows/ios.yml tries ... |
 | ir/ir | 410 | The intermediate form between the typed tree and machine code |
 | ir/single | 50 | Floats of 32 bits, worked out with ints: what IU_F2S and IU_S2F do, for the interpreter and the proofs |
 | ir/vectors | 280 | Programs for vectors: their operations, and which register each value gets. opt/vec.lych makes them, x64/vec.lych writes them out |

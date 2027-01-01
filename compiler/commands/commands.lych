@@ -575,12 +575,7 @@ fn lyc_main(o Args) int {
 	if o.cmd == "run" && o.rest[0] == "--only" && !run_only(o) { return 1 }
 	if o.rest[0] == "--record" && (o.cmd == "run" || o.cmd == "test") { return rc_run(o) }
 	path := o.rest[0]
-	if (o.android || o.ios) && (o.cmd == "run" || o.cmd == "test") {
-		phone := "android"
-		if o.ios { phone = "ios" }
-		error("an app runs on a phone: `lychee build --target ${phone} ${path}` writes it; `lychee ${o.cmd} --target wasm ${path}` runs the same program here")
-		return 1
-	}
+	if needs_phone(o, path) { return 1 }
 	if o.cmd == "summary" { return summary(o, path) }
 	if o.cmd == "build" { return build(o) }
 	if o.cmd == "run" { return run_command(o, path) }

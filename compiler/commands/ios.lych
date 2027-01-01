@@ -110,3 +110,12 @@ fn replace_app(out str, files map[str]str) ! {
 		} else { write_file(at, data) catch e { fail "cannot write ${at}: ${last_error()}" } }
 	}
 }
+
+// Whether a command would have to run an app here, after saying what does instead.
+fn needs_phone(o Args, path str) bool {
+	if !(o.android || o.ios) || (o.cmd != "run" && o.cmd != "test") { return false }
+	phone := "android"
+	if o.ios { phone = "ios" }
+	error("an app runs on a phone: `lychee build --target ${phone} ${path}` writes it; `lychee ${o.cmd} --target wasm ${path}` runs the same program here")
+	return true
+}
