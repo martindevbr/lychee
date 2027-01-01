@@ -58,6 +58,7 @@ A section may be left out or repeated, and the text behind it is read both ways,
 | `<s{{#a}}cript{{/a}}>`, `<{{{x}}}script>` and a value behind it | `<script>` in one piece |
 | `href="{{scheme}}://{{host}}/"`, `"{{base}}:{{port}}"` | the scheme, `https://{{host}}:{{port}}/`, or the whole address as one value |
 | `href="javascript:f('{{x}}')"`, `data:text/html,{{x}}`, `data:{{type}};base64,{{x}}` | `onclick="f('{{x}}')"`, and the type in the template: `data:image/png;base64,{{x}}`. `image/`, `audio/`, `video/` and `font/` are right, but `image/svg+xml` not in a frame |
+| `src="{{#a}}{{a}}{{/a}}{{^a}}https://host/b.png{{/a}}"` | the part without the value first: `src="{{^a}}https://host/b.png{{/a}}{{#a}}{{a}}{{/a}}"`, or a section around each whole `src="..."` |
 | `srcdoc="{{x}}"` | `srcdoc="{{attr:x}}"` when the HTML is your own |
 | a value behind `{{#a}}href="{{/a}}{{^a}}title="{{/a}}`, `{{#a}}<!--{{/a}}` or `class={{#a}}"b"{{/a}}` | sections around whole tags, whole attributes, or a part of one value, with the quotes outside |
 | an address that begins with an entity for a letter, a space or `:` | the sign itself |
