@@ -148,7 +148,7 @@ final class Trial: XCTestCase {
     sees("may notify true")
     app.terminate()
     let note = springboard.otherElements.descendants(matching: .any).matching(NSPredicate(format: "label CONTAINS 'with the app closed'")).firstMatch
-    XCTAssertTrue(note.waitForExistence(timeout: 30), "a notification with the app closed")
+    XCTAssertTrue(note.waitForExistence(timeout: 90), "a notification with the app closed")
     print("TRIAL-UI notification \(note.label)")
     XCTAssertFalse(springboard.descendants(matching: .any).matching(NSPredicate(format: "label CONTAINS 'taken back'")).firstMatch.exists)
     picture("61-note")

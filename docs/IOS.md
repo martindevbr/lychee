@@ -7,7 +7,7 @@ lychee build --target ios notes.lych                  notes.app, for the simulat
 lychee build --target ios notes.lych -o notes.ipa     for a phone, when your certificate from Apple signs it
 ```
 
-Nothing else is needed to build, on Windows and Linux too: no Mac, no Xcode. The app needs iOS 16 (2022) or later. Only the simulator has run one so far, in `.github/workflows/ios.yml`; **no real iPhone has.**
+Nothing else is needed to build, on Windows and Linux too: no Mac, no Xcode. The app needs iOS 16 (2022) or later. Only the simulator has run one so far, with iOS 18.5 and 26.2 (`.github/workflows/ios.yml`); **no real iPhone has,** and nothing older than 18.5.
 
 An app shows the page of the program in the browser view of the system, WKWebView, around a program for ARM64 that `lychee` writes too. The program itself runs as WebAssembly there.
 
