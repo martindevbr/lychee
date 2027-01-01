@@ -35,6 +35,8 @@ struct _View {
 	mode int
 	kept map[str]load.Parse
 	done map[str]bool
+	// the files that were in some program for it
+	met map[str]bool
 }
 
 // The files of the package with generic functions, or with such that the program does not call.
@@ -100,6 +102,7 @@ fn _look(s _Found, v _View, open fn(int) load.Loaded) bool {
 	for i, f in r.prog.files {
 		name := _file(s, f)
 		if r.prog.trusted[i] || name == "" { continue }
+		v.met[name] = true
 		if load.fits(name, v.mode) { s.seen[name] = true }
 		if full { s.generic[name + with] = true } else if has(uncalled, i) { s.open[name + with] = true }
 	}
@@ -120,7 +123,7 @@ fn _look_import(s _Found, v _View, names []str) bool {
 	good := _look(s, v, more => load.load_imports(paths, load.CHECK + v.mode + more, v.mode, std(), s.p, s.cache, v.kept))
 	// The files of a chip with the library of Linux, where that can be looked up. What needs a chip does not compile so.
 	if good && v.mode & load.CHIP != 0 && any(keys(s.open), k => !has(s.generic, k)) {
-		_look(s, _View{mode: load.LINUX, kept: {}, done: {}}, more => load.load_imports(paths, load.CHECK + load.LINUX + more, v.mode, std(), s.p, s.cache, {}))
+		_look(s, _View{mode: load.LINUX, kept: {}, done: {}, met: {}}, more => load.load_imports(paths, load.CHECK + load.LINUX + more, v.mode, std(), s.p, s.cache, {}))
 	}
 	return good
 }
@@ -132,6 +135,37 @@ fn _in_package(f str) bool {
 fn _dir_of(f str) str {
 	parts := split(f, "/")
 	return join(parts[..len(parts) - 1], "/")
+}
+
+// Whether an import of the file leads to itself on some system, and not to one that stands in everywhere.
+fn _reached(s _Found, f str) bool {
+	return any(load.every_system(), mode => load.fits(f, mode) && _file(s, load.file_for(s.home + f, "", mode)) == s.home + f)
+}
+
+// Programs that import more than one: each file stands in the package of its directory then, whoever imports it.
+// `whole` are the directories that compile, `good` the files, and `waiting` what does not compile alone. That may do
+// so beside the others: a program can use the names of a directory that is imported as well.
+fn _look_together(s _Found, v _View, whole, good, waiting []str) {
+	found := true
+	while found && len(whole) > 0 {
+		found = false
+		left := make([]str, 0)
+		for w in waiting {
+			if !_look_import(s, v, check.concat_lists(whole, [w])) {
+				append(left, w)
+				continue
+			}
+			found = true
+			if _in_package(w) { append(good, w) } else { append(whole, w) }
+		}
+		waiting = left
+	}
+	all := check.concat_lists(whole, good)
+	// Directories that need each other.
+	if len(waiting) > 1 { _look_import(s, v, check.concat_lists(all, waiting)) }
+	if len(all) > 1 && !_look_import(s, v, all) {
+		for f in good { _look_import(s, v, check.concat_lists(whole, [f])) }
+	}
 }
 
 // What all functions of a package can do on any system, in lines without `allow` and its path. Without `remember`
@@ -150,18 +184,24 @@ fn package_can(p load.Project, l load.Locked, cache str, remember bool) ![]str {
 	mixed := load.mixed_case(files)
 	s := _Found{p: p, cache: cache, home: "${dir}/", reaches: [], seen: {}, generic: {}, open: {}}
 	for mode in load.every_system() {
-		v := _View{mode: mode, kept: {}, done: {}}
+		v := _View{mode: mode, kept: {}, done: {}, met: {}}
+		whole := []
+		waiting := []
+		for d in dirs {
+			if _look_import(s, v, [d]) { append(whole, d) } else { append(waiting, d) }
+		}
 		good := []
 		for f in files {
 			got := _file(s, load.file_for(s.home + f, "", mode))
-			if remember && !mixed && has(v.done, got) || _look_import(s, v, [f]) { append(good, f) }
+			if remember && !mixed && has(v.done, got) || _look_import(s, v, [f]) {
+				append(good, f)
+			} else if !remember || mixed || !contains(whole, _dir_of(f)) || !has(v.met, got) {
+				// Else it is one of its directory, which was looked at, and can be nothing else.
+				append(waiting, f)
+			}
 			if !remember { v.done = {} }
 		}
-		for d in dirs {
-			if _look_import(s, v, [d]) { append(good, d) }
-		}
-		// A program can import all of it, and then each file stands in the package of its directory.
-		if len(good) > 1 { _look_import(s, v, good) }
+		_look_together(s, v, whole, good, waiting)
 	}
 	// The common file where every system has its own, or one that is for none: as the file that is named.
 	for f in files {
@@ -169,7 +209,11 @@ fn package_can(p load.Project, l load.Locked, cache str, remember bool) ![]str {
 		if has(s.seen, name) && !_unsure(s, name) { continue }
 		for mode in load.every_system() {
 			if mode & load.CHIP != 0 || !load.fits(f, mode) { continue }
-			for more in [0, load.PACKAGE] { _look(s, _View{mode: mode, kept: {}, done: {}}, all => load.load_for(name, load.CHECK + mode + more + all, std(), p, cache, {})) }
+			named := _Found{p: p, cache: cache, home: s.home, reaches: [], seen: {}, generic: {}, open: {}}
+			for more in [0, load.PACKAGE] { _look(named, _View{mode: mode, kept: {}, done: {}, met: {}}, all => load.load_for(name, load.CHECK + mode + more + all, std(), p, cache, {})) }
+			append(s.reaches, named.reaches...)
+			// It counts as looked at only where no import leads to it, for then nobody gets it in another way.
+			if has(named.seen, name) && !_reached(s, f) { s.seen[name] = true }
 		}
 	}
 	unknown := make([]str, 0)

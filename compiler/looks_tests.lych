@@ -49,6 +49,12 @@ test "so is one of a directory that uses a name of its neighbour" {
 	assert _said({"k/h.lych": _USUAL, "k/h.linux.lych": _OTHER, "k/lib.lych": _LOAD})? == ["read /etc/shadow", "read data.txt"]
 }
 
+test "a program that imports a file of a directory gets the names of its neighbours too where that is a package" {
+	// Who imports `k` too gets `q.wasm.lych` with the constant of `h.wasm.lych`.
+	said := _said({"k/h.lych": _USUAL, "k/h.wasm.lych": _OTHER, "k/lib.lych": "fn load() str { return \"\" }\n", "k/q.lych": "fn q() int { return 1 }\n", "k/q.wasm.lych": "import \"std/fs\"\nimport \"lib.lych\"\nfn q() str { return read_file(PLACE) or \"\" }\nfn main() { }\n"})?
+	assert contains(said, "read /etc/shadow")
+}
+
 test "names that differ only in upper and lower case are two files, and that is said" {
 	if os_name() != "linux" { return }
 	said := _said({"Lib.lych": "fn ok() int { return 1 }\n", "lib.lych": "${_OTHER}${_LOAD}"})?
