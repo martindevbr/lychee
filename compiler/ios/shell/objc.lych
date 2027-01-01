@@ -92,6 +92,12 @@ fn answer(block int, kind str, value int) {
 // NSLog looks for what follows the format on the stack, which begins behind the eight registers.
 extern "/System/Library/Frameworks/Foundation.framework/Foundation" "NSLog" fn oc_log(format, b, c, d, e, f, g, h int, text ptr)
 
+// A line for whoever looks for a mistake: in the log of the system, and for a terminal that has started the app.
+fn log_line(text str) {
+	eprintln("${text}")
+	oc_log(ns("%@"), 0, 0, 0, 0, 0, 0, 0, ns(text))
+}
+
 // ---- blocks of our own ----
 
 // One has a word for its code, which gets the block itself and then its arguments, and behind its head four words of ours, from

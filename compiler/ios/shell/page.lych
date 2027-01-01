@@ -15,9 +15,7 @@ const HEARD = "(() => {
 })()"
 
 fn _heard(me, name, from, message int) {
-	text := text_of(send(send(message, "body"), "description"))
-	eprintln("${text}")
-	oc_log(ns("%@"), 0, 0, 0, 0, 0, 0, 0, ns(text))
+	log_line(text_of(send(send(message, "body"), "description")))
 }
 
 // ---- the files of the app ----
@@ -108,7 +106,8 @@ fn _where(me, name, view, action, decide int) {
 		answer(decide, "q", 1)
 		return
 	}
-	here := _ours(url)
+	// about:blank is the page that says that there is no connection.
+	here := _ours(url) || text_of(send(url, "absoluteString")) == "about:blank"
 	answer(decide, "q", int(here && target != 0))
 	if !here { _out(url) }
 }
@@ -154,5 +153,6 @@ fn page_class() {
 	offline(c)
 	files(c)
 	notes(c)
+	strokes(c)
 	oc_done(c)
 }

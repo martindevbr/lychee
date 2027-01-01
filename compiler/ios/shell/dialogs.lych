@@ -88,7 +88,7 @@ if (own) { document.getElementById('text').textContent = own[0]; document.getEle
 
 fn _failed(me, name, view, going, error int) {
 	code := send(error, "code")
-	eprintln("the page did not load: ${text_of(send(error, "localizedDescription"))}")
+	log_line("the page did not load: ${text_of(send(error, "localizedDescription"))}")
 	// Another page began to load, or it has become a download: that is no failure.
 	if fact("Server") == "" || code == -999 || code == 102 { return }
 	send2(view, "loadHTMLString:baseURL:", ns(replace(_AWAY, "{{home}}", home())), 0)

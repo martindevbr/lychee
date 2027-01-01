@@ -44,6 +44,12 @@ final class Trial: XCTestCase {
       edge.press(forDuration: 0.1, thenDragTo: far, withVelocity: speed, thenHoldForDuration: 0)
       print("TRIAL-UI stroke of \(speed.rawValue): \(there.waitForExistence(timeout: 5))")
     }
+    if !there.exists {
+      tap("Own")
+      edge.press(forDuration: 0.1, thenDragTo: far)
+      app.coordinate(withNormalizedOffset: CGVector(dx: 0.02, dy: 0.6)).press(forDuration: 0.1, thenDragTo: far)
+      sleep(2)
+    }
     sees("Pressed 2, at /page/1")
     picture("11-back")
   }

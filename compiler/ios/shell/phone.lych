@@ -44,5 +44,17 @@ fn ordered(order str) str {
 	} else if p[0] == "file" && len(p) == 4 { _share_file(p[1], p[3]) } else if p[0] == "awake" && len(p) == 2 {
 		send1(send(oc_class("UIApplication"), "sharedApplication"), "setIdleTimerDisabled:", int(p[1] == "1"))
 	} else if p[0] == "buzz" && len(p) == 2 { _buzz(p[1]) }
+	if p[0] == "own" {
+		l := send(web, "backForwardList")
+		log_line("TRIAL can go back ${yes(send(web, "canGoBack"))}, list ${send(send(l, "backList"), "count")} ${text_of(send(send(send(l, "backItem"), "URL"), "absoluteString"))}")
+		send1(web, "setAllowsBackForwardNavigationGestures:", 0)
+		r := send2(send(oc_class("UIScreenEdgePanGestureRecognizer"), "alloc"), "initWithTarget:action:", answers, oc_name("lycheeStroke:"))
+		send1(r, "setEdges:", 2)
+		send1(web, "addGestureRecognizer:", r)
+	}
 	return ""
 }
+
+fn _stroke(me, name, r int) { log_line("TRIAL stroke ${send(r, "state")}") }
+
+fn strokes(c int) { oc_on1(c, oc_name("lycheeStroke:"), _stroke, "v@:@") }
