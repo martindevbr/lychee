@@ -210,7 +210,8 @@ fn mismatch(c Ck, e tree.TE, want int, what str) {
 		fix = own_fix(c, got, want)
 		if contains(what, " of sort_") { fix = "write `sort_by(xs, x => x)`" }
 	}
-	error(c, e.pos, "E012", "${what}: expected ${show(c, want)}, got ${show(c, got)}", fix)
+	two := apart_names(c, want, got)
+	error(c, e.pos, "E012", "${what}: expected ${two[0]}, got ${two[1]}", fix)
 }
 
 // The raw address of a list in the library: when `[]` became a list of ints by its first use, a number may have

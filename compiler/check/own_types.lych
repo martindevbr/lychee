@@ -182,17 +182,23 @@ fn own_op(c Ck, op str, l, r tree.TE, pos int) ?tree.TE {
 	if !c.named { return none }
 	lb := over(c, l.ty)
 	rb := over(c, r.ty)
+	text := op == "+" && (bare(c, l.ty) == tree.TY_STR || bare(c, r.ty) == tree.TY_STR)
+	if lb < 0 && rb < 0 && op != "==" && op != "!=" && op != "&&" && op != "||" && !text {
+		// An optional of one is nothing to work with, nor is it the base.
+		for e in [l, r] { if _own_opt(c, e.ty) { return _unwrap_first(c, op, e, pos) } }
+	}
 	if lb < 0 && rb < 0 || op == "&&" || op == "||" { return none }
 	// Text plus any value is a text, as ever.
-	if op == "+" && (bare(c, l.ty) == tree.TY_STR || bare(c, r.ty) == tree.TY_STR) { return te_concat(ck_to_str(c, l), ck_to_str(c, r), pos) }
+	if text { return te_concat(ck_to_str(c, l), ck_to_str(c, r), pos) }
 	t := l.ty
 	b := lb
 	if lb < 0 {
 		t = r.ty
 		b = rb
 	}
-	n := show(c, t)
+	n := here(c, t)
 	both := l.ty == r.ty
+	if op != "==" && op != "!=" { for e in [l, r] { if _own_opt(c, e.ty) { return _unwrap_first(c, op, e, pos) } } }
 	out := t
 	if cmp_op(op) { out = tree.TY_BOOL }
 	done := te_at(tree.TeBinary(op, l, r), out, pos)
@@ -235,13 +241,31 @@ fn own_op(c Ck, op str, l, r tree.TE, pos int) ?tree.TE {
 	if lb < 0 { other = l.ty }
 	fix := own_fix(c, other, t)
 	if lb >= 0 && rb >= 0 { fix = "they are types of their own; when that is meant, compare or add what is in them: `${word}(x)` and `${show(c, rb)}(y)`" }
+	if other == tree.TY_FLOAT && b == tree.TY_INT && cmp_op(op) { fix = "write `float(x)` for the ${n}" }
 	if !cmp_op(op) && op != "+" && op != "-" && (lb < 0 || rb < 0) {
 		fix = own_fix(c, other, b)
-		if other == tree.TY_FLOAT && b == tree.TY_INT { fix = "write `${n}(int(float(a) ${op} b))`, which drops the fraction" } else if contains([tree.TY_INT, tree.TY_BYTE], other) { fix = "convert with `${word}(x)`" }
+		if other == tree.TY_FLOAT && b == tree.TY_INT {
+			// Times a fraction it is a part of it; a fraction divided by it is none.
+			fix = "write `${n}(int(float(a) ${op} b))`, which drops the fraction"
+			if lb < 0 && op == "*" { fix = "write `${n}(int(a * float(b)))`, which drops the fraction" }
+			if lb < 0 && op == "/" { fix = "write `a / float(b)`, which is a float" }
+			if op == "%" { fix = "write `int(x)` for the float, which drops the fraction" }
+		} else if contains([tree.TY_INT, tree.TY_BYTE], other) {
+			fix = "convert with `${word}(x)`"
+			if lb < 0 && op == "/" { fix = "write `${word}(a) / ${word}(b)`, which is ${_a(word)}" }
+		}
 	}
 	if fix == "" { fix = "both sides must have the same type" }
-	error(c, pos, "E012", "cannot ${what} ${show(c, l.ty)} ${join} ${show(c, r.ty)} in '${op}'", fix)
+	two := apart_names(c, l.ty, r.ty)
+	error(c, pos, "E012", "cannot ${what} ${two[0]} ${join} ${two[1]} in '${op}'", fix)
 	return bad
+}
+
+fn _own_opt(c Ck, t int) bool { return tree.tt_is_opt(c.tt, t) && over(c, c.tt.a[t]) >= 0 }
+
+fn _unwrap_first(c Ck, op str, e tree.TE, pos int) tree.TE {
+	mismatch(c, e, c.tt.a[e.ty], "operand of '${op}'")
+	return te_at(tree.TeInt(0), tree.TY_ERR, pos)
 }
 
 fn _a(word str) str {
@@ -259,26 +283,29 @@ fn own_fix(c Ck, got, want int) str {
 	if from >= 0 && to < 0 {
 		word := show(c, from)
 		if want == from || want == tree.TY_STR || (want == tree.TY_FLOAT && from != tree.TY_STR) { return "convert with `${show(c, want)}(x)`" }
+		if want == tree.TY_INT && from == tree.TY_FLOAT { return "convert with `int(x)`, which drops the fraction" }
 		if want == tree.TY_INT && from != tree.TY_STR { return "convert with `int(x)`" }
 		if want == tree.TY_BYTE && from == tree.TY_INT { return "convert with `byte(int(x))`" }
 		return "`${word}(x)` gives the ${word} in it"
 	}
 	if to >= 0 {
-		n := show(c, want)
+		n := here(c, want)
 		word := show(c, to)
+		drops := ""
+		if to == tree.TY_INT && bare(c, got) == tree.TY_FLOAT { drops = ", which drops the fraction" }
 		if got == to || is_dyn(c, got) { return "convert with `${n}(x)`" }
-		if from >= 0 && from != to { return "they are types of their own; when that is meant: `${n}(${_as_plain(c, from, to)})`" }
+		if from >= 0 && from != to { return "they are types of their own; when that is meant: `${n}(${_as_plain(c, from, to)})`${drops}" }
 		if from >= 0 { return "they are types of their own; when that is meant: `${n}(${word}(x))`" }
 		way := _as_plain(c, got, to)
-		if way != "" { return "convert with `${n}(${way})`" }
+		if way != "" { return "convert with `${n}(${way})`${drops}" }
 		return ""
 	}
 	if is_dyn(c, got) && bare(c, want) != want {
-		t := show(c, want)
+		t := here(c, want)
 		return "write the type where the value is made: `${t}{...}`, or `json_decode[${t}](text)?` for a text"
 	}
 	if tree.tt_is_list(tt, got) && tree.tt_is_list(tt, want) && bare(c, got) == bare(c, want) {
-		made := show(c, tt.a[want])
+		made := here(c, tt.a[want])
 		if over(c, tt.a[got]) >= 0 || over(c, tt.a[want]) >= 0 { return "make a list of them: `map(xs, x => ${made}(x))`" }
 	}
 	return ""

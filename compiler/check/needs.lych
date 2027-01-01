@@ -27,8 +27,8 @@ struct Probe {
 	types map[int]str
 	names map[str]str
 	needs []Need
-	// something was wrong that no type parameter is to blame for
-	other bool
+	// what is wrong that no type parameter is to blame for: the places
+	others []Found
 }
 
 // Where an error was found, when that is another place than it names, and in which instance.
@@ -61,7 +61,8 @@ fn need_minus(c Ck, e tree.TE, pos int) ?tree.TE {
 	return te_at(tree.TeUnary("-", e), e.ty, pos)
 }
 
-const _WORDS = [["len needs ", "len"], ["cannot index ", "[i]"], ["cannot slice ", "[a..b]"], ["cannot iterate ", "for"]]
+const _WORDS = [["len needs ", "len"], ["cannot index ", "[i]"], ["cannot slice ", "[a..b]"], ["cannot iterate ", "for"],
+	["float() ", "float(x)"], ["int() ", "int(x)"], ["match needs ", "match"]]
 
 // An error in such a body, as what it asks of the type that it names.
 fn need_of(c Ck, p Probe, pos int, msg str) {
@@ -78,6 +79,10 @@ fn need_of(c Ck, p Probe, pos int, msg str) {
 			n.words = "has to be a key of a map"
 			n.short = "map key"
 		}
+		if n.words == "" && starts_with(msg, "the key of sort_by ") {
+			n.words = "has to be a key to sort by"
+			n.short = "sort key"
+		}
 		for w in _WORDS {
 			if n.words != "" || !starts_with(msg, w[0]) { continue }
 			n.words = "needs `${w[1]}`"
@@ -93,7 +98,7 @@ fn need_of(c Ck, p Probe, pos int, msg str) {
 		if n.words != "" { _note(c, p, n) }
 		return
 	}
-	p.other = true
+	append(p.others, Found{file: c.file, pos: pos, inst: 0})
 }
 
 fn _until(s, end str) str {
@@ -138,7 +143,7 @@ fn _keys_in(c Ck, p Probe, t, pos int) {
 // What the generic function g needs, in the order of its body.
 fn needs_of(c Ck, prog Program, g PFunc) Probe {
 	if p := c.probed[g.name] { return p }
-	p := Probe{types: {}, names: {}, needs: []}
+	p := Probe{types: {}, names: {}, needs: [], others: []}
 	c.probed[g.name] = p
 	diags := c.diags
 	pending := c.pending
@@ -206,7 +211,8 @@ fn all_needs(prog Program, library bool) ?map[str]str {
 	for f in prog.funcs {
 		if len(f.tparams) == 0 || prog.trusted[f.file] != library || starts_with(f.name, "__") { continue }
 		p := needs_of(c, prog, f)
-		if p.other && !library { return none }
+		// Its own errors come first.
+		if len(p.others) > 0 && !library { continue }
 		out[written(f.name)] = needs_text(p)
 	}
 	return out
@@ -226,7 +232,7 @@ fn at_calls(c Ck, prog Program) {
 	}
 	for i, d in c.diags {
 		now := d
-		if e := calls[i] { now = e } else if d.found > 0 && has(moved, c.found[d.found - 1].inst) {
+		if e := calls[i] { now = e } else if d.found > 0 && has(moved, c.found[d.found - 1].inst) && !_of_its_own(c, prog, c.found[d.found - 1]) {
 			// What follows from the same: the sum that is none cannot be returned either.
 			continue
 		}
@@ -235,6 +241,12 @@ fn at_calls(c Ck, prog Program) {
 		if !any(out, o => o.file == now.file && o.line == now.line && o.col == now.col && o.msg == now.msg) { append(out, now) }
 	}
 	c.diags = out
+}
+
+// Whether the error is there for every type.
+fn _of_its_own(c Ck, prog Program, f Found) bool {
+	p := needs_of(c, prog, c.pending[f.inst].tmpl)
+	return any(p.others, o => o.file == f.file && o.pos == f.pos)
 }
 
 fn _need_at(p Probe, f Found, msg str) ?Need {
@@ -311,7 +323,8 @@ fn _need_fix(c Ck, p Pending, n Need, t int, by, fix str) str {
 		if by != "" { how = "`less(a, b)` instead of ${by}" }
 		return "numbers and texts have it; for others give ${name} one more parameter, `less fn(${n.tparam}, ${n.tparam}) bool`, write ${how} in it, and call it with `${call}`"
 	}
-	if n.op != "" {
+	if n.short == "match" { return "call ${name} with an enum, a number or a text" }
+	if n.op != "" || contains(["float(x)", "int(x)", "sort key"], n.short) {
 		field := _field_of(c, t, numbers)
 		if field == "" { return "call ${name} with numbers" }
 		list := tree.tt_list(c.tt, t)
