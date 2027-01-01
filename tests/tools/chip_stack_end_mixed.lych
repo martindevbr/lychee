@@ -1,0 +1,125 @@
+// A full stack is caught again and again while texts, lists, maps, sorting and rings change; after each time all
+// live data is checked. It must begin with "fine".   lychee run --target esp32c3 tests/tools/chip_stack_end_mixed.lych
+struct P { n int  name str  kids []P  at map[str]int  up ?P }
+struct W {
+	xs []int
+	ss []str
+	m map[str]str
+	im map[int][]int
+	ps []P
+	buf []byte
+	runs int
+	words str
+}
+fn mk(n int) P {
+	p := P{n: n, name: "p${n}", kids: [P{n: n + 1, name: "p${n + 1}"}], at: {"a": n}}
+	for k in p.kids { k.up = p }
+	if n % 3 == 0 { p.kids[0].kids = [P{n: n + 2, name: "p${n + 2}", up: p}, P{n: 5, name: "p5", up: p.kids[0]}] }
+	return p
+}
+fn down(n, x int) int {
+	if n == 0 { return x }
+	t := "${n} and ${x}"
+	return down(n - 1, x) + len(t) - len(t)
+}
+fn okp(p P) bool { return p.name == "p${p.n}" && all(p.kids, k => okp(k)) && (p.at["a"] or p.n) == p.n }
+fn op(w W, k, i int) int {
+	if k == 0 { append(w.xs, len(w.xs)) }
+	if k == 1 { append(w.ss, "s${len(w.ss)}") }
+	if k == 2 { w.m["k${i % 97}"] = "v${i % 97}" + repeat("-", i % 50) }
+	if k == 3 {
+		l := w.im[i % 13] or []
+		append(l, i % 13)
+		w.im[i % 13] = l
+	}
+	if k == 4 { append(w.ps, mk(i % 50)) }
+	if k == 5 { if len(w.ps) > 3 { w.ps[i % 3] = mk(i) } }
+	if k == 6 { if len(w.ps) > 6 { remove(w.ps, 2) } }
+	if k == 7 {
+		ys := make([]int, 0)
+		for j in 0..20 + i % 20 { append(ys, (j * 7919 + i) % 101) }
+		if i % 2 == 0 { sort_by(ys, y => -y) } else { sort(ys, (a, b) => a > b) }
+		for j in 1..len(ys) { if ys[j - 1] < ys[j] { println("BROKEN sort") } }
+		return ys[0]
+	}
+	if k == 8 {
+		t := repeat("ab${i}", 10 + i % 60)
+		q := split(t, "a")
+		if join(q, "a") != t { println("BROKEN text") }
+		return len(upper(t))
+	}
+	if k == 9 { if len(w.ss) > 20 { w.ss = w.ss[..5] } }
+	if k == 10 { if len(w.xs) > 200 { w.xs = [] } }
+	if k == 11 { w.im = {} }
+	if k == 12 { if len(w.ps) > 0 { pop(w.ps) } }
+	if k == 13 { if len(w.m) > 40 { delete(w.m, "k${i % 97}") } }
+	if k == 14 {
+		push(w.buf, "abcdefg")
+		if len(w.buf) > 700 { w.buf = [] }
+	}
+	if k == 15 {
+		append(w.im[99] or [], 1)
+		zs := map(w.ps, p => p)
+		sort_by(zs, p => down(i % 30, p.n))
+		w.ps = zs
+	}
+	if k == 16 {
+		w.words += " word${i}"
+		if len(w.words) > 900 { w.words = "" }
+	}
+	if k == 17 {
+		sort(w.ps, (a, b) => down(i % 40, a.n) < b.n)
+	}
+	return 1
+}
+fn deep(w W, r []int, d int) int {
+	r[0] = (r[0] * 1103515245 + 12345) & 0x7fffffff
+	k := r[0] >> 8
+	n := op(w, k % 18, k >> 5)
+	if d == 0 { return n }
+	if k & 16 != 0 { return deep(w, r, d - 1) + n }
+	return wide(w, r, d - 1, "${k}", k, k + 1, k + 2) + n
+}
+fn wide(w W, r []int, d int, s str, a, b, c int) int {
+	xs := make([]int, a % 30)
+	t := s + "x"
+	n := deep(w, r, d) + a * b - c
+	return n + len(xs) + len(t)
+}
+fn pad(n int, w W, r []int) int {
+	if n == 0 { return deep(w, r, 1000) }
+	return pad(n - 1, w, r) + 1
+}
+fn check(w W) str {
+	for i, x in w.xs { if x != i { return "xs" } }
+	for i, s in w.ss { if s != "s${i}" { return "ss ${i} ${s}" } }
+	for k, v in w.m {
+		if v[..len(k)] != "v" + k[1..] { return "m ${k} ${v}" }
+		if (w.m[k] or "?") != v { return "m lookup" }
+	}
+	for k, v in w.im { for x in v { if x != k { return "im" } } }
+	for p in w.ps { if !okp(p) { return "ps" } }
+	for i, b in w.buf { if b != "abcdefg"[i % 7] { return "buf" } }
+	for p in w.ps { for k in p.kids { if q := k.up { if q.n != p.n || q.name != p.name { return "ring" } } } }
+	if w.words != "" { for t in split(w.words[1..], " ") { if t[..4] != "word" { return "words" } } }
+	return ""
+}
+fn main() {
+	r := [77]
+	w := W{}
+	why := make(map[str]int)
+	for i in 0..9 {
+		e := attempt(() => {
+			pad(i % 23, w, r)
+			return "end"
+		}) catch e { e }
+		e = e[..min(len(e), 21)]
+		why[e] = (why[e] or 0) + 1
+		x := check(w)
+		if x != "" {
+			println("BROKEN ${x} round ${i}")
+			return
+		}
+	}
+	println("fine ${why}")
+}
