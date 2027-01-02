@@ -199,6 +199,13 @@ fn _packages(w PktWork) ! {
 		at = next
 	}
 	assert !contains(read_file(paths.px_join(w.proj, "lychee.lock"))?, "unknown")
+	// The lock of an older lychee says nothing of `main`: what it did before is no news.
+	kept := filter(split(read_file(paths.px_join(w.proj, "lychee.lock"))?, "\n"), x => !contains(x, " main "))
+	_write(paths.px_join(w.proj, "lychee.lock"), join(kept, "\n"))?
+	_commit(csv, ["more.lych", "fn more() int { return 1 }\n"], "v1.2.9")?
+	look.accept = false
+	load.pk_add(w.proj, "example.com/acme/csv@v1.2.9", "../repos/csv", w.cache, look)?
+	assert contains(read_file(paths.px_join(w.proj, "lychee.lock"))?, "can example.com/acme/csv main run git\n")
 	// A link to a file of whoever downloads it. Windows gets a text in its place.
 	if os_name() == "linux" {
 		run(["ln", "-s", w.proj, paths.px_join(csv, "extra/data")])?

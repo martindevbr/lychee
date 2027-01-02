@@ -306,7 +306,7 @@ One line per file, from the first comment of each. [ARCHITECTURE.md](ARCHITECTUR
 | opt_vec_tests | 260 | Tests of the passes about vectors, floats and calls that change nothing, on instructions written by hand like those of opt_tests.lych |
 | parallel_tests | 180 | Tests of what a turn of `parallel for` may do (check/parallel_body.lych, check/apart.lych): lychee test compiler/parallel_tests.lych |
 | paths/paths | 200 | Paths, directories and the encoding of text, for the parts of the compiler that read and write files |
-| pkg_tests | 210 | Tests of packages and of the versions that `upgrade` compares |
+| pkg_tests | 220 | Tests of packages and of the versions that `upgrade` compares |
 | playground | 80 | The compiler of the playground on the website: checks main.lych and writes it as main.wasm |
 | powers/all | 250 | The program and each of its packages, looked at together |
 | powers/copies | 190 | The limits of packages while the program runs |

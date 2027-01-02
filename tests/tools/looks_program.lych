@@ -143,6 +143,29 @@ fn _file(c Chance, m Made, p Part, kind str) str {
 	return join(out, "\n") + "\n"
 }
 
+fn _plain(m Made, dir, name, text str) {
+	m.parts = filter(m.parts, p => p.dir != dir || p.name != name)
+	append(m.parts, Part{dir: dir, name: name, kinds: [""], generic: false})
+	key := "${dir}_${name}"
+	m.files["${_path(m.parts[len(m.parts) - 1])}.lych"] = "import \"std/fs\"\n${text}fn c_${key}() str { return \"\" }\nconst P_${key} = \"${key}\"\n"
+}
+
+// z1/f.lych takes PLACE from its neighbour, or from z2/y.lych where the program has z2 as a package.
+fn _borrower(c Chance, m Made) {
+	_plain(m, "z1", "f", "import \"../z2/x.lych\"\nfn f_z1_f() str { return read_file(PLACE) or \"\" }\n")
+	_plain(m, "z1", "g", "const PLACE = \"mine_${below(c, 1000)}\"\nfn f_z1_g() str { return \"\" }\n")
+	_plain(m, "z2", "x", "fn f_z2_x() str { return \"\" }\n")
+	_plain(m, "z2", "y", "const PLACE = \"theirs_${below(c, 1000)}\"\nfn f_z2_y() str { return \"\" }\n")
+}
+
+// The directory w beside the file w.lych.
+fn _beside(c Chance, m Made) {
+	_plain(m, "", "w", "fn f__w() str { return \"\" }\n")
+	_plain(m, "w", "a", "import \"../w2/h.lych\"\nfn f_w_a() str { return read_file(PLACE) or \"\" }\n")
+	_plain(m, "w", "b", "const PLACE = \"inside_${below(c, 1000)}\"\nfn f_w_b() str { return \"\" }\n")
+	_plain(m, "w2", "h", "const PLACE = \"outside_${below(c, 1000)}\"\nfn f_w2_h() str { return \"\" }\n")
+}
+
 fn made(c Chance) Made {
 	m := Made{parts: [], files: {}, loose: often(c, 15), dirs: often(c, 40)}
 	dirs := ["", "", "k", "k", "k/in"]
@@ -159,7 +182,11 @@ fn made(c Chance) Made {
 		// Where the disk tells them apart, two files.
 		if often(c, 4) { append(m.parts, Part{dir: p.dir, name: upper(p.name), kinds: [""], generic: false}) }
 	}
+	// Two shapes that chance alone makes too seldom.
+	if often(c, 12) { _borrower(c, m) }
+	if often(c, 12) { _beside(c, m) }
 	for p in m.parts {
+		if has(m.files, _name_for(p, "")) { continue }
 		for k in p.kinds { m.files[_name_for(p, k)] = _file(c, m, p, k) }
 	}
 	return m
@@ -171,8 +198,10 @@ fn compared(c Chance, dir str, t Tally) ! {
 	path := "example.com/b/x"
 	l := load.Locked{path: path, version: "v1", commit: repeat("1", 40)}
 	home := replace(load.pk_dir("${dir}/cache", path, l.commit), "\\", "/")
-	for d in ["${home}/k/in"] { paths.make_dirs(d)? }
-	for name, text in m.files { write_file("${home}/${name}", text)? }
+	for name, text in m.files {
+		paths.make_dirs(paths.dir("${home}/${name}"))?
+		write_file("${home}/${name}", text)?
+	}
 	l.hash = load.hash_dir(home)?
 	p := load.Project{root: dir, lock: [l], manifest: load.Manifest{requires: [load.Require{path: path, version: "v1"}]}}
 	fast := map(commands.package_can(p, l, "${dir}/cache", true)?, x => split(x, "  // ")[0])
@@ -187,13 +216,18 @@ fn compared(c Chance, dir str, t Tally) ! {
 		out := []
 		body := []
 		calls_main := false
-		for n in 0..1 + below(c, 3) {
+		// The pair of _borrower.
+		pair := has(m.files, "z1/f.lych") && often(c, 40)
+		count := 1 + below(c, 3)
+		if pair { count = 2 }
+		for n in 0..count {
 			q := m.parts[below(c, len(m.parts))]
+			if pair { q = filter(m.parts, x => _path(x) == ["z1/f", "z2/x"][n])[0] }
 			key := replace("${q.dir}_${lower(q.name)}", "/", "_")
 			what := "${path}/${_path(q)}.lych"
-			if often(c, 40) { what = trim_end("${path}/${q.dir}", "/") }
+			if (pair && n == 1) || (!pair && often(c, 40)) { what = trim_end("${path}/${q.dir}", "/") }
 			// The directory beside a file of its name. No program may do that.
-			if often(c, 5) && ends_with(what, "/k") { what += "/." }
+			if often(c, 50) && has(m.files, "${q.dir}.lych") && ends_with(what, "/${q.dir}") { what += "/." }
 			append(out, "import \"${what}\" as m${n}")
 			if often(c, 60) && ends_with(what, ".lych") && any(q.kinds, k => contains(m.files[_name_for(q, k)], "fn main()")) {
 				calls_main = true
