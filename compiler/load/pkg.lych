@@ -269,7 +269,12 @@ fn resolve_in(p Project, cache, path, module str, verified []str) File {
 		directory := paths.px_join(dir, name)
 		if name == "" { name = "lib.lych" }
 		name = paths.source_path(name)
-		if contains(split(replace(name, "\\", "/"), "/"), "..") { return File{msg: "'${path}' leaves the package", fix: "name a file or a directory in its repository"} }
+		parts := split(replace(name, "\\", "/"), "/")
+		if contains(parts, "..") { return File{msg: "'${path}' leaves the package", fix: "name a file or a directory in its repository"} }
+		// One way to write each: `k/.` would be the directory where `k` is the file k.lych, and so on Windows `k.`.
+		// A `/` at the end is none of them.
+		after := split(replace(path[len(l.path)..], "\\", "/"), "/")
+		if any(after, x => ends_with(x, ".") || ends_with(x, " ") || contains(x, ":")) || (len(after) > 2 && contains(after[1..len(after) - 1], "")) { return File{msg: "'${path}' is no plain path", fix: "name a file or a directory of the package, without `.`, `//`, `:` or a blank at an end"} }
 		// `lychee can` and lychee.lock do not say what tests do.
 		if ends_with(lower(name), "_test.lych") || ends_with(lower(name), "_tests.lych") { return File{msg: "'${path}' is a test of the package, which others cannot import", fix: "import a file of the package itself"} }
 		file := paths.px_join(dir, name)
