@@ -159,7 +159,7 @@ One line per file, from the first comment of each. [ARCHITECTURE.md](ARCHITECTUR
 | commands/limits | 90 | The limits of a program, from lychee.mod and from `lychee run --only`, in every compilation of a project that sets some |
 | commands/monitor | 110 | `lychee monitor`: shows what the program on a chip prints, sends it the lines that are typed, and says how it ended |
 | commands/new | 100 | `new <template> <dir>`: writes a working project from a template inside the compiler |
-| commands/package_look | 420 | What a package can do by itself, whoever calls it and on whatever system: for `lychee add`, `get` and `review` |
+| commands/package_look | 430 | What a package can do by itself, whoever calls it and on whatever system: for `lychee add`, `get` and `review` |
 | commands/profile | 100 | `lychee profile`: builds a program, runs it and says in which lines its time goes, or with --memory which lines make its objects |
 | commands/profile_perf | 200 | The counters of the Linux kernel for `lychee profile`: samples of a program from outside of it |
 | commands/profile_read | 490 | The samples of `lychee profile` (std/profile.lych says how they are written), and the report: the lines of the program's own files that cost most, with all ... |
@@ -216,12 +216,12 @@ One line per file, from the first comment of each. [ARCHITECTURE.md](ARCHITECTUR
 | ios/app | 110 | An app for iOS around a page: its Info.plist and the files of its directory |
 | ios/icon | 160 | The picture of an app for iOS: in the sizes of the system and on a ground, because iOS shows no hole in it but black |
 | ios/plist | 160 | Property lists, the form in which iOS reads what an app says of itself: written as XML, read from a provisioning profile, and written as DER for the rights ... |
-| ios/shell/dialogs | 130 | Part of the shell of an app for iOS: alert(), confirm() and prompt() of the page, and what stands there when it does not come |
+| ios/shell/dialogs | 150 | Part of the shell of an app for iOS: alert(), confirm() and prompt() of the page, and what stands there when it does not come |
 | ios/shell/files | 50 | Part of the shell of an app for iOS: files that the page gives to the user (`app allow downloads`), who chooses the place |
 | ios/shell/main | 200 | Part of the shell of an app for iOS: its start, its one screen with the browser view, its colours, and the links that open it |
 | ios/shell/notes | 60 | Part of the shell of an app for iOS: notifications (`app allow notifications`), at once or later with the app closed |
 | ios/shell/objc | 130 | Part of the shell of an app for iOS: Objective-C by the functions of its runtime, for what the other files do with the system |
-| ios/shell/page | 230 | Part of the shell of an app for iOS: the class LycheePage, which the browser view asks for files, about links, and for dialogs |
+| ios/shell/page | 260 | Part of the shell of an app for iOS: the class LycheePage, which the browser view asks for files, about links, and for dialogs |
 | ios/shell/phone | 50 | Part of the shell of an app for iOS: what std/phone asks of the app by prompt("lychee:phone", ORDER): to share a text or a file, a screen that stays on, a ... |
 | ios/shell | 10 | The shell of an app for iOS as one program: the files of ios/shell, which the compiler builds for iOS with each app |
 | ios/sign | 260 | The signature of an app for iOS: the list of its files with their sums, and in the program the sums of its own pages, of its Info.plist, of that list and of ... |
@@ -234,26 +234,23 @@ One line per file, from the first comment of each. [ARCHITECTURE.md](ARCHITECTUR
 | limits_tests | 180 | Tests of limits for one run (`lychee run --only`), of `allow time` and `allow memory`, and of `lychee can --since` |
 | load/dir | 230 | Directories as packages (docs/PACKAGES.md): which files belong to one, how it is loaded, and when a file given alone is read again with the files beside it |
 | load/entry | 60 | The function with which a program starts: it calls main or the tests, and lets go of what libraries keep |
-| load/fetch | 370 | `lychee add` and `lychee get`: packages from git repositories into the cache, lychee.mod and lychee.lock |
-| load/library | 330 | The functions that a library made by `lychee build --lib` gives to programs in other languages |
 | load/fetch | 380 | `lychee add` and `lychee get`: packages from git repositories into the cache, lychee.mod and lychee.lock |
-| load/library | 320 | The functions that a library made by `lychee build --lib` gives to programs in other languages |
+| load/library | 330 | The functions that a library made by `lychee build --lib` gives to programs in other languages |
 | load/limited | 40 | The library for a program with limits: std/limits stands between it and the system |
 | load/limits | 220 | The `allow` lines of lychee.mod: what a program and its packages may reach at most |
 | load/load | 600 | The loader: it reads the main file, the prelude, the operating system layer and every import, and combines them into one program with the generated entry ... |
 | load/names | 330 | The names each file sees: private names, clashes, `import as` |
 | load/parse | 70 | Part of load: the parse of each file, which one command or the language server keeps for the next program |
 | load/pkg | 370 | Packages: libraries kept in git repositories |
-| load/pkg | 330 | Packages: libraries kept in git repositories |
 | load/pkg_hash | 30 | The SHA-256 of the files of a package, which lychee.lock pins |
 | load/prepare | 390 | Makes the data that prepared.lych reads, when the compiler compiles itself: library.dat beside this file is empty, and `prepare` puts the data in its place |
 | load/prepared | 240 | The standard library as the compiler holds it beside its source: what a file defines, without reading it, and the checked bodies of most functions ... |
 | load/squeeze | 140 | Makes the source of the standard library shorter inside the compiler, about half, and long again when something reads it, which prepared.lych makes rare |
 | load/std_files | 410 | The standard library inside the compiler: each file of std/ as it is when the compiler is built |
 | load/std_names | 30 | The names of the standard files: those that every program starts with, and the modules |
-| load/systems | 170 | A file for one system: `page.windows.lych` stands in for `page.lych` in a program for Windows |
+| load/systems | 180 | A file for one system: `page.windows.lych` stands in for `page.lych` in a program for Windows |
 | load/target | 390 | What the compiler knows about each system it builds for, besides the code generator itself. docs/BACKEND.md, "Adding a target", says what a new one must supply |
-| looks_tests | 130 | What `lychee add` says of a package (commands/package_look.lych): nothing that it can do stays unsaid, whatever files stand in on which system |
+| looks_tests | 140 | What `lychee add` says of a package (commands/package_look.lych): nothing that it can do stays unsaid, whatever files stand in on which system |
 | lookup_tests | 60 | `lychee doc` with all that a task needs: what it finds for names, modules and plain words, and how long it is |
 | lower/borrow | 450 | Which references need no count of their own |
 | lower/call | 460 | Lowers calls and intrinsics |
@@ -371,7 +368,7 @@ One line per file, from the first comment of each. [ARCHITECTURE.md](ARCHITECTUR
 | server/doc | 190 | `doc`: public names with the comments above them, as text: of a file, a package or a module, or of single functions of the library, wherever they are |
 | server/json | 60 | Reading and building the JSON messages of `mcp` and `lsp` |
 | server/lookup | 450 | `doc` for all that a task needs in one call: names, modules and plain words such as "child process" |
-| server/lsp | 420 | The language server: `lychee lsp` speaks the Language Server Protocol 3.17 on standard input and output |
+| server/lsp | 450 | The language server: `lychee lsp` speaks the Language Server Protocol 3.17 on standard input and output |
 | server/lsp_check | 340 | Part of lsp: one check of a document with everything it imports, and the tables that the queries read |
 | server/lsp_complete | 500 | Part of lsp: what can be written at a cursor: completion, and the help on the call around it |
 | server/lsp_names | 490 | Part of lsp: what the name at a place of the source refers to, from the notes of the checker and, where it left none, from the tokens around the name |
@@ -602,7 +599,7 @@ One line per file, from the first comment of each. [ARCHITECTURE.md](ARCHITECTUR
 | os_chip_s3 | 320 | The ESP32-S3: its serial ports, pins and exceptions, for os_chip.lych and std/chip |
 | os_chip_text | 160 | Text functions of the prelude for a chip of 32 bits, which reads words only at multiples of four |
 | os_chip_threads | 570 | Threads on the two processors of the ESP32-S3 |
-| os_chip_trap | 580 | The report of errors on a chip: the message, the line and the calls, sent to the serial port |
+| os_chip_trap | 600 | The report of errors on a chip: the message, the line and the calls, sent to the serial port |
 | os_lib | 390 | Libraries made of Lychee (`lychee build --lib`): what stands between the program that loads one and its functions |
 | os_linux | 580 | Operating system layer for Linux x86-64 |
 | os_linux_arm64 | 200 | Operating system layer for Linux on ARM64: what differs from x86-64 |
@@ -679,7 +676,7 @@ One line per file, from the first comment of each. [ARCHITECTURE.md](ARCHITECTUR
 | prelude_system | 370 | Core library: arguments, input, time, random numbers, environment and other programs |
 | prelude_text | 530 | Core library: functions over texts, and small ones over numbers and lists |
 | prelude_threads | 470 | Core library: threads, spawn and wait, and the memory that threads share |
-| prelude_trace | 510 | Core library: recover points and stack traces |
+| prelude_trace | 520 | Core library: recover points and stack traces |
 | proc | 150 | Programs that are started without waiting for them: how they are doing, what they use, and an end that reaches all they started |
 | proc_open | 530 | Part of std/proc: programs whose input and outputs are channels |
 | profile | 80 | What `lychee profile` puts into a program besides itself: samples of where it is, written to the file that LYCHEE_PROFILE names |
