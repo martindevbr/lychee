@@ -106,13 +106,20 @@ fn _file(s _Found, path str) str {
 	return s.home + inside
 }
 
-// The files of the package in a program, and its directories.
-fn _company(s _Found, prog check.Program) str {
-	files := filter(map(prog.files, f => _file(s, f)), f => f != "")
-	sort_strs(files)
+// The files of the user in a program without that of the imports, each with the package that it is part of and the files
+// that its own imports lead to: those differ by system even where the files are the same. Then the directories.
+fn _company(prog check.Program) str {
+	out := []
+	for i, f in prog.files {
+		if prog.trusted[i] || f == load.ENTRY { continue }
+		links := []
+		if i < len(prog.scopes) { links = map(prog.scopes[i].links, lk => "${lk.alias}=${prog.files[lk.file]}") }
+		append(out, "${f} ${prog.package_of[i] or -1} ${join(links, " ")}")
+	}
+	sort_strs(out)
 	dirs := map(prog.packages, x => x.key)
 	sort_strs(dirs)
-	return join(append(files, dirs...), "\n")
+	return join(append(out, dirs...), "\n")
 }
 
 // Whether a file has generic functions on a chip that were looked at nowhere else in the same company.
@@ -221,18 +228,13 @@ fn _system(v _View, prog check.Program) str {
 	return "pc"
 }
 
-// What tells a program from others that it could be the same as: the files of the user that it is made of, for without
-// packages each of them sees the same names whichever is imported first; else also what it imports. "" where nothing is
-// remembered.
+// What tells a program from others that it could be the same as: its company, for without packages each file sees the
+// same names whichever is imported first; else also what it imports. "" where nothing is remembered.
 fn _same(s _Found, v _View, asked str, prog check.Program) str {
 	if asked == "" || !s.remember { return "" }
-	files := []
-	for i, f in prog.files {
-		if !prog.trusted[i] { append(files, f) }
-	}
-	sort_strs(files)
-	if len(prog.packages) > 0 { append(files, asked) }
-	return join(append(files, _system(v, prog)), "\n")
+	what := "${_system(v, prog)}\n${_company(prog)}"
+	if len(prog.packages) > 0 { what += "\n${asked}" }
+	return what
 }
 
 // Looks at one program. Whether it compiles. `single`: it imports one file. `asked`: what it imports, for _same.
@@ -255,7 +257,7 @@ fn _look(s _Found, v _View, single bool, asked str, open fn(int) load.Loaded) bo
 	if single { _borrows(s, v, r.prog, c) }
 	if !c.good { return false }
 	// The same function in other company can do something else.
-	with := "\n${_company(s, r.prog)}"
+	with := "\n${_company(r.prog)}"
 	for i, f in r.prog.files {
 		name := _file(s, f)
 		if r.prog.trusted[i] || name == "" { continue }

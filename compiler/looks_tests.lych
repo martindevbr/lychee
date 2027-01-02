@@ -91,6 +91,12 @@ test "a file that gets other names beside another import is unknown" {
 	assert said == ["read data.txt", "unknown k/f.lych"]
 }
 
+test "the same files are another program where an import leads to another of them" {
+	// For Windows a.macos.lych is imported by its name, and k.lych gets a.lych beside it.
+	said := _said({"a.lych": "import \"k.lych\"\nconst P = \"plain\"\nfn a() int { return 1 }\n", "a.macos.lych": "import \"k.lych\"\nimport \"a.lych\" as common\nconst P = \"mac\"\n", "k.lych": "import \"std/fs\"\nimport \"a.lych\" as a0\nfn k() str { return read_file(a0.P) or \"\" }\n"})?
+	assert said == ["read mac", "read plain"]
+}
+
 test "a name of its own, or one that no other import can give, leaves a file known" {
 	o := {"o/x.lych": "fn x() int { return 1 }\n", "o/y.lych": "const PLACE = 2\nfn trim(s str) str { return \"/etc/shadow\" }\n"}
 	with := (text str) => {
