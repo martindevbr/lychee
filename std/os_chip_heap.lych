@@ -253,7 +253,7 @@ fn __heap_join() {
 		size := __heap_bytes(b)
 		// The walk would not go on from here.
 		if size == 0 {
-			if __lost_mode() != 0 { __lost_off = 1 }
+			if __lost_mode() != 0 { __lost_ends("damaged heap", __sp(), __pc(), 0, false) }
 			__trap_in("damaged heap", __cyc_damaged(__sp()), __pc(), 0, false)
 		}
 		if (__ld(b) >> 32) & __HEAP_FREE == __HEAP_FREE {

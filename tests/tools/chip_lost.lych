@@ -3,6 +3,7 @@
 // There each test runs about thirty times with a request for memory that fails at another place. tests/attempt_left.lych
 // does more of this, and takes many minutes in that mode.
 
+import "std/chip"
 import "std/json"
 
 struct Item { name str  tags []str }
@@ -221,4 +222,10 @@ test "an error that is caught while a list is sorted" {
 		return a.name < b.name
 	})
 	for k, x in items { assert x.name == "item ${k + 100}" && len(x.tags[0]) >= 2 }
+}
+
+// A fault of the processor ends the program in this mode, unless a test names it.
+test "a fault that a test asks for" {
+	assert_stops("memory access", () => reg_read(0xDDDDDDDC))?
+	assert_stops("out of bounds", () => [1][1])?
 }
