@@ -11,8 +11,8 @@ import "phone.lych"
 const ID = "org.lychee.closed"
 const SOURCE = "tests/android/closed"
 const WAYS = ["link", "blank", "window", "location", "replace", "refresh", "form", "download", "frame", "moved", "mail", "mailframe", "call", "intent", "market", "other", "worker"]
-// These go out when they may, or the trial shows nothing.
-const SURE = ["link", "blank", "window", "location", "replace", "refresh", "moved", "mail", "call"]
+// These go out when they may, or the trial shows nothing. A window without a touch is refused by the browser view itself.
+const SURE = ["link", "location", "replace", "refresh", "moved", "mail", "call"]
 
 fn main() ! {
 	key := env("LYCHEE_ANDROID_KEY") or ""
@@ -84,9 +84,11 @@ fn tries(t Trial, way str) {
 	sleep(3000)
 }
 
-// What the system was asked to open since the log was cleared, but for the links by which the trial speaks to the page.
+// What the app has asked the system to open since the log was cleared. A browser that opens for the first time asks for the same once more.
 fn gone_to() []str {
-	all := filter(lines(log()), l => contains(l, "START u0") && contains(l, "android.intent.action.VIEW") && !contains(l, "closed-trial:"))
+	known := split(adb(["shell", "pm", "list", "packages", "-U", ID]), "uid:")
+	own := "from uid ${trim(known[len(known) - 1])} "
+	all := filter(lines(log()), l => contains(l, "START u0") && contains(l, "android.intent.action.VIEW") && contains("${l} ", own))
 	return map(all, l => split(split(l, "dat=")[len(split(l, "dat=")) - 1], " ")[0])
 }
 
