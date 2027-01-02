@@ -155,7 +155,7 @@ One line per file, from the first comment of each. [ARCHITECTURE.md](ARCHITECTUR
 | commands/limits | 90 | The limits of a program, from lychee.mod and from `lychee run --only`, in every compilation of a project that sets some |
 | commands/monitor | 110 | `lychee monitor`: shows what the program on a chip prints, sends it the lines that are typed, and says how it ended |
 | commands/new | 100 | `new <template> <dir>`: writes a working project from a template inside the compiler |
-| commands/package_look | 420 | What a package can do by itself, whoever calls it and on whatever system: for `lychee add`, `get` and `review` |
+| commands/package_look | 430 | What a package can do by itself, whoever calls it and on whatever system: for `lychee add`, `get` and `review` |
 | commands/profile | 100 | `lychee profile`: builds a program, runs it and says in which lines its time goes, or with --memory which lines make its objects |
 | commands/profile_perf | 200 | The counters of the Linux kernel for `lychee profile`: samples of a program from outside of it |
 | commands/profile_read | 490 | The samples of `lychee profile` (std/profile.lych says how they are written), and the report: the lines of the program's own files that cost most, with all ... |
@@ -217,7 +217,7 @@ One line per file, from the first comment of each. [ARCHITECTURE.md](ARCHITECTUR
 | limits_tests | 180 | Tests of limits for one run (`lychee run --only`), of `allow time` and `allow memory`, and of `lychee can --since` |
 | load/dir | 230 | Directories as packages (docs/PACKAGES.md): which files belong to one, how it is loaded, and when a file given alone is read again with the files beside it |
 | load/entry | 60 | The function with which a program starts: it calls main or the tests, and lets go of what libraries keep |
-| load/fetch | 380 | `lychee add` and `lychee get`: packages from git repositories into the cache, lychee.mod and lychee.lock |
+| load/fetch | 400 | `lychee add` and `lychee get`: packages from git repositories into the cache, lychee.mod and lychee.lock |
 | load/library | 320 | The functions that a library made by `lychee build --lib` gives to programs in other languages |
 | load/limited | 40 | The library for a program with limits: std/limits stands between it and the system |
 | load/limits | 220 | The `allow` lines of lychee.mod: what a program and its packages may reach at most |
@@ -231,9 +231,9 @@ One line per file, from the first comment of each. [ARCHITECTURE.md](ARCHITECTUR
 | load/squeeze | 140 | Makes the source of the standard library shorter inside the compiler, about half, and long again when something reads it, which prepared.lych makes rare |
 | load/std_files | 410 | The standard library inside the compiler: each file of std/ as it is when the compiler is built |
 | load/std_names | 30 | The names of the standard files: those that every program starts with, and the modules |
-| load/systems | 170 | A file for one system: `page.windows.lych` stands in for `page.lych` in a program for Windows |
+| load/systems | 180 | A file for one system: `page.windows.lych` stands in for `page.lych` in a program for Windows |
 | load/target | 390 | What the compiler knows about each system it builds for, besides the code generator itself. docs/BACKEND.md, "Adding a target", says what a new one must supply |
-| looks_tests | 130 | What `lychee add` says of a package (commands/package_look.lych): nothing that it can do stays unsaid, whatever files stand in on which system |
+| looks_tests | 140 | What `lychee add` says of a package (commands/package_look.lych): nothing that it can do stays unsaid, whatever files stand in on which system |
 | lookup_tests | 60 | `lychee doc` with all that a task needs: what it finds for names, modules and plain words, and how long it is |
 | lower/borrow | 450 | Which references need no count of their own |
 | lower/call | 450 | Lowers calls and intrinsics |
@@ -306,7 +306,7 @@ One line per file, from the first comment of each. [ARCHITECTURE.md](ARCHITECTUR
 | opt_vec_tests | 260 | Tests of the passes about vectors, floats and calls that change nothing, on instructions written by hand like those of opt_tests.lych |
 | parallel_tests | 180 | Tests of what a turn of `parallel for` may do (check/parallel_body.lych, check/apart.lych): lychee test compiler/parallel_tests.lych |
 | paths/paths | 200 | Paths, directories and the encoding of text, for the parts of the compiler that read and write files |
-| pkg_tests | 250 | Tests of packages and of the versions that `upgrade` compares |
+| pkg_tests | 260 | Tests of packages and of the versions that `upgrade` compares |
 | playground | 80 | The compiler of the playground on the website: checks main.lych and writes it as main.wasm |
 | powers/all | 250 | The program and each of its packages, looked at together |
 | powers/copies | 190 | The limits of packages while the program runs |

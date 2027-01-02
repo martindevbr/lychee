@@ -294,7 +294,7 @@ fn pk_get(root, cache str, look Look) ![]str {
 	}
 	if len(missing) > 0 { p.looked = false }
 	if again || len(missing) > 0 { save(p)? } else if p.looked {
-		// Only the mark is new, if anything. Where nothing can be written, the next one looks again.
+		// Only the mark is new. Where nothing can be written, the next one looks again.
 		_save_lock(p) catch _ { }
 	}
 	return lines
@@ -306,10 +306,7 @@ fn pk_get(root, cache str, look Look) ![]str {
 // lock has changed.
 fn _look_again(p Project, cache str, k Look, lines []str) !bool {
 	if !_by_system(p, cache) { return false }
-	if contains(paths.px_lines(read_file(paths.px_join(p.root, "lychee.lock")) or ""), looked_mark(p.lock)) {
-		p.looked = true
-		return false
-	}
+	if contains(paths.px_lines(read_file(paths.px_join(p.root, "lychee.lock")) or ""), looked_mark(p.lock)) { return false }
 	news := []
 	changed := false
 	for i in 0..len(p.lock) {

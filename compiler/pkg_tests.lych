@@ -237,6 +237,10 @@ fn _packages(w PktWork) ! {
 	assert contains(marked, "\n// Looked at by lychee ") && _get(w, never) == ""
 	assert read_file(paths.px_join(w.proj, "lychee.lock"))? == marked
 	assert load.parse_lock(marked)? == load.load_project(w.proj)?.lock
+	// Where nothing is new the file stays as it is, with what the user wrote and the line ends of Windows.
+	own := replace("// mine\n${marked}", "\n", "\r\n")
+	_write(paths.px_join(w.proj, "lychee.lock"), own)?
+	assert _get(w, never) == "" && read_file(paths.px_join(w.proj, "lychee.lock"))? == own
 	// A line less, another hash or none, another version: then it is.
 	mark := filter(split(marked, "\n"), x => starts_with(x, "// Looked at by"))[0]
 	other := replace(mark, "lychee ${paths.version()}:", "lychee 0.0.1:")
