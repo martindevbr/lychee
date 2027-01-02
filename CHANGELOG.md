@@ -8,6 +8,9 @@ New:
 
 - **Types of your own over a plain one:** `type Cents int` makes a type over `int`, `float`, `byte` or `str` that mixes with no other, so cents and metres cannot be added by mistake. It costs nothing at run time and is its base in JSON, in databases and for `build --lib`. A `Dyn` becomes one only by name: `Cents(d.price)`.
 - **Apps for iPhone:** `lychee build --target ios` makes an app from a program with pages, on any system and without Xcode. It was tried in the simulator only (iOS 18.5 and 26.5), not yet on a real iPhone. `-o NAME.ipa`, `LYCHEE_IOS_KEY` and `LYCHEE_IOS_PROFILE` sign it for a phone. An app without `app allow internet` reaches nothing but its own files, and opens a link only after a touch or when the user agrees to the address shown. `docs/IOS.md` names what is missing.
+- **`std/phone`**, for apps on Android, and in part on iOS: share a text or a file, where the phone is, a screen that stays on, a touch that the hand feels, and whether the app is in front. On Android also what other programs share with the app, and work now and then while it is closed.
+- **New lines of `lychee.mod`:** `app screen full landscape`, `app receive text images files`, `app text fixed`, and `app allow location`, `camera`, `microphone` and `background`. `docs/IOS.md` says which iOS has. An app with a camera also installs on a phone without one.
+- `notify_touched` tells which notification brought the user to the app. `peer_hear` listens to what servers in the network of the phone send to everybody.
 - **`std/pdf`** writes PDF files with text, tables and images.
 - **A file for one system:** `name.linux.lych` stands in for `name.lych` on Linux, and likewise for the other systems and chips.
 - `is_utf8(s)` says whether a text is whole UTF-8.
@@ -22,15 +25,20 @@ Changed:
 - A generic function called with a type that lacks what it needs is reported at the call. `mut x := 0` and `list << x` get a message that says what to write.
 - The editor shows what is wrong with `lychee.mod` in that file.
 - The first page of `lychee spec` is clearer.
+- **Android apps:** sound begins without a touch. A page that asks for the place without `app allow location` gets a no at once. More kinds of key files stay out of an app, on iOS too.
 
 Needs a change in some programs:
 
 - A file whose name already ends in the name of a system, such as `name.linux.lych`, now belongs to that system only.
 - Imports from a package need a plain path: `x/k/.`, `x/./k` and `x//k` are errors.
 - A `lychee.mod` that asks for a newer compiler is refused, with the version and `lychee upgrade`. So is a line that holds no version.
+- An `app name` with control characters or broken UTF-8 is refused.
 
 Fixed:
 
+- **Security, Android apps: build them again and give out the update.** A page or a service worker could open another program, such as the browser, with an address of its choice and without a touch, also in an app without `app allow internet`. Now that needs a touch in the last three seconds, or a yes to the address shown.
+- **Security, apps with `app allow peers`:** when the app was stopped at a bad moment, the page of a new server could find what the page of the one before had kept. After the update users sign in to their server once more.
+- An Android download that broke off no longer stops the later ones.
 - `std/wire`: a call right after an answer is no longer refused.
 - The check for pins used twice no longer gives up early.
 

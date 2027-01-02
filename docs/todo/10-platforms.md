@@ -34,4 +34,4 @@ Lychee gains where page and server share their types.
 
 ## 10.5 Phones (P3, L)
 
-**In short:** programs with `std/ui` are signed Android apps ([ANDROID.md](../ANDROID.md)). Missing: a run on a real phone, notifications, files and the camera, bundles for Google Play, and iOS, which needs a Mac and an account with Apple.
+**In short:** programs with `std/ui` are signed apps for [Android](../ANDROID.md) and [iOS](../IOS.md). Missing: a run on real phones, for both; on iOS `std/peer`, what others share, work in the background, and what the App Store asks; on both, links by https that open the app, and messages pushed by a server.
