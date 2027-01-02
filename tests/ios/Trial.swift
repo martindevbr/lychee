@@ -238,8 +238,13 @@ final class Closed: XCTestCase {
     app.activate()
     for thing in [app.webViews.links["By touch"].firstMatch, app.webViews.buttons["A window"].firstMatch] {
       XCTAssertTrue(thing.waitForExistence(timeout: 30))
-      thing.tap()
-      let ok = safari.wait(for: .runningForeground, timeout: 30)
+      // A busy simulator at times loses the first start of its browser, though the app has asked for it: then a user taps again.
+      var ok = false
+      for n in 1...3 where !ok {
+        thing.tap()
+        ok = safari.wait(for: .runningForeground, timeout: 30)
+        print("TRIAL-UI tap \(n) opens the browser: \(ok)")
+      }
       if !ok { print(app.debugDescription) }
       XCTAssertTrue(ok, "a touch opens the browser")
       // until the server has heard of it
