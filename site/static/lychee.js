@@ -103,7 +103,7 @@ export function highlight(src) {
       const w = m[0];
       const after = src.slice(i + w.length, i + w.length + 2);
       let cls = null;
-      if (KEYWORDS.has(w)) cls = "kw";
+      if (KEYWORDS.has(w) || (w === "type" && (i === 0 || src[i - 1] === "\n") && /^ [A-Z]/.test(after))) cls = "kw";
       else if (CONSTS.has(w)) cls = "const";
       else if (TYPES.has(w) && !after.startsWith("(")) cls = "type";
       else if (prevWord === "fn" || prevWord === "struct" || prevWord === "enum") cls = "def";
