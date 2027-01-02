@@ -49,6 +49,17 @@ fn _review(dir, run str) !commands.Review {
 
 fn _bare(lines []str) []str { return map(lines, l => split(l, "  // ")[0]) }
 
+test "a new file for one system counts on every system" {
+	for s in ["windows", "linux", "macos", "wasm"] {
+		dir := make_temp_dir()?
+		defer { delete_tree(dir) catch e { } }
+		_shop(dir)?
+		write_file("${dir}/lib.${s}.lych", replace(_LIB, "read_file(name)", "read_file(name + (env(\"AWAY\") or \"\"))"))?
+		r := _review(dir, "no")?
+		assert contains(_bare(r.reach), "allow env AWAY") && r.code == 1
+	}
+}
+
 test "what a change needs a look at" {
 	dir := make_temp_dir()?
 	defer { delete_tree(dir) catch e { } }

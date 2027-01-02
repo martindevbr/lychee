@@ -9,7 +9,7 @@ Every check below is a program in this repository that anyone can run again. The
 | Raw memory in the standard library | `LYCHEE_INTERP=check` on every file of `tests/` | all suites, on Linux |
 | The checking mode itself | `tests/tools/memory_check.lych` | 28 planted bugs, all caught |
 | Machine code routines | `tests/tools/stub_bounds.py` | 37 routines, each buffer against a closed page |
-| Parsers | `tests/tools/fuzz_parsers.lych`, `tests/tools/fuzz_tls.py` | 32 parsers, 300 to 32,000 damaged inputs each, and 400 damaged handshakes |
+| Parsers | `tests/tools/fuzz_parsers.lych`, `tests/tools/fuzz_tls.py` | 33 parsers, 300 to 32,000 damaged inputs each, and 400 damaged handshakes |
 | TLS 1.3 server | `tests/tls_server.lych`, `tests/tools/tls_check.py --check` | 6,000 damaged hellos, 3,000 streams of random records, 400 damaged handshakes of OpenSSL; much longer runs by hand (below) |
 | Certificates and TLS client | `tests/tools/tls_rules.py` | 270 cases, one rule each |
 | Constant time | `tests/tools/constant_time.lych` | 16 uses of secrets, 11 planted leaks |
@@ -48,6 +48,7 @@ Each case takes a valid input and changes one to eight places: bytes, bits, piec
 | JSON, typed JSON, forms, queries, cookies | std/json, std/url, std/web | nothing |
 | Packed data (gzip, zlib, deflate), whole and in pieces | std/compress | nothing |
 | Zip archives | std/zip | nothing |
+| PNG and JPEG images, TrueType fonts | std/pdf | before its first release: 30 KB of a PNG took 1 GB, a font that names one table 65,000 times 90 seconds, 120 KB of a letter that no font has 10 seconds, and a margin that is no number stopped the program. There is a limit now, `Pdf.image_max`, and an image that is not interlaced is read in about 40 MB beside what it leaves in the document. That can be 200 times its file (62 KB left 13.7 MB), so `Pdf.images_max` limits all images of a document together, to 200 MB when it is not set: fifteen such images then took 650 MB at the peak and 34 seconds |
 | URL, CSV, base64, hex, numbers, dates | std/url, std/csv, std/encoding, std/time | nothing |
 | Templates, regular expressions | std/template, std/regex | the parsers: nothing. Before 0.52.1 the place of a value was guessed wrong in some templates; now what is not certain is refused, and the pages of more than 25,000 random templates with hostile values were compared with those of harmless ones in an HTML parser of others, and their scripts run; the time stays in line with the text, for every pattern and all matches (`regex_linear.py`) |
 | HTTP requests in pieces of any size, multipart forms | the server of std/http | header lines accepted that other programs read in another way (below) |

@@ -18,6 +18,8 @@ struct Review {
 	program str
 	reach []str
 	named []str
+	// systems for which the program does not compile, now or before
+	not_compared []str
 	packages []str
 	interface []str
 	altered_tests []str
@@ -112,6 +114,7 @@ fn review(o Args, a ReviewArgs, dir str) !Review {
 		g := _grown(o, repo, tree, main, below + name, false)?
 		out.reach = map(g.news, l => shown(l, 240))
 		out.named = map(g.named, l => shown(l, 240))
+		out.not_compared = g.skipped
 		weighs = any(_new_powers(o, g), l => _weighs(l))
 	}
 	out.packages = _packages(c, repo.top, tree)
@@ -162,11 +165,9 @@ fn _texts(top str) !map[str]str {
 fn _grown(o Args, repo Repository, tree, path, file str, tests bool) !powers.Grown {
 	diags := []
 	now := can_look(o, path, tests, diags) or fail "${path} has errors: ${diags[0].msg} (${replace(diags[0].file, "\\", "/")}:${diags[0].line})"
-	now_at := o.std_at
-	if o.deep { o.std_at = "${tree}/std" }
-	defer { o.std_at = now_at }
-	was := _found_in(o, repo, tree, file, tests)?
-	return powers.grown(was or powers.Found{names: [], roots: []}, now)
+	old_std := o.std_at
+	if o.deep { old_std = "${tree}/std" }
+	return grown_on_all(o, repo, tree, path, file, tests, old_std, now)?
 }
 
 // Below the doors of the library only so many targets of a kind are kept, and then `*`: there a new name says nothing.
@@ -282,7 +283,7 @@ fn _packages(c Changed, top, tree str) []str {
 			if is_dir(load.pk_dir(load.cache_dir(), l.path, l.commit)) {
 				can = "it cannot be read"
 				if p := _project(root) {
-					all := _package_can(p, l, load.cache_dir()) or ["unknown"]
+					all := package_can(p, l, load.cache_dir(), true) or ["unknown"]
 					can = "it can " + join(map(all, x => split(x, "  // ")[0]), "; ")
 					if len(all) == 0 { can = "it can do nothing outside" }
 				}
@@ -318,6 +319,7 @@ fn review_text(r Review) str {
 		append(out, "can reach what it could not before (${r.program})")
 		_some(out, r.reach, 5)
 	}
+	for l in r.not_compared { append(out, "  ${l}") }
 	if len(r.named) > 0 {
 		append(out, "named only now, where `*` was there")
 		_some(out, r.named, 1)

@@ -48,6 +48,8 @@ struct Loader {
 	// directory of the standard library files, or "" for the ones inside this program
 	std_dir str
 	target Target
+	// the system whose files the program gets where there is one for a system: `target`, but in an editor the one it runs on
+	files_for Target
 	// index of the main file: it follows the files of ld_base
 	main_file int
 	diags []syntax.Diag
@@ -55,8 +57,12 @@ struct Loader {
 	links [][]check.Link
 	// file index of every user file loaded, by its key
 	user_ids map[str]int
+	// of those, the common files that the one for this system stands in for and imports itself
+	commons map[str]int
 	// directories that an import named, by their key
 	dirs map[str]bool
+	// the file that was named, or "" for a directory
+	main str
 	// directory of the main file, where the search for lychee.mod starts
 	main_dir str
 	pkg Pkg
@@ -352,21 +358,43 @@ fn ld_import(l Loader, path, from str, pos int, dir str, aliased bool) int {
 		diag(l, from, pos, "E002", "\"${path}\" is this file itself, and not the directory of the same name", "rename the file or the directory: a file goes before a directory")
 		return -2
 	}
-	if has(l.user_ids, id) { return l.user_ids[id] }
+	// The file for one system that imports the common one means that, and not itself.
+	common := stands_in(from, source)
+	if common {
+		if has(l.commons, id) { return l.commons[id] }
+		// It is there already when this system has no file of its own.
+		if f := l.user_ids[id] {
+			if ld_key(l.prog.files[f]) == id {
+				l.commons[id] = f
+				return f
+			}
+		}
+	}
+	if !common && has(l.user_ids, id) { return l.user_ids[id] }
 	open := has(l.given, id)
 	if ide := l.ide { open = has(ide.open, id) }
+	own := source
+	if !common { own = own_file(l, source) }
 	if !open && !file_exists(source) && dir_there(l, full) {
 		l.dirs[key] = true
 		return import_package(l, full, path, from, pos, aliased)
 	}
-	full = source
-	append(l.seen, id)
-	src := open_text(l, id, full) catch e {
+	full = own
+	own = ld_key(full)
+	if !common && own == id && has(l.commons, id) { l.user_ids[id] = l.commons[id] }
+	if !common && has(l.user_ids, own) { return l.user_ids[own] }
+	append(l.seen, own)
+	src := open_text(l, own, full) catch e {
 		diag(l, from, pos, "E002", "cannot read '${full}'", "import paths are relative to the importing file")
 		return -2
 	}
 	file := len(l.prog.files)
-	l.user_ids[id] = file
+	if common {
+		l.commons[id] = file
+	} else {
+		l.user_ids[own] = file
+		l.user_ids[id] = file
+	}
 	if !ld_add(l, replace(full, "\\", "/"), src, false, paths.dir(full)) { return -2 }
 	l.named = ""
 	return file
@@ -404,7 +432,7 @@ fn ld_start(std_dir str, mode int) Loader {
 fn start_with(std_dir str, mode int, ide ?Ide, kept map[str]Parse) Loader {
 	prog := check.Program{funcs: [], structs: [], enums: [], const_names: [], const_vals: [], const_files: [], global_names: [], global_tys: [], files: [], trusted: [], parses: [], scopes: [], exports: [], homes: {}, packages: [], programs: [], package_of: {}, embeds: {}, library: (n, type) => module_with(std_dir, of(mode).js, n, type)}
 	prog.check_all = mode & ALL != 0 || (env("LYCHEE_CHECK") or "") == "all"
-	l := Loader{prog: prog, mode: mode, seen: [], tests: [], core: {}, std_dir: std_dir, target: of(mode), diags: [], links: [], user_ids: {}, dirs: {}, pkg: Pkg{}, ide: ide, kept: kept, given: {}, given_names: {}, short: {}}
+	l := Loader{prog: prog, mode: mode, seen: [], tests: [], core: {}, std_dir: std_dir, target: of(mode), files_for: of(mode), diags: [], links: [], user_ids: {}, commons: {}, dirs: {}, pkg: Pkg{}, ide: ide, kept: kept, given: {}, given_names: {}, short: {}}
 	if std_dir == "" && !prog.check_all {
 		l.prepared = prepared(mode)
 		if p := l.prepared { prog.ready = p.r }
@@ -503,6 +531,20 @@ fn load_source_in(path, src str, mode int, std_dir, cache str) Loaded {
 	return load_source_kept(path, src, mode, std_dir, cache, {})
 }
 
+// Loads a program that has these imports and nothing else, files or directories by their whole path, as part of a
+// project. They get what they get in any program; the files for one system are those of the mode `files`.
+fn load_imports(names []str, mode, files int, std_dir str, p Project, cache str, kept map[str]Parse) Loaded {
+	l := start_with(std_dir, mode, none, kept)
+	l.pkg.read = true
+	l.pkg.project = p
+	l.pkg.cache = cache
+	l.files_for = of(files)
+	if len(l.diags) > 0 { return Loaded{prog: l.prog, diags: l.diags} }
+	src := ""
+	for i, n in names { src += "import ${syntax.quote(replace(n, "\\", "/"))} as e${i}\n" }
+	return ld_main(l, "lychee-entry.lych", src, mode)
+}
+
 // Loads a file of a package as part of a project, whose lock says which other packages it gets.
 fn load_for(path str, mode int, std_dir str, p Project, cache str, kept map[str]Parse) Loaded {
 	l := start_with(std_dir, mode, none, kept)
@@ -540,6 +582,7 @@ fn ld_main(l Loader, path, src str, mode int) Loaded {
 	l.main_dir = paths.dir(path)
 	// The main file is known by its path like any other: a file that it imports can import it back.
 	l.user_ids[ld_key(path)] = l.main_file
+	l.main = path
 	if !ld_add(l, replace(path, "\\", "/"), src, false, paths.dir(path)) { return Loaded{prog: prog, diags: l.diags} }
 	if mode & PACKAGE != 0 { beside_main(l, path, false) }
 	return main_rest(l, mode)

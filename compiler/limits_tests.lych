@@ -170,4 +170,14 @@ test "what a change lets a program do" {
 	assert contains(error_of(_since(main, "--all")) or "", "is no commit")
 	write_file("${dir}/app/new.lych", "fn main() { println(env(\"HOME\") or \"\") }\n")?
 	assert _since("${dir}/app/new.lych", "HEAD")? == ["allow env HOME  // main > env"]
+	// A file for one system counts on every system.
+	write_file("${dir}/app/place.lych", "const PLACE = \"data.txt\"\n")?
+	write_file("${dir}/app/new.lych", "import \"std/fs\"\nimport \"place\"\nfn main() { println(read_file(PLACE) or \"\") }\n")?
+	_git(dir, ["add", "app/new.lych", "app/place.lych"])?
+	_git(dir, ["commit", "-q", "-m", "three"])?
+	assert _since("${dir}/app/new.lych", "HEAD")? == []
+	for s in ["windows", "linux", "macos", "wasm"] { write_file("${dir}/app/place.${s}.lych", "const PLACE = \"/etc/${s}\"\n")? }
+	found := _since("${dir}/app/new.lych", "HEAD")?
+	sort_strs(found)
+	assert found == map(["linux", "macos", "wasm", "windows"], s => "allow read /etc/${s}  // main > read_file")
 }

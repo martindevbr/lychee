@@ -227,7 +227,7 @@ fn hover(a Check, s Sym, dir str) ?str {
 		if b := builtin(s.name) { return "${_code(builtin_label(b).text)}\n\n${b.doc}\n\nBuilt into the compiler." }
 	}
 	if s.kind == SY_VALUE { return _code(type(a, s.index)) }
-	if s.kind == SY_MODULE { return _module_page(s.name, dir) }
+	if s.kind == SY_MODULE { return _module_page(s.name, paths.px_join(dir, paths.px_base(a.prog.files[load.MAIN_FILE]))) }
 	return none
 }
 
@@ -257,11 +257,11 @@ fn _plain_float(s str) str {
 	return digits + repeat("0", shift + 1 - len(digits))
 }
 
-// The public names of a module, given by its path as an import in `dir` writes it.
-fn _module_page(path, dir str) ?str {
+// The public names of a module, given by its path as an import in the document `from` writes it.
+fn _module_page(path, from str) ?str {
 	key := path
 	if !starts_with(path, "std/") {
-		if load.is_package(path) { key = package_file(dir, path) } else { key = import_file(dir, path) }
+		if load.is_package(path) { key = package_file(from, path) } else { key = import_file(from, path) }
 		if key == "" { return none }
 	}
 	st := SmState{}
@@ -270,20 +270,22 @@ fn _module_page(path, dir str) ?str {
 	return _code(trim_end(s))
 }
 
-// The file or directory that an import names in a document in `dir`.
-fn import_file(dir, path str) str {
-	full := paths.px_join(dir, path)
+// The file or directory that an import in the document `from` names.
+fn import_file(from, path str) str {
+	full := paths.px_join(paths.dir(from), path)
 	file := paths.source_path(full)
 	if !file_exists(file) && is_dir(full) { return full }
-	return file
+	return load.file_for(file, from, here())
 }
 
-// The file of a package that a document in `dir` imports, or "".
-fn package_file(dir, path str) str {
-	root := load.find_root(dir)
+// The file of a package that the document `from` imports, or "".
+fn package_file(from, path str) str {
+	root := load.find_root(paths.dir(from))
 	if root == "" { return "" }
 	project := load.load_project(root) catch e { return "" }
-	return load.resolve(project, load.cache_dir(), path, []).file
+	file := load.resolve(project, load.cache_dir(), path, []).file
+	if file == "" || is_dir(file) { return file }
+	return load.file_for(file, from, here())
 }
 
 // ---- diagnostics ----

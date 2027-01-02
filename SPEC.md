@@ -2,7 +2,7 @@
 
 A small compiled language, statically typed: Go without its ceremony. What is not said here works as in Go, or the compiler says what to write. Files end in `.lych`; `lychee run f.lych a b` compiles and runs, `lychee test f.lych` runs the `test` blocks.
 
-This page is enough for most programs of one file: files, JSON, arguments, HTTP requests, a database, dates, CSV. Write the whole file and run it early on a sample input: every slip comes back in one line with its `fix:`, all of them in one round.
+This page is enough for most programs of one file. Write the whole file and run it early on a sample input: every slip comes back at once, each in one line with its `fix:`.
 
 ```
 import "std/fs"
@@ -57,7 +57,6 @@ fn main() ! {                                             // an error leaves mai
 
 test "parse" {
 	assert error_of(parse("x")) == "bad line: x"
-	assert_stops("out of bounds", () => [1][5])?  // a runtime error with these words
 }
 ```
 
@@ -73,7 +72,7 @@ test "parse" {
 - A default or an exit follows `or` without braces: `or 0`, `or none`, `or return`, `or continue`, `or fail "no ${x}"`. Several statements need `catch`: `x := f() catch e { eprintln(e); return }`, whose block leaves or ends with a value.
 - `if v := x or none { }` always works: for a `?T`, for `m[k]` and for a call that may fail. Before a comparison use parentheses: `(m["a"] or "") == s`.
 - A variable with its type: `var n ?int = none`, `var xs []Row = []`; `[]` and `{}` alone take their type from the first use.
-- `fail "text"` works only in a function declared with `!`. An error that leaves main prints `error: text` and exits with 1; for another code `work() catch e { eprintln(e); exit(3) }`.
+- `fail "text"` works only in a function declared with `!`. For an exit code other than 1: `work() catch e { eprintln(e); exit(3) }`.
 - Names of variants are global and differ from those of structs: `enum Command { Add(AddArgs), List }`.
 
 ## Core functions
@@ -81,13 +80,13 @@ test "parse" {
 ```
 print println eprintln (any values, a space between)   read_line() ?str   env(name) ?str   exit(code)
 parse_int(s) !int   parse_float(s) !float   fmt(x, decimals) str   int float byte str round floor ceil   random(n)
-is_digits(s)   is_digit is_letter is_space (c byte)   min max abs sqrt   sum min_of max_of (xs)
+is_digits(s) is_utf8(s)   is_digit is_letter is_space (c byte)   min max abs sqrt   sum min_of max_of (xs)
 append(xs, v)  append(xs, ys...)  remove(xs, i)  pop(xs)  clear(xs or m)  reverse(xs)  swap(xs, i, j)  sort_ints(xs)  sort_strs(xs)
 sort_by(xs, x => x.key)  sort(xs, (a, b) => a < b)   map(xs, f) filter any all  fold(xs, init, (acc, x) => ...)
 make([]T, n, value)  make(map[K]V)  contains(xs, v)  bisect(sorted, v)   keys(m)  delete(m, k)
 split(s, sep) join(xs, sep) trim lower upper  replace(s, old, new) repeat(s, n) pad_left(s, width) or (s, width, "0") pad_right
 contains starts_with ends_with (s, part)  find(s, part) int, -1 if absent  find_from(s, part, start) find_last   bytes(s) []byte
-sleep(ms)  time_us() (a clock in microseconds)
+sleep(ms)  time_us() (microseconds)
 ```
 
 ## The library in one look
@@ -95,29 +94,29 @@ sleep(ms)  time_us() (a clock in microseconds)
 Each line needs `import "std/NAME"`; `?` and `!` say what may be missing or fail.
 
 ```
-fs     read_file(path) !str   write_file(path, text) !   replace_file(path, text) ! (never half written)   append_file(path, text) !
+fs     read_file(path) !str (any bytes)   write_file(path, text) !   replace_file(path, text) ! (never half written)   append_file(path, text) !
        file_exists is_dir (path) bool   file_size file_time (path) !int (ms)   list_dir(dir) ![]str
        files_below(dir) ![]str (all, sorted, as "sub/b.txt")   make_dir(path) !bool (with those above; true when new)
        delete_file(path) !   delete_tree(dir) !   copy_file move_file (from, to) !   make_temp_dir() !str
        path_join(a, b)  path_parent(p)  path_name(p)  path_ext(p) ".txt"       `/` works in paths on every system
 json   json_encode(v) str   json_decode[Row](text) !Row, also [[]Row], [map[str]int]: checks the types; unknown keys are skipped
-       json_decode[Dyn](text)? for unknown shapes: d.name, d.items[0], for x in d.rows { }, d.size or 10; it encodes back as it was
-args   o := args_as[Opts]("wc FILES... [--out FILE] [--port N] [-v|--verbose]")      struct Opts { files []str  out ?str  port ?int  verbose bool }
+       json_decode[Dyn](text)? for unknown shapes: d.name, d.items[0], for x in d.rows { }, d.size or 10
+args   o := args_as[Opts]("wc FILES... [--out FILE] [--port N] [-v|--verbose]")      struct Opts { files []str  out ?str  port ?int  verbose bool }     without [ ] an option is required
        match args_as[Command]("todo --db FILE add TEXT | todo --db FILE list") { Add(o) { } List(o) { } }     // struct AddArgs { db str  text str }
        wrong arguments print what is wrong and exit with 2; each command names all its options
 http   http_get(url) !Response   http_fetch(method, url, headers map[str]str, body str) !Response      .status .body .headers["retry-after"]
-       any status is a result; http_try(5, method, url, headers, body) ! repeats after 429, 5xx and lost connections; http_timeout(ms)
+       any status is a result, redirects are followed (to another host without your headers); http_try(5, method, url, headers, body) ! repeats after 429, 5xx and lost connections; http_timeout(ms)
        a server: `lychee spec http`; sites: web
 url    url_encode(s) str   query_parse(query) map[str]str
 db     db := db_open(path)?     tables of structs with `id int` and int, float, bool, str, ?T of these:
        db_insert(db, "jobs", job) !int (the id, from 1)   db_update(db, "jobs", id, job) !   db_remove(db, "jobs", id) !
        db_row_as[Job](db, "jobs", id) !?Job   db_select_as[Job](db, Query{table: "jobs", where: "state", eq: "due", order: "at", limit: 9}) ![]Job
-       db_transaction(db, () => { ... }) !      kept as a whole or not at all, also when the process is killed
+       db_transaction(db, () => { ... }) !      all or nothing, also when the process is killed
 time   unix_time() int (s)   unix_ms() int   time_ms() int (only for intervals)   d := date_from_unix(t) (UTC)   date_to_unix(d) int   .year .month .day .hour .minute .second
        date_format(d, "%Y-%m-%dT%H:%M:%S") str   date_parse(s, "%d/%b/%Y:%H:%M:%S %z") !Date (UTC)   date_parse_iso("2026-01-05") !Date
        iso_to_unix("2026-12-18T17:43:56Z") !int   date_add_days(d, n) Date
 csv    csv_parse(text) ![][]str   csv_text(rows [][]str) str (with quotes where needed)
-regex  re := regex_compile("^(\\S+) (\\d+)$")?     if m := regex_find(re, s) { m.groups[1] }     regex_replace(re, s, "$1")
+regex  re := regex_compile("^(\\S+) (\\d+)$")?     if m := regex_find(re, s) { m.groups[0] }: the first group; m.text is all of it     regex_replace(re, s, "$1")
 hash   sha256_hex(s) str      encoding   base64_encode(bytes(s)) str   base64_decode(s) ![]byte
 ```
 
@@ -125,7 +124,7 @@ Without an import: `run("cmd | more", RunOptions{input: "", timeout: 5000})?` go
 
 ## Modules
 
-Only for what is not above, and all in one call: `lychee doc regex_find csv "child process" redirect` gives heads, errors and examples for names, modules and plain words; `lychee spec http` a whole module, `lychee start "the task in a few words"` a tested program close to it. There are also `pack` (numbers as 32-bit ones in a []byte, for WebGPU), `web` (sites with sessions and forms), `ws`, `wire` (functions of another program), `ui` (pages without JavaScript), `net`, `postgres`, `jobs`, `mail`, `ai`, `oauth`, `log`, `template`, `crypto`, `compress`, `zip`, `xlsx`, `math`, `big`, `decimal` (money), `linalg`, `sparse`, `solve`, `special`, `stats`, `fourier`, `heap`, `deque`, `chip`, `bus`, `extern` (C libraries; libraries for C and Python), `threads` (channels, `select`, signals), `proc`, `packages` (several files).
+For the rest, in one call: `lychee doc regex_find csv "child process" redirect` gives heads, errors and examples for names, modules and plain words; `lychee spec http` a whole module, `lychee start "the task in words"` a tested program close to it. Also: `pack` (32-bit numbers in a []byte), `web` (sites with sessions and forms), `ws`, `wire` (functions of another program), `ui` (pages without JavaScript), `net`, `postgres`, `jobs`, `mail`, `ai`, `oauth`, `log`, `template`, `crypto`, `compress`, `zip`, `xlsx`, `pdf`, `math`, `big`, `decimal` (money), `linalg`, `sparse`, `solve`, `special`, `stats`, `fourier`, `heap`, `deque`, `chip`, `bus`, `extern` (C libraries; libraries for C and Python), `threads` (channels, `select`, signals), `proc`, `packages` (several files).
 
 ## Modules in detail
 
@@ -162,9 +161,21 @@ run(["prog", x], RunOptions{input: s, env: vars, timeout: 5000}) !RunResult    e
 
 `import "file.lych"` adds the public names of a file and of the files it imports; files may import each other. `import "file.lych" as f` gives them only as `f.name`, `f.Type{...}`, `f.Variant`, `f.decode[f.Row](t)`. Names starting with `_` stay in their file. A file's own names win; a name that two imports define is an error where it is used: import one with `as`. `x.f()` also finds `f` in the file of x's type.
 
+One system can have a file of its own: `import "page.lych"` reads `page.windows.lych`, `page.linux.lych`, `page.macos.lych` or `page.wasm.lych` when it stands beside it and the program is built for that system. It gives the same names.
+
 `import "shop/stock"`, a directory, is a package: its files share their names without imports, and others write `stock.take(x)`, `stock.Item{...}`. `_names` stay in the package. A few files need no packages.
 
 Packages: `lychee add github.com/user/repo@v1.2.0` pins one in `lychee.mod` and `lychee.lock`; then `import "github.com/user/repo"` loads its `lib.lych`, `"github.com/user/repo/x"` its `x.lych`. `lychee summary github.com/user/repo` prints its public signatures. `lychee can` prints what a program and its packages can do; such lines in `lychee.mod` (`allow net api.example.com`) are limits.
+
+### tests
+
+`lychee test f.lych` runs the `test "name" { }` blocks of a file and of those it imports; `--own` only those of the files named. `?` works in a test too: an error fails it.
+
+```
+assert x == 1                                  // prints both sides when they differ
+assert error_of(parse("x")) == "bad line: x"   // the text of an error
+assert_stops("out of bounds", () => [1][5])?   // the call stops the program with an error that has these words
+```
 
 ### std/json
 
@@ -293,6 +304,10 @@ Paths are written with `/` on every system. A name from outside: `path_name(x)`,
 ### std/xlsx
 
 `import "std/xlsx"`: `xlsx_parse(read_file(path)?)?` gives `[]Sheet{name str, rows [][]str}`, dates as `2026-12-22`; `xlsx_rows[Item](sheets[0])?` structs by the header row. `write_file(path, xlsx_text([xlsx_sheet("Items", items)])?)?`, or from text `Sheet{name: "Sums", rows: rows, widths: [20], formats: ["", "#,##0.00"]}`: numbers and dates by their look.
+
+### std/pdf
+
+`import "std/pdf"`, places in points (1/72 inch) from the top left: `d := pdf_new(Pdf{title: "T", foot: "{page} of {pages}"})`, `pdf_text(d, text, PdfStyle{size: 20, bold: true, color: "#1f4e79", align: "right"})`, `pdf_space(d, 12)`, `pdf_table(d, PdfTable{head: ["Item", "Price"], rows: rows, last: ["Total", "9"], align: "lr"})`, `pdf_image(d, read_file("a.png")?, width)` (0: its own), `pdf_page(d)`, `write_file(path, pdf_data(d)?)?`. They go down the page by themselves; `d.y` may be set. At a place: `pdf_text_at(d, x, y, width, text, style)`, `pdf_image_at pdf_line pdf_box`. Letters beyond western Europe: `pdf_font(d, "sans", read_file("x.ttf")?)`, then `font: "sans"`.
 
 ### std/chip
 

@@ -76,7 +76,7 @@ fn files(path str) ![]str {
 	}
 	if !is_dir(at) { return [at] }
 	out := []
-	for n in load.dir_names(at) {
+	for n in package_names(at) {
 		file := n
 		if at != "." { file = paths.px_join(at, n) }
 		if !load.test_name(n) && !load.has_main(syntax.parse_outline(load.ld_read(file) or "", n)) { append(out, file) }

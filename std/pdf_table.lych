@@ -1,0 +1,196 @@
+// Part of std/pdf: tables. Columns get their widths, cells their lines, and rows their pages.
+
+import "std/pdf"
+import "std/pdf_text"
+
+// A table while it is drawn.
+struct PdfGrid {
+	t PdfTable
+	style PdfStyle
+	widths []float
+	// between the lines around a cell and its text
+	pad float
+	rule str
+}
+
+fn __pdf_table(d Pdf, t PdfTable) {
+	g := PdfGrid{t: t, rule: t.lines}
+	if g.rule == "" { g.rule = "#cccccc" }
+	g.style = PdfStyle{font: t.font, size: t.size}
+	size := t.size
+	if size <= 0.0 { size = d.size }
+	if size <= 0.0 { size = 10.0 }
+	g.pad = min(size, 5000.0) * 0.4
+	columns := max(max(len(t.head), len(t.last)), len(t.widths))
+	for row in t.rows { columns = max(columns, len(row)) }
+	if columns == 0 { return }
+	for c in t.align { if !contains(bytes("lrc"), c) {
+		__pdf_bad(d, "align has a letter l, r or c for each column, not \"${t.align}\"")
+		break
+	} }
+	g.widths = __pdf_columns(d, g, columns)
+	if len(g.widths) == 0 { return }
+	bold := PdfStyle{font: t.font, size: t.size, bold: true}
+	head := __pdf_cells(d, g, t.head, bold)
+	high := __pdf_high(g, head)
+	page := __pdf_bottom(d) - d.margin
+	// A head that fills the page would leave no room for rows: it comes once then.
+	again := len(t.head) > 0 && high <= page / 2.0
+	if len(t.head) > 0 {
+		next := 0.0
+		if len(t.rows) > 0 { next = __pdf_high(g, __pdf_cells(d, g, t.rows[0], g.style)) }
+		if again && high + next <= page { __pdf_room(d, high + next) }
+		__pdf_row(d, g, head, [], t.fill)
+	}
+	repeat := make([]PdfSet, 0)
+	if again { repeat = head }
+	for row in t.rows { __pdf_row(d, g, __pdf_cells(d, g, row, g.style), repeat, "") }
+	if len(t.last) > 0 {
+		cells := __pdf_cells(d, g, t.last, bold)
+		before := d.page
+		tall := __pdf_high(g, cells)
+		if d.y + tall > __pdf_bottom(d) + 0.01 && tall + high <= page {
+			__pdf_sheet(d)
+			if again { __pdf_row(d, g, head, [], t.fill) }
+		}
+		if g.rule != "none" && (before == d.page || again) { __pdf_stroke(d, d.margin, d.y, d.margin + sum(g.widths), d.y, 1.0, "") }
+		__pdf_row(d, g, cells, repeat, "")
+	}
+}
+
+// The widths of the columns: those that are given, and for the others what their contents need.
+fn __pdf_columns(d Pdf, g PdfGrid, columns int) []float {
+	out := make([]float, columns)
+	left := __pdf_body(d)
+	open := 0
+	for i in 0..columns {
+		if i < len(g.t.widths) { out[i] = max(g.t.widths[i], 0.0) }
+		left -= out[i]
+		if out[i] == 0.0 { open += 1 }
+	}
+	if left < -0.01 || open > 0 && left < open * (2.0 * g.pad + 1.0) {
+		__pdf_bad(d, "the ${columns} columns are wider than the page")
+		return []
+	}
+	if open == 0 { return out }
+	// Of each open column the longest word, and the longest line.
+	least := make([]float, columns)
+	most := make([]float, columns)
+	bold := PdfStyle{font: g.style.font, size: g.style.size, bold: true}
+	__pdf_needs(d, g, g.t.head, bold, out, least, most)
+	__pdf_needs(d, g, g.t.last, bold, out, least, most)
+	for row in g.t.rows { __pdf_needs(d, g, row, g.style, out, least, most) }
+	small := sum(least)
+	wide := sum(most)
+	// Columns that need less than an equal part of the room get what they need: a short one keeps its words in one line
+	// beside a long text.
+	again := wide > left && small < left
+	while again {
+		again = false
+		for i in 0..columns {
+			if out[i] > 0.0 || most[i] * open > left || left - most[i] < small - least[i] { continue }
+			out[i] = most[i]
+			left -= most[i]
+			small -= least[i]
+			wide -= most[i]
+			open -= 1
+			again = true
+		}
+	}
+	for i in 0..columns {
+		if out[i] > 0.0 { continue }
+		if wide <= left {
+			out[i] = most[i] + (left - wide) * most[i] / wide
+		} else if small >= left {
+			out[i] = left * least[i] / small
+		} else {
+			out[i] = least[i] + (left - small) * (most[i] - least[i]) / (wide - small)
+		}
+	}
+	return out
+}
+
+fn __pdf_needs(d Pdf, g PdfGrid, row []str, style PdfStyle, given, least, most []float) {
+	for i in 0..len(given) {
+		if given[i] > 0.0 { continue }
+		least[i] = max(least[i], 2.0 * g.pad + 1.0)
+		most[i] = max(most[i], least[i])
+		if i >= len(row) { continue }
+		d.state.text = row[i]
+		set := __pdf_set(d, row[i], style, 0.0)
+		for part in set.parts { most[i] = max(most[i], part.width * set.size / 1000.0 + 2.0 * g.pad + 0.1) }
+		word := 0
+		for k, kind in set.kinds {
+			if kind == __PDF_BLANK || kind == __PDF_END {
+				word = 0
+				continue
+			}
+			word += set.widths[k]
+			least[i] = max(least[i], word * set.size / 1000.0 + 2.0 * g.pad + 0.1)
+			if kind == __PDF_AFTER { word = 0 }
+		}
+	}
+}
+
+fn __pdf_cells(d Pdf, g PdfGrid, row []str, style PdfStyle) []PdfSet {
+	out := make([]PdfSet, 0)
+	for i, text in row {
+		own := PdfStyle{font: style.font, size: style.size, bold: style.bold}
+		if i < len(g.t.align) {
+			if g.t.align[i] == 'r' { own.align = "right" }
+			if g.t.align[i] == 'c' { own.align = "center" }
+		}
+		d.state.text = text
+		append(out, __pdf_set(d, text, own, max(g.widths[i] - 2.0 * g.pad, 0.1)))
+	}
+	d.state.text = ""
+	return out
+}
+
+fn __pdf_high(g PdfGrid, cells []PdfSet) float {
+	if len(cells) == 0 { return 0.0 }
+	return __pdf_deep(cells) * cells[0].step + 2.0 * g.pad
+}
+
+fn __pdf_deep(cells []PdfSet) int {
+	n := 1
+	for c in cells { n = max(n, len(c.parts)) }
+	return n
+}
+
+// Draws a row, on the next page under `head` when it does not fit here, and on several when it fits on none.
+fn __pdf_row(d Pdf, g PdfGrid, cells, head []PdfSet, fill str) {
+	if len(cells) == 0 { return }
+	high := __pdf_high(g, cells)
+	step := cells[0].step
+	lines := __pdf_deep(cells)
+	page := __pdf_bottom(d) - d.margin - __pdf_high(g, head)
+	if d.y + high > __pdf_bottom(d) + 0.01 && high <= page + 0.01 { __pdf_next(d, g, head) }
+	from := 0
+	while from < lines {
+		n := int((__pdf_bottom(d) - d.y - 2.0 * g.pad + 0.01) / step)
+		if n < 1 && d.y > d.margin + __pdf_high(g, head) + 0.01 {
+			__pdf_next(d, g, head)
+			continue
+		}
+		n = min(max(n, 1), lines - from)
+		tall := n * step + 2.0 * g.pad
+		if fill != "" { __pdf_box(d, d.margin, d.y, sum(g.widths), tall, PdfPen{fill: fill}) }
+		x := d.margin
+		for i, c in cells {
+			for k in from..min(from + n, len(c.parts)) {
+				__pdf_put(d, c, c.parts[k], x + g.pad, d.y + g.pad + (k - from) * step, g.widths[i] - 2.0 * g.pad)
+			}
+			x += g.widths[i]
+		}
+		d.y += tall
+		from += n
+		if g.rule != "none" { __pdf_stroke(d, d.margin, d.y, d.margin + sum(g.widths), d.y, 0.5, g.rule) }
+		if from < lines { __pdf_next(d, g, head) }
+	}
+}
+
+fn __pdf_next(d Pdf, g PdfGrid, head []PdfSet) {
+	__pdf_sheet(d)
+	__pdf_row(d, g, head, [], g.t.fill)
+}

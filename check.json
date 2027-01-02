@@ -69,7 +69,7 @@
  ],
  "copies": {
   "tests/tools/interpreter.sh": "f285d86a93d3623426b4cce66aa47e63c2e3aed92d5b7d4a518d71abaeda5e09",
-  ".github/workflows/ci.yml": "51dab7a919e048f9093aaef8c11349e4ce21d581517ce7d7bacc940a10d0e618"
+  ".github/workflows/ci.yml": "9f24b7b255b503ee20108ceb9b0aa100cda9c071f9ef6d9bee7e0b44742219ec"
  },
  "blocked": [
   "os error 225",
@@ -777,6 +777,7 @@
   {"name": "stub_bounds", "mem": 100, "on": ["linux"], "secs": 300, "touch": ["tests/tools/stub_bounds.py", "compiler/x64/*"], "cmd": ["{python}", "tests/tools/stub_bounds.py"]},
   {"name": "check_skill", "mem": 200, "on": ["linux"], "touch": ["tests/tools/check_skill.lych", "tests/tools/page_program.lych", "docs/*", "SPEC.md", "README.md", "AGENTS.md"], "cmd": ["{seed}", "run", "tests/tools/check_skill.lych", "{lychee}"]},
   {"name": "check_docs", "mem": 350, "on": ["linux"], "touch": ["tests/tools/check_docs.lych", "tests/tools/page_program.lych", "tests/recorded/claims.json", "docs/*", "SPEC.md", "README.md", "AGENTS.md"], "cmd": ["{seed}", "run", "tests/tools/check_docs.lych", "{lychee}"]},
+  {"name": "fuzz_looks", "mem": 950, "on": ["linux"], "secs": 600, "must": ["; 0 differences"], "touch": ["tests/tools/fuzz_looks.lych", "tests/tools/looks_program.lych", "compiler/load/*", "compiler/powers/*", "compiler/commands/package_look.lych", "compiler/check/*"], "cmd": ["{lychee}", "run", "tests/tools/fuzz_looks.lych", "--seed", "12", "--packages", "25"]},
   {"name": "fuzz_check-more", "mem": 300, "on": ["linux"], "touch": ["tests/tools/fuzz_check.lych", "tests/tools/broken_programs.lych", "compiler/syntax/*", "compiler/check/*"], "cmd": ["{seed}", "run", "tests/tools/fuzz_check.lych", "--seed", "12", "--files", "1500"]},
   {"name": "start:{name}", "mem": 250, "each": ["examples/start/*.lych"], "but": ["chip", "page", "site"], "must": ["passed, 0 failed"], "touch": ["{file}"], "cmd": ["{lychee}", "test", "{file}"]},
   {"name": "example:totals", "mem": 250, "must": ["passed, 0 failed"], "touch": ["examples/totals.lych"], "cmd": ["{lychee}", "test", "examples/totals.lych"]},

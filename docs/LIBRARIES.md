@@ -2,7 +2,7 @@
 
 Twelve, in the order in which they were worth building when the list was made, in December 2026. The measure is what people ask coding agents for: sites with accounts, internal tools, dashboards, services that connect other services, reports.
 
-**Nine exist.** `std/ui`, `std/serial` with `std/ble`, and `std/pdf` do not. The numbers stay, since other pages name them. The work packages are in [todo/PLAN.md](todo/PLAN.md).
+**Ten exist.** `std/ui` and `std/serial` with `std/ble` do not. The numbers stay, since other pages name them. The work packages are in [todo/PLAN.md](todo/PLAN.md).
 
 What they have in common:
 
@@ -23,13 +23,12 @@ What they have in common:
 | 9 | [std/bus](modules/bus.md) | talk to sensors and displays over I2C and SPI | ESP32-S3; Linux, not tried with a device; recordings anywhere | 189 | since 0.18 |
 | 10 | `std/serial`, `std/ble` | use serial ports, and Bluetooth Low Energy through a radio chip behind one | Windows, Linux, ESP32-S3 | 80 and 250 | missing, S and L |
 | 11 | [std/xlsx](modules/xlsx.md) | read and write spreadsheets | all but chips | 122 | since 0.18; not tried with files saved by Excel or LibreOffice |
-| 12 | `std/pdf` | write invoices, tickets and reports | all but chips | 200 | missing, M |
+| 12 | [std/pdf](modules/pdf.md) | write invoices, tickets and reports | all but chips | 170 | since 0.53 |
 
-## Why the three that are missing
+## Why the two that are missing
 
 - **Number 6.** **`std/ui`.** Pages can be made with std/web, but what moves in them is JavaScript written by hand, a second language in every project. State, a function from state to elements, events. It costs most of all, and the tokens decide: the same three small apps in Lychee, in plain JavaScript and in React. If it is not shorter than plain JavaScript, it is not built. *Proof:* those apps in Chrome through `tests/tools/wasm_browser.py`; escaping of all text.
 - **Number 10.** **`std/serial` and `std/ble`.** The first is small, opens Windows and Linux to every board, and gives `lychee flash`. The second is a Bluetooth host in Lychee over HCI, the public interface between software and radio, so the radio chip can be of any maker and the main chip too. *Proof:* recorded traffic, a false controller, a phone.
-- **Number 12.** **`std/pdf`.** Text with the 14 fonts every reader has and embedded TrueType, tables, lines, PNG and JPEG placed as they are. Writing only. *Proof:* text taken out again by another program, pages compared as pictures.
 
 ## Not now, and why
 

@@ -1,0 +1,173 @@
+// A file for one system: `page.windows.lych` stands in for `page.lych` in a program for Windows. Which of the files
+// beside each other a program gets, for an import, a package and what only looks at the sources.
+
+import "std/fs"
+import "../check"
+import "../paths"
+import "../syntax"
+
+// What can stand before `.lych`. `linux` and `macos` hold for each processor, `linux-arm64` goes before `linux`.
+const SYSTEMS = ["windows", "linux", "linux-arm64", "macos", "macos-arm64", "wasm"]
+
+fn _systems_of(t Target) []str {
+	out := [t.name]
+	at := find(t.name, "-")
+	if at > 0 { append(out, t.name[..at]) }
+	return filter(out, s => contains(SYSTEMS, s))
+}
+
+// The system that a file is for by its name, or "" for one that is for all.
+fn system_in(path str) str {
+	parts := split(lower(paths.px_base(path)), ".")
+	n := len(parts)
+	if n < 3 || parts[n - 1] != "lych" || (n == 3 && parts[0] == "") || !contains(SYSTEMS, parts[n - 2]) { return "" }
+	return parts[n - 2]
+}
+
+// The file for all systems beside one for a single system; any other path as it is.
+fn common_file(path str) str {
+	s := system_in(path)
+	if s == "" { return path }
+	return "${path[..len(path) - len(s) - 6]}.lych"
+}
+
+fn _for_system(source, system str) str { return "${source[..len(source) - 5]}.${system}.lych" }
+
+// Whether `from` is a file for one system that stands in for `source`.
+fn stands_in(from, source str) bool {
+	return system_in(from) != "" && ld_key(common_file(from)) == ld_key(source)
+}
+
+// Whether any system has a file of its own in the place of `source`.
+fn any_stands_in(source str) bool {
+	return ends_with(source, ".lych") && any(SYSTEMS, s => file_exists(_for_system(source, s)))
+}
+
+// The first of the files for a system in the place of `source` that is there, or `source`.
+fn _stand_in(source str, t Target, there fn(str) bool) str {
+	if !ends_with(source, ".lych") { return source }
+	for s in _systems_of(t) {
+		path := _for_system(source, s)
+		if there(path) { return path }
+	}
+	return source
+}
+
+// The file that `from` gets for its import of `source` in a program of this mode, as far as the disk says.
+fn file_for(source, from str, mode int) str {
+	if stands_in(from, source) { return source }
+	return _stand_in(source, of(mode), p => file_exists(p))
+}
+
+// Whether a file for one system, `source` with this text, imports the common one.
+fn takes_common(source, text str) bool { return _takes(source, syntax.parse_outline(text, source)) }
+
+fn _takes(source str, p syntax.Parsed) bool {
+	if system_in(source) == "" { return false }
+	for it in p.unit.items {
+		match it.k {
+			ItImport(text, _) {
+				if stands_in(source, paths.px_join(paths.dir(source), paths.source_path(check.unescape(text)))) { return true }
+			}
+			else { }
+		}
+	}
+	return false
+}
+
+// As file_for, while a program is loaded.
+fn own_file(l Loader, source str) str {
+	// The file that was named is in the program, whatever system it is for.
+	if l.main != "" && stands_in(l.main, source) { return l.main }
+	return _stand_in(source, l.files_for, path => {
+		id := ld_key(path)
+		if has(l.given, id) || has(l.user_ids, id) { return true }
+		if ide := l.ide {
+			if has(ide.open, id) { return true }
+		}
+		return len(l.given) == 0 && file_exists(path)
+	})
+}
+
+// Of the names in a directory those for a target. Of files that stand in for each other only one is taken: `main` when
+// it is among them, else the one for exactly this system, then for its family, then for all.
+fn own_names(names []str, t Target, main str) []str {
+	mine := _systems_of(t)
+	there := {}
+	for n in names { there[lower(n)] = true }
+	return filter(names, n => {
+		common := lower(common_file(n))
+		if main != "" && lower(common_file(main)) == common { return lower(n) == lower(main) }
+		system := system_in(n)
+		if system != "" && !contains(mine, system) { return false }
+		for s in mine {
+			if s == system { break }
+			if has(there, _for_system(common, s)) { return false }
+		}
+		return true
+	})
+}
+
+// Whether a program of this mode can get this file, by its name.
+fn fits(path str, mode int) bool {
+	s := system_in(path)
+	return s == "" || contains(_systems_of(of(mode)), s)
+}
+
+// Whether another system may get another program: a file for a single system lies beside one of it, or a function of
+// C comes from another library there.
+fn vary(prog check.Program) bool {
+	seen := {}
+	for i, f in prog.files {
+		if prog.trusted[i] { continue }
+		if _names_libraries(prog.texts[i]) { return true }
+		dir := paths.dir(f)
+		if has(seen, dir) { continue }
+		seen[dir] = true
+		if dir == "" { dir = "." }
+		if any(dir_names(dir), n => system_in(n) != "") { return true }
+	}
+	return false
+}
+
+// `extern "a.dll|liba.so"`: more than one.
+fn _names_libraries(text str) bool { return contains(text, "extern") && contains(text, "|") }
+
+// Whether what is in a directory, or one below it, may differ by system. What cannot be read may.
+fn any_for_system(dir str) bool {
+	files := []
+	files_under(dir, "", files) catch e { return true }
+	return any(files, f => system_in(f) != "" || (ends_with(lower(f), ".lych") && _names_libraries(read_file(paths.px_join(dir, f)) or "extern|")))
+}
+
+// Whether two files, those for one system under the name that others import, or two directories have names that differ
+// only in upper and lower case: then the order of the imports decides which one a program gets, or the disk.
+fn mixed_case(files []str) bool {
+	spelled := make(map[str]str)
+	for f in files {
+		parts := split(common_file(f), "/")
+		for i in 1..len(parts) + 1 {
+			name := join(parts[..i], "/")
+			if (spelled[lower(name)] or name) != name { return true }
+			spelled[lower(name)] = name
+		}
+	}
+	return false
+}
+
+// A directory as the loader writes the paths of its files: whole, with `/`, and without `..` and `//`.
+fn plain_dir(dir str) !str {
+	whole := dir
+	if !paths.absolute(dir) { whole = full_path(dir)? }
+	whole = replace(whole, "\\", "/")
+	clean := ld_clean(whole)
+	// Not for `//server/share`.
+	if is_dir(clean) && !starts_with(whole, "//") { return clean }
+	return whole
+}
+
+// The source files of a directory that a program of this mode gets.
+fn names_for(dir str, mode int) []str { return own_names(dir_names(dir), of(mode), "") }
+
+// A mode for each system that can have files of its own, and one for the chips, which get those for all.
+fn every_system() []int { return [0, LINUX, LINUX + ARM, LINUX + ARM + MAC, WASM, CHIP + S3] }

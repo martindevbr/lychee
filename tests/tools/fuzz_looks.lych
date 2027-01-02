@@ -1,0 +1,27 @@
+// Whether `lychee add` says all that a package can do: packages by chance (looks_program.lych), each looked at the way
+// that remembers what it has seen, the plain way, and through real programs for every system.
+//
+//     lychee run tests/tools/fuzz_looks.lych [--seed N] [--packages N]
+
+import "std/args"
+import "std/fs"
+import "looks_program.lych"
+
+struct Opts { seed ?int  packages ?int }
+
+fn main() ! {
+	o := args_as[Opts]("fuzz_looks [--seed N] [--packages N]")
+	seed := o.seed or 12
+	t := Tally{wrong: []}
+	dir := replace(make_temp_dir()?, "\\", "/")
+	for i in 0..(o.packages or 100) {
+		before := len(t.wrong)
+		home := "${dir}/${seed + i}"
+		make_dir(home)?
+		compared(Chance{state: (seed + i) * 7919}, home, t)?
+		if len(t.wrong) > before { println("seed ${seed + i}: ${t.wrong[before]}") } else { delete_tree(home)? }
+	}
+	println("${t.packages} packages, ${t.lines} lines, ${t.unknown} unknown; ${t.compiled} of ${t.programs} programs compiled, with ${t.said} lines; ${len(t.wrong)} differences")
+	if len(t.wrong) > 0 { exit(1) }
+	delete_tree(dir)?
+}

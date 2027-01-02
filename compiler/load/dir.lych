@@ -74,10 +74,20 @@ fn dir_names(dir str) []str {
 // unless they are asked for.
 fn ld_members(l Loader, dir str, tests bool) []Member {
 	out := []
-	for n in _member_names(l, dir) {
+	main := ""
+	if l.main != "" && ld_key(paths.dir(l.main)) == ld_key(dir) { main = paths.px_base(l.main) }
+	names := _member_names(l, dir)
+	// The common file is named, and the one for this system adds to it: both are in the package.
+	own := own_names(names, l.files_for, "")
+	if main == "" || !any(own, n => {
+		path := paths.px_join(dir, n)
+		return stands_in(n, main) && takes_common(path, open_text(l, ld_key(path), path) or "")
+	}) { own = own_names(names, l.files_for, main) }
+	for n in own {
 		path := n
 		if dir != "." { path = paths.px_join(dir, n) }
 		id := ld_key(path)
+		if has(l.commons, id) && !has(l.user_ids, id) { l.user_ids[id] = l.commons[id] }
 		if has(l.user_ids, id) {
 			p := l.prog.parses[l.user_ids[id]]
 			if !has_main(p) { append(out, Member{path: path, id: id, parsed: p}) }
@@ -127,6 +137,13 @@ fn package(l Loader, dir str, tests bool) int {
 		l.prog.package_of[f] = nth
 		if f != first { append(p.files, f) }
 	}
+	// What a file for one system takes from the common one belongs to the package too.
+	for m in members {
+		f := l.commons[ld_key(common_file(m.path))] or -1
+		if f < 0 || contains(p.files, f) || has_main(l.prog.parses[f]) { continue }
+		l.prog.package_of[f] = nth
+		append(p.files, f)
+	}
 	return first
 }
 
@@ -163,7 +180,8 @@ fn needs_package(path str, prog check.Program, diags []syntax.Diag) bool {
 	shown := replace(path, "\\", "/")
 	missing := {}
 	for d in diags {
-		if d.file != shown { continue }
+		// The common file behind one for a system is in the same package.
+		if d.file != shown && !stands_in(shown, d.file) { continue }
 		if d.code == "E010" || d.code == "E011" || d.code == "E014" || d.code == "E020" {
 			parts := split(d.msg, "'")
 			if len(parts) > 1 { missing[parts[1]] = true }

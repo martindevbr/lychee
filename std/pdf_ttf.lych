@@ -1,0 +1,311 @@
+// Part of std/pdf: reads a TrueType font, and makes a smaller one of the letters that a document uses. The font may come
+// from strangers: what lies behind its end reads as 0, and what cannot be is refused.
+
+import "std/pdf_image"
+
+struct Ttf {
+	name str
+	tables map[str]str
+	// units in the size of a letter
+	units int
+	glyphs int
+	// how many glyphs have a width of their own
+	wide int
+	// the table from letters to glyphs, and its format
+	letters str
+	format int
+	// letters are at 0xF000, as in fonts of signs
+	signs bool
+	up float
+	down float
+	lean float
+	// around all letters, in thousandths of the size
+	box []int
+}
+
+fn __ttf_i16(s str, at int) int {
+	v := __pdf_u16(s, at)
+	if v > 32767 { return v - 65536 }
+	return v
+}
+
+fn __ttf_read(data str) !Ttf {
+	at := 0
+	if starts_with(data, "ttcf") { at = __pdf_u32(data, 12) }
+	if at + 12 > len(data) { fail "no TrueType font" }
+	kind := data[at..at + 4]
+	if kind == "OTTO" { fail "its letters are in the PostScript format (CFF); only TrueType is known" }
+	if kind == "wOFF" || kind == "wOF2" { fail "a font for the web; give the .ttf file" }
+	if kind != "\0\x01\0\0" && kind != "true" { fail "no TrueType font" }
+	f := Ttf{tables: {}}
+	for i in 0..__pdf_u16(data, at + 4) {
+		entry := at + 12 + 16 * i
+		if entry + 16 > len(data) { fail "the font is cut short" }
+		from := __pdf_u32(data, entry + 8)
+		size := __pdf_u32(data, entry + 12)
+		name := data[entry..entry + 4]
+		if !contains(["cmap", "cvt ", "fpgm", "glyf", "head", "hhea", "hmtx", "loca", "maxp", "name", "OS/2", "post", "prep"], name) { continue }
+		if from > len(data) || size > len(data) - from { fail "the font is cut short" }
+		if has(f.tables, name) { fail "the font is broken" }
+		f.tables[name] = data[from..from + size]
+	}
+	needed := {"cmap": 4, "glyf": 0, "head": 54, "hhea": 36, "hmtx": 4, "loca": 4, "maxp": 6}
+	for name, least in needed {
+		if !has(f.tables, name) || len(f.tables[name]) < least { fail "the font has no table ${name}" }
+	}
+	head := f.tables["head"]
+	hhea := f.tables["hhea"]
+	f.units = __pdf_u16(head, 18)
+	f.glyphs = __pdf_u16(f.tables["maxp"], 4)
+	f.wide = min(__pdf_u16(hhea, 34), len(f.tables["hmtx"]) / 4)
+	if f.units < 16 || f.units > 16384 || f.glyphs == 0 || f.wide == 0 { fail "the font is broken" }
+	f.up = max(__ttf_i16(hhea, 4), 0) / float(f.units)
+	f.down = max(-__ttf_i16(hhea, 6), 0) / float(f.units)
+	if f.up + f.down < 0.1 || f.up + f.down > 10.0 {
+		f.up = 0.8
+		f.down = 0.2
+	}
+	for k in 0..4 { append(f.box, __ttf_i16(head, 36 + 2 * k) * 1000 / f.units) }
+	may := __pdf_u16(f.tables["OS/2"] or "", 8)
+	if may & 0x0E == 2 || may & 0x0300 != 0 { fail "its maker does not allow that a part of it goes into a document" }
+	f.lean = __ttf_i16(f.tables["post"] or "", 4)
+	f.name = __ttf_name(f.tables["name"] or "")
+	__ttf_letters(f)?
+	return f
+}
+
+// The name for files: letters, digits and hyphens.
+fn __ttf_name(s str) str {
+	texts := __pdf_u16(s, 4)
+	for i in 0..__pdf_u16(s, 2) {
+		entry := 6 + 12 * i
+		if __pdf_u16(s, entry + 6) != 6 { continue }
+		from := texts + __pdf_u16(s, entry + 10)
+		out := ""
+		for k in from..min(from + min(__pdf_u16(s, entry + 8), 120), len(s)) {
+			if is_letter(s[k]) || is_digit(s[k]) || s[k] == '-' { out += chr(s[k]) }
+		}
+		if out != "" { return out }
+	}
+	return "Font"
+}
+
+// Finds the best of the tables from letters to glyphs.
+fn __ttf_letters(f Ttf) ! {
+	cmap := f.tables["cmap"]
+	best := 0
+	for i in 0..__pdf_u16(cmap, 2) {
+		entry := 4 + 8 * i
+		if entry + 8 > len(cmap) { break }
+		system := __pdf_u16(cmap, entry)
+		kind := __pdf_u16(cmap, entry + 2)
+		at := __pdf_u32(cmap, entry + 4)
+		format := __pdf_u16(cmap, at)
+		worth := 0
+		if format == 12 && (system == 3 && kind == 10 || system == 0) { worth = 4 }
+		if format == 4 && (system == 3 && kind == 1 || system == 0) { worth = 3 }
+		if format == 4 && system == 3 && kind == 0 { worth = 1 }
+		if worth > best {
+			best = worth
+			f.letters = cmap[at..]
+			f.format = format
+			f.signs = worth == 1
+		}
+	}
+	if best == 0 { fail "the font has no table of letters that is known" }
+}
+
+// The glyph of a letter, 0 when there is none.
+fn __ttf_glyph(f Ttf, letter int) int {
+	s := f.letters
+	glyph := 0
+	if f.format == 12 {
+		// The groups are in order. A font may have hundreds of thousands, and this is asked for each letter of a text.
+		low := 0
+		high := min(__pdf_u32(s, 12), (len(s) - 16) / 12)
+		count := high
+		while low < high {
+			mid := (low + high) / 2
+			if __pdf_u32(s, 16 + 12 * mid + 4) < letter { low = mid + 1 } else { high = mid }
+		}
+		at := 16 + 12 * low
+		from := __pdf_u32(s, at)
+		if low < count && letter >= from && letter <= __pdf_u32(s, at + 4) { glyph = __pdf_u32(s, at + 8) + letter - from }
+	} else {
+		if letter > 0xFFFF { return 0 }
+		c := letter
+		if f.signs && c < 256 { c += 0xF000 }
+		n := __pdf_u16(s, 6) / 2
+		i := 0
+		high := n
+		while i < high {
+			mid := (i + high) / 2
+			if __pdf_u16(s, 14 + 2 * mid) < c { i = mid + 1 } else { high = mid }
+		}
+		from := __pdf_u16(s, 16 + 2 * n + 2 * i)
+		if i == n || c < from { return 0 }
+		add := __pdf_u16(s, 16 + 4 * n + 2 * i)
+		place := 16 + 6 * n + 2 * i
+		far := __pdf_u16(s, place)
+		glyph = c
+		if far != 0 { glyph = __pdf_u16(s, place + far + 2 * (c - from)) }
+		if far == 0 || glyph != 0 { glyph = (glyph + add) & 0xFFFF }
+	}
+	if glyph >= f.glyphs { return 0 }
+	return glyph
+}
+
+fn __ttf_advance(f Ttf, glyph int) int { return __pdf_u16(f.tables["hmtx"], 4 * min(glyph, f.wide - 1)) }
+
+// In thousandths of the size.
+fn __ttf_width(f Ttf, glyph int) int { return (__ttf_advance(f, glyph) * 1000 + f.units / 2) / f.units }
+
+fn __ttf_outline(f Ttf, glyph int) !str {
+	loca := f.tables["loca"]
+	glyf := f.tables["glyf"]
+	from := 0
+	to := 0
+	if __pdf_u16(f.tables["head"], 50) == 0 {
+		from = 2 * __pdf_u16(loca, 2 * glyph)
+		to = 2 * __pdf_u16(loca, 2 * glyph + 2)
+	} else {
+		from = __pdf_u32(loca, 4 * glyph)
+		to = __pdf_u32(loca, 4 * glyph + 4)
+	}
+	if from == to { return "" }
+	if from > to || to > len(glyf) || to - from < 10 { fail "a letter in it is broken" }
+	return glyf[from..to]
+}
+
+// ---- the smaller font ----
+
+// A font with these glyphs, numbered from 0, and behind them the parts they are made of.
+fn __ttf_subset(f Ttf, wanted []int) !str {
+	order := append(make([]int, 0), wanted...)
+	number := make(map[int]int)
+	for i, g in order { if !has(number, g) { number[g] = i } }
+	outlines := make([]str, 0)
+	// of each glyph the parts, and how many use it
+	parts := make([][]int, 0)
+	users := make([]int, len(order))
+	total := 0
+	i := 0
+	while i < len(order) {
+		own := make([]int, 0)
+		outline := __ttf_outline(f, order[i])?
+		if outline != "" && __pdf_u16(outline, 0) > 32767 {
+			changed := bytes(outline)
+			at := 10
+			while true {
+				if at + 4 > len(outline) { fail "a letter in it is broken" }
+				flags := __pdf_u16(outline, at)
+				g := __pdf_u16(outline, at + 2)
+				if g >= f.glyphs { fail "a letter in it is broken" }
+				if !has(number, g) {
+					number[g] = len(order)
+					append(order, g)
+					append(users, 0)
+				}
+				n := number[g]
+				append(own, n)
+				users[n] += 1
+				changed[at + 2] = byte(n >> 8)
+				changed[at + 3] = byte(n & 255)
+				at += 6
+				if flags & 1 != 0 { at += 2 }
+				if flags & 8 != 0 { at += 2 } else if flags & 0x40 != 0 { at += 4 } else if flags & 0x80 != 0 { at += 8 }
+				if flags & 0x20 == 0 { break }
+			}
+			outline = str(changed)
+		}
+		append(outlines, outline)
+		append(parts, own)
+		total += len(outline)
+		if len(order) > 65535 || total > 2 * len(f.tables["glyf"]) + 65536 { fail "its letters are broken" }
+		i += 1
+	}
+	__ttf_no_circle(parts, users)?
+	return __ttf_write(f, order, outlines)
+}
+
+// A letter that is a part of itself would keep a reader busy for ever.
+fn __ttf_no_circle(parts [][]int, users []int) ! {
+	free := make([]int, 0)
+	for i, n in users { if n == 0 { append(free, i) } }
+	done := 0
+	while done < len(free) {
+		for p in parts[free[done]] {
+			users[p] -= 1
+			if users[p] == 0 { append(free, p) }
+		}
+		done += 1
+	}
+	if done < len(parts) { fail "a letter in it is a part of itself" }
+}
+
+fn __ttf_put(out []byte, v, size int) { for k in 0..size { append(out, byte(v >> (8 * (size - 1 - k)) & 255)) } }
+
+fn __ttf_write(f Ttf, order []int, outlines []str) str {
+	glyf := make([]byte, 0)
+	loca := make([]byte, 0)
+	hmtx := make([]byte, 0)
+	widths := f.tables["hmtx"]
+	for i, g in order {
+		__ttf_put(loca, len(glyf), 4)
+		push(glyf, outlines[i])
+		while len(glyf) % 4 != 0 { append(glyf, 0) }
+		__ttf_put(hmtx, __ttf_advance(f, g), 2)
+		// Glyphs without a width of their own have the room on their left behind the others.
+		side := 4 * g + 2
+		if g >= f.wide { side = 4 * f.wide + 2 * (g - f.wide) }
+		__ttf_put(hmtx, __pdf_u16(widths, side), 2)
+	}
+	__ttf_put(loca, len(glyf), 4)
+	n := len(order)
+	count := chr(byte(n >> 8)) + chr(byte(n & 255))
+	head := f.tables["head"]
+	hhea := f.tables["hhea"]
+	maxp := f.tables["maxp"]
+	tables := {
+		"glyf": str(glyf), "head": "${head[..8]}\0\0\0\0${head[12..50]}\0\x01${head[52..54]}", "hhea": hhea[..34] + count,
+		"hmtx": str(hmtx), "loca": str(loca), "maxp": maxp[..4] + count + maxp[6..],
+	}
+	for name in ["cvt ", "fpgm", "prep"] { if s := f.tables[name] { tables[name] = s } }
+	names := keys(tables)
+	sort_strs(names)
+	out := bytes("\0\x01\0\0")
+	power := 1
+	bits := 0
+	while power * 2 <= len(names) {
+		power *= 2
+		bits += 1
+	}
+	__ttf_put(out, len(names), 2)
+	__ttf_put(out, 16 * power, 2)
+	__ttf_put(out, bits, 2)
+	__ttf_put(out, 16 * (len(names) - power), 2)
+	at := 12 + 16 * len(names)
+	place := 0
+	for name in names {
+		if name == "head" { place = at }
+		push(out, name)
+		__ttf_put(out, __ttf_sum(tables[name]), 4)
+		__ttf_put(out, at, 4)
+		__ttf_put(out, len(tables[name]), 4)
+		at += (len(tables[name]) + 3) / 4 * 4
+	}
+	for name in names {
+		push(out, tables[name])
+		while len(out) % 4 != 0 { append(out, 0) }
+	}
+	whole := make([]byte, 0)
+	__ttf_put(whole, (0xB1B0AFBA - __ttf_sum(str(out))) & 0xFFFFFFFF, 4)
+	for k in 0..4 { out[place + 8 + k] = whole[k] }
+	return str(out)
+}
+
+fn __ttf_sum(s str) int {
+	sum := 0
+	for i in 0..len(s) { sum += int(s[i]) << (24 - 8 * (i % 4)) }
+	return sum & 0xFFFFFFFF
+}

@@ -1159,6 +1159,7 @@ split(s str, sep str) []str         join(xs []str, sep str) str
 lines(s str) []str                  the lines of a text without \n or \r\n; a final line ending adds no empty line
 trim(s str) str   trim_start(s str) str   trim_end(s str) str   lower(s str) str   upper(s str) str
 is_digits(s str) bool               one or more characters, all of them digits
+is_utf8(s str) bool                 whether its bytes are UTF-8, which those of a file or a program may not be
 is_digit(c byte) bool   is_letter(c byte) bool (ASCII)   is_space(c byte) bool
 replace(s str, old str, new str) str
 min(a, b)   max(a, b)   abs(a)          two ints or two floats (min and max: also two texts)
@@ -1505,6 +1506,8 @@ fruit_free(s);
 ## Files, imports and packages
 
 `import "other.lych"` loads a file; the path is relative to the importing file. A file is loaded once however many files import it.
+
+**A file for one system.** Beside `page.lych` may stand `page.windows.lych`, `page.linux.lych`, `page.macos.lych` or `page.wasm.lych`. `import "page.lych"` then reads the one for the system that the program is built for, and `page.lych` for all others; the importing file does not change. `linux` and `macos` hold for every processor, and `page.linux-arm64.lych` or `page.macos-arm64.lych` goes before them. The same is true for the files of a package. Each of them must have the names that the program uses; `lychee check --target wasm main.lych` looks at the program as another system gets it. `page.windows.lych` may import `page.lych` itself, for what all systems share; in a package both then belong to the package. The file that was named on the command line is always read itself, also when its name is for another system. A directory `page/` goes before `page.windows.lych` when there is no `page.lych`. A file of a package that has `main` is no part of it, and neither is then the one that it stands in for. `lychee test DIR` leaves out tests for other systems, such as `a_test.linux.lych` on Windows. `page.lych` may be missing when every system that is built for has its own.
 
 What a file sees:
 

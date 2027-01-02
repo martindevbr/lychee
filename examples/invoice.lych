@@ -1,0 +1,46 @@
+// Writes an invoice as a PDF file: lychee run examples/invoice.lych invoice.pdf
+
+import "std/decimal"
+import "std/fs"
+import "std/pdf"
+
+struct Item {
+	text str
+	amount int
+	price Decimal
+}
+
+fn invoice(number str, items []Item) !str {
+	d := pdf_new(Pdf{title: "Invoice ${number}", author: "Example Ltd", foot: "Example Ltd   Page {page} of {pages}"})
+	pdf_text(d, "Invoice ${number}", PdfStyle{size: 22, bold: true, color: "#1f4e79"})
+	pdf_space(d, 14)
+	// Two blocks beside each other: the second begins where the first did.
+	top := d.y
+	pdf_text(d, "Example Ltd\n1 High Street\nLondon", PdfStyle{})
+	d.y = top
+	pdf_text(d, "Date: 2026-12-26\nDue: 2027-01-25", PdfStyle{align: "right", color: "#555555"})
+	pdf_space(d, 30)
+
+	rows := make([][]str, 0)
+	total := dec("0")
+	for i in items {
+		sum := i.price * i.amount
+		total += sum
+		append(rows, [i.text, str(i.amount), dec_fmt(i.price, 2), dec_fmt(sum, 2)])
+	}
+	pdf_table(d, PdfTable{
+		head: ["Item", "Amount", "Price €", "Sum €"], rows: rows, last: ["Total", "", "", dec_fmt(total, 2)],
+		widths: [0, 60, 70, 80], align: "lrrr", fill: "#e8eef4",
+	})
+	pdf_space(d, 24)
+	pdf_text(d, "Pay online: https://example.com/pay/17", PdfStyle{link: "https://example.com/pay/17", color: "#0563c1"})
+	return pdf_data(d)
+}
+
+fn main() ! {
+	items := make([]Item, 0)
+	for i in 1..41 { append(items, Item{text: "Workshop, day ${i}", amount: i % 3 + 1, price: dec("49.90")}) }
+	data := invoice("2026-17", items)?
+	if len(args()) > 0 { write_file(args()[0], data)? }
+	println("${len(items)} items, ${len(split(data, "/Type /Page ")) - 1} pages")
+}
