@@ -15,12 +15,14 @@ const HEARD = "(() => {
 })()"
 
 // Without `app allow internet` the page reaches nothing but the files of the app. These rules hold for whatever it loads, also in frames
-// and workers; POLICY, a head of each file, says the same once more, and _where refuses the rest.
+// and workers; POLICY, a head of each file, says the same once more, and _where refuses the rest. window.open loads nothing here: it
+// asks _windowed, which a rule against it would hide.
 const CLOSED = "[{\"trigger\": {\"url-filter\": \".*\"}, \"action\": {\"type\": \"block\"}},
 {\"trigger\": {\"url-filter\": \"^lychee://app/\"}, \"action\": {\"type\": \"ignore-previous-rules\"}},
 {\"trigger\": {\"url-filter\": \"^data:\"}, \"action\": {\"type\": \"ignore-previous-rules\"}},
 {\"trigger\": {\"url-filter\": \"^blob:\"}, \"action\": {\"type\": \"ignore-previous-rules\"}},
-{\"trigger\": {\"url-filter\": \"^about:\"}, \"action\": {\"type\": \"ignore-previous-rules\"}}]"
+{\"trigger\": {\"url-filter\": \"^about:\"}, \"action\": {\"type\": \"ignore-previous-rules\"}},
+{\"trigger\": {\"url-filter\": \"^https?:\", \"resource-type\": [\"popup\"]}, \"action\": {\"type\": \"ignore-previous-rules\"}}]"
 
 const POLICY = "default-src lychee: data: blob: 'unsafe-inline' 'unsafe-eval'; form-action lychee:"
 
@@ -93,10 +95,30 @@ fn _stopped(me, name, view, task int) { }
 
 // ---- links ----
 
+// When the user last touched the screen or pressed a key, in milliseconds.
+global touched int
+
+// Every touch and key comes through the window before the page gets it, so no script can feign one. UIEventTypeTouches 0, Presses 3.
+fn _felt(me, name, event int) {
+	if contains([0, 3], send(event, "type")) { touched = unix_ms() }
+	what := [me, oc_class("UIWindow")]
+	oc_super1(what, name, event)
+}
+
+// An address can carry data away. So a page that may not use the internet opens one only within three seconds after a touch, and one
+// for each touch; else the user is asked, who may have pressed the link by other means, such as VoiceOver.
 fn _out(url int) {
 	scheme := lower(text_of(send(url, "scheme")))
-	if contains(["https", "http", "mailto", "tel"], scheme) { send3(send(oc_class("UIApplication"), "sharedApplication"), "openURL:options:completionHandler:", url, table(), 0) }
+	if !contains(["https", "http", "mailto", "tel"], scheme) { return }
+	if fact("Closed") != "" && unix_ms() - touched > 3000 {
+		ask_to_open(url)
+		return
+	}
+	touched = 0
+	open_outside(url)
 }
+
+fn open_outside(url int) { send3(send(oc_class("UIApplication"), "sharedApplication"), "openURL:options:completionHandler:", url, table(), 0) }
 
 // Whether an address is at the place of the page.
 fn _ours(url int) bool {

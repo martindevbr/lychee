@@ -5,12 +5,17 @@ import socket
 import ssl
 import sys
 import threading
+import time
+
+
+def now():
+    return time.strftime("%H:%M:%S") + ".%03d" % (time.time() % 1 * 1000)
 
 
 class Answer(http.server.BaseHTTPRequestHandler):
     def do_GET(self):
         self.rfile.read(int(self.headers.get("Content-Length") or 0))
-        print("asked", self.path, self.headers.get("User-Agent"), flush=True)
+        print("asked", self.path, now(), self.headers.get("User-Agent"), flush=True)
         self.send_response(200)
         for name, value in {"Content-Type": "text/html", "Content-Length": "2", "Access-Control-Allow-Origin": "*"}.items():
             self.send_header(name, value)
@@ -26,18 +31,18 @@ class Answer(http.server.BaseHTTPRequestHandler):
 class Server(http.server.ThreadingHTTPServer):
     def get_request(self):
         s, who = self.socket.accept()
-        print("connected", flush=True)
+        print("connected", now(), flush=True)
         return lock.wrap_socket(s, server_side=True, do_handshake_on_connect=False), who
 
     def handle_error(self, request, who):
-        print("broke off", repr(sys.exc_info()[1]), flush=True)
+        print("broke off", now(), repr(sys.exc_info()[1]), flush=True)
 
 
 def datagrams():
     s = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
     s.bind(("127.0.0.1", 8444))
     while True:
-        print("datagram", len(s.recv(4096)), flush=True)
+        print("datagram", len(s.recv(4096)), now(), flush=True)
 
 
 threading.Thread(target=datagrams, daemon=True).start()

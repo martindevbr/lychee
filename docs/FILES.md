@@ -214,14 +214,14 @@ One line per file, from the first comment of each. [ARCHITECTURE.md](ARCHITECTUR
 | interp/tape | 260 | Part of interp: reads a recording, which std/os_linux_record.lych has written. docs/RECORDING.md describes the file |
 | interp_tests | 180 | Tests of the interpreter written in Lychee: whole programs, by their exit code, and the map of the checking mode |
 | ios/app | 110 | An app for iOS around a page: its Info.plist and the files of its directory |
-| ios/icon | 150 | The picture of an app for iOS: in the sizes of the system and on a ground, because iOS shows no hole in it but black |
+| ios/icon | 160 | The picture of an app for iOS: in the sizes of the system and on a ground, because iOS shows no hole in it but black |
 | ios/plist | 160 | Property lists, the form in which iOS reads what an app says of itself: written as XML, read from a provisioning profile, and written as DER for the rights ... |
-| ios/shell/dialogs | 110 | Part of the shell of an app for iOS: alert(), confirm() and prompt() of the page, and what stands there when it does not come |
+| ios/shell/dialogs | 130 | Part of the shell of an app for iOS: alert(), confirm() and prompt() of the page, and what stands there when it does not come |
 | ios/shell/files | 50 | Part of the shell of an app for iOS: files that the page gives to the user (`app allow downloads`), who chooses the place |
 | ios/shell/main | 200 | Part of the shell of an app for iOS: its start, its one screen with the browser view, its colours, and the links that open it |
 | ios/shell/notes | 60 | Part of the shell of an app for iOS: notifications (`app allow notifications`), at once or later with the app closed |
 | ios/shell/objc | 130 | Part of the shell of an app for iOS: Objective-C by the functions of its runtime, for what the other files do with the system |
-| ios/shell/page | 210 | Part of the shell of an app for iOS: the class LycheePage, which the browser view asks for files, about links, and for dialogs |
+| ios/shell/page | 230 | Part of the shell of an app for iOS: the class LycheePage, which the browser view asks for files, about links, and for dialogs |
 | ios/shell/phone | 50 | Part of the shell of an app for iOS: what std/phone asks of the app by prompt("lychee:phone", ORDER): to share a text or a file, a screen that stays on, a ... |
 | ios/shell | 10 | The shell of an app for iOS as one program: the files of ios/shell, which the compiler builds for iOS with each app |
 | ios/sign | 260 | The signature of an app for iOS: the list of its files with their sums, and in the program the sums of its own pages, of its Info.plist, of that list and of ... |
