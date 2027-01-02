@@ -229,3 +229,8 @@ test "a fault that a test asks for" {
 	assert_stops("memory access", () => reg_read(0xDDDDDDDC))?
 	assert_stops("out of bounds", () => [1][1])?
 }
+
+// It passes without a search, and the output has to say so (check.json).
+test "a test after it" {
+	assert (attempt(() => [1, 2][len("four")]) or -1) == -1
+}

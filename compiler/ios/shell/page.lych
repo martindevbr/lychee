@@ -95,24 +95,48 @@ fn _stopped(me, name, view, task int) { }
 
 // ---- links ----
 
-// When the user last touched the screen or pressed a key, in milliseconds.
+// When the user last took a finger from the screen or pressed a key, in milliseconds; 0 when that has opened something.
 global touched int
 
-// Every touch and key comes through the window before the page gets it, so no script can feign one. UIEventTypeTouches 0, Presses 3.
+// Every touch and key comes through the window before the page gets it, so no script can feign one. One touch counts once, at its end
+// (UITouchPhaseEnded 3), from which a click comes, and a key at its beginning (UIPressPhaseBegan 0).
 fn _felt(me, name, event int) {
-	if contains([0, 3], send(event, "type")) { touched = unix_ms() }
+	kind := send(event, "type")
+	all := "allTouches"
+	phase := 3
+	// UIEventTypeTouches 0, Presses 3
+	if kind == 3 {
+		all = "allPresses"
+		phase = 0
+	}
+	if kind == 0 || kind == 3 {
+		things := send(send(event, all), "allObjects")
+		for k in 0..send(things, "count") {
+			if send(send1(things, "objectAtIndex:", k), "phase") == phase { touched = unix_ms() }
+		}
+	}
 	what := [me, oc_class("UIWindow")]
 	oc_super1(what, name, event)
 }
 
+// Whether less than `span` milliseconds went by since a time; a clock that was set back says no.
+fn since_less(time, span int) bool {
+	age := unix_ms() - time
+	return age >= 0 && age < span
+}
+
 // An address can carry data away. So a page that may not use the internet opens one only within three seconds after a touch, and one
-// for each touch; else the user is asked, who may have pressed the link by other means, such as VoiceOver.
+// for each touch; else the user is asked, who may have pressed the link by other means, such as VoiceOver. While the question stands
+// nothing opens: the touch that answers it is none for the page.
 fn _out(url int) {
 	scheme := lower(text_of(send(url, "scheme")))
 	if !contains(["https", "http", "mailto", "tel"], scheme) { return }
-	if fact("Closed") != "" && unix_ms() - touched > 3000 {
-		ask_to_open(url)
-		return
+	if fact("Closed") != "" {
+		if question_stands() { return }
+		if !since_less(touched, 3000) {
+			ask_to_open(url)
+			return
+		}
 	}
 	touched = 0
 	open_outside(url)

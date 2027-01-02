@@ -57,6 +57,11 @@ const ways = {
   add('link', { rel: 'preconnect', href: AT });
   await new Promise(done => setTimeout(done, 3000));
   console.log('TRIAL tried all');
-  // A link to another place, also one with `download`, is for the browser of the phone. Without a touch a closed app asks first.
-  add('a', { href: AT + 'navigate', download: 'x.txt' }).click();
+  // A link to another place, also one with `download`, is for the browser of the phone. Without a touch a closed app asks first, and
+  // a page that presses it ten times a second, for 50 seconds, gets no further. What stands before the @ is no place.
+  const away = AT.replace('//', '//bank.example@') + 'navigate';
+  add('a', { href: away, download: 'x.txt' }).click();
+  if (await fetch(AT + 'ready').then(() => true, () => false)) return;
+  const again = setInterval(() => { location = away; }, 100);
+  setTimeout(() => { clearInterval(again); document.getElementById('rest').textContent = 'At rest'; }, 50000);
 })();

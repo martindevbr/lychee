@@ -250,6 +250,12 @@ test "a page without the internet is closed in, and another is not" {
 	for line in ["allow internet", "server https://a.example"] { assert !contains(made([line], false)?["Info.plist"], "<key>Closed</key>") }
 }
 
+test "each global of the shell has a name of its own" {
+	names := map(filter(lines(ios.shell()), l => starts_with(l, "global ")), l => split(l, " ")[1])
+	assert len(names) > 5
+	assert filter(names, n => len(filter(names, x => x == n)) > 1) == []
+}
+
 test "what Android has and iOS too, and what not" {
 	info := made(["allow location", "allow camera", "screen full landscape"], false)?["Info.plist"]
 	for word in ["NSLocationWhenInUseUsageDescription", "<key>Place</key>", "<key>Camera</key>", "<key>Full</key>", "OrientationLandscapeLeft", "UIRequiresFullScreen"] { assert contains(info, word) }

@@ -8,14 +8,14 @@ import "std/time"
 fn _center() int { return send(oc_class("UNUserNotificationCenter"), "currentNotificationCenter") }
 
 // The name of the notification whose touch has brought the user here, until the page asks for it: an NSString, or 0.
-global touched int
+global note_id int
 
 fn noted(what, more str) str {
 	if what == "lychee:touched" {
-		if touched == 0 { return "" }
-		id := text_of(touched)
-		send(touched, "release")
-		touched = 0
+		if note_id == 0 { return "" }
+		id := text_of(note_id)
+		send(note_id, "release")
+		note_id = 0
 		return "+${id}"
 	}
 	if what == "lychee:ask" {
@@ -62,8 +62,8 @@ fn _while_open(me, name, center, note, decide int) { answer(decide, "Q", 26) }
 
 // A touch has opened the app, or brought it back. A page that is not so far yet asks by itself later.
 fn _touched(me, name, center, reply, done int) {
-	if touched != 0 { send(touched, "release") }
-	touched = send(send(send(send(reply, "notification"), "request"), "identifier"), "copy")
+	if note_id != 0 { send(note_id, "release") }
+	note_id = send(send(send(send(reply, "notification"), "request"), "identifier"), "copy")
 	if web != 0 { run_script("self.lychee&&lychee.touched&&lychee.touched()") }
 	answer(done, "", 0)
 }

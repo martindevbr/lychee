@@ -33,7 +33,7 @@ fn _pressed(me, action int) {
 	kind := __ld(me + BLOCK + 8)
 	value := __ld(me + BLOCK + 16)
 	if kind == _OPEN {
-		asking = 0
+		_question_ends()
 		if value != 0 { open_outside(done) }
 	} else if kind == _NOTHING { answer(done, "", 0) } else if kind == _YES_NO { answer(done, "B", value) } else {
 		if value != 0 { value = send(value, "text") }
@@ -42,17 +42,40 @@ fn _pressed(me, action int) {
 	send(done, "release")
 }
 
-// Whether the question about an address stands there: a page cannot pile them up.
+// The question about an address, 0 for none, and when the last one ended.
 global asking int
+global answered int
 
+// It ends with its answer, or when the system takes it away with the screen below it: that is no answer.
+fn question_stands() bool {
+	if asking == 0 { return false }
+	if send(asking, "presentingViewController") != 0 { return true }
+	_question_ends()
+	return false
+}
+
+fn _question_ends() {
+	if asking != 0 { send(asking, "release") }
+	asking = 0
+	touched = 0
+	answered = unix_ms()
+}
+
+// Asks whether an address may be opened, with its place by itself: in https://bank.com@other.example/ that is other.example. For a
+// minute after an answer there is no other question, so that a page cannot ask without end.
 fn ask_to_open(url int) {
-	if asking != 0 { return }
-	asking = 1
+	if since_less(answered, 60000) {
+		log_line("not opened, without a touch and soon after a question: ${text_of(send(url, "absoluteString"))}")
+		return
+	}
 	ask := _ask(send(url, "absoluteString"))
+	send1(ask, "setTitle:", send(url, "host"))
 	kept := send(url, "retain")
 	_button(ask, "Cancel", 1, kept, _OPEN, 0)
 	_button(ask, "Open", 0, kept, _OPEN, 1)
 	present(ask)
+	// While another screen comes or goes the system shows none: the next try asks again.
+	if send(ask, "presentingViewController") != 0 { asking = send(ask, "retain") } else { send(kept, "release") }
 }
 
 fn _alert(me, name, view, text, frame, done int) {

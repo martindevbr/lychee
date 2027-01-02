@@ -575,12 +575,17 @@ fn __lost_look(b, size int) {
 
 // A fault may have left something half done: no search comes any more. The checking mode ends the program where it happens, since
 // whoever catches the error would hide that an object was used which the search had given up. Not for a fault that
-// assert_stops waits for, and not for a full stack or a division, which are errors of a program: after the stack it says that it
-// is blind from here on.
+// assert_stops waits for, and not for a full stack or a division, which are errors of a program: then it says that it is blind
+// from here on, and `lychee test` names the tests that follow.
 fn __lost_ends(what str, sp, pc, ra int, fault bool) {
-	if __lost_mode() == 2 && what != "division by zero" && !__lost_meant {
-		if what != "stack overflow" { __lost_found(what, sp, pc, ra, fault) }
-		if __lost_off == 0 { __serial_text("lost objects: no search after this full stack\n") }
+	if __lost_mode() == 2 {
+		if what != "division by zero" && what != "stack overflow" && !__lost_meant { __lost_found(what, sp, pc, ra, fault) }
+		if __lost_off == 0 {
+			__serial_text("lost objects: no search after this ")
+			__serial_text(what)
+			__serial_text("\n")
+		}
+		__lost_blind = true
 	}
 	__lost_off = 1
 }
