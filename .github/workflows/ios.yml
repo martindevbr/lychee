@@ -152,7 +152,9 @@ jobs:
         timeout-minutes: 12
         run: |
           xcrun simctl keychain "$DEVICE" add-root-cert ios/ca.crt
-          for app in open closed; do
+          # The closed one first, and no browser that still waits for a page of the server
+          for app in closed open; do
+            xcrun simctl terminate "$DEVICE" com.apple.mobilesafari 2> /dev/null || true
             python3 tests/ios/server.py ios/site.crt ios/site.key > out/server-$app.txt 2>&1 &
             server=$!
             xcrun simctl install "$DEVICE" ios/$app.app
