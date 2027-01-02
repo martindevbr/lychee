@@ -1564,7 +1564,7 @@ A directory is a package only where something imports it, so a directory of sepa
 
 ### Packages from git
 
-A package is a git repository of Lychee files. `import "github.com/user/repo"` loads `lib.lych` at the root of the repository; `import "github.com/user/repo/sub/x"` loads `sub/x.lych`, or the directory `sub/x` as a package named `x`; without a `lib.lych` the root is a package named `repo`. An import is a package when its first part is a host name (it contains a dot and does not end in `.lych`). The same rules apply: `as`, private names and clashes work as with any file, and the package's own imports of other packages are found the same way.
+A package is a git repository of Lychee files. `import "github.com/user/repo"` loads `lib.lych` at the root of the repository; `import "github.com/user/repo/sub/x"` loads `sub/x.lych`, or the directory `sub/x` as a package named `x`; without a `lib.lych` the root is a package named `repo`. The path is a plain one: `repo/k/.`, `repo/./k`, `repo//k`, a part with a dot or a blank at its end and one with `:` are errors, and so is a path that leaves the repository (`repo/../x`); a `/` at the end may stay. An import is a package when its first part is a host name (it contains a dot and does not end in `.lych`). The same rules apply: `as`, private names and clashes work as with any file, and the package's own imports of other packages are found the same way.
 
 ```
 lychee add github.com/user/repo@v1.2.0                downloads it and pins it

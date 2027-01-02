@@ -95,32 +95,36 @@ fn unseen(f Found, limits []load.Limit, tests bool) []syntax.Diag {
 
 // ---- a package by itself ----
 
-// What the functions of the files in a directory can do, and `generic` besides.
-fn of_files(prog tree.TProg, dir str, generic []Reach) []Reach {
+// For the three below: a program without packages of their own.
+fn plain_look(prog tree.TProg) Look { return look(prog, make([]int, len(prog.files)), false) }
+
+// What the functions of the files in a directory can do.
+fn of_files(c Look, dir str) []Reach {
+	prog := c.prog
 	roots := make([]int, 0)
 	for i, f in prog.funcs {
 		// A `main` does not run where others import the file, unless they call it: of_mains.
 		if !f.is_test && check.plain(f.name) != "main" && starts_with(replace(prog.files[f.file], "\\", "/"), dir + "/") { append(roots, i) }
 	}
-	return append(reaches(look(prog, make([]int, len(prog.files)), false), roots, 0), generic...)
+	return reaches(c, roots, 0)
 }
 
 // What each `main` of those files can do, for a program that imports the file may call it.
-fn of_mains(prog tree.TProg, dir str) []Reach {
+fn of_mains(c Look, dir str) []Reach {
+	prog := c.prog
 	roots := make([]int, 0)
 	for i, f in prog.funcs {
 		if !f.is_test && check.plain(f.name) == "main" && starts_with(replace(prog.files[f.file], "\\", "/"), dir + "/") { append(roots, i) }
 	}
-	if len(roots) == 0 { return [] }
-	return reaches(look(prog, make([]int, len(prog.files)), false), roots, 0)
+	return reaches(c, roots, 0)
 }
 
 // The generic functions of the user's files that nobody calls have no typed body: whatever is named between their
 // beginning and that of the next function counts, with targets that are not known.
-fn generics(prog check.Program, typed tree.TProg) []Reach {
-	g := _Names{prog: prog, look: look(typed, make([]int, len(typed.files)), false), typed: {}, all: {}, starts: {}, toks: {}, doors: doors()}
+fn generics(prog check.Program, c Look) []Reach {
+	g := _Names{prog: prog, look: c, typed: {}, all: {}, starts: {}, toks: {}, doors: doors()}
 	made := {}
-	for i, f in typed.funcs {
+	for i, f in c.prog.funcs {
 		made["${f.file} ${f.pos}"] = true
 		n := check.plain(f.name)
 		if !has(g.typed, n) { g.typed[n] = [] }

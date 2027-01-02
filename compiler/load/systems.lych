@@ -120,7 +120,7 @@ fn vary(prog check.Program) bool {
 	seen := {}
 	for i, f in prog.files {
 		if prog.trusted[i] { continue }
-		if _names_libraries(prog.texts[i]) { return true }
+		if names_libraries(prog.texts[i]) { return true }
 		dir := paths.dir(f)
 		if has(seen, dir) { continue }
 		seen[dir] = true
@@ -131,13 +131,13 @@ fn vary(prog check.Program) bool {
 }
 
 // `extern "a.dll|liba.so"`: more than one.
-fn _names_libraries(text str) bool { return contains(text, "extern") && contains(text, "|") }
+fn names_libraries(text str) bool { return contains(text, "extern") && contains(text, "|") }
 
 // Whether what is in a directory, or one below it, may differ by system. What cannot be read may.
 fn any_for_system(dir str) bool {
 	files := []
 	files_under(dir, "", files) catch e { return true }
-	return any(files, f => system_in(f) != "" || (ends_with(lower(f), ".lych") && _names_libraries(read_file(paths.px_join(dir, f)) or "extern|")))
+	return any(files, f => system_in(f) != "" || (ends_with(lower(f), ".lych") && names_libraries(read_file(paths.px_join(dir, f)) or "extern|")))
 }
 
 // Whether two files, those for one system under the name that others import, or two directories have names that differ

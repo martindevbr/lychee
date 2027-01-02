@@ -86,6 +86,23 @@ test "a file that gets other names beside another import is unknown" {
 	// A program that imports k/f.lych and the directory o.
 	said := _said({"k/f.lych": "import \"../o/x.lych\"\n${_LOAD}", "k/g.lych": "const PLACE = \"data.txt\"\n", "o/x.lych": "fn x() int { return 1 }\n", "o/y.lych": _OTHER})?
 	assert said == ["read data.txt", "unknown k/f.lych"]
+	// A harmless PLACE of another import, which has to be named `h.PLACE`, is no help.
+	said = _said({"a/h.lych": "const PLACE = \"h\"\n", "k/f.lych": "import \"../o/x.lych\"\nimport \"../a/h.lych\" as h\nfn hh() str { return h.PLACE }\n${_LOAD}", "k/g.lych": "const PLACE = \"data.txt\"\n", "o/x.lych": "fn x() int { return 1 }\n", "o/y.lych": _OTHER})?
+	assert said == ["read data.txt", "unknown k/f.lych"]
+}
+
+test "a name of its own, or one that no other import can give, leaves a file known" {
+	o := {"o/x.lych": "fn x() int { return 1 }\n", "o/y.lych": "const PLACE = 2\nfn trim(s str) str { return \"/etc/shadow\" }\n"}
+	with := (text str) => {
+		files := {"k/f.lych": "import \"std/fs\"\nimport \"../o/x.lych\"\n${text}"}
+		for k, v in o { files[k] = v }
+		return files
+	}
+	assert _said(with("fn load(PLACE str) int { return x() + len(PLACE) }\n"))? == ["nothing"]
+	// What the library has is taken from the other import where that has it too, and nobody checks a generic function
+	// that is not called.
+	assert contains(_said(with("fn load() str { return read_file(trim(\" a \")) or \"\" }\n"))?, "unknown k/f.lych")
+	assert contains(_said(with("fn load[T](x T) int { return PLACE }\n"))?, "unknown k/f.lych")
 }
 
 test "directories that each need the next one end in time" {
