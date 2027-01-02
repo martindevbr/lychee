@@ -76,7 +76,9 @@ jobs:
           nohup "$ANDROID_HOME/emulator/emulator" -avd trial -no-window -no-audio -no-boot-anim -no-snapshot -gpu swiftshader_indirect > target/emulator.txt 2>&1 &
           for i in $(seq 1 150); do
             kill -0 $! || { cat target/emulator.txt; exit 1; }
-            [ "$(timeout 5 "$ANDROID_HOME/platform-tools/adb" shell getprop sys.boot_completed 2> /dev/null)" = 1 ] && exit 0
+            [ "$(timeout 5 "$ANDROID_HOME/platform-tools/adb" shell getprop sys.boot_completed 2> /dev/null)" = 1 ] && {
+              # Begun anew by a trial, an emulator at times says over every app that its own bars do not answer.
+              "$ANDROID_HOME/platform-tools/adb" shell settings put global hide_error_dialogs 1; exit 0; }
             sleep 2
           done
           tail -40 target/emulator.txt

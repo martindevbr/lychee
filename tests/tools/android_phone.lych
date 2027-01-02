@@ -192,8 +192,11 @@ fn behind(t Trial) {
 }
 
 fn game(t Trial, app str) {
-	// Begun anew a moment ago, the emulator at times says over the app that its own bars do not answer.
-	adb(["shell", "settings", "put", "global", "hide_error_dialogs", "1"])
+	// The trial before this one has begun the phone anew. At times its own bars did not answer then, and it still says so over every app.
+	if any(nodes(), n => contains(n, "System UI isn't responding")) {
+		println("        the emulator says that its bars do not answer")
+		tap(t, ["Wait"])
+	}
 	// The phone explains the full screen once, over the page.
 	shell("settings put secure immersive_mode_confirmations confirmed")
 	start(t, GAME, app)
