@@ -326,6 +326,18 @@ test "a file that the build writes itself is in the app once" {
 	assert len(split(str(b), "assets/page/${android.OLD_PAGE}")) == 3
 }
 
+test "a page of a server opens only when the phone has noted whose it is" {
+	code := android.shell([], android.App{peers: true})
+	sweep := cut(code, ".method virtual sweep()V", ".method virtual to()")
+	commit := split(sweep, "->commit()Z\n")
+	assert len(commit) == 2 && starts_with(trim(commit[1]), "move-result v2\n\tif-nez v2 :noted\n")
+	refused := split(commit[1], ":noted\n")[1]
+	assert contains(refused, "Main;->gone(") && contains(refused, "return-void")
+	for what in ["setProperty", "alone()V", "clearCache", "deleteOrigin", "removeAllCookies"] { assert !contains(commit[0], what) && !contains(refused, what) && contains(commit[1], what) }
+	// Whose it is belongs to the app and not to one of its screens.
+	assert contains(code, "\n.static mine ") && contains(code, "sput-object v2 Llychee/app/Main;->mine:") && !contains(code, "iput-object v2 Llychee/app/Main;->mine:")
+}
+
 test "only an app without the internet asks before a link opens" {
 	asks := (given []str) => contains(android.shell([], android.settings("x", "1", given) or android.App{}), "Llychee/app/Outside;")
 	assert asks([]) && asks(["allow downloads", "allow notifications"]) && !asks(["allow internet"]) && !asks(["server https://a.b"]) && !asks(["allow peers"])

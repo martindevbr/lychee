@@ -4,7 +4,7 @@
 // for this bytecode show, so they can be compared with what `dexdump -d` prints:
 //   .class NAME SUPERCLASS          types as the format writes them, Landroid/app/Activity;
 //   .implements INTERFACE           after .class, one line for each
-//   .field NAME TYPE
+//   .field NAME TYPE               .static NAME TYPE for one of the class itself, which begins as null
 //   .method direct|virtual NAME(TYPES)TYPE REGISTERS       public; `direct` for a constructor
 //   :label      .catch TYPE :from :to :handler             one for each method, after its code
 
@@ -36,6 +36,7 @@ struct Class {
 	parent str
 	interfaces []str
 	fields []str
+	statics []str
 	methods []Method
 }
 
@@ -244,8 +245,9 @@ fn assemble(d Dex, m Method, line str) {
 		if op == "iput" { code = 0x59 }
 		if op == "iput-object" { code = 0x5B }
 		append(c, [code | (register(m, w[1]) << 8) | (register(m, w[2]) << 12), field_at(d, w[3])]...)
-	} else if op == "sget" || op == "sget-object" {
+	} else if op == "sget" || op == "sget-object" || op == "sput-object" {
 		code := 0x60
+		if op == "sput-object" { code = 0x69 }
 		if op == "sget-object" { code = 0x62 }
 		append(c, [code | (register(m, w[1]) << 8), field_at(d, w[2])]...)
 	} else if op == "if-lt" {
@@ -317,10 +319,10 @@ fn read(d Dex, text str, before []Class) []Class {
 			append(cls.interfaces, w[1])
 			continue
 		}
-		if w[0] == ".field" {
+		if w[0] == ".field" || w[0] == ".static" {
 			key := "${cls.name}->${w[1]}:${w[2]}"
 			field_at(d, key)
-			append(cls.fields, key)
+			if w[0] == ".static" { append(cls.statics, key) } else { append(cls.fields, key) }
 			continue
 		}
 		if w[0] == ".method" {
@@ -376,17 +378,17 @@ fn code_item(d Dex, m Method) []byte {
 	return out
 }
 
-fn members(d Dex, out []byte, keys_ []str, places, code map[str]int) {
+// `access` is 1 for public, and 8 more for static; a constructor says so itself.
+fn members(d Dex, out []byte, keys_ []str, places, code map[str]int, access int) {
 	last := 0
 	for k in keys_ {
 		uleb(out, places[k] - last)
 		last = places[k]
 		if has(code, k) {
-			// public, and `constructor`
-			if member(k).name == "<init>" { uleb(out, 0x10001) } else { uleb(out, 1) }
+			if member(k).name == "<init>" { uleb(out, 0x10001) } else { uleb(out, access) }
 			uleb(out, code[k])
 		} else {
-			uleb(out, 1)
+			uleb(out, access)
 		}
 	}
 }
@@ -481,10 +483,12 @@ fn dex(text str) []byte {
 		sort(direct, member_less)
 		sort(virtual, member_less)
 		sort(c.fields, member_less)
-		for n in [0, len(c.fields), len(direct), len(virtual)] { uleb(out, n) }
-		members(d, out, c.fields, d.fields, {})
-		members(d, out, direct, d.methods, codes)
-		members(d, out, virtual, d.methods, codes)
+		sort(c.statics, member_less)
+		for n in [len(c.statics), len(c.fields), len(direct), len(virtual)] { uleb(out, n) }
+		members(d, out, c.statics, d.fields, {}, 9)
+		members(d, out, c.fields, d.fields, {}, 1)
+		members(d, out, direct, d.methods, codes, 1)
+		members(d, out, virtual, d.methods, codes, 1)
 	}
 	pad_to(out, 4)
 	map_at := len(out)

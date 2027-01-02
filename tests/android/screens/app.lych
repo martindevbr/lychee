@@ -1,0 +1,25 @@
+// An app with `app allow peers` and nothing else, which the system may show in two screens at once: tests/tools/android_peers.lych does that
+// and opens the pages of two servers.
+import "std/peer"
+import "std/ui"
+
+struct State { name str }
+
+fn say(text str) { js_call("console.log", ["TRIAL ${text}"]) }
+
+fn accept(name, url str) {
+	peer_look(url, 20000, p => {
+		say("accepted ${name} ${p.status}")
+		peer_open(url, p.print, e => say("ended ${name}: ${e.body}"))
+	})
+}
+
+fn view(s State) Html {
+	return html("<h1>Screen</h1><p><button onclick=${() => accept("first", "https://10.0.2.2:8443")}>One</button>
+		<button onclick=${() => accept("other", "https://10.0.2.2:8444")}>Other</button></p>")
+}
+
+fn main() {
+	mount("#app", () => view(State{}))
+	say("begins")
+}
