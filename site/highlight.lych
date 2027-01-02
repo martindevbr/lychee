@@ -62,10 +62,17 @@ fn token(p Colors) {
 	}
 }
 
+// `type Cents int` begins a line, and a capital letter follows; else `type` is a name like others.
+fn names_type(p Colors) bool {
+	start := p.i - len("type")
+	if start > 0 && p.s[start - 1] != '\n' { return false }
+	return p.i + 1 < len(p.s) && p.s[p.i] == ' ' && p.s[p.i + 1] >= 'A' && p.s[p.i + 1] <= 'Z'
+}
+
 fn word(p Colors, w str) {
 	called := p.i < len(p.s) && p.s[p.i] == '('
 	class := ""
-	if contains(KEYWORDS, w) {
+	if contains(KEYWORDS, w) || w == "type" && names_type(p) {
 		class = "kw"
 	} else if w == "true" || w == "false" || w == "none" {
 		class = "const"

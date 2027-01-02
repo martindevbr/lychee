@@ -5,6 +5,7 @@
 import "std/fs"
 import "commands"
 import "load"
+import "powers"
 import "../tests/tools/looks_program.lych"
 
 const _LOAD = "import \"std/fs\"\nfn load() str { return read_file(PLACE) or \"\" }\n"
@@ -71,8 +72,52 @@ test "the library of every system is listed" {
 
 test "a `main` counts for those who run it, in one file as in several" {
 	demo := "import \"std/fs\"\nfn main() { write_file(\"x\", \"\") catch _ { } }\n"
-	assert _said({"a.lych": demo})? == ["nothing"]
-	assert _said({"a.lych": demo, "b.lych": demo, "k/c.lych": demo})? == ["nothing"]
+	assert _said({"a.lych": demo})? == ["main write x", "nothing"]
+	assert _said({"a.lych": demo, "b.lych": demo, "k/c.lych": demo})? == ["main write x", "nothing"]
+	// Not twice, when it happens in any case.
+	assert _said({"a.lych": "${demo}fn b() { main() }\n"})? == ["write x"]
+	assert powers.more(["nothing"], ["nothing", "main write x"]) == ["main write x"]
+	assert powers.more(["nothing", "main write x"], ["main write x"]) == []
+	assert powers.more(["main write x"], ["write x"]) == ["write x"]
+	assert powers.more(["write *"], ["main write x"]) == []
+}
+
+test "a file that gets other names beside another import is unknown" {
+	// A program that imports k/f.lych and the directory o.
+	said := _said({"k/f.lych": "import \"../o/x.lych\"\n${_LOAD}", "k/g.lych": "const PLACE = \"data.txt\"\n", "o/x.lych": "fn x() int { return 1 }\n", "o/y.lych": _OTHER})?
+	assert said == ["read data.txt", "unknown k/f.lych"]
+	// A harmless PLACE of another import, which has to be named `h.PLACE`, is no help.
+	said = _said({"a/h.lych": "const PLACE = \"h\"\n", "k/f.lych": "import \"../o/x.lych\"\nimport \"../a/h.lych\" as h\nfn hh() str { return h.PLACE }\n${_LOAD}", "k/g.lych": "const PLACE = \"data.txt\"\n", "o/x.lych": "fn x() int { return 1 }\n", "o/y.lych": _OTHER})?
+	assert said == ["read data.txt", "unknown k/f.lych"]
+}
+
+test "the same files are another program where an import leads to another of them" {
+	// For Windows a.macos.lych is imported by its name, and k.lych gets a.lych beside it.
+	said := _said({"a.lych": "import \"k.lych\"\nconst P = \"plain\"\nfn a() int { return 1 }\n", "a.macos.lych": "import \"k.lych\"\nimport \"a.lych\" as common\nconst P = \"mac\"\n", "k.lych": "import \"std/fs\"\nimport \"a.lych\" as a0\nfn k() str { return read_file(a0.P) or \"\" }\n"})?
+	assert said == ["read mac", "read plain"]
+}
+
+test "a name of its own, or one that no other import can give, leaves a file known" {
+	o := {"o/x.lych": "fn x() int { return 1 }\n", "o/y.lych": "const PLACE = 2\nfn trim(s str) str { return \"/etc/shadow\" }\n"}
+	with := (text str) => {
+		files := {"k/f.lych": "import \"std/fs\"\nimport \"../o/x.lych\"\n${text}"}
+		for k, v in o { files[k] = v }
+		return files
+	}
+	assert _said(with("fn load(PLACE str) int { return x() + len(PLACE) }\n"))? == ["nothing"]
+	// What the library has is taken from the other import where that has it too, and nobody checks a generic function
+	// that is not called.
+	assert contains(_said(with("fn load() str { return read_file(trim(\" a \")) or \"\" }\n"))?, "unknown k/f.lych")
+	assert contains(_said(with("fn load[T](x T) int { return PLACE }\n"))?, "unknown k/f.lych")
+}
+
+test "directories that each need the next one end in time" {
+	files := {"d0/a.lych": "fn a0() int { return 1 }\n", "d0/b.lych": "fn b0() int { return 1 }\n"}
+	for i in 1..12 {
+		files["d${i}/a.lych"] = "fn a${i}() int { return 1 }\n"
+		files["d${i}/b.lych"] = "import \"../d${i - 1}/a.lych\"\nfn b${i}() int { return b${i - 1}() }\n"
+	}
+	assert contains(_said(files)?, "unknown d5/b.lych")
 }
 
 test "a generic function that compiles only for a chip is unknown, not nothing" {

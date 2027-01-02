@@ -4,16 +4,29 @@
 // with the files that stand in there. It is imported alone, and its directory as a package, for the same name can mean
 // something else there. What a program took along is done for that system only when a program of its own would be made
 // of the very same files; whatever is not certain is looked at again, or said to be unknown.
+//
+// This is what is found by looking at the package by itself. What counts for a program is `lychee can` on that.
 
 import "std/fs"
 import "../check"
 import "../load"
+import "../paths"
 import "../powers"
+import "../syntax"
 import "../tree"
 
 fn package_look() load.Look {
 	return load.Look{at: (p, l, cache) => package_can(p, l, cache, true), more: powers.more}
 }
+
+// How much is looked at: the sum of _LOOK for each program, 1 for each file of a package in it and for each _TEXT bytes
+// of those (the _READ part of that where it is only read), and _ALL and the files again where the whole library is
+// checked. At most about two minutes. Counted and not timed, for the lock has to be the same on every machine.
+const _BUDGET = 150000
+const _LOOK = 40
+const _TEXT = 2000
+const _READ = 5
+const _ALL = 120
 
 // What is known of a package so far.
 struct _Found {
@@ -28,6 +41,25 @@ struct _Found {
 	generic map[str]bool
 	// files that have such functions on a chip, with the files of that program
 	open map[str]bool
+	// what each `main` does
+	mains []powers.Reach
+	// files that may get other names when a program imports something else as well
+	loose map[str]bool
+	// the names that a file has in it
+	words map[str]map[str]bool
+	// what came of each program, unless nothing is remembered
+	remember bool
+	same map[str]_Checked
+	left int
+	// told that it takes long
+	started int
+	told int
+	looks int
+	who str
+}
+
+fn _found_new(p load.Project, cache, home, who str) _Found {
+	return _Found{p: p, cache: cache, home: home, reaches: [], seen: {}, generic: {}, open: {}, mains: [], loose: {}, words: {}, same: {}, left: _BUDGET, started: time_ms(), who: who}
 }
 
 // A system, with the parses for it and the files that are done there, by their path as the disk has it.
@@ -37,17 +69,31 @@ struct _View {
 	done map[str]bool
 	// the files that were in some program for it
 	met map[str]bool
+	// by directory: the public names of its files
+	public map[str]map[str]bool
+	// the generic functions that were looked up in the whole library
+	named map[str]bool
 }
 
+fn _view_of(mode int) _View { return _View{mode: mode, kept: {}, done: {}, met: {}, public: {}, named: {}} }
+
 // The files of the package with generic functions, or with such that the program does not call.
-fn _generic(prog check.Program, typed tree.TProg, every bool) map[int]bool {
+fn _generic(s _Found, prog check.Program, typed tree.TProg, every bool) map[str]bool {
 	made := {}
 	for f in typed.funcs { made["${f.file} ${f.pos}"] = true }
 	out := {}
 	for f in prog.funcs {
-		if len(f.tparams) > 0 && !prog.trusted[f.file] && (every || !has(made, "${f.file} ${f.pos}")) { out[f.file] = true }
+		if len(f.tparams) > 0 && !prog.trusted[f.file] && (every || !has(made, "${f.file} ${f.pos}")) { out[_file(s, prog.files[f.file])] = true }
 	}
 	return out
+}
+
+// The generic functions of the user that the program does not call.
+fn _uncalled(prog check.Program, typed tree.TProg) []str {
+	made := {}
+	for f in typed.funcs { made["${f.file} ${f.pos}"] = true }
+	gens := filter(prog.funcs, f => len(f.tparams) > 0 && !prog.trusted[f.file] && !has(made, "${f.file} ${f.pos}"))
+	return map(gens, f => "${f.pos} ${prog.files[f.file]}")
 }
 
 // The path of a file of the package as `package_can` has it, whatever way the import took (`k/../lib.lych`). Of any
@@ -60,13 +106,20 @@ fn _file(s _Found, path str) str {
 	return s.home + inside
 }
 
-// The files of the package in a program, and its directories.
-fn _company(s _Found, prog check.Program) str {
-	files := filter(map(prog.files, f => _file(s, f)), f => f != "")
-	sort_strs(files)
+// The files of the user in a program without that of the imports, each with the package that it is part of and the files
+// that its own imports lead to: those differ by system even where the files are the same. Then the directories.
+fn _company(prog check.Program) str {
+	out := []
+	for i, f in prog.files {
+		if prog.trusted[i] || f == load.ENTRY { continue }
+		links := []
+		if i < len(prog.scopes) { links = map(prog.scopes[i].links, lk => "${lk.alias}=${prog.files[lk.file]}") }
+		append(out, "${f} ${prog.package_of[i] or -1} ${join(links, " ")}")
+	}
+	sort_strs(out)
 	dirs := map(prog.packages, x => x.key)
 	sort_strs(dirs)
-	return join(append(files, dirs...), "\n")
+	return join(append(out, dirs...), "\n")
 }
 
 // Whether a file has generic functions on a chip that were looked at nowhere else in the same company.
@@ -74,56 +127,192 @@ fn _unsure(s _Found, name str) bool {
 	return any(keys(s.open), k => starts_with(k, name + "\n") && !has(s.generic, k))
 }
 
-// Looks at one program. Whether it compiles.
-fn _look(s _Found, v _View, open fn(int) load.Loaded) bool {
-	r := open(0)
-	if len(r.diags) > 0 { return false }
-	// Nobody reads the errors: no need to search the library for hints.
-	r.prog.library = (n, type) => ""
-	out := check.check(r.prog)
-	if len(out.diags) > 0 { return false }
-	generic := []
-	uncalled := _generic(r.prog, out.prog, false)
-	full := false
-	// What a generic function names that nobody calls is looked up in the whole library. For a chip that does not compile.
-	if len(uncalled) > 0 && v.mode & load.CHIP == 0 {
-		again := open(load.ALL)
-		if len(again.diags) > 0 { return false }
-		typed := check.check(again.prog)
-		if len(typed.diags) > 0 { return false }
-		r = again
-		out = typed
-		generic = powers.generics(r.prog, out.prog)
-		full = true
+// The public names of the files in a directory that a program for this system gets with it.
+fn _given(v _View, dir str) map[str]bool {
+	if has(v.public, dir) { return v.public[dir] }
+	out := make(map[str]bool)
+	for n in load.names_for(dir, v.mode) {
+		if !_in_package(n) { continue }
+		p := syntax.parse_outline(read_file(paths.px_join(dir, n)) or "", n)
+		if load.has_main(p) { continue }
+		for it in p.unit.items {
+			for d in syntax.defined(it.k) {
+				if !starts_with(d, "_") { out[d] = true }
+			}
+		}
 	}
-	append(s.reaches, powers.of_files(out.prog, s.home[..len(s.home) - 1], generic)...)
+	v.public[dir] = out
+	return out
+}
+
+// What a program of some files came to.
+struct _Checked {
+	good bool
+	// with the whole library
+	full bool
+	// the files of the package with generic functions, and with such that the program does not call
+	some map[str]bool
+	uncalled map[str]bool
+}
+
+// Notes the files of the package that may get other names when a program imports something else as well: one that
+// imports a file of another directory gets all names of that directory where the program has it as a package.
+// In a file that compiles, what is neither among its names nor in the library is a name of its own, which goes first.
+// Nothing looked at the generic functions that nobody calls.
+fn _borrows(s _Found, v _View, prog check.Program, c _Checked) {
+	library := make(map[str]bool)
+	for i, f in prog.files {
+		name := _file(s, f)
+		// A module of the library that a name needed comes after all others, without a scope.
+		if i >= len(prog.scopes) || prog.trusted[i] || name == "" || has(s.loose, name) { continue }
+		own := paths.dir(f)
+		dirs := []
+		visited := {i: true}
+		work := [i]
+		while len(work) > 0 {
+			g := work[len(work) - 1]
+			remove(work, len(work) - 1)
+			for lk in prog.scopes[g].links {
+				if lk.package || prog.trusted[lk.file] || (g != i && lk.alias != "") || has(visited, lk.file) { continue }
+				visited[lk.file] = true
+				append(work, lk.file)
+				dir := paths.dir(prog.files[lk.file])
+				if load.ld_clean(dir) != load.ld_clean(own) && !contains(dirs, dir) { append(dirs, dir) }
+			}
+		}
+		if len(dirs) == 0 { continue }
+		if !has(s.words, name) { s.words[name] = powers.names_in(syntax.px_lex(prog.texts[i], "").toks, 0, 1 << 40) }
+		if len(library) == 0 { library = _library(prog) }
+		every := !c.good || has(c.uncalled, name)
+		given := prog.scopes[i].names
+		for d in dirs {
+			names := _given(v, d)
+			if any(keys(s.words[name]), w => has(names, w) && !has(given, w) && (every || has(library, w) || check.answered(w))) { s.loose[name] = true }
+		}
+	}
+}
+
+// The names that the library gives this program.
+fn _library(prog check.Program) map[str]bool {
+	out := make(map[str]bool)
+	for n in check.ck_builtins() { out[n] = true }
+	for f in prog.funcs {
+		if prog.trusted[f.file] { out[f.name] = true }
+	}
+	for x in prog.structs {
+		if prog.trusted[x.file] { out[x.name] = true }
+	}
+	for x in prog.enums {
+		if prog.trusted[x.file] { out[x.name] = true }
+	}
+	for i, n in prog.const_names {
+		if prog.trusted[prog.const_files[i]] { out[n] = true }
+	}
+	return out
+}
+
+// A line for whoever waits, after some seconds and then now and then.
+fn _tell(s _Found) {
+	now := time_ms() - s.started
+	if now < 4000 || (s.told > 0 && now - s.told < 15000) { return }
+	s.told = now
+	print_err("looking at what ${s.who} can do on each system: ${s.looks} programs made of its files so far\n")
+}
+
+// The system of a program. All PCs count as one, but not where a library is named by system.
+fn _system(v _View, prog check.Program) str {
+	if v.mode & (load.WASM + load.CHIP) != 0 { return str(v.mode) }
+	for i, x in prog.texts {
+		if !prog.trusted[i] && load.names_libraries(x) { return str(v.mode) }
+	}
+	return "pc"
+}
+
+// What tells a program from others that it could be the same as: its company, for without packages each file sees the
+// same names whichever is imported first; else also what it imports. "" where nothing is remembered.
+fn _same(s _Found, v _View, asked str, prog check.Program) str {
+	if asked == "" || !s.remember { return "" }
+	what := "${_system(v, prog)}\n${_company(prog)}"
+	if len(prog.packages) > 0 { what += "\n${asked}" }
+	return what
+}
+
+// Looks at one program. Whether it compiles. `single`: it imports one file. `asked`: what it imports, for _same.
+fn _look(s _Found, v _View, single bool, asked str, open fn(int) load.Loaded) bool {
+	if s.left <= 0 { return false }
+	_tell(s)
+	r := open(0)
+	s.looks += 1
+	size := 0
+	for i, trusted in r.prog.trusted {
+		if !trusted { size += 1 + len(r.prog.texts[i]) / _TEXT }
+	}
+	s.left -= _LOOK + size / _READ
+	if len(r.diags) > 0 { return false }
+	key := _same(s, v, asked, r.prog)
+	var known ?_Checked = none
+	if key != "" { known = s.same[key] }
+	c := known or _checked(s, v, r, size, open)
+	if key != "" { s.same[key] = c }
+	if single { _borrows(s, v, r.prog, c) }
+	if !c.good { return false }
 	// The same function in other company can do something else.
-	with := "\n${_company(s, r.prog)}"
+	with := "\n${_company(r.prog)}"
 	for i, f in r.prog.files {
 		name := _file(s, f)
 		if r.prog.trusted[i] || name == "" { continue }
 		v.met[name] = true
 		if load.fits(name, v.mode) { s.seen[name] = true }
-		if full { s.generic[name + with] = true } else if has(uncalled, i) { s.open[name + with] = true }
-	}
-	// With a package among the files, a file can stand in it here and alone elsewhere. How a generic function is called
-	// here says nothing of other calls.
-	if len(r.prog.packages) == 0 {
-		some := _generic(r.prog, out.prog, true)
-		for i, f in r.prog.files {
-			if !r.prog.trusted[i] && !has(some, i) { v.done[_file(s, f)] = true }
-		}
+		if c.full { s.generic[name + with] = true } else if has(c.uncalled, name) { s.open[name + with] = true }
+		// With a package among the files, a file can stand in it here and alone elsewhere. How a generic function is called
+		// here says nothing of other calls.
+		if len(r.prog.packages) == 0 && !has(c.some, name) { v.done[name] = true }
 	}
 	return true
+}
+
+// Checks a program, and notes what its functions can do.
+fn _checked(s _Found, v _View, r load.Loaded, size int, open fn(int) load.Loaded) _Checked {
+	bad := _Checked{some: {}, uncalled: {}}
+	s.left -= size
+	// Nobody reads the errors: no need to search the library for hints.
+	r.prog.library = (n, type) => ""
+	prog := r.prog
+	out := check.check(prog)
+	if len(out.diags) > 0 { return bad }
+	named := false
+	c := _Checked{good: true, some: _generic(s, prog, out.prog, true), uncalled: _generic(s, prog, out.prog, false)}
+	// What a generic function names that nobody calls is looked up in the whole library. For a chip that does not compile.
+	// Without packages a file sees the same names in every program: once for each function is enough.
+	known := make([]str, 0)
+	if s.remember && len(prog.packages) == 0 { known = _uncalled(prog, out.prog) }
+	if len(known) > 0 && all(known, x => has(v.named, x)) { c.full = true } else if len(c.uncalled) > 0 && v.mode & load.CHIP == 0 {
+		s.left -= _ALL + size
+		again := open(load.ALL)
+		if len(again.diags) > 0 { return bad }
+		prog = again.prog
+		out = check.check(prog)
+		if len(out.diags) > 0 { return bad }
+		c.full = true
+		for x in known { v.named[x] = true }
+		named = true
+	}
+	home := s.home[..len(s.home) - 1]
+	look := powers.plain_look(out.prog)
+	append(s.reaches, powers.of_files(look, home)...)
+	append(s.mains, powers.of_mains(look, home)...)
+	if named { append(s.reaches, powers.generics(prog, look)...) }
+	return c
 }
 
 // Whether the program of these imports compiles.
 fn _look_import(s _Found, v _View, names []str) bool {
 	paths := map(names, n => s.home + n)
-	good := _look(s, v, more => load.load_imports(paths, load.CHECK + v.mode + more, v.mode, std(), s.p, s.cache, v.kept))
+	single := len(names) == 1 && _in_package(names[0])
+	good := _look(s, v, single, join(names, "\n"), more => load.load_imports(paths, load.CHECK + v.mode + more, v.mode, std(), s.p, s.cache, v.kept))
 	// The files of a chip with the library of Linux, where that can be looked up. What needs a chip does not compile so.
 	if good && v.mode & load.CHIP != 0 && any(keys(s.open), k => !has(s.generic, k)) {
-		_look(s, _View{mode: load.LINUX, kept: {}, done: {}, met: {}}, more => load.load_imports(paths, load.CHECK + load.LINUX + more, v.mode, std(), s.p, s.cache, {}))
+		_look(s, _view_of(load.LINUX), false, "", more => load.load_imports(paths, load.CHECK + load.LINUX + more, v.mode, std(), s.p, s.cache, {}))
 	}
 	return good
 }
@@ -143,28 +332,22 @@ fn _reached(s _Found, f str) bool {
 }
 
 // Programs that import more than one: each file stands in the package of its directory then, whoever imports it.
-// `whole` are the directories that compile, `good` the files, and `waiting` what does not compile alone. That may do
-// so beside the others: a program can use the names of a directory that is imported as well.
+// `whole` are the directories that compile, `good` the files, and `waiting` what does not compile alone.
+// Not every choice of directories is tried: where that matters to a file, _borrows has it.
 fn _look_together(s _Found, v _View, whole, good, waiting []str) {
-	found := true
-	while found && len(whole) > 0 {
-		found = false
-		left := make([]str, 0)
-		for w in waiting {
-			if !_look_import(s, v, check.concat_lists(whole, [w])) {
-				append(left, w)
-				continue
-			}
-			found = true
-			if _in_package(w) { append(good, w) } else { append(whole, w) }
-		}
-		waiting = left
+	// A program, which is no part of its directory, can use the names of it through a file that it imports.
+	left := []
+	for w in waiting {
+		if _in_package(w) && contains(whole, _dir_of(w)) && _look_import(s, v, [_dir_of(w), w]) { append(good, w) } else { append(left, w) }
 	}
 	all := check.concat_lists(whole, good)
-	// Directories that need each other.
-	if len(waiting) > 1 { _look_import(s, v, check.concat_lists(all, waiting)) }
+	if len(left) > 0 && len(all) + len(left) > 1 && _look_import(s, v, check.concat_lists(all, left)) { return }
 	if len(all) > 1 && !_look_import(s, v, all) {
-		for f in good { _look_import(s, v, check.concat_lists(whole, [f])) }
+		for d in whole {
+			own := filter(good, f => _dir_of(f) == d)
+			if len(own) == 0 || (s.remember && _look_import(s, v, check.concat_lists([d], own))) { continue }
+			for f in own { _look_import(s, v, [d, f]) }
+		}
 	}
 }
 
@@ -182,9 +365,10 @@ fn package_can(p load.Project, l load.Locked, cache str, remember bool) ![]str {
 	}
 	// Then the order of the imports counts, and no program says what another one gets.
 	mixed := load.mixed_case(files)
-	s := _Found{p: p, cache: cache, home: "${dir}/", reaches: [], seen: {}, generic: {}, open: {}}
+	s := _found_new(p, cache, "${dir}/", "${l.path} ${l.version}")
+	s.remember = remember && !mixed
 	for mode in load.every_system() {
-		v := _View{mode: mode, kept: {}, done: {}, met: {}}
+		v := _view_of(mode)
 		whole := []
 		waiting := []
 		for d in dirs {
@@ -209,18 +393,33 @@ fn package_can(p load.Project, l load.Locked, cache str, remember bool) ![]str {
 		if has(s.seen, name) && !_unsure(s, name) { continue }
 		for mode in load.every_system() {
 			if mode & load.CHIP != 0 || !load.fits(f, mode) { continue }
-			named := _Found{p: p, cache: cache, home: s.home, reaches: [], seen: {}, generic: {}, open: {}}
-			for more in [0, load.PACKAGE] { _look(named, _View{mode: mode, kept: {}, done: {}, met: {}}, all => load.load_for(name, load.CHECK + mode + more + all, std(), p, cache, {})) }
+			named := _found_new(p, cache, s.home, s.who)
+			named.looks = s.looks
+			named.left = s.left
+			named.started = s.started
+			named.told = s.told
+			for more in [0, load.PACKAGE] { _look(named, _view_of(mode), false, "", all => load.load_for(name, load.CHECK + mode + more + all, std(), p, cache, {})) }
 			append(s.reaches, named.reaches...)
+			append(s.mains, named.mains...)
+			s.left = named.left
+			s.told = named.told
+			s.looks = named.looks
 			// It counts as looked at only where no import leads to it, for then nobody gets it in another way.
 			if has(named.seen, name) && !_reached(s, f) { s.seen[name] = true }
 		}
 	}
 	unknown := make([]str, 0)
+	if s.left <= 0 { append(unknown, "unknown *  // too much to look at: not all of it was") }
 	for f in files {
 		name := s.home + f
 		shown := "unknown ${replace(f, " ", "_")}"
-		if !has(s.seen, name) { append(unknown, "${shown}  // it does not compile") } else if _unsure(s, name) { append(unknown, "${shown}  // what its generic functions do on a chip") } else if mixed { append(unknown, "${shown}  // names in this package differ only in upper and lower case") }
+		why := ""
+		if !has(s.seen, name) { why = "it does not compile" } else if _unsure(s, name) { why = "what its generic functions do on a chip" } else if mixed { why = "names in this package differ only in upper and lower case" } else if has(s.loose, name) { why = "a program that imports more of the package can give it other names" }
+		if why != "" && (s.left > 0 || has(s.seen, name)) { append(unknown, "${shown}  // ${why}") }
 	}
-	return append(map(powers.lines("", powers.once(s.reaches), false), x => x[6..]), unknown...)
+	always := map(powers.lines("", powers.once(s.reaches), false), x => x[6..])
+	called := filter(map(powers.lines("", powers.once(s.mains), false), x => x[6..]), x => !starts_with(x, "nothing"))
+	// Only what the other lines do not say already.
+	called = filter(powers.more(always, map(called, x => load.FOR_MAIN + x)), x => starts_with(x, load.FOR_MAIN))
+	return check.concat_lists(check.concat_lists(always, map(called, x => replace(x, "  // ", "  // only if you call main: "))), unknown)
 }

@@ -140,6 +140,9 @@ fn copy_tree(from, to str) ! {
 
 // What the commands have to know beyond this file: how to look at a package of a project in the cache, in lines as
 // `lychee can` prints them, and whether the user takes a version that can do more.
+// Before a line of what a package can do: only for a program that calls the `main` of one of its files.
+const FOR_MAIN = "main "
+
 struct Look {
 	at fn(Project, Locked, str) ![]str
 	// the lines of the second list that the first does not cover
@@ -152,6 +155,7 @@ struct Look {
 fn _look_at(p Project, old []Locked, cache str, k Look, lines []str) ! {
 	news := make([]str, 0)
 	update := false
+	p.looked = all(p.lock, l => len(l.can) == 0) && _by_system(p, cache)
 	for l in p.lock { update = update || any(old, o => o.path == l.path && o.commit != l.commit) }
 	for i in 0..len(p.lock) {
 		l := p.lock[i]
@@ -168,6 +172,14 @@ fn _look_at(p Project, old []Locked, cache str, k Look, lines []str) ! {
 			if len(before) == 0 { before = k.at(Project{root: p.root, manifest: p.manifest, lock: old}, o, cache) catch e { ["nothing"] } }
 		}
 		more := k.more(before, found)
+		// A lock of an older lychee says nothing of `main`: then the version before is looked at again.
+		if update && !k.accept && any(more, x => starts_with(x, FOR_MAIN)) && !any(before, x => starts_with(x, FOR_MAIN)) {
+			for o in old {
+				if o.path != l.path { continue }
+				again := k.at(Project{root: p.root, manifest: p.manifest, lock: old}, o, cache) catch e { [] }
+				more = k.more(append(before[..], filter(again, x => starts_with(x, FOR_MAIN))...), found)
+			}
+		}
 		if !update || k.accept || len(more) == 0 {
 			for f in found { append(lines, "${l.path} can ${f}") }
 			continue
@@ -218,7 +230,13 @@ fn lock_tree(want []Require, lock []Locked, cache str, lines []str) ! {
 
 fn save(p Project) ! {
 	write_file(paths.px_join(p.root, "lychee.mod"), write_manifest(p.manifest)) catch e { fail "cannot write lychee.mod: ${last_error()}" }
-	write_file(paths.px_join(p.root, "lychee.lock"), write_lock(p.lock)) catch e { fail "cannot write lychee.lock: ${last_error()}" }
+	_save_lock(p)?
+}
+
+fn _save_lock(p Project) ! {
+	text := write_lock(p.lock)
+	if p.looked { text += looked_mark(p.lock) + "\n" }
+	write_file(paths.px_join(p.root, "lychee.lock"), text) catch e { fail "cannot write lychee.lock: ${last_error()}" }
 }
 
 // The source of a package as git takes it: a directory is written relative to the project.
@@ -276,22 +294,30 @@ fn pk_get(root, cache str, look Look) ![]str {
 		lock_tree(missing, p.lock, cache, lines)?
 		_look_at(p, old, cache, look, lines)?
 	}
-	if again || len(missing) > 0 { save(p)? }
+	if len(missing) > 0 { p.looked = false }
+	if again || len(missing) > 0 { save(p)? } else if p.looked {
+		// Only the mark is new. Where nothing can be written, the next one looks again.
+		_save_lock(p) catch _ { }
+	}
 	return lines
 }
 
 // Looks again at the packages of a lock when one of them has a file for one system: an older lychee did not read it, or
-// not for every system. Fails when they can do more than the lock says, unless the user takes it. Whether the
+// not for every system. Not when looked_mark says that it was done. Fails when they can do more than the lock says,
+// unless the user takes it. Whether the
 // lock has changed.
 fn _look_again(p Project, cache str, k Look, lines []str) !bool {
-	if !any(p.lock, l => any_for_system(pk_dir(cache, l.path, l.commit))) { return false }
+	if !_by_system(p, cache) { return false }
+	if contains(paths.px_lines(read_file(paths.px_join(p.root, "lychee.lock")) or ""), looked_mark(p.lock)) { return false }
 	news := []
 	changed := false
 	for i in 0..len(p.lock) {
 		l := p.lock[i]
 		if len(l.can) == 0 { continue }
 		found := k.at(p, l, cache) catch e { fail "cannot see what ${l.path} ${l.version} can do: ${e}" }
-		more := k.more(l.can, found)
+		// It is the same version: what is unknown in it was said, a lock only has no reason. What `main` does is as it was.
+		news_of := filter(found, x => !starts_with(x, "unknown ") || !contains(l.can, split(x, "  // ")[0]))
+		more := filter(k.more(l.can, news_of), x => !starts_with(x, FOR_MAIN))
 		if len(more) == 0 { continue }
 		append(news, "${l.path} ${l.version} can do more than lychee.lock says:")
 		for m in more {
@@ -302,8 +328,11 @@ fn _look_again(p Project, cache str, k Look, lines []str) !bool {
 		changed = true
 	}
 	if changed && !k.accept { fail "${join(news, "\n")}\nnothing was changed; if that is what you want, give the same command with --accept" }
+	p.looked = all(p.lock, l => len(l.can) > 0)
 	return changed
 }
+
+fn _by_system(p Project, cache str) bool { return any(p.lock, l => any_for_system(pk_dir(cache, l.path, l.commit))) }
 
 // Downloads what a lock pins and is not in the cache, and checks it. `root` is where a source that is a directory
 // is meant from.

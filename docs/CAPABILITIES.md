@@ -110,16 +110,22 @@ The same words, nothing written anywhere, for a program that somebody else or a 
 
 ## `lychee.lock`
 
-`lychee add` writes down what each package can do, all its functions together, used or not, on Windows, Linux, macOS and WebAssembly alike: what a file for one system such as `place.linux.lych` adds is there whatever system the command runs on:
+`lychee add` writes down what it finds by looking at a package by itself, all its functions together, used or not, on Windows, Linux, macOS and WebAssembly alike: what a file for one system such as `place.linux.lych` adds is there whatever system the command runs on:
 
 ```
 example.com/a/slug v1.0.0 <commit> sha256-<hex>
 can example.com/a/slug nothing
 ```
 
-`lychee get` looks again at a package with files for one system, or beside one, when the lock says less than it can do: a lychee before 0.53 did not read those files. Then it changes nothing and fails until it gets `--accept`.
+This is a first look before you take a package, and a comparison between its versions. It is no promise that the list is complete: the package is looked at without the program that will use it. What counts is the program itself. `lychee can` on it shows what it and its packages reach together, and the `allow` lines in `lychee.mod` hold at every build and while it runs, whatever the lock says.
 
-When a version is replaced, by `add` or because another package needs a newer one, what is new is printed and nothing is changed until the command gets `--accept`. A package that comes in with such a change counts as new altogether. Each file is looked at as a program gets it there, imported alone and as part of its directory, with the files that stand in on that system. What could not be looked at so is shown as `unknown FILE`, with the reason: a file that compiles for none of the systems it is for, generic functions that compile only for a chip, and all files of a package in which two names differ only in upper and lower case, since what an import gets then depends on the disk and on the order of the imports. Otherwise a generic function that nobody calls yet is taken by the names in it, with `*` for the targets. Tests of a package (`*_test.lych`) are left out, and others cannot import them.
+A line with `main` in front, `can example.com/a/slug main write report.html`, is what happens only if your program calls the `main` of a file of the package. It asks for `--accept` only when it is new since the locked version.
+
+`lychee get` looks again at a package with files for one system, or beside one, when the lock says less than it can do: a lychee before 0.53 did not read those files. Then it changes nothing and fails until it gets `--accept`. What the lock already says to be `unknown` is no reason to fail.
+
+That takes a minute for a large package, so it is done once: the last line of `lychee.lock` is then `// Looked at by lychee 0.53.0: sha256-...`, with a hash of all that the lock says. While it fits, `get` does not look again. A change of any other line that counts, one more package or another version of Lychee voids it. `add` writes the line only when it looked at every package of the lock, so after adding one to others run `lychee get` once and commit the lock. The same holds after a `get` that locked a package which the lock did not have yet: the next one looks, and adds the line. Two people with different versions of Lychee replace each other's line in turn, so a team does best with one version. The line is no signature: whoever edits the lock can work out a new one, and then `get` does not notice what they left out. Read a change of `lychee.lock` in a pull request like a change of the code; the line changes with it. What the program really does is held by `lychee can` and the `allow` lines, which do not ask the lock.
+
+When a version is replaced, by `add` or because another package needs a newer one, what is new is printed and nothing is changed until the command gets `--accept`. A package that comes in with such a change counts as new altogether. Each file is looked at as a program gets it there, imported alone and as part of its directory, with the files that stand in on that system. What could not be looked at so is shown as `unknown FILE`, with the reason: a file that compiles for none of the systems it is for, generic functions that compile only for a chip, all files of a package in which two names differ only in upper and lower case, since what an import gets then depends on the disk and on the order of the imports, and a file that can get other names from what else a program imports. The last one is a file that imports `../o/x.lych`: where the program imports the directory `../o` as well, the file sees the names of all files in it. Of a very large package not everything is looked at; then `unknown *` says so. Otherwise a generic function that nobody calls yet is taken by the names in it, with `*` for the targets. Tests of a package (`*_test.lych`) are left out, and others cannot import them.
 
 ## What this does not protect from
 
