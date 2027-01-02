@@ -1,0 +1,141 @@
+// Whether the page of an app without `app allow internet` can send something out in the address of a link, on a phone or an emulator that
+// `adb` sees. The same page with that line shows which ways there are.
+//   lychee run tests/tools/android_closed.lych LYCHEE OUT        LYCHEE is the compiler to try; pictures go to OUT
+//
+// It needs LYCHEE_ANDROID_KEY, as tests/tools/android.lych does.
+
+import "std/fs"
+import "std/time"
+import "phone.lych"
+
+const ID = "org.lychee.closed"
+const SOURCE = "tests/android/closed"
+const WAYS = ["link", "blank", "window", "location", "replace", "refresh", "form", "download", "frame", "moved", "mail", "mailframe", "call", "intent", "market", "other", "worker"]
+// These go out when they may, or the trial shows nothing.
+const SURE = ["link", "blank", "window", "location", "replace", "refresh", "moved", "mail", "call"]
+
+fn main() ! {
+	key := env("LYCHEE_ANDROID_KEY") or ""
+	if key == "" { fail "set LYCHEE_ANDROID_KEY to a file for the trial" }
+	lychee := compiler(full_path(args()[0])?)?
+	t := Trial{out: args()[1], id: ID}
+	make_dir(t.out)?
+	closed := path_join(t.out, "closed.apk")
+	build(lychee, key, "${SOURCE}/app.lych", closed)?
+	other := path_join(t.out, "with")
+	make_dir(path_join(other, "page"))?
+	for name in ["app.lych", "page/index.html", "page/ways.js", "page/worker.js"] { write_file(path_join(other, name), read_file("${SOURCE}/${name}")?)? }
+	write_file(path_join(other, "lychee.mod"), read_file("${SOURCE}/lychee.mod")? + "app allow internet\n")?
+	allowed := path_join(t.out, "allowed.apk")
+	build(lychee, key, path_join(other, "app.lych"), allowed)?
+
+	install(t, allowed)
+	for way in WAYS {
+		tries(t, way)
+		out := gone_to()
+		println("        with the internet, ${way}: ${when_empty(join(out, ", "), "nothing opens")}")
+		if contains(SURE, way) { check(t, "${way} opens something in an app with the internet", out != [], "nothing") }
+	}
+	install(t, closed)
+	for way in WAYS {
+		tries(t, way)
+		check(t, "${way} opens nothing in a closed app", gone_to() == [], join(gone_to(), ", "))
+	}
+	repeats(t)
+	touches(t)
+	write_file(path_join(t.out, "closed.txt"), log())?
+	if t.failed > 0 { fail "${t.failed} failed" }
+}
+
+fn when_empty(text, other str) str {
+	if text == "" { return other }
+	return text
+}
+
+fn install(t Trial, app str) {
+	adb(["uninstall", ID])
+	seen := adb(["install", app])
+	check(t, "${path_name(app)} installs", contains(seen, "Success"), seen)
+}
+
+// A new process, in which there was neither a touch nor a question.
+fn fresh(t Trial) {
+	adb(["shell", "am", "force-stop", ID])
+	adb(["logcat", "-c"])
+	open(ID)
+	heard(t, "begins")
+}
+
+fn heard(t Trial, text str) bool {
+	for _ in 0..30 {
+		if contains(log(), "TRIAL ${text}") { return true }
+		sleep(1000)
+	}
+	check(t, text, false, join(filter(lines(log()), l => contains(l, "TRIAL ")), " / "))
+	return false
+}
+
+fn link(way str) { adb(["shell", "am", "start", "-a", "android.intent.action.VIEW", "-d", "closed-trial://way/${way}", ID]) }
+
+fn tries(t Trial, way str) {
+	fresh(t)
+	link(way)
+	heard(t, "tried ${way}")
+	sleep(3000)
+}
+
+// What the system was asked to open since the log was cleared, but for the links by which the trial speaks to the page.
+fn gone_to() []str {
+	all := filter(lines(log()), l => contains(l, "START u0") && contains(l, "android.intent.action.VIEW") && !contains(l, "closed-trial:"))
+	return map(all, l => split(split(l, "dat=")[len(split(l, "dat=")) - 1], " ")[0])
+}
+
+fn asks(text str) bool { return contains(screen(), text) }
+
+// The page presses a link ten times a second: before the question, while it stands, after Cancel, and after that.
+fn repeats(t Trial) {
+	fresh(t)
+	link("named")
+	sleep(6000)
+	all := nodes()
+	check(t, "the question names the place by itself", any(all, n => contains(n, "text=\"example.com\"")), join(all, "\n"))
+	check(t, "and the whole address", any(all, n => contains(n, "text=\"https://bank.com@example.com/named?secret\"")), "it is not there")
+	picture(t, "60-question")
+	check(t, "nothing opens while the question stands", gone_to() == [], join(gone_to(), ", "))
+	tap(t, ["Cancel", "CANCEL"])
+	sleep(12000)
+	check(t, "nothing opens after Cancel", gone_to() == [], join(gone_to(), ", "))
+	check(t, "and no other question comes", front(ID) && !asks("bank.com"), "it is there")
+	picture(t, "61-cancelled")
+	sleep(50000)
+	check(t, "after a minute there is one again, and nothing has opened", asks("bank.com") && gone_to() == [], join(gone_to(), ", "))
+	adb(["shell", "input", "keyevent", "BACK"])
+	sleep(5000)
+	check(t, "the button for back is an answer too, and opens nothing", gone_to() == [] && !asks("bank.com"), join(gone_to(), ", "))
+	fresh(t)
+	link("again")
+	sleep(5000)
+	tap(t, ["OK"])
+	sleep(8000)
+	check(t, "a yes opens one", len(gone_to()) == 1, join(gone_to(), ", "))
+}
+
+fn touches(t Trial) {
+	fresh(t)
+	tap(t, ["By touch"])
+	sleep(2000)
+	check(t, "a link that is touched opens at once", len(gone_to()) == 1, join(gone_to(), ", "))
+	fresh(t)
+	tap(t, ["Soon after"])
+	sleep(3000)
+	check(t, "and one that a script presses soon after a touch", len(gone_to()) == 1, join(gone_to(), ", "))
+	fresh(t)
+	tap(t, ["Long after"])
+	sleep(6000)
+	check(t, "five seconds after a touch there is a question", gone_to() == [] && asks("example.com/late"), join(gone_to(), ", "))
+	picture(t, "62-late")
+	fresh(t)
+	tap(t, ["Measure"])
+	heard(t, "a touch counted")
+	println("        ${join(filter(lines(log()), l => contains(l, "a touch counted")), " ")}")
+}

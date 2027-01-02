@@ -238,8 +238,9 @@ fn assemble(d Dex, m Method, line str) {
 		append(c, [0x23 | (register(m, w[1]) << 8) | (register(m, w[2]) << 12), type_at(d, w[3])]...)
 	} else if op == "instance-of" {
 		append(c, [0x20 | (register(m, w[1]) << 8) | (register(m, w[2]) << 12), type_at(d, w[3])]...)
-	} else if op == "iget-object" || op == "iput-object" || op == "iput" {
+	} else if op == "iget-object" || op == "iget" || op == "iput-object" || op == "iput" {
 		code := 0x54
+		if op == "iget" { code = 0x52 }
 		if op == "iput" { code = 0x59 }
 		if op == "iput-object" { code = 0x5B }
 		append(c, [code | (register(m, w[1]) << 8) | (register(m, w[2]) << 12), field_at(d, w[3])]...)

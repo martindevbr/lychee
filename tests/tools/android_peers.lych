@@ -240,6 +240,17 @@ fn before(t Trial, app, print str) ! {
 	said(t, "place [/add/two]")
 	tap(t, ["Open"])
 	sees(t, "its page again", "The page of the server")
+	for after in [["After 3.5", "3500"], ["After 7", "7000"]] {
+		adb(["logcat", "-c"])
+		tap(t, [after[0]])
+		said(t, "guest later ${after[1]}")
+		sleep(2000)
+		opened := any(lines(log()), l => contains(l, "START u0") && contains(l, "dat=https://example.com"))
+		println("        a link of its page ${after[1]} ms after a touch opens: ${opened}")
+		if after[1] == "7000" { check(t, "a link long after a touch opens nothing", !opened, "it does") }
+		if !front(ID) { open(ID) }
+	}
+	sees(t, "and its page is still there", "The page of the server")
 }
 
 // A file that does not come to its end stops when its page is left.

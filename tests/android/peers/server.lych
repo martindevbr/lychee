@@ -6,7 +6,7 @@ import "std/net"
 import "std/ws"
 
 const PAGE = "<!DOCTYPE html><meta name=viewport content='width=device-width'><title>Guest</title><body style='background: #dfd'>
-<h1>The page of the server</h1><p><button onclick='location = \"/second\"'>Second page</button> <button onclick='location.reload()'>Reload</button> <button onclick='localStorage.clear(); say(\"forgot\")'>Forget</button></p>
+<h1>The page of the server</h1><p><button onclick='location = \"/second\"'>Second page</button> <button onclick='location.reload()'>Reload</button> <button onclick='later(3500)'>After 3.5</button> <button onclick='later(7000)'>After 7</button> <button onclick='localStorage.clear(); say(\"forgot\")'>Forget</button></p>
 <p><button onclick='alert(prompt(\"lychee:peer\", \"look;9;5000;https%3A%2F%2F10.0.2.2%3A8443;\"))'>Try the app</button></p>
 <p><a href=/big>Large file</a> <a id=made download=made.bin>Made file</a></p>
 <p><a href=/refused>Refused file</a> <a href=/endless>Endless file</a> <a href=/silent>Silent file</a> <a href=/broken>Broken file</a></p>
@@ -15,6 +15,7 @@ const PAGE = "<!DOCTYPE html><meta name=viewport content='width=device-width'><t
 <img src=/near.svg onload='say(\"near good\")' onerror='say(\"near bad\")'>
 <img src=/away><img src=https://www.google.com/favicon.ico onload='say(\"outside good\")' onerror='say(\"outside refused\")'>
 <script>
+function later(ms) { setTimeout(() => { location = 'https://example.com/' + ms; say('later ' + ms) }, ms) }
 function say(x) { console.log('TRIAL guest ' + x) }
 say('kept ' + localStorage.kept + ' ' + /kept=yes/.test(document.cookie))
 localStorage.kept = 'yes'

@@ -254,8 +254,18 @@ fn shell(types [][]str, a App) str {
 	goto :gone
 	.catch Ljava/lang/RuntimeException; :go :gone :nobody
 "
-	classes := ""
-	if a.peers { classes = peers_classes(away) }
+	// Only for an app without the internet: another one can send what it likes.
+	page_away := away
+	outside := ""
+	if !a.internet && a.server == "" && !a.peers {
+		page_away = split(away, "goto :gone\n\t:known\n")[0] + "goto :gone\n\t:known\n" + outside_asked()
+		outside = outside_class()
+		fields += OUTSIDE_FIELDS
+		asks += outside_main()
+		begins += outside_begins()
+	}
+	classes := outside
+	if a.peers { classes += peers_classes(away) }
 	if a.saves { classes += saving_class(home, a.peers) }
 	if a.receives != [] { classes += gift_class(a.receives) }
 	if a.behind && a.phone {
@@ -437,12 +447,12 @@ ${picking(a.saves)}${asks}${picking_classes(home, a)}${rings}${classes}
 	return-object v0
 	.catch Ljava/io/IOException; :open :opened :absent
 
-# A link to another place opens there: in the browser, the mail program, the telephone. Every other scheme is refused.
+# A link to another place opens there: in the browser, the mail program, the telephone (outside.lych says when). Every other scheme is refused.
 .method virtual shouldOverrideUrlLoading(Landroid/webkit/WebView;Landroid/webkit/WebResourceRequest;)Z 8
 	invoke-interface p2 Landroid/webkit/WebResourceRequest;->getUrl()Landroid/net/Uri;
 	move-result-object v0
 	${ours}
 	if-eqz v1 :away
 	const/4 v0 0
-	return v0${away}"
+	return v0${page_away}"
 }

@@ -1,0 +1,231 @@
+// Links out of an app that may not use the internet: the address alone can carry something away, so the page does not open one by itself.
+// The rules are those of ios/shell/page.lych and dialogs.lych, in docs/ANDROID.md for who writes a program.
+//
+// The times are those of a clock that counts from the start of the phone, as 32 bits: a difference below 0 is a long time.
+
+// How long after a touch a link opens without a question, and after the end of a question there is no other one, in milliseconds.
+const LINK_TOUCHED = 3000
+const LINK_ANSWERED = 60000
+
+// The most of an address that the question shows.
+const LINK_SHOWN = 2000
+
+const OUTSIDE_FIELDS = ".field pressed I
+.field answered I
+.field asking Landroid/app/Dialog;
+"
+
+// Lines for Main.onCreate, where v1, v2 and v3 are free: there was neither a touch nor a question.
+fn outside_begins() str {
+	return "invoke-virtual p0 Llychee/app/Main;->unpressed()V
+	invoke-virtual p0 Llychee/app/Main;->clock()I
+	move-result v1
+	const v2 ${LINK_ANSWERED}
+	sub-int v1 v1 v2
+	iput v1 p0 Llychee/app/Main;->answered:I
+	"
+}
+
+// Methods of lychee.app.Main. Every touch and key comes through here before the page gets it, so no script can feign one; those on a
+// dialog go to its own window.
+fn outside_main() str {
+	keys := ""
+	// Enter, the middle of a cross, the space bar, and Enter beside the digits: what presses a link.
+	for k in [66, 23, 62, 160] { keys += "const v1 ${k}\nsub-int v1 v0 v1\nif-eqz v1 :press\n" }
+	return "
+.method virtual clock()I 3
+	invoke-static Landroid/os/SystemClock;->elapsedRealtime()J
+	move-result-wide v0
+	long-to-int v0 v0
+	return v0
+
+# Whether less than so many milliseconds went by since a time.
+.method virtual lately(II)Z 5
+	invoke-virtual p0 Llychee/app/Main;->clock()I
+	move-result v0
+	sub-int v0 v0 p1
+	const/4 v1 0
+	if-lt v0 v1 :no
+	if-ge v0 p2 :no
+	const/4 v1 1
+	:no
+	return v1
+
+.method virtual unpressed()V 3
+	invoke-virtual p0 Llychee/app/Main;->clock()I
+	move-result v0
+	const v1 ${LINK_TOUCHED}
+	sub-int v0 v0 v1
+	iput v0 p0 Llychee/app/Main;->pressed:I
+	return-void
+
+# A touch counts when the last finger leaves, from which a click comes, and a key when it goes down.
+.method virtual dispatchTouchEvent(Landroid/view/MotionEvent;)Z 4
+	invoke-virtual p1 Landroid/view/MotionEvent;->getActionMasked()I
+	move-result v0
+	const/4 v1 1
+	if-ne v0 v1 :on
+	invoke-virtual p0 Llychee/app/Main;->clock()I
+	move-result v0
+	iput v0 p0 Llychee/app/Main;->pressed:I
+	:on
+	invoke-super p0 p1 Landroid/app/Activity;->dispatchTouchEvent(Landroid/view/MotionEvent;)Z
+	move-result v0
+	return v0
+
+.method virtual dispatchKeyEvent(Landroid/view/KeyEvent;)Z 4
+	invoke-virtual p1 Landroid/view/KeyEvent;->getAction()I
+	move-result v0
+	if-nez v0 :on
+	invoke-virtual p1 Landroid/view/KeyEvent;->getKeyCode()I
+	move-result v0
+	${keys}goto :on
+	:press
+	invoke-virtual p0 Llychee/app/Main;->clock()I
+	move-result v0
+	iput v0 p0 Llychee/app/Main;->pressed:I
+	:on
+	invoke-super p0 p1 Landroid/app/Activity;->dispatchKeyEvent(Landroid/view/KeyEvent;)Z
+	move-result v0
+	return v0
+
+# A link to another place. While the question stands nothing opens.
+.method virtual outside(Landroid/net/Uri;)V 5
+	iget-object v0 p0 Llychee/app/Main;->asking:Landroid/app/Dialog;
+	if-nez v0 :done
+	iget v0 p0 Llychee/app/Main;->pressed:I
+	const v1 ${LINK_TOUCHED}
+	invoke-virtual p0 v0 v1 Llychee/app/Main;->lately(II)Z
+	move-result v0
+	if-eqz v0 :ask
+	invoke-virtual p0 Llychee/app/Main;->unpressed()V
+	invoke-virtual p0 p1 Llychee/app/Main;->visit_outside(Landroid/net/Uri;)V
+	return-void
+	:ask
+	iget v0 p0 Llychee/app/Main;->answered:I
+	const v1 ${LINK_ANSWERED}
+	invoke-virtual p0 v0 v1 Llychee/app/Main;->lately(II)Z
+	move-result v0
+	if-nez v0 :quiet
+	invoke-virtual p0 p1 Llychee/app/Main;->question(Landroid/net/Uri;)V
+	return-void
+	:quiet
+	const-string v0 lychee
+	const-string v1 not opened, without a touch and soon after a question:\x20
+	invoke-virtual p0 p1 Llychee/app/Main;->written(Landroid/net/Uri;)Ljava/lang/String;
+	move-result-object v2
+	invoke-virtual v1 v2 Ljava/lang/String;->concat(Ljava/lang/String;)Ljava/lang/String;
+	move-result-object v1
+	invoke-static v0 v1 Landroid/util/Log;->i(Ljava/lang/String;Ljava/lang/String;)I
+	:done
+	return-void
+
+.method virtual visit_outside(Landroid/net/Uri;)V 4
+	new-instance v0 Landroid/content/Intent;
+	const-string v1 android.intent.action.VIEW
+	invoke-direct v0 v1 p1 Landroid/content/Intent;-><init>(Ljava/lang/String;Landroid/net/Uri;)V
+	:go
+	invoke-virtual p0 v0 Landroid/content/Context;->startActivity(Landroid/content/Intent;)V
+	:gone
+	return-void
+	:nobody
+	move-exception v0
+	return-void
+	.catch Ljava/lang/RuntimeException; :go :gone :nobody
+
+# The address as a text that a dialog can show.
+.method virtual written(Landroid/net/Uri;)Ljava/lang/String; 6
+	invoke-virtual p1 Ljava/lang/Object;->toString()Ljava/lang/String;
+	move-result-object v0
+	invoke-virtual v0 Ljava/lang/String;->length()I
+	move-result v1
+	const v2 ${LINK_SHOWN}
+	if-ge v2 v1 :short
+	const/4 v1 0
+	invoke-virtual v0 v1 v2 Ljava/lang/String;->substring(II)Ljava/lang/String;
+	move-result-object v0
+	const-string v1 ...
+	invoke-virtual v0 v1 Ljava/lang/String;->concat(Ljava/lang/String;)Ljava/lang/String;
+	move-result-object v0
+	:short
+	return-object v0
+
+# The place stands by itself above the address: in https://bank.com@other.example/ that is other.example.
+.method virtual question(Landroid/net/Uri;)V 7
+	:try
+	new-instance v1 Llychee/app/Outside;
+	invoke-direct v1 p0 p1 Llychee/app/Outside;-><init>(Llychee/app/Main;Landroid/net/Uri;)V
+	new-instance v0 Landroid/app/AlertDialog$Builder;
+	invoke-direct v0 p0 Landroid/app/AlertDialog$Builder;-><init>(Landroid/content/Context;)V
+	invoke-virtual p1 Landroid/net/Uri;->getHost()Ljava/lang/String;
+	move-result-object v2
+	invoke-virtual v0 v2 Landroid/app/AlertDialog$Builder;->setTitle(Ljava/lang/CharSequence;)Landroid/app/AlertDialog$Builder;
+	invoke-virtual p0 p1 Llychee/app/Main;->written(Landroid/net/Uri;)Ljava/lang/String;
+	move-result-object v2
+	invoke-virtual v0 v2 Landroid/app/AlertDialog$Builder;->setMessage(Ljava/lang/CharSequence;)Landroid/app/AlertDialog$Builder;
+	# android.R.string.cancel and ok, in the language of the phone
+	const/4 v3 0
+	const v2 17039360
+	invoke-virtual v0 v2 v3 Landroid/app/AlertDialog$Builder;->setNegativeButton(ILandroid/content/DialogInterface$OnClickListener;)Landroid/app/AlertDialog$Builder;
+	const v2 17039370
+	invoke-virtual v0 v2 v1 Landroid/app/AlertDialog$Builder;->setPositiveButton(ILandroid/content/DialogInterface$OnClickListener;)Landroid/app/AlertDialog$Builder;
+	invoke-virtual v0 v1 Landroid/app/AlertDialog$Builder;->setOnDismissListener(Landroid/content/DialogInterface$OnDismissListener;)Landroid/app/AlertDialog$Builder;
+	invoke-virtual v0 Landroid/app/AlertDialog$Builder;->show()Landroid/app/AlertDialog;
+	move-result-object v0
+	iput-object v0 p0 Llychee/app/Main;->asking:Landroid/app/Dialog;
+	:tried
+	return-void
+	# No screen to show it on: that counts as none.
+	:failed
+	move-exception v0
+	return-void
+	.catch Ljava/lang/RuntimeException; :try :tried :failed
+"
+}
+
+// The answer to the question. However it ends, the touch that did it was none for the page.
+fn outside_class() str {
+	return "
+.class Llychee/app/Outside; Ljava/lang/Object;
+.implements Landroid/content/DialogInterface$OnClickListener;
+.implements Landroid/content/DialogInterface$OnDismissListener;
+.field main Llychee/app/Main;
+.field to Landroid/net/Uri;
+
+.method direct <init>(Llychee/app/Main;Landroid/net/Uri;)V 3
+	invoke-direct p0 Ljava/lang/Object;-><init>()V
+	iput-object p1 p0 Llychee/app/Outside;->main:Llychee/app/Main;
+	iput-object p2 p0 Llychee/app/Outside;->to:Landroid/net/Uri;
+	return-void
+
+.method virtual onClick(Landroid/content/DialogInterface;I)V 5
+	iget-object v0 p0 Llychee/app/Outside;->main:Llychee/app/Main;
+	iget-object v1 p0 Llychee/app/Outside;->to:Landroid/net/Uri;
+	invoke-virtual v0 v1 Llychee/app/Main;->visit_outside(Landroid/net/Uri;)V
+	return-void
+
+.method virtual onDismiss(Landroid/content/DialogInterface;)V 4
+	iget-object v0 p0 Llychee/app/Outside;->main:Llychee/app/Main;
+	const/4 v1 0
+	iput-object v1 v0 Llychee/app/Main;->asking:Landroid/app/Dialog;
+	invoke-virtual v0 Llychee/app/Main;->unpressed()V
+	invoke-virtual v0 Llychee/app/Main;->clock()I
+	move-result v1
+	iput v1 v0 Llychee/app/Main;->answered:I
+	return-void
+"
+}
+
+// The end of Page.shouldOverrideUrlLoading behind the look at the scheme, with the address in v0. A page without a screen opens nothing.
+fn outside_asked() str {
+	return "invoke-virtual p1 Landroid/view/View;->getContext()Landroid/content/Context;
+	move-result-object v1
+	instance-of v2 v1 Llychee/app/Main;
+	if-eqz v2 :gone
+	check-cast v1 Llychee/app/Main;
+	invoke-virtual v1 v0 Llychee/app/Main;->outside(Landroid/net/Uri;)V
+	:gone
+	const/4 v0 1
+	return v0
+"
+}
