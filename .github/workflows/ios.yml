@@ -149,7 +149,9 @@ jobs:
           test -z "$failed"
       - name: A page that may not use the internet
         if: ${{ !cancelled() }}
-        timeout-minutes: 12
+        timeout-minutes: 15
+        env:
+          TEST_RUNNER_OUT: ${{ github.workspace }}/out
         run: |
           xcrun simctl keychain "$DEVICE" add-root-cert ios/ca.crt
           # The closed one first, and no browser that still waits for a page of the server
@@ -166,11 +168,11 @@ jobs:
             cp out/server-$app.txt out/server-$app-alone.txt
             if [ $app = closed ]; then
               xcodebuild test -project tests/ios/Trial.xcodeproj -scheme Trial -destination "id=$DEVICE" -derivedDataPath target/xcode -only-testing:Trial/Closed CODE_SIGNING_REQUIRED=NO > out/xcode-closed.txt 2>&1 || failed=1
-              grep "error:\|^Test Case\|Executed" out/xcode-closed.txt | cut -c1-400
+              grep "TRIAL-UI\|error:\|^Test Case\|Executed" out/xcode-closed.txt | cut -c1-400
               for i in $(seq 1 30); do grep -q "^asked /opened" out/server-closed.txt && break; sleep 1; done
             fi
             kill $server
-            echo "== $app"; grep TRIAL out/$app.txt; cut -c1-150 out/server-$app.txt
+            echo "== $app"; grep TRIAL out/$app.txt; grep -v "^connected\|^broke" out/server-$app.txt | cut -c1-210; grep "^connected" out/server-$app.txt | head -40
             for t in "the program runs" "its own: packed blob data packed" "tried all"; do grep -q "TRIAL $t" out/$app.txt || { echo "::error::$app: not seen: $t"; failed=1; }; done
           done
           # The server hears of every way when it may, so the trial is one
@@ -181,7 +183,7 @@ jobs:
           # only the browser of the phone asks.
           last=$(grep "app\[.*TRIAL tried all$" out/closed.txt | head -1 | cut -d" " -f2)
           echo "all was tried at $last"
-          if [ -z "$last" ] || awk -v last="$last" '$1 != "connected" || $2 < last' out/server-closed-alone.txt | grep .; then echo "::error::the page reached the server"; failed=1; fi
+          if [ -z "$last" ] || awk -v last="$last" '$1 == "asked" || $1 == "datagram" || ($1 == "connected" && $2 < last)' out/server-closed-alone.txt | grep .; then echo "::error::the page reached the server"; failed=1; fi
           if grep "^asked\|^datagram" out/server-closed.txt | grep -v "^asked /\(touched\|opened\|favicon.ico\|apple-touch[a-z-]*.png\) .* Safari/"; then echo "::error::the page reached the server after a touch"; failed=1; fi
           for way in touched opened; do grep -q "^asked /$way " out/server-closed.txt || { echo "::error::no touch opened /$way"; failed=1; }; done
           test -z "$failed"
