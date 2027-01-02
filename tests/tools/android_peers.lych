@@ -45,7 +45,6 @@ fn main() ! {
 		write_file(path_join(t.out, "screens.txt"), log())?
 		t.id = ID
 		open(ID)
-		tap(t, ["Open"])
 		sees(t, "its page after the other app", "The page of the server")
 	}
 	proc_stop(s, 5000)
@@ -174,6 +173,8 @@ fn before(t Trial, app, print str) ! {
 	sleep(10000)
 	arrived := filter(lines(read_file(path_join(t.out, "first.txt")) or ""), l => starts_with(l, "UDP") || starts_with(l, "TCP"))
 	said(t, "guest twin ")
+	said(t, "guest workers []")
+	said(t, "guest worker refused: SecurityError")
 	check(t, "a request to another port with the same certificate is refused", !asked(t, "twin", "/direct"), "it arrives")
 	println("        but a redirect arrives there: ${asked(t, "twin", "/moved")}, and a WebSocket: ${asked(t, "twin", "/caught")}")
 	asks := split(read_file(path_join(t.out, "first.txt")) or "", "REQUEST /\n")
@@ -349,6 +350,7 @@ fn whole(t Trial, name str) {
 	said(t, "guest stores [")
 	all := log()
 	good := (contains(all, "TRIAL guest by undefined") || contains(all, "TRIAL guest by ${name}")) && !contains(all, "strange")
+	check(t, "nor is there a service worker", !contains(all, "TRIAL guest worker good"), "there is one")
 	check(t, "it finds nothing of another server", good, join(filter(lines(all), l => contains(l, "TRIAL guest by") || contains(l, "TRIAL guest stores")), " "))
 }
 

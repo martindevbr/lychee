@@ -98,7 +98,9 @@ fn guard_class() str {
 
 // What a page at the place of a server does before the first request to that, when something else may be stored there: it takes all away,
 // then notes a mark, and goes on to the server's own page. localStorage has no other way than a page of its place.
-const SWEEP = "(async()=>{if(!isSecureContext)throw 'no secure context';localStorage.clear();const w=navigator.serviceWorker;if(w)try{const a=await w.getRegistrations();console.log('lychee workers '+a.length);for(const r of a)await r.unregister()}catch(e){console.log('lychee workers '+e)}for(const d of await indexedDB.databases())await new Promise((y,n)=>{const r=indexedDB.deleteDatabase(d.name);r.onsuccess=y;r.onerror=()=>n(r.error)});for(const k of await caches.keys())await caches.delete(k);const s=navigator.storage;if(s.getDirectory){const d=await s.getDirectory();for await(const k of d.keys())await d.removeEntry(k,{recursive:true})}const b=navigator.storageBuckets;if(b)for(const k of await b.keys())await b.delete(k);localStorage.setItem('lychee-mark','"
+// Service workers need nothing here: the view registers none behind a certificate that the phone itself does not trust, and here it trusts none
+// (the trial sees to that). This page could not ask for them either, since it does not come from the server.
+const SWEEP = "(async()=>{if(!isSecureContext)throw 'no secure context';localStorage.clear();for(const d of await indexedDB.databases())await new Promise((y,n)=>{const r=indexedDB.deleteDatabase(d.name);r.onsuccess=y;r.onerror=()=>n(r.error)});for(const k of await caches.keys())await caches.delete(k);const s=navigator.storage;if(s.getDirectory){const d=await s.getDirectory();for await(const k of d.keys())await d.removeEntry(k,{recursive:true})}const b=navigator.storageBuckets;if(b)for(const k of await b.keys())await b.delete(k);localStorage.setItem('lychee-mark','"
 
 const SWEPT = "');location.replace(decodeURIComponent('"
 

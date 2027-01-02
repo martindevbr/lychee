@@ -19,7 +19,7 @@ One line per file, from the first comment of each. [ARCHITECTURE.md](ARCHITECTUR
 | android/notes | 400 | Notifications of an app with `app allow notifications`: at once, or later with the app closed |
 | android/outside | 230 | Links out of an app that may not use the internet: the address alone can carry something away, so the page does not open one by itself |
 | android/pack | 100 | The archive of an app: a zip whose plain files begin at round addresses, so that Android can use them where they are |
-| android/peer | 630 | Servers whose certificate a person has accepted, in an app with `app allow peers` (std/peer): what one shows, a request to it, and its page in full screen |
+| android/peer | 400 | Servers whose certificate a person has accepted, in an app with `app allow peers` (std/peer): what one shows, a request to it, and its page in full screen |
 | android/phone | 200 | What std/phone asks of an app: the share sheet, a short touch, a screen that stays on, and what other programs share with it |
 | android/pick | 410 | What `<input type=file>` opens in an app: the choice of files that the phone has, and its camera |
 | android/place | 120 | Where the phone is, in an app with `app allow location`: the page asks the browser view as in a browser (std/phone, or navigator.geolocation of a page of ... |
@@ -28,6 +28,7 @@ One line per file, from the first comment of each. [ARCHITECTURE.md](ARCHITECTUR
 | android/sign | 200 | The signature of an app, APK Signature Scheme v2 (Android 7) and v3 (Android 9), and the key for it |
 | android/table | 300 | The two binary forms that Android keeps its descriptions in: a table of texts, AndroidManifest.xml, and resources.arsc, which gives other values at night or ... |
 | android/upload | 210 | The key for Google Play and the signature that it makes on a bundle: that of a JAR file |
+| android/visit | 230 | The page of a server with `app allow peers` in the screen of the app: how it comes, how it ends, and that only one server at a time has its page open in all ... |
 | android/whole | 50 | An app over the whole screen (`app screen full`), as games want it: no bars of the system, until somebody draws them in from the edge |
 | android_tests | 380 | Tests of the apps for Android that the compiler writes, by reading them again without Android. lychee test compiler/android_tests.lych ... |
 | android_verify | 260 | What a phone checks before it runs the bytecode of an app, as far as it can be seen in the text that compiler/android writes: that every register holds a ... |
