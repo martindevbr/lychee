@@ -13,8 +13,8 @@ def now():
 
 
 class Answer(http.server.BaseHTTPRequestHandler):
-    # seconds for a connection on which nothing comes
-    timeout = 5
+    # Seconds for a connection on which nothing comes. A busy simulator has needed more than 5 to look at the certificate.
+    timeout = 60
 
     def do_GET(self):
         self.rfile.read(int(self.headers.get("Content-Length") or 0))
@@ -29,6 +29,9 @@ class Answer(http.server.BaseHTTPRequestHandler):
 
     def log_message(self, *all):
         pass
+
+    def log_error(self, *all):
+        print("gave up", now(), *all, flush=True)
 
 
 class Server(http.server.ThreadingHTTPServer):

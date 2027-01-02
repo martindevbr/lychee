@@ -167,6 +167,8 @@ jobs:
             until lsof -nP -iTCP:8444 -sTCP:LISTEN > /dev/null; do sleep 1; done
             xcrun simctl launch --stderr="$PWD/out/$app.txt" "$DEVICE" org.lychee.$app
             for i in $(seq 1 120); do grep -q "TRIAL tried all" out/$app.txt && break; sleep 1; done
+            # The open one is done when the server has heard the last way, late on a busy machine
+            [ $app = closed ] || for i in $(seq 1 90); do grep -q "^asked /listown" out/server-open.txt && break; sleep 1; done
             sleep 6
             xcrun simctl io "$DEVICE" screenshot out/95-$app.png
             cp out/server-$app.txt out/server-$app-alone.txt
@@ -176,7 +178,7 @@ jobs:
               for i in $(seq 1 30); do grep -q "^asked /opened" out/server-closed.txt && break; sleep 1; done
             fi
             kill $server
-            echo "== $app"; grep TRIAL out/$app.txt; grep -v "^connected\|^broke" out/server-$app.txt | cut -c1-210; grep "^connected" out/server-$app.txt | head -40
+            echo "== $app"; grep TRIAL out/$app.txt; grep -v "^connected\|^broke\|^gave" out/server-$app.txt | cut -c1-210; grep "^connected" out/server-$app.txt | head -40
             for t in "the program runs" "its own: packed blob data packed" "tried all"; do grep -q "TRIAL $t" out/$app.txt || { echo "::error::$app: not seen: $t"; failed=1; }; done
           done
           # The server hears of every way when it may, so the trial is one
