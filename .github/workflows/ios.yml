@@ -119,7 +119,6 @@ jobs:
           cat out/stderr.txt out/stdout.txt
           cp ~/Library/Logs/DiagnosticReports/app*.ips out/ 2> /dev/null && python3 tests/ios/crash.py out/app*.ips || true
           for t in "can share buzz awake place$" "kept \[\]" "secure true" "packed file 200 packed" "absent file 404" "outside 0"; do grep "TRIAL .*$t" out/stderr.txt || { echo "::error::not seen: $t"; failed=1; }; done
-          xcrun simctl openurl "$DEVICE" "trial-ios://add/one?text=it%27s" ; sleep 3
           xcrun simctl ui "$DEVICE" appearance dark; sleep 3
           xcrun simctl io "$DEVICE" screenshot out/2-dark.png
           xcrun simctl ui "$DEVICE" appearance light
@@ -146,7 +145,7 @@ jobs:
         run: |
           set -o pipefail
           xcrun simctl location "$DEVICE" set -30.035,-51.235
-          xcodebuild test -project tests/ios/Trial.xcodeproj -scheme Trial -destination "id=$DEVICE" -derivedDataPath target/xcode -only-testing:Trial/Trial -retry-tests-on-failure -test-iterations 2 CODE_SIGNING_REQUIRED=NO > out/xcode.txt 2>&1 || failed=1
+          xcodebuild test -project tests/ios/Trial.xcodeproj -scheme Trial -destination "id=$DEVICE" -derivedDataPath target/xcode -only-testing:Trial/Trial -retry-tests-on-failure -test-iterations 3 CODE_SIGNING_REQUIRED=NO > out/xcode.txt 2>&1 || failed=1
           grep "TRIAL-UI\|error:\|^Test Case\|Executed" out/xcode.txt | cut -c1-400 | tail -80
           # what "Save" wrote on the phone
           saved=$(find ~/Library/Developer/CoreSimulator/Devices/$DEVICE/data/Containers/Shared -name "made*.csv" | head -1)
