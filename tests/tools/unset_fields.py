@@ -18,6 +18,7 @@ import re
 import subprocess
 import sys
 import tempfile
+import time
 
 ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 WINDOWS = os.name == "nt"
@@ -38,10 +39,17 @@ fn main() { show(Options{%s}) }
 
 def lychee(exe, args, cwd=ROOT, opt="fields"):
     env = dict(os.environ, LYCHEE_OPT=opt, LYCHEE_HOST="127.0.0.1")
-    try:
-        r = subprocess.run([exe, *args], cwd=cwd, env=env, stdin=subprocess.DEVNULL, capture_output=True, timeout=240)
-    except subprocess.TimeoutExpired:
-        return -1, "no end after 240 s"
+    # The limit counts all threads of the user, also those that other checks beside this one begin later: wait for those to end.
+    for left in reversed(range(120)):
+        try:
+            r = subprocess.run([exe, *args], cwd=cwd, env=env, stdin=subprocess.DEVNULL, capture_output=True, timeout=240)
+            break
+        except subprocess.TimeoutExpired:
+            return -1, "no end after 240 s"
+        except BlockingIOError:
+            if left == 0:
+                raise
+            time.sleep(1)
     return r.returncode, (r.stdout + r.stderr).decode("utf-8", "replace")
 
 
