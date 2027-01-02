@@ -16,7 +16,7 @@ New:
 Changed:
 
 - **`lychee add` looks at a package for every system**, each file alone and as part of its directory. What it can do only on Linux or only on a chip is shown on Windows too. What could not be looked at is `unknown`, with the reason. It ends in a bounded time. What the `main` of a package's file does has lines of its own. It is a first look: what counts for a program is `lychee can`.
-- `lychee get` looks again at locked packages that have files for one system. `can --since` and `review` compare the other systems too.
+- `lychee get` looks again at locked packages that have files for one system. It does so once and notes that in the last line of `lychee.lock`, until the lock or the version of Lychee changes. After adding a package to others, run `lychee get` once and commit the lock. `can --since` and `review` compare the other systems too.
 - **Chips:** what a function held when `attempt` caught its error is found and freed, also after a call that filled the memory. It takes up to 37 ms in the worst order tried; `LYCHEE_LOST=0` when building leaves it out. `LYCHEE_LOST=check lychee test --target esp32c3` lets memory requests fail one after another and stops at the first use of an object that was freed.
 - `xs.push(x)` adds to the list also in a program with a `push` of its own, unless the first parameter of that one can be a list.
 - A generic function called with a type that lacks what it needs is reported at the call. `mut x := 0` and `list << x` get a message that says what to write.

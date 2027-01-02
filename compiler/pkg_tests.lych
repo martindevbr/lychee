@@ -221,7 +221,7 @@ fn _packages(w PktWork) ! {
 	known := read_file(paths.px_join(w.proj, "lychee.lock"))?
 	assert contains(known, "\ncan example.com/acme/csv unknown broken.lych\n") && contains(known, " main run git\n")
 	assert _get(w, look) == "" && _get(w, look) == ""
-	assert read_file(paths.px_join(w.proj, "lychee.lock"))? == known
+	assert starts_with(read_file(paths.px_join(w.proj, "lychee.lock"))?, known)
 	_write(paths.px_join(w.proj, "lychee.lock"), join(filter(split(known, "\n"), x => !contains(x, " main ")), "\n"))?
 	assert _get(w, look) == ""
 	// One that does not say it yet: once.
@@ -230,7 +230,27 @@ fn _packages(w PktWork) ! {
 	look.accept = true
 	assert _get(w, look) == ""
 	look.accept = false
-	assert _get(w, look) == "" && read_file(paths.px_join(w.proj, "lychee.lock"))? == known
+	assert _get(w, look) == "" && starts_with(read_file(paths.px_join(w.proj, "lychee.lock"))?, known)
+	// Once looked at, not again: this one would say something else.
+	never := load.Look{at: (p, l, c) => ["nothing", "write /looked"], more: powers.more}
+	marked := read_file(paths.px_join(w.proj, "lychee.lock"))?
+	assert contains(marked, "\n// Looked at by lychee ") && _get(w, never) == ""
+	assert read_file(paths.px_join(w.proj, "lychee.lock"))? == marked
+	assert load.parse_lock(marked)? == load.load_project(w.proj)?.lock
+	// Where nothing is new the file stays as it is, with what the user wrote and the line ends of Windows.
+	own := replace("// mine\n${marked}", "\n", "\r\n")
+	_write(paths.px_join(w.proj, "lychee.lock"), own)?
+	assert _get(w, never) == "" && read_file(paths.px_join(w.proj, "lychee.lock"))? == own
+	// A line less, another hash or none, another version: then it is.
+	mark := filter(split(marked, "\n"), x => starts_with(x, "// Looked at by"))[0]
+	other := replace(mark, "lychee ${paths.version()}:", "lychee 0.0.1:")
+	for text in [replace(marked, "can example.com/acme/csv main run git\n", ""), replace(marked, mark + "\n", ""), replace(marked, mark, mark[..len(mark) - 1]), replace(marked, mark, other)] {
+		assert text != marked
+		_write(paths.px_join(w.proj, "lychee.lock"), text)?
+		assert contains(_get(w, never), "write /looked")
+		assert read_file(paths.px_join(w.proj, "lychee.lock"))? == text
+	}
+	_write(paths.px_join(w.proj, "lychee.lock"), replace(marked, mark + "\n", ""))?
 	large := load.Look{at: (p, l, c) => ["nothing", "unknown *  // too much to look at"], more: powers.more, accept: true}
 	assert _get(w, large) == ""
 	large.accept = false

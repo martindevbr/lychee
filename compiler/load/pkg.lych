@@ -48,6 +48,8 @@ struct Project {
 	root str
 	manifest Manifest
 	lock []Locked
+	// every package of the lock was looked at as it is now: save writes looked_mark
+	looked bool
 }
 
 fn parse_manifest(text str) !Manifest {
@@ -122,6 +124,12 @@ fn write_lock(lock []Locked) str {
 		for c in l.can { s += "can ${l.path} ${c}\n" }
 	}
 	return s
+}
+
+// The last line of a lock whose packages were all looked at, each beside the others. It holds for what the lock says now
+// and for this version of the compiler, which has the rules. For an older one it is a comment.
+fn looked_mark(lock []Locked) str {
+	return "// Looked at by lychee ${paths.version()}: sha256-${sha256_hex("${paths.version()}\n${write_lock(lock)}")}"
 }
 
 // The directory that holds downloaded packages: $LYCHEE_PKG, else %LOCALAPPDATA%\lychee\pkg

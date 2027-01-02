@@ -236,6 +236,8 @@ One line per file, from the first comment of each. [ARCHITECTURE.md](ARCHITECTUR
 | load/entry | 60 | The function with which a program starts: it calls main or the tests, and lets go of what libraries keep |
 | load/fetch | 380 | `lychee add` and `lychee get`: packages from git repositories into the cache, lychee.mod and lychee.lock |
 | load/library | 330 | The functions that a library made by `lychee build --lib` gives to programs in other languages |
+| load/fetch | 400 | `lychee add` and `lychee get`: packages from git repositories into the cache, lychee.mod and lychee.lock |
+| load/library | 320 | The functions that a library made by `lychee build --lib` gives to programs in other languages |
 | load/limited | 40 | The library for a program with limits: std/limits stands between it and the system |
 | load/limits | 220 | The `allow` lines of lychee.mod: what a program and its packages may reach at most |
 | load/load | 600 | The loader: it reads the main file, the prelude, the operating system layer and every import, and combines them into one program with the generated entry ... |
@@ -323,7 +325,7 @@ One line per file, from the first comment of each. [ARCHITECTURE.md](ARCHITECTUR
 | opt_vec_tests | 260 | Tests of the passes about vectors, floats and calls that change nothing, on instructions written by hand like those of opt_tests.lych |
 | parallel_tests | 180 | Tests of what a turn of `parallel for` may do (check/parallel_body.lych, check/apart.lych): lychee test compiler/parallel_tests.lych |
 | paths/paths | 200 | Paths, directories and the encoding of text, for the parts of the compiler that read and write files |
-| pkg_tests | 250 | Tests of packages and of the versions that `upgrade` compares |
+| pkg_tests | 260 | Tests of packages and of the versions that `upgrade` compares |
 | playground | 80 | The compiler of the playground on the website: checks main.lych and writes it as main.wasm |
 | powers/all | 250 | The program and each of its packages, looked at together |
 | powers/copies | 190 | The limits of packages while the program runs |
