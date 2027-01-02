@@ -192,13 +192,32 @@ final class Trial: XCTestCase {
 final class Closed: XCTestCase {
   let app = XCUIApplication(bundleIdentifier: "org.lychee.closed")
 
+  func picture(_ name: String) {
+    guard let out = ProcessInfo.processInfo.environment["OUT"] else { return }
+    try? XCUIScreen.main.screenshot().pngRepresentation.write(to: URL(fileURLWithPath: "\(out)/\(name).png"))
+  }
+
   func test1Links() {
     app.launch()
     let ask = app.alerts.firstMatch
     XCTAssertTrue(ask.waitForExistence(timeout: 150), "a link that a script presses")
-    XCTAssertTrue(ask.staticTexts["https://localhost:8444/navigate"].exists, "the question shows the address")
+    XCTAssertTrue(ask.staticTexts["https://bank.example@localhost:8444/navigate"].exists, "the question shows the address")
+    XCTAssertTrue(ask.staticTexts["localhost"].exists, "and the place by itself")
+    picture("96-question")
+    sleep(3)
+    // The page goes on pressing the link, before, while and after the question is answered.
+    let rest = app.webViews.staticTexts["At rest"]
+    XCTAssertFalse(rest.exists, "the page still presses the link")
     ask.buttons["Cancel"].tap()
     let safari = XCUIApplication(bundleIdentifier: "com.apple.mobilesafari")
+    let end = Date().addingTimeInterval(80)
+    while !rest.exists && Date() < end {
+      if app.alerts.firstMatch.exists || app.state != .runningForeground { break }
+      usleep(300_000)
+    }
+    print("TRIAL-UI at rest \(rest.exists), another question \(app.alerts.firstMatch.exists), app \(app.state.rawValue), browser \(safari.state.rawValue)")
+    XCTAssertTrue(rest.exists, "after Cancel neither the browser nor another question comes")
+    app.activate()
     for thing in [app.webViews.links["By touch"].firstMatch, app.webViews.buttons["A window"].firstMatch] {
       XCTAssertTrue(thing.waitForExistence(timeout: 30))
       thing.tap()

@@ -13,6 +13,9 @@ def now():
 
 
 class Answer(http.server.BaseHTTPRequestHandler):
+    # seconds for a connection on which nothing comes
+    timeout = 5
+
     def do_GET(self):
         self.rfile.read(int(self.headers.get("Content-Length") or 0))
         print("asked", self.path, now(), self.headers.get("User-Agent"), flush=True)
