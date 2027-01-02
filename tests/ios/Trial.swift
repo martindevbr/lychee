@@ -292,6 +292,9 @@ final class Shopping: XCTestCase {
     app.typeText("Milk\n")
     sees("Milk")
     picture("91-list")
+    // An app is ended from the home screen. On the way there WebKit writes down its cookies, which it otherwise does when it likes.
+    XCUIDevice.shared.press(.home)
+    sleep(5)
     app.terminate()
     app.launch()
     sees("Milk")
