@@ -98,7 +98,7 @@ fn guard_class() str {
 
 // What a page at the place of a server does before the first request to that, when something else may be stored there: it takes all away,
 // then notes a mark, and goes on to the server's own page. localStorage has no other way than a page of its place.
-const SWEEP = "(async()=>{if(!isSecureContext)throw 'no secure context';localStorage.clear();for(const d of await indexedDB.databases())await new Promise((y,n)=>{const r=indexedDB.deleteDatabase(d.name);r.onsuccess=y;r.onerror=()=>n(r.error)});for(const k of await caches.keys())await caches.delete(k);const s=navigator.storage;if(s.getDirectory){const d=await s.getDirectory();for await(const k of d.keys())await d.removeEntry(k,{recursive:true})}const b=navigator.storageBuckets;if(b)for(const k of await b.keys())await b.delete(k);localStorage.setItem('lychee-mark','"
+const SWEEP = "(async()=>{if(!isSecureContext)throw 'no secure context';localStorage.clear();const w=navigator.serviceWorker;if(w)try{const a=await w.getRegistrations();console.log('lychee workers '+a.length);for(const r of a)await r.unregister()}catch(e){console.log('lychee workers '+e)}for(const d of await indexedDB.databases())await new Promise((y,n)=>{const r=indexedDB.deleteDatabase(d.name);r.onsuccess=y;r.onerror=()=>n(r.error)});for(const k of await caches.keys())await caches.delete(k);const s=navigator.storage;if(s.getDirectory){const d=await s.getDirectory();for await(const k of d.keys())await d.removeEntry(k,{recursive:true})}const b=navigator.storageBuckets;if(b)for(const k of await b.keys())await b.delete(k);localStorage.setItem('lychee-mark','"
 
 const SWEPT = "');location.replace(decodeURIComponent('"
 
@@ -110,6 +110,10 @@ const MARK = "lychee-mark"
 
 // The mark that this run of the app has made, as a property of the process: a screen made anew is no new start.
 const MADE = "lychee.mark"
+
+// What the program hears when no page opens, and in another screen when its page ends; written as in an address.
+const UNNOTED = "0;;the%20phone%20cannot%20note%20whose%20page%20this%20is%2C%20perhaps%20its%20storage%20is%20full"
+const ELSEWHERE = "0;;another%20screen%20of%20this%20app%20has%20opened%20another%20server"
 
 const BLANK = "<!DOCTYPE html><meta name=viewport content='width=device-width'><body>"
 
@@ -134,8 +138,9 @@ fn guest_class(away str) str {
 .class Llychee/app/Guest; Landroid/webkit/WebViewClient;
 .implements Landroid/webkit/ValueCallback;
 .field main Llychee/app/Main;
-# while it is not certain whose storage it is: the server, the page to open, and its view
+# while it is not certain whose storage it is: the server, the page to open, its view, and what Main.mine gets with the first request
 .field fresh Ljava/lang/String;
+.field sure Ljava/lang/String;
 .field url Ljava/lang/String;
 .field view Landroid/webkit/WebView;
 # the mark that must be there, until the answer has come, and whether a page of ours stands there
@@ -160,17 +165,14 @@ fn guest_class(away str) str {
 	invoke-virtual/range v0 6 Landroid/webkit/WebView;->loadDataWithBaseURL(Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;)V
 	return-void
 
-# Takes everything away. Cookies count for all ports of a computer, so they always go. From here on nobody is sure to own what is there.
-.method virtual sweep()V 7
+# Takes everything away. Cookies count for all ports of a computer, so they always go. When the phone cannot note that, as with a full
+# disk, all stays as it is and no page opens. With the new mark nobody is sure to own what is there, and the pages of other screens end.
+.method virtual sweep()V 8
 	iget-object v0 p0 Llychee/app/Guest;->main:Llychee/app/Main;
-	const/4 v1 0
-	iput-object v1 v0 Llychee/app/Main;->mine:Ljava/lang/String;
 	invoke-static Ljava/util/UUID;->randomUUID()Ljava/util/UUID;
 	move-result-object v1
 	invoke-virtual v1 Ljava/lang/Object;->toString()Ljava/lang/String;
 	move-result-object v1
-	const-string v2 ${MADE}
-	invoke-static v2 v1 Ljava/lang/System;->setProperty(Ljava/lang/String;Ljava/lang/String;)Ljava/lang/String;
 	invoke-virtual v0 Llychee/app/Main;->owner()Landroid/content/SharedPreferences;
 	move-result-object v2
 	invoke-interface v2 Landroid/content/SharedPreferences;->edit()Landroid/content/SharedPreferences$Editor;
@@ -179,9 +181,22 @@ fn guest_class(away str) str {
 	const-string v3 mark
 	invoke-interface v2 v3 v1 Landroid/content/SharedPreferences$Editor;->putString(Ljava/lang/String;Ljava/lang/String;)Landroid/content/SharedPreferences$Editor;
 	const-string v3 next
-	iget-object v1 p0 Llychee/app/Guest;->fresh:Ljava/lang/String;
-	invoke-interface v2 v3 v1 Landroid/content/SharedPreferences$Editor;->putString(Ljava/lang/String;Ljava/lang/String;)Landroid/content/SharedPreferences$Editor;
+	iget-object v4 p0 Llychee/app/Guest;->fresh:Ljava/lang/String;
+	invoke-interface v2 v3 v4 Landroid/content/SharedPreferences$Editor;->putString(Ljava/lang/String;Ljava/lang/String;)Landroid/content/SharedPreferences$Editor;
 	invoke-interface v2 Landroid/content/SharedPreferences$Editor;->commit()Z
+	move-result v2
+	if-nez v2 :noted
+	iget-object v1 p0 Llychee/app/Guest;->view:Landroid/webkit/WebView;
+	const-string v2 ${UNNOTED}
+	invoke-virtual v0 v1 v2 Llychee/app/Main;->gone(Landroid/webkit/WebView;Ljava/lang/String;)V
+	return-void
+	:noted
+	const-string v2 ${MADE}
+	invoke-static v2 v1 Ljava/lang/System;->setProperty(Ljava/lang/String;Ljava/lang/String;)Ljava/lang/String;
+	invoke-virtual v4 v1 Ljava/lang/String;->concat(Ljava/lang/String;)Ljava/lang/String;
+	move-result-object v1
+	iput-object v1 p0 Llychee/app/Guest;->sure:Ljava/lang/String;
+	invoke-virtual v0 Llychee/app/Main;->alone()V
 	iget-object v1 p0 Llychee/app/Guest;->view:Landroid/webkit/WebView;
 	const/4 v2 1
 	invoke-virtual v1 v2 Landroid/webkit/WebView;->clearCache(Z)V
@@ -222,8 +237,14 @@ fn guest_class(away str) str {
 	if-nez v2 :there
 	invoke-virtual p0 Llychee/app/Guest;->sweep()V
 	return-void
-	# Seen by another run of the app than the one that made it, it has come from the disk.
+	# Seen by another run of the app than the one that made it, it has come from the disk. If the phone cannot note that, the file still has
+	# the mark, and the next start looks for it again.
 	:there
+	iget-object v2 p0 Llychee/app/Guest;->fresh:Ljava/lang/String;
+	iget-object v3 p0 Llychee/app/Guest;->blank:Ljava/lang/String;
+	invoke-virtual v2 v3 Ljava/lang/String;->concat(Ljava/lang/String;)Ljava/lang/String;
+	move-result-object v2
+	iput-object v2 p0 Llychee/app/Guest;->sure:Ljava/lang/String;
 	const-string v4 ${MADE}
 	invoke-static v4 Ljava/lang/System;->getProperty(Ljava/lang/String;)Ljava/lang/String;
 	move-result-object v4
@@ -364,8 +385,8 @@ fn guest_class(away str) str {
 	if-eqz v2 :refuse
 	const/4 v2 0
 	iput-object v2 p0 Llychee/app/Guest;->fresh:Ljava/lang/String;
-	iget-object v2 p0 Llychee/app/Guest;->main:Llychee/app/Main;
-	iput-object v1 v2 Llychee/app/Main;->mine:Ljava/lang/String;
+	iget-object v2 p0 Llychee/app/Guest;->sure:Ljava/lang/String;
+	sput-object v2 Llychee/app/Main;->mine:Ljava/lang/String;
 	:good
 	const/4 v0 0
 	return-object v0

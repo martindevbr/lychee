@@ -32,7 +32,16 @@ const w = new WebSocket('wss://' + location.host + '/ws')
 w.onmessage = e => say('socket ' + e.data)
 w.onerror = () => say('socket bad')
 const by = localStorage.by
-fetch('/cached').then(r => r.text()).then(t => { localStorage.by = t; say('by ' + by); say('cached ' + t); stores(t) })
+fetch('/cached').then(r => r.text()).then(t => { localStorage.by = t; say('by ' + by); say('cached ' + t); stores(t); workers(t) })
+// A service worker, where the browser view takes one, and those that are there before; each has the name of its server in its address.
+async function workers(own) {
+	try {
+		const had = (await navigator.serviceWorker.getRegistrations()).map(r => (r.active || r.waiting || r.installing).scriptURL.endsWith('?' + own) ? 'worker' : 'strange worker')
+		say('workers [' + had.join(' ') + ']')
+		await navigator.serviceWorker.register('/worker.js?' + own)
+		say('worker good')
+	} catch (e) { say('worker refused: ' + e) }
+}
 // What stands in the other kinds of storage, and whether all of it has the name of this server.
 async function stores(own) {
 	const had = []
@@ -106,6 +115,7 @@ fn handle(req Request) !Response {
 		return r
 	}
 	if req.path == "/cached" { return Response{status: 200, type: "text/plain", headers: {"Cache-Control": "max-age=86400"}, body: args()[2]} }
+	if req.path == "/worker.js" { return Response{status: 200, type: "text/javascript", body: "self.onfetch = null"} }
 	if req.path == "/away" { return Response{status: 302, type: "text/plain", headers: {"Location": "https://10.0.2.2:8444/caught"}, body: ""} }
 	if req.path == "/twin" { return Response{status: 302, type: "text/plain", headers: {"Location": "https://10.0.2.2:8445/moved"}, body: ""} }
 	if req.path == "/ws" { return ws_accept(req, greet, "you") }

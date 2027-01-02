@@ -13,13 +13,13 @@ One line per file, from the first comment of each. [ARCHITECTURE.md](ARCHITECTUR
 | android/dex | 570 | A small assembler for Android's bytecode: classes written as lines of text to the bytes of a classes.dex |
 | android/find | 120 | Finding a server in the network of the phone, for std/peer: which of its addresses has something at a port |
 | android/gifts | 370 | What other programs share with an app that has `app receive`: std/phone asks for it with the order `received` (phone.lych) |
-| android/guest | 460 | Whom an app with std/peer (peer.lych) may speak to: the class Guard for its own connections, and Guest for the page of a server |
+| android/guest | 480 | Whom an app with std/peer (peer.lych) may speak to: the class Guard for its own connections, and Guest for the page of a server |
 | android/hear | 160 | Hearing what programs in the network of the phone call out by UDP, for std/peer: most servers that want to be found send a few words to everybody every ... |
 | android/live | 150 | The live picture of the camera and the sound of the microphone in a page (navigator.mediaDevices), in an app with `app allow camera` or `app allow ... |
 | android/notes | 400 | Notifications of an app with `app allow notifications`: at once, or later with the app closed |
 | android/outside | 230 | Links out of an app that may not use the internet: the address alone can carry something away, so the page does not open one by itself |
 | android/pack | 100 | The archive of an app: a zip whose plain files begin at round addresses, so that Android can use them where they are |
-| android/peer | 590 | Servers whose certificate a person has accepted, in an app with `app allow peers` (std/peer): what one shows, a request to it, and its page in full screen |
+| android/peer | 630 | Servers whose certificate a person has accepted, in an app with `app allow peers` (std/peer): what one shows, a request to it, and its page in full screen |
 | android/phone | 200 | What std/phone asks of an app: the share sheet, a short touch, a screen that stays on, and what other programs share with it |
 | android/pick | 410 | What `<input type=file>` opens in an app: the choice of files that the phone has, and its camera |
 | android/place | 120 | Where the phone is, in an app with `app allow location`: the page asks the browser view as in a browser (std/phone, or navigator.geolocation of a page of ... |
@@ -29,7 +29,7 @@ One line per file, from the first comment of each. [ARCHITECTURE.md](ARCHITECTUR
 | android/table | 300 | The two binary forms that Android keeps its descriptions in: a table of texts, AndroidManifest.xml, and resources.arsc, which gives other values at night or ... |
 | android/upload | 210 | The key for Google Play and the signature that it makes on a bundle: that of a JAR file |
 | android/whole | 50 | An app over the whole screen (`app screen full`), as games want it: no bars of the system, until somebody draws them in from the edge |
-| android_tests | 370 | Tests of the apps for Android that the compiler writes, by reading them again without Android. lychee test compiler/android_tests.lych ... |
+| android_tests | 380 | Tests of the apps for Android that the compiler writes, by reading them again without Android. lychee test compiler/android_tests.lych ... |
 | android_verify | 260 | What a phone checks before it runs the bytecode of an app, as far as it can be seen in the text that compiler/android writes: that every register holds a ... |
 | arm64/arm64 | 380 | Intermediate form to ARM64 machine code, for Linux and macOS |
 | arm64/asm | 470 | Encoding of ARM64 (AArch64) instructions, 4 bytes each, and the registers of that processor for the allocator |

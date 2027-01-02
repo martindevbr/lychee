@@ -13,6 +13,7 @@ import "std/time"
 import "phone.lych"
 
 const ID = "org.lychee.peers"
+const SCREENS = "org.lychee.screens"
 // a camera in the upper edge of the screen
 const HOLE = "com.android.internal.display.cutout.emulation.tall"
 
@@ -26,6 +27,8 @@ fn main() ! {
 	if r.code != 0 { fail r.err }
 	app := path_join(t.out, "peers.apk")
 	build(lychee, env("LYCHEE_ANDROID_KEY") or "", "tests/android/peers/app.lych", app)?
+	two := path_join(t.out, "screens.apk")
+	build(lychee, env("LYCHEE_ANDROID_KEY") or "", "tests/android/screens/app.lych", two)?
 
 	first := certificate(t, "first")?
 	certificate(t, "second")?
@@ -35,6 +38,16 @@ fn main() ! {
 	s := serve(t, server, "first", "first", 8443)?
 	why := ""
 	before(t, app, first) catch e { why = e }
+	if why == "" {
+		write_file(path_join(t.out, "before.txt"), log())?
+		t.id = SCREENS
+		screens(t, two)
+		write_file(path_join(t.out, "screens.txt"), log())?
+		t.id = ID
+		open(ID)
+		tap(t, ["Open"])
+		sees(t, "its page after the other app", "The page of the server")
+	}
 	proc_stop(s, 5000)
 	if why == "" {
 		again := serve(t, server, "second", "second", 8443)?
@@ -382,6 +395,84 @@ fn opens(t Trial, how, name str) {
 	said(t, "guest stores []")
 	back()
 	sees(t, "back to the app", "Open wrong")
+}
+
+fn trials(text str) []str { return filter(lines(log()), l => contains(l, "TRIAL ${text}")) }
+
+// The numbers of the tasks that show the app for two screens, the oldest first.
+fn tasks() []str {
+	own := filter(lines(adb(["shell", "am", "stack", "list"])), l => contains(l, "taskId=") && contains(l, "${SCREENS}/"))
+	out := map(own, l => split(split(l, "taskId=")[1], ":")[0])
+	sort(out, (a, b) => (parse_int(a) or 0) < (parse_int(b) or 0))
+	return out
+}
+
+// Two screens of one app, in one process, and a server that the phone cannot note.
+fn screens(t Trial, app str) {
+	adb(["uninstall", SCREENS])
+	adb(["logcat", "-c"])
+	check(t, "the app for two screens installs", contains(adb(["install", app]), "Success"), "it does not")
+	open(SCREENS)
+	tap(t, ["One"])
+	said(t, "guest by undefined")
+	said(t, "guest stores []")
+	sees(t, "the page of the first server", "The page of the server")
+	// A new task, and more than one of it.
+	println(adb(["shell", "am", "start", "-W", "-f", "0x18000000", "-n", "${SCREENS}/lychee.app.Main"]))
+	for _ in 0..20 { if len(trials("begins")) < 2 { sleep(1000) } }
+	pids := split(trim(adb(["shell", "pidof", SCREENS])), " ")
+	check(t, "two screens in one process", len(trials("begins")) == 2 && len(pids) == 1, "${len(trials("begins"))} in ${join(pids, " ")}")
+	check(t, "the page of the first screen is still there", trials("ended") == [], join(trials("ended"), " "))
+	adb(["logcat", "-c"])
+	tap(t, ["Other"])
+	said(t, "ended first: another screen of this app has opened another server")
+	whole(t, "other")
+	said(t, "guest by undefined")
+	said(t, "guest stores []")
+	picture(t, "46-second-screen")
+	// The second screen ends with its page. What the first one opens now finds nothing of the other server.
+	both := tasks()
+	println("        the tasks ${join(both, ", ")}")
+	adb(["shell", "am", "stack", "remove", both[len(both) - 1]])
+	sleep(3000)
+	check(t, "one screen is left", len(both) == 2 && tasks() == both[..1], join(tasks(), ", "))
+	open(SCREENS)
+	adb(["logcat", "-c"])
+	tap(t, ["One"])
+	said(t, "accepted first 200")
+	whole(t, "first")
+	said(t, "guest by undefined")
+	said(t, "guest stores []")
+	check(t, "the first screen was not begun anew", trials("begins") == [], "it was")
+
+	// The app may not write into the directory of its notes: then nothing is taken away, and no page opens.
+	println(adb(["root"]))
+	adb(["wait-for-device"])
+	notes := "/data/data/${SCREENS}/shared_prefs"
+	noted := adb(["shell", "cat", "${notes}/peers.xml"])
+	adb(["shell", "chmod", "500", notes])
+	back()
+	sees(t, "the app again", "Other")
+	adb(["logcat", "-c"])
+	tap(t, ["Other"])
+	said(t, "ended other: the phone cannot note whose page this is")
+	check(t, "its page was not opened", trials("guest") == [], join(trials("guest"), " "))
+	check(t, "the note is the old one", noted == adb(["shell", "cat", "${notes}/peers.xml"]) && contains(noted, "mark"), noted)
+	// And the first server still has its own.
+	adb(["logcat", "-c"])
+	tap(t, ["One"])
+	said(t, "guest by first")
+	said(t, "guest stores [base cache file]")
+	back()
+	adb(["shell", "chmod", "771", notes])
+	adb(["logcat", "-c"])
+	tap(t, ["Other"])
+	whole(t, "other")
+	said(t, "guest by undefined")
+	check(t, "no error of the system in the app with two screens", !crashed(log(), SCREENS), "see screens.txt")
+	println(adb(["unroot"]))
+	adb(["wait-for-device"])
+	adb(["shell", "am", "force-stop", SCREENS])
 }
 
 // The page of the server is still open, and now the server is another one.
