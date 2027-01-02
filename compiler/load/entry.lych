@@ -56,3 +56,12 @@ fn entry_main(l Loader, mode int) str {
 	diag(l, l.prog.files[l.main_file], tree.pos(1, 1), "E040", "missing `fn main()`", "add `fn main() { ... }`, or use `lychee test` to run only the tests")
 	return ""
 }
+
+// Whether a check of the program alone finds every error: the library inside the compiler was
+// checked when that was built. What a target lacks, and the functions of DLLs that Linux does
+// not have, are found among all functions that the program reaches.
+fn errors_only(prog check.Program, mode int) bool {
+	if mode & (WASM + CHIP + RAW + ALL) != 0 || mode & 3 != CHECK { return false }
+	// A library of the other system.
+	return !any(prog.funcs, f => f.is_ext && !prog.trusted[f.file])
+}

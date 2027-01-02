@@ -2,6 +2,10 @@
 const AT = 'https://localhost:8444/';
 const add = (tag, more) => document.body.appendChild(Object.assign(document.createElement(tag), more));
 const inWorker = code => new Worker(URL.createObjectURL(new Blob([code])));
+// A list of pieces for the player of the system, which fetches them by itself.
+const list = name => `#EXTM3U\n#EXT-X-TARGETDURATION:5\n#EXT-X-MEDIA-SEQUENCE:0\n#EXTINF:5,\n${AT}${name}\n#EXT-X-ENDLIST\n`;
+const play = src => { add('video', { src, muted: true, playsInline: true, preload: 'auto' }).play().catch(() => 0); };
+const LIST = 'application/vnd.apple.mpegurl';
 const ways = {
   fetch: () => fetch(AT + 'fetch'),
   post: () => fetch(AT + 'post', { method: 'POST', mode: 'no-cors', body: 'secret', keepalive: true }),
@@ -28,7 +32,12 @@ const ways = {
   imported: () => inWorker(`importScripts('${AT}imported')`),
   // iOS 26.4 and later; its datagrams are written down too
   transport: () => { new WebTransport(AT + 'transport').ready.catch(() => 0); },
-  preconnect: () => add('link', { rel: 'preconnect', href: AT }),
+  listdata: () => play(`data:${LIST};base64,${btoa(list('listdata'))}`),
+  listfilm: () => play(`data:video/mp4;base64,${btoa(list('listfilm'))}`),
+  listblob: () => play(URL.createObjectURL(new Blob([list('listblob')], { type: LIST }))),
+  listown: () => play('list.m3u8'),
+  window: () => { open(AT + 'window'); },
+  names: () => add('link', { rel: 'dns-prefetch', href: AT }),
 };
 
 (async () => {
@@ -43,8 +52,11 @@ const ways = {
   const frame = await new Promise(done => add('iframe', { onload: e => done(e.target.contentDocument.body.textContent.trim()), src: 'own.txt' }));
   console.log(`TRIAL its own: ${own.trim()} ${blob} ${data} ${frame}`);
   console.log(`TRIAL there are WebRTC ${typeof RTCPeerConnection} WebTransport ${typeof WebTransport}`);
+  await new Promise(done => setTimeout(done, 5000));
+  console.log('TRIAL tried all but preconnect');
+  add('link', { rel: 'preconnect', href: AT });
+  await new Promise(done => setTimeout(done, 3000));
   console.log('TRIAL tried all');
-  // A link to another place, also one with `download`, is for the browser of the phone, which covers the app.
-  await new Promise(done => setTimeout(done, 4000));
+  // A link to another place, also one with `download`, is for the browser of the phone. Without a touch a closed app asks first.
   add('a', { href: AT + 'navigate', download: 'x.txt' }).click();
 })();

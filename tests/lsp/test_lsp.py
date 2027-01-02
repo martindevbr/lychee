@@ -463,6 +463,20 @@ fn lits() int {
         c.request("textDocument/documentSymbol", {"textDocument": {"uri": nu}})
         ds = mod_diags() or []
         check(len(ds) == 1 and ds[0]["range"]["start"] == {"line": 1, "character": 7}, "a word that is no version is marked: %s" % ds)
+        mu2 = next(u for u in c.diags if u.endswith("/lychee.mod"))
+        with open(mod, "w") as f:
+            f.write("name x\n")
+        check(c.wait_until(mu2, lambda d: d == []), "a file that is corrected outside of the editor loses its error without an edit")
+        with open(mod, "w") as f:
+            f.write("name x\nlychee latest\n")
+        c.notify("textDocument/didSave", {"textDocument": {"uri": nu}})
+        check(c.wait_until(mu2, lambda d: d), "and gets it again")
+        os.remove(mod)
+        check(c.wait_until(mu2, lambda d: d == []), "a deleted one too")
+        with open(mod, "w") as f:
+            f.write("name x\nlychee latest\n")
+        c.notify("textDocument/didSave", {"textDocument": {"uri": nu}})
+        check(c.wait_until(mu2, lambda d: d), "and once more")
         c.notify("textDocument/didClose", {"textDocument": {"uri": nu}})
         c.request("textDocument/documentSymbol", {"textDocument": {"uri": nu}})
         check(mod_diags() == [], "closing the last document of a project takes its errors back")

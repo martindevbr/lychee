@@ -17,18 +17,19 @@ One line per file, from the first comment of each. [ARCHITECTURE.md](ARCHITECTUR
 | android/hear | 160 | Hearing what programs in the network of the phone call out by UDP, for std/peer: most servers that want to be found send a few words to everybody every ... |
 | android/live | 150 | The live picture of the camera and the sound of the microphone in a page (navigator.mediaDevices), in an app with `app allow camera` or `app allow ... |
 | android/notes | 400 | Notifications of an app with `app allow notifications`: at once, or later with the app closed |
+| android/outside | 230 | Links out of an app that may not use the internet: the address alone can carry something away, so the page does not open one by itself |
 | android/pack | 100 | The archive of an app: a zip whose plain files begin at round addresses, so that Android can use them where they are |
 | android/peer | 590 | Servers whose certificate a person has accepted, in an app with `app allow peers` (std/peer): what one shows, a request to it, and its page in full screen |
 | android/phone | 200 | What std/phone asks of an app: the share sheet, a short touch, a screen that stays on, and what other programs share with it |
 | android/pick | 410 | What `<input type=file>` opens in an app: the choice of files that the phone has, and its camera |
 | android/place | 120 | Where the phone is, in an app with `app allow location`: the page asks the browser view as in a browser (std/phone, or navigator.geolocation of a page of ... |
 | android/save | 570 | Files that a page gives to the user, in an app with `app allow downloads`: <a download> with a data: or blob: address, and what its server sends as a file |
-| android/shell | 450 | The shell of an app: one screen with the browser view of the system, which gets its page from the APK itself |
+| android/shell | 460 | The shell of an app: one screen with the browser view of the system, which gets its page from the APK itself |
 | android/sign | 200 | The signature of an app, APK Signature Scheme v2 (Android 7) and v3 (Android 9), and the key for it |
 | android/table | 300 | The two binary forms that Android keeps its descriptions in: a table of texts, AndroidManifest.xml, and resources.arsc, which gives other values at night or ... |
 | android/upload | 210 | The key for Google Play and the signature that it makes on a bundle: that of a JAR file |
 | android/whole | 50 | An app over the whole screen (`app screen full`), as games want it: no bars of the system, until somebody draws them in from the edge |
-| android_tests | 360 | Tests of the apps for Android that the compiler writes, by reading them again without Android. lychee test compiler/android_tests.lych ... |
+| android_tests | 370 | Tests of the apps for Android that the compiler writes, by reading them again without Android. lychee test compiler/android_tests.lych ... |
 | android_verify | 260 | What a phone checks before it runs the bytecode of an app, as far as it can be seen in the text that compiler/android writes: that every register holds a ... |
 | arm64/arm64 | 380 | Intermediate form to ARM64 machine code, for Linux and macOS |
 | arm64/asm | 470 | Encoding of ARM64 (AArch64) instructions, 4 bytes each, and the registers of that processor for the allocator |
@@ -223,14 +224,14 @@ One line per file, from the first comment of each. [ARCHITECTURE.md](ARCHITECTUR
 | interp/tape | 260 | Part of interp: reads a recording, which std/os_linux_record.lych has written. docs/RECORDING.md describes the file |
 | interp_tests | 180 | Tests of the interpreter written in Lychee: whole programs, by their exit code, and the map of the checking mode |
 | ios/app | 130 | An app for iOS around a page: its Info.plist and the files of its directory |
-| ios/icon | 150 | The picture of an app for iOS: in the sizes of the system and on a ground, because iOS shows no hole in it but black |
+| ios/icon | 160 | The picture of an app for iOS: in the sizes of the system and on a ground, because iOS shows no hole in it but black |
 | ios/plist | 160 | Property lists, the form in which iOS reads what an app says of itself: written as XML, read from a provisioning profile, and written as DER for the rights ... |
-| ios/shell/dialogs | 110 | Part of the shell of an app for iOS: alert(), confirm() and prompt() of the page, and what stands there when it does not come |
+| ios/shell/dialogs | 130 | Part of the shell of an app for iOS: alert(), confirm() and prompt() of the page, and what stands there when it does not come |
 | ios/shell/files | 50 | Part of the shell of an app for iOS: files that the page gives to the user (`app allow downloads`), who chooses the place |
 | ios/shell/main | 210 | Part of the shell of an app for iOS: its start, its one screen with the browser view, its colours, and the links that open it |
 | ios/shell/notes | 80 | Part of the shell of an app for iOS: notifications (`app allow notifications`), at once or later with the app closed |
 | ios/shell/objc | 130 | Part of the shell of an app for iOS: Objective-C by the functions of its runtime, for what the other files do with the system |
-| ios/shell/page | 220 | Part of the shell of an app for iOS: the class LycheePage, which the browser view asks for files, about links, and for dialogs |
+| ios/shell/page | 240 | Part of the shell of an app for iOS: the class LycheePage, which the browser view asks for files, about links, and for dialogs |
 | ios/shell/phone | 50 | Part of the shell of an app for iOS: what std/phone asks of the app by prompt("lychee:phone", ORDER): to share a text or a file, a screen that stays on, a ... |
 | ios/shell | 10 | The shell of an app for iOS as one program: the files of ios/shell, which the compiler builds for iOS with each app |
 | ios/sign | 260 | The signature of an app for iOS: the list of its files with their sums, and in the program the sums of its own pages, of its Info.plist, of that list and of ... |
@@ -242,12 +243,12 @@ One line per file, from the first comment of each. [ARCHITECTURE.md](ARCHITECTUR
 | layers_tests | 50 | Tests that the packages of the compiler are layers: each uses only those before it in the list. lychee test compiler/layers_tests.lych The language allows ... |
 | limits_tests | 180 | Tests of limits for one run (`lychee run --only`), of `allow time` and `allow memory`, and of `lychee can --since` |
 | load/dir | 230 | Directories as packages (docs/PACKAGES.md): which files belong to one, how it is loaded, and when a file given alone is read again with the files beside it |
-| load/entry | 60 | The function with which a program starts: it calls main or the tests, and lets go of what libraries keep |
+| load/entry | 70 | The function with which a program starts: it calls main or the tests, and lets go of what libraries keep |
 | load/fetch | 370 | `lychee add` and `lychee get`: packages from git repositories into the cache, lychee.mod and lychee.lock |
 | load/library | 330 | The functions that a library made by `lychee build --lib` gives to programs in other languages |
 | load/limited | 40 | The library for a program with limits: std/limits stands between it and the system |
 | load/limits | 220 | The `allow` lines of lychee.mod: what a program and its packages may reach at most |
-| load/load | 600 | The loader: it reads the main file, the prelude, the operating system layer and every import, and combines them into one program with the generated entry ... |
+| load/load | 590 | The loader: it reads the main file, the prelude, the operating system layer and every import, and combines them into one program with the generated entry ... |
 | load/names | 330 | The names each file sees: private names, clashes, `import as` |
 | load/parse | 70 | Part of load: the parse of each file, which one command or the language server keeps for the next program |
 | load/pkg | 370 | Packages: libraries kept in git repositories |
@@ -377,7 +378,7 @@ One line per file, from the first comment of each. [ARCHITECTURE.md](ARCHITECTUR
 | server/doc | 190 | `doc`: public names with the comments above them, as text: of a file, a package or a module, or of single functions of the library, wherever they are |
 | server/json | 60 | Reading and building the JSON messages of `mcp` and `lsp` |
 | server/lookup | 450 | `doc` for all that a task needs in one call: names, modules and plain words such as "child process" |
-| server/lsp | 420 | The language server: `lychee lsp` speaks the Language Server Protocol 3.17 on standard input and output |
+| server/lsp | 450 | The language server: `lychee lsp` speaks the Language Server Protocol 3.17 on standard input and output |
 | server/lsp_check | 340 | Part of lsp: one check of a document with everything it imports, and the tables that the queries read |
 | server/lsp_complete | 500 | Part of lsp: what can be written at a cursor: completion, and the help on the call around it |
 | server/lsp_names | 490 | Part of lsp: what the name at a place of the source refers to, from the notes of the checker and, where it left none, from the tokens around the name |
@@ -608,7 +609,7 @@ One line per file, from the first comment of each. [ARCHITECTURE.md](ARCHITECTUR
 | os_chip_s3 | 320 | The ESP32-S3: its serial ports, pins and exceptions, for os_chip.lych and std/chip |
 | os_chip_text | 160 | Text functions of the prelude for a chip of 32 bits, which reads words only at multiples of four |
 | os_chip_threads | 570 | Threads on the two processors of the ESP32-S3 |
-| os_chip_trap | 580 | The report of errors on a chip: the message, the line and the calls, sent to the serial port |
+| os_chip_trap | 590 | The report of errors on a chip: the message, the line and the calls, sent to the serial port |
 | os_lib | 390 | Libraries made of Lychee (`lychee build --lib`): what stands between the program that loads one and its functions |
 | os_linux | 580 | Operating system layer for Linux x86-64 |
 | os_linux_arm64 | 200 | Operating system layer for Linux on ARM64: what differs from x86-64 |
@@ -686,7 +687,7 @@ One line per file, from the first comment of each. [ARCHITECTURE.md](ARCHITECTUR
 | prelude_system | 370 | Core library: arguments, input, time, random numbers, environment and other programs |
 | prelude_text | 530 | Core library: functions over texts, and small ones over numbers and lists |
 | prelude_threads | 470 | Core library: threads, spawn and wait, and the memory that threads share |
-| prelude_trace | 510 | Core library: recover points and stack traces |
+| prelude_trace | 520 | Core library: recover points and stack traces |
 | proc | 150 | Programs that are started without waiting for them: how they are doing, what they use, and an end that reaches all they started |
 | proc_open | 530 | Part of std/proc: programs whose input and outputs are channels |
 | profile | 80 | What `lychee profile` puts into a program besides itself: samples of where it is, written to the file that LYCHEE_PROFILE names |

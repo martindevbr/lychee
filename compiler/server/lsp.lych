@@ -24,6 +24,12 @@ struct Doc {
 	dirty bool
 }
 
+// An error in lychee.mod or lychee.lock, as JSON, and the directory of the project.
+struct Shown {
+	root str
+	diag str
+}
+
 struct Server {
 	docs []Doc
 	// the parse of every file of the checks before, which documents of one project share
@@ -34,8 +40,8 @@ struct Server {
 	exit int
 	snippets bool
 	std_funcs []StdFunc
-	// the files of projects that have an error at the moment, by their addresses
-	projects map[str]bool
+	// the errors shown in files of projects, by their addresses
+	projects map[str]Shown
 	// the code of the error that a handler fails with
 	code int
 }
@@ -82,7 +88,14 @@ fn ls_run(std_dir str) int {
 	input := make(chan str)
 	spawn(_read, input)
 	while true {
-		m := recv(input) catch e { break }
+		m := ""
+		if len(s.projects) == 0 { m = recv(input) catch e { break } } else {
+			m = recv(input, 1000) catch e {
+				if e != "timeout" { break }
+				_look_again(s)
+				continue
+			}
+		}
 		_handle(s, m)
 		// Changes that arrived meanwhile are applied before checking, so a burst of keystrokes
 		// costs one check.
@@ -229,8 +242,7 @@ fn _close(s Server, uri str) {
 			if a := o.check { append(left, a) }
 		}
 		let_go(s.parses, left)
-		root := load.find_root(paths.dir(d.path))
-		if root != "" && !any(s.docs, o => load.find_root(paths.dir(o.path)) == root) { _project_error(s, root, "") }
+		_look_again(s)
 		_notify("textDocument/publishDiagnostics", obj(["uri", syntax.quote(uri), "diagnostics", "[]"]))
 	}
 }
@@ -265,6 +277,19 @@ fn _check_project(s Server, dir str) {
 	_project_error(s, root, error_of(load.limits_at(dir)) or "")
 }
 
+// Whether the errors shown in files of projects are still there: one may be corrected or deleted outside of the editor, and
+// the last document of its project may be closed.
+fn _look_again(s Server) {
+	for uri in keys(s.projects) {
+		// Another turn may have taken it back.
+		if o := s.projects[uri] {
+			why := ""
+			if any(s.docs, d => load.find_root(paths.dir(d.path)) == o.root) { why = error_of(load.limits_at(o.root)) or "" }
+			_project_error(s, o.root, why)
+		}
+	}
+}
+
 // Shows the error `why` in the file of a project that it is about, and takes back one that was shown before.
 fn _project_error(s Server, root, why str) {
 	wrong := load.project_diag(root, why)
@@ -273,8 +298,10 @@ fn _project_error(s Server, root, why str) {
 		uri := path_uri(file)
 		shown := []
 		if why != "" && paths.px_base(wrong.file) == name { append(shown, project_diag(read_file(file) or "", wrong)) }
-		if len(shown) == 0 && !has(s.projects, uri) { continue }
-		if len(shown) == 0 { delete(s.projects, uri) } else { s.projects[uri] = true }
+		before := ""
+		if o := s.projects[uri] { before = o.diag }
+		if join(shown, "") == before { continue }
+		if len(shown) == 0 { delete(s.projects, uri) } else { s.projects[uri] = Shown{root: root, diag: shown[0]} }
 		_notify("textDocument/publishDiagnostics", obj(["uri", syntax.quote(uri), "diagnostics", list(shown)]))
 	}
 }

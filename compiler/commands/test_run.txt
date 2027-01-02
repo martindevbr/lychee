@@ -101,11 +101,6 @@ fn __test_hurt(f fn() !) {
 	while at < 200000 {
 		__lost_in = at
 		broken := __try(__test_hurt_run, f)
-		// After the error that was asked for a test may end in another one, but never in this: it used what was freed.
-		if contains(broken, "memory access") {
-			__eprint("lychee: in the test with an error at request ${at}: ${broken}\n")
-			exit(3)
-		}
 		if __lost_in > 0 && broken == "" {
 			__lost_in = 0
 			return

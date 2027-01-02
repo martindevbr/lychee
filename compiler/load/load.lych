@@ -568,15 +568,6 @@ fn load_source_kept(path, src str, mode int, std_dir, cache str, kept map[str]Pa
 	return ld_main(l, path, src, mode)
 }
 
-// Whether a check of the program alone finds every error: the library inside the compiler was
-// checked when that was built. What a target lacks, and the functions of DLLs that Linux does
-// not have, are found among all functions that the program reaches.
-fn errors_only(prog check.Program, mode int) bool {
-	if mode & (WASM + CHIP + RAW + ALL) != 0 || mode & 3 != CHECK { return false }
-	// A library of the other system.
-	return !any(prog.funcs, f => f.is_ext && !prog.trusted[f.file])
-}
-
 fn ld_main(l Loader, path, src str, mode int) Loaded {
 	prog := l.prog
 	l.main_dir = paths.dir(path)

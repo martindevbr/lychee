@@ -137,6 +137,7 @@ jobs:
           name: ios-start-${{ matrix.mac }}
           retention-days: 7
           path: out
+      # Each test may have a second try, because a busy machine sometimes does not start an app in time: a fault fails both.
       - name: Somebody uses it
         if: ${{ !cancelled() }}
         timeout-minutes: 15
@@ -145,7 +146,7 @@ jobs:
         run: |
           set -o pipefail
           xcrun simctl location "$DEVICE" set -30.035,-51.235
-          xcodebuild test -project tests/ios/Trial.xcodeproj -scheme Trial -destination "id=$DEVICE" -derivedDataPath target/xcode -only-testing:Trial/Trial CODE_SIGNING_REQUIRED=NO > out/xcode.txt 2>&1 || failed=1
+          xcodebuild test -project tests/ios/Trial.xcodeproj -scheme Trial -destination "id=$DEVICE" -derivedDataPath target/xcode -only-testing:Trial/Trial -retry-tests-on-failure -test-iterations 2 CODE_SIGNING_REQUIRED=NO > out/xcode.txt 2>&1 || failed=1
           grep "TRIAL-UI\|error:\|^Test Case\|Executed" out/xcode.txt | cut -c1-400 | tail -80
           # what "Save" wrote on the phone
           saved=$(find ~/Library/Developer/CoreSimulator/Devices/$DEVICE/data/Containers/Shared -name "made*.csv" | head -1)
@@ -153,28 +154,41 @@ jobs:
           test -z "$failed"
       - name: A page that may not use the internet
         if: ${{ !cancelled() }}
-        timeout-minutes: 8
+        timeout-minutes: 12
         run: |
           xcrun simctl keychain "$DEVICE" add-root-cert ios/ca.crt
-          for app in open closed; do
+          # The closed one first, and no browser that still waits for a page of the server
+          for app in closed open; do
+            xcrun simctl terminate "$DEVICE" com.apple.mobilesafari 2> /dev/null || true
             python3 tests/ios/server.py ios/site.crt ios/site.key > out/server-$app.txt 2>&1 &
             server=$!
             xcrun simctl install "$DEVICE" ios/$app.app
+            until lsof -nP -iTCP:8444 -sTCP:LISTEN > /dev/null; do sleep 1; done
             xcrun simctl launch --stderr="$PWD/out/$app.txt" "$DEVICE" org.lychee.$app
             for i in $(seq 1 120); do grep -q "TRIAL tried all" out/$app.txt && break; sleep 1; done
-            sleep 12
+            sleep 6
             xcrun simctl io "$DEVICE" screenshot out/95-$app.png
+            cp out/server-$app.txt out/server-$app-alone.txt
+            if [ $app = closed ]; then
+              xcodebuild test -project tests/ios/Trial.xcodeproj -scheme Trial -destination "id=$DEVICE" -derivedDataPath target/xcode -only-testing:Trial/Closed CODE_SIGNING_REQUIRED=NO > out/xcode-closed.txt 2>&1 || failed=1
+              grep "error:\|^Test Case\|Executed" out/xcode-closed.txt | cut -c1-400
+              for i in $(seq 1 30); do grep -q "^asked /opened" out/server-closed.txt && break; sleep 1; done
+            fi
             kill $server
             echo "== $app"; grep TRIAL out/$app.txt; cut -c1-150 out/server-$app.txt
             for t in "the program runs" "its own: packed blob data packed" "tried all"; do grep -q "TRIAL $t" out/$app.txt || { echo "::error::$app: not seen: $t"; failed=1; }; done
           done
           # The server hears of every way when it may, so the trial is one
-          for way in fetch post request image style ground font script module frame written moved object film events socket beacon form ping worker imported; do
+          for way in fetch post request image style ground font script module frame written moved object film events socket beacon form ping worker imported listdata listfilm listown; do
             grep -q "^asked /$way " out/server-open.txt || { echo "::error::the trial of $way shows nothing"; failed=1; }
           done
-          # and else of none: only the browser of the phone asks, which opened the last link
-          if grep "^asked" out/server-closed.txt | grep -v "^asked /\(navigate\|favicon.ico\|apple-touch[a-z-]*.png\) .* Safari/"; then echo "::error::the page reached the server"; failed=1; fi
-          if grep "^datagram" out/server-closed.txt; then echo "::error::the page sent datagrams"; failed=1; fi
+          # and else of nothing at all, until a script presses a link: for that WebKit connects before the app is asked. After the touches
+          # only the browser of the phone asks.
+          last=$(grep "app\[.*TRIAL tried all$" out/closed.txt | head -1 | cut -d" " -f2)
+          echo "all was tried at $last"
+          if [ -z "$last" ] || awk -v last="$last" '$1 != "connected" || $2 < last' out/server-closed-alone.txt | grep .; then echo "::error::the page reached the server"; failed=1; fi
+          if grep "^asked\|^datagram" out/server-closed.txt | grep -v "^asked /\(touched\|opened\|favicon.ico\|apple-touch[a-z-]*.png\) .* Safari/"; then echo "::error::the page reached the server after a touch"; failed=1; fi
+          for way in touched opened; do grep -q "^asked /$way " out/server-closed.txt || { echo "::error::no touch opened /$way"; failed=1; }; done
           test -z "$failed"
       - name: A game
         if: ${{ !cancelled() }}

@@ -168,7 +168,7 @@ fn _begun(me, name, app, options int) int {
 }
 
 fn _shown(me, name, scene, session, options int) {
-	window = send1(send(oc_class("UIWindow"), "alloc"), "initWithWindowScene:", scene)
+	window = send1(send(oc_class("LycheeWindow"), "alloc"), "initWithWindowScene:", scene)
 	send1(window, "setRootViewController:", new_one("LycheeScreen"))
 	send(window, "makeKeyAndVisible")
 	open(_linked(send(options, "URLContexts")))
@@ -196,6 +196,9 @@ fn main() {
 	oc_on3(scene, oc_name("scene:willConnectToSession:options:"), _shown, "v@:@@@")
 	oc_on2(scene, oc_name("scene:openURLContexts:"), _opened, "v@:@@")
 	oc_done(scene)
+	pane := new_class("LycheeWindow", "UIWindow", [])
+	oc_on1(pane, oc_name("sendEvent:"), _felt, "v@:@")
+	oc_done(pane)
 	view := new_class("LycheeScreen", "UIViewController", [])
 	oc_on0(view, oc_name("viewDidLoad"), _loaded, "v@:")
 	oc_on1(view, oc_name("traitCollectionDidChange:"), _changed, "v@:@")
